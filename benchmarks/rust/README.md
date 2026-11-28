@@ -22,12 +22,18 @@ contracts.
 
 ## Results
 
-The [40-target report](results/full-40-timing.json) recorded identical
-verdicts with and without LLVM hints. Lean proved 17 targets without
-external assumptions and two with them. Fifteen were rejected and six were
-unsupported. With three workers, one run per setting took 156.67 s with
-MIR and 157.03 s with MIR plus LLVM. The report includes per-run build
-and checker timings.
+| Metric | MIR | MIR + LLVM |
+| --- | ---: | ---: |
+| Lean proved without external assumptions | 17 / 40 (42.5%) | 17 / 40 (42.5%) |
+| Lean proved with external assumptions | 2 / 40 | 2 / 40 |
+| Rejected | 15 / 40 | 15 / 40 |
+| Unsupported | 6 / 40 | 6 / 40 |
+| Suite wall time (3 workers) | 156.67 s | 157.03 s |
+| Median checker pipeline per run | 2.41 s | 2.40 s |
+
+The two settings agreed on every verdict. Of the 34 OSS targets, 13
+(38.2%) were proved without external assumptions. The [full report](results/full-40-timing.json)
+records one run per setting and includes per-target verdicts and timings.
 
 The [candidate screening](results/screening-2026-11-28.json) found 78 crates
 with both an explicit `unsafe` block in their source and a successful RV64
