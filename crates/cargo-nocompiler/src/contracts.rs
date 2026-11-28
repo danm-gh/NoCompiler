@@ -137,6 +137,35 @@ pub struct SourceContract {
 }
 
 impl SourceContract {
+    pub fn add_llvm_loop_regions(
+        &mut self,
+        regions: &BTreeMap<usize, crate::llvm_regions::Region>,
+    ) {
+        for (&argument, region) in regions {
+            let extent = Expr {
+                constant: 0,
+                terms: BTreeMap::from([(
+                    Input::Value(region.count_argument),
+                    i128::from(region.stride),
+                )]),
+            };
+            self.raw.insert(
+                argument,
+                (extent, u64::from(region.alignment), region.write),
+            );
+        }
+    }
+
+    pub fn add_llvm_regions(&mut self, regions: &BTreeMap<usize, crate::llvm_ir::PointerRegion>) {
+        for (&argument, region) in regions {
+            self.raw.entry(argument).or_insert((
+                Expr::constant(i128::from(region.bytes)),
+                region.alignment,
+                !region.read_only,
+            ));
+        }
+    }
+
     pub fn with_machine_raw(mut self, machine: Self, use_source: bool) -> Self {
         if !use_source {
             self = Self::default();

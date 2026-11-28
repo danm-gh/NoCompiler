@@ -51,6 +51,10 @@ llvm_api! {
     param: LLVMGetParam(Ref, c_uint) -> Ref,
     value_type: LLVMTypeOf(Ref) -> Ref,
     type_kind: LLVMGetTypeKind(Ref) -> c_uint,
+    address_space: LLVMGetPointerAddressSpace(Ref) -> c_uint,
+    attribute_kind: LLVMGetEnumAttributeKindForName(*const c_char, usize) -> c_uint,
+    attribute: LLVMGetEnumAttributeAtIndex(Ref, c_uint, c_uint) -> Ref,
+    attribute_value: LLVMGetEnumAttributeValue(Ref) -> u64,
     int_width: LLVMGetIntTypeWidth(Ref) -> c_uint,
     first_block: LLVMGetFirstBasicBlock(Ref) -> Ref,
     next_block: LLVMGetNextBasicBlock(Ref) -> Ref,
@@ -64,6 +68,7 @@ llvm_api! {
     operand: LLVMGetOperand(Ref, c_uint) -> Ref,
     count_incoming: LLVMCountIncoming(Ref) -> c_uint,
     incoming: LLVMGetIncomingValue(Ref, c_uint) -> Ref,
+    alignment: LLVMGetAlignment(Ref) -> c_uint,
     allocated: LLVMGetAllocatedType(Ref) -> Ref,
     is_const_int: LLVMIsAConstantInt(Ref) -> Ref,
     signed_const: LLVMConstIntGetSExtValue(Ref) -> i64,
@@ -90,6 +95,8 @@ impl Drop for Module<'_> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Type {
     Word,
+    NarrowInteger,
+    Void,
     Pointer,
     Other,
 }
@@ -98,6 +105,14 @@ pub struct Parameter {
     pub id: Id,
     pub name: String,
     pub ty: Type,
+    pub region: Option<PointerRegion>,
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+pub struct PointerRegion {
+    pub bytes: u64,
+    pub alignment: u64,
+    pub read_only: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -125,10 +140,19 @@ pub struct Block {
     pub instructions: Vec<Instruction>,
 }
 
+pub struct MemoryAccess {
+    pub pointer: String,
+    pub bytes: u32,
+    pub alignment: u32,
+    pub write: bool,
+}
+
 pub struct Function {
     pub parameters: Vec<Parameter>,
     pub result: Type,
+    pub direct_register_abi: bool,
     pub blocks: Vec<Block>,
+    pub memory_accesses: Vec<MemoryAccess>,
     pub value_names: BTreeMap<Id, String>,
 }
 
@@ -139,7 +163,9 @@ impl Api {
         unsafe {
             match (self.type_kind)(ty) {
                 8 if (self.int_width)(ty) == 64 => Type::Word,
-                12 => Type::Pointer,
+                0 => Type::Void,
+                8 if (self.int_width)(ty) < 64 => Type::NarrowInteger,
+                12 if (self.address_space)(ty) == 0 => Type::Pointer,
                 _ => Type::Other,
             }
         }
@@ -165,6 +191,31 @@ impl Api {
             } else {
                 Operand::Value(value as Id)
             }
+        }
+    }
+
+    unsafe fn memory_access(&self, instr: Ref) -> Option<MemoryAccess> {
+        unsafe {
+            let (pointer, value, write) = match (self.opcode)(instr) {
+                27 => ((self.operand)(instr, 0), instr, false),
+                28 => ((self.operand)(instr, 1), (self.operand)(instr, 0), true),
+                _ => return None,
+            };
+            let ty = (self.value_type)(value);
+            if (self.type_kind)(ty) != 8 {
+                return None;
+            }
+            let width = (self.int_width)(ty);
+            if !matches!(width, 8 | 16 | 32 | 64) {
+                return None;
+            }
+            let pointer = self.value_name(pointer);
+            (!pointer.is_empty()).then(|| MemoryAccess {
+                pointer,
+                bytes: width / 8,
+                alignment: (self.alignment)(instr),
+                write,
+            })
         }
     }
 
@@ -217,6 +268,22 @@ pub fn capture(sysroot: &Path, ir: &str) -> Result<BTreeMap<String, Function>> {
         })
         .ok_or("pinned rustc LLVM shared library was not found")?;
     let api = Api::load(&library)?;
+    let abi_attributes = [
+        "byval",
+        "byref",
+        "sret",
+        "inalloca",
+        "preallocated",
+        "inreg",
+        "nest",
+        "swiftself",
+        "swiftasync",
+        "swifterror",
+    ]
+    .map(|name| unsafe { (api.attribute_kind)(name.as_ptr().cast(), name.len()) });
+    let [dereferenceable, align, readonly, readnone] =
+        ["dereferenceable", "align", "readonly", "readnone"]
+            .map(|name| unsafe { (api.attribute_kind)(name.as_ptr().cast(), name.len()) });
     // We own all handles until Module drops. LLVMParseIRInContext takes
     // ownership of the memory buffer, which holds a copy of the IR.
     unsafe {
@@ -225,11 +292,11 @@ pub fn capture(sysroot: &Path, ir: &str) -> Result<BTreeMap<String, Function>> {
             context: (api.context)(),
             module: ptr::null_mut(),
         };
-        let buffer = (api.buffer)(ir.as_ptr().cast(), ir.len(), c"rustc.ll".as_ptr());
+        let buffer = (api.buffer)(ir.as_ptr().cast(), ir.len(), c"input.ll".as_ptr());
         if (api.parse)(module.context, buffer, &mut module.module, ptr::null_mut()) != 0
             || module.module.is_null()
         {
-            return Err("pinned LLVM rejected generated IR".into());
+            return Err("pinned LLVM rejected the input IR".into());
         }
         let mut functions = BTreeMap::new();
         let mut function = (api.first_function)(module.module);
@@ -255,15 +322,40 @@ pub fn capture(sysroot: &Path, ir: &str) -> Result<BTreeMap<String, Function>> {
                         name = unnamed.to_string();
                         unnamed += 1;
                     }
+                    let ty = api.read_type((api.value_type)(parameter));
+                    let attr = |kind| {
+                        if kind == 0 {
+                            ptr::null_mut()
+                        } else {
+                            (api.attribute)(current, i + 1, kind)
+                        }
+                    };
+                    let value = |kind| {
+                        let attribute = attr(kind);
+                        (!attribute.is_null()).then(|| (api.attribute_value)(attribute))
+                    };
+                    let region = if ty == Type::Pointer && attr(readnone).is_null() {
+                        value(dereferenceable)
+                            .filter(|&bytes| bytes > 0)
+                            .map(|bytes| PointerRegion {
+                                bytes,
+                                alignment: value(align).unwrap_or(1),
+                                read_only: !attr(readonly).is_null(),
+                            })
+                    } else {
+                        None
+                    };
                     Parameter {
                         id: parameter as Id,
                         name,
-                        ty: api.read_type((api.value_type)(parameter)),
+                        ty,
+                        region,
                     }
                 })
                 .collect();
             let result = api.read_type((api.return_type)(ty));
             let mut blocks = Vec::new();
+            let mut memory_accesses = Vec::new();
             let mut value_names = BTreeMap::new();
             while !block.is_null() {
                 let terminal = (api.terminator)(block);
@@ -278,6 +370,7 @@ pub fn capture(sysroot: &Path, ir: &str) -> Result<BTreeMap<String, Function>> {
                 let mut instr = (api.first_instr)(block);
                 let mut instruction_index = 0;
                 while !instr.is_null() {
+                    memory_accesses.extend(api.memory_access(instr));
                     if let Some(value) = api.read_instruction(instr) {
                         let mut name = api.value_name(instr);
                         if name.is_empty() {
@@ -301,7 +394,13 @@ pub fn capture(sysroot: &Path, ir: &str) -> Result<BTreeMap<String, Function>> {
                 Function {
                     parameters,
                     result,
+                    direct_register_abi: (0..=count).all(|index| {
+                        abi_attributes.iter().all(|&kind| {
+                            kind == 0 || (api.attribute)(current, index, kind).is_null()
+                        })
+                    }),
                     blocks,
+                    memory_accesses,
                     value_names,
                 },
             );

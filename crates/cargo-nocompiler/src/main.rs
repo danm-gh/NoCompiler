@@ -1,5 +1,6 @@
 mod build;
 mod chc;
+mod clang;
 #[allow(dead_code)] // This module also supplies the encoder used by the embedded rustc driver.
 mod contract_ir;
 mod contracts;
@@ -7,6 +8,7 @@ mod flow;
 mod heap;
 mod llvm;
 mod llvm_ir;
+mod llvm_regions;
 mod loops;
 mod memory;
 mod scope;
@@ -28,7 +30,7 @@ type TextMap = BTreeMap<String, String>;
 #[derive(Parser)]
 #[command(
     name = "cargo nocompiler",
-    about = "Generate and verify NoCompiler contracts for Rust binaries"
+    about = "Generate and verify NoCompiler contracts for Rust and C/C++ binaries"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -36,10 +38,22 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Action {
-    Check(Args),
+    Check {
+        #[command(flatten)]
+        rust: RustArgs,
+        #[command(flatten)]
+        common: Args,
+    },
+    /// Compile and verify functions from one freestanding C or C++ translation unit.
+    CheckC {
+        #[command(flatten)]
+        clang: clang::ClangArgs,
+        #[command(flatten)]
+        common: Args,
+    },
 }
 #[derive(clap::Args)]
-struct Args {
+struct RustArgs {
     #[arg(long, default_value = "Cargo.toml")]
     manifest_path: PathBuf,
     #[arg(long)]
@@ -54,6 +68,18 @@ struct Args {
     locked: bool,
     #[arg(long, default_value = "release")]
     profile: String,
+    /// Report MIR candidates without using them to generate annotations.
+    #[arg(long)]
+    no_mir_hints: bool,
+    /// Generate additional candidates from optimized LLVM IR and post-allocation Machine IR.
+    #[arg(long)]
+    llvm_hints: bool,
+    #[arg(long)]
+    bin: String,
+}
+
+#[derive(clap::Args)]
+struct Args {
     #[arg(long, default_value = "llvm-symbolizer")]
     symbolizer: PathBuf,
     #[arg(long)]
@@ -74,17 +100,9 @@ struct Args {
     deployment_elf: Option<PathBuf>,
     #[arg(long)]
     no_infer_loops: bool,
-    /// Report MIR candidates without using them to generate annotations.
-    #[arg(long)]
-    no_mir_hints: bool,
     /// Use a Z3-compatible executable for bounded Horn reachability refinement.
     #[arg(long)]
     chc_solver: Option<PathBuf>,
-    /// Generate additional candidates from optimized LLVM IR and post-allocation Machine IR.
-    #[arg(long)]
-    llvm_hints: bool,
-    #[arg(long)]
-    bin: String,
     #[arg(long, required = true)]
     function: Vec<String>,
     #[arg(long)]
@@ -213,7 +231,12 @@ fn arithmetic_entry_status(
     })
 }
 
-fn run(args: &Args, dir: &Path) -> Result<u8> {
+enum Frontend {
+    Rust(RustArgs),
+    Clang(clang::ClangArgs),
+}
+
+fn run(frontend: &Frontend, args: &Args, dir: &Path) -> Result<u8> {
     let reviewed: Option<TextMap> = args
         .entry_contracts
         .as_ref()
@@ -234,7 +257,75 @@ fn run(args: &Args, dir: &Path) -> Result<u8> {
         }
     }
     let build_started = std::time::Instant::now();
-    let image = build::compile(args, dir)?;
+    let (image, targets, layouts, mir, unsupported, frontend_report, no_mir_hints) = match frontend
+    {
+        Frontend::Rust(rust) => {
+            let image = build::compile(rust, !args.no_source_trace, &args.function, dir)?;
+            let (targets, layouts) = metadata(dir)?;
+            let mir =
+                contract_ir::Summary::decode(&fs::read_to_string(dir.join("mir-contracts.tsv"))?)
+                    .ok_or("malformed MIR contract record")?;
+            let unsupported = tsv(&dir.join("unsupported.tsv"))?.into_iter().collect();
+            let report = json!({
+                "frontend":"rust", "target":build::TARGET, "profile":rust.profile,
+                "rustc_flags":build::flags(!args.no_source_trace),
+                "cargo":{"artifacts_file":"cargo-build.json","package":rust.package,"binary":rust.bin,
+                         "features":rust.features,"default_features":!rust.no_default_features,
+                         "all_features":rust.all_features,"locked":rust.locked},
+                "rust_toolchain":build::TOOLCHAIN,"rustc_version":image.version,
+                "llvm_hints":rust.llvm_hints,
+                "mir_inlined_callees":callees(&dir.join("inlined.tsv"))?,
+                "mir_direct_callees":callees(&dir.join("mir-calls.tsv"))?,
+            });
+            (
+                image,
+                targets,
+                layouts,
+                mir,
+                unsupported,
+                report,
+                rust.no_mir_hints,
+            )
+        }
+        Frontend::Clang(clang) => {
+            let image = clang::compile(clang, !args.no_source_trace, dir)?;
+            let mut targets = TextMap::new();
+            let mut layouts = BTreeMap::new();
+            let mut unsupported = TextMap::new();
+            for name in &args.function {
+                if let Some(layout) = image.llvm_hints.entry_layouts.get(name) {
+                    targets.insert(name.clone(), name.clone());
+                    let mut layout = layout.clone();
+                    if let Some(regions) = image.llvm_hints.loop_regions.get(name) {
+                        for region in regions.values() {
+                            // The generated entry contract describes this register
+                            // as a nonnegative machine count.
+                            layout.args[region.count_argument] = "uword".into();
+                        }
+                    }
+                    layouts.insert(name.clone(), layout);
+                } else {
+                    unsupported.insert(
+                        name.clone(),
+                        "no LLVM definition with a supported RV64 integer/pointer ABI".into(),
+                    );
+                }
+            }
+            let report = json!({
+                "frontend":"clang", "target":clang::TARGET, "clang_version":image.version,
+                "source":clang.source, "llvm_ir_file":"clang.ll", "llvm_hints":true,
+            });
+            (
+                image,
+                targets,
+                layouts,
+                Default::default(),
+                unsupported,
+                report,
+                true,
+            )
+        }
+    };
     let build_ms = build_started.elapsed().as_millis();
     let elf_sha256 = elf_digest(&image.image)?;
     if let Some(path) = &args.deployment_elf
@@ -246,10 +337,6 @@ fn run(args: &Args, dir: &Path) -> Result<u8> {
         )
         .into());
     }
-    let (targets, layouts) = metadata(dir)?;
-    let mir = contract_ir::Summary::decode(&fs::read_to_string(dir.join("mir-contracts.tsv"))?)
-        .ok_or("malformed MIR contract record")?;
-    let unsupported: TextMap = tsv(&dir.join("unsupported.tsv"))?.into_iter().collect();
     if targets.keys().any(|key| unsupported.contains_key(key))
         || targets.len() + unsupported.len() != args.function.len()
         || args
@@ -380,7 +467,19 @@ fn run(args: &Args, dir: &Path) -> Result<u8> {
         let candidate = contracts::infer_source(layout, summary.unwrap_or(&empty));
         let mut source = contracts::source_report(layout, summary, &candidate);
         let machine_ir = contracts::infer_source(layout, symbolic.get(name).unwrap_or(&empty));
-        let ir = candidate.with_machine_raw(machine_ir, !args.no_mir_hints);
+        let mut ir = candidate.with_machine_raw(machine_ir, !no_mir_hints);
+        if matches!(frontend, Frontend::Clang(_))
+            && let Some(regions) = image.llvm_hints.pointer_regions.get(name)
+        {
+            ir.add_llvm_regions(regions);
+            source["llvm_pointer_regions"] = json!(regions);
+        }
+        if matches!(frontend, Frontend::Clang(_))
+            && let Some(regions) = image.llvm_hints.loop_regions.get(name)
+        {
+            ir.add_llvm_loop_regions(regions);
+            source["llvm_loop_regions"] = json!(regions);
+        }
         let llvm_trips = image
             .llvm_hints
             .trips
@@ -632,7 +731,7 @@ fn run(args: &Args, dir: &Path) -> Result<u8> {
         &dir.join("contracts.json"),
         &json!({
             "schema_version": 1,
-            "mir_hints_enabled": !args.no_mir_hints,
+            "mir_hints_enabled": !no_mir_hints,
             "functions": source_contracts,
         }),
     )?;
@@ -709,29 +808,27 @@ fn run(args: &Args, dir: &Path) -> Result<u8> {
         (name.clone(),Value::Object(r.iter().map(|(reg,region)|(reg.name().to_owned(),
             json!({"bytes":u64::try_from(region.bytes).ok(),"alignment":u64::try_from(region.alignment).ok(),"access":region.mode()}))).collect()))
     }).collect());
-    write_json(
-        &dir.join("report.json"),
-        &json!({
-            "schema_version":1,"elf_sha256":elf_sha256,
-            "deployment_elf_matched":args.deployment_elf.is_some(),
-            "entry_contract_file":"entry-contracts.json",
-            "reviewed_entries":reviewed.as_ref().map(|entries| entries.keys().collect::<Vec<_>>()),
-            "target":build::TARGET,"profile":args.profile,"rustc_flags":build::flags(!args.no_source_trace),
-            "cargo":{"artifacts_file":"cargo-build.json","package":args.package,"binary":args.bin,"features":args.features,
-                     "default_features":!args.no_default_features,"all_features":args.all_features,"locked":args.locked},
-            "rust_toolchain":build::TOOLCHAIN,"rustc_version":image.version,"checker":report["checker"],
-            "proof_attempt":report["proof_attempt"],
-            "timing_ms":{"build_and_capture":build_ms,"checker_attempts":checker_attempts_ms},
-            "llvm_result_fallbacks":llvm_result_fallbacks,
-            "checker_exit_code": should_check.then_some(status),
-            "contract_file":"contracts.s","contract_ir_file":"contracts.json","mir_hints":!args.no_mir_hints,"llvm_hints":args.llvm_hints,"infer_loops":!args.no_infer_loops,"functions":results,
-            "chc_solver_enabled":args.chc_solver.is_some(),"chc_pruned_edges":chc_refinement,
-            "declared_type_invariants":declared,"inferred_type_invariants":inferred_report,"allocator_assumptions":specs,
-            "mir_inlined_callees":callees(&dir.join("inlined.tsv"))?,"mir_direct_callees":callees(&dir.join("mir-calls.tsv"))?,
-            "static_call_scope":scope::report(&targets, &funcs, &image.symbols, &external),
-            "dwarf_inline_ranges":trace,"inferred_raw_pointer_requirements":inferred_raw,"global_errors":report["global_errors"]
-        }),
-    )?;
+    let mut final_report = json!({
+        "schema_version":1,"elf_sha256":elf_sha256,
+        "deployment_elf_matched":args.deployment_elf.is_some(),
+        "entry_contract_file":"entry-contracts.json",
+        "reviewed_entries":reviewed.as_ref().map(|entries| entries.keys().collect::<Vec<_>>()),
+        "checker":report["checker"],
+        "proof_attempt":report["proof_attempt"],
+        "timing_ms":{"build_and_capture":build_ms,"checker_attempts":checker_attempts_ms},
+        "llvm_result_fallbacks":llvm_result_fallbacks,
+        "checker_exit_code": should_check.then_some(status),
+        "contract_file":"contracts.s","contract_ir_file":"contracts.json","mir_hints":!no_mir_hints,"infer_loops":!args.no_infer_loops,"functions":results,
+        "chc_solver_enabled":args.chc_solver.is_some(),"chc_pruned_edges":chc_refinement,
+        "declared_type_invariants":declared,"inferred_type_invariants":inferred_report,"allocator_assumptions":specs,
+        "static_call_scope":scope::report(&targets, &funcs, &image.symbols, &external),
+        "dwarf_inline_ranges":trace,"inferred_raw_pointer_requirements":inferred_raw,"global_errors":report["global_errors"]
+    });
+    final_report
+        .as_object_mut()
+        .unwrap()
+        .extend(frontend_report.as_object().unwrap().clone());
+    write_json(&dir.join("report.json"), &final_report)?;
     Ok(
         if !matches!(status, 0 | 1) || (should_check && !ledger.exists()) {
             2
@@ -740,7 +837,7 @@ fn run(args: &Args, dir: &Path) -> Result<u8> {
         },
     )
 }
-fn execute(args: Args) -> Result<u8> {
+fn execute(frontend: Frontend, args: Args) -> Result<u8> {
     let names: BTreeSet<_> = args.function.iter().collect();
     if names.len() != args.function.len()
         || names
@@ -757,20 +854,26 @@ fn execute(args: Args) -> Result<u8> {
         path.canonicalize()?
     } else {
         tempfile::Builder::new()
-            .prefix("nocompiler-rust-")
+            .prefix(match frontend {
+                Frontend::Rust(_) => "nocompiler-rust-",
+                Frontend::Clang(_) => "nocompiler-clang-",
+            })
             .tempdir()?
             .keep()
     };
     println!("Artifacts: {}", dir.display());
-    run(&args, &dir)
+    run(&frontend, &args, &dir)
 }
 fn main() -> ExitCode {
     let mut args: Vec<_> = std::env::args_os().collect();
     if args.get(1).is_some_and(|a| a == "nocompiler") {
         args.remove(1);
     }
-    let Action::Check(args) = Cli::parse_from(args).command;
-    match execute(args) {
+    let result = match Cli::parse_from(args).command {
+        Action::Check { rust, common } => execute(Frontend::Rust(rust), common),
+        Action::CheckC { clang, common } => execute(Frontend::Clang(clang), common),
+    };
+    match result {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
             eprintln!("NoCompiler: {error}");
@@ -782,6 +885,12 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frontend_cli_definitions_are_consistent() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
+    }
 
     #[test]
     fn entry_contradiction_uses_register_range_and_ignores_output_constraints() {

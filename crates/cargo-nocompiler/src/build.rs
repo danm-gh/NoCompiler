@@ -1,4 +1,4 @@
-use crate::{Args, Result};
+use crate::{Result, RustArgs};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -52,15 +52,22 @@ pub struct Build {
     pub version: String,
     pub llvm_hints: crate::llvm::Hints,
 }
-pub fn compile(args: &Args, dir: &Path) -> Result<Build> {
+pub fn toolchain() -> Result<(String, PathBuf, PathBuf)> {
     let pin = format!("+{TOOLCHAIN}");
     let sysroot = output(Command::new("rustc").args([&pin, "--print", "sysroot"]))?;
-    let sysroot = Path::new(sysroot.trim());
+    let sysroot = PathBuf::from(sysroot.trim());
     let version = output(Command::new("rustc").args([&pin, "-vV"]))?;
     let host = version
         .lines()
         .find_map(|l| l.strip_prefix("host: "))
         .ok_or("rustc did not report a host")?;
+    let bin = sysroot.join("lib/rustlib").join(host).join("bin");
+    Ok((version, sysroot, bin))
+}
+
+pub fn compile(args: &RustArgs, debug: bool, functions: &[String], dir: &Path) -> Result<Build> {
+    let pin = format!("+{TOOLCHAIN}");
+    let (version, sysroot, llvm_bin) = toolchain()?;
     let driver_source = dir.join("capture.rs");
     fs::write(&driver_source, include_str!("rustc_driver.rs"))?;
     fs::write(dir.join("capture_mir.rs"), include_str!("capture_mir.rs"))?;
@@ -115,13 +122,13 @@ pub fn compile(args: &Args, dir: &Path) -> Result<Build> {
     }
     let result = command
         .args(["--", "--nocompiler-capture", &emit])
-        .args(flags(!args.no_source_trace))
+        .args(flags(debug))
         .env("RUSTC_WRAPPER", &driver)
         .env("RUSTC_WORKSPACE_WRAPPER", "")
         .env("RUSTC", sysroot.join("bin/rustc"))
         .env("NOCOMPILER_CAPTURE_PATH", dir)
-        .env("NOCOMPILER_CAPTURE_TARGETS", args.function.join("\n"))
-        .env("NOCOMPILER_RUST_SYSROOT", sysroot)
+        .env("NOCOMPILER_CAPTURE_TARGETS", functions.join("\n"))
+        .env("NOCOMPILER_RUST_SYSROOT", &sysroot)
         .stderr(Stdio::inherit())
         .output()?;
     let mut executables = vec![];
@@ -165,17 +172,27 @@ pub fn compile(args: &Args, dir: &Path) -> Result<Build> {
     )?;
     let image = dir.join("verified.elf");
     fs::copy(path, &image)?;
-    let llvm_bin = sysroot.join("lib/rustlib").join(host).join("bin");
     let llvm_hints = if args.llvm_hints {
-        crate::llvm::capture(sysroot, &llvm_bin, &llvm_ir, dir)?
+        crate::llvm::capture(&sysroot, &llvm_bin, &llvm_ir, dir)?
     } else {
         crate::llvm::Hints::default()
     };
+    let symbols = symbols(&llvm_bin, &image)?;
+    Ok(Build {
+        assembly: fs::read_to_string(assembly)?,
+        llvm_hints,
+        image,
+        symbols,
+        version: version.lines().next().unwrap_or_default().into(),
+    })
+}
+
+pub fn symbols(llvm_bin: &Path, image: &Path) -> Result<Symbols> {
     let nm = llvm_bin.join("llvm-nm");
-    let symbols = output(
+    Ok(output(
         Command::new(nm)
             .args(["--defined-only", "--format=posix"])
-            .arg(&image),
+            .arg(image),
     )?
     .lines()
     .filter_map(|line| {
@@ -192,14 +209,7 @@ pub fn compile(args: &Args, dir: &Path) -> Result<Build> {
             ),
         ))
     })
-    .collect();
-    Ok(Build {
-        assembly: fs::read_to_string(assembly)?,
-        llvm_hints,
-        image,
-        symbols,
-        version: version.lines().next().unwrap_or_default().into(),
-    })
+    .collect())
 }
 
 pub fn trace(

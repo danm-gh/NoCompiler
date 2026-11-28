@@ -1,6 +1,6 @@
 [package]
 name = "cargo-nocompiler"
-description = "Generate and verify NoCompiler contracts for Rust binaries"
+description = "Generate and verify NoCompiler contracts for Rust and C/C++ binaries"
 version.workspace = true
 edition.workspace = true
 default-run = "cargo-nocompiler"

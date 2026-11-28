@@ -37,6 +37,9 @@ pub struct Frame {
 
 #[derive(Default)]
 pub struct Hints {
+    pub loop_regions: BTreeMap<String, BTreeMap<usize, crate::llvm_regions::Region>>,
+    pub pointer_regions: BTreeMap<String, BTreeMap<usize, llvm_ir::PointerRegion>>,
+    pub entry_layouts: BTreeMap<String, crate::contracts::Layout>,
     pub ranges: BTreeMap<String, WordRange>,
     pub affine_results: BTreeMap<String, Expr>,
     pub affine_values: BTreeMap<String, BTreeMap<String, Expr>>,
@@ -86,11 +89,56 @@ pub fn capture(sysroot: &Path, bin: &Path, ir: &Path, dir: &Path) -> Result<Hint
             }
         }
     }
+    let evolution = String::from_utf8(evolution.stderr)?;
     Ok(Hints {
+        loop_regions: crate::llvm_regions::infer(&functions, &evolution),
+        pointer_regions: functions
+            .iter()
+            .filter_map(|(name, function)| {
+                let regions: BTreeMap<_, _> = function
+                    .parameters
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, parameter)| Some((index, parameter.region?)))
+                    .collect();
+                (!regions.is_empty()).then(|| (name.clone(), regions))
+            })
+            .collect(),
+        entry_layouts: functions
+            .iter()
+            .filter_map(|(name, function)| {
+                if !function.direct_register_abi {
+                    return None;
+                }
+                let output = match function.result {
+                    Type::Void => "void",
+                    Type::Word | Type::NarrowInteger => "word",
+                    _ => return None,
+                };
+                let args = function
+                    .parameters
+                    .iter()
+                    .map(|parameter| match parameter.ty {
+                        Type::Pointer => Some("ptr".into()),
+                        Type::Word | Type::NarrowInteger => Some("word".into()),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Some((
+                    name.clone(),
+                    crate::contracts::Layout {
+                        output: output.into(),
+                        args,
+                        is_unsafe: true,
+                    },
+                ))
+            })
+            .collect(),
+
         ranges: ranges(&ir, &scalar_returns),
         affine_results,
         affine_values,
-        trips: loop_trips(&String::from_utf8(evolution.stderr)?, &machine, &functions),
+        trips: loop_trips(&evolution, &machine, &functions),
         frames: frames(&machine),
     })
 }
