@@ -439,15 +439,37 @@ pub fn parse(sections: &Sections<'_>, endian: Endian) -> DebugInfo {
     // guess, because a wrong guess produces confident nonsense. A unit that
     // does not advance the cursor stops it too: a length field is a number
     // from the file and can say anything, including nothing.
+    let mut parsed = Vec::new();
     while !reader.is_empty() {
         let before = reader.position();
-        match unit(&mut reader, sections, endian, &mut out) {
-            Some(()) => out.units += 1,
+        match unit(&mut reader, sections, endian) {
+            Some(unit) => parsed.push(unit),
             None => break,
         }
         if reader.position() <= before {
             break;
         }
+    }
+    // A reference (`DW_FORM_ref_addr`) may name an entry of another unit, as in a
+    // program whose modules were linked before code generation, so every unit's
+    // entries are resolved against all of them.
+    let mut entries = BTreeMap::new();
+    let mut children: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let mut units = Vec::with_capacity(parsed.len());
+    for parsed in parsed {
+        let owned: Vec<usize> = parsed.entries.keys().copied().collect();
+        for (at, entry) in &parsed.entries {
+            if let Some(parent) = entry.parent {
+                children.entry(parent).or_default().push(*at);
+            }
+        }
+        entries.extend(parsed.entries);
+        units.push((parsed.unit, parsed.files, owned));
+    }
+    let mut made = BTreeMap::new();
+    for (unit, files, owned) in &units {
+        resolve_unit(&entries, &children, files, unit, owned, &mut made, &mut out);
+        out.units += 1;
     }
     if !sections.line.is_empty() {
         out.lines = lines(sections, endian);
@@ -456,13 +478,19 @@ pub fn parse(sections: &Sections<'_>, endian: Endian) -> DebugInfo {
     out
 }
 
+/// One compilation unit's entries, read but not yet resolved.
+struct ParsedUnit<'a> {
+    unit: Unit<'a>,
+    entries: BTreeMap<usize, Entry>,
+    files: Vec<String>,
+}
+
 /// One compilation unit.
-fn unit(
+fn unit<'a>(
     reader: &mut Cur<'_>,
-    sections: &Sections<'_>,
+    sections: &Sections<'a>,
     endian: Endian,
-    out: &mut DebugInfo,
-) -> Option<()> {
+) -> Option<ParsedUnit<'a>> {
     let start = reader.position();
     let mut length = reader.u32()? as u64;
     let sixty_four = length == 0xffff_ffff;
@@ -526,7 +554,13 @@ fn unit(
             continue;
         }
         let Some(abbrev) = abbrevs.get(&code) else {
-            return Some(()); // an abbreviation this unit did not declare
+            // An abbreviation this unit did not declare.
+            reader.seek(end);
+            return Some(ParsedUnit {
+                unit,
+                entries: BTreeMap::new(),
+                files: Vec::new(),
+            });
         };
         let mut entry = Entry {
             tag: abbrev.tag,
@@ -565,41 +599,49 @@ fn unit(
         stmt_list = root.unsigned(DW_AT_STMT_LIST);
     }
 
-    // Children by parent, built once. Every walk below wants them, and a scan
-    // of the whole unit per entry is what makes a large unit quadratic.
-    let mut children: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for (at, entry) in &entries {
-        if let Some(parent) = entry.parent {
-            children.entry(parent).or_default().push(*at);
-        }
-    }
-
     // `DW_AT_decl_file` and `DW_AT_call_file` index the file table of this
     // unit's own line program, so it has to be read before either can be a name.
     let files = stmt_list
         .and_then(|at| file_table(sections, endian, at as usize))
         .unwrap_or_default();
+    reader.seek(end);
+    Some(ParsedUnit {
+        unit,
+        entries,
+        files,
+    })
+}
 
+/// Resolve the functions and globals of one unit against the entries of all units.
+fn resolve_unit(
+    entries: &BTreeMap<usize, Entry>,
+    children: &BTreeMap<usize, Vec<usize>>,
+    files: &[String],
+    unit: &Unit<'_>,
+    owned: &[usize],
+    made: &mut BTreeMap<usize, TypeId>,
+    out: &mut DebugInfo,
+) {
     let mut resolver = Resolver {
-        entries: &entries,
-        children: &children,
-        files: &files,
+        entries,
+        children,
+        files,
         types: &mut out.types,
-        made: BTreeMap::new(),
-        unit: &unit,
+        made: std::mem::take(made),
+        unit,
     };
 
     // Functions and globals.
     let mut functions = Vec::new();
     let mut variables = Vec::new();
-    for (at, entry) in &entries {
+    for (at, entry) in owned.iter().filter_map(|at| Some((at, entries.get(at)?))) {
         match entry.tag {
             DW_TAG_SUBPROGRAM => {
                 if let Some(f) = resolver.function(*at, entry) {
                     functions.push(f);
                 }
             }
-            DW_TAG_VARIABLE if entry.parent.is_none_or(|p| is_unit(&entries, p)) => {
+            DW_TAG_VARIABLE if entry.parent.is_none_or(|p| is_unit(entries, p)) => {
                 if let Some(v) = resolver.variable(entry) {
                     variables.push(v);
                 }
@@ -607,15 +649,13 @@ fn unit(
             _ => {}
         }
     }
+    *made = resolver.made;
     for f in functions {
         out.functions.insert(f.low_pc, f);
     }
     for v in variables {
         out.variables.insert(v.addr, v);
     }
-
-    reader.seek(end);
-    Some(())
 }
 
 fn is_unit(entries: &BTreeMap<usize, Entry>, at: usize) -> bool {
@@ -743,19 +783,60 @@ impl Resolver<'_> {
             ..Default::default()
         };
         let mut locals = Vec::new();
+        // The out-of-line copy of an inlined function may omit parameters the code does not
+        // keep; the abstract instance lists them all, with their names and types.
+        let abstract_params: Option<Vec<(Option<String>, TypeId)>> = entry
+            .reference(DW_AT_ABSTRACT_ORIGIN)
+            .filter(|o| {
+                self.entries
+                    .get(o)
+                    .is_some_and(|e| e.tag == DW_TAG_SUBPROGRAM)
+            })
+            .map(|o| {
+                self.kids(o)
+                    .into_iter()
+                    .filter_map(|k| self.entries.get(&k).cloned())
+                    .filter(|e| e.tag == DW_TAG_FORMAL_PARAMETER)
+                    .collect::<Vec<_>>()
+            })
+            .map(|params| {
+                params
+                    .iter()
+                    .map(|p| {
+                        let ty = p
+                            .reference(DW_AT_TYPE)
+                            .and_then(|r| self.type_at(r, 0))
+                            .unwrap_or(Types::VOID);
+                        (p.string().map(str::to_string), ty)
+                    })
+                    .collect()
+            });
         for child_at in self.kids(at) {
             let Some(child) = self.entries.get(&child_at).cloned() else {
                 continue;
             };
             match child.tag {
+                DW_TAG_FORMAL_PARAMETER if abstract_params.is_some() => {
+                    if let Some(local) = self.local(&child) {
+                        locals.push(local);
+                    }
+                }
                 DW_TAG_FORMAL_PARAMETER => {
+                    // The out-of-line copy of an inlined function names its parameters'
+                    // types and names through the abstract instance.
+                    let origin = child
+                        .reference(DW_AT_ABSTRACT_ORIGIN)
+                        .and_then(|o| self.entries.get(&o));
                     let ty = child
                         .reference(DW_AT_TYPE)
+                        .or_else(|| origin?.reference(DW_AT_TYPE))
                         .and_then(|r| self.type_at(r, 0))
                         .unwrap_or(Types::VOID);
-                    signature
-                        .parameters
-                        .push((child.string().map(str::to_string), ty));
+                    let name = child
+                        .string()
+                        .or_else(|| origin?.string())
+                        .map(str::to_string);
+                    signature.parameters.push((name, ty));
                     if let Some(local) = self.local(&child) {
                         locals.push(local);
                     }
@@ -769,12 +850,19 @@ impl Resolver<'_> {
                 _ => {}
             }
         }
+        if let Some(params) = abstract_params {
+            signature.parameters = params;
+        }
         let (inlines, call_sites) = self.subtree(at);
         Some(DebugFunction {
-            name: entry.string().unwrap_or_default().to_string(),
+            // An out-of-line copy of an inlined function is named by its abstract instance.
+            name: match entry.string() {
+                Some(n) => n.to_string(),
+                None => self.origin_names(entry.reference(DW_AT_ABSTRACT_ORIGIN)).0,
+            },
             linkage_name: match entry.get(DW_AT_LINKAGE_NAME) {
                 Some(Value::String(s)) => Some(s.clone()),
-                _ => None,
+                _ => self.origin_names(entry.reference(DW_AT_ABSTRACT_ORIGIN)).1,
             },
             low_pc: low,
             size,
