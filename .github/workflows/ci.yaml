@@ -199,9 +199,16 @@ jobs:
         run: ./scripts/toolkit/check-installer.sh
 
 
-  rust-typed:
+  # The Rust-to-ELF and C-to-ELF regressions, split into shards of about equal time
+  # (scripts/ci/typed-regression-seconds.txt) that run side by side.
+  rust-typed-shard:
+    name: rust-typed (${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -220,23 +227,27 @@ jobs:
         run: |
           cargo build --locked --release -p cargo-nocompiler -p nocompiler-typed
           (cd lean && lake build NoCompiler)
-      - name: Run the Rust-to-ELF verification regressions
+      - name: Run the verification regressions
         run: |
           for tool in cargo clang jq lake ld.lld llvm-symbolizer python3 rg rustc z3; do
             if ! command -v "$tool"; then
-              echo "::error::Missing Rust-to-ELF regression dependency: $tool"
+              echo "::error::Missing verification regression dependency: $tool"
               exit 127
             fi
           done
-          for script in scripts/rust-typed-trial/check*.sh; do
-            echo "::group::$script"
-            bash "$script"
-            echo "::endgroup::"
-          done
-      - name: Run the C-to-ELF verification regressions
-        run: |
-          for script in scripts/clang-typed-trial/check*.sh; do
-            echo "::group::$script"
-            bash "$script"
-            echo "::endgroup::"
-          done
+          scripts/ci/typed-regressions.sh -j 2 -s ${{ matrix.shard }}/3 -o "$RUNNER_TEMP/regressions"
+      - name: Upload the regression logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regressions-${{ matrix.shard }}
+          path: ${{ runner.temp }}/regressions
+
+  # The required check: passes when every shard passes.
+  rust-typed:
+    if: always()
+    needs: rust-typed-shard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: test "${{ needs.rust-typed-shard.result }}" = success

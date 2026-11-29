@@ -1,11 +1,13 @@
 #!/bin/bash
 # Run the Rust-to-ELF and C-to-ELF verification regressions.
 #
-#   scripts/ci/typed-regressions.sh [-j N] [-o DIR] [SCRIPT...]
+#   scripts/ci/typed-regressions.sh [-j N] [-s I/M] [-o DIR] [SCRIPT...]
 #
 # -j N   run N scripts at once (default 4). Each script writes to its own `mktemp -d`
 #        directory, so they are independent; Lean proofs use several GB each, so keep
 #        N within the memory available.
+# -s I/M run shard I of M: the scripts are split into M sets of about equal time,
+#        using the durations in scripts/ci/typed-regression-seconds.txt (60 s if absent).
 # -o DIR write each script's log and `summary.txt` to DIR (default: a new temp dir).
 # SCRIPT run only these scripts (default: every `check*.sh` of both trials).
 #
@@ -15,11 +17,13 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 jobs=4
 out=""
-while getopts "j:o:" option; do
+shard=""
+while getopts "j:s:o:" option; do
     case $option in
         j) jobs=$OPTARG ;;
+        s) shard=$OPTARG ;;
         o) out=$OPTARG ;;
-        *) echo "usage: $0 [-j N] [-o DIR] [SCRIPT...]" >&2; exit 2 ;;
+        *) echo "usage: $0 [-j N] [-s I/M] [-o DIR] [SCRIPT...]" >&2; exit 2 ;;
     esac
 done
 shift $((OPTIND - 1))
@@ -27,6 +31,23 @@ shift $((OPTIND - 1))
 mkdir -p "$out"
 if [ $# -eq 0 ]; then
     set -- scripts/rust-typed-trial/check*.sh scripts/clang-typed-trial/check*.sh
+fi
+if [ -n "$shard" ]; then
+    # Longest first, each to the shard with the least time so far.
+    mapfile -t selected < <(python3 - "$shard" scripts/ci/typed-regression-seconds.txt "$@" <<'PY'
+import sys
+index, count = map(int, sys.argv[1].split("/"))
+known = dict(line.split() for line in open(sys.argv[2]) if line.strip())
+scripts = sorted(sys.argv[3:], key=lambda s: (-float(known.get(s, 60)), s))
+load = [0.0] * count
+for script in scripts:
+    target = load.index(min(load))
+    load[target] += float(known.get(script, 60))
+    if target == index - 1:
+        print(script)
+PY
+    )
+    set -- "${selected[@]}"
 fi
 
 run_one() {
