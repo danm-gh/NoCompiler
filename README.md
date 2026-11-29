@@ -15,7 +15,7 @@ NoCompiler is a typed RISC-V assembly language with a formally verified type che
 - **Static memory safety:** Verifies memory accesses using arithmetic constraints and memory capabilities.
 - **Composable verification:** Checked, manually proved, and trusted functions share a unified contract system.
 - **Standard toolchain compatibility:** Supports standard RISC-V assemblers and the LP64 calling convention.
-- **Verifiable compilation target**: Generates typed RISC-V assembly with automatic annotations for Rust and C/C++ functions.
+- **Verifiable compilation target**: Generates typed RISC-V assembly for Rust and C/C++ functions automatically.
 
 The grammar is in [docs/typed/syntax.md](docs/typed/syntax.md).
 
