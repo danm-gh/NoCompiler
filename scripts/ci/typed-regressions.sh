@@ -1,0 +1,47 @@
+#!/bin/bash
+# Run the Rust-to-ELF and C-to-ELF verification regressions.
+#
+#   scripts/ci/typed-regressions.sh [-j N] [-o DIR] [SCRIPT...]
+#
+# -j N   run N scripts at once (default 4). Each script writes to its own `mktemp -d`
+#        directory, so they are independent; Lean proofs use several GB each, so keep
+#        N within the memory available.
+# -o DIR write each script's log and `summary.txt` to DIR (default: a new temp dir).
+# SCRIPT run only these scripts (default: every `check*.sh` of both trials).
+#
+# Exits with 1 when any script fails. Build the release binaries and the Lean library
+# first, as in examples/rust-typed/README.md.
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)"
+jobs=4
+out=""
+while getopts "j:o:" option; do
+    case $option in
+        j) jobs=$OPTARG ;;
+        o) out=$OPTARG ;;
+        *) echo "usage: $0 [-j N] [-o DIR] [SCRIPT...]" >&2; exit 2 ;;
+    esac
+done
+shift $((OPTIND - 1))
+[ -n "$out" ] || out=$(mktemp -d)
+mkdir -p "$out"
+if [ $# -eq 0 ]; then
+    set -- scripts/rust-typed-trial/check*.sh scripts/clang-typed-trial/check*.sh
+fi
+
+run_one() {
+    local script=$1 out=$2
+    local name started status
+    name=$(basename "$(dirname "$script")")-$(basename "$script" .sh)
+    started=$(date +%s)
+    if bash "$script" > "$out/$name.log" 2>&1; then status=PASS; else status="FAIL($?)"; fi
+    echo "$name $status $(( $(date +%s) - started ))s"
+}
+export -f run_one
+
+printf '%s\n' "$@" | xargs -P "$jobs" -I{} bash -c 'run_one "$1" "$2"' _ {} "$out" \
+    | tee "$out/unsorted.txt"
+sort "$out/unsorted.txt" > "$out/summary.txt" && rm "$out/unsorted.txt"
+failed=$(grep -c " FAIL" "$out/summary.txt")
+echo "$(wc -l < "$out/summary.txt") scripts, $failed failed; logs in $out"
+[ "$failed" -eq 0 ]
