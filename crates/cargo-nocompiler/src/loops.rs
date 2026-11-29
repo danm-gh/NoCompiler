@@ -735,13 +735,24 @@ struct HeadInv {
 /// The registers at the head as `g + c` of the registers at `node`, along the path
 /// from `node` to the head that stays in the body: straight-line code, branches with a
 /// single successor in the body (the other leaves the loop), no calls.
+/// An equality test on the path that leaves the loop: the operands, in terms of the
+/// registers at the join, and whether the path continues when they are equal.
+/// For each register at the head, the join register it equals plus a constant.
+type PathRegisters = BTreeMap<Reg, (Reg, i128)>;
+
+struct Exit {
+    left: Lin,
+    right: Lin,
+    continue_if_equal: bool,
+}
+
 fn path_to_head(
     func: &Func,
     cfg: &ControlFlow,
     body: &BTreeSet<usize>,
     head: usize,
     node: usize,
-) -> Option<BTreeMap<Reg, (Reg, i128)>> {
+) -> Option<(PathRegisters, Vec<Option<Exit>>)> {
     let symbol = |r: Reg| Lin::var(Var(u32::from(r.0)));
     let mut state = State {
         regs: Reg::all()
@@ -751,6 +762,7 @@ fn path_to_head(
         words: BTreeMap::new(),
     };
     let mut at = node;
+    let mut exits = vec![];
     for _ in 0..64 {
         if at == head {
             let mut out = BTreeMap::new();
@@ -762,7 +774,7 @@ fn path_to_head(
                     out.insert(reg, (Reg(var.0 as u8), value.konst));
                 }
             }
-            return Some(out);
+            return Some((out, exits));
         }
         let instr = &func.instrs[at].instr;
         if matches!(
@@ -780,6 +792,25 @@ fn path_to_head(
         let [next] = inside[..] else {
             return None;
         };
+        if cfg.successors[at].len() > inside.len() {
+            // The path continues only on one side of this branch.
+            exits.push(match *instr {
+                Instr::Branch {
+                    op: op @ (BrOp::Beq | BrOp::Bne),
+                    rs1,
+                    rs2,
+                    target: Target::Local(target),
+                } => state
+                    .reg(rs1)
+                    .zip(state.reg(rs2))
+                    .map(|(left, right)| Exit {
+                        left,
+                        right,
+                        continue_if_equal: (op == BrOp::Beq) == (target == next),
+                    }),
+                _ => None,
+            });
+        }
         state.step(instr, None);
         at = next;
     }
@@ -1006,7 +1037,7 @@ pub fn annotate_with(
                     .min_by_key(|(_, (_, body))| body.len());
                 if let Some((&head, (_, body))) = innermost
                     && let Some(inv) = head_invs.get(&head)
-                    && let Some(path) = path_to_head(func, &cfg, body, head, node)
+                    && let Some((path, exits)) = path_to_head(func, &cfg, body, head, node)
                 {
                     let mut renamed = BTreeMap::new();
                     let mut fresh = Vec::new();
@@ -1031,16 +1062,50 @@ pub fn annotate_with(
                     if let (Some(pulled), Some(&(_, smaller))) = (pulled, measure)
                         && pulled.len() == inv.regs.len()
                     {
-                        regs.retain(|reg, _| !pulled.contains_key(reg));
-                        local.retain(|reg| !pulled.contains_key(reg));
-                        regs.extend(pulled);
-                        vars.extend(fresh.iter().map(|(_, f)| context.names.name(*f).to_owned()));
-                        bounds.extend(inv.bounds.iter().map(|b| rename(b, &renamed)));
-                        bounds.push(format!(
+                        // The head's constraints hold only on runs that reach it again, so an
+                        // exit test on the path guards them when it can be written in the
+                        // join's variables.
+                        let join_value = |e: &Lin| {
+                            e.terms
+                                .iter()
+                                .try_fold(Lin::konst(e.konst), |sum, (v, &c)| {
+                                    let reg = Reg(u8::try_from(v.0).ok()?);
+                                    sum.add(&pulled.get(&reg)?.scale(c)?)
+                                })
+                        };
+                        let guards: Vec<String> = exits
+                            .iter()
+                            .flatten()
+                            .filter_map(|exit| {
+                                let (left, right) =
+                                    (join_value(&exit.left)?, join_value(&exit.right)?);
+                                let relation = if exit.continue_if_equal { "=" } else { "!=" };
+                                Some(format!(
+                                    "{} {relation} {}",
+                                    left.display(context.names),
+                                    right.display(context.names)
+                                ))
+                            })
+                            .collect();
+                        let guard = |bound: String| {
+                            if guards.is_empty() {
+                                bound
+                            } else {
+                                format!("({}) => ({bound})", guards.join(" && "))
+                            }
+                        };
+                        let mut pulled_bounds: Vec<_> =
+                            inv.bounds.iter().map(|b| rename(b, &renamed)).collect();
+                        pulled_bounds.push(format!(
                             "{} + 1 <= {}",
                             context.names.name(smaller),
                             context.names.name(inv.measure)
                         ));
+                        regs.retain(|reg, _| !pulled.contains_key(reg));
+                        local.retain(|reg| !pulled.contains_key(reg));
+                        regs.extend(pulled);
+                        vars.extend(fresh.iter().map(|(_, f)| context.names.name(*f).to_owned()));
+                        bounds.extend(pulled_bounds.into_iter().map(guard));
                     }
                 }
                 if let Some(exit) = ensures
