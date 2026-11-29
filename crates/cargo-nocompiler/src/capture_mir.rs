@@ -592,7 +592,7 @@ impl<'tcx> Analyzer<'_, 'tcx> {
                                 &Expr::constant(offset.into()),
                                 &Expr::constant(size.into()),
                             );
-                            if size == 8 && crate::word_integer(self.place_ty(*place)) {
+                            if size == 8 && crate::word_integer(self.place_ty(*place)).is_some() {
                                 state.initialized.insert((argument, offset));
                                 if let Some(Value::Scalar(expr)) = value {
                                     state.fields.insert((argument, offset), expr);
@@ -738,7 +738,7 @@ fn summarize<'tcx>(
                 offset: Expr::default(),
                 length,
             }))
-        } else if crate::word_integer(ty) {
+        } else if crate::word_integer(ty).is_some() {
             Some(Value::Scalar(Expr::input(Input::Value(index))))
         } else {
             None

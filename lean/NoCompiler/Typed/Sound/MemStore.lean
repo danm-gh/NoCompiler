@@ -20,12 +20,35 @@ theorem eq_of_id_eq : ∀ {l : List HCap}, (l.map (·.id)).Nodup → ∀ {a b : 
     · exact absurd ⟨a, ha, he⟩ hn.1
     · exact eq_of_id_eq hn.2 ha hb he
 
-/-- A field whose 8 bytes are unchanged still holds. -/
+/-- A field lies inside its capability's range. -/
+theorem Field.holds_width {ι : Val} {m : Word → Byte} {b : BytesCap} {fd : Field}
+    (hf : Cap.Field.holds ι m b fd) : (fd.off : Int) + fd.width ≤ b.len.eval ι := by
+  unfold Cap.Field.holds at hf
+  unfold Field.width
+  split at hf
+  · rename_i hby; rw [if_pos hby]; exact_mod_cast hf.1
+  · rename_i hby; rw [if_neg hby]; exact_mod_cast hf.1
+
+/-- A field whose bytes are unchanged still holds. -/
 theorem field_congr' {ι : Val} {b : BytesCap} {fd : Field} {m m' : Word → Byte}
     (hf : Cap.Field.holds ι m b fd)
-    (hm : ∀ j < 8, m (BitVec.ofInt 64 (b.base.eval ι + fd.off) + BitVec.ofNat 64 j) =
+    (hm : ∀ j < fd.width, m (BitVec.ofInt 64 (b.base.eval ι + fd.off) + BitVec.ofNat 64 j) =
       m' (BitVec.ofInt 64 (b.base.eval ι + fd.off) + BitVec.ofNat 64 j)) :
     Cap.Field.holds ι m' b fd := by
+  unfold Cap.Field.holds at hf ⊢
+  unfold Field.width at hm
+  split at hf
+  · rename_i hby
+    rw [if_pos hby]
+    rw [if_pos hby] at hm
+    obtain ⟨k1, k2⟩ := hf
+    refine ⟨k1, ?_⟩
+    have h0 : m (BitVec.ofInt 64 (b.base.eval ι + fd.off)) = m' (BitVec.ofInt 64 (b.base.eval ι + fd.off)) := by
+      simpa using hm 0 (by decide)
+    rw [← h0]; exact k2
+  rename_i hby
+  rw [if_neg hby]
+  rw [if_neg hby] at hm
   obtain ⟨k1, k2, k3⟩ := hf
   refine ⟨k1, k2, ?_⟩
   have : read64 m' (BitVec.ofInt 64 (b.base.eval ι + fd.off)) =
@@ -50,8 +73,9 @@ theorem storeFields_sound {S : STy} {ι : Val} {b : BytesCap} {a : IExpr} {w : N
     have hd := STy.ent_sound hd hh
     simp only [Constr.holds, Constr.eval, Bool.or_eq_true, decide_eq_true_eq, IExpr.eval_add,
       IExpr.eval_lit] at hd
-    obtain ⟨k1, k2, k3⟩ := hf g hg
-    refine field_congr' ⟨k1, k2, k3⟩ (fun j hj => (writeLE_other _ _ _ _ _ ?_).symm)
+    have hwd := Field.holds_width (hf g hg)
+    have hw8 : g.width ≤ 8 := by unfold Field.width; split <;> omega
+    refine field_congr' (hf g hg) (fun j hj => (writeLE_other _ _ _ _ _ ?_).symm)
     have hF := toNat_ofInt_of (a := b.base.eval ι + g.off) (by omega) (by omega)
     have hx := toNat_add_ofNat (A := BitVec.ofInt 64 (b.base.eval ι + g.off)) (i := j) (by omega)
     rw [BitVec.toNat_sub]
@@ -69,6 +93,8 @@ theorem storeFields_sound {S : STy} {ι : Val} {b : BytesCap} {a : IExpr} {w : N
         apply BitVec.eq_of_toNat_eq
         have := toNat_ofInt_of (a := b.base.eval ι + k) (by omega) (by omega)
         omega
+      unfold Cap.Field.holds
+      rw [if_neg (by simp)]
       refine ⟨by simp only; omega, by simp only; omega, ?_⟩
       simp only; rw [hw, read64_writeLE_same]
       exact hv t rfl rfl

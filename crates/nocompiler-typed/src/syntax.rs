@@ -238,6 +238,9 @@ pub enum Mode {
 pub struct SField {
     pub off: i128,
     pub ty: SLin,
+    /// `u8(e)`: the byte at `off` is `e` (an integer in `[0, 2^8)`); otherwise `int(e)`,
+    /// the 8-byte word at `off` (decision I43).
+    pub byte: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -601,16 +604,20 @@ impl<'a> P<'a> {
             loop {
                 let off = self.num()?;
                 self.expect_p(":")?;
-                if !self.eat_kw("int") {
+                let byte = if self.eat_kw("int") {
+                    false
+                } else if self.eat_kw("u8") {
+                    true
+                } else {
                     return Err(format!(
-                        "expected 'int(e)' for a field, found {}",
+                        "expected 'int(e)' or 'u8(e)' for a field, found {}",
                         self.here()
                     ));
-                }
+                };
                 self.expect_p("(")?;
                 let ty = self.expr()?;
                 self.expect_p(")")?;
-                v.push(SField { off, ty });
+                v.push(SField { off, ty, byte });
                 if self.eat_p("}") {
                     break;
                 }

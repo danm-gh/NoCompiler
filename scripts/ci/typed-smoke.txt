@@ -1,0 +1,13 @@
+# Verification regressions run on every pull request that touches the frontend,
+# the checkers or the Lean library: one end-to-end path per frontend, rejection of
+# unchecked accesses, and the newer contract features. The full set runs by hand
+# (workflow_dispatch) or with the `full-verification` label, which takes effect on the
+# next push to the pull request.
+scripts/rust-typed-trial/check.sh
+scripts/rust-typed-trial/check-auto.sh
+scripts/rust-typed-trial/check-entry-contracts.sh
+scripts/rust-typed-trial/check-call-scope.sh
+scripts/rust-typed-trial/check-abi-panics.sh
+scripts/clang-typed-trial/check-regions.sh
+scripts/clang-typed-trial/check-closure.sh
+scripts/clang-typed-trial/check-contracts.sh

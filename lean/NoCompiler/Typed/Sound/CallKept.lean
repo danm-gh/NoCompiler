@@ -136,12 +136,13 @@ theorem Fn.kept_cap (hst : f.StructSpec) {S : STy} {s : State} {ι : Val} {Ft : 
         rw [hk] at prior
         obtain ⟨b0, b1, b2, orig, -⟩ := prior
         have hfield := orig field hf
+        have hsize := Field.holds_width hfield
+        have hw8 : field.width ≤ 8 := by unfold Field.width; split <;> omega
         refine field_congr' (old field hf) (fun j hj => ?_)
         rw [hb]
         let z := BitVec.ofInt 64 (h.base.eval ι + field.off) + BitVec.ofNat 64 j
         change s.mem z = s2.mem z
         have hz : (z.toNat : Int) = h.base.eval ι + field.off + j := by
-          obtain ⟨hsize, -, -⟩ := hfield
           have hA := toNat_ofInt_of (a := h.base.eval ι + field.off) (by omega) (by omega)
           have hj' := toNat_add_ofNat (A := BitVec.ofInt 64 (h.base.eval ι + field.off))
             (i := j) (by omega)
@@ -152,7 +153,6 @@ theorem Fn.kept_cap (hst : f.StructSpec) {S : STy} {s : State} {ι : Val} {Ft : 
           rw [if_pos (show c0.cap.guard.eval ι = true from hgι), hk]
           refine ⟨_, List.mem_singleton_self _, ?_⟩
           rw [region_mem_iff b0 b1 b2, hz]
-          obtain ⟨hsize, -, -⟩ := hfield
           omega
         rw [← hmem]
         symm

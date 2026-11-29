@@ -1,0 +1,5 @@
+// Assumed contracts for C library functions outside the checked code (`--extern-contracts`).
+// `memcpy` needs non-overlapping buffers, as in C; both are lent for the call.
+#: extern fn memcpy [d, s, n] in a0: int(d), a1: int(s), a2: u64(n) borrow d |-> bytes[n] rw, s |-> bytes[n] ro where d + n < 2^64, s + n < 2^64 out a0: int(d) stack 256
+#: extern fn memset [d, c, n] in a0: int(d), a1: int(c), a2: u64(n) borrow d |-> bytes[n] rw where d + n < 2^64 out a0: int(d) stack 256
+#: extern fn memcmp [a, b, n] in a0: int(a), a1: int(b), a2: u64(n) borrow a |-> bytes[n] ro, b |-> bytes[n] ro where a + n < 2^64, b + n < 2^64 out a0: int stack 256

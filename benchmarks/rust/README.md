@@ -22,18 +22,19 @@ contracts.
 
 ## Results
 
-| Metric | MIR | MIR + LLVM |
+| Metric | MIR | MIR + `--infer-type-invariants` |
 | --- | ---: | ---: |
-| Lean proved without external assumptions | 17 / 40 (42.5%) | 17 / 40 (42.5%) |
-| Lean proved with external assumptions | 2 / 40 | 2 / 40 |
-| Rejected | 15 / 40 | 15 / 40 |
-| Unsupported | 6 / 40 | 6 / 40 |
-| Suite wall time (3 workers) | 156.67 s | 157.03 s |
-| Median checker pipeline per run | 2.41 s | 2.40 s |
+| Lean proved without external assumptions | 22 / 40 (55.0%) | 26 / 40 (65.0%) |
+| Lean proved with external assumptions | 5 / 40 | 5 / 40 |
+| Rejected | 10 / 40 | 6 / 40 |
+| Unsupported | 3 / 40 | 3 / 40 |
+| Suite wall time (3 workers, both settings at once) | 212.85 s | 223.41 s |
+| Median checker pipeline per run | 9.05 s | 10.81 s |
 
-The two settings agreed on every verdict. Of the 34 OSS targets, 13
-(38.2%) were proved without external assumptions. The [full report](results/full-40-timing.json)
-records one run per setting and includes per-target verdicts and timings.
+Of the 34 OSS targets, 18 (52.9%) and 22 (64.7%) were proved without external
+assumptions. The [full report](results/full-40-2026-11-29.json) records one run
+per setting with per-target verdicts, failure classes and timings. The
+[previous report](results/full-40-timing.json) is the baseline before these rules.
 
 The [candidate screening](results/screening-2026-11-28.json) found 78 crates
 with both an explicit `unsafe` block in their source and a successful RV64

@@ -665,12 +665,24 @@ theorem capSub_sound {T : TokEnv} {ι : Val} {F : TokFp} {S : STy} {θ : Subst} 
       refine ⟨by omega, by omega, by omega, ?_, hU⟩
       intro fd hfd
       obtain ⟨g, hg, hgo⟩ := hfs fd hfd
-      obtain ⟨ho, heq⟩ := hgo
-      have := entEqMod_sound heq hh
-      obtain ⟨k1, k2, k3⟩ := hf g hg
-      refine ⟨by rw [← ho]; omega, by rw [← ho, ← e1]; exact k2, ?_⟩
-      rw [← ho, ← e1]
-      exact (k3.congr' (by simpa using this))
+      obtain ⟨⟨ho, hby⟩, heq⟩ := hgo
+      have hgf := hf g hg
+      unfold Cap.Field.holds at hgf ⊢
+      cases hfb : fd.byte
+      · simp only [hfb, Bool.false_eq_true, if_false] at hby heq ⊢
+        simp only [hby, Bool.false_eq_true, if_false] at hgf
+        have := entEqMod_sound heq hh
+        obtain ⟨k1, k2, k3⟩ := hgf
+        refine ⟨by rw [← ho]; omega, by rw [← ho, ← e1]; exact k2, ?_⟩
+        rw [← ho, ← e1]
+        exact (k3.congr' (by simpa using this))
+      · simp only [hfb, if_true] at hby heq ⊢
+        simp only [hby, if_true] at hgf
+        have := ent_sound heq hh
+        simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_subst] at this
+        obtain ⟨k1, k2⟩ := hgf
+        refine ⟨by rw [← ho]; omega, ?_⟩
+        rw [← ho, ← e1, k2, this]
     · rename_i t t' hb hb'
       simp at hk; subst hk; simp only [hb] at hv; simp only [hb']; exact hv
     · cases hk

@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "target": "riscv64-unknown-none-elf",
+  "runs": [
+    {
+      "id": "buffers",
+      "sources": ["src/buffers.c"],
+      "category": "buffer",
+      "targets": ["sum_words", "fill_words", "copy_words", "max_word", "find_byte", "rfind_byte",
+                  "count_zero", "bounded_strlen", "binary_search", "unchecked_get"],
+      "expected_rejections": ["unchecked_get"]
+    },
+    {
+      "id": "containers",
+      "sources": ["src/containers.c"],
+      "category": "container",
+      "flags": ["--infer-type-invariants"],
+      "targets": ["vec_push", "vec_get", "vec_last", "vec_sum", "ring_push", "ring_pop"]
+    },
+    {
+      "id": "codecs",
+      "sources": ["src/codecs.c"],
+      "category": "codec",
+      "targets": ["adler32", "parse_hex", "parse_decimal", "to_hex", "fnv1a"]
+    }
+  ]
+}

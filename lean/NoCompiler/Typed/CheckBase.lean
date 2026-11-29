@@ -706,7 +706,8 @@ def capSub (S : STy) (θ : Subst) (c c' : HCap) : Bool :=
   | .bytes b, .bytes b' =>
     b.mode == b'.mode && b.heap == b'.heap &&
     S.ent (.eq b.base (b'.base.subst θ)) && S.ent (.eq b.len (b'.len.subst θ)) &&
-    b'.fields.all fun f' => b.fields.any fun g => g.off == f'.off && S.entEqMod g.ty (f'.ty.subst θ)
+    b'.fields.all fun f' => b.fields.any fun g => g.off == f'.off && g.byte == f'.byte &&
+      (if f'.byte then S.ent (.eq g.ty (f'.ty.subst θ)) else S.entEqMod g.ty (f'.ty.subst θ))
   | .token t, .token t' => t == t'
   | _, _ => false
 
@@ -766,6 +767,9 @@ structure Fn where
   /-- Bit counts `k` for which an `xor` result also gets `2^k ∣ x ⇔ 2^k ∣ a − b` (the
       xor-then-mask idiom, I23). A hint from the record; sound for any list (U). -/
   xorBits : List Nat := []
+  /-- Bit counts `k` at which an `or` is tried as a sum of operands with disjoint bits
+      (`disjLow`, I43). A hint from the record; sound for any list. -/
+  orAddBits : List Nat := []
   /-- Certificates for the entry edge's entailments (`initTy`'s `CertMode`). -/
   entryCerts : CertMode := .search
   /-- The functions it calls: entry address and signature (each must meet it; `check_sound`'s
@@ -860,8 +864,15 @@ def edge (k : Option Nat) (S : STy) (k' : Nat) : Bool :=
       match e'.asVar with
       | some y => if S.reg r == some e' then none else some y
       | none => none
+    -- a variable `edgeOk` forbids binding is left alone: a register whose expression only
+    -- differs syntactically (an unnormalised `sub`) still matches by entailment
+    let bindable (x : Var) : Bool := !f.protectedVars.contains x &&
+      f.loops.all fun K =>
+        (match k with
+         | some k => !(f.inside K k && f.inside K k' && !(back && K.head == k'))
+         | none => true) || !K.meas.vars.contains x
     let nv := (if back then ((f.loopAt k').map (·.vars)).getD [] else []) ++
-      (S'.vars.filter (fun x => !sv.contains x)).eraseDups ++ changed.eraseDups
+      (S'.vars.filter (fun x => !sv.contains x)).eraseDups ++ (changed.filter bindable).eraseDups
     f.edgeOk k S S' k' (S.instantiate S' nv)
 
 /-! ### The rules -/

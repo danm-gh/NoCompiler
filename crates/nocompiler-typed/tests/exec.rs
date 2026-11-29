@@ -505,8 +505,8 @@ impl Machine<'_> {
     }
 }
 
-/// (base, length, mode, fields) of one capability's memory.
-type Layout = (u64, u64, Mode, BTreeMap<i128, Lin>);
+/// (base, length, mode, fields, byte fields) of one capability's memory.
+type Layout = (u64, u64, Mode, BTreeMap<i128, Lin>, BTreeMap<i128, Lin>);
 
 /// Samples a valuation and memory layout for `s`; `None` if the signature is outside
 /// what this tester handles or no sample satisfies it.
@@ -559,6 +559,7 @@ fn sample(
                 len,
                 mode,
                 fields,
+                u8s,
                 ..
             } = &c.kind
             else {
@@ -569,7 +570,8 @@ fn sample(
                 0 => rng.below(16),
                 _ => 0,
             };
-            let a = match fixed.get(&b) {
+            // capabilities with the same base (a header and its body) share the address
+            let a = match fixed.get(&b).or(v.get(&b)) {
                 Some(x) => *x as u64,
                 None => {
                     let a = next_area + mis;
@@ -583,7 +585,7 @@ fn sample(
             if !(0..=1 << 20).contains(&n) {
                 continue 'try_;
             }
-            layout.push((a, n as u64, *mode, fields.clone()));
+            layout.push((a, n as u64, *mode, fields.clone(), u8s.clone()));
             next_area += 0x100_0000;
         }
         // pointers into a capability: a parameter used in no range may be re-drawn as
@@ -601,7 +603,7 @@ fn sample(
         if !layout.is_empty() {
             for p in &s.params {
                 if !in_ranges.contains(p) && rng.below(2) == 0 {
-                    let (a, n, _, _) = layout[rng.below(layout.len() as u64) as usize];
+                    let (a, n, _, _, _) = layout[rng.below(layout.len() as u64) as usize];
                     v.insert(*p, (a + rng.below(n + 1)) as i128);
                 }
             }
@@ -611,11 +613,14 @@ fn sample(
             continue;
         }
         // fields must lie inside and be aligned (D2)
-        for (a, n, _, f) in &layout {
+        for (a, n, _, f, u) in &layout {
             for k in f.keys() {
                 if *k + 8 > *n as i128 || (*a as i128 + k) % 8 != 0 {
                     continue 'try_;
                 }
+            }
+            if u.keys().any(|k| *k + 1 > *n as i128) {
+                continue 'try_;
             }
         }
         return Some((v, layout));
@@ -672,7 +677,7 @@ fn run_case(
     for x in m.regs.iter_mut().skip(1) {
         *x = rng.next();
     }
-    for (a, n, mode, fields) in &layout {
+    for (a, n, mode, _, _) in &layout {
         m.regions.push(Region {
             lo: *a,
             hi: a + n,
@@ -682,9 +687,16 @@ fn run_case(
             let b = rng.next() as u8;
             m.mem.insert(a + j, b);
         }
+    }
+    // fields after every capability's random bytes: capabilities may overlap
+    for (a, _, _, fields, bytes) in &layout {
         for (k, e) in fields {
             let x = eval_lin(e, &v).ok_or("field of an unsampled variable")?;
             m.store((*a as i128 + k) as u64, 8, x.rem_euclid(TWO64) as u64);
+        }
+        for (k, e) in bytes {
+            let x = eval_lin(e, &v).ok_or("byte field of an unsampled variable")?;
+            m.mem.insert((*a as i128 + k) as u64, x as u8);
         }
     }
     let sp: u64 = 0x7000_0000;

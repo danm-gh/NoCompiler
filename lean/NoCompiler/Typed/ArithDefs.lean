@@ -87,6 +87,17 @@ def xorBitFact (k : Nat) (x : Var) (a b : IExpr) : Constr :=
   .or (.and (.dvd (2 ^ k) (.var x)) (.dvd (2 ^ k) (a.sub b)))
     (.and (.not (.dvd (2 ^ k) (.var x))) (.not (.dvd (2 ^ k) (a.sub b))))
 
+/-- `2^k ∣ x ⇔ 2^k ∣ a ∧ 2^k ∣ b`, for `x = a or b`: the low bits of an or are zero
+    exactly when both operands' are (the or-then-mask alignment test, I41). -/
+def orBitFact (k : Nat) (x : Var) (a b : IExpr) : Constr :=
+  .or (.and (.dvd (2 ^ k) (.var x)) (.and (.dvd (2 ^ k) a) (.dvd (2 ^ k) b)))
+    (.and (.not (.dvd (2 ^ k) (.var x))) (.not (.and (.dvd (2 ^ k) a) (.dvd (2 ^ k) b))))
+
+/-- `2^k ∣ a` and `0 ≤ b < 2^k`: the bits of `a` and `b` are disjoint, so `a or b = a + b`
+    (I43). -/
+def disjLow (k : Nat) (a b : IExpr) : Constr :=
+  .and (.dvd (2 ^ k) a) (.and (.le (.lit 0) b) (.lt b (.lit (2 ^ k))))
+
 /-- `xorBitFact` with the difference given: `2^k ∣ y ⇔ 2^k ∣ d`. -/
 def xorBitFactD (k : Nat) (y : Var) (d : IExpr) : Constr :=
   .or (.and (.dvd (2 ^ k) (.var y)) (.dvd (2 ^ k) d))
@@ -110,6 +121,14 @@ def boundFacts (x : Var) (b : Int) : List Constr := [.le (.lit 0) (.var x), .le 
 
 /-- `0 ≤ e ≤ 1`. -/
 def isBit (e : IExpr) : Constr := .and (.le (.lit 0) e) (.le e (.lit 1))
+
+/-- `e` is a mask, `−1` or `0` (as `seqz` then `addi −1` gives it). -/
+def isMask (e : IExpr) : Constr := .and (.le (.lit (-1)) e) (.le e (.lit 0))
+
+/-- `x = m and e` for a mask `m`: `0` when `m = 0`, `e` (mod 2^64) when `m = −1` (I42). -/
+def selFact (x : Var) (m e : IExpr) : Constr :=
+  .or (.and (.eq m (.lit 0)) (.eq (.var x) (.lit 0)))
+    (.and (.eq m (.lit (-1))) (Constr.eqMod (.var x) e))
 
 /-- `a = b` says `x = c` for a constant `c ∈ {0, 1}`: `a − b` is `±(x − c)` in normal form. -/
 def eqPinsBit (x : Var) (a b : IExpr) : Bool :=

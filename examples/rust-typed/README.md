@@ -43,7 +43,7 @@ work.
 The Rust binary in `crates/cargo-nocompiler` captures argument and return layouts during compilation,
 generates entry contracts, and checks the resulting linked RV64 ELF.
 It supports a selected binary and named functions or compiled instances.
-Supported inputs include register-sized integers, thin raw pointers,
+Supported inputs include integers passed in one register, thin raw pointers,
 references to integers and integer arrays, and slices of those element types.
 A raw pointer contributes a register value. Accesses in the emitted code
 can generate explicit caller obligations for that pointer.
@@ -167,12 +167,11 @@ initialized by the callee and read by the caller on a linked RV64 image.
 
 ## LLVM-derived candidates
 
-Pass `--llvm-hints` to also emit the optimized LLVM IR and run pinned LLVM
-`opt` and `llc`. This produces `rustc.ll`, `llvm-scev.txt`, and
-`llvm-machine.mir`. The tool reads LLVM functions, SSA operands, and block
+Pass `--llvm-hints` to also run pinned LLVM `llc` on the optimized IR in
+`rustc.ll`. This produces `llvm-machine.mir`. The tool reads LLVM functions, SSA operands, and block
 successors through the pinned LLVM C API. It reads Machine IR function and
-frame records as YAML. ScalarEvolution's text report still supplies trip
-count candidates for the diagnostics. Symbolic counts naming an argument
+frame records as YAML. Trip count candidates for the diagnostics come from
+loop recurrences computed on the LLVM IR. Symbolic counts naming an argument
 are associated with the integer ABI register using the structured LLVM
 signature. Loop annotations use RV64 branch predicates and register
 transitions, including with LLVM hints disabled.
@@ -410,6 +409,10 @@ clauses automatically for nonzero-sized integer and integer-array pointees.
 The probe covers ownership transfer and dropping a box through the allocator.
 Other allocator types and dynamically sized or zero-sized pointees are
 outside these rules.
+
+Further features (type invariants, loop templates, calls that never return,
+dependency callees, failure classes) are described in
+[docs/typed/frontend.md](../../docs/typed/frontend.md).
 
 ## Automatic proof coverage
 

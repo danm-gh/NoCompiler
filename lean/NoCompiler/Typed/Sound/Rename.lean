@@ -66,31 +66,66 @@ theorem lookup_some_of_mem {α β : Type} [BEq α] [LawfulBEq α] {l : List (α 
       · cases e; simp at hne
       · exact ih h
 
+/-- A byte field `byteAt` finds is a held capability's field. -/
+theorem Fn.byteAt_maxVar {S : STy} {a t : IExpr} (h : Fn.byteAt S a = some t) :
+    t.maxVar ≤ S.maxVar := by
+  unfold Fn.byteAt at h
+  obtain ⟨c, hc, hct⟩ := List.exists_of_findSome?_eq_some h
+  split at hct
+  · rename_i b _ hk
+    cases hko : Fn.constOff a b.base with
+    | none => simp [hko] at hct
+    | some k =>
+      simp only [hko, Option.bind_some, Option.map_eq_some_iff] at hct
+      obtain ⟨g, hgf, rfl⟩ := hct
+      have h1 := foldr_max_le (fun f : Field => f.ty.maxVar) _ g (List.mem_of_find?_eq_some hgf)
+      have h2 := STy.le_maxVar_cap hc
+      rw [STy.capMaxVar_bytes hk] at h2
+      omega
+  · cases hct
+
 theorem Fn.callInst_spec {S : STy} {g : Sig} {θ : Subst} (h : Fn.callInst S g = some θ) :
     (∀ p ∈ θ, p.1 ∈ g.params ∧ p.2.maxVar ≤ S.maxVar) ∧ (∀ y ∈ g.params, ∃ e, θ.lookup y = some e) := by
   unfold Fn.callInst at h
   obtain ⟨hlen, hget⟩ := mapM_some h
+  have elem : ∀ y p, (match Fn.callInst0 S g y with
+      | some e => some (y, e)
+      | none => (Fn.fieldInst S g y).map fun e => (y, e)) = some p →
+      p.1 = y ∧ p.2.maxVar ≤ S.maxVar := by
+    intro y p hp
+    split at hp
+    · rename_i e he
+      simp only [Option.some.injEq] at hp; subst hp
+      refine ⟨rfl, ?_⟩
+      unfold Fn.callInst0 at he
+      split at he
+      · exact STy.reg_maxVar he
+      · simp only [Option.map_eq_some_iff] at he
+        obtain ⟨c, -, rfl⟩ := he
+        simp [IExpr.maxVar, IExpr.lit]
+    · simp only [Option.map_eq_some_iff] at hp
+      obtain ⟨e, he, rfl⟩ := hp
+      refine ⟨rfl, ?_⟩
+      unfold Fn.fieldInst at he
+      obtain ⟨bc, -, hbc⟩ := List.exists_of_findSome?_eq_some he
+      split at hbc
+      · obtain ⟨fl, -, hfl⟩ := List.exists_of_findSome?_eq_some hbc
+        split at hfl
+        · exact Fn.byteAt_maxVar hfl
+        · cases hfl
+      · cases hbc
   constructor
   · intro p hp
     obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hp
-    have := hget i (by omega) hi
-    split at this
-    · simp only [Option.map_eq_some_iff] at this
-      obtain ⟨e, he, hpe⟩ := this
-      rw [← hpe]; exact ⟨List.getElem_mem _, STy.reg_maxVar he⟩
-    · simp only [Option.map_eq_some_iff] at this
-      obtain ⟨c, -, hpe⟩ := this
-      rw [← hpe]; exact ⟨List.getElem_mem _, by simp [IExpr.lit, IExpr.maxVar]⟩
+    obtain ⟨h1, h2⟩ := elem _ _ (hget i (by omega) hi)
+    exact ⟨h1 ▸ List.getElem_mem _, h2⟩
   · intro y hy
     obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hy
-    have := hget i hi (by omega)
-    split at this
-    · simp only [Option.map_eq_some_iff] at this
-      obtain ⟨e, -, hpe⟩ := this
-      exact lookup_some_of_mem (b := e) (by rw [hpe]; exact List.getElem_mem _)
-    · simp only [Option.map_eq_some_iff] at this
-      obtain ⟨c, -, hpe⟩ := this
-      exact lookup_some_of_mem (b := IExpr.lit c) (by rw [hpe]; exact List.getElem_mem _)
+    have hb : i < θ.length := by omega
+    obtain ⟨h1, -⟩ := elem _ _ (hget i hi hb)
+    refine lookup_some_of_mem (b := θ[i].2) ?_
+    have : (g.params[i], θ[i].2) = θ[i] := by rw [← h1]
+    rw [this]; exact List.getElem_mem _
 
 /-- After the call, the callee's `out` variables are the renamed fresh ones. -/
 theorem eval_rename {θ : Subst} {S : STy} {g : Sig}
@@ -182,11 +217,21 @@ theorem Cap.restoreFields_valid {T : TokEnv} {ι : Val} {F F' : TokFp} {m : Word
   · have hm' : ∃ orig ∈ r.fields, { orig with off := offset + orig.off } = field :=
       List.mem_map.1 hm
     obtain ⟨orig, hmOrig, rfl⟩ := hm'
-    obtain ⟨hsize, halign, hvalue⟩ := (hp hg).2.2.2.1 orig hmOrig
-    simp only [Cap.Field.holds, Int.natCast_add] at hsize halign hvalue ⊢
-    rw [hb] at halign hvalue
-    rw [Int.add_assoc] at halign hvalue
-    exact ⟨by omega, halign, hvalue⟩
+    have ho := (hp hg).2.2.2.1 orig hmOrig
+    unfold Cap.Field.holds at ho ⊢
+    simp only [Int.natCast_add] at ho ⊢
+    split at ho
+    · rename_i hby
+      rw [if_pos hby]
+      obtain ⟨hsize, hvalue⟩ := ho
+      rw [hb, Int.add_assoc] at hvalue
+      exact ⟨by omega, hvalue⟩
+    · rename_i hby
+      rw [if_neg hby]
+      obtain ⟨hsize, halign, hvalue⟩ := ho
+      rw [hb] at halign hvalue
+      rw [Int.add_assoc] at halign hvalue
+      exact ⟨by omega, halign, hvalue⟩
   · exact old field (List.mem_filter.1 hm).1
 
 theorem Fn.borrowFieldOffset_facts {held returned : BytesCap} {c : Cap} {offset : Nat}

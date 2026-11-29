@@ -48,9 +48,18 @@ fn lean_formula(f: &Formula) -> String {
 }
 
 fn lean_fields(fs: &BTreeMap<i128, Lin>) -> String {
+    lean_fields_u8(fs, &BTreeMap::new())
+}
+
+/// Word fields, then byte fields (I43).
+fn lean_fields_u8(fs: &BTreeMap<i128, Lin>, u8s: &BTreeMap<i128, Lin>) -> String {
     let v: Vec<String> = fs
         .iter()
-        .map(|(k, e)| format!("⟨{k}, {}⟩", lean_lin(e)))
+        .map(|(k, e)| format!("⟨{k}, {}, false⟩", lean_lin(e)))
+        .chain(
+            u8s.iter()
+                .map(|(k, e)| format!("⟨{k}, {}, true⟩", lean_lin(e))),
+        )
         .collect();
     format!("[{}]", v.join(", "))
 }
@@ -64,12 +73,13 @@ fn lean_kind(k: &CapKind) -> String {
             mode,
             heap,
             fields,
+            u8s,
         } => format!(
             ".bytes {{ base := {}, len := {}, mode := {}, heap := {heap}, fields := {} }}",
             lean_lin(base),
             lean_lin(len),
             if *mode == Mode::Rw { ".rw" } else { ".ro" },
-            lean_fields(fields)
+            lean_fields_u8(fields, u8s)
         ),
     }
 }
@@ -256,12 +266,14 @@ fn ren_cap(c: &SigCap, m: &BTreeMap<crate::lin::Var, Lin>) -> SigCap {
             mode,
             heap,
             fields,
+            u8s,
         } => CapKind::Bytes {
             base: ren_lin(base, m),
             len: ren_lin(len, m),
             mode: *mode,
             heap: *heap,
             fields: fields.iter().map(|(k, e)| (*k, ren_lin(e, m))).collect(),
+            u8s: u8s.iter().map(|(k, e)| (*k, ren_lin(e, m))).collect(),
         },
         k => k.clone(),
     };
@@ -333,12 +345,16 @@ fn pin_state(st: &State, m: &BTreeMap<crate::lin::Var, Lin>) -> State {
     for c in &mut out.caps {
         c.guard = f(&c.guard);
         if let CapKind::Bytes {
-            base, len, fields, ..
+            base,
+            len,
+            fields,
+            u8s,
+            ..
         } = &mut c.kind
         {
             *base = l(base);
             *len = l(len);
-            for v in fields.values_mut() {
+            for v in fields.values_mut().chain(u8s.values_mut()) {
                 *v = l(v);
             }
         }
@@ -390,6 +406,7 @@ pub fn exported_sig_used(
                 mode: Mode::Ro,
                 heap: false,
                 fields: sd.fields.clone(),
+                u8s: BTreeMap::new(),
             },
             out_fields: None,
         });
@@ -418,12 +435,16 @@ pub fn used_syms(
         }
         for c in s.borrow.iter().chain(&s.take).chain(&s.give) {
             if let CapKind::Bytes {
-                base, len, fields, ..
+                base,
+                len,
+                fields,
+                u8s,
+                ..
             } = &c.kind
             {
                 lin_vars(base);
                 lin_vars(len);
-                fields.values().for_each(&mut lin_vars);
+                fields.values().chain(u8s.values()).for_each(&mut lin_vars);
             }
         }
         let mut fv = BTreeSet::new();
@@ -909,6 +930,10 @@ pub fn to_lean_text(
             let kb: Vec<String> = ex.xor_bits.iter().map(|k| k.to_string()).collect();
             let _ = writeln!(o, "  xorBits := [{}]", kb.join(", "));
         }
+        if !ex.or_add_bits.is_empty() {
+            let kb: Vec<String> = ex.or_add_bits.iter().map(|k| k.to_string()).collect();
+            let _ = writeln!(o, "  orAddBits := [{}]", kb.join(", "));
+        }
         // with --image: each auipc %pcrel_hi's L is the linker's %pcrel_lo value, so the
         // register is the exact literal pc + (hi << 12) the Lean checker computes (T's ask b)
         let mut fpins = pins.clone();
@@ -960,6 +985,28 @@ pub fn to_lean_text(
                             Formula::and(vec![
                                 Formula::negate(Formula::Dvd(m, x)),
                                 Formula::negate(Formula::Dvd(m, d.clone())),
+                            ]),
+                        ]),
+                    ));
+                }
+            }
+            // or then mask (I41): `2^k ∣ x ⇔ 2^k ∣ a ∧ 2^k ∣ b`, in the Lean or rule's form
+            for (v, a, b) in &ex.or_defs {
+                if !(live.contains(v) && a.vars().chain(b.vars()).all(|y| live.contains(&y))) {
+                    continue;
+                }
+                for k in &ex.xor_bits {
+                    let m = 1i128 << k;
+                    let x = Formula::Dvd(m, Lin::var(*v));
+                    let both =
+                        Formula::And(vec![Formula::Dvd(m, a.clone()), Formula::Dvd(m, b.clone())]);
+                    t.facts.push((
+                        u32::MAX,
+                        Formula::Or(vec![
+                            Formula::And(vec![x.clone(), both.clone()]),
+                            Formula::And(vec![
+                                Formula::Not(Box::new(x)),
+                                Formula::Not(Box::new(both)),
                             ]),
                         ]),
                     ));
@@ -1329,9 +1376,11 @@ fn j_kind(k: &CapKind) -> Value {
             mode,
             heap,
             fields,
+            u8s,
         } => json!({"bytes": {
             "base": j_lin(base), "len": j_lin(len), "mode": if *mode == Mode::Rw { "rw" } else { "ro" }, "heap": heap,
             "fields": fields.iter().map(|(k, e)| json!({"off": k.to_string(), "ty": j_lin(e)})).collect::<Vec<_>>(),
+            "u8": u8s.iter().map(|(k, e)| json!({"off": k.to_string(), "ty": j_lin(e)})).collect::<Vec<_>>(),
         }}),
     }
 }

@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.MemAccess
+import NoCompiler.Typed.Sound.MemStore
 
 /-
 Lemma 5 (loads).
@@ -6,6 +6,114 @@ Lemma 5 (loads).
 namespace NoCompiler.Typed
 
 variable {f : Fn} {T : TokEnv} {P : Perm} {s0 : State} {ι0 : Val}
+
+/-- A held capability gains a field that holds (under its guard) in the current memory. -/
+theorem Inv.addField {S : STy} {s : State} {ι : Val} {F : TokFp} (hI : Inv f T P s0 ι0 S s ι F)
+    {c : HCap} (hc : c ∈ S.caps) {b : BytesCap} (hk : c.cap.kind = .bytes b) {fd : Field}
+    (hfd : c.cap.guard.eval ι = true → Cap.Field.holds ι s.mem b fd) :
+    Inv f T P s0 ι0 { S with caps := S.caps.map fun d =>
+      if d.id == c.id then { d with cap := { d.cap with kind := .bytes { b with fields := fd :: b.fields } } }
+      else d } s ι F := by
+  let upd : HCap → HCap := fun d => if d.id == c.id then
+    { d with cap := { d.cap with kind := .bytes { b with fields := fd :: b.fields } } } else d
+  have hupd : ∀ d ∈ S.caps, (upd d).id = d.id ∧ (upd d).cap.exclusive = d.cap.exclusive ∧
+      (∀ x, (upd d).cap.fp ι F x ↔ d.cap.fp ι F x) := by
+    intro d hd
+    by_cases hdc : d.id = c.id
+    · have : d = c := eq_of_id_eq hI.ids hd hc hdc
+      subst this
+      simp only [upd, hdc, beq_self_eq_true, ite_true]
+      refine ⟨by simp, by simp [Cap.exclusive, hk], fun x => ?_⟩
+      simp [Cap.fp, Cap.regions, hk, BytesCap.region]
+    · simp [upd, hdc]
+  refine ⟨hI.facts, hI.regs, hI.prot, ?_, ?_, ?_, ?_, ?_, hI.sp, hI.live, hI.depth, hI.slots,
+    hI.stackW, hI.spAl, hI.stackLe⟩
+  · intro d' hd'
+    obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hd'
+    by_cases hdc : d.id = c.id
+    · have : d = c := eq_of_id_eq hI.ids hd hc hdc
+      subst this
+      simp only [hdc, beq_self_eq_true, ite_true]
+      have hv := hI.valid d hd
+      unfold Cap.valid at hv ⊢
+      intro hg
+      have hv := hv hg
+      rw [hk] at hv
+      obtain ⟨h0, h1, h2, hf, hu⟩ := hv
+      exact ⟨h0, h1, h2, List.forall_mem_cons.2 ⟨hfd hg, hf⟩, by simpa [BytesCap.region] using hu⟩
+    · simp only [hdc, beq_iff_eq, ite_false]
+      exact hI.valid d hd
+  · intro c1 hc1 d1 hd1 hne hex1 x hx hy
+    obtain ⟨c0, hc0, rfl⟩ := List.mem_map.1 hc1
+    obtain ⟨d0, hd0, rfl⟩ := List.mem_map.1 hd1
+    obtain ⟨i1, e1, f1⟩ := hupd c0 hc0
+    obtain ⟨i2, -, f2⟩ := hupd d0 hd0
+    exact hI.sep c0 hc0 d0 hd0 (by rw [← i1, ← i2]; exact hne) (e1 ▸ hex1) x ((f1 x).1 hx) ((f2 x).1 hy)
+  · intro c1 hc1 x hx
+    obtain ⟨c0, hc0, rfl⟩ := List.mem_map.1 hc1
+    exact hI.stack c0 hc0 x (((hupd c0 hc0).2.2 x).1 hx)
+  · intro c1 hc1 x hx
+    obtain ⟨c0, hc0, rfl⟩ := List.mem_map.1 hc1
+    obtain ⟨-, e1, f1⟩ := hupd c0 hc0
+    obtain ⟨r1, r2⟩ := hI.perm c0 hc0 x ((f1 x).1 hx)
+    exact ⟨r1, fun h => r2 (e1 ▸ h)⟩
+  · have : (S.caps.map upd).map (·.id) = S.caps.map (·.id) := by
+      rw [List.map_map]; exact List.map_congr_left (fun d hd => (hupd d hd).1)
+    simp only; rw [this]; exact hI.ids
+
+/-- `addByte` keeps the invariant when the new byte field holds. -/
+theorem Fn.addByte_inv {S : STy} {s : State} {ι : Val} {F : TokFp} (hI : Inv f T P s0 ι0 S s ι F)
+    {op : LdOp} {c : HCap} (hc : c ∈ S.caps) {a : IExpr} {x : Var}
+    (hfield : ∀ b k, op = .lbu → c.cap.kind = .bytes b → Fn.constOff a b.base = some k →
+      Cap.Field.holds ι s.mem b { off := k, ty := .var x, byte := true }) :
+    Inv f T P s0 ι0 (Fn.addByte S op c a x) s ι F := by
+  unfold Fn.addByte
+  split
+  · rename_i b hk
+    split
+    · split
+      · rename_i k hko
+        exact hI.addField hc hk (fun _ => hfield b k rfl hk hko)
+      · exact hI
+    · exact hI
+  · exact hI
+
+/-- A byte field found by `byteAt` is the byte at the address. -/
+theorem byteAt_sound {S : STy} {s : State} {ι : Val} {F : TokFp} (hI : Inv f T P s0 ι0 S s ι F)
+    {a t : IExpr} (h : Fn.byteAt S a = some t) {A : Word} (hA : (A.toNat : Int) = a.eval ι) :
+    HasInt ι (read8 s.mem A) t := by
+  unfold Fn.byteAt at h
+  obtain ⟨c, hc, hct⟩ := List.exists_of_findSome?_eq_some h
+  split at hct
+  · rename_i b hg hk
+    cases hko : Fn.constOff a b.base with
+    | none => simp [hko] at hct
+    | some k =>
+      simp only [hko, Option.bind_some, Option.map_eq_some_iff] at hct
+      obtain ⟨g, hgf, rfl⟩ := hct
+      have hgm := List.mem_of_find?_eq_some hgf
+      have hgp := List.find?_some hgf
+      simp only [Bool.and_eq_true, beq_iff_eq] at hgp
+      have hv := hI.valid c hc
+      unfold Cap.valid at hv
+      have hv := hv (by rw [hg]; rfl)
+      rw [hk] at hv
+      obtain ⟨h0, h1, h2, hf, -⟩ := hv
+      have hfd := hf g hgm
+      unfold Cap.Field.holds at hfd
+      rw [if_pos hgp.2] at hfd
+      obtain ⟨k1, k2⟩ := hfd
+      have hco := constOff_sound hko ι
+      have hw : BitVec.ofInt 64 (b.base.eval ι + g.off) = A := by
+        apply BitVec.eq_of_toNat_eq
+        have := toNat_ofInt_of (a := b.base.eval ι + g.off) (by omega) (by omega)
+        omega
+      rw [hw] at k2
+      unfold HasInt read8
+      have hb := (s.mem A).isLt
+      simp only [readLE, Nat.mul_zero, Nat.add_zero, BitVec.toNat_ofNat]
+      rw [Nat.mod_eq_of_lt (by omega), ← k2]
+  · cases hct
 
 /-- Lemma 5. -/
 theorem Fn.load_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : STy} {s : State}
@@ -31,7 +139,7 @@ theorem Fn.load_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : S
     simp only [exec, if_pos haligned]
     refine ⟨_, rfl, ?_⟩
     split at hl
-    · -- a field
+    · -- a field: the word at a word field, or the byte at a byte field
       rename_i t ht
       simp only [Option.pure_def, Option.some.injEq] at hl; subst hl
       refine ⟨ι1, g0, hI1.exact hrd ?_ _, by simp⟩
@@ -44,25 +152,59 @@ theorem Fn.load_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : S
           simp only [hko, Option.bind_some, Option.map_eq_some_iff] at ht
           obtain ⟨fd, hfd, rfl⟩ := ht
           have hfm := List.mem_of_find?_eq_some hfd
-          have hfo : fd.off = k := by simpa using List.find?_some hfd
+          have hfo := List.find?_some hfd
+          simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hfo
           have hco := constOff_sound hko ι1
-          obtain ⟨-, -, k3⟩ := hf fd hfm
+          have hfh := hf fd hfm
+          unfold Cap.Field.holds at hfh
+          rw [if_neg (by simp [hfo.2])] at hfh
+          obtain ⟨-, -, k3⟩ := hfh
           have hw : BitVec.ofInt 64 (b.base.eval ι1 + fd.off) = ea s rs off := by
             apply BitVec.eq_of_toNat_eq
             have := toNat_ofInt_of (a := b.base.eval ι1 + fd.off) (by omega) (by omega)
             omega
           rw [hw] at k3
           simpa [loadVal] using k3
+      · simpa [loadVal] using byteAt_sound hI1 ht hAt
       · cases ht
-    · -- a fresh value
+    · -- a fresh value; after `lbu` from a read-only capability, also a byte field
       simp only [Option.pure_def, Option.some.injEq] at hl; subst hl
       obtain ⟨g1, g2, g3⟩ := setFrom_fresh hprot S1 ι1 [ldInt op (loadVal op s.mem (ea s rs off))]
       have hx := setFrom_at (ι := ι1) (x := f.freshAt S1)
         (vs := [ldInt op (loadVal op s.mem (ea s rs off))]) 0 (by simp)
       simp only [Nat.add_zero, List.getElem?_cons_zero, Option.getD_some] at hx
-      refine ⟨_, fun y hy => (g3 y hy).trans (g0 y hy), hI1.write (e := some (.var (f.freshAt S1))) hrd g1 g2
-        (fun e' he' _ => ?_) (ldRange_sound _ op s.mem _ _ hx) _, by simp⟩
-      simp only [Option.some.injEq] at he'; subst he'
-      exact ldInt_hasInt _ op _ _ hx
+      have hW := hI1.write (e := some (.var (f.freshAt S1))) hrd g1 g2
+        (fun e' he' _ => by simp only [Option.some.injEq] at he'; subst he'; exact ldInt_hasInt _ op _ _ hx)
+        (ldRange_sound _ op s.mem _ _ hx) (s.pc + 4)
+      refine ⟨_, fun y hy => (g3 y hy).trans (g0 y hy), ?_, by simp⟩
+      have hcm' : c ∈ ((S1.setReg rd (some (.var (f.freshAt S1)))).addFacts
+          (ldRange (f.freshAt S1) op)).caps := by
+        unfold STy.addFacts STy.setReg; split <;> exact hcm
+      refine Fn.addByte_inv hW hcm' (fun b' k hop hk' hko => ?_)
+      subst hop
+      rw [hk] at hk'; cases hk'
+      have hco := constOff_sound hko ι1
+      have hbm : b.base.maxVar ≤ S1.maxVar := by
+        have := STy.le_maxVar_cap hcm
+        simp only [STy.capMaxVar, hk] at this; omega
+      have hlm : b.len.maxVar ≤ S1.maxVar := by
+        have := STy.le_maxVar_cap hcm
+        simp only [STy.capMaxVar, hk] at this; omega
+      have eb : b.base.eval (setFrom ι1 (f.freshAt S1) [ldInt .lbu (loadVal .lbu s.mem (ea s rs off))]) =
+          b.base.eval ι1 := IExpr.eval_congr_max (fun y hy => g1 y (by omega))
+      have el : b.len.eval (setFrom ι1 (f.freshAt S1) [ldInt .lbu (loadVal .lbu s.mem (ea s rs off))]) =
+          b.len.eval ι1 := IExpr.eval_congr_max (fun y hy => g1 y (by omega))
+      unfold Cap.Field.holds
+      simp only [ite_true, IExpr.eval_var, eb, el, State.setPc_mem, State.setReg_mem]
+      have hw1 : LdOp.width .lbu = 1 := rfl
+      rw [hw1] at hhi
+      refine ⟨by omega, ?_⟩
+      have hw : BitVec.ofInt 64 (b.base.eval ι1 + (k : Nat)) = ea s rs off := by
+        apply BitVec.eq_of_toNat_eq
+        have := toNat_ofInt_of (a := b.base.eval ι1 + k) (by omega) (by omega)
+        omega
+      rw [hw, hx]
+      have hb := (s.mem (ea s rs off)).isLt
+      simp [ldInt, loadVal, read8, readLE, Nat.mod_eq_of_lt (show (s.mem (ea s rs off)).toNat < 2 ^ 64 by omega)]
 
 end NoCompiler.Typed

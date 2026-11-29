@@ -79,7 +79,9 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "libloading",
+ "nocompiler-format",
  "nocompiler-typed",
+ "nocompiler-types",
  "serde",
  "serde_json",
  "serde_yaml_ng",

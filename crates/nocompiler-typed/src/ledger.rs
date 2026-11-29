@@ -62,7 +62,13 @@ pub fn to_json_proof(
         funcs.push(json!({
             "name": f.name,
             "status": status,
-            "error": f.error.as_ref().map(|e| json!({"rule": e.rule.as_str(), "line": e.line, "message": e.msg})),
+            "error": f.error.as_ref().map(|e| {
+                let mut error = json!({"rule": e.rule.as_str(), "line": e.line, "message": e.msg});
+                if let Some(callee) = &e.callee {
+                    error["callee"] = json!(callee);
+                }
+                error
+            }),
             "evidence": proof.and_then(|p| {
                 let (_, callees) = p.functions.iter().find(|(n, _)| n == &f.name)?;
                 Some(json!({"lean_module": p.module, "theorem": p.theorem, "axioms": p.axioms, "callees": callees, "assumes": p.assumes}))

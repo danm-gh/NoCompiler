@@ -45,12 +45,12 @@ theorem Fn.edge_lt {k : Option Nat} {S : STy} {k' : Nat} (h : f.edge k S k' = tr
     step (`VerifiedImg.call`), and the continuation after it returns. -/
 theorem Fn.callAt_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → Prop} (rn : Runner c P D Q)
     {S : STy} {s : State} {ι : Val} {Ft : TokFp} {k : Nat} {i : Instr} {t : Word}
-    (hI : Inv f T P s0 ι0 S s ι Ft) (hd : D.mem s.pc) (hpc : s.pc = f.pcOf k)
+    (hI : Inv f T P s0 ι0 S s ι Ft) (hd : D.mem s.pc) (hpc : s.pc = f.pcOf k) (hks : k < f.size)
     (hi : c.instr s.pc = some i) (hiok : InstrOk P i s)
     (hxi : aligned t 4 → exec i s = some ((s.setReg 1 (s.pc + 4)).setPc t))
     (hk : f.callAt k S t = true)
     (hcall : ∀ p ∈ f.callees, aligned p.1 4 ∧ ∃ Dg, rn.callee Dg p.1 (p.2.spec T) ∧ Dg.sub D ∧
-      ∀ j < f.size, ¬ Dg.mem (f.pcOf j))
+      ∀ j < f.callSpan p.2, ¬ Dg.mem (f.pcOf j))
     {a : Val × TokFp} (hP : P = (f.sig.spec T).perm a s0) (hι0p : ∀ x ∈ f.sig.params, ι0 x = a.1 x)
     (hUF : f.UnitFrame T a s0 Ft)
     (hexit : ∀ s', s'.exit ≠ none → rn.later s')
@@ -79,7 +79,14 @@ theorem Fn.callAt_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → 
   have hgm := lookup_mem hg
   obtain ⟨hal, Dg, hmeets, hDg, hret⟩ := hcall _ hgm
   have hok := Fn.calleeOk_spec (hst.callees _ hgm)
-  have hk1 := Fn.edge_lt hedge
+  -- The return point is in `f`, or for a callee that never returns the word after `f`.
+  have hk1 : k + 1 < f.callSpan g := by
+    unfold Fn.callSpan
+    split
+    · omega
+    · rename_i hn
+      simp only [Bool.or_eq_true, hn, Bool.false_eq_true, false_or] at hedge
+      exact Fn.edge_lt hedge
   have hregs1 : ∀ r : Reg, r ≠ 1 → ((s.setReg 1 (s.pc + 4)).setPc t).reg r = s.reg r := by
     intro r hr; simp [State.reg_setReg_other _ _ _ _ hr]
   have hmem1 : ((s.setReg 1 (s.pc + 4)).setPc t).mem = s.mem := by simp
@@ -100,7 +107,18 @@ theorem Fn.callAt_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → 
     omega
   · intro s2 hdone hfr
     rcases hdone with ⟨hlive, hpc2, hpres, hpost⟩ | ⟨hex, -⟩
-    · obtain ⟨ι', F1, g1, hI', hUF1⟩ := f.afterCall_inv hst hI hok hθ hstk hls htx huq hP hι0p hUF hids hregs1 hmem1 hpres
+    · cases hn : g.noReturn with
+      | true =>
+        -- No exit state meets `false`.
+        exfalso
+        obtain ⟨_, _, -, -, hph, -⟩ := hpost
+        unfold Sig.noReturn at hn
+        rw [beq_iff_eq] at hn
+        rw [hn] at hph
+        simp [Constr.holds, Constr.eval] at hph
+      | false =>
+      simp only [hn, Bool.false_or] at hedge
+      obtain ⟨ι', F1, g1, hI', hUF1⟩ := f.afterCall_inv hst hI hok hθ hstk hls htx huq hP hι0p hUF hids hregs1 hmem1 hpres
         hlive hpost hfr
       refine cont F1 _ _ ι' ?_ hI' hUF1 g1 hedge
       rw [hpc2]; exact hra
@@ -109,9 +127,9 @@ theorem Fn.callAt_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → 
 theorem Fn.call_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → Prop} (rn : Runner c P D Q)
     {S : STy} {s : State} {ι : Val} {Ft : TokFp} {k : Nat} {off : BitVec 21}
     (hI : Inv f T P s0 ι0 S s ι Ft) (hd : D.mem s.pc) (hpc : s.pc = f.pcOf k)
-    (hi : c.instr s.pc = some (.jal 1 off)) (hk : f.callOk k S off = true)
+    (hks : k < f.size) (hi : c.instr s.pc = some (.jal 1 off)) (hk : f.callOk k S off = true)
     (hcall : ∀ p ∈ f.callees, aligned p.1 4 ∧ ∃ Dg, rn.callee Dg p.1 (p.2.spec T) ∧ Dg.sub D ∧
-      ∀ j < f.size, ¬ Dg.mem (f.pcOf j))
+      ∀ j < f.callSpan p.2, ¬ Dg.mem (f.pcOf j))
     {a : Val × TokFp} (hP : P = (f.sig.spec T).perm a s0) (hι0p : ∀ x ∈ f.sig.params, ι0 x = a.1 x)
     (hUF : f.UnitFrame T a s0 Ft)
     (hexit : ∀ s', s'.exit ≠ none → rn.later s')
@@ -119,7 +137,7 @@ theorem Fn.call_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → Pr
       f.UnitFrame T a s0 F1 → (∀ y : Nat, y < f.fresh → ι1 y = ι y) → f.edge (some k) S1 (k + 1) = true →
       rn.later s') :
     rn.R s :=
-  f.callAt_step hst rn hI hd hpc hi trivial
+  f.callAt_step hst rn hI hd hpc hks hi trivial
     (fun hal => by simp only [exec, jumpTo, hpc, hal, if_true]) hk hcall hP hι0p hUF hexit cont
 
 theorem IExpr.eval_of_terms_nil {e : IExpr} (h : e.terms.isEmpty = true) (ι : Val) :
@@ -167,10 +185,10 @@ theorem regCallCases_mem {ι : Val} {w : Word} {e : IExpr} {xs : List Word}
 /-- I21: `jalr ra, off(rs)` with a proved set of possible targets. -/
 theorem Fn.callReg_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → Prop} (rn : Runner c P D Q)
     {S : STy} {s : State} {ι : Val} {Ft : TokFp} {k : Nat} {rs : Reg} {off : BitVec 12}
-    (hI : Inv f T P s0 ι0 S s ι Ft) (hd : D.mem s.pc) (hpc : s.pc = f.pcOf k)
+    (hI : Inv f T P s0 ι0 S s ι Ft) (hd : D.mem s.pc) (hpc : s.pc = f.pcOf k) (hks : k < f.size)
     (hi : c.instr s.pc = some (.jalr 1 rs off)) (hk : f.callRegOk k S rs off = true)
     (hcall : ∀ p ∈ f.callees, aligned p.1 4 ∧ ∃ Dg, rn.callee Dg p.1 (p.2.spec T) ∧ Dg.sub D ∧
-      ∀ j < f.size, ¬ Dg.mem (f.pcOf j))
+      ∀ j < f.callSpan p.2, ¬ Dg.mem (f.pcOf j))
     {a : Val × TokFp} (hP : P = (f.sig.spec T).perm a s0) (hι0p : ∀ x ∈ f.sig.params, ι0 x = a.1 x)
     (hUF : f.UnitFrame T a s0 Ft)
     (hexit : ∀ s', s'.exit ≠ none → rn.later s')
@@ -192,7 +210,7 @@ theorem Fn.callReg_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State →
       have hcases := STy.ent_sound hk hI.hyps
       have hw := regCallCases_mem ht hcases
       exact (List.mem_filter.1 hw).2
-  exact f.callAt_step hst rn hI hd hpc hi trivial
+  exact f.callAt_step hst rn hI hd hpc hks hi trivial
     (fun hal => by
       unfold Fn.regCallTarget at hal
       simp only [Fn.regCallTarget, exec, jumpTo, hal, if_true]) htarget hcall hP hι0p hUF hexit cont

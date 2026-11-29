@@ -1,6 +1,6 @@
 [package]
 name = "cargo-nocompiler"
-description = "Generate and verify NoCompiler contracts for Rust binaries"
+description = "Generate and verify NoCompiler contracts for Rust and C/C++ binaries"
 version.workspace = true
 edition.workspace = true
 default-run = "cargo-nocompiler"
@@ -10,6 +10,8 @@ repository.workspace = true
 
 [dependencies]
 nocompiler-typed = { path = "../nocompiler-typed" }
+nocompiler-format = { workspace = true }
+nocompiler-types = { workspace = true }
 clap = { workspace = true }
 libloading = "0.8"
 serde_json = { workspace = true }

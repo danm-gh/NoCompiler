@@ -203,6 +203,7 @@ pub fn text_words(bytes: &[u8]) -> Result<(u64, Vec<u32>), String> {
 pub fn compare(prog: &Program, bytes: &[u8]) -> Vec<CheckError> {
     let mut errs = Vec::new();
     let e = |line, msg: String| CheckError {
+        callee: None,
         rule: Rule::Object,
         line,
         msg,

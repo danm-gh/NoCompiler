@@ -199,7 +199,67 @@ theorem Fn.arith2Div_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S
                 (by simp [vs, setFrom_x, evalR, ea, eb])
             | exact bitTable_holds (p := 1) (q := 1) (by decide) (by decide) (by rw [ev1, va]; rfl) (by rw [ev2, vb]; rfl)
                 (by simp [vs, setFrom_x, evalR, ea, eb])
-        · cases ha
+        · split at ha
+          · rename_i hm
+            simp only [Option.some.injEq] at ha; subst ha
+            have k1 := STy.reg_hasInt hI.regs h1
+            have k2 := STy.reg_hasInt hI.regs h2
+            let vs : List Int := [((evalR .and (s.reg a) (s.reg b)).toNat : Int)]
+            refine hI.fresh4 hprot hrd vs (.var (f.freshAt S)) _ (evalR .and (s.reg a) (s.reg b))
+              (hasInt_toNat _ _ _ (by simp [vs, setFrom_x])) (fun p hp => ?_)
+            have ev1 := Fn.eval_setFrom_old (f := f) (STy.reg_maxVar' h1) ι vs
+            have ev2 := Fn.eval_setFrom_old (f := f) (STy.reg_maxVar' h2) ι vs
+            have hv : setFrom ι (f.freshAt S) vs (f.freshAt S) = ((s.reg a &&& s.reg b).toNat : Int) := by
+              simp [vs, setFrom_x, evalR, BitVec.and_comm]
+            have hmh := hI.ent hm
+            simp only [Fn.isMask, Constr.holds, Constr.eval, Bool.and_eq_true, decide_eq_true_eq,
+              IExpr.eval_lit] at hmh
+            unfold HasInt at k1 k2
+            have hx' := (s.reg a &&& s.reg b).isLt
+            simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+            rcases hp with rfl | rfl | rfl
+            · simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_var, IExpr.eval_lit, hv]; omega
+            · simp only [Constr.holds, Constr.eval, Constr.lt, decide_eq_true_eq, IExpr.eval_var,
+                IExpr.eval_lit, IExpr.eval_add, hv]; omega
+            · have hs := sel_holds k1 k2 hmh.1 hmh.2
+              simp only [Fn.selFact, Constr.holds, Constr.eval, Constr.eqMod, Bool.or_eq_true,
+                Bool.and_eq_true, decide_eq_true_eq, IExpr.eval_var, IExpr.eval_lit, IExpr.eval_sub,
+                hv, ev1, ev2]
+              have hc : (((2 ^ 64 : Nat) : Int)) = 2 ^ 64 := by norm_cast
+              rcases hs with ⟨h0, hz⟩ | ⟨h0, hz⟩
+              · left; exact ⟨h0, hz⟩
+              · right; refine ⟨h0, ?_⟩; simpa [hc] using hz
+          · split at ha
+            · rename_i hm
+              simp only [Option.some.injEq] at ha; subst ha
+              have k1 := STy.reg_hasInt hI.regs h2
+              have k2 := STy.reg_hasInt hI.regs h1
+              let vs : List Int := [((evalR .and (s.reg a) (s.reg b)).toNat : Int)]
+              refine hI.fresh4 hprot hrd vs (.var (f.freshAt S)) _ (evalR .and (s.reg a) (s.reg b))
+                (hasInt_toNat _ _ _ (by simp [vs, setFrom_x])) (fun p hp => ?_)
+              have ev1 := Fn.eval_setFrom_old (f := f) (STy.reg_maxVar' h2) ι vs
+              have ev2 := Fn.eval_setFrom_old (f := f) (STy.reg_maxVar' h1) ι vs
+              have hv : setFrom ι (f.freshAt S) vs (f.freshAt S) = ((s.reg b &&& s.reg a).toNat : Int) := by
+                simp [vs, setFrom_x, evalR, BitVec.and_comm]
+              have hmh := hI.ent hm
+              simp only [Fn.isMask, Constr.holds, Constr.eval, Bool.and_eq_true, decide_eq_true_eq,
+                IExpr.eval_lit] at hmh
+              unfold HasInt at k1 k2
+              have hx' := (s.reg b &&& s.reg a).isLt
+              simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+              rcases hp with rfl | rfl | rfl
+              · simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_var, IExpr.eval_lit, hv]; omega
+              · simp only [Constr.holds, Constr.eval, Constr.lt, decide_eq_true_eq, IExpr.eval_var,
+                  IExpr.eval_lit, IExpr.eval_add, hv]; omega
+              · have hs := sel_holds k1 k2 hmh.1 hmh.2
+                simp only [Fn.selFact, Constr.holds, Constr.eval, Constr.eqMod, Bool.or_eq_true,
+                  Bool.and_eq_true, decide_eq_true_eq, IExpr.eval_var, IExpr.eval_lit, IExpr.eval_sub,
+                  hv, ev2, ev1]
+                have hc : (((2 ^ 64 : Nat) : Int)) = 2 ^ 64 := by norm_cast
+                rcases hs with ⟨h0, hz⟩ | ⟨h0, hz⟩
+                · left; exact ⟨h0, hz⟩
+                · right; refine ⟨h0, ?_⟩; simpa [hc] using hz
+            · cases ha
     case or =>
       simp only [Fn.arith2Div] at ha
       cases h1 : S.reg a with
@@ -232,7 +292,57 @@ theorem Fn.arith2Div_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S
                 (by simp [vs, setFrom_x, evalR, ea, eb])
             | exact bitTable_holds (p := 1) (q := 1) (by decide) (by decide) (by rw [ev1, va]; rfl) (by rw [ev2, vb]; rfl)
                 (by simp [vs, setFrom_x, evalR, ea, eb])
-        · cases ha
+        · split at ha
+          · rename_i hdis
+            simp only [Option.some.injEq] at ha; subst ha
+            have k1 := STy.reg_hasInt hI.regs h1
+            have k2 := STy.reg_hasInt hI.regs h2
+            simp only [List.any_eq_true, List.mem_filter, Bool.or_eq_true, decide_eq_true_eq] at hdis
+            obtain ⟨k, ⟨-, hk⟩, hd⟩ := hdis
+            refine ⟨ι, fun _ _ => rfl, hI.exact hrd ?_ _, rfl⟩
+            unfold HasInt at k1 k2 ⊢
+            have hc : (((2 ^ k : Nat) : Int)) = 2 ^ k := by norm_cast
+            simp only [evalR, IExpr.eval_add]
+            rcases hd with hd | hd
+            · have h := hI.ent hd
+              simp only [Fn.disjLow, Constr.holds, Constr.eval, Constr.lt, Bool.and_eq_true,
+                decide_eq_true_eq, IExpr.eval_lit, IExpr.eval_add, hc] at h
+              exact or_disjoint_add k1 k2 hk h.1 h.2.1 (by omega)
+            · have h := hI.ent hd
+              simp only [Fn.disjLow, Constr.holds, Constr.eval, Constr.lt, Bool.and_eq_true,
+                decide_eq_true_eq, IExpr.eval_lit, IExpr.eval_add, hc] at h
+              rw [BitVec.or_comm, Int.add_comm]
+              exact or_disjoint_add k2 k1 hk h.1 h.2.1 (by omega)
+          · simp only [Option.some.injEq] at ha; subst ha
+            have k1 := STy.reg_hasInt hI.regs h1
+            have k2 := STy.reg_hasInt hI.regs h2
+            let vs : List Int := [((evalR .or (s.reg a) (s.reg b)).toNat : Int)]
+            refine hI.fresh4 hprot hrd vs (.var (f.freshAt S)) _ (evalR .or (s.reg a) (s.reg b))
+              (hasInt_toNat _ _ _ (by simp [vs, setFrom_x])) (fun p hp => ?_)
+            have ev1 := Fn.eval_setFrom_old (f := f) (STy.reg_maxVar' h1) ι vs
+            have ev2 := Fn.eval_setFrom_old (f := f) (STy.reg_maxVar' h2) ι vs
+            have hv : setFrom ι (f.freshAt S) vs (f.freshAt S) = ((s.reg a ||| s.reg b).toNat : Int) := by
+              simp [vs, setFrom_x, evalR]
+            unfold HasInt at k1 k2
+            have hx' := (s.reg a ||| s.reg b).isLt
+            simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, List.mem_map,
+              List.mem_filter, decide_eq_true_eq] at hp
+            rcases hp with (rfl | rfl) | ⟨k, ⟨-, hk⟩, rfl⟩
+            · simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_var, IExpr.eval_lit, hv]; omega
+            · simp only [Constr.holds, Constr.eval, Constr.lt, decide_eq_true_eq, IExpr.eval_var,
+                IExpr.eval_lit, IExpr.eval_add, hv]; omega
+            · -- or then mask: 2^k ∣ x ⇔ 2^k ∣ a ∧ 2^k ∣ b
+              have hiffk := or_dvd_iff k1 k2 hk
+              simp only [Fn.orBitFact, Constr.holds, Constr.eval, Bool.or_eq_true, Bool.and_eq_true,
+                Bool.not_eq_true', decide_eq_true_eq, decide_eq_false_iff_not, IExpr.eval_var, hv, ev1, ev2]
+              have hc : (((2 ^ k : Nat) : Int)) = 2 ^ k := by norm_cast
+              rw [hc]
+              by_cases h : e1.eval ι % 2 ^ k = 0 ∧ e2.eval ι % 2 ^ k = 0
+              · left; exact ⟨hiffk.2 h, h⟩
+              · right
+                refine ⟨fun h' => h (hiffk.1 h'), ?_⟩
+                rw [Bool.and_eq_false_iff, decide_eq_false_iff_not, decide_eq_false_iff_not]
+                exact Classical.not_and_iff_not_or_not.mp h
     all_goals simp [Fn.arith2Div] at ha
   | _ => simp [Fn.arith2Div] at ha
 

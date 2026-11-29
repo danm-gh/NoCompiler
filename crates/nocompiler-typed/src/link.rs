@@ -41,6 +41,7 @@ pub fn link(files: &[(String, String)], opts: check::Options) -> LinkReport {
             Err(e) => rep.errors.push((
                 name.clone(),
                 CheckError {
+                    callee: None,
                     rule: Rule::Syntax,
                     line: e.line,
                     msg: e.msg,
@@ -60,6 +61,7 @@ pub fn link(files: &[(String, String)], opts: check::Options) -> LinkReport {
                     rep.errors.push((
                         file.clone(),
                         CheckError {
+                            callee: None,
                             rule: Rule::Sig,
                             line: *line,
                             msg: format!("'{}' is also defined in {other}", s.name),
@@ -117,6 +119,7 @@ pub fn link(files: &[(String, String)], opts: check::Options) -> LinkReport {
                     rep.errors.push((
                         file.clone(),
                         CheckError {
+                            callee: None,
                             rule: Rule::Sig,
                             line: *line,
                             msg: format!(
@@ -130,6 +133,7 @@ pub fn link(files: &[(String, String)], opts: check::Options) -> LinkReport {
             None if s.kind == FnKind::Safe => rep.errors.push((
                 file.clone(),
                 CheckError {
+                    callee: None,
                     rule: Rule::Sig,
                     line: *line,
                     msg: format!(
@@ -171,7 +175,7 @@ pub fn link(files: &[(String, String)], opts: check::Options) -> LinkReport {
                 let file = defined[f].0.clone();
                 rep.errors.push((
                     file,
-                    CheckError { rule: Rule::Recursion, line: 0, msg: format!("'{f}' is on a cycle of calls between safe functions across the files (S5)") },
+                    CheckError { callee: None, rule: Rule::Recursion, line: 0, msg: format!("'{f}' is on a cycle of calls between safe functions across the files (S5)") },
                 ));
                 break;
             }

@@ -1,4 +1,4 @@
-use crate::{Args, Result};
+use crate::{Result, RustArgs};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -51,20 +51,101 @@ pub struct Build {
     pub symbols: Symbols,
     pub version: String,
     pub llvm_hints: crate::llvm::Hints,
+    /// Functions the compiler marks as never returning to their caller.
+    pub noreturn: std::collections::BTreeSet<String>,
+    /// Dependency crates compiled in the checked profile.
+    pub dependencies: Dependencies,
+    /// `annotate` strings on functions, by function.
+    pub annotations: BTreeMap<String, Vec<String>>,
 }
-pub fn compile(args: &Args, dir: &Path) -> Result<Build> {
+
+#[derive(Default)]
+pub struct Dependencies {
+    /// The assembly of each dependency crate.
+    pub assembly: Vec<String>,
+    /// `path \t symbol \t layout` rows for the dependencies' monomorphic functions.
+    pub layouts: Vec<String>,
+    /// `path \t symbol \t reason` rows for functions without a supported layout.
+    pub unsupported: Vec<String>,
+}
+
+/// Assembly, IR and layouts the rustc adapter wrote for the dependency crates.
+fn dependencies(
+    sysroot: &Path,
+    deps: &Path,
+    abi: &Path,
+    noreturn: &mut std::collections::BTreeSet<String>,
+) -> Result<Dependencies> {
+    let mut result = Dependencies::default();
+    // Cargo places each unit's outputs below the profile directory.
+    let mut files = vec![];
+    let mut todo = vec![deps.to_owned()];
+    while let Some(directory) = todo.pop() {
+        for entry in fs::read_dir(&directory).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                todo.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    for path in files {
+        match path.extension().and_then(|e| e.to_str()) {
+            Some("s") => result.assembly.push(fs::read_to_string(&path)?),
+            Some("ll") => noreturn.extend(crate::llvm_ir::noreturn_functions(
+                sysroot,
+                &fs::read_to_string(&path)?,
+            )?),
+            _ => {}
+        }
+    }
+    let mut rows: Vec<_> = fs::read_dir(abi)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .collect();
+    rows.sort();
+    for path in rows {
+        let rows = fs::read_to_string(&path)?;
+        let rows = rows.lines().map(str::to_owned);
+        match path.extension().and_then(|e| e.to_str()) {
+            Some("tsv") => result.layouts.extend(rows),
+            Some("unsupported") => result.unsupported.extend(rows),
+            _ => {}
+        }
+    }
+    Ok(result)
+}
+pub fn toolchain() -> Result<(String, PathBuf, PathBuf)> {
     let pin = format!("+{TOOLCHAIN}");
     let sysroot = output(Command::new("rustc").args([&pin, "--print", "sysroot"]))?;
-    let sysroot = Path::new(sysroot.trim());
+    let sysroot = PathBuf::from(sysroot.trim());
     let version = output(Command::new("rustc").args([&pin, "-vV"]))?;
     let host = version
         .lines()
         .find_map(|l| l.strip_prefix("host: "))
         .ok_or("rustc did not report a host")?;
+    let bin = sysroot.join("lib/rustlib").join(host).join("bin");
+    Ok((version, sysroot, bin))
+}
+
+/// `order`: a file of symbols that the linker places first and in this order.
+pub fn compile(
+    args: &RustArgs,
+    debug: bool,
+    functions: &[String],
+    dir: &Path,
+    order: Option<&Path>,
+) -> Result<Build> {
+    let pin = format!("+{TOOLCHAIN}");
+    let (version, sysroot, llvm_bin) = toolchain()?;
     let driver_source = dir.join("capture.rs");
     fs::write(&driver_source, include_str!("rustc_driver.rs"))?;
     fs::write(dir.join("capture_mir.rs"), include_str!("capture_mir.rs"))?;
     fs::write(dir.join("contract_ir.rs"), include_str!("contract_ir.rs"))?;
+    fs::write(dir.join("abi.rs"), include_str!("abi.rs"))?;
     let driver = dir.join("capture-rustc");
     let lib = sysroot.join("lib");
     output(
@@ -81,10 +162,12 @@ pub fn compile(args: &Args, dir: &Path) -> Result<Build> {
     )?;
     let assembly = dir.join("rustc.s");
     let llvm_ir = dir.join("rustc.ll");
-    let mut emit = format!("--emit=asm={}", assembly.display());
-    if args.llvm_hints {
-        emit.push_str(&format!(",llvm-ir={}", llvm_ir.display()));
-    }
+    // The IR records function attributes such as `noreturn` for every callee.
+    let emit = format!(
+        "--emit=asm={},llvm-ir={}",
+        assembly.display(),
+        llvm_ir.display()
+    );
     let mut command = Command::new("cargo");
     command
         .args([&pin, "rustc", "--manifest-path"])
@@ -115,13 +198,14 @@ pub fn compile(args: &Args, dir: &Path) -> Result<Build> {
     }
     let result = command
         .args(["--", "--nocompiler-capture", &emit])
-        .args(flags(!args.no_source_trace))
+        .args(flags(debug))
+        .args(order.map(|path| format!("-Clink-arg=--symbol-ordering-file={}", path.display())))
         .env("RUSTC_WRAPPER", &driver)
         .env("RUSTC_WORKSPACE_WRAPPER", "")
         .env("RUSTC", sysroot.join("bin/rustc"))
         .env("NOCOMPILER_CAPTURE_PATH", dir)
-        .env("NOCOMPILER_CAPTURE_TARGETS", args.function.join("\n"))
-        .env("NOCOMPILER_RUST_SYSROOT", sysroot)
+        .env("NOCOMPILER_CAPTURE_TARGETS", functions.join("\n"))
+        .env("NOCOMPILER_RUST_SYSROOT", &sysroot)
         .stderr(Stdio::inherit())
         .output()?;
     let mut executables = vec![];
@@ -165,17 +249,43 @@ pub fn compile(args: &Args, dir: &Path) -> Result<Build> {
     )?;
     let image = dir.join("verified.elf");
     fs::copy(path, &image)?;
-    let llvm_bin = sysroot.join("lib/rustlib").join(host).join("bin");
     let llvm_hints = if args.llvm_hints {
-        crate::llvm::capture(sysroot, &llvm_bin, &llvm_ir, dir)?
+        crate::llvm::capture(&sysroot, &llvm_bin, &llvm_ir, dir)?
     } else {
         crate::llvm::Hints::default()
     };
+    let symbols = symbols(&llvm_bin, &image)?;
+    let mut noreturn =
+        crate::llvm_ir::noreturn_functions(&sysroot, &fs::read_to_string(&llvm_ir)?)?;
+    let profile = match args.profile.as_str() {
+        "dev" | "test" => "debug",
+        "bench" => "release",
+        other => other,
+    };
+    let dependencies = dependencies(
+        &sysroot,
+        &dir.join("target").join(TARGET).join(profile),
+        &dir.join("dependency-abi"),
+        &mut noreturn,
+    )?;
+    Ok(Build {
+        assembly: fs::read_to_string(assembly)?,
+        noreturn,
+        dependencies,
+        annotations: BTreeMap::new(),
+        llvm_hints,
+        image,
+        symbols,
+        version: version.lines().next().unwrap_or_default().into(),
+    })
+}
+
+pub fn symbols(llvm_bin: &Path, image: &Path) -> Result<Symbols> {
     let nm = llvm_bin.join("llvm-nm");
-    let symbols = output(
+    Ok(output(
         Command::new(nm)
             .args(["--defined-only", "--format=posix"])
-            .arg(&image),
+            .arg(image),
     )?
     .lines()
     .filter_map(|line| {
@@ -192,14 +302,7 @@ pub fn compile(args: &Args, dir: &Path) -> Result<Build> {
             ),
         ))
     })
-    .collect();
-    Ok(Build {
-        assembly: fs::read_to_string(assembly)?,
-        llvm_hints,
-        image,
-        symbols,
-        version: version.lines().next().unwrap_or_default().into(),
-    })
+    .collect())
 }
 
 pub fn trace(

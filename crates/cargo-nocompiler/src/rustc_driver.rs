@@ -9,6 +9,8 @@ extern crate rustc_interface;
 extern crate rustc_middle;
 extern crate rustc_target;
 
+#[allow(dead_code)]
+mod abi;
 mod capture_mir;
 #[allow(dead_code)]
 mod contract_ir;
@@ -25,17 +27,37 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::process::ExitCode;
 
-fn word_integer(ty: Ty<'_>) -> bool {
-    matches!(
-        ty.kind(),
-        ty::Int(ty::IntTy::I64 | ty::IntTy::Isize) | ty::Uint(ty::UintTy::U64 | ty::UintTy::Usize)
-    )
+fn word_integer(ty: Ty<'_>) -> Option<abi::Int> {
+    match ty.kind() {
+        ty::Int(ty::IntTy::I64 | ty::IntTy::Isize) => Some(abi::Int::I64),
+        ty::Uint(ty::UintTy::U64 | ty::UintTy::Usize) => Some(abi::Int::U64),
+        _ => None,
+    }
 }
 
-fn buffer_element(ty: Ty<'_>) -> bool {
+/// An integer passed directly in one register under LP64.
+fn register_integer(ty: Ty<'_>) -> Option<abi::Int> {
+    let (bits, signed) = match ty.kind() {
+        ty::Bool => (1, false),
+        ty::Int(ty::IntTy::I8) => (8, true),
+        ty::Int(ty::IntTy::I16) => (16, true),
+        ty::Int(ty::IntTy::I32) => (32, true),
+        ty::Uint(ty::UintTy::U8) => (8, false),
+        ty::Uint(ty::UintTy::U16) => (16, false),
+        ty::Uint(ty::UintTy::U32) => (32, false),
+        _ => return word_integer(ty),
+    };
+    Some(abi::Int { bits, signed })
+}
+
+/// Integers, possibly uninitialized, and arrays of them: a borrow grants the bytes.
+fn buffer_element<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
     match ty.kind() {
         ty::Int(_) | ty::Uint(_) => true,
-        ty::Array(element, _) => buffer_element(*element),
+        ty::Array(element, _) => buffer_element(tcx, *element),
+        ty::Adt(def, args) if Some(def.did()) == tcx.lang_items().maybe_uninit() => {
+            buffer_element(tcx, args.type_at(0))
+        }
         _ => false,
     }
 }
@@ -45,13 +67,17 @@ fn describe_fields<'tcx>(
     ty: Ty<'tcx>,
     prefix: &str,
     offset: u64,
-    fields: &mut Vec<String>,
+    fields: &mut Vec<abi::Field>,
 ) -> Result<(), String> {
     let env = TypingEnv::fully_monomorphized();
     let layout = tcx
         .layout_of(env.as_query_input(ty))
         .map_err(|error| format!("field layout for {ty}: {error:?}"))?;
     match ty.kind() {
+        // `MaybeUninit<T>` has `T`'s layout at the same offset.
+        ty::Adt(def, args) if Some(def.did()) == tcx.lang_items().maybe_uninit() => {
+            describe_fields(tcx, args.type_at(0), prefix, offset, fields)?;
+        }
         ty::Adt(def, _) if def.is_struct() => {
             for (index, field) in def.non_enum_variant().fields.iter().enumerate() {
                 let name = format!("{prefix}{}", field.name);
@@ -74,11 +100,19 @@ fn describe_fields<'tcx>(
         ty::Uint(ty::UintTy::U64 | ty::UintTy::Usize)
             if offset % 8 == 0 && layout.size.bytes() == 8 =>
         {
-            fields.push(format!("{}@{offset}@word", prefix.trim_end_matches('.')));
+            fields.push(abi::Field {
+                path: prefix.trim_end_matches('.').to_owned(),
+                offset,
+                kind: abi::FieldKind::Word,
+            });
         }
         ty::Array(_, count) => {
             if let Some(count) = count.try_to_target_usize(tcx) {
-                fields.push(format!("{}@{offset}@{count}", prefix.trim_end_matches('.')));
+                fields.push(abi::Field {
+                    path: prefix.trim_end_matches('.').to_owned(),
+                    offset,
+                    kind: abi::FieldKind::Array(count),
+                });
             }
         }
         _ => {}
@@ -86,7 +120,7 @@ fn describe_fields<'tcx>(
     Ok(())
 }
 
-fn box_descriptor<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<String> {
+fn box_descriptor<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<(u64, u64)> {
     let ty::Adt(def, args) = ty.kind() else {
         return None;
     };
@@ -99,27 +133,28 @@ fn box_descriptor<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<String> {
         return None;
     };
     if qualified_path(tcx, allocator_def.did(), &[]) != "alloc::alloc::Global"
-        || !buffer_element(element)
+        || !buffer_element(tcx, element)
     {
         return None;
     }
     let env = TypingEnv::fully_monomorphized();
     let layout = tcx.layout_of(env.as_query_input(element)).ok()?;
     let size = layout.size.bytes();
-    (size > 0).then(|| format!("box:{size}:{}", layout.align.abi.bytes()))
+    (size > 0).then(|| (size, layout.align.abi.bytes()))
 }
 
 fn capture_abi<'tcx>(
     tcx: TyCtxt<'tcx>,
     instance: Instance<'tcx>,
-) -> Result<(String, String), String> {
+) -> Result<(String, abi::Layout), (abi::Unsupported, String)> {
+    use abi::Unsupported::{Argument, CallingConvention, Result as Output, StackArguments, Symbol};
     let name = tcx.symbol_name(instance).name;
     if name.is_empty()
         || !name
             .bytes()
             .all(|ch| ch.is_ascii_alphanumeric() || ch == b'_')
     {
-        return Err(format!("unsupported assembly symbol {name}"));
+        return Err((Symbol, format!("unsupported assembly symbol {name}")));
     }
 
     let typing_env = TypingEnv::fully_monomorphized();
@@ -127,9 +162,9 @@ fn capture_abi<'tcx>(
     // below establish how many consecutive RV64 argument registers each uses.
     let abi = tcx
         .fn_abi_of_instance(typing_env.as_query_input((instance, ty::List::empty())))
-        .map_err(|e| format!("could not compute ABI: {e:?}"))?;
+        .map_err(|e| (CallingConvention, format!("could not compute ABI: {e:?}")))?;
     if abi.c_variadic || !matches!(abi.conv, CanonAbi::C | CanonAbi::Rust) {
-        return Err("unsupported calling convention".into());
+        return Err((CallingConvention, "unsupported calling convention".into()));
     }
     let word_scalar = |scalar: rustc_abi::Scalar| match scalar.primitive() {
         Primitive::Int(size, _) => size.size().bytes() <= 8,
@@ -137,10 +172,15 @@ fn capture_abi<'tcx>(
         Primitive::Float(_) => false,
     };
     let output = match abi.ret.mode {
-        PassMode::Ignore => "void".into(),
-        PassMode::Direct(_) if word_integer(abi.ret.layout.ty) => "word".into(),
-        PassMode::Direct(_) if abi.ret.layout.ty.is_box() => box_descriptor(tcx, abi.ret.layout.ty)
-            .ok_or_else(|| format!("unsupported Box return type {}", abi.ret.layout.ty))?,
+        PassMode::Ignore => abi::Ret::Void,
+        PassMode::Direct(_) if register_integer(abi.ret.layout.ty).is_some() => {
+            abi::Ret::Int(register_integer(abi.ret.layout.ty).unwrap())
+        }
+        PassMode::Direct(_) if abi.ret.layout.ty.is_box() => {
+            let (size, align) = box_descriptor(tcx, abi.ret.layout.ty)
+                .ok_or_else(|| (Output, format!("unsupported Box return type {}", abi.ret.layout.ty)))?;
+            abi::Ret::Box { size, align }
+        }
         PassMode::Pair(..)
             if abi.conv == CanonAbi::Rust
                 && matches!(
@@ -148,9 +188,9 @@ fn capture_abi<'tcx>(
                         if word_scalar(a) && word_scalar(b)
                 ) =>
         {
-            "pair".into()
+            abi::Ret::Pair
         }
-        _ => return Err(format!("unsupported return type {}", abi.ret.layout.ty)),
+        _ => return Err((Output, format!("unsupported return type {}", abi.ret.layout.ty))),
     };
 
     let mut registers = 0;
@@ -158,48 +198,77 @@ fn capture_abi<'tcx>(
     for (index, arg) in abi.args.iter().enumerate() {
         let arg_ty = arg.layout.ty;
         let arg_desc = match (&arg.mode, arg_ty.kind()) {
-            (PassMode::Direct(_), ty::Uint(ty::UintTy::U64 | ty::UintTy::Usize)) => "uword".into(),
-            (PassMode::Direct(_), _) if word_integer(arg_ty) => "word".into(),
-            (PassMode::Direct(_), ty::RawPtr(..)) => "ptr".into(),
-            (PassMode::Direct(_), _) if arg_ty.is_box() => box_descriptor(tcx, arg_ty)
-                .ok_or_else(|| format!("unsupported Box argument {arg_ty}"))?,
+            (PassMode::Direct(_), _) if register_integer(arg_ty).is_some() => {
+                abi::Arg::Int(register_integer(arg_ty).unwrap())
+            }
+            (PassMode::Direct(_), ty::RawPtr(..)) => abi::Arg::Ptr,
+            (PassMode::Direct(_), _) if arg_ty.is_box() => {
+                let (size, align) = box_descriptor(tcx, arg_ty)
+                    .ok_or_else(|| (Argument, format!("unsupported Box argument {arg_ty}")))?;
+                abi::Arg::Box { size, align }
+            }
             (mode, ty::Ref(_, pointee, mutability)) => {
-                let (element, kind) = match (mode, pointee.kind()) {
-                    (PassMode::Pair(..), ty::Slice(element)) => (*element, "slice"),
-                    (PassMode::Direct(_), _) => (*pointee, "ref"),
-                    _ => return Err(format!("unsupported ABI for argument {index}: {arg_ty}")),
+                let (element, slice) = match (mode, pointee.kind()) {
+                    (PassMode::Pair(..), ty::Slice(element)) => (*element, true),
+                    (PassMode::Direct(_), _) => (*pointee, false),
+                    _ => {
+                        return Err((
+                            Argument,
+                            format!("unsupported ABI for argument {index}: {arg_ty}"),
+                        ));
+                    }
                 };
                 let aggregate =
-                    kind == "ref" && matches!(element.kind(), ty::Adt(def, _) if def.is_struct());
-                if (!buffer_element(element) && !aggregate)
+                    !slice && matches!(element.kind(), ty::Adt(def, _) if def.is_struct());
+                if (!buffer_element(tcx, element) && !aggregate)
                     || (!mutability.is_mut() && !element.is_freeze(tcx, typing_env))
                 {
-                    return Err(format!(
-                        "unsupported referent for argument {index}: {element}"
+                    return Err((
+                        Argument,
+                        format!("unsupported referent for argument {index}: {element}"),
                     ));
                 }
                 let layout = tcx
                     .layout_of(typing_env.as_query_input(element))
-                    .map_err(|e| format!("could not compute layout of {element}: {e:?}"))?;
+                    .map_err(|e| (Argument, format!("could not compute layout of {element}: {e:?}")))?;
                 let size = layout.size.bytes();
                 let align = layout.align.abi.bytes();
-                let permission = if mutability.is_mut() { "rw" } else { "ro" };
-                if aggregate {
+                let permission = if mutability.is_mut() {
+                    abi::Permission::ReadWrite
+                } else {
+                    abi::Permission::ReadOnly
+                };
+                if slice {
+                    abi::Arg::Slice {
+                        element: size,
+                        align,
+                        permission,
+                    }
+                } else if aggregate {
                     let mut fields = Vec::new();
-                    describe_fields(tcx, element, "", 0, &mut fields)?;
+                    describe_fields(tcx, element, "", 0, &mut fields).map_err(|e| (Argument, e))?;
                     let ty::Adt(def, _) = element.kind() else {
                         unreachable!()
                     };
-                    let type_path = qualified_path(tcx, def.did(), &[]);
-                    format!(
-                        "struct:{size}:{align}:{permission}:{type_path};{}",
-                        fields.join(";")
-                    )
+                    abi::Arg::Ref {
+                        size,
+                        align,
+                        permission,
+                        aggregate: Some(abi::Aggregate {
+                            type_path: qualified_path(tcx, def.did(), &[]),
+                            fields,
+                        }),
+                    }
                 } else {
-                    format!("{kind}:{size}:{align}:{permission}")
+                    abi::Arg::Ref {
+                        size,
+                        align,
+                        permission,
+                        aggregate: None,
+                    }
                 }
             }
-            _ => return Err(format!("unsupported argument {index}: {arg_ty}")),
+            _ => return Err((Argument, format!("unsupported argument {index}: {arg_ty}"))),
         };
         registers += if matches!(arg.mode, PassMode::Pair(..)) {
             2
@@ -207,7 +276,7 @@ fn capture_abi<'tcx>(
             1
         };
         if registers > 8 {
-            return Err("arguments passed on the stack are unsupported".into());
+            return Err((StackArguments, "arguments passed on the stack are unsupported".into()));
         }
         arguments.push(arg_desc);
     }
@@ -216,8 +285,14 @@ fn capture_abi<'tcx>(
         .instantiate(tcx, instance.args)
         .skip_binder()
         .safety();
-    let safety = if safety.is_unsafe() { "unsafe" } else { "safe" };
-    Ok((name.into(), format!("{output}\t{}\t{safety}", arguments.join(","))))
+    Ok((
+        name.into(),
+        abi::Layout {
+            output,
+            args: arguments,
+            is_unsafe: safety.is_unsafe(),
+        },
+    ))
 }
 
 fn qualified_path<'tcx>(
@@ -243,7 +318,7 @@ impl Callbacks for Capture {
         let mut functions = BTreeMap::new();
         for id in tcx.hir_body_owners().map(|id| id.to_def_id()) {
             if matches!(tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn)
-                && tcx.generics_of(id).count() == 0
+                && !tcx.generics_of(id).requires_monomorphization(tcx)
             {
                 functions.insert(qualified_path(tcx, id, &[]), Some(Instance::mono(tcx, id)));
             }
@@ -282,17 +357,19 @@ impl Callbacks for Capture {
             let instance = match functions.get(path) {
                 Some(&Some(def)) => def,
                 Some(None) => {
-                    diagnostics.push_str(&format!("{path}\tfunction path is ambiguous\n"));
+                    diagnostics.push_str(&format!("{path}\tambiguous\tfunction path is ambiguous\n"));
                     continue;
                 }
                 None => {
                     diagnostics.push_str(&format!(
-                        "{path}\tfunction was not found in the selected Cargo binary\n"
+                        "{path}\tnot_found\tfunction was not found in the selected Cargo binary\n"
                     ));
                     continue;
                 }
             };
-            match capture_abi(tcx, instance) {
+            match capture_abi(tcx, instance).and_then(|(name, layout)| {
+                Ok((name, layout.encode().map_err(|e| (abi::Unsupported::Argument, e))?))
+            }) {
                 Ok((name, layout)) => {
                     layouts.push_str(&format!("{path}\t{name}\t{layout}\n"));
                     if tcx.is_mir_available(instance.def_id()) {
@@ -327,9 +404,9 @@ impl Callbacks for Capture {
                         }
                     }
                 }
-                Err(error) => {
+                Err((kind, error)) => {
                     let error = error.replace(['\t', '\r', '\n'], " ");
-                    diagnostics.push_str(&format!("{path}\t{error}\n"));
+                    diagnostics.push_str(&format!("{path}\t{}\t{error}\n", kind.code()));
                 }
             }
         }
@@ -356,6 +433,64 @@ impl Callbacks for Capture {
     }
 }
 
+/// Entry layouts of every monomorphic function of a dependency crate, so that the
+/// frontend can check the linked callees of the selected functions.
+struct DependencyCapture;
+
+impl Callbacks for DependencyCapture {
+    fn after_analysis<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
+        let destination = env::var("NOCOMPILER_CAPTURE_PATH").expect("capture destination");
+        let mut layouts = String::new();
+        let mut unsupported = String::new();
+        for id in tcx.hir_body_owners().map(|id| id.to_def_id()) {
+            if !matches!(tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn)
+                || tcx.generics_of(id).requires_monomorphization(tcx)
+            {
+                continue;
+            }
+            let instance = Instance::mono(tcx, id);
+            let path = qualified_path(tcx, id, &[]);
+            match capture_abi(tcx, instance) {
+                Ok((name, layout)) => match layout.encode() {
+                    Ok(layout) => layouts.push_str(&format!("{path}\t{name}\t{layout}\n")),
+                    Err(error) => unsupported.push_str(&format!("{path}\t{name}\t{error}\n")),
+                },
+                Err((kind, error)) => {
+                    let error = error.replace(['\t', '\r', '\n'], " ");
+                    let name = tcx.symbol_name(instance).name;
+                    unsupported.push_str(&format!("{path}\t{name}\t{}: {error}\n", kind.code()));
+                }
+            }
+        }
+        let directory = format!("{destination}/dependency-abi");
+        let crate_name = tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE);
+        let stem = format!("{directory}/{crate_name}-{}", std::process::id());
+        let result = std::fs::create_dir_all(&directory)
+            .and_then(|()| std::fs::write(format!("{stem}.tsv"), layouts))
+            .and_then(|()| std::fs::write(format!("{stem}.unsupported"), unsupported));
+        if let Err(error) = result {
+            tcx.dcx()
+                .err(format!("NoCompiler: could not write dependency layouts: {error}"));
+        }
+        Compilation::Continue
+    }
+}
+
+/// A library crate for the verification target, compiled by Cargo as a dependency.
+fn dependency(args: &[String]) -> bool {
+    let target = args
+        .windows(2)
+        .any(|pair| pair[0] == "--target" && pair[1] == "riscv64imac-unknown-none-elf")
+        || args.iter().any(|arg| arg == "--target=riscv64imac-unknown-none-elf");
+    let library = args
+        .windows(2)
+        .any(|pair| pair[0] == "--crate-type" && matches!(pair[1].as_str(), "lib" | "rlib"));
+    let linked = args
+        .iter()
+        .any(|arg| arg.strip_prefix("--emit=").is_some_and(|kinds| kinds.split(',').any(|k| k == "link")));
+    env::var_os("NOCOMPILER_CAPTURE_PATH").is_some() && target && library && linked
+}
+
 fn main() -> ExitCode {
     let mut args: Vec<_> = env::args().skip(1).collect();
     if let Some(index) = args.iter().position(|arg| arg == "--nocompiler-capture") {
@@ -365,6 +500,28 @@ fn main() -> ExitCode {
             env::var("NOCOMPILER_RUST_SYSROOT").expect("rustc sysroot"),
         ]);
         rustc_driver::catch_with_exit_code(|| rustc_driver::run_compiler(&args, &mut Capture))
+    } else if dependency(&args) {
+        // The checked profile: no compressed instructions, and one codegen unit so that
+        // the emitted assembly and IR are those of the linked object.
+        for arg in &mut args {
+            if let Some(kinds) = arg.strip_prefix("--emit=") {
+                *arg = format!("--emit={kinds},asm,llvm-ir");
+            }
+        }
+        args.extend(
+            [
+                "-C",
+                "target-feature=-c,-zca",
+                "-C",
+                "codegen-units=1",
+                "--sysroot",
+            ]
+            .map(String::from),
+        );
+        args.push(env::var("NOCOMPILER_RUST_SYSROOT").expect("rustc sysroot"));
+        rustc_driver::catch_with_exit_code(|| {
+            rustc_driver::run_compiler(&args, &mut DependencyCapture)
+        })
     } else {
         use std::os::unix::process::CommandExt;
         let error = std::process::Command::new(&args[0]).args(&args[1..]).exec();

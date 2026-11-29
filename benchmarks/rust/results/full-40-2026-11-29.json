@@ -1,0 +1,1077 @@
+{
+ "note": "The two settings ran concurrently, so wall times are longer than for one run alone.",
+ "mir": {
+  "settings": {
+   "chc_solver_enabled": false,
+   "frontend_sha256": "07a8819ad9da00c8b5914348ad86593fa7dea8fc9e35d72bb76097affbb951e2",
+   "infer_type_invariants": false,
+   "jobs": 3,
+   "llvm_hints": false,
+   "locked": true,
+   "mir_hints": true,
+   "profile": "release",
+   "timeout_secs": 600
+  },
+  "suite_elapsed_ms": 212854,
+  "median_checker_ms": 9049.0,
+  "counts": {
+   "all": {
+    "proved": 22,
+    "proved_assuming": 5,
+    "rejected": 10,
+    "unsupported": 3
+   },
+   "category/array_vector": {
+    "proved": 9,
+    "rejected": 5,
+    "unsupported": 1
+   },
+   "category/buffer_queue": {
+    "proved": 2,
+    "proved_assuming": 3,
+    "rejected": 2
+   },
+   "category/fixture": {
+    "proved": 4,
+    "proved_assuming": 2
+   },
+   "category/parsing": {
+    "proved": 2,
+    "rejected": 3,
+    "unsupported": 2
+   },
+   "category/raw_memory": {
+    "proved": 5
+   },
+   "kind/fixture": {
+    "proved": 4,
+    "proved_assuming": 2
+   },
+   "kind/upstream": {
+    "proved": 3,
+    "rejected": 1,
+    "unsupported": 3
+   },
+   "kind/wrapper": {
+    "proved": 15,
+    "proved_assuming": 3,
+    "rejected": 9
+   },
+   "run/array-init": {
+    "rejected": 1
+   },
+   "run/arraydeque": {
+    "proved": 1,
+    "rejected": 2
+   },
+   "run/arrayvec": {
+    "proved": 3,
+    "rejected": 1
+   },
+   "run/box-transfer": {
+    "proved": 1
+   },
+   "run/buffers": {
+    "proved": 3
+   },
+   "run/bytemuck": {
+    "proved": 2
+   },
+   "run/byteorder": {
+    "proved": 1
+   },
+   "run/circular-buffer": {
+    "proved_assuming": 3
+   },
+   "run/generic-array": {
+    "proved": 1
+   },
+   "run/heapless": {
+    "proved": 5,
+    "rejected": 3,
+    "unsupported": 1
+   },
+   "run/httparse": {
+    "rejected": 1
+   },
+   "run/itoa": {
+    "rejected": 1
+   },
+   "run/memchr-forward": {
+    "proved": 1,
+    "unsupported": 1
+   },
+   "run/memchr-reverse": {
+    "proved": 1,
+    "unsupported": 1
+   },
+   "run/plain": {
+    "proved": 2
+   },
+   "run/rust-alloc": {
+    "proved_assuming": 2
+   },
+   "run/ryu": {
+    "rejected": 1
+   },
+   "run/zerocopy": {
+    "proved": 1
+   },
+   "track/alloc": {
+    "proved": 1,
+    "proved_assuming": 2
+   },
+   "track/core": {
+    "proved": 21,
+    "proved_assuming": 3,
+    "rejected": 10,
+    "unsupported": 3
+   }
+  },
+  "failure_classes": {
+   "all": {
+    "rejected/call-cap": 1,
+    "rejected/call-sig/linked_without_contract": 2,
+    "rejected/mem-bounds": 7,
+    "unsupported/not_found": 3
+   },
+   "kind/upstream": {
+    "rejected/mem-bounds": 1,
+    "unsupported/not_found": 3
+   },
+   "kind/wrapper": {
+    "rejected/call-cap": 1,
+    "rejected/call-sig/linked_without_contract": 2,
+    "rejected/mem-bounds": 6
+   }
+  },
+  "runs": [
+   {
+    "run": "heapless",
+    "crate": "heapless",
+    "elapsed_ms": 19178,
+    "targets": [
+     {
+      "function": "heapless::vec::VecInner::<u64, usize, heapless::vec::storage::VecStorageInner<[core::mem::MaybeUninit<u64>; 4]>>::as_slice",
+      "kind": "upstream",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "heapless::vec::VecInner::<u64, usize, heapless::vec::storage::VecStorageInner<[core::mem::MaybeUninit<u64>; 8]>>::as_slice",
+      "kind": "upstream",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "heapless::vec::VecInner::<u64, usize, heapless::vec::storage::VecStorageInner<[core::mem::MaybeUninit<u64>; 8]>>::push",
+      "kind": "upstream",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "heapless::vec::VecInner::<u64, usize, heapless::vec::storage::VecStorageInner<[core::mem::MaybeUninit<u64>; 8]>>::push_unchecked",
+      "kind": "upstream",
+      "status": "rejected",
+      "failure": {
+       "class": "rejected/mem-bounds"
+      }
+     },
+     {
+      "function": "heapless::vec::VecInner::<u64, usize, heapless::vec::storage::VecStorageInner<[core::mem::MaybeUninit<u64>; 8]>>::len",
+      "kind": "upstream",
+      "status": "unsupported",
+      "failure": {
+       "class": "unsupported/not_found"
+      }
+     },
+     {
+      "function": "heapless_probe::read::<4>",
+      "kind": "wrapper",
+      "status": "rejected",
+      "failure": {
+       "class": "rejected/mem-bounds"
+      }
+     },
+     {
+      "function": "heapless_probe::read::<8>",
+      "kind": "wrapper",
+      "status": "rejected",
+      "failure": {
+       "class": "rejected/mem-bounds"
+      }
+     },
+     {
+      "function": "heapless_probe::append",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "heapless_probe::copy_first",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "memchr-forward",
+    "crate": "memchr",
+    "elapsed_ms": 204255,
+    "targets": [
+     {
+      "function": "memchr::memchr",
+      "kind": "upstream",
+      "status": "unsupported",
+      "failure": {
+       "class": "unsupported/not_found"
+      }
+     },
+     {
+      "function": "memchr_probe::find",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "memchr-reverse",
+    "crate": "memchr",
+    "elapsed_ms": 176376,
+    "targets": [
+     {
+      "function": "memchr::memrchr",
+      "kind": "upstream",
+      "status": "unsupported",
+      "failure": {
+       "class": "unsupported/not_found"
+      }
+     },
+     {
+      "function": "memchr_probe::find_last",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "byteorder",
+    "crate": "byteorder",
+    "elapsed_ms": 10657,
+    "targets": [
+     {
+      "function": "rust100_probe::read_u32",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "itoa",
+    "crate": "itoa",
+    "elapsed_ms": 8625,
+    "targets": [
+     {
+      "function": "rust100_probe::decimal_length",
+      "kind": "wrapper",
+      "status": "rejected",
+      "failure": {
+       "class": "rejected/call-cap"
+      }
+     }
+    ]
+   },
+   {
+    "run": "httparse",
+    "crate": "httparse",
+    "elapsed_ms": 6148,
+    "targets": [
+     {
+      "function": "rust100_probe::request_header_count",
+      "kind": "wrapper",
+      "status": "rejected",
+      "failure": {
+       "callee": "_RNvMs3_Cso63ZKPBQGX_8httparseNtB5_7Request5parse",
+       "class": "rejected/call-sig/linked_without_contract"
+      }
+     }
+    ]
+   },
+   {
+    "run": "rust-alloc",
+    "crate": null,
+    "elapsed_ms": 18065,
+    "targets": [
+     {
+      "function": "global_alloc_probe::rust_alloc_round_trip",
+      "kind": "fixture",
+      "status": "proved_assuming",
+      "failure": null
+     },
+     {
+      "function": "global_alloc_probe::boxed_release",
+      "kind": "fixture",
+      "status": "proved_assuming",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "box-transfer",
+    "crate": null,
+    "elapsed_ms": 4241,
+    "targets": [
+     {
+      "function": "global_alloc_probe::boxed_transfer",
+      "kind": "fixture",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "buffers",
+    "crate": null,
+    "elapsed_ms": 20838,
+    "targets": [
+     {
+      "function": "buffer_ops::sum_after_prefix",
+      "kind": "fixture",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "buffer_ops::scan_records",
+      "kind": "fixture",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "buffer_ops::read_spilled",
+      "kind": "fixture",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "arrayvec",
+    "crate": "arrayvec",
+    "elapsed_ms": 18550,
+    "targets": [
+     {
+      "function": "rust100_probe::arrayvec_push",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "rust100_probe::arrayvec_last",
+      "kind": "wrapper",
+      "status": "rejected",
+      "failure": {
+       "class": "rejected/mem-bounds"
+      }
+     },
+     {
+      "function": "rust100_probe::arrayvec_push_wide",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "rust100_probe::arrayvec_push_byte",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "bytemuck",
+    "crate": "bytemuck",
+    "elapsed_ms": 14925,
+    "targets": [
+     {
+      "function": "rust100_probe::cast_u64",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "rust100_probe::cast_u32",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "array-init",
+    "crate": "array-init",
+    "elapsed_ms": 6172,
+    "targets": [
+     {
+      "function": "rust100_probe::initialize_then_index",
+      "kind": "wrapper",
+      "status": "rejected",
+      "failure": {
+       "class": "rejected/mem-bounds"
+      }
+     }
+    ]
+   },
+   {
+    "run": "arraydeque",
+    "crate": "arraydeque",
+    "elapsed_ms": 11941,
+    "targets": [
+     {
+      "function": "rust100_probe::deque_push",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "rust100_probe::deque_pop",
+      "kind": "wrapper",
+      "status": "rejected",
+      "failure": {
+       "class": "rejected/mem-bounds"
+      }
+     },
+     {
+      "function": "rust100_probe::deque_pop_wide",
+      "kind": "wrapper",
+      "status": "rejected",
+      "failure": {
+       "class": "rejected/mem-bounds"
+      }
+     }
+    ]
+   },
+   {
+    "run": "circular-buffer",
+    "crate": "circular-buffer",
+    "elapsed_ms": 36186,
+    "targets": [
+     {
+      "function": "rust100_probe::ring_push",
+      "kind": "wrapper",
+      "status": "proved_assuming",
+      "failure": null
+     },
+     {
+      "function": "rust100_probe::ring_pop",
+      "kind": "wrapper",
+      "status": "proved_assuming",
+      "failure": null
+     },
+     {
+      "function": "rust100_probe::ring_pop_wide",
+      "kind": "wrapper",
+      "status": "proved_assuming",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "generic-array",
+    "crate": "generic-array",
+    "elapsed_ms": 9415,
+    "targets": [
+     {
+      "function": "rust100_probe::generic_array_read",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "plain",
+    "crate": "plain",
+    "elapsed_ms": 15732,
+    "targets": [
+     {
+      "function": "rust100_probe::plain_read",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "rust100_probe::plain_read_u32",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "ryu",
+    "crate": "ryu",
+    "elapsed_ms": 6202,
+    "targets": [
+     {
+      "function": "rust100_probe::ryu_length",
+      "kind": "wrapper",
+      "status": "rejected",
+      "failure": {
+       "callee": "_RNvNtCs2xRbTudmceE_3ryu6pretty8format64",
+       "class": "rejected/call-sig/linked_without_contract"
+      }
+     }
+    ]
+   },
+   {
+    "run": "zerocopy",
+    "crate": "zerocopy",
+    "elapsed_ms": 21696,
+    "targets": [
+     {
+      "function": "rust100_probe::zerocopy_read",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   }
+  ]
+ },
+ "mir_and_type_invariants": {
+  "settings": {
+   "chc_solver_enabled": false,
+   "frontend_sha256": "07a8819ad9da00c8b5914348ad86593fa7dea8fc9e35d72bb76097affbb951e2",
+   "infer_type_invariants": true,
+   "jobs": 3,
+   "llvm_hints": false,
+   "locked": true,
+   "mir_hints": true,
+   "profile": "release",
+   "timeout_secs": 600
+  },
+  "suite_elapsed_ms": 223411,
+  "median_checker_ms": 10807.5,
+  "counts": {
+   "all": {
+    "proved": 26,
+    "proved_assuming": 5,
+    "rejected": 6,
+    "unsupported": 3
+   },
+   "category/array_vector": {
+    "proved": 11,
+    "rejected": 3,
+    "unsupported": 1
+   },
+   "category/buffer_queue": {
+    "proved": 4,
+    "proved_assuming": 3
+   },
+   "category/fixture": {
+    "proved": 4,
+    "proved_assuming": 2
+   },
+   "category/parsing": {
+    "proved": 2,
+    "rejected": 3,
+    "unsupported": 2
+   },
+   "category/raw_memory": {
+    "proved": 5
+   },
+   "kind/fixture": {
+    "proved": 4,
+    "proved_assuming": 2
+   },
+   "kind/upstream": {
+    "proved": 3,
+    "rejected": 1,
+    "unsupported": 3
+   },
+   "kind/wrapper": {
+    "proved": 19,
+    "proved_assuming": 3,
+    "rejected": 5
+   },
+   "run/array-init": {
+    "rejected": 1
+   },
+   "run/arraydeque": {
+    "proved": 3
+   },
+   "run/arrayvec": {
+    "proved": 3,
+    "rejected": 1
+   },
+   "run/box-transfer": {
+    "proved": 1
+   },
+   "run/buffers": {
+    "proved": 3
+   },
+   "run/bytemuck": {
+    "proved": 2
+   },
+   "run/byteorder": {
+    "proved": 1
+   },
+   "run/circular-buffer": {
+    "proved_assuming": 3
+   },
+   "run/generic-array": {
+    "proved": 1
+   },
+   "run/heapless": {
+    "proved": 7,
+    "rejected": 1,
+    "unsupported": 1
+   },
+   "run/httparse": {
+    "rejected": 1
+   },
+   "run/itoa": {
+    "rejected": 1
+   },
+   "run/memchr-forward": {
+    "proved": 1,
+    "unsupported": 1
+   },
+   "run/memchr-reverse": {
+    "proved": 1,
+    "unsupported": 1
+   },
+   "run/plain": {
+    "proved": 2
+   },
+   "run/rust-alloc": {
+    "proved_assuming": 2
+   },
+   "run/ryu": {
+    "rejected": 1
+   },
+   "run/zerocopy": {
+    "proved": 1
+   },
+   "track/alloc": {
+    "proved": 1,
+    "proved_assuming": 2
+   },
+   "track/core": {
+    "proved": 25,
+    "proved_assuming": 3,
+    "rejected": 6,
+    "unsupported": 3
+   }
+  },
+  "failure_classes": {
+   "all": {
+    "rejected/call-cap": 1,
+    "rejected/call-sig/linked_without_contract": 2,
+    "rejected/mem-bounds": 3,
+    "unsupported/not_found": 3
+   },
+   "kind/upstream": {
+    "rejected/mem-bounds": 1,
+    "unsupported/not_found": 3
+   },
+   "kind/wrapper": {
+    "rejected/call-cap": 1,
+    "rejected/call-sig/linked_without_contract": 2,
+    "rejected/mem-bounds": 2
+   }
+  },
+  "runs": [
+   {
+    "run": "heapless",
+    "crate": "heapless",
+    "elapsed_ms": 25303,
+    "targets": [
+     {
+      "function": "heapless::vec::VecInner::<u64, usize, heapless::vec::storage::VecStorageInner<[core::mem::MaybeUninit<u64>; 4]>>::as_slice",
+      "kind": "upstream",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "heapless::vec::VecInner::<u64, usize, heapless::vec::storage::VecStorageInner<[core::mem::MaybeUninit<u64>; 8]>>::as_slice",
+      "kind": "upstream",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "heapless::vec::VecInner::<u64, usize, heapless::vec::storage::VecStorageInner<[core::mem::MaybeUninit<u64>; 8]>>::push",
+      "kind": "upstream",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "heapless::vec::VecInner::<u64, usize, heapless::vec::storage::VecStorageInner<[core::mem::MaybeUninit<u64>; 8]>>::push_unchecked",
+      "kind": "upstream",
+      "status": "rejected",
+      "failure": {
+       "class": "rejected/mem-bounds"
+      }
+     },
+     {
+      "function": "heapless::vec::VecInner::<u64, usize, heapless::vec::storage::VecStorageInner<[core::mem::MaybeUninit<u64>; 8]>>::len",
+      "kind": "upstream",
+      "status": "unsupported",
+      "failure": {
+       "class": "unsupported/not_found"
+      }
+     },
+     {
+      "function": "heapless_probe::read::<4>",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "heapless_probe::read::<8>",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "heapless_probe::append",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "heapless_probe::copy_first",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "memchr-forward",
+    "crate": "memchr",
+    "elapsed_ms": 204419,
+    "targets": [
+     {
+      "function": "memchr::memchr",
+      "kind": "upstream",
+      "status": "unsupported",
+      "failure": {
+       "class": "unsupported/not_found"
+      }
+     },
+     {
+      "function": "memchr_probe::find",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "memchr-reverse",
+    "crate": "memchr",
+    "elapsed_ms": 177455,
+    "targets": [
+     {
+      "function": "memchr::memrchr",
+      "kind": "upstream",
+      "status": "unsupported",
+      "failure": {
+       "class": "unsupported/not_found"
+      }
+     },
+     {
+      "function": "memchr_probe::find_last",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "byteorder",
+    "crate": "byteorder",
+    "elapsed_ms": 10541,
+    "targets": [
+     {
+      "function": "rust100_probe::read_u32",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "itoa",
+    "crate": "itoa",
+    "elapsed_ms": 8878,
+    "targets": [
+     {
+      "function": "rust100_probe::decimal_length",
+      "kind": "wrapper",
+      "status": "rejected",
+      "failure": {
+       "class": "rejected/call-cap"
+      }
+     }
+    ]
+   },
+   {
+    "run": "httparse",
+    "crate": "httparse",
+    "elapsed_ms": 6280,
+    "targets": [
+     {
+      "function": "rust100_probe::request_header_count",
+      "kind": "wrapper",
+      "status": "rejected",
+      "failure": {
+       "callee": "_RNvMs3_Cso63ZKPBQGX_8httparseNtB5_7Request5parse",
+       "class": "rejected/call-sig/linked_without_contract"
+      }
+     }
+    ]
+   },
+   {
+    "run": "rust-alloc",
+    "crate": null,
+    "elapsed_ms": 18515,
+    "targets": [
+     {
+      "function": "global_alloc_probe::rust_alloc_round_trip",
+      "kind": "fixture",
+      "status": "proved_assuming",
+      "failure": null
+     },
+     {
+      "function": "global_alloc_probe::boxed_release",
+      "kind": "fixture",
+      "status": "proved_assuming",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "box-transfer",
+    "crate": null,
+    "elapsed_ms": 4274,
+    "targets": [
+     {
+      "function": "global_alloc_probe::boxed_transfer",
+      "kind": "fixture",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "buffers",
+    "crate": null,
+    "elapsed_ms": 20980,
+    "targets": [
+     {
+      "function": "buffer_ops::sum_after_prefix",
+      "kind": "fixture",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "buffer_ops::scan_records",
+      "kind": "fixture",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "buffer_ops::read_spilled",
+      "kind": "fixture",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "arrayvec",
+    "crate": "arrayvec",
+    "elapsed_ms": 18602,
+    "targets": [
+     {
+      "function": "rust100_probe::arrayvec_push",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "rust100_probe::arrayvec_last",
+      "kind": "wrapper",
+      "status": "rejected",
+      "failure": {
+       "class": "rejected/mem-bounds"
+      }
+     },
+     {
+      "function": "rust100_probe::arrayvec_push_wide",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "rust100_probe::arrayvec_push_byte",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "bytemuck",
+    "crate": "bytemuck",
+    "elapsed_ms": 14927,
+    "targets": [
+     {
+      "function": "rust100_probe::cast_u64",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "rust100_probe::cast_u32",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "array-init",
+    "crate": "array-init",
+    "elapsed_ms": 6362,
+    "targets": [
+     {
+      "function": "rust100_probe::initialize_then_index",
+      "kind": "wrapper",
+      "status": "rejected",
+      "failure": {
+       "class": "rejected/mem-bounds"
+      }
+     }
+    ]
+   },
+   {
+    "run": "arraydeque",
+    "crate": "arraydeque",
+    "elapsed_ms": 23560,
+    "targets": [
+     {
+      "function": "rust100_probe::deque_push",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "rust100_probe::deque_pop",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "rust100_probe::deque_pop_wide",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "circular-buffer",
+    "crate": "circular-buffer",
+    "elapsed_ms": 38951,
+    "targets": [
+     {
+      "function": "rust100_probe::ring_push",
+      "kind": "wrapper",
+      "status": "proved_assuming",
+      "failure": null
+     },
+     {
+      "function": "rust100_probe::ring_pop",
+      "kind": "wrapper",
+      "status": "proved_assuming",
+      "failure": null
+     },
+     {
+      "function": "rust100_probe::ring_pop_wide",
+      "kind": "wrapper",
+      "status": "proved_assuming",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "generic-array",
+    "crate": "generic-array",
+    "elapsed_ms": 9480,
+    "targets": [
+     {
+      "function": "rust100_probe::generic_array_read",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "plain",
+    "crate": "plain",
+    "elapsed_ms": 15332,
+    "targets": [
+     {
+      "function": "rust100_probe::plain_read",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     },
+     {
+      "function": "rust100_probe::plain_read_u32",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   },
+   {
+    "run": "ryu",
+    "crate": "ryu",
+    "elapsed_ms": 6161,
+    "targets": [
+     {
+      "function": "rust100_probe::ryu_length",
+      "kind": "wrapper",
+      "status": "rejected",
+      "failure": {
+       "callee": "_RNvNtCs2xRbTudmceE_3ryu6pretty8format64",
+       "class": "rejected/call-sig/linked_without_contract"
+      }
+     }
+    ]
+   },
+   {
+    "run": "zerocopy",
+    "crate": "zerocopy",
+    "elapsed_ms": 21137,
+    "targets": [
+     {
+      "function": "rust100_probe::zerocopy_read",
+      "kind": "wrapper",
+      "status": "proved",
+      "failure": null
+     }
+    ]
+   }
+  ]
+ }
+}

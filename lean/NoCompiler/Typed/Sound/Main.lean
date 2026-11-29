@@ -264,7 +264,7 @@ theorem Fn.tail_step (hst : f.StructSpec) {c : Code} {D : Dom}
     {a : Val × TokFp} {s0 : State} (he : Entry D f.entry s0)
     (rn : Runner c ((f.sig.spec T).perm a s0) D (fun s => Final D s ∧ (f.sig.spec T).Done a s0 s))
     (hcall : ∀ p ∈ f.callees, aligned p.1 4 ∧ ∃ Dg, rn.callee Dg p.1 (p.2.spec T) ∧ Dg.sub D ∧
-      ∀ j < f.size, ¬ Dg.mem (f.pcOf j))
+      ∀ j < f.callSpan p.2, ¬ Dg.mem (f.pcOf j))
     (hι0r : ∀ r x, (r, x) ∈ f.regVar → f.entryVal a.1 s0 x = (s0.reg r).toNat)
     (hι0p : ∀ x ∈ f.sig.params, f.entryVal a.1 s0 x = a.1 x)
     {S : STy} {s : State} {ι : Val} {rs : Reg} {off : BitVec 12}
@@ -341,7 +341,7 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
     {a : Val × TokFp} {s0 : State} (he : Entry D f.entry s0)
     (rn : Runner c ((f.sig.spec T).perm a s0) D (fun s => Final D s ∧ (f.sig.spec T).Done a s0 s))
     (hcall : ∀ p ∈ f.callees, aligned p.1 4 ∧ ∃ Dg, rn.callee Dg p.1 (p.2.spec T) ∧ Dg.sub D ∧
-      ∀ j < f.size, ¬ Dg.mem (f.pcOf j))
+      ∀ j < f.callSpan p.2, ¬ Dg.mem (f.pcOf j))
     (hι0r : ∀ r x, (r, x) ∈ f.regVar → f.entryVal a.1 s0 x = (s0.reg r).toNat)
     (hι0p : ∀ x ∈ f.sig.params, f.entryVal a.1 s0 x = a.1 x)
     {k : Nat} {ι : Val} {F : TokFp} {S : STy} {s : State}
@@ -405,7 +405,7 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
     by_cases hr1 : rd = 1
     · subst hr1
       simp only [beq_self_eq_true, if_true] at hk1
-      exact f.call_step hst rn hI hd hpc hi hk1 hcall rfl hι0p hUF
+      exact f.call_step hst rn hI hd hpc hk hi hk1 hcall rfl hι0p hUF
         (fun s' hx => rn.done_later _ ⟨Or.inr hx, Or.inr ⟨hx, trivial⟩⟩)
         (fun F1 S1 s' ι1 hpc' hI1 hUF1 hag he' => contF F1 S1 s' ι1 (k + 1) hpc' hI1 hUF1 hag he')
     rw [if_neg (by simpa using hr1)] at hk1
@@ -427,7 +427,7 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
     by_cases hr1 : rd = 1
     · subst hr1
       simp only [beq_self_eq_true, if_true] at hk1
-      exact f.callReg_step hst rn hI hd hpc hi hk1 hcall rfl hι0p hUF
+      exact f.callReg_step hst rn hI hd hpc hk hi hk1 hcall rfl hι0p hUF
         (fun s' hx => rn.done_later _ ⟨Or.inr hx, Or.inr ⟨hx, trivial⟩⟩)
         (fun F1 S1 s' ι1 hpc' hI1 hUF1 hag he' => contF F1 S1 s' ι1 (k + 1) hpc' hI1 hUF1 hag he')
     rw [if_neg (by simpa using hr1)] at hk1
@@ -544,7 +544,7 @@ theorem Fn.run (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.instr
     (hp : f.sig.isPartial = false)
     {D : Dom} (hDf : ∀ k < f.size, D.mem (f.pcOf k))
     (hcall : ∀ p ∈ f.callees, aligned p.1 4 ∧ ∃ Dg, Meets c Dg p.1 T p.2 ∧ Dg.sub D ∧
-      ∀ j < f.size, ¬ Dg.mem (f.pcOf j))
+      ∀ j < f.callSpan p.2, ¬ Dg.mem (f.pcOf j))
     {a : Val × TokFp} {s0 : State} (he : Entry D f.entry s0)
     (hι0r : ∀ r x, (r, x) ∈ f.regVar → f.entryVal a.1 s0 x = (s0.reg r).toNat)
     (hι0p : ∀ x ∈ f.sig.params, f.entryVal a.1 s0 x = a.1 x) :
@@ -576,7 +576,7 @@ theorem Fn.run (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.instr
 theorem Fn.runP (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.instr c k = true)
     {D : Dom} (hDf : ∀ k < f.size, D.mem (f.pcOf k))
     (hcall : ∀ p ∈ f.callees, aligned p.1 4 ∧ ∃ Dg, VerifiedImgP c Dg p.1 (p.2.spec T) ∧ Dg.sub D ∧
-      ∀ j < f.size, ¬ Dg.mem (f.pcOf j))
+      ∀ j < f.callSpan p.2, ¬ Dg.mem (f.pcOf j))
     {a : Val × TokFp} {s0 : State} (he : Entry D f.entry s0)
     (hι0r : ∀ r x, (r, x) ∈ f.regVar → f.entryVal a.1 s0 x = (s0.reg r).toNat)
     (hι0p : ∀ x ∈ f.sig.params, f.entryVal a.1 s0 x = a.1 x) :
@@ -608,7 +608,7 @@ theorem Fn.check_sound (f : Fn) (c : Code) (T : TokEnv) (h : f.check c = true)
     (hp : f.sig.isPartial = false) {D : Dom}
     (hDf : ∀ k < f.size, D.mem (f.pcOf k))
     (hcall : ∀ p ∈ f.callees, aligned p.1 4 ∧ ∃ Dg, Meets c Dg p.1 T p.2 ∧ Dg.sub D ∧
-      ∀ j < f.size, ¬ Dg.mem (f.pcOf j)) :
+      ∀ j < f.callSpan p.2, ¬ Dg.mem (f.pcOf j)) :
     Meets c D f.entry T f.sig := by
   unfold Fn.check at h
   simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
@@ -638,7 +638,7 @@ theorem Fn.check_sound_leaf (f : Fn) (c : Code) (T : TokEnv) (h : f.check c = tr
 theorem Fn.check_soundP (f : Fn) (c : Code) (T : TokEnv) (h : f.check c = true) {D : Dom}
     (hDf : ∀ k < f.size, D.mem (f.pcOf k))
     (hcall : ∀ p ∈ f.callees, aligned p.1 4 ∧ ∃ Dg, MeetsP c Dg p.1 T p.2 ∧ Dg.sub D ∧
-      ∀ j < f.size, ¬ Dg.mem (f.pcOf j)) :
+      ∀ j < f.callSpan p.2, ¬ Dg.mem (f.pcOf j)) :
     MeetsP c D f.entry T f.sig := by
   unfold Fn.check at h
   simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at h

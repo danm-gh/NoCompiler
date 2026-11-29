@@ -284,6 +284,78 @@ comments can cite them.
   Lean derives field validity from the callee's postcondition
   (`Cap.subst_valid`, `Cap.restoreFields_valid`, `Fn.afterCall_inv`). The rule leaves
   separation, permissions, and heap-unit conditions unchanged.
+- **I40 Callees that never return.** A callee whose exit condition is exactly `false`
+  (`Sig.noReturn`: the exported `post` is `.ff`) needs no edge to the call's return point,
+  so a call can end a path, also as the last instruction (a Rust bounds-check panic).
+  Soundness (`Fn.callAt_step`): if the callee returned, its `Post` would give `false`; if it
+  exits, the caller's run exits. The callee's entry still needs the return address outside its
+  domain. For a call at the last point that address is the word after `f`, so `Prog.callsOk`
+  asks such callees' domains to avoid `f.callSpan g = f.size + 1` words from `f`'s entry
+  instead of `f.size` (`Fn.apartFrom Dg n`). The Rust checker gives such a call no successor
+  (`Sig::no_return`). The frontend writes `extern fn f [] out a0: int where false stack N`
+  for linked callees that LLVM marks `noreturn` (Rust `!`, C `_Noreturn`). These are
+  assumptions: under the total meaning they say the callee ends the run by `exit`.
+- **I41 Or then mask.** `or rd, a, b` of two words not known to be bits gives a fresh word
+  `x` with `0 ≤ x < 2^64` and, for each width `k` of the function's masks (`xorBits`),
+  `2^k ∣ x ⇔ 2^k ∣ a ∧ 2^k ∣ b` (`orBitFact`): the low bits of an or are zero exactly when
+  both operands' are (`or_low_zero_iff`). This decides alignment tests such as
+  `(len | ptr) & 7 == 0`. As for xor (I23), the Rust checker adds the derived fact at the
+  mask and the export writes `orBitFact` into the record where `x`, `a` and `b` are live.
+- **I42 And with a mask.** `and rd, a, b` where one operand `m` provably lies in
+  `[−1, 0]` (as `seqz`/`snez` then `addi −1` produce it) gives a fresh word `x` with
+  `0 ≤ x < 2^64` and `(m = 0 ∧ x = 0) ∨ (m = −1 ∧ x ≡ e (mod 2^64))` (`selFact`): a branchless
+  select. The word standing for `m` is zero or all ones (`mask_word`), and `sel_holds` gives
+  the value of the and. Both checkers try this after the 0/1 table of I29.
+
+- **I43 A region whose length is stored in the region (user decision 2026-11-29).** libfdt bounds
+  every access by `fdt_totalsize(fdt)`, the big-endian 32-bit word at offset 4 of the blob.
+  *Byte fields.* A field `{k: u8(e)}` of a byte capability says that the byte `k` bytes from its
+  start is exactly `e` (an integer in `[0, 2^8)`): `Field.byte` in Lang.lean, and in Sem.lean
+  `Field.holds` for it is `k + 1 ≤ len ∧ (m (base + k)).toNat = ⟦e⟧`. This is a change of the
+  trusted meaning ⟦σ⟧ (Sem.lean), for byte fields only; word fields mean what they did.
+  *The contract form.* A function that reads such a blob takes two read-only capabilities: the
+  fixed-size header with byte fields for the length's four bytes, and the body whose length is
+  their big-endian value:
+  `[p, b0, b1, b2, b3] borrow p ↦ bytes[40] ro {4: u8(b0), 5: u8(b1), 6: u8(b2), 7: u8(b3)},
+  p ↦ bytes[16777216·b0 + 65536·b1 + 256·b2 + b3] ro where 0 ≤ bi < 2^8`. The header is its own
+  capability, so a malformed blob whose length field is smaller than the header is still covered
+  (the body is then shorter than the header). `b0..b3` are signature variables fixed at entry
+  to the field values: no write can change a capability's length.
+  *Rules (both checkers).* (1) `lbu` at a constant offset `k` from the start of an unguarded held
+  capability with a byte field at `k` gives that field's value (the address is matched
+  syntactically, `byteAt`). Otherwise the load gives a fresh `x` as before, and if the capability
+  the access lies in is read-only and the offset is constant, it gains the field `k: u8(x)`
+  (`addByte`; the byte of a read-only capability does not change while it is held, and every
+  rule that changes memory drops fields it may overlap, I39). (2) `or rd, a, b` with
+  `Ψ ⊢ 2^k ∣ a ∧ 0 ≤ b < 2^k` (or swapped) for a `k` of the record's `orAddBits` (the function's
+  shift amounts) is `int(a + b)`: the operands' bits are disjoint (`or_disjoint_add`). This is
+  how rv64ima, without `rev8`, assembles a big-endian word from `lbu`, `slli`/`slliw` and `or`.
+  (3) A call: a clause's byte field must be a byte field of the held capability at the same
+  address with an equal value (exact equality, not mod 2^64; `fieldsLent`, `capSub`), and a
+  callee variable that is a clause's bare byte field value is instantiated from that held field
+  (`fieldInst`, untrusted like the rest of `callInst`). Byte fields take part in joins and loop
+  heads as word fields do.
+  *Lean.* `Inv.addField`, `Fn.addByte_inv`, `byteAt_sound`, `or_disjoint_add`,
+  `Field.holds_width`, `field_holds_congr`, `Fn.byteAt_maxVar`; the existing field lemmas cover
+  both kinds. The axiom audit (`TypedTests/SoundnessAudit.lean`) is unchanged.
+  *Scope (user constraints).* (a) The form is used only from an explicit source annotation
+  (`nocompiler.inband p 40 be32@4 t`, provenance `source-annotation`), never inferred.
+  (b) Only read-only capabilities carry byte fields (a signature with a byte field on a `rw`
+  capability is rejected, `sig`), and the length is fixed at entry; `fdt_rw.c`, which rewrites
+  `totalsize`, is out of scope. (c) The model has one hart: another hart writing the blob while
+  a function holds it read-only is not modelled (as for every `ro` capability). (d) A contract
+  "the caller lends `totalsize` bytes" trusts a value in possibly untrusted data, so the
+  end-to-end statement comes from an explicit-length wrapper with an ordinary contract
+  (`borrow fdt n ro`) that checks `n ≥ 40` and `totalsize ≤ n` before calling: its own byte loads
+  create the byte fields it lends (`tests/typed/corpus/pos_byte_field.s` `wrap`;
+  `neg_byte_field_wrap.s` is the wrapper without the check, rejected).
+- **I44 Lean edge instantiation leaves unbindable variables alone.** `Fn.edge` (untrusted) took a
+  target register's bare variable as "changed" when the source's expression differed only
+  syntactically (`IExpr.sub` does not normalise, so `(m + l) − l` is not `m`). For a loop's
+  measure variable inside the loop `edgeOk` forbids binding it, so the edge failed although the
+  Rust checker (which normalises) accepted. The candidates now exclude every variable `edgeOk`
+  would refuse to bind; the register still matches by entailment. No proof changed (the proofs
+  are for any `θ`).
 
 ## Proposals (not adopted: the default checker does not use them)
 

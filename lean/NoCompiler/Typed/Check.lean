@@ -127,16 +127,42 @@ def addr (S : STy) (rs : Reg) (off : BitVec 12) (w : Nat) (needRw : Bool) :
     let c ← S1.caps.find? (fun c => inCap S1 u w c needRw)
     pure (S1, u, c)
 
+/-- The value of a byte field at address `a` in any unguarded held capability, `a` a
+    constant offset from its start (I43). -/
+def byteAt (S : STy) (a : IExpr) : Option IExpr :=
+  S.caps.findSome? fun c =>
+    match c.cap.guard, c.cap.kind with
+    | .tt, .bytes b =>
+      (constOff a b.base).bind fun k => (b.fields.find? (fun g => g.off == k && g.byte)).map (·.ty)
+    | _, _ => none
+
+/-- After `lbu` from a read-only capability at a constant offset `k`, the byte there is the
+    loaded value: the capability gains the byte field `k: u8(x)` (I43). -/
+def addByte (S : STy) (op : LdOp) (c : HCap) (a : IExpr) (x : Var) : STy :=
+  match op, c.cap.kind with
+  | .lbu, .bytes b =>
+    if b.mode == .ro then
+      match constOff a b.base with
+      | some k =>
+        let b' := { b with fields := { off := k, ty := .var x, byte := true } :: b.fields }
+        { S with caps := S.caps.map fun d =>
+            if d.id == c.id then { d with cap := { d.cap with kind := .bytes b' } } else d }
+      | none => S
+    else S
+  | _, _ => S
+
 def load (S : STy) (op : LdOp) (rd rs : Reg) (off : BitVec 12) : Option STy := do
   let (S1, a, c) ← f.addr S rs off op.width false
   let x := f.freshAt S1
   let fieldTy : Option IExpr :=
     match op, c.cap.kind with
-    | .ld, .bytes b => (constOff a b.base).bind fun k => (b.fields.find? (·.off == k)).map (·.ty)
+    | .ld, .bytes b =>
+      (constOff a b.base).bind fun k => (b.fields.find? (fun g => g.off == k && !g.byte)).map (·.ty)
+    | .lbu, _ => byteAt S1 a
     | _, _ => none
   match fieldTy with
   | some t => pure (S1.setReg rd (some t))
-  | none => pure ((S1.setReg rd (some (.var x))).addFacts (ldRange x op))
+  | none => pure (addByte ((S1.setReg rd (some (.var x))).addFacts (ldRange x op)) op c a x)
 
 /-- Fields of `b` that the store to `[a, a + w)` may change are dropped; an 8-byte store at
     a constant offset replaces the field there. -/
@@ -145,7 +171,7 @@ def storeFields (S : STy) (b : BytesCap) (a : IExpr) (w : Nat) (v : Option IExpr
     S.ent (.or (.le (a.add (.lit w)) (b.base.add (.lit g.off)))
                (.le ((b.base.add (.lit g.off)).add (.lit 8)) a))
   match w, constOff a b.base, v with
-  | 8, some k, some t => ⟨k, t⟩ :: keep.filter (·.off != k)
+  | 8, some k, some t => { off := k, ty := t } :: keep.filter (·.off != k)
   | _, _, _ => keep
 
 def store (S : STy) (op : StOp) (rs1 rs2 : Reg) (off : BitVec 12) : Option STy := do
@@ -333,11 +359,29 @@ def pinned (y : Var) : Constr → Option Int
 /-- The callee's parameters from the registers its `in` clause types by a bare parameter, or
     from its entry constraint when that fixes them. (Untrusted: the call rule checks the
     entry constraint under the result.) -/
+def callInst0 (S : STy) (g : Sig) (y : Var) : Option IExpr :=
+  match g.inRegs.find? (fun p => p.2.asVar == some y) with
+  | some (r, _) => S.reg r
+  | none => (pinned y g.pre).map IExpr.lit
+
+/-- A parameter that is a byte field's bare value in a `borrow` clause takes the value of the
+    held byte field at the same address, the clause's base instantiated from the registers
+    (I43). (Untrusted, as `callInst0`.) -/
+def fieldInst (S : STy) (g : Sig) (y : Var) : Option IExpr :=
+  let θ0 : Subst := g.params.filterMap fun z => (callInst0 S g z).map (z, ·)
+  g.borrow.findSome? fun bc =>
+    match bc.cap.kind with
+    | .bytes b => b.fields.findSome? fun fl =>
+        if fl.byte && fl.ty.asVar == some y then
+          byteAt S ((b.base.subst θ0).add (.lit (fl.off : Int)))
+        else none
+    | .token _ => none
+
 def callInst (S : STy) (g : Sig) : Option Subst :=
   g.params.mapM fun y =>
-    match g.inRegs.find? (fun p => p.2.asVar == some y) with
-    | some (r, _) => (S.reg r).map fun e => (y, e)
-    | none => (pinned y g.pre).map fun c => (y, IExpr.lit c)
+    match callInst0 S g y with
+    | some e => some (y, e)
+    | none => (fieldInst S g y).map fun e => (y, e)
 
 /-- The held capability a `borrow` clause is lent from: a byte capability, `rw` for a `rw`
     clause, whose range contains the clause's range of nonnegative length. -/
@@ -356,11 +400,13 @@ def lendFrom (S : STy) (b : BytesCap) : Option HCap :=
     capability at the same address with an equal type, inside the lent length (I33.1). -/
 def fieldsLent (S : STy) (θ : Subst) (b : BytesCap) (c : HCap) : Bool :=
   b.fields.all fun fl =>
-    S.ent (.le (.lit ((fl.off : Int) + 8)) b.len) &&
+    S.ent (.le (.lit ((fl.off : Int) + fl.width)) b.len) &&
     match c.cap.kind with
     | .bytes h => h.fields.any fun fh =>
+        fh.byte == fl.byte &&
         S.ent (.eq (h.base.add (.lit (fh.off : Int))) (b.base.add (.lit (fl.off : Int)))) &&
-        S.entEqMod fh.ty (fl.ty.subst θ)
+        -- a byte field is an exact integer
+        (if fl.byte then S.ent (.eq fh.ty (fl.ty.subst θ)) else S.entEqMod fh.ty (fl.ty.subst θ))
     | .token _ => false
 
 /-- The held token a token clause is lent from: one of the same name, without a guard. -/
@@ -489,6 +535,10 @@ def afterCall (S : STy) (g : Sig) (θ : Subst) (ls : List (BytesCap × HCap)) (i
       g.give.zipIdx.map fun (p : Cap × Nat) =>
         { id := ids.getD p.2 (base + p.2), origin := none, cap := p.1.subst ρ } }
 
+/-- The words from `f`'s entry that a callee's domain must avoid: `f`'s code, and for a
+    callee that never returns also the word after it, where a last call returns to. -/
+def callSpan (g : Sig) : Nat := if g.noReturn then f.size + 1 else f.size
+
 /-- A call from point `k` of the callee at `t` (in the table), returning to `k + 1`. -/
 def callAt (k : Nat) (S : STy) (t : Word) : Bool :=
   match f.callees.lookup t with
@@ -508,7 +558,7 @@ def callAt (k : Nat) (S : STy) (t : Word) : Bool :=
         let S' := f.afterCall S g θ ls (f.callIds k S)
         lendsApart S ls && (ls.drop g.borrow.length).all (·.2.cap.exclusive) &&
         f.callHeldOk S g ls &&
-        decide ((S'.caps.map (·.id)).Nodup) && f.edge (some k) S' (k + 1)
+        decide ((S'.caps.map (·.id)).Nodup) && (g.noReturn || f.edge (some k) S' (k + 1))
 
 /-- `jal ra, off` to a callee in the table. -/
 def callOk (k : Nat) (S : STy) (off : BitVec 21) : Bool := f.callAt k S (f.pcOf k + off.signExtend 64)

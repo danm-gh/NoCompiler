@@ -15,7 +15,7 @@ NoCompiler is a typed RISC-V assembly language with a formally verified type che
 - **Static memory safety:** Verifies memory accesses using arithmetic constraints and memory capabilities.
 - **Composable verification:** Checked, manually proved, and trusted functions share a unified contract system.
 - **Standard toolchain compatibility:** Supports standard RISC-V assemblers and the LP64 calling convention.
-- **Verifiable compilation target**: Supports compiling Rust, including unsafe code, into typed RISC-V assembly with automatically generated type annotations. Support for C/C++ is planned.
+- **Verifiable compilation target**: Generates typed RISC-V assembly with automatic annotations for supported Rust and freestanding C/C++ functions.
 
 The grammar is in [docs/typed/syntax.md](docs/typed/syntax.md).
 
@@ -71,6 +71,49 @@ More: [docs/typed/rust-checker.md](docs/typed/rust-checker.md), [docs/typed/lean
 `cargo-nocompiler check` generates Typed Assembly annotations for supported
 Rust functions and verifies their linked RV64 code under explicit entry
 contracts. See the [Rust integration guide](examples/rust-typed/README.md).
+
+### Experimental C/C++ frontend
+
+Build `cargo-nocompiler` and `nocompiler-typed`, and set up the pinned LLVM
+tools and Lean library as in the [Rust integration guide](examples/rust-typed/README.md).
+With Clang on your PATH, run:
+
+```sh
+cargo nocompiler check-c --source kernel.c --function read_word --artifacts out
+```
+
+Use an ELF symbol name for `--function`. For C++, use the mangled name or
+select an `extern "C"` entry. You can repeat `--function`, pass header
+directories with `-I`, and define macros with `-D`.
+
+Clang emits optimized LLVM IR. The shared LLVM and RV64 analyses use this
+IR and the generated machine code to infer candidate annotations. The checker
+matches `annotated.s` against `verified.elf` and invokes Lean. Review the
+caller obligations in `entry-contracts.json` and the per-function results
+in `report.json`.
+
+The frontend can use LLVM parameter attributes as candidates for explicit
+caller obligations. For example, a C++ reference to a fixed-size array can
+supply the array's byte extent and alignment. Run the guarded and unguarded
+array checks with `scripts/clang-typed-trial/check-regions.sh` after building
+the release binaries.
+
+For affine loops, the frontend joins LLVM load/store information with the
+pointer recurrences and back-edge counts it computes on the LLVM IR. A pointer advancing
+by eight bytes for a runtime count `n` can generate an entry capability of
+`bytes[8*n]` with an address-wrap bound. The RV64 checker verifies each
+access against this capability. Run
+`scripts/clang-typed-trial/check-loop-parity.sh` to compare Rust and Clang
+proof results and entry contracts for summation, filling, copying and byte
+decoding. The script also checks rejection of an unchecked index.
+
+The frontend builds freestanding RV64IMA/LP64 code. Source annotations,
+several translation units and assumed external contracts are described in
+[docs/typed/frontend.md](docs/typed/frontend.md). Selected entries must use a
+supported register ABI with up to eight integer or pointer parameters and an
+integer or void result.
+Proofs cover the selected linked functions under the recorded entry contracts
+and any external assumptions.
 
 ## 2. Binary analysis toolkit
 

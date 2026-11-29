@@ -1,4 +1,6 @@
+pub use crate::abi::Layout;
 use crate::{
+    abi::{Arg, FieldKind, Permission, Ret},
     contract_ir::{Expr, Input, Pointer, Summary, ViewEnd},
     flow::{State, address, analyze_detailed, entry},
     loops::Slice,
@@ -14,35 +16,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub type Rules = BTreeMap<String, BTreeMap<String, String>>;
 
-#[derive(Clone)]
-pub struct Layout {
-    pub output: String,
-    pub args: Vec<String>,
-    pub is_unsafe: bool,
-}
-
-fn fields(description: &str) -> (&str, BTreeMap<&str, (i128, &str)>) {
-    let mut parts = description.split(';');
-    let name = parts.next().unwrap_or_default();
-    let fields = parts
-        .filter_map(|p| {
-            let mut p = p.split('@');
-            Some((p.next()?, (p.next()?.parse().ok()?, p.next()?)))
-        })
-        .collect();
-    (name, fields)
-}
-
 pub fn pointers(layout: &Layout) -> BTreeMap<Reg, Var> {
-    let mut register = 10;
-    let mut result = BTreeMap::new();
-    for arg in &layout.args {
-        if arg == "ptr" {
-            result.insert(Reg(register), Var(register.into()));
-        }
-        register += if arg.starts_with("slice:") { 2 } else { 1 };
-    }
-    result
+    layout
+        .registers()
+        .filter(|(_, arg, _)| **arg == Arg::Ptr)
+        .map(|(_, _, register)| (Reg(register), Var(register.into())))
+        .collect()
 }
 
 pub fn discover(funcs: &[Func], layouts: &BTreeMap<String, Layout>) -> Value {
@@ -50,22 +29,28 @@ pub fn discover(funcs: &[Func], layouts: &BTreeMap<String, Layout>) -> Value {
     let mut witnesses = BTreeMap::<String, Vec<String>>::new();
     let mut conflicting = BTreeSet::new();
     for f in funcs {
-        let mut register = 10;
-        for arg in &layouts[&f.name].args {
-            let parts: Vec<_> = arg.splitn(5, ':').collect();
-            if let ["struct", _, align, "rw", descr] = parts.as_slice()
-                && align.parse::<i128>().unwrap_or(0) >= 8
+        for (_, arg, register) in layouts[&f.name].registers() {
+            if let Arg::Ref {
+                align,
+                permission: Permission::ReadWrite,
+                aggregate: Some(aggregate),
+                ..
+            } = arg
+                && *align >= 8
             {
-                let (name, fields) = fields(descr);
-                let (words, arrays): (Vec<_>, Vec<_>) = fields
-                    .into_iter()
-                    .partition(|(_, (_, kind))| *kind == "word");
-                let mut pairs = words.iter().flat_map(|&(field, (offset, _))| {
-                    let bound = field_growth_bound(f, Reg(register), offset);
-                    arrays.iter().filter_map(move |&(array, (_, kind))| {
-                        let capacity: u64 = kind.parse().ok()?;
+                let name = aggregate.type_path.as_str();
+                let (words, arrays): (Vec<_>, Vec<_>) = aggregate
+                    .fields
+                    .iter()
+                    .partition(|field| field.kind == FieldKind::Word);
+                let mut pairs = words.iter().flat_map(|word| {
+                    let bound = field_growth_bound(f, Reg(register), i128::from(word.offset));
+                    arrays.iter().filter_map(move |array| {
+                        let FieldKind::Array(capacity) = array.kind else {
+                            return None;
+                        };
                         (capacity > 0 && bound.is_some_and(|max| max <= capacity))
-                            .then_some((field, array))
+                            .then_some((word.path.as_str(), array.path.as_str()))
                     })
                 });
                 if let (Some((field, array)), None) = (pairs.next(), pairs.next()) {
@@ -83,7 +68,6 @@ pub fn discover(funcs: &[Func], layouts: &BTreeMap<String, Layout>) -> Value {
                         .push(f.name.clone());
                 }
             }
-            register += if arg.starts_with("slice:") { 2 } else { 1 };
         }
     }
     candidates.retain(|name, _| !conflicting.contains(name));
@@ -93,6 +77,61 @@ pub fn discover(funcs: &[Func], layouts: &BTreeMap<String, Layout>) -> Value {
             .map(|(n, p)| (n.clone(), json!({"fields":p,"witnesses":witnesses[n]})))
             .collect(),
     )
+}
+
+/// Candidate length invariants `0 <= field <= capacity` for the struct referents of the
+/// selected functions: every word field against the type's only fixed-capacity array.
+/// The checker refutes candidates a mutable borrow does not preserve (Houdini); the
+/// survivors are entry requirements that callers outside the selection must meet.
+pub fn invariant_candidates<'a>(layouts: impl Iterator<Item = &'a Layout>) -> Rules {
+    let mut candidates = Rules::new();
+    for arg in layouts.flat_map(|layout| &layout.args) {
+        let Arg::Ref {
+            align,
+            aggregate: Some(aggregate),
+            ..
+        } = arg
+        else {
+            continue;
+        };
+        let arrays: Vec<_> = aggregate
+            .fields
+            .iter()
+            .filter(|field| matches!(field.kind, FieldKind::Array(capacity) if capacity > 0))
+            .collect();
+        let [array] = arrays.as_slice() else {
+            continue;
+        };
+        if *align < 8 {
+            continue;
+        }
+        let rules: BTreeMap<_, _> = aggregate
+            .fields
+            .iter()
+            .filter(|field| field.kind == FieldKind::Word)
+            .map(|field| (field.path.clone(), array.path.clone()))
+            .collect();
+        if !rules.is_empty() {
+            candidates.insert(aggregate.type_path.clone(), rules);
+        }
+    }
+    candidates
+}
+
+/// Types with a candidate invariant on a mutable borrow of `layout`.
+pub fn mutable_types(layout: &Layout) -> BTreeSet<String> {
+    layout
+        .args
+        .iter()
+        .filter_map(|arg| match arg {
+            Arg::Ref {
+                permission: Permission::ReadWrite,
+                aggregate: Some(aggregate),
+                ..
+            } => Some(aggregate.type_path.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn field_growth_bound(func: &Func, base: Reg, offset: i128) -> Option<u64> {
@@ -129,21 +168,141 @@ fn field_growth_bound(func: &Func, base: Reg, offset: i128) -> Option<u64> {
 #[derive(Default)]
 pub struct SourceContract {
     raw: BTreeMap<usize, (Expr, u64, bool)>,
+    /// Where each raw-pointer requirement comes from (D3).
+    origins: BTreeMap<usize, &'static str>,
     view: Option<Pointer>,
     view_end: Option<ViewEnd>,
     result: Option<Expr>,
     fields: BTreeMap<(usize, u64), Expr>,
     initialized: BTreeSet<(usize, u64)>,
+    /// Header-length borrows from source annotations (I43).
+    inband: BTreeMap<usize, crate::source_annotations::Inband>,
+    /// A source exit condition and the source parameter names it uses.
+    ensures: Option<(String, Vec<String>)>,
 }
 
 impl SourceContract {
+    pub fn add_llvm_loop_regions(
+        &mut self,
+        regions: &BTreeMap<usize, crate::llvm_regions::Region>,
+    ) {
+        for (&argument, region) in regions {
+            let extent = Expr {
+                constant: i128::from(region.extra),
+                terms: BTreeMap::from([(
+                    Input::Value(region.count_argument),
+                    i128::from(region.stride),
+                )]),
+            };
+            self.raw.insert(
+                argument,
+                (extent, u64::from(region.alignment), region.write),
+            );
+            self.origins.insert(argument, "llvm-loop-recurrence");
+        }
+    }
+
+    /// Requirements written in the source (`nocompiler.borrow`), which take precedence.
+    pub fn add_source_requirements(
+        &mut self,
+        requirements: &crate::source_annotations::Requirements,
+        alignments: &BTreeMap<usize, crate::llvm_ir::PointerRegion>,
+    ) {
+        for (&argument, borrow) in &requirements.borrows {
+            let alignment = requirements
+                .alignment
+                .get(&argument)
+                .copied()
+                .or_else(|| alignments.get(&argument).map(|r| r.alignment))
+                .unwrap_or(1);
+            self.raw
+                .insert(argument, (borrow.bytes.clone(), alignment, borrow.write));
+            self.origins.insert(argument, "source-annotation");
+        }
+        for (&argument, inband) in &requirements.inband {
+            self.raw.remove(&argument);
+            self.inband.insert(argument, inband.clone());
+            self.origins.insert(argument, "source-annotation");
+        }
+        if let Some(formula) = &requirements.ensures {
+            self.ensures = Some((formula.clone(), requirements.params.clone()));
+        }
+    }
+
+    /// Mark every requirement as coming from `origin`.
+    pub fn labeled(mut self, origin: &'static str) -> Self {
+        self.origins = self
+            .raw
+            .keys()
+            .map(|&argument| (argument, origin))
+            .collect();
+        self
+    }
+
+    /// The basis of each argument's entry condition: its source type, a source
+    /// annotation, compiler metadata, or the accesses of the compiled code.
+    pub fn provenance(
+        &self,
+        layout: &Layout,
+        machine: Option<&Regions>,
+        types: &'static str,
+    ) -> Value {
+        layout
+            .registers()
+            .map(|(index, arg, register)| {
+                let origin = match arg {
+                    Arg::Int(int) if int.bits < 64 => "abi-extension",
+                    Arg::Int(_) => "none",
+                    Arg::Slice { .. } | Arg::Ref { .. } | Arg::Box { .. } => types,
+                    Arg::Ptr => self.origins.get(&index).copied().unwrap_or_else(|| {
+                        if machine.is_some_and(|m| m.contains_key(&Reg(register))) {
+                            "machine-accesses"
+                        } else {
+                            "none"
+                        }
+                    }),
+                };
+                (index.to_string(), json!(origin))
+            })
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    }
+
+    /// The object size a pointer's type gives (`dereferenceable`): it replaces a region
+    /// inferred from the code's accesses, which describes what the code reads rather than
+    /// what the caller is promised.
+    pub fn add_llvm_regions(&mut self, regions: &BTreeMap<usize, crate::llvm_ir::PointerRegion>) {
+        for (&argument, region) in regions {
+            let inferred = self.origins.get(&argument) == Some(&"machine-accesses");
+            if inferred || !self.raw.contains_key(&argument) {
+                self.raw.insert(
+                    argument,
+                    (
+                        Expr::constant(i128::from(region.bytes)),
+                        region.alignment,
+                        !region.read_only,
+                    ),
+                );
+                self.origins.insert(argument, "llvm-dereferenceable");
+            }
+        }
+    }
+
     pub fn with_machine_raw(mut self, machine: Self, use_source: bool) -> Self {
         if !use_source {
             self = Self::default();
         }
         for (argument, (extent, align, mode)) in machine.raw {
-            if !extent.terms.is_empty() {
-                self.raw.entry(argument).or_insert((extent, align, mode));
+            if !extent.terms.is_empty() && !self.raw.contains_key(&argument) {
+                self.raw.insert(argument, (extent, align, mode));
+                self.origins.insert(
+                    argument,
+                    machine
+                        .origins
+                        .get(&argument)
+                        .copied()
+                        .unwrap_or("machine-accesses"),
+                );
             }
         }
         self
@@ -159,19 +318,19 @@ pub(crate) fn input_name(input: Input) -> String {
 
 fn supported_expression(layout: &Layout, expression: &Expr) -> bool {
     expression.terms.keys().all(|input| match *input {
-        Input::Value(i) => layout
+        Input::Value(i) => layout.args.get(i).is_some_and(Arg::is_exact_int),
+        Input::Length(i) => layout
             .args
             .get(i)
-            .is_some_and(|a| matches!(a.as_str(), "word" | "uword")),
-        Input::Length(i) => layout.args.get(i).is_some_and(|a| a.starts_with("slice:")),
+            .is_some_and(|a| matches!(a, Arg::Slice { .. })),
     })
 }
 
 fn tracked_borrow(layout: &Layout, argument: usize) -> bool {
-    layout.args.get(argument).is_some_and(|arg| {
-        let mut parts = arg.split(':');
-        matches!(parts.next(), Some("struct" | "ref")) && parts.nth(2) == Some("rw")
-    })
+    layout
+        .args
+        .get(argument)
+        .is_some_and(Arg::is_tracked_borrow)
 }
 
 fn extent_covers(layout: &Layout, extent: &Expr, end: &Expr) -> bool {
@@ -181,7 +340,7 @@ fn extent_covers(layout: &Layout, extent: &Expr, end: &Expr) -> bool {
                 coefficient >= 0
                     && match input {
                         Input::Length(_) => true,
-                        Input::Value(index) => layout.args[index] == "uword",
+                        Input::Value(index) => layout.args[index].is_nonnegative_int(),
                     }
             })
     })
@@ -190,7 +349,7 @@ fn extent_covers(layout: &Layout, extent: &Expr, end: &Expr) -> bool {
 pub fn infer_source(layout: &Layout, summary: &Summary) -> SourceContract {
     let mut contract = SourceContract::default();
     for (i, arg) in layout.args.iter().enumerate() {
-        if arg != "ptr" {
+        if *arg != Arg::Ptr {
             continue;
         }
         let mut ends = Vec::new();
@@ -228,11 +387,12 @@ pub fn infer_source(layout: &Layout, summary: &Summary) -> SourceContract {
             contract.raw.insert(i, (end.clone(), align, write));
         }
     }
-    if layout.output == "pair"
+    if layout.output == Ret::Pair
         && let Some(view) = &summary.returned_view
-        && layout.args.get(view.argument).is_some_and(|a| {
-            a.starts_with("slice:") || a.starts_with("ref:") || a.starts_with("struct:")
-        })
+        && layout
+            .args
+            .get(view.argument)
+            .is_some_and(Arg::is_borrowed_region)
         && supported_expression(layout, &view.offset)
         && view
             .length
@@ -241,17 +401,18 @@ pub fn infer_source(layout: &Layout, summary: &Summary) -> SourceContract {
     {
         contract.view = Some(view.clone());
     }
-    if layout.output == "pair"
+    if layout.output == Ret::Pair
         && contract.view.is_none()
         && let Some(view) = &summary.view_end
-        && layout.args.get(view.argument).is_some_and(|shape| {
-            shape.starts_with("slice:") || shape.starts_with("ref:") || shape.starts_with("struct:")
-        })
+        && layout
+            .args
+            .get(view.argument)
+            .is_some_and(Arg::is_borrowed_region)
         && supported_expression(layout, &view.end)
     {
         contract.view_end = Some(view.clone());
     }
-    if layout.output == "word"
+    if matches!(layout.output, Ret::Int(int) if int.bits == 64)
         && let Some(value) = &summary.returned_scalar
         && supported_expression(layout, value)
     {
@@ -279,29 +440,26 @@ pub fn source_report(
         .args
         .iter()
         .enumerate()
-        .map(|(index, shape)| {
-            let parts: Vec<_> = shape.splitn(5, ':').collect();
-            match parts.as_slice() {
-                [
-                    kind @ ("slice" | "ref" | "struct"),
-                    size,
-                    align,
-                    permission,
-                    ..,
-                ] => {
-                    let capacity = if *kind == "slice" {
-                        format!("{size}*n{index}")
-                    } else {
-                        size.to_string()
-                    };
-                    json!({"argument": index, "kind": kind, "capacity_bytes": capacity,
-                           "alignment": align, "permission": permission})
-                }
-                ["box", size, align] => json!({"argument": index, "kind": "box", "bytes": size,
-                                               "alignment": align, "ownership": "take"}),
-                [kind, ..] => json!({"argument": index, "kind": kind}),
-                [] => Value::Null,
-            }
+        .map(|(index, arg)| match arg {
+            Arg::Slice {
+                element,
+                align,
+                permission,
+            } => json!({"argument": index, "kind": arg.kind(),
+                        "capacity_bytes": format!("{element}*n{index}"),
+                        "alignment": align.to_string(), "permission": permission.keyword()}),
+            Arg::Ref {
+                size,
+                align,
+                permission,
+                ..
+            } => json!({"argument": index, "kind": arg.kind(), "capacity_bytes": size.to_string(),
+                        "alignment": align.to_string(), "permission": permission.keyword()}),
+            Arg::Box { size, align } => json!({"argument": index, "kind": "box",
+                                               "bytes": size.to_string(),
+                                               "alignment": align.to_string(), "ownership": "take"}),
+            Arg::Int(int) => json!({"argument": index, "kind": arg.kind(), "int": int.to_string()}),
+            Arg::Ptr => json!({"argument": index, "kind": arg.kind()}),
         })
         .collect();
     let requirements: Vec<_> = contract
@@ -334,7 +492,7 @@ pub fn source_report(
     });
     json!({
         "arguments": arguments,
-        "result_abi_shape": layout.output,
+        "result_abi_shape": layout.output.kind(),
         "mir_analyzed": summary.is_some(),
         "mir_widened_view_joins": summary.map_or(0, |s| s.widened_view_joins),
         "mir_accesses": accessed,
@@ -356,6 +514,8 @@ pub struct Contract {
     pub names: Names,
     pub state: State,
     pub slices: Vec<Slice>,
+    /// The exit condition from a source annotation, over `result` (I43).
+    pub ensures: Option<String>,
 }
 
 pub fn build(
@@ -379,6 +539,8 @@ pub fn build(
     let mut register = 10;
     let mut dynamic_slices = vec![];
     let mut words = BTreeMap::new();
+    let mut inband_lengths = BTreeMap::<String, String>::new();
+    let mut ensures = None;
     let mut param = |name: String| {
         let var = names.fresh(&name);
         params.push(name);
@@ -390,31 +552,70 @@ pub fn build(
     for (index, arg) in layout.args.iter().enumerate() {
         let reg = Reg(register);
         register += 1;
-        if matches!(arg.as_str(), "word" | "uword") {
+        if let Arg::Int(int) = arg {
             let name = format!("x{index}");
             let var = param(name.clone());
-            words.insert(Input::Value(index), var);
+            if int.is_register_value() {
+                words.insert(Input::Value(index), var);
+            }
             state.regs.insert(reg, Lin::var(var));
-            let kind = if arg == "uword" { "u64" } else { "int" };
+            let (kind, range) = int.register();
             inputs.push(format!("{reg}: {kind}({name})"));
+            if let Some((lower, upper)) = range {
+                pre.push(format!("{lower} <= {name} < {upper}"));
+            }
             continue;
         }
         let base = format!("p{index}");
-        if arg == "ptr" {
+        if *arg == Arg::Ptr {
             if !layout.is_unsafe {
                 inputs.push(format!("{reg}: int"));
                 continue;
             }
             let machine_region = requirements.and_then(|r| r.get(&reg));
+            if let Some(inband) = source.and_then(|s| s.inband.get(&index)) {
+                // A read-only header whose big-endian field at `offset` is the length of a
+                // read-only body (I43): the field's bytes are byte fields, so the length is
+                // fixed at entry; the header and the body are separate capabilities.
+                let var = param(base.clone());
+                inputs.push(format!("{reg}: int({base})"));
+                state.regs.insert(reg, Lin::var(var));
+                let bytes: Vec<String> = (0..4).map(|j| format!("{base}_b{j}")).collect();
+                for b in &bytes {
+                    param(b.clone());
+                    pre.push(format!("0 <= {b} < 256"));
+                }
+                let fields: Vec<String> = bytes
+                    .iter()
+                    .enumerate()
+                    .map(|(j, b)| format!("{}: u8({b})", inband.offset + j as u64))
+                    .collect();
+                let length = format!(
+                    "16777216*{} + 65536*{} + 256*{} + {}",
+                    bytes[0], bytes[1], bytes[2], bytes[3]
+                );
+                borrow.push(format!(
+                    "{base} |-> bytes[{}] ro {{{}}}",
+                    inband.header,
+                    fields.join(", ")
+                ));
+                borrow.push(format!("{base} |-> bytes[{length}] ro"));
+                inband_lengths.insert(inband.name.clone(), format!("({length})"));
+                continue;
+            }
             if let Some((bytes, alignment, write)) = source.and_then(|s| s.raw.get(&index)) {
                 let var = param(base.clone());
                 inputs.push(format!("{reg}: int({base})"));
                 state.regs.insert(reg, Lin::var(var));
                 let mut alignment = i128::from(*alignment);
                 let mut write = *write;
+                // A source annotation is the declared contract: the code must fit it.
+                let declared = source
+                    .and_then(|s| s.origins.get(&index))
+                    .is_some_and(|origin| *origin == "source-annotation");
                 let size = if bytes.terms.is_empty() {
                     let mut length = bytes.constant;
-                    if let Some(region) = machine_region {
+                    if let Some(region) = machine_region.filter(|_| !declared) {
                         length = length.max(region.bytes);
                         alignment = alignment.max(region.alignment);
                         write |= region.mode() == "rw";
@@ -428,7 +629,8 @@ pub fn build(
                 if alignment > 1 {
                     pre.push(format!("{alignment} | {base}"));
                 }
-                if !bytes.terms.is_empty() {
+                // A declared buffer is an object and does not wrap around the address space.
+                if !bytes.terms.is_empty() || declared {
                     pre.push(format!("{base} + ({size}) < 2^64"));
                 }
                 if bytes.constant == 0
@@ -453,24 +655,32 @@ pub fn build(
             }
             continue;
         }
-        let parts: Vec<_> = arg.splitn(5, ':').collect();
-        let [kind, size, align, ..] = parts.as_slice() else {
-            return Err(format!("invalid argument layout {arg}"));
-        };
         let var = param(base.clone());
         state.regs.insert(reg, Lin::var(var));
-        if *kind == "box" {
-            inputs.push(format!("{reg}: u64({base})"));
-            take.push(format!("{base} |-> bytes[{size}] rw heap"));
-            pre.extend([format!("{base} != 0"), format!("{align} | {base}")]);
-            continue;
-        }
-        let Some(permission) = parts.get(3) else {
-            return Err(format!("invalid reference layout {arg}"));
+        let (size, align, permission, aggregate) = match arg {
+            Arg::Box { size, align } => {
+                inputs.push(format!("{reg}: u64({base})"));
+                take.push(format!("{base} |-> bytes[{size}] rw heap"));
+                pre.extend([format!("{base} != 0"), format!("{align} | {base}")]);
+                continue;
+            }
+            Arg::Slice {
+                element,
+                align,
+                permission,
+            } => (*element, *align, *permission, None),
+            Arg::Ref {
+                size,
+                align,
+                permission,
+                aggregate,
+            } => (*size, *align, *permission, Some(aggregate)),
+            Arg::Int(_) | Arg::Ptr => unreachable!("scalar arguments are handled above"),
         };
+        let permission = permission.keyword();
         inputs.push(format!("{reg}: int({base})"));
         let mut region = size.to_string();
-        if *kind == "slice" {
+        if let Arg::Slice { .. } = arg {
             let length = format!("n{index}");
             let length_var = param(length.clone());
             words.insert(Input::Length(index), length_var);
@@ -478,53 +688,52 @@ pub fn build(
             register += 1;
             inputs.push(format!("{len_reg}: u64({length})"));
             state.regs.insert(len_reg, Lin::var(length_var));
-            let stride: i128 = size
-                .parse()
-                .map_err(|_| format!("invalid slice size {size}"))?;
-            if stride > 0 {
+            if size > 0 {
                 slices.push(Slice {
                     base: var,
                     length: length_var,
-                    stride,
+                    stride: i128::from(size),
                 });
             }
             region = format!("{size}*{length}");
         }
         let mut cap = format!("{base} |-> bytes[{region}] {permission}");
-        if matches!(*kind, "struct" | "ref") {
-            let (ty, fields) = fields(parts.get(4).copied().unwrap_or_default());
+        if let Some(aggregate) = aggregate {
             let mut entry_fields = vec![];
             let mut exit_fields = vec![];
-            if let Some(rules) = declared.get(ty) {
+            if let Some(aggregate) = aggregate
+                && let Some(rules) = declared.get(&aggregate.type_path)
+            {
+                let ty = &aggregate.type_path;
                 for (field, array) in rules {
-                    let info = fields
-                        .get(field.as_str())
-                        .zip(fields.get(array.as_str()))
-                        .filter(|((_, kind), (_, capacity))| {
-                            *kind == "word"
-                                && capacity.parse::<u64>().is_ok()
-                                && align.parse::<u64>().unwrap_or(0) >= 8
-                        });
-                    let Some(((offset, _), (_, capacity))) = info else {
-                        if declared.contains_key(ty) {
-                            return Err(format!(
-                                "invalid length/array invariant for {ty}: {field}, {array}"
-                            ));
-                        }
-                        continue;
+                    let info = aggregate.field(field).zip(aggregate.field(array)).and_then(
+                        |(word, array)| match (word.kind, array.kind) {
+                            (FieldKind::Word, FieldKind::Array(capacity)) if align >= 8 => {
+                                Some((word.offset, capacity))
+                            }
+                            _ => None,
+                        },
+                    );
+                    let Some((offset, capacity)) = info else {
+                        return Err(format!(
+                            "invalid length/array invariant for {ty}: {field}, {array}"
+                        ));
                     };
                     let name = format!("field{index}_{}", entry_fields.len());
                     state
                         .words
-                        .insert((var, *offset), Lin::var(param(name.clone())));
+                        .insert((var, i128::from(offset)), Lin::var(param(name.clone())));
                     entry_fields.push(format!("{offset}: int({name})"));
                     pre.push(format!("0 <= {name} <= {capacity}"));
-                    if *permission == "rw" {
+                    if permission == "rw" {
                         exit_fields.push(format!("{offset}: int({name}_after)"));
                         post.push(format!("0 <= {name}_after <= {capacity}"));
                     }
                 }
             }
+            // A field assertion is only emitted for a complete word in the declared region.
+            let whole_word =
+                |offset: u64| align >= 8 && offset.checked_add(8).is_some_and(|end| end <= size);
             if let Some(source) = source {
                 for (&(argument, offset), value) in &source.fields {
                     if argument != index
@@ -534,12 +743,7 @@ pub fn build(
                     {
                         continue;
                     }
-                    // A field assertion is only emitted for a complete word in the declared region.
-                    if align.parse::<u64>().unwrap_or(0) >= 8
-                        && offset
-                            .checked_add(8)
-                            .is_some_and(|end| size.parse::<u64>().is_ok_and(|len| end <= len))
-                    {
+                    if whole_word(offset) {
                         exit_fields.push(format!("{offset}: int({})", value.render(input_name)));
                     }
                 }
@@ -548,10 +752,7 @@ pub fn build(
                         && !exit_fields
                             .iter()
                             .any(|f| f.starts_with(&format!("{offset}:")))
-                        && align.parse::<u64>().unwrap_or(0) >= 8
-                        && offset
-                            .checked_add(8)
-                            .is_some_and(|end| size.parse::<u64>().is_ok_and(|len| end <= len))
+                        && whole_word(offset)
                     {
                         exit_fields.push(format!("{offset}: int(init{index}_{offset})"));
                     }
@@ -565,10 +766,10 @@ pub fn build(
             }
         }
         borrow.push(cap);
-        if *align != "1" {
+        if align != 1 {
             pre.push(format!("{align} | {base}"));
         }
-        if *kind == "slice" {
+        if let Arg::Slice { .. } = arg {
             pre.push(format!("{base} + {region} < 2^64"));
         }
     }
@@ -592,15 +793,14 @@ pub fn build(
             text.push_str(&format!(" {kind} {}", entries.join(", ")));
         }
     }
-    let ret: Vec<_> = layout.output.split(':').collect();
-    match ret.as_slice() {
-        ["box", size, align] => {
+    match &layout.output {
+        Ret::Box { size, align } => {
             text.push_str(&format!(
                 " out a0: u64(boxout) give boxout |-> bytes[{size}] rw heap"
             ));
             post.extend(["boxout != 0".to_string(), format!("{align} | boxout")]);
         }
-        ["pair"] => {
+        Ret::Pair => {
             if let Some(view) = source.and_then(|s| s.view.as_ref()) {
                 let offset = view.offset.render(input_name);
                 let length = view.length.as_ref().unwrap().render(input_name);
@@ -620,7 +820,23 @@ pub fn build(
                 text.push_str(" out a0: int, a1: int");
             }
         }
-        ["word"] => {
+        Ret::Int(_) if source.is_some_and(|s| s.ensures.is_some()) => {
+            // The source exit condition, over the contract's names.
+            let (formula, names) = source.unwrap().ensures.as_ref().unwrap();
+            let mut map: BTreeMap<String, String> = inband_lengths.clone();
+            for (index, arg) in layout.args.iter().enumerate() {
+                if let Some(name) = names.get(index) {
+                    let prefix = if matches!(arg, Arg::Int(_)) { "x" } else { "p" };
+                    map.insert(name.clone(), format!("{prefix}{index}"));
+                }
+            }
+            map.insert("result".into(), "result".into());
+            text.push_str(" out a0: int(result)");
+            let exit = rename_words(formula, &map)?;
+            ensures = Some(exit.clone());
+            post.push(exit);
+        }
+        Ret::Int(_) => {
             if let Some(value) = source.and_then(|s| s.result.as_ref()) {
                 text.push_str(&format!(" out a0: int({})", value.render(input_name)));
             } else if let Some(value) =
@@ -634,9 +850,8 @@ pub fn build(
                 text.push_str(" out a0: int");
             }
         }
-        ["void"] if !post.is_empty() => text.push_str(" out a0: int"),
-        ["void"] => {}
-        _ => return Err(format!("unknown ABI result {}", layout.output)),
+        Ret::Void if !post.is_empty() => text.push_str(" out a0: int"),
+        Ret::Void => {}
     }
     if !post.is_empty() {
         text.push_str(&format!(" where {}", post.join(", ")));
@@ -646,11 +861,43 @@ pub fn build(
         names,
         state,
         slices,
+        ensures,
     })
 }
 
+/// Replace the identifiers of a formula by `map`; any other identifier is an error.
+fn rename_words(text: &str, map: &BTreeMap<String, String>) -> Result<String, String> {
+    let mut out = String::new();
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| -> Result<(), String> {
+        if word.is_empty() {
+            return Ok(());
+        }
+        if word.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+            out.push_str(word);
+        } else {
+            out.push_str(
+                map.get(word.as_str())
+                    .ok_or_else(|| format!("ensures: unknown name {word}"))?,
+            );
+        }
+        word.clear();
+        Ok(())
+    };
+    for ch in text.chars() {
+        if ch.is_alphanumeric() || ch == '_' {
+            word.push(ch);
+        } else {
+            flush(&mut word, &mut out)?;
+            out.push(ch);
+        }
+    }
+    flush(&mut word, &mut out)?;
+    Ok(out)
+}
+
 pub fn owned(layout: &Layout) -> bool {
-    layout.output.starts_with("box:") || layout.args.iter().any(|a| a.starts_with("box:"))
+    layout.owns_heap()
 }
 
 #[cfg(test)]
@@ -660,8 +907,8 @@ mod tests {
     #[test]
     fn dynamic_extent_covers_fixed_prefix_with_an_unsigned_index() {
         let mut layout = Layout {
-            output: "word".into(),
-            args: vec!["ptr".into(), "uword".into()],
+            output: Ret::Int(crate::abi::Int::I64),
+            args: vec![Arg::Ptr, Arg::Int(crate::abi::Int::U64)],
             is_unsafe: true,
         };
         let last = Expr::input(Input::Value(1))
@@ -671,7 +918,7 @@ mod tests {
             .unwrap();
         assert!(extent_covers(&layout, &last, &Expr::constant(8)));
         assert!(!extent_covers(&layout, &Expr::constant(8), &last));
-        layout.args[1] = "word".into();
+        layout.args[1] = Arg::Int(crate::abi::Int::I64);
         assert!(!extent_covers(&layout, &last, &Expr::constant(8)));
     }
 
@@ -691,9 +938,28 @@ update:
 .size update, .-update
 "#;
         let layout = Layout {
-            output: "unit".into(),
+            output: Ret::Void,
             is_unsafe: false,
-            args: vec!["struct:40:8:rw:Vector;count@0@word;elements@8@4".into()],
+            args: vec![Arg::Ref {
+                size: 40,
+                align: 8,
+                permission: Permission::ReadWrite,
+                aggregate: Some(crate::abi::Aggregate {
+                    type_path: "Vector".into(),
+                    fields: vec![
+                        crate::abi::Field {
+                            path: "count".into(),
+                            offset: 0,
+                            kind: FieldKind::Word,
+                        },
+                        crate::abi::Field {
+                            path: "elements".into(),
+                            offset: 8,
+                            kind: FieldKind::Array(4),
+                        },
+                    ],
+                }),
+            }],
         };
         let layouts = BTreeMap::from([("update".into(), layout)]);
         let program = nocompiler_typed::asm::parse(source).unwrap();
