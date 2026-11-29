@@ -89,25 +89,38 @@ theorem Fn.callee_pre (hst : f.StructSpec) {S : STy} {s : State} {ι : Val} {Ft 
       simp only [Bool.and_eq_true] at hfl'
       obtain ⟨hlen8, hany⟩ := hfl'
       obtain ⟨fh, hfh, hadr⟩ := List.any_eq_true.1 hany
-      simp only [Bool.and_eq_true] at hadr
-      obtain ⟨hadr, hty⟩ := hadr
+      simp only [Bool.and_eq_true, beq_iff_eq] at hadr
+      obtain ⟨⟨hby, hadr⟩, hty⟩ := hadr
       have hv := hI.valid _ hm
       have hg := STy.ent_sound (Fn.lendFrom_spec hlf).2.1 hh
       unfold Cap.valid at hv
       rw [hkb] at hv
       obtain ⟨-, -, -, hfs, -⟩ := hv hg
-      obtain ⟨-, hal, hread⟩ := hfs fh hfh
+      have hfhh := hfs fh hfh
       have e1 := STy.ent_sound hadr hh
       have e2 := STy.ent_sound hlen8 hh
       rw [he] at e1 e2
       simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_add, IExpr.eval_lit,
         IExpr.eval_subst] at e1 e2
       have haddr : xb.base.eval (IExpr.upd ι θ) + fl.off = hb.base.eval ι + fh.off := by omega
-      refine ⟨by omega, by rw [haddr]; exact hal, ?_⟩
-      rw [haddr]
-      have h3 := hread.congr (STy.entEqMod_sound hty hh)
-      unfold HasInt at h3 ⊢
-      rwa [IExpr.eval_subst] at h3
+      unfold Cap.Field.holds at hfhh ⊢
+      unfold Field.width at e2
+      cases hfb : fl.byte
+      · simp only [hfb, Bool.false_eq_true, if_false] at hby hty e2 ⊢
+        simp only [hby, Bool.false_eq_true, if_false] at hfhh
+        obtain ⟨-, hal, hread⟩ := hfhh
+        refine ⟨by omega, by rw [haddr]; exact hal, ?_⟩
+        rw [haddr]
+        have h3 := hread.congr (STy.entEqMod_sound hty hh)
+        unfold HasInt at h3 ⊢
+        rwa [IExpr.eval_subst] at h3
+      · simp only [hfb, ite_true] at hby hty e2 ⊢
+        simp only [hby, ite_true] at hfhh
+        obtain ⟨-, hread⟩ := hfhh
+        have h3 := STy.ent_sound hty hh
+        simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_subst] at h3
+        refine ⟨by omega, ?_⟩
+        rw [haddr, hread, h3]
     refine ⟨hl, fun x hx => hfp x ((clause_fp hok hls hi hl hk x).1 hx), hm, ?_, ?_⟩
     · intro hex
       simp only [Cap.exclusive, hk, beq_iff_eq] at hex

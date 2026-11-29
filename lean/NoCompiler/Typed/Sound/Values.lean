@@ -106,7 +106,7 @@ theorem Fn.step_typed (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, 
         intro _ _ _ _ _ _ _ _ _ _ _ _ hg
         exact hg.elim }
   have hcall : ∀ p ∈ f.callees, aligned p.1 4 ∧ ∃ Dg, rn.callee Dg p.1 (p.2.spec T) ∧ Dg.sub D ∧
-      ∀ j < f.size, ¬ Dg.mem (f.pcOf j) := by simp [hnc]
+      ∀ j < f.callSpan p.2, ¬ Dg.mem (f.pcOf j) := by simp [hnc]
   have hR : rn.R s := f.runStep hst hinstr hDf he rn hcall (fun r x h => f.entryVal_reg hst a.1 s0 h)
     (fun x h => f.entryVal_param hst a.1 s0 h) hS hk hpc hI hUF
     (fun F1 S1 s1 ι1 k' hpc' hI1 hUF1 hag he' => by

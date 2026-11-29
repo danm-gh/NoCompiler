@@ -68,7 +68,9 @@ regty    ::= REG ':' ( 'int' | 'int' '(' expr ')' | 'u64' '(' expr ')' | 'i64' '
 cap      ::= TOKEN
            | expr '↦' 'bytes' '[' expr ']' ('ro' | 'rw') ['heap'] [fields ['->' fields]]
 gcap     ::= [formula '⇒'] cap
-fields   ::= '{' [ NUM ':' 'int' '(' expr ')' (',' NUM ':' 'int' '(' expr ')')* ] '}'
+fields   ::= '{' [ field (',' field)* ] '}'
+field    ::= NUM ':' 'int' '(' expr ')'                -- the 8-byte word at the offset
+           | NUM ':' 'u8' '(' expr ')'                 -- the byte at the offset (I43)
 inv      ::= 'inv'  [ '[' names ']' ] [regty (',' regty)*] ['where' formula (',' formula)*]
                     ['decreases' expr]
 join     ::= 'join' [ '[' names ']' ] [regty (',' regty)*] ['where' formula (',' formula)*]
@@ -93,7 +95,7 @@ letter or `_`. A TOKEN is a name starting with an upper-case letter and not foll
 (`Heap`).
 
 Reserved words (cannot be variable names): `in out borrow take give where stack frame partial
-decreases fn unsafe extern inv join with`, and `bytes ro rw heap int u64 i64 slots addr true
+decreases fn unsafe extern inv join with`, and `bytes ro rw heap int u64 i64 u8 slots addr true
 false` in their positions.
 
 ## Meaning of the clauses (summary; the note and decisions.md are authoritative)
@@ -109,6 +111,12 @@ false` in their positions.
   Field maps on `give` are available to the caller under the capability's guard. For
   `borrow`, the caller can use returned fields when the borrow has a proven constant offset within the held range and its end
   fits with a constant nonnegative difference (I39).
+- Fields: `{k: int(e)}` is the 8-byte word `k` bytes from the capability's start (`e` mod 2^64);
+  `{k: u8(e)}` is the byte there, exactly `e` (I43). Byte fields are allowed only on read-only
+  entry capabilities and not in exit fields. A big-endian length in a header is written with
+  four byte fields and the body's length as their value:
+  `borrow p ↦ bytes[40] ro {4: u8(b0), 5: u8(b1), 6: u8(b2), 7: u8(b3)},
+  p ↦ bytes[16777216 b0 + 65536 b1 + 256 b2 + b3] ro where 0 ≤ b0 < 256, …`.
 - `stack K`: bytes below the entry `sp` the function may use, including its callees.
 - `frame F slots k1, … addr [o, o+l), …` (I8): the prologue is `addi sp, sp, -F` (F a multiple
   of 16, F ≤ K); slots are 8-byte save slots at `sp + k`; each `addr` range becomes an `rw`
@@ -164,3 +172,4 @@ sum:
 - 2026-11-23: read-only static data (I30): data sections are parsed; constant pools work.
 - 2026-11-23: natural loops are the default (I36); `--loops interval` keeps the old rule.
 - 2026-11-23: `@sym` (a data symbol's address) in expressions; writable data via signatures (I32).
+- 2026-11-29: byte fields `{k: u8(e)}` on read-only capabilities (I43).

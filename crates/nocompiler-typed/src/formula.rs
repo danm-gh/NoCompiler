@@ -65,6 +65,30 @@ impl Formula {
             _ => Formula::Or(fs),
         }
     }
+    /// The formula with every atom over a constant evaluated (an equivalent formula).
+    pub fn fold(&self) -> Formula {
+        match self {
+            Formula::Ge(e) => match e.as_const() {
+                Some(c) if c >= 0 => Formula::True,
+                Some(_) => Formula::False,
+                None => self.clone(),
+            },
+            Formula::Eq(e) => match e.as_const() {
+                Some(0) => Formula::True,
+                Some(_) => Formula::False,
+                None => self.clone(),
+            },
+            Formula::Dvd(c, e) => match e.as_const() {
+                Some(v) if *c != 0 && v % c == 0 => Formula::True,
+                Some(_) if *c != 0 => Formula::False,
+                _ => self.clone(),
+            },
+            Formula::And(fs) => Formula::and(fs.iter().map(Formula::fold).collect()),
+            Formula::Or(fs) => Formula::or(fs.iter().map(Formula::fold).collect()),
+            Formula::Not(g) => Formula::negate(g.fold()),
+            Formula::True | Formula::False => self.clone(),
+        }
+    }
     /// `0 ≤ e < 2^64`.
     pub fn in_u64(e: &Lin) -> Option<Formula> {
         Some(Formula::and(vec![

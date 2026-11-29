@@ -7,8 +7,8 @@ the external functions meet theirs.
 -/
 namespace NoCompiler.Typed
 
-theorem Fn.apart_sound {f : Fn} {Dg : Dom} (h : f.apartFrom Dg = true) {j : Nat}
-    (hj : j < f.size) : ¬ Dg.mem (f.pcOf j) := by
+theorem Fn.apart_sound {f : Fn} {Dg : Dom} {n : Nat} (h : f.apartFrom Dg n = true) {j : Nat}
+    (hj : j < n) : ¬ Dg.mem (f.pcOf j) := by
   unfold Fn.apartFrom at h
   unfold Dom.mem
   simp only [List.all_eq_true, decide_eq_true_eq] at h

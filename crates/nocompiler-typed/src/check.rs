@@ -120,6 +120,8 @@ pub struct CheckError {
     pub rule: Rule,
     pub line: usize,
     pub msg: String,
+    /// The called symbol that has no signature, for a `call-sig` error.
+    pub callee: Option<String>,
 }
 
 /// A held capability: its identity (I12), guard and kind (fields inside).
@@ -182,6 +184,12 @@ pub struct FnExport {
     /// `x = a xor b` for the xor results (true in every state): the export adds the facts
     /// `2^k ∣ x ⇔ 2^k ∣ a − b` (k in `xor_bits`) to each point where x, a and b are live.
     pub xor_defs: Vec<(Var, Lin, Lin)>,
+    /// `x = a or b` for the or results: the export adds `2^k ∣ x ⇔ 2^k ∣ a ∧ 2^k ∣ b`
+    /// (k in `xor_bits`) where x, a and b are live, as the Lean checker's or rule (I41).
+    pub or_defs: Vec<(Var, Lin, Lin)>,
+    /// The widths `k` at which an `or` was found to have disjoint operands (I43):
+    /// `2^k ∣ a` and `0 ≤ b < 2^k`, so `a or b = a + b`. The Lean or rule tries them.
+    pub or_add_bits: Vec<u32>,
 }
 
 /// What the checker did for one function (the ledger's "判断の記録").
@@ -328,6 +336,7 @@ pub fn check_program_opts(p: &Program, opts: Options) -> (Checker, Report) {
     for (s, line) in &p.sigs {
         if ck.sigs.contains_key(&s.name) {
             rep.global.push(CheckError {
+                callee: None,
                 rule: Rule::Sig,
                 line: *line,
                 msg: format!("two signatures for '{}'", s.name),
@@ -344,6 +353,7 @@ pub fn check_program_opts(p: &Program, opts: Options) -> (Checker, Report) {
                 ck.sigs.insert(s.name.clone(), sg);
             }
             Err(m) => rep.global.push(CheckError {
+                callee: None,
                 rule: Rule::Sig,
                 line: *line,
                 msg: format!("signature of '{}': {m}", s.name),
@@ -408,6 +418,7 @@ pub fn check_program_opts(p: &Program, opts: Options) -> (Checker, Report) {
         let t0 = std::time::Instant::now();
         if cyclic.contains(&f.name) {
             fr.error = Some(CheckError {
+                callee: None,
                 rule: Rule::Recursion,
                 line: f.line,
                 msg: "the call graph of safe functions has a cycle through this function (S5)"
@@ -428,6 +439,7 @@ pub fn check_program_opts(p: &Program, opts: Options) -> (Checker, Report) {
                     }
                     Err(Fail::Retry(_)) => {
                         fr.error = Some(CheckError {
+                            callee: None,
                             rule: Rule::LoopInv,
                             line: f.line,
                             msg: "loop head fields did not stabilise".into(),
@@ -527,6 +539,8 @@ struct FnCheck<'a> {
     nqueries: usize,
     /// `x = a xor b` for the fresh variables xor results get (true in every state).
     xor_defs: BTreeMap<Var, (Lin, Lin)>,
+    /// `x = a or b` for the fresh variables or results get (I41).
+    or_defs: BTreeMap<Var, (Lin, Lin)>,
     /// The `%pcrel_lo` value of each `auipc %pcrel_hi` (by instruction index), I30.
     lo_vars: BTreeMap<usize, Var>,
     /// See `FnExport::xor_bits`.
@@ -535,6 +549,11 @@ struct FnCheck<'a> {
     /// `2^k ∣ x ⇔ 2^k ∣ a − b` for each, so the record carries what a later mask needs (the
     /// Lean checker has no `xor_defs`, only the types).
     mask_ks: std::collections::BTreeSet<u32>,
+    /// The function's constant shift amounts: candidate widths for an `or` of operands
+    /// with disjoint bits (I43).
+    shift_ks: std::collections::BTreeSet<u32>,
+    /// See `FnExport::or_add_bits`.
+    or_add_bits: std::collections::BTreeSet<u32>,
     /// The order points are checked in, the back edges, and each loop head's body.
     order: Vec<usize>,
     back: BTreeSet<(usize, usize)>,
@@ -544,6 +563,7 @@ struct FnCheck<'a> {
 
 fn ovf(line: usize) -> CheckError {
     CheckError {
+        callee: None,
         rule: Rule::Syntax,
         line,
         msg: "arithmetic overflow in an index expression".into(),
@@ -580,6 +600,7 @@ impl<'a> FnCheck<'a> {
             queries: vec![],
             nqueries: 0,
             xor_defs: BTreeMap::new(),
+            or_defs: BTreeMap::new(),
             lo_vars: BTreeMap::new(),
             xor_bits: Default::default(),
             mask_ks: f
@@ -601,6 +622,17 @@ impl<'a> FnCheck<'a> {
                     _ => None,
                 })
                 .collect(),
+            shift_ks: f
+                .instrs
+                .iter()
+                .filter_map(|pi| match pi.instr {
+                    Instr::Shift { sh, .. } | Instr::ShiftW { sh, .. } if (1..64).contains(&sh) => {
+                        Some(sh)
+                    }
+                    _ => None,
+                })
+                .collect(),
+            or_add_bits: Default::default(),
             order: vec![],
             back: BTreeSet::new(),
             loop_bodies: vec![],
@@ -652,9 +684,15 @@ impl<'a> FnCheck<'a> {
             })
             .collect();
         FnExport {
+            or_add_bits: self.or_add_bits.iter().copied().collect(),
             xor_bits: self.xor_bits.iter().copied().collect(),
             xor_defs: self
                 .xor_defs
+                .iter()
+                .map(|(v, (a, b))| (*v, a.clone(), b.clone()))
+                .collect(),
+            or_defs: self
+                .or_defs
                 .iter()
                 .map(|(v, (a, b))| (*v, a.clone(), b.clone()))
                 .collect(),
@@ -685,8 +723,18 @@ impl<'a> FnCheck<'a> {
         v
     }
 
+    fn missing_signature<T>(&self, callee: &str, msg: String) -> F<T> {
+        Err(Fail::Err(CheckError {
+            rule: Rule::CallSig,
+            line: self.line,
+            msg,
+            callee: Some(callee.to_owned()),
+        }))
+    }
+
     fn err<T>(&self, rule: Rule, msg: impl Into<String>) -> F<T> {
         Err(Fail::Err(CheckError {
+            callee: None,
             rule,
             line: self.line,
             msg: msg.into(),
@@ -755,6 +803,8 @@ impl<'a> FnCheck<'a> {
 
     /// Ψ ⊢ goal.
     fn prove(&mut self, st: &State, goal: &Formula, why: &str) -> bool {
+        // atoms over constants are decided here, so they never reach the solver's budget
+        let goal = &goal.fold();
         match goal {
             Formula::True => return true,
             Formula::Eq(e) | Formula::Dvd(_, e) if *e == Lin::default() => return true,
@@ -856,6 +906,7 @@ impl<'a> FnCheck<'a> {
                     mode,
                     heap,
                     fields,
+                    u8s,
                 } => {
                     let _ = write!(
                         s,
@@ -866,10 +917,13 @@ impl<'a> FnCheck<'a> {
                         if *mode == Mode::Rw { "rw" } else { "ro" },
                         if *heap { " heap" } else { "" }
                     );
-                    if !fields.is_empty() {
+                    if !fields.is_empty() || !u8s.is_empty() {
                         let _ = write!(s, " {{");
                         for (k, e) in fields {
                             let _ = write!(s, "{k}: int({}), ", e.display(n));
+                        }
+                        for (k, e) in u8s {
+                            let _ = write!(s, "{k}: u8({}), ", e.display(n));
                         }
                         let _ = write!(s, "}}");
                     }
@@ -921,8 +975,8 @@ impl<'a> FnCheck<'a> {
                         return self.err(Rule::Profile, format!("call of '{s}' must link in ra"));
                     }
                     Target::Symbol(s) if !self.ck.sigs.contains_key(s) => {
-                        return self.err(
-                            Rule::CallSig,
+                        return self.missing_signature(
+                            s,
                             format!(
                                 "no signature for '{s}' (jump to an unknown label or function)"
                             ),
@@ -940,7 +994,7 @@ impl<'a> FnCheck<'a> {
                     target: Target::Symbol(s),
                     ..
                 } if !self.ck.sigs.contains_key(s) => {
-                    return self.err(Rule::CallSig, format!("no signature for '{s}'"));
+                    return self.missing_signature(s, format!("no signature for '{s}'"));
                 }
                 Instr::Branch {
                     target: Target::Symbol(s),
@@ -1334,6 +1388,7 @@ impl<'a> FnCheck<'a> {
                     mode: Mode::Ro,
                     heap: false,
                     fields: sd.fields.clone(),
+                    u8s: BTreeMap::new(),
                 },
             );
             self.static_ids.push(c.id);
@@ -1423,10 +1478,17 @@ impl<'a> FnCheck<'a> {
                 if o.guard != c.guard {
                     guards.push(o.guard.clone());
                 }
-                if let (CapKind::Bytes { fields, .. }, CapKind::Bytes { fields: of, .. }) =
-                    (&mut c.kind, &o.kind)
+                if let (
+                    CapKind::Bytes { fields, u8s, .. },
+                    CapKind::Bytes {
+                        fields: of,
+                        u8s: ou,
+                        ..
+                    },
+                ) = (&mut c.kind, &o.kind)
                 {
                     fields.retain(|k, v| of.get(k) == Some(v));
+                    u8s.retain(|k, v| ou.get(k) == Some(v));
                 }
             }
             if guards.len() > 1 {
@@ -1589,6 +1651,7 @@ impl<'a> FnCheck<'a> {
             }
             let e = match &rt.expr {
                 Some(e) => sig::lin(e, &scope).map_err(|m| CheckError {
+                    callee: None,
                     rule: Rule::Syntax,
                     line,
                     msg: m,
@@ -1625,11 +1688,18 @@ impl<'a> FnCheck<'a> {
         st.caps
             .retain(|c| edges.iter().all(|e| e.1.caps.iter().any(|d| d.id == c.id)));
         for c in st.caps.iter_mut() {
-            if let CapKind::Bytes { fields, .. } = &mut c.kind {
+            if let CapKind::Bytes { fields, u8s, .. } = &mut c.kind {
                 fields.retain(|k, v| {
                     !self.drops.fields.contains(&(ix, c.id, *k))
                         && edges.iter().all(|e| {
                             e.1.caps.iter().any(|d| d.id == c.id && matches!(&d.kind, CapKind::Bytes { fields: g, .. } if g.get(k) == Some(v)))
+                        })
+                });
+                // byte fields (I43) are dropped under the key -1 - offset
+                u8s.retain(|k, v| {
+                    !self.drops.fields.contains(&(ix, c.id, -1 - *k))
+                        && edges.iter().all(|e| {
+                            e.1.caps.iter().any(|d| d.id == c.id && matches!(&d.kind, CapKind::Bytes { u8s: g, .. } if g.get(k) == Some(v)))
                         })
                 });
             }
@@ -1649,6 +1719,7 @@ impl<'a> FnCheck<'a> {
         }
         for f in &inv.wher {
             where_facts.push(sig::formula(f, &scope).map_err(|m| CheckError {
+                callee: None,
                 rule: Rule::Syntax,
                 line,
                 msg: m,
@@ -1659,6 +1730,7 @@ impl<'a> FnCheck<'a> {
         }
         let measure = match &inv.decreases {
             Some(e) => Some(sig::lin(e, &scope).map_err(|m| CheckError {
+                callee: None,
                 rule: Rule::Syntax,
                 line,
                 msg: m,
@@ -1811,6 +1883,7 @@ impl<'a> FnCheck<'a> {
                     continue;
                 }
                 let x = sig::lin(e, &sc).map_err(|m| CheckError {
+                    callee: None,
                     rule: Rule::Syntax,
                     line: self.line,
                     msg: format!("in 'with': {m}"),
@@ -1893,6 +1966,30 @@ impl<'a> FnCheck<'a> {
                         rule,
                         format!("capability #{}: its guard is weaker on this edge", c.id),
                     );
+                }
+            }
+            if let (CapKind::Bytes { u8s, .. }, CapKind::Bytes { u8s: eu, .. }) =
+                (&c.kind, &ec.kind)
+            {
+                for (k, v) in u8s {
+                    let Some(want) = sub(v) else {
+                        return Err(ovf(self.line).into());
+                    };
+                    let ok = match eu.get(k).cloned() {
+                        Some(have) => self.prove_eq(e, &have, &want, "byte field"),
+                        None => false,
+                    };
+                    if !ok {
+                        if let Some(hix) = back_head {
+                            let mut d = Drops::default();
+                            d.fields.insert((hix, c.id, -1 - *k));
+                            return Err(Fail::Retry(d));
+                        }
+                        return self.err(
+                            rule,
+                            format!("byte field {k} of capability #{} does not match", c.id),
+                        );
+                    }
                 }
             }
             if let (CapKind::Bytes { fields, .. }, CapKind::Bytes { fields: ef, .. }) =
@@ -2480,7 +2577,7 @@ impl<'a> FnCheck<'a> {
                         Ok(vec![])
                     } else {
                         let s = self.call(&st, &f, ix, RA)?;
-                        Ok(vec![(next, s)])
+                        Ok(self.returns_to(&f, next, s))
                     }
                 }
             },
@@ -2497,7 +2594,7 @@ impl<'a> FnCheck<'a> {
                     Ok(vec![])
                 } else {
                     let s = self.call(&st, &f, ix, tmp)?;
-                    Ok(vec![(next, s)])
+                    Ok(self.returns_to(&f, next, s))
                 }
             }
             Instr::Jalr { .. } => {
@@ -2603,6 +2700,49 @@ impl<'a> FnCheck<'a> {
                 return Ok(x);
             }
         }
+        if c.is_none() && op == BitOp::Or {
+            // operands with disjoint bits: 2^k ∣ a and 0 ≤ b < 2^k give a or b = a + b (I43),
+            // as a big-endian word is assembled from shifted bytes
+            let shifts: Vec<u32> = self.shift_ks.iter().copied().collect();
+            for k in shifts {
+                for (p, q) in [(a, b), (b, a)] {
+                    let low = Formula::and(vec![
+                        Formula::Dvd(1i128 << k, p.clone()),
+                        Formula::Ge(q.clone()),
+                        Formula::lt(q, &Lin::konst(1i128 << k)).ok_or_else(ovf_)?,
+                    ]);
+                    if self.prove(st, &low, "or of disjoint bits") {
+                        self.or_add_bits.insert(k);
+                        return Ok(a.add(b).ok_or_else(ovf_)?);
+                    }
+                }
+            }
+        }
+        if c.is_none() && op == BitOp::And {
+            // and with a mask m ∈ {−1, 0} (seqz/snez then addi −1): a branchless select,
+            // 0 when m = 0 and the other operand (mod 2^64) when m = −1 (I42)
+            let mask = |e: &Lin| {
+                Formula::and(vec![
+                    Formula::le(&Lin::konst(-1), e).unwrap_or(Formula::False),
+                    Formula::le(e, &Lin::konst(0)).unwrap_or(Formula::False),
+                ])
+            };
+            for (m, e) in [(a, b), (b, a)] {
+                if self.prove(st, &mask(m), "0/−1 mask operand") {
+                    let x = self.unknown_word(st, "x");
+                    let diff = x.sub(e).ok_or_else(ovf_)?;
+                    let one = m.add_const(1).ok_or_else(ovf_)?;
+                    self.add_fact(
+                        st,
+                        Formula::or(vec![
+                            Formula::and(vec![Formula::Eq(m.clone()), Formula::Eq(x.clone())]),
+                            Formula::and(vec![Formula::Eq(one), Formula::Dvd(TWO64, diff)]),
+                        ]),
+                    );
+                    return Ok(x);
+                }
+            }
+        }
         let x = self.unknown_word(st, "x");
         if op == BitOp::Xor
             && let Some(v) = x.as_var()
@@ -2624,6 +2764,14 @@ impl<'a> FnCheck<'a> {
             // (musl memccpy); the Lean checker's xor rule writes the same facts for these widths
             self.xor_bits.extend(self.mask_ks.iter().copied());
         }
+        if op == BitOp::Or
+            && let Some(v) = x.as_var()
+        {
+            // 2^k ∣ x ⇔ 2^k ∣ a ∧ 2^k ∣ b: like xor's, used where a mask tests x and
+            // written into the record by the export (I41)
+            self.or_defs.insert(v, (a.clone(), b.clone()));
+            self.xor_bits.extend(self.mask_ks.iter().copied());
+        }
         Ok(x)
     }
 
@@ -2634,6 +2782,17 @@ impl<'a> FnCheck<'a> {
         if c >= 0 && (c + 1).count_ones() == 1 {
             // c = 2^k − 1: x = e mod 2^k
             let r = self.divr(st, e, c + 1)?;
+            // (a or b) mod 2^k = 0 ⇔ 2^k ∣ a ∧ 2^k ∣ b (I41)
+            if let Some((a, b)) = e.as_var().and_then(|v| self.or_defs.get(&v)).cloned() {
+                self.xor_bits.insert((c + 1).trailing_zeros());
+                let zero = Formula::Eq(r.clone());
+                let both = Formula::and(vec![Formula::Dvd(c + 1, a), Formula::Dvd(c + 1, b)]);
+                let f = Formula::or(vec![
+                    Formula::and(vec![zero.clone(), both.clone()]),
+                    Formula::and(vec![Formula::negate(zero), Formula::negate(both)]),
+                ]);
+                self.add_fact(st, f);
+            }
             // (a xor b) mod 2^k = 0 ⇔ a ≡ b (mod 2^k)
             if let Some((a, b)) = e.as_var().and_then(|v| self.xor_defs.get(&v)).cloned() {
                 self.xor_bits.insert((c + 1).trailing_zeros());
@@ -2694,6 +2853,7 @@ impl<'a> FnCheck<'a> {
                         mode: Mode::Rw,
                         heap: false,
                         fields: BTreeMap::new(),
+                        u8s: BTreeMap::new(),
                     },
                 );
                 self.frame_ids.push(c.id);
@@ -2833,6 +2993,11 @@ impl<'a> FnCheck<'a> {
         let w = op.width() as i128;
         let a = self.reg(st, rs1).add(&off).ok_or_else(|| ovf(self.line))?;
         let (i, a) = self.find_cap(st, &a, w, false)?;
+        if op == LdOp::Lbu
+            && let Some(e) = Self::byte_field(st, &a)
+        {
+            return self.set(st, rd, e);
+        }
         if w == 8
             && let CapKind::Bytes { base, fields, .. } = st.caps[i].kind.clone()
         {
@@ -2864,7 +3029,31 @@ impl<'a> FnCheck<'a> {
         };
         self.add_fact(st, Formula::le(&Lin::konst(lo), &x).unwrap());
         self.add_fact(st, Formula::lt(&x, &Lin::konst(hi)).unwrap());
+        if op == LdOp::Lbu
+            && let CapKind::Bytes {
+                base,
+                mode: Mode::Ro,
+                u8s,
+                ..
+            } = &mut st.caps[i].kind
+            && let Some(d) = a.sub(base).and_then(|d| d.as_const())
+        {
+            // The byte of a read-only capability does not change while it is held: the
+            // loaded value becomes a byte field (I43).
+            u8s.insert(d, x.clone());
+        }
         self.set(st, rd, x)
+    }
+
+    /// The value of a byte field at the address `a`, from any held capability: `a` lies a
+    /// constant distance from its base (syntactically, as the Lean checker finds it).
+    fn byte_field(st: &State, a: &Lin) -> Option<Lin> {
+        st.caps.iter().find_map(|c| {
+            let CapKind::Bytes { base, u8s, .. } = &c.kind else {
+                return None;
+            };
+            u8s.get(&a.sub(base)?.as_const()?).cloned()
+        })
     }
 
     fn store(&mut self, st: &mut State, op: StOp, rs1: Reg, rs2: Reg, off: Lin) -> F<()> {
@@ -2879,12 +3068,14 @@ impl<'a> FnCheck<'a> {
         let w = op.width() as i128;
         let a = self.reg(st, rs1).add(&off).ok_or_else(|| ovf(self.line))?;
         let (i, a) = self.find_cap(st, &a, w, true)?;
+        // A store goes through a writable capability, which has no byte fields.
         let CapKind::Bytes {
             base,
             mut fields,
             mode,
             heap,
             len,
+            ..
         } = st.caps[i].kind.clone()
         else {
             unreachable!()
@@ -2917,15 +3108,25 @@ impl<'a> FnCheck<'a> {
             mode,
             heap,
             fields,
+            u8s: BTreeMap::new(),
         };
         Ok(())
     }
 
     // ------------------------------------------------------------------ calls
 
+    /// The edge to a call's return point, absent for a callee that never returns (I40).
+    fn returns_to(&self, callee: &str, next: usize, st: State) -> Vec<(usize, State)> {
+        if self.ck.sigs.get(callee).is_some_and(Sig::no_return) {
+            vec![]
+        } else {
+            vec![(next, st)]
+        }
+    }
+
     fn call(&mut self, st: &State, f: &str, ix: usize, link: Reg) -> F<State> {
         let Some(sg) = self.ck.sigs.get(f).cloned() else {
-            return self.err(Rule::CallSig, format!("no signature for '{f}'"));
+            return self.missing_signature(f, format!("no signature for '{f}'"));
         };
         let _ = link;
         self.apply_call(st, &sg, ix, None)
@@ -2933,7 +3134,7 @@ impl<'a> FnCheck<'a> {
 
     fn tail_call(&mut self, st: &State, f: &str, ix: usize) -> F<()> {
         let Some(sg) = self.ck.sigs.get(f).cloned() else {
-            return self.err(Rule::CallSig, format!("no signature for '{f}'"));
+            return self.missing_signature(f, format!("no signature for '{f}'"));
         };
         if st.depth != 0 {
             return self.err(
@@ -2990,6 +3191,39 @@ impl<'a> FnCheck<'a> {
             .collect();
         let hints = self.f.instrs[ix].hints.clone();
         self.solve_vars(&mut th, &sg.params, &eqs, &[], &hint_scope, &st)?;
+        // from byte fields (I43): a clause whose base is known and whose byte field is a
+        // bare unknown variable takes the value of a held byte field at the same address
+        for c in &sg.borrow {
+            let CapKind::Bytes { base, u8s, .. } = &c.kind else {
+                continue;
+            };
+            let Some(b) = base.subst_all(&th) else {
+                continue;
+            };
+            if b.vars()
+                .any(|v| sg.params.contains(&v) && !th.contains_key(&v))
+            {
+                continue;
+            }
+            for (k, e) in u8s {
+                let Some(v) = e.as_var() else { continue };
+                if th.contains_key(&v) || !sg.params.contains(&v) {
+                    continue;
+                }
+                for hc in st.caps.clone() {
+                    if let CapKind::Bytes {
+                        base: hb, u8s: hf, ..
+                    } = &hc.kind
+                        && hc.guard == Formula::True
+                        && let Some(d) = b.sub(hb).and_then(|d| d.as_const())
+                        && let Some(have) = hf.get(&(d + k))
+                    {
+                        th.insert(v, have.clone());
+                        break;
+                    }
+                }
+            }
+        }
         // from capabilities: a clause whose base is known and whose length is a bare
         // unknown variable takes the length of a held capability with that base
         for c in sg.borrow.iter().chain(&sg.take) {
@@ -3278,6 +3512,7 @@ impl<'a> FnCheck<'a> {
                     mode,
                     heap,
                     fields,
+                    u8s,
                 } => {
                     let Some(b) = base.subst_all(th) else {
                         return Err(ovf(self.line).into());
@@ -3316,6 +3551,7 @@ impl<'a> FnCheck<'a> {
                             mode: hm,
                             heap: hh,
                             fields: hf,
+                            u8s: hu8,
                         } = &c.kind
                         else {
                             continue;
@@ -3376,6 +3612,24 @@ impl<'a> FnCheck<'a> {
                                 }
                             }
                         }
+                        // byte fields likewise (I43)
+                        if ok && !u8s.is_empty() {
+                            let Some(d) = d.as_const() else {
+                                continue;
+                            };
+                            for (k, e) in u8s {
+                                let Some(have) = hu8.get(&(d + k)).cloned() else {
+                                    ok = false;
+                                    break;
+                                };
+                                if let Some(v) = e.as_var()
+                                    && sg.params.contains(&v)
+                                    && !th.contains_key(&v)
+                                {
+                                    th.insert(v, have.clone());
+                                }
+                            }
+                        }
                         if !ok {
                             continue;
                         }
@@ -3420,7 +3674,11 @@ impl<'a> FnCheck<'a> {
             &sg.borrow[m.clause]
         };
         let CapKind::Bytes {
-            base, len, fields, ..
+            base,
+            len,
+            fields,
+            u8s,
+            ..
         } = &clause.kind
         else {
             return Ok(());
@@ -3439,10 +3697,11 @@ impl<'a> FnCheck<'a> {
         }
         // every field the clause names, on entry and on exit, lies inside the lent range
         // (D2's k + 8 ≤ n for the callee's capability; Lemma 8 P4, I33)
-        let mut offs: BTreeSet<i128> = fields.keys().copied().collect();
-        offs.extend(clause.exit_fields().keys().copied());
-        for k in offs {
-            let g = Formula::le(&Lin::konst(k + 8), &n).ok_or_else(ovf_)?;
+        let mut offs: BTreeSet<(i128, i128)> = fields.keys().map(|&k| (k, 8)).collect();
+        offs.extend(clause.exit_fields().keys().map(|&k| (k, 8)));
+        offs.extend(u8s.keys().map(|&k| (k, 1)));
+        for (k, w) in offs {
+            let g = Formula::le(&Lin::konst(k + w), &n).ok_or_else(ovf_)?;
             if !self.prove(st, &g, "field inside the lent range") {
                 return self.err(
                     Rule::CallCap,
@@ -3453,7 +3712,7 @@ impl<'a> FnCheck<'a> {
                 );
             }
         }
-        if fields.is_empty() {
+        if fields.is_empty() && u8s.is_empty() {
             return Ok(());
         }
         let b = base.subst_all(th).ok_or_else(ovf_)?;
@@ -3461,12 +3720,33 @@ impl<'a> FnCheck<'a> {
         let CapKind::Bytes {
             base: hb,
             fields: hf,
+            u8s: hu8,
             ..
         } = &c.kind
         else {
             return Ok(());
         };
         let d = b.sub(hb).ok_or_else(ovf_)?.as_const().unwrap_or(0);
+        // A byte field is an exact integer: the values are equal, not only mod 2^64.
+        for (k, e) in u8s {
+            let want = e.subst_all(th).ok_or_else(ovf_)?;
+            let Some(have) = hu8.get(&(d + k)).cloned() else {
+                return self.err(
+                    Rule::CallCap,
+                    format!("{what}: no u8 field at {k} of the lent capability"),
+                );
+            };
+            if !self.prove_eq(st, &have, &want, "u8 field of a lent capability") {
+                return self.err(
+                    Rule::CallCap,
+                    format!(
+                        "{what}: u8 field {k} is {} but the signature needs {}",
+                        self.show(&have),
+                        self.show(&want)
+                    ),
+                );
+            }
+        }
         for (k, e) in fields {
             let want = e.subst_all(th).ok_or_else(ovf_)?;
             let have = hf.get(&(d + k)).cloned().unwrap_or_default();
@@ -3739,6 +4019,7 @@ impl<'a> FnCheck<'a> {
                             mode,
                             heap,
                             fields,
+                            u8s,
                         },
                         CapKind::Bytes {
                             base: hb,
@@ -3746,9 +4027,12 @@ impl<'a> FnCheck<'a> {
                             mode: hm,
                             heap: hh,
                             fields: hf,
+                            ..
                         },
                     ) => {
-                        mode == hm
+                        // A given capability is writable, so it has no byte fields.
+                        u8s.is_empty()
+                            && mode == hm
                             && heap == hh
                             && self.prove_eq(st, base, hb, "give: same base")
                             && self.prove_eq(st, len, hl, "give: same length")
@@ -3813,12 +4097,17 @@ fn subst_kind(k: &CapKind, th: &BTreeMap<Var, Lin>) -> Option<CapKind> {
             mode,
             heap,
             fields,
+            u8s,
         } => CapKind::Bytes {
             base: base.subst_all(th)?,
             len: len.subst_all(th)?,
             mode: *mode,
             heap: *heap,
             fields: fields
+                .iter()
+                .map(|(k, e)| Some((*k, e.subst_all(th)?)))
+                .collect::<Option<_>>()?,
+            u8s: u8s
                 .iter()
                 .map(|(k, e)| Some((*k, e.subst_all(th)?)))
                 .collect::<Option<_>>()?,

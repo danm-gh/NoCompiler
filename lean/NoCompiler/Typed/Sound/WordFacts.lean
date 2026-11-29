@@ -125,6 +125,55 @@ theorem xor_low_zero_iff (x y : Word) (k : Nat) :
     simpa [Nat.xor_assoc] using this
   · intro h; rw [h]; simp
 
+/-- A word standing for `−1` or `0` is all ones or zero. -/
+theorem mask_word {w : Word} {m : Int} (h : (w.toNat : Int) % 2 ^ 64 = m % 2 ^ 64)
+    (h1 : -1 ≤ m) (h2 : m ≤ 0) : (w = 0#64 ∧ m = 0) ∨ (w = BitVec.allOnes 64 ∧ m = -1) := by
+  have hw := w.isLt
+  rcases (show m = 0 ∨ m = -1 by omega) with rfl | rfl
+  · left; refine ⟨BitVec.eq_of_toNat_eq ?_, rfl⟩
+    simp only [BitVec.toNat_zero]; omega
+  · right; refine ⟨BitVec.eq_of_toNat_eq ?_, rfl⟩
+    simp only [BitVec.toNat_allOnes]; omega
+
+/-- The value of `m and y` for a word `m` standing for a mask `−1` or `0`, as the select fact says. -/
+theorem sel_holds {x y : Word} {m e : Int} (hx : (x.toNat : Int) % 2 ^ 64 = m % 2 ^ 64)
+    (hy : (y.toNat : Int) % 2 ^ 64 = e % 2 ^ 64) (h1 : -1 ≤ m) (h2 : m ≤ 0) :
+    (m = 0 ∧ ((x &&& y).toNat : Int) = 0) ∨ (m = -1 ∧ (((x &&& y).toNat : Int) - e) % 2 ^ 64 = 0) := by
+  rcases mask_word hx h1 h2 with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · left; simp
+  · right; refine ⟨rfl, ?_⟩
+    rw [BitVec.allOnes_and]
+    have := y.isLt
+    omega
+
+/-- The low `k` bits of `x or y` are zero exactly when both operands' are. -/
+theorem or_low_zero_iff (x y : Word) (k : Nat) :
+    (x ||| y).toNat % 2 ^ k = 0 ↔ x.toNat % 2 ^ k = 0 ∧ y.toNat % 2 ^ k = 0 := by
+  rw [BitVec.toNat_or, Nat.or_mod_two_pow, Nat.or_eq_zero_iff]
+
+/-- For words standing for `a` and `b` (mod 2^64) and `k ≤ 64`:
+    `2^k ∣ x or y ⇔ 2^k ∣ a ∧ 2^k ∣ b` (I41). -/
+theorem or_dvd_iff {x y : Word} {a b : Int} (hx : (x.toNat : Int) % 2 ^ 64 = a % 2 ^ 64)
+    (hy : (y.toNat : Int) % 2 ^ 64 = b % 2 ^ 64) {k : Nat} (hk : k ≤ 64) :
+    ((x ||| y).toNat : Int) % 2 ^ k = 0 ↔ a % 2 ^ k = 0 ∧ b % 2 ^ k = 0 := by
+  have hdk : ((2 : Int) ^ k) ∣ 2 ^ 64 := by
+    have := Int.natCast_dvd_natCast.2 (Nat.pow_dvd_pow 2 hk); exact_mod_cast this
+  have ha : (x.toNat : Int) % 2 ^ k = a % 2 ^ k := by
+    rw [← Int.emod_emod_of_dvd (x.toNat : Int) hdk, hx, Int.emod_emod_of_dvd a hdk]
+  have hb : (y.toNat : Int) % 2 ^ k = b % 2 ^ k := by
+    rw [← Int.emod_emod_of_dvd (y.toNat : Int) hdk, hy, Int.emod_emod_of_dvd b hdk]
+  rw [← ha, ← hb]
+  have h := or_low_zero_iff x y k
+  constructor
+  · intro h1
+    have h2 : (x ||| y).toNat % 2 ^ k = 0 := by exact_mod_cast h1
+    obtain ⟨h3, h4⟩ := h.1 h2
+    exact ⟨by exact_mod_cast h3, by exact_mod_cast h4⟩
+  · rintro ⟨h1, h2⟩
+    have h3 : x.toNat % 2 ^ k = 0 := by exact_mod_cast h1
+    have h4 : y.toNat % 2 ^ k = 0 := by exact_mod_cast h2
+    exact_mod_cast h.2 ⟨h3, h4⟩
+
 /-- For words standing for `a` and `b` (mod 2^64) and `k ≤ 64`: `2^k ∣ x xor y ⇔ 2^k ∣ a − b`
     (the xor-then-mask idiom, I23). -/
 theorem xor_dvd_iff {x y : Word} {a b : Int} (hx : (x.toNat : Int) % 2 ^ 64 = a % 2 ^ 64)
@@ -148,4 +197,33 @@ theorem xor_dvd_iff {x y : Word} {a b : Int} (hx : (x.toNat : Int) % 2 ^ 64 = a 
     have h2 := h.2 h3
     exact_mod_cast h2
 
+/-- For words standing for `a` and `b` (mod 2^64): when `2^k ∣ a` and `0 ≤ b < 2^k` their bits
+    are disjoint and `x or y` stands for `a + b` (I43). -/
+theorem or_disjoint_add {x y : Word} {a b : Int} (hx : (x.toNat : Int) % 2 ^ 64 = a % 2 ^ 64)
+    (hy : (y.toNat : Int) % 2 ^ 64 = b % 2 ^ 64) {k : Nat} (hk : k ≤ 64)
+    (ha : a % 2 ^ k = 0) (hb0 : 0 ≤ b) (hb1 : b < 2 ^ k) :
+    ((x ||| y).toNat : Int) % 2 ^ 64 = (a + b) % 2 ^ 64 := by
+  have hdk : ((2 : Int) ^ k) ∣ 2 ^ 64 := by
+    have := Int.natCast_dvd_natCast.2 (Nat.pow_dvd_pow 2 hk); exact_mod_cast this
+  have hpk : (2 : Int) ^ k ≤ 2 ^ 64 := by
+    have : (2 : Nat) ^ k ≤ 2 ^ 64 := Nat.pow_le_pow_right (by decide) hk
+    exact_mod_cast this
+  have hxk : (x.toNat : Int) % 2 ^ k = 0 := by
+    rw [← Int.emod_emod_of_dvd (x.toNat : Int) hdk, hx, Int.emod_emod_of_dvd a hdk, ha]
+  have hyl := y.isLt
+  have hyb : (y.toNat : Int) = b := by
+    have h1 : (y.toNat : Int) % 2 ^ 64 = y.toNat := Int.emod_eq_of_lt (by omega) (by exact_mod_cast hyl)
+    have h2 : b % 2 ^ 64 = b := Int.emod_eq_of_lt hb0 (by omega)
+    omega
+  have hxk' : x.toNat % 2 ^ k = 0 := by exact_mod_cast hxk
+  have hyk : y.toNat < 2 ^ k := by
+    have : (y.toNat : Int) < 2 ^ k := by omega
+    exact_mod_cast this
+  have hor : (x ||| y).toNat = x.toNat + y.toNat := by
+    rw [BitVec.toNat_or]
+    have hq := Nat.div_add_mod x.toNat (2 ^ k)
+    rw [hxk', Nat.add_zero] at hq
+    rw [← hq, ← Nat.two_pow_add_eq_or_of_lt hyk]
+  rw [hor]; push_cast; rw [hyb]
+  omega
 end NoCompiler.Typed

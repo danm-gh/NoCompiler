@@ -42,15 +42,11 @@ theorem Cap.congr_vars {ι ι' : Val} {F : TokFp} {c : Cap} (h : ∀ x ∈ c.var
       · intro hv' hg'
         obtain ⟨a, b', c', d, u⟩ := hv' hg'
         refine ⟨a, b', c', fun fd hfd => ?_, fun hh => by simpa [BytesCap.region, hb, hl] using u hh⟩
-        obtain ⟨e1, e2, e3⟩ := d fd hfd
-        refine ⟨by simpa [Cap.Field.holds, hl] using e1, by simpa [hb] using e2, ?_⟩
-        rw [← hb]; exact e3.of_eq (IExpr.eval_congr _ (hf fd hfd))
+        exact field_holds_congr hb hl (IExpr.eval_congr _ (hf fd hfd)) (d fd hfd)
       · intro hv' hg'
         obtain ⟨a, b', c', d, u⟩ := hv' hg'
         refine ⟨a, b', c', fun fd hfd => ?_, fun hh => by simpa [BytesCap.region, hb, hl] using u hh⟩
-        obtain ⟨e1, e2, e3⟩ := d fd hfd
-        refine ⟨by simpa [Cap.Field.holds, hl] using e1, by simpa [hb] using e2, ?_⟩
-        rw [hb]; exact e3.of_eq (IExpr.eval_congr _ (hf fd hfd)).symm
+        exact field_holds_congr hb.symm hl.symm (IExpr.eval_congr _ (hf fd hfd)).symm (d fd hfd)
 
 theorem mem_zipIdx_of {α : Type} {l : List α} {i : Nat} (h : i < l.length) : (l[i], i) ∈ l.zipIdx :=
   List.mem_zipIdx_iff_getElem?.2 (by simp [h])

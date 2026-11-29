@@ -77,6 +77,16 @@ theorem le_maxVar_cap {S : STy} {c : HCap} (hc : c ∈ S.caps) : capMaxVar c ≤
 
 end STy
 
+
+/-- A field depends on the valuation only through its range's base and length and its value. -/
+theorem field_holds_congr {ι ι' : Val} {m : Word → Byte} {b : BytesCap} {fd : Field}
+    (hb : b.base.eval ι' = b.base.eval ι) (hl : b.len.eval ι' = b.len.eval ι)
+    (ht : fd.ty.eval ι' = fd.ty.eval ι) (h : Cap.Field.holds ι' m b fd) :
+    Cap.Field.holds ι m b fd := by
+  unfold Cap.Field.holds at h ⊢
+  simp only [HasInt] at h ⊢
+  rw [← hb, ← hl, ← ht]; exact h
+
 /-- A capability's meaning depends only on the variables it mentions. -/
 theorem Cap.congr {T : TokEnv} {ι ι' : Val} {F : TokFp} {c : HCap}
     (h : ∀ x ≤ STy.capMaxVar c, ι x = ι' x) :
@@ -110,15 +120,11 @@ theorem Cap.congr {T : TokEnv} {ι ι' : Val} {F : TokFp} {c : HCap}
       · intro hv hg'
         obtain ⟨a, b', c', d, u⟩ := hv hg'
         refine ⟨a, b', c', fun fd hfd => ?_, fun hh => by simpa [BytesCap.region, hb, hl] using u hh⟩
-        obtain ⟨e1, e2, e3⟩ := d fd hfd
-        refine ⟨by simpa [Cap.Field.holds, hl] using e1, by simpa [hb] using e2, ?_⟩
-        rw [← hb]; exact e3.of_eq (IExpr.eval_congr _ (hf fd hfd))
+        exact field_holds_congr hb hl (IExpr.eval_congr _ (hf fd hfd)) (d fd hfd)
       · intro hv hg'
         obtain ⟨a, b', c', d, u⟩ := hv hg'
         refine ⟨a, b', c', fun fd hfd => ?_, fun hh => by simpa [BytesCap.region, hb, hl] using u hh⟩
-        obtain ⟨e1, e2, e3⟩ := d fd hfd
-        refine ⟨by simpa [Cap.Field.holds, hl] using e1, by simpa [hb] using e2, ?_⟩
-        rw [hb]; exact e3.of_eq (IExpr.eval_congr _ (hf fd hfd)).symm
+        exact field_holds_congr hb.symm hl.symm (IExpr.eval_congr _ (hf fd hfd)).symm (d fd hfd)
 
 /-- The invariant depends on the valuation only at the type's variables and the
     protected ones. -/

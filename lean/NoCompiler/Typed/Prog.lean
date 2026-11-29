@@ -15,10 +15,10 @@ abbrev Env := List (Word × Sig × Dom)
 namespace Fn
 variable (f : Fn)
 
-/-- None of `f`'s instructions lies in `Dg` (each range of `Dg` ends before `f`'s code
-    starts, counting around the address space from the range's base). -/
-def apartFrom (Dg : Dom) : Bool :=
-  Dg.all fun r => decide (r.2 ≤ (f.entry - r.1).toNat ∧ (f.entry - r.1).toNat + 4 * f.size ≤ 2 ^ 64)
+/-- The first `n` words from `f`'s entry lie outside `Dg` (each range of `Dg` ends before
+    `f`'s code starts, counting around the address space from the range's base). -/
+def apartFrom (Dg : Dom) (n : Nat) : Bool :=
+  Dg.all fun r => decide (r.2 ≤ (f.entry - r.1).toNat ∧ (f.entry - r.1).toNat + 4 * n ≤ 2 ^ 64)
 
 /-- `f`'s domain in `E`: its own code and its callees' domains. -/
 def domIn (E : Env) : Dom :=
@@ -31,7 +31,7 @@ def domIn (E : Env) : Dom :=
 def callsOk (E : Env) : Bool :=
   f.callees.all fun p =>
     match E.lookup p.1 with
-    | some (σ, Dg) => decide (σ = p.2) && f.apartFrom Dg && decide (p.1.toNat % 4 = 0)
+    | some (σ, Dg) => decide (σ = p.2) && f.apartFrom Dg (f.callSpan p.2) && decide (p.1.toNat % 4 = 0)
     | none => false
 
 end Fn

@@ -104,11 +104,16 @@ def HasInt (ι : Val) (w : Word) (e : IExpr) : Prop :=
 inductive Mode | ro | rw
   deriving DecidableEq, Repr
 
-/-- A field: the 8-byte word `off` bytes from the capability's start is `int(ty)`. -/
+/-- A field: the 8-byte word `off` bytes from the capability's start is `int(ty)`; with
+    `byte`, the byte there is exactly `ty`, an integer in `[0, 2^8)` (`u8(ty)`, I43). -/
 structure Field where
   off : Nat
   ty : IExpr
+  byte : Bool := false
   deriving DecidableEq, Repr
+
+/-- The bytes a field covers. -/
+def Field.width (f : Field) : Nat := if f.byte then 1 else 8
 
 structure BytesCap where
   base : IExpr
@@ -153,5 +158,9 @@ structure Sig where
   /-- `partial` (I19): termination is not promised; the meaning is `MeetsP`. -/
   isPartial : Bool := false
   deriving DecidableEq, Repr
+
+/-- A callee that never returns: no exit state meets `false`, so a run that calls it
+    ends inside it (by `exit`) and a call needs no edge to its return point (I40). -/
+def Sig.noReturn (σ : Sig) : Bool := σ.post == .ff
 
 end NoCompiler.Typed

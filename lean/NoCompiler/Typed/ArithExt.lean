@@ -116,13 +116,35 @@ def arith2Div (S : STy) (i : Instr) : Option STy :=
           ((f.xorBits.filter (· ≤ 64)).map fun k => xorBitFact k x e1 e2)))
     | _, _ => none
   -- and/or/xor of two values provably in {0, 1}: exact (I29)
-  | .rop .and rd a b | .rop .or rd a b =>
-    let g : Nat → Nat → Nat := match i with | .rop .and .. => (· &&& ·) | _ => (· ||| ·)
+  | .rop .and rd a b =>
     match S.reg a, S.reg b with
     | some e1, some e2 =>
       if isBitE S e1 && isBitE S e2 then
-        some ((S.setReg rd (some (.var x))).addFacts [bitTable g x e1 e2])
+        some ((S.setReg rd (some (.var x))).addFacts [bitTable (· &&& ·) x e1 e2])
+      -- and with a 0/−1 mask: a branchless select (I42)
+      else if S.ent (isMask e1) then
+        some ((S.setReg rd (some (.var x))).addFacts
+          [.le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ 64)), selFact x e1 e2])
+      else if S.ent (isMask e2) then
+        some ((S.setReg rd (some (.var x))).addFacts
+          [.le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ 64)), selFact x e2 e1])
       else none
+    | _, _ => none
+  -- or: exact for {0, 1} operands; otherwise a fresh word whose low bits are zero exactly
+  -- when both operands' are, for the widths of the function's masks (I41)
+  | .rop .or rd a b =>
+    match S.reg a, S.reg b with
+    | some e1, some e2 =>
+      if isBitE S e1 && isBitE S e2 then
+        some ((S.setReg rd (some (.var x))).addFacts [bitTable (· ||| ·) x e1 e2])
+      -- operands with disjoint bits, `2^k ∣ a` and `0 ≤ b < 2^k`: the or is the sum (I43)
+      else if (f.orAddBits.filter (· ≤ 64)).any (fun k =>
+          S.ent (disjLow k e1 e2) || S.ent (disjLow k e2 e1)) then
+        some (S.setReg rd (some (e1.add e2)))
+      else
+        some ((S.setReg rd (some (.var x))).addFacts
+          ([.le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ 64))] ++
+            ((f.xorBits.filter (· ≤ 64)).map fun k => orBitFact k x e1 e2)))
     | _, _ => none
   | _ => none
 

@@ -17,6 +17,9 @@ pub enum CapKind {
         mode: Mode,
         heap: bool,
         fields: BTreeMap<i128, Lin>,
+        /// Byte fields (I43): the byte at the offset is the value, in `[0, 2^8)`. Only on
+        /// read-only capabilities.
+        u8s: BTreeMap<i128, Lin>,
     },
     Token(String),
 }
@@ -68,6 +71,14 @@ pub struct Sig {
     pub line: usize,
     /// The source name of each of the signature's variables.
     pub src_names: BTreeMap<Var, String>,
+}
+
+impl Sig {
+    /// The exit condition is `false`: no return meets it, so the callee never returns
+    /// (I40). This is the exported `post`'s being `.ff`, the Lean rule's test.
+    pub fn no_return(&self) -> bool {
+        Formula::and(self.post.clone()) == Formula::False
+    }
 }
 
 pub type Scope = BTreeMap<String, Var>;
@@ -125,22 +136,38 @@ pub fn range_fact(k: RangeKind, e: &Lin) -> Formula {
 }
 
 fn fields(fs: &[SField], scope: &Scope) -> Result<BTreeMap<i128, Lin>, String> {
+    if fs.iter().any(|f| f.byte) {
+        return Err(
+            "a 'u8' field is only allowed on an entry capability (not on exit fields)".into(),
+        );
+    }
+    Ok(field_maps(fs, scope)?.0)
+}
+
+/// The word fields and the byte fields of a clause.
+type FieldMaps = (BTreeMap<i128, Lin>, BTreeMap<i128, Lin>);
+
+fn field_maps(fs: &[SField], scope: &Scope) -> Result<FieldMaps, String> {
     let mut m = BTreeMap::new();
+    let mut be = BTreeMap::new();
+    let mut spans = Vec::new();
     for f in fs {
         if f.off < 0 {
-            return Err(format!("field offset {} is negative", f.off));
+            return Err(format!("field {} has a negative offset", f.off));
         }
-        if m.insert(f.off, lin(&f.ty, scope)?).is_some() {
+        let map = if f.byte { &mut be } else { &mut m };
+        if map.insert(f.off, lin(&f.ty, scope)?).is_some() {
             return Err(format!("field {} given twice", f.off));
         }
+        spans.push((f.off, if f.byte { 1 } else { 8 }));
     }
-    let offs: Vec<i128> = m.keys().copied().collect();
-    for w in offs.windows(2) {
-        if w[1] - w[0] < 8 {
-            return Err(format!("fields {} and {} overlap", w[0], w[1]));
+    spans.sort();
+    for w in spans.windows(2) {
+        if w[0].0 + w[0].1 > w[1].0 {
+            return Err(format!("fields {} and {} overlap", w[0].0, w[1].0));
         }
     }
-    Ok(m)
+    Ok((m, be))
 }
 
 pub fn cap(c: &SCap, scope: &Scope) -> Result<SigCap, String> {
@@ -167,12 +194,19 @@ fn resolve_cap(c: &SCap, scope: &Scope, resolve_exit_fields: bool) -> Result<Sig
             out_fields,
         } => SigCap {
             guard,
-            kind: CapKind::Bytes {
-                base: lin(base, scope)?,
-                len: lin(len, scope)?,
-                mode: *mode,
-                heap: *heap,
-                fields: fields(fs, scope)?,
+            kind: {
+                let (fields, u8s) = field_maps(fs, scope)?;
+                if !u8s.is_empty() && (*mode != Mode::Ro || *heap) {
+                    return Err("a 'u8' field is only allowed on a read-only capability".into());
+                }
+                CapKind::Bytes {
+                    base: lin(base, scope)?,
+                    len: lin(len, scope)?,
+                    mode: *mode,
+                    heap: *heap,
+                    fields,
+                    u8s,
+                }
             },
             out_fields: match out_fields {
                 Some(o) if resolve_exit_fields => Some(fields(o, scope)?),

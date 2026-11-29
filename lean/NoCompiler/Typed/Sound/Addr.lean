@@ -97,6 +97,16 @@ theorem field_congr {ι : Val} {b : BytesCap} {fd : Field} {m m' : Word → Byte
     (h0 : 0 ≤ b.base.eval ι) (h1 : 0 ≤ b.len.eval ι) (h2 : b.base.eval ι + b.len.eval ι ≤ 2 ^ 64)
     (hf : Cap.Field.holds ι m b fd) (hm : ∀ x, (b.region ι).mem x → m x = m' x) :
     Cap.Field.holds ι m' b fd := by
+  unfold Cap.Field.holds at hf ⊢
+  split at hf
+  · rename_i hby
+    rw [if_pos hby]
+    obtain ⟨k1, k2⟩ := hf
+    refine ⟨k1, ?_⟩
+    have hA := toNat_ofInt_of (a := b.base.eval ι + fd.off) (by omega) (by omega)
+    rw [← hm _ (by rw [region_mem_iff h0 h1 h2]; omega)]; exact k2
+  rename_i hby
+  rw [if_neg hby]
   obtain ⟨k1, k2, k3⟩ := hf
   refine ⟨k1, k2, ?_⟩
   have hA := toNat_ofInt_of (a := b.base.eval ι + fd.off) (by omega) (by omega)

@@ -66,10 +66,15 @@ def exclusive (c : Cap) : Bool :=
   | .bytes b => b.mode == .rw
   | .token _ => true
 
-/-- A field holds in memory `m` (D2). -/
+/-- A field holds in memory `m` (D2): an aligned word inside the range that is `int(ty)`,
+    or, for a byte field (I43), a byte inside the range whose value is `ty`. -/
 def Field.holds (ι : Val) (m : Word → Byte) (b : BytesCap) (f : Field) : Prop :=
-  (f.off : Int) + 8 ≤ b.len.eval ι ∧ (b.base.eval ι + f.off) % 8 = 0 ∧
-    HasInt ι (read64 m (BitVec.ofInt 64 (b.base.eval ι + f.off))) f.ty
+  if f.byte then
+    (f.off : Int) + 1 ≤ b.len.eval ι ∧
+      ((m (BitVec.ofInt 64 (b.base.eval ι + f.off))).toNat : Int) = f.ty.eval ι
+  else
+    (f.off : Int) + 8 ≤ b.len.eval ι ∧ (b.base.eval ι + f.off) % 8 = 0 ∧
+      HasInt ι (read64 m (BitVec.ofInt 64 (b.base.eval ι + f.off))) f.ty
 
 /-- A capability is valid in memory `m` (D2): a byte range inside the address space with
     its fields holding, or a token whose invariant holds; anything when the guard fails. -/
