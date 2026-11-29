@@ -65,3 +65,24 @@ This is a regression check of the exporter. The existing artifact boundary
 still requires correct ELF extraction, an accurate machine and environment
 model, and caller satisfaction of the recorded contracts. The frontend can
 compare the verification input with the deployment ELF by SHA-256.
+
+## Decisions I40 to I43
+
+This section compares `cb5d36a` with the commits that add I40 to I43. Of the
+trusted definitions, `Spec`, `Adequacy`, `Env`, `Lemmas`, `Isa`, `Machine`, `Step`
+and `Typed/SemPartial` are unchanged. The text of `Meets` is unchanged; it reaches
+the new byte-field branch only through `Field.holds`.
+
+- `Typed/Sem.lean`: `Field.holds` has a new branch for `Field.byte` (I43), which
+  holds when the byte at the field's offset lies inside the range and equals the
+  field's value. The branch for word fields is unchanged, and `byte` defaults to
+  `false`. Signatures without byte fields therefore have the same meaning as before.
+- `Typed/Lang.lean`: adds `Field.byte`, `Field.width` and `Sig.noReturn`. The last
+  is a check used by the call rule, not a meaning.
+- `Typed/Prog.lean`: `Prog.callsOk` now asks the domain of a callee that never
+  returns to avoid one more word after the caller (I40). This strengthens the
+  hypothesis of `Prog.check_sound` and leaves its conclusion unchanged.
+
+The other changes are checker rules and their proofs inside the theorem boundary.
+The axiom regression test still reports only `propext`, `Classical.choice` and
+`Quot.sound`, and the build has no `sorry`.
