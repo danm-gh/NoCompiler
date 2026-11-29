@@ -124,8 +124,8 @@ jq -e '
         (.function == "copy" and .rust.status == "rejected" and .rust.reason == "call-sig"))'     "$artifacts/comparison.json"
 jq -e '
     .functions.copy.llvm_loop_regions == {
-        "0": {count_argument: 2, stride: 8, alignment: 8, write: true},
-        "1": {count_argument: 2, stride: 8, alignment: 8, write: false}
+        "0": {count_argument: 2, extra: 0, stride: 8, alignment: 8, write: true},
+        "1": {count_argument: 2, extra: 0, stride: 8, alignment: 8, write: false}
     } and .functions.decode.llvm_loop_regions["0"].stride == 1'     "$artifacts/clang/contracts.json"
 
 status=0

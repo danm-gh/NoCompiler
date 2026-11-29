@@ -1,4 +1,5 @@
 use crate::{
+    abi::Arg,
     contract_ir::{Access, Expr, Input, Summary},
     contracts::Layout,
     flow::{
@@ -82,11 +83,7 @@ fn entry_demands<T: Default>(
 }
 
 fn argument_regs(layout: &Layout) -> impl Iterator<Item = Reg> {
-    layout.args.iter().scan(10u8, |next, arg| {
-        let reg = Reg(*next);
-        *next += if arg.starts_with("slice:") { 2 } else { 1 };
-        Some(reg)
-    })
+    layout.registers().map(|(_, _, reg)| Reg(reg))
 }
 
 fn substitute_access(access: &Access, callee: &Layout, state: &State) -> Option<(Lin, i128)> {
@@ -151,13 +148,13 @@ fn symbolic_accesses(
     let mut scalars = BTreeMap::new();
     for (index, (arg, reg)) in layout.args.iter().zip(argument_regs(layout)).enumerate() {
         let id = Var(u32::from(reg.0));
-        if arg == "ptr" {
+        if *arg == Arg::Ptr {
             entry_state.regs.insert(reg, Lin::var(id));
             bases.insert(id, index);
-        } else if arg == "uword" {
+        } else if arg.is_nonnegative_int() {
             entry_state.regs.insert(reg, Lin::var(id));
             scalars.insert(id, Input::Value(index));
-        } else if arg.starts_with("slice:") {
+        } else if let Arg::Slice { .. } = arg {
             entry_state
                 .regs
                 .insert(Reg(reg.0 + 1), Lin::var(Var(u32::from(reg.0 + 1))));
@@ -246,9 +243,7 @@ pub fn symbolic_requirements(
     let mut summaries = BTreeMap::new();
     let mut pending: BTreeMap<_, _> = funcs
         .iter()
-        .filter(|func| {
-            layouts[&func.name].is_unsafe && layouts[&func.name].args.iter().any(|arg| arg == "ptr")
-        })
+        .filter(|func| layouts[&func.name].is_unsafe && layouts[&func.name].has_raw_pointer())
         .map(|func| (func.name.as_str(), func))
         .collect();
     loop {

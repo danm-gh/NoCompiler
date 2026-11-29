@@ -1,17 +1,26 @@
+// The rustc adapter encodes layouts; this binary decodes them.
+#[allow(dead_code)]
+mod abi;
 mod build;
+mod c_types;
 mod chc;
 mod clang;
+mod closure;
 #[allow(dead_code)] // This module also supplies the encoder used by the embedded rustc driver.
 mod contract_ir;
 mod contracts;
+mod failure;
 mod flow;
 mod heap;
 mod llvm;
 mod llvm_ir;
+mod llvm_loops;
 mod llvm_regions;
 mod loops;
 mod memory;
+mod noreturn;
 mod scope;
+mod source_annotations;
 
 use clap::{Parser, Subcommand};
 use nocompiler_typed::{asm, formula::Formula, lin::Names, presburger, sig};
@@ -21,7 +30,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    process::{Command, ExitCode},
+    process::{Command, ExitCode, Stdio},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -80,6 +89,10 @@ struct RustArgs {
 
 #[derive(clap::Args)]
 struct Args {
+    /// Propose `0 <= field <= capacity` invariants for struct referents and keep those
+    /// the checked mutable borrows preserve.
+    #[arg(long)]
+    infer_type_invariants: bool,
     #[arg(long, default_value = "llvm-symbolizer")]
     symbolizer: PathBuf,
     #[arg(long)]
@@ -90,6 +103,13 @@ struct Args {
     allocator_contracts: Option<PathBuf>,
     #[arg(long, default_value_t = 4096)]
     global_allocator_stack: u64,
+    /// Assumed contracts for linked functions outside the checked code, one
+    /// `#: extern fn NAME ...` line each, such as a C library's `memcpy`.
+    #[arg(long)]
+    extern_contracts: Option<PathBuf>,
+    /// Assumed stack budget of a linked callee the compiler marks `noreturn`.
+    #[arg(long, default_value_t = 4096)]
+    noreturn_stack: u64,
     #[arg(long)]
     allow_assumptions: bool,
     /// Require a matching reviewed contract for every requested function.
@@ -118,31 +138,12 @@ fn metadata(dir: &Path) -> Result<(TextMap, BTreeMap<String, contracts::Layout>)
     let mut layouts = BTreeMap::new();
     for line in fs::read_to_string(dir.join("abi.tsv"))?.lines() {
         let row: Vec<_> = line.split('\t').collect();
-        let [name, symbol, output, args, safety] = row.as_slice() else {
+        let [name, symbol, layout @ ..] = row.as_slice() else {
             return Err("malformed ABI record".into());
         };
-        let is_unsafe = match *safety {
-            "safe" => false,
-            "unsafe" => true,
-            _ => return Err("invalid function safety in ABI record".into()),
-        };
+        let layout = abi::Layout::decode(layout).ok_or("malformed ABI record")?;
         targets.insert((*name).into(), (*symbol).into());
-        let args = if args.is_empty() {
-            vec![]
-        } else {
-            args.split(',').map(str::to_owned).collect()
-        };
-        if layouts
-            .insert(
-                (*symbol).into(),
-                contracts::Layout {
-                    output: (*output).into(),
-                    args,
-                    is_unsafe,
-                },
-            )
-            .is_some()
-        {
+        if layouts.insert((*symbol).into(), layout).is_some() {
             return Err(
                 "compiler capture did not uniquely identify the requested functions".into(),
             );
@@ -150,6 +151,56 @@ fn metadata(dir: &Path) -> Result<(TextMap, BTreeMap<String, contracts::Layout>)
     }
     Ok((targets, layouts))
 }
+type Unsupported = BTreeMap<String, (abi::Unsupported, String)>;
+
+/// `#: extern fn NAME ... stack N` lines, by name, with the stack budget.
+fn extern_contracts(text: &str) -> Result<BTreeMap<String, (String, i128)>> {
+    let mut contracts = BTreeMap::new();
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("//"))
+    {
+        let rest = line
+            .strip_prefix("#: extern fn ")
+            .ok_or_else(|| format!("expected `#: extern fn`: {line}"))?;
+        let name = rest
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        let words: Vec<_> = line.split_whitespace().collect();
+        let stack = words
+            .windows(2)
+            .find(|pair| pair[0] == "stack")
+            .and_then(|pair| pair[1].parse().ok())
+            .ok_or_else(|| format!("extern contract for {name} needs a `stack N` clause"))?;
+        if contracts
+            .insert(name.clone(), (format!("{line}\n"), stack))
+            .is_some()
+        {
+            return Err(format!("two extern contracts for {name}").into());
+        }
+    }
+    Ok(contracts)
+}
+
+/// Rows of `path \t code \t message` from the rustc adapter.
+fn unsupported_records(path: &Path) -> Result<Unsupported> {
+    fs::read_to_string(path)?
+        .lines()
+        .map(|line| {
+            let mut row = line.splitn(3, '\t');
+            let (Some(name), Some(code), Some(message)) = (row.next(), row.next(), row.next())
+            else {
+                return Err("malformed unsupported-function record".into());
+            };
+            let kind = abi::Unsupported::parse(code).ok_or("unknown unsupported-function code")?;
+            Ok((name.to_owned(), (kind, message.to_owned())))
+        })
+        .collect()
+}
+
 fn tsv(path: &Path) -> Result<Vec<(String, String)>> {
     fs::read_to_string(path)?
         .lines()
@@ -204,6 +255,176 @@ fn select(source: &str, selected: &BTreeSet<String>) -> (String, BTreeSet<String
     }
     (body, found)
 }
+/// Code spans larger than this are laid out again with the checked functions and their
+/// direct callees together.
+const COMPACT_SPAN: u64 = 16 * 1024;
+
+/// The selected functions and their direct callees, if they lie far apart in the image.
+fn compact_order(image: &build::Build, targets: &TextMap) -> Option<Vec<String>> {
+    let global: BTreeSet<_> = image
+        .assembly
+        .lines()
+        .filter_map(|line| directive(line, ".globl"))
+        .collect();
+    let selected: BTreeSet<_> = targets
+        .values()
+        .filter(|name| image.symbols.contains_key(*name) && global.contains(name.as_str()))
+        .cloned()
+        .collect();
+    let (body, _) = select(&image.assembly, &selected);
+    let program = parse(&body).ok()?;
+    // Callees come first: the word after a checked function, where a last call to a
+    // function that never returns would return to, must lie outside its callees (I40).
+    let mut order: Vec<String> = vec![];
+    for func in &program.funcs {
+        for (callee, _) in flow::calls(func) {
+            if image.symbols.contains_key(callee)
+                && !selected.contains(callee)
+                && !order.iter().any(|n| n == callee)
+            {
+                order.push(callee.to_owned());
+            }
+        }
+    }
+    order.extend(targets.values().filter(|n| selected.contains(*n)).cloned());
+    let ranges: Vec<_> = order.iter().map(|name| image.symbols[name]).collect();
+    let start = ranges.iter().map(|&(address, _)| address).min()?;
+    let end = ranges.iter().map(|&(address, size)| address + size).max()?;
+    (end - start > COMPACT_SPAN).then_some(order)
+}
+
+impl Args {
+    fn checker_path(&self) -> PathBuf {
+        self.checker
+            .clone()
+            .or_else(|| std::env::var_os("NOCOMPILER_TYPED").map(PathBuf::from))
+            .unwrap_or_else(|| {
+                std::env::current_exe()
+                    .unwrap_or_default()
+                    .with_file_name("nocompiler-typed")
+            })
+    }
+}
+
+type Annotations = BTreeMap<String, BTreeMap<usize, String>>;
+
+/// Contracts and loop annotations generated under one set of type invariants.
+struct Generated {
+    signatures: TextMap,
+    llvm_fallbacks: TextMap,
+    annotations: Annotations,
+    baseline_annotations: Annotations,
+    source_contracts: BTreeMap<String, Value>,
+}
+
+/// Houdini over candidate type invariants: check the selection with the declared and
+/// candidate invariants, drop the candidates of every type that a function fails to
+/// preserve on return, and repeat until no candidate is refuted. Returns the rules to
+/// use and a report of each invariant's source and the functions that preserve it.
+#[allow(clippy::too_many_arguments)]
+fn refine_invariants(
+    declared: &contracts::Rules,
+    mut candidates: contracts::Rules,
+    generate: &dyn Fn(&contracts::Rules) -> Result<Generated>,
+    assemble: &dyn Fn(&TextMap, &Annotations) -> String,
+    layouts: &BTreeMap<String, contracts::Layout>,
+    selected: &BTreeSet<String>,
+    dir: &Path,
+    checker: &Path,
+) -> Result<(contracts::Rules, Value)> {
+    const ROUNDS: usize = 6;
+    let mut refuted = BTreeMap::<String, String>::new();
+    let mut statuses = BTreeMap::new();
+    for _ in 0..ROUNDS {
+        if candidates.is_empty() {
+            break;
+        }
+        let mut rules = declared.clone();
+        rules.extend(candidates.clone());
+        let generated = generate(&rules)?;
+        let source = dir.join("invariants.s");
+        let ledger = dir.join("invariants-ledger.json");
+        fs::write(
+            &source,
+            assemble(&generated.signatures, &generated.annotations),
+        )?;
+        let _ = fs::remove_file(&ledger);
+        Command::new(checker)
+            .arg("check")
+            .arg(&source)
+            .arg("--ledger")
+            .arg(&ledger)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()?;
+        let Ok(text) = fs::read_to_string(&ledger) else {
+            break;
+        };
+        let report: Value = serde_json::from_str(&text)?;
+        let mut dropped = false;
+        statuses.clear();
+        for item in report["functions"].as_array().into_iter().flatten() {
+            let Some(name) = item["name"].as_str() else {
+                continue;
+            };
+            let status = item["status"]
+                .as_str()
+                .unwrap_or("checker_error")
+                .to_owned();
+            statuses.insert(name.to_owned(), status.clone());
+            let rule = item["error"]["rule"].as_str().unwrap_or_default();
+            // A failed return obligation may be a candidate's exit bound.
+            if status == "rejected"
+                && matches!(rule, "ret-out" | "ret-borrow")
+                && let Some(layout) = layouts.get(name)
+            {
+                for ty in contracts::mutable_types(layout) {
+                    if candidates.remove(&ty).is_some() {
+                        refuted.insert(ty, format!("{name}: {rule}"));
+                        dropped = true;
+                    }
+                }
+            }
+        }
+        if !dropped {
+            break;
+        }
+    }
+    let mut rules = declared.clone();
+    rules.extend(candidates.clone());
+    let mut report = serde_json::Map::new();
+    for (ty, fields) in &rules {
+        let users: Vec<_> = selected
+            .iter()
+            .filter(|name| {
+                layouts[*name].args.iter().any(|arg| {
+                    matches!(arg, abi::Arg::Ref { aggregate: Some(a), .. } if a.type_path == *ty)
+                })
+            })
+            .collect();
+        let preserved_by: Vec<_> = users
+            .iter()
+            .filter(|name| contracts::mutable_types(&layouts[**name]).contains(ty))
+            .filter(|name| matches!(statuses.get(**name).map(String::as_str), Some("checked")))
+            .collect();
+        report.insert(
+            ty.clone(),
+            json!({
+                "fields": fields,
+                "source": if declared.contains_key(ty) { "declared" } else { "candidate" },
+                "required_by": users,
+                "preserved_by": preserved_by,
+                // An entry requirement for callers outside the selection, such as constructors.
+                "assumption": "callers establish it on entry",
+            }),
+        );
+    }
+    for (ty, reason) in refuted {
+        report.insert(ty, json!({"source": "candidate", "refuted": reason}));
+    }
+    Ok((rules, Value::Object(report)))
+}
+
 fn parse(source: &str) -> Result<asm::Program> {
     asm::parse(source).map_err(|err| format!("assembly line {}: {}", err.line, err.msg).into())
 }
@@ -257,75 +478,146 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path) -> Result<u8> {
         }
     }
     let build_started = std::time::Instant::now();
-    let (image, targets, layouts, mir, unsupported, frontend_report, no_mir_hints) = match frontend
-    {
-        Frontend::Rust(rust) => {
-            let image = build::compile(rust, !args.no_source_trace, &args.function, dir)?;
-            let (targets, layouts) = metadata(dir)?;
-            let mir =
-                contract_ir::Summary::decode(&fs::read_to_string(dir.join("mir-contracts.tsv"))?)
-                    .ok_or("malformed MIR contract record")?;
-            let unsupported = tsv(&dir.join("unsupported.tsv"))?.into_iter().collect();
-            let report = json!({
-                "frontend":"rust", "target":build::TARGET, "profile":rust.profile,
-                "rustc_flags":build::flags(!args.no_source_trace),
-                "cargo":{"artifacts_file":"cargo-build.json","package":rust.package,"binary":rust.bin,
-                         "features":rust.features,"default_features":!rust.no_default_features,
-                         "all_features":rust.all_features,"locked":rust.locked},
-                "rust_toolchain":build::TOOLCHAIN,"rustc_version":image.version,
-                "llvm_hints":rust.llvm_hints,
-                "mir_inlined_callees":callees(&dir.join("inlined.tsv"))?,
-                "mir_direct_callees":callees(&dir.join("mir-calls.tsv"))?,
-            });
-            (
-                image,
-                targets,
-                layouts,
-                mir,
-                unsupported,
-                report,
-                rust.no_mir_hints,
-            )
-        }
-        Frontend::Clang(clang) => {
-            let image = clang::compile(clang, !args.no_source_trace, dir)?;
-            let mut targets = TextMap::new();
-            let mut layouts = BTreeMap::new();
-            let mut unsupported = TextMap::new();
-            for name in &args.function {
-                if let Some(layout) = image.llvm_hints.entry_layouts.get(name) {
-                    targets.insert(name.clone(), name.clone());
-                    let mut layout = layout.clone();
-                    if let Some(regions) = image.llvm_hints.loop_regions.get(name) {
-                        for region in regions.values() {
-                            // The generated entry contract describes this register
-                            // as a nonnegative machine count.
-                            layout.args[region.count_argument] = "uword".into();
-                        }
-                    }
-                    layouts.insert(name.clone(), layout);
-                } else {
-                    unsupported.insert(
-                        name.clone(),
-                        "no LLVM definition with a supported RV64 integer/pointer ABI".into(),
-                    );
+    let mut source_requirements = BTreeMap::new();
+    let (image, targets, mut layouts, mir, unsupported, frontend_report, no_mir_hints) =
+        match frontend {
+            Frontend::Rust(rust) => {
+                let mut image =
+                    build::compile(rust, !args.no_source_trace, &args.function, dir, None)?;
+                let (targets, layouts) = metadata(dir)?;
+                if let Some(order) = compact_order(&image, &targets) {
+                    // The proof image is the contiguous code from the first to the last
+                    // checked or assumed function, so place them next to each other.
+                    let path = dir.join("symbol-order.txt");
+                    fs::write(&path, order.join("\n") + "\n")?;
+                    image = build::compile(
+                        rust,
+                        !args.no_source_trace,
+                        &args.function,
+                        dir,
+                        Some(&path),
+                    )?;
                 }
+                let mir = contract_ir::Summary::decode(&fs::read_to_string(
+                    dir.join("mir-contracts.tsv"),
+                )?)
+                .ok_or("malformed MIR contract record")?;
+                let unsupported = unsupported_records(&dir.join("unsupported.tsv"))?;
+                let report = json!({
+                    "frontend":"rust", "target":build::TARGET, "profile":rust.profile,
+                    "rustc_flags":build::flags(!args.no_source_trace),
+                    "cargo":{"artifacts_file":"cargo-build.json","package":rust.package,"binary":rust.bin,
+                             "features":rust.features,"default_features":!rust.no_default_features,
+                             "all_features":rust.all_features,"locked":rust.locked},
+                    "rust_toolchain":build::TOOLCHAIN,"rustc_version":image.version,
+                    "llvm_hints":rust.llvm_hints,
+                    "mir_inlined_callees":callees(&dir.join("inlined.tsv"))?,
+                    "mir_direct_callees":callees(&dir.join("mir-calls.tsv"))?,
+                });
+                (
+                    image,
+                    targets,
+                    layouts,
+                    mir,
+                    unsupported,
+                    report,
+                    rust.no_mir_hints,
+                )
             }
-            let report = json!({
-                "frontend":"clang", "target":clang::TARGET, "clang_version":image.version,
-                "source":clang.source, "llvm_ir_file":"clang.ll", "llvm_hints":true,
-            });
-            (
-                image,
-                targets,
-                layouts,
-                Default::default(),
-                unsupported,
-                report,
-                true,
-            )
-        }
-    };
+            Frontend::Clang(clang) => {
+                let image = clang::compile(clang, !args.no_source_trace, dir)?;
+                let struct_parameters = c_types::struct_parameters(&image.image);
+                let mut targets = TextMap::new();
+                let mut layouts = BTreeMap::new();
+                let mut unsupported = Unsupported::new();
+                for name in &args.function {
+                    if let Some(layout) = image.llvm_hints.entry_layouts.get(name) {
+                        targets.insert(name.clone(), name.clone());
+                        let mut layout = layout.clone();
+                        // A pointer to a complete struct names an object of that type.
+                        if let Some(params) = struct_parameters.get(name) {
+                            for (index, arg) in layout.args.iter_mut().enumerate() {
+                                if *arg == abi::Arg::Int(abi::Int::I64)
+                                    && let Some(Some(word @ abi::Arg::Int(_))) = params.get(index)
+                                {
+                                    *arg = word.clone();
+                                    continue;
+                                }
+                                if *arg == abi::Arg::Ptr
+                                    && let Some(Some(borrow @ abi::Arg::Ref { .. })) =
+                                        params.get(index)
+                                {
+                                    let mut borrow = borrow.clone();
+                                    if let abi::Arg::Ref { permission, .. } = &mut borrow
+                                        && image
+                                            .llvm_hints
+                                            .read_only
+                                            .get(name)
+                                            .is_some_and(|set| set.contains(&index))
+                                    {
+                                        *permission = abi::Permission::ReadOnly;
+                                    }
+                                    *arg = borrow;
+                                }
+                            }
+                        }
+                        if let Some(texts) = image.annotations.get(name) {
+                            let params = image
+                                .llvm_hints
+                                .parameter_names
+                                .get(name)
+                                .cloned()
+                                .unwrap_or_default();
+                            let requirements = source_annotations::parse(texts, &params);
+                            // A byte count in a borrow is a nonnegative machine word.
+                            for borrow in requirements.borrows.values() {
+                                for input in borrow.bytes.terms.keys() {
+                                    if let contract_ir::Input::Value(index) = *input
+                                        && layout.args.get(index).is_some_and(|a| a.int().is_some())
+                                    {
+                                        layout.args[index] = abi::Arg::Int(abi::Int::U64);
+                                    }
+                                }
+                            }
+                            source_requirements.insert(name.clone(), requirements);
+                        }
+                        if let Some(regions) = image.llvm_hints.loop_regions.get(name) {
+                            for region in regions.values() {
+                                // The generated entry contract describes this register
+                                // as a nonnegative machine count.
+                                layout.args[region.count_argument] = abi::Arg::Int(abi::Int::U64);
+                            }
+                        }
+                        layouts.insert(name.clone(), layout);
+                    } else {
+                        let kind = if image.llvm_hints.defined.contains(name) {
+                            abi::Unsupported::Argument
+                        } else {
+                            abi::Unsupported::NotFound
+                        };
+                        let reason = match image.llvm_hints.layout_unsupported.get(name) {
+                            Some(reason) => format!("unsupported RV64 entry ABI: {reason}"),
+                            None => "no LLVM definition with a supported RV64 integer/pointer ABI"
+                                .into(),
+                        };
+                        unsupported.insert(name.clone(), (kind, reason));
+                    }
+                }
+                let report = json!({
+                    "frontend":"clang", "target":clang::TARGET, "clang_version":image.version,
+                    "source":clang.source, "llvm_ir_file":"clang.ll", "llvm_hints":true,
+                });
+                (
+                    image,
+                    targets,
+                    layouts,
+                    Default::default(),
+                    unsupported,
+                    report,
+                    true,
+                )
+            }
+        };
     let build_ms = build_started.elapsed().as_millis();
     let elf_sha256 = elf_digest(&image.image)?;
     if let Some(path) = &args.deployment_elf
@@ -356,12 +648,12 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path) -> Result<u8> {
         .lines()
         .filter_map(|line| directive(line, ".globl"))
         .collect();
-    let selected: BTreeSet<_> = targets
+    let mut selected: BTreeSet<_> = targets
         .values()
         .filter(|name| image.symbols.contains_key(*name) && global.contains(name.as_str()))
         .cloned()
         .collect();
-    let (body, found) = select(&image.assembly, &selected);
+    let (mut body, found) = select(&image.assembly, &selected);
     if found != selected {
         return Err(format!(
             "no assembly body for {}",
@@ -373,18 +665,107 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path) -> Result<u8> {
         )
         .into());
     }
-    let funcs = if selected.is_empty() {
-        vec![]
-    } else {
+    let parse_selected = |body: &str, selected: &BTreeSet<String>| -> Vec<asm::Func> {
+        if selected.is_empty() {
+            return vec![];
+        }
         // The checker owns parse diagnostics and includes them in the report.
         // A malformed or unsupported body simply receives no analysis hints.
-        parse(&body)
+        parse(body)
             .map(|program| program.funcs)
             .unwrap_or_default()
             .into_iter()
             .filter(|f| selected.contains(&f.name))
             .collect()
     };
+    let mut funcs = parse_selected(&body, &selected);
+    let declared_externs = match &args.extern_contracts {
+        Some(path) => extern_contracts(&fs::read_to_string(path)?)?,
+        None => BTreeMap::new(),
+    };
+    // Dependency callees without a contract are checked with the selection.
+    let closure = closure::close(
+        &funcs,
+        |name| {
+            selected.contains(name)
+                || declared_externs.contains_key(name)
+                || heap::operation(name).is_some()
+                || image.noreturn.contains(name)
+        },
+        &image.symbols,
+        &image.dependencies,
+    );
+    let mut closure = closure;
+    if !closure.callees.is_empty() {
+        selected.extend(closure.callees.iter().map(|(symbol, _)| symbol.clone()));
+        layouts.extend(closure.layouts.clone());
+        body.push_str(&closure.assembly);
+        funcs = parse_selected(&body, &selected);
+    }
+    // Callees in the same LLVM module with a supported layout are checked too.
+    if matches!(frontend, Frontend::Clang(_)) {
+        let struct_parameters = c_types::struct_parameters(&image.image);
+        for _ in 0..64 {
+            let mut next = BTreeSet::new();
+            for callee in funcs.iter().flat_map(flow::calls).map(|(c, _)| c) {
+                if selected.contains(callee)
+                    || declared_externs.contains_key(callee)
+                    || image.noreturn.contains(callee)
+                    || heap::operation(callee).is_some()
+                    || !image.llvm_hints.defined.contains(callee)
+                {
+                    continue;
+                }
+                let reason = if !global.contains(callee) {
+                    Some("internal linkage: LLVM may specialize its calling convention".to_owned())
+                } else if !image.symbols.contains_key(callee) {
+                    Some("not in the linked image".to_owned())
+                } else if let Some(reason) = image.llvm_hints.layout_unsupported.get(callee) {
+                    Some(reason.clone())
+                } else if !image.llvm_hints.entry_layouts.contains_key(callee) {
+                    Some("no supported RV64 integer/pointer entry layout".to_owned())
+                } else {
+                    None
+                };
+                match reason {
+                    Some(reason) => {
+                        closure.unsupported.insert(callee.to_owned(), reason);
+                    }
+                    None => {
+                        next.insert(callee.to_owned());
+                    }
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            for callee in next {
+                let mut layout = image.llvm_hints.entry_layouts[&callee].clone();
+                // Unsigned word parameters by their C type, as for the selection.
+                if let Some(params) = struct_parameters.get(&callee) {
+                    for (arg, param) in layout.args.iter_mut().zip(params) {
+                        if *arg == abi::Arg::Int(abi::Int::I64)
+                            && let Some(word @ abi::Arg::Int(_)) = param
+                        {
+                            *arg = word.clone();
+                        }
+                    }
+                }
+                layouts.insert(callee.clone(), layout);
+                closure.callees.push((callee.clone(), callee.clone()));
+                selected.insert(callee);
+            }
+            let (main, _) = select(&image.assembly, &selected);
+            body = main + &closure.assembly;
+            funcs = parse_selected(&body, &selected);
+        }
+    }
+    let contract_symbols: Vec<String> = args
+        .function
+        .iter()
+        .filter_map(|path| targets.get(path).cloned())
+        .chain(closure.callees.iter().map(|(symbol, _)| symbol.clone()))
+        .collect();
     let raw: BTreeMap<_, _> = selected
         .iter()
         .map(|name| (name.clone(), contracts::pointers(&layouts[name])))
@@ -431,8 +812,8 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path) -> Result<u8> {
         specs.extend(overrides);
     }
     let heap::AllocatorContracts {
-        annotations: external,
-        budgets,
+        annotations: mut external,
+        mut budgets,
     } = heap::contracts(&specs, &image.symbols, &selected)?;
     let mut heap_users: BTreeSet<_> = external
         .keys()
@@ -446,147 +827,212 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path) -> Result<u8> {
             .cloned(),
     );
     let heap_users = heap::propagate(&funcs, heap_users);
+    let diverging = noreturn::contracts(
+        &funcs,
+        &image.noreturn,
+        &image.symbols,
+        &selected,
+        &external
+            .iter()
+            .chain(declared_externs.iter().map(|(k, (v, _))| (k, v)))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+        args.noreturn_stack,
+    );
+    for (name, contract) in &diverging {
+        external.insert(name.clone(), contract.clone());
+        budgets.insert(name.clone(), i128::from(args.noreturn_stack));
+    }
+    for (name, (contract, stack)) in &declared_externs {
+        external.insert(name.clone(), contract.clone());
+        budgets.insert(name.clone(), *stack);
+    }
     let declared: contracts::Rules = if let Some(path) = &args.invariants {
         serde_json::from_str(&fs::read_to_string(path)?)?
     } else {
         BTreeMap::new()
     };
+    let candidates = if args.infer_type_invariants {
+        let mut candidates =
+            contracts::invariant_candidates(selected.iter().map(|name| &layouts[name]));
+        candidates.retain(|ty, _| !declared.contains_key(ty));
+        candidates
+    } else {
+        contracts::Rules::new()
+    };
     let inferred_report = contracts::discover(&funcs, &layouts);
     let symbolic = memory::symbolic_requirements(&funcs, &layouts);
     let stack = memory::stack(&funcs, &requirements, budgets);
-    let mut signatures = TextMap::new();
-    let mut llvm_fallbacks = TextMap::new();
-    let mut llvm_result_fallbacks = BTreeMap::new();
-    let mut annotations = BTreeMap::new();
-    let mut baseline_annotations = BTreeMap::new();
-    let mut source_contracts = BTreeMap::new();
-    for name in args.function.iter().filter_map(|path| targets.get(path)) {
-        let layout = &layouts[name];
-        let summary = mir.get(name);
-        let empty = contract_ir::Summary::default();
-        let candidate = contracts::infer_source(layout, summary.unwrap_or(&empty));
-        let mut source = contracts::source_report(layout, summary, &candidate);
-        let machine_ir = contracts::infer_source(layout, symbolic.get(name).unwrap_or(&empty));
-        let mut ir = candidate.with_machine_raw(machine_ir, !no_mir_hints);
-        if matches!(frontend, Frontend::Clang(_))
-            && let Some(regions) = image.llvm_hints.pointer_regions.get(name)
-        {
-            ir.add_llvm_regions(regions);
-            source["llvm_pointer_regions"] = json!(regions);
-        }
-        if matches!(frontend, Frontend::Clang(_))
-            && let Some(regions) = image.llvm_hints.loop_regions.get(name)
-        {
-            ir.add_llvm_loop_regions(regions);
-            source["llvm_loop_regions"] = json!(regions);
-        }
-        let llvm_trips = image
-            .llvm_hints
-            .trips
-            .get(name)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        let llvm_range = image.llvm_hints.ranges.get(name).copied();
-        let llvm_result = image.llvm_hints.affine_results.get(name).filter(|_| {
-            layout
-                .args
-                .iter()
-                .all(|arg| matches!(arg.as_str(), "word" | "uword"))
-        });
-        let build_contract = |llvm| {
-            contracts::build(
-                name,
-                layout,
-                requirements.get(name),
-                Some(&ir),
-                llvm,
-                &declared,
-                heap_users.contains(name) || contracts::owned(layout),
-            )
-        };
-        let mut contract = build_contract((llvm_range, llvm_result))?;
-        if (llvm_range.is_some() || llvm_result.is_some()) && selected.contains(name) {
-            let mut baseline = build_contract((None, None))?;
-            if baseline.text != contract.text {
-                let mut reviews = reviewed
-                    .iter()
-                    .flat_map(|entries| entries.iter())
-                    .filter(|(path, _)| targets.get(*path) == Some(name))
-                    .map(|(_, signature)| signature.as_str())
-                    .peekable();
-                if reviews.peek().is_none() {
-                    if !args.no_infer_loops
-                        && let Some(func) = funcs.iter().find(|f| f.name == *name)
-                    {
-                        baseline_annotations.insert(
-                            name.clone(),
-                            loops::annotate(
-                                func,
-                                &baseline.state,
-                                &mut baseline.names,
-                                &baseline.slices,
-                            ),
-                        );
+    // Contracts and annotations for every checked function under the type invariants `declared`.
+    let generate = |declared: &contracts::Rules| -> Result<Generated> {
+        let mut signatures = TextMap::new();
+        let mut llvm_fallbacks = TextMap::new();
+        let mut annotations = BTreeMap::new();
+        let mut baseline_annotations = BTreeMap::new();
+        let mut source_contracts = BTreeMap::new();
+        for name in &contract_symbols {
+            let layout = &layouts[name];
+            let summary = mir.get(name);
+            let empty = contract_ir::Summary::default();
+            let candidate =
+                contracts::infer_source(layout, summary.unwrap_or(&empty)).labeled("mir-accesses");
+            let mut source = contracts::source_report(layout, summary, &candidate);
+            let machine_ir = contracts::infer_source(layout, symbolic.get(name).unwrap_or(&empty))
+                .labeled("machine-accesses");
+            let mut ir = candidate.with_machine_raw(machine_ir, !no_mir_hints);
+            if matches!(frontend, Frontend::Clang(_))
+                && let Some(regions) = image.llvm_hints.pointer_regions.get(name)
+            {
+                ir.add_llvm_regions(regions);
+                source["llvm_pointer_regions"] = json!(regions);
+            }
+            if matches!(frontend, Frontend::Clang(_))
+                && let Some(regions) = image.llvm_hints.loop_regions.get(name)
+            {
+                ir.add_llvm_loop_regions(regions);
+                source["llvm_loop_regions"] = json!(regions);
+            }
+            if let Some(requirements) = source_requirements.get(name) {
+                let alignments = image
+                    .llvm_hints
+                    .pointer_regions
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_default();
+                ir.add_source_requirements(requirements, &alignments);
+                source["source_annotations"] = json!({
+                    "borrows": requirements.borrows.iter().map(|(argument, borrow)| (argument.to_string(),
+                        json!({"bytes": borrow.bytes.render(contracts::input_name),
+                               "access": if borrow.write { "rw" } else { "ro" }}))).collect::<serde_json::Map<_, _>>(),
+                    "errors": requirements.errors,
+                });
+            }
+            let types = if matches!(frontend, Frontend::Clang(_)) {
+                "c-pointee-type"
+            } else {
+                "rust-type"
+            };
+            source["provenance"] = ir.provenance(layout, requirements.get(name), types);
+            let llvm_trips = image
+                .llvm_hints
+                .trips
+                .get(name)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let llvm_range = image.llvm_hints.ranges.get(name).copied();
+            let llvm_result = image
+                .llvm_hints
+                .affine_results
+                .get(name)
+                .filter(|_| layout.args.iter().all(abi::Arg::is_exact_int));
+            let build_contract = |llvm| {
+                contracts::build(
+                    name,
+                    layout,
+                    requirements.get(name),
+                    Some(&ir),
+                    llvm,
+                    declared,
+                    heap_users.contains(name) || contracts::owned(layout),
+                )
+            };
+            let mut contract = build_contract((llvm_range, llvm_result))?;
+            if (llvm_range.is_some() || llvm_result.is_some()) && selected.contains(name) {
+                let mut baseline = build_contract((None, None))?;
+                if baseline.text != contract.text {
+                    let mut reviews = reviewed
+                        .iter()
+                        .flat_map(|entries| entries.iter())
+                        .filter(|(path, _)| targets.get(*path) == Some(name))
+                        .map(|(_, signature)| signature.as_str())
+                        .peekable();
+                    if reviews.peek().is_none() {
+                        if !args.no_infer_loops
+                            && let Some(func) = funcs.iter().find(|f| f.name == *name)
+                        {
+                            baseline_annotations.insert(
+                                name.clone(),
+                                loops::annotate(
+                                    func,
+                                    &baseline.state,
+                                    &mut baseline.names,
+                                    &baseline.slices,
+                                ),
+                            );
+                        }
+                        llvm_fallbacks.insert(name.clone(), baseline.text);
+                    } else if reviews.all(|signature| {
+                        baseline.text.strip_prefix(&format!("#: fn {name} ")) == Some(signature)
+                    }) {
+                        contract = baseline;
                     }
-                    llvm_fallbacks.insert(name.clone(), baseline.text);
-                } else if reviews.all(|signature| {
-                    baseline.text.strip_prefix(&format!("#: fn {name} ")) == Some(signature)
-                }) {
-                    contract = baseline;
                 }
             }
-        }
-        signatures.insert(name.clone(), contract.text.clone());
+            signatures.insert(name.clone(), contract.text.clone());
 
-        if let Some(value) = llvm_result {
-            source["llvm_affine_result"] =
-                json!({"register": "a0", "expression": value.render(contracts::input_name)});
-        }
-        if let Some(range) = llvm_range {
-            source["llvm_result_range"] =
-                json!({"register": "a0", "lower": range.lower, "upper_exclusive": range.upper});
-        }
-        if !llvm_trips.is_empty() {
-            let candidates: Vec<_> = llvm_trips
-                .iter()
-                .map(|trip| {
-                    json!({
-                        "iterations": trip.iterations.map(|n| n.to_string()),
-                        "latch_operands": [trip.left.name(), trip.right.name()],
-                        "count_arg_register": trip.count_arg.map(|reg| reg.name()),
+            if let Some(value) = llvm_result {
+                source["llvm_affine_result"] =
+                    json!({"register": "a0", "expression": value.render(contracts::input_name)});
+            }
+            if let Some(range) = llvm_range {
+                source["llvm_result_range"] =
+                    json!({"register": "a0", "lower": range.lower, "upper_exclusive": range.upper});
+            }
+            if !llvm_trips.is_empty() {
+                let candidates: Vec<_> = llvm_trips
+                    .iter()
+                    .map(|trip| {
+                        json!({
+                            "iterations": trip.iterations.map(|n| n.to_string()),
+                            "header": trip.header,
+                            "count_arg_register": trip.count_arg.map(|reg| reg.name()),
+                        })
                     })
-                })
-                .collect();
-            source["llvm_loop_trip"] = candidates[0].clone();
-            source["llvm_loop_trips"] = json!(candidates);
-        }
-        if let Some(frame) = image.llvm_hints.frames.get(name) {
-            source["llvm_stack"] = json!({"frame_size": frame.size as u64, "slots":
+                    .collect();
+                source["llvm_loop_trip"] = candidates[0].clone();
+                source["llvm_loop_trips"] = json!(candidates);
+            }
+            if let Some(frame) = image.llvm_hints.frames.get(name) {
+                source["llvm_stack"] = json!({"frame_size": frame.size as u64, "slots":
                 frame.slots.iter().map(|&(a, b)| [a as u64, b as u64]).collect::<Vec<_>>()});
+            }
+            if let Some(values) = image.llvm_hints.affine_values.get(name)
+                && let Some(func) = funcs.iter().find(|f| f.name == *name)
+            {
+                source["llvm_affine_locations"] =
+                    json!(llvm::affine_locations(func, &contract.state, values));
+            }
+            if let Some(summary) = summary {
+                source["mir_resolved_callees"] = json!(summary.callees);
+            }
+            source_contracts.insert(name.clone(), source);
+            if selected.contains(name)
+                && !args.no_infer_loops
+                && let Some(func) = funcs.iter().find(|f| f.name == *name)
+            {
+                annotations.insert(
+                    name.clone(),
+                    loops::annotate_with(
+                        func,
+                        &contract.state,
+                        &mut contract.names,
+                        &contract.slices,
+                        contract.ensures.as_deref(),
+                    ),
+                );
+            }
         }
-        if let Some(values) = image.llvm_hints.affine_values.get(name)
-            && let Some(func) = funcs.iter().find(|f| f.name == *name)
-        {
-            source["llvm_affine_locations"] =
-                json!(llvm::affine_locations(func, &contract.state, values));
-        }
-        if let Some(summary) = summary {
-            source["mir_resolved_callees"] = json!(summary.callees);
-        }
-        source_contracts.insert(name.clone(), source);
-        if selected.contains(name)
-            && !args.no_infer_loops
-            && let Some(func) = funcs.iter().find(|f| f.name == *name)
-        {
-            annotations.insert(
-                name.clone(),
-                loops::annotate(func, &contract.state, &mut contract.names, &contract.slices),
-            );
-        }
-    }
+        Ok(Generated {
+            signatures,
+            llvm_fallbacks,
+            annotations,
+            baseline_annotations,
+            source_contracts,
+        })
+    };
     let render_contracts = |selected_only: bool, signatures: &TextMap| -> String {
         let mut text = String::new();
-        for name in args.function.iter().filter_map(|path| targets.get(path)) {
+        for name in &contract_symbols {
             if !selected_only || selected.contains(name) {
                 let frame = stack.get(name).map(String::as_str).unwrap_or("stack 0");
                 text.push_str(&format!("{} {frame}\n", signatures[name]));
@@ -595,6 +1041,39 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path) -> Result<u8> {
         text.extend(external.values().map(String::as_str));
         text
     };
+    let assemble = |signatures: &TextMap,
+                    annotations: &BTreeMap<String, BTreeMap<usize, String>>| {
+        let mut text = render_contracts(true, signatures);
+        let points: BTreeMap<_, _> = annotations
+            .values()
+            .flat_map(|items| items.iter())
+            .collect();
+        for (index, line) in body.split_inclusive('\n').enumerate() {
+            if let Some(annotation) = points.get(&(index + 1)) {
+                text.push_str(annotation);
+            }
+            text.push_str(line);
+        }
+        text
+    };
+    let (rules, invariant_report) = refine_invariants(
+        &declared,
+        candidates,
+        &generate,
+        &assemble,
+        &layouts,
+        &selected,
+        dir,
+        &args.checker_path(),
+    )?;
+    let Generated {
+        mut signatures,
+        mut llvm_fallbacks,
+        mut annotations,
+        mut baseline_annotations,
+        source_contracts,
+    } = generate(&rules)?;
+    let mut llvm_result_fallbacks = BTreeMap::new();
     let get_entries = |signatures: &TextMap| -> Result<TextMap> {
         targets
             .iter()
@@ -630,29 +1109,14 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path) -> Result<u8> {
     let mut checker_attempts_ms = Vec::new();
     if should_check {
         let annotated = dir.join("annotated.s");
-        let checker = args
-            .checker
-            .clone()
-            .or_else(|| std::env::var_os("NOCOMPILER_TYPED").map(PathBuf::from))
-            .unwrap_or(std::env::current_exe()?.with_file_name("nocompiler-typed"));
+        let checker = args.checker_path();
         let lean = args
             .lean_dir
             .clone()
             .or_else(|| std::env::var_os("NOCOMPILER_LEAN_DIR").map(PathBuf::from))
             .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean"));
         loop {
-            let mut text = render_contracts(true, &signatures);
-            let points: BTreeMap<_, _> = annotations
-                .values()
-                .flat_map(|items| items.iter())
-                .collect();
-            for (index, line) in body.split_inclusive('\n').enumerate() {
-                if let Some(annotation) = points.get(&(index + 1)) {
-                    text.push_str(annotation);
-                }
-                text.push_str(line);
-            }
-            fs::write(&annotated, text)?;
+            fs::write(&annotated, assemble(&signatures, &annotations))?;
             let checker_started = std::time::Instant::now();
             status = Command::new(&checker)
                 .arg("check")
@@ -772,14 +1236,15 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path) -> Result<u8> {
             json!({"status":"contradictory_entry_contract","reason":"entry arithmetic constraints cannot hold"})
         } else if contradictory {
             json!({"status":"not_checked","reason":"a requested entry contract is contradictory"})
-        } else if let Some(reason) = unsupported.get(name) {
-            json!({"status":"unsupported","reason":reason})
+        } else if let Some((kind, reason)) = unsupported.get(name) {
+            json!({"status":"unsupported","reason":reason,"reason_code":kind.code()})
         } else {
             let symbol = &targets[name];
             if !image.symbols.contains_key(symbol) {
                 json!({"name":symbol,"status":"missing_linked_symbol"})
             } else if !selected.contains(symbol) {
-                json!({"name":symbol,"status":"unsupported","reason":"no external linkage in optimized assembly, so the entry ABI may differ"})
+                json!({"name":symbol,"status":"unsupported","reason":"no external linkage in optimized assembly, so the entry ABI may differ",
+                       "reason_code":abi::Unsupported::InternalLinkage.code()})
             } else {
                 functions
                     .iter()
@@ -795,6 +1260,9 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path) -> Result<u8> {
                 else if reviewed.is_some() { "reviewed" } else { "generated" },
             "arithmetic": arithmetic_status,
         });
+        if let Some(failure) = failure::classify(&entry, &image.symbols, &external) {
+            entry["failure"] = failure;
+        }
         let verdict = entry["status"].as_str().unwrap_or("checker_error");
         failed |= verdict != "proved" && !(args.allow_assumptions && verdict == "proved_assuming");
         let detail = entry["reason"]
@@ -820,8 +1288,17 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path) -> Result<u8> {
         "checker_exit_code": should_check.then_some(status),
         "contract_file":"contracts.s","contract_ir_file":"contracts.json","mir_hints":!no_mir_hints,"infer_loops":!args.no_infer_loops,"functions":results,
         "chc_solver_enabled":args.chc_solver.is_some(),"chc_pruned_edges":chc_refinement,
-        "declared_type_invariants":declared,"inferred_type_invariants":inferred_report,"allocator_assumptions":specs,
+        "declared_type_invariants":declared,"type_invariants":invariant_report,"inferred_type_invariants":inferred_report,"allocator_assumptions":specs,
+        "declared_extern_contracts":declared_externs.iter().map(|(name, (_, stack))| (name.clone(), json!({"stack": stack}))).collect::<serde_json::Map<_, _>>(),
+        "noreturn_assumptions":diverging.keys().map(|name| (name.clone(), json!({"stack": args.noreturn_stack}))).collect::<serde_json::Map<_, _>>(),
         "static_call_scope":scope::report(&targets, &funcs, &image.symbols, &external),
+        "dependency_callees":closure.callees.iter().map(|(symbol, path)| {
+            let result = functions.iter().find(|item| item["name"] == *symbol);
+            json!({"symbol": symbol, "path": path,
+                   "status": result.map_or(json!("checker_error"), |r| r["status"].clone()),
+                   "error": result.map(|r| r["error"].clone())})
+        }).collect::<Vec<_>>(),
+        "dependency_callees_unsupported":closure.unsupported,
         "dwarf_inline_ranges":trace,"inferred_raw_pointer_requirements":inferred_raw,"global_errors":report["global_errors"]
     });
     final_report

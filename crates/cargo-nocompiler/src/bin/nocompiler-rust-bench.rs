@@ -29,6 +29,9 @@ struct Args {
     no_mir_hints: bool,
     #[arg(long)]
     llvm_hints: bool,
+    /// Infer struct length invariants (passed to `cargo nocompiler check`).
+    #[arg(long)]
+    infer_type_invariants: bool,
     #[arg(long, default_value = "release")]
     profile: String,
     #[arg(long)]
@@ -102,6 +105,9 @@ fn measure(run: &Run, root: &Path, base: &Path, checker: &Path, args: &Args) -> 
     if args.llvm_hints {
         command.arg("--llvm-hints");
     }
+    if args.infer_type_invariants {
+        command.arg("--infer-type-invariants");
+    }
     if let Some(solver) = &args.chc_solver {
         command.arg("--chc-solver").arg(solver);
     }
@@ -123,14 +129,22 @@ fn measure(run: &Run, root: &Path, base: &Path, checker: &Path, args: &Args) -> 
         }
         _ => "tool_error",
     };
-    let targets: Vec<_> = run.targets.iter().map(|target| {
-        let result = &report["functions"][&target.function];
-        json!({
-            "function": target.function, "source": target.source, "kind": target.kind,
-            "variant": target.variant,
-            "result": if result.is_null() { json!({"status": missing}) } else { result.clone() },
+    let targets: Vec<_> = run
+        .targets
+        .iter()
+        .map(|target| {
+            let result = &report["functions"][&target.function];
+            json!({
+                "function": target.function, "source": target.source, "kind": target.kind,
+                "variant": target.variant,
+                "result": if result.is_null() {
+                    json!({"status": missing, "failure": {"class": missing}})
+                } else {
+                    result.clone()
+                },
+            })
         })
-    }).collect();
+        .collect();
     Ok(json!({
         "run": run.id, "crate": run.package, "version": run.version, "track": run.track,
         "elapsed_ms": elapsed_ms, "exit_code": status, "built": built,
@@ -237,6 +251,7 @@ fn run(args: Args) -> Result<bool> {
     results.sort_unstable_by_key(|(index, _)| *index);
     let results: Vec<_> = results.into_iter().map(|(_, result)| result).collect();
     let mut counts = BTreeMap::<String, BTreeMap<String, usize>>::new();
+    let mut failures = BTreeMap::<String, BTreeMap<String, usize>>::new();
     let mut sources = BTreeMap::<_, BTreeMap<&str, usize>>::new();
     let mut symbols = BTreeSet::new();
     let mut crates = BTreeSet::new();
@@ -259,6 +274,18 @@ fn run(args: Args) -> Result<bool> {
         let category = package
             .and_then(|name| registry.get(&name.to_owned()))
             .map_or("fixture", |entry| entry.category.as_str());
+        if let Some(class) = row["result"]["failure"]["class"].as_str() {
+            for key in [
+                "all".to_owned(),
+                format!("kind/{}", row["kind"].as_str().unwrap()),
+            ] {
+                *failures
+                    .entry(key)
+                    .or_default()
+                    .entry(class.to_owned())
+                    .or_default() += 1;
+            }
+        }
         for key in [
             "all".to_owned(),
             format!("kind/{}", row["kind"].as_str().unwrap()),
@@ -291,7 +318,7 @@ fn run(args: Args) -> Result<bool> {
         serde_json::to_vec_pretty(&json!({
             "schema_version": 1, "target": manifest.target,
             "settings": {"profile": args.profile, "locked": true, "mir_hints": !args.no_mir_hints,
-                "llvm_hints": args.llvm_hints, "timeout_secs": args.timeout_secs, "jobs": args.jobs,
+                "llvm_hints": args.llvm_hints, "infer_type_invariants": args.infer_type_invariants, "timeout_secs": args.timeout_secs, "jobs": args.jobs,
                 "chc_solver_enabled": args.chc_solver.is_some(), "frontend_sha256": checker_digest},
             "candidate_crates": registry.len(), "priority_candidates": registry.values().filter(|v| v.priority).count(),
             "measured_crates": crates, "unique_source_entries": sources.len(), "unique_symbols_in_images": symbols.len(),
@@ -300,7 +327,8 @@ fn run(args: Args) -> Result<bool> {
             "lean_proved": proved, "lean_proved_assuming": assumed,
             "built_runs": results.iter().filter(|run| run["built"] == true).count(),
             "requested_targets_in_linked_builds": verdicts(&results).filter(|(run, _)| run["built"] == true).count(),
-            "source_coverage": source_coverage, "counts": counts, "runs": results,
+            "source_coverage": source_coverage, "counts": counts, "failure_classes": failures,
+            "runs": results,
         }))?,
     )?;
     println!(

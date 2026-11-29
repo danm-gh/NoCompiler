@@ -98,8 +98,8 @@ supply the array's byte extent and alignment. Run the guarded and unguarded
 array checks with `scripts/clang-typed-trial/check-regions.sh` after building
 the release binaries.
 
-For affine loops, the frontend joins LLVM load/store information with
-ScalarEvolution's pointer recurrence and backedge count. A pointer advancing
+For affine loops, the frontend joins LLVM load/store information with the
+pointer recurrences and back-edge counts it computes on the LLVM IR. A pointer advancing
 by eight bytes for a runtime count `n` can generate an entry capability of
 `bytes[8*n]` with an address-wrap bound. The RV64 checker verifies each
 access against this capability. Run
@@ -107,10 +107,11 @@ access against this capability. Run
 proof results and entry contracts for summation, filling, copying and byte
 decoding. The script also checks rejection of an unchecked index.
 
-The frontend currently builds one freestanding translation unit for
-RV64IMA/LP64. Selected entries must use a supported register ABI with up to
-eight integer or pointer parameters and an integer or void result.
-The translation unit must link without a runtime or external objects.
+The frontend builds freestanding RV64IMA/LP64 code. Source annotations,
+several translation units and assumed external contracts are described in
+[docs/typed/frontend.md](docs/typed/frontend.md). Selected entries must use a
+supported register ABI with up to eight integer or pointer parameters and an
+integer or void result.
 Proofs cover the selected linked functions under the recorded entry contracts
 and any external assumptions.
 

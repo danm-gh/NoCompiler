@@ -51,17 +51,28 @@ awk '
     END { if (!seen) exit 1 }
 ' "$artifacts/delayed-frame/annotated.s"
 
-# LLVM infers the word range, but the checker currently loses it through OR.
+# LLVM infers the word range of a little-endian u32 read; the checker keeps it through the
+# or of shifted bytes (I43), so the LLVM candidate is the checked contract.
 byteorder=(target/release/cargo-nocompiler check --locked
     --manifest-path benchmarks/rust/probes/Cargo.toml --bin rust100_probe
     --function rust100_probe::read_u32 --llvm-hints)
-"${byteorder[@]}" --artifacts "$artifacts/llvm-result-fallback"
-fallback="$artifacts/llvm-result-fallback"
+"${byteorder[@]}" --artifacts "$artifacts/llvm-result-kept"
 jq -e '.functions["rust100_probe::read_u32"].status == "proved" and
+    .llvm_result_fallbacks == {}' "$artifacts/llvm-result-kept/report.json"
+jq -e '.["rust100_probe::read_u32"] | test("out a0: u64\\(llvm_result\\) where 0 <= llvm_result < 4294967296")' \
+    "$artifacts/llvm-result-kept/entry-contracts.json"
+
+# A candidate the checker cannot keep falls back to the original output contract.
+cast=(target/release/cargo-nocompiler check --locked
+    --manifest-path benchmarks/rust/probes/Cargo.toml --bin rust100_probe
+    --function rust100_probe::cast_u32 --llvm-hints)
+"${cast[@]}" --artifacts "$artifacts/llvm-result-fallback"
+fallback="$artifacts/llvm-result-fallback"
+jq -e '.functions["rust100_probe::cast_u32"].status == "proved" and
     (.llvm_result_fallbacks | [.[]] == ["ret-out"])' "$fallback/report.json"
-jq -e '.["rust100_probe::read_u32"] == "[p0] in a0: int(p0) borrow p0 |-> bytes[4] ro out a0: int"'     "$fallback/entry-contracts.json"
+jq -e '.["rust100_probe::cast_u32"] | endswith("out a0: int")' "$fallback/entry-contracts.json"
 
 # A previously reviewed baseline remains usable with LLVM hints enabled.
-"${byteorder[@]}" --entry-contracts "$fallback/entry-contracts.json"     --artifacts "$artifacts/llvm-result-reviewed"
-jq -e '.functions["rust100_probe::read_u32"].status == "proved" and
+"${cast[@]}" --entry-contracts "$fallback/entry-contracts.json" --artifacts "$artifacts/llvm-result-reviewed"
+jq -e '.functions["rust100_probe::cast_u32"].status == "proved" and
     .llvm_result_fallbacks == {}' "$artifacts/llvm-result-reviewed/report.json"

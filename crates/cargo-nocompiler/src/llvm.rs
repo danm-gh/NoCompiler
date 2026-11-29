@@ -22,12 +22,12 @@ pub struct WordRange {
     pub upper: u64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct LoopTrip {
+    /// The LLVM loop header block.
+    pub header: String,
     pub iterations: Option<i128>,
     pub count_arg: Option<Reg>,
-    pub left: Reg,
-    pub right: Reg,
 }
 
 pub struct Frame {
@@ -40,6 +40,14 @@ pub struct Hints {
     pub loop_regions: BTreeMap<String, BTreeMap<usize, crate::llvm_regions::Region>>,
     pub pointer_regions: BTreeMap<String, BTreeMap<usize, llvm_ir::PointerRegion>>,
     pub entry_layouts: BTreeMap<String, crate::contracts::Layout>,
+    /// Why a defined function has no entry layout.
+    pub layout_unsupported: BTreeMap<String, String>,
+    /// Every function with a body in the module.
+    pub defined: BTreeSet<String>,
+    /// Source parameter names of each function.
+    pub parameter_names: BTreeMap<String, Vec<String>>,
+    /// Pointer parameters LLVM proved are not written through, by function.
+    pub read_only: BTreeMap<String, BTreeSet<usize>>,
     pub ranges: BTreeMap<String, WordRange>,
     pub affine_results: BTreeMap<String, Expr>,
     pub affine_values: BTreeMap<String, BTreeMap<String, Expr>>,
@@ -56,28 +64,17 @@ pub fn capture(sysroot: &Path, bin: &Path, ir: &Path, dir: &Path) -> Result<Hint
             .arg(ir),
     )?;
     let machine = machine_functions(&fs::read_to_string(machine)?)?;
-    let evolution = Command::new(bin.join("opt"))
-        .args(["-passes=print<scalar-evolution>", "-disable-output"])
-        .arg(ir)
-        .output()?;
-    if !evolution.status.success() {
-        return Err(format!(
-            "LLVM ScalarEvolution failed: {}",
-            String::from_utf8_lossy(&evolution.stderr)
-        )
-        .into());
-    }
-    fs::write(dir.join("llvm-scev.txt"), &evolution.stderr)?;
     let ir = fs::read_to_string(ir)?;
-    let scalar_returns = scalar_return_registers(&machine);
     let functions = llvm_ir::capture(sysroot, &ir)?;
+    let analyses: BTreeMap<_, _> = functions
+        .iter()
+        .filter_map(|(name, function)| Some((name.clone(), crate::llvm_loops::analyze(function)?)))
+        .collect();
     let mut affine_results = BTreeMap::new();
     let mut affine_values = BTreeMap::new();
     for (name, function) in &functions {
         if let Some((result, values)) = affine_analysis(function) {
-            if scalar_returns.contains(name.as_str())
-                && let Some(result) = result
-            {
+            if let Some(result) = result {
                 affine_results.insert(name.clone(), result);
             }
             let matched: BTreeMap<_, _> = values
@@ -89,9 +86,8 @@ pub fn capture(sysroot: &Path, bin: &Path, ir: &Path, dir: &Path) -> Result<Hint
             }
         }
     }
-    let evolution = String::from_utf8(evolution.stderr)?;
     Ok(Hints {
-        loop_regions: crate::llvm_regions::infer(&functions, &evolution),
+        loop_regions: crate::llvm_regions::infer(&functions, &analyses),
         pointer_regions: functions
             .iter()
             .filter_map(|(name, function)| {
@@ -104,48 +100,90 @@ pub fn capture(sysroot: &Path, bin: &Path, ir: &Path, dir: &Path) -> Result<Hint
                 (!regions.is_empty()).then(|| (name.clone(), regions))
             })
             .collect(),
+        defined: functions.keys().cloned().collect(),
+        read_only: functions
+            .iter()
+            .map(|(name, f)| {
+                let indices = f.parameters.iter().enumerate().filter(|(_, p)| p.read_only);
+                (name.clone(), indices.map(|(i, _)| i).collect())
+            })
+            .collect(),
+        parameter_names: functions
+            .iter()
+            .map(|(name, f)| {
+                (
+                    name.clone(),
+                    f.parameters.iter().map(|p| p.name.clone()).collect(),
+                )
+            })
+            .collect(),
         entry_layouts: functions
             .iter()
             .filter_map(|(name, function)| {
                 if !function.direct_register_abi {
                     return None;
                 }
+                use crate::abi::{Arg, Int, Ret};
                 let output = match function.result {
-                    Type::Void => "void",
-                    Type::Word | Type::NarrowInteger => "word",
-                    _ => return None,
+                    Type::Void => Ret::Void,
+                    // A returned pointer is a word; callers learn nothing about it.
+                    Type::Word | Type::NarrowInteger | Type::Pointer => Ret::Int(Int::I64),
+                    Type::Other => return None,
                 };
                 let args = function
                     .parameters
                     .iter()
                     .map(|parameter| match parameter.ty {
-                        Type::Pointer => Some("ptr".into()),
-                        Type::Word | Type::NarrowInteger => Some("word".into()),
+                        Type::Pointer => Some(Arg::Ptr),
+                        // Without an extension attribute the upper bits are unspecified.
+                        Type::NarrowInteger => {
+                            Some(Arg::Int(parameter.extended.unwrap_or(Int::I64)))
+                        }
+                        Type::Word => Some(Arg::Int(Int::I64)),
                         _ => None,
                     })
                     .collect::<Option<Vec<_>>>()?;
                 Some((
                     name.clone(),
-                    crate::contracts::Layout {
-                        output: output.into(),
+                    crate::abi::Layout {
+                        output,
                         args,
                         is_unsafe: true,
                     },
                 ))
             })
             .collect(),
-
-        ranges: ranges(&ir, &scalar_returns),
+        layout_unsupported: functions
+            .iter()
+            .filter_map(|(name, function)| {
+                let reason = if !function.direct_register_abi {
+                    "an ABI attribute (byval, sret, inreg, ...) changes its register convention"
+                } else if function.result == Type::Other {
+                    "its result is not an integer, a pointer or void"
+                } else if function.parameters.iter().any(|p| p.ty == Type::Other) {
+                    "a parameter is not an integer or a pointer"
+                } else {
+                    return None;
+                };
+                Some((name.clone(), reason.to_owned()))
+            })
+            .collect(),
+        ranges: functions
+            .iter()
+            .filter_map(|(name, function)| {
+                let (lower, upper) = crate::llvm_loops::return_range(function)?;
+                Some((name.clone(), WordRange { lower, upper }))
+            })
+            .collect(),
         affine_results,
         affine_values,
-        trips: loop_trips(&evolution, &machine, &functions),
+        trips: loop_trips(&functions, &analyses),
         frames: frames(&machine),
     })
 }
 
 struct MachineFunction {
     name: String,
-    body: String,
     stack_size: Option<i128>,
     stack_objects: Vec<(i128, i128)>,
 }
@@ -156,9 +194,6 @@ fn machine_functions(document: &str) -> Result<Vec<MachineFunction>> {
         let document = Value::deserialize(item)?;
         let Some(name) = document.get("name").and_then(Value::as_str) else {
             // The initial YAML document contains the embedded LLVM module.
-            continue;
-        };
-        let Some(body) = document.get("body").and_then(Value::as_str) else {
             continue;
         };
         let stack_size = document
@@ -180,7 +215,6 @@ fn machine_functions(document: &str) -> Result<Vec<MachineFunction>> {
             .collect();
         functions.push(MachineFunction {
             name: name.to_owned(),
-            body: body.to_owned(),
             stack_size,
             stack_objects,
         });
@@ -210,192 +244,42 @@ fn frames(machine: &[MachineFunction]) -> BTreeMap<String, Frame> {
         .collect()
 }
 
-fn number(text: &str) -> Option<usize> {
-    text.split(|c: char| !c.is_ascii_digit())
-        .next()?
-        .parse()
-        .ok()
-}
-
-// Only signatures whose lowered arguments each occupy one integer register.
-fn count_register(ir: &BTreeMap<String, Function>, symbol: &str, variable: &str) -> Option<Reg> {
-    let parameters = &ir.get(symbol)?.parameters;
-    if parameters
-        .iter()
-        .any(|p| !matches!(p.ty, Type::Word | Type::Pointer))
-    {
-        return None;
-    }
-    let name = variable.strip_prefix('%')?;
-    let index = parameters
-        .iter()
-        .position(|p| p.name == name && p.ty == Type::Word)?;
-    Some(Reg(10 + u8::try_from(index).ok()?))
-}
-
-fn latch_registers(body: &[&str], head: usize) -> Option<(Reg, Reg)> {
-    let mut fallthrough = None;
-    let mut jump = None;
-    for line in body {
-        if let Some(target) = line.strip_prefix("PseudoBR %bb.") {
-            jump = number(target);
-        }
-        if let Some((op @ ("BNE" | "BEQ"), branch)) = line.split_once(' ') {
-            let mut operands = branch.split(',');
-            let reg = |operand: &str| {
-                let (_, reg) = operand.split_once("$x")?;
-                let reg = number(reg)?;
-                (reg < 32).then_some(Reg(reg as u8))
-            };
-            let left = reg(operands.next()?)?;
-            let right = reg(operands.next()?)?;
-            let target = number(operands.next()?.trim().strip_prefix("%bb.")?)?;
-            if op == "BNE" && target == head {
-                return Some((left, right));
-            }
-            if op == "BEQ" && target != head {
-                fallthrough = Some((left, right));
-            }
-        }
-    }
-    (jump == Some(head)).then_some(fallthrough).flatten()
-}
-
 fn loop_trips(
-    evolution: &str,
-    machine: &[MachineFunction],
-    ir: &BTreeMap<String, Function>,
+    functions: &BTreeMap<String, Function>,
+    analyses: &BTreeMap<String, crate::llvm_loops::Analysis>,
 ) -> BTreeMap<String, Vec<LoopTrip>> {
-    let counts: BTreeMap<_, _> = evolution
-        .split("Classifying expressions for: @")
-        .skip(1)
-        .filter_map(|record| {
-            let (name, body) = record.split_once('\n')?;
-            let name = name.trim();
-            let counts: BTreeMap<_, _> = body
-                .lines()
-                .filter_map(|line| {
-                    let (head, count) = line
-                        .strip_prefix("Loop %")?
-                        .split_once(": backedge-taken count is ")?;
-                    let count = count.trim();
-                    let iterations =
-                        match count.strip_prefix("i64 ").unwrap_or(count).parse::<i128>() {
-                            Ok(value) => Some(value.checked_add(1)?),
-                            Err(_) if count.contains('%') && !count.contains("CouldNotCompute") => {
-                                None
-                            }
-                            Err(_) => return None,
-                        };
-                    if iterations.is_some_and(|n| n <= 0) {
-                        return None;
-                    }
-                    let count_arg = count
-                        .strip_prefix("(-1 + ")
-                        .and_then(|rest| {
-                            let (variable, _) = rest.split_once(')')?;
-                            variable.starts_with('%').then_some(variable)
-                        })
-                        .and_then(|variable| count_register(ir, name, variable));
-                    Some((head, (iterations, count_arg)))
-                })
-                .collect();
-            (!counts.is_empty()).then_some((name, counts))
-        })
-        .collect();
-
-    machine
+    analyses
         .iter()
-        .filter_map(|function| {
-            let name = function.name.as_str();
-            let body = &function.body;
-            let counts = counts.get(name)?;
-            let mut block = None;
-            let mut edges = Vec::new();
-            let mut blocks = BTreeMap::<usize, Vec<&str>>::new();
-            let mut labels = BTreeMap::new();
-            for line in body.lines().map(str::trim) {
-                if let Some(id) = line.strip_prefix("bb.") {
-                    block = number(id);
-                    if let Some(block) = block
-                        && let Some((_, label)) = id.split_once('.')
-                    {
-                        labels.insert(block, label.trim_end_matches(':'));
-                    }
-                } else if let Some(from) = block {
-                    blocks.entry(from).or_default().push(line);
-                    if let Some(successors) = line.strip_prefix("successors:") {
-                        edges.extend(successors.split(',').filter_map(|edge| {
-                            let (_, target) = edge.split_once("%bb.")?;
-                            Some((from, number(target)?))
-                        }));
-                    }
-                }
-            }
-            let entry = *blocks.keys().next()?;
-            let reachable = |target, omit| {
-                let mut todo = vec![entry];
-                let mut seen = BTreeSet::new();
-                while let Some(next) = todo.pop() {
-                    if Some(next) == omit || !seen.insert(next) {
-                        continue;
-                    }
-                    if next == target {
-                        return true;
-                    }
-                    todo.extend(edges.iter().filter_map(|&(a, b)| (a == next).then_some(b)));
-                }
-                false
-            };
-            let backedges: Vec<_> = edges
+        .filter_map(|(name, analysis)| {
+            let function = &functions[name];
+            // Parameter i is in a{i} only if every parameter takes one register.
+            let one_register = function
+                .parameters
                 .iter()
-                .copied()
-                .filter(|&(from, to)| reachable(from, None) && !reachable(from, Some(to)))
-                .collect();
-            let trips: Vec<_> = backedges
+                .all(|p| matches!(p.ty, Type::Word | Type::Pointer));
+            let trips: Vec<_> = analysis
+                .loops
                 .iter()
-                .filter_map(|&(latch, head)| {
-                    let (iterations, count_arg) = *labels
-                        .get(&head)
-                        .and_then(|label| counts.get(label))
-                        .or_else(|| {
-                            (backedges.len() == 1 && counts.len() == 1)
-                                .then(|| counts.values().next())
-                                .flatten()
-                        })?;
-                    let (left, right) = latch_registers(blocks.get(&latch)?, head)?;
+                .filter_map(|l| {
+                    let backedges = l.backedges.as_ref()?;
+                    let iterations = if backedges.terms.is_empty() {
+                        Some(backedges.constant.checked_add(1)?).filter(|&n| n > 0)
+                    } else {
+                        None
+                    };
+                    let count_arg = crate::llvm_regions::count_parameter(function, backedges)
+                        .filter(|_| one_register)
+                        .and_then(|index| Some(Reg(10 + u8::try_from(index).ok()?)));
                     Some(LoopTrip {
+                        header: l.header_name.clone(),
                         iterations,
                         count_arg,
-                        left,
-                        right,
                     })
                 })
                 .collect();
-            (!trips.is_empty()).then_some((name.to_owned(), trips))
+            (!trips.is_empty()).then(|| (name.clone(), trips))
         })
         .collect()
-}
-
-fn scalar_return_registers(machine: &[MachineFunction]) -> BTreeSet<&str> {
-    let mut returns = BTreeSet::new();
-    for function in machine {
-        let mut sites = function
-            .body
-            .lines()
-            .filter(|line| line.split_whitespace().next() == Some("PseudoRET"))
-            .peekable();
-        if sites.peek().is_some()
-            && sites.all(|site| {
-                site.split_once("implicit ").is_some_and(|(_, reg)| {
-                    reg.split(',').next().is_some_and(|r| r.trim() == "$x10")
-                })
-            })
-        {
-            returns.insert(function.name.as_str());
-        }
-    }
-    returns
 }
 
 fn affine_analysis(function: &Function) -> Option<(Option<Expr>, BTreeMap<usize, Expr>)> {
@@ -469,8 +353,8 @@ fn affine_analysis(function: &Function) -> Option<(Option<Expr>, BTreeMap<usize,
                     None
                 }
                 Instruction::Load(id, slot) => Some((id, stored.get(&slot).cloned())),
-                Instruction::Phi(id, ref args) => {
-                    let mut incoming = args.iter().copied().map(resolve);
+                Instruction::Phi(id, Type::Word, ref args) => {
+                    let mut incoming = args.iter().map(|&(operand, _)| resolve(operand));
                     Some((
                         id,
                         incoming
@@ -507,6 +391,8 @@ fn affine_analysis(function: &Function) -> Option<(Option<Expr>, BTreeMap<usize,
                         }
                     }),
                 )),
+                // Other values have no affine reading here; they define no slot.
+                _ => None,
             };
             if let Some((id, Some(value))) = output {
                 values.insert(id, value);
@@ -580,24 +466,4 @@ pub fn affine_locations(
         }
     }
     result
-}
-
-fn ranges(ir: &str, returns: &BTreeSet<&str>) -> BTreeMap<String, WordRange> {
-    ir.lines()
-        .filter_map(|line| {
-            let signature = line.strip_prefix("define ")?;
-            let (result, function) = signature.split_once('@')?;
-            let (name, _) = function.split_once('(')?;
-            let name = name.trim_matches('"');
-            if !returns.contains(name) {
-                return None;
-            }
-            let (_, range) = result.split_once("range(i64 ")?;
-            let (bounds, _) = range.split_once(')')?;
-            let (lower, upper) = bounds.split_once(',')?;
-            let lower = lower.trim().parse().ok()?;
-            let upper = upper.trim().parse().ok()?;
-            (lower < upper).then_some((name.to_owned(), WordRange { lower, upper }))
-        })
-        .collect()
 }
