@@ -233,3 +233,10 @@ jobs:
             bash "$script"
             echo "::endgroup::"
           done
+      - name: Run the C-to-ELF verification regressions
+        run: |
+          for script in scripts/clang-typed-trial/check*.sh; do
+            echo "::group::$script"
+            bash "$script"
+            echo "::endgroup::"
+          done
