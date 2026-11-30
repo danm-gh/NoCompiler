@@ -189,6 +189,7 @@ fn main() -> ExitCode {
     let mut right = None;
     let mut o = infer::Opts { outs: vec![10], zone: 0, zone_auto: false, runs: 48, seed: 0x9e3779b97f4a7c15 };
     let mut bound: Option<u64> = None;
+    let mut entry = check::EntryFacts::default();
     let mut lemma_file: Option<String> = None;
     let mut lean_check = false;
     let mut sig_file: Option<String> = None;
@@ -213,6 +214,31 @@ fn main() -> ExitCode {
                 i += 1;
                 continue;
             }
+            "--sext" => {
+                for r in v.split(',').filter(|x| !x.is_empty()) {
+                    match reg_num(r) {
+                        Some(n) => entry.sext.push(n),
+                        None => {
+                            eprintln!("--sext: unknown register {r}");
+                            return ExitCode::from(2);
+                        }
+                    }
+                }
+            }
+            "--range" => {
+                // REG:LO:HI, signed
+                let p: Vec<&str> = v.split(':').collect();
+                match (p.first().and_then(|r| reg_num(r)), p.get(1).and_then(|x| x.parse::<i64>().ok()), p.get(2).and_then(|x| x.parse::<i64>().ok())) {
+                    (Some(r), Some(lo), Some(hi)) if lo <= hi => {
+                        entry.range.insert(r, (lo, hi));
+                    }
+                    _ => {
+                        eprintln!("--range: expected REG:LO:HI, got {v}");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
+            "--assume" => entry.assume.push(v.clone()),
             "--bound" => bound = u64::from_str_radix(v.trim_start_matches("0x"), 16).ok(),
             "--seed" => o.seed = v.parse().unwrap_or(o.seed),
             a => {
@@ -265,7 +291,7 @@ fn main() -> ExitCode {
             }
         };
         let lemmas = std::rc::Rc::new(lemmas);
-        let v = check::check(&cl, el, &cr, er, &o.outs, o.zone, bound, pre, lemmas.clone());
+        let v = check::check(&cl, el, &cr, er, &o.outs, o.zone, bound, pre, lemmas.clone(), entry.clone());
         println!("{} ({} atoms, {} values, {:?})", if v.equal { "equal" } else { "not shown equal" }, v.atoms, v.lins, t.elapsed());
         for (n, k) in &v.used {
             let by = lemmas.iter().find(|l| &l.name == n).map(provenance).unwrap_or_default();
@@ -282,4 +308,13 @@ fn main() -> ExitCode {
     }
     println!("{}", cands.join("---\n"));
     if cands.is_empty() { ExitCode::from(1) } else { ExitCode::SUCCESS }
+}
+
+/// A register by ABI name (`a2`) or number (`x12`, `12`).
+fn reg_num(r: &str) -> Option<u8> {
+    let r = r.trim();
+    if let Some(i) = infer::ABI.iter().position(|x| *x == r) {
+        return Some(i as u8);
+    }
+    r.trim_start_matches('x').parse::<u8>().ok().filter(|n| *n < 32)
 }
