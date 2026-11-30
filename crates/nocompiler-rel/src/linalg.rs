@@ -73,7 +73,10 @@ pub fn solve(rows: &[Vec<u64>], rhs: &[u64]) -> Option<Vec<u64>> {
         x[c] = (b >> v).wrapping_mul(inv_odd(a >> v));
     }
     let ok = rows.iter().zip(rhs).all(|(r, b)| {
-        r.iter().zip(&x).fold(0u64, |acc, (a, c)| acc.wrapping_add(a.wrapping_mul(*c))) == *b
+        r.iter()
+            .zip(&x)
+            .fold(0u64, |acc, (a, c)| acc.wrapping_add(a.wrapping_mul(*c)))
+            == *b
     });
     ok.then_some(x)
 }

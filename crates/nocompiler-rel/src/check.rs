@@ -73,14 +73,21 @@ impl Graph {
             Some(&i) => i,
             None => {
                 let i = self.atoms.len() as A;
-                let b = self.var_bounds.get(&i).copied().unwrap_or_else(|| self.atom_bound(&a));
+                let b = self
+                    .var_bounds
+                    .get(&i)
+                    .copied()
+                    .unwrap_or_else(|| self.atom_bound(&a));
                 self.abound.push(b);
                 self.atoms.push(a.clone());
                 self.atom_ix.insert(a, i);
                 i
             }
         };
-        self.lin(Lin { c: 0, t: vec![(id, 1)] })
+        self.lin(Lin {
+            c: 0,
+            t: vec![(id, 1)],
+        })
     }
     pub fn lin(&mut self, l: Lin) -> V {
         if let Some(&i) = self.lin_ix.get(&l) {
@@ -132,7 +139,11 @@ impl Graph {
             Atom::Ovf(es) => {
                 let mut s: u128 = 0;
                 for &(x, k) in es {
-                    s += if x == A::MAX { k as u128 } else { self.abound[x as usize].saturating_mul(k as u128).min(TOP) };
+                    s += if x == A::MAX {
+                        k as u128
+                    } else {
+                        self.abound[x as usize].saturating_mul(k as u128).min(TOP)
+                    };
                 }
                 s >> 64
             }
@@ -190,7 +201,10 @@ impl Graph {
         if a == A::MAX {
             self.konst(k)
         } else {
-            self.lin(Lin { c: 0, t: vec![(a, k)] })
+            self.lin(Lin {
+                c: 0,
+                t: vec![(a, k)],
+            })
         }
     }
     /// `x >> k` in normal form: zero when `x < 2^k`; a sum split into its words otherwise:
@@ -254,7 +268,11 @@ impl Graph {
                 continue;
             }
             if let Atom::Op("and", xs) = &self.atoms[a as usize] {
-                let (s, mk) = if self.as_const(xs[0]).is_some() { (xs[1], xs[0]) } else { (xs[0], xs[1]) };
+                let (s, mk) = if self.as_const(xs[0]).is_some() {
+                    (xs[1], xs[0])
+                } else {
+                    (xs[0], xs[1])
+                };
                 if self.as_const(mk) == Some(m) && self.elems(s).len() >= 2 {
                     folded.push((a, s, c));
                 }
@@ -266,7 +284,10 @@ impl Graph {
         let mut x2 = x;
         let mut out = Vec::new();
         for (a, s, c) in folded {
-            let t = self.lin(Lin { c: 0, t: vec![(a, c)] });
+            let t = self.lin(Lin {
+                c: 0,
+                t: vec![(a, c)],
+            });
             x2 = self.sub(x2, t);
             let cs = self.scale(s, c);
             x2 = self.add(x2, cs);
@@ -369,14 +390,21 @@ impl Graph {
         let (a, b) = (self.get(x).clone(), self.get(y).clone());
         let mut m: std::collections::BTreeMap<A, u64> = std::collections::BTreeMap::new();
         for (at, k) in a.t {
-            *m.entry(at).or_insert(0) = m.get(&at).copied().unwrap_or(0).wrapping_add(k.wrapping_mul(kx));
+            *m.entry(at).or_insert(0) = m
+                .get(&at)
+                .copied()
+                .unwrap_or(0)
+                .wrapping_add(k.wrapping_mul(kx));
         }
         for (at, k) in b.t {
             let e = m.entry(at).or_insert(0);
             *e = e.wrapping_add(k.wrapping_mul(ky));
         }
         let t: Vec<(A, u64)> = m.into_iter().filter(|x| x.1 != 0).collect();
-        self.lin(Lin { c: a.c.wrapping_mul(kx).wrapping_add(b.c.wrapping_mul(ky)), t })
+        self.lin(Lin {
+            c: a.c.wrapping_mul(kx).wrapping_add(b.c.wrapping_mul(ky)),
+            t,
+        })
     }
     pub fn add(&mut self, x: V, y: V) -> V {
         self.combine(x, 1, y, 1)
@@ -429,7 +457,11 @@ impl Graph {
         if let Some(r) = self.try_lemmas(name, &[x, y], None) {
             return r;
         }
-        let args = if comm { Self::sorted2(x, y) } else { vec![x, y] };
+        let args = if comm {
+            Self::sorted2(x, y)
+        } else {
+            vec![x, y]
+        };
         self.atom(Atom::Op(name, args))
     }
 
@@ -516,8 +548,16 @@ impl Graph {
                 Some(k) => self.opk(op.mnemonic(), x, k & 63),
                 None => self.op2(op.mnemonic(), x, y, false),
             },
-            ROp::And | ROp::Or | ROp::Xor | ROp::Mulhu | ROp::Mulh | ROp::Max | ROp::Maxu | ROp::Min
-            | ROp::Minu | ROp::Xnor => self.op2(op.mnemonic(), x, y, true),
+            ROp::And
+            | ROp::Or
+            | ROp::Xor
+            | ROp::Mulhu
+            | ROp::Mulh
+            | ROp::Max
+            | ROp::Maxu
+            | ROp::Min
+            | ROp::Minu
+            | ROp::Xnor => self.op2(op.mnemonic(), x, y, true),
             _ => self.op2(op.mnemonic(), x, y, false),
         }
     }
@@ -545,14 +585,22 @@ fn overlap(g: &Graph, a: V, wa: u64, b: V, wb: u64) -> Option<bool> {
     if let Some(d) = d {
         // b = a − d: disjoint when one ends before the other starts
         let d = d as i64;
-        return if d >= wb as i64 || -d >= wa as i64 { Some(false) } else { None };
+        return if d >= wb as i64 || -d >= wa as i64 {
+            Some(false)
+        } else {
+            None
+        };
     }
     match (base_of(g, a), base_of(g, b)) {
         // distinct bases: disjoint as the signature says, or (without one) always
-        (Some((x, ox)), Some((y, oy))) if x != y => match (&g.pre, &g.atoms[x as usize], &g.atoms[y as usize]) {
-            (Some(p), Atom::Entry(rx), Atom::Entry(ry)) => p.disjoint(*rx, ox, wa, *ry, oy, wb).then_some(false),
-            _ => Some(false),
-        },
+        (Some((x, ox)), Some((y, oy))) if x != y => {
+            match (&g.pre, &g.atoms[x as usize], &g.atoms[y as usize]) {
+                (Some(p), Atom::Entry(rx), Atom::Entry(ry)) => {
+                    p.disjoint(*rx, ox, wa, *ry, oy, wb).then_some(false)
+                }
+                _ => Some(false),
+            }
+        }
         _ => None,
     }
 }
@@ -586,7 +634,12 @@ fn load(g: &mut Graph, s: &Side, a: V, w: u64, signed: bool) -> V {
             Some(false) => continue,
             Some(true) if sw == w => {
                 return if w == 8 || !signed {
-                    if w == 8 { sv } else { let m = g.konst((1u64 << (8 * w)) - 1); g.op2("and", sv, m, true) }
+                    if w == 8 {
+                        sv
+                    } else {
+                        let m = g.konst((1u64 << (8 * w)) - 1);
+                        g.op2("and", sv, m, true)
+                    }
                 } else {
                     g.atom(Atom::OpK("sext", sv, 8 * w))
                 };
@@ -604,12 +657,20 @@ fn load(g: &mut Graph, s: &Side, a: V, w: u64, signed: bool) -> V {
 pub fn run(g: &mut Graph, code: &Code, entry: u64, tag: u8) -> Outcome {
     let mut regs = [0 as V; 32];
     for (r, reg) in regs.iter_mut().enumerate() {
-        *reg = if r == 0 { g.konst(0) } else { g.atom(Atom::Entry(r as u8)) };
+        *reg = if r == 0 {
+            g.konst(0)
+        } else {
+            g.atom(Atom::Entry(r as u8))
+        };
         if g.entry.sext.contains(&(r as u8)) {
             *reg = g.opk("sext", *reg, 32);
         }
     }
-    let s = Side { regs, stores: Vec::new(), tag };
+    let s = Side {
+        regs,
+        stores: Vec::new(),
+        tag,
+    };
     let ra = s.regs[1];
     let mut budget: usize = 200_000;
     run_from(g, code, s, entry, ra, &mut budget, Vec::new())
@@ -642,16 +703,31 @@ fn branch_cond(g: &mut Graph, op: BrOp, x: V, y: V) -> V {
 
 fn merge(g: &mut Graph, c: V, t: Side, f: Side, pc: u64) -> Outcome {
     if t.stores.len() != f.stores.len()
-        || t.stores.iter().zip(&f.stores).any(|(a, b)| a.0 != b.0 || a.1 != b.1)
+        || t.stores
+            .iter()
+            .zip(&f.stores)
+            .any(|(a, b)| a.0 != b.0 || a.1 != b.1)
     {
-        return Outcome::Stuck(pc, "the two sides of a branch store to different places".into());
+        return Outcome::Stuck(
+            pc,
+            "the two sides of a branch store to different places".into(),
+        );
     }
     let mut regs = t.regs;
     for r in 0..32 {
         regs[r] = g.ite(c, t.regs[r], f.regs[r]);
     }
-    let stores = t.stores.iter().zip(&f.stores).map(|(a, b)| (a.0, a.1, g.ite(c, a.2, b.2))).collect();
-    Outcome::Returned(Side { regs, stores, tag: t.tag })
+    let stores = t
+        .stores
+        .iter()
+        .zip(&f.stores)
+        .map(|(a, b)| (a.0, a.1, g.ite(c, a.2, b.2)))
+        .collect();
+    Outcome::Returned(Side {
+        regs,
+        stores,
+        tag: t.tag,
+    })
 }
 
 /// Runs one side from `start` until it returns, forking at each undecided branch (the two
@@ -681,14 +757,24 @@ fn run_from(
         if !code.contains(pc) {
             return Outcome::Stuck(pc, "left the function".into());
         }
-        let Some(i) = code.instr(pc) else { return Outcome::Stuck(pc, "no instruction".into()) };
+        let Some(i) = code.instr(pc) else {
+            return Outcome::Stuck(pc, "no instruction".into());
+        };
         let get = |s: &Side, r: nocompiler_rv::isa::Reg| s.regs[r.0 as usize];
         let mut next = pc + 4;
         let mut set: Option<(u8, V)> = None;
         match i {
-            Instr::Lui(rd, imm) => set = Some((rd.0, g.konst((((imm.value as u64) << 12) as i32) as i64 as u64))),
+            Instr::Lui(rd, imm) => {
+                set = Some((
+                    rd.0,
+                    g.konst((((imm.value as u64) << 12) as i32) as i64 as u64),
+                ))
+            }
             Instr::Auipc(rd, imm) => {
-                set = Some((rd.0, g.konst(pc.wrapping_add((((imm.value as u64) << 12) as i32) as i64 as u64))))
+                set = Some((
+                    rd.0,
+                    g.konst(pc.wrapping_add((((imm.value as u64) << 12) as i32) as i64 as u64)),
+                ))
             }
             Instr::Jal(rd, imm) => {
                 set = Some((rd.0, g.konst(pc + 4)));
@@ -708,7 +794,11 @@ fn run_from(
                 match g.as_const(c) {
                     Some(k) => next = if k != 0 { target } else { pc + 4 },
                     None => {
-                        let fs = Side { regs: s.regs, stores: s.stores.clone(), tag };
+                        let fs = Side {
+                            regs: s.regs,
+                            stores: s.stores.clone(),
+                            tag,
+                        };
                         let t = match run_from(g, code, s, target, ra, budget, path.clone()) {
                             Outcome::Returned(t) => t,
                             o => return o,
@@ -730,7 +820,12 @@ fn run_from(
             Instr::Store(op, rs1, rs2, imm) => {
                 let k = g.konst(imm.signed() as u64);
                 let a = g.add(get(&s, rs1), k);
-                let w = match op { StOp::Sb => 1, StOp::Sh => 2, StOp::Sw => 4, StOp::Sd => 8 };
+                let w = match op {
+                    StOp::Sb => 1,
+                    StOp::Sh => 2,
+                    StOp::Sw => 4,
+                    StOp::Sd => 8,
+                };
                 s.stores.push((a, w, get(&s, rs2)));
             }
             Instr::IOp(op, rd, rs1, imm) => {
@@ -760,7 +855,12 @@ fn run_from(
             }
             Instr::ShiftW(op, rd, rs1, imm) => {
                 let n = (imm.value & 31) as u64;
-                let name = match op { ShWOp::Slliw => "slliw", ShWOp::Srliw => "srliw", ShWOp::Sraiw => "sraiw", ShWOp::Roriw => "roriw" };
+                let name = match op {
+                    ShWOp::Slliw => "slliw",
+                    ShWOp::Srliw => "srliw",
+                    ShWOp::Sraiw => "sraiw",
+                    ShWOp::Roriw => "roriw",
+                };
                 set = Some((rd.0, g.atom(Atom::OpK(name, get(&s, rs1), n))));
             }
             Instr::Addiw(rd, rs1, imm) => {
@@ -770,14 +870,26 @@ fn run_from(
             }
             Instr::ROp(op, rd, a, b) => set = Some((rd.0, g.rop(op, get(&s, a), get(&s, b)))),
             Instr::RWOp(op, rd, a, b) => {
-                let name: &'static str = match op { RWOp::Addw => "addw", RWOp::Subw => "subw", _ => "rwop" };
-                let v = if name == "rwop" { g.op2(op.mnemonic(), get(&s, a), get(&s, b), false) } else {
-                    let x = if name == "addw" { g.add(get(&s, a), get(&s, b)) } else { g.sub(get(&s, a), get(&s, b)) };
+                let name: &'static str = match op {
+                    RWOp::Addw => "addw",
+                    RWOp::Subw => "subw",
+                    _ => "rwop",
+                };
+                let v = if name == "rwop" {
+                    g.op2(op.mnemonic(), get(&s, a), get(&s, b), false)
+                } else {
+                    let x = if name == "addw" {
+                        g.add(get(&s, a), get(&s, b))
+                    } else {
+                        g.sub(get(&s, a), get(&s, b))
+                    };
                     g.opk("sext", x, 32)
                 };
                 set = Some((rd.0, v));
             }
-            Instr::UOp(op, rd, a) => set = Some((rd.0, g.atom(Atom::OpK(op.mnemonic(), get(&s, a), 0)))),
+            Instr::UOp(op, rd, a) => {
+                set = Some((rd.0, g.atom(Atom::OpK(op.mnemonic(), get(&s, a), 0))))
+            }
             Instr::Ecall | Instr::Unimp => return Outcome::Stuck(pc, "ecall/unimp".into()),
         }
         if let Some((rd, v)) = set {
@@ -795,7 +907,10 @@ fn outside(g: &Graph, s: &Side, sp: V, zone: u64) -> Vec<(V, u64, V)> {
     for &(a, w, v) in &s.stores {
         let on_stack = {
             let (la, ls) = (g.get(a), g.get(sp));
-            la.t == ls.t && { let d = ls.c.wrapping_sub(la.c); d >= 1 && d <= zone }
+            la.t == ls.t && {
+                let d = ls.c.wrapping_sub(la.c);
+                d >= 1 && d <= zone
+            }
         };
         if on_stack {
             continue;
@@ -841,7 +956,14 @@ pub fn check(
     entry: EntryFacts,
 ) -> Verdict {
     let normal = std::env::var("REL_NO_NORMAL").is_err();
-    let mut g = Graph { input, pre, lemmas, normal, entry, ..Default::default() };
+    let mut g = Graph {
+        input,
+        pre,
+        lemmas,
+        normal,
+        entry,
+        ..Default::default()
+    };
     let (sl, sr) = (run(&mut g, l, el, 0), run(&mut g, r, er, 1));
     let mut reasons = Vec::new();
     let (sl, sr) = match (sl, sr) {
@@ -852,7 +974,13 @@ pub fn check(
                     reasons.push(format!("{side}: stuck at {pc:#x}: {why}"));
                 }
             }
-            return Verdict { equal: false, used: vec![], reasons, atoms: g.atoms.len(), lins: g.lins.len() };
+            return Verdict {
+                equal: false,
+                used: vec![],
+                reasons,
+                atoms: g.atoms.len(),
+                lins: g.lins.len(),
+            };
         }
     };
     let (bv, ba) = bounds(&g, input);
@@ -862,7 +990,11 @@ pub fn check(
     let (ol0, or0) = (outside(&g, &sl, sp0, zone), outside(&g, &sr, sp0, zone));
     let syntactic = outs.iter().all(|&q| sl.regs[q] == sr.regs[q]) && ol0 == or0;
     let sw = if syntactic {
-        Sweep { rep: (0..g.lins.len() as V).collect(), proved: 0, refuted: 0 }
+        Sweep {
+            rep: (0..g.lins.len() as V).collect(),
+            proved: 0,
+            refuted: 0,
+        }
     } else {
         let sig = signatures(&g, input);
         // a sample on which the outputs differ: no proof will be found, so stop here (the
@@ -870,20 +1002,40 @@ pub fn check(
         let mut cex = Vec::new();
         for &q in outs {
             let (a, b) = (sl.regs[q], sr.regs[q]);
-            if let Some(i) = (0..sig[a as usize].len()).find(|&i| sig[a as usize][i] != sig[b as usize][i]) {
-                cex.push(format!("register x{q} differs on random sample {i}: left {:#x} right {:#x}", sig[a as usize][i], sig[b as usize][i]));
+            if let Some(i) =
+                (0..sig[a as usize].len()).find(|&i| sig[a as usize][i] != sig[b as usize][i])
+            {
+                cex.push(format!(
+                    "register x{q} differs on random sample {i}: left {:#x} right {:#x}",
+                    sig[a as usize][i], sig[b as usize][i]
+                ));
             }
         }
-        if ol0.iter().map(|x| (x.0, x.1)).eq(or0.iter().map(|x| (x.0, x.1))) {
+        if ol0
+            .iter()
+            .map(|x| (x.0, x.1))
+            .eq(or0.iter().map(|x| (x.0, x.1)))
+        {
             for (a, b) in ol0.iter().zip(&or0) {
                 let (x, y) = (a.2 as usize, b.2 as usize);
                 if let Some(i) = (0..sig[x].len()).find(|&i| sig[x][i] != sig[y][i]) {
-                    cex.push(format!("the store at {} differs on random sample {i}: left {:#x} right {:#x}", show(&g, a.0, 2), sig[x][i], sig[y][i]));
+                    cex.push(format!(
+                        "the store at {} differs on random sample {i}: left {:#x} right {:#x}",
+                        show(&g, a.0, 2),
+                        sig[x][i],
+                        sig[y][i]
+                    ));
                 }
             }
         }
         if !cex.is_empty() {
-            return Verdict { equal: false, used: vec![], reasons: cex, atoms: g.atoms.len(), lins: g.lins.len() };
+            return Verdict {
+                equal: false,
+                used: vec![],
+                reasons: cex,
+                atoms: g.atoms.len(),
+                lins: g.lins.len(),
+            };
         }
         sweep(&g, &sig, &ba)
     };
@@ -892,27 +1044,50 @@ pub fn check(
     }
     let same = |x: V, y: V| sw.find(x) == sw.find(y);
     for &q in outs {
-        if !same(sl.regs[q], sr.regs[q]) && !smt_equal_frontier(&g, sl.regs[q], sr.regs[q], &ba, &sw) {
-            reasons.push(format!("register x{q} differs: left {} right {}", show(&g, sl.regs[q], 3), show(&g, sr.regs[q], 3)));
+        if !same(sl.regs[q], sr.regs[q])
+            && !smt_equal_frontier(&g, sl.regs[q], sr.regs[q], &ba, &sw)
+        {
+            reasons.push(format!(
+                "register x{q} differs: left {} right {}",
+                show(&g, sl.regs[q], 3),
+                show(&g, sr.regs[q], 3)
+            ));
         }
     }
     let sp = g.atom(Atom::Entry(2));
     let (ol, or) = (outside(&g, &sl, sp, zone), outside(&g, &sr, sp, zone));
-    if ol.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>() != or.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>() {
-        reasons.push(format!("the stores outside the stack differ in their addresses: left {} right {}", ol.len(), or.len()));
+    if ol.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>()
+        != or.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>()
+    {
+        reasons.push(format!(
+            "the stores outside the stack differ in their addresses: left {} right {}",
+            ol.len(),
+            or.len()
+        ));
     } else {
         for (a, b) in ol.iter().zip(&or) {
             if !same(a.2, b.2) && std::env::var("REL_DEBUG_DIFF").is_ok() {
                 diff(&g, a.2, b.2, 0);
             }
             if !same(a.2, b.2) && !smt_equal_frontier(&g, a.2, b.2, &ba, &sw) {
-                reasons.push(format!("the store at {} differs: left {} right {}", show(&g, a.0, 2), show(&g, a.2, 3), show(&g, b.2, 3)));
+                reasons.push(format!(
+                    "the store at {} differs: left {} right {}",
+                    show(&g, a.0, 2),
+                    show(&g, a.2, 3),
+                    show(&g, b.2, 3)
+                ));
             }
         }
     }
     let mut used: Vec<(String, usize)> = g.used.iter().map(|(k, v)| (k.clone(), *v)).collect();
     used.sort();
-    Verdict { equal: reasons.is_empty(), used, reasons, atoms: g.atoms.len(), lins: g.lins.len() }
+    Verdict {
+        equal: reasons.is_empty(),
+        used,
+        reasons,
+        atoms: g.atoms.len(),
+        lins: g.lins.len(),
+    }
 }
 
 thread_local! {
@@ -939,13 +1114,19 @@ pub fn bounds(g: &Graph, _input: Option<u64>) -> (HashMap<V, u128>, HashMap<A, u
             Atom::Op("and", xs) => vb(&xs[0], &bv).min(vb(&xs[1], &bv)),
             Atom::Op("or", xs) => {
                 let m = vb(&xs[0], &bv).max(vb(&xs[1], &bv));
-                if m == 0 { 0 } else { ((m + 1).next_power_of_two() - 1).min(TOP) }
+                if m == 0 {
+                    0
+                } else {
+                    ((m + 1).next_power_of_two() - 1).min(TOP)
+                }
             }
             Atom::OpK("srl", x, k) => vb(x, &bv) >> k,
             Atom::Ovf(es) => {
                 let mut s: u128 = 0;
                 for &(x, k) in es {
-                    s += if x == A::MAX { k as u128 } else {
+                    s += if x == A::MAX {
+                        k as u128
+                    } else {
                         let xb = ba.get(&x).copied().unwrap_or(TOP);
                         (xb * k as u128).min(TOP)
                     };
@@ -993,7 +1174,13 @@ pub fn smt_equal(g: &Graph, a: V, b: V, ba: &HashMap<A, u128>) -> bool {
     fn word(k: u64) -> String {
         format!("#x{k:016x}")
     }
-    fn val(g: &Graph, v: V, defs: &mut Vec<String>, dv: &mut HashMap<V, String>, da: &mut HashMap<A, String>) -> String {
+    fn val(
+        g: &Graph,
+        v: V,
+        defs: &mut Vec<String>,
+        dv: &mut HashMap<V, String>,
+        da: &mut HashMap<A, String>,
+    ) -> String {
         // the merges: a value is its representative's
         let (v, frontier) = FRONTIER.with(|f| {
             let f = f.borrow();
@@ -1014,7 +1201,11 @@ pub fn smt_equal(g: &Graph, a: V, b: V, ba: &HashMap<A, u128>) -> bool {
             defs.push(format!("(declare-fun {name} () (_ BitVec 64))"));
             if let Some(Atom::Entry(r)) = g.single_atom(v) {
                 if let Some(&(lo, hi)) = g.entry.range.get(&r) {
-                    defs.push(format!("(assert (and (bvsle {} {name}) (bvsle {name} {})))", word(lo as u64), word(hi as u64)));
+                    defs.push(format!(
+                        "(assert (and (bvsle {} {name}) (bvsle {name} {})))",
+                        word(lo as u64),
+                        word(hi as u64)
+                    ));
                 }
             }
             if let Some(b) = VBOUNDS.with(|bb| bb.borrow().get(&v).copied()) {
@@ -1029,7 +1220,11 @@ pub fn smt_equal(g: &Graph, a: V, b: V, ba: &HashMap<A, u128>) -> bool {
         let mut e = word(l.c);
         for (at, k) in l.t {
             let x = atom(g, at, defs, dv, da);
-            let t = if k == 1 { x } else { format!("(bvmul {} {x})", word(k)) };
+            let t = if k == 1 {
+                x
+            } else {
+                format!("(bvmul {} {x})", word(k))
+            };
             e = format!("(bvadd {e} {t})");
         }
         let name = format!("v{v}");
@@ -1037,7 +1232,13 @@ pub fn smt_equal(g: &Graph, a: V, b: V, ba: &HashMap<A, u128>) -> bool {
         dv.insert(v, name.clone());
         name
     }
-    fn atom(g: &Graph, at: A, defs: &mut Vec<String>, dv: &mut HashMap<V, String>, da: &mut HashMap<A, String>) -> String {
+    fn atom(
+        g: &Graph,
+        at: A,
+        defs: &mut Vec<String>,
+        dv: &mut HashMap<V, String>,
+        da: &mut HashMap<A, String>,
+    ) -> String {
         if let Some(s) = da.get(&at) {
             return s.clone();
         }
@@ -1050,7 +1251,11 @@ pub fn smt_equal(g: &Graph, a: V, b: V, ba: &HashMap<A, u128>) -> bool {
                         word(k)
                     } else {
                         let y = atom(g, x, defs, dv, da);
-                        if k == 1 { y } else { format!("(bvmul {} {y})", word(k)) }
+                        if k == 1 {
+                            y
+                        } else {
+                            format!("(bvmul {} {y})", word(k))
+                        }
                     };
                     sum = format!("(bvadd {sum} ((_ zero_extend 8) {w}))");
                 }
@@ -1061,7 +1266,11 @@ pub fn smt_equal(g: &Graph, a: V, b: V, ba: &HashMap<A, u128>) -> bool {
             Atom::Op(n, xs) if xs.len() == 2 && matches!(*n, "mul" | "mulhu") => 'mularm: {
                 let split = |x: V| -> (String, u128, u128) {
                     let l = g.get(x);
-                    let bound_of = |a: A| BOUNDS.with(|bb| bb.borrow().get(&a).copied()).unwrap_or(u64::MAX as u128);
+                    let bound_of = |a: A| {
+                        BOUNDS
+                            .with(|bb| bb.borrow().get(&a).copied())
+                            .unwrap_or(u64::MAX as u128)
+                    };
                     if l.c == 0 && l.t.len() == 1 {
                         let (u, k) = l.t[0];
                         let bu = bound_of(u);
@@ -1069,13 +1278,23 @@ pub fn smt_equal(g: &Graph, a: V, b: V, ba: &HashMap<A, u128>) -> bool {
                             return (format!("a{u}"), k as u128, bu);
                         }
                     }
-                    let bx = VBOUNDS.with(|bb| bb.borrow().get(&x).copied()).unwrap_or(u64::MAX as u128);
+                    let bx = VBOUNDS
+                        .with(|bb| bb.borrow().get(&x).copied())
+                        .unwrap_or(u64::MAX as u128);
                     (format!("v{x}"), 1, bx)
                 };
                 let ((nu, k1, bu), (nw, k2, bw)) = (split(xs[0]), split(xs[1]));
                 // the bases as SMT terms (their definitions emitted once)
-                let tu = if nu.starts_with('a') { atom(g, g.get(xs[0]).t[0].0, defs, dv, da) } else { val(g, xs[0], defs, dv, da) };
-                let tw = if nw.starts_with('a') { atom(g, g.get(xs[1]).t[0].0, defs, dv, da) } else { val(g, xs[1], defs, dv, da) };
+                let tu = if nu.starts_with('a') {
+                    atom(g, g.get(xs[0]).t[0].0, defs, dv, da)
+                } else {
+                    val(g, xs[0], defs, dv, da)
+                };
+                let tw = if nw.starts_with('a') {
+                    atom(g, g.get(xs[1]).t[0].0, defs, dv, da)
+                } else {
+                    val(g, xs[1], defs, dv, da)
+                };
                 let _ = (nu, nw);
                 let (ku, kw) = if tu <= tw { (tu, tw) } else { (tw, tu) };
                 // k1 k2 = c 2^s, c odd: the exact value R = c u w, and the product is R << s (exact:
@@ -1086,11 +1305,14 @@ pub fn smt_equal(g: &Graph, a: V, b: V, ba: &HashMap<A, u128>) -> bool {
                 // R = prod_c(u, w), an uninterpreted function of the two operands (in a fixed
                 // order, so it is commutative): equal operands give equal products, whatever terms
                 // the two sides wrote them as, and no multiplication is bit-blasted
-                let decl = format!("(declare-fun prod_{c} ((_ BitVec 64) (_ BitVec 64)) (_ BitVec 128))");
+                let decl =
+                    format!("(declare-fun prod_{c} ((_ BitVec 64) (_ BitVec 64)) (_ BitVec 128))");
                 if !defs.contains(&decl) {
                     defs.push(decl);
                 }
-                let pname = format!("(prod_{c} (ite (bvult {ku} {kw}) {ku} {kw}) (ite (bvult {ku} {kw}) {kw} {ku}))");
+                let pname = format!(
+                    "(prod_{c} (ite (bvult {ku} {kw}) {ku} {kw}) (ite (bvult {ku} {kw}) {kw} {ku}))"
+                );
                 let b = bu.saturating_mul(bw).saturating_mul(c);
                 let fact = format!("(assert (bvule {pname} (_ bv{b} 128)))");
                 if b < u128::MAX && !defs.contains(&fact) {
@@ -1101,10 +1323,19 @@ pub fn smt_equal(g: &Graph, a: V, b: V, ba: &HashMap<A, u128>) -> bool {
                 let is_sext32 = |x: V| {
                     matches!(
                         g.single_atom(x),
-                        Some(Atom::OpK("sext" | "slliw" | "srliw" | "sraiw", _, _) | Atom::Op("sllw" | "srlw" | "sraw" | "mulw", _))
+                        Some(
+                            Atom::OpK("sext" | "slliw" | "srliw" | "sraiw", _, _)
+                                | Atom::Op("sllw" | "srlw" | "sraw" | "mulw", _)
+                        )
                     ) && !matches!(g.single_atom(x), Some(Atom::OpK("sext", _, k)) if k != 32)
                 };
-                if c == 1 && sh == 0 && *n == "mul" && is_sext32(xs[0]) && is_sext32(xs[1]) && std::env::var("REL_NO_EXACT_MUL32").is_err() {
+                if c == 1
+                    && sh == 0
+                    && *n == "mul"
+                    && is_sext32(xs[0])
+                    && is_sext32(xs[1])
+                    && std::env::var("REL_NO_EXACT_MUL32").is_err()
+                {
                     // exact: the product of two sign-extended 32-bit values, a 32×32 multiplier
                     let (x0, x1) = (val(g, xs[0], defs, dv, da), val(g, xs[1], defs, dv, da));
                     break 'mularm Some(format!("(bvmul {x0} {x1})"));
@@ -1122,19 +1353,45 @@ pub fn smt_equal(g: &Graph, a: V, b: V, ba: &HashMap<A, u128>) -> bool {
                         defs.push(f);
                     }
                 }
-                let scaled = if sh == 0 { pname } else { format!("(bvshl {pname} (_ bv{sh} 128))") };
-                Some(if *n == "mul" { format!("((_ extract 63 0) {scaled})") } else { format!("((_ extract 127 64) {scaled})") })
+                let scaled = if sh == 0 {
+                    pname
+                } else {
+                    format!("(bvshl {pname} (_ bv{sh} 128))")
+                };
+                Some(if *n == "mul" {
+                    format!("((_ extract 63 0) {scaled})")
+                } else {
+                    format!("((_ extract 127 64) {scaled})")
+                })
             }
             Atom::Op("ite", xs) => {
-                let (c, a, b) = (val(g, xs[0], defs, dv, da), val(g, xs[1], defs, dv, da), val(g, xs[2], defs, dv, da));
+                let (c, a, b) = (
+                    val(g, xs[0], defs, dv, da),
+                    val(g, xs[1], defs, dv, da),
+                    val(g, xs[2], defs, dv, da),
+                );
                 Some(format!("(ite (distinct {c} {}) {a} {b})", word(0)))
             }
             Atom::Op(n, xs)
                 if xs.len() == 2
                     && matches!(
                         *n,
-                        "eq" | "sll" | "srl" | "sra" | "rol" | "ror" | "min" | "max" | "minu" | "maxu" | "sllw" | "srlw" | "sraw" | "mulw"
-                            | "andn" | "orn" | "xnor"
+                        "eq" | "sll"
+                            | "srl"
+                            | "sra"
+                            | "rol"
+                            | "ror"
+                            | "min"
+                            | "max"
+                            | "minu"
+                            | "maxu"
+                            | "sllw"
+                            | "srlw"
+                            | "sraw"
+                            | "mulw"
+                            | "andn"
+                            | "orn"
+                            | "xnor"
                     ) =>
             {
                 let (a, b) = (val(g, xs[0], defs, dv, da), val(g, xs[1], defs, dv, da));
@@ -1148,11 +1405,13 @@ pub fn smt_equal(g: &Graph, a: V, b: V, ba: &HashMap<A, u128>) -> bool {
                     // rotations by shifts (a shift by 64 is 0 in SMT-LIB, so a rotation by 0 is a)
                     "rol" => format!(
                         "(let ((k (bvand {b} {m}))) (bvor (bvshl {a} k) (bvlshr {a} (bvsub {w} k))))",
-                        m = word(63), w = word(64)
+                        m = word(63),
+                        w = word(64)
                     ),
                     "ror" => format!(
                         "(let ((k (bvand {b} {m}))) (bvor (bvlshr {a} k) (bvshl {a} (bvsub {w} k))))",
-                        m = word(63), w = word(64)
+                        m = word(63),
+                        w = word(64)
                     ),
                     "min" => format!("(ite (bvslt {a} {b}) {a} {b})"),
                     "max" => format!("(ite (bvslt {a} {b}) {b} {a})"),
@@ -1169,8 +1428,14 @@ pub fn smt_equal(g: &Graph, a: V, b: V, ba: &HashMap<A, u128>) -> bool {
             }
             Atom::OpK(n, x, k) if matches!(*n, "slliw" | "srliw" | "sraiw") => {
                 let y = val(g, *x, defs, dv, da);
-                let op = match *n { "slliw" => "bvshl", "srliw" => "bvlshr", _ => "bvashr" };
-                Some(format!("((_ sign_extend 32) ({op} ((_ extract 31 0) {y}) (_ bv{k} 32)))"))
+                let op = match *n {
+                    "slliw" => "bvshl",
+                    "srliw" => "bvlshr",
+                    _ => "bvashr",
+                };
+                Some(format!(
+                    "((_ sign_extend 32) ({op} ((_ extract 31 0) {y}) (_ bv{k} 32)))"
+                ))
             }
             Atom::Op(n, xs) if xs.len() == 2 && matches!(*n, "and" | "or" | "xor") => {
                 let (x, y) = (val(g, xs[0], defs, dv, da), val(g, xs[1], defs, dv, da));
@@ -1197,7 +1462,11 @@ pub fn smt_equal(g: &Graph, a: V, b: V, ba: &HashMap<A, u128>) -> bool {
         }
         if let Atom::Entry(r) = &g.atoms[at as usize] {
             if let Some(&(lo, hi)) = g.entry.range.get(r) {
-                defs.push(format!("(assert (and (bvsle {} {name}) (bvsle {name} {})))", word(lo as u64), word(hi as u64)));
+                defs.push(format!(
+                    "(assert (and (bvsle {} {name}) (bvsle {name} {})))",
+                    word(lo as u64),
+                    word(hi as u64)
+                ));
             }
         }
         if let Some(&b) = BOUNDS.with(|bb| bb.borrow().get(&at).copied()).as_ref() {
@@ -1243,12 +1512,17 @@ pub fn smt_equal(g: &Graph, a: V, b: V, ba: &HashMap<A, u128>) -> bool {
             while rep[r as usize] != r {
                 r = rep[r as usize];
             }
-            let relevant = |w: V, da: &HashMap<A, String>| g.get(w).t.iter().any(|(at, _)| da.contains_key(at));
+            let relevant = |w: V, da: &HashMap<A, String>| {
+                g.get(w).t.iter().any(|(at, _)| da.contains_key(at))
+            };
             if !(relevant(v as V, &done_a) || relevant(r, &done_a)) {
                 continue;
             }
             // the value written out from its own terms (not mapped to its representative)
-            let raw = |w: V, defs: &mut Vec<String>, dv: &mut HashMap<V, String>, da: &mut HashMap<A, String>| {
+            let raw = |w: V,
+                       defs: &mut Vec<String>,
+                       dv: &mut HashMap<V, String>,
+                       da: &mut HashMap<A, String>| {
                 let l = g.get(w).clone();
                 let mut e = word(l.c);
                 for (at, k) in l.t {
@@ -1263,13 +1537,20 @@ pub fn smt_equal(g: &Graph, a: V, b: V, ba: &HashMap<A, u128>) -> bool {
         }
         defs.extend(assumed);
     }
-    let script = format!("(set-logic QF_UFBV)\n{}\n(assert (distinct {x} {y}))\n(check-sat)\n", defs.join("\n"));
+    let script = format!(
+        "(set-logic QF_UFBV)\n{}\n(assert (distinct {x} {y}))\n(check-sat)\n",
+        defs.join("\n")
+    );
     if let Ok(dir) = std::env::var("REL_SMT_DUMP") {
         let _ = std::fs::write(format!("{dir}/q_{a}_{b}.smt2"), &script);
     }
     let z3 = std::env::var("REL_Z3").unwrap_or_else(|_| "z3".into());
     let out = std::process::Command::new(z3)
-        .args(["-in", "-smt2", &format!("-T:{}", SMT_TIMEOUT.with(|c| c.get()))])
+        .args([
+            "-in",
+            "-smt2",
+            &format!("-T:{}", SMT_TIMEOUT.with(|c| c.get())),
+        ])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -1283,7 +1564,13 @@ pub fn smt_equal(g: &Graph, a: V, b: V, ba: &HashMap<A, u128>) -> bool {
         Ok(o) => String::from_utf8_lossy(&o.stdout).trim().to_string(),
         Err(_) => String::new(),
     };
-    SMT_LAST.with(|c| c.set(match ans.as_str() { "unsat" => Smt::Unsat, "sat" => Smt::Sat, _ => Smt::Unknown }));
+    SMT_LAST.with(|c| {
+        c.set(match ans.as_str() {
+            "unsat" => Smt::Unsat,
+            "sat" => Smt::Sat,
+            _ => Smt::Unknown,
+        })
+    });
     ans == "unsat"
 }
 
@@ -1291,19 +1578,31 @@ pub fn smt_equal(g: &Graph, a: V, b: V, ba: &HashMap<A, u128>) -> bool {
 /// of the same operation on both sides).
 fn diff(g: &Graph, a: V, b: V, ind: usize) {
     let (la, lb) = (g.get(a), g.get(b));
-    let only = |x: &Lin, y: &Lin| -> Vec<(A, u64)> { x.t.iter().filter(|t| !y.t.contains(t)).copied().collect() };
+    let only = |x: &Lin, y: &Lin| -> Vec<(A, u64)> {
+        x.t.iter().filter(|t| !y.t.contains(t)).copied().collect()
+    };
     let (oa, ob) = (only(la, lb), only(lb, la));
     let pad = " ".repeat(ind);
     eprintln!("{pad}diff: const {} vs {}", la.c as i64, lb.c as i64);
-    for &(x, k) in &oa { eprintln!("{pad}  L {}*{}", k as i64, show_atom(g, x, 2)); }
-    for &(x, k) in &ob { eprintln!("{pad}  R {}*{}", k as i64, show_atom(g, x, 2)); }
+    for &(x, k) in &oa {
+        eprintln!("{pad}  L {}*{}", k as i64, show_atom(g, x, 2));
+    }
+    for &(x, k) in &ob {
+        eprintln!("{pad}  R {}*{}", k as i64, show_atom(g, x, 2));
+    }
     if let ([(x, kx)], [(y, ky)]) = (oa.as_slice(), ob.as_slice()) {
         if kx == ky {
             match (&g.atoms[*x as usize], &g.atoms[*y as usize]) {
                 (Atom::Op(n, xs), Atom::Op(m, ys)) if n == m && xs.len() == ys.len() => {
-                    for (p, q) in xs.iter().zip(ys) { if p != q { diff(g, *p, *q, ind + 2); } }
+                    for (p, q) in xs.iter().zip(ys) {
+                        if p != q {
+                            diff(g, *p, *q, ind + 2);
+                        }
+                    }
                 }
-                (Atom::OpK(n, p, k1), Atom::OpK(m, q, k2)) if n == m && k1 == k2 => diff(g, *p, *q, ind + 2),
+                (Atom::OpK(n, p, k1), Atom::OpK(m, q, k2)) if n == m && k1 == k2 => {
+                    diff(g, *p, *q, ind + 2)
+                }
                 _ => {}
             }
         }
@@ -1313,14 +1612,17 @@ fn diff(g: &Graph, a: V, b: V, ind: usize) {
 /// A value, printed to some depth.
 pub fn show(g: &Graph, v: V, depth: usize) -> String {
     let l = g.get(v);
-    let mut parts: Vec<String> = l
-        .t
-        .iter()
-        .map(|&(a, k)| {
-            let s = show_atom(g, a, depth);
-            if k == 1 { s } else { format!("{}*{s}", k as i64) }
-        })
-        .collect();
+    let mut parts: Vec<String> =
+        l.t.iter()
+            .map(|&(a, k)| {
+                let s = show_atom(g, a, depth);
+                if k == 1 {
+                    s
+                } else {
+                    format!("{}*{s}", k as i64)
+                }
+            })
+            .collect();
     if l.c != 0 || parts.is_empty() {
         parts.push(format!("{}", l.c as i64));
     }
@@ -1336,9 +1638,31 @@ fn show_atom(g: &Graph, a: A, depth: usize) -> String {
         Atom::Entry(r) => REG[*r as usize].to_string(),
         Atom::Init(x, w, _) => format!("mem{}[{}]", 8 * w, show(g, *x, depth - 1)),
         Atom::Load(t, n, x, w, _) => format!("load{}@{t}:{n}[{}]", 8 * w, show(g, *x, depth - 1)),
-        Atom::Ovf(e) => format!("ovf{{{}}}", e.iter().map(|&(a, k)| if a == A::MAX { format!("{}", k as i64) } else if k == 1 { show_atom(g, a, depth - 1) } else { format!("{}*{}", k as i64, show_atom(g, a, depth - 1)) }).collect::<Vec<_>>().join(", ")),
-        Atom::Slt(x, y) => format!("slt({}, {})", show(g, *x, depth - 1), show(g, *y, depth - 1)),
-        Atom::Op(n, xs) => format!("{n}({})", xs.iter().map(|x| show(g, *x, depth - 1)).collect::<Vec<_>>().join(", ")),
+        Atom::Ovf(e) => format!(
+            "ovf{{{}}}",
+            e.iter()
+                .map(|&(a, k)| if a == A::MAX {
+                    format!("{}", k as i64)
+                } else if k == 1 {
+                    show_atom(g, a, depth - 1)
+                } else {
+                    format!("{}*{}", k as i64, show_atom(g, a, depth - 1))
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Atom::Slt(x, y) => format!(
+            "slt({}, {})",
+            show(g, *x, depth - 1),
+            show(g, *y, depth - 1)
+        ),
+        Atom::Op(n, xs) => format!(
+            "{n}({})",
+            xs.iter()
+                .map(|x| show(g, *x, depth - 1))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         Atom::OpK(n, x, k) => format!("{n}({}, {k})", show(g, *x, depth - 1)),
     }
 }
@@ -1364,10 +1688,29 @@ fn mix(mut x: u64) -> u64 {
 fn rop_of(name: &str) -> Option<ROp> {
     use ROp::*;
     Some(match name {
-        "mul" => Mul, "mulhu" => Mulhu, "mulh" => Mulh, "mulhsu" => Mulhsu, "and" => And, "or" => Or,
-        "xor" => Xor, "sll" => Sll, "srl" => Srl, "sra" => Sra, "div" => Div, "divu" => Divu,
-        "rem" => Rem, "remu" => Remu, "max" => Max, "maxu" => Maxu, "min" => Min, "minu" => Minu,
-        "xnor" => Xnor, "andn" => Andn, "orn" => Orn, "rol" => Rol, "ror" => Ror,
+        "mul" => Mul,
+        "mulhu" => Mulhu,
+        "mulh" => Mulh,
+        "mulhsu" => Mulhsu,
+        "and" => And,
+        "or" => Or,
+        "xor" => Xor,
+        "sll" => Sll,
+        "srl" => Srl,
+        "sra" => Sra,
+        "div" => Div,
+        "divu" => Divu,
+        "rem" => Rem,
+        "remu" => Remu,
+        "max" => Max,
+        "maxu" => Maxu,
+        "min" => Min,
+        "minu" => Minu,
+        "xnor" => Xnor,
+        "andn" => Andn,
+        "orn" => Orn,
+        "rol" => Rol,
+        "ror" => Ror,
         _ => return None,
     })
 }
@@ -1377,7 +1720,15 @@ fn rop_of(name: &str) -> Option<ROp> {
 fn simulate(g: &Graph, regs: &[u64; 32], seed: u64, bound: Option<u64>) -> Vec<u64> {
     let mut va: Vec<Option<u64>> = vec![None; g.atoms.len()];
     let mut vv: Vec<Option<u64>> = vec![None; g.lins.len()];
-    fn ev(g: &Graph, v: V, regs: &[u64; 32], seed: u64, bound: Option<u64>, va: &mut Vec<Option<u64>>, vv: &mut Vec<Option<u64>>) -> u64 {
+    fn ev(
+        g: &Graph,
+        v: V,
+        regs: &[u64; 32],
+        seed: u64,
+        bound: Option<u64>,
+        va: &mut Vec<Option<u64>>,
+        vv: &mut Vec<Option<u64>>,
+    ) -> u64 {
         if let Some(x) = vv[v as usize] {
             return x;
         }
@@ -1389,7 +1740,15 @@ fn simulate(g: &Graph, regs: &[u64; 32], seed: u64, bound: Option<u64>) -> Vec<u
         vv[v as usize] = Some(s);
         s
     }
-    fn ea(g: &Graph, a: A, regs: &[u64; 32], seed: u64, bound: Option<u64>, va: &mut Vec<Option<u64>>, vv: &mut Vec<Option<u64>>) -> u64 {
+    fn ea(
+        g: &Graph,
+        a: A,
+        regs: &[u64; 32],
+        seed: u64,
+        bound: Option<u64>,
+        va: &mut Vec<Option<u64>>,
+        vv: &mut Vec<Option<u64>>,
+    ) -> u64 {
         if let Some(x) = va[a as usize] {
             return x;
         }
@@ -1401,24 +1760,47 @@ fn simulate(g: &Graph, regs: &[u64; 32], seed: u64, bound: Option<u64>) -> Vec<u
                 let raw = mix(ad ^ seed);
                 let _ = bound;
                 let b = g.init_bound(addr, w);
-                let raw = if b < u64::MAX as u128 { raw % (b as u64 + 1) } else { raw };
-                let m = if w == 8 { raw } else { raw & ((1u64 << (8 * w)) - 1) };
-                if signed && w < 8 { (((m << (64 - 8 * w)) as i64) >> (64 - 8 * w)) as u64 } else { m }
+                let raw = if b < u64::MAX as u128 {
+                    raw % (b as u64 + 1)
+                } else {
+                    raw
+                };
+                let m = if w == 8 {
+                    raw
+                } else {
+                    raw & ((1u64 << (8 * w)) - 1)
+                };
+                if signed && w < 8 {
+                    (((m << (64 - 8 * w)) as i64) >> (64 - 8 * w)) as u64
+                } else {
+                    m
+                }
             }
-            Atom::Load(t, n, addr, _, _) => mix(ev(g, addr, regs, seed, bound, va, vv) ^ seed ^ ((t as u64) << 40) ^ (n as u64)),
+            Atom::Load(t, n, addr, _, _) => {
+                mix(ev(g, addr, regs, seed, bound, va, vv) ^ seed ^ ((t as u64) << 40) ^ (n as u64))
+            }
             Atom::Ovf(es) => {
                 let mut s: u128 = 0;
                 for (x, k) in es {
-                    s += if x == A::MAX { k as u128 } else { k.wrapping_mul(ea(g, x, regs, seed, bound, va, vv)) as u128 };
+                    s += if x == A::MAX {
+                        k as u128
+                    } else {
+                        k.wrapping_mul(ea(g, x, regs, seed, bound, va, vv)) as u128
+                    };
                 }
                 (s >> 64) as u64
             }
             Atom::Slt(x, y) => {
-                ((ev(g, x, regs, seed, bound, va, vv) as i64) < (ev(g, y, regs, seed, bound, va, vv) as i64)) as u64
+                ((ev(g, x, regs, seed, bound, va, vv) as i64)
+                    < (ev(g, y, regs, seed, bound, va, vv) as i64)) as u64
             }
             Atom::Op(n, xs) => {
                 let a0 = ev(g, xs[0], regs, seed, bound, va, vv);
-                let a1 = if xs.len() > 1 { ev(g, xs[1], regs, seed, bound, va, vv) } else { 0 };
+                let a1 = if xs.len() > 1 {
+                    ev(g, xs[1], regs, seed, bound, va, vv)
+                } else {
+                    0
+                };
                 let sx = |v: u32| v as i32 as i64 as u64;
                 match n {
                     "ite" => {
@@ -1455,7 +1837,9 @@ fn simulate(g: &Graph, regs: &[u64; 32], seed: u64, bound: Option<u64>) -> Vec<u
         va[a as usize] = Some(x);
         x
     }
-    (0..g.lins.len() as V).map(|v| ev(g, v, regs, seed, bound, &mut va, &mut vv)).collect()
+    (0..g.lins.len() as V)
+        .map(|v| ev(g, v, regs, seed, bound, &mut va, &mut vv))
+        .collect()
 }
 
 pub struct Sweep {
@@ -1508,13 +1892,20 @@ pub fn signatures(g: &Graph, bound: Option<u64>) -> Vec<Vec<u64>> {
 /// differing parts shows equal (in creation order, so operands are merged first).
 pub fn sweep(g: &Graph, sig: &[Vec<u64>], ba: &HashMap<A, u128>) -> Sweep {
     let n = g.lins.len();
-    let mut sw = Sweep { rep: (0..n as V).collect(), proved: 0, refuted: 0 };
+    let mut sw = Sweep {
+        rep: (0..n as V).collect(),
+        proved: 0,
+        refuted: 0,
+    };
     let mut first: HashMap<&Vec<u64>, V> = HashMap::new();
     if std::env::var("REL_DEBUG_OR").is_ok() {
         for v in 0..n {
             if matches!(g.single_atom(v as V), Some(Atom::Op("or", _))) {
                 let same: Vec<usize> = (0..n).filter(|&w| w != v && sig[w] == sig[v]).collect();
-                eprintln!("or-value {v}: same signature as {same:?}; first samples {:x?}", &sig[v][..3]);
+                eprintln!(
+                    "or-value {v}: same signature as {same:?}; first samples {:x?}",
+                    &sig[v][..3]
+                );
             }
         }
     }
@@ -1542,7 +1933,11 @@ pub fn sweep(g: &Graph, sig: &[Vec<u64>], ba: &HashMap<A, u128>) -> Sweep {
             match smt_frontier(g, ru, rv, ba, &sw) {
                 Smt::Unsat => {
                     if std::env::var("REL_DEBUG").is_ok() {
-                        eprintln!("merged {ru} ~ {rv}:\n    {}\n    {}", show(g, ru, 2), show(g, rv, 2));
+                        eprintln!(
+                            "merged {ru} ~ {rv}:\n    {}\n    {}",
+                            show(g, ru, 2),
+                            show(g, rv, 2)
+                        );
                     }
                     sw.rep[rv as usize] = ru;
                     sw.proved += 1;
@@ -1551,20 +1946,31 @@ pub fn sweep(g: &Graph, sig: &[Vec<u64>], ba: &HashMap<A, u128>) -> Sweep {
                 Smt::Sat => {
                     sw.refuted += 1;
                     if std::env::var("REL_DEBUG").is_ok() {
-                        eprintln!("refuted {ru} ~ {rv}:\n    {}\n    {}", show(g, ru, 2), show(g, rv, 2));
+                        eprintln!(
+                            "refuted {ru} ~ {rv}:\n    {}\n    {}",
+                            show(g, ru, 2),
+                            show(g, rv, 2)
+                        );
                     }
                 }
                 Smt::Unknown => left.push((u, v)),
             }
         }
         if std::env::var("REL_DEBUG").is_ok() {
-            eprintln!("sweep round (timeout {timeout}s): {} merged, {} undecided", sw.proved, left.len());
+            eprintln!(
+                "sweep round (timeout {timeout}s): {} merged, {} undecided",
+                sw.proved,
+                left.len()
+            );
         }
         pending = left;
         if pending.is_empty() {
             break;
         }
-        let max: u32 = std::env::var("REL_SMT_MAX").ok().and_then(|x| x.parse().ok()).unwrap_or(16);
+        let max: u32 = std::env::var("REL_SMT_MAX")
+            .ok()
+            .and_then(|x| x.parse().ok())
+            .unwrap_or(16);
         if !progress {
             if timeout >= max {
                 if std::env::var("REL_DEBUG").is_ok() {
@@ -1573,8 +1979,13 @@ pub fn sweep(g: &Graph, sig: &[Vec<u64>], ba: &HashMap<A, u128>) -> Sweep {
                         let (mut ca, mut cb) = (Default::default(), Default::default());
                         cone(g, ru, &sw, &mut ca);
                         cone(g, rv, &sw, &mut cb);
-                        eprintln!("undecided {ru} ~ {rv} (cones {} / {}):\n    {}\n    {}", ca.len(), cb.len(),
-                            show(g, ru, 2), show(g, rv, 2));
+                        eprintln!(
+                            "undecided {ru} ~ {rv} (cones {} / {}):\n    {}\n    {}",
+                            ca.len(),
+                            cb.len(),
+                            show(g, ru, 2),
+                            show(g, rv, 2)
+                        );
                     }
                 }
                 break;

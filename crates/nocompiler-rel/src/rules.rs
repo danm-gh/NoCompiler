@@ -151,21 +151,31 @@ fn expr(s: &Sx, vars: &[String]) -> Result<E, String> {
             let args: Vec<&Sx> = l[1..].iter().collect();
             let k = |i: usize| -> Result<u64, String> {
                 match args.get(i) {
-                    Some(Sx::A(a)) => num(a).map(|n| n as u64).ok_or(format!("not a constant: {a}")),
+                    Some(Sx::A(a)) => num(a)
+                        .map(|n| n as u64)
+                        .ok_or(format!("not a constant: {a}")),
                     _ => Err(format!("{head}: a constant expected")),
                 }
             };
             Ok(match head {
-                "+" => E::Add(args.iter().map(|a| expr(a, vars)).collect::<Result<_, _>>()?),
-                "-" if args.len() == 2 => E::Sub(Box::new(expr(args[0], vars)?), Box::new(expr(args[1], vars)?)),
+                "+" => E::Add(
+                    args.iter()
+                        .map(|a| expr(a, vars))
+                        .collect::<Result<_, _>>()?,
+                ),
+                "-" if args.len() == 2 => E::Sub(
+                    Box::new(expr(args[0], vars)?),
+                    Box::new(expr(args[1], vars)?),
+                ),
                 "*" if args.len() == 2 => E::Scale(k(0)?, Box::new(expr(args[1], vars)?)),
                 "shl" if args.len() == 2 => E::Scale(1u64 << k(1)?, Box::new(expr(args[0], vars)?)),
                 "srl" | "sra" if args.len() == 2 => {
                     E::OpK(opname(head).unwrap(), Box::new(expr(args[0], vars)?), k(1)?)
                 }
-                h if args.len() == 2 && opname(h).is_some() => {
-                    E::Op(opname(h).unwrap(), vec![expr(args[0], vars)?, expr(args[1], vars)?])
-                }
+                h if args.len() == 2 && opname(h).is_some() => E::Op(
+                    opname(h).unwrap(),
+                    vec![expr(args[0], vars)?, expr(args[1], vars)?],
+                ),
                 _ => return Err(format!("unknown form ({head} …)")),
             })
         }
@@ -176,7 +186,9 @@ fn expr(s: &Sx, vars: &[String]) -> Result<E, String> {
 pub fn parse(src: &str, dir: &std::path::Path) -> Result<Vec<Lemma>, String> {
     let mut out = Vec::new();
     for s in sexps(src)? {
-        let Sx::L(items) = s else { return Err("a lemma is a list".into()) };
+        let Sx::L(items) = s else {
+            return Err("a lemma is a list".into());
+        };
         let (Some(Sx::A(kw)), Some(Sx::A(name))) = (items.first(), items.get(1)) else {
             return Err("(lemma NAME …) expected".into());
         };
@@ -186,8 +198,12 @@ pub fn parse(src: &str, dir: &std::path::Path) -> Result<Vec<Lemma>, String> {
         let mut vars: Vec<String> = Vec::new();
         let (mut hyps, mut lhs, mut rhs, mut proof) = (Vec::new(), None, None, None);
         for it in &items[2..] {
-            let Sx::L(f) = it else { return Err(format!("{name}: a clause is a list")) };
-            let Some(Sx::A(h)) = f.first() else { return Err(format!("{name}: empty clause")) };
+            let Sx::L(f) = it else {
+                return Err(format!("{name}: a clause is a list"));
+            };
+            let Some(Sx::A(h)) = f.first() else {
+                return Err(format!("{name}: empty clause"));
+            };
             match h.as_str() {
                 "vars" => {
                     for v in &f[1..] {
@@ -201,7 +217,10 @@ pub fn parse(src: &str, dir: &std::path::Path) -> Result<Vec<Lemma>, String> {
                         match c {
                             Sx::L(c) if c.len() == 3 => match (&c[0], &c[1], &c[2]) {
                                 (Sx::A(lt), Sx::A(v), Sx::A(n)) if lt == "<" => {
-                                    let i = vars.iter().position(|x| x == v).ok_or(format!("{name}: unknown {v}"))?;
+                                    let i = vars
+                                        .iter()
+                                        .position(|x| x == v)
+                                        .ok_or(format!("{name}: unknown {v}"))?;
                                     hyps.push((i, num(n).ok_or(format!("{name}: bad bound {n}"))?));
                                 }
                                 _ => return Err(format!("{name}: only (< VAR N) conditions")),
@@ -221,11 +240,22 @@ pub fn parse(src: &str, dir: &std::path::Path) -> Result<Vec<Lemma>, String> {
                 o => return Err(format!("{name}: unknown clause {o}")),
             }
         }
-        let (Some(lhs), Some(rhs)) = (lhs, rhs) else { return Err(format!("{name}: lhs and rhs needed")) };
+        let (Some(lhs), Some(rhs)) = (lhs, rhs) else {
+            return Err(format!("{name}: lhs and rhs needed"));
+        };
         if !matches!(lhs, E::Op(..) | E::OpK(..)) {
             return Err(format!("{name}: the left side must be an operation"));
         }
-        out.push(Lemma { name: name.clone(), vars, hyps, lhs, rhs, smt: None, proof, lean_ok: false });
+        out.push(Lemma {
+            name: name.clone(),
+            vars,
+            hyps,
+            lhs,
+            rhs,
+            smt: None,
+            proof,
+            lean_ok: false,
+        });
     }
     Ok(out)
 }
@@ -281,7 +311,9 @@ fn pmatch(g: &mut Graph, p: &E, v: V, env: &mut [Option<V>]) -> bool {
             _ => false,
         },
         E::OpK(name, q, k) => match g.single_atom(v) {
-            Some(crate::check::Atom::OpK(n, x, kk)) if n == *name && kk == *k => pmatch(g, q, x, env),
+            Some(crate::check::Atom::OpK(n, x, kk)) if n == *name && kk == *k => {
+                pmatch(g, q, x, env)
+            }
             _ => false,
         },
         E::Add(_) | E::Sub(..) => false,
@@ -346,8 +378,12 @@ pub fn rewrite(g: &mut Graph, name: &str, args: &[V], k: Option<u64>) -> Option<
     for (li, lm) in lemmas.iter().enumerate() {
         let mut env: Vec<Option<V>> = vec![None; lm.vars.len()];
         let ok = match (&lm.lhs, k) {
-            (E::Op(n, ps), None) if *n == name && ps.len() == args.len() => args_match(g, n, ps, args, &mut env),
-            (E::OpK(n, p, kk), Some(k)) if *n == name && *kk == k => pmatch(g, p, args[0], &mut env),
+            (E::Op(n, ps), None) if *n == name && ps.len() == args.len() => {
+                args_match(g, n, ps, args, &mut env)
+            }
+            (E::OpK(n, p, kk), Some(k)) if *n == name && *kk == k => {
+                pmatch(g, p, args[0], &mut env)
+            }
             _ => false,
         };
         if !ok || env.iter().any(|x| x.is_none()) {
@@ -376,7 +412,13 @@ pub fn check_lemmas(lemmas: &mut [Lemma]) {
         for i in 0..lm.vars.len() {
             let v = g.var(i as u8);
             let a = g.get(v).t[0].0;
-            let b = lm.hyps.iter().filter(|h| h.0 == i).map(|h| h.1 - 1).min().unwrap_or(u64::MAX as u128);
+            let b = lm
+                .hyps
+                .iter()
+                .filter(|h| h.0 == i)
+                .map(|h| h.1 - 1)
+                .min()
+                .unwrap_or(u64::MAX as u128);
             vb.insert(a, b);
             env.push(v);
         }
@@ -405,7 +447,13 @@ fn lean_parts(lm: &Lemma) -> (String, Vec<String>, String) {
         match x {
             E::Var(i) => vars[*i].clone(),
             E::Num(k) => format!("({k} : BitVec 64)"),
-            E::Add(es) => format!("({})", es.iter().map(|y| e(y, vars)).collect::<Vec<_>>().join(" + ")),
+            E::Add(es) => format!(
+                "({})",
+                es.iter()
+                    .map(|y| e(y, vars))
+                    .collect::<Vec<_>>()
+                    .join(" + ")
+            ),
             E::Sub(a, b) => format!("({} - {})", e(a, vars), e(b, vars)),
             E::Scale(k, a) => format!("(({k} : BitVec 64) * {})", e(a, vars)),
             E::OpK(n, a, k) => match *n {
@@ -422,8 +470,16 @@ fn lean_parts(lm: &Lemma) -> (String, Vec<String>, String) {
             },
         }
     }
-    let hyps = lm.hyps.iter().map(|(i, n)| format!("{}.toNat < {n}", lm.vars[*i])).collect();
-    (lm.vars.join(" "), hyps, format!("{} = {}", e(&lm.lhs, &lm.vars), e(&lm.rhs, &lm.vars)))
+    let hyps = lm
+        .hyps
+        .iter()
+        .map(|(i, n)| format!("{}.toNat < {n}", lm.vars[*i]))
+        .collect();
+    (
+        lm.vars.join(" "),
+        hyps,
+        format!("{} = {}", e(&lm.lhs, &lm.vars), e(&lm.rhs, &lm.vars)),
+    )
 }
 
 /// The lemma as a Lean theorem with a `sorry` slot (for a proof by `bv_decide`, `omega`, or by
@@ -435,7 +491,10 @@ pub fn lean_statement(lm: &Lemma) -> String {
         .zip(&lm.hyps)
         .map(|(h, (i, _))| format!("\n    (h_{} : {h})", lm.vars[*i]))
         .collect();
-    format!("theorem {} ({binders} : BitVec 64){hyps} :\n    {body} := by\n  sorry", lm.name)
+    format!(
+        "theorem {} ({binders} : BitVec 64){hyps} :\n    {body} := by\n  sorry",
+        lm.name
+    )
 }
 
 /// A Lean file that holds each claimed proof at its lemma's statement: the proof files' text,
@@ -469,7 +528,9 @@ pub fn lean_check_file(lemmas: &[Lemma]) -> Result<Option<String>, String> {
                 body.push('\n');
             }
         }
-        bodies.push_str(&format!("namespace RelProof{i}\nopen NoCompiler\n{body}\nend RelProof{i}\n\n"));
+        bodies.push_str(&format!(
+            "namespace RelProof{i}\nopen NoCompiler\n{body}\nend RelProof{i}\n\n"
+        ));
     }
     let mut out = format!("{}\n\n{bodies}open NoCompiler\n\n", imports.join("\n"));
     for lm in lemmas {
@@ -494,22 +555,44 @@ thread_local! {
 /// when `systemd-run` is available). Marks the lemmas whose proofs Lean accepts; the error
 /// output otherwise.
 pub fn lean_check(lemmas: &mut [Lemma], lean_dir: &std::path::Path) -> Result<(), String> {
-    let Some(text) = lean_check_file(lemmas)? else { return Ok(()) };
+    let Some(text) = lean_check_file(lemmas)? else {
+        return Ok(());
+    };
     let path = std::env::temp_dir().join(format!("rel_lemmas_{}.lean", std::process::id()));
     std::fs::write(&path, &text).map_err(|e| e.to_string())?;
-    let capped = std::process::Command::new("systemd-run").arg("--version").output().is_ok();
+    let capped = std::process::Command::new("systemd-run")
+        .arg("--version")
+        .output()
+        .is_ok();
     let mut cmd = if capped {
         let mut c = std::process::Command::new("systemd-run");
-        c.args(["--user", "--scope", "-q", "-p", "MemoryMax=8G", "lake", "env", "lean"]);
+        c.args([
+            "--user",
+            "--scope",
+            "-q",
+            "-p",
+            "MemoryMax=8G",
+            "lake",
+            "env",
+            "lean",
+        ]);
         c
     } else {
         let mut c = std::process::Command::new("lake");
         c.args(["env", "lean"]);
         c
     };
-    let out = cmd.arg(&path).current_dir(lean_dir).output().map_err(|e| format!("lake in {}: {e}", lean_dir.display()))?;
+    let out = cmd
+        .arg(&path)
+        .current_dir(lean_dir)
+        .output()
+        .map_err(|e| format!("lake in {}: {e}", lean_dir.display()))?;
     let _ = std::fs::remove_file(&path);
-    let msg = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let msg = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     if !out.status.success() || msg.contains("error") || msg.contains("sorry") {
         return Err(msg);
     }

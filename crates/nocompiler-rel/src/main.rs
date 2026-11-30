@@ -17,13 +17,13 @@
 //! checker decide (docs/typed/relational.md).
 
 mod check;
+mod emu;
+mod infer;
+mod linalg;
 mod prove;
 mod relcert;
 mod rules;
 mod sigpre;
-mod emu;
-mod infer;
-mod linalg;
 
 use emu::Code;
 use std::process::ExitCode;
@@ -35,13 +35,25 @@ fn side(spec: &str) -> Result<(Code, u64), String> {
     let file = it.next().ok_or("FILE:ENTRY:SIZE")?;
     let num = |s: &str| -> Result<u64, String> {
         let s = s.trim();
-        let r = if let Some(h) = s.strip_prefix("0x") { u64::from_str_radix(h, 16) } else { s.parse() };
+        let r = if let Some(h) = s.strip_prefix("0x") {
+            u64::from_str_radix(h, 16)
+        } else {
+            s.parse()
+        };
         r.map_err(|e| format!("{s}: {e}"))
     };
     let (entry, size) = (num(entry)?, num(size)?);
     let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
     let t = nocompiler_rv::Text::of_elf(&bytes)?;
-    Ok((Code { base: t.text_addr, words: t.text, lo: entry, hi: entry + size }, entry))
+    Ok((
+        Code {
+            base: t.text_addr,
+            words: t.text,
+            lo: entry,
+            hi: entry + size,
+        },
+        entry,
+    ))
 }
 
 /// The precondition of the signature in `FILE.s` or `FILE.s:FUNCTION`.
@@ -50,7 +62,9 @@ fn load_sig(spec: &str) -> Result<sigpre::SigPre, String> {
         Some((f, n)) if !n.contains('/') && !n.is_empty() => (f, Some(n)),
         _ => (spec, None),
     };
-    std::fs::read_to_string(f).map_err(|e| e.to_string()).and_then(|t| sigpre::from_asm(&t, name))
+    std::fs::read_to_string(f)
+        .map_err(|e| e.to_string())
+        .and_then(|t| sigpre::from_asm(&t, name))
 }
 
 /// Who vouches for a lemma, for the verdict.
@@ -58,7 +72,9 @@ fn provenance(l: &rules::Lemma) -> String {
     match (&l.proof, l.lean_ok, l.smt) {
         (Some((_, t)), true, _) => format!("proved in Lean: {t}"),
         (_, _, Some(true)) => "proved by SMT".into(),
-        (Some((f, t)), false, _) => format!("ASSUMED: Lean proof {t} in {f} claimed, not checked (pass --lean-check)"),
+        (Some((f, t)), false, _) => {
+            format!("ASSUMED: Lean proof {t} in {f} claimed, not checked (pass --lean-check)")
+        }
         _ => "ASSUMED: needs a Lean proof".into(),
     }
 }
@@ -75,7 +91,11 @@ fn lean_dir() -> std::path::PathBuf {
     let cwd = std::env::current_dir().unwrap_or_default();
     [src, exe, cwd]
         .iter()
-        .find_map(|d| d.ancestors().find(|p| p.join("lean/lakefile.toml").exists()).map(|p| p.join("lean")))
+        .find_map(|d| {
+            d.ancestors()
+                .find(|p| p.join("lean/lakefile.toml").exists())
+                .map(|p| p.join("lean"))
+        })
         .unwrap_or_else(|| "lean".into())
 }
 
@@ -83,19 +103,38 @@ fn lean_dir() -> std::path::PathBuf {
 /// the claimed proofs. Prints the statements nobody vouches for.
 fn load_lemmas(f: &str, lean: bool) -> Result<Vec<rules::Lemma>, String> {
     let src = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
-    let dir = std::path::Path::new(f).parent().unwrap_or(std::path::Path::new("."));
+    let dir = std::path::Path::new(f)
+        .parent()
+        .unwrap_or(std::path::Path::new("."));
     let mut lemmas = rules::parse(&src, dir).map_err(|e| format!("{f}: {e}"))?;
     rules::check_lemmas(&mut lemmas);
     if lean {
-        rules::lean_check(&mut lemmas, &lean_dir()).map_err(|e| format!("{f}: Lean rejected the claimed proofs:\n{e}"))?;
+        rules::lean_check(&mut lemmas, &lean_dir())
+            .map_err(|e| format!("{f}: Lean rejected the claimed proofs:\n{e}"))?;
         let ax = rules::LEAN_AXIOMS.with(|a| a.borrow().clone());
         if !ax.is_empty() {
-            println!("Lean proofs of the lemmas use the axioms: {}", ax.join(", "));
+            println!(
+                "Lean proofs of the lemmas use the axioms: {}",
+                ax.join(", ")
+            );
         }
     }
-    for lm in lemmas.iter().filter(|l| l.smt == Some(false) && l.proof.is_none()) {
-        println!("lemma {}: not proved by the SMT solver; the verdict assumes it (Lean proof needed):", lm.name);
-        println!("{}", rules::lean_statement(lm).lines().map(|l| format!("    {l}")).collect::<Vec<_>>().join("\n"));
+    for lm in lemmas
+        .iter()
+        .filter(|l| l.smt == Some(false) && l.proof.is_none())
+    {
+        println!(
+            "lemma {}: not proved by the SMT solver; the verdict assumes it (Lean proof needed):",
+            lm.name
+        );
+        println!(
+            "{}",
+            rules::lean_statement(lm)
+                .lines()
+                .map(|l| format!("    {l}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
     }
     Ok(lemmas)
 }
@@ -108,7 +147,10 @@ fn lemmas_cmd(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     };
     let lean = args.iter().any(|a| a == "--lean-check");
-    let emit = args.iter().position(|a| a == "--emit-lean").and_then(|i| args.get(i + 1));
+    let emit = args
+        .iter()
+        .position(|a| a == "--emit-lean")
+        .and_then(|i| args.get(i + 1));
     let lemmas = match load_lemmas(f, lean) {
         Ok(l) => l,
         Err(e) => {
@@ -178,11 +220,22 @@ fn main() -> ExitCode {
         };
         return match load_sig(spec) {
             Ok(p) => {
-                let regions: Vec<String> = p.regions.iter().map(|(r, o, n, w)| format!("[{r}, {o}, {n}, {w}]")).collect();
+                let regions: Vec<String> = p
+                    .regions
+                    .iter()
+                    .map(|(r, o, n, w)| format!("[{r}, {o}, {n}, {w}]"))
+                    .collect();
                 let mut b: Vec<_> = p.bounds.iter().collect();
                 b.sort();
-                let bounds: Vec<String> = b.iter().map(|((r, o), m)| format!("[{r}, {o}, {m}]")).collect();
-                println!("{{\"regions\": [{}], \"bounds\": [{}]}}", regions.join(", "), bounds.join(", "));
+                let bounds: Vec<String> = b
+                    .iter()
+                    .map(|((r, o), m)| format!("[{r}, {o}, {m}]"))
+                    .collect();
+                println!(
+                    "{{\"regions\": [{}], \"bounds\": [{}]}}",
+                    regions.join(", "),
+                    bounds.join(", ")
+                );
                 ExitCode::SUCCESS
             }
             Err(e) => {
@@ -192,12 +245,21 @@ fn main() -> ExitCode {
         };
     }
     if cmd != "infer" && cmd != "check" {
-        eprintln!("usage: nocompiler-rel infer --left L.elf:ENTRY:SIZE --right R.elf:ENTRY:SIZE [--outs 10,11] [--zone N] [--runs N] [--seed S]");
+        eprintln!(
+            "usage: nocompiler-rel infer --left L.elf:ENTRY:SIZE --right R.elf:ENTRY:SIZE [--outs 10,11] [--zone N] [--runs N] [--seed S]"
+        );
         return ExitCode::from(2);
     }
     let mut left = None;
     let mut right = None;
-    let mut o = infer::Opts { outs: vec![10], zone: 0, zone_auto: false, runs: 48, seed: 0x9e3779b97f4a7c15, buffer_facts: true };
+    let mut o = infer::Opts {
+        outs: vec![10],
+        zone: 0,
+        zone_auto: false,
+        runs: 48,
+        seed: 0x9e3779b97f4a7c15,
+        buffer_facts: true,
+    };
     let mut bound: Option<u64> = None;
     let mut entry = check::EntryFacts::default();
     let mut lemma_file: Option<String> = None;
@@ -209,7 +271,13 @@ fn main() -> ExitCode {
         match args[i].as_str() {
             "--left" => left = Some(v),
             "--right" => right = Some(v),
-            "--outs" => o.outs = v.split(',').filter(|s| !s.is_empty()).filter_map(|s| s.parse().ok()).collect(),
+            "--outs" => {
+                o.outs = v
+                    .split(',')
+                    .filter(|s| !s.is_empty())
+                    .filter_map(|s| s.parse().ok())
+                    .collect()
+            }
             "--zone" => o.zone = v.parse().unwrap_or(0),
             "--zone-auto" => {
                 o.zone_auto = true;
@@ -243,7 +311,11 @@ fn main() -> ExitCode {
             "--range" => {
                 // REG:LO:HI, signed
                 let p: Vec<&str> = v.split(':').collect();
-                match (p.first().and_then(|r| reg_num(r)), p.get(1).and_then(|x| x.parse::<i64>().ok()), p.get(2).and_then(|x| x.parse::<i64>().ok())) {
+                match (
+                    p.first().and_then(|r| reg_num(r)),
+                    p.get(1).and_then(|x| x.parse::<i64>().ok()),
+                    p.get(2).and_then(|x| x.parse::<i64>().ok()),
+                ) {
                     (Some(r), Some(lo), Some(hi)) if lo <= hi => {
                         entry.range.insert(r, (lo, hi));
                     }
@@ -288,41 +360,75 @@ fn main() -> ExitCode {
         };
         let pre = match &sig_file {
             None => None,
-            Some(spec) => {
-                match load_sig(spec) {
-                    Ok(p) => {
-                        println!(
-                            "precondition from the signature: regions {}; {} input words bounded",
-                            p.regions.iter().map(|(r, o, n, w)| format!("x{r}+{o}:{n}{}", if *w { " rw" } else { "" })).collect::<Vec<_>>().join(", "),
-                            p.bounds.len()
-                        );
-                        Some(p)
-                    }
-                    Err(e) => {
-                        eprintln!("{spec}: {e}");
-                        return ExitCode::from(2);
-                    }
+            Some(spec) => match load_sig(spec) {
+                Ok(p) => {
+                    println!(
+                        "precondition from the signature: regions {}; {} input words bounded",
+                        p.regions
+                            .iter()
+                            .map(|(r, o, n, w)| format!(
+                                "x{r}+{o}:{n}{}",
+                                if *w { " rw" } else { "" }
+                            ))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        p.bounds.len()
+                    );
+                    Some(p)
                 }
-            }
+                Err(e) => {
+                    eprintln!("{spec}: {e}");
+                    return ExitCode::from(2);
+                }
+            },
         };
         let lemmas = std::rc::Rc::new(lemmas);
-        let v = check::check(&cl, el, &cr, er, &o.outs, o.zone, bound, pre, lemmas.clone(), entry.clone());
-        println!("{} ({} atoms, {} values, {:?})", if v.equal { "equal" } else { "not shown equal" }, v.atoms, v.lins, t.elapsed());
+        let v = check::check(
+            &cl,
+            el,
+            &cr,
+            er,
+            &o.outs,
+            o.zone,
+            bound,
+            pre,
+            lemmas.clone(),
+            entry.clone(),
+        );
+        println!(
+            "{} ({} atoms, {} values, {:?})",
+            if v.equal { "equal" } else { "not shown equal" },
+            v.atoms,
+            v.lins,
+            t.elapsed()
+        );
         for (n, k) in &v.used {
-            let by = lemmas.iter().find(|l| &l.name == n).map(provenance).unwrap_or_default();
+            let by = lemmas
+                .iter()
+                .find(|l| &l.name == n)
+                .map(provenance)
+                .unwrap_or_default();
             println!("  using lemma {n} ×{k} ({by})");
         }
         for r in &v.reasons {
             println!("  {r}");
         }
-        return if v.equal { ExitCode::SUCCESS } else { ExitCode::from(1) };
+        return if v.equal {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        };
     }
     let (cands, note) = infer::infer(&cl, el, &cr, er, &o);
     if let Some(n) = note {
         eprint!("{n}");
     }
     println!("{}", cands.join("---\n"));
-    if cands.is_empty() { ExitCode::from(1) } else { ExitCode::SUCCESS }
+    if cands.is_empty() {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 /// A register by ABI name (`a2`) or number (`x12`, `12`).
@@ -331,5 +437,8 @@ fn reg_num(r: &str) -> Option<u8> {
     if let Some(i) = infer::ABI.iter().position(|x| *x == r) {
         return Some(i as u8);
     }
-    r.trim_start_matches('x').parse::<u8>().ok().filter(|n| *n < 32)
+    r.trim_start_matches('x')
+        .parse::<u8>()
+        .ok()
+        .filter(|n| *n < 32)
 }

@@ -10,8 +10,9 @@
 use std::collections::BTreeMap;
 
 pub const REGS: [&str; 32] = [
-    "zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2", "s0", "s1", "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "s2",
-    "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "t3", "t4", "t5", "t6",
+    "zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2", "s0", "s1", "a0", "a1", "a2", "a3", "a4",
+    "a5", "a6", "a7", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "t3", "t4",
+    "t5", "t6",
 ];
 
 /// A register by ABI name, `fp` or `xN`.
@@ -22,19 +23,23 @@ pub fn regidx(n: &str) -> Option<u64> {
     if let Some(i) = REGS.iter().position(|r| *r == n) {
         return Some(i as u64);
     }
-    n.strip_prefix('x').and_then(|d| d.parse::<u64>().ok()).filter(|i| *i < 32 && !n[1..].starts_with('+'))
+    n.strip_prefix('x')
+        .and_then(|d| d.parse::<u64>().ok())
+        .filter(|i| *i < 32 && !n[1..].starts_with('+'))
 }
 
 const ROPS: [&str; 30] = [
-    "add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra", "or", "and", "mul", "mulh", "mulhsu", "mulhu", "div",
-    "divu", "rem", "remu", "sh1add", "sh2add", "sh3add", "andn", "orn", "xnor", "max", "maxu", "min", "minu", "rol",
-    "ror",
+    "add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra", "or", "and", "mul", "mulh", "mulhsu",
+    "mulhu", "div", "divu", "rem", "remu", "sh1add", "sh2add", "sh3add", "andn", "orn", "xnor",
+    "max", "maxu", "min", "minu", "rol", "ror",
 ];
 const RWOPS: [&str; 16] = [
-    "addw", "subw", "sllw", "srlw", "sraw", "mulw", "divw", "divuw", "remw", "remuw", "adduw", "sh1adduw", "sh2adduw",
-    "sh3adduw", "rolw", "rorw",
+    "addw", "subw", "sllw", "srlw", "sraw", "mulw", "divw", "divuw", "remw", "remuw", "adduw",
+    "sh1adduw", "sh2adduw", "sh3adduw", "rolw", "rorw",
 ];
-const UOPS: [&str; 11] = ["clz", "ctz", "cpop", "clzw", "ctzw", "cpopw", "sextb", "sexth", "zexth", "rev8", "orcb"];
+const UOPS: [&str; 11] = [
+    "clz", "ctz", "cpop", "clzw", "ctzw", "cpopw", "sextb", "sexth", "zexth", "rev8", "orcb",
+];
 const SHOPS: [&str; 5] = ["slli", "srli", "srai", "rori", "slliuw"];
 const SHWOPS: [&str; 4] = ["slliw", "srliw", "sraiw", "roriw"];
 const LDOPS: [&str; 7] = ["lb", "lh", "lw", "ld", "lbu", "lhu", "lwu"];
@@ -140,7 +145,9 @@ fn lean_tokens(s: &str) -> Vec<String> {
         }
         if ch.is_ascii_alphabetic() || ch == '_' || ch == '.' {
             let mut j = i + 1;
-            while j < c.len() && (c[j].is_ascii_alphanumeric() || c[j] == '_' || c[j] == '.' || c[j] == '\'') {
+            while j < c.len()
+                && (c[j].is_ascii_alphanumeric() || c[j] == '_' || c[j] == '.' || c[j] == '\'')
+            {
                 j += 1;
             }
             out.push(c[i..j].iter().collect());
@@ -168,7 +175,10 @@ struct LeanParser {
 
 impl LeanParser {
     fn new(s: &str) -> Self {
-        LeanParser { toks: lean_tokens(s), i: 0 }
+        LeanParser {
+            toks: lean_tokens(s),
+            i: 0,
+        }
     }
     fn peek(&self) -> Option<&str> {
         self.toks.get(self.i).map(|s| s.as_str())
@@ -237,7 +247,9 @@ impl LeanParser {
             _ => {
                 self.take(None)?;
                 if let Some(h) = t.strip_suffix("#64") {
-                    return Ok(LVal::Int(i128::from_str_radix(&h[2..], 16).map_err(|e| e.to_string())?));
+                    return Ok(LVal::Int(
+                        i128::from_str_radix(&h[2..], 16).map_err(|e| e.to_string())?,
+                    ));
                 }
                 if t == "true" || t == "false" {
                     return Ok(LVal::Bool(t == "true"));
@@ -259,7 +271,9 @@ fn wrap64(i: i128) -> u64 {
 
 /// A parsed Lean term as a tree.
 fn tm_raw(v: &LVal) -> Result<T, String> {
-    let LVal::Tm(name, a) = v else { return Err(format!("a term expected, got {v:?}")) };
+    let LVal::Tm(name, a) = v else {
+        return Err(format!("a term expected, got {v:?}"));
+    };
     let arg = |k: usize| a.get(k).ok_or(format!("{name}: missing argument"));
     let sub = |k: usize| -> Result<Box<T>, String> { Ok(b(tm_raw(arg(k)?)?)) };
     let n = |k: usize| -> Result<String, String> { Ok(arg(k)?.name()?.to_string()) };
@@ -377,7 +391,9 @@ fn cmp_of(op: &str) -> &'static str {
 /// `k` when the term is the literal −k for a small k.
 fn neg_small(t: &T) -> Option<u64> {
     match t {
-        T::Lit(w) if *w >= 1 << 63 && M64 - (*w as i128) <= 1 << 32 => Some((M64 - *w as i128) as u64),
+        T::Lit(w) if *w >= 1 << 63 && M64 - (*w as i128) <= 1 << 32 => {
+            Some((M64 - *w as i128) as u64)
+        }
         _ => None,
     }
 }
@@ -407,7 +423,11 @@ pub fn text(t: &T, names: &BTreeMap<u64, String>, prec: u32) -> String {
                 if let T::Rop(o2, m, z) = &**y {
                     if o2 == "mul" {
                         if let Some(n) = neg_small(m) {
-                            let rhs = if n == 1 { tx(z, 10) } else { format!("{n} * {}", tx(z, 10)) };
+                            let rhs = if n == 1 {
+                                tx(z, 10)
+                            } else {
+                                format!("{n} * {}", tx(z, 10))
+                            };
                             return wrap(format!("{} - {rhs}", tx(x, 8)), 8);
                         }
                     }
@@ -429,7 +449,10 @@ pub fn text(t: &T, names: &BTreeMap<u64, String>, prec: u32) -> String {
         T::B2w(c) => format!("b2w({})", tx(c, 0)),
         T::Br(op, x, y) => {
             let p = prec_of("cmp");
-            wrap(format!("{} {} {}", tx(x, p + 1), cmp_of(op), tx(y, p + 1)), p)
+            wrap(
+                format!("{} {} {}", tx(x, p + 1), cmp_of(op), tx(y, p + 1)),
+                p,
+            )
         }
         T::Bnot(c) => {
             if let T::Br(op, x, y) = &**c {
@@ -466,7 +489,9 @@ fn expr_tokens(s: &str) -> Result<Vec<String>, String> {
             i += 1;
             continue;
         }
-        for p in ["**", "<=u", ">=u", "<=s", ">=s", "<u", ">u", "<s", ">s", "==", "!=", "&&", "||"] {
+        for p in [
+            "**", "<=u", ">=u", "<=s", ">=s", "<u", ">u", "<s", ">s", "==", "!=", "&&", "||",
+        ] {
             if starts(i, p) {
                 out.push(p.into());
                 i += p.len();
@@ -474,7 +499,11 @@ fn expr_tokens(s: &str) -> Result<Vec<String>, String> {
             }
         }
         // L.reg / R.reg
-        if (c[i] == 'L' || c[i] == 'R') && i + 2 < c.len() && c[i + 1] == '.' && (c[i + 2].is_ascii_lowercase() || c[i + 2].is_ascii_digit()) {
+        if (c[i] == 'L' || c[i] == 'R')
+            && i + 2 < c.len()
+            && c[i + 1] == '.'
+            && (c[i + 2].is_ascii_lowercase() || c[i + 2].is_ascii_digit())
+        {
             let mut j = i + 2;
             while j < c.len() && (c[j].is_ascii_lowercase() || c[j].is_ascii_digit()) {
                 j += 1;
@@ -527,7 +556,8 @@ struct ExprParser<'a> {
 }
 
 fn is_num(t: &str) -> bool {
-    (t.starts_with("0x") && t.len() > 2 && t[2..].chars().all(|c| c.is_ascii_hexdigit())) || (!t.is_empty() && t.chars().all(|c| c.is_ascii_digit()))
+    (t.starts_with("0x") && t.len() > 2 && t[2..].chars().all(|c| c.is_ascii_hexdigit()))
+        || (!t.is_empty() && t.chars().all(|c| c.is_ascii_digit()))
 }
 
 fn num(t: &str) -> Result<u128, String> {
@@ -600,15 +630,29 @@ impl<'a> ExprParser<'a> {
             Some(">=u") => Some(("bltu", false, true)),
             _ => None,
         };
-        let Some((name, swap, neg)) = entry else { return Ok(a) };
+        let Some((name, swap, neg)) = entry else {
+            return Ok(a);
+        };
         self.take(None)?;
         let bb = self.bor()?;
-        let t = if swap { T::Br(name.into(), b(bb), b(a)) } else { T::Br(name.into(), b(a), b(bb)) };
+        let t = if swap {
+            T::Br(name.into(), b(bb), b(a))
+        } else {
+            T::Br(name.into(), b(a), b(bb))
+        };
         Ok(if neg { T::Bnot(b(t)) } else { t })
     }
-    fn binl(&mut self, nxt: fn(&mut Self) -> Result<T, String>, ops: &[(&str, &str)]) -> Result<T, String> {
+    fn binl(
+        &mut self,
+        nxt: fn(&mut Self) -> Result<T, String>,
+        ops: &[(&str, &str)],
+    ) -> Result<T, String> {
         let mut a = nxt(self)?;
-        while let Some(op) = self.peek().and_then(|p| ops.iter().find(|(s, _)| *s == p)).map(|x| x.1) {
+        while let Some(op) = self
+            .peek()
+            .and_then(|p| ops.iter().find(|(s, _)| *s == p))
+            .map(|x| x.1)
+        {
             self.take(None)?;
             let r = nxt(self)?;
             a = T::Rop(op.into(), b(a), b(r));
@@ -659,7 +703,15 @@ impl<'a> ExprParser<'a> {
             if self.peek() == Some("**") {
                 self.take(None)?;
                 let k = num(&self.take(None)?)?;
-                v = if k > u32::MAX as u128 { if v % 2 == 0 && v != 1 { 0 } else { v.wrapping_pow(u32::MAX) } } else { v.wrapping_pow(k as u32) };
+                v = if k > u32::MAX as u128 {
+                    if v % 2 == 0 && v != 1 {
+                        0
+                    } else {
+                        v.wrapping_pow(u32::MAX)
+                    }
+                } else {
+                    v.wrapping_pow(k as u32)
+                };
             }
             return Ok(T::Lit(v));
         }
@@ -694,7 +746,9 @@ impl<'a> ExprParser<'a> {
         if t.len() > 1 && t.starts_with('v') && t[1..].chars().all(|c| c.is_ascii_digit()) {
             return Ok(T::Var(t[1..].parse().unwrap()));
         }
-        Err(format!("unknown name {t} (declare cut variables with `vars`)"))
+        Err(format!(
+            "unknown name {t} (declare cut variables with `vars`)"
+        ))
     }
 }
 
@@ -722,8 +776,16 @@ fn call(f: &str, a: Vec<T>) -> Result<T, String> {
     if LDOPS.contains(&f) {
         return Ok(T::Ld(f.into(), b(arg(0)?), b(arg(1)?)));
     }
-    if let Some(w) = f.strip_prefix("st").filter(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_digit())) {
-        return Ok(T::St(w.parse().unwrap(), b(arg(0)?), b(arg(1)?), b(arg(2)?)));
+    if let Some(w) = f
+        .strip_prefix("st")
+        .filter(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_digit()))
+    {
+        return Ok(T::St(
+            w.parse().unwrap(),
+            b(arg(0)?),
+            b(arg(1)?),
+            b(arg(2)?),
+        ));
     }
     match f {
         "b2w" => Ok(T::B2w(b(arg(0)?))),
@@ -733,7 +795,12 @@ fn call(f: &str, a: Vec<T>) -> Result<T, String> {
 }
 
 pub fn parse_expr(s: &str, names: &BTreeMap<String, u64>) -> Result<T, String> {
-    ExprParser { toks: expr_tokens(s)?, i: 0, names }.parse()
+    ExprParser {
+        toks: expr_tokens(s)?,
+        i: 0,
+        names,
+    }
+    .parse()
 }
 
 /// A tree as a Lean `Tm` term.
@@ -765,7 +832,14 @@ pub type Labels = BTreeMap<String, u64>;
 
 /// A program point: its label when it has one, else the address.
 fn point_text(pc: u64, labels: Option<&Labels>) -> String {
-    let names: Vec<&String> = labels.map(|l| l.iter().filter(|(_, a)| **a == pc).map(|(n, _)| n).collect()).unwrap_or_default();
+    let names: Vec<&String> = labels
+        .map(|l| {
+            l.iter()
+                .filter(|(_, a)| **a == pc)
+                .map(|(n, _)| n)
+                .collect()
+        })
+        .unwrap_or_default();
     let local: Vec<&&String> = names.iter().filter(|n| n.starts_with('.')).collect();
     if let Some(n) = local.first() {
         return n.to_string();
@@ -790,21 +864,49 @@ fn resolve_point(tok: &str, labels: Option<&Labels>) -> Result<u64, String> {
         Some(a) => Ok(a + off),
         None => {
             let known: Vec<&String> = labels.map(|l| l.keys().collect()).unwrap_or_default();
-            let known = if known.is_empty() { "none".to_string() } else { known.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ") };
+            let known = if known.is_empty() {
+                "none".to_string()
+            } else {
+                known
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
             Err(format!("unknown label {name} (labels: {known})"))
         }
     }
 }
 
 /// A Lean `Cert` term (as `Cert.toLean` prints it) as text. The table is left out.
-pub fn cert_to_text(s: &str, labels_l: Option<&Labels>, labels_r: Option<&Labels>) -> Result<String, String> {
+pub fn cert_to_text(
+    s: &str,
+    labels_l: Option<&Labels>,
+    labels_r: Option<&Labels>,
+) -> Result<String, String> {
     let c = LeanParser::new(s).value()?;
     let none = BTreeMap::new();
     let mut out = vec!["# relational certificate (lean/scripts/relcert.py); the checker decides, the kernel re-checks".to_string()];
-    let outs: Vec<String> = c.get("outs").map(|o| o.list().iter().filter_map(|r| r.int().ok()).map(|r| REGS[r as usize].to_string()).collect()).unwrap_or_default();
+    let outs: Vec<String> = c
+        .get("outs")
+        .map(|o| {
+            o.list()
+                .iter()
+                .filter_map(|r| r.int().ok())
+                .map(|r| REGS[r as usize].to_string())
+                .collect()
+        })
+        .unwrap_or_default();
     out.push(format!("outs {}", outs.join(" ")));
-    out.push(format!("zone {}", c.get("zone").and_then(|z| z.int().ok()).unwrap_or(0)));
-    let pres: Vec<T> = c.get("pre").map(|p| p.list().iter().map(tm_of_lean).collect::<Result<_, _>>()).transpose()?.unwrap_or_default();
+    out.push(format!(
+        "zone {}",
+        c.get("zone").and_then(|z| z.int().ok()).unwrap_or(0)
+    ));
+    let pres: Vec<T> = c
+        .get("pre")
+        .map(|p| p.list().iter().map(tm_of_lean).collect::<Result<_, _>>())
+        .transpose()?
+        .unwrap_or_default();
     for f in &pres {
         out.push(format!("pre  {}", text(f, &none, 0)));
     }
@@ -814,19 +916,36 @@ pub fn cert_to_text(s: &str, labels_l: Option<&Labels>, labels_r: Option<&Labels
         let ret_l = cut.get("retL").and_then(|v| v.boolean()).unwrap_or(false);
         let pcl_v = cut.get("pcL").map(|v| v.int()).transpose()?.unwrap_or(0) as u64;
         let pcr_v = cut.get("pcR").map(|v| v.int()).transpose()?.unwrap_or(0) as u64;
-        let pc_l = if ret_l { "ret".to_string() } else { point_text(pcl_v, labels_l) };
+        let pc_l = if ret_l {
+            "ret".to_string()
+        } else {
+            point_text(pcl_v, labels_l)
+        };
         let pc_r = point_text(pcr_v, labels_r);
         out.push(String::new());
-        let note = if ret_l { format!("    # ~ {pcr_v:#x}") } else { format!("    # {pcl_v:#x} ~ {pcr_v:#x}") };
+        let note = if ret_l {
+            format!("    # ~ {pcr_v:#x}")
+        } else {
+            format!("    # {pcl_v:#x} ~ {pcr_v:#x}")
+        };
         out.push(format!("cut L {pc_l} R {pc_r}{note}"));
         let kl = cut.get("kL").and_then(|v| v.int().ok()).unwrap_or(1);
         let kr = cut.get("kR").and_then(|v| v.int().ok()).unwrap_or(1);
         if (kl, kr) != (1, 1) {
             out.push(format!("  k {kl} {kr}"));
         }
-        let vars: Vec<i128> = cut.get("vars").map(|v| v.list().iter().filter_map(|x| x.int().ok()).collect()).unwrap_or_default();
+        let vars: Vec<i128> = cut
+            .get("vars")
+            .map(|v| v.list().iter().filter_map(|x| x.int().ok()).collect())
+            .unwrap_or_default();
         if !vars.is_empty() {
-            out.push(format!("  vars {}", vars.iter().map(|v| format!("v{v}")).collect::<Vec<_>>().join(" ")));
+            out.push(format!(
+                "  vars {}",
+                vars.iter()
+                    .map(|v| format!("v{v}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ));
         }
         let mem = cut.get("mem").and_then(|v| v.int().ok()).unwrap_or(0);
         if mem != k as i128 + 1 {
@@ -835,16 +954,28 @@ pub fn cert_to_text(s: &str, labels_l: Option<&Labels>, labels_r: Option<&Labels
         for (side, key) in [("L", "regsL"), ("R", "regsR")] {
             let regs: Vec<(u64, T)> = cut
                 .get(key)
-                .map(|v| v.list().iter().map(|q| Ok((q.list()[0].int()? as u64, tm_of_lean(&q.list()[1])?))).collect::<Result<Vec<_>, String>>())
+                .map(|v| {
+                    v.list()
+                        .iter()
+                        .map(|q| Ok((q.list()[0].int()? as u64, tm_of_lean(&q.list()[1])?)))
+                        .collect::<Result<Vec<_>, String>>()
+                })
                 .transpose()?
                 .unwrap_or_default();
-            let free: Vec<&str> = (1..32u64).filter(|r| !regs.iter().any(|(q, _)| q == r)).map(|r| REGS[r as usize]).collect();
+            let free: Vec<&str> = (1..32u64)
+                .filter(|r| !regs.iter().any(|(q, _)| q == r))
+                .map(|r| REGS[r as usize])
+                .collect();
             if !free.is_empty() {
                 out.push(format!("  {side} free {}", free.join(" ")));
             }
             for (r, e) in &regs {
                 if *e != T::Var(*r) {
-                    out.push(format!("  {side} {} = {}", REGS[*r as usize], text(e, &names, 0)));
+                    out.push(format!(
+                        "  {side} {} = {}",
+                        REGS[*r as usize],
+                        text(e, &names, 0)
+                    ));
                 }
             }
         }
@@ -877,15 +1008,28 @@ pub fn cert_to_text(s: &str, labels_l: Option<&Labels>, labels_r: Option<&Labels
                 }
             }
         }
-        let mut flags: Vec<String> = ["baseR", "baseC"].iter().filter(|f| cut.get(f).and_then(|v| v.boolean()) == Some(true)).map(|f| f.to_string()).collect();
-        flags.extend(["stepL", "stepR"].iter().filter(|f| cut.get(f).and_then(|v| v.boolean()) == Some(false)).map(|f| format!("no{f}")));
+        let mut flags: Vec<String> = ["baseR", "baseC"]
+            .iter()
+            .filter(|f| cut.get(f).and_then(|v| v.boolean()) == Some(true))
+            .map(|f| f.to_string())
+            .collect();
+        flags.extend(
+            ["stepL", "stepR"]
+                .iter()
+                .filter(|f| cut.get(f).and_then(|v| v.boolean()) == Some(false))
+                .map(|f| format!("no{f}")),
+        );
         if !flags.is_empty() {
             out.push(format!("  flags {}", flags.join(" ")));
         }
         if let Some(cs) = cut.get("carry") {
             for q in cs.list() {
                 let q = q.list();
-                out.push(format!("  carry v{} = {}", q[0].int()?, text(&tm_of_lean(&q[1])?, &names, 0)));
+                out.push(format!(
+                    "  carry v{} = {}",
+                    q[0].int()?,
+                    text(&tm_of_lean(&q[1])?, &names, 0)
+                ));
             }
         }
     }
@@ -918,7 +1062,13 @@ fn side_ix(h: &str) -> usize {
 }
 
 /// Text as a Lean `Cert` term. `outs`/`zone` are the defaults when the text has none.
-pub fn text_to_cert(src: &str, outs: Option<Vec<u64>>, zone: Option<u64>, labels_l: Option<&Labels>, labels_r: Option<&Labels>) -> Result<String, String> {
+pub fn text_to_cert(
+    src: &str,
+    outs: Option<Vec<u64>>,
+    zone: Option<u64>,
+    labels_l: Option<&Labels>,
+    labels_r: Option<&Labels>,
+) -> Result<String, String> {
     let mut c_outs = outs;
     let mut c_zone = zone;
     let mut pre: Vec<T> = Vec::new();
@@ -937,7 +1087,12 @@ pub fn text_to_cert(src: &str, outs: Option<Vec<u64>>, zone: Option<u64>, labels
             let expr = |s: &str, names: &BTreeMap<String, u64>| parse_expr(s, names);
             match head {
                 "outs" => {
-                    c_outs = Some(w[1..].iter().map(|r| regidx(r).ok_or(format!("unknown register {r}"))).collect::<Result<_, _>>()?);
+                    c_outs = Some(
+                        w[1..]
+                            .iter()
+                            .map(|r| regidx(r).ok_or(format!("unknown register {r}")))
+                            .collect::<Result<_, _>>()?,
+                    );
                     return Ok(());
                 }
                 "zone" => {
@@ -956,7 +1111,11 @@ pub fn text_to_cert(src: &str, outs: Option<Vec<u64>>, zone: Option<u64>, labels
                     names.clear();
                     let ret_l = p[1] == "ret";
                     cuts.push(Cut {
-                        pc_l: if ret_l { 0 } else { resolve_point(p[1], labels_l)? },
+                        pc_l: if ret_l {
+                            0
+                        } else {
+                            resolve_point(p[1], labels_l)?
+                        },
                         ret_l,
                         pc_r: resolve_point(p[3], labels_r)?,
                         kl: 1,
@@ -999,7 +1158,8 @@ pub fn text_to_cert(src: &str, outs: Option<Vec<u64>>, zone: Option<u64>, labels
                 "L" | "R" if w.get(1) == Some(&"keep") => {}
                 "L" | "R" if w.get(1) == Some(&"free") => {
                     for r in &w[2..] {
-                        cut.free[side_ix(head)].push(regidx(r).ok_or(format!("unknown register {r}"))?);
+                        cut.free[side_ix(head)]
+                            .push(regidx(r).ok_or(format!("unknown register {r}"))?);
                     }
                 }
                 "L" | "R" => {
@@ -1014,11 +1174,21 @@ pub fn text_to_cert(src: &str, outs: Option<Vec<u64>>, zone: Option<u64>, labels
                         return Err("slot L|R <address> <width> = <value>".into());
                     }
                     let body = rest[1..].trim_start();
-                    let (lhs, val) = body.split_once('=').ok_or("slot L|R <address> <width> = <value>")?;
+                    let (lhs, val) = body
+                        .split_once('=')
+                        .ok_or("slot L|R <address> <width> = <value>")?;
                     let lhs = lhs.trim_end();
-                    let (addr, width) = lhs.rsplit_once(char::is_whitespace).ok_or("slot L|R <address> <width> = <value>")?;
-                    let width: u64 = width.parse().map_err(|_| "slot L|R <address> <width> = <value>".to_string())?;
-                    cut.slots[side_ix(&side.to_string())].push((expr(addr.trim(), &names)?, width, expr(val.trim(), &names)?));
+                    let (addr, width) = lhs
+                        .rsplit_once(char::is_whitespace)
+                        .ok_or("slot L|R <address> <width> = <value>")?;
+                    let width: u64 = width
+                        .parse()
+                        .map_err(|_| "slot L|R <address> <width> = <value>".to_string())?;
+                    cut.slots[side_ix(&side.to_string())].push((
+                        expr(addr.trim(), &names)?,
+                        width,
+                        expr(val.trim(), &names)?,
+                    ));
                 }
                 "fact" => cut.facts.push(expr(rest, &names)?),
                 "uni" => {
@@ -1072,8 +1242,18 @@ pub fn text_to_cert(src: &str, outs: Option<Vec<u64>>, zone: Option<u64>, labels
     let lst = |xs: Vec<String>| format!("[{}]", xs.join(", "));
     let bl = |v: bool| if v { "true" } else { "false" };
     let cut_lean = |c: &Cut| {
-        let regs = |s: usize| lst(c.regs[s].iter().map(|(r, e)| format!("(({r} : Reg), ({} : Tm))", lean(e))).collect());
-        let slots = |s: usize| lst(c.slots[s].iter().map(|(a, w, v)| format!("(({} : Tm), {w}, ({} : Tm))", lean(a), lean(v))).collect());
+        let regs = |s: usize| {
+            lst(c.regs[s]
+                .iter()
+                .map(|(r, e)| format!("(({r} : Reg), ({} : Tm))", lean(e)))
+                .collect())
+        };
+        let slots = |s: usize| {
+            lst(c.slots[s]
+                .iter()
+                .map(|(a, w, v)| format!("(({} : Tm), {w}, ({} : Tm))", lean(a), lean(v)))
+                .collect())
+        };
         format!(
             "{{ pcL := 0x{:x}#64, pcR := 0x{:x}#64, kL := {}, kR := {}, vars := {}, mem := {}, regsL := {}, regsR := {}, \
              facts := {}, slotsL := {}, slotsR := {}, baseR := {}, baseC := {}, retL := {}, stepL := {}, stepR := {}, \
@@ -1086,7 +1266,11 @@ pub fn text_to_cert(src: &str, outs: Option<Vec<u64>>, zone: Option<u64>, labels
             c.mem,
             regs(0),
             regs(1),
-            lst(c.facts.iter().map(|t| format!("({} : Tm)", lean(t))).collect()),
+            lst(c
+                .facts
+                .iter()
+                .map(|t| format!("({} : Tm)", lean(t)))
+                .collect()),
             slots(0),
             slots(1),
             bl(c.base_r),
@@ -1094,7 +1278,11 @@ pub fn text_to_cert(src: &str, outs: Option<Vec<u64>>, zone: Option<u64>, labels
             bl(c.ret_l),
             bl(c.step_l),
             bl(c.step_r),
-            lst(c.carry.iter().map(|(v, e)| format!("({v}, {})", lean(e))).collect()),
+            lst(c
+                .carry
+                .iter()
+                .map(|(v, e)| format!("({v}, {})", lean(e)))
+                .collect()),
             lst(c.uni[0].iter().map(lean).collect()),
             lst(c.uni[1].iter().map(lean).collect()),
         )
@@ -1158,8 +1346,14 @@ pub fn main(args: &[String]) -> std::process::ExitCode {
     let mut i = 2;
     while i + 1 < args.len() {
         let read = |p: &str| -> Option<Labels> {
-            let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
-            Some(v.as_object()?.iter().filter_map(|(k, a)| Some((k.clone(), a.as_u64()?))).collect())
+            let v: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
+            Some(
+                v.as_object()?
+                    .iter()
+                    .filter_map(|(k, a)| Some((k.clone(), a.as_u64()?)))
+                    .collect(),
+            )
         };
         match args[i].as_str() {
             "--labels-left" => ll = read(&args[i + 1]),
@@ -1200,7 +1394,13 @@ mod tests {
     #[test]
     fn expressions_round_trip() {
         let names = BTreeMap::new();
-        for s in ["a0 + 8 * a1 - 8 * v200", "v200 <=u a1", "8 * a1 == 0 || a0 <=u a0 + 8 * a1 - 1", "a0 & 7 == 0", "a1 <u 2**62"] {
+        for s in [
+            "a0 + 8 * a1 - 8 * v200",
+            "v200 <=u a1",
+            "8 * a1 == 0 || a0 <=u a0 + 8 * a1 - 1",
+            "a0 & 7 == 0",
+            "a1 <u 2**62",
+        ] {
             let t = parse_expr(s, &names).unwrap();
             let back = text(&tidy(t.clone()), &BTreeMap::new(), 0);
             assert_eq!(parse_expr(&back, &names).unwrap(), t, "{s} -> {back}");
@@ -1221,8 +1421,16 @@ mod tests {
 
     #[test]
     fn lean_terms() {
-        let v = LeanParser::new("(.rop NoCompiler.ROp.add (.var 10) (.lit 0x8#64))").value().unwrap();
-        assert_eq!(text(&tm_of_lean(&v).unwrap(), &BTreeMap::new(), 0), "a0 + 8");
-        assert_eq!(explain_text("bad (.br .bltu (.var 11) (.lit 0x4#64)) here"), "bad a1 <u 4 here");
+        let v = LeanParser::new("(.rop NoCompiler.ROp.add (.var 10) (.lit 0x8#64))")
+            .value()
+            .unwrap();
+        assert_eq!(
+            text(&tm_of_lean(&v).unwrap(), &BTreeMap::new(), 0),
+            "a0 + 8"
+        );
+        assert_eq!(
+            explain_text("bad (.br .bltu (.var 11) (.lit 0x4#64)) here"),
+            "bad a1 <u 4 here"
+        );
     }
 }

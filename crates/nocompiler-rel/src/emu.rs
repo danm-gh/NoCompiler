@@ -7,7 +7,6 @@
 use nocompiler_rv::isa::{BrOp, IOp, Instr, LdOp, ROp, RWOp, ShOp, ShWOp, StOp, UOp};
 use std::collections::HashMap;
 
-
 #[derive(Clone, Debug)]
 pub struct Mem {
     pub seed: u64,
@@ -31,8 +30,14 @@ fn mix(mut x: u64) -> u64 {
 
 impl Mem {
     pub fn new(seed: u64) -> Mem {
-        Mem { seed, written: HashMap::new(), window: (0, 0), stack: Default::default(), log: Vec::new(),
-              outside: Vec::new() }
+        Mem {
+            seed,
+            written: HashMap::new(),
+            window: (0, 0),
+            stack: Default::default(),
+            log: Vec::new(),
+            outside: Vec::new(),
+        }
     }
     pub fn byte(&self, a: u64) -> u8 {
         match self.written.get(&a) {
@@ -41,7 +46,9 @@ impl Mem {
         }
     }
     pub fn read(&self, a: u64, w: u64) -> u64 {
-        (0..w).fold(0u64, |acc, i| acc | (self.byte(a.wrapping_add(i)) as u64) << (8 * i))
+        (0..w).fold(0u64, |acc, i| {
+            acc | (self.byte(a.wrapping_add(i)) as u64) << (8 * i)
+        })
     }
     pub fn write(&mut self, a: u64, w: u64, v: u64) {
         let d0 = self.window.0.wrapping_sub(a);
@@ -74,7 +81,9 @@ impl Code {
             return None;
         }
         let i = ((pc - self.base) / 4) as usize;
-        self.words.get(i).and_then(|w| nocompiler_rv::isa::decode(*w))
+        self.words
+            .get(i)
+            .and_then(|w| nocompiler_rv::isa::decode(*w))
     }
     pub fn contains(&self, pc: u64) -> bool {
         self.lo <= pc && pc < self.hi
@@ -229,7 +238,11 @@ fn uop(op: UOp, x: u64) -> u64 {
         UOp::Zexth => x & 0xffff,
         UOp::Rev8 => x.swap_bytes(),
         UOp::Orcb => (0..8).fold(0u64, |acc, i| {
-            if (x >> (8 * i)) & 0xff != 0 { acc | 0xff << (8 * i) } else { acc }
+            if (x >> (8 * i)) & 0xff != 0 {
+                acc | 0xff << (8 * i)
+            } else {
+                acc
+            }
         }),
     }
 }
@@ -257,12 +270,16 @@ impl State {
 
     /// One instruction; `false` when there is none to run (fault, `ecall`, `unimp`).
     pub fn step(&mut self, code: &Code) -> bool {
-        let Some(i) = code.instr(self.pc) else { return false };
+        let Some(i) = code.instr(self.pc) else {
+            return false;
+        };
         let pc = self.pc;
         let mut next = pc.wrapping_add(4);
         match i {
             Instr::Lui(rd, imm) => self.set(rd, sext((imm.value as u64) << 12, 32)),
-            Instr::Auipc(rd, imm) => self.set(rd, pc.wrapping_add(sext((imm.value as u64) << 12, 32))),
+            Instr::Auipc(rd, imm) => {
+                self.set(rd, pc.wrapping_add(sext((imm.value as u64) << 12, 32)))
+            }
             Instr::Jal(rd, imm) => {
                 self.set(rd, next);
                 next = pc.wrapping_add(imm.signed() as u64);
@@ -353,8 +370,15 @@ impl State {
 
     /// Run until the return (`ret`, the return address it was entered with), recording the
     /// registers and the stack bytes written (within `window` below `sp0`) at the `marks`.
-    pub fn run(&mut self, code: &Code, marks: &[u64], fuel: usize, ret: u64, sp0: u64, window: u64)
-        -> (Stop, Vec<Mark>) {
+    pub fn run(
+        &mut self,
+        code: &Code,
+        marks: &[u64],
+        fuel: usize,
+        ret: u64,
+        sp0: u64,
+        window: u64,
+    ) -> (Stop, Vec<Mark>) {
         let mut seen = Vec::new();
         self.mem.window = (sp0, window);
         for _ in 0..fuel {
@@ -365,7 +389,12 @@ impl State {
                 return (Stop::Abandoned, seen);
             }
             if marks.contains(&self.pc) {
-                seen.push(Mark { pc: self.pc, regs: self.regs, outside: self.mem.outside.len(), stack: self.mem.stack.iter().map(|(a, b)| (*a, *b)).collect() });
+                seen.push(Mark {
+                    pc: self.pc,
+                    regs: self.regs,
+                    outside: self.mem.outside.len(),
+                    stack: self.mem.stack.iter().map(|(a, b)| (*a, *b)).collect(),
+                });
             }
             if !self.step(code) {
                 return (Stop::Abandoned, seen);

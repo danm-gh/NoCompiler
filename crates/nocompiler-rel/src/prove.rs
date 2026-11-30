@@ -15,7 +15,7 @@
 //! rejection. Each Lean job runs under a memory cap (`REL_MEM`, default 8G) in its own
 //! systemd scope, one at a time.
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -27,7 +27,12 @@ use crate::{rules, sigpre};
 fn root() -> PathBuf {
     std::env::var("NOCOMPILER_ROOT")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap())
+        .unwrap_or_else(|_| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .canonicalize()
+                .unwrap()
+        })
 }
 
 fn lean_dir() -> PathBuf {
@@ -39,7 +44,11 @@ fn env_or(k: &str, d: &str) -> String {
 }
 
 fn which(p: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|ps| std::env::split_paths(&ps).map(|d| d.join(p)).find(|f| f.is_file()))
+    std::env::var_os("PATH").and_then(|ps| {
+        std::env::split_paths(&ps)
+            .map(|d| d.join(p))
+            .find(|f| f.is_file())
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -70,7 +79,10 @@ const USAGE: &str = "usage: nocompiler-rel prove LEFT.s[:fn] RIGHT.s[:fn] [--out
 
 /// Parse relcheck.py's flags (those of the general checker are accepted and ignored here).
 pub fn parse_args(args: &[String]) -> Result<Opts, String> {
-    let mut o = Opts { outs: "a0".into(), ..Default::default() };
+    let mut o = Opts {
+        outs: "a0".into(),
+        ..Default::default()
+    };
     let mut pos = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -171,7 +183,12 @@ pub fn region(text: &str) -> Result<String, String> {
     if p.len() != 3 {
         return Err(format!("{text}: REG:OFF:LEN expected"));
     }
-    Ok(format!("({}, {}, {})", reg(p[0])?, int0(p[1])?, int0(p[2])?))
+    Ok(format!(
+        "({}, {}, {})",
+        reg(p[0])?,
+        int0(p[1])?,
+        int0(p[2])?
+    ))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -193,7 +210,13 @@ pub struct Side {
     pub signed: bool,
 }
 
-const CFLAGS: [&str; 5] = ["--target=riscv64-unknown-elf", "-march=rv64im_zba_zbb", "-mabi=lp64", "-mno-relax", "-c"];
+const CFLAGS: [&str; 5] = [
+    "--target=riscv64-unknown-elf",
+    "-march=rv64im_zba_zbb",
+    "-mabi=lp64",
+    "-mno-relax",
+    "-c",
+];
 
 fn clang() -> String {
     env_or("CLANG", "clang")
@@ -235,8 +258,13 @@ fn default_fn(text: &str) -> Option<String> {
     for l in text.lines() {
         if let Some((name, _)) = l.split_once(':') {
             let ok = !name.is_empty()
-                && name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || "_.$".contains(c))
-                && name.chars().all(|c| c.is_ascii_alphanumeric() || "_.$".contains(c));
+                && name
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphabetic() || "_.$".contains(c))
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_.$".contains(c));
             if ok {
                 return Some(name.to_string());
             }
@@ -274,7 +302,10 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
         local_text.push('\n');
         let t = l.trim_start();
         if let Some(lab) = t.strip_prefix(".L").and_then(|r| r.strip_suffix(':')) {
-            if lab.chars().all(|c| c.is_ascii_alphanumeric() || "_.$".contains(c)) {
+            if lab
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_.$".contains(c))
+            {
                 local_text.push_str(&format!("__rl_L{lab}:\n"));
             }
         }
@@ -282,26 +313,53 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
     let local = tmp.join(format!("{tag}.s"));
     std::fs::write(&local, &local_text).map_err(|e| e.to_string())?;
     let obj = tmp.join(format!("{tag}.o"));
-    let r = run(Command::new(clang()).args(CFLAGS).arg(&local).arg("-o").arg(&obj))?;
+    let r = run(Command::new(clang())
+        .args(CFLAGS)
+        .arg(&local)
+        .arg("-o")
+        .arg(&obj))?;
     if !r.status.success() {
-        return Err(format!("{src}: assembly failed\n{}", String::from_utf8_lossy(&r.stderr)));
+        return Err(format!(
+            "{src}: assembly failed\n{}",
+            String::from_utf8_lossy(&r.stderr)
+        ));
     }
     let elf = tmp.join(format!("{tag}.elf"));
     link(&local_text, &obj, &elf, tmp, tag)?;
     let bytes = std::fs::read(&elf).map_err(|e| e.to_string())?;
     let e = nocompiler_rv::elf::Elf::parse(&bytes).map_err(|e| e.to_string())?;
-    let text_sec = e.sections.iter().find(|s| s.name == ".text").ok_or("no .text")?;
+    let text_sec = e
+        .sections
+        .iter()
+        .find(|s| s.name == ".text")
+        .ok_or("no .text")?;
     let data = &bytes[text_sec.offset as usize..(text_sec.offset + text_sec.size) as usize];
-    let words: Vec<u32> = data.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
-    let sym = e.symbols.iter().find(|s| s.name == f && s.shndx != 0).ok_or(format!("{f}: not in {}", elf.display()))?;
+    let words: Vec<u32> = data
+        .chunks_exact(4)
+        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect();
+    let sym = e
+        .symbols
+        .iter()
+        .find(|s| s.name == f && s.shndx != 0)
+        .ok_or(format!("{f}: not in {}", elf.display()))?;
     let (addr, mut size) = (sym.value, sym.size);
     if size == 0 {
         // no .size: up to the next code symbol
-        let text_idx = e.sections.iter().position(|s| s.name == ".text").unwrap_or(0) as u16;
+        let text_idx = e
+            .sections
+            .iter()
+            .position(|s| s.name == ".text")
+            .unwrap_or(0) as u16;
         size = e
             .symbols
             .iter()
-            .filter(|s| s.shndx == text_idx && s.value > addr && !s.name.starts_with("__rl_") && !s.name.is_empty())
+            .filter(|s| {
+                s.shndx == text_idx
+                    && s.value > addr
+                    && !s.name.starts_with("__rl_")
+                    && !s.name.is_empty()
+            })
             .map(|s| s.value - addr)
             .min()
             .unwrap_or(0);
@@ -331,16 +389,38 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
             );
         } else {
             let exp = tmp.join(format!("{tag}.export.lean"));
-            let _ = Command::new(&ck).arg("check").arg(&local).arg("--export-lean").arg(&exp).arg("--image").arg(&elf).output();
+            let _ = Command::new(&ck)
+                .arg("check")
+                .arg(&local)
+                .arg("--export-lean")
+                .arg(&exp)
+                .arg("--image")
+                .arg(&elf)
+                .output();
             if let Ok(body) = std::fs::read_to_string(&exp) {
-                let ident: String = f.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
-                if body.lines().any(|l| l.starts_with(&format!("def fn_{ident} : Fn"))) {
+                let ident: String = f
+                    .chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || c == '_' {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect();
+                if body
+                    .lines()
+                    .any(|l| l.starts_with(&format!("def fn_{ident} : Fn")))
+                {
                     let ns = body
                         .lines()
                         .find_map(|l| l.strip_prefix("namespace ").map(|n| n.trim().to_string()))
                         .unwrap_or_default();
-                    let t: String =
-                        body.lines().map(|l| if l.starts_with("import ") { "" } else { l }).collect::<Vec<_>>().join("\n");
+                    let t: String = body
+                        .lines()
+                        .map(|l| if l.starts_with("import ") { "" } else { l })
+                        .collect::<Vec<_>>()
+                        .join("\n");
                     export = Some((t, ns, ident));
                 }
             }
@@ -363,12 +443,19 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
 /// Link the object (entry `_start` if the file defines it) with a stub `ret` for every symbol it
 /// leaves undefined.
 fn link(text: &str, obj: &Path, elf: &Path, tmp: &Path, stem: &str) -> Result<(), String> {
-    let entry: Vec<&str> =
-        if text.lines().any(|l| l.starts_with("_start:")) { vec!["-e", "_start"] } else { vec!["--entry=0"] };
+    let entry: Vec<&str> = if text.lines().any(|l| l.starts_with("_start:")) {
+        vec!["-e", "_start"]
+    } else {
+        vec!["--entry=0"]
+    };
     let ob = std::fs::read(obj).map_err(|e| e.to_string())?;
     let o = nocompiler_rv::elf::Elf::parse(&ob).map_err(|e| e.to_string())?;
-    let mut undef: Vec<String> =
-        o.symbols.iter().filter(|s| s.shndx == 0 && !s.name.is_empty() && !s.name.starts_with('.')).map(|s| s.name.clone()).collect();
+    let mut undef: Vec<String> = o
+        .symbols
+        .iter()
+        .filter(|s| s.shndx == 0 && !s.name.is_empty() && !s.name.starts_with('.'))
+        .map(|s| s.name.clone())
+        .collect();
     undef.sort();
     undef.dedup();
     let mut objs = vec![obj.to_path_buf()];
@@ -376,17 +463,34 @@ fn link(text: &str, obj: &Path, elf: &Path, tmp: &Path, stem: &str) -> Result<()
         let stub_s = tmp.join(format!("{stem}.stubs.s"));
         let mut s = String::from("    .text\n");
         for u in &undef {
-            s.push_str(&format!("    .p2align 2\n    .globl {u}\n    .type {u},@function\n{u}:\n    ret\n"));
+            s.push_str(&format!(
+                "    .p2align 2\n    .globl {u}\n    .type {u},@function\n{u}:\n    ret\n"
+            ));
         }
         std::fs::write(&stub_s, s).map_err(|e| e.to_string())?;
         let stub_o = tmp.join(format!("{stem}.stubs.o"));
-        if run(Command::new(clang()).args(CFLAGS).arg(&stub_s).arg("-o").arg(&stub_o))?.status.success() {
+        if run(Command::new(clang())
+            .args(CFLAGS)
+            .arg(&stub_s)
+            .arg("-o")
+            .arg(&stub_o))?
+        .status
+        .success()
+        {
             objs.push(stub_o);
         }
     }
-    let r = run(Command::new(ld_lld()).args(&entry).arg("--unresolved-symbols=ignore-all").arg("-o").arg(elf).args(&objs))?;
+    let r = run(Command::new(ld_lld())
+        .args(&entry)
+        .arg("--unresolved-symbols=ignore-all")
+        .arg("-o")
+        .arg(elf)
+        .args(&objs))?;
     if !r.status.success() || !elf.exists() {
-        return Err(format!("link failed\n{}", String::from_utf8_lossy(&r.stderr)));
+        return Err(format!(
+            "link failed\n{}",
+            String::from_utf8_lossy(&r.stderr)
+        ));
     }
     Ok(())
 }
@@ -397,7 +501,9 @@ const RET: u32 = 0x0000_8067; // jalr x0, 0(ra)
 pub fn straight(s: &Side) -> bool {
     let lo = ((s.entry - s.base) / 4) as usize;
     let hi = (lo + (s.size / 4) as usize).min(s.words.len());
-    s.words[lo.min(hi)..hi].iter().all(|&w| !(matches!(w & 0x7f, 0x63 | 0x6f) || ((w & 0x7f) == 0x67 && w != RET)))
+    s.words[lo.min(hi)..hi]
+        .iter()
+        .all(|&w| !(matches!(w & 0x7f, 0x63 | 0x6f) || ((w & 0x7f) == 0x67 && w != RET)))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -406,11 +512,20 @@ pub fn straight(s: &Side) -> bool {
 fn code_def(name: &str, s: &Side, typed: bool) -> String {
     let ws: Vec<String> = s.words.iter().map(|w| format!("0x{w:08x}#32")).collect();
     let dom = if typed {
-        format!("def D{name} : Dom := [(fn{name}.entry, 4 * fn{name}.size)]\ndef e{name} : Word := fn{name}.entry\n")
+        format!(
+            "def D{name} : Dom := [(fn{name}.entry, 4 * fn{name}.size)]\ndef e{name} : Word := fn{name}.entry\n"
+        )
     } else {
-        format!("def D{name} : Dom := [(0x{:x}, {})]\ndef e{name} : Word := 0x{:x}\n", s.entry, s.size, s.entry)
+        format!(
+            "def D{name} : Dom := [(0x{:x}, {})]\ndef e{name} : Word := 0x{:x}\n",
+            s.entry, s.size, s.entry
+        )
     };
-    format!("def code{name} : Code := ⟨0x{:x}#64, #[{}]⟩\n{dom}", s.base, ws.join(", "))
+    format!(
+        "def code{name} : Code := ⟨0x{:x}#64, #[{}]⟩\n{dom}",
+        s.base,
+        ws.join(", ")
+    )
 }
 
 /// The module header: imports, the typed exports, `codeL DL eL codeR DR eR`.
@@ -428,7 +543,11 @@ pub fn header(l: &Side, r: &Side, typed: bool, import: &str) -> String {
             }
         }
     }
-    parts.extend(["namespace RelCheck".into(), "open NoCompiler NoCompiler.Rel".into(), String::new()]);
+    parts.extend([
+        "namespace RelCheck".into(),
+        "open NoCompiler NoCompiler.Rel".into(),
+        String::new(),
+    ]);
     if typed {
         let (_, nl, il) = l.export.as_ref().unwrap();
         let (_, nr, ir) = r.export.as_ref().unwrap();
@@ -458,7 +577,12 @@ pub fn run_lean(path: &Path, native: bool, secs: Option<u64>) -> LeanRun {
     let mut cmd: Vec<String> = if native {
         vec!["lake".into(), "lean".into(), path.to_string_lossy().into()]
     } else {
-        vec!["lake".into(), "env".into(), "lean".into(), path.to_string_lossy().into()]
+        vec![
+            "lake".into(),
+            "env".into(),
+            "lean".into(),
+            path.to_string_lossy().into(),
+        ]
     };
     let limit: u64 = match secs {
         Some(s) => s + 60,
@@ -488,7 +612,11 @@ pub fn run_lean(path: &Path, native: bool, secs: Option<u64>) -> LeanRun {
         cmd = p;
     }
     let mut c = Command::new("timeout");
-    c.arg("-k").arg("10").arg(limit.to_string()).args(&cmd).current_dir(lean_dir());
+    c.arg("-k")
+        .arg("10")
+        .arg(limit.to_string())
+        .args(&cmd)
+        .current_dir(lean_dir());
     let (rc, mut out) = match c.output() {
         Ok(o) => (
             o.status.code().unwrap_or(-9),
@@ -500,16 +628,24 @@ pub fn run_lean(path: &Path, native: bool, secs: Option<u64>) -> LeanRun {
         out.push_str(&format!("\nerror: timed out after {limit} s"));
     }
     if (rc == 137 || rc == -9 || rc == 143) && !out.contains("REL verdict") {
-        out.push_str(&format!("\nerror: out of memory or stopped (REL_MEM={mem})"));
+        out.push_str(&format!(
+            "\nerror: out of memory or stopped (REL_MEM={mem})"
+        ));
     }
-    LeanRun { rc, out, secs: (t0.elapsed().as_secs_f64() * 10.0).round() / 10.0 }
+    LeanRun {
+        rc,
+        out,
+        secs: (t0.elapsed().as_secs_f64() * 10.0).round() / 10.0,
+    }
 }
 
 fn errors(out: &str) -> Vec<String> {
     out.lines()
         .filter(|l| {
             // `FILE:LINE:COL: error`
-            l.split(": error").next().is_some_and(|pre| pre != *l && pre.rsplit(':').take(2).all(|n| n.parse::<u64>().is_ok()))
+            l.split(": error").next().is_some_and(|pre| {
+                pre != *l && pre.rsplit(':').take(2).all(|n| n.parse::<u64>().is_ok())
+            })
         })
         .map(String::from)
         .collect()
@@ -524,7 +660,12 @@ fn axioms(out: &str) -> Option<Vec<String>> {
         found = true;
         let s = &rest[i + "depends on axioms: [".len()..];
         let j = s.find(']').unwrap_or(s.len());
-        all.extend(s[..j].split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()));
+        all.extend(
+            s[..j]
+                .split(',')
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty()),
+        );
         rest = &s[j..];
     }
     found.then_some(all)
@@ -533,12 +674,17 @@ fn axioms(out: &str) -> Option<Vec<String>> {
 /// `X._native.KIND.ax_N_M`
 fn native_ax(x: &str, kinds: &[&str]) -> bool {
     kinds.iter().any(|k| {
-        x.split_once(&format!("._native.{k}.ax_")).is_some_and(|(pre, post)| {
-            !pre.is_empty()
-                && pre.chars().all(|c| c.is_alphanumeric() || "_.'".contains(c))
-                && post.split('_').count() == 2
-                && post.split('_').all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
-        })
+        x.split_once(&format!("._native.{k}.ax_"))
+            .is_some_and(|(pre, post)| {
+                !pre.is_empty()
+                    && pre
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || "_.'".contains(c))
+                    && post.split('_').count() == 2
+                    && post
+                        .split('_')
+                        .all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+            })
     })
 }
 
@@ -549,7 +695,8 @@ const NATIVE_AXIOMS: [&str; 2] = ["Lean.ofReduceBool", "Lean.trustCompiler"];
 fn bad_axioms(axs: &[String], native: bool, kinds: &[&str]) -> Vec<String> {
     axs.iter()
         .filter(|x| {
-            !(STD_AXIOMS.contains(&x.as_str()) || (native && (NATIVE_AXIOMS.contains(&x.as_str()) || native_ax(x, kinds))))
+            !(STD_AXIOMS.contains(&x.as_str())
+                || (native && (NATIVE_AXIOMS.contains(&x.as_str()) || native_ax(x, kinds))))
         })
         .cloned()
         .collect()
@@ -573,7 +720,11 @@ fn sig_of(s: &Side) -> Option<sigpre::SigPre> {
 /// The signature's byte capabilities as DAG regions, and whether more than one is read-only.
 fn sig_regions(s: &Side) -> Option<(Vec<String>, bool)> {
     let p = sig_of(s)?;
-    let regs = p.regions.iter().map(|(r, o, n, _)| format!("({r}, {}, {n})", *o as i64)).collect();
+    let regs = p
+        .regions
+        .iter()
+        .map(|(r, o, n, _)| format!("({r}, {}, {n})", *o as i64))
+        .collect();
     Some((regs, p.regions.iter().filter(|c| !c.3).count() > 1))
 }
 
@@ -582,14 +733,28 @@ fn sig_inputs(s: &Side) -> Vec<String> {
     let Some(p) = sig_of(s) else { return vec![] };
     let mut b: Vec<_> = p.bounds.iter().collect();
     b.sort();
-    b.iter().map(|((r, o), m)| format!("({r}, {o}#64, {m})")).collect()
+    b.iter()
+        .map(|((r, o), m)| format!("({r}, {o}#64, {m})"))
+        .collect()
 }
 
 // ---------------------------------------------------------------------------------------------
 // The shared-graph checker (`Rel.Dag`)
 
-fn prove_dag(o: &Opts, l: &Side, r: &Side, outs: &str, zone: u64, tmp: &Path, res: &mut Map<String, Value>) -> Result<bool, String> {
-    let mut regs: Vec<String> = o.region.iter().map(|x| region(x)).collect::<Result<_, _>>()?;
+fn prove_dag(
+    o: &Opts,
+    l: &Side,
+    r: &Side,
+    outs: &str,
+    zone: u64,
+    tmp: &Path,
+    res: &mut Map<String, Value>,
+) -> Result<bool, String> {
+    let mut regs: Vec<String> = o
+        .region
+        .iter()
+        .map(|x| region(x))
+        .collect::<Result<_, _>>()?;
     if o.region.is_empty() {
         if let Some((rg, ro)) = sig_regions(l) {
             regs = rg;
@@ -605,7 +770,11 @@ fn prove_dag(o: &Opts, l: &Side, r: &Side, outs: &str, zone: u64, tmp: &Path, re
     if zone > 0 {
         regs.push(format!("(2, -{zone}, {zone})"));
     }
-    let dec = if o.kernel { "decide +kernel" } else { "native_decide" };
+    let dec = if o.kernel {
+        "decide +kernel"
+    } else {
+        "native_decide"
+    };
     let body = header(l, r, false, "NoCompiler.Rel.DagSound")
         + &format!(
             "open NoCompiler.Rel.Dag
@@ -630,14 +799,22 @@ end RelCheck
     let axs = axioms(&lr.out);
     let good = lr.rc == 0
         && errs.is_empty()
-        && axs.as_ref().is_some_and(|a| !a.is_empty() && bad_axioms(a, !o.kernel, &["native_decide"]).is_empty());
+        && axs.as_ref().is_some_and(|a| {
+            !a.is_empty() && bad_axioms(a, !o.kernel, &["native_decide"]).is_empty()
+        });
     res.insert("dag_seconds".into(), json!(lr.secs));
     res.insert("dag".into(), json!(if good { "proved" } else { "failed" }));
     if good {
         res.insert("proof".into(), json!("partial"));
-        res.insert("mode".into(), json!(if o.kernel { "kernel" } else { "native" }));
+        res.insert(
+            "mode".into(),
+            json!(if o.kernel { "kernel" } else { "native" }),
+        );
         res.insert("module".into(), json!(f.to_string_lossy()));
-        res.insert("pre".into(), json!(format!("regions disjoint: [{}]", regs.join(", "))));
+        res.insert(
+            "pre".into(),
+            json!(format!("regions disjoint: [{}]", regs.join(", "))),
+        );
     } else if let Some(e) = errs.first() {
         res.insert("dag_error".into(), json!(e));
     }
@@ -649,7 +826,10 @@ end RelCheck
 
 const LEMMA_IMPORTS: [&str; 2] = ["import NoCompiler.Machine", "import Std.Tactic.BVDecide"];
 const AUTO_TACTICS: [(&str, &str); 2] = [
-    ("bv_decide", "intros\n  try simp only [NoCompiler.mulhUU] at *\n  bv_decide"),
+    (
+        "bv_decide",
+        "intros\n  try simp only [NoCompiler.mulhUU] at *\n  bv_decide",
+    ),
     ("omega", "intros\n  bv_omega"),
 ];
 
@@ -680,18 +860,40 @@ fn rule_infos(lemmas: &[rules::Lemma]) -> Result<Vec<RuleInfo>, String> {
 
 /// Try each tactic of AUTO_TACTICS on a lemma (REL_LEMMA_SECS seconds each, default 300): the
 /// theorem's text and the tactic, or the reasons.
-fn auto_lemma(name: &str, prop: &str, tmp: &Path) -> Result<Result<(String, String), Vec<String>>, String> {
+fn auto_lemma(
+    name: &str,
+    prop: &str,
+    tmp: &Path,
+) -> Result<Result<(String, String), Vec<String>>, String> {
     let secs: u64 = env_or("REL_LEMMA_SECS", "300").parse().unwrap_or(300);
     let mut why = Vec::new();
     for (tname, tac) in AUTO_TACTICS {
         let thm = format!("theorem RelLemma.{name} : {prop} := by\n  {tac}\n");
         let f = tmp.join(format!("lemma_{name}_{tname}.lean"));
-        write(&f, &format!("{}\nopen NoCompiler\n\n{thm}#print axioms RelLemma.{name}\n", LEMMA_IMPORTS.join("\n")))?;
+        write(
+            &f,
+            &format!(
+                "{}\nopen NoCompiler\n\n{thm}#print axioms RelLemma.{name}\n",
+                LEMMA_IMPORTS.join("\n")
+            ),
+        )?;
         let lr = run_lean(&f, false, Some(secs));
-        let errs: Vec<&str> = lr.out.lines().filter(|l| l.starts_with("error") || l.contains(": error")).collect();
+        let errs: Vec<&str> = lr
+            .out
+            .lines()
+            .filter(|l| l.starts_with("error") || l.contains(": error"))
+            .collect();
         let axs = axioms(&lr.out);
-        let bad = axs.as_ref().map(|a| bad_axioms(a, true, &["bv_decide"])).unwrap_or_default();
-        if lr.rc == 0 && errs.is_empty() && axs.is_some() && bad.is_empty() && !lr.out.contains("sorry") {
+        let bad = axs
+            .as_ref()
+            .map(|a| bad_axioms(a, true, &["bv_decide"]))
+            .unwrap_or_default();
+        if lr.rc == 0
+            && errs.is_empty()
+            && axs.is_some()
+            && bad.is_empty()
+            && !lr.out.contains("sorry")
+        {
             return Ok(Ok((thm, tname.to_string())));
         }
         let reason = if lr.rc == 124 || lr.rc == 143 && lr.secs >= secs as f64 {
@@ -710,18 +912,32 @@ fn auto_lemma(name: &str, prop: &str, tmp: &Path) -> Result<Result<(String, Stri
 }
 
 /// A Lean file with a `sorry` slot per lemma no tactic proved.
-fn write_slots(lemfile: &str, open: &[(String, String, Vec<String>)], tmp: &Path) -> Result<PathBuf, String> {
-    let base = Path::new(lemfile).file_name().unwrap().to_string_lossy().into_owned();
-    let stem = Path::new(lemfile).file_stem().unwrap().to_string_lossy().into_owned();
+fn write_slots(
+    lemfile: &str,
+    open: &[(String, String, Vec<String>)],
+    tmp: &Path,
+) -> Result<PathBuf, String> {
+    let base = Path::new(lemfile)
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let stem = Path::new(lemfile)
+        .file_stem()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     let f = tmp.join(format!("{stem}.slots.lean"));
     let fname = f.file_name().unwrap().to_string_lossy().into_owned();
     let mut parts = vec![
         LEMMA_IMPORTS.join("\n"),
         String::new(),
         format!("/-! Proof slots for the lemmas of `{base}` that have no Lean proof and"),
-        "that `bv_decide` and `omega` did not prove. Replace each `sorry` with a proof, put this".into(),
+        "that `bv_decide` and `omega` did not prove. Replace each `sorry` with a proof, put this"
+            .into(),
         format!("file next to `{base}`, and add `(proof lean {fname} NAME)`"),
-        "to each lemma; `nocompiler-rel lemmas FILE.lem --lean-check` checks the statements. -/".into(),
+        "to each lemma; `nocompiler-rel lemmas FILE.lem --lean-check` checks the statements. -/"
+            .into(),
         String::new(),
         "open NoCompiler".into(),
         String::new(),
@@ -736,12 +952,26 @@ fn write_slots(lemfile: &str, open: &[(String, String, Vec<String>)], tmp: &Path
 
 /// The lemmas' named Lean proofs: imports, the text stating each as `RelLemma.NAME`, the names.
 fn lemma_proofs(lemmas: &[rules::Lemma]) -> Result<(Vec<String>, String, Vec<String>), String> {
-    let Some(text) = rules::lean_check_file(lemmas)? else { return Ok((vec![], String::new(), vec![])) };
-    let imports = text.lines().filter(|l| l.starts_with("import ")).map(String::from).collect();
-    let body = text.lines().filter(|l| !l.starts_with("import ") && !l.starts_with("#print axioms")).collect::<Vec<_>>().join("\n");
+    let Some(text) = rules::lean_check_file(lemmas)? else {
+        return Ok((vec![], String::new(), vec![]));
+    };
+    let imports = text
+        .lines()
+        .filter(|l| l.starts_with("import "))
+        .map(String::from)
+        .collect();
+    let body = text
+        .lines()
+        .filter(|l| !l.starts_with("import ") && !l.starts_with("#print axioms"))
+        .collect::<Vec<_>>()
+        .join("\n");
     let names = text
         .lines()
-        .filter_map(|l| l.strip_prefix("theorem RelLemma.").and_then(|r| r.split_once(" :")).map(|(n, _)| n.to_string()))
+        .filter_map(|l| {
+            l.strip_prefix("theorem RelLemma.")
+                .and_then(|r| r.split_once(" :"))
+                .map(|(n, _)| n.to_string())
+        })
         .collect();
     Ok((imports, body, names))
 }
@@ -755,8 +985,17 @@ fn rules_valid(rs: &[RuleInfo]) -> String {
         .iter()
         .map(|r| {
             let args: Vec<String> = (0..r.nvars).map(|i| format!("(env {i})")).collect();
-            let hs: Vec<String> = r.hyps.iter().map(|(v, n)| format!("(h ({v}, {n}) (by simp))")).collect();
-            format!("  · intro env h; exact RelLemma.{} {} {}", r.name, args.join(" "), hs.join(" "))
+            let hs: Vec<String> = r
+                .hyps
+                .iter()
+                .map(|(v, n)| format!("(h ({v}, {n}) (by simp))"))
+                .collect();
+            format!(
+                "  · intro env h; exact RelLemma.{} {} {}",
+                r.name,
+                args.join(" "),
+                hs.join(" ")
+            )
         })
         .collect();
     format!(
@@ -794,7 +1033,11 @@ fn check_dagn(
         None => vec![],
     };
     let rs = rule_infos(&lemmas)?;
-    let proofs = if rs.iter().any(|r| r.named) { lemma_proofs(&lemmas)? } else { (vec![], String::new(), vec![]) };
+    let proofs = if rs.iter().any(|r| r.named) {
+        lemma_proofs(&lemmas)?
+    } else {
+        (vec![], String::new(), vec![])
+    };
     let mut auto = Vec::new();
     let mut open = Vec::new();
     let mut how = Map::new();
@@ -817,7 +1060,11 @@ fn check_dagn(
     if !rs.is_empty() {
         res.insert("lemma_proofs".into(), Value::Object(how));
     }
-    let slots = if open.is_empty() { None } else { Some(write_slots(o.lemmas.as_deref().unwrap(), &open, tmp)?) };
+    let slots = if open.is_empty() {
+        None
+    } else {
+        Some(write_slots(o.lemmas.as_deref().unwrap(), &open, tmp)?)
+    };
     if let Some(s) = &slots {
         res.insert("lemma_slots".into(), json!(s.to_string_lossy()));
     }
@@ -826,13 +1073,23 @@ fn check_dagn(
     if theorem && !rs.is_empty() {
         // the lemmas' proofs go before RelCheck's namespace; their imports at the top
         let mut imps: Vec<String> = Vec::new();
-        for i in proofs.0.iter().cloned().chain(if auto.is_empty() { vec![] } else { LEMMA_IMPORTS.map(String::from).to_vec() }) {
+        for i in proofs.0.iter().cloned().chain(if auto.is_empty() {
+            vec![]
+        } else {
+            LEMMA_IMPORTS.map(String::from).to_vec()
+        }) {
             if !imps.contains(&i) && !head.contains(&i) {
                 imps.push(i);
             }
         }
         let text = format!("{}\n\nopen NoCompiler\n\n{}", proofs.1, auto.join("\n"));
-        head = imps.join("\n") + "\n" + &head.replacen("namespace RelCheck", &format!("{text}\n\nnamespace RelCheck"), 1);
+        head = imps.join("\n")
+            + "\n"
+            + &head.replacen(
+                "namespace RelCheck",
+                &format!("{text}\n\nnamespace RelCheck"),
+                1,
+            );
     }
     let terms: Vec<&str> = rs.iter().map(|r| r.term.as_str()).collect();
     let mut body = head
@@ -874,7 +1131,10 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (PreN C) ⟨C.outs,
     let ok = lr.rc == 0 && errs.is_empty();
     if ok && theorem {
         let axs = axioms(&lr.out);
-        let bad = axs.as_ref().map(|a| bad_axioms(a, true, &["native_decide", "bv_decide"])).unwrap_or_default();
+        let bad = axs
+            .as_ref()
+            .map(|a| bad_axioms(a, true, &["native_decide", "bv_decide"]))
+            .unwrap_or_default();
         if axs.is_some() && bad.is_empty() {
             res.insert("dagn".into(), json!("proved"));
             res.insert("proof".into(), json!("partial"));
@@ -882,18 +1142,29 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (PreN C) ⟨C.outs,
             res.insert("module".into(), json!(f.to_string_lossy()));
             res.insert(
                 "pre".into(),
-                json!(format!("regions disjoint: [{}]; input bounds: [{}]", regs.join(", "), ins.join(", "))),
+                json!(format!(
+                    "regions disjoint: [{}]; input bounds: [{}]",
+                    regs.join(", "),
+                    ins.join(", ")
+                )),
             );
             return Ok(Some("proved"));
         }
         res.insert("dagn".into(), json!("failed"));
         res.insert(
             "dagn_error".into(),
-            json!(if bad.is_empty() { "no axioms line".to_string() } else { format!("unexpected axioms: {bad:?}") }),
+            json!(if bad.is_empty() {
+                "no axioms line".to_string()
+            } else {
+                format!("unexpected axioms: {bad:?}")
+            }),
         );
         return Ok(None);
     }
-    res.insert("dagn".into(), json!(if ok { "accepted" } else { "rejected" }));
+    res.insert(
+        "dagn".into(),
+        json!(if ok { "accepted" } else { "rejected" }),
+    );
     if ok {
         let names: Vec<&str> = open.iter().map(|x| x.0.as_str()).collect();
         res.insert(
@@ -917,11 +1188,14 @@ sext32, zext32, Bv.sll_bv, Bv.srl_bv, Bv.sra_bv, Bv.sll32_bv, Bv.srl32_bv, Bv.sr
 Bv.ror_bv, Bv.rol_bv, Bv.ror32_bv, Bv.rol32_bv";
 
 fn evp_simps() -> String {
-    ["var", "hv", "lit", "rop", "rwop", "uop", "sh", "shw", "ld", "b2w", "blit", "br", "bnot", "ite", "mvar", "st"]
-        .iter()
-        .map(|c| format!("Bv.evp_{c}"))
-        .collect::<Vec<_>>()
-        .join(", ")
+    [
+        "var", "hv", "lit", "rop", "rwop", "uop", "sh", "shw", "ld", "b2w", "blit", "br", "bnot",
+        "ite", "mvar", "st",
+    ]
+    .iter()
+    .map(|c| format!("Bv.evp_{c}"))
+    .collect::<Vec<_>>()
+    .join(", ")
 }
 
 /// The precondition of `--bv` on the entry registers: `--sext r`, `--range r:lo:hi` (signed).
@@ -937,16 +1211,30 @@ fn bv_pre(o: &Opts) -> Result<String, String> {
             return Err(format!("--range {x}: REG:LO:HI expected"));
         }
         let w = format!("((entryEnv s).w {})", reg(p[0])?);
-        facts.push(format!("(BitVec.ofInt 64 ({})).sle {w} = true", int0(p[1])?));
-        facts.push(format!("{w}.sle (BitVec.ofInt 64 ({})) = true", int0(p[2])?));
+        facts.push(format!(
+            "(BitVec.ofInt 64 ({})).sle {w} = true",
+            int0(p[1])?
+        ));
+        facts.push(format!(
+            "{w}.sle (BitVec.ofInt 64 ({})) = true",
+            int0(p[2])?
+        ));
     }
-    Ok(if facts.is_empty() { "True".into() } else { facts.join(" ∧ ") })
+    Ok(if facts.is_empty() {
+        "True".into()
+    } else {
+        facts.join(" ∧ ")
+    })
 }
 
 /// The number of top-level elements of a printed Lean list `[a, b, …]`.
 fn list_len(text: &str) -> usize {
     let t = text.trim();
-    let inner = t.strip_prefix('[').and_then(|r| r.strip_suffix(']')).unwrap_or("").trim();
+    let inner = t
+        .strip_prefix('[')
+        .and_then(|r| r.strip_suffix(']'))
+        .unwrap_or("")
+        .trim();
     if inner.is_empty() {
         return 0;
     }
@@ -963,9 +1251,22 @@ fn list_len(text: &str) -> usize {
     n
 }
 
-fn prove_bv(o: &Opts, l: &Side, r: &Side, outs: &[u8], tmp: &Path, res: &mut Map<String, Value>) -> Result<bool, String> {
+fn prove_bv(
+    o: &Opts,
+    l: &Side,
+    r: &Side,
+    outs: &[u8],
+    tmp: &Path,
+    res: &mut Map<String, Value>,
+) -> Result<bool, String> {
     let fuel = 4096;
-    let olist = format!("[{}]", outs.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", "));
+    let olist = format!(
+        "[{}]",
+        outs.iter()
+            .map(|x| x.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
     let head = header(l, r, false, "NoCompiler.Rel.BvEquiv");
     // pass 1: the explored paths, printed
     let mut pr = String::new();
@@ -989,16 +1290,23 @@ fn prove_bv(o: &Opts, l: &Side, r: &Side, outs: &[u8], tmp: &Path, res: &mut Map
         );
         return Ok(false);
     }
-    let mut paths: BTreeMap<&str, Vec<(String, String)>> = BTreeMap::from([("L", vec![]), ("R", vec![])]);
+    let mut paths: BTreeMap<&str, Vec<(String, String)>> =
+        BTreeMap::from([("L", vec![]), ("R", vec![])]);
     for line in lr.out.lines() {
         if let Some(rest) = line.strip_prefix("BVPATH ") {
             let (s, rest) = rest.split_at(1);
             if let Some((ot, ct)) = rest.trim_start().split_once(" @@ ") {
-                paths.get_mut(if s == "L" { "L" } else { "R" }).unwrap().push((ot.to_string(), ct.to_string()));
+                paths
+                    .get_mut(if s == "L" { "L" } else { "R" })
+                    .unwrap()
+                    .push((ot.to_string(), ct.to_string()));
             }
         }
     }
-    res.insert("bv_paths".into(), json!([paths["L"].len(), paths["R"].len()]));
+    res.insert(
+        "bv_paths".into(),
+        json!([paths["L"].len(), paths["R"].len()]),
+    );
     if paths["L"].is_empty() || paths["R"].is_empty() {
         res.insert("bv".into(), json!("not applicable"));
         return Ok(false);
@@ -1007,7 +1315,12 @@ fn prove_bv(o: &Opts, l: &Side, r: &Side, outs: &[u8], tmp: &Path, res: &mut Map
         for bad in ["Tm.hv", "Tm.st", "Tm.ld"] {
             if ot.contains(bad) || ct.contains(bad) {
                 res.insert("bv".into(), json!("not applicable"));
-                res.insert("bv_note".into(), json!(format!("a term the bit-vector translation does not cover: {bad}")));
+                res.insert(
+                    "bv_note".into(),
+                    json!(format!(
+                        "a term the bit-vector translation does not cover: {bad}"
+                    )),
+                );
                 return Ok(false);
             }
         }
@@ -1019,8 +1332,13 @@ fn prove_bv(o: &Opts, l: &Side, r: &Side, outs: &[u8], tmp: &Path, res: &mut Map
         for (k, (ot, ct)) in paths[s].iter().enumerate() {
             body += &format!("def o{s}{k} : List Tm := {ot}\ndef c{s}{k} : Path := {ct}\n");
         }
-        let items: Vec<String> = (0..paths[s].len()).map(|k| format!("(o{s}{k}, c{s}{k})")).collect();
-        body += &format!("def S{s} : List (List Tm × Path) := [{}]\n", items.join(", "));
+        let items: Vec<String> = (0..paths[s].len())
+            .map(|k| format!("(o{s}{k}, c{s}{k})"))
+            .collect();
+        body += &format!(
+            "def S{s} : List (List Tm × Path) := [{}]\n",
+            items.join(", ")
+        );
         body += &format!(
             "theorem explore{s} : exploreOut code{s} D{s} e{s} {fuel} {olist} = some S{s} := by native_decide\n"
         );
@@ -1040,9 +1358,20 @@ fn prove_bv(o: &Opts, l: &Side, r: &Side, outs: &[u8], tmp: &Path, res: &mut Map
         for (j, (_, cr)) in paths["R"].iter().enumerate() {
             let n = format!("pair_{i}_{j}");
             // the conditions through `evp` (Tm.rec: the kernel unfolds it cheaply)
-            let mut hs: Vec<String> =
-                (0..list_len(cl)).map(|k| format!("  have hL{k} := (Bv.B_evp _ _).symm.trans (hL _ {})", mem(k))).collect();
-            hs.extend((0..list_len(cr)).map(|k| format!("  have hR{k} := (Bv.B_evp _ _).symm.trans (hR _ {})", mem(k))));
+            let mut hs: Vec<String> = (0..list_len(cl))
+                .map(|k| {
+                    format!(
+                        "  have hL{k} := (Bv.B_evp _ _).symm.trans (hL _ {})",
+                        mem(k)
+                    )
+                })
+                .collect();
+            hs.extend((0..list_len(cr)).map(|k| {
+                format!(
+                    "  have hR{k} := (Bv.B_evp _ _).symm.trans (hR _ {})",
+                    mem(k)
+                )
+            }));
             body += &format!(
                 "theorem {n} (s : State) (hpre : pre s)
     (hL : Path.Holds (entryEnv s) cL{i}) (hR : Path.Holds (entryEnv s) cR{j}) :
@@ -1080,7 +1409,11 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR pre ⟨{olist}, 0�
 ",
         pat(nl),
         pat(nr),
-        names.iter().map(|n| format!("  · exact {n} s hpre hpL hpR")).collect::<Vec<_>>().join("\n")
+        names
+            .iter()
+            .map(|n| format!("  · exact {n} s hpre hpL hpR"))
+            .collect::<Vec<_>>()
+            .join("\n")
     );
     let f2 = tmp.join("Bv.lean");
     write(&f2, &(head + &body + "end RelCheck\n"))?;
@@ -1090,8 +1423,15 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR pre ⟨{olist}, 0�
     res.insert("bv_module".into(), json!(f2.to_string_lossy()));
     let errs = errors(&lr.out);
     let axs = axioms(&lr.out);
-    let bad = axs.as_ref().map(|a| bad_axioms(a, true, &["native_decide", "bv_decide"])).unwrap_or_default();
-    if lr.rc == 0 && errs.is_empty() && axs.as_ref().is_some_and(|a| !a.is_empty()) && bad.is_empty() {
+    let bad = axs
+        .as_ref()
+        .map(|a| bad_axioms(a, true, &["native_decide", "bv_decide"]))
+        .unwrap_or_default();
+    if lr.rc == 0
+        && errs.is_empty()
+        && axs.as_ref().is_some_and(|a| !a.is_empty())
+        && bad.is_empty()
+    {
         res.insert("bv".into(), json!("proved"));
         res.insert("proof".into(), json!("partial"));
         res.insert("mode".into(), json!("native"));
@@ -1101,11 +1441,17 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR pre ⟨{olist}, 0�
     }
     res.insert("bv".into(), json!("failed"));
     if let Some(e) = errs.first() {
-        res.insert("bv_error".into(), json!(e.chars().take(400).collect::<String>()));
+        res.insert(
+            "bv_error".into(),
+            json!(e.chars().take(400).collect::<String>()),
+        );
     } else if lr.rc == 124 || lr.rc == 143 {
         res.insert("bv_error".into(), json!("timed out (REL_BV_SECS)"));
     } else if !bad.is_empty() {
-        res.insert("bv_error".into(), json!(format!("unexpected axioms {bad:?}")));
+        res.insert(
+            "bv_error".into(),
+            json!(format!("unexpected axioms {bad:?}")),
+        );
     }
     Ok(false)
 }
@@ -1143,7 +1489,10 @@ fn zone_of(o: &Opts, l: &Side, r: &Side) -> u64 {
         if let Some((t, _, id)) = &s.export {
             let tail = t.split(&format!("def sig_{id} : Sig")).last().unwrap_or("");
             if let Some(i) = tail.find("stack := ") {
-                let n: String = tail[i + 9..].chars().take_while(|c| c.is_ascii_digit()).collect();
+                let n: String = tail[i + 9..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect();
                 if let Ok(n) = n.parse::<u64>() {
                     z = z.max(n);
                 }
@@ -1174,8 +1523,20 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
     let l = side(&o.left, "left", &tmp)?;
     let r = side(&o.right, "right", &tmp)?;
     let typed = l.export.is_some() && r.export.is_some();
-    let outs_v: Vec<u8> = o.outs.split(',').filter(|x| !x.trim().is_empty()).map(reg).collect::<Result<_, _>>()?;
-    let outs = format!("[{}]", outs_v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", "));
+    let outs_v: Vec<u8> = o
+        .outs
+        .split(',')
+        .filter(|x| !x.trim().is_empty())
+        .map(reg)
+        .collect::<Result<_, _>>()?;
+    let outs = format!(
+        "[{}]",
+        outs_v
+            .iter()
+            .map(|x| x.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
     let zone = zone_of(o, &l, &r);
     let mut res = Map::new();
     res.insert("left".into(), json!(format!("{}:{}", l.src, l.func)));
@@ -1184,7 +1545,10 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
     res.insert("dir".into(), json!(tmp.to_string_lossy()));
     if o.bv {
         let ok = prove_bv(o, &l, &r, &outs_v, &tmp, &mut res)?;
-        res.insert("verdict".into(), json!(if ok { "accept" } else { "reject" }));
+        res.insert(
+            "verdict".into(),
+            json!(if ok { "accept" } else { "reject" }),
+        );
         return Ok((res, if ok { 0 } else { 1 }));
     }
     // straight-line pairs: the DAG checker; for typed ones only on request (--dag) or when both
@@ -1196,7 +1560,10 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
             return Ok((res, 0));
         }
         let mut regs: Vec<String> = if !o.region.is_empty() {
-            o.region.iter().map(|x| region(x)).collect::<Result<_, _>>()?
+            o.region
+                .iter()
+                .map(|x| region(x))
+                .collect::<Result<_, _>>()?
         } else {
             sig_regions(&l).map(|x| x.0).unwrap_or_default()
         };
@@ -1204,13 +1571,23 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
             regs.push(format!("(2, -{zone}, {zone})"));
         }
         if let Some(got) = check_dagn(o, &l, &r, &outs, zone, &regs, &tmp, &mut res)? {
-            res.insert("verdict".into(), json!(if got == "proved" { "accept" } else { "accept (checker)" }));
+            res.insert(
+                "verdict".into(),
+                json!(if got == "proved" {
+                    "accept"
+                } else {
+                    "accept (checker)"
+                }),
+            );
             return Ok((res, 0));
         }
     }
     // the general (path-based) checker: not ported yet; relcheck.py continues from here
     res.insert("verdict".into(), json!("general"));
-    res.insert("sides".into(), json!({"L": side_json(&l), "R": side_json(&r)}));
+    res.insert(
+        "sides".into(),
+        json!({"L": side_json(&l), "R": side_json(&r)}),
+    );
     Ok((res, 3))
 }
 
@@ -1266,17 +1643,29 @@ mod tests {
 
     #[test]
     fn args() {
-        let a: Vec<String> = ["L.s:f", "R.s:f", "--outs", "a0,a1", "--range", "a2:-31:31", "--range=a1:0:31", "--bv", "--prove"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let a: Vec<String> = [
+            "L.s:f",
+            "R.s:f",
+            "--outs",
+            "a0,a1",
+            "--range",
+            "a2:-31:31",
+            "--range=a1:0:31",
+            "--bv",
+            "--prove",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         let o = parse_args(&a).unwrap();
         assert_eq!(o.left, "L.s:f");
         assert_eq!(o.outs, "a0,a1");
         assert_eq!(o.range, vec!["a2:-31:31", "a1:0:31"]);
         assert!(o.bv);
         assert!(parse_args(&["L.s".to_string()]).is_err());
-        assert!(parse_args(&["L.s".to_string(), "R.s".to_string(), "--bogus".to_string()]).is_err());
+        assert!(
+            parse_args(&["L.s".to_string(), "R.s".to_string(), "--bogus".to_string()]).is_err()
+        );
     }
 
     #[test]
@@ -1286,7 +1675,10 @@ mod tests {
         let axs = axioms(out).unwrap();
         assert_eq!(axs.len(), 3);
         assert!(bad_axioms(&axs, true, &["native_decide"]).is_empty());
-        assert_eq!(bad_axioms(&axs, false, &["native_decide"]), vec!["dagN_ok._native.native_decide.ax_1_1".to_string()]);
+        assert_eq!(
+            bad_axioms(&axs, false, &["native_decide"]),
+            vec!["dagN_ok._native.native_decide.ax_1_1".to_string()]
+        );
         assert!(!bad_axioms(&["sorryAx".to_string()], true, &["native_decide"]).is_empty());
         assert_eq!(list_len("[]"), 0);
         assert_eq!(list_len("[(a (b, c), true), (d, false)]"), 2);

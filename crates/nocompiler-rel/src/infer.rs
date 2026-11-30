@@ -10,9 +10,9 @@
 //! dropping the facts that are not inductive).
 
 use crate::emu::{Code, Mark, Mem, State, Stop};
-use std::collections::HashMap;
 use crate::linalg::solve;
 use nocompiler_rv::isa::Instr;
+use std::collections::HashMap;
 
 pub const ABI: [&str; 32] = [
     "zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2", "s0", "s1", "a0", "a1", "a2", "a3", "a4",
@@ -77,9 +77,17 @@ pub fn loops(code: &Code) -> Vec<Vec<u64>> {
     heads
         .iter()
         .map(|&h| {
-            let last = targets.iter().filter(|x| x.0 == h).map(|x| x.1).max().unwrap_or(h);
-            let mut ls: Vec<u64> =
-                leaders.iter().copied().filter(|&l| h < l && l <= last && code.contains(l)).collect();
+            let last = targets
+                .iter()
+                .filter(|x| x.0 == h)
+                .map(|x| x.1)
+                .max()
+                .unwrap_or(h);
+            let mut ls: Vec<u64> = leaders
+                .iter()
+                .copied()
+                .filter(|&l| h < l && l <= last && code.contains(l))
+                .collect();
             ls.sort();
             ls.dedup();
             let mut v = vec![h];
@@ -107,8 +115,8 @@ fn entry_state(rng: &mut Rng) -> [u64; 32] {
     regs[2] = 0x7fff_f000_0000 - 16 * rng.below(64);
     for reg in regs.iter_mut().take(18).skip(10) {
         *reg = match rng.below(4) {
-            0 | 1 => rng.below(13),                            // a small count
-            2 => 0x1000_0000 + rng.below(1 << 32) * 4096,      // a buffer
+            0 | 1 => rng.below(13),                       // a small count
+            2 => 0x1000_0000 + rng.below(1 << 32) * 4096, // a buffer
             _ => rng.below(200),
         };
     }
@@ -124,8 +132,15 @@ pub struct Differ {
     pub what: String,
 }
 
-pub fn runs(l: &Code, el: u64, r: &Code, er: u64, marks_l: &[u64], marks_r: &[u64], o: &Opts)
-    -> (Vec<Run>, Option<Differ>) {
+pub fn runs(
+    l: &Code,
+    el: u64,
+    r: &Code,
+    er: u64,
+    marks_l: &[u64],
+    marks_r: &[u64],
+    o: &Opts,
+) -> (Vec<Run>, Option<Differ>) {
     // the entry states, drawn in order (the result does not depend on the threads)
     let mut rng = Rng(o.seed | 1);
     let inputs: Vec<([u64; 32], u64)> = (0..o.runs * 8)
@@ -135,12 +150,20 @@ pub fn runs(l: &Code, el: u64, r: &Code, er: u64, marks_l: &[u64], marks_r: &[u6
         })
         .filter(|(regs, _)| !l.contains(regs[1]) && !r.contains(regs[1]))
         .collect();
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16);
+    let threads = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .min(16);
     let chunk = inputs.len().div_ceil(threads).max(1);
     let results: Vec<Result<Run, Option<Box<Differ>>>> = std::thread::scope(|sc| {
         let hs: Vec<_> = inputs
             .chunks(chunk)
-            .map(|part| sc.spawn(move || part.iter().map(|&(regs, seed)| one_run(l, el, r, er, marks_l, marks_r, o, regs, seed)).collect::<Vec<_>>()))
+            .map(|part| {
+                sc.spawn(move || {
+                    part.iter()
+                        .map(|&(regs, seed)| one_run(l, el, r, er, marks_l, marks_r, o, regs, seed))
+                        .collect::<Vec<_>>()
+                })
+            })
             .collect();
         hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
     });
@@ -167,12 +190,35 @@ pub fn runs(l: &Code, el: u64, r: &Code, er: u64, marks_l: &[u64], marks_r: &[u6
 /// One run of both functions from the same entry state: the run, or why it is not kept (a
 /// differing observation, or none when a side does not return).
 #[allow(clippy::too_many_arguments)]
-fn one_run(l: &Code, el: u64, r: &Code, er: u64, marks_l: &[u64], marks_r: &[u64], o: &Opts,
-    regs: [u64; 32], seed: u64) -> Result<Run, Option<Box<Differ>>> {
-    let mut sl = State { pc: el, regs, mem: Mem::new(seed) };
-    let mut sr = State { pc: er, regs, mem: Mem::new(seed) };
+fn one_run(
+    l: &Code,
+    el: u64,
+    r: &Code,
+    er: u64,
+    marks_l: &[u64],
+    marks_r: &[u64],
+    o: &Opts,
+    regs: [u64; 32],
+    seed: u64,
+) -> Result<Run, Option<Box<Differ>>> {
+    let mut sl = State {
+        pc: el,
+        regs,
+        mem: Mem::new(seed),
+    };
+    let mut sr = State {
+        pc: er,
+        regs,
+        mem: Mem::new(seed),
+    };
     let ret = regs[1];
-    let window = if o.zone > 0 { o.zone } else if o.zone_auto { 4096 } else { 0 };
+    let window = if o.zone > 0 {
+        o.zone
+    } else if o.zone_auto {
+        4096
+    } else {
+        0
+    };
     let (stl, vl) = sl.run(l, marks_l, 200_000, ret, regs[2], window);
     let (str_, vr) = sr.run(r, marks_r, 200_000, ret, regs[2], window);
     if !matches!(stl, Stop::Returned) || !matches!(str_, Stop::Returned) {
@@ -187,7 +233,11 @@ fn one_run(l: &Code, el: u64, r: &Code, er: u64, marks_l: &[u64], marks_r: &[u64
         })));
     }
     let sp = regs[2];
-    let zone = if o.zone_auto && o.zone == 0 { 4096 } else { o.zone };
+    let zone = if o.zone_auto && o.zone == 0 {
+        4096
+    } else {
+        o.zone
+    };
     let in_zone = |a: u64| sp.wrapping_sub(zone) <= a && a < sp;
     let same_mem = sl
         .mem
@@ -196,11 +246,21 @@ fn one_run(l: &Code, el: u64, r: &Code, er: u64, marks_l: &[u64], marks_r: &[u64
         .chain(sr.mem.written.keys())
         .all(|&a| in_zone(a) || sl.mem.byte(a) == sr.mem.byte(a));
     if !same_mem {
-        return Err(Some(Box::new(Differ { entry: regs, left: vec![], right: vec![], what: "memory".into() })));
+        return Err(Some(Box::new(Differ {
+            entry: regs,
+            left: vec![],
+            right: vec![],
+            what: "memory".into(),
+        })));
     }
     let mut log = std::mem::take(&mut sl.mem.log);
     log.extend(std::mem::take(&mut sr.mem.log));
-    Ok(Run { entry: regs, log, left: vl, right: vr })
+    Ok(Run {
+        entry: regs,
+        log,
+        left: vl,
+        right: vr,
+    })
 }
 
 /// The buffers the arguments point to, from the accesses of every run: for each argument
@@ -246,11 +306,18 @@ pub fn buffer_facts(bufs: &[(usize, u64, bool)], zone: u64) -> Vec<String> {
     for (i, &(q, l, w)) in bufs.iter().enumerate() {
         for &(q2, l2, w2) in &bufs[i + 1..] {
             if w || w2 {
-                out.push(format!("{a} + {l} <=u {b} || {b} + {l2} <=u {a}", a = ABI[q], b = ABI[q2]));
+                out.push(format!(
+                    "{a} + {l} <=u {b} || {b} + {l2} <=u {a}",
+                    a = ABI[q],
+                    b = ABI[q2]
+                ));
             }
         }
         if zone > 0 {
-            out.push(format!("{a} + {l} <=u sp - {zone} || sp <=u {a}", a = ABI[q]));
+            out.push(format!(
+                "{a} + {l} <=u sp - {zone} || sp <=u {a}",
+                a = ABI[q]
+            ));
         }
     }
     out
@@ -281,12 +348,16 @@ pub fn straight_cuts(rs: &[Run], zone: u64) -> Vec<(u64, u64, Vec<Sample>)> {
         let first: Vec<u64> = side(&rs[0]).iter().map(|m| m.pc).collect();
         first
             .into_iter()
-            .filter(|&p| rs.iter().all(|r| side(r).iter().filter(|m| m.pc == p).count() == 1))
+            .filter(|&p| {
+                rs.iter()
+                    .all(|r| side(r).iter().filter(|m| m.pc == p).count() == 1)
+            })
             .collect()
     };
     let pl_list = once(&|r: &Run| &r.left);
     let pr_list = once(&|r: &Run| &r.right);
-    let at = |marks: &Vec<Mark>, p: u64| -> Mark { marks.iter().find(|m| m.pc == p).unwrap().clone() };
+    let at =
+        |marks: &Vec<Mark>, p: u64| -> Mark { marks.iter().find(|m| m.pc == p).unwrap().clone() };
     let slots = |m: &Mark| -> Vec<u64> {
         let st: HashMap<u64, u8> = m.stack.iter().copied().collect();
         let mut v = Vec::new();
@@ -300,8 +371,13 @@ pub fn straight_cuts(rs: &[Run], zone: u64) -> Vec<(u64, u64, Vec<Sample>)> {
     // the values (over the runs) a side holds at a point: registers and 8-byte stack slots
     let values = |side: &dyn Fn(&Run) -> &Vec<Mark>, p: u64| -> Vec<Vec<u64>> {
         let ms: Vec<Mark> = rs.iter().map(|r| at(side(r), p)).collect();
-        let mut out: Vec<Vec<u64>> = (1..32).map(|q| ms.iter().map(|m| m.regs[q]).collect()).collect();
-        let common: Vec<u64> = slots(&ms[0]).into_iter().filter(|d| ms.iter().all(|m| slots(m).contains(d))).collect();
+        let mut out: Vec<Vec<u64>> = (1..32)
+            .map(|q| ms.iter().map(|m| m.regs[q]).collect())
+            .collect();
+        let common: Vec<u64> = slots(&ms[0])
+            .into_iter()
+            .filter(|d| ms.iter().all(|m| slots(m).contains(d)))
+            .collect();
         for d in common {
             out.push(
                 ms.iter()
@@ -314,7 +390,9 @@ pub fn straight_cuts(rs: &[Run], zone: u64) -> Vec<(u64, u64, Vec<Sample>)> {
         }
         out
     };
-    let outside = |side: &dyn Fn(&Run) -> &Vec<Mark>, p: u64| -> Vec<usize> { rs.iter().map(|r| at(side(r), p).outside).collect() };
+    let outside = |side: &dyn Fn(&Run) -> &Vec<Mark>, p: u64| -> Vec<usize> {
+        rs.iter().map(|r| at(side(r), p).outside).collect()
+    };
     let mut cuts = Vec::new();
     let step = 48;
     let mut from_r = 0;
@@ -328,7 +406,8 @@ pub fn straight_cuts(rs: &[Run], zone: u64) -> Vec<(u64, u64, Vec<Sample>)> {
             if outside(&|r: &Run| &r.right, pr) != lo {
                 continue;
             }
-            let rv: std::collections::HashSet<Vec<u64>> = values(&|r: &Run| &r.right, pr).into_iter().collect();
+            let rv: std::collections::HashSet<Vec<u64>> =
+                values(&|r: &Run| &r.right, pr).into_iter().collect();
             let n = lv.iter().filter(|v| rv.contains(*v)).count();
             if best.is_none_or(|(_, b)| n > b) {
                 best = Some((j, n));
@@ -393,7 +472,11 @@ pub struct Affine(pub Vec<(String, u64)>, pub u64);
 
 fn coef(c: u64) -> String {
     let s = c as i64;
-    if s.unsigned_abs() < 1 << 32 { s.to_string() } else { format!("0x{c:x}") }
+    if s.unsigned_abs() < 1 << 32 {
+        s.to_string()
+    } else {
+        format!("0x{c:x}")
+    }
 }
 
 impl Affine {
@@ -431,11 +514,15 @@ struct Feats {
 
 impl Feats {
     fn express(&self, y: &[u64]) -> Option<Affine> {
-        let rows: Vec<Vec<u64>> =
-            (0..y.len()).map(|i| self.cols.iter().map(|c| c[i]).collect()).collect();
+        let rows: Vec<Vec<u64>> = (0..y.len())
+            .map(|i| self.cols.iter().map(|c| c[i]).collect())
+            .collect();
         let x = solve(&rows, y)?;
         // a huge coefficient (e.g. an inverse modulo 2^64) is no useful relation: a variable then
-        if x.iter().skip(1).any(|&c| (c as i64).unsigned_abs() > 1 << 20) {
+        if x.iter()
+            .skip(1)
+            .any(|&c| (c as i64).unsigned_abs() > 1 << 20)
+        {
             return None;
         }
         let mut terms = Vec::new();
@@ -474,8 +561,14 @@ pub struct CutInv {
 /// The stack slots every sample has written: (distance below sp, width), aligned 8-, 4- or
 /// 1-byte pieces, and their values.
 fn slots_of(ms: &[&HashMap<u64, u8>]) -> Vec<(u64, u64, Vec<u64>)> {
-    let Some(first) = ms.first() else { return vec![] };
-    let mut common: Vec<u64> = first.keys().copied().filter(|d| ms.iter().all(|m| m.contains_key(d))).collect();
+    let Some(first) = ms.first() else {
+        return vec![];
+    };
+    let mut common: Vec<u64> = first
+        .keys()
+        .copied()
+        .filter(|d| ms.iter().all(|m| m.contains_key(d)))
+        .collect();
     common.sort();
     let has = |d: u64| common.binary_search(&d).is_ok();
     let mut out = Vec::new();
@@ -517,7 +610,10 @@ fn stride_rank(ss: &[Sample], col: &dyn Fn(&Sample) -> u64) -> u32 {
 }
 
 pub fn invariant(ss: &[Sample], pl: u64, pr: u64, kl: usize, kr: usize, prefix: &str) -> CutInv {
-    let mut f = Feats { names: vec!["1".into()], cols: vec![vec![1; ss.len()]] };
+    let mut f = Feats {
+        names: vec!["1".into()],
+        cols: vec![vec![1; ss.len()]],
+    };
     for r in 1..32 {
         f.names.push(ABI[r].into());
         f.cols.push(ss.iter().map(|s| s.e[r]).collect());
@@ -592,8 +688,9 @@ pub fn invariant(ss: &[Sample], pl: u64, pr: u64, kl: usize, kr: usize, prefix: 
     // candidate facts: comparisons of the variables with each other and the argument registers,
     // kept when true in every sample
     let mut facts = Vec::new();
-    let args: Vec<(String, Vec<u64>)> =
-        (10..18).map(|r| (ABI[r].to_string(), ss.iter().map(|s| s.e[r]).collect())).collect();
+    let args: Vec<(String, Vec<u64>)> = (10..18)
+        .map(|r| (ABI[r].to_string(), ss.iter().map(|s| s.e[r]).collect()))
+        .collect();
     for (v, xs) in &var_vals {
         if xs.iter().all(|&x| x != 0) {
             facts.push(format!("{v} != 0"));
@@ -610,7 +707,19 @@ pub fn invariant(ss: &[Sample], pl: u64, pr: u64, kl: usize, kr: usize, prefix: 
             }
         }
     }
-    CutInv { pl, pr, kl, kr, vars, regs_l, regs_r, slots_l, slots_r, base_r, facts }
+    CutInv {
+        pl,
+        pr,
+        kl,
+        kr,
+        vars,
+        regs_l,
+        regs_r,
+        slots_l,
+        slots_r,
+        base_r,
+        facts,
+    }
 }
 
 impl CutInv {
@@ -667,9 +776,16 @@ pub fn infer(l: &Code, el: u64, r: &Code, er: u64, o: &Opts) -> (Vec<String>, Op
     // a run where the functions disagree: report it (a counterexample, unless the input breaks
     // a precondition the sampling does not know)
     let note = differ.map(|d| {
-        let args: Vec<String> = (10..18).map(|q| format!("{}={:#x}", ABI[q], d.entry[q])).collect();
+        let args: Vec<String> = (10..18)
+            .map(|q| format!("{}={:#x}", ABI[q], d.entry[q]))
+            .collect();
         if d.what == "results" {
-            format!("# differs on {}: left {:x?} right {:x?}\n", args.join(" "), d.left, d.right)
+            format!(
+                "# differs on {}: left {:x?} right {:x?}\n",
+                args.join(" "),
+                d.left,
+                d.right
+            )
         } else {
             format!("# differs on {}: memory\n", args.join(" "))
         }
@@ -699,7 +815,14 @@ pub fn infer(l: &Code, el: u64, r: &Code, er: u64, o: &Opts) -> (Vec<String>, Op
             inv.facts.clear(); // in straight-line code the comparisons are coincidences of the samples
             text += &inv.text();
         }
-        return (if text == head { vec![head] } else { vec![text, head] }, note);
+        return (
+            if text == head {
+                vec![head]
+            } else {
+                vec![text, head]
+            },
+            note,
+        );
     }
     let head = if o.zone == 0 && o.zone_auto {
         let deep = rs
@@ -716,7 +839,8 @@ pub fn infer(l: &Code, el: u64, r: &Code, er: u64, o: &Opts) -> (Vec<String>, Op
     let mut out = Vec::new();
     // one cut per loop pair; choices: the heads first, then other points of the bodies
     for (kl, kr) in [(1, 1), (2, 1), (1, 2)] {
-        let mut choices: Vec<Vec<(u64, u64)>> = vec![ll.iter().zip(&lr).map(|(a, b)| (a[0], b[0])).collect()];
+        let mut choices: Vec<Vec<(u64, u64)>> =
+            vec![ll.iter().zip(&lr).map(|(a, b)| (a[0], b[0])).collect()];
         for (i, (a, b)) in ll.iter().zip(&lr).enumerate() {
             for &x in a {
                 for &y in b {
@@ -734,7 +858,11 @@ pub fn infer(l: &Code, el: u64, r: &Code, er: u64, o: &Opts) -> (Vec<String>, Op
             for (i, &(pl, pr)) in choice.iter().enumerate() {
                 match pair(&rs, pl, pr, kl, kr) {
                     Some(ss) => {
-                        let prefix = if choice.len() > 1 { format!("v{}_", i + 1) } else { "v".into() };
+                        let prefix = if choice.len() > 1 {
+                            format!("v{}_", i + 1)
+                        } else {
+                            "v".into()
+                        };
                         text += "\n";
                         text += &invariant(&ss, pl, pr, kl, kr, &prefix).text();
                     }

@@ -39,7 +39,9 @@ pub struct SigPre {
 impl SigPre {
     /// The regions a byte range `[off, off + w)` from register `r` lies in.
     fn region_of(&self, r: u8, off: u64, w: u64) -> Option<&(u8, u64, u64, bool)> {
-        self.regions.iter().find(|&&(rr, o, n, _)| rr == r && off >= o && off.checked_add(w).is_some_and(|e| e <= o + n))
+        self.regions.iter().find(|&&(rr, o, n, _)| {
+            rr == r && off >= o && off.checked_add(w).is_some_and(|e| e <= o + n)
+        })
     }
     /// Do the `wa` bytes at register `ra` + `oa` and the `wb` bytes at `rb` + `ob` miss each
     /// other, by the signature? (Both inside capabilities of distinct registers, one of them
@@ -48,7 +50,9 @@ impl SigPre {
         if ra == rb {
             return false;
         }
-        let below_sp = |o: u64, w: u64| (o as i64) < 0 && (o as i64).checked_add(w as i64).is_some_and(|e| e <= 0);
+        let below_sp = |o: u64, w: u64| {
+            (o as i64) < 0 && (o as i64).checked_add(w as i64).is_some_and(|e| e <= 0)
+        };
         match (ra, rb) {
             (2, _) => below_sp(oa, wa) && self.region_of(rb, ob, wb).is_some(),
             (_, 2) => below_sp(ob, wb) && self.region_of(ra, oa, wa).is_some(),
@@ -124,8 +128,19 @@ pub fn of_sig(s: &Sig) -> SigPre {
         if c.guard != Formula::True {
             continue;
         }
-        let CapKind::Bytes { base, len, mode, fields, .. } = &c.kind else { continue };
-        let (Some((p, off)), true) = (var_plus(base), len.terms.is_empty()) else { continue };
+        let CapKind::Bytes {
+            base,
+            len,
+            mode,
+            fields,
+            ..
+        } = &c.kind
+        else {
+            continue;
+        };
+        let (Some((p, off)), true) = (var_plus(base), len.terms.is_empty()) else {
+            continue;
+        };
         let Some(&r) = reg_of.get(&p) else { continue };
         if off < 0 || len.konst <= 0 {
             continue;
@@ -149,7 +164,11 @@ pub fn of_sig(s: &Sig) -> SigPre {
 pub fn from_asm(src: &str, name: Option<&str>) -> Result<SigPre, String> {
     let prog = nocompiler_typed::asm::parse(src).map_err(|e| format!("{e:?}"))?;
     let (ss, line) = match name {
-        Some(n) => prog.sigs.iter().find(|(s, _)| s.name == n).ok_or(format!("no signature for {n}"))?,
+        Some(n) => prog
+            .sigs
+            .iter()
+            .find(|(s, _)| s.name == n)
+            .ok_or(format!("no signature for {n}"))?,
         None => prog.sigs.first().ok_or("no signature")?,
     };
     let mut names = nocompiler_typed::lin::Names::default();
