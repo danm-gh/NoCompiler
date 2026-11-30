@@ -268,4 +268,88 @@ theorem bounds_hold (s0 : State) {T : Tab} {B : Inputs} (hw : wfTabN T B = true)
       exact Nat.div_le_div_right (lb x)
     | _ => simp only [atomBound]; exact toNat_le_top _
 
+/-! ## Part 2: building atoms, overflows and carries -/
+
+theorem sumN_perm (v : Nat → Word) {a b : List (Nat × Word)} (h : a.Perm b) : sumN v a = sumN v b :=
+  (h.map _).sum_nat
+
+theorem sumC_perm {a b : List Word} (h : a.Perm b) : sumC a = sumC b := (h.map _).sum_nat
+
+theorem sumN_append (v : Nat → Word) (a b : List (Nat × Word)) : sumN v (a ++ b) = sumN v a + sumN v b := by
+  simp [sumN]
+
+theorem sumC_append (a b : List Word) : sumC (a ++ b) = sumC a + sumC b := by
+  simp [sumC]
+
+/-- The carry of `q + d` as overflows of their words. -/
+theorem carry_ovf (v : Nat → Word) (q d : L) :
+    Dag.carryW (q.eval v) (d.eval v) =
+      ovfW v (q.t ++ d.t) (cwords q ++ cwords d) - ovfW v q.t (cwords q) - ovfW v d.t (cwords d) := by
+  simp only [ovfW, sumN_append, sumC_append]
+  generalize hQ : sumN v q.t + sumC (cwords q) = Q
+  generalize hD : sumN v d.t + sumC (cwords d) = D
+  have hq : (q.eval v).toNat = Q % 2 ^ 64 := by rw [lin_toNat, hQ]
+  have hd : (d.eval v).toNat = D % 2 ^ 64 := by rw [lin_toNat, hD]
+  have e : sumN v q.t + sumN v d.t + (sumC (cwords q) + sumC (cwords d)) = Q + D := by omega
+  rw [e, ← ofNat_sub_sub (carry_nat Q D).2, ← (carry_nat Q D).1]
+  simp only [Dag.carryW, hq, hd, bool64]
+  split
+  · rename_i h; simp only [decide_eq_true_eq] at h
+    rw [show (Q % 2 ^ 64 + D % 2 ^ 64) / 2 ^ 64 = 1 by
+      have := Nat.mod_lt Q (Nat.two_pow_pos 64); have := Nat.mod_lt D (Nat.two_pow_pos 64); omega]; rfl
+  · rename_i h; simp only [decide_eq_true_eq] at h
+    rw [show (Q % 2 ^ 64 + D % 2 ^ 64) / 2 ^ 64 = 0 by omega]; rfl
+
+
+section
+variable (s0 : State) {F : Tab} {B : Inputs} (hw : wfTabN F B = true)
+  (hb : ∀ i, (vals s0 F i).toNat ≤ bndAt F i)
+include hw
+
+theorem mkAtom_spec (ds : DS) (a : Atom) :
+    Prefix ds.tab (mkAtom B ds a).1.tab ∧
+      (Prefix (mkAtom B ds a).1.tab F → (mkAtom B ds a).2.eval (vals s0 F) = a.eval s0 (vals s0 F)) := by
+  obtain ⟨hp, hi⟩ := intern_spec B ds a
+  refine ⟨hp, fun hF => ?_⟩
+  simp only [mkAtom, eval_atom]
+  cases he : (intern B ds a).1.tab[(intern B ds a).2]? with
+  | none => rw [he] at hi; cases hi
+  | some e =>
+    rw [he] at hi
+    simp only [Option.map_some, Option.some.injEq] at hi
+    rw [vals_spec s0 hw (hF _ _ he), hi]
+
+include hb in
+theorem mkOvf_spec (ds : DS) (es : List (Nat × Word)) (cs : List Word) :
+    Prefix ds.tab (mkOvf B ds es cs).1.tab ∧
+      (Prefix (mkOvf B ds es cs).1.tab F → (mkOvf B ds es cs).2.eval (vals s0 F) = ovfW (vals s0 F) es cs) := by
+  unfold mkOvf
+  split
+  · rename_i hlt
+    refine ⟨Prefix.refl _, fun hF => ?_⟩
+    have := sumN_le_min (vals s0 F) ds.tab (le_bndAt hb hF) es
+    simp only [eval_const, ovfW]
+    rw [Nat.div_eq_of_lt (by omega)]; rfl
+  · obtain ⟨hp, he⟩ := mkAtom_spec s0 hw ds (.ovf (sortEs es) (sortCs cs))
+    refine ⟨hp, fun hF => ?_⟩
+    rw [he hF]
+    simp only [Atom.eval, ovfW, sortEs, sortCs]
+    rw [sumN_perm (vals s0 F) (List.mergeSort_perm _ _), sumC_perm (List.mergeSort_perm _ _)]
+
+include hb in
+theorem mkCarry_spec (ds : DS) (q d : L) :
+    Prefix ds.tab (mkCarry B ds q d).1.tab ∧
+      (Prefix (mkCarry B ds q d).1.tab F →
+        (mkCarry B ds q d).2.eval (vals s0 F) = Dag.carryW (q.eval (vals s0 F)) (d.eval (vals s0 F))) := by
+  unfold mkCarry
+  obtain ⟨h1, e1⟩ := mkOvf_spec s0 hw hb ds (q.t ++ d.t) (cwords q ++ cwords d)
+  obtain ⟨h2, e2⟩ := mkOvf_spec s0 hw hb (mkOvf B ds (q.t ++ d.t) (cwords q ++ cwords d)).1 q.t (cwords q)
+  obtain ⟨h3, e3⟩ := mkOvf_spec s0 hw hb
+    (mkOvf B (mkOvf B ds (q.t ++ d.t) (cwords q ++ cwords d)).1 q.t (cwords q)).1 d.t (cwords d)
+  refine ⟨h1.trans (h2.trans h3), fun hF => ?_⟩
+  simp only [eval_sub]
+  rw [e1 (h2.trans (h3.trans hF)), e2 (h3.trans hF), e3 hF, carry_ovf]
+
+end
+
 end NoCompiler.Rel.DagN
