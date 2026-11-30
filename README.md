@@ -64,44 +64,14 @@ python3 lean/scripts/kernelcheck.py --checker target/release/nocompiler-typed ex
 # {"function": "sum", "result": "proved", "seconds": 9.5, "axioms": ["propext", "Classical.choice", "Quot.sound"], ...}
 ```
 
-**c. Relational checker** (formally verified): proves that a rewrite of a function — by a compiler, a superoptimizer or an AI agent — computes the same thing as the original, on the machine code.
+**c. Relational checker** (formally verified): proves that a rewrite of a function, by a compiler, a superoptimizer or an LLM, computes the same as the original machine code.
 
 ```sh
 lean/scripts/relcheck.py examples/rel/sum.s examples/rel/sum_endptr.s --prove
-# {"verdict": "accept", "proof": "total", "kernel_seconds": 15.0, ...}
-lean/scripts/relcheck.py examples/rel/sum.s examples/rel/sum_wrong.s
-# {"verdict": "reject", "why": ["... both return; differing result registers [10] ..."]}
+# {"verdict": "accept", "proof": "total", ...}
 ```
 
-The loop invariant relating the two loops is inferred (untrusted) and checked by the kernel; with the two type checks, `total_equiv` says both functions terminate, stay memory safe, and return the same results with the same memory. See [docs/typed/relational.md](docs/typed/relational.md).
-
-**Equivalence workflow.** Checking a rewrite has two layers:
-
-* **What is proved.** A Lean theorem `PartialEquiv` about the two linked machine-code images, over the same RV64 semantics as the type system. Any two finished runs from the same entry state that satisfies the precondition end with equal result registers and equal memory outside the stack zone. The precondition comes from the `#:` signature, or from `--sext`/`--range`/`--region`.
-  * With two accepted signatures, `total_equiv` adds termination and memory safety.
-  * The extra trust is `native_decide` and, where used, `bv_decide` and the Lean proofs of rewrite lemmas.
-* **Fast check while optimizing** (Rust, untrusted, milliseconds). It covers straight-line code and forward branches, using normal forms, rewrite lemmas and SMT:
-
-  ```sh
-  cargo build --release -p nocompiler-rel
-  nocompiler-rel check --left L.elf:ENTRY:SIZE --right R.elf:ENTRY:SIZE --outs 10 --sig L.s:fn   # "equal" / "not shown equal"
-  ```
-
-  `crates/nocompiler-rel/tests/fiat.sh` and `tests/tflm.sh` show it on Fiat-Crypto, TFLite Micro and libfixmath.
-* **The theorem** (Lean). `relcheck.py` (front end: `nocompiler-rel prove`) picks the checker:
-  * the shared-graph checker for straight-line code, with `--lemmas FILE.lem` for rewrite lemmas;
-  * symbolic execution plus `bv_decide` for loop-free code with branches (`--bv`);
-  * certificates with loop invariants for loops.
-
-  ```sh
-  lean/scripts/relcheck.py examples/rel/fiat/w25519.O3.s:mul25519 examples/rel/fiat/sh13.s:mul25519 \
-      --outs '' --lemmas examples/rel/lemmas/preshift13.lem          # {"verdict": "accept", ...}
-  lean/scripts/relcheck.py examples/rel/tflm/requant_O3.s:MultiplyByQuantizedMultiplier \
-      examples/rel/tflm/requant_branchless.s:MultiplyByQuantizedMultiplier \
-      --outs a0 --bv --sext a0,a1,a2 --range a2:-31:31               # a theorem by bv_decide
-  ```
-
-Details: [docs/typed/relational.md](docs/typed/relational.md), and the short paper [docs/nocompiler-rel-short-paper.pdf](docs/nocompiler-rel-short-paper.pdf).
+See [docs/typed/relational.md](docs/typed/relational.md) and the short paper [docs/nocompiler-rel-short-paper.pdf](docs/nocompiler-rel-short-paper.pdf).
 
 More: [docs/typed/rust-checker.md](docs/typed/rust-checker.md), [docs/typed/lean-checker.md](docs/typed/lean-checker.md), the musl trial in [docs/typed/musl-trial.md](docs/typed/musl-trial.md).
 
