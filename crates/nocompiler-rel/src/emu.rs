@@ -15,6 +15,10 @@ pub struct Mem {
     /// The entry sp and the window below it whose writes are kept apart (the stack slots).
     pub window: (u64, u64),
     pub stack: std::collections::BTreeMap<u64, u8>,
+    /// Every access: address, width, whether a store.
+    pub log: Vec<(u64, u64, bool)>,
+    /// The stores outside the stack window so far: (address, width, value).
+    pub outside: Vec<(u64, u64, u64)>,
 }
 
 fn mix(mut x: u64) -> u64 {
@@ -27,7 +31,8 @@ fn mix(mut x: u64) -> u64 {
 
 impl Mem {
     pub fn new(seed: u64) -> Mem {
-        Mem { seed, written: HashMap::new(), window: (0, 0), stack: Default::default() }
+        Mem { seed, written: HashMap::new(), window: (0, 0), stack: Default::default(), log: Vec::new(),
+              outside: Vec::new() }
     }
     pub fn byte(&self, a: u64) -> u8 {
         match self.written.get(&a) {
@@ -39,6 +44,10 @@ impl Mem {
         (0..w).fold(0u64, |acc, i| acc | (self.byte(a.wrapping_add(i)) as u64) << (8 * i))
     }
     pub fn write(&mut self, a: u64, w: u64, v: u64) {
+        let d0 = self.window.0.wrapping_sub(a);
+        if !(1..=self.window.1).contains(&d0) {
+            self.outside.push((a, w, v));
+        }
         for i in 0..w {
             let x = a.wrapping_add(i);
             let b = (v >> (8 * i)) as u8;
@@ -84,6 +93,8 @@ pub struct State {
 pub struct Mark {
     pub pc: u64,
     pub regs: [u64; 32],
+    /// How many stores outside the stack were made before it.
+    pub outside: usize,
     /// Stack bytes written so far, by distance below the entry sp.
     pub stack: Vec<(u64, u8)>,
 }
@@ -100,6 +111,10 @@ fn sext(v: u64, bits: u32) -> u64 {
 }
 fn sx32(v: u64) -> u64 {
     sext(v & 0xffff_ffff, 32)
+}
+
+pub fn rop_pub(op: ROp, x: u64, y: u64) -> u64 {
+    rop(op, x, y)
 }
 
 fn rop(op: ROp, x: u64, y: u64) -> u64 {
@@ -265,6 +280,7 @@ impl State {
             Instr::Load(op, rd, rs1, imm) => {
                 let a = self.get(rs1).wrapping_add(imm.signed() as u64);
                 let w = op.width();
+                self.mem.log.push((a, w, false));
                 let v = self.mem.read(a, w);
                 let v = match op {
                     LdOp::Lb => sext(v, 8),
@@ -284,6 +300,7 @@ impl State {
                     StOp::Sd => 8,
                 };
                 let v = self.get(rs2);
+                self.mem.log.push((a, w, true));
                 self.mem.write(a, w, v);
             }
             Instr::IOp(op, rd, rs1, imm) => {
@@ -348,7 +365,7 @@ impl State {
                 return (Stop::Abandoned, seen);
             }
             if marks.contains(&self.pc) {
-                seen.push(Mark { pc: self.pc, regs: self.regs, stack: self.mem.stack.iter().map(|(a, b)| (*a, *b)).collect() });
+                seen.push(Mark { pc: self.pc, regs: self.regs, outside: self.mem.outside.len(), stack: self.mem.stack.iter().map(|(a, b)| (*a, *b)).collect() });
             }
             if !self.step(code) {
                 return (Stop::Abandoned, seen);

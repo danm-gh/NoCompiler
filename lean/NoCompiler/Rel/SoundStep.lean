@@ -57,6 +57,22 @@ theorem Side.Rep.set {ρ : Env} {tr : List Event} {σ : Side} {s : State}
     have : (σ.set rd t).mem = σ.mem := by unfold Side.set; split <;> rfl
     rw [this]; simp [hm]
 
+/-- A register's term replaced by one with the same value. -/
+theorem Side.Rep.replace {ρ : Env} {tr : List Event} {σ : Side} {s : State} (h : σ.Rep ρ tr s)
+    (rd : Reg) (t : Tm) (ht : t.W ρ = (σ.get rd).W ρ) : (σ.set rd t).Rep ρ tr s := by
+  obtain ⟨hp, hx, htr, hreg, hm⟩ := h
+  have hpc : (σ.set rd t).pc = σ.pc := by unfold Side.set; split <;> rfl
+  have hmem : (σ.set rd t).mem = σ.mem := by unfold Side.set; split <;> rfl
+  refine ⟨by rw [hpc]; exact hp, hx, htr, ?_, by rw [hmem]; exact hm⟩
+  intro r
+  rw [Side.get_set]
+  by_cases h0 : r = 0
+  · rw [if_pos h0]; have := hreg r; rw [this]; simp [Side.get, h0]
+  · rw [if_neg h0]
+    by_cases h1 : r = rd
+    · rw [if_pos h1, ht, ← h1]; exact hreg r
+    · rw [if_neg h1]; exact hreg r
+
 theorem Side.Rep.setPc {ρ : Env} {tr : List Event} {σ : Side} {s : State} (h : σ.Rep ρ tr s)
     (p : Word) : ({ σ with pc := some p } : Side).Rep ρ tr (s.setPc p) := by
   obtain ⟨_, hx, ht, hreg, hm⟩ := h

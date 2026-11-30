@@ -178,14 +178,39 @@ def pushLit (t : Tm) (b : Bool) (P : Path) : Path :=
   let l := litOf (norm t)
   (l.1, if b then l.2 else !l.2) :: P
 
+/-- The variables a term mentions (entry registers, cut variables, registers at a cut). -/
+def leaves : Tm → List Tm
+  | .var i => [.var i]
+  | .hv s r => [.hv s r]
+  | .rop _ a b | .rwop _ a b | .br _ a b | .ld _ a b => leaves a ++ leaves b
+  | .uop _ a | .sh _ a _ | .shw _ a _ | .b2w a | .bnot a => leaves a
+  | .ite c a b | .st _ c a b => leaves c ++ leaves a ++ leaves b
+  | _ => []
+
+/-- A conditional literal (a disjunction, once encoded). -/
+def isIteLit (q : Tm × Bool) : Bool :=
+  match q.1 with
+  | .ite .. => true
+  | _ => false
+
+/-- Some conjunction holds literal by literal: first under the plain literals of the path (the
+    disjunctive ones only slow the arithmetic down, and the cases that matter have been split),
+    then under all of them. -/
+def provesConj (dec : Path → Tm → Option Bool) (P : Path) (cs : List (List Tm)) : Bool :=
+  (cs.any fun conj => conj.all fun l => dec (P.filter (!isIteLit ·)) (norm l) == some true) ||
+    (cs.any fun conj => conj.all fun l => dec P (norm l) == some true)
+
 /-- One of the conjunctions `cs` holds under `P`: literal by literal, or by cases on a conditional
     literal of the path (`ite c x y = b`: `c` and `x = b`, or `¬c` and `y = b`). Each query is
     then small: the cases are split here, not by the arithmetic's branches. -/
 def provesCases (dec : Path → Tm → Option Bool) : Nat → Path → List (List Tm) → Bool
-  | 0, P, cs => cs.any fun conj => conj.all fun l => dec P (norm l) == some true
+  | 0, P, cs => provesConj dec P cs
   | n + 1, P, cs =>
-    (cs.any fun conj => conj.all fun l => dec P (norm l) == some true) ||
-    match P.find? (fun q => match q.1 with | .ite .. => true | _ => false) with
+    provesConj dec P cs ||
+    -- split on a conditional literal that shares atoms with the goal (the others are irrelevant)
+    let goal := cs.flatten.flatMap leaves
+    match P.find? (fun q => (match q.1 with | .ite .. => true | _ => false) &&
+        (leaves q.1).any (goal.contains ·)) with
     | some (.ite c x y, b) =>
       let P' := P.erase (.ite c x y, b)
       provesCases dec n (pushLit c true (pushLit x b P')) cs &&
@@ -339,8 +364,9 @@ def checkPair (X : Cert) (cr : List (Nat × Tm)) (σL σR : Side) (P : Path) : B
   | _, _ => false
 
 def cfgL (X : Cert) (c : Code) (D : Dom) : Cfg :=
-  ⟨c, D, (X.cuts.filter (!·.retL)).map (fun C => (C.pcL, C.kL)), dec⟩
-def cfgR (X : Cert) (c : Code) (D : Dom) : Cfg := ⟨c, D, X.cuts.map (fun C => (C.pcR, C.kR)), dec⟩
+  ⟨c, D, (X.cuts.filter (!·.retL)).map (fun C => (C.pcL, C.kL)), dec, resolveP dec⟩
+def cfgR (X : Cert) (c : Code) (D : Dom) : Cfg :=
+  ⟨c, D, X.cuts.map (fun C => (C.pcR, C.kR)), dec, resolveP dec⟩
 
 /-- One side of a segment: its paths to the next points, or, when it waits, where it is. -/
 def sideRun (K : Cfg) (fuel : Nat) (step : Bool) (σ : Side) (P : Path) : Option (List (Side × Path)) :=

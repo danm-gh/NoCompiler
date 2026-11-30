@@ -87,6 +87,8 @@ pub fn loops(code: &Code) -> Vec<Vec<u64>> {
 /// One accepted run: the entry registers and the states at the marked points of each side.
 pub struct Run {
     pub entry: [u64; 32],
+    /// The accesses of both sides.
+    pub log: Vec<(u64, u64, bool)>,
     pub left: Vec<Mark>,
     pub right: Vec<Mark>,
 }
@@ -119,70 +121,134 @@ pub struct Differ {
 
 pub fn runs(l: &Code, el: u64, r: &Code, er: u64, marks_l: &[u64], marks_r: &[u64], o: &Opts)
     -> (Vec<Run>, Option<Differ>) {
+    // the entry states, drawn in order (the result does not depend on the threads)
     let mut rng = Rng(o.seed | 1);
+    let inputs: Vec<([u64; 32], u64)> = (0..o.runs * 8)
+        .map(|_| {
+            let regs = entry_state(&mut rng);
+            (regs, rng.next())
+        })
+        .filter(|(regs, _)| !l.contains(regs[1]) && !r.contains(regs[1]))
+        .collect();
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16);
+    let chunk = inputs.len().div_ceil(threads).max(1);
+    let results: Vec<Result<Run, Option<Box<Differ>>>> = std::thread::scope(|sc| {
+        let hs: Vec<_> = inputs
+            .chunks(chunk)
+            .map(|part| sc.spawn(move || part.iter().map(|&(regs, seed)| one_run(l, el, r, er, marks_l, marks_r, o, regs, seed)).collect::<Vec<_>>()))
+            .collect();
+        hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
     let mut out = Vec::new();
-    let mut differ: Option<Differ> = None;
-    for _ in 0..o.runs * 8 {
-        if out.len() >= o.runs {
-            break;
-        }
-        let regs = entry_state(&mut rng);
-        // the return address must not be code of either function
-        if l.contains(regs[1]) || r.contains(regs[1]) {
-            continue;
-        }
-        let seed = rng.next();
-        let mut sl = State { pc: el, regs, mem: Mem::new(seed) };
-        let mut sr = State { pc: er, regs, mem: Mem::new(seed) };
-        let ret = regs[1];
-        let window = if o.zone > 0 { o.zone } else if o.zone_auto { 4096 } else { 0 };
-        let (stl, vl) = sl.run(l, marks_l, 200_000, ret, regs[2], window);
-        let (str_, vr) = sr.run(r, marks_r, 200_000, ret, regs[2], window);
-        let dbg = std::env::var("REL_DEBUG").is_ok();
-        if !matches!(stl, Stop::Returned) || !matches!(str_, Stop::Returned) {
-            if dbg {
-                eprintln!("run abandoned: left {} right {} (pc {:x} {:x})", matches!(stl, Stop::Returned),
-                    matches!(str_, Stop::Returned), sl.pc, sr.pc);
+    let mut differ = None;
+    for res in results {
+        match res {
+            Ok(run) => {
+                if out.len() < o.runs {
+                    out.push(run)
+                }
             }
-            continue;
+            Err(Some(d)) => {
+                if differ.is_none() {
+                    differ = Some(*d)
+                }
+            }
+            Err(None) => {}
         }
-        if o.outs.iter().any(|&q| sl.regs[q] != sr.regs[q]) {
-            if dbg {
-                eprintln!("results differ");
-            }
-            if differ.is_none() {
-                differ = Some(Differ {
-                    entry: regs,
-                    left: o.outs.iter().map(|&q| sl.regs[q]).collect(),
-                    right: o.outs.iter().map(|&q| sr.regs[q]).collect(),
-                    what: "results".into(),
-                });
-            }
-            continue;
-        }
-        let sp = regs[2];
-        let zone = if o.zone_auto && o.zone == 0 { 4096 } else { o.zone };
-        let in_zone = |a: u64| sp.wrapping_sub(zone) <= a && a < sp;
-        let same_mem = sl
-            .mem
-            .written
-            .keys()
-            .chain(sr.mem.written.keys())
-            .all(|&a| in_zone(a) || sl.mem.byte(a) == sr.mem.byte(a));
-        if !same_mem {
-            if dbg {
-                let bad: Vec<u64> = sl.mem.written.keys().chain(sr.mem.written.keys())
-                    .filter(|&&a| !in_zone(a) && sl.mem.byte(a) != sr.mem.byte(a)).map(|a| sp.wrapping_sub(*a)).take(4).collect();
-                eprintln!("memory differs (below sp by {bad:?})");
-            }
-            if differ.is_none() {
-                differ = Some(Differ { entry: regs, left: vec![], right: vec![], what: "memory".into() });
-            }
-            continue;
-        }
-        out.push(Run { entry: regs, left: vl, right: vr });
     }
     (out, differ)
+}
+
+/// One run of both functions from the same entry state: the run, or why it is not kept (a
+/// differing observation, or none when a side does not return).
+#[allow(clippy::too_many_arguments)]
+fn one_run(l: &Code, el: u64, r: &Code, er: u64, marks_l: &[u64], marks_r: &[u64], o: &Opts,
+    regs: [u64; 32], seed: u64) -> Result<Run, Option<Box<Differ>>> {
+    let mut sl = State { pc: el, regs, mem: Mem::new(seed) };
+    let mut sr = State { pc: er, regs, mem: Mem::new(seed) };
+    let ret = regs[1];
+    let window = if o.zone > 0 { o.zone } else if o.zone_auto { 4096 } else { 0 };
+    let (stl, vl) = sl.run(l, marks_l, 200_000, ret, regs[2], window);
+    let (str_, vr) = sr.run(r, marks_r, 200_000, ret, regs[2], window);
+    if !matches!(stl, Stop::Returned) || !matches!(str_, Stop::Returned) {
+        return Err(None);
+    }
+    if o.outs.iter().any(|&q| sl.regs[q] != sr.regs[q]) {
+        return Err(Some(Box::new(Differ {
+            entry: regs,
+            left: o.outs.iter().map(|&q| sl.regs[q]).collect(),
+            right: o.outs.iter().map(|&q| sr.regs[q]).collect(),
+            what: "results".into(),
+        })));
+    }
+    let sp = regs[2];
+    let zone = if o.zone_auto && o.zone == 0 { 4096 } else { o.zone };
+    let in_zone = |a: u64| sp.wrapping_sub(zone) <= a && a < sp;
+    let same_mem = sl
+        .mem
+        .written
+        .keys()
+        .chain(sr.mem.written.keys())
+        .all(|&a| in_zone(a) || sl.mem.byte(a) == sr.mem.byte(a));
+    if !same_mem {
+        return Err(Some(Box::new(Differ { entry: regs, left: vec![], right: vec![], what: "memory".into() })));
+    }
+    let mut log = std::mem::take(&mut sl.mem.log);
+    log.extend(std::mem::take(&mut sr.mem.log));
+    Ok(Run { entry: regs, log, left: vl, right: vr })
+}
+
+/// The buffers the arguments point to, from the accesses of every run: for each argument
+/// register, the extent accessed from it (accesses at most 64 KiB above it, outside the stack)
+/// and whether it is written.
+pub fn buffers(rs: &[Run], zone: u64) -> Vec<(usize, u64, bool)> {
+    let mut ext: HashMap<usize, (u64, bool)> = HashMap::new();
+    for run in rs {
+        let sp = run.entry[2];
+        for &(a, w, st) in &run.log {
+            if sp.wrapping_sub(a) <= zone.max(4096) && a < sp {
+                continue; // the stack
+            }
+            if a < 0x1000_0000 {
+                continue; // not in the buffers the sampling allocates (a small pointer value)
+            }
+            let owner = (10..18)
+                .filter(|&q| run.entry[q] >= 0x1000_0000 && a.wrapping_sub(run.entry[q]) < 1 << 16)
+                .min_by_key(|&q| a.wrapping_sub(run.entry[q]));
+            if let Some(q) = owner {
+                let e = ext.entry(q).or_insert((0, false));
+                e.0 = e.0.max(a.wrapping_sub(run.entry[q]) + w);
+                e.1 |= st;
+            }
+        }
+    }
+    let mut v: Vec<(usize, u64, bool)> = ext.into_iter().map(|(q, (l, w))| (q, l, w)).collect();
+    v.sort();
+    v
+}
+
+/// Entry facts for the buffers: they do not wrap, a written one misses every other one and the
+/// stack. They become the theorem's precondition (for untyped functions: the caller passes
+/// separate buffers).
+pub fn buffer_facts(bufs: &[(usize, u64, bool)], zone: u64) -> Vec<String> {
+    let mut out = Vec::new();
+    if zone > 0 && !bufs.is_empty() {
+        out.push(format!("{zone} <=u sp")); // the stack region does not wrap
+    }
+    for &(q, l, _) in bufs {
+        out.push(format!("{} <u {} + {}", ABI[q], ABI[q], l)); // the end does not wrap
+    }
+    for (i, &(q, l, w)) in bufs.iter().enumerate() {
+        for &(q2, l2, w2) in &bufs[i + 1..] {
+            if w || w2 {
+                out.push(format!("{a} + {l} <=u {b} || {b} + {l2} <=u {a}", a = ABI[q], b = ABI[q2]));
+            }
+        }
+        if zone > 0 {
+            out.push(format!("{a} + {l} <=u sp - {zone} || sp <=u {a}", a = ABI[q]));
+        }
+    }
+    out
 }
 
 /// A paired sample at a cut: entry registers, left and right registers.
@@ -196,6 +262,97 @@ pub struct Sample {
     pub sr: HashMap<u64, u8>,
     pub run: usize,
     pub visit: usize,
+}
+
+/// Cut points for straight-line code: a left point about every 48 instructions, paired with the
+/// right point, after the previous one, that holds the most of the left point's values (in a
+/// register or a stack slot, equal in every run) and has made the same stores outside the stack.
+pub fn straight_cuts(rs: &[Run], zone: u64) -> Vec<(u64, u64, Vec<Sample>)> {
+    if rs.len() < 3 {
+        return vec![];
+    }
+    // the points every run visits exactly once, in the order of the first run
+    let once = |side: &dyn Fn(&Run) -> &Vec<Mark>| -> Vec<u64> {
+        let first: Vec<u64> = side(&rs[0]).iter().map(|m| m.pc).collect();
+        first
+            .into_iter()
+            .filter(|&p| rs.iter().all(|r| side(r).iter().filter(|m| m.pc == p).count() == 1))
+            .collect()
+    };
+    let pl_list = once(&|r: &Run| &r.left);
+    let pr_list = once(&|r: &Run| &r.right);
+    let at = |marks: &Vec<Mark>, p: u64| -> Mark { marks.iter().find(|m| m.pc == p).unwrap().clone() };
+    let slots = |m: &Mark| -> Vec<u64> {
+        let st: HashMap<u64, u8> = m.stack.iter().copied().collect();
+        let mut v = Vec::new();
+        for d in (8..=zone).step_by(8) {
+            if (0..8).all(|i| st.contains_key(&(d - i))) {
+                v.push(d);
+            }
+        }
+        v
+    };
+    // the values (over the runs) a side holds at a point: registers and 8-byte stack slots
+    let values = |side: &dyn Fn(&Run) -> &Vec<Mark>, p: u64| -> Vec<Vec<u64>> {
+        let ms: Vec<Mark> = rs.iter().map(|r| at(side(r), p)).collect();
+        let mut out: Vec<Vec<u64>> = (1..32).map(|q| ms.iter().map(|m| m.regs[q]).collect()).collect();
+        let common: Vec<u64> = slots(&ms[0]).into_iter().filter(|d| ms.iter().all(|m| slots(m).contains(d))).collect();
+        for d in common {
+            out.push(
+                ms.iter()
+                    .map(|m| {
+                        let st: HashMap<u64, u8> = m.stack.iter().copied().collect();
+                        (0..8).fold(0u64, |acc, i| acc | (st[&(d - i)] as u64) << (8 * i))
+                    })
+                    .collect(),
+            );
+        }
+        out
+    };
+    let outside = |side: &dyn Fn(&Run) -> &Vec<Mark>, p: u64| -> Vec<usize> { rs.iter().map(|r| at(side(r), p).outside).collect() };
+    let mut cuts = Vec::new();
+    let step = 48;
+    let mut from_r = 0;
+    let mut k = step;
+    while k + 8 < pl_list.len() {
+        let pl = pl_list[k];
+        let lv: Vec<Vec<u64>> = values(&|r: &Run| &r.left, pl);
+        let lo = outside(&|r: &Run| &r.left, pl);
+        let mut best: Option<(usize, usize)> = None;
+        for (j, &pr) in pr_list.iter().enumerate().skip(from_r) {
+            if outside(&|r: &Run| &r.right, pr) != lo {
+                continue;
+            }
+            let rv: std::collections::HashSet<Vec<u64>> = values(&|r: &Run| &r.right, pr).into_iter().collect();
+            let n = lv.iter().filter(|v| rv.contains(*v)).count();
+            if best.is_none_or(|(_, b)| n > b) {
+                best = Some((j, n));
+            }
+        }
+        if let Some((j, _)) = best {
+            let pr = pr_list[j];
+            let ss: Vec<Sample> = rs
+                .iter()
+                .enumerate()
+                .map(|(ri, run)| {
+                    let (a, b) = (at(&run.left, pl), at(&run.right, pr));
+                    Sample {
+                        e: run.entry,
+                        l: a.regs,
+                        r: b.regs,
+                        sl: a.stack.iter().copied().collect(),
+                        sr: b.stack.iter().copied().collect(),
+                        run: ri,
+                        visit: 0,
+                    }
+                })
+                .collect();
+            cuts.push((pl, pr, ss));
+            from_r = j + 1;
+        }
+        k += step;
+    }
+    cuts
 }
 
 /// The samples of the cut (pl, pr) at ratio (kl, kr), if every run reaches it as often on both
@@ -272,6 +429,10 @@ impl Feats {
         let rows: Vec<Vec<u64>> =
             (0..y.len()).map(|i| self.cols.iter().map(|c| c[i]).collect()).collect();
         let x = solve(&rows, y)?;
+        // a huge coefficient (e.g. an inverse modulo 2^64) is no useful relation: a variable then
+        if x.iter().skip(1).any(|&c| (c as i64).unsigned_abs() > 1 << 20) {
+            return None;
+        }
         let mut terms = Vec::new();
         let mut k = 0;
         for (j, c) in x.iter().enumerate() {
@@ -488,9 +649,6 @@ pub fn infer(l: &Code, el: u64, r: &Code, er: u64, o: &Opts) -> (Vec<String>, Op
         o.outs.iter().map(|&q| ABI[q]).collect::<Vec<_>>().join(" "),
         o.zone
     );
-    if ll.is_empty() && lr.is_empty() {
-        return (vec![head], None);
-    }
     if ll.len() != lr.len() {
         if std::env::var("REL_DEBUG").is_ok() {
             eprintln!("loops differ: {ll:x?} {lr:x?}");
@@ -498,6 +656,7 @@ pub fn infer(l: &Code, el: u64, r: &Code, er: u64, o: &Opts) -> (Vec<String>, Op
         return (vec![], None);
     }
     let marks_l: Vec<u64> = ll.iter().flatten().copied().collect();
+    let loop_free = ll.is_empty() && lr.is_empty();
     let marks_r: Vec<u64> = lr.iter().flatten().copied().collect();
     let (rs, differ) = runs(l, el, r, er, &marks_l, &marks_r, o);
     // a run where the functions disagree: report it (a counterexample, unless the input breaks
@@ -515,6 +674,25 @@ pub fn infer(l: &Code, el: u64, r: &Code, er: u64, o: &Opts) -> (Vec<String>, Op
     }
     if rs.is_empty() {
         return (vec![], note);
+    }
+    let zone_used = if o.zone > 0 { o.zone } else { 0 };
+    let mut head = head;
+    for f in buffer_facts(&buffers(&rs, zone_used), zone_used) {
+        head += &format!("pre {f}\n");
+    }
+    if loop_free {
+        // straight-line code: cut points in the middle, matched by the values both sides hold
+        let all_l: Vec<u64> = (l.lo..l.hi).step_by(4).collect();
+        let all_r: Vec<u64> = (r.lo..r.hi).step_by(4).collect();
+        let (rs2, _) = runs(l, el, r, er, &all_l, &all_r, o);
+        let mut text = head.clone();
+        for (i, (pl, pr, ss)) in straight_cuts(&rs2, o.zone).into_iter().enumerate() {
+            text += "\n";
+            let mut inv = invariant(&ss, pl, pr, 1, 1, &format!("c{}_", i + 1));
+            inv.facts.clear(); // in straight-line code the comparisons are coincidences of the samples
+            text += &inv.text();
+        }
+        return (if text == head { vec![head] } else { vec![text, head] }, note);
     }
     let head = if o.zone == 0 && o.zone_auto {
         let deep = rs

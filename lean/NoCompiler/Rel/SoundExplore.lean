@@ -99,7 +99,25 @@ theorem arrive_sound {K : Cfg} {ρ : Env} {tr : List Event} {sf : State}
       · exact (hk _ _ _ _ h s n hr hP (by simp [hp]) hrun).mono (fun _ h => h) (by omega)
     · exact (hk _ _ _ _ h s n hr hP (by simp [hp]) hrun).mono (fun _ h => h) (by omega)
 
-theorem explore_sound (K : Cfg) (hdec : DecSound K.dec) {ρ : Env} {tr : List Event}
+/-- The load simplifier keeps a load's value under the path. -/
+def LdSound (f : Path → LdOp → Tm → Tm → Tm) : Prop :=
+  ∀ ρ P op m a, P.Holds ρ → (f P op m a).eval ρ = (Tm.ld op m a).eval ρ
+
+theorem refineLoad_rep {K : Cfg} (hld : LdSound K.ldf) {ρ : Env} {tr : List Event} {P : Path}
+    (hP : P.Holds ρ) {i : Instr} {σ σ' : Side} {s : State} (h : σ'.Rep ρ tr s) :
+    (refineLoad K P i σ σ').Rep ρ tr s := by
+  cases i with
+  | load op rd rs1 off =>
+    simp only [refineLoad]
+    by_cases he : (σ'.get rd == nf (.ld op σ.mem (nf (.rop .add (σ.get rs1) (.lit (off.signExtend 64)))))) = true
+    · rw [if_pos he]
+      apply h.replace
+      have e := eq_of_beq he
+      rw [e, Tm.W, Tm.W, hld ρ P op _ _ hP, nf_eval]
+    · rw [if_neg he]; exact h
+  | _ => exact h
+
+theorem explore_sound (K : Cfg) (hdec : DecSound K.dec) (hld : LdSound K.ldf) {ρ : Env} {tr : List Event}
     (hra : aligned (ρ.w 1) 4) {sf : State} :
     ∀ fuel cnt σ P outs, explore K fuel cnt σ P = some outs → ∀ s n, σ.Rep ρ tr s →
       P.Holds ρ → σ.pc.isSome → RunN K.c K.D n s sf → Reached K ρ tr outs n sf s := by
@@ -136,7 +154,7 @@ theorem explore_sound (K : Cfg) (hdec : DecSound K.dec) {ρ : Env} {tr : List Ev
           cases R with
           | stuck => cases h
           | dead => exact hcov.elim
-          | next σ' => exact (arrive_sound hk h hcov hP hrun').pre hdm hst0
+          | next σ' => exact (arrive_sound hk h (refineLoad_rep hld hP hcov) hP hrun').pre hdm hst0
           | fork cnd t f =>
             simp only at h
             split at h

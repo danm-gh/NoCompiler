@@ -99,6 +99,9 @@ structure Cfg where
   D : Dom
   cuts : List (Word × Nat)
   dec : Path → Tm → Option Bool
+  /-- A loaded value, simplified under the path (e.g. read through the stores the path shows it
+      misses); its value must be the load's (`LdSound`). -/
+  ldf : Path → LdOp → Tm → Tm → Tm := fun _ op m a => nf (.ld op m a)
 
 def bump (cnt : List (Word × Nat)) (p : Word) (m : Nat) : List (Word × Nat) := (p, m) :: cnt
 
@@ -115,6 +118,14 @@ def arrive (K : Cfg) (k : List (Word × Nat) → Side → Path → Option (List 
       if n ≤ m then some [(σ, P)] else k (bump cnt p m) σ P
     | none => k cnt σ P
 
+/-- After a load: the loaded register as `K.ldf` writes it (when it holds the step's term). -/
+def refineLoad (K : Cfg) (P : Path) (i : Instr) (σ σ' : Side) : Side :=
+  match i with
+  | .load op rd rs1 off =>
+    let a := nf (.rop .add (σ.get rs1) (.lit (off.signExtend 64)))
+    if σ'.get rd == nf (.ld op σ.mem a) then σ'.set rd (K.ldf P op σ.mem a) else σ'
+  | _ => σ'
+
 /-- Every path from `σ` to a return or a cut point, with the conditions it took; `none` if a
     path leaves the code region elsewhere, needs an unsupported instruction or runs out of fuel. -/
 def explore (K : Cfg) : Nat → List (Word × Nat) → Side → Path → Option (List (Side × Path))
@@ -130,7 +141,7 @@ def explore (K : Cfg) : Nat → List (Word × Nat) → Side → Path → Option 
           match symStep pc i σ with
           | .stuck => none
           | .dead => some []
-          | .next σ' => arrive K (explore K fuel) cnt σ' P
+          | .next σ' => arrive K (explore K fuel) cnt (refineLoad K P i σ σ') P
           | .fork cnd t f =>
             match K.dec P cnd with
             | some true => arrive K (explore K fuel) cnt t P

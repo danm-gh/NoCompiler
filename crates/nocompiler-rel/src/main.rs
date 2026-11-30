@@ -1,12 +1,13 @@
 //! nocompiler-rel: propose relational certificates for two RISC-V functions.
 //!
-//!     nocompiler-rel infer --left L.elf:ENTRY:SIZE --right R.elf:ENTRY:SIZE
+//!     nocompiler-rel infer|check --left L.elf:ENTRY:SIZE --right R.elf:ENTRY:SIZE
 //!                          [--outs 10,11] [--zone N | --zone-auto] [--runs N] [--seed S]
 //!
 //! Prints candidate certificates in the text notation of lean/scripts/relcert.py, best first,
 //! separated by lines `---`. Nothing printed is trusted: lean/scripts/relcheck.py has the Lean
 //! checker decide (docs/typed/relational.md).
 
+mod check;
 mod emu;
 mod infer;
 mod linalg;
@@ -32,13 +33,15 @@ fn side(spec: &str) -> Result<(Code, u64), String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) != Some("infer") {
+    let cmd = args.first().cloned().unwrap_or_default();
+    if cmd != "infer" && cmd != "check" {
         eprintln!("usage: nocompiler-rel infer --left L.elf:ENTRY:SIZE --right R.elf:ENTRY:SIZE [--outs 10,11] [--zone N] [--runs N] [--seed S]");
         return ExitCode::from(2);
     }
     let mut left = None;
     let mut right = None;
     let mut o = infer::Opts { outs: vec![10], zone: 0, zone_auto: false, runs: 48, seed: 0x9e3779b97f4a7c15 };
+    let mut bound: Option<u64> = None;
     let mut i = 1;
     while i < args.len() {
         let v = args.get(i + 1).cloned().unwrap_or_default();
@@ -53,6 +56,7 @@ fn main() -> ExitCode {
                 continue;
             }
             "--runs" => o.runs = v.parse().unwrap_or(48),
+            "--bound" => bound = u64::from_str_radix(v.trim_start_matches("0x"), 16).ok(),
             "--seed" => o.seed = v.parse().unwrap_or(o.seed),
             a => {
                 eprintln!("unknown argument {a}");
@@ -72,6 +76,15 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if cmd == "check" {
+        let t = std::time::Instant::now();
+        let v = check::check(&cl, el, &cr, er, &o.outs, o.zone, bound);
+        println!("{} ({} atoms, {} values, {:?})", if v.equal { "equal" } else { "not shown equal" }, v.atoms, v.lins, t.elapsed());
+        for r in &v.reasons {
+            println!("  {r}");
+        }
+        return if v.equal { ExitCode::SUCCESS } else { ExitCode::from(1) };
+    }
     let (cands, note) = infer::infer(&cl, el, &cr, er, &o);
     if let Some(n) = note {
         eprint!("{n}");

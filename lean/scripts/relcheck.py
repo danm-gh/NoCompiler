@@ -28,6 +28,16 @@ and, when both sides are typed,
                               and agree on the observed registers and memory)
 
 followed by `#print axioms`. Prints one JSON line with the verdicts and timings.
+
+Straight-line pairs (no branch or jump but the final `ret`, untyped) go to the shared-graph
+checker (`Rel.Dag`) first: one module proves, by native_decide,
+
+    theorem dag_ok : dagCheck codeL DL eL codeR DR eR C = true
+    theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (RegionsOk C.regions) obs
+
+where the precondition is that the regions (`--region REG:OFF:LEN`, plus the stack zone
+`sp:-zone:zone`) are pairwise disjoint at entry. When it fails, the general checker runs.
+`--no-dag` skips it.
 """
 import argparse
 import json
@@ -209,6 +219,64 @@ def run_lean(path, native):
     return r.returncode, out, round(time.time() - t0, 1)
 
 
+RET = 0x00008067  # jalr x0, 0(ra)
+
+
+def straight(s):
+    """No branch or jump in the function but `ret` (the DAG checker's fragment)."""
+    lo = (s["entry"] - s["base"]) // 4
+    for w in s["words"][lo:lo + s["size"] // 4]:
+        if (w & 0x7f) in (0x63, 0x6f) or ((w & 0x7f) == 0x67 and w != RET):
+            return False
+    return True
+
+
+def region(text):
+    r, off, n = text.split(":")
+    return f"({reg(r)}, {int(off, 0)}, {int(n, 0)})"
+
+
+def prove_dag(a, L, R, outs, zone, tmp, result):
+    """The shared-graph checker and its theorem (`Rel.Dag.dag_sound`), natively. Updates `result`."""
+    regs = [region(x) for x in a.region]
+    if zone:
+        regs.append(f"(2, -{zone}, {zone})")
+    dec = "decide +kernel" if a.kernel else "native_decide"
+    head = header(L, R, False).replace("import NoCompiler.Rel.InferTyped", "import NoCompiler.Rel.DagSound")
+    body = head + f"""open NoCompiler.Rel.Dag
+
+def C : DagCert := {{ outs := {outs}, zone := {zone}, regions := [{', '.join(regs)}] }}
+
+theorem dag_ok : dagCheck codeL DL eL codeR DR eR C = true := by {dec}
+
+/-- Any two finished runs from the same entry state, where the regions are disjoint, end
+    observably equal (results `outs`, memory outside the stack zone). -/
+theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (RegionsOk C.regions) ⟨C.outs, C.zone⟩ :=
+  dag_sound dag_ok
+#print axioms partial_equiv
+end RelCheck
+"""
+    f = os.path.join(tmp, "Dag.lean")
+    open(f, "w", encoding="utf-8").write(body)
+    rc, out, secs = run_lean(f, native=not a.kernel)
+    axs = re.findall(r"depends on axioms: \[([^\]]*)\]", out)
+    errs = [l for l in out.splitlines() if re.search(r":\d+:\d+: error", l)]
+    std = {"propext", "Classical.choice", "Quot.sound"}
+    if not a.kernel:
+        std |= {"Lean.ofReduceBool", "Lean.trustCompiler"}
+    def allowed(x):
+        return x in std or (not a.kernel and re.fullmatch(r"[\w.']+\._native\.native_decide\.ax_\d+_\d+", x))
+    good = rc == 0 and not errs and axs and all(allowed(x.strip()) for ax in axs for x in ax.split(",") if x.strip())
+    result["dag_seconds"] = secs
+    result["dag"] = "proved" if good else "failed"
+    if good:
+        result.update(proof="partial", mode="kernel" if a.kernel else "native", module=f,
+                      pre=f"regions disjoint: [{', '.join(regs)}]")
+    elif errs:
+        result["dag_error"] = errs[0]
+    return good
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("left")
@@ -236,6 +304,10 @@ def main():
     ap.add_argument("--no-cap", action="store_true",
                     help="do not use the separation of the capabilities")
     ap.add_argument("--keep", help="keep the generated files in this directory")
+    ap.add_argument("--region", action="append", default=[],
+                    help="REG:OFF:LEN, a region the DAG checker's precondition declares disjoint from the "
+                         "others (e.g. a0:0:40); the stack zone is added")
+    ap.add_argument("--no-dag", action="store_true", help="do not try the straight-line (DAG) checker")
     a = ap.parse_args()
 
     tmp = a.keep or tempfile.mkdtemp(prefix="relcheck-")
@@ -376,6 +448,12 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
         if errs:
             result["error"] = errs[0]
         return good
+
+    if not a.no_dag and not a.cert and not typed and straight(L) and straight(R):
+        if prove_dag(a, L, R, outs, zone, tmp, result):
+            result["verdict"] = "accept"
+            print(json.dumps(result))
+            return 0
 
     given = None
     if a.cert:

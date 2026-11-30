@@ -637,11 +637,11 @@ def text_to_cert(src, outs=None, zone=None, labelsL=None, labelsR=None):
     def cut_lean(C):
         return ("{ " + f"pcL := 0x{C['pcL']:x}#64, pcR := 0x{C['pcR']:x}#64, kL := {C['kL']}, kR := {C['kR']}, "
                 f"vars := {lst(C['vars'], str)}, mem := {C['mem']}, "
-                f"regsL := {lst(C['regsL'], lambda q: f'({q[0]}, {lean(q[1])})')}, "
-                f"regsR := {lst(C['regsR'], lambda q: f'({q[0]}, {lean(q[1])})')}, "
-                f"facts := {lst(C['facts'], lean)}, "
-                f"slotsL := {lst(C['slotsL'], lambda q: f'({lean(q[0])}, {q[1]}, {lean(q[2])})')}, "
-                f"slotsR := {lst(C['slotsR'], lambda q: f'({lean(q[0])}, {q[1]}, {lean(q[2])})')}, "
+                f"regsL := {lst(C['regsL'], lambda q: f'(({q[0]} : Reg), ({lean(q[1])} : Tm))')}, "
+                f"regsR := {lst(C['regsR'], lambda q: f'(({q[0]} : Reg), ({lean(q[1])} : Tm))')}, "
+                f"facts := {lst(C['facts'], lambda t: f'({lean(t)} : Tm)')}, "
+                f"slotsL := {lst(C['slotsL'], lambda q: f'(({lean(q[0])} : Tm), {q[1]}, ({lean(q[2])} : Tm))')}, "
+                f"slotsR := {lst(C['slotsR'], lambda q: f'(({lean(q[0])} : Tm), {q[1]}, ({lean(q[2])} : Tm))')}, "
                 f"baseR := {str(C['baseR']).lower()}, baseC := {str(C['baseC']).lower()}, "
                 f"retL := {str(C['retL']).lower()}, stepL := {str(C['stepL']).lower()}, "
                 f"stepR := {str(C['stepR']).lower()}, "
@@ -650,7 +650,8 @@ def text_to_cert(src, outs=None, zone=None, labelsL=None, labelsR=None):
 
     outs = c["outs"] if c["outs"] is not None else [10]
     zone = c["zone"] if c["zone"] is not None else 0
-    return ("{ " + f"outs := {lst(outs, str)}, zone := {zone}, pre := {lst(c['pre'], lean)}, "
+    typed = lambda t: f"({lean(t)} : Tm)"  # long list literals lose the expected type
+    return ("{ " + f"outs := {lst(outs, str)}, zone := {zone}, pre := {lst(c['pre'], typed)}, "
             f"cuts := {lst(c['cuts'], cut_lean)} " + "}")
 
 

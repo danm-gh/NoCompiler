@@ -265,7 +265,7 @@ theorem pushLit_holds {ρ : Env} {P : Path} (hP : P.Holds ρ) {t : Tm} {b : Bool
 
 theorem provesCases_sound {dec : Path → Tm → Option Bool} (hdec : DecSound dec) {ρ : Env} :
     ∀ n P cs, provesCases dec n P cs = true → P.Holds ρ → ∃ conj ∈ cs, ∀ l ∈ conj, l.B ρ = true := by
-  have direct : ∀ (P : Path) (cs : List (List Tm)), P.Holds ρ →
+  have direct0 : ∀ (P : Path) (cs : List (List Tm)), P.Holds ρ →
       (cs.any fun conj => conj.all fun l => dec P (norm l) == some true) = true →
       ∃ conj ∈ cs, ∀ l ∈ conj, l.B ρ = true := by
     intro P cs hP h
@@ -273,6 +273,13 @@ theorem provesCases_sound {dec : Path → Tm → Option Bool} (hdec : DecSound d
     refine ⟨conj, hc, fun l hl => ?_⟩
     have := hdec ρ P _ true (by simpa using List.all_eq_true.1 hall l hl) hP
     rwa [norm_B] at this
+  have direct : ∀ (P : Path) (cs : List (List Tm)), P.Holds ρ → provesConj dec P cs = true →
+      ∃ conj ∈ cs, ∀ l ∈ conj, l.B ρ = true := by
+    intro P cs hP h
+    unfold provesConj at h
+    rcases Bool.or_eq_true_iff.1 h with h | h
+    · exact direct0 _ cs (fun q hq => hP q (List.mem_filter.1 hq).1) h
+    · exact direct0 P cs hP h
   intro n
   induction n with
   | zero => intro P cs h hP; exact direct P cs hP h
@@ -562,7 +569,10 @@ def Cert.Uni (X : Cert) (cL : Code) (DL : Dom) (cR : Code) (DR : Dom) (eR : Word
     (∀ u, Steps cR DR (s.setPc eR) u → u.pc = C.pcR → u.exit = none →
       ∀ f ∈ C.uniR, uniOk true f = true → f.B (uniEnv true s u) = true)
 
-theorem sideRun_sound (K : Cfg) (hdec : DecSound K.dec) {ρ : Env} {tr : List Event}
+theorem resolveP_ld {dec : Path → Tm → Option Bool} (hdec : DecSound dec) : LdSound (resolveP dec) :=
+  fun _ _ op m a hP => resolveP_eval hdec hP op m a
+
+theorem sideRun_sound (K : Cfg) (hdec : DecSound K.dec) (hld : LdSound K.ldf) {ρ : Env} {tr : List Event}
     (hra : aligned (ρ.w 1) 4) {fuel : Nat} {step : Bool} {σ : Side} {P : Path}
     {outs : List (Side × Path)} (h : sideRun K fuel step σ P = some outs) {s sf : State} {n : Nat}
     (hr : σ.Rep ρ tr s) (hP : P.Holds ρ) (hs : step = true → σ.pc.isSome) (hrun : RunN K.c K.D n s sf) :
@@ -572,7 +582,7 @@ theorem sideRun_sound (K : Cfg) (hdec : DecSound K.dec) {ρ : Env} {tr : List Ev
   split at h
   · rename_i hst
     obtain ⟨o, ho, hPo, u, m, hru, hrun', hm, hsu⟩ :=
-      explore_sound K hdec hra _ _ _ _ _ h _ _ hr hP (hs hst) hrun
+      explore_sound K hdec hld hra _ _ _ _ _ h _ _ hr hP (hs hst) hrun
     exact ⟨o, ho, hPo, u, m, hru, hrun', by simp [hst, hm], hsu⟩
   · rename_i hst
     cases h
@@ -652,13 +662,13 @@ theorem seg_sound (hdec : DecSound dec) (hck : checkWith dec cL DL eL cR DR eR X
   · rename_i outsL hexL
     have hdecL : DecSound (cfgL dec X cL DL).dec := hdec
     obtain ⟨oL, hoL, hPL, u'L, mL, hrepL, hrunL, hmL, hgL'⟩ :=
-      sideRun_sound (cfgL dec X cL DL) hdecL hctx.aligned hexL hL hP hsL hrL
+      sideRun_sound (cfgL dec X cL DL) hdecL (resolveP_ld hdec) hctx.aligned hexL hL hP hsL hrL
     have hseg' := List.all_eq_true.1 hseg oL hoL
     split at hseg'
     · cases hseg'
     · rename_i outsR hexR
       obtain ⟨oR, hoR, hPR, u'R, mR, hrepR, hrunR, hmR, hgR'⟩ :=
-        sideRun_sound (cfgR dec X cR DR) hdec hctx.aligned hexR hR hPL hsR hrR
+        sideRun_sound (cfgR dec X cR DR) hdec (resolveP_ld hdec) hctx.aligned hexR hR hPL hsR hrR
       have hlt : mL + mR < n := by
         subst hn
         cases stL <;> cases stR <;> simp at hst hmL hmR <;> omega
