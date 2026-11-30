@@ -1,0 +1,25 @@
+; Who vouches for a lemma: the SMT solvers (checked at load time), else a Lean proof named with
+; (proof lean FILE THEOREM), which `--lean-check` has Lean check; otherwise the verdict assumes it.
+;
+; Products of pre-shifted operands (x·2^6)·(y·2^7) = (x·y)·2^13, for 51-bit-radix code that
+; shifts the inputs so that the high word of each product is already `product >> 51`.
+
+; the high word: (x·y·2^13) >> 64 = (x·y) >> 51 = hi·2^13 + lo >> 51 (exact while the operands fit)
+(lemma mulhu_pre13
+  (vars x y)
+  (when (< x 2^58) (< y 2^57))
+  (lhs (mulhu (* 64 x) (* 128 y)))
+  (rhs (+ (* 8192 (mulhu x y)) (srl (mul x y) 51))))
+
+; the low word: products modulo 2^64 are bilinear
+(lemma mul_pre13
+  (vars x y)
+  (lhs (mul (* 64 x) (* 128 y)))
+  (rhs (* 8192 (mul x y)))
+  (proof lean preshift13.lean mul_pre13))
+
+; shifting back: (x·2^13 mod 2^64) >> 13 keeps the low 51 bits of x
+(lemma srl_shl13
+  (vars x)
+  (lhs (srl (* 8192 x) 13))
+  (rhs (and x 0x7ffffffffffff)))

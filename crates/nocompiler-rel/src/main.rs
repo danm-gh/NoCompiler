@@ -2,12 +2,16 @@
 //!
 //!     nocompiler-rel infer|check --left L.elf:ENTRY:SIZE --right R.elf:ENTRY:SIZE
 //!                          [--outs 10,11] [--zone N | --zone-auto] [--runs N] [--seed S]
+//!                          [--bound HEX] [--lemmas FILE.lem [--lean-check]]   (check only)
+//!     nocompiler-rel lemmas FILE.lem [--lean-check] [--emit-lean OUT.lean]
 //!
-//! Prints candidate certificates in the text notation of lean/scripts/relcert.py, best first,
+//! `check`: a verdict on two straight-line functions from a shared term graph (check.rs).
+//! `infer`: prints candidate certificates in the text notation of lean/scripts/relcert.py, best first,
 //! separated by lines `---`. Nothing printed is trusted: lean/scripts/relcheck.py has the Lean
 //! checker decide (docs/typed/relational.md).
 
 mod check;
+mod rules;
 mod emu;
 mod infer;
 mod linalg;
@@ -31,9 +35,96 @@ fn side(spec: &str) -> Result<(Code, u64), String> {
     Ok((Code { base: t.text_addr, words: t.text, lo: entry, hi: entry + size }, entry))
 }
 
+/// Who vouches for a lemma, for the verdict.
+fn provenance(l: &rules::Lemma) -> String {
+    match (&l.proof, l.lean_ok, l.smt) {
+        (Some((_, t)), true, _) => format!("proved in Lean: {t}"),
+        (_, _, Some(true)) => "proved by SMT".into(),
+        (Some((f, t)), false, _) => format!("ASSUMED: Lean proof {t} in {f} claimed, not checked (pass --lean-check)"),
+        _ => "ASSUMED: needs a Lean proof".into(),
+    }
+}
+
+/// The repository's Lean project (for `--lean-check`): `REL_LEAN_DIR`, else `lean/` next to the
+/// source tree the binary was built from (or the binary's or working directory's ancestors).
+fn lean_dir() -> std::path::PathBuf {
+    if let Ok(d) = std::env::var("REL_LEAN_DIR") {
+        return d.into();
+    }
+    // the source tree this binary was built from, else the binary's and the working directory's
+    let src = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let exe = std::env::current_exe().unwrap_or_default();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    [src, exe, cwd]
+        .iter()
+        .find_map(|d| d.ancestors().find(|p| p.join("lean/lakefile.toml").exists()).map(|p| p.join("lean")))
+        .unwrap_or_else(|| "lean".into())
+}
+
+/// Read a lemma file, check its lemmas with the SMT solver, and (with `lean`) have Lean check
+/// the claimed proofs. Prints the statements nobody vouches for.
+fn load_lemmas(f: &str, lean: bool) -> Result<Vec<rules::Lemma>, String> {
+    let src = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+    let dir = std::path::Path::new(f).parent().unwrap_or(std::path::Path::new("."));
+    let mut lemmas = rules::parse(&src, dir).map_err(|e| format!("{f}: {e}"))?;
+    rules::check_lemmas(&mut lemmas);
+    if lean {
+        rules::lean_check(&mut lemmas, &lean_dir()).map_err(|e| format!("{f}: Lean rejected the claimed proofs:\n{e}"))?;
+        let ax = rules::LEAN_AXIOMS.with(|a| a.borrow().clone());
+        if !ax.is_empty() {
+            println!("Lean proofs of the lemmas use the axioms: {}", ax.join(", "));
+        }
+    }
+    for lm in lemmas.iter().filter(|l| l.smt == Some(false) && l.proof.is_none()) {
+        println!("lemma {}: not proved by the SMT solver; the verdict assumes it (Lean proof needed):", lm.name);
+        println!("{}", rules::lean_statement(lm).lines().map(|l| format!("    {l}")).collect::<Vec<_>>().join("\n"));
+    }
+    Ok(lemmas)
+}
+
+/// `nocompiler-rel lemmas FILE.lem [--lean-check] [--emit-lean OUT.lean]`: check a lemma file
+/// alone, and print who vouches for each lemma.
+fn lemmas_cmd(args: &[String]) -> ExitCode {
+    let Some(f) = args.first() else {
+        eprintln!("usage: nocompiler-rel lemmas FILE.lem [--lean-check] [--emit-lean OUT.lean]");
+        return ExitCode::from(2);
+    };
+    let lean = args.iter().any(|a| a == "--lean-check");
+    let emit = args.iter().position(|a| a == "--emit-lean").and_then(|i| args.get(i + 1));
+    let lemmas = match load_lemmas(f, lean) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    if let Some(out) = emit {
+        match rules::lean_check_file(&lemmas) {
+            Ok(Some(t)) => {
+                if let Err(e) = std::fs::write(out, t) {
+                    eprintln!("{out}: {e}");
+                    return ExitCode::from(2);
+                }
+            }
+            Ok(None) => eprintln!("no lemma claims a Lean proof; {out} not written"),
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    for l in &lemmas {
+        println!("{}: {}", l.name, provenance(l));
+    }
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().cloned().unwrap_or_default();
+    if cmd == "lemmas" {
+        return lemmas_cmd(&args[1..]);
+    }
     if cmd != "infer" && cmd != "check" {
         eprintln!("usage: nocompiler-rel infer --left L.elf:ENTRY:SIZE --right R.elf:ENTRY:SIZE [--outs 10,11] [--zone N] [--runs N] [--seed S]");
         return ExitCode::from(2);
@@ -42,6 +133,8 @@ fn main() -> ExitCode {
     let mut right = None;
     let mut o = infer::Opts { outs: vec![10], zone: 0, zone_auto: false, runs: 48, seed: 0x9e3779b97f4a7c15 };
     let mut bound: Option<u64> = None;
+    let mut lemma_file: Option<String> = None;
+    let mut lean_check = false;
     let mut i = 1;
     while i < args.len() {
         let v = args.get(i + 1).cloned().unwrap_or_default();
@@ -56,6 +149,12 @@ fn main() -> ExitCode {
                 continue;
             }
             "--runs" => o.runs = v.parse().unwrap_or(48),
+            "--lemmas" => lemma_file = Some(v.clone()),
+            "--lean-check" => {
+                lean_check = true;
+                i += 1;
+                continue;
+            }
             "--bound" => bound = u64::from_str_radix(v.trim_start_matches("0x"), 16).ok(),
             "--seed" => o.seed = v.parse().unwrap_or(o.seed),
             a => {
@@ -78,8 +177,23 @@ fn main() -> ExitCode {
     };
     if cmd == "check" {
         let t = std::time::Instant::now();
-        let v = check::check(&cl, el, &cr, er, &o.outs, o.zone, bound);
+        let lemmas = match &lemma_file {
+            None => vec![],
+            Some(f) => match load_lemmas(f, lean_check) {
+                Ok(l) => l,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return ExitCode::from(2);
+                }
+            },
+        };
+        let lemmas = std::rc::Rc::new(lemmas);
+        let v = check::check(&cl, el, &cr, er, &o.outs, o.zone, bound, lemmas.clone());
         println!("{} ({} atoms, {} values, {:?})", if v.equal { "equal" } else { "not shown equal" }, v.atoms, v.lins, t.elapsed());
+        for (n, k) in &v.used {
+            let by = lemmas.iter().find(|l| &l.name == n).map(provenance).unwrap_or_default();
+            println!("  using lemma {n} ×{k} ({by})");
+        }
         for r in &v.reasons {
             println!("  {r}");
         }

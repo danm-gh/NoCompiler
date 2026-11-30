@@ -357,6 +357,109 @@ cut .LBB0_1~.LBB0_1: left end return, right end return: differing result registe
 ranges might wrap), and `cert.txt` (the JSON's `cert_text`) holds the certificate tried, the
 inferred one when none was given: the starting point to edit.
 
+## Straight-line code: the shared graph (`Rel/Dag.lean`, `nocompiler-rel check`)
+
+Loop-free pairs (Fiat-Crypto field arithmetic, hand-scheduled variants of it) need no cut points:
+both sides run symbolically into one graph, and equal values become the same node.
+
+* **Lean** (`Rel/Dag.lean`, `Rel/DagSound.lean`): `dagCheck` builds linear forms modulo 2^64 over a
+  shared table of operations (products, shifts, bit operations, loads), with the carry of an
+  addition (`sltu`) as an atom, and loads resolved through stores at disjoint addresses.
+  `dag_sound`: `dagCheck … C = true` gives `PartialEquiv … (RegionsOk C.regions) ⟨outs, zone⟩`,
+  meaning any two finished runs from the same entry state, where the declared regions are
+  disjoint, agree on the outputs and on memory outside the stack zone (standard axioms only).
+  `relcheck.py` takes this path for straight-line, untyped pairs (`--region REG:OFF:LEN`;
+  `--no-dag` skips it). Fiat `mul25519`, `sq25519` and `mulp256`, clang `-O3` against
+  `-mtune=sifive-7-series`, are proved in about 1 s each.
+* **Rust** (`nocompiler-rel check`, untrusted, for verdicts in milliseconds while rewriting):
+  the same graph, plus three things the Lean checker does not have yet.
+  1. **Normal forms for bit-split arithmetic.** With a bound on the input words (`--bound HEX`):
+     * `(Σ t) >> k` splits into `Σ (t >> k) + (Σ (t mod 2^k)) >> k − 2^(64−k)·ovf{t}`, and
+       `(Σ t) mod 2^k` into `(Σ (t mod 2^k)) mod 2^k`. This is the column split of
+       `split_div`/`split_mod`, so a 128-bit accumulator shifted by 51 (`(hi << 13) | (lo >> 51)`)
+       and the per-product form meet.
+     * A low part of a sum inside such a sum is folded back:
+       `(c·(S mod 2^k) + R) >> k = (c·S + R) >> k − c·(S >> k)`. This is what makes a carry
+       chain split early (`(A + b) >> 51 = (A >> 51) + ((A mod 2^51) + b) >> 51`) meet the
+       compiler's.
+     * `or` of disjoint bits becomes `+`.
+     * Bound folds: `x >> k = 0` when `x < 2^k`, `x & m = x` when `x ≤ m`, and no overflow
+       atom when the words cannot carry.
+
+     `REL_NO_NORMAL=1` turns these off.
+  2. **SMT sweeping.** Random simulation (48 samples, inputs within the bound) proposes pairs
+     of equal values. A solver proves them over the part where their cones differ, with the
+     values both cones share abstract and the earlier merges as assumptions. Products are 128-bit
+     variables, and `mul`/`mulhu` are slices of them. Pairs are tried in rounds with growing
+     timeouts (`REL_SMT_MAX`, default 16 s); an undecided pair is retried after more merges.
+     `REL_Z3` names the solver (z3-style command line). The portfolio
+     `~/.local/share/nocompiler/smt-portfolio` races z3 and Bitwuzla.
+
+     If the outputs already differ on a sample, the verdict is "not shown equal" at once, with
+     that sample.
+  3. **Rewrite lemmas** (`--lemmas FILE.lem`), below.
+
+  Debugging: `REL_DEBUG=1` (merged, refuted and undecided pairs), `REL_DEBUG_DIFF=1` (where two
+  outputs differ, descending into the operands), `REL_SMT_DUMP=DIR`.
+
+### Writing a lemma
+
+When the solver cannot show a fact the graph needs (typically one about products of shifted
+operands), state it as a rewrite lemma:
+
+```
+(lemma mulhu_pre13
+  (vars x y)
+  (when (< x 2^58) (< y 2^57))
+  (lhs (mulhu (* 64 x) (* 128 y)))
+  (rhs (+ (* 8192 (mulhu x y)) (srl (mul x y) 51))))
+
+(lemma mul_pre13
+  (vars x y)
+  (lhs (mul (* 64 x) (* 128 y)))
+  (rhs (* 8192 (mul x y)))
+  (proof lean preshift13.lean mul_pre13))
+```
+
+* **Expressions:** variables; numbers (`2^k` and `0x…` allowed); `(+ e …)`, `(- e e)`,
+  `(* K e)` (a constant factor), `(shl e K)`, `(srl e K)`, `(sra e K)`; and
+  `mul mulhu mulh and or xor` of two operands.
+* **Left side:** must be an operation. When the checker is about to build that operation, and
+  its operands match (`(* K v)` matches a value that `K` divides exactly, and commutative
+  operations match either way) and the bounds analysis shows every `(< v N)`, it builds the
+  right side instead. Matching is untrusted: only the lemma's validity matters to the verdict.
+* **Who vouches for it**, printed per lemma used:
+  * `proved by SMT`: checked at load time over the bit-vectors.
+  * `proved in Lean: THM`: the lemma names a proof (`(proof lean FILE THEOREM)`, FILE relative
+    to the lemma file), and `--lean-check` had Lean check it. Lean must accept the
+    `theorem RelLemma.NAME : ∀ (x y : BitVec 64), x.toNat < N → … → lhs = rhs := @THEOREM` check,
+    with `mulhu` as the machine's `mulhUU`, and the proof's axioms are printed. A `sorry`, an
+    error, or a different statement rejects it.
+  * `ASSUMED`: nobody vouches yet. The tool prints the Lean statement with a `sorry` slot, to
+    prove (by `bv_decide`, `omega`, or by hand) and name in the file.
+
+  `nocompiler-rel lemmas FILE.lem [--lean-check] [--emit-lean OUT.lean]` checks a lemma file on
+  its own.
+
+`examples/rel/lemmas/preshift13.lem` (with `preshift13.lean`) holds the lemmas for 51-bit-radix
+code that pre-shifts its inputs (`x·2^6`, `y·2^7`) so that the high word of each product is
+already `product >> 51`.
+
+### The Fiat-Crypto regression set
+
+`crates/nocompiler-rel/tests/fiat.sh` checks hand-optimized `mul25519` variants
+(`examples/rel/fiat/`) against clang `-O3`, with input limbs below `0x1a666666666664`:
+
+| variant | what changed | verdict (Rust) |
+|---|---|---|
+| `w25519.u74.s` | `-mtune=sifive-7-series` | equal, 0.01 s |
+| `h1.s` | callee-saved restores moved up | equal, 0.01 s |
+| `fast.s`, `f1.s` | carry chain split off the 128-bit shifts (`fast25519.c`), restores moved | equal, 0.01 s, no SMT |
+| `sh13.s` | pre-shifted operands, no 128-bit carries (197 instructions against 215) | equal, 0.2 s, 3 lemmas (one proved in Lean) |
+| `p1.s` | P-256 `mulp256`, restores moved | equal, 0.01 s |
+| `bad1.s`, `bad2.s`, `w25519.bad.s` | broken on purpose | rejected |
+| `bad_f1.s` | a reload of a spilled operand scheduled after its use | rejected, 0.01 s |
+
 ## Native and kernel proofs
 
 By default the theorems are proved by `native_decide`: the checker, already proved sound in Lean,
