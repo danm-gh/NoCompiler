@@ -7,6 +7,10 @@
 #
 #   crates/nocompiler-rel/tests/tflm.sh
 #
+# TFLM_LEAN=1 also has relcheck.py --bv prove each pair in Lean (symbolic execution of both ELFs,
+# then bv_decide per pair of paths, Rel/BvEquiv.lean): a theorem for the equal pairs, none for the
+# others. One Lean job at a time, under REL_MEM (8G).
+#
 # Uses REL_Z3 when set (e.g. ~/.local/share/nocompiler/smt-portfolio), else z3 on PATH.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -39,6 +43,18 @@ case_() {
   case "$out" in equal*) got=equal ;; *) got=rejected ;; esac
   printf "%-4s %-18s vs %-22s %-9s %5.1fs  %s\n" "$([ $got = $want ] && echo ok || echo FAIL)" "$l" "$r" "$got" "$(echo "$t1 - $t0" | bc)" "$*"
   [ $got = $want ] || fail=1
+  if [ -n "${TFLM_LEAN:-}" ]; then
+    local th
+    t0=$(date +%s.%N)
+    th=$(timeout 3000 python3 "$ROOT/lean/scripts/relcheck.py" "$EX/$l:$fn" "$EX/$r:$fn" --outs a0 --bv "$@" 2>&1 | tail -1 |
+      python3 -c 'import json,sys
+try: print(json.loads(sys.stdin.read()).get("verdict"))
+except Exception: print("error")')
+    t1=$(date +%s.%N)
+    local twant=reject; [ $want = equal ] && twant=accept
+    printf "%-4s %-18s vs %-22s %-9s %5.1fs  (Lean theorem)\n" "$([ "$th" = $twant ] && echo ok || echo FAIL)" "$l" "$r" "$th" "$(echo "$t1 - $t0" | bc)"
+    [ "$th" = $twant ] || fail=1
+  fi
 }
 RQ=MultiplyByQuantizedMultiplier
 case_ $RQ requant_O3.s requant_sched.s       equal    --sext a0,a1,a2 --range a2:-31:31

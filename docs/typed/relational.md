@@ -577,6 +577,49 @@ it on signed files. `FIAT_LEAN=1 fiat.sh` runs these theorem cases.
 | `bad1.s`, `bad2.s`, `w25519.bad.s` | broken on purpose | rejected |
 | `bad_f1.s` | a reload of a spilled operand scheduled after its use | rejected, 0.01 s |
 
+## Forward branches: symbolic execution and `bv_decide` (`Rel/BvEquiv.lean`, `--bv`)
+
+For small loop-free functions with branches (TFLite Micro's requantization, libfixmath's
+`fix16_mul`), relcheck can prove the pair without a certificate:
+
+```
+relcheck.py LEFT.s:FN RIGHT.s:FN --outs a0 --bv --sext a0,a1,a2 --range a2:-31:31
+```
+
+* **Exploration.** Each side is explored with the sound symbolic explorer (`explore`, as in
+  `examples/rel/tflm/rdpot_Proof.lean`). `exploreOut` keeps, per finished path, the terms of
+  the observed registers and the path condition. It fails unless every path returns with the
+  entry memory, i.e. no stores.
+  * Backward jumps are fine as long as they don't close a cycle (`explore` has fuel and no cut
+    points).
+  * The Rust checker likewise refuses only a pc revisited on the current path.
+* **Theorem.** `bv_equiv`: if the two summaries are `SL`/`SR` (`native_decide` of `exploreOut`)
+  and `PairsAgree pre SL SR` holds, then the pair is partially equivalent (results `outs`, memory
+  unchanged). `PairsAgree` asks, for every pair of paths whose conditions hold on an entry state
+  satisfying `pre`, that the observed registers' terms agree.
+* **Per pair, one theorem `pair_i_j`.**
+  * The path conditions and results are rewritten into bit-vector expressions over the entry
+    registers.
+  * Machine shifts and rotates by `toNat % 64` become shifts by a bit-vector amount (`sll_bv`,
+    `ror_bv`, …), which `bv_decide` supports.
+  * Then `bv_decide`, with SAT timeout `REL_SAT_SECS`, default 300 s.
+  * Pairs whose conditions contradict each other are closed by the same call.
+* **Precondition `pre`.** `--sext r` gives `r = sext32 r` (the LP64 ABI for C `int`), and
+  `--range r:lo:hi` gives `lo ≤ r ≤ hi` (signed). Both are on the entry registers, and both are
+  part of the theorem's statement.
+* **How the terms are unfolded.** The kernel cannot unfold `Tm.eval` on these terms: it goes
+  through `brecOn`, and checking a `dsimp` of the 8-path requantization exceeded 8 GB. Nested
+  `if`s, whose `Decidable` instances repeat their conditions, make it worse. The proofs
+  therefore go through `evp`, the same evaluation written with `Tm.rec` and `cond`
+  (`evp_spec : Tm.eval ρ t` agrees with `evp ρ t`). They rewrite with `evp`'s equation lemmas,
+  so neither the elaborator nor the kernel unfolds anything deep.
+* **Axioms:** `propext`, `Classical.choice`, `Quot.sound`, the `native_decide` of the two
+  explorations, and one `bv_decide` certificate per pair (`Lean.ofReduceBool`).
+* Each path is its own `def` (`oL0`, `cL0`, …), so the final case split moves names, not terms.
+
+`crates/nocompiler-rel/tests/tflm.sh` with `TFLM_LEAN=1` runs this on every case: a theorem for
+the equal pairs, none for the rejected ones.
+
 ## Native and kernel proofs
 
 By default the theorems are proved by `native_decide`: the checker, already proved sound in Lean,

@@ -469,6 +469,277 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (PreN C) ⟨C.outs,
     return "accepted" if ok else None
 
 
+BV_SIMPS = ("List.cons.injEq, and_true, evalR, evalRW, evalSh, evalShW, evalBr, evalU, w32, bool64, "
+            "sext32, zext32, Bv.iteW_eq, Bv.iteB_eq, Bv.sll_bv, Bv.srl_bv, Bv.sra_bv, Bv.sll32_bv, "
+            "Bv.srl32_bv, Bv.sra32_bv, Bv.ror_bv, Bv.rol_bv, Bv.ror32_bv, Bv.rol32_bv")
+
+
+EVP_SIMPS = ", ".join(f"Bv.evp_{c}" for c in ("var", "hv", "lit", "rop", "rwop", "uop", "sh", "shw", "ld", "b2w",
+                                                "blit", "br", "bnot", "ite", "mvar", "st"))
+
+
+class BvUnsupported(Exception):
+    pass
+
+
+def tm_parse(text):
+    """Parse the `repr` of a `Tm` (or a list / list of pairs of them) into nested tuples."""
+    toks = re.findall(r"\(|\)|\[|\]|,|[^\s()\[\],]+", text)
+    pos = [0]
+
+    def peek():
+        return toks[pos[0]]
+
+    def take():
+        pos[0] += 1
+        return toks[pos[0] - 1]
+
+    def op():
+        t = take()
+        if t == "(":
+            t = take()
+            assert take() == ")"
+        return t.split(".")[-1]
+
+    def tm():
+        t = take()
+        if t == "(":
+            x = tm()
+            assert take() == ")"
+            return x
+        c = t.split(".")[-1]
+        if c in ("var", "mvar"):
+            return (c, int(take()))
+        if c == "hv":
+            return (c, take(), int(take()))
+        if c == "lit":
+            return (c, take())
+        if c == "blit":
+            return (c, take())
+        if c in ("rop", "rwop", "br"):
+            return (c, op(), tm(), tm())
+        if c == "uop":
+            return (c, op(), tm())
+        if c in ("sh", "shw"):
+            return (c, op(), tm(), int(take()))
+        if c == "ld":
+            return (c, op(), tm(), tm())
+        if c in ("b2w", "bnot"):
+            return (c, tm())
+        if c == "ite":
+            return (c, tm(), tm(), tm())
+        if c == "st":
+            return (c, int(take()), tm(), tm(), tm())
+        raise BvUnsupported(c)
+
+    def value():
+        if peek() == "[":
+            take()
+            out = []
+            while peek() != "]":
+                out.append(value())
+                if peek() == ",":
+                    take()
+            take()
+            return out
+        if peek() == "(" and "," in toks[pos[0]:pos[0] + 2000] and is_pair():
+            take()
+            a = value()
+            assert take() == ","
+            b = take()
+            assert take() == ")"
+            return (a, b)
+        return tm()
+
+    def is_pair():
+        # a parenthesised `(term, bool)`: find the matching close paren and see a top-level comma
+        depth, i = 0, pos[0]
+        while i < len(toks):
+            t = toks[i]
+            if t in "([":
+                depth += 1
+            elif t in ")]":
+                depth -= 1
+                if depth == 0:
+                    return False
+            elif t == "," and depth == 1:
+                return True
+            i += 1
+        return False
+
+    v = value()
+    return v
+
+
+def tm_sort_b(t):
+    return t[0] in ("blit", "br", "bnot") or (t[0] == "ite" and tm_sort_b(t[2]))
+
+
+def tm_lean(t, rho="(entryEnv s)"):
+    """The bit-vector (or Bool) expression `Tm.eval` computes for `t`, as Lean text."""
+    c = t[0]
+    f = lambda u: tm_lean(u, rho)
+    if c == "var":
+        return f"({rho}.w {t[1]})"
+    if c == "lit":
+        return f"({t[1]} : Word)"
+    if c == "blit":
+        return t[1]
+    if c == "rop":
+        return f"(evalR .{t[1]} {f(t[2])} {f(t[3])})"
+    if c == "rwop":
+        return f"(evalRW .{t[1]} {f(t[2])} {f(t[3])})"
+    if c == "uop":
+        return f"(evalU .{t[1]} {f(t[2])})"
+    if c == "sh":
+        return f"(evalSh .{t[1]} {f(t[2])} {t[3]})"
+    if c == "shw":
+        return f"(evalShW .{t[1]} {f(t[2])} {t[3]})"
+    if c == "b2w":
+        return f"(bool64 {f(t[1])})"
+    if c == "br":
+        return f"(evalBr .{t[1]} {f(t[2])} {f(t[3])})"
+    if c == "bnot":
+        return f"(!{f(t[1])})"
+    if c == "ite":
+        return f"(bif {f(t[1])} then {f(t[2])} else {f(t[3])})"
+    raise BvUnsupported(c)
+
+
+def bv_pre(a):
+    """The precondition of `--bv`, as Lean on `entryEnv s` (registers of the entry state):
+    `--sext r` (r = sext32 r) and `--range r:lo:hi` (signed)."""
+    facts = []
+    for x in [x for x in a.sext.split(",") if x]:
+        w = f"((entryEnv s).w {reg(x)})"
+        facts.append(f"{w} = sext32 {w}")
+    for x in a.range:
+        r, lo, hi = x.split(":")
+        w = f"((entryEnv s).w {reg(r)})"
+        facts.append(f"(BitVec.ofInt 64 ({int(lo, 0)})).sle {w} = true")
+        facts.append(f"{w}.sle (BitVec.ofInt 64 ({int(hi, 0)})) = true")
+    return " ∧ ".join(facts) if facts else "True"
+
+
+def prove_bv(a, L, R, outs, tmp, result):
+    """Loop-free functions (forward branches) by symbolic execution and `bv_decide`
+    (`Rel/BvEquiv.lean`): explore both sides, then prove the observed registers equal on every
+    pair of paths whose conditions hold under the precondition, one `bv_decide` per pair; the
+    theorem through `bv_equiv`. Updates `result`; True if proved."""
+    fuel = 4096
+    olist = "[" + ", ".join(str(o) for o in outs) + "]"
+    head = header(L, R, False).replace("import NoCompiler.Rel.InferTyped", "import NoCompiler.Rel.BvEquiv")
+    # pass 1: the explored paths, printed
+    pr = ""
+    for side in ("L", "R"):
+        pr += f"""#eval match Bv.exploreOut code{side} D{side} e{side} {fuel} {olist} with
+  | some S => S.forM (m := IO) fun o => IO.println s!"BVPATH {side} {{Std.Format.pretty (repr o.1) 1000000}} @@ {{Std.Format.pretty (repr o.2) 1000000}}"
+  | none => IO.println "BVNONE {side}"
+"""
+    f1 = os.path.join(tmp, "BvPaths.lean")
+    open(f1, "w", encoding="utf-8").write(head + pr + "end RelCheck\n")
+    rc, out, secs = run_lean(f1, native=False)
+    result["bv_explore_seconds"] = secs
+    if "BVNONE" in out or rc != 0:
+        result["bv"] = "not applicable"
+        result["bv_note"] = ("a side has a path that does not return with the entry memory (stores, loops, "
+                             "unsupported instructions) or exploration failed")
+        return False
+    paths = {"L": [], "R": []}
+    for l in out.splitlines():
+        m = re.match(r"BVPATH ([LR]) (.*) @@ (.*)$", l)
+        if m:
+            paths[m.group(1)].append((m.group(2), m.group(3)))
+    result["bv_paths"] = [len(paths["L"]), len(paths["R"])]
+    if not paths["L"] or not paths["R"]:
+        result["bv"] = "not applicable"
+        return False
+    pre = bv_pre(a)
+    body = "open NoCompiler.Rel.Bv\n\n"
+    for side in ("L", "R"):
+        # each path its own definitions, so that case analyses move names, not terms
+        for k, (o, c) in enumerate(paths[side]):
+            body += f"def o{side}{k} : List Tm := {o}\ndef c{side}{k} : Path := {c}\n"
+        items = ", ".join(f"(o{side}{k}, c{side}{k})" for k in range(len(paths[side])))
+        body += f"def S{side} : List (List Tm × Path) := [{items}]\n"
+        body += f"theorem explore{side} : exploreOut code{side} D{side} e{side} {fuel} {olist} = some S{side} := by native_decide\n"
+    body += f"\ndef pre (s : State) : Prop := {pre}\n\n"
+    names = []
+    try:
+        parsed = {k: [(tm_parse(o), tm_parse(c)) for o, c in v] for k, v in paths.items()}
+        exprs = {k: [([tm_lean(t) for t in o], [(tm_lean(q[0]), q[1]) for q in c]) for o, c in v]
+                 for k, v in parsed.items()}
+    except (BvUnsupported, AssertionError, IndexError) as e:
+        result["bv"] = "not applicable"
+        result["bv_note"] = f"a term the bit-vector translation does not cover: {e}"
+        return False
+
+    def mem(k):
+        p = "(.head _)"
+        for _ in range(k):
+            p = f"(.tail _ {p})"
+        return p
+
+    for i, (oL, cL) in enumerate(paths["L"]):
+        for j, (oR, cR) in enumerate(paths["R"]):
+            n = f"pair_{i}_{j}"
+            names.append(n)
+            eoL, ecL = exprs["L"][i]
+            eoR, ecR = exprs["R"][j]
+            # the conditions and the results through `evp` (Tm.rec: the kernel unfolds it cheaply)
+            hs = [f"  have hL{k} := (Bv.B_evp _ _).symm.trans (hL _ {mem(k)})" for k in range(len(ecL))]
+            hs += [f"  have hR{k} := (Bv.B_evp _ _).symm.trans (hR _ {mem(k)})" for k in range(len(ecR))]
+            body += f"""theorem {n} (s : State) (hpre : pre s)
+    (hL : Path.Holds (entryEnv s) cL{i}) (hR : Path.Holds (entryEnv s) cR{j}) :
+    (oL{i}).map (·.W (entryEnv s)) = (oR{j}).map (·.W (entryEnv s)) := by
+  unfold cL{i} cR{j} at *
+  unfold oL{i} oR{j}
+{chr(10).join(hs)}
+  clear hL hR
+  -- a step may already close the goal (contradicting path conditions): the rest runs on what is left
+  all_goals (try simp only [List.map_cons, List.map_nil, Bv.W_evp, {EVP_SIMPS}] at *)
+  all_goals (try simp only [pre] at hpre)
+  all_goals (try simp only [{BV_SIMPS}] at *)
+  all_goals bv_decide (config := {{ timeout := {int(os.environ.get("REL_SAT_SECS", "300"))} }})
+
+"""
+    nl, nr = len(paths["L"]), len(paths["R"])
+    pat = lambda k: "rfl" if k == 1 else " | ".join(["rfl"] * k)
+    body += f"""theorem agree : PairsAgree pre SL SR := by
+  intro s hpre oL hoL oR hoR hpL hpR
+  simp only [SL, SR, List.mem_cons, List.mem_nil_iff, or_false] at hoL hoR
+  rcases hoL with {pat(nl)} <;> rcases hoR with {pat(nr)}
+{chr(10).join(f'  · exact {n} s hpre hpL hpR' for n in names)}
+
+/-- Any two finished runs from the same entry state satisfying `pre` return equal registers
+    {olist} (and leave memory unchanged). -/
+theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR pre ⟨{olist}, 0⟩ :=
+  bv_equiv exploreL exploreR agree
+#print axioms partial_equiv
+"""
+    f2 = os.path.join(tmp, "Bv.lean")
+    open(f2, "w", encoding="utf-8").write(head + body + "end RelCheck\n")
+    rc, out, secs = run_lean(f2, native=False, secs=int(os.environ.get("REL_BV_SECS", "1200")))
+    result["bv_seconds"] = secs
+    result["bv_module"] = f2
+    errs = [l for l in out.splitlines() if re.search(r":\d+:\d+: error", l)]
+    axs = re.findall(r"depends on axioms: \[([^\]]*)\]", out)
+    std = {"propext", "Classical.choice", "Quot.sound", "Lean.ofReduceBool", "Lean.trustCompiler"}
+    bad = [x.strip() for ax in axs for x in ax.split(",") if x.strip() and x.strip() not in std
+           and not re.fullmatch(r"[\w.']+\._native\.(native_decide|bv_decide)\.ax_\d+_\d+", x.strip())]
+    if rc == 0 and not errs and axs and not bad:
+        result.update(bv="proved", proof="partial", mode="native", module=f2, pre=pre)
+        return True
+    result["bv"] = "failed"
+    if errs:
+        result["bv_error"] = errs[0][:400]
+    elif rc == 124:
+        result["bv_error"] = "timed out (REL_BV_SECS)"
+    elif bad:
+        result["bv_error"] = f"unexpected axioms {bad}"
+    return False
+
+
 def prove_dag(a, L, R, outs, zone, tmp, result):
     """The shared-graph checker and its theorem (`Rel.Dag.dag_sound`), natively. Updates `result`."""
     regs = [region(x) for x in a.region]
@@ -528,6 +799,11 @@ def main():
     ap.add_argument("--pre", action="append", default=[], help="an entry fact, a Lean `Tm` term")
     ap.add_argument("--sext", default="",
                     help="argument registers holding C `int`s, sign-extended by the LP64 ABI (e.g. a0,a1)")
+    ap.add_argument("--range", action="append", default=[],
+                    help="REG:LO:HI, a signed range of an argument register at entry (e.g. a2:-31:31)")
+    ap.add_argument("--bv", action="store_true",
+                    help="loop-free functions (forward branches, no stores): explore both sides and prove "
+                         "the results equal per pair of paths with bv_decide (Rel/BvEquiv.lean)")
     ap.add_argument("--cert", help="a certificate to use instead of inferring one: text "
                     "(lean/scripts/relcert.py; e.g. the cert.txt a rejection leaves) or a Lean `Cert` term")
     ap.add_argument("--prove", action="store_true", help="prove the theorems (the certificate's check, the typed ones)")
@@ -575,13 +851,23 @@ def main():
                     zone = max(zone, int(m.group(1)))
     head = header(L, R, typed)
     sext = [f"(.br .beq (.var {reg(x)}) (.rwop .addw (.var {reg(x)}) (.lit 0)))" for x in a.sext.split(",") if x]
-    pre = "[" + ", ".join(a.pre + sext) + "]"
+    rng = []
+    for x in a.range:
+        r, lo, hi = x.split(":")
+        rng += [f"(.br .bge (.var {reg(r)}) (.lit (BitVec.ofInt 64 ({int(lo, 0)}))))",
+                f"(.br .bge (.lit (BitVec.ofInt 64 ({int(hi, 0)}))) (.var {reg(r)}))"]
+    pre = "[" + ", ".join(a.pre + sext + rng) + "]"
     auto_pre = "[]"
     if typed:
         caps = "" if a.no_cap else " ++ sigCapSeps sigL ++ sigCapSeps sigR"
         auto_pre = f"(sigBounds sigL ++ sigBounds sigR{caps}).eraseDups"
         pre = f"({pre} ++ {auto_pre})"
     result = {"left": f"{L['src']}:{L['fn']}", "right": f"{R['src']}:{R['fn']}", "typed": typed, "dir": tmp}
+    if a.bv:
+        ok = prove_bv(a, L, R, outs, tmp, result)
+        result["verdict"] = "accept" if ok else "reject"
+        print(json.dumps(result))
+        return 0 if ok else 1
 
     def prove(cert, weaker):
         """Stage 2: the theorems, proved by the kernel or natively. Updates `result`."""
