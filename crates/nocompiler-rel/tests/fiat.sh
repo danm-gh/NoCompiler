@@ -6,7 +6,8 @@
 #   crates/nocompiler-rel/tests/fiat.sh            (from anywhere; builds the release binary)
 #
 # FIAT_LEAN=1 also has Lean check the lemmas' claimed proofs (--lean-check), and proves some
-# pairs as Lean theorems with lean/scripts/relcheck.py (one Lean job at a time, REL_MEM cap).
+# pairs as Lean theorems with `nocompiler-rel prove` (relcheck.py's engine; one Lean job at a time,
+# REL_MEM cap).
 # Uses REL_Z3 when set (e.g. ~/.local/share/nocompiler/smt-portfolio), else z3 on PATH.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -19,18 +20,11 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 link() { # SRC.s:FUNC TAG -> elf:entry:size (signature lines dropped: only the bytes matter here,
-         # and relcheck.side would run the memory-safety checker on a signed function)
+         # and linking a signed function would also run the memory-safety checker's export)
     local src=${1%:*} fn=${1##*:}
     mkdir -p "$TMP/$2"
     grep -v '^#:' "$src" > "$TMP/$2/src.s"
-    python3 - "$ROOT/lean/scripts" "$TMP/$2/src.s:$fn" "$2" "$TMP/$2" <<'EOF'
-import sys, os
-sys.path.insert(0, sys.argv[1])
-import relcheck
-os.makedirs(sys.argv[4], exist_ok=True)
-i = relcheck.side(sys.argv[2], sys.argv[3], sys.argv[4])
-print(f"{i['elf']}:{i['entry']:#x}:{i['size']:#x}")
-EOF
+    "$BIN" link "$TMP/$2/src.s:$fn" "$TMP/$2" "$2"
 }
 
 fail=0
@@ -75,14 +69,14 @@ run rejected w25519.O3.s bad2.s       mul25519 preshift13.lem
 run rejected w25519.O3.s w25519.bad.s mul25519
 run rejected w25519.O3.s bad_f1.s     mul25519
 
-# Lean theorems (relcheck.py): expect "accept". P-256 goes through signature-stripped copies with
+# Lean theorems (`nocompiler-rel prove`): expect "accept". P-256 goes through signature-stripped copies with
 # the regions given by --region: the memory-safety checker does not accept the P-256 signatures
 # (PROGRESS.md, "P-256 investigation").
 thm() { # left right function [relcheck args…]
     local left=$1 right=$2 fn=$3; shift 3
     local out t0 t1 got
     t0=$(date +%s.%N)
-    out=$(timeout 1800 python3 "$ROOT/lean/scripts/relcheck.py" "$left:$fn" "$right:$fn" --outs '' "$@" 2>&1 | tail -1)
+    out=$(timeout 1800 "$BIN" prove "$left:$fn" "$right:$fn" --outs '' "$@" 2>&1 | tail -1)
     t1=$(date +%s.%N)
     got=$(printf '%s' "$out" | python3 -c 'import json,sys
 try: print(json.loads(sys.stdin.read()).get("verdict"))

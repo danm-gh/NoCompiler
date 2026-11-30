@@ -71,6 +71,12 @@ pub struct Opts {
     pub dag: bool,
     pub bv: bool,
     pub cert: Option<String>,
+    pub prove: bool,
+    /// Who proposes a certificate: "rust" (`nocompiler-rel infer`) or "lean" (`Rel.infer`).
+    pub infer: String,
+    pub paths: bool,
+    pub no_sty: bool,
+    pub no_cap: bool,
 }
 
 const USAGE: &str = "usage: nocompiler-rel prove LEFT.s[:fn] RIGHT.s[:fn] [--outs a0,a1] [--zone N] \
@@ -81,6 +87,7 @@ const USAGE: &str = "usage: nocompiler-rel prove LEFT.s[:fn] RIGHT.s[:fn] [--out
 pub fn parse_args(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
         outs: "a0".into(),
+        infer: "rust".into(),
         ..Default::default()
     };
     let mut pos = Vec::new();
@@ -109,13 +116,20 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
             "--lemmas" => o.lemmas = Some(val()?),
             "--cert" => o.cert = Some(val()?),
             "--infer" => {
-                val()?;
+                let v = val()?;
+                if v != "rust" && v != "lean" {
+                    return Err(format!("--infer: rust or lean, not {v}"));
+                }
+                o.infer = v;
             }
             "--kernel" => o.kernel = true,
             "--no-dag" => o.no_dag = true,
             "--dag" => o.dag = true,
             "--bv" => o.bv = true,
-            "--prove" | "--paths" | "--no-sty" | "--no-cap" => {}
+            "--prove" => o.prove = true,
+            "--paths" => o.paths = true,
+            "--no-sty" => o.no_sty = true,
+            "--no-cap" => o.no_cap = true,
             "-h" | "--help" => return Err(USAGE.into()),
             f if f.starts_with("--") => return Err(format!("unknown flag {f}\n{USAGE}")),
             _ => pos.push(a.to_string()),
@@ -1457,6 +1471,574 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR pre ⟨{olist}, 0�
 }
 
 // ---------------------------------------------------------------------------------------------
+// The general (path-based) checker: certificates with cut points (`Rel.check`)
+
+/// The certificate with its table entries as separate definitions `ref_i` (for kernel proofs).
+fn split_table(cert: &str) -> Result<(String, Vec<String>), String> {
+    let i = cert
+        .find("table := [")
+        .ok_or("no table in the certificate")?
+        + "table := ".len();
+    let c: Vec<char> = cert.chars().collect();
+    // work on chars, but `i` is a byte index: convert
+    let ci = cert[..i].chars().count();
+    let (mut depth, mut j, mut start, mut ents) = (0i32, ci, None::<usize>, Vec::new());
+    loop {
+        let ch = *c.get(j).ok_or("unbalanced table")?;
+        if ch == '(' || ch == '[' {
+            depth += 1;
+            if depth == 2 && ch == '(' {
+                start = Some(j);
+            }
+        } else if ch == ')' || ch == ']' {
+            depth -= 1;
+            if depth == 1 && ch == ')' {
+                if let Some(st) = start.take() {
+                    ents.push(c[st..=j].iter().collect::<String>());
+                }
+            }
+            if depth == 0 {
+                break;
+            }
+        }
+        j += 1;
+    }
+    let names: Vec<String> = (0..ents.len()).map(|k| format!("ref_{k}")).collect();
+    let head: String = c[..ci].iter().collect();
+    let tail: String = c[j + 1..].iter().collect();
+    Ok((format!("{head}[{}]{tail}", names.join(", ")), ents))
+}
+
+/// The text between `REL cert ` and the line `REL end`.
+fn rel_cert(out: &str) -> Option<String> {
+    let i = out.lines().position(|l| l.starts_with("REL cert "))?;
+    let lines: Vec<&str> = out.lines().collect();
+    let mut s = lines[i]["REL cert ".len()..].to_string();
+    for l in &lines[i + 1..] {
+        if *l == "REL end" {
+            return Some(s.trim().to_string());
+        }
+        s.push('\n');
+        s.push_str(l);
+    }
+    None
+}
+
+fn rel_line<'a>(out: &'a str, key: &str) -> Option<&'a str> {
+    out.lines()
+        .find_map(|l| l.strip_prefix(&format!("REL {key} ")))
+}
+
+struct Gen<'a> {
+    o: &'a Opts,
+    l: &'a Side,
+    r: &'a Side,
+    typed: bool,
+    head: String,
+    tmp: &'a Path,
+}
+
+impl Gen<'_> {
+    /// Stage 2: the theorems, proved by the kernel or natively. Updates `res`.
+    fn prove(
+        &self,
+        cert: &str,
+        weaker: bool,
+        res: &mut Map<String, Value>,
+    ) -> Result<bool, String> {
+        let (o, typed) = (self.o, self.typed);
+        let dec = if o.kernel {
+            "decide +kernel"
+        } else {
+            "native_decide"
+        };
+        let mut thms = String::new();
+        if o.kernel {
+            let (main, ents) = split_table(cert)?;
+            for (k, e) in ents.iter().enumerate() {
+                thms += &format!("def ref_{k} : List (Tm × Bool) × List Typed.Cert := {e}\n");
+            }
+            thms += &format!("\n    def cert : Cert := {main}\n\n    ");
+            for k in 0..ents.len() {
+                thms += &format!(
+                    "theorem tab_{k} : (refuteQuery ref_{k}.1).check ref_{k}.2 = true := by decide +kernel\n"
+                );
+            }
+            let tab = if ents.is_empty() {
+                "trivial".to_string()
+            } else {
+                let mut v: Vec<String> = (0..ents.len()).map(|k| format!("tab_{k}")).collect();
+                v.push("trivial".into());
+                format!("⟨{}⟩", v.join(", "))
+            };
+            thms += &format!(
+                "theorem tab_ok : TableOk cert.table := {tab}
+    theorem rel_ok : checkV codeL DL eL codeR DR eR cert = true := by decide +kernel
+    theorem rel_equiv : PartialEquiv codeL DL eL codeR DR eR
+        (fun s => cert.Pre s ∧ cert.Uni codeL DL codeR DR eR s) cert.obs := checkV_soundU rel_ok tab_ok
+    "
+            );
+        } else {
+            thms += &format!("\n    @[irreducible] def cert : Cert := {cert}\n\n    ");
+            if !typed {
+                thms +=
+                    "theorem rel_ok : check codeL DL eL codeR DR eR cert = true := by native_decide
+    theorem rel_equiv : PartialEquiv codeL DL eL codeR DR eR
+        (fun s => cert.Pre s ∧ cert.Uni codeL DL codeR DR eR s) cert.obs := check_soundU rel_ok
+    ";
+            }
+        }
+        if !typed {
+            thms += &format!(
+                "theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR cert.Pre cert.obs :=
+      rel_equiv.noUni (by {dec})
+    #print axioms partial_equiv
+    "
+            );
+        }
+        if typed && !o.kernel {
+            // one compiled evaluation for all the checks (each native_decide has a fixed cost)
+            thms += "
+    theorem all_ok : ((((fnL.check codeL && fnR.check codeR) && check codeL DL eL codeR DR eR cert) &&
+        sigPreOk2 fnL.sig fnR.sig cert.pre) && cert.uniOkWith fnL fnR) = true := by native_decide
+    theorem chkL : fnL.check codeL = true := (and5 all_ok).1
+theorem chkR : fnR.check codeR = true := (and5 all_ok).2.1
+theorem rel_ok' : check codeL DL eL codeR DR eR cert = true := (and5 all_ok).2.2.1
+theorem pre_ok : sigPreOk2 fnL.sig fnR.sig cert.pre = true := (and5 all_ok).2.2.2.1
+theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
+    theorem rel_equiv : PartialEquiv codeL DL eL codeR DR eR
+        (fun s => cert.Pre s ∧ cert.Uni codeL DL codeR DR eR s) cert.obs := check_soundU rel_ok'
+    ";
+        }
+        if typed {
+            if o.kernel {
+                thms += &format!(
+                    "
+    theorem chkL : fnL.check codeL = true := by {dec}
+    theorem chkR : fnR.check codeR = true := by {dec}
+    theorem pre_ok : sigPreOk2 fnL.sig fnR.sig cert.pre = true := by {dec}
+    theorem uni_ok : cert.uniOkWith fnL fnR = true := by {dec}
+    "
+                );
+            }
+            thms += "
+
+    /-- Both functions finish, meet their signatures, and agree on what the caller observes. -/
+    theorem total_equiv (T : Typed.TokEnv) (s : State) (a b : Typed.Val × Typed.TokFp)
+        (heL : Entry DL eL s) (hpL : fnL.sig.Pre T a.1 a.2 s)
+        (heR : Entry DR eR (s.setPc eR)) (hpR : fnR.sig.Pre T b.1 b.2 (s.setPc eR)) :
+        (∃ sL sR, Run codeL DL s sL ∧ Run codeR DR (s.setPc eR) sR) ∧
+        (∀ sL, Run codeL DL s sL → (fnL.sig.spec T).Done a s sL) ∧
+        (∀ sR, Run codeR DR (s.setPc eR) sR → (fnR.sig.spec T).Done b (s.setPc eR) sR) ∧
+        (∀ sL sR, Run codeL DL s sL → Run codeR DR (s.setPc eR) sR → cert.obs.Eq s sL sR) :=
+      equiv_of_typed chkL chkR rfl rfl (by decide) (by decide) rel_equiv pre_ok uni_ok s a b heL hpL heR hpR
+    #print axioms total_equiv
+    ";
+            if weaker {
+                thms += &format!(
+                    "
+    theorem weaker_ok : sigWeaker fnL.sig fnR.sig = true := by {dec}
+
+    /-- On every input of the left function: the right one asks no more. -/
+    theorem total_equiv_left (T : Typed.TokEnv) (s : State) (a : Typed.Val × Typed.TokFp)
+        (heL : Entry DL eL s) (hpL : fnL.sig.Pre T a.1 a.2 s) (heR : Entry DR eR (s.setPc eR)) :
+        (∃ sL sR, Run codeL DL s sL ∧ Run codeR DR (s.setPc eR) sR) ∧
+        (∀ sL, Run codeL DL s sL → (fnL.sig.spec T).Done a s sL) ∧
+        (∀ sR, Run codeR DR (s.setPc eR) sR → (fnR.sig.spec T).Done a (s.setPc eR) sR) ∧
+        (∀ sL sR, Run codeL DL s sL → Run codeR DR (s.setPc eR) sR → cert.obs.Eq s sL sR) :=
+      equiv_of_typed_left chkL chkR rfl rfl (by decide) (by decide) rel_equiv pre_ok uni_ok weaker_ok s a
+        heL hpL heR
+    #print axioms total_equiv_left
+    "
+                );
+            }
+        }
+        let f2 = self.tmp.join("Stage2.lean");
+        if !o.kernel {
+            thms += "#eval IO.println s!\"REL cert {cert.toLean}\"\n#eval IO.println \"REL end\"\n";
+        }
+        if typed {
+            thms += "#eval IO.println s!\"REL weaker {sigWeaker fnL.sig fnR.sig}\"\n";
+        }
+        write(&f2, &format!("{}{thms}\nend RelCheck\n", self.head))?;
+        let lr = run_lean(&f2, !o.kernel, None);
+        res.insert("kernel_seconds".into(), json!(lr.secs));
+        if let Some(c) = rel_cert(&lr.out) {
+            match crate::relcert::cert_to_text(&c, Some(&self.l.labels), Some(&self.r.labels)) {
+                Ok(t) => {
+                    let p = self.tmp.join("cert.txt");
+                    write(&p, &t)?;
+                    res.insert("cert_text".into(), json!(p.to_string_lossy()));
+                }
+                Err(e) => {
+                    res.insert("cert_text_error".into(), json!(e));
+                }
+            }
+        }
+        if typed {
+            if let Some(w) = rel_line(&lr.out, "weaker") {
+                res.insert("pre_weaker".into(), json!(w.trim() == "true"));
+            }
+        }
+        let errs = errors(&lr.out);
+        let axs = axioms(&lr.out);
+        res.insert(
+            "mode".into(),
+            json!(if o.kernel { "kernel" } else { "native" }),
+        );
+        let good = lr.rc == 0
+            && errs.is_empty()
+            && axs.as_ref().is_some_and(|a| {
+                !a.is_empty() && bad_axioms(a, !o.kernel, &["native_decide"]).is_empty()
+            });
+        res.insert(
+            "proof".into(),
+            json!(if good {
+                if typed { "total" } else { "partial" }
+            } else {
+                "failed"
+            }),
+        );
+        res.insert("module".into(), json!(f2.to_string_lossy()));
+        if let Some(e) = errs.first() {
+            res.insert("error".into(), json!(e));
+        }
+        Ok(good)
+    }
+}
+
+/// The general checker (relcheck.py's stages 1 and 2): the exit code.
+#[allow(clippy::too_many_arguments)]
+fn general(
+    o: &Opts,
+    l: &Side,
+    r: &Side,
+    outs: &[u8],
+    zone: u64,
+    typed: bool,
+    tmp: &Path,
+    res: &mut Map<String, Value>,
+) -> Result<u8, String> {
+    let outs_lean = format!(
+        "[{}]",
+        outs.iter()
+            .map(|x| x.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    // the entry facts: --pre, --sext, --range, and for a typed pair the signatures' bounds
+    let mut facts: Vec<String> = o.pre.clone();
+    for x in o.sext.split(',').filter(|x| !x.trim().is_empty()) {
+        let q = reg(x)?;
+        facts.push(format!(
+            "(.br .beq (.var {q}) (.rwop .addw (.var {q}) (.lit 0)))"
+        ));
+    }
+    for x in &o.range {
+        let p: Vec<&str> = x.split(':').collect();
+        if p.len() != 3 {
+            return Err(format!("--range {x}: REG:LO:HI expected"));
+        }
+        let q = reg(p[0])?;
+        facts.push(format!(
+            "(.br .bge (.var {q}) (.lit (BitVec.ofInt 64 ({}))))",
+            int0(p[1])?
+        ));
+        facts.push(format!(
+            "(.br .bge (.lit (BitVec.ofInt 64 ({}))) (.var {q}))",
+            int0(p[2])?
+        ));
+    }
+    let mut pre = format!("[{}]", facts.join(", "));
+    let mut auto_pre = "[]".to_string();
+    if typed {
+        let caps = if o.no_cap {
+            ""
+        } else {
+            " ++ sigCapSeps sigL ++ sigCapSeps sigR"
+        };
+        auto_pre = format!("(sigBounds sigL ++ sigBounds sigR{caps}).eraseDups");
+        pre = format!("({pre} ++ {auto_pre})");
+    }
+    let g = Gen {
+        o,
+        l,
+        r,
+        typed,
+        head: header(l, r, typed, "NoCompiler.Rel.InferTyped"),
+        tmp,
+    };
+    let sty = typed && !o.no_sty;
+    let uni = if sty {
+        format!(
+            "(uniFor fnL fnR {})",
+            if o.no_cap { "false" } else { "true" }
+        )
+    } else {
+        "(fun _ _ => [])".into()
+    };
+    let base = format!("{{ outs := {outs_lean}, zone := {zone} }}");
+    let outs64: Vec<u64> = outs.iter().map(|&x| x as u64).collect();
+
+    let mut given: Option<String> = None;
+    if let Some(cf) = &o.cert {
+        let text = std::fs::read_to_string(cf)
+            .map_err(|e| format!("{cf}: {e}"))?
+            .trim()
+            .to_string();
+        if text.starts_with('{') {
+            given = Some(text);
+        } else {
+            match crate::relcert::text_to_cert(
+                &text,
+                Some(outs64.clone()),
+                Some(zone),
+                Some(&l.labels),
+                Some(&r.labels),
+            ) {
+                Ok(c) => given = Some(c),
+                Err(e) => {
+                    res.insert("verdict".into(), json!("cert-error"));
+                    res.insert("error".into(), json!(e));
+                    return Ok(2);
+                }
+            }
+        }
+    }
+    let with_a = |x0: &str| {
+        format!(
+            "let X0 : Cert := {x0}\n  let A := {auto_pre}\n  let X0 := {{ X0 with pre := X0.pre ++ A, cuts := X0.cuts.map fun (C : Cut) => {{ C with facts := A ++ C.facts }} }}\n"
+        )
+    };
+    if let (Some(gv), true, false) = (&given, o.prove, o.kernel) {
+        // annotations given: straight to the proof (one compiled check); stage 1 only for the
+        // reasons of a rejection
+        let fast = format!(
+            "(let X0 : Cert := {gv}\n  let A := {auto_pre}\n  {{ X0 with pre := X0.pre ++ A, cuts := X0.cuts.map fun (C : Cut) => {{ C with facts := A ++ C.facts }} }})"
+        );
+        if g.prove(&fast, false, res)? {
+            res.insert("verdict".into(), json!("accept"));
+            return Ok(0);
+        }
+        res.insert("proof".into(), json!("failed"));
+    }
+
+    // stage 1
+    let make = if let Some(gv) = &given {
+        // the signatures' entry facts are added; the table of refutations is built here
+        with_a(gv)
+            + if o.kernel {
+                "  let X := if check codeL DL eL codeR DR eR X0 then withTable codeL DL eL codeR DR eR X0 else X0\n"
+            } else {
+                "  let X := X0\n"
+            }
+            + "  let ok := check codeL DL eL codeR DR eR X"
+    } else if o.infer == "rust" {
+        let me = std::env::current_exe().map_err(|e| e.to_string())?;
+        let t0 = Instant::now();
+        let mut cmd = Command::new(me);
+        cmd.arg("infer")
+            .arg("--left")
+            .arg(format!("{}:{:#x}:{:#x}", l.elf, l.entry, l.size))
+            .arg("--right")
+            .arg(format!("{}:{:#x}:{:#x}", r.elf, r.entry, r.size))
+            .arg("--outs")
+            .arg(
+                outs.iter()
+                    .map(|x| x.to_string())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            )
+            .arg("--zone")
+            .arg(zone.to_string());
+        if typed {
+            // a typed pair's precondition must follow from the signatures (sigPreOk2): no
+            // sample-based buffer facts, the signatures' bounds instead
+            cmd.arg("--no-buffer-facts");
+        }
+        let rr = run(&mut cmd)?;
+        res.insert(
+            "propose_seconds".into(),
+            json!((t0.elapsed().as_secs_f64() * 100.0).round() / 100.0),
+        );
+        let stderr = String::from_utf8_lossy(&rr.stderr);
+        let differs: Vec<String> = stderr
+            .lines()
+            .filter_map(|x| {
+                x.strip_prefix("# ")
+                    .filter(|y| y.starts_with("differs"))
+                    .map(String::from)
+            })
+            .collect();
+        let stdout = String::from_utf8_lossy(&rr.stdout);
+        let cands: Vec<String> = stdout
+            .split("---\n")
+            .filter(|t| !t.trim().is_empty())
+            .filter_map(|t| {
+                crate::relcert::text_to_cert(
+                    t,
+                    Some(outs64.clone()),
+                    Some(zone),
+                    Some(&l.labels),
+                    Some(&r.labels),
+                )
+                .ok()
+            })
+            .collect();
+        res.insert("candidates".into(), json!(cands.len()));
+        if cands.is_empty() {
+            // nothing to check: the sample runs disagree, or no alignment of the loops was found
+            res.insert("verdict".into(), json!("reject"));
+            let why = if differs.is_empty() {
+                vec![
+                    "no certificate proposed (no alignment of the loops fits the sample runs)"
+                        .to_string(),
+                ]
+            } else {
+                differs
+            };
+            res.insert("why".into(), json!(why));
+            return Ok(1);
+        }
+        if o.prove && !o.kernel {
+            // one Lean run: the proof module picks the candidate (Houdini, check) and proves it
+            let pick = format!(
+                "(pickCert codeL DL eL codeR DR eR {auto_pre} {uni} {} [{}] {base}).1",
+                if sty { "true" } else { "false" },
+                cands.join(", ")
+            );
+            if g.prove(&pick, false, res)? {
+                res.insert("verdict".into(), json!("accept"));
+                return Ok(0);
+            }
+            res.insert("proof".into(), json!("failed"));
+        }
+        // each candidate with the signatures' entry facts, the facts that are not inductive
+        // dropped (Houdini), then the checker; then again with the types' unary facts
+        format!(
+            "let A := {auto_pre}\n  let U := {uni}\n  let cands : List Cert := [{}]\n  let prep := fun (u : Bool) (X0 : Cert) => houdini {{ X0 with pre := X0.pre ++ A, cuts := X0.cuts.map fun (C : Cut) => {{ C with facts := A ++ C.facts, uniL := if u then U false C.pcL else [], uniR := if u then U true C.pcR else [] }} }} codeL DL eL codeR DR eR 8\n  let first := fun (u : Bool) => cands.foldl (fun (acc : Cert × Bool) (Y0 : Cert) => if acc.2 then acc else let Y := prep u Y0; (Y, check codeL DL eL codeR DR eR Y)) ({base}, false)\n  let r := first false\n  let (X, ok) := if r.2 || !{} then r else first true\n{}",
+            cands.join(", "),
+            if sty { "true" } else { "false" },
+            if o.kernel {
+                "  let X := if ok then withTable codeL DL eL codeR DR eR X else X"
+            } else {
+                "  let X := X"
+            }
+        )
+    } else {
+        let blocks = if o.paths { "false" } else { "true" };
+        let table = if o.kernel { "true" } else { "false" };
+        format!(
+            "let (X, ok, blk) := inferBlocks codeL DL eL codeR DR eR {outs_lean} {zone} {pre} {uni} {blocks} {table}\n  IO.println s!\"REL blocks {{blk}}\""
+        )
+    };
+    let stage1 = format!(
+        "{}
+#eval do
+  {make}
+  IO.println s!\"REL verdict {{ok && {}}}\"
+  {}
+  {}
+  if !X.cuts.isEmpty || ((loopCands codeL DL).isEmpty && (loopCands codeR DR).isEmpty) then
+    IO.println s!\"REL paths {{pathCount X codeL DL eL codeR DR eR}}\"
+  IO.println s!\"REL unis {{(X.cuts.map fun (C : Cut) => C.uniL.length + C.uniR.length).foldl (· + ·) 0}}\"
+  IO.println s!\"REL cert {{X.toLean}}\"
+  IO.println \"REL end\"
+  -- (without cuts a loop cannot be explored: no reasons then)
+  if !ok && (!X.cuts.isEmpty || ((loopCands codeL DL).isEmpty && (loopCands codeR DR).isEmpty)) then
+    for l in explain codeL DL eL codeR DR eR X do IO.println s!\"REL why {{l}}\"
+",
+        g.head,
+        if o.kernel { "checkV codeL DL eL codeR DR eR X" } else { "true" },
+        if typed { "IO.println s!\"REL weaker {sigWeaker sigL sigR}\"" } else { "pure ()" },
+        if typed { "IO.println s!\"REL uniok {X.uniOkWith fnL fnR}\"" } else { "pure ()" },
+    );
+    let f1 = tmp.join("Stage1.lean");
+    write(&f1, &stage1)?;
+    let lr = run_lean(&f1, true, None);
+    res.insert("infer_seconds".into(), json!(lr.secs));
+    let Some(verdict) = rel_line(&lr.out, "verdict") else {
+        let err = lr
+            .out
+            .lines()
+            .find(|x| x.contains("error"))
+            .map(String::from)
+            .unwrap_or_else(|| {
+                let n = lr.out.len();
+                lr.out[n.saturating_sub(2000)..].to_string()
+            });
+        res.insert("verdict".into(), json!("lean-error"));
+        res.insert("error".into(), json!(err));
+        return Ok(2);
+    };
+    let ok = verdict.trim() == "true";
+    let cert = rel_cert(&lr.out).ok_or("no certificate printed")?;
+    res.insert(
+        "verdict".into(),
+        json!(if ok { "accept" } else { "reject" }),
+    );
+    if let Some(p) = rel_line(&lr.out, "paths") {
+        let nums: Vec<u64> = p
+            .trim_matches(|c| c == '(' || c == ')')
+            .split(',')
+            .filter_map(|x| x.trim().parse().ok())
+            .collect();
+        if nums.len() == 2 {
+            res.insert("paths_max".into(), json!(nums[0]));
+            res.insert("paths".into(), json!(nums[1]));
+        }
+    }
+    if let Some(u) = rel_line(&lr.out, "unis").and_then(|u| u.trim().parse::<u64>().ok()) {
+        res.insert("uni_facts".into(), json!(u));
+    }
+    if typed && rel_line(&lr.out, "uniok").is_some_and(|u| u.trim() != "true") {
+        res.insert("verdict".into(), json!("reject"));
+        res.insert(
+            "why".into(),
+            json!(["the types at the cuts do not entail the unary facts"]),
+        );
+        return Ok(1);
+    }
+    let weaker = rel_line(&lr.out, "weaker").is_some_and(|w| w.trim() == "true");
+    if typed {
+        res.insert("pre_weaker".into(), json!(weaker));
+    }
+    res.insert(
+        "blocks".into(),
+        json!(rel_line(&lr.out, "blocks").is_some_and(|b| b.trim() == "true")),
+    );
+    res.insert("nodes".into(), json!(cert.matches("pcL :=").count()));
+    let why: Vec<String> = lr
+        .out
+        .lines()
+        .filter_map(|x| x.strip_prefix("REL why "))
+        .map(crate::relcert::explain_text)
+        .collect();
+    res.insert("why".into(), json!(why));
+    let cert_lean = tmp.join("cert.lean");
+    write(&cert_lean, &format!("{cert}\n"))?;
+    // the certificate as text: what to edit when it is rejected (then `--cert cert.txt`)
+    match crate::relcert::cert_to_text(&cert, Some(&l.labels), Some(&r.labels)) {
+        Ok(t) => {
+            let p = tmp.join("cert.txt");
+            write(&p, &t)?;
+            res.insert("cert_text".into(), json!(p.to_string_lossy()));
+        }
+        Err(e) => {
+            res.insert("cert_text_error".into(), json!(e));
+        }
+    }
+    if !ok || !o.prove {
+        if ok {
+            res.insert("cert".into(), json!(cert_lean.to_string_lossy()));
+        }
+        return Ok(if ok { 0 } else { 1 });
+    }
+    let good = g.prove(&cert, weaker, res)?;
+    Ok(if good { 0 } else { 1 })
+}
+
+// ---------------------------------------------------------------------------------------------
 // The command
 
 fn side_json(s: &Side) -> Value {
@@ -1582,13 +2164,41 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
             return Ok((res, 0));
         }
     }
-    // the general (path-based) checker: not ported yet; relcheck.py continues from here
-    res.insert("verdict".into(), json!("general"));
-    res.insert(
-        "sides".into(),
-        json!({"L": side_json(&l), "R": side_json(&r)}),
-    );
-    Ok((res, 3))
+    if std::env::var("REL_PROVE_HANDOFF").is_ok() {
+        // the old hand-over to relcheck.py's Python general checker (for comparison)
+        res.insert("verdict".into(), json!("general"));
+        res.insert(
+            "sides".into(),
+            json!({"L": side_json(&l), "R": side_json(&r)}),
+        );
+        return Ok((res, 3));
+    }
+    let code = general(o, &l, &r, &outs_v, zone, typed, &tmp, &mut res)?;
+    Ok((res, code))
+}
+
+/// `nocompiler-rel link FILE.s[:fn] DIR [TAG]`: assemble and link one side as `prove` does,
+/// and print `ELF:ENTRY:SIZE` (what `nocompiler-rel check`/`infer` take).
+pub fn link_main(args: &[String]) -> std::process::ExitCode {
+    let (Some(spec), Some(dir)) = (args.first(), args.get(1)) else {
+        eprintln!("usage: nocompiler-rel link FILE.s[:fn] DIR [TAG]");
+        return std::process::ExitCode::from(2);
+    };
+    let tag = args.get(2).map(String::as_str).unwrap_or("side");
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        eprintln!("{dir}: {e}");
+        return std::process::ExitCode::from(2);
+    }
+    match side(spec, tag, Path::new(dir)) {
+        Ok(s) => {
+            println!("{}:{:#x}:{:#x}", s.elf, s.entry, s.size);
+            std::process::ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::ExitCode::from(1)
+        }
+    }
 }
 
 /// `nocompiler-rel prove …`
@@ -1682,6 +2292,28 @@ mod tests {
         assert!(!bad_axioms(&["sorryAx".to_string()], true, &["native_decide"]).is_empty());
         assert_eq!(list_len("[]"), 0);
         assert_eq!(list_len("[(a (b, c), true), (d, false)]"), 2);
+    }
+
+    #[test]
+    fn table_split_and_markers() {
+        let (main, ents) =
+            split_table("{ outs := [10], table := [((a, b), [c]), ((d), [])], cuts := [] }")
+                .unwrap();
+        assert_eq!(
+            main,
+            "{ outs := [10], table := [ref_0, ref_1], cuts := [] }"
+        );
+        assert_eq!(
+            ents,
+            vec!["((a, b), [c])".to_string(), "((d), [])".to_string()]
+        );
+        let (main, ents) = split_table("{ table := [], x := 1 }").unwrap();
+        assert_eq!(main, "{ table := [], x := 1 }");
+        assert!(ents.is_empty());
+        let out = "noise\nREL verdict true\nREL cert { a := 1,\n  b := 2 }\nREL end\nREL why x\n";
+        assert_eq!(rel_cert(out).unwrap(), "{ a := 1,\n  b := 2 }");
+        assert_eq!(rel_line(out, "verdict"), Some("true"));
+        assert_eq!(rel_line(out, "weaker"), None);
     }
 
     #[test]
