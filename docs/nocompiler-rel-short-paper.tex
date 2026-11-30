@@ -119,9 +119,9 @@ We want two properties at once. The check must be \emph{fast}, so that every can
 \def\xL{0}\def\xM{4.25}\def\xR{8.6}\def\xP{13.7}
 \node[ub] (llm) at (\xL,0) {rewriter: language model, search, or hand; produces the right image $c_R$};
 \node[ub] (inf) at (\xL,-1.15) {inference: concrete runs, affine relations over $\Z/2^{64}$, Houdini pruning};
-\node[ub] (rust) at (\xL,-2.3) {\code{nocompiler-rel}: symbolic execution, normal forms, SMT sweep; verdict in 0.01--60\,s};
+\node[ub] (rust) at (\xL,-2.3) {\texttt{nocompiler-rel}: symbolic execution, normal forms, SMT sweep; verdict in 0.01--60\,s};
 \node[ub] (lem) at (\xL,-3.45) {lemma author: language model or user; statement and proof attempt};
-\node[cb] (sig) at (\xM,0) {signature $\sigma_L$: buffers, ranges, \code{int} arguments};
+\node[cb] (sig) at (\xM,0) {signature $\sigma_L$: buffers, ranges, \texttt{int} arguments};
 \node[cb] (ccut) at (\xM,-1.15) {path certificate $X$: cuts, invariants, facts};
 \node[cb] (cdag) at (\xM,-2.3) {DAG certificate $C$: outputs, zone, regions, inputs, rules};
 \node[cb] (crule) at (\xM,-3.45) {rule $r$ with hypotheses $v_i<N_i$};
@@ -664,7 +664,7 @@ requantize (nonsaturating) & 30--33 / 19 & 20.0--22.0 / 11.0 & $-45$--$50\%$\\
 \end{tabular}
 \end{table}
 
-\paragraph{Preconditions matter.} Both checkers reject rewrites that are correct only under the contract when the contract is missing: for \code{RoundingDivideByPOT}'s rotate rewrite without the exponent range, the Rust checker answers ``not shown equal'' and \code{bv\_decide} finds a counterexample, so there is no theorem; and both \code{fix16\_sadd} rewrites are rejected without sign extension, with the input $a_0=2^{32}$, $a_1=0$, on which the original returns $0$, the clamp $2^{31}-1$, and the early return $-2^{31}$.
+\paragraph{Preconditions matter.} Both checkers reject rewrites that are correct only under the contract when the contract is missing: for \code{RoundingDivideByPOT}'s rotate rewrite without the exponent range, the Rust checker answers ``not shown equal'' and \code{bv\_decide} finds a counterexample, so there is no theorem; and the Rust checker rejects both \code{fix16\_sadd} rewrites without sign extension, with the input $a_0=2^{32}$, $a_1=0$, on which the original returns $0$, the clamp $2^{31}-1$, and the early return $-2^{31}$.
 
 \paragraph{Speed.} On Fiat-Crypto the Rust verdict takes 0.01\,s for pairs that need no rules and 0.22\,s for the \code{sh13} family, most of it the SMT check of the lemmas at load time; the whole regression set of 17 pairs runs in 6.4\,s including assembling and linking. Branchy kernels are slower in Rust, 1--60\,s, since the merged conditionals go to the solvers; their Lean proofs through Theorem~\ref{thm:bv} take 1.6--24\,s after start-up, dominated by the \code{bv\_decide} goals. The Lean side adds about 10\,s of start-up per pair; for lemmas without a named proof, each \code{bv\_decide} or \code{omega} attempt is its own capped job, so that \code{sh13} with no named proofs took 24\,s and left two open slots.
 
