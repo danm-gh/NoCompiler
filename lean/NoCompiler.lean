@@ -59,3 +59,5 @@ import NoCompiler.Rel.Infer
 import NoCompiler.Rel.Refine
 import NoCompiler.Rel.Point
 import NoCompiler.Rel.InferTyped
+import NoCompiler.Rel.Dag
+import NoCompiler.Rel.DagSound
