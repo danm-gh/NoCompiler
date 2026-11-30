@@ -528,6 +528,23 @@ operands), state it as a rewrite lemma:
   `nocompiler-rel lemmas FILE.lem [--lean-check] [--emit-lean OUT.lean]` checks a lemma file on
   its own.
 
+* **In the Lean theorem** (`relcheck.py … --lemmas FILE.lem`), every rule needs a Lean proof.
+  For each lemma, in order:
+  1. The proof it names, `(proof lean FILE THEOREM)`.
+  2. Otherwise relcheck tries `bv_decide` (with `mulhUU` unfolded), then `omega` (as `bv_omega`,
+     on the statement moved to natural numbers). Each attempt is its own Lean job, capped at
+     `REL_MEM` (8G) and `REL_LEMMA_SECS` seconds (default 300). A proof is accepted only if it
+     has no error and no `sorry`, and its axioms are the standard ones plus `bv_decide`'s.
+  3. Otherwise relcheck writes `NAME.slots.lean` in its run directory (`--keep DIR` keeps it).
+     That file holds one `theorem NAME : … := by sorry` per open lemma, with the reasons each
+     tactic failed.
+
+  `"lemma_proofs"` in the result says which of these proved each lemma.
+  * If every lemma has a proof, the result is `"verdict": "accept"`: the pair is a theorem.
+  * If some lemma is open, the result is `"accept (checker)"` and `"lemma_slots"` names the slot
+    file. To turn it into a theorem: fill the slots (by hand or with a language model), put the
+    file next to the lemma file, and name the proofs with `(proof lean NAME.slots.lean NAME)`.
+
 `examples/rel/lemmas/preshift13.lem` (with `preshift13.lean`) holds the lemmas for 51-bit-radix
 code that pre-shifts its inputs (`x·2^6`, `y·2^7`) so that the high word of each product is
 already `product >> 51`.

@@ -205,15 +205,27 @@ def header(L, R, typed):
 MEM = os.environ.get("REL_MEM", "8G")
 
 
-def run_lean(path, native):
+def run_lean(path, native, secs=None):
     """Run Lean on `path` in its own memory scope (REL_MEM, default 8G): a runaway inference or
-    kernel check is killed instead of exhausting the machine."""
+    kernel check is killed instead of exhausting the machine. With `secs`, the scope (Lean and
+    all its children) is also stopped after that many seconds."""
     t0 = time.time()
     cmd = ["lake", "lean", path] if native else ["lake", "env", "lean", path]
+    limit = int(os.environ.get("REL_TIMEOUT", "3600"))
     if shutil.which("systemd-run"):
-        cmd = ["systemd-run", "--user", "--scope", "--quiet", "-p", f"MemoryMax={MEM}", "-p", "MemorySwapMax=0",
+        props = ["-p", f"MemoryMax={MEM}", "-p", "MemorySwapMax=0"]
+        if secs:
+            props += ["-p", f"RuntimeMaxSec={secs}"]
+        cmd = ["systemd-run", "--user", "--scope", "--quiet", *props,
                f"--setenv=PATH={os.environ.get('PATH', '')}", "--", *cmd]
-    r = subprocess.run(cmd, cwd=LEAN, capture_output=True, text=True, timeout=int(os.environ.get("REL_TIMEOUT", "3600")))
+    elif secs:
+        cmd = ["timeout", "-k", "5", str(secs), *cmd]
+    if secs:
+        limit = secs + 60
+    try:
+        r = subprocess.run(cmd, cwd=LEAN, capture_output=True, text=True, timeout=limit)
+    except subprocess.TimeoutExpired:
+        return 124, f"error: timed out after {limit} s", round(time.time() - t0, 1)
     out = r.stdout + r.stderr
     if r.returncode in (137, -9) and "REL verdict" not in out:
         out += f"\nerror: out of memory (REL_MEM={MEM})"
@@ -263,11 +275,18 @@ def sig_inputs(s):
 
 def lemma_rules(path):
     """The rules of a lemma file (`nocompiler-rel lemmas --lean-rules`): (name, nvars, hyps, Lean
-    `Rule` term) each."""
+    `Rule` term, Lean statement, whether the file names a Lean proof) each."""
     rel = os.path.join(os.path.dirname(CHECKER), "nocompiler-rel")
     r = subprocess.run([rel, "lemmas", path, "--lean-rules"], capture_output=True, text=True)
     if r.returncode:
         raise SystemExit(f"{path}: {r.stderr.strip()}")
+    props, named = {}, set()
+    for l in r.stdout.splitlines():
+        if l.startswith("PROP "):
+            _, name, prop = l.split(" ", 2)
+            props[name] = prop
+        elif l.startswith("NAMED "):
+            named.add(l.split(" ", 1)[1].strip())
     out = []
     for l in r.stdout.splitlines():
         if not l.startswith("RULE "):
@@ -276,8 +295,63 @@ def lemma_rules(path):
         nvars = int(re.search(r"nvars := (\d+)", term).group(1))
         hs = re.search(r"hyps := \[([^\]]*)\]", term).group(1)
         hyps = re.findall(r"\((\d+), (\d+)\)", hs)
-        out.append((name, nvars, hyps, term))
+        out.append((name, nvars, hyps, term, props.get(name, ""), name in named))
     return out
+
+
+# Tactics tried, in order, on a lemma whose file names no Lean proof. `omega` works on the
+# statement moved to natural numbers (`bv_omega`); `bv_decide` sees `mulhUU` unfolded.
+AUTO_TACTICS = [
+    ("bv_decide", "intros\n  try simp only [NoCompiler.mulhUU] at *\n  bv_decide"),
+    ("omega", "intros\n  bv_omega"),
+]
+LEMMA_IMPORTS = ["import NoCompiler.Machine", "import Std.Tactic.BVDecide"]
+LEMMA_AXIOMS = {"propext", "Classical.choice", "Quot.sound", "Lean.ofReduceBool", "Lean.trustCompiler"}
+
+
+def auto_lemma(name, prop, tmp):
+    """Try each tactic of AUTO_TACTICS on the lemma (one Lean job at a time, REL_LEMMA_SECS
+    seconds each, default 300). The theorem's text and the tactic that proved it, or None and
+    the reasons."""
+    secs = int(os.environ.get("REL_LEMMA_SECS", "300"))
+    why = []
+    for tname, tac in AUTO_TACTICS:
+        thm = f"theorem RelLemma.{name} : {prop} := by\n  {tac}\n"
+        f = os.path.join(tmp, f"lemma_{name}_{tname}.lean")
+        open(f, "w", encoding="utf-8").write(
+            "\n".join(LEMMA_IMPORTS) + "\nopen NoCompiler\n\n" + thm + f"#print axioms RelLemma.{name}\n")
+        rc, out, t = run_lean(f, native=False, secs=secs)
+        errs = [l for l in out.splitlines() if re.search(r"(^|: )error", l)]
+        axs = re.findall(r"depends on axioms: \[([^\]]*)\]", out)
+        bad = [x.strip() for ax in axs for x in ax.split(",") if x.strip() and x.strip() not in LEMMA_AXIOMS
+               and not re.fullmatch(r"[\w.']+\._native\.bv_decide\.ax_\d+_\d+", x.strip())]
+        if rc == 0 and not errs and axs and not bad and "sorry" not in out:
+            return thm, tname, why
+        if rc == 124:
+            reason = f"stopped after {secs} s"
+        elif errs:
+            reason = re.sub(r"^.*?error: ", "", errs[0])[:160]
+        else:
+            reason = f"axioms {bad}" if bad else f"exit {rc}"
+        why.append(f"{tname}: {reason}")
+    return None, None, why
+
+
+def write_slots(lemfile, open_lemmas, tmp):
+    """A Lean file with a `sorry` slot per lemma no tactic proved, for a person or a language
+    model to fill."""
+    f = os.path.join(tmp, os.path.splitext(os.path.basename(lemfile))[0] + ".slots.lean")
+    parts = ["\n".join(LEMMA_IMPORTS), "",
+             f"/-! Proof slots for the lemmas of `{os.path.basename(lemfile)}` that have no Lean proof and",
+             "that `bv_decide` and `omega` did not prove. Replace each `sorry` with a proof, put this",
+             f"file next to `{os.path.basename(lemfile)}`, and add `(proof lean {os.path.basename(f)} NAME)`",
+             "to each lemma; `nocompiler-rel lemmas FILE.lem --lean-check` checks the statements. -/",
+             "", "open NoCompiler", ""]
+    for name, prop, why in open_lemmas:
+        parts.append(f"-- {name}: tried " + "; ".join(why))
+        parts.append(f"theorem {name} : {prop} := by\n  sorry\n")
+    open(f, "w", encoding="utf-8").write("\n".join(parts))
+    return f
 
 
 def lemma_proofs(path, tmp):
@@ -301,7 +375,7 @@ def rules_valid(rules):
     if not rules:
         return "theorem rules_valid : ∀ r ∈ rules, r.Valid := by\n  intro r hr; simp [rules] at hr\n"
     cases = []
-    for name, nvars, hyps, _ in rules:
+    for name, nvars, hyps, *_ in rules:
         args = " ".join(f"(env {i})" for i in range(nvars))
         hs = " ".join(f"(h ({v}, {n}) (by simp))" for v, n in hyps)
         cases.append(f"  · intro env h; exact RelLemma.{name} {args} {hs}")
@@ -319,15 +393,32 @@ def check_dagn(a, L, R, outs, zone, regs, tmp, result):
     `partial_equiv` through `dagN_sound` (else the verdict is the checker's only)."""
     ins = sig_inputs(L)
     rules = lemma_rules(a.lemmas) if a.lemmas else []
-    proofs = lemma_proofs(a.lemmas, tmp) if a.lemmas else ([], "", set())
-    theorem = proofs is not None and all(r[0] in proofs[2] for r in rules)
+    proofs = (lemma_proofs(a.lemmas, tmp) if any(r[5] for r in rules) else None) or ([], "", set())
+    # who proves each lemma: its named Lean proof, else bv_decide or omega, else an open slot
+    auto, open_lemmas, how = [], [], {}
+    for name, _, _, _, prop, named in rules:
+        if name in proofs[2]:
+            how[name] = "named Lean proof"
+            continue
+        thm, tac, why = auto_lemma(name, prop, tmp)
+        if thm:
+            auto.append(thm)
+            how[name] = tac
+        else:
+            open_lemmas.append((name, prop, why))
+            how[name] = "open"
+    if rules:
+        result["lemma_proofs"] = how
+    if open_lemmas:
+        result["lemma_slots"] = write_slots(a.lemmas, open_lemmas, tmp)
+    theorem = not open_lemmas
     head = header(L, R, False).replace("import NoCompiler.Rel.InferTyped", "import NoCompiler.Rel.DagNRun")
-    pre = ""
-    if theorem and proofs[0]:
+    if theorem and rules:
         # the lemmas' proofs go before RelCheck's namespace; their imports at the top
-        imps = [l for l in proofs[0] if l not in head]
+        imps = [l for l in dict.fromkeys(proofs[0] + (LEMMA_IMPORTS if auto else [])) if l not in head]
         head = "\n".join(imps) + "\n" + head
-        head = head.replace("namespace RelCheck", proofs[1] + "\n\nnamespace RelCheck", 1)
+        text = proofs[1] + "\n\nopen NoCompiler\n\n" + "\n".join(auto)
+        head = head.replace("namespace RelCheck", text + "\n\nnamespace RelCheck", 1)
     body = head + f"""open NoCompiler.Rel.DagN
 
 def rules : List Rule := [{', '.join(r[3] for r in rules)}]
@@ -372,7 +463,9 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (PreN C) ⟨C.outs,
         return None
     result["dagn"] = "accepted" if ok else "rejected"
     if ok:
-        result["dagn_note"] = "dagCheckN accepts; a rule's lemma has no Lean proof, so there is no theorem"
+        result["dagn_note"] = ("dagCheckN accepts; lemmas without a Lean proof: "
+                               + ", ".join(n for n, _, _ in open_lemmas)
+                               + f"; fill the slots in {result['lemma_slots']} for a theorem")
     return "accepted" if ok else None
 
 

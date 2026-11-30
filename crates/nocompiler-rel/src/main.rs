@@ -6,6 +6,7 @@
 //!                          (the last three: check only; --sig: regions and input ranges from
 //!                          the function's typed signature, --bound then only an override)
 //!     nocompiler-rel lemmas FILE.lem [--lean-check] [--emit-lean OUT.lean] [--lean-rules]
+//!                                        (--lean-rules: per lemma RULE, PROP and, if named, NAMED lines)
 //!     nocompiler-rel sig FILE.s[:FN]          (the signature's regions and input ranges, JSON)
 //!
 //! `check`: a verdict on two straight-line functions from a shared term graph (check.rs).
@@ -130,7 +131,14 @@ fn lemmas_cmd(args: &[String]) -> ExitCode {
         // one Lean `Rule` term per line, for lean/scripts/relcheck.py
         for l in &lemmas {
             match rules::lean_rule(l) {
-                Ok(t) => println!("RULE {} {t}", l.name),
+                Ok(t) => {
+                    println!("RULE {} {t}", l.name);
+                    // the lemma's Lean statement, and whether the file names a Lean proof of it
+                    println!("PROP {} {}", l.name, rules::lean_prop(l));
+                    if l.proof.is_some() {
+                        println!("NAMED {}", l.name);
+                    }
+                }
                 Err(e) => {
                     eprintln!("{}: {e}", l.name);
                     return ExitCode::from(1);
