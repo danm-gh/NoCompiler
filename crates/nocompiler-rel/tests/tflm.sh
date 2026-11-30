@@ -50,4 +50,13 @@ case_ $RD rdpot_O3.s rdpot_widened.s  equal    --sext a0,a1 --range a1:0:31
 case_ $RD rdpot_O3.s rdpot_rotate.s   equal    --sext a0,a1 --range a1:0:31
 case_ $RD rdpot_O3.s rdpot_rotate.s   rejected --sext a0,a1
 case_ $RD rdpot_O3.s rdpot_bad.s      rejected --sext a0,a1 --range a1:0:31
+# libfixmath fix16_mul (examples/rel/fixmath; Q16.16, int32 arguments). The -O3 baseline has a
+# backward jump to a shared return block: acyclic, so it is explored like a forward branch.
+FX=fix16_mul
+EX=$ROOT/examples/rel/fixmath
+case_ $FX fix16_mul_O3.s fix16_mul_O3.s          equal    --sext a0,a1
+case_ $FX fix16_mul_O3.s fix16_mul_branchless.s  equal    --sext a0,a1
+case_ $FX fix16_mul_O3.s fix16_mul_compact.s     equal    --sext a0,a1
+case_ $FX fix16_mul_O3.s fix16_mul_early.s       equal    --sext a0,a1
+case_ $FX fix16_mul_O3.s fix16_mul_bad.s         rejected --sext a0,a1
 exit $fail

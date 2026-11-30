@@ -612,7 +612,7 @@ pub fn run(g: &mut Graph, code: &Code, entry: u64, tag: u8) -> Outcome {
     let s = Side { regs, stores: Vec::new(), tag };
     let ra = s.regs[1];
     let mut budget: usize = 200_000;
-    run_from(g, code, s, entry, ra, &mut budget)
+    run_from(g, code, s, entry, ra, &mut budget, Vec::new())
 }
 
 /// A branch condition as a 0/1 value (constant when it folds).
@@ -654,10 +654,26 @@ fn merge(g: &mut Graph, c: V, t: Side, f: Side, pc: u64) -> Outcome {
     Outcome::Returned(Side { regs, stores, tag: t.tag })
 }
 
-fn run_from(g: &mut Graph, code: &Code, mut s: Side, start: u64, ra: V, budget: &mut usize) -> Outcome {
+/// Runs one side from `start` until it returns, forking at each undecided branch (the two
+/// sides merged into `ite`). Branches and jumps may go backward (e.g. to a shared return block);
+/// only a cycle, a pc revisited on the current path, is refused. `path` holds the pcs already
+/// executed on this path.
+fn run_from(
+    g: &mut Graph,
+    code: &Code,
+    mut s: Side,
+    start: u64,
+    ra: V,
+    budget: &mut usize,
+    mut path: Vec<u64>,
+) -> Outcome {
     let tag = s.tag;
     let mut pc = start;
     loop {
+        if path.contains(&pc) {
+            return Outcome::Stuck(pc, "a loop (this pc is revisited on the same path)".into());
+        }
+        path.push(pc);
         if *budget == 0 {
             return Outcome::Stuck(pc, "out of steps (too many paths)".into());
         }
@@ -688,19 +704,16 @@ fn run_from(g: &mut Graph, code: &Code, mut s: Side, start: u64, ra: V, budget: 
             }
             Instr::Branch(op, a, b, imm) => {
                 let target = pc.wrapping_add(imm.signed() as u64);
-                if target <= pc {
-                    return Outcome::Stuck(pc, "a backward branch (loops are not handled)".into());
-                }
                 let c = branch_cond(g, op, get(&s, a), get(&s, b));
                 match g.as_const(c) {
                     Some(k) => next = if k != 0 { target } else { pc + 4 },
                     None => {
                         let fs = Side { regs: s.regs, stores: s.stores.clone(), tag };
-                        let t = match run_from(g, code, s, target, ra, budget) {
+                        let t = match run_from(g, code, s, target, ra, budget, path.clone()) {
                             Outcome::Returned(t) => t,
                             o => return o,
                         };
-                        let f = match run_from(g, code, fs, pc + 4, ra, budget) {
+                        let f = match run_from(g, code, fs, pc + 4, ra, budget, path) {
                             Outcome::Returned(f) => f,
                             o => return o,
                         };
