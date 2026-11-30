@@ -1,3 +1,17 @@
+# out = arg1 · arg2 in GF(2^255 − 19), five 51-bit limbs (Fiat-Crypto carry_mul). The signature
+# states the buffers (out writable, so it misses both inputs) and the input range: each limb
+# at most 0x1a666666666664 (Fiat's loose bound). The equivalence checker takes its regions and
+# input bounds from here; the memory-safety checker assumes the ranges at entry.
+#: fn mul25519 [o, a, b, x0, x1, x2, x3, x4, y0, y1, y2, y3, y4]
+#:   in     a0: int(o), a1: int(a), a2: int(b)
+#:   borrow o ↦ bytes[40] rw
+#:   borrow a ↦ bytes[40] ro {0: int(x0), 8: int(x1), 16: int(x2), 24: int(x3), 32: int(x4)}
+#:   borrow b ↦ bytes[40] ro {0: int(y0), 8: int(y1), 16: int(y2), 24: int(y3), 32: int(y4)}
+#:   where  8 ∣ o, 8 ∣ a, 8 ∣ b,
+#:          0 ≤ x0 ≤ 0x1a666666666664, 0 ≤ x1 ≤ 0x1a666666666664, 0 ≤ x2 ≤ 0x1a666666666664, 0 ≤ x3 ≤ 0x1a666666666664, 0 ≤ x4 ≤ 0x1a666666666664,
+#:          0 ≤ y0 ≤ 0x1a666666666664, 0 ≤ y1 ≤ 0x1a666666666664, 0 ≤ y2 ≤ 0x1a666666666664, 0 ≤ y3 ≤ 0x1a666666666664, 0 ≤ y4 ≤ 0x1a666666666664
+#:   stack  128
+#:   frame  128 slots 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120
 	.text
 	.attribute	4, 16
 	.attribute	5, "rv64i2p0_m2p0_zba1p0_zbb1p0"

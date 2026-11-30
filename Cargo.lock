@@ -471,6 +471,7 @@ name = "nocompiler-rel"
 version = "0.1.0"
 dependencies = [
  "nocompiler-rv",
+ "nocompiler-typed",
 ]
 
 [[package]]

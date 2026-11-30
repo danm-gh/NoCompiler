@@ -10,6 +10,7 @@ authors.workspace = true
 
 [dependencies]
 nocompiler-rv = { path = "../nocompiler-rv" }
+nocompiler-typed = { path = "../nocompiler-typed" }
 
 [[bin]]
 name = "nocompiler-rel"

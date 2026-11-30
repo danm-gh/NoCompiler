@@ -1,0 +1,293 @@
+\begin{filecontents*}[overwrite]{nocompiler-rel-references.bib}
+@misc{nocompiler, author={Hideaki Takahashi}, title={{NoCompiler}: Source, proofs, design documents, and trial files at commit 0d940be}, year={2026}, url={https://github.com/h5i-dev/NoCompiler/tree/0d940beeec4bbd4d6206f609216ebb39467d40cf}, note={Pinned artifact; full revision 0d940beeec4bbd4d6206f609216ebb39467d40cf}}
+@misc{nocompilerpaper, author={Hideaki Takahashi}, title={{NoCompiler}: Formally Verified Typed Assembly for {RISC-V}}, year={2026}, note={Companion paper, docs/nocompiler-short-paper.tex in the NoCompiler repository}}
+@article{cryptopt, author={Joel Kuepper and Andres Erbsen and Jason Gross and Owen Conoly and Chuyue Sun and Samuel Tian and David Wu and Adam Chlipala and Chitchanok Chuengsatiansup and Daniel Genkin and Markus Wagner and Yuval Yarom}, title={{CryptOpt}: Verified Compilation with Randomized Program Search for Cryptographic Primitives}, journal={Proceedings of the ACM on Programming Languages}, volume={7}, number={PLDI}, articleno={158}, year={2023}, month=jun, doi={10.1145/3591272}}
+@inproceedings{fiatcrypto, author={Andres Erbsen and Jade Philipoom and Jason Gross and Robert Sloan and Adam Chlipala}, title={Simple High-Level Code for Cryptographic Arithmetic -- With Proofs, Without Compromises}, booktitle={2019 IEEE Symposium on Security and Privacy (SP)}, pages={1202--1219}, year={2019}, publisher={IEEE}, doi={10.1109/SP.2019.00005}}
+@inproceedings{pnueli98, author={Amir Pnueli and Michael Siegel and Eli Singerman}, title={Translation Validation}, booktitle={Tools and Algorithms for the Construction and Analysis of Systems (TACAS 1998)}, series={Lecture Notes in Computer Science}, volume={1384}, pages={151--166}, year={1998}, publisher={Springer}, doi={10.1007/BFb0054170}}
+@inproceedings{necula00, author={George C. Necula}, title={Translation Validation for an Optimizing Compiler}, booktitle={Proceedings of the ACM SIGPLAN 2000 Conference on Programming Language Design and Implementation (PLDI '00)}, pages={83--94}, year={2000}, publisher={ACM}}
+@inproceedings{alive2, author={Nuno P. Lopes and Juneyoung Lee and Chung-Kil Hur and Zhengyang Liu and John Regehr}, title={{Alive2}: Bounded Translation Validation for {LLVM}}, booktitle={Proceedings of the 42nd ACM SIGPLAN International Conference on Programming Language Design and Implementation (PLDI '21)}, pages={65--79}, year={2021}, publisher={ACM}, doi={10.1145/3453483.3454030}}
+@inproceedings{stoke, author={Eric Schkufza and Rahul Sharma and Alex Aiken}, title={Stochastic Superoptimization}, booktitle={Proceedings of the Eighteenth International Conference on Architectural Support for Programming Languages and Operating Systems (ASPLOS '13)}, pages={305--316}, year={2013}, publisher={ACM}, doi={10.1145/2451116.2451150}}
+@inproceedings{houdini, author={Cormac Flanagan and K. Rustan M. Leino}, title={{Houdini}, an Annotation Assistant for {ESC/Java}}, booktitle={FME 2001: Formal Methods for Increasing Software Productivity}, series={Lecture Notes in Computer Science}, volume={2021}, pages={500--517}, year={2001}, publisher={Springer}, doi={10.1007/3-540-45251-6_29}}
+@inproceedings{z3, author={Leonardo de Moura and Nikolaj Bj{\o}rner}, title={{Z3}: An Efficient {SMT} Solver}, booktitle={Tools and Algorithms for the Construction and Analysis of Systems (TACAS 2008)}, series={Lecture Notes in Computer Science}, volume={4963}, pages={337--340}, year={2008}, publisher={Springer}}
+@inproceedings{bitwuzla, author={Aina Niemetz and Mathias Preiner}, title={{Bitwuzla}}, booktitle={Computer Aided Verification (CAV 2023), Part II}, series={Lecture Notes in Computer Science}, volume={13965}, pages={3--17}, year={2023}, publisher={Springer}, doi={10.1007/978-3-031-37703-7_1}}
+@article{bvdecide, author={Henrik B{\"o}ving and Siddharth Bhat}, title={Interactive Bitvector Reasoning using Verified Bit-Blasting}, journal={Proceedings of the ACM on Programming Languages}, volume={9}, number={OOPSLA2}, year={2025}, month=oct, doi={10.1145/3763167}}
+@inproceedings{leansmt, author={Abdalrhman Mohamed and Tom{\'a}s Mascarenhas and Harun Khan and Haniel Barbosa and Andrew Reynolds and Yicheng Qian and Cesare Tinelli and Clark Barrett}, title={Lean-{SMT}: An {SMT} Tactic for Discharging Proof Goals in {Lean}}, booktitle={Computer Aided Verification (CAV 2025)}, pages={197--212}, year={2025}, publisher={Springer}, doi={10.1007/978-3-031-98682-6_11}}
+@inproceedings{leanauto, author={Yicheng Qian and Joshua Clune and Clark Barrett and Jeremy Avigad}, title={Lean-Auto: An Interface Between {Lean} 4 and Automated Theorem Provers}, booktitle={Computer Aided Verification (CAV 2025)}, pages={175--196}, year={2025}, publisher={Springer}}
+@inproceedings{lean, author={Leonardo de Moura and Sebastian Ullrich}, title={The {Lean} 4 Theorem Prover and Programming Language}, booktitle={Automated Deduction -- CADE 28}, series={Lecture Notes in Computer Science}, volume={12699}, pages={625--635}, year={2021}, publisher={Springer}, doi={10.1007/978-3-030-79876-5_37}}
+@article{compcert, author={Xavier Leroy}, title={Formal Verification of a Realistic Compiler}, journal={Communications of the ACM}, volume={52}, number={7}, pages={107--115}, year={2009}, month=jul, doi={10.1145/1538788.1538814}}
+@inproceedings{sel4tv, author={Thomas Arthur Leck Sewell and Magnus O. Myreen and Gerwin Klein}, title={Translation Validation for a Verified {OS} Kernel}, booktitle={Proceedings of the 34th ACM SIGPLAN Conference on Programming Language Design and Implementation (PLDI '13)}, pages={471--482}, year={2013}, publisher={ACM}, doi={10.1145/2491956.2462183}}
+\end{filecontents*}
+\documentclass[sigconf,nonacm]{acmart}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{alltt}
+\usepackage{mathpartir}
+\setlist[itemize]{leftmargin=1.2em,labelsep=0.4em,itemsep=1pt,parsep=0pt,topsep=2pt}
+\settopmatter{printacmref=false,printfolios=true}
+\setcopyright{none}
+\newcommand{\sys}{\textnormal{NoCompiler}}
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcommand{\lean}[1]{\textnormal{\texttt{\small #1}}}
+\setlength{\emergencystretch}{2em}
+\AtBeginDocument{\clubpenalty=150 \widowpenalty=150 \displaywidowpenalty=150}
+\renewcommand{\figurename}{Fig.}
+% notation (shared with the memory-safety paper)
+\newcommand{\B}{\mathbb{B}}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\N}{\mathbb{N}}
+\newcommand{\W}{\mathsf{Word}}
+\newcommand{\sem}[1]{[\![#1]\!]}
+\newcommand{\un}[1]{\lfloor #1\rfloor}
+\newcommand{\Step}{\mathrm{Step}}
+\newcommand{\Run}{\mathrm{Run}}
+\newcommand{\Final}{\mathrm{Final}}
+\newcommand{\Meets}{\mathrm{Meets}}
+\newcommand{\PE}{\mathrm{PartialEquiv}}
+\newcommand{\Obs}{\mathrm{Obs}}
+\newcommand{\Pre}{\mathrm{Pre}}
+\newcommand{\Opt}{\mathsf{Option}}
+\newcommand{\List}{\mathsf{List}}
+\newcommand{\Prop}{\mathsf{Prop}}
+\newcommand{\Ty}[1]{\mathsf{#1}}
+\newcommand{\ovf}{\mathrm{ovf}}
+\newcommand{\srl}{\gg}
+\newtheorem{definition}{Definition}
+\newtheorem{claim}{Theorem}
+\newtheorem{lem}{Lemma}
+\newtheorem{example}{Example}
+\newtheorem{remark}{Remark}
+\title{Checking Optimized Machine Code Equivalent, Fast and in Lean}
+\subtitle{The relational part of NoCompiler (draft)}
+\author{Hideaki Takahashi}
+\affiliation{\institution{Columbia University}\city{New York}\country{USA}}
+\email{ht2673@columbia.edu}
+\renewcommand{\shortauthors}{Hideaki Takahashi}
+\begin{document}
+\sloppy
+\begin{abstract}
+Language models and search-based rewriters now optimize machine code directly. A rewrite is useful only if it computes what the original computed, and the check must be fast enough to sit inside the optimization loop. We present the relational part of \sys: a checker for functional equivalence of two RV64IM+Zba+Zbb functions, defined in Lean~4 over the same instruction-set semantics as \sys's memory-safety type system, and proved to establish a partial-equivalence judgment. Programs with loops are related by path-based certificates with cut points and invariants, which an untrusted Rust tool infers by sampling and Houdini-style pruning, and which may reuse the type checker's per-instruction facts. Straight-line code, the common case of hand-optimized cryptographic arithmetic, is checked by a second Lean checker that executes both functions into one hash-consed graph of linear forms modulo $2^{64}$; its soundness theorem has the disjointness of the declared memory regions as its only hypothesis. A fast untrusted companion in Rust adds normal forms for bit-split arithmetic, SMT sweeping, and rewrite lemmas whose validity is checked by an SMT portfolio or by a Lean proof. On Fiat-Crypto's Curve25519 multiplication, a hand-optimized variant with 197 instead of 215 instructions, 10\% fewer cycles on a SiFive U74 model, is shown equivalent to clang's output in 0.2\,s using three lemmas; broken variants, including one with a misplaced reload that we produced by mistake, are rejected in milliseconds.
+\end{abstract}
+\keywords{translation validation, equivalence checking, RISC-V, Lean 4, SMT, cryptographic arithmetic}
+\maketitle
+
+\section{Introduction}\label{sec:intro}
+CryptOpt~\cite{cryptopt} showed that randomized search over instruction sequences finds field arithmetic faster than the best compilers, and STOKE~\cite{stoke} did so for loop-free code in general. Both test candidates on random inputs and then establish equivalence with a separate, slower step: CryptOpt checks its programs against Fiat-Crypto's verified output~\cite{fiatcrypto} with a symbolic checker, STOKE with a solver. When the rewriter is a language model, candidates arrive faster than any manual review, and the checker is the only defense against a rewrite that is wrong on one input in $2^{64}$.
+
+This paper asks for two things at once. The check must be \emph{fast}: milliseconds per candidate, so that it can sit inside a search loop. And the verdict must be \emph{grounded}: a theorem about the decoded machine code, stated over the same semantics as the memory-safety guarantees of \sys~\cite{nocompilerpaper}, so that a total-correctness specification of the original transfers to the rewrite. Translation validation~\cite{pnueli98,necula00,sel4tv,alive2} provides the structure (check each instance, not the transformer); the challenge is that the arithmetic of hand-optimized cryptographic code (128-bit accumulators split across words, carries, shifts by 51) defeats both syntactic matching and, at realistic sizes, SMT solvers asked about whole outputs.
+
+\paragraph{Approach.} \sys\ splits the work between untrusted, fast tools and a checker defined and proved sound in Lean~\cite{lean}:
+\begin{itemize}
+\item A trusted statement, $\PE$, over the shared machine model, with preconditions that can be discharged from the two functions' typed signatures (Section~\ref{sec:sem}).
+\item Path-based certificates for programs with loops, whose invariants may cite the type checker's facts (Section~\ref{sec:paths}).
+\item For straight-line code, a shared-graph (DAG) checker with hash-consed linear forms, carries as atoms, and memory resolved through disjoint regions, proved sound once (Section~\ref{sec:dag}).
+\item Normal forms for bit-split arithmetic justified by two lemmas about column sums (Section~\ref{sec:normal}); rewrite lemmas for the facts the normal forms do not cover, vouched for by SMT or by a Lean proof (Section~\ref{sec:lemmas}); and SMT sweeping for the rest (Section~\ref{sec:sweep}).
+\end{itemize}
+Section~\ref{sec:eval} evaluates the checkers on compiler output and on a hand-optimization case study of Fiat-Crypto's \code{mul25519}. The development is available at the commit cited as~\cite{nocompiler}; each definition names its Lean counterpart.
+
+\paragraph{Status.} This is a draft. At the time of writing, the normal forms, the sweep and the rewrite lemmas exist in the Rust checker only; the Lean DAG checker proves pairs that need none of them. Section~\ref{sec:eval} states precisely which results are Lean theorems.
+
+%======================================================================
+\section{Semantics and statement}\label{sec:sem}
+We reuse the concrete semantics of the memory-safety paper~\cite{nocompilerpaper}: states $s=(pc,R,M,E,X)$, the code image $c$, and its instruction function $c.\mathit{instr}$. Throughout, $B=2^{64}$, $\W=\{0,1\}^{64}$ and $\un{w}\in[0,B)$ is the unsigned value of a word. A domain $D$ is a list of regions holding the function's code.
+
+\begin{definition}[Finished run; \lean{Rel.Run}]\label{def:run}
+$\Run(c,D,s,s')$ holds when the machine steps from $s$ to $s'$ through instructions of $c$ with program counters in $D$, and $s'.pc\notin D$ or $s'$ has exited. Unlike $\Exec$, a run carries no permission: equivalence is about what happens, and safety is the type checker's concern.
+\end{definition}
+
+\begin{definition}[Observation; \lean{Obs.Eq}]\label{def:obs}
+An observation $o=(\mathit{outs},\mathit{zone})$ names result registers and a number of stack bytes below the entry stack pointer that callers cannot see. For an entry state $s_0$ and two final states,
+\[
+\begin{aligned}
+o.\mathrm{Eq}(s_0,s_L,s_R)\iff{}& s_L.pc=s_R.pc\land s_L.X=s_R.X\land s_L.E=s_R.E\\
+&\land\forall r\in o.\mathit{outs}.\ s_L.R(r)=s_R.R(r)\\
+&\land\forall x\notin\mathrm{stack}(s_0,o.\mathit{zone}).\ s_L.M(x)=s_R.M(x).
+\end{aligned}
+\]
+\end{definition}
+
+\begin{definition}[Partial equivalence; \lean{PartialEquiv}]\label{def:pe}
+For code images $c_L,c_R$ with domains $D_L,D_R$ and entries $e_L,e_R$, a precondition $\Pre$ on entry states, and an observation $o$,
+\[
+\begin{aligned}
+\PE(\ldots,\Pre,o)\iff{}&\forall s\,s_L\,s_R.\ s.pc=e_L\land\Pre(s)\\
+&\land\Run(c_L,D_L,s,s_L)\land\Run(c_R,D_R,s[pc{:=}e_R],s_R)\\
+&\Rightarrow o.\mathrm{Eq}(s,s_L,s_R).
+\end{aligned}
+\]
+\end{definition}
+Both functions start from the same state; only the program counter differs. This is what replacing one function by the other at a call means. Registers outside $\mathit{outs}$, the dead stack frame, and the number of steps may differ.
+
+\paragraph{From partial to total.} The relational checker never reasons about termination or faults. If both functions meet their signatures in the sense of the type system ($\Meets$), then both runs exist and terminate, and $\PE$ makes every pair of them observably equal (\lean{Rel.equiv\_of\_meets}). Preconditions come in three forms: facts in the certificate, discharged from the two signatures by the kernel (\lean{Rel.equiv\_of\_sig}, using \lean{sigPreOk2}); the disjointness of declared regions (\lean{RegionsOk}) for the DAG checker; and bounds on input words. The last two are read off the same signature, so it is the single source of the precondition. Regions are its byte capabilities. A range is a field with entry facts, which needs no new syntax:
+\begin{alltt}\small
+borrow a \(\mapsto\) bytes[40] ro \{0: int(x0), \(\ldots\), 32: int(x4)\}
+where  0 \(\le\) x0 \(\le\) 0x1a666666666664, \(\ldots\)
+\end{alltt}
+Because $\mathsf{int}(x_0)$ means the word is congruent to $x_0$ modulo $B$, and $0\le x_0<B$, the word equals $x_0$. The memory-safety checker assumes such facts at entry and does not claim to prove them. When the right signature asks no more than the left one (\lean{sigWeaker}), the equivalence holds on every input of the left function (\lean{Rel.equiv\_of\_sig\_left}): a rewrite cannot be proved equivalent by silently demanding more of its caller.
+
+%======================================================================
+\section{Path-based certificates}\label{sec:paths}
+For programs with loops, a certificate (\lean{Rel.Cert}) is a list of cuts. A cut pairs a program point of each side, the visit at which a segment ends on each side (so a loop unrolled twice is related to the original), and a relational invariant: the value of each register as a term over the entry registers and cut variables, facts, and the memory as one common memory plus each side's stack slots. The checker (\lean{Rel.check}) explores the product program segment by segment: the left side first, every path to a cut or return, then the right side under the left path's conditions. Terms are compared after normalization (linear forms modulo $B$, congruence for the other operations, comparisons as conditions, loads through stores at constant distance), then under the path, then by a Presburger procedure whose refutations are recorded beforehand and only checked by the kernel.
+
+\begin{claim}[Soundness; \lean{Rel.check\_sound}]
+$\mathrm{check}(c_L,D_L,e_L,c_R,D_R,e_R,X)=\mathit{true}\Rightarrow\PE(\ldots,X.\Pre,X.\mathit{obs})$.
+\end{claim}
+
+\paragraph{Unary facts.} The type checker proves more than entry and exit conditions: at every instruction the state satisfies a state type. \lean{Rel/Point.lean} turns this into facts available to the relational checker: every state that a run from an admitted entry reaches at point $k$ satisfies the invariant of the type at $k$ (\lean{reach\_inv}). A cut may then carry unary facts (bounds of registers, that a writable capability misses every other one), which the relational checker assumes at the cut and the kernel discharges from the types (\lean{uniOkWith}, \lean{Rel.equiv\_of\_typed}). Loads from a buffer then read through the function's own stack stores.
+
+\paragraph{Inference.} Certificates are untrusted, so an untrusted tool proposes them. The Rust tool runs both functions concretely from shared random entry states, takes loop heads and block leaders as candidate cuts at ratios 1:1, 2:1 and 1:2, writes every register and stack slot at a cut as an affine combination modulo $B$ of the entry registers and the cut variables (Gaussian elimination over $\Z/2^{64}$), and proposes candidate facts that hold in every sample. In Lean, Houdini-style pruning~\cite{houdini} drops facts that are not inductive, and the first certificate the checker accepts is used.
+
+\paragraph{Kernel or native.} A proof is either \code{decide +kernel} of the check (axioms \lean{propext}, \lean{Classical.choice}, \lean{Quot.sound} only) or \code{native\_decide}, which additionally trusts the Lean compiler. The kernel mode required engineering to fit in memory (each recorded refutation is its own theorem, refutations are shrunk to minimal cores); on a pair with a stack spill it went from more than 24\,GB to 72\,s, while the native proof takes 3.7\,s.
+
+%======================================================================
+\section{The DAG checker for straight-line code}\label{sec:dag}
+Fiat-Crypto field multiplication compiles to a few hundred instructions without branches. Paths are trivial; the difficulty is entirely in the values. The DAG checker (\lean{Rel/Dag.lean}) executes both sides symbolically into one graph.
+
+\begin{definition}[Linear forms and atoms; \lean{Lin}, \lean{Atom}]
+A value is a linear form $c+\sum_i k_i a_i$ with $c,k_i\in\W$ over atoms $a_i$, evaluated modulo $B$. Atoms are the operations that are not linear: entry registers, loads of the initial memory, products and other register operations of linear-form operands, shifts, and the carry $\mathrm{carry}(x,y)=[\un{x}+\un{y}\ge B]$. Atoms live in a table shared by both sides and are hash-consed, so equal computations receive equal indices.
+\end{definition}
+Additions, subtractions, multiplications by constants, \code{slli} and the \code{sh}$k$\code{add} instructions become operations on linear forms, so any instruction sequence computing the same degree-one polynomial produces the same form. \code{sltu p, q} is the carry of $q+(p-q)$, which makes the two ways compilers test the carry of an addition meet.
+
+\paragraph{Carries that telescope.} The Rust checker goes one step further and represents the carry of a multi-word sum through an overflow atom over a multiset of words, $\ovf\{t_1,\ldots,t_n\}=\lfloor\sum_i\un{t_i}/B\rfloor$, and the carry of $q+d$ as $\ovf(q\uplus d)-\ovf(q)-\ovf(d)$ with $q$ and $d$ split into their words. This identity holds for any decomposition, so the carries of a chain of additions telescope, whatever order the additions were performed in: the high word of a 128-bit sum of products is $\sum\mathrm{mulhu}_i+\ovf\{\mathrm{mul}_i\}$ for every evaluation order.
+
+\paragraph{Memory.} Stores are kept per side, in order. A load reads the latest store at the same address, and passes a store at a constant distance that misses it or a store into another declared region. Loads of the initial memory are atoms shared by both sides.
+
+\begin{definition}[DAG certificate; \lean{DagCert}, \lean{RegionsOk}]
+A certificate names the result registers, the stack zone, and a list of regions (base register, offset, length), for example the output buffer and the two input buffers. $\mathrm{RegionsOk}(R,s)$ states that the regions are pairwise disjoint in $s$.
+\end{definition}
+
+\begin{claim}[Soundness of the DAG checker; \lean{dag\_sound}]\label{thm:dag}
+\[
+\mathrm{dagCheck}(c_L,D_L,e_L,c_R,D_R,e_R,C)=\mathit{true}\Rightarrow\PE(\ldots,\mathrm{RegionsOk}(C.\mathit{regions}),(C.\mathit{outs},C.\mathit{zone})).
+\]
+\end{claim}
+The proof (689 lines, standard axioms only) shows that each symbolic step represents the machine step under a valuation of the table (\lean{dStep\_spec}), that the table is only extended (\lean{Prefix}), and that a load's resolution is correct when the regions are disjoint (\lean{dLoad\_spec}). The hash-consing cache is not trusted: the table is re-checked to be well formed (\lean{wfTab}).
+
+%======================================================================
+\section{Normal forms for bit-split arithmetic}\label{sec:normal}
+In radix-$2^{51}$ arithmetic, a column is a sum of products held as a 128-bit pair $(h,\ell)$, reduced by $x\srl 51$ and $x \mathbin{\&} (2^{51}-1)$. The compiler computes $(A\srl 51)$ of a 128-bit $A$ as $(h\ll 13)\mid(\ell\srl 51)$, while a hand-optimized variant may split the carry chain early, using $(A+b)\srl 51=(A\srl 51)+(((A\bmod 2^{51})+b)\srl 51)$, or pre-shift its operands so that the high word of each product already is $p\srl 51$. These forms agree as integers but share no syntax. The Rust checker (\lean{Graph::normal}) rewrites them to a common form while it builds the graph, using bounds on every value derived from bounds on the inputs (\code{--bound}).
+
+\paragraph{Column split.} For a sum of words $\sum_i t_i$ that does not wrap,
+\[
+\Big(\sum_i t_i\Big)\srl k=\sum_i (t_i\srl k)+\Big(\sum_i (t_i\bmod 2^k)\Big)\srl k-2^{64-k}\ovf\{t_i\},
+\]
+and $(\sum_i t_i)\bmod 2^k=(\sum_i(t_i\bmod 2^k))\bmod 2^k$. With it, $(h\ll 13)\mid(\ell\srl 51)$, after $\ell$ is split into its products, becomes $\sum_i(2^{13}\mathrm{mulhu}_i+(\mathrm{mul}_i\srl 51))+(\sum_i \mathrm{mul}_i\bmod 2^{51})\srl 51$: the overflow atoms of $h$ and of the split cancel. These identities are the 64-bit instances of two lemmas about natural numbers, proved in Lean:
+\[
+\begin{aligned}
+\textstyle(\sum xs)/2^k&=\textstyle\sum(xs.\mathrm{map}(\cdot/2^k))+(\sum xs.\mathrm{map}(\cdot\bmod 2^k))/2^k,\\
+\textstyle(\sum xs)\bmod 2^k&=\textstyle(\sum xs.\mathrm{map}(\cdot\bmod 2^k))\bmod 2^k
+\end{aligned}
+\]
+(\lean{split\_div}, \lean{split\_mod}).
+
+\paragraph{Folding low parts.} A term $c\cdot(S\bmod 2^k)$ of a sum under $\srl k$ or $\bmod 2^k$, with $S$ itself a sum, is folded back:
+\[
+(c(S\bmod 2^k)+R)\srl k=(cS+R)\srl k-c(S\srl k),\qquad(c(S\bmod 2^k)+R)\bmod 2^k=(cS+R)\bmod 2^k,
+\]
+the first when $cS+R$ does not wrap. This is what makes an early-split carry chain meet the compiler's: the two sides of $(A+b)\srl 51=(A\srl 51)+(((A\bmod 2^{51})+b)\srl 51)$ normalize to the same form.
+
+\paragraph{Disjoint \code{or} and bound folds.} $x\mid y$ is $x+y$ when $y<2^b$ and every coefficient and the constant of $x$ are multiples of $2^b$; $x\srl k=0$ when $x<2^k$; $x\mathbin{\&}m=x$ when $x\le m$ for a low mask $m$; and an overflow atom of words whose bounds add up to less than $B$ is $0$. Bounds come from the input bound through products, shifts and masks; a split $x\srl k$ is additionally known to be below $2^{64-k}$ whatever its linear form suggests.
+
+With these rules, the carry-split variant of \code{mul25519} (Section~\ref{sec:eval}) is equal to clang's output \emph{syntactically}: the outputs are the same graph nodes, and no solver is called.
+
+%======================================================================
+\section{Rewrite lemmas}\label{sec:lemmas}
+Some facts are neither normal forms nor within reach of a solver at the size where they are needed. The pre-shifted variant multiplies $64x$ by $128y$; that the low word of this product is $8192$ times the low word of $xy$ is bilinearity modulo $2^{64}$, which both z3~\cite{z3} and Bitwuzla~\cite{bitwuzla} time out on as a 64-bit multiplication on each side. Such facts are written as rewrite lemmas:
+\begin{alltt}\small
+(lemma mulhu_pre13 (vars x y)
+  (when (< x 2^58) (< y 2^57))
+  (lhs (mulhu (* 64 x) (* 128 y)))
+  (rhs (+ (* 8192 (mulhu x y)) (srl (mul x y) 51))))
+(lemma mul_pre13 (vars x y)
+  (lhs (mul (* 64 x) (* 128 y)))
+  (rhs (* 8192 (mul x y)))
+  (proof lean preshift13.lean mul_pre13))
+\end{alltt}
+\paragraph{Matching.} When the checker is about to build the operation named by a lemma's left side, it matches the operands: a pattern $(\ast\ K\ v)$ matches a value that $K$ divides exactly, with the odd part of $K$ inverted modulo $2^{64}$; commutative operations match either way. If the bounds analysis shows each hypothesis $v<N$, the right side is built instead. Matching is heuristic and untrusted. What matters is only that each lemma used is a valid equation of words under its hypotheses.
+
+\paragraph{Who vouches for a lemma.} Each lemma is first checked by an SMT portfolio that races z3 and Bitwuzla on its bit-vector statement. If neither proves it, the lemma may name a Lean theorem. The tool then generates, per lemma, the statement
+\[
+\forall\,x\,y : \Ty{BitVec}\,64,\ \un{x}<N_x\to\cdots\to\mathit{lhs}=\mathit{rhs}
+\]
+with $\mathrm{mulhu}$ as the machine's own $\mathrm{mulhUU}$, and has Lean check that the named theorem has exactly this type (up to definitional unfolding), printing its axioms; a \code{sorry}, an error or a different statement rejects it. Otherwise the verdict is printed as conditional on the lemma, together with its Lean statement and a \code{sorry} slot to be filled, by \code{bv\_decide}~\cite{bvdecide}, \code{omega}, or a proof written by a user or a language model. A language model is a good fit for this role: the statement is small and self-contained, and a wrong proof is rejected by Lean rather than trusted.
+
+\paragraph{Trust.} In the Lean checker (in progress, Section~\ref{sec:concl}), a certificate carries its rules, each a pattern pair with bound hypotheses and an evaluation, and the soundness theorem takes $\forall r\in C.\mathit{rules},\ r.\mathrm{Valid}$ as a hypothesis, discharged by the theorems above. Matching stays outside the trusted base, exactly as in the Rust tool.
+
+%======================================================================
+\section{SMT sweeping}\label{sec:sweep}
+Where neither normal forms nor lemmas make two outputs syntactically equal, the Rust checker sweeps. It simulates the shared graph on 48 random inputs within the bounds and groups values by their signatures. Then, in creation order so that operands come first, it asks a solver to prove each candidate pair equal. The query covers only the part where the two cones differ: values common to both cones become free variables bounded by their bounds, and earlier merges are passed as equations, since a merged value may occur only flattened inside a larger linear form. Products are encoded as one 128-bit variable per operand pair and odd factor, with $\mathrm{mul}$ and $\mathrm{mulhu}$ as slices of its shifts, so that the relation between the two halves of a product is not lost. The solver's answer is three-valued: a counterexample drops the pair, and an undecided pair is retried in a later round with a doubled timeout, after more merges have cut its frontier closer.
+
+If the outputs already differ on one of the samples, the checker stops before any solver call. A broken variant is then rejected in milliseconds, with the sample.
+
+\paragraph{Limits.} Sweeping works when the two functions compute corresponding intermediate values. It struggles in two situations. First, some needed equalities are hard for a single solver: on one second-column query of the carry-split variant, z3 took 28\,s and Bitwuzla 1.8\,s, which is why the tool races them. Second, one side may never materialize a quotient that the other computes: the pre-shifted variant never forms $A\srl 51$ of a column, so no intermediate pair exists to merge, and the query about the output is the whole computation. Normal forms and lemmas address exactly these cases; the sweep remains as a fallback.
+
+%======================================================================
+\section{Evaluation}\label{sec:eval}
+\paragraph{Compiler output and typed pairs.} All six pairs among clang \code{-O1}, \code{-O2}, \code{-Os} and \code{-O3} of seven small C functions with loops and branches (42 pairs) are proved equivalent by the path-based checker with an inferred certificate. Inference takes 0.4\,s for loop-free functions and 10--20\,s for loops, most of it spent trying cut points. Typed pairs with total equivalence (e.g.\ a summation loop against an end-pointer variant) take 2.3\,s with Rust inference and a native proof; a pair with a stack spill takes 3.7\,s, and 72\,s with a kernel proof. A wrong rewrite is rejected with a counterexample in 2.2\,s.
+
+\paragraph{Fiat-Crypto with Lean proofs.} The DAG checker proves Fiat-Crypto's \code{mul25519}, \code{sq25519} and \code{mulp256} as compiled by clang 15 with \code{-O3} equivalent to the same compiled with \code{-mtune=sifive-7-series}, each in about 1\,s including the Lean run, with \code{native\_decide}.
+
+\paragraph{Hand optimization of \code{mul25519}.} Starting from the U74-tuned compiler output, we optimized \code{mul25519} by hand, checking every candidate with the Rust checker:
+\begin{itemize}
+\item \code{h1}: callee-saved register restores moved earlier, to overlap the final reduction.
+\item \code{fast}/\code{f1}: the carry chain split off the 128-bit shifts at the C level ($(A+b)\srl 51=(A\srl 51)+(((A\bmod 2^{51})+b)\srl 51)$); \code{f1} also moves the restores.
+\item \code{sh13}: inputs pre-shifted by $2^6$ and $2^7$, so that the high word of each product is already the product shifted right by 51, and no 128-bit carries remain (197 instructions against 215).
+\end{itemize}
+Table~\ref{tab:mca} gives llvm-mca cycle estimates per call. \code{sh13} is the fastest on every out-of-order model and on the in-order U74 (131 to 118 cycles, 10\%; XiangShan Nanhu 47.1 to 42.1), but not on the in-order SpacemiT X60 model, where the u74-tuned output stays best.
+
+\begin{table}[t]
+\caption{llvm-mca cycles per call (100 iterations) of \code{mul25519} variants: instructions, then SiFive U74, P550, P670, SpacemiT X60, Tenstorrent Ascalon-X, XiangShan Nanhu.}
+\label{tab:mca}
+\centering\small
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+variant & ins. & U74 & P550 & P670 & X60 & Asc. & XS\\
+\midrule
+clang \code{-O3} & 273 & 239 & 95.1 & 80.2 & 399 & 105 & 77.1\\
+\code{-mtune=sifive-7} & 215 & 131 & 71.9 & 61.7 & 291 & 66.2 & 47.1\\
+\code{h1} & 215 & 129 & 71.8 & 61.7 & 307 & 64.2 & 44.2\\
+\code{fast} & 230 & 148 & 83.6 & 76.1 & 299 & 82.0 & 60.1\\
+\code{f1} & 230 & 143 & 83.6 & 76.1 & 318 & 82.0 & 60.1\\
+\code{sh13} & 197 & 118 & 65.8 & 58.2 & 313 & 64.1 & 42.1\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Verdicts.} Table~\ref{tab:fiat} lists the Rust checker's verdicts against clang \code{-O3} (input limbs below \code{0x1a666666666664}). \code{fast} and \code{f1} are equal syntactically after normalization. \code{sh13} uses each of the three lemmas 25 times: \code{mulhu\_pre13} and the shift lemma are proved by the SMT portfolio, and \code{mul\_pre13} by a four-line Lean proof (axiom \lean{propext}); the 0.2\,s is mostly the SMT checks of the lemmas. The rejected variants include two broken on purpose and one we produced by mistake: in moving restores, a reload of a spilled multiplicand was scheduled after its two uses. The checker rejected it from a random sample in 10\,ms, and the mistake was found from the rejection.
+
+\begin{table}[t]
+\caption{Rust checker verdicts against clang \code{-O3} (\code{crates/nocompiler-rel/tests/fiat.sh}).}
+\label{tab:fiat}
+\centering\small
+\begin{tabular}{@{}llr@{}}
+\toprule
+variant & verdict & time\\
+\midrule
+\code{-mtune=sifive-7}, \code{h1}, \code{fast}, \code{f1} & equal & 0.01\,s\\
+\code{sh13} (3 lemmas, 1 proved in Lean) & equal & 0.2\,s\\
+P-256 \code{mulp256}, restores moved & equal & 0.01\,s\\
+two variants broken on purpose & rejected & 0.05--0.5\,s\\
+an \code{add} turned into \code{sub}, misplaced reload & rejected & 0.01\,s\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{What is proved in Lean.} At the time of writing: the path-based results and the compiler-output pairs of Fiat-Crypto above are Lean theorems. The hand-optimized variants \code{fast}, \code{f1} and \code{sh13} are shown equivalent by the Rust checker only, whose normal forms, sweep and lemma matching are not yet mirrored in the Lean DAG checker; of the lemmas, \code{mul\_pre13} has a Lean proof. Section~\ref{sec:concl} describes the remaining step.
+
+%======================================================================
+\section{Related work}\label{sec:related}
+\emph{Search-based optimization.} STOKE~\cite{stoke} optimizes loop-free x86 code by MCMC search with a cost function that includes test cases, and validates the result with a solver. CryptOpt~\cite{cryptopt} applies randomized search to Fiat-Crypto's field arithmetic~\cite{fiatcrypto}, tests candidates on random inputs, and checks the final program with a symbolic equivalence checker that is part of Fiat-Crypto's Coq development. \sys's DAG checker plays the role of that checker for RISC-V with a Lean soundness proof, and its Rust companion is fast enough to check every candidate rather than the final one.
+
+\emph{Translation validation.} Translation validation~\cite{pnueli98} checks each run of a compiler instead of the compiler; Necula~\cite{necula00} validated an optimizing C compiler with simulation relations and symbolic evaluation, the seL4 project validated its compiled kernel against its C semantics~\cite{sel4tv}, and Alive2~\cite{alive2} validates LLVM optimizations in bounded fashion with an SMT solver. \sys's certificates are simulation relations in this tradition; its checkers are themselves proved sound, and the result is a theorem about machine code rather than an IR. CompCert~\cite{compcert} verifies the compiler once; it does not cover code optimized outside of it.
+
+\emph{SMT in proof assistants.} Lean-SMT~\cite{leansmt} reconstructs cvc5 proofs in Lean, Lean-Auto~\cite{leanauto} translates Lean goals for automated provers, and \code{bv\_decide}~\cite{bvdecide} is a verified bit-blaster for Lean's bit-vectors with LRAT certificate checking. \sys\ uses solvers only to search: a merge proposed by the sweep is a hint, and the verdict that counts is the Lean checker's. Rewrite lemmas are the interface where a solver's proof, a \code{bv\_decide} proof or a hand-written proof enters, each as a Lean theorem at a fixed statement.
+
+%======================================================================
+\section{Limitations and conclusion}\label{sec:concl}
+The checkers relate functions without calls to unknown code; system calls, indirect jumps, and loads at a symbolic distance from a store are rejected. Loop correspondences are limited to the ratios the inference tries. The DAG checker takes its regions pairwise disjoint, which is stronger than a signature whose two read-only inputs may alias; separation as the signature states it (a writable capability misses all others) is the form to adopt. The normal forms are defined in Rust only: carrying them into the Lean DAG checker, with the bounds analysis proved sound and the input bounds part of the precondition, and adding verified rules to its certificate, will make the hand-optimized variants Lean theorems with only the lemma proofs and \code{native\_decide} as additional trust.
+
+The relational part of \sys\ shows that a split between fast untrusted proposal and a small proved checker, familiar from the type system, also works for equivalence: the Rust tool gives verdicts in milliseconds while an optimizer is running, and the facts it cannot derive become small Lean statements that a person or a language model can prove.
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{nocompiler-rel-references}
+\end{document}

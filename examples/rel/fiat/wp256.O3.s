@@ -1,3 +1,13 @@
+# out = arg1 · arg2 · R^-1 mod p256, four 64-bit limbs in Montgomery form (Fiat-Crypto).
+# The signature states the buffers: out is writable, so it misses both inputs.
+#: fn mulp256 [o, a, b]
+#:   in     a0: int(o), a1: int(a), a2: int(b)
+#:   borrow o ↦ bytes[32] rw
+#:   borrow a ↦ bytes[32] ro
+#:   borrow b ↦ bytes[32] ro
+#:   where  8 ∣ o, 8 ∣ a, 8 ∣ b
+#:   stack  64
+#:   frame  64 slots 0, 8, 16, 24, 32, 40, 48, 56
 	.text
 	.attribute	4, 16
 	.attribute	5, "rv64i2p0_m2p0_zba1p0_zbb1p0"

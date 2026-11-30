@@ -17,8 +17,12 @@ LIMIT=${FIAT_TIMEOUT:-120}
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
-link() { # SRC.s:FUNC TAG -> elf:entry:size
-    python3 - "$ROOT/lean/scripts" "$1" "$2" "$TMP/$2" <<'EOF'
+link() { # SRC.s:FUNC TAG -> elf:entry:size (signature lines dropped: only the bytes matter here,
+         # and relcheck.side would run the memory-safety checker on a signed function)
+    local src=${1%:*} fn=${1##*:}
+    mkdir -p "$TMP/$2"
+    grep -v '^#:' "$src" > "$TMP/$2/src.s"
+    python3 - "$ROOT/lean/scripts" "$TMP/$2/src.s:$fn" "$2" "$TMP/$2" <<'EOF'
 import sys, os
 sys.path.insert(0, sys.argv[1])
 import relcheck
@@ -28,16 +32,16 @@ print(f"{i['elf']}:{i['entry']:#x}:{i['size']:#x}")
 EOF
 }
 
-B25519=0x1a666666666664
 fail=0
-# expect  left  right  function  bound  [lemma file]
+# expect  left  right  function  [lemma file]
+# The precondition (buffers, input ranges) comes from the left function's `#:` signature
+# (--sig); no --bound / --region flags.
 run() {
-    local want=$1 left=$2 right=$3 fn=$4 bound=$5 lem=${6:-}
+    local want=$1 left=$2 right=$3 fn=$4 lem=${5:-}
     local L R args out t0 t1 got
     L=$(link "$EX/$left:$fn" "l_${right%.s}") || { echo "FAIL link $left"; fail=1; return; }
     R=$(link "$EX/$right:$fn" "r_${right%.s}") || { echo "FAIL link $right"; fail=1; return; }
-    args=(check --left "$L" --right "$R" --outs '' --zone 512)
-    [ -n "$bound" ] && args+=(--bound "$bound")
+    args=(check --left "$L" --right "$R" --outs '' --zone 512 --sig "$EX/$left:$fn")
     [ -n "$lem" ] && args+=(--lemmas "$LEM/$lem")
     [ -n "$lem" ] && [ -n "${FIAT_LEAN:-}" ] && args+=(--lean-check)
     t0=$(date +%s.%N)
@@ -52,14 +56,14 @@ run() {
     [ "$got" = "$want" ] || { fail=1; echo "$out" | head -5 | cut -c1-300; }
 }
 
-run equal    w25519.O3.s w25519.u74.s mul25519 $B25519
-run equal    w25519.O3.s h1.s         mul25519 $B25519
-run equal    w25519.O3.s fast.s       mul25519 $B25519
-run equal    w25519.O3.s f1.s         mul25519 $B25519
-run equal    w25519.O3.s sh13.s       mul25519 $B25519 preshift13.lem
-run equal    wp256.O3.s  p1.s         mulp256  ""
-run rejected w25519.O3.s bad1.s       mul25519 $B25519 preshift13.lem
-run rejected w25519.O3.s bad2.s       mul25519 $B25519 preshift13.lem
-run rejected w25519.O3.s w25519.bad.s mul25519 $B25519
-run rejected w25519.O3.s bad_f1.s     mul25519 $B25519
+run equal    w25519.O3.s w25519.u74.s mul25519
+run equal    w25519.O3.s h1.s         mul25519
+run equal    w25519.O3.s fast.s       mul25519
+run equal    w25519.O3.s f1.s         mul25519
+run equal    w25519.O3.s sh13.s       mul25519 preshift13.lem
+run equal    wp256.O3.s  p1.s         mulp256
+run rejected w25519.O3.s bad1.s       mul25519 preshift13.lem
+run rejected w25519.O3.s bad2.s       mul25519 preshift13.lem
+run rejected w25519.O3.s w25519.bad.s mul25519
+run rejected w25519.O3.s bad_f1.s     mul25519
 exit $fail

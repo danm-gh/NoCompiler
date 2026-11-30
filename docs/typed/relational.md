@@ -368,12 +368,14 @@ both sides run symbolically into one graph, and equal values become the same nod
   `dag_sound`: `dagCheck … C = true` gives `PartialEquiv … (RegionsOk C.regions) ⟨outs, zone⟩`,
   meaning any two finished runs from the same entry state, where the declared regions are
   disjoint, agree on the outputs and on memory outside the stack zone (standard axioms only).
-  `relcheck.py` takes this path for straight-line, untyped pairs (`--region REG:OFF:LEN`;
-  `--no-dag` skips it). Fiat `mul25519`, `sq25519` and `mulp256`, clang `-O3` against
+  `relcheck.py` takes this path for straight-line pairs: untyped ones always, typed ones with
+  `--dag` or when both have more than 64 instructions (`--no-dag` skips it). The regions are
+  the left signature's byte capabilities (below), or `--region REG:OFF:LEN` as an override. Fiat `mul25519`, `sq25519` and `mulp256`, clang `-O3` against
   `-mtune=sifive-7-series`, are proved in about 1 s each.
 * **Rust** (`nocompiler-rel check`, untrusted, for verdicts in milliseconds while rewriting):
   the same graph, plus three things the Lean checker does not have yet.
-  1. **Normal forms for bit-split arithmetic.** With a bound on the input words (`--bound HEX`):
+  1. **Normal forms for bit-split arithmetic.** With bounds on the input words (from the
+     signature, `--sig`, below; `--bound HEX` bounds every 8-byte input word instead):
      * `(Σ t) >> k` splits into `Σ (t >> k) + (Σ (t mod 2^k)) >> k − 2^(64−k)·ovf{t}`, and
        `(Σ t) mod 2^k` into `(Σ (t mod 2^k)) mod 2^k`. This is the column split of
        `split_div`/`split_mod`, so a 128-bit accumulator shifted by 51 (`(hi << 13) | (lo >> 51)`)
@@ -401,6 +403,49 @@ both sides run symbolically into one graph, and equal values become the same nod
 
   Debugging: `REL_DEBUG=1` (merged, refuted and undecided pairs), `REL_DEBUG_DIFF=1` (where two
   outputs differ, descending into the operands), `REL_SMT_DUMP=DIR`.
+
+### The precondition from the signature
+
+The precondition of a straight-line check is the left function's `#:` signature, the one the
+memory-safety checker reads (`docs/typed/syntax.md`). No new syntax is needed. Buffers are byte
+capabilities, and the range of each input word is a field `{k: int(f)}` with `0 ≤ f ≤ M` (or
+`f < N`) among the entry `where` facts:
+
+```
+#: fn mul25519 [o, a, b, x0, x1, x2, x3, x4, y0, y1, y2, y3, y4]
+#:   in     a0: int(o), a1: int(a), a2: int(b)
+#:   borrow o ↦ bytes[40] rw
+#:   borrow a ↦ bytes[40] ro {0: int(x0), 8: int(x1), 16: int(x2), 24: int(x3), 32: int(x4)}
+#:   borrow b ↦ bytes[40] ro {0: int(y0), 8: int(y1), 16: int(y2), 24: int(y3), 32: int(y4)}
+#:   where  8 ∣ o, 8 ∣ a, 8 ∣ b,
+#:          0 ≤ x0 ≤ 0x1a666666666664, …, 0 ≤ y4 ≤ 0x1a666666666664
+#:   stack  80
+#:   frame  80 slots 0, 8, 16, 24, 32, 40, 48, 56, 64, 72
+```
+
+Since `int(f)` is the word modulo 2^64 and `0 ≤ f ≤ M < 2^64`, the word *is* `f` and is at most
+`M`. `nocompiler-rel check --sig FILE.s[:FN]` (and `nocompiler-rel sig FILE.s[:FN]`, which
+prints JSON for `relcheck.py`) reads off:
+
+* **Regions.** A capability `p ↦ bytes[n]` whose base is an `in` register's `int(p)` (plus a
+  constant) is a region of that register.
+* **Separation, as the signature's meaning states it.** Two accesses through different
+  registers miss each other when both lie inside capabilities and one of them is writable, or
+  when one is below the entry `sp` and the other inside a capability. Without a signature, the
+  Rust checker takes any two base registers to be disjoint.
+* **Input ranges.** The bound of the word at `register + offset + k` for each field with such
+  facts. They feed the bounds analysis, the normal forms' bound folds and the sampling.
+
+The memory-safety checker accepts these signatures as they are: the ranges are entry facts,
+which it assumes and never claims to prove. All the `mul25519` variants in `examples/rel/fiat/`
+are accepted by it.
+
+Not yet done:
+* **P-256.** The memory-safety checker rejects `mulp256` with "arithmetic overflow in an index
+  expression", a limit of its index arithmetic on the code's `slli …, 32`, not of the signature.
+* **Aliased inputs.** The Lean DAG checker's `RegionsOk` takes the regions pairwise disjoint,
+  so `relcheck.py` warns (`regions_note`) when two read-only inputs could alias: the signature
+  allows that, the theorem does not cover it.
 
 ### Writing a lemma
 
@@ -448,7 +493,10 @@ already `product >> 51`.
 ### The Fiat-Crypto regression set
 
 `crates/nocompiler-rel/tests/fiat.sh` checks hand-optimized `mul25519` variants
-(`examples/rel/fiat/`) against clang `-O3`, with input limbs below `0x1a666666666664`:
+(`examples/rel/fiat/`) against clang `-O3`. The precondition (buffers, limbs at most
+`0x1a666666666664`) comes from the left file's signature, with no `--bound`/`--region` flags.
+`relcheck.py examples/rel/fiat/w25519.O3.s:mul25519 examples/rel/fiat/w25519.u74.s:mul25519 --outs ''`
+proves the u74-tuned pair in Lean with the regions and zone from the signatures (Lean run 0.8 s).
 
 | variant | what changed | verdict (Rust) |
 |---|---|---|

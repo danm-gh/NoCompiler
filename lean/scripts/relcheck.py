@@ -35,9 +35,10 @@ checker (`Rel.Dag`) first: one module proves, by native_decide,
     theorem dag_ok : dagCheck codeL DL eL codeR DR eR C = true
     theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (RegionsOk C.regions) obs
 
-where the precondition is that the regions (`--region REG:OFF:LEN`, plus the stack zone
-`sp:-zone:zone`) are pairwise disjoint at entry. When it fails, the general checker runs.
-`--no-dag` skips it.
+where the precondition is that the regions are pairwise disjoint at entry: the left function's
+`#:` signature's byte capabilities (or `--region REG:OFF:LEN`, which overrides them), plus the
+stack zone `sp:-zone:zone`. When it fails, the general checker runs. `--no-dag` skips it. Typed
+straight-line pairs take this path with `--dag`, or when both have more than 64 instructions.
 """
 import argparse
 import json
@@ -236,9 +237,32 @@ def region(text):
     return f"({reg(r)}, {int(off, 0)}, {int(n, 0)})"
 
 
+def sig_regions(s):
+    """The byte capabilities of the side's `#:` signature, as DAG regions `(reg, off, len)`
+    (`nocompiler-rel sig`), and whether more than one of them is read-only (pairwise
+    disjointness then also excludes aliased inputs, which the signature allows). None without a
+    signature."""
+    if not re.search(r"^#:\s*(?:\w+\s+)*fn\s+" + re.escape(s["fn"]) + r"\b", open(s["src"], encoding="utf-8").read(), re.M):
+        return None
+    rel = os.path.join(os.path.dirname(CHECKER), "nocompiler-rel")
+    r = subprocess.run([rel, "sig", f"{s['src']}:{s['fn']}"], capture_output=True, text=True)
+    if r.returncode:
+        return None
+    caps = json.loads(r.stdout)["regions"]
+    return [f"({r_}, {o}, {n})" for r_, o, n, _ in caps], sum(1 for c in caps if not c[3]) > 1
+
+
 def prove_dag(a, L, R, outs, zone, tmp, result):
     """The shared-graph checker and its theorem (`Rel.Dag.dag_sound`), natively. Updates `result`."""
     regs = [region(x) for x in a.region]
+    if not a.region:
+        got = sig_regions(L)
+        if got:
+            regs, ro_pairs = got
+            result["regions_from"] = "signature"
+            if ro_pairs:
+                result["regions_note"] = ("the regions are taken pairwise disjoint, so read-only inputs "
+                                          "that alias (allowed by the signature) are not covered")
     if zone:
         regs.append(f"(2, -{zone}, {zone})")
     dec = "decide +kernel" if a.kernel else "native_decide"
@@ -308,6 +332,9 @@ def main():
                     help="REG:OFF:LEN, a region the DAG checker's precondition declares disjoint from the "
                          "others (e.g. a0:0:40); the stack zone is added")
     ap.add_argument("--no-dag", action="store_true", help="do not try the straight-line (DAG) checker")
+    ap.add_argument("--dag", action="store_true",
+                    help="use the DAG checker for a typed straight-line pair too (automatic when both have "
+                         "more than 64 instructions)")
     a = ap.parse_args()
 
     tmp = a.keep or tempfile.mkdtemp(prefix="relcheck-")
@@ -320,6 +347,9 @@ def main():
     if zone is None:
         zone = 0
         for s in (L, R):
+            m = re.search(r"^#:\s*stack\s+(\d+)", open(s["src"], encoding="utf-8").read(), re.M)
+            if m:
+                zone = max(zone, int(m.group(1)))
             if s["export"]:
                 m = re.search(r"stack := (\d+)", s["export"]["text"].split(f"def sig_{s['export']['ident']} : Sig", 1)[-1])
                 if m:
@@ -449,7 +479,10 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
             result["error"] = errs[0]
         return good
 
-    if not a.no_dag and not a.cert and not typed and straight(L) and straight(R):
+    # straight-line pairs: the DAG checker; for typed ones only on request (--dag) or when both
+    # are large (the path checker's typed route is meant for loops)
+    big = L["size"] > 256 and R["size"] > 256
+    if not a.no_dag and not a.cert and (not typed or a.dag or big) and straight(L) and straight(R):
         if prove_dag(a, L, R, outs, zone, tmp, result):
             result["verdict"] = "accept"
             print(json.dumps(result))

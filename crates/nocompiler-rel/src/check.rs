@@ -48,8 +48,11 @@ pub struct Graph {
     lin_ix: HashMap<Lin, V>,
     /// Inclusive upper bounds of the atoms (from the input bound and the operations).
     abound: Vec<u128>,
-    /// The bound of every initial load (the precondition), if any.
+    /// The bound of every initial 8-byte load (`--bound`), if any.
     pub input: Option<u64>,
+    /// The precondition a typed signature states (regions, input ranges), if one is given:
+    /// it then decides which bases are disjoint, and bounds the input words it covers.
+    pub pre: Option<crate::sigpre::SigPre>,
     /// Bounds of chosen atoms (the variables of a lemma being checked).
     pub var_bounds: HashMap<A, u128>,
     /// Rewrite lemmas, and how often each was used.
@@ -108,8 +111,8 @@ impl Graph {
     fn atom_bound(&self, a: &Atom) -> u128 {
         const TOP: u128 = u64::MAX as u128;
         match a {
-            Atom::Init(_, w, false) => self.input.map(|k| k as u128).unwrap_or(TOP).min((1u128 << (8 * w)) - 1),
-            Atom::Init(_, w, true) if *w == 8 => self.input.map(|k| k as u128).unwrap_or(TOP),
+            Atom::Init(x, w, false) => self.init_bound(*x, *w).min((1u128 << (8 * w)) - 1),
+            Atom::Init(x, w, true) if *w == 8 => self.init_bound(*x, *w),
             Atom::Op("mul", xs) => {
                 let p = self.bound_v(xs[0]).saturating_mul(self.bound_v(xs[1]));
                 p.min(TOP)
@@ -131,6 +134,22 @@ impl Graph {
             }
             _ => TOP,
         }
+    }
+    /// The bound of an initial load of `w` bytes at `addr`: the signature's range of that
+    /// input word, else `--bound` (8-byte words), else none.
+    pub fn init_bound(&self, addr: V, w: u64) -> u128 {
+        const TOP: u128 = u64::MAX as u128;
+        if w != 8 {
+            return TOP;
+        }
+        if let (Some(p), Some((a, off))) = (&self.pre, base_of(self, addr)) {
+            if let Atom::Entry(r) = self.atoms[a as usize] {
+                if let Some(b) = p.bound(r, off) {
+                    return b;
+                }
+            }
+        }
+        self.input.map(|k| k as u128).unwrap_or(TOP)
     }
     /// The bound of a value from its linear form alone (ignoring `vbound`).
     fn bound_v_lin(&self, v: V) -> u128 {
@@ -515,7 +534,11 @@ fn overlap(g: &Graph, a: V, wa: u64, b: V, wb: u64) -> Option<bool> {
         return if d >= wb as i64 || -d >= wa as i64 { Some(false) } else { None };
     }
     match (base_of(g, a), base_of(g, b)) {
-        (Some((x, _)), Some((y, _))) if x != y => Some(false), // distinct bases: disjoint
+        // distinct bases: disjoint as the signature says, or (without one) always
+        (Some((x, ox)), Some((y, oy))) if x != y => match (&g.pre, &g.atoms[x as usize], &g.atoms[y as usize]) {
+            (Some(p), Atom::Entry(rx), Atom::Entry(ry)) => p.disjoint(*rx, ox, wa, *ry, oy, wb).then_some(false),
+            _ => Some(false),
+        },
         _ => None,
     }
 }
@@ -699,10 +722,11 @@ pub fn check(
     outs: &[usize],
     zone: u64,
     input: Option<u64>,
+    pre: Option<crate::sigpre::SigPre>,
     lemmas: std::rc::Rc<Vec<crate::rules::Lemma>>,
 ) -> Verdict {
     let normal = std::env::var("REL_NO_NORMAL").is_err();
-    let mut g = Graph { input, lemmas, normal, ..Default::default() };
+    let mut g = Graph { input, pre, lemmas, normal, ..Default::default() };
     let (sl, sr) = (run(&mut g, l, el, 0), run(&mut g, r, er, 1));
     let mut reasons = Vec::new();
     let (sl, sr) = match (sl, sr) {
@@ -783,7 +807,7 @@ thread_local! {
 
 /// Upper bounds of values (inclusive), from the bound of the input words (`Init` loads off an
 /// argument register other than the output pointer is not distinguished: every initial load).
-pub fn bounds(g: &Graph, input: Option<u64>) -> (HashMap<V, u128>, HashMap<A, u128>) {
+pub fn bounds(g: &Graph, _input: Option<u64>) -> (HashMap<V, u128>, HashMap<A, u128>) {
     let mut bv: HashMap<V, u128> = HashMap::new();
     let mut ba: HashMap<A, u128> = HashMap::new();
     const TOP: u128 = u64::MAX as u128;
@@ -791,7 +815,7 @@ pub fn bounds(g: &Graph, input: Option<u64>) -> (HashMap<V, u128>, HashMap<A, u1
     for (i, at) in g.atoms.iter().enumerate() {
         let vb = |v: &V, bv: &HashMap<V, u128>| bv.get(v).copied().unwrap_or(TOP);
         let b = match at {
-            Atom::Init(_, w, false) => input.map(|k| k as u128).unwrap_or(TOP).min((1u128 << (8 * w)) - 1),
+            Atom::Init(x, w, false) => g.init_bound(*x, *w).min((1u128 << (8 * w)) - 1),
             Atom::Op("mul", xs) => {
                 let p = vb(&xs[0], &bv) * vb(&xs[1], &bv);
                 if p <= TOP { p } else { TOP }
@@ -1151,7 +1175,9 @@ fn simulate(g: &Graph, regs: &[u64; 32], seed: u64, bound: Option<u64>) -> Vec<u
             Atom::Init(addr, w, signed) => {
                 let ad = ev(g, addr, regs, seed, bound, va, vv);
                 let raw = mix(ad ^ seed);
-                let raw = match bound { Some(b) if w == 8 => raw % (b + 1), _ => raw };
+                let _ = bound;
+                let b = g.init_bound(addr, w);
+                let raw = if b < u64::MAX as u128 { raw % (b as u64 + 1) } else { raw };
                 let m = if w == 8 { raw } else { raw & ((1u64 << (8 * w)) - 1) };
                 if signed && w < 8 { (((m << (64 - 8 * w)) as i64) >> (64 - 8 * w)) as u64 } else { m }
             }

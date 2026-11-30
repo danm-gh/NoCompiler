@@ -2,8 +2,11 @@
 //!
 //!     nocompiler-rel infer|check --left L.elf:ENTRY:SIZE --right R.elf:ENTRY:SIZE
 //!                          [--outs 10,11] [--zone N | --zone-auto] [--runs N] [--seed S]
-//!                          [--bound HEX] [--lemmas FILE.lem [--lean-check]]   (check only)
+//!                          [--sig FILE.s[:FN]] [--bound HEX] [--lemmas FILE.lem [--lean-check]]
+//!                          (the last three: check only; --sig: regions and input ranges from
+//!                          the function's typed signature, --bound then only an override)
 //!     nocompiler-rel lemmas FILE.lem [--lean-check] [--emit-lean OUT.lean]
+//!     nocompiler-rel sig FILE.s[:FN]          (the signature's regions and input ranges, JSON)
 //!
 //! `check`: a verdict on two straight-line functions from a shared term graph (check.rs).
 //! `infer`: prints candidate certificates in the text notation of lean/scripts/relcert.py, best first,
@@ -12,6 +15,7 @@
 
 mod check;
 mod rules;
+mod sigpre;
 mod emu;
 mod infer;
 mod linalg;
@@ -33,6 +37,15 @@ fn side(spec: &str) -> Result<(Code, u64), String> {
     let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
     let t = nocompiler_rv::Text::of_elf(&bytes)?;
     Ok((Code { base: t.text_addr, words: t.text, lo: entry, hi: entry + size }, entry))
+}
+
+/// The precondition of the signature in `FILE.s` or `FILE.s:FUNCTION`.
+fn load_sig(spec: &str) -> Result<sigpre::SigPre, String> {
+    let (f, name) = match spec.rsplit_once(':') {
+        Some((f, n)) if !n.contains('/') && !n.is_empty() => (f, Some(n)),
+        _ => (spec, None),
+    };
+    std::fs::read_to_string(f).map_err(|e| e.to_string()).and_then(|t| sigpre::from_asm(&t, name))
 }
 
 /// Who vouches for a lemma, for the verdict.
@@ -125,6 +138,28 @@ fn main() -> ExitCode {
     if cmd == "lemmas" {
         return lemmas_cmd(&args[1..]);
     }
+    if cmd == "sig" {
+        // `nocompiler-rel sig FILE.s[:FN]`: the regions and input ranges the signature states, as
+        // JSON (for lean/scripts/relcheck.py)
+        let Some(spec) = args.get(1) else {
+            eprintln!("usage: nocompiler-rel sig FILE.s[:FN]");
+            return ExitCode::from(2);
+        };
+        return match load_sig(spec) {
+            Ok(p) => {
+                let regions: Vec<String> = p.regions.iter().map(|(r, o, n, w)| format!("[{r}, {o}, {n}, {w}]")).collect();
+                let mut b: Vec<_> = p.bounds.iter().collect();
+                b.sort();
+                let bounds: Vec<String> = b.iter().map(|((r, o), m)| format!("[{r}, {o}, {m}]")).collect();
+                println!("{{\"regions\": [{}], \"bounds\": [{}]}}", regions.join(", "), bounds.join(", "));
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{spec}: {e}");
+                ExitCode::from(1)
+            }
+        };
+    }
     if cmd != "infer" && cmd != "check" {
         eprintln!("usage: nocompiler-rel infer --left L.elf:ENTRY:SIZE --right R.elf:ENTRY:SIZE [--outs 10,11] [--zone N] [--runs N] [--seed S]");
         return ExitCode::from(2);
@@ -135,6 +170,7 @@ fn main() -> ExitCode {
     let mut bound: Option<u64> = None;
     let mut lemma_file: Option<String> = None;
     let mut lean_check = false;
+    let mut sig_file: Option<String> = None;
     let mut i = 1;
     while i < args.len() {
         let v = args.get(i + 1).cloned().unwrap_or_default();
@@ -150,6 +186,7 @@ fn main() -> ExitCode {
             }
             "--runs" => o.runs = v.parse().unwrap_or(48),
             "--lemmas" => lemma_file = Some(v.clone()),
+            "--sig" => sig_file = Some(v.clone()),
             "--lean-check" => {
                 lean_check = true;
                 i += 1;
@@ -187,8 +224,27 @@ fn main() -> ExitCode {
                 }
             },
         };
+        let pre = match &sig_file {
+            None => None,
+            Some(spec) => {
+                match load_sig(spec) {
+                    Ok(p) => {
+                        println!(
+                            "precondition from the signature: regions {}; {} input words bounded",
+                            p.regions.iter().map(|(r, o, n, w)| format!("x{r}+{o}:{n}{}", if *w { " rw" } else { "" })).collect::<Vec<_>>().join(", "),
+                            p.bounds.len()
+                        );
+                        Some(p)
+                    }
+                    Err(e) => {
+                        eprintln!("{spec}: {e}");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
+        };
         let lemmas = std::rc::Rc::new(lemmas);
-        let v = check::check(&cl, el, &cr, er, &o.outs, o.zone, bound, lemmas.clone());
+        let v = check::check(&cl, el, &cr, er, &o.outs, o.zone, bound, pre, lemmas.clone());
         println!("{} ({} atoms, {} values, {:?})", if v.equal { "equal" } else { "not shown equal" }, v.atoms, v.lins, t.elapsed());
         for (n, k) in &v.used {
             let by = lemmas.iter().find(|l| &l.name == n).map(provenance).unwrap_or_default();
