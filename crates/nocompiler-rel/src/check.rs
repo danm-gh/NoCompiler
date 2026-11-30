@@ -827,6 +827,7 @@ pub struct Verdict {
     pub lins: usize,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn check(
     l: &Code,
     el: u64,
@@ -1518,10 +1519,10 @@ pub fn sweep(g: &Graph, sig: &[Vec<u64>], ba: &HashMap<A, u128>) -> Sweep {
         }
     }
     let mut pending: Vec<(V, V)> = Vec::new();
-    for v in 0..n {
-        match first.get(&sig[v]) {
+    for (v, sv) in sig.iter().enumerate().take(n) {
+        match first.get(sv) {
             None => {
-                first.insert(&sig[v], v as V);
+                first.insert(sv, v as V);
             }
             Some(&u) => pending.push((u, v as V)),
         }

@@ -27,6 +27,11 @@ pub struct Opts {
     pub zone_auto: bool,
     pub runs: usize,
     pub seed: u64,
+    /// Entry facts about the buffers the sample runs touched (`a0 <u a0 + L`, disjointness),
+    /// with the lengths seen in the samples. They become the certificate's precondition, so a
+    /// typed pair, whose precondition must follow from the signatures (`sigPreOk2`), turns them
+    /// off (`--no-buffer-facts`) and takes the signatures' own bounds instead.
+    pub buffer_facts: bool,
 }
 
 /// A tiny deterministic generator (xorshift64*).
@@ -677,8 +682,10 @@ pub fn infer(l: &Code, el: u64, r: &Code, er: u64, o: &Opts) -> (Vec<String>, Op
     }
     let zone_used = if o.zone > 0 { o.zone } else { 0 };
     let mut head = head;
-    for f in buffer_facts(&buffers(&rs, zone_used), zone_used) {
-        head += &format!("pre {f}\n");
+    if o.buffer_facts {
+        for f in buffer_facts(&buffers(&rs, zone_used), zone_used) {
+            head += &format!("pre {f}\n");
+        }
     }
     if loop_free {
         // straight-line code: cut points in the middle, matched by the values both sides hold

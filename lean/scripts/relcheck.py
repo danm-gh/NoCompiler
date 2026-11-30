@@ -1065,7 +1065,10 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
         t0 = time.time()
         rr = subprocess.run([rel, "infer", "--left", f"{L['elf']}:{L['entry']:#x}:{L['size']:#x}",
                              "--right", f"{R['elf']}:{R['entry']:#x}:{R['size']:#x}",
-                             "--outs", ",".join(map(str, outs)), "--zone", str(zone)],
+                             "--outs", ",".join(map(str, outs)), "--zone", str(zone)]
+                            # a typed pair's precondition must follow from the signatures (sigPreOk2):
+                            # no sample-based buffer facts, the signatures' bounds instead
+                            + (["--no-buffer-facts"] if typed else []),
                             capture_output=True, text=True)
         result["propose_seconds"] = round(time.time() - t0, 2)
         differs = [l[2:] for l in rr.stderr.splitlines() if l.startswith("# differs")]

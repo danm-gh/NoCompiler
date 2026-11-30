@@ -192,7 +192,7 @@ fn main() -> ExitCode {
     }
     let mut left = None;
     let mut right = None;
-    let mut o = infer::Opts { outs: vec![10], zone: 0, zone_auto: false, runs: 48, seed: 0x9e3779b97f4a7c15 };
+    let mut o = infer::Opts { outs: vec![10], zone: 0, zone_auto: false, runs: 48, seed: 0x9e3779b97f4a7c15, buffer_facts: true };
     let mut bound: Option<u64> = None;
     let mut entry = check::EntryFacts::default();
     let mut lemma_file: Option<String> = None;
@@ -208,6 +208,11 @@ fn main() -> ExitCode {
             "--zone" => o.zone = v.parse().unwrap_or(0),
             "--zone-auto" => {
                 o.zone_auto = true;
+                i += 1;
+                continue;
+            }
+            "--no-buffer-facts" => {
+                o.buffer_facts = false;
                 i += 1;
                 continue;
             }

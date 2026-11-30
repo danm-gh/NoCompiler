@@ -304,6 +304,12 @@ and proves them natively. Only if that fails does a second run report the reason
 `Rel.explain` says why a certificate is rejected (which segment, which pair of path ends,
 which registers or facts).
 
+**Entry facts from samples.** `nocompiler-rel infer` adds entry facts about the buffers the sample
+runs touched (`a0 <u a0 + L`, disjointness), with the lengths it saw. For an untyped pair they
+are the theorem's stated precondition. A typed pair's precondition must follow from the
+signatures (`sigPreOk2`), so relcheck passes `--no-buffer-facts` there and uses the signatures'
+bounds instead.
+
 ## Certificates are annotations: the rewriter writes them
 
 A certificate is the relational counterpart of the type annotations of `docs/typed`: which points
