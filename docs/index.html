@@ -217,7 +217,7 @@ body > section { position: relative; padding: 44px var(--gut) 50px; border-botto
 
 /* ── The stage: an editor pane and a shell, under one tmux bar ── */
 .stage { margin: 36px 0 0; border: 1px solid var(--line2); background: #0b0b0a; font-family: var(--mono); font-size: 11.5px; line-height: 1.22; }
-.stage-panes { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); height: 440px; }
+.stage-panes { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); height: 210px; }
 .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .pane-sh { border-left: 1px solid var(--line2); }
 .pane-buf { flex: 1; min-height: 0; padding: 10px 0; overflow: hidden; }
@@ -281,6 +281,57 @@ body > section { position: relative; padding: 44px var(--gut) 50px; border-botto
 .tmux-pause { padding: 0 14px; border: 0; border-left: 1px solid var(--line2); background: none; cursor: pointer; font: inherit; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); }
 .tmux-pause:hover { color: var(--ink); background: var(--panel2); }
 .stage.paused .tmux-sess { background: var(--line2); color: var(--dim); }
+
+/* the binary: address, bytes, then the instruction */
+.vb { color: color-mix(in srgb, var(--ink) 46%, transparent); }
+.pw { background: color-mix(in srgb, var(--yellow) 18%, transparent); color: var(--ink); }
+
+/* the eye: a line drawing over the binary. It reads, it writes (an ink ray to
+   the row it patches), and it locks red where a checker refuses its edit. */
+.stage-panes { position: relative; }
+.eye-svg { position: absolute; left: 0; width: 100%; overflow: visible; pointer-events: none; z-index: 2; opacity: 0; transition: opacity .35s; }
+.eye-svg.open { opacity: 1; }
+.eye-lid { transform: scaleY(.04); transition: transform .5s var(--ease); }
+.eye-svg.open .eye-lid { transform: scaleY(1); }
+.eye-svg.open.blink .eye-lid { transform: scaleY(.06); transition-duration: .07s; }
+.eye-bg { fill: #0b0b0a; fill-opacity: .86; }
+.eye-lid-text { font-family: var(--mono); font-size: 9px; letter-spacing: .02em; fill: url(#eye-fade); }
+.eye-lid-text.eye-brow { font-size: 8px; opacity: .45; }
+.eye-lid-text.eye-up { font-weight: 500; }
+.eye-lid-text.eye-lo { opacity: .7; }
+.eye-stop { stop-color: var(--ink); transition: stop-color .3s; }
+.eye-svg.lock .eye-stop { stop-color: var(--spot); }
+.eye-iris-text { font-family: var(--mono); font-size: 7.5px; letter-spacing: .08em; fill: var(--ink); fill-opacity: .7; transition: fill .3s; }
+.eye-svg.lock .eye-iris-text { fill: var(--spot); fill-opacity: 1; }
+.eye-iris { transition: transform .32s var(--ease); }
+.eye-lens { transition: transform .45s var(--ease); }
+.eye-lens text { font-family: var(--mono); font-size: 12.5px; white-space: pre; fill: var(--ink); fill-opacity: .26; transition: fill .3s, fill-opacity .3s; }
+.eye-lens text.cur { fill-opacity: 1; font-weight: 500; }
+.eye-svg.lock .eye-lens text.cur { fill: var(--spot); }
+.eye-disc { fill: #0b0b0a; fill-opacity: .45; }
+.eye-ticks { animation: eye-turn 40s linear infinite; }
+.eye-svg.write .eye-ticks { animation-duration: 10s; }
+.eye-ring { fill: none; stroke: var(--ink); stroke-opacity: .85; transition: stroke .3s; }
+.eye-ring.inner { stroke-opacity: .35; }
+.eye-pupil { fill: var(--spot); transform-box: fill-box; transform-origin: center; transition: transform .3s var(--ease); }
+.eye-glint { fill: var(--ink); }
+.eye-pulse { fill: none; stroke: var(--spot); stroke-width: 1.2; opacity: 0; transform-box: fill-box; transform-origin: center; }
+@keyframes eye-turn { to { transform: rotate(360deg); } }
+@keyframes eye-pulse { from { opacity: 1; transform: scale(.5); } to { opacity: 0; transform: scale(2.4); } }
+.eye-svg.lock .eye-ticks { animation-duration: 6s; }
+.eye-svg.lock .eye-ring { stroke: var(--spot); }
+.eye-svg.lock .eye-pupil { transform: scale(1.55); }
+.eye-svg.lock .eye-pulse { animation: eye-pulse .9s var(--ease) 2; }
+.eye-ray { fill: none; stroke: var(--spot); stroke-width: 1; stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; }
+.eye-svg.write .eye-ray { stroke: var(--ink); stroke-opacity: .7; }
+.eye-svg.write .eye-ray, .eye-svg.lock .eye-ray { opacity: 1; stroke-dashoffset: 0; transition: stroke-dashoffset .45s var(--ease) .1s; }
+.eye-tag {
+  font-family: var(--mono); font-size: 10px; text-anchor: middle; fill: var(--spot); opacity: 0;
+  paint-order: stroke; stroke: #0b0b0a; stroke-width: 4px; stroke-linejoin: round;
+}
+.eye-svg.write .eye-tag { fill: var(--ink); }
+.eye-svg.write .eye-tag, .eye-svg.lock .eye-tag { opacity: 1; transition: opacity .3s .3s; }
+.stage.paused .eye-ticks { animation-play-state: paused; }
 
 /* ── Numbers strip ── */
 .strip { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--line2); }
@@ -496,9 +547,9 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
 }
 @media (max-width: 860px) {
   .stage-panes { grid-template-columns: minmax(0, 1fr); height: auto; }
-  .pane-code .pane-buf { height: 262px; flex: none; }
+  .pane-code .pane-buf { height: 170px; flex: none; }
   .pane-sh { border-left: 0; border-top: 1px solid var(--line2); }
-  .pane-sh .pane-buf { height: 230px; flex: none; }
+  .pane-sh .pane-buf { height: 180px; flex: none; }
 }
 @media (max-width: 620px) {
   .stage { font-size: 10px; }
@@ -555,7 +606,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
 <section id="hero" tabindex="-1">
   <div class="hero-top">
     <div class="hero-lead">
-      <div class="hero-badge">Not only compilers</div>
+      <div class="hero-badge">Not only Compiler</div>
       <h1 class="hero-title">Let AI <em>directly write and optimize</em> machine code.</h1>
       <p class="hero-sub">
         NoCompiler is a typed RISC-V assembly language that formally verifies the <strong><a class="act-line" data-act="safe" href="#typed">memory safety</a></strong> and the <strong><a class="act-line" data-act="equiv" href="#equivalence">optimization correctness</a></strong> of machine code.
@@ -581,25 +632,25 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
 
   <!-- The stage: the script below plays the type check first, then equivalence.
        The static frame shows the checked function for visitors without JavaScript. -->
-  <figure class="stage" data-act="safe" aria-labelledby="stage-cap">
+  <figure class="stage" data-act="equiv" aria-labelledby="stage-cap">
     <div class="stage-panes" aria-hidden="true">
       <div class="pane pane-code">
         <div class="pane-buf" id="code-buf"></div>
-        <div class="pane-st"><b class="pane-mode" id="code-mode">NORMAL</b><span id="code-file">examples/typed/sum.s</span><em class="r" id="code-pos">asm · 12:2</em></div>
+        <div class="pane-st"><b class="pane-mode" id="code-mode">NORMAL</b><span id="code-file">objdump · &lt;sum&gt;</span><em class="r" id="code-pos">.text · 0x24 bytes</em></div>
       </div>
       <div class="pane pane-sh">
-        <div class="pane-buf" id="sh-buf"><div><span class="tp">$ </span><span class="tc">nocompiler-typed check examples/typed/sum.s</span></div><div><span class="to">sum: </span><span class="tg">checked</span><span class="to"> (9 queries, 439 µs)</span></div><div><span class="tp">$ </span><span class="cur"></span></div></div>
+        <div class="pane-buf" id="sh-buf"><div><span class="tp">$ </span><span class="cur"></span></div></div>
         <div class="pane-st"><b class="pane-mode dim">ZSH</b><span>agent@box: ~/NoCompiler</span><em class="r">rv64 · lean 4</em></div>
       </div>
     </div>
     <div class="tmux">
       <span class="tmux-sess">[nc]</span>
-      <button class="tmux-win on" type="button" data-act="safe">0:memory safety</button>
-      <button class="tmux-win" type="button" data-act="equiv">1:equivalence</button>
-      <span class="tmux-info" id="tmux-info">typed asm · lean kernel</span>
+      <button class="tmux-win on" type="button" data-act="equiv">0:optimize</button>
+      <button class="tmux-win" type="button" data-act="safe">1:memory safety</button>
+      <span class="tmux-info" id="tmux-info">AI patches the binary · Lean proves it</span>
       <button class="tmux-pause" type="button" aria-pressed="false">Pause</button>
     </div>
-    <figcaption id="stage-cap" class="sr-only">Two scenes. First, a summation loop compiled by clang is annotated with a signature and a loop invariant; the Rust checker accepts it and the Lean kernel proves it; then an edit makes a load read past the borrowed buffer and the checker rejects it. Second, a rewrite of the same loop that uses an end pointer is proved equivalent to the original, and a wrong rewrite that steps by 16 bytes is rejected.</figcaption>
+    <figcaption id="stage-cap" class="sr-only">Two scenes over the disassembly of a compiled summation loop. First, an AI, drawn as an eye, patches the loop's bytes in place into an end-pointer version; the relational checker proves the patched function equivalent to the original, and a second patch that steps by 16 bytes is rejected. Second, the original function is type-checked and proved memory safe; the eye patches a load to read 8 bytes further, and the type checker rejects it.</figcaption>
   </figure>
 </section>
 
@@ -913,101 +964,72 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
     es.forEach(function (e) { if (e.isIntersecting) { bars.classList.remove('pre'); ob.disconnect(); } });
   }, { threshold: .4 }).observe(bars);
 
-  /* ── the stage ── */
+  /* ── the stage ──────────────────────────────────────────────
+   * The disassembly of a compiled loop. An AI, drawn as an eye, reads it and
+   * patches the bytes in place; the shell then proves the patch, or refuses it.
+   * Every byte shown is what llvm-mc emits for the files the shell names.
+   */
   var stage = document.querySelector('.stage'), codeBuf = document.getElementById('code-buf'), shBuf = document.getElementById('sh-buf');
   var codeFile = document.getElementById('code-file'), codePos = document.getElementById('code-pos'), codeMode = document.getElementById('code-mode');
   var tmuxInfo = document.getElementById('tmux-info'), pauseBtn = document.querySelector('.tmux-pause');
 
+  // clang's sum, as objdump prints it: address, bytes, instruction
   var SUM = [
-    '#: fn sum [ρ, n]',
-    '#:   in     a0: int(ρ), a1: int(n)',
-    '#:   borrow ρ ↦ bytes[8n] ro',
-    '#:   where  8 ∣ ρ',
-    '#:   out    a0: int',
-    '#:   stack  0',
-    'sum:',
-    '\tli\ta2, 0',
-    '\tbeqz\ta1, .LBB0_2',
-    '.LBB0_1:',
-    '\t#: inv [k] a0: int(ρ + 8n − 8k), a1: int(k), a2: int where 1 ≤ k ≤ n decreases k',
-    '\tld\ta3, 0(a0)',
-    '\tadd\ta2, a3, a2',
-    '\taddi\ta1, a1, -1',
-    '\taddi\ta0, a0, 8',
-    '\tbnez\ta1, .LBB0_1',
-    '.LBB0_2:',
-    '\tmv\ta0, a2',
-    '\tret'
+    ['0',  '13 06 00 00', 'li',   'a2, 0x0'],
+    ['4',  '63 8c 05 00', 'beqz', 'a1, 0x1c'],
+    ['8',  '83 36 05 00', 'ld',   'a3, 0x0(a0)'],
+    ['c',  '33 86 c6 00', 'add',  'a2, a3, a2'],
+    ['10', '93 85 f5 ff', 'addi', 'a1, a1, -0x1'],
+    ['14', '13 05 85 00', 'addi', 'a0, a0, 0x8'],
+    ['18', 'e3 98 05 fe', 'bnez', 'a1, 0x8'],
+    ['1c', '13 05 06 00', 'mv',   'a0, a2'],
+    ['20', '67 80 00 00', 'ret',  '']
   ];
-  var ENDPTR = [
-    '# sum rewritten: the counter becomes an end pointer',
-    '#: fn sum_endptr [ρ, n]',
-    '#:   in     a0: int(ρ), a1: int(n)',
-    '#:   borrow ρ ↦ bytes[8n] ro',
-    '#:   where  8 ∣ ρ',
-    '#:   out    a0: int',
-    '#:   stack  0',
-    'sum_endptr:',
-    '\tli\ta2, 0',
-    '\tbeqz\ta1, .LBB0_2',
-    '\tsh3add\ta1, a1, a0',
-    '.LBB0_1:',
-    '\t#: inv [k] a0: int(ρ + 8n − 8k), a1: int(ρ + 8n), a2: int where 1 ≤ k ≤ n decreases k',
-    '\tld\ta3, 0(a0)',
-    '\taddi\ta0, a0, 8',
-    '\tadd\ta2, a2, a3',
-    '\tbne\ta0, a1, .LBB0_1',
-    '.LBB0_2:',
-    '\tmv\ta0, a2',
-    '\tret'
+  var HEAD = [
+    '# fn sum [ρ, n]  in a0: int(ρ), a1: int(n)',
+    '#   borrow ρ ↦ bytes[8n] ro   out a0: int',
+    '0000000000000000 <sum>:'
   ];
+  // the end-pointer rewrite (examples/rel/sum_endptr.s): the same 36 bytes, one instruction fewer in the loop
+  var ENDPTR = { 2: ['b3 e5 a5 20', 'sh3add', 'a1, a1, a0'], 3: ['83 36 05 00', 'ld', 'a3, 0x0(a0)'],
+                 4: ['13 05 85 00', 'addi', 'a0, a0, 0x8'], 5: ['33 06 d6 00', 'add', 'a2, a2, a3'],
+                 6: ['e3 1a b5 fe', 'bne', 'a0, a1, 0xc'] };
+  var WRONG = { 4: ['13 05 05 01', 'addi', 'a0, a0, 0x10'] };     // examples/rel/sum_wrong.s
+  var UNSAFE = { 2: ['83 36 85 00', 'ld', 'a3, 0x8(a0)'] };       // one word past the borrow
 
   function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
-  function tabs(s) { return s.replace(/^\t/, '        ').replace(/\t/g, function () { return ' '; }); }
-  // columns like an assembler listing: indent 8, mnemonic padded to 8
-  function layout(s) {
-    var m = /^\t([a-z0-9.]+)\t(.*)$/.exec(s);
-    if (m) return '        ' + (m[1] + '        ').slice(0, Math.max(8, m[1].length + 1)) + m[2];
-    return tabs(s);
-  }
-  function hl(raw) {
-    var s = layout(raw), t = s.trim();
-    if (t.indexOf('#:') === 0) {
-      var i = s.indexOf('#:');
-      return esc(s.slice(0, i)) + '<span class="va"><b>#:</b>' + esc(s.slice(i + 2)) + '</span>';
-    }
-    if (t[0] === '#') return '<span class="vc">' + esc(s) + '</span>';
-    if (/^[.\w]+:$/.test(t)) return '<span class="vn">' + esc(s) + '</span>';
-    var m = /^(\s+)(\S+)(\s+)(.*)$/.exec(s);
-    if (!m) return esc(s);
-    var ops = esc(m[4]).replace(/(\.LBB\w+)/g, '<span class="vn">$1</span>')
-      .replace(/\b(a\d|t\d|s\d+|sp|ra|zero)\b/g, '<span class="vi">$1</span>')
-      .replace(/(-?\b\d+\b)/g, '<span class="vs">$1</span>')
+  function ops(s) {
+    return esc(s).replace(/\b(a\d|t\d|s\d+|sp|ra|zero)\b/g, '<span class="vi">$1</span>')
+      .replace(/(-?0x[0-9a-f]+)/g, '<span class="vs">$1</span>')
       .replace(/([(),])/g, '<span class="vp">$1</span>');
-    return m[1] + '<span class="vk">' + esc(m[2]) + '</span>' + m[3] + ops;
   }
-  function isInsn(raw) { return /^\t[a-z]/.test(raw); }
+  function insnHTML(b, mn, o, hiBytes, hiAsm) {
+    var bs = b.split(' ').map(function (x, k) { return '<span class="' + (hiBytes && hiBytes[k] ? 'mut' : 'vb') + '">' + x + '</span>'; }).join(' ');
+    var asm = '<span class="vk">' + (mn + '        ').slice(0, 8) + '</span>' + ops(o);
+    return bs + '   ' + (hiAsm ? '<span class="pw">' + asm + '</span>' : asm);
+  }
 
-  var rows = [];
-  function setCode(lines, file) {
-    codeBuf.innerHTML = '';
-    rows = lines.map(function (l, i) {
-      var d = document.createElement('div');
-      d.className = 'sl';
-      d.innerHTML = '<b class="ss"></b><i>' + (i + 1) + '</i><span class="sx">' + hl(l) + '</span>';
-      codeBuf.appendChild(d);
-      return d;
+  var rows = [], insns = [], base = 0;
+  function setCode(name) {
+    codeBuf.innerHTML = ''; rows = []; insns = SUM.map(function (r) { return r.slice(); });
+    HEAD.forEach(function (h) {
+      var d = document.createElement('div'); d.className = 'sl';
+      d.innerHTML = '<b class="ss"></b><i></i><span class="sx">' + (h[0] === '#' ? '<span class="vc">' + esc(h.replace('sum', name)) + '</span>' : '<span class="vn">' + esc(h.replace('sum', name)) + '</span>') + '</span>';
+      codeBuf.appendChild(d); rows.push(d);
     });
-    codeFile.textContent = file;
+    base = rows.length;
+    insns.forEach(function (r) {
+      var d = document.createElement('div'); d.className = 'sl';
+      d.innerHTML = '<b class="ss"></b><i>' + r[0] + '</i><span class="sx">' + insnHTML(r[1], r[2], r[3]) + '</span>';
+      codeBuf.appendChild(d); rows.push(d);
+    });
+    codeFile.textContent = 'objdump · <' + name + '>';
     codeMode.textContent = 'NORMAL';
     stage.classList.remove('alarm', 'pass');
   }
-  function sign(i, cls, ch) { var b = rows[i].firstChild; b.className = 'ss ' + cls; b.textContent = ch; }
-  function rowCls(i, cls, on) { rows[i].classList.toggle(cls, on); }
-  function replaceText(i, from, to, mcls) {
-    var sx = rows[i].querySelector('.sx'), html = sx.innerHTML;
-    sx.innerHTML = html.replace(from, '<span class="mut' + (mcls ? ' ' + mcls : '') + '">' + to + '</span>');
-  }
+  function row(k) { return rows[base + k]; }
+  function sign(k, cls, ch) { var b = row(k).firstChild; b.className = 'ss ' + cls; b.textContent = ch; }
+  function clearSigns() { insns.forEach(function (_, k) { sign(k, '', ''); row(k).classList.remove('chg', 'bad', 'scan'); }); }
 
   function shClear() { shBuf.innerHTML = ''; }
   function shLine(html) {
@@ -1016,16 +1038,17 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
     while (shBuf.children.length > 40) shBuf.firstChild.remove();
   }
   function prompt() { shLine('<span class="tp">$ </span><span class="cur"></span>'); }
+  function out(html) { shLine(html); }
 
-  /* a cancellable, pausable clock */
-  var run = 0, paused = false;
+  /* a cancellable clock that stops while paused, off screen, or in a hidden tab */
+  var run = 0, paused = false, visible = false;
   function wait(ms, id) {
     return new Promise(function (res, rej) {
       var left = ms, last = performance.now();
       (function tick() {
         if (id !== run) return rej('cancel');
         var now = performance.now();
-        if (!paused) left -= now - last;
+        if (!paused && visible && !document.hidden) left -= now - last;
         last = now;
         if (left <= 0) res(); else setTimeout(tick, Math.min(left, 80));
       })();
@@ -1037,98 +1060,237 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
     var span = document.createElement('span'); span.className = 'tc';
     cur.parentNode.insertBefore(span, cur);
     stage.classList.add('typing');
-    for (var i = 0; i < cmd.length; i++) { span.textContent += cmd[i]; await wait(cmd[i] === ' ' ? 34 : 20 + Math.random() * 22, id); }
+    for (var i = 0; i < cmd.length; i++) { span.textContent += cmd[i]; await wait(cmd[i] === ' ' ? 30 : 16 + Math.random() * 18, id); }
     stage.classList.remove('typing');
-    await wait(260, id);
+    await wait(240, id);
     cur.remove();
   }
-  function out(html) { shLine(html); }
+
+  /* ── the eye ── (the h5i eye, taught to write) */
+  var eye = (function () {
+    var NS = 'http://www.w3.org/2000/svg', host = stage.querySelector('.pane-code'), buf = codeBuf;
+    var W = 250, H = 122, A = W * 0.47, RI = 35, STEP = 16;
+    function el(name, attrs, parent) {
+      var n = document.createElementNS(NS, name);
+      for (var k in attrs) n.setAttribute(k, attrs[k]);
+      if (parent) parent.appendChild(n);
+      return n;
+    }
+    function lidD(upper, from, to) {
+      var d = '';
+      for (var i = from; from <= to ? i <= to : i >= to; i += from <= to ? 1 : -1) {
+        var u = i / 12 - 1, y = upper ? -H * 0.47 * Math.pow(1 - u * u, 0.8) : H * 0.37 * Math.pow(1 - u * u, 1.15);
+        d += (d ? 'L' : 'M') + (u * A).toFixed(1) + ' ' + y.toFixed(1);
+      }
+      return d;
+    }
+    var upperD = lidD(true, 0, 24), lowerD = lidD(false, 24, 0);
+    var almond = upperD + lowerD.replace(/^M/, 'L') + 'Z';
+    var svg = el('svg', { class: 'eye-svg', 'aria-hidden': 'true' });
+    var defs = el('defs', {}, svg), clip = el('clipPath', { id: 'eye-clip' }, defs);
+    el('path', { d: almond }, clip);
+    var fade = el('linearGradient', { id: 'eye-fade', gradientUnits: 'userSpaceOnUse', x1: -A - 10, x2: A + 10, y1: 0, y2: 0 }, defs);
+    [[0, 0], [0.22, 0.85], [0.78, 0.85], [1, 0]].forEach(function (st) { el('stop', { class: 'eye-stop', offset: st[0], 'stop-opacity': st[1] }, fade); });
+    el('path', { id: 'eye-up', d: upperD }, defs);
+    el('path', { id: 'eye-brow', d: upperD.replace(/(-?[\d.]+) (-?[\d.]+)/g, function (m, x, y) { return x + ' ' + (+y * 1.12 - 7).toFixed(1); }) }, defs);
+    el('path', { id: 'eye-lo', d: lidD(false, 0, 24) }, defs);
+    el('path', { id: 'eye-iris-path', d: 'M0 ' + (-(RI - 5)) + 'a' + (RI - 5) + ' ' + (RI - 5) + ' 0 1 1 -0.01 0' }, defs);
+    var ray = el('path', { class: 'eye-ray', pathLength: 1 }, svg);
+    var tag = el('text', { class: 'eye-tag' }, svg);
+    var at = el('g', { class: 'eye-at' }, svg);
+    var lid = el('g', { class: 'eye-lid' }, at);
+    el('path', { class: 'eye-bg', d: almond }, lid);
+    var inner = el('g', { 'clip-path': 'url(#eye-clip)' }, lid);
+    var iris = el('g', { class: 'eye-iris' }, inner);
+    el('circle', { class: 'eye-disc', r: RI }, iris);
+    var ticks = el('g', { class: 'eye-ticks' }, iris);
+    var ringText = el('textPath', { href: '#eye-iris-path' }, el('text', { class: 'eye-iris-text' }, ticks));
+    el('circle', { class: 'eye-ring', r: RI }, iris);
+    el('circle', { class: 'eye-pulse', r: RI }, iris);
+    el('circle', { class: 'eye-ring inner', r: 11 }, iris);
+    el('circle', { class: 'eye-pupil', r: 8 }, iris);
+    el('circle', { class: 'eye-glint', r: 2, cx: -11, cy: -12 }, iris);
+    var lens = el('g', { class: 'eye-lens' }, inner), lensRows = [];
+    var lidText = ['eye-brow', 'eye-up', 'eye-lo'].map(function (id) {
+      return el('textPath', { href: '#' + id }, el('text', { class: 'eye-lid-text ' + id }, lid));
+    });
+    host.appendChild(svg);
+
+    var cx = 0, cy = 0, target = null, timer = 0, on = false;
+    var off = reduce;
+    function place() {
+      var w = host.clientWidth;
+      svg.style.top = buf.offsetTop + 'px'; svg.style.height = buf.clientHeight + 'px';
+      cx = w - W / 2 - 40; cy = Math.max(H / 2 + 8, Math.min(buf.clientHeight - H / 2 - 8, buf.clientHeight * 0.5));
+      at.setAttribute('transform', 'translate(' + cx.toFixed(1) + ' ' + cy.toFixed(1) + ')');
+    }
+    function rowPoint(r) {
+      var sx = r.querySelector('.sx'), rg = document.createRange();
+      rg.selectNodeContents(sx);
+      var b = rg.getBoundingClientRect(), h = svg.getBoundingClientRect();
+      if (!b.width) b = sx.getBoundingClientRect();
+      return [b.right - h.left + 6, (b.top + b.bottom) / 2 - h.top];
+    }
+    function gaze(p) {
+      var dx = p ? p[0] - cx : 0, dy = p ? p[1] - cy : 0, n = Math.hypot(dx, dy) || 1, k = Math.min(1, n / 160);
+      iris.style.transform = 'translate(' + (dx / n * 38 * k).toFixed(1) + 'px,' + (dy / n * 9 * k).toFixed(1) + 'px)';
+    }
+    function fill() {
+      while (lens.firstChild) lens.removeChild(lens.firstChild);
+      lensRows = [].map.call(buf.children, function (r, i) {
+        var t = el('text', { x: -A + 14, y: i * STEP + 4 }, lens);
+        t.textContent = r.querySelector('.sx').textContent;
+        return t;
+      });
+    }
+    function read(i) {
+      if (!lensRows[i]) return;
+      lensRows.forEach(function (t, k) { t.classList.toggle('cur', k === i); });
+      // the bytes scroll off to the left, so the lens shows the instruction
+      var tx = /^[0-9a-f]{2} /.test(lensRows[i].textContent) ? -14 * 7.5 + 8 : 8;
+      lens.style.transform = 'translate(' + tx.toFixed(1) + 'px,' + (-i * STEP) + 'px)';
+    }
+    function idx(r) { return [].indexOf.call(buf.children, r); }
+    function glance() {
+      clearTimeout(timer);
+      if (!on) return;
+      if (!target && !svg.classList.contains('lock') && !paused && visible && !document.hidden) {
+        var r = buf.children[Math.floor(Math.random() * buf.children.length)];
+        if (r && Math.random() < 0.7) { gaze(rowPoint(r)); read(idx(r)); }
+        else gaze([cx + (Math.random() * 2 - 1) * 200, cy + (Math.random() * 2 - 1) * 90]);
+        if (Math.random() < 0.15) blink();
+      }
+      timer = setTimeout(glance, 650 + Math.random() * 800);
+    }
+    function blink() { svg.classList.add('blink'); setTimeout(function () { svg.classList.remove('blink'); }, 140); }
+    function aim(r, text) {
+      var p = rowPoint(r), q = [cx - A * 0.55, cy];
+      ray.setAttribute('d', 'M' + q[0].toFixed(1) + ' ' + q[1].toFixed(1) + 'L' + p[0].toFixed(1) + ' ' + p[1].toFixed(1));
+      tag.textContent = text || '';
+      tag.setAttribute('x', ((p[0] + q[0]) / 2).toFixed(1)); tag.setAttribute('y', ((p[1] + q[1]) / 2 - 8).toFixed(1));
+      gaze(p); fill(); read(idx(r));
+    }
+    return {
+      show: function (ring) {
+        if (off || host.clientWidth < 520) return;
+        place(); on = true; target = null;
+        svg.classList.remove('lock', 'write'); svg.classList.add('open');
+        fill(); gaze(null); glance();
+        var src = [].map.call(buf.querySelectorAll('.sx'), function (x) { return x.textContent.trim(); }).join('  ');
+        lidText.forEach(function (t, k) { t.textContent = (src + '  ' + src).slice(k * 53, k * 53 + 70); });
+        ringText.textContent = ring || '';
+      },
+      ring: function (s) { ringText.textContent = s; },
+      refresh: function () { if (on) fill(); },
+      // an ink ray to the row being patched
+      write: function (r, text) {
+        if (!on) return;
+        target = r; svg.classList.remove('lock', 'write'); aim(r, text);
+        void svg.getBBox(); svg.classList.add('write');
+      },
+      done: function () { if (!on) return; svg.classList.remove('write'); target = null; glance(); },
+      // red: a checker refused this row
+      lock: function (r, text) {
+        if (!on) return;
+        target = r; svg.classList.remove('lock', 'write'); aim(r, text);
+        void svg.getBBox(); svg.classList.add('lock');
+      },
+      unlock: function () { svg.classList.remove('lock', 'write'); target = null; glance(); },
+      reset: function () { on = false; clearTimeout(timer); svg.classList.remove('open', 'lock', 'write', 'blink'); }
+    };
+  })();
+
+  /* the eye patches one instruction: byte by byte, then the decoded instruction */
+  async function patch(k, to, id, label) {
+    var r = row(k), from = insns[k][1].split(' '), nb = to[0].split(' '), cur = from.slice(), hi = [0, 0, 0, 0];
+    r.classList.add('hot'); eye.write(r, label || ('patch 0x' + insns[k][0]));
+    codePos.textContent = '.text · 0x' + insns[k][0];
+    await wait(520, id);
+    for (var j = 0; j < 4; j++) {
+      if (cur[j] === nb[j]) continue;
+      cur[j] = nb[j]; hi[j] = 1;
+      r.querySelector('.sx').innerHTML = insnHTML(cur.join(' '), insns[k][2], insns[k][3], hi);
+      await wait(150, id);
+    }
+    insns[k] = [insns[k][0], to[0], to[1], to[2]];
+    r.querySelector('.sx').innerHTML = insnHTML(to[0], to[1], to[2], hi, true);
+    await wait(380, id);
+    r.querySelector('.sx').innerHTML = insnHTML(to[0], to[1], to[2], null, true);
+    r.classList.remove('hot'); r.classList.add('chg'); sign(k, 'ch', '~');
+    eye.refresh(); eye.done();
+    await wait(260, id);
+  }
 
   var ACTS = {
-    safe: async function (id) {
-      tmuxInfo.textContent = 'clang -O2 output · annotated';
-      setCode(SUM, 'examples/typed/sum.s'); shClear(); prompt();
-      codePos.textContent = 'asm · 1:1';
-      await wait(900, id);
-      await type('nocompiler-typed check examples/typed/sum.s', id);
-      for (var i = 0; i < rows.length; i++) {
-        if (!isInsn(SUM[i])) continue;
-        rowCls(i, 'scan', true); codePos.textContent = 'asm · ' + (i + 1) + ':2';
-        await wait(130, id);
-        rowCls(i, 'scan', false); sign(i, 'ok', '✓');
-      }
-      out('<span class="to">sum: </span><span class="tg">checked</span><span class="to"> (9 queries, 439 µs)</span>');
-      stage.classList.add('pass'); codeMode.textContent = 'CHECKED';
-      await wait(900, id);
+    // the AI optimizes the shipped bytes; the relational checker proves the patch
+    equiv: async function (id) {
+      tmuxInfo.textContent = 'AI patches the binary · Lean proves it';
+      setCode('sum'); shClear(); prompt(); eye.reset();
+      codePos.textContent = '.text · 0x24 bytes';
+      eye.show('sum · clang -O2 · optimize · ');
+      await wait(1800, id);
+      codeMode.textContent = 'PATCH';
+      for (var k = 2; k <= 6; k++) await patch(k, ENDPTR[k], id);
+      codeMode.textContent = 'PATCHED';
+      out('<span class="tm"># same 36 bytes, one instruction fewer in the loop: examples/rel/sum_endptr.s</span>');
       prompt();
-      await type('python3 lean/scripts/kernelcheck.py examples/typed/sum.s', id);
-      out('<span class="tm"># the Lean kernel evaluates the checker on the decoded words</span>');
-      await wait(1500, id);
-      out('<span class="to">{"function": "sum", "result": </span><span class="tg">"proved"</span><span class="to">, "seconds": 9.5,</span>');
-      out('<span class="to"> "axioms": ["propext", "Classical.choice", "Quot.sound"]}</span>');
-      codeMode.textContent = 'PROVED';
-      await wait(2200, id);
+      await type('relcheck.py examples/rel/sum.s examples/rel/sum_endptr.s --prove', id);
+      for (var s = 0; s < insns.length; s++) { row(s).classList.add('scan'); await wait(90, id); row(s).classList.remove('scan'); }
+      out('<span class="to">{"verdict": </span><span class="tg">"accept"</span><span class="to">, "proof": </span><span class="tg">"total"</span><span class="to">, "kernel_seconds": 15.0, ...}</span>');
+      out('<span class="tm"># total_equiv: both terminate, stay memory safe, same results, same memory</span>');
+      insns.forEach(function (_, k) { if (row(k).classList.contains('chg')) { sign(k, 'ok', '✓'); row(k).classList.remove('chg'); } });
+      stage.classList.add('pass'); codeMode.textContent = 'EQUIVALENT'; eye.ring('sum ≡ sum_endptr · total_equiv · ');
+      prompt();
+      await wait(2600, id);
 
-      // an edit reads one word past the borrowed bytes
-      out(''); out('<span class="tm"># an agent edits the load: read from a0 + 8</span>');
-      stage.classList.remove('pass'); codeMode.textContent = 'INSERT';
-      rows.forEach(function (r, k) { if (isInsn(SUM[k])) sign(k, '', ''); });
-      rowCls(11, 'hot', true); codePos.textContent = 'asm · 12:16';
+      stage.classList.remove('pass'); codeMode.textContent = 'PATCH'; eye.ring('sum · optimize · ');
+      await patch(4, WRONG[4], id, 'step by 16?');
+      codeMode.textContent = 'PATCHED';
+      await type('relcheck.py examples/rel/sum.s examples/rel/sum_wrong.s', id);
       await wait(700, id);
-      replaceText(11, /<span class="vs">0<\/span>/, '8');
-      await wait(900, id);
-      rowCls(11, 'hot', false); codeMode.textContent = 'NORMAL';
-      prompt();
-      await type('nocompiler-typed check examples/typed/sum.s', id);
-      for (var j = 0; j <= 11; j++) {
-        if (!isInsn(SUM[j])) continue;
-        rowCls(j, 'scan', true); await wait(130, id); rowCls(j, 'scan', false);
-        if (j < 11) sign(j, 'ok', '✓');
-      }
-      sign(11, 'no', '✗'); rowCls(11, 'bad', true); stage.classList.add('alarm'); codeMode.textContent = 'REJECTED';
-      out(REJECT_HTML);
+      out('<span class="to">{"verdict": </span><span class="tr">"reject"</span><span class="to">, "why": ["... both return;</span>');
+      out('<span class="to">  differing result registers [10] ..."]}</span>');
+      sign(4, 'no', '✗'); row(4).classList.remove('chg'); row(4).classList.add('bad');
+      stage.classList.add('alarm'); codeMode.textContent = 'REJECTED';
+      eye.lock(row(4), 'a0 differs');
       prompt();
       await wait(4200, id);
     },
-    equiv: async function (id) {
-      tmuxInfo.textContent = 'improve-rel-eq · relcheck';
-      setCode(ENDPTR, 'examples/rel/sum_endptr.s'); shClear(); prompt();
-      codePos.textContent = 'asm · 1:1';
-      [10, 14, 15, 16].forEach(function (k) { sign(k, 'ch', '~'); rowCls(k, 'chg', true); });
-      out('<span class="tm"># a rewrite of sum: an end pointer, one register less live in the loop</span>');
+    // the shipped function is proved safe; an unsafe patch is refused
+    safe: async function (id) {
+      tmuxInfo.textContent = 'clang -O2 output · typed';
+      setCode('sum'); shClear(); prompt(); eye.reset();
+      codePos.textContent = '.text · 0x24 bytes';
+      eye.show('sum · borrow ρ ↦ bytes[8n] · ');
+      await wait(900, id);
+      await type('nocompiler-typed check examples/typed/sum.s', id);
+      for (var i = 0; i < insns.length; i++) { row(i).classList.add('scan'); await wait(110, id); row(i).classList.remove('scan'); sign(i, 'ok', '✓'); }
+      out('<span class="to">sum: </span><span class="tg">checked</span><span class="to"> (9 queries, 439 µs)</span>');
+      stage.classList.add('pass'); codeMode.textContent = 'CHECKED';
       prompt();
-      await wait(1400, id);
-      await type('relcheck.py examples/rel/sum.s examples/rel/sum_endptr.s --prove', id);
-      out('<span class="tm"># untrusted: infer cut points and the relational invariant</span>');
-      await wait(1100, id);
-      out('<span class="tm"># trusted: the Lean kernel checks the certificate</span>');
-      await wait(1600, id);
-      out('<span class="to">{"verdict": </span><span class="tg">"accept"</span><span class="to">, "proof": </span><span class="tg">"total"</span><span class="to">, "kernel_seconds": 15.0, ...}</span>');
-      out('<span class="tm"># total_equiv: both terminate, stay memory safe, same results, same memory</span>');
-      [10, 14, 15, 16].forEach(function (k) { sign(k, 'ok', '✓'); rowCls(k, 'chg', false); });
-      stage.classList.add('pass'); codeMode.textContent = 'EQUIVALENT';
-      await wait(2600, id);
+      await type('python3 lean/scripts/kernelcheck.py examples/typed/sum.s', id);
+      await wait(1300, id);
+      out('<span class="to">{"function": "sum", "result": </span><span class="tg">"proved"</span><span class="to">, "seconds": 9.5,</span>');
+      out('<span class="to"> "axioms": ["propext", "Classical.choice", "Quot.sound"]}</span>');
+      codeMode.textContent = 'PROVED';
+      prompt();
+      await wait(2000, id);
 
-      out(''); out('<span class="tm"># a wrong rewrite: the pointer steps by 16</span>');
-      stage.classList.remove('pass'); codeMode.textContent = 'INSERT';
-      rowCls(14, 'hot', true); codePos.textContent = 'asm · 15:24';
-      codeFile.textContent = 'examples/rel/sum_wrong.s';
-      await wait(700, id);
-      replaceText(14, /<span class="vs">8<\/span>/, '16');
-      await wait(900, id);
-      rowCls(14, 'hot', false); codeMode.textContent = 'NORMAL';
-      prompt();
-      await type('relcheck.py examples/rel/sum.s examples/rel/sum_wrong.s', id);
-      await wait(900, id);
-      sign(14, 'no', '✗'); rowCls(14, 'bad', true); stage.classList.add('alarm'); codeMode.textContent = 'REJECTED';
-      out('<span class="to">{"verdict": </span><span class="tr">"reject"</span><span class="to">, "why": ["... both return;</span>');
-      out('<span class="to">  differing result registers [10] ..."]}</span>');
+      stage.classList.remove('pass'); clearSigns(); codeMode.textContent = 'PATCH';
+      await patch(2, UNSAFE[2], id, 'load at +8?');
+      codeMode.textContent = 'PATCHED';
+      await type('nocompiler-typed check sum_patched.s', id);
+      for (var j = 0; j <= 2; j++) { row(j).classList.add('scan'); await wait(110, id); row(j).classList.remove('scan'); if (j < 2) sign(j, 'ok', '✓'); }
+      sign(2, 'no', '✗'); row(2).classList.remove('chg'); row(2).classList.add('bad');
+      stage.classList.add('alarm'); codeMode.textContent = 'REJECTED';
+      out(REJECT_HTML);
+      eye.lock(row(2), 'past ρ + 8n');
       prompt();
       await wait(4200, id);
     }
   };
-  var ORDER = ['safe', 'equiv'];
-  // the checker's own words for this edit (the state dump is cut)
+  var ORDER = ['equiv', 'safe'];
+  // the checker's own words for this patch (the state dump is cut)
   var REJECT_HTML = '<span class="to">sum: </span><span class="tr">REJECTED [mem-bounds]</span><span class="to"> no capability provably covers</span>' +
     '</div><div><span class="to">  the 8-byte access at ρ + 8*n - 8*k + 8</span></div>' +
     '<div><span class="tm">  caps: #1 ρ |-&gt; bytes[8*n] ro;</span></div>' +
@@ -1151,20 +1313,29 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
     } catch (e) { if (e !== 'cancel') throw e; }
   }
 
-  // the static frame: the checked function, for readers without motion
-  setCode(SUM, 'examples/typed/sum.s');
-  SUM.forEach(function (l, k) { if (isInsn(l)) sign(k, 'ok', '✓'); });
-  stage.classList.add('pass'); codeMode.textContent = 'CHECKED';
-  mark('safe');
+  // the static frame: the patched function, proved equivalent, for readers without motion
+  setCode('sum');
+  [2, 3, 4, 5, 6].forEach(function (k) {
+    var t = ENDPTR[k]; insns[k] = [insns[k][0], t[0], t[1], t[2]];
+    row(k).querySelector('.sx').innerHTML = insnHTML(t[0], t[1], t[2], null, true); sign(k, 'ok', '✓');
+  });
+  stage.classList.add('pass'); codeMode.textContent = 'EQUIVALENT';
+  shClear();
+  out('<span class="tp">$ </span><span class="tc">relcheck.py examples/rel/sum.s examples/rel/sum_endptr.s --prove</span>');
+  out('<span class="to">{"verdict": </span><span class="tg">"accept"</span><span class="to">, "proof": </span><span class="tg">"total"</span><span class="to">, ...}</span>');
+  prompt();
+  mark('equiv');
 
-  if (!reduce) {
+  if (!reduce && 'IntersectionObserver' in window) {
     var started = false;
-    var io = new IntersectionObserver(function (es) {
-      es.forEach(function (e) { if (e.isIntersecting && !started) { started = true; play('safe'); } });
-    }, { threshold: .25 });
-    io.observe(stage);
+    new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        visible = e.isIntersecting;
+        if (visible && !started) { started = true; play('equiv'); }
+      });
+    }, { threshold: .2 }).observe(stage);
   }
-  wins.forEach(function (w) { w.addEventListener('click', function () { paused = false; setPause(); play(w.dataset.act); }); });
+  wins.forEach(function (w) { w.addEventListener('click', function () { paused = false; setPause(); visible = true; play(w.dataset.act); }); });
   actLinks.forEach(function (a) {
     a.addEventListener('mouseenter', function () { if (!reduce && stage.getAttribute('data-act') !== a.dataset.act) play(a.dataset.act); });
   });
@@ -1173,11 +1344,8 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
     pauseBtn.textContent = paused ? 'Play' : 'Pause';
     pauseBtn.setAttribute('aria-pressed', paused ? 'true' : 'false');
   }
-  pauseBtn.addEventListener('click', function () {
-    if (reduce && !paused && run === 0) { play(stage.getAttribute('data-act')); return; }
-    paused = !paused; setPause();
-  });
-  if (reduce) { pauseBtn.textContent = 'Play'; }
+  pauseBtn.addEventListener('click', function () { paused = !paused; setPause(); });
+  if (reduce) pauseBtn.style.display = 'none';
 })();
 </script>
 </body>
