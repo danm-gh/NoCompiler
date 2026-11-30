@@ -1,6 +1,6 @@
 name = "nocompiler"
 version = "0.1.0"
-defaultTargets = ["NoCompiler", "TypedTests"]
+defaultTargets = ["NoCompiler", "TypedTests", "RelTests"]
 
 # No dependencies on purpose: the trusted base of a nocompiler proof is the Lean
 # kernel plus the definitions docs/isa/trust.md lists.
@@ -14,6 +14,11 @@ precompileModules = true
 [[lean_lib]]
 name = "TypedTests"
 globs = ["TypedTests.+"]
+
+# Tests of the relational checker (NoCompiler/Rel); not part of the core library.
+[[lean_lib]]
+name = "RelTests"
+globs = ["RelTests.+"]
 
 # Functional proofs on top of the type check (not part of the core library).
 [[lean_lib]]

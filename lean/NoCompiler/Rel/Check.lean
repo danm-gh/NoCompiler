@@ -1,0 +1,371 @@
+import NoCompiler.Rel.Exec
+import NoCompiler.Typed.Lin
+
+/-
+The relational checker.
+
+A certificate gives the observation (result registers, the stack zone), facts assumed at the
+entry, and cut points: pairs of program points (one per side) with a relational invariant, the
+loops' synchronisation. Between cut points the two sides run one after the other (a product
+program in sequence form): the left side's paths first, then the right side's from each of
+them, under the conditions the left side took. A pair of path ends must both return (then the
+results and the memory outside the zone must agree), or both reach the two points of one cut
+(then its invariant must hold). Loops are cut, so every segment is finite.
+
+The invariant of a cut: register `r` of the left side holds `e` (a term over the entry
+variables `var 0..31` and the cut's variables), likewise on the right, both memories are one
+memory `mvar mv`, and facts hold. Each cut variable is pinned by a register written as exactly
+`var v`; at the end of a segment the variable is that register's symbolic value.
+-/
+namespace NoCompiler.Rel
+
+structure Cut where
+  pcL : Word
+  pcR : Word
+  /-- The visit of each point that ends a segment (2 for a loop unrolled twice on one side). -/
+  kL : Nat := 1
+  kR : Nat := 1
+  /-- Word variables bound at the cut (≥ 32). -/
+  vars : List Nat := []
+  /-- The memory both sides have at the cut. -/
+  mem : Nat := 1
+  regsL : List (Reg × Tm) := []
+  regsR : List (Reg × Tm) := []
+  facts : List Tm := []
+  /-- Stack slots of each side at the cut (address, width, value): the side's memory is the
+      common memory `mvar mem` with these stored. Each side's other bytes are the common ones. -/
+  slotsL : List (Tm × Nat × Tm) := []
+  slotsR : List (Tm × Nat × Tm) := []
+  /-- The common memory is the right side's at the end of a segment (else the left's). -/
+  baseR : Bool := false
+  /-- The common memory is what lies below the left side's stores (both sides keep their own
+      stores as slots); overrides `baseR`. -/
+  baseC : Bool := false
+  /-- The left side has returned (its pc is the entry `ra`; `pcL` is not used): the right side
+      finishes alone. -/
+  retL : Bool := false
+  /-- Facts the unary type checker guarantees whenever the left (right) side is at this cut,
+      over the entry registers (`var r`, `r < 32`) and the side's registers at the cut
+      (`hv false r`, `hv true r`). Assumed here, not checked (`Cert.Uni`). -/
+  uniL : List Tm := []
+  uniR : List Tm := []
+  /-- Which sides run in the segments that start here (at least one): a product program may
+      move one side while the other waits. -/
+  stepL : Bool := true
+  stepR : Bool := true
+  /-- Values handed to the next point's variables, as terms of this point's segment (its
+      variables, its start registers `hv`): a variable the next point cannot pin from a
+      register or slot (the value of an earlier point, kept). -/
+  carry : List (Nat × Tm) := []
+  deriving Repr
+
+structure Cert where
+  /-- Result registers. -/
+  outs : List Reg
+  /-- Stack bytes below the entry `sp` not compared. -/
+  zone : Nat
+  /-- Conditions on the entry registers (`var r`) and memory (`mvar 0`). -/
+  pre : List Tm := []
+  cuts : List Cut := []
+  fuel : Nat := 4096
+  /-- Refutation certificates found beforehand (Rel/Arith.lean `RefTable`): the kernel checks
+      them instead of searching. -/
+  table : List (List (Tm × Bool) × List Typed.Cert) := []
+  /-- Search for refutations the table does not have (off: they fail, the kernel searches
+      nothing). -/
+  search : Bool := true
+  deriving Repr
+
+def entrySide (e : Word) : Side := ⟨some e, fun r => .var r, .mvar 0⟩
+
+/-- A side's memory at a cut: the common memory with its slots stored. -/
+def cutMem (slots : List (Tm × Nat × Tm)) (mv : Nat) : Tm :=
+  slots.foldr (fun s m => .st s.2.1 m s.1 s.2.2) (.mvar mv)
+
+def cutSide (side : Bool) (p : Option Word) (regs : List (Reg × Tm)) (slots : List (Tm × Nat × Tm))
+    (mv : Nat) : Side :=
+  ⟨p, fun r => match regs.find? (fun q => q.1.val == r) with
+    | some q => q.2
+    | none => .hv side r, cutMem slots mv⟩
+
+/-- The load that reads back a slot of `w` bytes. -/
+def ldOfWidth : Nat → LdOp
+  | 1 => .lbu | 2 => .lhu | 4 => .lwu | _ => .ld
+
+def factsPath (fs : List Tm) : Path := fs.map fun f => litOf (norm f)
+
+/-- A unary fact of side `side`: entry registers, that side's registers, no memory. -/
+def uniOk (side : Bool) : Tm → Bool
+  | .var i => decide (i < 32)
+  | .hv s _ => s == side
+  | .mvar _ => false
+  | .lit _ | .blit _ => true
+  | .rop _ a b | .rwop _ a b | .br _ a b | .ld _ a b => uniOk side a && uniOk side b
+  | .uop _ a | .sh _ a _ | .shw _ a _ | .b2w a | .bnot a => uniOk side a
+  | .st _ m a v | .ite m a v => uniOk side m && uniOk side a && uniOk side v
+
+/-- Write a side's registers at the cut (`hv`) as the cut state's terms for them. -/
+def substHv (σL σR : Side) : Tm → Tm
+  | .hv s r =>
+    if h : r < 32 then
+      let t := (if s then σR else σL).get ⟨r, h⟩
+      if t.isW then t else .hv s r
+    else .hv s r
+  | .rop op a b => .rop op (substHv σL σR a) (substHv σL σR b)
+  | .rwop op a b => .rwop op (substHv σL σR a) (substHv σL σR b)
+  | .uop op a => .uop op (substHv σL σR a)
+  | .sh op a n => .sh op (substHv σL σR a) n
+  | .shw op a n => .shw op (substHv σL σR a) n
+  | .ld op m a => .ld op (substHv σL σR m) (substHv σL σR a)
+  | .b2w c => .b2w (substHv σL σR c)
+  | .br op a b => .br op (substHv σL σR a) (substHv σL σR b)
+  | .bnot c => .bnot (substHv σL σR c)
+  | .ite c a b => .ite (substHv σL σR c) (substHv σL σR a) (substHv σL σR b)
+  | .st w m a v => .st w (substHv σL σR m) (substHv σL σR a) (substHv σL σR v)
+  | t => t
+
+/-- Replace the cut's variables and its memory variable. -/
+def subst (θ : Nat → Option Tm) (mv : Nat) (Mt : Tm) : Tm → Tm
+  | .var i => (θ i).getD (.var i)
+  | .mvar j => if j = mv then Mt else .mvar j
+  | .hv s r => .hv s r
+  | .lit x => .lit x
+  | .blit b => .blit b
+  | .rop op a b => .rop op (subst θ mv Mt a) (subst θ mv Mt b)
+  | .rwop op a b => .rwop op (subst θ mv Mt a) (subst θ mv Mt b)
+  | .uop op a => .uop op (subst θ mv Mt a)
+  | .sh op a n => .sh op (subst θ mv Mt a) n
+  | .shw op a n => .shw op (subst θ mv Mt a) n
+  | .ld op m a => .ld op (subst θ mv Mt m) (subst θ mv Mt a)
+  | .b2w c => .b2w (subst θ mv Mt c)
+  | .br op a b => .br op (subst θ mv Mt a) (subst θ mv Mt b)
+  | .bnot c => .bnot (subst θ mv Mt c)
+  | .ite c a b => .ite (subst θ mv Mt c) (subst θ mv Mt a) (subst θ mv Mt b)
+  | .st w m a v => .st w (subst θ mv Mt m) (subst θ mv Mt a) (subst θ mv Mt v)
+
+/-- No segment-start register in the term. -/
+def noHv : Tm → Bool
+  | .hv .. => false
+  | .rop _ a b | .rwop _ a b | .br _ a b | .ld _ a b => noHv a && noHv b
+  | .uop _ a | .sh _ a _ | .shw _ a _ | .b2w a | .bnot a => noHv a
+  | .st _ m a v | .ite m a v => noHv m && noHv a && noHv v
+  | _ => true
+
+/-- Conditions under which the `ow` bytes at `a` and the `w` bytes at `b` are disjoint: one range
+    ends (without wrapping) before the other starts, and the other's last byte does not wrap. -/
+def disjLits (a b : Tm) (ow w : Nat) : List (List Tm) :=
+  let aw := Tm.rop .add a (.lit (BitVec.ofNat 64 ow))
+  let bw := Tm.rop .add b (.lit (BitVec.ofNat 64 w))
+  let al := Tm.rop .add a (.lit (BitVec.ofNat 64 (ow - 1)))
+  let bl := Tm.rop .add b (.lit (BitVec.ofNat 64 (w - 1)))
+  [[.bnot (.br .bltu bw b), .bnot (.br .bltu a bw), .bnot (.br .bltu al a)],
+   [.bnot (.br .bltu aw a), .bnot (.br .bltu b aw), .bnot (.br .bltu bl b)]]
+
+/-- `x ∨ y` and `x₁ ∧ … ∧ xₙ` as conditions. -/
+def orT (x y : Tm) : Tm := .ite x (.blit true) y
+def andT : List Tm → Tm
+  | [] => .blit true
+  | [x] => x
+  | x :: xs => .bnot (orT (.bnot x) (.bnot (andT xs)))
+
+/-- The disjointness condition: one of the cases of `disjLits` (decided as one disjunction, so the
+    path's own disjunctions can be split by the decision procedure). -/
+def disjT (a b : Tm) (ow w : Nat) : Tm :=
+  (disjLits a b ow w).foldr (fun c acc => orT (andT c) acc) (.blit false)
+
+/-- The literal `t = b`, normalised, added to the path. -/
+def pushLit (t : Tm) (b : Bool) (P : Path) : Path :=
+  let l := litOf (norm t)
+  (l.1, if b then l.2 else !l.2) :: P
+
+/-- One of the conjunctions `cs` holds under `P`: literal by literal, or by cases on a conditional
+    literal of the path (`ite c x y = b`: `c` and `x = b`, or `¬c` and `y = b`). Each query is
+    then small: the cases are split here, not by the arithmetic's branches. -/
+def provesCases (dec : Path → Tm → Option Bool) : Nat → Path → List (List Tm) → Bool
+  | 0, P, cs => cs.any fun conj => conj.all fun l => dec P (norm l) == some true
+  | n + 1, P, cs =>
+    (cs.any fun conj => conj.all fun l => dec P (norm l) == some true) ||
+    match P.find? (fun q => match q.1 with | .ite .. => true | _ => false) with
+    | some (.ite c x y, b) =>
+      let P' := P.erase (.ite c x y, b)
+      provesCases dec n (pushLit c true (pushLit x b P')) cs &&
+        provesCases dec n (pushLit c false (pushLit y b P')) cs
+    | _ => false
+
+def disjP (dec : Path → Tm → Option Bool) (P : Path) (a : Tm) (ow : Nat) (b : Tm) (w : Nat) : Bool :=
+  decide (w < 2 ^ 64) && decide (ow < 2 ^ 64) &&
+    (dec P (norm (disjT a b ow w)) == some true || provesCases dec 3 P (disjLits a b ow w))
+
+/-- A load through stores the path shows it misses (the address distance need not be constant). -/
+def resolveP (dec : Path → Tm → Option Bool) (P : Path) (op : LdOp) : Tm → Tm → Tm
+  | .st w m b v, a =>
+    match ((lin a).sub (lin b)).const? with
+    | some _ => nf (.ld op (.st w m b v) a)
+    | none => if disjP dec P a op.width b w then resolveP dec P op m a else nf (.ld op (.st w m b v) a)
+  | m, a => nf (.ld op m a)
+
+/-- `a & b`, dropped to `a` when the path shows `a` has no bit outside the constant `b` (a mask
+    that keeps what is there, e.g. rounding an aligned pointer down). -/
+def andP (dec : Path → Tm → Option Bool) (P : Path) (a b : Tm) : Tm :=
+  match b with
+  | .lit c =>
+    if a.isW && dec P (norm (.br .beq (.rop .and a (.lit (~~~c))) (.lit 0))) == some true then a
+    else .rop .and a b
+  | _ =>
+    match a with
+    | .lit c =>
+      if b.isW && dec P (norm (.br .beq (.rop .and b (.lit (~~~c))) (.lit 0))) == some true then b
+      else .rop .and a b
+    | _ => .rop .and a b
+
+/-- Resolve the conditionals whose condition the path decides, and loads through stores the path
+    shows they miss. -/
+def simpP (dec : Path → Tm → Option Bool) (P : Path) : Tm → Tm
+  | .ite c a b =>
+    let c' := simpP dec P c
+    match dec P (norm c') with
+    | some true => simpP dec P a
+    | some false => simpP dec P b
+    | none => .ite c' (simpP dec P a) (simpP dec P b)
+  | .rop op a b =>
+    match op with
+    | .and => andP dec P (simpP dec P a) (simpP dec P b)
+    | op => .rop op (simpP dec P a) (simpP dec P b)
+  | .rwop op a b => .rwop op (simpP dec P a) (simpP dec P b)
+  | .uop op a => .uop op (simpP dec P a)
+  | .sh op a n => .sh op (simpP dec P a) n
+  | .shw op a n => .shw op (simpP dec P a) n
+  | .ld op m a => resolveP dec P op (simpP dec P m) (simpP dec P a)
+  | .b2w c =>
+    let c' := simpP dec P c
+    match dec P (norm c') with
+    | some b => .lit (bool64 b)
+    | none => .b2w c'
+  | .br op a b => .br op (simpP dec P a) (simpP dec P b)
+  | .bnot c => .bnot (simpP dec P c)
+  | .st w m a v => .st w (simpP dec P m) (simpP dec P a) (simpP dec P v)
+  | t => t
+
+/-- The condition of some conditional in the term. -/
+def iteCond : Tm → Option Tm
+  | .ite c _ _ => some c
+  | .rop _ a b | .rwop _ a b | .br _ a b | .ld _ a b => iteCond a <|> iteCond b
+  | .uop _ a | .sh _ a _ | .shw _ a _ | .b2w a | .bnot a => iteCond a
+  | .st _ m a v => iteCond m <|> iteCond a <|> iteCond v
+  | _ => none
+
+/-- Two words are equal under the path: equal normal forms once the conditionals the path decides
+    are resolved, or an equality the decision procedure proves, or both by cases on the condition
+    of a remaining conditional (`n` levels). -/
+def eqUnder (dec : Path → Tm → Option Bool) : Nat → Path → Tm → Tm → Bool
+  | 0, _, _, _ => false
+  | n + 1, P, a, b =>
+    norm a == norm b ||
+    let a' := norm (simpP dec P a)
+    let b' := norm (simpP dec P b)
+    a' == b' || dec P (norm (.br .beq a' b')) == some true ||
+      match iteCond a' <|> iteCond b' with
+      | some c =>
+        let l := litOf (norm c)
+        eqUnder dec n ((l.1, l.2) :: P) a b && eqUnder dec n ((l.1, !l.2) :: P) a b
+      | none => false
+
+namespace Cut
+/-- The value of variable `v` at the end of a segment: the register that pins it. -/
+def pin (C : Cut) (cr : List (Nat × Tm)) (σL σR : Side) (v : Nat) : Option Tm :=
+  if v ∈ C.vars then
+    match C.regsL.find? (fun p => p.2 == .var v) with
+    | some p => some (σL.get p.1)
+    | none =>
+      match C.regsR.find? (fun p => p.2 == .var v) with
+      | some p => some (σR.get p.1)
+      | none =>
+        match C.slotsL.find? (fun s => s.2.2 == .var v) with
+        | some s => some (nf (.ld (ldOfWidth s.2.1) σL.mem s.1))
+        | none =>
+          match C.slotsR.find? (fun s => s.2.2 == .var v) with
+          | some s => some (nf (.ld (ldOfWidth s.2.1) σR.mem s.1))
+          | none => cr.lookup v
+  else none
+
+/-- The memory the common memory variable stands for at the end of a segment. -/
+def base (C : Cut) (σL σR : Side) : Tm :=
+  if C.baseC then Rel.base σL.mem else if C.baseR then σR.mem else σL.mem
+
+/-- Where the left side is at the cut. -/
+def pcLo (C : Cut) : Option Word := if C.retL then none else some C.pcL
+
+/-- The unary facts assumed at the start of the cut's segment. -/
+def uniFacts (C : Cut) : List Tm :=
+  ((if C.retL then [] else C.uniL.filter (uniOk false)) ++ C.uniR.filter (uniOk true)).map
+    (substHv (cutSide false C.pcLo C.regsL C.slotsL C.mem) (cutSide true (some C.pcR) C.regsR C.slotsR C.mem))
+
+def memL (C : Cut) : Tm := cutMem C.slotsL C.mem
+def memR (C : Cut) : Tm := cutMem C.slotsR C.mem
+
+def wf (C : Cut) : Bool :=
+  C.vars.all (32 ≤ ·) && C.regsL.all (noHv ·.2) && C.regsR.all (noHv ·.2) && C.facts.all noHv &&
+    noHv C.memL && noHv C.memR && (C.stepL || C.stepR) && (!C.retL || !C.stepL)
+end Cut
+
+section
+variable (dec : Path → Tm → Option Bool)
+
+/-- The invariant of `C` holds at the end of a segment. -/
+def checkCut (C : Cut) (cr : List (Nat × Tm)) (σL σR : Side) (P : Path) : Bool :=
+  let θ := C.pin cr σL σR
+  let Mt := C.base σL σR
+  C.vars.all (fun v => match θ v with | some t => t.isW | none => false) && Mt.isM &&
+    C.regsL.all (fun q => eqUnder dec 4 P (subst θ C.mem Mt q.2) (σL.get q.1)) &&
+    C.regsR.all (fun q => eqUnder dec 4 P (subst θ C.mem Mt q.2) (σR.get q.1)) &&
+    memEq (eqUnder dec 4 P) none (subst θ C.mem Mt C.memL) σL.mem &&
+    memEq (eqUnder dec 4 P) none (subst θ C.mem Mt C.memR) σR.mem &&
+    C.facts.all (fun f => dec P (norm (subst θ C.mem Mt f)) == some true)
+
+/-- Two path ends. -/
+def checkPair (X : Cert) (cr : List (Nat × Tm)) (σL σR : Side) (P : Path) : Bool :=
+  match σL.pc, σR.pc with
+  | none, none =>
+    X.outs.all (fun r => eqUnder dec 4 P (σL.get r) (σR.get r)) &&
+      memEq (eqUnder dec 4 P) (some X.zone) σL.mem σR.mem
+  | some pL, some pR =>
+    match X.cuts.find? (fun C => !C.retL && C.pcL == pL && C.pcR == pR) with
+    | some C => checkCut dec C cr σL σR P
+    | none => false
+  | none, some pR =>
+    match X.cuts.find? (fun C => C.retL && C.pcR == pR) with
+    | some C => checkCut dec C cr σL σR P
+    | none => false
+  | _, _ => false
+
+def cfgL (X : Cert) (c : Code) (D : Dom) : Cfg :=
+  ⟨c, D, (X.cuts.filter (!·.retL)).map (fun C => (C.pcL, C.kL)), dec⟩
+def cfgR (X : Cert) (c : Code) (D : Dom) : Cfg := ⟨c, D, X.cuts.map (fun C => (C.pcR, C.kR)), dec⟩
+
+/-- One side of a segment: its paths to the next points, or, when it waits, where it is. -/
+def sideRun (K : Cfg) (fuel : Nat) (step : Bool) (σ : Side) (P : Path) : Option (List (Side × Path)) :=
+  if step then explore K fuel [] σ P else some [(σ, P)]
+
+/-- One segment: every left path, then every right path under its conditions (a side that waits
+    stays where it is). -/
+def checkSeg (X : Cert) (cL : Code) (DL : Dom) (cR : Code) (DR : Dom) (stL stR : Bool)
+    (cr : List (Nat × Tm)) (σL σR : Side) (P : Path) : Bool :=
+  match sideRun (cfgL dec X cL DL) X.fuel stL σL P with
+  | none => false
+  | some outsL => outsL.all fun oL =>
+    match sideRun (cfgR dec X cR DR) X.fuel stR σR oL.2 with
+    | none => false
+    | some outsR => outsR.all fun oR => checkPair dec X cr oL.1 oR.1 oR.2
+
+/-- The checker. -/
+def checkWith (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Cert) :
+    Bool :=
+  X.cuts.all Cut.wf &&
+    checkSeg dec X cL DL cR DR true true [] (entrySide eL) (entrySide eR) (factsPath X.pre) &&
+    X.cuts.all fun C =>
+      checkSeg dec X cL DL cR DR C.stepL C.stepR C.carry (cutSide false C.pcLo C.regsL C.slotsL C.mem)
+        (cutSide true (some C.pcR) C.regsR C.slotsR C.mem)
+        (factsPath (C.facts ++ C.uniFacts))
+end
+
+end NoCompiler.Rel

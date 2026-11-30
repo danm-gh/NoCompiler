@@ -64,6 +64,17 @@ python3 lean/scripts/kernelcheck.py --checker target/release/nocompiler-typed ex
 # {"function": "sum", "result": "proved", "seconds": 9.5, "axioms": ["propext", "Classical.choice", "Quot.sound"], ...}
 ```
 
+**c. Relational checker** (formally verified): proves that a rewrite of a function — by a compiler, a superoptimizer or an AI agent — computes the same thing as the original, on the machine code.
+
+```sh
+lean/scripts/relcheck.py examples/rel/sum.s examples/rel/sum_endptr.s --prove
+# {"verdict": "accept", "proof": "total", "kernel_seconds": 15.0, ...}
+lean/scripts/relcheck.py examples/rel/sum.s examples/rel/sum_wrong.s
+# {"verdict": "reject", "why": ["... both return; differing result registers [10] ..."]}
+```
+
+The loop invariant relating the two loops is inferred (untrusted) and checked by the kernel; with the two type checks, `total_equiv` says both functions terminate, stay memory safe, and return the same results with the same memory. See [docs/typed/relational.md](docs/typed/relational.md).
+
 More: [docs/typed/rust-checker.md](docs/typed/rust-checker.md), [docs/typed/lean-checker.md](docs/typed/lean-checker.md), the musl trial in [docs/typed/musl-trial.md](docs/typed/musl-trial.md).
 
 ## 2. Binary analysis toolkit
