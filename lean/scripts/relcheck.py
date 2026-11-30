@@ -262,43 +262,118 @@ def sig_inputs(s):
 
 
 def lemma_rules(path):
-    """The rules of a lemma file (`nocompiler-rel lemmas --lean-rules`), and their Lean proofs'
-    file (checked separately by `nocompiler-rel lemmas --lean-check`)."""
+    """The rules of a lemma file (`nocompiler-rel lemmas --lean-rules`): (name, nvars, hyps, Lean
+    `Rule` term) each."""
     rel = os.path.join(os.path.dirname(CHECKER), "nocompiler-rel")
     r = subprocess.run([rel, "lemmas", path, "--lean-rules"], capture_output=True, text=True)
     if r.returncode:
         raise SystemExit(f"{path}: {r.stderr.strip()}")
-    return [l.split(" ", 2)[2] for l in r.stdout.splitlines() if l.startswith("RULE ")]
+    out = []
+    for l in r.stdout.splitlines():
+        if not l.startswith("RULE "):
+            continue
+        _, name, term = l.split(" ", 2)
+        nvars = int(re.search(r"nvars := (\d+)", term).group(1))
+        hs = re.search(r"hyps := \[([^\]]*)\]", term).group(1)
+        hyps = re.findall(r"\((\d+), (\d+)\)", hs)
+        out.append((name, nvars, hyps, term))
+    return out
+
+
+def lemma_proofs(path, tmp):
+    """The lemmas' Lean proofs (`nocompiler-rel lemmas --emit-lean`): the imports, the text that
+    states each proved lemma as `RelLemma.NAME`, and the names. None if there are none."""
+    rel = os.path.join(os.path.dirname(CHECKER), "nocompiler-rel")
+    out = os.path.join(tmp, "lemmas.lean")
+    r = subprocess.run([rel, "lemmas", path, "--emit-lean", out], capture_output=True, text=True)
+    if r.returncode or not os.path.exists(out):
+        return None
+    text = open(out, encoding="utf-8").read()
+    lines = text.splitlines()
+    imports = [l for l in lines if l.startswith("import ")]
+    body = "\n".join(l for l in lines if not l.startswith("import ") and not l.startswith("#print axioms"))
+    names = set(re.findall(r"^theorem RelLemma\.(\S+) :", text, re.M))
+    return imports, body, names
+
+
+def rules_valid(rules):
+    """A Lean proof that each rule is valid, from its lemma's Lean proof `RelLemma.NAME`."""
+    if not rules:
+        return "theorem rules_valid : ∀ r ∈ rules, r.Valid := by\n  intro r hr; simp [rules] at hr\n"
+    cases = []
+    for name, nvars, hyps, _ in rules:
+        args = " ".join(f"(env {i})" for i in range(nvars))
+        hs = " ".join(f"(h ({v}, {n}) (by simp))" for v, n in hyps)
+        cases.append(f"  · intro env h; exact RelLemma.{name} {args} {hs}")
+    pat = " | ".join(["rfl"] * len(rules))
+    return ("theorem rules_valid : ∀ r ∈ rules, r.Valid := by\n"
+            "  intro r hr\n"
+            "  simp only [rules, List.mem_cons, List.not_mem_nil, or_false] at hr\n"
+            f"  rcases hr with {pat}\n" + "\n".join(cases) + "\n")
 
 
 def check_dagn(a, L, R, outs, zone, regs, tmp, result):
     """The normalizing shared-graph checker (`Rel.DagN`), for pairs the plain one rejects: column
     splits, overflow atoms, rules from `--lemmas`, input ranges from the signature. Proves
-    `dagCheckN … = true` natively; its soundness theorem (`dagN_sound`) is not proved yet, so
-    the verdict is the checker's, not a `PartialEquiv` theorem."""
+    `dagCheckN … = true` natively and, when every rule's lemma has a Lean proof, the theorem
+    `partial_equiv` through `dagN_sound` (else the verdict is the checker's only)."""
     ins = sig_inputs(L)
     rules = lemma_rules(a.lemmas) if a.lemmas else []
-    head = header(L, R, False).replace("import NoCompiler.Rel.InferTyped", "import NoCompiler.Rel.DagN")
+    proofs = lemma_proofs(a.lemmas, tmp) if a.lemmas else ([], "", set())
+    theorem = proofs is not None and all(r[0] in proofs[2] for r in rules)
+    head = header(L, R, False).replace("import NoCompiler.Rel.InferTyped", "import NoCompiler.Rel.DagNRun")
+    pre = ""
+    if theorem and proofs[0]:
+        # the lemmas' proofs go before RelCheck's namespace; their imports at the top
+        imps = [l for l in proofs[0] if l not in head]
+        head = "\n".join(imps) + "\n" + head
+        head = head.replace("namespace RelCheck", proofs[1] + "\n\nnamespace RelCheck", 1)
     body = head + f"""open NoCompiler.Rel.DagN
 
-def rules : List Rule := [{', '.join(rules)}]
+def rules : List Rule := [{', '.join(r[3] for r in rules)}]
 def C : DagCertN := {{ outs := {outs}, zone := {zone}, regions := [{', '.join(regs)}], inputs := [{', '.join(ins)}], rules := rules }}
 
 theorem dagN_ok : dagCheckN codeL DL eL codeR DR eR C = true := by native_decide
-end RelCheck
 """
+    if theorem:
+        body += rules_valid(rules) + """
+/-- Any two finished runs from the same entry state, where the regions are disjoint and the input
+    words are within their bounds, end observably equal (results `outs`, memory outside the
+    stack zone). -/
+theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (PreN C) ⟨C.outs, C.zone⟩ :=
+  dagN_sound rules_valid dagN_ok
+#print axioms partial_equiv
+"""
+    body += "end RelCheck\n"
     f = os.path.join(tmp, "DagN.lean")
     open(f, "w", encoding="utf-8").write(body)
     rc, out, secs = run_lean(f, native=True)
     errs = [l for l in out.splitlines() if re.search(r":\d+:\d+: error", l)]
     result["dagn_seconds"] = secs
-    result["dagn"] = "accepted" if rc == 0 and not errs else "rejected"
-    if errs:
-        result["dagn_error"] = errs[0]
     result["dagn_inputs"] = len(ins)
     result["dagn_rules"] = len(rules)
-    result["dagn_note"] = "dagCheckN accepts (native_decide); the soundness theorem dagN_sound is not proved yet"
-    return result["dagn"] == "accepted"
+    result["dagn_module"] = f
+    if errs:
+        result["dagn_error"] = errs[0]
+    ok = rc == 0 and not errs
+    if ok and theorem:
+        axs = re.findall(r"depends on axioms: \[([^\]]*)\]", out)
+        std = {"propext", "Classical.choice", "Quot.sound", "Lean.ofReduceBool", "Lean.trustCompiler"}
+        def allowed(x):
+            return x in std or re.fullmatch(r"[\w.']+\._native\.(native_decide|bv_decide)\.ax_\d+_\d+", x)
+        bad = [x.strip() for ax in axs for x in ax.split(",") if x.strip() and not allowed(x.strip())]
+        if axs and not bad:
+            result["dagn"] = "proved"
+            result.update(proof="partial", mode="native", module=f,
+                          pre=f"regions disjoint: [{', '.join(regs)}]; input bounds: [{', '.join(ins)}]")
+            return "proved"
+        result["dagn"] = "failed"
+        result["dagn_error"] = f"unexpected axioms: {bad}" if bad else "no axioms line"
+        return None
+    result["dagn"] = "accepted" if ok else "rejected"
+    if ok:
+        result["dagn_note"] = "dagCheckN accepts; a rule's lemma has no Lean proof, so there is no theorem"
+    return "accepted" if ok else None
 
 
 def prove_dag(a, L, R, outs, zone, tmp, result):
@@ -541,8 +616,9 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
         regs = [region(x) for x in a.region] if a.region else (sig_regions(L) or ([], False))[0]
         if zone:
             regs = regs + [f"(2, -{zone}, {zone})"]
-        if check_dagn(a, L, R, outs, zone, regs, tmp, result):
-            result["verdict"] = "accept (checker)"
+        got = check_dagn(a, L, R, outs, zone, regs, tmp, result)
+        if got:
+            result["verdict"] = "accept" if got == "proved" else "accept (checker)"
             print(json.dumps(result))
             return 0
 

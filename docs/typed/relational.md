@@ -404,26 +404,47 @@ both sides run symbolically into one graph, and equal values become the same nod
   Debugging: `REL_DEBUG=1` (merged, refuted and undecided pairs), `REL_DEBUG_DIFF=1` (where two
   outputs differ, descending into the operands), `REL_SMT_DUMP=DIR`.
 
-### The normalizing Lean checker (`Rel/DagN.lean`, in progress)
+### The normalizing Lean checker (`Rel/DagN.lean`)
 
 `dagCheckN` brings the normal forms and the rules into Lean:
 
 * **Bounds.** Table entries carry claimed bounds, re-checked by `wfTabN`; `bounds_hold` proves
   them under `InputsOk`, the input ranges from the signature.
 * **Carries** are overflow atoms over sorted word multisets.
-* **Normalizers** for `srl`, `and` and `or`, with fuel.
+* **Normalizers** for `srl`, `and` and `or` (column split, folding a low part back, the disjoint
+  `or`, bound folds), with fuel.
 * **Rules** come from the certificate: `Rule`, `Pat`, and `Rule.Valid`
   (`nocompiler-rel lemmas FILE --lean-rules` prints them).
 
-`relcheck.py … --lemmas FILE.lem` runs it when the plain DAG checker fails, and reports
-`"verdict": "accept (checker)"`. That is a `native_decide` proof that `dagCheckN … = true`, **not
-yet a `PartialEquiv` theorem**, because `dagN_sound` is not proved. Already proved:
-`bounds_hold`, overflow atoms and carries (`mkCarry_spec`), rule matching (`pickRule_spec`:
-a picked rule's right side equals the operation it replaces, given `Rule.Valid`), the arithmetic
-in `Rel/DagNMath.lean` (`col_split`, `and_split`, `and_add_mul`,
-`sub_and_eq`, `or_eq_add`, the carry identities), and the three `preshift13` lemmas.
-It accepts sh13, fast, f1, h1 and u74 against `-O3`, and sh13 against u74, and it rejects the
-broken variants (0.7 s each).
+The theorem (`Rel/DagNRun.lean`):
+
+```lean
+theorem dagN_sound (hrules : ∀ r ∈ C.rules, r.Valid) (h : dagCheckN cL DL eL cR DR eR C = true) :
+    PartialEquiv cL DL eL cR DR eR (PreN C) ⟨C.outs, C.zone⟩
+```
+
+`PreN C` is `RegionsOk C.regions ∧ InputsOk C.inputs`: the declared regions are pairwise
+disjoint and the declared input words are within their bounds. The proof:
+
+* `Rel/DagNSound.lean`: bounds, atoms, overflow atoms and carries, rule matching;
+* `Rel/DagNNorm.lean`: the normalizers, by one induction on fuel (`norm_ok`);
+* `Rel/DagNRun.lean`: loads, steps, runs, and the memory outside the stack, as in
+  `Rel/DagSound.lean`.
+
+`relcheck.py … --lemmas FILE.lem` runs it when the plain DAG checker fails. When every rule's
+lemma has a Lean proof (`(proof lean FILE THEOREM)`), the generated module proves `rules_valid`
+from those proofs and states
+
+```lean
+theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (PreN C) ⟨C.outs, C.zone⟩ :=
+  dagN_sound rules_valid dagN_ok
+```
+
+and relcheck reports `"verdict": "accept"`. Its axioms are the standard ones, the
+`native_decide` of `dagN_ok`, and those of the lemma proofs (`bv_decide` for `srl_shl13`).
+If some lemma has no Lean proof, the verdict is `"accept (checker)"` (no theorem).
+Proved this way: sh13, fast, s1, s2, r_p670 and r_x60 against `-O3`, and sh13 against u74
+(about 12 s each, mostly Lean start-up). The broken variants are rejected.
 
 ### The precondition from the signature
 
@@ -518,13 +539,18 @@ already `product >> 51`.
 `0x1a666666666664`) comes from the left file's signature, with no `--bound`/`--region` flags.
 `relcheck.py examples/rel/fiat/w25519.O3.s:mul25519 examples/rel/fiat/w25519.u74.s:mul25519 --outs ''`
 proves the u74-tuned pair in Lean with the regions and zone from the signatures (Lean run 0.8 s).
+With `--lemmas examples/rel/lemmas/preshift13.lem`, sh13, fast, s1, s2, r_p670 and r_x60 are
+proved against `-O3` the same way, through `dagN_sound` (Lean run about 1 s each).
 
 | variant | what changed | verdict (Rust) |
 |---|---|---|
 | `w25519.u74.s` | `-mtune=sifive-7-series` | equal, 0.01 s |
 | `h1.s` | callee-saved restores moved up | equal, 0.01 s |
 | `fast.s`, `f1.s` | carry chain split off the 128-bit shifts (`fast25519.c`), restores moved | equal, 0.01 s, no SMT |
-| `sh13.s` | pre-shifted operands, no 128-bit carries (197 instructions against 215) | equal, 0.2 s, 3 lemmas (one proved in Lean) |
+| `sh13.s` | pre-shifted operands, no 128-bit carries (197 instructions against 215) | equal, 0.2 s, 3 lemmas (all proved in Lean) |
+| `s1.s` | sh13, each callee-saved restore right after its register's last use | equal, 0.2 s, 3 lemmas |
+| `s2.s` | sh13, `19b·2^7` by sh3add/sh1add/slli instead of multiplications | equal, 0.2 s, 3 lemmas |
+| `r_p670.s`, `r_x60.s` | sh13 rescheduled and register-allocated for P670 / X60 | equal, 0.2 s, 3 lemmas |
 | `p1.s` | P-256 `mulp256`, restores moved | equal, 0.01 s |
 | `bad1.s`, `bad2.s`, `w25519.bad.s` | broken on purpose | rejected |
 | `bad_f1.s` | a reload of a spilled operand scheduled after its use | rejected, 0.01 s |

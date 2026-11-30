@@ -66,7 +66,7 @@
 \begin{document}
 \sloppy
 \begin{abstract}
-Language models and search-based rewriters now optimize machine code directly. A rewrite is useful only if it computes what the original computed, and the check must be fast enough to sit inside the optimization loop. We present the relational part of \sys: a checker for functional equivalence of two RV64IM+Zba+Zbb functions, defined in Lean~4 over the same instruction-set semantics as \sys's memory-safety type system, and proved to establish a partial-equivalence judgment. Programs with loops are related by path-based certificates with cut points and invariants, which an untrusted Rust tool infers by sampling and Houdini-style pruning, and which may reuse the type checker's per-instruction facts. Straight-line code, the common case of hand-optimized cryptographic arithmetic, is checked by a second Lean checker that executes both functions into one hash-consed graph of linear forms modulo $2^{64}$; its soundness theorem has the disjointness of the declared memory regions as its only hypothesis. A fast untrusted companion in Rust adds normal forms for bit-split arithmetic, SMT sweeping, and rewrite lemmas whose validity is checked by an SMT portfolio or by a Lean proof. On Fiat-Crypto's Curve25519 multiplication, a hand-optimized variant with 197 instead of 215 instructions, 10\% fewer cycles on a SiFive U74 model, is shown equivalent to clang's output in 0.2\,s using three lemmas; broken variants, including one with a misplaced reload that we produced by mistake, are rejected in milliseconds.
+Language models and search-based rewriters now optimize machine code directly. A rewrite is useful only if it computes what the original computed, and the check must be fast enough to sit inside the optimization loop. We present the relational part of \sys: a checker for functional equivalence of two RV64IM+Zba+Zbb functions, defined in Lean~4 over the same instruction-set semantics as \sys's memory-safety type system, and proved to establish a partial-equivalence judgment. Programs with loops are related by path-based certificates with cut points and invariants, which an untrusted Rust tool infers by sampling and Houdini-style pruning, and which may reuse the type checker's per-instruction facts. Straight-line code, the common case of hand-optimized cryptographic arithmetic, is checked by a second Lean checker that executes both functions into one hash-consed graph of linear forms modulo $2^{64}$, with normal forms for bit-split arithmetic (column splits, carries as overflow atoms, bound folds) and rewrite lemmas carried in the certificate; its soundness theorem assumes the disjointness of the declared memory regions, the input ranges from the signature, and the validity of the lemmas, each discharged by a Lean proof. A fast untrusted companion in Rust adds SMT sweeping and checks a candidate in milliseconds. On Fiat-Crypto's Curve25519 multiplication, hand-optimized variants that are 8.5--17.8\% faster than the best compiler output on six RISC-V core models (llvm-mca) are proved equivalent to clang's output as Lean theorems, in about 1\,s of Lean each, using three lemmas; broken variants, including one with a misplaced reload that we produced by mistake, are rejected in milliseconds.
 \end{abstract}
 \keywords{translation validation, equivalence checking, RISC-V, Lean 4, SMT, cryptographic arithmetic}
 \maketitle
@@ -85,7 +85,7 @@ This paper asks for two things at once. The check must be \emph{fast}: milliseco
 \end{itemize}
 Section~\ref{sec:eval} evaluates the checkers on compiler output and on a hand-optimization case study of Fiat-Crypto's \code{mul25519}. The development is available at the commit cited as~\cite{nocompiler}; each definition names its Lean counterpart.
 
-\paragraph{Status.} This is a draft. The normal forms and rewrite lemmas now also exist in a second Lean checker, but its end-to-end soundness theorem is not yet complete; the sweep is in Rust only. Section~\ref{sec:eval} states precisely which results are Lean theorems.
+\paragraph{Status.} This is a draft. The normal forms and rewrite lemmas exist both in the Rust tool and in the normalizing Lean checker, whose soundness theorem (\lean{dagN\_sound}) is proved; the SMT sweep is in Rust only. Section~\ref{sec:eval} states precisely which results are Lean theorems.
 
 %======================================================================
 \section{Semantics and statement}\label{sec:sem}
@@ -211,7 +211,7 @@ Some facts are neither normal forms nor within reach of a solver at the size whe
 \]
 with $\mathrm{mulhu}$ as the machine's own $\mathrm{mulhUU}$, and has Lean check that the named theorem has exactly this type (up to definitional unfolding), printing its axioms; a \code{sorry}, an error or a different statement rejects it. Otherwise the verdict is printed as conditional on the lemma, together with its Lean statement and a \code{sorry} slot to be filled, by \code{bv\_decide}~\cite{bvdecide}, \code{omega}, or a proof written by a user or a language model. A language model is a good fit for this role: the statement is small and self-contained, and a wrong proof is rejected by Lean rather than trusted.
 
-\paragraph{Trust.} In the normalizing Lean checker (\lean{Rel/DagN.lean}), a certificate carries its rules. Each rule is a pair of patterns (\lean{Pat}) with bound hypotheses, and $r.\mathrm{Valid}$ states $\forall\,\mathit{env}.\ \mathit{hyps}\to\mathit{lhs}.\mathrm{eval}\,\mathit{env}=\mathit{rhs}.\mathrm{eval}\,\mathit{env}$. The soundness theorem is to take $\forall r\in C.\mathit{rules},\ r.\mathrm{Valid}$ as a hypothesis, discharged by the theorems above. Matching stays outside the trusted base, as in the Rust tool: a match is re-checked (a pattern $(\ast\,K\,v)$ by multiplying back), and only the rule's validity is used.
+\paragraph{Trust.} In the normalizing Lean checker (\lean{Rel/DagN.lean}), a certificate carries its rules. Each rule is a pair of patterns (\lean{Pat}) with bound hypotheses, and $r.\mathrm{Valid}$ states $\forall\,\mathit{env}.\ \mathit{hyps}\to\mathit{lhs}.\mathrm{eval}\,\mathit{env}=\mathit{rhs}.\mathrm{eval}\,\mathit{env}$. The soundness theorem takes $\forall r\in C.\mathit{rules},\ r.\mathrm{Valid}$ as a hypothesis, discharged by the theorems above. Matching stays outside the trusted base, as in the Rust tool: a match is re-checked (a pattern $(\ast\,K\,v)$ by multiplying back), and only the rule's validity is used.
 
 %======================================================================
 \section{SMT sweeping}\label{sec:sweep}
@@ -233,7 +233,27 @@ If the outputs already differ on one of the samples, the checker stops before an
 \item \code{fast}/\code{f1}: the carry chain split off the 128-bit shifts at the C level ($(A+b)\srl 51=(A\srl 51)+(((A\bmod 2^{51})+b)\srl 51)$); \code{f1} also moves the restores.
 \item \code{sh13}: inputs pre-shifted by $2^6$ and $2^7$, so that the high word of each product is already the product shifted right by 51, and no 128-bit carries remain (197 instructions against 215).
 \end{itemize}
-Table~\ref{tab:mca} gives llvm-mca cycle estimates per call. \code{sh13} is the fastest on every out-of-order model and on the in-order U74 (131 to 118 cycles, 10\%; XiangShan Nanhu 47.1 to 42.1), but not on the in-order SpacemiT X60 model, where the u74-tuned output stays best.
+Table~\ref{tab:mca} gives llvm-mca cycle estimates per call. \code{sh13} is faster than every compiler output on the out-of-order models and on the in-order U74 (131 to 118 cycles, 10\%), but not on the in-order SpacemiT X60 model.
+
+Further versions start from \code{sh13}: \code{s1} moves each callee-saved restore right after the last use of its register; \code{s2} computes $19b\cdot 2^7$ with \code{sh3add}/\code{sh1add}/\code{slli} instead of multiplications; \code{r\_p670} and \code{r\_x60} are produced by a deterministic rescheduler and register allocator (written in Rust) for the target's latencies, issue width and units, which for in-order targets respects in-order write-back (no instruction completes before an earlier one, the rule of llvm-mca's in-order model that made the X60 code slow: ALU operations stall behind 6-cycle multiplications). Table~\ref{tab:best} gives the best version per core against the best compiler output (clang~15 \code{-O3 -mtune=sifive-7-series} or clang~23 \code{-O3 -mtune=}\emph{core}). The bottleneck depends on the core: P670 and XiangShan are bound by multiplier throughput (54 multiplications), the in-order cores by latency and write-back order, and the same edit can help one core and hurt another (\code{s2} is 5\% faster on Ascalon and 5\% slower on P670). All numbers come from llvm-mca models, not hardware.
+
+\begin{table}[t]
+\caption{Best version per core: llvm-mca cycles per call, against the best compiler output. Every version is proved equivalent to clang \code{-O3} in Lean (Section~\ref{sec:eval}).}
+\label{tab:best}
+\centering\small
+\begin{tabular}{@{}lrrrl@{}}
+\toprule
+core (model) & compiler & ours & change & version\\
+\midrule
+SiFive U74 (in-order) & 131 & 118 & $-9.9\%$ & \code{s1}\\
+SiFive P550 (OoO) & 71.9 & 65.8 & $-8.5\%$ & \code{sh13}\\
+SiFive P670 (OoO) & 61.7 & 56.2 & $-8.9\%$ & \code{r\_p670}\\
+SpacemiT X60 (in-order) & 259 & 213 & $-17.8\%$ & \code{r\_x60}\\
+Tenstorrent Ascalon (OoO) & 66.2 & 60.1 & $-9.2\%$ & \code{s2}\\
+XiangShan Nanhu (OoO) & 47.1 & 39.1 & $-17.0\%$ & \code{s1}\\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \begin{table}[t]
 \caption{llvm-mca cycles per call (100 iterations) of \code{mul25519} variants: instructions, then SiFive U74, P550, P670, SpacemiT X60, Tenstorrent Ascalon-X, XiangShan Nanhu.}
@@ -253,7 +273,7 @@ clang \code{-O3} & 273 & 239 & 95.1 & 80.2 & 399 & 105 & 77.1\\
 \end{tabular}
 \end{table}
 
-\paragraph{Verdicts.} Table~\ref{tab:fiat} lists the Rust checker's verdicts against clang \code{-O3} (input limbs below \code{0x1a666666666664}). \code{fast} and \code{f1} are equal syntactically after normalization. \code{sh13} uses each of the three lemmas 25 times: \code{mulhu\_pre13} and the shift lemma are proved by the SMT portfolio, and \code{mul\_pre13} by a four-line Lean proof (axiom \lean{propext}); the 0.2\,s is mostly the SMT checks of the lemmas. The rejected variants include two broken on purpose and one we produced by mistake: in moving restores, a reload of a spilled multiplicand was scheduled after its two uses. The checker rejected it from a random sample in 10\,ms, and the mistake was found from the rejection.
+\paragraph{Verdicts.} Table~\ref{tab:fiat} lists the Rust checker's verdicts against clang \code{-O3} (input limbs below \code{0x1a666666666664}). \code{fast} and \code{f1} are equal syntactically after normalization. \code{sh13} and the versions derived from it use each of the three lemmas 25 times. All three have Lean proofs (\code{mulhu\_pre13} by hand, \code{srl\_shl13} by \code{bv\_decide}, \code{mul\_pre13} by rewriting); the 0.2\,s is mostly the SMT checks of the lemmas, which the Rust tool runs first. The rejected variants include two broken on purpose and one we produced by mistake: in moving restores, a reload of a spilled multiplicand was scheduled after its two uses. The checker rejected it from a random sample in 10\,ms, and the mistake was found from the rejection.
 
 \begin{table}[t]
 \caption{Rust checker verdicts against clang \code{-O3} (\code{crates/nocompiler-rel/tests/fiat.sh}).}
@@ -264,7 +284,7 @@ clang \code{-O3} & 273 & 239 & 95.1 & 80.2 & 399 & 105 & 77.1\\
 variant & verdict & time\\
 \midrule
 \code{-mtune=sifive-7}, \code{h1}, \code{fast}, \code{f1} & equal & 0.01\,s\\
-\code{sh13} (3 lemmas, 1 proved in Lean) & equal & 0.2\,s\\
+\code{sh13}, \code{s1}, \code{s2}, \code{r\_p670}, \code{r\_x60} (3 lemmas) & equal & 0.2\,s\\
 P-256 \code{mulp256}, restores moved & equal & 0.01\,s\\
 two variants broken on purpose & rejected & 0.05--0.5\,s\\
 an \code{add} turned into \code{sub}, misplaced reload & rejected & 0.01\,s\\
@@ -279,19 +299,11 @@ an \code{add} turned into \code{sub}, misplaced reload & rejected & 0.01\,s\\
 \item The normalizers for \code{srl}, \code{and} and \code{or} recurse on fuel.
 \item A value known to be a split shift is recognized through an untrusted cache that is re-checked by recomputing the split.
 \end{itemize}
-With the regions and ranges from the signatures and the three rules of Section~\ref{sec:lemmas}, \code{dagCheckN} accepts \code{sh13}, \code{fast}, \code{f1}, \code{h1} and the U74-tuned output against clang \code{-O3}, and \code{sh13} against the U74-tuned output. It rejects all broken variants. Each run takes 0.7\,s, with the check evaluated by \code{native\_decide}. All three lemmas have Lean proofs: \code{mulhu\_pre13} by hand, \code{srl\_shl13} by \code{bv\_decide}, \code{mul\_pre13} by rewriting.
+\paragraph{The theorem.} \lean{dagN\_sound} (\lean{Rel/DagNRun.lean}) states
+\[ (\forall r\in C.\mathit{rules},\ r.\mathrm{Valid}) \to \mathtt{dagCheckN}\ \ldots\ C = \mathtt{true} \to \PE_{\mathrm{Pre}_N(C)} \]
+where $\mathrm{Pre}_N(C)$ says that the declared regions are pairwise disjoint and the declared input words are within their bounds on the entry state. Its proof has three parts: bounds, atoms, carries and rule matching; the normalizers, by one induction on fuel over the nine mutually recursive functions, each specified as ``the table grows, and in every final table that extends it the result has the operation's value''; and the runs, adapted from \lean{dag\_sound}. The column split is \lean{col\_split} applied to the words of a linear form, and folding a low part back uses the bound $\mathit{linBound}(x)+\sum c\cdot\mathit{linBound}(S)<2^{64}$, checked when the fold is made.
 
-\paragraph{What is proved in Lean.} At the time of writing, these are Lean theorems:
-\begin{itemize}
-\item the path-based results;
-\item the Fiat-Crypto compiler-output pairs, through \lean{dag\_sound};
-\item the three lemmas;
-\item the soundness of the bounds analysis (\lean{bounds\_hold});
-\item overflow atoms and carries (\lean{mkCarry\_spec});
-\item rule matching: a picked rule's right side has the value of the operation it replaces (\lean{pickRule\_spec}, from $r.\mathrm{Valid}$);
-\item the arithmetic behind the normal forms: \lean{col\_split} and \lean{and\_split} from \lean{split\_div}/\lean{split\_mod}, the folding of low parts, the disjoint \code{or}, and the carry as a difference of overflows.
-\end{itemize}
-The end-to-end theorem connecting \code{dagCheckN} to $\PE$ (\lean{dagN\_sound}) is not yet complete. Until it is, the hand-optimized variants rest on the Lean checker's verdict rather than on a theorem. Section~\ref{sec:concl} describes the remaining step.
+\paragraph{What is proved in Lean.} For each pair the generated module proves \code{dagCheckN} by \code{native\_decide}, proves the rules valid from the lemmas' Lean proofs, and concludes $\PE$ through \lean{dagN\_sound}. With the regions and ranges from the left function's signature, this makes Lean theorems of: \code{sh13}, \code{fast}, \code{s1}, \code{s2}, \code{r\_p670} and \code{r\_x60} against clang \code{-O3}, and \code{sh13} against the U74-tuned output; each takes about 1\,s of Lean after 10\,s of start-up. The axioms are \lean{propext}, \lean{Classical.choice}, \lean{Quot.sound}, the \code{native\_decide} of the check, and the \code{bv\_decide} of \code{srl\_shl13}. The broken variants are rejected. The path-based results and the Fiat-Crypto compiler-output pairs (through \lean{dag\_sound}) are Lean theorems as before.
 
 %======================================================================
 \section{Related work}\label{sec:related}
@@ -303,7 +315,7 @@ The end-to-end theorem connecting \code{dagCheckN} to $\PE$ (\lean{dagN\_sound})
 
 %======================================================================
 \section{Limitations and conclusion}\label{sec:concl}
-The checkers relate functions without calls to unknown code; system calls, indirect jumps, and loads at a symbolic distance from a store are rejected. Loop correspondences are limited to the ratios the inference tries. The DAG checker takes its regions pairwise disjoint, which is stronger than a signature whose two read-only inputs may alias; separation as the signature states it (a writable capability misses all others) is the form to adopt. The normal forms and rules now exist in the Lean checker, with the bounds analysis proved sound and the input ranges part of the precondition. What remains is the per-normalizer soundness (one induction on fuel over the mutually recursive normalizers, from the arithmetic lemmas already proved) and the run-level theorem adapted from \lean{dag\_sound}. With those, the hand-optimized variants become Lean theorems with only the lemma proofs and \code{native\_decide} as additional trust.
+The checkers relate functions without calls to unknown code; system calls, indirect jumps, and loads at a symbolic distance from a store are rejected. Loop correspondences are limited to the ratios the inference tries. The DAG checker takes its regions pairwise disjoint, which is stronger than a signature whose two read-only inputs may alias; separation as the signature states it (a writable capability misses all others) is the form to adopt. The normal forms and rules are proved sound in the Lean checker, so the hand-optimized variants are Lean theorems whose additional trust is the lemma proofs' axioms and \code{native\_decide}; a kernel-only proof of the check (\code{decide +kernel}) for these sizes is future work. The SMT sweep has no Lean counterpart: a pair that needs it gets the Rust tool's verdict only. The memory-safety checker does not yet accept the P-256 signatures (an index expression it cannot bound), so that pair has no signature-derived precondition.
 
 The relational part of \sys\ shows that a split between fast untrusted proposal and a small proved checker, familiar from the type system, also works for equivalence: the Rust tool gives verdicts in milliseconds while an optimizer is running, and the facts it cannot derive become small Lean statements that a person or a language model can prove.
 
