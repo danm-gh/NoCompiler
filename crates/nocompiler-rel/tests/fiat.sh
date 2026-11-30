@@ -5,7 +5,8 @@
 #
 #   crates/nocompiler-rel/tests/fiat.sh            (from anywhere; builds the release binary)
 #
-# FIAT_LEAN=1 also has Lean check the lemmas' claimed proofs (--lean-check).
+# FIAT_LEAN=1 also has Lean check the lemmas' claimed proofs (--lean-check), and proves some
+# pairs as Lean theorems with lean/scripts/relcheck.py (one Lean job at a time, REL_MEM cap).
 # Uses REL_Z3 when set (e.g. ~/.local/share/nocompiler/smt-portfolio), else z3 on PATH.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -73,4 +74,27 @@ run rejected w25519.O3.s bad1.s       mul25519 preshift13.lem
 run rejected w25519.O3.s bad2.s       mul25519 preshift13.lem
 run rejected w25519.O3.s w25519.bad.s mul25519
 run rejected w25519.O3.s bad_f1.s     mul25519
+
+# Lean theorems (relcheck.py): expect "accept". P-256 goes through signature-stripped copies with
+# the regions given by --region: the memory-safety checker does not accept the P-256 signatures
+# (PROGRESS.md, "P-256 investigation").
+thm() { # left right function [relcheck args…]
+    local left=$1 right=$2 fn=$3; shift 3
+    local out t0 t1 got
+    t0=$(date +%s.%N)
+    out=$(timeout 1800 python3 "$ROOT/lean/scripts/relcheck.py" "$left:$fn" "$right:$fn" --outs '' "$@" 2>&1 | tail -1)
+    t1=$(date +%s.%N)
+    got=$(printf '%s' "$out" | python3 -c 'import json,sys
+try: print(json.loads(sys.stdin.read()).get("verdict"))
+except Exception: print("error")')
+    printf '%-8s %-14s vs %-14s %-9s %6.2fs (Lean theorem)\n' "$([ "$got" = accept ] && echo ok || echo FAIL)" \
+        "$(basename "$left")" "$(basename "$right")" "$got" "$(echo "$t1 - $t0" | bc)"
+    [ "$got" = accept ] || { fail=1; echo "$out" | cut -c1-300; }
+}
+if [ -n "${FIAT_LEAN:-}" ]; then
+    for f in wp256.O3 p1; do grep -v '^#:' "$EX/$f.s" > "$TMP/$f.nosig.s"; done
+    thm "$TMP/wp256.O3.nosig.s" "$TMP/p1.nosig.s" mulp256 --zone 96 \
+        --region a0:0:32 --region a1:0:32 --region a2:0:32
+    thm "$EX/w25519.O3.s" "$EX/sh13.s" mul25519 --lemmas "$LEM/preshift13.lem"
+fi
 exit $fail
