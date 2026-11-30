@@ -684,7 +684,10 @@ and prints the same JSON as `relcheck.py`. It handles these paths itself:
 
 It writes the Lean modules as text and runs `lake` under the memory cap, one job at a time.
 `relcheck.py` calls it first. For a pair that needs the general (path-based) checker, the
-subcommand answers `"verdict": "general"` (exit code 3), with the sides it built. `relcheck.py`
+subcommand answers `"verdict": "general"` (exit code 3), with the sides it built. The certificate text format (`relcert.py`) is ported too: `nocompiler-rel cert to-text|to-lean|explain FILE`
+(`src/relcert.rs`). `crates/nocompiler-rel/tests/relcert.sh` checks that it gives the same output
+as the Python original on every `cert.lean` left by relcheck runs, `examples/rel/copysum.rel`,
+and inference's candidates for the example pairs. `relcheck.py`
 then runs that checker on them, without assembling the files again. `REL_PYTHON=1` runs
 everything in Python, as before. The port moves the general checker next
 (`~/work/rel-fiat/HANDOFF.md`).
