@@ -540,7 +540,8 @@ already `product >> 51`.
 `relcheck.py examples/rel/fiat/w25519.O3.s:mul25519 examples/rel/fiat/w25519.u74.s:mul25519 --outs ''`
 proves the u74-tuned pair in Lean with the regions and zone from the signatures (Lean run 0.8 s).
 With `--lemmas examples/rel/lemmas/preshift13.lem`, sh13, fast, s1, s2, r_p670 and r_x60 are
-proved against `-O3` the same way, through `dagN_sound` (Lean run about 1 s each).
+proved against `-O3` the same way, through `dagN_sound` (Lean run about 1 s each), and so are
+sh13_rp550, s2_rp550 and s2_rp670.
 
 | variant | what changed | verdict (Rust) |
 |---|---|---|
@@ -551,6 +552,7 @@ proved against `-O3` the same way, through `dagN_sound` (Lean run about 1 s each
 | `s1.s` | sh13, each callee-saved restore right after its register's last use | equal, 0.2 s, 3 lemmas |
 | `s2.s` | sh13, `19b·2^7` by sh3add/sh1add/slli instead of multiplications | equal, 0.2 s, 3 lemmas |
 | `r_p670.s`, `r_x60.s` | sh13 rescheduled and register-allocated for P670 / X60 | equal, 0.2 s, 3 lemmas |
+| `sh13_rp550.s`, `s2_rp550.s`, `s2_rp670.s` | sh13 / s2 rescheduled with the P550 / P670 latencies | equal, 0.2 s, 3 lemmas |
 | `p1.s` | P-256 `mulp256`, restores moved | equal, 0.01 s |
 | `bad1.s`, `bad2.s`, `w25519.bad.s` | broken on purpose | rejected |
 | `bad_f1.s` | a reload of a spilled operand scheduled after its use | rejected, 0.01 s |

@@ -65,6 +65,9 @@ run equal    w25519.O3.s s1.s         mul25519 preshift13.lem
 run equal    w25519.O3.s s2.s         mul25519 preshift13.lem
 run equal    w25519.O3.s r_p670.s     mul25519 preshift13.lem
 run equal    w25519.O3.s r_x60.s      mul25519 preshift13.lem
+run equal    w25519.O3.s sh13_rp550.s mul25519 preshift13.lem
+run equal    w25519.O3.s s2_rp550.s   mul25519 preshift13.lem
+run equal    w25519.O3.s s2_rp670.s   mul25519 preshift13.lem
 run equal    wp256.O3.s  p1.s         mulp256
 run rejected w25519.O3.s bad1.s       mul25519 preshift13.lem
 run rejected w25519.O3.s bad2.s       mul25519 preshift13.lem
