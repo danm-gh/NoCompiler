@@ -418,7 +418,9 @@ both sides run symbolically into one graph, and equal values become the same nod
 `relcheck.py … --lemmas FILE.lem` runs it when the plain DAG checker fails, and reports
 `"verdict": "accept (checker)"`. That is a `native_decide` proof that `dagCheckN … = true`, **not
 yet a `PartialEquiv` theorem**, because `dagN_sound` is not proved. Already proved:
-`bounds_hold`, the arithmetic in `Rel/DagNMath.lean` (`col_split`, `and_split`, `and_add_mul`,
+`bounds_hold`, overflow atoms and carries (`mkCarry_spec`), rule matching (`pickRule_spec`:
+a picked rule's right side equals the operation it replaces, given `Rule.Valid`), the arithmetic
+in `Rel/DagNMath.lean` (`col_split`, `and_split`, `and_add_mul`,
 `sub_and_eq`, `or_eq_add`, the carry identities), and the three `preshift13` lemmas.
 It accepts sh13, fast, f1, h1 and u74 against `-O3`, and sh13 against u74, and it rejects the
 broken variants (0.7 s each).

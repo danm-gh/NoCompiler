@@ -287,6 +287,8 @@ With the regions and ranges from the signatures and the three rules of Section~\
 \item the Fiat-Crypto compiler-output pairs, through \lean{dag\_sound};
 \item the three lemmas;
 \item the soundness of the bounds analysis (\lean{bounds\_hold});
+\item overflow atoms and carries (\lean{mkCarry\_spec});
+\item rule matching: a picked rule's right side has the value of the operation it replaces (\lean{pickRule\_spec}, from $r.\mathrm{Valid}$);
 \item the arithmetic behind the normal forms: \lean{col\_split} and \lean{and\_split} from \lean{split\_div}/\lean{split\_mod}, the folding of low parts, the disjoint \code{or}, and the carry as a difference of overflows.
 \end{itemize}
 The end-to-end theorem connecting \code{dagCheckN} to $\PE$ (\lean{dagN\_sound}) is not yet complete. Until it is, the hand-optimized variants rest on the Lean checker's verdict rather than on a theorem. Section~\ref{sec:concl} describes the remaining step.
