@@ -1,5 +1,5 @@
 \begin{filecontents*}[overwrite]{nocompiler-rel-references.bib}
-@misc{nocompiler, author={Hideaki Takahashi}, title={{NoCompiler}: Source, proofs, design documents, and trial files at commit 0b33eda}, year={2026}, url={https://github.com/h5i-dev/NoCompiler/tree/0b33eda7c704d44dfcf0499d0645a98e0612a1cd}, note={Pinned artifact; full revision 0b33eda7c704d44dfcf0499d0645a98e0612a1cd}}
+@misc{nocompiler, author={Hideaki Takahashi}, title={{NoCompiler}: Source, proofs, design documents, and trial files at commit 9b1d751}, year={2026}, url={https://github.com/h5i-dev/NoCompiler/tree/9b1d75141bb19627a6c4ae69efdf33be20d375cd}, note={Pinned artifact; full revision 9b1d75141bb19627a6c4ae69efdf33be20d375cd}}
 @misc{nocompilerpaper, author={Hideaki Takahashi}, title={{NoCompiler}: Formally Verified Typed Assembly for {RISC-V}}, year={2026}, note={Companion paper, docs/nocompiler-short-paper.tex in the NoCompiler repository}}
 @article{cryptopt, author={Joel Kuepper and Andres Erbsen and Jason Gross and Owen Conoly and Chuyue Sun and Samuel Tian and David Wu and Adam Chlipala and Chitchanok Chuengsatiansup and Daniel Genkin and Markus Wagner and Yuval Yarom}, title={{CryptOpt}: Verified Compilation with Randomized Program Search for Cryptographic Primitives}, journal={Proceedings of the ACM on Programming Languages}, volume={7}, number={PLDI}, articleno={158}, year={2023}, month=jun, doi={10.1145/3591272}}
 @inproceedings{fiatcrypto, author={Andres Erbsen and Jade Philipoom and Jason Gross and Robert Sloan and Adam Chlipala}, title={Simple High-Level Code for Cryptographic Arithmetic -- With Proofs, Without Compromises}, booktitle={2019 IEEE Symposium on Security and Privacy (SP)}, pages={1202--1219}, year={2019}, publisher={IEEE}, doi={10.1109/SP.2019.00005}}
@@ -125,7 +125,7 @@ We want two properties at once. The check must be \emph{fast}, so that every can
 \node[cb] (ccut) at (\xM,-1.15) {path certificate $X$: cuts, invariants, facts};
 \node[cb] (cdag) at (\xM,-2.3) {DAG certificate $C$: outputs, zone, regions, inputs, rules};
 \node[cb] (crule) at (\xM,-3.45) {rule $r$ with hypotheses $v_i<N_i$};
-\node[tb] (tbv) at (\xR,0) {path enumeration $+$ \code{bv\_decide} (Sec.~\ref{sec:branches})\\ Thm.~\ref{thm:bv}, from \lean{explore\_sound}};
+\node[tb] (tbv) at (\xR,0) {path enumeration $+$ \code{bv\_decide} (Sec.~\ref{sec:branches})\\ Thm.~\ref{thm:bv}: \lean{bv\_equiv}};
 \node[tb] (tcut) at (\xR,-1.15) {path checker $\chk$ (Sec.~\ref{sec:paths})\\ Thm.~\ref{thm:check}: \lean{check\_sound}};
 \node[tb] (tdag) at (\xR,-2.3) {$\dagc$, $\dagn$ (Sec.~\ref{sec:dag}--\ref{sec:lemmas})\\ Thms.~\ref{thm:dag}, \ref{thm:dagn}: \lean{dag\_sound}, \lean{dagN\_sound}};
 \node[tb] (tlem) at (\xR,-3.45) {$r.\Valid$ by \code{bv\_decide}, \code{omega}, or a proof by hand or by a language model};
@@ -538,23 +538,23 @@ Fixed-point kernels branch on signs, saturation, and shift directions, and a rew
 
 \paragraph{Rust: merging into conditionals.} The Rust checker runs each side from the entry, forks at each undecided branch, and merges the two continuations at the return, value by value, into $\ite(c,t_1,t_2)$; the stores of both continuations must agree in address and width. A branch may go backward, for instance to a shared return block, as long as it closes no cycle on the current path. The result is one graph per pair, compared like straight-line code. The int32 preconditions become entry atoms: an argument $r$ with $\Sext_r$ is the atom $\sext(\mathsf{entry}(r))$, and a range bounds it in the SMT encoding, where the product of two sign-extended words is exact, so that its sign and magnitude ($|p|\le 2^{62}$) are known.
 
-\paragraph{Lean: path pairs and bit-vectors.} In Lean, each side is enumerated by the sound symbolic explorer of the path checker, without cuts. Each finished path yields the terms of the observed registers and its path condition over the entry registers.
+\paragraph{Lean: path pairs and bit-vectors.} In Lean, the branches are not merged. Each side is enumerated by the sound symbolic explorer of the path checker, without cuts. Each finished path yields the terms of the observed registers and its path condition over the entry registers.
 
 \begin{lem}[Exploration; \lean{explore\_sound}]\label{lem:explore}
 If $\mathrm{explore}$ returns the list $O$ of finished paths of $c$ from $e$, then every finished run from a state $s$ with $s.pc=e$ ends in a state represented by some $(t,P)\in O$ whose path condition $P$ holds in the environment of $s$.
 \end{lem}
 
-\begin{definition}[Agreement of path pairs]\label{def:agree}
+\begin{definition}[Agreement of path pairs; \lean{PairsAgree}]\label{def:agree}
 For a precondition $\Pre$ and the explored lists $O_L,O_R$ of a pair, $\Agree(\Pre,O_L,O_R)$ holds iff for every $s$ with $\Pre(s)$ and every $(t_L,P_L)\in O_L$ and $(t_R,P_R)\in O_R$ whose conditions both hold in the environment $\rho_s$ of $s$, $t_L(\rho_s)=t_R(\rho_s)$.
 \end{definition}
 
-\begin{claim}[Bit-vector equivalence]\label{thm:bv}
-If both sides explore to lists $O_L,O_R$ whose paths return with the entry memory, and $\Agree(\Pre,O_L,O_R)$, then $\PE(c_L,c_R,\Pre,(\mathit{outs},0))$.
+\begin{claim}[Bit-vector equivalence; \lean{bv\_equiv}]\label{thm:bv}
+If both sides explore to lists $O_L,O_R$ whose paths all return with the entry memory (\lean{exploreOut}), and $\Agree(\Pre,O_L,O_R)$, then $\PE(c_L,c_R,\Pre,(\mathit{outs},0))$.
 \end{claim}
-The proof combines Lemma~\ref{lem:explore} on both sides. $\Agree$ is a finite conjunction of statements over 64-bit words, one per pair of paths whose conditions are jointly satisfiable, with $\Sext$ and $\InRange$ as hypotheses, and \code{bv\_decide} proves each one after the machine's shifts by $\un{y}\bmod 64$ are rewritten into shifts by a bit-vector amount. The theorems for branchy code in Section~\ref{sec:eval} are instances of this argument, assembled by proof scripts that a language model agent wrote against the explorer; the requantization proofs use the path checker (Theorem~\ref{thm:check}) with return facts proved by \code{bv\_decide} instead. A generic Lean statement of Theorem~\ref{thm:bv}, used by the driver, is in development; at the time of writing, each instance is proved by its own script.
+The proof combines Lemma~\ref{lem:explore} on both sides. The driver turns the hypotheses into Lean goals. It evaluates the two explorations natively, then states one goal per pair of paths over the entry registers, with $\Sext$ and $\InRange$ as hypotheses, and proves it with \code{bv\_decide} after rewriting the machine's shifts and rotations by $\un{y}\bmod 64$ into shifts by a bit-vector amount. $\Agree$ follows by a case split over the pairs; pairs whose conditions are jointly unsatisfiable are closed by \code{bv\_decide} as well. A counterexample from \code{bv\_decide} means no theorem. Two engineering points mattered. The products of 32-bit operands need no abstraction: \code{bv\_decide} handles the 64-bit multiplications of these kernels directly. And the kernel's unfolding of the term evaluator on deep concrete terms, through its compiled recursor, exhausted 8\,GB on the requantization paths; an equivalent evaluator written with the primitive recursor, with one equation lemma per constructor, avoids it.
 
 \begin{example}[Requantization]\label{ex:requant}
-For Fig.~\ref{fig:requant}, the left side has eight finished paths and the right side one. Without $\Sext_{a_1}$ the rewrite is wrong: \code{mul a0, a0, a1} uses all 64 bits of \code{a1}, which clang's code sign-extends before use. Under the precondition of Example~\ref{ex:sig}, the Rust checker shows the pair equal in 60\,s, mostly in solver calls on the merged conditionals, and rejects two broken variants (a wrong rounding nudge, a missing saturation case) in 11\,s each. The Lean theorem uses eight return facts proved by \code{bv\_decide}: the product's signed bound, the first-stage nudge and saturation identity, and the second-stage rounding identity for all 32 right shifts.
+For Fig.~\ref{fig:requant}, the left side has eight finished paths and the right side one. Without $\Sext_{a_1}$ the rewrite is wrong: \code{mul a0, a0, a1} uses all 64 bits of \code{a1}, which clang's code sign-extends before use. Under the precondition of Example~\ref{ex:sig}, the Rust checker shows the pair equal in 60\,s, mostly in solver calls on the merged conditionals, and rejects two broken variants (a wrong rounding nudge, a missing saturation case) in 11\,s each. Theorem~\ref{thm:bv} makes the pair a Lean theorem with eight \code{bv\_decide} goals, one per pair of paths, in 24\,s; both broken variants get a counterexample from \code{bv\_decide} instead, and so no theorem.
 \end{example}
 
 \paragraph{What the solvers are for.} SMT solvers appear twice, and neither use is trusted. In the Rust checker, they decide equalities quickly enough to check candidates in a loop. In the lemma pipeline, they reject wrong lemmas before any Lean job starts. Every theorem rests on Lean's kernel, on native evaluation of the checkers, and, where \code{bv\_decide} is used, on the native evaluation of its LRAT certificate checker.
@@ -583,16 +583,17 @@ Fiat \code{mul25519}, \code{sq25519}, \code{mulp256}: \code{-mtune} & regions & 
 \quad \code{sh13\_rp550}, \code{s2\_rp550}, \code{s2\_rp670}; \code{sh13} vs.\ \code{-mtune} & & & & & \\
 \code{mul25519}: \code{h1}, \code{f1} & signature & -- & Rust & 0.01\,s & --\\
 P-256 \code{mulp256}: \code{p1} & regions given by hand & $\dagc$ & Lean & 0.01\,s & 0.7\,s\\
-TFLM requantization: rescheduled & ABI, shift range & $\chk$ & Lean & 16\,s & --\\
-TFLM requantization: branchless (2 schedules) & ABI, shift range & $\chk$ + facts by \code{bv\_decide} & Lean + \code{bv\_decide} & 60\,s & --\\
-TFLM \code{RoundingDivideByPOT}: widened, rotate & ABI, exponent range & Thm.~\ref{thm:bv} & Lean + \code{bv\_decide} & 1.2--1.5\,s & ${\approx}4$\,s\\
-libfixmath \code{fix16\_mul}: compact, early, branchless & ABI & Thm.~\ref{thm:bv} & Lean + \code{bv\_decide} & 6.4--7.4\,s & --\\
-libfixmath \code{fix16\_sadd}: clamp, early return & ABI & Thm.~\ref{thm:bv} & Lean + \code{bv\_decide} & 2.2--2.5\,s & --\\
+TFLM requantization: rescheduled & ABI, shift range & Thm.~\ref{thm:bv} & Lean + \code{bv\_decide} & 16\,s & 2.0\,s\\
+TFLM requantization: branchless & ABI, shift range & Thm.~\ref{thm:bv} & Lean + \code{bv\_decide} & 60\,s & 24\,s\\
+\quad the same, X60 schedule & ABI, shift range & $\chk$ + facts by \code{bv\_decide}$^b$ & Lean + \code{bv\_decide} & -- & --\\
+TFLM \code{RoundingDivideByPOT}: widened, rotate & ABI, exponent range & Thm.~\ref{thm:bv} & Lean + \code{bv\_decide} & 1.2--1.5\,s & 1.6\,s\\
+libfixmath \code{fix16\_mul}: compact, early, branchless & ABI & Thm.~\ref{thm:bv} & Lean + \code{bv\_decide} & 6.4--7.4\,s & 1.6--2.1\,s\\
+libfixmath \code{fix16\_sadd}: clamp, early return & ABI & \lean{explore\_sound}$^b$ & Lean + \code{bv\_decide} & 2.2--2.5\,s & --\\
 \midrule
-broken variants (Fiat 4, TFLM 3, libfixmath 1) & & & rejected (Rust) & 0.01--11\,s & \code{bad1}: rejected\\
+broken variants (Fiat 4, TFLM 3, libfixmath 1) & & & rejected & 0.01--11\,s & 1.1--14\,s$^c$\\
 \bottomrule
 \end{tabular}\\[2pt]
-\raggedright\footnotesize $^a$ including the inference of the certificate in Lean.
+\raggedright\footnotesize $^a$ including the inference of the certificate in Lean. $^b$ a proof script written by a language model agent against the stated theorem, before the driver for Thm.~\ref{thm:bv} existed. $^c$ no theorem: \code{bv\_decide} finds a counterexample (TFLM, libfixmath); of the Fiat variants, \code{bad1} is rejected by the Lean checker, the others by the Rust checker only.
 \end{table*}
 
 \paragraph{Compiler output and typed pairs.} All six pairs among clang \code{-O1}, \code{-O2}, \code{-Os}, and \code{-O3} of seven small C functions with loops and branches (42 pairs) are accepted by the path checker with an inferred certificate; inference takes 0.4\,s for loop-free functions and 10--20\,s for loops, most of it spent trying cut points. Typed pairs give total equivalence (Theorem~\ref{thm:total}): a summation loop against an end-pointer variant takes 2.3\,s with Rust inference, and a variant that spills its accumulator to the stack 3.7\,s, or 72\,s with a kernel-only proof. A wrong rewrite of the loop is rejected with a counterexample in 2.2\,s.
@@ -603,7 +604,7 @@ broken variants (Fiat 4, TFLM 3, libfixmath 1) & & & rejected (Rust) & 0.01--11\
 \item \code{sh13} pre-shifts the operands (Section~\ref{sec:examples}); \code{s1} moves each restore after its register's last use; \code{s2} computes $19b\cdot 2^7$ with \code{sh3add}, \code{sh1add}, and \code{slli}.
 \item \code{r\_p670}, \code{r\_x60}, and the \code{\_rp} versions are produced by a deterministic rescheduler and register allocator for a target's latencies, issue width, and units; for in-order targets it respects in-order write-back, the rule of llvm-mca's in-order model under which ALU operations stall behind six-cycle multiplications on the X60.
 \end{itemize}
-Table~\ref{tab:mca} gives the cycle estimates of the first versions and Table~\ref{tab:best} the best version per core against the best compiler output (clang~15 \code{-O3 -mtune=sifive-7-series} or clang~23 \code{-O3 -mtune=}\emph{core}). The bottleneck depends on the core. P670 and XiangShan are bound by multiplier throughput (54 multiplications), the in-order cores by latency and write-back order, and one edit can help one core and hurt another: \code{s2} is 5\% faster on Ascalon and 5\% slower on P670. Rescheduling with another core's latencies sometimes wins, which shows that the rescheduler's machine models only approximate llvm-mca's. All nine versions derived from \code{sh13} or the carry split, including every version in Table~\ref{tab:best}, are Lean theorems against clang \code{-O3} through Theorem~\ref{thm:dagn} with the three rules of Example~\ref{ex:sh13}, each in about 1\,s of Lean after about 10\,s of start-up.
+Table~\ref{tab:mca} gives the cycle estimates of the first versions and Table~\ref{tab:best} the best version per core against the best compiler output (clang~15 \code{-O3 -mtune=sifive-7-series} or clang~23 \code{-O3 -mtune=}\emph{core}). The bottleneck depends on the core. P670 and XiangShan are bound by multiplier throughput (54 multiplications), the in-order cores by latency and write-back order, and one edit can help one core and hurt another: \code{s2} is 5\% faster on Ascalon and 5\% slower on P670. Rescheduling with another core's latencies sometimes wins, which shows that the rescheduler's machine models only approximate llvm-mca's. Nine versions, \code{fast} and eight derived from \code{sh13}, including every version in Table~\ref{tab:best}, are Lean theorems against clang \code{-O3} through Theorem~\ref{thm:dagn} with the three rules of Example~\ref{ex:sh13}, each in about 1\,s of Lean after about 10\,s of start-up.
 
 \begin{table}[t]
 \caption{Best \code{mul25519} version per core against the best compiler output: llvm-mca cycles per call. Each is a Lean theorem against clang \code{-O3}.}
@@ -663,9 +664,9 @@ requantize (nonsaturating) & 30--33 / 19 & 20.0--22.0 / 11.0 & $-45$--$50\%$\\
 \end{tabular}
 \end{table}
 
-\paragraph{Preconditions matter.} The checker rejects rewrites that are correct only under the contract when the contract is missing: \code{RoundingDivideByPOT}'s rotate rewrite is rejected without the exponent range, and both \code{fix16\_sadd} rewrites are rejected without sign extension, with the input $a_0=2^{32}$, $a_1=0$, on which the original returns $0$, the clamp $2^{31}-1$, and the early return $-2^{31}$.
+\paragraph{Preconditions matter.} Both checkers reject rewrites that are correct only under the contract when the contract is missing: for \code{RoundingDivideByPOT}'s rotate rewrite without the exponent range, the Rust checker answers ``not shown equal'' and \code{bv\_decide} finds a counterexample, so there is no theorem; and both \code{fix16\_sadd} rewrites are rejected without sign extension, with the input $a_0=2^{32}$, $a_1=0$, on which the original returns $0$, the clamp $2^{31}-1$, and the early return $-2^{31}$.
 
-\paragraph{Speed.} On Fiat-Crypto the Rust verdict takes 0.01\,s for pairs that need no rules and 0.22\,s for the \code{sh13} family, most of it the SMT check of the lemmas at load time; the whole regression set of 17 pairs runs in 6.4\,s including assembling and linking. Branchy kernels are slower, 1--60\,s, since the merged conditionals go to the solvers. The Lean side adds about 10\,s of start-up per pair; for lemmas without a named proof, each \code{bv\_decide} or \code{omega} attempt is its own capped job, so that \code{sh13} with no named proofs took 24\,s and left two open slots.
+\paragraph{Speed.} On Fiat-Crypto the Rust verdict takes 0.01\,s for pairs that need no rules and 0.22\,s for the \code{sh13} family, most of it the SMT check of the lemmas at load time; the whole regression set of 17 pairs runs in 6.4\,s including assembling and linking. Branchy kernels are slower in Rust, 1--60\,s, since the merged conditionals go to the solvers; their Lean proofs through Theorem~\ref{thm:bv} take 1.6--24\,s after start-up, dominated by the \code{bv\_decide} goals. The Lean side adds about 10\,s of start-up per pair; for lemmas without a named proof, each \code{bv\_decide} or \code{omega} attempt is its own capped job, so that \code{sh13} with no named proofs took 24\,s and left two open slots.
 
 %======================================================================
 \section{Related work}\label{sec:related}
@@ -681,7 +682,7 @@ requantize (nonsaturating) & 30--33 / 19 & 20.0--22.0 / 11.0 & $-45$--$50\%$\\
 \item \emph{Control flow.} The checkers relate functions without calls to unknown code; system calls, indirect jumps, and loads at a symbolic distance from a store are rejected. Loop correspondences are limited to the visit ratios the inference tries, and the straight-line and branch checkers handle no cycles.
 \item \emph{Regions.} $\RegionsOk$ requires the declared regions to be pairwise disjoint, which is stronger than a signature whose two read-only inputs may alias; the separation the signature states (a writable buffer misses all others) is the form to adopt.
 \item \emph{P-256.} The memory-safety checker rejects the P-256 signatures: its index expressions are exact integer forms, and the reduction's repeated multiplication by $2^{32}$ overflows its 128-bit coefficients. The P-256 regions are therefore given by hand rather than derived from the signature.
-\item \emph{Automation of branchy proofs.} The branchy theorems in Table~\ref{tab:lean} come from per-function proof scripts; the generic driver for Theorem~\ref{thm:bv} is not yet complete.
+\item \emph{Paths.} Theorem~\ref{thm:bv} enumerates paths, so its goals grow with the product of the two sides' path counts; it suits small kernels, not long branchy code, for which block-level path certificates (Section~\ref{sec:paths}) remain.
 \item \emph{Trust.} The checks are evaluated natively, so the theorems trust the Lean compiler in addition to the kernel; kernel-only checks at Fiat-Crypto's size are future work. The SMT sweep has no Lean counterpart.
 \item \emph{Cost model.} Cycle counts come from llvm-mca models, not hardware; the X60 results in particular depend on the model's in-order write-back rule.
 \end{itemize}
@@ -712,12 +713,13 @@ DAG certificate & D\ref{def:dagcert} & \lean{DagCert}, \lean{DagCertN}\\
 overflow atom & D\ref{def:ovf} & \lean{Atom.ovf}\\
 bounds & D\ref{def:bounds} & \lean{wfTabN}, \lean{linBound}\\
 rule & D\ref{def:rule} & \lean{Rule}, \lean{Rule.Valid}\\
-agreement of paths & D\ref{def:agree} & per-function scripts\\
+agreement of paths & D\ref{def:agree} & \lean{PairsAgree}\\
 total equivalence & T\ref{thm:total} & \lean{equiv\_of\_meets}\\
 path checker & T\ref{thm:check} & \lean{checkWith\_sound}\\
 DAG checker & T\ref{thm:dag} & \lean{dag\_sound}\\
 normalizers & T\ref{thm:norm} & \lean{norm\_ok}\\
 normalizing checker & T\ref{thm:dagn} & \lean{dagN\_sound}\\
+bit-vector equivalence & T\ref{thm:bv} & \lean{bv\_equiv}\\
 \bottomrule
 \end{tabular}
 \end{center}
