@@ -252,6 +252,55 @@ def sig_regions(s):
     return [f"({r_}, {o}, {n})" for r_, o, n, _ in caps], sum(1 for c in caps if not c[3]) > 1
 
 
+def sig_inputs(s):
+    """The input ranges of the side's `#:` signature, as DagN `Inputs` entries."""
+    rel = os.path.join(os.path.dirname(CHECKER), "nocompiler-rel")
+    r = subprocess.run([rel, "sig", f"{s['src']}:{s['fn']}"], capture_output=True, text=True)
+    if r.returncode:
+        return []
+    return [f"({r_}, {o}#64, {m})" for r_, o, m in json.loads(r.stdout)["bounds"]]
+
+
+def lemma_rules(path):
+    """The rules of a lemma file (`nocompiler-rel lemmas --lean-rules`), and their Lean proofs'
+    file (checked separately by `nocompiler-rel lemmas --lean-check`)."""
+    rel = os.path.join(os.path.dirname(CHECKER), "nocompiler-rel")
+    r = subprocess.run([rel, "lemmas", path, "--lean-rules"], capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit(f"{path}: {r.stderr.strip()}")
+    return [l.split(" ", 2)[2] for l in r.stdout.splitlines() if l.startswith("RULE ")]
+
+
+def check_dagn(a, L, R, outs, zone, regs, tmp, result):
+    """The normalizing shared-graph checker (`Rel.DagN`), for pairs the plain one rejects: column
+    splits, overflow atoms, rules from `--lemmas`, input ranges from the signature. Proves
+    `dagCheckN … = true` natively; its soundness theorem (`dagN_sound`) is not proved yet, so
+    the verdict is the checker's, not a `PartialEquiv` theorem."""
+    ins = sig_inputs(L)
+    rules = lemma_rules(a.lemmas) if a.lemmas else []
+    head = header(L, R, False).replace("import NoCompiler.Rel.InferTyped", "import NoCompiler.Rel.DagN")
+    body = head + f"""open NoCompiler.Rel.DagN
+
+def rules : List Rule := [{', '.join(rules)}]
+def C : DagCertN := {{ outs := {outs}, zone := {zone}, regions := [{', '.join(regs)}], inputs := [{', '.join(ins)}], rules := rules }}
+
+theorem dagN_ok : dagCheckN codeL DL eL codeR DR eR C = true := by native_decide
+end RelCheck
+"""
+    f = os.path.join(tmp, "DagN.lean")
+    open(f, "w", encoding="utf-8").write(body)
+    rc, out, secs = run_lean(f, native=True)
+    errs = [l for l in out.splitlines() if re.search(r":\d+:\d+: error", l)]
+    result["dagn_seconds"] = secs
+    result["dagn"] = "accepted" if rc == 0 and not errs else "rejected"
+    if errs:
+        result["dagn_error"] = errs[0]
+    result["dagn_inputs"] = len(ins)
+    result["dagn_rules"] = len(rules)
+    result["dagn_note"] = "dagCheckN accepts (native_decide); the soundness theorem dagN_sound is not proved yet"
+    return result["dagn"] == "accepted"
+
+
 def prove_dag(a, L, R, outs, zone, tmp, result):
     """The shared-graph checker and its theorem (`Rel.Dag.dag_sound`), natively. Updates `result`."""
     regs = [region(x) for x in a.region]
@@ -332,6 +381,8 @@ def main():
                     help="REG:OFF:LEN, a region the DAG checker's precondition declares disjoint from the "
                          "others (e.g. a0:0:40); the stack zone is added")
     ap.add_argument("--no-dag", action="store_true", help="do not try the straight-line (DAG) checker")
+    ap.add_argument("--lemmas", help="a rewrite-lemma file (crates/nocompiler-rel) whose rules the "
+                    "normalizing DAG checker may use")
     ap.add_argument("--dag", action="store_true",
                     help="use the DAG checker for a typed straight-line pair too (automatic when both have "
                          "more than 64 instructions)")
@@ -485,6 +536,13 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
     if not a.no_dag and not a.cert and (not typed or a.dag or big) and straight(L) and straight(R):
         if prove_dag(a, L, R, outs, zone, tmp, result):
             result["verdict"] = "accept"
+            print(json.dumps(result))
+            return 0
+        regs = [region(x) for x in a.region] if a.region else (sig_regions(L) or ([], False))[0]
+        if zone:
+            regs = regs + [f"(2, -{zone}, {zone})"]
+        if check_dagn(a, L, R, outs, zone, regs, tmp, result):
+            result["verdict"] = "accept (checker)"
             print(json.dumps(result))
             return 0
 

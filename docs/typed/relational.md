@@ -404,6 +404,25 @@ both sides run symbolically into one graph, and equal values become the same nod
   Debugging: `REL_DEBUG=1` (merged, refuted and undecided pairs), `REL_DEBUG_DIFF=1` (where two
   outputs differ, descending into the operands), `REL_SMT_DUMP=DIR`.
 
+### The normalizing Lean checker (`Rel/DagN.lean`, in progress)
+
+`dagCheckN` brings the normal forms and the rules into Lean:
+
+* **Bounds.** Table entries carry claimed bounds, re-checked by `wfTabN`; `bounds_hold` proves
+  them under `InputsOk`, the input ranges from the signature.
+* **Carries** are overflow atoms over sorted word multisets.
+* **Normalizers** for `srl`, `and` and `or`, with fuel.
+* **Rules** come from the certificate: `Rule`, `Pat`, and `Rule.Valid`
+  (`nocompiler-rel lemmas FILE --lean-rules` prints them).
+
+`relcheck.py … --lemmas FILE.lem` runs it when the plain DAG checker fails, and reports
+`"verdict": "accept (checker)"`. That is a `native_decide` proof that `dagCheckN … = true`, **not
+yet a `PartialEquiv` theorem**, because `dagN_sound` is not proved. Already proved:
+`bounds_hold`, the arithmetic in `Rel/DagNMath.lean` (`col_split`, `and_split`, `and_add_mul`,
+`sub_and_eq`, `or_eq_add`, the carry identities), and the three `preshift13` lemmas.
+It accepts sh13, fast, f1, h1 and u74 against `-O3`, and sh13 against u74, and it rejects the
+broken variants (0.7 s each).
+
 ### The precondition from the signature
 
 The precondition of a straight-line check is the left function's `#:` signature, the one the

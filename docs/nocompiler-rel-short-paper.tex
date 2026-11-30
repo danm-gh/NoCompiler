@@ -85,7 +85,7 @@ This paper asks for two things at once. The check must be \emph{fast}: milliseco
 \end{itemize}
 Section~\ref{sec:eval} evaluates the checkers on compiler output and on a hand-optimization case study of Fiat-Crypto's \code{mul25519}. The development is available at the commit cited as~\cite{nocompiler}; each definition names its Lean counterpart.
 
-\paragraph{Status.} This is a draft. At the time of writing, the normal forms, the sweep and the rewrite lemmas exist in the Rust checker only; the Lean DAG checker proves pairs that need none of them. Section~\ref{sec:eval} states precisely which results are Lean theorems.
+\paragraph{Status.} This is a draft. The normal forms and rewrite lemmas now also exist in a second Lean checker, but its end-to-end soundness theorem is not yet complete; the sweep is in Rust only. Section~\ref{sec:eval} states precisely which results are Lean theorems.
 
 %======================================================================
 \section{Semantics and statement}\label{sec:sem}
@@ -211,7 +211,7 @@ Some facts are neither normal forms nor within reach of a solver at the size whe
 \]
 with $\mathrm{mulhu}$ as the machine's own $\mathrm{mulhUU}$, and has Lean check that the named theorem has exactly this type (up to definitional unfolding), printing its axioms; a \code{sorry}, an error or a different statement rejects it. Otherwise the verdict is printed as conditional on the lemma, together with its Lean statement and a \code{sorry} slot to be filled, by \code{bv\_decide}~\cite{bvdecide}, \code{omega}, or a proof written by a user or a language model. A language model is a good fit for this role: the statement is small and self-contained, and a wrong proof is rejected by Lean rather than trusted.
 
-\paragraph{Trust.} In the Lean checker (in progress, Section~\ref{sec:concl}), a certificate carries its rules, each a pattern pair with bound hypotheses and an evaluation, and the soundness theorem takes $\forall r\in C.\mathit{rules},\ r.\mathrm{Valid}$ as a hypothesis, discharged by the theorems above. Matching stays outside the trusted base, exactly as in the Rust tool.
+\paragraph{Trust.} In the normalizing Lean checker (\lean{Rel/DagN.lean}), a certificate carries its rules. Each rule is a pair of patterns (\lean{Pat}) with bound hypotheses, and $r.\mathrm{Valid}$ states $\forall\,\mathit{env}.\ \mathit{hyps}\to\mathit{lhs}.\mathrm{eval}\,\mathit{env}=\mathit{rhs}.\mathrm{eval}\,\mathit{env}$. The soundness theorem is to take $\forall r\in C.\mathit{rules},\ r.\mathrm{Valid}$ as a hypothesis, discharged by the theorems above. Matching stays outside the trusted base, as in the Rust tool: a match is re-checked (a pattern $(\ast\,K\,v)$ by multiplying back), and only the rule's validity is used.
 
 %======================================================================
 \section{SMT sweeping}\label{sec:sweep}
@@ -272,7 +272,24 @@ an \code{add} turned into \code{sub}, misplaced reload & rejected & 0.01\,s\\
 \end{tabular}
 \end{table}
 
-\paragraph{What is proved in Lean.} At the time of writing: the path-based results and the compiler-output pairs of Fiat-Crypto above are Lean theorems. The hand-optimized variants \code{fast}, \code{f1} and \code{sh13} are shown equivalent by the Rust checker only, whose normal forms, sweep and lemma matching are not yet mirrored in the Lean DAG checker; of the lemmas, \code{mul\_pre13} has a Lean proof. Section~\ref{sec:concl} describes the remaining step.
+\paragraph{The normalizing Lean checker.} \lean{Rel/DagN.lean} carries the normal forms of Section~\ref{sec:normal} and the rules of Section~\ref{sec:lemmas} into Lean:
+\begin{itemize}
+\item Table entries carry claimed bounds, which the final table re-checks (\lean{wfTabN}). The input ranges come from the signature as a precondition (\lean{InputsOk}).
+\item Carries are overflow atoms over sorted word multisets.
+\item The normalizers for \code{srl}, \code{and} and \code{or} recurse on fuel.
+\item A value known to be a split shift is recognized through an untrusted cache that is re-checked by recomputing the split.
+\end{itemize}
+With the regions and ranges from the signatures and the three rules of Section~\ref{sec:lemmas}, \code{dagCheckN} accepts \code{sh13}, \code{fast}, \code{f1}, \code{h1} and the U74-tuned output against clang \code{-O3}, and \code{sh13} against the U74-tuned output. It rejects all broken variants. Each run takes 0.7\,s, with the check evaluated by \code{native\_decide}. All three lemmas have Lean proofs: \code{mulhu\_pre13} by hand, \code{srl\_shl13} by \code{bv\_decide}, \code{mul\_pre13} by rewriting.
+
+\paragraph{What is proved in Lean.} At the time of writing, these are Lean theorems:
+\begin{itemize}
+\item the path-based results;
+\item the Fiat-Crypto compiler-output pairs, through \lean{dag\_sound};
+\item the three lemmas;
+\item the soundness of the bounds analysis (\lean{bounds\_hold});
+\item the arithmetic behind the normal forms: \lean{col\_split} and \lean{and\_split} from \lean{split\_div}/\lean{split\_mod}, the folding of low parts, the disjoint \code{or}, and the carry as a difference of overflows.
+\end{itemize}
+The end-to-end theorem connecting \code{dagCheckN} to $\PE$ (\lean{dagN\_sound}) is not yet complete. Until it is, the hand-optimized variants rest on the Lean checker's verdict rather than on a theorem. Section~\ref{sec:concl} describes the remaining step.
 
 %======================================================================
 \section{Related work}\label{sec:related}
@@ -284,7 +301,7 @@ an \code{add} turned into \code{sub}, misplaced reload & rejected & 0.01\,s\\
 
 %======================================================================
 \section{Limitations and conclusion}\label{sec:concl}
-The checkers relate functions without calls to unknown code; system calls, indirect jumps, and loads at a symbolic distance from a store are rejected. Loop correspondences are limited to the ratios the inference tries. The DAG checker takes its regions pairwise disjoint, which is stronger than a signature whose two read-only inputs may alias; separation as the signature states it (a writable capability misses all others) is the form to adopt. The normal forms are defined in Rust only: carrying them into the Lean DAG checker, with the bounds analysis proved sound and the input bounds part of the precondition, and adding verified rules to its certificate, will make the hand-optimized variants Lean theorems with only the lemma proofs and \code{native\_decide} as additional trust.
+The checkers relate functions without calls to unknown code; system calls, indirect jumps, and loads at a symbolic distance from a store are rejected. Loop correspondences are limited to the ratios the inference tries. The DAG checker takes its regions pairwise disjoint, which is stronger than a signature whose two read-only inputs may alias; separation as the signature states it (a writable capability misses all others) is the form to adopt. The normal forms and rules now exist in the Lean checker, with the bounds analysis proved sound and the input ranges part of the precondition. What remains is the per-normalizer soundness (one induction on fuel over the mutually recursive normalizers, from the arithmetic lemmas already proved) and the run-level theorem adapted from \lean{dag\_sound}. With those, the hand-optimized variants become Lean theorems with only the lemma proofs and \code{native\_decide} as additional trust.
 
 The relational part of \sys\ shows that a split between fast untrusted proposal and a small proved checker, familiar from the type system, also works for equivalence: the Rust tool gives verdicts in milliseconds while an optimizer is running, and the facts it cannot derive become small Lean statements that a person or a language model can prove.
 
