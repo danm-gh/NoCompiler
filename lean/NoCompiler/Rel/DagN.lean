@@ -211,15 +211,17 @@ def lowMask (m : Word) : Option Nat :=
   let n := (m.toNat + 1).log2
   if 0 < n ∧ n < 64 ∧ m.toNat + 1 = 2 ^ n then some n else none
 
-/-- `x = k·y`: `y` (when the division is exact, checked by multiplying back). -/
-def divide (x : NoCompiler.Rel.Dag.Lin) (k : Word) : Option NoCompiler.Rel.Dag.Lin :=
-  if k = 0 then none else
+/-- The candidate `y` with `x = k·y` (the odd part of `k` inverted modulo 2^64). -/
+def divCand (x : NoCompiler.Rel.Dag.Lin) (k : Word) : NoCompiler.Rel.Dag.Lin :=
   let s := k.toNat.log2
   let s : Nat := (List.range (s + 1)).foldl (fun acc j => if k.toNat % 2 ^ j = 0 then j else acc) 0
   let odd : Word := k >>> s
   let inv := (List.range 6).foldl (fun (i : Word) _ => i * (2 - odd * i)) odd
-  let y : NoCompiler.Rel.Dag.Lin := ⟨(x.c >>> s) * inv, x.t.map fun (p : Nat × Word) => (p.1, (p.2 >>> s : Word) * inv)⟩
-  if y.scale k == x then some y else none
+  ⟨(x.c >>> s) * inv, x.t.map fun (p : Nat × Word) => (p.1, (p.2 >>> s : Word) * inv)⟩
+
+/-- `x = k·y`: `y` (when the division is exact, checked by multiplying back). -/
+def divide (x : NoCompiler.Rel.Dag.Lin) (k : Word) : Option NoCompiler.Rel.Dag.Lin :=
+  if k = 0 then none else if (divCand x k).scale k == x then some (divCand x k) else none
 
 /-- The single atom a linear form is. -/
 def single (T : Tab) (l : NoCompiler.Rel.Dag.Lin) : Option Atom :=

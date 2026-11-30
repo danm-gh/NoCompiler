@@ -352,4 +352,203 @@ theorem mkCarry_spec (ds : DS) (q d : L) :
 
 end
 
+/-! ## Part 3: matching rules -/
+
+theorem evalR_comm (op : ROp) (h : commutes op = true) (x y : Word) : evalR op y x = evalR op x y := by
+  cases op <;> simp [commutes] at h <;> simp only [evalR] <;>
+    first
+    | exact BitVec.mul_comm _ _
+    | exact BitVec.and_comm _ _
+    | exact BitVec.or_comm _ _
+    | exact BitVec.xor_comm _ _
+    | (simp only [mulhUU]; rw [BitVec.mul_comm])
+
+/-- The bindings `e'` extend `e`. -/
+def Ext (e e' : List (Nat × L)) : Prop := ∀ i w, e.lookup i = some w → e'.lookup i = some w
+
+theorem Ext.refl (e : List (Nat × L)) : Ext e e := fun _ _ h => h
+theorem Ext.trans {a b c : List (Nat × L)} (h : Ext a b) (h' : Ext b c) : Ext a c := fun i w hw => h' i w (h i w hw)
+
+theorem divide_spec {x y : L} {k : Word} (h : divide x k = some y) (v : Nat → Word) :
+    x.eval v = k * y.eval v := by
+  unfold divide at h
+  split at h
+  · exact absurd h (by simp)
+  · split at h
+    · rename_i he
+      have hy : divCand x k = y := Option.some.inj h
+      rw [hy] at he
+      simp only [beq_iff_eq] at he; rw [← he, eval_scale]
+    · exact absurd h (by simp)
+
+/-- A binding environment's values. -/
+def envV (V : Nat → Word) (e : List (Nat × L)) (i : Nat) : Word := ((e.lookup i).getD (.const 0)).eval V
+
+section
+variable (s0 : State) {F : Tab} {B : Inputs} (hw : wfTabN F B = true)
+include hw
+
+theorem single_spec {T : Tab} (hT : Prefix T F) {l : L} {a : Atom} (h : single T l = some a) :
+    l.eval (vals s0 F) = a.eval s0 (vals s0 F) := by
+  unfold single at h
+  split at h
+  · rename_i i k hc ht
+    split at h
+    · rename_i hk
+      cases he : T[i]? with
+      | none => rw [he] at h; cases h
+      | some e =>
+        rw [he] at h; simp only [Option.map_some, Option.some.injEq] at h
+        simp only [beq_iff_eq] at hc
+        simp only [Dag.Lin.eval, ht, hc, sumT, hk]
+        rw [vals_spec s0 hw (hT _ _ he), h]
+        simp [BitVec.zero_add, BitVec.one_mul]
+    · cases h
+  · cases h
+
+theorem pmatch_spec {T : Tab} (hT : Prefix T F) :
+    ∀ (p : Pat) (v : L) (env env' : List (Nat × L)), pmatch T p v env = some env' →
+      Ext env env' ∧ ∀ e'', Ext env' e'' → p.eval (envV (vals s0 F) e'') = v.eval (vals s0 F)
+  | .var i, v, env, env', h => by
+    simp only [pmatch] at h
+    split at h
+    · rename_i w hw
+      split at h
+      · rename_i he; cases h; simp only [beq_iff_eq] at he; subst he
+        exact ⟨Ext.refl _, fun e'' he'' => by simp [Pat.eval, envV, he'' i w hw]⟩
+      · cases h
+    · rename_i hn; cases h
+      refine ⟨fun j w hw => ?_, fun e'' he'' => by simp [Pat.eval, envV, he'' i v (by simp)]⟩
+      by_cases hj : j = i
+      · subst hj; rw [hn] at hw; cases hw
+      · simp [List.lookup, beq_false_of_ne hj, hw]
+  | .num k, v, env, env', h => by
+    simp only [pmatch] at h
+    split at h
+    · rename_i hc; cases h
+      simp only [Bool.and_eq_true, beq_iff_eq] at hc
+      exact ⟨Ext.refl _, fun _ _ => by simp [Pat.eval, eval_isConst hc.1, hc.2]⟩
+    · cases h
+  | .scale k p, v, env, env', h => by
+    simp only [pmatch] at h
+    split at h
+    · rename_i y hy
+      obtain ⟨he, hv⟩ := pmatch_spec hT p y env env' h
+      exact ⟨he, fun e'' h'' => by simp only [Pat.eval]; rw [hv e'' h'', divide_spec hy]⟩
+    · cases h
+  | .op o a b, v, env, env', h => by
+    simp only [pmatch] at h
+    split at h
+    · rename_i o' x y hs
+      have hv := single_spec s0 hw hT hs
+      simp only [Atom.eval] at hv
+      split at h
+      · rename_i ho; subst ho
+        split at h
+        · rename_i e he
+          cases h
+          cases h1 : pmatch T a x env with
+          | none => rw [h1] at he; cases he
+          | some e1 =>
+            rw [h1] at he; simp only [bind, Option.bind] at he
+            obtain ⟨x1, y1⟩ := pmatch_spec hT a x env e1 h1
+            obtain ⟨x2, y2⟩ := pmatch_spec hT b y e1 _ he
+            exact ⟨x1.trans x2, fun e'' h'' => by
+              simp only [Pat.eval]; rw [y1 e'' (x2.trans h''), y2 e'' h'', hv]⟩
+        · split at h
+          · rename_i hc
+            cases h1 : pmatch T a y env with
+            | none => rw [h1] at h; cases h
+            | some e1 =>
+              rw [h1] at h; simp only [bind, Option.bind] at h
+              obtain ⟨x1, y1⟩ := pmatch_spec hT a y env e1 h1
+              obtain ⟨x2, y2⟩ := pmatch_spec hT b x e1 _ h
+              exact ⟨x1.trans x2, fun e'' h'' => by
+                simp only [Pat.eval]; rw [y1 e'' (x2.trans h''), y2 e'' h'', hv, evalR_comm _ hc]⟩
+          · cases h
+      · cases h
+    · cases h
+  | .srl p n, v, env, env', h => by
+    simp only [pmatch] at h
+    split at h
+    · rename_i x n' hs
+      have hv := single_spec s0 hw hT hs
+      split at h
+      · rename_i hn; subst hn
+        obtain ⟨he, hp⟩ := pmatch_spec hT p x env env' h
+        exact ⟨he, fun e'' h'' => by simp only [Pat.eval]; rw [hp e'' h'', hv]; rfl⟩
+      · cases h
+    · cases h
+  | .add _ _, _, _, _, h => by simp [pmatch] at h
+  | .sub _ _, _, _, _, h => by simp [pmatch] at h
+
+/-- What the operation a rule is matched against computes. -/
+def headVal (V : Nat → Word) : Pat → List L → Word
+  | .op o _ _, [x, y] => evalR o (x.eval V) (y.eval V)
+  | .srl _ n, [x] => x.eval V >>> n
+  | _, _ => 0
+
+theorem matchHead_spec {T : Tab} (hT : Prefix T F) {lhs head : Pat} {args : List L} {env : List (Nat × L)}
+    (h : matchHead T lhs head args = some env) :
+    lhs.eval (envV (vals s0 F) env) = headVal (vals s0 F) head args := by
+  unfold matchHead at h
+  split at h
+  · rename_i o a b o' _ _ x y
+    split at h
+    · rename_i ho; subst ho
+      simp only [headVal]
+      split at h
+      · rename_i e he
+        cases h
+        cases h1 : pmatch T a x [] with
+        | none => rw [h1] at he; cases he
+        | some e1 =>
+          rw [h1] at he; simp only [bind, Option.bind] at he
+          obtain ⟨_, y1⟩ := pmatch_spec s0 hw hT a x [] e1 h1
+          obtain ⟨x2, y2⟩ := pmatch_spec s0 hw hT b y e1 _ he
+          simp only [Pat.eval]; rw [y1 _ x2, y2 _ (Ext.refl _)]
+      · split at h
+        · rename_i hc
+          cases h1 : pmatch T a y [] with
+          | none => rw [h1] at h; cases h
+          | some e1 =>
+            rw [h1] at h; simp only [bind, Option.bind] at h
+            obtain ⟨_, y1⟩ := pmatch_spec s0 hw hT a y [] e1 h1
+            obtain ⟨x2, y2⟩ := pmatch_spec s0 hw hT b x e1 _ h
+            simp only [Pat.eval]; rw [y1 _ x2, y2 _ (Ext.refl _), evalR_comm _ hc]
+        · cases h
+    · cases h
+  · rename_i a n _ n' x
+    split at h
+    · rename_i hn; subst hn
+      obtain ⟨_, y1⟩ := pmatch_spec s0 hw hT a x [] env h
+      simp only [Pat.eval, headVal]; rw [y1 _ (Ext.refl _)]
+    · cases h
+  · cases h
+
+/-- A rule that applies rewrites to its right side's value. -/
+theorem pickRule_spec (hb : ∀ i, (vals s0 F i).toNat ≤ bndAt F i) {T : Tab} (hT : Prefix T F)
+    {rules : List Rule} (hr : ∀ r ∈ rules, r.Valid) {head : Pat} {args : List L} {r : Rule}
+    {env : List (Nat × L)} (h : pickRule T rules head args = some (r, env)) :
+    r.rhs.eval (envV (vals s0 F) env) = headVal (vals s0 F) head args := by
+  unfold pickRule at h
+  obtain ⟨r', hr', hs⟩ := List.exists_of_findSome?_eq_some h
+  split at hs
+  · rename_i env' hm
+    split at hs
+    · rename_i hh
+      cases hs
+      rw [← hr r hr' _ (fun hy hy' => ?_), matchHead_spec s0 hw hT hm]
+      have := List.all_eq_true.1 hh hy hy'
+      split at this
+      · rename_i v hv
+        simp only [decide_eq_true_eq] at this
+        simp only [envV, hv, Option.getD_some]
+        exact Nat.lt_of_le_of_lt (linBound_spec _ T (le_bndAt hb hT) v) this
+      · cases this
+    · cases hs
+  · cases hs
+
+end
+
 end NoCompiler.Rel.DagN
