@@ -11,6 +11,7 @@ authors.workspace = true
 [dependencies]
 nocompiler-rv = { path = "../nocompiler-rv" }
 nocompiler-typed = { path = "../nocompiler-typed" }
+serde_json = { workspace = true }
 
 [[bin]]
 name = "nocompiler-rel"

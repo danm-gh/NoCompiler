@@ -7,6 +7,7 @@
 //!                          the function's typed signature, --bound then only an override)
 //!     nocompiler-rel lemmas FILE.lem [--lean-check] [--emit-lean OUT.lean] [--lean-rules]
 //!                                        (--lean-rules: per lemma RULE, PROP and, if named, NAMED lines)
+//!     nocompiler-rel prove LEFT.s[:fn] RIGHT.s[:fn] [relcheck.py's flags]   (prove.rs)
 //!     nocompiler-rel sig FILE.s[:FN]          (the signature's regions and input ranges, JSON)
 //!
 //! `check`: a verdict on two straight-line functions from a shared term graph (check.rs).
@@ -15,6 +16,7 @@
 //! checker decide (docs/typed/relational.md).
 
 mod check;
+mod prove;
 mod rules;
 mod sigpre;
 mod emu;
@@ -156,6 +158,9 @@ fn lemmas_cmd(args: &[String]) -> ExitCode {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().cloned().unwrap_or_default();
+    if cmd == "prove" {
+        return prove::main(&args[1..]);
+    }
     if cmd == "lemmas" {
         return lemmas_cmd(&args[1..]);
     }

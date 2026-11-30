@@ -832,10 +832,36 @@ def main():
                          "more than 64 instructions)")
     a = ap.parse_args()
 
+    # The DAG, normalizing-DAG (lemmas) and --bv paths run in Rust (`nocompiler-rel prove`, same
+    # flags, same JSON). It answers "general" (exit 3) for pairs that need the path-based checker,
+    # with the sides it built; that checker still runs here. REL_PYTHON=1: all in Python.
+    rust = os.path.join(os.path.dirname(CHECKER), "nocompiler-rel")
+    pre_result = {}
+    sides = None
+    if not os.environ.get("REL_PYTHON") and os.path.exists(rust):
+        args = sys.argv[1:]
+        if not a.keep:
+            a.keep = tempfile.mkdtemp(prefix="relcheck-")
+            args = args + ["--keep", a.keep]
+        r = subprocess.run([rust, "prove", *args], capture_output=True, text=True)
+        if r.returncode != 3:
+            sys.stdout.write(r.stdout)
+            sys.stderr.write(r.stderr)
+            return r.returncode
+        pre_result = json.loads(r.stdout.strip().splitlines()[-1])
+        sides = pre_result.pop("sides")
+        pre_result.pop("verdict", None)
+        a.no_dag = True  # done in Rust
+
     tmp = a.keep or tempfile.mkdtemp(prefix="relcheck-")
     os.makedirs(tmp, exist_ok=True)
-    L = side(a.left, "left", tmp)
-    R = side(a.right, "right", tmp)
+    if sides:
+        L, R = sides["L"], sides["R"]
+        for s_ in (L, R):
+            s_["labels"] = {k: int(v) for k, v in s_["labels"].items()}
+    else:
+        L = side(a.left, "left", tmp)
+        R = side(a.right, "right", tmp)
     typed = bool(L["export"] and R["export"])
     outs = [reg(x) for x in a.outs.split(",") if x]
     zone = a.zone
@@ -863,6 +889,7 @@ def main():
         auto_pre = f"(sigBounds sigL ++ sigBounds sigR{caps}).eraseDups"
         pre = f"({pre} ++ {auto_pre})"
     result = {"left": f"{L['src']}:{L['fn']}", "right": f"{R['src']}:{R['fn']}", "typed": typed, "dir": tmp}
+    result.update({k: v for k, v in pre_result.items() if k not in result})
     if a.bv:
         ok = prove_bv(a, L, R, outs, tmp, result)
         result["verdict"] = "accept" if ok else "reject"
