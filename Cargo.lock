@@ -467,6 +467,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nocompiler-rel"
+version = "0.1.0"
+dependencies = [
+ "nocompiler-rv",
+ "nocompiler-typed",
+ "serde_json",
+]
+
+[[package]]
 name = "nocompiler-rv"
 version = "0.1.0"
 

@@ -10,6 +10,7 @@ implemented and what came out.
 | [syntax.md](syntax.md) | the concrete syntax both checkers read (`#:` annotations in ordinary assembly) |
 | [rust-checker.md](rust-checker.md) | the Rust checker: pass, rules → the proof's lemmas, tests, speed |
 | [lean-checker.md](lean-checker.md) | the Lean checker and its soundness theorem |
+| [relational.md](relational.md) | the relational checker: functional equivalence of two functions, its soundness theorem, certificate inference, `relcheck.py` |
 | [export.md](export.md) | what the Rust checker exports for the Lean checker |
 | [rust-frontend-soundness-audit.md](rust-frontend-soundness-audit.md) | comparison of the Rust frontend branch with main, including its linked ELF proof path |
 | [disagreements.md](disagreements.md) | corpus cases where the two checkers differ |

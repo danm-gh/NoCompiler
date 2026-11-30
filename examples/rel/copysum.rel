@@ -1,0 +1,20 @@
+# copysum_l ~ copysum_r (a relational certificate, lean/scripts/relcert.py)
+#
+# The loops correspond at their heads. There both copy the same remaining count k, their
+# pointers have advanced by the same 8(n − k) bytes, and the sums agree. That the right side's
+# second load of s[i] sees what its first one saw (d misses s) comes from the signatures, whose
+# entry facts the driver adds to every cut.
+cut L .LBB0_1 R .LBB0_1
+  vars k sum
+  L a0 = a0 + 8*a2 - 8*k        # d + 8(n − k)
+  L a1 = a1 + 8*a2 - 8*k        # s + 8(n − k)
+  L a2 = k
+  L a3 = sum
+  L free a4
+  R a0 = a0 + 8*a2 - 8*k
+  R a1 = a1 + 8*a2 - 8*k
+  R a2 = k
+  R a3 = sum
+  R free a4 a5
+  fact k != 0
+  fact k <=u a2

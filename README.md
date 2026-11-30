@@ -64,6 +64,15 @@ python3 lean/scripts/kernelcheck.py --checker target/release/nocompiler-typed ex
 # {"function": "sum", "result": "proved", "seconds": 9.5, "axioms": ["propext", "Classical.choice", "Quot.sound"], ...}
 ```
 
+**c. Relational checker** (formally verified): proves that a rewrite of a function, by a compiler, a superoptimizer or an LLM, computes the same as the original machine code.
+
+```sh
+lean/scripts/relcheck.py examples/rel/sum.s examples/rel/sum_endptr.s --prove
+# {"verdict": "accept", "proof": "total", ...}
+```
+
+See [docs/typed/relational.md](docs/typed/relational.md) and the short paper [docs/nocompiler-rel-short-paper.pdf](docs/nocompiler-rel-short-paper.pdf).
+
 More: [docs/typed/rust-checker.md](docs/typed/rust-checker.md), [docs/typed/lean-checker.md](docs/typed/lean-checker.md), the musl trial in [docs/typed/musl-trial.md](docs/typed/musl-trial.md).
 
 ## 2. Binary analysis toolkit

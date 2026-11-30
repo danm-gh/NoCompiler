@@ -1,0 +1,18 @@
+[package]
+name = "nocompiler-rel"
+description = "Inference of relational certificates (docs/typed/relational.md): runs two RISC-V functions on sample inputs and proposes the alignment and invariants the Lean relational checker then verifies. Nothing here is trusted."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+nocompiler-rv = { path = "../nocompiler-rv" }
+nocompiler-typed = { path = "../nocompiler-typed" }
+serde_json = { workspace = true }
+
+[[bin]]
+name = "nocompiler-rel"
+path = "src/main.rs"
