@@ -1,0 +1,271 @@
+import NoCompiler.Rel.DagNMath
+import NoCompiler.Rel.DagN
+
+/-!
+# Soundness of the normalizing shared-graph checker (`Rel/DagN.lean`)
+
+Part 1: tables, linear forms as natural numbers, and the bounds: on an entry state where the
+input words are within their bounds, every atom of a well-formed table is within its claimed
+bound (`bounds_hold`).
+-/
+namespace NoCompiler.Rel.DagN
+open NoCompiler NoCompiler.Rel
+open NoCompiler.Rel.Dag (sumT insT Region DSide inRegion RegionsOk isRet regionOf eval_const eval_atom
+  eval_add eval_scale eval_sub eval_isConst sumT_congr)
+
+local notation "L" => NoCompiler.Rel.Dag.Lin
+
+theorem Atom.eval_congr (s0 : State) {f g : Nat → Word} (a : Atom) (h : ∀ j ∈ a.refs, f j = g j) :
+    a.eval s0 f = a.eval s0 g := by
+  cases a with
+  | entry r => rfl
+  | init op a => simp only [Atom.eval]; rw [Dag.Lin.eval_congr _ h]
+  | ovf es cs =>
+    simp only [Atom.eval, ovfW, sumN]
+    congr 3
+    congr 1
+    apply List.map_congr_left
+    intro p hp
+    rw [h p.1 (by simp only [Atom.refs, List.mem_map]; exact ⟨p, hp, rfl⟩)]
+  | rop op x y | rwop op x y =>
+    simp only [Atom.refs, List.mem_append] at h
+    simp only [Atom.eval]
+    rw [Dag.Lin.eval_congr _ (fun j hj => h j (.inl hj)), Dag.Lin.eval_congr _ (fun j hj => h j (.inr hj))]
+  | uop op x | sh op x n | shw op x n => simp only [Atom.eval]; rw [Dag.Lin.eval_congr _ h]
+
+/-! ## Tables -/
+
+theorem refs_lt {T : Tab} {B : Inputs} (hw : wfTabN T B = true) {i : Nat} {e : Atom × Nat}
+    (he : T[i]? = some e) : (∀ j ∈ e.1.refs, j < i) ∧ atomBound T B e.1 ≤ e.2 := by
+  have hi : i < T.size := by
+    rcases Nat.lt_or_ge i T.size with h | h
+    · exact h
+    · rw [Array.getElem?_eq_none h] at he; cases he
+  have hall := List.all_eq_true.1 hw i (List.mem_range.2 hi)
+  rw [he] at hall
+  simp only [Option.map_some, Option.getD_some, Bool.and_eq_true, List.all_eq_true,
+    decide_eq_true_eq] at hall
+  exact hall
+
+theorem vals_spec (s0 : State) {T : Tab} {B : Inputs} (hw : wfTabN T B = true) {i : Nat} {e : Atom × Nat}
+    (he : T[i]? = some e) : vals s0 T i = e.1.eval s0 (vals s0 T) := by
+  have hi : i < T.size := by
+    rcases Nat.lt_or_ge i T.size with h | h
+    · exact h
+    · rw [Array.getElem?_eq_none h] at he; cases he
+  have hTe : T[i] = e := by rw [Array.getElem?_eq_getElem hi] at he; exact Option.some.inj he
+  rw [vals, dif_pos hi, hTe]
+  apply Atom.eval_congr
+  intro j hj
+  rw [if_pos ((refs_lt hw he).1 j hj)]
+
+theorem vals_ge (s0 : State) {T : Tab} {i : Nat} (h : T.size ≤ i) : vals s0 T i = 0 := by
+  rw [vals, dif_neg (by omega)]
+
+def Prefix (T T' : Tab) : Prop := ∀ (i : Nat) (e : Atom × Nat), T[i]? = some e → T'[i]? = some e
+
+theorem Prefix.refl (T : Tab) : Prefix T T := fun _ _ h => h
+theorem Prefix.trans {T T' T'' : Tab} (h : Prefix T T') (h' : Prefix T' T'') : Prefix T T'' :=
+  fun i e he => h' i e (h i e he)
+
+theorem intern_spec (B : Inputs) (ds : DS) (a : Atom) :
+    Prefix ds.tab (intern B ds a).1.tab ∧ ((intern B ds a).1.tab[(intern B ds a).2]?.map (·.1)) = some a := by
+  have push : ∀ b, Prefix ds.tab (ds.tab.push (a, b)) ∧ ((ds.tab.push (a, b))[ds.tab.size]?.map (·.1)) = some a := by
+    intro b
+    refine ⟨?_, by simp⟩
+    intro i e he
+    have hi : i < ds.tab.size := by
+      rcases Nat.lt_or_ge i ds.tab.size with h | h
+      · exact h
+      · rw [Array.getElem?_eq_none h] at he; cases he
+    rw [Array.getElem?_push, if_neg (by omega)]; exact he
+  unfold intern
+  split
+  · split
+    · rename_i h; exact ⟨Prefix.refl _, h⟩
+    · exact push _
+  · exact push _
+
+/-! ## Bounds -/
+
+theorem bndAt_prefix {T F : Tab} (h : Prefix T F) (i : Nat) :
+    bndAt T i = bndAt F i ∨ bndAt T i = TOP := by
+  unfold bndAt
+  cases he : T[i]? with
+  | none => exact .inr rfl
+  | some e => rw [h i e he]; exact .inl rfl
+
+theorem toNat_le_top (w : Word) : w.toNat ≤ TOP := by
+  have := w.isLt; unfold TOP; omega
+
+/-- The bound of a word against the claimed bounds of `F`, seen through a prefix. -/
+theorem le_bndAt {T F : Tab} {V : Nat → Word} (hF : ∀ i, (V i).toNat ≤ bndAt F i)
+    (h : Prefix T F) (i : Nat) : (V i).toNat ≤ bndAt T i := by
+  rcases bndAt_prefix h i with e | e <;> rw [e]
+  · exact hF i
+  · exact toNat_le_top _
+
+/-- Linear forms as natural numbers: the terms' words, and the constant. -/
+theorem sumT_toNat (v : Nat → Word) : ∀ t : List (Nat × Word), (sumT v t).toNat = sumN v t % 2 ^ 64
+  | [] => by simp [sumT, sumN]
+  | p :: r => by
+    simp only [sumT, BitVec.toNat_add, sumT_toNat v r, sumN, List.map_cons, List.sum_cons]
+    omega
+
+theorem cwords_sum (l : L) : sumC (cwords l) = l.c.toNat := by
+  unfold cwords sumC; split
+  · rename_i h; simp [h]
+  · simp
+
+theorem lin_toNat (v : Nat → Word) (l : L) : (l.eval v).toNat = (sumN v l.t + sumC (cwords l)) % 2 ^ 64 := by
+  simp only [Dag.Lin.eval, BitVec.toNat_add, sumT_toNat, cwords_sum]
+  omega
+
+theorem mul_toNat_le (k w : Word) : (k * w).toNat ≤ k.toNat * w.toNat := by
+  rw [BitVec.toNat_mul]; exact Nat.mod_le _ _
+
+theorem sumN_le (v : Nat → Word) (T : Tab) (hb : ∀ i, (v i).toNat ≤ bndAt T i) :
+    ∀ t : List (Nat × Word), sumN v t ≤ (t.map fun p => p.2.toNat * bndAt T p.1).sum
+  | [] => by simp [sumN]
+  | p :: r => by
+    simp only [sumN, List.map_cons, List.sum_cons] at *
+    have h1 := mul_toNat_le p.2 (v p.1)
+    have h2 := Nat.mul_le_mul_left p.2.toNat (hb p.1)
+    have h3 := sumN_le v T hb r
+    simp only [sumN] at h3
+    omega
+
+theorem linBound_spec (v : Nat → Word) (T : Tab) (hb : ∀ i, (v i).toNat ≤ bndAt T i) (l : L) :
+    (l.eval v).toNat ≤ linBound T l := by
+  unfold linBound
+  dsimp only
+  split
+  · rename_i hs
+    rw [lin_toNat, cwords_sum]
+    have := sumN_le v T hb l.t
+    have := Nat.mod_le (sumN v l.t + l.c.toNat) (2 ^ 64)
+    omega
+  · exact toNat_le_top _
+
+/-- The words of a multiset are within the overflow bound's terms. -/
+theorem sumN_le_min (v : Nat → Word) (T : Tab) (hb : ∀ i, (v i).toNat ≤ bndAt T i) :
+    ∀ t : List (Nat × Word), sumN v t ≤ (t.map fun p => min (p.2.toNat * bndAt T p.1) TOP).sum
+  | [] => by simp [sumN]
+  | p :: r => by
+    simp only [sumN, List.map_cons, List.sum_cons] at *
+    have h1 := mul_toNat_le p.2 (v p.1)
+    have h2 := Nat.mul_le_mul_left p.2.toNat (hb p.1)
+    have h4 := toNat_le_top (p.2 * v p.1)
+    have h3 := sumN_le_min v T hb r
+    simp only [sumN] at h3
+    omega
+
+theorem mulhUU_toNat (x y : Word) : (mulhUU x y).toNat = x.toNat * y.toNat / 2 ^ 64 := by
+  have hx := x.isLt; have hy := y.isLt
+  have hp : x.toNat * y.toNat < 2 ^ 128 := by
+    calc x.toNat * y.toNat < 2 ^ 64 * 2 ^ 64 := Nat.mul_lt_mul'' hx hy
+      _ = 2 ^ 128 := by rw [← Nat.pow_add]
+  simp only [mulhUU, BitVec.toNat_setWidth, BitVec.toNat_ushiftRight, BitVec.toNat_mul,
+    Nat.shiftRight_eq_div_pow]
+  rw [Nat.mod_eq_of_lt (show x.toNat < 2 ^ 128 by omega), Nat.mod_eq_of_lt (show y.toNat < 2 ^ 128 by omega),
+    Nat.mod_eq_of_lt hp]
+  apply Nat.mod_eq_of_lt
+  apply Nat.div_lt_of_lt_mul
+  rw [← Nat.pow_add]; exact hp
+
+theorem baseOf_eval (s0 : State) {T : Tab} {B : Inputs} (hw : wfTabN T B = true) {a : L} {r : Nat} {k : Word}
+    (h : baseOf T a = some (r, k)) : a.eval (vals s0 T) = regN s0 r + k := by
+  unfold baseOf at h
+  split at h
+  · rename_i i k' ht
+    split at h
+    · rename_i hk
+      split at h
+      · rename_i e he
+        cases h
+        simp only [Dag.Lin.eval, ht, sumT, hk]
+        rw [vals_spec s0 hw he]
+        simp [Atom.eval, BitVec.add_comm]
+      · cases h
+    · cases h
+  · cases h
+
+theorem inputBound_spec {B : Inputs} {s : State} (hB : InputsOk B s) (r : Nat) (k : Word) :
+    (loadVal .ld s.mem (regN s r + k)).toNat ≤ inputBound B r k := by
+  unfold inputBound
+  cases hf : B.find? (fun e => e.1 == r && e.2.1 == k) with
+  | none => exact toNat_le_top _
+  | some e =>
+    have hm := List.mem_of_find?_eq_some hf
+    have hp := List.find?_some hf
+    simp only [Bool.and_eq_true, beq_iff_eq] at hp
+    obtain ⟨h1, h2⟩ := hp
+    simp only [Option.map_some, Option.getD_some]
+    have := hB e hm
+    rw [h1, h2] at this
+    exact this
+
+/-- On an entry state whose input words are within their bounds, every atom of a well-formed
+    table is within its claimed bound. -/
+theorem bounds_hold (s0 : State) {T : Tab} {B : Inputs} (hw : wfTabN T B = true) (hB : InputsOk B s0) :
+    ∀ i, (vals s0 T i).toNat ≤ bndAt T i := by
+  intro i
+  induction i using Nat.strongRecOn with
+  | ind i ih =>
+  cases he : T[i]? with
+  | none =>
+    have : T.size ≤ i := by
+      rcases Nat.lt_or_ge i T.size with h | h
+      · rw [Array.getElem?_eq_getElem h] at he; cases he
+      · exact h
+    rw [vals_ge s0 this]; simp
+  | some e =>
+    obtain ⟨hrefs, hab⟩ := refs_lt hw he
+    have hbi : bndAt T i = e.2 := by simp [bndAt, he]
+    rw [hbi, vals_spec s0 hw he]
+    refine Nat.le_trans ?_ hab
+    -- the operands' values are within their bounds
+    have hv : ∀ j ∈ e.1.refs, (vals s0 T j).toNat ≤ bndAt T j := fun j hj => ih j (hrefs j hj)
+    -- a valuation that agrees on the operands and is bounded everywhere
+    let w : Nat → Word := fun j => if j ∈ e.1.refs then vals s0 T j else 0
+    have hw' : ∀ j, (w j).toNat ≤ bndAt T j := by
+      intro j; simp only [w]; split
+      · exact hv j ‹_›
+      · simp
+    have hev : e.1.eval s0 (vals s0 T) = e.1.eval s0 w :=
+      Atom.eval_congr s0 _ (fun j hj => by simp [w, hj])
+    rw [hev]
+    have lb := linBound_spec w T hw'
+    rcases e with ⟨a, b⟩
+    simp only at hev hv ⊢
+    cases a with
+    | init op x =>
+      cases op <;> simp only [atomBound] <;> try exact toNat_le_top _
+      split
+      · rename_i r k hbase
+        have hx : x.eval w = regN s0 r + k := by
+          rw [← Dag.Lin.eval_congr (f := vals s0 T) x (fun j hj => by simp [w, Atom.refs, hj]),
+            baseOf_eval s0 hw hbase]
+        simp only [Atom.eval, hx]
+        exact Nat.le_min.2 ⟨inputBound_spec hB r k, toNat_le_top _⟩
+      · exact toNat_le_top _
+    | ovf es cs =>
+      simp only [atomBound, Atom.eval, ovfW, BitVec.toNat_ofNat]
+      have := sumN_le_min w T hw' es
+      refine Nat.le_trans (Nat.mod_le _ _) (Nat.div_le_div_right (by omega))
+    | rop op x y =>
+      cases op <;> simp only [atomBound] <;> try exact toNat_le_top _
+      all_goals first
+        | (simp only [Atom.eval, evalR]
+           exact Nat.le_min.2 ⟨Nat.le_trans (mul_toNat_le _ _) (Nat.mul_le_mul (lb x) (lb y)), toNat_le_top _⟩)
+        | (simp only [Atom.eval, evalR, mulhUU_toNat]
+           exact Nat.div_le_div_right (Nat.mul_le_mul (lb x) (lb y)))
+        | (simp only [Atom.eval, evalR, BitVec.toNat_and]
+           exact Nat.le_min.2 ⟨Nat.le_trans Nat.and_le_left (lb x), Nat.le_trans Nat.and_le_right (lb y)⟩)
+    | sh op x n =>
+      cases op <;> simp only [atomBound] <;> try exact toNat_le_top _
+      simp only [Atom.eval, evalSh, BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
+      exact Nat.div_le_div_right (lb x)
+    | _ => simp only [atomBound]; exact toNat_le_top _
+
+end NoCompiler.Rel.DagN

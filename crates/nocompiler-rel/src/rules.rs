@@ -533,3 +533,35 @@ pub fn lean_check(lemmas: &mut [Lemma], lean_dir: &std::path::Path) -> Result<()
     }
     Ok(())
 }
+
+/// The lemma as a Lean `Rel.DagN.Rule` term (for the Lean checker's certificate), or why not.
+pub fn lean_rule(lm: &Lemma) -> Result<String, String> {
+    fn pat(x: &E) -> Result<String, String> {
+        Ok(match x {
+            E::Var(i) => format!("(.var {i})"),
+            E::Num(k) => format!("(.num {k:#x}#64)"),
+            E::Add(es) => {
+                let mut it = es.iter();
+                let mut acc = pat(it.next().ok_or("empty sum")?)?;
+                for e in it {
+                    acc = format!("(.add {acc} {})", pat(e)?);
+                }
+                acc
+            }
+            E::Sub(a, b) => format!("(.sub {} {})", pat(a)?, pat(b)?),
+            E::Scale(k, a) => format!("(.scale {k:#x}#64 {})", pat(a)?),
+            E::OpK("srl", a, k) => format!("(.srl {} {k})", pat(a)?),
+            E::OpK(n, ..) => return Err(format!("{n} is not supported by the Lean checker")),
+            E::Op(n, xs) => format!("(.op .{n} {} {})", pat(&xs[0])?, pat(&xs[1])?),
+        })
+    }
+    let hyps: Vec<String> = lm.hyps.iter().map(|(i, n)| format!("({i}, {n})")).collect();
+    Ok(format!(
+        "{{ name := \"{}\", nvars := {}, hyps := [{}], lhs := {}, rhs := {} }}",
+        lm.name,
+        lm.vars.len(),
+        hyps.join(", "),
+        pat(&lm.lhs)?,
+        pat(&lm.rhs)?
+    ))
+}

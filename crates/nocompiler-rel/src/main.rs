@@ -5,7 +5,7 @@
 //!                          [--sig FILE.s[:FN]] [--bound HEX] [--lemmas FILE.lem [--lean-check]]
 //!                          (the last three: check only; --sig: regions and input ranges from
 //!                          the function's typed signature, --bound then only an override)
-//!     nocompiler-rel lemmas FILE.lem [--lean-check] [--emit-lean OUT.lean]
+//!     nocompiler-rel lemmas FILE.lem [--lean-check] [--emit-lean OUT.lean] [--lean-rules]
 //!     nocompiler-rel sig FILE.s[:FN]          (the signature's regions and input ranges, JSON)
 //!
 //! `check`: a verdict on two straight-line functions from a shared term graph (check.rs).
@@ -125,6 +125,19 @@ fn lemmas_cmd(args: &[String]) -> ExitCode {
                 return ExitCode::from(2);
             }
         }
+    }
+    if args.iter().any(|a| a == "--lean-rules") {
+        // one Lean `Rule` term per line, for lean/scripts/relcheck.py
+        for l in &lemmas {
+            match rules::lean_rule(l) {
+                Ok(t) => println!("RULE {} {t}", l.name),
+                Err(e) => {
+                    eprintln!("{}: {e}", l.name);
+                    return ExitCode::from(1);
+                }
+            }
+        }
+        return ExitCode::SUCCESS;
     }
     for l in &lemmas {
         println!("{}: {}", l.name, provenance(l));

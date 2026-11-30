@@ -61,3 +61,6 @@ import NoCompiler.Rel.Point
 import NoCompiler.Rel.InferTyped
 import NoCompiler.Rel.Dag
 import NoCompiler.Rel.DagSound
+import NoCompiler.Rel.DagN
+import NoCompiler.Rel.DagNMath
+import NoCompiler.Rel.DagNSound

@@ -9,7 +9,8 @@
   (vars x y)
   (when (< x 2^58) (< y 2^57))
   (lhs (mulhu (* 64 x) (* 128 y)))
-  (rhs (+ (* 8192 (mulhu x y)) (srl (mul x y) 51))))
+  (rhs (+ (* 8192 (mulhu x y)) (srl (mul x y) 51)))
+  (proof lean preshift13.lean mulhu_pre13))
 
 ; the low word: products modulo 2^64 are bilinear
 (lemma mul_pre13
@@ -22,4 +23,5 @@
 (lemma srl_shl13
   (vars x)
   (lhs (srl (* 8192 x) 13))
-  (rhs (and x 0x7ffffffffffff)))
+  (rhs (and x 0x7ffffffffffff))
+  (proof lean preshift13.lean srl_shl13))
