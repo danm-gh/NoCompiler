@@ -1,15 +1,14 @@
 //! `nocompiler-rel prove LEFT.s[:fn] RIGHT.s[:fn] [flags]`: prove two RISC-V functions
-//! equivalent in Lean, for the paths ported from `lean/scripts/relcheck.py`
-//! (docs/typed/relational.md). Same flags and JSON verdict as relcheck.py.
+//! equivalent in Lean (`nocompiler equiv prove`; docs/typed/relational.md). One line of JSON:
+//! the verdict, the proof status, and how it was reached.
 //!
 //! * `--bv`: loop-free functions with branches, by symbolic execution and `bv_decide`
 //!   (`Rel/BvEquiv.lean`).
 //! * Straight-line pairs: the shared-graph checker (`Rel/Dag.lean`, `dag_sound`), then the
 //!   normalizing one with the lemmas of `--lemmas` (`Rel/DagN*.lean`, `dagN_sound`). A lemma without
 //!   a named Lean proof is tried with `bv_decide`, then `omega`; else a `sorry` slot file is written.
-//! * Anything else needs the general (path-based) checker, not ported yet. Then the JSON has
-//!   `"verdict": "general"` and the sides built here (`"sides"`), and the exit code is 3:
-//!   relcheck.py continues from there.
+//! * Anything else: the general (path-based) checker with certificates, given (`--cert`) or
+//!   inferred. `--sides` prints the sides built here (`"sides"`) instead, with exit code 3.
 //!
 //! Nothing here is trusted: each verdict is a Lean theorem whose axioms are checked, or a
 //! rejection. Each Lean job runs under a memory cap (`REL_MEM`, default 8G) in its own
@@ -77,9 +76,34 @@ pub(crate) fn lean_dir() -> PathBuf {
     root().join("lean")
 }
 
+/// Settings given as flags (`--mem 8G` sets `REL_MEM`); they take precedence over the
+/// environment.
+static SETTINGS: std::sync::Mutex<BTreeMap<String, String>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// The setting `k`: a flag's value, else the environment variable `k`, else `d`.
 pub(crate) fn env_or(k: &str, d: &str) -> String {
+    if let Some(v) = SETTINGS.lock().ok().and_then(|s| s.get(k).cloned()) {
+        return v;
+    }
     std::env::var(k).unwrap_or_else(|_| d.to_string())
 }
+
+pub(crate) fn set_setting(k: &str, v: String) {
+    if let Ok(mut s) = SETTINGS.lock() {
+        s.insert(k.to_string(), v);
+    }
+}
+
+/// The flags for settings, and the variables they set.
+const SETTING_FLAGS: [(&str, &str); 6] = [
+    ("--mem", "REL_MEM"),
+    ("--timeout", "REL_TIMEOUT"),
+    ("--safe-secs", "REL_SAFE_SECS"),
+    ("--sat-secs", "REL_SAT_SECS"),
+    ("--bv-secs", "REL_BV_SECS"),
+    ("--lemma-secs", "REL_LEMMA_SECS"),
+];
 
 pub(crate) fn which(p: &str) -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|ps| {
@@ -115,13 +139,15 @@ pub struct Opts {
     pub paths: bool,
     pub no_sty: bool,
     pub no_cap: bool,
+    /// Print both sides (images, labels) instead of running the general checker.
+    pub sides: bool,
 }
 
 const USAGE: &str = "usage: nocompiler-rel prove LEFT.s[:fn] RIGHT.s[:fn] [--outs a0,a1] [--zone N] \
 [--pre TM] [--sext a0,a1] [--range REG:LO:HI] [--region REG:OFF:LEN] [--lemmas FILE.lem] [--bv] [--dag] \
-[--no-dag] [--kernel] [--keep DIR] (other relcheck.py flags are accepted and passed on)";
+[--no-dag] [--kernel] [--keep DIR] [--cert FILE] [--prove] [--sides]\n  limits (default: the environment variable, else the default): --mem 8G (REL_MEM), --timeout S (REL_TIMEOUT, 3600),\n  --safe-secs S (REL_SAFE_SECS, 180), --sat-secs S (REL_SAT_SECS, 300), --bv-secs S (REL_BV_SECS, 1200), --lemma-secs S (REL_LEMMA_SECS, 300)";
 
-/// Parse relcheck.py's flags (those of the general checker are accepted and ignored here).
+/// Parse the flags of `prove` (and `verify`).
 pub fn parse_args(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
         outs: "a0".into(),
@@ -168,6 +194,15 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
             "--paths" => o.paths = true,
             "--no-sty" => o.no_sty = true,
             "--no-cap" => o.no_cap = true,
+            "--sides" => o.sides = true,
+            f if SETTING_FLAGS.iter().any(|(n, _)| *n == f) => {
+                let var = SETTING_FLAGS
+                    .iter()
+                    .find(|(n, _)| *n == f)
+                    .map(|x| x.1)
+                    .unwrap_or("");
+                set_setting(var, val()?);
+            }
             "-h" | "--help" => return Err(USAGE.into()),
             f if f.starts_with("--") => return Err(format!("unknown flag {f}\n{USAGE}")),
             _ => pos.push(a.to_string()),
@@ -1937,7 +1972,7 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
     }
 }
 
-/// The general checker (relcheck.py's stages 1 and 2): the exit code.
+/// The general checker (stage 1: the certificate and its check; stage 2: the theorems): the exit code.
 #[allow(clippy::too_many_arguments)]
 fn general(
     o: &Opts,
@@ -2392,9 +2427,9 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
             return Ok((res, 0));
         }
     }
-    if std::env::var("REL_PROVE_HANDOFF").is_ok() {
-        // the old hand-over to relcheck.py's Python general checker (for comparison)
-        res.insert("verdict".into(), json!("general"));
+    if o.sides {
+        // the sides alone (images, labels), no general checker: for tests of the certificate format
+        res.insert("verdict".into(), json!("sides"));
         res.insert(
             "sides".into(),
             json!({"L": side_json(&l), "R": side_json(&r)}),

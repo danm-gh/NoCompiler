@@ -1,5 +1,5 @@
 //! The text format of relational certificates and its conversion to and from the Lean
-//! `Rel.Cert` terms (port of `lean/scripts/relcert.py`; docs/typed/relational.md).
+//! `Rel.Cert` terms (docs/typed/relational.md).
 //!
 //! ```text
 //! nocompiler-rel cert to-text CERT.lean     # a Lean `Cert` term (as `Cert.toLean` prints it) as text
@@ -7,7 +7,40 @@
 //! ```
 //!
 //! The text is what a person or a language model edits when inference fails. Nothing in it is
-//! trusted: the checker decides, the kernel re-checks. The notation is described in relcert.py.
+//! trusted: the checker decides, the kernel re-checks.
+//!
+//! The notation:
+//!
+//! ```text
+//! # comments
+//! outs a0                    result registers (default: prove's --outs)
+//! zone 16                    stack bytes below the entry sp not compared
+//! pre  a1 <u 2**61           an entry fact (over the entry registers)
+//! cut L .LBB0_1 R .LBB0_1    a cut: the left and right program points, each a label of its
+//!                            file (.Lxxx or a symbol), label+offset, or an address (0x...)
+//!   k 1 1                    visits that end a segment on each side (default 1 1)
+//!   vars k s                 the cut's variables (names; v43 is variable 43)
+//!   mem 1                    the common memory's variable (default: the cut's index + 1)
+//!   L a0 = a0 + 8*a1 - 8*k   left register a0 at the cut (a0 alone: its entry value)
+//!   L free t0 t1             left registers whose values do not matter at the cut (any other
+//!                            register not given holds its entry value, which is checked)
+//!   R a3 = s
+//!   fact k != 0              a fact at the cut (proved on arrival, assumed after); the `pre`
+//!                            facts are facts of every cut too
+//!   slot L sp - 8 8 = s      a left stack slot: address, width, value
+//!   uni L L.a0 & 7 == 0      a unary fact of the left side (L.a0: register a0 at the cut),
+//!                            justified by the type at the point, not proved inductive
+//!   flags baseR retL ...     baseR baseC retL nostepL nostepR
+//!   carry v1000 = a0         a ghost variable's value from the previous node
+//! ```
+//!
+//! Expressions: integers (decimal, 0x.., 2**k, negative), registers by ABI name (entry values),
+//! L.reg / R.reg (registers at the cut, in unary facts), variables, + - * & | ^ ~, comparisons
+//! == != <u <=u >u >=u <s <=s >s >=s, ! && || for conditions, and functions for the other
+//! operations: sll(x, y) srl sra slt sltu min max minu maxu mulh mulhu div divu rem remu andn orn
+//! xnor rol ror sh1add sh2add sh3add, addw(x, y) subw ... (32-bit), slli(x, n) srli srai rori,
+//! slliw(x, n) ..., clz(x) ctz cpop sextb sexth zexth rev8 orcb, ld(M1, addr) lw(...) ...,
+//! st8(M, addr, v), b2w(c), ite(c, x, y), M0 (entry memory), M1 ... (memory variables).
 
 use std::collections::BTreeMap;
 
@@ -140,7 +173,7 @@ fn lean_tokens(s: &str) -> Vec<String> {
             i += 2;
             continue;
         }
-        if "{}[](),".contains(ch) {
+        if "{}[](),:".contains(ch) {
             out.push(ch.to_string());
             i += 1;
             continue;
@@ -165,7 +198,7 @@ fn lean_tokens(s: &str) -> Vec<String> {
             i = j;
             continue;
         }
-        i += 1; // anything else (spaces, `:` of an ascription …) is skipped, as relcert.py does
+        i += 1; // anything else (spaces …) is skipped
     }
     out
 }
@@ -237,13 +270,25 @@ impl LeanParser {
                     return Ok(LVal::Tm(name, args));
                 }
                 let mut xs = Vec::new();
+                let mut ascribed = false;
                 while self.peek() != Some(")") {
                     xs.push(self.value()?);
+                    // a type ascription `(x : T)` (as `to-lean` writes them): the value alone
+                    if self.peek() == Some(":") {
+                        self.take(Some(":"))?;
+                        while !matches!(self.peek(), Some(")") | Some(",") | None) {
+                            self.take(None)?;
+                        }
+                        ascribed = true;
+                    }
                     if self.peek() == Some(",") {
                         self.take(Some(","))?;
                     }
                 }
                 self.take(Some(")"))?;
+                if ascribed && xs.len() == 1 {
+                    return Ok(xs.pop().unwrap_or(LVal::Tuple(vec![])));
+                }
                 Ok(LVal::Tuple(xs))
             }
             _ => {
@@ -888,7 +933,7 @@ pub fn cert_to_text(
 ) -> Result<String, String> {
     let c = LeanParser::new(s).value()?;
     let none = BTreeMap::new();
-    let mut out = vec!["# relational certificate (lean/scripts/relcert.py); the checker decides, the kernel re-checks".to_string()];
+    let mut out = vec!["# relational certificate (nocompiler equiv cert); the checker decides, the kernel re-checks".to_string()];
     let outs: Vec<String> = c
         .get("outs")
         .map(|o| {

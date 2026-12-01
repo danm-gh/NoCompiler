@@ -9,14 +9,14 @@
 //! nocompiler-rel lemmas FILE.lem [--lean-check] [--emit-lean OUT.lean] [--lean-rules]
 //!                                    (--lean-rules: per lemma RULE, PROP and, if named, NAMED lines)
 //! nocompiler-rel link FILE.s[:fn] DIR [TAG]   (assemble + link one side; prints ELF:ENTRY:SIZE)
-//! nocompiler-rel prove LEFT.s[:fn] RIGHT.s[:fn] [relcheck.py's flags]   (prove.rs)
+//! nocompiler-rel prove LEFT.s[:fn] RIGHT.s[:fn] [--outs …] [--prove] …   (prove.rs)
 //! nocompiler-rel cert to-text|to-lean|explain FILE   (relcert.rs: certificate text <-> Lean)
 //! nocompiler-rel sig FILE.s[:FN]          (the signature's regions and input ranges, JSON)
 //! ```
 //!
 //! `check`: a verdict on two straight-line functions from a shared term graph (check.rs).
-//! `infer`: prints candidate certificates in the text notation of lean/scripts/relcert.py, best first,
-//! separated by lines `---`. Nothing printed is trusted: lean/scripts/relcheck.py has the Lean
+//! `infer`: prints candidate certificates in the text notation of src/relcert.rs, best first,
+//! separated by lines `---`. Nothing printed is trusted: `prove` has the Lean
 //! checker decide (docs/typed/relational.md).
 
 use crate::emu::Code;
@@ -169,7 +169,7 @@ fn lemmas_cmd(args: &[String]) -> ExitCode {
         }
     }
     if args.iter().any(|a| a == "--lean-rules") {
-        // one Lean `Rule` term per line, for lean/scripts/relcheck.py
+        // one Lean `Rule` term per line, for prove
         for l in &lemmas {
             match rules::lean_rule(l) {
                 Ok(t) => {
@@ -210,7 +210,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
         return prove::verify_main(&args[1..]);
     }
     if cmd == "solvers" {
-        // the SMT solvers the checker races (smt.rs), e.g. `z3+bitwuzla(python)`
+        // the SMT solvers the checker races (smt.rs), e.g. `z3+bitwuzla`
         println!("{}", smt::describe());
         return ExitCode::SUCCESS;
     }
@@ -219,7 +219,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
     }
     if cmd == "sig" {
         // `nocompiler-rel sig FILE.s[:FN]`: the regions and input ranges the signature states, as
-        // JSON (for lean/scripts/relcheck.py)
+        // JSON (for prove)
         let Some(spec) = args.get(1) else {
             eprintln!("usage: nocompiler-rel sig FILE.s[:FN]");
             return ExitCode::from(2);

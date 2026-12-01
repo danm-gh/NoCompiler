@@ -4,9 +4,9 @@
 //! `unsat`) wins; an `unknown`, a crash or a missing solver just leaves the other one to answer.
 //! The solvers are found once per process:
 //! * z3: `REL_Z3_BIN`, else `z3` on PATH;
-//! * Bitwuzla: `REL_BITWUZLA` (a z3-style front end: script on stdin, `-T:SECONDS`), else
-//!   `bitwuzla` on PATH, else Python's `bitwuzla` module (through a small script run by
-//!   `python3 -c`).
+//! * Bitwuzla: `REL_BITWUZLA` (a Bitwuzla binary), else `bitwuzla` on PATH.
+//!
+//! Without Bitwuzla, z3 alone answers.
 //!
 //! `REL_Z3` overrides all of this: that one command is run as `CMD -in -smt2 -T:SECONDS`, as
 //! before (e.g. an external portfolio). Every solver is untrusted: a wrong answer can only make the
@@ -17,33 +17,12 @@ use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-/// Python front end to the `bitwuzla` module (z3-style: script on stdin, `-T:SECONDS`).
-const BZLA_PY: &str = r#"
-import sys
-import bitwuzla as bz
-secs = 8
-for a in sys.argv[1:]:
-    if a.startswith("-T:"):
-        secs = int(a[3:])
-tm = bz.TermManager()
-o = bz.Options()
-o.set(bz.Option.TIME_LIMIT_PER, secs * 1000)
-p = bz.Parser(tm, o)
-try:
-    p.parse(sys.stdin.read(), True, False)
-    print(str(p.bitwuzla().check_sat()))
-except Exception:
-    print("unknown")
-"#;
-
 #[derive(Clone, Debug)]
 enum Solver {
     /// `CMD -in -smt2 -T:S` (z3, or a z3-style front end)
     Z3Style(String),
     /// the Bitwuzla binary: `bitwuzla --time-limit-per=MS` with the script on stdin
     Bitwuzla(String),
-    /// `python3 -c BZLA_PY -T:S`
-    BitwuzlaPy,
 }
 
 fn on_path(name: &str) -> Option<String> {
@@ -52,16 +31,6 @@ fn on_path(name: &str) -> Option<String> {
         .map(|d| d.join(name))
         .find(|p| p.is_file())
         .map(|p| p.to_string_lossy().into_owned())
-}
-
-fn python_has_bitwuzla() -> bool {
-    Command::new("python3")
-        .args(["-c", "import bitwuzla"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
 }
 
 /// The solvers to race (see the module comment).
@@ -75,12 +44,11 @@ fn solvers() -> &'static [Solver] {
         if let Some(z3) = std::env::var("REL_Z3_BIN").ok().or_else(|| on_path("z3")) {
             v.push(Solver::Z3Style(z3));
         }
-        if let Ok(b) = std::env::var("REL_BITWUZLA") {
-            v.push(Solver::Z3Style(b));
-        } else if let Some(b) = on_path("bitwuzla") {
+        if let Some(b) = std::env::var("REL_BITWUZLA")
+            .ok()
+            .or_else(|| on_path("bitwuzla"))
+        {
             v.push(Solver::Bitwuzla(b));
-        } else if python_has_bitwuzla() {
-            v.push(Solver::BitwuzlaPy);
         }
         if v.is_empty() {
             // nothing found: let the spawn fail (answer `unknown`) as a plain `z3` would
@@ -90,7 +58,7 @@ fn solvers() -> &'static [Solver] {
     })
 }
 
-/// The solvers in use, for reports: e.g. `z3+bitwuzla(python)`.
+/// The solvers in use, for reports: e.g. `z3+bitwuzla`.
 pub fn describe() -> String {
     solvers()
         .iter()
@@ -100,7 +68,6 @@ pub fn describe() -> String {
                 .map(|f| f.to_string_lossy().into_owned())
                 .unwrap_or_else(|| c.clone()),
             Solver::Bitwuzla(_) => "bitwuzla".into(),
-            Solver::BitwuzlaPy => "bitwuzla(python)".into(),
         })
         .collect::<Vec<_>>()
         .join("+")
@@ -116,11 +83,6 @@ fn spawn(s: &Solver, secs: u32, script: &str) -> Option<Child> {
         Solver::Bitwuzla(b) => {
             let mut k = Command::new(b);
             k.arg(format!("--time-limit-per={}", u64::from(secs) * 1000));
-            k
-        }
-        Solver::BitwuzlaPy => {
-            let mut k = Command::new("python3");
-            k.args(["-c", BZLA_PY, &format!("-T:{secs}")]);
             k
         }
     };
