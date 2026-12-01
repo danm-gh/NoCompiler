@@ -1,0 +1,575 @@
+//! `nocompiler safe prove`: kernel proofs of the type checker's verdicts on linked images, one
+//! function at a time (the port of `lean/scripts/kernelcheck.py`).
+//!
+//! ```text
+//! nocompiler safe prove [--out FILE.jsonl] [--ledger OUT.json] [--ledger-from RESULTS.jsonl]
+//!                       [--mem 8G] [--timeout SECS] [--log-dir DIR] FILE.s[:fn1,fn2] ...
+//! ```
+//!
+//! For each typed-assembly file: assemble and link it (`ret` stubs for undefined callees), export
+//! the checker's record against the linked image, and for each function named (or every function
+//! of the record) prove
+//!
+//! ```text
+//! theorem chk_<f> : fn_<f>.check code = true := by decide +kernel
+//! ```
+//!
+//! in its own Lean process under a memory scope, followed by `#print axioms chk_<f>`. One process
+//! at a time; before each, it waits until `MemAvailable` covers the memory limit (another job's
+//! large Lean process). `Fn.check_sound` turns each theorem into `Meets` for the function, its
+//! callees' signatures assumed. The kernel never runs native code; a proof counts only with the
+//! standard axioms.
+//!
+//! One JSON line per function: file, function, result (proved | not-proved | out-of-memory |
+//! timeout | heartbeats | lean-error), seconds, peak KB, axioms, return code, first error line.
+//! `--ledger` also writes a compact ledger: per file, the Rust checker's statuses, with every
+//! kernel-proved function marked proved. `--ledger-from` builds the ledger from earlier results
+//! without running Lean. The limits default to `KERNEL_MEM` (8G), `KERNEL_TIMEOUT` (3600 s) and
+//! `KERNEL_LOGDIR`.
+
+use crate::prove::{CFLAGS, clang, env_or, lean_dir, link, root, run, typed_command, which};
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+use std::time::{Duration, Instant};
+
+const STANDARD: [&str; 3] = ["propext", "Classical.choice", "Quot.sound"];
+
+struct Opts {
+    out: Option<String>,
+    ledger: Option<String>,
+    ledger_from: Option<String>,
+    mem: String,
+    timeout: u64,
+    log_dir: Option<String>,
+    files: Vec<String>,
+}
+
+fn parse(args: &[String]) -> Result<Opts, String> {
+    let mut o = Opts {
+        out: None,
+        ledger: None,
+        ledger_from: None,
+        mem: env_or("KERNEL_MEM", "8G"),
+        timeout: env_or("KERNEL_TIMEOUT", "3600").parse().unwrap_or(3600),
+        log_dir: std::env::var("KERNEL_LOGDIR").ok(),
+        files: vec![],
+    };
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        let val = |i: usize| args.get(i + 1).cloned().ok_or(format!("{a} needs a value"));
+        match a {
+            "--out" => o.out = Some(val(i)?),
+            "--ledger" => o.ledger = Some(val(i)?),
+            "--ledger-from" => o.ledger_from = Some(val(i)?),
+            "--mem" => o.mem = val(i)?,
+            "--timeout" => o.timeout = val(i)?.parse().map_err(|_| "--timeout SECS")?,
+            "--log-dir" => o.log_dir = Some(val(i)?),
+            // the Python script's option, now the running program itself
+            "--checker" => {}
+            _ if a.starts_with("--") => return Err(format!("unknown option {a}")),
+            _ => {
+                o.files.push(a.to_string());
+                i += 1;
+                continue;
+            }
+        }
+        i += 2;
+    }
+    if o.files.is_empty() {
+        return Err("usage: nocompiler safe prove [--out F.jsonl] [--ledger OUT.json] [--ledger-from R.jsonl] [--mem 8G] [--timeout S] [--log-dir D] FILE.s[:fn,fn] ...".into());
+    }
+    Ok(o)
+}
+
+fn mem_bytes(s: &str) -> u64 {
+    let (n, k) = match s.chars().last() {
+        Some('K') => (&s[..s.len() - 1], 1u64 << 10),
+        Some('M') => (&s[..s.len() - 1], 1 << 20),
+        Some('G') => (&s[..s.len() - 1], 1 << 30),
+        _ => (s, 1),
+    };
+    n.parse::<u64>().unwrap_or(8) * k
+}
+
+fn mem_available() -> u64 {
+    std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|t| {
+            t.lines().find_map(|l| {
+                l.strip_prefix("MemAvailable:")
+                    .and_then(|r| r.split_whitespace().next())
+                    .and_then(|k| k.parse::<u64>().ok())
+            })
+        })
+        .map(|k| k * 1024)
+        .unwrap_or(u64::MAX)
+}
+
+fn ident(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// The path as the Python script printed it: relative to the source tree when inside it.
+fn rel(src: &str) -> String {
+    let p = std::fs::canonicalize(src).unwrap_or_else(|_| PathBuf::from(src));
+    let r = std::fs::canonicalize(root()).unwrap_or_else(|_| root());
+    p.strip_prefix(&r)
+        .map(|x| x.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| src.to_string())
+}
+
+/// A scratch directory, removed on drop.
+struct Tmp(PathBuf);
+impl Tmp {
+    fn new(tag: &str) -> Result<Tmp, String> {
+        let d = std::env::temp_dir().join(format!("kernelcheck-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
+        Ok(Tmp(d))
+    }
+}
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The exported record on the linked image with `def code`, and the functions in it.
+fn module(src: &str, tmp: &Path) -> Result<(String, Vec<String>), String> {
+    let text = std::fs::read_to_string(src).map_err(|e| format!("{src}: {e}"))?;
+    let stem = ident(
+        &Path::new(src)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    );
+    let obj = tmp.join(format!("{stem}.o"));
+    if !run(Command::new(clang())
+        .args(CFLAGS)
+        .arg(src)
+        .arg("-o")
+        .arg(&obj))?
+    .status
+    .success()
+    {
+        return Err("assemble failed".into());
+    }
+    let elf = tmp.join(format!("{stem}.elf"));
+    link(&text, &obj, &elf, tmp, &stem).map_err(|_| "link failed".to_string())?;
+    let exp = tmp.join(format!("{stem}.export.lean"));
+    let mut ck = typed_command()?;
+    let _ = ck
+        .arg("check")
+        .arg(src)
+        .arg("--export-lean")
+        .arg(&exp)
+        .arg("--image")
+        .arg(&elf)
+        .output();
+    let body = std::fs::read_to_string(&exp).map_err(|_| "no record".to_string())?;
+    let bytes = std::fs::read(&elf).map_err(|e| e.to_string())?;
+    let e = nocompiler_rv::elf::Elf::parse(&bytes).map_err(|_| "no linked .text".to_string())?;
+    let sec = e
+        .sections
+        .iter()
+        .find(|s| s.name == ".text")
+        .ok_or("no linked .text")?;
+    let data = &bytes[sec.offset as usize..(sec.offset + sec.size) as usize];
+    let ws: Vec<String> = data
+        .chunks_exact(4)
+        .map(|c| format!("0x{:08x}#32", u32::from_le_bytes([c[0], c[1], c[2], c[3]])))
+        .collect();
+    let ns = body
+        .lines()
+        .find_map(|l| {
+            l.strip_prefix("namespace ")
+                .map(|n| n.split_whitespace().next().unwrap_or("").to_string())
+        })
+        .ok_or("no namespace in the record")?;
+    let head = format!(
+        "{body}\n\nopen {ns}\nopen NoCompiler NoCompiler.Typed\n\ndef code : Code := ⟨0x{:x}#64, #[{}]⟩\n\n",
+        sec.addr,
+        ws.join(", ")
+    );
+    // `/-- `name`: section S offset 0x…`: the functions of the record
+    let names = body
+        .lines()
+        .filter_map(|l| {
+            let r = l.strip_prefix("/-- `")?;
+            let (name, rest) = r.split_once("`: section ")?;
+            let mut w = rest.split_whitespace();
+            let (_sec, kw, off) = (w.next()?, w.next()?, w.next()?);
+            (kw == "offset" && off.starts_with("0x")).then(|| name.to_string())
+        })
+        .collect();
+    Ok((head, names))
+}
+
+/// Prove one function's verdict in the kernel.
+fn prove(o: &Opts, head: &str, name: &str, tmp: &Path) -> Map<String, Value> {
+    let id = ident(name);
+    let f = tmp.join(format!("chk_{id}.lean"));
+    let text = format!(
+        "{head}set_option maxRecDepth 100000 in\ntheorem chk_{id} : fn_{id}.check code = true := by decide +kernel\n\n#print axioms chk_{id}\n"
+    );
+    let mut row = Map::new();
+    row.insert("function".into(), json!(name));
+    if let Err(e) = std::fs::write(&f, text) {
+        row.insert("result".into(), json!("lean-error"));
+        row.insert("error".into(), json!(e.to_string()));
+        return row;
+    }
+    while mem_available() < mem_bytes(&o.mem) {
+        std::thread::sleep(Duration::from_secs(30));
+    }
+    let t0 = Instant::now();
+    let unit = format!("kernelcheck-{}-{id}", std::process::id());
+    let mut cmd: Vec<String> = Vec::new();
+    if which("systemd-run").is_some() {
+        cmd.extend(
+            [
+                "systemd-run",
+                "--user",
+                "--scope",
+                "--quiet",
+                &format!("--unit={unit}"),
+                "-p",
+                &format!("MemoryMax={}", o.mem),
+                "-p",
+                "MemorySwapMax=0",
+                "-p",
+                &format!("RuntimeMaxSec={}", o.timeout + 60),
+                &format!("--setenv=PATH={}", env_or("PATH", "")),
+                "--",
+            ]
+            .map(String::from),
+        );
+    }
+    if Path::new("/usr/bin/time").exists() {
+        cmd.extend(["/usr/bin/time", "-f", "PEAK %M"].map(String::from));
+    }
+    cmd.extend([
+        "timeout".into(),
+        o.timeout.to_string(),
+        "lake".into(),
+        "env".into(),
+        "lean".into(),
+    ]);
+    cmd.push(f.to_string_lossy().into_owned());
+    let r = Command::new(&cmd[0])
+        .args(&cmd[1..])
+        .current_dir(lean_dir())
+        .output();
+    let secs = (t0.elapsed().as_secs_f64() * 10.0).round() / 10.0;
+    let (rc, out) = match r {
+        Ok(o) => (
+            o.status.code().unwrap_or(-9),
+            String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr),
+        ),
+        Err(e) => (127, format!("error: {e}")),
+    };
+    let peak: Option<u64> = out
+        .lines()
+        .filter_map(|l| {
+            l.trim()
+                .strip_prefix("PEAK ")
+                .and_then(|p| p.trim().parse().ok())
+        })
+        .next();
+    let ax: Option<Vec<String>> = if let Some(i) = out.find("depends on axioms: [") {
+        let s = &out[i + "depends on axioms: [".len()..];
+        let j = s.find(']').unwrap_or(s.len());
+        Some(
+            s[..j]
+                .split(',')
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty())
+                .collect(),
+        )
+    } else if out.contains("does not depend on any axioms") {
+        Some(vec![])
+    } else {
+        None
+    };
+    let err: Option<String> = out.lines().find(|l| l.contains("error")).map(String::from);
+    if let Some(d) = &o.log_dir {
+        let _ = std::fs::write(
+            Path::new(d).join(format!("{id}.log")),
+            format!("returncode {rc}\n{out}"),
+        );
+    }
+    // the scope's OOM kill takes /usr/bin/time down too (no PEAK line); the journal says so
+    let journal = Command::new("journalctl")
+        .args(["--user", "-u", &format!("{unit}.scope"), "--no-pager", "-q"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase())
+        .unwrap_or_default();
+    let oom = journal.contains("oom") || (journal.contains("memory") && journal.contains("kill"));
+    let result = if oom
+        || rc == 137
+        || rc == 143
+        || out.contains("Killed")
+        || (peak.is_none() && rc == -9)
+    {
+        "out-of-memory"
+    } else if rc == 124 {
+        "timeout"
+    } else if err.as_deref().is_some_and(|e| e.contains("heartbeat")) {
+        "heartbeats"
+    } else if err.is_none()
+        && ax
+            .as_ref()
+            .is_some_and(|a| a.iter().all(|x| STANDARD.contains(&x.as_str())))
+    {
+        "proved"
+    } else if err.as_deref().is_some_and(|e| e.contains("decide")) {
+        "not-proved"
+    } else {
+        "lean-error"
+    };
+    row.insert("result".into(), json!(result));
+    row.insert("seconds".into(), json!(secs));
+    row.insert("peak_kb".into(), json!(peak));
+    row.insert("axioms".into(), json!(ax));
+    row.insert("returncode".into(), json!(rc));
+    row.insert("error".into(), json!(err));
+    row
+}
+
+/// The compact ledger of one file: the Rust checker's statuses, kernel-proved functions marked
+/// proved.
+fn ledger_entry(src: &str, results: &BTreeMap<(String, String), Map<String, Value>>) -> Value {
+    let mut funcs: Vec<Value> = vec![];
+    let mut undef: Vec<String> = vec![];
+    if let Ok(tmp) = Tmp::new("ledger") {
+        let led = tmp.0.join("ledger.json");
+        if let Ok(mut ck) = typed_command() {
+            let _ = ck.arg("check").arg(src).arg("--ledger").arg(&led).output();
+        }
+        let obj = tmp.0.join("x.o");
+        let ok = run(Command::new(clang())
+            .args(CFLAGS)
+            .arg(src)
+            .arg("-o")
+            .arg(&obj))
+        .map(|r| r.status.success())
+        .unwrap_or(false);
+        if ok {
+            if let Ok(b) = std::fs::read(&obj) {
+                if let Ok(e) = nocompiler_rv::elf::Elf::parse(&b) {
+                    undef = e
+                        .symbols
+                        .iter()
+                        .filter(|s| s.shndx == 0 && !s.name.is_empty() && !s.name.starts_with('.'))
+                        .map(|s| s.name.clone())
+                        .collect();
+                    undef.sort();
+                    undef.dedup();
+                }
+            }
+        }
+        if let Ok(t) = std::fs::read_to_string(&led) {
+            if let Ok(v) = serde_json::from_str::<Value>(&t) {
+                funcs = v
+                    .get("functions")
+                    .and_then(|f| f.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+            }
+        }
+    }
+    let file = rel(src);
+    let out: Vec<Value> = funcs
+        .iter()
+        .map(|f| {
+            let name = f
+                .get("name")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            let status = f
+                .get("status")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            let mut e = Map::new();
+            e.insert("name".into(), json!(name));
+            e.insert("status".into(), json!(status));
+            if let Some(r) = results.get(&(file.clone(), name.clone())) {
+                let mut k = Map::new();
+                for key in ["result", "seconds", "peak_kb", "mode"] {
+                    if let Some(v) = r.get(key).filter(|v| !v.is_null()) {
+                        k.insert(key.into(), v.clone());
+                    }
+                }
+                e.insert("kernel".into(), Value::Object(k));
+                if r.get("result").and_then(|x| x.as_str()) == Some("proved") && status == "checked"
+                {
+                    let id = ident(&name);
+                    e.insert("status".into(), json!("proved"));
+                    e.insert(
+                        "evidence".into(),
+                        json!({
+                            "lean_module": "nocompiler safe prove (linked image)",
+                            "theorem": format!("chk_{id} : fn_{id}.check code = true"),
+                            "axioms": r.get("axioms"),
+                            "callees_assumed": undef,
+                        }),
+                    );
+                }
+            }
+            Value::Object(e)
+        })
+        .collect();
+    json!({"file": file, "functions": out})
+}
+
+fn write_ledger(
+    path: &str,
+    files: &[String],
+    results: &BTreeMap<(String, String), Map<String, Value>>,
+) -> Result<(), String> {
+    let led = json!({
+        "checker": "nocompiler safe prove",
+        "meaning": "proved: Fn.check_sound with a kernel proof of fn.check on the linked image (standard axioms only); checked: the Rust checker alone (trusted)",
+        "files": files.iter().map(|f| ledger_entry(f, results)).collect::<Vec<_>>(),
+    });
+    let text = serde_json::to_string_pretty(&led).map_err(|e| e.to_string())?;
+    std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))
+}
+
+pub fn main(args: &[String]) -> ExitCode {
+    let o = match parse(args) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut srcs: Vec<String> = o
+        .files
+        .iter()
+        .map(|s| s.split_once(':').map(|x| x.0).unwrap_or(s).to_string())
+        .collect();
+    srcs.sort();
+    srcs.dedup();
+    if let Some(from) = &o.ledger_from {
+        let mut results = BTreeMap::new();
+        let text = match std::fs::read_to_string(from) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("{from}: {e}");
+                return ExitCode::from(2);
+            }
+        };
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            if let Ok(Value::Object(r)) = serde_json::from_str::<Value>(line) {
+                let k = (
+                    r.get("file")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    r.get("function")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                );
+                results.insert(k, r);
+            }
+        }
+        let Some(out) = &o.ledger else {
+            eprintln!("--ledger-from needs --ledger OUT.json");
+            return ExitCode::from(2);
+        };
+        return match write_ledger(out, &srcs, &results) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    let mut collected = BTreeMap::new();
+    let mut all_proved = true;
+    for (n, spec) in o.files.iter().enumerate() {
+        let (src, only) = match spec.split_once(':') {
+            Some((s, fs)) => (
+                s.to_string(),
+                fs.split(',').map(String::from).collect::<Vec<_>>(),
+            ),
+            None => (spec.clone(), vec![]),
+        };
+        let rows: Vec<Map<String, Value>> = match Tmp::new(&n.to_string()) {
+            Err(e) => vec![{
+                let mut m = Map::new();
+                m.insert("function".into(), json!("*"));
+                m.insert("result".into(), json!(e));
+                m
+            }],
+            Ok(tmp) => match module(&src, &tmp.0) {
+                Err(why) => vec![{
+                    let mut m = Map::new();
+                    m.insert("function".into(), json!("*"));
+                    m.insert("result".into(), json!(why));
+                    m
+                }],
+                Ok((head, names)) => names
+                    .iter()
+                    .filter(|n| only.is_empty() || only.contains(n))
+                    .map(|n| prove(&o, &head, n, &tmp.0))
+                    .collect(),
+            },
+        };
+        for r in rows {
+            let mut row = Map::new();
+            row.insert("file".into(), json!(rel(&src)));
+            row.extend(r);
+            all_proved &= row.get("result").and_then(|x| x.as_str()) == Some("proved");
+            let line = Value::Object(row.clone()).to_string();
+            println!("{line}");
+            if let Some(out) = &o.out {
+                if let Ok(mut fh) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(out)
+                {
+                    let _ = writeln!(fh, "{line}");
+                }
+            }
+            let k = (
+                row.get("file")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                row.get("function")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+            );
+            collected.insert(k, row);
+        }
+    }
+    if let Some(out) = &o.ledger {
+        if let Err(e) = write_ledger(out, &srcs, &collected) {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    }
+    if all_proved && !collected.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}

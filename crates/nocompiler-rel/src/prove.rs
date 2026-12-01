@@ -27,7 +27,7 @@ use crate::{rules, sigpre};
 /// The memory-safety checker's command line: `nocompiler safe` when this is the unified
 /// `nocompiler` (no other binary needed), else the `nocompiler-typed` binary
 /// (`NOCOMPILER_TYPED`, or next to this one). The error names what is missing.
-fn typed_command() -> Result<Command, String> {
+pub(crate) fn typed_command() -> Result<Command, String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let name = me
         .file_name()
@@ -62,7 +62,7 @@ pub fn self_command(sub: &str) -> Result<Command, String> {
     Ok(cmd)
 }
 
-fn root() -> PathBuf {
+pub(crate) fn root() -> PathBuf {
     std::env::var("NOCOMPILER_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|_| {
@@ -73,15 +73,15 @@ fn root() -> PathBuf {
         })
 }
 
-fn lean_dir() -> PathBuf {
+pub(crate) fn lean_dir() -> PathBuf {
     root().join("lean")
 }
 
-fn env_or(k: &str, d: &str) -> String {
+pub(crate) fn env_or(k: &str, d: &str) -> String {
     std::env::var(k).unwrap_or_else(|_| d.to_string())
 }
 
-fn which(p: &str) -> Option<PathBuf> {
+pub(crate) fn which(p: &str) -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|ps| {
         std::env::split_paths(&ps)
             .map(|d| d.join(p))
@@ -263,7 +263,7 @@ pub struct Side {
     pub signed: bool,
 }
 
-const CFLAGS: [&str; 5] = [
+pub(crate) const CFLAGS: [&str; 5] = [
     "--target=riscv64-unknown-elf",
     "-march=rv64im_zba_zbb",
     "-mabi=lp64",
@@ -271,11 +271,11 @@ const CFLAGS: [&str; 5] = [
     "-c",
 ];
 
-fn clang() -> String {
+pub(crate) fn clang() -> String {
     env_or("CLANG", "clang")
 }
 
-fn ld_lld() -> String {
+pub(crate) fn ld_lld() -> String {
     std::env::var("LD_LLD").unwrap_or_else(|_| {
         if which("ld.lld-20").is_some() {
             "ld.lld-20".into()
@@ -297,7 +297,7 @@ fn checker() -> PathBuf {
     sibling.unwrap_or_else(|| root().join("target/release/nocompiler-typed"))
 }
 
-fn run(cmd: &mut Command) -> Result<std::process::Output, String> {
+pub(crate) fn run(cmd: &mut Command) -> Result<std::process::Output, String> {
     cmd.output().map_err(|e| format!("{cmd:?}: {e}"))
 }
 
@@ -499,7 +499,13 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
 
 /// Link the object (entry `_start` if the file defines it) with a stub `ret` for every symbol it
 /// leaves undefined.
-fn link(text: &str, obj: &Path, elf: &Path, tmp: &Path, stem: &str) -> Result<(), String> {
+pub(crate) fn link(
+    text: &str,
+    obj: &Path,
+    elf: &Path,
+    tmp: &Path,
+    stem: &str,
+) -> Result<(), String> {
     let entry: Vec<&str> = if text.lines().any(|l| l.starts_with("_start:")) {
         vec!["-e", "_start"]
     } else {

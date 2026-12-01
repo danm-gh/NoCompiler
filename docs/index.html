@@ -1275,12 +1275,12 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
       codePos.textContent = '.text · 0x24 bytes';
       eye.show('sum · borrow ρ ↦ bytes[8n] · ');
       await wait(900, id);
-      await type('nocompiler-typed check examples/typed/sum.s', id);
+      await type('nocompiler safe check examples/typed/sum.s', id);
       for (var i = 0; i < insns.length; i++) { row(i).classList.add('scan'); await wait(110, id); row(i).classList.remove('scan'); sign(i, 'ok', '✓'); }
       out('<span class="to">sum: </span><span class="tg">checked</span><span class="to"> (9 queries, 439 µs)</span>');
       stage.classList.add('pass'); codeMode.textContent = 'CHECKED';
       prompt();
-      await type('python3 lean/scripts/kernelcheck.py examples/typed/sum.s', id);
+      await type('nocompiler safe prove examples/typed/sum.s', id);
       await wait(1300, id);
       out('<span class="to">{"function": "sum", "result": </span><span class="tg">"proved"</span><span class="to">, "seconds": 9.5,</span>');
       out('<span class="to"> "axioms": ["propext", "Classical.choice", "Quot.sound"]}</span>');
@@ -1291,7 +1291,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
       stage.classList.remove('pass'); clearSigns(); codeMode.textContent = 'PATCH';
       await patch(2, UNSAFE[2], id, 'load at +8?');
       codeMode.textContent = 'PATCHED';
-      await type('nocompiler-typed check sum_patched.s', id);
+      await type('nocompiler safe check sum_patched.s', id);
       for (var j = 0; j <= 2; j++) { row(j).classList.add('scan'); await wait(110, id); row(j).classList.remove('scan'); if (j < 2) sign(j, 'ok', '✓'); }
       sign(2, 'no', '✗'); row(2).classList.remove('chg'); row(2).classList.add('bad');
       stage.classList.add('alarm'); codeMode.textContent = 'REJECTED';

@@ -62,7 +62,7 @@ nocompiler safe check examples/typed/sum.s
 
 ```sh
 (cd lean && lake build NoCompiler)        # once: the library and the proofs (a few minutes)
-python3 lean/scripts/kernelcheck.py --checker target/release/nocompiler-typed examples/typed/sum.s
+nocompiler safe prove examples/typed/sum.s
 # {"function": "sum", "result": "proved", "seconds": 9.5, "axioms": ["propext", "Classical.choice", "Quot.sound"], ...}
 ```
 

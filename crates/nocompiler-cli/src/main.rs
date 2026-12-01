@@ -105,7 +105,7 @@ pub struct Common {
 #[derive(Subcommand)]
 pub enum Command {
     /// Memory safety of typed RISC-V assembly (the type checker): `safe check FILE.s`,
-    /// `safe link FILE.s...`, `safe check FILE.s --image LINKED.elf --prove` for the Lean theorem.
+    /// `safe link FILE.s...`, `safe prove FILE.s[:fn,...]` for kernel-checked Lean theorems.
     #[command(disable_help_flag = true)]
     Safe {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
@@ -713,6 +713,10 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     // the verification commands have command lines of their own (nocompiler-typed, nocompiler-rel)
     match &cli.command {
+        // `safe prove`: kernel proofs of the verdicts (nocompiler-rel builds the linked images)
+        Command::Safe { args } if args.first().is_some_and(|a| a == "prove") => {
+            return nocompiler_rel::kernel::main(&args[1..]);
+        }
         Command::Safe { args } => return nocompiler_typed::cli::run(args.clone()),
         Command::Equiv { args } => return nocompiler_rel::cli::run(args.clone()),
         Command::Verify { args } => {
