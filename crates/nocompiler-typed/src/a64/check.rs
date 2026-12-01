@@ -1055,6 +1055,231 @@ fn annot_ty(
     Ok((t, meas))
 }
 
+/// What the rest of the function needs at a point: the registers whose values it reads
+/// (`val`), the registers that must exist (`pres`, the return's `out` registers), and
+/// whether it reads the flags. A backward analysis over the successors.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Need {
+    val: u32,
+    pres: u32,
+    flags: bool,
+}
+
+impl Need {
+    fn union(self, o: Need) -> Need {
+        Need {
+            val: self.val | o.val,
+            pres: self.pres | o.pres,
+            flags: self.flags || o.flags,
+        }
+    }
+}
+
+fn bit(r: XReg) -> u32 {
+    match r.num() {
+        Some(n) => 1 << n,
+        None => 0,
+    }
+}
+
+/// The successors of instruction `k` (`None`: the return).
+fn succ_ix(f: &Func, k: usize) -> Vec<usize> {
+    let tgt = |l: &Label| match l {
+        Label::Local(i) => *i,
+        Label::Name(_) => unreachable!("labels are resolved by the parser"),
+    };
+    match &f.instrs[k].ins {
+        Ins::B { target } => vec![tgt(target)],
+        Ins::BCond { target, .. } | Ins::Cbz { target, .. } | Ins::Tbz { target, .. } => {
+            vec![tgt(target), k + 1]
+        }
+        Ins::Ret { .. } => vec![],
+        _ => vec![k + 1],
+    }
+}
+
+/// `Need` before each instruction. An annotated point needs every register its annotation
+/// types (its type is fixed by the annotation).
+fn needs(f: &Func, sig: &Sig, annotated: &BTreeMap<usize, Ty>) -> Vec<Need> {
+    let n = f.instrs.len();
+    let mut need = vec![Need::default(); n];
+    let kept: u32 = KEPT.iter().map(|r| 1u32 << r).sum();
+    let at_point = |k: usize, need: &[Need]| -> Need {
+        match annotated.get(&k) {
+            Some(t) => {
+                let m: u32 = t.regs.keys().map(|r| 1u32 << r).sum();
+                Need {
+                    val: m,
+                    pres: m,
+                    flags: false,
+                }
+            }
+            None => need.get(k).copied().unwrap_or_default(),
+        }
+    };
+    loop {
+        let mut changed = false;
+        for k in (0..n).rev() {
+            let mut nd = succ_ix(f, k)
+                .into_iter()
+                .fold(Need::default(), |a, j| a.union(at_point(j, &need)));
+            let ins = &f.instrs[k].ins;
+            // the register an instruction writes, whether its value was needed, and the
+            // registers it reads to compute it
+            let def = |nd: &mut Need, rd: XReg| -> bool {
+                let b = bit(rd);
+                let v = nd.val & b != 0;
+                nd.val &= !b;
+                nd.pres &= !b;
+                v
+            };
+            let use_ = |nd: &mut Need, r: XReg| nd.val |= bit(r);
+            match ins {
+                Ins::Mov { rd, rm, .. } => {
+                    if def(&mut nd, *rd) {
+                        use_(&mut nd, *rm);
+                    }
+                }
+                Ins::AddSubReg { op, rd, rn, rm, .. } => {
+                    let fl = op.sets_flags() && std::mem::take(&mut nd.flags);
+                    if def(&mut nd, *rd) || fl {
+                        use_(&mut nd, *rn);
+                        use_(&mut nd, *rm);
+                    }
+                }
+                Ins::AddSubImm { op, rd, rn, .. } => {
+                    let fl = op.sets_flags() && std::mem::take(&mut nd.flags);
+                    if def(&mut nd, *rd) || fl {
+                        use_(&mut nd, *rn);
+                    }
+                }
+                Ins::Val { rd, op } => {
+                    if def(&mut nd, *rd) {
+                        match op {
+                            ValOp::Const(_) => {}
+                            ValOp::Movk { .. } => use_(&mut nd, *rd),
+                            ValOp::Bitfield { rn, .. } | ValOp::AndImm { rn, .. } => {
+                                use_(&mut nd, *rn)
+                            }
+                            ValOp::Madd { rn, rm, ra, .. } => {
+                                use_(&mut nd, *rn);
+                                use_(&mut nd, *rm);
+                                use_(&mut nd, *ra);
+                            }
+                        }
+                    }
+                }
+                Ins::Adr { rd, .. } => {
+                    def(&mut nd, *rd);
+                }
+                Ins::AddLo12 { rd, rn, .. } => {
+                    if def(&mut nd, *rd) {
+                        use_(&mut nd, *rn);
+                    }
+                }
+                Ins::Dp { rd, flags } => {
+                    def(&mut nd, *rd);
+                    if *flags {
+                        nd.flags = false;
+                    }
+                }
+                Ins::CondCmp => nd.flags = false,
+                Ins::Ldr { rt, addr, .. } => {
+                    def(&mut nd, *rt);
+                    match addr {
+                        Addr::Offset(b, _)
+                        | Addr::Pre(b, _)
+                        | Addr::Post(b, _)
+                        | Addr::Lo12(b, _) => use_(&mut nd, *b),
+                        Addr::Reg(b, i, _) | Addr::RegW(b, i, _, _) => {
+                            use_(&mut nd, *b);
+                            use_(&mut nd, *i);
+                        }
+                        Addr::RegExt => {}
+                    }
+                }
+                Ins::Cbz { rt, .. } | Ins::Tbz { rt, .. } => use_(&mut nd, *rt),
+                Ins::BCond { .. } => nd.flags = true,
+                Ins::Ret { rn } => {
+                    nd.val |= kept | bit(*rn);
+                    nd.pres |= kept;
+                    for (r, e) in &sig.outs {
+                        nd.pres |= 1 << r.0;
+                        if e.as_var().is_none_or(|v| !sig.out_vars.contains(&v)) {
+                            nd.val |= 1 << r.0;
+                        }
+                    }
+                }
+                Ins::B { .. } | Ins::Nop | Ins::Other { .. } => {}
+            }
+            if nd != need[k] {
+                need[k] = need[k].union(nd);
+                changed = true;
+            }
+        }
+        if !changed {
+            return need;
+        }
+    }
+}
+
+/// The type at a point without what the rest of the function does not use: registers it
+/// neither reads nor needs to exist, the flags if it does not read them, and the facts not
+/// connected (through shared variables) to the registers it reads, the flags, the
+/// capabilities and the static data. Weaker, so the Lean checker's edge checks still hold;
+/// smaller, so its kernel checks are cheaper. Not trusted.
+fn forget(t: &Ty, nd: Need, base: &std::collections::BTreeSet<Var>) -> Ty {
+    let mut out = Ty::default();
+    let mut rel = base.clone();
+    for (r, e) in &t.regs {
+        let b = 1u32 << r;
+        if nd.val & b != 0 {
+            rel.extend(e.vars());
+        }
+        if (nd.val | nd.pres) & b != 0 {
+            out.regs.insert(*r, e.clone());
+        }
+    }
+    if nd.flags
+        && let Some(fl) = &t.flags
+    {
+        rel.extend(fl.a.vars().chain(fl.b.vars()));
+        out.flags = Some(fl.clone());
+    }
+    // the facts connected to the relevant variables
+    let fv: Vec<std::collections::BTreeSet<Var>> = t
+        .facts
+        .iter()
+        .map(|p| {
+            let mut s = std::collections::BTreeSet::new();
+            p.vars(&mut s);
+            s
+        })
+        .collect();
+    let mut keep = vec![false; t.facts.len()];
+    loop {
+        let mut grew = false;
+        for (i, vs) in fv.iter().enumerate() {
+            if !keep[i] && (vs.is_empty() || vs.iter().any(|v| rel.contains(v))) {
+                keep[i] = true;
+                rel.extend(vs.iter().copied());
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    out.facts = t
+        .facts
+        .iter()
+        .zip(&keep)
+        .filter(|(_, k)| **k)
+        .map(|(p, _)| p.clone())
+        .collect();
+    out
+}
+
 /// An `inv` or `join` point: its type, measure, bound variables, line, and whether it is a
 /// loop head.
 #[derive(Clone)]
@@ -1240,6 +1465,23 @@ fn check_body(
     if n == 0 {
         return ck.err(Rule::Cfg, line0, "a function with no instructions");
     }
+    // what each point needs, and the variables always relevant: the capabilities' and the
+    // static data's
+    let annotated: BTreeMap<usize, Ty> = ann.iter().map(|(k, a)| (*k, a.0.clone())).collect();
+    let need = needs(f, sig, &annotated);
+    let mut base_vars: std::collections::BTreeSet<Var> = Default::default();
+    for c in &sig.borrow {
+        let mut s = std::collections::BTreeSet::new();
+        c.guard.vars(&mut s);
+        base_vars.extend(s);
+        if let CapKind::Bytes { base, len, .. } = &c.kind {
+            base_vars.extend(base.vars().chain(len.vars()));
+        }
+    }
+    base_vars.extend(st.sym_var.values().copied());
+    for l in st.lo.values() {
+        base_vars.extend(l.vars());
+    }
     let mut incoming: Vec<Vec<Ty>> = vec![vec![]; n];
     incoming[0].push(init);
     let mut back: Vec<(usize, usize, Ty)> = Vec::new();
@@ -1263,6 +1505,10 @@ fn check_body(
             Some(incoming[k][0].clone())
         } else {
             Some(join(&incoming[k], ck.names))
+        };
+        let ty = match ty {
+            Some(t) if !ann.contains_key(&k) => Some(forget(&t, need[k], &base_vars)),
+            t => t,
         };
         res.types[k] = ty.clone();
         let Some(s) = ty else { continue };
