@@ -77,10 +77,11 @@ jobs:
       - run: cargo clippy --release --workspace --all-targets -- -D warnings
 
   # macOS: the release ships darwin binaries and `cargo install` builds there,
-  # so the workspace has to build and its tests pass on a Mac too. No oracles
-  # and no fixtures: a test whose tool or fixture is missing returns early, so
-  # this checks what a fresh macOS checkout can run. Not covered by
-  # scripts/ci/local.sh, which runs on Linux.
+  # so the workspace has to build there and its unit tests pass. Unit tests
+  # only: the integration gates in tests/ need the corpus from
+  # scripts/toolkit/build-fixtures.sh and GNU/LLVM oracles, and they fail
+  # rather than pass when those are missing, so they run in the Linux `test`
+  # job. Not covered by scripts/ci/local.sh, which runs on Linux.
   macos:
     runs-on: macos-latest
     timeout-minutes: 40
@@ -89,7 +90,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --workspace
-      - run: cargo test --release --workspace --no-fail-fast
+      - run: cargo test --release --workspace --lib --bins --no-fail-fast
         env:
           CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
           CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
