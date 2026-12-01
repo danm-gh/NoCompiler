@@ -2090,16 +2090,51 @@ fn check_body(
         })
         .collect();
     res.reg_var = reg_var.clone();
-    // annotations
+    // the loops' intervals (an `inv` head and its last backward edge), for the annotations'
+    // scope: an `inv` sees the variables of the loops it lies inside
+    let mut spans: BTreeMap<usize, usize> = BTreeMap::new();
+    for (k, p) in f.instrs.iter().enumerate() {
+        let tgt = match &p.ins {
+            Ins::Cbz { target, .. }
+            | Ins::BCond { target, .. }
+            | Ins::Tbz { target, .. }
+            | Ins::B { target } => target,
+            _ => continue,
+        };
+        if let Label::Local(j) = tgt
+            && *j <= k
+            && f.invs.get(j).is_some_and(|(inv, _)| inv.is_loop)
+        {
+            let e = spans.entry(*j).or_insert(k);
+            *e = (*e).max(k);
+        }
+    }
+    // annotations, in the order of the code (an enclosing loop's head comes first)
     let mut ann: BTreeMap<usize, Annotated> = BTreeMap::new();
+    let mut bound_names: BTreeMap<usize, Vec<(String, Var)>> = BTreeMap::new();
     for (ix, (inv, line)) in &f.invs {
+        let mut sc = scope.clone();
+        for (h, last) in &spans {
+            if *h < *ix
+                && *ix <= *last
+                && let Some(vs) = bound_names.get(h)
+            {
+                for (n, v) in vs {
+                    sc.insert(n.clone(), *v);
+                }
+            }
+        }
         let mut vs = Vec::new();
-        let (t, meas) = annot_ty(inv, scope, &reg_var, names, &mut vs).map_err(|m| CheckError {
+        let (t, meas) = annot_ty(inv, &sc, &reg_var, names, &mut vs).map_err(|m| CheckError {
             rule: Rule::Syntax,
             line: *line,
             msg: m,
             callee: None,
         })?;
+        bound_names.insert(
+            *ix,
+            inv.vars.iter().cloned().zip(vs.iter().copied()).collect(),
+        );
         let mut t = t;
         t.facts
             .extend(st.lo_facts.iter().chain(&st.sym_facts).cloned());
@@ -2157,15 +2192,19 @@ fn check_body(
         }
     }
     loops.sort_by_key(|l| l.head);
-    for w in loops.windows(2) {
-        if w[1].head <= w[0].last {
-            let line = f.instrs[w[1].head].line;
-            return Err(CheckError {
-                rule: Rule::LoopInv,
-                line,
-                msg: "nested loops are not in the AArch64 profile yet".into(),
-                callee: None,
-            });
+    // nested or apart (the Lean `structOk`: in head order, each apart from or inside the
+    // ones before it)
+    for (i, a) in loops.iter().enumerate() {
+        for b in &loops[i + 1..] {
+            if !(a.last < b.head || b.last <= a.last) {
+                let line = f.instrs[b.head].line;
+                return Err(CheckError {
+                    rule: Rule::LoopInv,
+                    line,
+                    msg: "two loops overlap without one inside the other".into(),
+                    callee: None,
+                });
+            }
         }
     }
     // the numbering: every variable so far is below `fresh`

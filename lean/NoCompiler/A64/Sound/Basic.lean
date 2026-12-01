@@ -180,7 +180,7 @@ theorem structOk_spec {f : Fn} (h : f.structOk = true) :
     f.sigOk = true ∧ f.regVar.map (·.1) = keptRegs ∧ f.protectedVars.Nodup ∧
     (∀ x ∈ f.protectedVars, x < f.fresh) ∧ (∀ y ∈ f.sig.outVars, y ∉ f.protectedVars) ∧
     (∀ L ∈ f.loops, L.head ≤ L.last ∧ L.last < f.size ∧ ∀ x ∈ L.meas.vars, x < f.fresh) ∧
-    f.loops.Pairwise (fun K L => K.last < L.head ∨ L.last < K.head) ∧
+    f.loops.Pairwise (fun K L => K.head < L.head ∧ (K.last < L.head ∨ L.last ≤ K.last)) ∧
     f.entry.toNat % 4 = 0 ∧ 4 * f.size < 2 ^ 64 := by
   unfold Fn.structOk at h
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true,
@@ -374,7 +374,7 @@ theorem edgeOk_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
     (hs : f.sigOk = true) (hE : E.CapsOk f) (h : Holds f E S s ι) {k : Option Nat} {k' : Nat}
     {θ : Subst} (he : f.edgeOk k S S' k' θ = true) :
     k' < f.size ∧ Holds f E S' s (IExpr.upd ι θ) ∧
-    (∀ k₀, k = some k₀ → k₀ < k' → ∀ K ∈ f.spans, K.Inside k₀ → K.Inside k' →
+    (∀ k₀, k = some k₀ → ∀ K ∈ f.spans, K.Inside k₀ → K.Inside k' → (k₀ < k' ∨ K.head ≠ k') →
       K.meas (IExpr.upd ι θ) = K.meas ι) ∧
     (f.sig.isPartial = false → ∀ k₀, k = some k₀ → k' ≤ k₀ → ∃ K ∈ f.spans, K.head = k' ∧
       K.Inside k₀ ∧ 0 ≤ K.meas ι ∧ K.meas (IExpr.upd ι θ) < K.meas ι) := by
@@ -384,7 +384,7 @@ theorem edgeOk_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
   have hθp : ∀ p ∈ θ, p.1 ∉ f.protectedVars := fun p hp => by
     have := (hθ p hp); simp only [Bool.and_eq_true, Bool.not_eq_true', List.contains_iff_mem] at this
     simpa using this.1
-  refine ⟨hk', sub_sound hs hE h hθp hsub, fun k₀ hk₀ hlt K hK hin hin' => ?_,
+  refine ⟨hk', sub_sound hs hE h hθp hsub, fun k₀ hk₀ K hK hin hin' hlt => ?_,
     fun hpp k₀ hk₀ hle => ?_⟩
   · subst hk₀
     obtain ⟨L, hL, rfl⟩ := List.mem_map.1 hK
@@ -396,10 +396,13 @@ theorem edgeOk_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
     have := (hθ p hp)
     simp only [Bool.and_eq_true, List.all_eq_true] at this
     have h2 := this.2 L hL
-    have hnb : decide (k' ≤ k₀) = false := by simp; omega
     have hik : inLoop L k₀ = true := by simp [inLoop]; omega
     have hik' : inLoop L k' = true := by simp [inLoop]; omega
-    simp only [hnb, hik, hik', Bool.false_and, Bool.not_false, Bool.and_self, Bool.not_true,
+    have hnb : (decide (k' ≤ k₀) && L.head == k') = false := by
+      rcases hlt with hlt | hlt
+      · simp; omega
+      · simp; intro _; exact hlt
+    simp only [hnb, hik, hik', Bool.not_false, Bool.and_self, Bool.not_true,
       Bool.false_or, Bool.not_eq_true'] at h2
     have hc := List.contains_iff_mem.2 (e ▸ hx)
     rw [h2] at hc; cases hc

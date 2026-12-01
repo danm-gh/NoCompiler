@@ -55,8 +55,20 @@ AArch64 (ARM_LOG.md, profile of 2026-12):
   known (it reloads saved registers). At an `inv`/`join`, registers the annotation does not type
   and the loop does not write keep the values all incoming edges agree on (RISC-V's rule), and so
   do the slots when the loop writes no stack.
-- Not yet: calls, nested loops, SIMD/FP, system instructions; slot types in `inv` annotations
-  and 4-byte slots (-O0 `int` locals in loops), `csel`/`cset` with known values.
+- Calls (audit A-8): `bl sym` and the tail call `b sym` to a function with a signature (checked in
+  the file, or `unsafe`/`extern`, assumed). The arguments, the entry constraint and the borrowed
+  and taken ranges are checked as on RISC-V; sp must be 16-byte aligned at a known offset with the
+  callee's `stack` inside ours. After the call x19–x29 and sp keep their values, the `out`
+  registers have the callee's types, every other register (x16/x17/x18 included) and the flags
+  are unknown, and only the stack slots at or above the call's sp remain. A tail call needs the
+  frame given back (x30, x19–x29, sp at their entry values). `partial` functions (loops without
+  `decreases`) may call `partial` ones. `take`/`give` without tokens: a given range must lie in a
+  taken one; what a callee takes must come from a writable range the caller took.
+- Loops (audit A-9): nested or apart intervals; an `inv` sees the variables of the loops it lies
+  inside.
+- Not yet: tokens (`Heap`) and capabilities with fields across calls, indirect calls and jumps,
+  SIMD/FP, system instructions; slot types in `inv` annotations and 4-byte slots (-O0 `int`
+  locals in loops), `csel`/`cset` with known values.
   These are rejected with the rule that names them (`profile`, `stack-shape`, `mem-bounds`).
 
 ## Files

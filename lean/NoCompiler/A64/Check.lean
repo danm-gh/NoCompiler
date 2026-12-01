@@ -923,7 +923,7 @@ def sigOk : Bool :=
   σ.post.vars.all (fun y => σ.params.contains y || σ.outVars.contains y) &&
   σ.outVars.Nodup && (σ.outVars.all fun y => !σ.params.contains y)
 
-/-- The structural conditions: variables apart and below `fresh`, loops disjoint intervals. -/
+/-- The structural conditions: variables apart and below `fresh`, loops nested or apart. -/
 def structOk : Bool :=
   f.sigOk &&
   f.regVar.map (·.1) == keptRegs &&
@@ -933,7 +933,8 @@ def structOk : Bool :=
   (f.loops.all fun L => L.head ≤ L.last && L.last < f.size &&
      L.vars.all (fun x => x < f.fresh && !f.protectedVars.contains x) &&
      L.meas.vars.all (· < f.fresh)) &&
-  decide (f.loops.Pairwise fun K L => K.last < L.head ∨ L.last < K.head) &&
+  -- loops in the order of their heads, each apart from or inside the ones before it
+  decide (f.loops.Pairwise fun K L => K.head < L.head ∧ (K.last < L.head ∨ L.last ≤ K.last)) &&
   decide (f.entry.toNat % 4 = 0) && decide (4 * f.size < 2 ^ 64)
 
 /-- The whole function. -/

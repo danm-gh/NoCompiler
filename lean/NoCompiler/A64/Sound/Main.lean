@@ -11,10 +11,10 @@ measures): every point steps to the return or to a point of smaller rank.
 namespace NoCompiler.A64
 open NoCompiler.Typed Arm64
 
-theorem spans_apart {f : Fn} (hst : f.structOk = true) : f.spans.Pairwise Core.Span.Apart := by
+theorem spans_before {f : Fn} (hst : f.structOk = true) : f.spans.Pairwise Core.Span.Before := by
   obtain ⟨-, -, -, -, -, -, hpw, -⟩ := structOk_spec hst
   unfold Fn.spans
-  exact List.pairwise_map.2 (hpw.imp fun h => by simpa [Core.Span.Apart] using h)
+  exact List.pairwise_map.2 (hpw.imp fun h => by simpa [Core.Span.Before] using h)
 
 theorem spans_meas {f : Fn} (hst : f.structOk = true) {ι ι' : Val}
     (h : ∀ x < f.fresh, ι' x = ι x) : ∀ K ∈ f.spans, K.meas ι' = K.meas ι := by
@@ -37,7 +37,7 @@ theorem pcOf_mem {f : Fn} (hst : f.structOk = true) {k : Nat} (hk : k < f.size) 
 def At (f : Fn) (E : Env) (a : Nat × Val) (s : Arm64.State) : Prop :=
   a.1 < f.size ∧ s.pc = f.pcOf a.1 ∧ ∃ S, f.tyAt a.1 = some S ∧ Holds f E S s a.2
 
-def Fn.rk (f : Fn) (a : Nat × Val) : Nat × Nat × Nat := Core.rank f.spans f.size a.1 a.2
+def Fn.rk (f : Fn) (a : Nat × Val) : List Nat := Core.rank f.spans f.size a.1 a.2
 
 /-- The capabilities are separated (`Sig.Pre`), by identity. -/
 theorem caps_sep {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} {F : TokFp}
@@ -122,9 +122,9 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
         obtain ⟨hk', h'', hfwd, hback⟩ := edgeOk_sound hs hE h' hok'
         have hm := spans_meas hst hlow
         refine .inr ⟨(p.1, IExpr.upd ι' θ), ⟨hk', hpc', S'', hS'', h''⟩, ?_⟩
-        apply Core.rank_lt (spans_apart hst) hk hk'
-        · intro hlt K hK hin hin'
-          rw [hfwd k rfl hlt K hK hin hin', hm K hK]
+        apply Core.rank_lt (spans_before hst) hk hk'
+        · intro K hK hin hin' hlt
+          rw [hfwd k rfl K hK hin hin' hlt, hm K hK]
         · intro hle
           obtain ⟨K, hK, hh, hin, h0, hlt⟩ := hback hnp k rfl hle
           exact ⟨K, hK, hh, hin, by rw [← hm K hK]; exact h0, by rw [← hm K hK]; exact hlt⟩
@@ -144,9 +144,9 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
       obtain ⟨hk', h'', hfwd, hback⟩ := edgeOk_sound hs hE h2 hok'
       have hm := spans_meas hst hlow
       refine .inr ⟨(k + 1, IExpr.upd ι2 θ), ⟨hk', hpc2, S'', hS'', h''⟩, ?_⟩
-      apply Core.rank_lt (spans_apart hst) hk hk'
-      · intro hlt K hK hin hin'
-        rw [hfwd k rfl hlt K hK hin hin', hm K hK]
+      apply Core.rank_lt (spans_before hst) hk hk'
+      · intro K hK hin hin' hlt
+        rw [hfwd k rfl K hK hin hin' hlt, hm K hK]
       · intro hle
         obtain ⟨K, hK, hh, hin, h0, hlt⟩ := hback hnp k rfl hle
         exact ⟨K, hK, hh, hin, by rw [← hm K hK]; exact h0, by rw [← hm K hK]; exact hlt⟩

@@ -49,10 +49,14 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
                 export_json = val(i);
                 i += 1;
             }
-            // the AArch64 rules have disjoint loop intervals only (nested loops: audit A-9)
+            // AArch64 loops are intervals (nested or apart) closed by a backward branch to an
+            // `inv` head; RISC-V's natural loops (back edges that may go forward in the code)
+            // are not read for AArch64
             "--loops" if val(i).as_deref() == Some("interval") => i += 1,
             "--loops" => {
-                eprintln!("--loops natural (nested loops) is not supported for AArch64 yet");
+                eprintln!(
+                    "--loops natural is not supported for AArch64: loops are intervals closed by a backward branch (--loops interval)"
+                );
                 return ExitCode::from(2);
             }
             _ => {
