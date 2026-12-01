@@ -72,12 +72,8 @@ fn pinned(y: Var, p: &Formula) -> Option<i128> {
 
 /// A callee the call rule takes (the Lean `calleeOk`).
 fn callee_ok(g: &Sig) -> Result<(), String> {
-    if !g.take.is_empty() || !g.give.is_empty() {
-        return Err(
-            "a callee that takes or gives capabilities is not in the AArch64 profile yet".into(),
-        );
-    }
-    for b in &g.borrow {
+    // what the callee gives is not used: without tokens a given range lies in a taken one
+    for b in g.borrow.iter().chain(&g.take) {
         let ok = b.guard == Formula::True
             && matches!(&b.kind, CapKind::Bytes { fields, u8s, heap, .. }
                 if fields.is_empty() && u8s.is_empty() && !heap);
@@ -1287,7 +1283,7 @@ impl Ck<'_> {
         // one is written (`lendsApart`)
         let caps = self.caps.clone();
         let mut lent: Vec<(Lin, Lin, crate::syntax::Mode, usize)> = Vec::new();
-        for b in &g.borrow {
+        for b in g.borrow.iter().chain(&g.take) {
             let CapKind::Bytes {
                 base, len, mode, ..
             } = &b.kind
@@ -1338,6 +1334,18 @@ impl Ck<'_> {
                 );
             };
             lent.push((xb, xl, *mode, i));
+        }
+        // what the callee takes it keeps: from a writable capability we took, not one we
+        // borrowed (the Lean `takesOk`)
+        for (_, _, _, i) in lent.iter().skip(g.borrow.len()) {
+            let rw = matches!(&caps[*i].kind, CapKind::Bytes { mode, .. } if *mode == crate::syntax::Mode::Rw);
+            if !rw || *i < self.sig.borrow.len() {
+                return self.err(
+                    Rule::CallCap,
+                    line,
+                    format!("{what}: a taken range must come from a writable capability this function took (a borrowed one must be given back)"),
+                );
+            }
         }
         for (i, p) in lent.iter().enumerate() {
             for (j, q) in lent.iter().enumerate() {
@@ -2023,9 +2031,6 @@ fn check_fn(
 }
 
 fn profile_sig(sig: &Sig) -> Result<(), String> {
-    if !sig.take.is_empty() || !sig.give.is_empty() {
-        return Err("'take' and 'give' are not in the AArch64 profile yet".into());
-    }
     if sig.frame.is_some() {
         return Err("'frame' is not in the AArch64 profile yet".into());
     }
@@ -2035,6 +2040,21 @@ fn profile_sig(sig: &Sig) -> Result<(), String> {
         }
         if b.out_fields.is_some() {
             return Err("exit fields are not in the AArch64 profile yet".into());
+        }
+    }
+    for t in &sig.take {
+        if !matches!(t.kind, CapKind::Bytes { .. }) {
+            return Err("taken tokens are not in the AArch64 profile yet".into());
+        }
+    }
+    for c in &sig.give {
+        let ok = c.guard == Formula::True
+            && matches!(&c.kind, CapKind::Bytes { fields, u8s, heap, base, len, .. }
+                if fields.is_empty() && u8s.is_empty() && !heap
+                    && base.vars().chain(len.vars())
+                        .all(|v| sig.params.contains(&v) || sig.out_vars.contains(&v)));
+        if !ok {
+            return Err("a given capability is an unguarded byte range without fields, in the parameters and 'out' variables (AArch64 profile)".into());
         }
     }
     Ok(())
@@ -2152,7 +2172,8 @@ fn check_body(
     let fresh = names.len() as u32;
     res.fresh = fresh;
     res.loops = loops.clone();
-    let caps = sig.borrow.clone();
+    // the held capabilities: borrowed, then taken (the Lean `entryCaps`)
+    let caps: Vec<SigCap> = sig.borrow.iter().chain(&sig.take).cloned().collect();
     let mut ck = Ck {
         names,
         sig,
@@ -2211,7 +2232,7 @@ fn check_body(
     let need = needs(f, sig, &annotated, callees);
     let mut inherited: std::collections::BTreeSet<usize> = Default::default();
     let mut base_vars: std::collections::BTreeSet<Var> = Default::default();
-    for c in &sig.borrow {
+    for c in sig.borrow.iter().chain(&sig.take) {
         let mut s = std::collections::BTreeSet::new();
         c.guard.vars(&mut s);
         base_vars.extend(s);
@@ -2375,6 +2396,87 @@ fn ret_out(ck: &mut Ck, s: &Ty, line: usize) -> F<()> {
                 line,
                 format!("the exit constraint {} does not hold", q.display(ck.names)),
             );
+        }
+    }
+    // the given ranges: each inside a taken one, apart where one is written (the Lean
+    // `givesOk`)
+    let ovf = || CheckError {
+        rule: Rule::Syntax,
+        line,
+        msg: "overflow in an index expression".into(),
+        callee: None,
+    };
+    let mut gives: Vec<(Lin, Lin, bool, usize)> = Vec::new();
+    for c in &sig.give {
+        let CapKind::Bytes {
+            base, len, mode, ..
+        } = &c.kind
+        else {
+            unreachable!("profile_sig");
+        };
+        let b = base.subst_all(&th).ok_or_else(ovf)?;
+        let l = len.subst_all(&th).ok_or_else(ovf)?;
+        let e = b.add(&l).ok_or_else(ovf)?;
+        let mut from = None;
+        for (i, t) in sig.take.iter().enumerate() {
+            let CapKind::Bytes {
+                base: tb,
+                len: tl,
+                mode: tm,
+                ..
+            } = &t.kind
+            else {
+                continue;
+            };
+            if !ck.ent(s, &t.guard) {
+                continue;
+            }
+            if *mode == crate::syntax::Mode::Rw && *tm != crate::syntax::Mode::Rw {
+                continue;
+            }
+            let te = tb.add(tl).ok_or_else(ovf)?;
+            let inside = Formula::and(vec![
+                Formula::le(tb, &b).ok_or_else(ovf)?,
+                Formula::le(&e, &te).ok_or_else(ovf)?,
+                Formula::Ge(l.clone()),
+            ]);
+            if ck.ent(s, &inside) {
+                from = Some(i);
+                break;
+            }
+        }
+        let Some(i) = from else {
+            return ck.err(
+                Rule::RetOut,
+                line,
+                format!(
+                    "the given range [{}, {} + {}) is not inside a taken one",
+                    ck.show(&b),
+                    ck.show(&b),
+                    ck.show(&l)
+                ),
+            );
+        };
+        gives.push((b, l, *mode == crate::syntax::Mode::Rw, i));
+    }
+    for (i, p) in gives.iter().enumerate() {
+        for (j, q) in gives.iter().enumerate() {
+            if i == j || p.3 != q.3 || (!p.2 && !q.2) {
+                continue;
+            }
+            let pe = p.0.add(&p.1).ok_or_else(ovf)?;
+            let qe = q.0.add(&q.1).ok_or_else(ovf)?;
+            let apart = Formula::or(vec![
+                Formula::le(&pe, &q.0).ok_or_else(ovf)?,
+                Formula::le(&qe, &p.0).ok_or_else(ovf)?,
+            ]);
+            if !ck.ent(s, &apart) {
+                return ck.err(
+                    Rule::RetOut,
+                    line,
+                    "two given ranges from one taken range, one written, may overlap",
+                );
+            }
         }
     }
     Ok(())

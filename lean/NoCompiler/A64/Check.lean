@@ -729,15 +729,43 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
 def outHeur : STy :=
   { regs := heurRegs { regs := f.sig.outRegs, facts := [] }, facts := [f.sig.post] }
 
-/-- The exit conditions at a point: the `out` registers and the exit constraint hold under an
-    instantiation of the `out` variables. -/
+/-- The `take` clause a `give` clause (its `out` variables instantiated by θ) is carved from:
+    held (guard entailed), writable if the given range is, the range inside it. -/
+def giveFrom (S : Ty) (θ : Subst) (c : Cap) : Option Nat :=
+  match c.kind with
+  | .bytes x =>
+    let b := x.base.subst θ
+    let l := x.len.subst θ
+    (f.sig.take.zipIdx.find? fun (t, _) => f.ent S t.guard && match t.kind with
+      | .bytes y => (x.mode == .ro || y.mode == .rw) &&
+          f.ent S (.and (.le y.base b) (.and (.le (b.add l) (y.base.add y.len)) (.le (.lit 0) l)))
+      | .token _ => false).map (·.2)
+  | .token _ => none
+
+/-- The `give` clauses: each inside a `take` clause, two from the same one apart if either is
+    written. -/
+def givesOk (S : Ty) (θ : Subst) : Bool :=
+  match f.sig.give.mapM (f.giveFrom S θ) with
+  | none => false
+  | some ids =>
+    let gs := (f.sig.give.zip ids).zipIdx
+    gs.all fun ((c, a), i) => gs.all fun ((d, b), j) =>
+      i == j || a != b || (!c.exclusive && !d.exclusive) ||
+      match c.kind, d.kind with
+      | .bytes x, .bytes y => f.ent S (.or
+          (.le ((x.base.subst θ).add (x.len.subst θ)) (y.base.subst θ))
+          (.le ((y.base.subst θ).add (y.len.subst θ)) (x.base.subst θ)))
+      | _, _ => false
+
+/-- The exit conditions at a point: the `out` registers, the exit constraint and the given
+    ranges hold under an instantiation of the `out` variables. -/
 def retOut (S : Ty) : Bool :=
   let θ := (heur S).instantiate f.outHeur f.sig.outVars
   θ.all (fun p => f.sig.outVars.contains p.1) &&
   f.sig.outRegs.all (fun (r, e) => match S.reg r with
     | some v => f.entEqMod S v (e.subst θ)
     | none => false) &&
-  f.ent S (f.sig.post.subst θ)
+  f.ent S (f.sig.post.subst θ) && f.givesOk S θ
 
 /-- The kept registers (x30, x19 to x29, sp) hold their entry values. -/
 def retKept (S : Ty) : Bool :=
@@ -751,12 +779,12 @@ def retOk (S : Ty) : Bool := f.retKept S && f.retOut S
 
 /-! ### Calls -/
 
-/-- A callee the call rule takes: byte ranges borrowed without fields (not heap units),
-    nothing taken or given, its signature scoped, x30 not an argument, no
+/-- A callee the call rule takes: byte ranges borrowed or taken without fields (not heap
+    units), its signature scoped (what it gives is not used: without tokens a given range lies
+    in a taken one, which the caller held already), x30 not an argument, no
     kept register a result. -/
 def calleeOk (g : Sig) : Bool :=
-  g.take.isEmpty && g.give.isEmpty &&
-  g.borrow.all (fun b => b.cap.guard == .tt && match b.cap.kind with
+  g.entryCaps.all (fun c => c.guard == .tt && match c.kind with
     | .bytes x => x.fields.isEmpty && !x.heap
     | .token _ => false) &&
   g.inRegs.all (fun p => p.1 != Reg.x30) &&
@@ -775,6 +803,12 @@ def callArg (S : Ty) (g : Sig) (y : Var) : Option IExpr :=
 
 def callInst (S : Ty) (g : Sig) : Option Subst :=
   g.params.mapM fun y => (callArg S g y).map (y, ·)
+
+/-- What a callee takes it keeps: lent from a writable capability this function took, not from
+    one it borrowed (that one it must give back), as RISC-V's `callHeldOk`. -/
+def takesOk (g : Sig) (ls : List (BytesCap × HCap)) : Bool :=
+  (ls.drop g.borrow.length).all fun p =>
+    p.2.cap.exclusive && !(p.2.origin.any (· < f.sig.borrow.length))
 
 /-- sp at the call is `sp₀ + c`: 16-byte aligned, at or below sp₀, with the callee's stack
     inside ours. -/
@@ -817,7 +851,7 @@ def callOk (k : Nat) (S : Ty) (off : Word) : Bool :=
         | none => false) &&
       f.ent S (g.pre.subst θ) &&
       (match Typed.Fn.lends (f.sty S) g θ with
-       | some ls => Typed.Fn.lendsApart (f.sty S) ls
+       | some ls => Typed.Fn.lendsApart (f.sty S) ls && f.takesOk g ls
        | none => false) &&
       f.edge (some k) (f.afterCall S g θ c) (k + 1)
     | _, _ => false
@@ -838,7 +872,7 @@ def tailOk (k : Nat) (S : Ty) (off : Word) : Bool :=
         | none => false) &&
       f.ent S (g.pre.subst θ) &&
       (match Typed.Fn.lends (f.sty S) g θ with
-       | some ls => Typed.Fn.lendsApart (f.sty S) ls
+       | some ls => Typed.Fn.lendsApart (f.sty S) ls && f.takesOk g ls
        | none => false) &&
       f.retOut (f.afterCall S g θ c)
     | _, _ => false
@@ -866,12 +900,20 @@ def instr (c : Code) (k : Nat) : Bool :=
   | none, _ => true
 
 /-- The signature mentions parameters on entry and parameters and `out` variables on exit, and
-    stays inside this profile: borrowed byte capabilities that come back as they went, nothing
-    taken or given. -/
+    stays inside this profile: borrowed byte capabilities that come back as they went, taken
+    byte capabilities, given byte ranges without fields. -/
 def sigOk : Bool :=
   let σ := f.sig
   let fv (b : BytesCap) := b.base.vars ++ b.len.vars ++ b.fields.flatMap (·.ty.vars)
-  σ.take.isEmpty && σ.give.isEmpty &&
+  -- `take`: byte ranges, as borrowed ones; `give`: unguarded byte ranges without fields, out
+  -- of the taken ones (`givesOk`)
+  σ.take.all (fun t => match t.kind with
+    | .bytes x => (t.guard.vars ++ fv x).all σ.params.contains
+    | .token _ => false) &&
+  σ.give.all (fun c => c.guard == .tt && match c.kind with
+    | .bytes x => x.fields.isEmpty && !x.heap &&
+        (x.base.vars ++ x.len.vars).all (fun y => σ.params.contains y || σ.outVars.contains y)
+    | .token _ => false) &&
   σ.borrow.all (fun b => match b.cap.kind with
     | .bytes x => b.outFields == x.fields && (b.cap.guard.vars ++ fv x).all σ.params.contains
     | .token _ => false) &&

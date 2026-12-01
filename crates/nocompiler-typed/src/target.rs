@@ -100,7 +100,7 @@ impl Target {
     pub fn detect(src: &str) -> Option<Target> {
         const A64: &[&str] = &[
             "ldr", "str", "ldp", "stp", "ldrb", "ldrh", "strb", "strh", "cbz", "cbnz", "tbz",
-            "tbnz", "subs", "adds", "cmp", "cmn", "movz", "movk", "movn", "adrp", "adr", "bl",
+            "tbnz", "subs", "adds", "cmp", "cmn", "movz", "movk", "movn", "adrp", "adr", "b", "bl",
             "blr", "br", "csel", "cset", "csinc", "madd", "msub", "udiv", "sdiv", "lsl", "lsr",
             "asr", "orr", "eor", "ands", "tst", "mvn", "ubfx", "sbfx", "svc",
         ];

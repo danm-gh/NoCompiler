@@ -17,18 +17,17 @@ open NoCompiler.Typed Arm64
 /-! ### The callee profile -/
 
 theorem calleeOk_spec {g : Sig} (h : Fn.calleeOk g = true) :
-    g.take = [] ∧ g.give = [] ∧
-    (∀ b ∈ g.borrow, b.cap.guard = .tt ∧ ∃ x, b.cap.kind = .bytes x ∧ x.fields = [] ∧ x.heap = false) ∧
+    (∀ c ∈ g.entryCaps, c.guard = .tt ∧ ∃ x, c.kind = .bytes x ∧ x.fields = [] ∧ x.heap = false) ∧
     (∀ p ∈ g.inRegs, p.1 ≠ Reg.x30) ∧
     (∀ p ∈ g.outRegs, p.1 ∉ keptRegs ∧ ∀ y ∈ p.2.vars, y ∈ g.params ∨ y ∈ g.outVars) ∧
     (∀ y ∈ g.post.vars, y ∈ g.params ∨ y ∈ g.outVars) ∧
     g.outVars.Nodup ∧ (∀ y ∈ g.outVars, y ∉ g.params) := by
   unfold Fn.calleeOk at h
-  simp only [Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true', List.all_eq_true,
+  simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true,
     List.contains_iff_mem, Bool.or_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq, and_assoc] at h
-  obtain ⟨ht, hg, hb, hi, ho, hp, hn, hov⟩ := h
-  refine ⟨ht, hg, fun b hbm => ?_, hi, fun p hp' => ?_, hp, hn, fun y hy => by simpa using hov y hy⟩
-  · have := hb b hbm
+  obtain ⟨hb, hi, ho, hp, hn, hov⟩ := h
+  refine ⟨fun c hc => ?_, hi, fun p hp' => ?_, hp, hn, fun y hy => by simpa using hov y hy⟩
+  · have := hb c hc
     simp only [beq_iff_eq] at this
     obtain ⟨hgd, hk⟩ := this
     refine ⟨hgd, ?_⟩
@@ -141,9 +140,6 @@ theorem callStack_spec {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
 
 /-! ### The callee's clauses, lent from held capabilities -/
 
-theorem entryCaps_borrow {g : Sig} (ht : g.take = []) : g.entryCaps = g.borrow.map (·.cap) := by
-  simp [Typed.Sig.entryCaps, ht]
-
 /-- Clause `i` of the callee: a byte range without fields, its footprint under the callee's
     valuation the instantiated range, inside a held capability (writable for a written clause). -/
 theorem clause_lent {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
@@ -158,13 +154,10 @@ theorem clause_lent {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
       (x.mode = .rw → ls[i].2.cap.exclusive = true) ∧
       0 ≤ ls[i].1.base.eval ι ∧ 0 ≤ ls[i].1.len.eval ι ∧
       ls[i].1.base.eval ι + ls[i].1.len.eval ι ≤ 2 ^ 64 := by
-  obtain ⟨ht, -, hb, -⟩ := calleeOk_spec hg
+  obtain ⟨hb, -⟩ := calleeOk_spec hg
   obtain ⟨hlen, hget⟩ := Typed.Fn.lends_spec hls
   have hl : i < ls.length := by omega
-  have hmem : g.entryCaps[i] ∈ g.borrow.map (·.cap) := entryCaps_borrow ht ▸ List.getElem_mem hi
-  obtain ⟨b, hbm, hbe⟩ := List.mem_map.1 hmem
-  obtain ⟨hgd, x0, hk0, hf0, hh0⟩ := hb b hbm
-  rw [hbe] at hgd hk0
+  obtain ⟨hgd, x0, hk0, hf0, hh0⟩ := hb _ (List.getElem_mem hi)
   rcases hget i hi hl with ⟨x, hk, he, hlf⟩ | ⟨t, hk, -, -⟩
   · rw [hk0] at hk; cases hk
     obtain ⟨hm, -⟩ := Typed.Fn.lendFrom_spec hlf
@@ -212,7 +205,7 @@ theorem callee_pre {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s1 : Arm64.State} {
           (x.toNat : Int) < (reg E.s0 Reg.sp).toNat + cc)) := by
   have hs := C.sigOk
   have hE := C.caps
-  obtain ⟨-, -, -, hi30, -⟩ := calleeOk_spec hg
+  obtain ⟨-, hi30, -⟩ := calleeOk_spec hg
   obtain ⟨hc0, hcst, -, hsp⟩ := callStack_spec C h hcs
   have hsp1 : ((reg s1 Reg.sp).toNat : Int) = (reg E.s0 Reg.sp).toNat + cc := by
     rw [hregs _ (by decide)]; exact hsp
@@ -421,7 +414,7 @@ theorem Holds.afterCall {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s2 : Arm64.Sta
     Holds f E (f.afterCall S g θ cc) s2 (outVal ι ι' g.outVars (f.freshAt S)) ∧
       ∀ v < f.fresh, outVal ι ι' g.outVars (f.freshAt S) v = ι v := by
   unfold Fn.afterCall
-  obtain ⟨-, -, -, -, hor, hpv, hnd, hov⟩ := calleeOk_spec hg
+  obtain ⟨-, -, hor, hpv, hnd, hov⟩ := calleeOk_spec hg
   obtain ⟨hθk, hθl⟩ := callInst_spec hθ
   have hx : S.maxVar < f.freshAt S := by unfold Fn.freshAt; omega
   have hxf : f.fresh ≤ f.freshAt S := by unfold Fn.freshAt; omega
@@ -634,7 +627,8 @@ theorem call_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
   | none => rw [hls] at hlsok; cases hlsok
   | some ls =>
   rw [hls] at hlsok
-  simp only at hlsok
+  simp only [Bool.and_eq_true] at hlsok
+  replace hlsok := hlsok.1
   obtain ⟨hm1, hv1, hst1, hpc1, hr1, hx1⟩ := bl_fields off s
   obtain ⟨Dg, hmeets, hDg, hapart⟩ := hcall _ (lookup_mem hgl)
   obtain ⟨-, -, -, -, -, -, -, he4, -⟩ := structOk_spec C.struct
@@ -702,7 +696,8 @@ theorem tail_parts {f : Fn} {c : Code} {D : Dom} {T : TokEnv} {ιp : Val} {F : T
   | none => rw [hls] at hlsok; cases hlsok
   | some ls =>
   rw [hls] at hlsok
-  simp only at hlsok
+  simp only [Bool.and_eq_true] at hlsok
+  replace hlsok := hlsok.1
   have hE := env_caps hst hpre0
   have hk := kept_eq hst h hE hkept
   obtain ⟨Dg, hmeets, hDg, -⟩ := hcall _ (lookup_mem hgl)

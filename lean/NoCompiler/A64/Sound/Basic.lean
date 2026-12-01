@@ -113,7 +113,9 @@ theorem cap_congr {T : TokEnv} {ι ι' : Val} {F : TokFp} {c : Cap}
 /-! ### The structural conditions, unpacked -/
 
 theorem sigOk_spec {f : Fn} (h : f.sigOk = true) :
-    f.sig.take = [] ∧ f.sig.give = [] ∧
+    (∀ t ∈ f.sig.take, (∃ x, t.kind = .bytes x) ∧ ∀ y ∈ capVars t, y ∈ f.sig.params) ∧
+    (∀ c ∈ f.sig.give, c.guard = .tt ∧ ∃ x, c.kind = .bytes x ∧ x.fields = [] ∧ x.heap = false ∧
+      ∀ y ∈ x.base.vars ++ x.len.vars, y ∈ f.sig.params ∨ y ∈ f.sig.outVars) ∧
     (∀ b ∈ f.sig.borrow, ∃ x, b.cap.kind = .bytes x ∧ b.outFields = x.fields ∧
       ∀ y ∈ capVars b.cap, y ∈ f.sig.params) ∧
     (∀ p ∈ f.sig.inRegs, ∀ y ∈ p.2.vars, y ∈ f.sig.params) ∧
@@ -125,7 +127,26 @@ theorem sigOk_spec {f : Fn} (h : f.sigOk = true) :
   simp only [Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true', List.all_eq_true,
     List.contains_iff_mem, Bool.or_eq_true, decide_eq_true_eq, and_assoc] at h
   obtain ⟨ht, hg, hb, hi, hpre, ho, hpost, -, hov⟩ := h
-  refine ⟨ht, hg, fun b hbm => ?_, hi, hpre, ho, hpost, fun y hy => ?_⟩
+  refine ⟨fun t htm => ?_, fun c hc => ?_, fun b hbm => ?_, hi, hpre, ho, hpost, fun y hy => ?_⟩
+  · have := ht t htm
+    split at this
+    · rename_i x hx
+      refine ⟨⟨x, hx⟩, fun y hy => ?_⟩
+      unfold capVars at hy; rw [hx] at hy
+      simp only [List.all_eq_true, List.contains_iff_mem] at this
+      exact this y (by simpa using hy)
+    · simp at this
+  · have := hg c hc
+    simp only [beq_iff_eq] at this
+    obtain ⟨hgd, hk⟩ := this
+    refine ⟨hgd, ?_⟩
+    split at hk
+    · rename_i x hx
+      simp only [Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true', List.all_eq_true,
+        Bool.or_eq_true, List.contains_iff_mem] at hk
+      obtain ⟨⟨hf, hh⟩, hv⟩ := hk
+      exact ⟨x, hx, hf, hh, fun y hy => hv y hy⟩
+    · simp at hk
   · have := hb b hbm
     split at this
     · rename_i x hx
@@ -140,14 +161,20 @@ theorem caps_cap (f : Fn) : f.caps.map (·.cap) = f.sig.entryCaps := by
   rw [List.map_map]
   exact List.zipIdx_map_fst 0 _
 
-theorem caps_eq {f : Fn} (h : f.sig.take = []) :
-    ∀ c ∈ f.caps, c.cap ∈ f.sig.borrow.map (·.cap) := by
+theorem caps_mem {f : Fn} : ∀ c ∈ f.caps, c.cap ∈ f.sig.entryCaps := by
   intro c hc
-  unfold Fn.caps at hc
-  obtain ⟨⟨c', i⟩, hm, rfl⟩ := List.mem_map.1 hc
-  have : c' ∈ f.sig.entryCaps := by
-    rw [← List.zipIdx_map_fst 0 f.sig.entryCaps]; exact List.mem_map.2 ⟨_, hm, rfl⟩
-  simpa [Typed.Sig.entryCaps, h] using this
+  rw [← caps_cap f]
+  exact List.mem_map_of_mem hc
+
+/-- The entry capabilities mention only parameters. -/
+theorem entryCaps_params {f : Fn} (h : f.sigOk = true) :
+    ∀ c ∈ f.sig.entryCaps, ∀ y ∈ capVars c, y ∈ f.sig.params := by
+  obtain ⟨ht, -, hb, -⟩ := sigOk_spec h
+  intro c hc y hy
+  rcases List.mem_append.1 hc with hc | hc
+  · obtain ⟨b, hbm, rfl⟩ := List.mem_map.1 hc
+    exact (hb b hbm).choose_spec.2.2 y hy
+  · exact (ht c hc).2 y hy
 
 theorem structOk_spec {f : Fn} (h : f.structOk = true) :
     f.sigOk = true ∧ f.regVar.map (·.1) = keptRegs ∧ f.protectedVars.Nodup ∧
@@ -165,12 +192,8 @@ theorem structOk_spec {f : Fn} (h : f.structOk = true) :
 
 /-- The capabilities mention only parameters. -/
 theorem capVars_params {f : Fn} (h : f.sigOk = true) :
-    ∀ c ∈ f.caps, ∀ y ∈ capVars c.cap, y ∈ f.sig.params := by
-  obtain ⟨ht, -, hb, -⟩ := sigOk_spec h
-  intro c hc y hy
-  obtain ⟨b, hbm, he⟩ := List.mem_map.1 (caps_eq ht c hc)
-  obtain ⟨x, -, -, hv⟩ := hb b hbm
-  exact hv y (he ▸ hy)
+    ∀ c ∈ f.caps, ∀ y ∈ capVars c.cap, y ∈ f.sig.params :=
+  fun c hc => entryCaps_params h c.cap (caps_mem c hc)
 
 theorem param_protected {f : Fn} {x : Var} (h : x ∈ f.sig.params) : x ∈ f.protectedVars :=
   List.mem_append_left _ h
