@@ -89,17 +89,45 @@ nocompiler decompile <binary> <symbol|address|all>
 nocompiler diff /bin/true /bin/false
 ```
 
-## 2. Trust
+## 2. Benchmarks
+
+### 2.1. Memory Safety Verification
+
+We evaluate NoCompiler on compiler-generated machine code from musl libc, verifying memory safety without modifying the original machine instructions.
+
+| Benchmark | Result |
+|---|---:|
+| musl libc (Rust checker) | 23 / 29 functions |
+| musl libc (formally verified Lean checker) | 8 / 29 functions |
+| Median checking time (Rust checker) | 0.4 ms/function |
+| Machine instructions modified | 0 |
+
+### 2.2. Machine-Code Equivalence & AI-Driven Binary Optimization
+
+NoCompiler successfully verifies 42 function pairs across Clang optimization levels and enables formally verified AI-driven binary optimization.
+
+| Function | Clang 15 `-O3` | Clang 23 (tuned) | Sonnet 5.5 | gpt-6.2-sol |
+|---|---:|---:|---:|---:|
+| TFLM `MultiplyByQuantizedMultiplier` | 20 | 18 | 12 (-40%) | **11 (-45%)** |
+| TFLM `RoundingDivideByPOT` | 7 | 7 | **5 (-29%)** | **5 (-29%)** |
+| libfixmath `fix16_mul` | 9 | 9 | 8 (-11%) | **7 (-22%)** |
+| libfixmath `fix16_sadd` | 8 | 7 | 4 (-50%) | **3 (-62%)** |
+| libfixmath `fix16_lerp16` | 9 | 8 | 7 (-22%) | **5 (-44%)** |
+| ESP-DSP `dsps_dp_s8_ansi` | 585 | 404 | 424 (-28%) | **377 (-36%)** |
+
+*Estimated cycles on SiFive U74 using `llvm-mca`. Reductions are relative to Clang 15 `-O3`. All AI-generated rewrites are proved functionally equivalent in Lean 4 under their respective preconditions.*
+
+## 3. Trust
 
 - Trusted: the Lean kernel, the RISC-V semantics in [lean/NoCompiler](lean/NoCompiler), the definition of ⟦σ⟧, the unsafe contracts you assume, and for now the Rust checker.
 - Not trusted: compilers, the assembler, annotation writers, tactics, proof authors.
 - The semantics are tested against llvm-mc, qemu and Sail. They are not proved equal to Sail.
 
-## 3. License
+## 4. License
 
 NoCompiler is licensed under the Apache License 2.0. See [LICENSE](./LICENSE).
 
-## 4. Citation
+## 5. Citation
 
 If you find NoCompiler useful in your research, please cite:
 
