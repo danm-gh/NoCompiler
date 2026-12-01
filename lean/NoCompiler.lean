@@ -67,3 +67,4 @@ import NoCompiler.Rel.DagNSound
 import NoCompiler.Rel.DagNNorm
 import NoCompiler.Rel.DagNRun
 import NoCompiler.Rel.BvEquiv
+import NoCompiler.Rel.DagSig

@@ -148,8 +148,13 @@ def dSh (ds : DS) (op : ShOp) (x : Lin) (n : Nat) : DS × Lin :=
 
 /-! ## Memory -/
 
-/-- A region: the `len` bytes from register `r` (at the entry) plus `off`. -/
-abbrev Region := Nat × Word × Nat
+/-- A region: the `len` bytes from register `r` (at the entry) plus `off`, and whether it may
+    be written. Only pairs with a writable member must be disjoint (`RegionsOk`): two read-only
+    regions may alias, as two read-only capabilities of a signature may. -/
+abbrev Region := Nat × Word × Nat × Bool
+
+/-- Whether region `i` is writable (false when there is none). -/
+def wrOf (R : List Region) (i : Nat) : Bool := (R[i]?.map (·.2.2.2)).getD false
 
 /-- The address `a` as `entry r + k`: the register and `k`. -/
 def baseOf (T : Array Atom) (a : Lin) : Option (Nat × Word) :=
@@ -164,7 +169,7 @@ def baseOf (T : Array Atom) (a : Lin) : Option (Nat × Word) :=
 
 /-- The region (by index) the `n` bytes at `entry r + k` lie in. -/
 def regionOf (R : List Region) (r : Nat) (k : Word) (n : Nat) : Option Nat :=
-  R.findIdx? fun (r', off, len) => r' == r && decide ((k - off).toNat + n ≤ len)
+  R.findIdx? fun (r', off, len, _) => r' == r && decide ((k - off).toNat + n ≤ len)
 
 /-- The `n` bytes at `a` miss the `w` bytes at `b`. -/
 def misses (T : Array Atom) (R : List Region) (a : Lin) (n : Nat) (b : Lin) (w : Nat) : Bool :=
@@ -172,7 +177,7 @@ def misses (T : Array Atom) (R : List Region) (a : Lin) (n : Nat) (b : Lin) (w :
     match baseOf T a, baseOf T b with
     | some (ra, ka), some (rb, kb) =>
       match regionOf R ra ka n, regionOf R rb kb w with
-      | some i, some j => i != j
+      | some i, some j => i != j && (wrOf R i || wrOf R j)
       | _, _ => false
     | _, _ => false
 
@@ -297,10 +302,15 @@ def dagCheck (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Wor
 /-! ## The precondition -/
 
 def inRegion (s : State) (g : Region) (x : Word) : Prop :=
-  (x - (regN s g.1 + g.2.1)).toNat < g.2.2
+  (x - (regN s g.1 + g.2.1)).toNat < g.2.2.1
 
-/-- The declared regions are pairwise disjoint on the entry state. -/
+/-- The declared regions are disjoint on the entry state, pairwise among the pairs with a
+    writable member (two read-only regions may overlap). -/
 def RegionsOk (R : List Region) (s : State) : Prop :=
-  ∀ i j (hi : i < R.length) (hj : j < R.length), i ≠ j → ∀ x, inRegion s R[i] x → ¬ inRegion s R[j] x
+  ∀ i j (hi : i < R.length) (hj : j < R.length), i ≠ j → (R[i].2.2.2 || R[j].2.2.2) = true →
+    ∀ x, inRegion s R[i] x → ¬ inRegion s R[j] x
+
+theorem wrOf_eq {R : List Region} {i : Nat} (hi : i < R.length) : wrOf R i = R[i].2.2.2 := by
+  simp [wrOf, List.getElem?_eq_getElem hi]
 
 end NoCompiler.Rel.Dag
