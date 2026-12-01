@@ -52,8 +52,6 @@ A finished run $`\mathrm{Run}(c, D, s, s')`$ is the least relation where a final
 \frac{s.pc \in D \quad \mathrm{Step}(c,\top,s,s_1) \quad \mathrm{Run}(c,D,s_1,s')}{\mathrm{Run}(c,D,s,s')}
 ```
 
-Note what is *not* here: no termination requirement and no memory permission. Those are the type checker's job (Section 2.4).
-
 ### 2.2. What the Caller Can Observe
 
 Two functions are interchangeable if no caller can tell them apart. An observation $`o = (\mathit{outs}, \mathit{zone})`$ names the result registers (e.g. `a0`) and how many stack bytes below the entry `sp` are scratch. Writing $`S_z(s_0)`$ for those $`z`$ bytes:
@@ -66,11 +64,11 @@ Two functions are interchangeable if no caller can tell them apart. An observati
 \end{aligned}
 ```
 
-Everything else may differ: scratch registers, dead stack frames, and of course the number of instructions executed. That last freedom is the whole point.
+Everything else may differ, including scratch registers, dead stack frames, and of course the number of instructions executed. That last freedom is the whole point.
 
 ### 2.3. Partial Equivalence
 
-Now the statement itself. Both functions start from **the same state**, with only the program counter changed, which is exactly what replacing one function with the other at a call site means:
+More formally we say partial equivalence holds between two binaries satisfy the following condition:
 
 ```math
 \begin{aligned}
@@ -88,8 +86,6 @@ graph TD
     S2 -->|"Run rewrite cR"| R["Final state sR"]
     L ---|"ObsEq: same results, same memory, same trace"| R
 ```
-
-This is in Lean as `PartialEquiv` in `lean/NoCompiler/Rel/Spec.lean`, next to the machine model.
 
 ### 2.4. From Partial to Total: Reusing the Type Checker
 
@@ -109,8 +105,6 @@ graph TD
     B["Type checker: Meets(cR)"] --> D
     C["Relational checker: PE(cL, cR, Pre, o)"] --> D
 ```
-
-One more guard: a rewrite cannot "prove" itself equivalent by quietly demanding more of its caller. When the rewrite's signature asks no more than the original's, the equivalence holds on *every* input of the original (`sigWeaker_sound`, `equiv_of_sig_left`).
 
 ## 3. Preconditions: Where `-O3` Leaves Room
 
@@ -204,7 +198,7 @@ graph TD
     B -->|"counterexample"| A
 ```
 
-The SMT solvers only search. No theorem depends on them.
+The SMT solvers only search, and no theorem depends on them.
 
 ### 4.2. Branchy Code: Path Pairs and Bit-Vectors
 
@@ -312,4 +306,4 @@ Rather than asking whether we can trust AI-generated machine code, we should bui
 
 - GitHub: https://github.com/h5i-dev/NoCompiler
 - Website: https://nocompiler.dev/
-- Paper: `docs/paper/nocompiler-equivalence-paper.pdf` in the repository
+- Paper: https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf
