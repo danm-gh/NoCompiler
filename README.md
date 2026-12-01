@@ -19,7 +19,7 @@ NoCompiler is a typed RISC-V assembly language for statically verifying memory s
 - **Standard toolchain compatibility:** Supports standard RISC-V assemblers and the LP64 calling convention.
 - **Verifiable compilation target:** Auto-generates typed RISC-V assembly from supported Rust and C/C++ functions.
 
-The grammar is in [docs/typed/syntax.md](docs/typed/syntax.md). Our papers cover [memory safety](https://nocompiler.dev/paper/nocompiler-memory-paper.pdf) and [functional equivalence & AI-driven binary optimization](https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf).
+The grammar is in [docs/typed/syntax.md](docs/typed/syntax.md). Our work-in-progress papers cover [memory safety](https://nocompiler.dev/paper/nocompiler-memory-paper.pdf) and [functional equivalence & AI-driven binary optimization](https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf).
 
 ```asm
 #: fn sum [ρ, n]
