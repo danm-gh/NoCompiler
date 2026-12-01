@@ -146,6 +146,18 @@ Rust:
   `STy.ent`/`entEqMod` とその健全性 (証明書検査込み)、`HasInt` の補題群 (`Sound/Word`)、置換の補題。
   RISC-V 側のファイルは変更していない。
 
+- 2026-12-01: 規則の一般化 (追えないオペランド・フラグは拒否せず健全な既定へ。`addSubImm` の未知オペランド、`cbz` の未追跡
+  レジスタ、`b.cond` の未知フラグ/未対応条件)。証明も更新済み。
+- 2026-12-01: **M1 の Rust 側と CLI 統合完了**。
+  - `crates/nocompiler-typed/src/target.rs`: `Target { Riscv64, Aarch64 }`。レジスタ名、呼出規約で固定のレジスタ、ELF `e_machine`、
+    テキストからの自動判別。`syntax::parse_annot_for` / `sig::resolve_for` がターゲットを取る (RISC-V の既定動作は不変)。
+  - `src/a64/{parse,check,export,cli}.rs`: テキスト前段 (`//` と行頭 `#` はコメント、`#:` は注釈)、Lean の `succs`/`retOk` と
+    一対一の推論 (`freshAt` の番号付けも同じ)、Lean 記録の書き出し、`check` の CLI (RISC-V と同じ出力形式とフラグ。未対応フラグは名前を出して拒否)。
+  - `nocompiler safe check FILE.s` は `--target` / `--image` の ELF ヘッダ / テキストから判別して振り分け。
+  - `nocompiler safe prove FILE.s` は AArch64 なら `--target=aarch64-unknown-elf` で組み立て・リンクし、同じく関数ごとに
+    `decide +kernel` で証明。`examples/typed/a64/sum.s` は `proved` (1.3 秒, 標準公理のみ)。RISC-V の sum も従来どおり `proved`。
+  - `cargo test --release -p nocompiler-typed` 全 green、clippy 警告なし。
+
 ### 3.1 overfit 監査 (2026-12-01, コミット a94a9df 時点の A64/Check.lean)
 
 example 名や sum 固有の定数は無い。ただし命令の形が狭く、sum で使う形だけ受理していた:
@@ -155,6 +167,18 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 - ループは入れ子なし (区間が互いに素)。
 対応: 健全性証明 (A64/Sound) を今の規則で通したあと、上の各クラスを「正確 / 既定」の二段で一般化し、
 `tests/typed/corpus` の RISC-V 例の AArch64 版と clang -O0/-O2 出力で確かめる (進捗に記録)。
+
+### 3.2 次の作業 (M2, 優先順)
+
+1. 純粋なデータ処理命令の一般規則: 1 レジスタを書くだけの命令 (論理演算、シフト、ビットフィールド、乗算、除算、条件選択など) は
+   既定で「任意の 64 ビット語」(フラグを書くものはフラグ不明)。線形に追える形 (lsl 即値 = 定数倍、mul 定数など) は正確に。
+2. `subs`/`cmp` のフラグに対する全条件 (符号なし CS/CC/HI/LS、符号付き GE/LT/GT/LE): 代表元 (RISC-V の urep/srep と同じ考え方)。
+3. 32 ビット形 (`w` レジスタ): 結果は 2^32 未満で、追える場合は 2^32 を法として合同。
+4. 幅の狭いロード (ldrb/ldrh/ldr w/ldrs*) とレジスタオフセット (`[xn, xm, lsl #k]`)。
+5. ストア (rw ケイパビリティ)、フレーム (sp の上下と退避スロット)、呼び出し (bl と呼び出し先の契約)、入れ子ループ。
+   いずれも Holds の「メモリ不変」を外す必要があり、RISC-V の Inv と同じ形 (ケイパビリティごとの状態) に寄せる。
+6. 証明書モード (`certs := .table`) と `--certs` (大きな関数で kernel の探索を避ける)。
+7. RISC-V 側の `Reach`/`Exec` を `Core` のインスタンスに置き換え、Sem を機械ビューで共通化 (ISA 非依存化の本体)。
 
 ## 4. 未解決事項
 
