@@ -95,7 +95,7 @@ nocompiler diff /bin/true /bin/false
 
 <p align="center"><img src="media/bench-memory-safety.gif" alt="musl libc: Rust checker verifies 23/29 functions, Lean checker 8/29" width="800"></p>
 
-**Machine-Code Equivalence & AI-Driven Optimization:** AI agents can optimize machine code beyond `-O3`, cutting estimated cycles by up to 62% (40% on average), and NoCompiler formally proves each rewrite equivalent to the original.
+**Machine-Code Equivalence & AI-Driven Optimization:** AI agents can optimize machine code beyond `-O3`, cutting estimated cycles by up to 62%, and NoCompiler formally proves each rewrite equivalent to the original.
 
 <p align="center"><img src="media/bench-equivalence.gif" alt="Estimated cycles relative to Clang 15 -O3 for six functions; AI-generated rewrites are up to 62% faster and proved equivalent in Lean 4" width="800"></p>
 
