@@ -6,7 +6,7 @@
 #   crates/nocompiler-rel/tests/fiat.sh            (from anywhere; builds the release binary)
 #
 # FIAT_LEAN=1 also has Lean check the lemmas' claimed proofs (--lean-check), and proves some
-# pairs as Lean theorems with `nocompiler-rel prove` (relcheck.py's engine; one Lean job at a time,
+# pairs as Lean theorems with `nocompiler-rel prove` (the engine of nocompiler equiv prove; one Lean job at a time,
 # REL_MEM cap).
 # SMT: nocompiler-rel races z3 and Bitwuzla (whichever are installed); REL_Z3=CMD overrides.
 #
@@ -101,9 +101,9 @@ thm() { # left right function [relcheck args…]
     t0=$(date +%s.%N)
     out=$(timeout "$LIM" "$BIN" prove "$left:$fn" "$right:$fn" --outs '' "$@" 2>&1 | tail -1)
     t1=$(date +%s.%N)
-    got=$(printf '%s' "$out" | python3 -c 'import json,sys
-try: print(json.loads(sys.stdin.read()).get("verdict"))
-except Exception: print("error")')
+    # prove prints one line of JSON; its "verdict" (no verdict: an error)
+    got=$(printf '%s' "$out" | grep -o '"verdict": *"[^"]*"' | head -1 | sed 's/.*: *"\(.*\)"/\1/')
+    got=${got:-error}
     printf '%-8s %-14s vs %-14s %-9s %6.2fs (Lean theorem)\n' "$([ "$got" = accept ] && echo ok || echo FAIL)" \
         "$(basename "$left")" "$(basename "$right")" "$got" "$(echo "$t1 - $t0" | bc)"
     if [ "$got" = accept ]; then record 1; else record 0; echo "$out" | cut -c1-300; fi

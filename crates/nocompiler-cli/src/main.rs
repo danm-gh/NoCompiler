@@ -1,6 +1,7 @@
-//! The `nocompiler` command line: the binary analysis toolkit (`info`, `funcs`,
-//! `disasm`, `decompile`, `diff`, `xrefs`, `repl`, ...). The typed RISC-V checker
-//! is its own binary, `nocompiler-typed` (crates/nocompiler-typed).
+//! The `nocompiler` command line. Verification: `safe` (memory safety of typed RISC-V
+//! assembly, crates/nocompiler-typed), `equiv` (equivalence of two functions,
+//! crates/nocompiler-rel) and `verify` (both, proved in Lean 4). And the binary analysis
+//! toolkit: `info`, `funcs`, `disasm`, `decompile`, `diff`, `xrefs`, `repl`, ...
 //!
 //! A thin client: it parses arguments, calls the libraries, and prints. Every
 //! toolkit command takes `--json`, and the JSON is the same facts the text
@@ -51,8 +52,11 @@ mod exit {
 #[command(
     name = "nocompiler",
     version,
-    about = "nocompiler: a binary analysis toolkit (the typed RISC-V checker is nocompiler-typed)",
-    long_about = "The binary analysis toolkit (docs/toolkit/): load a binary, recover functions, \
+    about = "nocompiler: memory safety and equivalence of RISC-V machine code, proved in Lean 4 (safe, equiv, verify); and a binary analysis toolkit",
+    long_about = "Verification: `safe` checks typed RISC-V assembly for memory safety, `equiv` \
+                  checks or proves two functions equivalent, `verify` proves a rewrite safe and \
+                  equivalent in Lean 4 (docs/typed/).\n\n\
+                  The binary analysis toolkit (docs/toolkit/): load a binary, recover functions, \
                   disassemble, decompile and diff, and report what was found and why. \
                   Nothing the toolkit computes is an input to a proof.\n\n\
                   Exit codes: 0 ok; 1 nothing was found; 2 bad usage; 3 bad input."
@@ -105,7 +109,7 @@ pub struct Common {
 #[derive(Subcommand)]
 pub enum Command {
     /// Memory safety of typed RISC-V assembly (the type checker): `safe check FILE.s`,
-    /// `safe link FILE.s...`, `safe check FILE.s --image LINKED.elf --prove` for the Lean theorem.
+    /// `safe link FILE.s...`, `safe prove FILE.s[:fn,...]` for kernel-checked Lean theorems.
     #[command(disable_help_flag = true)]
     Safe {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
@@ -713,6 +717,10 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     // the verification commands have command lines of their own (nocompiler-typed, nocompiler-rel)
     match &cli.command {
+        // `safe prove`: kernel proofs of the verdicts (nocompiler-rel builds the linked images)
+        Command::Safe { args } if args.first().is_some_and(|a| a == "prove") => {
+            return nocompiler_rel::kernel::main(&args[1..]);
+        }
         Command::Safe { args } => return nocompiler_typed::cli::run(args.clone()),
         Command::Equiv { args } => return nocompiler_rel::cli::run(args.clone()),
         Command::Verify { args } => {

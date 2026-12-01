@@ -628,7 +628,7 @@ The Rust regression at 2a00c908 came from 3ee59fd6's xor-then-mask facts in the 
 
 ### Kernel-checked (2026-11-24T04:02Z, pinned to f2cb56f1, agent T)
 
-Each function Lean accepts on the linked image, as a theorem: `theorem chk_f : fn_f.check code = true := by decide +kernel` on the linked `.text` (`lean/scripts/kernelcheck.py`, one Lean process at a time under `systemd-run -p MemoryMax=8G`), then `#print axioms`. With `Fn.check_sound` each is `Meets` for the function, its callees' signatures assumed. Proved means only propext, Classical.choice and Quot.sound; nothing uses native_decide.
+Each function Lean accepts on the linked image, as a theorem: `theorem chk_f : fn_f.check code = true := by decide +kernel` on the linked `.text` (`nocompiler safe prove`, one Lean process at a time under `systemd-run -p MemoryMax=8G`), then `#print axioms`. With `Fn.check_sound` each is `Meets` for the function, its callees' signatures assumed. Proved means only propext, Classical.choice and Quot.sound; nothing uses native_decide.
 
 | file | function | kernel-checked | time (s) | peak memory (GB) |
 |------|----------|----------------|----------|------------------|

@@ -7,7 +7,7 @@
 #
 #   crates/nocompiler-rel/tests/tflm.sh
 #
-# TFLM_LEAN=1 also has `nocompiler-rel prove --bv` (relcheck.py's engine) prove each pair in Lean (symbolic execution of both ELFs,
+# TFLM_LEAN=1 also has `nocompiler-rel prove --bv` (the engine of nocompiler equiv prove) prove each pair in Lean (symbolic execution of both ELFs,
 # then bv_decide per pair of paths, Rel/BvEquiv.lean): a theorem for the equal pairs, none for the
 # others. One Lean job at a time, under REL_MEM (8G).
 #
@@ -65,9 +65,8 @@ case_() {
     budget "$LEAN_CASE" "$l vs $r (Lean theorem)" || return
     t0=$(date +%s.%N)
     th=$(timeout "$LIM" "$BIN" prove "$EX/$l:$fn" "$EX/$r:$fn" --outs a0 --bv "$@" 2>&1 | tail -1 |
-      python3 -c 'import json,sys
-try: print(json.loads(sys.stdin.read()).get("verdict"))
-except Exception: print("error")')
+      grep -o '"verdict": *"[^"]*"' | head -1 | sed 's/.*: *"\(.*\)"/\1/')
+    th=${th:-error}
     t1=$(date +%s.%N)
     local twant=reject; [ $want = equal ] && twant=accept
     printf "%-4s %-18s vs %-22s %-9s %5.1fs  (Lean theorem)\n" "$([ "$th" = $twant ] && echo ok || echo FAIL)" "$l" "$r" "$th" "$(echo "$t1 - $t0" | bc)"

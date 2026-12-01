@@ -1,6 +1,6 @@
 # Development infrastructure
 
-`nocompiler`, the binary analysis toolkit nocompiler started as: ELF, PE/COFF and Mach-O
+The binary analysis toolkit nocompiler started as (the toolkit commands of `nocompiler`): ELF, PE/COFF and Mach-O
 loaders, x86-64 and AArch64 decoders, a SLEIGH runtime, an IR with lifters,
 function and CFG recovery, a decompiler to C, a binary differ and an
 annotation log that merges in git. It is used to look at binaries while

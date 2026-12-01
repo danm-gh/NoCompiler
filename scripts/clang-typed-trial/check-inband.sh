@@ -22,8 +22,7 @@ done
 grep -q 'mem-bounds' "$artifacts/neg_byte_field_unchecked.log"
 grep -q 'wrap: REJECTED.*call-cap' "$artifacts/neg_byte_field_wrap.log"
 grep -q "a 'u8' field is only allowed on a read-only capability" "$artifacts/neg_byte_field_rw.log"
-LD_LLD=${LD_LLD:-$(command -v ld.lld || command -v ld.lld-20)} \
-    python3 lean/scripts/kernelcheck.py --checker "$checker" --out "$artifacts/kernel.jsonl" \
+"${NOCOMPILER:-target/release/nocompiler}" safe prove --out "$artifacts/kernel.jsonl" \
     "$corpus/pos_byte_field.s" > /dev/null
 for fn in rd caller wrap; do
     jq -e --arg fn "$fn" 'select(.function == $fn) | .result == "proved" and

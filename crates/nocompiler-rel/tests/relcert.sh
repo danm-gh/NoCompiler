@@ -1,108 +1,112 @@
 #!/usr/bin/env bash
-# The Rust port of lean/scripts/relcert.py (`nocompiler-rel cert`, src/relcert.rs) against the
-# Python original, output for output:
-#   * Lean `Cert` terms -> text, on the cert.lean files relcheck runs left (RELCERT_CORPUS, default
-#     /tmp/relcheck-*/cert.lean) and on certificates generated here;
-#   * text -> Lean, on that text, on examples/rel/copysum.rel, and on `nocompiler-rel infer`'s
-#     candidates for the examples/rel pairs (with the pairs' labels);
-#   * explain (Lean terms in a rejection reason as text).
-# No Lean job. Exit 1 on any difference.
-# Budgets: each nocompiler-rel call REL_CASE_SECS (default 60; over it counts as a difference),
-# the whole suite REL_SUITE_SECS (default 300).
+# The certificate format (`nocompiler-rel cert`, src/relcert.rs): conversions between the text
+# notation and Lean `Cert` terms are consistent.
+#   * on examples/rel/copysum.rel and on every candidate `nocompiler-rel infer` proposes for the
+#     examples/rel pairs (with the pairs' labels): text -> Lean -> text -> Lean reaches a fixed
+#     point (the second Lean term is the first, the second text is the first text printed back);
+#   * the same on the cert.lean files relcheck runs leave (RELCERT_CORPUS), read as text first;
+#   * explain turns a Lean term back into the notation;
+#   * malformed text is refused.
+# No Lean job. Exit 1 on any failure.
+# Budgets: each nocompiler-rel call REL_CASE_SECS (default 60), the whole suite REL_SUITE_SECS
+# (default 300).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 BIN=$ROOT/target/release/nocompiler-rel
 (cd "$ROOT" && cargo build --release -q -p nocompiler-rel) || exit 2
+command -v jq > /dev/null || { echo "relcert: jq is missing" >&2; exit 2; }
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-timeout "${REL_SUITE_SECS:-300}" python3 - "$ROOT" "$BIN" "$TMP" <<'PY'
-import glob, json, os, subprocess, sys
-root, rel, tmp = sys.argv[1:4]
-CASE = int(os.environ.get("REL_CASE_SECS", "60"))
+CASE=${REL_CASE_SECS:-60}
+END=$((SECONDS + ${REL_SUITE_SECS:-300}))
+ok=0
+bad=0
+fail() { bad=$((bad + 1)); echo "FAIL $*"; }
 
-def run(args, **kw):
-    """subprocess.run under the per-case budget; a timeout is an exit status 124 with no output"""
-    try:
-        return subprocess.run(args, capture_output=True, text=True, timeout=CASE, **kw)
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(args, 124, "", f"over the {CASE}s case budget")
-sys.path.insert(0, os.path.join(root, "lean/scripts"))
-import relcert
-ok = bad = 0
+# cert MODE FILE [LABELS_L LABELS_R]: nocompiler-rel cert under the case budget
+cert() {
+    local mode=$1 f=$2
+    shift 2
+    local args=()
+    [ $# -eq 2 ] && args=(--labels-left "$1" --labels-right "$2")
+    timeout "$CASE" "$BIN" cert "$mode" "$f" "${args[@]}"
+}
 
-def rust(mode, text, ll=None, lr=None):
-    f = os.path.join(tmp, "in.txt")
-    open(f, "w").write(text)
-    args = [rel, "cert", mode, f]
-    for flag, labs in (("--labels-left", ll), ("--labels-right", lr)):
-        if labs is not None:
-            g = os.path.join(tmp, flag + ".json")
-            json.dump(labs, open(g, "w"))
-            args += [flag, g]
-    r = run(args)
-    if r.returncode == 0 and mode == "to-lean":
-        return ("ok", r.stdout.rstrip("\n"))  # the CLI ends its line; text_to_cert's value does not
-    return ("ok", r.stdout) if r.returncode == 0 else ("err", r.stderr.strip().splitlines()[-1] if r.stderr.strip() else "")
+# roundtrip NAME TEXTFILE [LABELS_L LABELS_R]
+roundtrip() {
+    local name=$1 t=$2
+    shift 2
+    local d=$TMP/rt
+    rm -rf "$d"; mkdir -p "$d"
+    if ! cert to-lean "$t" "$@" > "$d/l1" 2> "$d/err"; then
+        fail "$name: to-lean: $(tail -1 "$d/err")"; return
+    fi
+    if ! cert to-text "$d/l1" "$@" > "$d/t2" 2> "$d/err"; then
+        fail "$name: to-text: $(tail -1 "$d/err")"; return
+    fi
+    if ! cert to-lean "$d/t2" "$@" > "$d/l2" 2> "$d/err"; then
+        fail "$name: to-lean (printed back): $(tail -1 "$d/err")"; return
+    fi
+    cert to-text "$d/l2" "$@" > "$d/t3" 2> /dev/null
+    if ! cmp -s "$d/l1" "$d/l2"; then
+        fail "$name: the Lean term changes through text"; diff "$d/l1" "$d/l2" | head -4; return
+    fi
+    if ! cmp -s "$d/t2" "$d/t3"; then
+        fail "$name: the text is not printed back the same"; diff "$d/t2" "$d/t3" | head -4; return
+    fi
+    # explain: the term's first line in the notation (any output, no error)
+    if ! head -1 "$d/l1" | timeout "$CASE" "$BIN" cert explain /dev/stdin > /dev/null 2>&1; then
+        fail "$name: explain"; return
+    fi
+    ok=$((ok + 1))
+}
 
-def py(f, *a):
-    try:
-        return ("ok", f(*a))
-    except Exception as e:  # noqa: BLE001
-        return ("err", str(e))
+pairs="sum.s:sum_endptr.s sum.s:sum_spill.s sum.s:sum_wrong.s alias_l.s:alias_r.s
+copysum_l.s:copysum_r.s sumalign_l.s:sumalign_r.s diamonds_l.s:diamonds_r.s"
+for p in $pairs; do
+    [ $SECONDS -lt $END ] || { fail "suite budget (${REL_SUITE_SECS:-300}s) used up"; break; }
+    l=${p%%:*} r=${p##*:}
+    d=$TMP/${l%.s}~${r%.s}
+    mkdir -p "$d"
+    # the sides (images, labels) without running a checker
+    j=$(timeout "$CASE" "$BIN" prove "$ROOT/examples/rel/$l" "$ROOT/examples/rel/$r" --keep "$d/keep" \
+        --no-dag --sides 2> /dev/null | tail -1)
+    if ! printf '%s' "$j" | jq -e '.sides' > /dev/null 2>&1; then
+        fail "$l ~ $r: no sides"; continue
+    fi
+    printf '%s' "$j" | jq '.sides.L.labels' > "$d/ll.json"
+    printf '%s' "$j" | jq '.sides.R.labels' > "$d/lr.json"
+    side() { printf '%s' "$j" | jq -r ".sides.$1 | \"\(.elf):\(.entry):\(.size)\"" |
+        awk -F: '{ printf "%s:0x%x:0x%x\n", $1, $2, $3 }'; }
+    if [ "$l" = copysum_l.s ]; then
+        roundtrip copysum.rel "$ROOT/examples/rel/copysum.rel" "$d/ll.json" "$d/lr.json"
+    fi
+    timeout "$CASE" "$BIN" infer --left "$(side L)" --right "$(side R)" --outs 10 --zone 0 \
+        > "$d/infer.txt" 2> /dev/null
+    # candidates are separated by lines `---`
+    awk -v d="$d" 'BEGIN { k = 0; f = d "/cand0.txt" } /^---$/ { k++; f = d "/cand" k ".txt"; next }
+        { print > f }' "$d/infer.txt"
+    for c in "$d"/cand*.txt; do
+        [ -s "$c" ] && grep -q '[^[:space:]]' "$c" || continue
+        roundtrip "infer $l~$r #$(basename "$c" .txt | tr -dc 0-9)" "$c" "$d/ll.json" "$d/lr.json"
+    done
+done
 
-def same(what, p, r):
-    global ok, bad
-    # both fail, or both succeed with the same output
-    if (p[0] == r[0] == "err") or p == r:
-        ok += 1
-        return True
-    bad += 1
-    print(f"DIFF {what}\n  python: {str(p)[:400]}\n  rust:   {str(r)[:400]}")
-    return False
+# the cert.lean files relcheck runs leave (RELCERT_CORPUS, default /tmp/relcheck-*/cert.lean, at
+# most 50): Lean -> text, then the round trip
+n=0
+for f in ${RELCERT_CORPUS:-/tmp/relcheck-*/cert.lean}; do
+    [ -f "$f" ] && [ $n -lt 50 ] && [ $SECONDS -lt $END ] || continue
+    n=$((n + 1))
+    if ! cert to-text "$f" > "$TMP/corpus.txt" 2> "$TMP/err"; then
+        fail "to-text $f: $(tail -1 "$TMP/err")"; continue
+    fi
+    roundtrip "$f" "$TMP/corpus.txt"
+done
 
-# 1. Lean -> text (and back), on the corpus
-corpus = sorted(glob.glob(os.environ.get("RELCERT_CORPUS", "/tmp/relcheck-*/cert.lean")))
-for f in corpus:
-    src = open(f).read()
-    p = py(relcert.cert_to_text, src)
-    if not same(f"to-text {f}", p, rust("to-text", src)):
-        continue
-    if p[0] == "ok":
-        same(f"to-lean (from {f})", py(relcert.text_to_cert, p[1]), rust("to-lean", p[1]))
-    for line in src.splitlines()[:3]:
-        same(f"explain {f}", py(relcert.explain_text, line), ("ok", rust("explain", line + "\n")[1].rstrip("\n")))
+# malformed text is refused
+printf 'cut L .nowhere R .nowhere\n  L a0 = (\n' > "$TMP/bad.txt"
+if cert to-lean "$TMP/bad.txt" > /dev/null 2>&1; then fail "malformed text accepted"; else ok=$((ok + 1)); fi
 
-# 2. text -> Lean with labels: copysum.rel and inference's candidates for the example pairs
-pairs = [("sum.s", "sum_endptr.s"), ("sum.s", "sum_spill.s"), ("sum.s", "sum_wrong.s"),
-         ("alias_l.s", "alias_r.s"), ("copysum_l.s", "copysum_r.s"), ("sumalign_l.s", "sumalign_r.s"),
-         ("diamonds_l.s", "diamonds_r.s")]
-for l, r in pairs:
-    d = os.path.join(tmp, l + r)
-    os.makedirs(d, exist_ok=True)
-    # the sides (labels, images) without running a checker: prove's hand-over mode
-    out = run([rel, "prove", f"{root}/examples/rel/{l}", f"{root}/examples/rel/{r}", "--keep", d, "--no-dag"],
-              env={**os.environ, "REL_PROVE_HANDOFF": "1"}).stdout.strip().splitlines()
-    if not out:
-        continue
-    j = json.loads(out[-1])
-    if "sides" not in j:
-        continue
-    L, R = j["sides"]["L"], j["sides"]["R"]
-    ll, lr = L["labels"], R["labels"]
-    texts = []
-    if l == "copysum_l.s":
-        texts.append(("copysum.rel", open(f"{root}/examples/rel/copysum.rel").read()))
-    inf = run([rel, "infer", "--left", f"{L['elf']}:{L['entry']:#x}:{L['size']:#x}",
-              "--right", f"{R['elf']}:{R['entry']:#x}:{R['size']:#x}", "--outs", "10", "--zone", "0"]).stdout
-    texts += [(f"infer {l}~{r} #{k}", t) for k, t in enumerate(x for x in inf.split("---\n") if x.strip())]
-    for name, t in texts:
-        p = py(relcert.text_to_cert, t, [10], 0, ll, lr)
-        # the Rust CLI takes outs/zone from the text (defaults [10], 0), as here
-        same(f"to-lean {name}", p, rust("to-lean", t, ll, lr))
-        if p[0] == "ok":
-            # and the Lean term printed back as text, with labels
-            same(f"to-text {name}", py(relcert.cert_to_text, p[1], ll, lr), rust("to-text", p[1], ll, lr))
-
-print(f"relcert: {ok} same, {bad} different")
-sys.exit(1 if bad else 0)
-PY
+echo "relcert: $ok ok, $bad failed in ${SECONDS}s"
+[ $bad -eq 0 ]

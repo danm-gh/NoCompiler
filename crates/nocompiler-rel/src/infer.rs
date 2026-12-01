@@ -6,7 +6,7 @@
 //! visits are paired. Each register is then written as an affine combination, modulo 2^64, of
 //! the entry registers and of the cut's variables (`linalg`); a register that is none becomes a
 //! variable, the counters first. Candidate facts are the comparisons true in every sample. The
-//! result is the text notation of `lean/scripts/relcert.py`; the Lean checker decides (after
+//! result is the text notation of `src/relcert.rs`; the Lean checker decides (after
 //! dropping the facts that are not inductive).
 
 use crate::emu::{Code, Mark, Mem, State, Stop};
