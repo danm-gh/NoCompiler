@@ -14,7 +14,8 @@ theorem condInfo_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     (hst : f.structOk = true) (h : Holds f E S s ι) {fl : Flags}
     (hfl : S.flags = some fl) {cond : CondCode} {ds : List Constr} {p : Constr}
     (hc : Fn.condInfo (f.freshAt S) fl cond = some (ds, p)) :
-    ∃ ι', (∀ y < f.fresh, ι' y = ι y) ∧ Holds f E S s ι' ∧ (∀ d ∈ ds, d.holds ι') ∧
+    ∃ ι', (∀ y < f.fresh, ι' y = ι y) ∧ (∀ z, f.freshAt S + 1 < z → ι' z = ι z) ∧
+      Holds f E S s ι' ∧ (∀ d ∈ ds, d.holds ι') ∧
       (ConditionHolds cond s.pstate = true ↔ p.holds ι') := by
   obtain ⟨-, -, -, hpf, -⟩ := structOk_spec hst
   have hfo := h.flags; rw [hfl] at hfo
@@ -29,6 +30,11 @@ theorem condInfo_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     have h1 : y ≠ x := by omega
     have h2 : y ≠ x + 1 := by omega
     simp [val, setVal, h1, h2]
+  have hhigh : ∀ va vb, ∀ z, x + 1 < z → val va vb z = ι z := fun va vb z hz => by
+    have h1 : z ≠ x := fun e => by
+      rw [e] at hz; exact Nat.lt_irrefl _ (Nat.lt_trans (Nat.lt_succ_self _) hz)
+    have h2 : z ≠ x + 1 := fun e => by rw [e] at hz; exact Nat.lt_irrefl _ hz
+    simp [val, setVal, h1, h2]
   have hvx : ∀ va vb, val va vb x = va := fun va vb => by simp [val, setVal]
   have hvx1 : ∀ va vb, val va vb (x + 1) = vb := fun va vb => by simp [val, setVal]
   have hmv : ∀ (va vb : Int) (e : IExpr), e.maxVar ≤ S.maxVar → e.eval (val va vb) = e.eval ι :=
@@ -42,10 +48,10 @@ theorem condInfo_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
   cases cond <;> simp only [Fn.condInfo] at hc
   case EQ =>
     cases hc
-    exact ⟨ι, fun _ _ => rfl, h, by simp, by simp only [ConditionHolds]; exact heq.symm⟩
+    exact ⟨ι, fun _ _ => rfl, fun _ _ => rfl, h, by simp, by simp only [ConditionHolds]; exact heq.symm⟩
   case NE =>
     cases hc
-    refine ⟨ι, fun _ _ => rfl, h, by simp, ?_⟩
+    refine ⟨ι, fun _ _ => rfl, fun _ _ => rfl, h, by simp, ?_⟩
     have := heq; simp only [Constr.holds] at this
     simp only [ConditionHolds, Constr.holds, Constr.eval]
     cases hz : s.pstate.z <;> simp_all
@@ -58,7 +64,7 @@ theorem condInfo_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     simp only [Option.some.injEq, Prod.mk.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     first
-    | (refine ⟨val ua ub, hlow _ _, hval _ _, fun d hd => ?_, ?_⟩
+    | (refine ⟨val ua ub, hlow _ _, hhigh _ _, hval _ _, fun d hd => ?_, ?_⟩
        · simp only [urepT, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
            or_false] at hd
          rcases hd with rfl | rfl | rfl | rfl | rfl | rfl <;>
@@ -70,7 +76,7 @@ theorem condInfo_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
        all_goals
          revert hcf hzf
          cases s.pstate.c <;> cases s.pstate.z <;> simp <;> omega)
-    | (refine ⟨val sa sb, hlow _ _, hval _ _, fun d hd => ?_, ?_⟩
+    | (refine ⟨val sa sb, hlow _ _, hhigh _ _, hval _ _, fun d hd => ?_, ?_⟩
        · simp only [srepT, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
            or_false] at hd
          rcases hd with rfl | rfl | rfl | rfl | rfl | rfl <;>
@@ -89,7 +95,7 @@ theorem condInfo_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     simp only [Option.some.injEq, Prod.mk.injEq] at hc
     obtain ⟨rfl, rfl⟩ := hc
     first
-    | (refine ⟨val ua ub, hlow _ _, hval _ _, fun d hd => ?_, ?_⟩
+    | (refine ⟨val ua ub, hlow _ _, hhigh _ _, hval _ _, fun d hd => ?_, ?_⟩
        · simp only [urepT, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
            or_false] at hd
          rcases hd with rfl | rfl | rfl | rfl | rfl | rfl <;>
@@ -101,7 +107,7 @@ theorem condInfo_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
        all_goals
          revert hcf hzf
          cases s.pstate.c <;> cases s.pstate.z <;> simp <;> omega)
-    | (refine ⟨val sa sb, hlow _ _, hval _ _, fun d hd => ?_, ?_⟩
+    | (refine ⟨val sa sb, hlow _ _, hhigh _ _, hval _ _, fun d hd => ?_, ?_⟩
        · simp only [srepT, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
            or_false] at hd
          rcases hd with rfl | rfl | rfl | rfl | rfl | rfl <;>
@@ -122,7 +128,7 @@ theorem bCond_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
       Lands f E (exec (.bCond cond off) s) ι
         [(j, S.addFacts (ds ++ [p])), (k + 1, S.addFacts (ds ++ [.not p]))] := by
   obtain ⟨htj, -⟩ := target_sound hj
-  obtain ⟨ι', hlow, h', hds, hcp⟩ := condInfo_sound C.struct h hfl hp
+  obtain ⟨ι', hlow, -, h', hds, hcp⟩ := condInfo_sound C.struct h hfl hp
   rw [exec_bCond]
   refine ⟨trivial, by split <;> exact h.run, ?_⟩
   by_cases hc : ConditionHolds cond s.pstate = true

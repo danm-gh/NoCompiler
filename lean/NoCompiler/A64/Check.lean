@@ -639,6 +639,29 @@ def condInfo (x : Var) (fl : Flags) : Arm64.CondCode → Option (List Constr × 
       | .LE => some (sa.2 ++ sb.2, .le (sa.1.add sb.1) (.lit 0))
       | _ => none
 
+/-- `csel`/`csinc` (also `cset`, `cinc`) after flags the rules know: the result is a fresh `y`
+    (after `condInfo`'s two) at the instruction's width, the first operand's value where the
+    condition holds and the second's (plus one for `csinc`) where it does not. Otherwise `none`
+    (the data-processing default: an unknown word). -/
+def selSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
+  | .condSelect w op rd rn rm cond =>
+    match S.flags with
+    | some fl =>
+      if op = .CSEL ∨ op = .CSINC then
+        match condInfo (f.freshAt S) fl cond, readTy S rn, readTy S rm with
+        | some (ds, p), some a, some b =>
+          let y : Var := f.freshAt S + 2
+          let M : Nat := if w = .W32 then 2 ^ 32 else 2 ^ 64
+          let b' := if op = .CSINC then b.add (.lit 1) else b
+          let sel := Constr.or (.and p (.dvd M ((IExpr.var y).sub a)))
+            (.and (.not p) (.dvd M ((IExpr.var y).sub b')))
+          (write S rd (.var y)).map fun S' =>
+            [(k + 1, S'.addFacts (ds ++ [.le (.lit 0) (.var y), .lt (.var y) (.lit M), sel]))]
+        | _, _, _ => none
+      else none
+    | none => none
+  | _ => none
+
 /-- The successors of instruction `k` (type `S`) and the types after it; `none` rejects it. -/
 def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
   | .moveWide .W64 .MOVZ rd imm hw =>
@@ -718,7 +741,9 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
   | .condCompareReg .. | .condCompareImm .. => some [(k + 1, { S with flags := none })]
   | i => match valInfo S (f.freshAt S) (f.pcOf k) i with
     | some (rd, ds, e) => (write S rd e).map fun S' => [(k + 1, S'.addFacts ds)]
-    | none => match f.strSuccs k S i with
+    | none => match f.selSuccs k S i with
+      | some r => some r
+      | none => match f.strSuccs k S i with
       | some r => r
       | none => match f.pairSuccs k S i with
       | some r => r

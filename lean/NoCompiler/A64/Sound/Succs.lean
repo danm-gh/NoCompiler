@@ -1,5 +1,6 @@
 import NoCompiler.A64.Sound.Pair
 import NoCompiler.A64.Sound.Cond
+import NoCompiler.A64.Sound.Sel
 
 /-! `succs_sound`: every rule of the profile describes its instruction's step (Lemma 2). -/
 namespace NoCompiler.A64
@@ -108,6 +109,12 @@ theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
     exact ccmp_sound h hpc (.inr ⟨_, _, _, _, _, _, rfl⟩)
   · cases hvi : valInfo S (f.freshAt S) (f.pcOf k) i <;> rw [hvi] at hs
     · simp only at hs
+      cases hsel : f.selSuccs k S i <;> rw [hsel] at hs
+      rotate_left
+      · simp only [Option.some.injEq] at hs
+        subst hs
+        exact selSuccs_sound C h hpc hsel
+      simp only at hs
       cases hss : f.strSuccs k S i <;> rw [hss] at hs
       · simp only at hs
         cases hps : f.pairSuccs k S i <;> rw [hps] at hs
