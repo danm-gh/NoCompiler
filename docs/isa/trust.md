@@ -34,14 +34,18 @@ ledger records:
 
 ## AArch64
 
-An AArch64 result is `NoCompiler.A64.Meets` (`lean/NoCompiler/A64/Sem.lean`). What it rests on:
+An AArch64 result is `NoCompiler.A64.Meets` (`lean/NoCompiler/A64/Sem.lean`), or for a function
+with calls `NoCompiler.A64.MeetsF` (`Meets` with the memory frame) on its domain, from the program's
+theorem (`Prog.check_sound`, `lean/NoCompiler/A64/Sound/Prog.lean`) under the hypothesis that the
+external callees (the module's `ext`) meet their signatures with the frame. What it rests on:
 
 | What | Where | How it is checked |
 | --- | --- | --- |
 | The Lean 4 kernel | as above | as above |
 | Instruction decoding and semantics | `lean/Arm64/Trusted/ISA/{Syntax,Decode,Memory,State,Float,Eval}.lean`: six files of google-deepmind/code-verification at a pinned commit, unmodified (`scripts/arm64/check-vendor.sh`) | Upstream's: a kernel-checked decode/encode round trip and differential tests against LLVM, Unicorn and the Sail Armv9.4-A model (upstream `Arm64/TESTING.md`). Not re-run here. |
-| The step relation | `lean/NoCompiler/A64/Machine.lean` (`Step`, `InstrOk`) | By reading: the instruction comes from the image, its accesses lie in the permission, only listed instructions step, and a step that raises an exception is not a step. |
-| The definitions a result is stated with | `lean/NoCompiler/Core/Reach.lean` (`Reach`, `Exec`), `lean/NoCompiler/A64/Spec.lean` (`Spec`, `Entry`, `Preserved` for AAPCS64, `Mapped`, `VerifiedImg`) | By reading. |
+| The step relation | `lean/NoCompiler/A64/Machine.lean` (`Step`, `InstrOk`, `access`) | By reading: the instruction comes from the image, its accesses (`access`: the bytes a load reads or a store writes) lie in the permission, only listed instructions step, and a step that raises an exception is not a step. |
+| The definitions a result is stated with | `lean/NoCompiler/Core/Reach.lean` (`Reach`, `Exec`), `lean/NoCompiler/A64/Spec.lean` (`Spec`, `Entry`, `Preserved` for AAPCS64, `Mapped`, `VerifiedImg`, `Frame`, `VerifiedImgF`), `lean/NoCompiler/A64/Sem.lean` (`MeetsF`), `Lib.Ok` (`Sound/Prog.lean`) | By reading. |
+| That the external callees meet their signatures with the frame | `hE : Lib.Ok code T ext` in a program's theorem | An assumption about the functions declared by signature only (`unsafe`/`extern`). |
 | The meaning of a signature | `lean/NoCompiler/A64/Sem.lean`, with `Typed/Lang.lean` and `Typed/Sem.lean`'s capabilities | By reading: the RISC-V meaning, registers read through `A64.reg`. |
 | That the memory a function may touch is mapped with the needed hardware permission | `Mapped`, a hypothesis of `VerifiedImg` | An assumption about the loader and the caller. |
 
