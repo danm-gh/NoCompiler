@@ -73,7 +73,7 @@ python3 lean/scripts/kernelcheck.py \
 
 [Paper](https://nocompiler.dev/nocompiler-memory-paper.pdf) | [musl Case Study](docs/typed/musl-trial.md)
 
-## 1.3. Functional Equivalence Verification
+### 1.3. Functional Equivalence Verification
 
 NoCompiler verifies that machine-code transformations preserve program behavior, enabling AI-driven binary optimization without trusting the optimizer.
 
