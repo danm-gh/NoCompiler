@@ -108,6 +108,10 @@ pub enum Addr {
     Offset(XReg, i64),
     Pre(XReg, i64),
     Post(XReg, i64),
+    /// `[xn, xm, lsl #k]`: a 64-bit index, shifted.
+    Reg(XReg, XReg, u32),
+    /// `[xn, wm, uxtw #k]` and the other extends: not followed by the rules.
+    RegExt,
 }
 
 /// A branch target: an instruction index of the function (filled in by `group`) or a label
@@ -165,6 +169,8 @@ pub enum Ins {
     Ldr {
         rt: XReg,
         addr: Addr,
+        bytes: u8,
+        signed: bool,
     },
     Ret {
         rn: XReg,
@@ -645,6 +651,18 @@ fn addr(ops: &[String]) -> Option<Addr> {
     let inner = inner.trim().strip_prefix('[')?.strip_suffix(']')?;
     let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
     let base = xreg(parts.first()?)?;
+    // a register index
+    if let Some(ix) = parts.get(1).filter(|p| !p.starts_with('#')) {
+        if ops.len() != 1 || pre {
+            return None;
+        }
+        let shift = parts.get(2).copied().unwrap_or("lsl #0");
+        return match (xreg(ix), lsl(shift)) {
+            (Some(i), Some(k)) if parts.len() <= 3 && k < 64 => Some(Addr::Reg(base, i, k)),
+            (Some(_), None) if shift.starts_with("sxtx") => Some(Addr::RegExt),
+            _ => Some(Addr::RegExt),
+        };
+    }
     let off = match parts.get(1) {
         Some(o) => imm(o)?,
         None => 0,
@@ -830,12 +848,30 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
             cond,
             target: label(&ops[0]),
         }),
-        "ldr" | "ldur" if n >= 2 => match (r(0), addr(&ops[1..])) {
-            (Some(rt), Some(a)) if rt != XReg::Sp && rt != XReg::Zr => {
-                Some(Ins::Ldr { rt, addr: a })
+        "ldr" | "ldur" | "ldrb" | "ldurb" | "ldrh" | "ldurh" | "ldrsb" | "ldursb" | "ldrsh"
+        | "ldursh" | "ldrsw" | "ldursw"
+            if n >= 2 =>
+        {
+            let base = mn.trim_start_matches("ldur").trim_start_matches("ldr");
+            let signed = base.starts_with('s');
+            let wide = ops[0].starts_with('x');
+            let bytes = match base.trim_start_matches('s') {
+                "b" => 1,
+                "h" => 2,
+                "w" => 4,
+                _ if wide => 8,
+                _ => 4,
+            };
+            match (any_reg(&ops[0]), addr(&ops[1..])) {
+                (Some(rt), Some(a)) if rt != XReg::Sp && rt != XReg::Zr => Some(Ins::Ldr {
+                    rt,
+                    addr: a,
+                    bytes,
+                    signed,
+                }),
+                _ => None,
             }
-            _ => None,
-        },
+        }
         "ret" => match n {
             0 => Some(Ins::Ret { rn: XReg::X(30) }),
             1 => r(0).map(|rn| Ins::Ret { rn }),
@@ -861,21 +897,54 @@ mod tests {
             parse_ins("ldr x3, [x0], #8").unwrap(),
             Ins::Ldr {
                 rt: XReg::X(3),
-                addr: Addr::Post(XReg::X(0), 8)
+                addr: Addr::Post(XReg::X(0), 8),
+                bytes: 8,
+                signed: false
             }
         );
         assert_eq!(
             parse_ins("ldr x3, [x0, #8]!").unwrap(),
             Ins::Ldr {
                 rt: XReg::X(3),
-                addr: Addr::Pre(XReg::X(0), 8)
+                addr: Addr::Pre(XReg::X(0), 8),
+                bytes: 8,
+                signed: false
             }
         );
         assert_eq!(
             parse_ins("ldr x3, [x0]").unwrap(),
             Ins::Ldr {
                 rt: XReg::X(3),
-                addr: Addr::Offset(XReg::X(0), 0)
+                addr: Addr::Offset(XReg::X(0), 0),
+                bytes: 8,
+                signed: false
+            }
+        );
+        assert_eq!(
+            parse_ins("ldrb w9, [x0, x8]").unwrap(),
+            Ins::Ldr {
+                rt: XReg::X(9),
+                addr: Addr::Reg(XReg::X(0), XReg::X(8), 0),
+                bytes: 1,
+                signed: false
+            }
+        );
+        assert_eq!(
+            parse_ins("ldr x9, [x8, x9, lsl #3]").unwrap(),
+            Ins::Ldr {
+                rt: XReg::X(9),
+                addr: Addr::Reg(XReg::X(8), XReg::X(9), 3),
+                bytes: 8,
+                signed: false
+            }
+        );
+        assert_eq!(
+            parse_ins("ldrsw x1, [x2], #4").unwrap(),
+            Ins::Ldr {
+                rt: XReg::X(1),
+                addr: Addr::Post(XReg::X(2), 4),
+                bytes: 4,
+                signed: true
             }
         );
         assert_eq!(
@@ -939,7 +1008,10 @@ mod tests {
             }
         );
         assert_eq!(parse_ins("ccmp x0, x1, #0, ne").unwrap(), Ins::CondCmp);
-        assert!(matches!(parse_ins("fmov x8, d0").unwrap(), Ins::Other { .. }));
+        assert!(matches!(
+            parse_ins("fmov x8, d0").unwrap(),
+            Ins::Other { .. }
+        ));
         assert!(matches!(
             parse_ins("add v0.2d, v2.2d, v0.2d").unwrap(),
             Ins::Other { .. }

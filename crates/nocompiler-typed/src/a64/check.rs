@@ -334,12 +334,25 @@ impl Ck<'_> {
                 }
             }
             Ins::B { target } => vec![(self.target(target), s.clone())],
-            Ins::Ldr { rt, addr } => {
-                let (base, off, pre, post) = match *addr {
-                    Addr::Offset(b, o) => (b, o, true, false),
-                    // (base, offset, address includes the offset, writes back)
-                    Addr::Pre(b, o) => (b, o, true, true),
-                    Addr::Post(b, o) => (b, o, false, true),
+            Ins::Ldr {
+                rt,
+                addr,
+                bytes,
+                signed,
+            } => {
+                let unfollowed = || {
+                    self.err(
+                        Rule::MemBounds,
+                        line,
+                        "a load address with an extended 32-bit index is not followed yet",
+                    )
+                };
+                let base = match *addr {
+                    Addr::Offset(b, _)
+                    | Addr::Pre(b, _)
+                    | Addr::Post(b, _)
+                    | Addr::Reg(b, _, _) => b,
+                    Addr::RegExt => return unfollowed(),
                 };
                 let XReg::X(bn) = base else {
                     return self.err(
@@ -358,19 +371,43 @@ impl Ck<'_> {
                         format!("the base register x{bn} has no known value"),
                     );
                 };
-                let moved = b.add_const(off as i128).unwrap_or_default();
-                let ea = if pre { moved.clone() } else { b.clone() };
-                if !self.cap_for(s, &ea, 8) {
+                // (address, written-back base)
+                let (ea, wb) = match *addr {
+                    Addr::Offset(_, o) => (b.add_const(o as i128).unwrap_or_default(), None),
+                    Addr::Pre(_, o) => {
+                        let m = b.add_const(o as i128).unwrap_or_default();
+                        (m.clone(), Some(m))
+                    }
+                    Addr::Post(_, o) => {
+                        (b.clone(), Some(b.add_const(o as i128).unwrap_or_default()))
+                    }
+                    Addr::Reg(_, ix, k) => match self.read(s, ix) {
+                        Some(i) => (
+                            b.add(&i.scale(1i128 << k).unwrap_or_default())
+                                .unwrap_or_default(),
+                            None,
+                        ),
+                        None => {
+                            return self.err(
+                                Rule::MemBounds,
+                                line,
+                                format!("the index register {} has no known value", ix.name()),
+                            );
+                        }
+                    },
+                    Addr::RegExt => return unfollowed(),
+                };
+                if !self.cap_for(s, &ea, *bytes as i128) {
                     return self.err(
                         Rule::MemBounds,
                         line,
                         format!(
-                            "the 8 bytes at {} are not inside a held capability",
+                            "the {bytes} bytes at {} are not inside a held capability",
                             self.show(&ea)
                         ),
                     );
                 }
-                if post && *rt == base {
+                if wb.is_some() && *rt == base {
                     // pre- or post-index: the write-back and the load would both write it
                     return self.err(
                         Rule::Profile,
@@ -378,13 +415,21 @@ impl Ck<'_> {
                         "a load with write-back into its own base register is unpredictable",
                     );
                 }
-                let s1 = if post {
-                    self.write(s, base, moved, line)?
-                } else {
-                    s.clone()
+                let s1 = match wb {
+                    Some(m) => self.write(s, base, m, line)?,
+                    None => s.clone(),
                 };
                 let x = self.fresh_at(s);
-                vec![(next, self.write_any(&s1, *rt, x, line)?)]
+                let bound = if *signed {
+                    TWO64
+                } else {
+                    1i128 << (8 * *bytes as u32)
+                };
+                let mut t = self.write(&s1, *rt, Lin::var(x), line)?;
+                t.facts
+                    .insert(0, Formula::lt(&Lin::var(x), &Lin::konst(bound)).unwrap());
+                t.facts.insert(0, Formula::Ge(Lin::var(x)));
+                vec![(next, t)]
             }
             Ins::Ret { rn } => {
                 if *rn != XReg::X(30) {
