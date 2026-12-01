@@ -9,7 +9,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-nocompiler-typed = { path = "../nocompiler-typed" }
+nocompiler-typed = { workspace = true }
 nocompiler-format = { workspace = true }
 nocompiler-types = { workspace = true }
 clap = { workspace = true }

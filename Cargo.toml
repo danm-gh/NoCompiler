@@ -39,6 +39,7 @@ nocompiler-decomp = { path = "crates/nocompiler-decomp", version = "0.1.0" }
 nocompiler-api = { path = "crates/nocompiler-api", version = "0.1.0" }
 nocompiler-typed = { path = "crates/nocompiler-typed", version = "0.1.0" }
 nocompiler-rel = { path = "crates/nocompiler-rel", version = "0.1.0" }
+nocompiler-rv = { path = "crates/nocompiler-rv", version = "0.1.0" }
 
 # Kept deliberately short. Loaders and decoders are written here rather than
 # pulled in, because provenance tagging and hostile-input behaviour are the
