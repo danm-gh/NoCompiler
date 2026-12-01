@@ -359,9 +359,13 @@ body > section { position: relative; padding: 44px var(--gut) 50px; border-botto
 .cta-path .hero-install { margin-top: 12px; }
 .cta-path .hero-install code { font-size: 12px; }
 .papers { display: grid; gap: 0; border: 1px solid var(--line2); }
-a.paper { display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 0 16px; padding: 18px 20px; border-bottom: 1px solid var(--line2); transition: background .15s; }
-a.paper:hover { background: color-mix(in srgb, var(--spot-solid) 5%, transparent); }
-a.paper:hover h4 { color: var(--spot); }
+.paper { position: relative; display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 0 16px; padding: 18px 20px; border-bottom: 1px solid var(--line2); transition: background .15s; }
+.paper:hover, .paper.cited { background: color-mix(in srgb, var(--spot-solid) 5%, transparent); }
+.paper:hover h4 { color: var(--spot); }
+.paper h4 a::after { content: ""; position: absolute; inset: 0; }
+.paper-top { display: flex; align-items: center; gap: 12px; }
+.bib-btn { position: relative; z-index: 1; margin-left: auto; padding: 3px 8px; border: 1px solid var(--line2); background: var(--bg); cursor: pointer; font-family: var(--mono); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--faint); transition: color .15s, border-color .15s; }
+.bib-btn:hover, .bib-btn[aria-expanded="true"] { color: var(--ink); border-color: var(--ink); }
 .paper .pdf { grid-row: span 2; display: grid; place-items: center; height: 66px; border: 1px solid var(--line2); font-family: var(--mono); font-size: 10px; letter-spacing: .14em; color: var(--spot); background: var(--bg); }
 .paper .lbl { font-family: var(--mono); font-size: 10px; letter-spacing: .2em; text-transform: uppercase; color: var(--faint); }
 .paper h4 { font-family: var(--disp); font-size: 17px; font-weight: 600; color: var(--ink); line-height: 1.35; margin-top: 4px; transition: color .15s; }
@@ -482,10 +486,16 @@ code.o3 { font-family: var(--mono); font-size: .82em; letter-spacing: -.04em; co
 
 /* research: papers beside the citation */
 .bib { margin: 0; border: 1px solid var(--line2); background: #0b0b0a; min-width: 0; }
-.bib pre { padding: 16px 20px 18px; font-family: var(--mono); font-size: 12px; line-height: 1.65; color: color-mix(in srgb, var(--ink) 70%, transparent); overflow-x: auto; }
+.bib pre { padding: 16px 20px 18px; font-family: var(--mono); font-size: 12px; line-height: 1.65; color: color-mix(in srgb, var(--ink) 70%, transparent); white-space: pre-wrap; overflow-wrap: anywhere; }
 .bib-copy { margin-left: auto; padding: 0; border: 0; background: none; cursor: pointer; font-family: var(--mono); font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--faint); }
 .bib-copy:hover { color: var(--ink); }
+.bib[hidden], .research .bib[hidden], .bib pre[hidden] { display: none; }
+.bib-close { padding: 0; border: 0; background: none; cursor: pointer; font-family: var(--mono); font-size: 14px; line-height: 1; color: var(--faint); }
+.bib-close:hover { color: var(--ink); }
 .research { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 40px; margin-top: 40px; align-items: start; }
+/* the BibTeX panel takes the height of the paper list, never sets it */
+.research .bib { align-self: stretch; display: flex; flex-direction: column; height: 0; min-height: 100%; }
+.research .bib pre { flex: 1; min-height: 0; overflow-y: auto; }
 .paper h4 code { font-size: .9em; }
 
 @media (max-width: 1100px) {
@@ -495,6 +505,7 @@ code.o3 { font-family: var(--mono); font-size: .82em; letter-spacing: -.04em; co
 @media (max-width: 900px) {
   body > section { padding: 56px var(--gut) 60px; }
   .research { grid-template-columns: minmax(0, 1fr); }
+  .research .bib { height: auto; min-height: 0; }
   .pair { grid-template-columns: minmax(0, 1fr); }
   .pair-mid { flex-direction: row; padding: 16px 0; }
   .pair-mid::before { display: none; }
@@ -580,7 +591,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
   .footer-legal { margin-left: 0; }
   .copy-btn { display: none; }
   .hero-install code { padding: 12px 14px; font-size: 11.5px; }
-  a.paper { grid-template-columns: 44px minmax(0, 1fr); padding: 16px; }
+  .paper { grid-template-columns: 44px minmax(0, 1fr); padding: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
@@ -849,24 +860,32 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
   </div>
   <div class="research">
     <div class="papers">
-      <a class="paper" href="https://nocompiler.dev/nocompiler-memory-paper.pdf">
+      <div class="paper">
         <span class="pdf">PDF</span>
-        <span class="lbl">memory safety</span>
-        <h4>Typed RISC-V Assembly with Memory Safety Proved in Lean&nbsp;4</h4>
-      </a>
-      <a class="paper" href="https://nocompiler.dev/nocompiler-equivalence-paper.pdf">
+        <div class="paper-top"><span class="lbl">memory safety</span><button class="bib-btn" type="button" aria-controls="bib-mem" aria-expanded="false">BibTeX</button></div>
+        <h4><a href="https://nocompiler.dev/paper/nocompiler-memory-paper.pdf">Typed RISC-V Assembly with Memory Safety Proved in Lean&nbsp;4</a></h4>
+      </div>
+      <div class="paper">
         <span class="pdf">PDF</span>
-        <span class="lbl">binary equivalence</span>
-        <h4>Optimizing Machine Code Beyond <code>-O3</code>, with Equivalence Proved in Lean&nbsp;4</h4>
-      </a>
+        <div class="paper-top"><span class="lbl">binary equivalence</span><button class="bib-btn" type="button" aria-controls="bib-eq" aria-expanded="false">BibTeX</button></div>
+        <h4><a href="https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf">Optimizing Machine Code Beyond <code>-O3</code>, with Equivalence Proved in Lean&nbsp;4</a></h4>
+      </div>
     </div>
-    <figure class="bib" aria-label="BibTeX citation">
-      <div class="pair-hd"><b>BIBTEX</b>cite NoCompiler<button class="bib-copy" type="button">copy</button></div>
-<pre id="bibtex">@misc{takahashi2026nocompiler,
-  title  = {NoCompiler: Formally Verified Typed Assembly for RISC-V},
+    <figure class="bib" aria-label="BibTeX citation" hidden>
+      <div class="pair-hd"><b>BIBTEX</b><span class="bib-which"></span><button class="bib-copy" type="button">copy</button><button class="bib-close" type="button" aria-label="Close BibTeX">×</button></div>
+<pre id="bib-mem" hidden>@misc{takahashi2026nocompiler_memory,
+  title  = {Not Only Compilers, But Also {LLMs}: Typed {RISC-V} Assembly with Memory Safety Proved in {Lean 4}},
   author = {Takahashi, Hideaki},
   year   = {2026},
-  url    = {https://github.com/h5i-dev/NoCompiler}
+  url    = {https://nocompiler.dev/paper/nocompiler-memory-paper.pdf},
+  note   = {Preprint}
+}</pre>
+<pre id="bib-eq" hidden>@misc{takahashi2026nocompiler_equivalence,
+  title  = {Not Only Compilers, But Also {LLMs}: Optimizing Machine Code Beyond {-O3}, with Equivalence Proved in {Lean 4}},
+  author = {Takahashi, Hideaki},
+  year   = {2026},
+  url    = {https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf},
+  note   = {Preprint}
 }</pre>
     </figure>
   </div>
@@ -927,8 +946,8 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
       <span>NoCompiler<span class="red"> / an h5i-dev project</span></span>
     </div>
     <nav class="footer-links" aria-label="Footer">
-      <a href="https://nocompiler.dev/nocompiler-memory-paper.pdf">Memory safety paper</a>
-      <a href="https://nocompiler.dev/nocompiler-equivalence-paper.pdf">Equivalence paper</a>
+      <a href="https://nocompiler.dev/paper/nocompiler-memory-paper.pdf">Memory safety paper</a>
+      <a href="https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf">Equivalence paper</a>
       <a href="https://github.com/h5i-dev/NoCompiler/blob/main/docs/typed/syntax.md">Grammar</a>
       <a href="https://h5i.dev/">h5i</a>
       <a href="https://github.com/h5i-dev/NoCompiler">GitHub</a>
@@ -960,9 +979,26 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
     a.addEventListener('click', function () { sheet.classList.remove('open'); menu.setAttribute('aria-expanded', 'false'); });
   });
 
+  var bibFig = document.querySelector('.bib'), bibBtns = document.querySelectorAll('.bib-btn');
+  function showBib(id) {
+    bibBtns.forEach(function (u) {
+      var on = u.getAttribute('aria-controls') === id;
+      u.setAttribute('aria-expanded', on);
+      u.closest('.paper').classList.toggle('cited', on);
+      document.getElementById(u.getAttribute('aria-controls')).hidden = !on;
+      if (on) bibFig.querySelector('.bib-which').textContent = u.closest('.paper').querySelector('.lbl').textContent;
+    });
+    bibFig.hidden = !id;
+  }
+  bibBtns.forEach(function (u) {
+    u.addEventListener('click', function () {
+      showBib(u.getAttribute('aria-expanded') === 'true' ? null : u.getAttribute('aria-controls'));
+    });
+  });
+  bibFig.querySelector('.bib-close').addEventListener('click', function () { showBib(null); });
   var bibBtn = document.querySelector('.bib-copy');
   if (bibBtn) bibBtn.addEventListener('click', function () {
-    if (navigator.clipboard) navigator.clipboard.writeText(document.getElementById('bibtex').textContent).then(function () {
+    if (navigator.clipboard) navigator.clipboard.writeText(document.querySelector('.bib pre:not([hidden])').textContent).then(function () {
       bibBtn.textContent = 'copied'; setTimeout(function () { bibBtn.textContent = 'copy'; }, 1400);
     }, function () {});
   });

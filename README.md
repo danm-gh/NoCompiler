@@ -19,7 +19,7 @@ NoCompiler is a typed RISC-V assembly language for statically verifying memory s
 - **Standard toolchain compatibility:** Supports standard RISC-V assemblers and the LP64 calling convention.
 - **Verifiable compilation target:** Auto-generates typed RISC-V assembly from supported Rust and C/C++ functions.
 
-The grammar is in [docs/typed/syntax.md](docs/typed/syntax.md).
+The grammar is in [docs/typed/syntax.md](docs/typed/syntax.md). Our papers cover [memory safety](https://nocompiler.dev/paper/nocompiler-memory-paper.pdf) and [functional equivalence & AI-driven binary optimization](https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf).
 
 ```asm
 #: fn sum [ρ, n]
@@ -45,44 +45,33 @@ sum:
 
 ## 1. `nocompiler` CLI
 
-### 1.1. Install
+**Install**
 
 ```sh
 cargo build --release -p nocompiler-cli
 export PATH="$PWD/target/release:$PATH"
-```
-
-### 1.2 Memory Safety Verification
-
-NoCompiler provides two checkers for verifying the memory safety of typed RISC-V assembly: a fast Rust checker and a formally verified Lean checker. See the [paper](https://nocompiler.dev/nocompiler-memory-paper.pdf) for details.
-
-**Rust checker** (fast, unverified)
-
-```sh
-nocompiler safe check examples/typed/sum.s
-nocompiler safe link A.s B.s
-```
-
-**Lean checker** (formally verified)
-
-```sh
 (cd lean && lake build NoCompiler)
-nocompiler safe prove examples/typed/sum.s
 ```
 
-### 1.3. Functional Equivalence Verification
-
-NoCompiler provides a formally verified relational checker for verifying the functional equivalence of machine-code implementations, enabling AI-driven binary optimization. See the [paper](https://nocompiler.dev/nocompiler-equivalence-paper.pdf) for details.
+**CLI Examples**
 
 ```sh
+########## Memory Safety Verification ###################
+# NoCompiler provides two checkers for verifying the memory safety of typed RISC-V assembly.
+nocompiler safe check examples/typed/sum.s # Rust checker for memory safety verification (fast, unverified)
+nocompiler safe prove examples/typed/sum.s # Lean checker for memory safety verification (formally verified)
+nocompiler safe link A.s B.s
+
+########## Functional Equivalence Verification ##########
+# NoCompiler provides a formally verified relational checker for
+# verifying the functional equivalence of machine-code implementations,
+# enabling AI-driven binary optimization.
 nocompiler verify examples/rel/sum.s examples/rel/sum_endptr.s
-```
 
-### 1.4 Binary Analysis Toolkit
-
-NoCompiler also provides a binary analysis toolkit supporting ELF, PE/COFF, and Mach-O binaries, with disassembly, decompilation, function and CFG recovery, IR lifting, and binary differencing.
-
-```sh
+########## Binary Analysis Toolkit  #####################
+# NoCompiler also provides a binary analysis toolkit supporting ELF,
+# PE/COFF, and Mach-O binaries, with disassembly, decompilation,
+# function and CFG recovery, IR lifting, and binary differencing.
 nocompiler funcs /bin/ls
 nocompiler decompile <binary> <symbol|address|all>
 nocompiler diff /bin/true /bin/false
@@ -90,31 +79,13 @@ nocompiler diff /bin/true /bin/false
 
 ## 2. Benchmarks
 
-### 2.1. Memory Safety Verification
+**Memory Safety Verification:** We evaluate NoCompiler on compiler-generated machine code from `musl` libc, verifying memory safety without modifying the original machine instructions.
 
-We evaluate NoCompiler on compiler-generated machine code from musl libc, verifying memory safety without modifying the original machine instructions.
+<p align="center"><img src="media/bench-memory-safety.gif" alt="musl libc: Rust checker verifies 23/29 functions, Lean checker 8/29" width="800"></p>
 
-| Benchmark | Result |
-|---|---:|
-| musl libc (Rust checker) | 23 / 29 functions |
-| musl libc (formally verified Lean checker) | 8 / 29 functions |
-| Median checking time (Rust checker) | 0.4 ms/function |
-| Machine instructions modified | 0 |
+**Machine-Code Equivalence & AI-Driven Optimization:** AI agents can optimize machine code beyond `-O3`, cutting estimated cycles by up to 62%, and NoCompiler formally proves each rewrite equivalent to the original.
 
-### 2.2. Machine-Code Equivalence & AI-Driven Binary Optimization
-
-NoCompiler successfully verifies 42 function pairs across Clang optimization levels and enables formally verified AI-driven binary optimization.
-
-| Function | Clang 15 `-O3` | Clang 23 (tuned) | Sonnet 5.5 | gpt-6.2-sol |
-|---|---:|---:|---:|---:|
-| TFLM `MultiplyByQuantizedMultiplier` | 20 | 18 | 12 (-40%) | **11 (-45%)** |
-| TFLM `RoundingDivideByPOT` | 7 | 7 | **5 (-29%)** | **5 (-29%)** |
-| libfixmath `fix16_mul` | 9 | 9 | 8 (-11%) | **7 (-22%)** |
-| libfixmath `fix16_sadd` | 8 | 7 | 4 (-50%) | **3 (-62%)** |
-| libfixmath `fix16_lerp16` | 9 | 8 | 7 (-22%) | **5 (-44%)** |
-| ESP-DSP `dsps_dp_s8_ansi` | 585 | 404 | 424 (-28%) | **377 (-36%)** |
-
-*Estimated cycles on SiFive U74 using `llvm-mca`. Reductions are relative to Clang 15 `-O3`. All AI-generated rewrites are proved functionally equivalent in Lean 4 under their respective preconditions.*
+<p align="center"><img src="media/bench-equivalence.gif" alt="Estimated cycles relative to Clang 15 -O3 for six functions; AI-generated rewrites are up to 62% faster and proved equivalent in Lean 4" width="800"></p>
 
 ## 3. Trust
 
@@ -133,7 +104,7 @@ If you find NoCompiler useful in your research, please cite:
   title  = {Not Only Compilers, But Also {LLMs}: Typed {RISC-V} Assembly with Memory Safety Proved in {Lean 4}},
   author = {Takahashi, Hideaki},
   year   = {2026},
-  url    = {https://nocompiler.dev/nocompiler-memory-paper.pdf},
+  url    = {https://nocompiler.dev/paper/nocompiler-memory-paper.pdf},
   note   = {Preprint}
 }
 ```
@@ -145,7 +116,7 @@ If you find NoCompiler useful in your research, please cite:
   title  = {Not Only Compilers, But Also {LLMs}: Optimizing Machine Code Beyond {-O3}, with Equivalence Proved in {Lean 4}},
   author = {Takahashi, Hideaki},
   year   = {2026},
-  url    = {https://nocompiler.dev/nocompiler-equivalence-paper.pdf},
+  url    = {https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf},
   note   = {Preprint}
 }
 ```
