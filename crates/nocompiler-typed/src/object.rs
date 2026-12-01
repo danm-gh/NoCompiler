@@ -43,9 +43,17 @@ impl<'a> Elf<'a> {
     }
 
     fn parse_kind(d: &'a [u8], linked: bool) -> Result<Elf<'a>, String> {
+        Self::parse_mode(d, Some(linked))
+    }
+
+    /// `linked`: `Some(true)` a linked image, `Some(false)` a RISC-V object, `None` any ELF64
+    /// of a known target, linked or not.
+    fn parse_mode(d: &'a [u8], linked: Option<bool>) -> Result<Elf<'a>, String> {
         if d.get(0..4) != Some(b"\x7fELF") || d.get(4) != Some(&2) || d.get(5) != Some(&1) {
             return Err("not a little-endian ELF64 file".into());
         }
+        let any = linked.is_none();
+        let linked = linked.unwrap_or(true);
         // a linked image is read the same way for either target (its symbols and .text); the
         // object comparison is RISC-V's
         let machine = u16_at(d, 0x12);
@@ -55,14 +63,16 @@ impl<'a> Elf<'a> {
         if linked && !known {
             return Err("not a RISC-V or AArch64 image".into());
         }
-        if !linked && machine != Some(243) {
+        if any {
+            // only the section headers and symbols are read
+        } else if !linked && machine != Some(243) {
             return Err("not a RISC-V object".into());
         }
         let ty = u16_at(d, 0x10);
         if !linked && ty != Some(1) {
             return Err("not a relocatable object (ET_REL)".into());
         }
-        if linked && ty != Some(2) && ty != Some(3) {
+        if !any && linked && ty != Some(2) && ty != Some(3) {
             return Err("not a linked executable (ET_EXEC or ET_DYN)".into());
         }
         let bad = || "truncated ELF".to_string();
@@ -166,7 +176,15 @@ pub fn symbol_addresses(bytes: &[u8]) -> Result<BTreeMap<String, u64>, String> {
 /// The sizes (`st_size`) of the defined symbols of an ELF: a function's code range in a linked
 /// image is its address and this size.
 pub fn symbol_sizes(bytes: &[u8]) -> Result<BTreeMap<String, u64>, String> {
-    let elf = Elf::parse_kind(bytes, true)?;
+    symbol_sizes_of(bytes, Elf::parse_kind(bytes, true)?)
+}
+
+/// `symbol_sizes` of an object or a linked image of either target.
+pub fn symbol_sizes_any(bytes: &[u8]) -> Result<BTreeMap<String, u64>, String> {
+    symbol_sizes_of(bytes, Elf::parse_mode(bytes, None)?)
+}
+
+fn symbol_sizes_of(bytes: &[u8], elf: Elf) -> Result<BTreeMap<String, u64>, String> {
     let mut out = BTreeMap::new();
     for s in elf.secs.iter().filter(|s| s.ty == 2) {
         let str_off = elf.secs.get(s.link as usize).map(|t| t.off).unwrap_or(0);

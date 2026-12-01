@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
-    let usage = "usage: nocompiler safe check FILE.s [--target aarch64] [--ledger OUT.json] [--states] [--export-lean OUT.lean] [--image LINKED.elf [--prove [--certs] [--lean-dir DIR]]]";
+    let usage = "usage: nocompiler safe check FILE.s [--target aarch64] [--ledger OUT.json] [--states] [--object FILE.o] [--export-lean OUT.lean] [--export-json OUT.json] [--image LINKED.elf [--prove [--certs] [--lean-dir DIR]]] [--loops interval]";
     let mut ledger_out: Option<String> = None;
     let mut states = false;
     let mut export_lean: Option<String> = None;
@@ -14,6 +14,8 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
     let mut prove = false;
     let mut lean_dir: Option<String> = None;
     let mut certs = false;
+    let mut object: Option<String> = None;
+    let mut export_json: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
@@ -39,8 +41,18 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
             }
             "--target" => i += 1,
             "--certs" => certs = true,
-            "--object" | "--export-json" | "--loops" => {
-                eprintln!("{a} is not supported for AArch64 yet");
+            "--object" => {
+                object = val(i);
+                i += 1;
+            }
+            "--export-json" => {
+                export_json = val(i);
+                i += 1;
+            }
+            // the AArch64 rules have disjoint loop intervals only (nested loops: audit A-9)
+            "--loops" if val(i).as_deref() == Some("interval") => i += 1,
+            "--loops" => {
+                eprintln!("--loops natural (nested loops) is not supported for AArch64 yet");
                 return ExitCode::from(2);
             }
             _ => {
@@ -102,7 +114,17 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
         (Some(img), Some(tx)) => Some(data_addresses(&prog, img, tx)),
         _ => None,
     };
-    let rep = check::check_program_at(&prog, sym_addr.as_ref());
+    let mut rep = check::check_program_at(&prog, sym_addr.as_ref());
+    // --object: the assembled object has the instructions the checker read (one word each)
+    if let Some(o) = &object {
+        match std::fs::read(o) {
+            Ok(bytes) => rep.global.extend(compare_object(&prog, &bytes)),
+            Err(e) => {
+                eprintln!("{o}: {e}");
+                return ExitCode::from(2);
+            }
+        }
+    }
     for e in &rep.global {
         println!("{file}:{}: [{}] {}", e.line, e.rule.as_str(), e.msg);
     }
@@ -229,6 +251,13 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
             }
         }
     }
+    if let Some(out) = &export_json {
+        let j = export::to_json(&rep);
+        if let Err(e) = std::fs::write(out, serde_json::to_string_pretty(&j).unwrap()) {
+            eprintln!("{out}: {e}");
+            return ExitCode::from(2);
+        }
+    }
     if let Some(out) = ledger_out {
         let funcs: Vec<serde_json::Value> = rep
             .funcs
@@ -320,6 +349,45 @@ fn data_addresses(
                 (pc as i64 + imm - at.off) as u64
             };
             out.insert(at.sym.clone(), a);
+        }
+    }
+    out
+}
+
+/// `--object`: each function of the file is as long in the object as the checker read it (a
+/// pseudo-instruction or relaxation that changes the instruction count shows here; the Lean
+/// checker compares the words themselves against the linked image).
+fn compare_object(prog: &parse::Program, bytes: &[u8]) -> Vec<crate::check::CheckError> {
+    let mut out = Vec::new();
+    let sizes = match crate::object::symbol_sizes_any(bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            out.push(crate::check::CheckError {
+                rule: crate::check::Rule::Cfg,
+                line: 0,
+                msg: format!("object: {e}"),
+                callee: None,
+            });
+            return out;
+        }
+    };
+    for f in &prog.funcs {
+        // (no `.size` directive: size 0, nothing to compare)
+        if let Some(&n) = sizes.get(&f.name)
+            && n != 0
+            && n != 4 * f.instrs.len() as u64
+        {
+            out.push(crate::check::CheckError {
+                rule: crate::check::Rule::Cfg,
+                line: f.line,
+                msg: format!(
+                    "{}: {} instructions read, {} bytes in the object",
+                    f.name,
+                    f.instrs.len(),
+                    n
+                ),
+                callee: None,
+            });
         }
     }
     out

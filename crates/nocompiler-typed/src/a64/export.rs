@@ -139,3 +139,50 @@ pub fn to_lean(
     let _ = writeln!(s, "end {module}");
     s
 }
+
+/// The checked record as JSON (`--export-json`): per function, its verdict, the variable
+/// numbering, the loops and the type before every point (as the Lean record has them).
+pub fn to_json(rep: &Report) -> serde_json::Value {
+    let names = &rep.names;
+    let lin = |e: &crate::lin::Lin| e.display(names).to_string();
+    let funcs: Vec<serde_json::Value> = rep
+        .funcs
+        .iter()
+        .map(|f| {
+            let types: Vec<serde_json::Value> = f
+                .types
+                .iter()
+                .enumerate()
+                .filter_map(|(k, t)| {
+                    let t = t.as_ref()?;
+                    let regs: serde_json::Map<String, serde_json::Value> = t
+                        .regs
+                        .iter()
+                        .map(|(r, e)| (super::parse::reg_num_name(*r).to_string(), lin(e).into()))
+                        .collect();
+                    let facts: Vec<String> =
+                        t.facts.iter().map(|p| p.display(names).to_string()).collect();
+                    let flags = t.flags.as_ref().map(|fl| {
+                        serde_json::json!({"sub": fl.sub, "a": lin(&fl.a), "b": lin(&fl.b), "w32": fl.w32})
+                    });
+                    Some(serde_json::json!({"point": k, "regs": regs, "facts": facts, "flags": flags}))
+                })
+                .collect();
+            let loops: Vec<serde_json::Value> = f
+                .loops
+                .iter()
+                .map(|l| serde_json::json!({"head": l.head, "last": l.last, "measure": lin(&l.meas)}))
+                .collect();
+            serde_json::json!({
+                "name": f.name,
+                "kind": format!("{:?}", f.kind),
+                "error": f.error.as_ref().map(|e| serde_json::json!({
+                    "rule": e.rule.as_str(), "line": e.line, "msg": e.msg})),
+                "fresh": f.fresh,
+                "loops": loops,
+                "types": types,
+            })
+        })
+        .collect();
+    serde_json::json!({"target": "aarch64", "functions": funcs})
+}

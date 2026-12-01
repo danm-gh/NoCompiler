@@ -65,3 +65,23 @@ been checked yet.
 `mmap`, `brk` and other memory management (so allocation is an unsafe contract, not
 something a safe function does through a syscall), files as named objects (a file descriptor is only a stream of
 bytes in and out), signals, threads, and the vDSO.
+
+## AArch64 (`lean/NoCompiler/A64`, ARM_LOG.md)
+
+- Semantics: the ISA layer of google-deepmind/code-verification `arm64-semantics`, vendored
+  unmodified in `lean/Arm64/Trusted/ISA/` (`scripts/arm64/check-vendor.sh`). `A64.exec` is
+  `execInstWithSvc id`: `svc` has no environment hook, so it is outside the profile.
+- Calling convention: AAPCS64. On return sp, x19–x29 and the low 64 bits of v8–v15 are as on
+  entry and control is at the entry x30 (`A64.Preserved`, `A64/Spec.lean`). x18 (the platform
+  register) and x16/x17 (the intra-procedure-call registers a linker veneer may clobber) are
+  not in `preservedRegs`: a checked function may use them, and a caller may not rely on them
+  across a call (audit B-15; the call rule, audit A-8, will treat them as clobbered).
+- Alignment (audit B-14): the upstream evaluator faults on misalignment only where the
+  architecture always does (sp-based accesses with a misaligned sp, atomics, `ldar`/`stlr`,
+  exclusives). Ordinary `ldr`/`str` at an unaligned address do not fault in the model, as on
+  Normal memory with `SCTLR_ELx.A = 0`. With the MMU off, or on Device memory, an unaligned
+  access faults on hardware; a result for such a target holds only for code whose accesses are
+  aligned. The checker does not check natural alignment of `ldr`/`str` yet; a target that needs
+  it should state it (an `align` condition on capabilities, as RISC-V's `align` corpus does).
+- Linking: `ld.lld --no-relax`, so the image keeps the `adrp`/`add :lo12:` pairs the checker
+  read (ld.lld otherwise rewrites them to `nop`/`adr`).
