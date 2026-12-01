@@ -95,7 +95,7 @@ for target in "${targets[@]}"; do
   cp README.md LICENSE "$stage/"
   mkdir -p "$stage/docs"
   cp docs/toolkit/MANUAL.md docs/toolkit/ROADMAP-toolkit.md docs/toolkit/dashboard.md "$stage/docs/"
-  tar -C "$out" "${tarflags[@]}" -czf "$out/$name.tar.gz" "$name"
+  tar -C "$out" ${tarflags[@]+"${tarflags[@]}"} -czf "$out/$name.tar.gz" "$name"
   rm -rf "$stage"
   built+=("$name.tar.gz")
   printf '%-34s %8s bytes  %s\n' "$target" "$(wc -c < "$bin")" "$(file -b "$bin" | cut -c1-72)"
