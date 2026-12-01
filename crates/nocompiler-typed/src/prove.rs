@@ -112,6 +112,20 @@ pub fn certify(lean_dir: &Path, module_text: &str, module: &str) -> Result<Strin
     certgen_text(lean_dir, &input)
 }
 
+/// `certify` for an AArch64 record (`a64::export::to_lean` without theorems): the module
+/// closed and reopened at the root, then `certgen::generate_a64`.
+pub fn certify_a64(lean_dir: &Path, module_text: &str, module: &str) -> Result<String, String> {
+    let end = format!("end {module}");
+    let body = module_text
+        .rfind(&end)
+        .map(|i| &module_text[..i])
+        .ok_or("no end of the record's namespace")?;
+    let input = format!(
+        "{body}{end}\n\nopen {module}\nopen NoCompiler NoCompiler.A64\nopen NoCompiler.Typed (Sig TokEnv CertMode Constr rangeAll_succ rangeAll_zero)\n"
+    );
+    crate::certgen::generate_a64(lean_dir, &input)
+}
+
 /// Generate a Lean module with logged certificates and per-point kernel theorems.
 pub fn certgen_text(lean_dir: &Path, input: &str) -> Result<String, String> {
     crate::certgen::generate(lean_dir, input)

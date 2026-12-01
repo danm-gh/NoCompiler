@@ -449,6 +449,18 @@ def structOk : Bool :=
 def check (c : Code) : Bool :=
   f.structOk && f.edge none f.initTy 0 && (List.range f.size).all (f.instr c)
 
+/-- `check` from its parts, each its own (smaller) kernel computation: the structure and the
+    entry edge, and every point (the certificate path, as RISC-V's `Fn.check_of_parts`). -/
+theorem check_of_parts {c : Code} (hs : (f.structOk && f.edge none f.initTy 0) = true)
+    (hi : (List.range f.size).all (f.instr c) = true) : f.check c = true := by
+  unfold check; simp only [Bool.and_eq_true] at hs ⊢; exact ⟨hs, hi⟩
+
+/-- `check_of_parts` with the size given as a literal (`hn := rfl` unfolds only `size`). -/
+theorem check_of_parts_n {c : Code} {n : Nat} (hn : f.size = n)
+    (hs : (f.structOk && f.edge none f.initTy 0) = true)
+    (hi : (List.range n).all (f.instr c) = true) : f.check c = true :=
+  f.check_of_parts hs (hn ▸ hi)
+
 end Fn
 
 end NoCompiler.A64

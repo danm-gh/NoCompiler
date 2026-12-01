@@ -6,13 +6,14 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
-    let usage = "usage: nocompiler safe check FILE.s [--target aarch64] [--ledger OUT.json] [--states] [--export-lean OUT.lean] [--image LINKED.elf [--prove [--lean-dir DIR]]]";
+    let usage = "usage: nocompiler safe check FILE.s [--target aarch64] [--ledger OUT.json] [--states] [--export-lean OUT.lean] [--image LINKED.elf [--prove [--certs] [--lean-dir DIR]]]";
     let mut ledger_out: Option<String> = None;
     let mut states = false;
     let mut export_lean: Option<String> = None;
     let mut image_file: Option<String> = None;
     let mut prove = false;
     let mut lean_dir: Option<String> = None;
+    let mut certs = false;
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
@@ -37,7 +38,8 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
                 i += 1;
             }
             "--target" => i += 1,
-            "--object" | "--export-json" | "--certs" | "--loops" => {
+            "--certs" => certs = true,
+            "--object" | "--export-json" | "--loops" => {
                 eprintln!("{a} is not supported for AArch64 yet");
                 return ExitCode::from(2);
             }
@@ -164,7 +166,14 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
     let mut proved: Vec<(String, Vec<String>)> = Vec::new();
     let mut prove_ok = true;
     if let Some(out) = &export_lean {
-        let lean = export::to_lean(&rep, &module, image.as_ref(), text.as_ref(), prove);
+        // --certs: no search-mode theorems in the record; the certificate module has its own
+        let lean = export::to_lean(
+            &rep,
+            &module,
+            image.as_ref(),
+            text.as_ref(),
+            prove && !certs,
+        );
         if let Err(e) = std::fs::write(out, &lean) {
             eprintln!("{out}: {e}");
             return ExitCode::from(2);
@@ -174,16 +183,31 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
                 .clone()
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(crate::prove::default_lean_dir);
+            // --certs: one kernel theorem per point, the certificates recorded beforehand
+            let (proof_text, prefix) = if certs {
+                match crate::prove::certify_a64(&dir, &lean, &module) {
+                    Ok(t) => {
+                        let _ = std::fs::write(format!("{out}.certs.lean"), &t);
+                        (t, String::new())
+                    }
+                    Err(e) => {
+                        println!("prove: not proved: {e}");
+                        return ExitCode::from(1);
+                    }
+                }
+            } else {
+                (lean.clone(), format!("{module}."))
+            };
             for f in rep
                 .funcs
                 .iter()
                 .filter(|f| f.kind == crate::syntax::FnKind::Safe && f.error.is_none())
             {
                 let thm = format!(
-                    "{module}.meets_{}",
+                    "{prefix}meets_{}",
                     crate::export::lean_ident(&f.name).trim_matches(['«', '»'])
                 );
-                match crate::prove::run_lean(&dir, &lean, &thm) {
+                match crate::prove::run_lean(&dir, &proof_text, &thm) {
                     Ok(ax) if crate::prove::standard(&ax) => {
                         println!("prove: {thm} (axioms: {})", ax.join(", "));
                         proved.push((f.name.clone(), ax));

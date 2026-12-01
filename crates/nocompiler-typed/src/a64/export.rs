@@ -65,10 +65,14 @@ fn lean_fn(f: &FnResult, entry: u64) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "/-- `{}` (Safe) -/", f.name);
     let _ = writeln!(s, "def sig_{id} : Sig := {}\n", lean_sig(sig));
-    // the line `nocompiler safe prove` reads the record's functions from (as RISC-V's)
+    // only the record's definition gets larger elaboration limits: its literal (one type per
+    // point, each with its facts) grows with the function, and at 96 loads (195 points) it hit
+    // the default heartbeats (200000) and recursion depth (512). It is data, no proof search;
+    // the kernel's checks (`chk_*`, `meets_*`) are separate declarations with their own options. The doc comment is the line `nocompiler safe prove`
+    // reads the record's functions from (as RISC-V's)
     let _ = writeln!(
         s,
-        "/-- `{}`: section .text offset 0x{entry:x}, {} instructions -/",
+        "set_option maxHeartbeats 0 in\nset_option maxRecDepth 100000 in\n/-- `{}`: section .text offset 0x{entry:x}, {} instructions -/",
         f.name,
         f.types.len()
     );

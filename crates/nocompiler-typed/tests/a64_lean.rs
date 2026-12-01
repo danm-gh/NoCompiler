@@ -85,3 +85,59 @@ fn a64_corpus_proves() {
     assert!(proved > 0, "nothing proved");
     println!("{proved} AArch64 corpus functions proved");
 }
+
+/// `--certs`: the certificates are recorded by compiled evaluation and the kernel only checks
+/// them, one theorem per point; the result is the same `A64.Meets` with the standard axioms.
+/// Run on corpus files with loops, branches and indexed loads.
+#[test]
+fn a64_corpus_certs() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let lean = root.join("lean");
+    if !have("clang") || !have("ld.lld") || !have("lake") || !lean.join(".lake/build").exists() {
+        println!("SKIPPED: needs clang, ld.lld, lake and a built lean/ project");
+        return;
+    }
+    let bin = PathBuf::from(env!("CARGO_BIN_EXE_nocompiler-typed"));
+    let tmp = tempfile::tempdir().unwrap();
+    let mut failures = Vec::new();
+    for stem in ["o1_dot", "o1_idx", "o1_maxv"] {
+        let f = root.join(format!("tests/typed/corpus/a64/{stem}.s"));
+        let obj = tmp.path().join(format!("{stem}.o"));
+        let elf = tmp.path().join(format!("{stem}.elf"));
+        let ok = |c: &mut Command| c.output().is_ok_and(|o| o.status.success());
+        assert!(ok(Command::new("clang")
+            .args(["--target=aarch64-unknown-elf", "-c"])
+            .arg(&f)
+            .arg("-o")
+            .arg(&obj)));
+        assert!(ok(Command::new("ld.lld")
+            .args(["--entry=0", "--unresolved-symbols=ignore-all", "-o"])
+            .arg(&elf)
+            .arg(&obj)));
+        let rec = tmp.path().join(format!("{stem}.lean"));
+        let out = Command::new(&bin)
+            .arg("check")
+            .arg(&f)
+            .arg("--image")
+            .arg(&elf)
+            .arg("--export-lean")
+            .arg(&rec)
+            .args(["--prove", "--certs", "--lean-dir"])
+            .arg(&lean)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let module =
+            std::fs::read_to_string(format!("{}.certs.lean", rec.display())).unwrap_or_default();
+        // per-point theorems over recorded tables, not the search
+        let per_point = module.contains("theorem chk_") && module.contains(": CertMode := .table");
+        if !out.status.success() || !text.contains("prove: meets_") || !per_point {
+            failures.push(format!("{stem}: {}", text.trim()));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "--certs not proved:\n{}",
+        failures.join("\n")
+    );
+}
