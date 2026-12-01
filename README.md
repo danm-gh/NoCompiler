@@ -47,20 +47,20 @@ sum:
 
 ### 1.1 Installation
 
-**Quick install** (CLI and prebuilt Lean project):
+Quick install (CLI and prebuilt Lean project):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/h5i-dev/NoCompiler/main/install.sh | sh
 ```
 
-**Via Cargo:**
+Via Cargo:
 
 ```sh
 cargo install nocompiler-cli
 curl -fsSL https://raw.githubusercontent.com/h5i-dev/NoCompiler/main/install.sh | sh -s -- --lean-only
 ```
 
-**From source:**
+From source:
 
 ```sh
 cargo build --release -p nocompiler-cli
