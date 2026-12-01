@@ -169,11 +169,38 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Lean (elan; the version comes from lean/lean-toolchain)
+      # elan pinned and fetched directly, with retries on every error. elan's
+      # own elan-init.sh downloads from releases/latest with no retry, and on
+      # the v0.1.1 tag that failed twice (curl: "returned error: 618", from
+      # GitHub's release storage) on the arm64 runners.
+      - name: Lean (elan pinned; the Lean version comes from lean/lean-toolchain)
+        env:
+          ELAN_VERSION: v4.5.0
         run: |
-          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.1.2/elan-init.sh -o elan-init.sh
-          sh elan-init.sh -y --default-toolchain none
+          case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64) t=x86_64-unknown-linux-gnu ;;
+            Linux-aarch64) t=aarch64-unknown-linux-gnu ;;
+            Darwin-arm64) t=aarch64-apple-darwin ;;
+            Darwin-x86_64) t=x86_64-apple-darwin ;;
+            *) echo "no elan build for $(uname -s)-$(uname -m)" >&2; exit 1 ;;
+          esac
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors \
+            "https://github.com/leanprover/elan/releases/download/$ELAN_VERSION/elan-$t.tar.gz" \
+            -o "$RUNNER_TEMP/elan.tar.gz"
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --default-toolchain none --no-modify-path
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      # The toolchain comes from the same release storage, so it is fetched
+      # here with retries rather than inside the build.
+      - name: Lean toolchain
+        working-directory: lean
+        run: |
+          for i in 1 2 3 4 5; do
+            elan toolchain install "$(cat lean-toolchain)" && break
+            [ "$i" = 5 ] && exit 1
+            echo "toolchain download failed (try $i); retrying in 20s"
+            sleep 20
+          done
       - name: Build
         working-directory: lean
         run: lake build NoCompiler
