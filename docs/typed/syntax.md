@@ -14,15 +14,17 @@ riscv64|aarch64`, else from the ELF header of `--image`, else from the file's mn
 AArch64 (ARM_LOG.md, profile of 2026-12):
 
 - Comments are `//` and lines that start with `#`; annotations start with `#:` as on RISC-V
-  (an A64 immediate is `#8`, never `#:`). Assemble with `clang --target=aarch64-unknown-elf -c`.
+  (an A64 immediate is `#8`, never `#:`). Assemble with `clang --target=aarch64-unknown-elf -c`; link with `ld.lld --no-relax` (ld.lld otherwise
+  rewrites `adrp` + `add :lo12:` to `nop` + `adr`, and the image no longer matches the source).
 - Registers in annotations: `x0`–`x30`, `sp`, and `lr`/`fp` for `x30`/`x29`. `in`/`out` may not
   type `x30` or `sp` (the calling convention fixes them). AAPCS64: on return `sp`, `x19`–`x29` and
   the low halves of `v8`–`v15` are as on entry, and control is at the entry `x30`.
 - Instructions followed exactly: `mov` (register, and every immediate form: `movz`, `movn`,
   `orr` of a bitmask), `movk` onto a known constant, `add`/`sub`/`adds`/`subs`/`cmp`/`cmn`/`neg`
   (immediate and `lsl`-shifted register; 64-bit, and 32-bit on `w` registers), `mul`/`madd`/
-  `msub`/`mneg` when one factor is a constant, `cbz`/`cbnz` (`x` or `w`), `b`, `b.<cond>` (all
-  conditions after `subs`/`cmp` at either width; `eq`/`ne` after `adds`/`cmn`), loads of every
+  `msub`/`mneg` when one factor is a constant, `cbz`/`cbnz` (`x` or `w`), `tbz`/`tbnz`, `b`,
+  `b.<cond>` (`eq`, `ne`, and the unsigned and signed comparisons after `subs`/`cmp` and
+  `adds`/`cmn` at either width; `mi`/`pl`/`vs`/`vc` learn nothing), `nop`, loads of every
   width (`ldr`, `ldrb`, `ldrh`, `ldrs{b,h,w}`, `ldur…`; offset, pre-/post-index,
   `[xn, xm, lsl #k]`, `[xn, wm, uxtw #k]`, `[xn, wm, sxtw #k]`), `ret`.
 - Followed by facts on a fresh value: a 32-bit result `x` has `0 ≤ x < 2^32` and `2^32 ∣ e − x`
@@ -32,6 +34,13 @@ AArch64 (ARM_LOG.md, profile of 2026-12):
   `uxtb`/`uxth` and `and` with `2^w − 1` give `e` modulo 2^w; `ubfx` at another bit gives a value
   in `[0, 2^w)`; `ubfiz #k, #w` gives `2^k·y` with `y` = `e` modulo 2^w; `and` with a run of ones
   `2^j − 2^k` gives `e` modulo 2^j rounded down to a multiple of 2^k.
+- Static data (as RISC-V's I30/I32): `adrp xd, sym` with `add xd, xd, :lo12:sym` or a load
+  `[xd, :lo12:sym]`, and `adr xd, sym`, `sym` a label of a data section of the same file (`.rodata`,
+  `.data`, `.bss`, `.section …`; `.byte`/`.hword`/`.word`/`.xword`/`.ascii`/… as in the RISC-V
+  front end). A read-only symbol is readable everywhere; a writable one needs a capability from the
+  signature, written `@sym`: `borrow @counter ↦ bytes[4] ro`. With `--image`, each symbol's linked
+  address comes from the symbol table or, for assembler-local labels (`.LCPI0_0`), from the linked
+  `adrp` and `:lo12:` instructions.
 - Every other general-purpose data-processing instruction (other logical operations and masks,
   register shifts, `sbfx`/`sxt*`, `bfi`, divide, conditional select, `ccmp`) is accepted with an
   unknown result.

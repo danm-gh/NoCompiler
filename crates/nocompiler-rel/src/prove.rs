@@ -318,6 +318,16 @@ pub(crate) fn cflags_for(text: &str) -> &'static [&'static str] {
     }
 }
 
+/// The linker flags for a file's target: AArch64 links with `--no-relax`, so that ld.lld
+/// keeps `adrp` + `add :lo12:` as written instead of rewriting the pair to `nop` + `adr`
+/// (the checker reads the source's instructions; the Lean checker reads the image's).
+pub(crate) fn ldflags_for(text: &str) -> &'static [&'static str] {
+    match nocompiler_typed::target::Target::detect(text) {
+        Some(nocompiler_typed::target::Target::Aarch64) => &["--no-relax"],
+        _ => &[],
+    }
+}
+
 pub(crate) fn clang() -> String {
     env_or("CLANG", "clang")
 }
@@ -592,6 +602,7 @@ pub(crate) fn link(
     }
     let r = run(Command::new(ld_lld())
         .args(&entry)
+        .args(ldflags_for(text))
         .arg("--unresolved-symbols=ignore-all")
         .arg("-o")
         .arg(elf)

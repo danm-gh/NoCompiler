@@ -222,6 +222,14 @@ def bfVal (x : Var) (w : Arm64.RegWidth) (op : Arm64.BitfieldOp) (e : IExpr) (im
     | .BFM => none
   else none
 
+def isNop : Arm64.Instr → Bool
+  | .nop => true
+  | _ => false
+
+/-- What `adr` (`page = false`) or `adrp` at `pc` writes. -/
+def adrVal (pc : Word) (page : Bool) (off : Word) : Int :=
+  (((if page then pc &&& 0xfffffffffffff000#64 else pc) + off).toNat : Nat)
+
 /-- The word `moveWide` writes, given the register's old value (`movk` keeps its other bits). -/
 def mwWord (w : Arm64.RegWidth) (op : Arm64.MoveWideOp) (old : Word) (imm : BitVec 16)
     (hw : Nat) : Word :=
@@ -261,7 +269,7 @@ def mulConst (a b : IExpr) : Option IExpr :=
 
 /-- The register an instruction writes, facts on fresh `x` (and `x + 1`), and the written
     expression, for the instructions whose value the rules follow. -/
-def valInfo (S : Ty) (x : Var) : Arm64.Instr → Option (Arm64.Reg × List Constr × IExpr)
+def valInfo (S : Ty) (x : Var) (pc : Word) : Arm64.Instr → Option (Arm64.Reg × List Constr × IExpr)
   | .moveWide w .MOVK rd imm hw =>
     match readTy S rd with
     | some e =>
@@ -286,6 +294,8 @@ def valInfo (S : Ty) (x : Var) : Arm64.Instr → Option (Arm64.Reg × List Const
         | some (j, k) => some (rd, lowFacts x j e ++ alignFacts x (x + 1) k, .var (x + 1))
         | none => none
     | none => none
+  -- `adr`/`adrp`: the instruction's address is known, so the result is a constant
+  | .adr page rd off => some (rd, [], .lit (adrVal pc page off))
   | .dataProc3 w op rd rn rm ra =>
     if op = .MADD ∨ op = .MSUB then
       match readTy S rn, readTy S rm, readTy S ra with
@@ -585,11 +595,13 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
         (writeBelow (wbTy S1 base wb) rt (f.freshAt S1) (loadBound sz signed)).map fun S' => [(k + 1, S')]
       else none
     | _, _ => none
+
+  -- `adr`/`adrp`: the instruction's address is known, so the result is a constant
   -- a conditional compare: flags the rules do not follow
   | .condCompareReg .. | .condCompareImm .. => some [(k + 1, { S with flags := none })]
-  | i => match valInfo S (f.freshAt S) i with
+  | i => match valInfo S (f.freshAt S) (f.pcOf k) i with
     | some (rd, ds, e) => (write S rd e).map fun S' => [(k + 1, S'.addFacts ds)]
-    | none => match dpDest i with
+    | none => if isNop i then some [(k + 1, S)] else match dpDest i with
       | some (rd, fl) => (writeAny S rd (f.freshAt S)).map fun S' =>
           [(k + 1, if fl then { S' with flags := none } else S')]
       | none => none

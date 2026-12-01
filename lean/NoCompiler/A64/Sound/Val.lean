@@ -469,7 +469,7 @@ theorem wBits_le (w : RegWidth) : wBits w ≤ 64 := by cases w <;> decide
 theorem valInfo_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {i : Arm64.Instr}
     {rd : Arm64.Reg} {ds : List Constr} {e : IExpr} {outs : List (Nat × Ty)}
-    (hv : valInfo S (f.freshAt S) i = some (rd, ds, e))
+    (hv : valInfo S (f.freshAt S) (f.pcOf k) i = some (rd, ds, e))
     (hs : (write S rd e).map (fun S' => [(k + 1, S'.addFacts ds)]) = some outs) :
     InstrOk P i s ∧ (exec i s).status = .Running ∧ Lands f E (exec i s) ι outs := by
   cases i
@@ -563,6 +563,14 @@ theorem valInfo_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {
             (cong_low (Nat.le_trans hN (wBits_le w)) (readTy_sound h2 he))
         · apply hasInt_toNat; rw [val2_x, hval]
     all_goals simp [valInfo] at hv
+  case adr page rd0 off =>
+    simp only [valInfo, Option.some.injEq, Prod.mk.injEq] at hv
+    obtain ⟨rfl, rfl, rfl⟩ := hv
+    have he : exec (.adr page rd0 off) s = (s.writeReg64 rd0
+        ((if page then f.pcOf k &&& 0xfffffffffffff000#64 else f.pcOf k) + off)).advancePC := by
+      rw [← hpc]; cases page <;> simp [A64.exec, execInstWithSvc]
+    exact val_lands' C h hpc (by trivial) he 0 0
+      (fun _ => ⟨by simp, by unfold adrVal; exact lit_hasInt _ _⟩) hs
   case dataProc3 w op rd0 rn rm ra =>
     have hop : op = .MADD ∨ op = .MSUB := by
       cases op <;> first | exact .inl rfl | exact .inr rfl | simp [valInfo] at hv
@@ -690,5 +698,14 @@ theorem tbz_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
     · simp only [hbt, beq_self_eq_true, ↓reduceIte]
       exact ⟨_, List.mem_cons_self .., by simp [State.setPC, hpc, htj], _,
         (land _ .tt hzn).setPC _, hlow⟩
+
+/-! ### `nop` -/
+
+theorem nop_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
+    (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) :
+    InstrOk P .nop s ∧ (exec .nop s).status = .Running ∧ Lands f E (exec .nop s) ι [(k + 1, S)] := by
+  have he : exec .nop s = s.advancePC := by simp [A64.exec, execInstWithSvc]
+  rw [he]
+  exact ⟨trivial, h.run, lands_next hpc rfl h.advancePC (fun _ _ => rfl)⟩
 
 end NoCompiler.A64

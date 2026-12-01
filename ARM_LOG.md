@@ -259,6 +259,28 @@ Rust:
   - 気づいた未対応 (D 段で扱う): A64 パーサはコード中の `.p2align` を無視している。clang が関数内にループ整列の
     `.p2align` を出すと、Lean が見る画像には nop があり命令番号がずれる (RISC-V は nop を命令として入れている)。
 
+- 2026-12-01: **監査 A-5 (adrp の静的データ)**。RISC-V の I30/I32 と同じ規則にした。
+  - Lean: `adr`/`adrp` は命令のアドレス (`f.pcOf k`) が既知なので結果は定数 (`adrVal`、`valInfo` に入れた)。`:lo12:` は
+    復号済みの即値なので既存の add/ldr 規則のまま。静的データの能力はシグネチャの borrow (`ℓ ↦ bytes[n] ro`) と
+    `pre` の `ℓ = 番地` で表す (RISC-V の `TypedTests/Static.lean` と同じ形)。`nop` 規則も追加 (`isNop`)。
+    `nop` を `succs` の独立した場合にすると `succs_sound` の `split` が既定の heartbeats を超えた (上限を上げても
+    内部の whnf が 200000 で止まった) ので、既定規則の分岐の中に入れた。
+  - Rust: A64 パーサがデータ節を読む (RISC-V の `asm.rs` のデータ処理を `DataCtx` のメソッドにして共用)。
+    `adrp xd, sym` = `ℓ + off − lo`、`:lo12:sym` = `lo` (lo は `sym+off` ごとの変数で `0 ≤ lo < 4096`、
+    `4096 ∣ ℓ + off − lo`。画像があれば定数)。読み出し専用の記号は暗黙の ro 能力 (シグネチャに追加して export も同じ)、
+    書き込み可能な記号は `@sym` の能力がシグネチャに要る (無ければ static-data で拒否)。
+  - 画像での番地: 記号表から。アセンブラ局所ラベル (`.LCPI0_0` など) は記号表に無いので、リンク済みの
+    `adrp` と対になる `:lo12:` 命令を復号して求める (信頼しない。Lean が定数で検査する)。
+  - 決定: AArch64 のリンクは `ld.lld --no-relax`。理由: 既定では ld.lld が `adrp` + `add :lo12:` を `nop` + `adr` に
+    書き換え、ソースの命令列と画像が一致しなくなる (実測: o1_static_tab で発生)。`safe prove` (`ldflags_for`) と
+    `a64_lean.rs` に入れ、docs に記載。
+  - コード節の `.p2align` を nop 命令として入れるようにした (A-4 で気づいた件)。
+  - コーパス: 受理 o1_static_tab (`.rodata.cst32` の int 表、uxtw)、o1_static_msg (`.rodata` の文字列)、
+    o1_static_local (`.Ltab`、復号経路)、o1_static_rw (`.bss`、`borrow @counter`、`[x8, :lo12:counter]`)。
+    拒否 neg_static_tab_bound, neg_static_msg_bound, neg_static_rw_nocap (static-data)。4 つとも
+    `safe prove` で kernel 証明 (標準公理のみ)。o1_static_tab は `--certs` テストにも追加。
+  - 合計: 受理 33、拒否 36。
+
 ### 3.0 監査メモ (`.kiro/arm-audit-vs-riscv.md`) の事実確認 (2026-12-01)
 
 サイズ (A64 2535 行, Core 223, Typed 14840, Rel 10203, Rust a64 2494, check.rs 1040 対 4134) は正しい。誤り・古い項目:
@@ -287,10 +309,8 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 規則・機能ごとにテストを通してコミット。大きな検査はメモリ上限つきで 1 つずつ (`systemd-run --user --scope -p MemoryMax=16G`)。
 最後に、監査メモの項目ごとに済/未を報告する。
 
-- (1) A-1 (済 cf2d8bd)、A-2 (済 cf2d8bd)、A-3 (済 e10e7e9)、A-4 (済)。
-  - A-4 (済)。
-  - 次: **A-5** adrp の静的データ (`adrp` + `add :lo12:` / `ldr [x, :lo12:]`、ELF の .rodata 範囲を Fn に持たせる)。
-  - A-5 の後: `--certs` の点ごとの事実の削減 (使わない事実を落とす)。
+- (1) A-1 (済 cf2d8bd)、A-2 (済 cf2d8bd)、A-3 (済 e10e7e9)、A-4 (済 aca0ac3)、A-5 (済)。
+  - 次: `--certs` の点ごとの事実の削減 (使わない事実を落とす。レコード側だけで、Lean の検査は変えない)。
   - 候補 (A の範囲外だが -O1 で効く): `csel`/`csinc` の精密化 (条件の事実で選ぶ値を場合分け)。
 - (2) A-6 ストア、A-7 フレーム、A-8 呼び出し。
 - (3) D-19〜22 と E (ツールと試験の同等化)。
@@ -300,7 +320,7 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 
 ## 3.3 再開の手順 (セッションが切れたらここから)
 
-- ブランチ `support-arm` (main から 26 コミット先行、未 push)。作業ツリーは clean (`.kiro/` は未追跡のまま)。
+- ブランチ `support-arm` (main から 27 コミット先行、未 push)。作業ツリーは clean (`.kiro/` は未追跡のまま)。
 - 確認コマンド:
   - `(cd lean && lake build)` (既定ターゲット。AArch64 部分は `NoCompiler.A64.*`, `Core.*`, `TypedTests.A64Sum`)
   - `CARGO_BUILD_JOBS=4 cargo test --release -p nocompiler-typed` (`corpus.rs` が `tests/typed/corpus/a64/` も検査、

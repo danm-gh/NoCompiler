@@ -102,8 +102,35 @@ impl Cond {
     }
 }
 
+/// A data symbol and a byte offset: `sym`, `sym+8`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SymOff {
+    pub sym: String,
+    pub off: i64,
+}
+
+fn sym_off(s: &str) -> Option<SymOff> {
+    let s = s.trim();
+    let (name, off) = match s.find(['+', '-']) {
+        Some(i) if i > 0 => {
+            let v: i64 = s[i + 1..].trim().parse().ok()?;
+            (&s[..i], if &s[i..i + 1] == "-" { -v } else { v })
+        }
+        _ => (s, 0),
+    };
+    let ok = !name.is_empty()
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || "._$".contains(c));
+    ok.then(|| SymOff {
+        sym: name.to_string(),
+        off,
+    })
+}
+
 /// A 64-bit load's address: `[xn, #off]`, `[xn, #off]!` (pre-index), `[xn], #off` (post-index).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Addr {
     Offset(XReg, i64),
     Pre(XReg, i64),
@@ -115,6 +142,8 @@ pub enum Addr {
     RegW(XReg, XReg, Ext, u32),
     /// Other register-index forms: not followed by the rules.
     RegExt,
+    /// `[xn, :lo12:sym]`: the low 12 bits of the symbol's address as the offset.
+    Lo12(XReg, SymOff),
 }
 
 /// The value forms of `Ins::Val`, as the encoding has them (aliases resolved).
@@ -333,6 +362,20 @@ pub enum Ins {
         cond: Cond,
         target: Label,
     },
+    /// `adrp xd, sym` (`page`: the 4 KiB page of the address) and `adr xd, sym`.
+    Adr {
+        rd: XReg,
+        at: SymOff,
+        page: bool,
+    },
+    /// `add xd, xn, :lo12:sym`.
+    AddLo12 {
+        rd: XReg,
+        rn: XReg,
+        at: SymOff,
+    },
+    /// `nop` (also the assembler's padding for `.p2align` in code).
+    Nop,
     /// `tbz`/`tbnz rt, #bit, label`.
     Tbz {
         nz: bool,
@@ -407,6 +450,8 @@ pub struct Func {
 pub struct Program {
     pub sigs: Vec<(SSig, usize)>,
     pub funcs: Vec<Func>,
+    /// The labels of data sections, with their bytes (as the RISC-V front end reads them).
+    pub data: BTreeMap<String, crate::asm::DataSym>,
 }
 
 #[derive(Clone, Debug)]
@@ -485,13 +530,19 @@ pub fn parse(src: &str) -> Result<Program, ParseError> {
         .collect();
     let mut prog = Program::default();
     let mut items = Vec::new();
-    let mut in_text = true;
+    let mut sec = Sec {
+        name: ".text".into(),
+        text_addr: BTreeMap::new(),
+        dc: crate::asm::DataCtx::default(),
+    };
     let mut i = 0;
     while i < lines.len() {
         let l = &lines[i];
-        if in_text {
-            for lab in &l.labels {
+        for lab in &l.labels {
+            if sec.in_text() {
                 items.push(Item::Label(lab.to_string(), l.no));
+            } else {
+                sec.dc.label(lab, &sec.name, l.no);
             }
         }
         let mut next = i + 1;
@@ -527,46 +578,111 @@ pub fn parse(src: &str) -> Result<Program, ParseError> {
                 }
             }
         }
-        handle_code(l, &mut in_text, &mut items)?;
+        handle_code(l, &mut sec, &mut items)?;
         i = next;
     }
+    prog.data = sec.dc.finish();
     group(prog, items)
 }
 
-fn handle_code(l: &Line, in_text: &mut bool, items: &mut Vec<Item>) -> Result<(), ParseError> {
+/// The current section, the code address in each code section, and the data read so far.
+struct Sec {
+    name: String,
+    text_addr: BTreeMap<String, u64>,
+    dc: crate::asm::DataCtx,
+}
+
+impl Sec {
+    fn in_text(&self) -> bool {
+        self.name.starts_with(".text")
+    }
+}
+
+fn handle_code(l: &Line, sec: &mut Sec, items: &mut Vec<Item>) -> Result<(), ParseError> {
     let code = l.code;
     if code.is_empty() {
         return Ok(());
     }
+    let perr = |msg: String| ParseError { line: l.no, msg };
     if let Some(d) = code.strip_prefix('.') {
         let name = first_word(d);
         let args = d[name.len()..].trim();
         match name {
-            "text" => *in_text = true,
-            "data" | "bss" => *in_text = false,
-            "section" => {
-                let sec = args.split(',').next().unwrap_or("").trim();
-                *in_text = sec.starts_with(".text");
+            "text" => sec.name = ".text".into(),
+            "data" | "bss" | "rodata" => sec.name = format!(".{name}"),
+            "section" => sec.name = sec.dc.section(args).trim_matches('"').to_string(),
+            "p2align" | "align" | "balign" => {
+                let parts: Vec<&str> = args.split(',').map(str::trim).collect();
+                let n: u64 = parts
+                    .first()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or_else(|| perr(format!("bad .{name}")))?;
+                if parts.len() > 2 {
+                    return Err(perr(format!(
+                        ".{name} with a maximum skip is not supported"
+                    )));
+                }
+                let al = if name == "balign" {
+                    n
+                } else {
+                    1u64 << n.min(16)
+                };
+                if sec.in_text() {
+                    if parts.get(1).is_some_and(|f| !f.is_empty()) {
+                        return Err(perr(format!(
+                            ".{name} with a fill value in a code section is not supported"
+                        )));
+                    }
+                    // the assembler pads code with `nop`s; they run
+                    let a = sec.text_addr.entry(sec.name.clone()).or_insert(0);
+                    while al > 4 && *a % al != 0 {
+                        items.push(Item::Ins(PIns {
+                            ins: Ins::Nop,
+                            line: l.no,
+                        }));
+                        *a += 4;
+                    }
+                } else {
+                    let fill = match parts.get(1) {
+                        Some(f) if !f.is_empty() => Some(
+                            imm(&format!("#{f}"))
+                                .ok_or_else(|| perr(format!("bad fill in .{name}")))?
+                                as u8,
+                        ),
+                        _ => None,
+                    };
+                    let s = sec.name.clone();
+                    sec.dc.align(&s, al, fill);
+                }
             }
             "globl" | "global" | "local" | "weak" | "hidden" | "type" | "size" | "file"
-            | "ident" | "addrsig" | "addrsig_sym" | "p2align" | "align" | "balign" | "arch"
-            | "cpu" | "variant_pcs" => {}
+            | "ident" | "addrsig" | "addrsig_sym" | "arch" | "cpu" | "variant_pcs" => {}
             n if n.starts_with("cfi_") => {}
-            _ if !*in_text => {}
+            "word" | "hword" | "half" | "byte" | "quad" | "xword" | "dword" | "zero" | "space"
+            | "ascii" | "asciz" | "string" | "2byte" | "4byte" | "8byte" | "fill" | "long"
+            | "short" | "int" | "skip"
+                if !sec.in_text() =>
+            {
+                let canon = match name {
+                    "xword" => "quad",
+                    "hword" => "half",
+                    n => n,
+                };
+                let s = sec.name.clone();
+                sec.dc.directive(canon, args, &s).map_err(perr)?;
+            }
             other => {
-                return Err(ParseError {
-                    line: l.no,
-                    msg: format!("directive .{other} in a code section is not supported"),
-                });
+                return Err(perr(format!("directive .{other} is not supported")));
             }
         }
         return Ok(());
     }
-    if !*in_text {
-        return Ok(());
+    if !sec.in_text() {
+        return Err(perr(format!("an instruction in data section {}", sec.name)));
     }
-    let ins = parse_ins(code).map_err(|m| ParseError { line: l.no, msg: m })?;
+    let ins = parse_ins(code).map_err(perr)?;
     items.push(Item::Ins(PIns { ins, line: l.no }));
+    *sec.text_addr.entry(sec.name.clone()).or_insert(0) += 4;
     Ok(())
 }
 
@@ -839,6 +955,11 @@ fn addr(ops: &[String]) -> Option<Addr> {
     let inner = inner.trim().strip_prefix('[')?.strip_suffix(']')?;
     let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
     let base = xreg(parts.first()?)?;
+    if let Some(lo) = parts.get(1).and_then(|o| o.strip_prefix(":lo12:")) {
+        return (ops.len() == 1 && !pre && parts.len() == 2)
+            .then(|| sym_off(lo).map(|a| Addr::Lo12(base, a)))
+            .flatten();
+    }
     // a register index
     if let Some(ix) = parts.get(1).filter(|p| !p.starts_with('#')) {
         if ops.len() != 1 || pre {
@@ -1036,6 +1157,26 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
     // `w` register; read as the `x` form, then marked
     if let Some(i) = w32_form(&mn, &ops) {
         return Ok(i);
+    }
+    match mn.as_str() {
+        "adrp" | "adr" if n == 2 => {
+            if let (Some(rd), Some(at)) = (xreg(&ops[0]), sym_off(&ops[1])) {
+                return Ok(Ins::Adr {
+                    rd,
+                    at,
+                    page: mn == "adrp",
+                });
+            }
+        }
+        "add" if n == 3 && ops[2].starts_with(":lo12:") => {
+            if let (Some(rd), Some(rn), Some(at)) =
+                (xreg(&ops[0]), xreg(&ops[1]), sym_off(&ops[2][6..]))
+            {
+                return Ok(Ins::AddLo12 { rd, rn, at });
+            }
+        }
+        "nop" if n == 0 => return Ok(Ins::Nop),
+        _ => {}
     }
     if let Some(i) = val_ins(&mn, &ops) {
         return Ok(i);

@@ -7,7 +7,7 @@
 //! operands of the last `adds`/`subs`. Fresh variables are numbered as the Lean rules number
 //! them (`freshAt`), so the record's types and the Lean rules' agree variable for variable.
 
-use super::parse::{AddSubOp, Addr, Cond, Ext, Func, Ins, Label, Program, ValOp, XReg};
+use super::parse::{AddSubOp, Addr, Cond, Ext, Func, Ins, Label, Program, SymOff, ValOp, XReg};
 use crate::check::{CheckError, Rule};
 use crate::formula::Formula;
 use crate::isa::Reg;
@@ -114,6 +114,20 @@ struct Ck<'a> {
     caps: Vec<SigCap>,
     fresh: u32,
     nqueries: usize,
+    st: &'a Statics,
+}
+
+/// The data symbols a function uses (as RISC-V's I30/I32): the variable for each symbol's
+/// address, the low 12 bits of each `sym+off` the code takes (`:lo12:`; a literal with the
+/// linked image, else a variable), and the facts on them, true at every point.
+#[derive(Clone, Debug, Default)]
+pub struct Statics {
+    pub sym_var: BTreeMap<String, Var>,
+    pub lo: BTreeMap<SymOff, Lin>,
+    /// On the symbols' addresses (also in the signature's `pre`).
+    pub sym_facts: Vec<Formula>,
+    /// On the `:lo12:` variables (without the image).
+    pub lo_facts: Vec<Formula>,
 }
 
 fn eqmod0(e: &Lin) -> Formula {
@@ -425,12 +439,13 @@ impl Ck<'_> {
                         "a load address with an extended 32-bit index is not followed yet",
                     )
                 };
-                let base = match *addr {
+                let base = match addr {
                     Addr::Offset(b, _)
                     | Addr::Pre(b, _)
                     | Addr::Post(b, _)
                     | Addr::Reg(b, _, _)
-                    | Addr::RegW(b, _, _, _) => b,
+                    | Addr::RegW(b, _, _, _)
+                    | Addr::Lo12(b, _) => *b,
                     Addr::RegExt => return unfollowed(),
                 };
                 let XReg::X(bn) = base else {
@@ -452,7 +467,7 @@ impl Ck<'_> {
                 };
                 // (address, written-back base)
                 let mut idx_facts = Vec::new();
-                let (ea, wb) = match *addr {
+                let (ea, wb) = match addr.clone() {
                     Addr::Offset(_, o) => (b.add_const(o as i128).unwrap_or_default(), None),
                     Addr::Pre(_, o) => {
                         let m = b.add_const(o as i128).unwrap_or_default();
@@ -502,6 +517,16 @@ impl Ck<'_> {
                             None,
                         )
                     }
+                    Addr::Lo12(_, at) => match self.st.lo.get(&at) {
+                        Some(lo) => (b.add(lo).unwrap_or_default(), None),
+                        None => {
+                            return self.err(
+                                Rule::StaticData,
+                                line,
+                                format!(":lo12:{} names no data symbol of this file", at.sym),
+                            );
+                        }
+                    },
                     Addr::RegExt => return unfollowed(),
                 };
                 // the index's facts first (Lean: `S.addFacts ds`)
@@ -585,6 +610,44 @@ impl Ck<'_> {
                         }
                         vec![(next, t)]
                     }
+                    None => {
+                        let x = self.fresh_at(s);
+                        vec![(next, self.write_any(s, *rd, x, line)?)]
+                    }
+                }
+            }
+            Ins::Nop => vec![(next, s.clone())],
+            Ins::Adr { rd, at, page } => {
+                // a data symbol's address (`adr`) or its 4 KiB page (`adrp`): ℓ + off − lo
+                let v = match self.st.sym_var.get(&at.sym) {
+                    Some(v) => {
+                        let a = Lin::var(*v).add_const(at.off as i128);
+                        match (page, self.st.lo.get(at)) {
+                            (false, _) => a,
+                            (true, Some(lo)) => a.and_then(|a| a.sub(lo)),
+                            (true, None) => None,
+                        }
+                    }
+                    None => None,
+                };
+                match v {
+                    Some(v) => vec![(next, self.write(s, *rd, v, line)?)],
+                    None => {
+                        let x = self.fresh_at(s);
+                        vec![(next, self.write_any(s, *rd, x, line)?)]
+                    }
+                }
+            }
+            Ins::AddLo12 { rd, rn, at } => {
+                let Some(lo) = self.st.lo.get(at).cloned() else {
+                    return self.err(
+                        Rule::StaticData,
+                        line,
+                        format!(":lo12:{} names no data symbol of this file", at.sym),
+                    );
+                };
+                match self.read(s, *rn).and_then(|e| e.add(&lo)) {
+                    Some(v) => vec![(next, self.write(s, *rd, v, line)?)],
                     None => {
                         let x = self.fresh_at(s);
                         vec![(next, self.write_any(s, *rd, x, line)?)]
@@ -997,7 +1060,7 @@ fn annot_ty(
 #[derive(Clone)]
 struct Annotated(Ty, Option<Lin>, Vec<Var>, usize, bool);
 
-fn check_fn(names: &mut Names, sig: &Sig, f: &Func, scope: &Scope) -> FnResult {
+fn check_fn(names: &mut Names, sig: &Sig, f: &Func, scope: &Scope, st: &Statics) -> FnResult {
     let t0 = std::time::Instant::now();
     let mut res = FnResult {
         name: f.name.clone(),
@@ -1011,7 +1074,7 @@ fn check_fn(names: &mut Names, sig: &Sig, f: &Func, scope: &Scope) -> FnResult {
         nqueries: 0,
         micros: 0,
     };
-    let r = check_body(names, sig, f, scope, &mut res);
+    let r = check_body(names, sig, f, scope, st, &mut res);
     if let Err(e) = r {
         res.error = Some(e);
     }
@@ -1040,7 +1103,14 @@ fn profile_sig(sig: &Sig) -> Result<(), String> {
     Ok(())
 }
 
-fn check_body(names: &mut Names, sig: &Sig, f: &Func, scope: &Scope, res: &mut FnResult) -> F<()> {
+fn check_body(
+    names: &mut Names,
+    sig: &Sig,
+    f: &Func,
+    scope: &Scope,
+    st: &Statics,
+    res: &mut FnResult,
+) -> F<()> {
     let line0 = f.line;
     if let Err(m) = profile_sig(sig) {
         return Err(CheckError {
@@ -1072,6 +1142,9 @@ fn check_body(names: &mut Names, sig: &Sig, f: &Func, scope: &Scope, res: &mut F
             msg: m,
             callee: None,
         })?;
+        let mut t = t;
+        t.facts
+            .extend(st.lo_facts.iter().chain(&st.sym_facts).cloned());
         ann.insert(*ix, Annotated(t, meas, vs, *line, inv.is_loop));
     }
     // loops: an `inv` head and its last backward edge
@@ -1144,6 +1217,7 @@ fn check_body(names: &mut Names, sig: &Sig, f: &Func, scope: &Scope, res: &mut F
         caps,
         fresh,
         nqueries: 0,
+        st,
     };
     // the entry type
     let mut init = Ty::default();
@@ -1155,6 +1229,7 @@ fn check_body(names: &mut Names, sig: &Sig, f: &Func, scope: &Scope, res: &mut F
     }
     init.facts
         .extend(sig.pre.iter().cloned().flat_map(Formula::conjuncts));
+    init.facts.extend(st.lo_facts.iter().cloned());
     let spv = Lin::var(reg_var.iter().find(|p| p.0 == 31).unwrap().1);
     init.facts.push(Formula::Ge(spv.clone()));
     init.facts
@@ -1293,11 +1368,135 @@ fn ret_check(ck: &mut Ck, s: &Ty, reg_var: &[(u8, Var)], line: usize) -> F<()> {
 
 /// Checks every function of the file that has a signature.
 pub fn check_program(prog: &Program) -> Report {
+    check_program_at(prog, None)
+}
+
+/// The data symbols' and the `:lo12:` values' facts, and the signature with a read-only
+/// capability for each read-only symbol the function uses (RISC-V's I30: readable
+/// everywhere) and the image's address for each (`ℓ = address`).
+fn statics_for(
+    prog: &Program,
+    f: &Func,
+    sig: &Sig,
+    sym_var: &BTreeMap<String, Var>,
+    sym_addr: Option<&BTreeMap<String, u64>>,
+    names: &mut Names,
+) -> Result<(Sig, Statics), CheckError> {
+    let mut used: std::collections::BTreeSet<(SymOff, usize)> = Default::default();
+    for p in &f.instrs {
+        match &p.ins {
+            Ins::Adr { at, .. } | Ins::AddLo12 { at, .. } => {
+                used.insert((at.clone(), p.line));
+            }
+            Ins::Ldr {
+                addr: Addr::Lo12(_, at),
+                ..
+            } => {
+                used.insert((at.clone(), p.line));
+            }
+            _ => {}
+        }
+    }
+    let mut sig = sig.clone();
+    let mut st = Statics::default();
+    let mut seen = std::collections::BTreeSet::new();
+    for (at, line) in &used {
+        let Some(d) = prog.data.get(&at.sym) else {
+            continue;
+        };
+        let err = |msg: String| CheckError {
+            rule: Rule::StaticData,
+            line: *line,
+            msg,
+            callee: None,
+        };
+        if let Some(why) = &d.unusable {
+            return Err(err(why.clone()));
+        }
+        let v = sym_var[&at.sym];
+        let l = Lin::var(v);
+        if seen.insert(at.sym.clone()) {
+            st.sym_var.insert(at.sym.clone(), v);
+            let size = d.bytes.len() as i128;
+            let mut fs = vec![
+                Formula::Ge(l.clone()),
+                Formula::le(&l.add_const(size).unwrap(), &Lin::konst(TWO64)).unwrap(),
+            ];
+            if d.align > 1 {
+                fs.push(Formula::Dvd(d.align as i128, l.clone()));
+            }
+            if let Some(a) = sym_addr.and_then(|m| m.get(&at.sym)) {
+                fs.push(Formula::eq(&l, &Lin::konst(*a as i128)).unwrap());
+            }
+            if !sig.params.contains(&v) {
+                sig.params.push(v);
+            }
+            if d.ro {
+                sig.borrow.push(SigCap {
+                    guard: Formula::True,
+                    kind: CapKind::Bytes {
+                        base: l.clone(),
+                        len: Lin::konst(size),
+                        mode: crate::syntax::Mode::Ro,
+                        heap: false,
+                        fields: BTreeMap::new(),
+                        u8s: BTreeMap::new(),
+                    },
+                    out_fields: None,
+                });
+            } else {
+                let held = sig.borrow.iter().any(|c| match &c.kind {
+                    CapKind::Bytes { base, .. } => base.vars().any(|x| x == v),
+                    _ => false,
+                });
+                if !held {
+                    return Err(err(format!(
+                        "'{}' is writable data: the signature needs a capability for @{} (I32)",
+                        at.sym, at.sym
+                    )));
+                }
+            }
+            sig.pre.extend(fs.iter().cloned());
+            st.sym_facts.extend(fs);
+        }
+        if !st.lo.contains_key(at) {
+            let lo = match sym_addr.and_then(|m| m.get(&at.sym)) {
+                Some(a) => Lin::konst((*a as i128 + at.off as i128).rem_euclid(4096)),
+                None => {
+                    let x = Lin::var(names.fresh("lo"));
+                    st.lo_facts.extend([
+                        Formula::Ge(x.clone()),
+                        Formula::lt(&x, &Lin::konst(4096)).unwrap(),
+                        Formula::Dvd(4096, l.add_const(at.off as i128).unwrap().sub(&x).unwrap()),
+                    ]);
+                    x
+                }
+            };
+            st.lo.insert(at.clone(), lo);
+        }
+    }
+    Ok((sig, st))
+}
+
+/// `check_program` with the data symbols' linked addresses (from the image).
+pub fn check_program_at(prog: &Program, sym_addr: Option<&BTreeMap<String, u64>>) -> Report {
     let mut names = Names::default();
     let mut global = Vec::new();
+    // a variable for each usable data symbol's address; `@sym` in signatures
+    let mut sym_var: BTreeMap<String, Var> = BTreeMap::new();
+    for (name, d) in &prog.data {
+        if d.unusable.is_none() {
+            let clean: String = name
+                .chars()
+                .filter(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            sym_var.insert(name.clone(), names.fresh(&format!("ℓ{clean}")));
+        }
+    }
+    let syms: Scope = sym_var.iter().map(|(n, v)| (format!("@{n}"), *v)).collect();
     let mut sigs: BTreeMap<String, Sig> = BTreeMap::new();
     for (s, line) in &prog.sigs {
-        match sig::resolve_for(s, *line, &mut names, &Scope::new(), Target::Aarch64) {
+        match sig::resolve_for(s, *line, &mut names, &syms, Target::Aarch64) {
             Ok(g) => {
                 sigs.insert(g.name.clone(), g);
             }
@@ -1334,7 +1533,21 @@ pub fn check_program(prog: &Program) -> Report {
         for (v, n) in &sig.src_names {
             scope.insert(n.clone(), *v);
         }
-        funcs.push(check_fn(&mut names, &sig, f, &scope));
+        match statics_for(prog, f, &sig, &sym_var, sym_addr, &mut names) {
+            Ok((sig, st)) => funcs.push(check_fn(&mut names, &sig, f, &scope, &st)),
+            Err(e) => funcs.push(FnResult {
+                name: f.name.clone(),
+                kind: sig.kind,
+                sig: Some(sig),
+                error: Some(e),
+                types: vec![],
+                reg_var: vec![],
+                loops: vec![],
+                fresh: 0,
+                nqueries: 0,
+                micros: 0,
+            }),
+        }
     }
     for (name, s) in &sigs {
         if s.kind == FnKind::Safe && !prog.funcs.iter().any(|f| &f.name == name) {

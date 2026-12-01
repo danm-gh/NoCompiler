@@ -57,7 +57,52 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let rep = check::check_program(&prog);
+    // the linked image: entry addresses and .text
+    let image_bytes = match &image_file {
+        None => None,
+        Some(p) => match std::fs::read(p) {
+            Ok(b) => Some(b),
+            Err(e) => {
+                eprintln!("{p}: {e}");
+                return ExitCode::from(2);
+            }
+        },
+    };
+    if let Some(b) = &image_bytes
+        && crate::target::Target::of_elf(b) != Some(crate::target::Target::Aarch64)
+    {
+        eprintln!(
+            "{}: not an AArch64 image",
+            image_file.as_deref().unwrap_or("")
+        );
+        return ExitCode::from(2);
+    }
+    let image: Option<BTreeMap<String, u64>> = match &image_bytes {
+        None => None,
+        Some(b) => match crate::object::symbol_addresses(b) {
+            Ok(m) => Some(m),
+            Err(e) => {
+                eprintln!("{}: {e}", image_file.as_deref().unwrap_or(""));
+                return ExitCode::from(2);
+            }
+        },
+    };
+    let text = match &image_bytes {
+        None => None,
+        Some(b) => match crate::object::text_words(b) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                eprintln!("{}: {e}", image_file.as_deref().unwrap_or(""));
+                return ExitCode::from(2);
+            }
+        },
+    };
+    // the data symbols' addresses: the symbol table, else from the code that takes them
+    let sym_addr = match (&image, &text) {
+        (Some(img), Some(tx)) => Some(data_addresses(&prog, img, tx)),
+        _ => None,
+    };
+    let rep = check::check_program_at(&prog, sym_addr.as_ref());
     for e in &rep.global {
         println!("{file}:{}: [{}] {}", e.line, e.rule.as_str(), e.msg);
     }
@@ -110,46 +155,6 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
             }
         }
     }
-    // the linked image: entry addresses and .text
-    let image_bytes = match &image_file {
-        None => None,
-        Some(p) => match std::fs::read(p) {
-            Ok(b) => Some(b),
-            Err(e) => {
-                eprintln!("{p}: {e}");
-                return ExitCode::from(2);
-            }
-        },
-    };
-    if let Some(b) = &image_bytes
-        && crate::target::Target::of_elf(b) != Some(crate::target::Target::Aarch64)
-    {
-        eprintln!(
-            "{}: not an AArch64 image",
-            image_file.as_deref().unwrap_or("")
-        );
-        return ExitCode::from(2);
-    }
-    let image: Option<BTreeMap<String, u64>> = match &image_bytes {
-        None => None,
-        Some(b) => match crate::object::symbol_addresses(b) {
-            Ok(m) => Some(m),
-            Err(e) => {
-                eprintln!("{}: {e}", image_file.as_deref().unwrap_or(""));
-                return ExitCode::from(2);
-            }
-        },
-    };
-    let text = match &image_bytes {
-        None => None,
-        Some(b) => match crate::object::text_words(b) {
-            Ok(t) => Some(t),
-            Err(e) => {
-                eprintln!("{}: {e}", image_file.as_deref().unwrap_or(""));
-                return ExitCode::from(2);
-            }
-        },
-    };
     if prove && (image.is_none() || export_lean.is_none()) {
         eprintln!("--prove needs --image and --export-lean");
         return ExitCode::from(2);
@@ -260,4 +265,62 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
     } else {
         ExitCode::from(1)
     }
+}
+
+/// The linked address of each data symbol the program names: from the symbol table, or (for
+/// assembler-local labels such as `.LCPI0_0`) from an `adrp` and the `:lo12:` that pairs with
+/// it, decoded from the image. Not trusted: the Lean checker sees the literal values.
+fn data_addresses(
+    prog: &parse::Program,
+    syms: &BTreeMap<String, u64>,
+    text: &(u64, Vec<u32>),
+) -> BTreeMap<String, u64> {
+    use parse::{Addr, Ins};
+    let mut out: BTreeMap<String, u64> = prog
+        .data
+        .keys()
+        .filter_map(|n| syms.get(n).map(|a| (n.clone(), *a)))
+        .collect();
+    let word = |a: u64| -> Option<u32> {
+        let k = a.checked_sub(text.0)? / 4;
+        text.1.get(k as usize).copied()
+    };
+    for f in &prog.funcs {
+        let Some(&entry) = syms.get(&f.name) else {
+            continue;
+        };
+        for (k, p) in f.instrs.iter().enumerate() {
+            let Ins::Adr { at, page, .. } = &p.ins else {
+                continue;
+            };
+            if out.contains_key(&at.sym) || !prog.data.contains_key(&at.sym) {
+                continue;
+            }
+            let pc = entry + 4 * k as u64;
+            let Some(w) = word(pc) else { continue };
+            let imm = (((w >> 5) & 0x7ffff) << 2 | ((w >> 29) & 3)) as i64;
+            let imm = (imm << 43) >> 43; // 21 bits, sign-extended
+            let a = if *page {
+                // the paired :lo12:
+                let lo = f.instrs.iter().enumerate().find_map(|(m, q)| {
+                    let w = word(entry + 4 * m as u64)?;
+                    let imm12 = ((w >> 10) & 0xfff) as u64;
+                    match &q.ins {
+                        Ins::AddLo12 { at: b, .. } if b == at => Some(imm12),
+                        Ins::Ldr {
+                            addr: Addr::Lo12(_, b),
+                            ..
+                        } if b == at => Some(imm12 << (w >> 30)),
+                        _ => None,
+                    }
+                });
+                let Some(lo) = lo else { continue };
+                ((pc & !0xfff) as i64 + (imm << 12) + lo as i64 - at.off) as u64
+            } else {
+                (pc as i64 + imm - at.off) as u64
+            };
+            out.insert(at.sym.clone(), a);
+        }
+    }
+    out
 }

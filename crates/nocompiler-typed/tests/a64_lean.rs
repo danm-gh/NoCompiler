@@ -51,7 +51,12 @@ fn a64_corpus_proves() {
             .arg("-o")
             .arg(&obj))
             || !ok(Command::new("ld.lld")
-                .args(["--entry=0", "--unresolved-symbols=ignore-all", "-o"])
+                .args([
+                    "--entry=0",
+                    "--no-relax",
+                    "--unresolved-symbols=ignore-all",
+                    "-o",
+                ])
                 .arg(&elf)
                 .arg(&obj))
         {
@@ -100,7 +105,13 @@ fn a64_corpus_certs() {
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_nocompiler-typed"));
     let tmp = tempfile::tempdir().unwrap();
     let mut failures = Vec::new();
-    for stem in ["o1_dot", "o1_idx", "o1_maxv", "o1_clamp_idx"] {
+    for stem in [
+        "o1_dot",
+        "o1_idx",
+        "o1_maxv",
+        "o1_clamp_idx",
+        "o1_static_tab",
+    ] {
         let f = root.join(format!("tests/typed/corpus/a64/{stem}.s"));
         let obj = tmp.path().join(format!("{stem}.o"));
         let elf = tmp.path().join(format!("{stem}.elf"));
@@ -111,7 +122,12 @@ fn a64_corpus_certs() {
             .arg("-o")
             .arg(&obj)));
         assert!(ok(Command::new("ld.lld")
-            .args(["--entry=0", "--unresolved-symbols=ignore-all", "-o"])
+            .args([
+                "--entry=0",
+                "--no-relax",
+                "--unresolved-symbols=ignore-all",
+                "-o"
+            ])
             .arg(&elf)
             .arg(&obj)));
         let rec = tmp.path().join(format!("{stem}.lean"));

@@ -116,8 +116,15 @@ theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
     exact ccmp_sound h hpc (.inl ⟨_, _, _, _, _, _, rfl⟩)
   · cases hs
     exact ccmp_sound h hpc (.inr ⟨_, _, _, _, _, _, rfl⟩)
-  · cases hvi : valInfo S (f.freshAt S) i <;> rw [hvi] at hs
+  · cases hvi : valInfo S (f.freshAt S) (f.pcOf k) i <;> rw [hvi] at hs
     · simp only at hs
+      by_cases hn : isNop i = true
+      · have : i = .nop := by cases i <;> simp_all [isNop]
+        subst this
+        simp only [isNop, ↓reduceIte, Option.some.injEq] at hs
+        subst hs
+        exact nop_sound h hpc
+      simp only [hn, Bool.false_eq_true, ↓reduceIte] at hs
       cases hd : dpDest i <;> rw [hd] at hs
       · cases hs
       · rename_i p
