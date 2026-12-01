@@ -85,7 +85,9 @@ Where things go:
   in `fixtures/`). The core depends on nothing in it.
 
 CI builds the release profile too, but with overflow checks and debug assertions switched on
-(`CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true`, `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true`).
+(`CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true`, `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true`),
+and for the test steps without LTO (`CARGO_PROFILE_RELEASE_LTO=false`, 256 codegen units): every
+test binary otherwise goes through a thin-LTO link, which made the test job twice as slow.
 A plain release build wraps an overflowing `-` and returns a wrong answer quietly, so an
 arithmetic bug can be invisible locally and show up only on CI. Keep those two settings when
 changing the workflow, and run them locally when chasing an arithmetic bug. A red CI is worth
