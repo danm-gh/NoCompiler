@@ -157,6 +157,148 @@ def addSubAny (S : Ty) (op : Arm64.AddSubOp) (rd : Arm64.Reg) (x : Var) : Option
 def eqZ (fl : Flags) : Constr :=
   .dvd fl.modulus ((if fl.sub then fl.a else fl.a.add fl.b).sub (if fl.sub then fl.b else .lit 0))
 
+/-- The unsigned value of `e` modulo `M`: a fresh `x` in `[0, M)` with `M ∣ e − x`. Always a
+    fresh variable, never a test of the facts, so that the Rust checker makes the same choice. -/
+def urepT (M : Nat) (x : Var) (e : IExpr) : IExpr × List Constr :=
+  (.var x, [.le (.lit 0) (.var x), .lt (.var x) (.lit M), .dvd M (e.sub (.var x))])
+
+/-- The signed value of `e` modulo `M`: a fresh `x` in `[−M/2, M/2)` with `M ∣ e − x`. -/
+def srepT (M : Nat) (x : Var) (e : IExpr) : IExpr × List Constr :=
+  (.var x, [.le (.lit (-((M / 2 : Nat) : Int))) (.var x), .lt (.var x) (.lit ((M / 2 : Nat) : Int)),
+    .dvd M (e.sub (.var x))])
+
+/-! ### Values the rules follow exactly or by facts (`valInfo`)
+
+Constants (`movz`/`movn`/`movk`, `orr` of a bitmask from `xzr`), bitfield moves (`lsl`, `lsr`,
+`asr`, `ubfx`, `ubfiz`, `uxtb`/`uxth`), `and` with a low mask, and multiply-add by a constant.
+Each gives the written expression and facts on fresh `x` (and `x + 1`). -/
+
+/-- The register width in bits. -/
+def wBits : Arm64.RegWidth → Nat
+  | .W32 => 32
+  | .W64 => 64
+
+/-- `y` is `e` modulo 2^len, in [0, 2^len). -/
+def lowFacts (y : Var) (len : Nat) (e : IExpr) : List Constr :=
+  [.le (.lit 0) (.var y), .lt (.var y) (.lit (2 ^ len)), .dvd (2 ^ len) (e.sub (.var y))]
+
+/-- `y` is `u` shifted right by `r` (floor): `2^r·y ≤ u < 2^r·y + 2^r`. -/
+def shrFacts (u y : Var) (r : Nat) : List Constr :=
+  [.le ((IExpr.var y).smul (2 ^ r)) (.var u),
+    .lt (.var u) (((IExpr.var y).smul (2 ^ r)).add (.lit (2 ^ r)))]
+
+/-- `y` is `u` rounded down to a multiple of 2^k: `2^k ∣ y`, `y ≤ u < y + 2^k`. -/
+def alignFacts (u y : Var) (k : Nat) : List Constr :=
+  [.dvd (2 ^ k) (.var y), .le (.var y) (.var u), .lt (.var u) ((IExpr.var y).add (.lit (2 ^ k)))]
+
+/-- A bitfield move of `e` (`UBFM`, `SBFM` at 64 bits with `imms = 63`, that is `asr`): the
+    facts and the written expression, as the upstream `evalBitfield` computes it. -/
+def bfVal (x : Var) (w : Arm64.RegWidth) (op : Arm64.BitfieldOp) (e : IExpr) (immr imms : Nat) :
+    Option (List Constr × IExpr) :=
+  if immr < wBits w ∧ imms < wBits w then
+    match op with
+    | .UBFM =>
+      if imms + 1 = wBits w then
+        -- `lsr #immr`
+        if immr = 0 then (if w = .W64 then some ([], e) else some (lowFacts x 32 e, .var x))
+        else some ((urepT (2 ^ wBits w) x e).2 ++ shrFacts x (x + 1) immr, .var (x + 1))
+      else if imms + 1 = immr then
+        -- `lsl #(N − immr)`
+        if w = .W64 then some ([], e.smul (2 ^ (wBits w - immr)))
+        else some (lowFacts x 32 (e.smul (2 ^ (wBits w - immr))), .var x)
+      else if immr ≤ imms then
+        -- `ubfx #immr, #(imms − immr + 1)`
+        if immr = 0 then some (lowFacts x (imms + 1) e, .var x)
+        else some ([.le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ (imms + 1 - immr)))], .var x)
+      else
+        -- `ubfiz #(N − immr), #(imms + 1)`
+        some (lowFacts x (imms + 1) e, (IExpr.var x).smul (2 ^ (wBits w - immr)))
+    | .SBFM =>
+      if w = .W64 ∧ imms = 63 then
+        -- `asr #immr`
+        if immr = 0 then some ([], e)
+        else some ((srepT (2 ^ 64) x e).2 ++ shrFacts x (x + 1) immr, .var (x + 1))
+      else none
+    | .BFM => none
+  else none
+
+/-- The word `moveWide` writes, given the register's old value (`movk` keeps its other bits). -/
+def mwWord (w : Arm64.RegWidth) (op : Arm64.MoveWideOp) (old : Word) (imm : BitVec 16)
+    (hw : Nat) : Word :=
+  let shifted : Word := (imm.zeroExtend 64) <<< hw
+  let res : Word := match op with
+    | .MOVZ => shifted
+    | .MOVN => ~~~shifted
+    | .MOVK =>
+      ((match w with | .W32 => (old.truncate 32).zeroExtend 64 | .W64 => old) &&&
+        ~~~(0xffff#64 <<< hw)) ||| shifted
+  match w with
+  | .W32 => (res.truncate 32).zeroExtend 64
+  | .W64 => res
+
+/-- A word at width `w`: the low word zero-extended at 32 bits. -/
+def atWidth (w : Arm64.RegWidth) (v : Word) : Word :=
+  match w with
+  | .W32 => (v.truncate 32).zeroExtend 64
+  | .W64 => v
+
+/-- `m + 1` is a power of two `2^len`: the length of the low mask `m`. -/
+def lowMaskLen (m : Nat) : Option Nat :=
+  if 2 ^ Nat.log2 (m + 1) = m + 1 then some (Nat.log2 (m + 1)) else none
+
+/-- `m = 2^j − 2^k` (a run of ones from bit `k` to bit `j − 1`): `(j, k)`. -/
+def runMask (N m : Nat) : Option (Nat × Nat) :=
+  let low := m - (m &&& (m - 1))
+  let k := Nat.log2 low
+  let j := Nat.log2 (m + low)
+  if 2 ^ k = low ∧ 2 ^ j = m + low ∧ j ≤ N then some (j, k) else none
+
+/-- `a · b` when one of them is a constant. -/
+def mulConst (a b : IExpr) : Option IExpr :=
+  if a.terms.isEmpty then some (b.smul a.const)
+  else if b.terms.isEmpty then some (a.smul b.const)
+  else none
+
+/-- The register an instruction writes, facts on fresh `x` (and `x + 1`), and the written
+    expression, for the instructions whose value the rules follow. -/
+def valInfo (S : Ty) (x : Var) : Arm64.Instr → Option (Arm64.Reg × List Constr × IExpr)
+  | .moveWide w .MOVK rd imm hw =>
+    match readTy S rd with
+    | some e =>
+      if e.terms.isEmpty then
+        some (rd, [], .lit (mwWord w .MOVK (BitVec.ofInt 64 e.const) imm hw).toNat)
+      else none
+    | none => none
+  | .moveWide w op rd imm hw => some (rd, [], .lit (mwWord w op 0 imm hw).toNat)
+  | .bitfield w op rd rn immr imms =>
+    match readTy S rn with
+    | some e => (bfVal x w op e immr imms).map fun r => (rd, r)
+    | none => none
+  | .logicalImm w .ORR rd .xzr mask => some (rd, [], .lit (atWidth w mask).toNat)
+  | .logicalImm w .AND rd rn mask =>
+    match readTy S rn with
+    | some e =>
+      match lowMaskLen (atWidth w mask).toNat with
+      | some len => some (rd, lowFacts x len e, .var x)
+      | none =>
+        -- a run of ones `2^j − 2^k`: `e` modulo 2^j, rounded down to a multiple of 2^k
+        match runMask (wBits w) (atWidth w mask).toNat with
+        | some (j, k) => some (rd, lowFacts x j e ++ alignFacts x (x + 1) k, .var (x + 1))
+        | none => none
+    | none => none
+  | .dataProc3 w op rd rn rm ra =>
+    if op = .MADD ∨ op = .MSUB then
+      match readTy S rn, readTy S rm, readTy S ra with
+      | some a, some b, some c =>
+        match mulConst a b with
+        | some p =>
+          let r := if op = .MADD then c.add p else c.sub p
+          if w = .W64 then some (rd, [], r) else some (rd, lowFacts x 32 r, .var x)
+        | none => none
+      | _, _, _ => none
+    else none
+  | _ => none
+
 /-- A load through x0 to x30 (not sp, so no alignment check): the base, the address, the base
     register's value after the write-back, and facts about `y`, the variable that stands for a
     32-bit extended index (`[xn, wm, uxtw #k]`, `sxtw`): its low word, zero- or sign-extended. -/
@@ -321,16 +463,6 @@ def wbTy (S : Ty) (base : Arm64.Reg) : Option IExpr → Ty
   | some e' => (write S base e').getD S
   | none => S
 
-/-- The unsigned value of `e` modulo `M`: a fresh `x` in `[0, M)` with `M ∣ e − x`. Always a
-    fresh variable, never a test of the facts, so that the Rust checker makes the same choice. -/
-def urepT (M : Nat) (x : Var) (e : IExpr) : IExpr × List Constr :=
-  (.var x, [.le (.lit 0) (.var x), .lt (.var x) (.lit M), .dvd M (e.sub (.var x))])
-
-/-- The signed value of `e` modulo `M`: a fresh `x` in `[−M/2, M/2)` with `M ∣ e − x`. -/
-def srepT (M : Nat) (x : Var) (e : IExpr) : IExpr × List Constr :=
-  (.var x, [.le (.lit (-((M / 2 : Nat) : Int))) (.var x), .lt (.var x) (.lit ((M / 2 : Nat) : Int)),
-    .dvd M (e.sub (.var x))])
-
 /-- What condition `cond` says about the flags, as facts on the representatives of the operands
     (fresh `x` and `x + 1` when needed) and the condition itself: `(defs, p)` with the defs true
     and `p` holding exactly when the condition does. Unsigned and signed comparisons after a
@@ -426,10 +558,12 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
     | _, _ => none
   -- a conditional compare: flags the rules do not follow
   | .condCompareReg .. | .condCompareImm .. => some [(k + 1, { S with flags := none })]
-  | i => match dpDest i with
-    | some (rd, fl) => (writeAny S rd (f.freshAt S)).map fun S' =>
-        [(k + 1, if fl then { S' with flags := none } else S')]
-    | none => none
+  | i => match valInfo S (f.freshAt S) i with
+    | some (rd, ds, e) => (write S rd e).map fun S' => [(k + 1, S'.addFacts ds)]
+    | none => match dpDest i with
+      | some (rd, fl) => (writeAny S rd (f.freshAt S)).map fun S' =>
+          [(k + 1, if fl then { S' with flags := none } else S')]
+      | none => none
 
 /-- The exit, as the instantiation heuristic reads it (`heur`). -/
 def outHeur : STy :=

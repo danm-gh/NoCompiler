@@ -7,7 +7,7 @@
 //! operands of the last `adds`/`subs`. Fresh variables are numbered as the Lean rules number
 //! them (`freshAt`), so the record's types and the Lean rules' agree variable for variable.
 
-use super::parse::{AddSubOp, Addr, Cond, Ext, Func, Ins, Label, Program, XReg};
+use super::parse::{AddSubOp, Addr, Cond, Ext, Func, Ins, Label, Program, ValOp, XReg};
 use crate::check::{CheckError, Rule};
 use crate::formula::Formula;
 use crate::isa::Reg;
@@ -281,10 +281,6 @@ impl Ck<'_> {
         let line = p.line;
         let next = k + 1;
         Ok(Some(match &p.ins {
-            Ins::Movz { rd, imm, hw } => {
-                let v = (*imm as i128) << hw;
-                vec![(next, self.write(s, *rd, Lin::konst(v), line)?)]
-            }
             Ins::Mov { rd, rm, w32 } => match self.read(s, *rm) {
                 Some(e) if *w32 => {
                     let x = self.fresh_at(s);
@@ -535,6 +531,28 @@ impl Ck<'_> {
                 }
                 vec![(next, t)]
             }
+            Ins::Val { rd, op } => {
+                if *rd == XReg::Sp {
+                    return self.err(
+                        Rule::StackShape,
+                        line,
+                        "sp is written only by frame rules, which the AArch64 profile does not have yet",
+                    );
+                }
+                match self.val_info(s, *rd, op) {
+                    Some((ds, e)) => {
+                        let mut t = self.write(s, *rd, e, line)?;
+                        for (n, p) in ds.into_iter().enumerate() {
+                            t.facts.insert(n, p);
+                        }
+                        vec![(next, t)]
+                    }
+                    None => {
+                        let x = self.fresh_at(s);
+                        vec![(next, self.write_any(s, *rd, x, line)?)]
+                    }
+                }
+            }
             Ins::CondCmp => {
                 let mut t = s.clone();
                 t.flags = None;
@@ -548,6 +566,170 @@ impl Ck<'_> {
                 );
             }
         }))
+    }
+
+    /// The facts on fresh `x` (and `x + 1`) and the written expression of a value instruction
+    /// (the Lean `valInfo`); `None`: an unknown word.
+    fn val_info(&mut self, s: &Ty, rd: XReg, op: &ValOp) -> Option<(Vec<Formula>, Lin)> {
+        let x = self.fresh_at(s);
+        let y = Var(x.0 + 1);
+        let vx = Lin::var(x);
+        let vy = Lin::var(y);
+        // `v` is `e` modulo 2^len, in [0, 2^len) (Lean `lowFacts`, `urepT`)
+        let low = |v: &Lin, len: u32, e: &Lin| -> Option<Vec<Formula>> {
+            let m = 1i128 << len;
+            Some(vec![
+                Formula::Ge(v.clone()),
+                Formula::lt(v, &Lin::konst(m))?,
+                Formula::Dvd(m, e.sub(v)?),
+            ])
+        };
+        // `y` is `u` shifted right by `r` (Lean `shrFacts`)
+        let shr = |u: &Lin, y: &Lin, r: u32| -> Option<Vec<Formula>> {
+            let p = 1i128 << r;
+            let yp = y.scale(p)?;
+            Some(vec![
+                Formula::le(&yp, u)?,
+                Formula::lt(u, &yp.add_const(p)?)?,
+            ])
+        };
+        let two = |v: &mut Self| {
+            while v.names.len() as u32 <= y.0 {
+                v.names.fresh("x");
+            }
+        };
+        match *op {
+            ValOp::Const(v) => Some((vec![], Lin::konst(v as i128))),
+            ValOp::Movk { imm, hw, w32 } => {
+                let c = self.read(s, rd)?.as_const()?;
+                let old = c.rem_euclid(1i128 << 64) as u64;
+                let old = if w32 { old & 0xffff_ffff } else { old };
+                let sh = (imm as u64).checked_shl(hw).unwrap_or(0);
+                let clear = !(0xffffu64.checked_shl(hw).unwrap_or(0));
+                let r = (old & clear) | sh;
+                let r = if w32 { r & 0xffff_ffff } else { r };
+                Some((vec![], Lin::konst(r as i128)))
+            }
+            ValOp::Bitfield {
+                rn,
+                signed,
+                w32,
+                immr,
+                imms,
+            } => {
+                let e = self.read(s, rn)?;
+                let n: u32 = if w32 { 32 } else { 64 };
+                if immr >= n || imms >= n {
+                    return None;
+                }
+                if signed {
+                    // `asr` at 64 bits only
+                    if w32 || imms != 63 {
+                        return None;
+                    }
+                    if immr == 0 {
+                        return Some((vec![], e));
+                    }
+                    two(self);
+                    let m = 1i128 << 64;
+                    let mut ds = vec![
+                        Formula::le(&Lin::konst(-(m / 2)), &vx)?,
+                        Formula::lt(&vx, &Lin::konst(m / 2))?,
+                        Formula::Dvd(m, e.sub(&vx)?),
+                    ];
+                    ds.extend(shr(&vx, &vy, immr)?);
+                    return Some((ds, vy));
+                }
+                if imms + 1 == n {
+                    // `lsr #immr`
+                    if immr == 0 {
+                        return if w32 {
+                            Some((low(&vx, 32, &e)?, vx))
+                        } else {
+                            Some((vec![], e))
+                        };
+                    }
+                    two(self);
+                    let mut ds = low(&vx, n, &e)?;
+                    ds.extend(shr(&vx, &vy, immr)?);
+                    Some((ds, vy))
+                } else if imms + 1 == immr {
+                    // `lsl #(n − immr)`
+                    let sh = e.scale(1i128 << (n - immr))?;
+                    if w32 {
+                        Some((low(&vx, 32, &sh)?, vx))
+                    } else {
+                        Some((vec![], sh))
+                    }
+                } else if immr <= imms {
+                    // `ubfx`
+                    if immr == 0 {
+                        Some((low(&vx, imms + 1, &e)?, vx))
+                    } else {
+                        let ds = vec![
+                            Formula::Ge(vx.clone()),
+                            Formula::lt(&vx, &Lin::konst(1i128 << (imms + 1 - immr)))?,
+                        ];
+                        Some((ds, vx))
+                    }
+                } else {
+                    // `ubfiz`
+                    Some((low(&vx, imms + 1, &e)?, vx.scale(1i128 << (n - immr))?))
+                }
+            }
+            ValOp::AndImm { rn, mask, w32 } => {
+                let e = self.read(s, rn)?;
+                let n: u32 = if w32 { 32 } else { 64 };
+                let m = if w32 { mask & 0xffff_ffff } else { mask } as u128;
+                if (m + 1).is_power_of_two() {
+                    let len = (m + 1).trailing_zeros();
+                    return Some((low(&vx, len, &e)?, vx));
+                }
+                // a run of ones 2^j − 2^k: `e` modulo 2^j rounded down to a multiple of 2^k
+                // (Lean `runMask`, `alignFacts`)
+                if m == 0 {
+                    return None;
+                }
+                let lowbit = m & m.wrapping_neg();
+                let k = lowbit.trailing_zeros();
+                if !(m + lowbit).is_power_of_two() {
+                    return None;
+                }
+                let j = (m + lowbit).trailing_zeros();
+                if j > n {
+                    return None;
+                }
+                two(self);
+                let p = 1i128 << k;
+                let mut ds = low(&vx, j, &e)?;
+                ds.extend([
+                    Formula::Dvd(p, vy.clone()),
+                    Formula::le(&vy, &vx)?,
+                    Formula::lt(&vx, &vy.add_const(p)?)?,
+                ]);
+                Some((ds, vy))
+            }
+            ValOp::Madd {
+                rn,
+                rm,
+                ra,
+                sub,
+                w32,
+            } => {
+                let (a, b, c) = (self.read(s, rn)?, self.read(s, rm)?, self.read(s, ra)?);
+                let p = match (a.as_const(), b.as_const()) {
+                    (Some(k), _) => b.scale(k)?,
+                    (None, Some(k)) => a.scale(k)?,
+                    _ => return None,
+                };
+                let r = if sub { c.sub(&p)? } else { c.add(&p)? };
+                if w32 {
+                    Some((low(&vx, 32, &r)?, vx))
+                } else {
+                    Some((vec![], r))
+                }
+            }
+        }
     }
 
     /// What a condition says about the flags (the Lean `condInfo`): representatives of the

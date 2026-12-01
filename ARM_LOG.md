@@ -223,6 +223,28 @@ Rust:
   - 既知の不一致 (健全側): Lean の `write32` は書き込み先が xzr (`cmp w…`) でも事実を足し、Rust は足さない。Rust の方が
     弱いだけなので辺検査は通る。
 
+- 2026-12-01: **監査 A-3 (定数・ビットフィールド・マスク・定数乗算)**。Lean `valInfo` (Check.lean) と健全性 `valInfo_sound`
+  (新ファイル `Sound/Val.lean`)、Rust `Ins::Val`/`ValOp` と `val_info`。
+  - 規則は命令クラス単位で、上流の評価器 (`execMoveWide`, `evalBitfield`, `evalLogical`, `execDataProc3`) の式から証明した:
+    - 定数: `movz`/`movn` (両幅)、`orr` のビットマスク即値を xzr から、`movk` は元の値が定数のとき (値は上流の式を
+      BitVec で評価したリテラル。kernel の Nat 演算は GMP 加速なので `decide` で重くない)。
+    - `UBFM`: `lsr #r` (`2^r·y ≤ u < 2^r·y + 2^r`、u は符号なし代表元)、`lsl` (64 ビットは正確、32 ビットは write32)、
+      `ubfx` (lsb 0 なら `e mod 2^w`、それ以外は範囲だけ)、`ubfiz` (`2^k·(e mod 2^w)`)。`uxtb`/`uxth` は lsb 0 の ubfx。
+    - `SBFM` は 64 ビットの `asr` だけ (符号付き代表元で同じ形)。`sxt*`/`sbfx` は未知語のまま (理由: 上流の一般経路の
+      符号埋めの補題が重く、clang -O1/-O2 では拡張つきロードに畳まれることが多い)。
+    - `and` 即値: 下位マスク `2^w − 1` は `e mod 2^w`、連続した 1 の並び `2^j − 2^k` は「`e mod 2^j` を 2^k の倍数に
+      切り下げ」(`alignFacts`)。clang が `p[i >> 2]` を `lsl` + `and #~7` に、`(unsigned char)(i*4)` を `and #0xfc` に
+      する形を受理するため。
+    - `madd`/`msub`/`mul`/`mneg`: 片方の因数が定数のとき線形 (`c ± k·e`)、32 ビットは write32。
+  - 新変数は x (と x+1)。Rust の番号付けと事実の順は Lean と同じ。Rust の `Movz` は `Val Const` に統合した。
+  - コーパス追加 (clang 15 -O1、-O2 は o1_* と同じ出力; half_sum は -O2 版。-O1 版は `csinc` で回数が未知になり拒否。
+    `csel` 系の精密化は A-4 の後に検討): 受理 o1_lut, o1_nib, o1_getb, o1_get3, o1_rowcol, o1_get70k, o1_mid, o1_geta,
+    o1_get_half, o1_lutw, o2_half_sum。拒否 neg_lut_small, neg_nib_small, neg_getb_short, neg_rowcol_col,
+    neg_get70k_short, neg_mid_hi, neg_geta_hi, neg_get_half_short, neg_lutw_small, neg_half_sum_short。
+    (最初 neg_mid_wrap として「n の上限なし」を拒否例にしたが、8n バイトの借用が有効なら 4(lo+hi) は 2^64 未満で
+    実際に安全だった。受理が正しいので hi ≤ n の誤りに差し替えた。)
+  - -O0 は全関数がスタックフレームを使うため A-6〜8 (ストア・フレーム) まで拒否 (stack-shape)。
+
 ### 3.0 監査メモ (`.kiro/arm-audit-vs-riscv.md`) の事実確認 (2026-12-01)
 
 サイズ (A64 2535 行, Core 223, Typed 14840, Rel 10203, Rust a64 2494, check.rs 1040 対 4134) は正しい。誤り・古い項目:
@@ -245,23 +267,27 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 対応: 健全性証明 (A64/Sound) を今の規則で通したあと、上の各クラスを「正確 / 既定」の二段で一般化し、
 `tests/typed/corpus` の RISC-V 例の AArch64 版と clang -O0/-O2 出力で確かめる (進捗に記録)。
 
-### 3.2 次の作業 (M2, 優先順)
+### 3.2 次の作業 (常に最新。再開したらここの先頭から)
 
-1. (済) 純粋なデータ処理命令の一般規則。残り: 線形に追える形の正確化 (lsl 即値 = ubfm、mul 定数など)。
-2. (済) `subs`/`cmp` のフラグに対する全条件。残り: `adds`/`cmn` 後の符号付き・符号なし条件、tbz/tbnz。
-3. (済, cf2d8bd) 32 ビット形 (`w` レジスタ): 結果は 2^32 未満で、2^32 を法として合同。
-4. (済) 幅の狭いロードとレジスタオフセット、(済, cf2d8bd) 32 ビット拡張索引。残り: 符号拡張値の範囲、バイトフィールド (`u8(e)`)。
+指示 (2026-12-01): 監査メモの推奨順序 (1)〜(5) を最後まで。途中で確認を求めない。決めたことは理由つきでここに書く。
+規則・機能ごとにテストを通してコミット。大きな検査はメモリ上限つきで 1 つずつ (`systemd-run --user --scope -p MemoryMax=16G`)。
+最後に、監査メモの項目ごとに済/未を報告する。
 
-以後は監査メモの推奨順: A-3 (movn/movk, ubfm の lsl/lsr/ubfx, 定数乗算) → A-4 (tbz/tbnz, adds/cmn 後の条件) →
-A-5 (adrp の静的データ) → A-6〜8 (ストア, フレーム, 呼び出し) → D/E (ツールと試験) → C (等価性, 設計 9) → 残り。
-5. ストア (rw ケイパビリティ)、フレーム (sp の上下と退避スロット)、呼び出し (bl と呼び出し先の契約)、入れ子ループ。
-   いずれも Holds の「メモリ不変」を外す必要があり、RISC-V の Inv と同じ形 (ケイパビリティごとの状態) に寄せる。
-6. 証明書モード (`certs := .table`) と `--certs` (大きな関数で kernel の探索を避ける)。
-7. RISC-V 側の `Reach`/`Exec` を `Core` のインスタンスに置き換え、Sem を機械ビューで共通化 (ISA 非依存化の本体)。
+- (1) A-1 (済 cf2d8bd)、A-2 (済 cf2d8bd)、A-3 (済、このコミット)。
+  - 次: **A-4** tbz/tbnz (ビット b が 0 ⇔ `e mod 2^(b+1) < 2^b`、新変数 1 つ)、`adds`/`cmn` 後の全条件
+    (C ⇔ `ua+ub ≥ M`、N≠V ⇔ `sa+sb < 0` を `flag_core` の加算版で)。cbz/cbnz の 32 ビット形は A-1 で済。
+  - その次: **A-5** adrp の静的データ (`adrp` + `add :lo12:` / `ldr [x, :lo12:]`、ELF の .rodata 範囲を Fn に持たせる)。
+  - A-5 の後: `--certs` の点ごとの事実の削減 (使わない事実を落とす)。
+  - 候補 (A の範囲外だが -O1 で効く): `csel`/`csinc` の精密化 (条件の事実で選ぶ値を場合分け)。
+- (2) A-6 ストア、A-7 フレーム、A-8 呼び出し。
+- (3) D-19〜22 と E (ツールと試験の同等化)。
+- (4) C 等価性 (設計 9: `Rel/` の AArch64 版、`Core.Run`/`Core.PartialEquiv`、ISA ごとの 1 命令記号実行と健全性、
+  original/optimized の AArch64 バイナリで `nocompiler equiv` が通ること、nocompiler-rel の AArch64 テスト)。
+- (5) A-9〜12、B の残り。
 
 ## 3.3 再開の手順 (セッションが切れたらここから)
 
-- ブランチ `support-arm` (main から 24 コミット先行、未 push)。作業ツリーは clean (`.kiro/` は未追跡のまま)。
+- ブランチ `support-arm` (main から 25 コミット先行、未 push)。作業ツリーは clean (`.kiro/` は未追跡のまま)。
 - 確認コマンド:
   - `(cd lean && lake build)` (既定ターゲット。AArch64 部分は `NoCompiler.A64.*`, `Core.*`, `TypedTests.A64Sum`)
   - `CARGO_BUILD_JOBS=4 cargo test --release -p nocompiler-typed` (`corpus.rs` が `tests/typed/corpus/a64/` も検査、

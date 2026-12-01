@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.Load
+import NoCompiler.A64.Sound.Val
 import NoCompiler.A64.Sound.Cond
 
 /-! `succs_sound`: every rule of the profile describes its instruction's step (Lemma 2). -/
@@ -107,13 +107,18 @@ theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
     exact ccmp_sound h hpc (.inl ⟨_, _, _, _, _, _, rfl⟩)
   · cases hs
     exact ccmp_sound h hpc (.inr ⟨_, _, _, _, _, _, rfl⟩)
-  · cases hd : dpDest i <;> rw [hd] at hs
-    · cases hs
-    · rename_i p
-      obtain ⟨rd, fl⟩ := p
-      have hok : InstrOk P i s := by
-        cases i <;> simp only [dpDest, reduceCtorEq] at hd <;> trivial
-      exact dp_sound C h hpc hd hok hs
+  · cases hvi : valInfo S (f.freshAt S) i <;> rw [hvi] at hs
+    · simp only at hs
+      cases hd : dpDest i <;> rw [hd] at hs
+      · cases hs
+      · rename_i p
+        obtain ⟨rd, fl⟩ := p
+        have hok : InstrOk P i s := by
+          cases i <;> simp only [dpDest, reduceCtorEq] at hd <;> trivial
+        exact dp_sound C h hpc hd hok hs
+    · rename_i t
+      obtain ⟨rd, ds, e⟩ := t
+      exact valInfo_sound C h hpc hvi hs
 
 
 end NoCompiler.A64

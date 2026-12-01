@@ -18,16 +18,23 @@ AArch64 (ARM_LOG.md, profile of 2026-12):
 - Registers in annotations: `x0`–`x30`, `sp`, and `lr`/`fp` for `x30`/`x29`. `in`/`out` may not
   type `x30` or `sp` (the calling convention fixes them). AAPCS64: on return `sp`, `x19`–`x29` and
   the low halves of `v8`–`v15` are as on entry, and control is at the entry `x30`.
-- Instructions followed exactly: `mov` (`movz`, `orr` from `xzr`), `add`/`sub`/`adds`/`subs`/
-  `cmp`/`cmn`/`neg` (immediate and `lsl`-shifted register; 64-bit, and 32-bit on `w` registers),
-  `cbz`/`cbnz` (`x` or `w`), `b`, `b.<cond>` (all conditions after `subs`/`cmp` at either width;
-  `eq`/`ne` after `adds`/`cmn`), loads of every width (`ldr`, `ldrb`, `ldrh`, `ldrs{b,h,w}`,
-  `ldur…`; offset, pre-/post-index, `[xn, xm, lsl #k]`, `[xn, wm, uxtw #k]`, `[xn, wm, sxtw #k]`),
-  `ret`. A 32-bit result is a fresh value `x` with `0 ≤ x < 2^32` and `2^32 ∣ e − x` (`e` the
-  64-bit sum or difference); a `uxtw`/`sxtw` index is a fresh value with the same congruence to
-  the register's value, in `[0, 2^32)` or `[−2^31, 2^31)`. Every other general-purpose
-  data-processing instruction (logical, shifts, bitfields, multiply, divide, conditional select,
-  `ccmp`) is accepted with an unknown result.
+- Instructions followed exactly: `mov` (register, and every immediate form: `movz`, `movn`,
+  `orr` of a bitmask), `movk` onto a known constant, `add`/`sub`/`adds`/`subs`/`cmp`/`cmn`/`neg`
+  (immediate and `lsl`-shifted register; 64-bit, and 32-bit on `w` registers), `mul`/`madd`/
+  `msub`/`mneg` when one factor is a constant, `cbz`/`cbnz` (`x` or `w`), `b`, `b.<cond>` (all
+  conditions after `subs`/`cmp` at either width; `eq`/`ne` after `adds`/`cmn`), loads of every
+  width (`ldr`, `ldrb`, `ldrh`, `ldrs{b,h,w}`, `ldur…`; offset, pre-/post-index,
+  `[xn, xm, lsl #k]`, `[xn, wm, uxtw #k]`, `[xn, wm, sxtw #k]`), `ret`.
+- Followed by facts on a fresh value: a 32-bit result `x` has `0 ≤ x < 2^32` and `2^32 ∣ e − x`
+  (`e` the 64-bit value); a `uxtw`/`sxtw` index the same congruence, in `[0, 2^32)` or
+  `[−2^31, 2^31)`; `lsl #k` is exact at 64 bits; `lsr #k` gives `y` with `2^k·y ≤ u < 2^k·y + 2^k`
+  (`u` the unsigned value); `asr #k` (64-bit) the same on the signed value; `ubfx #0, #w`,
+  `uxtb`/`uxth` and `and` with `2^w − 1` give `e` modulo 2^w; `ubfx` at another bit gives a value
+  in `[0, 2^w)`; `ubfiz #k, #w` gives `2^k·y` with `y` = `e` modulo 2^w; `and` with a run of ones
+  `2^j − 2^k` gives `e` modulo 2^j rounded down to a multiple of 2^k.
+- Every other general-purpose data-processing instruction (other logical operations and masks,
+  register shifts, `sbfx`/`sxt*`, `bfi`, divide, conditional select, `ccmp`) is accepted with an
+  unknown result.
 - Not yet: stores, frames (`sp` writes), calls, nested loops, SIMD/FP, system instructions.
   These are rejected with the rule that names them (`profile`, `stack-shape`, `mem-bounds`).
 

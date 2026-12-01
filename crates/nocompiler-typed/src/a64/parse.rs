@@ -117,6 +117,159 @@ pub enum Addr {
     RegExt,
 }
 
+/// The value forms of `Ins::Val`, as the encoding has them (aliases resolved).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValOp {
+    /// `mov`/`movz`/`movn` of an immediate, `orr` of a bitmask from the zero register: the
+    /// written value (at the width).
+    Const(u64),
+    /// `movk #imm, lsl #hw`: the other bits of the register kept.
+    Movk { imm: u16, hw: u32, w32: bool },
+    /// `UBFM`/`SBFM` (`lsl`, `lsr`, `asr`, `ubfx`, `ubfiz`, `uxtb`, `uxth`, `sbfx`, …).
+    Bitfield {
+        rn: XReg,
+        signed: bool,
+        w32: bool,
+        immr: u32,
+        imms: u32,
+    },
+    /// `and rd, rn, #mask`.
+    AndImm { rn: XReg, mask: u64, w32: bool },
+    /// `madd`/`msub` (`mul`, `mneg`: `ra` the zero register).
+    Madd {
+        rn: XReg,
+        rm: XReg,
+        ra: XReg,
+        sub: bool,
+        w32: bool,
+    },
+}
+
+/// The register operands of a value instruction, all at one width: the registers and whether
+/// they are `w` registers. `None` if a name is not a general register or the widths differ.
+fn regs_at_width(ops: &[String]) -> Option<(Vec<XReg>, bool)> {
+    let w32 = ops.first()?.starts_with('w');
+    let mut rs = Vec::new();
+    for o in ops {
+        if o.starts_with('w') != w32 {
+            return None;
+        }
+        let r = if w32 { xreg(&w_to_x(o)?)? } else { xreg(o)? };
+        if r == XReg::Sp && !rs.is_empty() {
+            return None;
+        }
+        rs.push(r);
+    }
+    Some((rs, w32))
+}
+
+/// The instructions `Ins::Val` stands for, from their text.
+fn val_ins(mn: &str, ops: &[String]) -> Option<Ins> {
+    let n_imm = ops
+        .iter()
+        .position(|o| o.starts_with('#'))
+        .unwrap_or(ops.len());
+    let (rs, w32) = regs_at_width(&ops[..n_imm])?;
+    let bits: u32 = if w32 { 32 } else { 64 };
+    let width = |v: u64| if w32 { v & 0xffff_ffff } else { v };
+    let imms_: Vec<i64> = ops[n_imm..]
+        .iter()
+        .filter(|o| o.starts_with('#'))
+        .map(|o| imm(o))
+        .collect::<Option<_>>()?;
+    let shift = match ops.get(n_imm + 1) {
+        Some(s) if !s.starts_with('#') => Some(lsl(s)?),
+        _ => None,
+    };
+    let rd = *rs.first()?;
+    let bf = |rn: XReg, signed: bool, immr: u32, imms: u32| {
+        (immr < bits && imms < bits).then_some(Ins::Val {
+            rd,
+            op: ValOp::Bitfield {
+                rn,
+                signed,
+                w32,
+                immr,
+                imms,
+            },
+        })
+    };
+    let u = |k: usize| imms_.get(k).and_then(|&v| u32::try_from(v).ok());
+    match (mn, rs.len(), imms_.len()) {
+        ("mov", 1, 1) if shift.is_none() => Some(Ins::Val {
+            rd,
+            op: ValOp::Const(width(imms_[0] as u64)),
+        }),
+        ("movz" | "movn" | "movk", 1, 1) => {
+            let hw = shift.unwrap_or(0);
+            let v = u16::try_from(imms_[0]).ok()?;
+            if hw % 16 != 0 || hw >= bits {
+                return None;
+            }
+            let sh = (v as u64) << hw;
+            Some(Ins::Val {
+                rd,
+                op: match mn {
+                    "movz" => ValOp::Const(width(sh)),
+                    "movn" => ValOp::Const(width(!sh)),
+                    _ => ValOp::Movk { imm: v, hw, w32 },
+                },
+            })
+        }
+        ("orr", 2, 1) if rs[1] == XReg::Zr && shift.is_none() => Some(Ins::Val {
+            rd,
+            op: ValOp::Const(width(imms_[0] as u64)),
+        }),
+        ("and", 2, 1) if shift.is_none() => Some(Ins::Val {
+            rd,
+            op: ValOp::AndImm {
+                rn: rs[1],
+                mask: imms_[0] as u64,
+                w32,
+            },
+        }),
+        ("lsl", 2, 1) => {
+            let s = u(0)?;
+            (s < bits).then_some(())?;
+            bf(rs[1], false, (bits - s) % bits, bits - 1 - s)
+        }
+        ("lsr" | "asr", 2, 1) => bf(rs[1], mn == "asr", u(0)?, bits - 1),
+        ("ubfx" | "sbfx", 2, 2) => {
+            let (lsb, w) = (u(0)?, u(1)?);
+            (w >= 1).then_some(())?;
+            bf(rs[1], mn == "sbfx", lsb, (lsb + w).checked_sub(1)?)
+        }
+        ("ubfiz" | "sbfiz", 2, 2) => {
+            let (lsb, w) = (u(0)?, u(1)?);
+            (w >= 1 && lsb < bits).then_some(())?;
+            bf(rs[1], mn == "sbfiz", (bits - lsb) % bits, w - 1)
+        }
+        ("ubfm" | "sbfm", 2, 2) => bf(rs[1], mn == "sbfm", u(0)?, u(1)?),
+        ("uxtb" | "uxth", 2, 0) if w32 => bf(rs[1], false, 0, if mn == "uxtb" { 7 } else { 15 }),
+        ("mul" | "mneg", 3, 0) => Some(Ins::Val {
+            rd,
+            op: ValOp::Madd {
+                rn: rs[1],
+                rm: rs[2],
+                ra: XReg::Zr,
+                sub: mn == "mneg",
+                w32,
+            },
+        }),
+        ("madd" | "msub", 4, 0) => Some(Ins::Val {
+            rd,
+            op: ValOp::Madd {
+                rn: rs[1],
+                rm: rs[2],
+                ra: rs[3],
+                sub: mn == "msub",
+                w32,
+            },
+        }),
+        _ => None,
+    }
+}
+
 /// How a 32-bit index is extended to 64 bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ext {
@@ -144,12 +297,6 @@ pub enum Label {
 /// One instruction, in the shape of the Lean checker's rules (NoCompiler/A64/Check.lean).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ins {
-    /// `movz xd, #imm, lsl #hw` (also `mov xd, #imm`).
-    Movz {
-        rd: XReg,
-        imm: u16,
-        hw: u32,
-    },
     /// `mov xd, xm`: `orr xd, xzr, xm` (`w32`: `mov wd, wm`, the low word zero-extended).
     Mov {
         rd: XReg,
@@ -208,6 +355,13 @@ pub enum Ins {
     },
     /// `ccmp`/`ccmn`: only the flags change, to values the rules do not follow.
     CondCmp,
+    /// An instruction whose value the rules follow (the Lean `valInfo`): constants, bitfield
+    /// moves, `and` with an immediate, multiply-add. When the rule does not apply (an operand
+    /// with no known value, a form it does not follow) the result is an unknown word, as `Dp`.
+    Val {
+        rd: XReg,
+        op: ValOp,
+    },
     /// Outside the profile: kept so the checker can say which instruction it is.
     Other {
         mnemonic: String,
@@ -719,18 +873,6 @@ fn addr(ops: &[String]) -> Option<Addr> {
     }
 }
 
-/// The 16-bit chunk and shift of a `mov xd, #imm` that `movz` encodes.
-fn movz_of(v: i64) -> Option<(u16, u32)> {
-    let u = v as u64;
-    if u == 0 {
-        return Some((0, 0));
-    }
-    (0..4u32).find_map(|k| {
-        let sh = 16 * k;
-        (u & !(0xffffu64 << sh) == 0).then(|| (((u >> sh) & 0xffff) as u16, sh))
-    })
-}
-
 /// `w5` → `x5`, `wzr` → `xzr`, `wsp` → `sp`: `None` for anything that is not a `w` register.
 fn w_to_x(s: &str) -> Option<String> {
     match s {
@@ -885,6 +1027,9 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
     if let Some(i) = w32_form(&mn, &ops) {
         return Ok(i);
     }
+    if let Some(i) = val_ins(&mn, &ops) {
+        return Ok(i);
+    }
     let parsed: Option<Ins> = match mn.as_str() {
         "add" | "adds" | "sub" | "subs" if n >= 3 => {
             let op = match mn.as_str() {
@@ -926,46 +1071,17 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
             }
         }
         "mov" if n == 2 => {
-            if ops[1].starts_with('#') {
-                match (r(0), imm(&ops[1]).and_then(movz_of)) {
-                    (Some(rd), Some((imm, hw))) if rd != XReg::Sp => {
-                        Some(Ins::Movz { rd, imm, hw })
-                    }
-                    _ => None,
-                }
-            } else {
-                match (r(0), r(1)) {
-                    // to or from sp: `add xd, xn, #0`
-                    (Some(rd), Some(rm)) if rd == XReg::Sp || rm == XReg::Sp => {
-                        Some(Ins::AddSubImm {
-                            op: AddSubOp::Add,
-                            rd,
-                            rn: rm,
-                            imm: 0,
-                            sh: false,
-                            w32: false,
-                        })
-                    }
-                    (Some(rd), Some(rm)) => Some(Ins::Mov { rd, rm, w32: false }),
-                    _ => None,
-                }
-            }
-        }
-        "movz" if n >= 2 => {
-            let hw = match ops.get(2) {
-                Some(s) => lsl(s),
-                None => Some(0),
-            };
-            match (r(0), imm(&ops[1]), hw) {
-                (Some(rd), Some(v), Some(hw))
-                    if rd != XReg::Sp && (0..65536).contains(&v) && hw % 16 == 0 && hw < 64 =>
-                {
-                    Some(Ins::Movz {
-                        rd,
-                        imm: v as u16,
-                        hw,
-                    })
-                }
+            match (r(0), r(1)) {
+                // to or from sp: `add xd, xn, #0`
+                (Some(rd), Some(rm)) if rd == XReg::Sp || rm == XReg::Sp => Some(Ins::AddSubImm {
+                    op: AddSubOp::Add,
+                    rd,
+                    rn: rm,
+                    imm: 0,
+                    sh: false,
+                    w32: false,
+                }),
+                (Some(rd), Some(rm)) => Some(Ins::Mov { rd, rm, w32: false }),
                 _ => None,
             }
         }
@@ -1081,6 +1197,68 @@ mod tests {
                 signed: true
             }
         );
+        // value forms: aliases resolved to the encoding's fields
+        let bf = |rn, signed, w32, immr, imms| ValOp::Bitfield {
+            rn,
+            signed,
+            w32,
+            immr,
+            imms,
+        };
+        let val = |s: &str| match parse_ins(s).unwrap() {
+            Ins::Val { op, .. } => Some(op),
+            _ => None,
+        };
+        assert_eq!(
+            val("lsl x8, x1, #3"),
+            Some(bf(XReg::X(1), false, false, 61, 60))
+        );
+        assert_eq!(
+            val("lsl x8, x1, #0"),
+            Some(bf(XReg::X(1), false, false, 0, 63))
+        );
+        assert_eq!(
+            val("lsr w8, w1, #1"),
+            Some(bf(XReg::X(1), false, true, 1, 31))
+        );
+        assert_eq!(
+            val("asr x8, x1, #2"),
+            Some(bf(XReg::X(1), true, false, 2, 63))
+        );
+        assert_eq!(
+            val("ubfx x8, x1, #4, #4"),
+            Some(bf(XReg::X(1), false, false, 4, 7))
+        );
+        assert_eq!(
+            val("ubfiz x8, x2, #2, #32"),
+            Some(bf(XReg::X(2), false, false, 62, 31))
+        );
+        assert_eq!(val("uxtb w8, w1"), Some(bf(XReg::X(1), false, true, 0, 7)));
+        assert_eq!(val("mov w0, #-1"), Some(ValOp::Const(0xffff_ffff)));
+        assert_eq!(val("mov x0, #-2"), Some(ValOp::Const(u64::MAX - 1)));
+        assert_eq!(val("movn w0, #1, lsl #16"), Some(ValOp::Const(0xfffe_ffff)));
+        assert_eq!(
+            val("movk w8, #1, lsl #16"),
+            Some(ValOp::Movk {
+                imm: 1,
+                hw: 16,
+                w32: true
+            })
+        );
+        assert_eq!(
+            val("mul x8, x1, x8"),
+            Some(ValOp::Madd {
+                rn: XReg::X(1),
+                rm: XReg::X(8),
+                ra: XReg::Zr,
+                sub: false,
+                w32: false
+            })
+        );
+        // mixed widths and the register forms are not value forms
+        assert_eq!(val("lsl x8, x1, x2"), None);
+        assert_eq!(val("sxtw x8, w1"), None);
+        assert_eq!(val("mov x0, sp"), None);
         assert_eq!(
             parse_ins("ldr x0, [x8, w2, uxtw #3]").unwrap(),
             Ins::Ldr {
@@ -1152,10 +1330,9 @@ mod tests {
         );
         assert_eq!(
             parse_ins("mov x2, #0").unwrap(),
-            Ins::Movz {
+            Ins::Val {
                 rd: XReg::X(2),
-                imm: 0,
-                hw: 0
+                op: ValOp::Const(0)
             }
         );
         assert_eq!(
@@ -1199,9 +1376,9 @@ mod tests {
         );
         assert_eq!(
             parse_ins("mov w0, #5").unwrap(),
-            Ins::Dp {
+            Ins::Val {
                 rd: XReg::X(0),
-                flags: false
+                op: ValOp::Const(5)
             }
         );
         assert_eq!(

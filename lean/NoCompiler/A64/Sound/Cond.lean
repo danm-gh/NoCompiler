@@ -59,24 +59,24 @@ theorem condInfo_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
   -- the representatives' facts, under `val`
   all_goals first
     | (refine ⟨val ua ub, hlow _ _, hval _ _, fun d hd => ?_, ?_⟩
-       · simp only [Fn.urepT, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
+       · simp only [urepT, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
            or_false] at hd
          rcases hd with rfl | rfl | rfl | rfl | rfl | rfl <;>
            simp only [Constr.holds, Constr.eval, Constr.lt, IExpr.eval_sub, IExpr.eval_add,
              IExpr.eval_lit, IExpr.eval_var, hvx, hvx1, hfa, hfb, decide_eq_true_eq] <;> omega
-       all_goals try simp only [ConditionHolds, Constr.holds, Constr.eval, Constr.lt, Fn.urepT,
+       all_goals try simp only [ConditionHolds, Constr.holds, Constr.eval, Constr.lt, urepT,
          IExpr.eval_var, IExpr.eval_add, IExpr.eval_lit, hvx, hvx1, Bool.and_eq_true,
          Bool.not_eq_true', decide_eq_true_eq, decide_eq_false_iff_not]
        all_goals
          revert hcf hzf
          cases s.pstate.c <;> cases s.pstate.z <;> simp <;> omega)
     | (refine ⟨val sa sb, hlow _ _, hval _ _, fun d hd => ?_, ?_⟩
-       · simp only [Fn.srepT, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
+       · simp only [srepT, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
            or_false] at hd
          rcases hd with rfl | rfl | rfl | rfl | rfl | rfl <;>
            simp only [Constr.holds, Constr.eval, Constr.lt, IExpr.eval_sub, IExpr.eval_add,
              IExpr.eval_lit, IExpr.eval_var, hvx, hvx1, hfa, hfb, decide_eq_true_eq] <;> omega
-       all_goals try simp only [ConditionHolds, Constr.holds, Constr.eval, Constr.lt, Fn.srepT,
+       all_goals try simp only [ConditionHolds, Constr.holds, Constr.eval, Constr.lt, srepT,
          IExpr.eval_var, IExpr.eval_add, IExpr.eval_lit, hvx, hvx1, Bool.and_eq_true,
          Bool.not_eq_true', decide_eq_true_eq, decide_eq_false_iff_not]
        all_goals
