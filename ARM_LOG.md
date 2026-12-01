@@ -120,7 +120,13 @@ Rust:
       by decide +kernel` で検査し、`Meets` を得る流れも同じ。違いは import (`NoCompiler.A64.*`) と名前空間だけ。
     - 内部でも Lean 側は `Fn`/`Ty`/`check`/`check_sound`/`Meets` を同名で ISA の名前空間に置き、将来 ISA 引数つきの
       一つの定義へ寄せる。
-11. **未対応 (明示的に範囲外)**: SVC/例外/割り込み/MMIO/システムレジスタ/バリア/多コア/弱メモリ。ファームウェアには必要なので、
+11. **example に overfit しない (2026-12-01 ユーザ要望)**: 型検査規則・補題・ソルバ・推論は命令クラスやパターン一般に
+    対して定義する。example 固有の特例・ハードコード・形の決め打ちは入れない。検証は複数の異なる example
+    (既存 RISC-V examples の AArch64 版、clang -O0/-O2 出力) で行う。
+    規則の作り方: 命令クラスごとに「正確に追える場合 (線形な値・フラグ関係)」と「健全な既定 (結果は任意の 64 ビット語、
+    フラグは不明)」の二段にし、追えない形は拒否ではなく既定に落とす。拒否するのは安全性が言えない場合だけ
+    (範囲外アクセス、sp の不正な更新、プロファイル外命令)。
+12. **未対応 (明示的に範囲外)**: SVC/例外/割り込み/MMIO/システムレジスタ/バリア/多コア/弱メモリ。ファームウェアには必要なので、
    環境モデルを差し込めるよう `Step` に SVC やフック用の口を残しておく。
 
 ## 3. 進捗
@@ -129,8 +135,18 @@ Rust:
 - 2026-12-01: 上流 ISA 層 6 ファイルを `lean/Arm64/` にベンダリング (`scripts/arm64/check-vendor.sh` で同一性検査、NOTICE 追記)。
   `lean/Arm64.lean` は NoCompiler 独自の root (precompileModules の plugin 初期化子に root モジュールが要る)。
 - 2026-12-01: `NoCompiler/Core/Reach.lean` (ISA 非依存の Reach/Exec, 順位規則 `Reach.wf`)、`NoCompiler/A64/{Machine,Spec,Sem,Check}.lean`。
-  `lean/TypedTests/A64Sum.lean`: AArch64 の sum を手書き記録で `decide` で受理、否定例 5 つ (短いバッファ, 測度, 不変条件,
+  `lean/TypedTests/A64Sum.lean`: AArch64 の sum を手書き記録で `decide` で受理、否定例 6 つ (短いバッファ, 測度, 不変条件,
   pre-index, b.eq, ret x1) を拒否。健全性証明 (`A64/Sound`) は作業中。
+
+### 3.1 overfit 監査 (2026-12-01, コミット a94a9df 時点の A64/Check.lean)
+
+example 名や sum 固有の定数は無い。ただし命令の形が狭く、sum で使う形だけ受理していた:
+- `orr` は `mov` 別名 (xzr, LSL #0) だけ。他の論理演算・シフト付きは拒否。
+- `movz` のみ (movn/movk なし)。add/sub は 64 ビットかつ LSL のみ。32 ビット (`w` レジスタ) 形は全部拒否。
+- `b.cond` は EQ/NE だけ。`ldr` は 64 ビット符号なしだけ (ldrb/ldrh/ldr w/ldrs* なし)。`cbz` は 64 ビットだけ。
+- ループは入れ子なし (区間が互いに素)。
+対応: 健全性証明 (A64/Sound) を今の規則で通したあと、上の各クラスを「正確 / 既定」の二段で一般化し、
+`tests/typed/corpus` の RISC-V 例の AArch64 版と clang -O0/-O2 出力で確かめる (進捗に記録)。
 
 ## 4. 未解決事項
 
