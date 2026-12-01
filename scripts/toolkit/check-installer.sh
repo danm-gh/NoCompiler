@@ -31,10 +31,10 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"; [ -n "${server:-}" ] && kill "$server" 2> /dev/null || true' EXIT
 
 case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64) want=x86_64-unknown-linux-musl ;;
-  Linux-aarch64 | Linux-arm64) want=aarch64-unknown-linux-musl ;;
-  Darwin-arm64) want=aarch64-apple-darwin ;;
-  Darwin-x86_64) want=x86_64-apple-darwin ;;
+  Linux-x86_64) want=x86_64-unknown-linux-musl platform=linux-x86_64 ;;
+  Linux-aarch64 | Linux-arm64) want=aarch64-unknown-linux-musl platform=linux-aarch64 ;;
+  Darwin-arm64) want=aarch64-apple-darwin platform=macos-aarch64 ;;
+  Darwin-x86_64) want=x86_64-apple-darwin platform=macos-x86_64 ;;
   *) echo "no installer mapping for this host; nothing to check" >&2; exit 0 ;;
 esac
 
@@ -47,7 +47,15 @@ tar -xzf "$src" -C "$work"
 mv "$work/nocompiler-$version-$host" "$work/nocompiler-$version-$want"
 tar -C "$work" -czf "$work/nocompiler-$version-$want.tar.gz" "nocompiler-$version-$want"
 rm -rf "$work/nocompiler-$version-$want"
-(cd "$work" && sha256sum "nocompiler-$version-$want.tar.gz" > SHA256SUMS)
+
+# A stand-in for the Lean bundle the release's `lean` job builds: the layout
+# install.sh unpacks (a `lean/` with its lakefile), not a built project. Lean is
+# kept out of reach below, so the installer only unpacks it.
+mkdir -p "$work/stage/lean"
+echo 'name = "nocompiler"' > "$work/stage/lean/lakefile.toml"
+tar -C "$work/stage" -czf "$work/nocompiler-lean-$version-$platform.tar.gz" lean
+rm -rf "$work/stage"
+(cd "$work" && sha256sum nocompiler-*.tar.gz > SHA256SUMS)
 
 # A high port chosen per run, so two checkouts checking at once do not collide.
 port=$((20000 + RANDOM % 20000))
@@ -58,17 +66,34 @@ for _ in $(seq 40); do
   sleep 0.25
 done
 
+# A fresh HOME and a PATH without elan, so no Lean is found and none is
+# installed: this checks the layout, not Lean.
+nolean_path=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v '\.elan' | paste -sd: -)
 run() {
-  NOCOMPILER_BASE_URL="http://127.0.0.1:$port" NOCOMPILER_VERSION="v$version" \
-    NOCOMPILER_INSTALL_DIR="$1" sh install.sh
+  dir=$1
+  shift
+  mkdir -p "$dir/home"
+  HOME="$dir/home" PATH="$nolean_path" NOCOMPILER_HOME="$dir/data" \
+    NOCOMPILER_BASE_URL="http://127.0.0.1:$port" NOCOMPILER_VERSION="v$version" \
+    NOCOMPILER_INSTALL_DIR="$dir/bin" sh install.sh --no-elan "$@"
 }
 
 echo "==> a good archive installs"
-mkdir -p "$work/good"
 run "$work/good"
-[ -x "$work/good/nocompiler" ] || { echo "FAIL: the installer left no binary" >&2; exit 1; }
-"$work/good/nocompiler" --version | grep -q "$version" ||
+[ -x "$work/good/bin/nocompiler" ] || { echo "FAIL: the installer left no binary" >&2; exit 1; }
+"$work/good/bin/nocompiler" --version | grep -q "$version" ||
   { echo "FAIL: the installed binary does not report $version" >&2; exit 1; }
+# where nocompiler_typed::prove::default_lean_dir looks
+[ -f "$work/good/data/$version/lean/lakefile.toml" ] ||
+  { echo "FAIL: the Lean project is not at <home>/$version/lean" >&2; exit 1; }
+
+echo "==> --no-lean and --lean-only install one half each"
+run "$work/nolean" --no-lean > /dev/null
+[ -x "$work/nolean/bin/nocompiler" ] && [ ! -e "$work/nolean/data" ] ||
+  { echo "FAIL: --no-lean" >&2; exit 1; }
+run "$work/leanonly" --lean-only > /dev/null
+[ ! -e "$work/leanonly/bin/nocompiler" ] && [ -f "$work/leanonly/data/$version/lean/lakefile.toml" ] ||
+  { echo "FAIL: --lean-only" >&2; exit 1; }
 
 echo "==> a tampered checksum is refused"
 cp "$work/SHA256SUMS" "$work/SHA256SUMS.good"
@@ -80,17 +105,30 @@ sed 's/^[0-9a-f]\{64\}/000000000000000000000000000000000000000000000000000000000
   "$work/SHA256SUMS.good" > "$work/SHA256SUMS"
 cmp -s "$work/SHA256SUMS" "$work/SHA256SUMS.good" &&
   { echo "FAIL: the tampering step changed nothing, so it tests nothing" >&2; exit 1; }
-mkdir -p "$work/bad"
 if run "$work/bad" > /dev/null 2>&1; then
   echo "FAIL: the installer accepted a mismatched checksum" >&2
   exit 1
 fi
-[ -e "$work/bad/nocompiler" ] && { echo "FAIL: it installed anyway" >&2; exit 1; }
+[ -e "$work/bad/bin/nocompiler" ] && { echo "FAIL: it installed anyway" >&2; exit 1; }
+cp "$work/SHA256SUMS.good" "$work/SHA256SUMS"
+
+echo "==> a tampered Lean bundle is refused"
+sed "/nocompiler-lean-/s/^[0-9a-f]\{64\}/$(printf '0%.0s' $(seq 64))/" \
+  "$work/SHA256SUMS.good" > "$work/SHA256SUMS"
+cmp -s "$work/SHA256SUMS" "$work/SHA256SUMS.good" &&
+  { echo "FAIL: the tampering step changed nothing, so it tests nothing" >&2; exit 1; }
+# Over the good install, which has to survive it: the old project is replaced
+# only after the new one has verified.
+if run "$work/good" --lean-only > /dev/null 2>&1; then
+  echo "FAIL: the installer accepted a mismatched Lean bundle" >&2
+  exit 1
+fi
+[ -f "$work/good/data/$version/lean/lakefile.toml" ] ||
+  { echo "FAIL: a refused bundle removed the installed one" >&2; exit 1; }
 cp "$work/SHA256SUMS.good" "$work/SHA256SUMS"
 
 echo "==> a missing SHA256SUMS is refused"
 mv "$work/SHA256SUMS" "$work/SHA256SUMS.hidden"
-mkdir -p "$work/nosum"
 if run "$work/nosum" > /dev/null 2>&1; then
   echo "FAIL: the installer installed without a checksum to check" >&2
   exit 1

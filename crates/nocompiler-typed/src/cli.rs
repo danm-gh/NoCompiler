@@ -99,9 +99,9 @@ pub fn run(args: Vec<String>) -> ExitCode {
             }
             let dir = l_dir
                 .clone()
-                .or_else(|| std::env::var("NOCOMPILER_LEAN_DIR").ok())
-                .unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean").to_string());
-            let lean_dir = std::path::Path::new(&dir);
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(crate::prove::default_lean_dir);
+            let lean_dir = dir.as_path();
             let result = crate::export::to_lean_linked(&checked, &image, &text, sizes.as_ref())
                 .and_then(|m| crate::prove::certgen_text(lean_dir, &m))
                 .and_then(|m| {
@@ -369,11 +369,9 @@ pub fn run(args: Vec<String>) -> ExitCode {
             } else {
                 let dir = lean_dir
                     .clone()
-                    .or_else(|| std::env::var("NOCOMPILER_LEAN_DIR").ok())
-                    .unwrap_or_else(|| {
-                        concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean").to_string()
-                    });
-                let lean_dir = std::path::Path::new(&dir);
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(crate::prove::default_lean_dir);
+                let lean_dir = dir.as_path();
                 // --certs: the kernel checks recorded certificates, one theorem per point
                 let assumes = ext.clone().unwrap_or_default();
                 // theorem D, or relative to the external callees' contracts (P9)

@@ -74,24 +74,27 @@ fn provenance(l: &rules::Lemma) -> String {
     }
 }
 
-/// The repository's Lean project (for `--lean-check`): `REL_LEAN_DIR`, else `lean/` next to the
-/// source tree the binary was built from (or the binary's or working directory's ancestors).
+/// The Lean project for `--lean-check`: `REL_LEAN_DIR`, else the one every Lean-backed command
+/// uses (`nocompiler_typed::prove::default_lean_dir`) when it is there, else a `lean/` above the
+/// binary or the working directory.
 fn lean_dir() -> std::path::PathBuf {
     if let Ok(d) = std::env::var("REL_LEAN_DIR") {
         return d.into();
     }
-    // the source tree this binary was built from, else the binary's and the working directory's
-    let src = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let default = nocompiler_typed::prove::default_lean_dir();
+    if default.join("lakefile.toml").exists() {
+        return default;
+    }
     let exe = std::env::current_exe().unwrap_or_default();
     let cwd = std::env::current_dir().unwrap_or_default();
-    [src, exe, cwd]
+    [exe, cwd]
         .iter()
         .find_map(|d| {
             d.ancestors()
                 .find(|p| p.join("lean/lakefile.toml").exists())
                 .map(|p| p.join("lean"))
         })
-        .unwrap_or_else(|| "lean".into())
+        .unwrap_or(default)
 }
 
 /// Read a lemma file, check its lemmas with the SMT solver, and (with `lean`) have Lean check

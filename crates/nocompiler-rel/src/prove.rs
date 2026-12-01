@@ -73,7 +73,7 @@ pub(crate) fn root() -> PathBuf {
 }
 
 pub(crate) fn lean_dir() -> PathBuf {
-    root().join("lean")
+    nocompiler_typed::prove::default_lean_dir()
 }
 
 /// Settings given as flags (`--mem 8G` sets `REL_MEM`); they take precedence over the

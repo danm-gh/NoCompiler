@@ -1113,8 +1113,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path) -> Result<u8> {
         let lean = args
             .lean_dir
             .clone()
-            .or_else(|| std::env::var_os("NOCOMPILER_LEAN_DIR").map(PathBuf::from))
-            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean"));
+            .unwrap_or_else(nocompiler_typed::prove::default_lean_dir);
         loop {
             fs::write(&annotated, assemble(&signatures, &annotations))?;
             let checker_started = std::time::Instant::now();
