@@ -315,6 +315,19 @@ Rust:
     o1_copy (ro から rw へ)。拒否 neg_fill_ro (ro 借用へのストア)、neg_set_hi、neg_copy_short。3 つとも kernel 証明。
   - 合計: 受理 36、拒否 39。
 
+- 2026-12-01: **(3) の一部を先に (D-19/D-22/E-24/E-25、B-14/B-15 の文書)**。理由: A-7 (フレーム) は Ty にスロット、
+  辺検査の部分型、メモリの read/write 往復の補題 (read64 ∘ write64) が要り、この区切りでは終わらない大きさ。
+  先に小さく独立した同等化を済ませ、A-7 の設計は 3.2 に書いた。
+  - D-19: `--object` (関数ごとの命令数とオブジェクトの記号サイズを比べる。ld の書き換えや疑似命令の展開違いを検出。
+    `object::symbol_sizes_any` を足し、AArch64 の ET_REL も読む)、`--export-json` (検査済みレコードを JSON に)、
+    `--loops interval` (受理。natural は入れ子ループ A-9 なので理由つきで拒否)。`with` ヒントは未。
+  - D-22: `tests/a64_lean.rs::a64_object_compare` (clang の出力で一致、命令を足すと不一致で失敗)。
+  - E-24: `lean/TypedTests/A64Audit.lean`: o1_set のレコードを受理し、誤った 4 変種 (ro 借用、1 要素短い借用、
+    b.hs→b.hi に変えたコード、成り立たない事実を足したレコード) を kernel が拒否することを `decide` で確かめる。
+  - E-25: `examples/typed/a64/set.s` (clang の出力そのまま + set のシグネチャ) と `src/{store,static}.c`。
+  - B-14/B-15: `docs/isa/environment.md` に AArch64 節 (意味論の出所、AAPCS64、x16/x17/x18 は preserved でない、
+    整列の前提、`--no-relax`)。
+
 ### 3.0 監査メモ (`.kiro/arm-audit-vs-riscv.md`) の事実確認 (2026-12-01)
 
 サイズ (A64 2535 行, Core 223, Typed 14840, Rel 10203, Rust a64 2494, check.rs 1040 対 4134) は正しい。誤り・古い項目:
@@ -355,20 +368,57 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
     ストアは重なるスロットを消して足す、ロードは同じスロットなら値、それ以外は未知。能力へのストアはスタックと
     交わらないのでスロットは残る (Pre)。(d) `stp`/`ldp` (2 レジスタ)。(e) 辺検査 (`edgeOk`) にスロットの部分型を足し、
     export と Rust のレコードに slots を出す。-O0 の 4 バイトの局所変数は (c) を幅つきにして扱う。
-- (3) D-19〜22 と E (ツールと試験の同等化)。
+- (3) D-19〜22 と E (ツールと試験の同等化): 一部済 (3.4)。残り: `with` ヒント、D-21 実行試験器 (上流の Lean 評価器を
+  実行器に使う方針)、E-23 のカテゴリ、E-24 の追加、E-26。
 - (4) C 等価性 (設計 9: `Rel/` の AArch64 版、`Core.Run`/`Core.PartialEquiv`、ISA ごとの 1 命令記号実行と健全性、
   original/optimized の AArch64 バイナリで `nocompiler equiv` が通ること、nocompiler-rel の AArch64 テスト)。
 - (5) A-9〜12、B の残り。
 
+
+### 3.4 監査メモの項目ごとの状態 (2026-12-01 時点)
+
+| 項目 | 状態 | 内容 |
+| --- | --- | --- |
+| A-1 32 ビット形 | 済 | cf2d8bd |
+| A-2 uxtw/sxtw 索引 | 済 | cf2d8bd |
+| A-3 定数・ビットフィールド・定数乗算 | 済 | e10e7e9。`sxt*`/`sbfx` は未知語のまま (理由は A-3 の記録) |
+| A-4 tbz/tbnz、cbz の 32 ビット、adds/cmn 後の条件 | 済 | aca0ac3 |
+| A-5 adrp の静的データ | 済 | 175c661 |
+| A-6 ストア | 済 (制限つき) | 4e8cc01。能力にフィールドがある関数のストアは拒否。`stp` は A-7 |
+| A-7 フレーム | 未 | 設計は 3.2 |
+| A-8 呼び出し | 未 | |
+| A-9 入れ子ループ | 未 | |
+| A-10 間接分岐 | 未 | |
+| A-11 SIMD/FP の既定規則 | 未 | |
+| A-12 システム呼び出し | 未 (確認済) | `A64.exec = execInstWithSvc id`、SVC に環境フックなし |
+| B-13 適合性 | 未 | |
+| B-14 整列 | 文書のみ | environment.md。要整列の検査は未 |
+| B-15 x16/x17/x18 | 方針と文書 | 呼び出し規則 (A-8) で clobber 扱いにする |
+| B-16 docs | 一部 | syntax.md (Targets 節)、environment.md。rust-checker/lean-checker/export/value-tracker/frontend は未 |
+| C-17 Rel/ の AArch64 版 | 未 | |
+| C-18 nocompiler-rel の AArch64 テスト | 未 | |
+| D-19 フラグ | ほぼ済 | `--certs`/`--object`/`--export-json`/`--loops interval`。`with` と `--loops natural` は未 |
+| D-20 link/ledger/.ann | 一部 | `--ledger` は動く。`.ann` は同じ形式の .s なので動く。`safe link` (Theorem D) は呼び出し (A-8) 待ち |
+| D-21 実行による試験器 | 未 | |
+| D-22 object/link の例 | 一部 | object は済 (a64_object_compare)、link は A-8 待ち |
+| E-23 コーパス | 進行中 | 受理 36、拒否 39。store/static/ro は追加済。call/frame/recursion/computed_jump/uaf/syscall/align は未 |
+| E-24 Lean の監査テスト | 一部 | A64Audit.lean (1 ファイル、4 変種) |
+| E-25 例 | 一部 | examples/typed/a64/set.s と src |
+| E-26 musl の AArch64 試行 | 未 | |
+
 ## 3.3 再開の手順 (セッションが切れたらここから)
 
-- ブランチ `support-arm` (main から 29 コミット先行、未 push)。作業ツリーは clean (`.kiro/` は未追跡のまま)。
+- ブランチ `support-arm` (main から 31 コミット先行、未 push)。作業ツリーは clean (`.kiro/` は未追跡のまま)。
 - 確認コマンド:
   - `(cd lean && lake build)` (既定ターゲット。AArch64 部分は `NoCompiler.A64.*`, `Core.*`, `TypedTests.A64Sum`)
   - `CARGO_BUILD_JOBS=4 cargo test --release -p nocompiler-typed` (`corpus.rs` が `tests/typed/corpus/a64/` も検査、
     `a64_lean.rs` が受理関数を Lean で証明)
   - `scripts/arm64/check-vendor.sh /tmp/code-verification` (上流と同一か。引数なしなら clone する)
   - `./target/release/nocompiler safe prove tests/typed/corpus/a64/o1_dot.s`
+  - 手で画像を作るとき: `clang --target=aarch64-unknown-elf -c X.s -o X.o && ld.lld --entry=0 --no-relax
+    --unresolved-symbols=ignore-all X.o -o X.elf` (`--no-relax` を忘れると adrp+add が nop+adr になり Lean が拒否する)
+  - 大きな計測は `/tmp/a64/run1.sh N certs` (systemd-run MemoryMax=16G)。`big{32,96}.s` は直線のロード列
+  - Lean の監査テスト: `(cd lean && lake build TypedTests.A64Audit)`
 - 規則を足すときの決まり (overfit 防止と Rust/Lean の一致):
   1. Lean `A64/Check.lean` の `succs` に規則を足す (命令クラス単位、追えない形は既定へ)。
   2. `A64/Sound/` に健全性 (exec の等式は `Rules.lean`、着地は `Step.lean`/`Load.lean`/`Cond.lean`、振り分けは `Succs.lean`)。

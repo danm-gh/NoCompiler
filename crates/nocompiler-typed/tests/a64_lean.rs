@@ -157,3 +157,50 @@ fn a64_corpus_certs() {
         failures.join("\n")
     );
 }
+
+/// `--object` on clang's own output (with `.size`): the object agrees; with an instruction
+/// added to the source after assembling, the counts differ and the check fails.
+#[test]
+fn a64_object_compare() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    if !have("clang") {
+        println!("SKIPPED: needs clang");
+        return;
+    }
+    let bin = PathBuf::from(env!("CARGO_BIN_EXE_nocompiler-typed"));
+    let src = root.join("examples/typed/a64/set.s");
+    let tmp = tempfile::tempdir().unwrap();
+    let obj = tmp.path().join("set.o");
+    let ok = Command::new("clang")
+        .args(["--target=aarch64-unknown-elf", "-c"])
+        .arg(&src)
+        .arg("-o")
+        .arg(&obj)
+        .status()
+        .unwrap();
+    assert!(ok.success());
+    let run = |s: &Path| {
+        Command::new(&bin)
+            .args(["check"])
+            .arg(s)
+            .arg("--object")
+            .arg(&obj)
+            .output()
+            .unwrap()
+    };
+    let good = run(&src);
+    assert!(
+        good.status.success(),
+        "{}",
+        String::from_utf8_lossy(&good.stdout)
+    );
+    let text = std::fs::read_to_string(&src).unwrap();
+    let bad = tmp.path().join("bad.s");
+    std::fs::write(&bad, text.replacen("\tret\n", "\tnop\n\tret\n", 2)).unwrap();
+    let out = run(&bad);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !out.status.success() && stdout.contains("bytes in the object"),
+        "{stdout}"
+    );
+}
