@@ -4,6 +4,17 @@ defaultTargets = ["NoCompiler", "TypedTests", "RelTests"]
 
 # No dependencies on purpose: the trusted base of a nocompiler proof is the Lean
 # kernel plus the definitions docs/isa/trust.md lists.
+
+# The AArch64 instruction set (syntax, decoder, state, memory, evaluator): six files of
+# google-deepmind/code-verification's arm64-semantics, vendored unmodified (Apache-2.0,
+# Arm64/LICENSE; scripts/arm64/check-vendor.sh checks them against the pinned commit).
+# Part of the trusted base of an AArch64 result. Upstream's Linux syscall model is not
+# vendored: nocompiler's AArch64 step relation (NoCompiler/A64) does not use it.
+[[lean_lib]]
+name = "Arm64"
+roots = ["Arm64"]
+globs = ["Arm64.+"]
+precompileModules = true
 [[lean_lib]]
 name = "NoCompiler"
 # Native code for `#eval` (the corpus harness runs Fn.check through `lake lean`); the kernel
