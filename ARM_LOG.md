@@ -158,6 +158,21 @@ Rust:
     `decide +kernel` で証明。`examples/typed/a64/sum.s` は `proved` (1.3 秒, 標準公理のみ)。RISC-V の sum も従来どおり `proved`。
   - `cargo test --release -p nocompiler-typed` 全 green、clippy 警告なし。
 
+- 2026-12-01: **M2 の一般化 (第 1 段)**。Lean 規則と証明、Rust 推論の両方:
+  - 純粋なデータ処理命令の一般規則 `dpDest` (論理演算・シフト・ビットフィールド・extr・add/sub 全形・adc/sbc・csel 系・
+    dataProc1/2/3 (clz, rev, udiv/sdiv, lslv, madd/msub/mul ...)・adr/adrp、32 ビット形を含む)。結果は未知語、フラグを書くものは
+    フラグ不明。`dp_exec` は 14 構成子すべてで「1 レジスタ書き込み (+フラグ) + pc+4」を上流の評価器から示す。
+  - `ccmp`/`ccmn`: フラグ不明。`orr xd, xzr, xm, lsl #k` は正確 (xm·2^k)。
+  - `subs`/`cmp` 後の全条件 (CS/CC/HI/LS/GE/LT/GT/LE)。オペランドの符号なし/符号付き代表元を新変数 x, x+1 で導入
+    (`urepT`/`srepT`)。C = (b ≤ a 符号なし)、N≠V = (a < b 符号付き)、Z = (a = b) を AddWithCarry64 から証明 (`Sound/Cond.lean`)。
+  - Rust の結合 (join): 全経路にあるが値の異なるレジスタは新変数 (「任意語」より強く、辺で具体化される)。
+- 2026-12-01: **複数 example での確認 (overfit 対策)**。`tests/typed/corpus/a64/`: clang 15 -O1 (-O2 も同一出力) の
+  sum, maxv (csel), count_lt (cinc, 符号なし n), dot (2 つの借用, madd), last (`add x8, x0, x1, lsl #3` と `ldur [x8, #-8]`)
+  の 5 関数を注釈付きで受理、`nocompiler safe prove` で 5 つとも kernel 証明 (各 3 秒前後)。否定例 8 つ
+  (mem-bounds ×2, loop-inv ×2, loop-decreases, ret-preserved, profile, stack-shape) は期待どおり拒否。
+  `tests/corpus.rs` はターゲットを判別して振り分け。`tests/a64_lean.rs`: Rust が受理したコーパス関数を組み立て・リンクし、
+  Lean が受理することを確認 (わざと壊すと赤になることを確認済み)。
+
 ### 3.1 overfit 監査 (2026-12-01, コミット a94a9df 時点の A64/Check.lean)
 
 example 名や sum 固有の定数は無い。ただし命令の形が狭く、sum で使う形だけ受理していた:
@@ -170,9 +185,8 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 
 ### 3.2 次の作業 (M2, 優先順)
 
-1. 純粋なデータ処理命令の一般規則: 1 レジスタを書くだけの命令 (論理演算、シフト、ビットフィールド、乗算、除算、条件選択など) は
-   既定で「任意の 64 ビット語」(フラグを書くものはフラグ不明)。線形に追える形 (lsl 即値 = 定数倍、mul 定数など) は正確に。
-2. `subs`/`cmp` のフラグに対する全条件 (符号なし CS/CC/HI/LS、符号付き GE/LT/GT/LE): 代表元 (RISC-V の urep/srep と同じ考え方)。
+1. (済) 純粋なデータ処理命令の一般規則。残り: 線形に追える形の正確化 (lsl 即値 = ubfm、mul 定数など)。
+2. (済) `subs`/`cmp` のフラグに対する全条件。残り: `adds`/`cmn` 後の符号付き・符号なし条件、tbz/tbnz。
 3. 32 ビット形 (`w` レジスタ): 結果は 2^32 未満で、追える場合は 2^32 を法として合同。
 4. 幅の狭いロード (ldrb/ldrh/ldr w/ldrs*) とレジスタオフセット (`[xn, xm, lsl #k]`)。
 5. ストア (rw ケイパビリティ)、フレーム (sp の上下と退避スロット)、呼び出し (bl と呼び出し先の契約)、入れ子ループ。
