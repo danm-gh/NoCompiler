@@ -207,6 +207,8 @@ struct Ck<'a> {
     sp0: Var,
     /// The signature of each function a `bl` may call.
     callees: &'a BTreeMap<String, Sig>,
+    /// The entry values of the kept registers.
+    reg_var: Vec<(u8, Var)>,
 }
 
 /// The data symbols a function uses (as RISC-V's I30/I32): the variable for each symbol's
@@ -855,7 +857,15 @@ impl Ck<'_> {
                 }
             }
             Ins::Nop => vec![(next, s.clone())],
-            Ins::Bl { callee } => vec![(next, self.call(k, s, callee, line)?)],
+            Ins::Bl { callee } => vec![(next, self.call(k, s, callee, line, false)?)],
+            Ins::TailCall { callee } => {
+                // the frame given back, then the callee's exit is ours (the Lean `tailOk`)
+                let rv = self.reg_var.clone();
+                ret_kept(self, s, &rv, line)?;
+                let t = self.call(k, s, callee, line, true)?;
+                ret_out(self, &t, line)?;
+                vec![]
+            }
             Ins::Adr { rd, at, page } => {
                 // a data symbol's address (`adr`) or its 4 KiB page (`adrp`): ℓ + off − lo
                 let v = match self.st.sym_var.get(&at.sym) {
@@ -1178,7 +1188,7 @@ impl Ck<'_> {
     }
 
     /// `bl` from point `k` (the Lean `callOk`): the type after the callee returns.
-    fn call(&mut self, k: usize, s: &Ty, callee: &str, line: usize) -> F<Ty> {
+    fn call(&mut self, k: usize, s: &Ty, callee: &str, line: usize, tail: bool) -> F<Ty> {
         let Some(g) = self.callees.get(callee).cloned() else {
             return self.err(Rule::CallSig, line, format!("no signature for '{callee}'"));
         };
@@ -1193,7 +1203,7 @@ impl Ck<'_> {
                 format!("{what}: a capability with fields or a token is held (the callee could change them)"),
             );
         }
-        if k + 1 >= self.f.instrs.len() {
+        if !tail && k + 1 >= self.f.instrs.len() {
             return self.err(Rule::Cfg, line, "a call as the last instruction");
         }
         // the parameters (the Lean `callInst`)
@@ -1621,7 +1631,7 @@ fn succ_ix(f: &Func, k: usize) -> Vec<usize> {
         Ins::BCond { target, .. } | Ins::Cbz { target, .. } | Ins::Tbz { target, .. } => {
             vec![tgt(target), k + 1]
         }
-        Ins::Ret { .. } => vec![],
+        Ins::Ret { .. } | Ins::TailCall { .. } => vec![],
         _ => vec![k + 1],
     }
 }
@@ -1867,6 +1877,15 @@ fn needs(
                         }
                     }
                 }
+                Ins::TailCall { callee } => {
+                    nd.val |= kept;
+                    nd.pres |= kept;
+                    if let Some(g) = callees.get(callee) {
+                        for (r, _) in &g.ins {
+                            nd.val |= 1 << r.0;
+                        }
+                    }
+                }
                 Ins::Bl { callee } => {
                     // the callee keeps x19 to x29 and sp; the rest is its (or unknown)
                     for r in 0..31u8 {
@@ -1985,7 +2004,7 @@ fn check_fn(
         callees: vec![],
     };
     for p in &f.instrs {
-        if let Ins::Bl { callee } = &p.ins
+        if let Ins::Bl { callee } | Ins::TailCall { callee } = &p.ins
             && !res.callees.contains(callee)
         {
             res.callees.push(callee.clone());
@@ -2138,6 +2157,7 @@ fn check_body(
         st,
         sp0: reg_var.iter().find(|p| p.0 == 31).unwrap().1,
         callees,
+        reg_var: reg_var.clone(),
     };
     // the entry type
     let mut init = Ty::default();
@@ -2300,6 +2320,12 @@ fn check_body(
 /// The return: the kept registers hold their entry values, the `out` registers and the exit
 /// constraint hold (the Lean `retOk`).
 fn ret_check(ck: &mut Ck, s: &Ty, reg_var: &[(u8, Var)], line: usize) -> F<()> {
+    ret_kept(ck, s, reg_var, line)?;
+    ret_out(ck, s, line)
+}
+
+/// The kept registers hold their entry values (the Lean `retKept`).
+fn ret_kept(ck: &mut Ck, s: &Ty, reg_var: &[(u8, Var)], line: usize) -> F<()> {
     for (r, x) in reg_var {
         let ok = match s.regs.get(r) {
             Some(e) => ck.ent_eqmod(s, e, &Lin::var(*x)),
@@ -2316,6 +2342,11 @@ fn ret_check(ck: &mut Ck, s: &Ty, reg_var: &[(u8, Var)], line: usize) -> F<()> {
             );
         }
     }
+    Ok(())
+}
+
+/// The `out` registers and the exit constraint hold (the Lean `retOut`).
+fn ret_out(ck: &mut Ck, s: &Ty, line: usize) -> F<()> {
     let sig = ck.sig;
     let mut target = Ty::default();
     for (r, e) in &sig.outs {

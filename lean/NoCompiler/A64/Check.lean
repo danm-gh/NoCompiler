@@ -729,18 +729,25 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
 def outHeur : STy :=
   { regs := heurRegs { regs := f.sig.outRegs, facts := [] }, facts := [f.sig.post] }
 
-/-- The return check (`ret` through x30): the kept registers hold their entry values, and the
-    `out` registers and the exit constraint hold under an instantiation of the `out` variables. -/
-def retOk (S : Ty) : Bool :=
-  f.regVar.all (fun (r, x) => match S.reg r with
-    | some e => f.entEqMod S e (.var x)
-    | none => false) &&
+/-- The exit conditions at a point: the `out` registers and the exit constraint hold under an
+    instantiation of the `out` variables. -/
+def retOut (S : Ty) : Bool :=
   let θ := (heur S).instantiate f.outHeur f.sig.outVars
   θ.all (fun p => f.sig.outVars.contains p.1) &&
   f.sig.outRegs.all (fun (r, e) => match S.reg r with
     | some v => f.entEqMod S v (e.subst θ)
     | none => false) &&
   f.ent S (f.sig.post.subst θ)
+
+/-- The kept registers (x30, x19 to x29, sp) hold their entry values. -/
+def retKept (S : Ty) : Bool :=
+  f.regVar.all (fun (r, x) => match S.reg r with
+    | some e => f.entEqMod S e (.var x)
+    | none => false)
+
+/-- The return check (`ret` through x30): the kept registers hold their entry values, and the
+    exit conditions hold. -/
+def retOk (S : Ty) : Bool := f.retKept S && f.retOut S
 
 /-! ### Calls -/
 
@@ -815,14 +822,41 @@ def callOk (k : Nat) (S : Ty) (off : Word) : Bool :=
       f.edge (some k) (f.afterCall S g θ c) (k + 1)
     | _, _ => false
 
+/-- `b` from point `k` to a callee in the table (a tail call): the frame given back (the kept
+    registers, x30 included, hold their entry values), the callee's entry conditions as for
+    `bl`, and where the callee returns (to our caller) the exit conditions hold of the type after
+    the call. -/
+def tailOk (k : Nat) (S : Ty) (off : Word) : Bool :=
+  match f.callees.lookup (f.pcOf k + off) with
+  | none => false
+  | some g =>
+    calleeOk g && f.fieldless && f.retKept S &&
+    match callInst S g, f.callStack S g with
+    | some θ, some c =>
+      (g.inRegs.all fun p => match S.reg p.1 with
+        | some e => f.entEqMod S e (p.2.subst θ)
+        | none => false) &&
+      f.ent S (g.pre.subst θ) &&
+      (match Typed.Fn.lends (f.sty S) g θ with
+       | some ls => Typed.Fn.lendsApart (f.sty S) ls
+       | none => false) &&
+      f.retOut (f.afterCall S g θ c)
+    | _, _ => false
+
+/-- The instruction's successors, each edge checked. -/
+def succsOk (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
+  match f.succs k S i with
+  | some outs => outs.all fun (k', S') => f.edge (some k) S' k'
+  | none => false
+
 /-- Check instruction `k`, decoded as `i`, at a point of type `S`. -/
 def ruleAt (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
   match i with
   | .ret (.gpr 30) => f.retOk S
   | .bl off => f.callOk k S off
-  | _ => match f.succs k S i with
-    | some outs => outs.all fun (k', S') => f.edge (some k) S' k'
-    | none => false
+  | .b off => if (f.callees.lookup (f.pcOf k + off)).isSome then f.tailOk k S off
+    else f.succsOk k S (.b off)
+  | _ => f.succsOk k S i
 
 /-- Check instruction `k` of the image. -/
 def instr (c : Code) (k : Nat) : Bool :=

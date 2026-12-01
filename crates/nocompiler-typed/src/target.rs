@@ -134,6 +134,11 @@ impl Target {
             if mn.starts_with("b.") || A64.contains(&mn) {
                 return Some(Target::Aarch64);
             }
+            // an operand `#imm` after a comma: A64's immediate (in RISC-V `#` starts a comment,
+            // and no instruction ends its operands with a comma)
+            if line.split("//").next().unwrap_or("").contains(", #") {
+                return Some(Target::Aarch64);
+            }
             // registers only A64 has: `w0`–`w30`, `wzr`, `xzr`, `wsp` (RISC-V's `x0`–`x31` are
             // aliases there, so `x` registers decide nothing)
             let a64_reg = |t: &str| {

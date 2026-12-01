@@ -413,6 +413,10 @@ pub enum Ins {
     Bl {
         callee: String,
     },
+    /// `b sym` to a symbol that is not a label of the function: a tail call.
+    TailCall {
+        callee: String,
+    },
     /// Any other data-processing instruction (logical, shifts, bitfields, multiply, divide,
     /// conditional select, 32-bit forms, …): writes `rd` (xzr: nothing), sets the flags when
     /// `flags`. The rules give the result an unknown value (the Lean `dpDest` rule).
@@ -747,6 +751,15 @@ fn group(mut prog: Program, items: Vec<Item>) -> Result<Program, ParseError> {
     for f in &mut prog.funcs {
         let labels = f.labels.clone();
         for p in &mut f.instrs {
+            if let Ins::B {
+                target: Label::Name(n),
+            } = &p.ins
+                && !labels.contains_key(n.as_str())
+                && !n.starts_with(".L")
+            {
+                p.ins = Ins::TailCall { callee: n.clone() };
+                continue;
+            }
             if let Some(t) = p.ins.target_mut()
                 && let Label::Name(n) = t
             {

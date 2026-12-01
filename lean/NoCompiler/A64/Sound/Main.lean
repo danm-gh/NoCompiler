@@ -100,6 +100,33 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
     rw [hi] at hi0
     simp only at hi0
     have hi' : instrAt c s.pc = some i := by rw [hpc]; exact hi
+    -- an instruction with successors in the function
+    have hdef : ∀ i, instrAt c s.pc = some i → f.succsOk k S i = true →
+        Reach c ((Sig.spec f.sig T).perm (ιp, F) s0) D
+          (fun s' => (¬ InD D s' ∧ ((Sig.spec f.sig T).Done (ιp, F) s0 s' ∧
+              Frame ((Sig.spec f.sig T).perm (ιp, F) s0) s0.mem s'.mem)) ∨
+            ∃ a', At f (f.env T ιp F s0) a' s' ∧ Core.RankLt (f.rk a') (f.rk (k, ι))) s := by
+      intro i hi' hi0
+      unfold Fn.succsOk at hi0
+      cases hsu : f.succs k S i with
+      | none => rw [hsu] at hi0; cases hi0
+      | some outs =>
+        rw [hsu] at hi0
+        simp only [List.all_eq_true] at hi0
+        obtain ⟨hok, hrun, p, hp, hpc', ι', h', hlow⟩ := succs_sound C h hpc hsu
+        refine Core.Reach.one hd ⟨_, .exec h.run hi' hok hrun⟩ ?_
+        intro s' hst'
+        rw [step_det hi' hst']
+        obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h' (hi0 p hp)
+        obtain ⟨hk', h'', hfwd, hback⟩ := edgeOk_sound hs hE h' hok'
+        have hm := spans_meas hst hlow
+        refine .inr ⟨(p.1, IExpr.upd ι' θ), ⟨hk', hpc', S'', hS'', h''⟩, ?_⟩
+        apply Core.rank_lt (spans_apart hst) hk hk'
+        · intro hlt K hK hin hin'
+          rw [hfwd k rfl hlt K hK hin hin', hm K hK]
+        · intro hle
+          obtain ⟨K, hK, hh, hin, h0, hlt⟩ := hback k rfl hle
+          exact ⟨K, hK, hh, hin, by rw [← hm K hK]; exact h0, by rw [← hm K hK]; exact hlt⟩
     unfold Fn.ruleAt at hi0
     split at hi0
     · -- the return
@@ -122,25 +149,12 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
       · intro hle
         obtain ⟨K, hK, hh, hin, h0, hlt⟩ := hback k rfl hle
         exact ⟨K, hK, hh, hin, by rw [← hm K hK]; exact h0, by rw [← hm K hK]; exact hlt⟩
-    · cases hsu : f.succs k S i with
-      | none => rw [hsu] at hi0; cases hi0
-      | some outs =>
-        rw [hsu] at hi0
-        simp only [List.all_eq_true] at hi0
-        obtain ⟨hok, hrun, p, hp, hpc', ι', h', hlow⟩ := succs_sound C h hpc hsu
-        refine Core.Reach.one hd ⟨_, .exec h.run hi' hok hrun⟩ ?_
-        intro s' hst'
-        rw [step_det hi' hst']
-        obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h' (hi0 p hp)
-        obtain ⟨hk', h'', hfwd, hback⟩ := edgeOk_sound hs hE h' hok'
-        have hm := spans_meas hst hlow
-        refine .inr ⟨(p.1, IExpr.upd ι' θ), ⟨hk', hpc', S'', hS'', h''⟩, ?_⟩
-        apply Core.rank_lt (spans_apart hst) hk hk'
-        · intro hlt K hK hin hin'
-          rw [hfwd k rfl hlt K hK hin hin', hm K hK]
-        · intro hle
-          obtain ⟨K, hK, hh, hin, h0, hlt⟩ := hback k rfl hle
-          exact ⟨K, hK, hh, hin, by rw [← hm K hK]; exact h0, by rw [← hm K hK]; exact hlt⟩
+    · split at hi0
+      · -- a tail call
+        exact Core.Reach.mono (fun _ h => .inl h)
+          (tail_sound hst he hpre C h hpc (caps_sep hst hpre hι) hcall hi' hd hi0)
+      · exact hdef _ hi' hi0
+    · exact hdef _ hi' hi0
 
 /-- **Soundness of the AArch64 checker**, with calls: an accepted function meets its signature
     with the memory frame (`MeetsF`, what its callers assume of it), for every meaning of

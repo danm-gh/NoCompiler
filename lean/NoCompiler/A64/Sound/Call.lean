@@ -496,6 +496,74 @@ theorem pcOf_aligned {f : Fn} (h : f.entry.toNat % 4 = 0) (k : Nat) : aligned (f
 def Fn.CalleesOk (f : Fn) (c : Code) (D : Dom) (T : TokEnv) : Prop :=
   ∀ p ∈ f.callees, ∃ Dg, MeetsF c Dg p.1 T p.2 ∧ Dg.sub D ∧ ∀ j < f.size, ¬ Dg.mem (f.pcOf j)
 
+/-- The callee's run from `s1` (the state after the jump to it, registers but x30 and memory
+    as at `s`), seen from the caller: it returns to x30 with the type after the call. -/
+theorem callee_reach {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
+    {s : Arm64.State} {ι : Val} (C : RuleCtx f E P s ι) (h : Holds f E S s ι)
+    (hsep : ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
+      ∀ x, c.cap.fp ι E.F x → ¬ d.cap.fp ι E.F x)
+    (hsp0 : aligned (reg E.s0 Reg.sp) 16)
+    {g : Sig} (hgok : Fn.calleeOk g = true) (hf : f.fieldless = true) {θ : Subst} {cc : Int}
+    (hθ : Fn.callInst S g = some θ) (hcs : f.callStack S g = some cc)
+    (hin : g.inRegs.all (fun p => match S.reg p.1 with
+        | some e => f.entEqMod S e (p.2.subst θ)
+        | none => false) = true)
+    (hpre : f.ent S (g.pre.subst θ) = true)
+    {ls : List (BytesCap × HCap)} (hls : Typed.Fn.lends (f.sty S) g θ = some ls)
+    (hlsok : Typed.Fn.lendsApart (f.sty S) ls = true)
+    {Dg : Dom} {t : Word} (hmeets : MeetsF c Dg t E.T g) (hDg : Dg.sub D)
+    {s1 : Arm64.State} (hm1 : s1.mem = s.mem) (hv1 : s1.vregs = s.vregs)
+    (hst1 : s1.status = s.status) (hpc1 : s1.pc = t)
+    (hr1 : ∀ r, r ≠ Reg.x30 → reg s1 r = reg s r) (hret : ¬ Dg.mem (reg s1 Reg.x30))
+    (hretal : aligned (reg s1 Reg.x30) 4) :
+    Reach c P D (fun s2 => s2.pc = reg s1 Reg.x30 ∧ s2.status = .Running ∧
+      (∀ r ∈ preservedRegs, reg s2 r = reg s r) ∧
+      (∀ i : Nat, 8 ≤ i → i < 16 → (s2.vregs.read (BitVec.ofNat 5 i)).truncate 64 =
+        (s.vregs.read (BitVec.ofNat 5 i)).truncate 64) ∧ MemOk f E s2.mem ∧
+      ∃ ι2, Holds f E (f.afterCall S g θ cc) s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) s1 := by
+  obtain ⟨hPre, hle, hW⟩ := callee_pre C h hsep hgok hin hpre hls hlsok hcs hr1
+  obtain ⟨-, -, hc16, hsp⟩ := callStack_spec C h hcs
+  have hentry : Entry Dg t s1 := by
+    refine ⟨hpc1, by rw [hst1]; exact h.run, hret, hretal, ?_⟩
+    unfold aligned
+    rw [hr1 _ (by decide)]
+    unfold aligned at hsp0
+    omega
+  have hmap : Mapped ((Sig.spec g E.T).perm (IExpr.upd ι θ, E.F) s1) s1.mem :=
+    ⟨fun x hx => by rw [hm1]; exact C.mapped x (hle.read x hx),
+     fun x hx => by rw [hm1]; exact C.mappedW x (hle.write x hx)⟩
+  have hrun := Reach.lift (hmeets (IExpr.upd ι θ, E.F) _ hentry hPre hmap) hle hDg
+  refine Core.Reach.mono (fun s2 hq => ?_) hrun
+  obtain ⟨-, ⟨hrun2, hpc2, hpres, hpost⟩, hfr⟩ := hq
+  obtain ⟨ι', F', hag, hout, hph, -⟩ := hpost
+  -- the memory: only bytes the callee may write changed
+  have hmem : MemOk f E s2.mem := by
+    refine h.mem.store hf ⟨fun a => by rw [hfr.2.1, hm1], fun a ha => by rw [← hm1]; exact hfr.2.2 a ha⟩
+      (fun x hx => ?_)
+    rw [hfr.1 x (fun hw => hx (C.hP0 x (hle.write x hw))), hm1]
+  have hsl : ∀ p ∈ S.slots, cc ≤ p.1 → s2.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) =
+      s.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) := by
+    intro p hp hc
+    obtain ⟨a1, a2, -⟩ := h.slots p hp
+    obtain ⟨b1, b2, b3⟩ := slot_byte C a1 a2
+    apply read64_congr
+    intro i hi
+    rw [← hm1]
+    apply hfr.1
+    intro hw
+    rcases hW _ hw with ⟨d, hd, hfp⟩ | ⟨-, hlt⟩
+    · exact C.capsStack _ hd _ hfp (b3 i hi)
+    · rw [toNat_add_ofNat (by omega)] at hlt
+      omega
+  have hpr : ∀ r ∈ preservedRegs, reg s2 r = reg s r := fun r hr => by
+    rw [hpres.1 r hr, hr1 r (by intro e; subst e; revert hr; decide)]
+  have hvr : ∀ i : Nat, 8 ≤ i → i < 16 → (s2.vregs.read (BitVec.ofNat 5 i)).truncate 64 =
+      (s.vregs.read (BitVec.ofNat 5 i)).truncate 64 := fun i h1 h2 => by
+    rw [hpres.2 i h1 h2, hv1]
+  obtain ⟨hH, hlow⟩ := h.afterCall C hgok hθ (cc := cc) (s2 := s2) (ι' := ι') hpr hvr hag hout hph
+    hmem hsl hrun2
+  exact ⟨hpc2, hrun2, hpr, hvr, hmem, _, hH, hlow⟩
+
 /-- **A call** (`bl` to a callee in the table): the callee's run is the caller's, and where it
     returns, at `k + 1`, the type after the call holds; the rule checked the edge from it. -/
 theorem call_sound {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
@@ -532,53 +600,70 @@ theorem call_sound {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
   refine ⟨_, hedge, ?_⟩
   obtain ⟨hm1, hv1, hst1, hpc1, hr1, hx1⟩ := bl_fields off s
   obtain ⟨Dg, hmeets, hDg, hapart⟩ := hcall _ (lookup_mem hgl)
-  obtain ⟨hPre, hle, hW⟩ := callee_pre C h hsep hgok hin hpre hls hlsok hcs hr1
   obtain ⟨-, -, -, -, -, -, -, he4, -⟩ := structOk_spec C.struct
-  obtain ⟨-, -, hc16, hsp⟩ := callStack_spec C h hcs
   have hret : reg (exec (.bl off) s) Reg.x30 = f.pcOf (k + 1) := by rw [hx1, hpc, pcOf_succ]
-  have hentry : Entry Dg (f.pcOf k + off) (exec (.bl off) s) := by
-    refine ⟨by rw [hpc1, hpc], by rw [hst1]; exact h.run, by rw [hret]; exact hapart _ hk1,
-      by rw [hret]; exact pcOf_aligned he4 _, ?_⟩
-    unfold aligned
-    rw [hr1 _ (by decide)]
-    unfold aligned at hsp0
-    omega
-  have hmap : Mapped ((Sig.spec g E.T).perm (IExpr.upd ι θ, E.F) (exec (.bl off) s))
-      (exec (.bl off) s).mem :=
-    ⟨fun x hx => by rw [hm1]; exact C.mapped x (hle.read x hx),
-     fun x hx => by rw [hm1]; exact C.mappedW x (hle.write x hx)⟩
-  have hrun := Reach.lift (hmeets (IExpr.upd ι θ, E.F) _ hentry hPre hmap) hle hDg
+  have hrun := callee_reach C h hsep hsp0 hgok hf hθ hcs hin hpre hls hlsok hmeets hDg hm1 hv1
+    hst1 (by rw [hpc1, hpc]) hr1 (by rw [hret]; exact hapart _ hk1)
+    (by rw [hret]; exact pcOf_aligned he4 _)
   have hstep : Step c P s (exec (.bl off) s) := .exec h.run hi trivial (by rw [hst1]; exact h.run)
   refine .step hd ⟨_, hstep⟩ (fun s' hs' => ?_)
   rw [step_det hi hs']
-  refine Core.Reach.mono (fun s2 hq => ?_) hrun
-  obtain ⟨-, ⟨hrun2, hpc2, hpres, hpost⟩, hfr⟩ := hq
-  obtain ⟨ι', F', hag, hout, hph, -⟩ := hpost
-  -- the memory: only bytes the callee may write changed
-  have hnw : ∀ x, ((Sig.spec g E.T).perm (IExpr.upd ι θ, E.F) (exec (.bl off) s)).writable x →
-      P.writable x := fun x hx => hle.write x hx
-  have hmem : MemOk f E s2.mem := by
-    refine h.mem.store hf ⟨fun a => by rw [hfr.2.1, hm1], fun a ha => by rw [← hm1]; exact hfr.2.2 a ha⟩
-      (fun x hx => ?_)
-    rw [hfr.1 x (fun hw => hx (C.hP0 x (hnw x hw))), hm1]
-  have hsl : ∀ p ∈ S.slots, cc ≤ p.1 → s2.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) =
-      s.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) := by
-    intro p hp hc
-    obtain ⟨a1, a2, -⟩ := h.slots p hp
-    obtain ⟨b1, b2, b3⟩ := slot_byte C a1 a2
-    apply read64_congr
-    intro i hi
-    rw [← hm1]
-    apply hfr.1
-    intro hw
-    rcases hW _ hw with ⟨d, hd, hfp⟩ | ⟨-, hlt⟩
-    · exact C.capsStack _ hd _ hfp (b3 i hi)
-    · rw [toNat_add_ofNat (by omega)] at hlt
-      omega
-  obtain ⟨hH, hlow⟩ := h.afterCall C hgok hθ (cc := cc) (s2 := s2) (ι' := ι')
-    (fun r hr => by rw [hpres.1 r hr, hr1 r (by
-      intro e; subst e; revert hr; decide)])
-    (fun i h1 h2 => by rw [hpres.2 i h1 h2, hv1]) hag hout hph hmem hsl hrun2
-  exact ⟨by rw [hpc2, hret], _, hH, hlow⟩
+  exact Core.Reach.mono (fun s2 ⟨hpc2, _, _, _, _, hrest⟩ => ⟨by rw [hpc2, hret], hrest⟩) hrun
+
+/-- **A tail call** (`b` to a callee in the table, the frame given back): the callee's run is
+    the caller's, and where it returns (to the caller's caller) the exit conditions hold. -/
+theorem tail_sound {f : Fn} {c : Code} {D : Dom} {T : TokEnv} {ιp : Val} {F : TokFp}
+    {s0 : Arm64.State} (hst : f.structOk = true) (he : Entry D f.entry s0)
+    (hpre0 : Sig.Pre f.sig T ιp F s0) {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
+    {off : Word}
+    (C : RuleCtx f (f.env T ιp F s0) ((Sig.spec f.sig T).perm (ιp, F) s0) s ι)
+    (h : Holds f (f.env T ιp F s0) S s ι) (hpc : s.pc = f.pcOf k)
+    (hsep : ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
+      ∀ x, c.cap.fp ι F x → ¬ d.cap.fp ι F x)
+    (hcall : f.CalleesOk c D T)
+    (hi : instrAt c s.pc = some (.b off)) (hd : InD D s) (hok : f.tailOk k S off = true) :
+    Reach c ((Sig.spec f.sig T).perm (ιp, F) s0) D (fun s' => ¬ InD D s' ∧
+      ((Sig.spec f.sig T).Done (ιp, F) s0 s' ∧
+        Frame ((Sig.spec f.sig T).perm (ιp, F) s0) s0.mem s'.mem)) s := by
+  unfold Fn.tailOk at hok
+  cases hgl : f.callees.lookup (f.pcOf k + off) with
+  | none => rw [hgl] at hok; cases hok
+  | some g =>
+  rw [hgl] at hok
+  simp only [Bool.and_eq_true] at hok
+  obtain ⟨⟨⟨hgok, hf⟩, hkept⟩, hok⟩ := hok
+  cases hθ : Fn.callInst S g with
+  | none => rw [hθ] at hok; cases hok
+  | some θ =>
+  cases hcs : f.callStack S g with
+  | none => rw [hθ, hcs] at hok; cases hok
+  | some cc =>
+  rw [hθ, hcs] at hok
+  simp only [Bool.and_eq_true] at hok
+  obtain ⟨⟨⟨hin, hpre⟩, hlsok⟩, hout⟩ := hok
+  cases hls : Typed.Fn.lends (f.sty S) g θ with
+  | none => rw [hls] at hlsok; cases hlsok
+  | some ls =>
+  rw [hls] at hlsok
+  simp only at hlsok
+  have hE := env_caps hst hpre0
+  have hk := kept_eq hst h hE hkept
+  obtain ⟨Dg, hmeets, hDg, -⟩ := hcall _ (lookup_mem hgl)
+  have hx30 : reg (exec (.b off) s) Reg.x30 = reg s0 Reg.x30 := by
+    rw [exec_b]; exact hk _ (List.mem_cons_self ..)
+  have hrun := callee_reach (s1 := exec (.b off) s) C h hsep he.sp hgok hf hθ hcs hin hpre hls
+    hlsok hmeets hDg (by rw [exec_b]; rfl) (by rw [exec_b]; rfl) (by rw [exec_b]; rfl)
+    (by rw [exec_b, hpc]; rfl) (fun r _ => by rw [exec_b]; rfl)
+    (by rw [hx30]; exact fun hm => he.ret (hDg _ hm)) (by rw [hx30]; exact he.retAligned)
+  have hstep : Step c ((Sig.spec f.sig T).perm (ιp, F) s0) s (exec (.b off) s) :=
+    .exec h.run hi trivial (by rw [exec_b]; exact h.run)
+  refine .step hd ⟨_, hstep⟩ (fun s' hs' => ?_)
+  rw [step_det hi hs']
+  refine Core.Reach.mono (fun s2 ⟨hpc2, hrun2, hpr, hvr, hmem, ι2, hH, _⟩ => ?_) hrun
+  rw [hx30] at hpc2
+  refine ⟨by unfold InD; rw [hpc2]; exact he.ret, ⟨hrun2, hpc2, ⟨fun r hr => ?_, fun i h1 h2 => ?_⟩,
+    retOut_post hst hpre0 hH hout (fun _ => rfl) rfl⟩, hmem.frame, hmem.mono.1, hmem.mono.2⟩
+  · rw [hpr r hr]; exact hk r (List.mem_cons_of_mem _ hr)
+  · rw [hvr i h1 h2]; simpa [Fn.env] using h.vregs i h1 h2
 
 end NoCompiler.A64

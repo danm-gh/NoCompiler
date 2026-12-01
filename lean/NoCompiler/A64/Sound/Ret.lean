@@ -46,11 +46,10 @@ theorem fresh_nil {f : Fn} (hs : f.sigOk = true) : f.sig.fresh = [] := by
 theorem kept_eq {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} {F : TokFp}
     {s0 : Arm64.State} {S : Ty} {s : Arm64.State} {ι : Val}
     (h : Holds f (f.env T ιp F s0) S s ι) (hE : (f.env T ιp F s0).CapsOk f)
-    (hk : f.regVar.all (fun (r, x) => match S.reg r with
-      | some e => f.entEqMod S e (.var x)
-      | none => false) = true) :
+    (hk : f.retKept S = true) :
     ∀ r ∈ keptRegs, reg s r = reg s0 r := by
   obtain ⟨hs, hrv, hn, -⟩ := structOk_spec hst
+  unfold Fn.retKept at hk
   intro r hr
   rw [← hrv] at hr
   obtain ⟨⟨r0, x0⟩, hp, rfl⟩ := List.mem_map.1 hr
@@ -68,23 +67,20 @@ theorem kept_eq {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} {F :
 theorem readReg64_x30 (s : Arm64.State) : s.readReg64 (.gpr 30#5) = reg s Reg.x30 :=
   readReg64_gpr? (show gpr? (.gpr 30#5) = some Reg.x30 from rfl)
 
-theorem ret_sound {f : Fn} (hst : f.structOk = true) {D : Dom} {T : TokEnv} {ιp : Val} {F : TokFp}
-    {s0 : Arm64.State} (he : Entry D f.entry s0) (hpre : Sig.Pre f.sig T ιp F s0)
+/-- The exit conditions (`Sig.Post`) at a state `s'` with the registers and memory of a state
+    whose type passes `retOut`. -/
+theorem retOut_post {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} {F : TokFp}
+    {s0 : Arm64.State} (hpre : Sig.Pre f.sig T ιp F s0)
     {S : Ty} {s : Arm64.State} {ι : Val} (h : Holds f (f.env T ιp F s0) S s ι)
-    (hr : f.retOk S = true) :
-    ¬ InD D (exec (.ret (.gpr 30#5)) s) ∧ (Sig.spec f.sig T).Done (ιp, F) s0 (exec (.ret (.gpr 30#5)) s) := by
+    (hr : f.retOut S = true) {s' : Arm64.State} (hrg : ∀ r, reg s' r = reg s r)
+    (hm : s'.mem = s.mem) :
+    (Sig.spec f.sig T).post (ιp, F) s0 s' := by
   obtain ⟨hs, -, hn, -, hout, -⟩ := structOk_spec hst
   obtain ⟨-, -, -, hb, -, -, hor, hpv, hov⟩ := sigOk_spec hs
   have hE := env_caps hst hpre
-  unfold Fn.retOk at hr
+  unfold Fn.retOut at hr
   simp only [Bool.and_eq_true, List.all_eq_true, and_assoc] at hr
-  obtain ⟨hk, hθ, ho, hpost⟩ := hr
-  have hkept := kept_eq hst h hE (List.all_eq_true.2 hk)
-  rw [exec_ret, readReg64_x30]
-  have hpc : reg s Reg.x30 = reg s0 Reg.x30 := hkept _ (List.mem_cons_self ..)
-  refine ⟨by simp only [InD, State.setPC, hpc]; exact he.ret, h.run, by simp [State.setPC, hpc],
-    ⟨fun r hr => ?_, fun i h1 h2 => by simpa [State.setPC, Fn.env] using h.vregs i h1 h2⟩, ?_⟩
-  · exact hkept r (List.mem_cons_of_mem _ hr)
+  obtain ⟨hθ, ho, hpost⟩ := hr
   -- the exit conditions, under the entry valuation extended at the `out` variables
   generalize hθdef : (Fn.heur S).instantiate f.outHeur f.sig.outVars = θ at hθ ho hpost
   have hθo : ∀ p ∈ θ, p.1 ∈ f.sig.outVars := fun p hp => by simpa using hθ p hp
@@ -119,7 +115,7 @@ theorem ret_sound {f : Fn} (hst : f.structOk = true) {D : Dom} {T : TokEnv} {ιp
     · rename_i v hv
       have h1 := (h.regs _ (lookup_mem hv)).congr' (ι' := IExpr.upd ι θ)
         (by have := h.entEqMod hs hE this; simpa using this)
-      simp only [State.setPC]
+      rw [hrg]
       exact h1.of_eq (hscope _ (hor p hp))
     · cases this
   · have := h.ent hs hE hpost
@@ -134,6 +130,8 @@ theorem ret_sound {f : Fn} (hst : f.structOk = true) {D : Dom} {T : TokEnv} {ιp
     rw [exitCaps_eq hs] at hc
     obtain ⟨c', hc', rfl⟩ := List.mem_map.1 ((caps_cap f).symm ▸ hc)
     have hv := h.mem.caps c' hc'
+    have hmem : A64.mem s' = fun a => s.mem.read8 a := by funext a; simp [A64.mem, hm]
+    rw [hmem]
     refine ((cap_congr (fun y hy => ?_)).2 _).1 hv
     have hy' := hcv _ hc y hy
     rw [hparp y hy']
@@ -142,6 +140,24 @@ theorem ret_sound {f : Fn} (hst : f.structOk = true) {D : Dom} {T : TokEnv} {ιp
     exact separated_congr (fun c hc x =>
       (cap_congr (T := T) (fun y hy => (hparp y (hcv c hc y hy)).symm)).1 x) hsep
   · intro c hc; rw [fresh_nil hs] at hc; cases hc
+
+theorem ret_sound {f : Fn} (hst : f.structOk = true) {D : Dom} {T : TokEnv} {ιp : Val} {F : TokFp}
+    {s0 : Arm64.State} (he : Entry D f.entry s0) (hpre : Sig.Pre f.sig T ιp F s0)
+    {S : Ty} {s : Arm64.State} {ι : Val} (h : Holds f (f.env T ιp F s0) S s ι)
+    (hr : f.retOk S = true) :
+    ¬ InD D (exec (.ret (.gpr 30#5)) s) ∧ (Sig.spec f.sig T).Done (ιp, F) s0 (exec (.ret (.gpr 30#5)) s) := by
+  have hE := env_caps hst hpre
+  unfold Fn.retOk at hr
+  simp only [Bool.and_eq_true] at hr
+  obtain ⟨hk, hout⟩ := hr
+  have hkept := kept_eq hst h hE hk
+  have hpost := retOut_post hst hpre h hout (s' := exec (.ret (.gpr 30#5)) s)
+    (fun r => by rw [exec_ret]; rfl) (by rw [exec_ret]; rfl)
+  rw [exec_ret, readReg64_x30] at hpost ⊢
+  have hpc : reg s Reg.x30 = reg s0 Reg.x30 := hkept _ (List.mem_cons_self ..)
+  refine ⟨by simp only [InD, State.setPC, hpc]; exact he.ret, h.run, by simp [State.setPC, hpc],
+    ⟨fun r hr => ?_, fun i h1 h2 => by simpa [State.setPC, Fn.env] using h.vregs i h1 h2⟩, hpost⟩
+  exact hkept r (List.mem_cons_of_mem _ hr)
 
 /-- What the run did to the memory, at the return: `Frame` under the signature's permission. -/
 theorem ret_frame {f : Fn} {T : TokEnv} {ιp : Val} {F : TokFp} {s0 : Arm64.State} {S : Ty}
