@@ -314,25 +314,20 @@ impl Ck<'_> {
             }
             Ins::BCond { cond, target } => {
                 let j = self.target(target);
-                let fact = s.flags.as_ref().and_then(|fl| {
-                    let (x, y) = if fl.sub {
-                        (fl.a.clone(), fl.b.clone())
-                    } else {
-                        (fl.a.add(&fl.b)?, Lin::konst(0))
-                    };
-                    let z = eqmod0(&x.sub(&y)?);
-                    match cond {
-                        Cond::Eq => Some(z),
-                        Cond::Ne => Some(Formula::negate(z)),
-                        _ => None,
-                    }
-                });
-                match fact {
-                    Some(p) => {
+                let info = match &s.flags {
+                    Some(fl) => self.cond_info(s, fl, *cond),
+                    None => None,
+                };
+                match info {
+                    Some((ds, p)) => {
                         let mut st = s.clone();
-                        st.facts.insert(0, p.clone());
                         let mut sf = s.clone();
-                        sf.facts.insert(0, Formula::negate(p));
+                        let mut taken = ds.clone();
+                        taken.push(p.clone());
+                        let mut fall = ds;
+                        fall.push(Formula::negate(p));
+                        st.facts.splice(0..0, taken);
+                        sf.facts.splice(0..0, fall);
                         vec![(j, st), (next, sf)]
                     }
                     None => vec![(j, s.clone()), (next, s.clone())],
@@ -401,6 +396,26 @@ impl Ck<'_> {
                 }
                 return Ok(None);
             }
+            Ins::Dp { rd, flags } => {
+                if *rd == XReg::Sp {
+                    return self.err(
+                        Rule::StackShape,
+                        line,
+                        "sp is written only by frame rules, which the AArch64 profile does not have yet",
+                    );
+                }
+                let x = self.fresh_at(s);
+                let mut t = self.write_any(s, *rd, x, line)?;
+                if *flags {
+                    t.flags = None;
+                }
+                vec![(next, t)]
+            }
+            Ins::CondCmp => {
+                let mut t = s.clone();
+                t.flags = None;
+                vec![(next, t)]
+            }
             Ins::Other { mnemonic } => {
                 return self.err(
                     Rule::Profile,
@@ -409,6 +424,56 @@ impl Ck<'_> {
                 );
             }
         }))
+    }
+
+    /// What a condition says about the flags (the Lean `condInfo`): representatives of the
+    /// operands as fresh variables `x` and `x + 1` (unsigned or signed), and the comparison.
+    fn cond_info(&mut self, s: &Ty, fl: &Flags, cond: Cond) -> Option<(Vec<Formula>, Formula)> {
+        let z = if fl.sub {
+            eqmod0(&fl.a.sub(&fl.b)?)
+        } else {
+            eqmod0(&fl.a.add(&fl.b)?)
+        };
+        match cond {
+            Cond::Eq => return Some((vec![], z)),
+            Cond::Ne => return Some((vec![], Formula::negate(z))),
+            _ => {}
+        }
+        if !fl.sub {
+            return None;
+        }
+        let x = self.fresh_at(s);
+        let y = Var(x.0 + 1);
+        while self.names.len() as u32 <= y.0 {
+            self.names.fresh("x");
+        }
+        let (vx, vy) = (Lin::var(x), Lin::var(y));
+        let rep = |v: &Lin, e: &Lin, signed: bool| -> Vec<Formula> {
+            let (lo, hi) = if signed {
+                (-(1i128 << 63), 1i128 << 63)
+            } else {
+                (0, TWO64)
+            };
+            vec![
+                Formula::le(&Lin::konst(lo), v).unwrap(),
+                Formula::lt(v, &Lin::konst(hi)).unwrap(),
+                eqmod0(&e.sub(v).unwrap_or_default()),
+            ]
+        };
+        let signed = matches!(cond, Cond::Ge | Cond::Lt | Cond::Gt | Cond::Le);
+        let unsigned = matches!(cond, Cond::Cs | Cond::Cc | Cond::Hi | Cond::Ls);
+        if !signed && !unsigned {
+            return None;
+        }
+        let mut ds = rep(&vx, &fl.a, signed);
+        ds.extend(rep(&vy, &fl.b, signed));
+        let p = match cond {
+            Cond::Cs | Cond::Ge => Formula::le(&vy, &vx),
+            Cond::Cc | Cond::Lt => Formula::lt(&vx, &vy),
+            Cond::Hi | Cond::Gt => Formula::lt(&vy, &vx),
+            _ => Formula::le(&vx, &vy),
+        }?;
+        Some((ds, p))
     }
 
     fn cap_for(&mut self, s: &Ty, e: &Lin, n: i128) -> bool {
@@ -510,15 +575,19 @@ impl Ck<'_> {
     }
 }
 
-/// Facts that every incoming type has, registers they agree on, flags if equal.
-fn join(tys: &[Ty]) -> Ty {
+/// Facts that every incoming type has, registers they agree on, flags if equal; a register
+/// every incoming type has but with different values gets a fresh variable (any word: the
+/// edges instantiate it).
+fn join(tys: &[Ty], names: &mut Names) -> Ty {
     let first = &tys[0];
-    let regs = first
-        .regs
-        .iter()
-        .filter(|(r, e)| tys[1..].iter().all(|t| t.regs.get(r) == Some(e)))
-        .map(|(r, e)| (*r, e.clone()))
-        .collect();
+    let mut regs = BTreeMap::new();
+    for (r, e) in &first.regs {
+        if tys[1..].iter().all(|t| t.regs.get(r) == Some(e)) {
+            regs.insert(*r, e.clone());
+        } else if tys[1..].iter().all(|t| t.regs.contains_key(r)) {
+            regs.insert(*r, Lin::var(names.fresh(Target::Aarch64.reg_name(Reg(*r)))));
+        }
+    }
     let facts = first
         .facts
         .iter()
@@ -759,7 +828,7 @@ fn check_body(names: &mut Names, sig: &Sig, f: &Func, scope: &Scope, res: &mut F
         } else if incoming[k].len() == 1 {
             Some(incoming[k][0].clone())
         } else {
-            Some(join(&incoming[k]))
+            Some(join(&incoming[k], ck.names))
         };
         res.types[k] = ty.clone();
         let Some(s) = ty else { continue };

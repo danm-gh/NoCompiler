@@ -169,6 +169,15 @@ pub enum Ins {
     Ret {
         rn: XReg,
     },
+    /// Any other data-processing instruction (logical, shifts, bitfields, multiply, divide,
+    /// conditional select, 32-bit forms, …): writes `rd` (xzr: nothing), sets the flags when
+    /// `flags`. The rules give the result an unknown value (the Lean `dpDest` rule).
+    Dp {
+        rd: XReg,
+        flags: bool,
+    },
+    /// `ccmp`/`ccmn`: only the flags change, to values the rules do not follow.
+    CondCmp,
     /// Outside the profile: kept so the checker can say which instruction it is.
     Other {
         mnemonic: String,
@@ -483,6 +492,140 @@ fn imm(s: &str) -> Option<i64> {
     Some(if neg { v.wrapping_neg() } else { v })
 }
 
+/// A general-purpose register of either width, as its number (`w5` is register 5).
+fn any_reg(s: &str) -> Option<XReg> {
+    match s {
+        "wsp" => Some(XReg::Sp),
+        "wzr" => Some(XReg::Zr),
+        _ => match s.strip_prefix('w') {
+            Some(n) => {
+                let n: u8 = n.parse().ok()?;
+                (n < 31).then_some(XReg::X(n))
+            }
+            None => xreg(s),
+        },
+    }
+}
+
+/// Data-processing mnemonics (aliases included) whose first operand is the register written,
+/// and whether they set the flags.
+const DP: &[(&str, bool)] = &[
+    ("and", false),
+    ("orr", false),
+    ("eor", false),
+    ("bic", false),
+    ("orn", false),
+    ("eon", false),
+    ("ands", true),
+    ("bics", true),
+    ("mov", false),
+    ("movz", false),
+    ("movn", false),
+    ("movk", false),
+    ("mvn", false),
+    ("lsl", false),
+    ("lsr", false),
+    ("asr", false),
+    ("ror", false),
+    ("ubfm", false),
+    ("sbfm", false),
+    ("bfm", false),
+    ("ubfx", false),
+    ("sbfx", false),
+    ("bfi", false),
+    ("bfxil", false),
+    ("ubfiz", false),
+    ("sbfiz", false),
+    ("bfc", false),
+    ("sxtb", false),
+    ("sxth", false),
+    ("sxtw", false),
+    ("uxtb", false),
+    ("uxth", false),
+    ("extr", false),
+    ("add", false),
+    ("adds", true),
+    ("sub", false),
+    ("subs", true),
+    ("neg", false),
+    ("negs", true),
+    ("adc", false),
+    ("adcs", true),
+    ("sbc", false),
+    ("sbcs", true),
+    ("ngc", false),
+    ("ngcs", true),
+    ("csel", false),
+    ("csinc", false),
+    ("csinv", false),
+    ("csneg", false),
+    ("cset", false),
+    ("csetm", false),
+    ("cinc", false),
+    ("cinv", false),
+    ("cneg", false),
+    ("rbit", false),
+    ("rev", false),
+    ("rev16", false),
+    ("rev32", false),
+    ("clz", false),
+    ("cls", false),
+    ("udiv", false),
+    ("sdiv", false),
+    ("lslv", false),
+    ("lsrv", false),
+    ("asrv", false),
+    ("rorv", false),
+    ("madd", false),
+    ("msub", false),
+    ("mul", false),
+    ("mneg", false),
+    ("smaddl", false),
+    ("smsubl", false),
+    ("umaddl", false),
+    ("umsubl", false),
+    ("smull", false),
+    ("umull", false),
+    ("smnegl", false),
+    ("umnegl", false),
+    ("smulh", false),
+    ("umulh", false),
+    ("adr", false),
+    ("adrp", false),
+];
+
+/// Flag-setting comparisons written without a destination: `cmp`, `cmn`, `tst`.
+const DP_FLAGS: &[&str] = &["cmp", "cmn", "tst"];
+
+/// An operand that names a SIMD/FP register or a lane: the instruction is not a
+/// general-purpose data-processing one.
+fn simd_operand(s: &str) -> bool {
+    let t = s.trim();
+    let first = t.chars().next().unwrap_or(' ');
+    t.contains('.')
+        || t.starts_with('{')
+        || ("vqdshb".contains(first) && t.len() > 1 && t[1..].chars().all(|c| c.is_ascii_digit()))
+}
+
+/// The generic reading of a data-processing instruction (`Ins::Dp`), when the text is one.
+fn dp_ins(mn: &str, ops: &[String]) -> Option<Ins> {
+    if ops.iter().any(|o| simd_operand(o)) {
+        return None;
+    }
+    if DP_FLAGS.contains(&mn) {
+        return any_reg(ops.first()?).map(|_| Ins::Dp {
+            rd: XReg::Zr,
+            flags: true,
+        });
+    }
+    if mn == "ccmp" || mn == "ccmn" {
+        return any_reg(ops.first()?).map(|_| Ins::CondCmp);
+    }
+    let (_, flags) = DP.iter().find(|(m, _)| *m == mn)?;
+    let rd = any_reg(ops.first()?)?;
+    Some(Ins::Dp { rd, flags: *flags })
+}
+
 /// `lsl #k`.
 fn lsl(s: &str) -> Option<u32> {
     let t = s.trim().strip_prefix("lsl")?;
@@ -700,7 +843,7 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
         },
         _ => None,
     };
-    Ok(parsed.unwrap_or_else(other))
+    Ok(parsed.or_else(|| dp_ins(&mn, &ops)).unwrap_or_else(other))
 }
 
 /// The numbering signatures use for an operand register, for messages.
@@ -781,8 +924,24 @@ mod tests {
             }
         );
         assert_eq!(parse_ins("ret").unwrap(), Ins::Ret { rn: XReg::X(30) });
-        assert!(matches!(
+        assert_eq!(
             parse_ins("mov w0, w8").unwrap(),
+            Ins::Dp {
+                rd: XReg::X(0),
+                flags: false
+            }
+        );
+        assert_eq!(
+            parse_ins("tst x0, #1").unwrap(),
+            Ins::Dp {
+                rd: XReg::Zr,
+                flags: true
+            }
+        );
+        assert_eq!(parse_ins("ccmp x0, x1, #0, ne").unwrap(), Ins::CondCmp);
+        assert!(matches!(parse_ins("fmov x8, d0").unwrap(), Ins::Other { .. }));
+        assert!(matches!(
+            parse_ins("add v0.2d, v2.2d, v0.2d").unwrap(),
             Ins::Other { .. }
         ));
         assert!(matches!(

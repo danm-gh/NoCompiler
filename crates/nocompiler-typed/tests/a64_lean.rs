@@ -1,0 +1,87 @@
+//! Every function of the AArch64 corpus that the Rust checker accepts is accepted by the Lean
+//! checker too, on the assembled and linked code: `check --image --export-lean --prove`, which
+//! kernel-checks `A64.Fn.check` and derives `A64.Meets` with the standard axioms only.
+//!
+//! Needs clang, ld.lld and lake (with the Lean project built); prints SKIPPED without them.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn have(tool: &str) -> bool {
+    Command::new(tool)
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+#[test]
+fn a64_corpus_proves() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let lean = root.join("lean");
+    if !have("clang") || !have("ld.lld") || !have("lake") || !lean.join(".lake/build").exists() {
+        println!("SKIPPED: needs clang, ld.lld, lake and a built lean/ project");
+        return;
+    }
+    let bin = PathBuf::from(env!("CARGO_BIN_EXE_nocompiler-typed"));
+    let dir = root.join("tests/typed/corpus/a64");
+    let tmp = tempfile::tempdir().unwrap();
+    let mut failures = Vec::new();
+    let mut proved = 0;
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "s"))
+        .collect();
+    files.sort();
+    for f in files {
+        let src = std::fs::read_to_string(&f).unwrap();
+        if !src
+            .lines()
+            .any(|l| l.starts_with("#! expect") && l.ends_with(": accept"))
+        {
+            continue;
+        }
+        let stem = f.file_stem().unwrap().to_string_lossy().to_string();
+        let obj = tmp.path().join(format!("{stem}.o"));
+        let elf = tmp.path().join(format!("{stem}.elf"));
+        let ok = |c: &mut Command| c.output().is_ok_and(|o| o.status.success());
+        if !ok(Command::new("clang")
+            .args(["--target=aarch64-unknown-elf", "-c"])
+            .arg(&f)
+            .arg("-o")
+            .arg(&obj))
+            || !ok(Command::new("ld.lld")
+                .args(["--entry=0", "--unresolved-symbols=ignore-all", "-o"])
+                .arg(&elf)
+                .arg(&obj))
+        {
+            failures.push(format!("{stem}: assemble or link failed"));
+            continue;
+        }
+        let out = Command::new(&bin)
+            .arg("check")
+            .arg(&f)
+            .arg("--image")
+            .arg(&elf)
+            .arg("--export-lean")
+            .arg(tmp.path().join(format!("{stem}.lean")))
+            .arg("--prove")
+            .arg("--lean-dir")
+            .arg(&lean)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let n = text
+            .lines()
+            .filter(|l| l.starts_with("prove: NoCompiler.A64"))
+            .count();
+        if !out.status.success() || n == 0 {
+            failures.push(format!("{stem}: {}", text.trim()));
+        }
+        proved += n;
+    }
+    let _ = Path::new("");
+    assert!(failures.is_empty(), "not proved:\n{}", failures.join("\n"));
+    assert!(proved > 0, "nothing proved");
+    println!("{proved} AArch64 corpus functions proved");
+}

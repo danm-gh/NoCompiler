@@ -94,7 +94,16 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
                         .iter()
                         .map(|p| p.display(&rep.names).to_string())
                         .collect();
-                    println!("  @{k}: {} | {}", regs.join(", "), facts.join(", "));
+                    let flags = match &t.flags {
+                        Some(fl) => format!(
+                            " | flags of {} {} {}",
+                            fl.a.display(&rep.names),
+                            if fl.sub { "-" } else { "+" },
+                            fl.b.display(&rep.names)
+                        ),
+                        None => String::new(),
+                    };
+                    println!("  @{k}: {} | {}{flags}", regs.join(", "), facts.join(", "));
                 }
             }
         }

@@ -38,6 +38,13 @@ fn corpus() {
             failures.push(format!("{name}: no '#! expect' line"));
             continue;
         }
+        if nocompiler_typed::target::Target::detect(&src)
+            == Some(nocompiler_typed::target::Target::Aarch64)
+        {
+            n += expects.len();
+            failures.extend(a64_verdicts(&name, &src, &expects));
+            continue;
+        }
         let prog = match asm::parse(&src) {
             Ok(p) => p,
             Err(e) => {
@@ -130,6 +137,50 @@ fn walk(d: &std::path::Path) -> Vec<PathBuf> {
             out.extend(walk(&p));
         } else if p.extension().is_some_and(|x| x == "s") {
             out.push(p);
+        }
+    }
+    out
+}
+
+/// An AArch64 corpus file: the same `#! expect` lines, through the AArch64 checker.
+fn a64_verdicts(name: &str, src: &str, expects: &[(String, String)]) -> Vec<String> {
+    use nocompiler_typed::a64;
+    let mut out = Vec::new();
+    let prog = match a64::parse::parse(src) {
+        Ok(p) => p,
+        Err(e) => {
+            for (f, want) in expects {
+                if want != "reject syntax" {
+                    out.push(format!(
+                        "{name}: {f}: expected {want}, got syntax error line {}: {}",
+                        e.line, e.msg
+                    ));
+                }
+            }
+            return out;
+        }
+    };
+    let rep = a64::check::check_program(&prog);
+    for (f, want) in expects {
+        let got = if let Some(g) = rep
+            .global
+            .iter()
+            .find(|g| g.msg.contains(&format!("'{f}'")))
+        {
+            format!("reject {}", g.rule.as_str())
+        } else {
+            match rep.funcs.iter().find(|r| r.name == *f) {
+                Some(r) => match (&r.error, r.kind) {
+                    (Some(e), _) => format!("reject {}", e.rule.as_str()),
+                    (None, nocompiler_typed::syntax::FnKind::Safe) => "accept".into(),
+                    (None, nocompiler_typed::syntax::FnKind::Unsafe) => "assumed".into(),
+                    (None, _) => "external".into(),
+                },
+                None => "missing".into(),
+            }
+        };
+        if got != *want {
+            out.push(format!("{name}: {f}: expected {want}, got {got}"));
         }
     }
     out
