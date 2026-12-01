@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>NoCompiler: Verify and Optimize Your Machine Code</title>
-  <meta name="description" content="NoCompiler is a formal verification toolkit for RISC-V machine code. Prove memory safety and verify that optimized binaries preserve the behavior of the original code, powered by Lean 4.">
+  <meta name="description" content="NoCompiler is a typed RISC-V assembly language. Prove memory safety and verify that optimized binaries preserve the behavior of the original code, powered by Lean 4.">
   <meta name="author" content="h5i-dev">
   <meta name="theme-color" content="#D21C1C">
   <meta name="color-scheme" content="dark">
@@ -16,11 +16,17 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="NoCompiler">
   <meta property="og:title" content="NoCompiler: Verify and Optimize Your Machine Code">
-  <meta property="og:description" content="A formal verification toolkit for RISC-V machine code: prove memory safety, and prove that optimized binaries preserve the original behavior, in Lean 4.">
+  <meta property="og:description" content="A typed RISC-V assembly language: prove memory safety, and prove that optimized binaries preserve the original behavior, in Lean 4.">
   <meta property="og:locale" content="en_US">
-  <meta name="twitter:card" content="summary">
+  <meta property="og:url" content="https://nocompiler.dev/">
+  <meta property="og:image" content="https://nocompiler.dev/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="NoCompiler: Verify and Optimize Your Machine Code. Typed RISC-V assembly, memory safety, equivalence, Lean 4.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://nocompiler.dev/og.png">
   <meta name="twitter:title" content="NoCompiler: Verify and Optimize Your Machine Code">
-  <meta name="twitter:description" content="A formal verification toolkit for RISC-V machine code: prove memory safety, and prove that optimized binaries preserve the original behavior, in Lean 4.">
+  <meta name="twitter:description" content="A typed RISC-V assembly language: prove memory safety, and prove that optimized binaries preserve the original behavior, in Lean 4.">
 
   <script type="application/ld+json">
   {
@@ -414,15 +420,15 @@ code.o3 { font-family: var(--mono); font-size: .82em; letter-spacing: -.04em; co
 .big-lbl code { color: var(--dim); }
 
 /* vision: two inputs converge into NoCompiler. gray = inputs and arrows,
-   red = AI and NoCompiler, green = the verified result */
+   yellow = AI, red = NoCompiler, green = the verified result */
 .vz { margin: 24px 0 0; }
 .vz-svg { display: block; width: 100%; max-width: 1180px; height: auto; font-family: var(--sans); }
 .vz-svg text { text-anchor: middle; font-size: 17px; }
 .vz-svg text.vz-sub { font-family: var(--mono); font-size: 12px; fill: var(--faint); }
 .vz-in rect { fill: var(--panel); stroke: var(--line2); stroke-width: 1.2; }
 .vz-in text { fill: var(--text); }
-.vz-ai rect { fill: color-mix(in srgb, var(--spot-solid) 9%, var(--bg)); stroke: var(--spot); stroke-width: 1.2; }
-.vz-ai text { fill: var(--spot); font-weight: 600; }
+.vz-ai rect { fill: color-mix(in srgb, var(--yellow) 12%, var(--bg)); stroke: var(--yellow); stroke-width: 1.2; }
+.vz-ai text { fill: var(--yellow); font-weight: 600; }
 .vz-nc rect { fill: color-mix(in srgb, var(--spot-solid) 16%, var(--bg)); stroke: var(--spot); stroke-width: 2; }
 .vz-nc text.vz-name { fill: var(--ink); font-family: var(--disp); font-size: 24px; font-weight: 700; letter-spacing: -.02em; }
 .vz-nc text.vz-sub { fill: var(--spot); }
@@ -439,7 +445,7 @@ code.o3 { font-family: var(--mono); font-size: .82em; letter-spacing: -.04em; co
 .vzm-col .vzm-node { min-height: 62px; display: flex; flex-direction: column; justify-content: center; }
 .vzm-node { padding: 12px 10px; border: 1px solid var(--line2); background: var(--panel); text-align: center; font-size: 14px; line-height: 1.35; color: var(--text); }
 .vzm-node small { display: block; margin-top: 3px; font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
-.vzm-node.ai { border-color: var(--spot); background: color-mix(in srgb, var(--spot-solid) 9%, var(--bg)); color: var(--spot); font-weight: 600; }
+.vzm-node.ai { border-color: var(--yellow); background: color-mix(in srgb, var(--yellow) 12%, var(--bg)); color: var(--yellow); font-weight: 600; }
 .vzm-node.nc { padding: 16px 10px; border: 2px solid var(--spot); background: color-mix(in srgb, var(--spot-solid) 16%, var(--bg)); color: var(--ink); font-family: var(--disp); font-size: 20px; font-weight: 700; }
 .vzm-node.nc small { color: var(--spot); font-weight: 400; }
 .vzm-node.ok { border-color: color-mix(in srgb, var(--green) 70%, transparent); background: color-mix(in srgb, var(--green) 10%, var(--bg)); color: var(--green); font-weight: 600; }
@@ -468,8 +474,8 @@ code.o3 { font-family: var(--mono); font-size: .82em; letter-spacing: -.04em; co
 .ms-grid .more { margin-top: 18px; }
 .code-panel { margin: 0; border: 1px solid var(--line2); background: #0b0b0a; min-width: 0; }
 .code-panel pre { padding: 16px 20px 18px; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; tab-size: 8; color: color-mix(in srgb, var(--ink) 66%, transparent); overflow-x: auto; }
-.code-panel .ann { color: color-mix(in srgb, var(--ink) 86%, transparent); }
-.code-panel .ann b { color: var(--spot); font-weight: 500; }
+.code-panel .ann, .pair .ann { color: color-mix(in srgb, var(--ink) 86%, transparent); }
+.code-panel .ann b, .pair .ann b { color: var(--spot); font-weight: 500; }
 .code-cap { padding: 10px 20px; border-top: 1px solid var(--line2); font-size: 13px; color: var(--faint); }
 .code-cap code { font-size: .9em; color: var(--spot); }
 @media (max-width: 1000px) { .ms-grid { grid-template-columns: minmax(0, 1fr); gap: 32px; } }
@@ -617,7 +623,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
       <div class="hero-badge">Not only Compiler</div>
       <h1 class="hero-title"><em>Verify and Optimize</em><br>Your Machine Code.</h1>
       <p class="hero-sub">
-        NoCompiler is a formal verification toolkit for RISC-V machine code. <strong><a class="act-line" data-act="safe" href="#memory-safety">Prove memory safety</a></strong>, and <strong><a class="act-line" data-act="equiv" href="#optimization">verify that optimized binaries preserve the behavior</a></strong> of the original code, powered by Lean&nbsp;4.
+        NoCompiler is a typed RISC-V assembly language. <strong><a class="act-line" data-act="safe" href="#memory-safety">Prove memory safety</a></strong> and <strong><a class="act-line" data-act="equiv" href="#optimization">prove optimizations correct</a></strong>, even for AI-generated binaries. Powered by Lean&nbsp;4.
       </p>
     </div>
     <div class="hero-side">
@@ -660,124 +666,11 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
   </figure>
 </section>
 
-<!-- ── 01 Memory safety ────────────────────────────────────── -->
-<section id="memory-safety">
-  <div class="section-head">
-    <span class="section-tag">01 / Memory safety</span>
-    <h2 class="section-title">Typed RISC-V Assembly with Proved Memory Safety.</h2>
-    <p class="section-sub">Verify memory safety directly at the machine-code level, even for code written in unsafe Rust, generated by AI, or compiled from other languages.</p>
-  </div>
-  <div class="ms-grid">
-    <div>
-      <ul class="ms-points">
-        <li><b>Typed RISC-V Assembly</b><p>Function signatures, memory permissions, and loop invariants on RV64 assembly, as comments any standard assembler accepts.</p></li>
-        <li><b>C/C++ and Unsafe Rust Frontends <i class="tag">experimental</i></b><p>Generate typed assembly automatically from compiled C/C++ and Rust functions.</p></li>
-        <li><b>Formally Verified Checker in Lean&nbsp;4</b><p>A type checker whose soundness is proved against a formal semantics of RISC-V.</p></li>
-        <li><b>Formally Verified C Standard Library</b><p>79% of the musl libc functions we tried (23 of 29) verified on Clang's output, without changing an instruction.</p></li>
-      </ul>
-      <a class="more" href="https://github.com/h5i-dev/NoCompiler/blob/main/docs/typed/syntax.md">Explore the type system &rarr;</a>
-    </div>
-    <figure class="code-panel" aria-label="A typed RISC-V assembly function">
-      <div class="pair-hd"><b>TYPED ASM</b>examples/typed/sum.s</div>
-<pre><span class="ann"><b>#:</b> fn sum [ρ, n]</span>
-<span class="ann"><b>#:</b>   in     a0: int(ρ), a1: int(n)</span>
-<span class="ann"><b>#:</b>   borrow ρ ↦ bytes[8n] ro</span>
-<span class="ann"><b>#:</b>   where  8 ∣ ρ</span>
-<span class="ann"><b>#:</b>   out    a0: int</span>
-<span class="ann"><b>#:</b>   stack  0</span>
-<span class="vn">sum:</span>
-	<span class="vk">li</span>	a2, 0
-	<span class="vk">beqz</span>	a1, .LBB0_2
-<span class="vn">.LBB0_1:</span>
-	<span class="ann"><b>#:</b> inv [k] a0: int(ρ + 8n − 8k), a1: int(k), a2: int where 1 ≤ k ≤ n decreases k</span>
-	<span class="vk">ld</span>	a3, 0(a0)
-	<span class="vk">add</span>	a2, a3, a2
-	<span class="vk">addi</span>	a1, a1, -1
-	<span class="vk">addi</span>	a0, a0, 8
-	<span class="vk">bnez</span>	a1, .LBB0_1
-<span class="vn">.LBB0_2:</span>
-	<span class="vk">mv</span>	a0, a2
-	<span class="vk">ret</span></pre>
-      <figcaption class="code-cap">Signatures and loop invariants are <code>#:</code> comments, so any RISC-V assembler still accepts the file.</figcaption>
-    </figure>
-  </div>
-</section>
-
-<!-- ── 02 Verified optimization ────────────────────────────── -->
-<section id="optimization">
-  <div class="section-head">
-    <span class="section-tag">02 / Verified optimization</span>
-    <h2 class="section-title">Optimize Beyond <code class="o3">-O3</code> with Proven Equivalence.</h2>
-    <p class="section-sub">Optimize compiled functions for performance and resource efficiency. NoCompiler verifies that the optimized code preserves the behavior of the original implementation.</p>
-  </div>
-  <ul class="framework-points">
-    <li><b>Machine-code optimization</b><p>Explore optimizations beyond those produced by conventional compilers.</p></li>
-    <li><b>AI-driven optimization</b><p>Let AI agents generate optimized assembly and use formal verification to validate their changes.</p></li>
-    <li><b>Functional equivalence</b><p>Prove that a rewrite preserves the observable behavior of the original code under its specified contract.</p></li>
-  </ul>
-
-  <figure class="pair" aria-label="The compiler's loop and a rewrite of it, proved equivalent">
-    <div class="pair-side">
-      <div class="pair-hd"><b>BEFORE</b>clang <code>-O2</code> · sum.s</div>
-<pre><span class="vn">.LBB0_1:</span>
-  <span class="vk">ld</span>      a3, 0(a0)
-  <span class="vk">add</span>     a2, a3, a2
-  <span class="vk">addi</span>    a1, a1, -1
-  <span class="vk">addi</span>    a0, a0, 8
-  <span class="vk">bnez</span>    a1, .LBB0_1</pre>
-    </div>
-    <div class="pair-mid">
-      <span class="eq">&equiv;</span>
-      <span class="eq-lbl">proved in<br>Lean 4</span>
-    </div>
-    <div class="pair-side">
-      <div class="pair-hd"><b>AFTER</b>rewrite · sum_endptr.s</div>
-<pre>  <span class="vk pw">sh3add</span>  a1, a1, a0
-<span class="vn">.LBB0_1:</span>
-  <span class="vk">ld</span>      a3, 0(a0)
-  <span class="vk">addi</span>    a0, a0, 8
-  <span class="vk">add</span>     a2, a2, a3
-  <span class="vk pw">bne</span>     a0, a1, .LBB0_1</pre>
-    </div>
-  </figure>
-  <p class="more-row"><span class="tag">experimental</span><a class="more" href="https://github.com/h5i-dev/NoCompiler/blob/main/docs/typed/relational.md">Explore binary equivalence &rarr;</a></p>
-
-  <div class="sub-block" id="results">
-    <p class="section-sub">Benchmarks on real-world binaries, optimized directly by AI agents after <code>-O3</code> compilation. <a href="https://nocompiler.dev/nocompiler-equivalence-paper.pdf">Read the paper &rarr;</a></p>
-  <div class="results">
-    <div class="result">
-      <span class="card-kicker">Cryptography</span>
-      <h4>Fiat-Crypto</h4>
-      <b class="big">21.2<small>%</small></b>
-      <span class="big-lbl">fewer cycles than the best compiler output</span>
-    </div>
-    <div class="result">
-      <span class="card-kicker">Embedded ML</span>
-      <h4>TensorFlow Lite Micro</h4>
-      <b class="big">45<small>%</small></b>
-      <span class="big-lbl">fewer cycles than Clang <code>-O3</code></span>
-    </div>
-    <div class="result">
-      <span class="card-kicker">Fixed-point arithmetic</span>
-      <h4>libfixmath</h4>
-      <b class="big">66<small>%</small></b>
-      <span class="big-lbl">fewer cycles than Clang <code>-O3</code></span>
-    </div>
-    <div class="result">
-      <span class="card-kicker">Signal processing</span>
-      <h4>ESP-DSP</h4>
-      <b class="big">44<small>%</small></b>
-      <span class="big-lbl">fewer cycles than Clang <code>-O3</code></span>
-    </div>
-  </div>
-  </div>
-</section>
-
-<!-- ── 03 Vision ───────────────────────────────────────────── -->
+<!-- ── 01 Vision ───────────────────────────────────────────── -->
 <section id="vision">
   <div class="section-head">
-    <span class="section-tag">03 / Our vision</span>
-    <h2 class="section-title">Let AI <em>Directly Write and Optimize</em> Machine Code.</h2>
+    <span class="section-tag">01 / Our vision</span>
+    <h2 class="section-title">Let AI <em>Directly Write and Optimize</em> Typed Assembly.</h2>
     <p class="section-sub">Why limit AI to writing source code? AI agents can generate machine code directly or further optimize the output of existing compilers, with formal verification providing safety and correctness guarantees.</p>
   </div>
 
@@ -829,6 +722,125 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
 
 </section>
 
+<!-- ── 02 Memory safety ────────────────────────────────────── -->
+<section id="memory-safety">
+  <div class="section-head">
+    <span class="section-tag">02 / Memory safety</span>
+    <h2 class="section-title">Prove Memory Safety at the Machine-Code Level.</h2>
+    <p class="section-sub">Check the instructions that actually run, whether they come from unsafe Rust, an AI, or a compiler for another language.</p>
+  </div>
+  <div class="ms-grid">
+    <div>
+      <ul class="ms-points">
+        <li><b>No Need to Trust the Compiler</b><p>The checker reads the final assembly, so a compiler bug or an unsafe optimization cannot slip past it.</p></li>
+        <li><b>C/C++ and Unsafe Rust Frontends <i class="tag">experimental</i></b><p>Generate typed assembly automatically from compiled C/C++ and Rust functions.</p></li>
+        <li><b>Formally Verified Checker in Lean&nbsp;4</b><p>A type checker whose soundness is proved against a formal semantics of RISC-V.</p></li>
+        <li><b>Formally Verified C Standard Library</b><p>79% of the musl libc functions we tried (23 of 29) verified on Clang's output, without changing an instruction.</p></li>
+      </ul>
+      <a class="more" href="https://github.com/h5i-dev/NoCompiler/blob/main/docs/typed/syntax.md">Explore the type system &rarr;</a>
+    </div>
+    <figure class="code-panel" aria-label="A typed RISC-V assembly function">
+      <div class="pair-hd"><b>TYPED ASM</b>examples/typed/sum.s</div>
+<pre><span class="ann"><b>#:</b> fn sum [ρ, n]</span>
+<span class="ann"><b>#:</b>   in     a0: int(ρ), a1: int(n)</span>
+<span class="ann"><b>#:</b>   borrow ρ ↦ bytes[8n] ro</span>
+<span class="ann"><b>#:</b>   where  8 ∣ ρ</span>
+<span class="ann"><b>#:</b>   out    a0: int</span>
+<span class="ann"><b>#:</b>   stack  0</span>
+<span class="vn">sum:</span>
+	<span class="vk">li</span>	a2, 0
+	<span class="vk">beqz</span>	a1, .LBB0_2
+<span class="vn">.LBB0_1:</span>
+	<span class="ann"><b>#:</b> inv [k] a0: int(ρ + 8n − 8k), a1: int(k), a2: int where 1 ≤ k ≤ n decreases k</span>
+	<span class="vk">ld</span>	a3, 0(a0)
+	<span class="vk">add</span>	a2, a3, a2
+	<span class="vk">addi</span>	a1, a1, -1
+	<span class="vk">addi</span>	a0, a0, 8
+	<span class="vk">bnez</span>	a1, .LBB0_1
+<span class="vn">.LBB0_2:</span>
+	<span class="vk">mv</span>	a0, a2
+	<span class="vk">ret</span></pre>
+      <figcaption class="code-cap">Signatures and loop invariants are <code>#:</code> comments, so any RISC-V assembler still accepts the file.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- ── 03 Verified optimization ────────────────────────────── -->
+<section id="optimization">
+  <div class="section-head">
+    <span class="section-tag">03 / Verified optimization</span>
+    <h2 class="section-title">Optimize Beyond <code class="o3">-O3</code> with Proven Equivalence.</h2>
+    <p class="section-sub">Optimize compiled functions for performance and resource efficiency. NoCompiler verifies that the optimized code preserves the behavior of the original implementation.</p>
+  </div>
+  <ul class="framework-points">
+    <li><b>Machine-code optimization</b><p>Explore optimizations beyond those produced by conventional compilers.</p></li>
+    <li><b>AI-driven optimization</b><p>Let AI agents generate optimized assembly and use formal verification to validate their changes.</p></li>
+    <li><b>Functional equivalence</b><p>Prove that a rewrite preserves the observable behavior of the original code under its specified contract.</p></li>
+  </ul>
+
+  <figure class="pair" aria-label="The compiler's loop and a rewrite of it, proved equivalent">
+    <div class="pair-side">
+      <div class="pair-hd"><b>BEFORE</b>clang <code>-O2</code> · sum.s</div>
+<pre><span class="vn">.LBB0_1:</span>
+  <span class="ann"><b>#:</b> inv [k] a0: int(ρ + 8n − 8k), a1: int(k),</span>
+  <span class="ann"><b>#:</b>     a2: int where 1 ≤ k ≤ n</span>
+  <span class="ann"><b>#:</b>     decreases k</span>
+  <span class="vk">ld</span>      a3, 0(a0)
+  <span class="vk">add</span>     a2, a3, a2
+  <span class="vk">addi</span>    a1, a1, -1
+  <span class="vk">addi</span>    a0, a0, 8
+  <span class="vk">bnez</span>    a1, .LBB0_1</pre>
+    </div>
+    <div class="pair-mid">
+      <span class="eq">&equiv;</span>
+      <span class="eq-lbl">proved in<br>Lean 4</span>
+    </div>
+    <div class="pair-side">
+      <div class="pair-hd"><b>AFTER</b>rewrite · sum_endptr.s</div>
+<pre>  <span class="vk pw">sh3add</span>  a1, a1, a0
+<span class="vn">.LBB0_1:</span>
+  <span class="ann"><b>#:</b> inv [k] a0: int(ρ + 8n − 8k), <span class="pw">a1: int(ρ + 8n)</span>,</span>
+  <span class="ann"><b>#:</b>     a2: int where 1 ≤ k ≤ n</span>
+  <span class="ann"><b>#:</b>     decreases k</span>
+  <span class="vk">ld</span>      a3, 0(a0)
+  <span class="vk">addi</span>    a0, a0, 8
+  <span class="vk">add</span>     a2, a2, a3
+  <span class="vk pw">bne</span>     a0, a1, .LBB0_1</pre>
+    </div>
+  </figure>
+  <p class="more-row"><span class="tag">experimental</span><a class="more" href="https://github.com/h5i-dev/NoCompiler/blob/main/docs/typed/relational.md">Explore binary equivalence &rarr;</a></p>
+
+  <div class="sub-block" id="results">
+    <p class="section-sub">Benchmarks on real-world binaries, optimized directly by AI agents after <code>-O3</code> compilation.</p>
+  <div class="results">
+    <div class="result">
+      <span class="card-kicker">Cryptography</span>
+      <h4>Fiat-Crypto</h4>
+      <b class="big">21.2<small>%</small></b>
+      <span class="big-lbl">fewer cycles than the best compiler output</span>
+    </div>
+    <div class="result">
+      <span class="card-kicker">Embedded ML</span>
+      <h4>TensorFlow Lite Micro</h4>
+      <b class="big">45<small>%</small></b>
+      <span class="big-lbl">fewer cycles than Clang <code>-O3</code></span>
+    </div>
+    <div class="result">
+      <span class="card-kicker">Fixed-point arithmetic</span>
+      <h4>libfixmath</h4>
+      <b class="big">66<small>%</small></b>
+      <span class="big-lbl">fewer cycles than Clang <code>-O3</code></span>
+    </div>
+    <div class="result">
+      <span class="card-kicker">Signal processing</span>
+      <h4>ESP-DSP</h4>
+      <b class="big">44<small>%</small></b>
+      <span class="big-lbl">fewer cycles than Clang <code>-O3</code></span>
+    </div>
+  </div>
+  </div>
+</section>
+
 <!-- ── 04 Research & documentation ─────────────────────────── -->
 <section id="research">
   <div class="section-head">
@@ -870,7 +882,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
     <div class="faq-list">
       <details class="faq-item" open>
         <summary>What exactly does NoCompiler prove?</summary>
-        <div class="faq-answer">Two things, on the machine code. <strong>Memory safety:</strong> a checked function terminates, never faults, and touches only the memory its signature grants. <strong>Equivalence:</strong> an optimized function returns the same results and leaves the same memory as the original, under the original's contract. For code an AI writes from scratch, memory safety is proved; functional correctness needs a separate specification.</div>
+        <div class="faq-answer"><strong>Memory safety:</strong> a function never faults and touches only the memory its signature grants. <strong>Equivalence:</strong> optimized code behaves exactly like the original.</div>
       </details>
       <details class="faq-item">
         <summary>Do I have to change what the compiler emits?</summary>
