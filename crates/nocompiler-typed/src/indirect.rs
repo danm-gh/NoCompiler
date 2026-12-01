@@ -1,5 +1,5 @@
 //! Candidate callees for register calls in an ELF proof.
-use nocompiler_typed::{
+use crate::{
     asm::{Func, Program, Reloc},
     cfg::ControlFlow,
     isa::{IOp, Instr, RA, Reg, ShOp, Target, ZERO},

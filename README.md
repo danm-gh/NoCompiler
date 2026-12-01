@@ -50,9 +50,9 @@ We provide the fast Rust checker, and the formally verified Lean checker.
 **a. Rust checker** (fast; trusted, not verified):
 
 ```sh
-cargo build --release -p nocompiler-typed
-target/release/nocompiler-typed check examples/typed/sum.s
-# `target/release/nocompiler-typed link A.s B.s …` checks a whole program.
+cargo build --release -p nocompiler-cli     # target/release/nocompiler
+nocompiler safe check examples/typed/sum.s
+# `nocompiler safe link A.s B.s …` checks a whole program.
 # sum: checked (9 queries, 439 µs)
 # sum2: checked (7 queries, 205 µs)
 # _start: checked (6 queries, 238 µs)
@@ -69,8 +69,8 @@ python3 lean/scripts/kernelcheck.py --checker target/release/nocompiler-typed ex
 **c. Relational checker** (formally verified): proves that a rewrite of a function, by a compiler, a superoptimizer or an LLM, computes the same as the original machine code.
 
 ```sh
-lean/scripts/relcheck.py examples/rel/sum.s examples/rel/sum_endptr.s --prove
-# {"verdict": "accept", "proof": "total", ...}
+nocompiler verify examples/rel/sum.s examples/rel/sum_endptr.s     # run inside this checkout (uses lean/)
+# safe and equivalent: a Lean theorem (total: both functions terminate, are memory safe, and agree)
 ```
 
 See [docs/typed/relational.md](docs/typed/relational.md) and the short paper [docs/nocompiler-equivalence-paper.pdf](docs/nocompiler-equivalence-paper.pdf).

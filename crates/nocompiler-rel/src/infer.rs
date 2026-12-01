@@ -37,6 +37,7 @@ pub struct Opts {
 /// A tiny deterministic generator (xorshift64*).
 pub struct Rng(u64);
 impl Rng {
+    #[allow(clippy::should_implement_trait)] // not an iterator: it never ends
     pub fn next(&mut self) -> u64 {
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;

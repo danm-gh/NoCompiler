@@ -392,6 +392,8 @@ dependencies = [
  "nocompiler-diff",
  "nocompiler-format",
  "nocompiler-ir",
+ "nocompiler-rel",
+ "nocompiler-typed",
  "nocompiler-types",
  "serde",
  "serde_json",

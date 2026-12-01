@@ -104,6 +104,28 @@ pub struct Common {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Memory safety of typed RISC-V assembly (the type checker): `safe check FILE.s`,
+    /// `safe link FILE.s...`, `safe check FILE.s --image LINKED.elf --prove` for the Lean theorem.
+    #[command(disable_help_flag = true)]
+    Safe {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<String>,
+    },
+    /// Equivalence of two RISC-V functions: `equiv check|prove|infer|cert|lemmas|link|sig ...`
+    /// (`equiv prove LEFT.s:fn RIGHT.s:fn` gives the Lean theorem).
+    #[command(disable_help_flag = true)]
+    Equiv {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<String>,
+    },
+    /// A rewrite checked in full: `verify LEFT.s[:fn] RIGHT.s[:fn] [--lemmas F] ...`. Both
+    /// functions type-checked and proved equivalent in Lean: "safe and equivalent",
+    /// "equivalent; memory safety not established: …", or "rejected".
+    #[command(disable_help_flag = true)]
+    Verify {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<String>,
+    },
     /// Manage and monitor every registered project from one local UI.
     Ui {
         /// Loopback port; zero chooses a free port.
@@ -627,7 +649,11 @@ impl Command {
         match self {
             // Both writers are redirected into a file the first time and
             // never read on screen.
-            Command::Completions { .. } | Command::Manpage => None,
+            Command::Completions { .. }
+            | Command::Manpage
+            | Command::Safe { .. }
+            | Command::Equiv { .. }
+            | Command::Verify { .. } => None,
             Command::Project { .. } | Command::Ui { .. } => Some((out::When::Auto, false)),
             _ => {
                 let c = self.common();
@@ -654,7 +680,10 @@ impl Command {
             Command::Project { .. }
             | Command::Ui { .. }
             | Command::Completions { .. }
-            | Command::Manpage => {
+            | Command::Manpage
+            | Command::Safe { .. }
+            | Command::Equiv { .. }
+            | Command::Verify { .. } => {
                 unreachable!("handled before a file is opened")
             }
             Command::Vtables { common, .. }
@@ -682,6 +711,17 @@ fn parse_u64(s: &str) -> Result<u64, String> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    // the verification commands have command lines of their own (nocompiler-typed, nocompiler-rel)
+    match &cli.command {
+        Command::Safe { args } => return nocompiler_typed::cli::run(args.clone()),
+        Command::Equiv { args } => return nocompiler_rel::cli::run(args.clone()),
+        Command::Verify { args } => {
+            let mut a = vec!["verify".to_string()];
+            a.extend(args.iter().cloned());
+            return nocompiler_rel::cli::run(a);
+        }
+        _ => {}
+    }
     let mut w = out::Out::new();
     // JSON is for a program, so it is never coloured and never paged whatever
     // the terminal is.

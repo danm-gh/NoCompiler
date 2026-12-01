@@ -24,6 +24,44 @@ use std::time::Instant;
 use crate::{rules, sigpre};
 
 /// The repository root (this crate is crates/nocompiler-rel).
+/// The memory-safety checker's command line: `nocompiler safe` when this is the unified
+/// `nocompiler` (no other binary needed), else the `nocompiler-typed` binary
+/// (`NOCOMPILER_TYPED`, or next to this one). The error names what is missing.
+fn typed_command() -> Result<Command, String> {
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let name = me
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if !name.starts_with("nocompiler-rel") {
+        let mut c = Command::new(&me);
+        c.arg("safe");
+        return Ok(c);
+    }
+    let ck = checker();
+    if ck.exists() {
+        Ok(Command::new(ck))
+    } else {
+        Err(ck.display().to_string())
+    }
+}
+
+/// This program, for one of its own subcommands: `nocompiler-rel SUB` when run as that binary,
+/// `nocompiler equiv SUB` when run as the unified `nocompiler`.
+pub fn self_command(sub: &str) -> Result<Command, String> {
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let name = me
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut cmd = Command::new(&me);
+    if !name.starts_with("nocompiler-rel") {
+        cmd.arg("equiv");
+    }
+    cmd.arg(sub);
+    Ok(cmd)
+}
+
 fn root() -> PathBuf {
     std::env::var("NOCOMPILER_ROOT")
         .map(PathBuf::from)
@@ -248,9 +286,15 @@ fn ld_lld() -> String {
 }
 
 fn checker() -> PathBuf {
-    std::env::var("NOCOMPILER_TYPED")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| root().join("target/release/nocompiler-typed"))
+    if let Ok(p) = std::env::var("NOCOMPILER_TYPED") {
+        return p.into();
+    }
+    // next to this binary, else in the source tree's release directory
+    let sibling = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join("nocompiler-typed")))
+        .filter(|p| p.exists());
+    sibling.unwrap_or_else(|| root().join("target/release/nocompiler-typed"))
 }
 
 fn run(cmd: &mut Command) -> Result<std::process::Output, String> {
@@ -395,16 +439,14 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
     let is_signed = signed(&text, &f);
     let mut export = None;
     if is_signed {
-        let ck = checker();
-        if !ck.exists() {
+        if let Err(missing) = typed_command() {
             eprintln!(
-                "warning: {src} has a signature for {f} but {} is missing (cargo build --release -p nocompiler-typed); \
-                 treating it as untyped",
-                ck.display()
+                "warning: {src} has a signature for {f} but {missing} is missing (cargo build --release -p nocompiler-typed); \
+                 treating it as untyped"
             );
-        } else {
+        } else if let Ok(mut ck) = typed_command() {
             let exp = tmp.join(format!("{tag}.export.lean"));
-            let _ = Command::new(&ck)
+            let _ = ck
                 .arg("check")
                 .arg(&local)
                 .arg("--export-lean")
@@ -2016,11 +2058,9 @@ fn general(
             }
             + "  let ok := check codeL DL eL codeR DR eR X"
     } else if o.infer == "rust" {
-        let me = std::env::current_exe().map_err(|e| e.to_string())?;
         let t0 = Instant::now();
-        let mut cmd = Command::new(me);
-        cmd.arg("infer")
-            .arg("--left")
+        let mut cmd = self_command("infer")?;
+        cmd.arg("--left")
             .arg(format!("{}:{:#x}:{:#x}", l.elf, l.entry, l.size))
             .arg("--right")
             .arg(format!("{}:{:#x}:{:#x}", r.elf, r.entry, r.size))
@@ -2394,6 +2434,65 @@ pub fn main(args: &[String]) -> std::process::ExitCode {
     };
     match prove(&o) {
         Ok((res, code)) => {
+            println!("{}", Value::Object(res));
+            std::process::ExitCode::from(code)
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::ExitCode::from(2)
+        }
+    }
+}
+
+/// The verdict in one line: both functions memory safe and equivalent (total), equivalent only
+/// (and why safety is not established), or rejected.
+pub fn summary(res: &Map<String, Value>) -> String {
+    let s = |k: &str| res.get(k).and_then(|v| v.as_str()).unwrap_or("");
+    let verdict = s("verdict");
+    let proof = s("proof");
+    let theorem = !proof.is_empty() && !verdict.contains("checker");
+    if !verdict.starts_with("accept") {
+        let why = res
+            .get("why")
+            .map(|w| w.to_string())
+            .unwrap_or_else(|| s("error").to_string());
+        return format!("rejected: not shown equivalent {why}")
+            .trim_end()
+            .to_string();
+    }
+    let safe = res.get("safe").and_then(|v| v.as_bool());
+    if theorem && proof == "total" && safe != Some(false) {
+        return "safe and equivalent: a Lean theorem (total: both functions terminate, are memory safe, and agree)".into();
+    }
+    let what = if theorem {
+        format!("equivalent: a Lean theorem ({proof})")
+    } else {
+        "equivalent by the checker (no Lean theorem yet)".into()
+    };
+    let note = [s("safe_error"), s("safe_note")]
+        .into_iter()
+        .find(|x| !x.is_empty())
+        .unwrap_or("the functions have no typed signatures (add #: signatures for memory safety)");
+    format!("{what}; memory safety not established: {note}")
+}
+
+/// `verify LEFT RIGHT [prove's flags]`: the same as `prove`, plus the one-line verdict on stderr.
+pub fn verify_main(args: &[String]) -> std::process::ExitCode {
+    // a verdict always rests on the Lean theorem
+    let mut args = args.to_vec();
+    if !args.iter().any(|a| a == "--prove") {
+        args.push("--prove".into());
+    }
+    let o = match parse_args(&args) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("{e}");
+            return std::process::ExitCode::from(2);
+        }
+    };
+    match prove(&o) {
+        Ok((res, code)) => {
+            eprintln!("{}", summary(&res));
             println!("{}", Value::Object(res));
             std::process::ExitCode::from(code)
         }
