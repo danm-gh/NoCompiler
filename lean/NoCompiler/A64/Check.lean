@@ -89,17 +89,23 @@ def write (S : Ty) (rd : Arm64.Reg) (e : IExpr) : Option Ty :=
 def writeAny (S : Ty) (rd : Arm64.Reg) (x : Var) : Option Ty :=
   (write S rd (.var x)).map fun S' => S'.addFacts [.le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ 64))]
 
+/-- `SUB`/`SUBS` subtract; `ADDS`/`SUBS` set the flags. -/
+def subOp : Arm64.AddSubOp → Bool
+  | .SUB | .SUBS => true
+  | .ADD | .ADDS => false
+
+def flagOp : Arm64.AddSubOp → Bool
+  | .ADDS | .SUBS => true
+  | .ADD | .SUB => false
+
 /-- An add or subtract of two known values, with its flags when it sets them. -/
 def addSubTy (S : Ty) (op : Arm64.AddSubOp) (rd : Arm64.Reg) (a b : IExpr) : Option Ty :=
-  let isSub := match op with | .SUB | .SUBS => true | .ADD | .ADDS => false
-  let setFlags := match op with | .ADDS | .SUBS => true | .ADD | .SUB => false
-  let res := if isSub then a.sub b else a.add b
-  (write S rd res).map fun S' => if setFlags then { S' with flags := some ⟨isSub, a, b⟩ } else S'
+  (write S rd (if subOp op then a.sub b else a.add b)).map fun S' =>
+    if flagOp op then { S' with flags := some ⟨subOp op, a, b⟩ } else S'
 
 /-- An add or subtract with an operand of unknown value: an unknown word, unknown flags. -/
 def addSubAny (S : Ty) (op : Arm64.AddSubOp) (rd : Arm64.Reg) (x : Var) : Option Ty :=
-  let setFlags := match op with | .ADDS | .SUBS => true | .ADD | .SUB => false
-  (writeAny S rd x).map fun S' => if setFlags then { S' with flags := none } else S'
+  (writeAny S rd x).map fun S' => if flagOp op then { S' with flags := none } else S'
 
 /-- The fact a condition gives about the flags, if the rules know it. -/
 def condFact : Arm64.CondCode → Flags → Option Constr
@@ -107,16 +113,16 @@ def condFact : Arm64.CondCode → Flags → Option Constr
   | .NE, fl => some (.not (Constr.eqMod (if fl.sub then fl.a else fl.a.add fl.b) (if fl.sub then fl.b else .lit 0)))
   | _, _ => none
 
-/-- A 64-bit load: the address and the base register's value after the write-back. -/
+/-- A 64-bit load through x0 to x30 (not sp, so no alignment check): the base, the address, and
+    the base register's value after the write-back. -/
 def ldrAddr (S : Ty) : Arm64.AddrMode → Option (Arm64.Reg × IExpr × Option IExpr)
   | .Offset base off | .UnscaledOffset base off =>
-    (readTy S base).bind fun e => if base = .xzr then none else some (base, e.add (.lit off.toInt), none)
+    ((gpr? base).bind S.reg).map fun e => (base, e.add (.lit off.toInt), none)
   | .PreIndex base off =>
-    (readTy S base).bind fun e =>
-      if (gpr? base).isSome then some (base, e.add (.lit off.toInt), some (e.add (.lit off.toInt))) else none
+    ((gpr? base).bind S.reg).map fun e =>
+      (base, e.add (.lit off.toInt), some (e.add (.lit off.toInt)))
   | .PostIndex base off =>
-    (readTy S base).bind fun e =>
-      if (gpr? base).isSome then some (base, e, some (e.add (.lit off.toInt))) else none
+    ((gpr? base).bind S.reg).map fun e => (base, e, some (e.add (.lit off.toInt)))
   | .RegOffset .. => none
 
 /-- What the checker needs about one function. -/
@@ -252,6 +258,11 @@ def capFor (S : Ty) (e : IExpr) (n : Nat) : Bool :=
         f.ent S (.le (e.add (.lit n)) (b.base.add b.len))
     | .token _ => false
 
+/-- The type after a load's base write-back, if it has one. -/
+def wbTy (S : Ty) (base : Arm64.Reg) : Option IExpr → Ty
+  | some e' => (write S base e').getD S
+  | none => S
+
 /-- The successors of instruction `k` (type `S`) and the types after it; `none` rejects it. -/
 def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
   | .moveWide .W64 .MOVZ rd imm hw =>
@@ -290,10 +301,7 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
     match ldrAddr S addr, gpr? rt with
     | some (base, e, wb), some _ =>
       if f.capFor S e 8 && (wb.isNone || rt != base) then
-        let S1 := match wb with
-          | some e' => (write S base e').getD S
-          | none => S
-        (writeAny S1 rt (f.freshAt S)).map fun S' => [(k + 1, S')]
+        (writeAny (wbTy S base wb) rt (f.freshAt S)).map fun S' => [(k + 1, S')]
       else none
     | _, _ => none
   | _ => none
@@ -356,8 +364,7 @@ def structOk : Bool :=
   (f.loops.all fun L => L.head ≤ L.last && L.last < f.size &&
      L.vars.all (fun x => x < f.fresh && !f.protectedVars.contains x) &&
      L.meas.vars.all (· < f.fresh)) &&
-  (f.loops.zipIdx.all fun (K, i) => f.loops.zipIdx.all fun (L, j) =>
-     i == j || K.last < L.head || L.last < K.head) &&
+  decide (f.loops.Pairwise fun K L => K.last < L.head ∨ L.last < K.head) &&
   decide (f.entry.toNat % 4 = 0) && decide (4 * f.size < 2 ^ 64)
 
 /-- The whole function. -/

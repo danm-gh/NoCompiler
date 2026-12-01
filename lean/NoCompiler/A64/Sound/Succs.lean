@@ -1,0 +1,71 @@
+import NoCompiler.A64.Sound.Load
+
+/-! `succs_sound`: every rule of the profile describes its instruction's step (Lemma 2). -/
+namespace NoCompiler.A64
+open NoCompiler.Typed Arm64
+
+theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
+    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {i : Arm64.Instr}
+    {outs : List (Nat × Ty)} (hs : f.succs k S i = some outs) :
+    InstrOk P i s ∧ (exec i s).status = .Running ∧ Lands f E (exec i s) ι outs := by
+  unfold Fn.succs at hs
+  split at hs
+  · exact movz_sound h hpc hs
+  · exact mov_sound C h hpc hs
+  · rename_i op rd rn rm amt
+    rw [exec_addSubShift]
+    refine ⟨trivial, addSub_lands C h hpc ?_⟩
+    by_cases hamt : amt < 64
+    · simp only [hamt, ↓reduceIte] at hs
+      cases ha : readTy S rn <;> cases hb : readTy S rm <;> simp only [ha, hb] at hs
+      · exact .inr hs
+      · exact .inr hs
+      · exact .inr hs
+      · rw [Nat.mod_eq_of_lt hamt]
+        exact .inl ⟨_, _, readTy_sound h ha, hasInt_shl (readTy_sound h hb) amt, hs⟩
+    · simp [hamt] at hs
+  · rename_i op rd rn imm sh
+    rw [exec_addSubImm]
+    refine ⟨trivial, addSub_lands C h hpc ?_⟩
+    cases ha : readTy S rn <;> simp only [ha] at hs
+    · cases hs
+    · split at hs
+      · cases hs
+      · have h0 : HasInt ι (imm.zeroExtend 64) (.lit (imm.toNat : Int)) := by
+          unfold HasInt
+          rw [BitVec.toNat_setWidth, Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le imm.isLt (by decide)),
+            IExpr.eval_lit]
+        refine .inl ⟨_, _, readTy_sound h ha, ?_, hs⟩
+        cases sh
+        · simpa using h0
+        · exact (hasInt_shl h0 12).of_eq (by simp [IExpr.smul, IExpr.eval, IExpr.lit]; omega)
+  · rename_i nz rt off
+    cases he : readTy S rt <;> cases hj : f.target k off <;> simp only [he, hj] at hs
+    all_goals try cases hs
+    exact cbz_sound h hpc he hj
+  · rename_i cond off
+    cases hfl : S.flags <;> cases hj : f.target k off <;> simp only [hfl, hj] at hs
+    all_goals try cases hs
+    rename_i fl j
+    cases hp : condFact cond fl <;> rw [hp] at hs
+    · cases hs
+    · simp only [Option.map_some, Option.some.injEq] at hs
+      subst hs
+      exact bCond_sound h hpc hfl hj hp
+  · rename_i off
+    obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.1 hs
+    exact b_sound h hpc hj
+  · rename_i rt addr
+    cases ha : ldrAddr S addr <;> cases hq : gpr? rt <;> simp only [ha, hq] at hs
+    all_goals try cases hs
+    rename_i t q
+    obtain ⟨base, e, wb⟩ := t
+    simp only at hs
+    split at hs
+    · rename_i hc
+      simp only [Bool.and_eq_true] at hc
+      exact ldr_sound C h hpc ha hc.1 hs
+    · cases hs
+  · cases hs
+
+end NoCompiler.A64
