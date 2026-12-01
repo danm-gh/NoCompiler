@@ -59,7 +59,7 @@ rm -rf "$work/stage"
 
 # A high port chosen per run, so two checkouts checking at once do not collide.
 port=$((20000 + RANDOM % 20000))
-(cd "$work" && python3 -m http.server "$port" > /dev/null 2>&1) &
+(cd "$work" && exec python3 -m http.server "$port" > /dev/null 2>&1) &
 server=$!
 for _ in $(seq 40); do
   curl -fsS "http://127.0.0.1:$port/SHA256SUMS" > /dev/null 2>&1 && break
