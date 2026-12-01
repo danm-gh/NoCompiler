@@ -43,50 +43,78 @@ sum:
 	ret
 ```
 
-## 1. Type Checker
+## 1. `nocompiler` CLI
 
-We provide the fast Rust checker, and the formally verified Lean checker.
-
-**a. Rust checker** (fast; trusted, not verified):
+### 1.1. Install
 
 ```sh
-cargo build --release -p nocompiler-cli     # target/release/nocompiler
+cargo build --release -p nocompiler-cli
+export PATH="$PWD/target/release:$PATH"
+```
+
+### 1.2 Memory Safety Verification
+
+NoCompiler provides two checkers for verifying the memory safety of typed RISC-V assembly: a fast Rust checker and a formally verified Lean checker. See the [paper](https://nocompiler.dev/nocompiler-memory-paper.pdf) for details.
+
+**Rust checker** (fast, unverified)
+
+```sh
 nocompiler safe check examples/typed/sum.s
-# `nocompiler safe link A.s B.s …` checks a whole program.
-# sum: checked (9 queries, 439 µs)
-# sum2: checked (7 queries, 205 µs)
-# _start: checked (6 queries, 238 µs)
+nocompiler safe link A.s B.s
 ```
 
-**b. Lean checker** (formally verified):
+**Lean checker** (formally verified)
 
 ```sh
-(cd lean && lake build NoCompiler)        # once: the library and the proofs (a few minutes)
+(cd lean && lake build NoCompiler)
 nocompiler safe prove examples/typed/sum.s
-# {"function": "sum", "result": "proved", "seconds": 9.5, "axioms": ["propext", "Classical.choice", "Quot.sound"], ...}
 ```
 
-**c. Relational checker** (formally verified): proves that a rewrite of a function, by a compiler, a superoptimizer or an LLM, computes the same as the original machine code.
+### 1.3. Functional Equivalence Verification
+
+NoCompiler provides a formally verified relational checker for verifying the functional equivalence of machine-code implementations, enabling AI-driven binary optimization. See the [paper](https://nocompiler.dev/nocompiler-equivalence-paper.pdf) for details.
 
 ```sh
-nocompiler verify examples/rel/sum.s examples/rel/sum_endptr.s     # run inside this checkout (uses lean/)
-# safe and equivalent: a Lean theorem (total: both functions terminate, are memory safe, and agree)
+nocompiler verify examples/rel/sum.s examples/rel/sum_endptr.s
 ```
 
-See [docs/typed/relational.md](docs/typed/relational.md) and the short paper [docs/nocompiler-equivalence-paper.pdf](docs/nocompiler-equivalence-paper.pdf).
+### 1.4 Binary Analysis Toolkit
 
-More: [docs/typed/rust-checker.md](docs/typed/rust-checker.md), [docs/typed/lean-checker.md](docs/typed/lean-checker.md), the musl trial in [docs/typed/musl-trial.md](docs/typed/musl-trial.md).
-
-## 2. Binary analysis toolkit
-
-This project originally started as a disassembler and decompiler, and it still includes a comprehensive binary analysis toolkit featuring ELF, PE/COFF, and Mach-O loaders, x86-64 and AArch64 decoders, a SLEIGH runtime with RISC-V RV64 support, an intermediate representation (IR) with lifters, function and control flow graph (CFG) recovery, a C decompiler, and a binary differ.
+NoCompiler also provides a binary analysis toolkit supporting ELF, PE/COFF, and Mach-O binaries, with disassembly, decompilation, function and CFG recovery, IR lifting, and binary differencing.
 
 ```sh
-cargo build --release -p nocompiler-cli     # target/release/nocompiler
 nocompiler funcs /bin/ls
 nocompiler decompile <binary> <symbol|address|all>
 nocompiler diff /bin/true /bin/false
 ```
+
+## 2. Benchmarks
+
+### 2.1. Memory Safety Verification
+
+We evaluate NoCompiler on compiler-generated machine code from musl libc, verifying memory safety without modifying the original machine instructions.
+
+| Benchmark | Result |
+|---|---:|
+| musl libc (Rust checker) | 23 / 29 functions |
+| musl libc (formally verified Lean checker) | 8 / 29 functions |
+| Median checking time (Rust checker) | 0.4 ms/function |
+| Machine instructions modified | 0 |
+
+### 2.2. Machine-Code Equivalence & AI-Driven Binary Optimization
+
+NoCompiler successfully verifies 42 function pairs across Clang optimization levels and enables formally verified AI-driven binary optimization.
+
+| Function | Clang 15 `-O3` | Clang 23 (tuned) | Sonnet 5.5 | gpt-6.2-sol |
+|---|---:|---:|---:|---:|
+| TFLM `MultiplyByQuantizedMultiplier` | 20 | 18 | 12 (-40%) | **11 (-45%)** |
+| TFLM `RoundingDivideByPOT` | 7 | 7 | **5 (-29%)** | **5 (-29%)** |
+| libfixmath `fix16_mul` | 9 | 9 | 8 (-11%) | **7 (-22%)** |
+| libfixmath `fix16_sadd` | 8 | 7 | 4 (-50%) | **3 (-62%)** |
+| libfixmath `fix16_lerp16` | 9 | 8 | 7 (-22%) | **5 (-44%)** |
+| ESP-DSP `dsps_dp_s8_ansi` | 585 | 404 | 424 (-28%) | **377 (-36%)** |
+
+*Estimated cycles on SiFive U74 using `llvm-mca`. Reductions are relative to Clang 15 `-O3`. All AI-generated rewrites are proved functionally equivalent in Lean 4 under their respective preconditions.*
 
 ## 3. Trust
 
@@ -94,11 +122,7 @@ nocompiler diff /bin/true /bin/false
 - Not trusted: compilers, the assembler, annotation writers, tactics, proof authors.
 - The semantics are tested against llvm-mc, qemu and Sail. They are not proved equal to Sail.
 
-## 4. License
-
-NoCompiler is licensed under the Apache License 2.0. See [LICENSE](./LICENSE).
-
-## 5. Citation
+## 4. Citation
 
 If you find NoCompiler useful in your research, please cite:
 
@@ -125,3 +149,7 @@ If you find NoCompiler useful in your research, please cite:
   note   = {Preprint}
 }
 ```
+
+## 5. License
+
+NoCompiler is licensed under the Apache License 2.0. See [LICENSE](./LICENSE).
