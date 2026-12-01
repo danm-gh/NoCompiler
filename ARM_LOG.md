@@ -179,6 +179,29 @@ Rust:
   (`[x0, x2, lsl #3]`, 符号なし比較 `b.hs`, `u64(i)` 型) を追加し 3 つとも kernel 証明。否定例 3 つ追加 (計 11)。
   コーパス合計: 受理 8 関数 (全て kernel 証明)、拒否 11。
 
+- 2026-12-01: **`--certs` の AArch64 版** (コミット 9bed983)。`A64.Fn.check_of_parts_n` を追加し、`certgen::generate_a64` が
+  RISC-V と同じ log モード (CERT/ENT/SPLIT) で証明書を集め、点ごとの `chk_<f>_<k>` (`decide +kernel`, 表の証明書を照合するだけ)
+  と `meets_<f>` (`A64.Fn.check_sound`) を書く。`nocompiler safe check X.s --image E --export-lean O --prove --certs`。
+  テスト `tests/a64_lean.rs::a64_corpus_certs` (o1_dot, o1_idx, o1_maxv)。
+  レコード定義 (`def fn_<f>`) だけに `set_option maxHeartbeats 0 in` と `maxRecDepth 100000 in` を付けた: 96 ロードの関数
+  (195 点) のリテラルのエラボレーションが既定の 200000 heartbeats と再帰深さ 512 に当たった (どちらも実測)。証明探索ではなく
+  データの展開で、kernel 検査の定理 (`chk_*`, `meets_*`) は別宣言なので影響しない。
+  計測 (直線コード: `ldr x10, [x0, #8i]; add x9, x9, x10` を N 回、`/usr/bin/time -v`, scope MemoryMax=16G スワップなし,
+  ピークは最大の子プロセス = lean):
+
+  | N (点数) | モード | 時間 | ピーク RSS | 結果 |
+  | --- | --- | --- | --- | --- |
+  | 32 (65) | search (`decide +kernel` 1 本) | 31.5 s | 6.09 GB | proved (再起動前の計測、上限なし) |
+  | 32 (65) | `--certs` (収集 + kernel) | 44.5 s | 1.33 GB | proved |
+  | 96 (195) | `--certs` (収集 + kernel) | 11 m 53 s | 4.85 GB | proved |
+  | 96 (195) | `--certs` の kernel 検査だけ | 11 m 00 s | 4.82 GB | proved |
+  | 96 (195) | search | 走らせていない (32 で 6 GB のため) | | |
+
+  読み: `--certs` はピークメモリを 32 点で 4.6 分の 1 にするが、時間は短くならない。96 では時間の 9 割以上が kernel 検査で、
+  1 点あたり 0.7 s (N=32) → 3.4 s (N=96) と点数に対して超線形。この例では直線コードでロードごとに事実が 2 つ増え、各点の
+  型が前の点の事実を全部持つ (点の型の大きさが O(N)、全体で O(N²))。改善候補: 使わない事実を辿り着いた点で落とす
+  (レコード側の最小化。Lean の検査は変えずにレコードを小さくできる)。
+
 ### 3.1 overfit 監査 (2026-12-01, コミット a94a9df 時点の A64/Check.lean)
 
 example 名や sum 固有の定数は無い。ただし命令の形が狭く、sum で使う形だけ受理していた:
