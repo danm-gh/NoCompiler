@@ -1,0 +1,369 @@
+import NoCompiler.A64.Sem
+import NoCompiler.Typed.CheckBase
+
+/-
+The Lean checker for typed AArch64, first profile (ARM_LOG.md, M1).
+
+The record and the edge discipline are those of the RISC-V checker (NoCompiler/Typed/Check.lean):
+a type before every instruction, each instruction's rule computes the type after it, and every
+edge is checked against the target's recorded type by entailment (`STy.ent`, certificates and
+all) under an instantiation θ that the heuristic proposes and `sub` re-checks.
+
+What differs from RISC-V:
+
+* registers are x0 to x30 and sp (31); there is no zero register in the type (`xzr` reads are
+  constants in the rules);
+* the type holds the flags (NZCV) as a relation: the flags of `a − b` or `a + b` (`Flags`);
+* memory does not change (no stores yet), so the capabilities are the signature's, fixed;
+* loops are disjoint intervals of the code (no nesting yet), each with a measure.
+
+Instructions of the profile: `movz`, `mov` (`orr` from xzr), `add`/`sub`/`adds`/`subs`/`cmp`
+(shifted register with `lsl`, and immediate), `cbz`/`cbnz`, `b`, `b.eq`/`b.ne`, 64-bit `ldr`
+(offset, pre- and post-index), `ret`.
+
+Not trusted: `check_sound` (NoCompiler/A64/Sound) proves an accepted function meets its
+signature.
+-/
+namespace NoCompiler.A64
+open NoCompiler.Typed
+
+/-- NZCV as the checker knows it: the flags of the 64-bit `a − b` (`sub`, from `subs`/`cmp`)
+    or `a + b` (from `adds`/`cmn`). -/
+structure Flags where
+  sub : Bool
+  a : IExpr
+  b : IExpr
+  deriving DecidableEq, Repr
+
+/-- The type of a program point: registers (a register not listed is any word), facts, the
+    flags, and where the entailments get their certificates. -/
+structure Ty where
+  regs : List (Reg × IExpr)
+  facts : List Constr
+  flags : Option Flags := none
+  certs : CertMode := .search
+  deriving DecidableEq, Repr
+
+namespace Ty
+def reg (S : Ty) (r : Reg) : Option IExpr := S.regs.lookup r
+
+def setReg (S : Ty) (r : Reg) (e : IExpr) : Ty :=
+  { S with regs := (r, e) :: S.regs.filter (·.1 != r) }
+
+def addFacts (S : Ty) (ps : List Constr) : Ty := { S with facts := ps ++ S.facts }
+
+def flagsMaxVar : Option Flags → Nat
+  | none => 0
+  | some fl => max fl.a.maxVar fl.b.maxVar
+
+def maxVar (S : Ty) : Nat :=
+  max (S.regs.foldr (fun p m => max p.2.maxVar m) 0)
+    (max (S.facts.foldr (fun p m => max p.maxVar m) 0) (flagsMaxVar S.flags))
+end Ty
+
+/-! ### Register access in the rules -/
+
+/-- A general-purpose register x0 to x30 (not sp, not xzr), as the type numbers it. -/
+def gpr? : Arm64.Reg → Option Reg
+  | .gpr i => if i.toNat < 31 then some ⟨i.toNat, by omega⟩ else none
+  | _ => none
+
+/-- A register an operand may read as a value: x0 to x30, or sp where the encoding means sp. -/
+def src? : Arm64.Reg → Option Reg
+  | .sp => some Reg.sp
+  | r => gpr? r
+
+/-- The value of a source register, or the zero register's 0. -/
+def readTy (S : Ty) : Arm64.Reg → Option IExpr
+  | .xzr => some (.lit 0)
+  | r => (src? r).bind S.reg
+
+/-- The type after writing `e` to `rd`; `xzr` drops the value. `none`: not a register the rules
+    write (sp is written only by frame rules, not yet in the profile). -/
+def write (S : Ty) (rd : Arm64.Reg) (e : IExpr) : Option Ty :=
+  match rd with
+  | .xzr => some S
+  | r => (gpr? r).map fun q => S.setReg q e
+
+/-- The type after writing an unknown word to `rd`: a fresh `x`, `0 ≤ x < 2^64`. -/
+def writeAny (S : Ty) (rd : Arm64.Reg) (x : Var) : Option Ty :=
+  (write S rd (.var x)).map fun S' => S'.addFacts [.le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ 64))]
+
+/-- An add or subtract of two known values, with its flags when it sets them. -/
+def addSubTy (S : Ty) (op : Arm64.AddSubOp) (rd : Arm64.Reg) (a b : IExpr) : Option Ty :=
+  let isSub := match op with | .SUB | .SUBS => true | .ADD | .ADDS => false
+  let setFlags := match op with | .ADDS | .SUBS => true | .ADD | .SUB => false
+  let res := if isSub then a.sub b else a.add b
+  (write S rd res).map fun S' => if setFlags then { S' with flags := some ⟨isSub, a, b⟩ } else S'
+
+/-- An add or subtract with an operand of unknown value: an unknown word, unknown flags. -/
+def addSubAny (S : Ty) (op : Arm64.AddSubOp) (rd : Arm64.Reg) (x : Var) : Option Ty :=
+  let setFlags := match op with | .ADDS | .SUBS => true | .ADD | .SUB => false
+  (writeAny S rd x).map fun S' => if setFlags then { S' with flags := none } else S'
+
+/-- The fact a condition gives about the flags, if the rules know it. -/
+def condFact : Arm64.CondCode → Flags → Option Constr
+  | .EQ, fl => some (Constr.eqMod (if fl.sub then fl.a else fl.a.add fl.b) (if fl.sub then fl.b else .lit 0))
+  | .NE, fl => some (.not (Constr.eqMod (if fl.sub then fl.a else fl.a.add fl.b) (if fl.sub then fl.b else .lit 0)))
+  | _, _ => none
+
+/-- A 64-bit load: the address and the base register's value after the write-back. -/
+def ldrAddr (S : Ty) : Arm64.AddrMode → Option (Arm64.Reg × IExpr × Option IExpr)
+  | .Offset base off | .UnscaledOffset base off =>
+    (readTy S base).bind fun e => if base = .xzr then none else some (base, e.add (.lit off.toInt), none)
+  | .PreIndex base off =>
+    (readTy S base).bind fun e =>
+      if (gpr? base).isSome then some (base, e.add (.lit off.toInt), some (e.add (.lit off.toInt))) else none
+  | .PostIndex base off =>
+    (readTy S base).bind fun e =>
+      if (gpr? base).isSome then some (base, e, some (e.add (.lit off.toInt))) else none
+  | .RegOffset .. => none
+
+/-- What the checker needs about one function. -/
+structure Fn where
+  sig : Sig
+  entry : Word
+  size : Nat
+  /-- The variable standing for the entry value of each kept register: x30, then
+      `preservedRegs` (x19 to x29, sp). -/
+  regVar : List (Reg × Var)
+  loops : List Loop := []
+  /-- The record: the type before each instruction, by index. -/
+  types : List (Nat × Ty)
+  /-- Fresh variables are allocated from here up. -/
+  fresh : Nat
+  entryCerts : CertMode := .search
+  deriving Repr
+
+/-- Point `k` lies in the loop's interval. -/
+def inLoop (L : Loop) (k : Nat) : Bool := L.head ≤ k && k ≤ L.last
+
+/-- The registers the return check compares with their entry values. -/
+def keptRegs : List Reg := Reg.x30 :: preservedRegs
+
+namespace Fn
+variable (f : Fn)
+
+def pcOf (k : Nat) : Word := f.entry + BitVec.ofNat 64 (4 * k)
+def tyAt (k : Nat) : Option Ty := f.types.lookup k
+def loopAt (k : Nat) : Option Loop := f.loops.find? (·.head == k)
+
+/-- The capabilities held throughout: the signature's, as the entailment procedure takes them. -/
+def caps : List HCap := f.sig.entryCaps.zipIdx.map fun (c, i) => { id := i, cap := c, origin := some i }
+
+/-- Parameters and entry values: never rebound. -/
+def protectedVars : List Var := f.sig.params ++ f.regVar.map (·.2)
+
+
+
+/-- The type as the entailment procedure reads it: facts, and the capabilities' facts. -/
+def sty (S : Ty) : STy := { regs := [], facts := S.facts, caps := f.caps, certs := S.certs }
+
+def ent (S : Ty) (ψ : Constr) : Bool := (f.sty S).ent ψ
+def entEqMod (S : Ty) (a b : IExpr) : Bool := (f.sty S).entEqMod a b
+
+/-- The type at the entry, from the signature. -/
+def initTy : Ty where
+  regs := f.sig.inRegs ++ f.regVar.map (fun p => (p.1, .var p.2))
+  facts := f.sig.pre ::
+    (match f.regVar.lookup Reg.sp with
+     | some x => [.le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ 64)), .dvd 16 (.var x),
+                  .le (.lit f.sig.stack) (.var x)]
+     | none => [])
+  certs := f.entryCerts
+
+/-! ### Edges -/
+
+def flagsSub (S : Ty) (θ : Subst) : Option Flags → Option Flags → Bool
+  | _, none => true
+  | some fl, some fl' => fl.sub == fl'.sub && f.entEqMod S fl.a (fl'.a.subst θ) &&
+      f.entEqMod S fl.b (fl'.b.subst θ)
+  | none, some _ => false
+
+/-- `S ≤ θ S'`: every fact, register and the flags of `S'` follow from `S`. -/
+def sub (S : Ty) (θ : Subst) (S' : Ty) : Bool :=
+  S'.facts.all (fun p => f.ent S (p.subst θ)) &&
+  S'.regs.all (fun (r, e') => match S.reg r with
+    | some e => f.entEqMod S e (e'.subst θ)
+    | none => false) &&
+  f.flagsSub S θ S.flags S'.flags
+
+/-- Check the edge from instruction `k` (or the entry, `k = none`) to `k'`, the type after the
+    instruction being `S`. -/
+def edgeOk (k : Option Nat) (S S' : Ty) (k' : Nat) (θ : Subst) : Bool :=
+  let back := match k with | some k => decide (k' ≤ k) | none => false
+  decide (k' < f.size) &&
+  θ.all (fun p => !f.protectedVars.contains p.1 &&
+    f.loops.all fun K =>
+      (match k with
+       | some k => !(inLoop K k && inLoop K k' && !(back && K.head == k'))
+       | none => true) || !K.meas.vars.contains p.1) &&
+  f.sub S θ S' &&
+  (if back then
+    match f.loopAt k', k with
+    | some L, some k => inLoop L k && f.ent S (.le (.lit 0) L.meas) &&
+        f.ent S (.lt (L.meas.subst θ) L.meas)
+    | _, _ => false
+   else true)
+
+/-- The register keys the RISC-V heuristic reads: `STy.reg` makes 0 the zero register, so x_r
+    is passed as r + 1 (sp, whose variable is protected, is left out). -/
+def heurRegs (S : Ty) : List (Reg × IExpr) :=
+  S.regs.filterMap fun (r, e) => if r.val < 31 then some (r + 1, e) else none
+
+def heur (S : Ty) : STy := { regs := heurRegs S, facts := S.facts }
+
+/-- Check the edge; the instantiation is found heuristically (untrusted, `edgeOk` re-checks). -/
+def edge (k : Option Nat) (S : Ty) (k' : Nat) : Bool :=
+  match f.tyAt k' with
+  | none => decide (k' < f.size) && f.ent S .ff
+  | some S' =>
+    let back := match k with | some k => decide (k' ≤ k) | none => false
+    let sv := (heur S).vars
+    let changed := S'.regs.filterMap fun (r, e') =>
+      match e'.asVar with
+      | some y => if S.reg r == some e' then none else some y
+      | none => none
+    let bindable (x : Var) : Bool := !f.protectedVars.contains x &&
+      f.loops.all fun K =>
+        (match k with
+         | some k => !(inLoop K k && inLoop K k' && !(back && K.head == k'))
+         | none => true) || !K.meas.vars.contains x
+    let nv := (if back then ((f.loopAt k').map (·.vars)).getD [] else []) ++
+      ((heur S').vars.filter (fun x => !sv.contains x)).eraseDups ++
+      (changed.filter bindable).eraseDups
+    f.edgeOk k S S' k' ((heur S).instantiate (heur S') nv)
+
+/-! ### The rules -/
+
+/-- Fresh variables for the instruction at a point of type `S`. -/
+def freshAt (S : Ty) : Var := max f.fresh (S.maxVar + 1)
+
+/-- The index of the instruction at `pcOf k + off`, if it is one of the function's. -/
+def target (k : Nat) (off : Word) : Option Nat :=
+  let t := f.pcOf k + off
+  let j := (t - f.entry).toNat / 4
+  if f.pcOf j = t ∧ j < f.size then some j else none
+
+/-- The capability a load of `n` bytes at `e` uses: held, guard entailed, range entailed. -/
+def capFor (S : Ty) (e : IExpr) (n : Nat) : Bool :=
+  f.caps.any fun c => match c.cap.kind with
+    | .bytes b => f.ent S c.cap.guard && f.ent S (.le b.base e) &&
+        f.ent S (.le (e.add (.lit n)) (b.base.add b.len))
+    | .token _ => false
+
+/-- The successors of instruction `k` (type `S`) and the types after it; `none` rejects it. -/
+def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
+  | .moveWide .W64 .MOVZ rd imm hw =>
+    (write S rd (.lit ((imm.toNat * 2 ^ hw : Nat) : Int))).map fun S' => [(k + 1, S')]
+  | .logicalShift .W64 .ORR rd .xzr rm .LSL 0 =>
+    match readTy S rm with
+    | some e => (write S rd e).map fun S' => [(k + 1, S')]
+    | none => (writeAny S rd (f.freshAt S)).map fun S' => [(k + 1, S')]
+  | .addSubShift .W64 op rd rn rm .LSL amt =>
+    if amt < 64 then
+      match readTy S rn, readTy S rm with
+      | some a, some b => (addSubTy S op rd a (b.smul (2 ^ amt))).map fun S' => [(k + 1, S')]
+      | _, _ => (addSubAny S op rd (f.freshAt S)).map fun S' => [(k + 1, S')]
+    else none
+  | .addSubImm .W64 op rd rn imm sh =>
+    match readTy S rn with
+    | some a =>
+      if rd = .sp then none
+      else (addSubTy S op rd a (.lit (if sh then imm.toNat * 4096 else imm.toNat))).map
+        fun S' => [(k + 1, S')]
+    | none => none
+  | .cbz .W64 nz rt off =>
+    match readTy S rt, f.target k off with
+    | some e, some j =>
+      let z := Constr.eqMod e (.lit 0)
+      let (taken, fall) := if nz then (Constr.not z, z) else (z, Constr.not z)
+      some [(j, S.addFacts [taken]), (k + 1, S.addFacts [fall])]
+    | _, _ => none
+  | .bCond cond off =>
+    match S.flags, f.target k off with
+    | some fl, some j =>
+      (condFact cond fl).map fun p => [(j, S.addFacts [p]), (k + 1, S.addFacts [.not p])]
+    | _, _ => none
+  | .b off => (f.target k off).map fun j => [(j, S)]
+  | .ldr .W64 .X64 false rt addr =>
+    match ldrAddr S addr, gpr? rt with
+    | some (base, e, wb), some _ =>
+      if f.capFor S e 8 && (wb.isNone || rt != base) then
+        let S1 := match wb with
+          | some e' => (write S base e').getD S
+          | none => S
+        (writeAny S1 rt (f.freshAt S)).map fun S' => [(k + 1, S')]
+      else none
+    | _, _ => none
+  | _ => none
+
+/-- The exit, as the instantiation heuristic reads it (`heur`). -/
+def outHeur : STy :=
+  { regs := heurRegs { regs := f.sig.outRegs, facts := [] }, facts := [f.sig.post] }
+
+/-- The return check (`ret` through x30): the kept registers hold their entry values, and the
+    `out` registers and the exit constraint hold under an instantiation of the `out` variables. -/
+def retOk (S : Ty) : Bool :=
+  f.regVar.all (fun (r, x) => match S.reg r with
+    | some e => f.entEqMod S e (.var x)
+    | none => false) &&
+  let θ := (heur S).instantiate f.outHeur f.sig.outVars
+  θ.all (fun p => f.sig.outVars.contains p.1) &&
+  f.sig.outRegs.all (fun (r, e) => match S.reg r with
+    | some v => f.entEqMod S v (e.subst θ)
+    | none => false) &&
+  f.ent S (f.sig.post.subst θ)
+
+/-- Check instruction `k`, decoded as `i`, at a point of type `S`. -/
+def ruleAt (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
+  match i with
+  | .ret (.gpr 30) => f.retOk S
+  | i => match f.succs k S i with
+    | some outs => outs.all fun (k', S') => f.edge (some k) S' k'
+    | none => false
+
+/-- Check instruction `k` of the image. -/
+def instr (c : Code) (k : Nat) : Bool :=
+  match f.tyAt k, instrAt c (f.pcOf k) with
+  | some S, some i => f.ruleAt k S i
+  | some _, none => false
+  | none, _ => true
+
+/-- The signature mentions parameters on entry and parameters and `out` variables on exit, and
+    stays inside this profile: borrowed byte capabilities that come back as they went, nothing
+    taken or given, not `partial`. -/
+def sigOk : Bool :=
+  let σ := f.sig
+  let fv (b : BytesCap) := b.base.vars ++ b.len.vars ++ b.fields.flatMap (·.ty.vars)
+  σ.take.isEmpty && σ.give.isEmpty && !σ.isPartial &&
+  σ.borrow.all (fun b => match b.cap.kind with
+    | .bytes x => b.outFields == x.fields && (b.cap.guard.vars ++ fv x).all σ.params.contains
+    | .token _ => false) &&
+  (σ.inRegs.all fun p => p.2.vars.all σ.params.contains) &&
+  σ.pre.vars.all σ.params.contains &&
+  (σ.outRegs.all fun p => p.2.vars.all (fun y => σ.params.contains y || σ.outVars.contains y)) &&
+  σ.post.vars.all (fun y => σ.params.contains y || σ.outVars.contains y) &&
+  σ.outVars.Nodup && (σ.outVars.all fun y => !σ.params.contains y)
+
+/-- The structural conditions: variables apart and below `fresh`, loops disjoint intervals. -/
+def structOk : Bool :=
+  f.sigOk &&
+  f.regVar.map (·.1) == keptRegs &&
+  f.protectedVars.Nodup &&
+  (f.protectedVars.all (· < f.fresh)) &&
+  (f.sig.outVars.all fun y => !f.protectedVars.contains y) &&
+  (f.loops.all fun L => L.head ≤ L.last && L.last < f.size &&
+     L.vars.all (fun x => x < f.fresh && !f.protectedVars.contains x) &&
+     L.meas.vars.all (· < f.fresh)) &&
+  (f.loops.zipIdx.all fun (K, i) => f.loops.zipIdx.all fun (L, j) =>
+     i == j || K.last < L.head || L.last < K.head) &&
+  decide (f.entry.toNat % 4 = 0) && decide (4 * f.size < 2 ^ 64)
+
+/-- The whole function. -/
+def check (c : Code) : Bool :=
+  f.structOk && f.edge none f.initTy 0 && (List.range f.size).all (f.instr c)
+
+end Fn
+
+end NoCompiler.A64

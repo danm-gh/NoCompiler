@@ -68,3 +68,8 @@ import NoCompiler.Rel.DagNNorm
 import NoCompiler.Rel.DagNRun
 import NoCompiler.Rel.BvEquiv
 import NoCompiler.Rel.DagSig
+import NoCompiler.Core.Reach
+import NoCompiler.A64.Machine
+import NoCompiler.A64.Spec
+import NoCompiler.A64.Sem
+import NoCompiler.A64.Check

@@ -1,0 +1,76 @@
+import Arm64.Trusted.ISA.Decode
+import Arm64.Trusted.ISA.Eval
+import NoCompiler.Step
+import NoCompiler.Core.Reach
+
+/-
+The AArch64 machine as nocompiler's proofs step through it (ARM_LOG.md, design 1 and 6).
+
+The instruction set is upstream's (lean/Arm64, vendored unmodified): `Arm64.decode` and
+`Arm64.execInstWithSvc` over `Arm64.State`. This file adds what NoCompiler/Step.lean adds for
+RISC-V, and nothing else:
+
+* the instruction comes from the code image (`Code`, the `.text` words), not from memory;
+* every load and store lies in the permission `P` (`InstrOk`), byte by byte;
+* only the instructions `InstrOk` lists step at all. Every other instruction (SIMD and FP,
+  pairs, atomics, exclusives, system registers, barriers, hints, SVC, BRK, UDF) has no step,
+  so a run that would reach one is not a run any result is about. The list grows with the
+  checker, each addition with its access condition;
+* a step that ends in an exception (a permission or alignment fault: upstream sets `status`)
+  is not a step: a result proves that no fault happens.
+
+Part of the trusted base of an AArch64 result (docs/isa/trust.md).
+-/
+namespace NoCompiler.A64
+
+/-- A general-purpose register in the numbering signatures use (`Typed.Lang`'s `Reg`, 32
+    values): x0 to x30 are 0 to 30, and 31 is sp. The zero register is not a place. -/
+def reg (s : Arm64.State) (r : Reg) : Word :=
+  if r.val < 31 then s.regs.read (BitVec.ofNat 5 r.val) else s.sp
+
+namespace Reg
+abbrev x30 : Reg := 30
+abbrev sp : Reg := 31
+end Reg
+
+/-- Memory as bytes, the view the signature's meaning reads (`Typed.Sem`'s `Word → Byte`). -/
+def mem (s : Arm64.State) : Word → Byte := fun a => s.mem.read8 a
+
+/-- The instruction at `pc` in the image. -/
+def instrAt (c : Code) (pc : Word) : Option Arm64.Instr := (c.fetch pc).bind Arm64.decode
+
+/-- The effective address of a load or store. -/
+def ea (s : Arm64.State) (addr : Arm64.AddrMode) : Word := (Arm64.evalAddrMode s addr).1
+
+/-- What an instruction at state `s` needs from the permission; `False` for an instruction
+    outside the profile. -/
+def InstrOk (P : Perm) : Arm64.Instr → Arm64.State → Prop
+  | .ldr _ sz _ _ addr, s => P.canRead (ea s addr) sz.bytes
+  | .str sz _ addr, s => P.canWrite (ea s addr) sz.bytes
+  | .adr .., _ | .addSubImm .., _ | .logicalImm .., _ | .moveWide .., _ | .bitfield .., _
+  | .extr .., _ | .b _, _ | .bl _, _ | .bCond .., _ | .cbz .., _ | .tbz .., _ | .br _, _
+  | .blr _, _ | .ret _, _ | .nop, _ | .logicalShift .., _ | .addSubShift .., _
+  | .addSubExt .., _ | .addSubCarry .., _ | .condCompareReg .., _ | .condCompareImm .., _
+  | .condSelect .., _ | .dataProc1 .., _ | .dataProc2 .., _ | .dataProc3 .., _ => True
+  | _, _ => False
+
+/-- Execute one instruction. SVC is outside the profile, so the handler is never consulted. -/
+def exec (i : Arm64.Instr) (s : Arm64.State) : Arm64.State := Arm64.execInstWithSvc id i s
+
+/-- What proofs step through: an instruction of the image, its accesses within `P`, and no
+    exception. -/
+inductive Step (c : Code) (P : Perm) : Arm64.State → Arm64.State → Prop
+  | exec {s : Arm64.State} {i : Arm64.Instr} :
+      s.status = .Running → instrAt c s.pc = some i → InstrOk P i s →
+      (exec i s).status = .Running → Step c P s (exec i s)
+
+/-- The code region holds the pc. -/
+def InD (D : Dom) (s : Arm64.State) : Prop := D.mem s.pc
+
+abbrev Reach (c : Code) (P : Perm) (D : Dom) (Q : Arm64.State → Prop) :=
+  Core.Reach (Step c P) (InD D) Q
+
+abbrev Exec (c : Code) (P : Perm) (D : Dom) (Q : Arm64.State → Prop) :=
+  Core.Exec (Step c P) (InD D) Q
+
+end NoCompiler.A64
