@@ -49,4 +49,12 @@ end Sig
 def Meets (c : Code) (D : Dom) (entry : Word) (T : TokEnv) (σ : Typed.Sig) : Prop :=
   VerifiedImg c D entry (Sig.spec σ T)
 
+/-- ⟦σ⟧ with the memory frame (`VerifiedImgF`): what the checker proves of a function, and what
+    a call assumes of its callee. -/
+def MeetsF (c : Code) (D : Dom) (entry : Word) (T : TokEnv) (σ : Typed.Sig) : Prop :=
+  VerifiedImgF c D entry (Sig.spec σ T)
+
+theorem MeetsF.meets {c : Code} {D : Dom} {entry : Word} {T : TokEnv} {σ : Typed.Sig}
+    (h : MeetsF c D entry T σ) : Meets c D entry T σ := VerifiedImgF.verified h
+
 end NoCompiler.A64

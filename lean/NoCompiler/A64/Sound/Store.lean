@@ -9,16 +9,6 @@ with no capability whose validity reads the memory (`fieldless`), they all stay 
 namespace NoCompiler.A64
 open NoCompiler.Typed Arm64
 
-/-- `m'` keeps `m`'s permissions and adds no `lazyFree`. -/
-def MemMono (m m' : Memory) : Prop :=
-  (∀ a, m'.perm a = m.perm a) ∧ (∀ a, m'.isLazyFree a = true → m.isLazyFree a = true)
-
-theorem MemMono.refl (m : Memory) : MemMono m m := ⟨fun _ => rfl, fun _ h => h⟩
-
-theorem MemMono.trans {m m' m'' : Memory} (h : MemMono m m') (h' : MemMono m' m'') :
-    MemMono m m'' :=
-  ⟨fun a => (h'.1 a).trans (h.1 a), fun a ha => h.2 a (h'.2 a ha)⟩
-
 theorem memMono_write8 (m : Memory) (b : Word) (v : BitVec 8) : MemMono m (m.write8 b v) := by
   refine ⟨fun a => ?_, fun a ha => ?_⟩
   · unfold Memory.perm Memory.write8
@@ -81,15 +71,23 @@ theorem valid_of_fieldless {T : TokEnv} {ι : Val} {F : TokFp} {m m' : Word → 
     obtain ⟨h1, h2, h3, -, h5⟩ := h hg
     exact ⟨h1, h2, h3, by simp [hb], h5⟩
 
-theorem MemOk.mono {f : Fn} {E : Env} {m m' : Memory} (h : MemOk f E m) (hf : f.fieldless = true)
-    (hm : MemMono m m') : MemOk f E m' := by
+theorem MemOk.store {f : Fn} {E : Env} {m m' : Memory} (h : MemOk f E m) (hf : f.fieldless = true)
+    (hm : MemMono m m') (hfr : ∀ x, ¬ E.P0.writable x → m'.read8 x = m.read8 x) : MemOk f E m' := by
   refine ⟨fun a ha => hm.canRead1 (h.rd a ha), fun a ha => hm.canWrite1 (h.wr a ha),
-    fun c hc => valid_of_fieldless ?_ (h.caps c hc)⟩
+    fun c hc => valid_of_fieldless ?_ (h.caps c hc), h.mono.trans hm,
+    fun x hx => (hfr x hx).trans (h.frame x hx)⟩
   unfold Fn.fieldless at hf
   have := List.all_eq_true.1 hf c hc
   split at this
   · rename_i b hk; rw [hk]; exact this
   · cases this
+
+/-- A store's bytes are writable: the others read as before. -/
+theorem frame_writeSized {P : Perm} (m : Memory) (sz : MemWidth) (ea v : Word)
+    (hw : ∀ j < sz.bytes, P.writable (ea + BitVec.ofNat 64 j)) :
+    ∀ x, ¬ P.writable x → (m.writeSized sz ea v).read8 x = m.read8 x := by
+  intro x hx
+  exact read8_writeSized _ _ _ _ _ (fun j hj e => hx (e ▸ hw j hj))
 
 /-! ### The capability a store uses -/
 
@@ -222,7 +220,8 @@ theorem strSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
   refine lands_next hpc hpc' ?_ (setVal_low (S := S) ι (idxVal s addr))
   apply Holds.advancePC
   have hmono := memMono_writeSized s.mem sz (evalAddrMode s addr).1 (s.readReg64 rt)
-  have hmem := h1.mem.mono hf hmono
+  have hmem := h1.mem.store hf hmono
+    (frame_writeSized _ _ _ _ (fun j hj => C.hP0 _ (hP j hj)))
   -- the bytes written and the slots
   have hwb0 := ldrAddr_wb h1.dropFacts ha
   -- the slots after the store, then the write-back

@@ -28,6 +28,19 @@ structure Env where
   F : TokFp
   s0 : Arm64.State
   ι0 : Val
+  /-- The permission of the run (the signature's, at the entry). -/
+  P0 : Perm
+
+/-- `m'` keeps `m`'s permissions and adds no `lazyFree`. -/
+def MemMono (m m' : Arm64.Memory) : Prop :=
+  (∀ a, m'.perm a = m.perm a) ∧ (∀ a, m'.isLazyFree a = true → m.isLazyFree a = true)
+
+theorem MemMono.refl (m : Arm64.Memory) : MemMono m m := ⟨fun _ => rfl, fun _ h => h⟩
+
+theorem MemMono.trans {m m' m'' : Arm64.Memory} (h : MemMono m m') (h' : MemMono m' m'') :
+    MemMono m m'' :=
+  ⟨fun a => (h'.1 a).trans (h.1 a), fun a ha => h.2 a (h'.2 a ha)⟩
+
 
 /-- What the memory keeps from the entry: every byte readable or writable on entry still is
     (upstream's stores change no permission; they only clear `lazyFree`, which `canRead`
@@ -36,6 +49,10 @@ structure MemOk (f : Fn) (E : Env) (m : Arm64.Memory) : Prop where
   rd : ∀ a, E.s0.mem.canRead a 1 = true → m.canRead a 1 = true
   wr : ∀ a, E.s0.mem.canWrite a 1 = true → m.canWrite a 1 = true
   caps : ∀ c ∈ f.caps, c.cap.valid E.T E.ι0 E.F (fun a => m.read8 a)
+  /-- No permission changed, no byte became lazily freed. -/
+  mono : MemMono E.s0.mem m
+  /-- Only bytes the run's permission may write changed. -/
+  frame : ∀ x, ¬ E.P0.writable x → m.read8 x = E.s0.mem.read8 x
 
 /-- The type `S` describes state `s` under valuation `ι`. -/
 structure Holds (f : Fn) (E : Env) (S : Ty) (s : Arm64.State) (ι : Val) : Prop where

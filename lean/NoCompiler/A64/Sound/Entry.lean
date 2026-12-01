@@ -47,7 +47,7 @@ theorem entryVal_param {f : Fn} (hn : f.protectedVars.Nodup) (ιp : Val) (s0 : A
 
 /-- The entry state, as an `Env`. -/
 def Fn.env (f : Fn) (T : TokEnv) (ιp : Val) (F : TokFp) (s0 : Arm64.State) : Env :=
-  ⟨T, F, s0, f.entryVal ιp s0⟩
+  ⟨T, F, s0, f.entryVal ιp s0, (Sig.spec f.sig T).perm (ιp, F) s0⟩
 
 theorem eval_params {f : Fn} {ι ι' : Val} {e : IExpr} (hv : ∀ y ∈ e.vars, y ∈ f.sig.params)
     (h : ∀ y ∈ f.sig.params, ι y = ι' y) : e.eval ι = e.eval ι' :=
@@ -72,7 +72,7 @@ theorem init_holds {f : Fn} (hst : f.structOk = true) {D : Dom} {T : TokEnv} {ι
   have hpar : ∀ y ∈ f.sig.params, ιp y = f.entryVal ιp s0 y := fun y hy =>
     (entryVal_param hn ιp s0 hy).symm
   refine ⟨fun p hp => ?_, fun p hp => ?_, trivial, fun _ _ => rfl,
-    ⟨fun _ h => h, fun _ h => h, hEc⟩, rfl, fun p hp => by simp [Fn.initTy] at hp, he.live⟩
+    ⟨fun _ h => h, fun _ h => h, hEc, MemMono.refl _, fun _ _ => rfl⟩, rfl, fun p hp => by simp [Fn.initTy] at hp, he.live⟩
   · rcases List.mem_append.1 hp with hp | hp
     · exact (hregs p hp).of_eq (eval_params (hi p hp) hpar)
     · obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp

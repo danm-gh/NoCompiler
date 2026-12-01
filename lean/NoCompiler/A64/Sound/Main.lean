@@ -52,7 +52,8 @@ theorem point_sound {f : Fn} {c : Code} (hst : f.structOk = true)
     (hmap : Mapped ((Sig.spec f.sig T).perm (ιp, F) s0) s0.mem) (a : Nat × Val) (s : Arm64.State)
     (hat : At f (f.env T ιp F s0) a s) :
     Reach c ((Sig.spec f.sig T).perm (ιp, F) s0) [(f.entry, 4 * f.size)]
-      (fun s' => (¬ InD [(f.entry, 4 * f.size)] s' ∧ (Sig.spec f.sig T).Done (ιp, F) s0 s') ∨
+      (fun s' => (¬ InD [(f.entry, 4 * f.size)] s' ∧ ((Sig.spec f.sig T).Done (ιp, F) s0 s' ∧
+          Frame ((Sig.spec f.sig T).perm (ιp, F) s0) s0.mem s'.mem)) ∨
         ∃ a', At f (f.env T ιp F s0) a' s' ∧ Core.RankLt (f.rk a') (f.rk a)) s := by
   obtain ⟨k, ι⟩ := a
   obtain ⟨hk, hpc, S, hS, h⟩ := hat
@@ -64,7 +65,8 @@ theorem point_sound {f : Fn} {c : Code} (hst : f.structOk = true)
   have C : RuleCtx f (f.env T ιp F s0) ((Sig.spec f.sig T).perm (ιp, F) s0) s ι := by
     refine ⟨hst, hE, perm_caps hst hι, fun x hx => h.mem.rd x (hmap.1 x hx), perm_caps_w hst hι,
       fun x hx => h.mem.wr x (hmap.2 x hx), fun x hx => ?_, hpre.2.2.2.2.2,
-      fun x hx => ⟨_, by simp [Spec.perm, Sig.spec]; exact .inr rfl, hx⟩, caps_stack hst hpre hι⟩
+      fun x hx => ⟨_, by simp [Spec.perm, Sig.spec]; exact .inr rfl, hx⟩, caps_stack hst hpre hι,
+      fun _ h => h⟩
     have hm : (Reg.sp, x) ∈ f.regVar := by unfold Fn.spVar at hx; exact lookup_mem hx
     rw [h.prot x (List.mem_append_right _ (List.mem_map.2 ⟨_, hm, rfl⟩))]
     exact entryVal_reg hn ιp s0 hm
@@ -85,7 +87,7 @@ theorem point_sound {f : Fn} {c : Code} (hst : f.structOk = true)
       refine Core.Reach.one hd ⟨_, .exec h.run hi' trivial (by rw [exec_ret]; exact h.run)⟩ ?_
       intro s' hst'
       rw [step_det hi' hst']
-      exact .inl hr
+      exact .inl ⟨hr.1, hr.2, ret_frame h⟩
     · cases hsu : f.succs k S i with
       | none => rw [hsu] at hi0; cases hi0
       | some outs =>
@@ -106,10 +108,11 @@ theorem point_sound {f : Fn} {c : Code} (hst : f.structOk = true)
           obtain ⟨K, hK, hh, hin, h0, hlt⟩ := hback k rfl hle
           exact ⟨K, hK, hh, hin, by rw [← hm K hK]; exact h0, by rw [← hm K hK]; exact hlt⟩
 
-/-- **Soundness of the AArch64 checker**: an accepted function meets its signature, for every
-    meaning of tokens, on its own code. -/
-theorem Fn.check_sound (f : Fn) (c : Code) (T : TokEnv) (h : f.check c = true) :
-    Meets c [(f.entry, 4 * f.size)] f.entry T f.sig := by
+/-- **Soundness of the AArch64 checker**, with the memory frame: an accepted function meets its
+    signature, for every meaning of tokens, on its own code, and leaves the bytes it may not
+    write as they were (`MeetsF`, what a caller assumes of it). -/
+theorem Fn.check_soundF (f : Fn) (c : Code) (T : TokEnv) (h : f.check c = true) :
+    MeetsF c [(f.entry, 4 * f.size)] f.entry T f.sig := by
   unfold Fn.check at h
   simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
   obtain ⟨⟨hst, hentry⟩, hinstr⟩ := h
@@ -124,5 +127,11 @@ theorem Fn.check_sound (f : Fn) (c : Code) (T : TokEnv) (h : f.check c = true) :
   exact Core.Reach.wf (InvImage.wf f.rk Core.rankLt_wf)
     (fun a s => At f (f.env T ιp F s0) a s)
     (point_sound hst hinstr he hpre hmap) _ s0 hat
+
+/-- **Soundness of the AArch64 checker**: an accepted function meets its signature, for every
+    meaning of tokens, on its own code. -/
+theorem Fn.check_sound (f : Fn) (c : Code) (T : TokEnv) (h : f.check c = true) :
+    Meets c [(f.entry, 4 * f.size)] f.entry T f.sig :=
+  (f.check_soundF c T h).meets
 
 end NoCompiler.A64

@@ -143,4 +143,11 @@ theorem ret_sound {f : Fn} (hst : f.structOk = true) {D : Dom} {T : TokEnv} {ιp
       (cap_congr (T := T) (fun y hy => (hparp y (hcv c hc y hy)).symm)).1 x) hsep
   · intro c hc; rw [fresh_nil hs] at hc; cases hc
 
+/-- What the run did to the memory, at the return: `Frame` under the signature's permission. -/
+theorem ret_frame {f : Fn} {T : TokEnv} {ιp : Val} {F : TokFp} {s0 : Arm64.State} {S : Ty}
+    {s : Arm64.State} {ι : Val} (h : Holds f (f.env T ιp F s0) S s ι) :
+    Frame ((Sig.spec f.sig T).perm (ιp, F) s0) s0.mem (exec (.ret (.gpr 30#5)) s).mem := by
+  rw [exec_ret]
+  exact ⟨h.mem.frame, h.mem.mono.1, h.mem.mono.2⟩
+
 end NoCompiler.A64

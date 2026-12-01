@@ -200,7 +200,7 @@ theorem RuleCtx.congr {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι ι' : 
       hι y (C.protLt y (param_protected (capVars_params hs c hc y hy))))).1 x).1 hx
   refine ⟨C.struct, C.caps, fun c hc x hx => C.perm c hc x (hfp c hc x hx), C.mapped,
     fun c hc he x hx => C.permW c hc he x (hfp c hc x hx), C.mappedW, fun x hx => ?_, C.spBound,
-    C.stackW, fun c hc x hx => C.capsStack c hc x (hfp c hc x hx)⟩
+    C.stackW, fun c hc x hx => C.capsStack c hc x (hfp c hc x hx), C.hP0⟩
   have hm : x ∈ f.regVar.map (·.2) := by
     unfold Fn.spVar at hx
     exact List.mem_map.2 ⟨(Reg.sp, x), lookup_mem hx, rfl⟩

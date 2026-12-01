@@ -62,8 +62,24 @@ structure Entry (D : Dom) (entry : Word) (s : Arm64.State) : Prop where
   retAligned : aligned (reg s Reg.x30) 4
   sp : aligned (reg s Reg.sp) 16
 
+/-- What a run did to the memory: the bytes the permission does not let it write are as they
+    were, every byte keeps its permission, and none became lazily freed (stores clear
+    `lazyFree`, nothing sets it). What a caller relies on across a call. -/
+def Frame (P : Perm) (m m' : Arm64.Memory) : Prop :=
+  (∀ x, ¬ P.writable x → m'.read8 x = m.read8 x) ∧ (∀ a, m'.perm a = m.perm a) ∧
+    (∀ a, m'.isLazyFree a = true → m.isLazyFree a = true)
+
+/-- `VerifiedImg`, and every run's memory as `Frame` says: the form a callee's guarantee takes. -/
+def VerifiedImgF {α : Type} (c : Code) (D : Dom) (entry : Word) (sp : Spec α) : Prop :=
+  ∀ a s, Entry D entry s → sp.pre a s → Mapped (sp.perm a s) s.mem →
+    Exec c (sp.perm a s) D (fun s' => sp.Done a s s' ∧ Frame (sp.perm a s) s.mem s'.mem) s
+
 def VerifiedImg {α : Type} (c : Code) (D : Dom) (entry : Word) (sp : Spec α) : Prop :=
   ∀ a s, Entry D entry s → sp.pre a s → Mapped (sp.perm a s) s.mem →
     Exec c (sp.perm a s) D (sp.Done a s) s
+
+theorem VerifiedImgF.verified {α : Type} {c : Code} {D : Dom} {entry : Word} {sp : Spec α}
+    (h : VerifiedImgF c D entry sp) : VerifiedImg c D entry sp :=
+  fun a s he hp hm => Core.Exec.mono (fun _ h => h.1) (h a s he hp hm)
 
 end NoCompiler.A64

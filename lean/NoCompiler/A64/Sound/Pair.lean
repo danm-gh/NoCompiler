@@ -15,7 +15,7 @@ def SlotsOk (f : Fn) (E : Env) (ι : Val) (m : Memory) (sl : List (Int × IExpr)
 theorem RuleCtx.setMem {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
     (C : RuleCtx f E P s ι) {m : Memory} (hm : MemMono s.mem m) : RuleCtx f E P (s.setMem m) ι :=
   ⟨C.struct, C.caps, C.perm, fun x hx => hm.canRead1 (C.mapped x hx), C.permW,
-    fun x hx => hm.canWrite1 (C.mappedW x hx), C.spv, C.spBound, C.stackW, C.capsStack⟩
+    fun x hx => hm.canWrite1 (C.mappedW x hx), C.spv, C.spBound, C.stackW, C.capsStack, C.hP0⟩
 
 /-- An 8-byte store at `w`, inside the stack, as `slotsAfter` says. -/
 theorem store8_slots {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
@@ -130,7 +130,11 @@ theorem stp_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
   have hm1 := memMono_writeSized s.mem .X64 (evalAddrMode s addr).1 (s.readReg64 rt1)
   have hm2 := memMono_writeSized (s.mem.writeSized .X64 (evalAddrMode s addr).1 (s.readReg64 rt1))
     .X64 ((evalAddrMode s addr).1 + 8#64) (s.readReg64 rt2)
-  have hmem := h1.mem.mono hf (hm1.trans hm2)
+  have hmem := h1.mem.store hf (hm1.trans hm2) (fun x hx => by
+    rw [frame_writeSized (ea := (evalAddrMode s addr).1 + 8#64) _ _ _ (fun j hj => C.hP0 _ (by
+        rw [bytes_shift]; exact hwr (8 + j) (by simp [MemWidth.bytes] at hj; omega))) x hx,
+      frame_writeSized (ea := (evalAddrMode s addr).1) _ _ _
+        (fun j hj => C.hP0 _ (hwr j (by simp [MemWidth.bytes] at hj; omega))) x hx])
   have hsl1 := store8_slots C0 (S := S.addFacts ds) (m := s.mem) h1.slots (w := ea s addr)
     hlo (by omega) hwe (vopt := readTy S rt1) (val := s.readReg64 rt1)
     (fun v hv => readTy_sound h0 hv)
