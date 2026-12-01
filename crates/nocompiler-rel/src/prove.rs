@@ -2427,7 +2427,7 @@ mod tests {
 
     #[test]
     fn regions_and_ints() {
-        assert_eq!(region("a0:0:40").unwrap(), "(10, 0, 40)");
+        assert_eq!(region("a0:0:40").unwrap(), "(10, 0, 40, true)");
         assert_eq!(region("sp:-0x10:16").unwrap(), "(2, -16, 16, true)");
         assert_eq!(int0("-31").unwrap(), -31);
         assert_eq!(int0("0x1f").unwrap(), 31);
