@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-fn lean_lin(e: &Lin) -> String {
+pub(crate) fn lean_lin(e: &Lin) -> String {
     let terms: Vec<String> = e
         .terms
         .iter()
@@ -25,7 +25,7 @@ fn lean_lin(e: &Lin) -> String {
     format!("⟨{}, [{}]⟩", e.konst, terms.join(", "))
 }
 
-fn lean_formula(f: &Formula) -> String {
+pub(crate) fn lean_formula(f: &Formula) -> String {
     match f {
         Formula::True => ".tt".into(),
         Formula::False => ".ff".into(),
@@ -492,7 +492,7 @@ fn word_index(f: &Func) -> Vec<usize> {
         .collect()
 }
 
-fn lean_ident(n: &str) -> String {
+pub(crate) fn lean_ident(n: &str) -> String {
     let s: String = n
         .chars()
         .map(|c| {

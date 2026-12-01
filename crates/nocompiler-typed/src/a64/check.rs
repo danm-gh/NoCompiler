@@ -1,0 +1,926 @@
+//! The AArch64 checker: types every point of a function by the rules of the Lean checker
+//! (lean/NoCompiler/A64/Check.lean), one for one, and records them for the export.
+//!
+//! The rules are the Lean ones so that the record this writes is the one `A64.Fn.check`
+//! re-checks; this side adds the error messages and the joins. A type is the registers'
+//! values modulo 2^64 (a register not listed is any word), facts, and the flags as the
+//! operands of the last `adds`/`subs`. Fresh variables are numbered as the Lean rules number
+//! them (`freshAt`), so the record's types and the Lean rules' agree variable for variable.
+
+use super::parse::{AddSubOp, Addr, Cond, Func, Ins, Label, Program, XReg};
+use crate::check::{CheckError, Rule};
+use crate::formula::Formula;
+use crate::isa::Reg;
+use crate::lin::{Lin, Names, TWO64, Var};
+use crate::presburger::{Verdict, prove};
+use crate::sig::{self, CapKind, Scope, Sig, SigCap};
+use crate::syntax::{FnKind, SInv};
+use crate::target::Target;
+use std::collections::BTreeMap;
+
+/// The flags as the rules know them: those of `a − b` (`sub`) or `a + b`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Flags {
+    pub sub: bool,
+    pub a: Lin,
+    pub b: Lin,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Ty {
+    pub regs: BTreeMap<u8, Lin>,
+    pub facts: Vec<Formula>,
+    pub flags: Option<Flags>,
+}
+
+/// The registers whose entry values are kept: x30, then x19 to x29 and sp (the Lean
+/// `keptRegs` order).
+pub const KEPT: [u8; 13] = [30, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 31];
+
+#[derive(Clone, Debug)]
+pub struct Loop {
+    pub head: usize,
+    pub last: usize,
+    pub vars: Vec<Var>,
+    pub meas: Lin,
+}
+
+/// A checked function: what the export needs.
+#[derive(Clone, Debug)]
+pub struct FnResult {
+    pub name: String,
+    pub kind: FnKind,
+    pub sig: Option<Sig>,
+    pub error: Option<CheckError>,
+    pub types: Vec<Option<Ty>>,
+    pub reg_var: Vec<(u8, Var)>,
+    pub loops: Vec<Loop>,
+    pub fresh: u32,
+    pub nqueries: usize,
+    pub micros: u128,
+}
+
+pub struct Report {
+    pub global: Vec<CheckError>,
+    pub funcs: Vec<FnResult>,
+    pub names: Names,
+}
+
+impl Report {
+    pub fn ok(&self) -> bool {
+        self.global.is_empty() && self.funcs.iter().all(|f| f.error.is_none())
+    }
+}
+
+type F<T> = Result<T, CheckError>;
+
+fn lin_max(e: &Lin) -> u32 {
+    e.vars().map(|v| v.0).max().unwrap_or(0)
+}
+
+fn formula_max(f: &Formula) -> u32 {
+    let mut s = std::collections::BTreeSet::new();
+    f.vars(&mut s);
+    s.into_iter().map(|v| v.0).max().unwrap_or(0)
+}
+
+impl Ty {
+    /// As the Lean `Ty.maxVar`.
+    fn max_var(&self) -> u32 {
+        let r = self.regs.values().map(lin_max).max().unwrap_or(0);
+        let f = self.facts.iter().map(formula_max).max().unwrap_or(0);
+        let g = self
+            .flags
+            .as_ref()
+            .map(|fl| lin_max(&fl.a).max(lin_max(&fl.b)))
+            .unwrap_or(0);
+        r.max(f).max(g)
+    }
+}
+
+struct Ck<'a> {
+    names: &'a mut Names,
+    sig: &'a Sig,
+    f: &'a Func,
+    caps: Vec<SigCap>,
+    fresh: u32,
+    nqueries: usize,
+}
+
+fn eqmod0(e: &Lin) -> Formula {
+    Formula::Dvd(TWO64, e.clone())
+}
+
+impl Ck<'_> {
+    fn err<T>(&self, rule: Rule, line: usize, msg: impl Into<String>) -> F<T> {
+        Err(CheckError {
+            rule,
+            line,
+            msg: msg.into(),
+            callee: None,
+        })
+    }
+
+    fn show(&self, e: &Lin) -> String {
+        e.display(self.names).to_string()
+    }
+
+    /// The hypotheses of a query: the facts, and what each capability gives (as `STy.hyps`).
+    fn hyps(&self, s: &Ty) -> Vec<Formula> {
+        let mut h = s.facts.clone();
+        for c in &self.caps {
+            if let CapKind::Bytes { base, len, .. } = &c.kind {
+                let body = Formula::and(vec![
+                    Formula::Ge(base.clone()),
+                    Formula::Ge(len.clone()),
+                    Formula::le(&base.add(len).unwrap_or_default(), &Lin::konst(TWO64))
+                        .unwrap_or(Formula::False),
+                ]);
+                h.push(Formula::or(vec![Formula::negate(c.guard.clone()), body]));
+            }
+        }
+        h
+    }
+
+    fn ent(&mut self, s: &Ty, goal: &Formula) -> bool {
+        self.nqueries += 1;
+        if s.facts.contains(goal) || *goal == Formula::True {
+            return true;
+        }
+        prove(&self.hyps(s), goal) == Verdict::Proved
+    }
+
+    fn ent_eqmod(&mut self, s: &Ty, a: &Lin, b: &Lin) -> bool {
+        a == b || a.sub(b).is_some_and(|d| self.ent(s, &eqmod0(&d)))
+    }
+
+    /// As the Lean `freshAt`.
+    fn fresh_at(&mut self, s: &Ty) -> Var {
+        let v = self.fresh.max(s.max_var() + 1);
+        while self.names.len() as u32 <= v {
+            self.names.fresh("x");
+        }
+        Var(v)
+    }
+
+    fn read(&self, s: &Ty, r: XReg) -> Option<Lin> {
+        match r {
+            XReg::Zr => Some(Lin::konst(0)),
+            _ => r.num().and_then(|n| s.regs.get(&n).cloned()),
+        }
+    }
+
+    /// Write `e` to `rd`; xzr drops it; sp is not written by these rules.
+    fn write(&self, s: &Ty, rd: XReg, e: Lin, line: usize) -> F<Ty> {
+        match rd {
+            XReg::Zr => Ok(s.clone()),
+            XReg::X(n) => {
+                let mut t = s.clone();
+                t.regs.insert(n, e);
+                Ok(t)
+            }
+            XReg::Sp => self.err(
+                Rule::StackShape,
+                line,
+                "sp is written only by frame rules, which the AArch64 profile does not have yet",
+            ),
+        }
+    }
+
+    fn write_any(&mut self, s: &Ty, rd: XReg, x: Var, line: usize) -> F<Ty> {
+        let mut t = self.write(s, rd, Lin::var(x), line)?;
+        if rd != XReg::Zr {
+            t.facts
+                .insert(0, Formula::lt(&Lin::var(x), &Lin::konst(TWO64)).unwrap());
+            t.facts.insert(0, Formula::Ge(Lin::var(x)));
+        }
+        Ok(t)
+    }
+
+    fn add_sub(
+        &mut self,
+        s: &Ty,
+        op: AddSubOp,
+        rd: XReg,
+        a: Option<Lin>,
+        b: Option<Lin>,
+        line: usize,
+    ) -> F<Ty> {
+        match (a, b) {
+            (Some(a), Some(b)) => {
+                let ovf = || CheckError {
+                    rule: Rule::Syntax,
+                    line,
+                    msg: "overflow in an index expression".into(),
+                    callee: None,
+                };
+                let res = if op.is_sub() { a.sub(&b) } else { a.add(&b) }.ok_or_else(ovf)?;
+                let mut t = self.write(s, rd, res, line)?;
+                if op.sets_flags() {
+                    t.flags = Some(Flags {
+                        sub: op.is_sub(),
+                        a,
+                        b,
+                    });
+                }
+                Ok(t)
+            }
+            _ => {
+                let x = self.fresh_at(s);
+                let mut t = self.write_any(s, rd, x, line)?;
+                if op.sets_flags() {
+                    t.flags = None;
+                }
+                Ok(t)
+            }
+        }
+    }
+
+    fn target(&self, l: &Label) -> usize {
+        match l {
+            Label::Local(i) => *i,
+            Label::Name(_) => unreachable!("labels are resolved by the parser"),
+        }
+    }
+
+    /// The successors of point `k` and the types there (the Lean `succs`), or the return.
+    fn step(&mut self, k: usize, s: &Ty) -> F<Option<Vec<(usize, Ty)>>> {
+        let p = &self.f.instrs[k];
+        let line = p.line;
+        let next = k + 1;
+        Ok(Some(match &p.ins {
+            Ins::Movz { rd, imm, hw } => {
+                let v = (*imm as i128) << hw;
+                vec![(next, self.write(s, *rd, Lin::konst(v), line)?)]
+            }
+            Ins::Mov { rd, rm } => match self.read(s, *rm) {
+                Some(e) => vec![(next, self.write(s, *rd, e, line)?)],
+                None => {
+                    let x = self.fresh_at(s);
+                    vec![(next, self.write_any(s, *rd, x, line)?)]
+                }
+            },
+            Ins::AddSubReg {
+                op,
+                rd,
+                rn,
+                rm,
+                lsl,
+            } => {
+                let a = self.read(s, *rn);
+                let b = self.read(s, *rm).and_then(|b| b.scale(1i128 << lsl));
+                vec![(next, self.add_sub(s, *op, *rd, a, b, line)?)]
+            }
+            Ins::AddSubImm {
+                op,
+                rd,
+                rn,
+                imm,
+                sh,
+            } => {
+                if *rd == XReg::Sp {
+                    return self.err(
+                        Rule::StackShape,
+                        line,
+                        "sp is written only by frame rules, which the AArch64 profile does not have yet",
+                    );
+                }
+                let a = self.read(s, *rn);
+                let b = Some(Lin::konst(if *sh {
+                    *imm as i128 * 4096
+                } else {
+                    *imm as i128
+                }));
+                vec![(next, self.add_sub(s, *op, *rd, a, b, line)?)]
+            }
+            Ins::Cbz { nz, rt, target } => {
+                let j = self.target(target);
+                match self.read(s, *rt) {
+                    Some(e) => {
+                        let z = eqmod0(&e);
+                        let (taken, fall) = if *nz {
+                            (Formula::negate(z.clone()), z)
+                        } else {
+                            (z.clone(), Formula::negate(z))
+                        };
+                        let mut st = s.clone();
+                        st.facts.insert(0, taken);
+                        let mut sf = s.clone();
+                        sf.facts.insert(0, fall);
+                        vec![(j, st), (next, sf)]
+                    }
+                    None => vec![(j, s.clone()), (next, s.clone())],
+                }
+            }
+            Ins::BCond { cond, target } => {
+                let j = self.target(target);
+                let fact = s.flags.as_ref().and_then(|fl| {
+                    let (x, y) = if fl.sub {
+                        (fl.a.clone(), fl.b.clone())
+                    } else {
+                        (fl.a.add(&fl.b)?, Lin::konst(0))
+                    };
+                    let z = eqmod0(&x.sub(&y)?);
+                    match cond {
+                        Cond::Eq => Some(z),
+                        Cond::Ne => Some(Formula::negate(z)),
+                        _ => None,
+                    }
+                });
+                match fact {
+                    Some(p) => {
+                        let mut st = s.clone();
+                        st.facts.insert(0, p.clone());
+                        let mut sf = s.clone();
+                        sf.facts.insert(0, Formula::negate(p));
+                        vec![(j, st), (next, sf)]
+                    }
+                    None => vec![(j, s.clone()), (next, s.clone())],
+                }
+            }
+            Ins::B { target } => vec![(self.target(target), s.clone())],
+            Ins::Ldr { rt, addr } => {
+                let (base, off, pre, post) = match *addr {
+                    Addr::Offset(b, o) => (b, o, true, false),
+                    // (base, offset, address includes the offset, writes back)
+                    Addr::Pre(b, o) => (b, o, true, true),
+                    Addr::Post(b, o) => (b, o, false, true),
+                };
+                let XReg::X(bn) = base else {
+                    return self.err(
+                        Rule::MemBounds,
+                        line,
+                        format!(
+                            "a load through {} is not in the AArch64 profile yet (frames)",
+                            base.name()
+                        ),
+                    );
+                };
+                let Some(b) = s.regs.get(&bn).cloned() else {
+                    return self.err(
+                        Rule::MemBounds,
+                        line,
+                        format!("the base register x{bn} has no known value"),
+                    );
+                };
+                let moved = b.add_const(off as i128).unwrap_or_default();
+                let ea = if pre { moved.clone() } else { b.clone() };
+                if !self.cap_for(s, &ea, 8) {
+                    return self.err(
+                        Rule::MemBounds,
+                        line,
+                        format!(
+                            "the 8 bytes at {} are not inside a held capability",
+                            self.show(&ea)
+                        ),
+                    );
+                }
+                if post && *rt == base {
+                    // pre- or post-index: the write-back and the load would both write it
+                    return self.err(
+                        Rule::Profile,
+                        line,
+                        "a load with write-back into its own base register is unpredictable",
+                    );
+                }
+                let s1 = if post {
+                    self.write(s, base, moved, line)?
+                } else {
+                    s.clone()
+                };
+                let x = self.fresh_at(s);
+                vec![(next, self.write_any(&s1, *rt, x, line)?)]
+            }
+            Ins::Ret { rn } => {
+                if *rn != XReg::X(30) {
+                    return self.err(
+                        Rule::RetPreserved,
+                        line,
+                        format!("ret through {}: a return goes through x30", rn.name()),
+                    );
+                }
+                return Ok(None);
+            }
+            Ins::Other { mnemonic } => {
+                return self.err(
+                    Rule::Profile,
+                    line,
+                    format!("'{mnemonic}' is not in the AArch64 profile yet"),
+                );
+            }
+        }))
+    }
+
+    fn cap_for(&mut self, s: &Ty, e: &Lin, n: i128) -> bool {
+        let caps = self.caps.clone();
+        caps.iter().any(|c| match &c.kind {
+            CapKind::Bytes { base, len, .. } => {
+                let end = base.add(len).unwrap_or_default();
+                let hi = e.add_const(n).unwrap_or_default();
+                self.ent(s, &c.guard)
+                    && self.ent(s, &Formula::le(base, e).unwrap_or(Formula::False))
+                    && self.ent(s, &Formula::le(&hi, &end).unwrap_or(Formula::False))
+            }
+            CapKind::Token(_) => false,
+        })
+    }
+
+    /// θ for the variables `ys` of the target type `t`, from the source `s` (as the Lean
+    /// heuristic: a register whose target expression mentions one of them once with
+    /// coefficient ±1, its other variables known).
+    fn instantiate(&self, s: &Ty, t: &Ty, ys: &[Var]) -> BTreeMap<Var, Lin> {
+        let mut th: BTreeMap<Var, Lin> = BTreeMap::new();
+        for _ in 0..3 {
+            for y in ys {
+                if th.contains_key(y) {
+                    continue;
+                }
+                for (r, e2) in &t.regs {
+                    let Some(e1) = s.regs.get(r) else { continue };
+                    let a = e2.coef(*y);
+                    if a != 1 && a != -1 {
+                        continue;
+                    }
+                    let mut rest = e2.clone();
+                    rest.terms.remove(y);
+                    if rest.vars().any(|v| ys.contains(&v) && !th.contains_key(&v)) {
+                        continue;
+                    }
+                    let Some(rest) = rest.subst_all(&th) else {
+                        continue;
+                    };
+                    if let Some(v) = e1.sub(&rest).and_then(|d| d.scale(a)) {
+                        th.insert(*y, v);
+                        break;
+                    }
+                }
+            }
+        }
+        th
+    }
+
+    /// `s ≤ θ t`: every fact and register of `t` follows from `s` (the Lean `sub`).
+    fn sub(&mut self, s: &Ty, th: &BTreeMap<Var, Lin>, t: &Ty) -> Result<(), String> {
+        for p in &t.facts {
+            let q = p.map_lin(&mut |e| e.subst_all(th)).ok_or("overflow")?;
+            if !self.ent(s, &q) {
+                return Err(format!(
+                    "the fact {} does not hold here",
+                    q.display(self.names)
+                ));
+            }
+        }
+        for (r, e2) in &t.regs {
+            let e2t = e2.subst_all(th).ok_or("overflow")?;
+            match s.regs.get(r) {
+                Some(e1) if self.ent_eqmod(s, e1, &e2t) => {}
+                Some(e1) => {
+                    return Err(format!(
+                        "{} is {}, not {}",
+                        Target::Aarch64.reg_name(Reg(*r)),
+                        self.show(e1),
+                        self.show(&e2t)
+                    ));
+                }
+                None => {
+                    return Err(format!(
+                        "{} has no known value, the type says {}",
+                        Target::Aarch64.reg_name(Reg(*r)),
+                        self.show(&e2t)
+                    ));
+                }
+            }
+        }
+        if let Some(fl2) = &t.flags {
+            let ok = match &s.flags {
+                Some(fl) => {
+                    let a2 = fl2.a.subst_all(th).ok_or("overflow")?;
+                    let b2 = fl2.b.subst_all(th).ok_or("overflow")?;
+                    fl.sub == fl2.sub
+                        && self.ent_eqmod(s, &fl.a, &a2)
+                        && self.ent_eqmod(s, &fl.b, &b2)
+                }
+                None => false,
+            };
+            if !ok {
+                return Err("the flags are not the ones the type says".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Facts that every incoming type has, registers they agree on, flags if equal.
+fn join(tys: &[Ty]) -> Ty {
+    let first = &tys[0];
+    let regs = first
+        .regs
+        .iter()
+        .filter(|(r, e)| tys[1..].iter().all(|t| t.regs.get(r) == Some(e)))
+        .map(|(r, e)| (*r, e.clone()))
+        .collect();
+    let facts = first
+        .facts
+        .iter()
+        .filter(|p| tys[1..].iter().all(|t| t.facts.contains(p)))
+        .cloned()
+        .collect();
+    let flags = if tys[1..].iter().all(|t| t.flags == first.flags) {
+        first.flags.clone()
+    } else {
+        None
+    };
+    Ty { regs, facts, flags }
+}
+
+/// The type an `inv`/`join` annotation gives: its registers, the kept registers' entry values,
+/// its facts.
+fn annot_ty(
+    inv: &SInv,
+    scope: &Scope,
+    kept: &[(u8, Var)],
+    names: &mut Names,
+    vars_out: &mut Vec<Var>,
+) -> Result<(Ty, Option<Lin>), String> {
+    let mut sc = scope.clone();
+    for v in &inv.vars {
+        let x = names.fresh(v);
+        sc.insert(v.clone(), x);
+        vars_out.push(x);
+    }
+    let mut t = Ty::default();
+    for (r, x) in kept {
+        t.regs.insert(*r, Lin::var(*x));
+    }
+    for rt in &inv.regs {
+        if let Some(e) = &rt.expr {
+            t.regs.insert(rt.reg.0, sig::lin(e, &sc)?);
+        }
+    }
+    for w in &inv.wher {
+        t.facts.extend(sig::formula(w, &sc)?.conjuncts());
+    }
+    let meas = match &inv.decreases {
+        Some(d) => Some(sig::lin(d, &sc)?),
+        None => None,
+    };
+    Ok((t, meas))
+}
+
+/// An `inv` or `join` point: its type, measure, bound variables, line, and whether it is a
+/// loop head.
+#[derive(Clone)]
+struct Annotated(Ty, Option<Lin>, Vec<Var>, usize, bool);
+
+fn check_fn(names: &mut Names, sig: &Sig, f: &Func, scope: &Scope) -> FnResult {
+    let t0 = std::time::Instant::now();
+    let mut res = FnResult {
+        name: f.name.clone(),
+        kind: sig.kind,
+        sig: Some(sig.clone()),
+        error: None,
+        types: vec![None; f.instrs.len()],
+        reg_var: vec![],
+        loops: vec![],
+        fresh: 0,
+        nqueries: 0,
+        micros: 0,
+    };
+    let r = check_body(names, sig, f, scope, &mut res);
+    if let Err(e) = r {
+        res.error = Some(e);
+    }
+    res.micros = t0.elapsed().as_micros();
+    res
+}
+
+fn profile_sig(sig: &Sig) -> Result<(), String> {
+    if !sig.take.is_empty() || !sig.give.is_empty() {
+        return Err("'take' and 'give' are not in the AArch64 profile yet".into());
+    }
+    if sig.partial {
+        return Err("'partial' is not in the AArch64 profile yet".into());
+    }
+    if sig.frame.is_some() {
+        return Err("'frame' is not in the AArch64 profile yet".into());
+    }
+    for b in &sig.borrow {
+        if !matches!(b.kind, CapKind::Bytes { .. }) {
+            return Err("borrowed tokens are not in the AArch64 profile yet".into());
+        }
+        if b.out_fields.is_some() {
+            return Err("exit fields are not in the AArch64 profile yet".into());
+        }
+    }
+    Ok(())
+}
+
+fn check_body(names: &mut Names, sig: &Sig, f: &Func, scope: &Scope, res: &mut FnResult) -> F<()> {
+    let line0 = f.line;
+    if let Err(m) = profile_sig(sig) {
+        return Err(CheckError {
+            rule: Rule::Sig,
+            line: sig.line,
+            msg: m,
+            callee: None,
+        });
+    }
+    let n = f.instrs.len();
+    // entry values of the kept registers
+    let reg_var: Vec<(u8, Var)> = KEPT
+        .iter()
+        .map(|r| {
+            (
+                *r,
+                names.fresh(&format!("{}₀", Target::Aarch64.reg_name(Reg(*r)))),
+            )
+        })
+        .collect();
+    res.reg_var = reg_var.clone();
+    // annotations
+    let mut ann: BTreeMap<usize, Annotated> = BTreeMap::new();
+    for (ix, (inv, line)) in &f.invs {
+        let mut vs = Vec::new();
+        let (t, meas) = annot_ty(inv, scope, &reg_var, names, &mut vs).map_err(|m| CheckError {
+            rule: Rule::Syntax,
+            line: *line,
+            msg: m,
+            callee: None,
+        })?;
+        ann.insert(*ix, Annotated(t, meas, vs, *line, inv.is_loop));
+    }
+    // loops: an `inv` head and its last backward edge
+    let mut loops: Vec<Loop> = Vec::new();
+    for (k, p) in f.instrs.iter().enumerate() {
+        let tgt = match &p.ins {
+            Ins::Cbz { target, .. } | Ins::BCond { target, .. } | Ins::B { target } => target,
+            _ => continue,
+        };
+        let Label::Local(j) = tgt else { continue };
+        if *j > k {
+            continue;
+        }
+        match ann.get(j) {
+            Some(Annotated(_, meas, vs, line, true)) => {
+                let Some(m) = meas else {
+                    return Err(CheckError {
+                        rule: Rule::LoopDecreases,
+                        line: *line,
+                        msg: "a loop needs 'decreases' (the profile has no partial functions)"
+                            .into(),
+                        callee: None,
+                    });
+                };
+                match loops.iter_mut().find(|l| l.head == *j) {
+                    Some(l) => l.last = l.last.max(k),
+                    None => loops.push(Loop {
+                        head: *j,
+                        last: k,
+                        vars: vs.clone(),
+                        meas: m.clone(),
+                    }),
+                }
+            }
+            _ => {
+                return Err(CheckError {
+                    rule: Rule::LoopInv,
+                    line: p.line,
+                    msg: "a backward branch goes to a point without a loop invariant ('inv')"
+                        .into(),
+                    callee: None,
+                });
+            }
+        }
+    }
+    loops.sort_by_key(|l| l.head);
+    for w in loops.windows(2) {
+        if w[1].head <= w[0].last {
+            let line = f.instrs[w[1].head].line;
+            return Err(CheckError {
+                rule: Rule::LoopInv,
+                line,
+                msg: "nested loops are not in the AArch64 profile yet".into(),
+                callee: None,
+            });
+        }
+    }
+    // the numbering: every variable so far is below `fresh`
+    let fresh = names.len() as u32;
+    res.fresh = fresh;
+    res.loops = loops.clone();
+    let caps = sig.borrow.clone();
+    let mut ck = Ck {
+        names,
+        sig,
+        f,
+        caps,
+        fresh,
+        nqueries: 0,
+    };
+    // the entry type
+    let mut init = Ty::default();
+    for (r, e) in &sig.ins {
+        init.regs.insert(r.0, e.clone());
+    }
+    for (r, x) in &reg_var {
+        init.regs.entry(*r).or_insert(Lin::var(*x));
+    }
+    init.facts
+        .extend(sig.pre.iter().cloned().flat_map(Formula::conjuncts));
+    let spv = Lin::var(reg_var.iter().find(|p| p.0 == 31).unwrap().1);
+    init.facts.push(Formula::Ge(spv.clone()));
+    init.facts
+        .push(Formula::lt(&spv, &Lin::konst(TWO64)).unwrap());
+    init.facts.push(Formula::Dvd(16, spv.clone()));
+    init.facts
+        .push(Formula::le(&Lin::konst(sig.stack), &spv).unwrap());
+    if n == 0 {
+        return ck.err(Rule::Cfg, line0, "a function with no instructions");
+    }
+    let mut incoming: Vec<Vec<Ty>> = vec![vec![]; n];
+    incoming[0].push(init);
+    let mut back: Vec<(usize, usize, Ty)> = Vec::new();
+    for k in 0..n {
+        let line = f.instrs[k].line;
+        let ty = if let Some(Annotated(t, _, vs, aline, _)) = ann.get(&k).cloned() {
+            for s in &incoming[k] {
+                let th = ck.instantiate(s, &t, &vs);
+                if let Err(m) = ck.sub(s, &th, &t) {
+                    return ck.err(
+                        Rule::LoopInv,
+                        aline,
+                        format!("the invariant does not hold on entry: {m}"),
+                    );
+                }
+            }
+            Some(t)
+        } else if incoming[k].is_empty() {
+            None
+        } else if incoming[k].len() == 1 {
+            Some(incoming[k][0].clone())
+        } else {
+            Some(join(&incoming[k]))
+        };
+        res.types[k] = ty.clone();
+        let Some(s) = ty else { continue };
+        match ck.step(k, &s)? {
+            None => ret_check(&mut ck, &s, &reg_var, line)?,
+            Some(outs) => {
+                for (j, t) in outs {
+                    if j >= n {
+                        return ck.err(
+                            Rule::Cfg,
+                            line,
+                            "control falls off the end of the function",
+                        );
+                    }
+                    if j <= k {
+                        back.push((k, j, t));
+                    } else {
+                        incoming[j].push(t);
+                    }
+                }
+            }
+        }
+    }
+    // backward edges: the invariant again, and the measure
+    for (k, j, s) in back {
+        let line = f.instrs[k].line;
+        let Annotated(t, meas, vs, aline, _) = ann.get(&j).cloned().unwrap();
+        let th = ck.instantiate(&s, &t, &vs);
+        if let Err(m) = ck.sub(&s, &th, &t) {
+            return ck.err(
+                Rule::LoopInv,
+                aline,
+                format!("the invariant does not hold after an iteration: {m}"),
+            );
+        }
+        let m = meas.unwrap();
+        let mt = m.subst_all(&th).unwrap_or_default();
+        if !ck.ent(&s, &Formula::Ge(m.clone())) {
+            return ck.err(
+                Rule::LoopDecreases,
+                line,
+                format!("the measure {} may be negative", ck.show(&m)),
+            );
+        }
+        if !ck.ent(&s, &Formula::lt(&mt, &m).unwrap_or(Formula::False)) {
+            return ck.err(
+                Rule::LoopDecreases,
+                line,
+                format!(
+                    "the measure {} does not decrease (next: {})",
+                    ck.show(&m),
+                    ck.show(&mt)
+                ),
+            );
+        }
+    }
+    res.nqueries = ck.nqueries;
+    Ok(())
+}
+
+/// The return: the kept registers hold their entry values, the `out` registers and the exit
+/// constraint hold (the Lean `retOk`).
+fn ret_check(ck: &mut Ck, s: &Ty, reg_var: &[(u8, Var)], line: usize) -> F<()> {
+    for (r, x) in reg_var {
+        let ok = match s.regs.get(r) {
+            Some(e) => ck.ent_eqmod(s, e, &Lin::var(*x)),
+            None => false,
+        };
+        if !ok {
+            return ck.err(
+                Rule::RetPreserved,
+                line,
+                format!(
+                    "{} is not its entry value",
+                    Target::Aarch64.reg_name(Reg(*r))
+                ),
+            );
+        }
+    }
+    let sig = ck.sig;
+    let mut target = Ty::default();
+    for (r, e) in &sig.outs {
+        target.regs.insert(r.0, e.clone());
+    }
+    let th = ck.instantiate(s, &target, &sig.out_vars);
+    if let Err(m) = ck.sub(s, &th, &target) {
+        return ck.err(Rule::RetOut, line, m);
+    }
+    for p in &sig.post {
+        let q = p
+            .map_lin(&mut |e| e.subst_all(&th))
+            .unwrap_or(Formula::False);
+        if !ck.ent(s, &q) {
+            return ck.err(
+                Rule::RetOut,
+                line,
+                format!("the exit constraint {} does not hold", q.display(ck.names)),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Checks every function of the file that has a signature.
+pub fn check_program(prog: &Program) -> Report {
+    let mut names = Names::default();
+    let mut global = Vec::new();
+    let mut sigs: BTreeMap<String, Sig> = BTreeMap::new();
+    for (s, line) in &prog.sigs {
+        match sig::resolve_for(s, *line, &mut names, &Scope::new(), Target::Aarch64) {
+            Ok(g) => {
+                sigs.insert(g.name.clone(), g);
+            }
+            Err(m) => global.push(CheckError {
+                rule: Rule::Sig,
+                line: *line,
+                msg: m,
+                callee: None,
+            }),
+        }
+    }
+    let mut funcs = Vec::new();
+    for f in &prog.funcs {
+        let Some(sig) = sigs.get(&f.name).cloned() else {
+            continue;
+        };
+        if sig.kind != FnKind::Safe {
+            funcs.push(FnResult {
+                name: f.name.clone(),
+                kind: sig.kind,
+                sig: Some(sig),
+                error: None,
+                types: vec![],
+                reg_var: vec![],
+                loops: vec![],
+                fresh: 0,
+                nqueries: 0,
+                micros: 0,
+            });
+            continue;
+        }
+        // the signature's names, for the annotations
+        let mut scope = Scope::new();
+        for (v, n) in &sig.src_names {
+            scope.insert(n.clone(), *v);
+        }
+        funcs.push(check_fn(&mut names, &sig, f, &scope));
+    }
+    for (name, s) in &sigs {
+        if s.kind == FnKind::Safe && !prog.funcs.iter().any(|f| &f.name == name) {
+            global.push(CheckError {
+                rule: Rule::Sig,
+                line: s.line,
+                msg: format!("signature for '{name}', which the file does not define"),
+                callee: None,
+            });
+        }
+    }
+    Report {
+        global,
+        funcs,
+        names,
+    }
+}

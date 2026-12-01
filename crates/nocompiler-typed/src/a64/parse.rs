@@ -1,0 +1,805 @@
+//! Typed AArch64 assembly text: labels, `#:` annotations (the same grammar as RISC-V, with
+//! A64 register names), directives, and the instructions of the profile.
+//!
+//! Comments are `//`. An annotation is the text after `#:`; A64 immediates (`#8`, `#-1`,
+//! `#0x10`) never start with `#:`, so the two cannot be confused. Each instruction is one
+//! 32-bit word; the checker's point `k` is the `k`-th word of the function.
+
+use crate::syntax::{Annot, SInv, SSig, parse_annot_for};
+use crate::target::Target;
+use std::collections::BTreeMap;
+
+/// A general-purpose register operand: x0 to x30, sp, or the zero register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum XReg {
+    X(u8),
+    Sp,
+    Zr,
+}
+
+impl XReg {
+    /// The register's number in signatures and types (x0 to x30, sp = 31); `None` for xzr.
+    pub fn num(self) -> Option<u8> {
+        match self {
+            XReg::X(n) => Some(n),
+            XReg::Sp => Some(31),
+            XReg::Zr => None,
+        }
+    }
+    pub fn name(self) -> String {
+        match self {
+            XReg::X(n) => format!("x{n}"),
+            XReg::Sp => "sp".into(),
+            XReg::Zr => "xzr".into(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddSubOp {
+    Add,
+    Adds,
+    Sub,
+    Subs,
+}
+
+impl AddSubOp {
+    pub fn is_sub(self) -> bool {
+        matches!(self, AddSubOp::Sub | AddSubOp::Subs)
+    }
+    pub fn sets_flags(self) -> bool {
+        matches!(self, AddSubOp::Adds | AddSubOp::Subs)
+    }
+    pub fn lean(self) -> &'static str {
+        match self {
+            AddSubOp::Add => ".ADD",
+            AddSubOp::Adds => ".ADDS",
+            AddSubOp::Sub => ".SUB",
+            AddSubOp::Subs => ".SUBS",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cond {
+    Eq,
+    Ne,
+    Cs,
+    Cc,
+    Mi,
+    Pl,
+    Vs,
+    Vc,
+    Hi,
+    Ls,
+    Ge,
+    Lt,
+    Gt,
+    Le,
+    Al,
+}
+
+impl Cond {
+    fn parse(s: &str) -> Option<Cond> {
+        Some(match s {
+            "eq" => Cond::Eq,
+            "ne" => Cond::Ne,
+            "cs" | "hs" => Cond::Cs,
+            "cc" | "lo" => Cond::Cc,
+            "mi" => Cond::Mi,
+            "pl" => Cond::Pl,
+            "vs" => Cond::Vs,
+            "vc" => Cond::Vc,
+            "hi" => Cond::Hi,
+            "ls" => Cond::Ls,
+            "ge" => Cond::Ge,
+            "lt" => Cond::Lt,
+            "gt" => Cond::Gt,
+            "le" => Cond::Le,
+            "al" => Cond::Al,
+            _ => return None,
+        })
+    }
+}
+
+/// A 64-bit load's address: `[xn, #off]`, `[xn, #off]!` (pre-index), `[xn], #off` (post-index).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Addr {
+    Offset(XReg, i64),
+    Pre(XReg, i64),
+    Post(XReg, i64),
+}
+
+/// A branch target: an instruction index of the function (filled in by `group`) or a label
+/// not yet resolved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Label {
+    Local(usize),
+    Name(String),
+}
+
+/// One instruction, in the shape of the Lean checker's rules (NoCompiler/A64/Check.lean).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ins {
+    /// `movz xd, #imm, lsl #hw` (also `mov xd, #imm`).
+    Movz {
+        rd: XReg,
+        imm: u16,
+        hw: u32,
+    },
+    /// `mov xd, xm`: `orr xd, xzr, xm`.
+    Mov {
+        rd: XReg,
+        rm: XReg,
+    },
+    /// `add`/`adds`/`sub`/`subs xd, xn, xm, lsl #k` (also `cmp`, `cmn`, `neg`).
+    AddSubReg {
+        op: AddSubOp,
+        rd: XReg,
+        rn: XReg,
+        rm: XReg,
+        lsl: u32,
+    },
+    /// `add`/`adds`/`sub`/`subs xd, xn, #imm{, lsl #12}` (also `cmp`, `cmn`, `mov` to or from
+    /// sp).
+    AddSubImm {
+        op: AddSubOp,
+        rd: XReg,
+        rn: XReg,
+        imm: u32,
+        sh: bool,
+    },
+    Cbz {
+        nz: bool,
+        rt: XReg,
+        target: Label,
+    },
+    BCond {
+        cond: Cond,
+        target: Label,
+    },
+    B {
+        target: Label,
+    },
+    /// `ldr xt, …` (and `ldur`).
+    Ldr {
+        rt: XReg,
+        addr: Addr,
+    },
+    Ret {
+        rn: XReg,
+    },
+    /// Outside the profile: kept so the checker can say which instruction it is.
+    Other {
+        mnemonic: String,
+    },
+}
+
+impl Ins {
+    pub fn target_mut(&mut self) -> Option<&mut Label> {
+        match self {
+            Ins::Cbz { target, .. } | Ins::BCond { target, .. } | Ins::B { target } => Some(target),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PIns {
+    pub ins: Ins,
+    pub line: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct Func {
+    pub name: String,
+    pub line: usize,
+    pub instrs: Vec<PIns>,
+    pub labels: BTreeMap<String, usize>,
+    /// `inv` / `join` annotations by instruction index, with their source line.
+    pub invs: BTreeMap<usize, (SInv, usize)>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Program {
+    pub sigs: Vec<(SSig, usize)>,
+    pub funcs: Vec<Func>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ParseError {
+    pub line: usize,
+    pub msg: String,
+}
+
+const START_KW: &[&str] = &["fn", "unsafe", "extern", "partial", "inv", "join", "with"];
+
+struct Line<'a> {
+    no: usize,
+    labels: Vec<&'a str>,
+    code: &'a str,
+    annot: Option<&'a str>,
+}
+
+fn split_line(no: usize, raw: &str) -> Line<'_> {
+    let (body, annot) = match raw.find("#:") {
+        Some(i) => (&raw[..i], Some(raw[i + 2..].trim())),
+        None => (raw, None),
+    };
+    let body = match body.find("//") {
+        Some(i) => &body[..i],
+        None => body,
+    };
+    let mut rest = body.trim();
+    let mut labels = Vec::new();
+    while let Some(i) = rest.find(':') {
+        let cand = rest[..i].trim();
+        if !cand.is_empty()
+            && !cand.contains(char::is_whitespace)
+            && cand
+                .chars()
+                .all(|c| c.is_alphanumeric() || "._$".contains(c))
+        {
+            labels.push(cand);
+            rest = rest[i + 1..].trim();
+        } else {
+            break;
+        }
+    }
+    Line {
+        no,
+        labels,
+        code: rest,
+        annot,
+    }
+}
+
+fn first_word(s: &str) -> &str {
+    s.split(|c: char| c.is_whitespace() || "[(,:".contains(c))
+        .next()
+        .unwrap_or("")
+}
+
+enum Item {
+    Label(String, usize),
+    Ins(PIns),
+    Inv(SInv, usize),
+}
+
+/// Parses a typed AArch64 file.
+pub fn parse(src: &str) -> Result<Program, ParseError> {
+    let lines: Vec<Line> = src
+        .lines()
+        .enumerate()
+        .map(|(i, l)| split_line(i + 1, l))
+        .collect();
+    let mut prog = Program::default();
+    let mut items = Vec::new();
+    let mut in_text = true;
+    let mut i = 0;
+    while i < lines.len() {
+        let l = &lines[i];
+        if in_text {
+            for lab in &l.labels {
+                items.push(Item::Label(lab.to_string(), l.no));
+            }
+        }
+        let mut next = i + 1;
+        if let Some(a) = l.annot {
+            let mut text = a.to_string();
+            while next < lines.len() {
+                let n = &lines[next];
+                match n.annot {
+                    Some(t)
+                        if n.labels.is_empty()
+                            && n.code.is_empty()
+                            && !START_KW.contains(&first_word(t)) =>
+                    {
+                        text.push(' ');
+                        text.push_str(t);
+                        next += 1;
+                    }
+                    _ => break,
+                }
+            }
+            if !text.trim().is_empty() {
+                let ann = parse_annot_for(&text, Target::Aarch64)
+                    .map_err(|m| ParseError { line: l.no, msg: m })?;
+                match ann {
+                    Annot::Sig(s) => prog.sigs.push((s, l.no)),
+                    Annot::Inv(v) => items.push(Item::Inv(v, l.no)),
+                    Annot::With(_) => {
+                        return Err(ParseError {
+                            line: l.no,
+                            msg: "'with' hints are not supported for AArch64 yet".into(),
+                        });
+                    }
+                }
+            }
+        }
+        handle_code(l, &mut in_text, &mut items)?;
+        i = next;
+    }
+    group(prog, items)
+}
+
+fn handle_code(l: &Line, in_text: &mut bool, items: &mut Vec<Item>) -> Result<(), ParseError> {
+    let code = l.code;
+    if code.is_empty() {
+        return Ok(());
+    }
+    if let Some(d) = code.strip_prefix('.') {
+        let name = first_word(d);
+        let args = d[name.len()..].trim();
+        match name {
+            "text" => *in_text = true,
+            "data" | "bss" => *in_text = false,
+            "section" => {
+                let sec = args.split(',').next().unwrap_or("").trim();
+                *in_text = sec.starts_with(".text");
+            }
+            "globl" | "global" | "local" | "weak" | "hidden" | "type" | "size" | "file"
+            | "ident" | "addrsig" | "addrsig_sym" | "p2align" | "align" | "balign" | "arch"
+            | "cpu" | "variant_pcs" => {}
+            n if n.starts_with("cfi_") => {}
+            _ if !*in_text => {}
+            other => {
+                return Err(ParseError {
+                    line: l.no,
+                    msg: format!("directive .{other} in a code section is not supported"),
+                });
+            }
+        }
+        return Ok(());
+    }
+    if !*in_text {
+        return Ok(());
+    }
+    let ins = parse_ins(code).map_err(|m| ParseError { line: l.no, msg: m })?;
+    items.push(Item::Ins(PIns { ins, line: l.no }));
+    Ok(())
+}
+
+fn group(mut prog: Program, items: Vec<Item>) -> Result<Program, ParseError> {
+    let mut cur: Option<Func> = None;
+    let mut pending_inv: Option<(SInv, usize)> = None;
+    for it in items {
+        match it {
+            Item::Label(name, line) => {
+                if name.starts_with(".L") {
+                    let f = cur.as_mut().ok_or(ParseError {
+                        line,
+                        msg: format!("local label {name} outside a function"),
+                    })?;
+                    f.labels.insert(name, f.instrs.len());
+                } else {
+                    if let Some(f) = cur.take() {
+                        prog.funcs.push(f);
+                    }
+                    cur = Some(Func {
+                        name,
+                        line,
+                        instrs: vec![],
+                        labels: BTreeMap::new(),
+                        invs: BTreeMap::new(),
+                    });
+                }
+            }
+            Item::Inv(v, line) => pending_inv = Some((v, line)),
+            Item::Ins(p) => {
+                let f = cur.as_mut().ok_or(ParseError {
+                    line: p.line,
+                    msg: "instruction outside a function".into(),
+                })?;
+                if let Some(v) = pending_inv.take() {
+                    f.invs.insert(f.instrs.len(), v);
+                }
+                f.instrs.push(p);
+            }
+        }
+    }
+    if let Some(f) = cur.take() {
+        prog.funcs.push(f);
+    }
+    for f in &mut prog.funcs {
+        let labels = f.labels.clone();
+        for p in &mut f.instrs {
+            if let Some(t) = p.ins.target_mut()
+                && let Label::Name(n) = t
+            {
+                match labels.get(n.as_str()) {
+                    Some(&ix) => *t = Label::Local(ix),
+                    None => {
+                        return Err(ParseError {
+                            line: p.line,
+                            msg: format!("branch to '{n}', which is not a label of {}", f.name),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    Ok(prog)
+}
+
+/// Splits operands at top-level commas (not inside `[...]`).
+fn operands(rest: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut cur = String::new();
+    for c in rest.chars() {
+        match c {
+            '[' => {
+                depth += 1;
+                cur.push(c)
+            }
+            ']' => {
+                depth -= 1;
+                cur.push(c)
+            }
+            ',' if depth == 0 => out.push(std::mem::take(&mut cur).trim().to_string()),
+            _ => cur.push(c),
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur.trim().to_string());
+    }
+    out
+}
+
+fn xreg(s: &str) -> Option<XReg> {
+    match s {
+        "sp" => Some(XReg::Sp),
+        "xzr" => Some(XReg::Zr),
+        "lr" => Some(XReg::X(30)),
+        "fp" => Some(XReg::X(29)),
+        _ => {
+            let n: u8 = s.strip_prefix('x')?.parse().ok()?;
+            (n < 31).then_some(XReg::X(n))
+        }
+    }
+}
+
+fn imm(s: &str) -> Option<i64> {
+    let t = s.trim().strip_prefix('#')?.trim();
+    let (neg, t) = match t.strip_prefix('-') {
+        Some(t) => (true, t),
+        None => (false, t),
+    };
+    let v = if let Some(h) = t.strip_prefix("0x") {
+        i64::from_str_radix(h, 16)
+            .ok()
+            .or_else(|| u64::from_str_radix(h, 16).ok().map(|u| u as i64))?
+    } else {
+        t.parse::<i64>().ok()?
+    };
+    Some(if neg { v.wrapping_neg() } else { v })
+}
+
+/// `lsl #k`.
+fn lsl(s: &str) -> Option<u32> {
+    let t = s.trim().strip_prefix("lsl")?;
+    u32::try_from(imm(t)?).ok()
+}
+
+fn label(s: &str) -> Label {
+    Label::Name(s.trim().to_string())
+}
+
+fn addr(ops: &[String]) -> Option<Addr> {
+    let m = ops.first()?;
+    let (inner, pre) = match m.strip_suffix('!') {
+        Some(t) => (t, true),
+        None => (m.as_str(), false),
+    };
+    let inner = inner.trim().strip_prefix('[')?.strip_suffix(']')?;
+    let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+    let base = xreg(parts.first()?)?;
+    let off = match parts.get(1) {
+        Some(o) => imm(o)?,
+        None => 0,
+    };
+    if parts.len() > 2 {
+        return None;
+    }
+    match (ops.len(), pre) {
+        (1, false) => Some(Addr::Offset(base, off)),
+        (1, true) if parts.len() == 2 => Some(Addr::Pre(base, off)),
+        (2, false) if parts.len() == 1 => Some(Addr::Post(base, imm(&ops[1])?)),
+        _ => None,
+    }
+}
+
+/// The 16-bit chunk and shift of a `mov xd, #imm` that `movz` encodes.
+fn movz_of(v: i64) -> Option<(u16, u32)> {
+    let u = v as u64;
+    if u == 0 {
+        return Some((0, 0));
+    }
+    (0..4u32).find_map(|k| {
+        let sh = 16 * k;
+        (u & !(0xffffu64 << sh) == 0).then(|| (((u >> sh) & 0xffff) as u16, sh))
+    })
+}
+
+/// One instruction. Anything this parser does not recognise is `Ins::Other`, so that the
+/// checker can reject it as outside the profile with its name; only text that is not an
+/// instruction at all is a parse error.
+pub fn parse_ins(code: &str) -> Result<Ins, String> {
+    let (mn, rest) = match code.find(char::is_whitespace) {
+        Some(i) => (&code[..i], code[i..].trim()),
+        None => (code, ""),
+    };
+    let mn = mn.to_ascii_lowercase();
+    let ops = operands(rest);
+    let other = || Ins::Other {
+        mnemonic: mn.clone(),
+    };
+    let r = |k: usize| ops.get(k).and_then(|s| xreg(s));
+    let n = ops.len();
+    let addsub = |op: AddSubOp, rd: XReg, rn: XReg, rest: &[String]| -> Option<Ins> {
+        match rest {
+            [m] if m.starts_with('#') => {
+                let v = imm(m)?;
+                (0..4096).contains(&v).then_some(Ins::AddSubImm {
+                    op,
+                    rd,
+                    rn,
+                    imm: v as u32,
+                    sh: false,
+                })
+            }
+            [m, s] if m.starts_with('#') => {
+                let v = imm(m)?;
+                (lsl(s)? == 12 && (0..4096).contains(&v)).then_some(Ins::AddSubImm {
+                    op,
+                    rd,
+                    rn,
+                    imm: v as u32,
+                    sh: true,
+                })
+            }
+            // the shifted-register form: neither operand is sp (with sp it is the extended form)
+            [m] => {
+                let rm = xreg(m)?;
+                (rd != XReg::Sp && rn != XReg::Sp && rm != XReg::Sp).then_some(Ins::AddSubReg {
+                    op,
+                    rd,
+                    rn,
+                    rm,
+                    lsl: 0,
+                })
+            }
+            [m, s] => {
+                let rm = xreg(m)?;
+                let k = lsl(s)?;
+                (k < 64 && rd != XReg::Sp && rn != XReg::Sp && rm != XReg::Sp).then_some(
+                    Ins::AddSubReg {
+                        op,
+                        rd,
+                        rn,
+                        rm,
+                        lsl: k,
+                    },
+                )
+            }
+            _ => None,
+        }
+    };
+    let parsed: Option<Ins> = match mn.as_str() {
+        "add" | "adds" | "sub" | "subs" if n >= 3 => {
+            let op = match mn.as_str() {
+                "add" => AddSubOp::Add,
+                "adds" => AddSubOp::Adds,
+                "sub" => AddSubOp::Sub,
+                _ => AddSubOp::Subs,
+            };
+            // the flag-setting forms write xzr where the encoding has 31
+            match (r(0), r(1)) {
+                (Some(rd), Some(rn)) => addsub(op, rd, rn, &ops[2..]),
+                _ => None,
+            }
+        }
+        "cmp" | "cmn" if n >= 2 => {
+            let op = if mn == "cmp" {
+                AddSubOp::Subs
+            } else {
+                AddSubOp::Adds
+            };
+            r(0).and_then(|rn| addsub(op, XReg::Zr, rn, &ops[1..]))
+        }
+        "neg" | "negs" if n == 2 => {
+            let op = if mn == "neg" {
+                AddSubOp::Sub
+            } else {
+                AddSubOp::Subs
+            };
+            match (r(0), r(1)) {
+                (Some(rd), Some(rm)) if rm != XReg::Sp && rd != XReg::Sp => Some(Ins::AddSubReg {
+                    op,
+                    rd,
+                    rn: XReg::Zr,
+                    rm,
+                    lsl: 0,
+                }),
+                _ => None,
+            }
+        }
+        "mov" if n == 2 => {
+            if ops[1].starts_with('#') {
+                match (r(0), imm(&ops[1]).and_then(movz_of)) {
+                    (Some(rd), Some((imm, hw))) if rd != XReg::Sp => {
+                        Some(Ins::Movz { rd, imm, hw })
+                    }
+                    _ => None,
+                }
+            } else {
+                match (r(0), r(1)) {
+                    // to or from sp: `add xd, xn, #0`
+                    (Some(rd), Some(rm)) if rd == XReg::Sp || rm == XReg::Sp => {
+                        Some(Ins::AddSubImm {
+                            op: AddSubOp::Add,
+                            rd,
+                            rn: rm,
+                            imm: 0,
+                            sh: false,
+                        })
+                    }
+                    (Some(rd), Some(rm)) => Some(Ins::Mov { rd, rm }),
+                    _ => None,
+                }
+            }
+        }
+        "movz" if n >= 2 => {
+            let hw = match ops.get(2) {
+                Some(s) => lsl(s),
+                None => Some(0),
+            };
+            match (r(0), imm(&ops[1]), hw) {
+                (Some(rd), Some(v), Some(hw))
+                    if rd != XReg::Sp && (0..65536).contains(&v) && hw % 16 == 0 && hw < 64 =>
+                {
+                    Some(Ins::Movz {
+                        rd,
+                        imm: v as u16,
+                        hw,
+                    })
+                }
+                _ => None,
+            }
+        }
+        "cbz" | "cbnz" if n == 2 => r(0).map(|rt| Ins::Cbz {
+            nz: mn == "cbnz",
+            rt,
+            target: label(&ops[1]),
+        }),
+        "b" if n == 1 => Some(Ins::B {
+            target: label(&ops[0]),
+        }),
+        m if m.starts_with("b.") && n == 1 => Cond::parse(&m[2..]).map(|cond| Ins::BCond {
+            cond,
+            target: label(&ops[0]),
+        }),
+        "ldr" | "ldur" if n >= 2 => match (r(0), addr(&ops[1..])) {
+            (Some(rt), Some(a)) if rt != XReg::Sp && rt != XReg::Zr => {
+                Some(Ins::Ldr { rt, addr: a })
+            }
+            _ => None,
+        },
+        "ret" => match n {
+            0 => Some(Ins::Ret { rn: XReg::X(30) }),
+            1 => r(0).map(|rn| Ins::Ret { rn }),
+            _ => None,
+        },
+        _ => None,
+    };
+    Ok(parsed.unwrap_or_else(other))
+}
+
+/// The numbering signatures use for an operand register, for messages.
+pub fn reg_num_name(n: u8) -> &'static str {
+    Target::Aarch64.reg_name(crate::isa::Reg(n))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instructions() {
+        assert_eq!(
+            parse_ins("ldr x3, [x0], #8").unwrap(),
+            Ins::Ldr {
+                rt: XReg::X(3),
+                addr: Addr::Post(XReg::X(0), 8)
+            }
+        );
+        assert_eq!(
+            parse_ins("ldr x3, [x0, #8]!").unwrap(),
+            Ins::Ldr {
+                rt: XReg::X(3),
+                addr: Addr::Pre(XReg::X(0), 8)
+            }
+        );
+        assert_eq!(
+            parse_ins("ldr x3, [x0]").unwrap(),
+            Ins::Ldr {
+                rt: XReg::X(3),
+                addr: Addr::Offset(XReg::X(0), 0)
+            }
+        );
+        assert_eq!(
+            parse_ins("subs x1, x1, #1").unwrap(),
+            Ins::AddSubImm {
+                op: AddSubOp::Subs,
+                rd: XReg::X(1),
+                rn: XReg::X(1),
+                imm: 1,
+                sh: false
+            }
+        );
+        assert_eq!(
+            parse_ins("cmp x1, #4").unwrap(),
+            Ins::AddSubImm {
+                op: AddSubOp::Subs,
+                rd: XReg::Zr,
+                rn: XReg::X(1),
+                imm: 4,
+                sh: false
+            }
+        );
+        assert_eq!(
+            parse_ins("add x9, x0, x9, lsl #3").unwrap(),
+            Ins::AddSubReg {
+                op: AddSubOp::Add,
+                rd: XReg::X(9),
+                rn: XReg::X(0),
+                rm: XReg::X(9),
+                lsl: 3
+            }
+        );
+        assert_eq!(
+            parse_ins("mov x2, #0").unwrap(),
+            Ins::Movz {
+                rd: XReg::X(2),
+                imm: 0,
+                hw: 0
+            }
+        );
+        assert_eq!(
+            parse_ins("mov x8, xzr").unwrap(),
+            Ins::Mov {
+                rd: XReg::X(8),
+                rm: XReg::Zr
+            }
+        );
+        assert_eq!(parse_ins("ret").unwrap(), Ins::Ret { rn: XReg::X(30) });
+        assert!(matches!(
+            parse_ins("mov w0, w8").unwrap(),
+            Ins::Other { .. }
+        ));
+        assert!(matches!(
+            parse_ins("ldp q2, q3, [x8, #-16]").unwrap(),
+            Ins::Other { .. }
+        ));
+    }
+
+    #[test]
+    fn file() {
+        let src = "#: fn f [] in x0: int stack 0\n  .text\nf:\n  mov x1, #1 // one\n.L1:\n  #: inv [] x0: int\n  cbnz x0, .L1\n  ret\n";
+        let p = parse(src).unwrap();
+        assert_eq!(p.sigs.len(), 1);
+        assert_eq!(p.funcs.len(), 1);
+        let f = &p.funcs[0];
+        assert_eq!(f.instrs.len(), 3);
+        assert!(f.invs.contains_key(&1));
+        assert_eq!(
+            f.instrs[1].ins,
+            Ins::Cbz {
+                nz: true,
+                rt: XReg::X(0),
+                target: Label::Local(1)
+            }
+        );
+    }
+}

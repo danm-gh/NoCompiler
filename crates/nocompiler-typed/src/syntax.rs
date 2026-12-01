@@ -334,6 +334,7 @@ const KEYWORDS: &[&str] = &[
 struct P<'a> {
     t: &'a [Tok],
     i: usize,
+    target: crate::target::Target,
 }
 
 type R<T> = Result<T, String>;
@@ -565,7 +566,10 @@ impl<'a> P<'a> {
             Some(Tok::Ident(s)) => s.clone(),
             _ => return Err(format!("expected a register, found {}", self.here())),
         };
-        let reg = Reg::parse(&name).ok_or_else(|| format!("'{name}' is not a register"))?;
+        let reg = self
+            .target
+            .parse_reg(&name)
+            .ok_or_else(|| format!("'{name}' is not a register"))?;
         self.i += 1;
         self.expect_p(":")?;
         let ty = self.ident()?;
@@ -812,7 +816,7 @@ impl<'a> P<'a> {
             wher: vec![],
             decreases: None,
         };
-        if matches!(self.peek(), Some(Tok::Ident(s)) if Reg::parse(s).is_some()) {
+        if matches!(self.peek(), Some(Tok::Ident(s)) if self.target.parse_reg(s).is_some()) {
             inv.regs = self.list(|p| p.regty())?;
         }
         while self.peek().is_some() {
@@ -842,10 +846,19 @@ fn pow(b: i128, e: i128) -> R<i128> {
     b.checked_pow(e as u32).ok_or_else(ovf)
 }
 
-/// Parses one annotation (the text of a `#:` block, joined).
+/// Parses one annotation (the text of a `#:` block, joined), RISC-V register names.
 pub fn parse_annot(text: &str) -> R<Annot> {
+    parse_annot_for(text, crate::target::Target::Riscv64)
+}
+
+/// Parses one annotation with the register names of `target`.
+pub fn parse_annot_for(text: &str, target: crate::target::Target) -> R<Annot> {
     let toks = lex(text)?;
-    let mut p = P { t: &toks, i: 0 };
+    let mut p = P {
+        t: &toks,
+        i: 0,
+        target,
+    };
     let a = if p.peek_kw("inv") {
         p.i += 1;
         Annot::Inv(p.inv(true)?)

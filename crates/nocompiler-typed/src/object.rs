@@ -46,7 +46,16 @@ impl<'a> Elf<'a> {
         if d.get(0..4) != Some(b"\x7fELF") || d.get(4) != Some(&2) || d.get(5) != Some(&1) {
             return Err("not a little-endian ELF64 file".into());
         }
-        if u16_at(d, 0x12) != Some(243) {
+        // a linked image is read the same way for either target (its symbols and .text); the
+        // object comparison is RISC-V's
+        let machine = u16_at(d, 0x12);
+        let known = machine
+            .and_then(crate::target::Target::from_elf_machine)
+            .is_some();
+        if linked && !known {
+            return Err("not a RISC-V or AArch64 image".into());
+        }
+        if !linked && machine != Some(243) {
             return Err("not a RISC-V object".into());
         }
         let ty = u16_at(d, 0x10);
@@ -142,7 +151,7 @@ impl<'a> Elf<'a> {
     }
 }
 
-/// The addresses of the named symbols of a linked RISC-V ELF (for the export with
+/// The addresses of the named symbols of a linked RISC-V or AArch64 ELF (for the export with
 /// `--image`, export.md "Linked image"). Undefined symbols (section 0) are left out.
 pub fn symbol_addresses(bytes: &[u8]) -> Result<BTreeMap<String, u64>, String> {
     let elf = Elf::parse_kind(bytes, true)?;
@@ -179,7 +188,7 @@ pub fn symbol_sizes(bytes: &[u8]) -> Result<BTreeMap<String, u64>, String> {
     Ok(out)
 }
 
-/// The `.text` section of a linked RISC-V ELF: its address and its 32-bit words (the code
+/// The `.text` section of a linked RISC-V or AArch64 ELF: its address and its 32-bit words (the code
 /// image the Lean checker runs on).
 pub fn text_words(bytes: &[u8]) -> Result<(u64, Vec<u32>), String> {
     let elf = Elf::parse_kind(bytes, true)?;
