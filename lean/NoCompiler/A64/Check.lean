@@ -473,6 +473,34 @@ def wbTy (S : Ty) (base : Arm64.Reg) : Option IExpr → Ty
   | some e' => (write S base e').getD S
   | none => S
 
+/-- The capability a store of `n` bytes at `e` uses: held writable (exclusive), guard and range
+    entailed. -/
+def capForW (S : Ty) (e : IExpr) (n : Nat) : Bool :=
+  f.caps.any fun c => c.cap.exclusive && match c.cap.kind with
+    | .bytes b => f.ent S c.cap.guard && f.ent S (.le b.base e) &&
+        f.ent S (.le (e.add (.lit n)) (b.base.add b.len))
+    | .token _ => false
+
+/-- No capability's validity depends on the memory (bytes without fields, no tokens), so a
+    store keeps them all valid. -/
+def fieldless : Bool :=
+  f.caps.all fun c => match c.cap.kind with
+    | .bytes b => b.fields.isEmpty
+    | .token _ => false
+
+/-- A store (`str`, `strb`, `strh`, `stur…`): through x0 to x30, inside a writable capability; the
+    base's write-back as for loads. Not a store (`none`) or rejected (`some none`). -/
+def strSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (Option (List (Nat × Ty)))
+  | .str sz rt addr => some <|
+    match ldrAddr S (f.freshAt S) addr with
+    | some (base, e, wb, ds) =>
+      let S1 := S.addFacts ds
+      if f.capForW S1 e sz.bytes && f.fieldless && (wb.isNone || rt != base) then
+        some [(k + 1, wbTy S1 base wb)]
+      else none
+    | none => none
+  | _ => none
+
 /-- What condition `cond` says about the flags, as facts on the representatives of the operands
     (fresh `x` and `x + 1` when needed) and the condition itself: `(defs, p)` with the defs true
     and `p` holding exactly when the condition does. Unsigned and signed comparisons after a
@@ -601,10 +629,12 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
   | .condCompareReg .. | .condCompareImm .. => some [(k + 1, { S with flags := none })]
   | i => match valInfo S (f.freshAt S) (f.pcOf k) i with
     | some (rd, ds, e) => (write S rd e).map fun S' => [(k + 1, S'.addFacts ds)]
-    | none => if isNop i then some [(k + 1, S)] else match dpDest i with
-      | some (rd, fl) => (writeAny S rd (f.freshAt S)).map fun S' =>
-          [(k + 1, if fl then { S' with flags := none } else S')]
-      | none => none
+    | none => match f.strSuccs k S i with
+      | some r => r
+      | none => if isNop i then some [(k + 1, S)] else match dpDest i with
+        | some (rd, fl) => (writeAny S rd (f.freshAt S)).map fun S' =>
+            [(k + 1, if fl then { S' with flags := none } else S')]
+        | none => none
 
 /-- The exit, as the instantiation heuristic reads it (`heur`). -/
 def outHeur : STy :=

@@ -426,12 +426,17 @@ impl Ck<'_> {
                 }
             }
             Ins::B { target } => vec![(self.target(target), s.clone())],
-            Ins::Ldr {
-                rt,
-                addr,
-                bytes,
-                signed,
-            } => {
+            Ins::Ldr { .. } | Ins::Str { .. } => {
+                let (rt, addr, bytes, signed, store) = match &p.ins {
+                    Ins::Ldr {
+                        rt,
+                        addr,
+                        bytes,
+                        signed,
+                    } => (rt, addr, bytes, signed, false),
+                    Ins::Str { rt, addr, bytes } => (rt, addr, bytes, &false, true),
+                    _ => unreachable!(),
+                };
                 let unfollowed = || {
                     self.err(
                         Rule::MemBounds,
@@ -453,7 +458,7 @@ impl Ck<'_> {
                         Rule::MemBounds,
                         line,
                         format!(
-                            "a load through {} is not in the AArch64 profile yet (frames)",
+                            "an access through {} is not in the AArch64 profile yet (frames)",
                             base.name()
                         ),
                     );
@@ -535,7 +540,25 @@ impl Ck<'_> {
                     s_idx.facts.insert(n, p);
                 }
                 let s = &s_idx;
-                if !self.cap_for(s, &ea, *bytes as i128) {
+                if store {
+                    if !self.fieldless() {
+                        return self.err(
+                            Rule::Profile,
+                            line,
+                            "a store with a capability whose validity reads memory (fields, tokens) is not in the AArch64 profile yet",
+                        );
+                    }
+                    if !self.cap_for_w(s, &ea, *bytes as i128) {
+                        return self.err(
+                            Rule::MemBounds,
+                            line,
+                            format!(
+                                "the {bytes} bytes at {} are not inside a held writable capability",
+                                self.show(&ea)
+                            ),
+                        );
+                    }
+                } else if !self.cap_for(s, &ea, *bytes as i128) {
                     return self.err(
                         Rule::MemBounds,
                         line,
@@ -550,13 +573,16 @@ impl Ck<'_> {
                     return self.err(
                         Rule::Profile,
                         line,
-                        "a load with write-back into its own base register is unpredictable",
+                        "an access with write-back of its own base register is unpredictable",
                     );
                 }
                 let s1 = match wb {
                     Some(m) => self.write(s, base, m, line)?,
                     None => s.clone(),
                 };
+                if store {
+                    return Ok(Some(vec![(next, s1)]));
+                }
                 let x = self.fresh_at(s);
                 let bound = if *signed {
                     TWO64
@@ -894,6 +920,32 @@ impl Ck<'_> {
         Some((ds, p))
     }
 
+    /// The capabilities' validity reads no memory (bytes without fields, no tokens): stores
+    /// keep them valid (the Lean `fieldless`).
+    fn fieldless(&self) -> bool {
+        self.caps.iter().all(|c| match &c.kind {
+            CapKind::Bytes { fields, .. } => fields.is_empty(),
+            CapKind::Token(_) => false,
+        })
+    }
+
+    /// A writable (exclusive) capability holds the `n` bytes at `e` (the Lean `capForW`).
+    fn cap_for_w(&mut self, s: &Ty, e: &Lin, n: i128) -> bool {
+        let caps = self.caps.clone();
+        caps.iter().any(|c| match &c.kind {
+            CapKind::Bytes {
+                base, len, mode, ..
+            } if *mode == crate::syntax::Mode::Rw => {
+                let end = base.add(len).unwrap_or_default();
+                let hi = e.add_const(n).unwrap_or_default();
+                self.ent(s, &c.guard)
+                    && self.ent(s, &Formula::le(base, e).unwrap_or(Formula::False))
+                    && self.ent(s, &Formula::le(&hi, &end).unwrap_or(Formula::False))
+            }
+            _ => false,
+        })
+    }
+
     fn cap_for(&mut self, s: &Ty, e: &Lin, n: i128) -> bool {
         let caps = self.caps.clone();
         caps.iter().any(|c| match &c.kind {
@@ -1198,6 +1250,16 @@ fn needs(f: &Func, sig: &Sig, annotated: &BTreeMap<usize, Ty>) -> Vec<Need> {
                         Addr::RegExt => {}
                     }
                 }
+                Ins::Str { addr, .. } => match addr {
+                    Addr::Offset(b, _) | Addr::Pre(b, _) | Addr::Post(b, _) | Addr::Lo12(b, _) => {
+                        use_(&mut nd, *b)
+                    }
+                    Addr::Reg(b, i, _) | Addr::RegW(b, i, _, _) => {
+                        use_(&mut nd, *b);
+                        use_(&mut nd, *i);
+                    }
+                    Addr::RegExt => {}
+                },
                 Ins::Cbz { rt, .. } | Ins::Tbz { rt, .. } => use_(&mut nd, *rt),
                 Ins::BCond { .. } => nd.flags = true,
                 Ins::Ret { rn } => {
@@ -1635,6 +1697,10 @@ fn statics_for(
                 used.insert((at.clone(), p.line));
             }
             Ins::Ldr {
+                addr: Addr::Lo12(_, at),
+                ..
+            }
+            | Ins::Str {
                 addr: Addr::Lo12(_, at),
                 ..
             } => {

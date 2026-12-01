@@ -173,10 +173,12 @@ theorem Holds.writeBelow {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : 
 /-- The rule context at a valuation that differs only above `fresh`. -/
 theorem RuleCtx.congr {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι ι' : Val}
     (C : RuleCtx f E P s ι) (hι : ∀ x < f.fresh, ι' x = ι x) : RuleCtx f E P s ι' := by
-  refine ⟨C.struct, C.caps, fun c hc x hx => C.perm c hc x ?_, C.mapped⟩
   have hs := C.sigOk
-  exact ((cap_congr (T := E.T) (fun y hy =>
-    hι y (C.protLt y (param_protected (capVars_params hs c hc y hy))))).1 x).1 hx
+  have hfp : ∀ c ∈ f.caps, ∀ x, c.cap.fp ι' E.F x → c.cap.fp ι E.F x := fun c hc x hx =>
+    ((cap_congr (T := E.T) (fun y hy =>
+      hι y (C.protLt y (param_protected (capVars_params hs c hc y hy))))).1 x).1 hx
+  exact ⟨C.struct, C.caps, fun c hc x hx => C.perm c hc x (hfp c hc x hx), C.mapped,
+    fun c hc he x hx => C.permW c hc he x (hfp c hc x hx), C.mappedW⟩
 
 theorem Holds.dropFacts {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     {ps : List Constr} (h : Holds f E (S.addFacts ps) s ι) : Holds f E S s ι :=

@@ -298,6 +298,23 @@ Rust:
     超線形だった原因 (各点が前の全ロードの事実と和の式を持つ) が消え、点あたり 0.13 s 前後でほぼ線形。
     search モードの大きい N は指示どおり走らせていない。
 
+- 2026-12-01: **監査 A-6 (ストア)**。
+  - Lean: `Holds.mem : s.mem = E.s0.mem` を `MemOk` に置き換えた: 入口で読める/書けるバイトは今も読める/書ける、
+    能力は今のメモリで有効。上流の `write8` は権限を変えず lazyFree を落とすだけ (`MemMono`、`memMono_writeSized`)
+    なので、ストアで `MemOk` の前半は保たれる。後半は能力がメモリを読まないとき (フィールドなし、トークンなし:
+    `Fn.fieldless`) に保たれる (`valid_of_fieldless`)。`RuleCtx` に排他 (rw) 能力の書き込み許可 `permW`
+    (`perm_caps_w`: シグネチャの `writeRegions`) と `mappedW` を足した。
+  - ストア規則 `strSuccs`: アドレスはロードと同じ `ldrAddr`、`capForW` (排他能力の中)、`fieldless`、書き戻しの
+    基底と rt が同じなら拒否。結果の型は書き戻しだけ (メモリの値は追わない)。`str_sound` (`Sound/Store.lean`)。
+    `succs` の大きな `match` に腕を足すと `split` が重くなるので、既定規則の分岐の中に入れた (nop と同じ)。
+  - Rust: `Ins::Str` (str/strb/strh/stur…、`wzr`/`xzr` も)、`cap_for_w`、`fieldless`。`needs` はアドレスのレジスタだけ読む。
+  - 決定: フィールドつき能力がある関数のストアは当面 profile で拒否。理由: メモリの値を追わないので、フィールドの
+    バイトへの書き込みで能力の有効性が崩れないことを示せない。RISC-V の Inv のようにケイパビリティごとの状態を
+    持たせるのは A-7 (スタックのスロット) と合わせて行う。
+  - コーパス (clang 15 -O1 -fno-builtin、-O2 同一): 受理 o1_fill (ストアのループ)、o1_set (uxtw ストア)、
+    o1_copy (ro から rw へ)。拒否 neg_fill_ro (ro 借用へのストア)、neg_set_hi、neg_copy_short。3 つとも kernel 証明。
+  - 合計: 受理 36、拒否 39。
+
 ### 3.0 監査メモ (`.kiro/arm-audit-vs-riscv.md`) の事実確認 (2026-12-01)
 
 サイズ (A64 2535 行, Core 223, Typed 14840, Rel 10203, Rust a64 2494, check.rs 1040 対 4134) は正しい。誤り・古い項目:
@@ -329,10 +346,15 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 - (1) A-1 (済 cf2d8bd)、A-2 (済 cf2d8bd)、A-3 (済 e10e7e9)、A-4 (済 aca0ac3)、A-5 (済)。
   - `--certs` の事実の削減 (済)。
   - 候補 (A の範囲外だが -O1 で効く): `csel`/`csinc` の精密化 (条件の事実で選ぶ値を場合分け)。
-- (2) **次: A-6 ストア** (設計: `Holds.mem : s.mem = E.s0.mem` を「`Mapped` (読める/書ける) が保たれる」と
-  「能力が今のメモリで有効」に置き換える。上流の `write8` は権限を変えず lazyFree を落とすだけなので Mapped は保たれる。
-  ストア規則は rw 能力の中であることと、関数の能力がすべてフィールドなしであることを要求 (フィールドの値が
-  ストアで変わる場合は後回し)。`RuleCtx.perm` に rw 能力の書き込み許可を足す。)、A-7 フレーム、A-8 呼び出し。
+- (2) A-6 ストア (済)。**次: A-7 フレーム**、A-8 呼び出し。
+  - A-7 の設計 (未着手): (a) `write S .sp e` を許し、`sub/add sp, sp, #N` と sp を基底にした pre/post-index で sp の式を
+    `sp₀ ± 定数` で追う。`Holds.sp : s.sp = E.s0.sp` は外す (戻りの sp 一致は retOk の regVar で見ている)。
+    (b) スタック能力: `[sp₀ − stack, sp₀)` を暗黙の書き込み可能領域にする (`Spec.perm` の `stackRegion`。Pre で能力の
+    足跡とスタックは交わらない)。sp 基底のアクセスは 16 ∣ sp を entail (上流の `checkAddrSPAligned`)。
+    (c) `Ty.slots : List (Int × IExpr)`: `sp₀ + c` の 8 バイトの値。`Holds` に `read64` が式に合うことを足す。スタックへの
+    ストアは重なるスロットを消して足す、ロードは同じスロットなら値、それ以外は未知。能力へのストアはスタックと
+    交わらないのでスロットは残る (Pre)。(d) `stp`/`ldp` (2 レジスタ)。(e) 辺検査 (`edgeOk`) にスロットの部分型を足し、
+    export と Rust のレコードに slots を出す。-O0 の 4 バイトの局所変数は (c) を幅つきにして扱う。
 - (3) D-19〜22 と E (ツールと試験の同等化)。
 - (4) C 等価性 (設計 9: `Rel/` の AArch64 版、`Core.Run`/`Core.PartialEquiv`、ISA ごとの 1 命令記号実行と健全性、
   original/optimized の AArch64 バイナリで `nocompiler equiv` が通ること、nocompiler-rel の AArch64 テスト)。
@@ -340,7 +362,7 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 
 ## 3.3 再開の手順 (セッションが切れたらここから)
 
-- ブランチ `support-arm` (main から 28 コミット先行、未 push)。作業ツリーは clean (`.kiro/` は未追跡のまま)。
+- ブランチ `support-arm` (main から 29 コミット先行、未 push)。作業ツリーは clean (`.kiro/` は未追跡のまま)。
 - 確認コマンド:
   - `(cd lean && lake build)` (既定ターゲット。AArch64 部分は `NoCompiler.A64.*`, `Core.*`, `TypedTests.A64Sum`)
   - `CARGO_BUILD_JOBS=4 cargo test --release -p nocompiler-typed` (`corpus.rs` が `tests/typed/corpus/a64/` も検査、

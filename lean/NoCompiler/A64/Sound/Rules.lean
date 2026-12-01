@@ -115,6 +115,8 @@ structure RuleCtx (f : Fn) (E : Env) (P : Perm) (s : Arm64.State) (ι : Val) : P
   caps : E.CapsOk f
   perm : ∀ c ∈ f.caps, ∀ x, c.cap.fp ι E.F x → P.readable x
   mapped : ∀ x, P.readable x → s.mem.canRead x 1 = true
+  permW : ∀ c ∈ f.caps, c.cap.exclusive = true → ∀ x, c.cap.fp ι E.F x → P.writable x
+  mappedW : ∀ x, P.writable x → s.mem.canWrite x 1 = true
 
 theorem RuleCtx.sigOk {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
     (C : RuleCtx f E P s ι) : f.sigOk = true := (structOk_spec C.struct).1

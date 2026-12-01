@@ -386,6 +386,12 @@ pub enum Ins {
     B {
         target: Label,
     },
+    /// `str`/`strb`/`strh`/`stur…` (`rt` the zero register for `wzr`/`xzr`).
+    Str {
+        rt: XReg,
+        addr: Addr,
+        bytes: u8,
+    },
     /// `ldr xt, …` (and `ldur`).
     Ldr {
         rt: XReg,
@@ -1279,6 +1285,20 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
                     bytes,
                     signed,
                 }),
+                _ => None,
+            }
+        }
+        "str" | "stur" | "strb" | "sturb" | "strh" | "sturh" if n >= 2 => {
+            let base = mn.trim_start_matches("stur").trim_start_matches("str");
+            let wide = ops[0].starts_with('x');
+            let bytes = match base {
+                "b" => 1,
+                "h" => 2,
+                _ if wide => 8,
+                _ => 4,
+            };
+            match (any_reg(&ops[0]), addr(&ops[1..])) {
+                (Some(rt), Some(a)) if rt != XReg::Sp => Some(Ins::Str { rt, addr: a, bytes }),
                 _ => None,
             }
         }

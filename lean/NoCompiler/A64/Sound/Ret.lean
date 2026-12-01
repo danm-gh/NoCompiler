@@ -112,8 +112,6 @@ theorem ret_sound {f : Fn} (hst : f.structOk = true) {D : Dom} {T : TokEnv} {ιp
     simp only [Typed.Sig.entryCaps, ht, List.append_nil, List.mem_map] at hc
     obtain ⟨b, hbm, rfl⟩ := hc
     exact (hb b hbm).choose_spec.2.2
-  have hm : A64.mem (s.setPC (reg s Reg.x30)) = A64.mem s0 := by
-    unfold A64.mem; simp only [State.setPC, h.mem]; rfl
   refine ⟨ι', F, fun x hx => by simp [ι', hx], ?_, ?_, ?_, ?_, ?_, fun r hr _ => hr⟩
   · intro p hp
     have := ho p hp
@@ -134,8 +132,12 @@ theorem ret_sound {f : Fn} (hst : f.structOk = true) {D : Dom} {T : TokEnv} {ιp
       · simp [ι', hy])
   · intro c hc
     rw [exitCaps_eq hs] at hc
-    rw [hm]
-    exact ((cap_congr (fun y hy => (hparp y (hcv c hc y hy)).symm)).2 _).1 (hval c hc)
+    obtain ⟨c', hc', rfl⟩ := List.mem_map.1 ((caps_cap f).symm ▸ hc)
+    have hv := h.mem.caps c' hc'
+    refine ((cap_congr (fun y hy => ?_)).2 _).1 hv
+    have hy' := hcv _ hc y hy
+    rw [hparp y hy']
+    exact entryVal_param hn ιp s0 hy'
   · rw [exitCaps_eq hs]
     exact separated_congr (fun c hc x =>
       (cap_congr (T := T) (fun y hy => (hparp y (hcv c hc y hy)).symm)).1 x) hsep

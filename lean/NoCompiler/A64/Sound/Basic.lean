@@ -29,13 +29,21 @@ structure Env where
   s0 : Arm64.State
   ι0 : Val
 
+/-- What the memory keeps from the entry: every byte readable or writable on entry still is
+    (upstream's stores change no permission; they only clear `lazyFree`, which `canRead`
+    asks to be clear), and the capabilities are valid in it. -/
+structure MemOk (f : Fn) (E : Env) (m : Arm64.Memory) : Prop where
+  rd : ∀ a, E.s0.mem.canRead a 1 = true → m.canRead a 1 = true
+  wr : ∀ a, E.s0.mem.canWrite a 1 = true → m.canWrite a 1 = true
+  caps : ∀ c ∈ f.caps, c.cap.valid E.T E.ι0 E.F (fun a => m.read8 a)
+
 /-- The type `S` describes state `s` under valuation `ι`. -/
 structure Holds (f : Fn) (E : Env) (S : Ty) (s : Arm64.State) (ι : Val) : Prop where
   regs : ∀ p ∈ S.regs, HasInt ι (reg s p.1) p.2
   facts : ∀ p ∈ S.facts, p.holds ι
   flags : FlagsOk ι S.flags s
   prot : ∀ x ∈ f.protectedVars, ι x = E.ι0 x
-  mem : s.mem = E.s0.mem
+  mem : MemOk f E s.mem
   vregs : s.vregs = E.s0.vregs
   sp : s.sp = E.s0.sp
   run : s.status = .Running
@@ -106,6 +114,11 @@ theorem sigOk_spec {f : Fn} (h : f.sigOk = true) :
     · simp at this
   · have := hov y hy; simpa using this
 
+theorem caps_cap (f : Fn) : f.caps.map (·.cap) = f.sig.entryCaps := by
+  unfold Fn.caps
+  rw [List.map_map]
+  exact List.zipIdx_map_fst 0 _
+
 theorem caps_eq {f : Fn} (h : f.sig.take = []) :
     ∀ c ∈ f.caps, c.cap ∈ f.sig.borrow.map (·.cap) := by
   intro c hc
@@ -149,10 +162,8 @@ variable {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
 theorem caps (hs : f.sigOk = true) (hE : E.CapsOk f) (h : Holds f E S s ι) :
     ∀ c ∈ f.caps, c.cap.valid E.T ι E.F (A64.mem s) := by
   intro c hc
-  have hm : A64.mem s = A64.mem E.s0 := by unfold A64.mem; rw [h.mem]
-  rw [hm]
   exact ((cap_congr (fun y hy => (h.prot y (param_protected (capVars_params hs c hc y hy))).symm)).2 _).1
-    (hE c hc)
+    (h.mem.caps c hc)
 
 theorem hyps (hs : f.sigOk = true) (hE : E.CapsOk f) (h : Holds f E S s ι) :
     ∀ p ∈ (f.sty S).hyps, p.holds ι :=

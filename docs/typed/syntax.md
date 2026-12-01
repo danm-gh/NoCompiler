@@ -44,7 +44,10 @@ AArch64 (ARM_LOG.md, profile of 2026-12):
 - Every other general-purpose data-processing instruction (other logical operations and masks,
   register shifts, `sbfx`/`sxt*`, `bfi`, divide, conditional select, `ccmp`) is accepted with an
   unknown result.
-- Not yet: stores, frames (`sp` writes), calls, nested loops, SIMD/FP, system instructions.
+- Stores (`str`, `strb`, `strh`, `stur…`; the same addresses as loads): inside a `rw`
+  capability, when no capability of the function has fields (the memory is not tracked, so a
+  field could not be kept). Read-only capabilities reject stores (`mem-bounds`).
+- Not yet: frames (`sp` writes, `stp`/`ldp`), calls, nested loops, SIMD/FP, system instructions.
   These are rejected with the rule that names them (`profile`, `stack-shape`, `mem-bounds`).
 
 ## Files

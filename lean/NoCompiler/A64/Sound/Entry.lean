@@ -67,10 +67,12 @@ theorem init_holds {f : Fn} (hst : f.structOk = true) {D : Dom} {T : TokEnv} {ι
     Holds f (f.env T ιp F s0) f.initTy s0 (f.entryVal ιp s0) := by
   obtain ⟨hs, -, hn, -⟩ := structOk_spec hst
   obtain ⟨-, -, -, -, hi, hpv, -⟩ := sigOk_spec hs
+  have hEc := env_caps hst hpre
   obtain ⟨hregs, hpr, -, -, -, hstack⟩ := hpre
   have hpar : ∀ y ∈ f.sig.params, ιp y = f.entryVal ιp s0 y := fun y hy =>
     (entryVal_param hn ιp s0 hy).symm
-  refine ⟨fun p hp => ?_, fun p hp => ?_, trivial, fun _ _ => rfl, rfl, rfl, rfl, he.live⟩
+  refine ⟨fun p hp => ?_, fun p hp => ?_, trivial, fun _ _ => rfl,
+    ⟨fun _ h => h, fun _ h => h, hEc⟩, rfl, rfl, he.live⟩
   · rcases List.mem_append.1 hp with hp | hp
     · exact (hregs p hp).of_eq (eval_params (hi p hp) hpar)
     · obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp
@@ -110,5 +112,22 @@ theorem perm_caps {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} {F
   · refine .inr (.inl ?_)
     simp only [Typed.Sig.writeRegions, List.mem_flatMap, List.mem_filter]
     exact ⟨c.cap, ⟨hce, hex⟩, hr⟩
+
+/-- The permission the signature gives allows writing the bytes of every exclusive capability. -/
+theorem perm_caps_w {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} {F : TokFp}
+    {s0 : Arm64.State} {ι : Val} (hι : ∀ y ∈ f.sig.params, ι y = ιp y) :
+    ∀ c ∈ f.caps, c.cap.exclusive = true → ∀ x, c.cap.fp ι F x →
+      ((Sig.spec f.sig T).perm (ιp, F) s0).writable x := by
+  obtain ⟨hs, -⟩ := structOk_spec hst
+  obtain ⟨ht, -⟩ := sigOk_spec hs
+  intro c hc hex x hx
+  have hx' := ((cap_congr (T := T) (fun y hy => hι y (capVars_params hs c hc y hy))).1 x).1 hx
+  obtain ⟨r, hr, hm⟩ := hx'
+  have hce : c.cap ∈ f.sig.entryCaps := by simpa [Typed.Sig.entryCaps, ht] using caps_eq ht c hc
+  refine ⟨r, ?_, hm⟩
+  simp only [Spec.perm, Sig.spec, List.mem_append]
+  refine .inl ?_
+  simp only [Typed.Sig.writeRegions, List.mem_flatMap, List.mem_filter]
+  exact ⟨c.cap, ⟨hce, hex⟩, hr⟩
 
 end NoCompiler.A64
