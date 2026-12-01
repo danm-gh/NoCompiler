@@ -86,6 +86,7 @@ graph TD
     S2 -->|"Run rewrite cR"| R["Final state sR"]
     L ---|"ObsEq: same results, same memory, same trace"| R
 ```
+In other words, for any input satisfying the preconditions, if both programs terminate, their observable outcomes are identical.
 
 ### 2.4. From Partial to Total: Reusing the Type Checker
 
