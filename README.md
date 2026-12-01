@@ -54,7 +54,7 @@ export PATH="$PWD/target/release:$PATH"
 
 ### 1.2 Memory Safety Verification
 
-NoCompiler provides two checkers for typed RISC-V assembly: a fast Rust checker and a formally verified Lean checker.
+NoCompiler provides two checkers for verifying the memory safety of typed RISC-V assembly: a fast Rust checker and a formally verified Lean checker. See the [paper](https://nocompiler.dev/nocompiler-memory-paper.pdf) for details.
 
 **Rust checker** (fast, unverified)
 
@@ -71,17 +71,13 @@ python3 lean/scripts/kernelcheck.py \
   --checker target/release/nocompiler-typed examples/typed/sum.s
 ```
 
-[Paper](https://nocompiler.dev/nocompiler-memory-paper.pdf) | [musl Case Study](docs/typed/musl-trial.md)
-
 ### 1.3. Functional Equivalence Verification
 
-NoCompiler verifies that machine-code transformations preserve program behavior, enabling AI-driven binary optimization without trusting the optimizer.
+NoCompiler provides a formally verified relational checker for verifying the functional equivalence of machine-code implementations, enabling AI-driven binary optimization. See the [paper](https://nocompiler.dev/nocompiler-equivalence-paper.pdf) for details.
 
 ```sh
 nocompiler verify examples/rel/sum.s examples/rel/sum_endptr.s
 ```
-
-[Paper](https://nocompiler.dev/nocompiler-equivalence-paper.pdf) | [Documentation](docs/typed/relational.md)
 
 ### 1.4 Binary Analysis Toolkit
 
