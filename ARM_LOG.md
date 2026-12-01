@@ -360,6 +360,47 @@ Rust:
     `cset`/`csel` の値 (-O0 の比較は `cset w8, hs; tbnz w8, #0`) が要る。-O1/-O2 の非リーフ関数は A-8 (呼び出し) が要る
     ので、A-8 を先にする (実ファームウェアで多いのは -O1/-O2 のため)。
 
+- 2026-12-01: **監査 A-8 (呼び出し: `bl` と末尾呼び出し `b sym`)**。08dd361, 6fc3cea。
+  - 呼び出し先の保証は設計どおり `MeetsF` (Meets + `Frame`: 書き込み許可外のバイトは不変、権限は同じ、lazyFree は
+    増えない)。検査器は `MemOk` に `mono`/`frame` を足して `Fn.check_soundF`/`check_soundIn` で `MeetsF` を示す
+    (31967c2)。`Env.P0` (実行の許可) と `RuleCtx.hP0` を足した。
+  - 信頼基盤の変更 (2 つ。意味は同じ): (1) `InstrOk` を `access : Instr → State → Access` (none/pure/rd/wr) を通す形に
+    書き直した。理由: 呼び出し先の Step を呼び出し元の Step に移す単調性 `InstrOk.mono` が要るが、元の定義
+    (100 以上の構成子への match と `_ => False`) では `split` も `cases` も heartbeats を超えた。`access` 経由なら
+    4 つの場合分けで済む。各命令での値は前と同じ (定義どおり簡約で確かめられ、既存の証明は無変更で通った)。
+    (2) `Holds.vregs` を「v8〜v15 の下位 64 ビットが入口と同じ」に弱めた (信頼基盤ではない。呼び出し先は他の
+    ベクタレジスタを変えてよいため)。
+  - Core: `Reach.lift` (小さい領域・小さい許可での Reach を大きい方へ。決定的な機械で、大きい許可の後続が小さい許可の
+    後続であること `hdet` を仮定)。A64 では `Step.of_le` (同じ命令なので同じ後続)。
+  - Lean の規則 (`Check.lean`): `Fn.callees : List (Word × Sig)`、`calleeOk` (take/give/partial なし、借用は
+    フィールド・heap・guard なしのバイト範囲、x30 は引数でない、out は保存レジスタでない、スコープ)、`callInst`
+    (`in` の素の変数のレジスタ、なければ pre の `y = c`)、`callStack` (sp = sp₀ + c、c ≤ 0、16 ∣ c、
+    `stack_g ≤ stack_f + c`)、`afterCallAt` (保存レジスタ、out を新変数 x, x+1, … で、post、フラグなし、
+    オフセット ≥ c のスロット)、`callOk`、末尾呼び出し `tailOk` (`retKept` で枠を返したことを確かめ、
+    `retOut (afterCall …)`)。借用の照合は RISC-V の `Typed.Fn.lends`/`lendsApart` を `f.sty S` でそのまま使う。
+    `retOk = retKept && retOut` に分けた。`ruleAt` に `.bl` と、呼び出し表にある先への `.b` を足した。
+  - 証明 (`Sound/Call.lean`, 約 600 行): `callee_pre` (呼び出し先の Pre と、許可が呼び出し元に含まれること、
+    書きうるバイトが能力の中か呼び出し先のスタック)、`Holds.afterCall`、`callee_reach` (共通部)、`call_sound`、
+    `tail_sound`。`Sound/Prog.lean`: `Prog.check` (呼び出し先が先、`domIn`、`callsOk`、`apartFrom`) と
+    `Prog.check_sound`、`Prog.meets_of_mem`。`Ret.lean` は `retOut_post` (任意の状態で Post) に分けた。
+  - Rust: `Ins::Bl`、`Ins::TailCall` (`b` でラベルでない記号)、`call` (Lean の `callOk` と同じ順の検査と同じ
+    新変数番号)、`pinned` (書き出した pre の連言を左から)、`callee_ok`。`needs`: 呼び出しは保存レジスタ以外を殺し、
+    引数と sp を読む。`writes`: 保存レジスタ以外、スタックは書かない扱い (sp より上のスロットは残り、注釈の引き継ぎは
+    辺で検査される)。安全な関数の静的データつきシグネチャを先に全部作り、呼び出し側はそれで具体化する。
+    `fieldless` が u8 フィールドを見ていなかった (Rust が Lean より緩い) のを直した。
+  - 書き出し: 呼び出しのある関数は `callees := [(addr, sig_g)]`、`def ext : Lib` (署名だけの呼び出し先、
+    画像のアドレスと記号サイズ)、`def prog` (呼び出し先が先)、`prog_checked`、`meets_f : ∃ D, MeetsF …`
+    (外部があれば `hE : Lib.Ok code T ext` を仮定)。`--certs` も同じ (`progc`)。
+  - 対象判定: `, #imm` の行を AArch64 とした (x レジスタだけの関数が RISC-V と判定されていた)。
+  - コーパス (clang 15 -O1/-O2): 受理 o1_call_pair (両方検査)、o1_call_ext (外部の sum を 2 回)、o1_call_loop
+    (ループ内の呼び出し、値は x19/x20)、o2_tail (`b put`)。拒否 neg_call_pre、neg_call_stack、neg_call_rw、
+    neg_call_x16 (x16 を呼び出しをまたいで使う: call-cap)、neg_call_loop_x9 (loop-inv)、neg_tail_out (ret-out)、
+    neg_tail_frame (ret-preserved)。全受理例は kernel 証明 (search と --certs)。Lean の監査: A64AuditCall
+    (呼び出し先のスタック・rw・保存レジスタの out・表のアドレス・誤ったレコード・領域の重なりを拒否)、A64AuditTail。
+  - 合計: 受理 42、拒否 48。
+  - 残り (決定): 呼び出し先が能力を take/give する、partial、トークン、フィールドつき能力を持つ呼び出し元は次の段 (3.2)。
+    `blr` (レジスタ経由の呼び出し) は A-10 と一緒。
+
 ### 3.0 監査メモ (`.kiro/arm-audit-vs-riscv.md`) の事実確認 (2026-12-01)
 
 サイズ (A64 2535 行, Core 223, Typed 14840, Rel 10203, Rust a64 2494, check.rs 1040 対 4134) は正しい。誤り・古い項目:
@@ -392,7 +433,8 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 - (1) A-1 (済 cf2d8bd)、A-2 (済 cf2d8bd)、A-3 (済 e10e7e9)、A-4 (済 aca0ac3)、A-5 (済)。
   - `--certs` の事実の削減 (済)。
   - 候補 (A の範囲外だが -O1 で効く): `csel`/`csinc` の精密化 (条件の事実で選ぶ値を場合分け)。
-- (2) A-6 ストア (済)、A-7 フレーム (済、残りは 3.0 の A-7 の項)。**次: A-8 呼び出し** (再開はここから)。
+- (2) A-6 ストア (済)、A-7 フレーム (済、残りは 3.0 の A-7 の項)、A-8 呼び出し (`bl` と末尾呼び出しは済、6fc3cea)。
+  **次: A-8 の take/give/partial** (再開はここから)。
   - A-8 の設計 (2026-12-01 に決めた。理由つき):
     1. 呼び出し先の保証の形: RISC-V の `VerifiedImg.call` は `Reach.frame` (どの Step も書き込み許可外のメモリを
        変えない) を全命令について示して使う。A64 で同じことをすると上流の `Instr` (100 以上の構成子) 全部の場合分けが
@@ -468,7 +510,7 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 | A-5 adrp の静的データ | 済 | 175c661 |
 | A-6 ストア | 済 (制限つき) | 4e8cc01。能力にフィールドがある関数のストアは拒否。`stp` は A-7 |
 | A-7 フレーム | 済 (-O0 ループは未) | sp、スタック、スロット、stp/ldp。-O0 ループの slot 注釈・4 バイト・cset は未 |
-| A-8 呼び出し | 未 | |
+| A-8 呼び出し | 済 (take/give/partial は未) | 08dd361, 6fc3cea。`bl`、末尾呼び出し、Prog の定理、外部呼び出し先 (`Lib.Ok`) |
 | A-9 入れ子ループ | 未 | |
 | A-10 間接分岐 | 未 | |
 | A-11 SIMD/FP の既定規則 | 未 | |
@@ -480,11 +522,11 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 | C-17 Rel/ の AArch64 版 | 未 | |
 | C-18 nocompiler-rel の AArch64 テスト | 未 | |
 | D-19 フラグ | ほぼ済 | `--certs`/`--object`/`--export-json`/`--loops interval`。`with` と `--loops natural` は未 |
-| D-20 link/ledger/.ann | 一部 | `--ledger` は動く。`.ann` は同じ形式の .s なので動く。`safe link` (Theorem D) は呼び出し (A-8) 待ち |
+| D-20 link/ledger/.ann | 一部 | `--ledger` は動く。`.ann` は同じ形式の .s なので動く。1 ファイル内の Theorem D 相当 (`Prog.check_sound`) は済。複数ファイルの `safe link` は未 |
 | D-21 実行による試験器 | 未 | |
 | D-22 object/link の例 | 一部 | object は済 (a64_object_compare)、link は A-8 待ち |
-| E-23 コーパス | 進行中 | 受理 36、拒否 39。store/static/ro は追加済。call/frame/recursion/computed_jump/uaf/syscall/align は未 |
-| E-24 Lean の監査テスト | 一部 | A64Audit.lean (1 ファイル、4 変種) |
+| E-23 コーパス | 進行中 | 受理 42、拒否 48。store/static/ro/frame/call は追加済。recursion/computed_jump/uaf/syscall/align は未 |
+| E-24 Lean の監査テスト | 一部 | A64Audit (4 変種)、A64AuditCall (6)、A64AuditTail (2) |
 | E-25 例 | 一部 | examples/typed/a64/set.s と src |
 | E-26 musl の AArch64 試行 | 未 | 補足 (1) として等価性の後 |
 | 補足 1 実規模試行 | 未 | 等価性の後 |
