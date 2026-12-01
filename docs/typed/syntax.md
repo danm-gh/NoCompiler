@@ -47,7 +47,16 @@ AArch64 (ARM_LOG.md, profile of 2026-12):
 - Stores (`str`, `strb`, `strh`, `stur…`; the same addresses as loads): inside a `rw`
   capability, when no capability of the function has fields (the memory is not tracked, so a
   field could not be kept). Read-only capabilities reject stores (`mem-bounds`).
-- Not yet: frames (`sp` writes, `stp`/`ldp`), calls, nested loops, SIMD/FP, system instructions.
+- Frames (audit A-7): `add`/`sub sp, sp, #imm`, accesses through `sp` (sp must be known 16-byte
+  aligned) or any register into the stack `[sp₀ − stack, sp₀)` (`stack K` of the signature), and
+  `stp`/`ldp` of x registers there (offset, pre-, post-index). An 8-byte store at a known stack
+  offset becomes a slot whose value a later 8-byte load or `ldp` gets back (saved registers,
+  spilled arguments); other stack stores forget the slots they overlap. `ldp` needs both words
+  known (it reloads saved registers). At an `inv`/`join`, registers the annotation does not type
+  and the loop does not write keep the values all incoming edges agree on (RISC-V's rule), and so
+  do the slots when the loop writes no stack.
+- Not yet: calls, nested loops, SIMD/FP, system instructions; slot types in `inv` annotations
+  and 4-byte slots (-O0 `int` locals in loops), `csel`/`cset` with known values.
   These are rejected with the rule that names them (`profile`, `stack-shape`, `mem-bounds`).
 
 ## Files

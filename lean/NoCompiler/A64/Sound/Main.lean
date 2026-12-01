@@ -61,9 +61,13 @@ theorem point_sound {f : Fn} {c : Code} (hst : f.structOk = true)
   have hE := env_caps hst hpre
   have hι : ∀ y ∈ f.sig.params, ι y = ιp y := fun y hy => by
     rw [h.prot y (param_protected hy)]; exact entryVal_param hn ιp s0 hy
-  have C : RuleCtx f (f.env T ιp F s0) ((Sig.spec f.sig T).perm (ιp, F) s0) s ι :=
-    ⟨hst, hE, perm_caps hst hι, fun x hx => h.mem.rd x (hmap.1 x hx), perm_caps_w hst hι,
-      fun x hx => h.mem.wr x (hmap.2 x hx)⟩
+  have C : RuleCtx f (f.env T ιp F s0) ((Sig.spec f.sig T).perm (ιp, F) s0) s ι := by
+    refine ⟨hst, hE, perm_caps hst hι, fun x hx => h.mem.rd x (hmap.1 x hx), perm_caps_w hst hι,
+      fun x hx => h.mem.wr x (hmap.2 x hx), fun x hx => ?_, hpre.2.2.2.2.2,
+      fun x hx => ⟨_, by simp [Spec.perm, Sig.spec]; exact .inr rfl, hx⟩, caps_stack hst hpre hι⟩
+    have hm : (Reg.sp, x) ∈ f.regVar := by unfold Fn.spVar at hx; exact lookup_mem hx
+    rw [h.prot x (List.mem_append_right _ (List.mem_map.2 ⟨_, hm, rfl⟩))]
+    exact entryVal_reg hn ιp s0 hm
   have hd : InD [(f.entry, 4 * f.size)] s := by unfold InD; rw [hpc]; exact pcOf_mem hst hk
   have hi0 := hck k hk
   unfold Fn.instr at hi0

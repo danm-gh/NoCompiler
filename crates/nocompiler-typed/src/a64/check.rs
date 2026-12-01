@@ -40,6 +40,8 @@ pub struct Ty {
     pub regs: BTreeMap<u8, Lin>,
     pub facts: Vec<Formula>,
     pub flags: Option<Flags>,
+    /// The stack: the 8-byte word at `sp₀ + c` has the type (the Lean `Ty.slots`).
+    pub slots: BTreeMap<i64, Lin>,
 }
 
 /// The registers whose entry values are kept: x30, then x19 to x29 and sp (the Lean
@@ -103,7 +105,8 @@ impl Ty {
             .as_ref()
             .map(|fl| lin_max(&fl.a).max(lin_max(&fl.b)))
             .unwrap_or(0);
-        r.max(f).max(g)
+        let sl = self.slots.values().map(lin_max).max().unwrap_or(0);
+        r.max(f).max(g).max(sl)
     }
 }
 
@@ -115,6 +118,8 @@ struct Ck<'a> {
     fresh: u32,
     nqueries: usize,
     st: &'a Statics,
+    /// The variable of the entry sp.
+    sp0: Var,
 }
 
 /// The data symbols a function uses (as RISC-V's I30/I32): the variable for each symbol's
@@ -202,11 +207,12 @@ impl Ck<'_> {
                 t.regs.insert(n, e);
                 Ok(t)
             }
-            XReg::Sp => self.err(
-                Rule::StackShape,
-                line,
-                "sp is written only by frame rules, which the AArch64 profile does not have yet",
-            ),
+            XReg::Sp => {
+                let _ = line;
+                let mut t = s.clone();
+                t.regs.insert(31, e);
+                Ok(t)
+            }
         }
     }
 
@@ -325,11 +331,11 @@ impl Ck<'_> {
                 sh,
                 w32,
             } => {
-                if *rd == XReg::Sp {
+                if *rd == XReg::Sp && (*w32 || op.sets_flags()) {
                     return self.err(
                         Rule::StackShape,
                         line,
-                        "sp is written only by frame rules, which the AArch64 profile does not have yet",
+                        "sp is written only by add/sub of an immediate",
                     );
                 }
                 let a = self.read(s, *rn);
@@ -452,21 +458,14 @@ impl Ck<'_> {
                     | Addr::Lo12(b, _) => *b,
                     Addr::RegExt => return unfollowed(),
                 };
-                let XReg::X(bn) = base else {
+                if base == XReg::Zr {
+                    return self.err(Rule::MemBounds, line, "an access through the zero register");
+                }
+                let Some(b) = self.read(s, base) else {
                     return self.err(
                         Rule::MemBounds,
                         line,
-                        format!(
-                            "an access through {} is not in the AArch64 profile yet (frames)",
-                            base.name()
-                        ),
-                    );
-                };
-                let Some(b) = s.regs.get(&bn).cloned() else {
-                    return self.err(
-                        Rule::MemBounds,
-                        line,
-                        format!("the base register x{bn} has no known value"),
+                        format!("the base register {} has no known value", base.name()),
                     );
                 };
                 // (address, written-back base)
@@ -534,11 +533,23 @@ impl Ck<'_> {
                     Addr::RegExt => return unfollowed(),
                 };
                 // the index's facts first (Lean: `S.addFacts ds`)
+                let s_orig = s.clone();
                 let mut s_idx = s.clone();
                 for (n, p) in idx_facts.into_iter().enumerate() {
                     s_idx.facts.insert(n, p);
                 }
                 let s = &s_idx;
+                let in_stack = self.stack_for(s, &ea, *bytes as i128);
+                if base == XReg::Sp {
+                    let spe = s.regs.get(&31).cloned().unwrap_or_default();
+                    if !self.ent(s, &Formula::Dvd(16, spe)) {
+                        return self.err(
+                            Rule::StackShape,
+                            line,
+                            "an access through sp needs sp 16-byte aligned",
+                        );
+                    }
+                }
                 if store {
                     if !self.fieldless() {
                         return self.err(
@@ -547,7 +558,7 @@ impl Ck<'_> {
                             "a store with a capability whose validity reads memory (fields, tokens) is not in the AArch64 profile yet",
                         );
                     }
-                    if !self.cap_for_w(s, &ea, *bytes as i128) {
+                    if !in_stack && !self.cap_for_w(s, &ea, *bytes as i128) {
                         return self.err(
                             Rule::MemBounds,
                             line,
@@ -557,7 +568,7 @@ impl Ck<'_> {
                             ),
                         );
                     }
-                } else if !self.cap_for(s, &ea, *bytes as i128) {
+                } else if !in_stack && !self.cap_for(s, &ea, *bytes as i128) {
                     return self.err(
                         Rule::MemBounds,
                         line,
@@ -580,7 +591,21 @@ impl Ck<'_> {
                     None => s.clone(),
                 };
                 if store {
-                    return Ok(Some(vec![(next, s1)]));
+                    let mut s2 = s1;
+                    if in_stack {
+                        let v = self.read(&s_orig, *rt);
+                        s2.slots = self.slots_after(s, &ea, *bytes as i64, v);
+                    }
+                    return Ok(Some(vec![(next, s2)]));
+                }
+                // a whole 8-byte slot: its value
+                if in_stack
+                    && *bytes == 8
+                    && !*signed
+                    && let Some(c) = self.off_of(&ea)
+                    && let Some(v) = s.slots.get(&c).cloned()
+                {
+                    return Ok(Some(vec![(next, self.write(&s1, *rt, v, line)?)]));
                 }
                 let x = self.fresh_at(s);
                 let bound = if *signed {
@@ -639,6 +664,107 @@ impl Ck<'_> {
                         let x = self.fresh_at(s);
                         vec![(next, self.write_any(s, *rd, x, line)?)]
                     }
+                }
+            }
+            Ins::Pair {
+                load,
+                rt1,
+                rt2,
+                addr,
+            } => {
+                // the Lean `pairSuccs`: a pair of x registers through the stack, each word a slot
+                let (base, off, pre, post) = match *addr {
+                    Addr::Offset(b, o) => (b, o, false, false),
+                    Addr::Pre(b, o) => (b, o, true, false),
+                    Addr::Post(b, o) => (b, o, false, true),
+                    _ => unreachable!("the parser makes only these"),
+                };
+                if base == XReg::Zr {
+                    return self.err(Rule::MemBounds, line, "an access through the zero register");
+                }
+                let Some(b) = self.read(s, base) else {
+                    return self.err(
+                        Rule::MemBounds,
+                        line,
+                        format!("the base register {} has no known value", base.name()),
+                    );
+                };
+                let m = b.add_const(off as i128).unwrap_or_default();
+                let (ea, wb) = if pre {
+                    (m.clone(), Some(m))
+                } else if post {
+                    (b.clone(), Some(m))
+                } else {
+                    (m, None)
+                };
+                if !self.stack_for(s, &ea, 16) {
+                    return self.err(
+                        Rule::StackShape,
+                        line,
+                        format!(
+                            "the pair at {} is not inside the stack (pairs are followed in the frame only)",
+                            self.show(&ea)
+                        ),
+                    );
+                }
+                if base == XReg::Sp {
+                    let spe = s.regs.get(&31).cloned().unwrap_or_default();
+                    if !self.ent(s, &Formula::Dvd(16, spe)) {
+                        return self.err(
+                            Rule::StackShape,
+                            line,
+                            "an access through sp needs sp 16-byte aligned",
+                        );
+                    }
+                }
+                if wb.is_some() && (*rt1 == base || *rt2 == base) {
+                    return self.err(
+                        Rule::Profile,
+                        line,
+                        "an access with write-back of its own base register is unpredictable",
+                    );
+                }
+                let ea8 = ea.add_const(8).unwrap_or_default();
+                if !*load {
+                    if !self.fieldless() {
+                        return self.err(
+                            Rule::Profile,
+                            line,
+                            "a store with a capability whose validity reads memory (fields, tokens) is not in the AArch64 profile yet",
+                        );
+                    }
+                    let sl1 = self.slots_after(s, &ea, 8, self.read(s, *rt1));
+                    let mut s1 = s.clone();
+                    s1.slots = sl1;
+                    let sl2 = self.slots_after(&s1, &ea8, 8, self.read(s, *rt2));
+                    let mut t = match wb {
+                        Some(w) => self.write(s, base, w, line)?,
+                        None => s.clone(),
+                    };
+                    t.slots = sl2;
+                    vec![(next, t)]
+                } else {
+                    if rt1 == rt2 {
+                        return self.err(Rule::Profile, line, "ldp into one register twice");
+                    }
+                    let a = self.off_of(&ea).and_then(|c| s.slots.get(&c).cloned());
+                    let b2 = self.off_of(&ea8).and_then(|c| s.slots.get(&c).cloned());
+                    let (Some(a), Some(b2)) = (a, b2) else {
+                        return self.err(
+                            Rule::StackShape,
+                            line,
+                            format!(
+                                "ldp from {}: the stack words there are not known (only saved registers are reloaded by pairs)",
+                                self.show(&ea)
+                            ),
+                        );
+                    };
+                    let t0 = match wb {
+                        Some(w) => self.write(s, base, w, line)?,
+                        None => s.clone(),
+                    };
+                    let t1 = self.write(&t0, *rt1, a, line)?;
+                    vec![(next, self.write(&t1, *rt2, b2, line)?)]
                 }
             }
             Ins::Nop => vec![(next, s.clone())],
@@ -919,6 +1045,41 @@ impl Ck<'_> {
         Some((ds, p))
     }
 
+    /// The `n` bytes at `e` lie in the stack `[sp₀ − stack, sp₀)` (the Lean `stackFor`).
+    fn stack_for(&mut self, s: &Ty, e: &Lin, n: i128) -> bool {
+        let sp0 = Lin::var(self.sp0);
+        let lo = sp0.add_const(-self.sig.stack).unwrap_or_default();
+        let hi = e.add_const(n).unwrap_or_default();
+        self.ent(s, &Formula::le(&lo, e).unwrap_or(Formula::False))
+            && self.ent(s, &Formula::le(&hi, &sp0).unwrap_or(Formula::False))
+    }
+
+    /// `e` is `sp₀ + c` (the Lean `offOf`).
+    fn off_of(&self, e: &Lin) -> Option<i64> {
+        e.sub(&Lin::var(self.sp0))?
+            .as_const()
+            .and_then(|c| i64::try_from(c).ok())
+    }
+
+    /// The slots after a store of `n` bytes of `v` at `e` (the Lean `slotsAfter`).
+    fn slots_after(&self, s: &Ty, e: &Lin, n: i64, v: Option<Lin>) -> BTreeMap<i64, Lin> {
+        let Some(c) = self.off_of(e) else {
+            return BTreeMap::new();
+        };
+        let mut kept: BTreeMap<i64, Lin> = s
+            .slots
+            .iter()
+            .filter(|(p, _)| **p + 8 <= c || c + n <= **p)
+            .map(|(p, e)| (*p, e.clone()))
+            .collect();
+        if let Some(v) = v
+            && n == 8
+        {
+            kept.insert(c, v);
+        }
+        kept
+    }
+
     /// The capabilities' validity reads no memory (bytes without fields, no tokens): stores
     /// keep them valid (the Lean `fieldless`).
     fn fieldless(&self) -> bool {
@@ -1025,6 +1186,18 @@ impl Ck<'_> {
                 }
             }
         }
+        for (c, e2) in &t.slots {
+            let e2t = e2.subst_all(th).ok_or("overflow")?;
+            match s.slots.get(c) {
+                Some(e1) if self.ent_eqmod(s, e1, &e2t) => {}
+                _ => {
+                    return Err(format!(
+                        "the stack word at sp₀{c:+} is not {}",
+                        self.show(&e2t)
+                    ));
+                }
+            }
+        }
         if let Some(fl2) = &t.flags {
             let ok = match &s.flags {
                 Some(fl) => {
@@ -1069,7 +1242,18 @@ fn join(tys: &[Ty], names: &mut Names) -> Ty {
     } else {
         None
     };
-    Ty { regs, facts, flags }
+    let slots = first
+        .slots
+        .iter()
+        .filter(|(c, e)| tys[1..].iter().all(|t| t.slots.get(c) == Some(e)))
+        .map(|(c, e)| (*c, e.clone()))
+        .collect();
+    Ty {
+        regs,
+        facts,
+        flags,
+        slots,
+    }
 }
 
 /// The type an `inv`/`join` annotation gives: its registers, the kept registers' entry values,
@@ -1147,6 +1331,90 @@ fn succ_ix(f: &Func, k: usize) -> Vec<usize> {
         Ins::Ret { .. } => vec![],
         _ => vec![k + 1],
     }
+}
+
+/// The registers an instruction writes (a bit per register number) and whether it may write
+/// the stack.
+fn writes(ins: &Ins) -> (u32, bool) {
+    let wbase = |a: &Addr| match a {
+        Addr::Pre(b, _) | Addr::Post(b, _) => bit(*b),
+        _ => 0,
+    };
+    match ins {
+        Ins::Mov { rd, .. }
+        | Ins::AddSubReg { rd, .. }
+        | Ins::AddSubImm { rd, .. }
+        | Ins::Val { rd, .. }
+        | Ins::Adr { rd, .. }
+        | Ins::AddLo12 { rd, .. }
+        | Ins::Dp { rd, .. } => (bit(*rd), false),
+        Ins::Ldr { rt, addr, .. } => (bit(*rt) | wbase(addr), false),
+        Ins::Str { addr, .. } => (wbase(addr), true),
+        Ins::Pair {
+            load,
+            rt1,
+            rt2,
+            addr,
+        } => {
+            if *load {
+                (bit(*rt1) | bit(*rt2) | wbase(addr), false)
+            } else {
+                (wbase(addr), true)
+            }
+        }
+        _ => (0, false),
+    }
+}
+
+/// An annotated point's type with what it does not state taken from the forward edges into
+/// it (RISC-V's rule: registers the loop does not write keep their values): every register
+/// the annotation does not type and the loop (`span`) does not write, on which all incoming
+/// types agree; the stack slots likewise when the loop writes no stack; and the incoming facts
+/// on only those values' variables.
+fn inherit(f: &Func, t: &Ty, typed: u32, span: Option<(usize, usize)>, incoming: &[Ty]) -> Ty {
+    let Some(first) = incoming.first() else {
+        return t.clone();
+    };
+    let (mut wr, mut wstack) = (0u32, false);
+    if let Some((a, b)) = span {
+        for p in &f.instrs[a..=b] {
+            let (m, st) = writes(&p.ins);
+            wr |= m;
+            wstack |= st;
+        }
+    }
+    let mut out = t.clone();
+    let mut vars = std::collections::BTreeSet::new();
+    for (r, e) in &first.regs {
+        let b = 1u32 << r;
+        if typed & b != 0 || wr & b != 0 {
+            continue;
+        }
+        if incoming[1..].iter().all(|s| s.regs.get(r) == Some(e)) {
+            out.regs.insert(*r, e.clone());
+            vars.extend(e.vars());
+        }
+    }
+    if !wstack {
+        for (c, e) in &first.slots {
+            if incoming[1..].iter().all(|s| s.slots.get(c) == Some(e)) {
+                out.slots.insert(*c, e.clone());
+                vars.extend(e.vars());
+            }
+        }
+    }
+    for p in &first.facts {
+        let mut vs = std::collections::BTreeSet::new();
+        p.vars(&mut vs);
+        if !vs.is_empty()
+            && vs.iter().all(|v| vars.contains(v))
+            && incoming[1..].iter().all(|s| s.facts.contains(p))
+            && !out.facts.contains(p)
+        {
+            out.facts.push(p.clone());
+        }
+    }
+    out
 }
 
 /// `Need` before each instruction. An annotated point needs every register its annotation
@@ -1249,16 +1517,40 @@ fn needs(f: &Func, sig: &Sig, annotated: &BTreeMap<usize, Ty>) -> Vec<Need> {
                         Addr::RegExt => {}
                     }
                 }
-                Ins::Str { addr, .. } => match addr {
-                    Addr::Offset(b, _) | Addr::Pre(b, _) | Addr::Post(b, _) | Addr::Lo12(b, _) => {
-                        use_(&mut nd, *b)
+                Ins::Str { addr, rt, .. } => {
+                    // the stored value may become a stack slot
+                    use_(&mut nd, *rt);
+                    match addr {
+                        Addr::Offset(b, _)
+                        | Addr::Pre(b, _)
+                        | Addr::Post(b, _)
+                        | Addr::Lo12(b, _) => use_(&mut nd, *b),
+                        Addr::Reg(b, i, _) | Addr::RegW(b, i, _, _) => {
+                            use_(&mut nd, *b);
+                            use_(&mut nd, *i);
+                        }
+                        Addr::RegExt => {}
                     }
-                    Addr::Reg(b, i, _) | Addr::RegW(b, i, _, _) => {
-                        use_(&mut nd, *b);
-                        use_(&mut nd, *i);
+                }
+                Ins::Pair {
+                    load,
+                    rt1,
+                    rt2,
+                    addr,
+                } => {
+                    let b = match addr {
+                        Addr::Offset(b, _) | Addr::Pre(b, _) | Addr::Post(b, _) => *b,
+                        _ => XReg::Zr,
+                    };
+                    if *load {
+                        def(&mut nd, *rt1);
+                        def(&mut nd, *rt2);
+                    } else {
+                        use_(&mut nd, *rt1);
+                        use_(&mut nd, *rt2);
                     }
-                    Addr::RegExt => {}
-                },
+                    use_(&mut nd, b);
+                }
                 Ins::Cbz { rt, .. } | Ins::Tbz { rt, .. } => use_(&mut nd, *rt),
                 Ins::BCond { .. } => nd.flags = true,
                 Ins::Ret { rn } => {
@@ -1301,6 +1593,11 @@ fn forget(t: &Ty, nd: Need, base: &std::collections::BTreeSet<Var>) -> Ty {
             out.regs.insert(*r, e.clone());
         }
     }
+    // the slots stay (the return reads the saved registers back from them)
+    for e in t.slots.values() {
+        rel.extend(e.vars());
+    }
+    out.slots = t.slots.clone();
     if nd.flags
         && let Some(fl) = &t.flags
     {
@@ -1504,6 +1801,7 @@ fn check_body(
         fresh,
         nqueries: 0,
         st,
+        sp0: reg_var.iter().find(|p| p.0 == 31).unwrap().1,
     };
     // the entry type
     let mut init = Ty::default();
@@ -1528,8 +1826,28 @@ fn check_body(
     }
     // what each point needs, and the variables always relevant: the capabilities' and the
     // static data's
-    let annotated: BTreeMap<usize, Ty> = ann.iter().map(|(k, a)| (*k, a.0.clone())).collect();
+    let span_of = |k: usize| loops.iter().find(|l| l.head == k).map(|l| (l.head, l.last));
+    let annotated: BTreeMap<usize, Ty> = ann
+        .iter()
+        .map(|(k, a)| {
+            // every register it may inherit, for the needs analysis
+            let mut t = a.0.clone();
+            let mut wr = 0u32;
+            if let Some((x, y)) = span_of(*k) {
+                for p in &f.instrs[x..=y] {
+                    wr |= writes(&p.ins).0;
+                }
+            }
+            for r in 0..32u8 {
+                if wr & (1 << r) == 0 {
+                    t.regs.entry(r).or_default();
+                }
+            }
+            (*k, t)
+        })
+        .collect();
     let need = needs(f, sig, &annotated);
+    let mut inherited: std::collections::BTreeSet<usize> = Default::default();
     let mut base_vars: std::collections::BTreeSet<Var> = Default::default();
     for c in &sig.borrow {
         let mut s = std::collections::BTreeSet::new();
@@ -1548,6 +1866,19 @@ fn check_body(
     let mut back: Vec<(usize, usize, Ty)> = Vec::new();
     for k in 0..n {
         let line = f.instrs[k].line;
+        if ann.contains_key(&k) && inherited.insert(k) {
+            let typed: u32 = f.invs[&k].0.regs.iter().map(|r| 1u32 << r.reg.0).sum();
+            let a = ann.get_mut(&k).unwrap();
+            // kept registers the annotation does not type default to their entry values;
+            // inheriting replaces the default when the incoming types agree
+            let mut base = a.0.clone();
+            for (r, _) in reg_var.iter() {
+                if typed & (1 << r) == 0 {
+                    base.regs.remove(r);
+                }
+            }
+            a.0 = inherit(f, &base, typed, span_of(k), &incoming[k]);
+        }
         let ty = if let Some(Annotated(t, _, vs, aline, _)) = ann.get(&k).cloned() {
             for s in &incoming[k] {
                 let th = ck.instantiate(s, &t, &vs);

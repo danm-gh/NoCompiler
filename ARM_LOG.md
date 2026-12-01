@@ -337,6 +337,29 @@ Rust:
     Lean に拒否され赤になることを確かめて戻した。約 40 秒、ピーク 0.9 GB。
   - 残り: 拒否側の一致 (補足 3c、同じ命令で同じ Rule 名)、ストア・ロード・分岐を含む生成。
 
+- 2026-12-01: **監査 A-7 (フレーム)**。
+  - Lean: `Ty.slots : List (Int × IExpr)` (エントリ sp₀ + c の 8 バイト語の型)。`Holds.sp` (sp 不変) を `Holds.slots`
+    (各スロットはスタック領域内で、`read64` が型に合う) に置き換えた。`write S .sp` を許し、`add`/`sub sp, sp, #imm`
+    (フラグなし) とどのレジスタ経由でもスタック `[sp₀ − stack, sp₀)` へのアクセス (`stackFor`)、sp 経由なら 16 ∣ sp の
+    entail (`spOk`、上流の `checkAddrSPAligned`)。ロードはスロット全体なら値 (`ldrSuccs`)、ストアは `slotsAfter`。
+    `stp`/`ldp` (x レジスタ、スタックのみ、`ldp` は両スロット既知) は `pairSuccs`。辺の部分型 `sub` にスロット。
+  - 信頼基盤の変更: `A64.InstrOk` に `ldp`/`stp` の許可 (読み/書きの 16 バイト、W32 と ldpsw は 8) を足した
+    (以前は `False` で、ペア命令は一切ステップできなかった)。docs/isa/trust.md の記述 (アクセスが許可内) と同じ意味。
+  - 証明: `Sound/Mem.lean` (read8/write8、8 バイトの往復 `read64_write64` はビットごとの `ext` で、bv_decide なし)、
+    `Sound/Stack.lean` (`stackFor_sound`、`offOf_sound`、`slot_addr`、`ne_of_apart`)、`Sound/Pair.lean`。
+    能力へのストアがスロットを壊さないのは `Sig.Pre` の「能力の足跡とスタックは交わらない」から (`RuleCtx.capsStack`)。
+    `RuleCtx` に `spv`/`spBound`/`stackW`/`capsStack` を足した。依存する match の汎化を避けるため `WbOk`/`wbState` を導入。
+  - Rust: `Ty.slots`、sp の書き込み、`stack_for`/`off_of`/`slots_after`、`Ins::Pair`。注釈点では、注釈が型を与えず
+    ループが書かないレジスタを、入る辺が一致する値で引き継ぐ (RISC-V の「ループが書かないレジスタは値を保つ」と同じ)。
+    スロットもループがスタックを書かなければ引き継ぐ。`needs` は引き継ぎうるレジスタを全部要るとみなす。
+  - コーパス: o1_mix_frame (clang -O1、18 個の値で x19/x20 を使い、ループ前に stp、後に ldp)、o0_get2 (-O0、引数を
+    スタックに退避して読み戻す)。拒否 neg_mix_swap (ldp でレジスタを入れ替え: ret-preserved)、neg_o0_get2_stack
+    (stack 0 で退避: mem-bounds)。neg_sum_sp の期待を stack-shape から ret-preserved に (sp の書き込みが規則になったため)。
+    o1_mix_frame (7.1 s, 1.6 GB) と o0_get2 は kernel 証明。
+  - 残り (決定と理由): -O0 のループは局所変数がスタックにあるので、`inv` にスロットの型を書く構文と 4 バイトのスロット、
+    `cset`/`csel` の値 (-O0 の比較は `cset w8, hs; tbnz w8, #0`) が要る。-O1/-O2 の非リーフ関数は A-8 (呼び出し) が要る
+    ので、A-8 を先にする (実ファームウェアで多いのは -O1/-O2 のため)。
+
 ### 3.0 監査メモ (`.kiro/arm-audit-vs-riscv.md`) の事実確認 (2026-12-01)
 
 サイズ (A64 2535 行, Core 223, Typed 14840, Rel 10203, Rust a64 2494, check.rs 1040 対 4134) は正しい。誤り・古い項目:
@@ -369,7 +392,7 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 - (1) A-1 (済 cf2d8bd)、A-2 (済 cf2d8bd)、A-3 (済 e10e7e9)、A-4 (済 aca0ac3)、A-5 (済)。
   - `--certs` の事実の削減 (済)。
   - 候補 (A の範囲外だが -O1 で効く): `csel`/`csinc` の精密化 (条件の事実で選ぶ値を場合分け)。
-- (2) A-6 ストア (済)。**次: A-7 フレーム**、A-8 呼び出し。
+- (2) A-6 ストア (済)、A-7 フレーム (済、残りは 3.0 の A-7 の項)。**次: A-8 呼び出し**。
   - A-7 の設計 (未着手): (a) `write S .sp e` を許し、`sub/add sp, sp, #N` と sp を基底にした pre/post-index で sp の式を
     `sp₀ ± 定数` で追う。`Holds.sp : s.sp = E.s0.sp` は外す (戻りの sp 一致は retOk の regVar で見ている)。
     (b) スタック能力: `[sp₀ − stack, sp₀)` を暗黙の書き込み可能領域にする (`Spec.perm` の `stackRegion`。Pre で能力の
@@ -431,7 +454,7 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 | A-4 tbz/tbnz、cbz の 32 ビット、adds/cmn 後の条件 | 済 | aca0ac3 |
 | A-5 adrp の静的データ | 済 | 175c661 |
 | A-6 ストア | 済 (制限つき) | 4e8cc01。能力にフィールドがある関数のストアは拒否。`stp` は A-7 |
-| A-7 フレーム | 未 | 設計は 3.2 |
+| A-7 フレーム | 済 (-O0 ループは未) | sp、スタック、スロット、stp/ldp。-O0 ループの slot 注釈・4 バイト・cset は未 |
 | A-8 呼び出し | 未 | |
 | A-9 入れ子ループ | 未 | |
 | A-10 間接分岐 | 未 | |

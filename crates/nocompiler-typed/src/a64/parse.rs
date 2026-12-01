@@ -386,6 +386,13 @@ pub enum Ins {
     B {
         target: Label,
     },
+    /// `stp xt1, xt2, …` / `ldp xt1, xt2, …` (x registers; offset, pre-, post-index).
+    Pair {
+        load: bool,
+        rt1: XReg,
+        rt2: XReg,
+        addr: Addr,
+    },
     /// `str`/`strb`/`strh`/`stur…` (`rt` the zero register for `wzr`/`xzr`).
     Str {
         rt: XReg,
@@ -1285,6 +1292,23 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
                     bytes,
                     signed,
                 }),
+                _ => None,
+            }
+        }
+        "stp" | "ldp" if n >= 3 && ops[0].starts_with('x') && ops[1].starts_with('x') => {
+            match (xreg(&ops[0]), xreg(&ops[1]), addr(&ops[2..])) {
+                (Some(rt1), Some(rt2), Some(a))
+                    if rt1 != XReg::Sp
+                        && rt2 != XReg::Sp
+                        && matches!(a, Addr::Offset(..) | Addr::Pre(..) | Addr::Post(..)) =>
+                {
+                    Some(Ins::Pair {
+                        load: mn == "ldp",
+                        rt1,
+                        rt2,
+                        addr: a,
+                    })
+                }
                 _ => None,
             }
         }

@@ -308,5 +308,8 @@ fn a64_generated_agree() {
         "disagreements:\n{}",
         failures.join("\n")
     );
-    assert!(accepted >= 12, "only {accepted} of 24 generated programs accepted");
+    assert!(
+        accepted >= 12,
+        "only {accepted} of 24 generated programs accepted"
+    );
 }

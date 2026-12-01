@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.Step
+import NoCompiler.A64.Sound.Stack
 
 /-
 Lemma 2 for 64-bit loads (offset, pre- and post-index): the address lies in a held capability,
@@ -14,7 +14,7 @@ theorem hasInt_toInt (ι : Val) (w : Word) : HasInt ι w (.lit w.toInt) := by
     the types it gives. -/
 def AddrOk (s : Arm64.State) (ι : Val) (addr : AddrMode) (base : Arm64.Reg) (e : IExpr)
     (wb : Option IExpr) : Prop :=
-  (gpr? base).isSome ∧ addr.baseReg = base ∧ HasInt ι (ea s addr) e ∧
+  (src? base).isSome ∧ addr.baseReg = base ∧ HasInt ι (ea s addr) e ∧
   match wb, (evalAddrMode s addr).2 with
   | none, none => True
   | some e', some (b', nb) => b' = base ∧ HasInt ι nb e'
@@ -32,14 +32,14 @@ theorem ldrAddr_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     {wb : Option IExpr} {ds : List Constr} (hy : ι y = idxVal s addr)
     (ha : ldrAddr S y addr = some (base, e, wb, ds)) :
     (∀ d ∈ ds, d.holds ι) ∧ AddrOk s ι addr base e wb := by
-  have hreg : ∀ {b : Arm64.Reg} {e0 : IExpr}, (gpr? b).bind S.reg = some e0 →
-      (gpr? b).isSome ∧ HasInt ι (s.readReg64 b) e0 := by
+  have hreg : ∀ {b : Arm64.Reg} {e0 : IExpr}, (src? b).bind S.reg = some e0 →
+      (src? b).isSome ∧ HasInt ι (s.readReg64 b) e0 := by
     intro b e0 hb
-    cases hq : gpr? b with
+    cases hq : src? b with
     | none => rw [hq] at hb; cases hb
     | some q =>
       rw [hq, Option.bind_some] at hb
-      exact ⟨rfl, by rw [readReg64_gpr? hq]; exact h.regs _ (lookup_mem hb)⟩
+      exact ⟨rfl, by rw [readReg64_src? hq]; exact h.regs _ (lookup_mem hb)⟩
   cases addr with
   | Offset b off | UnscaledOffset b off =>
     simp only [ldrAddr] at ha
@@ -62,7 +62,7 @@ theorem ldrAddr_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     exact ⟨by simp, hq, rfl, hv, by simp [evalAddrMode]; exact hasInt_add hv (hasInt_toInt ι off)⟩
   | RegOffset b ix ext amt =>
     simp only [ldrAddr] at ha
-    cases hb : (gpr? b).bind S.reg <;> cases hi : readTy S ix <;> simp only [hb, hi] at ha
+    cases hb : (src? b).bind S.reg <;> cases hi : readTy S ix <;> simp only [hb, hi] at ha
     all_goals try cases ha
     rename_i e0 i0
     obtain ⟨hq, hv⟩ := hreg hb
@@ -129,18 +129,39 @@ def loadVal (w : RegWidth) (v : Word) : Word :=
   | .W32 => (v.truncate 32).zeroExtend 64
   | .W64 => v
 
+/-- The state after an access's base write-back. -/
+def wbState (s : Arm64.State) : Option (Arm64.Reg × Word) → Arm64.State
+  | some (b, nb) => s.writeReg64 b nb
+  | none => s
+
+theorem wbState_mem (s : Arm64.State) (ev : Option (Arm64.Reg × Word)) :
+    (wbState s ev).mem = s.mem := by
+  cases ev with
+  | none => rfl
+  | some p => obtain ⟨b, nb⟩ := p; cases b <;> rfl
+
+theorem wbState_status (s : Arm64.State) (ev : Option (Arm64.Reg × Word)) :
+    (wbState s ev).status = s.status := by
+  cases ev with
+  | none => rfl
+  | some p => obtain ⟨b, nb⟩ := p; cases b <;> rfl
+
+theorem wbState_pc (s : Arm64.State) (ev : Option (Arm64.Reg × Word)) :
+    (wbState s ev).pc = s.pc := by
+  cases ev with
+  | none => rfl
+  | some p => obtain ⟨b, nb⟩ := p; cases b <;> rfl
+
 theorem exec_ldr_eq {w : RegWidth} {sz : MemWidth} {signed : Bool} {rt : Arm64.Reg}
     {addr : AddrMode} {s : Arm64.State}
     (hb : checkAddrSPAligned s addr = true)
     (hr : s.mem.canRead (evalAddrMode s addr).1 sz.bytes = true) :
     exec (.ldr w sz signed rt addr) s =
-      ((match (evalAddrMode s addr).2 with
-        | some (b, nb) => s.writeReg64 b nb
-        | none => s).writeReg64 rt
+      ((wbState s (evalAddrMode s addr).2).writeReg64 rt
           (loadVal w (s.mem.readSized sz signed (evalAddrMode s addr).1))).advancePC := by
   rw [exec_ldr_gen]
   simp only [execLdr, hb, hr, Bool.not_true, Bool.false_eq_true, ↓reduceIte, State.writeReg]
-  cases w <;> rfl
+  cases w <;> cases h : (evalAddrMode s addr).2 <;> simp [h, wbState] <;> rfl
 
 theorem loadVal_lt (w : RegWidth) (m : Memory) (sz : MemWidth) (signed : Bool) (a : Word) :
     (loadVal w (m.readSized sz signed a)).toNat < loadBound sz signed := by
@@ -177,31 +198,40 @@ theorem RuleCtx.congr {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι ι' : 
   have hfp : ∀ c ∈ f.caps, ∀ x, c.cap.fp ι' E.F x → c.cap.fp ι E.F x := fun c hc x hx =>
     ((cap_congr (T := E.T) (fun y hy =>
       hι y (C.protLt y (param_protected (capVars_params hs c hc y hy))))).1 x).1 hx
-  exact ⟨C.struct, C.caps, fun c hc x hx => C.perm c hc x (hfp c hc x hx), C.mapped,
-    fun c hc he x hx => C.permW c hc he x (hfp c hc x hx), C.mappedW⟩
+  refine ⟨C.struct, C.caps, fun c hc x hx => C.perm c hc x (hfp c hc x hx), C.mapped,
+    fun c hc he x hx => C.permW c hc he x (hfp c hc x hx), C.mappedW, fun x hx => ?_, C.spBound,
+    C.stackW, fun c hc x hx => C.capsStack c hc x (hfp c hc x hx)⟩
+  have hm : x ∈ f.regVar.map (·.2) := by
+    unfold Fn.spVar at hx
+    exact List.mem_map.2 ⟨(Reg.sp, x), lookup_mem hx, rfl⟩
+  rw [hι x (C.protLt x (List.mem_append_right _ hm))]; exact C.spv x hx
 
 theorem Holds.dropFacts {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     {ps : List Constr} (h : Holds f E (S.addFacts ps) s ι) : Holds f E S s ι :=
   ⟨h.regs, fun p hp => h.facts p (List.mem_append_right _ hp), h.flags, h.prot, h.mem, h.vregs,
-    h.sp, h.run⟩
+    h.slots, h.run⟩
+
+/-- The written-back base has the type `ldrAddr` gives. -/
+def WbOk (ι : Val) (base : Arm64.Reg) : Option IExpr → Option (Arm64.Reg × Word) → Prop
+  | none, none => True
+  | some e', some (b', nb) => b' = base ∧ HasInt ι nb e'
+  | _, _ => False
 
 /-- The write-back part of `ldrAddr`: it depends only on the base register's type, not on the
     index's variable. -/
 theorem ldrAddr_wb {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     (h : Holds f E S s ι) {y : Var} {addr : AddrMode} {base : Arm64.Reg} {e : IExpr}
     {wb : Option IExpr} {ds : List Constr} (ha : ldrAddr S y addr = some (base, e, wb, ds)) :
-    match wb, (evalAddrMode s addr).2 with
-    | none, none => True
-    | some e', some (b', nb) => b' = base ∧ HasInt ι nb e'
-    | _, _ => False := by
-  have hreg : ∀ {b : Arm64.Reg} {e0 : IExpr}, (gpr? b).bind S.reg = some e0 →
+    WbOk ι base wb (evalAddrMode s addr).2 := by
+  unfold WbOk
+  have hreg : ∀ {b : Arm64.Reg} {e0 : IExpr}, (src? b).bind S.reg = some e0 →
       HasInt ι (s.readReg64 b) e0 := by
     intro b e0 hb
-    cases hq : gpr? b with
+    cases hq : src? b with
     | none => rw [hq] at hb; cases hb
     | some q =>
       rw [hq, Option.bind_some] at hb
-      rw [readReg64_gpr? hq]; exact h.regs _ (lookup_mem hb)
+      rw [readReg64_src? hq]; exact h.regs _ (lookup_mem hb)
   cases addr with
   | Offset b off | UnscaledOffset b off =>
     simp only [ldrAddr] at ha
@@ -220,7 +250,7 @@ theorem ldrAddr_wb {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     simp [evalAddrMode]; exact hasInt_add (hreg he0) (hasInt_toInt ι off)
   | RegOffset b ix ext amt =>
     simp only [ldrAddr] at ha
-    cases hb : (gpr? b).bind S.reg <;> cases hi : readTy S ix <;> simp only [hb, hi] at ha
+    cases hb : (src? b).bind S.reg <;> cases hi : readTy S ix <;> simp only [hb, hi] at ha
     all_goals try cases ha
     split at ha
     · split at ha
@@ -232,18 +262,93 @@ theorem ldrAddr_wb {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
           · cases ha
     · cases ha
 
-theorem ldr_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
+/-- The base register after an access's write-back has the type `wbTy` gives it. -/
+theorem Holds.wb {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val} (h : Holds f E S s ι)
+    {base : Arm64.Reg} {wb : Option IExpr} (hq : (src? base).isSome)
+    {ev : Option (Arm64.Reg × Word)} (hwb : WbOk ι base wb ev) :
+    Holds f E (Fn.wbTy S base wb) (wbState s ev) ι := by
+  cases wb with
+  | none =>
+    cases ev with
+    | none => simpa [Fn.wbTy, wbState] using h
+    | some _ => exact hwb.elim
+  | some e' =>
+    cases ev with
+    | none => exact hwb.elim
+    | some p =>
+      obtain ⟨b', nb⟩ := p
+      obtain ⟨rfl, hnb⟩ : b' = base ∧ HasInt ι nb e' := hwb
+      simp only [wbState]
+      have hw1 : ∃ S', A64.write S b' e' = some S' := by
+        cases b' with
+        | gpr i =>
+          obtain ⟨q, hq'⟩ := Option.isSome_iff_exists.1 hq
+          exact ⟨_, by simp only [A64.write]; rw [show gpr? (.gpr i) = some q from hq']; rfl⟩
+        | sp => exact ⟨_, rfl⟩
+        | xzr => simp [src?, gpr?] at hq
+      obtain ⟨S', hw1⟩ := hw1
+      simp only [Fn.wbTy, hw1, Option.getD_some]
+      exact h.write hw1 hnb
+
+theorem and15_eq (v : Word) : (v &&& 0b1111#64).toNat = v.toNat % 16 := by
+  rw [BitVec.toNat_and]
+  have : (0b1111#64 : Word).toNat = 2 ^ 4 - 1 := rfl
+  rw [this, Nat.and_two_pow_sub_one_eq_mod]
+
+/-- `spOk`: an access through sp has sp 16-byte aligned, so upstream's check passes. -/
+theorem spOk_aligned {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
+    (hs : f.sigOk = true) (hE : E.CapsOk f) (h : Holds f E S s ι) {addr : AddrMode}
+    {base : Arm64.Reg} (hq : (src? base).isSome) (hbase : addr.baseReg = base)
+    (hok : f.spOk S base = true) : checkAddrSPAligned s addr = true := by
+  unfold checkAddrSPAligned checkRegSPAligned; rw [hbase]
+  cases base with
+  | gpr _ => rfl
+  | xzr => simp [src?, gpr?] at hq
+  | sp =>
+    simp only [Fn.spOk] at hok
+    cases he : S.reg Reg.sp with
+    | none => rw [he] at hok; cases hok
+    | some e =>
+      rw [he] at hok
+      have hd := h.ent hs hE hok
+      have hv := h.regs _ (lookup_mem he)
+      have hd' : e.eval ι % 16 = 0 := by simpa [Constr.holds, Constr.eval] using hd
+      unfold HasInt at hv
+      simp only at hv
+      simp only [State.spAligned, beq_iff_eq]
+      apply BitVec.eq_of_toNat_eq
+      rw [and15_eq]
+      have : reg s Reg.sp = s.sp := rfl
+      rw [this] at hv
+      simp only [BitVec.toNat_ofNat, Nat.zero_mod]
+      have := s.sp.isLt
+      omega
+
+theorem writeReg64_pc' (s : Arm64.State) (r : Arm64.Reg) (v : Word) :
+    (s.writeReg64 r v).pc = s.pc := by cases r <;> rfl
+
+theorem exec_ldr_x64 (s : Arm64.State) (a : Word) :
+    loadVal .W64 (s.mem.readSized .X64 false a) = s.mem.read64 a := rfl
+
+theorem ldrSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {w : RegWidth}
-    {sz : MemWidth} {signed : Bool} {rt : Arm64.Reg}
-    {addr : AddrMode} {base : Arm64.Reg} {e : IExpr} {wb : Option IExpr} {ds : List Constr}
-    {outs : List (Nat × Ty)}
-    (ha : ldrAddr S (f.freshAt S) addr = some (base, e, wb, ds))
-    (hc : f.capFor (S.addFacts ds) e sz.bytes = true)
-    (hs : (writeBelow (Fn.wbTy (S.addFacts ds) base wb) rt (f.freshAt (S.addFacts ds))
-      (loadBound sz signed)).map (fun S' => [(k + 1, S')]) = some outs) :
+    {sz : MemWidth} {signed : Bool} {rt : Arm64.Reg} {addr : AddrMode} {outs : List (Nat × Ty)}
+    (hs : f.ldrSuccs k S w sz signed rt addr = some outs) :
     InstrOk P (.ldr w sz signed rt addr) s ∧
       (exec (.ldr w sz signed rt addr) s).status = .Running ∧
       Lands f E (exec (.ldr w sz signed rt addr) s) ι outs := by
+  unfold Fn.ldrSuccs at hs
+  cases ha : ldrAddr S (f.freshAt S) addr <;> cases hrt : gpr? rt <;> simp only [ha, hrt] at hs
+  all_goals try cases hs
+  rename_i t q
+  obtain ⟨base, e, wb, ds⟩ := t
+  simp only at hs
+  split at hs
+  rotate_left
+  · cases hs
+  rename_i hc
+  simp only [Bool.and_eq_true, Bool.or_eq_true] at hc
+  obtain ⟨⟨hcap, hok⟩, hwr⟩ := hc
   -- the index's variable first
   have h0 := C.fresh h (idxVal s addr)
   have C0 := C.congr (setVal_low (S := S) ι (idxVal s addr))
@@ -251,17 +356,46 @@ theorem ldr_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
   obtain ⟨hds, hq, hbase, hea, -⟩ := ldrAddr_sound h0 hy ha
   have h1 := h0.addFacts hds
   have hn : 0 < sz.bytes := by cases sz <;> decide
-  obtain ⟨hP, hM⟩ := capFor_sound C0 h1 hn hea hc
-  have hsp : checkAddrSPAligned s addr = true := by
-    unfold checkAddrSPAligned checkRegSPAligned; rw [hbase]
-    cases base with
-    | gpr _ => rfl
-    | sp => simp [gpr?] at hq
-    | xzr => simp [gpr?] at hq
+  have hacc : P.canRead (ea s addr) sz.bytes ∧ s.mem.canRead (ea s addr) sz.bytes = true := by
+    rcases hcap with hcap | hcap
+    · exact capFor_sound C0 h1 hn hea hcap
+    · obtain ⟨a, b, -, -⟩ := stack_access C0 h1 hn hea hcap; exact ⟨a, b⟩
+  obtain ⟨hP, hM⟩ := hacc
+  have hsp := spOk_aligned C0.sigOk C0.caps h1 hq hbase hok
   rw [exec_ldr_eq hsp hM]
   refine ⟨hP, ?_, ?_⟩
-  · simp only [State.advancePC, writeReg64_status]
-    split <;> simp [writeReg64_status, h.run]
+  · simp only [State.advancePC, writeReg64_status, wbState_status]; exact h.run
+  have hwbh := h1.wb hq (ldrAddr_wb h1.dropFacts ha) (ev := (evalAddrMode s addr).2)
+  have hpc' : ((wbState s (evalAddrMode s addr).2).writeReg64 rt
+          (loadVal w (s.mem.readSized sz signed (evalAddrMode s addr).1))).advancePC.pc =
+      s.pc + 4#64 := by
+    simp only [State.advancePC]; rw [writeReg64_pc', wbState_pc]
+  split at hs
+  · -- a slot's value
+    rename_i v hv
+    obtain ⟨S', hw', rfl⟩ := Option.map_eq_some_iff.1 hs
+    split at hv
+    rotate_left
+    · cases hv
+    rename_i hcond
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hcond
+    obtain ⟨⟨⟨hst, hsz⟩, hw64⟩, hsg⟩ := hcond
+    have hsz' : sz = .X64 := by revert hsz; cases sz <;> decide
+    have hw' : w = .W64 := by revert hw64; cases w <;> decide
+    subst hsz' hw' hsg
+    cases hoff : f.offOf e <;> rw [hoff] at hv <;> simp only [Option.bind_none, Option.bind_some] at hv
+    · cases hv
+    rename_i c
+    obtain ⟨x, hx, hev⟩ := offOf_sound hoff (setVal ι (f.freshAt S) (idxVal s addr))
+    obtain ⟨-, -, hwe, -⟩ := stackFor_sound C0 h1 hea hst
+    have haddr := slot_addr C0 hx (w := ea s addr) (c := c) (by rw [hwe, hev])
+    obtain ⟨-, -, hslot⟩ := h1.slots (c, v) (lookup_mem hv)
+    rw [← haddr] at hslot
+    refine lands_next hpc hpc' ?_ (setVal_low (S := S) ι (idxVal s addr))
+    apply Holds.advancePC
+    apply hwbh.write hw'
+    rw [exec_ldr_x64]
+    exact hslot
   · obtain ⟨S', hw', rfl⟩ := Option.map_eq_some_iff.1 hs
     have h' := C0.fresh h1 (loadVal w (s.mem.readSized sz signed (evalAddrMode s addr).1)).toNat
     have hwb := ldrAddr_wb h'.dropFacts ha
@@ -269,30 +403,8 @@ theorem ldr_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
         (f.freshAt (S.addFacts ds))
         (loadVal w (s.mem.readSized sz signed (evalAddrMode s addr).1)).toNat x = ι x :=
       fun x hx => by rw [setVal_low (S := S.addFacts ds) _ _ x hx, setVal_low (S := S) ι _ x hx]
-    refine lands_next hpc ?_ ?_ hlow
-    · simp [State.advancePC]; split <;> simp [State.writeReg64] <;> split <;> rfl
-    · apply Holds.advancePC
-      apply Holds.writeBelow _ hw' (by simp [setVal]) (loadVal_lt _ _ _ _ _)
-      cases wb with
-      | none =>
-        revert hwb
-        cases (evalAddrMode s addr).2 with
-        | none => intro _; simpa [Fn.wbTy] using h'
-        | some _ => intro hwb; exact hwb.elim
-      | some e' =>
-        revert hwb
-        cases hev : (evalAddrMode s addr).2 with
-        | none => intro hwb; exact hwb.elim
-        | some p =>
-          obtain ⟨b', nb⟩ := p
-          rintro ⟨rfl, hnb⟩
-          obtain ⟨q, hq'⟩ := Option.isSome_iff_exists.1 hq
-          have hw1 : write (S.addFacts ds) b' e' = some ((S.addFacts ds).setReg q e') := by
-            cases b' with
-            | gpr i => simp only [A64.write, hq', Option.map_some]
-            | sp => simp [gpr?] at hq'
-            | xzr => simp [gpr?] at hq'
-          simp only [Fn.wbTy, hw1, Option.getD_some]
-          exact h'.write hw1 hnb
+    refine lands_next hpc hpc' ?_ hlow
+    apply Holds.advancePC
+    exact (h'.wb hq hwb).writeBelow hw' (by simp [setVal]) (loadVal_lt _ _ _ _ _)
 
 end NoCompiler.A64

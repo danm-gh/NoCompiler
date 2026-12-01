@@ -1,7 +1,7 @@
 # clang 15 -O1 -fno-vectorize --target=aarch64-unknown-elf of the C in the comment, annotated.
 # long sum(const long *p, long n){long s=0; for(long i=0;i<n;i++) s+=p[i]; return s;}
-# sp is written only by frame rules, which the profile does not have yet
-#! expect sum: reject stack-shape
+# sp lowered by 16 and never restored: the return has the wrong sp
+#! expect sum: reject ret-preserved
 	.text
 #: fn sum [ρ, n]
 #:   in     x0: int(ρ), x1: int(n)

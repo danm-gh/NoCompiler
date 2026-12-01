@@ -117,6 +117,13 @@ structure RuleCtx (f : Fn) (E : Env) (P : Perm) (s : Arm64.State) (ι : Val) : P
   mapped : ∀ x, P.readable x → s.mem.canRead x 1 = true
   permW : ∀ c ∈ f.caps, c.cap.exclusive = true → ∀ x, c.cap.fp ι E.F x → P.writable x
   mappedW : ∀ x, P.writable x → s.mem.canWrite x 1 = true
+  /-- The entry sp's variable is the entry sp. -/
+  spv : ∀ x, f.spVar = some x → ι x = ((reg E.s0 Reg.sp).toNat : Int)
+  spBound : f.sig.stack ≤ (reg E.s0 Reg.sp).toNat
+  /-- The stack below the entry sp may be written (`Spec.perm`). -/
+  stackW : ∀ x, (Spec.stackRegion E.s0 f.sig.stack).mem x → P.writable x
+  /-- No capability reaches into the stack (`Sig.Pre`). -/
+  capsStack : ∀ c ∈ f.caps, ∀ x, c.cap.fp ι E.F x → ¬ (Spec.stackRegion E.s0 f.sig.stack).mem x
 
 theorem RuleCtx.sigOk {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
     (C : RuleCtx f E P s ι) : f.sigOk = true := (structOk_spec C.struct).1

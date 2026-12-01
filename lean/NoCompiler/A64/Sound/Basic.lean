@@ -45,7 +45,9 @@ structure Holds (f : Fn) (E : Env) (S : Ty) (s : Arm64.State) (ι : Val) : Prop 
   prot : ∀ x ∈ f.protectedVars, ι x = E.ι0 x
   mem : MemOk f E s.mem
   vregs : s.vregs = E.s0.vregs
-  sp : s.sp = E.s0.sp
+  /-- The stack slots: inside the stack region, the word there has the slot's type. -/
+  slots : ∀ p ∈ S.slots, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 8 ≤ 0 ∧
+    HasInt ι (s.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)) p.2
   run : s.status = .Running
 
 /-- The capabilities are valid on entry. -/
@@ -190,6 +192,10 @@ theorem Ty.le_maxVar_reg {S : Ty} {p : Reg × IExpr} (hp : p ∈ S.regs) : p.2.m
 theorem Ty.le_maxVar_fact {S : Ty} {p : Constr} (hp : p ∈ S.facts) : p.maxVar ≤ S.maxVar := by
   unfold Ty.maxVar; have := foldr_max_le' Constr.maxVar hp; omega
 
+theorem Ty.le_maxVar_slot {S : Ty} {p : Int × IExpr} (hp : p ∈ S.slots) :
+    p.2.maxVar ≤ S.maxVar := by
+  unfold Ty.maxVar; have := foldr_max_le' (fun p : Int × IExpr => p.2.maxVar) hp; omega
+
 theorem Ty.le_maxVar_flags {S : Ty} {fl : Flags} (h : S.flags = some fl) :
     fl.a.maxVar ≤ S.maxVar ∧ fl.b.maxVar ≤ S.maxVar := by
   unfold Ty.maxVar; simp only [h, Ty.flagsMaxVar]; omega
@@ -216,7 +222,9 @@ theorem Holds.fresh {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val} (h 
       have : y ≠ x := by omega
       simp [setVal, this])
   refine ⟨fun p hp' => (h.regs p hp').of_eq (hle _ (Ty.le_maxVar_reg hp')),
-    fun p hp' => ?_, ?_, fun y hy => ?_, h.mem, h.vregs, h.sp, h.run⟩
+    fun p hp' => ?_, ?_, fun y hy => ?_, h.mem, h.vregs,
+    fun p hp' => ⟨(h.slots p hp').1, (h.slots p hp').2.1,
+      (h.slots p hp').2.2.of_eq (hle _ (Ty.le_maxVar_slot hp'))⟩, h.run⟩
   · exact (Constr.holds_congr (fun y hy => by
       have := Ty.le_maxVar_fact hp'
       have : y ≠ x := by omega
@@ -243,9 +251,10 @@ theorem setVal_word_facts (ι : Val) (x : Var) (w : Word) :
 theorem Holds.setReg {f : Fn} {E : Env} {S : Ty} {s s' : Arm64.State} {ι : Val}
     (h : Holds f E S s ι) {q : Reg} {e : IExpr} (hv : HasInt ι (reg s' q) e)
     (ho : ∀ r, r ≠ q → reg s' r = reg s r) (hfl : FlagsOk ι S.flags s')
-    (hm : s'.mem = s.mem) (hvr : s'.vregs = s.vregs) (hsp : s'.sp = s.sp)
+    (hm : s'.mem = s.mem) (hvr : s'.vregs = s.vregs)
     (hrun : s'.status = .Running) : Holds f E (S.setReg q e) s' ι := by
-  refine ⟨fun p hp => ?_, h.facts, hfl, h.prot, hm ▸ h.mem, hvr ▸ h.vregs, hsp ▸ h.sp, hrun⟩
+  refine ⟨fun p hp => ?_, h.facts, hfl, h.prot, hm ▸ h.mem, hvr ▸ h.vregs, by rw [hm]; exact h.slots,
+    hrun⟩
   simp only [Ty.setReg, List.mem_cons, List.mem_filter, bne_iff_ne, ne_eq] at hp
   rcases hp with rfl | ⟨hp, hne⟩
   · exact hv
@@ -257,12 +266,12 @@ theorem Holds.addFacts {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
   ⟨h.regs, fun p hm => by
     rcases List.mem_append.1 hm with hm | hm
     · exact hp p hm
-    · exact h.facts p hm, h.flags, h.prot, h.mem, h.vregs, h.sp, h.run⟩
+    · exact h.facts p hm, h.flags, h.prot, h.mem, h.vregs, h.slots, h.run⟩
 
 theorem Holds.setFlags {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     (h : Holds f E S s ι) {fl : Option Flags} (hf : FlagsOk ι fl s) :
     Holds f E { S with flags := fl } s ι :=
-  ⟨h.regs, h.facts, hf, h.prot, h.mem, h.vregs, h.sp, h.run⟩
+  ⟨h.regs, h.facts, hf, h.prot, h.mem, h.vregs, h.slots, h.run⟩
 
 /-! ### Subtyping and edges -/
 
@@ -289,9 +298,9 @@ theorem sub_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
     Holds f E S' s (IExpr.upd ι θ) := by
   unfold Fn.sub at hsub
   simp only [Bool.and_eq_true, List.all_eq_true] at hsub
-  obtain ⟨⟨hf, hr⟩, hfl⟩ := hsub
+  obtain ⟨⟨⟨hf, hr⟩, hfl⟩, hsl⟩ := hsub
   refine ⟨fun p hp => ?_, fun p hp => ?_, flagsSub_sound hs hE h hfl, fun x hx => ?_,
-    h.mem, h.vregs, h.sp, h.run⟩
+    h.mem, h.vregs, fun p hp => ?_, h.run⟩
   · have := hr p hp
     split at this
     · rename_i e he
@@ -301,6 +310,12 @@ theorem sub_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
   · have := h.ent hs hE (hf p hp)
     simpa [Constr.holds] using this
   · rw [upd_of_not_mem (fun p hp e => hθ p hp (e ▸ hx))]; exact h.prot x hx
+  · have := hsl p hp
+    split at this
+    · rename_i e he
+      obtain ⟨h1, h2, hv⟩ := h.slots _ (lookup_mem he)
+      exact ⟨h1, h2, hv.congr' (by have := h.entEqMod hs hE this; simpa using this)⟩
+    · cases this
 
 /-- The loops as `Core.Span`s, for the rank. -/
 def Fn.spans (f : Fn) : List (Core.Span Val) := f.loops.map fun L => ⟨L.head, L.last, L.meas.eval⟩

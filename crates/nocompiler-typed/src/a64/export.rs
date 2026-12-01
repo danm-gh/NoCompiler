@@ -28,8 +28,18 @@ fn lean_ty(t: &Ty) -> String {
             fl.w32
         ),
     };
+    let slots = if t.slots.is_empty() {
+        String::new()
+    } else {
+        let v: Vec<String> = t
+            .slots
+            .iter()
+            .map(|(c, e)| format!("({c}, {})", lean_lin(e)))
+            .collect();
+        format!(", slots := [{}]", v.join(", "))
+    };
     format!(
-        "{{ regs := [{}], facts := [{}]{flags} }}",
+        "{{ regs := [{}], facts := [{}]{flags}{slots} }}",
         regs.join(", "),
         facts.join(", ")
     )

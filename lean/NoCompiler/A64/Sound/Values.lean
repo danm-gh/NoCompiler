@@ -446,7 +446,18 @@ theorem Holds.write {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
     (hv : HasInt ι v e) : Holds f E S' (s.writeReg64 rd v) ι := by
   cases rd with
   | xzr => simp only [A64.write] at hw; cases hw; rw [writeReg64_xzr]; exact h
-  | sp => simp [A64.write, gpr?] at hw
+  | sp =>
+    simp only [A64.write, Option.some.injEq] at hw; subst hw
+    have hreg : ∀ p : Reg, reg (s.writeReg64 .sp v) p = if p = Reg.sp then v else reg s p := by
+      intro p
+      unfold reg
+      by_cases hp : p = Reg.sp
+      · subst hp; simp [Arm64.State.writeReg64]; intro h; exact absurd h (by decide)
+      · have : p.val < 31 := by
+          have := p.isLt; have : p.val ≠ 31 := fun e => hp (Fin.ext e); omega
+        simp [hp, this, Arm64.State.writeReg64]
+    exact h.setReg (by rw [hreg]; simpa using hv) (fun r hr => by rw [hreg]; simp [hr])
+      (h.flags.of_pstate rfl) rfl rfl h.run
   | gpr i =>
     simp only [A64.write] at hw
     cases hq : gpr? (.gpr i) with
@@ -455,20 +466,20 @@ theorem Holds.write {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
       rw [hq] at hw; simp only [Option.map_some] at hw; cases hw
       obtain ⟨hm, hvr, hsp, hrun, -, hps⟩ := writeReg64_gpr_fields (s := s) hq v
       exact h.setReg (by rw [reg_writeReg64 hq]; simpa using hv)
-        (fun r hr => by rw [reg_writeReg64 hq]; simp [hr]) (h.flags.of_pstate hps) hm hvr hsp (hrun.trans h.run)
+        (fun r hr => by rw [reg_writeReg64 hq]; simp [hr]) (h.flags.of_pstate hps) hm hvr (hrun.trans h.run)
 
 theorem Holds.advancePC {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     (h : Holds f E S s ι) : Holds f E S s.advancePC ι :=
-  ⟨fun p hp => h.regs p hp, h.facts, h.flags.of_pstate rfl, h.prot, h.mem, h.vregs, h.sp, h.run⟩
+  ⟨fun p hp => h.regs p hp, h.facts, h.flags.of_pstate rfl, h.prot, h.mem, h.vregs, h.slots, h.run⟩
 
 theorem Holds.setPC {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     (h : Holds f E S s ι) (p : Word) : Holds f E S (s.setPC p) ι :=
-  ⟨fun q hq => h.regs q hq, h.facts, h.flags.of_pstate rfl, h.prot, h.mem, h.vregs, h.sp, h.run⟩
+  ⟨fun q hq => h.regs q hq, h.facts, h.flags.of_pstate rfl, h.prot, h.mem, h.vregs, h.slots, h.run⟩
 
 theorem Holds.setPState {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     (h : Holds f E S s ι) (ps : PState) {fl : Option Flags} (hf : FlagsOk ι fl (s.setPState ps)) :
     Holds f E { S with flags := fl } (s.setPState ps) ι :=
-  ⟨fun q hq => h.regs q hq, h.facts, hf, h.prot, h.mem, h.vregs, h.sp, h.run⟩
+  ⟨fun q hq => h.regs q hq, h.facts, hf, h.prot, h.mem, h.vregs, h.slots, h.run⟩
 
 theorem Holds.writeAny {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
     (h : Holds f E S s ι) {rd : Arm64.Reg} {x : Var} (hw : writeAny S rd x = some S') {v : Word}

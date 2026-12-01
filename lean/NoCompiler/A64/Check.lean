@@ -46,6 +46,8 @@ structure Ty where
   facts : List Constr
   flags : Option Flags := none
   certs : CertMode := .search
+  /-- The stack: the 8-byte word at `sp₀ + c` (the entry sp) has type `e`, for each `(c, e)`. -/
+  slots : List (Int × IExpr) := []
   deriving DecidableEq, Repr
 
 namespace Ty
@@ -62,7 +64,8 @@ def flagsMaxVar : Option Flags → Nat
 
 def maxVar (S : Ty) : Nat :=
   max (S.regs.foldr (fun p m => max p.2.maxVar m) 0)
-    (max (S.facts.foldr (fun p m => max p.maxVar m) 0) (flagsMaxVar S.flags))
+    (max (S.facts.foldr (fun p m => max p.maxVar m) 0)
+      (max (flagsMaxVar S.flags) (S.slots.foldr (fun p m => max p.2.maxVar m) 0)))
 end Ty
 
 /-! ### Register access in the rules -/
@@ -87,6 +90,7 @@ def readTy (S : Ty) : Arm64.Reg → Option IExpr
 def write (S : Ty) (rd : Arm64.Reg) (e : IExpr) : Option Ty :=
   match rd with
   | .xzr => some S
+  | .sp => some (S.setReg Reg.sp e)
   | r => (gpr? r).map fun q => S.setReg q e
 
 /-- The type after writing a value below `b` to `rd`: a fresh `x`, `0 ≤ x < b`. -/
@@ -314,14 +318,14 @@ def valInfo (S : Ty) (x : Var) (pc : Word) : Arm64.Instr → Option (Arm64.Reg �
     32-bit extended index (`[xn, wm, uxtw #k]`, `sxtw`): its low word, zero- or sign-extended. -/
 def ldrAddr (S : Ty) (y : Var) : Arm64.AddrMode → Option (Arm64.Reg × IExpr × Option IExpr × List Constr)
   | .Offset base off | .UnscaledOffset base off =>
-    ((gpr? base).bind S.reg).map fun e => (base, e.add (.lit off.toInt), none, [])
+    ((src? base).bind S.reg).map fun e => (base, e.add (.lit off.toInt), none, [])
   | .PreIndex base off =>
-    ((gpr? base).bind S.reg).map fun e =>
+    ((src? base).bind S.reg).map fun e =>
       (base, e.add (.lit off.toInt), some (e.add (.lit off.toInt)), [])
   | .PostIndex base off =>
-    ((gpr? base).bind S.reg).map fun e => (base, e, some (e.add (.lit off.toInt)), [])
+    ((src? base).bind S.reg).map fun e => (base, e, some (e.add (.lit off.toInt)), [])
   | .RegOffset base index ext amt =>
-    match (gpr? base).bind S.reg, readTy S index with
+    match (src? base).bind S.reg, readTy S index with
     | some e, some i =>
       if amt < 64 then
         if ext = .UXTX ∨ ext = .SXTX then some (base, e.add (i.smul (2 ^ amt)), none, [])
@@ -402,7 +406,10 @@ def sub (S : Ty) (θ : Subst) (S' : Ty) : Bool :=
   S'.regs.all (fun (r, e') => match S.reg r with
     | some e => f.entEqMod S e (e'.subst θ)
     | none => false) &&
-  f.flagsSub S θ S.flags S'.flags
+  f.flagsSub S θ S.flags S'.flags &&
+  S'.slots.all (fun (c, e') => match S.slots.lookup c with
+    | some e => f.entEqMod S e (e'.subst θ)
+    | none => false)
 
 /-- Check the edge from instruction `k` (or the entry, `k = none`) to `k'`, the type after the
     instruction being `S`. -/
@@ -461,6 +468,40 @@ def target (k : Nat) (off : Word) : Option Nat :=
   let j := (t - f.entry).toNat / 4
   if f.pcOf j = t ∧ j < f.size then some j else none
 
+/-- The variable of the entry sp. -/
+def spVar : Option Var := f.regVar.lookup Reg.sp
+
+/-- The `n` bytes at `e` lie in the function's stack, `[sp₀ − stack, sp₀)` (`Spec.stackRegion`). -/
+def stackFor (S : Ty) (e : IExpr) (n : Nat) : Bool :=
+  match f.spVar with
+  | some x => f.ent S (.le ((IExpr.var x).add (.lit (-(f.sig.stack : Int)))) e) &&
+      f.ent S (.le (e.add (.lit n)) (.var x))
+  | none => false
+
+/-- `e` is `sp₀ + c`, syntactically: every term is on sp₀'s variable, the coefficients sum to 1. -/
+def offOf (e : IExpr) : Option Int :=
+  f.spVar.bind fun x =>
+    if e.terms.all (fun t => t.2 == x) && (e.terms.map (·.1)).sum == 1 then some e.const else none
+
+/-- An access through sp needs sp 16-byte aligned (upstream's `checkAddrSPAligned`). -/
+def spOk (S : Ty) (base : Arm64.Reg) : Bool :=
+  match base with
+  | .sp => match S.reg Reg.sp with
+    | some e => f.ent S (.dvd 16 e)
+    | none => false
+  | _ => true
+
+/-- The slots after a store of `n` bytes of `v` at `e` in the stack: the overlapped ones go; an
+    8-byte store at a known offset becomes a slot. An unknown offset forgets them all. -/
+def slotsAfter (S : Ty) (e : IExpr) (n : Nat) (v : Option IExpr) : List (Int × IExpr) :=
+  match f.offOf e with
+  | some c =>
+    let kept := S.slots.filter fun p => decide (p.1 + 8 ≤ c) || decide (c + n ≤ p.1)
+    match v with
+    | some v => if n = 8 then (c, v) :: kept else kept
+    | none => kept
+  | none => []
+
 /-- The capability a load of `n` bytes at `e` uses: held, guard entailed, range entailed. -/
 def capFor (S : Ty) (e : IExpr) (n : Nat) : Bool :=
   f.caps.any fun c => match c.cap.kind with
@@ -495,11 +536,62 @@ def strSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (Option (List (Nat × T
     match ldrAddr S (f.freshAt S) addr with
     | some (base, e, wb, ds) =>
       let S1 := S.addFacts ds
-      if f.capForW S1 e sz.bytes && f.fieldless && (wb.isNone || rt != base) then
-        some [(k + 1, wbTy S1 base wb)]
+      if (f.capForW S1 e sz.bytes || f.stackFor S1 e sz.bytes) && f.fieldless && f.spOk S1 base &&
+          (wb.isNone || rt != base) then
+        let S2 := wbTy S1 base wb
+        some [(k + 1, if f.stackFor S1 e sz.bytes then
+          { S2 with slots := f.slotsAfter S1 e sz.bytes (readTy S rt) } else S2)]
       else none
     | none => none
   | _ => none
+
+/-- A register pair through the stack (`stp`/`ldp` of x registers, the frame's save and restore):
+    each word a slot. `ldp` needs both slots known. Not a pair (`none`) or rejected (`some none`). -/
+def pairSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (Option (List (Nat × Ty)))
+  | .stp .W64 rt1 rt2 addr => some <|
+    match ldrAddr S (f.freshAt S) addr with
+    | some (base, e, wb, ds) =>
+      let S1 := S.addFacts ds
+      if f.stackFor S1 e 16 && f.fieldless && f.spOk S1 base &&
+          (wb.isNone || (rt1 != base && rt2 != base)) then
+        let sl1 := f.slotsAfter S1 e 8 (readTy S rt1)
+        let sl2 := f.slotsAfter { S1 with slots := sl1 } (e.add (.lit 8)) 8 (readTy S rt2)
+        some [(k + 1, { wbTy S1 base wb with slots := sl2 })]
+      else none
+    | none => none
+  | .ldp .W64 false rt1 rt2 addr => some <|
+    match ldrAddr S (f.freshAt S) addr with
+    | some (base, e, wb, ds) =>
+      let S1 := S.addFacts ds
+      if f.stackFor S1 e 16 && f.spOk S1 base && rt1 != rt2 &&
+          (wb.isNone || (rt1 != base && rt2 != base)) then
+        match (f.offOf e).bind fun c => S1.slots.lookup c,
+            (f.offOf (e.add (.lit 8))).bind fun c => S1.slots.lookup c with
+        | some a, some b =>
+          ((write (wbTy S1 base wb) rt1 a).bind fun S2 => write S2 rt2 b).map fun S' => [(k + 1, S')]
+        | _, _ => none
+      else none
+    | none => none
+  | _ => none
+
+/-- A load's successor (the `ldr` rule): a stack slot's value when the load reads it whole,
+    else a fresh value below the width's bound. -/
+def ldrSuccs (k : Nat) (S : Ty) (w : Arm64.RegWidth) (sz : Arm64.MemWidth) (signed : Bool)
+    (rt : Arm64.Reg) (addr : Arm64.AddrMode) : Option (List (Nat × Ty)) :=
+  match ldrAddr S (f.freshAt S) addr, gpr? rt with
+  | some (base, e, wb, ds), some _ =>
+    -- the index's facts first, then the loaded value as the next fresh variable
+    let S1 := S.addFacts ds
+    if (f.capFor S1 e sz.bytes || f.stackFor S1 e sz.bytes) && f.spOk S1 base &&
+        (wb.isNone || rt != base) then
+      let hit := if f.stackFor S1 e sz.bytes && sz == .X64 && w == .W64 && !signed then
+        (f.offOf e).bind fun c => S1.slots.lookup c else none
+      match hit with
+      | some v => (write (wbTy S1 base wb) rt v).map fun S' => [(k + 1, S')]
+      | none => (writeBelow (wbTy S1 base wb) rt (f.freshAt S1) (loadBound sz signed)).map
+          fun S' => [(k + 1, S')]
+    else none
+  | _, _ => none
 
 /-- What condition `cond` says about the flags, as facts on the representatives of the operands
     (fresh `x` and `x + 1` when needed) and the condition itself: `(defs, p)` with the defs true
@@ -558,7 +650,7 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
       | _, _ => (addSubAny S op rd (f.freshAt S)).map fun S' => [(k + 1, S')]
     else none
   | .addSubImm .W64 op rd rn imm sh =>
-    if rd = .sp then none
+    if rd = .sp ∧ flagOp op then none
     else match readTy S rn with
     | some a => (addSubTy S op rd a (.lit (if sh then imm.toNat * 4096 else imm.toNat))).map
         fun S' => [(k + 1, S')]
@@ -614,15 +706,7 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
     | none, some j => some [(j, S), (k + 1, S)]
     | _, none => none
   | .b off => (f.target k off).map fun j => [(j, S)]
-  | .ldr _ sz signed rt addr =>
-    match ldrAddr S (f.freshAt S) addr, gpr? rt with
-    | some (base, e, wb, ds), some _ =>
-      -- the index's facts first, then the loaded value as the next fresh variable
-      let S1 := S.addFacts ds
-      if f.capFor S1 e sz.bytes && (wb.isNone || rt != base) then
-        (writeBelow (wbTy S1 base wb) rt (f.freshAt S1) (loadBound sz signed)).map fun S' => [(k + 1, S')]
-      else none
-    | _, _ => none
+  | .ldr w sz signed rt addr => f.ldrSuccs k S w sz signed rt addr
 
   -- `adr`/`adrp`: the instruction's address is known, so the result is a constant
   -- a conditional compare: flags the rules do not follow
@@ -630,6 +714,8 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
   | i => match valInfo S (f.freshAt S) (f.pcOf k) i with
     | some (rd, ds, e) => (write S rd e).map fun S' => [(k + 1, S'.addFacts ds)]
     | none => match f.strSuccs k S i with
+      | some r => r
+      | none => match f.pairSuccs k S i with
       | some r => r
       | none => if isNop i then some [(k + 1, S)] else match dpDest i with
         | some (rd, fl) => (writeAny S rd (f.freshAt S)).map fun S' =>

@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.Store
+import NoCompiler.A64.Sound.Pair
 import NoCompiler.A64.Sound.Cond
 
 /-! `succs_sound`: every rule of the profile describes its instruction's step (Lemma 2). -/
@@ -101,17 +101,7 @@ theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
   · rename_i off
     obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.1 hs
     exact b_sound h hpc hj
-  · rename_i w sz signed rt addr
-    cases ha : ldrAddr S (f.freshAt S) addr <;> cases hq : gpr? rt <;> simp only [ha, hq] at hs
-    all_goals try cases hs
-    rename_i t q
-    obtain ⟨base, e, wb, ds⟩ := t
-    simp only at hs
-    split at hs
-    · rename_i hc
-      simp only [Bool.and_eq_true] at hc
-      exact ldr_sound C h hpc ha hc.1 hs
-    · cases hs
+  · exact ldrSuccs_sound C h hpc hs
   · cases hs
     exact ccmp_sound h hpc (.inl ⟨_, _, _, _, _, _, rfl⟩)
   · cases hs
@@ -120,6 +110,16 @@ theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
     · simp only at hs
       cases hss : f.strSuccs k S i <;> rw [hss] at hs
       · simp only at hs
+        cases hps : f.pairSuccs k S i <;> rw [hps] at hs
+        rotate_left
+        · -- a pair through the stack
+          simp only at hs
+          rename_i r
+          subst hs
+          rcases pairSuccs_shape hps with ⟨rt1, rt2, addr, rfl⟩ | ⟨rt1, rt2, addr, rfl⟩
+          · exact stp_sound C h hpc hps
+          · exact ldp_sound C h hpc hps
+        simp only at hs
         by_cases hn : isNop i = true
         · have : i = .nop := by cases i <;> simp_all [isNop]
           subst this
@@ -138,20 +138,9 @@ theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
         simp only at hs
         obtain ⟨sz, rt, addr, rfl⟩ : ∃ sz rt addr, i = .str sz rt addr := by
           cases i <;> first | exact ⟨_, _, _, rfl⟩ | simp [Fn.strSuccs] at hss
-        simp only [Fn.strSuccs, Option.some.injEq] at hss
-        subst hss
-        cases ha : ldrAddr S (f.freshAt S) addr <;> simp only [ha] at hs
-        · cases hs
-        rename_i t
-        obtain ⟨base, e, wb, ds⟩ := t
-        simp only at hs
-        split at hs
-        · rename_i hc
-          simp only [Bool.and_eq_true] at hc
-          simp only [Option.some.injEq] at hs
-          subst hs
-          exact str_sound C h hpc ha hc.1.1 hc.1.2
-        · cases hs
+        rename_i r
+        subst hs
+        exact strSuccs_sound C h hpc hss
     · rename_i t
       obtain ⟨rd, ds, e⟩ := t
       exact valInfo_sound C h hpc hvi hs

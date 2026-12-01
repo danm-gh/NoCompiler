@@ -47,6 +47,9 @@ def ea (s : Arm64.State) (addr : Arm64.AddrMode) : Word := (Arm64.evalAddrMode s
 def InstrOk (P : Perm) : Arm64.Instr → Arm64.State → Prop
   | .ldr _ sz _ _ addr, s => P.canRead (ea s addr) sz.bytes
   | .str sz _ addr, s => P.canWrite (ea s addr) sz.bytes
+  | .ldp w signed _ _ addr, s =>
+    P.canRead (ea s addr) (if signed then 8 else match w with | .W32 => 8 | .W64 => 16)
+  | .stp w _ _ addr, s => P.canWrite (ea s addr) (match w with | .W32 => 8 | .W64 => 16)
   | .adr .., _ | .addSubImm .., _ | .logicalImm .., _ | .moveWide .., _ | .bitfield .., _
   | .extr .., _ | .b _, _ | .bl _, _ | .bCond .., _ | .cbz .., _ | .tbz .., _ | .br _, _
   | .blr _, _ | .ret _, _ | .nop, _ | .logicalShift .., _ | .addSubShift .., _

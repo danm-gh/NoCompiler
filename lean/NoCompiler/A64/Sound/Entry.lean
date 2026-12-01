@@ -72,7 +72,7 @@ theorem init_holds {f : Fn} (hst : f.structOk = true) {D : Dom} {T : TokEnv} {ι
   have hpar : ∀ y ∈ f.sig.params, ιp y = f.entryVal ιp s0 y := fun y hy =>
     (entryVal_param hn ιp s0 hy).symm
   refine ⟨fun p hp => ?_, fun p hp => ?_, trivial, fun _ _ => rfl,
-    ⟨fun _ h => h, fun _ h => h, hEc⟩, rfl, rfl, he.live⟩
+    ⟨fun _ h => h, fun _ h => h, hEc⟩, rfl, fun p hp => by simp [Fn.initTy] at hp, he.live⟩
   · rcases List.mem_append.1 hp with hp | hp
     · exact (hregs p hp).of_eq (eval_params (hi p hp) hpar)
     · obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp
@@ -129,5 +129,18 @@ theorem perm_caps_w {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} 
   refine .inl ?_
   simp only [Typed.Sig.writeRegions, List.mem_flatMap, List.mem_filter]
   exact ⟨c.cap, ⟨hce, hex⟩, hr⟩
+
+/-- No capability reaches into the stack below the entry sp (`Sig.Pre`), at any valuation that
+    agrees with the entry one on the parameters. -/
+theorem caps_stack {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} {F : TokFp}
+    {s0 : Arm64.State} (hpre : Sig.Pre f.sig T ιp F s0) {ι : Val}
+    (hι : ∀ y ∈ f.sig.params, ι y = ιp y) :
+    ∀ c ∈ f.caps, ∀ x, c.cap.fp ι F x → ¬ (Spec.stackRegion s0 f.sig.stack).mem x := by
+  obtain ⟨hs, -⟩ := structOk_spec hst
+  obtain ⟨ht, -⟩ := sigOk_spec hs
+  intro c hc x hx
+  have hx' := ((cap_congr (T := T) (fun y hy => hι y (capVars_params hs c hc y hy))).1 x).1 hx
+  have hce : c.cap ∈ f.sig.entryCaps := by simpa [Typed.Sig.entryCaps, ht] using caps_eq ht c hc
+  exact hpre.2.2.2.2.1 c.cap hce x hx'
 
 end NoCompiler.A64
