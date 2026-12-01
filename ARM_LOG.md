@@ -401,6 +401,33 @@ Rust:
   - 残り (決定): 呼び出し先が能力を take/give する、partial、トークン、フィールドつき能力を持つ呼び出し元は次の段 (3.2)。
     `blr` (レジスタ経由の呼び出し) は A-10 と一緒。
 
+- 2026-12-01: **A-8 の partial と take/give** (bb121d1 と次のコミット)。
+  - partial: Core に `ReachP` (段数つき)、`ExecP`、`ReachP.{mono,le,of_reach,of_done,bind,lift,cycle}`。`cycle` は
+    測度なしの不変条件の規則 (G の状態が 1 歩進み、どの後続からもどの段数でも Q か G に届くなら、G から Q)。
+    A64: `VerifiedImgFP`/`MeetsFP` (停止を約束しない)、`MeetsFA` (署名が partial なら FP、でなければ F)。
+    `Fn.CalleesOk` と `Lib.Ok` は `MeetsFA`。検査器: `edgeOk` は partial なら後ろ向き辺の測度を見ない。
+    `callOk`/`tailOk` は「partial な呼び出し先は partial な呼び出し元からだけ」(RISC-V と同じ)。証明: `pointP_sound`
+    (各点が 1 歩進み、後続から ReachP で戻りか次の点へ)、`Fn.check_soundP`、`check_soundA`。呼び出しの証明は
+    `call_parts`/`tail_parts` (呼び出し先の実行 `CalleeRun` を返す) に分け、全域版は `CalleeRun.reach`、partial 版は
+    `CalleeRun.reachP`。Rust: partial ならループに decreases 不要、`call-partial`。コーパス o1_partial_spin
+    (呼び出しを含む無限ループ)、拒否 neg_spin_total (loop-decreases)、neg_call_partial (call-partial)。
+  - take/give (決定と理由): トークン (Heap など) は A64 にまだ無い (能力は署名の固定の並び `f.caps`)。トークンが無ければ
+    give される範囲は take された範囲の中にしかありえない (Post の pool 条件) ので、呼び出し元はその範囲を元から
+    持っている。そこで (1) 呼び出し先の take は借用と同じく呼び出し元の能力から貸し出しを検査し (`lends` は
+    entryCaps 全体)、give は使わない (型に能力を足さない)。(2) 自分の take は入口の能力に含まれる (`f.caps` =
+    entryCaps)。(3) 自分の give は戻りで検査する (`givesOk`: 各 give が take の 1 つの中、書けるなら rw の take、
+    同じ take からの 2 つは片方が書けるなら離れている)。RISC-V の `callHeldOk` と同じく、呼び出し先が take するのは
+    自分が take した rw の能力からだけ (借用したものは返さなければならない: `takesOk`)。トークンつきの
+    take/give (malloc/free の Heap) は、`Ty` に能力の並びを持たせて `Holds` の能力とトークンの足跡 F を点ごとに
+    変える必要があり、規模が大きいので後回しにした (4 章)。
+    - 証明: `sigOk_spec` (take/give の形)、`entryCaps_params`、`Ret.lean` の `gives_sound` (give の有効性、
+      take への包含、give どうしの分離) と `separated_append`/`separated_left`/`right`/`cross` (入口の分離から出口の
+      分離)、`retOut_post` の書き直し (exitCaps = 借用 ++ give、fresh = give)。
+    - コーパス o1_take_give (`rest` が先頭 16 バイトを除いて返す、`pass` が take したものを末尾呼び出しで `sink` へ)、
+      拒否 neg_give_outside、neg_give_overlap (ret-out)、neg_take_borrowed (call-cap)。
+  - 対象判定に `b` を足した (`b sym` と `ret` だけの関数が RISC-V と判定されていた)。
+  - 合計: 受理 44、拒否 53。
+
 ### 3.0 監査メモ (`.kiro/arm-audit-vs-riscv.md`) の事実確認 (2026-12-01)
 
 サイズ (A64 2535 行, Core 223, Typed 14840, Rel 10203, Rust a64 2494, check.rs 1040 対 4134) は正しい。誤り・古い項目:
@@ -434,7 +461,7 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
   - `--certs` の事実の削減 (済)。
   - 候補 (A の範囲外だが -O1 で効く): `csel`/`csinc` の精密化 (条件の事実で選ぶ値を場合分け)。
 - (2) A-6 ストア (済)、A-7 フレーム (済、残りは 3.0 の A-7 の項)、A-8 呼び出し (`bl` と末尾呼び出しは済、6fc3cea)。
-  **次: A-8 の take/give/partial** (再開はここから)。
+  A-8 の partial と take/give (トークンなし) も済。**次: A-9 入れ子ループ** (再開はここから)。
   - A-8 の設計 (2026-12-01 に決めた。理由つき):
     1. 呼び出し先の保証の形: RISC-V の `VerifiedImg.call` は `Reach.frame` (どの Step も書き込み許可外のメモリを
        変えない) を全命令について示して使う。A64 で同じことをすると上流の `Instr` (100 以上の構成子) 全部の場合分けが
@@ -510,7 +537,7 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 | A-5 adrp の静的データ | 済 | 175c661 |
 | A-6 ストア | 済 (制限つき) | 4e8cc01。能力にフィールドがある関数のストアは拒否。`stp` は A-7 |
 | A-7 フレーム | 済 (-O0 ループは未) | sp、スタック、スロット、stp/ldp。-O0 ループの slot 注釈・4 バイト・cset は未 |
-| A-8 呼び出し | 済 (take/give/partial は未) | 08dd361, 6fc3cea。`bl`、末尾呼び出し、Prog の定理、外部呼び出し先 (`Lib.Ok`) |
+| A-8 呼び出し | 済 (トークンつき take/give は未) | 08dd361, 6fc3cea, bb121d1 ほか。`bl`、末尾呼び出し、Prog の定理、外部呼び出し先 (`Lib.Ok`)、partial、トークンなしの take/give |
 | A-9 入れ子ループ | 未 | |
 | A-10 間接分岐 | 未 | |
 | A-11 SIMD/FP の既定規則 | 未 | |
@@ -570,7 +597,8 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
     (lazyFree だけ落とす) ことを補題にする必要がある。
   - フレーム: `sub sp, sp, #N` / `stp x29, x30, [sp, #-16]!` / `ldp ...` / `add sp`。RISC-V の Frame 系 (`Sound/Frame*.lean`) の
     AArch64 版。ペアロード/ストア (`ldp`/`stp`) は 2 レジスタ書き込みなので `write` の一般化が要る。
-  - 呼び出し: `bl` と呼び出し先の `Meets` (RISC-V の `VerifiedImg.call` に相当する規則を `Core` で ISA 非依存に書く)。
+  - 呼び出し: 済 (A-8)。残りはトークン (Heap) つきの take/give: `Ty` に能力の並び、`Holds` に点ごとの足跡 F と
+    トークンの不変条件、呼び出し後の能力の追加・削除 (RISC-V の CallCaps/CallTok/CallUnits/CallFresh に相当)。
   - 入れ子ループ: `Core.Rank` を区間の入れ子に一般化 (辞書式の段を深さ分)。
   - RISC-V の `Reach`/`Exec`/`Spec` を `Core` に載せ替える (既存証明 13k 行に触るので別ブランチ/段階的に)。
   - 等価性 (`Rel/`): original/optimized の AArch64 バイナリ間 (設計 9)。記号実行 1 命令分を ISA ごとに分ける。
