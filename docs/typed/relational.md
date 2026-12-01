@@ -739,3 +739,27 @@ function (calls into code outside the region); loads overlapping a store partial
 symbolic distance (the load is kept as a term over that memory, equal only to the same term);
 loops whose correspondence needs a ratio other than 1:1, 2:1, 1:2, or an invariant that is not
 affine in the left side's registers and slots; facts outside the candidate comparisons.
+
+## Safe and equivalent: the shared-graph checkers under the signatures
+
+Equivalence alone does not carry memory safety from one function to the other: two functions can
+agree on every finished run while one of them reads out of bounds, or misbehaves on inputs outside
+the precondition. When both functions have `#:` signatures, the straight-line checkers state
+their theorem under the signatures and include both type checks (`Rel/DagSig.lean`):
+
+* `sigRegions_ok`: the left signature's entry condition `σ.Pre` implies the region precondition
+  `RegionsOk`.
+  * Each region carries a write permission, and only pairs with a writable member must be
+    disjoint, so two read-only inputs may alias, as the signature allows.
+  * A region must lie inside a byte capability based at its register, or inside the stack.
+* `sigInputs_ok`: the input bounds follow from the signature's fields (`{0: int(x0)}`) and its
+  `where` constraint, decided by the Presburger procedure.
+* `dag_equiv_of_typed` / `dagN_equiv_of_typed`: both type checks plus the shared-graph check
+  give `total_equiv`. Both functions finish and meet their signatures (memory safety), and they
+  agree on what the caller observes.
+
+`nocompiler-rel prove` / `relcheck.py` do this automatically for a typed pair whose regions come
+from the signature. The JSON verdict then says `"proof": "total", "safe": true`. If the rewrite
+does not type-check, the verdict falls back to the partial theorem with `"safe": false` and the
+type checker's error in `safe_error`. Regions given with `--region` carry no permission and are
+treated as writable (every pair disjoint), as before.

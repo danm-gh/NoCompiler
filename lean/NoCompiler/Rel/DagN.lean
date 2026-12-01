@@ -489,7 +489,7 @@ def misses (T : Tab) (R : List NoCompiler.Rel.Dag.Region) (a : NoCompiler.Rel.Da
     match baseOf T a, baseOf T b with
     | some (ra, ka), some (rb, kb) =>
       match regionOf R ra ka n, regionOf R rb kb w with
-      | some i, some j => i != j
+      | some i, some j => i != j && (NoCompiler.Rel.Dag.wrOf R i || NoCompiler.Rel.Dag.wrOf R j)
       | _, _ => false
     | _, _ => false
 
