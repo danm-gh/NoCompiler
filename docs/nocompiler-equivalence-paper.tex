@@ -147,14 +147,14 @@ We want two properties at once. The check must be \emph{fast}, so that every can
 \node[lane] at (\xP,0.75) {theorem};
 \end{tikzpicture}
 \vspace{-2pt}
-\caption{Overview. Untrusted tools (left) propose certificates (middle); Lean checkers (right) are Boolean functions proved to imply partial equivalence. The validity of the rules a DAG certificate carries is a hypothesis of Thm.~\ref{thm:dagn}, discharged by Lean proofs. The precondition comes from the original's signature. SMT solvers only search: no theorem depends on them.}
+\caption{Overview. Untrusted tools (left) propose certificates (middle); Lean checkers (right) are Boolean functions proved to imply partial equivalence. The validity of the rules a DAG certificate carries is a hypothesis of Thm.~\ref{thm:dagn}, discharged by Lean proofs. The Rust tool derives the precondition from the original's signature; only the path checker's theorems use the type system's soundness in Lean. SMT solvers only search: no theorem depends on them.}
 \Description{Three columns: untrusted tools on the left, certificates in the middle, trusted Lean checkers on the right; all checkers lead to PartialEquiv, which together with Meets gives total equivalence.}
 \label{fig:overview}
 \end{figure*}
 
 \paragraph{Contributions.}
 \begin{itemize}
-\item A statement of equivalence for machine code, $\PE$, over the instruction-set semantics shared with \sys's type system, with a precondition read off the original's signature: disjoint buffers, input ranges, and the int32 calling convention (Section~\ref{sec:sem}).
+\item A statement of equivalence for machine code, $\PE$, over the instruction-set semantics shared with \sys's type system, with an explicit precondition: disjoint buffers, input ranges, and the int32 calling convention, which the Rust tool derives from the original's signature (Section~\ref{sec:sem}).
 \item Three checkers proved sound in Lean against that statement: path-based certificates for loops (Section~\ref{sec:paths}), a shared-graph checker for straight-line code with carries as telescoping overflow atoms (Section~\ref{sec:dag}), and path enumeration with bit-vector decisions for branchy code (Section~\ref{sec:branches}).
 \item Normal forms for bit-split arithmetic with a bounds analysis, proved sound once (Section~\ref{sec:normal}), and rewrite lemmas as an interface where a solver's, a bit-blaster's, a person's, or a language model's proof enters the theorem (Section~\ref{sec:lemmas}).
 \item An evaluation on TensorFlow Lite Micro, libfixmath, and ESP-DSP rewrites by Claude Sonnet~5.5 and \code{gpt-6.2-sol} against \code{-O3}, and on compiler outputs of Fiat-Crypto,, with the exact split between Lean theorems and the untrusted checker's verdicts (Section~\ref{sec:eval}).
@@ -284,7 +284,7 @@ If both functions satisfy $\VI$ for their specifications (for instance $\Meets$ 
 The relational checkers therefore never reason about termination or faults. A rewrite cannot be proved equivalent by demanding more of its caller: when the right signature asks no more than the left one, the equivalence holds on every input of the left function (\lean{sigWeaker\_sound}, \lean{equiv\_of\_sig\_left}).
 
 \subsection{Preconditions}
-The precondition is read off the left function's signature, the one the memory-safety checker reads. A byte capability $\rho\mapsto\mathsf{bytes}[n]$ gives a region, a field $\{k{:}\,\mathsf{int}(x)\}$ with an entry fact $0\le x\le N$ bounds an input word, and an argument of C type \code{int} is sign-extended by the LP64 convention.
+The Rust tool derives the precondition from the left function's signature, the one the memory-safety checker reads. A byte capability $\rho\mapsto\mathsf{bytes}[n]$ gives a region, a field $\{k{:}\,\mathsf{int}(x)\}$ with an entry fact $0\le x\le N$ bounds an input word, and an argument of C type \code{int} is sign-extended by the LP64 convention.
 
 \begin{definition}[Regions and inputs; \lean{RegionsOk}, \lean{InputsOk}, \lean{PreN}]\label{def:pre}
 A region $g=(r,k,n)$ is the set of addresses $x$ with $\un{x-(s.R(r)+k)}<n$, written $x\in g(s)$. For a list $G$ of regions and a list $I$ of input bounds $(r,k,N)$,
@@ -298,6 +298,8 @@ A region $g=(r,k,n)$ is the set of addresses $x$ with $\un{x-(s.R(r)+k)}<n$, wri
 and for a DAG certificate $C$ (Definition~\ref{def:dagcert}), $\PreN(C)(s)\iff\RegionsOk_{C.\mathit{regions}}(s)\land\InputsOk_{C.\mathit{inputs}}(s)$.
 \end{definition}
 
+\paragraph{How far the signature reaches in Lean.} The checkers differ in how their precondition is connected to the type system. The path checker's theorems use the type checker's soundness in Lean: with Lemma~\ref{lem:reach} and \lean{equiv\_of\_sig}, their hypotheses are the signatures' entry conditions, and the check \lean{sigPreOk2} that the signatures entail the certificate's entry facts is evaluated in Lean. The DAG checkers (Theorems~\ref{thm:dag} and~\ref{thm:dagn}) and Theorem~\ref{thm:bv} take $\RegionsOk$, $\InputsOk$, $\Sext$, and $\InRange$ as stated hypotheses. No Lean lemma yet derives them from a signature; the untrusted Rust tool does, so a theorem of these checkers holds under the precondition it states, and that this precondition follows from the signature is not proved. A lemma that a signature implies $\RegionsOk$ is in progress.
+
 \begin{definition}[int32 arguments]\label{def:sext}
 For a register $r$ and integers $l\le u$, let $\sext(w)$ be the sign extension of the low 32 bits of $w$, and let $\mathrm{toInt}(w)\in[-2^{63},2^{63})$ be the signed value of $w$. Define
 \[
@@ -309,7 +311,7 @@ For a register $r$ and integers $l\le u$, let $\sext(w)$ be the sign extension o
 \end{definition}
 
 \begin{example}[The signature of \code{mul25519}]\label{ex:sig}
-The signature in Fig.~\ref{fig:mul} borrows the output \code{o} writable and the inputs \code{a}, \code{b} read-only, 40 bytes each, with each limb bounded. It yields three regions $(a_0,0,40)$, $(a_1,0,40)$, $(a_2,0,40)$, the stack zone of the frame, and ten input bounds $(a_1,8i,\mathtt{0x1a666666666664})$ and $(a_2,8i,\ldots)$. The memory-safety checker accepts the signature for every \code{mul25519} variant; it treats the range facts as entry assumptions and does not claim to prove them. For the requantization, the precondition is $\Sext_{a_0}\land\Sext_{a_1}\land\Sext_{a_2}\land\InRange_{a_2,-31,31}$.
+The signature in Fig.~\ref{fig:mul} borrows the output \code{o} writable and the inputs \code{a}, \code{b} read-only, 40 bytes each, with each limb bounded. From it the Rust tool derives three regions $(a_0,0,40)$, $(a_1,0,40)$, $(a_2,0,40)$, the stack zone of the frame, and ten input bounds $(a_1,8i,\mathtt{0x1a666666666664})$ and $(a_2,8i,\ldots)$. The memory-safety checker accepts the signature for every \code{mul25519} variant; it treats the range facts as entry assumptions and does not claim to prove them. For the requantization, the precondition is $\Sext_{a_0}\land\Sext_{a_1}\land\Sext_{a_2}\land\InRange_{a_2,-31,31}$.
 \end{example}
 
 %======================================================================
@@ -509,7 +511,7 @@ Three rules relate \code{sh13} to clang's output:
 (8192x)\srl 13&=x\band\Mk{51}.
 \end{aligned}
 \]
-In column 0 of \code{sh13}, $\mathsf{mulhu}$ of the forms $64a_1$ and $2432b_4=128\cdot(19b_4)$ matches the first rule with $x=a_1$ and $y=19b_4$, whose bounds follow from the signature (Example~\ref{ex:sig}); its right side contains $\mulhu(a_1,19b_4)$ and $\mul(a_1,19b_4)$, atoms of clang's column. The other two rules turn the low half into $m_i\band\Mk{51}$. Summing, $H_0=\sum_i(2^{13}h_i+(m_i\srl 51))$ and $L_0=\sum_i(m_i\band\Mk{51})$, and $q_0=H_0+(L_0\srl 51)$ and $r_0=L_0\band\Mk{51}$ are the forms of Example~\ref{ex:col} (the split of $L_0\srl 51$ folds away by the bounds). The outputs of both sides are the same graph nodes (Fig.~\ref{fig:dag}).
+In column 0 of \code{sh13}, $\mathsf{mulhu}$ of the forms $64a_1$ and $2432b_4=128\cdot(19b_4)$ matches the first rule with $x=a_1$ and $y=19b_4$, whose bounds are input bounds of the precondition (Example~\ref{ex:sig}); its right side contains $\mulhu(a_1,19b_4)$ and $\mul(a_1,19b_4)$, atoms of clang's column. The other two rules turn the low half into $m_i\band\Mk{51}$. Summing, $H_0=\sum_i(2^{13}h_i+(m_i\srl 51))$ and $L_0=\sum_i(m_i\band\Mk{51})$, and $q_0=H_0+(L_0\srl 51)$ and $r_0=L_0\band\Mk{51}$ are the forms of Example~\ref{ex:col} (the split of $L_0\srl 51$ folds away by the bounds). The outputs of both sides are the same graph nodes (Fig.~\ref{fig:dag}).
 \end{example}
 
 \begin{figure}[t]
