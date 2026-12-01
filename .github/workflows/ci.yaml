@@ -82,7 +82,7 @@ jobs:
   # this checks what a fresh macOS checkout can run. Not covered by
   # scripts/ci/local.sh, which runs on Linux.
   macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
