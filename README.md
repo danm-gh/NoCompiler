@@ -123,11 +123,7 @@ NoCompiler successfully verifies 42 function pairs across Clang optimization lev
 - Not trusted: compilers, the assembler, annotation writers, tactics, proof authors.
 - The semantics are tested against llvm-mc, qemu and Sail. They are not proved equal to Sail.
 
-## 4. License
-
-NoCompiler is licensed under the Apache License 2.0. See [LICENSE](./LICENSE).
-
-## 5. Citation
+## 4. Citation
 
 If you find NoCompiler useful in your research, please cite:
 
@@ -154,3 +150,7 @@ If you find NoCompiler useful in your research, please cite:
   note   = {Preprint}
 }
 ```
+
+## 5. License
+
+NoCompiler is licensed under the Apache License 2.0. See [LICENSE](./LICENSE).
