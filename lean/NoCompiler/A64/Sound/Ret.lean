@@ -24,7 +24,7 @@ theorem exitCap_eq {b : Borrow} {x : BytesCap} (hk : b.cap.kind = .bytes x)
   rfl
 
 theorem exitCaps_eq {f : Fn} (hs : f.sigOk = true) : f.sig.exitCaps = f.sig.entryCaps := by
-  obtain ⟨ht, hg, -, hb, -⟩ := sigOk_spec hs
+  obtain ⟨ht, hg, hb, -⟩ := sigOk_spec hs
   unfold Typed.Sig.exitCaps Typed.Sig.entryCaps
   rw [ht, hg]
   congr 1
@@ -34,7 +34,7 @@ theorem exitCaps_eq {f : Fn} (hs : f.sigOk = true) : f.sig.exitCaps = f.sig.entr
   exact exitCap_eq hk hf
 
 theorem fresh_nil {f : Fn} (hs : f.sigOk = true) : f.sig.fresh = [] := by
-  obtain ⟨-, hg, -, hb, -⟩ := sigOk_spec hs
+  obtain ⟨-, hg, hb, -⟩ := sigOk_spec hs
   unfold Typed.Sig.fresh
   rw [hg, List.append_nil, List.filter_eq_nil_iff]
   intro c hc
@@ -76,7 +76,7 @@ theorem retOut_post {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} 
     (hm : s'.mem = s.mem) :
     (Sig.spec f.sig T).post (ιp, F) s0 s' := by
   obtain ⟨hs, -, hn, -, hout, -⟩ := structOk_spec hst
-  obtain ⟨-, -, -, hb, -, -, hor, hpv, hov⟩ := sigOk_spec hs
+  obtain ⟨-, -, hb, -, -, hor, hpv, hov⟩ := sigOk_spec hs
   have hE := env_caps hst hpre
   unfold Fn.retOut at hr
   simp only [Bool.and_eq_true, List.all_eq_true, and_assoc] at hr

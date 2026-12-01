@@ -425,7 +425,7 @@ def edgeOk (k : Option Nat) (S S' : Ty) (k' : Nat) (θ : Subst) : Bool :=
        | some k => !(inLoop K k && inLoop K k' && !(back && K.head == k'))
        | none => true) || !K.meas.vars.contains p.1) &&
   f.sub S θ S' &&
-  (if back then
+  (if back && !f.sig.isPartial then
     match f.loopAt k', k with
     | some L, some k => inLoop L k && f.ent S (.le (.lit 0) L.meas) &&
         f.ent S (.lt (L.meas.subst θ) L.meas)
@@ -752,10 +752,10 @@ def retOk (S : Ty) : Bool := f.retKept S && f.retOut S
 /-! ### Calls -/
 
 /-- A callee the call rule takes: byte ranges borrowed without fields (not heap units),
-    nothing taken or given, terminating, its signature scoped, x30 not an argument, no
+    nothing taken or given, its signature scoped, x30 not an argument, no
     kept register a result. -/
 def calleeOk (g : Sig) : Bool :=
-  g.take.isEmpty && g.give.isEmpty && !g.isPartial &&
+  g.take.isEmpty && g.give.isEmpty &&
   g.borrow.all (fun b => b.cap.guard == .tt && match b.cap.kind with
     | .bytes x => x.fields.isEmpty && !x.heap
     | .token _ => false) &&
@@ -809,7 +809,7 @@ def callOk (k : Nat) (S : Ty) (off : Word) : Bool :=
   match f.callees.lookup (f.pcOf k + off) with
   | none => false
   | some g =>
-    calleeOk g && f.fieldless && decide (k + 1 < f.size) &&
+    calleeOk g && (!g.isPartial || f.sig.isPartial) && f.fieldless && decide (k + 1 < f.size) &&
     match callInst S g, f.callStack S g with
     | some θ, some c =>
       (g.inRegs.all fun p => match S.reg p.1 with
@@ -830,7 +830,7 @@ def tailOk (k : Nat) (S : Ty) (off : Word) : Bool :=
   match f.callees.lookup (f.pcOf k + off) with
   | none => false
   | some g =>
-    calleeOk g && f.fieldless && f.retKept S &&
+    calleeOk g && (!g.isPartial || f.sig.isPartial) && f.fieldless && f.retKept S &&
     match callInst S g, f.callStack S g with
     | some θ, some c =>
       (g.inRegs.all fun p => match S.reg p.1 with
@@ -867,11 +867,11 @@ def instr (c : Code) (k : Nat) : Bool :=
 
 /-- The signature mentions parameters on entry and parameters and `out` variables on exit, and
     stays inside this profile: borrowed byte capabilities that come back as they went, nothing
-    taken or given, not `partial`. -/
+    taken or given. -/
 def sigOk : Bool :=
   let σ := f.sig
   let fv (b : BytesCap) := b.base.vars ++ b.len.vars ++ b.fields.flatMap (·.ty.vars)
-  σ.take.isEmpty && σ.give.isEmpty && !σ.isPartial &&
+  σ.take.isEmpty && σ.give.isEmpty &&
   σ.borrow.all (fun b => match b.cap.kind with
     | .bytes x => b.outFields == x.fields && (b.cap.guard.vars ++ fv x).all σ.params.contains
     | .token _ => false) &&

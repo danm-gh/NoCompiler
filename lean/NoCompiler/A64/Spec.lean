@@ -78,6 +78,16 @@ def VerifiedImg {α : Type} (c : Code) (D : Dom) (entry : Word) (sp : Spec α) :
   ∀ a s, Entry D entry s → sp.pre a s → Mapped (sp.perm a s) s.mem →
     Exec c (sp.perm a s) D (sp.Done a s) s
 
+/-- `VerifiedImgF` without termination (a `partial` function): every prefix of every run is
+    safe, and where a run returns the exit conditions and the frame hold. -/
+def VerifiedImgFP {α : Type} (c : Code) (D : Dom) (entry : Word) (sp : Spec α) : Prop :=
+  ∀ a s, Entry D entry s → sp.pre a s → Mapped (sp.perm a s) s.mem →
+    ExecP c (sp.perm a s) D (fun s' => sp.Done a s s' ∧ Frame (sp.perm a s) s.mem s'.mem) s
+
+theorem VerifiedImgF.partial {α : Type} {c : Code} {D : Dom} {entry : Word} {sp : Spec α}
+    (h : VerifiedImgF c D entry sp) : VerifiedImgFP c D entry sp :=
+  fun a s he hp hm => Core.ReachP.of_reach (h a s he hp hm)
+
 theorem VerifiedImgF.verified {α : Type} {c : Code} {D : Dom} {entry : Word} {sp : Spec α}
     (h : VerifiedImgF c D entry sp) : VerifiedImg c D entry sp :=
   fun a s he hp hm => Core.Exec.mono (fun _ h => h.1) (h a s he hp hm)

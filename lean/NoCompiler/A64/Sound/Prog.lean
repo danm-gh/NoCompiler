@@ -25,7 +25,7 @@ theorem apartFrom_sound {f : Fn} {Dg : Dom} (h : f.apartFrom Dg = true) :
   omega
 
 /-- What a library promises: each function in it meets its signature with the frame. -/
-def Lib.Ok (c : Code) (T : TokEnv) (L : Lib) : Prop := ∀ q ∈ L, MeetsF c q.2.2 q.1 T q.2.1
+def Lib.Ok (c : Code) (T : TokEnv) (L : Lib) : Prop := ∀ q ∈ L, MeetsFA c q.2.2 q.1 T q.2.1
 
 theorem callsOk_sound {f : Fn} {c : Code} {T : TokEnv} {L : Lib} (hL : L.Ok c T)
     (h : f.callsOk L = true) : f.CalleesOk c (f.domIn L) T := by
@@ -54,8 +54,8 @@ theorem Prog.check_sound (c : Code) (T : TokEnv) :
   | L, f :: fs, h, hL => by
     simp only [Prog.check, Bool.and_eq_true] at h
     obtain ⟨⟨hf, hc⟩, hrest⟩ := h
-    have hm : MeetsF c (f.domIn L) f.entry T f.sig :=
-      f.check_soundIn c T (fun x hx => by
+    have hm : MeetsFA c (f.domIn L) f.entry T f.sig :=
+      f.check_soundA c T (fun x hx => by
         unfold Dom.mem at hx ⊢
         obtain ⟨r, hr, hlt⟩ := List.any_eq_true.1 hx
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
@@ -81,7 +81,7 @@ theorem Prog.lib_mem : ∀ (L : Lib) (fs : List Fn) {f : Fn}, f ∈ fs →
 /-- A function of a checked program meets its signature with the frame on its domain. -/
 theorem Prog.meets_of_mem {c : Code} {T : TokEnv} {L : Lib} {fs : List Fn} {f : Fn}
     (hc : Prog.check c L fs = true) (hL : L.Ok c T) (hf : f ∈ fs) :
-    ∃ D, MeetsF c D f.entry T f.sig := by
+    ∃ D, MeetsFA c D f.entry T f.sig := by
   obtain ⟨D, hD⟩ := Prog.lib_mem L fs hf
   exact ⟨D, Prog.check_sound c T L fs hc hL _ hD⟩
 

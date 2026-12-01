@@ -66,7 +66,7 @@ theorem init_holds {f : Fn} (hst : f.structOk = true) {D : Dom} {T : TokEnv} {ι
     {F : TokFp} {s0 : Arm64.State} (he : Entry D f.entry s0) (hpre : Sig.Pre f.sig T ιp F s0) :
     Holds f (f.env T ιp F s0) f.initTy s0 (f.entryVal ιp s0) := by
   obtain ⟨hs, -, hn, -⟩ := structOk_spec hst
-  obtain ⟨-, -, -, -, hi, hpv, -⟩ := sigOk_spec hs
+  obtain ⟨-, -, -, hi, hpv, -⟩ := sigOk_spec hs
   have hEc := env_caps hst hpre
   obtain ⟨hregs, hpr, -, -, -, hstack⟩ := hpre
   have hpar : ∀ y ∈ f.sig.params, ιp y = f.entryVal ιp s0 y := fun y hy =>

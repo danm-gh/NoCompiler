@@ -315,6 +315,24 @@ pub fn generate_a64(lean_dir: &Path, input: &str) -> Result<String, String> {
             called.push(function.to_string());
             continue;
         }
+        // a `partial` signature (`isPartial := true` in its `sig_` line)
+        let partial = input.lines().any(|l| {
+            l.starts_with(&format!("def sig_{function} : Sig :="))
+                && l.contains("isPartial := true")
+        });
+        if partial {
+            let _ = write!(
+                module,
+                r#"
+theorem meets_{function} (T : TokEnv) :
+    MeetsFP code [(fnc_{function}.entry, 4 * fnc_{function}.size)] fnc_{function}.entry T fnc_{function}.sig :=
+  Fn.check_soundP0 fnc_{function} code T chk_{function}
+
+#print axioms meets_{function}
+"#
+            );
+            continue;
+        }
         let _ = write!(
             module,
             r#"
@@ -353,7 +371,7 @@ theorem progc_checked : Prog.check code ext progc = true := by
                 module,
                 r#"
 theorem meets_{function} (T : TokEnv){hyp} :
-    ∃ D, MeetsF code D fnc_{function}.entry T fnc_{function}.sig :=
+    ∃ D, MeetsFA code D fnc_{function}.entry T fnc_{function}.sig :=
   Prog.meets_of_mem progc_checked {arg} (by simp [progc])
 
 #print axioms meets_{function}

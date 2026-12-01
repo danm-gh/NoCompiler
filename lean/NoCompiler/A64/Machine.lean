@@ -92,4 +92,11 @@ abbrev Reach (c : Code) (P : Perm) (D : Dom) (Q : Arm64.State → Prop) :=
 abbrev Exec (c : Code) (P : Perm) (D : Dom) (Q : Arm64.State → Prop) :=
   Core.Exec (Step c P) (InD D) Q
 
+abbrev ReachP (c : Code) (P : Perm) (D : Dom) (Q : Arm64.State → Prop) :=
+  Core.ReachP (Step c P) (InD D) Q
+
+/-- Without termination: every prefix of every run is safe. -/
+abbrev ExecP (c : Code) (P : Perm) (D : Dom) (Q : Arm64.State → Prop) :=
+  Core.ExecP (Step c P) (InD D) Q
+
 end NoCompiler.A64

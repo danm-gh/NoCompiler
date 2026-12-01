@@ -252,7 +252,13 @@ pub fn to_lean(
                 s,
                 "set_option maxRecDepth 100000 in\ntheorem chk_{id} : fn_{id}.check code = true := by decide +kernel\n"
             );
-            if f.callees.is_empty() {
+            let partial = f.sig.as_ref().is_some_and(|g| g.partial);
+            if f.callees.is_empty() && partial {
+                let _ = writeln!(
+                    s,
+                    "theorem meets_{id} (T : TokEnv) :\n    MeetsFP code [(fn_{id}.entry, 4 * fn_{id}.size)] fn_{id}.entry T sig_{id} :=\n  Fn.check_soundP0 fn_{id} code T chk_{id}\n"
+                );
+            } else if f.callees.is_empty() {
                 let _ = writeln!(
                     s,
                     "theorem meets_{id} (T : TokEnv) :\n    Meets code [(fn_{id}.entry, 4 * fn_{id}.size)] fn_{id}.entry T sig_{id} :=\n  Fn.check_sound fn_{id} code T chk_{id}\n"
@@ -278,7 +284,7 @@ pub fn to_lean(
                 let id = ident(&f.name);
                 let _ = writeln!(
                     s,
-                    "theorem meets_{id} (T : TokEnv){} :\n    ∃ D, MeetsF code D fn_{id}.entry T sig_{id} :=\n  Prog.meets_of_mem prog_checked {} (by simp [prog])\n",
+                    "theorem meets_{id} (T : TokEnv){} :\n    ∃ D, MeetsFA code D fn_{id}.entry T sig_{id} :=\n  Prog.meets_of_mem prog_checked {} (by simp [prog])\n",
                     hyp.0, hyp.1
                 );
             }

@@ -54,6 +54,25 @@ def Meets (c : Code) (D : Dom) (entry : Word) (T : TokEnv) (σ : Typed.Sig) : Pr
 def MeetsF (c : Code) (D : Dom) (entry : Word) (T : TokEnv) (σ : Typed.Sig) : Prop :=
   VerifiedImgF c D entry (Sig.spec σ T)
 
+/-- ⟦σ⟧ with the frame, without termination (`partial`). -/
+def MeetsFP (c : Code) (D : Dom) (entry : Word) (T : TokEnv) (σ : Typed.Sig) : Prop :=
+  VerifiedImgFP c D entry (Sig.spec σ T)
+
+/-- What a function's signature promises: `MeetsFP` for a `partial` one, else `MeetsF`. -/
+def MeetsFA (c : Code) (D : Dom) (entry : Word) (T : TokEnv) (σ : Typed.Sig) : Prop :=
+  if σ.isPartial then MeetsFP c D entry T σ else MeetsF c D entry T σ
+
+theorem MeetsFA.total {c : Code} {D : Dom} {entry : Word} {T : TokEnv} {σ : Typed.Sig}
+    (h : MeetsFA c D entry T σ) (hp : σ.isPartial = false) : MeetsF c D entry T σ := by
+  unfold MeetsFA at h; rw [hp] at h; exact h
+
+theorem MeetsFA.partial {c : Code} {D : Dom} {entry : Word} {T : TokEnv} {σ : Typed.Sig}
+    (h : MeetsFA c D entry T σ) : MeetsFP c D entry T σ := by
+  unfold MeetsFA at h
+  split at h
+  · exact h
+  · exact VerifiedImgF.partial h
+
 theorem MeetsF.meets {c : Code} {D : Dom} {entry : Word} {T : TokEnv} {σ : Typed.Sig}
     (h : MeetsF c D entry T σ) : Meets c D entry T σ := VerifiedImgF.verified h
 

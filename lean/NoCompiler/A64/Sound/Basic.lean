@@ -113,7 +113,7 @@ theorem cap_congr {T : TokEnv} {ι ι' : Val} {F : TokFp} {c : Cap}
 /-! ### The structural conditions, unpacked -/
 
 theorem sigOk_spec {f : Fn} (h : f.sigOk = true) :
-    f.sig.take = [] ∧ f.sig.give = [] ∧ f.sig.isPartial = false ∧
+    f.sig.take = [] ∧ f.sig.give = [] ∧
     (∀ b ∈ f.sig.borrow, ∃ x, b.cap.kind = .bytes x ∧ b.outFields = x.fields ∧
       ∀ y ∈ capVars b.cap, y ∈ f.sig.params) ∧
     (∀ p ∈ f.sig.inRegs, ∀ y ∈ p.2.vars, y ∈ f.sig.params) ∧
@@ -124,8 +124,8 @@ theorem sigOk_spec {f : Fn} (h : f.sigOk = true) :
   unfold Fn.sigOk at h
   simp only [Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true', List.all_eq_true,
     List.contains_iff_mem, Bool.or_eq_true, decide_eq_true_eq, and_assoc] at h
-  obtain ⟨ht, hg, hp, hb, hi, hpre, ho, hpost, -, hov⟩ := h
-  refine ⟨ht, hg, by simpa using hp, fun b hbm => ?_, hi, hpre, ho, hpost, fun y hy => ?_⟩
+  obtain ⟨ht, hg, hb, hi, hpre, ho, hpost, -, hov⟩ := h
+  refine ⟨ht, hg, fun b hbm => ?_, hi, hpre, ho, hpost, fun y hy => ?_⟩
   · have := hb b hbm
     split at this
     · rename_i x hx
@@ -166,7 +166,7 @@ theorem structOk_spec {f : Fn} (h : f.structOk = true) :
 /-- The capabilities mention only parameters. -/
 theorem capVars_params {f : Fn} (h : f.sigOk = true) :
     ∀ c ∈ f.caps, ∀ y ∈ capVars c.cap, y ∈ f.sig.params := by
-  obtain ⟨ht, -, -, hb, -⟩ := sigOk_spec h
+  obtain ⟨ht, -, hb, -⟩ := sigOk_spec h
   intro c hc y hy
   obtain ⟨b, hbm, he⟩ := List.mem_map.1 (caps_eq ht c hc)
   obtain ⟨x, -, -, hv⟩ := hb b hbm
@@ -353,8 +353,8 @@ theorem edgeOk_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
     k' < f.size ∧ Holds f E S' s (IExpr.upd ι θ) ∧
     (∀ k₀, k = some k₀ → k₀ < k' → ∀ K ∈ f.spans, K.Inside k₀ → K.Inside k' →
       K.meas (IExpr.upd ι θ) = K.meas ι) ∧
-    (∀ k₀, k = some k₀ → k' ≤ k₀ → ∃ K ∈ f.spans, K.head = k' ∧ K.Inside k₀ ∧ 0 ≤ K.meas ι ∧
-      K.meas (IExpr.upd ι θ) < K.meas ι) := by
+    (f.sig.isPartial = false → ∀ k₀, k = some k₀ → k' ≤ k₀ → ∃ K ∈ f.spans, K.head = k' ∧
+      K.Inside k₀ ∧ 0 ≤ K.meas ι ∧ K.meas (IExpr.upd ι θ) < K.meas ι) := by
   unfold Fn.edgeOk at he
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at he
   obtain ⟨⟨⟨hk', hθ⟩, hsub⟩, hback⟩ := he
@@ -362,7 +362,7 @@ theorem edgeOk_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
     have := (hθ p hp); simp only [Bool.and_eq_true, Bool.not_eq_true', List.contains_iff_mem] at this
     simpa using this.1
   refine ⟨hk', sub_sound hs hE h hθp hsub, fun k₀ hk₀ hlt K hK hin hin' => ?_,
-    fun k₀ hk₀ hle => ?_⟩
+    fun hpp k₀ hk₀ hle => ?_⟩
   · subst hk₀
     obtain ⟨L, hL, rfl⟩ := List.mem_map.1 hK
     simp only [Core.Span.Inside] at hin hin'
@@ -382,7 +382,8 @@ theorem edgeOk_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
     rw [h2] at hc; cases hc
   · subst hk₀
     have hb : decide (k' ≤ k₀) = true := by simpa using hle
-    simp only [hb, ↓reduceIte] at hback
+    simp only [hb, hpp, Bool.not_false, Bool.and_true, Bool.and_self, and_self, ↓reduceIte,
+      Bool.true_and] at hback
     split at hback
     · rename_i L k₁ hL hk₁
       cases hk₁

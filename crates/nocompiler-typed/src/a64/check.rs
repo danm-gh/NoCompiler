@@ -77,9 +77,6 @@ fn callee_ok(g: &Sig) -> Result<(), String> {
             "a callee that takes or gives capabilities is not in the AArch64 profile yet".into(),
         );
     }
-    if g.partial {
-        return Err("a 'partial' callee is not in the AArch64 profile yet".into());
-    }
     for b in &g.borrow {
         let ok = b.guard == Formula::True
             && matches!(&b.kind, CapKind::Bytes { fields, u8s, heap, .. }
@@ -1196,6 +1193,13 @@ impl Ck<'_> {
         if let Err(m) = callee_ok(&g) {
             return self.err(Rule::CallSig, line, format!("{what}: {m}"));
         }
+        if g.partial && !self.sig.partial {
+            return self.err(
+                Rule::CallPartial,
+                line,
+                format!("{what}: a function that is not 'partial' cannot call a 'partial' one"),
+            );
+        }
         if !self.fieldless() {
             return self.err(
                 Rule::CallCap,
@@ -2022,9 +2026,6 @@ fn profile_sig(sig: &Sig) -> Result<(), String> {
     if !sig.take.is_empty() || !sig.give.is_empty() {
         return Err("'take' and 'give' are not in the AArch64 profile yet".into());
     }
-    if sig.partial {
-        return Err("'partial' is not in the AArch64 profile yet".into());
-    }
     if sig.frame.is_some() {
         return Err("'frame' is not in the AArch64 profile yet".into());
     }
@@ -2100,15 +2101,20 @@ fn check_body(
         }
         match ann.get(j) {
             Some(Annotated(_, meas, vs, line, true)) => {
-                let Some(m) = meas else {
-                    return Err(CheckError {
-                        rule: Rule::LoopDecreases,
-                        line: *line,
-                        msg: "a loop needs 'decreases' (the profile has no partial functions)"
-                            .into(),
-                        callee: None,
-                    });
+                // a `partial` function's loops need no measure (the Lean `edgeOk` skips it)
+                let m = match meas {
+                    Some(m) => m.clone(),
+                    None if sig.partial => Lin::konst(0),
+                    None => {
+                        return Err(CheckError {
+                            rule: Rule::LoopDecreases,
+                            line: *line,
+                            msg: "a loop needs 'decreases' (or the function 'partial')".into(),
+                            callee: None,
+                        });
+                    }
                 };
+                let m = &m;
                 match loops.iter_mut().find(|l| l.head == *j) {
                     Some(l) => l.last = l.last.max(k),
                     None => loops.push(Loop {
@@ -2292,7 +2298,10 @@ fn check_body(
                 format!("the invariant does not hold after an iteration: {m}"),
             );
         }
-        let m = meas.unwrap();
+        if ck.sig.partial {
+            continue;
+        }
+        let Some(m) = meas else { continue };
         let mt = m.subst_all(&th).unwrap_or_default();
         if !ck.ent(&s, &Formula::Ge(m.clone())) {
             return ck.err(

@@ -81,4 +81,92 @@ theorem mono {Q Q' : σ → Prop} (hq : ∀ s, Q s → Q' s) {s} (h : Exec step 
 
 end Exec
 
+/-! ### Without termination (`partial`) -/
+
+/-- Step-indexed: the first `n` steps from `s` stay in the region, can always step, and stop
+    only where `Q` holds. -/
+inductive ReachP (Q : σ → Prop) : Nat → σ → Prop
+  | zero {s : σ} : ReachP Q 0 s
+  | done {n : Nat} {s : σ} : Q s → ReachP Q (n + 1) s
+  | step {n : Nat} {s : σ} : inD s → (∃ s', step s s') → (∀ s', step s s' → ReachP Q n s') →
+      ReachP Q (n + 1) s
+
+/-- Every prefix of every run from `s` is safe, and where it leaves the region `Q` holds. -/
+def ExecP (Q : σ → Prop) (s : σ) : Prop := ∀ n, ReachP step inD (fun s => ¬ inD s ∧ Q s) n s
+
+namespace ReachP
+variable {step inD}
+
+theorem mono {Q Q' : σ → Prop} (hq : ∀ s, Q s → Q' s) {n : Nat} {s : σ}
+    (h : ReachP step inD Q n s) : ReachP step inD Q' n s := by
+  induction h with
+  | zero => exact .zero
+  | done h => exact .done (hq _ h)
+  | step hd hex _ ih => exact .step hd hex ih
+
+/-- A shorter prefix. -/
+theorem le {Q : σ → Prop} {n : Nat} {s : σ} (h : ReachP step inD Q n s) :
+    ∀ {m}, m ≤ n → ReachP step inD Q m s := by
+  induction h with
+  | zero => intro m hm; rw [Nat.le_zero.1 hm]; exact .zero
+  | done h => intro m _; cases m with
+    | zero => exact .zero
+    | succ m => exact .done h
+  | step hd hex _ ih => intro m hm; cases m with
+    | zero => exact .zero
+    | succ m => exact .step hd hex (fun s' h' => ih s' h' (by omega))
+
+theorem of_reach {Q : σ → Prop} {s : σ} (h : Reach step inD Q s) : ∀ n, ReachP step inD Q n s := by
+  induction h with
+  | done hq => intro n; cases n with
+    | zero => exact .zero
+    | succ n => exact .done hq
+  | step hd hex _ ih => intro n; cases n with
+    | zero => exact .zero
+    | succ n => exact .step hd hex (fun s' h' => ih s' h' n)
+
+/-- `Q s` gives every prefix. -/
+theorem of_done {Q : σ → Prop} {s : σ} (h : Q s) : ∀ n, ReachP step inD Q n s :=
+  of_reach (.done h)
+
+/-- Sequential composition: the rest of the prefix from where `Q₁` holds. -/
+theorem bind {Q₁ Q₂ : σ → Prop} {n : Nat} {s : σ} (h : ReachP step inD Q₁ n s)
+    (k : ∀ m ≤ n, ∀ s', Q₁ s' → ReachP step inD Q₂ m s') : ReachP step inD Q₂ n s := by
+  induction h with
+  | zero => exact .zero
+  | @done n s hq => exact k _ (Nat.le_refl _) _ hq
+  | @step n s hd hex _ ih =>
+    exact .step hd hex (fun s' h' => ih s' h' (fun m hm => k m (by omega)))
+
+/-- As `Reach.lift`. -/
+theorem lift {step' : σ → σ → Prop} {inD' : σ → Prop} {Q : σ → Prop} {n : Nat} {s : σ}
+    (h : ReachP step inD Q n s) (hD : ∀ s, inD s → inD' s) (hs : ∀ s s', step s s' → step' s s')
+    (hdet : ∀ s s', inD s → (∃ s1, step s s1) → step' s s' → step s s') :
+    ReachP step' inD' Q n s := by
+  induction h with
+  | zero => exact .zero
+  | done hq => exact .done hq
+  | step hd hex _ ih =>
+    obtain ⟨s1, h1⟩ := hex
+    exact .step (hD _ hd) ⟨s1, hs _ _ h1⟩ (fun s' h' => ih s' (hdet _ _ hd ⟨s1, h1⟩ h'))
+
+/-- The invariant rule without a measure: states with `G`, each in the region, able to step,
+    and every successor reaching `Q` or `G` (for every prefix), reach `Q` for every prefix. -/
+theorem cycle {Q : σ → Prop} (G : σ → Prop)
+    (h : ∀ s, G s → inD s ∧ (∃ s', step s s') ∧
+      ∀ s', step s s' → ∀ m, ReachP step inD (fun u => Q u ∨ G u) m s') :
+    ∀ n s, G s → ReachP step inD Q n s := by
+  intro n
+  induction n with
+  | zero => intro s _; exact .zero
+  | succ n ih =>
+    intro s hs
+    obtain ⟨hd, hex, hk⟩ := h s hs
+    refine .step hd hex (fun s' h' => (hk s' h' n).bind (fun m hm u hu => ?_))
+    rcases hu with hq | hg
+    · exact of_done hq m
+    · exact (ih u hg).le hm
+
+end ReachP
+
 end NoCompiler.Core

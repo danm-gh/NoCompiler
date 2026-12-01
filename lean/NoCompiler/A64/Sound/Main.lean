@@ -64,7 +64,8 @@ theorem caps_sep {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} {F 
   exact this (by rw [← hde]; exact (hfp d hd x).1 hy)
 
 /-- One point: its instruction steps to the return, or to a point of smaller rank. -/
-theorem point_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
+theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false)
+    (hst : f.structOk = true)
     (hD : Dom.sub [(f.entry, 4 * f.size)] D)
     (hck : ∀ k < f.size, f.instr c k = true) {T : TokEnv} {ιp : Val} {F : TokFp}
     {s0 : Arm64.State} (he : Entry D f.entry s0) (hcall : f.CalleesOk c D T)
@@ -125,7 +126,7 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
         · intro hlt K hK hin hin'
           rw [hfwd k rfl hlt K hK hin hin', hm K hK]
         · intro hle
-          obtain ⟨K, hK, hh, hin, h0, hlt⟩ := hback k rfl hle
+          obtain ⟨K, hK, hh, hin, h0, hlt⟩ := hback hnp k rfl hle
           exact ⟨K, hK, hh, hin, by rw [← hm K hK]; exact h0, by rw [← hm K hK]; exact hlt⟩
     unfold Fn.ruleAt at hi0
     split at hi0
@@ -137,7 +138,7 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
       exact .inl ⟨hr.1, hr.2, ret_frame h⟩
     · -- a call
       rename_i off
-      obtain ⟨S', hedge, hrun⟩ := call_sound C h hpc (caps_sep hst hpre hι) he.sp hcall hi' hd hi0
+      obtain ⟨S', hedge, hrun⟩ := call_sound hnp C h hpc (caps_sep hst hpre hι) he.sp hcall hi' hd hi0
       refine Core.Reach.mono (fun s2 ⟨hpc2, ι2, h2, hlow⟩ => ?_) hrun
       obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h2 hedge
       obtain ⟨hk', h'', hfwd, hback⟩ := edgeOk_sound hs hE h2 hok'
@@ -147,12 +148,100 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
       · intro hlt K hK hin hin'
         rw [hfwd k rfl hlt K hK hin hin', hm K hK]
       · intro hle
-        obtain ⟨K, hK, hh, hin, h0, hlt⟩ := hback k rfl hle
+        obtain ⟨K, hK, hh, hin, h0, hlt⟩ := hback hnp k rfl hle
         exact ⟨K, hK, hh, hin, by rw [← hm K hK]; exact h0, by rw [← hm K hK]; exact hlt⟩
     · split at hi0
       · -- a tail call
         exact Core.Reach.mono (fun _ h => .inl h)
-          (tail_sound hst he hpre C h hpc (caps_sep hst hpre hι) hcall hi' hd hi0)
+          (tail_sound hnp hst he hpre C h hpc (caps_sep hst hpre hι) hcall hi' hd hi0)
+      · exact hdef _ hi' hi0
+    · exact hdef _ hi' hi0
+
+/-- One point of a `partial` function: its instruction steps, and from every successor every
+    prefix of the run reaches the return or another point. -/
+theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
+    (hD : Dom.sub [(f.entry, 4 * f.size)] D)
+    (hck : ∀ k < f.size, f.instr c k = true) {T : TokEnv} {ιp : Val} {F : TokFp}
+    {s0 : Arm64.State} (he : Entry D f.entry s0) (hcall : f.CalleesOk c D T)
+    (hpre : Sig.Pre f.sig T ιp F s0)
+    (hmap : Mapped ((Sig.spec f.sig T).perm (ιp, F) s0) s0.mem) (a : Nat × Val) (s : Arm64.State)
+    (hat : At f (f.env T ιp F s0) a s) :
+    InD D s ∧ (∃ s', Step c ((Sig.spec f.sig T).perm (ιp, F) s0) s s') ∧
+      ∀ s', Step c ((Sig.spec f.sig T).perm (ιp, F) s0) s s' → ∀ m,
+        ReachP c ((Sig.spec f.sig T).perm (ιp, F) s0) D
+          (fun s' => (¬ InD D s' ∧ ((Sig.spec f.sig T).Done (ιp, F) s0 s' ∧
+              Frame ((Sig.spec f.sig T).perm (ιp, F) s0) s0.mem s'.mem)) ∨
+            ∃ a', At f (f.env T ιp F s0) a' s') m s' := by
+  obtain ⟨k, ι⟩ := a
+  obtain ⟨hk, hpc, S, hS, h⟩ := hat
+  dsimp only at hk hpc hS h
+  obtain ⟨hs, -, hn, -⟩ := structOk_spec hst
+  have hE := env_caps hst hpre
+  have hι : ∀ y ∈ f.sig.params, ι y = ιp y := fun y hy => by
+    rw [h.prot y (param_protected hy)]; exact entryVal_param hn ιp s0 hy
+  have C : RuleCtx f (f.env T ιp F s0) ((Sig.spec f.sig T).perm (ιp, F) s0) s ι := by
+    refine ⟨hst, hE, perm_caps hst hι, fun x hx => h.mem.rd x (hmap.1 x hx), perm_caps_w hst hι,
+      fun x hx => h.mem.wr x (hmap.2 x hx), fun x hx => ?_, hpre.2.2.2.2.2,
+      fun x hx => ⟨_, by simp [Spec.perm, Sig.spec]; exact .inr rfl, hx⟩, caps_stack hst hpre hι,
+      fun _ h => h⟩
+    have hm : (Reg.sp, x) ∈ f.regVar := by unfold Fn.spVar at hx; exact lookup_mem hx
+    rw [h.prot x (List.mem_append_right _ (List.mem_map.2 ⟨_, hm, rfl⟩))]
+    exact entryVal_reg hn ιp s0 hm
+  have hd : InD D s := by unfold InD; rw [hpc]; exact hD _ (pcOf_mem hst hk)
+  have hi0 := hck k hk
+  unfold Fn.instr at hi0
+  rw [hS] at hi0
+  cases hi : instrAt c (f.pcOf k) with
+  | none => rw [hi] at hi0; cases hi0
+  | some i =>
+    rw [hi] at hi0
+    simp only at hi0
+    have hi' : instrAt c s.pc = some i := by rw [hpc]; exact hi
+    -- an instruction with successors in the function
+    have hdef : ∀ i, instrAt c s.pc = some i → f.succsOk k S i = true →
+        InD D s ∧ (∃ s', Step c ((Sig.spec f.sig T).perm (ιp, F) s0) s s') ∧
+          ∀ s', Step c ((Sig.spec f.sig T).perm (ιp, F) s0) s s' → ∀ m,
+            ReachP c ((Sig.spec f.sig T).perm (ιp, F) s0) D
+              (fun s' => (¬ InD D s' ∧ ((Sig.spec f.sig T).Done (ιp, F) s0 s' ∧
+                  Frame ((Sig.spec f.sig T).perm (ιp, F) s0) s0.mem s'.mem)) ∨
+                ∃ a', At f (f.env T ιp F s0) a' s') m s' := by
+      intro i hi' hi0
+      unfold Fn.succsOk at hi0
+      cases hsu : f.succs k S i with
+      | none => rw [hsu] at hi0; cases hi0
+      | some outs =>
+        rw [hsu] at hi0
+        simp only [List.all_eq_true] at hi0
+        obtain ⟨hok, hrun, p, hp, hpc', ι', h', hlow⟩ := succs_sound C h hpc hsu
+        refine ⟨hd, ⟨_, .exec h.run hi' hok hrun⟩, fun s' hst' => ?_⟩
+        rw [step_det hi' hst']
+        obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h' (hi0 p hp)
+        obtain ⟨hk', h'', -, -⟩ := edgeOk_sound hs hE h' hok'
+        exact Core.ReachP.of_done (.inr ⟨(p.1, IExpr.upd ι' θ), ⟨hk', hpc', S'', hS'', h''⟩⟩)
+    unfold Fn.ruleAt at hi0
+    split at hi0
+    · -- the return
+      have hr := ret_sound hst he hpre h hi0
+      refine ⟨hd, ⟨_, .exec h.run hi' trivial (by rw [exec_ret]; exact h.run)⟩, fun s' hst' => ?_⟩
+      rw [step_det hi' hst']
+      exact Core.ReachP.of_done (.inl ⟨hr.1, hr.2, ret_frame h⟩)
+    · -- a call
+      rename_i off
+      obtain ⟨g, S', Dg, a, -, hedge, hstep, hrun⟩ :=
+        call_parts C h hpc (caps_sep hst hpre hι) he.sp hcall hi' hi0
+      refine ⟨hd, ⟨_, hstep⟩, fun s' hs' m => ?_⟩
+      rw [step_det hi' hs']
+      refine Core.ReachP.mono (fun s2 ⟨hpc2, ι2, h2, _⟩ => ?_) (hrun.reachP m)
+      obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h2 hedge
+      obtain ⟨hk', h'', -, -⟩ := edgeOk_sound hs hE h2 hok'
+      exact .inr ⟨(k + 1, IExpr.upd ι2 θ), ⟨hk', hpc2, S'', hS'', h''⟩⟩
+    · split at hi0
+      · -- a tail call
+        obtain ⟨g, Dg, a, -, hstep, hrun⟩ :=
+          tail_parts hst he hpre C h hpc (caps_sep hst hpre hι) hcall hi' hi0
+        refine ⟨hd, ⟨_, hstep⟩, fun s' hs' m => ?_⟩
+        rw [step_det hi' hs']
+        exact Core.ReachP.mono (fun _ h => .inl h) (hrun.reachP m)
       · exact hdef _ hi' hi0
     · exact hdef _ hi' hi0
 
@@ -161,6 +250,7 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
     tokens, on any domain `D` that holds its code, given its callees meet theirs on domains
     inside `D` that miss its code. -/
 theorem Fn.check_soundIn (f : Fn) (c : Code) (T : TokEnv) {D : Dom}
+    (hp : f.sig.isPartial = false)
     (hD : Dom.sub [(f.entry, 4 * f.size)] D) (hcall : f.CalleesOk c D T)
     (h : f.check c = true) : MeetsF c D f.entry T f.sig := by
   unfold Fn.check at h
@@ -176,18 +266,56 @@ theorem Fn.check_soundIn (f : Fn) (c : Code) (T : TokEnv) {D : Dom}
     ⟨hk0, by simp [Fn.pcOf, he.pc], S0, hS0, h1⟩
   exact Core.Reach.wf (InvImage.wf f.rk Core.rankLt_wf)
     (fun a s => At f (f.env T ιp F s0) a s)
-    (point_sound hst hD hinstr he hcall hpre hmap) _ s0 hat
+    (point_sound hp hst hD hinstr he hcall hpre hmap) _ s0 hat
+
+/-- **Soundness of the AArch64 checker** for a function checked as `partial` (its loops need no
+    measure): it meets its signature with the frame, without termination (`MeetsFP`). -/
+theorem Fn.check_soundP (f : Fn) (c : Code) (T : TokEnv) {D : Dom}
+    (hD : Dom.sub [(f.entry, 4 * f.size)] D) (hcall : f.CalleesOk c D T)
+    (h : f.check c = true) : MeetsFP c D f.entry T f.sig := by
+  unfold Fn.check at h
+  simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
+  obtain ⟨⟨hst, hentry⟩, hinstr⟩ := h
+  obtain ⟨hs, -⟩ := structOk_spec hst
+  intro ⟨ιp, F⟩ s0 he hpre hmap
+  have hE := env_caps hst hpre
+  have h0 := init_holds hst he hpre
+  obtain ⟨S0, θ, hS0, hok⟩ := edge_sound hs hE h0 hentry
+  obtain ⟨hk0, h1, -, -⟩ := edgeOk_sound hs hE h0 hok
+  have hat : At f (f.env T ιp F s0) (0, IExpr.upd (f.entryVal ιp s0) θ) s0 :=
+    ⟨hk0, by simp [Fn.pcOf, he.pc], S0, hS0, h1⟩
+  intro n
+  exact Core.ReachP.cycle (fun s => ∃ a, At f (f.env T ιp F s0) a s)
+    (fun s ⟨a, ha⟩ => pointP_sound hst hD hinstr he hcall hpre hmap a s ha) n s0 ⟨_, hat⟩
+
+/-- **Soundness of the AArch64 checker**: an accepted function meets what its signature
+    promises (`MeetsFA`: `MeetsFP` for a `partial` one, `MeetsF` otherwise). -/
+theorem Fn.check_soundA (f : Fn) (c : Code) (T : TokEnv) {D : Dom}
+    (hD : Dom.sub [(f.entry, 4 * f.size)] D) (hcall : f.CalleesOk c D T)
+    (h : f.check c = true) : MeetsFA c D f.entry T f.sig := by
+  unfold MeetsFA
+  split
+  · exact f.check_soundP c T hD hcall h
+  · rename_i hp
+    exact f.check_soundIn c T (by simpa using hp) hD hcall h
 
 /-- **Soundness of the AArch64 checker**, with the memory frame, for a function without calls:
     it meets its signature on its own code. -/
 theorem Fn.check_soundF (f : Fn) (c : Code) (T : TokEnv) (h : f.check c = true)
-    (hn : f.callees = [] := by rfl) : MeetsF c [(f.entry, 4 * f.size)] f.entry T f.sig :=
-  f.check_soundIn c T (fun _ h => h) (fun p hp => by rw [hn] at hp; cases hp) h
+    (hn : f.callees = [] := by rfl) (hp : f.sig.isPartial = false := by rfl) :
+    MeetsF c [(f.entry, 4 * f.size)] f.entry T f.sig :=
+  f.check_soundIn c T hp (fun _ h => h) (fun p hp => by rw [hn] at hp; cases hp) h
+
+/-- `check_soundP` for a function without calls, on its own code. -/
+theorem Fn.check_soundP0 (f : Fn) (c : Code) (T : TokEnv) (h : f.check c = true)
+    (hn : f.callees = [] := by rfl) : MeetsFP c [(f.entry, 4 * f.size)] f.entry T f.sig :=
+  f.check_soundP c T (fun _ h => h) (fun p hp => by rw [hn] at hp; cases hp) h
 
 /-- **Soundness of the AArch64 checker**: an accepted function without calls meets its
     signature, for every meaning of tokens, on its own code. -/
 theorem Fn.check_sound (f : Fn) (c : Code) (T : TokEnv) (h : f.check c = true)
-    (hn : f.callees = [] := by rfl) : Meets c [(f.entry, 4 * f.size)] f.entry T f.sig :=
-  (f.check_soundF c T h hn).meets
+    (hn : f.callees = [] := by rfl) (hp : f.sig.isPartial = false := by rfl) :
+    Meets c [(f.entry, 4 * f.size)] f.entry T f.sig :=
+  (f.check_soundF c T h hn hp).meets
 
 end NoCompiler.A64
