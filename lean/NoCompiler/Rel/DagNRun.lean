@@ -53,14 +53,16 @@ theorem misses_spec (s0 : State) {T F : Tab} {B : Inputs} (hw : wfTabN F B = tru
     · rename_i ra ka rb kb hA hB
       split at h
       · rename_i i' j' hi' hj'
-        simp only [bne_iff_ne, ne_eq] at h
+        simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h
+        obtain ⟨hne, hwr⟩ := h
         obtain ⟨hi1, hr1, hk1⟩ := regionOf_spec hi'
         obtain ⟨hj1, hr2, hk2⟩ := regionOf_spec hj'
+        rw [NoCompiler.Rel.Dag.wrOf_eq hi1, NoCompiler.Rel.Dag.wrOf_eq hj1] at hwr
         have ea := baseOf_evalP s0 hw hT hA
         have eb := baseOf_evalP s0 hw hT hB
         apply Nat.le_of_not_lt
         intro hlt
-        apply hR i' j' hi1 hj1 h (a.eval (vals s0 F) + BitVec.ofNat 64 i)
+        apply hR i' j' hi1 hj1 hne hwr (a.eval (vals s0 F) + BitVec.ofNat 64 i)
         · unfold inRegion
           rw [ea, hr1, base_diff, toNat_add_ofNat _ hi64]
           have := (ka - R[i'].2.1).isLt

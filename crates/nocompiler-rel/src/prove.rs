@@ -197,8 +197,9 @@ pub fn region(text: &str) -> Result<String, String> {
     if p.len() != 3 {
         return Err(format!("{text}: REG:OFF:LEN expected"));
     }
+    // no permission given: writable (every pair disjoint, as before the flag)
     Ok(format!(
-        "({}, {}, {})",
+        "({}, {}, {}, true)",
         reg(p[0])?,
         int0(p[1])?,
         int0(p[2])?
@@ -613,9 +614,11 @@ pub fn run_lean(path: &Path, native: bool, secs: Option<u64>) -> LeanRun {
             "-p".into(),
             "MemorySwapMax=0".into(),
         ];
-        if let Some(s) = secs {
-            p.extend(["-p".into(), format!("RuntimeMaxSec={s}")]);
-        }
+        // the scope ends by itself even when its caller is killed (no orphaned Lean)
+        p.extend([
+            "-p".into(),
+            format!("RuntimeMaxSec={}", secs.unwrap_or(limit)),
+        ]);
         p.push(format!("--setenv=PATH={}", env_or("PATH", "")));
         p.push("--".into());
         p.extend(cmd);
@@ -731,15 +734,109 @@ fn sig_of(s: &Side) -> Option<sigpre::SigPre> {
     sigpre::from_asm(&text, Some(&s.func)).ok()
 }
 
-/// The signature's byte capabilities as DAG regions, and whether more than one is read-only.
+/// The signature's byte capabilities as DAG regions, with their write permission (two read-only
+/// regions may alias), and whether more than one is read-only.
 fn sig_regions(s: &Side) -> Option<(Vec<String>, bool)> {
     let p = sig_of(s)?;
     let regs = p
         .regions
         .iter()
-        .map(|(r, o, n, _)| format!("({r}, {}, {n})", *o as i64))
+        .map(|(r, o, n, w)| format!("({r}, {}, {n}, {w})", *o as i64))
         .collect();
     Some((regs, p.regions.iter().filter(|c| !c.3).count() > 1))
+}
+
+/// The stack zone as a DAG region (writable).
+fn stack_region(zone: u64) -> String {
+    format!("(2, -{zone}, {zone}, true)")
+}
+
+/// Both sides have a typed export, so the shared-graph theorems can be stated under the
+/// signatures (`Rel.DagSig`): both functions memory safe, terminating, and equivalent.
+fn typed_pair(l: &Side, r: &Side) -> bool {
+    l.export.is_some() && r.export.is_some()
+}
+
+/// The typed exports are small enough for the Lean type checks within the budget (the export of
+/// a few-hundred-instruction function runs to megabytes, and its check takes too long).
+const SAFE_EXPORT_MAX: usize = 1_000_000;
+
+fn safe_size_ok(l: &Side, r: &Side, res: &mut Map<String, Value>) -> bool {
+    let n: usize = [l, r]
+        .iter()
+        .filter_map(|s| s.export.as_ref().map(|e| e.0.len()))
+        .sum();
+    if n > SAFE_EXPORT_MAX {
+        res.insert(
+            "safe_note".into(),
+            json!(format!(
+                "typed exports of {n} bytes: the Lean type checks are skipped (limit {SAFE_EXPORT_MAX}); the theorem shows equivalence only"
+            )),
+        );
+        return false;
+    }
+    true
+}
+
+/// Seconds for the attempt at the theorem under the signatures (`REL_SAFE_SECS`, default 180).
+fn safe_secs() -> u64 {
+    env_or("REL_SAFE_SECS", "180").parse().unwrap_or(180)
+}
+
+/// Both sides carry a signature, but the memory-safety checker rejected one of them (no typed
+/// export): say so, since the theorem then shows equivalence only.
+fn note_unsafe(l: &Side, r: &Side, res: &mut Map<String, Value>) {
+    if typed_pair(l, r) || sig_of(l).is_none() || sig_of(r).is_none() {
+        return;
+    }
+    let who: Vec<&str> = [("left", l), ("right", r)]
+        .iter()
+        .filter(|(_, s)| s.export.is_none())
+        .map(|(w, _)| *w)
+        .collect();
+    res.insert("safe".into(), json!(false));
+    res.insert(
+        "safe_error".into(),
+        json!(format!(
+            "the memory-safety checker rejects the {} function; the theorem shows equivalence only",
+            who.join(" and ")
+        )),
+    );
+}
+
+/// The theorems that turn a shared-graph check into total equivalence under the signatures.
+/// `n`: the normalizing checker (with rules and input bounds).
+fn safe_thms(n: bool) -> String {
+    let (extra, call) = if n {
+        (
+            "theorem inputs_ok : C.inputs.all (DagSig.sigInputOk fnL.sig) = true := by native_decide\n",
+            "DagSig.dagN_equiv_of_typed chkL chkR rfl rfl (by decide) (by decide) rules_valid dagN_ok reg_ok inputs_ok",
+        )
+    } else {
+        (
+            "",
+            "DagSig.dag_equiv_of_typed chkL chkR rfl rfl (by decide) (by decide) dag_ok reg_ok",
+        )
+    };
+    format!(
+        "
+theorem chkL : fnL.check codeL = true := by native_decide
+theorem chkR : fnR.check codeR = true := by native_decide
+theorem reg_ok : DagSig.sigRegionsOk fnL.sig C.regions = true := by native_decide
+{extra}
+/-- Both functions finish, meet their signatures (so both are memory safe), and agree on what
+    the caller observes. -/
+theorem total_equiv (T : Typed.TokEnv) (s : State) (a b : Typed.Val × Typed.TokFp)
+    (heL : Entry DL eL s) (hpL : fnL.sig.Pre T a.1 a.2 s)
+    (heR : Entry DR eR (s.setPc eR)) (hpR : fnR.sig.Pre T b.1 b.2 (s.setPc eR)) :
+    (∃ sL sR, Run codeL DL s sL ∧ Run codeR DR (s.setPc eR) sR) ∧
+    (∀ sL, Run codeL DL s sL → (fnL.sig.spec T).Done a s sL) ∧
+    (∀ sR, Run codeR DR (s.setPc eR) sR → (fnR.sig.spec T).Done b (s.setPc eR) sR) ∧
+    (∀ sL sR, Run codeL DL s sL → Run codeR DR (s.setPc eR) sR → (⟨C.outs, C.zone⟩ : Obs).Eq s sL sR) :=
+  {call} s a b heL hpL heR hpR
+#print axioms total_equiv
+"
+    )
 }
 
 /// The signature's input ranges as DagN `Inputs` entries.
@@ -769,70 +866,106 @@ fn prove_dag(
         .iter()
         .map(|x| region(x))
         .collect::<Result<_, _>>()?;
+    note_unsafe(l, r, res);
+    let mut from_sig = false;
     if o.region.is_empty() {
-        if let Some((rg, ro)) = sig_regions(l) {
+        if let Some((rg, _)) = sig_regions(l) {
             regs = rg;
+            from_sig = true;
             res.insert("regions_from".into(), json!("signature"));
-            if ro {
-                res.insert(
-                    "regions_note".into(),
-                    json!("the regions are taken pairwise disjoint, so read-only inputs that alias (allowed by the signature) are not covered"),
-                );
-            }
         }
     }
     if zone > 0 {
-        regs.push(format!("(2, -{zone}, {zone})"));
+        regs.push(stack_region(zone));
     }
     let dec = if o.kernel {
         "decide +kernel"
     } else {
         "native_decide"
     };
-    let body = header(l, r, false, "NoCompiler.Rel.DagSound")
-        + &format!(
-            "open NoCompiler.Rel.Dag
+    // typed pair, regions from the signature: first the theorem under the signatures (both
+    // memory safe and equivalent), else the plain one
+    let safe_try = typed_pair(l, r) && from_sig && !o.kernel && safe_size_ok(l, r, res);
+    for safe in if safe_try {
+        vec![true, false]
+    } else {
+        vec![false]
+    } {
+        let import = if safe {
+            "NoCompiler.Rel.DagSig"
+        } else {
+            "NoCompiler.Rel.DagSound"
+        };
+        let mut body = header(l, r, safe, import)
+            + &format!(
+                "open NoCompiler.Rel.Dag
 
 def C : DagCert := {{ outs := {outs}, zone := {zone}, regions := [{}] }}
 
 theorem dag_ok : dagCheck codeL DL eL codeR DR eR C = true := by {dec}
 
-/-- Any two finished runs from the same entry state, where the regions are disjoint, end
-    observably equal (results `outs`, memory outside the stack zone). -/
+/-- Any two finished runs from the same entry state, where the regions are disjoint (pairs with
+    a writable member), end observably equal (results `outs`, memory outside the stack zone). -/
 theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (RegionsOk C.regions) ⟨C.outs, C.zone⟩ :=
   dag_sound dag_ok
 #print axioms partial_equiv
-end RelCheck
 ",
-            regs.join(", ")
-        );
-    let f = tmp.join("Dag.lean");
-    write(&f, &body)?;
-    let lr = run_lean(&f, !o.kernel, None);
-    let errs = errors(&lr.out);
-    let axs = axioms(&lr.out);
-    let good = lr.rc == 0
-        && errs.is_empty()
-        && axs.as_ref().is_some_and(|a| {
-            !a.is_empty() && bad_axioms(a, !o.kernel, &["native_decide"]).is_empty()
-        });
-    res.insert("dag_seconds".into(), json!(lr.secs));
-    res.insert("dag".into(), json!(if good { "proved" } else { "failed" }));
-    if good {
-        res.insert("proof".into(), json!("partial"));
+                regs.join(", ")
+            );
+        if safe {
+            body += &safe_thms(false);
+        }
+        body += "end RelCheck\n";
+        let f = tmp.join(if safe { "DagSafe.lean" } else { "Dag.lean" });
+        write(&f, &body)?;
+        let lr = run_lean(&f, !o.kernel, if safe { Some(safe_secs()) } else { None });
+        let errs = errors(&lr.out);
+        let axs = axioms(&lr.out);
+        let good = lr.rc == 0
+            && errs.is_empty()
+            && axs.as_ref().is_some_and(|a| {
+                !a.is_empty() && bad_axioms(a, !o.kernel, &["native_decide"]).is_empty()
+            });
         res.insert(
-            "mode".into(),
-            json!(if o.kernel { "kernel" } else { "native" }),
+            if safe { "safe_seconds" } else { "dag_seconds" }.into(),
+            json!(lr.secs),
         );
-        res.insert("module".into(), json!(f.to_string_lossy()));
-        res.insert(
-            "pre".into(),
-            json!(format!("regions disjoint: [{}]", regs.join(", "))),
-        );
-    } else if let Some(e) = errs.first() {
-        res.insert("dag_error".into(), json!(e));
+        if safe && !good {
+            // not both type-checked (or the regions are not the signature's): the plain theorem
+            res.insert("safe".into(), json!(false));
+            if let Some(e) = errs.first() {
+                res.insert("safe_error".into(), json!(e));
+            }
+            continue;
+        }
+        res.insert("dag".into(), json!(if good { "proved" } else { "failed" }));
+        if good {
+            res.insert(
+                "proof".into(),
+                json!(if safe { "total" } else { "partial" }),
+            );
+            if safe {
+                res.insert("safe".into(), json!(true));
+            }
+            res.insert(
+                "mode".into(),
+                json!(if o.kernel { "kernel" } else { "native" }),
+            );
+            res.insert("module".into(), json!(f.to_string_lossy()));
+            res.insert(
+                "pre".into(),
+                json!(if safe {
+                    "the left signature (both functions type-checked)".to_string()
+                } else {
+                    format!("regions disjoint: [{}]", regs.join(", "))
+                }),
+            );
+        } else if let Some(e) = errs.first() {
+            res.insert("dag_error".into(), json!(e));
+        }
+        return Ok(good);
     }
-    Ok(good)
+    Ok(false)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1041,6 +1174,7 @@ fn check_dagn(
     tmp: &Path,
     res: &mut Map<String, Value>,
 ) -> Result<Option<&'static str>, String> {
+    note_unsafe(l, r, res);
     let ins = sig_inputs(l);
     let lemmas = match &o.lemmas {
         Some(f) => load_lemma_file(f)?,
@@ -1083,31 +1217,33 @@ fn check_dagn(
         res.insert("lemma_slots".into(), json!(s.to_string_lossy()));
     }
     let theorem = open.is_empty();
-    let mut head = header(l, r, false, "NoCompiler.Rel.DagNRun");
-    if theorem && !rs.is_empty() {
-        // the lemmas' proofs go before RelCheck's namespace; their imports at the top
-        let mut imps: Vec<String> = Vec::new();
-        for i in proofs.0.iter().cloned().chain(if auto.is_empty() {
-            vec![]
-        } else {
-            LEMMA_IMPORTS.map(String::from).to_vec()
-        }) {
-            if !imps.contains(&i) && !head.contains(&i) {
-                imps.push(i);
+    let mk_head = |typed: bool, import: &str| -> String {
+        let mut head = header(l, r, typed, import);
+        if theorem && !rs.is_empty() {
+            // the lemmas' proofs go before RelCheck's namespace; their imports at the top
+            let mut imps: Vec<String> = Vec::new();
+            for i in proofs.0.iter().cloned().chain(if auto.is_empty() {
+                vec![]
+            } else {
+                LEMMA_IMPORTS.map(String::from).to_vec()
+            }) {
+                if !imps.contains(&i) && !head.contains(&i) {
+                    imps.push(i);
+                }
             }
+            let text = format!("{}\n\nopen NoCompiler\n\n{}", proofs.1, auto.join("\n"));
+            head = imps.join("\n")
+                + "\n"
+                + &head.replacen(
+                    "namespace RelCheck",
+                    &format!("{text}\n\nnamespace RelCheck"),
+                    1,
+                );
         }
-        let text = format!("{}\n\nopen NoCompiler\n\n{}", proofs.1, auto.join("\n"));
-        head = imps.join("\n")
-            + "\n"
-            + &head.replacen(
-                "namespace RelCheck",
-                &format!("{text}\n\nnamespace RelCheck"),
-                1,
-            );
-    }
+        head
+    };
     let terms: Vec<&str> = rs.iter().map(|r| r.term.as_str()).collect();
-    let mut body = head
-        + &format!(
+    let core = format!(
             "open NoCompiler.Rel.DagN
 
 def rules : List Rule := [{}]
@@ -1115,20 +1251,66 @@ def C : DagCertN := {{ outs := {outs}, zone := {zone}, regions := [{}], inputs :
 
 theorem dagN_ok : dagCheckN codeL DL eL codeR DR eR C = true := by native_decide
 ",
-            terms.join(", "),
-            regs.join(", "),
-            ins.join(", ")
-        );
-    if theorem {
-        body += &rules_valid(&rs);
-        body += "
-/-- Any two finished runs from the same entry state, where the regions are disjoint and the input
-    words are within their bounds, end observably equal (results `outs`, memory outside the
-    stack zone). -/
+        terms.join(", "),
+        regs.join(", "),
+        ins.join(", ")
+    );
+    let partial = "
+/-- Any two finished runs from the same entry state, where the regions are disjoint (pairs with a
+    writable member) and the input words are within their bounds, end observably equal (results
+    `outs`, memory outside the stack zone). -/
 theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (PreN C) ⟨C.outs, C.zone⟩ :=
   dagN_sound rules_valid dagN_ok
 #print axioms partial_equiv
 ";
+    // typed pair, regions and bounds from the signature: first the theorem under the signatures
+    // (both memory safe and equivalent)
+    if theorem
+        && typed_pair(l, r)
+        && o.region.is_empty()
+        && sig_regions(l).is_some()
+        && safe_size_ok(l, r, res)
+    {
+        let body = mk_head(true, "NoCompiler.Rel.DagSig")
+            + &core
+            + &rules_valid(&rs)
+            + partial
+            + &safe_thms(true)
+            + "end RelCheck\n";
+        let f = tmp.join("DagNSafe.lean");
+        write(&f, &body)?;
+        let lr = run_lean(&f, true, Some(safe_secs()));
+        let errs = errors(&lr.out);
+        res.insert("safe_seconds".into(), json!(lr.secs));
+        let axs = axioms(&lr.out);
+        let good = lr.rc == 0
+            && errs.is_empty()
+            && axs
+                .as_ref()
+                .is_some_and(|a| bad_axioms(a, true, &["native_decide", "bv_decide"]).is_empty());
+        if good {
+            res.insert("dagn".into(), json!("proved"));
+            res.insert("proof".into(), json!("total"));
+            res.insert("safe".into(), json!(true));
+            res.insert("mode".into(), json!("native"));
+            res.insert("module".into(), json!(f.to_string_lossy()));
+            res.insert("dagn_inputs".into(), json!(ins.len()));
+            res.insert("dagn_rules".into(), json!(rs.len()));
+            res.insert(
+                "pre".into(),
+                json!("the left signature (both functions type-checked)"),
+            );
+            return Ok(Some("proved"));
+        }
+        res.insert("safe".into(), json!(false));
+        if let Some(e) = errs.first() {
+            res.insert("safe_error".into(), json!(e));
+        }
+    }
+    let mut body = mk_head(false, "NoCompiler.Rel.DagNRun") + &core;
+    if theorem {
+        body += &rules_valid(&rs);
+        body += partial;
     }
     body += "end RelCheck\n";
     let f = tmp.join("DagN.lean");
@@ -2133,10 +2315,10 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
         );
         return Ok((res, if ok { 0 } else { 1 }));
     }
-    // straight-line pairs: the DAG checker; for typed ones only on request (--dag) or when both
-    // are large (the path checker's typed route is meant for loops)
-    let big = l.size > 256 && r.size > 256;
-    if !o.no_dag && o.cert.is_none() && (!typed || o.dag || big) && straight(&l) && straight(&r) {
+    // straight-line pairs: the shared-graph checkers first, typed or not (for a typed pair with
+    // the regions from the signature they prove total equivalence under the signatures, both
+    // functions memory safe); the path checker handles the rest
+    if !o.no_dag && o.cert.is_none() && straight(&l) && straight(&r) {
         if prove_dag(o, &l, &r, &outs, zone, &tmp, &mut res)? {
             res.insert("verdict".into(), json!("accept"));
             return Ok((res, 0));
@@ -2150,7 +2332,7 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
             sig_regions(&l).map(|x| x.0).unwrap_or_default()
         };
         if zone > 0 {
-            regs.push(format!("(2, -{zone}, {zone})"));
+            regs.push(stack_region(zone));
         }
         if let Some(got) = check_dagn(o, &l, &r, &outs, zone, &regs, &tmp, &mut res)? {
             res.insert(
@@ -2245,8 +2427,8 @@ mod tests {
 
     #[test]
     fn regions_and_ints() {
-        assert_eq!(region("a0:0:40").unwrap(), "(10, 0, 40)");
-        assert_eq!(region("sp:-0x10:16").unwrap(), "(2, -16, 16)");
+        assert_eq!(region("a0:0:40").unwrap(), "(10, 0, 40, true)");
+        assert_eq!(region("sp:-0x10:16").unwrap(), "(2, -16, 16, true)");
         assert_eq!(int0("-31").unwrap(), -31);
         assert_eq!(int0("0x1f").unwrap(), 31);
     }
