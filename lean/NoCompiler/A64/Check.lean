@@ -98,6 +98,26 @@ def flagOp : Arm64.AddSubOp → Bool
   | .ADDS | .SUBS => true
   | .ADD | .SUB => false
 
+/-- A data-processing instruction: it writes one register (`xzr` drops the write), sets the
+    flags when the Bool says so, and goes to the next instruction (`dp_exec`). The rules give
+    its result an unknown value unless a more precise rule applies. -/
+def dpDest : Arm64.Instr → Option (Arm64.Reg × Bool)
+  | .logicalImm _ op rd _ _ => some (rd, op == .ANDS || op == .BICS)
+  | .logicalShift _ op rd _ _ _ _ => some (rd, op == .ANDS || op == .BICS)
+  | .moveWide _ _ rd _ _ => some (rd, false)
+  | .bitfield _ _ rd _ _ _ => some (rd, false)
+  | .extr _ rd _ _ _ => some (rd, false)
+  | .addSubShift _ op rd _ _ _ _ => some (rd, flagOp op)
+  | .addSubExt _ op rd _ _ _ _ => some (rd, flagOp op)
+  | .addSubImm _ op rd _ _ _ => some (rd, flagOp op)
+  | .addSubCarry _ op rd _ _ => some (rd, flagOp op)
+  | .condSelect _ _ rd _ _ _ => some (rd, false)
+  | .dataProc1 _ _ rd _ => some (rd, false)
+  | .dataProc2 _ _ rd _ _ => some (rd, false)
+  | .dataProc3 _ _ rd _ _ _ => some (rd, false)
+  | .adr _ rd _ => some (rd, false)
+  | _ => none
+
 /-- An add or subtract of two known values, with its flags when it sets them. -/
 def addSubTy (S : Ty) (op : Arm64.AddSubOp) (rd : Arm64.Reg) (a b : IExpr) : Option Ty :=
   (write S rd (if subOp op then a.sub b else a.add b)).map fun S' =>
@@ -267,9 +287,10 @@ def wbTy (S : Ty) (base : Arm64.Reg) : Option IExpr → Ty
 def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
   | .moveWide .W64 .MOVZ rd imm hw =>
     (write S rd (.lit ((imm.toNat * 2 ^ hw : Nat) : Int))).map fun S' => [(k + 1, S')]
-  | .logicalShift .W64 .ORR rd .xzr rm .LSL 0 =>
+  | .logicalShift .W64 .ORR rd .xzr rm .LSL amt =>
     match readTy S rm with
-    | some e => (write S rd e).map fun S' => [(k + 1, S')]
+    | some e => if amt < 64 then (write S rd (e.smul (2 ^ amt))).map fun S' => [(k + 1, S')]
+        else (writeAny S rd (f.freshAt S)).map fun S' => [(k + 1, S')]
     | none => (writeAny S rd (f.freshAt S)).map fun S' => [(k + 1, S')]
   | .addSubShift .W64 op rd rn rm .LSL amt =>
     if amt < 64 then
@@ -309,7 +330,12 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
         (writeAny (wbTy S base wb) rt (f.freshAt S)).map fun S' => [(k + 1, S')]
       else none
     | _, _ => none
-  | _ => none
+  -- a conditional compare: flags the rules do not follow
+  | .condCompareReg .. | .condCompareImm .. => some [(k + 1, { S with flags := none })]
+  | i => match dpDest i with
+    | some (rd, fl) => (writeAny S rd (f.freshAt S)).map fun S' =>
+        [(k + 1, if fl then { S' with flags := none } else S')]
+    | none => none
 
 /-- The exit, as the instantiation heuristic reads it (`heur`). -/
 def outHeur : STy :=

@@ -70,5 +70,16 @@ theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
       exact ldr_sound C h hpc ha hc.1 hs
     · cases hs
   · cases hs
+    exact ccmp_sound h hpc (.inl ⟨_, _, _, _, _, _, rfl⟩)
+  · cases hs
+    exact ccmp_sound h hpc (.inr ⟨_, _, _, _, _, _, rfl⟩)
+  · cases hd : dpDest i <;> rw [hd] at hs
+    · cases hs
+    · rename_i p
+      obtain ⟨rd, fl⟩ := p
+      have hok : InstrOk P i s := by
+        cases i <;> simp only [dpDest, reduceCtorEq] at hd <;> trivial
+      exact dp_sound C h hpc hd hok hs
+
 
 end NoCompiler.A64

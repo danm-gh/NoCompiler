@@ -15,10 +15,43 @@ theorem exec_movz (rd : Arm64.Reg) (imm : BitVec 16) (hw : Nat) (s : Arm64.State
     exec (.moveWide .W64 .MOVZ rd imm hw) s = (s.writeReg64 rd ((imm.zeroExtend 64) <<< hw)).advancePC := by
   simp [A64.exec, execInstWithSvc, State.writeReg]
 
-theorem exec_mov (rd rm : Arm64.Reg) (s : Arm64.State) :
-    exec (.logicalShift .W64 .ORR rd .xzr rm .LSL 0) s = (s.writeReg64 rd (s.readReg64 rm)).advancePC := by
+theorem exec_mov (rd rm : Arm64.Reg) (amt : Nat) (s : Arm64.State) :
+    exec (.logicalShift .W64 .ORR rd .xzr rm .LSL amt) s =
+      (s.writeReg64 rd (s.readReg64 rm <<< (amt % 64))).advancePC := by
   simp [A64.exec, execInstWithSvc, State.writeReg, State.readReg, evalLogical, shiftVal, shift64,
     readReg64_xzr]
+
+/-- A data-processing instruction writes its register, sets the flags if it says so, and goes
+    on (the shape `dpDest` promises). -/
+theorem dp_exec {i : Arm64.Instr} {rd : Arm64.Reg} {fl : Bool} (h : dpDest i = some (rd, fl))
+    (s : Arm64.State) : ∃ v ps, exec i s =
+      (if fl then (s.writeReg64 rd v).setPState ps else s.writeReg64 rd v).advancePC := by
+  cases i <;> simp only [dpDest, Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h <;>
+    obtain ⟨rfl, rfl⟩ := h <;> simp only [A64.exec, execInstWithSvc]
+  all_goals try exact ⟨_, default, rfl⟩
+  case addSubImm w op _ _ _ _ =>
+    cases op <;> cases w <;> first | exact ⟨_, default, rfl⟩ | exact ⟨_, _, rfl⟩
+  case logicalImm w op _ _ _ =>
+    cases op <;> cases w <;> first | exact ⟨_, default, rfl⟩ | exact ⟨_, _, rfl⟩
+  case logicalShift w op _ _ _ _ _ =>
+    cases op <;> cases w <;> first | exact ⟨_, default, rfl⟩ | exact ⟨_, _, rfl⟩
+  case addSubShift w op _ _ _ _ _ =>
+    cases op <;> cases w <;> first | exact ⟨_, default, rfl⟩ | exact ⟨_, _, rfl⟩
+  case addSubExt w op _ _ _ _ _ =>
+    cases op <;> cases w <;> first | exact ⟨_, default, rfl⟩ | exact ⟨_, _, rfl⟩
+  case addSubCarry w op _ _ _ =>
+    cases op <;> cases w <;> first | exact ⟨_, default, rfl⟩ | exact ⟨_, _, rfl⟩
+
+/-- A conditional compare sets the flags (or not) and goes on. -/
+theorem condCompare_exec {i : Arm64.Instr}
+    (h : (∃ w sub rn rm nzcv c, i = .condCompareReg w sub rn rm nzcv c) ∨
+      (∃ w sub rn imm nzcv c, i = .condCompareImm w sub rn imm nzcv c)) (s : Arm64.State) :
+    ∃ ps : Option PState, exec i s =
+      (match ps with | some p => s.setPState p | none => s).advancePC := by
+  rcases h with ⟨w, sub, rn, rm, nzcv, c, rfl⟩ | ⟨w, sub, rn, imm, nzcv, c, rfl⟩ <;>
+    simp only [A64.exec, execInstWithSvc, execCondCompare] <;> split <;>
+    first | exact ⟨none, rfl⟩ | exact ⟨some _, rfl⟩ |
+      (cases w <;> cases sub <;> exact ⟨some _, rfl⟩)
 
 /-- An add or subtract of `x` and `y`: the result, the flags if it sets them, the next pc. -/
 def addSubState (op : AddSubOp) (rd : Arm64.Reg) (x y : Word) (s : Arm64.State) : Arm64.State :=

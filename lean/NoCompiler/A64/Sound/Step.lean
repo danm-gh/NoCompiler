@@ -81,22 +81,32 @@ theorem movz_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι 
 
 theorem mov_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {rd rm : Arm64.Reg}
-    {outs : List (Nat × Ty)}
+    {amt : Nat} {outs : List (Nat × Ty)}
     (hs : (match readTy S rm with
-      | some e => (write S rd e).map fun S' => [(k + 1, S')]
+      | some e => if amt < 64 then (write S rd (e.smul (2 ^ amt))).map fun S' => [(k + 1, S')]
+          else (writeAny S rd (f.freshAt S)).map fun S' => [(k + 1, S')]
       | none => (writeAny S rd (f.freshAt S)).map fun S' => [(k + 1, S')]) = some outs) :
-    InstrOk P (.logicalShift .W64 .ORR rd .xzr rm .LSL 0) s ∧
-      (exec (.logicalShift .W64 .ORR rd .xzr rm .LSL 0) s).status = .Running ∧
-      Lands f E (exec (.logicalShift .W64 .ORR rd .xzr rm .LSL 0) s) ι outs := by
+    InstrOk P (.logicalShift .W64 .ORR rd .xzr rm .LSL amt) s ∧
+      (exec (.logicalShift .W64 .ORR rd .xzr rm .LSL amt) s).status = .Running ∧
+      Lands f E (exec (.logicalShift .W64 .ORR rd .xzr rm .LSL amt) s) ι outs := by
   rw [exec_mov]
   refine ⟨trivial, by simp [State.advancePC, writeReg64_status, h.run], ?_⟩
+  have hany : (writeAny S rd (f.freshAt S)).map (fun S' => [(k + 1, S')]) = some outs →
+      Lands f E (s.writeReg64 rd (s.readReg64 rm <<< (amt % 64))).advancePC ι outs := by
+    intro hs
+    obtain ⟨S', hw', rfl⟩ := Option.map_eq_some_iff.1 hs
+    have h' := C.fresh h (s.readReg64 rm <<< (amt % 64)).toNat
+    exact lands_next hpc rfl (h'.writeAny hw' (by simp [setVal])).advancePC (setVal_low ι _)
   split at hs
   · rename_i e he
-    obtain ⟨S', hw', rfl⟩ := Option.map_eq_some_iff.1 hs
-    exact lands_next hpc rfl (h.write hw' (readTy_sound h he)).advancePC (fun _ _ => rfl)
-  · obtain ⟨S', hw', rfl⟩ := Option.map_eq_some_iff.1 hs
-    have h' := C.fresh h (s.readReg64 rm).toNat
-    exact lands_next hpc rfl (h'.writeAny hw' (by simp [setVal])).advancePC (setVal_low ι _)
+    split at hs
+    · rename_i hamt
+      obtain ⟨S', hw', rfl⟩ := Option.map_eq_some_iff.1 hs
+      have hv := hasInt_shl (readTy_sound h he) amt
+      rw [Nat.mod_eq_of_lt hamt]
+      exact lands_next hpc rfl (h.write hw' hv).advancePC (fun _ _ => rfl)
+    · exact hany hs
+  · exact hany hs
 
 theorem addSub_lands {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {op : AddSubOp}
@@ -190,6 +200,40 @@ theorem either_lands {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val} {k
   · exact ⟨_, List.mem_cons_of_mem _ (List.mem_singleton_self _),
       by simp [State.advancePC, hpc, pcOf_succ], ι, h.advancePC, fun _ _ => rfl⟩
   · exact ⟨_, List.mem_cons_self .., by simp [State.setPC, hpc, htj], ι, h.setPC _, fun _ _ => rfl⟩
+
+/-- Any data-processing instruction: its register gets an unknown word, the flags unknown if
+    it sets them. -/
+theorem dp_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
+    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {i : Arm64.Instr}
+    {rd : Arm64.Reg} {fl : Bool} (hd : dpDest i = some (rd, fl)) (hok : InstrOk P i s)
+    {outs : List (Nat × Ty)}
+    (hs : (writeAny S rd (f.freshAt S)).map (fun S' =>
+      [(k + 1, if fl then { S' with flags := none } else S')]) = some outs) :
+    InstrOk P i s ∧ (exec i s).status = .Running ∧ Lands f E (exec i s) ι outs := by
+  obtain ⟨v, ps, he⟩ := dp_exec hd s
+  rw [he]
+  refine ⟨hok, by cases fl <;> simp [State.advancePC, State.setPState, writeReg64_status, h.run], ?_⟩
+  obtain ⟨S', hw', rfl⟩ := Option.map_eq_some_iff.1 hs
+  have h1 := (C.fresh h v.toNat).writeAny (v := v) hw' (by simp [setVal])
+  cases fl
+  · exact lands_next hpc rfl h1.advancePC (setVal_low ι _)
+  · exact lands_next hpc rfl (h1.setPState ps (fl := none) trivial).advancePC (setVal_low ι _)
+
+theorem ccmp_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
+    (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {i : Arm64.Instr}
+    (hi : (∃ w sub rn rm nzcv c, i = .condCompareReg w sub rn rm nzcv c) ∨
+      (∃ w sub rn imm nzcv c, i = .condCompareImm w sub rn imm nzcv c)) :
+    InstrOk P i s ∧ (exec i s).status = .Running ∧
+      Lands f E (exec i s) ι [(k + 1, { S with flags := none })] := by
+  obtain ⟨ps, he⟩ := condCompare_exec hi s
+  have hok : InstrOk P i s := by
+    rcases hi with ⟨_, _, _, _, _, _, rfl⟩ | ⟨_, _, _, _, _, _, rfl⟩ <;> trivial
+  rw [he]
+  cases ps with
+  | none =>
+    exact ⟨hok, h.run, lands_next hpc rfl (h.setFlags (fl := none) trivial).advancePC fun _ _ => rfl⟩
+  | some p =>
+    exact ⟨hok, h.run, lands_next hpc rfl (h.setPState p (fl := none) trivial).advancePC fun _ _ => rfl⟩
 
 theorem b_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k j : Nat}
     (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {off : Word} (hj : f.target k off = some j) :
