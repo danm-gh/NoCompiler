@@ -85,6 +85,15 @@ def write (S : Ty) (rd : Arm64.Reg) (e : IExpr) : Option Ty :=
   | .xzr => some S
   | r => (gpr? r).map fun q => S.setReg q e
 
+/-- The type after writing a value below `b` to `rd`: a fresh `x`, `0 ≤ x < b`. -/
+def writeBelow (S : Ty) (rd : Arm64.Reg) (x : Var) (b : Nat) : Option Ty :=
+  (write S rd (.var x)).map fun S' => S'.addFacts [.le (.lit 0) (.var x), .lt (.var x) (.lit b)]
+
+/-- What a load leaves in its register: a zero-extended value below `2^(8·bytes)`; a
+    sign-extended one any word (not followed yet). -/
+def loadBound (sz : Arm64.MemWidth) (signed : Bool) : Nat :=
+  if signed then 2 ^ 64 else 2 ^ (8 * sz.bytes)
+
 /-- The type after writing an unknown word to `rd`: a fresh `x`, `0 ≤ x < 2^64`. -/
 def writeAny (S : Ty) (rd : Arm64.Reg) (x : Var) : Option Ty :=
   (write S rd (.var x)).map fun S' => S'.addFacts [.le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ 64))]
@@ -141,7 +150,13 @@ def ldrAddr (S : Ty) : Arm64.AddrMode → Option (Arm64.Reg × IExpr × Option I
       (base, e.add (.lit off.toInt), some (e.add (.lit off.toInt)))
   | .PostIndex base off =>
     ((gpr? base).bind S.reg).map fun e => (base, e, some (e.add (.lit off.toInt)))
-  | .RegOffset .. => none
+  -- a 64-bit index, shifted: `[xn, xm, lsl #k]`; the 32-bit extends are not followed
+  | .RegOffset base index ext amt =>
+    match (gpr? base).bind S.reg, readTy S index with
+    | some e, some i =>
+      if (ext = .UXTX ∨ ext = .SXTX) ∧ amt < 64 then some (base, e.add (i.smul (2 ^ amt)), none)
+      else none
+    | _, _ => none
 
 /-- What the checker needs about one function. -/
 structure Fn where
@@ -355,11 +370,11 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
     | none, some j => some [(j, S), (k + 1, S)]
     | _, none => none
   | .b off => (f.target k off).map fun j => [(j, S)]
-  | .ldr .W64 .X64 false rt addr =>
+  | .ldr _ sz signed rt addr =>
     match ldrAddr S addr, gpr? rt with
     | some (base, e, wb), some _ =>
-      if f.capFor S e 8 && (wb.isNone || rt != base) then
-        (writeAny (wbTy S base wb) rt (f.freshAt S)).map fun S' => [(k + 1, S')]
+      if f.capFor S e sz.bytes && (wb.isNone || rt != base) then
+        (writeBelow (wbTy S base wb) rt (f.freshAt S) (loadBound sz signed)).map fun S' => [(k + 1, S')]
       else none
     | _, _ => none
   -- a conditional compare: flags the rules do not follow

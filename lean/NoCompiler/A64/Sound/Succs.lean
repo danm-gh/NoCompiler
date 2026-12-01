@@ -60,7 +60,7 @@ theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
   · rename_i off
     obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.1 hs
     exact b_sound h hpc hj
-  · rename_i rt addr
+  · rename_i w sz signed rt addr
     cases ha : ldrAddr S addr <;> cases hq : gpr? rt <;> simp only [ha, hq] at hs
     all_goals try cases hs
     rename_i t q
