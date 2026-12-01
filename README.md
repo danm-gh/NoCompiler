@@ -97,7 +97,12 @@ nocompiler diff /bin/true /bin/false
 
 If you find NoCompiler useful in your research, please cite:
 
-1. Typed Assembly & Memory Safety
+## Citation
+
+- Hideaki Takahashi. 2026. *Not Only Compilers, But Also LLMs: Typed RISC-V Assembly with Memory Safety Proved in Lean 4*. Preprint. https://nocompiler.dev/paper/nocompiler-memory-paper.pdf
+
+<details>
+<summary>BibTeX</summary>
 
 ```bibtex
 @misc{takahashi2026nocompiler_memory,
@@ -109,7 +114,12 @@ If you find NoCompiler useful in your research, please cite:
 }
 ```
 
-2. Machine-Code Equivalence & AI-Driven Binary Optimization
+</details>
+
+- Hideaki Takahashi. 2026. *Not Only Compilers, But Also LLMs: Optimizing Machine Code Beyond -O3, with Equivalence Proved in Lean 4*. Preprint. https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf
+
+<details>
+<summary>BibTeX</summary>
 
 ```bibtex
 @misc{takahashi2026nocompiler_equivalence,
@@ -120,6 +130,8 @@ If you find NoCompiler useful in your research, please cite:
   note   = {Preprint}
 }
 ```
+
+</details>
 
 ## 5. License
 
