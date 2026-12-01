@@ -11,3 +11,4 @@ pub mod prove;
 pub mod relcert;
 pub mod rules;
 pub mod sigpre;
+pub mod smt;

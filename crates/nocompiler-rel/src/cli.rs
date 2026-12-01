@@ -20,7 +20,7 @@
 //! checker decide (docs/typed/relational.md).
 
 use crate::emu::Code;
-use crate::{check, infer, prove, relcert, rules, sigpre};
+use crate::{check, infer, prove, relcert, rules, sigpre, smt};
 use std::process::ExitCode;
 
 fn side(spec: &str) -> Result<(Code, u64), String> {
@@ -208,6 +208,11 @@ pub fn run(args: Vec<String>) -> ExitCode {
     }
     if cmd == "verify" {
         return prove::verify_main(&args[1..]);
+    }
+    if cmd == "solvers" {
+        // the SMT solvers the checker races (smt.rs), e.g. `z3+bitwuzla(python)`
+        println!("{}", smt::describe());
+        return ExitCode::SUCCESS;
     }
     if cmd == "lemmas" {
         return lemmas_cmd(&args[1..]);

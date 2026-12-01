@@ -18,12 +18,13 @@ cap() { systemd-run --user --scope -q -p MemoryMax="$MEMCAP" -p MemorySwapMax=0 
 
 job_check() {
   cargo fmt --all --check
-  cargo clippy --workspace --all-targets -- -D warnings
+  cargo clippy --release --workspace --all-targets -- -D warnings
 }
 
 job_core() {
   (cd lean && cap lake build)
-  cargo test -p nocompiler-rv -p nocompiler-typed --no-fail-fast
+  env CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256 \
+    cargo test --release -p nocompiler-rv -p nocompiler-typed --no-fail-fast
 }
 
 # The fixture corpus needs CI's apt packages; a container keeps them off the host.
@@ -52,8 +53,8 @@ job_test() {
     ./scripts/toolkit/build-fixtures.sh > /ci/fixtures.log 2>&1
     # Not incremental, as on CI (rust-cache sets it): the incremental cache is
     # gigabytes this shared disk does not have.
-    export CARGO_TARGET_DIR=/ci/target CARGO_PROFILE_TEST_OPT_LEVEL=2 CARGO_INCREMENTAL=0
-    rc=0; cargo test --workspace --no-fail-fast -j4 > /ci/test.log 2>&1 || rc=$?
+    export CARGO_TARGET_DIR=/ci/target CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256
+    rc=0; cargo test --release --workspace --no-fail-fast -j4 > /ci/test.log 2>&1 || rc=$?
     grep -E "^test result|FAILED|panicked" /ci/test.log || true
     exit $rc' || rc=$?
   rm -rf "$src"
