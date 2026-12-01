@@ -1166,7 +1166,8 @@ pub fn bounds(g: &Graph, _input: Option<u64>) -> (HashMap<V, u128>, HashMap<A, u
 /// Are two values equal, by an SMT solver over bit-vectors? The atoms that are not bit
 /// operations (products, loads, entry values, …) are free variables (shared by both sides, so
 /// this only weakens the question); the rest — linear forms, overflows, shifts, and/or/xor,
-/// sign extensions — is written out. `z3` (or `REL_Z3`) answers; `unsat` means equal.
+/// sign extensions — is written out. z3 and Bitwuzla race (`smt.rs`; `REL_Z3` overrides);
+/// `unsat` means equal.
 pub fn smt_equal(g: &Graph, a: V, b: V, ba: &HashMap<A, u128>) -> bool {
     let mut defs: Vec<String> = Vec::new();
     let mut done_v: HashMap<V, String> = HashMap::new();
@@ -1544,26 +1545,7 @@ pub fn smt_equal(g: &Graph, a: V, b: V, ba: &HashMap<A, u128>) -> bool {
     if let Ok(dir) = std::env::var("REL_SMT_DUMP") {
         let _ = std::fs::write(format!("{dir}/q_{a}_{b}.smt2"), &script);
     }
-    let z3 = std::env::var("REL_Z3").unwrap_or_else(|_| "z3".into());
-    let out = std::process::Command::new(z3)
-        .args([
-            "-in",
-            "-smt2",
-            &format!("-T:{}", SMT_TIMEOUT.with(|c| c.get())),
-        ])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .and_then(|mut c| {
-            use std::io::Write;
-            c.stdin.take().unwrap().write_all(script.as_bytes())?;
-            c.wait_with_output()
-        });
-    let ans = match &out {
-        Ok(o) => String::from_utf8_lossy(&o.stdout).trim().to_string(),
-        Err(_) => String::new(),
-    };
+    let ans = crate::smt::solve(&script, SMT_TIMEOUT.with(|c| c.get()));
     SMT_LAST.with(|c| {
         c.set(match ans.as_str() {
             "unsat" => Smt::Unsat,

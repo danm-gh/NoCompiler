@@ -25,6 +25,7 @@ mod prove;
 mod relcert;
 mod rules;
 mod sigpre;
+mod smt;
 
 use emu::Code;
 use std::process::ExitCode;
@@ -211,6 +212,11 @@ fn main() -> ExitCode {
     }
     if cmd == "prove" {
         return prove::main(&args[1..]);
+    }
+    if cmd == "solvers" {
+        // the SMT solvers the checker races (smt.rs), e.g. `z3+bitwuzla(python)`
+        println!("{}", smt::describe());
+        return ExitCode::SUCCESS;
     }
     if cmd == "lemmas" {
         return lemmas_cmd(&args[1..]);
