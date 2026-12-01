@@ -25,6 +25,11 @@
 \documentclass[sigconf,nonacm]{acmart}
 \usepackage{amsmath}
 \usepackage{booktabs}
+\usepackage{pifont}
+\newcommand{\ok}{\ding{51}}
+\newcommand{\okT}{\ding{51}\textsuperscript{tot}}
+\newcommand{\okP}{\ding{51}\textsuperscript{part}}
+\newcommand{\bad}{\ding{55}}
 \usepackage{enumitem}
 \usepackage{alltt}
 \usepackage{mathpartir}
@@ -95,14 +100,14 @@
 \begin{document}
 \sloppy
 \begin{abstract}
-Large language models can now act as compiler optimizers: given a function and its compiled code, they propose faster machine code, often faster than the best compiler output. Their rewrites are useful only if they compute what the original computed, and a language model gives no such guarantee. We present the relational part of \sys, which makes an LLM's output trustworthy: checkers for the functional equivalence of two RV64IM+Zba+Zbb functions, defined in Lean~4 over the instruction-set semantics of \sys's memory-safety type system and proved to establish partial equivalence under a precondition read off the original function's signature. Loops are related by path-based certificates; straight-line code is executed symbolically into one hash-consed graph of linear forms modulo $2^{64}$ with carries as telescoping overflow atoms and normal forms for bit-split arithmetic, proved sound once; branchy code is related path by path, with the remaining bit-vector identities under int32 calling-convention preconditions proved by \code{bv\_decide}. Facts beyond the normal forms enter as rewrite lemmas whose validity is a hypothesis of the soundness theorem, proved by \code{bv\_decide}, \code{omega}, a person, or the LLM itself. An untrusted Rust checker decides the same questions in 0.01 to 60\,s, fast enough to check every candidate. On Fiat-Crypto's Curve25519 multiplication, rewrites by Claude and schedules derived from them are 8.5--21.2\% faster than the best compiler output on six llvm-mca core models, and every version on that frontier is a Lean theorem against clang's output. Rewrites by Codex of TensorFlow Lite Micro, libfixmath, and ESP-DSP kernels save up to 57\% against the best compiler on a modeled core; all but one are Lean theorems, among them three loops proved totally equivalent with certificates Codex wrote, and every broken variant we tried is rejected.
+Large language models can now act as compiler optimizers: given a function and its compiled code, they propose faster machine code, often faster than the best compiler output. Their rewrites are useful only if they compute what the original computed, and a language model gives no such guarantee. We present the relational part of \sys, which makes an LLM's output trustworthy: checkers for the functional equivalence of two RV64IM+Zba+Zbb functions, defined in Lean~4 over the instruction-set semantics of \sys's memory-safety type system and proved to establish partial equivalence under a precondition read off the original function's signature. Loops are related by path-based certificates; straight-line code is executed symbolically into one hash-consed graph of linear forms modulo $2^{64}$ with carries as telescoping overflow atoms and normal forms for bit-split arithmetic, proved sound once; branchy code is related path by path, with the remaining bit-vector identities under int32 calling-convention preconditions proved by \code{bv\_decide}. Facts beyond the normal forms enter as rewrite lemmas whose validity is a hypothesis of the soundness theorem, proved by \code{bv\_decide}, \code{omega}, a person, or the LLM itself. An untrusted Rust checker decides the same questions in 0.01 to 60\,s, fast enough to check every candidate. On Fiat-Crypto's Curve25519 multiplication, rewrites by Claude Opus~5.5 and schedules derived from them are 8.5--21.2\% faster than the best compiler output on six llvm-mca core models, and every version on that frontier is a Lean theorem against clang's output. Two agents, \code{gpt-6.2-sol} and Claude Sonnet~5.5, run in the same harness on TensorFlow Lite Micro, libfixmath, and ESP-DSP kernels, save up to 62\% of clang \code{-O3}'s cycles on an in-order core model; every version in our result tables is a Lean theorem, among them loops proved totally equivalent with certificates \code{gpt-6.2-sol} wrote, the only unverified rewrites are loops that change their structure or load width, and every broken variant we tried is rejected.
 \end{abstract}
 \keywords{large language models, compiler optimization, translation validation, equivalence checking, RISC-V, Lean 4, SMT, bit-vectors, cryptographic arithmetic, superoptimization}
 \maketitle
 
 %======================================================================
 \section{Introduction}\label{sec:intro}
-Large language models are becoming compiler optimizers. Shown a function and its compiled code, a model proposes faster machine code: it reorders a schedule for a particular core, replaces branches by \code{min} and arithmetic shifts, or changes the algorithm, as when it pre-shifts the operands of a field multiplication so that no 128-bit carries remain. In our experiments such rewrites beat the best of two clang versions and several tunings by up to 21\% on Curve25519 multiplication and by up to 57\% on fixed-point firmware kernels, on llvm-mca core models. Randomized search~\cite{cryptopt} and stochastic superoptimization~\cite{stoke} found such programs before, but a language model proposes them at a rate no reviewer can follow, and nothing in the model guarantees that a candidate fast on the measured inputs is not wrong on one input in $2^{64}$. CryptOpt checks its final program against Fiat-Crypto's verified output~\cite{fiatcrypto} with a symbolic checker; STOKE validates its result with a solver. An LLM optimizer needs the same, for every candidate.
+Large language models are becoming compiler optimizers. Shown a function and its compiled code, a model proposes faster machine code: it reorders a schedule for a particular core, replaces branches by \code{min} and arithmetic shifts, or changes the algorithm, as when it pre-shifts the operands of a field multiplication so that no 128-bit carries remain. In our experiments such rewrites beat the best of two clang versions and several tunings by up to 21\% on Curve25519 multiplication and by up to 66\% on fixed-point firmware kernels, on llvm-mca core models. Randomized search~\cite{cryptopt} and stochastic superoptimization~\cite{stoke} found such programs before, but a language model proposes them at a rate no reviewer can follow, and nothing in the model guarantees that a candidate fast on the measured inputs is not wrong on one input in $2^{64}$. CryptOpt checks its final program against Fiat-Crypto's verified output~\cite{fiatcrypto} with a symbolic checker; STOKE validates its result with a solver. An LLM optimizer needs the same, for every candidate.
 
 We want two properties at once. The check must be \emph{fast}, so that every candidate the model produces can be checked, and a rejection, with its counterexample, can go back to the model. And its verdict must be \emph{grounded}: a theorem about the decoded machine code, stated over the same instruction-set semantics as the memory-safety guarantees of \sys~\cite{nocompilerpaper}, so that a specification proved of the original transfers to the rewrite. Translation validation~\cite{pnueli98,necula00,tristan11,sel4tv,alive2} supplies the structure: check each instance rather than the transformer. The difficulty lies in the values. Hand-optimized arithmetic splits 128-bit accumulators across words, propagates carries in a different order, and pre-shifts operands so that a quotient the compiler computes never appears. Such programs share no syntax with the original, and an SMT solver asked about a whole output times out.
 
@@ -160,7 +165,7 @@ Each definition and theorem names its Lean counterpart; the development is avail
 \section{Two running examples}\label{sec:examples}
 \paragraph{Curve25519 multiplication.} Fiat-Crypto's \code{carry\_mul} for Curve25519~\cite{fiatcrypto} multiplies two field elements of five 51-bit limbs (Fig.~\ref{fig:mul}). Column $j$ of the product is a sum of five 128-bit products, reduced by $\srl 51$ and $\band(2^{51}-1)$. Clang (\code{-O3}) keeps each column as a pair of words: the low word $\ell$ is the sum of the products' low words $\mul_i$, the high word $h$ the sum of their high words $\mulhu_i$ plus the carries of the low additions, tested with \code{sltu}. The quotient $x\srl 51$ is then $(h\ll 13)\bor(\ell\srl 51)$.
 
-The rewrite \code{sh13}, written in C by Claude in an interactive session, pre-shifts the operands, $a'=2^6a$ and $c'=2^7\cdot 19b$, so that the high word of each product is already the product shifted right by 51 and the low word, shifted right by 13, is its low 51 bits. The columns then need no 128-bit additions: 197 instructions instead of 215 (\code{-mtune=sifive-7-series}) or 273 (\code{-O3}). The two programs agree as integers under the input bound $\un{a_i},\un{b_i}\le\mathtt{0x1a666666666664}$, but no intermediate value of one occurs in the other. We follow this pair through Examples~\ref{ex:sig}, \ref{ex:carry}, \ref{ex:col}, and~\ref{ex:sh13}.
+The rewrite \code{sh13}, written in C by Claude Opus~5.5 in an interactive session, pre-shifts the operands, $a'=2^6a$ and $c'=2^7\cdot 19b$, so that the high word of each product is already the product shifted right by 51 and the low word, shifted right by 13, is its low 51 bits. The columns then need no 128-bit additions: 197 instructions instead of 215 (\code{-mtune=sifive-7-series}) or 273 (\code{-O3}). The two programs agree as integers under the input bound $\un{a_i},\un{b_i}\le\mathtt{0x1a666666666664}$, but no intermediate value of one occurs in the other. We follow this pair through Examples~\ref{ex:sig}, \ref{ex:carry}, \ref{ex:col}, and~\ref{ex:sh13}.
 
 \begin{figure*}[t]
 \centering
@@ -207,7 +212,7 @@ uint64_t q0 = H + (L >> 51), r0 = L & M51;
 \label{fig:mul}
 \end{figure*}
 
-\paragraph{Requantization.} TensorFlow Lite Micro~\cite{tflm} rescales int32 accumulators with \code{MultiplyByQuantizedMultiplier}: a saturating, rounding doubling high multiplication followed by a rounding division by a power of two. Clang compiles it into 34 instructions with five conditional branches (Fig.~\ref{fig:requant}). A branchless rewrite of 19 instructions, written by Codex, computes the first rounding as an arithmetic shift of a biased product, clamps with \code{min}, and performs the second rounding with \code{sh1add} and \code{sra}. It is equal to the original only under the calling convention: the int32 arguments arrive sign-extended, and the shift lies in $[-31,31]$. Example~\ref{ex:requant} returns to it.
+\paragraph{Requantization.} TensorFlow Lite Micro~\cite{tflm} rescales int32 accumulators with \code{MultiplyByQuantizedMultiplier}: a saturating, rounding doubling high multiplication followed by a rounding division by a power of two. Clang compiles it into 34 instructions with five conditional branches (Fig.~\ref{fig:requant}). A branchless rewrite of 19 instructions, written by \code{gpt-6.2-sol} (Claude Sonnet~5.5 found the same scheme), computes the first rounding as an arithmetic shift of a biased product, clamps with \code{min}, and performs the second rounding with \code{sh1add} and \code{sra}. It is equal to the original only under the calling convention: the int32 arguments arrive sign-extended, and the shift lies in $[-31,31]$. Example~\ref{ex:requant} returns to it.
 
 \begin{figure}[t]
 \begin{alltt}\footnotesize
@@ -565,13 +570,81 @@ Where neither normal forms nor rules make two outputs the same node, the Rust ch
 
 %======================================================================
 \section{Evaluation}\label{sec:eval}
-\paragraph{Setup.} All timings are wall-clock on an AMD EPYC 9R14 host, with Lean jobs capped at 8\,GB. Cycle counts are llvm-mca~\cite{llvmmca} estimates (LLVM 23.1.6, 100 iterations) for RV64IM+Zba+Zbb, not hardware measurements. The compiler baselines are clang 15.0.7 and clang 23.1.6 at \code{-O3}, with \code{-mtune=sifive-7-series} or \code{-mtune} set to the modeled core; ``best compiler'' is the fastest of them on each core. The optimized versions come from three sources, and the tables label each row with its source:
+\paragraph{Setup.} All timings are wall-clock on an AMD EPYC 9R14 host, with Lean jobs capped at 8\,GB. Cycle counts are llvm-mca~\cite{llvmmca} estimates (LLVM 23.1.6, 100 iterations) for RV64IM+Zba+Zbb, not hardware measurements. The compiler baselines are clang 15.0.7 and clang 23.1.6 at \code{-O3}, with \code{-mtune=sifive-7-series} or \code{-mtune} set to the modeled core; ``best compiler'' is the fastest of them on each core. The optimized versions come from three sources, and the tables give each its own column:
 \begin{itemize}
-\item \emph{Claude, interactive.} Claude, in an interactive session with the author, wrote the Curve25519 rewrites, in C (\code{fast}, \code{sh13}, compiled by clang 15) or as edits of assembly (\code{h1}, \code{f1}, \code{s1}, \code{s2}), and checked each candidate with the Rust tool.
-\item \emph{Codex runs.} Codex (model \code{gpt-6.2-sol}, through \code{codex exec}) worked unattended for at most 30 minutes per kernel on TFLite Micro, libfixmath, and ESP-DSP. Each run pinned the upstream source, compiled the baselines, wrote assembly rewrites, measured them, and checked them with \sys; for some kernels it also wrote the Lean proof script or the path certificate. The same harness, brief, and sources were later given to Claude Sonnet~5.5 for six of the kernels (Table~\ref{tab:models}).
-\item \emph{rvsched.} A deterministic list scheduler and register allocator in Rust, written by an LLM, applied to a Claude rewrite with one core's latencies, issue width, and units. Its schedules are the tool's output, not an edit by the LLM.
+\item \emph{Claude Opus 5.5, interactive.} Claude Opus~5.5, in an interactive session with the author, wrote the Curve25519 rewrites, in C (\code{fast}, \code{sh13}, compiled by clang 15) or as edits of assembly (\code{h1}, \code{f1}, \code{s1}, \code{s2}), and checked each candidate with the Rust tool.
+\item \emph{Agent runs.} Two models, \code{gpt-6.2-sol} and Claude Sonnet~5.5, each worked unattended in the same harness (the Codex CLI, \code{codex exec}) for at most 30 minutes per function on TFLite Micro, libfixmath, and ESP-DSP. Each run pinned the upstream source, compiled the baselines, wrote assembly rewrites, measured them, and checked them with \sys; for some kernels it also wrote the Lean proof script or the path certificate.
+\item \emph{rvsched.} A deterministic list scheduler and register allocator in Rust, written by an LLM, applied to an Opus rewrite with one core's latencies, issue width, and units. Its schedules are the tool's output, not an edit by the LLM.
 \end{itemize}
 Table~\ref{tab:lean} lists, per pair, whether the result is a Lean theorem or only the Rust checker's verdict.
+
+
+
+\paragraph{Compiler output and typed pairs.} All six pairs among clang \code{-O1}, \code{-O2}, \code{-Os}, and \code{-O3} of seven small C functions with loops and branches (42 pairs) are accepted by the path checker with an inferred certificate; inference takes 0.4\,s for loop-free functions and 10--20\,s for loops, most of it spent trying cut points. Typed pairs give total equivalence (Theorem~\ref{thm:total}): a summation loop against an end-pointer variant takes 2.3\,s with Rust inference, and a variant that spills its accumulator to the stack 3.7\,s, or 72\,s with a kernel-only proof. A wrong rewrite of the loop is rejected with a counterexample in 2.2\,s.
+
+\paragraph{Curve25519.} Table~\ref{tab:fiat} gives one row per core: the best compiler output, the fastest of Claude Opus~5.5's rewrites written by hand, and the fastest rvsched schedule of one of those rewrites. The best compiler output is clang 15 with \code{-mtune=sifive-7-series} on five cores and clang 23 tuned for the X60 on the X60. Opus's algorithmic rewrite \code{sh13} (Section~\ref{sec:examples}) is the largest single gain, 197 instead of 215 instructions; \code{s1} moves each callee-saved restore after its register's last use, and \code{s2} computes $19b\cdot 2^7$ with \code{sh3add}, \code{sh1add}, and \code{slli}. These are the fastest hand-written versions: \code{sh13} and \code{s1} on U74, P550, and P670, \code{s2} on Ascalon and XiangShan. On the X60 no hand-written version beats the compiler; the best, \code{fast}, is 15\% slower. The schedules of rvsched respect in-order write-back for in-order targets, the rule of llvm-mca's in-order model under which ALU operations stall behind six-cycle multiplications on the X60, and this gives \code{r\_x60} its 17.8\% gain. The bottleneck depends on the core: P670 and XiangShan are bound by multiplier throughput (54 multiplications), the in-order cores by latency and write-back order, and one edit can help one core and hurt another (\code{s2} is 6\% faster than \code{sh13} on Ascalon and 5\% slower on P670). Scheduling with another core's latencies sometimes wins (\code{s2\_rp550} is the best on P670), which shows that rvsched's machine models only approximate llvm-mca's. Every version in Table~\ref{tab:fiat} is a Lean theorem against clang 15 \code{-O3} through Theorem~\ref{thm:dagn} with the three rules of Example~\ref{ex:sh13}, each in about 1\,s of Lean after about 10\,s of start-up; two other hand edits, \code{h1} and \code{f1}, are slower than these and checked by the Rust tool only.
+
+\begin{table}[t]
+\caption{Curve25519 \code{mul25519}: llvm-mca cycles per call of the best compiler output, of the fastest rewrite by Claude Opus 5.5 (interactive, by hand), and of the fastest rvsched schedule of such a rewrite, with the change against the best compiler. \ok: Lean theorem against clang 15 \code{-O3}. Bold: fastest in the row.}
+\label{tab:fiat}
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrll@{}}
+\toprule
+Core & best compiler & Opus 5.5 (hand) & + rvsched\\
+\midrule
+SiFive U74 & 131 & 118 ($-10\%$) \ok & \textbf{116} ($-12\%$) \ok\\
+SiFive P550 & 71.9 & \textbf{65.8} ($-8\%$) \ok & 65.9 ($-8\%$) \ok\\
+SiFive P670 & 61.7 & 58.2 ($-6\%$) \ok & \textbf{51.8} ($-16\%$) \ok\\
+SpacemiT X60 & 259 & 299 ($+15\%$) \ok & \textbf{213} ($-18\%$) \ok\\
+Ascalon & 66.2 & 60.1 ($-9\%$) \ok & \textbf{59.1} ($-11\%$) \ok\\
+XiangShan & 47.1 & 39.1 ($-17\%$) \ok & \textbf{37.1} ($-21\%$) \ok\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{A mistake the checker caught.} The first version of \code{f1} moved the reload of a spilled multiplicand after its two uses. The Rust checker rejected it on a random sample in 10\,ms, and the mistake was found from the rejection; the fixed \code{f1} and the broken one are both in the regression set. Two variants broken on purpose and one with an \code{add} turned into a \code{sub} are rejected in 0.01--0.22\,s.
+
+\paragraph{Firmware kernels.} Table~\ref{tab:fw} (U74, in-order) and Table~\ref{tab:fw-ooo} (P670, out-of-order) give one row per function of TensorFlow Lite Micro (commit 57bd10c), libfixmath~\cite{libfixmath} (commit aa19cbf), and ESP-DSP (commit 3c8ac0f); the appendix repeats the layout for the X60 and XiangShan Nanhu. Each cell is the fastest version that producer wrote for that core, so a column may show different versions on different cores. Cycles are for the instructions a call executes on the stated path, including its branches; the footnotes give the other paths of branchy code. Branchless rewrites remove most of the code: the requantization goes from 34 to 19 static instructions in both models' versions, \code{fix16\_sadd} from 17 to 6, and \code{fix16\_lerp16} from 8 to 5 (\code{gpt-6.2-sol}) or 7 (Sonnet). Gains depend on the path and the core. The compiler's saturation shortcut in the requantization remains faster on the out-of-order cores; on a positive product in range, neither \code{fix16\_mul} rewrite beats clang on P670; and Sonnet's \code{fix16\_lerp16}, which replaces two parallel multiplications by one on the critical path, is faster on the in-order cores and 19\% slower on P670. \code{gpt-6.2-sol}'s fastest \code{fix16\_lerp16} multiplies the endpoint difference by $f\ll 48$ and reads the result from \code{mulhu}, which is correct only for a fraction below $2^{16}$; without that precondition the Rust checker finds the input $a=0$, $b=1$, $f=2^{16}$, where the results are 1 and 0. Its Lean theorem has that precondition. The Rust checker cannot relate either model's \code{fix16\_lerp16} to the original, since that needs distributivity of the product; both models wrote the Lean proof themselves. Table~\ref{tab:lean} lists the proof route of every version.
+
+\begin{table*}[t]
+\caption{Firmware kernels on the SiFive U74 (in-order): llvm-mca cycles per call of the fastest version each producer wrote, the change against clang 15 \code{-O3}, and how it is verified. Clang 15 \code{-O3} is the left side of every proof. Sonnet 5.5 and \code{gpt-6.2-sol} ran in the same harness (Codex CLI), with the same brief, sources, and 30 minutes per function. \ok: Lean theorem, partial equivalence under the int32 calling convention; \okT: Lean theorem, total equivalence; \okP: Lean theorem, partial equivalence of a loop; R: Rust checker only; \bad: unverified; --: failed or not run. Bold: fastest in the row.}
+\label{tab:fw}
+\centering\small
+\begin{tabular}{@{}lrlll@{}}
+\toprule
+Function & clang 15 \code{-O3} & Claude Sonnet 5.5 & Codex \code{gpt-6.2-sol} & best clang 23 \code{-mtune}\\
+\midrule
+TFLM \code{MultiplyByQuantizedMultiplier}$^a$ & 20.0 & 12.0 ($-40\%$) \ok & \textbf{11.0} ($-45\%$) \ok & 18.0 ($-10\%$)\\
+TFLM \code{RoundingDivideByPOT} & 7.0 & \textbf{5.0} ($-29\%$) \ok & \textbf{5.0} ($-29\%$) \ok & 7.0 (same)\\
+libfixmath \code{fix16\_mul}$^b$ & 9.0 & 8.0 ($-11\%$) \ok & \textbf{7.0} ($-22\%$) \ok & 9.0 (same)\\
+libfixmath \code{fix16\_sadd}$^c$ & 8.0 & 4.0 ($-50\%$) \ok & \textbf{3.0} ($-62\%$) \ok & 7.0 ($-12\%$)\\
+libfixmath \code{fix16\_lerp16} & 9.0 & 7.0 ($-22\%$) \ok & \textbf{5.0} ($-44\%$) \ok & 8.0 ($-11\%$)\\
+ESP-DSP \code{dsps\_dp\_s8\_ansi}, $n=128^d$ & 585 & 424 ($-28\%$) \okP & \textbf{377} ($-36\%$) \okT & 404 ($-31\%$)\\
+ESP-DSP \code{dsps\_dotprod\_s16\_ansi}$^e$ & -- & -- (not run) & -- (no output) & --\\
+\bottomrule
+\end{tabular}\\[3pt]
+\parbox{\textwidth}{\raggedright\footnotesize $^a$ Clang's fastest nonsaturating path; its nonsaturating paths take 20.0--22.0 cycles and its saturated path 15.0. Both rewrites are branchless. $^b$ A negative product in range. On a positive product clang takes 8.0; \code{gpt-6.2-sol}'s rewrite 7.0 ($-12\%$), Sonnet's 8.0 ($\pm 0\%$). $^c$ A sum in range. \code{gpt-6.2-sol}'s fastest version returns early and is slower than its clamp on overflow; its clamp is the same as Sonnet's. $^d$ The whole call at length 128. Sonnet's verified version reschedules the loop body; its restructured loops are faster, 359 ($-39\%$) \bad, but unverified. $^e$ \code{gpt-6.2-sol}'s run produced no output; Sonnet was not run on it, and no baseline was measured.}
+\end{table*}
+\begin{table*}[t]
+\caption{Firmware kernels on the SiFive P670 (out-of-order), with the layout and marks of Table~\ref{tab:fw}. Each cell is the producer's fastest version on this core, which may differ from its fastest on the U74.}
+\label{tab:fw-ooo}
+\centering\small
+\begin{tabular}{@{}lrlll@{}}
+\toprule
+Function & clang 15 \code{-O3} & Claude Sonnet 5.5 & Codex \code{gpt-6.2-sol} & best clang 23 \code{-mtune}\\
+\midrule
+TFLM \code{MultiplyByQuantizedMultiplier}$^a$ & 12.3 & \textbf{8.0} ($-35\%$) \ok & \textbf{8.0} ($-35\%$) \ok & 12.0 ($-2\%$)\\
+TFLM \code{RoundingDivideByPOT} & 5.0 & \textbf{3.0} ($-40\%$) \ok & 4.0 ($-20\%$) \ok & 5.0 (same)\\
+libfixmath \code{fix16\_mul}$^b$ & \textbf{6.0} & \textbf{6.0} ($\pm 0\%$) \ok & \textbf{6.0} ($\pm 0\%$) \ok & \textbf{6.0} (same)\\
+libfixmath \code{fix16\_sadd}$^c$ & 3.1 & 3.0 ($-1\%$) \ok & \textbf{1.0} ($-66\%$) \ok & 3.1 (same)\\
+libfixmath \code{fix16\_lerp16} & 5.0 & 6.0 ($+19\%$) \ok & \textbf{4.0} ($-20\%$) \ok & 5.0 (same)\\
+ESP-DSP \code{dsps\_dp\_s8\_ansi}, $n=128^d$ & 148 & 147 ($\pm 0\%$) \okP & \textbf{144} ($-3\%$) \okT & 148 (same)\\
+ESP-DSP \code{dsps\_dotprod\_s16\_ansi}$^e$ & -- & -- (not run) & -- (no output) & --\\
+\bottomrule
+\end{tabular}\\[3pt]
+\parbox{\textwidth}{\raggedright\footnotesize $^a$ Clang's fastest nonsaturating path; its nonsaturating paths take 12.3--12.9 cycles and its saturated path 6.3--6.6, faster than both rewrites. Both rewrites are branchless. $^b$ A negative product in range. On a positive product clang takes 5.0; \code{gpt-6.2-sol}'s rewrite 6.0 ($+20\%$), Sonnet's 6.0 ($+20\%$). $^c$ A sum in range. \code{gpt-6.2-sol}'s fastest version returns early and is slower than its clamp on overflow; its clamp is the same as Sonnet's. $^d$ The whole call at length 128. Sonnet's verified version reschedules the loop body; its restructured loops are faster, 144 ($-3\%$) \bad, but unverified. $^e$ \code{gpt-6.2-sol}'s run produced no output; Sonnet was not run on it, and no baseline was measured.}
+\end{table*}
 
 \begin{table*}[t]
 \caption{What is proved. ``Lean'': a theorem $\PE(c_L,c_R,\Pre,o)$ about the linked images, with the axioms \lean{propext}, \lean{Classical.choice}, \lean{Quot.sound}, the native evaluation of the check, and, where noted, \code{bv\_decide}'s native certificate check; ``Lean, total'' adds termination and safety of both sides (Thm.~\ref{thm:total}). ``Rust'': the untrusted checker's verdict only. Left sides are clang 15 \code{-O3}. Times: Rust wall clock per pair; Lean run after start-up.}
@@ -585,136 +658,34 @@ Pair (right sides) & Source & Precondition & Lean route & Status & Rust & Lean\\
 C suite: 7 functions, 4 levels (42 pairs) & compiler & entry facts & $\chk$, inferred certificate & Lean & -- & 0.4--20\,s$^a$\\
 \code{sum} vs.\ end pointer, stack spill (typed) & hand & signatures & $\chk$ + unary facts & Lean, total & 2.3--3.7\,s & 1.6--3.7\,s\\
 Fiat \code{mul25519}, \code{sq25519}, \code{mulp256}: \code{-mtune} & compiler & regions & $\dagc$ (Thm.~\ref{thm:dag}) & Lean & 0.01\,s & 0.8\,s\\
-\code{mul25519}: \code{fast}, \code{sh13}, \code{s1}, \code{s2} & Claude & signature & $\dagn$ (Thm.~\ref{thm:dagn}), 3 rules & Lean + \code{bv\_decide} & 0.01--0.22\,s & ${\approx}1$\,s\\
-\code{mul25519}: five schedules (Table~\ref{tab:fiat}) & rvsched & signature & $\dagn$, 3 rules & Lean + \code{bv\_decide} & 0.22\,s & ${\approx}1$\,s\\
-\code{mul25519}: \code{h1}, \code{f1} & Claude & signature & -- & Rust & 0.01\,s & --\\
-P-256 \code{mulp256}: \code{p1} & Claude & regions (by hand) & $\dagc$ & Lean & 0.01\,s & 0.7\,s\\
-TFLM requantization: rescheduled, branchless & Codex & ABI, shift range & Thm.~\ref{thm:bv} & Lean + \code{bv\_decide} & 16, 60\,s & 2.0, 24\,s\\
-\quad the same, X60 schedule & Codex & ABI, shift range & $\chk$ + facts by \code{bv\_decide}$^b$ & Lean + \code{bv\_decide} & -- & --\\
-TFLM \code{RoundingDivideByPOT}: widened, rotate & Codex & ABI, range & Thm.~\ref{thm:bv} & Lean + \code{bv\_decide} & 1.2--1.5\,s & 1.6\,s\\
-libfixmath \code{fix16\_mul}: compact, early, branchless & Codex & ABI & Thm.~\ref{thm:bv} & Lean + \code{bv\_decide} & 6.4--7.4\,s & 1.6--2.1\,s\\
-libfixmath \code{fix16\_sadd}: clamp, early return & Codex & ABI & \lean{explore\_sound}$^b$ & Lean + \code{bv\_decide} & 2.2--2.5\,s & --\\
-libfixmath \code{fix16\_lerp16}: 3 rewrites & Codex & ABI$^d$ & \lean{explore\_sound}$^b$ & Lean + \code{bv\_decide} & $<$0.01\,s, --$^e$ & --\\
-ESP-DSP \code{dsps\_dp\_s8\_ansi}: split8, split4, burst8 & Codex & signatures & $\chk$, certificate by Codex & Lean, total & --$^f$ & 25--28\,s\\
-\quad packed2 (halfword loads) & Codex & signatures & $\chk$ rejects & unverified & --$^f$ & --\\
+\code{mul25519}: \code{fast}, \code{sh13}, \code{s1}, \code{s2} & Opus 5.5 & signature & $\dagn$ (Thm.~\ref{thm:dagn}), 3 rules & Lean + \code{bv\_decide} & 0.01--0.22\,s & ${\approx}1$\,s\\
+\code{mul25519}: five schedules & rvsched & signature & $\dagn$, 3 rules & Lean + \code{bv\_decide} & 0.22\,s & ${\approx}1$\,s\\
+\code{mul25519}: \code{h1}, \code{f1} & Opus 5.5 & signature & -- & Rust & 0.01\,s & --\\
+P-256 \code{mulp256}: \code{p1} & Opus 5.5 & regions (by hand) & $\dagc$ & Lean & 0.01\,s & 0.7\,s\\
+TFLM requantization: rescheduled, branchless & sol & ABI, shift range & Thm.~\ref{thm:bv} & Lean + \code{bv\_decide} & 16, 60\,s & 2.0, 24\,s\\
+\quad the same, X60 schedule & sol & ABI, shift range & $\chk$ + facts by \code{bv\_decide}$^b$ & Lean + \code{bv\_decide} & -- & --\\
+TFLM \code{RoundingDivideByPOT}: widened, rotate & sol & ABI, range & Thm.~\ref{thm:bv} & Lean + \code{bv\_decide} & 1.2--1.5\,s & 1.6\,s\\
+libfixmath \code{fix16\_mul}: compact, early, branchless & sol & ABI & Thm.~\ref{thm:bv} & Lean + \code{bv\_decide} & 6.4--7.4\,s & 1.6--2.1\,s\\
+libfixmath \code{fix16\_sadd}: clamp, early return & sol & ABI & \lean{explore\_sound}$^b$ & Lean + \code{bv\_decide} & 2.2--2.5\,s & --\\
+libfixmath \code{fix16\_lerp16}: 3 rewrites & sol & ABI$^d$ & \lean{explore\_sound}$^b$ & Lean + \code{bv\_decide} & $<$0.01\,s, --$^e$ & --\\
+ESP-DSP \code{dsps\_dp\_s8\_ansi}: split8, split4, burst8 & sol & signatures & $\chk$, certificate by sol & Lean, total & --$^f$ & 25--28\,s\\
+\quad packed2 (halfword loads) & sol & signatures & $\chk$ rejects & unverified & --$^f$ & --\\
+TFLM requantization: 3 versions & Sonnet & ABI, shift range & Thm.~\ref{thm:bv} & Lean + \code{bv\_decide} & 41\,s$^g$ & 18--26\,s\\
+TFLM \code{RoundingDivideByPOT}: 7 versions & Sonnet & ABI, range & Thm.~\ref{thm:bv} & Lean + \code{bv\_decide} & 1.2\,s & --\\
+libfixmath \code{fix16\_mul}, \code{fix16\_sadd} & Sonnet & ABI & Thm.~\ref{thm:bv} & Lean + \code{bv\_decide} & 2.1\,s (\code{sadd}) & ${\approx}1$\,s (\code{sadd})\\
+libfixmath \code{fix16\_lerp16} & Sonnet & none needed & \lean{explore\_sound}$^h$ & Lean & not shown &  $<$1\,s\\
+ESP-DSP \code{dsps\_dp\_s8\_ansi}: rescheduled body & Sonnet & signatures & $\chk$, inferred certificate & Lean, partial & --$^f$ & 53\,s\\
+\quad restructured loops (2) & Sonnet & signatures & no certificate found & unverified & --$^f$ & --\\
 \midrule
 broken variants (Fiat 4, TFLM 3, libfixmath 1) & & & & rejected & 0.01--11\,s & 1.1--14\,s$^c$\\
 \bottomrule
 \end{tabular}\\[2pt]
-\raggedright\footnotesize $^a$ including the inference of the certificate in Lean. $^b$ a proof script written by Codex against the stated theorem. $^c$ no theorem: \code{bv\_decide} finds a counterexample (TFLM, libfixmath); of the Fiat variants, \code{bad1} is rejected by the Lean checker, the others by the Rust checker only. $^d$ endpoints sign-extended; only the high-product version needs the fraction below $2^{16}$. $^e$ scheduled: equal; delta and high-product: not shown equal (the Rust checker cannot use distributivity of the product). $^f$ the Rust checker does not handle loops.
+\raggedright\footnotesize $^a$ including the inference of the certificate in Lean. $^b$ a proof script written by \code{gpt-6.2-sol} against the stated theorem. $^c$ no theorem: \code{bv\_decide} finds a counterexample (TFLM, libfixmath); of the Fiat variants, \code{bad1} is rejected by the Lean checker, the others by the Rust checker only. $^d$ endpoints sign-extended; only the high-product version needs the fraction below $2^{16}$. $^e$ scheduled: equal; delta and high-product: not shown equal (the Rust checker cannot use distributivity of the product). $^f$ the Rust checker does not handle loops. $^g$ the first version; the other two are not shown equal by the Rust checker. $^h$ the generated \code{bv\_decide} goal timed out on the 64-bit products; Sonnet replaced it by a ring identity proved with \code{bv\_omega}.
 \end{table*}
 
-\paragraph{Compiler output and typed pairs.} All six pairs among clang \code{-O1}, \code{-O2}, \code{-Os}, and \code{-O3} of seven small C functions with loops and branches (42 pairs) are accepted by the path checker with an inferred certificate; inference takes 0.4\,s for loop-free functions and 10--20\,s for loops, most of it spent trying cut points. Typed pairs give total equivalence (Theorem~\ref{thm:total}): a summation loop against an end-pointer variant takes 2.3\,s with Rust inference, and a variant that spills its accumulator to the stack 3.7\,s, or 72\,s with a kernel-only proof. A wrong rewrite of the loop is rejected with a counterexample in 2.2\,s.
+\paragraph{A loop with a certificate.} ESP-DSP's \code{dsps\_dp\_s8\_ansi} is a dot product of signed bytes. Clang 15 unrolls it eight times with one accumulator. \code{gpt-6.2-sol}'s \code{split8} uses two accumulators that alternate products and combines them with \code{addw}; it also wrote \code{split4}, which unrolls four times, and \code{burst8}, which groups loads, multiplications, and additions in fours for the X60. It wrote the path certificates too: \code{split8.rel} relates one compiler iteration to one rewrite iteration, with the compiler's accumulator equal to the sign extension of the low word of the two lanes' sum; \code{split4.rel} relates one compiler iteration to two rewrite iterations, with a cut at the compiler's midpoint. With the signatures of both sides, the driver proves \emph{total} equivalence (Theorem~\ref{thm:total}) for all three, natively, in 25--28\,s; a kernel-only proof of the partial equivalence of \code{split8} took 40.7\,s, while the kernel-only total proof ran out of 8\,GB. On the U74, clang 23 tuned for the SiFive 7 series (404 cycles) is much faster than clang 15, so \code{split8}'s gain over the best compiler is 6.7\%. Sonnet rescheduled the unrolled body within clang's loop; the path checker accepts it with an inferred certificate (partial equivalence, about 53\,s of inference), and its kernel-only proof failed. Sonnet's restructured loops, with a pointer bump and a down counter, are faster on the U74 than \code{split8}, but no certificate for them was found and they are unverified. A packed variant by \code{gpt-6.2-sol}, which replaces pairs of byte loads by one halfword load when both sources are aligned, is slower and unverified: the path checker treats each load as its own term and has no rule that splits a halfword load into its bytes.
 
-\paragraph{Curve25519.} Table~\ref{tab:fiat} compares the compiler baselines with the Claude rewrites and the rvsched schedules on six core models. The best compiler output on five cores is clang 15 with \code{-mtune=sifive-7-series}; on the X60 it is clang 23 tuned for the X60. Claude's algorithmic rewrite \code{sh13} (Section~\ref{sec:examples}) is the largest single gain, 197 instead of 215 instructions; \code{s1} moves each callee-saved restore after its register's last use, and \code{s2} computes $19b\cdot 2^7$ with \code{sh3add}, \code{sh1add}, and \code{slli}. The schedules of rvsched respect in-order write-back for in-order targets, the rule of llvm-mca's in-order model under which ALU operations stall behind six-cycle multiplications on the X60; this is what gives \code{r\_x60} its 17.8\%. The bottleneck depends on the core: P670 and XiangShan are bound by multiplier throughput (54 multiplications), the in-order cores by latency and write-back order, and one edit can help one core and hurt another (\code{s2} is 6\% faster than \code{sh13} on Ascalon and 5\% slower on P670). Scheduling with another core's latencies sometimes wins (\code{s2\_rp550} is the best on P670), which shows that rvsched's machine models only approximate llvm-mca's. All rewrites except \code{h1} and \code{f1}, and all schedules, are Lean theorems against clang \code{-O3} through Theorem~\ref{thm:dagn} with the three rules of Example~\ref{ex:sh13}, each in about 1\,s of Lean after about 10\,s of start-up.
-
-\begin{table*}[t]
-\caption{Curve25519 \code{mul25519}: compiler baselines (top), Claude's rewrites (middle), and rvsched schedules of Claude's rewrites (bottom). llvm-mca cycles per call on SiFive U74, P550, P670, SpacemiT X60, Tenstorrent Ascalon, and XiangShan Nanhu; bold: fastest per core. The last row gives the best non-compiler version per core against the best compiler. ``Proof'': Lean theorem against clang 15 \code{-O3} (L) or the Rust checker's verdict only (R).}
-\label{tab:fiat}
-\centering\small
-\setlength{\tabcolsep}{4.5pt}
-\begin{tabular}{@{}llrrrrrrrc@{}}
-\toprule
-Source & Version & ins. & U74 & P550 & P670 & X60 & Asc. & XS & Proof\\
-\midrule
-Compiler & clang 15 \code{-O3} & 273 & 239 & 95.1 & 80.2 & 399 & 105 & 77.1 & left side\\
- & clang 15 \code{-O3 -mtune=sifive-7-series} & 215 & 131 & 71.9 & 61.7 & 291 & 66.2 & 47.1 & L\\
- & clang 23 \code{-O3 -mtune=}\emph{core}, on its core & 209--275 & 139 & 74.2 & 71.1 & 259 & 70.0 & 75.1 & --\\
- & \emph{best compiler} & & \emph{131} & \emph{71.9} & \emph{61.7} & \emph{259} & \emph{66.2} & \emph{47.1} & \\
-\midrule
-Claude, & \code{h1}: restores moved up (asm) & 215 & 129 & 71.8 & 61.7 & 307 & 64.2 & 44.2 & R\\
-interactive & \code{fast}: carry chain split (C) & 230 & 148 & 83.6 & 76.1 & 299 & 82.0 & 60.1 & L\\
- & \code{f1}: \code{fast}, restores moved (asm) & 230 & 143 & 83.6 & 76.1 & 318 & 82.0 & 60.1 & R\\
- & \code{sh13}: pre-shifted operands (C) & 197 & 118 & \textbf{65.8} & 58.2 & 313 & 64.1 & 42.1 & L\\
- & \code{s1}: \code{sh13}, restores after last use (asm) & 197 & 118 & \textbf{65.8} & 58.2 & 324 & 63.1 & 39.1 & L\\
- & \code{s2}: \code{s1}, no multiplication by 2432 (asm) & 203 & 125 & 67.8 & 61.2 & 324 & 60.1 & 39.1 & L\\
-\midrule
-rvsched & \code{r\_p670}: a Claude rewrite, for P670 & 197 & \textbf{116} & 65.9 & 56.2 & 326 & 63.1 & 38.1 & L\\
- & \code{r\_x60}: a Claude rewrite, for X60 & 203 & 135 & 67.8 & 56.3 & \textbf{213} & 76.0 & 45.1 & L\\
- & \code{sh13\_rp550}: \code{sh13}, for P550 & 199 & \textbf{116} & 66.5 & 54.8 & 352 & 64.1 & 38.1 & L\\
- & \code{s2\_rp550}: \code{s2}, for P550 & 205 & 121 & 68.4 & \textbf{51.8} & 345 & 61.1 & \textbf{37.1} & L\\
- & \code{s2\_rp670}: \code{s2}, for P670 & 203 & 122 & 67.8 & 55.2 & 329 & \textbf{59.1} & \textbf{37.1} & L\\
-\midrule
-\multicolumn{3}{@{}l}{best version vs.\ best compiler} & $-11.5\%$ & $-8.5\%$ & $-16.0\%$ & $-17.8\%$ & $-10.7\%$ & $-21.2\%$ & \\
-\bottomrule
-\end{tabular}
-\end{table*}
-
-\paragraph{A mistake the checker caught.} The first version of \code{f1} moved the reload of a spilled multiplicand after its two uses. The Rust checker rejected it on a random sample in 10\,ms, and the mistake was found from the rejection; the fixed \code{f1} and the broken one are both in the regression set. Two variants broken on purpose and one with an \code{add} turned into a \code{sub} are rejected in 0.01--0.22\,s.
-
-\paragraph{Firmware kernels.} Table~\ref{tab:fw} gives the Codex runs on TensorFlow Lite Micro (commit 57bd10c), libfixmath~\cite{libfixmath} (commit aa19cbf), and ESP-DSP (commit 3c8ac0f), each against its compiler baselines. The left side of every Lean theorem is the unmodified clang 15 \code{-O3} output. Branchless rewrites remove most of the code: the requantization goes from 34 to 19 static instructions, \code{fix16\_sadd} from 17 to 6, and \code{fix16\_lerp16} from 8 to 5. Gains depend on the path and the core. The compiler's saturation shortcut in the requantization remains faster on P670 and Nanhu (6.3--6.6 against 8.0 cycles on P670), and the early-return \code{fix16\_sadd} is fastest in range but slower than the clamp on overflow. The \code{fix16\_lerp16} high-product rewrite multiplies the endpoint difference by $f\ll 48$ and reads the result from \code{mulhu}, which is correct only for a fraction below $2^{16}$; without that precondition the Rust checker finds the input $a=0$, $b=1$, $f=2^{16}$, where the results are 1 and 0. Its Lean theorem has that precondition. The Rust checker cannot relate the delta and high-product versions to the original, since that needs distributivity of the product; it shows high-product equal to delta with a rule \code{mulhu\_preshift48} proved in Lean, and Codex's proof script proves all three versions against the original.
-
-\paragraph{A loop with a certificate.} ESP-DSP's \code{dsps\_dp\_s8\_ansi} is a dot product of signed bytes. Clang 15 unrolls it eight times with one accumulator; Codex's \code{split8} uses two accumulators that alternate products and combines them with \code{addw}, \code{split4} unrolls four times, and \code{burst8} groups loads, multiplications, and additions in fours for the X60. Codex also wrote the path certificates: \code{split8.rel} relates one compiler iteration to one rewrite iteration, with the compiler's accumulator equal to the sign extension of the low word of the two lanes' sum; \code{split4.rel} relates one compiler iteration to two rewrite iterations, with a cut at the compiler's midpoint. With the signatures of both sides, the driver proves \emph{total} equivalence (Theorem~\ref{thm:total}) for all three, natively, in 25--28\,s; a kernel-only proof of the partial equivalence of \code{split8} took 40.7\,s, while the kernel-only total proof ran out of 8\,GB. Against clang 15, \code{split8} saves 35.6\% on U74 and 23.1\% on X60 at length 128, and \code{burst8} saves 43.7\% on X60. Against the best compiler, the U74 gain shrinks to 6.7\%, since clang 23 tuned for the SiFive 7 series is much faster there than clang 15. The packed variant, which replaces pairs of byte loads by one halfword load when both sources are aligned, is slower on every core and is unverified: the path checker treats each load as its own term and has no rule that splits a halfword load into its bytes.
-
-\begin{table*}[t]
-\caption{Firmware kernels: compiler baselines and Codex's rewrites. Executed instructions and llvm-mca cycles per call on the stated path (requantize: the faster nonsaturating path; \code{fix16\_mul}: a negative product in range; \code{fix16\_sadd}: a sum in range; ESP-DSP: length 128). ``Best clang'' is the fastest of clang 15 and clang 23 (three tunings) per core. $\Delta$: change against the best compiler on U74 and X60; bold: fastest per core. Proof: Lean theorem through the driver (T\ref{thm:bv}), a Codex proof script (S), total equivalence through the path checker with Codex's certificate (Tot.), or none.}
-\label{tab:fw}
-\centering\small
-\setlength{\tabcolsep}{4pt}
-\begin{tabular}{@{}llrrrrrrrl@{}}
-\toprule
-Kernel & Version (source) & ins. & U74 & P670 & X60 & Nanhu & $\Delta$U74 & $\Delta$X60 & Proof\\
-\midrule
-TFLM requantize & clang 15 \code{-O3} & 30--33 & 20.04 & 12.31 & 23.02 & 13.04 & & & \\
- & best clang & 29--32 & 18.04 & 12.04 & 21.01 & 13.04 & & & \\
- & rescheduled (Codex) & 30--32 & 20.03 & 12.08 & 24.02 & 13.04 & $+11.0\%$ & $+14.3\%$ & T\ref{thm:bv}\\
- & branchless (Codex) & 19 & \textbf{11.03} & \textbf{8.04} & 16.51 & \textbf{9.04} & $-38.9\%$ & $-21.4\%$ & T\ref{thm:bv}\\
- & branchless, X60 schedule (Codex) & 19 & 13.03 & \textbf{8.04} & \textbf{15.51} & \textbf{9.04} & $-27.8\%$ & $-26.2\%$ & S\\
-\midrule
-TFLM \code{RoundingDivideByPOT} & clang 15 \code{-O3} = best clang & 12 & 7.04 & 5.05 & 7.01 & 5.05 & & & \\
- & widened numerator (Codex) & 8 & \textbf{5.03} & \textbf{4.04} & 6.01 & \textbf{4.04} & $-28.6\%$ & $-14.3\%$ & T\ref{thm:bv}\\
- & rotate (Codex) & 7 & 5.04 & 5.03 & \textbf{5.01} & 5.03 & $-28.4\%$ & $-28.5\%$ & T\ref{thm:bv}\\
-\midrule
-libfixmath \code{fix16\_mul} & clang 15 \code{-O3} & 12 & 9.02 & 6.03 & 13.01 & 7.03 & & & \\
- & best clang & 12 & 9.01 & 6.03 & 12.01 & 7.03 & & & \\
- & compact (Codex) & 9 & \textbf{7.03} & 6.04 & 11.02 & 7.04 & $-22.0\%$ & $-8.2\%$ & T\ref{thm:bv}\\
- & early overflow check (Codex) & 10 & 8.01 & 7.03 & \textbf{11.01} & 8.03 & $-11.1\%$ & $-8.3\%$ & T\ref{thm:bv}\\
- & branchless (Codex) & 12 & 10.01 & 8.03 & 12.01 & 9.03 & $+11.1\%$ & $0.0\%$ & T\ref{thm:bv}\\
-\midrule
-libfixmath \code{fix16\_sadd} & clang 15 \code{-O3} & 12 & 8.03 & 3.06 & 8.01 & 3.04 & & & \\
- & best clang & 12--13 & 7.04 & 3.06 & 7.02 & 3.04 & & & \\
- & branchless clamp (Codex) & 6 & 4.04 & 3.03 & \textbf{3.01} & 3.03 & $-42.6\%$ & $-57.1\%$ & S\\
- & early return (Codex) & 4 & \textbf{3.03} & \textbf{1.04} & \textbf{3.01} & \textbf{2.03} & $-57.0\%$ & $-57.1\%$ & S\\
-\midrule
-libfixmath \code{fix16\_lerp16} & clang 15 \code{-O3} & 8 & 9.04 & 5.05 & 11.01 & 6.05 & & & \\
- & best clang & 8 & 8.04 & 5.05 & 11.01 & 6.05 & & & \\
- & rescheduled (Codex) & 8 & 8.04 & 5.05 & 11.01 & 6.05 & $0.0\%$ & $0.0\%$ & S\\
- & delta (Codex) & 5 & 6.04 & 5.03 & 9.01 & 6.03 & $-24.9\%$ & $-18.2\%$ & S\\
- & high product (Codex) & 5 & \textbf{5.03} & \textbf{4.03} & \textbf{8.51} & \textbf{5.03} & $-37.4\%$ & $-22.7\%$ & S\\
-\midrule
-ESP-DSP \code{dsps\_dp\_s8} & clang 15 \code{-O3} & 590 & 585.0 & 147.6 & 698.0 & 128.2 & & & \\
-\quad (length 128) & best clang & 590--604 & 404.0 & 147.6 & 698.0 & 128.2 & & & \\
- & split8 (Codex) & 574 & \textbf{377.0} & \textbf{143.6} & 537.0 & \textbf{128.1} & $-6.7\%$ & $-23.1\%$ & Tot.\\
- & split4 (Codex) & 622 & 425.0 & 155.6 & 553.0 & \textbf{128.1} & $+5.2\%$ & $-20.8\%$ & Tot.\\
- & burst8 (Codex) & 574 & 456.0 & \textbf{143.6} & \textbf{393.0} & \textbf{128.1} & $+12.9\%$ & $-43.7\%$ & Tot.\\
- & packed2, aligned (Codex) & 706 & 474.0 & 176.6 & 620.0 & 147.1 & $+17.3\%$ & $-11.2\%$ & none\\
-\bottomrule
-\end{tabular}
-\end{table*}
-
-\paragraph{Two models, one harness.} Table~\ref{tab:models} repeats six of the Codex runs with Claude Sonnet~5.5 in its place: the same Codex CLI harness (reasoning effort high), the same brief, the same pinned sources, and the same 30-minute limit. The conditions were not identical. The \code{gpt-6.2-sol} runs came first, when the Rust checker could not yet handle branches or int32 preconditions for the two TFLM kernels; the Sonnet runs had branches, \code{--sext}, \code{--range}, and the Lean \code{bv\_equiv} driver from the start, and ran three kernels at a time. On the scalar kernels the two models found comparable rewrites, often the same identity: both clamp \code{fix16\_sadd} with \code{min} and \code{max} in six instructions, both write the requantization branchless in 19, and both widen the numerator of \code{RoundingDivideByPOT}. \code{gpt-6.2-sol} went further on \code{fix16\_lerp16}, where Sonnet found the delta form but not the high-product one, and on \code{fix16\_mul}, where Sonnet's rewrite has fewer static instructions but no gain on the executed path. On the loop, \code{gpt-6.2-sol} wrote the certificate for a total-equivalence theorem, while Sonnet's verified rescheduling has only a partial-equivalence theorem with an inferred certificate and its larger loop restructurings stayed unverified. Sonnet was faster (3--20 against 10--19 minutes per kernel) and about five times more expensive through this harness (about \$12.6 against \$2--2.5 per kernel); \code{gpt-6.2-sol} failed one further run outright (ESP-DSP \code{dsps\_dotprod\_s16}, no output), and a run with Claude Opus~5.5 was stopped after seven minutes for cost. In three Sonnet runs the checkers rejected a broken variant, one of them (the loop) an accidental register clash caught with a counterexample; both models reported the verification status of every version, including the unverified ones and the preconditions they needed. With six kernels and differing tool versions, these are observations, not a ranking of the models.
-
-\begin{table}[t]
-\caption{Same harness, two models: U74 cycles per call (llvm-mca, as measured by each run) of the best rewrite against clang 15 \code{-O3}, and its proof. T\ref{thm:bv}: Lean through the driver; S: Lean, with a proof script written by the model; Tot./Part.: total or partial equivalence through the path checker. Min.: wall-clock minutes.}
-\label{tab:models}
-\centering\footnotesize
-\setlength{\tabcolsep}{3pt}
-\begin{tabular}{@{}lrrlrlr@{}}
-\toprule
- & clang & \multicolumn{2}{c}{\code{gpt-6.2-sol}} & \multicolumn{2}{c}{Sonnet 5.5} & Min.\\
-\cmidrule(lr){3-4}\cmidrule(lr){5-6}
-Kernel & 15 & U74 & proof & U74 & proof & \\
-\midrule
-requantize & 20--22 & 13.0 & T\ref{thm:bv} & 12--13 & T\ref{thm:bv} & 19/14\\
-\code{RDivByPOT} & 7.0 & 5.0 & T\ref{thm:bv} & 5.0 & T\ref{thm:bv} & 10/8\\
-\code{fix16\_mul} & 8--9 & 7.0 & T\ref{thm:bv} & 9.0$^a$ & T\ref{thm:bv} & 13/9\\
-\code{fix16\_sadd} & 10.0 & 4.0 & S & 4.0 & T\ref{thm:bv} & 17/3\\
-\code{fix16\_lerp16} & 9.0 & 5.0 & S & 7.0$^b$ & S & 14/8\\
-\code{dsps\_dp\_s8}$^c$ & 585 & $-36\%$ & Tot. & $-26\%$ & Part. & 14/20\\
-\bottomrule
-\end{tabular}\\[2pt]
-\raggedright\scriptsize $^a$ Fewer static instructions than clang; no gain on the executed path. $^b$ One cycle slower than clang on the out-of-order models. $^c$ Length 128 for \code{gpt-6.2-sol}; loop body for Sonnet, whose faster restructured loops are unverified.
-\end{table}
+\paragraph{Two models, one harness.} Sonnet~5.5 and \code{gpt-6.2-sol} ran the firmware functions in the same harness (the Codex CLI, reasoning effort high), with the same brief, the same pinned sources, and the same 30-minute limit. The conditions were not identical. The \code{gpt-6.2-sol} runs came first, when the Rust checker could not yet handle branches or int32 preconditions for the two TFLM kernels; the Sonnet runs had branches, \code{--sext}, \code{--range}, and the Lean \code{bv\_equiv} driver from the start, and ran three functions at a time. On the scalar kernels the two models often found the same identity: both clamp \code{fix16\_sadd} with \code{min} and \code{max} in six instructions, both write the requantization branchless in 19, and both widen the numerator of \code{RoundingDivideByPOT}, where Sonnet's schedule is the faster one on the out-of-order cores. \code{gpt-6.2-sol}'s versions are faster on \code{fix16\_lerp16} on every core, and on the U74 also for \code{fix16\_sadd} (by returning early), \code{fix16\_mul}, the requantization, and the loop, whose proof is total rather than partial; Sonnet's requantization is faster on the X60. Sonnet took 3--20 minutes per function against 10--19 and cost about \$12.6 per function against \$2--2.5 for \code{gpt-6.2-sol}, about five times more through this harness. \code{gpt-6.2-sol}'s run on \code{dsps\_dotprod\_s16\_ansi} produced no output, and a run with Claude Opus~5.5 was stopped after seven minutes for cost. In three Sonnet runs the checkers rejected a broken variant, one of them (the loop) an accidental register clash caught with a counterexample; both models reported the verification status of every version, including the unverified ones and the preconditions they needed. With six functions, one run each, and differing tool versions, these are observations, not a ranking of the models.
 
 \paragraph{Preconditions matter.} Both checkers reject rewrites that are correct only under the contract when the contract is missing: for \code{RoundingDivideByPOT}'s rotate rewrite without the exponent range, the Rust checker answers ``not shown equal'' and \code{bv\_decide} finds a counterexample, so there is no theorem; and the Rust checker rejects both \code{fix16\_sadd} rewrites without sign extension, with the input $a_0=2^{32}$, $a_1=0$, on which the original returns $0$, the clamp $2^{31}-1$, and the early return $-2^{31}$.
 
@@ -778,4 +749,46 @@ bit-vector equivalence & T\ref{thm:bv} & \lean{bv\_equiv}\\
 \end{tabular}
 \end{center}
 All theorems above use only \lean{propext}, \lean{Classical.choice}, and \lean{Quot.sound}; the per-pair theorems add the native evaluation of the check and, where used, of \code{bv\_decide}'s certificate checker.
+
+\section{Firmware kernels on two more cores}
+Tables~\ref{tab:fw-x60} and~\ref{tab:fw-nanhu} repeat Table~\ref{tab:fw} for the SpacemiT X60 and XiangShan Nanhu.
+\begin{table*}[t]
+\caption{Firmware kernels on the SpacemiT X60 (in-order), as in Table~\ref{tab:fw}.}
+\label{tab:fw-x60}
+\centering\small
+\begin{tabular}{@{}lrlll@{}}
+\toprule
+Function & clang 15 \code{-O3} & Claude Sonnet 5.5 & Codex \code{gpt-6.2-sol} & best clang 23 \code{-mtune}\\
+\midrule
+TFLM \code{MultiplyByQuantizedMultiplier}$^a$ & 23.0 & \textbf{15.0} ($-35\%$) \ok & 15.5 ($-33\%$) \ok & 21.0 ($-9\%$)\\
+TFLM \code{RoundingDivideByPOT} & 7.0 & \textbf{5.0} ($-29\%$) \ok & \textbf{5.0} ($-29\%$) \ok & 7.0 (same)\\
+libfixmath \code{fix16\_mul}$^b$ & 13.0 & \textbf{11.0} ($-15\%$) \ok & \textbf{11.0} ($-15\%$) \ok & 12.0 ($-8\%$)\\
+libfixmath \code{fix16\_sadd}$^c$ & 8.0 & \textbf{3.0} ($-62\%$) \ok & \textbf{3.0} ($-62\%$) \ok & 7.0 ($-12\%$)\\
+libfixmath \code{fix16\_lerp16} & 11.0 & 10.0 ($-9\%$) \ok & \textbf{8.5} ($-23\%$) \ok & 11.0 (same)\\
+ESP-DSP \code{dsps\_dp\_s8\_ansi}, $n=128^d$ & 698 & 569 ($-18\%$) \okP & \textbf{393} ($-44\%$) \okT & 698 (same)\\
+ESP-DSP \code{dsps\_dotprod\_s16\_ansi}$^e$ & -- & -- (not run) & -- (no output) & --\\
+\bottomrule
+\end{tabular}\\[3pt]
+\parbox{\textwidth}{\raggedright\footnotesize $^a$ Clang's fastest nonsaturating path; its nonsaturating paths take 23.0--24.5 cycles and its saturated path 19.0. Both rewrites are branchless. $^b$ A negative product in range. On a positive product clang takes 11.0; \code{gpt-6.2-sol}'s rewrite 11.0 ($\pm 0\%$), Sonnet's 11.0 ($\pm 0\%$). $^c$ A sum in range. \code{gpt-6.2-sol}'s fastest version returns early and is slower than its clamp on overflow; its clamp is the same as Sonnet's. $^d$ The whole call at length 128. Sonnet's verified version reschedules the loop body; its restructured loops are faster, 514 ($-26\%$) \bad, but unverified. $^e$ \code{gpt-6.2-sol}'s run produced no output; Sonnet was not run on it, and no baseline was measured.}
+\end{table*}
+\begin{table*}[t]
+\caption{Firmware kernels on XiangShan Nanhu (out-of-order), as in Table~\ref{tab:fw}.}
+\label{tab:fw-nanhu}
+\centering\small
+\begin{tabular}{@{}lrlll@{}}
+\toprule
+Function & clang 15 \code{-O3} & Claude Sonnet 5.5 & Codex \code{gpt-6.2-sol} & best clang 23 \code{-mtune}\\
+\midrule
+TFLM \code{MultiplyByQuantizedMultiplier}$^a$ & 13.0 & \textbf{9.0} ($-31\%$) \ok & \textbf{9.0} ($-31\%$) \ok & 13.0 (same)\\
+TFLM \code{RoundingDivideByPOT} & 5.0 & \textbf{3.0} ($-40\%$) \ok & 4.0 ($-20\%$) \ok & 5.0 (same)\\
+libfixmath \code{fix16\_mul}$^b$ & \textbf{7.0} & \textbf{7.0} ($\pm 0\%$) \ok & \textbf{7.0} ($\pm 0\%$) \ok & \textbf{7.0} (same)\\
+libfixmath \code{fix16\_sadd}$^c$ & 3.0 & 3.0 ($\pm 0\%$) \ok & \textbf{2.0} ($-33\%$) \ok & 3.0 (same)\\
+libfixmath \code{fix16\_lerp16} & 6.0 & 7.0 ($+16\%$) \ok & \textbf{5.0} ($-17\%$) \ok & 6.0 (same)\\
+ESP-DSP \code{dsps\_dp\_s8\_ansi}, $n=128^d$ & \textbf{128} & \textbf{128} ($\pm 0\%$) \okP & \textbf{128} ($\pm 0\%$) \okT & \textbf{128} (same)\\
+ESP-DSP \code{dsps\_dotprod\_s16\_ansi}$^e$ & -- & -- (not run) & -- (no output) & --\\
+\bottomrule
+\end{tabular}\\[3pt]
+\parbox{\textwidth}{\raggedright\footnotesize $^a$ Clang's fastest nonsaturating path; its nonsaturating paths take 13.0 cycles and its saturated path 5.1--5.4, faster than both rewrites. Both rewrites are branchless. $^b$ A negative product in range. On a positive product clang takes 6.0; \code{gpt-6.2-sol}'s rewrite 7.0 ($+17\%$), Sonnet's 7.0 ($+17\%$). $^c$ A sum in range. \code{gpt-6.2-sol}'s fastest version returns early and is slower than its clamp on overflow; its clamp is the same as Sonnet's. $^d$ The whole call at length 128. Sonnet's verified version reschedules the loop body; its restructured loops, 128 ($\pm 0\%$) \bad, are unverified. $^e$ \code{gpt-6.2-sol}'s run produced no output; Sonnet was not run on it, and no baseline was measured.}
+\end{table*}
+
 \end{document}
