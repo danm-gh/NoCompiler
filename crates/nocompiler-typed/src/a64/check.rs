@@ -857,6 +857,54 @@ impl Ck<'_> {
                 }
             }
             Ins::Nop => vec![(next, s.clone())],
+            Ins::Sel {
+                rd,
+                rn,
+                rm,
+                cond,
+                inc,
+                w32,
+            } => {
+                // the Lean `selSuccs`: a fresh `y` after the condition's two representatives
+                let (a, b) = (self.read(s, *rn), self.read(s, *rm));
+                let info = match &s.flags {
+                    Some(fl) => {
+                        let fl = fl.clone();
+                        self.cond_info(s, &fl, *cond)
+                    }
+                    None => None,
+                };
+                match (info, a, b) {
+                    (Some((ds, p)), Some(a), Some(b)) => {
+                        let x = self.fresh_at(s);
+                        let y = Var(x.0 + 2);
+                        while self.names.len() as u32 <= y.0 {
+                            self.names.fresh("x");
+                        }
+                        let vy = Lin::var(y);
+                        let m = if *w32 { 1i128 << 32 } else { TWO64 };
+                        let b2 = if *inc { b.add_const(1) } else { Some(b) };
+                        let (Some(da), Some(db)) = (vy.sub(&a), b2.and_then(|b| vy.sub(&b))) else {
+                            return self.err(Rule::Syntax, line, "overflow in an index expression");
+                        };
+                        let sel = Formula::or(vec![
+                            Formula::and(vec![p.clone(), Formula::Dvd(m, da)]),
+                            Formula::and(vec![Formula::negate(p), Formula::Dvd(m, db)]),
+                        ]);
+                        let mut t = self.write(s, *rd, vy.clone(), line)?;
+                        let mut fs = ds;
+                        fs.push(Formula::Ge(vy.clone()));
+                        fs.push(Formula::lt(&vy, &Lin::konst(m)).unwrap());
+                        fs.push(sel);
+                        t.facts.splice(0..0, fs);
+                        vec![(next, t)]
+                    }
+                    _ => {
+                        let x = self.fresh_at(s);
+                        vec![(next, self.write_any(s, *rd, x, line)?)]
+                    }
+                }
+            }
             Ins::Bl { callee } => vec![(next, self.call(k, s, callee, line, false)?)],
             Ins::Blr { rn } => {
                 // the register holds a function's address the code took (the Lean `blrOk`)
@@ -1696,7 +1744,8 @@ fn writes(ins: &Ins) -> (u32, bool) {
         | Ins::Val { rd, .. }
         | Ins::Adr { rd, .. }
         | Ins::AddLo12 { rd, .. }
-        | Ins::Dp { rd, .. } => (bit(*rd), false),
+        | Ins::Dp { rd, .. }
+        | Ins::Sel { rd, .. } => (bit(*rd), false),
         Ins::Ldr { rt, addr, .. } => (bit(*rt) | wbase(addr), false),
         Ins::Str { addr, .. } => (wbase(addr), true),
         Ins::Pair {
@@ -1863,6 +1912,13 @@ fn needs(
                     }
                 }
                 Ins::CondCmp => nd.flags = false,
+                Ins::Sel { rd, rn, rm, .. } => {
+                    if def(&mut nd, *rd) {
+                        use_(&mut nd, *rn);
+                        use_(&mut nd, *rm);
+                        nd.flags = true;
+                    }
+                }
                 Ins::Ldr { rt, addr, .. } => {
                     def(&mut nd, *rt);
                     match addr {
@@ -1918,7 +1974,14 @@ fn needs(
                     nd.pres |= kept;
                     for (r, e) in &sig.outs {
                         nd.pres |= 1 << r.0;
-                        if e.as_var().is_none_or(|v| !sig.out_vars.contains(&v)) {
+                        // a bare `out` variable is any value, unless the exit constraint
+                        // speaks of it
+                        let constrained = e.as_var().is_some_and(|v| {
+                            let mut vs = std::collections::BTreeSet::new();
+                            Formula::and(sig.post.clone()).vars(&mut vs);
+                            vs.contains(&v)
+                        });
+                        if constrained || e.as_var().is_none_or(|v| !sig.out_vars.contains(&v)) {
                             nd.val |= 1 << r.0;
                         }
                     }
