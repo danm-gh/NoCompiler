@@ -127,11 +127,9 @@ def addSubTy (S : Ty) (op : Arm64.AddSubOp) (rd : Arm64.Reg) (a b : IExpr) : Opt
 def addSubAny (S : Ty) (op : Arm64.AddSubOp) (rd : Arm64.Reg) (x : Var) : Option Ty :=
   (writeAny S rd x).map fun S' => if flagOp op then { S' with flags := none } else S'
 
-/-- The fact a condition gives about the flags, if the rules know it. -/
-def condFact : Arm64.CondCode → Flags → Option Constr
-  | .EQ, fl => some (Constr.eqMod (if fl.sub then fl.a else fl.a.add fl.b) (if fl.sub then fl.b else .lit 0))
-  | .NE, fl => some (.not (Constr.eqMod (if fl.sub then fl.a else fl.a.add fl.b) (if fl.sub then fl.b else .lit 0)))
-  | _, _ => none
+/-- Z: the result of `a − b` (or `a + b`) is 0. -/
+def eqZ (fl : Flags) : Constr :=
+  Constr.eqMod (if fl.sub then fl.a else fl.a.add fl.b) (if fl.sub then fl.b else .lit 0)
 
 /-- A 64-bit load through x0 to x30 (not sp, so no alignment check): the base, the address, and
     the base register's value after the write-back. -/
@@ -283,6 +281,40 @@ def wbTy (S : Ty) (base : Arm64.Reg) : Option IExpr → Ty
   | some e' => (write S base e').getD S
   | none => S
 
+/-- The unsigned value of `e`: a fresh `x` in `[0, 2^64)` with `x ≡ e`. Always a fresh
+    variable, never a test of the facts, so that the Rust checker makes the same choice. -/
+def urepT (x : Var) (e : IExpr) : IExpr × List Constr :=
+  (.var x, [.le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ 64)), Constr.eqMod e (.var x)])
+
+/-- The signed value of `e`: a fresh `x` in `[−2^63, 2^63)` with `x ≡ e`. -/
+def srepT (x : Var) (e : IExpr) : IExpr × List Constr :=
+  (.var x, [.le (.lit (-2 ^ 63)) (.var x), .lt (.var x) (.lit (2 ^ 63)), Constr.eqMod e (.var x)])
+
+/-- What condition `cond` says about the flags, as facts on the representatives of the operands
+    (fresh `x` and `x + 1` when needed) and the condition itself: `(defs, p)` with the defs true
+    and `p` holding exactly when the condition does. Unsigned and signed comparisons after a
+    subtraction; equality after either. `none`: the rules know nothing (N, V alone). -/
+def condInfo (x : Var) (fl : Flags) : Arm64.CondCode → Option (List Constr × Constr)
+  | .EQ => some ([], eqZ fl)
+  | .NE => some ([], .not (eqZ fl))
+  | c =>
+    if fl.sub then
+      let ua := urepT x fl.a
+      let ub := urepT (x + 1) fl.b
+      let sa := srepT x fl.a
+      let sb := srepT (x + 1) fl.b
+      match c with
+      | .CS => some (ua.2 ++ ub.2, .le ub.1 ua.1)
+      | .CC => some (ua.2 ++ ub.2, .lt ua.1 ub.1)
+      | .HI => some (ua.2 ++ ub.2, .lt ub.1 ua.1)
+      | .LS => some (ua.2 ++ ub.2, .le ua.1 ub.1)
+      | .GE => some (sa.2 ++ sb.2, .le sb.1 sa.1)
+      | .LT => some (sa.2 ++ sb.2, .lt sa.1 sb.1)
+      | .GT => some (sa.2 ++ sb.2, .lt sb.1 sa.1)
+      | .LE => some (sa.2 ++ sb.2, .le sa.1 sb.1)
+      | _ => none
+    else none
+
 /-- The successors of instruction `k` (type `S`) and the types after it; `none` rejects it. -/
 def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
   | .moveWide .W64 .MOVZ rd imm hw =>
@@ -316,8 +348,8 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
   | .bCond cond off =>
     match S.flags, f.target k off with
     | some fl, some j =>
-      match condFact cond fl with
-      | some p => some [(j, S.addFacts [p]), (k + 1, S.addFacts [.not p])]
+      match condInfo (f.freshAt S) fl cond with
+      | some (ds, p) => some [(j, S.addFacts (ds ++ [p])), (k + 1, S.addFacts (ds ++ [.not p]))]
       | none => some [(j, S), (k + 1, S)]
     -- flags the rules do not know: both ways, nothing learned
     | none, some j => some [(j, S), (k + 1, S)]

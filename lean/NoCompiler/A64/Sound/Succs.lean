@@ -1,4 +1,5 @@
 import NoCompiler.A64.Sound.Load
+import NoCompiler.A64.Sound.Cond
 
 /-! `succs_sound`: every rule of the profile describes its instruction's step (Lemma 2). -/
 namespace NoCompiler.A64
@@ -51,10 +52,11 @@ theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
     · rw [exec_bCond]
       exact ⟨trivial, by split <;> exact h.run, either_lands h hpc hj _⟩
     rename_i fl j
-    cases hp : condFact cond fl <;> rw [hp] at hs <;> simp only [Option.some.injEq] at hs <;> subst hs
+    cases hp : Fn.condInfo (f.freshAt S) fl cond <;> rw [hp] at hs <;>
+      simp only [Option.some.injEq] at hs <;> subst hs
     · rw [exec_bCond]
       exact ⟨trivial, by split <;> exact h.run, either_lands h hpc hj _⟩
-    · exact bCond_sound h hpc hfl hj hp
+    · exact bCond_sound C h hpc hfl hj hp
   · rename_i off
     obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.1 hs
     exact b_sound h hpc hj

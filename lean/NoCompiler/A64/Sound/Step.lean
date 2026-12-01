@@ -162,34 +162,6 @@ theorem cbz_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
       refine ⟨_, List.mem_cons_self .., by simp [State.setPC, hpc, htj], ι,
         (h.addFacts (by simpa using hn)).setPC _, fun _ _ => rfl⟩
 
-theorem bCond_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k j : Nat}
-    (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {cond : CondCode} {off : Word} {fl : Flags}
-    {p : Constr} (hfl : S.flags = some fl) (hj : f.target k off = some j)
-    (hp : condFact cond fl = some p) :
-    InstrOk P (.bCond cond off) s ∧ (exec (.bCond cond off) s).status = .Running ∧
-      Lands f E (exec (.bCond cond off) s) ι [(j, S.addFacts [p]), (k + 1, S.addFacts [.not p])] := by
-  obtain ⟨htj, -⟩ := target_sound hj
-  have hf := h.flags; rw [hfl] at hf
-  have hz := flagZ_iff hf
-  rw [exec_bCond]
-  refine ⟨trivial, by split <;> exact h.run, ?_⟩
-  -- the condition holds exactly when `p` does
-  have hcp : ConditionHolds cond s.pstate = true ↔ p.holds ι := by
-    cases cond <;> simp only [condFact, Option.some.injEq, reduceCtorEq] at hp <;> subst hp
-    · simp only [ConditionHolds]; exact hz
-    · simp only [ConditionHolds, Bool.not_eq_true', Constr.holds, Constr.eval, Bool.not_eq_true']
-      rw [← Bool.not_eq_true, hz]; simp [Constr.holds]
-  by_cases hc : ConditionHolds cond s.pstate = true
-  · simp only [hc, ↓reduceIte]
-    exact ⟨_, List.mem_cons_self .., by simp [State.setPC, hpc, htj], ι,
-      (h.addFacts (by simpa using hcp.1 hc)).setPC _, fun _ _ => rfl⟩
-  · simp only [hc, Bool.false_eq_true, ↓reduceIte]
-    have hn : (Constr.not p).holds ι := by
-      have := mt hcp.2 hc; simpa [Constr.holds, Constr.eval] using this
-    exact ⟨_, List.mem_cons_of_mem _ (List.mem_singleton_self _),
-      by simp [State.advancePC, hpc, pcOf_succ], ι, (h.addFacts (by simpa using hn)).advancePC,
-      fun _ _ => rfl⟩
-
 /-- A conditional branch the rules learn nothing from: either way, the same type. -/
 theorem either_lands {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val} {k j : Nat}
     (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {off : Word} (hj : f.target k off = some j)
