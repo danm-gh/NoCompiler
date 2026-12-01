@@ -1,6 +1,6 @@
 [package]
 name = "nocompiler-cli"
-description = "nocompiler: a binary analysis toolkit (load, recover functions, disassemble, decompile, diff)."
+description = "nocompiler: memory safety (safe) and equivalence (equiv, verify) of RISC-V machine code, proved in Lean 4; and a binary analysis toolkit (load, recover functions, disassemble, decompile, diff)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

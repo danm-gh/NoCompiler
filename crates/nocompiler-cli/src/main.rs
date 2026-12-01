@@ -1,6 +1,7 @@
-//! The `nocompiler` command line: the binary analysis toolkit (`info`, `funcs`,
-//! `disasm`, `decompile`, `diff`, `xrefs`, `repl`, ...). The typed RISC-V checker
-//! is its own binary, `nocompiler-typed` (crates/nocompiler-typed).
+//! The `nocompiler` command line. Verification: `safe` (memory safety of typed RISC-V
+//! assembly, crates/nocompiler-typed), `equiv` (equivalence of two functions,
+//! crates/nocompiler-rel) and `verify` (both, proved in Lean 4). And the binary analysis
+//! toolkit: `info`, `funcs`, `disasm`, `decompile`, `diff`, `xrefs`, `repl`, ...
 //!
 //! A thin client: it parses arguments, calls the libraries, and prints. Every
 //! toolkit command takes `--json`, and the JSON is the same facts the text
@@ -51,8 +52,11 @@ mod exit {
 #[command(
     name = "nocompiler",
     version,
-    about = "nocompiler: a binary analysis toolkit (the typed RISC-V checker is nocompiler-typed)",
-    long_about = "The binary analysis toolkit (docs/toolkit/): load a binary, recover functions, \
+    about = "nocompiler: memory safety and equivalence of RISC-V machine code, proved in Lean 4 (safe, equiv, verify); and a binary analysis toolkit",
+    long_about = "Verification: `safe` checks typed RISC-V assembly for memory safety, `equiv` \
+                  checks or proves two functions equivalent, `verify` proves a rewrite safe and \
+                  equivalent in Lean 4 (docs/typed/).\n\n\
+                  The binary analysis toolkit (docs/toolkit/): load a binary, recover functions, \
                   disassemble, decompile and diff, and report what was found and why. \
                   Nothing the toolkit computes is an input to a proof.\n\n\
                   Exit codes: 0 ok; 1 nothing was found; 2 bad usage; 3 bad input."
