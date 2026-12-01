@@ -200,9 +200,39 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 6. 証明書モード (`certs := .table`) と `--certs` (大きな関数で kernel の探索を避ける)。
 7. RISC-V 側の `Reach`/`Exec` を `Core` のインスタンスに置き換え、Sem を機械ビューで共通化 (ISA 非依存化の本体)。
 
+## 3.3 再開の手順 (セッションが切れたらここから)
+
+- ブランチ `support-arm` (main から 19 コミット先行、未 push)。作業ツリーは clean (`.kiro/` は未追跡のまま)。
+- 確認コマンド:
+  - `(cd lean && lake build)` (既定ターゲット。AArch64 部分は `NoCompiler.A64.*`, `Core.*`, `TypedTests.A64Sum`)
+  - `CARGO_BUILD_JOBS=4 cargo test --release -p nocompiler-typed` (`corpus.rs` が `tests/typed/corpus/a64/` も検査、
+    `a64_lean.rs` が受理関数を Lean で証明)
+  - `scripts/arm64/check-vendor.sh /tmp/code-verification` (上流と同一か。引数なしなら clone する)
+  - `./target/release/nocompiler safe prove tests/typed/corpus/a64/o1_dot.s`
+- 規則を足すときの決まり (overfit 防止と Rust/Lean の一致):
+  1. Lean `A64/Check.lean` の `succs` に規則を足す (命令クラス単位、追えない形は既定へ)。
+  2. `A64/Sound/` に健全性 (exec の等式は `Rules.lean`、着地は `Step.lean`/`Load.lean`/`Cond.lean`、振り分けは `Succs.lean`)。
+  3. Rust `src/a64/check.rs` の `step` を同じ規則に。**Rust は Lean より精密になってはいけない** (記録の値が Lean の
+     計算より強いと Lean の辺検査が落ちる)。新変数は Lean の `freshAt` と同じ番号付け。
+  4. `tests/typed/corpus/a64/` に clang 出力の受理例と、規則ごとの否定例を足す。`a64_lean.rs` が Lean 側を確かめる。
+- 証明の要: `Holds` (型が状態を記述) / `edgeOk_sound` (辺) / `succs_sound` (各規則) / `ret_sound` (戻り) /
+  `Core.rank_lt` (停止性) / `A64.Fn.check_sound` (主定理)。
+
 ## 4. 未解決事項
 
 - 上流 ISA 層の更新をどう追うか (定期的に `check-vendor.sh --upstream` で差分を見る運用を想定)。
 - ハードウェア適合性 (`HwStep` 相当と adequacy) を AArch64 でどう述べるか。上流 `Step` (Semantics.lean) との関係を示すか。
 - functional equivalence の比較対象: 決定済み (original と optimized の AArch64 バイナリ間、設計 9)。残りは実装。
-- `sorry`/`axiom`: まだなし。
+- `sorry`/`axiom`/`native_decide`: AArch64 と Core の全ファイルでなし (2026-12-01 時点、grep で確認)。主定理と
+  コーパスの証明は標準公理 (propext, Classical.choice, Quot.sound) のみ。
+- 設計上の未決 (M2 の残り, 3.2 の 5〜7):
+  - ストア: Holds の `mem = s0.mem` を外し、書き込みケイパビリティの範囲外は不変、という RISC-V の Inv と同じ形にする。
+    フィールドなしの bytes ケイパビリティはメモリに依存しないので、まずフィールドなしから。上流の `write8` は権限を変えない
+    (lazyFree だけ落とす) ことを補題にする必要がある。
+  - フレーム: `sub sp, sp, #N` / `stp x29, x30, [sp, #-16]!` / `ldp ...` / `add sp`。RISC-V の Frame 系 (`Sound/Frame*.lean`) の
+    AArch64 版。ペアロード/ストア (`ldp`/`stp`) は 2 レジスタ書き込みなので `write` の一般化が要る。
+  - 呼び出し: `bl` と呼び出し先の `Meets` (RISC-V の `VerifiedImg.call` に相当する規則を `Core` で ISA 非依存に書く)。
+  - 入れ子ループ: `Core.Rank` を区間の入れ子に一般化 (辞書式の段を深さ分)。
+  - RISC-V の `Reach`/`Exec`/`Spec` を `Core` に載せ替える (既存証明 13k 行に触るので別ブランチ/段階的に)。
+  - 等価性 (`Rel/`): original/optimized の AArch64 バイナリ間 (設計 9)。記号実行 1 命令分を ISA ごとに分ける。
+  - `--certs` (証明書の表) の AArch64 版: 大きな関数で kernel の探索を避ける。今のコーパスは 1 関数 2〜4 秒。
