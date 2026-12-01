@@ -57,7 +57,6 @@ export PATH="$PWD/target/release:$PATH"
 ```sh
 ########## Memory Safety Verification ###################
 # NoCompiler provides two checkers for verifying the memory safety of typed RISC-V assembly.
-
 nocompiler safe check examples/typed/sum.s # Rust checker for memory safety verification (fast, unverified)
 nocompiler safe link A.s B.s
 
@@ -69,14 +68,12 @@ python3 lean/scripts/kernelcheck.py \
 # NoCompiler provides a formally verified relational checker for
 # verifying the functional equivalence of machine-code implementations,
 # enabling AI-driven binary optimization.
-
 nocompiler verify examples/rel/sum.s examples/rel/sum_endptr.s
 
 ########## Binary Analysis Toolkit  #####################
 # NoCompiler also provides a binary analysis toolkit supporting ELF,
 # PE/COFF, and Mach-O binaries, with disassembly, decompilation,
 # function and CFG recovery, IR lifting, and binary differencing.
-
 nocompiler funcs /bin/ls
 nocompiler decompile <binary> <symbol|address|all>
 nocompiler diff /bin/true /bin/false
