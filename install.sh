@@ -207,8 +207,11 @@ main() {
       [ "$DATA" != "${XDG_DATA_HOME:-/nonexistent}/nocompiler" ]; then
       echo "!  export NOCOMPILER_HOME=\"${DATA}\" so nocompiler finds the Lean project." >&2
     fi
-    if [ -x "$HOME/.elan/bin/lake" ] && ! (PATH="$ORIG_PATH"; command -v lake > /dev/null 2>&1); then
-      echo "!  add ~/.elan/bin to your PATH for Lean (elan's installer prints how)." >&2
+    if [ -x "$HOME/.elan/bin/lake" ]; then
+      case ":${ORIG_PATH}:" in
+        *":$HOME/.elan/bin:"*) ;;
+        *) echo "!  add ~/.elan/bin to your PATH for Lean (elan's installer prints how)." >&2 ;;
+      esac
     fi
     if [ -n "$lean_note" ]; then
       echo "!  ${lean_note}" >&2
