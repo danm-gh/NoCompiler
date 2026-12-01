@@ -45,23 +45,22 @@ sum:
 
 ## 1. `nocompiler` CLI
 
-**Install**
+### 1.1 Installation
+
+**Quick install** (CLI and prebuilt Lean project):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/h5i-dev/NoCompiler/main/install.sh | sh
 ```
 
-This installs the binary into `~/.local/bin`, and the Lean project the proofs are checked against, already built, into `~/.local/share/nocompiler/<version>/lean`, where
-the binary finds it. The Lean-backed commands (`safe prove`, `equiv`, `verify`) also need `clang` and `ld.lld` (LLVM) on `PATH`, to assemble and link the RISC-V code.
-
-With Cargo, the binary comes from crates.io and the Lean project from the installer:
+**Via Cargo:**
 
 ```sh
 cargo install nocompiler-cli
 curl -fsSL https://raw.githubusercontent.com/h5i-dev/NoCompiler/main/install.sh | sh -s -- --lean-only
 ```
 
-To build from source instead:
+**From source:**
 
 ```sh
 cargo build --release -p nocompiler-cli
@@ -69,7 +68,9 @@ export PATH="$PWD/target/release:$PATH"
 (cd lean && lake build NoCompiler)
 ```
 
-**CLI Examples**
+Lean-backed commands (`safe prove`, `equiv`, `verify`) require `clang` and `ld.lld` on `PATH`.
+
+### 1.2. CLI Examples
 
 ```sh
 ########## Memory Safety Verification ###################
