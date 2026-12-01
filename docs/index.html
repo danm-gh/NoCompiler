@@ -849,12 +849,12 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
   </div>
   <div class="research">
     <div class="papers">
-      <a class="paper" href="https://nocompiler.dev/nocompiler-memory-paper.pdf">
+      <a class="paper" href="https://nocompiler.dev/paper/nocompiler-memory-paper.pdf">
         <span class="pdf">PDF</span>
         <span class="lbl">memory safety</span>
         <h4>Typed RISC-V Assembly with Memory Safety Proved in Lean&nbsp;4</h4>
       </a>
-      <a class="paper" href="https://nocompiler.dev/nocompiler-equivalence-paper.pdf">
+      <a class="paper" href="https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf">
         <span class="pdf">PDF</span>
         <span class="lbl">binary equivalence</span>
         <h4>Optimizing Machine Code Beyond <code>-O3</code>, with Equivalence Proved in Lean&nbsp;4</h4>
@@ -862,11 +862,20 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
     </div>
     <figure class="bib" aria-label="BibTeX citation">
       <div class="pair-hd"><b>BIBTEX</b>cite NoCompiler<button class="bib-copy" type="button">copy</button></div>
-<pre id="bibtex">@misc{takahashi2026nocompiler,
-  title  = {NoCompiler: Formally Verified Typed Assembly for RISC-V},
+<pre id="bibtex">@misc{takahashi2026nocompiler_memory,
+  title  = {Not Only Compilers, But Also {LLMs}: Typed {RISC-V} Assembly with Memory Safety Proved in {Lean 4}},
   author = {Takahashi, Hideaki},
   year   = {2026},
-  url    = {https://github.com/h5i-dev/NoCompiler}
+  url    = {https://nocompiler.dev/paper/nocompiler-memory-paper.pdf},
+  note   = {Preprint}
+}
+
+@misc{takahashi2026nocompiler_equivalence,
+  title  = {Not Only Compilers, But Also {LLMs}: Optimizing Machine Code Beyond {-O3}, with Equivalence Proved in {Lean 4}},
+  author = {Takahashi, Hideaki},
+  year   = {2026},
+  url    = {https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf},
+  note   = {Preprint}
 }</pre>
     </figure>
   </div>
@@ -927,8 +936,8 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
       <span>NoCompiler<span class="red"> / an h5i-dev project</span></span>
     </div>
     <nav class="footer-links" aria-label="Footer">
-      <a href="https://nocompiler.dev/nocompiler-memory-paper.pdf">Memory safety paper</a>
-      <a href="https://nocompiler.dev/nocompiler-equivalence-paper.pdf">Equivalence paper</a>
+      <a href="https://nocompiler.dev/paper/nocompiler-memory-paper.pdf">Memory safety paper</a>
+      <a href="https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf">Equivalence paper</a>
       <a href="https://github.com/h5i-dev/NoCompiler/blob/main/docs/typed/syntax.md">Grammar</a>
       <a href="https://h5i.dev/">h5i</a>
       <a href="https://github.com/h5i-dev/NoCompiler">GitHub</a>
