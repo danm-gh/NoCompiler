@@ -180,6 +180,17 @@ theorem bCond_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
       by simp [State.advancePC, hpc, pcOf_succ], ι, (h.addFacts (by simpa using hn)).advancePC,
       fun _ _ => rfl⟩
 
+/-- A conditional branch the rules learn nothing from: either way, the same type. -/
+theorem either_lands {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val} {k j : Nat}
+    (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {off : Word} (hj : f.target k off = some j)
+    (c : Bool) :
+    Lands f E (if c then s.setPC (s.pc + off) else s.advancePC) ι [(j, S), (k + 1, S)] := by
+  obtain ⟨htj, -⟩ := target_sound hj
+  cases c
+  · exact ⟨_, List.mem_cons_of_mem _ (List.mem_singleton_self _),
+      by simp [State.advancePC, hpc, pcOf_succ], ι, h.advancePC, fun _ _ => rfl⟩
+  · exact ⟨_, List.mem_cons_self .., by simp [State.setPC, hpc, htj], ι, h.setPC _, fun _ _ => rfl⟩
+
 theorem b_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k j : Nat}
     (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {off : Word} (hj : f.target k off = some j) :
     InstrOk P (.b off) s ∧ (exec (.b off) s).status = .Running ∧

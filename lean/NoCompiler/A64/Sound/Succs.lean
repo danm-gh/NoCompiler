@@ -27,10 +27,10 @@ theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
   · rename_i op rd rn imm sh
     rw [exec_addSubImm]
     refine ⟨trivial, addSub_lands C h hpc ?_⟩
-    cases ha : readTy S rn <;> simp only [ha] at hs
+    split at hs
     · cases hs
-    · split at hs
-      · cases hs
+    · cases ha : readTy S rn <;> simp only [ha] at hs
+      · exact .inr hs
       · have h0 : HasInt ι (imm.zeroExtend 64) (.lit (imm.toNat : Int)) := by
           unfold HasInt
           rw [BitVec.toNat_setWidth, Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le imm.isLt (by decide)),
@@ -42,16 +42,19 @@ theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
   · rename_i nz rt off
     cases he : readTy S rt <;> cases hj : f.target k off <;> simp only [he, hj] at hs
     all_goals try cases hs
-    exact cbz_sound h hpc he hj
+    · rw [exec_cbz]
+      exact ⟨trivial, by split <;> split <;> exact h.run, either_lands h hpc hj _⟩
+    · exact cbz_sound h hpc he hj
   · rename_i cond off
     cases hfl : S.flags <;> cases hj : f.target k off <;> simp only [hfl, hj] at hs
     all_goals try cases hs
+    · rw [exec_bCond]
+      exact ⟨trivial, by split <;> exact h.run, either_lands h hpc hj _⟩
     rename_i fl j
-    cases hp : condFact cond fl <;> rw [hp] at hs
-    · cases hs
-    · simp only [Option.map_some, Option.some.injEq] at hs
-      subst hs
-      exact bCond_sound h hpc hfl hj hp
+    cases hp : condFact cond fl <;> rw [hp] at hs <;> simp only [Option.some.injEq] at hs <;> subst hs
+    · rw [exec_bCond]
+      exact ⟨trivial, by split <;> exact h.run, either_lands h hpc hj _⟩
+    · exact bCond_sound h hpc hfl hj hp
   · rename_i off
     obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.1 hs
     exact b_sound h hpc hj

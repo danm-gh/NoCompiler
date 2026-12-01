@@ -278,24 +278,29 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
       | _, _ => (addSubAny S op rd (f.freshAt S)).map fun S' => [(k + 1, S')]
     else none
   | .addSubImm .W64 op rd rn imm sh =>
-    match readTy S rn with
-    | some a =>
-      if rd = .sp then none
-      else (addSubTy S op rd a (.lit (if sh then imm.toNat * 4096 else imm.toNat))).map
+    if rd = .sp then none
+    else match readTy S rn with
+    | some a => (addSubTy S op rd a (.lit (if sh then imm.toNat * 4096 else imm.toNat))).map
         fun S' => [(k + 1, S')]
-    | none => none
+    | none => (addSubAny S op rd (f.freshAt S)).map fun S' => [(k + 1, S')]
   | .cbz .W64 nz rt off =>
     match readTy S rt, f.target k off with
     | some e, some j =>
       let z := Constr.eqMod e (.lit 0)
       let (taken, fall) := if nz then (Constr.not z, z) else (z, Constr.not z)
       some [(j, S.addFacts [taken]), (k + 1, S.addFacts [fall])]
-    | _, _ => none
+    -- an untracked register: both ways, nothing learned
+    | none, some j => some [(j, S), (k + 1, S)]
+    | _, none => none
   | .bCond cond off =>
     match S.flags, f.target k off with
     | some fl, some j =>
-      (condFact cond fl).map fun p => [(j, S.addFacts [p]), (k + 1, S.addFacts [.not p])]
-    | _, _ => none
+      match condFact cond fl with
+      | some p => some [(j, S.addFacts [p]), (k + 1, S.addFacts [.not p])]
+      | none => some [(j, S), (k + 1, S)]
+    -- flags the rules do not know: both ways, nothing learned
+    | none, some j => some [(j, S), (k + 1, S)]
+    | _, none => none
   | .b off => (f.target k off).map fun j => [(j, S)]
   | .ldr .W64 .X64 false rt addr =>
     match ldrAddr S addr, gpr? rt with
