@@ -104,17 +104,32 @@ timestamps are zeroed, so the same binary always packs to the same checksum.
 curl -fsSL https://raw.githubusercontent.com/h5i-dev/NoCompiler/main/install.sh | sh
 ```
 
-It works out the platform, asks the releases API for the latest tag, downloads
-that archive, **verifies it against the release's `SHA256SUMS` and refuses to
-install if it does not match**, and puts the binary in `/usr/local/bin` with
-`install` rather than `mv`, so a `sudo` install does not leave a user-writable
-binary in a root-owned directory.
+It works out the platform, asks the releases API for the latest tag, and
+downloads two archives: the binary, and `nocompiler-lean-<version>-<platform>`,
+the Lean project with `lake build NoCompiler` already run. **Each is verified
+against the release's `SHA256SUMS`, and the installer refuses one that does not
+match**; an installed Lean project is replaced only after the new one verified.
+The binary goes to `~/.local/bin`, the Lean project to
+`~/.local/share/nocompiler/<version>/lean`, which is where the binary looks for
+it (after `NOCOMPILER_LEAN_DIR`, `NOCOMPILER_ROOT` and a checkout it was built
+in). Without Lean on `PATH` it installs elan, and lake fetches the pinned Lean.
 
-Four environment variables, all of them for a case the default does not cover:
+A prebuilt `.olean` is not re-checked by Lean when a proof imports it, so a proof
+checked against the bundle trusts that the release built it honestly. The
+bundle is under the signed `SHA256SUMS`; `--build-lean` builds the project on
+this machine instead. Intel macOS has no bundle and always builds.
 
-| | |
+| Option | |
 | --- | --- |
-| `NOCOMPILER_INSTALL_DIR` | somewhere other than `/usr/local/bin` |
+| `--no-lean` | the binary only |
+| `--lean-only` | the Lean project only, e.g. after `cargo install nocompiler-cli` |
+| `--build-lean` | build the Lean project here instead of unpacking the prebuilt one |
+| `--no-elan` | do not install elan when Lean is missing |
+
+| Environment | |
+| --- | --- |
+| `NOCOMPILER_INSTALL_DIR` | somewhere other than `~/.local/bin` |
+| `NOCOMPILER_HOME` | somewhere other than `~/.local/share/nocompiler` (the binary reads it too) |
 | `NOCOMPILER_VERSION` | a tag other than the latest |
 | `NOCOMPILER_BASE_URL` | a mirror, or a staged release that is not published yet |
 | `NOCOMPILER_SKIP_CHECKSUM` | install without verifying, said out loud on stderr |

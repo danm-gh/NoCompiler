@@ -150,12 +150,62 @@ jobs:
           name: dist-windows
           path: dist/*.zip
 
+  # The Lean project with `lake build NoCompiler` already run, which install.sh
+  # unpacks so a released binary can prove without a checkout and a 4-minute
+  # build. One per platform: precompileModules makes native libraries. Lean does
+  # not re-check an .olean it imports, so this archive is part of what a proof
+  # from it trusts; it is covered by SHA256SUMS and its signature like the
+  # binaries, and `install.sh --build-lean` builds it locally instead. Intel
+  # macOS has no bundle (no runner); install.sh builds it there.
+  lean:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-latest, platform: linux-x86_64 }
+          - { runner: ubuntu-24.04-arm, platform: linux-aarch64 }
+          - { runner: macos-latest, platform: macos-aarch64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lean (elan; the version comes from lean/lean-toolchain)
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.1.2/elan-init.sh -o elan-init.sh
+          sh elan-init.sh -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Build
+        working-directory: lean
+        run: lake build NoCompiler
+      - name: Archive
+        run: |
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/p' Cargo.toml |
+            sed -n 's/^version = "\(.*\)"/\1/p' | head -1)
+          name="nocompiler-lean-$version-${{ matrix.platform }}"
+          mkdir -p dist
+          tar -czf "dist/$name.tar.gz" lean
+          ls -l dist
+      # What install.sh relies on: unpacked somewhere else, nothing needs
+      # rebuilding. `.lake/build/ir` has to be there for that.
+      - name: The archive is up to date where it lands
+        run: |
+          tmp=$(mktemp -d)
+          tar -xzf dist/nocompiler-lean-*.tar.gz -C "$tmp"
+          cd "$tmp/lean"
+          lake build NoCompiler --no-build
+          printf 'import NoCompiler\n' > check.lean
+          lake env lean check.lean
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lean-${{ matrix.platform }}
+          path: dist/*.tar.gz
+
   # One checksum file over every archive, one signature over that file.
   # Linux is the floor: if macOS or Windows fails, the release still happens
   # with what built, and the notes say which platforms are in it. A missing
   # platform should be visible, not a blocked release.
   publish:
-    needs: [install, linux, macos, windows]
+    needs: [install, linux, macos, windows, lean]
     if: always() && needs.linux.result == 'success' && needs.install.result == 'success'
     runs-on: ubuntu-latest
     steps:
@@ -198,6 +248,9 @@ jobs:
             echo "| File | SHA256 |"
             echo "| --- | --- |"
             while read -r sum file; do echo "| \`$file\` | \`$sum\` |"; done < dist/SHA256SUMS
+            echo
+            echo "Install with \`curl -fsSL https://raw.githubusercontent.com/$repo/main/install.sh | sh\`:"
+            echo "the binary, and \`nocompiler-lean-*\` (the Lean project, built) for the Lean-backed commands."
             echo
             echo "The Linux archives are static musl binaries: no dynamic loader,"
             echo "no glibc version to match, no runtime dependency of any kind."

@@ -13,7 +13,7 @@ working on the core. Nothing it computes is an input to a proof.
 | `fixtures/` | sources of the test corpus; `scripts/toolkit/build-fixtures.sh` builds it into `fixtures/build/` |
 | `scripts/toolkit/` | corpus, benchmark, comparison and release scripts; they run from the repository root |
 | `skills/` | an agent skill for driving the toolkit commands |
-| `install.sh` | installs a released binary |
+| `install.sh` | installs a released binary and the built Lean project |
 
 ```bash
 cargo build --release -p nocompiler-cli     # target/release/nocompiler
