@@ -1,20 +1,30 @@
 ---
 name: nocompiler
-description: Write, check, and prove NoCompiler Typed Assembly for RV64. Use for function contracts, memory capabilities, loop invariants, Rust-generated annotations, and Lean 4 verification of linked ELF code.
+description: Write, check, and prove NoCompiler Typed Assembly for RV64, and prove optimized RV64 functions equivalent to their originals. Use for function contracts, memory capabilities, loop invariants, Rust-generated annotations, Lean 4 verification of linked ELF code, and checking that a rewrite (by a compiler, superoptimizer, LLM, or by hand) computes the same as the original machine code.
 ---
 
-# NoCompiler Typed Assembly
+# NoCompiler
 
-NoCompiler checks machine-level memory safety for RV64 assembly under explicit
-contracts. Use the Rust checker for fast diagnostics and the Lean 4 checker for
-formal verification. The ELF used for the linked proof must match the intended
-deployment artifact.
+NoCompiler checks RV64 machine code with one command, `nocompiler`:
+
+- `nocompiler safe`: memory safety of typed assembly under explicit contracts;
+- `nocompiler equiv`: equivalence of two functions;
+- `nocompiler verify`: both, as one Lean 4 theorem.
+
+Each has a fast Rust checker for diagnostics and a Lean 4 proof for the verdict.
+Proofs are about the linked ELF, which must match the intended deployment
+artifact. `prove` and `verify` write and check Lean modules, so run them inside
+a NoCompiler checkout (they use its `lean/` directory).
+
+```sh
+cargo build --locked --release -p nocompiler-cli   # target/release/nocompiler
+(cd lean && lake build NoCompiler)                 # once, for the Lean proofs
+```
 
 ## Check an assembly function
 
 ```sh
-cargo build --locked --release -p nocompiler-typed
-target/release/nocompiler-typed check examples/typed/sum.s
+nocompiler safe check examples/typed/sum.s
 ```
 
 Read the [annotation grammar](../../docs/typed/syntax.md) before writing or
@@ -28,18 +38,54 @@ when choosing entry conditions.
 ## Prove the linked code
 
 ```sh
-(cd lean && lake build NoCompiler)
-target/release/nocompiler-typed check annotated.s --image program.elf \
+nocompiler safe check annotated.s --image program.elf \
   --export-lean Proof.lean --prove --certs --ledger ledger.json
 ```
 
-Use `nocompiler-typed link` to check across assembly files. Read the
+Use `nocompiler safe link A.s B.s ...` to check across assembly files. Read the
 [proof export and linking guide](../../docs/typed/export.md) for whole-program
 proofs and [the Lean checker guide](../../docs/typed/lean-checker.md) for the
 machine model and theorems. Report Rust checker acceptance (`checked`), Lean
 proof (`proved`), and Lean proof with external callee contracts
 (`proved_assuming`) explicitly. All three are conditional on the function's
 entry contract.
+
+## Prove a rewrite equivalent
+
+```sh
+nocompiler equiv prove ORIG.s:fn OPT.s:fn --outs a0 --prove   # the Lean theorem, as JSON
+nocompiler verify ORIG.s:fn OPT.s:fn --outs a0                # equivalence and memory safety
+```
+
+`--outs` names the result registers (`--outs ''` for none: memory only). The
+verdict is `accept` with a `proof` status (`total`: both functions terminate and
+agree on every input satisfying the precondition) or a rejection with the
+reasons. `verify` prints one line: "safe and equivalent" (both sides have typed
+signatures and are proved memory safe), "equivalent; memory safety not
+established: ..." or "rejected". The theorem is conditional on the
+precondition: the signatures' entry conditions, or the facts you state with
+`--sext a0,a1` (int32 arguments), `--range REG:LO:HI`, `--region REG:OFF:LEN`
+(disjoint buffers) and `--pre`. State only what the callers guarantee.
+
+How it proves, by the shape of the code:
+
+- straight-line code: a shared expression graph checked in Lean; for rewrites
+  that need algebra (carry splits, reassociated multiplications), add rewrite
+  lemmas with `--lemmas FILE.lem` (proved by SMT or given a Lean proof);
+- loop-free code with branches: `--bv` (symbolic execution and `bv_decide`);
+- loops: a relational certificate (cut points and invariants), inferred
+  automatically or given with `--cert FILE` in the text notation of
+  `crates/nocompiler-rel/src/relcert.rs`; on a rejection, edit the certificate
+  and the reasons it prints.
+
+While iterating, use the fast checker before running Lean:
+`nocompiler equiv link FILE.s:fn DIR TAG` prints `ELF:ENTRY:SIZE` for each side,
+and `nocompiler equiv check --left L --right R --outs 10` compares loop-free
+code in seconds (no proof; "not shown equal" is not a counterexample). Lean
+jobs run one at a time under a memory cap (`--mem`, default 8G) and a time
+limit (`--timeout`). Read
+[the relational checker guide](../../docs/typed/relational.md) for the
+certificate format, lemmas, preconditions and examples (`examples/rel/`).
 
 ## Generate annotations for Rust
 
@@ -56,9 +102,10 @@ timing on the recorded cohort.
 
 ## Optional development toolkit
 
-Use the disassembler, decompiler, and binary-inspection commands under the
-separate `nocompiler` CLI when debugging code generation or inspecting a binary.
-Use the [toolkit manual](../../docs/toolkit/MANUAL.md) for commands and the
+Use the disassembler, decompiler, and binary-inspection commands of
+`nocompiler` (`info`, `funcs`, `disasm`, `decompile`, `diff`) when debugging
+code generation or inspecting a binary. Use the
+[toolkit manual](../../docs/toolkit/MANUAL.md) for commands and the
 [project workspace guide](../../docs/toolkit/dashboard.md) for shared
 investigation records. Pseudocode and recovered control flow are development
-aids. Use the typed checker and proof ledger as verification evidence.
+aids. Use the checkers and proofs as verification evidence.
