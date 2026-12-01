@@ -1522,6 +1522,16 @@ impl Ck<'_> {
     /// coefficient ±1, its other variables known).
     fn instantiate(&self, s: &Ty, t: &Ty, ys: &[Var]) -> BTreeMap<Var, Lin> {
         let mut th: BTreeMap<Var, Lin> = BTreeMap::new();
+        // a variable a target slot holds alone: the source slot's value (the Lean `edge`)
+        for y in ys {
+            if let Some(e) = t
+                .slots
+                .iter()
+                .find_map(|(c, e2)| (e2.as_var() == Some(*y)).then(|| s.slots.get(c)).flatten())
+            {
+                th.insert(*y, e.clone());
+            }
+        }
         for _ in 0..3 {
             for y in ys {
                 if th.contains_key(y) {
@@ -1655,13 +1665,39 @@ fn join(tys: &[Ty], names: &mut Names) -> Ty {
 
 /// The type an `inv`/`join` annotation gives: its registers, the kept registers' entry values,
 /// its facts.
+/// A register's or slot's annotated type: its expression, and the facts `u64`/`i64` add.
+fn annot_one(
+    rt: &crate::syntax::SRegTy,
+    sc: &Scope,
+) -> Result<Option<(Lin, Vec<Formula>)>, String> {
+    let Some(e) = &rt.expr else { return Ok(None) };
+    let l = sig::lin(e, sc)?;
+    let mut fs = Vec::new();
+    match rt.range {
+        Some(crate::syntax::RangeKind::U64) => {
+            fs.push(Formula::Ge(l.clone()));
+            fs.push(Formula::lt(&l, &Lin::konst(TWO64)).ok_or("overflow")?);
+        }
+        Some(crate::syntax::RangeKind::I64) => {
+            fs.push(Formula::Ge(l.add_const(TWO64 / 2).ok_or("overflow")?));
+            fs.push(Formula::lt(&l, &Lin::konst(TWO64 / 2)).ok_or("overflow")?);
+        }
+        None => {}
+    }
+    Ok(Some((l, fs)))
+}
+
+/// An annotation's type, its measure, and its stack slots by their offset from the point's sp.
+type AnnotTy = (Ty, Option<Lin>, Vec<(i64, Lin)>);
+
+/// An annotation's type, and its stack slots by their offset from the point's sp.
 fn annot_ty(
     inv: &SInv,
     scope: &Scope,
     kept: &[(u8, Var)],
     names: &mut Names,
     vars_out: &mut Vec<Var>,
-) -> Result<(Ty, Option<Lin>), String> {
+) -> Result<AnnotTy, String> {
     let mut sc = scope.clone();
     for v in &inv.vars {
         let x = names.fresh(v);
@@ -1673,8 +1709,17 @@ fn annot_ty(
         t.regs.insert(*r, Lin::var(*x));
     }
     for rt in &inv.regs {
-        if let Some(e) = &rt.expr {
-            t.regs.insert(rt.reg.0, sig::lin(e, &sc)?);
+        if let Some((l, fs)) = annot_one(rt, &sc)? {
+            t.regs.insert(rt.reg.0, l);
+            t.facts.extend(fs);
+        }
+    }
+    let mut slots = Vec::new();
+    for (c, rt) in &inv.slots {
+        let c = i64::try_from(*c).map_err(|_| "slot offset out of range".to_string())?;
+        if let Some((l, fs)) = annot_one(rt, &sc)? {
+            slots.push((c, l));
+            t.facts.extend(fs);
         }
     }
     for w in &inv.wher {
@@ -1684,7 +1729,7 @@ fn annot_ty(
         Some(d) => Some(sig::lin(d, &sc)?),
         None => None,
     };
-    Ok((t, meas))
+    Ok((t, meas, slots))
 }
 
 /// What the rest of the function needs at a point: the registers whose values it reads
@@ -1799,9 +1844,44 @@ fn inherit(f: &Func, t: &Ty, typed: u32, span: Option<(usize, usize)>, incoming:
             vars.extend(e.vars());
         }
     }
-    if !wstack {
+    // the slots the loop stores to through sp at a constant offset (sp kept by the loop);
+    // `None`: other stores, which may hit any slot
+    let sp0_off = first.regs.get(&31).and_then(|e| {
+        let v = e.vars().next()?;
+        let d = e.sub(&Lin::var(v))?.as_const()?;
+        (e.vars().count() == 1 && e.coef(v) == 1).then_some(d)
+    });
+    let stored: Option<Vec<(i128, i128)>> = match (span, sp0_off) {
+        _ if !wstack => Some(vec![]),
+        (Some((a, b)), Some(d)) if wr & (1u32 << 31) == 0 => {
+            let mut v = Vec::new();
+            let mut ok = true;
+            for p in &f.instrs[a..=b] {
+                match &p.ins {
+                    Ins::Str {
+                        addr: Addr::Offset(XReg::Sp, o),
+                        bytes,
+                        ..
+                    } => v.push((d + *o as i128, *bytes as i128)),
+                    Ins::Pair {
+                        load: false,
+                        addr: Addr::Offset(XReg::Sp, o),
+                        ..
+                    } => v.push((d + *o as i128, 16)),
+                    Ins::Str { .. } | Ins::Pair { load: false, .. } => ok = false,
+                    _ => {}
+                }
+            }
+            ok.then_some(v)
+        }
+        _ => None,
+    };
+    if let Some(stored) = stored {
         for (c, e) in &first.slots {
-            if incoming[1..].iter().all(|s| s.slots.get(c) == Some(e)) {
+            let hit = stored
+                .iter()
+                .any(|(o, n)| (*c as i128) < o + n && *o < (*c as i128) + 8);
+            if !hit && incoming[1..].iter().all(|s| s.slots.get(c) == Some(e)) {
                 out.slots.insert(*c, e.clone());
                 vars.extend(e.vars());
             }
@@ -2234,6 +2314,7 @@ fn check_body(
     // annotations, in the order of the code (an enclosing loop's head comes first)
     let mut ann: BTreeMap<usize, Annotated> = BTreeMap::new();
     let mut bound_names: BTreeMap<usize, Vec<(String, Var)>> = BTreeMap::new();
+    let mut ann_slots: BTreeMap<usize, Vec<(i64, Lin)>> = BTreeMap::new();
     for (ix, (inv, line)) in &f.invs {
         let mut sc = scope.clone();
         for (h, last) in &spans {
@@ -2247,12 +2328,16 @@ fn check_body(
             }
         }
         let mut vs = Vec::new();
-        let (t, meas) = annot_ty(inv, &sc, &reg_var, names, &mut vs).map_err(|m| CheckError {
-            rule: Rule::Syntax,
-            line: *line,
-            msg: m,
-            callee: None,
-        })?;
+        let (t, meas, sl) =
+            annot_ty(inv, &sc, &reg_var, names, &mut vs).map_err(|m| CheckError {
+                rule: Rule::Syntax,
+                line: *line,
+                msg: m,
+                callee: None,
+            })?;
+        if !sl.is_empty() {
+            ann_slots.insert(*ix, sl);
+        }
         bound_names.insert(
             *ix,
             inv.vars.iter().cloned().zip(vs.iter().copied()).collect(),
@@ -2423,6 +2508,23 @@ fn check_body(
                 }
             }
             a.0 = inherit(f, &base, typed, span_of(k), &incoming[k]);
+            // the annotation's slots, at the point's sp (`sp₀ + d`)
+            if let Some(sl) = ann_slots.get(&k) {
+                let d =
+                    a.0.regs
+                        .get(&31)
+                        .and_then(|e| e.sub(&Lin::var(ck.sp0))?.as_const());
+                let Some(d) = d.and_then(|d| i64::try_from(d).ok()) else {
+                    return ck.err(
+                        Rule::StackShape,
+                        a.3,
+                        "a slot type needs sp at a known offset from the entry sp here",
+                    );
+                };
+                for (c, e) in sl {
+                    a.0.slots.insert(d + c, e.clone());
+                }
+            }
         }
         let ty = if let Some(Annotated(t, _, vs, aline, _)) = ann.get(&k).cloned() {
             for s in &incoming[k] {

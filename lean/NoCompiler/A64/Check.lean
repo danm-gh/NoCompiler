@@ -460,7 +460,12 @@ def edge (k : Option Nat) (S : Ty) (k' : Nat) : Bool :=
     let nv := (if back then ((f.loopAt k').map (·.vars)).getD [] else []) ++
       ((heur S').vars.filter (fun x => !sv.contains x)).eraseDups ++
       (changed.filter bindable).eraseDups
-    f.edgeOk k S S' k' ((heur S).instantiate (heur S') nv)
+    -- a variable a target slot holds alone takes the source slot's value (the registers'
+    -- heuristic does not see slots)
+    let θs : Subst := nv.filterMap fun y =>
+      (S'.slots.findSome? fun (c, e') => if e'.asVar == some y then S.slots.lookup c else none).map
+        (y, ·)
+    f.edgeOk k S S' k' (θs ++ (heur S).instantiate (heur S') nv)
 
 /-! ### The rules -/
 

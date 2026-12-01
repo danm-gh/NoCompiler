@@ -300,6 +300,8 @@ pub struct SInv {
     pub is_loop: bool,
     pub vars: Vec<String>,
     pub regs: Vec<SRegTy>,
+    /// `[sp + c]: τ` (AArch64): the 8-byte stack word at the point's `sp` plus `c`.
+    pub slots: Vec<(i128, SRegTy)>,
     pub wher: Vec<SFormula>,
     pub decreases: Option<SLin>,
 }
@@ -571,6 +573,11 @@ impl<'a> P<'a> {
             .parse_reg(&name)
             .ok_or_else(|| format!("'{name}' is not a register"))?;
         self.i += 1;
+        self.ty_after(reg)
+    }
+
+    /// `: τ` after a register or a stack slot.
+    fn ty_after(&mut self, reg: Reg) -> R<SRegTy> {
         self.expect_p(":")?;
         let ty = self.ident()?;
         let (expr, range) = match ty.as_str() {
@@ -813,11 +820,50 @@ impl<'a> P<'a> {
             is_loop,
             vars,
             regs: vec![],
+            slots: vec![],
             wher: vec![],
             decreases: None,
         };
-        if matches!(self.peek(), Some(Tok::Ident(s)) if self.target.parse_reg(s).is_some()) {
-            inv.regs = self.list(|p| p.regty())?;
+        let starts = |p: &Self| {
+            matches!(p.peek(), Some(Tok::Ident(s)) if p.target.parse_reg(s).is_some())
+                || matches!(p.peek(), Some(Tok::P("[")))
+        };
+        if starts(self) {
+            let items = self.list(|p| {
+                if p.eat_p("[") {
+                    // `[sp]` or `[sp + c]`
+                    match p.peek() {
+                        Some(Tok::Ident(s)) if s == "sp" => p.i += 1,
+                        _ => {
+                            return Err(format!(
+                                "expected '[sp]' or '[sp + c]', found {}",
+                                p.here()
+                            ));
+                        }
+                    }
+                    let mut off = 0i128;
+                    if p.eat_p("+") {
+                        match p.peek() {
+                            Some(Tok::Num(n)) => {
+                                off = *n;
+                                p.i += 1;
+                            }
+                            _ => return Err(format!("expected a number, found {}", p.here())),
+                        }
+                    }
+                    p.expect_p("]")?;
+                    let t = p.ty_after(crate::isa::Reg(0))?;
+                    Ok((Some(off), t))
+                } else {
+                    Ok((None, p.regty()?))
+                }
+            })?;
+            for (off, t) in items {
+                match off {
+                    Some(c) => inv.slots.push((c, t)),
+                    None => inv.regs.push(t),
+                }
+            }
         }
         while self.peek().is_some() {
             if self.eat_kw("where") {
