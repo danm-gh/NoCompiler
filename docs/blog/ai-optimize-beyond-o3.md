@@ -1,14 +1,14 @@
-# Let AI Optimize Machine Code Beyond -O3, with Equivalence Proved in Lean 4
+# AI Agents Can Optimize Machine Code Beyond -O3, with Equivalence Proved in Lean4
 
 What if an AI agent could take a binary that `clang -O3` already optimized, make it faster, and hand you a Lean 4 theorem saying the new code computes the same thing as the old one?
 
 ## 1. Why Optimize Beyond the Compiler?
 
-LLVM and GCC are very sophisticated. Still, the machine code they emit with `-O3` is not necessarily optimal for a particular application or core. A general-purpose compiler has to balance compile time, runtime performance, and how broadly an optimization applies. It does not know the input ranges your caller guarantees, the invariants your math relies on, or which core you actually ship on.
+WHile LLVM and GCC are very sophisticated compiler infrastructures, the machine code they emit with `-O3` is still not necessarily optimal for a particular application or domain. A general-purpose compiler has to balance compile time, runtime performance, and how broadly an optimization applies. It does not know the input ranges your caller guarantees, the invariants your math relies on, or which core you actually ship on.
 
 That is why hand-written assembly survives in cryptography, DSP and embedded ML. However, hand-optimizing machine code is slow and error-prone, and almost nobody does it.
 
-AI agents change that equation. An agent can propose instruction sequences, measure them and iterate, and it does not need a high-level language as its interface. **Machine code itself becomes a practical optimization target.**
+AI agents change that equation, since an agent can propose instruction sequences, measure them and iterate, and it does not need a high-level language as its interface, meaning that machine code itself becomes a practical optimization target.
 
 However, there is an obvious problem. A rewrite that passes a million random tests can still be wrong on one input in $`2^{64}`$. How do we trust it?
 
