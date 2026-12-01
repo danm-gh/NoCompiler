@@ -568,7 +568,7 @@ Where neither normal forms nor rules make two outputs the same node, the Rust ch
 \paragraph{Setup.} All timings are wall-clock on an AMD EPYC 9R14 host, with Lean jobs capped at 8\,GB. Cycle counts are llvm-mca~\cite{llvmmca} estimates (LLVM 23.1.6, 100 iterations) for RV64IM+Zba+Zbb, not hardware measurements. The compiler baselines are clang 15.0.7 and clang 23.1.6 at \code{-O3}, with \code{-mtune=sifive-7-series} or \code{-mtune} set to the modeled core; ``best compiler'' is the fastest of them on each core. The optimized versions come from three sources, and the tables label each row with its source:
 \begin{itemize}
 \item \emph{Claude, interactive.} Claude, in an interactive session with the author, wrote the Curve25519 rewrites, in C (\code{fast}, \code{sh13}, compiled by clang 15) or as edits of assembly (\code{h1}, \code{f1}, \code{s1}, \code{s2}), and checked each candidate with the Rust tool.
-\item \emph{Codex runs.} Codex (model \code{gpt-6.2-sol}, through \code{codex exec}) worked unattended for at most 30 minutes per kernel on TFLite Micro, libfixmath, and ESP-DSP. Each run pinned the upstream source, compiled the baselines, wrote assembly rewrites, measured them, and checked them with \sys; for some kernels it also wrote the Lean proof script or the path certificate.
+\item \emph{Codex runs.} Codex (model \code{gpt-6.2-sol}, through \code{codex exec}) worked unattended for at most 30 minutes per kernel on TFLite Micro, libfixmath, and ESP-DSP. Each run pinned the upstream source, compiled the baselines, wrote assembly rewrites, measured them, and checked them with \sys; for some kernels it also wrote the Lean proof script or the path certificate. The same harness, brief, and sources were later given to Claude Sonnet~5.5 for six of the kernels (Table~\ref{tab:models}).
 \item \emph{rvsched.} A deterministic list scheduler and register allocator in Rust, written by an LLM, applied to a Claude rewrite with one core's latencies, issue width, and units. Its schedules are the tool's output, not an edit by the LLM.
 \end{itemize}
 Table~\ref{tab:lean} lists, per pair, whether the result is a Lean theorem or only the Rust checker's verdict.
@@ -692,6 +692,30 @@ ESP-DSP \code{dsps\_dp\_s8} & clang 15 \code{-O3} & 590 & 585.0 & 147.6 & 698.0 
 \end{tabular}
 \end{table*}
 
+\paragraph{Two models, one harness.} Table~\ref{tab:models} repeats six of the Codex runs with Claude Sonnet~5.5 in its place: the same Codex CLI harness (reasoning effort high), the same brief, the same pinned sources, and the same 30-minute limit. The conditions were not identical. The \code{gpt-6.2-sol} runs came first, when the Rust checker could not yet handle branches or int32 preconditions for the two TFLM kernels; the Sonnet runs had branches, \code{--sext}, \code{--range}, and the Lean \code{bv\_equiv} driver from the start, and ran three kernels at a time. On the scalar kernels the two models found comparable rewrites, often the same identity: both clamp \code{fix16\_sadd} with \code{min} and \code{max} in six instructions, both write the requantization branchless in 19, and both widen the numerator of \code{RoundingDivideByPOT}. \code{gpt-6.2-sol} went further on \code{fix16\_lerp16}, where Sonnet found the delta form but not the high-product one, and on \code{fix16\_mul}, where Sonnet's rewrite has fewer static instructions but no gain on the executed path. On the loop, \code{gpt-6.2-sol} wrote the certificate for a total-equivalence theorem, while Sonnet's verified rescheduling has only a partial-equivalence theorem with an inferred certificate and its larger loop restructurings stayed unverified. Sonnet was faster (3--20 against 10--19 minutes per kernel) and about five times more expensive through this harness (about \$12.6 against \$2--2.5 per kernel); \code{gpt-6.2-sol} failed one further run outright (ESP-DSP \code{dsps\_dotprod\_s16}, no output), and a run with Claude Opus~5.5 was stopped after seven minutes for cost. In three Sonnet runs the checkers rejected a broken variant, one of them (the loop) an accidental register clash caught with a counterexample; both models reported the verification status of every version, including the unverified ones and the preconditions they needed. With six kernels and differing tool versions, these are observations, not a ranking of the models.
+
+\begin{table}[t]
+\caption{Same harness, two models: U74 cycles per call (llvm-mca, as measured by each run) of the best rewrite against clang 15 \code{-O3}, and its proof. T\ref{thm:bv}: Lean through the driver; S: Lean, with a proof script written by the model; Tot./Part.: total or partial equivalence through the path checker. Min.: wall-clock minutes.}
+\label{tab:models}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrrlrlr@{}}
+\toprule
+ & clang & \multicolumn{2}{c}{\code{gpt-6.2-sol}} & \multicolumn{2}{c}{Sonnet 5.5} & Min.\\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+Kernel & 15 & U74 & proof & U74 & proof & \\
+\midrule
+requantize & 20--22 & 13.0 & T\ref{thm:bv} & 12--13 & T\ref{thm:bv} & 19/14\\
+\code{RDivByPOT} & 7.0 & 5.0 & T\ref{thm:bv} & 5.0 & T\ref{thm:bv} & 10/8\\
+\code{fix16\_mul} & 8--9 & 7.0 & T\ref{thm:bv} & 9.0$^a$ & T\ref{thm:bv} & 13/9\\
+\code{fix16\_sadd} & 10.0 & 4.0 & S & 4.0 & T\ref{thm:bv} & 17/3\\
+\code{fix16\_lerp16} & 9.0 & 5.0 & S & 7.0$^b$ & S & 14/8\\
+\code{dsps\_dp\_s8}$^c$ & 585 & $-36\%$ & Tot. & $-26\%$ & Part. & 14/20\\
+\bottomrule
+\end{tabular}\\[2pt]
+\raggedright\scriptsize $^a$ Fewer static instructions than clang; no gain on the executed path. $^b$ One cycle slower than clang on the out-of-order models. $^c$ Length 128 for \code{gpt-6.2-sol}; loop body for Sonnet, whose faster restructured loops are unverified.
+\end{table}
+
 \paragraph{Preconditions matter.} Both checkers reject rewrites that are correct only under the contract when the contract is missing: for \code{RoundingDivideByPOT}'s rotate rewrite without the exponent range, the Rust checker answers ``not shown equal'' and \code{bv\_decide} finds a counterexample, so there is no theorem; and the Rust checker rejects both \code{fix16\_sadd} rewrites without sign extension, with the input $a_0=2^{32}$, $a_1=0$, on which the original returns $0$, the clamp $2^{31}-1$, and the early return $-2^{31}$.
 
 \paragraph{Speed.} On Fiat-Crypto the Rust verdict takes 0.01\,s for pairs that need no rules and 0.22\,s for the \code{sh13} family, most of it the SMT check of the lemmas at load time; the whole regression set of 17 pairs runs in 6.4\,s including assembling and linking. Branchy kernels are slower in Rust, 1--60\,s, since the merged conditionals go to the solvers; their Lean proofs through Theorem~\ref{thm:bv} take 1.6--24\,s after start-up, dominated by the \code{bv\_decide} goals. The Lean side adds about 10\,s of start-up per pair; for lemmas without a named proof, each \code{bv\_decide} or \code{omega} attempt is its own capped job, so that \code{sh13} with no named proofs took 24\,s and left two open slots. For loops the Rust checker gives no verdict, and the path checker's 25--28\,s per ESP-DSP pair is the only check.
@@ -713,7 +737,7 @@ ESP-DSP \code{dsps\_dp\_s8} & clang 15 \code{-O3} & 590 & 585.0 & 147.6 & 698.0 
 \item \emph{Paths.} Theorem~\ref{thm:bv} enumerates paths, so its goals grow with the product of the two sides' path counts; it suits small kernels, not long branchy code, for which block-level path certificates (Section~\ref{sec:paths}) remain.
 \item \emph{Trust.} The checks are evaluated natively, so the theorems trust the Lean compiler in addition to the kernel; kernel-only checks at Fiat-Crypto's size are future work. The SMT sweep has no Lean counterpart.
 \item \emph{Cost model.} Cycle counts come from llvm-mca models, not hardware; the X60 results in particular depend on the model's in-order write-back rule. Branchy kernels are compared on one path each, with no workload mix.
-\item \emph{The optimizers.} We report what two LLM setups produced on a small set of kernels, not a controlled comparison of models; the Codex runs were limited to 30 minutes per kernel.
+\item \emph{The optimizers.} The Curve25519 rewrites come from interactive sessions, not a protocol. The two-model comparison uses the same harness, brief, sources, and 30-minute limit, but covers only six kernels with one run each, and the models ran with different versions of \sys's tools and different concurrency; it shows what each model produced, not which model is better.
 \end{itemize}
 
 %======================================================================
