@@ -1,8 +1,4 @@
----
-title: "Let AI Optimize Machine Code Beyond -O3, with Equivalence Proved in Lean 4"
-published: false
-tags: lean4, formalverification, riscv, compilers
----
+# Let AI Optimize Machine Code Beyond -O3, with Equivalence Proved in Lean 4
 
 What if an AI agent could take a binary that `clang -O3` already optimized, make it faster, and hand you a Lean 4 theorem saying the new code computes the same thing as the old one?
 
@@ -14,9 +10,7 @@ That is why hand-written assembly survives in cryptography, DSP and embedded ML.
 
 AI agents change that equation. An agent can propose instruction sequences, measure them and iterate, and it does not need a high-level language as its interface. **Machine code itself becomes a practical optimization target.**
 
-However, there is an obvious problem. A rewrite that passes a million random tests can still be wrong on one input in {% katex inline %} 2^{64} {% endkatex %}. How do we trust it?
-
-{% embed https://github.com/h5i-dev/NoCompiler %}
+However, there is an obvious problem. A rewrite that passes a million random tests can still be wrong on one input in $`2^{64}`$. How do we trust it?
 
 [NoCompiler](https://github.com/h5i-dev/NoCompiler) is an open-source typed RISC-V assembly framework whose type system is proved sound in Lean 4. On top of its memory-safety checker, it now has a **relational checker**: it proves that two machine-code functions, the compiler's and the agent's, are equivalent.
 
@@ -40,37 +34,37 @@ In this article I'll walk through what "equivalent" means for machine code, how 
 
 NoCompiler reuses the RISC-V semantics of its memory-safety proof. A machine state is
 
-{% katex %}
+```math
 s = (pc, R, M, E, X)
-{% endkatex %}
+```
 
-with registers {% katex inline %} R {% endkatex %}, byte memory {% katex inline %} M {% endkatex %}, an event trace {% katex inline %} E {% endkatex %} and an exit status {% katex inline %} X {% endkatex %}. A function occupies a code region {% katex inline %} D {% endkatex %}, and a state is *final* when it has left that region (the function returned) or the process exited:
+with registers $`R`$, byte memory $`M`$, an event trace $`E`$ and an exit status $`X`$. A function occupies a code region $`D`$, and a state is *final* when it has left that region (the function returned) or the process exited:
 
-{% katex %}
+```math
 \mathrm{Final}_D(s) \iff s.pc \notin D \;\lor\; s.X \neq \mathrm{none}
-{% endkatex %}
+```
 
-A finished run {% katex inline %} \mathrm{Run}(c, D, s, s') {% endkatex %} is the least relation where a final state runs to itself, and a state inside {% katex inline %} D {% endkatex %} that steps to {% katex inline %} s_1 {% endkatex %} runs wherever {% katex inline %} s_1 {% endkatex %} runs:
+A finished run $`\mathrm{Run}(c, D, s, s')`$ is the least relation where a final state runs to itself, and a state inside $`D`$ that steps to $`s_1`$ runs wherever $`s_1`$ runs:
 
-{% katex %}
+```math
 \frac{\mathrm{Final}_D(s)}{\mathrm{Run}(c,D,s,s)}
 \qquad
 \frac{s.pc \in D \quad \mathrm{Step}(c,\top,s,s_1) \quad \mathrm{Run}(c,D,s_1,s')}{\mathrm{Run}(c,D,s,s')}
-{% endkatex %}
+```
 
 Note what is *not* here: no termination requirement and no memory permission. Those are the type checker's job (Section 2.4).
 
 ### 2.2. What the Caller Can Observe
 
-Two functions are interchangeable if no caller can tell them apart. An observation {% katex inline %} o = (\mathit{outs}, \mathit{zone}) {% endkatex %} names the result registers (e.g. `a0`) and how many stack bytes below the entry `sp` are scratch. Writing {% katex inline %} S_z(s_0) {% endkatex %} for those {% katex inline %} z {% endkatex %} bytes:
+Two functions are interchangeable if no caller can tell them apart. An observation $`o = (\mathit{outs}, \mathit{zone})`$ names the result registers (e.g. `a0`) and how many stack bytes below the entry `sp` are scratch. Writing $`S_z(s_0)`$ for those $`z`$ bytes:
 
-{% katex %}
+```math
 \begin{aligned}
 \mathrm{ObsEq}_o(s_0, s_L, s_R) \iff\ & s_L.pc = s_R.pc \;\land\; s_L.X = s_R.X \;\land\; s_L.E = s_R.E \\
 &\land\ \forall r \in o.\mathit{outs}.\ s_L.R(r) = s_R.R(r) \\
 &\land\ \forall x \notin S_{o.\mathit{zone}}(s_0).\ s_L.M(x) = s_R.M(x)
 \end{aligned}
-{% endkatex %}
+```
 
 Everything else may differ: scratch registers, dead stack frames, and of course the number of instructions executed. That last freedom is the whole point.
 
@@ -78,14 +72,14 @@ Everything else may differ: scratch registers, dead stack frames, and of course 
 
 Now the statement itself. Both functions start from **the same state**, with only the program counter changed, which is exactly what replacing one function with the other at a call site means:
 
-{% katex %}
+```math
 \begin{aligned}
 \mathrm{PE}(c_L, c_R, \mathrm{Pre}, o) \iff\ \forall s\, s_L\, s_R.\ & s.pc = e_L \land \mathrm{RelEntry}(s) \land \mathrm{Pre}(s) \\
 &\land \mathrm{Run}(c_L, D_L, s, s_L) \\
 &\land \mathrm{Run}(c_R, D_R, s[pc := e_R], s_R) \\
 &\Rightarrow \mathrm{ObsEq}_o(s, s_L, s_R)
 \end{aligned}
-{% endkatex %}
+```
 
 ```mermaid
 graph TD
@@ -99,13 +93,13 @@ This is in Lean as `PartialEquiv` in `lean/NoCompiler/Rel/Spec.lean`, next to th
 
 ### 2.4. From Partial to Total: Reusing the Type Checker
 
-Partial equivalence says nothing about runs that never finish. An AI-generated version could loop forever while scribbling over memory it does not own, and {% katex inline %} \mathrm{PE} {% endkatex %} would hold vacuously.
+Partial equivalence says nothing about runs that never finish. An AI-generated version could loop forever while scribbling over memory it does not own, and $`\mathrm{PE}`$ would hold vacuously.
 
 So the relational checker deliberately does not reason about termination or faults. NoCompiler's type checker already proves, for each function separately, a property `Meets`: the function terminates, never faults, touches only its capabilities and its stack, and returns as its signature says. Combining the two:
 
-{% katex %}
+```math
 \mathrm{Meets}(c_L) \;\land\; \mathrm{Meets}(c_R) \;\land\; \mathrm{PE}(c_L, c_R, \mathrm{Pre}, o) \;\Rightarrow\; \text{total equivalence}
-{% endkatex %}
+```
 
 That is, from every admitted entry state both runs exist, both meet their specifications, and any two of them are observably equal (`Rel.equiv_of_meets`).
 
@@ -120,20 +114,20 @@ One more guard: a rewrite cannot "prove" itself equivalent by quietly demanding 
 
 ## 3. Preconditions: Where `-O3` Leaves Room
 
-Most of the interesting rewrites are only correct under facts the compiler could not exploit. NoCompiler makes those facts explicit. For a register {% katex inline %} r {% endkatex %}:
+Most of the interesting rewrites are only correct under facts the compiler could not exploit. NoCompiler makes those facts explicit. For a register $`r`$:
 
-{% katex %}
+```math
 \begin{aligned}
 \mathrm{Sext}_r(s) &\iff s.R(r) = \mathrm{sext}(s.R(r)) \\
 \mathrm{InRange}_{r,l,u}(s) &\iff l \le \mathrm{toInt}(s.R(r)) \le u
 \end{aligned}
-{% endkatex %}
+```
 
 The first says an `int` argument arrives sign-extended, as the RV64 LP64 calling convention guarantees. Buffers become pairwise-disjoint regions and bounded input words:
 
-{% katex %}
+```math
 \mathrm{RegionsOk}_G(s) \iff \forall i \neq j.\ g_i(s) \cap g_j(s) = \emptyset
-{% endkatex %}
+```
 
 The Rust front end derives these from the original function's signature, the same one the memory-safety checker reads.
 
@@ -181,9 +175,9 @@ MultiplyByQuantizedMultiplier:
 
 It computes the first rounding as an arithmetic shift of a biased product, clamps the single overflow case with `min`, and folds the second rounding into `sh1add` and `sra`. Notice `mul a0, a0, a1`: it multiplies `a1` **without sign-extending it first**. That is only correct because of the calling convention. So the precondition is
 
-{% katex %}
+```math
 \mathrm{Pre} = \mathrm{Sext}_{a_0} \land \mathrm{Sext}_{a_1} \land \mathrm{Sext}_{a_2} \land \mathrm{InRange}_{a_2,-31,31}
-{% endkatex %}
+```
 
 and the command is:
 
@@ -200,7 +194,7 @@ nocompiler equiv prove requant_O3.s:MultiplyByQuantizedMultiplier \
 Proving equivalence of arbitrary machine code is undecidable, and asking an SMT solver about a whole optimized function usually times out. NoCompiler splits the work the same way its type checker does:
 
 - **Untrusted, fast.** A Rust tool (`nocompiler-rel`) executes both functions symbolically, normalizes the arithmetic, sweeps with SMT solvers and proposes a *certificate*. It gives a verdict in 0.01–60 s, fast enough to sit inside the agent's loop.
-- **Trusted, small.** Each Lean checker is a Boolean function proved to imply {% katex inline %} \mathrm{PE} {% endkatex %}. Evaluating it on the two images *is* the proof.
+- **Trusted, small.** Each Lean checker is a Boolean function proved to imply $`\mathrm{PE}`$. Evaluating it on the two images *is* the proof.
 
 ```mermaid
 graph TD
@@ -214,23 +208,23 @@ The SMT solvers only search. No theorem depends on them.
 
 ### 4.2. Branchy Code: Path Pairs and Bit-Vectors
 
-For small loop-free kernels like the requantization, Lean enumerates the paths of each side with a symbolic explorer proved sound (`explore_sound`). Each finished path yields a pair {% katex inline %} (t, P) {% endkatex %}: the terms of the observed registers and the path condition, both over the entry registers.
+For small loop-free kernels like the requantization, Lean enumerates the paths of each side with a symbolic explorer proved sound (`explore_sound`). Each finished path yields a pair $`(t, P)`$: the terms of the observed registers and the path condition, both over the entry registers.
 
-The two sides agree if, whenever a path on the left and a path on the right are both taken from the same admissible entry state {% katex inline %} s {% endkatex %} (environment {% katex inline %} \rho_s {% endkatex %}), they compute the same results:
+The two sides agree if, whenever a path on the left and a path on the right are both taken from the same admissible entry state $`s`$ (environment $`\rho_s`$), they compute the same results:
 
-{% katex %}
+```math
 \begin{aligned}
 \mathrm{Agree}(\mathrm{Pre}, O_L, O_R) \iff\ & \forall s.\ \mathrm{Pre}(s) \Rightarrow
 \forall (t_L, P_L) \in O_L,\ (t_R, P_R) \in O_R. \\
 &\ P_L(\rho_s) \land P_R(\rho_s) \Rightarrow t_L(\rho_s) = t_R(\rho_s)
 \end{aligned}
-{% endkatex %}
+```
 
 The theorem `bv_equiv` then says:
 
-{% katex %}
+```math
 \mathrm{Agree}(\mathrm{Pre}, O_L, O_R) \;\Rightarrow\; \mathrm{PE}(c_L, c_R, \mathrm{Pre}, (\mathit{outs}, 0))
-{% endkatex %}
+```
 
 Each path pair becomes one small bit-vector goal (`pair_i_j`), closed by `bv_decide`, instead of one big query about the whole function.
 
@@ -240,11 +234,11 @@ For loops, a certificate pairs *cut points* on both sides, each with a relationa
 
 The checker walks the product program segment by segment and the soundness theorem is
 
-{% katex %}
+```math
 \mathrm{check}(c_L, c_R, X) = \mathit{true} \;\Rightarrow\; \mathrm{PE}(c_L, c_R, X.\mathrm{Pre}, X.\mathit{obs})
-{% endkatex %}
+```
 
-The certificate {% katex inline %} X {% endkatex %} is untrusted. The Rust tool infers it by running both functions on shared random inputs, solving for affine relations over {% katex inline %} \mathbb{Z}/2^{64} {% endkatex %}, and letting Lean prune the facts that are not inductive.
+The certificate $`X`$ is untrusted. The Rust tool infers it by running both functions on shared random inputs, solving for affine relations over $`\mathbb{Z}/2^{64}`$, and letting Lean prune the facts that are not inductive.
 
 ### 4.4. Bit-Split Arithmetic and Rewrite Lemmas
 
@@ -295,13 +289,13 @@ A few things stand out:
 
 ### 5.3. What Happens When the Rewrite Is Wrong?
 
-`gpt-6.2-sol`'s fastest `fix16_lerp16` multiplies the endpoint difference by {% katex inline %} f \ll 48 {% endkatex %} and reads the result from `mulhu`. That is correct only for a fraction {% katex inline %} f < 2^{16} {% endkatex %}. Without that precondition the Rust checker immediately returns a counterexample:
+`gpt-6.2-sol`'s fastest `fix16_lerp16` multiplies the endpoint difference by $`f \ll 48`$ and reads the result from `mulhu`. That is correct only for a fraction $`f < 2^{16}`$. Without that precondition the Rust checker immediately returns a counterexample:
 
-{% katex %}
+```math
 a = 0,\quad b = 1,\quad f = 2^{16} \quad\Rightarrow\quad \text{original} = 1,\ \ \text{rewrite} = 0
-{% endkatex %}
+```
 
-The rewrite's Lean theorem carries {% katex inline %} f < 2^{16} {% endkatex %} as a precondition, so it is a true statement about a narrower contract, and you can see exactly what that contract is. This is the loop the agent lives in: propose, get a counterexample, fix or narrow, and only accepted rewrites become theorems.
+The rewrite's Lean theorem carries $`f < 2^{16}`$ as a precondition, so it is a true statement about a narrower contract, and you can see exactly what that contract is. This is the loop the agent lives in: propose, get a counterexample, fix or narrow, and only accepted rewrites become theorems.
 
 ## 6. What Is Trusted, and What Is Not Yet Done
 
