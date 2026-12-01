@@ -485,6 +485,10 @@ code.o3 { font-family: var(--mono); font-size: .82em; letter-spacing: -.04em; co
 .bib pre { padding: 16px 20px 18px; font-family: var(--mono); font-size: 12px; line-height: 1.65; color: color-mix(in srgb, var(--ink) 70%, transparent); overflow-x: auto; }
 .bib-copy { margin-left: auto; padding: 0; border: 0; background: none; cursor: pointer; font-family: var(--mono); font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--faint); }
 .bib-copy:hover { color: var(--ink); }
+.bib-tab { height: 100%; padding: 0 2px; border: 0; border-bottom: 1px solid transparent; margin-bottom: -1px; background: none; cursor: pointer; font-family: var(--mono); font-size: 11px; color: var(--faint); }
+.bib-tab:hover { color: var(--dim); }
+.bib-tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
+.bib pre[hidden] { display: none; }
 .research { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 40px; margin-top: 40px; align-items: start; }
 .paper h4 code { font-size: .9em; }
 
@@ -861,16 +865,15 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
       </a>
     </div>
     <figure class="bib" aria-label="BibTeX citation">
-      <div class="pair-hd"><b>BIBTEX</b>cite NoCompiler<button class="bib-copy" type="button">copy</button></div>
-<pre id="bibtex">@misc{takahashi2026nocompiler_memory,
+      <div class="pair-hd" role="tablist"><b>BIBTEX</b><button class="bib-tab" type="button" role="tab" id="bib-tab-mem" aria-controls="bib-mem" aria-selected="true">memory safety</button><button class="bib-tab" type="button" role="tab" id="bib-tab-eq" aria-controls="bib-eq" aria-selected="false" tabindex="-1">binary equivalence</button><button class="bib-copy" type="button">copy</button></div>
+<pre id="bib-mem" role="tabpanel" aria-labelledby="bib-tab-mem">@misc{takahashi2026nocompiler_memory,
   title  = {Not Only Compilers, But Also {LLMs}: Typed {RISC-V} Assembly with Memory Safety Proved in {Lean 4}},
   author = {Takahashi, Hideaki},
   year   = {2026},
   url    = {https://nocompiler.dev/paper/nocompiler-memory-paper.pdf},
   note   = {Preprint}
-}
-
-@misc{takahashi2026nocompiler_equivalence,
+}</pre>
+<pre id="bib-eq" role="tabpanel" aria-labelledby="bib-tab-eq" hidden>@misc{takahashi2026nocompiler_equivalence,
   title  = {Not Only Compilers, But Also {LLMs}: Optimizing Machine Code Beyond {-O3}, with Equivalence Proved in {Lean 4}},
   author = {Takahashi, Hideaki},
   year   = {2026},
@@ -969,9 +972,25 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
     a.addEventListener('click', function () { sheet.classList.remove('open'); menu.setAttribute('aria-expanded', 'false'); });
   });
 
+  var bibTabs = document.querySelectorAll('.bib-tab');
+  bibTabs.forEach(function (t, i) {
+    t.addEventListener('click', function () {
+      bibTabs.forEach(function (u) {
+        var on = u === t;
+        u.setAttribute('aria-selected', on);
+        u.tabIndex = on ? 0 : -1;
+        document.getElementById(u.getAttribute('aria-controls')).hidden = !on;
+      });
+    });
+    t.addEventListener('keydown', function (e) {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      var n = bibTabs[(i + (e.key === 'ArrowRight' ? 1 : bibTabs.length - 1)) % bibTabs.length];
+      n.click(); n.focus();
+    });
+  });
   var bibBtn = document.querySelector('.bib-copy');
   if (bibBtn) bibBtn.addEventListener('click', function () {
-    if (navigator.clipboard) navigator.clipboard.writeText(document.getElementById('bibtex').textContent).then(function () {
+    if (navigator.clipboard) navigator.clipboard.writeText(document.querySelector('.bib pre:not([hidden])').textContent).then(function () {
       bibBtn.textContent = 'copied'; setTimeout(function () { bibBtn.textContent = 'copy'; }, 1400);
     }, function () {});
   });
