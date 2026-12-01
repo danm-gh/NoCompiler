@@ -102,11 +102,26 @@ NoCompiler is licensed under the Apache License 2.0. See [LICENSE](./LICENSE).
 
 If you find NoCompiler useful in your research, please cite:
 
+1. Memory Safety Paper
+
 ```bibtex
-@misc{takahashi2026nocompiler,
-  title  = {NoCompiler: Formally Verified Typed Assembly for RISC-V},
+@misc{takahashi2026nocompiler_memory,
+  title  = {Not Only Compilers, But Also {LLMs}: Typed {RISC-V} Assembly with Memory Safety Proved in {Lean 4}},
   author = {Takahashi, Hideaki},
   year   = {2026},
-  url    = {https://github.com/h5i-dev/NoCompiler}
+  url    = {https://nocompiler.dev/nocompiler-memory-paper.pdf},
+  note   = {Preprint}
+}
+```
+
+2. Functional Equivalence Paper
+
+```bibtex
+@misc{takahashi2026nocompiler_equivalence,
+  title  = {Not Only Compilers, But Also {LLMs}: Optimizing Machine Code Beyond {-O3}, with Equivalence Proved in {Lean 4}},
+  author = {Takahashi, Hideaki},
+  year   = {2026},
+  url    = {https://nocompiler.dev/nocompiler-equivalence-paper.pdf},
+  note   = {Preprint}
 }
 ```
