@@ -43,62 +43,67 @@ sum:
 	ret
 ```
 
-## 1. Type Checker
+## 1. `nocompiler` CLI
 
-We provide the fast Rust checker, and the formally verified Lean checker.
-
-**a. Rust checker** (fast; trusted, not verified):
+### 1.1. Install
 
 ```sh
-cargo build --release -p nocompiler-cli     # target/release/nocompiler
+cargo build --release -p nocompiler-cli
+export PATH="$PWD/target/release:$PATH"
+```
+
+### 1.2 Memory Safety Verification
+
+NoCompiler provides two checkers for typed RISC-V assembly: a fast Rust checker and a formally verified Lean checker.
+
+**Rust checker** (fast, unverified)
+
+```sh
 nocompiler safe check examples/typed/sum.s
-# `nocompiler safe link A.s B.s …` checks a whole program.
-# sum: checked (9 queries, 439 µs)
-# sum2: checked (7 queries, 205 µs)
-# _start: checked (6 queries, 238 µs)
+nocompiler safe link A.s B.s
 ```
 
-**b. Lean checker** (formally verified):
+**Lean checker** (formally verified)
 
 ```sh
-(cd lean && lake build NoCompiler)        # once: the library and the proofs (a few minutes)
-python3 lean/scripts/kernelcheck.py --checker target/release/nocompiler-typed examples/typed/sum.s
-# {"function": "sum", "result": "proved", "seconds": 9.5, "axioms": ["propext", "Classical.choice", "Quot.sound"], ...}
+(cd lean && lake build NoCompiler)
+python3 lean/scripts/kernelcheck.py \
+  --checker target/release/nocompiler-typed examples/typed/sum.s
 ```
 
-**c. Relational checker** (formally verified): proves that a rewrite of a function, by a compiler, a superoptimizer or an LLM, computes the same as the original machine code.
+[Paper](https://nocompiler.dev/nocompiler-memory-paper.pdf) | [musl Case Study](docs/typed/musl-trial.md)
+
+## 1.3. Functional Equivalence Verification
+
+NoCompiler verifies that machine-code transformations preserve program behavior, enabling AI-driven binary optimization without trusting the optimizer.
 
 ```sh
-nocompiler verify examples/rel/sum.s examples/rel/sum_endptr.s     # run inside this checkout (uses lean/)
-# safe and equivalent: a Lean theorem (total: both functions terminate, are memory safe, and agree)
+nocompiler verify examples/rel/sum.s examples/rel/sum_endptr.s
 ```
 
-See [docs/typed/relational.md](docs/typed/relational.md) and the short paper [docs/nocompiler-equivalence-paper.pdf](docs/nocompiler-equivalence-paper.pdf).
+[Paper](https://nocompiler.dev/nocompiler-equivalence-paper.pdf) | [Documentation](docs/typed/relational.md)
 
-More: [docs/typed/rust-checker.md](docs/typed/rust-checker.md), [docs/typed/lean-checker.md](docs/typed/lean-checker.md), the musl trial in [docs/typed/musl-trial.md](docs/typed/musl-trial.md).
+### 1.4 Binary Analysis Toolkit
 
-## 2. Binary analysis toolkit
-
-This project originally started as a disassembler and decompiler, and it still includes a comprehensive binary analysis toolkit featuring ELF, PE/COFF, and Mach-O loaders, x86-64 and AArch64 decoders, a SLEIGH runtime with RISC-V RV64 support, an intermediate representation (IR) with lifters, function and control flow graph (CFG) recovery, a C decompiler, and a binary differ.
+NoCompiler also provides a binary analysis toolkit supporting ELF, PE/COFF, and Mach-O binaries, with disassembly, decompilation, function and CFG recovery, IR lifting, and binary differencing.
 
 ```sh
-cargo build --release -p nocompiler-cli     # target/release/nocompiler
 nocompiler funcs /bin/ls
 nocompiler decompile <binary> <symbol|address|all>
 nocompiler diff /bin/true /bin/false
 ```
 
-## 3. Trust
+## 2. Trust
 
 - Trusted: the Lean kernel, the RISC-V semantics in [lean/NoCompiler](lean/NoCompiler), the definition of ⟦σ⟧, the unsafe contracts you assume, and for now the Rust checker.
 - Not trusted: compilers, the assembler, annotation writers, tactics, proof authors.
 - The semantics are tested against llvm-mc, qemu and Sail. They are not proved equal to Sail.
 
-## 4. License
+## 3. License
 
 NoCompiler is licensed under the Apache License 2.0. See [LICENSE](./LICENSE).
 
-## 5. Citation
+## 4. Citation
 
 If you find NoCompiler useful in your research, please cite:
 
