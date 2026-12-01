@@ -95,10 +95,6 @@ nocompiler diff /bin/true /bin/false
 
 ## 4. Citation
 
-If you find NoCompiler useful in your research, please cite:
-
-## Citation
-
 Hideaki Takahashi. 2026. *Not Only Compilers, But Also LLMs: Typed RISC-V Assembly with Memory Safety Proved in Lean 4*. Preprint. https://nocompiler.dev/paper/nocompiler-memory-paper.pdf
 
 <details>
