@@ -402,9 +402,9 @@ body > section#hero { padding: 60px var(--gut) 52px; }
 .eq { position: relative; z-index: 1; display: grid; place-items: center; width: 48px; height: 48px; border: 1px solid var(--green); background: var(--bg); color: var(--green); font-size: 24px; line-height: 1; }
 .eq-lbl { position: relative; z-index: 1; padding: 0 6px; background: var(--bg); font-family: var(--mono); font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--green); text-align: center; line-height: 1.5; }
 
-/* results: three cells, the number is the headline */
+/* results: four cells, the number is the headline */
 code.o3 { font-family: var(--mono); font-size: .82em; letter-spacing: -.04em; color: var(--spot); }
-.results { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 44px; border: 1px solid var(--line2); }
+.results { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 44px; border: 1px solid var(--line2); }
 .result { display: flex; flex-direction: column; padding: 26px 24px 26px; border-right: 1px solid var(--line2); min-width: 0; }
 .result:last-child { border-right: 0; }
 .result h4 { margin-top: 10px; font-family: var(--disp); font-size: 18px; font-weight: 600; color: var(--ink); }
@@ -482,6 +482,10 @@ code.o3 { font-family: var(--mono); font-size: .82em; letter-spacing: -.04em; co
 .research { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 40px; margin-top: 40px; align-items: start; }
 .paper h4 code { font-size: .9em; }
 
+@media (max-width: 1100px) {
+  .result:nth-child(2) { border-right: 0; }
+  .result:nth-child(-n + 2) { border-bottom: 1px solid var(--line2); }
+}
 @media (max-width: 900px) {
   body > section { padding: 56px var(--gut) 60px; }
   .research { grid-template-columns: minmax(0, 1fr); }
@@ -741,6 +745,12 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
   <div class="sub-block" id="results">
     <p class="section-sub">Benchmarks on real-world binaries, optimized directly by AI agents after <code>-O3</code> compilation. <a href="https://nocompiler.dev/nocompiler-equivalence-paper.pdf">Read the paper &rarr;</a></p>
   <div class="results">
+    <div class="result">
+      <span class="card-kicker">Cryptography</span>
+      <h4>Fiat-Crypto</h4>
+      <b class="big">21.2<small>%</small></b>
+      <span class="big-lbl">fewer cycles than the best compiler output</span>
+    </div>
     <div class="result">
       <span class="card-kicker">Embedded ML</span>
       <h4>TensorFlow Lite Micro</h4>
