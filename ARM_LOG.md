@@ -202,6 +202,39 @@ Rust:
   型が前の点の事実を全部持つ (点の型の大きさが O(N)、全体で O(N²))。改善候補: 使わない事実を辿り着いた点で落とす
   (レコード側の最小化。Lean の検査は変えずにレコードを小さくできる)。
 
+- 2026-12-01: **32 ビット形 (監査 A-1) と拡張索引ロード (監査 A-2)** (コミット cf2d8bd)。
+  - 32 ビット形: `w` レジスタの add/sub/adds/subs/cmp/cmn/neg (即値と lsl シフト)、mov、cbz/cbnz。結果は新変数 x で
+    `0 ≤ x < 2^32 ∧ 2^32 ∣ e − x` (`write32`、e は 64 ビットの和・差)。フラグは `Flags.w32` を持ち、`Flags.modulus` は
+    2^32 か 2^64、`flagsOf` が AddWithCarry32/64 を選ぶ。条件の証明 (`Sound/Cond.lean`) は幅に依らない `flag_core` に
+    書き直した。`urepT`/`srepT` は幅を引数に取り、事実の有無に関係なく常に x, x+1 を導入する (Rust と番号を合わせるため)。
+  - 拡張索引 `[xn, wm, uxtw #k]` / `[xn, wm, sxtw #k]`: `ldrAddr S y` が索引の下位語を表す新変数 y = `freshAt S` を導入し、
+    事実 `0 ≤ y < 2^32` (sxtw は `−2^31 ≤ y < 2^31`) と `2^32 ∣ i − y` を返す。`succs` はその事実を足した S1 で
+    ケイパビリティを確かめ、ロード値は `freshAt S1`。健全性 (`Sound/Load.lean`): 索引の値で `ι` を 1 回、ロード値で
+    もう 1 回更新する。書き戻しの型は基底レジスタの型だけで決まる (`ldrAddr_wb`) ので、y とロード値の変数が
+    同じかどうかの場合分けは要らない。`[xn, xm, sxtx/uxtx #k]` は 64 ビット索引 (lsl と同じ) として扱う。
+  - Rust: `Addr::RegW(base, ix, ext, k)`、`fresh_at` の呼び順と事実の順を Lean と同じにした。
+  - コーパス (clang 15 -O1; -O2 も同じ出力): o1_usum, o1_count_nz, o1_bump (32 ビット)、o1_clamp_idx (`cmp w2, w1; b.hs`
+    と `uxtw #2`)、o1_get_sxtw (`sxtw #3`、事前条件 `n ≤ 2^31`)。否定例: neg_usum_short, neg_usum_highword,
+    neg_bump_wrong, neg_bump_wrap, neg_clamp_idx_hi (b.hi), neg_clamp_idx_x64 (64 ビット比較で 32 ビット索引),
+    neg_get_sxtw_big (`n ≤ 2^31` なし: i = 2^31 が負に符号拡張される)。合計: 受理 13 (全て `a64_lean.rs` で kernel 証明、
+    o1_clamp_idx は `--certs` でも)、拒否 18。
+  - 確認: `lake build` (397 ジョブ) 成功、`cargo test --release -p nocompiler-typed` 全 green、clippy 警告なし、
+    `grep sorry|native_decide|axiom` は A64/Core でなし。
+  - 既知の不一致 (健全側): Lean の `write32` は書き込み先が xzr (`cmp w…`) でも事実を足し、Rust は足さない。Rust の方が
+    弱いだけなので辺検査は通る。
+
+### 3.0 監査メモ (`.kiro/arm-audit-vs-riscv.md`) の事実確認 (2026-12-01)
+
+サイズ (A64 2535 行, Core 223, Typed 14840, Rel 10203, Rust a64 2494, check.rs 1040 対 4134) は正しい。誤り・古い項目:
+- E-24 は誤り: `lean/TypedTests` は A64Sum を含めて全部で 15 ファイル (RISC-V が 18 ではない)。
+- B-16 は古い: `docs/typed/syntax.md` (Targets 節), `docs/typed/musl-trial.md`, toolkit の文書, `README.md` に aarch64 の
+  記述がある。
+- D-19: `--certs` は 9bed983 で対応済み。
+- E-23: 受理 8 / 拒否 11 は cf2d8bd 以前の数。今は 13 / 18。
+正しいと確かめた項目: B-12 (SVC は `A64.exec = execInstWithSvc id` で環境フックなし)、B-14 (上流の `execLdr`/`execStr`
+は sp のアラインメントだけ検査し、`MemWidth.isAligned` は atomics/ldar/排他命令だけ)、A-6 (`InstrOk` は `.str` を許すが
+`succs` に規則がない)、D-22 (AArch64 の例は `a64_lean.rs` と `corpus.rs` だけ)、E-26 (`examples/musl/a64l.s` は C の `a64l`)。
+
 ### 3.1 overfit 監査 (2026-12-01, コミット a94a9df 時点の A64/Check.lean)
 
 example 名や sum 固有の定数は無い。ただし命令の形が狭く、sum で使う形だけ受理していた:
@@ -216,8 +249,11 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 
 1. (済) 純粋なデータ処理命令の一般規則。残り: 線形に追える形の正確化 (lsl 即値 = ubfm、mul 定数など)。
 2. (済) `subs`/`cmp` のフラグに対する全条件。残り: `adds`/`cmn` 後の符号付き・符号なし条件、tbz/tbnz。
-3. 32 ビット形 (`w` レジスタ): 結果は 2^32 未満で、追える場合は 2^32 を法として合同。
-4. (済) 幅の狭いロードとレジスタオフセット。残り: 符号拡張値の範囲、32 ビット拡張索引、バイトフィールド (`u8(e)`)。
+3. (済, cf2d8bd) 32 ビット形 (`w` レジスタ): 結果は 2^32 未満で、2^32 を法として合同。
+4. (済) 幅の狭いロードとレジスタオフセット、(済, cf2d8bd) 32 ビット拡張索引。残り: 符号拡張値の範囲、バイトフィールド (`u8(e)`)。
+
+以後は監査メモの推奨順: A-3 (movn/movk, ubfm の lsl/lsr/ubfx, 定数乗算) → A-4 (tbz/tbnz, adds/cmn 後の条件) →
+A-5 (adrp の静的データ) → A-6〜8 (ストア, フレーム, 呼び出し) → D/E (ツールと試験) → C (等価性, 設計 9) → 残り。
 5. ストア (rw ケイパビリティ)、フレーム (sp の上下と退避スロット)、呼び出し (bl と呼び出し先の契約)、入れ子ループ。
    いずれも Holds の「メモリ不変」を外す必要があり、RISC-V の Inv と同じ形 (ケイパビリティごとの状態) に寄せる。
 6. 証明書モード (`certs := .table`) と `--certs` (大きな関数で kernel の探索を避ける)。
@@ -225,7 +261,7 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 
 ## 3.3 再開の手順 (セッションが切れたらここから)
 
-- ブランチ `support-arm` (main から 19 コミット先行、未 push)。作業ツリーは clean (`.kiro/` は未追跡のまま)。
+- ブランチ `support-arm` (main から 24 コミット先行、未 push)。作業ツリーは clean (`.kiro/` は未追跡のまま)。
 - 確認コマンド:
   - `(cd lean && lake build)` (既定ターゲット。AArch64 部分は `NoCompiler.A64.*`, `Core.*`, `TypedTests.A64Sum`)
   - `CARGO_BUILD_JOBS=4 cargo test --release -p nocompiler-typed` (`corpus.rs` が `tests/typed/corpus/a64/` も検査、
