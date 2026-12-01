@@ -150,6 +150,24 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
       · intro hle
         obtain ⟨K, hK, hh, hin, h0, hlt⟩ := hback hnp k rfl hle
         exact ⟨K, hK, hh, hin, by rw [← hm K hK]; exact h0, by rw [← hm K hK]; exact hlt⟩
+    · -- a register call
+      rename_i rn
+      obtain ⟨g, S', Dg, a, t, hgp, hedge, hstep, hrun⟩ :=
+        blr_parts C h hpc (caps_sep hst hpre hι) he.sp hcall hi' hi0
+      have hg : g.isPartial = false := by rw [hnp] at hgp; simpa using hgp
+      refine .step hd ⟨_, hstep⟩ (fun s' hs' => ?_)
+      rw [step_det hi' hs']
+      refine Core.Reach.mono (fun s2 ⟨hpc2, ι2, h2, hlow⟩ => ?_) (hrun.reach hg)
+      obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h2 hedge
+      obtain ⟨hk', h'', hfwd, hback⟩ := edgeOk_sound hs hE h2 hok'
+      have hm := spans_meas hst hlow
+      refine .inr ⟨(k + 1, IExpr.upd ι2 θ), ⟨hk', hpc2, S'', hS'', h''⟩, ?_⟩
+      apply Core.rank_lt (spans_before hst) hk hk'
+      · intro K hK hin hin' hlt
+        rw [hfwd k rfl K hK hin hin' hlt, hm K hK]
+      · intro hle
+        obtain ⟨K, hK, hh, hin, h0, hlt⟩ := hback hnp k rfl hle
+        exact ⟨K, hK, hh, hin, by rw [← hm K hK]; exact h0, by rw [← hm K hK]; exact hlt⟩
     · split at hi0
       · -- a tail call
         exact Core.Reach.mono (fun _ h => .inl h)
@@ -229,6 +247,16 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
       rename_i off
       obtain ⟨g, S', Dg, a, -, hedge, hstep, hrun⟩ :=
         call_parts C h hpc (caps_sep hst hpre hι) he.sp hcall hi' hi0
+      refine ⟨hd, ⟨_, hstep⟩, fun s' hs' m => ?_⟩
+      rw [step_det hi' hs']
+      refine Core.ReachP.mono (fun s2 ⟨hpc2, ι2, h2, _⟩ => ?_) (hrun.reachP m)
+      obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h2 hedge
+      obtain ⟨hk', h'', -, -⟩ := edgeOk_sound hs hE h2 hok'
+      exact .inr ⟨(k + 1, IExpr.upd ι2 θ), ⟨hk', hpc2, S'', hS'', h''⟩⟩
+    · -- a register call
+      rename_i rn
+      obtain ⟨g, S', Dg, a, t, -, hedge, hstep, hrun⟩ :=
+        blr_parts C h hpc (caps_sep hst hpre hι) he.sp hcall hi' hi0
       refine ⟨hd, ⟨_, hstep⟩, fun s' hs' m => ?_⟩
       rw [step_det hi' hs']
       refine Core.ReachP.mono (fun s2 ⟨hpc2, ι2, h2, _⟩ => ?_) (hrun.reachP m)

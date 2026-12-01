@@ -145,6 +145,8 @@ pub struct FnResult {
     pub micros: u128,
     /// The functions its `bl`s call, in the order of their first call.
     pub callees: Vec<String>,
+    /// The callees of each `blr`, by its index.
+    pub blrs: Vec<(usize, Vec<String>)>,
 }
 
 pub struct Report {
@@ -202,6 +204,8 @@ struct Ck<'a> {
     callees: &'a BTreeMap<String, Sig>,
     /// The entry values of the kept registers.
     reg_var: Vec<(u8, Var)>,
+    /// The callee of each `blr`, by its index.
+    blr_targets: BTreeMap<usize, String>,
 }
 
 /// The data symbols a function uses (as RISC-V's I30/I32): the variable for each symbol's
@@ -215,6 +219,9 @@ pub struct Statics {
     pub sym_facts: Vec<Formula>,
     /// On the `:lo12:` variables (without the image).
     pub lo_facts: Vec<Formula>,
+    /// The address of each function the code takes (`adrp`/`add :lo12:` of a function with a
+    /// signature, for `blr`): the image's, else a symbol of its own.
+    pub fn_addr: BTreeMap<String, Lin>,
 }
 
 fn eqmod0(e: &Lin) -> Formula {
@@ -851,6 +858,29 @@ impl Ck<'_> {
             }
             Ins::Nop => vec![(next, s.clone())],
             Ins::Bl { callee } => vec![(next, self.call(k, s, callee, line, false)?)],
+            Ins::Blr { rn } => {
+                // the register holds a function's address the code took (the Lean `blrOk`)
+                let e = self.read(s, *rn);
+                let callee = e.as_ref().and_then(|e| {
+                    self.st
+                        .fn_addr
+                        .iter()
+                        .find(|(_, a)| *a == e)
+                        .map(|(n, _)| n.clone())
+                });
+                let Some(callee) = callee else {
+                    return self.err(
+                        Rule::CallSig,
+                        line,
+                        format!(
+                            "blr {}: the register does not hold the address of a function with a signature",
+                            Target::Aarch64.reg_name(Reg(rn.num().unwrap_or(31)))
+                        ),
+                    );
+                };
+                self.blr_targets.insert(k, callee.clone());
+                vec![(next, self.call(k, s, &callee, line, false)?)]
+            }
             Ins::TailCall { callee } => {
                 // the frame given back, then the callee's exit is ours (the Lean `tailOk`)
                 let rv = self.reg_var.clone();
@@ -861,9 +891,13 @@ impl Ck<'_> {
             }
             Ins::Adr { rd, at, page } => {
                 // a data symbol's address (`adr`) or its 4 KiB page (`adrp`): ℓ + off − lo
-                let v = match self.st.sym_var.get(&at.sym) {
-                    Some(v) => {
-                        let a = Lin::var(*v).add_const(at.off as i128);
+                let base = match self.st.sym_var.get(&at.sym) {
+                    Some(v) => Some(Lin::var(*v)),
+                    None => self.st.fn_addr.get(&at.sym).cloned(),
+                };
+                let v = match base {
+                    Some(b) => {
+                        let a = b.add_const(at.off as i128);
                         match (page, self.st.lo.get(at)) {
                             (false, _) => a,
                             (true, Some(lo)) => a.and_then(|a| a.sub(lo)),
@@ -1679,7 +1713,7 @@ fn writes(ins: &Ins) -> (u32, bool) {
         }
         // the callee writes the stack only below the call's sp: the type after the call keeps
         // the slots above, and the edges check what an annotation inherits
-        Ins::Bl { .. } => {
+        Ins::Bl { .. } | Ins::Blr { .. } => {
             let kept: u32 = PRESERVED.iter().map(|r| 1u32 << r).sum();
             (!kept, false)
         }
@@ -1898,6 +1932,17 @@ fn needs(
                         }
                     }
                 }
+                Ins::Blr { rn } => {
+                    for r in 0..31u8 {
+                        if !PRESERVED.contains(&r) {
+                            def(&mut nd, XReg::X(r));
+                        }
+                    }
+                    nd.flags = false;
+                    nd.val |= (1 << 31) | bit(*rn);
+                    // the arguments of any callee it may be
+                    nd.val |= 0xff;
+                }
                 Ins::Bl { callee } => {
                     // the callee keeps x19 to x29 and sp; the rest is its (or unknown)
                     for r in 0..31u8 {
@@ -2014,6 +2059,7 @@ fn check_fn(
         nqueries: 0,
         micros: 0,
         callees: vec![],
+        blrs: vec![],
     };
     for p in &f.instrs {
         if let Ins::Bl { callee } | Ins::TailCall { callee } = &p.ins
@@ -2079,6 +2125,19 @@ fn check_body(
         });
     }
     let n = f.instrs.len();
+    // a computed jump (a jump table's `br`): outside the profile, as on RISC-V
+    if let Some(p) = f
+        .instrs
+        .iter()
+        .find(|p| matches!(&p.ins, Ins::Other { mnemonic } if mnemonic == "br"))
+    {
+        return Err(CheckError {
+            rule: Rule::Profile,
+            line: p.line,
+            msg: "a computed jump ('br', a jump table) is outside the profile; compile with -fno-jump-tables".into(),
+            callee: None,
+        });
+    }
     // entry values of the kept registers
     let reg_var: Vec<(u8, Var)> = KEPT
         .iter()
@@ -2224,6 +2283,7 @@ fn check_body(
         sp0: reg_var.iter().find(|p| p.0 == 31).unwrap().1,
         callees,
         reg_var: reg_var.clone(),
+        blr_targets: BTreeMap::new(),
     };
     // the entry type
     let mut init = Ty::default();
@@ -2383,6 +2443,12 @@ fn check_body(
         }
     }
     res.nqueries = ck.nqueries;
+    for (k, g) in &ck.blr_targets {
+        if !res.callees.contains(g) {
+            res.callees.push(g.clone());
+        }
+        res.blrs.push((*k, vec![g.clone()]));
+    }
     Ok(())
 }
 
@@ -2535,6 +2601,7 @@ fn statics_for(
     sig: &Sig,
     sym_var: &BTreeMap<String, Var>,
     sym_addr: Option<&BTreeMap<String, u64>>,
+    fn_names: &std::collections::BTreeSet<String>,
     names: &mut Names,
 ) -> Result<(Sig, Statics), CheckError> {
     let mut used: std::collections::BTreeSet<(SymOff, usize)> = Default::default();
@@ -2561,6 +2628,31 @@ fn statics_for(
     let mut seen = std::collections::BTreeSet::new();
     for (at, line) in &used {
         let Some(d) = prog.data.get(&at.sym) else {
+            if fn_names.contains(&at.sym) {
+                let a = match sym_addr.and_then(|m| m.get(&at.sym)) {
+                    Some(a) => Lin::konst(*a as i128),
+                    None => Lin::var(names.fresh(&format!("ℓ{}", at.sym))),
+                };
+                st.fn_addr.entry(at.sym.clone()).or_insert(a.clone());
+                if !st.lo.contains_key(at) {
+                    let lo = match a.as_const() {
+                        Some(c) => Lin::konst((c + at.off as i128).rem_euclid(4096)),
+                        None => {
+                            let x = Lin::var(names.fresh("lo"));
+                            st.lo_facts.extend([
+                                Formula::Ge(x.clone()),
+                                Formula::lt(&x, &Lin::konst(4096)).unwrap(),
+                                Formula::Dvd(
+                                    4096,
+                                    a.add_const(at.off as i128).unwrap().sub(&x).unwrap(),
+                                ),
+                            ]);
+                            x
+                        }
+                    };
+                    st.lo.insert(at.clone(), lo);
+                }
+            }
             continue;
         };
         let err = |msg: String| CheckError {
@@ -2670,6 +2762,7 @@ pub fn check_program_at(prog: &Program, sym_addr: Option<&BTreeMap<String, u64>>
     // each safe function's signature with its static data (what a caller instantiates), then
     // the functions
     let mut prepared: BTreeMap<String, Result<(Sig, Statics), CheckError>> = BTreeMap::new();
+    let fn_names: std::collections::BTreeSet<String> = sigs.keys().cloned().collect();
     for f in &prog.funcs {
         let Some(sig) = sigs.get(&f.name) else {
             continue;
@@ -2677,7 +2770,7 @@ pub fn check_program_at(prog: &Program, sym_addr: Option<&BTreeMap<String, u64>>
         if sig.kind == FnKind::Safe {
             prepared.insert(
                 f.name.clone(),
-                statics_for(prog, f, sig, &sym_var, sym_addr, &mut names),
+                statics_for(prog, f, sig, &sym_var, sym_addr, &fn_names, &mut names),
             );
         }
     }
@@ -2705,6 +2798,7 @@ pub fn check_program_at(prog: &Program, sym_addr: Option<&BTreeMap<String, u64>>
                 nqueries: 0,
                 micros: 0,
                 callees: vec![],
+                blrs: vec![],
             });
             continue;
         }
@@ -2727,6 +2821,7 @@ pub fn check_program_at(prog: &Program, sym_addr: Option<&BTreeMap<String, u64>>
                 nqueries: 0,
                 micros: 0,
                 callees: vec![],
+                blrs: vec![],
             }),
         }
     }

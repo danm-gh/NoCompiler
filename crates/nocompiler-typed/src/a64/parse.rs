@@ -413,6 +413,10 @@ pub enum Ins {
     Bl {
         callee: String,
     },
+    /// `blr xn`: a call through a register.
+    Blr {
+        rn: XReg,
+    },
     /// `b sym` to a symbol that is not a label of the function: a tail call.
     TailCall {
         callee: String,
@@ -1284,6 +1288,10 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
         "b" if n == 1 => Some(Ins::B {
             target: label(&ops[0]),
         }),
+        "blr" if n == 1 => match xreg(&ops[0]) {
+            Some(rn) if rn != XReg::Sp && rn != XReg::Zr => Some(Ins::Blr { rn }),
+            _ => None,
+        },
         "bl" if n == 1 && !ops[0].is_empty() && !ops[0].starts_with(".L") => Some(Ins::Bl {
             callee: ops[0].trim().to_string(),
         }),

@@ -90,6 +90,25 @@ fn lean_fn(f: &FnResult, entry: u64, image: Option<&BTreeMap<String, u64>>) -> S
             .collect();
         format!("  callees := [{}]\n", v.join(", "))
     };
+    let blrs = if f.blrs.is_empty() {
+        String::new()
+    } else {
+        let v: Vec<String> = f
+            .blrs
+            .iter()
+            .map(|(k, gs)| {
+                let ts: Vec<String> = gs
+                    .iter()
+                    .map(|g| {
+                        let a = image.and_then(|m| m.get(g)).copied().unwrap_or(0);
+                        format!("0x{a:x}#64")
+                    })
+                    .collect();
+                format!("({k}, [{}])", ts.join(", "))
+            })
+            .collect();
+        format!("  blrs := [{}]\n", v.join(", "))
+    };
     let mut s = String::new();
     let _ = writeln!(s, "/-- `{}` (Safe) -/", f.name);
     let _ = writeln!(s, "def sig_{id} : Sig := {}\n", lean_sig(sig));
@@ -106,7 +125,7 @@ fn lean_fn(f: &FnResult, entry: u64, image: Option<&BTreeMap<String, u64>>) -> S
     );
     let _ = writeln!(
         s,
-        "def fn_{id} : Fn where\n  sig := sig_{id}\n  entry := 0x{entry:x}#64\n  size := {}\n  regVar := [{}]\n  loops := [{}]\n  fresh := {}\n{callees}  types := [\n{}]\n",
+        "def fn_{id} : Fn where\n  sig := sig_{id}\n  entry := 0x{entry:x}#64\n  size := {}\n  regVar := [{}]\n  loops := [{}]\n  fresh := {}\n{callees}{blrs}  types := [\n{}]\n",
         f.types.len(),
         reg_var.join(", "),
         loops.join(", "),

@@ -117,8 +117,15 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
         },
     };
     // the data symbols' addresses: the symbol table, else from the code that takes them
+    // and the functions' (for `blr` through an address the code takes)
     let sym_addr = match (&image, &text) {
-        (Some(img), Some(tx)) => Some(data_addresses(&prog, img, tx)),
+        (Some(img), Some(tx)) => {
+            let mut m = data_addresses(&prog, img, tx);
+            for (n, a) in img {
+                m.entry(n.clone()).or_insert(*a);
+            }
+            Some(m)
+        }
         _ => None,
     };
     let mut rep = check::check_program_at(&prog, sym_addr.as_ref());

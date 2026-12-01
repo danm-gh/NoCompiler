@@ -2,6 +2,7 @@ import NoCompiler.A64.Sound.Ret
 import NoCompiler.Typed.Sound.CallSpec
 import NoCompiler.Typed.Sound.Addr
 import NoCompiler.Typed.Sound.MemStore
+import NoCompiler.Typed.Sound.CallStep
 
 /-
 Calls (`bl`, ARM_LOG.md A-8): the callee's whole run as one step of the caller.
@@ -89,6 +90,26 @@ theorem bl_fields (off : Word) (s : Arm64.State) :
     reg (exec (.bl off) s) Reg.x30 = s.pc + 4#64 := by
   obtain ⟨hm, hv, -, hst, -, -⟩ := writeReg64_gpr_fields (s := s) gpr?_x30 (s.pc + 4#64)
   rw [exec_bl]
+  refine ⟨by simp [State.setPC, hm], by simp [State.setPC, hv], by simp [State.setPC, hst],
+    by simp [State.setPC], fun r hr => ?_, ?_⟩
+  · have := reg_writeReg64 (s := s) gpr?_x30 (s.pc + 4#64) r
+    rw [ite_eq_right_iff.2 (fun e => (hr e).elim)] at this
+    rw [← this]; rfl
+  · have := reg_writeReg64 (s := s) gpr?_x30 (s.pc + 4#64) Reg.x30
+    rw [ite_eq_left_iff.2 (fun e => (e rfl).elim)] at this
+    rw [← this]; rfl
+
+theorem exec_blr (rn : Arm64.Reg) (s : Arm64.State) :
+    exec (.blr rn) s = (s.writeReg64 (.gpr 30#5) (s.pc + 4#64)).setPC (s.readReg64 rn) := by
+  simp [exec, execInstWithSvc, Reg.lr]
+
+theorem blr_fields (rn : Arm64.Reg) (s : Arm64.State) :
+    (exec (.blr rn) s).mem = s.mem ∧ (exec (.blr rn) s).vregs = s.vregs ∧
+    (exec (.blr rn) s).status = s.status ∧ (exec (.blr rn) s).pc = s.readReg64 rn ∧
+    (∀ r, r ≠ Reg.x30 → reg (exec (.blr rn) s) r = reg s r) ∧
+    reg (exec (.blr rn) s) Reg.x30 = s.pc + 4#64 := by
+  obtain ⟨hm, hv, -, hst, -, -⟩ := writeReg64_gpr_fields (s := s) gpr?_x30 (s.pc + 4#64)
+  rw [exec_blr]
   refine ⟨by simp [State.setPC, hm], by simp [State.setPC, hv], by simp [State.setPC, hst],
     by simp [State.setPC], fun r hr => ?_, ?_⟩
   · have := reg_writeReg64 (s := s) gpr?_x30 (s.pc + 4#64) r
@@ -594,21 +615,24 @@ theorem CalleeRun.reachP {c : Code} {P : Perm} {D Dg : Dom} {t : Word} {T : TokE
   obtain ⟨hm, hDg, he, hpre, hmap, hle, hpost⟩ := h
   exact fun n => Core.ReachP.mono hpost (ReachP.lift (hm.partial a s1 he hpre hmap n) hle hDg)
 
-/-- **A call** (`bl` to a callee in the table), unpacked: the step to the callee, its run, and
-    where it returns, at `k + 1`, the type after the call; the rule checked the edge from it. -/
-theorem call_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
-    {s : Arm64.State} {ι : Val} {k : Nat} {off : Word}
+/-- **A call** to the callee at `t` (in the table), from the state `s1` after the jump to it
+    (registers but x30 and memory as at `s`, x30 the return point `k + 1`), unpacked: its run,
+    and where it returns the type after the call; the rule checked the edge from it. -/
+theorem callAt_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
+    {s : Arm64.State} {ι : Val} {k : Nat}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)
     (hsep : ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
       ∀ x, c.cap.fp ι E.F x → ¬ d.cap.fp ι E.F x)
     (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesOk c D E.T)
-    (hi : instrAt c s.pc = some (.bl off)) (hok : f.callOk k S off = true) :
+    {t : Word} (hok : f.callAt k S t = true)
+    {s1 : Arm64.State} (hm1 : s1.mem = s.mem) (hv1 : s1.vregs = s.vregs)
+    (hst1 : s1.status = s.status) (hpc1 : s1.pc = t)
+    (hr1 : ∀ r, r ≠ Reg.x30 → reg s1 r = reg s r) (hx1 : reg s1 Reg.x30 = s.pc + 4#64) :
     ∃ g S' Dg a, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
-      Step c P s (exec (.bl off) s) ∧
-      CalleeRun c P D Dg (f.pcOf k + off) E.T g a (exec (.bl off) s) (fun s2 =>
+      CalleeRun c P D Dg t E.T g a s1 (fun s2 =>
         s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) := by
-  unfold Fn.callOk at hok
-  cases hgl : f.callees.lookup (f.pcOf k + off) with
+  unfold Fn.callAt at hok
+  cases hgl : f.callees.lookup t with
   | none => rw [hgl] at hok; cases hok
   | some g =>
   rw [hgl] at hok
@@ -629,17 +653,68 @@ theorem call_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
   rw [hls] at hlsok
   simp only [Bool.and_eq_true] at hlsok
   replace hlsok := hlsok.1
-  obtain ⟨hm1, hv1, hst1, hpc1, hr1, hx1⟩ := bl_fields off s
   obtain ⟨Dg, hmeets, hDg, hapart⟩ := hcall _ (lookup_mem hgl)
   obtain ⟨-, -, -, -, -, -, -, he4, -⟩ := structOk_spec C.struct
-  have hret : reg (exec (.bl off) s) Reg.x30 = f.pcOf (k + 1) := by rw [hx1, hpc, pcOf_succ]
+  have hret : reg s1 Reg.x30 = f.pcOf (k + 1) := by rw [hx1, hpc, pcOf_succ]
   obtain ⟨hentry, hPre, hmap, hle, hpost⟩ := callee_setup C h hsep hsp0 hgok hf hθ hcs hin hpre
-    hls hlsok hm1 hv1 hst1 (by rw [hpc1, hpc]) hr1 (by rw [hret]; exact hapart _ hk1)
+    hls hlsok hm1 hv1 hst1 hpc1 hr1 (by rw [hret]; exact hapart _ hk1)
     (by rw [hret]; exact pcOf_aligned he4 _)
-  refine ⟨g, _, Dg, _, hgp, hedge, .exec h.run hi trivial (by rw [hst1]; exact h.run),
-    hmeets, hDg, hentry, hPre, hmap, hle, fun s2 hq => ?_⟩
+  refine ⟨g, _, Dg, _, hgp, hedge, hmeets, hDg, hentry, hPre, hmap, hle, fun s2 hq => ?_⟩
   obtain ⟨hpc2, -, -, -, -, hrest⟩ := hpost s2 hq
   exact ⟨by rw [hpc2, hret], hrest⟩
+
+/-- **A call** by `bl`, unpacked: the step to the callee and its run. -/
+theorem call_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
+    {s : Arm64.State} {ι : Val} {k : Nat} {off : Word}
+    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)
+    (hsep : ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
+      ∀ x, c.cap.fp ι E.F x → ¬ d.cap.fp ι E.F x)
+    (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesOk c D E.T)
+    (hi : instrAt c s.pc = some (.bl off)) (hok : f.callOk k S off = true) :
+    ∃ g S' Dg a, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
+      Step c P s (exec (.bl off) s) ∧
+      CalleeRun c P D Dg (f.pcOf k + off) E.T g a (exec (.bl off) s) (fun s2 =>
+        s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) := by
+  obtain ⟨hm1, hv1, hst1, hpc1, hr1, hx1⟩ := bl_fields off s
+  obtain ⟨g, S', Dg, a, hgp, hedge, hrun⟩ := callAt_parts C h hpc hsep hsp0 hcall hok hm1 hv1 hst1
+    (by rw [hpc1, hpc]) hr1 hx1
+  exact ⟨g, S', Dg, a, hgp, hedge, .exec h.run hi trivial (by rw [hst1]; exact h.run), hrun⟩
+
+/-- **A register call** by `blr`, unpacked: the register holds one of the callees the record
+    lists for it; the step to that one and its run. -/
+theorem blr_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
+    {s : Arm64.State} {ι : Val} {k : Nat} {rn : Arm64.Reg}
+    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)
+    (hsep : ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
+      ∀ x, c.cap.fp ι E.F x → ¬ d.cap.fp ι E.F x)
+    (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesOk c D E.T)
+    (hi : instrAt c s.pc = some (.blr rn)) (hok : f.blrOk k S rn = true) :
+    ∃ g S' Dg a t, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
+      Step c P s (exec (.blr rn) s) ∧
+      CalleeRun c P D Dg t E.T g a (exec (.blr rn) s) (fun s2 =>
+        s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) := by
+  unfold Fn.blrOk at hok
+  cases hr : src? rn with
+  | none => rw [hr] at hok; cases hok
+  | some r =>
+  cases hts : f.blrs.lookup k with
+  | none => rw [hr, hts] at hok; cases hok
+  | some ts =>
+  rw [hr, hts] at hok
+  simp only at hok
+  cases he : S.reg r with
+  | none => rw [he] at hok; cases hok
+  | some e =>
+  rw [he] at hok
+  simp only [Bool.and_eq_true, List.all_eq_true] at hok
+  obtain ⟨⟨-, hall⟩, hcases⟩ := hok
+  have hv : HasInt ι (reg s r) e := h.regs _ (lookup_mem he)
+  have hmem := regCallCases_mem hv (h.ent C.sigOk C.caps hcases)
+  have hrd : s.readReg64 rn = reg s r := readReg64_src? hr
+  obtain ⟨hm1, hv1, hst1, hpc1, hr1, hx1⟩ := blr_fields rn s
+  obtain ⟨g, S', Dg, a, hgp, hedge, hrun⟩ := callAt_parts C h hpc hsep hsp0 hcall (hall _ hmem)
+    hm1 hv1 hst1 (by rw [hpc1, hrd]) hr1 hx1
+  exact ⟨g, S', Dg, a, _, hgp, hedge, .exec h.run hi trivial (by rw [hst1]; exact h.run), hrun⟩
 
 /-- **A call**, total. -/
 theorem call_sound {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}

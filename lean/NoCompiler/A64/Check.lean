@@ -356,6 +356,8 @@ structure Fn where
   /-- The functions a `bl` may go to: entry address and signature (verified or external, as
       the program's theorem assumes them). -/
   callees : List (Word × Sig) := []
+  /-- For each `blr`, by its index, the callees it may go to (their entry addresses). -/
+  blrs : List (Nat × List Word) := []
   deriving Repr
 
 /-- Point `k` lies in the loop's interval. -/
@@ -835,12 +837,12 @@ def afterCallAt (S : Ty) (g : Sig) (θ : Subst) (c : Int) (x : Var) : Ty :=
 /-- `afterCallAt` with the variables after the type's. -/
 def afterCall (S : Ty) (g : Sig) (θ : Subst) (c : Int) : Ty := afterCallAt S g θ c (f.freshAt S)
 
-/-- `bl` from point `k` to a callee in the table, returning to `k + 1`: the callee's `in`
+/-- A call from point `k` to the callee at `t` in the table, returning to `k + 1`: the callee's `in`
     registers and entry constraint under its instantiated parameters, its ranges lent from
     held capabilities (apart where one is written), its stack inside ours; no capability whose
     validity the callee could break (`fieldless`). -/
-def callOk (k : Nat) (S : Ty) (off : Word) : Bool :=
-  match f.callees.lookup (f.pcOf k + off) with
+def callAt (k : Nat) (S : Ty) (t : Word) : Bool :=
+  match f.callees.lookup t with
   | none => false
   | some g =>
     calleeOk g && (!g.isPartial || f.sig.isPartial) && f.fieldless && decide (k + 1 < f.size) &&
@@ -855,6 +857,18 @@ def callOk (k : Nat) (S : Ty) (off : Word) : Bool :=
        | none => false) &&
       f.edge (some k) (f.afterCall S g θ c) (k + 1)
     | _, _ => false
+
+/-- `bl` from point `k`. -/
+def callOk (k : Nat) (S : Ty) (off : Word) : Bool := f.callAt k S (f.pcOf k + off)
+
+/-- `blr` from point `k`: the register holds one of the record's callees for it (a disjunction
+    entailed, as RISC-V's register calls), and the call checks for each. -/
+def blrOk (k : Nat) (S : Ty) (rn : Arm64.Reg) : Bool :=
+  match src? rn, f.blrs.lookup k with
+  | some r, some ts => match S.reg r with
+    | some e => !ts.isEmpty && ts.all (f.callAt k S) && f.ent S (Typed.Fn.regCallCases e ts)
+    | none => false
+  | _, _ => false
 
 /-- `b` from point `k` to a callee in the table (a tail call): the frame given back (the kept
     registers, x30 included, hold their entry values), the callee's entry conditions as for
@@ -888,6 +902,7 @@ def ruleAt (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
   match i with
   | .ret (.gpr 30) => f.retOk S
   | .bl off => f.callOk k S off
+  | .blr rn => f.blrOk k S rn
   | .b off => if (f.callees.lookup (f.pcOf k + off)).isSome then f.tailOk k S off
     else f.succsOk k S (.b off)
   | _ => f.succsOk k S i
