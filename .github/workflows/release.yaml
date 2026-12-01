@@ -305,10 +305,32 @@ jobs:
       # first tag that runs them is the first time they have ever run, and a
       # human should look at the assets before anyone downloads them. Drop
       # --draft once a real tag has produced a full set.
-      - name: Create the release
+      # Once per tag. GitHub allows any number of drafts with the same tag, so
+      # creating unconditionally made one draft per attempt: "Re-run failed
+      # jobs" three times on v0.1.2 (the macOS runner was not available) left
+      # four drafts. A rerun now fills the existing draft, replacing its assets.
+      # A published release is left alone: its assets are what people have
+      # already downloaded and checked against SHA256SUMS.
+      - name: Create or update the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${{ github.event.inputs.tag || github.ref_name }}"
-          gh release create "$tag" --draft --title "$tag" --notes-file notes.md \
-            dist/SHA256SUMS dist/nocompiler-* $(ls dist/SHA256SUMS.sig dist/SHA256SUMS.pem 2>/dev/null)
+          # `|| true`: ls exits 2 when signing left no .sig/.pem, and under
+          # `bash -e` that status ends the step from inside an assignment.
+          files="dist/SHA256SUMS $(ls dist/nocompiler-* dist/SHA256SUMS.sig dist/SHA256SUMS.pem 2>/dev/null || true)"
+          draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)
+          case "$draft" in
+            true)
+              echo "updating the existing draft for $tag"
+              gh release upload "$tag" --clobber $files
+              gh release edit "$tag" --notes-file notes.md
+              ;;
+            false)
+              echo "$tag is already published; not replacing its assets" >&2
+              exit 1
+              ;;
+            *)
+              gh release create "$tag" --draft --title "$tag" --notes-file notes.md $files
+              ;;
+          esac
