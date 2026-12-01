@@ -95,7 +95,7 @@ nocompiler diff /bin/true /bin/false
 
 We evaluate NoCompiler on compiler-generated machine code from musl libc, verifying memory safety without modifying the original machine instructions.
 
-<p align="center"><img src="media/bench-memory-safety.gif" alt="musl libc: Rust checker verifies 23/29 functions, Lean checker 8/29; median 0.4 ms per function; 0 machine instructions modified" width="800"></p>
+<p align="center"><img src="media/bench-memory-safety.gif" alt="musl libc: Rust checker verifies 23/29 functions, Lean checker 8/29" width="800"></p>
 
 <details><summary>Table</summary>
 

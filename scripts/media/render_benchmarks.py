@@ -114,7 +114,7 @@ def save_gif(frames: list[Image.Image], hold_ms: int, path: pathlib.Path):
 
 # ======================================================= 2.1 memory safety
 def memory_safety():
-    H = 520
+    H = 360
     total = 29
     rows = [
         ("Rust checker", "fast", 23, GREEN),
@@ -122,7 +122,7 @@ def memory_safety():
     ]
     cell, gap = 21, 6
     grid_x = 260
-    n_frames = 95
+    n_frames = 62
 
     frames = []
     for fi in range(n_frames):
@@ -156,26 +156,6 @@ def memory_safety():
             c.text((right, y - 4), f"{num}", inter("Bold", 34), TEXT)
             nx = right + c.width(f"{num}", inter("Bold", 34))
             c.text((nx + 6, y + 10), f"/ {total}", inter("Medium", 18), MUTED)
-
-        # stat tiles
-        tiles = [
-            ("0.4", " ms", "median checking time per function", "Rust checker", 0.4),
-            ("0", "", "machine instructions modified", "verified as compiled", 0),
-        ]
-        ty = 360
-        tw = (W - 56 * 2 - 24) / 2
-        for ti, (val, unit, label, note, num) in enumerate(tiles):
-            t = ease_out((fi - 48 - ti * 8) / 14)
-            if t <= 0:
-                continue
-            x0 = 56 + ti * (tw + 24)
-            dy = (1 - t) * 14
-            c.rrect(x0, ty + dy, x0 + tw, ty + 112 + dy, 12, mix(BG, PANEL, t))
-            c.text((x0 + 28, ty + 22 + dy), val, inter("Bold", 46), mix(BG, TEXT, t))
-            vx = x0 + 28 + c.width(val, inter("Bold", 46))
-            c.text((vx, ty + 42 + dy), unit, inter("SemiBold", 22), mix(BG, MUTED, t))
-            c.text((x0 + 210, ty + 34 + dy), label, inter("SemiBold", 18), mix(BG, TEXT, t))
-            c.text((x0 + 210, ty + 60 + dy), note, inter("Regular", 15), mix(BG, MUTED, t))
 
         frames.append(c.frame())
     save_gif(frames, 5000, OUT / "bench-memory-safety.gif")
