@@ -445,6 +445,22 @@ Rust:
     natural loop は戻り辺がコード上で前向きでもよいが、Lean の規則が後ろ向き辺を頭への辺に限っている)。
   - 合計: 受理 46、拒否 55。
 
+- 2026-12-01: **監査 A-10 (間接分岐)** (946b680)。RISC-V と同じ範囲にした: レジスタ経由の呼び出しは、候補の
+  呼び出し先が分かるものだけ受理 (RISC-V の `indirect.rs` と `callRegOk`)、計算されたジャンプ (`br`、ジャンプ表) は
+  範囲外 (RISC-V の `neg_computed_jump`、musl 試行と同じく `-fno-jump-tables` を勧める)。
+  - Lean: `Fn.blrs : List (Nat × List Word)` (各 `blr` の候補の入口)、`callAt k S t` (呼び出し規則を飛び先で
+    パラメータ化、`callOk` はその特別な場合)、`blrOk` (レジスタの値が候補のどれかであることを RISC-V の
+    `regCallCases` の選言で entail し、各候補で `callAt`)。証明: `callAt_parts` (飛んだ後の状態 `s1` について一般)、
+    `call_parts`、`blr_parts` (`regCallCases_mem` でレジスタの値を候補に)。Main の全域・partial 両方に `.blr` の場合。
+  - Rust: `Ins::Blr`。関数の記号を `adrp`/`add :lo12:` で取った値 (画像があればそのアドレス、なければ記号の変数) を
+    `Statics.fn_addr` に。`blr` のレジスタの値がそのどれかと一致すれば、その関数の呼び出しとして検査し、レコードの
+    `blrs` に書く。`br` は関数の先頭で profile として拒否 (理由を出す)。cli は画像の全記号を `sym_addr` に渡す。
+  - コーパス: o0_blr (-O0: 関数ポインタをスタックに置いて読み戻し `blr`)、o2_switch (`-fno-jump-tables` の switch)。
+    拒否 neg_computed_jump (ジャンプ表、profile)、neg_blr_param (引数の関数ポインタ: profile、末尾の `br x1`)。
+    Lean の監査 A64AuditBlr (候補表のアドレス違いと空の表を拒否)。
+  - 残り: 候補が複数 (csel で選ぶ関数ポインタなど) の Rust 側の推定 (Lean の規則は複数を受ける)。
+  - 合計: 受理 48、拒否 57。
+
 ### 3.0 監査メモ (`.kiro/arm-audit-vs-riscv.md`) の事実確認 (2026-12-01)
 
 サイズ (A64 2535 行, Core 223, Typed 14840, Rel 10203, Rust a64 2494, check.rs 1040 対 4134) は正しい。誤り・古い項目:
@@ -478,7 +494,7 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
   - `--certs` の事実の削減 (済)。
   - 候補 (A の範囲外だが -O1 で効く): `csel`/`csinc` の精密化 (条件の事実で選ぶ値を場合分け)。
 - (2) A-6 ストア (済)、A-7 フレーム (済、残りは 3.0 の A-7 の項)、A-8 呼び出し (`bl` と末尾呼び出しは済、6fc3cea)。
-  A-8 の partial と take/give (トークンなし) も済。A-9 入れ子ループも済。**次: A-10 間接分岐** (再開はここから)。
+  A-8 の partial と take/give (トークンなし) も済。A-9 入れ子ループ、A-10 間接分岐も済。**次: -O0 のループ (inv のスロット構文、4 バイトスロット、cset/csel)** (再開はここから)。
   - A-8 の設計 (2026-12-01 に決めた。理由つき):
     1. 呼び出し先の保証の形: RISC-V の `VerifiedImg.call` は `Reach.frame` (どの Step も書き込み許可外のメモリを
        変えない) を全命令について示して使う。A64 で同じことをすると上流の `Instr` (100 以上の構成子) 全部の場合分けが
@@ -556,7 +572,7 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 | A-7 フレーム | 済 (-O0 ループは未) | sp、スタック、スロット、stp/ldp。-O0 ループの slot 注釈・4 バイト・cset は未 |
 | A-8 呼び出し | 済 (トークンつき take/give は未) | 08dd361, 6fc3cea, bb121d1 ほか。`bl`、末尾呼び出し、Prog の定理、外部呼び出し先 (`Lib.Ok`)、partial、トークンなしの take/give |
 | A-9 入れ子ループ | 済 | Core.Rank をリストのランクに一般化 |
-| A-10 間接分岐 | 未 | |
+| A-10 間接分岐 | 済 (RISC-V と同じ範囲) | 946b680。`blr` は候補の分かるもの、`br`/ジャンプ表は範囲外 |
 | A-11 SIMD/FP の既定規則 | 未 | |
 | A-12 システム呼び出し | 未 (確認済) | `A64.exec = execInstWithSvc id`、SVC に環境フックなし |
 | B-13 適合性 | 未 | |
