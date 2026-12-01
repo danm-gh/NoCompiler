@@ -333,6 +333,13 @@ pub enum Ins {
         cond: Cond,
         target: Label,
     },
+    /// `tbz`/`tbnz rt, #bit, label`.
+    Tbz {
+        nz: bool,
+        rt: XReg,
+        bit: u32,
+        target: Label,
+    },
     B {
         target: Label,
     },
@@ -371,7 +378,10 @@ pub enum Ins {
 impl Ins {
     pub fn target_mut(&mut self) -> Option<&mut Label> {
         match self {
-            Ins::Cbz { target, .. } | Ins::BCond { target, .. } | Ins::B { target } => Some(target),
+            Ins::Cbz { target, .. }
+            | Ins::BCond { target, .. }
+            | Ins::Tbz { target, .. }
+            | Ins::B { target } => Some(target),
             _ => None,
         }
     }
@@ -1091,6 +1101,15 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
             target: label(&ops[1]),
             w32: false,
         }),
+        "tbz" | "tbnz" if n == 3 => match (any_reg(&ops[0]), imm(&ops[1])) {
+            (Some(rt), Some(b)) if rt != XReg::Sp && (0..64).contains(&b) => Some(Ins::Tbz {
+                nz: mn == "tbnz",
+                rt,
+                bit: b as u32,
+                target: label(&ops[2]),
+            }),
+            _ => None,
+        },
         "b" if n == 1 => Some(Ins::B {
             target: label(&ops[0]),
         }),
@@ -1254,6 +1273,15 @@ mod tests {
                 sub: false,
                 w32: false
             })
+        );
+        assert_eq!(
+            parse_ins("tbnz w2, #31, .LBB0_3").unwrap(),
+            Ins::Tbz {
+                nz: true,
+                rt: XReg::X(2),
+                bit: 31,
+                target: Label::Name(".LBB0_3".into())
+            }
         );
         // mixed widths and the register forms are not value forms
         assert_eq!(val("lsl x8, x1, x2"), None);

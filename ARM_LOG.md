@@ -245,6 +245,20 @@ Rust:
     実際に安全だった。受理が正しいので hi ≤ n の誤りに差し替えた。)
   - -O0 は全関数がスタックフレームを使うため A-6〜8 (ストア・フレーム) まで拒否 (stack-shape)。
 
+- 2026-12-01: **監査 A-4 (tbz/tbnz、adds/cmn 後の条件)**。
+  - `tbz`/`tbnz rt, #b`: 新変数 x = `e mod 2^(b+1)` (`lowFacts`)、ビット b が 0 ⇔ `x < 2^b`。両辺に事実と条件を足す
+    (`tbz_sound`, `Sound/Val.lean`。`Nat.testBit` と `Nat.mod_pow_succ` から)。b ≥ 64 は両方向そのまま。
+  - `adds`/`cmn` 後: CS/CC/HI/LS は符号なし代表元の和 `ua+ub` と M (2^64 か 2^32) の比較、GE/LT/GT/LE は符号付き代表元の和
+    `sa+sb` と 0 の比較 (`flag_core_add`: C ⇔ `M ≤ ua+ub`、Z ⇔ 和が 0 か M、N≠V ⇔ `sa+sb < 0`。AddWithCarry64/32 から)。
+    MI/PL/VS/VC は sub と同じく未追跡。
+  - cbz/cbnz の 32 ビット形は A-1 で済み。
+  - コーパス (clang 15 -O1、-O2 同一): 受理 o1_get_int (`tbnz w2, #31` + 符号付き 32 ビット比較 + uxtw)、o1_sign_bit
+    (`tbnz x1, #63`)、o1_gneg (`cmn x1, #8; b.le`)、o1_gk (`cmn x2, #3; b.lt`、借用が p の 24 バイト前から)、o1_bit3。
+    拒否 neg_get_int_tbz, neg_sign_bit_62, neg_gneg_lt, neg_gk_before (C の gk は i = −3..−1 で p の前を読む実バグ),
+    neg_bit3_small。
+  - 気づいた未対応 (D 段で扱う): A64 パーサはコード中の `.p2align` を無視している。clang が関数内にループ整列の
+    `.p2align` を出すと、Lean が見る画像には nop があり命令番号がずれる (RISC-V は nop を命令として入れている)。
+
 ### 3.0 監査メモ (`.kiro/arm-audit-vs-riscv.md`) の事実確認 (2026-12-01)
 
 サイズ (A64 2535 行, Core 223, Typed 14840, Rel 10203, Rust a64 2494, check.rs 1040 対 4134) は正しい。誤り・古い項目:
@@ -273,10 +287,9 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 規則・機能ごとにテストを通してコミット。大きな検査はメモリ上限つきで 1 つずつ (`systemd-run --user --scope -p MemoryMax=16G`)。
 最後に、監査メモの項目ごとに済/未を報告する。
 
-- (1) A-1 (済 cf2d8bd)、A-2 (済 cf2d8bd)、A-3 (済、このコミット)。
-  - 次: **A-4** tbz/tbnz (ビット b が 0 ⇔ `e mod 2^(b+1) < 2^b`、新変数 1 つ)、`adds`/`cmn` 後の全条件
-    (C ⇔ `ua+ub ≥ M`、N≠V ⇔ `sa+sb < 0` を `flag_core` の加算版で)。cbz/cbnz の 32 ビット形は A-1 で済。
-  - その次: **A-5** adrp の静的データ (`adrp` + `add :lo12:` / `ldr [x, :lo12:]`、ELF の .rodata 範囲を Fn に持たせる)。
+- (1) A-1 (済 cf2d8bd)、A-2 (済 cf2d8bd)、A-3 (済 e10e7e9)、A-4 (済)。
+  - A-4 (済)。
+  - 次: **A-5** adrp の静的データ (`adrp` + `add :lo12:` / `ldr [x, :lo12:]`、ELF の .rodata 範囲を Fn に持たせる)。
   - A-5 の後: `--certs` の点ごとの事実の削減 (使わない事実を落とす)。
   - 候補 (A の範囲外だが -O1 で効く): `csel`/`csinc` の精密化 (条件の事実で選ぶ値を場合分け)。
 - (2) A-6 ストア、A-7 フレーム、A-8 呼び出し。
@@ -287,7 +300,7 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 
 ## 3.3 再開の手順 (セッションが切れたらここから)
 
-- ブランチ `support-arm` (main から 25 コミット先行、未 push)。作業ツリーは clean (`.kiro/` は未追跡のまま)。
+- ブランチ `support-arm` (main から 26 コミット先行、未 push)。作業ツリーは clean (`.kiro/` は未追跡のまま)。
 - 確認コマンド:
   - `(cd lean && lake build)` (既定ターゲット。AArch64 部分は `NoCompiler.A64.*`, `Core.*`, `TypedTests.A64Sum`)
   - `CARGO_BUILD_JOBS=4 cargo test --release -p nocompiler-typed` (`corpus.rs` が `tests/typed/corpus/a64/` も検査、

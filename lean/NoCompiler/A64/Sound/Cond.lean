@@ -51,13 +51,13 @@ theorem condInfo_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     cases hz : s.pstate.z <;> simp_all
   all_goals
     cases hsub : fl.sub <;> simp only [hsub, Bool.false_eq_true, ↓reduceIte, reduceCtorEq] at hc
-    all_goals
-      obtain ⟨ua, ub, sa, sb, ua0, ua1, ua2, ub0, ub1, ub2, sa0, sa1, sa2, sb0, sb1, sb2,
-        hcf, hzf, hnv, hus⟩ := flag_core hfo hsub
-      simp only [Option.some.injEq, Prod.mk.injEq] at hc
-      obtain ⟨rfl, rfl⟩ := hc
-  -- the representatives' facts, under `val`
-  all_goals first
+  -- after a subtraction
+  all_goals try (
+    obtain ⟨ua, ub, sa, sb, ua0, ua1, ua2, ub0, ub1, ub2, sa0, sa1, sa2, sb0, sb1, sb2,
+      hcf, hzf, hnv, hus⟩ := flag_core hfo hsub
+    simp only [Option.some.injEq, Prod.mk.injEq] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    first
     | (refine ⟨val ua ub, hlow _ _, hval _ _, fun d hd => ?_, ?_⟩
        · simp only [urepT, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
            or_false] at hd
@@ -81,7 +81,38 @@ theorem condInfo_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
          Bool.not_eq_true', decide_eq_true_eq, decide_eq_false_iff_not]
        all_goals
          revert hnv hzf
-         cases s.pstate.n <;> cases s.pstate.v <;> cases s.pstate.z <;> simp <;> omega)
+         cases s.pstate.n <;> cases s.pstate.v <;> cases s.pstate.z <;> simp <;> omega))
+  -- after an addition
+  all_goals (
+    obtain ⟨ua, ub, sa, sb, ua0, ua1, ua2, ub0, ub1, ub2, sa0, sa1, sa2, sb0, sb1, sb2,
+      hcf, hzf, hzs, hnv⟩ := flag_core_add hfo hsub
+    simp only [Option.some.injEq, Prod.mk.injEq] at hc
+    obtain ⟨rfl, rfl⟩ := hc
+    first
+    | (refine ⟨val ua ub, hlow _ _, hval _ _, fun d hd => ?_, ?_⟩
+       · simp only [urepT, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
+           or_false] at hd
+         rcases hd with rfl | rfl | rfl | rfl | rfl | rfl <;>
+           simp only [Constr.holds, Constr.eval, Constr.lt, IExpr.eval_sub, IExpr.eval_add,
+             IExpr.eval_lit, IExpr.eval_var, hvx, hvx1, hfa, hfb, decide_eq_true_eq] <;> omega
+       all_goals try simp only [ConditionHolds, Constr.holds, Constr.eval, Constr.lt, urepT,
+         IExpr.eval_var, IExpr.eval_add, IExpr.eval_lit, hvx, hvx1, Bool.and_eq_true,
+         Bool.not_eq_true', decide_eq_true_eq, decide_eq_false_iff_not]
+       all_goals
+         revert hcf hzf
+         cases s.pstate.c <;> cases s.pstate.z <;> simp <;> omega)
+    | (refine ⟨val sa sb, hlow _ _, hval _ _, fun d hd => ?_, ?_⟩
+       · simp only [srepT, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil,
+           or_false] at hd
+         rcases hd with rfl | rfl | rfl | rfl | rfl | rfl <;>
+           simp only [Constr.holds, Constr.eval, Constr.lt, IExpr.eval_sub, IExpr.eval_add,
+             IExpr.eval_lit, IExpr.eval_var, hvx, hvx1, hfa, hfb, decide_eq_true_eq] <;> omega
+       all_goals try simp only [ConditionHolds, Constr.holds, Constr.eval, Constr.lt, srepT,
+         IExpr.eval_var, IExpr.eval_add, IExpr.eval_lit, hvx, hvx1, Bool.and_eq_true,
+         Bool.not_eq_true', decide_eq_true_eq, decide_eq_false_iff_not]
+       all_goals
+         revert hnv hzs
+         cases s.pstate.n <;> cases s.pstate.v <;> cases s.pstate.z <;> simp <;> omega))
 
 theorem bCond_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k j : Nat}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {cond : CondCode}

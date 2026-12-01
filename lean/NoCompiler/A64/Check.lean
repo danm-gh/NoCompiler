@@ -486,7 +486,23 @@ def condInfo (x : Var) (fl : Flags) : Arm64.CondCode → Option (List Constr × 
       | .GT => some (sa.2 ++ sb.2, .lt sb.1 sa.1)
       | .LE => some (sa.2 ++ sb.2, .le sa.1 sb.1)
       | _ => none
-    else none
+    else
+      -- after `a + b`: C is the carry out of the unsigned sum, N ≠ V the sign of the signed sum
+      let ua := urepT fl.modulus x fl.a
+      let ub := urepT fl.modulus (x + 1) fl.b
+      let sa := srepT fl.modulus x fl.a
+      let sb := srepT fl.modulus (x + 1) fl.b
+      let M : IExpr := .lit (fl.modulus : Int)
+      match c with
+      | .CS => some (ua.2 ++ ub.2, .le M (ua.1.add ub.1))
+      | .CC => some (ua.2 ++ ub.2, .lt (ua.1.add ub.1) M)
+      | .HI => some (ua.2 ++ ub.2, .lt M (ua.1.add ub.1))
+      | .LS => some (ua.2 ++ ub.2, .le (ua.1.add ub.1) M)
+      | .GE => some (sa.2 ++ sb.2, .le (.lit 0) (sa.1.add sb.1))
+      | .LT => some (sa.2 ++ sb.2, .lt (sa.1.add sb.1) (.lit 0))
+      | .GT => some (sa.2 ++ sb.2, .lt (.lit 0) (sa.1.add sb.1))
+      | .LE => some (sa.2 ++ sb.2, .le (sa.1.add sb.1) (.lit 0))
+      | _ => none
 
 /-- The successors of instruction `k` (type `S`) and the types after it; `none` rejects it. -/
 def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
@@ -535,6 +551,19 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
       let (taken, fall) := if nz then (Constr.not z, z) else (z, Constr.not z)
       some [(j, S.addFacts [taken]), (k + 1, S.addFacts [fall])]
     -- an untracked register: both ways, nothing learned
+    | none, some j => some [(j, S), (k + 1, S)]
+    | _, none => none
+  | .tbz _ nz rt bit off =>
+    match readTy S rt, f.target k off with
+    | some e, some j =>
+      if bit < 64 then
+        -- bit `bit` is 0 exactly when `e` modulo 2^(bit+1), a fresh `x`, is below 2^bit
+        let x := f.freshAt S
+        let z := Constr.lt (.var x) (.lit (2 ^ bit))
+        let (taken, fall) := if nz then (Constr.not z, z) else (z, Constr.not z)
+        some [(j, S.addFacts (lowFacts x (bit + 1) e ++ [taken])),
+          (k + 1, S.addFacts (lowFacts x (bit + 1) e ++ [fall]))]
+      else some [(j, S), (k + 1, S)]
     | none, some j => some [(j, S), (k + 1, S)]
     | _, none => none
   | .bCond cond off =>

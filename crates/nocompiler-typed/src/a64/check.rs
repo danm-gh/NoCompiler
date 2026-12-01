@@ -373,6 +373,44 @@ impl Ck<'_> {
                     None => vec![(j, s.clone()), (next, s.clone())],
                 }
             }
+            Ins::Tbz {
+                nz,
+                rt,
+                bit,
+                target,
+            } => {
+                let j = self.target(target);
+                match self.read(s, *rt) {
+                    Some(e) => {
+                        // bit `bit` is 0 exactly when `e` modulo 2^(bit+1), a fresh `x`, is
+                        // below 2^bit (Lean `succs`, `.tbz`)
+                        let x = self.fresh_at(s);
+                        let vx = Lin::var(x);
+                        let m = 1i128 << (bit + 1);
+                        let ds = vec![
+                            Formula::Ge(vx.clone()),
+                            Formula::lt(&vx, &Lin::konst(m)).unwrap(),
+                            Formula::Dvd(m, e.sub(&vx).unwrap_or_default()),
+                        ];
+                        let z = Formula::lt(&vx, &Lin::konst(1i128 << bit)).unwrap();
+                        let (pt, pf) = if *nz {
+                            (Formula::negate(z.clone()), z)
+                        } else {
+                            (z.clone(), Formula::negate(z))
+                        };
+                        let mut st = s.clone();
+                        let mut sf = s.clone();
+                        let mut taken = ds.clone();
+                        taken.push(pt);
+                        let mut fall = ds;
+                        fall.push(pf);
+                        st.facts.splice(0..0, taken);
+                        sf.facts.splice(0..0, fall);
+                        vec![(j, st), (next, sf)]
+                    }
+                    None => vec![(j, s.clone()), (next, s.clone())],
+                }
+            }
             Ins::B { target } => vec![(self.target(target), s.clone())],
             Ins::Ldr {
                 rt,
@@ -746,9 +784,6 @@ impl Ck<'_> {
             Cond::Ne => return Some((vec![], Formula::negate(z))),
             _ => {}
         }
-        if !fl.sub {
-            return None;
-        }
         let x = self.fresh_at(s);
         let y = Var(x.0 + 1);
         while self.names.len() as u32 <= y.0 {
@@ -770,12 +805,29 @@ impl Ck<'_> {
         }
         let mut ds = rep(&vx, &fl.a, signed);
         ds.extend(rep(&vy, &fl.b, signed));
-        let p = match cond {
-            Cond::Cs | Cond::Ge => Formula::le(&vy, &vx),
-            Cond::Cc | Cond::Lt => Formula::lt(&vx, &vy),
-            Cond::Hi | Cond::Gt => Formula::lt(&vy, &vx),
-            _ => Formula::le(&vx, &vy),
-        }?;
+        let p = if fl.sub {
+            match cond {
+                Cond::Cs | Cond::Ge => Formula::le(&vy, &vx),
+                Cond::Cc | Cond::Lt => Formula::lt(&vx, &vy),
+                Cond::Hi | Cond::Gt => Formula::lt(&vy, &vx),
+                _ => Formula::le(&vx, &vy),
+            }?
+        } else {
+            // after `a + b`: the carry out of the unsigned sum, the sign of the signed sum
+            let sum = vx.add(&vy)?;
+            let mk = Lin::konst(m);
+            let zero = Lin::konst(0);
+            match cond {
+                Cond::Cs => Formula::le(&mk, &sum),
+                Cond::Cc => Formula::lt(&sum, &mk),
+                Cond::Hi => Formula::lt(&mk, &sum),
+                Cond::Ls => Formula::le(&sum, &mk),
+                Cond::Ge => Formula::le(&zero, &sum),
+                Cond::Lt => Formula::lt(&sum, &zero),
+                Cond::Gt => Formula::lt(&zero, &sum),
+                _ => Formula::le(&sum, &zero),
+            }?
+        };
         Some((ds, p))
     }
 
@@ -1026,7 +1078,10 @@ fn check_body(names: &mut Names, sig: &Sig, f: &Func, scope: &Scope, res: &mut F
     let mut loops: Vec<Loop> = Vec::new();
     for (k, p) in f.instrs.iter().enumerate() {
         let tgt = match &p.ins {
-            Ins::Cbz { target, .. } | Ins::BCond { target, .. } | Ins::B { target } => target,
+            Ins::Cbz { target, .. }
+            | Ins::BCond { target, .. }
+            | Ins::Tbz { target, .. }
+            | Ins::B { target } => target,
             _ => continue,
         };
         let Label::Local(j) = tgt else { continue };

@@ -78,6 +78,15 @@ theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
     · rw [exec_cbz]
       exact ⟨trivial, by split <;> split <;> exact h.run, either_lands h hpc hj _⟩
     · exact cbz_sound h hpc he hj
+  · rename_i w nz rt bit off
+    cases he : readTy S rt <;> cases hj : f.target k off <;> simp only [he, hj] at hs
+    all_goals try cases hs
+    · rw [exec_tbz]
+      exact ⟨trivial, by split <;> exact h.run, either_lands h hpc hj _⟩
+    · split at hs
+      · cases hs; exact tbz_sound C h hpc he hj ‹_›
+      · cases hs; rw [exec_tbz]
+        exact ⟨trivial, by split <;> exact h.run, either_lands h hpc hj _⟩
   · rename_i cond off
     cases hfl : S.flags <;> cases hj : f.target k off <;> simp only [hfl, hj] at hs
     all_goals try cases hs

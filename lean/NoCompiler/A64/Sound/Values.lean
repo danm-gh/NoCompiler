@@ -273,6 +273,148 @@ theorem flag_core {ι : Val} {fl : Flags} {s : Arm64.State} (h : FlagsOk ι (som
     · rw [sub_nv32, decide_eq_true_iff]
     · rw [Int.natCast_inj, ← htn, hti]
 
+/-! ### After an addition (`adds`, `cmn`) -/
+
+theorem add_c (x y : Word) :
+    (AddWithCarry64 x y false).2.c = decide (2 ^ 64 ≤ x.toNat + y.toNat) := by
+  simp only [AddWithCarry64, BitVec.msb_eq_decide]
+  congr 1
+  apply propext
+  simp [BitVec.toNat_add, BitVec.toNat_setWidth]
+  omega
+
+theorem add_c32 (x y : BitVec 32) :
+    (AddWithCarry32 x y false).2.c = decide (2 ^ 32 ≤ x.toNat + y.toNat) := by
+  simp only [AddWithCarry32, BitVec.msb_eq_decide]
+  congr 1
+  apply propext
+  simp [BitVec.toNat_add, BitVec.toNat_setWidth]
+  omega
+
+theorem add_nv (x y : Word) :
+    ((AddWithCarry64 x y false).2.n != (AddWithCarry64 x y false).2.v) =
+      decide (x.toInt + y.toInt < 0) := by
+  simp only [AddWithCarry64]
+  have hb : ∀ a b : Bool, (a != (b != a)) = b := by decide
+  rw [hb, BitVec.msb_eq_toInt]
+  congr 1
+  apply propext
+  have h0 : (0#65 : BitVec 65).toInt = 0 := by decide
+  simp only [Bool.false_eq_true, ite_false]
+  rw [BitVec.toInt_add, BitVec.toInt_add, h0, BitVec.toInt_signExtend_of_le (by omega),
+    BitVec.toInt_signExtend_of_le (by omega)]
+  have := x.toInt_lt; have := x.le_toInt; have := y.toInt_lt; have := y.le_toInt
+  simp only [Nat.reducePow] at *
+  have e1 : (y.toInt + x.toInt).bmod 36893488147419103232 = y.toInt + x.toInt :=
+    Int.bmod_eq_of_le (by omega) (by omega)
+  rw [e1]
+  have e2 : (0 + (y.toInt + x.toInt)).bmod 36893488147419103232 = 0 + (y.toInt + x.toInt) :=
+    Int.bmod_eq_of_le (by omega) (by omega)
+  rw [e2]
+  omega
+
+theorem add_nv32 (x y : BitVec 32) :
+    ((AddWithCarry32 x y false).2.n != (AddWithCarry32 x y false).2.v) =
+      decide (x.toInt + y.toInt < 0) := by
+  simp only [AddWithCarry32]
+  have hb : ∀ a b : Bool, (a != (b != a)) = b := by decide
+  rw [hb, BitVec.msb_eq_toInt]
+  congr 1
+  apply propext
+  have h0 : (0#33 : BitVec 33).toInt = 0 := by decide
+  simp only [Bool.false_eq_true, ite_false]
+  rw [BitVec.toInt_add, BitVec.toInt_add, h0, BitVec.toInt_signExtend_of_le (by omega),
+    BitVec.toInt_signExtend_of_le (by omega)]
+  have := x.toInt_lt; have := x.le_toInt; have := y.toInt_lt; have := y.le_toInt
+  simp only [Nat.reducePow] at *
+  have e1 : (y.toInt + x.toInt).bmod 8589934592 = y.toInt + x.toInt :=
+    Int.bmod_eq_of_le (by omega) (by omega)
+  rw [e1]
+  have e2 : (0 + (y.toInt + x.toInt)).bmod 8589934592 = 0 + (y.toInt + x.toInt) :=
+    Int.bmod_eq_of_le (by omega) (by omega)
+  rw [e2]
+  omega
+
+theorem add_z64 (x y : Word) :
+    (AddWithCarry64 x y false).2.z = decide ((x.toNat + y.toNat) % 2 ^ 64 = 0) := by
+  rw [awc_z, awc_add]
+  by_cases h : (x.toNat + y.toNat) % 2 ^ 64 = 0
+  · have : x + y = 0#64 := by apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_add, h]
+    simp [h, this]
+  · have : x + y ≠ 0#64 := fun e => h (by have := congrArg BitVec.toNat e; simpa [BitVec.toNat_add] using this)
+    simp [h, this]
+
+theorem add_z32 (x y : BitVec 32) :
+    (AddWithCarry32 x y false).2.z = decide ((x.toNat + y.toNat) % 2 ^ 32 = 0) := by
+  rw [awc32_z, awc32_add]
+  by_cases h : (x.toNat + y.toNat) % 2 ^ 32 = 0
+  · have : x + y = 0#32 := by apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_add, h]
+    simp [h, this]
+  · have : x + y ≠ 0#32 := fun e => h (by have := congrArg BitVec.toNat e; simpa [BitVec.toNat_add] using this)
+    simp [h, this]
+
+/-- After an addition, the flags as sums of the operands' unsigned (`ua + ub`) and signed
+    (`sa + sb`) values at the flags' width `M`. -/
+theorem flag_core_add {ι : Val} {fl : Flags} {s : Arm64.State} (h : FlagsOk ι (some fl) s)
+    (hsub : fl.sub = false) :
+    ∃ ua ub sa sb : Int,
+      0 ≤ ua ∧ ua < (fl.modulus : Int) ∧ (fl.a.eval ι - ua) % (fl.modulus : Int) = 0 ∧
+      0 ≤ ub ∧ ub < (fl.modulus : Int) ∧ (fl.b.eval ι - ub) % (fl.modulus : Int) = 0 ∧
+      -(((fl.modulus / 2 : Nat) : Int)) ≤ sa ∧ sa < ((fl.modulus / 2 : Nat) : Int) ∧
+        (fl.a.eval ι - sa) % (fl.modulus : Int) = 0 ∧
+      -(((fl.modulus / 2 : Nat) : Int)) ≤ sb ∧ sb < ((fl.modulus / 2 : Nat) : Int) ∧
+        (fl.b.eval ι - sb) % (fl.modulus : Int) = 0 ∧
+      (s.pstate.c = true ↔ (fl.modulus : Int) ≤ ua + ub) ∧
+      (s.pstate.z = true ↔ (ua + ub = 0 ∨ ua + ub = fl.modulus)) ∧
+      (s.pstate.z = true ↔ (sa + sb = 0 ∨ sa + sb = -(fl.modulus : Int))) ∧
+      ((s.pstate.n != s.pstate.v) = true ↔ sa + sb < 0) := by
+  obtain ⟨wa, wb, ha, hb, hp⟩ := h
+  unfold HasInt at ha hb
+  rw [hp]
+  unfold flagsOf Flags.modulus
+  rw [hsub]
+  cases hw : fl.w32
+  · simp only [Bool.false_eq_true, ↓reduceIte]
+    have hM : ((2 ^ 64 : Nat) : Int) = 18446744073709551616 := rfl
+    have hH : ((2 ^ 64 / 2 : Nat) : Int) = 9223372036854775808 := rfl
+    rw [hM, hH]
+    have := wa.isLt; have := wb.isLt
+    have h1 := wa.toInt_lt; have h2 := wa.le_toInt; have h3 := wb.toInt_lt; have h4 := wb.le_toInt
+    try simp only [Nat.reduceSub, Nat.reducePow, Int.reducePow] at h1 h2 h3 h4 ha hb
+    have ca : (wa.toInt - wa.toNat) % 18446744073709551616 = 0 := by
+      rw [BitVec.toInt_eq_toNat_cond]; split <;> omega
+    have cb : (wb.toInt - wb.toNat) % 18446744073709551616 = 0 := by
+      rw [BitVec.toInt_eq_toNat_cond]; split <;> omega
+    refine ⟨wa.toNat, wb.toNat, wa.toInt, wb.toInt, by omega, by omega, by omega, by omega,
+      by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega, ?_, ?_, ?_, ?_⟩
+    · rw [add_c, decide_eq_true_iff]; omega
+    · rw [add_z64, decide_eq_true_iff]; omega
+    · rw [add_z64, decide_eq_true_iff]; omega
+    · rw [add_nv, decide_eq_true_iff]
+  · simp only [↓reduceIte, Bool.false_eq_true, ite_false]
+    have hM : ((2 ^ 32 : Nat) : Int) = 4294967296 := rfl
+    have hH : ((2 ^ 32 / 2 : Nat) : Int) = 2147483648 := rfl
+    rw [hM, hH]
+    have ha32 : (wa.setWidth 32).toNat = wa.toNat % 4294967296 := by simp
+    have hb32 : (wb.setWidth 32).toNat = wb.toNat % 4294967296 := by simp
+    have := wa.isLt; have := wb.isLt
+    have := (wa.setWidth 32).isLt; have := (wb.setWidth 32).isLt
+    have h1 := (wa.setWidth 32).toInt_lt; have h2 := (wa.setWidth 32).le_toInt
+    have h3 := (wb.setWidth 32).toInt_lt; have h4 := (wb.setWidth 32).le_toInt
+    try simp only [Nat.reduceSub, Nat.reducePow, Int.reducePow] at h1 h2 h3 h4 ha hb
+    have ca : ((wa.setWidth 32).toInt - (wa.setWidth 32).toNat) % 4294967296 = 0 := by
+      rw [BitVec.toInt_eq_toNat_cond]; split <;> omega
+    have cb : ((wb.setWidth 32).toInt - (wb.setWidth 32).toNat) % 4294967296 = 0 := by
+      rw [BitVec.toInt_eq_toNat_cond]; split <;> omega
+    refine ⟨(wa.setWidth 32).toNat, (wb.setWidth 32).toNat, (wa.setWidth 32).toInt,
+      (wb.setWidth 32).toInt, by omega, by omega, by rw [ha32]; omega, by omega, by omega,
+      by rw [hb32]; omega, by omega, by omega, by rw [ha32] at ca; omega, by omega, by omega,
+      by rw [hb32] at cb; omega, ?_, ?_, ?_, ?_⟩
+    · rw [add_c32, decide_eq_true_iff]; omega
+    · rw [add_z32, decide_eq_true_iff]; omega
+    · rw [add_z32, decide_eq_true_iff]; omega
+    · rw [add_nv32, decide_eq_true_iff]
+
 /-! ### Reading and writing registers -/
 
 theorem readTy_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val} (h : Holds f E S s ι)

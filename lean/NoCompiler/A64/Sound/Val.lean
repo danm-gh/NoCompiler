@@ -606,4 +606,89 @@ theorem valInfo_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {
         (fun h2 => ⟨by simp, by simpa [atWidth] using hY _ h2⟩) hs
   all_goals simp [valInfo] at hv
 
+/-! ### Test bit and branch -/
+
+theorem exec_tbz (w : RegWidth) (nz : Bool) (rt : Arm64.Reg) (bit : Nat) (off : BitVec 64)
+    (s : Arm64.State) :
+    exec (.tbz w nz rt bit off) s =
+      if ((s.readReg64 rt).getLsbD bit == nz) then s.setPC (s.pc + off) else s.advancePC := by
+  simp [A64.exec, execInstWithSvc]
+
+theorem bit_zero_iff (X : Word) (bit : Nat) :
+    X.getLsbD bit = false ↔ X.toNat % 2 ^ (bit + 1) < 2 ^ bit := by
+  rw [← BitVec.testBit_toNat, Nat.testBit_eq_decide_div_mod_eq, Nat.mod_pow_succ]
+  have := Nat.mod_lt X.toNat (Nat.two_pow_pos bit)
+  have h2 := Nat.mod_lt (X.toNat / 2 ^ bit) (show 2 > 0 by decide)
+  have hp := Nat.two_pow_pos bit
+  simp only [decide_eq_false_iff_not]
+  constructor
+  · intro hne
+    have : X.toNat / 2 ^ bit % 2 = 0 := by omega
+    rw [this]; omega
+  · intro hlt heq
+    rw [heq] at hlt; omega
+
+theorem tbz_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k j : Nat}
+    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {w : RegWidth}
+    {nz : Bool} {rt : Arm64.Reg} {bit : Nat} {off : Word} {e : IExpr}
+    (he : readTy S rt = some e) (hj : f.target k off = some j) (hb : bit < 64) :
+    InstrOk P (.tbz w nz rt bit off) s ∧ (exec (.tbz w nz rt bit off) s).status = .Running ∧
+      Lands f E (exec (.tbz w nz rt bit off) s) ι
+        (let z := Constr.lt (.var (f.freshAt S)) (.lit (2 ^ bit))
+         let (taken, fall) := if nz then (Constr.not z, z) else (z, Constr.not z)
+         [(j, S.addFacts (lowFacts (f.freshAt S) (bit + 1) e ++ [taken])),
+          (k + 1, S.addFacts (lowFacts (f.freshAt S) (bit + 1) e ++ [fall]))]) := by
+  obtain ⟨htj, -⟩ := target_sound hj
+  rw [exec_tbz]
+  refine ⟨trivial, by split <;> exact h.run, ?_⟩
+  have h1 := C.fresh h (((s.readReg64 rt).toNat % 2 ^ (bit + 1) : Nat) : Int)
+  have hx : setVal ι (f.freshAt S) (((s.readReg64 rt).toNat % 2 ^ (bit + 1) : Nat) : Int) (f.freshAt S) =
+      (((s.readReg64 rt).toNat % 2 ^ (bit + 1) : Nat) : Int) := by simp [setVal]
+  have hds : ∀ d ∈ lowFacts (f.freshAt S) (bit + 1) e,
+      d.holds (setVal ι (f.freshAt S) (((s.readReg64 rt).toNat % 2 ^ (bit + 1) : Nat) : Int)) := by
+    have := Nat.mod_lt (s.readReg64 rt).toNat (Nat.two_pow_pos (bit + 1))
+    exact lowFacts_holds hx (by omega) (by exact_mod_cast this)
+      (cong_low (by omega) (readTy_sound h1 he))
+  have hz : (Constr.lt (.var (f.freshAt S)) (.lit (2 ^ bit))).holds
+      (setVal ι (f.freshAt S) (((s.readReg64 rt).toNat % 2 ^ (bit + 1) : Nat) : Int)) ↔ (s.readReg64 rt).getLsbD bit = false := by
+    rw [bit_zero_iff]
+    simp only [Constr.holds, Constr.eval, Constr.lt, IExpr.eval_add, IExpr.eval_var, IExpr.eval_lit,
+      hx, decide_eq_true_eq]
+    constructor
+    · intro h; have : (s.readReg64 rt).toNat % 2 ^ (bit + 1) + 1 ≤ 2 ^ bit := by exact_mod_cast h
+      omega
+    · intro h; exact_mod_cast h
+  have hlow := setVal_low (f := f) (S := S) ι (((s.readReg64 rt).toNat % 2 ^ (bit + 1) : Nat) : Int)
+  have land : ∀ (c : Constr) (p : Constr), c.holds (setVal ι (f.freshAt S)
+      (((s.readReg64 rt).toNat % 2 ^ (bit + 1) : Nat) : Int)) →
+      Holds f E (S.addFacts (lowFacts (f.freshAt S) (bit + 1) e ++ [c])) s
+        (setVal ι (f.freshAt S) (((s.readReg64 rt).toNat % 2 ^ (bit + 1) : Nat) : Int)) := by
+    intro c _ hc
+    refine h1.addFacts fun d hd => ?_
+    rcases List.mem_append.1 hd with hd | hd
+    · exact hds d hd
+    · simp only [List.mem_singleton] at hd; subst hd; exact hc
+  by_cases hbit : (s.readReg64 rt).getLsbD bit = false
+  · have hzt := hz.2 hbit
+    cases nz
+    · simp only [hbit, beq_self_eq_true, ↓reduceIte]
+      exact ⟨_, List.mem_cons_self .., by simp [State.setPC, hpc, htj], _,
+        (land _ (.tt) hzt).setPC _, hlow⟩
+    · simp (config := {decide := true}) only [hbit, ↓reduceIte]
+      exact ⟨_, List.mem_cons_of_mem _ (List.mem_singleton_self _),
+        by simp [State.advancePC, hpc, pcOf_succ], _, (land _ .tt hzt).advancePC, hlow⟩
+  · have hbt : (s.readReg64 rt).getLsbD bit = true := by simpa using hbit
+    have hzn : (Constr.not (Constr.lt (.var (f.freshAt S)) (.lit (2 ^ bit)))).holds
+        (setVal ι (f.freshAt S) (((s.readReg64 rt).toNat % 2 ^ (bit + 1) : Nat) : Int)) := by
+      have : ¬ (Constr.lt (.var (f.freshAt S)) (.lit (2 ^ bit))).holds
+          (setVal ι (f.freshAt S) (((s.readReg64 rt).toNat % 2 ^ (bit + 1) : Nat) : Int)) := fun hh => hbit (hz.1 hh)
+      simpa [Constr.holds, Constr.eval] using this
+    cases nz
+    · simp (config := {decide := true}) only [hbt, ↓reduceIte]
+      exact ⟨_, List.mem_cons_of_mem _ (List.mem_singleton_self _),
+        by simp [State.advancePC, hpc, pcOf_succ], _, (land _ .tt hzn).advancePC, hlow⟩
+    · simp only [hbt, beq_self_eq_true, ↓reduceIte]
+      exact ⟨_, List.mem_cons_self .., by simp [State.setPC, hpc, htj], _,
+        (land _ .tt hzn).setPC _, hlow⟩
+
 end NoCompiler.A64
