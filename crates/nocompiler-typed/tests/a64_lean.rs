@@ -204,3 +204,103 @@ fn a64_object_compare() {
         "{stdout}"
     );
 }
+
+/// Generated programs (audit addendum 3a): random straight-line code over the value rules
+/// (add/sub at both widths, shifts, bitfields, masks, constants, multiply, compares with a
+/// conditional branch, tbz), ending in a masked byte load. The Rust checker must accept each
+/// one, and the Lean checker must accept the Rust record on the linked code: a Rust rule more
+/// precise than Lean's, or a different fresh-variable numbering, makes Lean reject it.
+#[test]
+fn a64_generated_agree() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let lean = root.join("lean");
+    if !have("clang") || !have("ld.lld") || !have("lake") || !lean.join(".lake/build").exists() {
+        println!("SKIPPED: needs clang, ld.lld, lake and a built lean/ project");
+        return;
+    }
+    let bin = PathBuf::from(env!("CARGO_BIN_EXE_nocompiler-typed"));
+    let tmp = tempfile::tempdir().unwrap();
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = move |n: u64| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) % n
+    };
+    let mut failures = Vec::new();
+    let mut accepted = 0;
+    for p in 0..24 {
+        let mut body = Vec::new();
+        for _ in 0..8 {
+            let d = 8 + next(5);
+            let s = [1, 2, 8, 9, 10, 11, 12][next(7) as usize];
+            let t = [1, 2, 8, 9, 10][next(5) as usize];
+            let k = 1 + next(62);
+            let l = next(32);
+            let w = 1 + next(32);
+            body.push(match next(16) {
+                0 => format!("add x{d}, x{s}, #{}", next(4096)),
+                1 => format!("sub x{d}, x{s}, x{t}, lsl #{}", next(8)),
+                2 => format!("add w{d}, w{s}, w{t}"),
+                3 => format!("sub w{d}, w{s}, #{}", next(4096)),
+                4 => format!("lsl x{d}, x{s}, #{k}"),
+                5 => format!("lsr x{d}, x{s}, #{k}"),
+                6 => format!("asr x{d}, x{s}, #{k}"),
+                7 => format!("lsr w{d}, w{s}, #{}", next(32)),
+                8 => format!("ubfx x{d}, x{s}, #{l}, #{w}"),
+                9 => format!("ubfiz x{d}, x{s}, #{l}, #{w}"),
+                10 => format!("and x{d}, x{s}, #0xfffffffffffffff0"),
+                11 => format!("mov x{d}, #{}", next(65536)),
+                12 => format!("mul x{d}, x{s}, x{t}"),
+                13 => format!("cmp x{s}, #{}\n\tb.hs .Lend", next(4096)),
+                14 => format!("tbz x{s}, #{}, .Lend", next(64)),
+                _ => format!("uxtb w{d}, w{s}"),
+            });
+        }
+        let s = [1, 2, 8, 9, 10, 11, 12][next(7) as usize];
+        let src = format!(
+            "#: fn g [ρ, a, b]\n#:   in     x0: int(ρ), x1: int(a), x2: int(b)\n#:   borrow ρ ↦ bytes[256] ro\n#:   out    x0: int\n#:   stack  0\n\t.text\ng:\n\tmov x8, x1\n\tmov x9, x2\n\tmov x10, #5\n\tmov x11, x1\n\tmov x12, x2\n\t{}\n\tand x9, x{s}, #0xff\n\tldrb w0, [x0, x9]\n\tret\n.Lend:\n\tmov x0, xzr\n\tret\n",
+            body.join("\n\t")
+        );
+        let f = tmp.path().join(format!("g{p}.s"));
+        std::fs::write(&f, &src).unwrap();
+        let obj = tmp.path().join(format!("g{p}.o"));
+        let elf = tmp.path().join(format!("g{p}.elf"));
+        let ok = |c: &mut Command| c.output().is_ok_and(|o| o.status.success());
+        assert!(ok(Command::new("clang")
+            .args(["--target=aarch64-unknown-elf", "-c"])
+            .arg(&f)
+            .arg("-o")
+            .arg(&obj)));
+        assert!(ok(Command::new("ld.lld")
+            .args([
+                "--entry=0",
+                "--no-relax",
+                "--unresolved-symbols=ignore-all",
+                "-o"
+            ])
+            .arg(&elf)
+            .arg(&obj)));
+        let out = Command::new(&bin)
+            .arg("check")
+            .arg(&f)
+            .arg("--image")
+            .arg(&elf)
+            .arg("--export-lean")
+            .arg(tmp.path().join(format!("g{p}.lean")))
+            .arg("--prove")
+            .arg("--lean-dir")
+            .arg(&lean)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        if !out.status.success() || !text.contains("prove: NoCompiler.A64") {
+            failures.push(format!("program {p}:\n{src}\n{}", text.trim()));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "disagreements:\n{}",
+        failures.join("\n")
+    );
+}

@@ -223,15 +223,14 @@ impl Ck<'_> {
     /// The type after writing to `rd` a value below 2^32 congruent to `e` modulo 2^32 (the Lean
     /// `write32`).
     fn write32(&self, s: &Ty, rd: XReg, x: Var, e: &Lin, line: usize) -> F<Ty> {
+        // as the Lean `write32`: the facts even when `rd` is the zero register (`cmp w…`)
         let mut t = self.write(s, rd, Lin::var(x), line)?;
-        if rd != XReg::Zr {
-            let w = 1i128 << 32;
-            t.facts
-                .insert(0, Formula::Dvd(w, e.sub(&Lin::var(x)).unwrap_or_default()));
-            t.facts
-                .insert(0, Formula::lt(&Lin::var(x), &Lin::konst(w)).unwrap());
-            t.facts.insert(0, Formula::Ge(Lin::var(x)));
-        }
+        let w = 1i128 << 32;
+        t.facts
+            .insert(0, Formula::Dvd(w, e.sub(&Lin::var(x)).unwrap_or_default()));
+        t.facts
+            .insert(0, Formula::lt(&Lin::var(x), &Lin::konst(w)).unwrap());
+        t.facts.insert(0, Formula::Ge(Lin::var(x)));
         Ok(t)
     }
 

@@ -328,6 +328,15 @@ Rust:
   - B-14/B-15: `docs/isa/environment.md` に AArch64 節 (意味論の出所、AAPCS64、x16/x17/x18 は preserved でない、
     整列の前提、`--no-relax`)。
 
+- 2026-12-01: **監査補足の組み込み (3.5) と補足 3 の一部**。
+  - 補足 3b: `cmp w…` の既知の差を解消 (Rust の `write32` も xzr で事実を足す)。全コーパスの判定と `a64_lean.rs` は不変。
+  - 補足 3a: `tests/a64_lean.rs::a64_generated_agree`: 値の規則 (両幅の add/sub、lsl/lsr/asr、ubfx/ubfiz、マスク、
+    定数、mul、cmp + b.hs、tbz、uxtb) から乱数 (固定種) で 24 本の直線コードを作り、マスクしたバイトロードで終える。
+    Rust が受理したものは Lean がリンク済みコードで受理しなければならない (Rust の規則が Lean より強い、または新変数の
+    番号がずれると Lean が拒否する)。わざと壊した規則 (Rust の lsr の事実を `u < 2^r·y + 1` に強める) で 2 本が
+    Lean に拒否され赤になることを確かめて戻した。約 40 秒、ピーク 0.9 GB。
+  - 残り: 拒否側の一致 (補足 3c、同じ命令で同じ Rule 名)、ストア・ロード・分岐を含む生成。
+
 ### 3.0 監査メモ (`.kiro/arm-audit-vs-riscv.md`) の事実確認 (2026-12-01)
 
 サイズ (A64 2535 行, Core 223, Typed 14840, Rel 10203, Rust a64 2494, check.rs 1040 対 4134) は正しい。誤り・古い項目:
@@ -356,6 +365,7 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 規則・機能ごとにテストを通してコミット。大きな検査はメモリ上限つきで 1 つずつ (`systemd-run --user --scope -p MemoryMax=16G`)。
 最後に、監査メモの項目ごとに済/未を報告する。
 
+- 順序は 3.5 (監査補足を組み込んだもの) に従う。
 - (1) A-1 (済 cf2d8bd)、A-2 (済 cf2d8bd)、A-3 (済 e10e7e9)、A-4 (済 aca0ac3)、A-5 (済)。
   - `--certs` の事実の削減 (済)。
   - 候補 (A の範囲外だが -O1 で効く): `csel`/`csinc` の精密化 (条件の事実で選ぶ値を場合分け)。
@@ -374,6 +384,42 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
   original/optimized の AArch64 バイナリで `nocompiler equiv` が通ること、nocompiler-rel の AArch64 テスト)。
 - (5) A-9〜12、B の残り。
 
+
+### 3.5 監査補足 (`.kiro/arm-audit-addendum.md`) の事実確認と組み込み (2026-12-01)
+
+事実確認 (補足は 60e7036 時点。今の HEAD で確かめた):
+- 補足 1「AArch64: 小さな関数 13 件だけ」: 古い。今は受理 36、拒否 39 (A-3〜A-6 で追加)。musl 規模の試行が無いのは正しい。
+  RISC-V 側の数 (musl 40 ファイル + expected.tsv、musl-trial.md の 28 関数を kernel 検査、memcpy 653 s / 4.1 GB) は確認した。
+- 補足 2「AArch64: 無し」: 一部古い。(c) 相当の `lean/TypedTests/A64Audit.lean` (誤った 4 変種の拒否) を f7b2447 で追加した
+  (名前は A64SoundnessAudit ではない)。exec.rs 相当と命令ごとの差分検査が無いのは正しい。qemu-aarch64 が無いのは確認した。
+  llvm-mc はある。補足の実行器の候補にある `nocompiler-ir` には AArch64 lifter (`src/lift/aarch64.rs`, 1331 行) と
+  IR 解釈器 (`src/interp.rs`) が実在する。
+- 補足 3 の既知の差 (`cmp w…` で Lean だけ事実を足す): 当時は正しい。今回 Rust の `write32` を Lean と同じにして解消した
+  (xzr でも事実を足す)。コーパスの判定は不変。
+- 補足 4「`certgen::generate_a64` に `minimizeHyps` 相当があるか未確認」: ある。`minimizeHyps` は共有の
+  `Typed/CheckBase.lean` の log モードにあり、A64 の `ent` は `f.sty` 経由で同じ `STy.ent` を使うので、`generate_a64`
+  (`logging_module`) が記録する証明書の `keep` も同じ処理で最小化されている。O(N²) の原因はレコードの各点の型の大きさで、
+  98fc566 (`needs`/`forget`) で解消した (96 ロード: 11 分 53 秒 / 4.85 GB → 25.6 秒 / 1.68 GB)。musl 級での計測は未。
+- 補足 5 (Core 223 行、RISC-V は載せ替えていない): 正しい。
+
+実行器の決定 (補足 2a): (i) `exec.rs` の AArch64 版は上流の Lean 評価器 (`Arm64.execInstWithSvc`、`precompileModules`
+でコンパイル済み) を `lake env lean --run` の小さなドライバから呼ぶ。理由: 定理が述べる意味論そのものなので信頼基盤が
+増えず、仕様 (Pre/Post/Mapped) と注釈が空でないかを実行で確かめられる。(ii) 命令ごとの差分検査は llvm-mc の符号化と
+上流 `decode`、および `nocompiler-ir` の AArch64 lifter + 解釈器との比較にする。理由: 上流とは独立のモデルなので、
+ベンダリングした意味論そのものの誤りも見える。qemu は入っていないので使わない。
+
+組み込んだ順序 (arm-audit-vs-riscv.md の推奨順序に、指示どおり):
+1. (1) A-1〜A-5。補足 (2)(3) は A-3〜A-5 の途中から並行の予定だったが、A-3〜A-5 は補足より前に終わったので、
+   **ここから先の規則追加 (A-6 の追補、A-7 以降) ごとに補足 (2)(3) を効かせる**: 規則を足したら A64Audit に誤り変種、
+   Rust/Lean の差分テスト (補足 3a) に命令クラスを足す。
+2. 補足 (4) (A-5 の後): 事実の削減は済 (98fc566)。musl 級での計測は補足 (1) の試行と一緒に行う。
+3. (2) A-6 (済)、A-7、A-8。各規則に補足 (2)(3) を伴わせる。
+4. (3) D/E と、補足 (2) の残り (exec 試験器、差分検査) と補足 (3) の残り (生成入力、拒否理由の一致)。
+5. (4) C 等価性 (設計 9)。その後に補足 (1): musl の AArch64 試行 (`tests/typed/corpus/musl-a64/` + expected.tsv、
+   受理不可の関数は不足規則の一覧に)、`--prove --certs` の時間とピークを RISC-V の表と並べる、-O0/-O2 の対での
+   `nocompiler equiv`、fiat/TFLM の AArch64 版。
+6. (5) A-9〜12、B の残り。最後に補足 (5): Core への載せ替え (重複の一覧 → Core に寄せて A64 を先にインスタンス化 →
+   RISC-V は別ブランチで段階的に。共通化の範囲を行数と定理数で記録)。
 
 ### 3.4 監査メモの項目ごとの状態 (2026-12-01 時点)
 
@@ -404,11 +450,16 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 | E-23 コーパス | 進行中 | 受理 36、拒否 39。store/static/ro は追加済。call/frame/recursion/computed_jump/uaf/syscall/align は未 |
 | E-24 Lean の監査テスト | 一部 | A64Audit.lean (1 ファイル、4 変種) |
 | E-25 例 | 一部 | examples/typed/a64/set.s と src |
-| E-26 musl の AArch64 試行 | 未 | |
+| E-26 musl の AArch64 試行 | 未 | 補足 (1) として等価性の後 |
+| 補足 1 実規模試行 | 未 | 等価性の後 |
+| 補足 2 実行の保険 | 一部 | A64Audit.lean。実行器は決定 (3.5)、exec 版と差分検査は未 |
+| 補足 3 Rust/Lean 一致 | 一部 | `cmp w…` の差を解消、生成入力の一致テスト (値の規則)。拒否理由の一致と、メモリ・分岐を含む生成は未 |
+| 補足 4 スケール | ほぼ済 | 事実の削減 98fc566。musl 級の計測は補足 1 と一緒 |
+| 補足 5 Core への載せ替え | 未 | 最後 |
 
 ## 3.3 再開の手順 (セッションが切れたらここから)
 
-- ブランチ `support-arm` (main から 31 コミット先行、未 push)。作業ツリーは clean (`.kiro/` は未追跡のまま)。
+- ブランチ `support-arm` (main から 32 コミット先行、未 push)。作業ツリーは clean (`.kiro/` は未追跡のまま)。
 - 確認コマンド:
   - `(cd lean && lake build)` (既定ターゲット。AArch64 部分は `NoCompiler.A64.*`, `Core.*`, `TypedTests.A64Sum`)
   - `CARGO_BUILD_JOBS=4 cargo test --release -p nocompiler-typed` (`corpus.rs` が `tests/typed/corpus/a64/` も検査、
