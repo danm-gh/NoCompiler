@@ -409,6 +409,10 @@ pub enum Ins {
     Ret {
         rn: XReg,
     },
+    /// `bl sym`: a call of the function at `sym`.
+    Bl {
+        callee: String,
+    },
     /// Any other data-processing instruction (logical, shifts, bitfields, multiply, divide,
     /// conditional select, 32-bit forms, …): writes `rd` (xzr: nothing), sets the flags when
     /// `flags`. The rules give the result an unknown value (the Lean `dpDest` rule).
@@ -1266,6 +1270,9 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
         },
         "b" if n == 1 => Some(Ins::B {
             target: label(&ops[0]),
+        }),
+        "bl" if n == 1 && !ops[0].is_empty() && !ops[0].starts_with(".L") => Some(Ins::Bl {
+            callee: ops[0].trim().to_string(),
         }),
         m if m.starts_with("b.") && n == 1 => Cond::parse(&m[2..]).map(|cond| Ins::BCond {
             cond,

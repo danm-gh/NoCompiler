@@ -1,0 +1,584 @@
+import NoCompiler.A64.Sound.Ret
+import NoCompiler.Typed.Sound.CallSpec
+import NoCompiler.Typed.Sound.Addr
+import NoCompiler.Typed.Sound.MemStore
+
+/-
+Calls (`bl`, ARM_LOG.md A-8): the callee's whole run as one step of the caller.
+
+The callee meets its signature with the memory frame (`MeetsF`) on a domain inside the
+caller's. Its run is the caller's (`Core.Reach.lift`: its permission lies in the caller's, its
+domain in the caller's); it starts in the callee's entry conditions (`callee_pre`), and where
+it returns the type after the call holds (`Holds.afterCall`).
+-/
+namespace NoCompiler.A64
+open NoCompiler.Typed Arm64
+
+/-! ### The callee profile -/
+
+theorem calleeOk_spec {g : Sig} (h : Fn.calleeOk g = true) :
+    g.take = [] ∧ g.give = [] ∧
+    (∀ b ∈ g.borrow, b.cap.guard = .tt ∧ ∃ x, b.cap.kind = .bytes x ∧ x.fields = [] ∧ x.heap = false) ∧
+    (∀ p ∈ g.inRegs, p.1 ≠ Reg.x30) ∧
+    (∀ p ∈ g.outRegs, p.1 ∉ keptRegs ∧ ∀ y ∈ p.2.vars, y ∈ g.params ∨ y ∈ g.outVars) ∧
+    (∀ y ∈ g.post.vars, y ∈ g.params ∨ y ∈ g.outVars) ∧
+    g.outVars.Nodup ∧ (∀ y ∈ g.outVars, y ∉ g.params) := by
+  unfold Fn.calleeOk at h
+  simp only [Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true', List.all_eq_true,
+    List.contains_iff_mem, Bool.or_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq, and_assoc] at h
+  obtain ⟨ht, hg, -, hb, hi, ho, hp, hn, hov⟩ := h
+  refine ⟨ht, hg, fun b hbm => ?_, hi, fun p hp' => ?_, hp, hn, fun y hy => by simpa using hov y hy⟩
+  · have := hb b hbm
+    simp only [beq_iff_eq] at this
+    obtain ⟨hgd, hk⟩ := this
+    refine ⟨hgd, ?_⟩
+    split at hk
+    · rename_i x hx
+      simp only [Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true'] at hk
+      exact ⟨x, hx, hk.1, hk.2⟩
+    · cases hk
+  · have := ho p hp'
+    refine ⟨fun hm => ?_, this.2⟩
+    have h1 := this.1
+    rw [List.contains_iff_mem.2 hm] at h1
+    cases h1
+
+/-! ### A callee's steps are the caller's -/
+
+theorem InstrOk.mono {P P' : Perm} (hp : P.le P') {i : Arm64.Instr} {s : Arm64.State}
+    (h : InstrOk P i s) : InstrOk P' i s := by
+  unfold InstrOk at h ⊢
+  revert h
+  cases access i s with
+  | none => exact id
+  | pure => exact id
+  | rd a n => exact fun h j hj => hp.read _ (h j hj)
+  | wr a n => exact fun h j hj => hp.write _ (h j hj)
+
+theorem Step.mono {c : Code} {P P' : Perm} (hp : P.le P') {s s' : Arm64.State}
+    (h : Step c P s s') : Step c P' s s' := by
+  cases h with
+  | exec hr hi hok hrun => exact .exec hr hi (hok.mono hp) hrun
+
+theorem Step.of_le {c : Code} {P P' : Perm} {s s' s1 : Arm64.State}
+    (h1 : Step c P s s1) (h : Step c P' s s') : Step c P s s' := by
+  cases h1 with
+  | exec hr hi hok hrun =>
+    cases h with
+    | exec _ hi' _ _ =>
+      rw [hi] at hi'; cases hi'
+      exact .exec hr hi hok hrun
+
+/-- A run under a smaller permission in a smaller domain is a run of the caller. -/
+theorem Reach.lift {c : Code} {P P' : Perm} {D D' : Dom} {Q : Arm64.State → Prop}
+    {s : Arm64.State} (h : Reach c P D Q s) (hp : P.le P') (hD : D.sub D') : Reach c P' D' Q s :=
+  Core.Reach.lift h (fun _ h => hD _ h) (fun _ _ h => h.mono hp)
+    (fun _ _ _ ⟨_, h1⟩ h => h1.of_le h)
+
+/-! ### `bl` -/
+
+theorem exec_bl (off : Word) (s : Arm64.State) :
+    exec (.bl off) s = (s.writeReg64 (.gpr 30#5) (s.pc + 4#64)).setPC (s.pc + off) := by
+  simp [exec, execInstWithSvc, Reg.lr]
+
+theorem gpr?_x30 : gpr? (.gpr 30#5) = some Reg.x30 := rfl
+
+theorem bl_fields (off : Word) (s : Arm64.State) :
+    (exec (.bl off) s).mem = s.mem ∧ (exec (.bl off) s).vregs = s.vregs ∧
+    (exec (.bl off) s).status = s.status ∧ (exec (.bl off) s).pc = s.pc + off ∧
+    (∀ r, r ≠ Reg.x30 → reg (exec (.bl off) s) r = reg s r) ∧
+    reg (exec (.bl off) s) Reg.x30 = s.pc + 4#64 := by
+  obtain ⟨hm, hv, -, hst, -, -⟩ := writeReg64_gpr_fields (s := s) gpr?_x30 (s.pc + 4#64)
+  rw [exec_bl]
+  refine ⟨by simp [State.setPC, hm], by simp [State.setPC, hv], by simp [State.setPC, hst],
+    by simp [State.setPC], fun r hr => ?_, ?_⟩
+  · have := reg_writeReg64 (s := s) gpr?_x30 (s.pc + 4#64) r
+    rw [ite_eq_right_iff.2 (fun e => (hr e).elim)] at this
+    rw [← this]; rfl
+  · have := reg_writeReg64 (s := s) gpr?_x30 (s.pc + 4#64) Reg.x30
+    rw [ite_eq_left_iff.2 (fun e => (e rfl).elim)] at this
+    rw [← this]; rfl
+
+/-! ### The stack, by numbers -/
+
+theorem stackRegion_mem_iff (s : Arm64.State) (n : Nat) (hn : n ≤ (reg s Reg.sp).toNat) (x : Word) :
+    (Spec.stackRegion s n).mem x ↔
+      (reg s Reg.sp).toNat - n ≤ x.toNat ∧ x.toNat < (reg s Reg.sp).toNat := by
+  have hB := sp_sub_toNat (reg s Reg.sp) n hn
+  unfold Spec.stackRegion Region.mem
+  simp only
+  rw [sub_lt_iff _ _ _ (by have := (reg s Reg.sp).isLt; omega), hB]
+  omega
+
+theorem callStack_spec {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val}
+    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) {g : Sig} {cc : Int}
+    (hc : f.callStack S g = some cc) :
+    cc ≤ 0 ∧ (g.stack : Int) ≤ f.sig.stack + cc ∧ cc % 16 = 0 ∧
+      ((reg s Reg.sp).toNat : Int) = (reg E.s0 Reg.sp).toNat + cc := by
+  unfold Fn.callStack at hc
+  cases he : S.reg Reg.sp with
+  | none => rw [he] at hc; cases hc
+  | some e =>
+    rw [he] at hc
+    simp only at hc
+    cases ho : f.offOf e with
+    | none => rw [ho] at hc; cases hc
+    | some c =>
+      rw [ho] at hc
+      simp only at hc
+      split at hc
+      · rename_i hcond
+        cases hc
+        obtain ⟨h1, h2, h3⟩ := hcond
+        obtain ⟨x, hx, hev⟩ := offOf_sound ho ι
+        have hv : HasInt ι (reg s Reg.sp) e := h.regs _ (lookup_mem he)
+        rw [C.spv x hx] at hev
+        have hb := C.spBound
+        have hsp := (reg E.s0 Reg.sp).isLt
+        refine ⟨h1, h2, h3, ?_⟩
+        rw [hv.toNat_eq (by omega) (by omega), hev]
+      · cases hc
+
+/-! ### The callee's clauses, lent from held capabilities -/
+
+theorem entryCaps_borrow {g : Sig} (ht : g.take = []) : g.entryCaps = g.borrow.map (·.cap) := by
+  simp [Typed.Sig.entryCaps, ht]
+
+/-- Clause `i` of the callee: a byte range without fields, its footprint under the callee's
+    valuation the instantiated range, inside a held capability (writable for a written clause). -/
+theorem clause_lent {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
+    (hs : f.sigOk = true) (hE : E.CapsOk f) (h : Holds f E S s ι)
+    {g : Sig} (hg : Fn.calleeOk g = true) {θ : Subst} {ls : List (BytesCap × HCap)}
+    (hls : Typed.Fn.lends (f.sty S) g θ = some ls) (i : Nat) (hi : i < g.entryCaps.length) :
+    ∃ hl : i < ls.length, ∃ x, g.entryCaps[i].kind = .bytes x ∧ g.entryCaps[i].guard = .tt ∧
+      x.fields = [] ∧ x.heap = false ∧
+      ls[i].1 = { x with base := x.base.subst θ, len := x.len.subst θ } ∧ ls[i].2 ∈ f.caps ∧
+      (∀ y, g.entryCaps[i].fp (IExpr.upd ι θ) E.F y ↔ (ls[i].1.region ι).mem y) ∧
+      (∀ y, (ls[i].1.region ι).mem y → ls[i].2.cap.fp ι E.F y) ∧
+      (x.mode = .rw → ls[i].2.cap.exclusive = true) ∧
+      0 ≤ ls[i].1.base.eval ι ∧ 0 ≤ ls[i].1.len.eval ι ∧
+      ls[i].1.base.eval ι + ls[i].1.len.eval ι ≤ 2 ^ 64 := by
+  obtain ⟨ht, -, hb, -⟩ := calleeOk_spec hg
+  obtain ⟨hlen, hget⟩ := Typed.Fn.lends_spec hls
+  have hl : i < ls.length := by omega
+  have hmem : g.entryCaps[i] ∈ g.borrow.map (·.cap) := entryCaps_borrow ht ▸ List.getElem_mem hi
+  obtain ⟨b, hbm, hbe⟩ := List.mem_map.1 hmem
+  obtain ⟨hgd, x0, hk0, hf0, hh0⟩ := hb b hbm
+  rw [hbe] at hgd hk0
+  rcases hget i hi hl with ⟨x, hk, he, hlf⟩ | ⟨t, hk, -, -⟩
+  · rw [hk0] at hk; cases hk
+    obtain ⟨hm, -⟩ := Typed.Fn.lendFrom_spec hlf
+    have hm' : ls[i].2 ∈ f.caps := hm
+    obtain ⟨hb', hkb, hmode, -, r0, r1, r2, hfp⟩ :=
+      lend_region (h.hyps hs hE) (h.caps hs hE _ hm') hlf
+    refine ⟨hl, x0, hk0, hgd, hf0, hh0, he, hm', fun y => ?_, hfp, fun hrw => ?_, r0, r1, r2⟩
+    · unfold Cap.fp Cap.regions
+      rw [hgd, he, hk0]
+      simp [Constr.eval, BytesCap.region]
+    · rw [he] at hmode
+      simp only at hmode
+      rcases hmode with e | e
+      · rw [hrw] at e; cases e
+      · simp [Cap.exclusive, hkb, e]
+  · rw [hk0] at hk; cases hk
+
+theorem caps_ids_nodup (f : Fn) : (f.caps.map (·.id)).Nodup := by
+  unfold Fn.caps
+  rw [List.map_map]
+  have : ((fun x : HCap => x.id) ∘ fun (p : Cap × Nat) =>
+      ({ id := p.2, cap := p.1, origin := some p.2 } : HCap)) = Prod.snd := rfl
+  rw [this, List.zipIdx_map_snd]
+  exact List.nodup_range' ..
+
+/-- The callee's entry conditions at the state after `bl`, its permission inside ours, and
+    what it may write: held capabilities' bytes, or its stack below the call's sp. -/
+theorem callee_pre {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s1 : Arm64.State} {ι : Val}
+    (C : RuleCtx f E P s ι) (h : Holds f E S s ι)
+    (hsep : ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
+      ∀ x, c.cap.fp ι E.F x → ¬ d.cap.fp ι E.F x)
+    {g : Sig} (hg : Fn.calleeOk g = true) {θ : Subst} {cc : Int}
+    (hin : g.inRegs.all (fun p => match S.reg p.1 with
+        | some e => f.entEqMod S e (p.2.subst θ)
+        | none => false) = true)
+    (hpre : f.ent S (g.pre.subst θ) = true)
+    {ls : List (BytesCap × HCap)} (hls : Typed.Fn.lends (f.sty S) g θ = some ls)
+    (hap : Typed.Fn.lendsApart (f.sty S) ls = true) (hcs : f.callStack S g = some cc)
+    (hregs : ∀ r, r ≠ Reg.x30 → reg s1 r = reg s r) :
+    Sig.Pre g E.T (IExpr.upd ι θ) E.F s1 ∧
+      ((Sig.spec g E.T).perm (IExpr.upd ι θ, E.F) s1).le P ∧
+      (∀ x, ((Sig.spec g E.T).perm (IExpr.upd ι θ, E.F) s1).writable x →
+        (∃ c ∈ f.caps, c.cap.fp ι E.F x) ∨
+        (((reg E.s0 Reg.sp).toNat : Int) + cc - g.stack ≤ x.toNat ∧
+          (x.toNat : Int) < (reg E.s0 Reg.sp).toNat + cc)) := by
+  have hs := C.sigOk
+  have hE := C.caps
+  obtain ⟨-, -, -, hi30, -⟩ := calleeOk_spec hg
+  obtain ⟨hc0, hcst, -, hsp⟩ := callStack_spec C h hcs
+  have hsp1 : ((reg s1 Reg.sp).toNat : Int) = (reg E.s0 Reg.sp).toNat + cc := by
+    rw [hregs _ (by decide)]; exact hsp
+  have hb := C.spBound
+  have hK : g.stack ≤ (reg s1 Reg.sp).toNat := by omega
+  have hsg : ∀ x, (Spec.stackRegion s1 g.stack).mem x →
+      (Spec.stackRegion E.s0 f.sig.stack).mem x := by
+    intro x hx
+    rw [stackRegion_mem_iff s1 _ hK] at hx
+    rw [stackRegion_mem_iff E.s0 _ hb]
+    omega
+  have hsg' : ∀ x, (Spec.stackRegion s1 g.stack).mem x →
+      ((reg E.s0 Reg.sp).toNat : Int) + cc - g.stack ≤ x.toNat ∧
+        (x.toNat : Int) < (reg E.s0 Reg.sp).toNat + cc := by
+    intro x hx
+    rw [stackRegion_mem_iff s1 _ hK] at hx
+    omega
+  have hentryMem : ∀ c ∈ g.entryCaps, ∃ i, ∃ hi : i < g.entryCaps.length, c = g.entryCaps[i] := by
+    intro c hc
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hc
+    exact ⟨i, hi, rfl⟩
+  have hcl := clause_lent hs hE h hg hls
+  -- every byte the callee may access is a held capability's or our stack's
+  have hacc : ∀ c ∈ g.entryCaps, ∀ x, c.fp (IExpr.upd ι θ) E.F x →
+      ∃ d ∈ f.caps, d.cap.fp ι E.F x ∧ (c.exclusive = true → d.cap.exclusive = true) := by
+    intro c hc x hx
+    obtain ⟨i, hi, rfl⟩ := hentryMem c hc
+    obtain ⟨hl, xi, hk, -, -, -, -, mi, fpi, inci, exi, -⟩ := hcl i hi
+    refine ⟨_, mi, inci x ((fpi x).1 hx), fun hex => exi ?_⟩
+    simpa [Cap.exclusive, hk] using hex
+  have hrd : ∀ x, ((Sig.spec g E.T).perm (IExpr.upd ι θ, E.F) s1).readable x →
+      (∃ d ∈ f.caps, d.cap.fp ι E.F x) ∨ (Spec.stackRegion s1 g.stack).mem x := by
+    rintro x ⟨r, hr, hm⟩
+    simp only [Sig.spec, Spec.perm, List.mem_append, List.mem_singleton] at hr
+    rcases hr with hr | hr | hr
+    · simp only [Typed.Sig.readRegions, List.mem_flatMap, List.mem_filter] at hr
+      obtain ⟨c, ⟨hc, -⟩, hrc⟩ := hr
+      obtain ⟨d, hd, hfp, -⟩ := hacc c hc x ⟨r, hrc, hm⟩
+      exact .inl ⟨d, hd, hfp⟩
+    · simp only [Typed.Sig.writeRegions, List.mem_flatMap, List.mem_filter] at hr
+      obtain ⟨c, ⟨hc, -⟩, hrc⟩ := hr
+      obtain ⟨d, hd, hfp, -⟩ := hacc c hc x ⟨r, hrc, hm⟩
+      exact .inl ⟨d, hd, hfp⟩
+    · subst hr; exact .inr hm
+  have hwr : ∀ x, ((Sig.spec g E.T).perm (IExpr.upd ι θ, E.F) s1).writable x →
+      (∃ d ∈ f.caps, d.cap.exclusive = true ∧ d.cap.fp ι E.F x) ∨
+        (Spec.stackRegion s1 g.stack).mem x := by
+    rintro x ⟨r, hr, hm⟩
+    simp only [Sig.spec, Spec.perm, List.mem_append, List.mem_singleton] at hr
+    rcases hr with hr | hr
+    · simp only [Typed.Sig.writeRegions, List.mem_flatMap, List.mem_filter] at hr
+      obtain ⟨c, ⟨hc, hex⟩, hrc⟩ := hr
+      obtain ⟨d, hd, hfp, hdx⟩ := hacc c hc x ⟨r, hrc, hm⟩
+      exact .inl ⟨d, hd, hdx hex, hfp⟩
+    · subst hr; exact .inr hm
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, hK⟩, ⟨fun x hx => ?_, fun x hx => ?_⟩, fun x hx => ?_⟩
+  · -- registers
+    intro p hp
+    have := List.all_eq_true.1 hin p hp
+    cases he : S.reg p.1 with
+    | none => rw [he] at this; cases this
+    | some e =>
+      rw [he] at this
+      have h1 : HasInt ι (reg s p.1) e := h.regs _ (lookup_mem he)
+      have h2 := h.entEqMod hs hE this
+      rw [hregs _ (hi30 p hp)]
+      exact h1.congr' (by simpa using h2)
+  · have := h.ent hs hE hpre
+    simpa [Constr.holds] using this
+  · intro c hc
+    obtain ⟨i, hi, rfl⟩ := hentryMem c hc
+    obtain ⟨hl, x, hk, -, hf, hh, he, -, -, -, -, r0, r1, r2⟩ := hcl i hi
+    intro _
+    rw [hk]
+    rw [he] at r0 r1 r2
+    simp only [IExpr.eval_subst] at r0 r1 r2
+    exact ⟨r0, r1, r2, by simp [hf], by simp [hh]⟩
+  · intro i j hi hj hne hex y hx hy
+    obtain ⟨hli, xi, hki, -, -, -, hei, mi, fpi, inci, exi, a0, a1, a2⟩ := hcl i hi
+    obtain ⟨hlj, xj, hkj, -, -, -, hej, mj, fpj, incj, -, b0, b1, b2⟩ := hcl j hj
+    have hxi := (fpi y).1 hx
+    have hyj := (fpj y).1 hy
+    have hrw : xi.mode = .rw := by simpa [Cap.exclusive, hki] using hex
+    by_cases hid : ls[i].2.id = ls[j].2.id
+    · have h1 := List.all_eq_true.1 hap (ls[i], i) (mem_zipIdx_of hli)
+      have h2 := List.all_eq_true.1 h1 (ls[j], j) (mem_zipIdx_of hlj)
+      rw [region_mem_iff a0 a1 a2] at hxi
+      rw [region_mem_iff b0 b1 b2] at hyj
+      simp only [Bool.or_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, Bool.and_eq_true] at h2
+      rcases h2 with ((e | e) | e) | e
+      · exact hne e
+      · exact e hid
+      · rw [hei] at e; simp only at e; rw [hrw] at e; cases e.1
+      · have hd := STy.ent_sound e (h.hyps hs hE)
+        simp only [Constr.holds, Constr.eval, Bool.or_eq_true, decide_eq_true_eq,
+          IExpr.eval_add] at hd
+        omega
+    · exact hsep _ mi _ mj hid (exi hrw) y (inci y hxi) (incj y hyj)
+  · intro c hc y hy hm
+    obtain ⟨d, hd, hfp, -⟩ := hacc c hc y hy
+    exact C.capsStack _ hd y hfp (hsg y hm)
+  · rcases hrd x hx with ⟨d, hd, hfp⟩ | hm
+    · exact C.perm _ hd x hfp
+    · exact Perm.readable_of_writable (C.stackW x (hsg x hm))
+  · rcases hwr x hx with ⟨d, hd, hex, hfp⟩ | hm
+    · exact C.permW _ hd hex x hfp
+    · exact C.stackW x (hsg x hm)
+  · rcases hwr x hx with ⟨d, hd, -, hfp⟩ | hm
+    · exact .inl ⟨d, hd, hfp⟩
+    · exact .inr (hsg' x hm)
+
+/-! ### The type after the call -/
+
+theorem lookup_some_of_mem {α β : Type} [BEq α] [LawfulBEq α] {l : List (α × β)} {a : α} {b : β}
+    (h : (a, b) ∈ l) : ∃ b', l.lookup a = some b' := by
+  induction l with
+  | nil => cases h
+  | cons p r ih =>
+    obtain ⟨x, y⟩ := p
+    simp only [List.lookup]
+    by_cases e : a = x
+    · subst e; simp
+    · have : (a == x) = false := by simpa using e
+      rw [this]
+      rcases List.mem_cons.1 h with h | h
+      · cases h; exact absurd rfl e
+      · exact ih h
+
+theorem lookup_append_some {α β : Type} [BEq α] {l₁ l₂ : List (α × β)} {a : α} {b : β}
+    (h : l₁.lookup a = some b) : (l₁ ++ l₂).lookup a = some b := by
+  rw [List.lookup_append, h]; rfl
+
+theorem lookup_append_none {α β : Type} [BEq α] {l₁ l₂ : List (α × β)} {a : α}
+    (h : l₁.lookup a = none) : (l₁ ++ l₂).lookup a = l₂.lookup a := by
+  rw [List.lookup_append, h]; rfl
+
+/-- The `out` variables' renaming: the `i`-th to `x + k + i`. -/
+theorem lookup_outs (x : Var) : ∀ (l : List Var) (k : Nat), l.Nodup → ∀ i (hi : i < l.length),
+    ((l.zipIdx k).map fun (p : Var × Nat) => (p.1, IExpr.var (x + p.2))).lookup l[i] =
+      some (IExpr.var (x + (k + i)))
+  | [], _, _, i, hi => by simp at hi
+  | y :: l, k, hn, i, hi => by
+    rw [List.zipIdx_cons, List.map_cons]
+    simp only [List.lookup]
+    cases i with
+    | zero => simp
+    | succ i =>
+      have hi' : i < l.length := by simp at hi; omega
+      have hne : l[i] ≠ y := fun e => (List.nodup_cons.1 hn).1 (e ▸ List.getElem_mem _)
+      have : (l[i] == y) = false := by simpa using hne
+      simp only [List.getElem_cons_succ, this]
+      rw [lookup_outs x l (k + 1) (List.nodup_cons.1 hn).2 i hi']
+      congr 3; omega
+
+theorem callInst_spec {S : Ty} {g : Sig} {θ : Subst} (h : Fn.callInst S g = some θ) :
+    (∀ p ∈ θ, p.1 ∈ g.params ∧ p.2.maxVar ≤ S.maxVar) ∧ ∀ y ∈ g.params, ∃ e, θ.lookup y = some e := by
+  unfold Fn.callInst at h
+  obtain ⟨hlen, hget⟩ := mapM_some h
+  have hp : ∀ i (hi : i < θ.length), θ[i].1 = g.params[i]'(by omega) ∧
+      θ[i].2.maxVar ≤ S.maxVar := by
+    intro i hi
+    have := hget i (by omega) hi
+    cases ha : Fn.callArg S g g.params[i] with
+    | none => rw [ha] at this; cases this
+    | some e =>
+      rw [ha] at this
+      simp only [Option.map_some, Option.some.injEq] at this
+      rw [← this]
+      refine ⟨rfl, ?_⟩
+      unfold Fn.callArg at ha
+      split at ha
+      · exact Ty.le_maxVar_reg (lookup_mem ha)
+      · obtain ⟨c, -, rfl⟩ := Option.map_eq_some_iff.1 ha
+        simp [IExpr.lit, IExpr.maxVar]
+  refine ⟨fun p hp' => ?_, fun y hy => ?_⟩
+  · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hp'
+    obtain ⟨e1, e2⟩ := hp i hi
+    exact ⟨e1 ▸ List.getElem_mem _, e2⟩
+  · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hy
+    have hi' : i < θ.length := by omega
+    have e1 := (hp i hi').1
+    have hm : (θ[i].1, θ[i].2) ∈ θ := List.getElem_mem hi'
+    rw [e1] at hm
+    exact lookup_some_of_mem hm
+
+/-- The valuation after the call: the callee's `out` variables at `x, x + 1, …`. -/
+def outVal (ι ι' : Val) (outs : List Var) (x : Var) : Val := fun v =>
+  if x ≤ v then (match outs[v - x]? with | some y => ι' y | none => ι v) else ι v
+
+theorem outVal_low {ι ι' : Val} {outs : List Var} {x v : Var} (h : v < x) :
+    outVal ι ι' outs x v = ι v := by
+  unfold outVal; rw [if_neg (Nat.not_le.2 h)]
+
+theorem Holds.afterCall {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s2 : Arm64.State} {ι ι' : Val}
+    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) {g : Sig} (hg : Fn.calleeOk g = true)
+    {θ : Subst} (hθ : Fn.callInst S g = some θ) {cc : Int}
+    (hpres : ∀ r ∈ preservedRegs, reg s2 r = reg s r)
+    (hvr : ∀ i : Nat, 8 ≤ i → i < 16 → (s2.vregs.read (BitVec.ofNat 5 i)).truncate 64 =
+      (s.vregs.read (BitVec.ofNat 5 i)).truncate 64)
+    (hagree : ∀ y, y ∉ g.outVars → ι' y = IExpr.upd ι θ y)
+    (hout : Sig.RegsHave ι' s2 g.outRegs) (hpost : g.post.holds ι')
+    (hmem : MemOk f E s2.mem)
+    (hsl : ∀ p ∈ S.slots, cc ≤ p.1 → s2.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) =
+      s.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1))
+    (hrun : s2.status = .Running) :
+    Holds f E (f.afterCall S g θ cc) s2 (outVal ι ι' g.outVars (f.freshAt S)) ∧
+      ∀ v < f.fresh, outVal ι ι' g.outVars (f.freshAt S) v = ι v := by
+  unfold Fn.afterCall
+  obtain ⟨-, -, -, -, hor, hpv, hnd, hov⟩ := calleeOk_spec hg
+  obtain ⟨hθk, hθl⟩ := callInst_spec hθ
+  have hx : S.maxVar < f.freshAt S := by unfold Fn.freshAt; omega
+  have hxf : f.fresh ≤ f.freshAt S := by unfold Fn.freshAt; omega
+  generalize f.freshAt S = x at hx hxf ⊢
+  have hlow : ∀ v ≤ S.maxVar, outVal ι ι' g.outVars x v = ι v := fun v hv =>
+    outVal_low (x := x) (v := v) (Nat.lt_of_le_of_lt hv hx)
+  have hle : ∀ e : IExpr, e.maxVar ≤ S.maxVar → e.eval (outVal ι ι' g.outVars x) = e.eval ι :=
+    fun e he => IExpr.eval_congr_max (fun y hy => hlow y (by omega))
+  -- the renamed `out` variables and the instantiated parameters
+  have hρ : ∀ y, y ∈ g.params ∨ y ∈ g.outVars →
+      IExpr.upd (outVal ι ι' g.outVars x)
+        (θ ++ g.outVars.zipIdx.map fun (p : Var × Nat) => (p.1, IExpr.var (x + p.2))) y = ι' y := by
+    intro y hy
+    by_cases ho : y ∈ g.outVars
+    · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem ho
+      have hn : θ.lookup g.outVars[i] = none :=
+        lookup_none (fun p hp e => hov _ ho (e ▸ (hθk p hp).1))
+      have := lookup_outs x g.outVars 0 hnd i hi
+      simp only [IExpr.upd, lookup_append_none hn, this, Nat.zero_add, IExpr.eval_var]
+      simp [outVal, hi]
+    · have hp := hy.resolve_right ho
+      obtain ⟨e, he⟩ := hθl y hp
+      simp only [IExpr.upd, lookup_append_some he]
+      rw [hagree y ho]
+      simp only [IExpr.upd, he]
+      exact hle e (hθk _ (lookup_mem he)).2
+  have hsc : ∀ e : IExpr, (∀ y ∈ e.vars, y ∈ g.params ∨ y ∈ g.outVars) →
+      (e.subst (θ ++ g.outVars.zipIdx.map fun (p : Var × Nat) => (p.1, IExpr.var (x + p.2)))).eval
+        (outVal ι ι' g.outVars x) = e.eval ι' := by
+    intro e he
+    rw [IExpr.eval_subst]
+    exact IExpr.eval_congr e (fun y hy => hρ y (he y hy))
+  refine ⟨⟨fun p hp => ?_, fun p hp => ?_, trivial, fun y hy => ?_, hmem,
+    fun i h1 h2 => (hvr i h1 h2).trans (h.vregs i h1 h2), fun p hp => ?_, hrun⟩,
+    fun v hv => outVal_low (x := x) (v := v) (Nat.lt_of_lt_of_le hv hxf)⟩
+  · simp only [Fn.afterCallAt, List.mem_append, List.mem_filter, List.mem_map] at hp
+    rcases hp with ⟨hp, hpr⟩ | ⟨q, hq, rfl⟩
+    · rw [hpres _ (by simpa using hpr)]
+      exact (h.regs p hp).of_eq (hle _ (Ty.le_maxVar_reg hp)).symm
+    · exact (hout q hq).of_eq (hsc _ (hor q hq).2).symm
+  · simp only [Fn.afterCallAt, List.mem_cons] at hp
+    rcases hp with rfl | hp
+    · unfold Constr.holds at hpost ⊢
+      rw [Constr.eval_subst]
+      rw [Constr.eval_congr _ (fun y hy => hρ y (hpv y hy))]
+      exact hpost
+    · exact (Constr.holds_congr (fun y hy => (hlow y (by
+        have := Ty.le_maxVar_fact hp; omega)).symm)).1 (h.facts p hp)
+  · rw [outVal_low (x := x) (v := y) (Nat.lt_of_lt_of_le (C.protLt y hy) hxf)]
+    exact h.prot y hy
+  · simp only [Fn.afterCallAt, List.mem_filter, decide_eq_true_eq] at hp
+    obtain ⟨hp, hc⟩ := hp
+    obtain ⟨a, b, c⟩ := h.slots p hp
+    refine ⟨a, b, ?_⟩
+    rw [hsl p hp hc]
+    exact c.of_eq (hle _ (Ty.le_maxVar_slot hp)).symm
+
+/-! ### The call -/
+
+theorem step_det {c : Code} {P : Perm} {s s' : Arm64.State} {i : Arm64.Instr}
+    (hi : instrAt c s.pc = some i) (h : Step c P s s') : s' = exec i s := by
+  cases h with
+  | exec _ hi' _ _ => rw [hi] at hi'; cases hi'; rfl
+
+theorem pcOf_aligned {f : Fn} (h : f.entry.toNat % 4 = 0) (k : Nat) : aligned (f.pcOf k) 4 := by
+  unfold aligned Fn.pcOf
+  simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
+  omega
+
+/-- What `f` assumes of its callees: each meets its signature with the memory frame on a
+    domain inside `D` that misses `f`'s code. -/
+def Fn.CalleesOk (f : Fn) (c : Code) (D : Dom) (T : TokEnv) : Prop :=
+  ∀ p ∈ f.callees, ∃ Dg, MeetsF c Dg p.1 T p.2 ∧ Dg.sub D ∧ ∀ j < f.size, ¬ Dg.mem (f.pcOf j)
+
+/-- **A call** (`bl` to a callee in the table): the callee's run is the caller's, and where it
+    returns, at `k + 1`, the type after the call holds; the rule checked the edge from it. -/
+theorem call_sound {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
+    {s : Arm64.State} {ι : Val} {k : Nat} {off : Word}
+    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)
+    (hsep : ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
+      ∀ x, c.cap.fp ι E.F x → ¬ d.cap.fp ι E.F x)
+    (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesOk c D E.T)
+    (hi : instrAt c s.pc = some (.bl off)) (hd : InD D s) (hok : f.callOk k S off = true) :
+    ∃ S', f.edge (some k) S' (k + 1) = true ∧
+      Reach c P D (fun s2 => s2.pc = f.pcOf (k + 1) ∧
+        ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) s := by
+  unfold Fn.callOk at hok
+  cases hgl : f.callees.lookup (f.pcOf k + off) with
+  | none => rw [hgl] at hok; cases hok
+  | some g =>
+  rw [hgl] at hok
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hok
+  obtain ⟨⟨⟨hgok, hf⟩, hk1⟩, hok⟩ := hok
+  cases hθ : Fn.callInst S g with
+  | none => rw [hθ] at hok; cases hok
+  | some θ =>
+  cases hcs : f.callStack S g with
+  | none => rw [hθ, hcs] at hok; cases hok
+  | some cc =>
+  rw [hθ, hcs] at hok
+  simp only [Bool.and_eq_true] at hok
+  obtain ⟨⟨⟨hin, hpre⟩, hlsok⟩, hedge⟩ := hok
+  cases hls : Typed.Fn.lends (f.sty S) g θ with
+  | none => rw [hls] at hlsok; cases hlsok
+  | some ls =>
+  rw [hls] at hlsok
+  simp only at hlsok
+  refine ⟨_, hedge, ?_⟩
+  obtain ⟨hm1, hv1, hst1, hpc1, hr1, hx1⟩ := bl_fields off s
+  obtain ⟨Dg, hmeets, hDg, hapart⟩ := hcall _ (lookup_mem hgl)
+  obtain ⟨hPre, hle, hW⟩ := callee_pre C h hsep hgok hin hpre hls hlsok hcs hr1
+  obtain ⟨-, -, -, -, -, -, -, he4, -⟩ := structOk_spec C.struct
+  obtain ⟨-, -, hc16, hsp⟩ := callStack_spec C h hcs
+  have hret : reg (exec (.bl off) s) Reg.x30 = f.pcOf (k + 1) := by rw [hx1, hpc, pcOf_succ]
+  have hentry : Entry Dg (f.pcOf k + off) (exec (.bl off) s) := by
+    refine ⟨by rw [hpc1, hpc], by rw [hst1]; exact h.run, by rw [hret]; exact hapart _ hk1,
+      by rw [hret]; exact pcOf_aligned he4 _, ?_⟩
+    unfold aligned
+    rw [hr1 _ (by decide)]
+    unfold aligned at hsp0
+    omega
+  have hmap : Mapped ((Sig.spec g E.T).perm (IExpr.upd ι θ, E.F) (exec (.bl off) s))
+      (exec (.bl off) s).mem :=
+    ⟨fun x hx => by rw [hm1]; exact C.mapped x (hle.read x hx),
+     fun x hx => by rw [hm1]; exact C.mappedW x (hle.write x hx)⟩
+  have hrun := Reach.lift (hmeets (IExpr.upd ι θ, E.F) _ hentry hPre hmap) hle hDg
+  have hstep : Step c P s (exec (.bl off) s) := .exec h.run hi trivial (by rw [hst1]; exact h.run)
+  refine .step hd ⟨_, hstep⟩ (fun s' hs' => ?_)
+  rw [step_det hi hs']
+  refine Core.Reach.mono (fun s2 hq => ?_) hrun
+  obtain ⟨-, ⟨hrun2, hpc2, hpres, hpost⟩, hfr⟩ := hq
+  obtain ⟨ι', F', hag, hout, hph, -⟩ := hpost
+  -- the memory: only bytes the callee may write changed
+  have hnw : ∀ x, ((Sig.spec g E.T).perm (IExpr.upd ι θ, E.F) (exec (.bl off) s)).writable x →
+      P.writable x := fun x hx => hle.write x hx
+  have hmem : MemOk f E s2.mem := by
+    refine h.mem.store hf ⟨fun a => by rw [hfr.2.1, hm1], fun a ha => by rw [← hm1]; exact hfr.2.2 a ha⟩
+      (fun x hx => ?_)
+    rw [hfr.1 x (fun hw => hx (C.hP0 x (hnw x hw))), hm1]
+  have hsl : ∀ p ∈ S.slots, cc ≤ p.1 → s2.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) =
+      s.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) := by
+    intro p hp hc
+    obtain ⟨a1, a2, -⟩ := h.slots p hp
+    obtain ⟨b1, b2, b3⟩ := slot_byte C a1 a2
+    apply read64_congr
+    intro i hi
+    rw [← hm1]
+    apply hfr.1
+    intro hw
+    rcases hW _ hw with ⟨d, hd, hfp⟩ | ⟨-, hlt⟩
+    · exact C.capsStack _ hd _ hfp (b3 i hi)
+    · rw [toNat_add_ofNat (by omega)] at hlt
+      omega
+  obtain ⟨hH, hlow⟩ := h.afterCall C hgok hθ (cc := cc) (s2 := s2) (ι' := ι')
+    (fun r hr => by rw [hpres.1 r hr, hr1 r (by
+      intro e; subst e; revert hr; decide)])
+    (fun i h1 h2 => by rw [hpres.2 i h1 h2, hv1]) hag hout hph hmem hsl hrun2
+  exact ⟨by rw [hpc2, hret], _, hH, hlow⟩
+
+end NoCompiler.A64

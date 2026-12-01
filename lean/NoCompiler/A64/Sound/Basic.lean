@@ -61,7 +61,9 @@ structure Holds (f : Fn) (E : Env) (S : Ty) (s : Arm64.State) (ι : Val) : Prop 
   flags : FlagsOk ι S.flags s
   prot : ∀ x ∈ f.protectedVars, ι x = E.ι0 x
   mem : MemOk f E s.mem
-  vregs : s.vregs = E.s0.vregs
+  /-- The low halves of v8 to v15 as on entry (AAPCS64's callee-saved vector state). -/
+  vregs : ∀ i : Nat, 8 ≤ i → i < 16 → (s.vregs.read (BitVec.ofNat 5 i)).truncate 64 =
+    (E.s0.vregs.read (BitVec.ofNat 5 i)).truncate 64
   /-- The stack slots: inside the stack region, the word there has the slot's type. -/
   slots : ∀ p ∈ S.slots, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 8 ≤ 0 ∧
     HasInt ι (s.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)) p.2
@@ -270,7 +272,7 @@ theorem Holds.setReg {f : Fn} {E : Env} {S : Ty} {s s' : Arm64.State} {ι : Val}
     (ho : ∀ r, r ≠ q → reg s' r = reg s r) (hfl : FlagsOk ι S.flags s')
     (hm : s'.mem = s.mem) (hvr : s'.vregs = s.vregs)
     (hrun : s'.status = .Running) : Holds f E (S.setReg q e) s' ι := by
-  refine ⟨fun p hp => ?_, h.facts, hfl, h.prot, hm ▸ h.mem, hvr ▸ h.vregs, by rw [hm]; exact h.slots,
+  refine ⟨fun p hp => ?_, h.facts, hfl, h.prot, hm ▸ h.mem, by rw [hvr]; exact h.vregs, by rw [hm]; exact h.slots,
     hrun⟩
   simp only [Ty.setReg, List.mem_cons, List.mem_filter, bne_iff_ne, ne_eq] at hp
   rcases hp with rfl | ⟨hp, hne⟩

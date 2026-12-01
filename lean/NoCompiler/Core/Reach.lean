@@ -57,6 +57,20 @@ theorem wf {α : Type} {r : α → α → Prop} (hwf : WellFounded r) {Q : σ �
     · exact .done hq
     · exact ih a' hr s' hg
 
+/-- A run seen from a bigger region under a bigger step relation: a callee's run, from its
+    caller (whose domain holds the callee's and whose permission holds the callee's). Every
+    successor under the bigger relation is one under the smaller where that one can step
+    (`hdet`: a deterministic machine whose steps differ only in what they allow). -/
+theorem lift {step' : σ → σ → Prop} {inD' : σ → Prop} {Q : σ → Prop} {s : σ}
+    (h : Reach step inD Q s) (hD : ∀ s, inD s → inD' s) (hs : ∀ s s', step s s' → step' s s')
+    (hdet : ∀ s s', inD s → (∃ s1, step s s1) → step' s s' → step s s') :
+    Reach step' inD' Q s := by
+  induction h with
+  | done hq => exact .done hq
+  | step hd hex _ ih =>
+    obtain ⟨s1, h1⟩ := hex
+    exact .step (hD _ hd) ⟨s1, hs _ _ h1⟩ (fun s' h' => ih s' (hdet _ _ hd ⟨s1, h1⟩ h'))
+
 end Reach
 
 namespace Exec

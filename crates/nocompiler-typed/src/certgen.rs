@@ -287,8 +287,34 @@ pub fn generate_a64(lean_dir: &Path, input: &str) -> Result<String, String> {
     let tables = read_tables(&output, &funcs);
     let mut module = input.to_string();
     module.push('\n');
+    // a program with calls (`def prog`, callee first): the functions with calls get their
+    // theorem from the program's (`Prog.meets_of_mem`) over the certificate records
+    let prog: Option<Vec<String>> = input.lines().find_map(|l| {
+        let r = l
+            .strip_prefix("def prog : List Fn := [")?
+            .strip_suffix(']')?;
+        Some(
+            r.split(", ")
+                .filter(|n| !n.is_empty())
+                .map(|n| n.trim_start_matches("fn_").to_string())
+                .collect(),
+        )
+    });
+    let with_calls = |f: &str| {
+        let head = format!("def fn_{f} : Fn where");
+        input
+            .split(&head)
+            .nth(1)
+            .and_then(|rest| rest.split("\n\n").next())
+            .is_some_and(|body| body.contains("\n  callees := ["))
+    };
+    let mut called: Vec<String> = Vec::new();
     for ((function, size), tables) in funcs.into_iter().zip(tables) {
         write_function(&mut module, function, size, &tables);
+        if with_calls(function) {
+            called.push(function.to_string());
+            continue;
+        }
         let _ = write!(
             module,
             r#"
@@ -299,6 +325,41 @@ theorem meets_{function} (T : TokEnv) :
 #print axioms meets_{function}
 "#
         );
+    }
+    if let Some(prog) = prog.filter(|_| !called.is_empty()) {
+        let names: Vec<String> = prog.iter().map(|f| format!("fnc_{f}")).collect();
+        let chks: Vec<String> = prog.iter().map(|f| format!("chk_{f}")).collect();
+        let ext = !input.contains("def ext : Lib := []");
+        let (hyp, arg) = if ext {
+            (" (hE : Lib.Ok code T ext)", "hE")
+        } else {
+            ("", "(Lib.ok_nil code T)")
+        };
+        let _ = write!(
+            module,
+            r#"
+def progc : List Fn := [{}]
+
+set_option maxRecDepth 100000 in
+theorem progc_checked : Prog.check code ext progc = true := by
+  simp only [progc, Prog.check, {}, Bool.true_and]
+  decide +kernel
+"#,
+            names.join(", "),
+            chks.join(", ")
+        );
+        for function in called.iter().filter(|f| prog.contains(f)) {
+            let _ = write!(
+                module,
+                r#"
+theorem meets_{function} (T : TokEnv){hyp} :
+    ∃ D, MeetsF code D fnc_{function}.entry T fnc_{function}.sig :=
+  Prog.meets_of_mem progc_checked {arg} (by simp [progc])
+
+#print axioms meets_{function}
+"#
+            );
+        }
     }
     Ok(module)
 }

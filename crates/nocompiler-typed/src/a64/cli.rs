@@ -99,6 +99,9 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
             }
         },
     };
+    let sizes = image_bytes
+        .as_ref()
+        .and_then(|b| crate::object::symbol_sizes_any(b).ok());
     let text = match &image_bytes {
         None => None,
         Some(b) => match crate::object::text_words(b) {
@@ -199,6 +202,7 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
             &module,
             image.as_ref(),
             text.as_ref(),
+            sizes.as_ref(),
             prove && !certs,
         );
         if let Err(e) = std::fs::write(out, &lean) {

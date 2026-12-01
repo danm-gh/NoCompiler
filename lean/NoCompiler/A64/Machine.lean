@@ -42,20 +42,36 @@ def instrAt (c : Code) (pc : Word) : Option Arm64.Instr := (c.fetch pc).bind Arm
 /-- The effective address of a load or store. -/
 def ea (s : Arm64.State) (addr : Arm64.AddrMode) : Word := (Arm64.evalAddrMode s addr).1
 
-/-- What an instruction at state `s` needs from the permission; `False` for an instruction
-    outside the profile. -/
-def InstrOk (P : Perm) : Arm64.Instr → Arm64.State → Prop
-  | .ldr _ sz _ _ addr, s => P.canRead (ea s addr) sz.bytes
-  | .str sz _ addr, s => P.canWrite (ea s addr) sz.bytes
+/-- What an instruction of the profile accesses: nothing (`pure`), `n` bytes read or written
+    from an address; `none` for an instruction outside the profile. -/
+inductive Access
+  | none
+  | pure
+  | rd (a : Word) (n : Nat)
+  | wr (a : Word) (n : Nat)
+
+/-- The access of an instruction at state `s`. -/
+def access : Arm64.Instr → Arm64.State → Access
+  | .ldr _ sz _ _ addr, s => .rd (ea s addr) sz.bytes
+  | .str sz _ addr, s => .wr (ea s addr) sz.bytes
   | .ldp w signed _ _ addr, s =>
-    P.canRead (ea s addr) (if signed then 8 else match w with | .W32 => 8 | .W64 => 16)
-  | .stp w _ _ addr, s => P.canWrite (ea s addr) (match w with | .W32 => 8 | .W64 => 16)
+    .rd (ea s addr) (if signed then 8 else match w with | .W32 => 8 | .W64 => 16)
+  | .stp w _ _ addr, s => .wr (ea s addr) (match w with | .W32 => 8 | .W64 => 16)
   | .adr .., _ | .addSubImm .., _ | .logicalImm .., _ | .moveWide .., _ | .bitfield .., _
   | .extr .., _ | .b _, _ | .bl _, _ | .bCond .., _ | .cbz .., _ | .tbz .., _ | .br _, _
   | .blr _, _ | .ret _, _ | .nop, _ | .logicalShift .., _ | .addSubShift .., _
   | .addSubExt .., _ | .addSubCarry .., _ | .condCompareReg .., _ | .condCompareImm .., _
-  | .condSelect .., _ | .dataProc1 .., _ | .dataProc2 .., _ | .dataProc3 .., _ => True
-  | _, _ => False
+  | .condSelect .., _ | .dataProc1 .., _ | .dataProc2 .., _ | .dataProc3 .., _ => .pure
+  | _, _ => .none
+
+/-- What an instruction at state `s` needs from the permission; `False` for an instruction
+    outside the profile. -/
+def InstrOk (P : Perm) (i : Arm64.Instr) (s : Arm64.State) : Prop :=
+  match access i s with
+  | .none => False
+  | .pure => True
+  | .rd a n => P.canRead a n
+  | .wr a n => P.canWrite a n
 
 /-- Execute one instruction. SVC is outside the profile, so the handler is never consulted. -/
 def exec (i : Arm64.Instr) (s : Arm64.State) : Arm64.State := Arm64.execInstWithSvc id i s

@@ -1,5 +1,5 @@
 import NoCompiler.A64.Sem
-import NoCompiler.Typed.CheckBase
+import NoCompiler.Typed.Check
 
 /-
 The Lean checker for typed AArch64, first profile (ARM_LOG.md, M1).
@@ -353,6 +353,9 @@ structure Fn where
   /-- Fresh variables are allocated from here up. -/
   fresh : Nat
   entryCerts : CertMode := .search
+  /-- The functions a `bl` may go to: entry address and signature (verified or external, as
+      the program's theorem assumes them). -/
+  callees : List (Word × Sig) := []
   deriving Repr
 
 /-- Point `k` lies in the loop's interval. -/
@@ -739,10 +742,84 @@ def retOk (S : Ty) : Bool :=
     | none => false) &&
   f.ent S (f.sig.post.subst θ)
 
+/-! ### Calls -/
+
+/-- A callee the call rule takes: byte ranges borrowed without fields (not heap units),
+    nothing taken or given, terminating, its signature scoped, x30 not an argument, no
+    kept register a result. -/
+def calleeOk (g : Sig) : Bool :=
+  g.take.isEmpty && g.give.isEmpty && !g.isPartial &&
+  g.borrow.all (fun b => b.cap.guard == .tt && match b.cap.kind with
+    | .bytes x => x.fields.isEmpty && !x.heap
+    | .token _ => false) &&
+  g.inRegs.all (fun p => p.1 != Reg.x30) &&
+  g.outRegs.all (fun p => !keptRegs.contains p.1 &&
+    p.2.vars.all (fun y => g.params.contains y || g.outVars.contains y)) &&
+  g.post.vars.all (fun y => g.params.contains y || g.outVars.contains y) &&
+  decide g.outVars.Nodup && g.outVars.all (fun y => !g.params.contains y)
+
+/-- The value of the callee's parameter `y`: the register its `in` clause types by `y` alone, or
+    the constant its entry constraint fixes `y` to. (Untrusted: the rule checks the entry
+    conditions under the result.) -/
+def callArg (S : Ty) (g : Sig) (y : Var) : Option IExpr :=
+  match g.inRegs.find? (fun p => p.2.asVar == some y) with
+  | some (r, _) => S.reg r
+  | none => (Typed.Fn.pinned y g.pre).map IExpr.lit
+
+def callInst (S : Ty) (g : Sig) : Option Subst :=
+  g.params.mapM fun y => (callArg S g y).map (y, ·)
+
+/-- sp at the call is `sp₀ + c`: 16-byte aligned, at or below sp₀, with the callee's stack
+    inside ours. -/
+def callStack (S : Ty) (g : Sig) : Option Int :=
+  match S.reg Reg.sp with
+  | some e => match f.offOf e with
+    | some c => if c ≤ 0 ∧ (g.stack : Int) ≤ f.sig.stack + c ∧ c % 16 = 0 then some c else none
+    | none => none
+  | none => none
+
+/-- The type after the call returns, the callee's `out` variables renamed to `x, x + 1, …`:
+    the registers the callee keeps (x19 to x29, sp) as they were, its `out` registers and exit
+    constraint, nothing else; the stack slots at or above the call's sp `sp₀ + c` (the callee
+    writes only below it and inside the ranges it borrows, which miss the stack). -/
+def afterCallAt (S : Ty) (g : Sig) (θ : Subst) (c : Int) (x : Var) : Ty :=
+  let ρ := θ ++ g.outVars.zipIdx.map fun (p : Var × Nat) => (p.1, IExpr.var (x + p.2))
+  { regs := S.regs.filter (fun p => preservedRegs.contains p.1) ++
+      g.outRegs.map (fun p => (p.1, p.2.subst ρ))
+    facts := g.post.subst ρ :: S.facts
+    flags := none
+    certs := S.certs
+    slots := S.slots.filter (fun p => decide (c ≤ p.1)) }
+
+/-- `afterCallAt` with the variables after the type's. -/
+def afterCall (S : Ty) (g : Sig) (θ : Subst) (c : Int) : Ty := afterCallAt S g θ c (f.freshAt S)
+
+/-- `bl` from point `k` to a callee in the table, returning to `k + 1`: the callee's `in`
+    registers and entry constraint under its instantiated parameters, its ranges lent from
+    held capabilities (apart where one is written), its stack inside ours; no capability whose
+    validity the callee could break (`fieldless`). -/
+def callOk (k : Nat) (S : Ty) (off : Word) : Bool :=
+  match f.callees.lookup (f.pcOf k + off) with
+  | none => false
+  | some g =>
+    calleeOk g && f.fieldless && decide (k + 1 < f.size) &&
+    match callInst S g, f.callStack S g with
+    | some θ, some c =>
+      (g.inRegs.all fun p => match S.reg p.1 with
+        | some e => f.entEqMod S e (p.2.subst θ)
+        | none => false) &&
+      f.ent S (g.pre.subst θ) &&
+      (match Typed.Fn.lends (f.sty S) g θ with
+       | some ls => Typed.Fn.lendsApart (f.sty S) ls
+       | none => false) &&
+      f.edge (some k) (f.afterCall S g θ c) (k + 1)
+    | _, _ => false
+
 /-- Check instruction `k`, decoded as `i`, at a point of type `S`. -/
 def ruleAt (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
   match i with
   | .ret (.gpr 30) => f.retOk S
+  | .bl off => f.callOk k S off
   | _ => match f.succs k S i with
     | some outs => outs.all fun (k', S') => f.edge (some k) S' k'
     | none => false
@@ -800,5 +877,49 @@ theorem check_of_parts_n {c : Code} {n : Nat} (hn : f.size = n)
   f.check_of_parts hs (hn ▸ hi)
 
 end Fn
+
+/-! ### Programs -/
+
+/-- The functions a call may go to: entry, signature, domain. Verified ones, and external ones
+    the program's theorem assumes. -/
+abbrev Lib := List (Word × Sig × Dom)
+
+namespace Fn
+variable (f : Fn)
+
+/-- `f`'s code lies outside `Dg`: each range of `Dg` ends before `f`'s code starts, counting
+    around the address space from the range's base. -/
+def apartFrom (Dg : Dom) : Bool :=
+  Dg.all fun r => decide (r.2 ≤ (f.entry - r.1).toNat ∧ (f.entry - r.1).toNat + 4 * f.size ≤ 2 ^ 64)
+
+/-- `f`'s domain: its code and its callees' domains. -/
+def domIn (L : Lib) : Dom :=
+  (f.entry, 4 * f.size) :: f.callees.flatMap fun p =>
+    match L.lookup p.1 with
+    | some (_, Dg) => Dg
+    | none => []
+
+/-- Every callee is in the library with the signature `f` uses, its domain apart from `f`. -/
+def callsOk (L : Lib) : Bool :=
+  f.callees.all fun p =>
+    match L.lookup p.1 with
+    | some (σ, Dg) => decide (σ = p.2) && f.apartFrom Dg
+    | none => false
+
+end Fn
+
+namespace Prog
+
+/-- Check the functions in order, callees first; each joins the library of the next. -/
+def check (c : Code) : Lib → List Fn → Bool
+  | _, [] => true
+  | L, f :: fs => f.check c && f.callsOk L && check c ((f.entry, f.sig, f.domIn L) :: L) fs
+
+/-- The library after the functions. -/
+def lib : Lib → List Fn → Lib
+  | L, [] => L
+  | L, f :: fs => lib ((f.entry, f.sig, f.domIn L) :: L) fs
+
+end Prog
 
 end NoCompiler.A64

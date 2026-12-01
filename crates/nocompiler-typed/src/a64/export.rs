@@ -45,7 +45,11 @@ fn lean_ty(t: &Ty) -> String {
     )
 }
 
-fn lean_fn(f: &FnResult, entry: u64) -> String {
+fn ident(name: &str) -> String {
+    lean_ident(name).trim_matches(['«', '»']).to_string()
+}
+
+fn lean_fn(f: &FnResult, entry: u64, image: Option<&BTreeMap<String, u64>>) -> String {
     let sig = f.sig.as_ref().expect("a checked function has a signature");
     let reg_var: Vec<String> = f
         .reg_var
@@ -72,7 +76,20 @@ fn lean_fn(f: &FnResult, entry: u64) -> String {
         .enumerate()
         .filter_map(|(k, t)| t.as_ref().map(|t| format!("    ({k}, {})", lean_ty(t))))
         .collect();
-    let id = lean_ident(&f.name).trim_matches(['«', '»']).to_string();
+    let id = ident(&f.name);
+    let callees = if f.callees.is_empty() {
+        String::new()
+    } else {
+        let v: Vec<String> = f
+            .callees
+            .iter()
+            .map(|g| {
+                let a = image.and_then(|m| m.get(g)).copied().unwrap_or(0);
+                format!("(0x{a:x}#64, sig_{})", ident(g))
+            })
+            .collect();
+        format!("  callees := [{}]\n", v.join(", "))
+    };
     let mut s = String::new();
     let _ = writeln!(s, "/-- `{}` (Safe) -/", f.name);
     let _ = writeln!(s, "def sig_{id} : Sig := {}\n", lean_sig(sig));
@@ -89,7 +106,7 @@ fn lean_fn(f: &FnResult, entry: u64) -> String {
     );
     let _ = writeln!(
         s,
-        "def fn_{id} : Fn where\n  sig := sig_{id}\n  entry := 0x{entry:x}#64\n  size := {}\n  regVar := [{}]\n  loops := [{}]\n  fresh := {}\n  types := [\n{}]\n",
+        "def fn_{id} : Fn where\n  sig := sig_{id}\n  entry := 0x{entry:x}#64\n  size := {}\n  regVar := [{}]\n  loops := [{}]\n  fresh := {}\n{callees}  types := [\n{}]\n",
         f.types.len(),
         reg_var.join(", "),
         loops.join(", "),
@@ -99,18 +116,68 @@ fn lean_fn(f: &FnResult, entry: u64) -> String {
     s
 }
 
+/// The safe checked functions in an order where each one's callees come before it (no
+/// recursion), each with every callee either earlier or external (`ext`: not a checked
+/// function, with a signature and an address in the image); the others are left out.
+fn program_order<'a>(
+    rep: &'a Report,
+    image: &BTreeMap<String, u64>,
+) -> (Vec<&'a FnResult>, Vec<String>) {
+    let ok: BTreeMap<&str, &FnResult> = rep
+        .funcs
+        .iter()
+        .filter(|f| f.kind == FnKind::Safe && f.error.is_none())
+        .map(|f| (f.name.as_str(), f))
+        .collect();
+    let mut order: Vec<&FnResult> = Vec::new();
+    let mut ext: Vec<String> = Vec::new();
+    loop {
+        let mut grew = false;
+        for (n, f) in &ok {
+            if order.iter().any(|g| g.name == *n) {
+                continue;
+            }
+            let ready = f.callees.iter().all(|c| {
+                if ok.contains_key(c.as_str()) {
+                    order.iter().any(|g| &g.name == c)
+                } else {
+                    let safe = rep
+                        .funcs
+                        .iter()
+                        .any(|g| &g.name == c && g.kind == FnKind::Safe);
+                    !safe && rep.callees.contains_key(c) && image.contains_key(c)
+                }
+            });
+            if ready {
+                for c in &f.callees {
+                    if !ok.contains_key(c.as_str()) && !ext.contains(c) {
+                        ext.push(c.clone());
+                    }
+                }
+                order.push(f);
+                grew = true;
+            }
+        }
+        if !grew {
+            return (order, ext);
+        }
+    }
+}
+
 /// The module: records of every checked safe function; with `image` (symbol addresses) and
 /// `text` (the linked `.text`), also the code, and with `theorems` each function's theorems
-/// (`chk_f` by `decide +kernel`, and `meets_f`).
+/// (`chk_f` by `decide +kernel`, and `meets_f`; for a function with calls, from the program's
+/// theorem over the callee-first order, assuming the external callees, `ext`, meet theirs).
 pub fn to_lean(
     rep: &Report,
     module: &str,
     image: Option<&BTreeMap<String, u64>>,
     text: Option<&(u64, Vec<u32>)>,
+    sizes: Option<&BTreeMap<String, u64>>,
     theorems: bool,
 ) -> String {
     let mut s = String::new();
-    let _ = writeln!(s, "import NoCompiler.A64.Sound.Main\n");
+    let _ = writeln!(s, "import NoCompiler.A64.Sound.Prog\n");
     let _ = writeln!(
         s,
         "/-! Exported by `nocompiler safe check --export-lean` (AArch64). The record is a hint:\n    `A64.Fn.check` re-checks it against the decoded image. -/\n"
@@ -123,27 +190,98 @@ pub fn to_lean(
         .iter()
         .filter(|f| f.kind == FnKind::Safe && f.error.is_none())
         .collect();
+    // the signatures of the callees that are not checked here
+    let mut done: Vec<&str> = fns.iter().map(|f| f.name.as_str()).collect();
+    for f in &fns {
+        for c in &f.callees {
+            if done.contains(&c.as_str()) {
+                continue;
+            }
+            if let Some(g) = rep.callees.get(c) {
+                let _ = writeln!(s, "/-- `{c}` (assumed) -/");
+                let _ = writeln!(s, "def sig_{} : Sig := {}\n", ident(c), lean_sig(g));
+                done.push(c);
+            }
+        }
+    }
     for f in &fns {
         let entry = image.and_then(|m| m.get(&f.name)).copied().unwrap_or(0);
-        s.push_str(&lean_fn(f, entry));
+        s.push_str(&lean_fn(f, entry, image));
     }
-    if let (Some(_), Some((base, words))) = (image, text) {
+    if let (Some(img), Some((base, words))) = (image, text) {
         let ws: Vec<String> = words.iter().map(|w| format!("0x{w:08x}#32")).collect();
         let _ = writeln!(
             s,
             "def code : Code := ⟨0x{base:x}#64, #[{}]⟩\n",
             ws.join(", ")
         );
-        for f in fns.iter().filter(|_| theorems) {
-            let id = lean_ident(&f.name).trim_matches(['«', '»']).to_string();
+        // a program with calls: the external callees and the callee-first order
+        let calls = fns.iter().any(|f| !f.callees.is_empty());
+        let (order, ext) = program_order(rep, img);
+        if calls {
+            let names: Vec<String> = order
+                .iter()
+                .map(|f| format!("fn_{}", ident(&f.name)))
+                .collect();
+            let entries: Vec<String> = ext
+                .iter()
+                .map(|g| {
+                    let a = img[g];
+                    let size = sizes.and_then(|z| z.get(g)).copied().unwrap_or(0).max(4);
+                    format!("(0x{a:x}#64, sig_{}, [(0x{a:x}#64, {size})])", ident(g))
+                })
+                .collect();
+            let _ = writeln!(
+                s,
+                "/-- The external callees (declared by signature only), assumed to meet them. -/\ndef ext : Lib := [{}]\n",
+                entries.join(", ")
+            );
+            let _ = writeln!(
+                s,
+                "/-- The checked functions, callees first. -/\ndef prog : List Fn := [{}]\n",
+                names.join(", ")
+            );
+        }
+        if !theorems {
+            let _ = writeln!(s, "end {module}");
+            return s;
+        }
+        for f in &fns {
+            let id = ident(&f.name);
             let _ = writeln!(
                 s,
                 "set_option maxRecDepth 100000 in\ntheorem chk_{id} : fn_{id}.check code = true := by decide +kernel\n"
             );
+            if f.callees.is_empty() {
+                let _ = writeln!(
+                    s,
+                    "theorem meets_{id} (T : TokEnv) :\n    Meets code [(fn_{id}.entry, 4 * fn_{id}.size)] fn_{id}.entry T sig_{id} :=\n  Fn.check_sound fn_{id} code T chk_{id}\n"
+                );
+            }
+        }
+        if calls {
+            let chks: Vec<String> = order
+                .iter()
+                .map(|f| format!("chk_{}", ident(&f.name)))
+                .collect();
             let _ = writeln!(
                 s,
-                "theorem meets_{id} (T : TokEnv) :\n    Meets code [(fn_{id}.entry, 4 * fn_{id}.size)] fn_{id}.entry T sig_{id} :=\n  Fn.check_sound fn_{id} code T chk_{id}\n"
+                "set_option maxRecDepth 100000 in\ntheorem prog_checked : Prog.check code ext prog = true := by\n  simp only [prog, Prog.check, {}, Bool.true_and]\n  decide +kernel\n",
+                chks.join(", ")
             );
+            let hyp = if ext.is_empty() {
+                ("", "(Lib.ok_nil code T)")
+            } else {
+                (" (hE : Lib.Ok code T ext)", "hE")
+            };
+            for f in order.iter().filter(|f| !f.callees.is_empty()) {
+                let id = ident(&f.name);
+                let _ = writeln!(
+                    s,
+                    "theorem meets_{id} (T : TokEnv){} :\n    ∃ D, MeetsF code D fn_{id}.entry T sig_{id} :=\n  Prog.meets_of_mem prog_checked {} (by simp [prog])\n",
+                    hyp.0, hyp.1
+                );
+            }
         }
     }
     let _ = writeln!(s, "end {module}");

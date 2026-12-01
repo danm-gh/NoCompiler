@@ -83,7 +83,7 @@ theorem ret_sound {f : Fn} (hst : f.structOk = true) {D : Dom} {T : TokEnv} {ιp
   rw [exec_ret, readReg64_x30]
   have hpc : reg s Reg.x30 = reg s0 Reg.x30 := hkept _ (List.mem_cons_self ..)
   refine ⟨by simp only [InD, State.setPC, hpc]; exact he.ret, h.run, by simp [State.setPC, hpc],
-    ⟨fun r hr => ?_, fun i _ _ => by simp [State.setPC, h.vregs, Fn.env]⟩, ?_⟩
+    ⟨fun r hr => ?_, fun i h1 h2 => by simpa [State.setPC, Fn.env] using h.vregs i h1 h2⟩, ?_⟩
   · exact hkept r (List.mem_cons_of_mem _ hr)
   -- the exit conditions, under the entry valuation extended at the `out` variables
   generalize hθdef : (Fn.heur S).instantiate f.outHeur f.sig.outVars = θ at hθ ho hpost

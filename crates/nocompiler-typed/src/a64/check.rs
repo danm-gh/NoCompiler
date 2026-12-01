@@ -48,6 +48,87 @@ pub struct Ty {
 /// `keptRegs` order).
 pub const KEPT: [u8; 13] = [30, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 31];
 
+/// The registers a callee gives back unchanged: x19 to x29 and sp (the Lean `preservedRegs`).
+pub const PRESERVED: [u8; 12] = [19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 31];
+
+/// The constant the entry constraint fixes `y` to (the Lean `Typed.Fn.pinned` on the exported
+/// conjunction): the first conjunct `±y + c = 0`.
+fn pinned(y: Var, p: &Formula) -> Option<i128> {
+    match p {
+        Formula::Eq(e) => {
+            let one = |c: i128| e.terms.len() == 1 && e.terms.get(&y) == Some(&c);
+            if one(1) {
+                Some(-e.konst)
+            } else if one(-1) {
+                Some(e.konst)
+            } else {
+                None
+            }
+        }
+        Formula::And(fs) => fs.iter().find_map(|q| pinned(y, q)),
+        _ => None,
+    }
+}
+
+/// A callee the call rule takes (the Lean `calleeOk`).
+fn callee_ok(g: &Sig) -> Result<(), String> {
+    if !g.take.is_empty() || !g.give.is_empty() {
+        return Err(
+            "a callee that takes or gives capabilities is not in the AArch64 profile yet".into(),
+        );
+    }
+    if g.partial {
+        return Err("a 'partial' callee is not in the AArch64 profile yet".into());
+    }
+    for b in &g.borrow {
+        let ok = b.guard == Formula::True
+            && matches!(&b.kind, CapKind::Bytes { fields, u8s, heap, .. }
+                if fields.is_empty() && u8s.is_empty() && !heap);
+        if !ok {
+            return Err("the callee borrows a token, a heap unit, a guarded range or fields (not in the AArch64 profile yet)".into());
+        }
+    }
+    if g.ins.iter().any(|(r, _)| r.0 == 30) {
+        return Err("x30 is an argument".into());
+    }
+    let scoped = |e: &Lin| {
+        e.vars()
+            .all(|v| g.params.contains(&v) || g.out_vars.contains(&v))
+    };
+    for (r, e) in &g.outs {
+        if KEPT.contains(&r.0) {
+            return Err(format!(
+                "{} is a result but a callee keeps it",
+                Target::Aarch64.reg_name(*r)
+            ));
+        }
+        if !scoped(e) {
+            return Err(
+                "an 'out' type mentions a variable that is not a parameter or an 'out' one".into(),
+            );
+        }
+    }
+    let mut pv = std::collections::BTreeSet::new();
+    Formula::and(g.post.clone()).vars(&mut pv);
+    if pv
+        .iter()
+        .any(|v| !g.params.contains(v) && !g.out_vars.contains(v))
+    {
+        return Err(
+            "the exit constraint mentions a variable that is not a parameter or an 'out' one"
+                .into(),
+        );
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    if g.out_vars
+        .iter()
+        .any(|v| !seen.insert(*v) || g.params.contains(v))
+    {
+        return Err("the 'out' variables repeat or are parameters".into());
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug)]
 pub struct Loop {
     pub head: usize,
@@ -69,12 +150,16 @@ pub struct FnResult {
     pub fresh: u32,
     pub nqueries: usize,
     pub micros: u128,
+    /// The functions its `bl`s call, in the order of their first call.
+    pub callees: Vec<String>,
 }
 
 pub struct Report {
     pub global: Vec<CheckError>,
     pub funcs: Vec<FnResult>,
     pub names: Names,
+    /// The signature of every function a call may go to (a safe one's with its static data).
+    pub callees: BTreeMap<String, Sig>,
 }
 
 impl Report {
@@ -120,6 +205,8 @@ struct Ck<'a> {
     st: &'a Statics,
     /// The variable of the entry sp.
     sp0: Var,
+    /// The signature of each function a `bl` may call.
+    callees: &'a BTreeMap<String, Sig>,
 }
 
 /// The data symbols a function uses (as RISC-V's I30/I32): the variable for each symbol's
@@ -768,6 +855,7 @@ impl Ck<'_> {
                 }
             }
             Ins::Nop => vec![(next, s.clone())],
+            Ins::Bl { callee } => vec![(next, self.call(k, s, callee, line)?)],
             Ins::Adr { rd, at, page } => {
                 // a data symbol's address (`adr`) or its 4 KiB page (`adrp`): ℓ + off − lo
                 let v = match self.st.sym_var.get(&at.sym) {
@@ -1084,9 +1172,214 @@ impl Ck<'_> {
     /// keep them valid (the Lean `fieldless`).
     fn fieldless(&self) -> bool {
         self.caps.iter().all(|c| match &c.kind {
-            CapKind::Bytes { fields, .. } => fields.is_empty(),
+            CapKind::Bytes { fields, u8s, .. } => fields.is_empty() && u8s.is_empty(),
             CapKind::Token(_) => false,
         })
+    }
+
+    /// `bl` from point `k` (the Lean `callOk`): the type after the callee returns.
+    fn call(&mut self, k: usize, s: &Ty, callee: &str, line: usize) -> F<Ty> {
+        let Some(g) = self.callees.get(callee).cloned() else {
+            return self.err(Rule::CallSig, line, format!("no signature for '{callee}'"));
+        };
+        let what = format!("call of '{callee}'");
+        if let Err(m) = callee_ok(&g) {
+            return self.err(Rule::CallSig, line, format!("{what}: {m}"));
+        }
+        if !self.fieldless() {
+            return self.err(
+                Rule::CallCap,
+                line,
+                format!("{what}: a capability with fields or a token is held (the callee could change them)"),
+            );
+        }
+        if k + 1 >= self.f.instrs.len() {
+            return self.err(Rule::Cfg, line, "a call as the last instruction");
+        }
+        // the parameters (the Lean `callInst`)
+        let pre = Formula::and(g.pre.clone());
+        let mut th: BTreeMap<Var, Lin> = BTreeMap::new();
+        for y in &g.params {
+            let v = match g.ins.iter().find(|(_, e)| e.as_var() == Some(*y)) {
+                Some((r, _)) => s.regs.get(&r.0).cloned(),
+                None => pinned(*y, &pre).map(Lin::konst),
+            };
+            let Some(v) = v else {
+                let n = g.src_names.get(y).cloned().unwrap_or_default();
+                return self.err(
+                    Rule::CallInst,
+                    line,
+                    format!("{what}: cannot instantiate '{n}' (no register holds it)"),
+                );
+            };
+            th.entry(*y).or_insert(v);
+        }
+        let ovf = || CheckError {
+            rule: Rule::Syntax,
+            line,
+            msg: "overflow in an index expression".into(),
+            callee: None,
+        };
+        // the stack (the Lean `callStack`)
+        let c = s.regs.get(&31).and_then(|e| self.off_of(e));
+        let Some(c) =
+            c.filter(|c| *c <= 0 && g.stack <= self.sig.stack + *c as i128 && c % 16 == 0)
+        else {
+            return self.err(
+                Rule::CallStack,
+                line,
+                format!(
+                    "{what}: sp must be 16-byte aligned, at a known offset from the entry sp, with the callee's stack {} inside ours ({})",
+                    g.stack, self.sig.stack
+                ),
+            );
+        };
+        // the arguments and the entry constraint
+        for (r, e) in &g.ins {
+            let want = e.subst_all(&th).ok_or_else(ovf)?;
+            let ok = match s.regs.get(&r.0) {
+                Some(v) => self.ent_eqmod(s, v, &want),
+                None => false,
+            };
+            if !ok {
+                let have = s
+                    .regs
+                    .get(&r.0)
+                    .map(|v| self.show(v))
+                    .unwrap_or("unknown".into());
+                return self.err(
+                    Rule::CallArg,
+                    line,
+                    format!(
+                        "{what}: {} is {have} but the signature needs {}",
+                        Target::Aarch64.reg_name(*r),
+                        self.show(&want)
+                    ),
+                );
+            }
+        }
+        let pre_th = pre.map_lin(&mut |e| e.subst_all(&th)).ok_or_else(ovf)?;
+        if !self.ent(s, &pre_th) {
+            return self.err(
+                Rule::CallPre,
+                line,
+                format!(
+                    "{what}: the precondition {} does not follow",
+                    pre_th.display(self.names)
+                ),
+            );
+        }
+        // the borrowed ranges: each inside a held capability (the Lean `lends`), apart where
+        // one is written (`lendsApart`)
+        let caps = self.caps.clone();
+        let mut lent: Vec<(Lin, Lin, crate::syntax::Mode, usize)> = Vec::new();
+        for b in &g.borrow {
+            let CapKind::Bytes {
+                base, len, mode, ..
+            } = &b.kind
+            else {
+                unreachable!("callee_ok");
+            };
+            let xb = base.subst_all(&th).ok_or_else(ovf)?;
+            let xl = len.subst_all(&th).ok_or_else(ovf)?;
+            let xe = xb.add(&xl).ok_or_else(ovf)?;
+            let mut from = None;
+            for (i, h) in caps.iter().enumerate() {
+                let CapKind::Bytes {
+                    base: hb,
+                    len: hl,
+                    mode: hm,
+                    ..
+                } = &h.kind
+                else {
+                    continue;
+                };
+                if !self.ent(s, &h.guard) {
+                    continue;
+                }
+                if *mode == crate::syntax::Mode::Rw && *hm != crate::syntax::Mode::Rw {
+                    continue;
+                }
+                let he = hb.add(hl).ok_or_else(ovf)?;
+                let inside = Formula::and(vec![
+                    Formula::le(hb, &xb).ok_or_else(ovf)?,
+                    Formula::le(&xe, &he).ok_or_else(ovf)?,
+                    Formula::Ge(xl.clone()),
+                ]);
+                if self.ent(s, &inside) {
+                    from = Some(i);
+                    break;
+                }
+            }
+            let Some(i) = from else {
+                return self.err(
+                    Rule::CallCap,
+                    line,
+                    format!(
+                        "{what}: no held capability holds [{}, {} + {})",
+                        self.show(&xb),
+                        self.show(&xb),
+                        self.show(&xl)
+                    ),
+                );
+            };
+            lent.push((xb, xl, *mode, i));
+        }
+        for (i, p) in lent.iter().enumerate() {
+            for (j, q) in lent.iter().enumerate() {
+                if i == j
+                    || p.3 != q.3
+                    || (p.2 == crate::syntax::Mode::Ro && q.2 == crate::syntax::Mode::Ro)
+                {
+                    continue;
+                }
+                let pe = p.0.add(&p.1).ok_or_else(ovf)?;
+                let qe = q.0.add(&q.1).ok_or_else(ovf)?;
+                let apart = Formula::or(vec![
+                    Formula::le(&pe, &q.0).ok_or_else(ovf)?,
+                    Formula::le(&qe, &p.0).ok_or_else(ovf)?,
+                ]);
+                if !self.ent(s, &apart) {
+                    return self.err(
+                        Rule::CallCap,
+                        line,
+                        format!("{what}: two borrowed ranges, one written, may overlap"),
+                    );
+                }
+            }
+        }
+        // the type after the call (the Lean `afterCallAt`)
+        let x = self.fresh_at(s);
+        let mut rho = th.clone();
+        for (i, y) in g.out_vars.iter().enumerate() {
+            let v = Var(x.0 + i as u32);
+            while self.names.len() as u32 <= v.0 {
+                self.names.fresh("x");
+            }
+            rho.insert(*y, Lin::var(v));
+        }
+        let mut t = Ty::default();
+        for (r, e) in &s.regs {
+            if PRESERVED.contains(r) {
+                t.regs.insert(*r, e.clone());
+            }
+        }
+        for (r, e) in &g.outs {
+            let v = e.subst_all(&rho).ok_or_else(ovf)?;
+            t.regs.entry(r.0).or_insert(v);
+        }
+        let post = Formula::and(g.post.clone())
+            .map_lin(&mut |e| e.subst_all(&rho))
+            .ok_or_else(ovf)?;
+        t.facts = post.conjuncts();
+        t.facts.extend(s.facts.iter().cloned());
+        t.slots = s
+            .slots
+            .iter()
+            .filter(|(p, _)| c <= **p)
+            .map(|(p, e)| (*p, e.clone()))
+            .collect();
+        Ok(t)
     }
 
     /// A writable (exclusive) capability holds the `n` bytes at `e` (the Lean `capForW`).
@@ -1362,6 +1655,12 @@ fn writes(ins: &Ins) -> (u32, bool) {
                 (wbase(addr), true)
             }
         }
+        // the callee writes the stack only below the call's sp: the type after the call keeps
+        // the slots above, and the edges check what an annotation inherits
+        Ins::Bl { .. } => {
+            let kept: u32 = PRESERVED.iter().map(|r| 1u32 << r).sum();
+            (!kept, false)
+        }
         _ => (0, false),
     }
 }
@@ -1419,7 +1718,12 @@ fn inherit(f: &Func, t: &Ty, typed: u32, span: Option<(usize, usize)>, incoming:
 
 /// `Need` before each instruction. An annotated point needs every register its annotation
 /// types (its type is fixed by the annotation).
-fn needs(f: &Func, sig: &Sig, annotated: &BTreeMap<usize, Ty>) -> Vec<Need> {
+fn needs(
+    f: &Func,
+    sig: &Sig,
+    annotated: &BTreeMap<usize, Ty>,
+    callees: &BTreeMap<String, Sig>,
+) -> Vec<Need> {
     let n = f.instrs.len();
     let mut need = vec![Need::default(); n];
     let kept: u32 = KEPT.iter().map(|r| 1u32 << r).sum();
@@ -1563,6 +1867,21 @@ fn needs(f: &Func, sig: &Sig, annotated: &BTreeMap<usize, Ty>) -> Vec<Need> {
                         }
                     }
                 }
+                Ins::Bl { callee } => {
+                    // the callee keeps x19 to x29 and sp; the rest is its (or unknown)
+                    for r in 0..31u8 {
+                        if !PRESERVED.contains(&r) {
+                            def(&mut nd, XReg::X(r));
+                        }
+                    }
+                    nd.flags = false;
+                    nd.val |= 1 << 31;
+                    if let Some(g) = callees.get(callee) {
+                        for (r, _) in &g.ins {
+                            nd.val |= 1 << r.0;
+                        }
+                    }
+                }
                 Ins::B { .. } | Ins::Nop | Ins::Other { .. } => {}
             }
             if nd != need[k] {
@@ -1643,7 +1962,14 @@ fn forget(t: &Ty, nd: Need, base: &std::collections::BTreeSet<Var>) -> Ty {
 #[derive(Clone)]
 struct Annotated(Ty, Option<Lin>, Vec<Var>, usize, bool);
 
-fn check_fn(names: &mut Names, sig: &Sig, f: &Func, scope: &Scope, st: &Statics) -> FnResult {
+fn check_fn(
+    names: &mut Names,
+    sig: &Sig,
+    f: &Func,
+    scope: &Scope,
+    st: &Statics,
+    callees: &BTreeMap<String, Sig>,
+) -> FnResult {
     let t0 = std::time::Instant::now();
     let mut res = FnResult {
         name: f.name.clone(),
@@ -1656,8 +1982,16 @@ fn check_fn(names: &mut Names, sig: &Sig, f: &Func, scope: &Scope, st: &Statics)
         fresh: 0,
         nqueries: 0,
         micros: 0,
+        callees: vec![],
     };
-    let r = check_body(names, sig, f, scope, st, &mut res);
+    for p in &f.instrs {
+        if let Ins::Bl { callee } = &p.ins
+            && !res.callees.contains(callee)
+        {
+            res.callees.push(callee.clone());
+        }
+    }
+    let r = check_body(names, sig, f, scope, st, callees, &mut res);
     if let Err(e) = r {
         res.error = Some(e);
     }
@@ -1692,6 +2026,7 @@ fn check_body(
     f: &Func,
     scope: &Scope,
     st: &Statics,
+    callees: &BTreeMap<String, Sig>,
     res: &mut FnResult,
 ) -> F<()> {
     let line0 = f.line;
@@ -1802,6 +2137,7 @@ fn check_body(
         nqueries: 0,
         st,
         sp0: reg_var.iter().find(|p| p.0 == 31).unwrap().1,
+        callees,
     };
     // the entry type
     let mut init = Ty::default();
@@ -1846,7 +2182,7 @@ fn check_body(
             (*k, t)
         })
         .collect();
-    let need = needs(f, sig, &annotated);
+    let need = needs(f, sig, &annotated, callees);
     let mut inherited: std::collections::BTreeSet<usize> = Default::default();
     let mut base_vars: std::collections::BTreeSet<Var> = Default::default();
     for c in &sig.borrow {
@@ -2150,6 +2486,26 @@ pub fn check_program_at(prog: &Program, sym_addr: Option<&BTreeMap<String, u64>>
             }),
         }
     }
+    // each safe function's signature with its static data (what a caller instantiates), then
+    // the functions
+    let mut prepared: BTreeMap<String, Result<(Sig, Statics), CheckError>> = BTreeMap::new();
+    for f in &prog.funcs {
+        let Some(sig) = sigs.get(&f.name) else {
+            continue;
+        };
+        if sig.kind == FnKind::Safe {
+            prepared.insert(
+                f.name.clone(),
+                statics_for(prog, f, sig, &sym_var, sym_addr, &mut names),
+            );
+        }
+    }
+    let mut callees = sigs.clone();
+    for (n, r) in &prepared {
+        if let Ok((g, _)) = r {
+            callees.insert(n.clone(), g.clone());
+        }
+    }
     let mut funcs = Vec::new();
     for f in &prog.funcs {
         let Some(sig) = sigs.get(&f.name).cloned() else {
@@ -2167,6 +2523,7 @@ pub fn check_program_at(prog: &Program, sym_addr: Option<&BTreeMap<String, u64>>
                 fresh: 0,
                 nqueries: 0,
                 micros: 0,
+                callees: vec![],
             });
             continue;
         }
@@ -2175,8 +2532,8 @@ pub fn check_program_at(prog: &Program, sym_addr: Option<&BTreeMap<String, u64>>
         for (v, n) in &sig.src_names {
             scope.insert(n.clone(), *v);
         }
-        match statics_for(prog, f, &sig, &sym_var, sym_addr, &mut names) {
-            Ok((sig, st)) => funcs.push(check_fn(&mut names, &sig, f, &scope, &st)),
+        match prepared.remove(&f.name).expect("prepared above") {
+            Ok((sig, st)) => funcs.push(check_fn(&mut names, &sig, f, &scope, &st, &callees)),
             Err(e) => funcs.push(FnResult {
                 name: f.name.clone(),
                 kind: sig.kind,
@@ -2188,6 +2545,7 @@ pub fn check_program_at(prog: &Program, sym_addr: Option<&BTreeMap<String, u64>>
                 fresh: 0,
                 nqueries: 0,
                 micros: 0,
+                callees: vec![],
             }),
         }
     }
@@ -2205,5 +2563,6 @@ pub fn check_program_at(prog: &Program, sym_addr: Option<&BTreeMap<String, u64>>
         global,
         funcs,
         names,
+        callees,
     }
 }
