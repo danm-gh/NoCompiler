@@ -45,49 +45,48 @@ sum:
 
 ## 1. `nocompiler` CLI
 
-### 1.1. Install
+**Install**
 
 ```sh
 cargo build --release -p nocompiler-cli
 export PATH="$PWD/target/release:$PATH"
 ```
 
-### 1.2 Memory Safety Verification
-
-NoCompiler provides two checkers for verifying the memory safety of typed RISC-V assembly: a fast Rust checker and a formally verified Lean checker. See the [paper](https://nocompiler.dev/paper/nocompiler-memory-paper.pdf) for details.
-
-**Rust checker** (fast, unverified)
+**CLI Examples**
 
 ```sh
-nocompiler safe check examples/typed/sum.s
+########## Memory Safety Verification ###################
+#
+# NoCompiler provides two checkers for verifying the memory safety of typed RISC-V assembly.
+nocompiler safe check examples/typed/sum.s # Rust checker for memory safety verification (fast, unverified)
 nocompiler safe link A.s B.s
-```
 
-**Lean checker** (formally verified)
-
-```sh
-(cd lean && lake build NoCompiler)
+(cd lean && lake build NoCompiler)         # Lean checker for memory safety verification (formally verified)
 python3 lean/scripts/kernelcheck.py \
   --checker target/release/nocompiler-typed examples/typed/sum.s
-```
 
-### 1.3. Functional Equivalence Verification
-
-NoCompiler provides a formally verified relational checker for verifying the functional equivalence of machine-code implementations, enabling AI-driven binary optimization. See the [paper](https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf) for details.
-
-```sh
+########## Functional Equivalence Verification ##########
+#
+# NoCompiler provides a formally verified relational checker for
+# verifying the functional equivalence of machine-code implementations,
+# enabling AI-driven binary optimization.
 nocompiler verify examples/rel/sum.s examples/rel/sum_endptr.s
-```
 
-### 1.4 Binary Analysis Toolkit
-
-NoCompiler also provides a binary analysis toolkit supporting ELF, PE/COFF, and Mach-O binaries, with disassembly, decompilation, function and CFG recovery, IR lifting, and binary differencing.
-
-```sh
+########## Binary Analysis Toolkit  #####################
+#
+# NoCompiler also provides a binary analysis toolkit supporting ELF,
+# PE/COFF, and Mach-O binaries, with disassembly, decompilation,
+# function and CFG recovery, IR lifting, and binary differencing.
 nocompiler funcs /bin/ls
 nocompiler decompile <binary> <symbol|address|all>
 nocompiler diff /bin/true /bin/false
 ```
+
+### 1.2 Memory Safety Verification
+
+NoCompiler provides two checkers for verifying the memory safety of typed RISC-V assembly: a fast Rust checker and a formally verified Lean checker. See the [paper](https://nocompiler.dev/paper/nocompiler-memory-paper.pdf) for details.
+
+NoCompiler provides a formally verified relational checker for verifying the functional equivalence of machine-code implementations, enabling AI-driven binary optimization. See the [paper](https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf) for details.
 
 ## 2. Benchmarks
 
