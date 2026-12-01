@@ -50,6 +50,7 @@ sum:
 ```sh
 cargo build --release -p nocompiler-cli
 export PATH="$PWD/target/release:$PATH"
+(cd lean && lake build NoCompiler)
 ```
 
 **CLI Examples**
@@ -59,10 +60,7 @@ export PATH="$PWD/target/release:$PATH"
 # NoCompiler provides two checkers for verifying the memory safety of typed RISC-V assembly.
 nocompiler safe check examples/typed/sum.s # Rust checker for memory safety verification (fast, unverified)
 nocompiler safe link A.s B.s
-
-(cd lean && lake build NoCompiler)         # Lean checker for memory safety verification (formally verified)
-python3 lean/scripts/kernelcheck.py \
-  --checker target/release/nocompiler-typed examples/typed/sum.s
+nocompiler safe prove examples/typed/sum.s # Lean checker for memory safety verification (formally verified)
 
 ########## Functional Equivalence Verification ##########
 # NoCompiler provides a formally verified relational checker for
