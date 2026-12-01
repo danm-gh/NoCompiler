@@ -136,7 +136,15 @@ Rust:
   `lean/Arm64.lean` は NoCompiler 独自の root (precompileModules の plugin 初期化子に root モジュールが要る)。
 - 2026-12-01: `NoCompiler/Core/Reach.lean` (ISA 非依存の Reach/Exec, 順位規則 `Reach.wf`)、`NoCompiler/A64/{Machine,Spec,Sem,Check}.lean`。
   `lean/TypedTests/A64Sum.lean`: AArch64 の sum を手書き記録で `decide` で受理、否定例 6 つ (短いバッファ, 測度, 不変条件,
-  pre-index, b.eq, ret x1) を拒否。健全性証明 (`A64/Sound`) は作業中。
+  pre-index, b.eq, ret x1) を拒否。
+- 2026-12-01: **M1 の Lean 側完了**。`A64.Fn.check_sound : f.check c = true → A64.Meets c [(entry, 4·size)] entry T σ`
+  (`lean/NoCompiler/A64/Sound/Main.lean`)。`TypedTests.A64Sum.sum_meets` は標準公理 (propext, Classical.choice, Quot.sound)
+  のみに依存。`sorry`/新規 `axiom`/`native_decide` なし。`lake build` (既定ターゲット 394 ジョブ) 成功。
+  構成: `Core/Reach` (ISA 非依存の Reach/Exec/`Reach.wf`)、`Core/Rank` (互いに素なループ区間と測度からの辞書式順位,
+  ISA 非依存)、`A64/Sound/{Basic,Values,Rules,Step,Load,Succs,Entry,Ret,Main}`。
+  再利用した既存資産: `Typed.Lang` (IExpr/Constr/Cap/Sig)、`Typed.Sem` のケイパビリティ・分離・pool の定義、
+  `STy.ent`/`entEqMod` とその健全性 (証明書検査込み)、`HasInt` の補題群 (`Sound/Word`)、置換の補題。
+  RISC-V 側のファイルは変更していない。
 
 ### 3.1 overfit 監査 (2026-12-01, コミット a94a9df 時点の A64/Check.lean)
 

@@ -1,4 +1,4 @@
-import NoCompiler.A64.Check
+import NoCompiler.A64.Sound.Main
 /-! The AArch64 `sum` of ARM_LOG.md (M1), assembled by llvm-mc, checked by the Lean checker.
     The record is written by hand (the Rust export will produce it). -/
 open NoCompiler NoCompiler.A64
@@ -51,6 +51,10 @@ def fn : Fn where
 /-- Accepted (checked by the kernel). -/
 theorem fn_checked : fn.check code = true := by decide
 
+/-- So `sum` meets its signature, for every meaning of tokens: ⟦σ⟧, total, on AArch64. -/
+theorem sum_meets (T : TokEnv) : Meets code [(fn.entry, 4 * fn.size)] fn.entry T sig :=
+  Fn.check_sound fn code T fn_checked
+
 /-! Rejected variants. -/
 /-- The buffer one word too short: the last load is out of range. -/
 def short : Fn := { fn with sig := { sig with borrow := [{ cap := ⟨.tt, .bytes ⟨ρ, (n.smul 8).sub (.lit 8), .ro, false, []⟩⟩, outFields := [] }] } }
@@ -75,5 +79,7 @@ example : fn.check codeEq = false := by decide
 def codeRet : Code := ⟨0x1000#64, #[0xd2800002#32, 0xb40000a1#32, 0xf8408403#32, 0x8b030042#32,
   0xf1000421#32, 0x54ffffa1#32, 0xaa0203e0#32, 0xd65f0020#32]⟩
 example : fn.check codeRet = false := by decide
+
+#print axioms sum_meets
 
 end TypedTests.A64Sum

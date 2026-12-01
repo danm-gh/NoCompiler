@@ -73,3 +73,6 @@ import NoCompiler.A64.Machine
 import NoCompiler.A64.Spec
 import NoCompiler.A64.Sem
 import NoCompiler.A64.Check
+import NoCompiler.Core.Rank
+import NoCompiler.A64.Lemmas
+import NoCompiler.A64.Sound.Main

@@ -327,7 +327,7 @@ def retOk (S : Ty) : Bool :=
 def ruleAt (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
   match i with
   | .ret (.gpr 30) => f.retOk S
-  | i => match f.succs k S i with
+  | _ => match f.succs k S i with
     | some outs => outs.all fun (k', S') => f.edge (some k) S' k'
     | none => false
 
