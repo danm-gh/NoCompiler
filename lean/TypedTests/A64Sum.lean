@@ -44,7 +44,7 @@ def fn : Fn where
     (2, headTy),
     (3, { headTy with regs := kept ++ [(0, x0At 8), (1, k)] }),
     (4, { headTy with regs := kept ++ [(0, x0At 8), (1, k)] }),
-    (5, { headTy with regs := kept ++ [(0, x0At 8), (1, k.sub (.lit 1))], flags := some ⟨true, k, .lit 1⟩ }),
+    (5, { headTy with regs := kept ++ [(0, x0At 8), (1, k.sub (.lit 1))], flags := some { sub := true, a := k, b := .lit 1 } }),
     (6, { regs := kept, facts := [] }),
     (7, { regs := kept ++ [(0, .var 27)], facts := [] })]
 

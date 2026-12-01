@@ -21,10 +21,11 @@ fn lean_ty(t: &Ty) -> String {
     let flags = match &t.flags {
         None => String::new(),
         Some(fl) => format!(
-            ", flags := some ⟨{}, {}, {}⟩",
+            ", flags := some {{ sub := {}, a := {}, b := {}, w32 := {} }}",
             fl.sub,
             lean_lin(&fl.a),
-            lean_lin(&fl.b)
+            lean_lin(&fl.b),
+            fl.w32
         ),
     };
     format!(

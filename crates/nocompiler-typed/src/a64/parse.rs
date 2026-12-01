@@ -110,8 +110,27 @@ pub enum Addr {
     Post(XReg, i64),
     /// `[xn, xm, lsl #k]`: a 64-bit index, shifted.
     Reg(XReg, XReg, u32),
-    /// `[xn, wm, uxtw #k]` and the other extends: not followed by the rules.
+    /// `[xn, wm, uxtw #k]`, `[xn, wm, sxtw #k]`: the low word of `xm`, zero- or sign-extended,
+    /// shifted.
+    RegW(XReg, XReg, Ext, u32),
+    /// Other register-index forms: not followed by the rules.
     RegExt,
+}
+
+/// How a 32-bit index is extended to 64 bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ext {
+    Uxtw,
+    Sxtw,
+}
+
+/// `name` or `name #k` (the amount 0 when absent).
+fn ext_amount(s: &str, name: &str) -> Option<u32> {
+    let t = s.trim().strip_prefix(name)?.trim();
+    if t.is_empty() {
+        return Some(0);
+    }
+    u32::try_from(imm(t)?).ok()
 }
 
 /// A branch target: an instruction index of the function (filled in by `group`) or a label
@@ -131,10 +150,11 @@ pub enum Ins {
         imm: u16,
         hw: u32,
     },
-    /// `mov xd, xm`: `orr xd, xzr, xm`.
+    /// `mov xd, xm`: `orr xd, xzr, xm` (`w32`: `mov wd, wm`, the low word zero-extended).
     Mov {
         rd: XReg,
         rm: XReg,
+        w32: bool,
     },
     /// `add`/`adds`/`sub`/`subs xd, xn, xm, lsl #k` (also `cmp`, `cmn`, `neg`).
     AddSubReg {
@@ -143,6 +163,8 @@ pub enum Ins {
         rn: XReg,
         rm: XReg,
         lsl: u32,
+        /// The `w` form: the operands' low words, a zero-extended 32-bit result.
+        w32: bool,
     },
     /// `add`/`adds`/`sub`/`subs xd, xn, #imm{, lsl #12}` (also `cmp`, `cmn`, `mov` to or from
     /// sp).
@@ -152,11 +174,13 @@ pub enum Ins {
         rn: XReg,
         imm: u32,
         sh: bool,
+        w32: bool,
     },
     Cbz {
         nz: bool,
         rt: XReg,
         target: Label,
+        w32: bool,
     },
     BCond {
         cond: Cond,
@@ -657,9 +681,26 @@ fn addr(ops: &[String]) -> Option<Addr> {
             return None;
         }
         let shift = parts.get(2).copied().unwrap_or("lsl #0");
-        return match (xreg(ix), lsl(shift)) {
-            (Some(i), Some(k)) if parts.len() <= 3 && k < 64 => Some(Addr::Reg(base, i, k)),
-            (Some(_), None) if shift.starts_with("sxtx") => Some(Addr::RegExt),
+        if parts.len() > 3 {
+            return Some(Addr::RegExt);
+        }
+        // a 64-bit index: `lsl`, or the identity extends `uxtx`/`sxtx`
+        if let Some(i) = xreg(ix) {
+            let k = lsl(shift)
+                .or_else(|| ext_amount(shift, "uxtx"))
+                .or_else(|| ext_amount(shift, "sxtx"));
+            return match k {
+                Some(k) if k < 64 && i != XReg::Sp => Some(Addr::Reg(base, i, k)),
+                _ => Some(Addr::RegExt),
+            };
+        }
+        // a 32-bit index, extended
+        let i = w_to_x(ix).as_deref().and_then(xreg);
+        let ext = ext_amount(shift, "uxtw")
+            .map(|k| (Ext::Uxtw, k))
+            .or_else(|| ext_amount(shift, "sxtw").map(|k| (Ext::Sxtw, k)));
+        return match (i, ext) {
+            (Some(i), Some((e, k))) if k < 64 && i != XReg::Sp => Some(Addr::RegW(base, i, e, k)),
             _ => Some(Addr::RegExt),
         };
     }
@@ -690,6 +731,87 @@ fn movz_of(v: i64) -> Option<(u16, u32)> {
     })
 }
 
+/// `w5` → `x5`, `wzr` → `xzr`, `wsp` → `sp`: `None` for anything that is not a `w` register.
+fn w_to_x(s: &str) -> Option<String> {
+    match s {
+        "wzr" => Some("xzr".into()),
+        "wsp" => Some("sp".into()),
+        _ => {
+            let n: u8 = s.strip_prefix('w')?.parse().ok()?;
+            (n < 31).then(|| format!("x{n}"))
+        }
+    }
+}
+
+/// A 32-bit `add`/`sub`/`cmp`/`cmn`/`neg`/`mov`/`cbz` whose register operands are all `w`
+/// registers (immediates, shifts and labels as they are). Other 32-bit instructions are
+/// data-processing ones with an unknown result (`Ins::Dp`).
+fn w32_form(mn: &str, ops: &[String]) -> Option<Ins> {
+    const W32: &[&str] = &[
+        "add", "adds", "sub", "subs", "cmp", "cmn", "neg", "negs", "mov", "cbz", "cbnz",
+    ];
+    if !W32.contains(&mn) || ops.is_empty() {
+        return None;
+    }
+    let is_branch = mn == "cbz" || mn == "cbnz";
+    let mut xs = Vec::new();
+    let mut any = false;
+    for (k, o) in ops.iter().enumerate() {
+        // a branch's label, an immediate or a shift: as it is
+        if (is_branch && k == 1) || o.starts_with('#') || o.starts_with("lsl") {
+            xs.push(o.clone());
+        } else {
+            xs.push(w_to_x(o)?);
+            any = true;
+        }
+    }
+    if !any {
+        return None;
+    }
+    let text = format!("{mn} {}", xs.join(", "));
+    match parse_ins(&text).ok()? {
+        Ins::AddSubReg {
+            op,
+            rd,
+            rn,
+            rm,
+            lsl,
+            ..
+        } if lsl < 32 => Some(Ins::AddSubReg {
+            op,
+            rd,
+            rn,
+            rm,
+            lsl,
+            w32: true,
+        }),
+        Ins::AddSubImm {
+            op,
+            rd,
+            rn,
+            imm,
+            sh,
+            ..
+        } => Some(Ins::AddSubImm {
+            op,
+            rd,
+            rn,
+            imm,
+            sh,
+            w32: true,
+        }),
+        Ins::Mov { rd, rm, .. } => Some(Ins::Mov { rd, rm, w32: true }),
+        Ins::Cbz { nz, rt, target, .. } => Some(Ins::Cbz {
+            nz,
+            rt,
+            target,
+            w32: true,
+        }),
+        // `mov wd, #imm` and the rest: a 32-bit write the rules do not follow
+        _ => None,
+    }
+}
+
 /// One instruction. Anything this parser does not recognise is `Ins::Other`, so that the
 /// checker can reject it as outside the profile with its name; only text that is not an
 /// instruction at all is a parse error.
@@ -715,6 +837,7 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
                     rn,
                     imm: v as u32,
                     sh: false,
+                    w32: false,
                 })
             }
             [m, s] if m.starts_with('#') => {
@@ -725,6 +848,7 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
                     rn,
                     imm: v as u32,
                     sh: true,
+                    w32: false,
                 })
             }
             // the shifted-register form: neither operand is sp (with sp it is the extended form)
@@ -736,6 +860,7 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
                     rn,
                     rm,
                     lsl: 0,
+                    w32: false,
                 })
             }
             [m, s] => {
@@ -748,12 +873,18 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
                         rn,
                         rm,
                         lsl: k,
+                        w32: false,
                     },
                 )
             }
             _ => None,
         }
     };
+    // the 32-bit forms of the instructions the rules follow at 32 bits: every register operand a
+    // `w` register; read as the `x` form, then marked
+    if let Some(i) = w32_form(&mn, &ops) {
+        return Ok(i);
+    }
     let parsed: Option<Ins> = match mn.as_str() {
         "add" | "adds" | "sub" | "subs" if n >= 3 => {
             let op = match mn.as_str() {
@@ -789,6 +920,7 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
                     rn: XReg::Zr,
                     rm,
                     lsl: 0,
+                    w32: false,
                 }),
                 _ => None,
             }
@@ -811,9 +943,10 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
                             rn: rm,
                             imm: 0,
                             sh: false,
+                            w32: false,
                         })
                     }
-                    (Some(rd), Some(rm)) => Some(Ins::Mov { rd, rm }),
+                    (Some(rd), Some(rm)) => Some(Ins::Mov { rd, rm, w32: false }),
                     _ => None,
                 }
             }
@@ -840,6 +973,7 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
             nz: mn == "cbnz",
             rt,
             target: label(&ops[1]),
+            w32: false,
         }),
         "b" if n == 1 => Some(Ins::B {
             target: label(&ops[0]),
@@ -948,13 +1082,50 @@ mod tests {
             }
         );
         assert_eq!(
+            parse_ins("ldr x0, [x8, w2, uxtw #3]").unwrap(),
+            Ins::Ldr {
+                rt: XReg::X(0),
+                addr: Addr::RegW(XReg::X(8), XReg::X(2), Ext::Uxtw, 3),
+                bytes: 8,
+                signed: false
+            }
+        );
+        assert_eq!(
+            parse_ins("ldrb w0, [x0, w1, sxtw]").unwrap(),
+            Ins::Ldr {
+                rt: XReg::X(0),
+                addr: Addr::RegW(XReg::X(0), XReg::X(1), Ext::Sxtw, 0),
+                bytes: 1,
+                signed: false
+            }
+        );
+        assert_eq!(
+            parse_ins("ldr x0, [x0, x1, sxtx #3]").unwrap(),
+            Ins::Ldr {
+                rt: XReg::X(0),
+                addr: Addr::Reg(XReg::X(0), XReg::X(1), 3),
+                bytes: 8,
+                signed: false
+            }
+        );
+        assert_eq!(
+            parse_ins("ldr x0, [x0, w1, lsl #3]").unwrap(),
+            Ins::Ldr {
+                rt: XReg::X(0),
+                addr: Addr::RegExt,
+                bytes: 8,
+                signed: false
+            }
+        );
+        assert_eq!(
             parse_ins("subs x1, x1, #1").unwrap(),
             Ins::AddSubImm {
                 op: AddSubOp::Subs,
                 rd: XReg::X(1),
                 rn: XReg::X(1),
                 imm: 1,
-                sh: false
+                sh: false,
+                w32: false
             }
         );
         assert_eq!(
@@ -964,7 +1135,8 @@ mod tests {
                 rd: XReg::Zr,
                 rn: XReg::X(1),
                 imm: 4,
-                sh: false
+                sh: false,
+                w32: false
             }
         );
         assert_eq!(
@@ -974,7 +1146,8 @@ mod tests {
                 rd: XReg::X(9),
                 rn: XReg::X(0),
                 rm: XReg::X(9),
-                lsl: 3
+                lsl: 3,
+                w32: false
             }
         );
         assert_eq!(
@@ -989,12 +1162,43 @@ mod tests {
             parse_ins("mov x8, xzr").unwrap(),
             Ins::Mov {
                 rd: XReg::X(8),
-                rm: XReg::Zr
+                rm: XReg::Zr,
+                w32: false
             }
         );
         assert_eq!(parse_ins("ret").unwrap(), Ins::Ret { rn: XReg::X(30) });
         assert_eq!(
             parse_ins("mov w0, w8").unwrap(),
+            Ins::Mov {
+                rd: XReg::X(0),
+                rm: XReg::X(8),
+                w32: true
+            }
+        );
+        assert_eq!(
+            parse_ins("subs w8, w8, #1").unwrap(),
+            Ins::AddSubImm {
+                op: AddSubOp::Subs,
+                rd: XReg::X(8),
+                rn: XReg::X(8),
+                imm: 1,
+                sh: false,
+                w32: true
+            }
+        );
+        assert_eq!(
+            parse_ins("cmp w1, w2").unwrap(),
+            Ins::AddSubReg {
+                op: AddSubOp::Subs,
+                rd: XReg::Zr,
+                rn: XReg::X(1),
+                rm: XReg::X(2),
+                lsl: 0,
+                w32: true
+            }
+        );
+        assert_eq!(
+            parse_ins("mov w0, #5").unwrap(),
             Ins::Dp {
                 rd: XReg::X(0),
                 flags: false
@@ -1036,7 +1240,8 @@ mod tests {
             Ins::Cbz {
                 nz: true,
                 rt: XReg::X(0),
-                target: Label::Local(1)
+                target: Label::Local(1),
+                w32: false
             }
         );
     }

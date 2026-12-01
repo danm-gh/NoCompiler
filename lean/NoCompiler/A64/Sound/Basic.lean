@@ -10,11 +10,17 @@ entailment procedure, fresh variables, register writes, and subtyping along an e
 namespace NoCompiler.A64
 open NoCompiler.Typed
 
+/-- The flags an add or subtract of `wa` and `wb` sets, at the flags' width. -/
+def flagsOf (fl : Flags) (wa wb : Word) : Arm64.PState :=
+  if fl.w32 then
+    (Arm64.AddWithCarry32 (wa.setWidth 32)
+      (if fl.sub then ~~~(wb.setWidth 32) else wb.setWidth 32) fl.sub).2
+  else (Arm64.AddWithCarry64 wa (if fl.sub then ~~~wb else wb) fl.sub).2
+
 /-- The flags are those of `a − b` (or `a + b`) for words of the types `a`, `b`. -/
 def FlagsOk (ι : Val) : Option Flags → Arm64.State → Prop
   | none, _ => True
-  | some fl, s => ∃ wa wb : Word, HasInt ι wa fl.a ∧ HasInt ι wb fl.b ∧
-      s.pstate = (Arm64.AddWithCarry64 wa (if fl.sub then ~~~wb else wb) fl.sub).2
+  | some fl, s => ∃ wa wb : Word, HasInt ι wa fl.a ∧ HasInt ι wb fl.b ∧ s.pstate = flagsOf fl wa wb
 
 /-- What a run fixes: the token meanings and footprints, the entry state and its valuation. -/
 structure Env where
@@ -258,10 +264,10 @@ theorem flagsSub_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
   · trivial
   · rename_i fl fl'' hS
     simp only [Bool.and_eq_true, beq_iff_eq] at hsub
-    obtain ⟨⟨hsb, ha⟩, hb⟩ := hsub
+    obtain ⟨⟨⟨hsb, hw⟩, ha⟩, hb⟩ := hsub
     rw [hS] at hfl
     obtain ⟨wa, wb, hwa, hwb, hp⟩ := hfl
-    refine ⟨wa, wb, hwa.congr' ?_, hwb.congr' ?_, by rw [hp, hsb]⟩
+    refine ⟨wa, wb, hwa.congr' ?_, hwb.congr' ?_, by rw [hp]; unfold flagsOf; rw [hsb, hw]⟩
     · have := h.entEqMod hs hE ha; simpa using this
     · have := h.entEqMod hs hE hb; simpa using this
   · simp at hsub

@@ -88,7 +88,7 @@ fn a64_corpus_proves() {
 
 /// `--certs`: the certificates are recorded by compiled evaluation and the kernel only checks
 /// them, one theorem per point; the result is the same `A64.Meets` with the standard axioms.
-/// Run on corpus files with loops, branches and indexed loads.
+/// Run on corpus files with loops, branches, indexed loads and an extended 32-bit index.
 #[test]
 fn a64_corpus_certs() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -100,7 +100,7 @@ fn a64_corpus_certs() {
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_nocompiler-typed"));
     let tmp = tempfile::tempdir().unwrap();
     let mut failures = Vec::new();
-    for stem in ["o1_dot", "o1_idx", "o1_maxv"] {
+    for stem in ["o1_dot", "o1_idx", "o1_maxv", "o1_clamp_idx"] {
         let f = root.join(format!("tests/typed/corpus/a64/{stem}.s"));
         let obj = tmp.path().join(format!("{stem}.o"));
         let elf = tmp.path().join(format!("{stem}.elf"));

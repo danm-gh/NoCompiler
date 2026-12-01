@@ -18,12 +18,16 @@ AArch64 (ARM_LOG.md, profile of 2026-12):
 - Registers in annotations: `x0`–`x30`, `sp`, and `lr`/`fp` for `x30`/`x29`. `in`/`out` may not
   type `x30` or `sp` (the calling convention fixes them). AAPCS64: on return `sp`, `x19`–`x29` and
   the low halves of `v8`–`v15` are as on entry, and control is at the entry `x30`.
-- Instructions followed exactly: `mov` (`movz`, `orr` from `xzr`), 64-bit `add`/`sub`/`adds`/
-  `subs`/`cmp`/`cmn`/`neg` (immediate and `lsl`-shifted register), `cbz`/`cbnz`, `b`, `b.<cond>`
-  (all conditions after `subs`/`cmp`; `eq`/`ne` after `adds`/`cmn`), loads of every width
-  (`ldr`, `ldrb`, `ldrh`, `ldrs{b,h,w}`, `ldur…`; offset, pre-/post-index, `[xn, xm, lsl #k]`),
-  `ret`. Every other general-purpose data-processing instruction (logical, shifts, bitfields,
-  multiply, divide, conditional select, 32-bit forms, `ccmp`) is accepted with an unknown result.
+- Instructions followed exactly: `mov` (`movz`, `orr` from `xzr`), `add`/`sub`/`adds`/`subs`/
+  `cmp`/`cmn`/`neg` (immediate and `lsl`-shifted register; 64-bit, and 32-bit on `w` registers),
+  `cbz`/`cbnz` (`x` or `w`), `b`, `b.<cond>` (all conditions after `subs`/`cmp` at either width;
+  `eq`/`ne` after `adds`/`cmn`), loads of every width (`ldr`, `ldrb`, `ldrh`, `ldrs{b,h,w}`,
+  `ldur…`; offset, pre-/post-index, `[xn, xm, lsl #k]`, `[xn, wm, uxtw #k]`, `[xn, wm, sxtw #k]`),
+  `ret`. A 32-bit result is a fresh value `x` with `0 ≤ x < 2^32` and `2^32 ∣ e − x` (`e` the
+  64-bit sum or difference); a `uxtw`/`sxtw` index is a fresh value with the same congruence to
+  the register's value, in `[0, 2^32)` or `[−2^31, 2^31)`. Every other general-purpose
+  data-processing instruction (logical, shifts, bitfields, multiply, divide, conditional select,
+  `ccmp`) is accepted with an unknown result.
 - Not yet: stores, frames (`sp` writes), calls, nested loops, SIMD/FP, system instructions.
   These are rejected with the rule that names them (`profile`, `stack-shape`, `mem-bounds`).
 

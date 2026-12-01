@@ -75,11 +75,11 @@ theorem exec_addSubImm (op : AddSubOp) (rd rn : Arm64.Reg) (imm : BitVec 12) (sh
   simp only [A64.exec, execInstWithSvc, execAddSubImm, State.writeReg, State.readReg, addSubState]
   rfl
 
-theorem exec_cbz (nz : Bool) (rt : Arm64.Reg) (off : BitVec 64) (s : Arm64.State) :
-    exec (.cbz .W64 nz rt off) s =
-      if (if nz then (s.readReg64 rt == 0#64) != true else s.readReg64 rt == 0#64) then
+theorem exec_cbz (w : RegWidth) (nz : Bool) (rt : Arm64.Reg) (off : BitVec 64) (s : Arm64.State) :
+    exec (.cbz w nz rt off) s =
+      if (if nz then (s.readReg w rt == 0#64) != true else s.readReg w rt == 0#64) then
         s.setPC (s.pc + off) else s.advancePC := by
-  simp [A64.exec, execInstWithSvc, State.readReg]
+  simp [A64.exec, execInstWithSvc]
 
 theorem exec_bCond (c : CondCode) (off : BitVec 64) (s : Arm64.State) :
     exec (.bCond c off) s = if ConditionHolds c s.pstate then s.setPC (s.pc + off) else s.advancePC := by
@@ -156,7 +156,7 @@ theorem addSubState_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι :
     · simp only [hf, Bool.false_eq_true, ↓reduceIte]
       exact ⟨h1.advancePC, rfl⟩
     · simp only [hf, ↓reduceIte]
-      exact ⟨(h1.setPState _ (fl := some ⟨subOp op, a, b⟩) ⟨x, y, ha, hb, rfl⟩).advancePC, rfl⟩
+      exact ⟨(h1.setPState _ (fl := some { sub := subOp op, a := a, b := b }) ⟨x, y, ha, hb, by simp [flagsOf, State.setPState]⟩).advancePC, rfl⟩
 
 theorem addSubAny_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
     (h : Holds f E S s ι) {op : AddSubOp} {rd : Arm64.Reg} {x y : Word} {z : Var}
@@ -180,5 +180,95 @@ theorem addSubState_status (op : AddSubOp) (rd : Arm64.Reg) (x y : Word) (s : Ar
     (addSubState op rd x y s).status = s.status := by
   rw [addSubState_eq]
   cases flagOp op <;> cases rd <;> simp [State.advancePC, State.setPState, State.writeReg64]
+
+/-! ### 32-bit forms -/
+
+/-- A 32-bit add or subtract of the low words of `x` and `y`: the zero-extended result, the
+    flags at 32 bits if it sets them, the next pc. -/
+def addSubState32 (op : AddSubOp) (rd : Arm64.Reg) (x y : Word) (s : Arm64.State) : Arm64.State :=
+  let r := AddWithCarry32 (x.setWidth 32) (if subOp op then ~~~(y.setWidth 32) else y.setWidth 32)
+    (subOp op)
+  (if flagOp op then (s.writeReg64 rd (r.1.setWidth 64)).setPState r.2
+   else s.writeReg64 rd (r.1.setWidth 64)).advancePC
+
+theorem exec_addSubShift32 (op : AddSubOp) (rd rn rm : Arm64.Reg) (amt : Nat) (hamt : amt < 32)
+    (s : Arm64.State) :
+    exec (.addSubShift .W32 op rd rn rm .LSL amt) s =
+      addSubState32 op rd (s.readReg64 rn) (s.readReg64 rm <<< amt) s := by
+  have hs : ∀ v : Word, (BitVec.setWidth 32 (BitVec.setWidth 64 (BitVec.setWidth 32 v <<< (amt % 32)))) =
+      (v <<< amt).setWidth 32 := by
+    intro v; rw [Nat.mod_eq_of_lt hamt]; apply BitVec.eq_of_getLsbD_eq; intro i hi
+    simp [BitVec.getLsbD_setWidth, BitVec.getLsbD_shiftLeft]
+  cases op <;> simp [A64.exec, execInstWithSvc, execAddSubShift, addSubState32, subOp, flagOp,
+    State.readReg, State.readReg32, State.writeReg, evalAddSub, shiftVal, shift32, hs]
+
+theorem exec_addSubImm32 (op : AddSubOp) (rd rn : Arm64.Reg) (imm : BitVec 12) (sh : Bool)
+    (s : Arm64.State) :
+    exec (.addSubImm .W32 op rd rn imm sh) s =
+      addSubState32 op rd (s.readReg64 rn)
+        (if sh then (imm.zeroExtend 64) <<< 12 else imm.zeroExtend 64) s := by
+  cases op <;> cases sh <;> simp [A64.exec, execInstWithSvc, execAddSubImm, addSubState32, subOp,
+    flagOp, State.readReg, State.readReg32, State.writeReg, evalAddSub]
+
+theorem exec_mov32 (rd rm : Arm64.Reg) (amt : Nat) (hamt : amt < 32) (s : Arm64.State) :
+    exec (.logicalShift .W32 .ORR rd .xzr rm .LSL amt) s =
+      (s.writeReg64 rd (((s.readReg64 rm).setWidth 32 <<< amt).setWidth 64)).advancePC := by
+  simp [A64.exec, execInstWithSvc, execLogicalShift, State.writeReg, State.readReg, State.readReg32,
+    evalLogical, shiftVal, shift32, readReg64_xzr, Nat.mod_eq_of_lt hamt]
+
+theorem addSubState32_status (op : AddSubOp) (rd : Arm64.Reg) (x y : Word) (s : Arm64.State) :
+    (addSubState32 op rd x y s).status = s.status := by
+  unfold addSubState32
+  cases flagOp op <;> cases rd <;> simp [State.advancePC, State.setPState, State.writeReg64]
+
+theorem addSubState32_pc (op : AddSubOp) (rd : Arm64.Reg) (x y : Word) (s : Arm64.State) :
+    (addSubState32 op rd x y s).pc = s.pc + 4#64 := by
+  unfold addSubState32
+  cases flagOp op <;> cases rd <;> simp [State.advancePC, State.setPState, State.writeReg64]
+
+/-- Writing a 32-bit result as `write32` says. -/
+theorem Holds.write32 {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
+    (h : Holds f E S s ι) {rd : Arm64.Reg} {x : Var} {e : IExpr} (hw : write32 S rd x e = some S')
+    {v : Word} (hv : ι x = v.toNat) (hlt : (v.toNat : Int) < 2 ^ 32)
+    (hc : (e.eval ι - v.toNat) % 2 ^ 32 = 0) : Holds f E S' (s.writeReg64 rd v) ι := by
+  unfold A64.write32 at hw
+  cases hw' : A64.write S rd (.var x) with
+  | none => rw [hw'] at hw; cases hw
+  | some S1 =>
+    rw [hw', Option.map_some] at hw; cases hw
+    refine (h.write hw' (by simp [HasInt, hv])).addFacts ?_
+    intro p hp
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+    rcases hp with rfl | rfl | rfl <;>
+      simp [Constr.holds, Constr.eval, Constr.lt, hv, IExpr.eval, IExpr.var, IExpr.lit, IExpr.add,
+        IExpr.sub, IExpr.smul] at hc ⊢ <;> omega
+
+theorem addSubState32_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
+    (h : Holds f E S s ι) {op : AddSubOp} {rd : Arm64.Reg} {x y : Word} {a b : IExpr} {z : Var}
+    (ha : HasInt ι x a) (hb : HasInt ι y b)
+    (hz : ι z = ((AddWithCarry32 (x.setWidth 32) (if subOp op then ~~~(y.setWidth 32) else y.setWidth 32)
+      (subOp op)).1.setWidth 64).toNat)
+    (hw : addSubTy32 S op rd z a b = some S') :
+    Holds f E S' (addSubState32 op rd x y s) ι := by
+  unfold addSubTy32 at hw
+  cases hw' : write32 S rd z (if subOp op then a.sub b else a.add b) with
+  | none => rw [hw'] at hw; cases hw
+  | some S1 =>
+    rw [hw', Option.map_some] at hw; cases hw
+    obtain ⟨hlt, hc⟩ := awc32_toNat (sub := subOp op) ha hb
+    have hn : ((AddWithCarry32 (x.setWidth 32) (if subOp op then ~~~(y.setWidth 32) else y.setWidth 32)
+        (subOp op)).1.setWidth 64).toNat =
+        (AddWithCarry32 (x.setWidth 32) (if subOp op then ~~~(y.setWidth 32) else y.setWidth 32)
+        (subOp op)).1.toNat := by
+      rw [BitVec.toNat_setWidth]; apply Nat.mod_eq_of_lt
+      exact Nat.lt_trans (BitVec.isLt _) (by decide)
+    have h1 := h.write32 hw' hz (by rw [hn]; exact hlt) (by rw [hn]; exact hc)
+    unfold addSubState32
+    cases hf : flagOp op
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      exact h1.advancePC
+    · simp only [↓reduceIte]
+      exact (h1.setPState _ (fl := some { sub := subOp op, a := a, b := b, w32 := true })
+        ⟨x, y, ha, hb, by simp [flagsOf, State.setPState]⟩).advancePC
 
 end NoCompiler.A64

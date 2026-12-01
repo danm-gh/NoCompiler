@@ -125,20 +125,41 @@ theorem addSub_lands {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {�
     obtain ⟨h1, hp⟩ := addSubAny_sound (x := x) (y := y) h' (by simp [setVal]) hw'
     exact lands_next hpc hp h1 (setVal_low ι _)
 
+/-- The register at the instruction's width is zero exactly when its type is 0 modulo the
+    width. -/
+theorem zeroW_iff {ι : Val} {w : RegWidth} {s : Arm64.State} {rt : Arm64.Reg} {e : IExpr}
+    (hv : HasInt ι (s.readReg64 rt) e) :
+    s.readReg w rt = 0#64 ↔
+      (Constr.dvd (if w = .W32 then 2 ^ 32 else 2 ^ 64) (e.sub (.lit 0))).holds ι := by
+  cases w
+  · simp only [State.readReg, State.readReg32, reduceIte]
+    unfold HasInt at hv
+    have := (s.readReg64 rt).isLt
+    simp only [Constr.holds, Constr.eval, IExpr.eval_sub, IExpr.eval_lit, Int.sub_zero,
+      decide_eq_true_eq]
+    constructor
+    · intro e0
+      have := congrArg BitVec.toNat e0
+      simp at this; omega
+    · intro hz; apply BitVec.eq_of_toNat_eq; simp; omega
+  · simp only [State.readReg, reduceCtorEq, ↓reduceIte]
+    have := zero_iff hv
+    simpa [Constr.eqMod] using this
+
 theorem cbz_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k j : Nat}
-    (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {nz : Bool} {rt : Arm64.Reg} {off : Word}
-    {e : IExpr} (he : readTy S rt = some e) (hj : f.target k off = some j) :
-    InstrOk P (.cbz .W64 nz rt off) s ∧ (exec (.cbz .W64 nz rt off) s).status = .Running ∧
-      Lands f E (exec (.cbz .W64 nz rt off) s) ι
-        (let z := Constr.eqMod e (.lit 0)
+    (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {w : RegWidth} {nz : Bool} {rt : Arm64.Reg}
+    {off : Word} {e : IExpr} (he : readTy S rt = some e) (hj : f.target k off = some j) :
+    InstrOk P (.cbz w nz rt off) s ∧ (exec (.cbz w nz rt off) s).status = .Running ∧
+      Lands f E (exec (.cbz w nz rt off) s) ι
+        (let z := Constr.dvd (if w = .W32 then 2 ^ 32 else 2 ^ 64) (e.sub (.lit 0))
          let (taken, fall) := if nz then (Constr.not z, z) else (z, Constr.not z)
          [(j, S.addFacts [taken]), (k + 1, S.addFacts [fall])]) := by
   have hv := readTy_sound h he
-  have hz := zero_iff hv
+  have hz := zeroW_iff (w := w) hv
   obtain ⟨htj, -⟩ := target_sound hj
   rw [exec_cbz]
   refine ⟨trivial, by split <;> split <;> exact h.run, ?_⟩
-  by_cases h0 : s.readReg64 rt = 0#64
+  by_cases h0 : s.readReg w rt = 0#64
   · have hzh := hz.1 h0
     cases nz
     · simp only [h0, beq_self_eq_true, Bool.false_eq_true, ↓reduceIte]
@@ -148,10 +169,11 @@ theorem cbz_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
       refine ⟨_, List.mem_cons_of_mem _ (List.mem_singleton_self _),
         by simp [State.advancePC, hpc, pcOf_succ], ι, (h.addFacts (by simpa using hzh)).advancePC,
         fun _ _ => rfl⟩
-  · have hzh : ¬ (Constr.eqMod e (.lit 0)).holds ι := fun hh => h0 (hz.2 hh)
-    have hn : (Constr.not (Constr.eqMod e (.lit 0))).holds ι := by
-      simpa [Constr.holds, Constr.eval] using hzh
-    have hb : (s.readReg64 rt == 0#64) = false := by simpa using h0
+  · have hn : (Constr.not (Constr.dvd (if w = .W32 then 2 ^ 32 else 2 ^ 64) (e.sub (.lit 0)))).holds ι := by
+      have : ¬ (Constr.dvd (if w = .W32 then 2 ^ 32 else 2 ^ 64) (e.sub (.lit 0))).holds ι :=
+        fun hh => h0 (hz.2 hh)
+      simpa [Constr.holds, Constr.eval] using this
+    have hb : (s.readReg w rt == 0#64) = false := by simpa using h0
     cases nz
     · simp only [hb, Bool.false_eq_true, ↓reduceIte]
       refine ⟨_, List.mem_cons_of_mem _ (List.mem_singleton_self _),
@@ -206,6 +228,70 @@ theorem ccmp_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι 
     exact ⟨hok, h.run, lands_next hpc rfl (h.setFlags (fl := none) trivial).advancePC fun _ _ => rfl⟩
   | some p =>
     exact ⟨hok, h.run, lands_next hpc rfl (h.setPState p (fl := none) trivial).advancePC fun _ _ => rfl⟩
+
+/-- An add or subtract with an unknown operand, at either width, by the data-processing rule. -/
+theorem addSubAny_dp {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
+    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {i : Arm64.Instr}
+    {op : AddSubOp} {rd : Arm64.Reg} (hd : dpDest i = some (rd, flagOp op)) (hok : InstrOk P i s)
+    {outs : List (Nat × Ty)}
+    (hs : (addSubAny S op rd (f.freshAt S)).map (fun S' => [(k + 1, S')]) = some outs) :
+    InstrOk P i s ∧ (exec i s).status = .Running ∧ Lands f E (exec i s) ι outs := by
+  refine dp_sound C h hpc hd hok ?_
+  rw [← hs]; unfold addSubAny; rw [Option.map_map]; rfl
+
+theorem shl_mod32 (N : Nat) (A : Int) (amt : Nat) (hv : (N : Int) % 2 ^ 64 = A % 2 ^ 64) :
+    (A * 2 ^ amt - ((N * 2 ^ amt % 2 ^ 32 : Nat) : Int)) % 2 ^ 32 = 0 := by
+  have hd : (2 : Int) ^ 64 ∣ (N : Int) - A := Int.dvd_of_emod_eq_zero (by omega)
+  obtain ⟨t, ht⟩ := hd
+  have hA : A = N - 2 ^ 32 * (2 ^ 32 * t) := by rw [← Int.mul_assoc]; omega
+  have hc : ((N * 2 ^ amt % 2 ^ 32 : Nat) : Int) = ((N : Int) * 2 ^ amt) % 2 ^ 32 := by
+    rw [Int.natCast_emod, Int.natCast_mul, Int.natCast_pow]; rfl
+  rw [hc, hA, Int.sub_mul, Int.mul_assoc]
+  generalize ((N : Int) * 2 ^ amt) = Q
+  generalize 2 ^ 32 * t * 2 ^ amt = R
+  omega
+
+/-- `mov wd, wm, lsl #k` (`orr` from `wzr`): the low word, shifted, zero-extended. -/
+theorem mov32_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
+    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {rd rm : Arm64.Reg}
+    {amt : Nat} {e : IExpr} (hamt : amt < 32) (he : readTy S rm = some e) {outs : List (Nat × Ty)}
+    (hs : (write32 S rd (f.freshAt S) (e.smul (2 ^ amt))).map (fun S' => [(k + 1, S')]) = some outs) :
+    InstrOk P (.logicalShift .W32 .ORR rd .xzr rm .LSL amt) s ∧
+      (exec (.logicalShift .W32 .ORR rd .xzr rm .LSL amt) s).status = .Running ∧
+      Lands f E (exec (.logicalShift .W32 .ORR rd .xzr rm .LSL amt) s) ι outs := by
+  rw [exec_mov32 _ _ _ hamt]
+  refine ⟨trivial, by simp [State.advancePC, writeReg64_status, h.run], ?_⟩
+  obtain ⟨S', hw', rfl⟩ := Option.map_eq_some_iff.1 hs
+  have hvn : (((s.readReg64 rm).setWidth 32 <<< amt).setWidth 64).toNat =
+      ((s.readReg64 rm).toNat * 2 ^ amt) % 2 ^ 32 := by
+    simp only [BitVec.toNat_setWidth, BitVec.toNat_shiftLeft, Nat.shiftLeft_eq]
+    rw [Nat.mod_eq_of_lt (Nat.lt_trans (Nat.mod_lt _ (by decide)) (by decide))]
+    rw [Nat.mod_mul_mod, Nat.mul_mod]
+  have h' := C.fresh h (((s.readReg64 rm).setWidth 32 <<< amt).setWidth 64).toNat
+  have hv := readTy_sound h' he
+  unfold HasInt at hv
+  have hlt : ((((s.readReg64 rm).setWidth 32 <<< amt).setWidth 64).toNat : Int) < 2 ^ 32 := by
+    rw [hvn]; have := Nat.mod_lt ((s.readReg64 rm).toNat * 2 ^ amt) (show 2 ^ 32 > 0 by decide)
+    omega
+  have hc := shl_mod32 _ _ amt hv
+  rw [← hvn] at hc
+  exact lands_next hpc rfl (h'.write32 hw' (by simp [setVal]) hlt
+    (by rw [IExpr.eval_smul, Int.mul_comm]; exact hc)).advancePC (setVal_low ι _)
+
+/-- A 32-bit add or subtract of known values. -/
+theorem addSub32_lands {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
+    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {op : AddSubOp}
+    {rd : Arm64.Reg} {x y : Word} {a b : IExpr}
+    (ha : ∀ ι', Holds f E S s ι' → HasInt ι' x a) (hb : ∀ ι', Holds f E S s ι' → HasInt ι' y b)
+    {outs : List (Nat × Ty)}
+    (hs : (addSubTy32 S op rd (f.freshAt S) a b).map (fun S' => [(k + 1, S')]) = some outs) :
+    (addSubState32 op rd x y s).status = .Running ∧ Lands f E (addSubState32 op rd x y s) ι outs := by
+  refine ⟨by rw [addSubState32_status]; exact h.run, ?_⟩
+  obtain ⟨S', hw', rfl⟩ := Option.map_eq_some_iff.1 hs
+  have h' := C.fresh h ((AddWithCarry32 (x.setWidth 32)
+    (if subOp op then ~~~(y.setWidth 32) else y.setWidth 32) (subOp op)).1.setWidth 64).toNat
+  exact lands_next hpc (addSubState32_pc _ _ _ _ _)
+    (addSubState32_sound h' (ha _ h') (hb _ h') (by simp [setVal]) hw') (setVal_low ι _)
 
 theorem b_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k j : Nat}
     (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {off : Word} (hj : f.target k off = some j) :

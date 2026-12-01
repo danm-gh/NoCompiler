@@ -27,13 +27,17 @@ signature.
 namespace NoCompiler.A64
 open NoCompiler.Typed
 
-/-- NZCV as the checker knows it: the flags of the 64-bit `a − b` (`sub`, from `subs`/`cmp`)
-    or `a + b` (from `adds`/`cmn`). -/
+/-- NZCV as the checker knows it: the flags of `a − b` (`sub`, from `subs`/`cmp`) or `a + b`
+    (from `adds`/`cmn`), at 64 bits, or at 32 bits (`w32`: the operands' low words). -/
 structure Flags where
   sub : Bool
   a : IExpr
   b : IExpr
+  w32 : Bool := false
   deriving DecidableEq, Repr
+
+/-- The modulus of the flags' arithmetic: 2^32 or 2^64. -/
+def Flags.modulus (fl : Flags) : Nat := if fl.w32 then 2 ^ 32 else 2 ^ 64
 
 /-- The type of a program point: registers (a register not listed is any word), facts, the
     flags, and where the entailments get their certificates. -/
@@ -130,31 +134,52 @@ def dpDest : Arm64.Instr → Option (Arm64.Reg × Bool)
 /-- An add or subtract of two known values, with its flags when it sets them. -/
 def addSubTy (S : Ty) (op : Arm64.AddSubOp) (rd : Arm64.Reg) (a b : IExpr) : Option Ty :=
   (write S rd (if subOp op then a.sub b else a.add b)).map fun S' =>
-    if flagOp op then { S' with flags := some ⟨subOp op, a, b⟩ } else S'
+    if flagOp op then { S' with flags := some { sub := subOp op, a := a, b := b } } else S'
+
+/-- The type after writing to `rd` a value below 2^32 congruent to `e` modulo 2^32: a fresh `x`
+    (a 32-bit result, zero-extended). -/
+def write32 (S : Ty) (rd : Arm64.Reg) (x : Var) (e : IExpr) : Option Ty :=
+  (write S rd (.var x)).map fun S' => S'.addFacts
+    [.le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ 32)), .dvd (2 ^ 32) (e.sub (.var x))]
+
+/-- A 32-bit add or subtract of two known values (the operands' low words): the result as
+    `write32`, the flags at 32 bits when it sets them. -/
+def addSubTy32 (S : Ty) (op : Arm64.AddSubOp) (rd : Arm64.Reg) (x : Var) (a b : IExpr) : Option Ty :=
+  (write32 S rd x (if subOp op then a.sub b else a.add b)).map fun S' =>
+    if flagOp op then { S' with flags := some { sub := subOp op, a := a, b := b, w32 := true } }
+    else S'
 
 /-- An add or subtract with an operand of unknown value: an unknown word, unknown flags. -/
 def addSubAny (S : Ty) (op : Arm64.AddSubOp) (rd : Arm64.Reg) (x : Var) : Option Ty :=
   (writeAny S rd x).map fun S' => if flagOp op then { S' with flags := none } else S'
 
-/-- Z: the result of `a − b` (or `a + b`) is 0. -/
+/-- Z: the result of `a − b` (or `a + b`) is 0 (modulo the flags' width). -/
 def eqZ (fl : Flags) : Constr :=
-  Constr.eqMod (if fl.sub then fl.a else fl.a.add fl.b) (if fl.sub then fl.b else .lit 0)
+  .dvd fl.modulus ((if fl.sub then fl.a else fl.a.add fl.b).sub (if fl.sub then fl.b else .lit 0))
 
-/-- A 64-bit load through x0 to x30 (not sp, so no alignment check): the base, the address, and
-    the base register's value after the write-back. -/
-def ldrAddr (S : Ty) : Arm64.AddrMode → Option (Arm64.Reg × IExpr × Option IExpr)
+/-- A load through x0 to x30 (not sp, so no alignment check): the base, the address, the base
+    register's value after the write-back, and facts about `y`, the variable that stands for a
+    32-bit extended index (`[xn, wm, uxtw #k]`, `sxtw`): its low word, zero- or sign-extended. -/
+def ldrAddr (S : Ty) (y : Var) : Arm64.AddrMode → Option (Arm64.Reg × IExpr × Option IExpr × List Constr)
   | .Offset base off | .UnscaledOffset base off =>
-    ((gpr? base).bind S.reg).map fun e => (base, e.add (.lit off.toInt), none)
+    ((gpr? base).bind S.reg).map fun e => (base, e.add (.lit off.toInt), none, [])
   | .PreIndex base off =>
     ((gpr? base).bind S.reg).map fun e =>
-      (base, e.add (.lit off.toInt), some (e.add (.lit off.toInt)))
+      (base, e.add (.lit off.toInt), some (e.add (.lit off.toInt)), [])
   | .PostIndex base off =>
-    ((gpr? base).bind S.reg).map fun e => (base, e, some (e.add (.lit off.toInt)))
-  -- a 64-bit index, shifted: `[xn, xm, lsl #k]`; the 32-bit extends are not followed
+    ((gpr? base).bind S.reg).map fun e => (base, e, some (e.add (.lit off.toInt)), [])
   | .RegOffset base index ext amt =>
     match (gpr? base).bind S.reg, readTy S index with
     | some e, some i =>
-      if (ext = .UXTX ∨ ext = .SXTX) ∧ amt < 64 then some (base, e.add (i.smul (2 ^ amt)), none)
+      if amt < 64 then
+        if ext = .UXTX ∨ ext = .SXTX then some (base, e.add (i.smul (2 ^ amt)), none, [])
+        else if ext = .UXTW then
+          some (base, e.add ((IExpr.var y).smul (2 ^ amt)), none,
+            [.le (.lit 0) (.var y), .lt (.var y) (.lit (2 ^ 32)), .dvd (2 ^ 32) (i.sub (.var y))])
+        else if ext = .SXTW then
+          some (base, e.add ((IExpr.var y).smul (2 ^ amt)), none,
+            [.le (.lit (-2 ^ 31)) (.var y), .lt (.var y) (.lit (2 ^ 31)), .dvd (2 ^ 32) (i.sub (.var y))])
+        else none
       else none
     | _, _ => none
 
@@ -215,7 +240,7 @@ def initTy : Ty where
 
 def flagsSub (S : Ty) (θ : Subst) : Option Flags → Option Flags → Bool
   | _, none => true
-  | some fl, some fl' => fl.sub == fl'.sub && f.entEqMod S fl.a (fl'.a.subst θ) &&
+  | some fl, some fl' => fl.sub == fl'.sub && fl.w32 == fl'.w32 && f.entEqMod S fl.a (fl'.a.subst θ) &&
       f.entEqMod S fl.b (fl'.b.subst θ)
   | none, some _ => false
 
@@ -296,14 +321,15 @@ def wbTy (S : Ty) (base : Arm64.Reg) : Option IExpr → Ty
   | some e' => (write S base e').getD S
   | none => S
 
-/-- The unsigned value of `e`: a fresh `x` in `[0, 2^64)` with `x ≡ e`. Always a fresh
-    variable, never a test of the facts, so that the Rust checker makes the same choice. -/
-def urepT (x : Var) (e : IExpr) : IExpr × List Constr :=
-  (.var x, [.le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ 64)), Constr.eqMod e (.var x)])
+/-- The unsigned value of `e` modulo `M`: a fresh `x` in `[0, M)` with `M ∣ e − x`. Always a
+    fresh variable, never a test of the facts, so that the Rust checker makes the same choice. -/
+def urepT (M : Nat) (x : Var) (e : IExpr) : IExpr × List Constr :=
+  (.var x, [.le (.lit 0) (.var x), .lt (.var x) (.lit M), .dvd M (e.sub (.var x))])
 
-/-- The signed value of `e`: a fresh `x` in `[−2^63, 2^63)` with `x ≡ e`. -/
-def srepT (x : Var) (e : IExpr) : IExpr × List Constr :=
-  (.var x, [.le (.lit (-2 ^ 63)) (.var x), .lt (.var x) (.lit (2 ^ 63)), Constr.eqMod e (.var x)])
+/-- The signed value of `e` modulo `M`: a fresh `x` in `[−M/2, M/2)` with `M ∣ e − x`. -/
+def srepT (M : Nat) (x : Var) (e : IExpr) : IExpr × List Constr :=
+  (.var x, [.le (.lit (-((M / 2 : Nat) : Int))) (.var x), .lt (.var x) (.lit ((M / 2 : Nat) : Int)),
+    .dvd M (e.sub (.var x))])
 
 /-- What condition `cond` says about the flags, as facts on the representatives of the operands
     (fresh `x` and `x + 1` when needed) and the condition itself: `(defs, p)` with the defs true
@@ -314,10 +340,10 @@ def condInfo (x : Var) (fl : Flags) : Arm64.CondCode → Option (List Constr × 
   | .NE => some ([], .not (eqZ fl))
   | c =>
     if fl.sub then
-      let ua := urepT x fl.a
-      let ub := urepT (x + 1) fl.b
-      let sa := srepT x fl.a
-      let sb := srepT (x + 1) fl.b
+      let ua := urepT fl.modulus x fl.a
+      let ub := urepT fl.modulus (x + 1) fl.b
+      let sa := srepT fl.modulus x fl.a
+      let sb := srepT fl.modulus (x + 1) fl.b
       match c with
       | .CS => some (ua.2 ++ ub.2, .le ub.1 ua.1)
       | .CC => some (ua.2 ++ ub.2, .lt ua.1 ub.1)
@@ -351,10 +377,29 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
     | some a => (addSubTy S op rd a (.lit (if sh then imm.toNat * 4096 else imm.toNat))).map
         fun S' => [(k + 1, S')]
     | none => (addSubAny S op rd (f.freshAt S)).map fun S' => [(k + 1, S')]
-  | .cbz .W64 nz rt off =>
+  -- 32-bit forms: the operands' low words, a zero-extended 32-bit result
+  | .logicalShift .W32 .ORR rd .xzr rm .LSL amt =>
+    match readTy S rm with
+    | some e => if amt < 32 then (write32 S rd (f.freshAt S) (e.smul (2 ^ amt))).map fun S' => [(k + 1, S')]
+        else (writeAny S rd (f.freshAt S)).map fun S' => [(k + 1, S')]
+    | none => (writeAny S rd (f.freshAt S)).map fun S' => [(k + 1, S')]
+  | .addSubShift .W32 op rd rn rm .LSL amt =>
+    if amt < 32 then
+      match readTy S rn, readTy S rm with
+      | some a, some b => (addSubTy32 S op rd (f.freshAt S) a (b.smul (2 ^ amt))).map fun S' => [(k + 1, S')]
+      | _, _ => (addSubAny S op rd (f.freshAt S)).map fun S' => [(k + 1, S')]
+    else none
+  | .addSubImm .W32 op rd rn imm sh =>
+    if rd = .sp then none
+    else match readTy S rn with
+    | some a => (addSubTy32 S op rd (f.freshAt S) a (.lit (if sh then imm.toNat * 4096 else imm.toNat))).map
+        fun S' => [(k + 1, S')]
+    | none => (addSubAny S op rd (f.freshAt S)).map fun S' => [(k + 1, S')]
+  | .cbz w nz rt off =>
     match readTy S rt, f.target k off with
     | some e, some j =>
-      let z := Constr.eqMod e (.lit 0)
+      -- the register at the instruction's width is zero
+      let z := Constr.dvd (if w = .W32 then 2 ^ 32 else 2 ^ 64) (e.sub (.lit 0))
       let (taken, fall) := if nz then (Constr.not z, z) else (z, Constr.not z)
       some [(j, S.addFacts [taken]), (k + 1, S.addFacts [fall])]
     -- an untracked register: both ways, nothing learned
@@ -371,10 +416,12 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
     | _, none => none
   | .b off => (f.target k off).map fun j => [(j, S)]
   | .ldr _ sz signed rt addr =>
-    match ldrAddr S addr, gpr? rt with
-    | some (base, e, wb), some _ =>
-      if f.capFor S e sz.bytes && (wb.isNone || rt != base) then
-        (writeBelow (wbTy S base wb) rt (f.freshAt S) (loadBound sz signed)).map fun S' => [(k + 1, S')]
+    match ldrAddr S (f.freshAt S) addr, gpr? rt with
+    | some (base, e, wb, ds), some _ =>
+      -- the index's facts first, then the loaded value as the next fresh variable
+      let S1 := S.addFacts ds
+      if f.capFor S1 e sz.bytes && (wb.isNone || rt != base) then
+        (writeBelow (wbTy S1 base wb) rt (f.freshAt S1) (loadBound sz signed)).map fun S' => [(k + 1, S')]
       else none
     | _, _ => none
   -- a conditional compare: flags the rules do not follow

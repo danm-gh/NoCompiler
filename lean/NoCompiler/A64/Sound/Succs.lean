@@ -40,7 +40,39 @@ theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
         cases sh
         · simpa using h0
         · exact (hasInt_shl h0 12).of_eq (by simp [IExpr.smul, IExpr.eval, IExpr.lit]; omega)
-  · rename_i nz rt off
+  · -- `mov wd, wm, lsl #k`
+    rename_i rd rm amt
+    cases he : readTy S rm <;> simp only [he] at hs
+    · refine dp_sound C h hpc (rd := rd) (fl := false) ?_ ?_ ?_ <;> first | rfl | trivial | simpa using hs
+    · split at hs
+      · exact mov32_sound C h hpc ‹_› he hs
+      · refine dp_sound C h hpc (rd := rd) (fl := false) ?_ ?_ ?_ <;> first | rfl | trivial | simpa using hs
+  · rename_i op rd rn rm amt
+    by_cases hamt : amt < 32
+    · simp only [hamt, ↓reduceIte] at hs
+      cases ha : readTy S rn <;> cases hb : readTy S rm <;> simp only [ha, hb] at hs
+      · refine addSubAny_dp C h hpc ?_ ?_ hs <;> first | rfl | trivial
+      · refine addSubAny_dp C h hpc ?_ ?_ hs <;> first | rfl | trivial
+      · refine addSubAny_dp C h hpc ?_ ?_ hs <;> first | rfl | trivial
+      · rw [exec_addSubShift32 _ _ _ _ _ hamt]
+        exact ⟨trivial, addSub32_lands C h hpc (fun _ h' => readTy_sound h' ha)
+          (fun _ h' => hasInt_shl (readTy_sound h' hb) amt) hs⟩
+    · simp [hamt] at hs
+  · rename_i op rd rn imm sh
+    split at hs
+    · cases hs
+    · cases ha : readTy S rn <;> simp only [ha] at hs
+      · refine addSubAny_dp C h hpc ?_ ?_ hs <;> first | rfl | trivial
+      · rw [exec_addSubImm32]
+        refine ⟨trivial, addSub32_lands C h hpc (fun _ h' => readTy_sound h' ha) (fun ι' _ => ?_) hs⟩
+        have h0 : HasInt ι' (imm.zeroExtend 64) (.lit (imm.toNat : Int)) := by
+          unfold HasInt
+          rw [BitVec.toNat_setWidth, Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le imm.isLt (by decide)),
+            IExpr.eval_lit]
+        cases sh
+        · simpa using h0
+        · exact (hasInt_shl h0 12).of_eq (by simp [IExpr.smul, IExpr.eval, IExpr.lit]; omega)
+  · rename_i w nz rt off
     cases he : readTy S rt <;> cases hj : f.target k off <;> simp only [he, hj] at hs
     all_goals try cases hs
     · rw [exec_cbz]
@@ -61,10 +93,10 @@ theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
     obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.1 hs
     exact b_sound h hpc hj
   · rename_i w sz signed rt addr
-    cases ha : ldrAddr S addr <;> cases hq : gpr? rt <;> simp only [ha, hq] at hs
+    cases ha : ldrAddr S (f.freshAt S) addr <;> cases hq : gpr? rt <;> simp only [ha, hq] at hs
     all_goals try cases hs
     rename_i t q
-    obtain ⟨base, e, wb⟩ := t
+    obtain ⟨base, e, wb, ds⟩ := t
     simp only at hs
     split at hs
     · rename_i hc

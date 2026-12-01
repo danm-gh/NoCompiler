@@ -134,6 +134,20 @@ impl Target {
             if mn.starts_with("b.") || A64.contains(&mn) {
                 return Some(Target::Aarch64);
             }
+            // registers only A64 has: `w0`–`w30`, `wzr`, `xzr`, `wsp` (RISC-V's `x0`–`x31` are
+            // aliases there, so `x` registers decide nothing)
+            let a64_reg = |t: &str| {
+                matches!(t, "wzr" | "xzr" | "wsp")
+                    || t.strip_prefix('w')
+                        .and_then(|n| n.parse::<u8>().ok())
+                        .is_some_and(|n| n <= 30 && (t == "w0" || !t[1..].starts_with('0')))
+            };
+            if rest[mn.len()..]
+                .split(|c: char| c == ',' || c.is_whitespace() || "[]!".contains(c))
+                .any(a64_reg)
+            {
+                return Some(Target::Aarch64);
+            }
             if RV.contains(&mn) {
                 return Some(Target::Riscv64);
             }
@@ -171,5 +185,10 @@ mod tests {
             Some(Target::Riscv64)
         );
         assert_eq!(Target::detect("  .text\n  ret\n"), None);
+        assert_eq!(
+            Target::detect("bump:\n  add w0, w0, #7\n  ret\n"),
+            Some(Target::Aarch64)
+        );
+        assert_eq!(Target::detect("f:\n  add x10, x11, x12\n  ret\n"), None);
     }
 }

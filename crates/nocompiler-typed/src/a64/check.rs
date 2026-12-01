@@ -7,7 +7,7 @@
 //! operands of the last `adds`/`subs`. Fresh variables are numbered as the Lean rules number
 //! them (`freshAt`), so the record's types and the Lean rules' agree variable for variable.
 
-use super::parse::{AddSubOp, Addr, Cond, Func, Ins, Label, Program, XReg};
+use super::parse::{AddSubOp, Addr, Cond, Ext, Func, Ins, Label, Program, XReg};
 use crate::check::{CheckError, Rule};
 use crate::formula::Formula;
 use crate::isa::Reg;
@@ -24,6 +24,15 @@ pub struct Flags {
     pub sub: bool,
     pub a: Lin,
     pub b: Lin,
+    /// The flags of a 32-bit operation: of the operands' low words.
+    pub w32: bool,
+}
+
+impl Flags {
+    /// The modulus of the flags' arithmetic (the Lean `Flags.modulus`).
+    pub fn modulus(&self) -> i128 {
+        if self.w32 { 1i128 << 32 } else { TWO64 }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -197,6 +206,22 @@ impl Ck<'_> {
         Ok(t)
     }
 
+    /// The type after writing to `rd` a value below 2^32 congruent to `e` modulo 2^32 (the Lean
+    /// `write32`).
+    fn write32(&self, s: &Ty, rd: XReg, x: Var, e: &Lin, line: usize) -> F<Ty> {
+        let mut t = self.write(s, rd, Lin::var(x), line)?;
+        if rd != XReg::Zr {
+            let w = 1i128 << 32;
+            t.facts
+                .insert(0, Formula::Dvd(w, e.sub(&Lin::var(x)).unwrap_or_default()));
+            t.facts
+                .insert(0, Formula::lt(&Lin::var(x), &Lin::konst(w)).unwrap());
+            t.facts.insert(0, Formula::Ge(Lin::var(x)));
+        }
+        Ok(t)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn add_sub(
         &mut self,
         s: &Ty,
@@ -204,6 +229,7 @@ impl Ck<'_> {
         rd: XReg,
         a: Option<Lin>,
         b: Option<Lin>,
+        w32: bool,
         line: usize,
     ) -> F<Ty> {
         match (a, b) {
@@ -215,12 +241,18 @@ impl Ck<'_> {
                     callee: None,
                 };
                 let res = if op.is_sub() { a.sub(&b) } else { a.add(&b) }.ok_or_else(ovf)?;
-                let mut t = self.write(s, rd, res, line)?;
+                let mut t = if w32 {
+                    let x = self.fresh_at(s);
+                    self.write32(s, rd, x, &res, line)?
+                } else {
+                    self.write(s, rd, res, line)?
+                };
                 if op.sets_flags() {
                     t.flags = Some(Flags {
                         sub: op.is_sub(),
                         a,
                         b,
+                        w32,
                     });
                 }
                 Ok(t)
@@ -253,7 +285,11 @@ impl Ck<'_> {
                 let v = (*imm as i128) << hw;
                 vec![(next, self.write(s, *rd, Lin::konst(v), line)?)]
             }
-            Ins::Mov { rd, rm } => match self.read(s, *rm) {
+            Ins::Mov { rd, rm, w32 } => match self.read(s, *rm) {
+                Some(e) if *w32 => {
+                    let x = self.fresh_at(s);
+                    vec![(next, self.write32(s, *rd, x, &e, line)?)]
+                }
                 Some(e) => vec![(next, self.write(s, *rd, e, line)?)],
                 None => {
                     let x = self.fresh_at(s);
@@ -266,10 +302,11 @@ impl Ck<'_> {
                 rn,
                 rm,
                 lsl,
+                w32,
             } => {
                 let a = self.read(s, *rn);
                 let b = self.read(s, *rm).and_then(|b| b.scale(1i128 << lsl));
-                vec![(next, self.add_sub(s, *op, *rd, a, b, line)?)]
+                vec![(next, self.add_sub(s, *op, *rd, a, b, *w32, line)?)]
             }
             Ins::AddSubImm {
                 op,
@@ -277,6 +314,7 @@ impl Ck<'_> {
                 rn,
                 imm,
                 sh,
+                w32,
             } => {
                 if *rd == XReg::Sp {
                     return self.err(
@@ -291,13 +329,19 @@ impl Ck<'_> {
                 } else {
                     *imm as i128
                 }));
-                vec![(next, self.add_sub(s, *op, *rd, a, b, line)?)]
+                vec![(next, self.add_sub(s, *op, *rd, a, b, *w32, line)?)]
             }
-            Ins::Cbz { nz, rt, target } => {
+            Ins::Cbz {
+                nz,
+                rt,
+                target,
+                w32,
+            } => {
                 let j = self.target(target);
                 match self.read(s, *rt) {
                     Some(e) => {
-                        let z = eqmod0(&e);
+                        // the register at the instruction's width is zero
+                        let z = Formula::Dvd(if *w32 { 1i128 << 32 } else { TWO64 }, e);
                         let (taken, fall) = if *nz {
                             (Formula::negate(z.clone()), z)
                         } else {
@@ -351,7 +395,8 @@ impl Ck<'_> {
                     Addr::Offset(b, _)
                     | Addr::Pre(b, _)
                     | Addr::Post(b, _)
-                    | Addr::Reg(b, _, _) => b,
+                    | Addr::Reg(b, _, _)
+                    | Addr::RegW(b, _, _, _) => b,
                     Addr::RegExt => return unfollowed(),
                 };
                 let XReg::X(bn) = base else {
@@ -372,6 +417,7 @@ impl Ck<'_> {
                     );
                 };
                 // (address, written-back base)
+                let mut idx_facts = Vec::new();
                 let (ea, wb) = match *addr {
                     Addr::Offset(_, o) => (b.add_const(o as i128).unwrap_or_default(), None),
                     Addr::Pre(_, o) => {
@@ -395,8 +441,41 @@ impl Ck<'_> {
                             );
                         }
                     },
+                    Addr::RegW(_, ix, ext, k) => {
+                        let Some(i) = self.read(s, ix) else {
+                            return self.err(
+                                Rule::MemBounds,
+                                line,
+                                format!("the index register {} has no known value", ix.name()),
+                            );
+                        };
+                        // the index's low word, extended: a fresh `y` (Lean's `ldrAddr`)
+                        let y = self.fresh_at(s);
+                        let w = 1i128 << 32;
+                        let lo = match ext {
+                            Ext::Uxtw => 0,
+                            Ext::Sxtw => -(1i128 << 31),
+                        };
+                        let yv = Lin::var(y);
+                        idx_facts = vec![
+                            Formula::Ge(yv.add_const(-lo).unwrap_or_default()),
+                            Formula::lt(&yv, &Lin::konst(lo + w)).unwrap(),
+                            Formula::Dvd(w, i.sub(&yv).unwrap_or_default()),
+                        ];
+                        (
+                            b.add(&yv.scale(1i128 << k).unwrap_or_default())
+                                .unwrap_or_default(),
+                            None,
+                        )
+                    }
                     Addr::RegExt => return unfollowed(),
                 };
+                // the index's facts first (Lean: `S.addFacts ds`)
+                let mut s_idx = s.clone();
+                for (n, p) in idx_facts.into_iter().enumerate() {
+                    s_idx.facts.insert(n, p);
+                }
+                let s = &s_idx;
                 if !self.cap_for(s, &ea, *bytes as i128) {
                     return self.err(
                         Rule::MemBounds,
@@ -474,10 +553,11 @@ impl Ck<'_> {
     /// What a condition says about the flags (the Lean `condInfo`): representatives of the
     /// operands as fresh variables `x` and `x + 1` (unsigned or signed), and the comparison.
     fn cond_info(&mut self, s: &Ty, fl: &Flags, cond: Cond) -> Option<(Vec<Formula>, Formula)> {
+        let m = fl.modulus();
         let z = if fl.sub {
-            eqmod0(&fl.a.sub(&fl.b)?)
+            Formula::Dvd(m, fl.a.sub(&fl.b)?)
         } else {
-            eqmod0(&fl.a.add(&fl.b)?)
+            Formula::Dvd(m, fl.a.add(&fl.b)?)
         };
         match cond {
             Cond::Eq => return Some((vec![], z)),
@@ -494,15 +574,11 @@ impl Ck<'_> {
         }
         let (vx, vy) = (Lin::var(x), Lin::var(y));
         let rep = |v: &Lin, e: &Lin, signed: bool| -> Vec<Formula> {
-            let (lo, hi) = if signed {
-                (-(1i128 << 63), 1i128 << 63)
-            } else {
-                (0, TWO64)
-            };
+            let (lo, hi) = if signed { (-(m / 2), m / 2) } else { (0, m) };
             vec![
                 Formula::le(&Lin::konst(lo), v).unwrap(),
                 Formula::lt(v, &Lin::konst(hi)).unwrap(),
-                eqmod0(&e.sub(v).unwrap_or_default()),
+                Formula::Dvd(m, e.sub(v).unwrap_or_default()),
             ]
         };
         let signed = matches!(cond, Cond::Ge | Cond::Lt | Cond::Gt | Cond::Le);
@@ -607,6 +683,7 @@ impl Ck<'_> {
                     let a2 = fl2.a.subst_all(th).ok_or("overflow")?;
                     let b2 = fl2.b.subst_all(th).ok_or("overflow")?;
                     fl.sub == fl2.sub
+                        && fl.w32 == fl2.w32
                         && self.ent_eqmod(s, &fl.a, &a2)
                         && self.ent_eqmod(s, &fl.b, &b2)
                 }
