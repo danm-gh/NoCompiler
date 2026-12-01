@@ -43,6 +43,13 @@ sum:
 	ret
 ```
 
+**AArch64 (in progress, branch `support-arm`).** The same annotations and commands check typed
+AArch64 assembly, with soundness proved against the AArch64 semantics of
+[google-deepmind/code-verification](https://github.com/google-deepmind/code-verification)
+(vendored in `lean/Arm64`): `nocompiler safe check examples/typed/a64/sum.s`,
+`nocompiler safe prove examples/typed/a64/sum.s`. The profile and what is not supported yet are in
+[docs/typed/syntax.md](docs/typed/syntax.md) ("Targets"); progress is in [ARM_LOG.md](ARM_LOG.md).
+
 ## 1. `nocompiler` CLI
 
 **Install**

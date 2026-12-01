@@ -32,6 +32,25 @@ ledger records:
 | That memory holds the image on entry, and nothing writable overlaps the code | `Code.Loaded`, `Protected` | Hypotheses of `VerifiedImg.hw`. The loader maps `.text` read-only and executable. |
 | The hardware or emulator implementing RV64IM, Zba and Zbb as the specification says | | Outside nocompiler. |
 
+## AArch64
+
+An AArch64 result is `NoCompiler.A64.Meets` (`lean/NoCompiler/A64/Sem.lean`). What it rests on:
+
+| What | Where | How it is checked |
+| --- | --- | --- |
+| The Lean 4 kernel | as above | as above |
+| Instruction decoding and semantics | `lean/Arm64/Trusted/ISA/{Syntax,Decode,Memory,State,Float,Eval}.lean`: six files of google-deepmind/code-verification at a pinned commit, unmodified (`scripts/arm64/check-vendor.sh`) | Upstream's: a kernel-checked decode/encode round trip and differential tests against LLVM, Unicorn and the Sail Armv9.4-A model (upstream `Arm64/TESTING.md`). Not re-run here. |
+| The step relation | `lean/NoCompiler/A64/Machine.lean` (`Step`, `InstrOk`) | By reading: the instruction comes from the image, its accesses lie in the permission, only listed instructions step, and a step that raises an exception is not a step. |
+| The definitions a result is stated with | `lean/NoCompiler/Core/Reach.lean` (`Reach`, `Exec`), `lean/NoCompiler/A64/Spec.lean` (`Spec`, `Entry`, `Preserved` for AAPCS64, `Mapped`, `VerifiedImg`) | By reading. |
+| The meaning of a signature | `lean/NoCompiler/A64/Sem.lean`, with `Typed/Lang.lean` and `Typed/Sem.lean`'s capabilities | By reading: the RISC-V meaning, registers read through `A64.reg`. |
+| That the memory a function may touch is mapped with the needed hardware permission | `Mapped`, a hypothesis of `VerifiedImg` | An assumption about the loader and the caller. |
+
+Not trusted: the AArch64 checker and its proofs (`lean/NoCompiler/A64/Check.lean`, `Sound/*`;
+`A64.Fn.check_sound`), the Rust AArch64 checker (`crates/nocompiler-typed/src/a64`).
+
+Known gaps: no adequacy theorem relating `A64.Step` to upstream's `Step` from memory (the
+counterpart of `VerifiedImg.hw`); no environment model (SVC, exceptions, interrupts, MMIO) yet.
+
 ## Not trusted
 
 - **Compilers and the assembler.** Results are about the instructions in the image.

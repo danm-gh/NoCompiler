@@ -1,9 +1,31 @@
-# Typed RISC-V assembly: concrete syntax (v0)
+# Typed assembly (RISC-V, AArch64): concrete syntax (v0)
 
 This is the syntax `nocompiler-typed` (crates/nocompiler-typed) parses. It is the note's
 provisional syntax (`docs/Tab 1.md`) made concrete; where this file and the note differ,
 this file is what the checker reads. Changes are announced in
 `nc-briefs/typed/STATUS-U.md` and recorded at the end of this file.
+
+## Targets
+
+The annotation grammar below is the same for RISC-V and AArch64; only register names and the
+instructions differ. `nocompiler safe check|prove` picks the target from `--target
+riscv64|aarch64`, else from the ELF header of `--image`, else from the file's mnemonics.
+
+AArch64 (ARM_LOG.md, profile of 2026-12):
+
+- Comments are `//` and lines that start with `#`; annotations start with `#:` as on RISC-V
+  (an A64 immediate is `#8`, never `#:`). Assemble with `clang --target=aarch64-unknown-elf -c`.
+- Registers in annotations: `x0`–`x30`, `sp`, and `lr`/`fp` for `x30`/`x29`. `in`/`out` may not
+  type `x30` or `sp` (the calling convention fixes them). AAPCS64: on return `sp`, `x19`–`x29` and
+  the low halves of `v8`–`v15` are as on entry, and control is at the entry `x30`.
+- Instructions followed exactly: `mov` (`movz`, `orr` from `xzr`), 64-bit `add`/`sub`/`adds`/
+  `subs`/`cmp`/`cmn`/`neg` (immediate and `lsl`-shifted register), `cbz`/`cbnz`, `b`, `b.<cond>`
+  (all conditions after `subs`/`cmp`; `eq`/`ne` after `adds`/`cmn`), loads of every width
+  (`ldr`, `ldrb`, `ldrh`, `ldrs{b,h,w}`, `ldur…`; offset, pre-/post-index, `[xn, xm, lsl #k]`),
+  `ret`. Every other general-purpose data-processing instruction (logical, shifts, bitfields,
+  multiply, divide, conditional select, 32-bit forms, `ccmp`) is accepted with an unknown result.
+- Not yet: stores, frames (`sp` writes), calls, nested loops, SIMD/FP, system instructions.
+  These are rejected with the rule that names them (`profile`, `stack-shape`, `mem-bounds`).
 
 ## Files
 
