@@ -102,7 +102,7 @@ NoCompiler is licensed under the Apache License 2.0. See [LICENSE](./LICENSE).
 
 If you find NoCompiler useful in your research, please cite:
 
-1. Memory Safety Paper
+1. Typed Assembly & Memory Safety
 
 ```bibtex
 @misc{takahashi2026nocompiler_memory,
@@ -114,7 +114,7 @@ If you find NoCompiler useful in your research, please cite:
 }
 ```
 
-2. Functional Equivalence Paper
+2. Machine-Code Equivalence & AI-Driven Binary Optimization
 
 ```bibtex
 @misc{takahashi2026nocompiler_equivalence,
