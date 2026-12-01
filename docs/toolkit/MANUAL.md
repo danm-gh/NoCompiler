@@ -1,17 +1,12 @@
 # nocompiler
 
-This is the command reference for the binary analysis toolkit commands of `nocompiler`.
-The verification commands (`nocompiler safe`, `equiv`, `verify`) are described in
-[docs/typed/](../typed/). Nothing the toolkit computes is an input to a guarantee.
+Command reference for the binary analysis toolkit commands of `nocompiler`. The verification
+commands (`nocompiler safe`, `equiv`, `verify`) are in [docs/typed/](../typed/). Nothing the
+toolkit computes is an input to a guarantee.
 
-Reverse engineering from the command line. Load a binary, recover its
-functions, disassemble them, decompile them, and ask questions about what is
-there.
-
-Most analysis commands take `--json` and print the same information in a form a
-script can read; `nocompiler <command> --help` says which. `completions`, `ui` and the
-`project new/add/import/dashboard` subcommands do not. Exit codes (from
-`nocompiler --help`): `0` ok; `1` nothing was found; `2` bad usage; `3` bad input.
+Most analysis commands take `--json` (`nocompiler <command> --help` says which); `completions`,
+`ui` and `project new/add/import/dashboard` do not. Exit codes: `0` ok; `1` nothing found;
+`2` bad usage; `3` bad input.
 
 ```
 cargo build --release
@@ -22,20 +17,18 @@ cargo build --release
 
 ### A release binary
 
-No release has been published yet (the repository has no tags). `.github/workflows/release.yaml`
-is how one will be made: it creates a draft release, and its macOS and Windows jobs have never
-run (UNVERIFIED in that file); the two Linux musl archives are what
-`scripts/toolkit/build-release.sh` produces locally. When a release exists, it attaches one archive per platform, a `SHA256SUMS` file and a
-signature over it. Unpack and put `nocompiler` on your path:
+No release has been published yet (no tags). `.github/workflows/release.yaml` will make one as a
+draft; its macOS and Windows jobs have never run (UNVERIFIED in that file). The two Linux musl
+archives are what `scripts/toolkit/build-release.sh` produces locally. A release attaches one
+archive per platform, a `SHA256SUMS` file and a signature over it.
 
 ```
 tar -xzf nocompiler-0.1.0-x86_64-unknown-linux-musl.tar.gz
 install -m755 nocompiler-0.1.0-x86_64-unknown-linux-musl/nocompiler /usr/local/bin/
 ```
 
-Check what you downloaded first. The checksums cover the archives, and the
-signature covers the checksum file. Signing is Sigstore keyless, so the
-identity is the release workflow itself and there is no key to distribute:
+Verify first. Checksums cover the archives; the signature (Sigstore keyless, identity = the
+release workflow) covers the checksum file:
 
 ```
 sha256sum -c SHA256SUMS
@@ -55,21 +48,16 @@ cosign verify-blob --signature SHA256SUMS.sig --certificate SHA256SUMS.pem \
 
 ### What the Linux build guarantees
 
-The Linux archives are static musl binaries. There is no dynamic loader, no
-`libc.so` to find and no glibc version to match, so one file runs on any Linux
-with the same architecture: a current distribution, an eight-year-old one,
-Alpine, a distroless container, or a rescue initramfs. `ldd` on it says it is
-not a dynamic executable, and that is the whole claim:
+The Linux archives are static musl binaries: no dynamic loader or glibc version to match, so
+one file runs on any Linux of that architecture. `ldd` reports it is not a dynamic executable:
 
 ```
 $ file nocompiler
 nocompiler: ELF 64-bit LSB pie executable, x86-64, static-pie linked, stripped
 ```
 
-Nothing outside the binary is needed at run time. The fixture corpus under
-`fixtures/` is what the test suite measures against; an installed `nocompiler` never
-reads it, and no data file, configuration or cache directory is required to
-start.
+No data file, configuration or cache directory is needed at run time; the `fixtures/` corpus is
+only for the test suite.
 
 ### From source
 
@@ -78,25 +66,18 @@ cargo install --git https://github.com/h5i-dev/NoCompiler nocompiler-cli
 cargo install --path crates/nocompiler-cli          # from a checkout
 ```
 
-The dependency list is deliberately short (`serde` and `serde_json`, `clap`,
-`memmap2`, `rayon`, and `tiny_http` for `ui`), and no crate in the workspace has a
-build script or links against a C library. That is what makes cross-compiling
-a matter of naming a target rather than assembling a sysroot: the loaders and
-decoders are written here rather than pulled in, so nothing in the graph needs
-a platform toolchain.
+Dependencies: `serde`, `serde_json`, `clap`, `memmap2`, `rayon`, and `tiny_http` for `ui`. No
+workspace crate has a build script or links a C library, so cross-compiling only needs a target.
 
-To build the release archives yourself, for any target whose standard library
-rustup has installed:
+To build the release archives for any target rustup has installed:
 
 ```
 scripts/toolkit/build-release.sh x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 ```
 
-It links the musl targets with the `rust-lld` that comes with the toolchain, so
-cross-building the other architecture's static binary needs no musl gcc, no
-`cross` and no container. The archives and the `SHA256SUMS` land in `dist/`.
-The tarball adds no variation of its own: entries are sorted and ownership and
-timestamps are zeroed, so the same binary always packs to the same checksum.
+Musl targets link with the toolchain's `rust-lld` (no musl gcc, `cross` or container). Archives
+and `SHA256SUMS` land in `dist/`. Tarballs are reproducible: entries sorted, ownership and
+timestamps zeroed.
 
 ### install.sh
 
@@ -104,20 +85,17 @@ timestamps are zeroed, so the same binary always packs to the same checksum.
 curl -fsSL https://raw.githubusercontent.com/h5i-dev/NoCompiler/main/install.sh | sh
 ```
 
-It works out the platform, asks the releases API for the latest tag, and
-downloads two archives: the binary, and `nocompiler-lean-<version>-<platform>`,
-the Lean project with `lake build NoCompiler` already run. **Each is verified
-against the release's `SHA256SUMS`, and the installer refuses one that does not
-match**; an installed Lean project is replaced only after the new one verified.
-The binary goes to `~/.local/bin`, the Lean project to
-`~/.local/share/nocompiler/<version>/lean`, which is where the binary looks for
-it (after `NOCOMPILER_LEAN_DIR`, `NOCOMPILER_ROOT` and a checkout it was built
-in). Without Lean on `PATH` it installs elan, and lake fetches the pinned Lean.
+Detects the platform, finds the latest tag, and downloads the binary plus
+`nocompiler-lean-<version>-<platform>` (the Lean project with `lake build NoCompiler` already
+run). **Each is verified against `SHA256SUMS`; a mismatch is refused.** An existing Lean project
+is replaced only after the new one verifies. The binary goes to `~/.local/bin`, the Lean project
+to `~/.local/share/nocompiler/<version>/lean`, where the binary looks for it (after
+`NOCOMPILER_LEAN_DIR`, `NOCOMPILER_ROOT` and the checkout it was built in). Without Lean on
+`PATH` it installs elan, and lake fetches the pinned Lean.
 
-A prebuilt `.olean` is not re-checked by Lean when a proof imports it, so a proof
-checked against the bundle trusts that the release built it honestly. The
-bundle is under the signed `SHA256SUMS`; `--build-lean` builds the project on
-this machine instead. Intel macOS has no bundle and always builds.
+Lean does not re-check a prebuilt `.olean` on import, so proofs against the bundle trust the
+release build (the bundle is under the signed `SHA256SUMS`). `--build-lean` builds locally
+instead. Intel macOS has no bundle and always builds.
 
 | Option | |
 | --- | --- |
@@ -132,18 +110,13 @@ this machine instead. Intel macOS has no bundle and always builds.
 | `NOCOMPILER_HOME` | somewhere other than `~/.local/share/nocompiler` (the binary reads it too) |
 | `NOCOMPILER_VERSION` | a tag other than the latest |
 | `NOCOMPILER_BASE_URL` | a mirror, or a staged release that is not published yet |
-| `NOCOMPILER_SKIP_CHECKSUM` | install without verifying, said out loud on stderr |
+| `NOCOMPILER_SKIP_CHECKSUM` | install without verifying (warned on stderr) |
 
-There is no Homebrew formula. There was a draft one, and it was deleted rather
-than published: it had never been run against `brew`, and a tap is a second
-place a version number has to be right. A script that has been run against a
-real archive, and refuses a tampered one, is the smaller promise and the kept
-one.
+There is no Homebrew formula.
 
 ## What it will and will not tell you
 
-Every recovered fact carries the evidence for it, and the strength of that
-evidence is printed next to it:
+Every recovered fact carries its evidence and strength:
 
 | Strength | Meaning |
 | --- | --- |
@@ -152,11 +125,8 @@ evidence is printed next to it:
 | `inferred` | Something in the code implies it: a call target, a jump table, an import thunk. |
 | `heuristic` | A pattern suggests it: a prologue, a linear sweep, a pointer in data. |
 
-Where a thing cannot be worked out, it is reported as unknown rather than
-guessed at. A function whose control flow could not be followed to the end is
-marked incomplete; a jump table whose bound could not be established is left
-unresolved; an instruction the lifter does not model appears as unmodelled in
-the output rather than being approximated.
+What cannot be worked out is reported as unknown, not guessed: incomplete functions, unresolved
+jump tables, and unmodelled instructions are marked as such.
 
 ## Looking at a file
 
@@ -170,8 +140,8 @@ nocompiler strings FILE        strings found in the image, by section
 nocompiler stats FILE          counts: functions, blocks, instructions, references
 ```
 
-`info` and the listings above need no recovery or disassembly, but loading still parses the
-container's debug information (DWARF), so their time grows with it; benchmarks.md measures it.
+These need no recovery or disassembly, but loading parses DWARF, so time grows with debug info
+(see [benchmarks.md](benchmarks.md)).
 
 ## Code
 
@@ -185,28 +155,16 @@ nocompiler emulate FILE TARGET [ARGS...]  run a function and report what it did
 
 `TARGET` is an address (`0x401000`, `401000`), a symbol name, or `all`.
 
-The decompiler's output says what the machine does in C's notation. It does
-not claim to be the source. Where the control flow does not fit an `if` or a
-`while`, a labelled `goto` appears rather than a shape that is not there, and
-the number of them is printed above the function: that is the honest measure
-of how well the structuring worked. Where the binary carries debug
-information, parameters are named and typed as the compiler recorded them;
-where it does not, they are recovered from what the code does with them.
-
-`emulate` runs the function in the same interpreter the lifters are tested
-against. Nothing escapes the process: memory is a copy of the image, a system
-call stops the run, and a budget bounds it.
+- `decompile` writes C notation for what the machine does, not the source. Control flow that
+  fits no `if`/`while` becomes a labelled `goto`; the count is printed above the function.
+  Parameters are named and typed from debug info when present, otherwise recovered from use.
+- `emulate` uses the interpreter the lifters are tested against. Memory is a copy of the image,
+  a system call stops the run, and a budget bounds it.
 
 ## Windows
 
-A PE keeps its debug information in a separate `.pdb`, so it is looked for: at
-the path the linker recorded, and beside the binary, which is where the file
-usually actually is.
-
-**A database from the wrong build is refused**, with a note saying so. Symbols
-from a different build are worse than no symbols, because they are confidently
-wrong, so the identity the image asks for is checked before anything in the
-database is believed.
+A PE's `.pdb` is looked for at the linker-recorded path and beside the binary. **A database from
+a different build is refused** (with a note): the image's identity is checked first.
 
 ```
 $ nocompiler funcs prog.exe
@@ -214,10 +172,8 @@ $ nocompiler funcs prog.exe
 0x140001020  ...  proven  program database  walk
 ```
 
-Without it, the same binary yields only its entry point.
-
-`nocompiler info` reports `pe.pdb`, `pe.pdb.key` and `pe.pdb.age`, which together
-are what a symbol server is indexed by.
+Without it, the same binary yields only its entry point. `nocompiler info` reports `pe.pdb`,
+`pe.pdb.key` and `pe.pdb.age` (the symbol-server index).
 
 ## C++
 
@@ -226,21 +182,16 @@ nocompiler classes prog                # the hierarchy
 nocompiler classes prog --members      # and every member function, with its `this`
 ```
 
-Classes come from the type information where a binary has it, and from the
-virtual tables alone where it does not. Both Itanium and Microsoft layouts are
-read. Every claim says what it rests on: a name read out of RTTI or a mangled
-symbol is proven, one inferred from what a function writes is not, and the two
-are never printed as each other.
-
-A binary built with `-fno-rtti` degrades and says which it is:
+Classes come from type information where present, otherwise from vtables alone; Itanium and
+Microsoft layouts are both read. Names from RTTI or mangled symbols are proven; names inferred
+from what a function writes are not. Without RTTI:
 
 ```
 13 class(es) from 13 table(s); 9 named by symbol, 0 only by type information
   (unknown, absent (-fno-rtti): vtables only, no hierarchy)
 ```
 
-`--members` lifts every member function to see what it touches through
-`this`, which on a real C++ library takes tens of seconds, so it is off by
+`--members` lifts every member function (tens of seconds on a real C++ library), so it is off by
 default.
 
 ## Structure and types
@@ -250,10 +201,8 @@ nocompiler shapes FILE TARGET     what the pointers a function takes point at
 nocompiler vtables FILE           virtual tables and the classes they belong to
 ```
 
-`shapes` reports the offsets a function touches through each pointer it is
-given, and the element size when it walks an array of them. It reports what it
-saw rather than a conclusion: it does not name fields and it does not average
-two disagreeing strides into one.
+`shapes` reports the offsets touched through each pointer argument and the element size when it
+walks an array. It does not name fields or average disagreeing strides.
 
 ## Asking questions
 
@@ -263,11 +212,10 @@ nocompiler query FILE 'strings where length >= 20 and text ~ "/etc/"'
 nocompiler query FILE 'xrefs where kind = call and to = 0x401000 limit 20'
 ```
 
-Entities: `functions`, `strings`, `symbols`, `imports`, `exports`, `sections`,
-`xrefs`. Operators: `=` `!=` `<` `<=` `>` `>=`, `~` for contains and `!~` for
-does not, combined with `and`, `or`, `not` and brackets. Numbers may be
-decimal or hexadecimal. A field that does not exist is a mistake in the query
-and is reported as one, with the fields there are.
+- Entities: `functions`, `strings`, `symbols`, `imports`, `exports`, `sections`, `xrefs`.
+- Operators: `=` `!=` `<` `<=` `>` `>=`, `~` (contains), `!~` (does not contain); combine with
+  `and`, `or`, `not` and brackets. Numbers are decimal or hex.
+- An unknown field is an error that lists the valid fields.
 
 ## Comparing builds
 
@@ -275,10 +223,8 @@ and is reported as one, with the fields there are.
 nocompiler diff OLD NEW [--all]
 ```
 
-Functions are matched across the two builds by a fingerprint of their
-instruction shape rather than by address, so the match survives a relink.
-Matched, changed, added and removed are reported with a similarity score.
-Given a vulnerable build and a patched one, this points at the change.
+Functions are matched by instruction-shape fingerprint, not address, so matches survive a
+relink. Reports matched, changed, added and removed, with a similarity score.
 
 ## Naming a stripped binary
 
@@ -287,13 +233,9 @@ nocompiler sig FILE create -o LIBRARY      a signature for every named function
 nocompiler sig FILE apply LIBRARY          name what the library recognizes
 ```
 
-A signature identifies a function by its content rather than its address, so a
-library built from a binary with symbols names the same code in one without
-them. It refuses every coin flip: two signatures that disagree about a hash
-name nothing, a short function is not identified by shape alone, and import
-thunks are excluded because they differ only in an offset.
-
-The file is sorted text, so a signature library reviews in a diff.
+Signatures identify functions by content. Ambiguity names nothing: conflicting signatures for a
+hash are dropped, short functions are not identified by shape alone, and import thunks are
+excluded. The library is sorted text, so it diffs cleanly.
 
 ## An interactive session
 
@@ -307,22 +249,14 @@ $ nocompiler repl prog
 0x400180> quit
 ```
 
-The commands are the ones above, spelled the same way and without the file, so
-nothing has to be learned twice. `seek` moves, and the commands that take an
-address use where you are when given none. Short forms exist only for the ones
-typed a hundred times an hour: `d` `dec` `f` `i` `s` `x` `q` `?`.
-
-The point is not saved typing. Analyzing a large binary takes seconds, and a
-session pays it once: five `funcs` on libcrypto is 1.26s as five invocations
-and 0.63s in one session, and the gap widens with the binary.
-
-A session runs the same code the command line does, so the two cannot disagree
-about what a command means.
+Commands are the CLI commands without the file, running the same code. `seek` moves; commands
+that take an address default to the current one. Short forms: `d` `dec` `f` `i` `s` `x` `q` `?`.
+Analysis is paid once per session: five `funcs` on libcrypto take 1.26s as five invocations and
+0.63s in one session.
 
 ## Telling it what you know
 
-An assertion is not a note on the side: it changes the analysis. Decompile,
-see what the engine could not work out, say what it is, decompile again.
+An assertion changes the analysis: decompile, declare what the engine missed, decompile again.
 
 ```
 $ nocompiler decompile prog nestedoffset
@@ -345,17 +279,11 @@ int32_t nestedoffset(struct outer *ptr, int32_t a, int32_t b)
 }
 ```
 
-The binary above has no debug information at all. The declaration is refused
-if it does not parse, so a typo is caught when it is typed.
+(This binary has no debug information.) A declaration that does not parse is refused. An
+assertion outranks recovered facts; disagreements are recorded, e.g. declaring two parameters
+where the code reads four argument registers makes `--json` report the other two as conflicts.
 
-An assertion outranks what the engine recovered, and where the two disagree
-the disagreement is recorded rather than hidden: declare two parameters where
-the code reads four argument registers and `--json` reports the other two as
-conflicts. That is the point of the strength ladder, not a caveat on it.
-
-`--json` also carries every variable with its name, type, size, role and
-where the machine kept it, so a program driving this can see what there is to
-assert:
+`--json` lists every variable with name, type, size, role and storage:
 
 ```
 $ nocompiler decompile prog nestedoffset --json
@@ -377,10 +305,9 @@ nocompiler notes FILE list
 nocompiler notes FILE undo
 ```
 
-Annotations are written to a log beside the binary, keyed to a content anchor
-rather than an address, so the work survives a rebuild. The log is text sorted
-by that anchor, so two analysts on separate branches merge without conflict
-markers. Add this to `.gitattributes`:
+Annotations go to a log beside the binary, keyed to a content anchor (not an address) so they
+survive a rebuild. The log is sorted text; to merge branches without conflicts add to
+`.gitattributes`:
 
 ```
 *.nocompiler merge=union
@@ -388,49 +315,38 @@ markers. Add this to `.gitattributes`:
 
 ## Containers that are not one program
 
-An `ar` archive holds objects rather than being one, so it is listed rather
-than loaded: picking a member silently would make every later answer about
-bytes you did not choose.
+An `ar` archive is listed, not loaded (no member is picked silently). GNU and BSD archives, long
+names, both symbol index forms, and thin archives are supported.
 
 ```
 nocompiler archive libfoo.a              # members, sizes and offsets
 nocompiler archive libfoo.a --symbols    # and what each one defines
 ```
 
-GNU and BSD archives, long names, both symbol index forms, and thin archives.
-
-A Bun standalone executable (`bun build --compile`) carries its scripts in a
-module graph after the native image. The graph is source and bytecode, so it
-is listed rather than disassembled. Bun's own layout is what is read: the
-last `\n---- Bun! ----\n` marker, the offsets just before it, and either
-record size that layout has shipped.
+A Bun standalone executable (`bun build --compile`) carries a module graph (source and bytecode)
+after the native image; it is listed, not disassembled. The reader uses the last
+`\n---- Bun! ----\n` marker, the offsets just before it, and either record size Bun has shipped.
 
 ```
 nocompiler bun prog                      # modules, loaders, sizes
 nocompiler bun prog --extract a.js       # that module's bytes on stdout
 ```
 
-`--extract` takes the path the graph stores, a decimal index, or a unique
-suffix that begins at a `/`. It writes the bytes and nothing else, so it is
-not combined with `--json`.
+`--extract` takes the stored path, a decimal index, or a unique suffix beginning at a `/`. It
+writes only the bytes, so it cannot be combined with `--json`.
 
 ```
 nocompiler overlay firmware.exe
 ```
 
-reports where the headers stop describing the file, what is appended past that
-point, and the entropy of every section with a peak per 4 KB window, which is
-how a packed region inside an ordinary-looking section shows up.
-
-Findings carry a strength and never a verdict. A section that is writable and
-executable is a fact; what put it there is not. A packer is named only where a
-section carries that packer's own signature.
+Reports where the headers stop describing the file, what is appended past that point, and each
+section's entropy with a peak per 4 KB window (exposing packed regions). Findings carry a
+strength, never a verdict; a packer is named only when a section carries its own signature.
 
 ## Patching
 
-An edit is anchored to the code around it and carries the bytes it expects to
-find, so a patch written against one build still lands on the right
-instruction in the next one, and says how it found it.
+Edits are anchored to surrounding code and carry the bytes they expect, so a patch for one build
+lands on the right instruction in the next and reports how it found it.
 
 ```
 nocompiler patch prog record 0x401234 --asm "nop" --note "skip the check" -o fix.nocompiler-patch
@@ -442,21 +358,12 @@ nocompiler patch prog.patched revert fix.nocompiler-patch -o prog
 nocompiler patch prog merge a.nocompiler-patch b.nocompiler-patch -o both.nocompiler-patch
 ```
 
-`--asm` assembles at the target address, because a branch encodes a
-displacement from where it sits. It accepts what `nocompiler disasm` prints, so a
-line can be copied out, changed, and assembled back. `--pad-to` fills the rest
-with no-ops: an instruction that encodes shorter than the one it replaces
-would otherwise leave the bytes after it meaning something they did not mean.
-
-A set applies as a whole or not at all. Overlapping edits are a conflict
-rather than an order-dependent result, and an edit is always the same length
-as what it replaces, because a different length would move every byte after it
-and invalidate the rest of the set.
-
-`apply` refuses by default when an edit resolved on its address alone, since
-that means the code it was written against is no longer there; `--allow-address-only`
-overrides. `revert` does not refuse, because a patched binary no longer holds
-the bytes the anchor fingerprinted, which is exactly what applying it did.
+- `--asm` assembles at the target address and accepts what `nocompiler disasm` prints.
+- `--pad-to` fills the remainder with no-ops.
+- A set applies all-or-nothing. Overlapping edits are a conflict. An edit is always the same
+  length as what it replaces.
+- `apply` refuses when an edit resolved by address alone; `--allow-address-only` overrides.
+  `revert` does not refuse (the patched bytes no longer match the anchor by design).
 
 ## Saving a session
 
@@ -467,9 +374,8 @@ nocompiler project verify prog.nocompiler-proj
 nocompiler project show prog.nocompiler-proj
 ```
 
-A project names its binary by content as well as by path. Opening it against a
-rebuilt binary says so rather than answering about bytes that are not there,
-and a binary that only moved is still the right one.
+A project names its binary by content and path: a rebuilt binary is reported, a moved one is
+still accepted.
 
 ## Project dashboard and tasks
 
@@ -486,17 +392,16 @@ nocompiler project task prog.nocompiler-proj list --json
 nocompiler project task prog.nocompiler-proj update T-0001 --revision 1 --input task.json
 ```
 
-The browser and CLI share durable tasks with revision checks, owners, blockers,
-prerequisites, next actions and evidence. Analysis loads on demand; tasks refresh live across all projects. Global
+Browser and CLI share durable tasks with revision checks, owners, blockers, prerequisites, next
+actions and evidence. Analysis loads on demand; tasks refresh live across projects. Global
 projects live under `NOCOMPILER_PROJECT_HOME`, `$XDG_DATA_HOME/nocompiler/projects`, or
-`~/.local/share/nocompiler/projects`. See [docs/toolkit/dashboard.md](dashboard.md)
-for the content format and supported project options.
+`~/.local/share/nocompiler/projects`. See [docs/toolkit/dashboard.md](dashboard.md) for the
+content format and project options.
 
 ## Driving it from a program
 
-Every command takes `--json`. The schema is named in every document
-(`"schema": "nocompiler/1"`) and addresses are hex strings so nothing is lost to a
-float.
+`--json` documents name their schema (`"schema": "nocompiler/1"`); addresses are hex strings so
+nothing is lost to a float.
 
 ## Shell integration
 
@@ -507,8 +412,7 @@ nocompiler completions fish > ~/.config/fish/completions/nocompiler.fish
 nocompiler manpage          > /usr/local/share/man/man1/nocompiler.1
 ```
 
-Both are generated from the command tree, so they cannot describe a command
-that does not exist.
+Both are generated from the command tree.
 
 ## Common options
 
@@ -524,8 +428,8 @@ that does not exist.
 | `--limit N` | Stop after this many items and report what was finished. |
 | `--progress` | Show a counter on stderr. Silent when stderr is not a terminal. |
 
-A job that runs out of budget prints why on stderr and how much is left, and
-the output it already produced is still a valid document:
+Running out of budget prints the reason and the remainder on stderr; output already produced is
+still a valid document:
 
 ```
 $ nocompiler decompile libstdc++.so.6 all --budget 3 > partial.c
@@ -533,11 +437,10 @@ nocompiler: out of time after 3.5s and 1024 of 5609 function(s); 4585 not done.
 Raise --budget or --limit, or narrow the target.
 ```
 
-Colour, paging and width-fitting happen only when a person is reading. Piped
-output carries no escape sequences and is never truncated, so a listing taken
-today diffs against the same listing taken a week ago.
+Colour, paging and width-fitting apply only on a terminal. Piped output has no escape sequences
+and is never truncated, so listings diff cleanly over time.
 
 ## The roadmap
 
-[ROADMAP-toolkit.md](ROADMAP-toolkit.md) is the toolkit's milestone record: what each milestone
-is and what it is measured by. It is a plan; what exists is what `nocompiler --help` lists.
+[ROADMAP-toolkit.md](ROADMAP-toolkit.md) is the toolkit's milestone record (a plan); what exists
+is what `nocompiler --help` lists.
