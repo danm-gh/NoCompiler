@@ -1,6 +1,8 @@
-# nocompiler: typed RISC-V assembly with a memory-safety checker, and a binary analysis toolkit.
+# nocompiler: typed RISC-V assembly with memory safety and equivalence proved in Lean 4, and a binary analysis toolkit.
 #
 # crates/nocompiler-typed  the typed-RISC-V checker (lean/ has the machine model and the Lean side)
+# crates/nocompiler-rel    the equivalence checker and its Lean driver
+# crates/nocompiler-cli    the `nocompiler` command: safe, equiv, verify, and the toolkit commands
 # crates/nocompiler-*      the binary analysis toolkit (loaders, decoders, IR, decompiler, differ, ...)
 #
 # Toolkit crate boundaries are documented in docs/toolkit/boundaries.md.

@@ -1,6 +1,6 @@
 [package]
 name = "nocompiler-rel"
-description = "Inference of relational certificates (docs/typed/relational.md): runs two RISC-V functions on sample inputs and proposes the alignment and invariants the Lean relational checker then verifies. Nothing here is trusted."
+description = "Equivalence of two RISC-V functions (docs/typed/relational.md): the fast Rust checker, certificate inference, and the driver that proves the equivalence (and memory safety) in Lean 4."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

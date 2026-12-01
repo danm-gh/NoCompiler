@@ -48,7 +48,7 @@ for name in fmt clippy test fiat tflm relcert; do
     *) st="FAIL (exit $rc)"; fail=1 ;;
   esac
   printf '%-8s %-22s %4ss  %s\n' "$name" "$st" "$secs" \
-    "$(grep -E 'test result|relcert:|^FAIL|^error|^warning' "$LOG/$name.log" | tail -1 | cut -c1-90)"
+    "$(grep -E 'test result|^(fiat|tflm|relcert):|^FAIL|^error|^warning' "$LOG/$name.log" | tail -1 | cut -c1-90)"
 done
 echo "rust-checks: $([ $fail = 0 ] && echo ok || echo FAILED) in $((SECONDS - start))s"
 [ $fail = 0 ] && [ -z "${1:-}" ] && rm -rf "$LOG"

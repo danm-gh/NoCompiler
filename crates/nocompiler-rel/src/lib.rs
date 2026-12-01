@@ -6,6 +6,7 @@ pub mod check;
 pub mod cli;
 pub mod emu;
 pub mod infer;
+pub mod kernel;
 pub mod linalg;
 pub mod prove;
 pub mod relcert;

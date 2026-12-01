@@ -6,7 +6,7 @@ two functions — an original and a rewrite of it (an optimisation by a compiler
 an LLM, a hand) — compute the same thing. Both are about the decoded machine code; neither
 trusts the assembler, the compiler or whoever wrote the rewrite.
 
-Lean: `lean/NoCompiler/Rel/`. Tests: `lean/RelTests/`. Driver: `lean/scripts/relcheck.py`.
+Lean: `lean/NoCompiler/Rel/`. Tests: `lean/RelTests/`. Driver: `nocompiler equiv prove`.
 Examples: `examples/rel/`.
 
 ## What is proved
@@ -116,7 +116,7 @@ the paths would itself be exponential), and the certificate as it is otherwise o
 does not check; `inferBlocks` (the Lean inference) uses it when a segment has more than 8 paths.
 
 `examples/rel/diamonds_l.s ~ diamonds_r.s` and its smaller and larger versions (`n` if/else in a row
-against the same without branches), `relcheck.py … --prove`, wall clock:
+against the same without branches), `nocompiler equiv prove … --prove`, wall clock:
 
 | n (paths 2^n) | block-level | path-level |
 |---|---|---|
@@ -257,7 +257,7 @@ checker infers what the Lean checker then verifies:
 4. Candidate facts: each variable nonzero, its unsigned order with the arguments and the other
    variables, kept when true in every sample.
 
-`relcheck.py` then has one Lean run decide: `pickCert` adds the signatures' entry facts to each
+`nocompiler equiv prove` then has one Lean run decide: `pickCert` adds the signatures' entry facts to each
 candidate, drops the facts that are not inductive (Houdini, `Rel/Infer.lean`), and takes the
 first the checker accepts (again with the types' unary facts at the cuts if none does); the proof
 module states its theorems about that certificate (`@[irreducible] def cert := (pickCert …).1`)
@@ -340,7 +340,7 @@ cut L .LBB0_1 R .LBB0_1         # program points by label (or label+offset, or 0
 ```
 
 ```sh
-lean/scripts/relcheck.py examples/rel/copysum_l.s examples/rel/copysum_r.s \
+nocompiler equiv prove examples/rel/copysum_l.s examples/rel/copysum_r.s \
     --cert examples/rel/copysum.rel --prove          # total equivalence, about 3 s
 ```
 
@@ -348,7 +348,7 @@ The driver adds the signatures' entry facts to `pre` and to every cut (they spea
 values only, so they hold everywhere and are proved on arrival like any fact), so the separation
 of `d` and `s` need not be written. `pre` lines are facts of every cut too. Other lines: `slot`
 (a stack slot's value), `uni` (a unary fact from the type at the point), `k 2 1` (an unrolled
-loop's visits), `flags`. `lean/scripts/relcert.py` holds the notation and converts it to and
+loop's visits), `flags`. `nocompiler equiv cert` (`src/relcert.rs`) converts it to and
 from the Lean `Cert` terms.
 
 On a rejection the reasons come back in the same notation, e.g.
@@ -374,7 +374,7 @@ both sides run symbolically into one graph, and equal values become the same nod
   `dag_sound`: `dagCheck … C = true` gives `PartialEquiv … (RegionsOk C.regions) ⟨outs, zone⟩`,
   meaning any two finished runs from the same entry state, where the declared regions are
   disjoint, agree on the outputs and on memory outside the stack zone (standard axioms only).
-  `relcheck.py` takes this path for straight-line pairs: untyped ones always, typed ones with
+  `nocompiler equiv prove` takes this path for straight-line pairs: untyped ones always, typed ones with
   `--dag` or when both have more than 64 instructions (`--no-dag` skips it). The regions are
   the left signature's byte capabilities (below), or `--region REG:OFF:LEN` as an override. Fiat `mul25519`, `sq25519` and `mulp256`, clang `-O3` against
   `-mtune=sifive-7-series`, are proved in about 1 s each.
@@ -401,9 +401,9 @@ both sides run symbolically into one graph, and equal values become the same nod
      variables, and `mul`/`mulhu` are slices of them. Pairs are tried in rounds with growing
      timeouts (`REL_SMT_MAX`, default 16 s); an undecided pair is retried after more merges.
      The solvers are z3 and Bitwuzla, raced on each query (`src/smt.rs`): the first `sat` or
-     `unsat` wins. Bitwuzla comes from `REL_BITWUZLA`, a `bitwuzla` binary or Python's
-     `bitwuzla` module, and z3 from `REL_Z3_BIN` or PATH; `nocompiler-rel solvers` prints the
-     ones found. `REL_Z3` (a z3-style command line) overrides the race. The solvers are
+     `unsat` wins. Bitwuzla is a binary, from `REL_BITWUZLA` or PATH, and z3 comes from
+     `REL_Z3_BIN` or PATH; without Bitwuzla, z3 answers alone. `nocompiler-rel solvers` prints
+     the ones found. `REL_Z3` (a z3-style command line) overrides the race. The solvers are
      untrusted, like the rest of the checker.
 
      If the outputs already differ on a sample, the verdict is "not shown equal" at once, with
@@ -440,7 +440,7 @@ disjoint and the declared input words are within their bounds. The proof:
 * `Rel/DagNRun.lean`: loads, steps, runs, and the memory outside the stack, as in
   `Rel/DagSound.lean`.
 
-`relcheck.py … --lemmas FILE.lem` runs it when the plain DAG checker fails. When every rule's
+`nocompiler equiv prove … --lemmas FILE.lem` runs it when the plain DAG checker fails. When every rule's
 lemma has a Lean proof (`(proof lean FILE THEOREM)`), the generated module proves `rules_valid`
 from those proofs and states
 
@@ -476,7 +476,7 @@ capabilities, and the range of each input word is a field `{k: int(f)}` with `0 
 
 Since `int(f)` is the word modulo 2^64 and `0 ≤ f ≤ M < 2^64`, the word *is* `f` and is at most
 `M`. `nocompiler-rel check --sig FILE.s[:FN]` (and `nocompiler-rel sig FILE.s[:FN]`, which
-prints JSON for `relcheck.py`) reads off:
+prints JSON for `nocompiler equiv prove`) reads off:
 
 * **Regions.** A capability `p ↦ bytes[n]` whose base is an `in` register's `int(p)` (plus a
   constant) is a region of that register.
@@ -495,7 +495,7 @@ Not yet done:
 * **P-256.** The memory-safety checker rejects `mulp256` with "arithmetic overflow in an index
   expression", a limit of its index arithmetic on the code's `slli …, 32`, not of the signature.
 * **Aliased inputs.** The Lean DAG checker's `RegionsOk` takes the regions pairwise disjoint,
-  so `relcheck.py` warns (`regions_note`) when two read-only inputs could alias: the signature
+  so `nocompiler equiv prove` warns (`regions_note`) when two read-only inputs could alias: the signature
   allows that, the theorem does not cover it.
 
 ### Writing a lemma
@@ -537,7 +537,7 @@ operands), state it as a rewrite lemma:
   `nocompiler-rel lemmas FILE.lem [--lean-check] [--emit-lean OUT.lean]` checks a lemma file on
   its own.
 
-* **In the Lean theorem** (`relcheck.py … --lemmas FILE.lem`), every rule needs a Lean proof.
+* **In the Lean theorem** (`nocompiler equiv prove … --lemmas FILE.lem`), every rule needs a Lean proof.
   For each lemma, in order:
   1. The proof it names, `(proof lean FILE THEOREM)`.
   2. Otherwise relcheck tries `bv_decide` (with `mulhUU` unfolded), then `omega` (as `bv_omega`,
@@ -563,7 +563,7 @@ already `product >> 51`.
 `crates/nocompiler-rel/tests/fiat.sh` checks hand-optimized `mul25519` variants
 (`examples/rel/fiat/`) against clang `-O3`. The precondition (buffers, limbs at most
 `0x1a666666666664`) comes from the left file's signature, with no `--bound`/`--region` flags.
-`relcheck.py examples/rel/fiat/w25519.O3.s:mul25519 examples/rel/fiat/w25519.u74.s:mul25519 --outs ''`
+`nocompiler equiv prove examples/rel/fiat/w25519.O3.s:mul25519 examples/rel/fiat/w25519.u74.s:mul25519 --outs ''`
 proves the u74-tuned pair in Lean with the regions and zone from the signatures (Lean run 0.8 s).
 With `--lemmas examples/rel/lemmas/preshift13.lem`, sh13, fast, s1, s2, r_p670 and r_x60 are
 proved against `-O3` the same way, through `dagN_sound` (Lean run about 1 s each), and so are
@@ -592,7 +592,7 @@ For small loop-free functions with branches (TFLite Micro's requantization, libf
 `fix16_mul`), relcheck can prove the pair without a certificate:
 
 ```
-relcheck.py LEFT.s:FN RIGHT.s:FN --outs a0 --bv --sext a0,a1,a2 --range a2:-31:31
+nocompiler equiv prove LEFT.s:FN RIGHT.s:FN --outs a0 --bv --sext a0,a1,a2 --range a2:-31:31
 ```
 
 * **Exploration.** Each side is explored with the sound symbolic explorer (`explore`, as in
@@ -656,11 +656,11 @@ procedure) and minimises only for kernel proofs.
 ```sh
 cargo build --release -p nocompiler-typed -p nocompiler-rel
 (cd lean && lake build NoCompiler)
-lean/scripts/relcheck.py examples/rel/sum.s examples/rel/sum_endptr.s            # seconds
-lean/scripts/relcheck.py examples/rel/sum.s examples/rel/sum_endptr.s --prove    # the theorems
-lean/scripts/relcheck.py examples/rel/copysum_l.s examples/rel/copysum_r.s \
+nocompiler equiv prove examples/rel/sum.s examples/rel/sum_endptr.s            # seconds
+nocompiler equiv prove examples/rel/sum.s examples/rel/sum_endptr.s --prove    # the theorems
+nocompiler equiv prove examples/rel/copysum_l.s examples/rel/copysum_r.s \
     --cert examples/rel/copysum.rel --prove                                       # a given certificate
-lean/scripts/relcheck.py examples/rel/sum.s examples/rel/sum_wrong.s             # reject + why
+nocompiler equiv prove examples/rel/sum.s examples/rel/sum_wrong.s             # reject + why
 ```
 
 Options: `LEFT.s[:fn] RIGHT.s[:fn]`, `--outs a0,a1` (default `a0`; `--outs ''` for a `void`
@@ -677,9 +677,9 @@ Further options: `--region REG:OFF:LEN` (DAG regions, instead of the signature's
 FILE.lem` (rules for the normalizing DAG checker), `--dag`, `--no-dag`, `--bv` (loop-free
 functions with branches, by `bv_decide`) and `--range REG:LO:HI` (a signed entry range).
 
-**Rust front end (`nocompiler-rel prove`).** `lean/scripts/relcheck.py` is a thin wrapper around
-`nocompiler-rel prove` (`crates/nocompiler-rel/src/prove.rs`), which takes the same flags and
-prints the same JSON. Its parts:
+**The driver (`nocompiler equiv prove`, `crates/nocompiler-rel/src/prove.rs`).** `nocompiler equiv
+prove` and `nocompiler-rel prove` are the same command; `nocompiler verify` runs it with `--prove`
+and prints a one-line summary. Its parts:
 * sides: assembling and linking with clang and ld.lld, reading the image with the crate's ELF
   reader, the typed export;
 * the shared-graph checker and the normalizing one with lemmas (named Lean proofs, then
@@ -689,28 +689,24 @@ prints the same JSON. Its parts:
   inferred by `nocompiler-rel infer`, or inferred in Lean with `--infer lean`), Houdini, the
   check and the reasons. Stage 2 is the theorems, natively or with `--kernel`, including the
   refutation table, `total_equiv` and `total_equiv_left`;
-* the certificate text format: `nocompiler-rel cert to-text|to-lean|explain FILE`
-  (`src/relcert.rs`, ported from `relcert.py`);
-* `nocompiler-rel link FILE.s[:fn] DIR` links one side and prints `ELF:ENTRY:SIZE`.
+* the certificate text format: `nocompiler equiv cert to-text|to-lean|explain FILE`
+  (`src/relcert.rs`, which also describes the notation);
+* `nocompiler equiv link FILE.s[:fn] DIR` links one side and prints `ELF:ENTRY:SIZE`.
 
-It writes the Lean modules as text and runs `lake` under the memory cap (`REL_MEM`, default 8G),
-one job at a time. `REL_PYTHON=1 relcheck.py …` runs the former Python implementation
-(`relcheck_legacy.py`) for comparison.
-
-On the examples, both give the same verdicts, proof statuses, candidates, nodes and reasons:
-sum against sum_endptr, sum_spill and sum_wrong; alias, copysum with `--cert`, sumalign and
-diamonds, each with `--prove`; sum_endptr with `--kernel` and with `--infer lean`.
-`crates/nocompiler-rel/tests/relcert.sh` checks that `nocompiler-rel cert` gives the same output
-as `relcert.py` on every `cert.lean` left by relcheck runs, `examples/rel/copysum.rel`, and
-inference's candidates for the example pairs.
+It writes the Lean modules as text and runs `lake` under the memory cap, one job at a time.
+Limits are flags, with environment variables as defaults: `--mem` (`REL_MEM`, 8G), `--timeout`
+(`REL_TIMEOUT`, 3600 s), `--safe-secs` (`REL_SAFE_SECS`, 180), `--sat-secs`, `--bv-secs`,
+`--lemma-secs`.
 
 ## Tests
 
 **Suites.** `crates/nocompiler-rel/tests/`:
 * `fiat.sh` (Fiat-Crypto field multiplication), `tflm.sh` (forward branches, int32
-  preconditions), `relcert.sh` (the certificate format against `relcert.py`);
-* `rust-checks.sh`: runs fmt and clippy (CI's commands), `cargo test -p nocompiler-rel` and
-  these three suites in parallel, about 1.5 min. It needs no Lean job.
+  preconditions);
+* `relcert.sh` (the certificate format: text and Lean terms round-trip, on `copysum.rel`,
+  inference's candidates and the `cert.lean` files runs leave);
+* `rust-checks.sh`: runs fmt and clippy (CI's commands), `cargo test -p nocompiler-rel`,
+  `fiat.sh`, `tflm.sh` and `relcert.sh` in parallel, with no Lean job.
 
 Every case has a budget, so a slow case fails instead of stalling the run:
 * `REL_CASE_SECS`, default 60 s per checker case. The one slow case, requant_branchless at
@@ -726,10 +722,10 @@ The Lean modes run one at a time, after `rust-checks.sh`.
   to them rejected (a wrong constant, `maxu` for `max`, the spill without the zone, an extra
   store, a clobbered register observed); clamping (branches ~ `min`, by cases); `int` arguments
   re-extended (`sext.w`) ~ used as they are, under the LP64 convention and rejected without it.
-* `lean/RelTests/SumTotal.lean`: generated by `relcheck.py --prove` on `examples/rel/sum.s` and
+* `lean/RelTests/SumTotal.lean`: generated by `nocompiler equiv prove --prove` on `examples/rel/sum.s` and
   `sum_endptr.s`: the type checks of both, the relational check, `total_equiv`.
 * `examples/rel/sum_spill.s`: `sum` with the accumulator in `s0`, saved on the stack: its loads
-  from the buffer read through its own stack store. `relcheck.py sum.s sum_spill.s --prove`
+  from the buffer read through its own stack store. `nocompiler equiv prove sum.s sum_spill.s --prove`
   proves the total equivalence with the separation fact the right signature implies (a stack
   slot in the right side's memory at the cut, the common memory from the left).
 * `lean/RelTests/Sum.lean`: the note's `sum` against the end-pointer loop, with the certificate
@@ -740,7 +736,7 @@ The Lean modes run one at a time, after `rust-checks.sh`.
 
 `clang -O1/-O2/-Os/-O3 --target=riscv64 -march=rv64im_zba_zbb` on seven small C functions (`sum`,
 `dot`, `fill`, `absdiff`, `clamp`, `sel`, an affine expression): all six pairs among `-O1`, `-O2`,
-`-Os`, `-O3`, for each function (42 pairs), are accepted by `relcheck.py` with an inferred
+`-Os`, `-O3`, for each function (42 pairs), are accepted by `nocompiler equiv prove` with an inferred
 certificate (`sel` with `--sext`; inference 0.4 s for loop-free functions, 10–20 s for the loops,
 most of it trying cut points). Against `-O0`
 (`-fomit-frame-pointer`): the loop-free functions are (`sel` with `--sext`, its arguments being
@@ -775,7 +771,7 @@ their theorem under the signatures and include both type checks (`Rel/DagSig.lea
   give `total_equiv`. Both functions finish and meet their signatures (memory safety), and they
   agree on what the caller observes.
 
-`nocompiler-rel prove` / `relcheck.py` do this automatically for a typed pair whose regions come
+`nocompiler-rel prove` / `nocompiler equiv prove` do this automatically for a typed pair whose regions come
 from the signature. The JSON verdict then says `"proof": "total", "safe": true`. If the rewrite
 does not type-check, the verdict falls back to the partial theorem with `"safe": false` and the
 type checker's error in `safe_error`. Regions given with `--region` carry no permission and are

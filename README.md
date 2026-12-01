@@ -67,8 +67,7 @@ nocompiler safe link A.s B.s
 
 ```sh
 (cd lean && lake build NoCompiler)
-python3 lean/scripts/kernelcheck.py \
-  --checker target/release/nocompiler-typed examples/typed/sum.s
+nocompiler safe prove examples/typed/sum.s
 ```
 
 ### 1.3. Functional Equivalence Verification
