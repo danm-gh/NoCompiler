@@ -209,7 +209,7 @@ theorem RuleCtx.congr {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι ι' : 
 theorem Holds.dropFacts {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     {ps : List Constr} (h : Holds f E (S.addFacts ps) s ι) : Holds f E S s ι :=
   ⟨h.regs, fun p hp => h.facts p (List.mem_append_right _ hp), h.flags, h.prot, h.mem, h.vregs,
-    h.slots, h.run⟩
+    h.slots, h.slots4, h.run⟩
 
 /-- The written-back base has the type `ldrAddr` gives. -/
 def WbOk (ι : Val) (base : Arm64.Reg) : Option IExpr → Option (Arm64.Reg × Word) → Prop
@@ -396,6 +396,86 @@ theorem ldrSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
     apply hwbh.write hw'
     rw [exec_ldr_x64]
     exact hslot
+  · -- a 4-byte slot's value
+    rename_i v _ hv
+    split at hv
+    rotate_left
+    · cases hv
+    rename_i hcond
+    simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hcond
+    obtain ⟨⟨hst, hsz⟩, hsw⟩ := hcond
+    have hsz' : sz = .W32 := by revert hsz; cases sz <;> decide
+    subst hsz'
+    cases hoff : f.offOf e <;> rw [hoff] at hv <;> simp only [Option.bind_none, Option.bind_some] at hv
+    · cases hv
+    rename_i c
+    obtain ⟨x, hx, hev⟩ := offOf_sound hoff (setVal ι (f.freshAt S) (idxVal s addr))
+    obtain ⟨-, -, hwe, -⟩ := stackFor_sound C0 h1 hea hst
+    have haddr := slot_addr C0 hx (w := ea s addr) (c := c) (by rw [hwe, hev])
+    obtain ⟨-, -, hslot⟩ := h1.slots4 (c, v) (lookup_mem hv)
+    rw [← haddr] at hslot
+    simp only [ea] at hslot
+    generalize hA : (evalAddrMode s addr).1 = A at hslot hpc' ⊢
+    generalize hR : s.mem.read32 A = R at hslot
+    have hr32 := R.isLt
+    have hti := BitVec.toInt_eq_toNat_cond R
+    -- the fresh variable: the loaded word's value (signed: as an integer)
+    have hm : v.maxVar ≤ (S.addFacts ds).maxVar :=
+      Ty.le_maxVar_slot4 (S := S.addFacts ds) (p := (c, v)) (lookup_mem hv)
+    have common : ∀ xv : Int,
+        (∀ x < f.fresh, setVal (setVal ι (f.freshAt S) (idxVal s addr))
+          (f.freshAt (S.addFacts ds)) xv x = ι x) ∧
+        v.eval (setVal (setVal ι (f.freshAt S) (idxVal s addr)) (f.freshAt (S.addFacts ds)) xv) =
+          v.eval (setVal ι (f.freshAt S) (idxVal s addr)) ∧
+        setVal (setVal ι (f.freshAt S) (idxVal s addr)) (f.freshAt (S.addFacts ds)) xv
+          (f.freshAt (S.addFacts ds)) = xv := fun xv => by
+      refine ⟨fun x hx => by rw [setVal_low (S := S.addFacts ds) _ _ x hx, setVal_low (S := S) ι _ x hx],
+        IExpr.eval_congr_max (fun y hy => ?_), by simp [setVal]⟩
+      have : y ≠ f.freshAt (S.addFacts ds) := by unfold Fn.freshAt; omega
+      simp [setVal, this]
+    cases signed with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hs
+      obtain ⟨S', hw', rfl⟩ := Option.map_eq_some_iff.1 hs
+      obtain ⟨hlow, hvy, hxv⟩ := common R.toNat
+      have h' := C0.fresh h1 R.toNat
+      have hwbh' := h'.wb hq (ldrAddr_wb h'.dropFacts ha) (ev := (evalAddrMode s addr).2)
+      refine lands_next hpc hpc' ?_ hlow
+      apply Holds.advancePC
+      have hval : (loadVal w (s.mem.readSized .W32 false A)).toNat = R.toNat := by
+        rw [← hR]
+        have := (s.mem.read32 A).isLt
+        cases w <;> simp [loadVal, Memory.readSized, BitVec.toNat_setWidth] <;> omega
+      refine hwbh'.write32 hw' (by rw [hxv, hval]) (by rw [hval]; omega) ?_
+      rw [hvy, hval]
+      omega
+    | true =>
+      simp only [↓reduceIte] at hs
+      obtain ⟨S', hw', rfl⟩ := Option.map_eq_some_iff.1 hs
+      obtain ⟨hlow, hvy, hxv⟩ := common R.toInt
+      have h' := C0.fresh h1 R.toInt
+      have hwbh' := h'.wb hq (ldrAddr_wb h'.dropFacts ha) (ev := (evalAddrMode s addr).2)
+      refine lands_next hpc hpc' ?_ hlow
+      apply Holds.advancePC
+      have hw64 : w = .W64 := by revert hsw; cases w <;> decide
+      subst hw64
+      have hval : loadVal .W64 (s.mem.readSized .W32 true A) = R.signExtend 64 := by
+        rw [← hR]; rfl
+      have e1 := BitVec.toInt_signExtend_of_le (v := 64) (x := R) (by decide)
+      have e2 := BitVec.toInt_eq_toNat_cond (R.signExtend 64)
+      have hy64 := (R.signExtend 64).isLt
+      refine (hwbh'.write hw' ?_).addFacts ?_
+      · unfold HasInt
+        rw [srepT, IExpr.eval_var, hxv, hval, ← e1]
+        by_cases hc : 2 * (R.signExtend 64).toNat < 2 ^ 64
+        · rw [if_pos hc] at e2; rw [e2]
+        · rw [if_neg hc] at e2; rw [e2]; omega
+      · intro d hd
+        simp only [srepT, List.mem_cons, List.not_mem_nil, or_false] at hd
+        rcases hd with rfl | rfl | rfl <;>
+          simp only [Constr.holds, Constr.eval, Constr.lt, IExpr.eval_var, IExpr.eval_lit,
+            IExpr.eval_sub, IExpr.eval_add, decide_eq_true_eq, hxv, hvy] <;>
+          by_cases hc : 2 * R.toNat < 2 ^ 32 <;> simp only [hc, ↓reduceIte] at hti <;> omega
   · obtain ⟨S', hw', rfl⟩ := Option.map_eq_some_iff.1 hs
     have h' := C0.fresh h1 (loadVal w (s.mem.readSized sz signed (evalAddrMode s addr).1)).toNat
     have hwb := ldrAddr_wb h'.dropFacts ha

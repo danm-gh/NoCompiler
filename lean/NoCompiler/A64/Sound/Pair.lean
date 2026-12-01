@@ -88,6 +88,20 @@ theorem bytes_shift (w : Word) (i : Nat) :
     w + 8#64 + BitVec.ofNat 64 i = w + BitVec.ofNat 64 (8 + i) := by
   apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_add]; omega
 
+/-- A word that misses both words of a pair store reads as before. -/
+theorem read32_pair_apart {m : Memory} {a P : Word} {v1 v2 : Word}
+    (hP : P.toNat + 4 ≤ 2 ^ 64) (ha : a.toNat + 16 ≤ 2 ^ 64)
+    (hd : P.toNat + 4 ≤ a.toNat ∨ a.toNat + 16 ≤ P.toNat) :
+    ((m.writeSized .X64 a v1).writeSized .X64 (a + 8#64) v2).read32 P = m.read32 P := by
+  have h8 : (a + 8#64).toNat = a.toNat + 8 := by
+    rw [BitVec.toNat_add]; simp; omega
+  apply read32_congr
+  intro i hi
+  rw [read8_writeSized _ _ _ _ _ (fun j hj => ne_of_apart (n := 8) hi
+      (by simpa [MemWidth.bytes] using hj) hP (by omega) (by omega)),
+    read8_writeSized _ _ _ _ _ (fun j hj => ne_of_apart (n := 8) hi
+      (by simpa [MemWidth.bytes] using hj) hP (by omega) (by omega))]
+
 theorem stp_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)
     {rt1 rt2 : Arm64.Reg} {addr : AddrMode} {outs : List (Nat × Ty)}
@@ -143,8 +157,32 @@ theorem stp_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
     (S := { S.addFacts ds with slots := f.slotsAfter (S.addFacts ds) e 8 (readTy S rt1) }) hsl1 (w := ea s addr + 8#64) (by omega) (by omega)
     (e := e.add (.lit 8)) (by rw [h8, IExpr.eval_add, IExpr.eval_lit, ← hwe]; push_cast; rfl)
     (vopt := readTy S rt2) (val := s.readReg64 rt2) (fun v hv => readTy_sound h0 hv)
+  -- the 4-byte slots the pair misses
+  have hsl4 : ∀ p ∈ f.slots4After (S.addFacts ds) e 16 none, -(f.sig.stack : Int) ≤ p.1 ∧
+      p.1 + 4 ≤ 0 ∧ ((((s.mem.writeSized .X64 (evalAddrMode s addr).1 (s.readReg64 rt1)).writeSized
+        .X64 ((evalAddrMode s addr).1 + 8#64) (s.readReg64 rt2)).read32
+          (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)).toNat : Int) % 2 ^ 32 =
+        p.2.eval (setVal ι (f.freshAt S) (idxVal s addr)) % 2 ^ 32 := by
+    intro p hp
+    unfold Fn.slots4After at hp
+    cases hoff : f.offOf e with
+    | none => rw [hoff] at hp; cases hp
+    | some c =>
+      rw [hoff] at hp
+      simp only [List.mem_filter, Bool.or_eq_true, decide_eq_true_eq] at hp
+      obtain ⟨hp, hd⟩ := hp
+      obtain ⟨a1, a2, a3⟩ := h1.slots4 p hp
+      refine ⟨a1, a2, ?_⟩
+      obtain ⟨b1, b2, -⟩ := slot4_byte C0 a1 a2
+      obtain ⟨x, hx, hev⟩ := offOf_sound hoff (setVal ι (f.freshAt S) (idxVal s addr))
+      have hea2 : ((ea s addr).toNat : Int) = (reg E.s0 Reg.sp).toNat + c := by
+        rw [hwe, hev, C0.spv x hx]
+      have hm' : (((evalAddrMode s addr).1.toNat : Nat) : Int) = (reg E.s0 Reg.sp).toNat + c := hea2
+      have hhi' : (evalAddrMode s addr).1.toNat + 16 ≤ (reg E.s0 Reg.sp).toNat := hhi
+      rw [read32_pair_apart (by omega) (by omega) (by omega)]
+      exact a3
   rw [wbTy_slots]
-  exact (h1.setMemSlots hmem hsl2).wb hq (ldrAddr_wb h1.dropFacts ha)
+  exact (h1.setMemSlots hmem hsl2 hsl4).wb hq (ldrAddr_wb h1.dropFacts ha)
 
 theorem ldp_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)

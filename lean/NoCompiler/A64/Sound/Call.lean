@@ -431,6 +431,8 @@ theorem Holds.afterCall {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s2 : Arm64.Sta
     (hmem : MemOk f E s2.mem)
     (hsl : ∀ p ∈ S.slots, cc ≤ p.1 → s2.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) =
       s.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1))
+    (hsl4 : ∀ p ∈ S.slots4, cc ≤ p.1 → s2.mem.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) =
+      s.mem.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1))
     (hrun : s2.status = .Running) :
     Holds f E (f.afterCall S g θ cc) s2 (outVal ι ι' g.outVars (f.freshAt S)) ∧
       ∀ v < f.fresh, outVal ι ι' g.outVars (f.freshAt S) v = ι v := by
@@ -469,7 +471,7 @@ theorem Holds.afterCall {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s2 : Arm64.Sta
     rw [IExpr.eval_subst]
     exact IExpr.eval_congr e (fun y hy => hρ y (he y hy))
   refine ⟨⟨fun p hp => ?_, fun p hp => ?_, trivial, fun y hy => ?_, hmem,
-    fun i h1 h2 => (hvr i h1 h2).trans (h.vregs i h1 h2), fun p hp => ?_, hrun⟩,
+    fun i h1 h2 => (hvr i h1 h2).trans (h.vregs i h1 h2), fun p hp => ?_, fun p hp => ?_, hrun⟩,
     fun v hv => outVal_low (x := x) (v := v) (Nat.lt_of_lt_of_le hv hxf)⟩
   · simp only [Fn.afterCallAt, List.mem_append, List.mem_filter, List.mem_map] at hp
     rcases hp with ⟨hp, hpr⟩ | ⟨q, hq, rfl⟩
@@ -492,6 +494,11 @@ theorem Holds.afterCall {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s2 : Arm64.Sta
     refine ⟨a, b, ?_⟩
     rw [hsl p hp hc]
     exact c.of_eq (hle _ (Ty.le_maxVar_slot hp)).symm
+  · simp only [Fn.afterCallAt, List.mem_filter, decide_eq_true_eq] at hp
+    obtain ⟨hp, hc⟩ := hp
+    obtain ⟨a, b, c⟩ := h.slots4 p hp
+    refine ⟨a, b, ?_⟩
+    rw [hsl4 p hp hc, c, hle _ (Ty.le_maxVar_slot4 hp)]
 
 /-! ### The call -/
 
@@ -579,13 +586,27 @@ theorem callee_setup {f : Fn} {E : Env} {P : Perm} {S : Ty}
     · exact C.capsStack _ hd _ hfp (b3 i hi)
     · rw [toNat_add_ofNat (by omega)] at hlt
       omega
+  have hsl4 : ∀ p ∈ S.slots4, cc ≤ p.1 → s2.mem.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) =
+      s.mem.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) := by
+    intro p hp hc
+    obtain ⟨a1, a2, -⟩ := h.slots4 p hp
+    obtain ⟨b1, b2, b3⟩ := slot4_byte C a1 a2
+    apply read32_congr
+    intro i hi
+    rw [← hm1]
+    apply hfr.1
+    intro hw
+    rcases hW _ hw with ⟨d, hd, hfp⟩ | ⟨-, hlt⟩
+    · exact C.capsStack _ hd _ hfp (b3 i hi)
+    · rw [toNat_add_ofNat (by omega)] at hlt
+      omega
   have hpr : ∀ r ∈ preservedRegs, reg s2 r = reg s r := fun r hr => by
     rw [hpres.1 r hr, hr1 r (by intro e; subst e; revert hr; decide)]
   have hvr : ∀ i : Nat, 8 ≤ i → i < 16 → (s2.vregs.read (BitVec.ofNat 5 i)).truncate 64 =
       (s.vregs.read (BitVec.ofNat 5 i)).truncate 64 := fun i h1 h2 => by
     rw [hpres.2 i h1 h2, hv1]
   obtain ⟨hH, hlow⟩ := h.afterCall C hgok hθ (cc := cc) (s2 := s2) (ι' := ι') hpr hvr hag hout hph
-    hmem hsl hrun2
+    hmem hsl hsl4 hrun2
   exact ⟨hpc2, hrun2, hpr, hvr, hmem, _, hH, hlow⟩
 
 theorem ReachP.lift {c : Code} {P P' : Perm} {D D' : Dom} {Q : Arm64.State → Prop} {n : Nat}

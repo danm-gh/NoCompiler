@@ -67,6 +67,10 @@ structure Holds (f : Fn) (E : Env) (S : Ty) (s : Arm64.State) (ι : Val) : Prop 
   /-- The stack slots: inside the stack region, the word there has the slot's type. -/
   slots : ∀ p ∈ S.slots, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 8 ≤ 0 ∧
     HasInt ι (s.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)) p.2
+  /-- The 4-byte slots: inside the stack region, the word there is the slot's type modulo 2^32. -/
+  slots4 : ∀ p ∈ S.slots4, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 4 ≤ 0 ∧
+    ((s.mem.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)).toNat : Int) % 2 ^ 32 =
+      p.2.eval ι % 2 ^ 32
   run : s.status = .Running
 
 /-- The capabilities are valid on entry. -/
@@ -238,6 +242,10 @@ theorem Ty.le_maxVar_slot {S : Ty} {p : Int × IExpr} (hp : p ∈ S.slots) :
     p.2.maxVar ≤ S.maxVar := by
   unfold Ty.maxVar; have := foldr_max_le' (fun p : Int × IExpr => p.2.maxVar) hp; omega
 
+theorem Ty.le_maxVar_slot4 {S : Ty} {p : Int × IExpr} (hp : p ∈ S.slots4) :
+    p.2.maxVar ≤ S.maxVar := by
+  unfold Ty.maxVar; have := foldr_max_le' (fun p : Int × IExpr => p.2.maxVar) hp; omega
+
 theorem Ty.le_maxVar_flags {S : Ty} {fl : Flags} (h : S.flags = some fl) :
     fl.a.maxVar ≤ S.maxVar ∧ fl.b.maxVar ≤ S.maxVar := by
   unfold Ty.maxVar; simp only [h, Ty.flagsMaxVar]; omega
@@ -266,7 +274,9 @@ theorem Holds.fresh {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val} (h 
   refine ⟨fun p hp' => (h.regs p hp').of_eq (hle _ (Ty.le_maxVar_reg hp')),
     fun p hp' => ?_, ?_, fun y hy => ?_, h.mem, h.vregs,
     fun p hp' => ⟨(h.slots p hp').1, (h.slots p hp').2.1,
-      (h.slots p hp').2.2.of_eq (hle _ (Ty.le_maxVar_slot hp'))⟩, h.run⟩
+      (h.slots p hp').2.2.of_eq (hle _ (Ty.le_maxVar_slot hp'))⟩,
+    fun p hp' => ⟨(h.slots4 p hp').1, (h.slots4 p hp').2.1,
+      by rw [(h.slots4 p hp').2.2, hle _ (Ty.le_maxVar_slot4 hp')]⟩, h.run⟩
   · exact (Constr.holds_congr (fun y hy => by
       have := Ty.le_maxVar_fact hp'
       have : y ≠ x := by omega
@@ -296,7 +306,7 @@ theorem Holds.setReg {f : Fn} {E : Env} {S : Ty} {s s' : Arm64.State} {ι : Val}
     (hm : s'.mem = s.mem) (hvr : s'.vregs = s.vregs)
     (hrun : s'.status = .Running) : Holds f E (S.setReg q e) s' ι := by
   refine ⟨fun p hp => ?_, h.facts, hfl, h.prot, hm ▸ h.mem, by rw [hvr]; exact h.vregs, by rw [hm]; exact h.slots,
-    hrun⟩
+    by rw [hm]; exact h.slots4, hrun⟩
   simp only [Ty.setReg, List.mem_cons, List.mem_filter, bne_iff_ne, ne_eq] at hp
   rcases hp with rfl | ⟨hp, hne⟩
   · exact hv
@@ -308,12 +318,12 @@ theorem Holds.addFacts {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
   ⟨h.regs, fun p hm => by
     rcases List.mem_append.1 hm with hm | hm
     · exact hp p hm
-    · exact h.facts p hm, h.flags, h.prot, h.mem, h.vregs, h.slots, h.run⟩
+    · exact h.facts p hm, h.flags, h.prot, h.mem, h.vregs, h.slots, h.slots4, h.run⟩
 
 theorem Holds.setFlags {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     (h : Holds f E S s ι) {fl : Option Flags} (hf : FlagsOk ι fl s) :
     Holds f E { S with flags := fl } s ι :=
-  ⟨h.regs, h.facts, hf, h.prot, h.mem, h.vregs, h.slots, h.run⟩
+  ⟨h.regs, h.facts, hf, h.prot, h.mem, h.vregs, h.slots, h.slots4, h.run⟩
 
 /-! ### Subtyping and edges -/
 
@@ -340,9 +350,9 @@ theorem sub_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
     Holds f E S' s (IExpr.upd ι θ) := by
   unfold Fn.sub at hsub
   simp only [Bool.and_eq_true, List.all_eq_true] at hsub
-  obtain ⟨⟨⟨hf, hr⟩, hfl⟩, hsl⟩ := hsub
+  obtain ⟨⟨⟨⟨hf, hr⟩, hfl⟩, hsl⟩, hsl4⟩ := hsub
   refine ⟨fun p hp => ?_, fun p hp => ?_, flagsSub_sound hs hE h hfl, fun x hx => ?_,
-    h.mem, h.vregs, fun p hp => ?_, h.run⟩
+    h.mem, h.vregs, fun p hp => ?_, fun p hp => ?_, h.run⟩
   · have := hr p hp
     split at this
     · rename_i e he
@@ -357,6 +367,18 @@ theorem sub_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
     · rename_i e he
       obtain ⟨h1, h2, hv⟩ := h.slots _ (lookup_mem he)
       exact ⟨h1, h2, hv.congr' (by have := h.entEqMod hs hE this; simpa using this)⟩
+    · cases this
+  · have := hsl4 p hp
+    split at this
+    · rename_i e he
+      obtain ⟨h1, h2, hv⟩ := h.slots4 _ (lookup_mem he)
+      have hd := h.ent hs hE this
+      refine ⟨h1, h2, ?_⟩
+      have hd' : (e.eval ι - p.2.eval (IExpr.upd ι θ)) % 4294967296 = 0 := by
+        simpa [Constr.holds, Constr.eval] using hd
+      simp only at hv
+      rw [hv]
+      omega
     · cases this
 
 /-- The loops as `Core.Span`s, for the rank. -/

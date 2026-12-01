@@ -93,4 +93,31 @@ theorem read64_write64 (m : Memory) (a v : Word) : (m.write64 a v).read64 a = v 
     n56.symm, n57.symm, n67.symm, ↓reduceIte]
   exact cat8 v
 
+theorem read32_congr {m m' : Memory} {a : Word}
+    (h : ∀ i < 4, m'.read8 (a + BitVec.ofNat 64 i) = m.read8 (a + BitVec.ofNat 64 i)) :
+    m'.read32 a = m.read32 a := by
+  simp only [Memory.read32]
+  rw [h 0 (by decide), h 1 (by decide), h 2 (by decide), h 3 (by decide)]
+
+theorem cat4 (v : BitVec 32) :
+    v.extractLsb' 24 8 ++ v.extractLsb' 16 8 ++ v.extractLsb' 8 8 ++ v.extractLsb' 0 8 = v := by
+  ext i hi
+  simp only [BitVec.getElem_append, BitVec.getElem_extractLsb']
+  repeat' split
+  all_goals (rw [← BitVec.getLsbD_eq_getElem]; congr 1; omega)
+
+/-- The word a 4-byte store wrote reads back. -/
+theorem read32_write32 (m : Memory) (a : Word) (v : BitVec 32) : (m.write32 a v).read32 a = v := by
+  have ne : ∀ i j : Nat, i < 4 → j < 4 → i ≠ j → a + BitVec.ofNat 64 i ≠ a + BitVec.ofNat 64 j :=
+    fun i j hi hj h => add_ofNat_ne a (by omega) (by omega) h
+  have n01 := ne 0 1 (by decide) (by decide) (by decide)
+  have n02 := ne 0 2 (by decide) (by decide) (by decide)
+  have n03 := ne 0 3 (by decide) (by decide) (by decide)
+  have n12 := ne 1 2 (by decide) (by decide) (by decide)
+  have n13 := ne 1 3 (by decide) (by decide) (by decide)
+  have n23 := ne 2 3 (by decide) (by decide) (by decide)
+  simp only [Memory.read32, Memory.write32, read8_write8, n01, n02, n03, n12, n13, n23,
+    n01.symm, n02.symm, n03.symm, n12.symm, n13.symm, n23.symm, ↓reduceIte]
+  exact cat4 v
+
 end NoCompiler.A64

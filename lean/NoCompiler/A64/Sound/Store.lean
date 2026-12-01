@@ -141,8 +141,9 @@ theorem evalAddrMode_setMem (s : Arm64.State) (m : Memory) (addr : AddrMode) :
     evalAddrMode (s.setMem m) addr = evalAddrMode s addr := by
   cases addr <;> rfl
 
-theorem wbTy_slots (S : Ty) (base : Arm64.Reg) (wb : Option IExpr) (sl : List (Int × IExpr)) :
-    { Fn.wbTy S base wb with slots := sl } = Fn.wbTy { S with slots := sl } base wb := by
+theorem wbTy_slots (S : Ty) (base : Arm64.Reg) (wb : Option IExpr) (sl sl4 : List (Int × IExpr)) :
+    { Fn.wbTy S base wb with slots := sl, slots4 := sl4 } =
+      Fn.wbTy { S with slots := sl, slots4 := sl4 } base wb := by
   cases wb with
   | none => rfl
   | some e =>
@@ -156,11 +157,32 @@ theorem wbTy_slots (S : Ty) (base : Arm64.Reg) (wb : Option IExpr) (sl : List (I
 
 /-- The memory changed and the slots replaced, each slot holding in the new memory. -/
 theorem Holds.setMemSlots {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
-    (h : Holds f E S s ι) {m : Memory} (hm : MemOk f E m) {sl : List (Int × IExpr)}
+    (h : Holds f E S s ι) {m : Memory} (hm : MemOk f E m) {sl sl4 : List (Int × IExpr)}
     (hsl : ∀ p ∈ sl, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 8 ≤ 0 ∧
-      HasInt ι (m.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)) p.2) :
-    Holds f E { S with slots := sl } (s.setMem m) ι :=
-  ⟨fun p hp => h.regs p hp, h.facts, h.flags.of_pstate rfl, h.prot, hm, h.vregs, hsl, h.run⟩
+      HasInt ι (m.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)) p.2)
+    (hsl4 : ∀ p ∈ sl4, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 4 ≤ 0 ∧
+      ((m.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)).toNat : Int) % 2 ^ 32 =
+        p.2.eval ι % 2 ^ 32) :
+    Holds f E { S with slots := sl, slots4 := sl4 } (s.setMem m) ι :=
+  ⟨fun p hp => h.regs p hp, h.facts, h.flags.of_pstate rfl, h.prot, hm, h.vregs, hsl, hsl4, h.run⟩
+
+/-- The `i`-th byte of a 4-byte slot is in the stack, below 2^64. -/
+theorem slot4_byte {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
+    (C : RuleCtx f E P s ι) {c : Int} (h1 : -(f.sig.stack : Int) ≤ c) (h2 : c + 4 ≤ 0) :
+    (reg E.s0 Reg.sp + BitVec.ofInt 64 c).toNat + 4 ≤ (reg E.s0 Reg.sp).toNat ∧
+      ((reg E.s0 Reg.sp + BitVec.ofInt 64 c).toNat : Int) = (reg E.s0 Reg.sp).toNat + c ∧
+      ∀ i < 4, (Spec.stackRegion E.s0 f.sig.stack).mem (reg E.s0 Reg.sp + BitVec.ofInt 64 c +
+        BitVec.ofNat 64 i) := by
+  have hb := C.spBound
+  have hsp := (reg E.s0 Reg.sp).isLt
+  have ht : ((reg E.s0 Reg.sp + BitVec.ofInt 64 c).toNat : Int) = (reg E.s0 Reg.sp).toNat + c := by
+    rw [BitVec.toNat_add, BitVec.toNat_ofInt]; omega
+  refine ⟨by omega, ht, fun i hi => ?_⟩
+  simp only [Region.mem, Spec.stackRegion]
+  rw [BitVec.toNat_sub, BitVec.toNat_add, BitVec.toNat_sub, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
+  have hst : f.sig.stack < 2 ^ 64 := by omega
+  rw [Nat.mod_eq_of_lt (show i < 2 ^ 64 by omega), Nat.mod_eq_of_lt hst]
+  omega
 
 /-- The `i`-th byte of a slot is in the stack, below 2^64. -/
 theorem slot_byte {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
@@ -225,15 +247,31 @@ theorem strSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
   -- the bytes written and the slots
   have hwb0 := ldrAddr_wb h1.dropFacts ha
   -- the slots after the store, then the write-back
-  have key : ∀ sl, (∀ p ∈ sl, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 8 ≤ 0 ∧
+  have key : ∀ sl sl4, (∀ p ∈ sl, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 8 ≤ 0 ∧
       HasInt (setVal ι (f.freshAt S) (idxVal s addr)) ((s.mem.writeSized sz (evalAddrMode s addr).1 (s.readReg64 rt)).read64
         (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)) p.2) →
-      Holds f E (Fn.wbTy { S.addFacts ds with slots := sl } base wb)
+      (∀ p ∈ sl4, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 4 ≤ 0 ∧
+        (((s.mem.writeSized sz (evalAddrMode s addr).1 (s.readReg64 rt)).read32
+          (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)).toNat : Int) % 2 ^ 32 =
+          p.2.eval (setVal ι (f.freshAt S) (idxVal s addr)) % 2 ^ 32) →
+      Holds f E (Fn.wbTy { S.addFacts ds with slots := sl, slots4 := sl4 } base wb)
         (wbState (s.setMem (s.mem.writeSized sz (evalAddrMode s addr).1 (s.readReg64 rt)))
           (evalAddrMode s addr).2) (setVal ι (f.freshAt S) (idxVal s addr)) := by
-    intro sl hsl
-    have h2 := h1.setMemSlots hmem hsl
+    intro sl sl4 hsl hsl4
+    have h2 := h1.setMemSlots hmem hsl hsl4
     exact h2.wb hq hwb0
+  have keep4 : ∀ p ∈ (S.addFacts ds).slots4,
+      (∀ i < 4, ∀ j < sz.bytes, reg E.s0 Reg.sp + BitVec.ofInt 64 p.1 + BitVec.ofNat 64 i ≠
+        (evalAddrMode s addr).1 + BitVec.ofNat 64 j) →
+      -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 4 ≤ 0 ∧
+      (((s.mem.writeSized sz (evalAddrMode s addr).1 (s.readReg64 rt)).read32
+          (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)).toNat : Int) % 2 ^ 32 =
+        p.2.eval (setVal ι (f.freshAt S) (idxVal s addr)) % 2 ^ 32 := by
+    intro p hp hne
+    obtain ⟨a1, a2, a3⟩ := h1.slots4 p hp
+    refine ⟨a1, a2, ?_⟩
+    rw [read32_congr (fun i hi => read8_writeSized _ _ _ _ _ (fun j hj => hne i hi j hj))]
+    exact a3
   -- the slots that the store misses
   have keep : ∀ p ∈ (S.addFacts ds).slots,
       (∀ i < 8, ∀ j < sz.bytes, reg E.s0 Reg.sp + BitVec.ofInt 64 p.1 + BitVec.ofNat 64 i ≠
@@ -252,6 +290,57 @@ theorem strSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
     rw [← wbTy_slots]
     rw [wbTy_slots]
     apply key
+    rotate_left
+    · -- the 4-byte slots
+      unfold Fn.slots4After
+      cases hoff : f.offOf e with
+      | none => simp
+      | some c =>
+        obtain ⟨x, hx, hev⟩ := offOf_sound hoff (setVal ι (f.freshAt S) (idxVal s addr))
+        obtain ⟨hlo, hhi, hwe, -⟩ := stackFor_sound C0 h1 hea hst
+        have haddr := slot_addr C0 hx (w := ea s addr) (c := c) (by rw [hwe, hev])
+        have hspx := C0.spv x hx
+        have hea2 : ((ea s addr).toNat : Int) = (reg E.s0 Reg.sp).toNat + c := by rw [hwe, hev, hspx]
+        have hc1 : -(f.sig.stack : Int) ≤ c := by omega
+        have hc2 : c + sz.bytes ≤ 0 := by omega
+        have hkept : ∀ p ∈ (S.addFacts ds).slots4.filter
+            (fun p => decide (p.1 + 4 ≤ c) || decide (c + sz.bytes ≤ p.1)),
+            -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 4 ≤ 0 ∧
+            (((s.mem.writeSized sz (evalAddrMode s addr).1 (s.readReg64 rt)).read32
+              (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)).toNat : Int) % 2 ^ 32 =
+              p.2.eval (setVal ι (f.freshAt S) (idxVal s addr)) % 2 ^ 32 := by
+          intro p hp
+          simp only [List.mem_filter, Bool.or_eq_true, decide_eq_true_eq] at hp
+          obtain ⟨hp, hd⟩ := hp
+          obtain ⟨a1, a2, -⟩ := h1.slots4 p hp
+          refine keep4 p hp (fun i hi j hj => ?_)
+          obtain ⟨b1, b2, -⟩ := slot4_byte C0 a1 a2
+          have hea' : (evalAddrMode s addr).1 = ea s addr := rfl
+          rw [hea']
+          exact ne_of_apart hi hj (by omega) (by omega) (by omega)
+        simp only
+        cases hv : readTy S rt with
+        | none => exact hkept
+        | some v =>
+          simp only
+          split
+          · rename_i h4
+            intro p hp
+            simp only [List.mem_cons] at hp
+            rcases hp with rfl | hp
+            · refine ⟨hc1, by omega, ?_⟩
+              have hsz : sz = .W32 := by revert h4; cases sz <;> decide
+              subst hsz
+              rw [← haddr]
+              show (((s.mem.write32 (ea s addr) ((s.readReg64 rt).truncate 32)).read32
+                (ea s addr)).toNat : Int) % 2 ^ 32 = _
+              rw [read32_write32]
+              have := readTy_sound h0 hv
+              unfold HasInt at this
+              simp only [BitVec.truncate_eq_setWidth, BitVec.toNat_setWidth]
+              omega
+            · exact hkept p hp
+          · exact hkept
     unfold Fn.slotsAfter
     cases hoff : f.offOf e with
     | none => simp
@@ -305,13 +394,19 @@ theorem strSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
     rename_i hst
     rcases hcap with hcap | hcap
     · obtain ⟨-, -, hout⟩ := capForW_sound C0 h1 hn hea hcap
-      rw [show Fn.wbTy (S.addFacts ds) base wb = Fn.wbTy { S.addFacts ds with slots := (S.addFacts ds).slots } base wb from rfl]
+      rw [show Fn.wbTy (S.addFacts ds) base wb = Fn.wbTy { S.addFacts ds with
+        slots := (S.addFacts ds).slots, slots4 := (S.addFacts ds).slots4 } base wb from rfl]
       apply key
-      intro p hp
-      refine keep p hp (fun i hi j hj e => ?_)
-      obtain ⟨a1, a2, -⟩ := h1.slots p hp
-      obtain ⟨-, -, b3⟩ := slot_byte C0 a1 a2
-      exact hout j hj (e ▸ b3 i hi)
+      · intro p hp
+        refine keep p hp (fun i hi j hj e => ?_)
+        obtain ⟨a1, a2, -⟩ := h1.slots p hp
+        obtain ⟨-, -, b3⟩ := slot_byte C0 a1 a2
+        exact hout j hj (e ▸ b3 i hi)
+      · intro p hp
+        refine keep4 p hp (fun i hi j hj e => ?_)
+        obtain ⟨a1, a2, -⟩ := h1.slots4 p hp
+        obtain ⟨-, -, b3⟩ := slot4_byte C0 a1 a2
+        exact hout j hj (e ▸ b3 i hi)
     · exact absurd hcap hst
 
 end NoCompiler.A64

@@ -48,6 +48,9 @@ structure Ty where
   certs : CertMode := .search
   /-- The stack: the 8-byte word at `sp₀ + c` (the entry sp) has type `e`, for each `(c, e)`. -/
   slots : List (Int × IExpr) := []
+  /-- The 4-byte words: the one at `sp₀ + c` is `e` modulo 2^32, for each `(c, e)` (`int`
+      locals of -O0 code). -/
+  slots4 : List (Int × IExpr) := []
   deriving DecidableEq, Repr
 
 namespace Ty
@@ -65,7 +68,8 @@ def flagsMaxVar : Option Flags → Nat
 def maxVar (S : Ty) : Nat :=
   max (S.regs.foldr (fun p m => max p.2.maxVar m) 0)
     (max (S.facts.foldr (fun p m => max p.maxVar m) 0)
-      (max (flagsMaxVar S.flags) (S.slots.foldr (fun p m => max p.2.maxVar m) 0)))
+      (max (flagsMaxVar S.flags) (max (S.slots.foldr (fun p m => max p.2.maxVar m) 0)
+        (S.slots4.foldr (fun p m => max p.2.maxVar m) 0))))
 end Ty
 
 /-! ### Register access in the rules -/
@@ -414,6 +418,9 @@ def sub (S : Ty) (θ : Subst) (S' : Ty) : Bool :=
   f.flagsSub S θ S.flags S'.flags &&
   S'.slots.all (fun (c, e') => match S.slots.lookup c with
     | some e => f.entEqMod S e (e'.subst θ)
+    | none => false) &&
+  S'.slots4.all (fun (c, e') => match S.slots4.lookup c with
+    | some e => f.ent S (.dvd (2 ^ 32) (e.sub (e'.subst θ)))
     | none => false)
 
 /-- Check the edge from instruction `k` (or the entry, `k = none`) to `k'`, the type after the
@@ -463,8 +470,9 @@ def edge (k : Option Nat) (S : Ty) (k' : Nat) : Bool :=
     -- a variable a target slot holds alone takes the source slot's value (the registers'
     -- heuristic does not see slots)
     let θs : Subst := nv.filterMap fun y =>
-      (S'.slots.findSome? fun (c, e') => if e'.asVar == some y then S.slots.lookup c else none).map
-        (y, ·)
+      ((S'.slots.findSome? fun (c, e') => if e'.asVar == some y then S.slots.lookup c else none).orElse
+        fun _ => S'.slots4.findSome? fun (c, e') =>
+          if e'.asVar == some y then S.slots4.lookup c else none).map (y, ·)
     f.edgeOk k S S' k' (θs ++ (heur S).instantiate (heur S') nv)
 
 /-! ### The rules -/
@@ -512,6 +520,16 @@ def slotsAfter (S : Ty) (e : IExpr) (n : Nat) (v : Option IExpr) : List (Int × 
     | none => kept
   | none => []
 
+/-- The 4-byte slots after a store of `n` bytes of `v` at `e` in the stack, as `slotsAfter`. -/
+def slots4After (S : Ty) (e : IExpr) (n : Nat) (v : Option IExpr) : List (Int × IExpr) :=
+  match f.offOf e with
+  | some c =>
+    let kept := S.slots4.filter fun p => decide (p.1 + 4 ≤ c) || decide (c + n ≤ p.1)
+    match v with
+    | some v => if n = 4 then (c, v) :: kept else kept
+    | none => kept
+  | none => []
+
 /-- The capability a load of `n` bytes at `e` uses: held, guard entailed, range entailed. -/
 def capFor (S : Ty) (e : IExpr) (n : Nat) : Bool :=
   f.caps.any fun c => match c.cap.kind with
@@ -550,7 +568,8 @@ def strSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (Option (List (Nat × T
           (wb.isNone || rt != base) then
         let S2 := wbTy S1 base wb
         some [(k + 1, if f.stackFor S1 e sz.bytes then
-          { S2 with slots := f.slotsAfter S1 e sz.bytes (readTy S rt) } else S2)]
+          { S2 with slots := f.slotsAfter S1 e sz.bytes (readTy S rt),
+                    slots4 := f.slots4After S1 e sz.bytes (readTy S rt) } else S2)]
       else none
     | none => none
   | _ => none
@@ -566,7 +585,7 @@ def pairSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (Option (List (Nat × 
           (wb.isNone || (rt1 != base && rt2 != base)) then
         let sl1 := f.slotsAfter S1 e 8 (readTy S rt1)
         let sl2 := f.slotsAfter { S1 with slots := sl1 } (e.add (.lit 8)) 8 (readTy S rt2)
-        some [(k + 1, { wbTy S1 base wb with slots := sl2 })]
+        some [(k + 1, { wbTy S1 base wb with slots := sl2, slots4 := f.slots4After S1 e 16 none })]
       else none
     | none => none
   | .ldp .W64 false rt1 rt2 addr => some <|
@@ -596,9 +615,17 @@ def ldrSuccs (k : Nat) (S : Ty) (w : Arm64.RegWidth) (sz : Arm64.MemWidth) (sign
         (wb.isNone || rt != base) then
       let hit := if f.stackFor S1 e sz.bytes && sz == .X64 && w == .W64 && !signed then
         (f.offOf e).bind fun c => S1.slots.lookup c else none
-      match hit with
-      | some v => (write (wbTy S1 base wb) rt v).map fun S' => [(k + 1, S')]
-      | none => (writeBelow (wbTy S1 base wb) rt (f.freshAt S1) (loadBound sz signed)).map
+      let hit4 := if f.stackFor S1 e sz.bytes && sz == .W32 && (!signed || w == .W64) then
+        (f.offOf e).bind fun c => S1.slots4.lookup c else none
+      match hit, hit4 with
+      | some v, _ => (write (wbTy S1 base wb) rt v).map fun S' => [(k + 1, S')]
+      | none, some v =>
+        -- a 4-byte slot's value: zero-extended (`ldr w`) or sign-extended (`ldrsw`)
+        if signed then
+          let r := srepT (2 ^ 32) (f.freshAt S1) v
+          (write (wbTy S1 base wb) rt r.1).map fun S' => [(k + 1, S'.addFacts r.2)]
+        else (write32 (wbTy S1 base wb) rt (f.freshAt S1) v).map fun S' => [(k + 1, S')]
+      | none, none => (writeBelow (wbTy S1 base wb) rt (f.freshAt S1) (loadBound sz signed)).map
           fun S' => [(k + 1, S')]
     else none
   | _, _ => none
@@ -862,7 +889,8 @@ def afterCallAt (S : Ty) (g : Sig) (θ : Subst) (c : Int) (x : Var) : Ty :=
     facts := g.post.subst ρ :: S.facts
     flags := none
     certs := S.certs
-    slots := S.slots.filter (fun p => decide (c ≤ p.1)) }
+    slots := S.slots.filter (fun p => decide (c ≤ p.1))
+    slots4 := S.slots4.filter (fun p => decide (c ≤ p.1)) }
 
 /-- `afterCallAt` with the variables after the type's. -/
 def afterCall (S : Ty) (g : Sig) (θ : Subst) (c : Int) : Ty := afterCallAt S g θ c (f.freshAt S)
