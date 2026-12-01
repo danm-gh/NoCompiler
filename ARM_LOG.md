@@ -96,16 +96,45 @@ Rust:
    callee-saved (SIMD の型付けは M2 以降。M1 は SIMD 命令を拒否するので v レジスタは変わらず、保存は自明)。
 8. **Rust 側**: 注釈文法 (`syntax.rs`) とソルバは共有し、レジスタ名の解釈を ISA で切り替える。AArch64 テキストの前段と型推論は
    新モジュール。Lean 記録の書き出しは RISC-V と同じ形式 (点ごとの型 + コード像)。
-9. **未対応 (明示的に範囲外)**: SVC/例外/割り込み/MMIO/システムレジスタ/バリア/多コア/弱メモリ。ファームウェアには必要なので、
+9. **functional equivalence (2026-12-01 ユーザ回答)**: 比較対象は RISC-V の `Rel/` と同じく、
+   original binary と optimized binary (どちらも AArch64) の間の等価性。`Rel/Spec.lean` の `Run`/`Obs.Eq`/`PartialEquiv` は
+   `Code`/`Step c Perm.top`/`State.reg`/`exit`/`trace` で書かれているので、機械を抽象化すれば形はそのまま使える。
+   方針: (a) `Run` を `Core` のステップ関係で書き直した ISA 非依存版 (`Core.Run`, `Core.PartialEquiv`) を作り、観測は
+   「pc、終了状態、出力レジスタ (AAPCS64 では x0, x1)、スタック領域以外のメモリ、AAPCS64 の callee-saved」に揃える。
+   (b) AArch64 の等価性の主張は `A64.Step c Perm.top` (権限すべて) 上の `PartialEquiv` とし、`A64.Meets` 2 つと合わせて
+   全等価 (`equiv_of_meets` 相当) を得る。(c) 証明書検査 (`Rel/Check`, `Dag*`, `Norm*`) は記号値 (`Tm`) の上で動き、
+   ISA 依存は「1 命令の記号実行」(`Rel/Exec.lean`, `SoundStep.lean`) に集中している。ここを ISA ごとの記号実行関数 +
+   その健全性補題に分け、比較・正規化・SMT 部分は共有する。フラグ (NZCV) は記号値として状態に加える。
+   型検査器側でも、等価性で使う「不変条件 + ケイパビリティ」を `Ty` が表せるよう、`Ty`/`Holds` を RISC-V と共通の形に保つ。
+10. **開発体験の統一 (2026-12-01 ユーザ要望)**: RISC-V と AArch64 で CLI のコマンド・フラグ、注釈構文、エラーメッセージ、
+    cargo nocompiler / skills / examples / docs、Lean 記録の書き出しと検査の流れを揃え、ISA の違いはターゲット指定
+    (`--target riscv64|aarch64`) か ELF ヘッダ (`e_machine` = EM_RISCV 243 / EM_AARCH64 183) とソースの自動判別だけで吸収する。
+    具体的には:
+    - `nocompiler safe check|prove|link`, `nocompiler equiv`, `verify` は同じサブコマンド・同じフラグ。`.s` は
+      先頭の `.arch`/レジスタ名から判別し、曖昧なら `--target` を要求する。
+    - 注釈 (`#: fn ... in ... borrow ... where ... out ... stack`, `inv`, `join`, `with`) の文法は共通。違いはレジスタ名
+      (`a0` か `x0`) だけ。`syntax.rs` の `Reg::parse` を ISA 引数つきにする。
+    - エラーは同じ `Rule` 名 (`mem-bounds`, `loop-decreases`, `ret-preserved` ...) と同じ文面の型。コーパス
+      (`tests/typed/corpus/`) に ISA 別ディレクトリを足し、同じ `#! expect` 形式で検査する。
+    - Lean 記録は同じ形 (`def sig_*`, `def fn_*`, `def code : Code`) を書き、`theorem chk_f : fn_f.check code = true :=
+      by decide +kernel` で検査し、`Meets` を得る流れも同じ。違いは import (`NoCompiler.A64.*`) と名前空間だけ。
+    - 内部でも Lean 側は `Fn`/`Ty`/`check`/`check_sound`/`Meets` を同名で ISA の名前空間に置き、将来 ISA 引数つきの
+      一つの定義へ寄せる。
+11. **未対応 (明示的に範囲外)**: SVC/例外/割り込み/MMIO/システムレジスタ/バリア/多コア/弱メモリ。ファームウェアには必要なので、
    環境モデルを差し込めるよう `Step` に SVC やフック用の口を残しておく。
 
 ## 3. 進捗
 
 - 2026-12-01: 調査、ARM_LOG.md 作成。
+- 2026-12-01: 上流 ISA 層 6 ファイルを `lean/Arm64/` にベンダリング (`scripts/arm64/check-vendor.sh` で同一性検査、NOTICE 追記)。
+  `lean/Arm64.lean` は NoCompiler 独自の root (precompileModules の plugin 初期化子に root モジュールが要る)。
+- 2026-12-01: `NoCompiler/Core/Reach.lean` (ISA 非依存の Reach/Exec, 順位規則 `Reach.wf`)、`NoCompiler/A64/{Machine,Spec,Sem,Check}.lean`。
+  `lean/TypedTests/A64Sum.lean`: AArch64 の sum を手書き記録で `decide` で受理、否定例 5 つ (短いバッファ, 測度, 不変条件,
+  pre-index, b.eq, ret x1) を拒否。健全性証明 (`A64/Sound`) は作業中。
 
 ## 4. 未解決事項
 
 - 上流 ISA 層の更新をどう追うか (定期的に `check-vendor.sh --upstream` で差分を見る運用を想定)。
 - ハードウェア適合性 (`HwStep` 相当と adequacy) を AArch64 でどう述べるか。上流 `Step` (Semantics.lean) との関係を示すか。
-- functional equivalence (`Rel/`) の AArch64 化。比較対象 (ソース, 参照バイナリ, モデル) はユーザ確認が必要。
+- functional equivalence の比較対象: 決定済み (original と optimized の AArch64 バイナリ間、設計 9)。残りは実装。
 - `sorry`/`axiom`: まだなし。
