@@ -34,6 +34,8 @@ nocompiler-types = { workspace = true }
 nocompiler-ir = { workspace = true }
 nocompiler-decomp = { workspace = true }
 nocompiler-api = { workspace = true }
+nocompiler-typed = { workspace = true }
+nocompiler-rel = { workspace = true }
 clap = { workspace = true }
 memmap2 = { workspace = true }
 serde = { workspace = true }

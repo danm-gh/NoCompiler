@@ -1,8 +1,10 @@
 //! The text format of relational certificates and its conversion to and from the Lean
 //! `Rel.Cert` terms (port of `lean/scripts/relcert.py`; docs/typed/relational.md).
 //!
-//!     nocompiler-rel cert to-text CERT.lean     # a Lean `Cert` term (as `Cert.toLean` prints it) as text
-//!     nocompiler-rel cert to-lean cert.txt      # text as a Lean `Cert` term
+//! ```text
+//! nocompiler-rel cert to-text CERT.lean     # a Lean `Cert` term (as `Cert.toLean` prints it) as text
+//! nocompiler-rel cert to-lean cert.txt      # text as a Lean `Cert` term
+//! ```
 //!
 //! The text is what a person or a language model edits when inference fails. Nothing in it is
 //! trusted: the checker decides, the kernel re-checks. The notation is described in relcert.py.
