@@ -4,7 +4,7 @@ NoCompiler is a typed RISC-V assembly language for statically verifying memory s
 
 **Motivation**
 
-- **Can we go beyond compilers?** AI agents can explore machine-code optimizations beyond conventional compiler passes. Formal verification can ensure that the optimized code preserves program behavior and satisfies memory safety guarantees.
+- **Can we go beyond compilers?** AI agents can explore machine-code optimizations beyond conventional compiler passes. Formal verification can ensure that optimized code preserves program behavior and satisfies memory safety guarantees.
 - **Why trust a compiler?** Source-level safety guarantees do not automatically extend to executable machine code without trusting the compilation process.
 - **Why manually prove machine-code properties?** A type system can automate reasoning about memory safety and functional equivalence directly at the machine-code level.
 - **Why restrict AI agents to high-level languages?** With a formally verified type system, AI agents could generate safe machine code directly, bypassing conventional compilers entirely.
