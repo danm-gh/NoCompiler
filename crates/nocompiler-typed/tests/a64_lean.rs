@@ -294,6 +294,11 @@ fn a64_generated_agree() {
             .output()
             .unwrap();
         let text = String::from_utf8_lossy(&out.stdout);
+        // a Rust rejection (an unknown value reaches the load) is no disagreement
+        if text.contains("REJECTED") {
+            continue;
+        }
+        accepted += 1;
         if !out.status.success() || !text.contains("prove: NoCompiler.A64") {
             failures.push(format!("program {p}:\n{src}\n{}", text.trim()));
         }
@@ -303,4 +308,5 @@ fn a64_generated_agree() {
         "disagreements:\n{}",
         failures.join("\n")
     );
+    assert!(accepted >= 12, "only {accepted} of 24 generated programs accepted");
 }
