@@ -2478,7 +2478,12 @@ pub fn summary(res: &Map<String, Value>) -> String {
 
 /// `verify LEFT RIGHT [prove's flags]`: the same as `prove`, plus the one-line verdict on stderr.
 pub fn verify_main(args: &[String]) -> std::process::ExitCode {
-    let o = match parse_args(args) {
+    // a verdict always rests on the Lean theorem
+    let mut args = args.to_vec();
+    if !args.iter().any(|a| a == "--prove") {
+        args.push("--prove".into());
+    }
+    let o = match parse_args(&args) {
         Ok(o) => o,
         Err(e) => {
             eprintln!("{e}");
