@@ -16,7 +16,9 @@ description = "SLEIGH processor specification front end: .slaspec source to an i
 # The gates compare the decode engine against the hand-written decoders and
 # against objdump, so the test binaries need them. A dev dependency, so the
 # library itself still pulls in nothing and `nocompiler-arch` stays free to depend on
-# this crate.
+# this crate. Path only, with no version: nocompiler-arch depends on this crate,
+# so a versioned dev-dependency would be a cycle nothing can publish. Stripped
+# from the published manifest without one.
 [dev-dependencies]
-nocompiler-arch = { workspace = true }
-nocompiler-core = { workspace = true }
+nocompiler-arch = { path = "../nocompiler-arch" }
+nocompiler-core = { path = "../nocompiler-core" }

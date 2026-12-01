@@ -76,6 +76,36 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --release --workspace --all-targets -- -D warnings
 
+  # macOS: the release ships darwin binaries and `cargo install` builds there,
+  # so the workspace has to build there and its unit tests pass. Unit tests
+  # only: the integration gates in tests/ need the corpus from
+  # scripts/toolkit/build-fixtures.sh and GNU/LLVM oracles, and they fail
+  # rather than pass when those are missing, so they run in the Linux `test`
+  # job. Not covered by scripts/ci/local.sh, which runs on Linux.
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --workspace
+      - run: cargo test --release --workspace --lib --bins --no-fail-fast
+        env:
+          CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
+          CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
+      # What `cargo install nocompiler-cli` gives a Mac user: the binary on its
+      # own, run against a Mach-O from the system.
+      - name: cargo install into an empty root
+        run: |
+          cargo install --path crates/nocompiler-cli --root "$RUNNER_TEMP/inst" --locked
+          cd "$RUNNER_TEMP"
+          ./inst/bin/nocompiler --version
+          ./inst/bin/nocompiler info /bin/ls
+          ./inst/bin/nocompiler funcs --json /bin/ls | head -c 200
+
   # G2, G3, G4, G6, G7, G9: the whole suite, with the corpus built so the
   # oracle-backed gates actually run. Without fixtures they skip silently.
   test:

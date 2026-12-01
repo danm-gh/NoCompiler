@@ -9,8 +9,8 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
-nocompiler-rv = { path = "../nocompiler-rv" }
-nocompiler-typed = { path = "../nocompiler-typed" }
+nocompiler-rv = { workspace = true }
+nocompiler-typed = { workspace = true }
 serde_json = { workspace = true }
 
 [[bin]]

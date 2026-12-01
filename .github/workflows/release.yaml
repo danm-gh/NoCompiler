@@ -92,7 +92,7 @@ jobs:
   # runner is arm64; the x86_64 half is a cross-compile even there and is not
   # executed, so this job claims a build and not a test.
   macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

@@ -48,6 +48,22 @@ sum:
 **Install**
 
 ```sh
+cargo install nocompiler-cli
+```
+
+This is enough for `safe check` and the binary analysis toolkit. The Lean-backed commands
+(`safe prove`, `equiv`, `verify`) also need the Lean project from a checkout of this
+repository, with `NOCOMPILER_ROOT` pointing at it:
+
+```sh
+git clone https://github.com/h5i-dev/NoCompiler && cd NoCompiler
+(cd lean && lake build NoCompiler)
+export NOCOMPILER_ROOT="$PWD"
+```
+
+To build from source instead:
+
+```sh
 cargo build --release -p nocompiler-cli
 export PATH="$PWD/target/release:$PATH"
 (cd lean && lake build NoCompiler)

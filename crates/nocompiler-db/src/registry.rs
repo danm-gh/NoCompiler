@@ -441,7 +441,11 @@ mod tests {
         let saved = registry.import(&source, "parser", None).unwrap();
         assert_eq!(
             registry.read("parser").unwrap().binary.path,
-            base.join("binary").to_string_lossy()
+            // canonical, as the import stores it: on macOS the temp directory
+            // is under /var, a symlink to /private/var
+            fs::canonicalize(base.join("binary"))
+                .unwrap()
+                .to_string_lossy()
         );
         assert_eq!(
             Store::new(work::beside(&saved)).list().unwrap()[0].id,
