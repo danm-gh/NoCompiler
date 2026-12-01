@@ -84,11 +84,12 @@ Where things go:
 - The toolkit is the other `crates/nocompiler-*` crates (docs in `docs/toolkit/`, corpus
   in `fixtures/`). The core depends on nothing in it.
 
-CI runs on disposable runners and builds the dev profile on purpose. Do not add
-`--release` there. Dev profile panics on an overflowing `-` where release wraps
-it and returns a wrong answer quietly, so an arithmetic bug can be invisible
-locally and show up only on CI. A red CI is worth reading before assuming it is
-about the runner.
+CI builds the release profile too, but with overflow checks and debug assertions switched on
+(`CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true`, `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true`).
+A plain release build wraps an overflowing `-` and returns a wrong answer quietly, so an
+arithmetic bug can be invisible locally and show up only on CI. Keep those two settings when
+changing the workflow, and run them locally when chasing an arithmetic bug. A red CI is worth
+reading before assuming it is about the runner.
 
 Fixtures are built, not committed. A test whose fixture or tool is missing
 returns early rather than failing, so a fresh checkout on a different machine
