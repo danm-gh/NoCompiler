@@ -65,7 +65,13 @@ fn lean_fn(f: &FnResult, entry: u64) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "/-- `{}` (Safe) -/", f.name);
     let _ = writeln!(s, "def sig_{id} : Sig := {}\n", lean_sig(sig));
-    let _ = writeln!(s, "/-- `{}`: {} instructions -/", f.name, f.types.len());
+    // the line `nocompiler safe prove` reads the record's functions from (as RISC-V's)
+    let _ = writeln!(
+        s,
+        "/-- `{}`: section .text offset 0x{entry:x}, {} instructions -/",
+        f.name,
+        f.types.len()
+    );
     let _ = writeln!(
         s,
         "def fn_{id} : Fn where\n  sig := sig_{id}\n  entry := 0x{entry:x}#64\n  size := {}\n  regVar := [{}]\n  loops := [{}]\n  fresh := {}\n  types := [\n{}]\n",
@@ -79,12 +85,14 @@ fn lean_fn(f: &FnResult, entry: u64) -> String {
 }
 
 /// The module: records of every checked safe function; with `image` (symbol addresses) and
-/// `text` (the linked `.text`), also the code and each function's theorems.
+/// `text` (the linked `.text`), also the code, and with `theorems` each function's theorems
+/// (`chk_f` by `decide +kernel`, and `meets_f`).
 pub fn to_lean(
     rep: &Report,
     module: &str,
     image: Option<&BTreeMap<String, u64>>,
     text: Option<&(u64, Vec<u32>)>,
+    theorems: bool,
 ) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "import NoCompiler.A64.Sound.Main\n");
@@ -111,7 +119,7 @@ pub fn to_lean(
             "def code : Code := ⟨0x{base:x}#64, #[{}]⟩\n",
             ws.join(", ")
         );
-        for f in &fns {
+        for f in fns.iter().filter(|_| theorems) {
             let id = lean_ident(&f.name).trim_matches(['«', '»']).to_string();
             let _ = writeln!(
                 s,

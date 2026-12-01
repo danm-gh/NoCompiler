@@ -155,7 +155,7 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
     let mut proved: Vec<(String, Vec<String>)> = Vec::new();
     let mut prove_ok = true;
     if let Some(out) = &export_lean {
-        let lean = export::to_lean(&rep, &module, image.as_ref(), text.as_ref());
+        let lean = export::to_lean(&rep, &module, image.as_ref(), text.as_ref(), prove);
         if let Err(e) = std::fs::write(out, &lean) {
             eprintln!("{out}: {e}");
             return ExitCode::from(2);

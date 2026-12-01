@@ -306,6 +306,18 @@ pub(crate) const CFLAGS: [&str; 5] = [
     "-c",
 ];
 
+/// The flags for an AArch64 file (`nocompiler_typed::target`): the same pipeline, the other
+/// target.
+pub(crate) const A64_CFLAGS: [&str; 2] = ["--target=aarch64-unknown-elf", "-c"];
+
+/// The assembler flags for a typed assembly file's target, recognised from its text.
+pub(crate) fn cflags_for(text: &str) -> &'static [&'static str] {
+    match nocompiler_typed::target::Target::detect(text) {
+        Some(nocompiler_typed::target::Target::Aarch64) => &A64_CFLAGS,
+        _ => &CFLAGS,
+    }
+}
+
 pub(crate) fn clang() -> String {
     env_or("CLANG", "clang")
 }
@@ -568,7 +580,7 @@ pub(crate) fn link(
         std::fs::write(&stub_s, s).map_err(|e| e.to_string())?;
         let stub_o = tmp.join(format!("{stem}.stubs.o"));
         if run(Command::new(clang())
-            .args(CFLAGS)
+            .args(cflags_for(text))
             .arg(&stub_s)
             .arg("-o")
             .arg(&stub_o))?

@@ -1,7 +1,7 @@
 //! Typed AArch64 assembly text: labels, `#:` annotations (the same grammar as RISC-V, with
 //! A64 register names), directives, and the instructions of the profile.
 //!
-//! Comments are `//`. An annotation is the text after `#:`; A64 immediates (`#8`, `#-1`,
+//! Comments are `//`, and lines that start with `#`. An annotation is the text after `#:`; A64 immediates (`#8`, `#-1`,
 //! `#0x10`) never start with `#:`, so the two cannot be confused. Each instruction is one
 //! 32-bit word; the checker's point `k` is the `k`-th word of the function.
 
@@ -229,6 +229,13 @@ fn split_line(no: usize, raw: &str) -> Line<'_> {
     let body = match body.find("//") {
         Some(i) => &body[..i],
         None => body,
+    };
+    // a line that starts with `#` is a comment (as LLVM's assembler reads it: `#` starts an
+    // immediate only after a mnemonic)
+    let body = if body.trim_start().starts_with('#') {
+        ""
+    } else {
+        body
     };
     let mut rest = body.trim();
     let mut labels = Vec::new();
