@@ -169,10 +169,18 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      # Three tries: elan-init downloads elan from GitHub's release storage,
+      # and one failed download (curl 56, an HTTP 618, on the v0.1.1 tag) is
+      # not a reason to ship a release without this platform's bundle.
       - name: Lean (elan; the version comes from lean/lean-toolchain)
         run: |
-          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.1.2/elan-init.sh -o elan-init.sh
-          sh elan-init.sh -y --default-toolchain none
+          curl -sSfL --retry 3 https://raw.githubusercontent.com/leanprover/elan/v4.1.2/elan-init.sh -o elan-init.sh
+          for i in 1 2 3; do
+            sh elan-init.sh -y --default-toolchain none && break
+            [ "$i" = 3 ] && exit 1
+            echo "elan-init failed (try $i); retrying in 20s"
+            sleep 20
+          done
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Build
         working-directory: lean
