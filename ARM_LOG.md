@@ -1,0 +1,111 @@
+# ARM_LOG: AArch64 サポートの作業記録
+
+ブリーフ: `.kiro/arm-support-brief.md`。ブランチ: `support-arm`。このファイルだけで作業を再開できるように書く。
+新しい記録は各節の末尾に追記する。
+
+## 0. ゴール (2026-12-01 更新版ブリーフ)
+
+- 最終目標: production grade の複雑なファームウェア (physical AI など) の AArch64 バイナリについて、
+  メモリ安全性と functional equivalence を証明できるようにする。設計判断はこの目標にスケールするかで評価する。
+- 第一マイルストーン (M1): AArch64 版 `sum.s` を型検査でき、その規則が AArch64 の形式意味論 (Lean 4) に対して健全。
+- M2: 整数演算・メモリアクセス命令へ規則を広げ、健全性証明・算術ソルバ・証明書検査・ケイパビリティ・
+  関数契約・ループ不変条件をどこまで ISA 非依存にできるか調べて実装する。ABI は AAPCS64。
+
+## 1. 調査結果 (2026-12-01)
+
+### 1.1 外部の AArch64 意味論
+
+| 候補 | Lean | 依存 | 規模・内容 | 評価 |
+| --- | --- | --- | --- | --- |
+| DeepMind `code-verification/arm64-semantics` (commit `8c8d371f1962ac73435c8eb148678991f5c3470d`, 2026-11-19) | v4.35.0 (一致) | `Arm64` パッケージは依存ゼロ | Trusted 17k 行。ISA 層 (Syntax 631, Decode 1299, Memory 397, State 738, Float 793, Eval 3072 行) は Linux syscall モデルを import しない。SIMD/FP, ldp/stp, 全アドレッシング, 原子命令, AES, CRC を含む。LLVM/Unicorn/Sail 差分テスト、`encode_of_decode` の証明あり (Testing 側) | 採用 |
+| leanprover/LNSym | v4.35.0 (一致) | ELFSage, doc-gen4 | シンボリック実行器。命令カバレッジは暗号カーネル中心 | 第二候補。依存が重い |
+| opencompl/sail-arm-lean | - | - | Sail Lean バックエンドは開発途中 | 将来の参照オラクル候補 |
+| 独自最小意味論 | - | - | sum の数命令なら数百行 | ファームウェア規模 (SIMD, 原子命令, システム命令) に伸びない。不採用 |
+
+計測 (このマシン, 16 コア):
+- `lake -d Arm64 build` (Trusted 全体 177 モジュール) は 34 秒。ISA 層 6 モジュールは合計約 10 秒。
+- カーネル評価: `Arm64.decode` を sum の 8 語に `decide +kernel` で適用して 0.25 秒以下 (ファイル全体)。
+  誤った主張 (`decode w = none`) は `decide` が拒否することも確認。公理は `propext`, `Quot.sound` のみ。
+- 記号実行: `simp [execInstWithSvc, ...]` で `ldr x3, [x0], #8` と `subs` の効果が素直な項に落ちる
+  (`readReg64` の `idx == 31` 分岐と `AddWithCarry64` の 65 ビット加算が残る。補題で処理する)。
+
+### 1.2 取り込み方の比較と決定
+
+| 方式 | 長所 | 短所 |
+| --- | --- | --- |
+| lake `require` (git, subDir) | 上流追従が容易 | NoCompiler は「依存なし」が方針 (lakefile のコメント, trust.md)。install.sh の Lean 同梱とオフラインビルドが複雑化。リポジトリ全体 565MB を clone |
+| ISA 層だけをベンダリング | 信頼基盤をリポジトリ内で監査できる。Linux syscall モデル (ファームウェアには不適) を信頼基盤に入れずに済む。ビルド 10 秒 | 上流の修正を手で取り込む |
+| 独自実装 | 最小 | スケールしない、適合性テストなし |
+
+決定: ISA 層 6 ファイル (`Arm64/Trusted/ISA/{Syntax,Decode,Memory,State,Float,Eval}.lean`) を
+上流 commit を固定して **無改変で** `lean/Arm64/Trusted/ISA/` にベンダリングする。モジュール名は上流と同じ
+`Arm64.Trusted.ISA.*` にしておき、将来 `require` へ切り替えても import が変わらないようにする。
+無改変であることはスクリプトで検査する (`scripts/arm64/check-vendor.sh`)。
+上流の `Semantics.lean` (Program/Step, Linux syscall を import) は取り込まず、ステップ関係は NoCompiler 側で定義する
+(RISC-V と同じく「コード像から取り出してデコード、実行」)。SVC は M1 では許可しない。
+
+### 1.3 NoCompiler の RISC-V 依存箇所
+
+Lean (詳細は調査メモ。行番号は 2026-12-01 時点):
+- 完全に RISC-V 固有 (信頼基盤): `Isa.lean` (Instr, decode), `Machine.lean` (State, exec), `Env.lean` (Linux syscall),
+  `Step.lean` の `InstrOk`/`SysOk`/`Code.instr`/`HwStep`/`Step`, `Spec.lean` の `preservedRegs`/`Entry`/`Done` (ra, sp)。
+- 型付き層で RISC-V 依存: `Typed/Check.lean` (`instrAt` が RISC-V 構成子で分岐), `CheckBase.lean` の `STy.reg` (r = 0 を
+  ゼロレジスタ扱い), `initTy` (sp = 2), `writesReg`, `keptRegs`; `Sound/*` のうち Arith*, MemLoad, MemStore, Branch,
+  Ret, Call*, Frame*, Ecall, TrackStep, Runner, Main (約 4.5k〜5.5k 行, 150〜200 定理) が `exec` を構成子ごとに展開。
+- ISA 非依存 (そのまま使える): `Typed/Lang.lean` の IExpr/Constr/Cap/Sig (ただし `Reg := Fin 32`, `Word` を Isa から借用),
+  `Lin`, `Presburger`, `Search` (証明書 `Cert.check_sound`, `Query.check_sound`), `STy.ent` とその健全性 `STy.ent_sound`
+  (仮定は `S.hyps` だけ、機械状態に触れない), `Bytes`, `Region`/`Perm` (Step.lean)。
+- `Sem.lean` (署名の意味) は形は ISA 非依存だが `State.reg`, `State.mem : Word → Byte`, `Reg.sp` を直接使う。
+- `Rel/` (等価性) も `Instr`/`exec` を直接使う。
+
+Rust:
+- RISC-V 固有: `nocompiler-typed/src/{isa.rs, asm.rs (テキスト/疑似命令/%pcrel), check.rs (step 2221-2642, RA/SP/A7/x0),
+  cfg.rs, indirect.rs, object.rs, export.rs}`, `nocompiler-rel/src/{prove.rs:301 CFLAGS, kernel.rs (nocompiler_rv::elf)}`。
+- ISA 非依存: `syntax.rs` (`Reg::parse` だけ依存), `sig.rs` (`syscall_sig` 以外), `lin.rs`, `formula.rs`, `presburger.rs`,
+  `ledger.rs`, `link.rs`。
+- 既存の AArch64 資産: `nocompiler-arch/src/aarch64` (objdump 互換デコーダ), `nocompiler-asm` (1 行単位の A64 パーサ/エンコーダ,
+  ラベルなし), `nocompiler-ir/src/lift/aarch64.rs` (NZCV を持つ lifter)。型検査器の入力にはラベル・注釈・ディレクティブが要るので
+  パーサはそのままは使えない。エンコーダは「テキストとオブジェクトの一致」検査のオラクルに使える。
+
+### 1.4 ビルド状況 (作業開始時)
+
+- `lake build` (lean/): 既にビルド済み (`.lake/build`)。
+- `cargo test --release -p nocompiler-typed`: 全 green, 約 40 秒。
+- ホストは x86_64。clang 15 / llvm-mc は aarch64 ターゲットあり。qemu-aarch64 なし。
+
+## 2. 設計方針
+
+評価軸は「ファームウェア規模の AArch64 バイナリに伸びるか」。
+
+1. **意味論は差し替え可能な大規模意味論**: DeepMind の ISA 層を信頼基盤として使う。NoCompiler 側の信頼基盤に足すのは、
+   コード像からの取り出し、ステップ関係 (`A64.Step`), AAPCS64 の `Entry`/`Done`/`VerifiedImg`, 署名の意味 (`A64.Meets`) だけ。
+2. **ISA 非依存の中核を先に作る**: プログラム論理 (`Reach`, `Exec`, 逐次合成, ループ規則, 整礎な順位による停止性) を
+   ステップ関係で抽象化したモジュール (`NoCompiler/Core/`) を新設し、AArch64 はそのインスタンスにする。RISC-V も M2 で
+   同じ中核に載せ替える (既存証明を壊さないため M1 では触らない)。
+3. **型付き層の再利用**: Lang (IExpr/Constr/Cap/Sig), 含意判定 `STy.ent` と証明書検査、ケイパビリティの定義はそのまま使う。
+   AArch64 のレジスタは Lang の `Reg = Fin 32` に `x0..x30 ↦ 0..30`, `sp ↦ 31` で写す (xzr は場所ではないので番号を持たない)。
+   `STy.reg` の「0 はゼロレジスタ」規則は使わず、A64 側で自前の参照関数を使う。
+4. **フラグ (NZCV)**: 型状態に「フラグは `a − b` (または `a + b`) の比較結果」という関係を持たせる。`subs`/`adds`/`cmp`/`cmn` が
+   設定し、`b.cond`/`csel` 等が使う。sum の `subs` + `b.ne` の特例にはしない。
+5. **終了性**: ループ区間と測度 (`decreases`) から辞書式順位を作る ISA 非依存の補題で示す。
+6. **メモリ**: 上流のメモリはバイトごとのハードウェア権限を持ち、権限のないアクセスは例外 (status) になる。署名の意味に
+   「ケイパビリティとスタックの領域は実メモリ上で読める/書ける」ことを前提として加える (環境の前提。RISC-V にはない)。
+   証明上の権限 `Perm` (読む/書くバイトの集合) は RISC-V と共通。
+7. **ABI (AAPCS64)**: 引数 x0-x7, 戻り値 x0-x1, callee-saved は x19-x28, x29 (fp), sp。x30 は戻り先。x18 はプラットフォーム予約
+   (呼び出し側は保存を期待しない扱い、関数は書かない方針を M2 で決める)。x16/x17 は veneer が壊しうる。v8-v15 の下位 64 ビットは
+   callee-saved (SIMD の型付けは M2 以降。M1 は SIMD 命令を拒否するので v レジスタは変わらず、保存は自明)。
+8. **Rust 側**: 注釈文法 (`syntax.rs`) とソルバは共有し、レジスタ名の解釈を ISA で切り替える。AArch64 テキストの前段と型推論は
+   新モジュール。Lean 記録の書き出しは RISC-V と同じ形式 (点ごとの型 + コード像)。
+9. **未対応 (明示的に範囲外)**: SVC/例外/割り込み/MMIO/システムレジスタ/バリア/多コア/弱メモリ。ファームウェアには必要なので、
+   環境モデルを差し込めるよう `Step` に SVC やフック用の口を残しておく。
+
+## 3. 進捗
+
+- 2026-12-01: 調査、ARM_LOG.md 作成。
+
+## 4. 未解決事項
+
+- 上流 ISA 層の更新をどう追うか (定期的に `check-vendor.sh --upstream` で差分を見る運用を想定)。
+- ハードウェア適合性 (`HwStep` 相当と adequacy) を AArch64 でどう述べるか。上流 `Step` (Semantics.lean) との関係を示すか。
+- functional equivalence (`Rel/`) の AArch64 化。比較対象 (ソース, 参照バイナリ, モデル) はユーザ確認が必要。
+- `sorry`/`axiom`: まだなし。
