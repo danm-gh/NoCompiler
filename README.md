@@ -59,8 +59,8 @@ export PATH="$PWD/target/release:$PATH"
 ########## Memory Safety Verification ###################
 # NoCompiler provides two checkers for verifying the memory safety of typed RISC-V assembly.
 nocompiler safe check examples/typed/sum.s # Rust checker for memory safety verification (fast, unverified)
-nocompiler safe link A.s B.s
 nocompiler safe prove examples/typed/sum.s # Lean checker for memory safety verification (formally verified)
+nocompiler safe link A.s B.s
 
 ########## Functional Equivalence Verification ##########
 # NoCompiler provides a formally verified relational checker for
