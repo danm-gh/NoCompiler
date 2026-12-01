@@ -674,23 +674,32 @@ Further options: `--region REG:OFF:LEN` (DAG regions, instead of the signature's
 FILE.lem` (rules for the normalizing DAG checker), `--dag`, `--no-dag`, `--bv` (loop-free
 functions with branches, by `bv_decide`) and `--range REG:LO:HI` (a signed entry range).
 
-**Rust front end (`nocompiler-rel prove`).** `nocompiler-rel prove` takes the same arguments
-and prints the same JSON as `relcheck.py`. It handles these paths itself:
-* assembling and linking (clang, ld.lld);
-* reading the image (the crate's ELF reader);
-* the typed export;
-* the DAG checker, the normalizing DAG checker with lemmas (including the
-  `bv_decide`/`omega`/slot fallback) and `--bv`.
+**Rust front end (`nocompiler-rel prove`).** `lean/scripts/relcheck.py` is a thin wrapper around
+`nocompiler-rel prove` (`crates/nocompiler-rel/src/prove.rs`), which takes the same flags and
+prints the same JSON. Its parts:
+* sides: assembling and linking with clang and ld.lld, reading the image with the crate's ELF
+  reader, the typed export;
+* the shared-graph checker and the normalizing one with lemmas (named Lean proofs, then
+  `bv_decide`/`omega`, then a slot file);
+* `--bv`;
+* the general path checker. Stage 1 is the certificate (given by `--cert` as text or Lean,
+  inferred by `nocompiler-rel infer`, or inferred in Lean with `--infer lean`), Houdini, the
+  check and the reasons. Stage 2 is the theorems, natively or with `--kernel`, including the
+  refutation table, `total_equiv` and `total_equiv_left`;
+* the certificate text format: `nocompiler-rel cert to-text|to-lean|explain FILE`
+  (`src/relcert.rs`, ported from `relcert.py`);
+* `nocompiler-rel link FILE.s[:fn] DIR` links one side and prints `ELF:ENTRY:SIZE`.
 
-It writes the Lean modules as text and runs `lake` under the memory cap, one job at a time.
-`relcheck.py` calls it first. For a pair that needs the general (path-based) checker, the
-subcommand answers `"verdict": "general"` (exit code 3), with the sides it built. The certificate text format (`relcert.py`) is ported too: `nocompiler-rel cert to-text|to-lean|explain FILE`
-(`src/relcert.rs`). `crates/nocompiler-rel/tests/relcert.sh` checks that it gives the same output
-as the Python original on every `cert.lean` left by relcheck runs, `examples/rel/copysum.rel`,
-and inference's candidates for the example pairs. `relcheck.py`
-then runs that checker on them, without assembling the files again. `REL_PYTHON=1` runs
-everything in Python, as before. The port moves the general checker next
-(`~/work/rel-fiat/HANDOFF.md`).
+It writes the Lean modules as text and runs `lake` under the memory cap (`REL_MEM`, default 8G),
+one job at a time. `REL_PYTHON=1 relcheck.py …` runs the former Python implementation
+(`relcheck_legacy.py`) for comparison.
+
+On the examples, both give the same verdicts, proof statuses, candidates, nodes and reasons:
+sum against sum_endptr, sum_spill and sum_wrong; alias, copysum with `--cert`, sumalign and
+diamonds, each with `--prove`; sum_endptr with `--kernel` and with `--infer lean`.
+`crates/nocompiler-rel/tests/relcert.sh` checks that `nocompiler-rel cert` gives the same output
+as `relcert.py` on every `cert.lean` left by relcheck runs, `examples/rel/copysum.rel`, and
+inference's candidates for the example pairs.
 
 ## Tests
 

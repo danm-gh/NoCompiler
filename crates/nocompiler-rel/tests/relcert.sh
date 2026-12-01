@@ -69,8 +69,9 @@ pairs = [("sum.s", "sum_endptr.s"), ("sum.s", "sum_spill.s"), ("sum.s", "sum_wro
 for l, r in pairs:
     d = os.path.join(tmp, l + r)
     os.makedirs(d, exist_ok=True)
+    # the sides (labels, images) without running a checker: prove's hand-over mode
     out = subprocess.run([rel, "prove", f"{root}/examples/rel/{l}", f"{root}/examples/rel/{r}", "--keep", d, "--no-dag"],
-                         capture_output=True, text=True).stdout.strip().splitlines()
+                         capture_output=True, text=True, env={**os.environ, "REL_PROVE_HANDOFF": "1"}).stdout.strip().splitlines()
     if not out:
         continue
     j = json.loads(out[-1])

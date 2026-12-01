@@ -7,6 +7,7 @@
 //!                          the function's typed signature, --bound then only an override)
 //!     nocompiler-rel lemmas FILE.lem [--lean-check] [--emit-lean OUT.lean] [--lean-rules]
 //!                                        (--lean-rules: per lemma RULE, PROP and, if named, NAMED lines)
+//!     nocompiler-rel link FILE.s[:fn] DIR [TAG]   (assemble + link one side; prints ELF:ENTRY:SIZE)
 //!     nocompiler-rel prove LEFT.s[:fn] RIGHT.s[:fn] [relcheck.py's flags]   (prove.rs)
 //!     nocompiler-rel cert to-text|to-lean|explain FILE   (relcert.rs: certificate text <-> Lean)
 //!     nocompiler-rel sig FILE.s[:FN]          (the signature's regions and input ranges, JSON)
@@ -204,6 +205,9 @@ fn main() -> ExitCode {
     let cmd = args.first().cloned().unwrap_or_default();
     if cmd == "cert" {
         return relcert::main(&args[1..]);
+    }
+    if cmd == "link" {
+        return prove::link_main(&args[1..]);
     }
     if cmd == "prove" {
         return prove::main(&args[1..]);

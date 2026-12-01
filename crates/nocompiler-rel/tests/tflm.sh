@@ -7,7 +7,7 @@
 #
 #   crates/nocompiler-rel/tests/tflm.sh
 #
-# TFLM_LEAN=1 also has relcheck.py --bv prove each pair in Lean (symbolic execution of both ELFs,
+# TFLM_LEAN=1 also has `nocompiler-rel prove --bv` (relcheck.py's engine) prove each pair in Lean (symbolic execution of both ELFs,
 # then bv_decide per pair of paths, Rel/BvEquiv.lean): a theorem for the equal pairs, none for the
 # others. One Lean job at a time, under REL_MEM (8G).
 #
@@ -19,15 +19,8 @@ BIN=$ROOT/target/release/nocompiler-rel
 (cd "$ROOT" && cargo build --release -q -p nocompiler-rel) || exit 2
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-link() { python3 - "$1" "$2" "$TMP" <<'PY'
-import os, sys
-sys.path.insert(0, os.path.join(os.environ["ROOT"], "lean/scripts"))
-import relcheck
-src, tag, tmp = sys.argv[1:4]
-d = os.path.join(tmp, tag); os.makedirs(d, exist_ok=True)
-info = relcheck.side(src, tag, d)
-print(f"{info['elf']}:{info['entry']:#x}:{info['size']:#x}")
-PY
+link() { # SRC.s:FUNC TAG -> elf:entry:size
+  "$BIN" link "$1" "$TMP/$2" "$2"
 }
 export ROOT
 fail=0
@@ -46,7 +39,7 @@ case_() {
   if [ -n "${TFLM_LEAN:-}" ]; then
     local th
     t0=$(date +%s.%N)
-    th=$(timeout 3000 python3 "$ROOT/lean/scripts/relcheck.py" "$EX/$l:$fn" "$EX/$r:$fn" --outs a0 --bv "$@" 2>&1 | tail -1 |
+    th=$(timeout 3000 "$BIN" prove "$EX/$l:$fn" "$EX/$r:$fn" --outs a0 --bv "$@" 2>&1 | tail -1 |
       python3 -c 'import json,sys
 try: print(json.loads(sys.stdin.read()).get("verdict"))
 except Exception: print("error")')
