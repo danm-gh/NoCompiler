@@ -461,6 +461,27 @@ Rust:
   - 残り: 候補が複数 (csel で選ぶ関数ポインタなど) の Rust 側の推定 (Lean の規則は複数を受ける)。
   - 合計: 受理 48、拒否 57。
 
+- 2026-12-01: **-O0 ループの項目 (一部)** (1ee03a5, ebf920b)。
+  - 実行の決まり (指示): lake build / lean / それを呼ぶ cargo test は必ず
+    `systemd-run --user --scope -p MemoryMax=12G -p MemorySwapMax=0` で別の scope に包む (別ワーカーで lean が
+    13.9 GB になり OOM でセッションごと落ちたため)。1 ファイルが数 GB を超えるなら証明を分ける。
+  - `csel`/`csinc` (と別名 `cset`/`cinc`): Lean `selSuccs` (フラグが分かり両オペランドが分かるとき、結果は新変数
+    y = freshAt + 2 で「条件なら y ≡ a、でなければ y ≡ b (+1) (幅で mod)」と 0 ≤ y < M)。`condInfo_sound` に
+    「freshAt + 1 より上の変数は変えない」を足して、結果の変数を先に置いてから条件の代表を置けるようにした。
+    `Sound/Sel.lean`。Rust `Ins::Sel` (cset/cinc は符号化どおり反転した条件の csinc)。コーパス o1_csel
+    (umx: csel hi、nz: cset ne、出口条件で値を述べる)、拒否 neg_cset_swap。
+  - Rust の needs の誤り: `out x0: int(r)` の r を出口条件が述べるとき、x0 の値を要らないとみなして事実を落としていた
+    (Lean より弱いだけなので健全性の問題ではないが、受理できるものを拒否していた)。出口条件に出る out 変数は値が要る。
+  - inv のスロット型: 構文 `[sp]: τ` / `[sp + c]: τ` (共有の構文。`SInv.slots`。RISC-V 側では使わない)。点の sp
+    (`sp₀ + d`、引き継ぎで決まる) からの位置で、型は `d + c` のスロットに入る。注釈の `u64`/`i64` の範囲の事実を
+    A64 でも足すようにした (以前は落としていた)。引き継ぎ: ループがスタックへ sp + 定数でしか書かず sp を書かない
+    なら、書かないスロットは値を引き継ぐ。辺の具体化: 目標のスロットが変数だけなら元のスロットの値 (Lean `edge` の
+    `θs`、Rust `instantiate` 先頭。Lean の `edge` は信頼しない部分なので健全性に影響しない)。
+    コーパス o0_sum (-O0、ループ変数がスタック、cset + tbnz)、拒否 neg_o0_sum_measure、neg_o0_sum_slot。
+    o0_sum の kernel 証明は search で 24.6 秒 / 5.1 GB、--certs で 7.7 秒 / 0.86 GB。
+  - 残り: 4 バイトのスロット (-O0 の int 局所変数、`str w`/`ldr w`/`ldrsw` のスタック)。
+  - 合計: 受理 51、拒否 60。
+
 ### 3.0 監査メモ (`.kiro/arm-audit-vs-riscv.md`) の事実確認 (2026-12-01)
 
 サイズ (A64 2535 行, Core 223, Typed 14840, Rel 10203, Rust a64 2494, check.rs 1040 対 4134) は正しい。誤り・古い項目:
@@ -494,7 +515,8 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
   - `--certs` の事実の削減 (済)。
   - 候補 (A の範囲外だが -O1 で効く): `csel`/`csinc` の精密化 (条件の事実で選ぶ値を場合分け)。
 - (2) A-6 ストア (済)、A-7 フレーム (済、残りは 3.0 の A-7 の項)、A-8 呼び出し (`bl` と末尾呼び出しは済、6fc3cea)。
-  A-8 の partial と take/give (トークンなし) も済。A-9 入れ子ループ、A-10 間接分岐も済。**次: -O0 のループ (inv のスロット構文、4 バイトスロット、cset/csel)** (再開はここから)。
+  A-8 の partial と take/give (トークンなし) も済。A-9 入れ子ループ、A-10 間接分岐も済。-O0 のループのうち inv のスロット構文と cset/csel は済。**次: 4 バイトスロット** (再開はここから)。
+  注意: lake build / lean / cargo test は `systemd-run --user --scope -p MemoryMax=12G -p MemorySwapMax=0` で包む。
   - A-8 の設計 (2026-12-01 に決めた。理由つき):
     1. 呼び出し先の保証の形: RISC-V の `VerifiedImg.call` は `Reach.frame` (どの Step も書き込み許可外のメモリを
        変えない) を全命令について示して使う。A64 で同じことをすると上流の `Instr` (100 以上の構成子) 全部の場合分けが
@@ -569,7 +591,7 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 | A-4 tbz/tbnz、cbz の 32 ビット、adds/cmn 後の条件 | 済 | aca0ac3 |
 | A-5 adrp の静的データ | 済 | 175c661 |
 | A-6 ストア | 済 (制限つき) | 4e8cc01。能力にフィールドがある関数のストアは拒否。`stp` は A-7 |
-| A-7 フレーム | 済 (-O0 ループは未) | sp、スタック、スロット、stp/ldp。-O0 ループの slot 注釈・4 バイト・cset は未 |
+| A-7 フレーム | 済 (4 バイトスロットは未) | sp、スタック、スロット、stp/ldp、inv のスロット型、cset/csel |
 | A-8 呼び出し | 済 (トークンつき take/give は未) | 08dd361, 6fc3cea, bb121d1 ほか。`bl`、末尾呼び出し、Prog の定理、外部呼び出し先 (`Lib.Ok`)、partial、トークンなしの take/give |
 | A-9 入れ子ループ | 済 | Core.Rank をリストのランクに一般化 |
 | A-10 間接分岐 | 済 (RISC-V と同じ範囲) | 946b680。`blr` は候補の分かるもの、`br`/ジャンプ表は範囲外 |
