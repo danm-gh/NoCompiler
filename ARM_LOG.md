@@ -392,15 +392,28 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 - (1) A-1 (済 cf2d8bd)、A-2 (済 cf2d8bd)、A-3 (済 e10e7e9)、A-4 (済 aca0ac3)、A-5 (済)。
   - `--certs` の事実の削減 (済)。
   - 候補 (A の範囲外だが -O1 で効く): `csel`/`csinc` の精密化 (条件の事実で選ぶ値を場合分け)。
-- (2) A-6 ストア (済)、A-7 フレーム (済、残りは 3.0 の A-7 の項)。**次: A-8 呼び出し**。
-  - A-7 の設計 (未着手): (a) `write S .sp e` を許し、`sub/add sp, sp, #N` と sp を基底にした pre/post-index で sp の式を
-    `sp₀ ± 定数` で追う。`Holds.sp : s.sp = E.s0.sp` は外す (戻りの sp 一致は retOk の regVar で見ている)。
-    (b) スタック能力: `[sp₀ − stack, sp₀)` を暗黙の書き込み可能領域にする (`Spec.perm` の `stackRegion`。Pre で能力の
-    足跡とスタックは交わらない)。sp 基底のアクセスは 16 ∣ sp を entail (上流の `checkAddrSPAligned`)。
-    (c) `Ty.slots : List (Int × IExpr)`: `sp₀ + c` の 8 バイトの値。`Holds` に `read64` が式に合うことを足す。スタックへの
-    ストアは重なるスロットを消して足す、ロードは同じスロットなら値、それ以外は未知。能力へのストアはスタックと
-    交わらないのでスロットは残る (Pre)。(d) `stp`/`ldp` (2 レジスタ)。(e) 辺検査 (`edgeOk`) にスロットの部分型を足し、
-    export と Rust のレコードに slots を出す。-O0 の 4 バイトの局所変数は (c) を幅つきにして扱う。
+- (2) A-6 ストア (済)、A-7 フレーム (済、残りは 3.0 の A-7 の項)。**次: A-8 呼び出し** (再開はここから)。
+  - A-8 の設計 (2026-12-01 に決めた。理由つき):
+    1. 呼び出し先の保証の形: RISC-V の `VerifiedImg.call` は `Reach.frame` (どの Step も書き込み許可外のメモリを
+       変えない) を全命令について示して使う。A64 で同じことをすると上流の `Instr` (100 以上の構成子) 全部の場合分けが
+       要り、試したところ `cases i <;> simp only [A64.InstrOk] at hok` が既定の heartbeats を超えた (上限を上げても
+       内部の whnf が 200000 で止まる。succs_sound の split と同じ現象)。そこで **検査器が示す強い性質 `MeetsF`**
+       (Meets に「書き込み許可外のバイトは不変、権限は MemMono」を足したもの) を呼び出し先の仮定にする。検査済みの
+       関数は `Holds` に `memFrame : ∀ x, ¬ P₀.writable x → s.mem.read8 x = E.s0.mem.read8 x` と
+       `MemMono E.s0.mem s.mem` を足せば各規則 (ストアは許可内にしか書かない) で保たれ、`check_sound` から `MeetsF` が出る。
+       extern/unsafe の呼び出し先は `MeetsF` を仮定 (仕様) とする。代案 (Step 全体の frame 補題) は、heartbeats の問題を
+       命令ごとの補題に分けて解けたら戻す。
+    2. 領域: 呼び出し元の定理は自分の領域と呼び出し先の領域の和 D で述べ (RISC-V と同じ `Dg ⊆ D`)、`Reach.bind`
+       (Dg での Exec を D の Reach に埋める) を `Core` に ISA 非依存で書く。戻り先 (pc+4) は呼び出し先の領域外であることを
+       検査する (Entry の条件)。
+    3. 規則 `bl off`: 呼び出し先を `f.callees` (入口と Sig) から引き、Sig の変数を RISC-V と同じヒューリスティックで
+       具体化、pre・inRegs・借用 (呼び出し元の能力に含まれる、mode が合う)・スタック (`stack_g ≤ stack_f + (sp − sp₀)`、
+       16 ∣ sp) を entail。戻った後: x19–x29 と sp は同じ、out レジスタは post の新変数、それ以外とフラグは未知、
+       スロットは呼び出し先のスタック (sp より下) と交わらないもの (オフセット ≥ sp − sp₀) だけ残す。x16/x17/x18 は未知
+       (B-15)。能力のフィールドなし (`fieldless`) を要求 (呼び出し先が書いても有効性が崩れない)。
+    4. take/give/partial は 3 の後 (RISC-V の所有権移動の規則を A64 の Holds に載せる)。
+  - その後: A-9 入れ子ループ (`Core.Rank` を区間の入れ子に)、A-10 間接分岐 (`br` とジャンプ表)、
+    -O0 ループ (inv のスロット構文、4 バイトスロット、`cset`/`csel`)。
 - (3) D-19〜22 と E (ツールと試験の同等化): 一部済 (3.4)。残り: `with` ヒント、D-21 実行試験器 (上流の Lean 評価器を
   実行器に使う方針)、E-23 のカテゴリ、E-24 の追加、E-26。
 - (4) C 等価性 (設計 9: `Rel/` の AArch64 版、`Core.Run`/`Core.PartialEquiv`、ISA ごとの 1 命令記号実行と健全性、
@@ -482,7 +495,7 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 
 ## 3.3 再開の手順 (セッションが切れたらここから)
 
-- ブランチ `support-arm` (main から 32 コミット先行、未 push)。作業ツリーは clean (`.kiro/` は未追跡のまま)。
+- ブランチ `support-arm` (main から 37 コミット先行、未 push)。作業ツリーは clean (`.kiro/` は未追跡のまま)。
 - 確認コマンド:
   - `(cd lean && lake build)` (既定ターゲット。AArch64 部分は `NoCompiler.A64.*`, `Core.*`, `TypedTests.A64Sum`)
   - `CARGO_BUILD_JOBS=4 cargo test --release -p nocompiler-typed` (`corpus.rs` が `tests/typed/corpus/a64/` も検査、
