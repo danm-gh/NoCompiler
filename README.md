@@ -51,16 +51,8 @@ sum:
 curl -fsSL https://raw.githubusercontent.com/h5i-dev/NoCompiler/main/install.sh | sh
 ```
 
-This installs the binary into `~/.local/bin`, and the Lean project the proofs are
-checked against, already built, into `~/.local/share/nocompiler/<version>/lean`, where
-the binary finds it. If Lean is missing it also installs
-[elan](https://github.com/leanprover/elan), which fetches the Lean version the project
-pins. `sh -s -- --help` lists the options: `--no-lean` for the binary alone (enough
-for `safe check` and the binary analysis toolkit), `--build-lean` to build the Lean
-project locally rather than trust prebuilt `.olean` files.
-
-The Lean-backed commands (`safe prove`, `equiv`, `verify`) also need `clang` and
-`ld.lld` (LLVM) on `PATH`, to assemble and link the RISC-V code.
+This installs the binary into `~/.local/bin`, and the Lean project the proofs are checked against, already built, into `~/.local/share/nocompiler/<version>/lean`, where
+the binary finds it. The Lean-backed commands (`safe prove`, `equiv`, `verify`) also need `clang` and `ld.lld` (LLVM) on `PATH`, to assemble and link the RISC-V code.
 
 With Cargo, the binary comes from crates.io and the Lean project from the installer:
 
