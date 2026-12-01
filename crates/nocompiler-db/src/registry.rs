@@ -443,7 +443,9 @@ mod tests {
             registry.read("parser").unwrap().binary.path,
             // canonical, as the import stores it: on macOS the temp directory
             // is under /var, a symlink to /private/var
-            fs::canonicalize(base.join("binary")).unwrap().to_string_lossy()
+            fs::canonicalize(base.join("binary"))
+                .unwrap()
+                .to_string_lossy()
         );
         assert_eq!(
             Store::new(work::beside(&saved)).list().unwrap()[0].id,
