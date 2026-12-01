@@ -79,12 +79,6 @@ nocompiler decompile <binary> <symbol|address|all>
 nocompiler diff /bin/true /bin/false
 ```
 
-### 1.2 Memory Safety Verification
-
-NoCompiler provides two checkers for verifying the memory safety of typed RISC-V assembly: a fast Rust checker and a formally verified Lean checker. See the [paper](https://nocompiler.dev/paper/nocompiler-memory-paper.pdf) for details.
-
-NoCompiler provides a formally verified relational checker for verifying the functional equivalence of machine-code implementations, enabling AI-driven binary optimization. See the [paper](https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf) for details.
-
 ## 2. Benchmarks
 
 **Memory Safety Verification:** We evaluate NoCompiler on compiler-generated machine code from `musl` libc, verifying memory safety without modifying the original machine instructions.
@@ -105,7 +99,7 @@ NoCompiler provides a formally verified relational checker for verifying the fun
 
 If you find NoCompiler useful in your research, please cite:
 
-1. Typed Assembly & Memory Safety
+1. Typed Assembly & Memory Safety: [paper](https://nocompiler.dev/paper/nocompiler-memory-paper.pdf)
 
 ```bibtex
 @misc{takahashi2026nocompiler_memory,
@@ -117,7 +111,7 @@ If you find NoCompiler useful in your research, please cite:
 }
 ```
 
-2. Machine-Code Equivalence & AI-Driven Binary Optimization
+2. Machine-Code Equivalence & AI-Driven Binary Optimization: [paper](https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf)
 
 ```bibtex
 @misc{takahashi2026nocompiler_equivalence,
