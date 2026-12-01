@@ -91,43 +91,13 @@ nocompiler diff /bin/true /bin/false
 
 ## 2. Benchmarks
 
-### 2.1. Memory Safety Verification
-
-We evaluate NoCompiler on compiler-generated machine code from musl libc, verifying memory safety without modifying the original machine instructions.
+**Memory Safety Verification:** We evaluate NoCompiler on compiler-generated machine code from `musl` libc, verifying memory safety without modifying the original machine instructions.
 
 <p align="center"><img src="media/bench-memory-safety.gif" alt="musl libc: Rust checker verifies 23/29 functions, Lean checker 8/29" width="800"></p>
 
-<details><summary>Table</summary>
-
-| Benchmark | Result |
-|---|---:|
-| musl libc (Rust checker) | 23 / 29 functions |
-| musl libc (formally verified Lean checker) | 8 / 29 functions |
-| Median checking time (Rust checker) | 0.4 ms/function |
-| Machine instructions modified | 0 |
-
-</details>
-
-### 2.2. Machine-Code Equivalence & AI-Driven Binary Optimization
-
-NoCompiler successfully verifies 42 function pairs across Clang optimization levels and enables formally verified AI-driven binary optimization.
+**Machine-Code Equivalence & AI-Driven Binary Optimization:** NoCompiler successfully verifies 42 function pairs across Clang optimization levels and enables formally verified AI-driven binary optimization.
 
 <p align="center"><img src="media/bench-equivalence.gif" alt="Estimated cycles relative to Clang 15 -O3 for six functions; AI-generated rewrites are up to 62% faster and proved equivalent in Lean 4" width="800"></p>
-
-<details><summary>Table</summary>
-
-| Function | Clang 15 `-O3` | Clang 23 (tuned) | Sonnet 5.5 | gpt-6.2-sol |
-|---|---:|---:|---:|---:|
-| TFLM `MultiplyByQuantizedMultiplier` | 20 | 18 | 12 (-40%) | **11 (-45%)** |
-| TFLM `RoundingDivideByPOT` | 7 | 7 | **5 (-29%)** | **5 (-29%)** |
-| libfixmath `fix16_mul` | 9 | 9 | 8 (-11%) | **7 (-22%)** |
-| libfixmath `fix16_sadd` | 8 | 7 | 4 (-50%) | **3 (-62%)** |
-| libfixmath `fix16_lerp16` | 9 | 8 | 7 (-22%) | **5 (-44%)** |
-| ESP-DSP `dsps_dp_s8_ansi` | 585 | 404 | 424 (-28%) | **377 (-36%)** |
-
-</details>
-
-*Estimated cycles on SiFive U74 using `llvm-mca`. Reductions are relative to Clang 15 `-O3`. All AI-generated rewrites are proved functionally equivalent in Lean 4 under their respective preconditions.*
 
 ## 3. Trust
 
