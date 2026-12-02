@@ -207,6 +207,25 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
                 );
                 return ExitCode::from(1);
             }
+            // an external callee's domain is its symbol's size: unknown, no theorem
+            let defined = |c: &str| {
+                rep.funcs
+                    .iter()
+                    .any(|g| g.name == c && g.kind == crate::syntax::FnKind::Safe)
+            };
+            if let Some(c) = f.callees.iter().find(|c| {
+                !defined(c)
+                    && !sizes
+                        .as_ref()
+                        .and_then(|z| z.get(c.as_str()))
+                        .is_some_and(|n| *n > 0)
+            }) {
+                println!(
+                    "prove: not proved: {} calls {c}, whose size in the image is unknown (its code range is the external's domain)",
+                    f.name
+                );
+                return ExitCode::from(1);
+            }
         }
     }
     let stem = std::path::Path::new(file)

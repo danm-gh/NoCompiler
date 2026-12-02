@@ -539,6 +539,26 @@ Rust:
     死んだ変数の事実も残ること。対策は 4 章 (事実の削減を強める)。
     他の受理 17 関数は `--certs` で全部 Lean の証明が通った (各 1〜10 秒、0.6〜1.7 GB、表は docs/typed/musl-trial-a64.md)。
 
+- 2026-12-02: **信頼基盤の独立レビュー (.kiro/review-a64-trusted-base.md) の型検査側の指摘を修正**。
+  指示: 信頼基盤の変更は最小にして理由を書く。
+  - M3 (外部呼び出し先の領域): export.rs が記号サイズ不明のとき `[(a, 4)]` にしていた。領域が実際より短いと
+    `Lib.Ok` が偽 (戻る前に領域を出る) になり、`hE` を仮定する定理が空虚に真になる。サイズ不明 (または 0) の外部は
+    `program_order` で使えないものとし、その呼び出し元の定理は書かない。`--prove` は「サイズ不明」と報告して止める。
+    trust.md に「各エントリの領域は呼び出し先のコード範囲そのものでなければならない」と書いた。
+  - M4 (コード像とメモリ): `Step` は像 `c` から命令を取り、メモリからは取らない。呼び出し元がテキストに重なる書き込み
+    範囲を貸すと、結果は古い命令を述べる。RISC-V の `Protected` に当たる `A64.Protected c P` (P で書ける byte は
+    像に無い) を `VerifiedImg`/`VerifiedImgF`/`VerifiedImgFP` の仮定に足した。理由: Entry にも Mapped にも `c` が無く、
+    VerifiedImg* は `c` を持つので、そこが最小の変更。証明ではまだ使わない (呼び出し先の分は `P_g ≤ P_f` から
+    導く: `CalleeRun.reach`/`reachP`、`call_sound`、`tail_sound`、`point_sound` に引数を通した)。`Code.Loaded` 相当は未。
+  - m1: Machine.lean 冒頭のコメントが ldp/stp を範囲外としていた。直した。
+  - m2/m3: Spec.lean 冒頭と trust.md に環境の前提 (単一スレッド、シグナルなし、他の書き手なし: エントリ sp 基準の
+    スタックと frame の前提) と「Linux AAPCS64 (x18 は一時レジスタ。Android/Fuchsia/Windows/Darwin では対象外)」。
+  - m4: trust.md の「partial に意味がない」を RISC-V に限定。
+  - m5: SVC は step を持たないので Done に exit の分岐が無いことを trust.md に。`A64.exec` の SVC ハンドラを `id` から
+    上流の fail-closed な `noSyscalls` に (理由: profile に SVC が入っても黙って続かない。今は到達しない)。
+  - equiv 側の指摘 (M1, M2, m6, m7) は equiv ワーカーの担当なので触っていない。Machine.lean/Spec.lean は equiv-wt と
+    共有なので、この変更はマージ時に向こうの証明 (VerifiedImg の引数) に影響する。
+
 ### 3.0 監査メモ (`.kiro/arm-audit-vs-riscv.md`) の事実確認 (2026-12-01)
 
 サイズ (A64 2535 行, Core 223, Typed 14840, Rel 10203, Rust a64 2494, check.rs 1040 対 4134) は正しい。誤り・古い項目:

@@ -12,10 +12,16 @@ RISC-V, and nothing else:
 
 * the instruction comes from the code image (`Code`, the `.text` words), not from memory;
 * every load and store lies in the permission `P` (`InstrOk`), byte by byte;
-* only the instructions `InstrOk` lists step at all. Every other instruction (SIMD and FP,
-  pairs, atomics, exclusives, system registers, barriers, hints, SVC, BRK, UDF) has no step,
+* only the instructions `InstrOk` lists step at all: loads and stores of general registers
+  (`ldr`/`str` forms, the pairs `ldp`/`stp`/`ldpsw`) and the data-processing and branch
+  instructions `access` calls `pure`. Every other instruction (SIMD and FP, atomics,
+  exclusives, `ldr` literal, system registers, barriers, hints, SVC, BRK, UDF) has no step,
   so a run that would reach one is not a run any result is about. The list grows with the
   checker, each addition with its access condition;
+* SVC has no step, so the results have no exit or system-call branch (RISC-V's `Done` has
+  `onExit`): a function that makes a system call gets no result. `exec` still hands upstream
+  the fail-closed handler `noSyscalls`, so a profile that ever lets SVC step faults rather
+  than continuing as if nothing happened;
 * a step that ends in an exception (a permission or alignment fault: upstream sets `status`)
   is not a step: a result proves that no fault happens.
 
@@ -73,8 +79,10 @@ def InstrOk (P : Perm) (i : Arm64.Instr) (s : Arm64.State) : Prop :=
   | .rd a n => P.canRead a n
   | .wr a n => P.canWrite a n
 
-/-- Execute one instruction. SVC is outside the profile, so the handler is never consulted. -/
-def exec (i : Arm64.Instr) (s : Arm64.State) : Arm64.State := Arm64.execInstWithSvc id i s
+/-- Execute one instruction. SVC is outside the profile, so the handler is never consulted; it
+    is upstream's fail-closed `noSyscalls` all the same. -/
+def exec (i : Arm64.Instr) (s : Arm64.State) : Arm64.State :=
+  Arm64.execInstWithSvc Arm64.noSyscalls i s
 
 /-- What proofs step through: an instruction of the image, its accesses within `P`, and no
     exception. -/

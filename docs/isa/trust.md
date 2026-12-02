@@ -47,15 +47,21 @@ external callees (the module's `ext`) meet their signatures with the frame. What
 | Instruction decoding and semantics | `lean/Arm64/Trusted/ISA/{Syntax,Decode,Memory,State,Float,Eval}.lean`: six files of google-deepmind/code-verification at a pinned commit, unmodified (`scripts/arm64/check-vendor.sh`) | Upstream's: a kernel-checked decode/encode round trip and differential tests against LLVM, Unicorn and the Sail Armv9.4-A model (upstream `Arm64/TESTING.md`). Not re-run here. |
 | The step relation | `lean/NoCompiler/A64/Machine.lean` (`Step`, `InstrOk`, `access`) | By reading: the instruction comes from the image, its accesses (`access`: the bytes a load reads or a store writes) lie in the permission, only listed instructions step, and a step that raises an exception is not a step. |
 | The definitions a result is stated with | `lean/NoCompiler/Core/Reach.lean` (`Reach`, `Exec`), `lean/NoCompiler/A64/Spec.lean` (`Spec`, `Entry`, `Preserved` for AAPCS64, `Mapped`, `VerifiedImg`, `Frame`, `VerifiedImgF`), `lean/NoCompiler/A64/Sem.lean` (`MeetsF`, `MeetsFP`, `MeetsFA`), `Core.ReachP`/`Core.ExecP`, `VerifiedImgFP`, `Lib.Ok` (`Sound/Prog.lean`) | By reading. |
-| That the external callees meet their signatures with the frame | `hE : Lib.Ok code T ext` in a program's theorem | An assumption about the functions declared by signature only (`unsafe`/`extern`). |
+| That the external callees meet their signatures with the frame | `hE : Lib.Ok code T ext` in a program's theorem | An assumption about the functions declared by signature only (`unsafe`/`extern`). Each entry's domain must be exactly the callee's code range in the image: a range that is too short makes `Lib.Ok` false (the run leaves the domain before it returns) and the theorem vacuous, one too long puts other code in it. The exporter takes the range from the ELF symbol's size and writes no theorem for a caller of an external whose size is unknown (it used to fall back to 4 bytes). |
 | The meaning of a signature | `lean/NoCompiler/A64/Sem.lean`, with `Typed/Lang.lean` and `Typed/Sem.lean`'s capabilities | By reading: the RISC-V meaning, registers read through `A64.reg`. |
 | That the memory a function may touch is mapped with the needed hardware permission | `Mapped`, a hypothesis of `VerifiedImg` | An assumption about the loader and the caller. |
+| That nothing the function may write lies in the code image | `Protected c P`, a hypothesis of `VerifiedImg`/`VerifiedImgF`/`VerifiedImgFP` (RISC-V's `Protected`) | An assumption about the loader and the caller (W^X). `Step` fetches from the image `c`, not from memory; without this hypothesis a caller could lend a writable range over the text and the result would describe the old instructions. No proof uses it yet; a callee's is derived from the caller's (`P_g ≤ P_f`). |
+| The environment | none (assumed) | One thread, no signal handlers, no other writer of the memory a function holds, no MMIO. These make the stack relative to the entry sp (`Spec.stackRegion`: a function may use `[sp₀ − stack, sp₀)` whatever its current sp; AAPCS64 has no red zone, so this is only sound without signals) and the run's memory frame meaningful. The calling convention is Linux AAPCS64: x16, x17, x18, x30 and the flags are not preserved (on Android, Fuchsia, Windows and Darwin x18 is a platform register; the results say nothing about it there). |
 
 Not trusted: the AArch64 checker and its proofs (`lean/NoCompiler/A64/Check.lean`, `Sound/*`;
 `A64.Fn.check_sound`), the Rust AArch64 checker (`crates/nocompiler-typed/src/a64`).
 
 Known gaps: no adequacy theorem relating `A64.Step` to upstream's `Step` from memory (the
-counterpart of `VerifiedImg.hw`); no environment model (SVC, exceptions, interrupts, MMIO) yet.
+counterpart of `VerifiedImg.hw`; there is no `Code.Loaded` counterpart, only `Protected`); no
+environment model (SVC, exceptions, interrupts, MMIO) yet. SVC has no step, so unlike RISC-V's
+`Done` there is no exit or system-call branch: a function that makes a system call gets no
+result. `A64.exec` hands upstream the fail-closed SVC handler `noSyscalls` (it was `id`; never
+reached either way, since SVC does not step).
 
 ## Not trusted
 
@@ -77,4 +83,5 @@ counterpart of `VerifiedImg.hw`); no environment model (SVC, exceptions, interru
   argument. Both gaps close when the Lean checker and its soundness theorem land.
 - The link between the ELF file and the process image is an assumption, `Code.Loaded`.
 - The semantics are tested against the Sail model, not proved equal to it.
-- `partial` functions have no meaning yet. Only the total version of ⟦σ⟧ is defined.
+- RISC-V: `partial` functions have no meaning yet. Only the total version of ⟦σ⟧ is defined.
+  (AArch64 has it: `MeetsFP`/`MeetsFA`.)
