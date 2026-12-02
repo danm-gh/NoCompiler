@@ -19,18 +19,18 @@ expect_failure() {
     fi
 }
 
-expect_failure cargo nocompiler check "${buffer[@]}" "${scans[@]}" \
+expect_failure nocompiler compile --prove "${buffer[@]}" "${scans[@]}" \
     --no-infer-loops --artifacts "$artifacts/baseline"
-cargo nocompiler check "${buffer[@]}" "${scans[@]}" --artifacts "$artifacts/scans"
-cargo nocompiler check "${buffer[@]}" --function buffer_ops::stack_word \
+nocompiler compile --prove "${buffer[@]}" "${scans[@]}" --artifacts "$artifacts/scans"
+nocompiler compile --prove "${buffer[@]}" --function buffer_ops::stack_word \
     --function buffer_ops::stack_byte --function buffer_ops::stack_call --artifacts "$artifacts/stack"
-expect_failure cargo nocompiler check "${buffer[@]}" --function buffer_ops::sum_shifted \
+expect_failure nocompiler compile --prove "${buffer[@]}" --function buffer_ops::sum_shifted \
     --artifacts "$artifacts/shifted"
 memchr=(--manifest-path examples/rust-typed/fixtures/memchr_probe/Cargo.toml
         --bin memchr_probe --function memchr_probe::find)
-expect_failure cargo nocompiler check "${memchr[@]}" \
+expect_failure nocompiler compile --prove "${memchr[@]}" \
     --no-infer-loops --artifacts "$artifacts/memchr-baseline"
-cargo nocompiler check "${memchr[@]}" --artifacts "$artifacts/memchr"
+nocompiler compile --prove "${memchr[@]}" --artifacts "$artifacts/memchr"
 
 python3 - "$artifacts" <<'PY'
 import json
@@ -78,7 +78,7 @@ assert memchr_assembly.count("#: inv [") == 5
 assert "#: join [tail" in memchr_assembly
 PY
 
-cargo nocompiler check "${buffer[@]}" --no-mir-hints \
+nocompiler compile --prove "${buffer[@]}" --no-mir-hints \
     --function buffer_ops::advance_by_one_or_two --artifacts "$artifacts/multi-latch"
 jq -e '.functions["buffer_ops::advance_by_one_or_two"].status == "proved"' \
     "$artifacts/multi-latch/report.json"

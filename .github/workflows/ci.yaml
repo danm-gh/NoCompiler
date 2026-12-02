@@ -264,7 +264,7 @@ jobs:
           if [ "$EVENT" != pull_request ] || [ "$FULL_LABEL" = true ]; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"; echo "full=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          if git diff --name-only "$BASE"...HEAD | grep -qE '^(crates/(cargo-nocompiler|nocompiler-typed|nocompiler-format|nocompiler-rel|nocompiler-cli)/|lean/|scripts/(ci/typed-|rust-typed-trial/|clang-typed-trial/|compile/)|examples/|benchmarks/rust/probes/|tests/typed/|Cargo\.lock$|\.github/workflows/ci\.yaml$)'; then
+          if git diff --name-only "$BASE"...HEAD | grep -qE '^(crates/(nocompiler-frontend|nocompiler-typed|nocompiler-format|nocompiler-rel|nocompiler-cli)/|lean/|scripts/(ci/typed-|rust-typed-trial/|clang-typed-trial/|compile/)|examples/|benchmarks/rust/probes/|tests/typed/|Cargo\.lock$|\.github/workflows/ci\.yaml$)'; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"
@@ -292,7 +292,7 @@ jobs:
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Build the Rust frontend and checkers
         run: |
-          cargo build --locked --release -p cargo-nocompiler -p nocompiler-typed -p nocompiler-cli
+          cargo build --locked --release -p nocompiler-typed -p nocompiler-cli
           (cd lean && lake build NoCompiler)
           for tool in cargo clang jq lake ld.lld llvm-symbolizer python3 rg rustc z3; do
             if ! command -v "$tool"; then
@@ -335,7 +335,7 @@ jobs:
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Build the Rust frontend and checkers
         run: |
-          cargo build --locked --release -p cargo-nocompiler -p nocompiler-typed -p nocompiler-cli
+          cargo build --locked --release -p nocompiler-typed -p nocompiler-cli
           (cd lean && lake build NoCompiler)
           for tool in cargo clang jq lake ld.lld llvm-symbolizer python3 rg rustc z3; do
             if ! command -v "$tool"; then

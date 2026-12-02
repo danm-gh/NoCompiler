@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 artifacts=$(mktemp -d)
 echo "MIR callee summaries: $artifacts"
-target/release/cargo-nocompiler check \
+target/release/nocompiler compile --prove \
     --manifest-path examples/rust-typed/fixtures/buffer_ops/Cargo.toml --bin buffer_ops \
     --function buffer_ops::reset_and_get_relay --function buffer_ops::reset_and_get \
     --function buffer_ops::clear --artifacts "$artifacts/check"

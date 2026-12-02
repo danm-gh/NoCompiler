@@ -74,23 +74,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cargo-nocompiler"
-version = "0.1.2"
-dependencies = [
- "clap",
- "libloading",
- "nocompiler-format",
- "nocompiler-typed",
- "nocompiler-types",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "sha2",
- "syn 2.0.119",
- "tempfile",
-]
-
-[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -391,6 +374,7 @@ dependencies = [
  "nocompiler-decomp",
  "nocompiler-diff",
  "nocompiler-format",
+ "nocompiler-frontend",
  "nocompiler-ir",
  "nocompiler-rel",
  "nocompiler-typed",
@@ -456,6 +440,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "nocompiler-frontend"
+version = "0.1.2"
+dependencies = [
+ "clap",
+ "libloading",
+ "nocompiler-format",
+ "nocompiler-typed",
+ "nocompiler-types",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "nocompiler-ir"
 version = "0.1.2"
 dependencies = [
@@ -475,6 +475,18 @@ dependencies = [
  "nocompiler-rv",
  "nocompiler-typed",
  "serde_json",
+]
+
+[[package]]
+name = "nocompiler-rust-bench-tools"
+version = "0.1.2"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
+ "sha2",
+ "syn 2.0.119",
+ "tempfile",
 ]
 
 [[package]]

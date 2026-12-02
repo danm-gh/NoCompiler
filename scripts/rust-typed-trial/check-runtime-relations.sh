@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 artifacts=$(mktemp -d)
 echo "Runtime relation artifacts: $artifacts"
-check=(target/release/cargo-nocompiler check
+check=(target/release/nocompiler compile --prove
     --manifest-path examples/rust-typed/fixtures/buffer_ops/Cargo.toml --bin buffer_ops)
 "${check[@]}" --llvm-hints --function buffer_ops::repeat_store \
     --function buffer_ops::choose_many_suffixes --function buffer_ops::choose_inconsistent_suffix --function buffer_ops::trim_many_suffixes --function buffer_ops::repeat_two_stores --function buffer_ops::repeat_nested_stores \

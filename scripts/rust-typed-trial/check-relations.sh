@@ -7,14 +7,14 @@ artifacts=$(mktemp -d)
 echo "Relational inference artifacts: $artifacts"
 buffer=(--manifest-path examples/rust-typed/fixtures/buffer_ops/Cargo.toml --bin buffer_ops)
 
-cargo nocompiler check "${buffer[@]}" --function buffer_ops::sum_after_prefix \
+nocompiler compile --prove "${buffer[@]}" --function buffer_ops::sum_after_prefix \
     --function buffer_ops::read_pair_raw --function buffer_ops::read_pair_offset \
     --function buffer_ops::read_pair_slice \
     --function buffer_ops::read_pair_stack --function buffer_ops::write_raw \
     --function buffer_ops::write_slice --artifacts "$artifacts/positive"
 
 status=0
-cargo nocompiler check "${buffer[@]}" --function buffer_ops::read_pair_raw \
+nocompiler compile --prove "${buffer[@]}" --function buffer_ops::read_pair_raw \
     --function buffer_ops::read_pair_short --artifacts "$artifacts/negative" || status=$?
 if [ "$status" -ne 1 ]; then
     echo "Expected a verification failure, got status $status" >&2
@@ -46,7 +46,7 @@ assert negative["buffer_ops::read_pair_raw"]["status"] == "proved"
 assert negative["buffer_ops::read_pair_short"]["error"]["rule"] == "call-cap"
 PY
 
-cargo nocompiler check "${buffer[@]}" --function buffer_ops::read_through_join_copy \
+nocompiler compile --prove "${buffer[@]}" --function buffer_ops::read_through_join_copy \
     --artifacts "$artifacts/copy-join"
 jq -e '.functions["buffer_ops::read_through_join_copy"].status == "proved"' \
     "$artifacts/copy-join/report.json"

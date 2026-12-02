@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 artifacts=$(mktemp -d)
 echo "LLVM affine SSA proof artifacts: $artifacts"
-check=(target/release/cargo-nocompiler check
+check=(target/release/nocompiler compile --prove
     --manifest-path examples/rust-typed/fixtures/buffer_ops/Cargo.toml --bin buffer_ops
     --no-mir-hints --function buffer_ops::affine_result --function buffer_ops::read_affine_result
     --function buffer_ops::affine_spilled_result --function buffer_ops::affine_spilled_across_join
@@ -34,7 +34,7 @@ jq -e '.functions | any(to_entries[];
     (.key | endswith("affine_spilled_result")) and
     any(.value.llvm_affine_locations[]; .entry_sp_offset == -8 and (.values | length) > 0))'     "$artifacts/hints/contracts.json"
 
-target/release/cargo-nocompiler check \
+target/release/nocompiler compile --prove \
     --manifest-path examples/rust-typed/fixtures/buffer_ops/Cargo.toml --bin buffer_ops \
     --llvm-hints --no-mir-hints --function buffer_ops::spill_into_output \
     --artifacts "$artifacts/void-pointer"

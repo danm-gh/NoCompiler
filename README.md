@@ -82,8 +82,8 @@ Lean-backed commands (`safe prove`, `equiv`, `verify`) require `clang` and `ld.l
 ```sh
 ########## From Source Code (RV64) ######################
 # Build C, C++ or Rust for RV64, generate the annotations and type-check the linked code;
-# --prove adds the Lean proof. Needs the frontend (cargo build --release -p cargo-nocompiler)
-# and the toolchain in examples/rust-typed/README.md. Output: out/verified.elf,
+# --prove adds the Lean proof. C and C++ need clang with the RISC-V target; Rust needs the
+# nightly toolchain in examples/rust-typed/README.md. Output: out/verified.elf,
 # out/annotated.s (re-check with `nocompiler safe check`), out/report.json.
 nocompiler compile examples/sum.c --function sum -o out/
 nocompiler compile --manifest-path examples/rust-typed/fixtures/word_ops/Cargo.toml \

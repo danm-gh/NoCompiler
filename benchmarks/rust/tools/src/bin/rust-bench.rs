@@ -19,6 +19,7 @@ struct Args {
     manifest: PathBuf,
     #[arg(long)]
     artifacts: PathBuf,
+    /// The `nocompiler` binary (default: the one next to this tool).
     #[arg(long)]
     checker: Option<PathBuf>,
     #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u64).range(1..=32))]
@@ -29,7 +30,7 @@ struct Args {
     no_mir_hints: bool,
     #[arg(long)]
     llvm_hints: bool,
-    /// Infer struct length invariants (passed to `cargo nocompiler check`).
+    /// Infer struct length invariants (passed to `nocompiler compile`).
     #[arg(long)]
     infer_type_invariants: bool,
     #[arg(long, default_value = "release")]
@@ -88,7 +89,8 @@ fn measure(run: &Run, root: &Path, base: &Path, checker: &Path, args: &Args) -> 
         .args(["--kill-after=5s", &format!("{}s", args.timeout_secs)])
         .arg(checker)
         .args([
-            "check",
+            "compile",
+            "--prove",
             "--locked",
             "--allow-assumptions",
             "--manifest-path",
@@ -213,7 +215,7 @@ fn run(args: Args) -> Result<bool> {
     let checker = match &args.checker {
         Some(path) => path.canonicalize()?,
         None => std::env::current_exe()?
-            .with_file_name("cargo-nocompiler")
+            .with_file_name("nocompiler")
             .canonicalize()?,
     };
     fs::create_dir(&args.artifacts)?;

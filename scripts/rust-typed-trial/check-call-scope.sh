@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.."
 artifacts=$(mktemp -d)
 echo "Call scope artifacts: $artifacts"
 status=0
-target/release/cargo-nocompiler check \
+target/release/nocompiler compile --prove \
     --manifest-path examples/rust-typed/fixtures/buffer_ops/Cargo.toml --bin buffer_ops \
     --function buffer_ops::clear --function buffer_ops::reset_and_read \
     --function buffer_ops::invoke_runtime_target --artifacts "$artifacts/check" || status=$?

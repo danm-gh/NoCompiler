@@ -41,8 +41,8 @@ work.
 ## Compiler-driven annotation with Cargo
 
 `nocompiler compile --bin` builds a Cargo binary, captures argument and return layouts during
-compilation, generates entry contracts, and checks the resulting linked RV64 ELF. It runs the
-source frontend in `crates/cargo-nocompiler`, so both binaries must be built.
+compilation, generates entry contracts, and checks the resulting linked RV64 ELF (the source
+frontend, `crates/nocompiler-frontend`).
 It supports a selected binary and named functions or compiled instances.
 Supported inputs include integers passed in one register, thin raw pointers,
 references to integers and integer arrays, and slices of those element types.
@@ -57,7 +57,7 @@ and make `llvm-symbolizer` available on your PATH. Then build the command:
 ```sh
 rustup toolchain install nightly-2026-09-17 --component rustc-dev,llvm-tools
 rustup target add --toolchain nightly-2026-09-17 riscv64imac-unknown-none-elf
-cargo build --release -p cargo-nocompiler -p nocompiler-cli
+cargo build --release -p nocompiler-cli
 export PATH="$PWD/target/release:$PATH"
 
 nocompiler compile \
@@ -68,11 +68,9 @@ nocompiler compile \
     -o /tmp/buffer_ops --prove
 ```
 
-Without `--prove` the command stops after the type check, which takes seconds.
-`cargo nocompiler check` with the same flags (and `--artifacts DIR` for the directory) is
-the Cargo spelling of `nocompiler compile --bin ... --prove`; see
-[docs/typed/frontend.md](../../docs/typed/frontend.md) for the output directory, the
-stdout format and the differences of the alias.
+Without `--prove` the command stops after the type check, which takes seconds. See
+[docs/typed/frontend.md](../../docs/typed/frontend.md) for the output directory and the stdout
+format.
 
 The subcommand uses a release verification build. It disables compressed
 instructions, linker relaxation, and LTO for the selected binary. It enables

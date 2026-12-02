@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 artifacts=$(mktemp -d)
 echo "Compiler hint artifacts: $artifacts"
-check=(target/release/cargo-nocompiler check
+check=(target/release/nocompiler compile --prove
     --manifest-path examples/rust-typed/fixtures/buffer_ops/Cargo.toml --bin buffer_ops
     --function buffer_ops::choose_suffix --function buffer_ops::bounded_word
     --function buffer_ops::bounded_read --function buffer_ops::fixed_store
@@ -34,7 +34,7 @@ if rg -q 'view_ptr|llvm_result' "$artifacts/baseline/annotated.s"; then
     exit 1
 fi
 
-target/release/cargo-nocompiler check \
+target/release/nocompiler compile --prove \
     --manifest-path examples/rust-typed/fixtures/buffer_ops/Cargo.toml --bin buffer_ops \
     --no-mir-hints --function buffer_ops::stack_after_register_setup \
     --artifacts "$artifacts/delayed-frame"
@@ -53,7 +53,7 @@ awk '
 
 # LLVM infers the word range of a little-endian u32 read; the checker keeps it through the
 # or of shifted bytes (I43), so the LLVM candidate is the checked contract.
-byteorder=(target/release/cargo-nocompiler check --locked
+byteorder=(target/release/nocompiler compile --prove --locked
     --manifest-path benchmarks/rust/probes/Cargo.toml --bin rust100_probe
     --function rust100_probe::read_u32 --llvm-hints)
 "${byteorder[@]}" --artifacts "$artifacts/llvm-result-kept"
@@ -63,7 +63,7 @@ jq -e '.["rust100_probe::read_u32"] | test("out a0: u64\\(llvm_result\\) where 0
     "$artifacts/llvm-result-kept/entry-contracts.json"
 
 # A candidate the checker cannot keep falls back to the original output contract.
-cast=(target/release/cargo-nocompiler check --locked
+cast=(target/release/nocompiler compile --prove --locked
     --manifest-path benchmarks/rust/probes/Cargo.toml --bin rust100_probe
     --function rust100_probe::cast_u32 --llvm-hints)
 "${cast[@]}" --artifacts "$artifacts/llvm-result-fallback"

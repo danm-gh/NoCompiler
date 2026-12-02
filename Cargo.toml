@@ -7,7 +7,7 @@
 #
 # Toolkit crate boundaries are documented in docs/toolkit/boundaries.md.
 [workspace]
-members = ["crates/*"]
+members = ["crates/*", "benchmarks/rust/tools"]
 resolver = "3"
 
 [workspace.package]
@@ -39,6 +39,7 @@ nocompiler-decomp = { path = "crates/nocompiler-decomp", version = "0.1.2" }
 nocompiler-api = { path = "crates/nocompiler-api", version = "0.1.2" }
 nocompiler-typed = { path = "crates/nocompiler-typed", version = "0.1.2" }
 nocompiler-rel = { path = "crates/nocompiler-rel", version = "0.1.2" }
+nocompiler-frontend = { path = "crates/nocompiler-frontend", version = "0.1.2" }
 nocompiler-rv = { path = "crates/nocompiler-rv", version = "0.1.2" }
 
 # Kept deliberately short. Loaders and decoders are written here rather than

@@ -7,11 +7,11 @@ struct types, compiler metadata, or the accesses of the code; each target's
 `provenance` in `coverage.json` says which. `unchecked_get` indexes without a check
 and must be rejected.
 
-Build the frontend and checkers as for the
+Build nocompiler and the checker as for the
 [Rust integration guide](../../examples/rust-typed/README.md), then run:
 
 ```sh
-cargo build --release -p cargo-nocompiler -p nocompiler-typed
+cargo build --release -p nocompiler-cli -p nocompiler-typed
 python3 benchmarks/c/measure.py --artifacts /var/tmp/c-bench
 ```
 

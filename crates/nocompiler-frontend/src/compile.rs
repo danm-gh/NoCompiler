@@ -1,8 +1,7 @@
 //! `nocompiler compile`: C, C++ and Rust source in, type-checked (or proved) RV64 code out.
 //!
-//! `nocompiler compile ARGS` runs `cargo-nocompiler compile ARGS`, so the command line is
-//! defined here, next to the implementation it shares with `check` and `check-c`
-//! (docs/typed/frontend.md, "One command for source code").
+//! The command line is defined here, next to the implementation (docs/typed/frontend.md,
+//! "One command for source code"); `nocompiler compile ARGS` calls `main` with ARGS.
 use crate::{Args, Frontend, Mode, RustArgs, clang::ClangArgs};
 use clap::{CommandFactory, FromArgMatches, parser::ValueSource};
 use std::{
@@ -55,9 +54,7 @@ that did not reach the checker. With --prove, the `prove:` line of the kernel ch
 
 Exit codes: 0 every requested function checked (with --prove: proved); 1 a function was
 rejected, not checked or not proved; 2 bad usage; 3 bad input (an unreadable source, a failed
-build or a failed checker run).
-
-`cargo nocompiler check --bin ...` is the Cargo spelling of `nocompiler compile --bin ... --prove`.";
+build or a failed checker run).";
 
 #[derive(clap::Parser)]
 #[command(name = "nocompiler compile", about = ABOUT, long_about = LONG_ABOUT)]
@@ -98,7 +95,7 @@ const RUST_ONLY: &[&str] = &[
 const CLANG_ONLY: &[&str] = &["link", "compiler", "include", "define"];
 
 fn command() -> clap::Command {
-    // `check` requires `--bin` and `check-c` requires `--source`; here the input decides.
+    // `Args` makes `--bin` and `--source` required; here the input decides.
     CompileCli::command()
         .mut_arg("bin", |arg| {
             arg.required(false)
@@ -108,11 +105,11 @@ fn command() -> clap::Command {
         })
         .mut_arg("source", |arg| {
             arg.required(false)
-                .help("Same as a FILE argument (the `check-c` spelling)")
+                .help("Same as a FILE argument")
         })
         .mut_arg("artifacts", |arg| arg.help("Same as -o DIR"))
         .mut_arg("checker", |arg| {
-            arg.help("The typed checker (default: `nocompiler-typed`, else `nocompiler safe`, next to the frontend)")
+            arg.help("The typed checker (default: `nocompiler-typed`, else `nocompiler safe`, next to nocompiler)")
         })
         .mut_arg("lean_dir", |arg| arg.help("The Lean project for --prove (default: the checkout's or the installed one)"))
 }
@@ -285,10 +282,7 @@ fn execute(args: Vec<OsString>) -> Result<u8, (u8, String)> {
         cli.clang.source = sources;
         Frontend::Clang(cli.clang)
     };
-    let mode = Mode {
-        prove: cli.prove,
-        compile: true,
-    };
+    let mode = Mode { prove: cli.prove };
     match crate::run(&frontend, &cli.common, &dir, mode) {
         Ok(0) => Ok(exit::OK),
         Ok(1) => Ok(exit::FAILED),
