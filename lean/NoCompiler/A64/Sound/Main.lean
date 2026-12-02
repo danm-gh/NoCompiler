@@ -37,7 +37,7 @@ theorem pcOf_mem {f : Fn} (hst : f.structOk = true) {k : Nat} (hk : k < f.size) 
 def At (f : Fn) (E : Env) (a : Nat × Val) (s : Arm64.State) : Prop :=
   a.1 < f.size ∧ s.pc = f.pcOf a.1 ∧ ∃ S, f.tyAt a.1 = some S ∧ Holds f E S s a.2
 
-def Fn.rk (f : Fn) (a : Nat × Val) : List Nat := Core.rank f.spans f.size a.1 a.2
+def Fn.rk (f : Fn) (a : Nat × Val) : List Nat := Core.rank f.spans f.size (f.pos a.1) a.2
 
 /-- The capabilities are separated (`Sig.Pre`), by identity. -/
 theorem caps_sep {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} {F : TokFp}
@@ -122,7 +122,7 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
         obtain ⟨hk', h'', hfwd, hback⟩ := edgeOk_sound hs hE h' hok'
         have hm := spans_meas hst hlow
         refine .inr ⟨(p.1, IExpr.upd ι' θ), ⟨hk', hpc', S'', hS'', h''⟩, ?_⟩
-        apply Core.rank_lt (spans_before hst) hk hk'
+        apply Core.rank_lt (spans_before hst) (pos_lt hst hk) (pos_lt hst hk')
         · intro K hK hin hin' hlt
           rw [hfwd k rfl K hK hin hin' hlt, hm K hK]
         · intro hle
@@ -144,7 +144,7 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
       obtain ⟨hk', h'', hfwd, hback⟩ := edgeOk_sound hs hE h2 hok'
       have hm := spans_meas hst hlow
       refine .inr ⟨(k + 1, IExpr.upd ι2 θ), ⟨hk', hpc2, S'', hS'', h''⟩, ?_⟩
-      apply Core.rank_lt (spans_before hst) hk hk'
+      apply Core.rank_lt (spans_before hst) (pos_lt hst hk) (pos_lt hst hk')
       · intro K hK hin hin' hlt
         rw [hfwd k rfl K hK hin hin' hlt, hm K hK]
       · intro hle
@@ -162,7 +162,7 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
       obtain ⟨hk', h'', hfwd, hback⟩ := edgeOk_sound hs hE h2 hok'
       have hm := spans_meas hst hlow
       refine .inr ⟨(k + 1, IExpr.upd ι2 θ), ⟨hk', hpc2, S'', hS'', h''⟩, ?_⟩
-      apply Core.rank_lt (spans_before hst) hk hk'
+      apply Core.rank_lt (spans_before hst) (pos_lt hst hk) (pos_lt hst hk')
       · intro K hK hin hin' hlt
         rw [hfwd k rfl K hK hin hin' hlt, hm K hK]
       · intro hle

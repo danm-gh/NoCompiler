@@ -42,6 +42,21 @@ theorem exec_logicalImm_orr (w : RegWidth) (rd : Arm64.Reg) (m : Word) (s : Arm6
   cases w <;> simp [A64.exec, execInstWithSvc, evalLogical, State.writeReg, State.readReg, atWidth,
     State.readReg32, readReg64_xzr]
 
+theorem exec_mvn (rd rm : Arm64.Reg) (s : Arm64.State) :
+    exec (.logicalShift .W64 .ORN rd .xzr rm .LSL 0) s =
+      (s.writeReg64 rd (~~~ s.readReg64 rm)).advancePC := by
+  simp [A64.exec, execInstWithSvc, State.writeReg, State.readReg, evalLogical, shiftVal, shift64,
+    readReg64_xzr]
+
+theorem hasInt_not {ι : Val} {v : Word} {e : IExpr} (h : HasInt ι v e) :
+    HasInt ι (~~~v) ((IExpr.lit (-1)).sub e) := by
+  unfold HasInt at h ⊢
+  rw [BitVec.toNat_not, IExpr.eval_sub, IExpr.eval_lit]
+  have := v.isLt
+  have e1 : ((2 ^ 64 - 1 - v.toNat : Nat) : Int) = 2 ^ 64 - 1 - (v.toNat : Int) := by omega
+  rw [e1]
+  omega
+
 theorem exec_madd (w : RegWidth) (sub : Bool) (rd rn rm ra : Arm64.Reg) (s : Arm64.State) :
     exec (.dataProc3 w (if sub then .MSUB else .MADD) rd rn rm ra) s =
       (s.writeReg64 rd (atWidth w (if sub then s.readReg64 ra - s.readReg64 rn * s.readReg64 rm
@@ -563,6 +578,22 @@ theorem valInfo_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {
             (cong_low (Nat.le_trans hN (wBits_le w)) (readTy_sound h2 he))
         · apply hasInt_toNat; rw [val2_x, hval]
     all_goals simp [valInfo] at hv
+  case logicalShift w op rd0 rn rm sh amt =>
+    cases w <;> cases op <;> cases rn <;> cases sh <;> simp only [valInfo] at hv <;>
+      try cases hv
+    all_goals first
+      | (cases amt with
+          | zero =>
+            simp only at hv
+            cases he : readTy S rm <;> rw [he] at hv
+            · cases hv
+            rename_i e0
+            simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at hv
+            obtain ⟨rfl, rfl, rfl⟩ := hv
+            exact val_lands' C h hpc (by trivial) (exec_mvn _ _ s) 0 0
+              (fun h2 => ⟨by simp, hasInt_not (readTy_sound h2 he)⟩) hs
+          | succ n => simp at hv)
+      | simp at hv
   case adr page rd0 off =>
     simp only [valInfo, Option.some.injEq, Prod.mk.injEq] at hv
     obtain ⟨rfl, rfl, rfl⟩ := hv
