@@ -68,6 +68,14 @@ AArch64 (profile of 2026-12; the decisions behind it are docs/typed/decisions.md
   frame given back (x30, x19–x29, sp at their entry values). `partial` functions (loops without
   `decreases`) may call `partial` ones. `take`/`give` without tokens: a given range must lie in a
   taken one; what a callee takes must come from a writable range the caller took.
+- Tokens and heap units (`borrow Heap`, `take … heap`, `give … heap`): a function that borrows a
+  token or takes a heap unit holds it as an own capability. A call to a callee that borrows one
+  token, takes whole heap units and gives `rw` ranges (malloc, free) lends the token and the units
+  the call names (a unit by its base and length; free's length is the held unit's); the taken
+  units are gone after it (a later access or a second free is rejected), the given ranges are
+  held under their guard (`p ≠ 0 ⇒ …`: usable after `cbz`). A borrowed token must be held at the
+  return. Not yet: a tail call to such a callee (`b free`), giving back a unit that was
+  allocated, borrowing a heap unit.
 - Loops (audit A-9): nested or apart intervals; an `inv` sees the variables of the loops it lies
   inside.
 - SIMD/FP data processing (audit A-11): vector registers are not typed. An instruction that
@@ -88,7 +96,7 @@ AArch64 (profile of 2026-12; the decisions behind it are docs/typed/decisions.md
   (`ldr d8, [sp], #16`, `ldp d9, d8, [sp, #16]`), holds it again. Nothing is annotated: a loop
   head counts the ones its body writes as changed. A return with one changed is rejected
   (`ret-preserved`).
-- Not yet: tokens (`Heap`) and capabilities with fields across calls, computed jumps (`br`),
+- Not yet: capabilities with fields across calls, computed jumps (`br`),
   `ld1`/`st1` of single lanes and the post-index by a register, `ld2`–`ld4`, vector stores to the
   stack other than d registers, system instructions (`svc`). These are rejected with the rule
   that names them (`profile`, `stack-shape`, `mem-bounds`).

@@ -480,9 +480,10 @@ def sub (S : Ty) (θ : Subst) (S' : Ty) : Bool :=
     | some e => f.ent S (.dvd (2 ^ 32) (e.sub (e'.subst θ)))
     | none => false) &&
   S.vdirty.all (S'.vdirty.contains ·) &&
-  -- the target's own capabilities are the source's, none of their variables rebound
+  -- the target's own capabilities: each one of the source's, its footprint inside and its
+  -- validity implied (RISC-V's `capSub`), identities distinct
   decide (S'.own.map (·.id)).Nodup &&
-  S'.own.all (fun c => S.own.contains c && θ.all fun p => !(capVars c.cap).contains p.1)
+  S'.own.all (fun c' => S.own.any fun c => (f.sty S).capSub θ c c')
 
 /-- `edgeOk` along a path that may be taken. -/
 def edgeOk0 (k : Option Nat) (S S' : Ty) (k' : Nat) (θ : Subst) : Bool :=
@@ -1084,10 +1085,27 @@ def calleeOk (g : Sig) : Bool :=
 /-- The value of the callee's parameter `y`: the register its `in` clause types by `y` alone, or
     the constant its entry constraint fixes `y` to. (Untrusted: the rule checks the entry
     conditions under the result.) -/
-def callArg (S : Ty) (g : Sig) (y : Var) : Option IExpr :=
+def callArg0 (S : Ty) (g : Sig) (y : Var) : Option IExpr :=
   match g.inRegs.find? (fun p => p.2.asVar == some y) with
   | some (r, _) => S.reg r
   | none => (Typed.Fn.pinned y g.pre).map IExpr.lit
+
+/-- A parameter that is the bare length of a taken heap unit (`free [p, n]`) takes the length of
+    the own heap unit whose base is the clause's, instantiated as `callArg0` does. (Untrusted,
+    as `callArg0`.) -/
+def unitArg (S : Ty) (g : Sig) (y : Var) : Option IExpr :=
+  let θ0 : Subst := g.params.filterMap fun z => (callArg0 S g z).map (z, ·)
+  g.take.findSome? fun c => match c.kind with
+    | .bytes x =>
+      if x.heap && x.len.asVar == some y then
+        S.own.findSome? fun d => match d.cap.kind with
+          | .bytes u => if u.heap && u.base == x.base.subst θ0 then some u.len else none
+          | .token _ => none
+      else none
+    | .token _ => none
+
+def callArg (S : Ty) (g : Sig) (y : Var) : Option IExpr :=
+  (callArg0 S g y).orElse fun _ => unitArg S g y
 
 def callInst (S : Ty) (g : Sig) : Option Subst :=
   g.params.mapM fun y => (callArg S g y).map (y, ·)

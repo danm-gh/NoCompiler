@@ -500,6 +500,55 @@ theorem Holds.setFlags {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
 
 /-! ### Subtyping and edges -/
 
+/-- Own capabilities each inside one before (`capSub`), identities distinct. -/
+theorem OwnOk.sub {f : Fn} {E : Env} {own own' : List HCap} {m : Arm64.Memory} {ι : Val}
+    {F : TokFp} {S : STy} {θ : Subst} (h : OwnOk f E own m ι F)
+    (hh : ∀ p ∈ S.hyps, p.holds ι)
+    (hs : ∀ c' ∈ own', ∃ c ∈ own, S.capSub θ c c' = true) (hn : (own'.map (·.id)).Nodup) :
+    OwnOk f E own' m (IExpr.upd ι θ) F := by
+  have hc : ∀ c' ∈ own', ∃ c ∈ own, (c.id = c'.id ∧ c'.cap.exclusive = c.cap.exclusive ∧
+      (∀ x, c'.cap.fp (IExpr.upd ι θ) F x → c.cap.fp ι F x) ∧
+      (∀ m, c.cap.valid E.T ι F m → c'.cap.valid E.T (IExpr.upd ι θ) F m)) ∧
+      S.capSub θ c c' = true := by
+    intro c' hc'
+    obtain ⟨c, hcm, hcs⟩ := hs c' hc'
+    exact ⟨c, hcm, STy.capSub_sound (T := E.T) (F := F) hcs hh, hcs⟩
+  refine ⟨fun c' hc' => ?_, fun c' hc' d' hd' hne _ x hx hy => ?_,
+    fun c' hc' d hd _ x hx => ?_, ⟨hn, fun c' hc' d hd => ?_⟩, fun c' hc' x hx => ?_,
+    fun c' hc' x hx => ?_, fun c' hc' x hx => ?_, h.units, fun c' hc' b' hb' => ?_,
+    fun c' hc' => ?_⟩
+  · obtain ⟨c, hcm, ⟨-, -, -, hv⟩, -⟩ := hc c' hc'
+    exact hv _ (h.valid c hcm)
+  · obtain ⟨c, hcm, ⟨hid, -, hfp, -⟩, -⟩ := hc c' hc'
+    obtain ⟨d, hdm, ⟨hid', -, hfp', -⟩, -⟩ := hc d' hd'
+    exact h.sep c hcm d hdm (by rw [hid, hid']; exact hne) (h.excl c hcm) x (hfp x hx) (hfp' x hy)
+  · obtain ⟨c, hcm, ⟨-, -, hfp, -⟩, -⟩ := hc c' hc'
+    exact h.apart c hcm d hd (.inl (h.excl c hcm)) x (hfp x hx)
+  · obtain ⟨c, hcm, ⟨hid, -⟩, -⟩ := hc c' hc'
+    rw [← hid]; exact h.ids.2 c hcm d hd
+  · obtain ⟨c, hcm, ⟨-, -, hfp, -⟩, -⟩ := hc c' hc'
+    have := h.perm c hcm x (hfp x hx)
+    exact ⟨this.1, fun _ => this.2 (h.excl c hcm)⟩
+  · obtain ⟨c, hcm, ⟨-, -, hfp, -⟩, -⟩ := hc c' hc'
+    exact h.stack c hcm x (hfp x hx)
+  · obtain ⟨c, hcm, ⟨-, -, hfp, -⟩, -⟩ := hc c' hc'
+    exact h.pool c hcm x (hfp x hx)
+  · obtain ⟨c, hcm, -, hcs⟩ := hc c' hc'
+    unfold STy.capSub at hcs
+    rw [hb'] at hcs
+    cases hk : c.cap.kind with
+    | token _ => rw [hk] at hcs; simp at hcs
+    | bytes b =>
+      rw [hk] at hcs
+      have hf := h.nofields c hcm b hk
+      simp only [Bool.and_eq_true, hf, List.any_nil, List.all_eq_true] at hcs
+      obtain ⟨-, hall⟩ := hcs
+      cases e : b'.fields with
+      | nil => rfl
+      | cons g r => have := hall.2 g (by rw [e]; exact List.mem_cons_self ..); simp at this
+  · obtain ⟨c, hcm, ⟨-, hex, -⟩, -⟩ := hc c' hc'
+    rw [hex]; exact h.excl c hcm
+
 theorem flagsSub_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     (hs : f.sigOk = true) (hE : E.CapsOk f) (h : Holds f E S s ι) {θ : Subst} {fl' : Option Flags}
     (hsub : f.flagsSub S θ S.flags fl' = true) : FlagsOk (IExpr.upd ι θ) fl' s := by
@@ -526,13 +575,9 @@ theorem sub_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
   obtain ⟨⟨⟨⟨⟨⟨⟨hf, hr⟩, hfl⟩, hsl⟩, hsl4⟩, hvd⟩, hnd⟩, hown⟩ := hsub
   have hown' : ∃ F, OwnOk f E S'.own s.mem (IExpr.upd ι θ) F := by
     obtain ⟨F, ho⟩ := h.own
-    refine ⟨F, (ho.mono (fun c hc => by simpa using (hown c hc).1) (by simpa using hnd)).congr
-      fun c hc y hy => ?_⟩
-    have := (hown c hc).2
-    rw [upd_of_not_mem (fun p hp e => by
-      have h2 : (capVars c.cap).contains p.1 = false := by simpa using this p hp
-      rw [Bool.eq_false_iff] at h2
-      exact h2 (List.contains_iff_mem.2 (e ▸ hy)))]
+    refine ⟨F, ho.sub (h.hyps hs hE) (fun c' hc' => ?_) (by simpa using hnd)⟩
+    obtain ⟨c, hc, hcs⟩ := List.any_eq_true.1 (hown c' hc')
+    exact ⟨c, hc, hcs⟩
   refine ⟨fun p hp => ?_, fun p hp => ?_, flagsSub_sound hs hE h hfl, fun x hx => ?_,
     h.mem, fun i h1 h2 hi => h.vregs i h1 h2 (fun hm => hi (by simpa using hvd i hm)),
     fun p hp => ?_, fun p hp => ?_, h.run, hown'⟩

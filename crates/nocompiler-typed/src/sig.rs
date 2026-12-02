@@ -9,7 +9,7 @@ use crate::syntax::{
 };
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CapKind {
     Bytes {
         base: Lin,
@@ -24,7 +24,7 @@ pub enum CapKind {
     Token(String),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SigCap {
     pub guard: Formula,
     pub kind: CapKind,

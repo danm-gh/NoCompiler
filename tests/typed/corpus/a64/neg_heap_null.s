@@ -1,0 +1,48 @@
+# Tokens negative: free of a pointer malloc may have returned as null (the unit's guard p ≠ 0
+# does not follow without the cbz).
+#! expect malloc: assumed
+#! expect free: assumed
+#! expect use_heap: reject call-cap
+#: unsafe fn malloc [n]
+#:   in     x0: int(n)
+#:   borrow Heap
+#:   where  0 ≤ n < 2^64
+#:   out    x0: int(p)
+#:   give   p ≠ 0 ⇒ p ↦ bytes[n] rw heap
+#:   where  0 ≤ p < 2^64, 16 ∣ p
+#:   stack  64
+#: unsafe fn free [p, n]
+#:   in     x0: int(p)
+#:   take   p ↦ bytes[n] rw heap
+#:   borrow Heap
+#:   stack  64
+#: fn use_heap []
+#:   borrow Heap
+#:   out    x0: int
+#:   stack  80
+	.text
+	.globl	malloc
+	.p2align	2
+	.type	malloc,@function
+malloc:
+	mov	x0, xzr
+	ret
+	.size	malloc, .-malloc
+	.globl	free
+	.p2align	2
+	.type	free,@function
+free:
+	ret
+	.size	free, .-free
+	.globl	use_heap
+	.p2align	2
+	.type	use_heap,@function
+use_heap:
+	stp	x29, x30, [sp, #-16]!
+	mov	w0, #32
+	mov	x29, sp
+	bl	malloc
+	bl	free
+	mov	x0, xzr
+	ldp	x29, x30, [sp], #16
+	ret

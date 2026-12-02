@@ -92,7 +92,7 @@ fn lean_cap(guard: &Formula, kind: &CapKind) -> String {
     )
 }
 
-fn lean_sigcap(c: &SigCap) -> String {
+pub(crate) fn lean_sigcap(c: &SigCap) -> String {
     lean_cap(&c.guard, &c.kind)
 }
 

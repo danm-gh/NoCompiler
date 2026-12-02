@@ -376,6 +376,28 @@ theorem lookup_outs (x : Var) : ∀ (l : List Var) (k : Nat), l.Nodup → ∀ i 
       rw [lookup_outs x l (k + 1) (List.nodup_cons.1 hn).2 i hi']
       congr 3; omega
 
+/-- A length taken from an own heap unit mentions only the type's variables. -/
+theorem unitArg_maxVar {S : Ty} {g : Sig} {y : Var} {e : IExpr} (h : Fn.unitArg S g y = some e) :
+    e.maxVar ≤ S.maxVar := by
+  unfold Fn.unitArg at h
+  obtain ⟨c, -, hc⟩ := List.exists_of_findSome?_eq_some h
+  split at hc
+  · split at hc
+    · obtain ⟨d, hd, hdc⟩ := List.exists_of_findSome?_eq_some hc
+      split at hdc
+      · rename_i u hk
+        split at hdc
+        · cases hdc
+          have := Ty.le_maxVar_own hd
+          unfold STy.capMaxVar at this
+          rw [hk] at this
+          simp only at this
+          omega
+        · cases hdc
+      · cases hdc
+    · cases hc
+  · cases hc
+
 theorem callInst_spec {S : Ty} {g : Sig} {θ : Subst} (h : Fn.callInst S g = some θ) :
     (∀ p ∈ θ, p.1 ∈ g.params ∧ p.2.maxVar ≤ S.maxVar) ∧ ∀ y ∈ g.params, ∃ e, θ.lookup y = some e := by
   unfold Fn.callInst at h
@@ -392,10 +414,20 @@ theorem callInst_spec {S : Ty} {g : Sig} {θ : Subst} (h : Fn.callInst S g = som
       rw [← this]
       refine ⟨rfl, ?_⟩
       unfold Fn.callArg at ha
-      split at ha
-      · exact Ty.le_maxVar_reg (lookup_mem ha)
-      · obtain ⟨c, -, rfl⟩ := Option.map_eq_some_iff.1 ha
-        simp [IExpr.lit, IExpr.maxVar]
+      cases h0 : Fn.callArg0 S g g.params[i] with
+      | some e0 =>
+        rw [h0] at ha
+        simp only [Option.orElse, Option.some.injEq] at ha
+        subst ha
+        unfold Fn.callArg0 at h0
+        split at h0
+        · exact Ty.le_maxVar_reg (lookup_mem h0)
+        · obtain ⟨c, -, rfl⟩ := Option.map_eq_some_iff.1 h0
+          simp [IExpr.lit, IExpr.maxVar]
+      | none =>
+        rw [h0] at ha
+        simp only [Option.orElse] at ha
+        exact unitArg_maxVar ha
   refine ⟨fun p hp' => ?_, fun y hy => ?_⟩
   · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hp'
     obtain ⟨e1, e2⟩ := hp i hi

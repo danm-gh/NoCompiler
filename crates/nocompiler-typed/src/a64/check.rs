@@ -47,6 +47,44 @@ pub struct Ty {
     /// The vector registers among v8 to v15 whose low halves may differ from their entry values
     /// (the Lean `Ty.vdirty`).
     pub vdirty: BTreeSet<u8>,
+    /// The capabilities held beyond the static ones (the Lean `Ty.own`): tokens and heap units,
+    /// which calls on own capabilities take and give.
+    pub own: Vec<HCap>,
+}
+
+/// An own capability (the Lean `HCap`): its identity, the capability, the entry clause it came
+/// from (`None` for one a callee gave).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HCap {
+    pub id: usize,
+    pub cap: SigCap,
+    pub origin: Option<usize>,
+}
+
+/// A capability whose meaning depends on no token footprint: a byte range that is not a heap
+/// unit (the Lean `isStatic`).
+pub fn is_static(c: &SigCap) -> bool {
+    matches!(&c.kind, CapKind::Bytes { heap, .. } if !heap)
+}
+
+/// The variables a capability mentions (the Lean `capVars`).
+fn cap_vars(c: &SigCap) -> BTreeSet<Var> {
+    let mut s = BTreeSet::new();
+    c.guard.vars(&mut s);
+    if let CapKind::Bytes {
+        base,
+        len,
+        fields,
+        u8s,
+        ..
+    } = &c.kind
+    {
+        s.extend(base.vars().chain(len.vars()));
+        for e in fields.values().chain(u8s.values()) {
+            s.extend(e.vars());
+        }
+    }
+    s
 }
 
 /// The registers whose entry values are kept: x30, then x19 to x29 and sp (the Lean
@@ -86,6 +124,12 @@ fn callee_ok(g: &Sig) -> Result<(), String> {
             return Err("the callee borrows a token, a heap unit, a guarded range or fields (not in the AArch64 profile yet)".into());
         }
     }
+    callee_rest(g)
+}
+
+/// What every callee needs of its registers and variables (the rest of `calleeOk` and
+/// `tokCalleeOk`).
+fn callee_rest(g: &Sig) -> Result<(), String> {
     if g.ins.iter().any(|(r, _)| r.0 == 30) {
         return Err("x30 is an argument".into());
     }
@@ -125,6 +169,145 @@ fn callee_ok(g: &Sig) -> Result<(), String> {
         return Err("the 'out' variables repeat or are parameters".into());
     }
     Ok(())
+}
+
+/// A callee whose clauses are tokens or heap units: one the call on own capabilities takes.
+fn tok_callee(g: &Sig) -> bool {
+    let heap = |c: &SigCap| matches!(&c.kind, CapKind::Bytes { heap: true, .. });
+    g.borrow
+        .iter()
+        .any(|b| matches!(b.kind, CapKind::Token(_)) || heap(b))
+        || g.take
+            .iter()
+            .chain(&g.give)
+            .any(|c| heap(c) || matches!(c.kind, CapKind::Token(_)))
+}
+
+/// A callee on own capabilities (the Lean `tokCalleeOk`): at most one borrowed token
+/// (unguarded), whole heap units taken (unguarded, `rw`, without fields), `rw` byte ranges
+/// given without fields (heap units only with the allocator's token borrowed).
+fn tok_callee_ok(g: &Sig) -> Result<(), String> {
+    if g.borrow.len() > 1 {
+        return Err("a callee on own capabilities borrows at most one token".into());
+    }
+    for b in &g.borrow {
+        if b.guard != Formula::True || !matches!(b.kind, CapKind::Token(_)) {
+            return Err("a callee on own capabilities borrows only unguarded tokens".into());
+        }
+    }
+    let bare = |c: &SigCap| {
+        matches!(&c.kind, CapKind::Bytes { fields, u8s, mode, .. }
+            if fields.is_empty() && u8s.is_empty() && *mode == crate::syntax::Mode::Rw)
+    };
+    for t in &g.take {
+        let ok = t.guard == Formula::True
+            && bare(t)
+            && matches!(&t.kind, CapKind::Bytes { heap: true, .. });
+        if !ok {
+            return Err("a callee on own capabilities takes only whole heap units (unguarded, rw, without fields)".into());
+        }
+    }
+    let heap_tok = g
+        .borrow
+        .iter()
+        .any(|b| matches!(&b.kind, CapKind::Token(t) if t == "Heap"));
+    for c in &g.give {
+        let scoped = cap_vars(c)
+            .iter()
+            .all(|v| g.params.contains(v) || g.out_vars.contains(v));
+        let heap = matches!(&c.kind, CapKind::Bytes { heap: true, .. });
+        if !scoped || !bare(c) || (heap && !heap_tok) {
+            return Err("a callee on own capabilities gives rw byte ranges without fields, heap units only with Heap borrowed".into());
+        }
+    }
+    callee_rest(g)
+}
+
+/// The callee's parameters (the Lean `callInst`): the register its `in` clause types by the
+/// parameter alone, the constant its entry constraint fixes, or the length of the own heap unit a
+/// `take` clause names by its base (`unitArg`). `Err`: the first one with none.
+fn call_inst(s: &Ty, g: &Sig) -> Result<BTreeMap<Var, Lin>, Var> {
+    let pre = Formula::and(g.pre.clone());
+    let arg0 = |y: Var| -> Option<Lin> {
+        match g.ins.iter().find(|(_, e)| e.as_var() == Some(y)) {
+            Some((r, _)) => s.regs.get(&r.0).cloned(),
+            None => pinned(y, &pre).map(Lin::konst),
+        }
+    };
+    let th0: BTreeMap<Var, Lin> = g
+        .params
+        .iter()
+        .filter_map(|y| arg0(*y).map(|v| (*y, v)))
+        .collect();
+    let unit = |y: Var| -> Option<Lin> {
+        g.take.iter().find_map(|c| match &c.kind {
+            CapKind::Bytes {
+                base,
+                len,
+                heap: true,
+                ..
+            } if len.as_var() == Some(y) => {
+                let b = base.subst_all(&th0)?;
+                s.own.iter().find_map(|d| match &d.cap.kind {
+                    CapKind::Bytes {
+                        base: ub,
+                        len: ul,
+                        heap: true,
+                        ..
+                    } if *ub == b => Some(ul.clone()),
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
+    };
+    let mut th = BTreeMap::new();
+    for y in &g.params {
+        let Some(v) = arg0(*y).or_else(|| unit(*y)) else {
+            return Err(*y);
+        };
+        th.entry(*y).or_insert(v);
+    }
+    Ok(th)
+}
+
+/// The first identity above every held one's (the Lean `nextId`).
+fn next_id(n_entry: usize, s: &Ty) -> usize {
+    (s.own.iter().map(|d| d.id).max().unwrap_or(0) + 1).max(n_entry)
+}
+
+/// A callee's capability renamed by `rho` (the Lean `Cap.subst`).
+fn subst_cap(c: &SigCap, rho: &BTreeMap<Var, Lin>) -> Option<SigCap> {
+    let guard = c.guard.map_lin(&mut |e| e.subst_all(rho))?;
+    let kind = match &c.kind {
+        CapKind::Token(t) => CapKind::Token(t.clone()),
+        CapKind::Bytes {
+            base,
+            len,
+            mode,
+            heap,
+            fields,
+            u8s,
+        } => CapKind::Bytes {
+            base: base.subst_all(rho)?,
+            len: len.subst_all(rho)?,
+            mode: *mode,
+            heap: *heap,
+            fields: fields
+                .iter()
+                .map(|(o, e)| Some((*o, e.subst_all(rho)?)))
+                .collect::<Option<_>>()?,
+            u8s: u8s
+                .iter()
+                .map(|(o, e)| Some((*o, e.subst_all(rho)?)))
+                .collect::<Option<_>>()?,
+        },
+    };
+    Some(SigCap {
+        guard,
+        kind,
+        out_fields: None,
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -196,7 +379,14 @@ impl Ty {
             .unwrap_or(0);
         let sl = self.slots.values().map(lin_max).max().unwrap_or(0);
         let sl4 = self.slots4.values().map(lin_max).max().unwrap_or(0);
-        r.max(f).max(g).max(sl).max(sl4)
+        let o = self
+            .own
+            .iter()
+            .flat_map(|c| cap_vars(&c.cap))
+            .map(|v| v.0)
+            .max()
+            .unwrap_or(0);
+        r.max(f).max(g).max(sl).max(sl4).max(o)
     }
 }
 
@@ -254,10 +444,21 @@ impl Ck<'_> {
         e.display(self.names).to_string()
     }
 
+    /// The capabilities held at a type: the static ones, then the own ones (the Lean
+    /// `f.caps ++ S.own`).
+    fn held(&self, s: &Ty) -> Vec<SigCap> {
+        self.caps
+            .iter()
+            .filter(|c| is_static(c))
+            .cloned()
+            .chain(s.own.iter().map(|c| c.cap.clone()))
+            .collect()
+    }
+
     /// The hypotheses of a query: the facts, and what each capability gives (as `STy.hyps`).
     fn hyps(&self, s: &Ty) -> Vec<Formula> {
         let mut h = s.facts.clone();
-        for c in &self.caps {
+        for c in self.held(s) {
             if let CapKind::Bytes { base, len, .. } = &c.kind {
                 let body = Formula::and(vec![
                     Formula::Ge(base.clone()),
@@ -1526,10 +1727,13 @@ impl Ck<'_> {
     /// The capabilities' validity reads no memory (bytes without fields, no tokens): stores
     /// keep them valid (the Lean `fieldless`).
     fn fieldless(&self) -> bool {
-        self.caps.iter().all(|c| match &c.kind {
-            CapKind::Bytes { fields, u8s, .. } => fields.is_empty() && u8s.is_empty(),
-            CapKind::Token(_) => false,
-        })
+        self.caps
+            .iter()
+            .filter(|c| is_static(c))
+            .all(|c| match &c.kind {
+                CapKind::Bytes { fields, u8s, .. } => fields.is_empty() && u8s.is_empty(),
+                CapKind::Token(_) => false,
+            })
     }
 
     /// `bl` from point `k` (the Lean `callOk`): the type after the callee returns.
@@ -1538,7 +1742,14 @@ impl Ck<'_> {
             return self.err(Rule::CallSig, line, format!("no signature for '{callee}'"));
         };
         let what = format!("call of '{callee}'");
-        if let Err(m) = callee_ok(&g) {
+        // on static capabilities (the Lean `callAtS`), or on own ones (`tokCallAt`)
+        let tok = !tail && tok_callee(&g);
+        let ok = if tok {
+            tok_callee_ok(&g)
+        } else {
+            callee_ok(&g)
+        };
+        if let Err(m) = ok {
             return self.err(Rule::CallSig, line, format!("{what}: {m}"));
         }
         if g.partial && !self.sig.partial {
@@ -1560,22 +1771,27 @@ impl Ck<'_> {
         }
         // the parameters (the Lean `callInst`)
         let pre = Formula::and(g.pre.clone());
-        let mut th: BTreeMap<Var, Lin> = BTreeMap::new();
-        for y in &g.params {
-            let v = match g.ins.iter().find(|(_, e)| e.as_var() == Some(*y)) {
-                Some((r, _)) => s.regs.get(&r.0).cloned(),
-                None => pinned(*y, &pre).map(Lin::konst),
-            };
-            let Some(v) = v else {
-                let n = g.src_names.get(y).cloned().unwrap_or_default();
+        let th = match call_inst(s, &g) {
+            Ok(th) => th,
+            Err(y) => {
+                let n = g.src_names.get(&y).cloned().unwrap_or_default();
+                let unit = g.take.iter().any(|c| {
+                    matches!(&c.kind, CapKind::Bytes { len, heap: true, .. } if len.as_var() == Some(y))
+                });
+                if tok && unit {
+                    return self.err(
+                        Rule::CallCap,
+                        line,
+                        format!("{what}: no held heap unit has the base the call passes (freed, or never allocated?), so '{n}' has no value"),
+                    );
+                }
                 return self.err(
                     Rule::CallInst,
                     line,
                     format!("{what}: cannot instantiate '{n}' (no register holds it)"),
                 );
-            };
-            th.entry(*y).or_insert(v);
-        }
+            }
+        };
         let ovf = || CheckError {
             rule: Rule::Syntax,
             line,
@@ -1631,94 +1847,105 @@ impl Ck<'_> {
                 ),
             );
         }
-        // the borrowed ranges: each inside a held capability (the Lean `lends`), apart where
-        // one is written (`lendsApart`)
-        let caps = self.caps.clone();
-        let mut lent: Vec<(Lin, Lin, crate::syntax::Mode, usize)> = Vec::new();
-        for b in g.borrow.iter().chain(&g.take) {
-            let CapKind::Bytes {
-                base, len, mode, ..
-            } = &b.kind
-            else {
-                unreachable!("callee_ok");
-            };
-            let xb = base.subst_all(&th).ok_or_else(ovf)?;
-            let xl = len.subst_all(&th).ok_or_else(ovf)?;
-            let xe = xb.add(&xl).ok_or_else(ovf)?;
-            let mut from = None;
-            for (i, h) in caps.iter().enumerate() {
+        // on own capabilities: each clause lent from one (the Lean `tokLend`)
+        let srcs = if tok {
+            Some(self.tok_lends(s, &g, &th, &what, line)?)
+        } else {
+            None
+        };
+        if !tok {
+            // the borrowed ranges: each inside a held capability (the Lean `lends`), apart where
+            // one is written (`lendsApart`)
+            let caps = self.caps.clone();
+            let mut lent: Vec<(Lin, Lin, crate::syntax::Mode, usize)> = Vec::new();
+            for b in g.borrow.iter().chain(&g.take) {
                 let CapKind::Bytes {
-                    base: hb,
-                    len: hl,
-                    mode: hm,
-                    ..
-                } = &h.kind
+                    base, len, mode, ..
+                } = &b.kind
                 else {
-                    continue;
+                    unreachable!("callee_ok");
                 };
-                if !self.ent(s, &h.guard) {
-                    continue;
+                let xb = base.subst_all(&th).ok_or_else(ovf)?;
+                let xl = len.subst_all(&th).ok_or_else(ovf)?;
+                let xe = xb.add(&xl).ok_or_else(ovf)?;
+                let mut from = None;
+                for (i, h) in caps.iter().enumerate() {
+                    if !is_static(h) {
+                        continue;
+                    }
+                    let CapKind::Bytes {
+                        base: hb,
+                        len: hl,
+                        mode: hm,
+                        ..
+                    } = &h.kind
+                    else {
+                        continue;
+                    };
+                    if !self.ent(s, &h.guard) {
+                        continue;
+                    }
+                    if *mode == crate::syntax::Mode::Rw && *hm != crate::syntax::Mode::Rw {
+                        continue;
+                    }
+                    let he = hb.add(hl).ok_or_else(ovf)?;
+                    let inside = Formula::and(vec![
+                        Formula::le(hb, &xb).ok_or_else(ovf)?,
+                        Formula::le(&xe, &he).ok_or_else(ovf)?,
+                        Formula::Ge(xl.clone()),
+                    ]);
+                    if self.ent(s, &inside) {
+                        from = Some(i);
+                        break;
+                    }
                 }
-                if *mode == crate::syntax::Mode::Rw && *hm != crate::syntax::Mode::Rw {
-                    continue;
-                }
-                let he = hb.add(hl).ok_or_else(ovf)?;
-                let inside = Formula::and(vec![
-                    Formula::le(hb, &xb).ok_or_else(ovf)?,
-                    Formula::le(&xe, &he).ok_or_else(ovf)?,
-                    Formula::Ge(xl.clone()),
-                ]);
-                if self.ent(s, &inside) {
-                    from = Some(i);
-                    break;
-                }
+                let Some(i) = from else {
+                    return self.err(
+                        Rule::CallCap,
+                        line,
+                        format!(
+                            "{what}: no held capability holds [{}, {} + {})",
+                            self.show(&xb),
+                            self.show(&xb),
+                            self.show(&xl)
+                        ),
+                    );
+                };
+                lent.push((xb, xl, *mode, i));
             }
-            let Some(i) = from else {
-                return self.err(
-                    Rule::CallCap,
-                    line,
-                    format!(
-                        "{what}: no held capability holds [{}, {} + {})",
-                        self.show(&xb),
-                        self.show(&xb),
-                        self.show(&xl)
-                    ),
-                );
-            };
-            lent.push((xb, xl, *mode, i));
-        }
-        // what the callee takes it keeps: from a writable capability we took, not one we
-        // borrowed (the Lean `takesOk`)
-        for (_, _, _, i) in lent.iter().skip(g.borrow.len()) {
-            let rw = matches!(&caps[*i].kind, CapKind::Bytes { mode, .. } if *mode == crate::syntax::Mode::Rw);
-            if !rw || *i < self.sig.borrow.len() {
-                return self.err(
+            // what the callee takes it keeps: from a writable capability we took, not one we
+            // borrowed (the Lean `takesOk`)
+            for (_, _, _, i) in lent.iter().skip(g.borrow.len()) {
+                let rw = matches!(&caps[*i].kind, CapKind::Bytes { mode, .. } if *mode == crate::syntax::Mode::Rw);
+                if !rw || *i < self.sig.borrow.len() {
+                    return self.err(
                     Rule::CallCap,
                     line,
                     format!("{what}: a taken range must come from a writable capability this function took (a borrowed one must be given back)"),
                 );
-            }
-        }
-        for (i, p) in lent.iter().enumerate() {
-            for (j, q) in lent.iter().enumerate() {
-                if i == j
-                    || p.3 != q.3
-                    || (p.2 == crate::syntax::Mode::Ro && q.2 == crate::syntax::Mode::Ro)
-                {
-                    continue;
                 }
-                let pe = p.0.add(&p.1).ok_or_else(ovf)?;
-                let qe = q.0.add(&q.1).ok_or_else(ovf)?;
-                let apart = Formula::or(vec![
-                    Formula::le(&pe, &q.0).ok_or_else(ovf)?,
-                    Formula::le(&qe, &p.0).ok_or_else(ovf)?,
-                ]);
-                if !self.ent(s, &apart) {
-                    return self.err(
-                        Rule::CallCap,
-                        line,
-                        format!("{what}: two borrowed ranges, one written, may overlap"),
-                    );
+            }
+            for (i, p) in lent.iter().enumerate() {
+                for (j, q) in lent.iter().enumerate() {
+                    if i == j
+                        || p.3 != q.3
+                        || (p.2 == crate::syntax::Mode::Ro && q.2 == crate::syntax::Mode::Ro)
+                    {
+                        continue;
+                    }
+                    let pe = p.0.add(&p.1).ok_or_else(ovf)?;
+                    let qe = q.0.add(&q.1).ok_or_else(ovf)?;
+                    let apart = Formula::or(vec![
+                        Formula::le(&pe, &q.0).ok_or_else(ovf)?,
+                        Formula::le(&qe, &p.0).ok_or_else(ovf)?,
+                    ]);
+                    if !self.ent(s, &apart) {
+                        return self.err(
+                            Rule::CallCap,
+                            line,
+                            format!("{what}: two borrowed ranges, one written, may overlap"),
+                        );
+                    }
                 }
             }
         }
@@ -1760,12 +1987,126 @@ impl Ck<'_> {
             .map(|(p, e)| (*p, e.clone()))
             .collect();
         t.vdirty = s.vdirty.clone();
+        // the own capabilities: as they were, or without the taken units and with the given
+        // ranges, renamed, under new identities (the Lean `afterTokCall`)
+        t.own = match &srcs {
+            None => s.own.clone(),
+            Some(srcs) => {
+                let taken: Vec<usize> = srcs[g.borrow.len()..]
+                    .iter()
+                    .map(|i| s.own[*i].id)
+                    .collect();
+                let next = next_id(self.caps.len(), s);
+                let mut own: Vec<HCap> = s
+                    .own
+                    .iter()
+                    .filter(|d| !taken.contains(&d.id))
+                    .cloned()
+                    .collect();
+                for (i, c) in g.give.iter().enumerate() {
+                    own.push(HCap {
+                        id: next + i,
+                        cap: subst_cap(c, &rho).ok_or_else(ovf)?,
+                        origin: None,
+                    });
+                }
+                own
+            }
+        };
         Ok(t)
+    }
+
+    /// The own capability each clause of a callee on own capabilities is lent from (the Lean
+    /// `tokLend`): a held unguarded token of the name, or a held writable heap unit whose range
+    /// is the clause's; all distinct, a borrowed token the only own one of its name.
+    fn tok_lends(
+        &mut self,
+        s: &Ty,
+        g: &Sig,
+        th: &BTreeMap<Var, Lin>,
+        what: &str,
+        line: usize,
+    ) -> F<Vec<usize>> {
+        let ovf = || CheckError {
+            rule: Rule::Syntax,
+            line,
+            msg: "overflow in an index expression".into(),
+            callee: None,
+        };
+        let mut srcs: Vec<usize> = Vec::new();
+        for c in g.borrow.iter().chain(&g.take) {
+            let found = match &c.kind {
+                CapKind::Token(t) => s.own.iter().position(|d| {
+                    d.cap.guard == Formula::True
+                        && matches!(&d.cap.kind, CapKind::Token(u) if u == t)
+                }),
+                CapKind::Bytes { base, len, .. } => {
+                    let xb = base.subst_all(th).ok_or_else(ovf)?;
+                    let xl = len.subst_all(th).ok_or_else(ovf)?;
+                    let mut r = None;
+                    for (i, d) in s.own.iter().enumerate() {
+                        let CapKind::Bytes {
+                            base: yb,
+                            len: yl,
+                            mode,
+                            heap: true,
+                            ..
+                        } = &d.cap.kind
+                        else {
+                            continue;
+                        };
+                        if *mode == crate::syntax::Mode::Rw
+                            && self.ent(s, &d.cap.guard)
+                            && self.ent(s, &Formula::Eq(yb.sub(&xb).ok_or_else(ovf)?))
+                            && self.ent(s, &Formula::Eq(yl.sub(&xl).ok_or_else(ovf)?))
+                        {
+                            r = Some(i);
+                            break;
+                        }
+                    }
+                    r
+                }
+            };
+            let Some(i) = found else {
+                let m = match &c.kind {
+                    CapKind::Token(t) => format!("{what}: the token {t} is not held"),
+                    CapKind::Bytes { base, len, .. } => format!(
+                        "{what}: no held heap unit is [{}, {} + {}) (freed, or never allocated?)",
+                        self.show(&base.subst_all(th).unwrap_or_default()),
+                        self.show(&base.subst_all(th).unwrap_or_default()),
+                        self.show(&len.subst_all(th).unwrap_or_default())
+                    ),
+                };
+                return self.err(Rule::CallCap, line, m);
+            };
+            if srcs.iter().any(|j| s.own[*j].id == s.own[i].id) {
+                return self.err(
+                    Rule::CallCap,
+                    line,
+                    format!("{what}: two clauses are lent one own capability"),
+                );
+            }
+            srcs.push(i);
+        }
+        for &i in &srcs[..g.borrow.len()] {
+            let d = &s.own[i];
+            if s.own
+                .iter()
+                .any(|e| e.id != d.id && e.cap.kind == d.cap.kind)
+            {
+                return self.err(
+                    Rule::CallCap,
+                    line,
+                    format!("{what}: two own capabilities are the borrowed token"),
+                );
+            }
+        }
+        Ok(srcs)
     }
 
     /// A writable (exclusive) capability holds the `n` bytes at `e` (the Lean `capForW`).
     fn cap_for_w(&mut self, s: &Ty, e: &Lin, n: i128) -> bool {
-        let caps = self.caps.clone();
+        let caps = self.held(s);
         caps.iter().any(|c| match &c.kind {
             CapKind::Bytes {
                 base, len, mode, ..
@@ -1781,7 +2122,7 @@ impl Ck<'_> {
     }
 
     fn cap_for(&mut self, s: &Ty, e: &Lin, n: i128) -> bool {
-        let caps = self.caps.clone();
+        let caps = self.held(s);
         caps.iter().any(|c| match &c.kind {
             CapKind::Bytes { base, len, .. } => {
                 let end = base.add(len).unwrap_or_default();
@@ -1843,12 +2184,82 @@ impl Ck<'_> {
         th
     }
 
+    /// The own capability `c2` (renamed by `th`) is inside `c` held at `s` (the Lean `capSub`,
+    /// for capabilities without fields).
+    fn cap_sub(&mut self, s: &Ty, th: &BTreeMap<Var, Lin>, c: &HCap, c2: &HCap) -> bool {
+        if c.id != c2.id || c.origin != c2.origin {
+            return false;
+        }
+        let guards = (c2.cap.guard == Formula::True && c.cap.guard == Formula::True)
+            || c2
+                .cap
+                .guard
+                .map_lin(&mut |e| e.subst_all(th))
+                .is_some_and(|g2| {
+                    let imp = Formula::or(vec![Formula::negate(g2), c.cap.guard.clone()]);
+                    self.ent(s, &imp)
+                });
+        if !guards {
+            return false;
+        }
+        match (&c.cap.kind, &c2.cap.kind) {
+            (
+                CapKind::Bytes {
+                    base,
+                    len,
+                    mode,
+                    heap,
+                    ..
+                },
+                CapKind::Bytes {
+                    base: b2,
+                    len: l2,
+                    mode: m2,
+                    heap: h2,
+                    fields,
+                    u8s,
+                },
+            ) => {
+                if mode != m2 || heap != h2 || !fields.is_empty() || !u8s.is_empty() {
+                    return false;
+                }
+                let eq =
+                    |a: &Lin, b: &Lin| b.subst_all(th).and_then(|bt| a.sub(&bt)).map(Formula::Eq);
+                match (eq(base, b2), eq(len, l2)) {
+                    (Some(p), Some(q)) => self.ent(s, &p) && self.ent(s, &q),
+                    _ => false,
+                }
+            }
+            (CapKind::Token(t), CapKind::Token(t2)) => t == t2,
+            _ => false,
+        }
+    }
+
     /// `s ≤ θ t`: every fact and register of `t` follows from `s` (the Lean `sub`).
     fn sub(&mut self, s: &Ty, th: &BTreeMap<Var, Lin>, t: &Ty) -> Result<(), String> {
         if let Some(v) = s.vdirty.iter().find(|v| !t.vdirty.contains(v)) {
             return Err(format!(
                 "the low half of v{v} may not be its entry value here"
             ));
+        }
+        // the own capabilities: each inside one held here (the Lean `capSub`), ids distinct
+        let mut ids = BTreeSet::new();
+        for c2 in &t.own {
+            if !ids.insert(c2.id) {
+                return Err("an own capability is held twice".into());
+            }
+            let ok = s.own.iter().any(|c| self.cap_sub(s, th, c, c2));
+            if !ok {
+                return Err(match &c2.cap.kind {
+                    CapKind::Token(t) => format!("the token {t} is not held here"),
+                    CapKind::Bytes { base, len, .. } => format!(
+                        "the heap unit [{}, {} + {}) is not held here",
+                        self.show(base),
+                        self.show(base),
+                        self.show(len)
+                    ),
+                });
+            }
         }
         for p in &t.facts {
             let q = p.map_lin(&mut |e| e.subst_all(th)).ok_or("overflow")?;
@@ -1973,6 +2384,13 @@ fn join(tys: &[Ty], names: &mut Names) -> Ty {
         slots,
         slots4,
         vdirty: tys.iter().flat_map(|t| t.vdirty.iter().copied()).collect(),
+        // the own capabilities every path holds
+        own: first
+            .own
+            .iter()
+            .filter(|c| tys[1..].iter().all(|t| t.own.contains(c)))
+            .cloned()
+            .collect(),
     }
 }
 
@@ -2455,7 +2873,14 @@ fn inherit(f: &Func, t: &Ty, typed: u32, span: Option<&[usize]>, incoming: &[Ty]
         .collect();
     out.vdirty
         .extend((8..16u8).filter(|v| wv & (1u32 << v) != 0));
-    let mut vars = std::collections::BTreeSet::new();
+    // the own capabilities every incoming path holds, their variables kept
+    out.own = first
+        .own
+        .iter()
+        .filter(|c| incoming[1..].iter().all(|s| s.own.contains(c)))
+        .cloned()
+        .collect();
+    let mut vars: BTreeSet<Var> = out.own.iter().flat_map(|c| cap_vars(&c.cap)).collect();
     for (r, e) in &first.regs {
         let b = 1u32 << r;
         if typed & b != 0 || wr & b != 0 {
@@ -2859,6 +3284,11 @@ fn forget(t: &Ty, nd: Need, base: &std::collections::BTreeSet<Var>) -> Ty {
     }
     out.slots4 = t.slots4.clone();
     out.vdirty = t.vdirty.clone();
+    // the own capabilities stay, with what is known of their variables
+    out.own = t.own.clone();
+    for c in &t.own {
+        rel.extend(cap_vars(&c.cap));
+    }
     if nd.flags
         && let Some(fl) = &t.flags
     {
@@ -2982,16 +3412,36 @@ fn profile_sig(sig: &Sig) -> Result<(), String> {
         return Err("'frame' is not in the AArch64 profile yet".into());
     }
     for b in &sig.borrow {
-        if !matches!(b.kind, CapKind::Bytes { .. }) {
-            return Err("borrowed tokens are not in the AArch64 profile yet".into());
+        match &b.kind {
+            CapKind::Token(_) if b.guard != Formula::True => {
+                return Err("a borrowed token is unguarded (AArch64 profile)".into());
+            }
+            CapKind::Bytes { heap: true, .. } => {
+                return Err(
+                    "a borrowed heap unit is not in the AArch64 profile yet (take it)".into(),
+                );
+            }
+            _ => {}
         }
         if b.out_fields.is_some() {
             return Err("exit fields are not in the AArch64 profile yet".into());
         }
     }
     for t in &sig.take {
-        if !matches!(t.kind, CapKind::Bytes { .. }) {
-            return Err("taken tokens are not in the AArch64 profile yet".into());
+        match &t.kind {
+            CapKind::Token(_) => {
+                return Err("taken tokens are not in the AArch64 profile yet".into());
+            }
+            CapKind::Bytes {
+                heap: true,
+                fields,
+                u8s,
+                mode,
+                ..
+            } if !fields.is_empty() || !u8s.is_empty() || *mode != crate::syntax::Mode::Rw => {
+                return Err("a taken heap unit is rw without fields (AArch64 profile)".into());
+            }
+            _ => {}
         }
     }
     for c in &sig.give {
@@ -3203,6 +3653,22 @@ fn check_body(
     init.facts.push(Formula::Dvd(16, spv.clone()));
     init.facts
         .push(Formula::le(&Lin::konst(sig.stack), &spv).unwrap());
+    // the tokens and heap units: own capabilities from the entry (the Lean `ownInit`)
+    init.own = sig
+        .borrow
+        .iter()
+        .chain(&sig.take)
+        .enumerate()
+        .filter(|(_, c)| !is_static(c))
+        .map(|(i, c)| HCap {
+            id: i,
+            cap: SigCap {
+                out_fields: None,
+                ..c.clone()
+            },
+            origin: Some(i),
+        })
+        .collect();
     if n == 0 {
         return ck.err(Rule::Cfg, line0, "a function with no instructions");
     }
@@ -3432,6 +3898,27 @@ fn ret_kept(ck: &mut Ck, s: &Ty, reg_var: &[(u8, Var)], line: usize) -> F<()> {
 /// The `out` registers and the exit constraint hold (the Lean `retOut`).
 fn ret_out(ck: &mut Ck, s: &Ty, line: usize) -> F<()> {
     let sig = ck.sig;
+    // the borrowed tokens are held again (the Lean `retOut`)
+    for (i, b) in sig.borrow.iter().enumerate() {
+        if is_static(b) {
+            continue;
+        }
+        let c = HCap {
+            id: i,
+            cap: SigCap {
+                out_fields: None,
+                ..b.clone()
+            },
+            origin: Some(i),
+        };
+        if !s.own.contains(&c) {
+            return ck.err(
+                Rule::RetOut,
+                line,
+                "a borrowed token or heap unit is not held at the return",
+            );
+        }
+    }
     let mut target = Ty::default();
     for (r, e) in &sig.outs {
         target.regs.insert(r.0, e.clone());
@@ -3482,6 +3969,9 @@ fn ret_out(ck: &mut Ck, s: &Ty, line: usize) -> F<()> {
             else {
                 continue;
             };
+            if matches!(&t.kind, CapKind::Bytes { heap: true, .. }) {
+                continue;
+            }
             if !ck.ent(s, &t.guard) {
                 continue;
             }

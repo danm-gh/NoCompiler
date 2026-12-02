@@ -6,7 +6,7 @@
 //! Not trusted: the Lean checker re-checks the record against the decoded image.
 
 use super::check::{FnResult, Report, Ty};
-use crate::export::{lean_formula, lean_ident, lean_lin, lean_sig};
+use crate::export::{lean_formula, lean_ident, lean_lin, lean_sig, lean_sigcap};
 use crate::syntax::FnKind;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -54,8 +54,28 @@ fn lean_ty(t: &Ty) -> String {
         let v: Vec<String> = t.vdirty.iter().map(|i| i.to_string()).collect();
         format!(", vdirty := [{}]", v.join(", "))
     };
+    let own = if t.own.is_empty() {
+        String::new()
+    } else {
+        let v: Vec<String> = t
+            .own
+            .iter()
+            .map(|c| {
+                let origin = match c.origin {
+                    Some(i) => format!("some {i}"),
+                    None => "none".into(),
+                };
+                format!(
+                    "{{ id := {}, cap := {}, origin := {origin} }}",
+                    c.id,
+                    lean_sigcap(&c.cap)
+                )
+            })
+            .collect();
+        format!(", own := [{}]", v.join(", "))
+    };
     format!(
-        "{{ regs := [{}], facts := [{}]{flags}{slots}{slots4}{vdirty} }}",
+        "{{ regs := [{}], facts := [{}]{flags}{slots}{slots4}{vdirty}{own} }}",
         regs.join(", "),
         facts.join(", ")
     )

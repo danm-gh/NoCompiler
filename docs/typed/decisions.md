@@ -567,6 +567,38 @@ firmware binaries, with the same developer experience as RISC-V.
   clear way to share them (signature meaning, entry valuation, machine-free capability lemmas,
   the whole-program theorem, adequacy), about 1500 with the harder ones (ranks, edge checks,
   the main theorem's skeleton); the proposed order is the one in A64-6.
+- **A64-23 Tokens and heap units across calls (own capabilities).** A function's capabilities are
+  split in two. The static ones (byte ranges that are not heap units) are fixed for the whole run,
+  as before (`Fn.caps`). The others (borrowed tokens, taken heap units, and the ranges a callee
+  gives) are the type's own capabilities (`Ty.own`); a call may take them away or add new ones.
+  Their meaning depends on token footprints that change at calls, so the invariant states them
+  under some current footprint `F` (`OwnOk`). `OwnOk` requires that they are valid, apart from
+  each other and from the static ones, inside the run's permission and outside the stack, inside
+  the function's pool, have no fields, and are exclusive. Heap units that stay outside the pool
+  remain units (Q5).
+  - Call rule (`tokCallAt`, beside `callAtS`). The callee borrows at most one unguarded token,
+    takes unguarded `rw` heap units without fields, and gives `rw` ranges without fields; it may
+    give heap units only with `Heap` borrowed. Each clause is lent from a distinct own capability:
+    a token by name, a unit by entailed base and length (`tokLend`). A borrowed token must be the
+    only own capability of its kind. The callee may change that token's footprint, so a second
+    copy could no longer be shown apart from the first.
+  - After the call, the taken units are gone. The given ranges are own capabilities with new
+    identities above every held one (`nextId`), renamed as `out` variables are. Under the
+    footprint after the call (the callee's for the borrowed token, the old one for every other
+    token), the kept ones are unchanged, and every new byte lies in the lent ones
+    (`CallOwn.lean`, `tok_own`).
+  - A parameter that only a taken heap unit's length names (`free [p, n]`) takes the held unit's
+    length (`unitArg`, untrusted).
+  - Edges compare own capabilities as RISC-V does (`capSub`): same identity, the footprint inside
+    and validity implied, so the record need not repeat the rule's expressions syntactically.
+  - At the return, a borrowed token must be held again.
+  - Not yet: a tail call to such a callee, giving back an own unit (malloc wrappers; `giveFrom`
+    takes only static takes), and borrowing a heap unit. Rejected: modelling the full RISC-V
+    capability list in `Ty`. The static/own split keeps every proof about static capabilities as
+    it was.
+  - No trusted file changed: `Sig.Pre`/`Sig.Post` and the token meanings are Typed/Sem.lean's.
+  - Corpus: `o1_heap` (malloc, two stores, free; proved), `neg_heap_uaf` (mem-bounds),
+    `neg_heap_double` and `neg_heap_null` (call-cap).
 
 ### Testing and adequacy
 
