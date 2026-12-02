@@ -101,8 +101,7 @@ project. It builds the code, generates annotations from compiler and machine-cod
 information and type-checks them against the final linked ELF; add `--prove` for the
 Lean kernel proof. The output directory holds `verified.elf`, the `annotated.s` the
 checker read (`nocompiler safe check out/annotated.s --image out/verified.elf` checks
-it again) and `report.json`. `cargo nocompiler check` is the Cargo spelling of
-`compile --bin ... --prove`. Follow the
+it again) and `report.json`. Follow the
 [Rust integration guide](../../examples/rust-typed/README.md) for the pinned
 toolchain, function selectors, and proof artifacts. Treat MIR and LLVM facts as
 annotation candidates. Check public entry conditions and any external

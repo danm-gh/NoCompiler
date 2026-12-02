@@ -1,9 +1,8 @@
 [package]
-name = "cargo-nocompiler"
-description = "Generate and verify NoCompiler contracts for Rust and C/C++ binaries"
+name = "nocompiler-frontend"
+description = "The source frontend of `nocompiler compile`: builds C, C++ and Rust for RV64, generates the annotations and runs the typed checker"
 version.workspace = true
 edition.workspace = true
-default-run = "cargo-nocompiler"
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -13,10 +12,12 @@ nocompiler-typed = { workspace = true }
 nocompiler-format = { workspace = true }
 nocompiler-types = { workspace = true }
 clap = { workspace = true }
-libloading = "0.8"
 serde_json = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_yaml_ng = "0.10"
 sha2 = "0.10"
 tempfile = "3"
-syn = { version = "2", features = ["full", "visit"] }
+
+# The static musl release cannot load shared libraries; `compile` says so there (llvm_ir.rs).
+[target.'cfg(not(target_env = "musl"))'.dependencies]
+libloading = "0.8"

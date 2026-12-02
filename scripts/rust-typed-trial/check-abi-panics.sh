@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 artifacts=$(mktemp -d)
 echo "ABI and panic artifacts: $artifacts"
-check=(target/release/cargo-nocompiler check --locked --allow-assumptions
+check=(target/release/nocompiler compile --prove --locked --allow-assumptions
     --manifest-path benchmarks/rust/probes/Cargo.toml --bin rust100_probe)
 
 "${check[@]}" --function rust100_probe::arrayvec_push_byte --function rust100_probe::deque_push \

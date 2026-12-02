@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-CHECK = ROOT / "target/release/cargo-nocompiler"
+CHECK = ROOT / "target/release/nocompiler"
 FIXTURES = ROOT / "examples/rust-typed/fixtures"
 
 
@@ -64,7 +64,7 @@ def main():
         label, binary, entries = run
         directory = root / label
         log = root / f"{label}.log"
-        command = [CHECK, "check", "--manifest-path", FIXTURES / binary / "Cargo.toml",
+        command = [CHECK, "compile", "--prove", "--manifest-path", FIXTURES / binary / "Cargo.toml",
                    "--bin", binary, "--artifacts", directory, "--allow-assumptions"]
         if args.no_mir_hints:
             command.append("--no-mir-hints")

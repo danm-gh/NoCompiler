@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-driver=${NOCOMPILER_CARGO_DRIVER:-target/release/cargo-nocompiler}
+driver=${NOCOMPILER_CLI:-target/release/nocompiler}
 artifacts=$(mktemp -d)
 echo "Rust and Clang loop proof artifacts: $artifacts"
 
@@ -94,11 +94,11 @@ pub fn decode(mut src: &[u8]) -> u64 {
 RUST
 
 clang_status=0
-"$driver" check-c --source "$artifacts/loops.c" --no-source-trace \
+"$driver" compile --prove --source "$artifacts/loops.c" --no-source-trace \
     --function sum --function fill --function copy --function decode \
     --artifacts "$artifacts/clang" || clang_status=$?
 rust_status=0
-"$driver" check --manifest-path "$artifacts/rust-src/Cargo.toml" --bin loop_parity \
+"$driver" compile --prove --manifest-path "$artifacts/rust-src/Cargo.toml" --bin loop_parity \
     --llvm-hints --no-source-trace --function loop_parity::sum --function loop_parity::fill \
     --function loop_parity::copy --function loop_parity::decode \
     --artifacts "$artifacts/rust" || rust_status=$?
@@ -129,7 +129,7 @@ jq -e '
     } and .functions.decode.llvm_loop_regions["0"].stride == 1'     "$artifacts/clang/contracts.json"
 
 status=0
-"$driver" check-c --source "$artifacts/loops.c" --no-source-trace --function unchecked \
+"$driver" compile --prove --source "$artifacts/loops.c" --no-source-trace --function unchecked \
     --artifacts "$artifacts/unchecked" || status=$?
 test "$status" -eq 1
 jq -e '.functions.unchecked.error.rule == "mem-bounds"' "$artifacts/unchecked/report.json"

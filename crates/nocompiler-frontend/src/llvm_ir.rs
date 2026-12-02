@@ -1,6 +1,27 @@
 //! Structured LLVM IR capture using the C ABI of the pinned rustc toolchain.
 use crate::Result;
+#[cfg(not(target_env = "musl"))]
 use libloading::Library;
+
+/// A static (musl) build has no dynamic loader, so the toolchain's LLVM cannot be loaded:
+/// `compile` needs a nocompiler built from source for the host.
+#[cfg(target_env = "musl")]
+struct Library;
+
+#[cfg(target_env = "musl")]
+impl Library {
+    unsafe fn new(path: &Path) -> std::result::Result<Self, String> {
+        Err(format!(
+            "cannot load {}: this nocompiler is a static build without a dynamic loader; \
+             build nocompiler from source (cargo build --release -p nocompiler-cli) to use `compile`",
+            path.display()
+        ))
+    }
+
+    unsafe fn get<T>(&self, _symbol: &[u8]) -> std::result::Result<Box<T>, String> {
+        unreachable!("no library is ever loaded in a static build")
+    }
+}
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{c_char, c_int, c_uint, c_void},

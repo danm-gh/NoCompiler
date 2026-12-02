@@ -10,7 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--artifacts", required=True)
-    parser.add_argument("--driver", default=os.path.join(ROOT, "target/release/cargo-nocompiler"))
+    parser.add_argument("--driver", default=os.path.join(ROOT, "target/release/nocompiler"))
     parser.add_argument("--manifest", default=os.path.join(HERE, "manifest.json"))
     args = parser.parse_args()
     manifest = json.load(open(args.manifest))
@@ -18,7 +18,6 @@ def main():
     runs, counts, failures = [], collections.Counter(), collections.Counter()
     for run in manifest["runs"]:
         out = os.path.join(args.artifacts, run["id"])
-        # `cargo-nocompiler compile` is what `nocompiler compile` runs.
         command = [args.driver, "compile", "--prove", "--no-source-trace", "--allow-assumptions",
                    "-o", out] + run.get("flags", [])
         for source in run["sources"]:

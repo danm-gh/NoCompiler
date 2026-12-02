@@ -47,32 +47,23 @@ requested function that did not reach the checker (`unsupported`, `entry_contrac
 printed on stderr. Exit codes: 0 every requested function checked (with `--prove`: `proved`,
 or `proved_assuming` with `--allow-assumptions`); 1 a function was rejected, not checked or
 not proved; 2 bad usage; 3 bad input (an unreadable source, a failed build, a checker run
-without a verdict). Every flag of the former `check` and `check-c` keeps its name; `-o`,
-`--prove`, `--target` and the positional `FILE` are new.
+without a verdict).
 
-`cargo nocompiler check ...` remains the Cargo spelling of
-`nocompiler compile --bin ... --prove`, with its former output (an `Artifacts:` line and a
-`path: proved` line per function) and a fresh `--artifacts` directory. `cargo nocompiler
-check-c` works the same way for now and prints a deprecation line pointing to
-`nocompiler compile FILE.c`.
+Where the implementation lives: `crates/nocompiler-frontend`, a library that `nocompiler`
+links (`nocompiler compile ARGS` calls `nocompiler_frontend::compile`). It defines the command
+line and the whole pipeline; there is no separate frontend binary. Building `nocompiler` itself
+needs only stable Rust: the frontend embeds the source of its rustc driver and builds it at run
+time with the pinned nightly (`build.rs`), and loads the toolchain's LLVM at run time
+(`llvm_ir.rs`). So Rust input needs nightly-2026-09-17 with `rustc-dev` and `llvm-tools` and
+the `riscv64imac-unknown-none-elf` target, and C or C++ input needs clang with the RISC-V
+target. The static musl release has no dynamic loader and cannot load LLVM; there `compile`
+stops with a message to build `nocompiler` from source. The other release builds and a source
+build run `compile` once the toolchains are installed. The checker is `--checker`, else
+`$NOCOMPILER_TYPED`, else `nocompiler-typed` next to `nocompiler`, else `nocompiler safe`.
 
-Where the implementation lives (decided 2026-12-02):
-
-- `nocompiler compile ARGS` runs `cargo-nocompiler compile ARGS`, found next to the
-  `nocompiler` executable, else at `$NOCOMPILER_FRONTEND`, else on `PATH`. The command line
-  and the implementation are defined once, in `crates/cargo-nocompiler`, and shared with
-  `check` and `check-c`. Linking the frontend into `nocompiler` as a library (or a new crate)
-  was the alternative; it would make the published, cross-platform `nocompiler-cli` depend on
-  the frontend and its dependencies (`syn`, `libloading`, ...) for a command that needs the
-  pinned nightly Rust, clang and `llvm-tools` anyway, which the release does not ship. The
-  sibling binary keeps one copy of the logic and leaves the release as it is; it is also how
-  the frontend already runs the checker.
-- `cargo nocompiler check` keeps proving, unlike `compile`'s default: scripts, the benchmarks
-  and users read exit 0 and `"status": "proved"` as a proof, and the alias must not weaken
-  that silently.
-- The checker is `--checker`, else `$NOCOMPILER_TYPED`, else `nocompiler-typed` next to the
-  frontend, else `nocompiler safe` when only `nocompiler` is next to it (the same command
-  line and library). `nocompiler` and `cargo-nocompiler` are then enough.
+Until 2026-12-02 the frontend was a separate binary, `cargo-nocompiler` (`cargo nocompiler
+check` and `check-c`), which `nocompiler compile` ran as a child process. It was folded into
+`nocompiler` before it had users: one command, one binary to build.
 
 ## Integer arguments
 

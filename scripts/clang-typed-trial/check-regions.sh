@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-driver=${NOCOMPILER_CARGO_DRIVER:-target/release/cargo-nocompiler}
+driver=${NOCOMPILER_CLI:-target/release/nocompiler}
 artifacts=$(mktemp -d)
 echo "Clang pointer region proof artifacts: $artifacts"
 
@@ -18,7 +18,7 @@ extern "C" unsigned long unchecked(const unsigned long (&words)[8], unsigned lon
 }
 CPP
 
-"$driver" check-c --source "$artifacts/arrays.cpp" --no-source-trace \
+"$driver" compile --prove --source "$artifacts/arrays.cpp" --no-source-trace \
     --function lookup --function clear --artifacts "$artifacts/guarded"
 jq -e '.functions.lookup.status == "proved" and .functions.clear.status == "proved"' \
     "$artifacts/guarded/report.json"
@@ -28,7 +28,7 @@ jq -e '
 ' "$artifacts/guarded/contracts.json"
 
 status=0
-"$driver" check-c --source "$artifacts/arrays.cpp" --no-source-trace \
+"$driver" compile --prove --source "$artifacts/arrays.cpp" --no-source-trace \
     --function unchecked --artifacts "$artifacts/unguarded" || status=$?
 test "$status" -eq 1
 jq -e '.functions.unchecked.status == "rejected" and .functions.unchecked.error.rule == "mem-bounds"' \

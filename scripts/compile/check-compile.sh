@@ -1,9 +1,9 @@
 #!/bin/bash
 # `nocompiler compile` end to end: a C file, a C++ file and a Cargo example; the contents
 # of -o DIR; exit codes; a re-check of the emitted assembly with `nocompiler safe check`;
-# the `cargo nocompiler check` alias and the deprecated `check-c`; one `--prove` run.
-# Build first: cargo build --release -p cargo-nocompiler -p nocompiler-cli, and the Lean
-# library (cd lean && lake build NoCompiler) for the three runs that prove.
+# `--prove` on a C file and a Cargo project.
+# Build first: cargo build --release -p nocompiler-cli, and the Lean library
+# (cd lean && lake build NoCompiler) for the runs that prove.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
@@ -128,16 +128,9 @@ has '^last: checked' && has '^prove: prog_meets'
 test -s "$out/Proof.lean" && test -s "$out/Proof.lean.certs.lean"
 jq -e '.kernel_proof_requested == true and .functions.last.status == "proved"' "$out/report.json"
 
-echo "== cargo nocompiler check: the alias proves, as before"
-expect 0 env PATH="$bin:$PATH" cargo nocompiler check "${word_ops[@]}" --artifacts "$tmp/alias"
-has '^Artifacts: ' && has '^word_ops::write_first: proved$' && has '^word_ops::read_word: proved$'
-jq -e '[.functions[].status] == ["proved", "proved"]' "$tmp/alias/report.json"
-
-echo "== cargo nocompiler check-c: still works, with one deprecation line"
-expect 0 "$bin/cargo-nocompiler" check-c --source "$tmp/src/t.c" --function last --artifacts "$tmp/check-c"
-has '^last: proved$'
-test "$(grep -c 'deprecated' "$tmp/err.txt")" -eq 1
-err_has '^cargo nocompiler check-c is deprecated: use `nocompiler compile FILE.c'
-jq -e '.functions.last.status == "proved"' "$tmp/check-c/report.json"
+echo "== --prove on a Cargo project"
+expect 0 "$nc" compile "${word_ops[@]}" -o "$tmp/rust-prove" --prove
+has '^word_ops::write_first: checked' && has '^word_ops::read_word: checked' && has '^prove: '
+jq -e '[.functions[].status] == ["proved", "proved"]' "$tmp/rust-prove/report.json"
 
 echo "check-compile: all passed"

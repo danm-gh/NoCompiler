@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-driver=${NOCOMPILER_CARGO_DRIVER:-target/release/cargo-nocompiler}
+driver=${NOCOMPILER_CLI:-target/release/nocompiler}
 artifacts=$(mktemp -d)
 echo "Clang contract artifacts: $artifacts"
 
@@ -23,7 +23,7 @@ int vec_push(struct vec *v, unsigned long x) {
 }
 C
 status=0
-"$driver" check-c --source "$artifacts/annotated.c" --no-source-trace --infer-type-invariants \
+"$driver" compile --prove --source "$artifacts/annotated.c" --no-source-trace --infer-type-invariants \
     --function last --function too_small --function vec_last --function vec_push \
     --artifacts "$artifacts/single" || status=$?
 test "$status" -eq 1
@@ -65,7 +65,7 @@ void *memcpy(void *d, const void *s, unsigned long n) {
 C
 clang -target riscv64-unknown-none-elf -march=rv64ima -mabi=lp64 -mno-relax -mcmodel=medany \
     -ffreestanding -fno-builtin -O2 -c -o "$artifacts/memcpy.o" "$artifacts/memcpy.c"
-"$driver" check-c --source "$artifacts/main.c" --source "$artifacts/util.c" \
+"$driver" compile --prove --source "$artifacts/main.c" --source "$artifacts/util.c" \
     --link "$artifacts/memcpy.o" --extern-contracts examples/c-typed/libc.contracts \
     --allow-assumptions --no-source-trace --function sum_eight --function copy32 \
     --artifacts "$artifacts/units"

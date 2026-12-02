@@ -1,7 +1,7 @@
 //! The `nocompiler` command line. Verification: `safe` (memory safety of typed RISC-V
 //! assembly, crates/nocompiler-typed), `equiv` (equivalence of two functions,
-//! crates/nocompiler-rel), `verify` (both, proved in Lean 4) and `compile` (source in, run by
-//! the sibling `cargo-nocompiler`). And the binary analysis
+//! crates/nocompiler-rel), `verify` (both, proved in Lean 4) and `compile` (C, C++ or Rust source in,
+//! crates/nocompiler-frontend). And the binary analysis
 //! toolkit: `info`, `funcs`, `disasm`, `decompile`, `diff`, `xrefs`, `repl`, ...
 //!
 //! A thin client: it parses arguments, calls the libraries, and prints. Every
@@ -133,9 +133,8 @@ pub enum Command {
         args: Vec<String>,
     },
     /// Build C, C++ or Rust source for RV64 and type-check it: `compile FILE.c --function f
-    /// [-o DIR] [--prove]`, or `compile --bin NAME --function PATH` for a Cargo project. Runs
-    /// the source frontend `cargo-nocompiler`; `compile --help` lists the options and the
-    /// output directory.
+    /// [-o DIR] [--prove]`, or `compile --bin NAME --function PATH` for a Cargo project.
+    /// `compile --help` lists the options and the output directory.
     #[command(disable_help_flag = true)]
     Compile {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
@@ -722,40 +721,9 @@ impl Command {
     }
 }
 
-/// `compile ARGS`: run the source frontend as `cargo-nocompiler compile ARGS`, which defines
-/// the command line and shares its implementation with `cargo nocompiler check`. It is a
-/// separate binary so that this one does not depend on the frontend (docs/typed/frontend.md,
-/// "One command for source code").
+/// `compile ARGS`: the source frontend (`nocompiler-frontend`), which defines the command line.
 fn compile(args: &[std::ffi::OsString]) -> u8 {
-    let name = format!("cargo-nocompiler{}", std::env::consts::EXE_SUFFIX);
-    let frontend = std::env::var_os("NOCOMPILER_FRONTEND")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            let sibling = std::env::current_exe().ok()?.with_file_name(&name);
-            sibling.is_file().then_some(sibling)
-        })
-        .unwrap_or_else(|| PathBuf::from(&name));
-    match std::process::Command::new(&frontend)
-        .arg("compile")
-        .args(args)
-        .status()
-    {
-        // A signal has no code; the frontend did not finish.
-        Ok(status) => status
-            .code()
-            .and_then(|c| u8::try_from(c).ok())
-            .unwrap_or(exit::BAD_INPUT),
-        Err(e) => {
-            eprintln!(
-                "nocompiler compile: cannot run the source frontend {}: {e}\n\
-                 Build it next to nocompiler with `cargo build --release -p cargo-nocompiler`, \
-                 put it on PATH, or set NOCOMPILER_FRONTEND to its path.",
-                frontend.display()
-            );
-            exit::USAGE
-        }
-    }
+    nocompiler_frontend::compile(args.to_vec())
 }
 
 fn parse_u64(s: &str) -> Result<u64, String> {

@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 artifacts=$(mktemp -d)
 echo "Invariant artifacts: $artifacts"
-probe=(target/release/cargo-nocompiler check --locked --allow-assumptions
+probe=(target/release/nocompiler compile --prove --locked --allow-assumptions
     --manifest-path benchmarks/rust/probes/Cargo.toml --bin rust100_probe)
 
 # Without inference the deque pop cannot bound its index; with it all three are proved.
@@ -26,7 +26,7 @@ jq -e '.type_invariants["circular_buffer::FixedCircularBuffer"].source == "candi
     "$artifacts/ring/report.json"
 
 # memrchr's word loop and tail loops get window and join templates.
-target/release/cargo-nocompiler check \
+target/release/nocompiler compile --prove \
     --manifest-path examples/rust-typed/fixtures/memchr_probe/Cargo.toml --bin memchr_probe \
     --function memchr_probe::find_last --artifacts "$artifacts/memrchr"
 jq -e '.functions["memchr_probe::find_last"].status == "proved"' "$artifacts/memrchr/report.json"

@@ -9,24 +9,24 @@ fixture=examples/rust-typed/fixtures/heapless_probe
 heapless=(--manifest-path "$fixture/Cargo.toml" --bin heapless_probe)
 method='heapless::vec::VecInner::<u64, usize, heapless::vec::storage::VecStorageInner<[core::mem::MaybeUninit<u64>; 8]>>'
 
-cargo nocompiler check "${heapless[@]}" --invariants "$fixture/invariants.json" \
+nocompiler compile --prove "${heapless[@]}" --invariants "$fixture/invariants.json" \
     --function 'heapless_probe::read::<4>' --function 'heapless_probe::read::<8>' \
     --function heapless_probe::append --function heapless_probe::copy_first \
     --function "$method::as_slice" --function "$method::push" \
     --artifacts "$artifacts/collections"
 
-cargo nocompiler check --manifest-path examples/rust-typed/fixtures/buffer_ops/Cargo.toml \
+nocompiler compile --prove --manifest-path examples/rust-typed/fixtures/buffer_ops/Cargo.toml \
     --bin buffer_ops --function buffer_ops::scan_records --function buffer_ops::read_spilled \
     --function buffer_ops::write_split --function buffer_ops::write_two_halves \
     --artifacts "$artifacts/scan"
 
-cargo nocompiler check "${heapless[@]}" --allocator-contracts "$fixture/allocator-contracts.json" \
+nocompiler compile --prove "${heapless[@]}" --allocator-contracts "$fixture/allocator-contracts.json" \
     --allow-assumptions --function heapless_probe::allocation_round_trip \
     --function heapless_probe::resize_round_trip --function heapless_probe::resize_or_keep \
     --artifacts "$artifacts/heap"
 
 status=0
-cargo nocompiler check "${heapless[@]}" --allocator-contracts "$fixture/allocator-contracts.json" \
+nocompiler compile --prove "${heapless[@]}" --allocator-contracts "$fixture/allocator-contracts.json" \
     --allow-assumptions --function heapless_probe::use_after_release \
     --function heapless_probe::use_after_resize --function heapless_probe::double_release \
     --artifacts "$artifacts/negative" || status=$?

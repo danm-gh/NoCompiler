@@ -1,3 +1,9 @@
+//! The source frontend of `nocompiler compile` (docs/typed/frontend.md): builds C, C++ or Rust
+//! for RV64, generates the annotations and contracts, and runs the typed checker (and, with
+//! `--prove`, the Lean kernel proof) on the linked code. `compile` is the whole command.
+
+pub use compile::main as compile;
+
 // The rustc adapter encodes layouts; this binary decodes them.
 #[allow(dead_code)]
 mod abi;
@@ -23,7 +29,6 @@ mod noreturn;
 mod scope;
 mod source_annotations;
 
-use clap::{Parser, Subcommand};
 use nocompiler_typed::{asm, formula::Formula, lin::Names, presburger, sig};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -31,37 +36,12 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    process::{Command, ExitCode, Stdio},
+    process::{Command, Stdio},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type TextMap = BTreeMap<String, String>;
 
-#[derive(Parser)]
-#[command(
-    name = "cargo nocompiler",
-    about = "Generate and verify NoCompiler contracts for Rust and C/C++ binaries"
-)]
-struct Cli {
-    #[command(subcommand)]
-    command: Action,
-}
-#[derive(Subcommand)]
-enum Action {
-    Check {
-        #[command(flatten)]
-        rust: RustArgs,
-        #[command(flatten)]
-        common: Args,
-    },
-    /// Compile and verify functions from one freestanding C or C++ translation unit.
-    CheckC {
-        #[command(flatten)]
-        clang: clang::ClangArgs,
-        #[command(flatten)]
-        common: Args,
-    },
-}
 #[derive(clap::Args)]
 struct RustArgs {
     /// The Cargo project's manifest.
@@ -509,13 +489,10 @@ enum Frontend {
     Clang(clang::ClangArgs),
 }
 
-/// How a run reports: `compile` prints `safe check`'s per-function lines; the
-/// `check`/`check-c` aliases print their summary lines (decision D2 in
-/// docs/typed/frontend.md). `prove` adds the Lean kernel proof.
+/// How a run goes: `prove` adds the Lean kernel proof.
 #[derive(Clone, Copy)]
 struct Mode {
     prove: bool,
-    compile: bool,
 }
 
 /// Whether a per-function status comes from the checker's ledger, which the checker
@@ -1215,10 +1192,6 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
                 .output()?;
             status = output.status.code().unwrap_or(2);
             checker_stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-            if !mode.compile {
-                // The alias prints every attempt as it did with an inherited stdout.
-                print!("{checker_stdout}");
-            }
             checker_attempts_ms.push(checker_started.elapsed().as_millis());
             if !ledger.exists() {
                 report = json!({"checker":null,"functions":[],"global_errors":[format!(
@@ -1363,15 +1336,13 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
             .as_str()
             .map(|r| format!(" ({r})"))
             .unwrap_or_default();
-        if !mode.compile {
-            println!("{name}: {verdict}{detail}");
-        } else if !reached_checker(verdict) {
+        if !reached_checker(verdict) {
             // The checker printed nothing for this function.
             not_checked.push(format!("{name}: not checked [{verdict}]{detail}"));
         }
         results.insert(name, entry);
     }
-    if mode.compile {
+    {
         // `safe check`'s lines, with the requested Rust paths for their linker symbols.
         let paths: BTreeMap<_, _> = targets
             .iter()
@@ -1445,70 +1416,9 @@ fn check_function_names(args: &Args) -> Result<()> {
     }
     Ok(())
 }
-fn execute(frontend: Frontend, args: Args) -> Result<u8> {
-    check_function_names(&args)?;
-    let dir = if let Some(path) = &args.artifacts {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::create_dir(path)?;
-        path.canonicalize()?
-    } else {
-        tempfile::Builder::new()
-            .prefix(match frontend {
-                Frontend::Rust(_) => "nocompiler-rust-",
-                Frontend::Clang(_) => "nocompiler-clang-",
-            })
-            .tempdir()?
-            .keep()
-    };
-    println!("Artifacts: {}", dir.display());
-    run(
-        &frontend,
-        &args,
-        &dir,
-        Mode {
-            prove: true,
-            compile: false,
-        },
-    )
-}
-fn main() -> ExitCode {
-    let mut args: Vec<_> = std::env::args_os().collect();
-    if args.get(1).is_some_and(|a| a == "nocompiler") {
-        args.remove(1);
-    }
-    // `nocompiler compile ARGS` runs this binary as `cargo-nocompiler compile ARGS`.
-    if args.get(1).is_some_and(|a| a == "compile") {
-        return ExitCode::from(compile::main(args.split_off(2)));
-    }
-    let result = match Cli::parse_from(args).command {
-        Action::Check { rust, common } => execute(Frontend::Rust(rust), common),
-        Action::CheckC { clang, common } => {
-            eprintln!(
-                "cargo nocompiler check-c is deprecated: use `nocompiler compile FILE.c --function NAME ...` (same flags; add --prove for the kernel proof)"
-            );
-            execute(Frontend::Clang(clang), common)
-        }
-    };
-    match result {
-        Ok(code) => ExitCode::from(code),
-        Err(error) => {
-            eprintln!("NoCompiler: {error}");
-            ExitCode::from(2)
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn frontend_cli_definitions_are_consistent() {
-        use clap::CommandFactory;
-        Cli::command().debug_assert();
-    }
 
     #[test]
     fn entry_contradiction_uses_register_range_and_ignores_output_constraints() {

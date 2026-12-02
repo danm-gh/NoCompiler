@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 artifacts=$(mktemp -d)
-check=(target/release/cargo-nocompiler check
+check=(target/release/nocompiler compile --prove
     --manifest-path examples/rust-typed/fixtures/buffer_ops/Cargo.toml --bin buffer_ops
     --function buffer_ops::bounded_word --no-source-trace --locked --no-default-features)
 cat > "$artifacts/reviewed.json" <<'JSON'
@@ -24,7 +24,7 @@ test "$status" -eq 1
 jq -e '.checker_exit_code == null and .proof_attempt == null and .functions["buffer_ops::bounded_word"].status == "entry_contract_mismatch"' "$artifacts/changed/report.json"
 status=0
 "${check[@]}" --deployment-elf "$artifacts/different.json" --artifacts "$artifacts/wrong-elf" || status=$?
-test "$status" -eq 2
+test "$status" -eq 3
 test ! -e "$artifacts/wrong-elf/Proof.lean"
 status=0
 "${check[@]}" --lean-dir "$artifacts" --artifacts "$artifacts/no-lean" || status=$?
@@ -35,7 +35,7 @@ jq -e '.proof_attempt.status == "failed" and
 status=0
 "${check[@]}" --function buffer_ops::fixed_store --entry-contracts "$artifacts/reviewed.json" \
     --artifacts "$artifacts/missing-entry" > "$artifacts/missing-entry.log" 2>&1 || status=$?
-test "$status" -eq 2
+test "$status" -eq 3
 grep -F 'missing: ["buffer_ops::fixed_store"]' "$artifacts/missing-entry.log"
 test ! -e "$artifacts/missing-entry/Proof.lean"
 jq -e '.functions["buffer_ops::bounded_word"].entry_contract ==

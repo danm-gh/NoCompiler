@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-driver=${NOCOMPILER_CARGO_DRIVER:-target/release/cargo-nocompiler}
+driver=${NOCOMPILER_CLI:-target/release/nocompiler}
 checker=${NOCOMPILER_CHECKER:-target/release/nocompiler-typed}
 artifacts=$(mktemp -d)
 echo "In-band length artifacts: $artifacts"
@@ -55,7 +55,7 @@ NC("inband blob 16 be32@4 total")
 unsigned get_unchecked(const unsigned char *blob, unsigned long i) { return blob[i]; }
 C
 status=0
-"$driver" check-c --source "$artifacts/blob.c" --no-source-trace \
+"$driver" compile --prove --source "$artifacts/blob.c" --no-source-trace \
     --function at --function get --function get_checked --function get_unchecked \
     --artifacts "$artifacts/blob" || status=$?
 test "$status" -eq 1
