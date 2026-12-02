@@ -6,6 +6,7 @@ mod c_types;
 mod chc;
 mod clang;
 mod closure;
+mod compile;
 #[allow(dead_code)] // This module also supplies the encoder used by the embedded rustc driver.
 mod contract_ir;
 mod contracts;
@@ -63,18 +64,25 @@ enum Action {
 }
 #[derive(clap::Args)]
 struct RustArgs {
+    /// The Cargo project's manifest.
     #[arg(long, default_value = "Cargo.toml")]
     manifest_path: PathBuf,
+    /// The package of the binary, in a workspace (passed to Cargo).
     #[arg(long)]
     package: Option<String>,
+    /// Features to enable, comma separated (passed to Cargo).
     #[arg(long, value_delimiter = ',')]
     features: Vec<String>,
+    /// Passed to Cargo.
     #[arg(long)]
     no_default_features: bool,
+    /// Passed to Cargo.
     #[arg(long)]
     all_features: bool,
+    /// Passed to Cargo.
     #[arg(long)]
     locked: bool,
+    /// The Cargo profile of the checked build.
     #[arg(long, default_value = "release")]
     profile: String,
     /// Report MIR candidates without using them to generate annotations.
@@ -83,6 +91,7 @@ struct RustArgs {
     /// Generate additional candidates from optimized LLVM IR and post-allocation Machine IR.
     #[arg(long)]
     llvm_hints: bool,
+    /// The Cargo binary target that contains the functions.
     #[arg(long)]
     bin: String,
 }
@@ -93,14 +102,19 @@ struct Args {
     /// the checked mutable borrows preserve.
     #[arg(long)]
     infer_type_invariants: bool,
+    /// The DWARF symbolizer for the source trace in the report.
     #[arg(long, default_value = "llvm-symbolizer")]
     symbolizer: PathBuf,
+    /// Build without debug information and leave the source trace out of the report.
     #[arg(long)]
     no_source_trace: bool,
+    /// Declared type invariants, a JSON map from a type to its length fields.
     #[arg(long)]
     invariants: Option<PathBuf>,
+    /// Assumed contracts for linked allocator symbols, as JSON.
     #[arg(long)]
     allocator_contracts: Option<PathBuf>,
+    /// Assumed stack budget of the global allocator.
     #[arg(long, default_value_t = 4096)]
     global_allocator_stack: u64,
     /// Assumed contracts for linked functions outside the checked code, one
@@ -110,6 +124,7 @@ struct Args {
     /// Assumed stack budget of a linked callee the compiler marks `noreturn`.
     #[arg(long, default_value_t = 4096)]
     noreturn_stack: u64,
+    /// Accept a proof that assumes external contracts (`proved_assuming`) as a success.
     #[arg(long)]
     allow_assumptions: bool,
     /// Require a matching reviewed contract for every requested function.
@@ -118,17 +133,22 @@ struct Args {
     /// Require an existing deployment ELF to match the bytes given to the checker.
     #[arg(long)]
     deployment_elf: Option<PathBuf>,
+    /// Generate no loop invariants (the signature-only baseline).
     #[arg(long)]
     no_infer_loops: bool,
     /// Use a Z3-compatible executable for bounded Horn reachability refinement.
     #[arg(long)]
     chc_solver: Option<PathBuf>,
+    /// A function to check: a C name, or a Rust path or compiled instance. Repeat for several.
     #[arg(long, required = true)]
     function: Vec<String>,
+    /// The artifact directory, which must not exist (default: a new temporary directory).
     #[arg(long)]
     artifacts: Option<PathBuf>,
+    /// The typed checker (default: `nocompiler-typed` next to this binary).
     #[arg(long)]
     checker: Option<PathBuf>,
+    /// The Lean project for the proof (default: the checkout's or the installed one).
     #[arg(long)]
     lean_dir: Option<PathBuf>,
 }
@@ -293,16 +313,47 @@ fn compact_order(image: &build::Build, targets: &TextMap) -> Option<Vec<String>>
     (end - start > COMPACT_SPAN).then_some(order)
 }
 
+/// The typed checker's command line: `nocompiler-typed`, or `nocompiler safe`, which is the
+/// same command line in the `nocompiler` binary.
+struct Checker {
+    program: PathBuf,
+    prefix: Option<&'static str>,
+}
+impl Checker {
+    fn command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        command.args(self.prefix);
+        command
+    }
+}
+
 impl Args {
-    fn checker_path(&self) -> PathBuf {
-        self.checker
+    /// `--checker`, `$NOCOMPILER_TYPED`, `nocompiler-typed` next to this binary, or
+    /// `nocompiler safe` when only `nocompiler` is next to it.
+    fn checker(&self) -> Checker {
+        if let Some(program) = self
+            .checker
             .clone()
             .or_else(|| std::env::var_os("NOCOMPILER_TYPED").map(PathBuf::from))
-            .unwrap_or_else(|| {
-                std::env::current_exe()
-                    .unwrap_or_default()
-                    .with_file_name("nocompiler-typed")
-            })
+        {
+            return Checker {
+                program,
+                prefix: None,
+            };
+        }
+        let exe = std::env::current_exe().unwrap_or_default();
+        let typed = exe.with_file_name(format!("nocompiler-typed{}", std::env::consts::EXE_SUFFIX));
+        let cli = exe.with_file_name(format!("nocompiler{}", std::env::consts::EXE_SUFFIX));
+        if !typed.is_file() && cli.is_file() {
+            return Checker {
+                program: cli,
+                prefix: Some("safe"),
+            };
+        }
+        Checker {
+            program: typed,
+            prefix: None,
+        }
     }
 }
 
@@ -330,7 +381,7 @@ fn refine_invariants(
     layouts: &BTreeMap<String, contracts::Layout>,
     selected: &BTreeSet<String>,
     dir: &Path,
-    checker: &Path,
+    checker: &Checker,
 ) -> Result<(contracts::Rules, Value)> {
     const ROUNDS: usize = 6;
     let mut refuted = BTreeMap::<String, String>::new();
@@ -349,7 +400,8 @@ fn refine_invariants(
             assemble(&generated.signatures, &generated.annotations),
         )?;
         let _ = fs::remove_file(&ledger);
-        Command::new(checker)
+        checker
+            .command()
             .arg("check")
             .arg(&source)
             .arg("--ledger")
@@ -457,7 +509,30 @@ enum Frontend {
     Clang(clang::ClangArgs),
 }
 
-fn run(frontend: &Frontend, args: &Args, dir: &Path) -> Result<u8> {
+/// How a run reports: `compile` prints `safe check`'s per-function lines; the
+/// `check`/`check-c` aliases print their summary lines (decision D2 in
+/// docs/typed/frontend.md). `prove` adds the Lean kernel proof.
+#[derive(Clone, Copy)]
+struct Mode {
+    prove: bool,
+    compile: bool,
+}
+
+/// Whether a per-function status comes from the checker's ledger, which the checker
+/// also printed, rather than from the frontend before the checker ran.
+fn reached_checker(status: &str) -> bool {
+    !matches!(
+        status,
+        "entry_contract_mismatch"
+            | "not_checked"
+            | "contradictory_entry_contract"
+            | "unsupported"
+            | "missing_linked_symbol"
+            | "checker_error"
+    )
+}
+
+fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
     let reviewed: Option<TextMap> = args
         .entry_contracts
         .as_ref()
@@ -1064,7 +1139,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path) -> Result<u8> {
         &layouts,
         &selected,
         dir,
-        &args.checker_path(),
+        &args.checker(),
     )?;
     let Generated {
         mut signatures,
@@ -1107,9 +1182,11 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path) -> Result<u8> {
     let mut report = json!({"checker":null,"functions":[],"global_errors":[]});
     let mut status = 0;
     let mut checker_attempts_ms = Vec::new();
+    // The checker's stdout of the last attempt: the per-function verdicts.
+    let mut checker_stdout = String::new();
     if should_check {
         let annotated = dir.join("annotated.s");
-        let checker = args.checker_path();
+        let checker = args.checker();
         let lean = args
             .lean_dir
             .clone()
@@ -1117,21 +1194,31 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path) -> Result<u8> {
         loop {
             fs::write(&annotated, assemble(&signatures, &annotations))?;
             let checker_started = std::time::Instant::now();
-            status = Command::new(&checker)
+            let mut command = checker.command();
+            command
                 .arg("check")
                 .arg(&annotated)
                 .arg("--image")
-                .arg(&image.image)
-                .arg("--export-lean")
-                .arg(dir.join("Proof.lean"))
-                .args(["--prove", "--certs"])
-                .arg("--lean-dir")
-                .arg(&lean)
+                .arg(&image.image);
+            if mode.prove {
+                command
+                    .arg("--export-lean")
+                    .arg(dir.join("Proof.lean"))
+                    .args(["--prove", "--certs"])
+                    .arg("--lean-dir")
+                    .arg(&lean);
+            }
+            let output = command
                 .arg("--ledger")
                 .arg(&ledger)
-                .status()?
-                .code()
-                .unwrap_or(2);
+                .stderr(Stdio::inherit())
+                .output()?;
+            status = output.status.code().unwrap_or(2);
+            checker_stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+            if !mode.compile {
+                // The alias prints every attempt as it did with an inherited stdout.
+                print!("{checker_stdout}");
+            }
             checker_attempts_ms.push(checker_started.elapsed().as_millis());
             if !ledger.exists() {
                 report = json!({"checker":null,"functions":[],"global_errors":[format!(
@@ -1218,6 +1305,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path) -> Result<u8> {
         .as_array()
         .ok_or("invalid checker ledger")?;
     let mut results = BTreeMap::new();
+    let mut not_checked = Vec::new();
     let mut failed = status != 0
         || report["global_errors"]
             .as_array()
@@ -1259,24 +1347,56 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path) -> Result<u8> {
                 else if reviewed.is_some() { "reviewed" } else { "generated" },
             "arithmetic": arithmetic_status,
         });
-        if let Some(failure) = failure::classify(&entry, &image.symbols, &external) {
+        if let Some(failure) = failure::classify(&entry, &image.symbols, &external)
+            && !(entry["status"] == "checked" && !mode.prove)
+        {
             entry["failure"] = failure;
         }
         let verdict = entry["status"].as_str().unwrap_or("checker_error");
-        failed |= verdict != "proved" && !(args.allow_assumptions && verdict == "proved_assuming");
+        let accepted = if mode.prove {
+            verdict == "proved" || (args.allow_assumptions && verdict == "proved_assuming")
+        } else {
+            verdict == "checked"
+        };
+        failed |= !accepted;
         let detail = entry["reason"]
             .as_str()
             .map(|r| format!(" ({r})"))
             .unwrap_or_default();
-        println!("{name}: {verdict}{detail}");
+        if !mode.compile {
+            println!("{name}: {verdict}{detail}");
+        } else if !reached_checker(verdict) {
+            // The checker printed nothing for this function.
+            not_checked.push(format!("{name}: not checked [{verdict}]{detail}"));
+        }
         results.insert(name, entry);
+    }
+    if mode.compile {
+        // `safe check`'s lines, with the requested Rust paths for their linker symbols.
+        let paths: BTreeMap<_, _> = targets
+            .iter()
+            .filter(|(path, symbol)| path != symbol)
+            .map(|(path, symbol)| (format!("{symbol}: "), format!("{path}: ")))
+            .collect();
+        for line in checker_stdout.lines() {
+            match paths
+                .iter()
+                .find(|(symbol, _)| line.starts_with(symbol.as_str()))
+            {
+                Some((symbol, path)) => println!("{path}{}", &line[symbol.len()..]),
+                None => println!("{line}"),
+            }
+        }
+        for line in &not_checked {
+            println!("{line}");
+        }
     }
     let inferred_raw:Value=Value::Object(requirements.iter().filter(|(_,r)|!r.is_empty()).map(|(name,r)|{
         (name.clone(),Value::Object(r.iter().map(|(reg,region)|(reg.name().to_owned(),
             json!({"bytes":u64::try_from(region.bytes).ok(),"alignment":u64::try_from(region.alignment).ok(),"access":region.mode()}))).collect()))
     }).collect());
     let mut final_report = json!({
-        "schema_version":1,"elf_sha256":elf_sha256,
+        "schema_version":1,"elf_sha256":elf_sha256,"kernel_proof_requested":mode.prove,
         "deployment_elf_matched":args.deployment_elf.is_some(),
         "entry_contract_file":"entry-contracts.json",
         "reviewed_entries":reviewed.as_ref().map(|entries| entries.keys().collect::<Vec<_>>()),
@@ -1313,7 +1433,8 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path) -> Result<u8> {
         },
     )
 }
-fn execute(frontend: Frontend, args: Args) -> Result<u8> {
+/// Function selectors are file and table keys, so they must be unique single lines.
+fn check_function_names(args: &Args) -> Result<()> {
     let names: BTreeSet<_> = args.function.iter().collect();
     if names.len() != args.function.len()
         || names
@@ -1322,6 +1443,10 @@ fn execute(frontend: Frontend, args: Args) -> Result<u8> {
     {
         return Err("function paths must be unique and contain no tabs or newlines".into());
     }
+    Ok(())
+}
+fn execute(frontend: Frontend, args: Args) -> Result<u8> {
+    check_function_names(&args)?;
     let dir = if let Some(path) = &args.artifacts {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -1338,16 +1463,33 @@ fn execute(frontend: Frontend, args: Args) -> Result<u8> {
             .keep()
     };
     println!("Artifacts: {}", dir.display());
-    run(&frontend, &args, &dir)
+    run(
+        &frontend,
+        &args,
+        &dir,
+        Mode {
+            prove: true,
+            compile: false,
+        },
+    )
 }
 fn main() -> ExitCode {
     let mut args: Vec<_> = std::env::args_os().collect();
     if args.get(1).is_some_and(|a| a == "nocompiler") {
         args.remove(1);
     }
+    // `nocompiler compile ARGS` runs this binary as `cargo-nocompiler compile ARGS`.
+    if args.get(1).is_some_and(|a| a == "compile") {
+        return ExitCode::from(compile::main(args.split_off(2)));
+    }
     let result = match Cli::parse_from(args).command {
         Action::Check { rust, common } => execute(Frontend::Rust(rust), common),
-        Action::CheckC { clang, common } => execute(Frontend::Clang(clang), common),
+        Action::CheckC { clang, common } => {
+            eprintln!(
+                "cargo nocompiler check-c is deprecated: use `nocompiler compile FILE.c --function NAME ...` (same flags; add --prove for the kernel proof)"
+            );
+            execute(Frontend::Clang(clang), common)
+        }
     };
     match result {
         Ok(code) => ExitCode::from(code),
