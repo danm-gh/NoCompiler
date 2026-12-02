@@ -594,6 +594,47 @@ def pairBytes : Arm64.RegWidth → Nat
   | .W32 => 4
   | .W64 => 8
 
+/-- A SIMD/FP data-processing instruction (audit A-11): the general register it may write and
+    the vector register it may write. `none`: not one (or a form the profile leaves out). The
+    rule types no vector register; it only keeps v8 to v15 (callee-saved) unwritten. -/
+def simdDst : Arm64.Instr → Option (Option Arm64.Reg × Option (BitVec 5))
+  | .fmovGprVec _ _ _ opcode _ rd =>
+    if opcode = 0b110 ∨ opcode = 0b000 ∨ opcode = 0b001 ∨ opcode = 0b100 ∨ opcode = 0b101 then
+      some (some (Arm64.Reg.fromZRBits rd), none)
+    else some (none, some rd)
+  | .fpFixedConv _ _ rmode _ _ _ rd =>
+    if rmode = 0b11 then some (some (Arm64.Reg.fromZRBits rd), none) else some (none, some rd)
+  | .simdInsDup _ op _ imm4 _ rd =>
+    if op = false ∧ (imm4 = 0b0111 ∨ imm4 = 0b0101) then some (some (Arm64.Reg.fromZRBits rd), none)
+    else some (none, some rd)
+  | .fpCompare .. | .fpCondCompare .. => some (none, none)
+  | .fpDataProc1 _ _ _ rd | .fpDataProc2 _ _ _ _ rd | .fpImm _ _ rd | .fpCondSelect _ _ _ _ rd
+  | .fpDataProc3 _ _ _ _ _ _ rd | .simdThreeSame _ _ _ _ _ _ rd | .simdTwoRegMisc _ _ _ _ _ rd
+  | .simdAcrossLanes _ _ _ _ _ rd | .simdPermute _ _ _ _ _ rd | .simdExt _ _ _ _ rd
+  | .simdTbl _ _ _ _ _ rd | .simdAddpScalar _ rd | .simdDupScalar _ _ rd | .simdPmull _ _ _ _ rd
+  | .simdThreeDiff _ _ _ _ _ _ rd => some (none, some rd)
+  | .simdImmShift _ _ immh _ opc _ rd =>
+    if (immh = 0 ∧ opc.getLsbD 0 = true) ∨ (immh ≠ 0 ∧ opc = 0b11101) then none
+    else some (none, some rd)
+  | _ => none
+
+/-- The instruction runs on (upstream models its form): from one state, so from every state
+    (`Sound/Simd.lean`: a SIMD/FP step faults for every state or for none). -/
+def simdRuns (i : Arm64.Instr) : Bool := decide ((A64.exec i {}).status = .Running)
+
+/-- A SIMD/FP data-processing step (audit A-11): the general register it may write becomes an
+    unknown word, the flags unknown; no vector register is typed, and v8 to v15 (whose low
+    halves are callee-saved) are not written. -/
+def simdSuccs (k : Nat) (S : Ty) (i : Arm64.Instr) : Option (List (Nat × Ty)) :=
+  match simdDst i with
+  | some (g, v) =>
+    if simdRuns i && v.all (fun j => !(8 ≤ j.toNat && j.toNat < 16)) then
+      (match g with
+       | some r => writeAny S r (f.freshAt S)
+       | none => some S).map fun (S' : Ty) => [(k + 1, { S' with flags := none })]
+    else none
+  | none => none
+
 /-- A register pair through a held capability (`stp`/`ldp` of x or w registers, not `ldpsw`):
     both words inside one capability (writable and exclusive for `stp`, which keeps the stack's
     slots: a capability is apart from the stack); `ldp` gives each register a fresh value below
@@ -828,6 +869,8 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
       | some r => r
       | none => match f.pairSuccs k S i with
       | some r => r
+      | none => match f.simdSuccs k S i with
+      | some r => some r
       | none => if isNop i then some [(k + 1, S)] else match dpDest i with
         | some (rd, fl) => (writeAny S rd (f.freshAt S)).map fun S' =>
             [(k + 1, if fl then { S' with flags := none } else S')]

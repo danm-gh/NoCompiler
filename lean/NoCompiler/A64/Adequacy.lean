@@ -1,4 +1,5 @@
 import NoCompiler.A64.Spec
+import NoCompiler.A64.Sound.SimdStep
 import NoCompiler.Adequacy
 
 /-
@@ -85,6 +86,15 @@ set_option maxHeartbeats 4000000 in
 theorem exec_mem_pure {i : Arm64.Instr} {s : Arm64.State} (h : access i s = .pure) : (exec i s).mem = s.mem := by
   cases i
   all_goals first | (cases h; done) | skip
+  all_goals first
+    | exact threeSame_mem _ _ _ _ _ _ _ _ | exact twoReg_mem _ _ _ _ _ _ _ | exact across_mem _ _ _ _ _ _ _
+    | exact permute_mem _ _ _ _ _ _ _ | exact ext_mem _ _ _ _ _ _ | exact tbl_mem _ _ _ _ _ _ _
+    | exact addp_mem _ _ _ | exact dupS_mem _ _ _ _ | exact pmull_mem _ _ _ _ _ _
+    | exact threeDiff_mem _ _ _ _ _ _ _ _ | exact fp1_mem _ _ _ _ _ | exact fp2_mem _ _ _ _ _ _
+    | exact fpImm_mem _ _ _ _ | exact fpSel_mem _ _ _ _ _ _ | exact fp3_mem _ _ _ _ _ _ _ _
+    | exact fcmp_mem _ _ _ _ _ _ | exact fccmp_mem _ _ _ _ _ _ _ | exact fmov_mem _ _ _ _ _ _ _
+    | exact fcvt_mem _ _ _ _ _ _ _ _ | exact insDup_mem _ _ _ _ _ _ _ | exact immShift_mem _ _ _ _ _ _ _ _
+    | skip
   all_goals simp [exec, execInstWithSvc]
   all_goals repeat' (first | (simp; done) | split)
 
@@ -92,7 +102,7 @@ set_option maxHeartbeats 4000000 in
 theorem exec_mem_rd {i : Arm64.Instr} {s : Arm64.State} {a : Word} {n : Nat} (h : access i s = .rd a n) :
     (exec i s).mem = s.mem := by
   cases i
-  all_goals first | (cases h; done) | skip
+  all_goals first | (cases h; done) | (rw [access_immShift] at h; split at h <;> cases h) | skip
   all_goals simp [exec, execInstWithSvc]
   all_goals repeat' (first | (simp; done) | split)
 
@@ -145,7 +155,7 @@ theorem exec_mem_wr {i : Arm64.Instr} {s : Arm64.State} {a : Word} {n : Nat} (h 
     (∃ sz v₁ v₂, 2 * sz.bytes ≤ n ∧
       (exec i s).mem = (s.mem.writeSized sz a v₁).writeSized sz (a + BitVec.ofNat 64 sz.bytes) v₂) := by
   cases i
-  all_goals first | (cases h; done) | skip
+  all_goals first | (cases h; done) | (rw [access_immShift] at h; split at h <;> cases h) | skip
   · -- str
     rename_i sz rt addr
     cases h

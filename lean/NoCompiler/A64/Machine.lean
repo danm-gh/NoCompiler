@@ -68,6 +68,17 @@ def access : Arm64.Instr → Arm64.State → Access
   | .blr _, _ | .ret _, _ | .nop, _ | .logicalShift .., _ | .addSubShift .., _
   | .addSubExt .., _ | .addSubCarry .., _ | .condCompareReg .., _ | .condCompareImm .., _
   | .condSelect .., _ | .dataProc1 .., _ | .dataProc2 .., _ | .dataProc3 .., _ => .pure
+  -- SIMD/FP data processing (audit A-11): no memory access in upstream's `execInstWithSvc`
+  -- (they write vector registers, at most one general register, FPSR and the flags)
+  | .fmovGprVec .., _ | .fpDataProc1 .., _ | .fpDataProc2 .., _ | .fpCompare .., _
+  | .fpImm .., _ | .fpCondCompare .., _ | .fpCondSelect .., _ | .fpDataProc3 .., _
+  | .fpFixedConv .., _ | .simdInsDup .., _ | .simdThreeSame .., _ | .simdTwoRegMisc .., _
+  | .simdAcrossLanes .., _ | .simdPermute .., _ | .simdExt .., _ | .simdTbl .., _
+  | .simdAddpScalar .., _ | .simdDupScalar .., _ | .simdPmull .., _ | .simdThreeDiff .., _ => .pure
+  -- upstream's decoder reads two unallocated encodings as `simdImmShift` (modified immediate
+  -- with o2 = 1; shift by immediate with opcode 11101, ARM_LOG 2026-12-02): no step for those
+  | .simdImmShift _ _ immh _ opc _ _, _ =>
+    if (immh = 0 ∧ opc.getLsbD 0 = true) ∨ (immh ≠ 0 ∧ opc = 0b11101) then .none else .pure
   | _, _ => .none
 
 /-- What an instruction at state `s` needs from the permission; `False` for an instruction
