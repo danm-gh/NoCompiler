@@ -100,13 +100,41 @@ theorem simd_step {i : Arm64.Instr} {g : Option Arm64.Reg} {v : Option (BitVec 5
   case simdPmull => exact ⟨pmull_eff _ _ _ _ _, pmull_unif _ _ _ _ _, fun _ => rfl⟩
   case simdThreeDiff => exact ⟨threeDiff_eff _ _ _ _ _ _ _, threeDiff_unif _ _ _ _ _ _ _, fun _ => rfl⟩
 
+set_option maxHeartbeats 4000000 in
+theorem simd_flk {i : Arm64.Instr} {d} (h : Fn.simdDst i = some d) (hk : Fn.simdKeepsFlags i = true) :
+    ∀ s, FlK s (exec i s) := by
+  cases i <;> simp only [Fn.simdDst, Fn.simdKeepsFlags, reduceCtorEq] at h hk
+  case simdThreeSame => exact threeSame_flk _ _ _ _ _ _ _
+  case simdTwoRegMisc => exact twoReg_flk _ _ _ _ _ _
+  case simdAcrossLanes => exact across_flk _ _ _ _ _ _
+  case simdPermute => exact permute_flk _ _ _ _ _ _
+  case simdExt => exact ext_flk _ _ _ _ _
+  case simdTbl => exact tbl_flk _ _ _ _ _ _
+  case simdAddpScalar => exact addp_flk _ _
+  case simdDupScalar => exact dupS_flk _ _ _
+  case simdPmull => exact pmull_flk _ _ _ _ _
+  case simdThreeDiff => exact threeDiff_flk _ _ _ _ _ _ _
+  case fpDataProc1 => exact fp1_flk _ _ _ _
+  case fpDataProc2 => exact fp2_flk _ _ _ _ _
+  case fpImm => exact fpImm_flk _ _ _
+  case fpCondSelect => exact fpSel_flk _ _ _ _ _
+  case fpDataProc3 => exact fp3_flk _ _ _ _ _ _ _
+  case fmovGprVec => exact fmov_flk _ _ _ _ _ _
+  case fpFixedConv => exact fcvt_flk _ _ _ _ _ _ _
+  case simdInsDup => exact insDup_flk _ _ _ _ _ _
+  case simdImmShift => exact immShift_flk _ _ _ _ _ _ _
+
 /-- A step that keeps every general register but `g`'s place, sp, the memory and v8 to v15
     keeps a type without flags. -/
 theorem Holds.simdKeep {f : Fn} {E : Env} {S : Ty} {s s' : Arm64.State} {ι : Val}
     (h : Holds f E S s ι) (hreg : ∀ p ∈ S.regs, reg s' p.1 = reg s p.1) (hm : s'.mem = s.mem)
     (hv : ∀ i : Nat, 8 ≤ i → i < 16 → s'.vregs.read (BitVec.ofNat 5 i) = s.vregs.read (BitVec.ofNat 5 i))
-    (hrun : s'.status = .Running) : Holds f E { S with flags := none } s' ι :=
-  ⟨fun p hp => by rw [hreg p hp]; exact h.regs p hp, h.facts, trivial, h.prot, hm ▸ h.mem,
+    (hrun : s'.status = .Running) {b : Bool} (hb : b = true → s'.pstate = s.pstate) :
+    Holds f E { S with flags := if b then S.flags else none } s' ι :=
+  ⟨fun p hp => by rw [hreg p hp]; exact h.regs p hp, h.facts,
+    by cases b
+       · trivial
+       · exact h.flags.of_pstate (hb rfl), h.prot, hm ▸ h.mem,
     fun i h1 h2 => by rw [hv i h1 h2]; exact h.vregs i h1 h2,
     fun p hp => by rw [hm]; exact h.slots p hp, fun p hp => by rw [hm]; exact h.slots4 p hp, hrun⟩
 
@@ -150,7 +178,8 @@ theorem simdSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State}
   | none =>
     obtain ⟨S', hS', rfl⟩ := Option.map_eq_some_iff.1 hs
     cases hS'
-    refine lands_next hpc hpc' (h.simdKeep (fun p _ => ?_) hm hv8 hrun) (fun _ _ => rfl)
+    refine lands_next hpc hpc' (h.simdKeep (fun p _ => ?_) hm hv8 hrun
+      (fun hk => simd_flk hd hk s hrun)) (fun _ _ => rfl)
     unfold reg
     split
     · exact hregs _ (fun r hr => by cases hr)
@@ -160,6 +189,7 @@ theorem simdSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State}
     have h' := C.fresh h ((exec i s).readReg64 r).toNat
     have hw := h'.writeAny hS1 (v := (exec i s).readReg64 r) (by simp [setVal])
     refine lands_next hpc hpc' (hw.simdKeep (fun p _ => ?_) (by rw [writeReg64_mem]; exact hm)
-      (fun j h1 h2 => by rw [writeReg64_vregs]; exact hv8 j h1 h2) hrun) (setVal_low ι _)
+      (fun j h1 h2 => by rw [writeReg64_vregs]; exact hv8 j h1 h2) hrun
+      (fun hk => simd_flk hd hk s hrun)) (setVal_low ι _)
     exact reg_simd_write hregs hsp p.1
 end NoCompiler.A64

@@ -618,22 +618,63 @@ def simdDst : Arm64.Instr → Option (Option Arm64.Reg × Option (BitVec 5))
     else some (none, some rd)
   | _ => none
 
+/-- The SIMD/FP data-processing instruction leaves the flags alone (all but the compares). -/
+def simdKeepsFlags : Arm64.Instr → Bool
+  | .fpCompare .. | .fpCondCompare .. => false
+  | _ => true
+
 /-- The instruction runs on (upstream models its form): from one state, so from every state
     (`Sound/Simd.lean`: a SIMD/FP step faults for every state or for none). -/
 def simdRuns (i : Arm64.Instr) : Bool := decide ((A64.exec i {}).status = .Running)
 
 /-- A SIMD/FP data-processing step (audit A-11): the general register it may write becomes an
-    unknown word, the flags unknown; no vector register is typed, and v8 to v15 (whose low
-    halves are callee-saved) are not written. -/
+    unknown word, the flags unknown after a compare (kept otherwise); no vector register is
+    typed, and v8 to v15 (whose low halves are callee-saved) are not written. -/
 def simdSuccs (k : Nat) (S : Ty) (i : Arm64.Instr) : Option (List (Nat × Ty)) :=
   match simdDst i with
   | some (g, v) =>
     if simdRuns i && v.all (fun j => !(8 ≤ j.toNat && j.toNat < 16)) then
       (match g with
        | some r => writeAny S r (f.freshAt S)
-       | none => some S).map fun (S' : Ty) => [(k + 1, { S' with flags := none })]
+       | none => some S).map fun (S' : Ty) =>
+        [(k + 1, { S' with flags := if simdKeepsFlags i then S'.flags else none })]
     else none
   | none => none
+
+/-- Not v8 to v15 (whose low halves are callee-saved). -/
+def vFree (j : BitVec 5) : Bool := !(8 ≤ j.toNat && j.toNat < 16)
+
+/-- SIMD/FP loads and stores (`ldr`/`str` of b/h/s/d/q registers, `ldp`/`stp` of them; audit
+    A-11): the bytes inside a held capability (writable and exclusive for a store, which keeps
+    the stack's slots) or, for a load, the stack; a load writes no general register but the
+    base's write-back and no v8 to v15. `none`: not one. -/
+def simdMemSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
+  | .ldrSimd sz vt addr =>
+    (ldrAddr S (f.freshAt S) addr).bind fun (base, e, wb, ds) =>
+      let S1 := S.addFacts ds
+      if (f.capFor S1 e sz.bytes || f.stackFor S1 e sz.bytes) && f.spOk S1 base && vFree vt then
+        some [(k + 1, wbTy S1 base wb)]
+      else none
+  | .ldpSimd sz vt1 vt2 addr =>
+    (ldrAddr S (f.freshAt S) addr).bind fun (base, e, wb, ds) =>
+      let S1 := S.addFacts ds
+      if (f.capFor S1 e (2 * sz.bytes) || f.stackFor S1 e (2 * sz.bytes)) && f.spOk S1 base &&
+          vFree vt1 && vFree vt2 then
+        some [(k + 1, wbTy S1 base wb)]
+      else none
+  | .strSimd sz _ addr =>
+    (ldrAddr S (f.freshAt S) addr).bind fun (base, e, wb, ds) =>
+      let S1 := S.addFacts ds
+      if f.capForW S1 e sz.bytes && f.fieldless && f.spOk S1 base then
+        some [(k + 1, wbTy S1 base wb)]
+      else none
+  | .stpSimd sz _ _ addr =>
+    (ldrAddr S (f.freshAt S) addr).bind fun (base, e, wb, ds) =>
+      let S1 := S.addFacts ds
+      if f.capForW S1 e (2 * sz.bytes) && f.fieldless && f.spOk S1 base then
+        some [(k + 1, wbTy S1 base wb)]
+      else none
+  | _ => none
 
 /-- A register pair through a held capability (`stp`/`ldp` of x or w registers, not `ldpsw`):
     both words inside one capability (writable and exclusive for `stp`, which keeps the stack's
@@ -870,6 +911,8 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
       | none => match f.pairSuccs k S i with
       | some r => r
       | none => match f.simdSuccs k S i with
+      | some r => some r
+      | none => match f.simdMemSuccs k S i with
       | some r => some r
       | none => if isNop i then some [(k + 1, S)] else match dpDest i with
         | some (rd, fl) => (writeAny S rd (f.freshAt S)).map fun S' =>

@@ -63,6 +63,12 @@ def access : Arm64.Instr → Arm64.State → Access
   | .ldp w signed _ _ addr, s =>
     .rd (ea s addr) (if signed then 8 else match w with | .W32 => 8 | .W64 => 16)
   | .stp w _ _ addr, s => .wr (ea s addr) (match w with | .W32 => 8 | .W64 => 16)
+  -- SIMD/FP loads and stores (audit A-11): upstream checks `[ea, ea + bytes)`, and for a pair
+  -- `[ea, ea + bytes)` and `[ea + bytes, ea + 2·bytes)`
+  | .ldrSimd sz _ addr, s => .rd (ea s addr) sz.bytes
+  | .strSimd sz _ addr, s => .wr (ea s addr) sz.bytes
+  | .ldpSimd sz _ _ addr, s => .rd (ea s addr) (2 * sz.bytes)
+  | .stpSimd sz _ _ addr, s => .wr (ea s addr) (2 * sz.bytes)
   | .adr .., _ | .addSubImm .., _ | .logicalImm .., _ | .moveWide .., _ | .bitfield .., _
   | .extr .., _ | .b _, _ | .bl _, _ | .bCond .., _ | .cbz .., _ | .tbz .., _ | .br _, _
   | .blr _, _ | .ret _, _ | .nop, _ | .logicalShift .., _ | .addSubShift .., _
