@@ -85,6 +85,13 @@ nocompiler safe link A.s B.s
 # enabling AI-driven binary optimization.
 nocompiler verify examples/rel/sum.s examples/rel/sum_endptr.s
 
+########## Verifiable Compilation Target ################
+# NoCompiler automatically generates and verifies typed RISC-V
+# assembly from supported Rust and C/C++ functions.
+cargo nocompiler check --bin my_app --function my_app::foo
+cargo nocompiler check-c --source foo.c --function foo
+cargo nocompiler check-c --source foo.cpp --function foo
+
 ########## Binary Analysis Toolkit  #####################
 # NoCompiler also provides a binary analysis toolkit supporting ELF,
 # PE/COFF, and Mach-O binaries, with disassembly, decompilation,
