@@ -40,7 +40,12 @@ impl SigPre {
     /// The regions a byte range `[off, off + w)` from register `r` lies in.
     fn region_of(&self, r: u8, off: u64, w: u64) -> Option<&(u8, u64, u64, bool)> {
         self.regions.iter().find(|&&(rr, o, n, _)| {
-            rr == r && off >= o && off.checked_add(w).zip(o.checked_add(n)).is_some_and(|(access, region)| access <= region)
+            rr == r
+                && off >= o
+                && off
+                    .checked_add(w)
+                    .zip(o.checked_add(n))
+                    .is_some_and(|(access, region)| access <= region)
         })
     }
     /// Do the `wa` bytes at register `ra` + `oa` and the `wb` bytes at `rb` + `ob` miss each

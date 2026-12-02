@@ -1,4 +1,4 @@
-# Replacement proof review
+# RV64 replacement proofs
 
 The RV64 `RelCheck.verified_replacement` theorem takes the original `Entry` and typed
 `Sig.Pre`. The generated module proves range containment before deriving the candidate's

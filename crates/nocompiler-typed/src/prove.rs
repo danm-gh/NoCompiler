@@ -68,7 +68,8 @@ const AXIOM_REPORT: &str = "NOCOMPILER_AXIOMS ";
 
 /// Ask Lean for the transitive axioms of a fully qualified theorem.
 pub fn axiom_command(theorem: &str) -> String {
-    format!(r#"
+    format!(
+        r#"
 run_cmd do
   let name := `{theorem}
   let .thmInfo _ ← Lean.getConstInfo name
@@ -77,12 +78,15 @@ run_cmd do
   let report := Lean.Json.mkObj [("theorem", Lean.toJson name.toString),
     ("axioms", Lean.toJson (axioms.map Lean.Name.toString))]
   IO.println ("{AXIOM_REPORT}" ++ report.compress)
-"#)
+"#
+    )
 }
 
 /// Read exactly one report for the requested theorem.
 pub fn reported_axioms(text: &str, theorem: &str) -> Option<Vec<String>> {
-    let mut reports = text.lines().filter_map(|line| line.strip_prefix(AXIOM_REPORT));
+    let mut reports = text
+        .lines()
+        .filter_map(|line| line.strip_prefix(AXIOM_REPORT));
     let record: serde_json::Value = serde_json::from_str(reports.next()?).ok()?;
     if reports.next().is_some() || record["theorem"].as_str()? != theorem {
         return None;
