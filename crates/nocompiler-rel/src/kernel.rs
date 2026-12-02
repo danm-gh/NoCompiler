@@ -95,18 +95,56 @@ fn mem_bytes(s: &str) -> u64 {
     n.parse::<u64>().unwrap_or(8) * k
 }
 
-fn mem_available() -> u64 {
-    std::fs::read_to_string("/proc/meminfo")
-        .ok()
-        .and_then(|t| {
-            t.lines().find_map(|l| {
-                l.strip_prefix("MemAvailable:")
-                    .and_then(|r| r.split_whitespace().next())
-                    .and_then(|k| k.parse::<u64>().ok())
-            })
+/// A `/proc/meminfo` field in bytes; `None` where there is no such file (macOS, Windows).
+fn meminfo(field: &str) -> Option<u64> {
+    std::fs::read_to_string("/proc/meminfo").ok().and_then(|t| {
+        t.lines().find_map(|l| {
+            l.strip_prefix(field)
+                .and_then(|r| r.strip_prefix(':'))
+                .and_then(|r| r.split_whitespace().next())
+                .and_then(|k| k.parse::<u64>().ok())
+                .map(|k| k * 1024)
         })
-        .map(|k| k * 1024)
-        .unwrap_or(u64::MAX)
+    })
+}
+
+fn mem_available() -> u64 {
+    meminfo("MemAvailable").unwrap_or(u64::MAX)
+}
+
+/// Whether to wait for `want` bytes to be free before starting Lean. The wait is for other jobs
+/// to finish; an amount larger than the machine's memory never comes free, so it is not waited
+/// for (the 8G default on a smaller machine waited forever, silently).
+fn waits_for(want: u64, total: Option<u64>) -> bool {
+    total.is_none_or(|t| want <= t)
+}
+
+/// Wait until `--mem` is free, saying so once per run rather than sitting silent.
+fn wait_for_memory(mem: &str) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static SAID: AtomicBool = AtomicBool::new(false);
+    let want = mem_bytes(mem);
+    let total = meminfo("MemTotal");
+    if !waits_for(want, total) {
+        if !SAID.swap(true, Ordering::Relaxed) {
+            eprintln!(
+                "note: --mem {mem} is more than this machine's {} MiB; starting Lean without waiting \
+                 for it to be free (--mem or KERNEL_MEM sets it)",
+                total.unwrap_or(0) >> 20
+            );
+        }
+        return;
+    }
+    while mem_available() < want {
+        if !SAID.swap(true, Ordering::Relaxed) {
+            eprintln!(
+                "waiting for {mem} of free memory before starting Lean ({} MiB free; \
+                 --mem or KERNEL_MEM lowers it)",
+                mem_available() >> 20
+            );
+        }
+        std::thread::sleep(Duration::from_secs(30));
+    }
 }
 
 fn ident(name: &str) -> String {
@@ -238,9 +276,7 @@ fn prove(o: &Opts, head: &str, name: &str, tmp: &Path) -> Map<String, Value> {
         row.insert("error".into(), json!(e.to_string()));
         return row;
     }
-    while mem_available() < mem_bytes(&o.mem) {
-        std::thread::sleep(Duration::from_secs(30));
-    }
+    wait_for_memory(&o.mem);
     let t0 = Instant::now();
     let unit = format!("kernelcheck-{}-{id}", std::process::id());
     let mut cmd: Vec<String> = Vec::new();
@@ -579,5 +615,21 @@ pub fn main(args: &[String]) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)
+    }
+}
+
+#[cfg(test)]
+mod memory_tests {
+    use super::{mem_bytes, waits_for};
+
+    #[test]
+    fn more_than_the_machine_has_is_not_waited_for() {
+        let gib = 1u64 << 30;
+        // the default on the 7.5 GB machine that waited forever
+        assert!(!waits_for(mem_bytes("8G"), Some(7 * gib + gib / 2)));
+        assert!(waits_for(mem_bytes("3G"), Some(7 * gib + gib / 2)));
+        assert!(waits_for(mem_bytes("8G"), Some(8 * gib)));
+        // no /proc/meminfo: mem_available is unbounded, so the loop does not run either
+        assert!(waits_for(mem_bytes("8G"), None));
     }
 }

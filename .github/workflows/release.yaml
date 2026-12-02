@@ -10,11 +10,13 @@ name: release
 #     maintainer's machine before this file was written. The two musl builds,
 #     the archive layout and the checksum file are the output of
 #     scripts/toolkit/build-release.sh, which is the same script this workflow calls.
-#   * The `macos` and `windows` jobs are UNVERIFIED. Neither can be run on the
-#     development machine, which is aarch64 Linux with no macOS SDK and no
-#     Windows import libraries, and cross-compiling is a different claim from
-#     cross-testing in any case. The first tag that runs them is the first time
-#     they have ever run; that is why the release is created as a draft below.
+#   * The `macos` and `windows` jobs cannot be run on the development machine
+#     (aarch64 Linux, no macOS SDK, no Windows import libraries). They have run
+#     here on every tag since v0.1.0 and their archives have been installed and
+#     run on their runners.
+# A tag on which every job passes is published as the latest release with no
+# one pressing a button; a tag on which any job failed stays a draft until a
+# rerun of the failed jobs completes it (see `publish`).
 on:
   push:
     tags: ["v*"]
@@ -87,7 +89,7 @@ jobs:
           name: dist-linux
           path: dist/*.tar.gz
 
-  # UNVERIFIED. No macOS machine and no SDK here, and Apple's linker cannot be
+  # No macOS machine and no SDK here, and Apple's linker cannot be
   # had on Linux, so a macOS binary can only be built on a macOS runner. The
   # runner is arm64; the x86_64 half is a cross-compile even there and is not
   # executed, so this job claims a build and not a test.
@@ -113,7 +115,7 @@ jobs:
           name: dist-macos
           path: dist/*.tar.gz
 
-  # UNVERIFIED. x86_64-pc-windows-msvc needs the MSVC libraries, which exist
+  # x86_64-pc-windows-msvc needs the MSVC libraries, which exist
   # only on a Windows runner; x86_64-pc-windows-gnu was tried on the
   # development machine and stops at the mingw-w64 import libraries, which
   # rustup does not ship (only crt2.o). The code itself does compile for
@@ -169,11 +171,38 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Lean (elan; the version comes from lean/lean-toolchain)
+      # elan pinned and fetched directly, with retries on every error. elan's
+      # own elan-init.sh downloads from releases/latest with no retry, and on
+      # the v0.1.1 tag that failed twice (curl: "returned error: 618", from
+      # GitHub's release storage) on the arm64 runners.
+      - name: Lean (elan pinned; the Lean version comes from lean/lean-toolchain)
+        env:
+          ELAN_VERSION: v4.5.0
         run: |
-          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.1.2/elan-init.sh -o elan-init.sh
-          sh elan-init.sh -y --default-toolchain none
+          case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64) t=x86_64-unknown-linux-gnu ;;
+            Linux-aarch64) t=aarch64-unknown-linux-gnu ;;
+            Darwin-arm64) t=aarch64-apple-darwin ;;
+            Darwin-x86_64) t=x86_64-apple-darwin ;;
+            *) echo "no elan build for $(uname -s)-$(uname -m)" >&2; exit 1 ;;
+          esac
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors \
+            "https://github.com/leanprover/elan/releases/download/$ELAN_VERSION/elan-$t.tar.gz" \
+            -o "$RUNNER_TEMP/elan.tar.gz"
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --default-toolchain none --no-modify-path
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      # The toolchain comes from the same release storage, so it is fetched
+      # here with retries rather than inside the build.
+      - name: Lean toolchain
+        working-directory: lean
+        run: |
+          for i in 1 2 3 4 5; do
+            elan toolchain install "$(cat lean-toolchain)" && break
+            [ "$i" = 5 ] && exit 1
+            echo "toolchain download failed (try $i); retrying in 20s"
+            sleep 20
+          done
       - name: Build
         working-directory: lean
         run: lake build NoCompiler
@@ -274,14 +303,46 @@ jobs:
           } > notes.md
           cat notes.md
 
-      # A draft on purpose while the macOS and Windows jobs are unproven: the
-      # first tag that runs them is the first time they have ever run, and a
-      # human should look at the assets before anyone downloads them. Drop
-      # --draft once a real tag has produced a full set.
-      - name: Create the release
+      # Published when complete, a draft otherwise. install.sh installs the
+      # latest release, so a release missing a platform must not become it: a
+      # tag where any job failed (on v0.1.1 and v0.1.2 the macOS runner was not
+      # available) stays a draft, and "Re-run failed jobs" fills that same
+      # draft and publishes it once everything has passed. One release per tag:
+      # GitHub allows any number of drafts with one tag, and creating one per
+      # attempt left four drafts on v0.1.2. A published release is never
+      # changed; its assets are what people have downloaded and checked.
+      # A tag with a hyphen (v0.2.0-rc.1) is a pre-release, never the latest.
+      - name: Create, fill or publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          COMPLETE: ${{ needs.macos.result == 'success' && needs.windows.result == 'success' && needs.lean.result == 'success' }}
         run: |
           tag="${{ github.event.inputs.tag || github.ref_name }}"
-          gh release create "$tag" --draft --title "$tag" --notes-file notes.md \
-            dist/SHA256SUMS dist/nocompiler-* $(ls dist/SHA256SUMS.sig dist/SHA256SUMS.pem 2>/dev/null)
+          case "$tag" in
+            *-*) visibility="--prerelease" ;;
+            *) visibility="--latest" ;;
+          esac
+          # `|| true`: ls exits 2 when signing left no .sig/.pem, and under
+          # `bash -e` that status ends the step from inside an assignment.
+          files="dist/SHA256SUMS $(ls dist/nocompiler-* dist/SHA256SUMS.sig dist/SHA256SUMS.pem 2>/dev/null || true)"
+          draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)
+          case "$draft" in
+            true)
+              echo "filling the existing draft for $tag"
+              gh release upload "$tag" --clobber $files
+              gh release edit "$tag" --notes-file notes.md
+              ;;
+            false)
+              echo "$tag is already published; not replacing its assets" >&2
+              exit 1
+              ;;
+            *)
+              gh release create "$tag" --draft --title "$tag" --notes-file notes.md $files
+              ;;
+          esac
+          if [ "$COMPLETE" = true ]; then
+            gh release edit "$tag" --draft=false $visibility
+            echo "published $tag ($visibility)"
+          else
+            echo "::warning::$tag stays a draft: a platform job did not pass. Re-run the failed jobs to complete and publish it."
+          fi

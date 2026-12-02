@@ -61,15 +61,16 @@ pub fn self_command(sub: &str) -> Result<Command, String> {
     Ok(cmd)
 }
 
+/// The source tree: `NOCOMPILER_ROOT`, else the checkout this binary was built from. A released
+/// or `cargo install`ed binary was built somewhere that does not exist here, so a path that does
+/// not canonicalize is returned as it is rather than unwrapped; its callers only join onto it
+/// and strip it as a prefix.
 pub(crate) fn root() -> PathBuf {
-    std::env::var("NOCOMPILER_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../..")
-                .canonicalize()
-                .unwrap()
-        })
+    if let Some(r) = std::env::var_os("NOCOMPILER_ROOT") {
+        return r.into();
+    }
+    let built_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    built_in.canonicalize().unwrap_or(built_in)
 }
 
 pub(crate) fn lean_dir() -> PathBuf {
