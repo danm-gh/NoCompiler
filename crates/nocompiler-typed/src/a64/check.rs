@@ -149,6 +149,8 @@ pub struct FnResult {
     pub callees: Vec<String>,
     /// The callees of each `blr`, by its index.
     pub blrs: Vec<(usize, Vec<String>)>,
+    /// The order τ of the points (natural loops); empty when it is the address order.
+    pub tau: Vec<usize>,
 }
 
 pub struct Report {
@@ -1215,6 +1217,11 @@ impl Ck<'_> {
                 ]);
                 Some((ds, vy))
             }
+            // the Lean `valInfo` `orn rd, xzr, rm`: −1 − e
+            ValOp::Not { rm } => {
+                let e = self.read(s, rm)?;
+                Some((vec![], Lin::konst(-1).sub(&e)?))
+            }
             ValOp::Madd {
                 rn,
                 rm,
@@ -1895,6 +1902,284 @@ fn bit(r: XReg) -> u32 {
     }
 }
 
+/// The loop structure of a function: the order τ of its points, each point's position in τ,
+/// the back edges `(source, head)` and each loop head's body.
+struct Structure {
+    order: Vec<usize>,
+    pos: Vec<usize>,
+    back: Vec<(usize, usize)>,
+    bodies: BTreeMap<usize, Vec<usize>>,
+}
+
+/// The loop structure. With `natural` (RISC-V's I36): a back edge goes to a point that
+/// dominates its source, the graph without back edges must be acyclic, a loop is its head's
+/// natural loop, and τ lists the points topologically with inner loops kept together (address
+/// order among ready points). Without: an edge to a lower or equal address is a back edge and a
+/// loop is the address interval from its head to its last back edge. Every back edge must go to
+/// an `inv`; loops must be nested or apart (in τ). Not trusted: the Lean checker re-checks the
+/// conditions its proof uses (`structOk`, `edgeOk`).
+fn structure(f: &Func, natural: bool) -> F<Structure> {
+    let n = f.instrs.len();
+    let err = |line: usize, msg: &str| {
+        Err(CheckError {
+            rule: Rule::LoopInv,
+            line,
+            msg: msg.into(),
+            callee: None,
+        })
+    };
+    let succ: Vec<Vec<usize>> = (0..n)
+        .map(|k| succ_ix(f, k).into_iter().filter(|j| *j < n).collect())
+        .collect();
+    let is_inv = |j: usize| f.invs.get(&j).is_some_and(|(inv, _)| inv.is_loop);
+    if !natural {
+        let mut back = Vec::new();
+        let mut last: BTreeMap<usize, usize> = BTreeMap::new();
+        for (k, ss) in succ.iter().enumerate() {
+            for &j in ss {
+                if j <= k {
+                    if !is_inv(j) {
+                        return err(
+                            f.instrs[k].line,
+                            "a backward branch goes to a point without a loop invariant ('inv')",
+                        );
+                    }
+                    back.push((k, j));
+                    let e = last.entry(j).or_insert(k);
+                    *e = (*e).max(k);
+                }
+            }
+        }
+        let ivs: Vec<(usize, usize)> = last.into_iter().collect();
+        for (i, a) in ivs.iter().enumerate() {
+            for b in &ivs[i + 1..] {
+                if !(a.1 < b.0 || b.1 <= a.1) {
+                    return err(
+                        f.instrs[b.0].line,
+                        "two loops overlap without one inside the other",
+                    );
+                }
+            }
+        }
+        return Ok(Structure {
+            order: (0..n).collect(),
+            pos: (0..n).collect(),
+            back,
+            bodies: ivs
+                .into_iter()
+                .map(|(h, e)| (h, (h..=e).collect()))
+                .collect(),
+        });
+    }
+    let mut preds: Vec<Vec<usize>> = vec![vec![]; n];
+    for (k, ss) in succ.iter().enumerate() {
+        for &j in ss {
+            preds[j].push(k);
+        }
+    }
+    // the points reachable from the entry
+    let mut reach = vec![false; n];
+    let mut stack = vec![0usize];
+    while let Some(k) = stack.pop() {
+        if k < n && !reach[k] {
+            reach[k] = true;
+            stack.extend(succ[k].iter().copied());
+        }
+    }
+    // dominators (iterative, over the reachable points)
+    let mut dom: Vec<Vec<bool>> = (0..n)
+        .map(|k| {
+            if k == 0 {
+                (0..n).map(|i| i == 0).collect()
+            } else {
+                reach.clone()
+            }
+        })
+        .collect();
+    loop {
+        let mut changed = false;
+        for k in 1..n {
+            if !reach[k] {
+                continue;
+            }
+            let mut d: Vec<bool> = vec![true; n];
+            for &p in preds[k].iter().filter(|p| reach[**p]) {
+                for i in 0..n {
+                    d[i] = d[i] && dom[p][i];
+                }
+            }
+            d[k] = true;
+            if d != dom[k] {
+                dom[k] = d;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut back = Vec::new();
+    for k in (0..n).filter(|k| reach[*k]) {
+        for &j in &succ[k] {
+            if dom[k][j] {
+                if !is_inv(j) {
+                    return err(
+                        f.instrs[k].line,
+                        "a back edge goes to a point without a loop invariant ('inv')",
+                    );
+                }
+                back.push((k, j));
+            }
+        }
+    }
+    let is_back = |k: usize, j: usize| back.contains(&(k, j));
+    // the graph without back edges is acyclic (the control flow is reducible)
+    let mut indeg = vec![0usize; n];
+    for k in (0..n).filter(|k| reach[*k]) {
+        for &j in &succ[k] {
+            if !is_back(k, j) {
+                indeg[j] += 1;
+            }
+        }
+    }
+    let mut ready: Vec<usize> = (0..n).filter(|k| reach[*k] && indeg[*k] == 0).collect();
+    let mut seen = 0;
+    while let Some(k) = ready.pop() {
+        seen += 1;
+        for &j in &succ[k] {
+            if !is_back(k, j) {
+                indeg[j] -= 1;
+                if indeg[j] == 0 {
+                    ready.push(j);
+                }
+            }
+        }
+    }
+    if seen != reach.iter().filter(|r| **r).count() {
+        return err(
+            f.line,
+            "the control flow is not reducible (a cycle without a back edge to a dominating point)",
+        );
+    }
+    // natural loops
+    let mut bodies: BTreeMap<usize, std::collections::BTreeSet<usize>> = BTreeMap::new();
+    for &(k, h) in &back {
+        let body = bodies.entry(h).or_insert_with(|| [h].into_iter().collect());
+        let mut stack = vec![k];
+        while let Some(x) = stack.pop() {
+            if body.insert(x) {
+                stack.extend(preds[x].iter().copied().filter(|p| reach[*p]));
+            }
+        }
+    }
+    let all: std::collections::BTreeSet<usize> = (0..n).filter(|k| reach[*k]).collect();
+    let mut order = tau_region(&all, None, &succ, &bodies, &back);
+    order.extend((0..n).filter(|k| !reach[*k]));
+    let mut pos = vec![0usize; n];
+    for (i, k) in order.iter().enumerate() {
+        pos[*k] = i;
+    }
+    // nested or apart in τ (true of natural loops; checked as Lean's `structOk` does)
+    let ivs: Vec<(usize, usize, usize)> = bodies
+        .iter()
+        .map(|(h, b)| (pos[*h], b.iter().map(|k| pos[*k]).max().unwrap(), *h))
+        .collect();
+    for a in &ivs {
+        for b in &ivs {
+            if a.0 < b.0 && !(a.1 < b.0 || b.1 <= a.1) {
+                return err(
+                    f.instrs[b.2].line,
+                    "two loops overlap without one inside the other",
+                );
+            }
+        }
+        // a loop is an interval of τ
+        if a.1 - a.0 + 1 != bodies[&a.2].len() {
+            return err(
+                f.instrs[a.2].line,
+                "a loop is not an interval of the order (internal)",
+            );
+        }
+    }
+    Ok(Structure {
+        order,
+        pos,
+        back,
+        bodies: bodies
+            .into_iter()
+            .map(|(h, b)| (h, b.into_iter().collect()))
+            .collect(),
+    })
+}
+
+/// The τ order of `region` (a loop body with head `head`, or the whole function): RISC-V's
+/// `tau_region` (inner loops collapsed to their head, topological order with the lowest address
+/// first among ready points, inner loops expanded in place).
+fn tau_region(
+    region: &std::collections::BTreeSet<usize>,
+    head: Option<usize>,
+    succ: &[Vec<usize>],
+    bodies: &BTreeMap<usize, std::collections::BTreeSet<usize>>,
+    back: &[(usize, usize)],
+) -> Vec<usize> {
+    let inner: Vec<(usize, &std::collections::BTreeSet<usize>)> = bodies
+        .iter()
+        .filter(|(h, b)| Some(**h) != head && b.is_subset(region) && region.contains(h))
+        .filter(|(h, b)| {
+            !bodies.iter().any(|(h2, b2)| {
+                *h2 != **h
+                    && Some(*h2) != head
+                    && b2.is_subset(region)
+                    && b.is_subset(b2)
+                    && b2.len() > b.len()
+            })
+        })
+        .map(|(h, b)| (*h, b))
+        .collect();
+    let rep = |x: usize| -> usize {
+        inner
+            .iter()
+            .find(|(_, b)| b.contains(&x))
+            .map(|(h, _)| *h)
+            .unwrap_or(x)
+    };
+    let nodes: std::collections::BTreeSet<usize> = region.iter().map(|x| rep(*x)).collect();
+    let mut indeg: BTreeMap<usize, usize> = nodes.iter().map(|x| (*x, 0)).collect();
+    let mut edges: BTreeMap<usize, std::collections::BTreeSet<usize>> = BTreeMap::new();
+    for &u in region {
+        for &t in &succ[u] {
+            if !region.contains(&t) || back.contains(&(u, t)) {
+                continue;
+            }
+            let (a, b) = (rep(u), rep(t));
+            if a != b && edges.entry(a).or_default().insert(b) {
+                *indeg.get_mut(&b).unwrap() += 1;
+            }
+        }
+    }
+    let mut ready: std::collections::BTreeSet<usize> = indeg
+        .iter()
+        .filter(|(_, d)| **d == 0)
+        .map(|(x, _)| *x)
+        .collect();
+    let mut out = Vec::new();
+    while let Some(&x) = ready.iter().next() {
+        ready.remove(&x);
+        match inner.iter().find(|(h, _)| *h == x) {
+            Some((h, b)) => out.extend(tau_region(b, Some(*h), succ, bodies, back)),
+            None => out.push(x),
+        }
+        for y in edges.get(&x).cloned().unwrap_or_default() {
+            let d = indeg.get_mut(&y).unwrap();
+            *d -= 1;
+            if *d == 0 {
+                ready.insert(y);
+            }
+        }
+    }
+    out
+}
+
 /// The successors of instruction `k` (`None`: the return).
 fn succ_ix(f: &Func, k: usize) -> Vec<usize> {
     let tgt = |l: &Label| match l {
@@ -1957,13 +2242,13 @@ fn writes(ins: &Ins) -> (u32, bool) {
 /// the annotation does not type and the loop (`span`) does not write, on which all incoming
 /// types agree; the stack slots likewise when the loop writes no stack; and the incoming facts
 /// on only those values' variables.
-fn inherit(f: &Func, t: &Ty, typed: u32, span: Option<(usize, usize)>, incoming: &[Ty]) -> Ty {
+fn inherit(f: &Func, t: &Ty, typed: u32, span: Option<&[usize]>, incoming: &[Ty]) -> Ty {
     let Some(first) = incoming.first() else {
         return t.clone();
     };
     let (mut wr, mut wstack) = (0u32, false);
-    if let Some((a, b)) = span {
-        for p in &f.instrs[a..=b] {
+    if let Some(body) = span {
+        for p in body.iter().map(|i| &f.instrs[*i]) {
             let (m, st) = writes(&p.ins);
             wr |= m;
             wstack |= st;
@@ -1990,10 +2275,10 @@ fn inherit(f: &Func, t: &Ty, typed: u32, span: Option<(usize, usize)>, incoming:
     });
     let stored: Option<Vec<(i128, i128)>> = match (span, sp0_off) {
         _ if !wstack => Some(vec![]),
-        (Some((a, b)), Some(d)) if wr & (1u32 << 31) == 0 => {
+        (Some(body), Some(d)) if wr & (1u32 << 31) == 0 => {
             let mut v = Vec::new();
             let mut ok = true;
-            for p in &f.instrs[a..=b] {
+            for p in body.iter().map(|i| &f.instrs[*i]) {
                 match &p.ins {
                     Ins::Str {
                         addr: Addr::Offset(XReg::Sp, o),
@@ -2113,9 +2398,9 @@ fn needs(
                         match op {
                             ValOp::Const(_) => {}
                             ValOp::Movk { .. } => use_(&mut nd, *rd),
-                            ValOp::Bitfield { rn, .. } | ValOp::AndImm { rn, .. } => {
-                                use_(&mut nd, *rn)
-                            }
+                            ValOp::Bitfield { rn, .. }
+                            | ValOp::AndImm { rn, .. }
+                            | ValOp::Not { rm: rn } => use_(&mut nd, *rn),
                             ValOp::Madd { rn, rm, ra, .. } => {
                                 use_(&mut nd, *rn);
                                 use_(&mut nd, *rm);
@@ -2340,6 +2625,7 @@ fn check_fn(
     scope: &Scope,
     st: &Statics,
     callees: &BTreeMap<String, Sig>,
+    natural: bool,
 ) -> FnResult {
     let t0 = std::time::Instant::now();
     let mut res = FnResult {
@@ -2355,6 +2641,7 @@ fn check_fn(
         micros: 0,
         callees: vec![],
         blrs: vec![],
+        tau: vec![],
     };
     for p in &f.instrs {
         if let Ins::Bl { callee } | Ins::TailCall { callee } = &p.ins
@@ -2363,7 +2650,7 @@ fn check_fn(
             res.callees.push(callee.clone());
         }
     }
-    let r = check_body(names, sig, f, scope, st, callees, &mut res);
+    let r = check_body(names, sig, f, scope, st, callees, natural, &mut res);
     if let Err(e) = r {
         res.error = Some(e);
     }
@@ -2401,6 +2688,7 @@ fn profile_sig(sig: &Sig) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn check_body(
     names: &mut Names,
     sig: &Sig,
@@ -2408,6 +2696,7 @@ fn check_body(
     scope: &Scope,
     st: &Statics,
     callees: &BTreeMap<String, Sig>,
+    natural: bool,
     res: &mut FnResult,
 ) -> F<()> {
     let line0 = f.line;
@@ -2444,34 +2733,35 @@ fn check_body(
         })
         .collect();
     res.reg_var = reg_var.clone();
-    // the loops' intervals (an `inv` head and its last backward edge), for the annotations'
-    // scope: an `inv` sees the variables of the loops it lies inside
-    let mut spans: BTreeMap<usize, usize> = BTreeMap::new();
-    for (k, p) in f.instrs.iter().enumerate() {
-        let tgt = match &p.ins {
-            Ins::Cbz { target, .. }
-            | Ins::BCond { target, .. }
-            | Ins::Tbz { target, .. }
-            | Ins::B { target } => target,
-            _ => continue,
-        };
-        if let Label::Local(j) = tgt
-            && *j <= k
-            && f.invs.get(j).is_some_and(|(inv, _)| inv.is_loop)
-        {
-            let e = spans.entry(*j).or_insert(k);
-            *e = (*e).max(k);
-        }
-    }
+    // the loop structure: the order τ, each point's position in it, the back edges and each
+    // loop head's body (natural loops, or address intervals with `--loops interval`)
+    let Structure {
+        order,
+        pos,
+        back: back_edges,
+        bodies,
+    } = structure(f, natural)?;
+    // each loop's last point in τ
+    let last_of = |h: usize| {
+        bodies[&h]
+            .iter()
+            .map(|k| pos[*k])
+            .max()
+            .map(|p| order[p])
+            .unwrap()
+    };
+    let spans: BTreeMap<usize, usize> = bodies.keys().map(|h| (*h, last_of(*h))).collect();
     // annotations, in the order of the code (an enclosing loop's head comes first)
     let mut ann: BTreeMap<usize, Annotated> = BTreeMap::new();
     let mut bound_names: BTreeMap<usize, Vec<(String, Var)>> = BTreeMap::new();
     let mut ann_slots: BTreeMap<usize, Vec<(i64, u8, Lin)>> = BTreeMap::new();
-    for (ix, (inv, line)) in &f.invs {
+    let mut inv_order: Vec<(&usize, &(crate::syntax::SInv, usize))> = f.invs.iter().collect();
+    inv_order.sort_by_key(|(ix, _)| pos[**ix]);
+    for (ix, (inv, line)) in inv_order {
         let mut sc = scope.clone();
         for (h, last) in &spans {
-            if *h < *ix
-                && *ix <= *last
+            if pos[*h] < pos[*ix]
+                && pos[*ix] <= pos[*last]
                 && let Some(vs) = bound_names.get(h)
             {
                 for (n, v) in vs {
@@ -2499,21 +2789,11 @@ fn check_body(
             .extend(st.lo_facts.iter().chain(&st.sym_facts).cloned());
         ann.insert(*ix, Annotated(t, meas, vs, *line, inv.is_loop));
     }
-    // loops: an `inv` head and its last backward edge
+    // loops: the heads of back edges, with their annotation's measure
     let mut loops: Vec<Loop> = Vec::new();
-    for (k, p) in f.instrs.iter().enumerate() {
-        let tgt = match &p.ins {
-            Ins::Cbz { target, .. }
-            | Ins::BCond { target, .. }
-            | Ins::Tbz { target, .. }
-            | Ins::B { target } => target,
-            _ => continue,
-        };
-        let Label::Local(j) = tgt else { continue };
-        if *j > k {
-            continue;
-        }
-        match ann.get(j) {
+    for (k, j) in &back_edges {
+        let (k, j) = (*k, *j);
+        match ann.get(&j) {
             Some(Annotated(_, meas, vs, line, true)) => {
                 // a `partial` function's loops need no measure (the Lean `edgeOk` skips it)
                 let m = match meas {
@@ -2528,44 +2808,35 @@ fn check_body(
                         });
                     }
                 };
-                let m = &m;
-                match loops.iter_mut().find(|l| l.head == *j) {
-                    Some(l) => l.last = l.last.max(k),
-                    None => loops.push(Loop {
-                        head: *j,
-                        last: k,
+                if !loops.iter().any(|l| l.head == j) {
+                    loops.push(Loop {
+                        head: j,
+                        last: spans[&j],
                         vars: vs.clone(),
-                        meas: m.clone(),
-                    }),
+                        meas: m,
+                    });
                 }
             }
             _ => {
                 return Err(CheckError {
                     rule: Rule::LoopInv,
-                    line: p.line,
-                    msg: "a backward branch goes to a point without a loop invariant ('inv')"
-                        .into(),
+                    line: f.instrs[k].line,
+                    msg: if natural {
+                        "a back edge goes to a point without a loop invariant ('inv')".into()
+                    } else {
+                        "a backward branch goes to a point without a loop invariant ('inv')".into()
+                    },
                     callee: None,
                 });
             }
         }
     }
-    loops.sort_by_key(|l| l.head);
-    // nested or apart (the Lean `structOk`: in head order, each apart from or inside the
-    // ones before it)
-    for (i, a) in loops.iter().enumerate() {
-        for b in &loops[i + 1..] {
-            if !(a.last < b.head || b.last <= a.last) {
-                let line = f.instrs[b.head].line;
-                return Err(CheckError {
-                    rule: Rule::LoopInv,
-                    line,
-                    msg: "two loops overlap without one inside the other".into(),
-                    callee: None,
-                });
-            }
-        }
-    }
+    loops.sort_by_key(|l| pos[l.head]);
+    res.tau = if order.iter().enumerate().all(|(i, k)| i == *k) {
+        vec![]
+    } else {
+        order.clone()
+    };
     // the numbering: every variable so far is below `fresh`
     let fresh = names.len() as u32;
     res.fresh = fresh;
@@ -2608,16 +2879,21 @@ fn check_body(
     }
     // what each point needs, and the variables always relevant: the capabilities' and the
     // static data's
-    let span_of = |k: usize| loops.iter().find(|l| l.head == k).map(|l| (l.head, l.last));
+    let span_of = |k: usize| -> Option<&[usize]> {
+        loops
+            .iter()
+            .any(|l| l.head == k)
+            .then(|| bodies[&k].as_slice())
+    };
     let annotated: BTreeMap<usize, Ty> = ann
         .iter()
         .map(|(k, a)| {
             // every register it may inherit, for the needs analysis
             let mut t = a.0.clone();
             let mut wr = 0u32;
-            if let Some((x, y)) = span_of(*k) {
-                for p in &f.instrs[x..=y] {
-                    wr |= writes(&p.ins).0;
+            if let Some(body) = span_of(*k) {
+                for &i in body {
+                    wr |= writes(&f.instrs[i].ins).0;
                 }
             }
             for r in 0..32u8 {
@@ -2646,7 +2922,7 @@ fn check_body(
     let mut incoming: Vec<Vec<Ty>> = vec![vec![]; n];
     incoming[0].push(init);
     let mut back: Vec<(usize, usize, Ty)> = Vec::new();
-    for k in 0..n {
+    for &k in &order {
         let line = f.instrs[k].line;
         if ann.contains_key(&k) && inherited.insert(k) {
             let typed: u32 = f.invs[&k].0.regs.iter().map(|r| 1u32 << r.reg.0).sum();
@@ -2718,7 +2994,7 @@ fn check_body(
                             "control falls off the end of the function",
                         );
                     }
-                    if j <= k {
+                    if pos[j] <= pos[k] {
                         back.push((k, j, t));
                     } else {
                         incoming[j].push(t);
@@ -3052,6 +3328,16 @@ fn statics_for(
 
 /// `check_program` with the data symbols' linked addresses (from the image).
 pub fn check_program_at(prog: &Program, sym_addr: Option<&BTreeMap<String, u64>>) -> Report {
+    check_program_loops(prog, sym_addr, true)
+}
+
+/// `check_program_at` with the loop rule: natural loops (`natural`, RISC-V's default, I36) or
+/// address intervals (`--loops interval`).
+pub fn check_program_loops(
+    prog: &Program,
+    sym_addr: Option<&BTreeMap<String, u64>>,
+    natural: bool,
+) -> Report {
     let mut names = Names::default();
     let mut global = Vec::new();
     // a variable for each usable data symbol's address; `@sym` in signatures
@@ -3120,6 +3406,7 @@ pub fn check_program_at(prog: &Program, sym_addr: Option<&BTreeMap<String, u64>>
                 micros: 0,
                 callees: vec![],
                 blrs: vec![],
+                tau: vec![],
             });
             continue;
         }
@@ -3129,7 +3416,9 @@ pub fn check_program_at(prog: &Program, sym_addr: Option<&BTreeMap<String, u64>>
             scope.insert(n.clone(), *v);
         }
         match prepared.remove(&f.name).expect("prepared above") {
-            Ok((sig, st)) => funcs.push(check_fn(&mut names, &sig, f, &scope, &st, &callees)),
+            Ok((sig, st)) => funcs.push(check_fn(
+                &mut names, &sig, f, &scope, &st, &callees, natural,
+            )),
             Err(e) => funcs.push(FnResult {
                 name: f.name.clone(),
                 kind: sig.kind,
@@ -3143,6 +3432,7 @@ pub fn check_program_at(prog: &Program, sym_addr: Option<&BTreeMap<String, u64>>
                 micros: 0,
                 callees: vec![],
                 blrs: vec![],
+                tau: vec![],
             }),
         }
     }

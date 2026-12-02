@@ -100,6 +100,12 @@ fn lean_fn(f: &FnResult, entry: u64, image: Option<&BTreeMap<String, u64>>) -> S
             .collect();
         format!("  callees := [{}]\n", v.join(", "))
     };
+    let tau = if f.tau.is_empty() {
+        String::new()
+    } else {
+        let v: Vec<String> = f.tau.iter().map(|k| k.to_string()).collect();
+        format!("  tau := [{}]\n", v.join(", "))
+    };
     let blrs = if f.blrs.is_empty() {
         String::new()
     } else {
@@ -135,7 +141,7 @@ fn lean_fn(f: &FnResult, entry: u64, image: Option<&BTreeMap<String, u64>>) -> S
     );
     let _ = writeln!(
         s,
-        "def fn_{id} : Fn where\n  sig := sig_{id}\n  entry := 0x{entry:x}#64\n  size := {}\n  regVar := [{}]\n  loops := [{}]\n  fresh := {}\n{callees}{blrs}  types := [\n{}]\n",
+        "def fn_{id} : Fn where\n  sig := sig_{id}\n  entry := 0x{entry:x}#64\n  size := {}\n  regVar := [{}]\n  loops := [{}]\n  fresh := {}\n{callees}{blrs}{tau}  types := [\n{}]\n",
         f.types.len(),
         reg_var.join(", "),
         loops.join(", "),

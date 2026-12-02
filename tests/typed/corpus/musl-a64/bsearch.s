@@ -2,10 +2,10 @@
 # Instructions as compiled, unchanged (scripts/musl-trial-a64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): reject (blr of a parameter: blr only with a candidate list; RISC-V: reject profile)
-# Expected now (after running the checker): reject, but for an earlier reason than predicted: the back edges 0x48 -> 0x2c and 0x5c -> 0x34 give overlapping, non-nested intervals [0x2c,0x48]/[0x34,0x5c] (S2). After that: blr x19 calls the comparator parameter, outside the profile (RISC-V: reject profile).
-#! expect bsearch: reject loop-inv
+# Expected now (after running the checker): reject call-sig at 0x44: blr x19 calls the comparator parameter, which no candidate list names (RISC-V: reject profile). First runs: with interval loops the back edges 0x48 -> 0x2c and 0x5c -> 0x34 gave non-nested intervals (S2); with natural loops (added after the first run) 0x34 is the head and 0x2c a join, and the count needed u64(n).
+#! expect bsearch: reject call-sig
 #: fn bsearch [k, b, n, w, len]
-#:   in     x0: int(k), x1: int(b), x2: int(n), x3: int(w)
+#:   in     x0: int(k), x1: int(b), x2: u64(n), x3: int(w)
 #:   borrow b |-> bytes[len] ro
 #:   out    x0: int
 #:   stack  64
@@ -26,7 +26,7 @@ bsearch:
 	mov	x21, x0                             // 24: aa0003f5
 	b	.Lo34                                 // 28: 14000003
 .Lo2c:
-	#: inv [m] x21: int(k), x20: int(w), x25: int(m) decreases m + 1
+	#: join [m] x21: int(k), x20: int(w), x25: int(m) where 0 <= m
 	mov	x22, x25                            // 2c: aa1903f6
 	cbz	x22, .Lo60                          // 30: b4000196
 .Lo34:
