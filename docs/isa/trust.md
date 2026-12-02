@@ -53,6 +53,7 @@ external callees (the module's `ext`) meet their signatures with the frame. What
 | The meaning of a signature | `lean/NoCompiler/A64/Sem.lean`, with `Typed/Lang.lean` and `Typed/Sem.lean`'s capabilities | By reading: the RISC-V meaning, registers read through `A64.reg`. |
 | That the memory a function may touch is mapped with the needed hardware permission | `Mapped`, a hypothesis of `VerifiedImg` | An assumption about the loader and the caller. |
 | That nothing the function may write lies in the code image | `Protected c P`, a hypothesis of `VerifiedImg`/`VerifiedImgF`/`VerifiedImgFP` (RISC-V's `Protected`) | An assumption about the loader and the caller (W^X). `Step` fetches from the image `c`, not from memory; without this hypothesis a caller could lend a writable range over the text and the result would describe the old instructions. No proof uses it yet; a callee's is derived from the caller's (`P_g ≤ P_f`). |
+| The system-call model | `lean/NoCompiler/A64/Env.lean` (`SysCall`, `SysCall.Allowed`, `SysContract`, `linux`, `sysEnv`), and `Step.svc` in `Machine.lean` | By reading, against the Linux AArch64 syscall ABI (number in x8, arguments in x0–x5, result in x0, every other register kept, pc + 4) and the asm-generic table: read 63 (writes at most its n buffer bytes; an error −e with 1 ≤ e ≤ 4095 or a count 0 ≤ r ≤ min(n, 0x7ffff000)), write 64 (reads its buffer; as read, with r ≥ 1 for n ≥ 1), exit 93 and exit_group 94 (the process ends). Any other call, or `svc #imm` with imm ≠ 0, has no step. The handler is a contract (`SysContract`): the checker's rule and its proof hold for any contract whose handler keeps to its calls; the machine uses `sysEnv := linux`. The adequacy theorems need the machine's handler to keep to it (`Adequacy.HandlerOk`): that is the assumption about the kernel. Not modelled: what bytes a write emits or a read stores, file descriptors, signals. `Spec.Done` has an exit branch (a run that ends the process promises nothing more, RISC-V's `onExit`), and `InD` needs the process running. Design: docs/typed/decisions.md, A64-24. |
 | The environment | none (assumed) | One thread, no signal handlers, no other writer of the memory a function holds, no MMIO. These make the stack relative to the entry sp (`Spec.stackRegion`: a function may use `[sp₀ − stack, sp₀)` whatever its current sp; AAPCS64 has no red zone, so this is only sound without signals) and the run's memory frame meaningful. The calling convention is Linux AAPCS64: x16, x17, x18, x30 and the flags are not preserved (on Android, Fuchsia, Windows and Darwin x18 is a platform register; the results say nothing about it there). |
 
 Not trusted: the AArch64 checker and its proofs (`lean/NoCompiler/A64/Check.lean`, `Sound/*`;
@@ -60,13 +61,12 @@ Not trusted: the AArch64 checker and its proofs (`lean/NoCompiler/A64/Check.lean
 
 The adequacy theorems (`Exec.hw_safe`, `Exec.hw_final`, `Exec.hw_terminates`, `VerifiedImg.hw`
 in `A64/Adequacy.lean`) carry a result to the machine that fetches from memory, for every SVC
-handler, under `Code.LoadedA` (the image is in memory, executable) and `Protected`. They are
+handler that keeps to the system-call contract (`HandlerOk`), under `Code.LoadedA` (the image is in memory, executable) and `Protected`. They are
 proved, not trusted; what is trusted is the machine's definition above.
 
-Known gaps: no environment model (SVC, exceptions, interrupts, MMIO) yet. SVC has no step, so unlike RISC-V's
-`Done` there is no exit or system-call branch: a function that makes a system call gets no
-result. `A64.exec` hands upstream the fail-closed SVC handler `noSyscalls` (it was `id`; never
-reached either way, since SVC does not step).
+Known gaps: no model of exceptions, interrupts or MMIO. `svc #0` steps only by `Step.svc` under
+the system-call contract; `A64.exec` still hands upstream the fail-closed handler `noSyscalls`,
+so `exec` of `svc` is never a step.
 
 ## Not trusted
 

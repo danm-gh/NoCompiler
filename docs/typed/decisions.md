@@ -599,6 +599,44 @@ firmware binaries, with the same developer experience as RISC-V.
   - No trusted file changed: `Sig.Pre`/`Sig.Post` and the token meanings are Typed/Sem.lean's.
   - Corpus: `o1_heap` (malloc, two stores, free; proved), `neg_heap_uaf` (mem-bounds),
     `neg_heap_double` and `neg_heap_null` (call-cap).
+- **A64-24 System calls: a generic contract, Linux AArch64 its first instance (user decision,
+  2026-12-02).** The rule for `svc #0` is written against a contract, not against Linux.
+  - The contract (`SysContract`, `lean/NoCompiler/A64/Env.lean`) lists calls by number in x8.
+    Each call (`SysCall`) gives the buffer it reads or writes (pointer and length registers),
+    a constraint on the result in x0 (over the result and the length), and whether it ends the
+    process. The handler is a relation that must keep to the calls (`sound`) and answer every
+    call (`total`).
+  - A returning call may change x0 and the bytes of a buffer it writes. It changes nothing else
+    the proofs read (the other general registers, sp, vector registers, flags, memory
+    permissions) and continues at pc + 4 (`SysCall.Allowed`).
+  - The machine takes `svc #0` by `Step.svc` under `sysEnv`, the buffer's bytes in the
+    permission (`SysContract.Ok`). The checker rule (`Fn.svcOk K`) and its proof (`svc_sound`)
+    take any contract. A firmware contract (another kernel, a hypervisor or secure-monitor call
+    table) is a second `SysContract` and a one-line change of `sysEnv`.
+  - Options considered: the machine's step relation taking the contract as a parameter
+    (rejected for now: every `Step c P` in the proofs would carry it, with no second instance
+    yet); the handler as upstream's `State → State` function (rejected: a kernel's results are a
+    relation, the count a write accepts is the kernel's choice).
+  - The first instance is the Linux AArch64 user-space model (`linux`), ported from RISC-V's
+    `Env.lean`, its `ecall` rule and `syscall_sig` in `sig.rs`. It has the asm-generic numbers:
+    read 63, write 64, exit 93, exit_group 94. The number is in x8, the arguments in x0–x5, the
+    result in x0. read and write have the RISC-V result relation (decision I31). No event trace
+    is kept (upstream's state has one; the results say nothing about I/O contents).
+  - Scope: `svc #0` only, with x8 a known constant. Anything else is rejected (`syscall`, or
+    `profile` for `svc #imm` with imm ≠ 0). A buffer gets the capability checks of a call: x1
+    and x2 known, `0 ≤ n < 2^64`, `[b, b + n)` in a held capability, `rw` for read. read needs no
+    capability with fields to be held, since its bytes are new.
+  - Exits: `Spec.Done` has an exit branch, as RISC-V's `onExit` (a typed signature promises
+    nothing more, I9). `InD` needs the process running, so an exited state is final. A caller
+    passes a callee's exit on as its own (`AfterCall ∨ Exited`). The Rust checker gives an
+    `svc` that a `mov x8, #93|#94` in the same straight-line run makes an exit no successor in
+    the control-flow structure, so code after musl's `_Exit` needs no loop invariant.
+  - Adequacy: the machine's handler must keep to the contract (`Adequacy.HandlerOk`). That is
+    the assumption about the kernel, recorded in docs/isa/trust.md and environment.md.
+  - Corpus: `o2_syscall` (musl's `__syscall3` wrappers for write and read, a write loop that
+    terminates because a write of n ≥ 1 bytes accepts at least one, and musl's `_Exit`; all four
+    proved), `neg_syscall_overrun`, `neg_syscall_ro` (mem-bounds), `neg_syscall_number`,
+    `neg_syscall_x8` (syscall).
 
 ### Testing and adequacy
 

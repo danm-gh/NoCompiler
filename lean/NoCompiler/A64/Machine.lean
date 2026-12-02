@@ -17,7 +17,7 @@ RISC-V, and nothing else:
 * only the instructions `InstrOk` lists step at all: loads and stores of general registers
   (`ldr`/`str` forms, the pairs `ldp`/`stp`/`ldpsw`) and the data-processing and branch
   instructions `access` calls `pure`. Every other instruction (SIMD and FP, atomics,
-  exclusives, `ldr` literal, system registers, barriers, hints, SVC, BRK, UDF) has no step,
+  exclusives, `ldr` literal, system registers, barriers, hints, BRK, UDF) has no step by `exec`,
   so a run that would reach one is not a run any result is about. The list grows with the
   checker, each addition with its access condition;
 * `svc #0` steps by the third constructor of `Step`, as the system-call contract `sysEnv`
@@ -122,8 +122,8 @@ def InstrOk (P : Perm) (i : Arm64.Instr) (s : Arm64.State) : Prop :=
   | .rd a n => P.canRead a n
   | .wr a n => P.canWrite a n
 
-/-- Execute one instruction. SVC is outside the profile, so the handler is never consulted; it
-    is upstream's fail-closed `noSyscalls` all the same. -/
+/-- Execute one instruction. The handler is upstream's fail-closed `noSyscalls`: `svc #0` steps
+    by `Step.svc` instead, under the system-call contract. -/
 def exec (i : Arm64.Instr) (s : Arm64.State) : Arm64.State :=
   Arm64.execInstWithSvc Arm64.noSyscalls i s
 

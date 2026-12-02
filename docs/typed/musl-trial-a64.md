@@ -1,9 +1,10 @@
 # musl 1.2.5 on AArch64: trial (WIP)
 
 The AArch64 counterpart of the RISC-V musl trial. Scripts: `scripts/musl-trial-a64/`
-(`build.sh` pins the source and flags, `skeleton.py` makes the re-assemblable skeleton,
-`verify.sh` ties each annotated file to the compiled bytes, `prove.sh` proves the accepted
-functions in Lean, each in its own 12 GB memory scope). Files and `expected.tsv`:
+(`build.sh` pins the source and flags, `skeleton.sh` makes the re-assemblable skeleton,
+`annotate.sh` adds the annotations (both shell and awk, no Python), `verify.sh` ties each
+annotated file to the compiled bytes, `prove.sh` proves the accepted functions in Lean, each in
+its own 12 GB memory scope). Files and `expected.tsv`:
 `tests/typed/corpus/musl-a64/`.
 
 Flags: `clang 15.0.7 --target=aarch64-linux-musl -mgeneral-regs-only -fno-pic -fno-jump-tables -O2
@@ -32,7 +33,7 @@ before compiling).
 | div | accept | accept | 1.21 s, 0.6 GB |
 | memchr | accept | accept | 298.7 s, 13.0 GB max RSS (inside the 12 GB cgroup limit; see below) |
 | l64a | reject | accept | 9.77 s, 1.6 GB |
-| _Exit | reject | reject:profile at 0xc | - |
+| _Exit | reject | accept (since A-12) | 0.43 s, 0.6 GB |
 | __towrite | reject | accept | 2.85 s, 0.7 GB |
 | bsearch | reject | reject:call-sig at 0x44 | - |
 | wmemcpy | reject | accept | 8.22 s, 0.9 GB |
@@ -50,7 +51,7 @@ before compiling).
 | free | contract | contract | - |
 
 Notes per function are in `expected.tsv` and in each file's header. Missing rules found:
-`svc` (A-12), `orr` of disjoint bits (memset), `eor` alignment tests (memccpy, memmove, stpncpy),
+`svc` (A-12, added since), `orr` of disjoint bits (memset), `eor` alignment tests (memccpy, memmove, stpncpy),
 S2 (backward edges into non-loop blocks: memcpy, memccpy, memmove, stpncpy, fwrite, bsearch),
 calls through a loaded pointer (__fwritex, bsearch), contracts that read up to a NUL (a64l,
 strlen). The trial added one rule (ldp/stp through a held capability).
@@ -59,8 +60,9 @@ Differences from RISC-V: memchr and l64a are accepted here and rejected there. c
 memchr's alignment loop eight times (no backward edge breaks S2), `n &&` becomes `cset`/`cbz`
 (the `cset` rule keeps the case split) and word loads need no alignment; l64a needs `lsr w`,
 which has a rule (RISC-V has none for `srliw`). strncmp is accepted by default here (`subs`,
-`cset hs`, `cbz`); RISC-V accepts it only in a `-jump-is-expensive=false` variant. `_Exit` is
-rejected here because `svc` has no step (RISC-V accepts `ecall`).
+`cset hs`, `cbz`); RISC-V accepts it only in a `-jump-is-expensive=false` variant. `_Exit` was
+rejected until `svc` had a step (A-12, decisions.md A64-24); it is accepted now, as RISC-V accepts
+`ecall`.
 
 The trial found and fixed: pairs (`ldp`/`stp` of x/w registers) were followed only in the frame
 (now also through a held capability: __towrite, wmemcpy, wmemset); AArch64 `inv`/`join` could not

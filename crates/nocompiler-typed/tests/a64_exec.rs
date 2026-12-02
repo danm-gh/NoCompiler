@@ -550,6 +550,8 @@ struct Case<'a> {
 #[derive(Debug)]
 enum Stop {
     Returned(Box<Regs>),
+    /// The process ended (exit or exit_group): `Done`'s exit branch, nothing more to check.
+    Exited,
     Fault(String),
     /// The environment could not be modelled for this run (no sample of a contract).
     Skip,
@@ -621,6 +623,7 @@ impl Case<'_> {
                         Err(e) => return Stop::Fault(e),
                     }
                 }
+                "exit" => return Stop::Exited,
                 "fault" => return Stop::Fault(format!("after {k} steps: {}", w[2])),
                 _ => return Stop::Fault(format!("did not end in {budget} steps")),
             }
@@ -985,6 +988,7 @@ fn run_case(d: &mut Driver, u: &Unit, name: &str, s: &Sig, rng: &mut Rng) -> Res
     }
     let regs = match case.run(budget, rng) {
         Stop::Skip => return Ok(false),
+        Stop::Exited => return Ok(true),
         Stop::Fault(msg) if s.partial && msg.starts_with("did not end") => return Ok(true),
         Stop::Fault(msg) => return Err(what(msg)),
         Stop::Returned(r) => r,
@@ -1299,7 +1303,6 @@ fn a64_tester_finds_the_known_holes() {
         ("a64", "neg_sum_simd", "sum"),
         ("a64", "neg_o0_isum_short", "isum"),
         ("musl-a64", "strlen", "strlen"),
-        ("musl-a64", "_Exit", "_Exit"),
     ];
     let tmp = tempfile::tempdir().unwrap();
     let mut d = Driver::start(&bin);

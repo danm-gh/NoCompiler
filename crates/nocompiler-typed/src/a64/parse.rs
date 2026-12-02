@@ -499,6 +499,10 @@ pub enum Ins {
         inc: bool,
         w32: bool,
     },
+    /// `svc #imm`: a system call (`#0`, under the Linux AArch64 model, decisions.md A64-24).
+    Svc {
+        imm: u16,
+    },
     /// Outside the profile: kept so the checker can say which instruction it is.
     Other {
         mnemonic: String,
@@ -1485,6 +1489,9 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
             1 => r(0).map(|rn| Ins::Ret { rn }),
             _ => None,
         },
+        "svc" if n == 1 => imm(&ops[0])
+            .and_then(|v| u16::try_from(v).ok())
+            .map(|imm| Ins::Svc { imm }),
         _ => None,
     };
     Ok(parsed

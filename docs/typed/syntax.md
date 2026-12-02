@@ -98,8 +98,15 @@ AArch64 (profile of 2026-12; the decisions behind it are docs/typed/decisions.md
   (`ret-preserved`).
 - Not yet: capabilities with fields across calls, computed jumps (`br`),
   `ld1`/`st1` of single lanes and the post-index by a register, `ld2`–`ld4`, vector stores to the
-  stack other than d registers, system instructions (`svc`). These are rejected with the rule
+  stack other than d registers, system instructions other than `svc #0`. These are rejected with the rule
   that names them (`profile`, `stack-shape`, `mem-bounds`).
+- System calls (audit A-12): `svc #0` with x8 a known constant, under the Linux AArch64 model
+  (read 63, write 64, exit 93, exit_group 94; docs/isa/environment.md). read and write need x1
+  and x2 known, `0 ≤ x2 < 2^64` and the buffer `[x1, x1 + x2)` in a held capability (`rw` for
+  read); after them x0 is an error −e (1 ≤ e ≤ 4095) or a count 0 ≤ r ≤ min(n, 0x7ffff000), at
+  least 1 for a write of n ≥ 1 bytes, and every other register keeps its type. exit and
+  exit_group end the run (a function that ends the process needs no exit conditions there).
+  Other numbers are rejected (`syscall`).
 - A file with no instruction (contracts only) can say `#! target aarch64` (or `riscv64`).
 
 ## Files

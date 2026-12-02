@@ -1148,6 +1148,7 @@ impl Ck<'_> {
                 }
             }
             Ins::Nop => vec![(next, s.clone())],
+            Ins::Svc { imm } => return self.svc(k, s, *imm, line),
             Ins::Sel {
                 rd,
                 rn,
@@ -1734,6 +1735,137 @@ impl Ck<'_> {
                 CapKind::Bytes { fields, u8s, .. } => fields.is_empty() && u8s.is_empty(),
                 CapKind::Token(_) => false,
             })
+    }
+
+    /// `svc #0` at point `k` (the Lean `svcOk` under the Linux AArch64 model, Env.lean): x8 a
+    /// known call number; exit (93) and exit_group (94) end the run; read (63) and write (64)
+    /// need their buffer (x1, x2 bytes) in a held capability, writable for read, and give x0 a
+    /// fresh value: an error −e (1 ≤ e ≤ 4095) or a count 0 ≤ r ≤ min(n, 0x7ffff000), at least 1
+    /// for a write of n ≥ 1 bytes.
+    fn svc(&mut self, k: usize, s: &Ty, imm: u16, line: usize) -> F<Option<Vec<(usize, Ty)>>> {
+        if imm != 0 {
+            return self.err(
+                Rule::Profile,
+                line,
+                format!("svc #{imm}: only svc #0 is a system call"),
+            );
+        }
+        let Some(num) = s.regs.get(&8).and_then(|e| e.as_const()) else {
+            return self.err(
+                Rule::Syscall,
+                line,
+                "svc: the system call number in x8 is not a known constant",
+            );
+        };
+        let write = match num {
+            93 | 94 => return Ok(Some(vec![])),
+            63 => false,
+            64 => true,
+            _ => {
+                return self.err(
+                    Rule::Syscall,
+                    line,
+                    format!("svc: system call {num} is not in the Linux model (read 63, write 64, exit 93, exit_group 94)"),
+                );
+            }
+        };
+        let what = if write { "write" } else { "read" };
+        if k + 1 >= self.f.instrs.len() {
+            return self.err(
+                Rule::Cfg,
+                line,
+                "a returning system call as the last instruction",
+            );
+        }
+        let (Some(b), Some(n)) = (s.regs.get(&1).cloned(), s.regs.get(&2).cloned()) else {
+            return self.err(
+                Rule::Syscall,
+                line,
+                format!("{what}: the buffer (x1) and its length (x2) must be known"),
+            );
+        };
+        let ovf = || CheckError {
+            rule: Rule::Syntax,
+            line,
+            msg: "overflow in an index expression".into(),
+            callee: None,
+        };
+        let inrange = Formula::and(vec![
+            Formula::Ge(n.clone()),
+            Formula::lt(&n, &Lin::konst(TWO64)).ok_or_else(ovf)?,
+        ]);
+        if !self.ent(s, &inrange) {
+            return self.err(
+                Rule::Syscall,
+                line,
+                format!("{what}: 0 ≤ x2 < 2^64 does not follow"),
+            );
+        }
+        // read writes its buffer: no capability whose validity reads memory may be held
+        if !write && !self.fieldless() {
+            return self.err(
+                Rule::Profile,
+                line,
+                "read with a capability whose validity reads memory (fields, tokens) is not in the AArch64 profile yet",
+            );
+        }
+        let end = b.add(&n).ok_or_else(ovf)?;
+        let held = self.held(s);
+        let mut ok = false;
+        for c in &held {
+            let CapKind::Bytes {
+                base, len, mode, ..
+            } = &c.kind
+            else {
+                continue;
+            };
+            if !write && *mode != crate::syntax::Mode::Rw {
+                continue;
+            }
+            let hi = base.add(len).ok_or_else(ovf)?;
+            if self.ent(s, &c.guard)
+                && self.ent(s, &Formula::le(base, &b).ok_or_else(ovf)?)
+                && self.ent(s, &Formula::le(&end, &hi).ok_or_else(ovf)?)
+            {
+                ok = true;
+                break;
+            }
+        }
+        if !ok {
+            return self.err(
+                Rule::MemBounds,
+                line,
+                format!(
+                    "{what}: the buffer [{}, {} + {}) is not inside a held{} capability",
+                    self.show(&b),
+                    self.show(&b),
+                    self.show(&n),
+                    if write { "" } else { " rw" }
+                ),
+            );
+        }
+        // the type after it (the Lean `svcAfter`): x0 a fresh value with the result constraint
+        let x = Lin::var(self.fresh_at(s));
+        let err = Formula::and(vec![
+            Formula::le(&Lin::konst(-4095), &x).ok_or_else(ovf)?,
+            Formula::le(&x, &Lin::konst(-1)).ok_or_else(ovf)?,
+        ]);
+        let mut count = vec![
+            Formula::Ge(x.clone()),
+            Formula::le(&x, &n).ok_or_else(ovf)?,
+            Formula::le(&x, &Lin::konst(0x7ffff000)).ok_or_else(ovf)?,
+        ];
+        if write {
+            count.push(Formula::or(vec![
+                Formula::negate(Formula::le(&Lin::konst(1), &n).ok_or_else(ovf)?),
+                Formula::le(&Lin::konst(1), &x).ok_or_else(ovf)?,
+            ]));
+        }
+        let mut t = s.clone();
+        t.regs.insert(0, x);
+        t.facts
+            .insert(0, Formula::or(vec![err, Formula::and(count)]));
+        Ok(Some(vec![(k + 1, t)]))
     }
 
     /// `bl` from point `k` (the Lean `callOk`): the type after the callee returns.
@@ -2768,6 +2900,37 @@ fn tau_region(
     out
 }
 
+/// `svc` at `k` ends the process: x8 is set to exit (93) or exit_group (94) by a `mov` before it
+/// in the same straight-line run (no branch lands in between, nothing else writes x8). Only for
+/// the control-flow structure; the rule itself reads x8 from the type.
+fn svc_exits(f: &Func, k: usize) -> bool {
+    let target = |j: usize| {
+        f.instrs.iter().any(|p| match &p.ins {
+            Ins::B { target }
+            | Ins::BCond { target, .. }
+            | Ins::Cbz { target, .. }
+            | Ins::Tbz { target, .. } => {
+                matches!(target, Label::Local(i) if *i == j)
+            }
+            _ => false,
+        })
+    };
+    let mut j = k;
+    while j > 0 && !target(j) {
+        j -= 1;
+        match &f.instrs[j].ins {
+            Ins::Val {
+                rd: XReg::X(8),
+                op: super::parse::ValOp::Const(v),
+            } => return *v == 93 || *v == 94,
+            ins if writes(ins).0 & (1 << 8) != 0 => return false,
+            Ins::B { .. } | Ins::Ret { .. } | Ins::TailCall { .. } => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// The successors of instruction `k` (`None`: the return).
 fn succ_ix(f: &Func, k: usize) -> Vec<usize> {
     let tgt = |l: &Label| match l {
@@ -2780,6 +2943,7 @@ fn succ_ix(f: &Func, k: usize) -> Vec<usize> {
             vec![tgt(target), k + 1]
         }
         Ins::Ret { .. } | Ins::TailCall { .. } => vec![],
+        Ins::Svc { .. } if svc_exits(f, k) => vec![],
         _ => vec![k + 1],
     }
 }
@@ -2842,6 +3006,8 @@ fn writes(ins: &Ins) -> (u32, bool) {
             let kept: u32 = PRESERVED.iter().map(|r| 1u32 << r).sum();
             (!kept, false)
         }
+        // a system call returns in x0 (read writes its buffer, a capability, not the stack)
+        Ins::Svc { .. } => (1, false),
         _ => (0, false),
     }
 }
@@ -3210,6 +3376,12 @@ fn needs(
                     Addr::RegExt => {}
                 },
                 Ins::B { .. } | Ins::Nop | Ins::Other { .. } => {}
+                Ins::Svc { .. } => {
+                    def(&mut nd, XReg::X(0));
+                    use_(&mut nd, XReg::X(8));
+                    use_(&mut nd, XReg::X(1));
+                    use_(&mut nd, XReg::X(2));
+                }
             }
             if nd != need[k] {
                 need[k] = need[k].union(nd);
