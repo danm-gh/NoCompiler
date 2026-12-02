@@ -413,7 +413,7 @@ firmware binaries, with the same developer experience as RISC-V.
   AArch64 instantiates them. The typed layer is reused as is: `Typed.Lang` (IExpr, Constr, Cap,
   Sig), `STy.ent` and its certificate checking, the capability, separation and pool definitions
   of `Typed.Sem`, the `HasInt` lemmas. AArch64 registers map into `Reg = Fin 32` as x0–x30 ↦
-  0–30 and sp ↦ 31; xzr is not a location and has no number. RISC-V is not yet moved onto Core
+  0–30 and sp ↦ 31; xzr is not a location and has no number. RISC-V is not moved onto Core in this PR (A64-22)
   (its proofs are 13k lines). Inventory (2026-12-02): about 700 lines are duplicated with a
   clear way to share them (signature meaning parameterised by register and byte reads, the
   `entryVal` lemmas, the machine-free capability lemmas of `Ret`, the whole-program theorem, the
@@ -556,6 +556,17 @@ firmware binaries, with the same developer experience as RISC-V.
   `vdotq_lane_u32` kernels; clang turns the lane form into `dup` + the vector form),
   `o3_dotprod_lane` (hand-edited to the by-element form), `neg_dotprod_short`,
   `neg_dotprod_v8`; Lean audit `TypedTests/A64AuditDot.lean`.
+- **A64-22 RISC-V stays off Core for now (user decision, 2026-12-02).** The AArch64 and
+  RISC-V proofs stay parallel: AArch64 instantiates `Core` (A64-6), RISC-V keeps its own
+  `Reach`/`Exec`/`Spec` and typed soundness proofs. Reason: the RISC-V side works and is tested,
+  and moving it touches about 13k lines of RISC-V proofs, so it is kept out of the AArch64 PR
+  (`support-arm`) and done later as a separate PR. The inventory for it is the exec worker's
+  (audit addendum 5 (a), 2026-12-02, in that worker's work log, which is not in the repository;
+  the numbers are repeated here): Core 367 lines /
+  21 theorems; 29 theorems with the same name on both sides; about 700 duplicated lines with a
+  clear way to share them (signature meaning, entry valuation, machine-free capability lemmas,
+  the whole-program theorem, adequacy), about 1500 with the harder ones (ranks, edge checks,
+  the main theorem's skeleton); the proposed order is the one in A64-6.
 
 ### Testing and adequacy
 

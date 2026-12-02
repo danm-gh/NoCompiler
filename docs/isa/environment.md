@@ -66,7 +66,7 @@ been checked yet.
 something a safe function does through a syscall), files as named objects (a file descriptor is only a stream of
 bytes in and out), signals, threads, and the vDSO.
 
-## AArch64 (`lean/NoCompiler/A64`; decisions: docs/typed/decisions.md, A64-1 to A64-21)
+## AArch64 (`lean/NoCompiler/A64`; decisions: docs/typed/decisions.md, A64-1 to A64-22)
 
 - Semantics: the ISA layer of google-deepmind/code-verification `arm64-semantics`, vendored
   unmodified in `lean/Arm64/Trusted/ISA/` (`scripts/arm64/check-vendor.sh`). `A64.exec` is
