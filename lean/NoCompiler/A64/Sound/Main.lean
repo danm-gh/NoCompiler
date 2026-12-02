@@ -50,29 +50,6 @@ def At (f : Fn) (E : Env) (a : Nat × Val) (s : Arm64.State) : Prop :=
 
 def Fn.rk (f : Fn) (a : Nat × Val) : List Nat := Core.rank f.spans f.size (f.pos a.1) a.2
 
-/-- The capabilities are separated (`Sig.Pre`), by identity. -/
-theorem caps_sep {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} {F : TokFp}
-    {s0 : Arm64.State} (hpre : Sig.Pre f.sig T ιp F s0) {ι : Val}
-    (hι : ∀ y ∈ f.sig.params, ι y = ιp y) :
-    ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
-      ∀ x, c.cap.fp ι F x → ¬ d.cap.fp ι F x := by
-  obtain ⟨hs, -⟩ := structOk_spec hst
-  have hidx : ∀ c ∈ f.caps, ∃ i, ∃ hi : i < f.sig.entryCaps.length,
-      c.id = i ∧ c.cap = f.sig.entryCaps[i] := by
-    intro c hc
-    unfold Fn.caps at hc
-    obtain ⟨⟨c', i⟩, hm, rfl⟩ := List.mem_map.1 hc
-    obtain ⟨hi, he⟩ := List.getElem?_eq_some_iff.1 (List.mem_zipIdx_iff_getElem?.1 hm)
-    exact ⟨i, hi, rfl, he.symm⟩
-  have hfp : ∀ c ∈ f.caps, ∀ x, c.cap.fp ι F x ↔ c.cap.fp ιp F x := fun c hc x =>
-    (cap_congr (T := T) (fun y hy => hι y (capVars_params hs c hc y hy))).1 x
-  intro c hc d hd hne hex x hx hy
-  obtain ⟨i, hi, hci, hce⟩ := hidx c hc
-  obtain ⟨j, hj, hdj, hde⟩ := hidx d hd
-  have hij : i ≠ j := by rw [← hci, ← hdj]; exact hne
-  have := hpre.2.2.2.1 i j hi hj hij (by rw [← hce]; exact hex) x
-    (by rw [← hce]; exact (hfp c hc x).1 hx)
-  exact this (by rw [← hde]; exact (hfp d hd x).1 hy)
 
 /-- One point: its instruction steps to the return, or to a point of smaller rank. -/
 theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false)
@@ -99,7 +76,7 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
     refine ⟨hst, hE, perm_caps hst hι, fun x hx => h.mem.rd x (hmap.1 x hx), perm_caps_w hst hι,
       fun x hx => h.mem.wr x (hmap.2 x hx), fun x hx => ?_, fun p hp => ?_, hpre.2.2.2.2.2,
       fun x hx => ⟨_, by simp [Spec.perm, Sig.spec]; exact .inr rfl, hx⟩, caps_stack hst hpre hι,
-      fun _ h => h⟩
+      fun _ h => h, fun _ => ⟨id, id⟩⟩
     · have hm : (Reg.sp, x) ∈ f.regVar := by unfold Fn.spVar at hx; exact lookup_mem hx
       rw [h.prot x (List.mem_append_left _ (List.mem_append_right _ (List.mem_map.2 ⟨_, hm, rfl⟩)))]
       exact entryVal_reg hn ιp s0 hm
@@ -240,7 +217,7 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
     refine ⟨hst, hE, perm_caps hst hι, fun x hx => h.mem.rd x (hmap.1 x hx), perm_caps_w hst hι,
       fun x hx => h.mem.wr x (hmap.2 x hx), fun x hx => ?_, fun p hp => ?_, hpre.2.2.2.2.2,
       fun x hx => ⟨_, by simp [Spec.perm, Sig.spec]; exact .inr rfl, hx⟩, caps_stack hst hpre hι,
-      fun _ h => h⟩
+      fun _ h => h, fun _ => ⟨id, id⟩⟩
     · have hm : (Reg.sp, x) ∈ f.regVar := by unfold Fn.spVar at hx; exact lookup_mem hx
       rw [h.prot x (List.mem_append_left _ (List.mem_append_right _ (List.mem_map.2 ⟨_, hm, rfl⟩)))]
       exact entryVal_reg hn ιp s0 hm

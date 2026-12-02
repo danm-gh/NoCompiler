@@ -128,6 +128,8 @@ structure RuleCtx (f : Fn) (E : Env) (P : Perm) (s : Arm64.State) (ι : Val) : P
   capsStack : ∀ c ∈ f.caps, ∀ x, c.cap.fp ι E.F x → ¬ (Spec.stackRegion E.s0 f.sig.stack).mem x
   /-- The rule's permission is the run's. -/
   hP0 : ∀ x, P.writable x → E.P0.writable x
+  /-- The run's permission is inside the rule's (the own capabilities are stated in it). -/
+  hP : ∀ x, (E.P0.readable x → P.readable x) ∧ (E.P0.writable x → P.writable x)
 
 theorem RuleCtx.sigOk {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
     (C : RuleCtx f E P s ι) : f.sigOk = true := (structOk_spec C.struct).1

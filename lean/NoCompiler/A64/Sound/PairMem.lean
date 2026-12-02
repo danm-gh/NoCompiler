@@ -142,7 +142,12 @@ theorem stpm_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι 
     refine ⟨a1, a2, ?_⟩
     rw [read32_congr (fun i hi => hstack _ (b3 i hi))]
     exact a3
-  have h2 := h1.setMemSlots hmem hsl hsl4
+  have hpb : (pairSz w).bytes = pairBytes w := by cases w <;> rfl
+  have hown := h1.ownStore (m' := m') (w := ea s addr) (n := 2 * pairBytes w)
+    (fun i hi => .inl (capForW_caps C0 h1 hn hea hcap i hi))
+    (fun x hx => hkeep x (fun j hj => hx j (by omega))
+      (fun j hj e => hx (pairBytes w + j) (by omega) (by rw [e, pair_shift])))
+  have h2 := h1.setMemSlots hmem hsl hsl4 hown
   exact h2.wb hq (ldrAddr_wb h1.dropFacts ha)
 
 theorem ldpm_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}

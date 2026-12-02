@@ -26,7 +26,7 @@ theorem Holds.writeVReg {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     fun i h1 h2 => by
       simp only [State.writeVReg128, VRegFile.read, VRegFile.write, vFree_ne hv h1 h2, ↓reduceIte]
       exact h.vregs i h1 h2,
-    h.slots, h.slots4, h.run⟩
+    h.slots, h.slots4, h.run, h.own⟩
 
 /-- Writing a vector register marks it (`Ty.markV`). -/
 theorem Holds.writeVRegM {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
@@ -37,7 +37,7 @@ theorem Holds.writeVRegM {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val
     fun i h1 h2 hi => by
       simp only [State.writeVReg128, VRegFile.read, VRegFile.write, markV_ne h1 h2 hi, ↓reduceIte]
       exact h0.vregs i h1 h2 hi,
-    h0.slots, h0.slots4, h0.run⟩
+    h0.slots, h0.slots4, h0.run, h0.own⟩
 
 
 theorem wbState_writeVReg (s : Arm64.State) (ev : Option (Arm64.Reg × Word)) (j : BitVec 5)
@@ -63,7 +63,7 @@ theorem Holds.writeVRegC {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val
         simp only [Ty.cleanV, List.mem_filter, bne_iff_ne, ne_eq, decide_eq_true_eq]
         refine ⟨hm, fun e' => e ?_⟩
         subst e'; exact ofNat_toNat5 j,
-    h.slots, h.slots4, h.run⟩
+    h.slots, h.slots4, h.run, h.own⟩
 
 theorem Holds.markVs {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     (h : Holds f E S s ι) : ∀ (j : BitVec 5) (n : Nat), Holds f E (S.markVs j n) s ι
@@ -73,7 +73,7 @@ theorem Holds.markVs {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
 theorem RuleCtx.ofMem {f : Fn} {E : Env} {P : Perm} {s s' : Arm64.State} {ι : Val}
     (C : RuleCtx f E P s ι) (hm : s'.mem = s.mem) : RuleCtx f E P s' ι :=
   ⟨C.struct, C.caps, C.perm, fun x hx => hm ▸ C.mapped x hx, C.permW,
-    fun x hx => hm ▸ C.mappedW x hx, C.spv, C.vv, C.spBound, C.stackW, C.capsStack, C.hP0⟩
+    fun x hx => hm ▸ C.mappedW x hx, C.spv, C.vv, C.spBound, C.stackW, C.capsStack, C.hP0, C.hP⟩
 
 theorem trunc_zext64 (w : BitVec 64) : (w.zeroExtend 128).truncate 64 = w := by
   apply BitVec.eq_of_toNat_eq; simp
@@ -152,12 +152,15 @@ theorem dStore_holds {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {�
     (hlo : (reg E.s0 Reg.sp).toNat - f.sig.stack ≤ w.toNat)
     (hhi : w.toNat + 8 ≤ (reg E.s0 Reg.sp).toNat) (hwe : (w.toNat : Int) = e.eval ι)
     (hwr : ∀ i < 8, P.writable (w + BitVec.ofNat 64 i))
+    (hreg : ∀ i < 8, (Spec.stackRegion E.s0 f.sig.stack).mem (w + BitVec.ofNat 64 i))
     {vopt : Option IExpr} {val : Word} (hv : ∀ v, vopt = some v → HasInt ι val v) :
     Holds f E (f.dStore S e vopt) (s.setMem (s.mem.writeSized .X64 w val)) ι := by
   have hmem := h.mem.store hf (memMono_writeSized s.mem .X64 w val)
     (frame_writeSized _ _ _ _ (fun j hj => C.hP0 _ (hwr j (by simpa [MemWidth.bytes] using hj))))
   exact h.setMemSlots hmem (store8_slots C h.slots hlo hhi hwe hv)
     (store8_slots4 C h.slots4 hhi hwe val)
+    (h.ownStore (w := w) (n := 8) (fun i hi => .inr (hreg i hi))
+      (fun x hx => read8_writeSized _ _ _ _ _ (fun j hj => hx j (by simpa [MemWidth.bytes] using hj))))
 
 /-- What `Fn.vSaved` stores: the register's low half, which is its entry one. -/
 theorem vSaved_val {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val}
@@ -277,6 +280,8 @@ theorem capStore_holds {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
     (C : RuleCtx f E P s ι) (h1 : Holds f E S s ι) (hf : f.fieldless = true) {w : Word} {n : Nat}
     (hP : P.canWrite w n)
     (hout : ∀ i < n, ¬ (Spec.stackRegion E.s0 f.sig.stack).mem (w + BitVec.ofNat 64 i))
+    (hin : ∀ i < n, (∃ d ∈ f.caps, d.cap.exclusive = true ∧ d.cap.fp E.ι0 E.F (w + BitVec.ofNat 64 i)) ∨
+      (∃ d ∈ S.own, (∃ b, d.cap.kind = .bytes b) ∧ d.cap.fp ι E.F (w + BitVec.ofNat 64 i)))
     {m' : Memory} (hmono : MemMono s.mem m')
     (hkeep : ∀ x, (∀ j < n, x ≠ w + BitVec.ofNat 64 j) → m'.read8 x = s.mem.read8 x) :
     Holds f E S (s.setMem m') ι := by
@@ -296,7 +301,7 @@ theorem capStore_holds {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
     obtain ⟨a1, a2, a3⟩ := h1.slots4 p hp
     obtain ⟨-, -, b3⟩ := slot4_byte C a1 a2
     exact ⟨a1, a2, by rw [read32_congr (fun i hi => hstack _ (b3 i hi))]; exact a3⟩
-  exact h1.setMemSlots hmem hsl hsl4
+  exact h1.setMemSlots hmem hsl hsl4 (h1.ownStore (fun i hi => .inl (hin i hi)) hkeep)
 
 /-! ### `ld1`/`st1` (multiple structures, one to four whole registers) -/
 
@@ -526,7 +531,7 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
       refine ⟨hP, by simp only [State.advancePC, wbState_status]; exact h.run, ?_⟩
       refine lands_next hpc (by simp only [State.advancePC]; rw [wbState_pc]; rfl) ?_ hlow
       apply Holds.advancePC
-      exact (capStore_holds C0 h1 hf hP hout (writeSimd_mono _ _ _ _)
+      exact (capStore_holds C0 h1 hf hP hout (capForW_caps C0 h1 hn hea hcap) (writeSimd_mono _ _ _ _)
         (fun x hx => writeSimd_out _ _ _ _ x hx)).wb hq hwb
     split at hs
     rotate_left; · cases hs
@@ -547,7 +552,7 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
     refine lands_next hpc (by simp only [State.advancePC]; rw [wbState_pc]; rfl) ?_ hlow
     apply Holds.advancePC
     simp only [writeSimd_eq]
-    exact (dStore_holds C0 h1 hf hlo hhi hwe hwr (vSaved_val C0 h1 vt)).wb hq hwb
+    exact (dStore_holds C0 h1 hf hlo hhi hwe hwr hreg (vSaved_val C0 h1 vt)).wb hq hwb
   · -- stp of vector registers
     simp only [Fn.simdMemSuccs] at hs
     cases ha : ldrAddr S (f.freshAt S) addr <;> simp only [ha, Option.bind_none, Option.bind_some] at hs
@@ -573,7 +578,7 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
       refine ⟨hP, by simp only [State.advancePC, wbState_status]; exact h.run, ?_⟩
       refine lands_next hpc (by simp only [State.advancePC]; rw [wbState_pc]; rfl) ?_ hlow
       apply Holds.advancePC
-      refine (capStore_holds C0 h1 hf hP hout ((writeSimd_mono _ _ _ _).trans (writeSimd_mono _ _ _ _))
+      refine (capStore_holds C0 h1 hf hP hout (capForW_caps C0 h1 hn hea hcap) ((writeSimd_mono _ _ _ _).trans (writeSimd_mono _ _ _ _))
         (fun x hx => ?_)).wb hq hwb
       simp only [ea] at hx
       rw [writeSimd_out (sz := sz) _ _ _ x (fun j hj e => hx (sz.bytes + j) (by omega) (by
@@ -602,12 +607,14 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
     apply Holds.advancePC
     simp only [writeSimd_eq]
     have hd1 := dStore_holds C0 h1 hf hlo (by omega) hwe (fun i hi => hwr i (by omega))
+      (fun i hi => hreg i (by omega))
       (vSaved_val C0 h1 vt1)
     have h8 := add8_toNat (w := ea s addr) (by omega)
     have hd2 := dStore_holds (C0.setMem (memMono_writeSized _ _ _ _)) hd1 hf
       (w := ea s addr + 8#64) (e := e.add (.lit 8)) (by omega) (by omega)
       (by rw [h8, IExpr.eval_add, IExpr.eval_lit, ← hwe]; push_cast; rfl)
       (fun i hi => by rw [bytes_shift]; exact hwr (8 + i) (by omega))
+      (fun i hi => by rw [bytes_shift]; exact hreg (8 + i) (by omega))
       (vopt := f.vSaved (S.addFacts ds) vt2) (val := (s.readVReg128 vt2).truncate 64)
       (vSaved_val C0 h1 vt2)
     exact hd2.wb hq hwb
@@ -638,7 +645,7 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
       have hn' : 0 < n * (SimdMemSize.ofQ q).bytes := Nat.mul_pos hn hbn
       obtain ⟨hP, hM, hout⟩ := capForW_sound C h hn' hea hcap
       rw [exec_st1_eq hal hM]
-      have h' := capStore_holds C h hf hP hout (simdStoreRegs_mono _ s.readVReg128 n vt _ _)
+      have h' := capStore_holds C h hf hP hout (capForW_caps C h hn' hea hcap) (simdStoreRegs_mono _ s.readVReg128 n vt _ _)
         (fun x hx => simdStoreRegs_out _ s.readVReg128 n vt _ _ x hx)
       obtain ⟨hr, hl⟩ := ld1_fin h h' hpc rfl h.run hea hs
       exact ⟨hP, hr, hl⟩

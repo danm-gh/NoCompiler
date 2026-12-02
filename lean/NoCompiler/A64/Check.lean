@@ -55,7 +55,16 @@ structure Ty where
       (AAPCS64 keeps them; the return needs none). An entry value saved in the stack is a slot
       holding the register's entry variable (`Fn.vVar`). -/
   vdirty : List Nat := []
+  /-- The capabilities held beyond the signature's static ones (`Fn.caps`): the tokens it
+      borrows, the heap units it takes, and what callees give (docs/typed/decisions.md, A64-23). -/
+  own : List HCap := []
   deriving DecidableEq, Repr
+
+/-- The variables a capability mentions. -/
+def capVars (c : Cap) : List Var :=
+  c.guard.vars ++ match c.kind with
+    | .bytes b => b.base.vars ++ b.len.vars ++ b.fields.flatMap (·.ty.vars)
+    | .token _ => []
 
 namespace Ty
 def reg (S : Ty) (r : Reg) : Option IExpr := S.regs.lookup r
@@ -85,7 +94,8 @@ def maxVar (S : Ty) : Nat :=
   max (S.regs.foldr (fun p m => max p.2.maxVar m) 0)
     (max (S.facts.foldr (fun p m => max p.maxVar m) 0)
       (max (flagsMaxVar S.flags) (max (S.slots.foldr (fun p m => max p.2.maxVar m) 0)
-        (S.slots4.foldr (fun p m => max p.2.maxVar m) 0))))
+        (max (S.slots4.foldr (fun p m => max p.2.maxVar m) 0)
+          (S.own.foldr (fun c m => max (STy.capMaxVar c) m) 0)))))
 end Ty
 
 /-! ### Register access in the rules -/
@@ -406,8 +416,22 @@ def pos (k : Nat) : Nat := if f.tau = [] then k else f.tau.idxOf k
 /-- Point `k` lies in the loop's interval of τ. -/
 def inLoop (L : Loop) (k : Nat) : Bool := f.pos L.head ≤ f.pos k && f.pos k ≤ f.pos L.last
 
-/-- The capabilities held throughout: the signature's, as the entailment procedure takes them. -/
-def caps : List HCap := f.sig.entryCaps.zipIdx.map fun (c, i) => { id := i, cap := c, origin := some i }
+/-- A capability of the signature whose meaning depends on no token footprint: a byte range
+    that is not a heap unit. -/
+def isStatic (c : Cap) : Bool := match c.kind with
+  | .bytes b => !b.heap
+  | .token _ => false
+
+/-- The capabilities held throughout: the signature's static ones (tokens and heap units are
+    `Ty.own`), numbered by their place among the entry capabilities. -/
+def caps : List HCap :=
+  (f.sig.entryCaps.zipIdx.filter fun (c, _) => isStatic c).map fun (c, i) =>
+    { id := i, cap := c, origin := some i }
+
+/-- The entry capabilities that are not static: held in `Ty.own` from the entry. -/
+def ownInit : List HCap :=
+  (f.sig.entryCaps.zipIdx.filter fun (c, _) => !isStatic c).map fun (c, i) =>
+    { id := i, cap := c, origin := some i }
 
 /-- Parameters and entry values: never rebound. -/
 def protectedVars : List Var := f.sig.params ++ f.regVar.map (·.2) ++ f.vVar.map (·.2)
@@ -415,7 +439,10 @@ def protectedVars : List Var := f.sig.params ++ f.regVar.map (·.2) ++ f.vVar.ma
 
 
 /-- The type as the entailment procedure reads it: facts, and the capabilities' facts. -/
-def sty (S : Ty) : STy := { regs := [], facts := S.facts, caps := f.caps, certs := S.certs }
+def sty (S : Ty) : STy := { regs := [], facts := S.facts, caps := f.caps ++ S.own, certs := S.certs }
+
+/-- The same with the static capabilities only: what a call may lend (`Typed.Fn.lends`). -/
+def styS (S : Ty) : STy := { regs := [], facts := S.facts, caps := f.caps, certs := S.certs }
 
 def ent (S : Ty) (ψ : Constr) : Bool := (f.sty S).ent ψ
 def entEqMod (S : Ty) (a b : IExpr) : Bool := (f.sty S).entEqMod a b
@@ -429,6 +456,7 @@ def initTy : Ty where
                   .le (.lit f.sig.stack) (.var x)]
      | none => [])
   certs := f.entryCerts
+  own := f.ownInit
 
 /-! ### Edges -/
 
@@ -451,7 +479,10 @@ def sub (S : Ty) (θ : Subst) (S' : Ty) : Bool :=
   S'.slots4.all (fun (c, e') => match S.slots4.lookup c with
     | some e => f.ent S (.dvd (2 ^ 32) (e.sub (e'.subst θ)))
     | none => false) &&
-  S.vdirty.all (S'.vdirty.contains ·)
+  S.vdirty.all (S'.vdirty.contains ·) &&
+  -- the target's own capabilities are the source's, none of their variables rebound
+  decide (S'.own.map (·.id)).Nodup &&
+  S'.own.all (fun c => S.own.contains c && θ.all fun p => !(capVars c.cap).contains p.1)
 
 /-- `edgeOk` along a path that may be taken. -/
 def edgeOk0 (k : Option Nat) (S S' : Ty) (k' : Nat) (θ : Subst) : Bool :=
@@ -567,7 +598,7 @@ def slots4After (S : Ty) (e : IExpr) (n : Nat) (v : Option IExpr) : List (Int ×
 
 /-- The capability a load of `n` bytes at `e` uses: held, guard entailed, range entailed. -/
 def capFor (S : Ty) (e : IExpr) (n : Nat) : Bool :=
-  f.caps.any fun c => match c.cap.kind with
+  (f.caps ++ S.own).any fun c => match c.cap.kind with
     | .bytes b => f.ent S c.cap.guard && f.ent S (.le b.base e) &&
         f.ent S (.le (e.add (.lit n)) (b.base.add b.len))
     | .token _ => false
@@ -580,7 +611,7 @@ def wbTy (S : Ty) (base : Arm64.Reg) : Option IExpr → Ty
 /-- The capability a store of `n` bytes at `e` uses: held writable (exclusive), guard and range
     entailed. -/
 def capForW (S : Ty) (e : IExpr) (n : Nat) : Bool :=
-  f.caps.any fun c => c.cap.exclusive && match c.cap.kind with
+  (f.caps ++ S.own).any fun c => c.cap.exclusive && match c.cap.kind with
     | .bytes b => f.ent S c.cap.guard && f.ent S (.le b.base e) &&
         f.ent S (.le (e.add (.lit n)) (b.base.add b.len))
     | .token _ => false
@@ -992,7 +1023,7 @@ def giveFrom (S : Ty) (θ : Subst) (c : Cap) : Option Nat :=
     let b := x.base.subst θ
     let l := x.len.subst θ
     (f.sig.take.zipIdx.find? fun (t, _) => f.ent S t.guard && match t.kind with
-      | .bytes y => (x.mode == .ro || y.mode == .rw) &&
+      | .bytes y => !y.heap && (x.mode == .ro || y.mode == .rw) &&
           f.ent S (.and (.le y.base b) (.and (.le (b.add l) (y.base.add y.len)) (.le (.lit 0) l)))
       | .token _ => false).map (·.2)
   | .token _ => none
@@ -1020,7 +1051,9 @@ def retOut (S : Ty) : Bool :=
   f.sig.outRegs.all (fun (r, e) => match S.reg r with
     | some v => f.entEqMod S v (e.subst θ)
     | none => false) &&
-  f.ent S (f.sig.post.subst θ) && f.givesOk S θ
+  f.ent S (f.sig.post.subst θ) && f.givesOk S θ &&
+  -- the borrowed tokens are held again
+  f.ownInit.all (fun c => decide (f.sig.borrow.length ≤ c.id) || S.own.contains c)
 
 /-- The kept registers (x30, x19 to x29, sp) hold their entry values. -/
 def retKept (S : Ty) : Bool :=
@@ -1087,7 +1120,8 @@ def afterCallAt (S : Ty) (g : Sig) (θ : Subst) (c : Int) (x : Var) : Ty :=
     certs := S.certs
     slots := S.slots.filter (fun p => decide (c ≤ p.1))
     slots4 := S.slots4.filter (fun p => decide (c ≤ p.1))
-    vdirty := S.vdirty }
+    vdirty := S.vdirty
+    own := S.own }
 
 /-- `afterCallAt` with the variables after the type's. -/
 def afterCall (S : Ty) (g : Sig) (θ : Subst) (c : Int) : Ty := afterCallAt S g θ c (f.freshAt S)
@@ -1107,8 +1141,8 @@ def callAt (k : Nat) (S : Ty) (t : Word) : Bool :=
         | some e => f.entEqMod S e (p.2.subst θ)
         | none => false) &&
       f.ent S (g.pre.subst θ) &&
-      (match Typed.Fn.lends (f.sty S) g θ with
-       | some ls => Typed.Fn.lendsApart (f.sty S) ls && f.takesOk g ls
+      (match Typed.Fn.lends (f.styS S) g θ with
+       | some ls => Typed.Fn.lendsApart (f.styS S) ls && f.takesOk g ls
        | none => false) &&
       f.edge (some k) (f.afterCall S g θ c) (k + 1)
     | _, _ => false
@@ -1140,8 +1174,8 @@ def tailOk (k : Nat) (S : Ty) (off : Word) : Bool :=
         | some e => f.entEqMod S e (p.2.subst θ)
         | none => false) &&
       f.ent S (g.pre.subst θ) &&
-      (match Typed.Fn.lends (f.sty S) g θ with
-       | some ls => Typed.Fn.lendsApart (f.sty S) ls && f.takesOk g ls
+      (match Typed.Fn.lends (f.styS S) g θ with
+       | some ls => Typed.Fn.lendsApart (f.styS S) ls && f.takesOk g ls
        | none => false) &&
       f.retOut (f.afterCall S g θ c)
     | _, _ => false
@@ -1181,7 +1215,8 @@ def instr (c : Code) (k : Nat) : Bool :=
   | none, _ => true
 
 /-- The signature mentions parameters on entry and parameters and `out` variables on exit, and
-    stays inside this profile: borrowed byte capabilities that come back as they went, taken
+    stays inside this profile: borrowed byte capabilities (not heap units) that come back as they
+    went, borrowed tokens (unguarded), taken
     byte capabilities, given byte ranges without fields. -/
 def sigOk : Bool :=
   let σ := f.sig
@@ -1189,15 +1224,16 @@ def sigOk : Bool :=
   -- `take`: byte ranges, as borrowed ones; `give`: unguarded byte ranges without fields, out
   -- of the taken ones (`givesOk`)
   σ.take.all (fun t => match t.kind with
-    | .bytes x => (t.guard.vars ++ fv x).all σ.params.contains
+    | .bytes x => (!x.heap || (x.fields.isEmpty && x.mode == .rw)) &&
+        (t.guard.vars ++ fv x).all σ.params.contains
     | .token _ => false) &&
   σ.give.all (fun c => c.guard == .tt && match c.kind with
     | .bytes x => x.fields.isEmpty && !x.heap &&
         (x.base.vars ++ x.len.vars).all (fun y => σ.params.contains y || σ.outVars.contains y)
     | .token _ => false) &&
   σ.borrow.all (fun b => match b.cap.kind with
-    | .bytes x => b.outFields == x.fields && (b.cap.guard.vars ++ fv x).all σ.params.contains
-    | .token _ => false) &&
+    | .bytes x => !x.heap && b.outFields == x.fields && (b.cap.guard.vars ++ fv x).all σ.params.contains
+    | .token _ => b.cap.guard == .tt) &&
   (σ.inRegs.all fun p => p.2.vars.all σ.params.contains) &&
   σ.pre.vars.all σ.params.contains &&
   (σ.outRegs.all fun p => p.2.vars.all (fun y => σ.params.contains y || σ.outVars.contains y)) &&

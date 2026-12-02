@@ -169,7 +169,7 @@ theorem callStack_spec {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
 theorem clause_lent {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     (hs : f.sigOk = true) (hE : E.CapsOk f) (h : Holds f E S s ι)
     {g : Sig} (hg : Fn.calleeOk g = true) {θ : Subst} {ls : List (BytesCap × HCap)}
-    (hls : Typed.Fn.lends (f.sty S) g θ = some ls) (i : Nat) (hi : i < g.entryCaps.length) :
+    (hls : Typed.Fn.lends (f.styS S) g θ = some ls) (i : Nat) (hi : i < g.entryCaps.length) :
     ∃ hl : i < ls.length, ∃ x, g.entryCaps[i].kind = .bytes x ∧ g.entryCaps[i].guard = .tt ∧
       x.fields = [] ∧ x.heap = false ∧
       ls[i].1 = { x with base := x.base.subst θ, len := x.len.subst θ } ∧ ls[i].2 ∈ f.caps ∧
@@ -187,7 +187,7 @@ theorem clause_lent {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     obtain ⟨hm, -⟩ := Typed.Fn.lendFrom_spec hlf
     have hm' : ls[i].2 ∈ f.caps := hm
     obtain ⟨hb', hkb, hmode, -, r0, r1, r2, hfp⟩ :=
-      lend_region (h.hyps hs hE) (h.caps hs hE _ hm') hlf
+      lend_region (h.hypsS hs hE) (h.caps hs hE _ hm') hlf
     refine ⟨hl, x0, hk0, hgd, hf0, hh0, he, hm', fun y => ?_, hfp, fun hrw => ?_, r0, r1, r2⟩
     · unfold Cap.fp Cap.regions
       rw [hgd, he, hk0]
@@ -198,14 +198,6 @@ theorem clause_lent {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
       · rw [hrw] at e; cases e
       · simp [Cap.exclusive, hkb, e]
   · rw [hk0] at hk; cases hk
-
-theorem caps_ids_nodup (f : Fn) : (f.caps.map (·.id)).Nodup := by
-  unfold Fn.caps
-  rw [List.map_map]
-  have : ((fun x : HCap => x.id) ∘ fun (p : Cap × Nat) =>
-      ({ id := p.2, cap := p.1, origin := some p.2 } : HCap)) = Prod.snd := rfl
-  rw [this, List.zipIdx_map_snd]
-  exact List.nodup_range' ..
 
 /-- The callee's entry conditions at the state after `bl`, its permission inside ours, and
     what it may write: held capabilities' bytes, or its stack below the call's sp. -/
@@ -218,8 +210,8 @@ theorem callee_pre {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s1 : Arm64.State} {
         | some e => f.entEqMod S e (p.2.subst θ)
         | none => false) = true)
     (hpre : f.ent S (g.pre.subst θ) = true)
-    {ls : List (BytesCap × HCap)} (hls : Typed.Fn.lends (f.sty S) g θ = some ls)
-    (hap : Typed.Fn.lendsApart (f.sty S) ls = true) (hcs : f.callStack S g = some cc)
+    {ls : List (BytesCap × HCap)} (hls : Typed.Fn.lends (f.styS S) g θ = some ls)
+    (hap : Typed.Fn.lendsApart (f.styS S) ls = true) (hcs : f.callStack S g = some cc)
     (hregs : ∀ r, r ≠ Reg.x30 → reg s1 r = reg s r) :
     Sig.Pre g E.T (IExpr.upd ι θ) E.F s1 ∧
       ((Sig.spec g E.T).perm (IExpr.upd ι θ, E.F) s1).le P ∧
@@ -323,7 +315,7 @@ theorem callee_pre {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s1 : Arm64.State} {
       · exact hne e
       · exact e hid
       · rw [hei] at e; simp only at e; rw [hrw] at e; cases e.1
-      · have hd := STy.ent_sound e (h.hyps hs hE)
+      · have hd := STy.ent_sound e (h.hypsS hs hE)
         simp only [Constr.holds, Constr.eval, Bool.or_eq_true, decide_eq_true_eq,
           IExpr.eval_add] at hd
         omega
@@ -436,7 +428,7 @@ theorem Holds.afterCall {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s2 : Arm64.Sta
       s.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1))
     (hsl4 : ∀ p ∈ S.slots4, cc ≤ p.1 → s2.mem.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) =
       s.mem.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1))
-    (hrun : s2.status = .Running) :
+    (hrun : s2.status = .Running) (hown : ∃ F, OwnOk f E S.own s2.mem ι F) :
     Holds f E (f.afterCall S g θ cc) s2 (outVal ι ι' g.outVars (f.freshAt S)) ∧
       ∀ v < f.fresh, outVal ι ι' g.outVars (f.freshAt S) v = ι v := by
   unfold Fn.afterCall
@@ -474,7 +466,9 @@ theorem Holds.afterCall {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s2 : Arm64.Sta
     rw [IExpr.eval_subst]
     exact IExpr.eval_congr e (fun y hy => hρ y (he y hy))
   refine ⟨⟨fun p hp => ?_, fun p hp => ?_, trivial, fun y hy => ?_, hmem,
-    fun i h1 h2 hi => (hvr i h1 h2).trans (h.vregs i h1 h2 hi), fun p hp => ?_, fun p hp => ?_, hrun⟩,
+    fun i h1 h2 hi => (hvr i h1 h2).trans (h.vregs i h1 h2 hi), fun p hp => ?_, fun p hp => ?_, hrun,
+    hown.elim fun F ho => ⟨F, ho.congr fun c hc y hy =>
+      (hlow y (Nat.le_trans (capVars_le hy) (Ty.le_maxVar_own hc))).symm⟩⟩,
     fun v hv => outVal_low (x := x) (v := v) (Nat.lt_of_lt_of_le hv hxf)⟩
   · simp only [Fn.afterCallAt, List.mem_append, List.mem_filter, List.mem_map] at hp
     rcases hp with ⟨hp, hpr⟩ | ⟨q, hq, rfl⟩
@@ -542,8 +536,8 @@ theorem callee_setup {f : Fn} {E : Env} {P : Perm} {S : Ty}
         | some e => f.entEqMod S e (p.2.subst θ)
         | none => false) = true)
     (hpre : f.ent S (g.pre.subst θ) = true)
-    {ls : List (BytesCap × HCap)} (hls : Typed.Fn.lends (f.sty S) g θ = some ls)
-    (hlsok : Typed.Fn.lendsApart (f.sty S) ls = true)
+    {ls : List (BytesCap × HCap)} (hls : Typed.Fn.lends (f.styS S) g θ = some ls)
+    (hlsok : Typed.Fn.lendsApart (f.styS S) ls = true)
     {Dg : Dom} {t : Word}
     {s1 : Arm64.State} (hm1 : s1.mem = s.mem) (hv1 : s1.vregs = s.vregs)
     (hst1 : s1.status = s.status) (hpc1 : s1.pc = t)
@@ -607,8 +601,22 @@ theorem callee_setup {f : Fn} {E : Env} {P : Perm} {S : Ty}
   have hvr : ∀ i : Nat, 8 ≤ i → i < 16 → (s2.vregs.read (BitVec.ofNat 5 i)).truncate 64 =
       (s.vregs.read (BitVec.ofNat 5 i)).truncate 64 := fun i h1 h2 => by
     rw [hpres.2 i h1 h2, hv1]
+  -- the own capabilities: apart from what the callee may write
+  have hown : ∃ F, OwnOk f E S.own s2.mem ι F := by
+    obtain ⟨Fo, ho⟩ := h.own
+    refine ⟨Fo, ho.store fun x ⟨c, hc, _, hx⟩ => ?_⟩
+    rw [← hm1]
+    apply hfr.1
+    intro hw
+    rcases hW _ hw with ⟨d, hd, hfp⟩ | ⟨hge, hlt⟩
+    · refine ho.apart c hc d hd (.inl (ho.excl c hc)) x hx ?_
+      exact ((cap_congr (T := E.T) (fun y hy =>
+        h.prot y (param_protected (capVars_params C.sigOk d hd y hy)))).1 x).1 hfp
+    · obtain ⟨hc0, hcst, -, -⟩ := callStack_spec C h hcs
+      have hb := C.spBound
+      exact ho.stack c hc x hx ((stackRegion_mem_iff E.s0 f.sig.stack hb x).2 ⟨by omega, by omega⟩)
   obtain ⟨hH, hlow⟩ := h.afterCall C hgok hθ (cc := cc) (s2 := s2) (ι' := ι') hpr hvr hag hout hph
-    hmem hsl hsl4 hrun2
+    hmem hsl hsl4 hrun2 hown
   exact ⟨hpc2, hrun2, hpr, hvr, hmem, _, hH, hlow⟩
 
 theorem ReachP.lift {c : Code} {P P' : Perm} {D D' : Dom} {Q : Arm64.State → Prop} {n : Nat}
@@ -673,7 +681,7 @@ theorem callAt_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
   rw [hθ, hcs] at hok
   simp only [Bool.and_eq_true] at hok
   obtain ⟨⟨⟨hin, hpre⟩, hlsok⟩, hedge⟩ := hok
-  cases hls : Typed.Fn.lends (f.sty S) g θ with
+  cases hls : Typed.Fn.lends (f.styS S) g θ with
   | none => rw [hls] at hlsok; cases hlsok
   | some ls =>
   rw [hls] at hlsok
@@ -793,7 +801,7 @@ theorem tail_parts {f : Fn} {c : Code} {D : Dom} {T : TokEnv} {ιp : Val} {F : T
   rw [hθ, hcs] at hok
   simp only [Bool.and_eq_true] at hok
   obtain ⟨⟨⟨hin, hpre⟩, hlsok⟩, hout⟩ := hok
-  cases hls : Typed.Fn.lends (f.sty S) g θ with
+  cases hls : Typed.Fn.lends (f.styS S) g θ with
   | none => rw [hls] at hlsok; cases hlsok
   | some ls =>
   rw [hls] at hlsok

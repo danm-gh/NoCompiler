@@ -28,6 +28,55 @@ theorem canRead_of_bytes (m : Memory) : ∀ (n : Nat) (a : Word),
 
 /-! ### Loads: the capability that allows them -/
 
+
+/-- The `n` bytes at `w` inside a held byte range (static, or own): the permission allows reading
+    them (writing them if the range is written), they miss the stack, and where they lie. -/
+theorem held_range {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val}
+    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) {c : HCap} (hcm : c ∈ f.caps ++ S.own)
+    {b : BytesCap} (hk : c.cap.kind = .bytes b) {e : IExpr} {n : Nat} {w : Word} (hn : 0 < n)
+    (hw : HasInt ι w e)
+    (hg : f.ent S c.cap.guard = true) (hlo : f.ent S (.le b.base e) = true)
+    (hhi : f.ent S (.le (e.add (.lit n)) (b.base.add b.len)) = true) :
+    (∀ i < n, P.readable (w + BitVec.ofNat 64 i)) ∧
+    (c.cap.exclusive = true → ∀ i < n, P.writable (w + BitVec.ofNat 64 i)) ∧
+    (∀ i < n, ¬ (Spec.stackRegion E.s0 f.sig.stack).mem (w + BitVec.ofNat 64 i)) ∧
+    (∀ i < n, (c ∈ f.caps ∧ c.cap.fp E.ι0 E.F (w + BitVec.ofNat 64 i)) ∨
+      (c ∈ S.own ∧ c.cap.fp ι E.F (w + BitVec.ofNat 64 i))) := by
+  have hg' := h.ent C.sigOk C.caps hg
+  have hlo' := h.ent C.sigOk C.caps hlo
+  have hhi' := h.ent C.sigOk C.caps hhi
+  obtain ⟨Fo, ho⟩ := h.own
+  -- the range's bounds, from its validity
+  have hb : 0 ≤ b.base.eval ι ∧ 0 ≤ b.len.eval ι ∧ b.base.eval ι + b.len.eval ι ≤ 2 ^ 64 := by
+    rcases List.mem_append.1 hcm with hcm | hcm
+    · have hv := h.caps C.sigOk C.caps c hcm
+      simp only [Cap.valid, hk] at hv
+      obtain ⟨h0, hl0, hend, -⟩ := hv hg'
+      exact ⟨h0, hl0, hend⟩
+    · have hv := ho.valid c hcm
+      simp only [Cap.valid, hk] at hv
+      obtain ⟨h0, hl0, hend, -⟩ := hv hg'
+      exact ⟨h0, hl0, hend⟩
+  obtain ⟨h0, hl0, hend⟩ := hb
+  simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_add, IExpr.eval_lit] at hlo' hhi'
+  have he : (w.toNat : Int) = e.eval ι := hw.toNat_eq (by omega) (by omega)
+  have hfp : ∀ (G : TokFp), ∀ i < n, c.cap.fp ι G (w + BitVec.ofNat 64 i) := by
+    intro G i hi
+    refine ⟨b.region ι, by simp [Cap.regions, hk, show c.cap.guard.eval ι = true from hg'], ?_⟩
+    simp only [Region.mem, BytesCap.region]
+    have hb : (BitVec.ofInt 64 (b.base.eval ι)).toNat = (b.base.eval ι).toNat := by
+      rw [BitVec.toNat_ofInt]; omega
+    rw [BitVec.toNat_sub, BitVec.toNat_add, hb, BitVec.toNat_ofNat]
+    omega
+  rcases List.mem_append.1 hcm with hcm | hcm
+  · refine ⟨fun i hi => C.perm c hcm _ (hfp _ i hi), fun hex i hi => C.permW c hcm hex _ (hfp _ i hi),
+      fun i hi => C.capsStack c hcm _ (hfp _ i hi), fun i hi => .inl ⟨hcm, ?_⟩⟩
+    exact ((cap_congr (T := E.T) (fun y hy =>
+      h.prot y (param_protected (capVars_params C.sigOk c hcm y hy)))).1 _).1 (hfp _ i hi)
+  · exact ⟨fun i hi => (C.hP _).1 (ho.perm c hcm _ (hfp _ i hi)).1,
+      fun hex i hi => (C.hP _).2 ((ho.perm c hcm _ (hfp _ i hi)).2 hex),
+      fun i hi => ho.stack c hcm _ (hfp _ i hi), fun i hi => .inr ⟨hcm, hfp _ i hi⟩⟩
+
 /-- A load of `n` bytes the rule accepts reads inside a held capability: the permission allows
     every byte, and the memory has them mapped readable. -/
 theorem capFor_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val}
@@ -40,23 +89,7 @@ theorem capFor_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {�
   · rename_i b hk
     simp only [Bool.and_eq_true] at hc
     obtain ⟨⟨hg, hlo⟩, hhi⟩ := hc
-    have hg' := h.ent C.sigOk C.caps hg
-    have hlo' := h.ent C.sigOk C.caps hlo
-    have hhi' := h.ent C.sigOk C.caps hhi
-    have hv := h.caps C.sigOk C.caps c hcm
-    simp only [Cap.valid, hk] at hv
-    obtain ⟨h0, hl0, hend, -⟩ := hv hg'
-    simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_add, IExpr.eval_lit] at hlo' hhi'
-    have he : (w.toNat : Int) = e.eval ι := hw.toNat_eq (by omega) (by omega)
-    have hbyte : ∀ i < n, P.readable (w + BitVec.ofNat 64 i) := by
-      intro i hi
-      apply C.perm c hcm
-      refine ⟨b.region ι, by simp [Cap.regions, hk, show c.cap.guard.eval ι = true from hg'], ?_⟩
-      simp only [Region.mem, BytesCap.region]
-      have hb : (BitVec.ofInt 64 (b.base.eval ι)).toNat = (b.base.eval ι).toNat := by
-        rw [BitVec.toNat_ofInt]; omega
-      rw [BitVec.toNat_sub, BitVec.toNat_add, hb, BitVec.toNat_ofNat]
-      omega
+    obtain ⟨hbyte, -, -, -⟩ := held_range C h hcm hk hn hw hg hlo hhi
     exact ⟨hbyte, canRead_of_bytes _ n w (fun i hi => C.mapped _ (hbyte i hi))⟩
   · cases hc
 

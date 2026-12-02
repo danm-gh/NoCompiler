@@ -104,27 +104,54 @@ theorem capForW_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {
   · rename_i b hk
     simp only [Bool.and_eq_true] at hc
     obtain ⟨⟨hg, hlo⟩, hhi⟩ := hc
-    have hg' := h.ent C.sigOk C.caps hg
-    have hlo' := h.ent C.sigOk C.caps hlo
-    have hhi' := h.ent C.sigOk C.caps hhi
-    have hv := h.caps C.sigOk C.caps c hcm
-    simp only [Cap.valid, hk] at hv
-    obtain ⟨h0, hl0, hend, -⟩ := hv hg'
-    simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_add, IExpr.eval_lit] at hlo' hhi'
-    have he : (w.toNat : Int) = e.eval ι := hw.toNat_eq (by omega) (by omega)
-    have hfp : ∀ i < n, c.cap.fp ι E.F (w + BitVec.ofNat 64 i) := by
-      intro i hi
-      refine ⟨b.region ι, by simp [Cap.regions, hk, show c.cap.guard.eval ι = true from hg'], ?_⟩
-      simp only [Region.mem, BytesCap.region]
-      have hb : (BitVec.ofInt 64 (b.base.eval ι)).toNat = (b.base.eval ι).toNat := by
-        rw [BitVec.toNat_ofInt]; omega
-      rw [BitVec.toNat_sub, BitVec.toNat_add, hb, BitVec.toNat_ofNat]
-      omega
-    have hbyte : ∀ i < n, P.writable (w + BitVec.ofNat 64 i) := fun i hi =>
-      C.permW c hcm hex _ (hfp i hi)
-    exact ⟨hbyte, canWrite_of_bytes _ n w (fun i hi => C.mappedW _ (hbyte i hi)),
-      fun i hi => C.capsStack c hcm _ (hfp i hi)⟩
+    obtain ⟨-, hbyte, hst, -⟩ := held_range C h hcm hk hn hw hg hlo hhi
+    exact ⟨hbyte hex, canWrite_of_bytes _ n w (fun i hi => C.mappedW _ (hbyte hex i hi)), hst⟩
   · cases hc
+
+/-- Where the bytes of a store the rule accepts lie: in a held static exclusive capability, or in
+    an own byte range. -/
+theorem capForW_caps {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val}
+    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) {e : IExpr} {n : Nat} {w : Word}
+    (hn : 0 < n) (hw : HasInt ι w e) (hc : f.capForW S e n = true) :
+    ∀ i < n, (∃ d ∈ f.caps, d.cap.exclusive = true ∧ d.cap.fp E.ι0 E.F (w + BitVec.ofNat 64 i)) ∨
+      (∃ d ∈ S.own, (∃ b, d.cap.kind = .bytes b) ∧ d.cap.fp ι E.F (w + BitVec.ofNat 64 i)) := by
+  unfold Fn.capForW at hc
+  obtain ⟨c, hcm, hc⟩ := List.any_eq_true.1 hc
+  simp only [Bool.and_eq_true] at hc
+  obtain ⟨hex, hc⟩ := hc
+  split at hc
+  · rename_i b hk
+    simp only [Bool.and_eq_true] at hc
+    obtain ⟨⟨hg, hlo⟩, hhi⟩ := hc
+    obtain ⟨-, -, -, hloc⟩ := held_range C h hcm hk hn hw hg hlo hhi
+    intro i hi
+    rcases hloc i hi with ⟨hcm, hx⟩ | ⟨hcm, hx⟩
+    · exact .inl ⟨c, hcm, hex, hx⟩
+    · exact .inr ⟨c, hcm, ⟨b, hk⟩, hx⟩
+  · cases hc
+
+/-- A store whose bytes lie in static exclusive capabilities, own byte ranges or the stack keeps
+    the own capabilities (the tokens among them are apart from all three). -/
+theorem Holds.ownStore {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
+    (h : Holds f E S s ι) {m' : Memory} {w : Word} {n : Nat}
+    (hin : ∀ i < n, ((∃ d ∈ f.caps, d.cap.exclusive = true ∧ d.cap.fp E.ι0 E.F (w + BitVec.ofNat 64 i)) ∨
+      (∃ d ∈ S.own, (∃ b, d.cap.kind = .bytes b) ∧ d.cap.fp ι E.F (w + BitVec.ofNat 64 i))) ∨
+      (Spec.stackRegion E.s0 f.sig.stack).mem (w + BitVec.ofNat 64 i))
+    (hk : ∀ x, (∀ j < n, x ≠ w + BitVec.ofNat 64 j) → m'.read8 x = s.mem.read8 x) :
+    ∃ F, OwnOk f E S.own m' ι F := by
+  obtain ⟨F, ho⟩ := h.own
+  refine ⟨F, ho.store fun x ⟨c, hc, ⟨t, ht⟩, hx⟩ => hk x fun j hj e => ?_⟩
+  subst e
+  rcases hin j hj with (⟨d, hd, hex, hy⟩ | ⟨d, hd, ⟨b, hb⟩, hy⟩) | hst
+  · exact ho.apart c hc d hd (.inr hex) _ hx hy
+  · have hne : c.id ≠ d.id := fun e => by
+      have := nodup_map_inj ho.ids.1 hc hd e
+      subst this; rw [ht] at hb; cases hb
+    have hy' : d.cap.fp ι F (w + BitVec.ofNat 64 j) := by
+      obtain ⟨r, hr, hm⟩ := hy
+      exact ⟨r, by simpa [Cap.regions, hb] using hr, hm⟩
+    exact ho.sep c hc d hd hne (ho.excl c hc) _ hx hy'
+  · exact ho.stack c hc _ hx hst
 
 /-! ### The step -/
 
@@ -162,9 +189,9 @@ theorem Holds.setMemSlots {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Va
       HasInt ι (m.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)) p.2)
     (hsl4 : ∀ p ∈ sl4, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 4 ≤ 0 ∧
       ((m.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)).toNat : Int) % 2 ^ 32 =
-        p.2.eval ι % 2 ^ 32) :
+        p.2.eval ι % 2 ^ 32) (hown : ∃ F, OwnOk f E S.own m ι F) :
     Holds f E { S with slots := sl, slots4 := sl4 } (s.setMem m) ι :=
-  ⟨fun p hp => h.regs p hp, h.facts, h.flags.of_pstate rfl, h.prot, hm, h.vregs, hsl, hsl4, h.run⟩
+  ⟨fun p hp => h.regs p hp, h.facts, h.flags.of_pstate rfl, h.prot, hm, h.vregs, hsl, hsl4, h.run, hown⟩
 
 /-- The `i`-th byte of a 4-byte slot is in the stack, below 2^64. -/
 theorem slot4_byte {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
@@ -258,7 +285,13 @@ theorem strSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
         (wbState (s.setMem (s.mem.writeSized sz (evalAddrMode s addr).1 (s.readReg64 rt)))
           (evalAddrMode s addr).2) (setVal ι (f.freshAt S) (idxVal s addr)) := by
     intro sl sl4 hsl hsl4
-    have h2 := h1.setMemSlots hmem hsl hsl4
+    have hown := h1.ownStore (m' := s.mem.writeSized sz (evalAddrMode s addr).1 (s.readReg64 rt))
+      (w := ea s addr) (n := sz.bytes) (fun i hi => by
+        rcases hcap with hcap | hcap
+        · exact .inl (capForW_caps C0 h1 hn hea hcap i hi)
+        · exact .inr ((stackFor_sound C0 h1 hea hcap).2.2.2 i hi))
+      (fun x hx => read8_writeSized _ _ _ _ _ hx)
+    have h2 := h1.setMemSlots hmem hsl hsl4 hown
     exact h2.wb hq hwb0
   have keep4 : ∀ p ∈ (S.addFacts ds).slots4,
       (∀ i < 4, ∀ j < sz.bytes, reg E.s0 Reg.sp + BitVec.ofInt 64 p.1 + BitVec.ofNat 64 i ≠

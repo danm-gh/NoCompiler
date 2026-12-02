@@ -149,7 +149,7 @@ theorem Holds.simdKeep {f : Fn} {E : Env} {S : Ty} {s s' : Arm64.State} {ι : Va
        · trivial
        · exact h.flags.of_pstate (hb rfl), h.prot, hm ▸ h.mem,
     fun i h1 h2 hi => by rw [hv i h1 h2 hi]; exact h.vregs i h1 h2 hi,
-    fun p hp => by rw [hm]; exact h.slots p hp, fun p hp => by rw [hm]; exact h.slots4 p hp, hrun⟩
+    fun p hp => by rw [hm]; exact h.slots p hp, fun p hp => by rw [hm]; exact h.slots4 p hp, hrun, hm ▸ h.own⟩
 
 theorem simdSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {i : Arm64.Instr}
