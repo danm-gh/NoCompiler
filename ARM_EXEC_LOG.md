@@ -6,10 +6,9 @@
 
 ## 次の作業 (常に最新)
 
-1. D-21 実行試験器: 初版済 (下の「進捗」)。`git merge support-arm` (50a2852 まで) を取り込んで再ビルドし、再実行する。
-2. 補足 2 (d) 命令ごとの差分検査 (llvm-mc の符号化 / 上流 `Arm64.decode` / `nocompiler-arch` の aarch64 デコーダ)。
-3. B-13 適合性 (`lean/NoCompiler/A64/Adequacy.lean`)。
-4. 補足 5 (a) Core 載せ替えの棚卸し (読み取りのみ、表)。
+1. 補足 2 (d) 命令ごとの差分検査 (llvm-mc の符号化 / 上流 `Arm64.decode` / `nocompiler-arch` の aarch64 デコーダ)。
+2. B-13 適合性 (`lean/NoCompiler/A64/Adequacy.lean`)。
+3. 補足 5 (a) Core 載せ替えの棚卸し (読み取りのみ、表)。
 
 ## 決めたこと
 
@@ -70,6 +69,10 @@
     (3) 静的データの中身を `.s` のデータ記述 (再配置の式は不明 = 乱数) から作っていて、ジャンプ表が乱数になった。ELF の
     データ節をそのまま写すようにした。
 
+- 2026-12-02: support-arm 50a2852 を取り込み (A64.exec の SVC ハンドラが `noSyscalls` に、`Protected` が仮定に)。
+  ドライバを再ビルド (40.6 s, 0.8 GB)。受理 79 関数 (__stpncpy と o2_bs が増えた) で全テスト通過 (並列 4 で 91 s)。
+  変異の検出: short 64 中 56、ro 15 中 13、stack 12 中 12、out 7 中 7。
+
 ## 計測
 
 | 対象 | 時間 | ピーク |
@@ -94,4 +97,4 @@
    (出力 `strncpy:strncpy: ... after 3 steps: write of 16 bytes at 6fffffe0 outside the permission (pc 210138)`。
    pc 210138 は __stpncpy の先頭の stp)。直し方の候補: 宣言を `stack 16`、strncpy を `stack 32` にする。複数ファイルの
    宣言と定義の照合 (`safe link` の AArch64 版、D-20 の残り) があれば機械的に見つかる。
-   注: support-arm 50a2852 で __stpncpy 側が変わった (受理・証明)。取り込み後に再確認する。
+   support-arm 50a2852 を取り込んだ後も同じ (__stpncpy は受理されるようになったが、署名は `stack 16` のまま)。
