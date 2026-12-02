@@ -7,15 +7,21 @@ entry type's invariant, and the context every rule runs in (capabilities allowed
 namespace NoCompiler.A64
 open NoCompiler.Typed Arm64
 
-/-- The entry valuation: each kept register's variable is the register's entry value, every
-    other variable as the signature's valuation `ιp` has it. -/
+/-- The low half of vector register `i` (by number) in `s`. -/
+def vlow (s : Arm64.State) (i : Nat) : Word := (s.vregs.read (BitVec.ofNat 5 i)).truncate 64
+
+/-- The entry valuation: each kept register's variable is the register's entry value, each saved
+    vector register's variable its entry low half, every other variable as the signature's
+    valuation `ιp` has it. -/
 def Fn.entryVal (f : Fn) (ιp : Val) (s0 : Arm64.State) : Val := fun x =>
   match f.regVar.find? (·.2 == x) with
   | some p => (reg s0 p.1).toNat
-  | none => ιp x
+  | none => match f.vVar.find? (·.2 == x) with
+    | some p => (vlow s0 p.1).toNat
+    | none => ιp x
 
-theorem find_snd {l : List (Reg × Var)} (hn : (l.map (·.2)).Nodup) {p : Reg × Var} (hp : p ∈ l) :
-    l.find? (·.2 == p.2) = some p := by
+theorem find_snd {α : Type} {l : List (α × Var)} (hn : (l.map (·.2)).Nodup) {p : α × Var}
+    (hp : p ∈ l) : l.find? (·.2 == p.2) = some p := by
   induction l with
   | nil => simp at hp
   | cons q l ih =>
@@ -26,24 +32,36 @@ theorem find_snd {l : List (Reg × Var)} (hn : (l.map (·.2)).Nodup) {p : Reg ×
         simp only [beq_eq_false_iff_ne]; intro e; exact hn.1 ⟨p, hp, e.symm⟩
       simp [List.find?_cons, hne, ih hn.2 hp]
 
-theorem find_snd_none {l : List (Reg × Var)} {x : Var} (hx : x ∉ l.map (·.2)) :
+theorem find_snd_none {α : Type} {l : List (α × Var)} {x : Var} (hx : x ∉ l.map (·.2)) :
     l.find? (·.2 == x) = none := by
   rw [List.find?_eq_none]
   intro p hp e
   exact hx (List.mem_map.2 ⟨p, hp, by simpa using e⟩)
 
 theorem regVar_nodup {f : Fn} (h : f.protectedVars.Nodup) : (f.regVar.map (·.2)).Nodup :=
+  (List.nodup_append.1 (List.nodup_append.1 h).1).2.1
+
+theorem vVar_nodup {f : Fn} (h : f.protectedVars.Nodup) : (f.vVar.map (·.2)).Nodup :=
   (List.nodup_append.1 h).2.1
 
 theorem entryVal_reg {f : Fn} (hn : f.protectedVars.Nodup) (ιp : Val) (s0 : Arm64.State)
     {p : Reg × Var} (hp : p ∈ f.regVar) : f.entryVal ιp s0 p.2 = (reg s0 p.1).toNat := by
   simp [Fn.entryVal, find_snd (regVar_nodup hn) hp]
 
+theorem entryVal_v {f : Fn} (hn : f.protectedVars.Nodup) (ιp : Val) (s0 : Arm64.State)
+    {p : Nat × Var} (hp : p ∈ f.vVar) : f.entryVal ιp s0 p.2 = (vlow s0 p.1).toNat := by
+  have : p.2 ∉ f.regVar.map (·.2) := fun hm =>
+    (List.nodup_append.1 hn).2.2 _ (List.mem_append_right _ hm) _ (List.mem_map.2 ⟨p, hp, rfl⟩) rfl
+  simp [Fn.entryVal, find_snd_none this, find_snd (vVar_nodup hn) hp]
+
 theorem entryVal_param {f : Fn} (hn : f.protectedVars.Nodup) (ιp : Val) (s0 : Arm64.State)
     {x : Var} (hx : x ∈ f.sig.params) : f.entryVal ιp s0 x = ιp x := by
+  have hn1 := (List.nodup_append.1 hn).1
   have : x ∉ f.regVar.map (·.2) := fun hm =>
-    (List.nodup_append.1 hn).2.2 x hx x hm rfl
-  simp [Fn.entryVal, find_snd_none this]
+    (List.nodup_append.1 hn1).2.2 x hx x hm rfl
+  have hv : x ∉ f.vVar.map (·.2) := fun hm =>
+    (List.nodup_append.1 hn).2.2 x (List.mem_append_left _ hx) x hm rfl
+  simp [Fn.entryVal, find_snd_none this, find_snd_none hv]
 
 /-- The entry state, as an `Env`. -/
 def Fn.env (f : Fn) (T : TokEnv) (ιp : Val) (F : TokFp) (s0 : Arm64.State) : Env :=
@@ -72,7 +90,7 @@ theorem init_holds {f : Fn} (hst : f.structOk = true) {D : Dom} {T : TokEnv} {ι
   have hpar : ∀ y ∈ f.sig.params, ιp y = f.entryVal ιp s0 y := fun y hy =>
     (entryVal_param hn ιp s0 hy).symm
   refine ⟨fun p hp => ?_, fun p hp => ?_, trivial, fun _ _ => rfl,
-    ⟨fun _ h => h, fun _ h => h, hEc, MemMono.refl _, fun _ _ => rfl⟩, fun _ _ _ => rfl, fun p hp => by simp [Fn.initTy] at hp, fun p hp => by simp [Fn.initTy] at hp, he.live⟩
+    ⟨fun _ h => h, fun _ h => h, hEc, MemMono.refl _, fun _ _ => rfl⟩, fun _ _ _ _ => rfl, fun p hp => by simp [Fn.initTy] at hp, fun p hp => by simp [Fn.initTy] at hp, he.live⟩
   · rcases List.mem_append.1 hp with hp | hp
     · exact (hregs p hp).of_eq (eval_params (hi p hp) hpar)
     · obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp

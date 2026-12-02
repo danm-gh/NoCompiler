@@ -161,9 +161,18 @@ fn arch_text(w: u32) -> Option<String> {
 const KNOWN: &[(u32, &str)] = &[
     // nocompiler-arch has no AdvSIMD load/store of multiple structures (`ld1`/`st1`); it is
     // not trusted and not an input of the checkers (the IR lifter and listings use it)
-    (0x4c40a002, "nocompiler-arch: no ld1/st1 (multiple structures)"),
-    (0x4c9fa004, "nocompiler-arch: no ld1/st1 (multiple structures)"),
-    (0x4cdfa020, "nocompiler-arch: no ld1/st1 (multiple structures)"),
+    (
+        0x4c40a002,
+        "nocompiler-arch: no ld1/st1 (multiple structures)",
+    ),
+    (
+        0x4c9fa004,
+        "nocompiler-arch: no ld1/st1 (multiple structures)",
+    ),
+    (
+        0x4cdfa020,
+        "nocompiler-arch: no ld1/st1 (multiple structures)",
+    ),
 ];
 
 #[test]

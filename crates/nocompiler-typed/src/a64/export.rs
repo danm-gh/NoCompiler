@@ -48,8 +48,14 @@ fn lean_ty(t: &Ty) -> String {
             .collect();
         format!(", slots4 := [{}]", v.join(", "))
     };
+    let vdirty = if t.vdirty.is_empty() {
+        String::new()
+    } else {
+        let v: Vec<String> = t.vdirty.iter().map(|i| i.to_string()).collect();
+        format!(", vdirty := [{}]", v.join(", "))
+    };
     format!(
-        "{{ regs := [{}], facts := [{}]{flags}{slots}{slots4} }}",
+        "{{ regs := [{}], facts := [{}]{flags}{slots}{slots4}{vdirty} }}",
         regs.join(", "),
         facts.join(", ")
     )
@@ -125,6 +131,16 @@ fn lean_fn(f: &FnResult, entry: u64, image: Option<&BTreeMap<String, u64>>) -> S
             .collect();
         format!("  blrs := [{}]\n", v.join(", "))
     };
+    let vvar = if f.v_var.is_empty() {
+        String::new()
+    } else {
+        let v: Vec<String> = f
+            .v_var
+            .iter()
+            .map(|(i, x)| format!("({i}, {})", x.0))
+            .collect();
+        format!("  vVar := [{}]\n", v.join(", "))
+    };
     let mut s = String::new();
     let _ = writeln!(s, "/-- `{}` (Safe) -/", f.name);
     let _ = writeln!(s, "def sig_{id} : Sig := {}\n", lean_sig(sig));
@@ -141,7 +157,7 @@ fn lean_fn(f: &FnResult, entry: u64, image: Option<&BTreeMap<String, u64>>) -> S
     );
     let _ = writeln!(
         s,
-        "def fn_{id} : Fn where\n  sig := sig_{id}\n  entry := 0x{entry:x}#64\n  size := {}\n  regVar := [{}]\n  loops := [{}]\n  fresh := {}\n{callees}{blrs}{tau}  types := [\n{}]\n",
+        "def fn_{id} : Fn where\n  sig := sig_{id}\n  entry := 0x{entry:x}#64\n  size := {}\n  regVar := [{}]\n  loops := [{}]\n  fresh := {}\n{callees}{blrs}{tau}{vvar}  types := [\n{}]\n",
         f.types.len(),
         reg_var.join(", "),
         loops.join(", "),

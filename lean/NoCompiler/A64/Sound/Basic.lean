@@ -61,8 +61,9 @@ structure Holds (f : Fn) (E : Env) (S : Ty) (s : Arm64.State) (ι : Val) : Prop 
   flags : FlagsOk ι S.flags s
   prot : ∀ x ∈ f.protectedVars, ι x = E.ι0 x
   mem : MemOk f E s.mem
-  /-- The low halves of v8 to v15 as on entry (AAPCS64's callee-saved vector state). -/
-  vregs : ∀ i : Nat, 8 ≤ i → i < 16 → (s.vregs.read (BitVec.ofNat 5 i)).truncate 64 =
+  /-- The low halves of v8 to v15 not marked in the type as on entry (AAPCS64's callee-saved
+      vector state). -/
+  vregs : ∀ i : Nat, 8 ≤ i → i < 16 → i ∉ S.vdirty → (s.vregs.read (BitVec.ofNat 5 i)).truncate 64 =
     (E.s0.vregs.read (BitVec.ofNat 5 i)).truncate 64
   /-- The stack slots: inside the stack region, the word there has the slot's type. -/
   slots : ∀ p ∈ S.slots, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 8 ≤ 0 ∧
@@ -217,7 +218,7 @@ theorem capVars_params {f : Fn} (h : f.sigOk = true) :
   fun c hc => entryCaps_params h c.cap (caps_mem c hc)
 
 theorem param_protected {f : Fn} {x : Var} (h : x ∈ f.sig.params) : x ∈ f.protectedVars :=
-  List.mem_append_left _ h
+  List.mem_append_left _ (List.mem_append_left _ h)
 
 /-! ### Using the invariant -/
 
@@ -367,9 +368,10 @@ theorem sub_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
     Holds f E S' s (IExpr.upd ι θ) := by
   unfold Fn.sub at hsub
   simp only [Bool.and_eq_true, List.all_eq_true] at hsub
-  obtain ⟨⟨⟨⟨hf, hr⟩, hfl⟩, hsl⟩, hsl4⟩ := hsub
+  obtain ⟨⟨⟨⟨⟨hf, hr⟩, hfl⟩, hsl⟩, hsl4⟩, hvd⟩ := hsub
   refine ⟨fun p hp => ?_, fun p hp => ?_, flagsSub_sound hs hE h hfl, fun x hx => ?_,
-    h.mem, h.vregs, fun p hp => ?_, fun p hp => ?_, h.run⟩
+    h.mem, fun i h1 h2 hi => h.vregs i h1 h2 (fun hm => hi (by simpa using hvd i hm)),
+    fun p hp => ?_, fun p hp => ?_, h.run⟩
   · have := hr p hp
     split at this
     · rename_i e he
@@ -484,5 +486,33 @@ theorem edge_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     simp [Constr.holds, Constr.eval] at this
   · rename_i S' hS'
     exact ⟨S', _, hS', he⟩
+
+/-! ### Marking the vector registers -/
+
+/-- Marking a vector register only weakens the type. -/
+theorem Holds.markV {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
+    (h : Holds f E S s ι) (j : BitVec 5) : Holds f E (S.markV j) s ι := by
+  unfold Ty.markV
+  split
+  · exact ⟨h.regs, h.facts, h.flags, h.prot, h.mem,
+      fun i h1 h2 hi => h.vregs i h1 h2 (fun hm => hi (List.mem_cons_of_mem _ hm)),
+      h.slots, h.slots4, h.run⟩
+  · exact h
+
+/-- A register of v8 to v15 not marked after marking `j` is not `j`. -/
+theorem markV_ne {S : Ty} {j : BitVec 5} {i : Nat} (h1 : 8 ≤ i) (h2 : i < 16)
+    (hi : i ∉ (S.markV j).vdirty) : BitVec.ofNat 5 i ≠ j := by
+  intro e
+  have hj : j.toNat = i := by rw [← e]; simp; omega
+  unfold Ty.markV at hi
+  rw [if_pos (by omega)] at hi
+  exact hi (by simp [hj])
+
+theorem markV_vdirty {S : Ty} {j : BitVec 5} {i : Nat} (hi : i ∉ (S.markV j).vdirty) :
+    i ∉ S.vdirty := by
+  unfold Ty.markV at hi
+  split at hi
+  · exact fun hm => hi (List.mem_cons_of_mem _ hm)
+  · exact hi
 
 end NoCompiler.A64

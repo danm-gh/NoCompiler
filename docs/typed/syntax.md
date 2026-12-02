@@ -71,20 +71,25 @@ AArch64 (profile of 2026-12; the decisions behind it are docs/typed/decisions.md
 - Loops (audit A-9): nested or apart intervals; an `inv` sees the variables of the loops it lies
   inside.
 - SIMD/FP data processing (audit A-11): vector registers are not typed. An instruction that
-  writes a general register (`umov`, `fmov w0, s0`, `fcvtzs`) gives it an unknown value; writing
-  v8 to v15 is rejected (their low halves are callee-saved and saving them is not followed).
+  writes a general register (`umov`, `fmov w0, s0`, `fcvtzs`) gives it an unknown value.
   Forms upstream's semantics does not model (vector FP arithmetic, for one) are rejected by the
   Lean checker. Compares (`fcmp`, `fccmp`) forget the flags; every other SIMD/FP instruction
   keeps them.
 - SIMD/FP loads and stores: `ldr`/`str`/`ldur`/`stur` of b/h/s/d/q registers, `ldp`/`stp` of
   them, and `ld1`/`st1` of one to four consecutive whole registers of one arrangement
   (`ld1 { v0.16b, v1.16b }, [x1], #32`: at the base, no write-back or a post-index by their size);
-  a load inside a held capability or the stack (not into v8 to v15), a store inside a held `rw`
-  capability.
+  a load inside a held capability or the stack, a store inside a held `rw` capability or, for d
+  registers (`str d8, [sp, #-16]!`, `stp d9, d8, [sp, #16]`), the stack.
+- v8 to v15 (AAPCS64 keeps their low halves): a function may write them if it returns them as
+  they were. The checker follows which of them may have changed; a d register stored to an
+  8-byte stack slot while it still holds its entry value, and loaded back from that slot
+  (`ldr d8, [sp], #16`, `ldp d9, d8, [sp, #16]`), holds it again. Nothing is annotated: a loop
+  head counts the ones its body writes as changed. A return with one changed is rejected
+  (`ret-preserved`).
 - Not yet: tokens (`Heap`) and capabilities with fields across calls, computed jumps (`br`),
   `ld1`/`st1` of single lanes and the post-index by a register, `ld2`–`ld4`, vector stores to the
-  stack, saving v8 to v15, system instructions (`svc`). These are rejected with the rule that
-  names them (`profile`, `stack-shape`, `mem-bounds`).
+  stack other than d registers, system instructions (`svc`). These are rejected with the rule
+  that names them (`profile`, `stack-shape`, `mem-bounds`).
 - A file with no instruction (contracts only) can say `#! target aarch64` (or `riscv64`).
 
 ## Files

@@ -15,7 +15,7 @@ def SlotsOk (f : Fn) (E : Env) (ι : Val) (m : Memory) (sl : List (Int × IExpr)
 theorem RuleCtx.setMem {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
     (C : RuleCtx f E P s ι) {m : Memory} (hm : MemMono s.mem m) : RuleCtx f E P (s.setMem m) ι :=
   ⟨C.struct, C.caps, C.perm, fun x hx => hm.canRead1 (C.mapped x hx), C.permW,
-    fun x hx => hm.canWrite1 (C.mappedW x hx), C.spv, C.spBound, C.stackW, C.capsStack, C.hP0⟩
+    fun x hx => hm.canWrite1 (C.mappedW x hx), C.spv, C.vv, C.spBound, C.stackW, C.capsStack, C.hP0⟩
 
 /-- An 8-byte store at `w`, inside the stack, as `slotsAfter` says. -/
 theorem store8_slots {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}

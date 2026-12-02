@@ -5,7 +5,7 @@
 # long sumv(const long *p, long n){ long s=0; for(long i=0;i<n;i++) s+=p[i]; return s; }
 # void addv(int *restrict d, const int *restrict a, const int *restrict b, long n){
 #   for(long i=0;i<n;i++) d[i]=a[i]+b[i]; }
-#! expect sumv: reject profile
+#! expect sumv: reject ret-preserved
 #: fn sumv [p, n]
 #:   in     x0: int(p), x1: int(n)
 #:   borrow p ↦ bytes[8n] ro

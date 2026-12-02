@@ -471,7 +471,7 @@ theorem Holds.afterCall {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s2 : Arm64.Sta
     rw [IExpr.eval_subst]
     exact IExpr.eval_congr e (fun y hy => hρ y (he y hy))
   refine ⟨⟨fun p hp => ?_, fun p hp => ?_, trivial, fun y hy => ?_, hmem,
-    fun i h1 h2 => (hvr i h1 h2).trans (h.vregs i h1 h2), fun p hp => ?_, fun p hp => ?_, hrun⟩,
+    fun i h1 h2 hi => (hvr i h1 h2).trans (h.vregs i h1 h2 hi), fun p hp => ?_, fun p hp => ?_, hrun⟩,
     fun v hv => outVal_low (x := x) (v := v) (Nat.lt_of_lt_of_le hv hxf)⟩
   · simp only [Fn.afterCallAt, List.mem_append, List.mem_filter, List.mem_map] at hp
     rcases hp with ⟨hp, hpr⟩ | ⟨q, hq, rfl⟩
@@ -813,7 +813,7 @@ theorem tail_parts {f : Fn} {c : Code} {D : Dom} {T : TokEnv} {ιp : Val} {F : T
   refine ⟨by unfold InD; rw [hpc2]; exact he.ret, ⟨hrun2, hpc2, ⟨fun r hr => ?_, fun i h1 h2 => ?_⟩,
     retOut_post hst hpre0 hH hout (fun _ => rfl) rfl⟩, hmem.frame, hmem.mono.1, hmem.mono.2⟩
   · rw [hpr r hr]; exact hk r (List.mem_cons_of_mem _ hr)
-  · rw [hvr i h1 h2]; simpa [Fn.env] using h.vregs i h1 h2
+  · rw [hvr i h1 h2]; simpa [Fn.env] using h.vregs i h1 h2 (by simp [retKept_vdirty hkept])
 
 /-- **A tail call**, total. -/
 theorem tail_sound {f : Fn} {c : Code} {D : Dom} {T : TokEnv} {ιp : Val} {F : TokFp}

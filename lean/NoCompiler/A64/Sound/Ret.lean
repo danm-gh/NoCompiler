@@ -268,6 +268,8 @@ theorem kept_eq {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} {F :
     ∀ r ∈ keptRegs, reg s r = reg s0 r := by
   obtain ⟨hs, hrv, hn, -⟩ := structOk_spec hst
   unfold Fn.retKept at hk
+  simp only [Bool.and_eq_true] at hk
+  replace hk := hk.1
   intro r hr
   rw [← hrv] at hr
   obtain ⟨⟨r0, x0⟩, hp, rfl⟩ := List.mem_map.1 hr
@@ -277,7 +279,7 @@ theorem kept_eq {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} {F :
   · rename_i e he
     have hv := (h.regs _ (lookup_mem he)).congr (h.entEqMod hs hE this)
     have hx : ι x0 = (reg s0 r0).toNat := by
-      rw [h.prot x0 (List.mem_append_right _ (List.mem_map.2 ⟨_, hp, rfl⟩))]
+      rw [h.prot x0 (List.mem_append_left _ (List.mem_append_right _ (List.mem_map.2 ⟨_, hp, rfl⟩)))]
       exact entryVal_reg hn ιp s0 hp
     exact hv.word_eq (by simp [HasInt, hx])
   · cases this
@@ -373,6 +375,11 @@ theorem retOut_post {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} 
     obtain ⟨t, ht, htfp, -⟩ := gin c hc x hx
     exact .inl ⟨t, ht, htfp⟩
 
+theorem retKept_vdirty {f : Fn} {S : Ty} (hk : f.retKept S = true) : S.vdirty = [] := by
+  unfold Fn.retKept at hk
+  simp only [Bool.and_eq_true, List.isEmpty_iff] at hk
+  exact hk.2
+
 theorem ret_sound {f : Fn} (hst : f.structOk = true) {D : Dom} {T : TokEnv} {ιp : Val} {F : TokFp}
     {s0 : Arm64.State} (he : Entry D f.entry s0) (hpre : Sig.Pre f.sig T ιp F s0)
     {S : Ty} {s : Arm64.State} {ι : Val} (h : Holds f (f.env T ιp F s0) S s ι)
@@ -388,7 +395,8 @@ theorem ret_sound {f : Fn} (hst : f.structOk = true) {D : Dom} {T : TokEnv} {ιp
   rw [exec_ret, readReg64_x30] at hpost ⊢
   have hpc : reg s Reg.x30 = reg s0 Reg.x30 := hkept _ (List.mem_cons_self ..)
   refine ⟨by simp only [InD, State.setPC, hpc]; exact he.ret, h.run, by simp [State.setPC, hpc],
-    ⟨fun r hr => ?_, fun i h1 h2 => by simpa [State.setPC, Fn.env] using h.vregs i h1 h2⟩, hpost⟩
+    ⟨fun r hr => ?_, fun i h1 h2 => by
+      simpa [State.setPC, Fn.env] using h.vregs i h1 h2 (by simp [retKept_vdirty hk])⟩, hpost⟩
   exact hkept r (List.mem_cons_of_mem _ hr)
 
 /-- What the run did to the memory, at the return: `Frame` under the signature's permission. -/

@@ -16,7 +16,7 @@ use crate::presburger::{Verdict, prove};
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, SInv};
 use crate::target::Target;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The flags as the rules know them: those of `a − b` (`sub`) or `a + b`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +44,9 @@ pub struct Ty {
     pub slots: BTreeMap<i64, Lin>,
     /// The 4-byte words: the one at `sp₀ + c` is the type modulo 2^32 (the Lean `Ty.slots4`).
     pub slots4: BTreeMap<i64, Lin>,
+    /// The vector registers among v8 to v15 whose low halves may differ from their entry values
+    /// (the Lean `Ty.vdirty`).
+    pub vdirty: BTreeSet<u8>,
 }
 
 /// The registers whose entry values are kept: x30, then x19 to x29 and sp (the Lean
@@ -151,6 +154,8 @@ pub struct FnResult {
     pub blrs: Vec<(usize, Vec<String>)>,
     /// The order τ of the points (natural loops); empty when it is the address order.
     pub tau: Vec<usize>,
+    /// The variable of the entry low half of each of v8 to v15 (when the function writes one).
+    pub v_var: Vec<(u8, Var)>,
 }
 
 pub struct Report {
@@ -211,6 +216,8 @@ struct Ck<'a> {
     reg_var: Vec<(u8, Var)>,
     /// The callee of each `blr`, by its index.
     blr_targets: BTreeMap<usize, String>,
+    /// The entry low halves of v8 to v15 (the Lean `Fn.vVar`).
+    v_var: BTreeMap<u8, Var>,
 }
 
 /// The data symbols a function uses (as RISC-V's I30/I32): the variable for each symbol's
@@ -1066,26 +1073,21 @@ impl Ck<'_> {
                 t.flags = None;
                 vec![(next, t)]
             }
-            // the Lean `simdSuccs`: the general register an unknown word, the flags forgotten,
-            // v8 to v15 (callee-saved low halves) not written
+            // the Lean `simdSuccs`: the general register an unknown word, the flags forgotten
+            // after a compare, a written one of v8 to v15 marked
             Ins::Simd { gpr, vd, flags } => {
+                let mut s0 = s.clone();
                 if let Some(n) = vd
                     && (8..16).contains(n)
                 {
-                    return self.err(
-                        Rule::Profile,
-                        line,
-                        format!(
-                            "writes v{n}: v8 to v15 are callee-saved (low halves), and saving them is not followed yet"
-                        ),
-                    );
+                    s0.vdirty.insert(*n);
                 }
                 let mut t = match gpr {
                     Some(r) => {
-                        let x = self.fresh_at(s);
-                        self.write_any(s, *r, x, line)?
+                        let x = self.fresh_at(&s0);
+                        self.write_any(&s0, *r, x, line)?
                     }
-                    None => s.clone(),
+                    None => s0,
                 };
                 if *flags {
                     t.flags = None;
@@ -1098,6 +1100,7 @@ impl Ck<'_> {
                 vts,
                 bytes,
                 addr,
+                multi,
             } => {
                 let n = *bytes as i128 * vts.len() as i128;
                 let (base, ea, wb) = match addr {
@@ -1152,16 +1155,8 @@ impl Ck<'_> {
                         );
                     }
                 }
+                let mut t = s.clone();
                 if *load {
-                    if let Some(v) = vts.iter().find(|v| (8..16).contains(*v)) {
-                        return self.err(
-                            Rule::Profile,
-                            line,
-                            format!(
-                                "loads v{v}: v8 to v15 are callee-saved (low halves), and saving them is not followed yet"
-                            ),
-                        );
-                    }
                     if !self.cap_for(s, &ea, n) && !self.stack_for(s, &ea, n) {
                         return self.err(
                             Rule::MemBounds,
@@ -1172,28 +1167,46 @@ impl Ck<'_> {
                             ),
                         );
                     }
+                    // each register as the Lean `vLoad` (`ld1`: `markVs`)
+                    for (i, vt) in vts.iter().enumerate() {
+                        let ei = ea.add_const(i as i128 * *bytes as i128).unwrap_or_default();
+                        if !*multi && self.v_back(&t, *bytes, *vt, &ei) {
+                            t.vdirty.remove(vt);
+                        } else if (8..16).contains(vt) {
+                            t.vdirty.insert(*vt);
+                        }
+                    }
+                } else if self.cap_for_w(s, &ea, n) && self.fieldless() {
+                } else if *bytes == 8 && !*multi && self.stack_for(s, &ea, n) && self.fieldless() {
+                    // d registers in the stack (the Lean `dStore`): 8-byte slots, one of v8 to
+                    // v15 still holding its entry low half saved as its variable
+                    let saved: Vec<Option<Lin>> = vts.iter().map(|v| self.v_saved(s, *v)).collect();
+                    for (i, v) in saved.into_iter().enumerate() {
+                        let ei = ea.add_const(8 * i as i128).unwrap_or_default();
+                        let sl = self.slots_after(&t, &ei, 8, v);
+                        let sl4 = self.slots4_after(&t, &ei, 8, None);
+                        t.slots = sl;
+                        t.slots4 = sl4;
+                    }
+                } else if !self.fieldless() {
+                    return self.err(
+                        Rule::Profile,
+                        line,
+                        "a store with a capability whose validity reads memory (fields, tokens) is not in the AArch64 profile yet",
+                    );
                 } else {
-                    if !self.cap_for_w(s, &ea, n) {
-                        return self.err(
-                            Rule::MemBounds,
-                            line,
-                            format!(
-                                "the {n} bytes at {} are not inside a held writable capability (vector stores to the stack are not followed yet)",
-                                self.show(&ea)
-                            ),
-                        );
-                    }
-                    if !self.fieldless() {
-                        return self.err(
-                            Rule::Profile,
-                            line,
-                            "a store with a capability whose validity reads memory (fields, tokens) is not in the AArch64 profile yet",
-                        );
-                    }
+                    return self.err(
+                        Rule::MemBounds,
+                        line,
+                        format!(
+                            "the {n} bytes at {} are not inside a held writable capability (of vector stores to the stack only d registers, by str/stp, are followed)",
+                            self.show(&ea)
+                        ),
+                    );
                 }
                 let t = match wb {
-                    Some(w) => self.write(s, base, w, line)?,
-                    None => s.clone(),
+                    Some(w) => self.write(&t, base, w, line)?,
+                    None => t,
                 };
                 vec![(next, t)]
             }
@@ -1435,6 +1448,25 @@ impl Ck<'_> {
             }?
         };
         Some((ds, p))
+    }
+    /// A d register loaded from a stack slot holding its entry low half (the Lean `vBack`).
+    fn v_back(&mut self, s: &Ty, bytes: u8, vt: u8, e: &Lin) -> bool {
+        let (Some(x), Some(c)) = (self.v_var.get(&vt).copied(), self.off_of(e)) else {
+            return false;
+        };
+        let Some(v) = s.slots.get(&c).cloned() else {
+            return false;
+        };
+        bytes == 8 && self.stack_for(s, e, 8) && self.ent_eqmod(s, &v, &Lin::var(x))
+    }
+
+    /// What a store of d register `vt` leaves in its slot: its entry variable while it holds
+    /// its entry low half (the Lean `vSaved`).
+    fn v_saved(&self, s: &Ty, vt: u8) -> Option<Lin> {
+        if !(8..16).contains(&vt) || s.vdirty.contains(&vt) {
+            return None;
+        }
+        self.v_var.get(&vt).map(|x| Lin::var(*x))
     }
 
     /// The `n` bytes at `e` lie in the stack `[sp₀ − stack, sp₀)` (the Lean `stackFor`).
@@ -1727,6 +1759,7 @@ impl Ck<'_> {
             .filter(|(p, _)| c <= **p)
             .map(|(p, e)| (*p, e.clone()))
             .collect();
+        t.vdirty = s.vdirty.clone();
         Ok(t)
     }
 
@@ -1812,6 +1845,11 @@ impl Ck<'_> {
 
     /// `s ≤ θ t`: every fact and register of `t` follows from `s` (the Lean `sub`).
     fn sub(&mut self, s: &Ty, th: &BTreeMap<Var, Lin>, t: &Ty) -> Result<(), String> {
+        if let Some(v) = s.vdirty.iter().find(|v| !t.vdirty.contains(v)) {
+            return Err(format!(
+                "the low half of v{v} may not be its entry value here"
+            ));
+        }
         for p in &t.facts {
             let q = p.map_lin(&mut |e| e.subst_all(th)).ok_or("overflow")?;
             if !self.ent(s, &q) {
@@ -1934,6 +1972,7 @@ fn join(tys: &[Ty], names: &mut Names) -> Ty {
         flags,
         slots,
         slots4,
+        vdirty: tys.iter().flat_map(|t| t.vdirty.iter().copied()).collect(),
     }
 }
 
@@ -2327,6 +2366,19 @@ fn succ_ix(f: &Func, k: usize) -> Vec<usize> {
     }
 }
 
+/// The registers among v8 to v15 an instruction writes (a bit per register number): a SIMD/FP
+/// result or a vector load.
+fn vwrites(ins: &Ins) -> u32 {
+    let bit = |v: u8| if (8..16).contains(&v) { 1u32 << v } else { 0 };
+    match ins {
+        Ins::Simd { vd: Some(v), .. } => bit(*v),
+        Ins::SimdMem {
+            load: true, vts, ..
+        } => vts.iter().map(|v| bit(*v)).fold(0, |a, b| a | b),
+        _ => 0,
+    }
+}
+
 /// The registers an instruction writes (a bit per register number) and whether it may write
 /// the stack.
 fn writes(ins: &Ins) -> (u32, bool) {
@@ -2386,14 +2438,23 @@ fn inherit(f: &Func, t: &Ty, typed: u32, span: Option<&[usize]>, incoming: &[Ty]
         return t.clone();
     };
     let (mut wr, mut wstack) = (0u32, false);
+    let mut wv = 0u32;
     if let Some(body) = span {
         for p in body.iter().map(|i| &f.instrs[*i]) {
             let (m, st) = writes(&p.ins);
             wr |= m;
             wstack |= st;
+            wv |= vwrites(&p.ins);
         }
     }
     let mut out = t.clone();
+    // the marked vector registers: any incoming one's, and those the loop writes
+    out.vdirty = incoming
+        .iter()
+        .flat_map(|s| s.vdirty.iter().copied())
+        .collect();
+    out.vdirty
+        .extend((8..16u8).filter(|v| wv & (1u32 << v) != 0));
     let mut vars = std::collections::BTreeSet::new();
     for (r, e) in &first.regs {
         let b = 1u32 << r;
@@ -2430,6 +2491,22 @@ fn inherit(f: &Func, t: &Ty, typed: u32, span: Option<&[usize]>, incoming: &[Ty]
                         w32,
                         ..
                     } => v.push((d + *o as i128, if *w32 { 8 } else { 16 })),
+                    Ins::SimdMem {
+                        load: false,
+                        addr: Addr::Offset(XReg::Sp, o),
+                        vts,
+                        bytes,
+                        ..
+                    } => v.push((d + *o as i128, *bytes as i128 * vts.len() as i128)),
+                    Ins::SimdMem {
+                        load: false,
+                        addr:
+                            Addr::Pre(XReg::Sp, _)
+                            | Addr::Post(XReg::Sp, _)
+                            | Addr::Reg(XReg::Sp, ..)
+                            | Addr::RegW(XReg::Sp, ..),
+                        ..
+                    } => ok = false,
                     // through sp at an unknown place: any slot may change
                     Ins::Str {
                         addr:
@@ -2746,6 +2823,7 @@ fn forget(t: &Ty, nd: Need, base: &std::collections::BTreeSet<Var>) -> Ty {
         rel.extend(e.vars());
     }
     out.slots4 = t.slots4.clone();
+    out.vdirty = t.vdirty.clone();
     if nd.flags
         && let Some(fl) = &t.flags
     {
@@ -2815,6 +2893,7 @@ fn check_fn(
         callees: vec![],
         blrs: vec![],
         tau: vec![],
+        v_var: vec![],
     };
     for p in &f.instrs {
         if let Ins::Bl { callee } | Ins::TailCall { callee } = &p.ins
@@ -2906,6 +2985,15 @@ fn check_body(
         })
         .collect();
     res.reg_var = reg_var.clone();
+    // entry low halves of v8 to v15, when the function writes one (the Lean `Fn.vVar`)
+    let v_var: BTreeMap<u8, Var> = if f.instrs.iter().any(|p| vwrites(&p.ins) != 0) {
+        (8..16u8)
+            .map(|i| (i, names.fresh(&format!("d{i}₀"))))
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
+    res.v_var = v_var.iter().map(|(i, x)| (*i, *x)).collect();
     // the loop structure: the order τ, each point's position in it, the back edges and each
     // loop head's body (natural loops, or address intervals with `--loops interval`)
     let Structure {
@@ -3028,6 +3116,7 @@ fn check_body(
         callees,
         reg_var: reg_var.clone(),
         blr_targets: BTreeMap::new(),
+        v_var,
     };
     // the entry type
     let mut init = Ty::default();
@@ -3262,6 +3351,13 @@ fn ret_kept(ck: &mut Ck, s: &Ty, reg_var: &[(u8, Var)], line: usize) -> F<()> {
                 ),
             );
         }
+    }
+    if let Some(v) = s.vdirty.iter().next() {
+        return ck.err(
+            Rule::RetPreserved,
+            line,
+            format!("the low half of v{v} is not its entry value (save and restore it with a d register in the stack)"),
+        );
     }
     Ok(())
 }
@@ -3596,6 +3692,7 @@ pub fn check_program_loops(
                 callees: vec![],
                 blrs: vec![],
                 tau: vec![],
+                v_var: vec![],
             });
             continue;
         }
@@ -3622,6 +3719,7 @@ pub fn check_program_loops(
                 callees: vec![],
                 blrs: vec![],
                 tau: vec![],
+                v_var: vec![],
             }),
         }
     }

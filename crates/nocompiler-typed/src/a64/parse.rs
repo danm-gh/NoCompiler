@@ -477,6 +477,9 @@ pub enum Ins {
         vts: Vec<u8>,
         bytes: u8,
         addr: Addr,
+        /// `ld1`/`st1` (multiple structures): loads never restore v8 to v15, stores go to
+        /// capabilities only.
+        multi: bool,
     },
     /// An instruction whose value the rules follow (the Lean `valInfo`): constants, bitfield
     /// moves, `and` with an immediate, multiply-add. When the rule does not apply (an operand
@@ -1562,6 +1565,7 @@ fn simd_ld1(mn: &str, ops: &[String]) -> Option<Ins> {
         vts,
         bytes,
         addr: a,
+        multi: true,
     })
 }
 
@@ -1604,6 +1608,7 @@ fn simd_mem(mn: &str, ops: &[String]) -> Option<Ins> {
         vts,
         bytes,
         addr: a,
+        multi: false,
     })
 }
 
@@ -1965,7 +1970,8 @@ mod tests {
                 load: true,
                 vts: vec![0, 1],
                 bytes: 16,
-                addr: Addr::Post(XReg::X(0), 32)
+                addr: Addr::Post(XReg::X(0), 32),
+                multi: true
             }
         );
         assert_eq!(
@@ -1974,7 +1980,8 @@ mod tests {
                 load: false,
                 vts: vec![31, 0],
                 bytes: 8,
-                addr: Addr::Offset(XReg::X(1), 0)
+                addr: Addr::Offset(XReg::X(1), 0),
+                multi: true
             }
         );
         for t in [

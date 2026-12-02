@@ -51,6 +51,10 @@ structure Ty where
   /-- The 4-byte words: the one at `sp₀ + c` is `e` modulo 2^32, for each `(c, e)` (`int`
       locals of -O0 code). -/
   slots4 : List (Int × IExpr) := []
+  /-- The vector registers among v8 to v15 whose low halves may differ from their entry values
+      (AAPCS64 keeps them; the return needs none). An entry value saved in the stack is a slot
+      holding the register's entry variable (`Fn.vVar`). -/
+  vdirty : List Nat := []
   deriving DecidableEq, Repr
 
 namespace Ty
@@ -60,6 +64,18 @@ def setReg (S : Ty) (r : Reg) (e : IExpr) : Ty :=
   { S with regs := (r, e) :: S.regs.filter (·.1 != r) }
 
 def addFacts (S : Ty) (ps : List Constr) : Ty := { S with facts := ps ++ S.facts }
+
+/-- After a write of vector register `j`: among v8 to v15 it may now differ from its entry. -/
+def markV (S : Ty) (j : BitVec 5) : Ty :=
+  if 8 ≤ j.toNat ∧ j.toNat < 16 then { S with vdirty := j.toNat :: S.vdirty } else S
+
+/-- After writes of the `n` vector registers `j, j+1, …` (mod 32). -/
+def markVs (S : Ty) (j : BitVec 5) : Nat → Ty
+  | 0 => S
+  | n + 1 => (S.markV j).markVs (j + 1#5) n
+
+/-- Vector register `i` holds its entry low half again. -/
+def cleanV (S : Ty) (i : Nat) : Ty := { S with vdirty := S.vdirty.filter (· != i) }
 
 def flagsMaxVar : Option Flags → Nat
   | none => 0
@@ -369,6 +385,9 @@ structure Fn where
       loop is an interval of τ and an edge that does not go up in τ is a back edge. Empty: the
       address order. `structOk` requires τ empty or a permutation of the points. -/
   tau : List Nat := []
+  /-- The variable standing for the entry low half of each of v8 to v15 the function saves and
+      restores (by number). Empty: the function writes none of them. -/
+  vVar : List (Nat × Var) := []
   deriving Repr
 
 /-- The registers the return check compares with their entry values. -/
@@ -391,7 +410,7 @@ def inLoop (L : Loop) (k : Nat) : Bool := f.pos L.head ≤ f.pos k && f.pos k �
 def caps : List HCap := f.sig.entryCaps.zipIdx.map fun (c, i) => { id := i, cap := c, origin := some i }
 
 /-- Parameters and entry values: never rebound. -/
-def protectedVars : List Var := f.sig.params ++ f.regVar.map (·.2)
+def protectedVars : List Var := f.sig.params ++ f.regVar.map (·.2) ++ f.vVar.map (·.2)
 
 
 
@@ -431,7 +450,8 @@ def sub (S : Ty) (θ : Subst) (S' : Ty) : Bool :=
     | none => false) &&
   S'.slots4.all (fun (c, e') => match S.slots4.lookup c with
     | some e => f.ent S (.dvd (2 ^ 32) (e.sub (e'.subst θ)))
-    | none => false)
+    | none => false) &&
+  S.vdirty.all (S'.vdirty.contains ·)
 
 /-- `edgeOk` along a path that may be taken. -/
 def edgeOk0 (k : Option Nat) (S S' : Ty) (k' : Nat) (θ : Subst) : Bool :=
@@ -629,14 +649,15 @@ def simdRuns (i : Arm64.Instr) : Bool := decide ((A64.exec i {}).status = .Runni
 
 /-- A SIMD/FP data-processing step (audit A-11): the general register it may write becomes an
     unknown word, the flags unknown after a compare (kept otherwise); no vector register is
-    typed, and v8 to v15 (whose low halves are callee-saved) are not written. -/
+    typed, and one of v8 to v15 it writes is marked (`Ty.markV`: its entry low half is gone). -/
 def simdSuccs (k : Nat) (S : Ty) (i : Arm64.Instr) : Option (List (Nat × Ty)) :=
   match simdDst i with
   | some (g, v) =>
-    if simdRuns i && v.all (fun j => !(8 ≤ j.toNat && j.toNat < 16)) then
+    if simdRuns i then
+      let S0 := match v with | some j => S.markV j | none => S
       (match g with
-       | some r => writeAny S r (f.freshAt S)
-       | none => some S).map fun (S' : Ty) =>
+       | some r => writeAny S0 r (f.freshAt S0)
+       | none => some S0).map fun (S' : Ty) =>
         [(k + 1, { S' with flags := if simdKeepsFlags i then S'.flags else none })]
     else none
   | none => none
@@ -644,35 +665,60 @@ def simdSuccs (k : Nat) (S : Ty) (i : Arm64.Instr) : Option (List (Nat × Ty)) :
 /-- Not v8 to v15 (whose low halves are callee-saved). -/
 def vFree (j : BitVec 5) : Bool := !(8 ≤ j.toNat && j.toNat < 16)
 
-/-- SIMD/FP loads and stores (`ldr`/`str` of b/h/s/d/q registers, `ldp`/`stp` of them; audit
-    A-11): the bytes inside a held capability (writable and exclusive for a store, which keeps
-    the stack's slots) or, for a load, the stack; a load writes no general register but the
-    base's write-back and no v8 to v15. `none`: not one. -/
+/-- What a store of the d register `vt` leaves in its stack slot: the entry low half's variable,
+    when `vt` is one of v8 to v15 and still holds it. -/
+def vSaved (S : Ty) (vt : BitVec 5) : Option IExpr :=
+  if vFree vt || S.vdirty.contains vt.toNat then none else (f.vVar.lookup vt.toNat).map .var
+
+/-- A d register loaded from a stack slot holding its entry low half. -/
+def vBack (S : Ty) (sz : Arm64.SimdMemSize) (vt : BitVec 5) (e : IExpr) : Bool :=
+  match sz, f.vVar.lookup vt.toNat, (f.offOf e).bind (S.slots.lookup ·) with
+  | .D64, some x, some v => f.stackFor S e 8 && f.entEqMod S v (.var x)
+  | _, _, _ => false
+
+/-- After a load of `vt` from `e`: a d register loaded from a stack slot holding its entry low
+    half holds it again, any other load marks it. -/
+def vLoad (S : Ty) (sz : Arm64.SimdMemSize) (vt : BitVec 5) (e : IExpr) : Ty :=
+  if f.vBack S sz vt e then S.cleanV vt.toNat else S.markV vt
+
+/-- The type after an 8-byte store of `v` (if known) at `e` in the stack. -/
+def dStore (S : Ty) (e : IExpr) (v : Option IExpr) : Ty :=
+  { S with slots := f.slotsAfter S e 8 v, slots4 := f.slots4After S e 8 none }
+
+/-- SIMD/FP loads and stores (`ldr`/`str` of b/h/s/d/q registers, `ldp`/`stp` of them, `ld1`/`st1`
+    of whole registers; audit A-11): a load inside a held capability or the stack, a store inside
+    a held writable capability (which keeps the stack's slots) or, for d registers, the stack
+    (8-byte slots: how v8 to v15 are saved). A load writes no general register but the base's
+    write-back. `none`: not one. -/
 def simdMemSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
   | .ldrSimd sz vt addr =>
     (ldrAddr S (f.freshAt S) addr).bind fun (base, e, wb, ds) =>
       let S1 := S.addFacts ds
-      if (f.capFor S1 e sz.bytes || f.stackFor S1 e sz.bytes) && f.spOk S1 base && vFree vt then
-        some [(k + 1, wbTy S1 base wb)]
+      if (f.capFor S1 e sz.bytes || f.stackFor S1 e sz.bytes) && f.spOk S1 base then
+        some [(k + 1, wbTy (f.vLoad S1 sz vt e) base wb)]
       else none
   | .ldpSimd sz vt1 vt2 addr =>
     (ldrAddr S (f.freshAt S) addr).bind fun (base, e, wb, ds) =>
       let S1 := S.addFacts ds
-      if (f.capFor S1 e (2 * sz.bytes) || f.stackFor S1 e (2 * sz.bytes)) && f.spOk S1 base &&
-          vFree vt1 && vFree vt2 then
-        some [(k + 1, wbTy S1 base wb)]
+      if (f.capFor S1 e (2 * sz.bytes) || f.stackFor S1 e (2 * sz.bytes)) && f.spOk S1 base then
+        some [(k + 1, wbTy (f.vLoad (f.vLoad S1 sz vt1 e) sz vt2 (e.add (.lit sz.bytes))) base wb)]
       else none
-  | .strSimd sz _ addr =>
+  | .strSimd sz vt addr =>
     (ldrAddr S (f.freshAt S) addr).bind fun (base, e, wb, ds) =>
       let S1 := S.addFacts ds
       if f.capForW S1 e sz.bytes && f.fieldless && f.spOk S1 base then
         some [(k + 1, wbTy S1 base wb)]
+      else if sz == .D64 && f.stackFor S1 e 8 && f.fieldless && f.spOk S1 base then
+        some [(k + 1, wbTy (f.dStore S1 e (f.vSaved S1 vt)) base wb)]
       else none
-  | .stpSimd sz _ _ addr =>
+  | .stpSimd sz vt1 vt2 addr =>
     (ldrAddr S (f.freshAt S) addr).bind fun (base, e, wb, ds) =>
       let S1 := S.addFacts ds
       if f.capForW S1 e (2 * sz.bytes) && f.fieldless && f.spOk S1 base then
         some [(k + 1, wbTy S1 base wb)]
+      else if sz == .D64 && f.stackFor S1 e 16 && f.fieldless && f.spOk S1 base then
+        some [(k + 1, wbTy (f.dStore (f.dStore S1 e (f.vSaved S1 vt1)) (e.add (.lit 8))
+          (f.vSaved S1 vt2)) base wb)]
       else none
   -- `ld1`/`st1` (multiple structures, one to four registers) at the base register's value; a
   -- post-index adds the size or a register
@@ -680,14 +726,13 @@ def simdMemSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
     let n := nregs * (Arm64.SimdMemSize.ofQ q).bytes
     match (src? rn).bind S.reg with
     | some e =>
-      let ok := if isLoad then
-          (f.capFor S e n || f.stackFor S e n) && (List.range nregs).all fun j => vFree (vt + BitVec.ofNat 5 j)
-        else f.capForW S e n && f.fieldless
+      let ok := if isLoad then f.capFor S e n || f.stackFor S e n else f.capForW S e n && f.fieldless
+      let S' := if isLoad then S.markVs vt nregs else S
       if ok && f.spOk S rn && 0 < nregs then
         if postIdx then
           (if rm == 31#5 then some (IExpr.lit n) else readTy S (Arm64.Reg.fromZRBits rm)).bind fun d =>
-            (write S rn (e.add d)).map fun S' => [(k + 1, S')]
-        else some [(k + 1, S)]
+            (write S' rn (e.add d)).map fun S'' => [(k + 1, S'')]
+        else some [(k + 1, S')]
       else none
     | none => none
   | _ => none
@@ -981,7 +1026,7 @@ def retOut (S : Ty) : Bool :=
 def retKept (S : Ty) : Bool :=
   f.regVar.all (fun (r, x) => match S.reg r with
     | some e => f.entEqMod S e (.var x)
-    | none => false)
+    | none => false) && S.vdirty.isEmpty
 
 /-- The return check (`ret` through x30): the kept registers hold their entry values, and the
     exit conditions hold. -/
@@ -1041,7 +1086,8 @@ def afterCallAt (S : Ty) (g : Sig) (θ : Subst) (c : Int) (x : Var) : Ty :=
     flags := none
     certs := S.certs
     slots := S.slots.filter (fun p => decide (c ≤ p.1))
-    slots4 := S.slots4.filter (fun p => decide (c ≤ p.1)) }
+    slots4 := S.slots4.filter (fun p => decide (c ≤ p.1))
+    vdirty := S.vdirty }
 
 /-- `afterCallAt` with the variables after the type's. -/
 def afterCall (S : Ty) (g : Sig) (θ : Subst) (c : Int) : Ty := afterCallAt S g θ c (f.freshAt S)

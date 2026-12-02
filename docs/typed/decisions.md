@@ -481,8 +481,8 @@ firmware binaries, with the same developer experience as RISC-V.
 - **A64-17 SIMD/FP (audit A-11).** Hand-written NEON is allowed for the end-to-end optimisation
   work. Vector registers are not typed.
   - Data processing: the classes listed in docs/isa/trust.md are `pure` in `access`; the rule
-    `simdSuccs` gives the general register an instruction may write an unknown word, rejects
-    writes to v8–v15 (callee-saved halves), and keeps the flags unless the instruction is
+    `simdSuccs` gives the general register an instruction may write an unknown word, marks a
+    written one of v8–v15 (below), and keeps the flags unless the instruction is
     `fcmp`/`fccmp`. Forgetting all flags at every SIMD instruction lost loop conditions in
     clang's `subs; add v…; b.ne`, so "keeps the flags" is proved per constructor.
   - Soundness is proved without computing values: structure-following tactics show, for each
@@ -493,9 +493,23 @@ firmware binaries, with the same developer experience as RISC-V.
   - Loads and stores: `ldr`/`str`/`ldur`/`stur` of b, h, s, d, q, `ldp`/`stp` of s, d, q, and
     `ld1`/`st1` of one to four whole registers (no write-back, or post-index by their size or by a
     register; the Rust side reads the immediate post-index). A load reads inside a capability or
-    the stack and does not write v8–v15; a store writes inside an exclusive capability. Vector
-    stores to the stack are not followed (the type has no 16-byte slots), so a function that
-    spills v8–v15 with `stp d8, d9` is not accepted yet.
+    the stack; a store writes inside an exclusive capability or, for d registers by `str`/`stp`,
+    an 8-byte stack slot. Other vector stores to the stack are not followed (the type has no
+    16-byte slots).
+  - v8–v15. The type has `vdirty`, the ones among v8–v15 whose low half may differ from its
+    entry value; the return needs it empty, an edge needs the target's to include the source's,
+    a call keeps it (the callee preserves them). The function's record may name a variable for
+    the entry low half of each (`Fn.vVar`, protected like the kept registers' variables, and
+    given its value by the entry valuation). Saving is an ordinary 8-byte slot holding that
+    variable: a `str d_i`/`stp` to the stack of an unmarked v_i stores it (`vSaved`, `dStore`); a
+    `ldr d_i`/`ldp` from a slot whose value is entailed equal to the variable unmarks v_i
+    (`vBack`, `vLoad`); any other write marks it. This reuses everything slots already have
+    (overlapping stores, calls keeping slots above sp, edges, inheritance at annotated points),
+    needs no annotation, and leaves existing records unchanged (an empty `vVar` and `vdirty`
+    mean what the earlier rule meant: v8–v15 are never written). Checked on clang -O3 output
+    that holds 24 or 26 coefficient vectors in registers (`o3_neon_save`: `str d8, [sp, #-16]!`,
+    `str d10, [sp, #-32]!` with `stp d9, d8, [sp, #16]`; proved in 21.5 s / 3.9 GB and
+    23.9 s / 4.3 GB).
 - **A64-18 Record size.** The Rust checker drops, at unannotated points, registers and facts the
   rest of the function does not use (`needs`/`forget`); Lean's checks still pass because the type
   is only weaker. Each point is its own kernel-checked theorem (`chk_f_k`, combined by
