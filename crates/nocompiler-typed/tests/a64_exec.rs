@@ -1459,7 +1459,8 @@ fn a64_extern_bodies_meet_their_declarations() {
         println!("SKIPPED");
         return;
     };
-    const KNOWN: [&str; 1] = ["strncpy:strncpy"];
+    // declarations the linked code is known not to meet (none since the musl-a64 strncpy fix)
+    const KNOWN: [&str; 0] = [];
     let tmp = tempfile::tempdir().unwrap();
     let mut d = Driver::start(&bin);
     let mut rng = Rng(0x0bad_cafe_f00d_1234);
