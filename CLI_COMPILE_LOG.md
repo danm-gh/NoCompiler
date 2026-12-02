@@ -77,3 +77,40 @@ worktree `/home/ec2-user/work/compile-wt`. Build with
   examples/rust-typed/README.md, skills/nocompiler/SKILL.md, docs/toolkit/MANUAL.md.
 
 ## Next steps
+
+- When `check-c` is removed: move `scripts/clang-typed-trial/*.sh` to
+  `cargo-nocompiler compile --prove -o DIR` (they read the same `report.json`).
+- AArch64 for the source frontends is out of scope (brief); `--target` accepts only `riscv64`.
+
+## Summary (2026-12-02)
+
+Command set:
+
+| Input | Command |
+| --- | --- |
+| C / C++ source | `nocompiler compile FILE.c\|.cpp\|.cc\|.cxx... --function F... [-o DIR] [--prove]` |
+| Rust (Cargo) | `nocompiler compile --bin NAME --function PATH... [--manifest-path M] [-o DIR] [--prove]` |
+| Rust, Cargo spelling | `cargo nocompiler check ...` = `compile --bin ... --prove` (old output, old `--artifacts`) |
+| C, deprecated | `cargo nocompiler check-c ...` (works, one deprecation line on stderr) |
+| Assembly / ELF | `nocompiler safe check\|prove\|link`, `equiv`, `verify` (unchanged) |
+
+What changed for users: one `nocompiler` command for source; type check by default (seconds),
+`--prove` for the kernel proof; artifacts in `-o DIR` (default `nocompiler-out/` next to the
+input) with `verified.elf`, `annotated.s`, `report.json` (+ `kernel_proof_requested`), and
+`Proof.lean`/`Proof.lean.certs.lean` with `--prove`; stdout is `safe check`'s per-function
+lines (Rust functions under their paths) plus `not checked` lines; exit codes 0/1/2/3 as the
+rest of `nocompiler`. `nocompiler compile` needs `cargo-nocompiler` next to `nocompiler` (or
+`$NOCOMPILER_FRONTEND`, or `PATH`); `nocompiler-typed` is optional now (`nocompiler safe` is the
+fallback checker). Existing `cargo nocompiler check` users see no change.
+
+Test results (all with `CARGO_TARGET_DIR=/tmp/nocompiler-build/target-compile`):
+
+- `cargo test --release -p cargo-nocompiler -p nocompiler-cli`: 30 + 2 + 4 (cli.rs) + 19 + 3
+  (compile.rs) passed, 0 failed.
+- `cargo clippy --release --workspace --all-targets -- -D warnings`: clean. `cargo fmt --check`:
+  clean.
+- `scripts/ci/typed-regressions.sh -j 1` on the smoke set (8 existing scripts + the new
+  `scripts/compile/check-compile.sh`), under `systemd-run ... MemoryMax=8G`: 9 scripts, 0
+  failed. `check-compile.sh` alone: all passed (14 s, includes 3 small Lean proofs).
+- `benchmarks/c/measure.py` with `compile --prove` vs the old `check-c` driver: identical
+  verdicts (20 proved, 1 rejected as expected), failure classes and per-run exit codes.

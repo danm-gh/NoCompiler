@@ -3,7 +3,7 @@ scripts/clang-typed-trial/check-contracts.sh 15
 scripts/clang-typed-trial/check-inband.sh 99
 scripts/clang-typed-trial/check-loop-parity.sh 29
 scripts/clang-typed-trial/check-regions.sh 5
-scripts/compile/check-compile.sh 60
+scripts/compile/check-compile.sh 15
 scripts/rust-typed-trial/check-abi-panics.sh 61
 scripts/rust-typed-trial/check-aggregates.sh 73
 scripts/rust-typed-trial/check-auto.sh 18
