@@ -6,8 +6,7 @@
 
 ## 次の作業 (常に最新)
 
-1. B-13 適合性 (`lean/NoCompiler/A64/Adequacy.lean`)。
-2. 補足 5 (a) Core 載せ替えの棚卸し (読み取りのみ、表)。
+1. 補足 5 (a) Core 載せ替えの棚卸し (読み取りのみ、表)。
 
 ## 決めたこと
 
@@ -91,6 +90,41 @@
     上流: LLVM は読むが上流は読まない 111 語、上流だけ読む 2 語 (下の「見つけた問題」3、4)。
     nocompiler-arch: 8161 語一致、食い違いは「見つけた問題」5。
   - 所要 5 秒。
+
+- 2026-12-02: **B-13 適合性** (`lean/NoCompiler/A64/Adequacy.lean`、`lean/TypedTests/A64Adequacy.lean`、
+  `scripts/arm64/upstream-step/`)。
+  - 案の比較:
+    | 案 | 長所 | 短所 |
+    | --- | --- | --- |
+    | (a) 上流の `Semantics.lean` をベンダリングして `Arm64.Step` を直接使う | 機械の定義が上流そのもの | `Semantics.lean` は `Arm64.Trusted.Syscalls` (Linux のシステム呼び出しモデル一式) を import する。ARM_LOG 1.2 で信頼基盤に入れないと決めたもの。ファームウェアには不適 |
+    | (b) 機械を NoCompiler 側で上流の `Step` と同じ形に書き直し、適合性をそれについて証明し、上流の `Step` との一致は固定の上流チェックアウトに対して別に機械検査する | 信頼基盤は ISA 層 6 ファイルのまま。一致は証明で確かめる (目で比べるのではない) | 一致の検査はビルドの外 (上流のチェックアウトが要る)。上流が `Step` を変えたら検査をやり直す |
+    | (c) 何も述べない (今まで) | 作業なし | 定理が「画像から取り出す `A64.Step`」についてだけで、メモリから取り出す実機の実行について何も言わない |
+    決定: (b)。理由: 信頼基盤を増やさずに、上流の機械 (メモリから取り出し、実行権限と整列を見て、`execInstWithSvc` で
+    実行し、取り出せなければ Halted) について RISC-V と同じ 3 つの定理が言える。上流との一致は
+    `scripts/arm64/upstream-step/check.sh` が `Adequacy.lean` の BEGIN/END の間の定義をそのまま上流の
+    パッケージに貼って `Arm64.Step prog s s' ↔ A64.HwStep (evalSvc prog.svc) s s'` (フックの無いプログラム) を
+    証明する (`Check.step_iff`、標準公理のみ。初回 21 s / 0.5 GB、上流のビルド込み)。上流を更新するときに
+    `check-vendor.sh` と一緒に走らせる。
+  - 定義: `A64.fetchMem` (整列、`canExec pc 4`、`decode (read32 pc)`。上流の `Program.fetchMem` のフック無し)、
+    `A64.HwStep svc` (`exec`: Running で取り出せたら `execInstWithSvc svc i s`、`halt`: 取り出せなければ Halted)、
+    `Code.LoadedA` (画像の語がメモリにあり実行可能、基底が 4 の倍数)、`A64.HwRun`。
+  - 定理 (どの SVC ハンドラ `svc` でも): `Exec.hw_run`、`Exec.hw_safe` (D の中では機械は必ず 1 歩進め、その歩は
+    すべて `A64.Step c P` の歩 = プロファイルの命令、アクセスは P の中、失敗も停止もしない)、`Exec.hw_final`
+    (D を出たら事後条件)、`Exec.hw_terminates` (D に永遠に留まる実行は無い)、`VerifiedImg.hw` (関数仕様への適用)。
+    `TypedTests/A64Adequacy.lean` で kernel 検査済みの sum (`A64Sum.sum_meets`) に適用 (`sum_hw`、標準公理のみ)。
+  - 補題: `step_frame` (1 歩は P が書かせないバイトを変えず、どのバイトの権限も変えない)。ARM_LOG A-8 の
+    「Step 全体の frame 補題は heartbeats を超えた」の件は、`access` の値で場合を分けてから `cases i` し、合わない
+    構成子を `cases h` (構成子の不一致) で落とす形にすると 3 s / 0.65 GB で通った。`simp [access] at h` で落とすと
+    whnf が上限を超える (同じ現象を確認)。原因は `access` の既定の腕の等式を simp が使うときの whnf と見ている。
+    この補題は検査器の側の `MeetsF` (呼び出し先の frame) を Step から直接出すのにも使える (arm の判断)。
+  - `exec_svc`: SVC 以外 (`access` が none でない命令) は SVC ハンドラに依らない。したがって定理は上流の
+    `Syscall.standard` でも `noSyscalls` でも成り立つ。
+  - 範囲外 (決めたこと): 上流の `Step` のフック (`externs`/`overrides`) は扱わない (フックはモデル化された関数で、
+    NoCompiler の外部関数は `Lib.Ok` の仮定で扱う)。`Process/Semantics.lean` (ELF のロード、プロセスの初期状態) との
+    関係も述べない: `Code.LoadedA` と `Entry`/`Mapped`/`Protected` がローダの約束として仮定に残る。
+  - `NoCompiler.lean` には import を足していない (既存ファイルは変えない方針)。既定ターゲットの `TypedTests` が
+    `TypedTests.A64Adequacy` 経由でビルドする。ライブラリの根に入れるかは arm の判断。
+  - `lake build` (既定ターゲット) 成功、`sorry`/`axiom`/`native_decide` なし。
 
 ## 計測
 
