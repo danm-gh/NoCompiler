@@ -1,5 +1,5 @@
 //! Instruction by instruction, three readings of each word of the AArch64 corpus agree
-//! (ARM_EXEC_LOG.md, audit addendum 2 (d)):
+//! (docs/typed/decisions.md, A64-T2):
 //!
 //! * the word is `llvm-mc`'s encoding of the corpus text (clang's integrated assembler, the
 //!   same MC layer, assembles every file of `tests/typed/corpus/{a64,musl-a64}` and
@@ -157,8 +157,14 @@ fn arch_text(w: u32) -> Option<String> {
 }
 
 /// Known disagreements and words outside the comparison, each with its reason
-/// (ARM_EXEC_LOG.md, 補足 2 (d)). Keys are the words.
-const KNOWN: &[(u32, &str)] = &[];
+/// (docs/typed/decisions.md, A64-T2). Keys are the words.
+const KNOWN: &[(u32, &str)] = &[
+    // nocompiler-arch has no AdvSIMD load/store of multiple structures (`ld1`/`st1`); it is
+    // not trusted and not an input of the checkers (the IR lifter and listings use it)
+    (0x4c40a002, "nocompiler-arch: no ld1/st1 (multiple structures)"),
+    (0x4c9fa004, "nocompiler-arch: no ld1/st1 (multiple structures)"),
+    (0x4cdfa020, "nocompiler-arch: no ld1/st1 (multiple structures)"),
+];
 
 #[test]
 fn a64_decoders_agree_on_the_corpus() {

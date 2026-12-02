@@ -11,7 +11,7 @@ The machine `A64.HwStep svc` is upstream's step relation (`Arm64.Step`, in the u
 at pc from memory (4-byte aligned, executable, decodable: upstream's `Program.fetchMem`),
 execute it with upstream's evaluator and a supervisor-call handler `svc`, or halt when nothing
 can be fetched. It checks no permission of nocompiler's and knows no image.
-ARM_EXEC_LOG.md (B-13) says why the step is restated here rather than imported, and how the
+docs/typed/decisions.md (A64-T3) says why the step is restated here rather than imported, and how the
 restatement is checked against upstream's (scripts/arm64/upstream-step/).
 
 Given that memory holds the code image, executable (`Code.LoadedA`, the loader's job) and that
@@ -88,7 +88,7 @@ set_option maxHeartbeats 4000000 in
     case split over upstream's `Instr` needs more than the default heartbeats.) -/
 theorem exec_mem_pure {i : Arm64.Instr} {s : Arm64.State} (h : access i s = .pure) : (exec i s).mem = s.mem := by
   cases i
-  all_goals first | (cases h; done) | skip
+  all_goals first | (cases h; done) | (rw [access_ld1] at h; split at h <;> cases h) | skip
   all_goals first
     | exact threeSame_mem _ _ _ _ _ _ _ _ | exact twoReg_mem _ _ _ _ _ _ _ | exact across_mem _ _ _ _ _ _ _
     | exact permute_mem _ _ _ _ _ _ _ | exact ext_mem _ _ _ _ _ _ | exact tbl_mem _ _ _ _ _ _ _
@@ -106,6 +106,16 @@ theorem exec_mem_rd {i : Arm64.Instr} {s : Arm64.State} {a : Word} {n : Nat} (h 
     (exec i s).mem = s.mem := by
   cases i
   all_goals first | (cases h; done) | (rw [access_immShift] at h; split at h <;> cases h) | skip
+  case simdLdSt1Multi isLoad q size n rn post rm vt =>
+    rw [access_ld1] at h
+    cases isLoad
+    · simp at h
+    by_cases hb : checkRegSPAligned s rn = true
+    · by_cases hr : s.mem.canRead (s.readReg64 rn) (n * (SimdMemSize.ofQ q).bytes) = true
+      · rw [exec_ld1_eq hb hr]; unfold ld1Fin
+        split <;> simp only [mem_advancePC, mem_writeReg64, simdLoadRegs_mem]
+      · simp [exec, execInstWithSvc, hb, hr]
+    · simp [exec, execInstWithSvc, hb]
   all_goals simp [exec, execInstWithSvc]
   all_goals repeat' (first | (simp; done) | split)
 
@@ -162,6 +172,24 @@ theorem exec_mem_wr {i : Arm64.Instr} {s : Arm64.State} {a : Word} {n : Nat} (h 
       MemMono s.mem (exec i s).mem) := by
   cases i
   all_goals first | (cases h; done) | (rw [access_immShift] at h; split at h <;> cases h) | skip
+  case simdLdSt1Multi isLoad q size n rn post rm vt =>
+    rw [access_ld1] at h
+    cases isLoad
+    rotate_left; · simp at h
+    simp only [Bool.false_eq_true, ↓reduceIte, Access.wr.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    by_cases hb : checkRegSPAligned s rn = true
+    · by_cases hw : s.mem.canWrite (s.readReg64 rn) (n * (SimdMemSize.ofQ q).bytes) = true
+      · rw [exec_st1_eq hb hw]
+        refine .inr (.inr (.inr ⟨fun x hx => ?_, ?_⟩))
+        · unfold ld1Fin
+          split <;> simp only [mem_advancePC, mem_writeReg64, mem_setMem] <;>
+            exact simdStoreRegs_out _ _ _ _ _ _ x hx
+        · unfold ld1Fin
+          split <;> simp only [mem_advancePC, mem_writeReg64, mem_setMem] <;>
+            exact simdStoreRegs_mono _ _ _ _ _ _
+      · left; simp [exec, execInstWithSvc, hb, hw]
+    · left; simp [exec, execInstWithSvc, hb]
   case strSimd sz vt addr =>
     cases h
     by_cases hb : checkAddrSPAligned s addr = true

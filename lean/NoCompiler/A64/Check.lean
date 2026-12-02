@@ -2,7 +2,7 @@ import NoCompiler.A64.Sem
 import NoCompiler.Typed.Check
 
 /-
-The Lean checker for typed AArch64, first profile (ARM_LOG.md, M1).
+The Lean checker for typed AArch64, first profile (docs/typed/decisions.md, "AArch64").
 
 The record and the edge discipline are those of the RISC-V checker (NoCompiler/Typed/Check.lean):
 a type before every instruction, each instruction's rule computes the type after it, and every
@@ -674,6 +674,22 @@ def simdMemSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
       if f.capForW S1 e (2 * sz.bytes) && f.fieldless && f.spOk S1 base then
         some [(k + 1, wbTy S1 base wb)]
       else none
+  -- `ld1`/`st1` (multiple structures, one to four registers) at the base register's value; a
+  -- post-index adds the size or a register
+  | .simdLdSt1Multi isLoad q _ nregs rn postIdx rm vt =>
+    let n := nregs * (Arm64.SimdMemSize.ofQ q).bytes
+    match (src? rn).bind S.reg with
+    | some e =>
+      let ok := if isLoad then
+          (f.capFor S e n || f.stackFor S e n) && (List.range nregs).all fun j => vFree (vt + BitVec.ofNat 5 j)
+        else f.capForW S e n && f.fieldless
+      if ok && f.spOk S rn && 0 < nregs then
+        if postIdx then
+          (if rm == 31#5 then some (IExpr.lit n) else readTy S (Arm64.Reg.fromZRBits rm)).bind fun d =>
+            (write S rn (e.add d)).map fun S' => [(k + 1, S')]
+        else some [(k + 1, S)]
+      else none
+    | none => none
   | _ => none
 
 /-- A register pair through a held capability (`stp`/`ldp` of x or w registers, not `ldpsw`):

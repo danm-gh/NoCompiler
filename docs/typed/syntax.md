@@ -11,7 +11,7 @@ The annotation grammar below is the same for RISC-V and AArch64; only register n
 instructions differ. `nocompiler safe check|prove` picks the target from `--target
 riscv64|aarch64`, else from the ELF header of `--image`, else from the file's mnemonics.
 
-AArch64 (ARM_LOG.md, profile of 2026-12):
+AArch64 (profile of 2026-12; the decisions behind it are docs/typed/decisions.md, A64-1 to A64-20):
 
 - Comments are `//` and lines that start with `#`; annotations start with `#:` as on RISC-V
   (an A64 immediate is `#8`, never `#:`). Assemble with `clang --target=aarch64-unknown-elf -c`; link with `ld.lld --no-relax` (ld.lld otherwise
@@ -71,18 +71,20 @@ AArch64 (ARM_LOG.md, profile of 2026-12):
 - Loops (audit A-9): nested or apart intervals; an `inv` sees the variables of the loops it lies
   inside.
 - SIMD/FP data processing (audit A-11): vector registers are not typed. An instruction that
-  writes a general register (`umov`, `fmov w0, s0`, `fcvtzs`) gives it an unknown value; every
-  such instruction forgets the flags (`fcmp`); writing v8 to v15 is rejected (their low halves are
-  callee-saved and saving them is not followed). Forms upstream's semantics does not model (vector
-  FP arithmetic, for one) are rejected by the Lean checker. Compares (`fcmp`, `fccmp`) forget the
-  flags; every other SIMD/FP instruction keeps them.
-- SIMD/FP loads and stores: `ldr`/`str`/`ldur`/`stur` of b/h/s/d/q registers and `ldp`/`stp` of
-  them; a load inside a held capability or the stack (not into v8 to v15), a store inside a held
-  `rw` capability.
+  writes a general register (`umov`, `fmov w0, s0`, `fcvtzs`) gives it an unknown value; writing
+  v8 to v15 is rejected (their low halves are callee-saved and saving them is not followed).
+  Forms upstream's semantics does not model (vector FP arithmetic, for one) are rejected by the
+  Lean checker. Compares (`fcmp`, `fccmp`) forget the flags; every other SIMD/FP instruction
+  keeps them.
+- SIMD/FP loads and stores: `ldr`/`str`/`ldur`/`stur` of b/h/s/d/q registers, `ldp`/`stp` of
+  them, and `ld1`/`st1` of one to four consecutive whole registers of one arrangement
+  (`ld1 { v0.16b, v1.16b }, [x1], #32`: at the base, no write-back or a post-index by their size);
+  a load inside a held capability or the stack (not into v8 to v15), a store inside a held `rw`
+  capability.
 - Not yet: tokens (`Heap`) and capabilities with fields across calls, computed jumps (`br`),
-  `ld1`/`st1` (multiple structures), vector stores to the stack, saving v8 to v15, system
-  instructions (`svc`). These are rejected with the rule that names them
-  (`profile`, `stack-shape`, `mem-bounds`).
+  `ld1`/`st1` of single lanes and the post-index by a register, `ld2`–`ld4`, vector stores to the
+  stack, saving v8 to v15, system instructions (`svc`). These are rejected with the rule that
+  names them (`profile`, `stack-shape`, `mem-bounds`).
 - A file with no instruction (contracts only) can say `#! target aarch64` (or `riscv64`).
 
 ## Files

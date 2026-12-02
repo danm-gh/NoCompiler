@@ -1515,8 +1515,61 @@ fn vbytes(o: &str) -> Option<u8> {
     }
 }
 
+/// `ld1`/`st1` of multiple structures (`ld1 { v0.4s, v1.4s }, [x0], #32`; the Lean
+/// `simdLdSt1Multi`): one to four consecutive registers (mod 32) of one arrangement, whole
+/// (8 bytes for `.8b`/`.4h`/`.2s`/`.1d`, 16 for `.16b`/`.8h`/`.4s`/`.2d`), at the base, with
+/// no write-back or a post-index by their size. A post-index by a register is not followed.
+fn simd_ld1(mn: &str, ops: &[String]) -> Option<Ins> {
+    let load = match mn {
+        "ld1" => true,
+        "st1" => false,
+        _ => return None,
+    };
+    // `operands` splits the list at its commas: rejoin it up to the closing brace
+    let close = ops.iter().position(|o| o.ends_with('}'))?;
+    let list = ops[..=close].join(",");
+    let list = list.trim().strip_prefix('{')?.strip_suffix('}')?;
+    let regs: Vec<&str> = list.split(',').map(str::trim).collect();
+    if regs.is_empty() || regs.len() > 4 {
+        return None;
+    }
+    let mut vts = Vec::new();
+    let mut arr = None;
+    for r in &regs {
+        let (v, a) = r.split_once('.')?;
+        if !v.starts_with('v') || arr.is_some_and(|x| x != a) {
+            return None;
+        }
+        arr = Some(a);
+        vts.push(vreg_num(r)?);
+    }
+    let bytes = match arr? {
+        "8b" | "4h" | "2s" | "1d" => 8u8,
+        "16b" | "8h" | "4s" | "2d" => 16,
+        _ => return None,
+    };
+    if vts.windows(2).any(|w| w[1] != (w[0] + 1) % 32) {
+        return None;
+    }
+    let total = bytes as i64 * vts.len() as i64;
+    let a = match addr(&ops[close + 1..])? {
+        Addr::Offset(b, 0) if ops.len() == close + 2 => Addr::Offset(b, 0),
+        Addr::Post(b, o) if o == total => Addr::Post(b, o),
+        _ => return None,
+    };
+    Some(Ins::SimdMem {
+        load,
+        vts,
+        bytes,
+        addr: a,
+    })
+}
+
 /// A SIMD/FP load or store (`Ins::SimdMem`).
 fn simd_mem(mn: &str, ops: &[String]) -> Option<Ins> {
+    if mn == "ld1" || mn == "st1" {
+        return simd_ld1(mn, ops);
+    }
     let load = match mn {
         "ldr" | "ldur" | "ldp" => true,
         "str" | "stur" | "stp" => false,
@@ -1906,10 +1959,34 @@ mod tests {
                 ..
             }
         ));
-        assert!(matches!(
-            parse_ins("ld1 { v0.4s }, [x0]").unwrap(),
-            Ins::Other { .. }
-        ));
+        assert_eq!(
+            parse_ins("ld1 { v0.4s, v1.4s }, [x0], #32").unwrap(),
+            Ins::SimdMem {
+                load: true,
+                vts: vec![0, 1],
+                bytes: 16,
+                addr: Addr::Post(XReg::X(0), 32)
+            }
+        );
+        assert_eq!(
+            parse_ins("st1 { v31.8b, v0.8b }, [x1]").unwrap(),
+            Ins::SimdMem {
+                load: false,
+                vts: vec![31, 0],
+                bytes: 8,
+                addr: Addr::Offset(XReg::X(1), 0)
+            }
+        );
+        for t in [
+            "ld1 { v0.s }[1], [x0]",
+            "ld1 { v0.4s, v2.4s }, [x0]",
+            "ld1 { v0.4s }, [x0], #32",
+            "ld1 { v0.4s }, [x0], x2",
+            "ld1r { v0.4s }, [x0]",
+            "ld1 { v0.4s, v1.2d }, [x0]",
+        ] {
+            assert!(matches!(parse_ins(t).unwrap(), Ins::Other { .. }), "{t}");
+        }
     }
 
     #[test]
