@@ -2,15 +2,15 @@
 # Instructions as compiled, unchanged (scripts/musl-trial-a64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): accept (bl memchr, with the signature of memchr; stronger than C: n bytes readable)
-# Expected now (after running the checker): accept. bl memchr; the frame is 32 bytes (str x30 pre-index, stp x20, x19).
+# Expected now (after running the checker): accept. bl memchr; the frame is 32 bytes (str x30 pre-index, stp x20, x19). The extern declaration is the body's signature (u64(n), as memchr/memset/__stpncpy in their own files), and the caller's n is u64 to meet it.
 #! expect strnlen: accept
 #: extern fn memchr [s, c, n]
-#:   in     x0: int(s), x1: int(c), x2: int(n)
+#:   in     x0: int(s), x1: int(c), x2: u64(n)
 #:   borrow s |-> bytes[n] ro
 #:   out    x0: int
 #:   stack  0
 #: fn strnlen [s, n]
-#:   in     x0: int(s), x1: int(n)
+#:   in     x0: int(s), x1: u64(n)
 #:   borrow s |-> bytes[n] ro
 #:   out    x0: int
 #:   stack  32

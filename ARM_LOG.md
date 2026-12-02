@@ -577,6 +577,27 @@ Rust:
     `--certs` で 400 秒 / 12.1 GB。bsearch と fwrite は間接呼び出し (call-sig) まで進んだ。memchr は死んだ経路の検査が
     重く 12G を超える (辺を落とす版では 239 秒 / 8.3 GB で通っていた)。受理 19。
 
+- 2026-12-02: **exec ワーカーの「見つけた問題」(.kiro/ARM_EXEC_LOG.md) への対応**。
+  1. musl-a64 strncpy の `extern fn __stpncpy` が `stack 0` で、本体 (stpncpy.s) は `stp x30, x19, [sp, #-16]!` の
+     `stack 16`。strncpy の定理は宣言どおりの呼び出し先 (`Lib.Ok`) を仮定するので定理は正しいが、仮定が本体で偽だった
+     (リンクして走らせると __stpncpy が strncpy の許可の外 sp₀ − 32 に書く)。宣言を `stack 16`、strncpy を `stack 32` に。
+     同じ見落としがないか、musl-a64 の extern 宣言をすべて本体の署名と比べた: bzero/strnlen/strncpy の宣言が `int(n)` で
+     本体は `u64(n)` だった (宣言の事前条件が本体より弱いと、やはり `Lib.Ok` が偽になりうる)。宣言を本体と同じにし、
+     呼び出し元の n も u64 にした。memcmp、memcpy、__towrite の宣言は本体と一致。機械的な照合は複数ファイルの
+     `safe link` (D-20 の残り) で入れる。
+  2. 上流 `decode` が読まない有効な符号化 (論理即値の非正規形、CONSTRAINED UNPREDICTABLE の書き戻し、S=1 のバイト索引、
+     smulh の Ra≠31、PAC/非特権ロード): 健全性に影響なし。読めない語は `A64.instrAt` が none で `A64.Step` が無いので、
+     その語を含む関数の定理が出ない (不完全なだけ)。上流は無改変のベンダリングなので直さない。clang/LLVM は出さない。
+  3. 上流 `decode` が未割り当ての AdvSIMD 符号化 2 語 (6f00fc90、6f10ed00) を `simdImmShift` と読む: 今は SIMD に
+     歩が無いので影響なし。A-11 で SIMD に歩を与えると、これらの語を含むコードの定理は「上流がこう実行する」という
+     意味になり、実機では未定義命令の例外になる (実機と違う)。方針: A-11 の規則は、Rust と Lean の両方で
+     LLVM が逆アセンブルできる語だけを対象にし、Lean 側は上流 decode の結果のうち既知の誤読み (この 2 語の形:
+     modified immediate の op=1, cmode=1111, o2=1、shift by immediate の opcode 11101) に歩を与えない
+     (`access` を none のまま)。exec 側の差分検査 (a64_decode) で上流と LLVM の差を見張り続ける。
+  4. nocompiler-arch の aarch64 デコーダの誤読み・綴り: 信頼基盤でも検査器の入力でもない (Rust 検査器は .s を読み、
+     Lean は上流 decode を使う。arch は ir の lifter と表示のみ)。健全性に影響なし。直すのは nocompiler-arch の
+     担当とし、ここでは記録だけ。
+
 ### 3.0 監査メモ (`.kiro/arm-audit-vs-riscv.md`) の事実確認 (2026-12-01)
 
 サイズ (A64 2535 行, Core 223, Typed 14840, Rel 10203, Rust a64 2494, check.rs 1040 対 4134) は正しい。誤り・古い項目:
