@@ -538,6 +538,20 @@ firmware binaries, with the same developer experience as RISC-V.
   differ), same rule names in errors, the same corpus format (`tests/typed/corpus/a64/`), the same
   Lean record shape and theorem names in the `NoCompiler.A64` namespace. The target comes from
   `--target`, the ELF `e_machine`, a `#! target aarch64` line, or the file's mnemonics.
+- **A64-21 Dot product (`SDOT`/`UDOT`, FEAT_DotProd).** int8 kernels on Cortex-A55/A76-class
+  cores use it; upstream does not have it. The exec worker added it as nocompiler's extension
+  layer (docs/isa/a64-extensions.md: decoded only where upstream decodes nothing, a second
+  `Step` constructor, checked against QEMU and LLVM). The checker's rule is A64-17's default
+  for data processing: the result register is not typed (marked if one of v8–v15), nothing
+  else changes. The only trusted change is `extAccess` (`.dot` is `pure`). `Fn.instr` takes the
+  extension's decoding where upstream's is `none`; the proof is one lemma (`ext_sound`) and the
+  `Step.ext` case of the two point theorems. Rust needed nothing new: its SIMD parser already
+  reads `sdot`/`udot` as a data-processing instruction with its destination. AArch64 files are
+  assembled with `-march=armv8.2-a+dotprod` (LLVM 15 has no directive for it). Corpus:
+  `o3_dotprod` (clang -O3 -march=armv8.2-a+dotprod -mcpu=cortex-a55 of `vdotq_s32` and
+  `vdotq_lane_u32` kernels; clang turns the lane form into `dup` + the vector form),
+  `o3_dotprod_lane` (hand-edited to the by-element form), `neg_dotprod_short`,
+  `neg_dotprod_v8`; Lean audit `TypedTests/A64AuditDot.lean`.
 
 ### Testing and adequacy
 

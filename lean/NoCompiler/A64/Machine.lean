@@ -28,8 +28,8 @@ RISC-V, and nothing else:
 * the machine also has the instructions of nocompiler's extension layer (`A64/Ext`, today dot
   product), decoded only where upstream's `Arm64.decode` has nothing (`decodeAll`), so no word
   upstream decodes changes meaning. They step by the second constructor of `Step`, under the
-  same conditions, with their accesses given by `extAccess`. Until the checker has rules for
-  them, `extAccess` is `none`: no extension instruction steps, so no result is about one.
+  same conditions, with their accesses given by `extAccess`: dot product is `pure` (it touches
+  no memory; the checker marks the vector register it writes, as for upstream's SIMD).
 
 Part of the trusted base of an AArch64 result (docs/isa/trust.md).
 -/
@@ -125,10 +125,11 @@ def InstrOk (P : Perm) (i : Arm64.Instr) (s : Arm64.State) : Prop :=
 def exec (i : Arm64.Instr) (s : Arm64.State) : Arm64.State :=
   Arm64.execInstWithSvc Arm64.noSyscalls i s
 
-/-- What an extension instruction accesses. None is in the profile yet (the checker has no rule
-    for them): a family enters the profile with its access condition here. -/
+/-- What an extension instruction accesses. Dot product touches no memory (`Ext/Dot.lean`: it
+    writes one vector register and the pc), so it is `pure`; a family enters the profile with
+    its access condition here. -/
 def extAccess : Ext.Instr → Arm64.State → Access
-  | .dot _, _ => .none
+  | .dot _, _ => .pure
 
 /-- `InstrOk` for an extension instruction. -/
 def ExtOk (P : Perm) (i : Ext.Instr) (s : Arm64.State) : Prop :=

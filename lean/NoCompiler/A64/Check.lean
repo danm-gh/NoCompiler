@@ -1162,11 +1162,22 @@ def ruleAt (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
     else f.succsOk k S (.b off)
   | _ => f.succsOk k S i
 
-/-- Check instruction `k` of the image. -/
+/-- The successors of an instruction of the extension layer (`A64/Ext`): dot product writes one
+    vector register (marked, as for upstream's SIMD; `Ext.exec_fields`) and nothing else. -/
+def extSuccs (k : Nat) (S : Ty) : Ext.Instr → List (Nat × Ty)
+  | .dot d => [(k + 1, S.markV d.rd)]
+
+/-- Check an extension instruction at point `k`. -/
+def extRule (k : Nat) (S : Ty) (e : Ext.Instr) : Bool :=
+  (Fn.extSuccs k S e).all fun (k', S') => f.edge (some k) S' k'
+
+/-- Check instruction `k` of the image: upstream's decoding, else the extension layer's. -/
 def instr (c : Code) (k : Nat) : Bool :=
   match f.tyAt k, instrAt c (f.pcOf k) with
   | some S, some i => f.ruleAt k S i
-  | some _, none => false
+  | some S, none => match extAt c (f.pcOf k) with
+    | some e => f.extRule k S e
+    | none => false
   | none, _ => true
 
 /-- The signature mentions parameters on entry and parameters and `out` variables on exit, and

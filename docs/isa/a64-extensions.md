@@ -53,15 +53,19 @@ instruction, a step is that instruction's: the extension's `extAt` is `none` the
 change that was three lemmas of `Sound/Call.lean` (`Step.mono`, `Step.of_le`, `step_det`) and
 the adequacy proofs.
 
-**Outside the profile until the checker has rules.** `extAccess` gives every extension
-instruction's access, as `access` does for upstream's. Today it is `.none` for dot product, so
-`ExtOk` is `False` and no extension instruction steps: no result is about one, and the type
-checker rejects code that contains one (its `instrAt` is `none`), which is sound. A family
-enters the profile by giving its access here (dot product: `.pure`, it touches no memory) and
-by rules in the checker; nothing else in the trusted base changes. The proofs that do not
-depend on the profile already handle any access: the frame lemma of the adequacy proof uses
-`Ext.exec_fields` (an extension instruction writes one vector register and the pc only), not
-`ExtOk`.
+**In the profile with a checker rule.** `extAccess` gives every extension instruction's access,
+as `access` does for upstream's. A family enters the profile by giving its access here and by
+rules in the checker; nothing else in the trusted base changes. Dot product is `.pure` (it
+touches no memory). The checker's rule (`Fn.extSuccs`, `Fn.extRule`; `Fn.instr` tries the
+extension's decoding where upstream's is `none`) is the default SIMD rule: the vector register
+it writes is not typed, and marked when it is one of v8 to v15; general registers, flags and
+memory stay (`ext_sound` in `Sound/Main.lean`, from `Ext.exec_fields`). Until a family has its
+access, it is `.none` and its instructions do not step: the type checker rejects code that
+contains one, which is sound. The proofs that do not depend on the profile already handle any
+access: the frame lemma of the adequacy proof uses `Ext.exec_fields`, not `ExtOk`. clang's
+assembler accepts dot product only with `-march=armv8.2-a+dotprod` (no directive turns it on in
+LLVM 15), so `safe prove` and the tests assemble AArch64 files with that flag; every other
+instruction assembles to the same word.
 
 **The machine.** The adequacy theorems are about `A64.HwStep`: upstream's `Arm64.Step` without
 hooks (`HwStepUp`, proved equal to upstream's by `scripts/arm64/upstream-step/check.sh`) where

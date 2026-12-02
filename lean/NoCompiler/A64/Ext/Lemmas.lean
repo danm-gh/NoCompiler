@@ -3,7 +3,7 @@ import NoCompiler.A64.Machine
 /-
 Facts about the extension layer the proofs use (not part of the trusted base): an extension
 instruction is never where upstream decodes the word, it writes one vector register and the pc
-and nothing else, and today none of them steps (`extAccess` is `none`).
+and nothing else, and dot product is in the profile (`extAccess` is `pure`).
 -/
 namespace NoCompiler.A64
 open Arm64
@@ -33,10 +33,8 @@ theorem Ext.exec_fields (i : Ext.Instr) (s : Arm64.State) :
   cases i
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- No extension instruction is in the profile yet. -/
-theorem not_extOk (P : Perm) (i : Ext.Instr) (s : Arm64.State) : ¬ ExtOk P i s := by
-  cases i
-  exact id
+/-- Dot product is in the profile: it touches no memory. -/
+theorem extOk_dot (P : Perm) (i : Ext.Dot.Instr) (s : Arm64.State) : ExtOk P (.dot i) s := trivial
 
 /-- Where the image has an upstream instruction, a step is that instruction's. -/
 theorem Step.upstream {c : Code} {P : Perm} {s s' : Arm64.State} {i : Arm64.Instr}

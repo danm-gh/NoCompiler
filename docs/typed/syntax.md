@@ -11,7 +11,7 @@ The annotation grammar below is the same for RISC-V and AArch64; only register n
 instructions differ. `nocompiler safe check|prove` picks the target from `--target
 riscv64|aarch64`, else from the ELF header of `--image`, else from the file's mnemonics.
 
-AArch64 (profile of 2026-12; the decisions behind it are docs/typed/decisions.md, A64-1 to A64-20):
+AArch64 (profile of 2026-12; the decisions behind it are docs/typed/decisions.md, A64-1 to A64-21):
 
 - Comments are `//` and lines that start with `#`; annotations start with `#:` as on RISC-V
   (an A64 immediate is `#8`, never `#:`). Assemble with `clang --target=aarch64-unknown-elf -c`; link with `ld.lld --no-relax` (ld.lld otherwise
@@ -74,7 +74,9 @@ AArch64 (profile of 2026-12; the decisions behind it are docs/typed/decisions.md
   writes a general register (`umov`, `fmov w0, s0`, `fcvtzs`) gives it an unknown value.
   Forms upstream's semantics does not model (vector FP arithmetic, for one) are rejected by the
   Lean checker. Compares (`fcmp`, `fccmp`) forget the flags; every other SIMD/FP instruction
-  keeps them.
+  keeps them. Dot product (`sdot`/`udot`, vector and by-element forms; FEAT_DotProd, from
+  nocompiler's extension layer) follows the same rule; assemble with
+  `-march=armv8.2-a+dotprod` (`safe prove` does).
 - SIMD/FP loads and stores: `ldr`/`str`/`ldur`/`stur` of b/h/s/d/q registers, `ldp`/`stp` of
   them, and `ld1`/`st1` of one to four consecutive whole registers of one arrangement
   (`ld1 { v0.16b, v1.16b }, [x1], #32`: at the base, no write-back or a post-index by their size);

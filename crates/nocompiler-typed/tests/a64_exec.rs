@@ -399,7 +399,11 @@ fn build(
     let ok = |c: &mut Command| c.output().is_ok_and(|o| o.status.success());
     let obj = tmp.join(format!("{stem}.o"));
     if !ok(Command::new("clang")
-        .args(["--target=aarch64-unknown-elf", "-c"])
+        .args([
+            "--target=aarch64-unknown-elf",
+            "-march=armv8.2-a+dotprod",
+            "-c",
+        ])
         .arg(file)
         .arg("-o")
         .arg(&obj))
@@ -427,7 +431,11 @@ fn build(
             Some(p) => {
                 let o = tmp.join(format!("{stem}.ext.{}.o", s.name));
                 if !ok(Command::new("clang")
-                    .args(["--target=aarch64-unknown-elf", "-c"])
+                    .args([
+                        "--target=aarch64-unknown-elf",
+                        "-march=armv8.2-a+dotprod",
+                        "-c",
+                    ])
                     .arg(p)
                     .arg("-o")
                     .arg(&o))

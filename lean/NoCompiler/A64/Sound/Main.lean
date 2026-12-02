@@ -11,6 +11,17 @@ measures): every point steps to the return or to a point of smaller rank.
 namespace NoCompiler.A64
 open NoCompiler.Typed Arm64
 
+/-- An instruction of the extension layer lands at its successor (`Fn.extSuccs`). -/
+theorem ext_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
+    (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) (e : Ext.Instr) :
+    ∃ p ∈ Fn.extSuccs k S e, (Ext.exec e s).pc = f.pcOf p.1 ∧ Holds f E p.2 (Ext.exec e s) ι := by
+  cases e with
+  | dot d =>
+    refine ⟨_, List.mem_singleton_self _, ?_, ?_⟩
+    · show (Ext.Dot.exec d s).pc = _
+      simp only [Ext.Dot.exec, State.advancePC, State.writeVReg128]; rw [hpc, pcOf_succ]
+    · exact (h.writeVRegM d.rd _).advancePC
+
 theorem spans_before {f : Fn} (hst : f.structOk = true) : f.spans.Pairwise Core.Span.Before := by
   obtain ⟨-, -, -, -, -, -, hpw, -⟩ := structOk_spec hst
   unfold Fn.spans
@@ -99,7 +110,31 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
   unfold Fn.instr at hi0
   rw [hS] at hi0
   cases hi : instrAt c (f.pcOf k) with
-  | none => rw [hi] at hi0; cases hi0
+  | none =>
+    -- an instruction of the extension layer
+    rw [hi] at hi0
+    simp only at hi0
+    cases hx : extAt c (f.pcOf k) with
+    | none => rw [hx] at hi0; cases hi0
+    | some e =>
+    rw [hx] at hi0
+    simp only [Fn.extRule, List.all_eq_true] at hi0
+    have hx' : extAt c s.pc = some e := by rw [hpc]; exact hx
+    obtain ⟨p, hp, hpc', h'⟩ := ext_sound h hpc e
+    have hrun' : (Ext.exec e s).status = .Running := (Ext.exec_fields e s).2.2.2.2.1.trans h.run
+    have hok : ExtOk ((Sig.spec f.sig T).perm (ιp, F) s0) e s := by cases e; exact extOk_dot _ _ _
+    refine Core.Reach.one hd ⟨_, .ext h.run hx' hok hrun'⟩ ?_
+    intro s' hst'
+    rw [(Step.extension hx' hst').1]
+    obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h' (hi0 p hp)
+    obtain ⟨hk', h'', hfwd, hback⟩ := edgeOk_sound hs hE h' hok'
+    refine .inr ⟨(p.1, IExpr.upd ι θ), ⟨hk', hpc', S'', hS'', h''⟩, ?_⟩
+    apply Core.rank_lt (spans_before hst) (pos_lt hst hk) (pos_lt hst hk')
+    · intro K hK hin hin' hlt
+      rw [hfwd k rfl K hK hin hin' hlt]
+    · intro hle
+      obtain ⟨K, hK, hh, hin, h0, hlt⟩ := hback hnp k rfl hle
+      exact ⟨K, hK, hh, hin, h0, hlt⟩
   | some i =>
     rw [hi] at hi0
     simp only at hi0
@@ -216,7 +251,24 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
   unfold Fn.instr at hi0
   rw [hS] at hi0
   cases hi : instrAt c (f.pcOf k) with
-  | none => rw [hi] at hi0; cases hi0
+  | none =>
+    -- an instruction of the extension layer
+    rw [hi] at hi0
+    simp only at hi0
+    cases hx : extAt c (f.pcOf k) with
+    | none => rw [hx] at hi0; cases hi0
+    | some e =>
+    rw [hx] at hi0
+    simp only [Fn.extRule, List.all_eq_true] at hi0
+    have hx' : extAt c s.pc = some e := by rw [hpc]; exact hx
+    obtain ⟨p, hp, hpc', h'⟩ := ext_sound h hpc e
+    have hrun' : (Ext.exec e s).status = .Running := (Ext.exec_fields e s).2.2.2.2.1.trans h.run
+    have hok : ExtOk ((Sig.spec f.sig T).perm (ιp, F) s0) e s := by cases e; exact extOk_dot _ _ _
+    refine ⟨hd, ⟨_, .ext h.run hx' hok hrun'⟩, fun s' hst' => ?_⟩
+    rw [(Step.extension hx' hst').1]
+    obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h' (hi0 p hp)
+    obtain ⟨hk', h'', -, -⟩ := edgeOk_sound hs hE h' hok'
+    exact Core.ReachP.of_done (.inr ⟨(p.1, IExpr.upd ι θ), ⟨hk', hpc', S'', hS'', h''⟩⟩)
   | some i =>
     rw [hi] at hi0
     simp only at hi0

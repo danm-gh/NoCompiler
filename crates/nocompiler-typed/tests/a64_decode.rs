@@ -63,7 +63,11 @@ fn corpus_words(tmp: &Path) -> BTreeMap<u32, String> {
             );
             let ok = |c: &mut Command| c.output().is_ok_and(|o| o.status.success());
             if !ok(Command::new("clang")
-                .args(["--target=aarch64-unknown-elf", "-c"])
+                .args([
+                    "--target=aarch64-unknown-elf",
+                    "-march=armv8.2-a+dotprod",
+                    "-c",
+                ])
                 .arg(&f)
                 .arg("-o")
                 .arg(&o))
@@ -173,6 +177,13 @@ const KNOWN: &[(u32, &str)] = &[
         0x4cdfa020,
         "nocompiler-arch: no ld1/st1 (multiple structures)",
     ),
+    // nor dot product (FEAT_DotProd, nocompiler's extension layer)
+    (0x4e829420, "nocompiler-arch: no sdot/udot"),
+    (0x4e829428, "nocompiler-arch: no sdot/udot"),
+    (0x6e809462, "nocompiler-arch: no sdot/udot"),
+    (0x6e819462, "nocompiler-arch: no sdot/udot"),
+    (0x6f81e062, "nocompiler-arch: no sdot/udot"),
+    (0x6fa1e062, "nocompiler-arch: no sdot/udot"),
 ];
 
 #[test]

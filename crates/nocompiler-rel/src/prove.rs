@@ -307,8 +307,14 @@ pub(crate) const CFLAGS: [&str; 5] = [
 ];
 
 /// The flags for an AArch64 file (`nocompiler_typed::target`): the same pipeline, the other
-/// target.
-pub(crate) const A64_CFLAGS: [&str; 2] = ["--target=aarch64-unknown-elf", "-c"];
+/// target, with the assembler accepting the instructions of nocompiler's extension layer (dot
+/// product, FEAT_DotProd: clang's assembler takes it only from `-march`, not from a directive).
+/// Every other instruction assembles to the same word.
+pub(crate) const A64_CFLAGS: [&str; 3] = [
+    "--target=aarch64-unknown-elf",
+    "-march=armv8.2-a+dotprod",
+    "-c",
+];
 
 /// The assembler flags for a typed assembly file's target, recognised from its text.
 pub(crate) fn cflags_for(text: &str) -> &'static [&'static str] {
