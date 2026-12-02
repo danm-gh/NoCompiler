@@ -1,9 +1,113 @@
-# Typed RISC-V assembly: concrete syntax (v0)
+# Typed assembly (RISC-V, AArch64): concrete syntax (v0)
 
 This is the syntax `nocompiler-typed` (crates/nocompiler-typed) parses. It is the note's
 provisional syntax (`docs/Tab 1.md`) made concrete; where this file and the note differ,
 this file is what the checker reads. Changes are announced in
 `nc-briefs/typed/STATUS-U.md` and recorded at the end of this file.
+
+## Targets
+
+The annotation grammar below is the same for RISC-V and AArch64; only register names and the
+instructions differ. `nocompiler safe check|prove` picks the target from `--target
+riscv64|aarch64`, else from the ELF header of `--image`, else from the file's mnemonics.
+
+AArch64 (profile of 2026-12; the decisions behind it are docs/typed/decisions.md, A64-1 to A64-22):
+
+- Comments are `//` and lines that start with `#`; annotations start with `#:` as on RISC-V
+  (an A64 immediate is `#8`, never `#:`). Assemble with `clang --target=aarch64-unknown-elf -c`; link with `ld.lld --no-relax` (ld.lld otherwise
+  rewrites `adrp` + `add :lo12:` to `nop` + `adr`, and the image no longer matches the source).
+- Registers in annotations: `x0`–`x30`, `sp`, and `lr`/`fp` for `x30`/`x29`. `in`/`out` may not
+  type `x30` or `sp` (the calling convention fixes them). AAPCS64: on return `sp`, `x19`–`x29` and
+  the low halves of `v8`–`v15` are as on entry, and control is at the entry `x30`.
+- Instructions followed exactly: `mov` (register, and every immediate form: `movz`, `movn`,
+  `orr` of a bitmask), `movk` onto a known constant, `add`/`sub`/`adds`/`subs`/`cmp`/`cmn`/`neg`
+  (immediate and `lsl`-shifted register; 64-bit, and 32-bit on `w` registers), `mul`/`madd`/
+  `msub`/`mneg` when one factor is a constant, `cbz`/`cbnz` (`x` or `w`), `tbz`/`tbnz`, `b`,
+  `b.<cond>` (`eq`, `ne`, and the unsigned and signed comparisons after `subs`/`cmp` and
+  `adds`/`cmn` at either width; `mi`/`pl`/`vs`/`vc` learn nothing), `nop`, loads of every
+  width (`ldr`, `ldrb`, `ldrh`, `ldrs{b,h,w}`, `ldur…`; offset, pre-/post-index,
+  `[xn, xm, lsl #k]`, `[xn, wm, uxtw #k]`, `[xn, wm, sxtw #k]`), `ret`.
+- Followed by facts on a fresh value: a 32-bit result `x` has `0 ≤ x < 2^32` and `2^32 ∣ e − x`
+  (`e` the 64-bit value); a `uxtw`/`sxtw` index the same congruence, in `[0, 2^32)` or
+  `[−2^31, 2^31)`; `lsl #k` is exact at 64 bits; `lsr #k` gives `y` with `2^k·y ≤ u < 2^k·y + 2^k`
+  (`u` the unsigned value); `asr #k` (64-bit) the same on the signed value; `ubfx #0, #w`,
+  `uxtb`/`uxth` and `and` with `2^w − 1` give `e` modulo 2^w; `ubfx` at another bit gives a value
+  in `[0, 2^w)`; `ubfiz #k, #w` gives `2^k·y` with `y` = `e` modulo 2^w; `and` with a run of ones
+  `2^j − 2^k` gives `e` modulo 2^j rounded down to a multiple of 2^k.
+- Static data (as RISC-V's I30/I32): `adrp xd, sym` with `add xd, xd, :lo12:sym` or a load
+  `[xd, :lo12:sym]`, and `adr xd, sym`, `sym` a label of a data section of the same file (`.rodata`,
+  `.data`, `.bss`, `.section …`; `.byte`/`.hword`/`.word`/`.xword`/`.ascii`/… as in the RISC-V
+  front end). A read-only symbol is readable everywhere; a writable one needs a capability from the
+  signature, written `@sym`: `borrow @counter ↦ bytes[4] ro`. With `--image`, each symbol's linked
+  address comes from the symbol table or, for assembler-local labels (`.LCPI0_0`), from the linked
+  `adrp` and `:lo12:` instructions.
+- Every other general-purpose data-processing instruction (other logical operations and masks,
+  register shifts, `sbfx`/`sxt*`, `bfi`, divide, conditional select, `ccmp`) is accepted with an
+  unknown result.
+- Stores (`str`, `strb`, `strh`, `stur…`; the same addresses as loads): inside a `rw`
+  capability, when no capability of the function has fields (the memory is not tracked, so a
+  field could not be kept). Read-only capabilities reject stores (`mem-bounds`).
+- Pairs through a capability: `ldp`/`stp` of x or w registers (offset, pre-, post-index; not
+  `ldpsw`) whose 2·8 or 2·4 bytes lie inside one held capability (`rw` for `stp`). Each word is
+  an access of its width; `ldp` gives each register an unknown value below 2^64 or 2^32. Pairs of
+  w registers through the stack are not followed (`stack-shape`).
+- Frames (audit A-7): `add`/`sub sp, sp, #imm`, accesses through `sp` (sp must be known 16-byte
+  aligned) or any register into the stack `[sp₀ − stack, sp₀)` (`stack K` of the signature), and
+  `stp`/`ldp` of x registers there (offset, pre-, post-index). An 8-byte store at a known stack
+  offset becomes a slot whose value a later 8-byte load or `ldp` gets back (saved registers,
+  spilled arguments); other stack stores forget the slots they overlap. `ldp` needs both words
+  known (it reloads saved registers). At an `inv`/`join`, registers the annotation does not type
+  and the loop does not write keep the values all incoming edges agree on (RISC-V's rule), and so
+  do the slots when the loop writes no stack.
+- Calls (audit A-8): `bl sym` and the tail call `b sym` to a function with a signature (checked in
+  the file, or `unsafe`/`extern`, assumed). The arguments, the entry constraint and the borrowed
+  and taken ranges are checked as on RISC-V; sp must be 16-byte aligned at a known offset with the
+  callee's `stack` inside ours. After the call x19–x29 and sp keep their values, the `out`
+  registers have the callee's types, every other register (x16/x17/x18 included) and the flags
+  are unknown, and only the stack slots at or above the call's sp remain. A tail call needs the
+  frame given back (x30, x19–x29, sp at their entry values). `partial` functions (loops without
+  `decreases`) may call `partial` ones. `take`/`give` without tokens: a given range must lie in a
+  taken one; what a callee takes must come from a writable range the caller took.
+- Tokens and heap units (`borrow Heap`, `take … heap`, `give … heap`): a function that borrows a
+  token or takes a heap unit holds it as an own capability. A call to a callee that borrows one
+  token, takes whole heap units and gives `rw` ranges (malloc, free) lends the token and the units
+  the call names (a unit by its base and length; free's length is the held unit's); the taken
+  units are gone after it (a later access or a second free is rejected), the given ranges are
+  held under their guard (`p ≠ 0 ⇒ …`: usable after `cbz`). A borrowed token must be held at the
+  return. Not yet: a tail call to such a callee (`b free`), giving back a unit that was
+  allocated, borrowing a heap unit.
+- Loops (audit A-9): nested or apart intervals; an `inv` sees the variables of the loops it lies
+  inside.
+- SIMD/FP data processing (audit A-11): vector registers are not typed. An instruction that
+  writes a general register (`umov`, `fmov w0, s0`, `fcvtzs`) gives it an unknown value.
+  Forms upstream's semantics does not model (vector FP arithmetic, for one) are rejected by the
+  Lean checker. Compares (`fcmp`, `fccmp`) forget the flags; every other SIMD/FP instruction
+  keeps them. Dot product (`sdot`/`udot`, vector and by-element forms; FEAT_DotProd, from
+  nocompiler's extension layer) follows the same rule; assemble with
+  `-march=armv8.2-a+dotprod` (`safe prove` does).
+- SIMD/FP loads and stores: `ldr`/`str`/`ldur`/`stur` of b/h/s/d/q registers, `ldp`/`stp` of
+  them, and `ld1`/`st1` of one to four consecutive whole registers of one arrangement
+  (`ld1 { v0.16b, v1.16b }, [x1], #32`: at the base, no write-back or a post-index by their size);
+  a load inside a held capability or the stack, a store inside a held `rw` capability or, for d
+  registers (`str d8, [sp, #-16]!`, `stp d9, d8, [sp, #16]`), the stack.
+- v8 to v15 (AAPCS64 keeps their low halves): a function may write them if it returns them as
+  they were. The checker follows which of them may have changed; a d register stored to an
+  8-byte stack slot while it still holds its entry value, and loaded back from that slot
+  (`ldr d8, [sp], #16`, `ldp d9, d8, [sp, #16]`), holds it again. Nothing is annotated: a loop
+  head counts the ones its body writes as changed. A return with one changed is rejected
+  (`ret-preserved`).
+- Not yet: capabilities with fields across calls, computed jumps (`br`),
+  `ld1`/`st1` of single lanes and the post-index by a register, `ld2`–`ld4`, vector stores to the
+  stack other than d registers, system instructions other than `svc #0`. These are rejected with the rule
+  that names them (`profile`, `stack-shape`, `mem-bounds`).
+- System calls (audit A-12): `svc #0` with x8 a known constant, under the Linux AArch64 model
+  (read 63, write 64, exit 93, exit_group 94; docs/isa/environment.md). read and write need x1
+  and x2 known, `0 ≤ x2 < 2^64` and the buffer `[x1, x1 + x2)` in a held capability (`rw` for
+  read); after them x0 is an error −e (1 ≤ e ≤ 4095) or a count 0 ≤ r ≤ min(n, 0x7ffff000), at
+  least 1 for a write of n ≥ 1 bytes, and every other register keeps its type. exit and
+  exit_group end the run (a function that ends the process needs no exit conditions there).
+  Other numbers are rejected (`syscall`).
+- A file with no instruction (contracts only) can say `#! target aarch64` (or `riscv64`).
 
 ## Files
 

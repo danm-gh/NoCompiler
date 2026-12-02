@@ -1,7 +1,8 @@
 # nocompiler
 
 Command reference for the binary analysis toolkit commands of `nocompiler`. The verification
-commands (`nocompiler safe`, `equiv`, `verify`) are in [docs/typed/](../typed/). Nothing the
+commands (`nocompiler safe`, `equiv`, `verify`, and `compile` for C, C++ and Rust source) are in
+[docs/typed/](../typed/) ([frontend.md](../typed/frontend.md) for `compile`). Nothing the
 toolkit computes is an input to a guarantee.
 
 Most analysis commands take `--json` (`nocompiler <command> --help` says which); `completions`,

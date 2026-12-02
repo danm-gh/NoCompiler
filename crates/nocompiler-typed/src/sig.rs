@@ -9,7 +9,7 @@ use crate::syntax::{
 };
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CapKind {
     Bytes {
         base: Lin,
@@ -24,7 +24,7 @@ pub enum CapKind {
     Token(String),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SigCap {
     pub guard: Formula,
     pub kind: CapKind,
@@ -250,6 +250,17 @@ pub fn resolve(s: &SSig, line: usize, names: &mut Names) -> Result<Sig, String> 
 
 /// `syms`: the data symbols' address variables, named `@sym` (I32).
 pub fn resolve_with(s: &SSig, line: usize, names: &mut Names, syms: &Scope) -> Result<Sig, String> {
+    resolve_for(s, line, names, syms, crate::target::Target::Riscv64)
+}
+
+/// `resolve_with` for the calling convention and register names of `target`.
+pub fn resolve_for(
+    s: &SSig,
+    line: usize,
+    names: &mut Names,
+    syms: &Scope,
+    target: crate::target::Target,
+) -> Result<Sig, String> {
     let mut scope = syms.clone();
     let mut src_names: BTreeMap<Var, String> = BTreeMap::new();
     let mut params = Vec::new();
@@ -267,21 +278,24 @@ pub fn resolve_with(s: &SSig, line: usize, names: &mut Names, syms: &Scope) -> R
     for r in &s.ins {
         // the calling convention fixes these at a call: `jal` writes ra, sp is the
         // caller's, x0 is 0 (review finding, I33)
-        if r.reg == Reg(0) || r.reg == Reg(1) || r.reg == Reg(2) {
+        if target.fixed_at_call(r.reg) {
             return Err(format!(
                 "'in' may not type {} (fixed by the calling convention)",
-                r.reg
+                target.reg_name(r.reg)
             ));
         }
         if ins.iter().any(|(q, _)| *q == r.reg) {
-            return Err(format!("register {} typed twice in 'in'", r.reg));
+            return Err(format!(
+                "register {} typed twice in 'in'",
+                target.reg_name(r.reg)
+            ));
         }
         let e = match &r.expr {
             Some(e) => lin(e, &scope)
                 .map_err(|m| format!("in 'in': {m} (entry-side variables must be in [...])"))?,
             None => {
-                let v = names.fresh(r.reg.name());
-                src_names.insert(v, r.reg.name().to_string());
+                let v = names.fresh(target.reg_name(r.reg));
+                src_names.insert(v, target.reg_name(r.reg).to_string());
                 params.push(v);
                 Lin::var(v)
             }
@@ -361,20 +375,23 @@ pub fn resolve_with(s: &SSig, line: usize, names: &mut Names, syms: &Scope) -> R
     let mut post = Vec::new();
     let mut outs = Vec::new();
     for r in &s.outs {
-        if r.reg == Reg(0) || r.reg == Reg(1) || r.reg == Reg(2) {
+        if target.fixed_at_call(r.reg) {
             return Err(format!(
                 "'out' may not type {} (fixed by the calling convention)",
-                r.reg
+                target.reg_name(r.reg)
             ));
         }
         if outs.iter().any(|(q, _): &(Reg, Lin)| *q == r.reg) {
-            return Err(format!("register {} typed twice in 'out'", r.reg));
+            return Err(format!(
+                "register {} typed twice in 'out'",
+                target.reg_name(r.reg)
+            ));
         }
         let e = match &r.expr {
             Some(e) => lin(e, &xscope)?,
             None => {
-                let v = names.fresh(r.reg.name());
-                src_names.insert(v, r.reg.name().to_string());
+                let v = names.fresh(target.reg_name(r.reg));
+                src_names.insert(v, target.reg_name(r.reg).to_string());
                 out_vars.push(v);
                 Lin::var(v)
             }

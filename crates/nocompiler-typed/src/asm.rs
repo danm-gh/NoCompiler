@@ -73,7 +73,7 @@ pub struct DataSym {
 }
 
 #[derive(Default)]
-struct DataCtx {
+pub(crate) struct DataCtx {
     bytes: BTreeMap<String, Vec<Option<u8>>>,
     align: BTreeMap<String, u64>,
     writable: BTreeMap<String, bool>,
@@ -81,6 +81,100 @@ struct DataCtx {
     merge: BTreeMap<String, (bool, u64)>,
     /// (name, section, offset, line)
     syms: Vec<(String, String, u64, usize)>,
+}
+
+impl DataCtx {
+    /// A label in data section `sec`, at the section's current end.
+    pub(crate) fn label(&mut self, name: &str, sec: &str, line: usize) {
+        let off = self.bytes.get(sec).map(|b| b.len() as u64).unwrap_or(0);
+        self.syms
+            .push((name.to_string(), sec.to_string(), off, line));
+    }
+
+    /// `.section NAME, "flags", @type, entsize`: records the flags; the section's name.
+    pub(crate) fn section(&mut self, args: &str) -> String {
+        let parts: Vec<&str> = args.split(',').map(|x| x.trim()).collect();
+        let section = parts.first().copied().unwrap_or("").to_string();
+        if let Some(flags) = parts.get(1) {
+            let flags = flags.trim_matches('"');
+            self.writable.insert(section.clone(), flags.contains('w'));
+            if flags.contains('M') {
+                let e = parts
+                    .get(3)
+                    .and_then(|x| x.parse::<u64>().ok())
+                    .unwrap_or(0);
+                self.merge.insert(section.clone(), (flags.contains('S'), e));
+            }
+        }
+        section
+    }
+
+    /// Alignment to `al` bytes in data section `sec`.
+    pub(crate) fn align(&mut self, sec: &str, al: u64, fill: Option<u8>) {
+        let e = self.align.entry(sec.to_string()).or_insert(1);
+        *e = (*e).max(al);
+        let buf = self.bytes.entry(sec.to_string()).or_default();
+        while (buf.len() as u64) % al != 0 {
+            buf.push(Some(fill.unwrap_or(0)));
+        }
+    }
+
+    pub(crate) fn directive(&mut self, name: &str, args: &str, sec: &str) -> Result<(), String> {
+        data_directive(name, args, sec, self)
+    }
+
+    /// The data symbols: their bytes up to the next label of the section.
+    pub(crate) fn finish(&self) -> BTreeMap<String, DataSym> {
+        let mut out = BTreeMap::new();
+        for (k, (name, sec, off, line)) in self.syms.iter().enumerate() {
+            let all = self.bytes.get(sec).cloned().unwrap_or_default();
+            let end = self.syms[k + 1..]
+                .iter()
+                .filter(|x| x.1 == *sec && x.2 > *off)
+                .map(|x| x.2)
+                .min()
+                .unwrap_or(all.len() as u64);
+            let sal = self.align.get(sec).copied().unwrap_or(1).max(1);
+            let oal = if *off == 0 {
+                sal
+            } else {
+                1u64 << off.trailing_zeros()
+            };
+            // flags, when given, decide; otherwise the name (review finding: "aw" .rodata)
+            let ro = match self.writable.get(sec) {
+                Some(w) => !w,
+                None => sec.starts_with(".rodata") || sec.starts_with(".srodata"),
+            };
+            let size = end.saturating_sub(*off);
+            // the linker deduplicates a mergeable section piece by piece: a symbol is safe only
+            // if it is exactly one fixed-size piece (review finding)
+            let unusable = match self.merge.get(sec) {
+                Some((true, _)) => {
+                    Some(format!("'{name}' is in a mergeable string section ({sec})"))
+                }
+                Some((false, e)) if *e == 0 || size != *e || off % e != 0 => Some(format!(
+                    "'{name}' is not exactly one {e}-byte piece of mergeable section {sec}"
+                )),
+                _ => None,
+            };
+            out.insert(
+                name.clone(),
+                DataSym {
+                    section: sec.clone(),
+                    offset: *off,
+                    bytes: all
+                        .get(*off as usize..end as usize)
+                        .map(|b| b.to_vec())
+                        .unwrap_or_default(),
+                    align: oal.min(sal),
+                    ro,
+                    line: *line,
+                    unusable,
+                },
+            );
+        }
+        out
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -174,8 +268,7 @@ pub fn parse(src: &str) -> R<Program> {
             if section.starts_with(".text") {
                 items.push(Item::Label(lab.to_string(), l.no));
             } else {
-                let off = dc.bytes.get(&section).map(|b| b.len() as u64).unwrap_or(0);
-                dc.syms.push((lab.to_string(), section.clone(), off, l.no));
+                dc.label(lab, &section, l.no);
             }
         }
         if let Some(a) = l.annot {
@@ -221,52 +314,7 @@ pub fn parse(src: &str) -> R<Program> {
         handle_code(l, &mut section, &mut addr, &mut items, &mut hints, &mut dc)?;
         i += 1;
     }
-    // data symbols: bytes up to the next label of the section
-    for (k, (name, sec, off, line)) in dc.syms.iter().enumerate() {
-        let all = dc.bytes.get(sec).cloned().unwrap_or_default();
-        let end = dc.syms[k + 1..]
-            .iter()
-            .filter(|x| x.1 == *sec && x.2 > *off)
-            .map(|x| x.2)
-            .min()
-            .unwrap_or(all.len() as u64);
-        let sal = dc.align.get(sec).copied().unwrap_or(1).max(1);
-        let oal = if *off == 0 {
-            sal
-        } else {
-            1u64 << off.trailing_zeros()
-        };
-        // flags, when given, decide; otherwise the name (review finding: "aw" .rodata)
-        let ro = match dc.writable.get(sec) {
-            Some(w) => !w,
-            None => sec.starts_with(".rodata") || sec.starts_with(".srodata"),
-        };
-        let size = end.saturating_sub(*off);
-        // the linker deduplicates a mergeable section piece by piece: a symbol is safe only
-        // if it is exactly one fixed-size piece (review finding)
-        let unusable = match dc.merge.get(sec) {
-            Some((true, _)) => Some(format!("'{name}' is in a mergeable string section ({sec})")),
-            Some((false, e)) if *e == 0 || size != *e || off % e != 0 => Some(format!(
-                "'{name}' is not exactly one {e}-byte piece of mergeable section {sec}"
-            )),
-            _ => None,
-        };
-        prog.data.insert(
-            name.clone(),
-            DataSym {
-                section: sec.clone(),
-                offset: *off,
-                bytes: all
-                    .get(*off as usize..end as usize)
-                    .map(|b| b.to_vec())
-                    .unwrap_or_default(),
-                align: oal.min(sal),
-                ro,
-                line: *line,
-                unusable,
-            },
-        );
-    }
+    prog.data.extend(dc.finish());
     group(prog, items)
 }
 
@@ -447,19 +495,7 @@ fn handle_code(
                 items.push(Item::Section(section.clone()));
             }
             "section" => {
-                let parts: Vec<&str> = args.split(',').map(|x| x.trim()).collect();
-                *section = parts.first().copied().unwrap_or("").to_string();
-                if let Some(flags) = parts.get(1) {
-                    let flags = flags.trim_matches('"');
-                    dc.writable.insert(section.clone(), flags.contains('w'));
-                    if flags.contains('M') {
-                        let e = parts
-                            .get(3)
-                            .and_then(|x| x.parse::<u64>().ok())
-                            .unwrap_or(0);
-                        dc.merge.insert(section.clone(), (flags.contains('S'), e));
-                    }
-                }
+                *section = dc.section(args);
                 items.push(Item::Section(section.clone()));
             }
             "p2align" | "align" | "balign" => {
@@ -496,12 +532,7 @@ fn handle_code(
                     1u64 << n.min(16)
                 };
                 if !in_text {
-                    let e = dc.align.entry(section.clone()).or_insert(1);
-                    *e = (*e).max(al);
-                    let buf = dc.bytes.entry(section.clone()).or_default();
-                    while (buf.len() as u64) % al != 0 {
-                        buf.push(Some(fill.unwrap_or(0)));
-                    }
+                    dc.align(section, al, fill);
                 }
                 if in_text {
                     let a = addr.entry(section.clone()).or_insert(0);

@@ -269,6 +269,119 @@ theorem prog_meets (T : TokEnv) :
     Ok(())
 }
 
+/// The AArch64 certificate path: the record of an AArch64 file (`a64::export`, with its `def
+/// code`) gets, per function, the per-point kernel theorems over `fnc_<f>` (the same logging
+/// and tables as RISC-V) and `meets_<f>` from `A64.Fn.check_sound`, in place of RISC-V's
+/// whole-program theorem.
+pub fn generate_a64(lean_dir: &Path, input: &str) -> Result<String, String> {
+    let input = input.split_once("\n#eval").map_or(input, |(base, _)| base);
+    if !input
+        .lines()
+        .any(|line| line.starts_with("def code : Code"))
+    {
+        return Err("certgen: no linked code definition".into());
+    }
+    let funcs = functions(input)?;
+    let output =
+        evaluate(lean_dir, &logging_module(input, &funcs)).map_err(|e| format!("certgen: {e}"))?;
+    let tables = read_tables(&output, &funcs);
+    let mut module = input.to_string();
+    module.push('\n');
+    // a program with calls (`def prog`, callee first): the functions with calls get their
+    // theorem from the program's (`Prog.meets_of_mem`) over the certificate records
+    let prog: Option<Vec<String>> = input.lines().find_map(|l| {
+        let r = l
+            .strip_prefix("def prog : List Fn := [")?
+            .strip_suffix(']')?;
+        Some(
+            r.split(", ")
+                .filter(|n| !n.is_empty())
+                .map(|n| n.trim_start_matches("fn_").to_string())
+                .collect(),
+        )
+    });
+    let with_calls = |f: &str| {
+        let head = format!("def fn_{f} : Fn where");
+        input
+            .split(&head)
+            .nth(1)
+            .and_then(|rest| rest.split("\n\n").next())
+            .is_some_and(|body| body.contains("\n  callees := ["))
+    };
+    let mut called: Vec<String> = Vec::new();
+    for ((function, size), tables) in funcs.into_iter().zip(tables) {
+        write_function(&mut module, function, size, &tables);
+        if with_calls(function) {
+            called.push(function.to_string());
+            continue;
+        }
+        // a `partial` signature (`isPartial := true` in its `sig_` line)
+        let partial = input.lines().any(|l| {
+            l.starts_with(&format!("def sig_{function} : Sig :="))
+                && l.contains("isPartial := true")
+        });
+        if partial {
+            let _ = write!(
+                module,
+                r#"
+theorem meets_{function} (T : TokEnv) :
+    MeetsFP code [(fnc_{function}.entry, 4 * fnc_{function}.size)] fnc_{function}.entry T fnc_{function}.sig :=
+  Fn.check_soundP0 fnc_{function} code T chk_{function}
+
+#print axioms meets_{function}
+"#
+            );
+            continue;
+        }
+        let _ = write!(
+            module,
+            r#"
+theorem meets_{function} (T : TokEnv) :
+    Meets code [(fnc_{function}.entry, 4 * fnc_{function}.size)] fnc_{function}.entry T fnc_{function}.sig :=
+  Fn.check_sound fnc_{function} code T chk_{function}
+
+#print axioms meets_{function}
+"#
+        );
+    }
+    if let Some(prog) = prog.filter(|_| !called.is_empty()) {
+        let names: Vec<String> = prog.iter().map(|f| format!("fnc_{f}")).collect();
+        let chks: Vec<String> = prog.iter().map(|f| format!("chk_{f}")).collect();
+        let ext = !input.contains("def ext : Lib := []");
+        let (hyp, arg) = if ext {
+            (" (hE : Lib.Ok code T ext)", "hE")
+        } else {
+            ("", "(Lib.ok_nil code T)")
+        };
+        let _ = write!(
+            module,
+            r#"
+def progc : List Fn := [{}]
+
+set_option maxRecDepth 100000 in
+theorem progc_checked : Prog.check code ext progc = true := by
+  simp only [progc, Prog.check, {}, Bool.true_and]
+  decide +kernel
+"#,
+            names.join(", "),
+            chks.join(", ")
+        );
+        for function in called.iter().filter(|f| prog.contains(f)) {
+            let _ = write!(
+                module,
+                r#"
+theorem meets_{function} (T : TokEnv){hyp} :
+    ∃ D, MeetsFA code D fnc_{function}.entry T fnc_{function}.sig :=
+  Prog.meets_of_mem progc_checked {arg} (by simp [progc])
+
+#print axioms meets_{function}
+"#
+            );
+        }
+    }
+    Ok(module)
+}
+
 pub fn generate(lean_dir: &Path, input: &str) -> Result<String, String> {
     let input = input.split_once("\n#eval").map_or(input, |(base, _)| base);
     if !input

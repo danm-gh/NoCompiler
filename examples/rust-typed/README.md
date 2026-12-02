@@ -40,8 +40,9 @@ work.
 
 ## Compiler-driven annotation with Cargo
 
-The Rust binary in `crates/cargo-nocompiler` captures argument and return layouts during compilation,
-generates entry contracts, and checks the resulting linked RV64 ELF.
+`nocompiler compile --bin` builds a Cargo binary, captures argument and return layouts during
+compilation, generates entry contracts, and checks the resulting linked RV64 ELF. It runs the
+source frontend in `crates/cargo-nocompiler`, so both binaries must be built.
 It supports a selected binary and named functions or compiled instances.
 Supported inputs include integers passed in one register, thin raw pointers,
 references to integers and integer arrays, and slices of those element types.
@@ -51,20 +52,27 @@ The subcommand can generate invariants for constant-stride slice loops and
 frame annotations for fixed RV64 stack frames with direct stack accesses.
 
 With the checker and Lean library built as above, install the pinned compiler
-and make `llvm-symbolizer` available on your PATH. Then register the subcommand:
+and make `llvm-symbolizer` available on your PATH. Then build the command:
 
 ```sh
 rustup toolchain install nightly-2026-09-17 --component rustc-dev,llvm-tools
 rustup target add --toolchain nightly-2026-09-17 riscv64imac-unknown-none-elf
-cargo build --release -p cargo-nocompiler -p nocompiler-typed
+cargo build --release -p cargo-nocompiler -p nocompiler-cli
 export PATH="$PWD/target/release:$PATH"
 
-cargo nocompiler check \
+nocompiler compile \
     --manifest-path examples/rust-typed/fixtures/buffer_ops/Cargo.toml \
     --bin buffer_ops \
     --function buffer_ops::read_at \
-    --function buffer_ops::copy_byte
+    --function buffer_ops::copy_byte \
+    -o /tmp/buffer_ops --prove
 ```
+
+Without `--prove` the command stops after the type check, which takes seconds.
+`cargo nocompiler check` with the same flags (and `--artifacts DIR` for the directory) is
+the Cargo spelling of `nocompiler compile --bin ... --prove`; see
+[docs/typed/frontend.md](../../docs/typed/frontend.md) for the output directory, the
+stdout format and the differences of the alias.
 
 The subcommand uses a release verification build. It disables compressed
 instructions, linker relaxation, and LTO for the selected binary. It enables
@@ -74,16 +82,16 @@ calling convention, including by removing arguments. Proofs refer to the
 `verified.elf` emitted by this build, identified by SHA-256 in the report.
 
 The frontend and annotation passes use Rust and share the RV64 parser and
-control-flow analysis with `nocompiler-typed`. Rust collects certificates
+control-flow analysis with `nocompiler-typed`. With `--prove`, Rust collects certificates
 from Lean and invokes the kernel check. Outside a repository checkout, provide the built
 Lean library via `--lean-dir` or `NOCOMPILER_LEAN_DIR`. Use `--checker` if
-the `nocompiler-typed` binary is installed in a different directory.
+the checker is installed in a different directory.
 
-The printed artifact directory contains `abi.tsv`, `contracts.json`, `contracts.s`,
-`report.json`, and the checker's ledger and Lean files when the functions
-reach that stage. The command returns 0 when every selected function is
-proved, 1 for verification failures or unsupported selections, and 2 for
-build or tool invocation errors. Generated contracts describe assumptions at
+The output directory (`-o DIR`) contains `verified.elf`, `annotated.s`, `abi.tsv`,
+`contracts.json`, `contracts.s`, `report.json`, and the checker's ledger and, with
+`--prove`, its Lean files when the functions reach that stage. The command returns 0 when
+every selected function is checked (with `--prove`: proved), 1 for verification failures or
+unsupported selections, 2 for bad usage, and 3 for build or tool errors. Generated contracts describe assumptions at
 function entry, including the caller's buffer permissions.
 
 For a public entry, review the exact generated signature in

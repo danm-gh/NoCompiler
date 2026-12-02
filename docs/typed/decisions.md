@@ -357,6 +357,319 @@ comments can cite them.
   would refuse to bind; the register still matches by entailment. No proof changed (the proofs
   are for any `θ`).
 
+## AArch64 (branch `support-arm`)
+
+Decisions of the AArch64 port, numbered A64-1, A64-2, … so code comments can cite them. The
+goal they are judged by: memory safety and functional equivalence for production AArch64
+firmware binaries, with the same developer experience as RISC-V.
+
+### Semantics and trusted base
+
+- **A64-1 The ISA semantics are vendored, unmodified.** Candidates (2026-12-01):
+  google-deepmind/code-verification `arm64-semantics` (Lean v4.35.0 as here, no dependencies,
+  SIMD/FP, ldp/stp, every addressing mode, atomics, a kernel-checked decode/encode round trip and
+  differential tests against LLVM, Unicorn and Sail), leanprover/LNSym (heavy dependencies,
+  coverage centred on crypto kernels), sail-arm-lean (backend unfinished), a hand-written
+  semantics (does not scale to firmware). Taken: the first. Of the ways to use it, a lake
+  `require` breaks the repository's no-dependency rule and the offline build; vendoring only the
+  ISA layer keeps the trusted base auditable in the repository and keeps upstream's Linux syscall
+  model out of it (unsuitable for firmware). The six files `Arm64/Trusted/ISA/{Syntax,Decode,
+  Memory,State,Float,Eval}.lean` are copied at a pinned commit under upstream's module names, so a
+  later switch to `require` changes no import; `scripts/arm64/check-vendor.sh` checks they are
+  byte-identical. The layer builds in about 10 s. Upstream's `Semantics.lean` (its `Step`, which
+  imports the syscall model) is not vendored; the step relation is nocompiler's (A64-3, A64-T3).
+- **A64-2 Upstream decoding gaps are not patched.** The decode differential test (A64-T2) found
+  valid encodings upstream does not decode (non-canonical logical immediates, CONSTRAINED
+  UNPREDICTABLE write-back overlaps, byte register-index loads with S=1, `smulh` with Ra ≠ 31,
+  PAC and unprivileged loads). They cost completeness only: a word that does not decode has no
+  `A64.Step`, so no theorem is produced for code containing it. clang does not emit them. It also
+  found two unallocated AdvSIMD encodings upstream decodes as `simdImmShift` (`6f00fc90`: modified
+  immediate with op=1, cmode=1111, o2=1; `6f10ed00`: shift by immediate, opcode 11101). Since
+  A64-16 gives SIMD steps, `access` is `.none` for exactly those shapes, so a theorem never rests
+  on upstream executing an encoding the hardware treats as undefined.
+- **A64-3 The step relation goes through `access`.** `A64.InstrOk` is defined by
+  `access : Instr → State → Access` (none, pure, read of `[a, a+n)`, write of `[a, a+n)`).
+  The first definition matched on more than 100 constructors with a `False` default; neither
+  `split` nor `cases` on it finished within the heartbeat limit, and the call rule needs
+  monotonicity in the permission (`InstrOk.mono`). Through `access` that is four cases. The
+  value at every instruction was unchanged (the existing proofs passed untouched). Each
+  extension of the profile is a new `access` line, listed in docs/isa/trust.md with its reason.
+- **A64-4 Memory has hardware permissions.** Upstream's memory faults on an access without
+  permission. The meaning of a signature therefore assumes the capabilities' and the stack's
+  bytes are mapped readable/writable (`Mapped`, an environment assumption RISC-V does not need);
+  the proof-side permission `Perm` is RISC-V's. Upstream's `write8` changes no permission and
+  only clears lazy-free marks (`MemMono`), so stores keep what was mapped.
+- **A64-5 Calling convention: Linux AAPCS64.** Arguments x0–x7, results x0–x1; preserved
+  x19–x29, sp and the low 64 bits of v8–v15; return to the entry x30. x16/x17 (veneers) and x18
+  (a temporary on Linux, a platform register elsewhere) are not preserved: a callee may clobber
+  them, a caller may not rely on them. The results say nothing about x18 on Android, Fuchsia,
+  Windows or Darwin.
+
+### The type system on AArch64
+
+- **A64-6 One core, ISA-specific machines.** `NoCompiler/Core/Reach.lean` (`Reach`, `Exec`,
+  `ReachP`, `ExecP`, composition, the rank rule `Reach.wf`, `lift`, `cycle`) and
+  `Core/Rank.lean` (ranks from loops and measures) are written over an abstract step relation;
+  AArch64 instantiates them. The typed layer is reused as is: `Typed.Lang` (IExpr, Constr, Cap,
+  Sig), `STy.ent` and its certificate checking, the capability, separation and pool definitions
+  of `Typed.Sem`, the `HasInt` lemmas. AArch64 registers map into `Reg = Fin 32` as x0–x30 ↦
+  0–30 and sp ↦ 31; xzr is not a location and has no number. RISC-V is not moved onto Core in this PR (A64-22)
+  (its proofs are 13k lines). Inventory (2026-12-02): about 700 lines are duplicated with a
+  clear way to share them (signature meaning parameterised by register and byte reads, the
+  `entryVal` lemmas, the machine-free capability lemmas of `Ret`, the whole-program theorem, the
+  adequacy theorems), about 1500 counting the harder ones (ranks, edge checks, the main theorem's
+  skeleton). Planned order: machine-free lemmas into `Typed`, adequacy into Core, RISC-V's
+  `Reach`/`Exec` as a Core instance, then signatures, entry, ranks.
+- **A64-7 Flags are a relation in the type.** `subs`/`adds`/`cmp`/`cmn` record that NZCV is the
+  comparison of two expressions (at width 32 or 64); `b.cond`, `csel`/`csinc` use it. The
+  unsigned and signed conditions introduce representatives (fresh x, x+1) and are proved from
+  upstream's `AddWithCarry`. `mi`/`pl`/`vs`/`vc` learn nothing.
+- **A64-8 Rules come in two tiers.** Each instruction class has an exact rule where the value is
+  linear (constants, add/sub, shifts and bitfield moves, masks, multiplication by a constant,
+  `mvn`) and a sound default otherwise (an unknown word, flags unknown). Only what makes safety
+  unprovable is rejected: an access outside the capabilities and the stack, a bad sp update, an
+  instruction outside the profile. Rules are added per class and checked on several clang
+  outputs, never shaped to one example. The Rust checker never computes a stronger type than the
+  Lean rule (Lean's edge checks would fail), and numbers fresh variables as Lean's `freshAt`.
+- **A64-9 Loops.** The default is natural loops (as RISC-V's I36): the record carries an order τ,
+  loops are τ-intervals, a back edge does not go up in τ, ranks are lists compared
+  lexicographically (one component per loop: before, inside with the measure, after; then the
+  position), which handles nesting. `--loops interval` keeps address intervals. Natural loops
+  became the default because clang's layout (back edges into return blocks) broke the address
+  rule in six musl functions.
+- **A64-10 Contradictory incoming types.** A path whose type entails false (eight unrolled
+  alignment steps that cannot all fail) weakened the join it entered: its stores could not be
+  told from stack stores, so the join lost the callee-saved slots. The Rust join and inheritance
+  ignore such inputs, and Lean's `edgeOk` accepts an edge whose type entails `false`
+  (`edgeOk0 || ent S .ff`; sound because `Holds` then gives `False`). Dropping the edges
+  altogether was tried first and was cheaper, but the random Rust/Lean agreement test found a
+  contradiction Lean's search cannot refute (`cmp` of two constants through 2^64
+  representatives), so the edges stay.
+- **A64-11 Stores and fields.** A store must lie in a held exclusive capability (or a known stack
+  slot). The memory values are not followed, so a function holding a capability with fields
+  cannot store (profile): a store into a field's bytes could invalidate it. `MemOk` (what was
+  readable/writable stays so, capabilities stay valid) replaced "memory is the entry memory".
+- **A64-12 Frames.** The type has 8-byte and 4-byte stack slots at sp₀ + c. sp may be written by
+  `add`/`sub sp, sp, #imm`; an sp-based access needs `16 ∣ sp` entailed (upstream's alignment
+  check); `stp`/`ldp` of x registers address the stack. `inv` can type slots (`[sp + c]: τ`,
+  `[sp + c, 4]: τ`) for -O0 loops. A store through a register other than sp inside a loop is
+  taken to be a capability store when slots are inherited; a store that does hit the stack fails
+  the back edge's check.
+- **A64-13 Calls assume `MeetsF` of the callee.** RISC-V's call rule uses a frame lemma for every
+  `Step`. For AArch64 this needed a case split over every upstream constructor, which ran past
+  the heartbeat limit, so the checker instead proves the stronger `MeetsF` (`Meets` plus: bytes
+  outside the write permission unchanged, permissions monotone) and callees are assumed to meet
+  it (`Lib.Ok` for externals). The adequacy work later proved the whole-step frame
+  (`Adequacy.step_frame`, by splitting on `access` first), so the RISC-V style is now available.
+  Calls check the callee's pre, borrows, `stack_g ≤ stack_f + (sp − sp₀)` with 16 ∣ sp, and keep
+  x19–x29, sp and the slots at or above the call's sp.
+- **A64-14 take/give without tokens.** There are no token capabilities (Heap) on AArch64 yet, so
+  a range given back can only lie inside a range taken: the caller already holds it. A callee's
+  take is checked like a borrow; give adds nothing to the caller's type; a function's own gives
+  are checked on return (each inside one take, writable only from an rw take, two from the same
+  take disjoint unless both read-only). Tokens need the capability list in `Ty` and a per-point
+  footprint in `Holds`, and are future work.
+- **A64-15 Indirect branches, as RISC-V.** `blr` is accepted when the register's value is one of
+  a list of known function entries (taken by `adrp`/`add :lo12:`); computed jumps (`br`, jump
+  tables) are outside the profile (`-fno-jump-tables`).
+- **A64-16 Static data.** `adrp` and `adr` give constants (the instruction's address is known);
+  `:lo12:` is a decoded immediate. Data is reached through signature borrows with `ℓ = address`
+  in `pre` (RISC-V's I30/I32). Links use `ld.lld --no-relax`: otherwise ld.lld rewrites `adrp` +
+  `add :lo12:` into `nop` + `adr` and the image no longer matches the checked text. Local labels
+  missing from the symbol table are found by decoding the linked `adrp`/`:lo12:` pair (untrusted;
+  Lean checks the constants).
+- **A64-17 SIMD/FP (audit A-11).** Hand-written NEON is allowed for the end-to-end optimisation
+  work. Vector registers are not typed.
+  - Data processing: the classes listed in docs/isa/trust.md are `pure` in `access`; the rule
+    `simdSuccs` gives the general register an instruction may write an unknown word, marks a
+    written one of v8–v15 (below), and keeps the flags unless the instruction is
+    `fcmp`/`fccmp`. Forgetting all flags at every SIMD instruction lost loop conditions in
+    clang's `subs; add v…; b.ne`, so "keeps the flags" is proved per constructor.
+  - Soundness is proved without computing values: structure-following tactics show, for each
+    constructor, the step's effect (only the named registers change, pc advances) and that it
+    faults either on every state or on none, so one kernel evaluation at the empty state decides
+    that it runs. `bv_decide` was avoided: it adds an axiom, and the axiom check in
+    `TypedTests/A64Adequacy.lean` rejects it. Crypto instructions are left out.
+  - Loads and stores: `ldr`/`str`/`ldur`/`stur` of b, h, s, d, q, `ldp`/`stp` of s, d, q, and
+    `ld1`/`st1` of one to four whole registers (no write-back, or post-index by their size or by a
+    register; the Rust side reads the immediate post-index). A load reads inside a capability or
+    the stack; a store writes inside an exclusive capability or, for d registers by `str`/`stp`,
+    an 8-byte stack slot. Other vector stores to the stack are not followed (the type has no
+    16-byte slots).
+  - v8–v15. The type has `vdirty`, the ones among v8–v15 whose low half may differ from its
+    entry value; the return needs it empty, an edge needs the target's to include the source's,
+    a call keeps it (the callee preserves them). The function's record may name a variable for
+    the entry low half of each (`Fn.vVar`, protected like the kept registers' variables, and
+    given its value by the entry valuation). Saving is an ordinary 8-byte slot holding that
+    variable: a `str d_i`/`stp` to the stack of an unmarked v_i stores it (`vSaved`, `dStore`); a
+    `ldr d_i`/`ldp` from a slot whose value is entailed equal to the variable unmarks v_i
+    (`vBack`, `vLoad`); any other write marks it. This reuses everything slots already have
+    (overlapping stores, calls keeping slots above sp, edges, inheritance at annotated points),
+    needs no annotation, and leaves existing records unchanged (an empty `vVar` and `vdirty`
+    mean what the earlier rule meant: v8–v15 are never written). Checked on clang -O3 output
+    that holds 24 or 26 coefficient vectors in registers (`o3_neon_save`: `str d8, [sp, #-16]!`,
+    `str d10, [sp, #-32]!` with `stp d9, d8, [sp, #16]`; proved in 21.5 s / 3.9 GB and
+    23.9 s / 4.3 GB).
+- **A64-18 Record size.** The Rust checker drops, at unannotated points, registers and facts the
+  rest of the function does not use (`needs`/`forget`); Lean's checks still pass because the type
+  is only weaker. Each point is its own kernel-checked theorem (`chk_f_k`, combined by
+  `Fn.check_of_parts_n`), so no single declaration holds the whole function; the record
+  definitions alone get `maxHeartbeats 0` and a larger `maxRecDepth` (elaborating the literal,
+  not proof search). Measurements on straight-line code (`ldr x10, [x0, #8i]; add x9, x9, x10`
+  N times, `--certs`, 16 GB scope, no swap):
+
+  | N (points) | before `forget` | after |
+  | --- | --- | --- |
+  | 32 (65) | 44.5 s, 1.33 GB | 7.7 s, 0.85 GB |
+  | 96 (195) | 11 min 53 s, 4.85 GB | 25.6 s, 1.68 GB |
+
+  Before, each point carried every earlier load's facts (O(N²) in total); after, about 0.13 s per
+  point. Search mode without certificates on 32 loads took 31.5 s and 6.09 GB. Large functions
+  should use `--certs`: one -O0 point (o0_isum, a bound under `ldrsw`, a `cset` disjunction and a
+  `tbnz` fact) takes 10.5 GB in search mode and the whole function 1.0 GB with certificates.
+  `forget` also drops a case split (`or` fact) on a dead value whose other facts only bound
+  it: `cset` leaves one per use, and eight in a row in musl memchr made every later entailment
+  split 2^8 ways (two points over 12 GB); with them dropped memchr proves in 298.7 s
+  (docs/typed/musl-trial-a64.md).
+- **A64-19 Extern declarations must match their bodies.** A caller's theorem assumes its
+  externals meet their declarations (`Lib.Ok`), so a declaration weaker than the body's real
+  behaviour makes the theorem rest on a false hypothesis. The execution tester found one in the
+  musl corpus: `__stpncpy` declared `stack 0` while its body uses 16 bytes (fixed: `stack 16`, the
+  caller `stack 32`), and three `int(n)` declarations whose bodies need `u64(n)`. A multi-file
+  `safe link` that compares declarations with signatures would catch this mechanically.
+- **A64-20 Developer experience is shared.** Same subcommands and flags (`safe check|prove|link`,
+  `--certs`, `--object`, `--export-json`, `--loops`), same annotation grammar (only register names
+  differ), same rule names in errors, the same corpus format (`tests/typed/corpus/a64/`), the same
+  Lean record shape and theorem names in the `NoCompiler.A64` namespace. The target comes from
+  `--target`, the ELF `e_machine`, a `#! target aarch64` line, or the file's mnemonics.
+- **A64-21 Dot product (`SDOT`/`UDOT`, FEAT_DotProd).** int8 kernels on Cortex-A55/A76-class
+  cores use it; upstream does not have it. The exec worker added it as nocompiler's extension
+  layer (docs/isa/a64-extensions.md: decoded only where upstream decodes nothing, a second
+  `Step` constructor, checked against QEMU and LLVM). The checker's rule is A64-17's default
+  for data processing: the result register is not typed (marked if one of v8–v15), nothing
+  else changes. The only trusted change is `extAccess` (`.dot` is `pure`). `Fn.instr` takes the
+  extension's decoding where upstream's is `none`; the proof is one lemma (`ext_sound`) and the
+  `Step.ext` case of the two point theorems. Rust needed nothing new: its SIMD parser already
+  reads `sdot`/`udot` as a data-processing instruction with its destination. AArch64 files are
+  assembled with `-march=armv8.2-a+dotprod` (LLVM 15 has no directive for it). Corpus:
+  `o3_dotprod` (clang -O3 -march=armv8.2-a+dotprod -mcpu=cortex-a55 of `vdotq_s32` and
+  `vdotq_lane_u32` kernels; clang turns the lane form into `dup` + the vector form),
+  `o3_dotprod_lane` (hand-edited to the by-element form), `neg_dotprod_short`,
+  `neg_dotprod_v8`; Lean audit `TypedTests/A64AuditDot.lean`.
+- **A64-22 RISC-V stays off Core for now (user decision, 2026-12-02).** The AArch64 and
+  RISC-V proofs stay parallel: AArch64 instantiates `Core` (A64-6), RISC-V keeps its own
+  `Reach`/`Exec`/`Spec` and typed soundness proofs. Reason: the RISC-V side works and is tested,
+  and moving it touches about 13k lines of RISC-V proofs, so it is kept out of the AArch64 PR
+  (`support-arm`) and done later as a separate PR. The inventory for it is the exec worker's
+  (audit addendum 5 (a), 2026-12-02, in that worker's work log, which is not in the repository;
+  the numbers are repeated here): Core 367 lines /
+  21 theorems; 29 theorems with the same name on both sides; about 700 duplicated lines with a
+  clear way to share them (signature meaning, entry valuation, machine-free capability lemmas,
+  the whole-program theorem, adequacy), about 1500 with the harder ones (ranks, edge checks,
+  the main theorem's skeleton); the proposed order is the one in A64-6.
+- **A64-23 Tokens and heap units across calls (own capabilities).** A function's capabilities are
+  split in two. The static ones (byte ranges that are not heap units) are fixed for the whole run,
+  as before (`Fn.caps`). The others (borrowed tokens, taken heap units, and the ranges a callee
+  gives) are the type's own capabilities (`Ty.own`); a call may take them away or add new ones.
+  Their meaning depends on token footprints that change at calls, so the invariant states them
+  under some current footprint `F` (`OwnOk`). `OwnOk` requires that they are valid, apart from
+  each other and from the static ones, inside the run's permission and outside the stack, inside
+  the function's pool, have no fields, and are exclusive. Heap units that stay outside the pool
+  remain units (Q5).
+  - Call rule (`tokCallAt`, beside `callAtS`). The callee borrows at most one unguarded token,
+    takes unguarded `rw` heap units without fields, and gives `rw` ranges without fields; it may
+    give heap units only with `Heap` borrowed. Each clause is lent from a distinct own capability:
+    a token by name, a unit by entailed base and length (`tokLend`). A borrowed token must be the
+    only own capability of its kind. The callee may change that token's footprint, so a second
+    copy could no longer be shown apart from the first.
+  - After the call, the taken units are gone. The given ranges are own capabilities with new
+    identities above every held one (`nextId`), renamed as `out` variables are. Under the
+    footprint after the call (the callee's for the borrowed token, the old one for every other
+    token), the kept ones are unchanged, and every new byte lies in the lent ones
+    (`CallOwn.lean`, `tok_own`).
+  - A parameter that only a taken heap unit's length names (`free [p, n]`) takes the held unit's
+    length (`unitArg`, untrusted).
+  - Edges compare own capabilities as RISC-V does (`capSub`): same identity, the footprint inside
+    and validity implied, so the record need not repeat the rule's expressions syntactically.
+  - At the return, a borrowed token must be held again.
+  - Not yet: a tail call to such a callee, giving back an own unit (malloc wrappers; `giveFrom`
+    takes only static takes), and borrowing a heap unit. Rejected: modelling the full RISC-V
+    capability list in `Ty`. The static/own split keeps every proof about static capabilities as
+    it was.
+  - No trusted file changed: `Sig.Pre`/`Sig.Post` and the token meanings are Typed/Sem.lean's.
+  - Corpus: `o1_heap` (malloc, two stores, free; proved), `neg_heap_uaf` (mem-bounds),
+    `neg_heap_double` and `neg_heap_null` (call-cap).
+- **A64-24 System calls: a generic contract, Linux AArch64 its first instance (user decision,
+  2026-12-02).** The rule for `svc #0` is written against a contract, not against Linux.
+  - The contract (`SysContract`, `lean/NoCompiler/A64/Env.lean`) lists calls by number in x8.
+    Each call (`SysCall`) gives the buffer it reads or writes (pointer and length registers),
+    a constraint on the result in x0 (over the result and the length), and whether it ends the
+    process. The handler is a relation that must keep to the calls (`sound`) and answer every
+    call (`total`).
+  - A returning call may change x0 and the bytes of a buffer it writes. It changes nothing else
+    the proofs read (the other general registers, sp, vector registers, flags, memory
+    permissions) and continues at pc + 4 (`SysCall.Allowed`).
+  - The machine takes `svc #0` by `Step.svc` under `sysEnv`, the buffer's bytes in the
+    permission (`SysContract.Ok`). The checker rule (`Fn.svcOk K`) and its proof (`svc_sound`)
+    take any contract. A firmware contract (another kernel, a hypervisor or secure-monitor call
+    table) is a second `SysContract` and a one-line change of `sysEnv`.
+  - Options considered: the machine's step relation taking the contract as a parameter
+    (rejected for now: every `Step c P` in the proofs would carry it, with no second instance
+    yet); the handler as upstream's `State → State` function (rejected: a kernel's results are a
+    relation, the count a write accepts is the kernel's choice).
+  - The first instance is the Linux AArch64 user-space model (`linux`), ported from RISC-V's
+    `Env.lean`, its `ecall` rule and `syscall_sig` in `sig.rs`. It has the asm-generic numbers:
+    read 63, write 64, exit 93, exit_group 94. The number is in x8, the arguments in x0–x5, the
+    result in x0. read and write have the RISC-V result relation (decision I31). No event trace
+    is kept (upstream's state has one; the results say nothing about I/O contents).
+  - Scope: `svc #0` only, with x8 a known constant. Anything else is rejected (`syscall`, or
+    `profile` for `svc #imm` with imm ≠ 0). A buffer gets the capability checks of a call: x1
+    and x2 known, `0 ≤ n < 2^64`, `[b, b + n)` in a held capability, `rw` for read. read needs no
+    capability with fields to be held, since its bytes are new.
+  - Exits: `Spec.Done` has an exit branch, as RISC-V's `onExit` (a typed signature promises
+    nothing more, I9). `InD` needs the process running, so an exited state is final. A caller
+    passes a callee's exit on as its own (`AfterCall ∨ Exited`). The Rust checker gives an
+    `svc` that a `mov x8, #93|#94` in the same straight-line run makes an exit no successor in
+    the control-flow structure, so code after musl's `_Exit` needs no loop invariant.
+  - Adequacy: the machine's handler must keep to the contract (`Adequacy.HandlerOk`). That is
+    the assumption about the kernel, recorded in docs/isa/trust.md and environment.md.
+  - Corpus: `o2_syscall` (musl's `__syscall3` wrappers for write and read, a write loop that
+    terminates because a write of n ≥ 1 bytes accepts at least one, and musl's `_Exit`; all four
+    proved), `neg_syscall_overrun`, `neg_syscall_ro` (mem-bounds), `neg_syscall_number`,
+    `neg_syscall_x8` (syscall).
+
+### Testing and adequacy
+
+- **A64-T1 Execution tester (`tests/a64_exec.rs`).** Accepted functions run on upstream's
+  evaluator, the semantics the theorems are about, through `lake exe a64exec`
+  (`lean/A64Exec.lean`, a line protocol; one native process per file, about 6.5 µs per step).
+  Each step is checked to be an `A64.Step c P` step (status, `instrAt`, `InstrOk` by `decide`,
+  `exec`), inside the code domain, with up to 100 000 steps (10 000 for `partial`). Inputs are
+  sampled as RISC-V's `exec.rs` does. Callees declared by signature only are played by the test
+  against their contract (pre-conditions, lent ranges allowed, scratch writes, clobbered
+  registers, a post-satisfying `out`), since that is all a caller's theorem assumes. Outside the
+  permission, data sections are mapped with their hardware permission but are not in `P`.
+  Mutated signatures (one byte short, rw made ro, 16 bytes less stack, `out` off by one) of
+  accepted functions model a checker with one rule loosened; the tester must catch at least half
+  of each kind (2026-12-02: short 56 of 64, ro 13 of 15, stack 12 of 12, out 7 of 7; the short
+  misses do not read the last byte). A separate test links bodies from other corpus files with
+  their callers (A64-19).
+- **A64-T2 Decoder differential test (`tests/a64_decode.rs`).** Three readings of every corpus
+  word (upstream `decode` printed in LLVM's base syntax by `A64Exec/Print.lean`, `nocompiler-arch`,
+  and LLVM) are compared by re-encoding each with `llvm-mc`, which avoids normalising alias and
+  spelling differences, then the same on 1–4-bit variants of each word with LLVM's disassembler as
+  the validity oracle. Findings are A64-2 and errors of `nocompiler-arch` (untrusted; used by the
+  IR lifter and listings), which are listed in the test's `KNOWN`.
+- **A64-T3 Adequacy (`lean/NoCompiler/A64/Adequacy.lean`).** Options: vendor upstream's
+  `Semantics.lean` (brings the Linux syscall model into the trusted base), say nothing, or restate
+  upstream's machine without hooks (`fetchMem`, `HwStep`) and prove it equal to upstream's
+  `Arm64.Step` against a pinned upstream checkout (`scripts/arm64/upstream-step/check.sh`, outside
+  the build). Taken: the last. For every SVC handler, `Exec.hw_safe`, `Exec.hw_final`,
+  `Exec.hw_terminates` and `VerifiedImg.hw` carry a function's result to the machine that fetches
+  from memory, under `Code.LoadedA`. Upstream's hooks (`externs`/`overrides`) and process loading
+  are out of scope; the loader's promises stay hypotheses (`Code.LoadedA`, `Entry`, `Mapped`,
+  `Protected`).
+
 ## Proposals (not adopted: the default checker does not use them)
 
 - **P1 Natural loops instead of address intervals** (adopted as I36, 2026-11-23, user; docs/Tab 1.md decision 11, docs/健全性の証明.md S2 and Theorem C) (from the musl trial, docs/typed/musl-trial.md

@@ -300,6 +300,9 @@ pub struct SInv {
     pub is_loop: bool,
     pub vars: Vec<String>,
     pub regs: Vec<SRegTy>,
+    /// `[sp + c]: τ` (AArch64): the 8-byte stack word at the point's `sp` plus `c`;
+    /// `[sp + c, 4]: τ` the 4-byte one (its value modulo 2^32).
+    pub slots: Vec<(i128, u8, SRegTy)>,
     pub wher: Vec<SFormula>,
     pub decreases: Option<SLin>,
 }
@@ -334,6 +337,7 @@ const KEYWORDS: &[&str] = &[
 struct P<'a> {
     t: &'a [Tok],
     i: usize,
+    target: crate::target::Target,
 }
 
 type R<T> = Result<T, String>;
@@ -565,8 +569,16 @@ impl<'a> P<'a> {
             Some(Tok::Ident(s)) => s.clone(),
             _ => return Err(format!("expected a register, found {}", self.here())),
         };
-        let reg = Reg::parse(&name).ok_or_else(|| format!("'{name}' is not a register"))?;
+        let reg = self
+            .target
+            .parse_reg(&name)
+            .ok_or_else(|| format!("'{name}' is not a register"))?;
         self.i += 1;
+        self.ty_after(reg)
+    }
+
+    /// `: τ` after a register or a stack slot.
+    fn ty_after(&mut self, reg: Reg) -> R<SRegTy> {
         self.expect_p(":")?;
         let ty = self.ident()?;
         let (expr, range) = match ty.as_str() {
@@ -809,11 +821,64 @@ impl<'a> P<'a> {
             is_loop,
             vars,
             regs: vec![],
+            slots: vec![],
             wher: vec![],
             decreases: None,
         };
-        if matches!(self.peek(), Some(Tok::Ident(s)) if Reg::parse(s).is_some()) {
-            inv.regs = self.list(|p| p.regty())?;
+        let starts = |p: &Self| {
+            matches!(p.peek(), Some(Tok::Ident(s)) if p.target.parse_reg(s).is_some())
+                || matches!(p.peek(), Some(Tok::P("[")))
+        };
+        if starts(self) {
+            let items = self.list(|p| {
+                if p.eat_p("[") {
+                    // `[sp]` or `[sp + c]`
+                    match p.peek() {
+                        Some(Tok::Ident(s)) if s == "sp" => p.i += 1,
+                        _ => {
+                            return Err(format!(
+                                "expected '[sp]' or '[sp + c]', found {}",
+                                p.here()
+                            ));
+                        }
+                    }
+                    let mut off = 0i128;
+                    if p.eat_p("+") {
+                        match p.peek() {
+                            Some(Tok::Num(n)) => {
+                                off = *n;
+                                p.i += 1;
+                            }
+                            _ => return Err(format!("expected a number, found {}", p.here())),
+                        }
+                    }
+                    let mut width = 8u8;
+                    if p.eat_p(",") {
+                        match p.peek() {
+                            Some(Tok::Num(4)) => width = 4,
+                            Some(Tok::Num(8)) => {}
+                            _ => {
+                                return Err(format!(
+                                    "expected a slot width 4 or 8, found {}",
+                                    p.here()
+                                ));
+                            }
+                        }
+                        p.i += 1;
+                    }
+                    p.expect_p("]")?;
+                    let t = p.ty_after(crate::isa::Reg(0))?;
+                    Ok((Some((off, width)), t))
+                } else {
+                    Ok((None, p.regty()?))
+                }
+            })?;
+            for (off, t) in items {
+                match off {
+                    Some((c, w)) => inv.slots.push((c, w, t)),
+                    None => inv.regs.push(t),
+                }
+            }
         }
         while self.peek().is_some() {
             if self.eat_kw("where") {
@@ -842,10 +907,19 @@ fn pow(b: i128, e: i128) -> R<i128> {
     b.checked_pow(e as u32).ok_or_else(ovf)
 }
 
-/// Parses one annotation (the text of a `#:` block, joined).
+/// Parses one annotation (the text of a `#:` block, joined), RISC-V register names.
 pub fn parse_annot(text: &str) -> R<Annot> {
+    parse_annot_for(text, crate::target::Target::Riscv64)
+}
+
+/// Parses one annotation with the register names of `target`.
+pub fn parse_annot_for(text: &str, target: crate::target::Target) -> R<Annot> {
     let toks = lex(text)?;
-    let mut p = P { t: &toks, i: 0 };
+    let mut p = P {
+        t: &toks,
+        i: 0,
+        target,
+    };
     let a = if p.peek_kw("inv") {
         p.i += 1;
         Annot::Inv(p.inv(true)?)

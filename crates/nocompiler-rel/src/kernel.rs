@@ -27,7 +27,7 @@
 //! without running Lean. The limits default to `KERNEL_MEM` (8G), `KERNEL_TIMEOUT` (3600 s) and
 //! `KERNEL_LOGDIR`.
 
-use crate::prove::{CFLAGS, clang, env_or, lean_dir, link, root, run, typed_command, which};
+use crate::prove::{cflags_for, clang, env_or, lean_dir, link, root, run, typed_command, which};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -194,8 +194,10 @@ fn module(src: &str, tmp: &Path) -> Result<(String, Vec<String>), String> {
             .unwrap_or_default(),
     );
     let obj = tmp.join(format!("{stem}.o"));
+    let a64 = nocompiler_typed::target::Target::detect(&text)
+        == Some(nocompiler_typed::target::Target::Aarch64);
     if !run(Command::new(clang())
-        .args(CFLAGS)
+        .args(cflags_for(&text))
         .arg(src)
         .arg("-o")
         .arg(&obj))?
@@ -236,11 +238,16 @@ fn module(src: &str, tmp: &Path) -> Result<(String, Vec<String>), String> {
                 .map(|n| n.split_whitespace().next().unwrap_or("").to_string())
         })
         .ok_or("no namespace in the record")?;
-    let head = format!(
-        "{body}\n\nopen {ns}\nopen NoCompiler NoCompiler.Typed\n\ndef code : Code := ⟨0x{:x}#64, #[{}]⟩\n\n",
-        sec.addr,
-        ws.join(", ")
-    );
+    // the AArch64 record already holds the linked code (it was exported with --image)
+    let head = if a64 {
+        format!("{body}\n\nopen {ns}\nopen NoCompiler NoCompiler.A64\n\n")
+    } else {
+        format!(
+            "{body}\n\nopen {ns}\nopen NoCompiler NoCompiler.Typed\n\ndef code : Code := ⟨0x{:x}#64, #[{}]⟩\n\n",
+            sec.addr,
+            ws.join(", ")
+        )
+    };
     // `/-- `name`: section S offset 0x…`: the functions of the record
     let names = body
         .lines()
@@ -395,8 +402,9 @@ fn ledger_entry(src: &str, results: &BTreeMap<(String, String), Map<String, Valu
             let _ = ck.arg("check").arg(src).arg("--ledger").arg(&led).output();
         }
         let obj = tmp.0.join("x.o");
+        let text = std::fs::read_to_string(src).unwrap_or_default();
         let ok = run(Command::new(clang())
-            .args(CFLAGS)
+            .args(cflags_for(&text))
             .arg(src)
             .arg("-o")
             .arg(&obj))

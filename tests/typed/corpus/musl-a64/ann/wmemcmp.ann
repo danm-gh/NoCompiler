@@ -1,0 +1,15 @@
+# musl 1.2.5 src/string/wmemcmp.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by scripts/musl-trial-a64/build.sh.
+# Instructions as compiled, unchanged (scripts/musl-trial-a64/verify.sh checks the bytes).
+# Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
+# Predicted (fixed after reading the compiled code, before running the checker): accept
+# Expected now (after running the checker): accept. cset hi in the result only.
+#! expect wmemcmp: accept
+#: fn wmemcmp [l, r, n]
+#:   in     x0: int(l), x1: int(r), x2: int(n)
+#:   borrow l |-> bytes[4n] ro
+#:   borrow r |-> bytes[4n] ro
+#:   where  4 | l, 4 | r
+#:   out    x0: int
+#:   stack  0
+[at .Lo4]
+#: inv [m] x0: int(l + 4n - 4m), x1: int(r + 4n - 4m), x2: int(m) where 1 <= m <= n decreases m

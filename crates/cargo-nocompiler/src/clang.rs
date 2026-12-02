@@ -17,6 +17,7 @@ pub struct ClangArgs {
     /// for the checked profile. Its functions need contracts (`--extern-contracts`).
     #[arg(long = "link", value_name = "FILE")]
     pub link: Vec<PathBuf>,
+    /// The C/C++ compiler.
     #[arg(long, default_value = "clang")]
     compiler: PathBuf,
     /// Add a header search directory.

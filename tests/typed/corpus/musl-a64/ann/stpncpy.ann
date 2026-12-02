@@ -1,0 +1,37 @@
+# musl 1.2.5 src/string/stpncpy.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by scripts/musl-trial-a64/build.sh.
+# Instructions as compiled, unchanged (scripts/musl-trial-a64/verify.sh checks the bytes).
+# Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
+# Predicted (fixed after reading the compiled code, before running the checker): reject (eor alignment test at 0x4 as on RISC-V; the word loop exits into the byte loop)
+# Expected now (after running the checker): accept, unlike RISC-V. The eor alignment test (0x4) needs no rule here: AArch64 loads and stores need no alignment, so the word loop (0x1ac) needs only m >= 8. Clang unrolled the 8 alignment steps as in memchr; the path through all 8 unaligned steps is contradictory (s + i mod 8 covers every residue), and the checker now drops contradictory edges, which kept the saved-register slots through the joins. First runs: S2 with interval loops; then the slots lost on that dead path.
+#! expect __stpncpy: accept
+#: extern fn memset [s, c, n]
+#:   in     x0: int(s), x1: int(c), x2: u64(n)
+#:   borrow s |-> bytes[n] rw
+#:   out    x0: int(s)
+#:   stack  0
+#: fn __stpncpy [d, s, n]
+#:   in     x0: int(d), x1: int(s), x2: u64(n)
+#:   borrow d |-> bytes[n] rw
+#:   borrow s |-> bytes[n] ro
+#:   out    x0: int
+#:   stack  16
+[at .Lo14]
+#: join [p, m] x1: int(p), x2: int(m), x19: int(d + p - s) where s <= p, p + m = s + n, 0 <= m, n < 2^64
+[at .Lo18]
+#: join [p, m] x1: int(p), x2: int(m), x19: int(d + p - s) where s <= p, p + m = s + n, 1 <= m, n < 2^64
+[at .Lo1c]
+#: inv [p, k] x1: int(p), x8: int(k), x19: int(d + p - s) where s <= p, p + k = s + n, 1 <= k, n < 2^64 decreases k
+[at .Lo18c]
+#: join [b] x0: int(d), x1: int(s), x2: int(n), x9: int(b) where ((b = 1 && 1 <= n) || (b = 0 && n = 0)), n < 2^64
+[at .Lo194]
+#: join [p, m] x1: int(p), x2: int(m), x19: int(d + p - s) where s <= p, p + m = s + n, 1 <= m, n < 2^64
+[at .Lo1ac]
+#: inv [p, m] x1: int(p), x2: int(m), x19: int(d + p - s) where s <= p, p + m = s + n, 8 <= m, n < 2^64 decreases m
+[at .Lo1d8]
+#: join [p, m, b] x10: int(p), x8: int(m), x19: int(d + p - s), x9: int(b) where s <= p, p + m = s + n, 0 <= m, ((b = 1 && 1 <= m) || (b = 0 && m = 0)), n < 2^64
+[at .Lo1e4]
+#: join [q] x19: int(q) where d <= q <= d + n, n < 2^64
+[at .Lo1f0]
+#: join [p, m] x1: int(p), x2: int(m), x19: int(d + p - s) where s <= p, p + m = s + n, 0 <= m, n < 2^64
+[at .Lo1f4]
+#: join [q, r] x19: int(q), x8: int(r) where d <= q, 0 <= r, q + r <= d + n, n < 2^64

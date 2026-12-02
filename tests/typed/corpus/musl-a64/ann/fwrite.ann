@@ -1,0 +1,37 @@
+# musl 1.2.5 src/stdio/fwrite.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by scripts/musl-trial-a64/build.sh.
+# Instructions as compiled, unchanged (scripts/musl-trial-a64/verify.sh checks the bytes).
+# Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
+# Predicted (fixed after reading the compiled code, before running the checker): reject (the length is size*nmemb, not a linear index: the call to __fwritex cannot lend b; as on RISC-V)
+# Expected now (after running the checker): reject call-sig at 0x78: clang inlined __fwritex, and blr x8 calls f->write, a pointer loaded from the FILE (no candidate list). With interval loops S2 came first (7 non-nested pairs); with natural loops the only loop is 0x98. RISC-V: call-cap first (size*nmemb is not linear), which here is not reached.
+#! expect fwrite: reject call-sig
+#: unsafe fn __lockfile [f]
+#:   in     x0: int(f)
+#:   borrow f |-> bytes[232] rw
+#:   where  8 | f
+#:   out    x0: int
+#: unsafe fn __unlockfile [f]
+#:   in     x0: int(f)
+#:   borrow f |-> bytes[232] rw
+#:   where  8 | f
+#: extern fn __towrite [f]
+#:   in     x0: int(f)
+#:   borrow f |-> bytes[232] rw
+#:   where  8 | f
+#:   out    x0: int
+#:   stack  0
+#: extern fn memcpy [d, s, n]
+#:   in     x0: int(d), x1: int(s), x2: u64(n)
+#:   borrow d |-> bytes[n] rw
+#:   borrow s |-> bytes[n] ro
+#:   out    x0: int(d)
+#:   stack  0
+#: fn fwrite [b, size, nmemb, f, len]
+#:   in     x0: int(b), x1: int(size), x2: int(nmemb), x3: int(f)
+#:   borrow b |-> bytes[len] ro
+#:   borrow f |-> bytes[232] rw
+#:   where  8 | f
+#:   out    x0: int
+#:   stack  80
+# len should be size*nmemb; v0 index expressions are linear, so len is left unrelated.
+[at .Lo98]
+#: inv [j, l] x27: int(j), x22: int(l) where 0 <= j + l, j <= 0 decreases l + j

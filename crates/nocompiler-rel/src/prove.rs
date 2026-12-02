@@ -307,6 +307,34 @@ pub(crate) const CFLAGS: [&str; 5] = [
     "-c",
 ];
 
+/// The flags for an AArch64 file (`nocompiler_typed::target`): the same pipeline, the other
+/// target, with the assembler accepting the instructions of nocompiler's extension layer (dot
+/// product, FEAT_DotProd: clang's assembler takes it only from `-march`, not from a directive).
+/// Every other instruction assembles to the same word.
+pub(crate) const A64_CFLAGS: [&str; 3] = [
+    "--target=aarch64-unknown-elf",
+    "-march=armv8.2-a+dotprod",
+    "-c",
+];
+
+/// The assembler flags for a typed assembly file's target, recognised from its text.
+pub(crate) fn cflags_for(text: &str) -> &'static [&'static str] {
+    match nocompiler_typed::target::Target::detect(text) {
+        Some(nocompiler_typed::target::Target::Aarch64) => &A64_CFLAGS,
+        _ => &CFLAGS,
+    }
+}
+
+/// The linker flags for a file's target: AArch64 links with `--no-relax`, so that ld.lld
+/// keeps `adrp` + `add :lo12:` as written instead of rewriting the pair to `nop` + `adr`
+/// (the checker reads the source's instructions; the Lean checker reads the image's).
+pub(crate) fn ldflags_for(text: &str) -> &'static [&'static str] {
+    match nocompiler_typed::target::Target::detect(text) {
+        Some(nocompiler_typed::target::Target::Aarch64) => &["--no-relax"],
+        _ => &[],
+    }
+}
+
 pub(crate) fn clang() -> String {
     env_or("CLANG", "clang")
 }
@@ -569,7 +597,7 @@ pub(crate) fn link(
         std::fs::write(&stub_s, s).map_err(|e| e.to_string())?;
         let stub_o = tmp.join(format!("{stem}.stubs.o"));
         if run(Command::new(clang())
-            .args(CFLAGS)
+            .args(cflags_for(text))
             .arg(&stub_s)
             .arg("-o")
             .arg(&stub_o))?
@@ -581,6 +609,7 @@ pub(crate) fn link(
     }
     let r = run(Command::new(ld_lld())
         .args(&entry)
+        .args(ldflags_for(text))
         .arg("--unresolved-symbols=ignore-all")
         .arg("-o")
         .arg(elf)

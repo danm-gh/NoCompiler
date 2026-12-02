@@ -1,0 +1,26 @@
+# clang 15 -O1 -fno-vectorize --target=aarch64-unknown-elf of the C in the comment, annotated.
+# long sum(const long *p, long n){long s=0; for(long i=0;i<n;i++) s+=p[i]; return s;}
+# the invariant claims k < n, which fails on the first entry
+#! expect sum: reject loop-inv
+	.text
+#: fn sum [ρ, n]
+#:   in     x0: int(ρ), x1: int(n)
+#:   borrow ρ ↦ bytes[8n] ro
+#:   out    x0: int
+#:   stack  0
+sum:
+	cmp	x1, #1
+	b.lt	.LBB0_4
+	mov	x8, xzr
+.LBB0_2:
+	#: inv [k] x0: int(ρ + 8n − 8k), x1: int(k) where 1 ≤ k ≤ n − 1 decreases k
+	ldr	x9, [x0], #8
+	subs	x1, x1, #1
+	add	x8, x9, x8
+	b.ne	.LBB0_2
+	mov	x0, x8
+	ret
+.LBB0_4:
+	mov	x8, xzr
+	mov	x0, x8
+	ret

@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 /// The `nocompiler-typed` command line (also `nocompiler safe`): `args` without the program name.
 pub fn run(args: Vec<String>) -> ExitCode {
-    let usage = "usage: nocompiler-typed link FILE.s... | check FILE.s [--ledger OUT.json] [--states] [--object FILE.o] [--export-lean OUT.lean] [--export-json OUT.json] [--image LINKED.elf [--prove [--certs] [--lean-dir DIR]]] [--loops natural|interval]";
+    let usage = "usage: nocompiler-typed link FILE.s... | check FILE.s [--target riscv64|aarch64] [--ledger OUT.json] [--states] [--object FILE.o] [--export-lean OUT.lean] [--export-json OUT.json] [--image LINKED.elf [--prove [--certs] [--lean-dir DIR]]] [--loops natural|interval]";
     if args.first().map(String::as_str) == Some("link") {
         // nocompiler-typed link A.s B.s ... [--loops natural]: the whole program (Theorem D)
         let natural = !args.iter().any(|a| a == "interval");
@@ -137,6 +137,33 @@ pub fn run(args: Vec<String>) -> ExitCode {
         return ExitCode::from(2);
     }
     let file = &args[1];
+    // the target: given, or the image's, or recognised from the text (RISC-V when nothing says)
+    let target_arg = args
+        .iter()
+        .position(|a| a == "--target")
+        .and_then(|i| args.get(i + 1));
+    let target = match target_arg {
+        Some(t) => match crate::target::Target::parse(t) {
+            Some(t) => Some(t),
+            None => {
+                eprintln!("--target: unknown target '{t}' (riscv64 or aarch64)");
+                return ExitCode::from(2);
+            }
+        },
+        None => None,
+    };
+    let src_for_target = std::fs::read_to_string(file).unwrap_or_default();
+    let target = target
+        .or_else(|| {
+            let i = args.iter().position(|a| a == "--image")?;
+            let b = std::fs::read(args.get(i + 1)?).ok()?;
+            crate::target::Target::of_elf(&b)
+        })
+        .or_else(|| crate::target::Target::detect(&src_for_target))
+        .unwrap_or(crate::target::Target::Riscv64);
+    if target == crate::target::Target::Aarch64 {
+        return crate::a64::cli::check_file(file, &src_for_target, &args[2..]);
+    }
     let mut ledger_out = None;
     let mut object = None;
     let mut image_file: Option<String> = None;
@@ -169,6 +196,7 @@ pub fn run(args: Vec<String>) -> ExitCode {
                 i += 1;
             }
             "--states" => states = true,
+            "--target" if i + 1 < args.len() => i += 1,
             "--loops"
                 if i + 1 < args.len()
                     && (args[i + 1] == "natural" || args[i + 1] == "interval") =>
