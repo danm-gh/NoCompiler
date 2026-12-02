@@ -12,9 +12,9 @@ intermediate results, differ by at most the computed bound.
 
 Assumed (the hypothesis `Rounding32`): each of `fpMul32`, `fpAdd32`, `fpFma32`, when its operands
 and its result are finite, returns a value within `2^-24·|exact| + 2^-150` of the exact result.
-This is the standard bound for binary32 round-to-nearest; proving it of `roundDyadic` is step 2
-of the plan (docs/typed/fp-equivalence.md, section 7). `FP/Checks.lean` tests it on chosen
-operands by kernel evaluation.
+This is the standard bound for binary32 round-to-nearest; proving it of `roundDyadic` is step 1
+of the plan (docs/typed/fp-equivalence.md, section 7). `RelTests/FpProto.lean` tests it on
+chosen operands by kernel evaluation.
 -/
 namespace NoCompiler.FP
 open Arm64

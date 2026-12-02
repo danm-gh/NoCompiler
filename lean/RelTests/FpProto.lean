@@ -36,6 +36,33 @@ example : run32 xs4 ones xs4 dotSeq = 0x00000000#32 := by decide +kernel
 example : run32 xs4 ones xs4 dotPair = 0x33800000#32 := by decide +kernel
 example : run32 xs4 ones xs4 dotFma = 0x00000000#32 := by decide +kernel
 
+/-- Signed zero: `a = 2^-100`, `b = -2^-100`. The product underflows to `-0`; `fma(a, b, +0)` keeps
+    it, `fl(fl(a·b) + 0)` gives `+0`. Both values are `0`. -/
+example : fpFma32 0x00000000#32 0x0d800000#32 0x8d800000#32 = 0x80000000#32 := by decide +kernel
+example : fpAdd32 (fpMul32 0x0d800000#32 0x8d800000#32) 0x00000000#32 = 0x00000000#32 := by
+  decide +kernel
+example : val32 0x80000000#32 = some 0 := by decide +kernel
+
+/-- The 16×16 layer's shapes for one output (docs, section 1.2): the scalar loop `acc = b;
+    acc = fl(acc + fl(W·x))` sixteen times, and four FMA lanes (lane 0 starts from the bias)
+    reduced pairwise. Same summands; coefficients `17u + O(u²)` and `6u + O(u²)`. -/
+def layerScalar : Nat → Ex
+  | 0 => .var 0
+  | n + 1 => .add (layerScalar n) (.prod n)
+def layerLane (j : Nat) : Ex :=
+  .fma (12 + j) (.fma (8 + j) (.fma (4 + j) (if j = 0 then .fma 0 (.var 0) else .prod j)))
+def layerVec : Ex := .add (.add (layerLane 0) (layerLane 1)) (.add (layerLane 2) (layerLane 3))
+
+example : (layerScalar 16).leaves.isPerm layerVec.leaves = true := by decide +kernel
+example : (Ex.coef m32.u (layerScalar 16)).1 ≤ 17 / 2 ^ 24 + 1 / 2 ^ 40 := by decide +kernel
+example : (Ex.coef m32.u layerVec).1 ≤ 6 / 2 ^ 24 + 1 / 2 ^ 42 := by decide +kernel
+example : (Ex.coef m32.u (layerScalar 16)).2 + (Ex.coef m32.u layerVec).2 ≤ 52 := by decide +kernel
+
+/-- The sequential dot product against the FMA chain: `8u + O(u²)`, more than `2^-21`. -/
+example : 8 / 2 ^ 24 < (Ex.coef m32.u dotSeq).1 + (Ex.coef m32.u dotFma).1 := by decide +kernel
+example : (Ex.coef m32.u dotSeq).1 + (Ex.coef m32.u dotFma).1 ≤ 8 / 2 ^ 24 + 1 / 2 ^ 40 := by
+  decide +kernel
+
 /-! ## 2. The rounding hypothesis on chosen operands -/
 
 def nearB (x r : Rat) : Bool := decide ((r - x).abs ≤ m32.u * x.abs + m32.η)
