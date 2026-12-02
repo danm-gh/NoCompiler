@@ -1,4 +1,4 @@
-# The ARM_LOG.md milestone-1 example: `sum` of a borrowed array of 64-bit words, typed AArch64.
+# The AArch64 milestone-1 example: `sum` of a borrowed array of 64-bit words, typed AArch64.
 #! expect sum: accept
 #: fn sum [ρ, n]
 #:   in     x0: int(ρ), x1: int(n)

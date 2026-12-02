@@ -269,3 +269,6 @@ __marimo__/
 # Decompiler test fixtures, built from the .c beside them (see the test that loads each).
 !/crates/nocompiler-decomp/tests/riscv/*.elf
 /examples/demo/build/
+
+# Agent work logs and briefs (never committed)
+.kiro/

@@ -8,6 +8,12 @@ functions in Lean, each in its own 12 GB memory scope). Files and `expected.tsv`
 
 Flags: `clang 15.0.7 --target=aarch64-linux-musl -mgeneral-regs-only -fno-pic -fno-jump-tables -O2
 -ffreestanding -fno-builtin …` (no FP/SIMD, as the RISC-V trial has no F/D/V).
+The source is musl.libc.org's 1.2.5 tarball, checked against the RISC-V trial's tree hash; the
+AArch64 tree's hash is `scripts/musl-trial-a64/musl-tree.sha256`. The function list is the
+RISC-V one without its RISC-V-only `-mllvm` variants (31 functions); musl's hand-written
+`src/string/aarch64/*.S` are not used, the C is checked. Predictions were written into the `.ann`
+files after reading the compiled code and before running the checker (the RISC-V trial predicted
+before compiling).
 
 | function | predicted | result | Lean (`--prove --certs`) |
 | --- | --- | --- | --- |
@@ -48,6 +54,29 @@ Notes per function are in `expected.tsv` and in each file's header. Missing rule
 S2 (backward edges into non-loop blocks: memcpy, memccpy, memmove, stpncpy, fwrite, bsearch),
 calls through a loaded pointer (__fwritex, bsearch), contracts that read up to a NUL (a64l,
 strlen). The trial added one rule (ldp/stp through a held capability).
+
+Differences from RISC-V: memchr and l64a are accepted here and rejected there. clang unrolls
+memchr's alignment loop eight times (no backward edge breaks S2), `n &&` becomes `cset`/`cbz`
+(the `cset` rule keeps the case split) and word loads need no alignment; l64a needs `lsr w`,
+which has a rule (RISC-V has none for `srliw`). strncmp is accepted by default here (`subs`,
+`cset hs`, `cbz`); RISC-V accepts it only in a `-jump-is-expensive=false` variant. `_Exit` is
+rejected here because `svc` has no step (RISC-V accepts `ecall`).
+
+The trial found and fixed: pairs (`ldp`/`stp` of x/w registers) were followed only in the frame
+(now also through a held capability: __towrite, wmemcpy, wmemset); AArch64 `inv`/`join` could not
+name data symbols (`@sym`, l64a); contract-only files had no target (`#! target aarch64`); an
+external callee missing from the image produced a broken Lean module (now reported before
+`--prove`). The execution tester then found that the `extern` declarations in strncpy, bzero and
+strnlen did not match their bodies (`__stpncpy` declared `stack 0`, its body uses 16; `int(n)`
+where the bodies need `u64(n)`); they now match (docs/typed/decisions.md, A64-19).
+
+Search mode (no certificates) for comparison: small functions 0.5–4 s / 0.6–0.8 GB, strncmp
+23 s / 3.5 GB, l64a 81 s / 12.1 GB, memchr out of memory. With `--certs` memchr's certificates
+are collected, and its points check in 1.5–3.7 GB each except two: point 72 (`cbz x9` at 0x120
+into the join at 0x140) and point 79 (`b` at 0x13c into the join at 0x148) each exceed 12 GB
+alone. The record keeps 58 facts of the eight unrolled steps, including facts on variables no
+longer used, because the Rust `forget` keeps facts connected through shared variables (c, s,
+n); entailing the join's disjunction from them is the cost.
 
 For comparison, RISC-V memcpy-x took 653 s / 4.1 GB. memchr here is the open scale case: the
 record keeps the facts of all 8 unrolled alignment steps, and the kernel check of the two edges

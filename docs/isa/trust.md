@@ -45,7 +45,8 @@ external callees (the module's `ext`) meet their signatures with the frame. What
 | --- | --- | --- |
 | The Lean 4 kernel | as above | as above |
 | Instruction decoding and semantics | `lean/Arm64/Trusted/ISA/{Syntax,Decode,Memory,State,Float,Eval}.lean`: six files of google-deepmind/code-verification at a pinned commit, unmodified (`scripts/arm64/check-vendor.sh`) | Upstream's: a kernel-checked decode/encode round trip and differential tests against LLVM, Unicorn and the Sail Armv9.4-A model (upstream `Arm64/TESTING.md`). Not re-run here. |
-| The step relation | `lean/NoCompiler/A64/Machine.lean` (`Step`, `InstrOk`, `access`) | By reading: the instruction comes from the image, its accesses (`access`: the bytes a load reads or a store writes) lie in the permission, only listed instructions step, and a step that raises an exception is not a step. The SIMD/FP data-processing classes are `pure` (checked by reading upstream's `execInstWithSvc`: none writes memory; the Lean lemmas `*_mem` in `Sound/SimdStep.lean` prove it for each class), except two encodings upstream's decoder reads although they are unallocated (no step). |
+| The step relation | `lean/NoCompiler/A64/Machine.lean` (`Step`, `InstrOk`, `access`) | By reading: the instruction comes from the image, its accesses (`access`: the bytes a load reads or a store writes) lie in the permission, only listed instructions step, and a step that raises an exception is not a step. The SIMD/FP data-processing classes are `pure` (checked by reading upstream's `execInstWithSvc`: none writes memory; the Lean lemmas `*_mem` in `Sound/SimdStep.lean` prove it for each class), except two encodings upstream's decoder reads although they are unallocated (no step). SIMD/FP loads and stores (`ldrSimd`/`strSimd`, `ldpSimd`/`stpSimd`, and `simdLdSt1Multi`, i.e. `ld1`/`st1` of one to four whole registers) read or write the contiguous bytes upstream checks with `canRead`/`canWrite` (`nregs · 8` or `nregs · 16` from the base register for `ld1`/`st1`). Rationale for each extension: docs/typed/decisions.md, A64-3 and A64-17. |
+| The machine the adequacy theorems are about | `lean/NoCompiler/A64/Adequacy.lean` (`fetchMem`, `HwStep`, `Code.LoadedA`, between the BEGIN/END upstream-step markers) | Upstream's `Arm64.Step` without hooks, restated so that upstream's Linux syscall model stays out of the trusted base. `scripts/arm64/upstream-step/check.sh` proves the restatement equivalent to upstream's `Step` against a pinned upstream checkout (outside the build; re-run with `check-vendor.sh` when upstream is updated). |
 | The definitions a result is stated with | `lean/NoCompiler/Core/Reach.lean` (`Reach`, `Exec`), `lean/NoCompiler/A64/Spec.lean` (`Spec`, `Entry`, `Preserved` for AAPCS64, `Mapped`, `VerifiedImg`, `Frame`, `VerifiedImgF`), `lean/NoCompiler/A64/Sem.lean` (`MeetsF`, `MeetsFP`, `MeetsFA`), `Core.ReachP`/`Core.ExecP`, `VerifiedImgFP`, `Lib.Ok` (`Sound/Prog.lean`) | By reading. |
 | That the external callees meet their signatures with the frame | `hE : Lib.Ok code T ext` in a program's theorem | An assumption about the functions declared by signature only (`unsafe`/`extern`). Each entry's domain must be exactly the callee's code range in the image: a range that is too short makes `Lib.Ok` false (the run leaves the domain before it returns) and the theorem vacuous, one too long puts other code in it. The exporter takes the range from the ELF symbol's size and writes no theorem for a caller of an external whose size is unknown (it used to fall back to 4 bytes). |
 | The meaning of a signature | `lean/NoCompiler/A64/Sem.lean`, with `Typed/Lang.lean` and `Typed/Sem.lean`'s capabilities | By reading: the RISC-V meaning, registers read through `A64.reg`. |
@@ -56,9 +57,12 @@ external callees (the module's `ext`) meet their signatures with the frame. What
 Not trusted: the AArch64 checker and its proofs (`lean/NoCompiler/A64/Check.lean`, `Sound/*`;
 `A64.Fn.check_sound`), the Rust AArch64 checker (`crates/nocompiler-typed/src/a64`).
 
-Known gaps: no adequacy theorem relating `A64.Step` to upstream's `Step` from memory (the
-counterpart of `VerifiedImg.hw`; there is no `Code.Loaded` counterpart, only `Protected`); no
-environment model (SVC, exceptions, interrupts, MMIO) yet. SVC has no step, so unlike RISC-V's
+The adequacy theorems (`Exec.hw_safe`, `Exec.hw_final`, `Exec.hw_terminates`, `VerifiedImg.hw`
+in `A64/Adequacy.lean`) carry a result to the machine that fetches from memory, for every SVC
+handler, under `Code.LoadedA` (the image is in memory, executable) and `Protected`. They are
+proved, not trusted; what is trusted is the machine's definition above.
+
+Known gaps: no environment model (SVC, exceptions, interrupts, MMIO) yet. SVC has no step, so unlike RISC-V's
 `Done` there is no exit or system-call branch: a function that makes a system call gets no
 result. `A64.exec` hands upstream the fail-closed SVC handler `noSyscalls` (it was `id`; never
 reached either way, since SVC does not step).
