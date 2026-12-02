@@ -15,9 +15,9 @@
 //! systemd scope, one at a time.
 
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use sha2::{Digest, Sha256};
 use std::process::Command;
 use std::time::Instant;
 
@@ -808,8 +808,12 @@ pub struct LeanRun {
 /// stopped after that many seconds. `native`: `lake lean` (compiled `native_decide`), else
 /// `lake env lean`.
 pub fn run_lean(path: &Path, native: bool, secs: Option<u64>) -> LeanRun {
+    run_lean_with_mem(path, native, secs, false)
+}
+
+fn run_lean_with_mem(path: &Path, native: bool, secs: Option<u64>, replacement: bool) -> LeanRun {
     let t0 = Instant::now();
-    let mem = env_or("REL_MEM", "8G");
+    let mem = env_or("REL_MEM", if replacement { "4G" } else { "8G" });
     let mut cmd: Vec<String> = if native {
         vec!["lake".into(), "lean".into(), path.to_string_lossy().into()]
     } else {
@@ -844,6 +848,9 @@ pub fn run_lean(path: &Path, native: bool, secs: Option<u64>) -> LeanRun {
         p.push("--".into());
         p.extend(cmd);
         cmd = p;
+    } else if replacement {
+        // Keep a Lean memory budget on hosts without systemd scopes.
+        cmd.insert(cmd.len() - 1, "-M4096".into());
     } else if let Some(s) = secs {
         let mut p = vec!["timeout".into(), "-k".into(), "5".into(), s.to_string()];
         p.extend(cmd);
@@ -874,6 +881,17 @@ pub fn run_lean(path: &Path, native: bool, secs: Option<u64>) -> LeanRun {
         rc,
         out,
         secs: (t0.elapsed().as_secs_f64() * 10.0).round() / 10.0,
+    }
+}
+
+fn replacement_lean_failure(run: &LeanRun) -> Option<&'static str> {
+    match run.rc {
+        124 | 137 | 143 | -9 => Some("resource-limit"),
+        126 | 127 => Some("tool-error"),
+        _ if run.rc != 0 && run.out.contains("excessive memory consumption") => {
+            Some("resource-limit")
+        }
+        _ => None,
     }
 }
 
@@ -2024,7 +2042,8 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
     "
                 );
             }
-            thms += "
+            if !o.replacement {
+                thms += "
 
     /-- Both functions finish, meet their signatures, and agree on what the caller observes. -/
     theorem total_equiv (T : Typed.TokEnv) (s : State) (a b : Typed.Val × Typed.TokFp)
@@ -2037,7 +2056,8 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
       equiv_of_typed chkL chkR rfl rfl (by decide) (by decide) rel_equiv pre_ok uni_ok s a b heL hpL heR hpR
     #print axioms total_equiv
     ";
-            if weaker || o.replacement {
+            }
+            if weaker && !o.replacement {
                 thms += &format!(
                     "
     theorem weaker_ok : sigWeaker fnL.sig fnR.sig = true := by {dec}
@@ -2058,21 +2078,41 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
         }
         const REPLACEMENT: &str = "RelCheck.verified_replacement";
         if o.replacement {
+            // Tie the typed function descriptors to the selected symbols in the linked images.
+            for (name, side) in [("L", self.l), ("R", self.r)] {
+                thms += &format!(
+                    "theorem linked_{name} : D{name} = [(0x{:x}, {})] := by rfl\n",
+                    side.entry, side.size
+                );
+            }
             thms += r#"
-    def replacementObs : Obs :=
-      ⟨([10] ++ fnL.sig.outRegs.map Prod.fst).eraseDups, fnL.sig.stack⟩
+    theorem replacement_domain : DR.sub DL := by
+      rw [linked_R, linked_L]
+      apply replacementDom_sub
+      decide +kernel
 
-    theorem replacement_sig : fnR.sig = fnL.sig := by rfl
-    theorem replacement_obs : cert.obs = replacementObs := by rfl
+    theorem replacement_pre : sigWeaker fnL.sig fnR.sig = true := by decide +kernel
+    theorem replacement_contract :
+        {fnR.sig with inRegs := fnL.sig.inRegs, pre := fnL.sig.pre} = fnL.sig := by rfl
+    theorem replacement_obs : cert.obs = replacementObs fnL.sig := by rfl
 
     theorem verified_replacement (T : Typed.TokEnv) (s : State) (a : Typed.Val × Typed.TokFp)
-        (heL : Entry DL eL s) (hpL : fnL.sig.Pre T a.1 a.2 s) (heR : Entry DR eR (s.setPc eR)) :
+        (heL : Entry DL eL s) (hpL : fnL.sig.Pre T a.1 a.2 s) :
+        Exec codeR ((fnL.sig.spec T).perm a (s.setPc eR)) DR
+          ((fnL.sig.spec T).Done a (s.setPc eR)) (s.setPc eR) ∧
         (∃ sL sR, Run codeL DL s sL ∧ Run codeR DR (s.setPc eR) sR) ∧
         (∀ sL, Run codeL DL s sL → (fnL.sig.spec T).Done a s sL) ∧
         (∀ sR, Run codeR DR (s.setPc eR) sR → (fnL.sig.spec T).Done a (s.setPc eR) sR) ∧
         (∀ sL sR, Run codeL DL s sL → Run codeR DR (s.setPc eR) sR →
-          replacementObs.Eq s sL sR) := by
-      simpa only [replacement_sig, replacement_obs] using total_equiv_left T s a heL hpL heR
+          (replacementObs fnL.sig).Eq s sL sR) := by
+      have heR := replacementEntry (eR := eR) replacement_domain heL
+      have hpR := sigWeaker_sound replacement_pre hpL eR
+      have safeR := Typed.Fn.check_sound_leaf fnR codeR T chkR rfl (by decide) a (s.setPc eR) heR hpR
+      obtain ⟨runs, doneL, doneR, obs⟩ := equiv_of_typed_left chkL chkR rfl rfl
+        (by decide) (by decide) rel_equiv pre_ok uni_ok replacement_pre s a heL hpL
+        heR
+      exact ⟨replacementExec replacement_contract safeR, runs, doneL, fun _ hr => replacementDone replacement_contract (doneR _ hr),
+        replacement_obs ▸ obs⟩
 "#;
         }
         let f2 = self.tmp.join("Stage2.lean");
@@ -2084,12 +2124,15 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
         }
         let module = if o.replacement {
             let audit = nocompiler_typed::prove::axiom_command(REPLACEMENT);
-            format!("import Lean\n{}{thms}\nend RelCheck\n{audit}", self.head)
+            format!(
+                "import Lean\nimport NoCompiler.Rel.Replacement\n{}{thms}\nend RelCheck\n{audit}",
+                self.head
+            )
         } else {
             format!("{}{thms}\nend RelCheck\n", self.head)
         };
         write(&f2, &module)?;
-        let lr = run_lean(&f2, !o.kernel, None);
+        let lr = run_lean_with_mem(&f2, !o.kernel, None, o.replacement);
         res.insert("kernel_seconds".into(), json!(lr.secs));
         if let Some(c) = rel_cert(&lr.out) {
             match crate::relcert::cert_to_text(&c, Some(&self.l.labels), Some(&self.r.labels)) {
@@ -2111,15 +2154,30 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
         let errs = errors(&lr.out);
         let axioms_ok = if o.replacement {
             let axioms = nocompiler_typed::prove::reported_axioms(&lr.out, REPLACEMENT);
-            if let Some(axioms) = &axioms {
-                res.insert("axioms".into(), json!(axioms));
+            match &axioms {
+                Some(axioms) => {
+                    res.insert("axioms".into(), json!(axioms));
+                    if !nocompiler_typed::prove::standard(axioms) {
+                        res.insert(
+                            "error".into(),
+                            json!("replacement theorem depends on nonstandard axioms"),
+                        );
+                    }
+                }
+                None => {
+                    res.insert(
+                        "error".into(),
+                        json!("no axiom audit for the replacement theorem"),
+                    );
+                }
             }
-            if matches!(lr.rc, 124 | 137 | 143 | -9) {
-                res.insert("status".into(), json!("resource-limit"));
-            } else if matches!(lr.rc, 126 | 127) {
-                res.insert("status".into(), json!("tool-error"));
+            if let Some(status) = replacement_lean_failure(&lr) {
+                res.insert("status".into(), json!(status));
+                res.insert("error".into(), json!(lr.out.trim()));
             }
-            axioms.as_deref().is_some_and(nocompiler_typed::prove::standard)
+            axioms
+                .as_deref()
+                .is_some_and(nocompiler_typed::prove::standard)
         } else {
             axioms(&lr.out).as_ref().is_some_and(|a| {
                 !a.is_empty() && bad_axioms(a, !o.kernel, &["native_decide"]).is_empty()
@@ -2395,15 +2453,19 @@ fn general(
     );
     let f1 = tmp.join("Stage1.lean");
     write(&f1, &stage1)?;
-    let lr = run_lean(&f1, true, None);
+    // Verify's proposal uses #eval, and its certificate is checked separately by the kernel.
+    let lr = run_lean_with_mem(&f1, !o.replacement, None, o.replacement);
     res.insert("infer_seconds".into(), json!(lr.secs));
-    if o.replacement && matches!(lr.rc, 124 | 137 | 143 | -9 | 126 | 127) {
-        let limit = !matches!(lr.rc, 126 | 127);
-        res.insert("status".into(), json!(if limit { "resource-limit" } else { "tool-error" }));
-        res.insert("error".into(), json!(lr.out.trim()));
-        return Ok(if limit { 5 } else { 6 });
+    if o.replacement {
+        if let Some(status) = replacement_lean_failure(&lr) {
+            res.insert("status".into(), json!(status));
+            res.insert("error".into(), json!(lr.out.trim()));
+            return Ok(if status == "resource-limit" { 5 } else { 6 });
+        }
     }
-    let Some(verdict) = rel_line(&lr.out, "verdict") else {
+    let verdict = rel_line(&lr.out, "verdict")
+        .filter(|_| !o.replacement || lr.rc == 0 && errors(&lr.out).is_empty());
+    let Some(verdict) = verdict else {
         let err = lr
             .out
             .lines()
@@ -2533,17 +2595,35 @@ fn zone_of(o: &Opts, l: &Side, r: &Side) -> u64 {
     z
 }
 
+/// The hash is computed on the bytes that supplied the theorem's code words.
+fn replacement_image(side: &Side) -> Result<Vec<u8>, String> {
+    let bytes = std::fs::read(&side.elf).map_err(|e| format!("{}: {e}", side.elf))?;
+    if format!("{:x}", Sha256::digest(&bytes)) != side.elf_sha256 {
+        return Err(format!(
+            "linked image changed during verification: {}",
+            side.elf
+        ));
+    }
+    Ok(bytes)
+}
+
 /// Run `prove`: the JSON verdict (printed by the caller) and the exit code.
 pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
     let tmp = match &o.keep {
         Some(k) if o.replacement => {
             std::fs::create_dir_all(k).map_err(|e| format!("{k}: {e}"))?;
-            tempfile::Builder::new().prefix("relcheck-").tempdir_in(k)
-                .map_err(|e| format!("proof workspace: {e}"))?.keep()
+            tempfile::Builder::new()
+                .prefix("relcheck-")
+                .tempdir_in(k)
+                .map_err(|e| format!("proof workspace: {e}"))?
+                .keep()
         }
         Some(k) => PathBuf::from(k),
-        None => tempfile::Builder::new().prefix("relcheck-").tempdir()
-            .map_err(|e| format!("proof workspace: {e}"))?.keep(),
+        None => tempfile::Builder::new()
+            .prefix("relcheck-")
+            .tempdir()
+            .map_err(|e| format!("proof workspace: {e}"))?
+            .keep(),
     };
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let tmp = tmp.canonicalize().map_err(|e| e.to_string())?;
@@ -2567,19 +2647,67 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
         res.insert("left".into(), json!(format!("{}:{}", l.src, l.func)));
         res.insert("right".into(), json!(format!("{}:{}", r.src, r.func)));
         res.insert("dir".into(), json!(tmp));
-        if a64 {
-            res.insert("status".into(), json!("unsupported"));
-            res.insert("error".into(), json!("replacement proofs currently support RV64"));
-            return Ok((res, 4));
+        for side in [&l, &r] {
+            let bytes = replacement_image(side)?;
+            let elf = nocompiler_rv::elf::Elf::parse(&bytes).map_err(|e| e.to_string())?;
+            if elf.machine != nocompiler_rv::elf::EM_RISCV {
+                res.insert("status".into(), json!("unsupported"));
+                res.insert(
+                    "error".into(),
+                    json!("replacement proofs currently support RV64"),
+                );
+                return Ok((res, 4));
+            }
+            let text = match nocompiler_rv::Text::of_elf(&bytes) {
+                Ok(text) => text,
+                Err(error) => {
+                    res.insert("status".into(), json!("unsupported"));
+                    res.insert("error".into(), json!(error));
+                    return Ok((res, 4));
+                }
+            };
+            let symbol = elf
+                .symbols
+                .iter()
+                .find(|s| s.name == side.func && s.shndx != 0);
+            let in_text = symbol.is_some_and(|s| {
+                elf.sections
+                    .get(usize::from(s.shndx))
+                    .is_some_and(|sec| sec.name == ".text")
+            }) && side.size != 0
+                && side.size % 4 == 0
+                && side
+                    .entry
+                    .checked_sub(text.text_addr)
+                    .is_some_and(|offset| {
+                        offset % 4 == 0
+                            && offset
+                                .checked_add(side.size)
+                                .is_some_and(|end| end <= 4 * text.text.len() as u64)
+                    });
+            if !in_text {
+                res.insert("status".into(), json!("unsupported"));
+                res.insert(
+                    "error".into(),
+                    json!("selected function is outside aligned RV64 .text"),
+                );
+                return Ok((res, 4));
+            }
         }
         res.insert("target".into(), json!("riscv64"));
         if !typed_pair(&l, &r) {
-            res.insert("error".into(), json!("both RV64 functions must pass the typed safety checker"));
+            res.insert(
+                "error".into(),
+                json!("both RV64 functions must pass the typed safety checker"),
+            );
             return Ok((res, 1));
         }
         let source = std::fs::read_to_string(tmp.join("left.s")).map_err(|e| e.to_string())?;
         let prog = nocompiler_typed::asm::parse(&source).map_err(|e| e.msg)?;
-        let (sig, _) = prog.sigs.iter().find(|(sig, _)| sig.name == l.func)
+        let (sig, _) = prog
+            .sigs
+            .iter()
+            .find(|(sig, _)| sig.name == l.func)
             .ok_or("original function has no typed contract")?;
         let mut outs = vec![10];
         for out in &sig.outs {
@@ -2588,12 +2716,23 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
             }
         }
         let zone = u64::try_from(sig.stack.unwrap_or(0)).map_err(|_| "invalid stack size")?;
-        res.insert("observations".into(), json!({"registers": outs, "stack_bytes": zone}));
-        res.insert("images".into(), json!({
-            "original": {"path": l.elf, "sha256": l.elf_sha256},
-            "replacement": {"path": r.elf, "sha256": r.elf_sha256},
-        }));
+        res.insert(
+            "observations".into(),
+            json!({"registers": outs, "stack_bytes": zone}),
+        );
+        res.insert(
+            "images".into(),
+            json!({
+                "original": {"path": l.elf, "sha256": l.elf_sha256},
+                "replacement": {"path": r.elf, "sha256": r.elf_sha256},
+            }),
+        );
         let code = general(o, &l, &r, &outs, zone, true, &tmp, &mut res)?;
+        if code == 0 {
+            for side in [&l, &r] {
+                replacement_image(side)?;
+            }
+        }
         return Ok((res, code));
     }
     if a64 {
@@ -2790,7 +2929,9 @@ struct VerifyCli {
 
 pub fn verify_main(args: &[String]) -> std::process::ExitCode {
     use clap::Parser;
-    match VerifyCli::try_parse_from(std::iter::once("verify").chain(args.iter().map(String::as_str))) {
+    match VerifyCli::try_parse_from(
+        std::iter::once("verify").chain(args.iter().map(String::as_str)),
+    ) {
         Ok(cli) => cli.args.run(),
         Err(err) => {
             let code = err.exit_code();
@@ -2814,13 +2955,18 @@ impl VerifyArgs {
         };
         let missing = [&o.left, &o.right].into_iter().find_map(|spec| {
             let (path, _) = source_spec(spec);
-            std::fs::read_to_string(&path).err().map(|e| format!("{path}: {e}"))
+            std::fs::read_to_string(&path)
+                .err()
+                .map(|e| format!("{path}: {e}"))
         });
         let (mut res, code) = if let Some(error) = missing {
-            (Map::from_iter([
-                ("status".into(), json!("invalid-input")),
-                ("error".into(), json!(error)),
-            ]), 3)
+            (
+                Map::from_iter([
+                    ("status".into(), json!("invalid-input")),
+                    ("error".into(), json!(error)),
+                ]),
+                3,
+            )
         } else {
             match prove(&o) {
                 Ok(result) => result,
@@ -2832,11 +2978,13 @@ impl VerifyArgs {
             res.insert("status".into(), json!("verified-replacement"));
             0
         } else {
-            res.entry("status").or_insert_with(|| json!(if code == 6 {
-                "tool-error"
-            } else {
-                "not-established"
-            }));
+            res.entry("status").or_insert_with(|| {
+                json!(if code == 6 {
+                    "tool-error"
+                } else {
+                    "not-established"
+                })
+            });
             match res["status"].as_str() {
                 Some("invalid-input") => 3,
                 Some("unsupported") => 4,
