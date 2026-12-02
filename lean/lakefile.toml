@@ -35,3 +35,14 @@ globs = ["RelTests.+"]
 [[lean_lib]]
 name = "Examples"
 globs = ["Examples.+"]
+
+# The AArch64 execution tester's machine (A64Exec.lean): upstream's evaluator behind a line
+# protocol, driven by crates/nocompiler-typed/tests/a64_exec.rs. A test tool, not a proof.
+[[lean_exe]]
+name = "a64exec"
+root = "A64Exec"
+
+# Its modules (the instruction printer of the decoder comparison); not a default target.
+[[lean_lib]]
+name = "A64ExecTools"
+globs = ["A64Exec.+"]
