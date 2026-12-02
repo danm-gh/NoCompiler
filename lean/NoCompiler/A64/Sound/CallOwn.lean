@@ -641,7 +641,8 @@ theorem tokCallAt_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : 
     (hr1 : ∀ r, r ≠ Reg.x30 → reg s1 r = reg s r) (hx1 : reg s1 Reg.x30 = s.pc + 4#64) :
     ∃ g S' Dg a, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
       CalleeRun c P D Dg t E.T g a s1 (fun s2 =>
-        s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) := by
+        (s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨
+          (Exited s2 ∧ MemOk f E s2.mem)) := by
   unfold Fn.tokCallAt at hok
   cases hgl : f.callees.lookup t with
   | none => rw [hgl] at hok; cases hok
@@ -695,13 +696,17 @@ theorem tokCallAt_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : 
      fun x hx => by rw [hm1]; exact C.mappedW x (hle.write x hx)⟩
   refine ⟨g, _, Dg, (IExpr.upd ι θ, Fc), hgp, hedge, hmeets, hDg, hentry, hPre, hmap, hle,
     fun s2 hq => ?_⟩
-  obtain ⟨-, ⟨hrun2, hpc2, hpres, hpost⟩, hfr⟩ := hq
-  obtain ⟨ι', F', hag, hout, hph, hval, hsepx, hfresh, hunits⟩ := hpost
+  obtain ⟨-, hdone, hfr⟩ := hq
   -- the memory: only bytes the callee may write changed
   have hmem : MemOk f E s2.mem := by
     refine h.mem.store hf ⟨fun a => by rw [hfr.2.1, hm1], fun a ha => by rw [← hm1]; exact hfr.2.2 a ha⟩
       (fun x hx => ?_)
     rw [hfr.1 x (fun hw => hx (C.hP0 x (hle.write x hw))), hm1]
+  rcases hdone with ⟨hrun2, hpc2, hpres, hpost⟩ | hex
+  rotate_left
+  · exact .inr ⟨hex, hmem⟩
+  refine .inl ?_
+  obtain ⟨ι', F', hag, hout, hph, hval, hsepx, hfresh, hunits⟩ := hpost
   -- a byte of our stack frame or of an untouched own capability: the callee did not write it
   have hkeep : ∀ z, (∀ k (hk : k < srcs.length), ¬ srcs[k].cap.fp ι Fc z) →
       ¬ (((reg E.s0 Reg.sp).toNat : Int) + cc - g.stack ≤ z.toNat ∧
@@ -777,7 +782,8 @@ theorem callAtS_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty
     (hr1 : ∀ r, r ≠ Reg.x30 → reg s1 r = reg s r) (hx1 : reg s1 Reg.x30 = s.pc + 4#64) :
     ∃ g S' Dg a, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
       CalleeRun c P D Dg t E.T g a s1 (fun s2 =>
-        s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) := by
+        (s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨
+          (Exited s2 ∧ MemOk f E s2.mem)) := by
   unfold Fn.callAtS at hok
   cases hgl : f.callees.lookup t with
   | none => rw [hgl] at hok; cases hok
@@ -807,8 +813,9 @@ theorem callAtS_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty
     hls hlsok hm1 hv1 hst1 hpc1 hr1 (by rw [hret]; exact hapart _ hk1)
     (by rw [hret]; exact pcOf_aligned he4 _)
   refine ⟨g, _, Dg, _, hgp, hedge, hmeets, hDg, hentry, hPre, hmap, hle, fun s2 hq => ?_⟩
-  obtain ⟨hpc2, -, -, -, -, hrest⟩ := hpost s2 hq
-  exact ⟨by rw [hpc2, hret], hrest⟩
+  rcases hpost s2 hq with ⟨hpc2, -, -, -, -, hrest⟩ | hex
+  · exact .inl ⟨by rw [hpc2, hret], hrest⟩
+  · exact .inr hex
 
 /-- **A call** to the callee at `t`: on static capabilities (`callAtS_parts`), or on own ones
     (`tokCallAt_parts`). -/
@@ -824,7 +831,8 @@ theorem callAt_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
     (hr1 : ∀ r, r ≠ Reg.x30 → reg s1 r = reg s r) (hx1 : reg s1 Reg.x30 = s.pc + 4#64) :
     ∃ g S' Dg a, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
       CalleeRun c P D Dg t E.T g a s1 (fun s2 =>
-        s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) := by
+        (s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨
+          (Exited s2 ∧ MemOk f E s2.mem)) := by
   unfold Fn.callAt at hok
   rcases Bool.or_eq_true_iff.1 hok with hok | hok
   · exact callAtS_parts C h hpc hsep hsp0 hcall hok hm1 hv1 hst1 hpc1 hr1 hx1
@@ -841,7 +849,8 @@ theorem call_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
     ∃ g S' Dg a, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
       Step c P s (exec (.bl off) s) ∧
       CalleeRun c P D Dg (f.pcOf k + off) E.T g a (exec (.bl off) s) (fun s2 =>
-        s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) := by
+        (s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨
+          (Exited s2 ∧ MemOk f E s2.mem)) := by
   obtain ⟨hm1, hv1, hst1, hpc1, hr1, hx1⟩ := bl_fields off s
   obtain ⟨g, S', Dg, a, hgp, hedge, hrun⟩ := callAt_parts C h hpc hsep hsp0 hcall hok hm1 hv1 hst1
     (by rw [hpc1, hpc]) hr1 hx1
@@ -859,7 +868,8 @@ theorem blr_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
     ∃ g S' Dg a t, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
       Step c P s (exec (.blr rn) s) ∧
       CalleeRun c P D Dg t E.T g a (exec (.blr rn) s) (fun s2 =>
-        s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) := by
+        (s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨
+          (Exited s2 ∧ MemOk f E s2.mem)) := by
   unfold Fn.blrOk at hok
   cases hr : src? rn with
   | none => rw [hr] at hok; cases hok
@@ -892,12 +902,12 @@ theorem call_sound {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
     (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesOk c D E.T) (hpr : Protected c P)
     (hi : instrAt c s.pc = some (.bl off)) (hd : InD D s) (hok : f.callOk k S off = true) :
     ∃ S', f.edge (some k) S' (k + 1) = true ∧
-      Reach c P D (fun s2 => s2.pc = f.pcOf (k + 1) ∧
-        ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) s := by
+      Reach c P D (fun s2 => (s2.pc = f.pcOf (k + 1) ∧
+        ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨ (Exited s2 ∧ MemOk f E s2.mem)) s := by
   obtain ⟨g, S', Dg, a, hgp, hedge, hstep, hrun⟩ := call_parts C h hpc hsep hsp0 hcall hi hok
   have hg : g.isPartial = false := by rw [hp] at hgp; simpa using hgp
   refine ⟨S', hedge, .step hd ⟨_, hstep⟩ (fun s' hs' => ?_)⟩
-  rw [step_det hi hs']
+  rw [step_det hi trivial hs']
   exact hrun.reach hpr hg
 
 end NoCompiler.A64

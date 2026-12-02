@@ -48,9 +48,13 @@ def stackRegion (s : Arm64.State) (n : Nat) : Region := ⟨reg s Reg.sp - BitVec
 def perm (sp : Spec α) (a : α) (s : Arm64.State) : Perm :=
   { rd := sp.reads a s, wr := sp.writes a s ++ [stackRegion s sp.stack] }
 
-/-- How a run of the function ends, seen from its entry state `s`. -/
+/-- How a run of the function ends, seen from its entry state `s`: it returns to x30 with the
+    callee-saved state and the postcondition, or it ended the process (`exit`; RISC-V's
+    `onExit`, which a typed signature leaves `True`: a run that ends the process promises
+    nothing more, I9). -/
 def Done (sp : Spec α) (a : α) (s s' : Arm64.State) : Prop :=
-  s'.status = .Running ∧ s'.pc = reg s Reg.x30 ∧ Preserved s s' ∧ sp.post a s s'
+  (s'.status = .Running ∧ s'.pc = reg s Reg.x30 ∧ Preserved s s' ∧ sp.post a s s') ∨
+    ∃ code, s'.status = .Exited code
 
 end Spec
 

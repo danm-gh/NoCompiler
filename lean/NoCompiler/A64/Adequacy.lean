@@ -27,8 +27,9 @@ region `D`:
 * `Exec.hw_final`: satisfies the postcondition when it leaves `D`;
 * `Exec.hw_terminates`: cannot stay in `D` forever;
 
-for every supervisor-call handler `svc` (SVC has no `A64.Step`, so the handler is never
-consulted). `VerifiedImg.hw` instantiates them for a function specification.
+for every supervisor-call handler `svc` that keeps to the system-call contract (`HandlerOk`:
+where a call the contract admits is made, the handler's result is one it allows).
+`VerifiedImg.hw` instantiates them for a function specification.
 
 Proved once, here, for every program. Not part of the trusted base: the definitions a reader
 checks are `HwStep`, `fetchMem` and `Code.LoadedA`, and they mirror upstream's.
@@ -271,6 +272,36 @@ theorem exec_mem_wr {i : Arm64.Instr} {s : Arm64.State} {a : Word} {n : Nat} (h 
         · refine .inr (.inr (.inl ⟨.X64, s.readReg64 rt1, s.readReg64 rt2, Nat.le_refl _, ?_⟩))
           split <;> rfl
 
+/-- The machine's supervisor-call handler keeps to the contract the proofs assume (`sysEnv`,
+    Env.lean): for a call the contract admits, its result is one the contract allows. What a
+    result says of the machine holds for such handlers; Linux's is assumed to be one
+    (docs/isa/trust.md). -/
+def HandlerOk (svc : Arm64.State → Arm64.State) : Prop :=
+  ∀ s, (∃ c ∈ sysEnv.calls, xr s 8 = c.num) → sysEnv.step s (svc s)
+
+theorem execInstWithSvc_svc (svc : Arm64.State → Arm64.State) (s : Arm64.State) :
+    Arm64.execInstWithSvc svc (.system false 0#16) s = svc s := rfl
+
+/-- What `svc` may change: the bytes of a buffer it writes (writable under `P`), and nothing of
+    the permissions. -/
+theorem svc_frame {P : NoCompiler.Perm} {s s' : Arm64.State} (hok : sysEnv.Ok P s)
+    (hst : sysEnv.step s s') :
+    (∀ x, ¬ P.writable x → s'.mem.read8 x = s.mem.read8 x) ∧ (∀ x, s'.mem.perm x = s.mem.perm x) := by
+  obtain ⟨c, hc, hn, hcok⟩ := hok
+  obtain ⟨c', hc', hn', hal⟩ := sysEnv.sound s s' hst
+  have hcc : c' = c := by
+    have := sysEnv.nodup
+    exact nodup_map_inj this hc' hc (hn'.symm.trans hn)
+  subst hcc
+  unfold SysCall.Allowed at hal
+  split at hal
+  · subst hal; exact ⟨fun _ _ => rfl, fun _ => rfl⟩
+  · obtain ⟨-, -, -, -, -, -, hm, hp, -⟩ := hal
+    refine ⟨fun x hx => hm x fun ⟨hw, hb⟩ => hx ?_, hp⟩
+    have := hcok x hb
+    rw [if_pos hw] at this
+    exact this
+
 /-- A step changes no byte `P` does not let it write, and no byte's permission. -/
 theorem step_frame {c : Code} {P : NoCompiler.Perm} {s s' : Arm64.State} (h : A64.Step c P s s') :
     (∀ x, ¬ P.writable x → s'.mem.read8 x = s.mem.read8 x) ∧ (∀ x, s'.mem.perm x = s.mem.perm x) := by
@@ -299,6 +330,7 @@ theorem step_frame {c : Code} {P : NoCompiler.Perm} {s s' : Arm64.State} (h : A6
         · rw [e, BitVec.add_assoc, BitVec.ofNat_add_ofNat]; exact hok (sz.bytes + j) (by omega)
   | ext _ _ _ _ =>
     rw [(Ext.exec_fields _ _).1]; exact ⟨fun _ _ => rfl, fun _ => rfl⟩
+  | svc _ _ hok hst => exact svc_frame hok hst
 
 /-! ## The machine and the step relation -/
 
@@ -364,7 +396,8 @@ theorem instrAt_fetch {c : Code} {pc : Word} {i : Arm64.Instr} (h : instrAt c pc
 
 /-- A machine step from a state where `P` allows a step is that `P`-step. -/
 theorem hwStep_toStep {c : Code} {P : NoCompiler.Perm} {svc : Arm64.State → Arm64.State} {s s₁ s' : Arm64.State}
-    (hl : c.LoadedA s.mem) (hP : A64.Step c P s s₁) (h : HwStep svc s s') : A64.Step c P s s' := by
+    (hsvc : HandlerOk svc) (hl : c.LoadedA s.mem) (hP : A64.Step c P s s₁) (h : HwStep svc s s') :
+    A64.Step c P s s' := by
   cases hP with
   | exec hr hi hok hx =>
     rename_i i
@@ -385,22 +418,34 @@ theorem hwStep_toStep {c : Code} {P : NoCompiler.Perm} {svc : Arm64.State → Ar
     cases h with
     | up _ hf => rw [fetchExt_eq hl hfw, hdw] at hf; cases hf
     | ext _ hf => rw [fetchExt_eq hl hfw, hdw] at hf; cases hf; exact .ext hr hi hok hx
-
-/-- A `P`-step is a machine step, under every supervisor-call handler. -/
-theorem step_toHw {c : Code} {P : NoCompiler.Perm} (svc : Arm64.State → Arm64.State) {s s' : Arm64.State}
-    (hl : c.LoadedA s.mem) (h : A64.Step c P s s') : HwStep svc s s' := by
-  cases h with
-  | exec hr hi hok hx =>
-    rename_i i
+  | svc hr hi hok _ =>
     obtain ⟨w, hfw, hdw⟩ := instrAt_fetch hi
-    have hne : access i s ≠ .none := by
-      intro e; unfold InstrOk at hok; rw [e] at hok; exact hok
-    rw [← exec_svc hne svc]
-    exact .up (.exec hr (by rw [fetchMem_eq hl hfw, hdw]))
-      (by rw [fetchExt_eq hl hfw, decodeAll_up hdw])
+    have hm := fetchMem_eq hl hfw
+    cases h with
+    | up h _ =>
+      cases h with
+      | exec _ hf =>
+        rw [hm, hdw] at hf; cases hf
+        rw [execInstWithSvc_svc]
+        exact .svc hr hi hok (hsvc s (by obtain ⟨c, hc, hn, -⟩ := hok; exact ⟨c, hc, hn⟩))
+      | halt _ hf => rw [hm, hdw] at hf; cases hf
+    | ext _ hf => rw [fetchExt_eq hl hfw, decodeAll_up hdw] at hf; cases hf
+
+/-- Where a `P`-step exists, the machine can step, under every supervisor-call handler. -/
+theorem step_toHw {c : Code} {P : NoCompiler.Perm} (svc : Arm64.State → Arm64.State) {s s' : Arm64.State}
+    (hl : c.LoadedA s.mem) (h : A64.Step c P s s') : ∃ t, HwStep svc s t := by
+  cases h with
+  | exec hr hi _ _ =>
+    obtain ⟨w, hfw, hdw⟩ := instrAt_fetch hi
+    exact ⟨_, .up (.exec hr (by rw [fetchMem_eq hl hfw, hdw]))
+      (by rw [fetchExt_eq hl hfw, decodeAll_up hdw])⟩
   | ext hr hi _ _ =>
     obtain ⟨w, hfw, hdw⟩ := extAt_fetch hi
-    exact .ext hr (by rw [fetchExt_eq hl hfw, hdw])
+    exact ⟨_, .ext hr (by rw [fetchExt_eq hl hfw, hdw])⟩
+  | svc hr hi _ _ =>
+    obtain ⟨w, hfw, hdw⟩ := instrAt_fetch hi
+    exact ⟨_, .up (.exec hr (by rw [fetchMem_eq hl hfw, hdw]))
+      (by rw [fetchExt_eq hl hfw, decodeAll_up hdw])⟩
 
 /-- A `P`-step keeps the image loaded: it writes no code byte (`Protected`) and changes no
     permission. -/
@@ -424,6 +469,8 @@ open Adequacy
 
 section
 variable {c : Code} {P : NoCompiler.Perm} {D : Dom} {Q : Arm64.State → Prop} {svc : Arm64.State → Arm64.State}
+  (hsvc : HandlerOk svc)
+include hsvc
 
 /-- Every state a machine execution reaches inside `D` still satisfies `Exec`. -/
 theorem Exec.hw_run {s t : Arm64.State} (h : A64.Exec c P D Q s) (hl : c.LoadedA s.mem)
@@ -435,7 +482,7 @@ theorem Exec.hw_run {s t : Arm64.State} (h : A64.Exec c P D Q s) (hl : c.LoadedA
     | done hq => exact absurd hd hq.1
     | step _ hex hall =>
       obtain ⟨s₁, h₁⟩ := hex
-      have hstep := hwStep_toStep hl h₁ hs
+      have hstep := hwStep_toStep hsvc hl h₁ hs
       exact ih (hall _ hstep) (step_loaded hstep hp hl)
 
 /-- No fault and memory safety: inside `D`, the machine can always step, and every step it can
@@ -444,17 +491,17 @@ theorem Exec.hw_run {s t : Arm64.State} (h : A64.Exec c P D Q s) (hl : c.LoadedA
 theorem Exec.hw_safe {s t : Arm64.State} (h : A64.Exec c P D Q s) (hl : c.LoadedA s.mem)
     (hp : Protected c P) (hr : HwRun svc D s t) (hd : InD D t) :
     (∃ t', HwStep svc t t') ∧ ∀ t', HwStep svc t t' → A64.Step c P t t' := by
-  obtain ⟨ht, hlt⟩ := Exec.hw_run h hl hp hr
+  obtain ⟨ht, hlt⟩ := Exec.hw_run hsvc h hl hp hr
   cases ht with
   | done hq => exact absurd hd hq.1
   | step _ hex _ =>
     obtain ⟨t₁, h₁⟩ := hex
-    exact ⟨⟨t₁, step_toHw svc hlt h₁⟩, fun t' h' => hwStep_toStep hlt h₁ h'⟩
+    exact ⟨step_toHw svc hlt h₁, fun t' h' => hwStep_toStep hsvc hlt h₁ h'⟩
 
 /-- Leaving `D` (returning), the postcondition holds. -/
 theorem Exec.hw_final {s t : Arm64.State} (h : A64.Exec c P D Q s) (hl : c.LoadedA s.mem)
     (hp : Protected c P) (hr : HwRun svc D s t) (hf : ¬ InD D t) : Q t := by
-  obtain ⟨ht, _⟩ := Exec.hw_run h hl hp hr
+  obtain ⟨ht, _⟩ := Exec.hw_run hsvc h hl hp hr
   cases ht with
   | done hq => exact hq.2
   | step hd _ _ => exact absurd hd hf
@@ -478,18 +525,19 @@ theorem Exec.hw_terminates {s : Arm64.State} (h : A64.Exec c P D Q s) (hl : c.Lo
     obtain ⟨_, h₁⟩ := hex
     obtain ⟨_, hs⟩ := hf k
     rw [hk] at hs
-    have hstep := hwStep_toStep hl' h₁ hs
+    have hstep := hwStep_toStep hsvc hl' h₁ hs
     exact ih _ hstep (k + 1) rfl (step_loaded hstep hp hl')
 
 end
 
 /-- A verified function on the machine: entered as `Entry` says, with the precondition, the
     memory its permission names mapped (`Mapped`), the code loaded and not writable under that
-    permission, every machine execution of it (under any supervisor-call handler) can step and
+    permission, every machine execution of it (under a supervisor-call handler that keeps to the contract, `HandlerOk`) can step and
     steps as the permission allows while in `D`, ends in `Done` when it leaves `D`, and leaves
     `D` in finitely many steps. -/
 theorem VerifiedImg.hw {α : Type} {c : Code} {D : Dom} {entry : Word} {sp : Spec α}
-    (hv : VerifiedImg c D entry sp) (svc : Arm64.State → Arm64.State) {a : α} {s : Arm64.State}
+    (hv : VerifiedImg c D entry sp) (svc : Arm64.State → Arm64.State) (hsvc : HandlerOk svc)
+    {a : α} {s : Arm64.State}
     (he : Entry D entry s) (hpre : sp.pre a s) (hm : Mapped (sp.perm a s) s.mem)
     (hp : Protected c (sp.perm a s)) (hl : c.LoadedA s.mem) :
     (∀ t, HwRun svc D s t → InD D t →
@@ -497,7 +545,7 @@ theorem VerifiedImg.hw {α : Type} {c : Code} {D : Dom} {entry : Word} {sp : Spe
     (∀ t, HwRun svc D s t → ¬ InD D t → sp.Done a s t) ∧
     ¬ ∃ f : Nat → Arm64.State, f 0 = s ∧ ∀ n, InD D (f n) ∧ HwStep svc (f n) (f (n + 1)) :=
   have h := hv a s he hpre hm hp
-  ⟨fun _ hr hd => Exec.hw_safe h hl hp hr hd, fun _ hr hf => Exec.hw_final h hl hp hr hf,
-    Exec.hw_terminates h hl hp⟩
+  ⟨fun _ hr hd => Exec.hw_safe hsvc h hl hp hr hd, fun _ hr hf => Exec.hw_final hsvc h hl hp hr hf,
+    Exec.hw_terminates hsvc h hl hp⟩
 
 end NoCompiler.A64

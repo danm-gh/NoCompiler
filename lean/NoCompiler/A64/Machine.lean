@@ -3,6 +3,7 @@ import Arm64.Trusted.ISA.Eval
 import NoCompiler.A64.Ext.Instr
 import NoCompiler.Step
 import NoCompiler.Core.Reach
+import NoCompiler.A64.Env
 
 /-
 The AArch64 machine as nocompiler's proofs step through it (docs/typed/decisions.md, A64-1, A64-3, A64-4).
@@ -19,10 +20,11 @@ RISC-V, and nothing else:
   exclusives, `ldr` literal, system registers, barriers, hints, SVC, BRK, UDF) has no step,
   so a run that would reach one is not a run any result is about. The list grows with the
   checker, each addition with its access condition;
-* SVC has no step, so the results have no exit or system-call branch (RISC-V's `Done` has
-  `onExit`): a function that makes a system call gets no result. `exec` still hands upstream
-  the fail-closed handler `noSyscalls`, so a profile that ever lets SVC step faults rather
-  than continuing as if nothing happened;
+* `svc #0` steps by the third constructor of `Step`, as the system-call contract `sysEnv`
+  (Env.lean, the Linux AArch64 model) allows, its buffer in the permission; a call that ends
+  the process leaves a final state (`InD` needs the process running), and `Spec.Done` has an
+  exit branch, as RISC-V's `onExit`. `exec` still hands upstream the fail-closed handler
+  `noSyscalls`: `exec` of `svc` is never a step;
 * a step that ends in an exception (a permission or alignment fault: upstream sets `status`)
   is not a step: a result proves that no fault happens;
 * the machine also has the instructions of nocompiler's extension layer (`A64/Ext`, today dot
@@ -148,9 +150,14 @@ inductive Step (c : Code) (P : Perm) : Arm64.State → Arm64.State → Prop
   | ext {s : Arm64.State} {i : Ext.Instr} :
       s.status = .Running → extAt c s.pc = some i → ExtOk P i s →
       (Ext.exec i s).status = .Running → Step c P s (Ext.exec i s)
+  /-- `svc #0`: what the handler `sysEnv` (Env.lean) may do, for a call of its contract whose
+      accesses lie in `P`. A call that ends the process leaves a state that is not running. -/
+  | svc {s s' : Arm64.State} :
+      s.status = .Running → instrAt c s.pc = some (.system false 0#16) → sysEnv.Ok P s →
+      sysEnv.step s s' → Step c P s s'
 
-/-- The code region holds the pc. -/
-def InD (D : Dom) (s : Arm64.State) : Prop := D.mem s.pc
+/-- The code region holds the pc, and the process runs (a state after `exit` is final). -/
+def InD (D : Dom) (s : Arm64.State) : Prop := D.mem s.pc ∧ s.status = .Running
 
 abbrev Reach (c : Code) (P : Perm) (D : Dom) (Q : Arm64.State → Prop) :=
   Core.Reach (Step c P) (InD D) Q

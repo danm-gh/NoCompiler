@@ -1279,6 +1279,50 @@ def succsOk (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
   match f.succs k S i with
   | some outs => outs.all fun (k', S') => f.edge (some k) S' k'
   | none => false
+/-! ### System calls (`svc #0`; decisions.md A64-24) -/
+
+/-- The bytes `[b, b + n)` lie in a held capability, writable when `w`: guard and range entailed. -/
+def capForN (S : Ty) (b n : IExpr) (w : Bool) : Bool :=
+  (f.caps ++ S.own).any fun c => (!w || c.cap.exclusive) && match c.cap.kind with
+    | .bytes x => f.ent S c.cap.guard && f.ent S (.le x.base b) &&
+        f.ent S (.le (b.add n) (x.base.add x.len))
+    | .token _ => false
+
+/-- The register `x_i` (`i < 31`) in the numbering of types. -/
+def xReg (i : Nat) : Reg := ⟨i % 32, Nat.mod_lt _ (by decide)⟩
+
+/-- The type after a returning system call `c` whose buffer has length `n`: x0 a fresh value
+    with the call's result constraint. Nothing else in the type changes: the registers but x0,
+    the flags and the vector registers are kept, and a buffer's bytes are neither a slot (they
+    lie in a capability) nor a field (`fieldless`). -/
+def svcAfter (S : Ty) (c : SysCall) (n : IExpr) : Ty :=
+  (S.setReg 0 (.var (f.freshAt S))).addFacts [c.res.subst [(0, .var (f.freshAt S)), (1, n)]]
+
+/-- `svc #0` at point `k` under the contract `K`: x8 a known number of one of its calls; a call
+    that ends the process needs nothing more; a returning one needs its buffer (pointer and
+    length registers known, `0 ≤ n < 2^64`) in a held capability, writable if it writes it (and
+    then no capability with fields), and the edge to `k + 1` from the type after it. -/
+def svcOk (K : SysContract) (k : Nat) (S : Ty) : Bool :=
+  match S.reg 8 with
+  | none => false
+  | some e =>
+    e.terms.isEmpty &&
+    match K.calls.find? (fun c => c.num == BitVec.ofInt 64 e.const) with
+    | none => false
+    | some c =>
+      (c.exits && c.buf.isNone) ||
+      (decide (k + 1 < f.size) && c.res.vars.all (· < 2) &&
+        match c.buf with
+        | none => f.edge (some k) (f.svcAfter S c (.lit 0)) (k + 1)
+        | some (p, n, w) =>
+          decide (p < 31) && decide (n < 31) &&
+          match S.reg (xReg p), S.reg (xReg n) with
+          | some b, some l =>
+            f.ent S (.and (.le (.lit 0) l) (.lt l (.lit (2 ^ 64)))) &&
+            (!w || f.fieldless) && f.capForN S b l w &&
+            f.edge (some k) (f.svcAfter S c l) (k + 1)
+          | _, _ => false)
+
 
 /-- Check instruction `k`, decoded as `i`, at a point of type `S`. -/
 def ruleAt (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
@@ -1288,6 +1332,7 @@ def ruleAt (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
   | .blr rn => f.blrOk k S rn
   | .b off => if (f.callees.lookup (f.pcOf k + off)).isSome then f.tailOk k S off
     else f.succsOk k S (.b off)
+  | .system false imm => decide (imm = 0#16) && f.svcOk sysEnv k S
   | _ => f.succsOk k S i
 
 /-- The successors of an instruction of the extension layer (`A64/Ext`): dot product writes one

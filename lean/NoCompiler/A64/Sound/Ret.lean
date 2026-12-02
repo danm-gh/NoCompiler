@@ -526,9 +526,9 @@ theorem ret_sound {f : Fn} (hst : f.structOk = true) {D : Dom} {T : TokEnv} {ιp
     (fun r => by rw [exec_ret]; rfl) (by rw [exec_ret]; rfl)
   rw [exec_ret, readReg64_x30] at hpost ⊢
   have hpc : reg s Reg.x30 = reg s0 Reg.x30 := hkept _ (List.mem_cons_self ..)
-  refine ⟨by simp only [InD, State.setPC, hpc]; exact he.ret, h.run, by simp [State.setPC, hpc],
+  refine ⟨fun hin => he.ret (by simpa [InD, State.setPC, hpc] using hin.1), .inl ⟨h.run, by simp [State.setPC, hpc],
     ⟨fun r hr => ?_, fun i h1 h2 => by
-      simpa [State.setPC, Fn.env] using h.vregs i h1 h2 (by simp [retKept_vdirty hk])⟩, hpost⟩
+      simpa [State.setPC, Fn.env] using h.vregs i h1 h2 (by simp [retKept_vdirty hk])⟩, hpost⟩⟩
   exact hkept r (List.mem_cons_of_mem _ hr)
 
 /-- What the run did to the memory, at the return: `Frame` under the signature's permission. -/

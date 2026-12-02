@@ -36,13 +36,21 @@ theorem Ext.exec_fields (i : Ext.Instr) (s : Arm64.State) :
 /-- Dot product is in the profile: it touches no memory. -/
 theorem extOk_dot (P : Perm) (i : Ext.Dot.Instr) (s : Arm64.State) : ExtOk P (.dot i) s := trivial
 
+/-- `svc` has no access condition: it steps only by `Step.svc`. -/
+theorem access_svc (s : Arm64.State) : access (.system false 0#16) s = .none := rfl
+
 /-- Where the image has an upstream instruction, a step is that instruction's. -/
-theorem Step.upstream {c : Code} {P : Perm} {s s' : Arm64.State} {i : Arm64.Instr}
-    (hi : instrAt c s.pc = some i) (h : Step c P s s') :
+theorem Step.upstream {c : Code} {P P0 : Perm} {s s' : Arm64.State} {i : Arm64.Instr}
+    (hi : instrAt c s.pc = some i) (hok0 : InstrOk P0 i s) (h : Step c P s s') :
     s' = A64.exec i s ∧ InstrOk P i s ∧ (A64.exec i s).status = .Running := by
   cases h with
   | exec _ hi' hok hx => rw [hi] at hi'; cases hi'; exact ⟨rfl, hok, hx⟩
   | ext _ he _ _ => rw [extAt_none_of_instrAt hi] at he; cases he
+  | svc _ hi' _ _ =>
+    rw [hi] at hi'; cases hi'
+    unfold InstrOk at hok0
+    rw [access_svc] at hok0
+    exact hok0.elim
 
 /-- Where the image has an extension instruction, a step is that instruction's. -/
 theorem Step.extension {c : Code} {P : Perm} {s s' : Arm64.State} {i : Ext.Instr}
@@ -51,6 +59,7 @@ theorem Step.extension {c : Code} {P : Perm} {s s' : Arm64.State} {i : Ext.Instr
   cases h with
   | exec _ hi' _ _ => rw [instrAt_none_of_extAt hi] at hi'; cases hi'
   | ext _ he hok hx => rw [hi] at he; cases he; exact ⟨rfl, hok, hx⟩
+  | svc _ hi' _ _ => rw [instrAt_none_of_extAt hi] at hi'; cases hi'
 
 theorem ExtOk.mono {P P' : Perm} (hp : P.le P') {i : Ext.Instr} {s : Arm64.State}
     (h : ExtOk P i s) : ExtOk P' i s := by
