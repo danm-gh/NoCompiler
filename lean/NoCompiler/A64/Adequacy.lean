@@ -1,4 +1,6 @@
 import NoCompiler.A64.Spec
+import NoCompiler.A64.Sound.SimdStep
+import NoCompiler.A64.Sound.SimdMem
 import NoCompiler.Adequacy
 
 /-
@@ -9,7 +11,7 @@ The machine `A64.HwStep svc` is upstream's step relation (`Arm64.Step`, in the u
 at pc from memory (4-byte aligned, executable, decodable: upstream's `Program.fetchMem`),
 execute it with upstream's evaluator and a supervisor-call handler `svc`, or halt when nothing
 can be fetched. It checks no permission of nocompiler's and knows no image.
-ARM_EXEC_LOG.md (B-13) says why the step is restated here rather than imported, and how the
+docs/typed/decisions.md (A64-T3) says why the step is restated here rather than imported, and how the
 restatement is checked against upstream's (scripts/arm64/upstream-step/).
 
 Given that memory holds the code image, executable (`Code.LoadedA`, the loader's job) and that
@@ -71,6 +73,8 @@ namespace Adequacy
 @[simp] theorem mem_setPC (s : Arm64.State) (p) : (s.setPC p).mem = s.mem := rfl
 @[simp] theorem mem_setPState (s : Arm64.State) (p) : (s.setPState p).mem = s.mem := rfl
 @[simp] theorem mem_setStatus (s : Arm64.State) (p) : (s.setStatus p).mem = s.mem := rfl
+@[simp] theorem mem_writeVReg128 (s : Arm64.State) (v x) : (s.writeVReg128 v x).mem = s.mem := rfl
+@[simp] theorem mem_setMem (s : Arm64.State) (m) : (s.setMem m).mem = m := rfl
 
 set_option maxHeartbeats 4000000 in
 /-- The supervisor-call handler matters only to SVC, which is outside the profile. -/
@@ -84,7 +88,16 @@ set_option maxHeartbeats 4000000 in
     case split over upstream's `Instr` needs more than the default heartbeats.) -/
 theorem exec_mem_pure {i : Arm64.Instr} {s : Arm64.State} (h : access i s = .pure) : (exec i s).mem = s.mem := by
   cases i
-  all_goals first | (cases h; done) | skip
+  all_goals first | (cases h; done) | (rw [access_ld1] at h; split at h <;> cases h) | skip
+  all_goals first
+    | exact threeSame_mem _ _ _ _ _ _ _ _ | exact twoReg_mem _ _ _ _ _ _ _ | exact across_mem _ _ _ _ _ _ _
+    | exact permute_mem _ _ _ _ _ _ _ | exact ext_mem _ _ _ _ _ _ | exact tbl_mem _ _ _ _ _ _ _
+    | exact addp_mem _ _ _ | exact dupS_mem _ _ _ _ | exact pmull_mem _ _ _ _ _ _
+    | exact threeDiff_mem _ _ _ _ _ _ _ _ | exact fp1_mem _ _ _ _ _ | exact fp2_mem _ _ _ _ _ _
+    | exact fpImm_mem _ _ _ _ | exact fpSel_mem _ _ _ _ _ _ | exact fp3_mem _ _ _ _ _ _ _ _
+    | exact fcmp_mem _ _ _ _ _ _ | exact fccmp_mem _ _ _ _ _ _ _ | exact fmov_mem _ _ _ _ _ _ _
+    | exact fcvt_mem _ _ _ _ _ _ _ _ | exact insDup_mem _ _ _ _ _ _ _ | exact immShift_mem _ _ _ _ _ _ _ _
+    | skip
   all_goals simp [exec, execInstWithSvc]
   all_goals repeat' (first | (simp; done) | split)
 
@@ -92,7 +105,17 @@ set_option maxHeartbeats 4000000 in
 theorem exec_mem_rd {i : Arm64.Instr} {s : Arm64.State} {a : Word} {n : Nat} (h : access i s = .rd a n) :
     (exec i s).mem = s.mem := by
   cases i
-  all_goals first | (cases h; done) | skip
+  all_goals first | (cases h; done) | (rw [access_immShift] at h; split at h <;> cases h) | skip
+  case simdLdSt1Multi isLoad q size n rn post rm vt =>
+    rw [access_ld1] at h
+    cases isLoad
+    · simp at h
+    by_cases hb : checkRegSPAligned s rn = true
+    · by_cases hr : s.mem.canRead (s.readReg64 rn) (n * (SimdMemSize.ofQ q).bytes) = true
+      · rw [exec_ld1_eq hb hr]; unfold ld1Fin
+        split <;> simp only [mem_advancePC, mem_writeReg64, simdLoadRegs_mem]
+      · simp [exec, execInstWithSvc, hb, hr]
+    · simp [exec, execInstWithSvc, hb]
   all_goals simp [exec, execInstWithSvc]
   all_goals repeat' (first | (simp; done) | split)
 
@@ -143,9 +166,63 @@ theorem exec_mem_wr {i : Arm64.Instr} {s : Arm64.State} {a : Word} {n : Nat} (h 
     (exec i s).mem = s.mem ∨
     (∃ sz v, sz.bytes ≤ n ∧ (exec i s).mem = s.mem.writeSized sz a v) ∨
     (∃ sz v₁ v₂, 2 * sz.bytes ≤ n ∧
-      (exec i s).mem = (s.mem.writeSized sz a v₁).writeSized sz (a + BitVec.ofNat 64 sz.bytes) v₂) := by
+      (exec i s).mem = (s.mem.writeSized sz a v₁).writeSized sz (a + BitVec.ofNat 64 sz.bytes) v₂) ∨
+    -- SIMD stores (A-11): any writes inside the access
+    ((∀ x, (∀ j < n, x ≠ a + BitVec.ofNat 64 j) → (exec i s).mem.read8 x = s.mem.read8 x) ∧
+      MemMono s.mem (exec i s).mem) := by
   cases i
-  all_goals first | (cases h; done) | skip
+  all_goals first | (cases h; done) | (rw [access_immShift] at h; split at h <;> cases h) | skip
+  case simdLdSt1Multi isLoad q size n rn post rm vt =>
+    rw [access_ld1] at h
+    cases isLoad
+    rotate_left; · simp at h
+    simp only [Bool.false_eq_true, ↓reduceIte, Access.wr.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    by_cases hb : checkRegSPAligned s rn = true
+    · by_cases hw : s.mem.canWrite (s.readReg64 rn) (n * (SimdMemSize.ofQ q).bytes) = true
+      · rw [exec_st1_eq hb hw]
+        refine .inr (.inr (.inr ⟨fun x hx => ?_, ?_⟩))
+        · unfold ld1Fin
+          split <;> simp only [mem_advancePC, mem_writeReg64, mem_setMem] <;>
+            exact simdStoreRegs_out _ _ _ _ _ _ x hx
+        · unfold ld1Fin
+          split <;> simp only [mem_advancePC, mem_writeReg64, mem_setMem] <;>
+            exact simdStoreRegs_mono _ _ _ _ _ _
+      · left; simp [exec, execInstWithSvc, hb, hw]
+    · left; simp [exec, execInstWithSvc, hb]
+  case strSimd sz vt addr =>
+    cases h
+    by_cases hb : checkAddrSPAligned s addr = true
+    · by_cases hw : s.mem.canWrite (evalAddrMode s addr).1 sz.bytes = true
+      · rw [exec_strSimd_eq hb hw]
+        refine .inr (.inr (.inr ⟨fun x hx => ?_, ?_⟩))
+        · simp only [State.advancePC, wbState_mem, State.setMem]
+          exact writeSimd_out _ _ _ _ x hx
+        · simp only [State.advancePC, wbState_mem, State.setMem]
+          exact writeSimd_mono _ _ _ _
+      · left; simp [exec, execInstWithSvc, hb, hw]
+    · left; simp [exec, execInstWithSvc, hb]
+  case stpSimd sz vt1 vt2 addr =>
+    cases h
+    by_cases hb : checkAddrSPAligned s addr = true
+    · by_cases hw : s.mem.canWrite (evalAddrMode s addr).1 sz.bytes = true ∧
+          s.mem.canWrite ((evalAddrMode s addr).1 + simdStep sz) sz.bytes = true
+      · rw [exec_stpSimd_eq hb hw.1 hw.2]
+        refine .inr (.inr (.inr ⟨fun x hx => ?_, ?_⟩))
+        · simp only [State.advancePC, wbState_mem, mem_setMem]
+          simp only [ea] at hx
+          rw [writeSimd_out (sz := sz) _ ((evalAddrMode s addr).1 + simdStep sz) _ x
+              (fun j hj e => hx (sz.bytes + j) (by omega) (by rw [e, simdStep_eq, pair_shift])),
+            writeSimd_out (sz := sz) _ (evalAddrMode s addr).1 _ x (fun j hj => hx j (by omega))]
+        · simp only [State.advancePC, wbState_mem, State.setMem]
+          exact (writeSimd_mono _ _ _ _).trans (writeSimd_mono _ _ _ _)
+      · left
+        have hf : s.mem.canWrite (evalAddrMode s addr).1 sz.bytes = false ∨
+            s.mem.canWrite ((evalAddrMode s addr).1 + simdStep sz) sz.bytes = false := by
+          cases h1 : s.mem.canWrite (evalAddrMode s addr).1 sz.bytes <;>
+            cases h2 : s.mem.canWrite ((evalAddrMode s addr).1 + simdStep sz) sz.bytes <;> simp_all
+        cases sz <;> simp only [simdStep, SimdMemSize.bytes] at hf <;> simp [exec, execInstWithSvc, hb, hf]
+    · left; simp [exec, execInstWithSvc, hb]
   · -- str
     rename_i sz rt addr
     cases h
@@ -165,13 +242,13 @@ theorem exec_mem_wr {i : Arm64.Instr} {s : Arm64.State} {a : Word} {n : Nat} (h 
       · exact .inl rfl
       · split
         · exact .inl rfl
-        · refine .inr (.inr ⟨.W32, s.readReg64 rt1, s.readReg64 rt2, Nat.le_refl _, ?_⟩)
+        · refine .inr (.inr (.inl ⟨.W32, s.readReg64 rt1, s.readReg64 rt2, Nat.le_refl _, ?_⟩))
           split <;> rfl
     · split
       · exact .inl rfl
       · split
         · exact .inl rfl
-        · refine .inr (.inr ⟨.X64, s.readReg64 rt1, s.readReg64 rt2, Nat.le_refl _, ?_⟩)
+        · refine .inr (.inr (.inl ⟨.X64, s.readReg64 rt1, s.readReg64 rt2, Nat.le_refl _, ?_⟩))
           split <;> rfl
 
 /-- A step changes no byte `P` does not let it write, and no byte's permission. -/
@@ -186,7 +263,10 @@ theorem step_frame {c : Code} {P : NoCompiler.Perm} {s s' : Arm64.State} (h : A6
     · rename_i hp; rw [exec_mem_pure hp]; exact ⟨fun _ _ => rfl, fun _ => rfl⟩
     · rename_i hp; rw [exec_mem_rd hp]; exact ⟨fun _ _ => rfl, fun _ => rfl⟩
     · rename_i a n hp
-      rcases exec_mem_wr hp with he | ⟨sz, v, hn, he⟩ | ⟨sz, v₁, v₂, hn, he⟩ <;> rw [he]
+      rcases exec_mem_wr hp with he | ⟨sz, v, hn, he⟩ | ⟨sz, v₁, v₂, hn, he⟩ | ⟨hout, hmono⟩
+      rotate_right
+      · exact ⟨fun x hx => hout x (fun j hj e => hx (e ▸ hok j hj)), hmono.1⟩
+      all_goals rw [he]
       · exact ⟨fun _ _ => rfl, fun _ => rfl⟩
       · refine ⟨fun x hx => read8_writeSized _ _ _ _ _ fun j hj e => hx ?_,
           fun x => perm_writeSized _ _ _ _ _⟩

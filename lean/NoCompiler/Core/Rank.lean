@@ -1,6 +1,6 @@
 /-
 Termination from loop measures, for code whose loops are intervals of its points, nested or
-apart (ARM_LOG.md, design 5 and audit A-9). Not ISA-specific: a point is an index `k < n`, a
+apart (docs/typed/decisions.md, A64-9). Not ISA-specific: a point is an index `k < n`, a
 loop is an interval `[head, last]` with a measure of the point's data `a`.
 
 The rank of a point is a list, compared lexicographically: for each loop in the order of their

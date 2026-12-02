@@ -4,7 +4,7 @@ import NoCompiler.Step
 import NoCompiler.Core.Reach
 
 /-
-The AArch64 machine as nocompiler's proofs step through it (ARM_LOG.md, design 1 and 6).
+The AArch64 machine as nocompiler's proofs step through it (docs/typed/decisions.md, A64-1, A64-3, A64-4).
 
 The instruction set is upstream's (lean/Arm64, vendored unmodified): `Arm64.decode` and
 `Arm64.execInstWithSvc` over `Arm64.State`. This file adds what NoCompiler/Step.lean adds for
@@ -63,11 +63,32 @@ def access : Arm64.Instr → Arm64.State → Access
   | .ldp w signed _ _ addr, s =>
     .rd (ea s addr) (if signed then 8 else match w with | .W32 => 8 | .W64 => 16)
   | .stp w _ _ addr, s => .wr (ea s addr) (match w with | .W32 => 8 | .W64 => 16)
+  -- SIMD/FP loads and stores (audit A-11): upstream checks `[ea, ea + bytes)`, and for a pair
+  -- `[ea, ea + bytes)` and `[ea + bytes, ea + 2·bytes)`
+  | .ldrSimd sz _ addr, s => .rd (ea s addr) sz.bytes
+  | .strSimd sz _ addr, s => .wr (ea s addr) sz.bytes
+  | .ldpSimd sz _ _ addr, s => .rd (ea s addr) (2 * sz.bytes)
+  | .stpSimd sz _ _ addr, s => .wr (ea s addr) (2 * sz.bytes)
+  -- `ld1`/`st1` of 1 to 4 registers: upstream checks `[Xn, Xn + nregs · (8 or 16))`
+  | .simdLdSt1Multi isLoad q _ nregs rn _ _ _, s =>
+    if isLoad then .rd (s.readReg64 rn) (nregs * (Arm64.SimdMemSize.ofQ q).bytes)
+    else .wr (s.readReg64 rn) (nregs * (Arm64.SimdMemSize.ofQ q).bytes)
   | .adr .., _ | .addSubImm .., _ | .logicalImm .., _ | .moveWide .., _ | .bitfield .., _
   | .extr .., _ | .b _, _ | .bl _, _ | .bCond .., _ | .cbz .., _ | .tbz .., _ | .br _, _
   | .blr _, _ | .ret _, _ | .nop, _ | .logicalShift .., _ | .addSubShift .., _
   | .addSubExt .., _ | .addSubCarry .., _ | .condCompareReg .., _ | .condCompareImm .., _
   | .condSelect .., _ | .dataProc1 .., _ | .dataProc2 .., _ | .dataProc3 .., _ => .pure
+  -- SIMD/FP data processing (audit A-11): no memory access in upstream's `execInstWithSvc`
+  -- (they write vector registers, at most one general register, FPSR and the flags)
+  | .fmovGprVec .., _ | .fpDataProc1 .., _ | .fpDataProc2 .., _ | .fpCompare .., _
+  | .fpImm .., _ | .fpCondCompare .., _ | .fpCondSelect .., _ | .fpDataProc3 .., _
+  | .fpFixedConv .., _ | .simdInsDup .., _ | .simdThreeSame .., _ | .simdTwoRegMisc .., _
+  | .simdAcrossLanes .., _ | .simdPermute .., _ | .simdExt .., _ | .simdTbl .., _
+  | .simdAddpScalar .., _ | .simdDupScalar .., _ | .simdPmull .., _ | .simdThreeDiff .., _ => .pure
+  -- upstream's decoder reads two unallocated encodings as `simdImmShift` (modified immediate
+  -- with o2 = 1; shift by immediate with opcode 11101, docs/typed/decisions.md A64-2): no step for those
+  | .simdImmShift _ _ immh _ opc _ _, _ =>
+    if (immh = 0 ∧ opc.getLsbD 0 = true) ∨ (immh ≠ 0 ∧ opc = 0b11101) then .none else .pure
   | _, _ => .none
 
 /-- What an instruction at state `s` needs from the permission; `False` for an instruction

@@ -1,4 +1,4 @@
-//! The AArch64 counterpart of `exec.rs` (ARM_EXEC_LOG.md, D-21): every function the AArch64
+//! The AArch64 counterpart of `exec.rs` (docs/typed/decisions.md, A64-T1): every function the AArch64
 //! checker accepts is run on the linked image, from random entry states that satisfy its
 //! signature, by upstream's evaluator under nocompiler's step relation (`A64.Step c P`, the
 //! relation the theorems are about; `lean/A64Exec.lean`, built as `lake build a64exec`).
@@ -1452,14 +1452,15 @@ fn a64_tester_catches_broken_rules() {
 /// the callee (`Lib.Ok`). Where the corpus has the callee's code (another file of the same
 /// directory), the caller is run with that code linked in, so a declaration the code does not
 /// meet shows as a fault inside the callee. Not a checker bug: a wrong assumption of a corpus
-/// file. The known ones are listed (ARM_EXEC_LOG.md, 見つけた問題); a new one fails the test.
+/// file. The known ones are listed (docs/typed/decisions.md, A64-19); a new one fails the test.
 #[test]
 fn a64_extern_bodies_meet_their_declarations() {
     let Some(bin) = driver_bin() else {
         println!("SKIPPED");
         return;
     };
-    const KNOWN: [&str; 1] = ["strncpy:strncpy"];
+    // declarations the linked code is known not to meet (none since the musl-a64 strncpy fix)
+    const KNOWN: [&str; 0] = [];
     let tmp = tempfile::tempdir().unwrap();
     let mut d = Driver::start(&bin);
     let mut rng = Rng(0x0bad_cafe_f00d_1234);

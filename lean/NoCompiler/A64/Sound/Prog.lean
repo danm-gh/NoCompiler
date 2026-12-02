@@ -1,7 +1,7 @@
 import NoCompiler.A64.Sound.Main
 
 /-
-A whole AArch64 program (ARM_LOG.md A-8): its functions, callees first, each checked against
+A whole AArch64 program (docs/typed/decisions.md, A64-13): its functions, callees first, each checked against
 the library of the ones before it and the external ones (`Prog.check`). Every function then
 meets its signature with the memory frame on its domain, given the external ones meet theirs.
 -/

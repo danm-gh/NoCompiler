@@ -1066,6 +1066,137 @@ impl Ck<'_> {
                 t.flags = None;
                 vec![(next, t)]
             }
+            // the Lean `simdSuccs`: the general register an unknown word, the flags forgotten,
+            // v8 to v15 (callee-saved low halves) not written
+            Ins::Simd { gpr, vd, flags } => {
+                if let Some(n) = vd
+                    && (8..16).contains(n)
+                {
+                    return self.err(
+                        Rule::Profile,
+                        line,
+                        format!(
+                            "writes v{n}: v8 to v15 are callee-saved (low halves), and saving them is not followed yet"
+                        ),
+                    );
+                }
+                let mut t = match gpr {
+                    Some(r) => {
+                        let x = self.fresh_at(s);
+                        self.write_any(s, *r, x, line)?
+                    }
+                    None => s.clone(),
+                };
+                if *flags {
+                    t.flags = None;
+                }
+                vec![(next, t)]
+            }
+            // the Lean `simdMemSuccs`
+            Ins::SimdMem {
+                load,
+                vts,
+                bytes,
+                addr,
+            } => {
+                let n = *bytes as i128 * vts.len() as i128;
+                let (base, ea, wb) = match addr {
+                    Addr::Offset(b, o) | Addr::Pre(b, o) | Addr::Post(b, o) => {
+                        let Some(bv) = self.read(s, *b) else {
+                            return self.err(
+                                Rule::MemBounds,
+                                line,
+                                format!("the base register {} has no known value", b.name()),
+                            );
+                        };
+                        let m = bv.add_const(*o as i128).unwrap_or_default();
+                        match addr {
+                            Addr::Offset(..) => (*b, m, None),
+                            Addr::Pre(..) => (*b, m.clone(), Some(m)),
+                            _ => (*b, bv, Some(m)),
+                        }
+                    }
+                    Addr::Reg(b, ix, k) => match (self.read(s, *b), self.read(s, *ix)) {
+                        (Some(bv), Some(iv)) => (
+                            *b,
+                            bv.add(&iv.scale(1i128 << *k).unwrap_or_default())
+                                .unwrap_or_default(),
+                            None,
+                        ),
+                        _ => {
+                            return self.err(
+                                Rule::MemBounds,
+                                line,
+                                "a vector access whose base or index has no known value",
+                            );
+                        }
+                    },
+                    _ => {
+                        return self.err(
+                            Rule::Profile,
+                            line,
+                            "this addressing form of a vector load or store is not followed yet",
+                        );
+                    }
+                };
+                if base == XReg::Zr {
+                    return self.err(Rule::MemBounds, line, "an access through the zero register");
+                }
+                if base == XReg::Sp {
+                    let spe = s.regs.get(&31).cloned().unwrap_or_default();
+                    if !self.ent(s, &Formula::Dvd(16, spe)) {
+                        return self.err(
+                            Rule::StackShape,
+                            line,
+                            "an access through sp needs sp 16-byte aligned",
+                        );
+                    }
+                }
+                if *load {
+                    if let Some(v) = vts.iter().find(|v| (8..16).contains(*v)) {
+                        return self.err(
+                            Rule::Profile,
+                            line,
+                            format!(
+                                "loads v{v}: v8 to v15 are callee-saved (low halves), and saving them is not followed yet"
+                            ),
+                        );
+                    }
+                    if !self.cap_for(s, &ea, n) && !self.stack_for(s, &ea, n) {
+                        return self.err(
+                            Rule::MemBounds,
+                            line,
+                            format!(
+                                "the {n} bytes at {} are not inside a held capability or the stack",
+                                self.show(&ea)
+                            ),
+                        );
+                    }
+                } else {
+                    if !self.cap_for_w(s, &ea, n) {
+                        return self.err(
+                            Rule::MemBounds,
+                            line,
+                            format!(
+                                "the {n} bytes at {} are not inside a held writable capability (vector stores to the stack are not followed yet)",
+                                self.show(&ea)
+                            ),
+                        );
+                    }
+                    if !self.fieldless() {
+                        return self.err(
+                            Rule::Profile,
+                            line,
+                            "a store with a capability whose validity reads memory (fields, tokens) is not in the AArch64 profile yet",
+                        );
+                    }
+                }
+                let t = match wb {
+                    Some(w) => self.write(s, base, w, line)?,
+                    None => s.clone(),
+                };
+                vec![(next, t)]
+            }
             Ins::Other { mnemonic } => {
                 return self.err(
                     Rule::Profile,
@@ -2227,6 +2358,14 @@ fn writes(ins: &Ins) -> (u32, bool) {
                 (wbase(addr), true)
             }
         }
+        Ins::Simd { gpr: Some(r), .. } => (bit(*r), false),
+        Ins::SimdMem { load, addr, .. } => {
+            let w = match addr {
+                Addr::Pre(b, _) | Addr::Post(b, _) => bit(*b),
+                _ => 0,
+            };
+            (w, !*load)
+        }
         // the callee writes the stack only below the call's sp: the type after the call keeps
         // the slots above, and the edges check what an annotation inherits
         Ins::Bl { .. } | Ins::Blr { .. } => {
@@ -2550,6 +2689,24 @@ fn needs(
                         }
                     }
                 }
+                Ins::Simd { gpr, flags, .. } => {
+                    if let Some(r) = gpr {
+                        def(&mut nd, *r);
+                    }
+                    if *flags {
+                        nd.flags = false;
+                    }
+                }
+                Ins::SimdMem { addr, .. } => match addr {
+                    Addr::Offset(b, _) | Addr::Pre(b, _) | Addr::Post(b, _) | Addr::Lo12(b, _) => {
+                        use_(&mut nd, *b)
+                    }
+                    Addr::Reg(b, i, _) | Addr::RegW(b, i, _, _) => {
+                        use_(&mut nd, *b);
+                        use_(&mut nd, *i);
+                    }
+                    Addr::RegExt => {}
+                },
                 Ins::B { .. } | Ins::Nop | Ins::Other { .. } => {}
             }
             if nd != need[k] {

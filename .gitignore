@@ -270,5 +270,5 @@ __marimo__/
 !/crates/nocompiler-decomp/tests/riscv/*.elf
 /examples/demo/build/
 
-# Agent briefs and working logs (kept out of the repository)
+# Agent work logs and briefs (never committed)
 .kiro/

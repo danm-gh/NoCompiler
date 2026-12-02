@@ -1,4 +1,6 @@
 import NoCompiler.A64.Sound.PairMem
+import NoCompiler.A64.Sound.Simd
+import NoCompiler.A64.Sound.SimdMem
 import NoCompiler.A64.Sound.Cond
 import NoCompiler.A64.Sound.Sel
 
@@ -133,6 +135,20 @@ theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
           rcases pairSuccs_shape hps with ⟨rt1, rt2, addr, rfl⟩ | ⟨rt1, rt2, addr, rfl⟩
           · exact stp_sound C h hpc hps
           · exact ldp_sound C h hpc hps
+        simp only at hs
+        cases hsd : f.simdSuccs k S i <;> rw [hsd] at hs
+        rotate_left
+        · -- a SIMD/FP data-processing instruction
+          simp only [Option.some.injEq] at hs
+          subst hs
+          exact simdSuccs_sound C h hpc hsd
+        simp only at hs
+        cases hsm : f.simdMemSuccs k S i <;> rw [hsm] at hs
+        rotate_left
+        · -- a SIMD/FP load or store
+          simp only [Option.some.injEq] at hs
+          subst hs
+          exact simdMemSuccs_sound C h hpc hsm
         simp only at hs
         by_cases hn : isNop i = true
         · have : i = .nop := by cases i <;> simp_all [isNop]

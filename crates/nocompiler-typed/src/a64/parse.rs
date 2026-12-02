@@ -459,6 +459,25 @@ pub enum Ins {
     },
     /// `ccmp`/`ccmn`: only the flags change, to values the rules do not follow.
     CondCmp,
+    /// A SIMD/FP data-processing instruction (audit A-11, the Lean `simdDst`): the general
+    /// register it writes (`umov`, `fmov w, s`, `fcvtzs`), else the vector register it writes
+    /// (`vd`, its number); `fcmp`/`fccmp` write neither. The rules type no vector register:
+    /// the general register gets an unknown word, the flags are forgotten.
+    Simd {
+        gpr: Option<XReg>,
+        vd: Option<u8>,
+        /// `fcmp`/`fccmp`: the flags change (to values not followed); kept otherwise.
+        flags: bool,
+    },
+    /// A SIMD/FP load or store (`ldr`/`str`/`ldur`/`stur` of b/h/s/d/q registers, `ldp`/`stp`
+    /// of s/d/q registers; the Lean `simdMemSuccs`): the vector registers, the bytes of each,
+    /// the address.
+    SimdMem {
+        load: bool,
+        vts: Vec<u8>,
+        bytes: u8,
+        addr: Addr,
+    },
     /// An instruction whose value the rules follow (the Lean `valInfo`): constants, bitfield
     /// moves, `and` with an immediate, multiply-add. When the rule does not apply (an operand
     /// with no known value, a form it does not follow) the result is an unknown word, as `Dp`.
@@ -682,10 +701,8 @@ fn handle_code(l: &Line, sec: &mut Sec, items: &mut Vec<Item>) -> Result<(), Par
                     .first()
                     .and_then(|s| s.parse().ok())
                     .ok_or_else(|| perr(format!("bad .{name}")))?;
-                if parts.len() > 2 {
-                    return Err(perr(format!(
-                        ".{name} with a maximum skip is not supported"
-                    )));
+                if parts.len() > 3 {
+                    return Err(perr(format!("bad .{name}")));
                 }
                 let al = if name == "balign" {
                     n
@@ -693,19 +710,33 @@ fn handle_code(l: &Line, sec: &mut Sec, items: &mut Vec<Item>) -> Result<(), Par
                     1u64 << n.min(16)
                 };
                 if sec.in_text() {
-                    if parts.get(1).is_some_and(|f| !f.is_empty()) {
+                    // in code the assembler pads with `nop`s whatever the fill (clang writes
+                    // `.p2align 4, 0x0, 8`); with a maximum skip, only if that many bytes suffice
+                    let zero = |f: &str| f.is_empty() || imm(&format!("#{f}")) == Some(0);
+                    if parts.get(1).is_some_and(|f| !zero(f)) {
                         return Err(perr(format!(
-                            ".{name} with a fill value in a code section is not supported"
+                            ".{name} with a nonzero fill value in a code section is not supported"
                         )));
                     }
-                    // the assembler pads code with `nop`s; they run
+                    let max: Option<u64> = match parts.get(2) {
+                        Some(m) => Some(
+                            m.parse()
+                                .map_err(|_| perr(format!("bad maximum skip in .{name}")))?,
+                        ),
+                        None => None,
+                    };
                     let a = sec.text_addr.entry(sec.name.clone()).or_insert(0);
-                    while al > 4 && *a % al != 0 {
-                        items.push(Item::Ins(PIns {
-                            ins: Ins::Nop,
-                            line: l.no,
-                        }));
-                        *a += 4;
+                    let pad = if al > 4 { (al - *a % al) % al } else { 0 };
+                    if max.is_some_and(|m| pad > m) {
+                        // the assembler skips the alignment
+                    } else {
+                        while al > 4 && *a % al != 0 {
+                            items.push(Item::Ins(PIns {
+                                ins: Ins::Nop,
+                                line: l.no,
+                            }));
+                            *a += 4;
+                        }
                     }
                 } else {
                     let fill = match parts.get(1) {
@@ -1453,7 +1484,168 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
         },
         _ => None,
     };
-    Ok(parsed.or_else(|| dp_ins(&mn, &ops)).unwrap_or_else(other))
+    Ok(parsed
+        .or_else(|| simd_mem(&mn, &ops))
+        .or_else(|| simd_ins(&mn, &ops))
+        .or_else(|| dp_ins(&mn, &ops))
+        .unwrap_or_else(other))
+}
+
+/// The number of a vector register operand (`v3.4s`, `q3`, `d3`, `s3`, `h3`, `b3`, `v3.s[1]`).
+fn vreg_num(o: &str) -> Option<u8> {
+    let t = o.trim();
+    let first = t.chars().next()?;
+    if !"vqdshb".contains(first) {
+        return None;
+    }
+    let digits: String = t[1..].chars().take_while(|c| c.is_ascii_digit()).collect();
+    let n: u8 = digits.parse().ok()?;
+    (n < 32).then_some(n)
+}
+
+/// The bytes of a scalar vector register name (`b`, `h`, `s`, `d`, `q`).
+fn vbytes(o: &str) -> Option<u8> {
+    match o.trim().chars().next()? {
+        'b' => Some(1),
+        'h' => Some(2),
+        's' => Some(4),
+        'd' => Some(8),
+        'q' => Some(16),
+        _ => None,
+    }
+}
+
+/// `ld1`/`st1` of multiple structures (`ld1 { v0.4s, v1.4s }, [x0], #32`; the Lean
+/// `simdLdSt1Multi`): one to four consecutive registers (mod 32) of one arrangement, whole
+/// (8 bytes for `.8b`/`.4h`/`.2s`/`.1d`, 16 for `.16b`/`.8h`/`.4s`/`.2d`), at the base, with
+/// no write-back or a post-index by their size. A post-index by a register is not followed.
+fn simd_ld1(mn: &str, ops: &[String]) -> Option<Ins> {
+    let load = match mn {
+        "ld1" => true,
+        "st1" => false,
+        _ => return None,
+    };
+    // `operands` splits the list at its commas: rejoin it up to the closing brace
+    let close = ops.iter().position(|o| o.ends_with('}'))?;
+    let list = ops[..=close].join(",");
+    let list = list.trim().strip_prefix('{')?.strip_suffix('}')?;
+    let regs: Vec<&str> = list.split(',').map(str::trim).collect();
+    if regs.is_empty() || regs.len() > 4 {
+        return None;
+    }
+    let mut vts = Vec::new();
+    let mut arr = None;
+    for r in &regs {
+        let (v, a) = r.split_once('.')?;
+        if !v.starts_with('v') || arr.is_some_and(|x| x != a) {
+            return None;
+        }
+        arr = Some(a);
+        vts.push(vreg_num(r)?);
+    }
+    let bytes = match arr? {
+        "8b" | "4h" | "2s" | "1d" => 8u8,
+        "16b" | "8h" | "4s" | "2d" => 16,
+        _ => return None,
+    };
+    if vts.windows(2).any(|w| w[1] != (w[0] + 1) % 32) {
+        return None;
+    }
+    let total = bytes as i64 * vts.len() as i64;
+    let a = match addr(&ops[close + 1..])? {
+        Addr::Offset(b, 0) if ops.len() == close + 2 => Addr::Offset(b, 0),
+        Addr::Post(b, o) if o == total => Addr::Post(b, o),
+        _ => return None,
+    };
+    Some(Ins::SimdMem {
+        load,
+        vts,
+        bytes,
+        addr: a,
+    })
+}
+
+/// A SIMD/FP load or store (`Ins::SimdMem`).
+fn simd_mem(mn: &str, ops: &[String]) -> Option<Ins> {
+    if mn == "ld1" || mn == "st1" {
+        return simd_ld1(mn, ops);
+    }
+    let load = match mn {
+        "ldr" | "ldur" | "ldp" => true,
+        "str" | "stur" | "stp" => false,
+        _ => return None,
+    };
+    let pair = mn == "ldp" || mn == "stp";
+    let nv = if pair { 2 } else { 1 };
+    if ops.len() < nv + 1
+        || !ops[..nv]
+            .iter()
+            .all(|o| simd_operand(o) && !o.contains('.'))
+    {
+        return None;
+    }
+    let bytes = vbytes(&ops[0])?;
+    let mut vts = Vec::new();
+    for o in &ops[..nv] {
+        if vbytes(o)? != bytes {
+            return None;
+        }
+        vts.push(vreg_num(o)?);
+    }
+    let a = addr(&ops[nv..])?;
+    if pair && !matches!(a, Addr::Offset(..) | Addr::Pre(..) | Addr::Post(..)) {
+        return None;
+    }
+    if pair && vts[0] == vts[1] && load {
+        return None;
+    }
+    Some(Ins::SimdMem {
+        load,
+        vts,
+        bytes,
+        addr: a,
+    })
+}
+
+/// A SIMD/FP data-processing instruction (`Ins::Simd`): one with a vector operand that is not a
+/// load or store and not a cryptographic instruction (outside the profile, as in Lean).
+fn simd_ins(mn: &str, ops: &[String]) -> Option<Ins> {
+    if !ops.iter().any(|o| simd_operand(o)) {
+        return None;
+    }
+    let mem = ["ld", "st", "prfm"];
+    if mem.iter().any(|m| mn.starts_with(m)) {
+        return None;
+    }
+    let crypto = ["aes", "sha", "eor3", "bcax", "rax1", "xar", "sm3", "sm4"];
+    if crypto.iter().any(|m| mn.starts_with(m)) {
+        return None;
+    }
+    if matches!(mn, "fcmp" | "fcmpe" | "fccmp" | "fccmpe") {
+        return Some(Ins::Simd {
+            gpr: None,
+            vd: None,
+            flags: true,
+        });
+    }
+    let d = ops.first()?;
+    if simd_operand(d) {
+        return vreg_num(d).map(|n| Ins::Simd {
+            gpr: None,
+            vd: Some(n),
+            flags: false,
+        });
+    }
+    let r = if d.starts_with('w') {
+        xreg(&w_to_x(d)?)?
+    } else {
+        xreg(d)?
+    };
+    (r != XReg::Sp).then_some(Ins::Simd {
+        gpr: Some(r),
+        vd: None,
+        flags: false,
+    })
 }
 
 /// The numbering signatures use for an operand register, for messages.
@@ -1722,18 +1914,79 @@ mod tests {
             }
         );
         assert_eq!(parse_ins("ccmp x0, x1, #0, ne").unwrap(), Ins::CondCmp);
-        assert!(matches!(
+        // SIMD/FP data processing (A-11): the general or vector register written
+        assert_eq!(
             parse_ins("fmov x8, d0").unwrap(),
-            Ins::Other { .. }
-        ));
-        assert!(matches!(
+            Ins::Simd {
+                gpr: Some(XReg::X(8)),
+                vd: None,
+                flags: false
+            }
+        );
+        assert_eq!(
             parse_ins("add v0.2d, v2.2d, v0.2d").unwrap(),
+            Ins::Simd {
+                gpr: None,
+                vd: Some(0),
+                flags: false
+            }
+        );
+        assert_eq!(
+            parse_ins("umov w9, v1.s[2]").unwrap(),
+            Ins::Simd {
+                gpr: Some(XReg::X(9)),
+                vd: None,
+                flags: false
+            }
+        );
+        assert_eq!(
+            parse_ins("fcmp s0, s1").unwrap(),
+            Ins::Simd {
+                gpr: None,
+                vd: None,
+                flags: true
+            }
+        );
+        assert!(matches!(
+            parse_ins("aese v0.16b, v1.16b").unwrap(),
             Ins::Other { .. }
         ));
         assert!(matches!(
             parse_ins("ldp q2, q3, [x8, #-16]").unwrap(),
-            Ins::Other { .. }
+            Ins::SimdMem {
+                load: true,
+                bytes: 16,
+                ..
+            }
         ));
+        assert_eq!(
+            parse_ins("ld1 { v0.4s, v1.4s }, [x0], #32").unwrap(),
+            Ins::SimdMem {
+                load: true,
+                vts: vec![0, 1],
+                bytes: 16,
+                addr: Addr::Post(XReg::X(0), 32)
+            }
+        );
+        assert_eq!(
+            parse_ins("st1 { v31.8b, v0.8b }, [x1]").unwrap(),
+            Ins::SimdMem {
+                load: false,
+                vts: vec![31, 0],
+                bytes: 8,
+                addr: Addr::Offset(XReg::X(1), 0)
+            }
+        );
+        for t in [
+            "ld1 { v0.s }[1], [x0]",
+            "ld1 { v0.4s, v2.4s }, [x0]",
+            "ld1 { v0.4s }, [x0], #32",
+            "ld1 { v0.4s }, [x0], x2",
+            "ld1r { v0.4s }, [x0]",
+            "ld1 { v0.4s, v1.2d }, [x0]",
+        ] {
+            assert!(matches!(parse_ins(t).unwrap(), Ins::Other { .. }), "{t}");
+        }
     }
 
     #[test]
