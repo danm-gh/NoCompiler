@@ -482,6 +482,21 @@ Rust:
   - 残り: 4 バイトのスロット (-O0 の int 局所変数、`str w`/`ldr w`/`ldrsw` のスタック)。
   - 合計: 受理 51、拒否 60。
 
+- 2026-12-01: **4 バイトのスタックスロット** (Lean と Rust、383a8c1 まで)。
+  - Lean: `Ty.slots4` (sp₀ + c の 4 バイト語は e を 2^32 で割った余り)、`Holds.slots4` (`read32` で述べる)。
+    規則: `str w`/`stur w`/`str wzr` がスタックの既知の位置なら slots4 に (`slots4After`、重なるものは 8 バイトも
+    4 バイトも落とす)、`ldr w` はそのスロットから `write32` (0 ≤ x < 2^32、x ≡ e)、`ldrsw` は `srepT 2^32`
+    (符号つき代表)。stp、呼び出し (sp より上は残る)、注釈の引き継ぎ、辺の部分型 (2^32 を法とする entail)、
+    辺の具体化に slots4 を足した。補題: `read32_congr`、`read32_write32`、`slot4_byte`、`read32_pair_apart`。
+  - Rust: `Ty.slots4`、`slots4_after`、`ldr w`/`ldrsw` の当たり、注釈 `[sp + c, 4]: τ`。書き出しに `slots4`。
+  - 書き出しの kernel 検査を点ごとの定理に分けた (`chk_f_s`、`chk_f_k`、`Fn.check_of_parts_n` でまとめる。
+    `--certs` と同じ形)。理由: 関数全体の `decide +kernel` は 1 宣言でメモリを使い切る。o0_sum は 5.1 GB → 2.5 GB。
+  - o0_isum (-O0 の int ループ) は点 14 (`ldr w9, [x8, x9, lsl #2]` の境界: ldrsw の代表、cset の選言、
+    tbnz の事実) の探索だけで 10.5 GB / 50 秒。`--certs` なら全体で 1.0 GB / 13.5 秒。コーパス試験ではファイルに
+    `#! prove certs` と書いたものを `--certs` で証明する (a64_lean.rs)。探索の重さの改善 (Rust の `forget` で
+    選言の事実を落とす等) は 4 章に。
+  - コーパス o0_isum、拒否 neg_o0_isum_short。合計: 受理 52、拒否 61。
+
 ### 3.0 監査メモ (`.kiro/arm-audit-vs-riscv.md`) の事実確認 (2026-12-01)
 
 サイズ (A64 2535 行, Core 223, Typed 14840, Rel 10203, Rust a64 2494, check.rs 1040 対 4134) は正しい。誤り・古い項目:
@@ -515,7 +530,7 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
   - `--certs` の事実の削減 (済)。
   - 候補 (A の範囲外だが -O1 で効く): `csel`/`csinc` の精密化 (条件の事実で選ぶ値を場合分け)。
 - (2) A-6 ストア (済)、A-7 フレーム (済、残りは 3.0 の A-7 の項)、A-8 呼び出し (`bl` と末尾呼び出しは済、6fc3cea)。
-  A-8 の partial と take/give (トークンなし) も済。A-9 入れ子ループ、A-10 間接分岐も済。-O0 のループのうち inv のスロット構文と cset/csel は済。**次: 4 バイトスロット** (再開はここから)。
+  A-8 の partial と take/give (トークンなし) も済。A-9 入れ子ループ、A-10 間接分岐も済。-O0 のループ (inv のスロット構文、cset/csel、4 バイトスロット) は済。**次: 等価性 (設計 9)** — ただし別ワーカー (equiv) が担当している様子 (ユーザーの 2026-12-01 の連絡)。こちらは実規模の試行 (補足 1) と --certs のスケールへ進む (再開はここから)。
   注意: lake build / lean / cargo test は `systemd-run --user --scope -p MemoryMax=12G -p MemorySwapMax=0` で包む。
   - A-8 の設計 (2026-12-01 に決めた。理由つき):
     1. 呼び出し先の保証の形: RISC-V の `VerifiedImg.call` は `Reach.frame` (どの Step も書き込み許可外のメモリを
@@ -591,7 +606,7 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 | A-4 tbz/tbnz、cbz の 32 ビット、adds/cmn 後の条件 | 済 | aca0ac3 |
 | A-5 adrp の静的データ | 済 | 175c661 |
 | A-6 ストア | 済 (制限つき) | 4e8cc01。能力にフィールドがある関数のストアは拒否。`stp` は A-7 |
-| A-7 フレーム | 済 (4 バイトスロットは未) | sp、スタック、スロット、stp/ldp、inv のスロット型、cset/csel |
+| A-7 フレーム | 済 | sp、スタック、スロット、stp/ldp、inv のスロット型、cset/csel |
 | A-8 呼び出し | 済 (トークンつき take/give は未) | 08dd361, 6fc3cea, bb121d1 ほか。`bl`、末尾呼び出し、Prog の定理、外部呼び出し先 (`Lib.Ok`)、partial、トークンなしの take/give |
 | A-9 入れ子ループ | 済 | Core.Rank をリストのランクに一般化 |
 | A-10 間接分岐 | 済 (RISC-V と同じ範囲) | 946b680。`blr` は候補の分かるもの、`br`/ジャンプ表は範囲外 |
@@ -656,4 +671,5 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
     トークンの不変条件、呼び出し後の能力の追加・削除 (RISC-V の CallCaps/CallTok/CallUnits/CallFresh に相当)。
   - RISC-V の `Reach`/`Exec`/`Spec` を `Core` に載せ替える (既存証明 13k 行に触るので別ブランチ/段階的に)。
   - 等価性 (`Rel/`): original/optimized の AArch64 バイナリ間 (設計 9)。記号実行 1 命令分を ISA ごとに分ける。
-  - `--certs` (証明書の表) の AArch64 版: 大きな関数で kernel の探索を避ける。今のコーパスは 1 関数 2〜4 秒。
+  - `--certs` (証明書の表) の AArch64 版: 済。探索モードの kernel 検査は -O0 の重い点 (o0_isum の点 14: 10.5 GB)
+    があるので、大きい関数は --certs を勧める。探索の軽量化 (forget で選言を落とす) は未。
