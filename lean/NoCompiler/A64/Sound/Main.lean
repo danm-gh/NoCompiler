@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.Call
+import NoCompiler.A64.Sound.CallOwn
 
 /-
 **Soundness of the AArch64 checker**: a function the checker accepts meets its signature on the

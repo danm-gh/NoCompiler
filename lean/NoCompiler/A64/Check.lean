@@ -1130,7 +1130,7 @@ def afterCall (S : Ty) (g : Sig) (θ : Subst) (c : Int) : Ty := afterCallAt S g 
     registers and entry constraint under its instantiated parameters, its ranges lent from
     held capabilities (apart where one is written), its stack inside ours; no capability whose
     validity the callee could break (`fieldless`). -/
-def callAt (k : Nat) (S : Ty) (t : Word) : Bool :=
+def callAtS (k : Nat) (S : Ty) (t : Word) : Bool :=
   match f.callees.lookup t with
   | none => false
   | some g =>
@@ -1146,6 +1146,82 @@ def callAt (k : Nat) (S : Ty) (t : Word) : Bool :=
        | none => false) &&
       f.edge (some k) (f.afterCall S g θ c) (k + 1)
     | _, _ => false
+
+/-! ### Calls on own capabilities (allocator style: tokens, heap units) -/
+
+/-- A callee that works on own capabilities: it borrows tokens (unguarded), takes whole heap
+    units (unguarded, `rw`, without fields), gives `rw` byte ranges without fields (guarded or
+    not, heap units only with the allocator token borrowed), at most one token, its signature
+    scoped as `calleeOk`'s. -/
+def tokCalleeOk (g : Sig) : Bool :=
+  decide (g.borrow.length ≤ 1) &&
+  g.borrow.all (fun b => b.cap.guard == .tt && match b.cap.kind with
+    | .token _ => true
+    | .bytes _ => false) &&
+  g.take.all (fun t => t.guard == .tt && match t.kind with
+    | .bytes x => x.fields.isEmpty && x.mode == .rw && x.heap
+    | .token _ => false) &&
+  g.give.all (fun c => (capVars c).all (fun y => g.params.contains y || g.outVars.contains y) &&
+    match c.kind with
+    | .bytes x => x.fields.isEmpty && x.mode == .rw &&
+        (!x.heap || g.borrow.any fun b => b.cap.kind == .token heapTok)
+    | .token _ => false) &&
+  g.inRegs.all (fun p => p.1 != Reg.x30) &&
+  g.outRegs.all (fun p => !keptRegs.contains p.1 &&
+    p.2.vars.all (fun y => g.params.contains y || g.outVars.contains y)) &&
+  g.post.vars.all (fun y => g.params.contains y || g.outVars.contains y) &&
+  decide g.outVars.Nodup && g.outVars.all (fun y => !g.params.contains y)
+
+/-- The own capability a callee's clause is lent from: a held token of the name, or a held heap
+    unit whose range is the clause's (instantiated by θ) exactly (a unit stays whole). -/
+def tokLend (S : Ty) (θ : Subst) (c : Cap) : Option HCap :=
+  match c.kind with
+  | .token t => S.own.find? fun d => d.cap.guard == .tt && match d.cap.kind with
+    | .token u => u == t
+    | .bytes _ => false
+  | .bytes x => S.own.find? fun d => match d.cap.kind with
+    | .bytes y => y.heap && y.mode == .rw && f.ent S d.cap.guard &&
+        f.ent S (.eq y.base (x.base.subst θ)) && f.ent S (.eq y.len (x.len.subst θ))
+    | .token _ => false
+
+/-- The first identity above every held one's (static and own). -/
+def nextId (S : Ty) : Nat := max f.sig.entryCaps.length ((S.own.map (·.id)).foldr max 0 + 1)
+
+/-- The type after a call on own capabilities: as `afterCallAt`, the own capabilities without
+    the taken units (`srcs`, the sources of the callee's clauses, the takes after the borrows)
+    and with the given ranges (renamed, new identities). -/
+def afterTokCall (S : Ty) (g : Sig) (θ : Subst) (c : Int) (x : Var) (srcs : List HCap) : Ty :=
+  let ρ := θ ++ g.outVars.zipIdx.map fun (p : Var × Nat) => (p.1, IExpr.var (x + p.2))
+  let taken := (srcs.drop g.borrow.length).map (·.id)
+  { Fn.afterCallAt S g θ c x with
+    own := S.own.filter (fun d => !taken.contains d.id) ++
+      g.give.zipIdx.map fun (p : Cap × Nat) =>
+        { id := f.nextId S + p.2, cap := p.1.subst ρ, origin := none } }
+
+/-- A call from point `k` to a callee on own capabilities (`tokCalleeOk`) at `t`: its clauses
+    lent from distinct own capabilities, a borrowed token the only own one of its name (the
+    callee may change its footprint). -/
+def tokCallAt (k : Nat) (S : Ty) (t : Word) : Bool :=
+  match f.callees.lookup t with
+  | none => false
+  | some g =>
+    tokCalleeOk g && (!g.isPartial || f.sig.isPartial) && f.fieldless && decide (k + 1 < f.size) &&
+    match callInst S g, f.callStack S g with
+    | some θ, some c =>
+      (g.inRegs.all fun p => match S.reg p.1 with
+        | some e => f.entEqMod S e (p.2.subst θ)
+        | none => false) &&
+      f.ent S (g.pre.subst θ) &&
+      (match g.entryCaps.mapM (f.tokLend S θ) with
+       | some srcs => decide (srcs.map (·.id)).Nodup &&
+           (srcs.take g.borrow.length).all (fun d =>
+             S.own.all fun e => e.id == d.id || !(e.cap.kind == d.cap.kind)) &&
+           f.edge (some k) (f.afterTokCall S g θ c (f.freshAt S) srcs) (k + 1)
+       | none => false)
+    | _, _ => false
+
+/-- A call from point `k` to the callee at `t`: on static capabilities, or on own ones. -/
+def callAt (k : Nat) (S : Ty) (t : Word) : Bool := f.callAtS k S t || f.tokCallAt k S t
 
 /-- `bl` from point `k`. -/
 def callOk (k : Nat) (S : Ty) (off : Word) : Bool := f.callAt k S (f.pcOf k + off)

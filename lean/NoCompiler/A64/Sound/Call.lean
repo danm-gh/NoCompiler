@@ -415,8 +415,40 @@ theorem outVal_low {ι ι' : Val} {outs : List Var} {x v : Var} (h : v < x) :
     outVal ι ι' outs x v = ι v := by
   unfold outVal; rw [if_neg (Nat.not_le.2 h)]
 
-theorem Holds.afterCall {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s2 : Arm64.State} {ι ι' : Val}
-    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) {g : Sig} (hg : Fn.calleeOk g = true)
+/-- The renamed `out` variables and the instantiated parameters, under the valuation after
+    the call: the callee's exit valuation. -/
+theorem outVal_upd {S : Ty} {g : Sig} {θ : Subst} {ι ι' : Val} {x : Var}
+    (hθ : Fn.callInst S g = some θ) (hnd : g.outVars.Nodup) (hov : ∀ y ∈ g.outVars, y ∉ g.params)
+    (hx : S.maxVar < x) (hagree : ∀ y, y ∉ g.outVars → ι' y = IExpr.upd ι θ y) :
+    ∀ y, y ∈ g.params ∨ y ∈ g.outVars →
+      IExpr.upd (outVal ι ι' g.outVars x)
+        (θ ++ g.outVars.zipIdx.map fun (p : Var × Nat) => (p.1, IExpr.var (x + p.2))) y = ι' y := by
+  obtain ⟨hθk, hθl⟩ := callInst_spec hθ
+  have hlow : ∀ v ≤ S.maxVar, outVal ι ι' g.outVars x v = ι v := fun v hv =>
+    outVal_low (x := x) (v := v) (Nat.lt_of_le_of_lt hv hx)
+  have hle : ∀ e : IExpr, e.maxVar ≤ S.maxVar → e.eval (outVal ι ι' g.outVars x) = e.eval ι :=
+    fun e he => IExpr.eval_congr_max (fun y hy => hlow y (by omega))
+  intro y hy
+  by_cases ho : y ∈ g.outVars
+  · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem ho
+    have hn : θ.lookup g.outVars[i] = none :=
+      lookup_none (fun p hp e => hov _ ho (e ▸ (hθk p hp).1))
+    have := lookup_outs x g.outVars 0 hnd i hi
+    simp only [IExpr.upd, lookup_append_none hn, this, Nat.zero_add, IExpr.eval_var]
+    simp [outVal, hi]
+  · have hp := hy.resolve_right ho
+    obtain ⟨e, he⟩ := hθl y hp
+    simp only [IExpr.upd, lookup_append_some he]
+    rw [hagree y ho]
+    simp only [IExpr.upd, he]
+    exact hle e (hθk _ (lookup_mem he)).2
+
+/-- The type after a call, with own capabilities `own` described by the state after it. -/
+theorem Holds.afterCallG {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s2 : Arm64.State} {ι ι' : Val}
+    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) {g : Sig}
+    (hor : ∀ p ∈ g.outRegs, p.1 ∉ keptRegs ∧ ∀ y ∈ p.2.vars, y ∈ g.params ∨ y ∈ g.outVars)
+    (hpv : ∀ y ∈ g.post.vars, y ∈ g.params ∨ y ∈ g.outVars)
+    (hnd : g.outVars.Nodup) (hov : ∀ y ∈ g.outVars, y ∉ g.params)
     {θ : Subst} (hθ : Fn.callInst S g = some θ) {cc : Int}
     (hpres : ∀ r ∈ preservedRegs, reg s2 r = reg s r)
     (hvr : ∀ i : Nat, 8 ≤ i → i < 16 → (s2.vregs.read (BitVec.ofNat 5 i)).truncate 64 =
@@ -428,37 +460,19 @@ theorem Holds.afterCall {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s2 : Arm64.Sta
       s.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1))
     (hsl4 : ∀ p ∈ S.slots4, cc ≤ p.1 → s2.mem.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) =
       s.mem.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1))
-    (hrun : s2.status = .Running) (hown : ∃ F, OwnOk f E S.own s2.mem ι F) :
-    Holds f E (f.afterCall S g θ cc) s2 (outVal ι ι' g.outVars (f.freshAt S)) ∧
+    (hrun : s2.status = .Running) {own : List HCap}
+    (hown : ∃ F, OwnOk f E own s2.mem (outVal ι ι' g.outVars (f.freshAt S)) F) :
+    Holds f E { Fn.afterCallAt S g θ cc (f.freshAt S) with own := own } s2
+        (outVal ι ι' g.outVars (f.freshAt S)) ∧
       ∀ v < f.fresh, outVal ι ι' g.outVars (f.freshAt S) v = ι v := by
-  unfold Fn.afterCall
-  obtain ⟨-, -, hor, hpv, hnd, hov⟩ := calleeOk_spec hg
-  obtain ⟨hθk, hθl⟩ := callInst_spec hθ
   have hx : S.maxVar < f.freshAt S := by unfold Fn.freshAt; omega
   have hxf : f.fresh ≤ f.freshAt S := by unfold Fn.freshAt; omega
-  generalize f.freshAt S = x at hx hxf ⊢
+  have hρ := outVal_upd (ι := ι) hθ hnd hov hx hagree
+  generalize f.freshAt S = x at hx hxf hρ hown ⊢
   have hlow : ∀ v ≤ S.maxVar, outVal ι ι' g.outVars x v = ι v := fun v hv =>
     outVal_low (x := x) (v := v) (Nat.lt_of_le_of_lt hv hx)
   have hle : ∀ e : IExpr, e.maxVar ≤ S.maxVar → e.eval (outVal ι ι' g.outVars x) = e.eval ι :=
     fun e he => IExpr.eval_congr_max (fun y hy => hlow y (by omega))
-  -- the renamed `out` variables and the instantiated parameters
-  have hρ : ∀ y, y ∈ g.params ∨ y ∈ g.outVars →
-      IExpr.upd (outVal ι ι' g.outVars x)
-        (θ ++ g.outVars.zipIdx.map fun (p : Var × Nat) => (p.1, IExpr.var (x + p.2))) y = ι' y := by
-    intro y hy
-    by_cases ho : y ∈ g.outVars
-    · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem ho
-      have hn : θ.lookup g.outVars[i] = none :=
-        lookup_none (fun p hp e => hov _ ho (e ▸ (hθk p hp).1))
-      have := lookup_outs x g.outVars 0 hnd i hi
-      simp only [IExpr.upd, lookup_append_none hn, this, Nat.zero_add, IExpr.eval_var]
-      simp [outVal, hi]
-    · have hp := hy.resolve_right ho
-      obtain ⟨e, he⟩ := hθl y hp
-      simp only [IExpr.upd, lookup_append_some he]
-      rw [hagree y ho]
-      simp only [IExpr.upd, he]
-      exact hle e (hθk _ (lookup_mem he)).2
   have hsc : ∀ e : IExpr, (∀ y ∈ e.vars, y ∈ g.params ∨ y ∈ g.outVars) →
       (e.subst (θ ++ g.outVars.zipIdx.map fun (p : Var × Nat) => (p.1, IExpr.var (x + p.2)))).eval
         (outVal ι ι' g.outVars x) = e.eval ι' := by
@@ -467,9 +481,7 @@ theorem Holds.afterCall {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s2 : Arm64.Sta
     exact IExpr.eval_congr e (fun y hy => hρ y (he y hy))
   refine ⟨⟨fun p hp => ?_, fun p hp => ?_, trivial, fun y hy => ?_, hmem,
     fun i h1 h2 hi => (hvr i h1 h2).trans (h.vregs i h1 h2 hi), fun p hp => ?_, fun p hp => ?_, hrun,
-    hown.elim fun F ho => ⟨F, ho.congr fun c hc y hy =>
-      (hlow y (Nat.le_trans (capVars_le hy) (Ty.le_maxVar_own hc))).symm⟩⟩,
-    fun v hv => outVal_low (x := x) (v := v) (Nat.lt_of_lt_of_le hv hxf)⟩
+    hown⟩, fun v hv => outVal_low (x := x) (v := v) (Nat.lt_of_lt_of_le hv hxf)⟩
   · simp only [Fn.afterCallAt, List.mem_append, List.mem_filter, List.mem_map] at hp
     rcases hp with ⟨hp, hpr⟩ | ⟨q, hq, rfl⟩
     · rw [hpres _ (by simpa using hpr)]
@@ -496,6 +508,28 @@ theorem Holds.afterCall {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s2 : Arm64.Sta
     obtain ⟨a, b, c⟩ := h.slots4 p hp
     refine ⟨a, b, ?_⟩
     rw [hsl4 p hp hc, c, hle _ (Ty.le_maxVar_slot4 hp)]
+
+theorem Holds.afterCall {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s2 : Arm64.State} {ι ι' : Val}
+    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) {g : Sig} (hg : Fn.calleeOk g = true)
+    {θ : Subst} (hθ : Fn.callInst S g = some θ) {cc : Int}
+    (hpres : ∀ r ∈ preservedRegs, reg s2 r = reg s r)
+    (hvr : ∀ i : Nat, 8 ≤ i → i < 16 → (s2.vregs.read (BitVec.ofNat 5 i)).truncate 64 =
+      (s.vregs.read (BitVec.ofNat 5 i)).truncate 64)
+    (hagree : ∀ y, y ∉ g.outVars → ι' y = IExpr.upd ι θ y)
+    (hout : Sig.RegsHave ι' s2 g.outRegs) (hpost : g.post.holds ι')
+    (hmem : MemOk f E s2.mem)
+    (hsl : ∀ p ∈ S.slots, cc ≤ p.1 → s2.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) =
+      s.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1))
+    (hsl4 : ∀ p ∈ S.slots4, cc ≤ p.1 → s2.mem.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) =
+      s.mem.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1))
+    (hrun : s2.status = .Running) (hown : ∃ F, OwnOk f E S.own s2.mem ι F) :
+    Holds f E (f.afterCall S g θ cc) s2 (outVal ι ι' g.outVars (f.freshAt S)) ∧
+      ∀ v < f.fresh, outVal ι ι' g.outVars (f.freshAt S) v = ι v := by
+  obtain ⟨-, -, hor, hpv, hnd, hov⟩ := calleeOk_spec hg
+  have hx : S.maxVar < f.freshAt S := by unfold Fn.freshAt; omega
+  exact h.afterCallG C hor hpv hnd hov hθ hpres hvr hagree hout hpost hmem hsl hsl4 hrun
+    (hown.elim fun F ho => ⟨F, ho.congr fun c hc y hy => (outVal_low (Nat.lt_of_le_of_lt
+      (Nat.le_trans (capVars_le hy) (Ty.le_maxVar_own hc)) hx)).symm⟩)
 
 /-! ### The call -/
 
@@ -648,124 +682,6 @@ theorem CalleeRun.reachP {c : Code} {P : Perm} {D Dg : Dom} {t : Word} {T : TokE
   obtain ⟨hm, hDg, he, hpre, hmap, hle, hpost⟩ := h
   exact fun n => Core.ReachP.mono hpost
     (ReachP.lift (hm.partial a s1 he hpre hmap (fun x hx => hpr x (hle.write x hx)) n) hle hDg)
-
-/-- **A call** to the callee at `t` (in the table), from the state `s1` after the jump to it
-    (registers but x30 and memory as at `s`, x30 the return point `k + 1`), unpacked: its run,
-    and where it returns the type after the call; the rule checked the edge from it. -/
-theorem callAt_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
-    {s : Arm64.State} {ι : Val} {k : Nat}
-    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)
-    (hsep : ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
-      ∀ x, c.cap.fp ι E.F x → ¬ d.cap.fp ι E.F x)
-    (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesOk c D E.T)
-    {t : Word} (hok : f.callAt k S t = true)
-    {s1 : Arm64.State} (hm1 : s1.mem = s.mem) (hv1 : s1.vregs = s.vregs)
-    (hst1 : s1.status = s.status) (hpc1 : s1.pc = t)
-    (hr1 : ∀ r, r ≠ Reg.x30 → reg s1 r = reg s r) (hx1 : reg s1 Reg.x30 = s.pc + 4#64) :
-    ∃ g S' Dg a, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
-      CalleeRun c P D Dg t E.T g a s1 (fun s2 =>
-        s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) := by
-  unfold Fn.callAt at hok
-  cases hgl : f.callees.lookup t with
-  | none => rw [hgl] at hok; cases hok
-  | some g =>
-  rw [hgl] at hok
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hok
-  obtain ⟨⟨⟨⟨hgok, hgp⟩, hf⟩, hk1⟩, hok⟩ := hok
-  cases hθ : Fn.callInst S g with
-  | none => rw [hθ] at hok; cases hok
-  | some θ =>
-  cases hcs : f.callStack S g with
-  | none => rw [hθ, hcs] at hok; cases hok
-  | some cc =>
-  rw [hθ, hcs] at hok
-  simp only [Bool.and_eq_true] at hok
-  obtain ⟨⟨⟨hin, hpre⟩, hlsok⟩, hedge⟩ := hok
-  cases hls : Typed.Fn.lends (f.styS S) g θ with
-  | none => rw [hls] at hlsok; cases hlsok
-  | some ls =>
-  rw [hls] at hlsok
-  simp only [Bool.and_eq_true] at hlsok
-  replace hlsok := hlsok.1
-  obtain ⟨Dg, hmeets, hDg, hapart⟩ := hcall _ (lookup_mem hgl)
-  obtain ⟨-, -, -, -, -, -, -, he4, -⟩ := structOk_spec C.struct
-  have hret : reg s1 Reg.x30 = f.pcOf (k + 1) := by rw [hx1, hpc, pcOf_succ]
-  obtain ⟨hentry, hPre, hmap, hle, hpost⟩ := callee_setup C h hsep hsp0 hgok hf hθ hcs hin hpre
-    hls hlsok hm1 hv1 hst1 hpc1 hr1 (by rw [hret]; exact hapart _ hk1)
-    (by rw [hret]; exact pcOf_aligned he4 _)
-  refine ⟨g, _, Dg, _, hgp, hedge, hmeets, hDg, hentry, hPre, hmap, hle, fun s2 hq => ?_⟩
-  obtain ⟨hpc2, -, -, -, -, hrest⟩ := hpost s2 hq
-  exact ⟨by rw [hpc2, hret], hrest⟩
-
-/-- **A call** by `bl`, unpacked: the step to the callee and its run. -/
-theorem call_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
-    {s : Arm64.State} {ι : Val} {k : Nat} {off : Word}
-    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)
-    (hsep : ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
-      ∀ x, c.cap.fp ι E.F x → ¬ d.cap.fp ι E.F x)
-    (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesOk c D E.T)
-    (hi : instrAt c s.pc = some (.bl off)) (hok : f.callOk k S off = true) :
-    ∃ g S' Dg a, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
-      Step c P s (exec (.bl off) s) ∧
-      CalleeRun c P D Dg (f.pcOf k + off) E.T g a (exec (.bl off) s) (fun s2 =>
-        s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) := by
-  obtain ⟨hm1, hv1, hst1, hpc1, hr1, hx1⟩ := bl_fields off s
-  obtain ⟨g, S', Dg, a, hgp, hedge, hrun⟩ := callAt_parts C h hpc hsep hsp0 hcall hok hm1 hv1 hst1
-    (by rw [hpc1, hpc]) hr1 hx1
-  exact ⟨g, S', Dg, a, hgp, hedge, .exec h.run hi trivial (by rw [hst1]; exact h.run), hrun⟩
-
-/-- **A register call** by `blr`, unpacked: the register holds one of the callees the record
-    lists for it; the step to that one and its run. -/
-theorem blr_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
-    {s : Arm64.State} {ι : Val} {k : Nat} {rn : Arm64.Reg}
-    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)
-    (hsep : ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
-      ∀ x, c.cap.fp ι E.F x → ¬ d.cap.fp ι E.F x)
-    (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesOk c D E.T)
-    (hi : instrAt c s.pc = some (.blr rn)) (hok : f.blrOk k S rn = true) :
-    ∃ g S' Dg a t, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
-      Step c P s (exec (.blr rn) s) ∧
-      CalleeRun c P D Dg t E.T g a (exec (.blr rn) s) (fun s2 =>
-        s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) := by
-  unfold Fn.blrOk at hok
-  cases hr : src? rn with
-  | none => rw [hr] at hok; cases hok
-  | some r =>
-  cases hts : f.blrs.lookup k with
-  | none => rw [hr, hts] at hok; cases hok
-  | some ts =>
-  rw [hr, hts] at hok
-  simp only at hok
-  cases he : S.reg r with
-  | none => rw [he] at hok; cases hok
-  | some e =>
-  rw [he] at hok
-  simp only [Bool.and_eq_true, List.all_eq_true] at hok
-  obtain ⟨⟨-, hall⟩, hcases⟩ := hok
-  have hv : HasInt ι (reg s r) e := h.regs _ (lookup_mem he)
-  have hmem := regCallCases_mem hv (h.ent C.sigOk C.caps hcases)
-  have hrd : s.readReg64 rn = reg s r := readReg64_src? hr
-  obtain ⟨hm1, hv1, hst1, hpc1, hr1, hx1⟩ := blr_fields rn s
-  obtain ⟨g, S', Dg, a, hgp, hedge, hrun⟩ := callAt_parts C h hpc hsep hsp0 hcall (hall _ hmem)
-    hm1 hv1 hst1 (by rw [hpc1, hrd]) hr1 hx1
-  exact ⟨g, S', Dg, a, _, hgp, hedge, .exec h.run hi trivial (by rw [hst1]; exact h.run), hrun⟩
-
-/-- **A call**, total. -/
-theorem call_sound {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
-    {s : Arm64.State} {ι : Val} {k : Nat} {off : Word} (hp : f.sig.isPartial = false)
-    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)
-    (hsep : ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
-      ∀ x, c.cap.fp ι E.F x → ¬ d.cap.fp ι E.F x)
-    (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesOk c D E.T) (hpr : Protected c P)
-    (hi : instrAt c s.pc = some (.bl off)) (hd : InD D s) (hok : f.callOk k S off = true) :
-    ∃ S', f.edge (some k) S' (k + 1) = true ∧
-      Reach c P D (fun s2 => s2.pc = f.pcOf (k + 1) ∧
-        ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) s := by
-  obtain ⟨g, S', Dg, a, hgp, hedge, hstep, hrun⟩ := call_parts C h hpc hsep hsp0 hcall hi hok
-  have hg : g.isPartial = false := by rw [hp] at hgp; simpa using hgp
-  refine ⟨S', hedge, .step hd ⟨_, hstep⟩ (fun s' hs' => ?_)⟩
-  rw [step_det hi hs']
-  exact hrun.reach hpr hg
 
 /-- **A tail call** (`b` to a callee in the table, the frame given back), unpacked: the step to
     the callee and its run, returning (to the caller's caller) with the exit conditions. -/
