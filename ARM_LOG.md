@@ -497,6 +497,43 @@ Rust:
     選言の事実を落とす等) は 4 章に。
   - コーパス o0_isum、拒否 neg_o0_isum_short。合計: 受理 52、拒否 61。
 
+- 2026-12-02: **musl の AArch64 試行 (補足 1、途中)** (825f3d0, 9cbcd24, 28f910b。push 済み)。
+  - 指示 (2026-12-02): 機能ごとにコミットして `git push origin support-arm` する (それまでの「push しない」を変更)。
+  - 素材: musl 1.2.5 を musl.libc.org から取得 (tarball sha256 a9a118bb…、RISC-V の木の pin 19c09ff0… と一致を確認)。
+    `/mnt/scratch` はこのホストに無いので既定の置き場は `/tmp/musl/musl-1.2.5` (`MUSL_SRC` で変更可)。AArch64 の木の
+    pin は `scripts/musl-trial-a64/musl-tree.sha256`。
+  - フラグ: `--target=aarch64-linux-musl -mgeneral-regs-only -fno-pic -fno-jump-tables -O2 …` (残りは RISC-V と同じ)。
+    `-mgeneral-regs-only` の理由: RISC-V の rv64im に F/D/V が無いのと同じ条件にする (A-11 SIMD は未)。関数表は
+    RISC-V の functions.txt から `-mllvm` の変種 (RISC-V 固有) を除いた 31 件。musl の `src/string/aarch64/*.S` は使わず C を検査。
+  - 道具: `build.sh` (pin を確かめて .o/.dis/.text)、`skeleton.py` (objdump から再アセンブル可能な .s、各行に
+    `// off: 符号`、`bl`/`b` の再配置は記号に、静的データ節は中身ごと複写してラベルを付ける)、`verify.sh` (注釈つき .s =
+    骨組み + .ann、バイト・再配置・データの一致)、`prove.sh` (受理関数を 12G の scope で 1 つずつ証明、時間とピーク。
+    `extern` の呼び出し先の .s も一緒にリンクする)。注釈の差し込みは RISC-V の `annotate.py` をそのまま使う。
+  - 予測は「コンパイル済みコードを読んだ後、検査器を走らせる前」に .ann に書いた (RISC-V は「コンパイル前」。
+    今回はコンパイルを先にしてしまったので、その順序を明記)。
+  - 結果 (expected.tsv): 受理 18 (labs, memcmp, bcmp, __memrchr, strnlen, swab, bzero, wmemcmp, wmemchr, strncpy,
+    strncmp, ffsl, div, memchr, l64a, __towrite, wmemcpy, wmemset)、拒否 11、契約 2 (malloc/free)。
+    コミット 28f910b のメッセージの「19」は誤りで 18 が正しい (push 済みなので書き換えない)。
+  - 試行で見つけて直したもの:
+    1. ldp/stp が frame の中だけだった → **規則を追加**: x/w レジスタの組を、保持する能力の中の 2 回のアクセスとして扱う
+       (Lean `pairMemSuccs`、`Sound/PairMem.lean`、監査 `TypedTests/A64AuditPair.lean`、コーパス o1_pair、
+       neg_pair_short)。これで __towrite、wmemcpy、wmemset が受理 (RISC-V でも受理)。命令クラス単位の規則で、clang の
+       -O1/-O2 の例 (o1_pair は -O1/-O2 同一) で確かめた。
+    2. AArch64 の注釈 (inv/join) が `@sym` を見られなかった → 署名と同じくデータ記号の変数をスコープに入れた (l64a)。
+    3. 本体の無いファイル (malloc/free の契約だけ) は対象 ISA が決まらない → `#! target aarch64` 行。
+    4. 画像に無い外部呼び出し先があると壊れた Lean を書き出していた → `--prove` の前に「画像に無い」と報告して止める。
+  - RISC-V との違い: memchr と l64a は AArch64 で受理 (RISC-V は拒否)。memchr は clang が 8 回の整列ループを展開し
+    (S2 の違反が無い)、`n &&` が cset/cbz になり (cset の規則が場合分けを保つ)、語のロードに整列が要らないため。
+    l64a は `lsr w` の規則があるため (RISC-V は srliw の規則が無い)。strncmp は RISC-V では `-jump-is-expensive=false`
+    の変種でだけ受理、AArch64 は既定で受理 (subs + cset hs + cbz)。_Exit は svc が範囲外で拒否 (RISC-V は ecall を受理)。
+  - 不足規則 (拒否の理由): svc (A-12)、orr の互いに素なビット (memset 0x90)、eor による整列の比較 (memccpy、memmove、
+    stpncpy)、S2 (後ろ向き分岐が戻りブロック等に入る: memcpy、memccpy、memmove、stpncpy、fwrite、bsearch)、
+    レジスタ経由の呼び出し (__fwritex、bsearch)、strchr の契約 (a64l)、NUL 終端 (strlen)。
+  - 計測 (`prove.sh`、12G scope、探索モード): 小さい関数は 0.5〜4 秒 / 0.6〜0.8 GB。strncmp 23 秒 / 3.5 GB、
+    l64a 81 秒 / 12.1 GB (上限ぎりぎり)、memchr は探索で OOM。`--certs`: strncmp 5.5 秒 / 0.8 GB、l64a 9.6 秒 /
+    1.7 GB。memchr は証明書の記録は終わるが、kernel 検査のファイル (117 定理) が 12G を超えて落ちる。点ごとに分けた
+    計測: 点 0〜28 で 42 秒 / 2.0 GB、点 29〜57 で 101 秒 / 3.8 GB (続きを計測中)。
+
 ### 3.0 監査メモ (`.kiro/arm-audit-vs-riscv.md`) の事実確認 (2026-12-01)
 
 サイズ (A64 2535 行, Core 223, Typed 14840, Rel 10203, Rust a64 2494, check.rs 1040 対 4134) は正しい。誤り・古い項目:
@@ -530,7 +567,7 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
   - `--certs` の事実の削減 (済)。
   - 候補 (A の範囲外だが -O1 で効く): `csel`/`csinc` の精密化 (条件の事実で選ぶ値を場合分け)。
 - (2) A-6 ストア (済)、A-7 フレーム (済、残りは 3.0 の A-7 の項)、A-8 呼び出し (`bl` と末尾呼び出しは済、6fc3cea)。
-  A-8 の partial と take/give (トークンなし) も済。A-9 入れ子ループ、A-10 間接分岐も済。-O0 のループ (inv のスロット構文、cset/csel、4 バイトスロット) は済。**次: 等価性 (設計 9)** — ただし別ワーカー (equiv) が担当している様子 (ユーザーの 2026-12-01 の連絡)。こちらは実規模の試行 (補足 1) と --certs のスケールへ進む (再開はここから)。
+  A-8 の partial と take/give (トークンなし) も済。A-9 入れ子ループ、A-10 間接分岐も済。-O0 のループ (inv のスロット構文、cset/csel、4 バイトスロット) は済。**次: 等価性 (設計 9)** — ただし別ワーカー (equiv) が担当している様子 (ユーザーの 2026-12-01 の連絡)。こちらは実規模の試行 (補足 1) と --certs のスケールへ進む。**musl の AArch64 試行は途中 (3 章 2026-12-02)。再開はここから: memchr の --certs の kernel 検査が 12G を超える原因の点を特定して分割 (ファイルを点ごとに分けて別プロセスで検査する等)、残りの受理関数の計測を RISC-V の表と並べる、docs に試行の記録、その後 fiat/TFLM。** 以後、機能ごとにコミットして push。
   注意: lake build / lean / cargo test は `systemd-run --user --scope -p MemoryMax=12G -p MemorySwapMax=0` で包む。
   - A-8 の設計 (2026-12-01 に決めた。理由つき):
     1. 呼び出し先の保証の形: RISC-V の `VerifiedImg.call` は `Reach.frame` (どの Step も書き込み許可外のメモリを
@@ -625,8 +662,8 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 | E-23 コーパス | 進行中 | 受理 42、拒否 48。store/static/ro/frame/call は追加済。recursion/computed_jump/uaf/syscall/align は未 |
 | E-24 Lean の監査テスト | 一部 | A64Audit (4 変種)、A64AuditCall (6)、A64AuditTail (2) |
 | E-25 例 | 一部 | examples/typed/a64/set.s と src |
-| E-26 musl の AArch64 試行 | 未 | 補足 (1) として等価性の後 |
-| 補足 1 実規模試行 | 未 | 等価性の後 |
+| E-26 musl の AArch64 試行 | 進行中 | 31 関数、受理 18 (28f910b)。計測の残りあり |
+| 補足 1 実規模試行 | 進行中 | musl-a64 (E-26)。fiat/TFLM は未 |
 | 補足 2 実行の保険 | 一部 | A64Audit.lean。実行器は決定 (3.5)、exec 版と差分検査は未 |
 | 補足 3 Rust/Lean 一致 | 一部 | `cmp w…` の差を解消、生成入力の一致テスト (値の規則)。拒否理由の一致と、メモリ・分岐を含む生成は未 |
 | 補足 4 スケール | ほぼ済 | 事実の削減 98fc566。musl 級の計測は補足 1 と一緒 |
