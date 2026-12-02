@@ -787,8 +787,10 @@ impl Ck<'_> {
                 rt1,
                 rt2,
                 addr,
+                w32,
             } => {
-                // the Lean `pairSuccs`: a pair of x registers through the stack, each word a slot
+                // the Lean `pairMemSuccs` (through a held capability), else `pairSuccs` (a pair
+                // of x registers through the stack, each word a slot)
                 let (base, off, pre, post) = match *addr {
                     Addr::Offset(b, o) => (b, o, false, false),
                     Addr::Pre(b, o) => (b, o, true, false),
@@ -813,16 +815,6 @@ impl Ck<'_> {
                 } else {
                     (m, None)
                 };
-                if !self.stack_for(s, &ea, 16) {
-                    return self.err(
-                        Rule::StackShape,
-                        line,
-                        format!(
-                            "the pair at {} is not inside the stack (pairs are followed in the frame only)",
-                            self.show(&ea)
-                        ),
-                    );
-                }
                 if base == XReg::Sp {
                     let spe = s.regs.get(&31).cloned().unwrap_or_default();
                     if !self.ent(s, &Formula::Dvd(16, spe)) {
@@ -838,6 +830,67 @@ impl Ck<'_> {
                         Rule::Profile,
                         line,
                         "an access with write-back of its own base register is unpredictable",
+                    );
+                }
+                // through a held capability: two accesses of the width inside one capability
+                let nb: i128 = if *w32 { 4 } else { 8 };
+                let held = if *load {
+                    self.cap_for(s, &ea, 2 * nb)
+                } else {
+                    self.cap_for_w(s, &ea, 2 * nb)
+                };
+                if held {
+                    let t0 = match &wb {
+                        Some(w) => self.write(s, base, w.clone(), line)?,
+                        None => s.clone(),
+                    };
+                    if !*load {
+                        if !self.fieldless() {
+                            return self.err(
+                                Rule::Profile,
+                                line,
+                                "a store with a capability whose validity reads memory (fields, tokens) is not in the AArch64 profile yet",
+                            );
+                        }
+                        return Ok(Some(vec![(next, t0)]));
+                    }
+                    if rt1 == rt2 {
+                        return self.err(Rule::Profile, line, "ldp into one register twice");
+                    }
+                    if *rt1 == XReg::Zr || *rt2 == XReg::Zr {
+                        return self.err(Rule::Profile, line, "ldp into the zero register");
+                    }
+                    // each word a fresh value below 2^(8·bytes) (Lean `writeBelow`)
+                    let bound = 1i128 << (8 * nb);
+                    let x1 = self.fresh_at(s);
+                    let mut t1 = self.write(&t0, *rt1, Lin::var(x1), line)?;
+                    t1.facts
+                        .insert(0, Formula::lt(&Lin::var(x1), &Lin::konst(bound)).unwrap());
+                    t1.facts.insert(0, Formula::Ge(Lin::var(x1)));
+                    let x2 = self.fresh_at(&t1);
+                    let mut t2 = self.write(&t1, *rt2, Lin::var(x2), line)?;
+                    t2.facts
+                        .insert(0, Formula::lt(&Lin::var(x2), &Lin::konst(bound)).unwrap());
+                    t2.facts.insert(0, Formula::Ge(Lin::var(x2)));
+                    return Ok(Some(vec![(next, t2)]));
+                }
+                if *w32 && self.stack_for(s, &ea, 8) {
+                    return self.err(
+                        Rule::StackShape,
+                        line,
+                        "a pair of w registers through the stack is not followed (4-byte slots by str/ldr only)",
+                    );
+                }
+                if *w32 || !self.stack_for(s, &ea, 16) {
+                    let what = if *load { "held" } else { "held writable" };
+                    return self.err(
+                        Rule::MemBounds,
+                        line,
+                        format!(
+                            "the pair's {} bytes at {} are not inside a {what} capability or the stack",
+                            2 * nb,
+                            self.show(&ea),
+                        ),
                     );
                 }
                 let ea8 = ea.add_const(8).unwrap_or_default();
@@ -1881,6 +1934,7 @@ fn writes(ins: &Ins) -> (u32, bool) {
             rt1,
             rt2,
             addr,
+            ..
         } => {
             if *load {
                 (bit(*rt1) | bit(*rt2) | wbase(addr), false)
@@ -1949,8 +2003,9 @@ fn inherit(f: &Func, t: &Ty, typed: u32, span: Option<(usize, usize)>, incoming:
                     Ins::Pair {
                         load: false,
                         addr: Addr::Offset(XReg::Sp, o),
+                        w32,
                         ..
-                    } => v.push((d + *o as i128, 16)),
+                    } => v.push((d + *o as i128, if *w32 { 8 } else { 16 })),
                     Ins::Str { .. } | Ins::Pair { load: false, .. } => ok = false,
                     _ => {}
                 }
@@ -2125,6 +2180,7 @@ fn needs(
                     rt1,
                     rt2,
                     addr,
+                    ..
                 } => {
                     let b = match addr {
                         Addr::Offset(b, _) | Addr::Pre(b, _) | Addr::Post(b, _) => *b,
@@ -3067,8 +3123,8 @@ pub fn check_program_at(prog: &Program, sym_addr: Option<&BTreeMap<String, u64>>
             });
             continue;
         }
-        // the signature's names, for the annotations
-        let mut scope = Scope::new();
+        // the signature's names and the data symbols' addresses (`@sym`), for the annotations
+        let mut scope = syms.clone();
         for (v, n) in &sig.src_names {
             scope.insert(n.clone(), *v);
         }
