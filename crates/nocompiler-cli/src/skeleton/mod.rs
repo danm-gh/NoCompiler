@@ -12,11 +12,39 @@ pub mod cli;
 pub mod elf;
 pub mod verify;
 
-use elf::{Object, SHT_NOBITS};
+use elf::{EM_AARCH64, EM_RISCV, Object, SHT_NOBITS};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-pub use nocompiler_typed::target::Target as Isa;
+/// The instruction sets a skeleton can be written for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Isa {
+    Riscv64,
+    Aarch64,
+}
+
+impl Isa {
+    pub fn parse(s: &str) -> Option<Isa> {
+        match s {
+            "riscv64" => Some(Isa::Riscv64),
+            "aarch64" => Some(Isa::Aarch64),
+            _ => None,
+        }
+    }
+    pub fn of_machine(machine: u16) -> Option<Isa> {
+        match machine {
+            EM_RISCV => Some(Isa::Riscv64),
+            EM_AARCH64 => Some(Isa::Aarch64),
+            _ => None,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Isa::Riscv64 => "riscv64",
+            Isa::Aarch64 => "aarch64",
+        }
+    }
+}
 
 /// One function of an object: its bytes and the relocations that apply to them, with
 /// offsets from the function's first byte.

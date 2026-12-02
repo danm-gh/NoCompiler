@@ -6,29 +6,7 @@
 use crate::target::Target;
 use crate::{asm, check, ledger};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use std::collections::BTreeMap;
 use std::process::ExitCode;
-
-pub(crate) struct Image {
-    pub addresses: BTreeMap<String, u64>,
-    pub sizes: Option<BTreeMap<String, u64>>,
-    pub text: (u64, Vec<u32>),
-}
-
-fn read_elf(path: &str) -> Result<(Target, Vec<u8>), String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-    let target =
-        Target::of_elf(&bytes).ok_or_else(|| format!("{path}: expected an RV64 or AArch64 ELF"))?;
-    Ok((target, bytes))
-}
-
-fn load_image(bytes: &[u8]) -> Result<Image, String> {
-    Ok(Image {
-        addresses: crate::object::symbol_addresses(bytes)?,
-        sizes: crate::object::symbol_sizes(bytes).ok(),
-        text: crate::object::text_words(bytes)?,
-    })
-}
 
 pub(crate) fn finish_ledger(
     mut report: serde_json::Value,
@@ -96,7 +74,7 @@ impl CheckArgs {
     }
 }
 
-pub fn parse_target(value: &str) -> Result<crate::target::Target, &'static str> {
+fn parse_target(value: &str) -> Result<crate::target::Target, &'static str> {
     crate::target::Target::parse(value).ok_or("expected riscv64 or aarch64")
 }
 
@@ -157,14 +135,7 @@ pub fn link(args: LinkArgs) -> ExitCode {
     let mut files = Vec::new();
     for path in args.files {
         match std::fs::read_to_string(&path) {
-            Ok(src) => {
-                if Target::detect(&src) == Some(Target::Aarch64) {
-                    return input_error(format!(
-                        "{path}: safe link supports RV64; use safe check for AArch64"
-                    ));
-                }
-                files.push((path, src));
-            }
+            Ok(src) => files.push((path, src)),
             Err(e) => {
                 eprintln!("{path}: {e}");
                 return ExitCode::from(3);
@@ -271,67 +242,22 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
             return ExitCode::from(3);
         }
     };
-    let image_input = match args.image.as_deref().map(read_elf).transpose() {
-        Ok(image) => image,
-        Err(e) => return input_error(e),
-    };
-    let object_input = match args.object.as_deref().map(read_elf).transpose() {
-        Ok(object) => object,
-        Err(e) => return input_error(e),
-    };
     let target = args
         .target
-        .or_else(|| image_input.as_ref().map(|(target, _)| *target))
-        .or_else(|| object_input.as_ref().map(|(target, _)| *target))
-        .or_else(|| Target::detect(&src))
-        .unwrap_or(Target::Riscv64);
-    for (path, input) in [(&args.image, &image_input), (&args.object, &object_input)] {
-        if let (Some(path), Some((actual, _))) = (path, input)
-            && *actual != target
-        {
-            return input_error(format!(
-                "{path}: expected {}, found {}",
-                target.as_str(),
-                actual.as_str()
-            ));
-        }
-    }
-    let image = match image_input {
-        Some((_, bytes)) => match load_image(&bytes) {
-            Ok(image) => Some(image),
-            Err(e) => {
-                return input_error(format!(
-                    "{}: {e}",
-                    args.image.as_deref().unwrap_or_default()
-                ));
-            }
-        },
-        None => None,
-    };
-    let object_bytes = match object_input {
-        Some((_, bytes)) => {
-            if let Err(e) = crate::object::validate_object(&bytes) {
-                return input_error(format!(
-                    "{}: {e}",
-                    args.object.as_deref().unwrap_or_default()
-                ));
-            }
-            Some(bytes)
-        }
-        None => None,
-    };
-    if target == Target::Aarch64 {
-        return crate::a64::cli::check_file(
-            file,
-            &src,
-            &args,
-            image.as_ref(),
-            object_bytes.as_deref(),
-        );
+        .or_else(|| {
+            let bytes = std::fs::read(args.image.as_ref()?).ok()?;
+            crate::target::Target::of_elf(&bytes)
+        })
+        .or_else(|| crate::target::Target::detect(&src))
+        .unwrap_or(crate::target::Target::Riscv64);
+    if target == crate::target::Target::Aarch64 {
+        return crate::a64::cli::check_file(file, &src, &args);
     }
     let natural = args.natural_loops();
     let CheckArgs {
         ledger: ledger_out,
+        object,
+        image: image_file,
         prove,
         certs,
         lean_dir,
@@ -340,6 +266,31 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
         export_json,
         ..
     } = args;
+    let image_bytes = match &image_file {
+        None => None,
+        Some(p) => match std::fs::read(p) {
+            Ok(b) => Some(b),
+            Err(e) => {
+                eprintln!("{p}: {e}");
+                return ExitCode::from(3);
+            }
+        },
+    };
+    let image = match &image_bytes {
+        None => None,
+        Some(b) => match crate::object::symbol_addresses(b) {
+            Ok(m) => Some(m),
+            Err(e) => {
+                eprintln!("{}: {e}", image_file.as_deref().unwrap_or(""));
+                return ExitCode::from(3);
+            }
+        },
+    };
+    if let (Some(path), Some(bytes)) = (&image_file, &image_bytes)
+        && Target::of_elf(bytes) == Some(Target::Aarch64)
+    {
+        return input_error(format!("{path}: expected riscv64, found aarch64"));
+    }
     let prog = match asm::parse(&src) {
         Ok(p) => p,
         Err(e) => {
@@ -347,11 +298,8 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
             return ExitCode::from(3);
         }
     };
-    let sizes = image.as_ref().and_then(|image| image.sizes.as_ref());
-    let text = image.as_ref().map(|image| &image.text);
-    let image = image.as_ref().map(|image| &image.addresses);
     let mut resolved;
-    let proof_program = if prove && let Some(image) = image {
+    let proof_program = if prove && let Some(image) = &image {
         resolved = prog.clone();
         crate::indirect::resolve_register_calls(&mut resolved, image);
         &resolved
@@ -368,8 +316,14 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
             natural_loops: natural,
         },
     );
-    if let Some(bytes) = &object_bytes {
-        rep.global.extend(crate::object::compare(&prog, bytes));
+    if let Some(o) = &object {
+        match std::fs::read(o) {
+            Ok(bytes) => rep.global.extend(crate::object::compare(&prog, &bytes)),
+            Err(e) => {
+                eprintln!("{o}: {e}");
+                return ExitCode::from(3);
+            }
+        }
     }
     for e in &rep.global {
         println!("{file}:{}: [{}] {}", e.line, e.rule.as_str(), e.msg);
@@ -401,7 +355,23 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
             }
         }
     }
-    let code = if prove { text } else { None };
+    // the linked .text, for the program's theorem (--prove)
+    // the linked .text: for local data symbols' addresses, and the program's theorem (--prove)
+    // the linked image's symbol sizes: an external callee's code range (P9)
+    let sizes = image_bytes
+        .as_ref()
+        .and_then(|b| crate::object::symbol_sizes(b).ok());
+    let text = match &image_bytes {
+        Some(b) => match crate::object::text_words(b) {
+            Ok(c) => Some(c),
+            Err(e) => {
+                eprintln!("{}: {e}", image_file.as_deref().unwrap_or(""));
+                return ExitCode::from(3);
+            }
+        },
+        None => None,
+    };
+    let code = if prove { text.clone() } else { None };
     let stem = std::path::Path::new(file)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -422,10 +392,10 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
             &ck,
             &rep,
             &module,
-            image,
-            code,
-            text,
-            sizes,
+            image.as_ref(),
+            code.as_ref(),
+            text.as_ref(),
+            sizes.as_ref(),
         );
         if let Err(e) = std::fs::write(out, &text) {
             eprintln!("{out}: {e}");
@@ -458,7 +428,9 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
                         .unwrap_or("")
                 })
                 .collect();
-            let ext = image.and_then(|img| crate::export::externals(proof_program, &ck, &rep, img));
+            let ext = image
+                .as_ref()
+                .and_then(|img| crate::export::externals(proof_program, &ck, &rep, img));
             if ext.is_none() {
                 record_proof(
                     "blocked",
@@ -558,7 +530,7 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
         }
     }
     if let Some(out) = export_json {
-        let j = crate::export::to_json_image(&prog, &ck, &rep, image);
+        let j = crate::export::to_json_image(&prog, &ck, &rep, image.as_ref());
         if let Err(e) = std::fs::write(&out, serde_json::to_string_pretty(&j).unwrap()) {
             eprintln!("{out}: {e}");
             return ExitCode::from(3);

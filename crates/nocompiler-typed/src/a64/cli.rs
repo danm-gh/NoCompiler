@@ -5,18 +5,14 @@ use super::{check, export, parse};
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
-pub(crate) fn check_file(
-    file: &str,
-    src: &str,
-    args: &crate::cli::CheckArgs,
-    linked: Option<&crate::cli::Image>,
-    object: Option<&[u8]>,
-) -> ExitCode {
+pub(crate) fn check_file(file: &str, src: &str, args: &crate::cli::CheckArgs) -> ExitCode {
     let natural = args.natural_loops();
     let crate::cli::CheckArgs {
         ledger: ledger_out,
         states,
         export_lean,
+        image: image_file,
+        object,
         prove,
         lean_dir,
         certs,
@@ -24,6 +20,26 @@ pub(crate) fn check_file(
         ..
     } = args;
     let (states, prove, certs) = (*states, *prove, *certs);
+    // the linked image: entry addresses and .text
+    let image_bytes = match &image_file {
+        None => None,
+        Some(p) => match std::fs::read(p) {
+            Ok(b) => Some(b),
+            Err(e) => {
+                eprintln!("{p}: {e}");
+                return ExitCode::from(3);
+            }
+        },
+    };
+    if let Some(b) = &image_bytes
+        && crate::target::Target::of_elf(b) != Some(crate::target::Target::Aarch64)
+    {
+        eprintln!(
+            "{}: expected an AArch64 image",
+            image_file.as_deref().unwrap_or("")
+        );
+        return ExitCode::from(3);
+    }
     let prog = match parse::parse(src) {
         Ok(p) => p,
         Err(e) => {
@@ -31,12 +47,32 @@ pub(crate) fn check_file(
             return ExitCode::from(3);
         }
     };
-    let image = linked.map(|img| &img.addresses);
-    let sizes = linked.and_then(|img| img.sizes.as_ref());
-    let text = linked.map(|img| &img.text);
+    let image: Option<BTreeMap<String, u64>> = match &image_bytes {
+        None => None,
+        Some(b) => match crate::object::symbol_addresses(b) {
+            Ok(m) => Some(m),
+            Err(e) => {
+                eprintln!("{}: {e}", image_file.as_deref().unwrap_or(""));
+                return ExitCode::from(3);
+            }
+        },
+    };
+    let sizes = image_bytes
+        .as_ref()
+        .and_then(|b| crate::object::symbol_sizes_any(b).ok());
+    let text = match &image_bytes {
+        None => None,
+        Some(b) => match crate::object::text_words(b) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                eprintln!("{}: {e}", image_file.as_deref().unwrap_or(""));
+                return ExitCode::from(3);
+            }
+        },
+    };
     // the data symbols' addresses: the symbol table, else from the code that takes them
     // and the functions' (for `blr` through an address the code takes)
-    let sym_addr = match (image, text) {
+    let sym_addr = match (&image, &text) {
         (Some(img), Some(tx)) => {
             let mut m = data_addresses(&prog, img, tx);
             for (n, a) in img {
@@ -48,8 +84,14 @@ pub(crate) fn check_file(
     };
     let mut rep = check::check_program_loops(&prog, sym_addr.as_ref(), natural);
     // --object: the assembled object has the instructions the checker read (one word each)
-    if let Some(bytes) = object {
-        rep.global.extend(compare_object(&prog, bytes));
+    if let Some(o) = &object {
+        match std::fs::read(o) {
+            Ok(bytes) => rep.global.extend(compare_object(&prog, &bytes)),
+            Err(e) => {
+                eprintln!("{o}: {e}");
+                return ExitCode::from(3);
+            }
+        }
     }
     for e in &rep.global {
         println!("{file}:{}: [{}] {}", e.line, e.rule.as_str(), e.msg);
@@ -122,13 +164,17 @@ pub(crate) fn check_file(
     } else {
         safe_functions.iter().find_map(|f| {
             f.callees.iter().find_map(|c| {
-                if !image.is_some_and(|img| img.contains_key(c.as_str())) {
+                if !image
+                    .as_ref()
+                    .is_some_and(|img| img.contains_key(c.as_str()))
+                {
                     Some(format!(
                         "{} calls {c}, which is absent from the linked image",
                         f.name
                     ))
                 } else if !safe_functions.iter().any(|g| g.name == *c)
                     && !sizes
+                        .as_ref()
                         .and_then(|z| z.get(c.as_str()))
                         .is_some_and(|n| *n > 0)
                 {
@@ -161,9 +207,9 @@ pub(crate) fn check_file(
         let lean = export::to_lean(
             &rep,
             &module,
-            image,
-            text,
-            sizes,
+            image.as_ref(),
+            text.as_ref(),
+            sizes.as_ref(),
             prove && !certs && blocked.is_none(),
         );
         if let Err(e) = std::fs::write(out, &lean) {

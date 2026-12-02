@@ -416,7 +416,7 @@ pub struct ProveArgs {
     #[arg(long, conflicts_with = "bv")]
     sides: bool,
     /// Select the architecture of the assembly pair.
-    #[arg(long, value_parser = nocompiler_typed::cli::parse_target)]
+    #[arg(long, value_parser = proof_target)]
     target: Option<Target>,
     /// Memory limit per Lean job (REL_MEM, default 4G).
     #[arg(long, value_parser = memory_limit)]
@@ -436,6 +436,14 @@ pub struct ProveArgs {
     /// Time limit for lemma proof search (REL_LEMMA_SECS).
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=i64::MAX as u64))]
     lemma_secs: Option<u64>,
+}
+
+fn proof_target(value: &str) -> Result<Target, &'static str> {
+    match value {
+        "riscv64-unknown-elf" => Ok(Target::Riscv64),
+        "aarch64-unknown-elf" => Ok(Target::Aarch64),
+        _ => Target::parse(value).ok_or("expected riscv64 or aarch64"),
+    }
 }
 
 fn link_tag(tag: &str) -> Result<String, &'static str> {
@@ -735,7 +743,7 @@ impl ProveArgs {
 
         let requested_target = self
             .target
-            .or_else(|| Target::parse(&std::env::var("REL_TARGET").ok()?));
+            .or_else(|| proof_target(&std::env::var("REL_TARGET").ok()?).ok());
         if let Some(target) = requested_target {
             prove::set_setting("REL_TARGET", target.as_str().into());
         }

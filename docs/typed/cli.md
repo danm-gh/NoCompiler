@@ -2,21 +2,11 @@
 
 Run `nocompiler safe --help` or `nocompiler equiv --help` to list commands. Each subcommand has its own help. The standalone `nocompiler-typed check|link` and `nocompiler-rel` use the same argument definitions as the corresponding unified commands.
 
-## Inputs by architecture
+## Inputs
 
-| Command | RV64 | AArch64 |
-| --- | --- | --- |
-| `safe check FILE.s` | Typed assembly, LP64 register names | Typed assembly, AAPCS64 register names and NZCV state |
-| `safe check --object FILE.o` | Compares instructions against object bytes using the RV64 object comparison | Checks the size of matching function symbols with a nonzero size. Byte comparison requires a different path. |
-| `safe check --image FILE.elf --export-lean OUT.lean --prove` | Linked ELF. Requests a program theorem, possibly conditional on external contracts. The current program theorem requires total functions. | Linked ELF. Requests per-function theorems, with external callee assumptions where applicable. Supports partial-function contracts. |
-| `safe link A.s B.s …` | Whole-program checks across files, optionally with a linked image and proof | Use `safe check` for a single assembly file. Whole-program checking across files is an implementation gap. |
-| `safe prove FILE.s[:FUNCTIONS] …` | Assembles and links each file, requests kernel checks per selected function | Same interface and per-function reporting, with the AArch64 model |
-| `safe skeleton`, `safe annotate`, `safe verify-text` | Relocatable ELF, RV64 instruction and relocation syntax | Relocatable ELF, AArch64 instruction and relocation syntax |
-| `equiv check`, `equiv infer` | Linked `FILE:ENTRY:SIZE` ranges, with decimal or `0x` addresses and sizes | Linked-range checker and inference are RV64-only |
-| `equiv prove LEFT.s[:FUNCTION] RIGHT.s[:FUNCTION]` | Assembly pair, default observed register `a0`. RV64 shared-DAG, path certificate and bitvector routes. | Assembly pair, default observed register `x0`. AArch64 shared-DAG and path certificate routes. The typed path checker includes both signatures' output registers in its observations. |
-| `verify LEFT.s[:FUNCTION] RIGHT.s[:FUNCTION]` | Replacement proof request | AArch64 replacement proof is currently unsupported |
+`safe check` reads typed assembly. It selects the target from `--target`, a recognizable linked image, or assembly detection, with RV64 as the fallback. `--prove` requires both `--image FILE.elf` and `--export-lean OUT.lean`. `safe link` checks groups of RV64 files.
 
-`safe check` selects the target from `--target`, the image, the object, or assembly detection, in that order. It falls back to RV64 for ambiguous text. Supply `--target aarch64` or a `#! target aarch64` source line for assembly that detection cannot identify. Supplied ELF inputs must agree with the selected target. `equiv prove` uses `--target` or `REL_TARGET` when set, otherwise detects each source. The assembler, linker, calling convention, instruction profile, and Lean semantics remain architecture-specific. The shared target parser accepts `riscv64` (`rv64`, `riscv`, `riscv64-unknown-elf`) and `aarch64` (`a64`, `arm64`, `aarch64-unknown-elf`).
+`equiv check` and `equiv infer` accept RV64 linked `FILE:ENTRY:SIZE` ranges, with decimal or `0x` numbers. `equiv prove` takes two `FILE.s[:FUNCTION]` inputs and accepts `--target` for ambiguous assembly.
 
 ## Status and exit codes
 
@@ -29,7 +19,7 @@ Clap usage errors exit **2**, with diagnostics on stderr. Explicit help exits **
 - `equiv prove` emits one versioned JSON object. Read `status` first. `checker-accepted` (**0** without `--prove`) describes checker evidence. `proved` (**0**) describes an accepted Lean theorem. `--prove` requires proof success for exit **0**, even on routes that return checker acceptance. `unknown` (**1**) covers rejection or failure to establish the requested result. `--sides` reports linked images and labels with status `sides` and exit **0**. Unreadable or differently targeted sources, invalid output register selections, and unsupported AArch64 options exit **3**. The driver can report `resource-limit` (**5**) and `tool-error` (**6**). Backend errors currently include some malformed assembly, certificate and option inputs, and some proof failures appear as `unknown`; the backend does not classify every failure uniformly.
 - `verify` has its own versioned JSON contract. The current entry point requests kernel proof mode and only succeeds when the replacement path reports a theorem. See [RV64 replacement proofs](replacement-review.md) for the theorem, fixed observations, original-caller-domain conditions, and linked ELF identities. Use `verify --help` for the supported inputs.
 
-AArch64 uses Lean certificate inference and accepts `--region REG:OFF:LEN[:ro]` for its DAG route. The RV64 bitvector route, `--sext`, `--range`, lemmas, Rust inference and RV64 path controls are unavailable on AArch64. Entry facts and region declarations have route-specific coverage. Inspect the emitted theorem to confirm the assumptions and observations it actually uses.
+Some options apply only to particular proof routes. Inspect the emitted theorem to confirm the assumptions and observations it uses.
 
 The existing `equiv prove` fields include the proof class where available, such as `partial`, `total`, or `total-left`. Defaults may use compiled Lean evaluation. Inspect the reported mode, generated theorem and axiom list where available for the trust basis. `--kernel` requires a proof result reported in kernel mode. If a route produces a proof in another mode, the CLI reports `proof-mode-mismatch` and exits **1**. Use `--no-dag` to select the path checker when a shared-graph route gives a mode mismatch. Reporting of resource failures still varies by backend. The CLI sets a default 4 GiB job limit for `equiv prove` (`--mem` or `REL_MEM`). Enforcement depends on how the driver launches Lean.
 

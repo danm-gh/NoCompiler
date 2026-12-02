@@ -226,14 +226,6 @@ pub fn text_words(bytes: &[u8]) -> Result<(u64, Vec<u32>), String> {
     ))
 }
 
-/// Validate the container before running an architecture-specific object comparison.
-pub(crate) fn validate_object(bytes: &[u8]) -> Result<(), String> {
-    if u16_at(bytes, 0x10) != Some(1) {
-        return Err("not a relocatable object (ET_REL)".into());
-    }
-    Elf::parse_mode(bytes, None).map(|_| ())
-}
-
 /// Compares every function's instructions with the object's bytes.
 pub fn compare(prog: &Program, bytes: &[u8]) -> Vec<CheckError> {
     let mut errs = Vec::new();

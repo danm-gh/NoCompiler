@@ -32,8 +32,8 @@ pub struct SkeletonArgs {
     #[arg(long, value_name = "SYM")]
     function: String,
     /// The instruction set (default: the object's e_machine).
-    #[arg(long, value_name = "ARCH", value_parser = nocompiler_typed::cli::parse_target)]
-    target: Option<Isa>,
+    #[arg(long, value_name = "ARCH", value_parser = ["riscv64", "aarch64"])]
+    target: Option<String>,
     /// Write to FILE instead of stdout.
     #[arg(short = 'o', long, value_name = "FILE")]
     output: Option<PathBuf>,
@@ -82,8 +82,8 @@ pub struct VerifyArgs {
     #[arg(long, value_name = "SPEC")]
     ann: Option<PathBuf>,
     /// The instruction set (default: the object's e_machine).
-    #[arg(long, value_name = "ARCH", value_parser = nocompiler_typed::cli::parse_target)]
-    target: Option<Isa>,
+    #[arg(long, value_name = "ARCH", value_parser = ["riscv64", "aarch64"])]
+    target: Option<String>,
     /// Print the result and differences as JSON.
     #[arg(long)]
     json: bool,
@@ -110,8 +110,8 @@ fn write(output: Option<&Path>, text: &str) -> Result<(), Failure> {
     }
 }
 
-fn isa_of(target: Option<Isa>, obj: &elf::Object, path: &Path) -> Result<Isa, Failure> {
-    let actual = Isa::from_elf_machine(obj.machine).ok_or_else(|| {
+fn isa_of(target: Option<&str>, obj: &elf::Object, path: &Path) -> Result<Isa, Failure> {
+    let actual = Isa::of_machine(obj.machine).ok_or_else(|| {
         (
             BAD_INPUT,
             format!(
@@ -121,7 +121,7 @@ fn isa_of(target: Option<Isa>, obj: &elf::Object, path: &Path) -> Result<Isa, Fa
             ),
         )
     })?;
-    if let Some(expected) = target
+    if let Some(expected) = target.and_then(Isa::parse)
         && expected != actual
     {
         return Err((
@@ -129,8 +129,8 @@ fn isa_of(target: Option<Isa>, obj: &elf::Object, path: &Path) -> Result<Isa, Fa
             format!(
                 "{}: expected {}, found {}",
                 path.display(),
-                expected.as_str(),
-                actual.as_str()
+                expected.name(),
+                actual.name()
             ),
         ));
     }
@@ -141,7 +141,7 @@ pub fn skeleton(a: SkeletonArgs) -> Result<u8, Failure> {
     let bytes = read(&a.object)?;
     let obj = elf::Object::parse(&bytes)
         .map_err(|e| (BAD_INPUT, format!("{}: {e}", a.object.display())))?;
-    let isa = isa_of(a.target, &obj, &a.object)?;
+    let isa = isa_of(a.target.as_deref(), &obj, &a.object)?;
     let text = super::skeleton(&obj, &a.function, isa)
         .map_err(|e| (BAD_INPUT, format!("{}: {e}", a.object.display())))?;
     write(a.output.as_deref(), &text)?;
@@ -179,7 +179,7 @@ pub fn verify_text(a: VerifyArgs) -> Result<u8, Failure> {
     let bytes = read(&a.object)?;
     let obj = elf::Object::parse(&bytes)
         .map_err(|e| (BAD_INPUT, format!("{}: {e}", a.object.display())))?;
-    let isa = isa_of(a.target, &obj, &a.object)?;
+    let isa = isa_of(a.target.as_deref(), &obj, &a.object)?;
     let sym = match a.function.clone().or_else(|| first_global(&text)) {
         Some(s) => s,
         None => {
@@ -200,7 +200,7 @@ pub fn verify_text(a: VerifyArgs) -> Result<u8, Failure> {
             serde_json::json!({
                 "schema_version": 1,
                 "status": if matches { "matches" } else { "differs" },
-                "target": isa.as_str(),
+                "target": isa.name(),
                 "file": a.file,
                 "object": a.object,
                 "function": sym,
