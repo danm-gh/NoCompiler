@@ -622,6 +622,22 @@ Rust:
     neg_simd_v8。既存の neg_sum_simd (movi を範囲外として拒否する例) は、今は受理されるので v8 を書く形に直した。
   - 次: SIMD のロード・ストア (ldr/str の q/d/s、ldp/stp q、ld1/st1) のメモリ安全性。clang -O3 のループはこれを使う。
 
+- 2026-12-02: **A-11 SIMD/FP のロード・ストア** と、SIMD をまたぐフラグ。
+  - 信頼基盤 (`access`): `ldrSimd`/`strSimd` は `[ea, ea + bytes)`、`ldpSimd`/`stpSimd` は `[ea, ea + 2·bytes)` (上流は
+    `[ea, ea+n)` と `[ea+n, ea+2n)` を別々に調べる。同じバイト)。ld1/st1 (多重構造) はまだ入れていない (clang -O3
+    -mcpu=cortex-a53 のループは ldr q / ldp q を使う)。
+  - Lean 規則 `simdMemSuccs`: ロードは能力かスタックの中、v8〜v15 を書かない、書き戻しは基底だけ。ストアは書ける能力の
+    中だけ (スタックへのベクタストアは未。スロットを持たないので)。健全性 `Sound/SimdMem.lean`: `writeSimdSized` を
+    既存の `writeSized` に書き直す補題 (q は 8 バイト 2 回) と、ペアの規則から括り出した「能力へのストアは型を保つ」
+    (`capStore_holds`)。Adequacy の `exec_mem_wr` に「アクセスの外は不変で MemMono」の場合を足した (stp q は 8 バイト
+    4 回で既存の形に入らないため)。
+  - フラグ: 最初の規則は SIMD 命令ですべてのフラグを忘れたので、`subs; add v…; b.ne` (clang がよく出す並び) でループの
+    条件が消えた。比較 (fcmp/fccmp) 以外はフラグを変えないことを各構成子で証明し (`FlK`, `*_flk`)、規則を
+    「比較のときだけ忘れる」にした。
+  - コーパス: o3_neon_loops (sumv: ldr q の後置インデックスと add v.2d と addp/fmov、addv: 2 つのロードと str q、
+    スカラーの残り)。Lean の証明 67 秒 / 2.4 GB。neg_neon_short、neg_neon_v9。`.p2align 4, 0x0, 8` (最大スキップつき) は
+    パーサが読まないので取り除いた (残る課題)。exec 試験 (a64_exec) も通る。
+
 ### 3.0 監査メモ (`.kiro/arm-audit-vs-riscv.md`) の事実確認 (2026-12-01)
 
 サイズ (A64 2535 行, Core 223, Typed 14840, Rel 10203, Rust a64 2494, check.rs 1040 対 4134) は正しい。誤り・古い項目:
@@ -735,7 +751,7 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 | A-8 呼び出し | 済 (トークンつき take/give は未) | 08dd361, 6fc3cea, bb121d1 ほか。`bl`、末尾呼び出し、Prog の定理、外部呼び出し先 (`Lib.Ok`)、partial、トークンなしの take/give |
 | A-9 入れ子ループ | 済 | Core.Rank をリストのランクに一般化 |
 | A-10 間接分岐 | 済 (RISC-V と同じ範囲) | 946b680。`blr` は候補の分かるもの、`br`/ジャンプ表は範囲外 |
-| A-11 SIMD/FP の既定規則 | 進行中 | データ処理の既定規則は済 (2026-12-02)。ロード・ストアは次 |
+| A-11 SIMD/FP の既定規則 | ほぼ済 | データ処理、ldr/str/ldp/stp の b〜q (2026-12-02)。ld1/st1 多重構造、スタックへのベクタストア、v8〜v15 の保存は未 |
 | A-12 システム呼び出し | 未 (確認済) | `A64.exec = execInstWithSvc id`、SVC に環境フックなし |
 | B-13 適合性 | 未 | |
 | B-14 整列 | 文書のみ | environment.md。要整列の検査は未 |

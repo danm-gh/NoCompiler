@@ -466,6 +466,17 @@ pub enum Ins {
     Simd {
         gpr: Option<XReg>,
         vd: Option<u8>,
+        /// `fcmp`/`fccmp`: the flags change (to values not followed); kept otherwise.
+        flags: bool,
+    },
+    /// A SIMD/FP load or store (`ldr`/`str`/`ldur`/`stur` of b/h/s/d/q registers, `ldp`/`stp`
+    /// of s/d/q registers; the Lean `simdMemSuccs`): the vector registers, the bytes of each,
+    /// the address.
+    SimdMem {
+        load: bool,
+        vts: Vec<u8>,
+        bytes: u8,
+        addr: Addr,
     },
     /// An instruction whose value the rules follow (the Lean `valInfo`): constants, bitfield
     /// moves, `and` with an immediate, multiply-add. When the rule does not apply (an operand
@@ -1462,6 +1473,7 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
         _ => None,
     };
     Ok(parsed
+        .or_else(|| simd_mem(&mn, &ops))
         .or_else(|| simd_ins(&mn, &ops))
         .or_else(|| dp_ins(&mn, &ops))
         .unwrap_or_else(other))
@@ -1477,6 +1489,57 @@ fn vreg_num(o: &str) -> Option<u8> {
     let digits: String = t[1..].chars().take_while(|c| c.is_ascii_digit()).collect();
     let n: u8 = digits.parse().ok()?;
     (n < 32).then_some(n)
+}
+
+/// The bytes of a scalar vector register name (`b`, `h`, `s`, `d`, `q`).
+fn vbytes(o: &str) -> Option<u8> {
+    match o.trim().chars().next()? {
+        'b' => Some(1),
+        'h' => Some(2),
+        's' => Some(4),
+        'd' => Some(8),
+        'q' => Some(16),
+        _ => None,
+    }
+}
+
+/// A SIMD/FP load or store (`Ins::SimdMem`).
+fn simd_mem(mn: &str, ops: &[String]) -> Option<Ins> {
+    let load = match mn {
+        "ldr" | "ldur" | "ldp" => true,
+        "str" | "stur" | "stp" => false,
+        _ => return None,
+    };
+    let pair = mn == "ldp" || mn == "stp";
+    let nv = if pair { 2 } else { 1 };
+    if ops.len() < nv + 1
+        || !ops[..nv]
+            .iter()
+            .all(|o| simd_operand(o) && !o.contains('.'))
+    {
+        return None;
+    }
+    let bytes = vbytes(&ops[0])?;
+    let mut vts = Vec::new();
+    for o in &ops[..nv] {
+        if vbytes(o)? != bytes {
+            return None;
+        }
+        vts.push(vreg_num(o)?);
+    }
+    let a = addr(&ops[nv..])?;
+    if pair && !matches!(a, Addr::Offset(..) | Addr::Pre(..) | Addr::Post(..)) {
+        return None;
+    }
+    if pair && vts[0] == vts[1] && load {
+        return None;
+    }
+    Some(Ins::SimdMem {
+        load,
+        vts,
+        bytes,
+        addr: a,
+    })
 }
 
 /// A SIMD/FP data-processing instruction (`Ins::Simd`): one with a vector operand that is not a
@@ -1497,6 +1560,7 @@ fn simd_ins(mn: &str, ops: &[String]) -> Option<Ins> {
         return Some(Ins::Simd {
             gpr: None,
             vd: None,
+            flags: true,
         });
     }
     let d = ops.first()?;
@@ -1504,6 +1568,7 @@ fn simd_ins(mn: &str, ops: &[String]) -> Option<Ins> {
         return vreg_num(d).map(|n| Ins::Simd {
             gpr: None,
             vd: Some(n),
+            flags: false,
         });
     }
     let r = if d.starts_with('w') {
@@ -1514,6 +1579,7 @@ fn simd_ins(mn: &str, ops: &[String]) -> Option<Ins> {
     (r != XReg::Sp).then_some(Ins::Simd {
         gpr: Some(r),
         vd: None,
+        flags: false,
     })
 }
 
@@ -1788,28 +1854,32 @@ mod tests {
             parse_ins("fmov x8, d0").unwrap(),
             Ins::Simd {
                 gpr: Some(XReg::X(8)),
-                vd: None
+                vd: None,
+                flags: false
             }
         );
         assert_eq!(
             parse_ins("add v0.2d, v2.2d, v0.2d").unwrap(),
             Ins::Simd {
                 gpr: None,
-                vd: Some(0)
+                vd: Some(0),
+                flags: false
             }
         );
         assert_eq!(
             parse_ins("umov w9, v1.s[2]").unwrap(),
             Ins::Simd {
                 gpr: Some(XReg::X(9)),
-                vd: None
+                vd: None,
+                flags: false
             }
         );
         assert_eq!(
             parse_ins("fcmp s0, s1").unwrap(),
             Ins::Simd {
                 gpr: None,
-                vd: None
+                vd: None,
+                flags: true
             }
         );
         assert!(matches!(
@@ -1818,6 +1888,10 @@ mod tests {
         ));
         assert!(matches!(
             parse_ins("ldp q2, q3, [x8, #-16]").unwrap(),
+            Ins::SimdMem { load: true, bytes: 16, .. }
+        ));
+        assert!(matches!(
+            parse_ins("ld1 { v0.4s }, [x0]").unwrap(),
             Ins::Other { .. }
         ));
     }

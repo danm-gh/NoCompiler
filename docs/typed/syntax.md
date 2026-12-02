@@ -74,9 +74,14 @@ AArch64 (ARM_LOG.md, profile of 2026-12):
   writes a general register (`umov`, `fmov w0, s0`, `fcvtzs`) gives it an unknown value; every
   such instruction forgets the flags (`fcmp`); writing v8 to v15 is rejected (their low halves are
   callee-saved and saving them is not followed). Forms upstream's semantics does not model (vector
-  FP arithmetic, for one) are rejected by the Lean checker.
+  FP arithmetic, for one) are rejected by the Lean checker. Compares (`fcmp`, `fccmp`) forget the
+  flags; every other SIMD/FP instruction keeps them.
+- SIMD/FP loads and stores: `ldr`/`str`/`ldur`/`stur` of b/h/s/d/q registers and `ldp`/`stp` of
+  them; a load inside a held capability or the stack (not into v8 to v15), a store inside a held
+  `rw` capability.
 - Not yet: tokens (`Heap`) and capabilities with fields across calls, computed jumps (`br`),
-  SIMD/FP loads and stores, system instructions (`svc`). These are rejected with the rule that names them
+  `ld1`/`st1` (multiple structures), vector stores to the stack, saving v8 to v15, system
+  instructions (`svc`). These are rejected with the rule that names them
   (`profile`, `stack-shape`, `mem-bounds`).
 - A file with no instruction (contracts only) can say `#! target aarch64` (or `riscv64`).
 
