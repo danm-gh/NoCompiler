@@ -41,3 +41,8 @@ globs = ["Examples.+"]
 [[lean_exe]]
 name = "a64exec"
 root = "A64Exec"
+
+# Its modules (the instruction printer of the decoder comparison); not a default target.
+[[lean_lib]]
+name = "A64ExecTools"
+globs = ["A64Exec.+"]

@@ -1,5 +1,6 @@
 import NoCompiler.A64.Machine
 import Std.Data.HashMap
+import A64Exec.Print
 
 /-
 The AArch64 execution tester's machine (ARM_EXEC_LOG.md, D-21): a line protocol on stdin and
@@ -38,6 +39,8 @@ Commands (numbers are hexadecimal without prefix):
                           stop PC STEPS | fault STEPS MESSAGE | limit STEPS
   regs                  answers: regs x0..x30 sp pc nzcv v8lo..v15lo
   read A N              answers: bytes HEX
+  decode W              answers: instr REPR (upstream's `decode`, on one line) or none
+  print W               answers: text ASM (A64Exec/Print.lean), noprint REPR, or none
   quit
 -/
 open NoCompiler
@@ -234,6 +237,19 @@ def M.exec (m : M) (ws : List String) : Except String (M × Option String) := do
     let a ← num a; let n ← num n
     let bs := (List.range n).map fun k => hexByte (m.s.mem.read8 (BitVec.ofNat 64 (a + k))).toNat
     pure (m, some ("bytes " ++ String.join bs))
+  | ["decode", w] => do
+    let w ← num w
+    match Arm64.decode (BitVec.ofNat 32 w) with
+    | some i => pure (m, some s!"instr {oneLine (toString (repr i))}")
+    | none => pure (m, some "none")
+  | ["print", w] => do
+    let w ← num w
+    match Arm64.decode (BitVec.ofNat 32 w) with
+    | some i =>
+      match Print.print i with
+      | some t => pure (m, some s!"text {t}")
+      | none => pure (m, some s!"noprint {oneLine (toString (repr i))}")
+    | none => pure (m, some "none")
   | _ => throw s!"unknown command: {" ".intercalate ws}"
 
 partial def loop (stdin : IO.FS.Stream) (stdout : IO.FS.Stream) (m : M) : IO Unit := do

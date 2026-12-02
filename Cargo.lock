@@ -500,6 +500,8 @@ dependencies = [
 name = "nocompiler-typed"
 version = "0.1.1"
 dependencies = [
+ "nocompiler-arch",
+ "nocompiler-core",
  "serde_json",
  "tempfile",
 ]

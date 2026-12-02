@@ -6,9 +6,8 @@
 
 ## 次の作業 (常に最新)
 
-1. 補足 2 (d) 命令ごとの差分検査 (llvm-mc の符号化 / 上流 `Arm64.decode` / `nocompiler-arch` の aarch64 デコーダ)。
-2. B-13 適合性 (`lean/NoCompiler/A64/Adequacy.lean`)。
-3. 補足 5 (a) Core 載せ替えの棚卸し (読み取りのみ、表)。
+1. B-13 適合性 (`lean/NoCompiler/A64/Adequacy.lean`)。
+2. 補足 5 (a) Core 載せ替えの棚卸し (読み取りのみ、表)。
 
 ## 決めたこと
 
@@ -73,6 +72,26 @@
   ドライバを再ビルド (40.6 s, 0.8 GB)。受理 79 関数 (__stpncpy と o2_bs が増えた) で全テスト通過 (並列 4 で 91 s)。
   変異の検出: short 64 中 56、ro 15 中 13、stack 12 中 12、out 7 中 7。
 
+- 2026-12-02: **補足 2 (d) 命令ごとの差分検査** (`crates/nocompiler-typed/tests/a64_decode.rs`、
+  `lean/A64Exec/Print.lean`、ドライバの `decode`/`print`)。
+  - 方式 (決定と理由): 3 つの読みを「もう一度 llvm-mc で符号化して元の語に戻るか」で比べる。語は全コーパスファイル
+    (a64、musl-a64、examples/typed/a64) を clang (llvm-mc と同じ MC 層) で組み立ててリンクした `.text` の異なる語。
+    上流の `decode` の結果 `Instr` は LLVM の基本形 (別名なし: `orr x0, xzr, x1`、`ubfm`、`subs xzr, …`) で印字し
+    (`Print.lean`)、nocompiler-arch は自分の objdump 互換の文字列 (分岐先は相対オフセットに直す)。どちらも llvm-mc に
+    戻して語を比べる。理由: llvm-objdump の別名の選び方 (`-M no-aliases` でも lsr/mov 等は別名のまま) と GNU objdump
+    (このホストに AArch64 版が無い) の綴りの差を正規化しなくて済む。基本形なら llvm-mc がそのまま受ける。印字器の誤りも
+    語の不一致として出る (cs/cc の綴りを入れ替えると 44 語が不一致になることで確かめた)。
+    語が違ったときは上流に新しい語も decode させ、同じ `Instr` なら「同じ命令の別の符号化」、違えば不一致とする。
+  - `a64_decoders_agree_on_the_corpus`: 1171 語中 1170 語で 3 つの読みが一致 (上流の印字のクラス 70 種: add 181、orr 87、
+    subs 97、cbz 132、ldr 67、ldrb 44、stp 37、ldp 25、ubfm 16、extr 12、madd 9 …)。残る 1 語は neg_sum_simd の
+    `movi` (SIMD、印字器の範囲外。nocompiler-arch と llvm は一致)。不一致は 0。
+  - `a64_decoders_agree_on_field_variants`: 各コーパス語の下位 24 ビットを 1〜4 ビット反転した 8918 語。LLVM の逆アセンブラ
+    (`llvm-mc --disassemble`、上流が扱う拡張 +v8.4a,+crc,+lse,+rcpc,+neon,+aes,+sha2 を有効) を有効/無効の判定に使う。
+    上流と LLVM が両方読める語で意味が食い違うものは 0 (8069 語が一致、テストはこれを要求)。
+    上流: LLVM は読むが上流は読まない 111 語、上流だけ読む 2 語 (下の「見つけた問題」3、4)。
+    nocompiler-arch: 8161 語一致、食い違いは「見つけた問題」5。
+  - 所要 5 秒。
+
 ## 計測
 
 | 対象 | 時間 | ピーク |
@@ -98,3 +117,37 @@
    pc 210138 は __stpncpy の先頭の stp)。直し方の候補: 宣言を `stack 16`、strncpy を `stack 32` にする。複数ファイルの
    宣言と定義の照合 (`safe link` の AArch64 版、D-20 の残り) があれば機械的に見つかる。
    support-arm 50a2852 を取り込んだ後も同じ (__stpncpy は受理されるようになったが、署名は `stack 16` のまま)。
+
+2. (欠番。番号は再現手順の参照用に固定)
+
+3. **上流の `decode` は、アーキテクチャ上は有効な一部の符号化を読まない** (健全性には影響なし: 読めない語には
+   `A64.Step` が無いので、その語を含むコードの定理が出ないだけ)。`a64_decoders_agree_on_field_variants` の
+   「LLVM decodes, upstream does not」111 語の内訳:
+   - 論理即値の非正規形 (例 `12209e28` = `and w8, w17, #0xff00ff` で immr の上位ビットが立つ): ARM ARM の
+     DecodeBitMasks は `R = UInt(immr AND levels)` で上位ビットを無視するが、上流の `decodeBitMasksValid` は
+     `(immr &&& ~~~levels) == 0` を要求する (コメントに「`encode_of_decode` のための正規形」とあり、意図的)。
+   - CONSTRAINED UNPREDICTABLE の書き戻しの重なり (`ldr x8, [x8], #8`、`stp x29, x30, [x29, #-24]!`) と
+     `ldp` の同じ書き込み先 (`ldp x8, x8, [x10]`): 上流のコメントどおり意図的に拒否。llvm-mc も組み立てを拒否する。
+   - バイトのレジスタ索引で S=1 (`ldrb w11, [x8, w0, uxtw #0]`、`strb w12, [x2, x3, lsl #0]`): 意図的 (コメントあり)。
+   - `smulh`/`umulh` の Ra ≠ 31 (`9b492948`): 「should be one」ビット。
+   - 上流が扱わない拡張 (PAC の `ldraa`/`ldrab`/`pacda`、非特権の `ldtr*`/`sttr*`)。
+   clang/LLVM はどれも出さないので、コーパスでは起きない。手書きや別のアセンブラの出力では起きうる。
+   再現: `NC_A64_DECODE_ALL=1 cargo test --release -p nocompiler-typed --test a64_decode variants -- --nocapture`。
+
+4. **上流の `decode` が未割り当ての AdvSIMD 符号化を読む** (2 語、健全性には影響なし: SIMD は `A64.access` が
+   none で `A64.Step` が無い)。`6f00fc90` (modified immediate で op=1、cmode=1111、o2=1) を
+   `simdImmShift true true 0x0 0x0 0x1f …`、`6f10ed00` (shift by immediate の opcode 11101) を
+   `simdImmShift true true 0x2 0x0 0x1d …` と読む。LLVM は (+fullfp16 でも) 無効な符号化とする。A-11 (SIMD の既定規則)
+   で SIMD に歩を与えるときは、上流の評価器がこれらをどう実行するかを確かめる必要がある。
+   再現: `printf 'decode 6f00fc90\nquit\n' | lean/.lake/build/bin/a64exec`、
+   `printf '0x90 0xfc 0x00 0x6f\n' | llvm-mc --disassemble -triple=aarch64 -mattr=+v8.4a,+neon,+fullfp16`。
+
+5. **nocompiler-arch の aarch64 デコーダ** (信頼基盤ではない。`nocompiler-ir` の lifter や逆アセンブル表示が使う):
+   - 未割り当て/UNDEFINED の符号化を読む: `extr w…` で imms ≥ 32 (例 `1389e5ac` を `extr w12, w13, w9, #57`)、
+     ロード/ストアで bit 21 = 1 の後置/前置インデックス (例 `38601408` を `ldrb w8, [x0], #1`)、`csel`/`csinc` で
+     bit 11 = 1 (例 `1a81080a`)、sf=1 の `crc32w` (`9ad34b34`)。どれも LLVM は無効、上流も読まない。
+   - 綴り: オフセット 0 の前置インデックスを `[x10]!` と書く (`a9800148` = `stp x8, x0, [x10, #0]!`)。llvm-mc はこの
+     綴りを受けない。バイトのレジスタ索引の S=1 を `uxtw` と書き `#0` を落とす (`3860590b`)。
+   - 読めない有効な語: `pacda`、`ldrab`、`ucvtf` (固定小数点のベクタ) の 4 語。
+   (`addg`/`subg`/`smax` 即値などは LLVM 15 で該当拡張を有効にしていないための差で、不一致ではない。)
+   再現は 3 と同じコマンド (`arch:` の行)。

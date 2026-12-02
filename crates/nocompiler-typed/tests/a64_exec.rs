@@ -240,7 +240,11 @@ impl Driver {
     fn send(&mut self, line: &str) {
         writeln!(self.stdin, "{line}").unwrap();
         if let Ok(f) = std::env::var("NC_A64_EXEC_TRACE") {
-            let mut o = std::fs::OpenOptions::new().append(true).create(true).open(f).unwrap();
+            let mut o = std::fs::OpenOptions::new()
+                .append(true)
+                .create(true)
+                .open(f)
+                .unwrap();
             writeln!(o, "{line}").unwrap();
         }
     }
@@ -357,8 +361,13 @@ fn data_sections(b: &[u8]) -> Vec<(u64, bool, Vec<u8>)> {
     let mut out = Vec::new();
     for k in 0..shnum {
         let h = shoff + k * shentsize;
-        let (ty, flags, addr, off, size) =
-            (u32_(h + 4), u64_(h + 8), u64_(h + 0x10), u64_(h + 0x18) as usize, u64_(h + 0x20));
+        let (ty, flags, addr, off, size) = (
+            u32_(h + 4),
+            u64_(h + 8),
+            u64_(h + 0x10),
+            u64_(h + 0x18) as usize,
+            u64_(h + 0x20),
+        );
         const ALLOC: u64 = 2;
         const WRITE: u64 = 1;
         const EXEC: u64 = 4;
@@ -530,7 +539,7 @@ struct Case<'a> {
 
 #[derive(Debug)]
 enum Stop {
-    Returned(Regs),
+    Returned(Box<Regs>),
     Fault(String),
     /// The environment could not be modelled for this run (no sample of a contract).
     Skip,
@@ -589,7 +598,7 @@ impl Case<'_> {
                     let pc = k;
                     let regs = self.d.regs();
                     if pc == RET_MAGIC {
-                        return Stop::Returned(regs);
+                        return Stop::Returned(Box::new(regs));
                     }
                     let name = self.stubs[&pc].clone();
                     let Some(sig) = self.sigs.get(&name) else {
@@ -784,7 +793,8 @@ impl Case<'_> {
             }
             for (r, e) in &sig.outs {
                 let x = eval_lin(e, &t2).unwrap();
-                self.d.send(&format!("reg {:x} {:x}", r.0, x.rem_euclid(TWO64) as u64));
+                self.d
+                    .send(&format!("reg {:x} {:x}", r.0, x.rem_euclid(TWO64) as u64));
             }
             self.sync_perm();
             self.d.send(&format!("pc {ret:x}"));
@@ -826,11 +836,15 @@ fn code_region(
             }
         }
         // an unsafe function with a body, or a linked extern body: what it calls by name
-        if !rep.funcs.iter().any(|f| f.name == n && f.kind == FnKind::Safe)
+        if !rep
+            .funcs
+            .iter()
+            .any(|f| f.name == n && f.kind == FnKind::Safe)
             && let Some(f) = prog.funcs.iter().find(|f| f.name == n)
         {
             for p in &f.instrs {
-                if let a64::parse::Ins::Bl { callee } | a64::parse::Ins::TailCall { callee } = &p.ins
+                if let a64::parse::Ins::Bl { callee } | a64::parse::Ins::TailCall { callee } =
+                    &p.ins
                 {
                     todo.push(callee.clone());
                 }
@@ -846,13 +860,7 @@ struct Unit<'a> {
     dom: Vec<(u64, u64)>,
 }
 
-fn run_case(
-    d: &mut Driver,
-    u: &Unit,
-    name: &str,
-    s: &Sig,
-    rng: &mut Rng,
-) -> Result<bool, String> {
+fn run_case(d: &mut Driver, u: &Unit, name: &str, s: &Sig, rng: &mut Rng) -> Result<bool, String> {
     let fixed = pinned(s);
     let Some((v, layout)) = sample(s, &fixed, rng) else {
         return Ok(false);
@@ -891,7 +899,9 @@ fn run_case(
         for (k, e) in fields {
             let x = eval_lin(e, &v).ok_or("field of an unsampled variable")?;
             let p = if layout.iter().any(|(b, n, m, _, _)| {
-                *m == Mode::Rw && *b <= (*a as i128 + k) as u64 && (*a as i128 + k) as u64 + 8 <= b + n
+                *m == Mode::Rw
+                    && *b <= (*a as i128 + k) as u64
+                    && (*a as i128 + k) as u64 + 8 <= b + n
             }) {
                 "rw"
             } else {
@@ -1296,7 +1306,10 @@ fn a64_tester_finds_the_known_holes() {
             missed.push(format!("{stem}:{name}"));
         }
     }
-    assert!(missed.is_empty(), "the tester found no fault in: {missed:?}");
+    assert!(
+        missed.is_empty(),
+        "the tester found no fault in: {missed:?}"
+    );
 }
 
 /// A rule that is too generous, simulated on the accepted functions: each mutation is what
@@ -1388,7 +1401,8 @@ fn a64_tester_catches_broken_rules() {
         t.post = post;
         Some(t)
     }
-    let muts: [(&str, Mutation); 4] = [("short", short), ("ro", ro), ("stack", stack), ("out", out)];
+    let muts: [(&str, Mutation); 4] =
+        [("short", short), ("ro", ro), ("stack", stack), ("out", out)];
     let tmp = tempfile::tempdir().unwrap();
     let mut d = Driver::start(&bin);
     let mut rng = Rng(0x1234_5678_9abc_def1);
@@ -1416,7 +1430,11 @@ fn a64_tester_catches_broken_rules() {
         }
     }
     for (m, (n, caught)) in &tally {
-        eprintln!("mutation {m}: caught in {} of {n}: {}", caught.len(), caught.join(" "));
+        eprintln!(
+            "mutation {m}: caught in {} of {n}: {}",
+            caught.len(),
+            caught.join(" ")
+        );
     }
     for (m, _) in &muts {
         let (n, caught) = &tally[m];
@@ -1471,9 +1489,23 @@ fn a64_extern_bodies_meet_their_declarations() {
             if fr.error.is_some() || fr.kind != FnKind::Safe {
                 continue;
             }
-            let (err, _) = exercise(&mut d, &l, &fr.name, fr.sig.as_ref().unwrap(), runs(), &mut rng);
+            let (err, _) = exercise(
+                &mut d,
+                &l,
+                &fr.name,
+                fr.sig.as_ref().unwrap(),
+                runs(),
+                &mut rng,
+            );
             let key = format!("{stem}:{}", fr.name);
-            ran.push(format!("{key} (with {})", externs.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")));
+            ran.push(format!(
+                "{key} (with {})",
+                externs
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
             if let Some(e) = err {
                 eprintln!("{key}: {e}");
                 found.push(key);
@@ -1481,8 +1513,20 @@ fn a64_extern_bodies_meet_their_declarations() {
         }
     }
     eprintln!("ran with linked bodies: {}", ran.join("; "));
-    let unexpected: Vec<_> = found.iter().filter(|k| !KNOWN.contains(&k.as_str())).collect();
-    assert!(unexpected.is_empty(), "declarations the linked code does not meet: {unexpected:?}");
-    let gone: Vec<_> = KNOWN.iter().filter(|k| !found.iter().any(|f| f == *k)).collect();
-    assert!(gone.is_empty(), "known mismatches no longer found (update KNOWN and the log): {gone:?}");
+    let unexpected: Vec<_> = found
+        .iter()
+        .filter(|k| !KNOWN.contains(&k.as_str()))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "declarations the linked code does not meet: {unexpected:?}"
+    );
+    let gone: Vec<_> = KNOWN
+        .iter()
+        .filter(|k| !found.iter().any(|f| f == *k))
+        .collect();
+    assert!(
+        gone.is_empty(),
+        "known mismatches no longer found (update KNOWN and the log): {gone:?}"
+    );
 }
