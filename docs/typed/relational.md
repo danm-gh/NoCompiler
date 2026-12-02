@@ -660,7 +660,7 @@ nocompiler equiv prove examples/rel/sum.s examples/rel/sum_endptr.s            #
 nocompiler equiv prove examples/rel/sum.s examples/rel/sum_endptr.s --prove    # the theorems
 nocompiler equiv prove examples/rel/copysum_l.s examples/rel/copysum_r.s \
     --cert examples/rel/copysum.rel --prove                                       # a given certificate
-nocompiler equiv prove examples/rel/sum.s examples/rel/sum_wrong.s             # reject + why
+nocompiler equiv prove examples/rel/sum.s examples/rel/sum_wrong.s             # report why equivalence was unestablished
 ```
 
 Options: `LEFT.s[:fn] RIGHT.s[:fn]`, `--outs a0,a1` (default `a0`; `--outs ''` for a `void`
@@ -678,8 +678,9 @@ FILE.lem` (rules for the normalizing DAG checker), `--dag`, `--no-dag`, `--bv` (
 functions with branches, by `bv_decide`) and `--range REG:LO:HI` (a signed entry range).
 
 **The driver (`nocompiler equiv prove`, `crates/nocompiler-rel/src/prove.rs`).** `nocompiler equiv
-prove` and `nocompiler-rel prove` are the same command; `nocompiler verify` runs it with `--prove`
-and prints a one-line summary. Its parts:
+prove` and `nocompiler-rel prove` share the same CLI. The separate `nocompiler verify` command
+requests an RV64 replacement proof. See [verification commands and results](cli.md) for their
+output contracts. The relational driver's parts:
 * sides: assembling and linking with clang and ld.lld, reading the image with the crate's ELF
   reader, the typed export;
 * the shared-graph checker and the normalizing one with lemmas (named Lean proofs, then
@@ -694,7 +695,7 @@ and prints a one-line summary. Its parts:
 * `nocompiler equiv link FILE.s[:fn] DIR` links one side and prints `ELF:ENTRY:SIZE`.
 
 It writes the Lean modules as text and runs `lake` under the memory cap, one job at a time.
-Limits are flags, with environment variables as defaults: `--mem` (`REL_MEM`, 8G), `--timeout`
+Limits are flags, with environment variables as defaults: `--mem` (`REL_MEM`, 4G for the CLI), `--timeout`
 (`REL_TIMEOUT`, 3600 s), `--safe-secs` (`REL_SAFE_SECS`, 180), `--sat-secs`, `--bv-secs`,
 `--lemma-secs`.
 

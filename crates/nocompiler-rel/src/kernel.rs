@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! nocompiler safe prove [--out FILE.jsonl] [--ledger OUT.json] [--ledger-from RESULTS.jsonl]
-//!                       [--mem 8G] [--timeout SECS] [--log-dir DIR] FILE.s[:fn1,fn2] ...
+//!                       [--mem 4G] [--timeout SECS] [--log-dir DIR] FILE.s[:fn1,fn2] ...
 //! ```
 //!
 //! For each typed-assembly file: assemble and link it (`ret` stubs for undefined callees), export
@@ -24,7 +24,7 @@
 //! timeout | heartbeats | lean-error), seconds, peak KB, axioms, return code, first error line.
 //! `--ledger` also writes a compact ledger: per file, the Rust checker's statuses, with every
 //! kernel-proved function marked proved. `--ledger-from` builds the ledger from earlier results
-//! without running Lean. The limits default to `KERNEL_MEM` (8G), `KERNEL_TIMEOUT` (3600 s) and
+//! without running Lean. The limits default to `KERNEL_MEM` (4G), `KERNEL_TIMEOUT` (3600 s) and
 //! `KERNEL_LOGDIR`.
 
 use crate::prove::{cflags_for, clang, env_or, lean_dir, link, root, run, typed_command, which};
@@ -37,62 +37,40 @@ use std::time::{Duration, Instant};
 
 const STANDARD: [&str; 3] = ["propext", "Classical.choice", "Quot.sound"];
 
-struct Opts {
+#[derive(clap::Args)]
+pub struct Args {
+    /// Append function results to this JSON Lines file.
+    #[arg(long)]
     out: Option<String>,
+    /// Write a JSON ledger.
+    #[arg(long)]
     ledger: Option<String>,
+    /// Rebuild the ledger from an existing JSON Lines file.
+    #[arg(long, requires = "ledger")]
     ledger_from: Option<String>,
-    mem: String,
-    timeout: u64,
+    /// Memory limit per Lean job, e.g. 4G (KERNEL_MEM).
+    #[arg(long, value_parser = crate::cli::memory_limit)]
+    mem: Option<String>,
+    /// Time limit per Lean job in seconds (KERNEL_TIMEOUT).
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=i64::MAX as u64))]
+    timeout: Option<u64>,
+    /// Directory for Lean logs (KERNEL_LOGDIR).
+    #[arg(long)]
     log_dir: Option<String>,
+    #[arg(long, hide = true)]
+    checker: Option<String>,
+    #[arg(required = true, value_name = "FILE.s[:FUNCTIONS]")]
     files: Vec<String>,
 }
 
-fn parse(args: &[String]) -> Result<Opts, String> {
-    let mut o = Opts {
-        out: None,
-        ledger: None,
-        ledger_from: None,
-        mem: env_or("KERNEL_MEM", "8G"),
-        timeout: env_or("KERNEL_TIMEOUT", "3600").parse().unwrap_or(3600),
-        log_dir: std::env::var("KERNEL_LOGDIR").ok(),
-        files: vec![],
-    };
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
-        let val = |i: usize| args.get(i + 1).cloned().ok_or(format!("{a} needs a value"));
-        match a {
-            "--out" => o.out = Some(val(i)?),
-            "--ledger" => o.ledger = Some(val(i)?),
-            "--ledger-from" => o.ledger_from = Some(val(i)?),
-            "--mem" => o.mem = val(i)?,
-            "--timeout" => o.timeout = val(i)?.parse().map_err(|_| "--timeout SECS")?,
-            "--log-dir" => o.log_dir = Some(val(i)?),
-            // the Python script's option, now the running program itself
-            "--checker" => {}
-            _ if a.starts_with("--") => return Err(format!("unknown option {a}")),
-            _ => {
-                o.files.push(a.to_string());
-                i += 1;
-                continue;
-            }
-        }
-        i += 2;
-    }
-    if o.files.is_empty() {
-        return Err("usage: nocompiler safe prove [--out F.jsonl] [--ledger OUT.json] [--ledger-from R.jsonl] [--mem 8G] [--timeout S] [--log-dir D] FILE.s[:fn,fn] ...".into());
-    }
-    Ok(o)
+struct Opts {
+    mem: String,
+    timeout: u64,
+    log_dir: Option<String>,
 }
 
 fn mem_bytes(s: &str) -> u64 {
-    let (n, k) = match s.chars().last() {
-        Some('K') => (&s[..s.len() - 1], 1u64 << 10),
-        Some('M') => (&s[..s.len() - 1], 1 << 20),
-        Some('G') => (&s[..s.len() - 1], 1 << 30),
-        _ => (s, 1),
-    };
-    n.parse::<u64>().unwrap_or(8) * k
+    crate::cli::memory_bytes(s).unwrap_or(4 << 30)
 }
 
 /// A `/proc/meminfo` field in bytes; `None` where there is no such file (macOS, Windows).
@@ -371,7 +349,8 @@ fn prove(o: &Opts, head: &str, name: &str, tmp: &Path) -> Map<String, Value> {
         "timeout"
     } else if err.as_deref().is_some_and(|e| e.contains("heartbeat")) {
         "heartbeats"
-    } else if err.is_none()
+    } else if rc == 0
+        && err.is_none()
         && ax
             .as_ref()
             .is_some_and(|a| a.iter().all(|x| STANDARD.contains(&x.as_str())))
@@ -387,7 +366,16 @@ fn prove(o: &Opts, head: &str, name: &str, tmp: &Path) -> Map<String, Value> {
     row.insert("peak_kb".into(), json!(peak));
     row.insert("axioms".into(), json!(ax));
     row.insert("returncode".into(), json!(rc));
-    row.insert("error".into(), json!(err));
+    let diagnostic = err.or_else(|| {
+        (rc != 0)
+            .then(|| {
+                out.lines()
+                    .find(|line| !line.trim().is_empty())
+                    .map(str::to_owned)
+            })
+            .flatten()
+    });
+    row.insert("error".into(), json!(diagnostic));
     row
 }
 
@@ -494,127 +482,185 @@ fn write_ledger(
     std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))
 }
 
-pub fn main(args: &[String]) -> ExitCode {
-    let o = match parse(args) {
-        Ok(o) => o,
-        Err(e) => {
-            eprintln!("{e}");
-            return ExitCode::from(2);
-        }
-    };
-    let mut srcs: Vec<String> = o
-        .files
-        .iter()
-        .map(|s| s.split_once(':').map(|x| x.0).unwrap_or(s).to_string())
-        .collect();
-    srcs.sort();
-    srcs.dedup();
-    if let Some(from) = &o.ledger_from {
-        let mut results = BTreeMap::new();
-        let text = match std::fs::read_to_string(from) {
-            Ok(t) => t,
-            Err(e) => {
-                eprintln!("{from}: {e}");
+impl Args {
+    pub fn run(self) -> ExitCode {
+        let o = Opts {
+            mem: self
+                .mem
+                .clone()
+                .unwrap_or_else(|| env_or("KERNEL_MEM", "4G")),
+            timeout: self
+                .timeout
+                .unwrap_or_else(|| env_or("KERNEL_TIMEOUT", "3600").parse().unwrap_or(3600)),
+            log_dir: self
+                .log_dir
+                .clone()
+                .or_else(|| std::env::var("KERNEL_LOGDIR").ok()),
+        };
+        let mut srcs: Vec<String> = self
+            .files
+            .iter()
+            .map(|s| s.split_once(':').map(|x| x.0).unwrap_or(s).to_string())
+            .collect();
+        srcs.sort();
+        srcs.dedup();
+        if let Some(from) = &self.ledger_from {
+            let mut results = BTreeMap::new();
+            let text = match std::fs::read_to_string(from) {
+                Ok(t) => t,
+                Err(e) => {
+                    eprintln!("{from}: {e}");
+                    return ExitCode::from(3);
+                }
+            };
+            for (index, line) in text
+                .lines()
+                .enumerate()
+                .filter(|(_, l)| !l.trim().is_empty())
+            {
+                let r = match serde_json::from_str::<Map<String, Value>>(line) {
+                    Ok(row) => row,
+                    Err(e) => {
+                        eprintln!("{from}:{}: {e}", index + 1);
+                        return ExitCode::from(3);
+                    }
+                };
+                let fields = (
+                    r.get("file").and_then(Value::as_str),
+                    r.get("function").and_then(Value::as_str),
+                    r.get("result").and_then(Value::as_str),
+                );
+                let (Some(file), Some(function), Some(_)) = fields else {
+                    eprintln!(
+                        "{from}:{}: expected file, function and result strings",
+                        index + 1
+                    );
+                    return ExitCode::from(3);
+                };
+                results.insert((file.to_owned(), function.to_owned()), r);
+            }
+            let Some(out) = &self.ledger else {
+                eprintln!("--ledger-from needs --ledger OUT.json");
                 return ExitCode::from(2);
+            };
+            return match write_ledger(out, &srcs, &results) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("{e}");
+                    ExitCode::from(3)
+                }
+            };
+        }
+        let mut out = match self
+            .out
+            .as_ref()
+            .map(|path| {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                    .map_err(|e| format!("{path}: {e}"))
+            })
+            .transpose()
+        {
+            Ok(out) => out,
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::from(3);
             }
         };
-        for line in text.lines().filter(|l| !l.trim().is_empty()) {
-            if let Ok(Value::Object(r)) = serde_json::from_str::<Value>(line) {
+        let mut collected = BTreeMap::new();
+        let mut all_proved = true;
+        let mut invalid_input = false;
+        for (n, spec) in self.files.iter().enumerate() {
+            let (src, only) = match spec.split_once(':') {
+                Some((s, fs)) => (
+                    s.to_string(),
+                    fs.split(',').map(String::from).collect::<Vec<_>>(),
+                ),
+                None => (spec.clone(), vec![]),
+            };
+            let rows: Vec<Map<String, Value>> = match Tmp::new(&n.to_string()) {
+                Err(e) => vec![{
+                    let mut m = Map::new();
+                    m.insert("function".into(), json!("*"));
+                    m.insert("result".into(), json!(e));
+                    m
+                }],
+                Ok(_) if let Err(e) = std::fs::read_to_string(&src) => vec![Map::from_iter([
+                    ("function".into(), json!("*")),
+                    ("result".into(), json!("invalid-input")),
+                    ("error".into(), json!(format!("{src}: {e}"))),
+                ])],
+                Ok(tmp) => match module(&src, &tmp.0) {
+                    Err(why) => vec![{
+                        let mut m = Map::new();
+                        m.insert("function".into(), json!("*"));
+                        m.insert("result".into(), json!(why));
+                        m
+                    }],
+                    Ok((_, names))
+                        if names.is_empty() || only.iter().any(|f| !names.contains(f)) =>
+                    {
+                        let missing: Vec<_> = only.iter().filter(|f| !names.contains(f)).collect();
+                        vec![Map::from_iter([
+                            ("function".into(), json!("*")),
+                            ("result".into(), json!("invalid-input")),
+                            (
+                                "error".into(),
+                                json!(format!(
+                                    "no eligible proof functions or unknown selection: {missing:?}"
+                                )),
+                            ),
+                        ])]
+                    }
+                    Ok((head, names)) => names
+                        .iter()
+                        .filter(|n| only.is_empty() || only.contains(n))
+                        .map(|n| prove(&o, &head, n, &tmp.0))
+                        .collect(),
+                },
+            };
+            for r in rows {
+                let mut row = Map::new();
+                row.insert("file".into(), json!(rel(&src)));
+                row.extend(r);
+                invalid_input |= row["result"] == "invalid-input";
+                all_proved &= row.get("result").and_then(|x| x.as_str()) == Some("proved");
+                let line = Value::Object(row.clone()).to_string();
+                println!("{line}");
+                if let Some(fh) = &mut out
+                    && let Err(e) = writeln!(fh, "{line}")
+                {
+                    eprintln!("writing proof results: {e}");
+                    return ExitCode::from(3);
+                }
                 let k = (
-                    r.get("file")
+                    row.get("file")
                         .and_then(|x| x.as_str())
                         .unwrap_or("")
                         .to_string(),
-                    r.get("function")
+                    row.get("function")
                         .and_then(|x| x.as_str())
                         .unwrap_or("")
                         .to_string(),
                 );
-                results.insert(k, r);
+                collected.insert(k, row);
             }
         }
-        let Some(out) = &o.ledger else {
-            eprintln!("--ledger-from needs --ledger OUT.json");
-            return ExitCode::from(2);
-        };
-        return match write_ledger(out, &srcs, &results) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
+        if let Some(out) = &self.ledger {
+            if let Err(e) = write_ledger(out, &srcs, &collected) {
                 eprintln!("{e}");
-                ExitCode::from(1)
+                return ExitCode::from(1);
             }
-        };
-    }
-    let mut collected = BTreeMap::new();
-    let mut all_proved = true;
-    for (n, spec) in o.files.iter().enumerate() {
-        let (src, only) = match spec.split_once(':') {
-            Some((s, fs)) => (
-                s.to_string(),
-                fs.split(',').map(String::from).collect::<Vec<_>>(),
-            ),
-            None => (spec.clone(), vec![]),
-        };
-        let rows: Vec<Map<String, Value>> = match Tmp::new(&n.to_string()) {
-            Err(e) => vec![{
-                let mut m = Map::new();
-                m.insert("function".into(), json!("*"));
-                m.insert("result".into(), json!(e));
-                m
-            }],
-            Ok(tmp) => match module(&src, &tmp.0) {
-                Err(why) => vec![{
-                    let mut m = Map::new();
-                    m.insert("function".into(), json!("*"));
-                    m.insert("result".into(), json!(why));
-                    m
-                }],
-                Ok((head, names)) => names
-                    .iter()
-                    .filter(|n| only.is_empty() || only.contains(n))
-                    .map(|n| prove(&o, &head, n, &tmp.0))
-                    .collect(),
-            },
-        };
-        for r in rows {
-            let mut row = Map::new();
-            row.insert("file".into(), json!(rel(&src)));
-            row.extend(r);
-            all_proved &= row.get("result").and_then(|x| x.as_str()) == Some("proved");
-            let line = Value::Object(row.clone()).to_string();
-            println!("{line}");
-            if let Some(out) = &o.out {
-                if let Ok(mut fh) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(out)
-                {
-                    let _ = writeln!(fh, "{line}");
-                }
-            }
-            let k = (
-                row.get("file")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("")
-                    .to_string(),
-                row.get("function")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("")
-                    .to_string(),
-            );
-            collected.insert(k, row);
         }
-    }
-    if let Some(out) = &o.ledger {
-        if let Err(e) = write_ledger(out, &srcs, &collected) {
-            eprintln!("{e}");
-            return ExitCode::from(1);
+        if invalid_input {
+            ExitCode::from(3)
+        } else if all_proved && !collected.is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
         }
-    }
-    if all_proved && !collected.is_empty() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(1)
     }
 }
 

@@ -6,6 +6,7 @@ implemented and what came out.
 
 | file | what |
 | --- | --- |
+| [cli.md](cli.md) | verification commands, architecture coverage, exit codes, and result formats |
 | [decisions.md](decisions.md) | readings taken where the spec is silent or loose (I1–…), and proposals not adopted (P1 …) |
 | [syntax.md](syntax.md) | the concrete syntax both checkers read (`#:` annotations in ordinary assembly) |
 | [rust-checker.md](rust-checker.md) | the Rust checker: pass, rules → the proof's lemmas, tests, speed |

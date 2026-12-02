@@ -163,20 +163,18 @@ pub fn verify(
             lines.entry(off).or_insert(n + 1);
             // 4. the comment names the object's words
             for (k, w) in words.iter().enumerate() {
-                let at = off as usize + 4 * k;
-                let have = f
-                    .bytes
-                    .get(at..at + 4)
-                    .map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+                let at = u128::from(off) + 4 * k as u128;
+                let have = usize::try_from(at)
+                    .ok()
+                    .and_then(|start| f.bytes.get(start..))
+                    .and_then(|tail| tail.first_chunk::<4>())
+                    .map(|b| u32::from_le_bytes(*b));
                 if have != Some(*w) {
                     let have = have.map_or("nothing".into(), |h| format!("{h:08x}"));
                     found.push(finding(
                         n + 1,
                         "text-encoding",
-                        format!(
-                            "the comment says {w:08x} at {:#x}; the object has {have}",
-                            at
-                        ),
+                        format!("the comment says {w:08x} at {at:#x}; the object has {have}"),
                     ));
                 }
             }

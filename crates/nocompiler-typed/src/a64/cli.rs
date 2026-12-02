@@ -5,11 +5,23 @@ use super::{check, export, parse};
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
-pub(crate) fn check_file(file: &str, src: &str, args: &crate::cli::CheckArgs) -> ExitCode {
+pub(crate) fn check_file(
+    file: &str,
+    src: &str,
+    args: &crate::cli::CheckArgs,
+    linked: Option<&crate::cli::Image>,
+    object: Option<&[u8]>,
+) -> ExitCode {
     let natural = args.natural_loops();
     let crate::cli::CheckArgs {
-        ledger: ledger_out, states, export_lean, image: image_file, prove,
-        lean_dir, certs, object, export_json, ..
+        ledger: ledger_out,
+        states,
+        export_lean,
+        prove,
+        lean_dir,
+        certs,
+        export_json,
+        ..
     } = args;
     let (states, prove, certs) = (*states, *prove, *certs);
     let prog = match parse::parse(src) {
@@ -19,52 +31,12 @@ pub(crate) fn check_file(file: &str, src: &str, args: &crate::cli::CheckArgs) ->
             return ExitCode::from(3);
         }
     };
-    // the linked image: entry addresses and .text
-    let image_bytes = match &image_file {
-        None => None,
-        Some(p) => match std::fs::read(p) {
-            Ok(b) => Some(b),
-            Err(e) => {
-                eprintln!("{p}: {e}");
-                return ExitCode::from(3);
-            }
-        },
-    };
-    if let Some(b) = &image_bytes
-        && crate::target::Target::of_elf(b) != Some(crate::target::Target::Aarch64)
-    {
-        eprintln!(
-            "{}: not an AArch64 image",
-            image_file.as_deref().unwrap_or("")
-        );
-        return ExitCode::from(3);
-    }
-    let image: Option<BTreeMap<String, u64>> = match &image_bytes {
-        None => None,
-        Some(b) => match crate::object::symbol_addresses(b) {
-            Ok(m) => Some(m),
-            Err(e) => {
-                eprintln!("{}: {e}", image_file.as_deref().unwrap_or(""));
-                return ExitCode::from(3);
-            }
-        },
-    };
-    let sizes = image_bytes
-        .as_ref()
-        .and_then(|b| crate::object::symbol_sizes_any(b).ok());
-    let text = match &image_bytes {
-        None => None,
-        Some(b) => match crate::object::text_words(b) {
-            Ok(t) => Some(t),
-            Err(e) => {
-                eprintln!("{}: {e}", image_file.as_deref().unwrap_or(""));
-                return ExitCode::from(3);
-            }
-        },
-    };
+    let image = linked.map(|img| &img.addresses);
+    let sizes = linked.and_then(|img| img.sizes.as_ref());
+    let text = linked.map(|img| &img.text);
     // the data symbols' addresses: the symbol table, else from the code that takes them
     // and the functions' (for `blr` through an address the code takes)
-    let sym_addr = match (&image, &text) {
+    let sym_addr = match (image, text) {
         (Some(img), Some(tx)) => {
             let mut m = data_addresses(&prog, img, tx);
             for (n, a) in img {
@@ -76,14 +48,8 @@ pub(crate) fn check_file(file: &str, src: &str, args: &crate::cli::CheckArgs) ->
     };
     let mut rep = check::check_program_loops(&prog, sym_addr.as_ref(), natural);
     // --object: the assembled object has the instructions the checker read (one word each)
-    if let Some(o) = &object {
-        match std::fs::read(o) {
-            Ok(bytes) => rep.global.extend(compare_object(&prog, &bytes)),
-            Err(e) => {
-                eprintln!("{o}: {e}");
-                return ExitCode::from(3);
-            }
-        }
+    if let Some(bytes) = object {
+        rep.global.extend(compare_object(&prog, bytes));
     }
     for e in &rep.global {
         println!("{file}:{}: [{}] {}", e.line, e.rule.as_str(), e.msg);
@@ -144,46 +110,42 @@ pub(crate) fn check_file(file: &str, src: &str, args: &crate::cli::CheckArgs) ->
             }
         }
     }
-    if prove && (image.is_none() || export_lean.is_none()) {
-        eprintln!("--prove needs --image and --export-lean");
-        return ExitCode::from(3);
-    }
-    // a callee declared by signature only must be in the linked image: the proof assumes it
-    // meets its signature at its address
-    if prove && let Some(img) = &image {
-        for f in rep
-            .funcs
-            .iter()
-            .filter(|f| f.kind == crate::syntax::FnKind::Safe && f.error.is_none())
-        {
-            if let Some(c) = f.callees.iter().find(|c| !img.contains_key(c.as_str())) {
-                println!(
-                    "prove: not proved: {} calls {c}, which is not in the image (link the object that defines it)",
-                    f.name
-                );
-                return ExitCode::from(1);
-            }
-            // an external callee's domain is its symbol's size: unknown, no theorem
-            let defined = |c: &str| {
-                rep.funcs
-                    .iter()
-                    .any(|g| g.name == c && g.kind == crate::syntax::FnKind::Safe)
-            };
-            if let Some(c) = f.callees.iter().find(|c| {
-                !defined(c)
+    let safe_functions: Vec<_> = rep
+        .funcs
+        .iter()
+        .filter(|f| f.kind == crate::syntax::FnKind::Safe && f.error.is_none())
+        .collect();
+    let blocked = if !prove {
+        None
+    } else if !rep.ok() || safe_functions.is_empty() {
+        Some("proof requires an accepted safe function and a passing checker report".to_owned())
+    } else {
+        safe_functions.iter().find_map(|f| {
+            f.callees.iter().find_map(|c| {
+                if !image.is_some_and(|img| img.contains_key(c.as_str())) {
+                    Some(format!(
+                        "{} calls {c}, which is absent from the linked image",
+                        f.name
+                    ))
+                } else if !safe_functions.iter().any(|g| g.name == *c)
                     && !sizes
-                        .as_ref()
                         .and_then(|z| z.get(c.as_str()))
                         .is_some_and(|n| *n > 0)
-            }) {
-                println!(
-                    "prove: not proved: {} calls {c}, whose size in the image is unknown (its code range is the external's domain)",
-                    f.name
-                );
-                return ExitCode::from(1);
-            }
-        }
+                {
+                    Some(format!(
+                        "{} calls {c}, whose size in the linked image is unknown",
+                        f.name
+                    ))
+                } else {
+                    None
+                }
+            })
+        })
+    };
+    if let Some(reason) = &blocked {
+        println!("prove: blocked ({reason})");
     }
+    let mut proof_errors = Vec::new();
     let stem = std::path::Path::new(file)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -193,63 +155,73 @@ pub(crate) fn check_file(file: &str, src: &str, args: &crate::cli::CheckArgs) ->
         .map(|c| if c.is_alphanumeric() { c } else { '_' })
         .collect();
     let module = format!("NoCompiler.A64.Export.{module_id}");
-    let mut proved: Vec<(String, Vec<String>)> = Vec::new();
-    let mut prove_ok = true;
+    let mut proved = BTreeMap::new();
     if let Some(out) = &export_lean {
         // --certs: no search-mode theorems in the record; the certificate module has its own
         let lean = export::to_lean(
             &rep,
             &module,
-            image.as_ref(),
-            text.as_ref(),
-            sizes.as_ref(),
-            prove && !certs,
+            image,
+            text,
+            sizes,
+            prove && !certs && blocked.is_none(),
         );
         if let Err(e) = std::fs::write(out, &lean) {
             eprintln!("{out}: {e}");
             return ExitCode::from(3);
         }
-        if prove {
+        if prove && blocked.is_none() {
             let dir = lean_dir
                 .clone()
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(crate::prove::default_lean_dir);
             // --certs: one kernel theorem per point, the certificates recorded beforehand
-            let (proof_text, prefix) = if certs {
+            let prepared = if certs {
                 match crate::prove::certify_a64(&dir, &lean, &module) {
                     Ok(t) => {
-                        let _ = std::fs::write(format!("{out}.certs.lean"), &t);
-                        (t, String::new())
+                        if let Err(e) = std::fs::write(format!("{out}.certs.lean"), &t) {
+                            return crate::cli::input_error(format!("{out}.certs.lean: {e}"));
+                        }
+                        Some((t, String::new()))
                     }
                     Err(e) => {
                         println!("prove: not proved: {e}");
-                        return ExitCode::from(1);
+                        proof_errors.push(e);
+                        None
                     }
                 }
             } else {
-                (lean.clone(), format!("{module}."))
+                Some((lean, format!("{module}.")))
             };
-            for f in rep
-                .funcs
-                .iter()
-                .filter(|f| f.kind == crate::syntax::FnKind::Safe && f.error.is_none())
-            {
-                let thm = format!(
-                    "{prefix}meets_{}",
-                    crate::export::lean_ident(&f.name).trim_matches(['«', '»'])
-                );
-                match crate::prove::run_lean(&dir, &proof_text, &thm) {
-                    Ok(ax) if crate::prove::standard(&ax) => {
-                        println!("prove: {thm} (axioms: {})", ax.join(", "));
-                        proved.push((f.name.clone(), ax));
-                    }
-                    Ok(ax) => {
-                        println!("prove: not proved: nonstandard axioms {}", ax.join(", "));
-                        prove_ok = false;
-                    }
-                    Err(e) => {
-                        println!("prove: not proved: {e}");
-                        prove_ok = false;
+            if let Some((proof_text, prefix)) = prepared {
+                for f in &safe_functions {
+                    let thm = format!(
+                        "{prefix}meets_{}",
+                        crate::export::lean_ident(&f.name).trim_matches(['«', '»'])
+                    );
+                    match crate::prove::run_lean(&dir, &proof_text, &thm) {
+                        Ok(ax) if crate::prove::standard(&ax) => {
+                            println!("prove: {thm} (axioms: {})", ax.join(", "));
+                            let lean_module = if certs {
+                                format!("{out}.certs.lean")
+                            } else {
+                                out.clone()
+                            };
+                            proved.insert(
+                                f.name.clone(),
+                                serde_json::json!({
+                                    "lean_module": lean_module, "theorem": thm, "axioms": ax,
+                                }),
+                            );
+                        }
+                        Ok(ax) => {
+                            println!("prove: not proved: nonstandard axioms {}", ax.join(", "));
+                            proof_errors.push(format!("nonstandard axioms {}", ax.join(", ")));
+                        }
+                        Err(e) => {
+                            println!("prove: not proved: {e}");
+                            proof_errors.push(e);
+                        }
                     }
                 }
             }
@@ -262,6 +234,17 @@ pub(crate) fn check_file(file: &str, src: &str, args: &crate::cli::CheckArgs) ->
             return ExitCode::from(3);
         }
     }
+    let proof_attempt = prove.then(|| {
+        use serde_json::json;
+        if let Some(reason) = &blocked {
+            json!({"status": "blocked", "reason": reason})
+        } else if !proof_errors.is_empty() {
+            json!({"status": "failed", "reason": proof_errors.join("\n")})
+        } else {
+            json!({"status": "proved", "reason": null})
+        }
+    });
+    let prove_ok = !prove || (blocked.is_none() && proof_errors.is_empty());
     if let Some(out) = ledger_out {
         let funcs: Vec<serde_json::Value> = rep
             .funcs
@@ -270,7 +253,7 @@ pub(crate) fn check_file(file: &str, src: &str, args: &crate::cli::CheckArgs) ->
                 let status = match (&f.error, f.kind) {
                     (Some(_), _) => "rejected",
                     (None, crate::syntax::FnKind::Safe) => {
-                        if proved.iter().any(|p| p.0 == f.name) {
+                        if proved.contains_key(&f.name) {
                             "proved"
                         } else {
                             "checked"
@@ -281,14 +264,24 @@ pub(crate) fn check_file(file: &str, src: &str, args: &crate::cli::CheckArgs) ->
                 serde_json::json!({
                     "name": f.name,
                     "status": status,
+                    "evidence": proved.get(&f.name),
                     "error": f.error.as_ref().map(|e| serde_json::json!({
                         "rule": e.rule.as_str(), "line": e.line, "msg": e.msg})),
                     "queries": f.nqueries,
                 })
             })
             .collect();
-        let j = serde_json::json!({"file": file, "target": "aarch64", "functions": funcs});
-        if let Err(e) = std::fs::write(&out, serde_json::to_string_pretty(&j).unwrap()) {
+        let j = crate::cli::finish_ledger(
+            serde_json::json!({"file": file, "functions": funcs,
+                "global_errors": rep.global.iter().map(|error| serde_json::json!({
+                    "line": error.line, "rule": error.rule.as_str(), "message": error.msg,
+                })).collect::<Vec<_>>(),
+            }),
+            crate::target::Target::Aarch64,
+            rep.ok(),
+            proof_attempt,
+        );
+        if let Err(e) = std::fs::write(out, serde_json::to_string_pretty(&j).unwrap()) {
             eprintln!("{out}: {e}");
             return ExitCode::from(3);
         }

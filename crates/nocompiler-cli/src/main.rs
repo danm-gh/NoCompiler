@@ -53,15 +53,15 @@ mod exit {
 #[command(
     name = "nocompiler",
     version,
-    about = "nocompiler: memory safety and equivalence of RISC-V machine code, proved in Lean 4 (safe, equiv, verify); and a binary analysis toolkit",
-    long_about = "Verification: `safe` checks typed RISC-V assembly for memory safety, `equiv` \
-                  checks or proves two functions equivalent, `verify` proves a rewrite safe and \
-                  equivalent in Lean 4 (docs/typed/). `compile` builds C, C++ or Rust source \
+    about = "Check typed assembly and equivalence, request Lean proofs, and analyze binaries",
+    long_about = "Verification: `safe` checks typed RV64 and AArch64 assembly, `equiv` checks \
+                  equivalence and can request a Lean proof, and `verify` requests an RV64 \
+                  replacement proof (docs/typed/cli.md). `compile` builds C, C++ or Rust source \
                   for RV64 and type-checks it (docs/typed/frontend.md).\n\n\
                   The binary analysis toolkit (docs/toolkit/): load a binary, recover functions, \
                   disassemble, decompile and diff, and report what was found and why. \
                   Nothing the toolkit computes is an input to a proof.\n\n\
-                  Exit codes: 0 ok; 1 nothing was found; 2 bad usage; 3 bad input."
+                  Use COMMAND --help for command options."
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -110,25 +110,17 @@ pub struct Common {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Memory safety of typed RISC-V assembly (the type checker): `safe check FILE.s`,
-    /// `safe link FILE.s...`, `safe prove FILE.s[:fn,...]` for kernel-checked Lean theorems;
-    /// compiled code as checkable text: `safe skeleton OBJ.o --function SYM`, `safe annotate
-    /// SKELETON.s SPEC`, `safe verify-text FILE.s OBJ.o`.
-    #[command(disable_help_flag = true)]
+    /// Check typed assembly and request Lean safety proofs.
     Safe {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
-        args: Vec<String>,
+        #[command(subcommand)]
+        command: SafeCommand,
     },
-    /// Equivalence of two RISC-V functions: `equiv check|prove|infer|cert|lemmas|link|sig ...`
-    /// (`equiv prove LEFT.s:fn RIGHT.s:fn` gives the Lean theorem).
-    #[command(disable_help_flag = true)]
+    /// Check equivalence and request Lean proofs for pairs of functions.
     Equiv {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
-        args: Vec<String>,
+        #[command(subcommand)]
+        command: nocompiler_rel::cli::EquivCommand,
     },
-    /// A rewrite checked in full: `verify LEFT.s[:fn] RIGHT.s[:fn] [--lemmas F] ...`. Both
-    /// functions type-checked and proved equivalent in Lean: "safe and equivalent",
-    /// "equivalent; memory safety not established: …", or "rejected".
+    /// Request a kernel proof of RV64 replacement under the original typed contract.
     Verify(nocompiler_rel::prove::VerifyArgs),
     /// Build C, C++ or Rust source for RV64 and type-check it: `compile FILE.c --function f
     /// [-o DIR] [--prove]`, or `compile --bin NAME --function PATH` for a Cargo project.
@@ -709,6 +701,33 @@ impl AnalysisCommand {
     }
 }
 
+#[derive(Subcommand)]
+pub enum SafeCommand {
+    /// Check the contracts of a typed assembly file.
+    Check(nocompiler_typed::cli::CheckArgs),
+    /// Check the contracts of a group of RV64 typed assembly files.
+    Link(nocompiler_typed::cli::LinkArgs),
+    /// Request kernel-checked safety theorems for selected functions.
+    Prove(nocompiler_rel::kernel::Args),
+    Skeleton(skeleton::cli::SkeletonArgs),
+    Annotate(skeleton::cli::AnnotateArgs),
+    VerifyText(skeleton::cli::VerifyArgs),
+}
+
+impl SafeCommand {
+    fn run(self) -> ExitCode {
+        use skeleton::cli;
+        ExitCode::from(match self {
+            Self::Check(args) => return nocompiler_typed::cli::check_file(args),
+            Self::Link(args) => return nocompiler_typed::cli::link(args),
+            Self::Prove(args) => return args.run(),
+            Self::Skeleton(args) => cli::report("skeleton", cli::skeleton(args)),
+            Self::Annotate(args) => cli::report("annotate", cli::annotate(args)),
+            Self::VerifyText(args) => cli::report("verify-text", cli::verify_text(args)),
+        })
+    }
+}
+
 /// `compile ARGS`: the source frontend (`nocompiler-frontend`), which defines the command line.
 fn compile(args: &[std::ffi::OsString]) -> u8 {
     nocompiler_frontend::compile(args.to_vec())
@@ -720,20 +739,10 @@ fn parse_u64(s: &str) -> Result<u64, String> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    // the verification commands have command lines of their own (nocompiler-typed, nocompiler-rel)
-    match &cli.command {
-        // `safe prove`: kernel proofs of the verdicts (nocompiler-rel builds the linked images)
-        Command::Safe { args } if args.first().is_some_and(|a| a == "prove") => {
-            return nocompiler_rel::kernel::main(&args[1..]);
-        }
-        Command::Safe { args } => {
-            if let Some(code) = skeleton::cli::run(args) {
-                return ExitCode::from(code);
-            }
-            return nocompiler_typed::cli::run_named("nocompiler safe", args.clone());
-        }
-        Command::Equiv { args } => return nocompiler_rel::cli::run(args.clone()),
-        Command::Compile { args } => return ExitCode::from(compile(args)),
+    match cli.command {
+        Command::Safe { command } => return command.run(),
+        Command::Equiv { command } => return command.run(),
+        Command::Compile { args } => return ExitCode::from(compile(&args)),
         Command::Verify(args) => return args.run(),
         _ => {}
     }

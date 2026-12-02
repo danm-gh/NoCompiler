@@ -25,8 +25,8 @@ const A64_NAMES: [&str; 32] = [
 impl Target {
     pub fn parse(s: &str) -> Option<Target> {
         match s {
-            "riscv64" | "rv64" | "riscv" => Some(Target::Riscv64),
-            "aarch64" | "arm64" | "a64" => Some(Target::Aarch64),
+            "riscv64" | "rv64" | "riscv" | "riscv64-unknown-elf" => Some(Target::Riscv64),
+            "aarch64" | "arm64" | "a64" | "aarch64-unknown-elf" => Some(Target::Aarch64),
             _ => None,
         }
     }

@@ -1,11 +1,61 @@
 //! `nocompiler-typed check FILE.s [--ledger OUT.json] [--states] [--image LINKED.elf] …`
 //!
 //! Checks every safe function of a typed assembly file. Exit status 0 when all pass, 1 when
-//! one is rejected, 2 on a usage or parse error.
+//! one is rejected or a requested proof is unavailable, 2 on usage, 3 on invalid input.
 
+use crate::target::Target;
 use crate::{asm, check, ledger};
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use std::collections::BTreeMap;
 use std::process::ExitCode;
+
+pub(crate) struct Image {
+    pub addresses: BTreeMap<String, u64>,
+    pub sizes: Option<BTreeMap<String, u64>>,
+    pub text: (u64, Vec<u32>),
+}
+
+fn read_elf(path: &str) -> Result<(Target, Vec<u8>), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let target =
+        Target::of_elf(&bytes).ok_or_else(|| format!("{path}: expected an RV64 or AArch64 ELF"))?;
+    Ok((target, bytes))
+}
+
+fn load_image(bytes: &[u8]) -> Result<Image, String> {
+    Ok(Image {
+        addresses: crate::object::symbol_addresses(bytes)?,
+        sizes: crate::object::symbol_sizes(bytes).ok(),
+        text: crate::object::text_words(bytes)?,
+    })
+}
+
+pub(crate) fn finish_ledger(
+    mut report: serde_json::Value,
+    target: Target,
+    accepted: bool,
+    proof_attempt: Option<serde_json::Value>,
+) -> serde_json::Value {
+    use serde_json::json;
+    report["schema_version"] = json!(1);
+    report["target"] = json!(target.as_str());
+    report["checker_status"] = json!(if accepted { "accepted" } else { "rejected" });
+    report["status"] = json!(match (accepted, proof_attempt.as_ref()) {
+        (false, _) => "checker-rejected",
+        (true, None) => "checker-accepted",
+        (true, Some(attempt)) if attempt["status"] == "proved" => "proved",
+        (true, Some(_)) => "unknown",
+    });
+    if let Some(attempt) = proof_attempt {
+        report["proof_attempt"] = attempt;
+    }
+    report
+}
+
+pub(crate) fn input_error(error: impl std::fmt::Display) -> ExitCode {
+    eprintln!("{error}");
+    ExitCode::from(3)
+}
 
 #[derive(Clone, Copy, ValueEnum)]
 enum LoopMode {
@@ -14,7 +64,7 @@ enum LoopMode {
 }
 
 #[derive(Args)]
-pub(crate) struct CheckArgs {
+pub struct CheckArgs {
     file: String,
     #[arg(long, value_parser = parse_target)]
     target: Option<crate::target::Target>,
@@ -46,12 +96,12 @@ impl CheckArgs {
     }
 }
 
-fn parse_target(value: &str) -> Result<crate::target::Target, &'static str> {
+pub fn parse_target(value: &str) -> Result<crate::target::Target, &'static str> {
     crate::target::Target::parse(value).ok_or("expected riscv64 or aarch64")
 }
 
 #[derive(Args)]
-struct LinkArgs {
+pub struct LinkArgs {
     #[arg(required = true)]
     files: Vec<String>,
     #[arg(long, default_value = "natural")]
@@ -102,101 +152,117 @@ pub fn run_named(name: &str, args: Vec<String>) -> ExitCode {
     }
 }
 
-fn link(args: LinkArgs) -> ExitCode {
+pub fn link(args: LinkArgs) -> ExitCode {
     let natural = matches!(args.loops, LoopMode::Natural);
     let mut files = Vec::new();
     for path in args.files {
         match std::fs::read_to_string(&path) {
-            Ok(src) => files.push((path, src)),
+            Ok(src) => {
+                if Target::detect(&src) == Some(Target::Aarch64) {
+                    return input_error(format!(
+                        "{path}: safe link supports RV64; use safe check for AArch64"
+                    ));
+                }
+                files.push((path, src));
+            }
             Err(e) => {
                 eprintln!("{path}: {e}");
                 return ExitCode::from(3);
             }
         }
     }
-        let r = crate::link::link(
-            &files,
-            check::Options {
-                record: false,
-                natural_loops: natural,
-            },
-        );
-        for e in &r.functions {
-            println!("{}: {} ({})", e.name, e.status, e.file);
+    let r = crate::link::link(
+        &files,
+        check::Options {
+            record: false,
+            natural_loops: natural,
+        },
+    );
+    for e in &r.functions {
+        println!("{}: {} ({})", e.name, e.status, e.file);
+    }
+    let mut proved = !args.prove;
+    if let (true, Some(img_file)) = (args.prove && r.ok(), &args.image) {
+        let bytes = match std::fs::read(img_file) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("{img_file}: {e}");
+                return ExitCode::from(3);
+            }
+        };
+        if Target::of_elf(&bytes) != Some(Target::Riscv64) {
+            return input_error(format!("{img_file}: expected an RV64 linked image"));
         }
-        let mut proved = !args.prove;
-        if let (true, Some(img_file)) = (args.prove, &args.image) {
-            let bytes = match std::fs::read(img_file) {
-                Ok(b) => b,
+        let (Ok(image), Ok(text)) = (
+            crate::object::symbol_addresses(&bytes),
+            crate::object::text_words(&bytes),
+        ) else {
+            eprintln!("{img_file}: not a linked ELF with .text");
+            return ExitCode::from(3);
+        };
+        let sizes = crate::object::symbol_sizes(&bytes).ok();
+        let mut checked = Vec::new();
+        for (path, src) in &files {
+            let prog = match asm::parse(src) {
+                Ok(p) => p,
                 Err(e) => {
-                    eprintln!("{img_file}: {e}");
+                    eprintln!("{path}:{}: [syntax] {}", e.line, e.msg);
                     return ExitCode::from(3);
                 }
             };
-            let (Ok(image), Ok(text)) = (
-                crate::object::symbol_addresses(&bytes),
-                crate::object::text_words(&bytes),
-            ) else {
-                eprintln!("{img_file}: not a linked ELF with .text");
-                return ExitCode::from(3);
-            };
-            let sizes = crate::object::symbol_sizes(&bytes).ok();
-            let mut checked = Vec::new();
-            for (path, src) in &files {
-                let prog = match asm::parse(src) {
-                    Ok(p) => p,
-                    Err(e) => {
-                        eprintln!("{path}:{}: [syntax] {}", e.line, e.msg);
-                        return ExitCode::from(3);
-                    }
-                };
-                let (ck, rep) = check::check_program_opts(
-                    &prog,
-                    check::Options {
-                        record: true,
-                        natural_loops: natural,
-                    },
-                );
-                checked.push((path.clone(), prog, ck, rep));
-            }
-            let dir = args.lean_dir
-                .clone()
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(crate::prove::default_lean_dir);
-            let lean_dir = dir.as_path();
-            let result = crate::export::to_lean_linked(&checked, &image, &text, sizes.as_ref())
-                .and_then(|m| crate::prove::certgen_text(lean_dir, &m))
-                .and_then(|m| {
-                    if let Some(out) = &args.export_lean {
-                        std::fs::write(out, &m).map_err(|e| format!("{out}: {e}"))?;
-                    }
-                    crate::prove::run_lean(lean_dir, &m, "prog_meets")
-                });
-            match result {
-                Ok(ax) if crate::prove::standard(&ax) => {
-                    proved = true;
-                    println!("prove: prog_meets (axioms: {})", ax.join(", "));
-                }
-                Ok(ax) => println!("prove: not proved: nonstandard axioms {}", ax.join(", ")),
-                Err(e) => println!("prove: not proved: {e}"),
-            }
-        }
-        for (f, e) in &r.errors {
-            println!(
-                "{f}:{}: [{}] {}",
-                e.line,
-                e.rule.as_str(),
-                e.msg.lines().next().unwrap_or("")
+            let (ck, rep) = check::check_program_opts(
+                &prog,
+                check::Options {
+                    record: true,
+                    natural_loops: natural,
+                },
             );
+            checked.push((path.clone(), prog, ck, rep));
         }
-        if r.ok() && proved {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::from(1)
+        let dir = args
+            .lean_dir
+            .clone()
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(crate::prove::default_lean_dir);
+        let lean_dir = dir.as_path();
+        let result = crate::export::to_lean_linked(&checked, &image, &text, sizes.as_ref())
+            .and_then(|m| crate::prove::certgen_text(lean_dir, &m))
+            .and_then(|m| {
+                if let Some(out) = &args.export_lean {
+                    std::fs::write(out, &m).map_err(|e| format!("{out}: {e}"))?;
+                }
+                crate::prove::run_lean(lean_dir, &m, "prog_meets")
+            });
+        match result {
+            Ok(ax) if crate::prove::standard(&ax) => {
+                proved = true;
+                println!("prove: prog_meets (axioms: {})", ax.join(", "));
+            }
+            Ok(ax) => println!("prove: not proved: nonstandard axioms {}", ax.join(", ")),
+            Err(e) => println!("prove: not proved: {e}"),
         }
+    }
+    for (f, e) in &r.errors {
+        println!(
+            "{f}:{}: [{}] {}",
+            e.line,
+            e.rule.as_str(),
+            e.msg.lines().next().unwrap_or("")
+        );
+    }
+    if r.errors
+        .iter()
+        .any(|(_, e)| matches!(e.rule, check::Rule::Syntax))
+    {
+        ExitCode::from(3)
+    } else if r.ok() && proved {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
 }
 
-fn check_file(args: CheckArgs) -> ExitCode {
+pub fn check_file(args: CheckArgs) -> ExitCode {
     let file = &args.file;
     let src = match std::fs::read_to_string(file) {
         Ok(src) => src,
@@ -205,18 +271,74 @@ fn check_file(args: CheckArgs) -> ExitCode {
             return ExitCode::from(3);
         }
     };
-    let target = args.target.or_else(|| {
-        let bytes = std::fs::read(args.image.as_ref()?).ok()?;
-        crate::target::Target::of_elf(&bytes)
-    }).or_else(|| crate::target::Target::detect(&src))
-        .unwrap_or(crate::target::Target::Riscv64);
-    if target == crate::target::Target::Aarch64 {
-        return crate::a64::cli::check_file(file, &src, &args);
+    let image_input = match args.image.as_deref().map(read_elf).transpose() {
+        Ok(image) => image,
+        Err(e) => return input_error(e),
+    };
+    let object_input = match args.object.as_deref().map(read_elf).transpose() {
+        Ok(object) => object,
+        Err(e) => return input_error(e),
+    };
+    let target = args
+        .target
+        .or_else(|| image_input.as_ref().map(|(target, _)| *target))
+        .or_else(|| object_input.as_ref().map(|(target, _)| *target))
+        .or_else(|| Target::detect(&src))
+        .unwrap_or(Target::Riscv64);
+    for (path, input) in [(&args.image, &image_input), (&args.object, &object_input)] {
+        if let (Some(path), Some((actual, _))) = (path, input)
+            && *actual != target
+        {
+            return input_error(format!(
+                "{path}: expected {}, found {}",
+                target.as_str(),
+                actual.as_str()
+            ));
+        }
+    }
+    let image = match image_input {
+        Some((_, bytes)) => match load_image(&bytes) {
+            Ok(image) => Some(image),
+            Err(e) => {
+                return input_error(format!(
+                    "{}: {e}",
+                    args.image.as_deref().unwrap_or_default()
+                ));
+            }
+        },
+        None => None,
+    };
+    let object_bytes = match object_input {
+        Some((_, bytes)) => {
+            if let Err(e) = crate::object::validate_object(&bytes) {
+                return input_error(format!(
+                    "{}: {e}",
+                    args.object.as_deref().unwrap_or_default()
+                ));
+            }
+            Some(bytes)
+        }
+        None => None,
+    };
+    if target == Target::Aarch64 {
+        return crate::a64::cli::check_file(
+            file,
+            &src,
+            &args,
+            image.as_ref(),
+            object_bytes.as_deref(),
+        );
     }
     let natural = args.natural_loops();
     let CheckArgs {
-        ledger: ledger_out, object, image: image_file, prove, certs, lean_dir,
-        states, export_lean, export_json, ..
+        ledger: ledger_out,
+        prove,
+        certs,
+        lean_dir,
+        states,
+        export_lean,
+        export_json,
+        ..
     } = args;
     let prog = match asm::parse(&src) {
         Ok(p) => p,
@@ -225,28 +347,11 @@ fn check_file(args: CheckArgs) -> ExitCode {
             return ExitCode::from(3);
         }
     };
-    let image_bytes = match &image_file {
-        None => None,
-        Some(p) => match std::fs::read(p) {
-            Ok(b) => Some(b),
-            Err(e) => {
-                eprintln!("{p}: {e}");
-                return ExitCode::from(3);
-            }
-        },
-    };
-    let image = match &image_bytes {
-        None => None,
-        Some(b) => match crate::object::symbol_addresses(b) {
-            Ok(m) => Some(m),
-            Err(e) => {
-                eprintln!("{}: {e}", image_file.as_deref().unwrap_or(""));
-                return ExitCode::from(3);
-            }
-        },
-    };
+    let sizes = image.as_ref().and_then(|image| image.sizes.as_ref());
+    let text = image.as_ref().map(|image| &image.text);
+    let image = image.as_ref().map(|image| &image.addresses);
     let mut resolved;
-    let proof_program = if prove && let Some(image) = &image {
+    let proof_program = if prove && let Some(image) = image {
         resolved = prog.clone();
         crate::indirect::resolve_register_calls(&mut resolved, image);
         &resolved
@@ -263,14 +368,8 @@ fn check_file(args: CheckArgs) -> ExitCode {
             natural_loops: natural,
         },
     );
-    if let Some(o) = &object {
-        match std::fs::read(o) {
-            Ok(bytes) => rep.global.extend(crate::object::compare(&prog, &bytes)),
-            Err(e) => {
-                eprintln!("{o}: {e}");
-                return ExitCode::from(3);
-            }
-        }
+    if let Some(bytes) = &object_bytes {
+        rep.global.extend(crate::object::compare(&prog, bytes));
     }
     for e in &rep.global {
         println!("{file}:{}: [{}] {}", e.line, e.rule.as_str(), e.msg);
@@ -302,27 +401,7 @@ fn check_file(args: CheckArgs) -> ExitCode {
             }
         }
     }
-    // the linked .text, for the program's theorem (--prove)
-    // the linked .text: for local data symbols' addresses, and the program's theorem (--prove)
-    // the linked image's symbol sizes: an external callee's code range (P9)
-    let sizes = image_bytes
-        .as_ref()
-        .and_then(|b| crate::object::symbol_sizes(b).ok());
-    let text = match &image_bytes {
-        Some(b) => match crate::object::text_words(b) {
-            Ok(c) => Some(c),
-            Err(e) => {
-                eprintln!("{}: {e}", image_file.as_deref().unwrap_or(""));
-                return ExitCode::from(3);
-            }
-        },
-        None => None,
-    };
-    let code = if prove { text.clone() } else { None };
-    if prove && (image.is_none() || export_lean.is_none()) {
-        eprintln!("--prove needs --image and --export-lean");
-        return ExitCode::from(3);
-    }
+    let code = if prove { text } else { None };
     let stem = std::path::Path::new(file)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -343,16 +422,32 @@ fn check_file(args: CheckArgs) -> ExitCode {
             &ck,
             &rep,
             &module,
-            image.as_ref(),
-            code.as_ref(),
-            text.as_ref(),
-            sizes.as_ref(),
+            image,
+            code,
+            text,
+            sizes,
         );
         if let Err(e) = std::fs::write(out, &text) {
             eprintln!("{out}: {e}");
             return ExitCode::from(3);
         }
-        if prove {
+        if prove
+            && (!rep.ok()
+                || !rep
+                    .funcs
+                    .iter()
+                    .any(|f| f.kind == Some(crate::syntax::FnKind::Safe) && f.error.is_none()))
+        {
+            record_proof(
+                "blocked",
+                Some(
+                    "proof requires an accepted safe function and a passing checker report".into(),
+                ),
+            );
+            println!(
+                "prove: blocked (requires an accepted safe function and a passing checker report)"
+            );
+        } else if prove {
             let partial_fns: Vec<&str> = crate::export::callee_first(proof_program, &rep)
                 .into_iter()
                 .filter(|n| ck.sigs.get(n).is_some_and(|g| g.partial))
@@ -363,9 +458,7 @@ fn check_file(args: CheckArgs) -> ExitCode {
                         .unwrap_or("")
                 })
                 .collect();
-            let ext = image
-                .as_ref()
-                .and_then(|img| crate::export::externals(proof_program, &ck, &rep, img));
+            let ext = image.and_then(|img| crate::export::externals(proof_program, &ck, &rep, img));
             if ext.is_none() {
                 record_proof(
                     "blocked",
@@ -415,7 +508,9 @@ fn check_file(args: CheckArgs) -> ExitCode {
                 let proof_text = proof_text.unwrap_or_default();
                 if certs && !proof_text.is_empty() {
                     // the module the proof is in, next to the export
-                    let _ = std::fs::write(format!("{out}.certs.lean"), &proof_text);
+                    if let Err(e) = std::fs::write(format!("{out}.certs.lean"), &proof_text) {
+                        return input_error(format!("{out}.certs.lean: {e}"));
+                    }
                 }
                 match attempt {
                     Ok(ax) if crate::prove::standard(&ax) => {
@@ -451,17 +546,19 @@ fn check_file(args: CheckArgs) -> ExitCode {
         }
     }
     if let Some(out) = ledger_out {
-        let mut j = ledger::to_json_proof(file, &prog, &ck, &rep, proof.as_ref());
-        if let Some(attempt) = proof_attempt {
-            j["proof_attempt"] = attempt;
-        }
+        let j = finish_ledger(
+            ledger::to_json_proof(file, &prog, &ck, &rep, proof.as_ref()),
+            target,
+            rep.ok(),
+            proof_attempt,
+        );
         if let Err(e) = std::fs::write(&out, serde_json::to_string_pretty(&j).unwrap()) {
             eprintln!("{out}: {e}");
             return ExitCode::from(3);
         }
     }
     if let Some(out) = export_json {
-        let j = crate::export::to_json_image(&prog, &ck, &rep, image.as_ref());
+        let j = crate::export::to_json_image(&prog, &ck, &rep, image);
         if let Err(e) = std::fs::write(&out, serde_json::to_string_pretty(&j).unwrap()) {
             eprintln!("{out}: {e}");
             return ExitCode::from(3);
