@@ -50,8 +50,43 @@ pub const REGS: [&str; 32] = [
     "t5", "t6",
 ];
 
-/// A register by ABI name, `fp` or `xN`.
+/// AArch64 register names in the certificate's numbering: x0 to x30, and 31 is sp.
+pub const REGS_A64: [&str; 32] = [
+    "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14",
+    "x15", "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27",
+    "x28", "x29", "x30", "sp",
+];
+
+/// Whether certificate text names AArch64 registers (set once by the driver, from the sides'
+/// target; RISC-V's ABI names otherwise).
+static A64_NAMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_a64(on: bool) {
+    A64_NAMES.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn is_a64() -> bool {
+    A64_NAMES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The name of register `i` in certificate text.
+pub fn regname(i: usize) -> &'static str {
+    if is_a64() { REGS_A64[i] } else { REGS[i] }
+}
+
+/// A register by ABI name, `fp` or `xN` (AArch64: `xN`, `sp`, `fp` = x29, `lr` = x30).
 pub fn regidx(n: &str) -> Option<u64> {
+    if is_a64() {
+        return match n {
+            "sp" => Some(31),
+            "fp" => Some(29),
+            "lr" => Some(30),
+            _ => n
+                .strip_prefix('x')
+                .and_then(|d| d.parse::<u64>().ok())
+                .filter(|i| *i < 31 && !n[1..].starts_with('+')),
+        };
+    }
     if n == "fp" {
         return Some(8);
     }
@@ -392,7 +427,7 @@ fn lit_text(w: u64) -> String {
 
 fn var_text(i: u64, names: &BTreeMap<u64, String>) -> String {
     if i < 32 {
-        return REGS[i as usize].into();
+        return regname(i as usize).into();
     }
     names.get(&i).cloned().unwrap_or(format!("v{i}"))
 }
@@ -450,7 +485,11 @@ pub fn text(t: &T, names: &BTreeMap<u64, String>, prec: u32) -> String {
     let tx = |u: &T, p: u32| text(u, names, p);
     match t {
         T::Var(i) => var_text(*i, names),
-        T::Hv(side, r) => format!("{}{}", if *side { "R." } else { "L." }, REGS[*r as usize]),
+        T::Hv(side, r) => format!(
+            "{}{}",
+            if *side { "R." } else { "L." },
+            regname(*r as usize)
+        ),
         T::Lit(w) => {
             let s = lit_text(*w);
             if s.starts_with('-') && prec > 0 {
@@ -940,7 +979,7 @@ pub fn cert_to_text(
             o.list()
                 .iter()
                 .filter_map(|r| r.int().ok())
-                .map(|r| REGS[r as usize].to_string())
+                .map(|r| regname(r as usize).to_string())
                 .collect()
         })
         .unwrap_or_default();
@@ -1011,7 +1050,7 @@ pub fn cert_to_text(
                 .unwrap_or_default();
             let free: Vec<&str> = (1..32u64)
                 .filter(|r| !regs.iter().any(|(q, _)| q == r))
-                .map(|r| REGS[r as usize])
+                .map(|r| regname(r as usize))
                 .collect();
             if !free.is_empty() {
                 out.push(format!("  {side} free {}", free.join(" ")));
@@ -1020,7 +1059,7 @@ pub fn cert_to_text(
                 if *e != T::Var(*r) {
                     out.push(format!(
                         "  {side} {} = {}",
-                        REGS[*r as usize],
+                        regname(*r as usize),
                         text(e, &names, 0)
                     ));
                 }

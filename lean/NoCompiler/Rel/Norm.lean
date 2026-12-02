@@ -173,13 +173,60 @@ def nfIte (c a b : Tm) : Tm :=
       | none => .ite c a b
     else .ite c a b
 
-/-- `and` of sorted operands: idempotence, zero, all ones. -/
+/-- `k & u` or `u & k` with a constant `k`. -/
+def andLitView : Tm → Option (Word × Tm)
+  | .rop .and (.lit k) u => some (k, u)
+  | .rop .and u (.lit k) => some (k, u)
+  | _ => none
+def b2wView : Tm → Option Tm
+  | .b2w c => some c
+  | _ => none
+def addw0View : Tm → Option Tm
+  | .rwop .addw u (.lit 0) => some u
+  | _ => none
+def srliView : Tm → Option (Tm × Nat)
+  | .sh .srli z n => some (z, n)
+  | _ => none
+
+def litView : Tm → Option Word
+  | .lit k => some k
+  | _ => none
+
+/-- `m & y` for a constant mask `m` (`d` is that term as written): two masks are one, a mask
+    that keeps the bits a mask under it keeps is dropped, a 0/1 word under an odd mask is
+    itself, and a mask under a right shift that keeps every bit the outer mask reads is dropped
+    (`m & ((k & u) >> n) = m & (u >> n)` when `m << n` is within `k`). -/
+def maskT (m : Word) (y d : Tm) : Tm :=
+  match andLitView y with
+  | some (k, u) => if m &&& k = k then y else if u.isW then .rop .and (.lit (m &&& k)) u else d
+  | none =>
+    match b2wView y with
+    | some c => if m &&& 1 = 1 then .b2w c else d
+    | none =>
+      match addw0View y with
+      -- a mask within the low word reads the low word of a sign extension
+      | some u => if m &&& ~~~0xffffffff = 0 ∧ u.isW then .rop .and (.lit m) u else d
+      | none =>
+        match srliView y with
+        | some (z, n) =>
+          match andLitView z with
+          | some (k, u) =>
+            if (m <<< n) &&& ~~~k = 0 then .rop .and (.lit m) (.sh .srli u n) else d
+          | none => d
+        | none => d
+
+/-- `and` of sorted operands: idempotence, zero, all ones, constant masks (`maskT`). -/
 def andOrd (x y : Tm) : Tm :=
   if x = y ∧ x.isW then x
   else if x = .lit 0 ∨ y = .lit 0 then .lit 0
   else if x = .lit (-1) ∧ y.isW then y
   else if y = .lit (-1) ∧ x.isW then x
-  else .rop .and x y
+  else match litView x with
+    | some m => maskT m y (.rop .and x y)
+    | none =>
+      match litView y with
+      | some m => maskT m x (.rop .and x y)
+      | none => .rop .and x y
 
 def orOrd (x y : Tm) : Tm :=
   if x = y ∧ x.isW then x
@@ -195,7 +242,32 @@ def xorOrd (x y : Tm) : Tm :=
   else match x, y with
     | .b2w c, .lit 1 => .b2w (nfNot c)
     | .lit 1, .b2w c => .b2w (nfNot c)
+    -- `~y` is `−1 − y`, a linear form (it meets `(1 << k) − 1` written as `~(−1 << k)`)
+    | .lit m, y => if m = -1 ∧ y.isW then nfLin (.rop .sub (.lit (-1)) y) else .rop .xor x y
+    | x, .lit m => if m = -1 ∧ x.isW then nfLin (.rop .sub (.lit (-1)) x) else .rop .xor x y
     | x, y => .rop .xor x y
+
+/-- A linear form with the same low 32 bits, given the low 32 bits `f` of each atom. -/
+def stripWith (f : Tm → LinW) (l : LinW) : LinW :=
+  l.ts.foldr (fun t acc => acc.add ((f t.2).smul t.1)) (.lit l.c)
+
+/-- The low 32 bits of an atom as a linear form: `sext32 u` and `u & 0xffffffff` have `u`'s;
+    an `and` has the `and` of its operands' (`n` levels down). -/
+def low32F : Nat → Tm → LinW
+  | _, .rwop .addw u (.lit 0) => lin u
+  | _, .rop .and u (.lit 0xffffffff) => lin u
+  | _, .rop .and (.lit 0xffffffff) u => lin u
+  | n + 1, .rop .and a b =>
+    let a' := (stripWith (low32F n) (lin a)).toTm
+    let b' := (stripWith (low32F n) (lin b)).toTm
+    .atom (andOrd (order a' b').1 (order a' b').2)
+  | _, t => .atom t
+
+/-- A linear form with the same low 32 bits, its atoms' own extensions removed. -/
+def strip32F (n : Nat) (l : LinW) : LinW := stripWith (low32F n) l
+
+def low32 : Tm → LinW := low32F 2
+def strip32 (l : LinW) : LinW := strip32F 2 l
 
 /-- Register-register operations. -/
 def nfRop (op : ROp) (a b : Tm) : Tm :=
@@ -213,7 +285,12 @@ def nfRop (op : ROp) (a b : Tm) : Tm :=
     | .sll =>
       match b with
       | .lit y => nfSh .slli a (y.toNat % 64)
-      | b => .rop .sll a b
+      | b =>
+        -- the amount's low 32 bits are all it reads; a constant shifted is a multiple of `1 << b`
+        let b' := (strip32 (lin b)).toTm
+        match a with
+        | .lit c => if c = 1 then .rop .sll a b' else nfLin (.rop .mul (.lit c) (.rop .sll (.lit 1) b'))
+        | a => .rop .sll a b'
     | .srl =>
       match b with
       | .lit y => nfSh .srli a (y.toNat % 64)
@@ -232,15 +309,6 @@ def nfRop (op : ROp) (a b : Tm) : Tm :=
     | .minu => if a.isW ∧ b.isW then nfIte (nfBr .bltu a b) a b else .rop .minu a b
     | op => .rop op a b
 
-/-- The low 32 bits of an atom as a linear form: `sext32 u` and `u & 0xffffffff` have `u`'s. -/
-def low32 : Tm → LinW
-  | .rwop .addw u (.lit 0) => lin u
-  | .rop .and u (.lit 0xffffffff) => lin u
-  | .rop .and (.lit 0xffffffff) u => lin u
-  | t => .atom t
-
-/-- A linear form with the same low 32 bits, its atoms' own extensions removed. -/
-def strip32 (l : LinW) : LinW := l.ts.foldr (fun t acc => acc.add ((low32 t.2).smul t.1)) (.lit l.c)
 
 /-- The sign extension of the low 32 bits, written `addw t 0`. -/
 def sext32T : Tm → Tm
@@ -256,6 +324,14 @@ def nfRw (op : RWOp) (a b : Tm) : Tm :=
     match op with
     | .addw => sext32T (strip32 (lin (.rop .add a b))).toTm
     | .subw => sext32T (strip32 (lin (.rop .sub a b))).toTm
+    -- a 32-bit shift left by a constant is a multiplication
+    | .sllw =>
+      match b with
+      | .lit k => sext32T (strip32 (lin (.rop .mul a (.lit (BitVec.twoPow 64 (k.toNat % 32)))))).toTm
+      | b => .rwop op (strip32 (lin a)).toTm (strip32 (lin b)).toTm
+    -- the other 32-bit operations read the low words of their operands only
+    | .srlw | .sraw | .mulw | .divw | .divuw | .remw | .remuw | .rolw | .rorw =>
+      .rwop op (strip32 (lin a)).toTm (strip32 (lin b)).toTm
     | op => .rwop op a b
 
 def nfU (op : UOp) (a : Tm) : Tm :=
@@ -322,6 +398,7 @@ def norm : Tm → Tm
   | .bnot c => nf (.bnot (norm c))
   | .ite c a b => nf (.ite (norm c) (norm a) (norm b))
   | .st w m a v => .st w (norm m) (norm a) (norm v)
+  | .uf k a b c => .uf k (norm a) (norm b) (norm c)
   | t => t
 
 end NoCompiler.Rel

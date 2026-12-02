@@ -1,5 +1,6 @@
 import NoCompiler.Rel.SigPre
 import NoCompiler.Rel.Smt
+import NoCompiler.Typed.CheckBase
 
 /-
 Certificate inference (untrusted: everything here only proposes a certificate, which
@@ -368,7 +369,8 @@ def sigBounds (σ : Typed.Sig) : List Tm := sigBounds0 σ ++ sigSeps σ ++ sigAl
     build the table the kernel then checks). -/
 @[noinline] unsafe def recordRefutation (r : IO.Ref (List (List (Tm × Bool)))) (L : List (Tm × Bool)) :
     Bool := unsafeBaseIO do
-  let b := refutes L
+  -- memoised (the same query recurs: memory compared word and byte, both polarities)
+  let b := refutesSMT L
   if b then r.modify (L :: ·)
   pure b
 
@@ -393,13 +395,65 @@ def shrinkRef (L : List (Tm × Bool)) : List (Tm × Bool) := Id.run do
   let mut K := L
   for q in L.reverse do
     let K' := K.erase q
-    if refutes K' then K := K'
+    if refutesSMT K' then K := K'
   return K
+
+/-- The refuted literal lists without the ones another refutes (a table entry is used for any
+    query whose literals include its own, `refutesV`): the smallest first, each kept only if no
+    kept one is among its literals. Untrusted, like the table. -/
+def subsumeRefs (ls : List (List (Tm × Bool))) : List (List (Tm × Bool)) :=
+  let sorted := (ls.toArray.qsort (fun a b => a.length < b.length)).toList
+  let kept := sorted.foldl (fun kept L => if kept.any (fun K => K.all (L.contains ·)) then kept
+    else kept ++ [L]) []
+  -- each entry's rarest literals first: an entry is matched by `e.1.all (L.contains ·)`, so
+  -- one that does not apply fails at its first literal instead of after comparing the
+  -- literals every entry shares (the entry facts, large terms)
+  let count := fun (q : Tm × Bool) => (kept.filter (·.contains q)).length
+  kept.map fun L => (L.toArray.qsort (fun a b => count a < count b)).toList
+
+/-- How often each entry is the first one `refutesV` matches when `run` checks with it
+    (recorded through a side effect: untrusted, used only to order the table). -/
+@[noinline] unsafe def countUse (tbl : RefTable) (r : IO.Ref (Array Nat)) (L : List (Tm × Bool)) :
+    Bool := unsafeBaseIO do
+  match tbl.findIdx? (fun e => e.1.all (L.contains ·)) with
+  | some i => r.modify (·.modify i (· + 1)); pure true
+  | none => pure false
+
+unsafe def tableUseImpl (tbl : RefTable) (run : (List (Tm × Bool) → Bool) → Bool) :
+    Bool × Array Nat := unsafeBaseIO do
+  let r ← IO.mkRef (Array.replicate tbl.length 0)
+  let ok := run (countUse tbl r)
+  -- branch on `ok` so that the check runs before the counts are read
+  if ok then
+    let a ← r.get
+    pure (true, a)
+  else
+    let a ← r.get
+    pure (false, a)
+
+@[implemented_by tableUseImpl]
+opaque tableUse (tbl : RefTable) (run : (List (Tm × Bool) → Bool) → Bool) : Bool × Array Nat
+
+/-- The table with the entries the check uses, most used first: in the kernel, each lookup
+    (`refutesV`) compares the query with the entries in order, so a lookup that fails pays for
+    every entry and one that succeeds for the entries before its match. Kept only if the check
+    still passes with it. Untrusted, like the table. -/
+def orderByUse (tbl : RefTable) (run : (List (Tm × Bool) → Bool) → Bool) : RefTable :=
+  let (ok, use) := tableUse tbl run
+  if !ok then tbl else
+  let used := (tbl.zipIdx.filter fun (_, i) => use.getD i 0 > 0).toArray
+  let sorted := (used.qsort (fun a b => use.getD a.2 0 > use.getD b.2 0)).toList.map (·.1)
+  if run (refutesV sorted) then sorted else tbl
 
 /-- The certificate with the refutations it needs, so the kernel searches nothing. -/
 def withTable (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Cert) : Cert :=
-  let ls := ((refutations cL DL eL cR DR eR X).2.map shrinkRef).eraseDups
-  { X with table := ls.filterMap (fun L => (Typed.Search.prove (refuteQuery L)).map (L, ·)),
+  let ls := subsumeRefs ((refutations cL DL eL cR DR eR X).2.map shrinkRef)
+  -- each certificate cut down to the steps its contradiction uses (`pruneCerts`, kept only if
+  -- the query still checks): the kernel replays a step in time linear in the steps before it
+  let tbl := ls.filterMap (fun L =>
+    let q := refuteQuery L
+    (Typed.Search.prove q).map fun cs => (L, Typed.STy.pruneCerts q cs))
+  { X with table := orderByUse tbl (fun ref => checkWith (decArithWith ref) cL DL eL cR DR eR X),
            search := false }
 
 /-- Propose a certificate; `pre` is kept as given. -/
@@ -469,6 +523,7 @@ def tmLean : Tm → String
   | .ite c a b => s!"(.ite {tmLean c} {tmLean a} {tmLean b})"
   | .mvar j => s!"(.mvar {j})"
   | .st w m a v => s!"(.st {w} {tmLean m} {tmLean a} {tmLean v})"
+  | .uf k a b c => s!"(.uf {k} {tmLean a} {tmLean b} {tmLean c})"
 
 def listLean {α : Type} (f : α → String) (xs : List α) : String :=
   "[" ++ ", ".intercalate (xs.map f) ++ "]"

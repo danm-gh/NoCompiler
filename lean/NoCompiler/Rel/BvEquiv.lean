@@ -282,6 +282,7 @@ def ev (ρ : Env) : Tm → V
   | .ite c a b => bif (ev ρ c).B then ev ρ a else ev ρ b
   | .mvar j => .m (ρ.m j)
   | .st w m a v => .m (writeLE (ev ρ m).M (ev ρ a).W (ev ρ v).W.toNat w)
+  | .uf k a b c => .w (ρ.u k (ev ρ a).W (ev ρ b).W (ev ρ c).W)
 
 theorem eval_ev (ρ : Env) (t : Tm) : t.eval ρ = ev ρ t := by
   induction t with
@@ -319,6 +320,7 @@ noncomputable def evp (ρ : Env) (t : Tm) : Val3 :=
     (sh := fun op _ n a => (evalSh op a.1 n, false, fun _ => 0))
     (shw := fun op _ n a => (evalShW op a.1 n, false, fun _ => 0))
     (ld := fun op _ _ m a => (loadVal op m.2.2 a.1, false, fun _ => 0))
+    (uf := fun k _ _ _ a b c => (ρ.u k a.1 b.1 c.1, false, fun _ => 0))
     (b2w := fun _ c => (bool64 c.2.1, false, fun _ => 0))
     (blit := fun b => (0, b, fun _ => 0))
     (br := fun op _ _ a b => (0, evalBr op a.1 b.1, fun _ => 0))
@@ -357,6 +359,8 @@ theorem evp_ite (c a b : Tm) : evp ρ (.ite c a b) =
 theorem evp_mvar (j : Nat) : evp ρ (.mvar j) = (0, false, ρ.m j) := rfl
 theorem evp_st (w : Nat) (m a v : Tm) :
     evp ρ (.st w m a v) = (0, false, writeLE (evp ρ m).2.2 (evp ρ a).1 (evp ρ v).1.toNat w) := rfl
+theorem evp_uf (k : Nat) (a b c : Tm) :
+    evp ρ (.uf k a b c) = (ρ.u k (evp ρ a).1 (evp ρ b).1 (evp ρ c).1, false, fun _ => 0) := rfl
 end
 
 theorem evp_spec (ρ : Env) (t : Tm) :
@@ -370,7 +374,7 @@ theorem evp_spec (ρ : Env) (t : Tm) :
     · simpa using iha
   | _ =>
     simp only [Tm.eval, evp_var, evp_hv, evp_lit, evp_rop, evp_rwop, evp_uop, evp_sh, evp_shw, evp_ld,
-      evp_b2w, evp_blit, evp_br, evp_bnot, evp_mvar, evp_st] at *
+      evp_b2w, evp_blit, evp_br, evp_bnot, evp_mvar, evp_st, evp_uf] at *
     simp_all [V.W, V.B, V.M]
 
 theorem W_evp (ρ : Env) (t : Tm) : t.W ρ = (evp ρ t).1 := (evp_spec ρ t).1

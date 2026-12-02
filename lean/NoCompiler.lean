@@ -77,3 +77,9 @@ import NoCompiler.Core.Rank
 import NoCompiler.A64.Lemmas
 import NoCompiler.A64.Sound.Main
 import NoCompiler.A64.Sound.Prog
+import NoCompiler.Core.Equiv
+import NoCompiler.Rel.Gen.Sound
+import NoCompiler.A64.Rel.Main
+import NoCompiler.A64.Rel.SigPre
+import NoCompiler.A64.Rel.DagRun
+import NoCompiler.A64.Rel.Infer

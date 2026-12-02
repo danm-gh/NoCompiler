@@ -142,11 +142,13 @@ pub struct Opts {
     pub no_cap: bool,
     /// Print both sides (images, labels) instead of running the general checker.
     pub sides: bool,
+    /// `--target riscv64|aarch64`: what the sides must be (else taken from the linked ELF).
+    pub target: Option<String>,
 }
 
 const USAGE: &str = "usage: nocompiler-rel prove LEFT.s[:fn] RIGHT.s[:fn] [--outs a0,a1] [--zone N] \
 [--pre TM] [--sext a0,a1] [--range REG:LO:HI] [--region REG:OFF:LEN] [--lemmas FILE.lem] [--bv] [--dag] \
-[--no-dag] [--kernel] [--keep DIR] [--cert FILE] [--prove] [--sides]\n  limits (default: the environment variable, else the default): --mem 8G (REL_MEM), --timeout S (REL_TIMEOUT, 3600),\n  --safe-secs S (REL_SAFE_SECS, 180), --sat-secs S (REL_SAT_SECS, 300), --bv-secs S (REL_BV_SECS, 1200), --lemma-secs S (REL_LEMMA_SECS, 300)";
+[--no-dag] [--kernel] [--keep DIR] [--cert FILE] [--prove] [--sides] [--target riscv64|aarch64]\n  limits (default: the environment variable, else the default): --mem 8G (REL_MEM), --timeout S (REL_TIMEOUT, 3600),\n  --safe-secs S (REL_SAFE_SECS, 180), --sat-secs S (REL_SAT_SECS, 300), --bv-secs S (REL_BV_SECS, 1200), --lemma-secs S (REL_LEMMA_SECS, 300)";
 
 /// Parse the flags of `prove` (and `verify`).
 pub fn parse_args(args: &[String]) -> Result<Opts, String> {
@@ -196,6 +198,16 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
             "--no-sty" => o.no_sty = true,
             "--no-cap" => o.no_cap = true,
             "--sides" => o.sides = true,
+            "--target" => {
+                let v = val()?;
+                let v = match v.as_str() {
+                    "aarch64" | "arm64" | "aarch64-unknown-elf" => "aarch64",
+                    "riscv64" | "riscv" | "riscv64-unknown-elf" => "riscv64",
+                    _ => return Err(format!("--target: riscv64 or aarch64, not {v}")),
+                };
+                set_setting("REL_TARGET", v.into());
+                o.target = Some(v.into());
+            }
             f if SETTING_FLAGS.iter().any(|(n, _)| *n == f) => {
                 let var = SETTING_FLAGS
                     .iter()
@@ -294,6 +306,9 @@ pub struct Side {
     pub size: u64,
     pub elf: String,
     pub labels: BTreeMap<String, u64>,
+    /// AArch64: the functions of the source the function reaches by `bl` (transitively), as
+    /// `(address, size, name)`; their code is run as part of the function.
+    pub callees: Vec<(u64, u64, String)>,
     /// The typed export: module text (imports dropped), namespace, identifier.
     pub export: Option<(String, String, String)>,
     pub signed: bool,
@@ -317,9 +332,18 @@ pub(crate) const A64_CFLAGS: [&str; 3] = [
     "-c",
 ];
 
+/// The target of an assembly file: `--target` (REL_TARGET), else recognised from its text.
+fn target_of(text: &str) -> Option<nocompiler_typed::target::Target> {
+    match env_or("REL_TARGET", "").as_str() {
+        "aarch64" => Some(nocompiler_typed::target::Target::Aarch64),
+        "riscv64" => Some(nocompiler_typed::target::Target::Riscv64),
+        _ => nocompiler_typed::target::Target::detect(text),
+    }
+}
+
 /// The assembler flags for a typed assembly file's target, recognised from its text.
 pub(crate) fn cflags_for(text: &str) -> &'static [&'static str] {
-    match nocompiler_typed::target::Target::detect(text) {
+    match target_of(text) {
         Some(nocompiler_typed::target::Target::Aarch64) => &A64_CFLAGS,
         _ => &CFLAGS,
     }
@@ -329,7 +353,7 @@ pub(crate) fn cflags_for(text: &str) -> &'static [&'static str] {
 /// keeps `adrp` + `add :lo12:` as written instead of rewriting the pair to `nop` + `adr`
 /// (the checker reads the source's instructions; the Lean checker reads the image's).
 pub(crate) fn ldflags_for(text: &str) -> &'static [&'static str] {
-    match nocompiler_typed::target::Target::detect(text) {
+    match target_of(text) {
         Some(nocompiler_typed::target::Target::Aarch64) => &["--no-relax"],
         _ => &[],
     }
@@ -437,7 +461,7 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
     std::fs::write(&local, &local_text).map_err(|e| e.to_string())?;
     let obj = tmp.join(format!("{tag}.o"));
     let r = run(Command::new(clang())
-        .args(CFLAGS)
+        .args(cflags_for(&text))
         .arg(&local)
         .arg("-o")
         .arg(&obj))?;
@@ -466,6 +490,28 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
         .iter()
         .find(|s| s.name == f && s.shndx != 0)
         .ok_or(format!("{f}: not in {}", elf.display()))?;
+    let text_idx = e
+        .sections
+        .iter()
+        .position(|s| s.name == ".text")
+        .unwrap_or(0) as u16;
+    // the size of a code symbol: its `.size`, else up to the next code symbol or the end
+    let size_of = |addr: u64, size: u64| -> u64 {
+        if size != 0 {
+            return size;
+        }
+        e.symbols
+            .iter()
+            .filter(|s| {
+                s.shndx == text_idx
+                    && s.value > addr
+                    && !s.name.starts_with("__rl_")
+                    && !s.name.is_empty()
+            })
+            .map(|s| s.value - addr)
+            .min()
+            .unwrap_or((text_sec.addr + text_sec.size).saturating_sub(addr))
+    };
     let (addr, mut size) = (sym.value, sym.size);
     if size == 0 {
         // no .size: up to the next code symbol
@@ -485,7 +531,8 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
             })
             .map(|s| s.value - addr)
             .min()
-            .unwrap_or(0);
+            // the last function: up to the end of the code
+            .unwrap_or((text_sec.addr + text_sec.size).saturating_sub(addr));
     }
     let mut labels = BTreeMap::new();
     for s in &e.symbols {
@@ -500,6 +547,49 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
             labels.entry(name).or_insert(s.value);
         }
     }
+    // AArch64 calls (`bl`) to functions the source defines (not the link's stubs), transitively
+    let mut callees: Vec<(u64, u64, String)> = Vec::new();
+    if nocompiler_typed::target::Target::detect(&text)
+        == Some(nocompiler_typed::target::Target::Aarch64)
+    {
+        let defined = |n: &str| {
+            text.lines()
+                .any(|l| l.trim_start().strip_prefix(n) == Some(":"))
+        };
+        let mut todo = vec![(addr, size)];
+        while let Some((a, n)) = todo.pop() {
+            let lo = ((a - text_sec.addr) / 4) as usize;
+            let hi = (lo + (n / 4) as usize).min(words.len());
+            for (k, &w) in words.iter().enumerate().take(hi).skip(lo.min(hi)) {
+                if w & 0xfc00_0000 != 0x9400_0000 {
+                    continue;
+                }
+                let imm = (w & 0x03ff_ffff) as i64;
+                let off = if imm & 0x0200_0000 != 0 {
+                    imm - 0x0400_0000
+                } else {
+                    imm
+                } * 4;
+                let t = (text_sec.addr + 4 * k as u64).wrapping_add(off as u64);
+                if t >= addr && t < addr + size || callees.iter().any(|c| t >= c.0 && t < c.0 + c.1)
+                {
+                    continue;
+                }
+                if let Some(cs) = e.symbols.iter().find(|s| {
+                    s.shndx == text_idx
+                        && s.value == t
+                        && !s.name.is_empty()
+                        && !s.name.starts_with("__rl_")
+                }) {
+                    if defined(&cs.name) {
+                        let cn = size_of(cs.value, cs.size);
+                        callees.push((cs.value, cn, cs.name.clone()));
+                        todo.push((cs.value, cn));
+                    }
+                }
+            }
+        }
+    }
     let is_signed = signed(&text, &f);
     let mut export = None;
     if is_signed {
@@ -510,9 +600,18 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
             );
         } else if let Ok(mut ck) = typed_command() {
             let exp = tmp.join(format!("{tag}.export.lean"));
+            // the AArch64 checker reads the source as written (the extra `__rl_` labels
+            // would start new functions there); the image is the same either way
+            let checked = if nocompiler_typed::target::Target::detect(&text)
+                == Some(nocompiler_typed::target::Target::Aarch64)
+            {
+                PathBuf::from(&src)
+            } else {
+                local.clone()
+            };
             let _ = ck
                 .arg("check")
-                .arg(&local)
+                .arg(&checked)
                 .arg("--export-lean")
                 .arg(&exp)
                 .arg("--image")
@@ -556,6 +655,7 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
         size,
         elf: elf.to_string_lossy().into_owned(),
         labels,
+        callees,
         export,
         signed: is_signed,
     })
@@ -637,7 +737,7 @@ pub fn straight(s: &Side) -> bool {
 // ---------------------------------------------------------------------------------------------
 // Lean modules
 
-fn code_def(name: &str, s: &Side, typed: bool) -> String {
+pub(crate) fn code_def(name: &str, s: &Side, typed: bool) -> String {
     let ws: Vec<String> = s.words.iter().map(|w| format!("0x{w:08x}#32")).collect();
     let dom = if typed {
         format!(
@@ -769,7 +869,7 @@ pub fn run_lean(path: &Path, native: bool, secs: Option<u64>) -> LeanRun {
     }
 }
 
-fn errors(out: &str) -> Vec<String> {
+pub(crate) fn errors(out: &str) -> Vec<String> {
     out.lines()
         .filter(|l| {
             // `FILE:LINE:COL: error`
@@ -782,7 +882,7 @@ fn errors(out: &str) -> Vec<String> {
 }
 
 /// The axioms `#print axioms` lists (all such lines).
-fn axioms(out: &str) -> Option<Vec<String>> {
+pub(crate) fn axioms(out: &str) -> Option<Vec<String>> {
     let mut all = Vec::new();
     let mut found = false;
     let mut rest = out;
@@ -822,7 +922,7 @@ const STD_AXIOMS: [&str; 3] = ["propext", "Classical.choice", "Quot.sound"];
 const NATIVE_AXIOMS: [&str; 2] = ["Lean.ofReduceBool", "Lean.trustCompiler"];
 
 /// The axioms that are neither standard nor allowed native ones.
-fn bad_axioms(axs: &[String], native: bool, kinds: &[&str]) -> Vec<String> {
+pub(crate) fn bad_axioms(axs: &[String], native: bool, kinds: &[&str]) -> Vec<String> {
     axs.iter()
         .filter(|x| {
             !(STD_AXIOMS.contains(&x.as_str())
@@ -1769,7 +1869,7 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR pre âŸ¨{olist}, 0âŸ
 // The general (path-based) checker: certificates with cut points (`Rel.check`)
 
 /// The certificate with its table entries as separate definitions `ref_i` (for kernel proofs).
-fn split_table(cert: &str) -> Result<(String, Vec<String>), String> {
+pub(crate) fn split_table(cert: &str) -> Result<(String, Vec<String>), String> {
     let i = cert
         .find("table := [")
         .ok_or("no table in the certificate")?
@@ -1805,7 +1905,7 @@ fn split_table(cert: &str) -> Result<(String, Vec<String>), String> {
 }
 
 /// The text between `REL cert ` and the line `REL end`.
-fn rel_cert(out: &str) -> Option<String> {
+pub(crate) fn rel_cert(out: &str) -> Option<String> {
     let i = out.lines().position(|l| l.starts_with("REL cert "))?;
     let lines: Vec<&str> = out.lines().collect();
     let mut s = lines[i]["REL cert ".len()..].to_string();
@@ -1819,7 +1919,7 @@ fn rel_cert(out: &str) -> Option<String> {
     None
 }
 
-fn rel_line<'a>(out: &'a str, key: &str) -> Option<&'a str> {
+pub(crate) fn rel_line<'a>(out: &'a str, key: &str) -> Option<&'a str> {
     out.lines()
         .find_map(|l| l.strip_prefix(&format!("REL {key} ")))
 }
@@ -2397,6 +2497,42 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
     let tmp = tmp.canonicalize().map_err(|e| e.to_string())?;
     let l = side(&o.left, "left", &tmp)?;
     let r = side(&o.right, "right", &tmp)?;
+    let a64 = crate::a64::is_a64(&l) || crate::a64::is_a64(&r);
+    match o.target.as_deref() {
+        Some("aarch64") if !a64 => {
+            return Err(format!(
+                "--target aarch64, but {} is not an AArch64 ELF",
+                l.elf
+            ));
+        }
+        Some("riscv64") if a64 => {
+            return Err("--target riscv64, but the sides are AArch64".into());
+        }
+        _ => {}
+    }
+    if a64 {
+        // AArch64 (the linked ELF's machine): the AArch64 relational checker
+        if !(crate::a64::is_a64(&l) && crate::a64::is_a64(&r)) {
+            return Err("the two sides are for different targets (one is AArch64)".into());
+        }
+        crate::relcert::set_a64(true);
+        let outs_v = crate::a64::outs(o)?;
+        let zone = zone_of(o, &l, &r);
+        let mut res = Map::new();
+        res.insert("left".into(), json!(format!("{}:{}", l.src, l.func)));
+        res.insert("right".into(), json!(format!("{}:{}", r.src, r.func)));
+        res.insert("dir".into(), json!(tmp.to_string_lossy()));
+        if o.sides {
+            res.insert("verdict".into(), json!("sides"));
+            res.insert(
+                "sides".into(),
+                json!({"L": side_json(&l), "R": side_json(&r)}),
+            );
+            return Ok((res, 3));
+        }
+        let code = crate::a64::general(o, &l, &r, &outs_v, zone, &tmp, &mut res)?;
+        return Ok((res, code));
+    }
     let typed = l.export.is_some() && r.export.is_some();
     let outs_v: Vec<u8> = o
         .outs
@@ -2679,6 +2815,7 @@ mod tests {
             entry: 0x1000,
             elf: String::new(),
             labels: BTreeMap::new(),
+            callees: Vec::new(),
             export: None,
             signed: false,
         };

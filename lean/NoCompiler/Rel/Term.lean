@@ -26,6 +26,9 @@ inductive Tm where
   | shw (op : ShWOp) (a : Tm) (n : Nat)
   /-- A load from memory `m` at address `a`. -/
   | ld (op : LdOp) (m a : Tm)
+  /-- An uninterpreted function `k` of three words (the environment interprets it: AArch64's
+      floating-point operations, `A64/Rel/SoundFp.lean`). Equal arguments give equal results. -/
+  | uf (k : Nat) (a b c : Tm)
   /-- `1` if the condition holds, else `0`. -/
   | b2w (c : Tm)
   -- conditions
@@ -61,6 +64,8 @@ structure Env where
   w : Nat → Word
   h : Bool → Nat → Word
   m : Nat → Mem
+  /-- The interpretation of the uninterpreted functions (`Tm.uf`). -/
+  u : Nat → Word → Word → Word → Word
 
 namespace Tm
 
@@ -74,6 +79,7 @@ def eval (ρ : Env) : Tm → V
   | sh op a n => .w (evalSh op (eval ρ a).W n)
   | shw op a n => .w (evalShW op (eval ρ a).W n)
   | ld op m a => .w (loadVal op (eval ρ m).M (eval ρ a).W)
+  | uf k a b c => .w (ρ.u k (eval ρ a).W (eval ρ b).W (eval ρ c).W)
   | b2w c => .w (bool64 (eval ρ c).B)
   | blit b => .b b
   | br op a b => .b (evalBr op (eval ρ a).W (eval ρ b).W)
@@ -91,7 +97,7 @@ def M (ρ : Env) (t : Tm) : Mem := (t.eval ρ).M
 
 /-- Syntactic sorts. -/
 def isW : Tm → Bool
-  | var _ | hv _ _ | lit _ | rop .. | rwop .. | uop .. | sh .. | shw .. | ld .. | b2w _ => true
+  | var _ | hv _ _ | lit _ | rop .. | rwop .. | uop .. | sh .. | shw .. | ld .. | uf .. | b2w _ => true
   | _ => false
 def isB : Tm → Bool
   | blit _ | br .. | bnot _ => true
@@ -115,7 +121,7 @@ abbrev tt : Tm := blit true
 def tag : Tm → Nat
   | var _ => 0 | hv .. => 1 | lit _ => 2 | rop .. => 3 | rwop .. => 4 | uop .. => 5
   | sh .. => 6 | shw .. => 7 | ld .. => 8 | b2w _ => 9 | blit _ => 10 | br .. => 11
-  | bnot _ => 12 | mvar _ => 13 | st .. => 14 | ite .. => 15
+  | bnot _ => 12 | mvar _ => 13 | st .. => 14 | ite .. => 15 | uf .. => 16
 
 
 def cmp : Tm → Tm → Ordering
@@ -128,6 +134,7 @@ def cmp : Tm → Tm → Ordering
   | sh o a n, sh o' a' n' => (compare (ShOp.ctorIdx o) (ShOp.ctorIdx o')).then ((compare n n').then (cmp a a'))
   | shw o a n, shw o' a' n' => (compare (ShWOp.ctorIdx o) (ShWOp.ctorIdx o')).then ((compare n n').then (cmp a a'))
   | ld o m a, ld o' m' a' => (compare (LdOp.ctorIdx o) (LdOp.ctorIdx o')).then ((cmp a a').then (cmp m m'))
+  | uf k a b c, uf k' a' b' c' => (compare k k').then ((cmp a a').then ((cmp b b').then (cmp c c')))
   | b2w c, b2w c' => cmp c c'
   | blit b, blit b' => compare b b'
   | br o a b, br o' a' b' => (compare (BrOp.ctorIdx o) (BrOp.ctorIdx o')).then ((cmp a a').then (cmp b b'))

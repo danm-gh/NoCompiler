@@ -753,6 +753,296 @@ symbolic distance (the load is kept as a term over that memory, equal only to th
 loops whose correspondence needs a ratio other than 1:1, 2:1, 1:2, or an invariant that is not
 affine in the left side's registers and slots; facts outside the candidate comparisons.
 
+## AArch64
+
+The same pipeline for two AArch64 functions (an original and a rewrite, e.g. clang `-O0` and
+`-O2`): `nocompiler equiv prove L.s[:fn] R.s[:fn] --prove`. The target comes from the linked
+ELF (`e_machine` 183), or `--target aarch64`. Lean: `lean/NoCompiler/A64/Rel/`, the generic
+checker `lean/NoCompiler/Rel/Gen/`, the ISA-independent statement `lean/NoCompiler/Core/Equiv.lean`.
+
+What is proved (trusted, `A64/Rel/Spec.lean`): `A64.Rel.PartialEquiv cL DL eL cR DR eR pre o`,
+over `A64.Step c Perm.top` (upstream's evaluator, every access allowed). Two finished runs from the
+same state (the pc at each entry) end at the same pc, with the same status, the same result
+registers `o.outs` (`x0`, `x1`), the same AAPCS64 callee-saved registers (x19 to x29, sp), and the
+same memory outside the `o.zone` bytes below the entry sp. With both functions' `A64.Meets` this is
+total equivalence (`A64.Rel.equiv_of_meets`); for typed pairs the driver proves it from the two
+signatures (`A64.Rel.equiv_of_sig`: `A64.Fn.check_sound` of both, and the certificate's entry facts
+entailed by the signatures, `A64.Rel.sigPreOk2`).
+
+For typed pairs the observation is the certificate's (`obsOf X`), which the relational checker does
+not constrain, so `equiv_of_sig` also requires `A64.Rel.outsOk σL σR X = true`: every output
+register of either signature is in `X.outs`, and `X.zone` is at most the larger of the two
+signatures' `stack`. The driver puts both signatures' output registers into `outs` whatever
+`--outs` says (so `--outs ''` cannot hide a promised result; `examples/rel/a64/const1.s` against
+`const2.s`, `x0 = 1` against `x0 = 2`, is rejected) and takes the zone from the signatures. A
+signature without output registers (a `void` function) adds nothing, and then only `--outs`
+decides which registers are compared, as for untyped pairs. When the right signature asks no
+more than the left one (`A64.Rel.sigWeaker`: its input registers among the left one's, the same
+capabilities, at most as much stack, its `pre` entailed by the left one's), the theorem `total_equiv_left` needs
+only the left signature's entry condition (`A64.Rel.equiv_of_sig_left`; JSON `"proof":
+"total-left"`), so a caller of the original can call the rewrite.
+
+The status conjunct of `Obs.Eq` is trivial for finished runs (both statuses are `.running` at a
+return) and is kept for symmetry with the RISC-V statement; the observation is pc, `outs`, the
+callee-saved registers and the memory.
+
+**Axioms.** By default Stage 2 proves the check theorems with `native_decide`, so the axioms
+include one `…._native.native_decide.ax_…` per use (`Lean.ofReduceBool` in older Lean versions):
+the compiled checker and the Lean compiler are trusted. With `--kernel` they are proved with `decide +kernel` and the axioms are
+`propext`, `Classical.choice`, `Quot.sound` only. The generated module (`Stage2.lean`, kept with
+`--keep`) ends with `#print axioms` for each theorem; the JSON verdict lists them (`"axioms"`).
+
+How: the checker of the sections above with one instruction-set part replaced, the symbolic
+execution of one instruction (`A64.Rel.step1`, proved against upstream's evaluator class by class
+in `A64/Rel/Sound*.lean`, `sym_sound`). Terms, normal forms, the decision procedure, certificates and
+their text are shared. The flags are conditions in extra slots of the symbolic state: `cmp a, b`
+sets `LT` to `a <ₛ b`, so `b.lt` meets RISC-V's `blt`; `cset` is the condition as a 0/1 word; a
+`csel` is a conditional term (and may be a cut variable's value). 32-bit operations keep the low
+word zero-extended, so a `w` register reloaded from an `-O0` stack slot meets the one kept in a
+register. Certificate text names registers `x0` .. `x30`, `sp`. `--pre` takes a Lean term or the
+text notation (`x0 + 8*x1 <=u sp - 64 || sp <=u x0`). Without `--zone`, the zone is the larger of
+the two frames (`sub sp, sp, #N` and pre-indexed `stp`/`str` to sp).
+
+Inference is Lean's (`A64.Rel.infer`, the procedure of `Rel/Infer.lean` through the generic
+checker). Memory is compared store by store (`Rel.Gen.memEq`): the footprint of a 2-, 4- or
+8-byte store as one load on each side first (`wordEq`; equal words have equal bytes), byte by byte
+only if that fails. An `-O0` loop keeps its variables in stack slots next to a buffer it writes,
+and a word load passes the buffer store with one disjointness query where the bytes took one each.
+The refutation table of `--kernel` holds only the entries the check uses, the most used first
+(`orderByUse`): the kernel's lookup compares a query with the entries in order, and a query the
+table does not refute pays for all of them. Tests: `crates/nocompiler-rel/tests/a64.sh` (examples/rel/a64: clang 15 at `-O0`, `-O1`,
+`-Os`, `-O2`, `-O3 -mcpu=neoverse-n1`, `-O2 -mcpu=cortex-a53` of the same C, a hand-written
+rewrite, a typed pair proved totally equivalent, and wrong variants); `lean/RelTests/A64Basic.lean`;
+`tests/a64-fiat.sh` and `tests/a64-tflm.sh` (examples/rel/a64/{fiat,tflm}, regenerated by
+`examples/rel/a64/gen.sh`: Fiat-Crypto's `mul25519` and small 128-bit products, TFLite Micro's
+requantization and libfixmath's `fix16_mul`, each at the levels and CPU models whose code
+differs, and broken variants); the trial's results are below. A condition built from conditions (a flag after `ccmp`,
+the HI flag after `adds`) is kept in its slot as the 0/1 comparison `b2w c == 1` (`asB`), since a
+slot holds only condition terms.
+
+Add and subtract with carry (`adc`, `sbc`, `adcs`, `sbcs`; `A64/Rel/SoundCarry.lean`) read the
+carry flag as a 0/1 word (`a + b + C`, `a + ~b + C`); the flag-setting forms give N, Z and the
+carry out (with a carry in, the sum wraps exactly when it is at most `a`) and leave V and the
+signed comparisons unknown, so a later `b.lt` on them is rejected. `extr` at 64 bits is
+`(m >> k) | (n << (64 − k))`, or a rotate when both registers are the same; the 32-bit `extr` is
+rejected.
+
+System calls: the machine steps `svc #0` by the system-call contract (`A64.Step.svc`,
+`A64/Env.lean`), and `A64.InD` counts only running states as inside the region, so a run ends at
+an `exit`. The relational checkers do not model the contract: their symbolic step stops at `svc`
+(`step1` gives `.stuck`), and a path that reaches it is rejected. The generic checker's
+`Mach.inD` asks for a live state as `A64.InD` does, so its runs are the machine's.
+
+Calls into the image: `bl` (and `blr` to a known address) writes the return address into x30
+and jumps; the callee's code runs as part of the function. The driver adds the region of every
+function of the source the function reaches by `bl` to the domain (not the link's stubs for
+undefined symbols, so a call out of the image is still rejected), and the callees' frames to the
+zone. clang `-O0`, which calls its static helpers, then meets `-O2`, which inlines them
+(`examples/rel/a64/calls_O0.s`).
+
+Masks (shared with RISC-V, `Rel/Norm.lean`): two constant masks are one, a mask under one that
+keeps its bits is dropped, an odd mask keeps a 0/1 word, a mask within the low word reads through
+a sign extension, and `m & ((k & u) >> n)` is `m & (u >> n)` when `m << n` is within `k`; `~y` is
+the linear `−1 − y`; a constant shifted left by `b` is a multiple of `1 << b`; a 32-bit shift
+left by a constant is a multiplication; 32-bit shifts, multiplications and divisions, and the
+amount of a 64-bit shift, read the low words of their operands only, and an `and` keeps the low
+words of its operands (two levels down).
+
+### Design choices
+
+* **A generic checker instead of a second RISC-V checker.** `Rel/Gen/` is the RISC-V checker of
+  the sections above with the machine (`Mach`: states, steps, registers, flags as boolean
+  registers, memory) and the symbolic step (`Isa`) as parameters. The RISC-V checker
+  (`Rel/Check.lean`) is left as it is, since its proofs and tests depend on it; porting it onto
+  the generic one is possible but not done.
+* **Flags as conditions.** Slots 32 to 38 of a symbolic state hold N, Z, C, V and the derived
+  LT, HI, GT as condition terms, so that a compare and a branch on it give the same path
+  condition as RISC-V's `blt`. An unknown flag is the word `0` (not a condition), and an
+  instruction that reads it is rejected, which is always sound.
+* **The observation of a typed pair.** The relational checker proves whatever observation the
+  certificate names; the signatures fix the outputs, so the theorem checks that the observation
+  covers them (`outsOk`, above) instead of trusting the certificate.
+* **Calls by running the callee.** A call into the image is followed as code of the function:
+  no specification of the callee is needed, and `-O0` (which calls) meets `-O2` (which
+  inlines). Two calls of a callee assumed only through its signature (`A64.MeetsF`) are not
+  handled: equal results of two calls do not follow from a specification, they need the callee
+  to be deterministic on what it reads, or a relational assumption about it.
+* **Unrolled loops** (`-O3 -mcpu=neoverse-n1` and `-O2 -mcpu=cortex-a53` unroll by four with a
+  remainder loop) are not expressible: a certificate relates one loop of each side, and here one
+  loop of one side corresponds to two of the other. The suite keeps the loop-free functions of
+  those builds.
+
+### Memory and time of the kernel proofs
+
+`--kernel` evaluates the check with `decide +kernel`; each refutation the check needs is looked up
+in the certificate's table (`refutesV`), and each entry's certificate is checked in a theorem of
+its own. For `-O0` loops the cost was the main check theorem, not the table: the kernel compared
+every lookup the table could not answer with every entry (fill: 3205 lookups, 1448 of them not
+refutable, 258 entries, about 0.5 s per failed lookup). Two changes brought it down: memory
+compared one word per store (`wordEq`, fewer disjointness queries) and tables cut to the entries
+the check uses, most used first (`orderByUse`). Stage 2 alone, under a 12 GB cap:
+
+| pair (`--kernel`) | before | after |
+|---|---|---|
+| `-O0` sum ~ `-O2` sum | over 14.5 GB (out of memory); 6.3 GB / 100 s with pruned table certificates | 1.3 GB / 21 s (28 entries) |
+| `-O0` fill ~ `-O2` fill | over 12 GB (258 entries) | 2.3 GB / 40 s (39 entries) |
+| `-O0` copy ~ `-O2` copy | timed out at 1800 s | 4.0 GB / 63 s (53 entries) |
+
+Loop-free pairs are inferred with a memoised check: the same refutation recurs (word and byte
+comparisons, both polarities); on a Fiat-Crypto pair 1967 of 5688 queries are distinct, and
+inference went from 65 s to 15 s.
+
+### Trial: Fiat-Crypto and TFLite Micro on AArch64
+
+The RISC-V trial compared hand-optimised variants with the shared-graph checker and `--bv`; on
+AArch64, the same C was compiled at the levels and CPU models whose code differs
+(`examples/rel/a64/gen.sh`; `-O1`, `-O3`, `-Os` are dropped where they equal `-O2`) and compared
+with the general checker (native mode):
+
+| pairs | result | why |
+|---|---|---|
+| `mul25519` (Fiat carry_mul, `fast25519`, `sh13`) across `-O2`, `-O3`, a53, n1 | accepted, 8 pairs, 50–90 s each | needed `adc` and `extr` |
+| `sh13` `-O0` ~ `-O2` | accepted, 140 s | |
+| Fiat carry_mul and `fast25519` at `-O0` ~ `-O2` | accepted by the shared-graph checker (below) | `-O0` calls `fiat_25519_carry_mul`; the general checker takes over 20 min and its masks of carries kept as bytes differ |
+| `w25519` ~ `fast25519`, `w25519` ~ `sh13` | not shown (equivalent) | different C: needs the input ranges (no carry out of a column) or the pre-shift lemmas the RISC-V trial used |
+| broken `mul25519` (a carry taken from the wrong column, a shift by 50) | rejected | |
+| 128-bit products (`mul2`, `mulhi`, `madd3`), `-O0` and CPU models | accepted, 9 pairs | |
+| TFLM `RoundingDivideByPOT`, `MultiplyByQuantizedMultiplier`, libfixmath `fix16_mul` across `-O2`, `-Os`, a53, n1 | accepted, 9 pairs, also with `--kernel` | requantization needed flags after `ccmp` (`asB`) |
+| `RoundingDivideByPOT` and `fix16_mul` at `-O0` ~ `-O2` | accepted | the mask normal forms above |
+| `MultiplyByQuantizedMultiplier` `-O0` ~ `-O2` | not shown | the rewrite selects the saturation with `csel` on `a == MIN && b == MIN`, which the left path's conditions do not decide |
+| broken TFLM / fixmath variants | rejected | |
+
+The kernel proof of a `mul25519` pair with the general checker goes over 12 GB: the tree terms
+copy every partial sum into each use; the shared-graph checker below proves them.
+
+### The shared-graph checker for AArch64 (`A64/Rel/Dag*.lean`)
+
+For straight-line code (forward jumps and calls into the image followed, no conditional
+branch), `nocompiler equiv prove` tries the shared-graph checker first and falls back to the
+general one when it does not accept. As for RISC-V (`Rel/Dag.lean`), a value is a linear form
+modulo 2^64 over the atoms of a table, so a partial sum used in several places is one atom, and
+the kernel evaluates the check without the tree terms that made the general checker's kernel
+proof of `mul25519` go over 12 GB.
+
+* **Kernel-friendly lookups.** An operation finds its atom in the table by a hint (the index a
+  native run recorded, `DAGCert.hints`, untrusted): the hint is used if the table holds that atom
+  there, else the atom is appended. Commutative operations order their operands structurally.
+  No hashing or string keys are evaluated in the kernel.
+* **Carries.** The carry flag is a 0/1 word: `adds` sets it, `adc` and `cinc` read it. The carry
+  of `x + y`, two sums of atoms, is `ovf(x ∪ y) − ovf(x) − ovf(y)`, where `ovf(S)` is
+  `⌊Σ S / 2^64⌋` over a sorted multiset of atoms; so the carries of a sum taken in any order
+  meet (clang `-O0` adds the 128-bit partial products of Fiat's `carry_mul` in another order
+  than `-O2`).
+* **Bounds.** Each atom has a bound computed from its operands' (`atomUb`; `wfTab` re-checks them
+  at the end). `x & m` is `x` when `m` keeps every bit `x`'s bound allows: `-O0` stores Fiat's
+  one-bit carries as bytes and reloads them with `ldrb`, `-O2` uses the shifted value directly.
+* **Memory.** Each side's stores, latest first. A load reads the latest store at the same address
+  and width (8 bytes; 1 byte for `ldrb` after `strb`), goes past a store it provably misses
+  (constant distance, or two declared regions with a writable member), else reads the entry
+  memory. At the return, every store footprint outside the stack zone is read on both sides and
+  the reads must agree; so stores in different orders meet.
+* **Precondition.** `RegionsOk`: the regions given with `--region REG:OFF:LEN[:ro]` (AArch64 names)
+  and the stack zone below sp are disjoint where one of a pair is writable.
+* **Proof.** `dagA_sound : dagCheckA … C = true → A64.Rel.PartialEquiv … (RegionsOk C.regions)
+  ⟨C.outs, C.zone⟩` (standard axioms only). The per-instruction part reuses the general checker:
+  a side here agrees in value with a side of the general checker (`Agree`), each instruction
+  keeps the agreement (`dStep_agree`), and the general checker's step is sound (`sym_sound`);
+  jumps and the return are proved against the machine directly.
+
+Kernel proofs of Fiat-Crypto `mul25519` pairs (`tests/a64-fiat.sh --kernel`, Stage 2 alone):
+
+| pair | time | peak |
+|---|---|---|
+| `sh13` `-O2` ~ a53 | 34 s | 3.8 GB |
+| `w25519` `-O2` ~ n1 | 18 s | 2.8 GB |
+| `fast25519` `-O2` ~ a53 | 24 s | 3.3 GB |
+| `w25519` `-O0` (calls `carry_mul`) ~ `-O2` | 236 s | 7.9 GB |
+| `fast25519` `-O0` ~ `-O2` | 367 s | 8.5 GB |
+| `sh13` `-O0` ~ `-O2` | over 12 GB | |
+
+`sh13` at `-O0` keeps 161 values in stack slots, and every load walks past the later slot stores;
+it is proved in native mode.
+
+Not handled yet by the shared-graph checker (rejected there; the general checker covers the SIMD
+and FP of the next sections): calls out of the image, SIMD and FP, one-operand data
+processing (`clz`, `rev`, ...), loops unrolled with a remainder loop (one loop of one side against
+two of the other), and other equalities that need bit-level reasoning; there is no `--bv`
+checker for AArch64.
+
+### Vector registers (NEON) and dot product (`A64/Rel/Vec*.lean`, `SoundVec*.lean`)
+
+The symbolic state has the 32 vector registers (`VecDefs.lean`): register `vj` takes 17 slots
+from 64 on, its layout (the lane size, a literal 8, 16 or 32; anything else means 64) and up to
+16 lanes, each a word term holding the lane's bits zero-extended (`laneN`). The generic checker
+carries them as further state (`Rel.Gen.Mach.xrep`): a slot from 64 on at the entry or at a cut
+is an unknown word (`var r`, `hv side r`), so the entry state sees each register as its two
+64-bit halves. An instruction reads lanes at its arrangement (`rdL`): smaller lanes are put
+together (`or` of shifted lanes), a larger lane is cut (shift and mask), and a lane cut out of
+an unsigned load is the load of those bytes, so a 128-bit `ldr q` cut into 32-bit lanes meets the
+scalar code's `ldr w`. 32-bit lanes drop the 32-bit extensions of their operands, also inside
+products (`strip32M`, AArch64 only; the scalar `w` registers use it too), and an unsigned lane
+load sign-extended is the signed load, so `smull`/`smlal` lanes meet `ldrsh`/`madd`.
+
+Covered, each proved against upstream's evaluator (or the extension layer's) class by class:
+
+- loads and stores: `ldr`/`str`/`ldp`/`stp` of d and q registers (all addressing modes), `ld1`/`st1`
+  of one to four registers (post-index included); a store writes the register's lanes at its
+  layout, so a 32-bit layout stores four words, as the scalar code does;
+- three same: `and`, `bic`, `orr` (`mov`), `orn`, `eor`, `add`, `sub`, `mul`, `mla`, `mls`;
+- three different: `saddl`, `saddw`, `ssubl`, `ssubw`, `smlal`, `smlsl`, `smull` and the unsigned
+  forms, low and high halves (`…2`), lanes as integers (`IArg`: the low bits of a word term are
+  `BitVec.ofInt` of upstream's integer);
+- across lanes: `addv`, `saddlv`, `uaddlv`;
+- lane moves: `dup` (general register or lane), `ins` (general register or lane), `umov`, `smov`,
+  `fmov` between general and vector registers;
+- shifts by an immediate: `shl`, `ushr`, `sshr`, `ushll`/`sshll` (`uxtl`/`sxtl`); `movi` with
+  cmode 1110 (a byte repeated, and `movi v.2d, #0`);
+- dot product, the extension layer's `SDOT`/`UDOT` (`A64/Ext/Dot.lean`, vector and by-element
+  forms): `extAccess` puts the family in the profile as pure (it touches no memory) and the
+  symbolic step executes it where upstream decodes nothing (`vDot`, `SoundVecDot.lean`). The
+  driver assembles AArch64 inputs with `-march=armv8.2-a+dotprod`.
+
+Everything else (saturating, rounding, narrowing and pairwise operations, permutes, table
+lookups, `ld2`–`ld4`, the other `movi` forms) is `stuck` and rejected. Tests
+(`examples/rel/a64/neon`, `neon.c` at `-O2`, `-O2 -mgeneral-regs-only` and
+`-march=armv8.2-a+dotprod`, regenerated by `gen.sh`): vector against scalar for lane-wise
+arithmetic, `mla`, `dup`, widening products and reductions (`dot16`, `sum8`, `dot8`, `udot8`);
+SDOT/UDOT against both; wrong pairs rejected (`sdot` against the unsigned scalar code, a dot
+product against a sum). Kernel proofs take seconds (dot8 4.8 s, dot16 3.0 s); `add16`'s does not
+fit the case budget (its scalar side stores 16 bytes between its loads, one disjointness
+refutation each) and runs in native mode only.
+
+Limits: the vector registers are not part of the observation (results compared are general
+registers and memory; AAPCS64's d8–d15 are not compared), and a cut does not carry them (its
+slots from 64 on are unknown), so a loop whose vector accumulator lives across iterations is
+rejected; vectorized loops whose vector state is rebuilt each iteration, and straight-line
+kernels, are covered. An arithmetic shift of a 32-bit lane (`sshr v.4s`) against the scalar
+`asr w` is rejected: their normal forms differ. Single-precision `ldr s`/`str s` and `ldp` of s
+registers are not covered.
+
+### Floating point (`fpStep`, `A64/Rel/SoundFp.lean`)
+
+A floating-point operation is an uninterpreted function of its operands' bits: the term language
+has `Tm.uf k a b c` (shared with RISC-V, which never builds one), evaluated through the
+environment's `Env.u`, and the generic checker's environments interpret it as the machine's
+(`Mach.uf`; `Rel.Gen.Ctx.uf`, and `Sym.sound` assumes it). AArch64's interpretation `fpU` is
+upstream's operation (`evalFp2Op64`, `evalFp3Op32`, `evalFpCmp64`, …): with upstream's FPCR fixed
+at 0 the result is a function of the operands. The checker knows only that the same operation of
+equal operands is equal, so a pair whose floating-point operations are the same and whose integer
+code differs (addresses, stack slots, register allocation, scheduling) is checked bit for bit, and
+a pair that reorders, contracts (`fmadd` for `fmul` + `fadd`) or swaps the operands of an
+operation is rejected; reasoning about floating-point arithmetic is separate work.
+
+Covered: `fadd`, `fsub`, `fmul`, `fdiv`, `fmax`, `fmin`, `fmaxnm`, `fminnm`, `fnmul` (data
+processing, 2 sources); `fmadd`, `fmsub`, `fnmadd`, `fnmsub`; `fmov` (register), `fabs`, `fneg`,
+`fsqrt`, `fcvt` between single and double; `fmov` (immediate, a literal); `fcmp`/`fcmpe` (each flag
+a 0/1 comparison of a function of the operands, so `b.mi` and `fcsel` read them); `fcsel`;
+`fcvt{n,p,m,z}{s,u}` to a general register; `scvtf`/`ucvtf` from one. FPSR, which the operations
+update, is not in the symbolic state and not observed. Half precision and the vector
+floating-point operations are not covered. Tests (`examples/rel/a64/neon/fp.c`, `-ffp-contract=off`):
+`-O2` against `-O2 -mcpu=cortex-a53` and `-O0` (stack slots) against `-O2` accepted; the
+contracted `fmadd` and swapped `fadd` operands rejected.
+
 ## Safe and equivalent: the shared-graph checkers under the signatures
 
 Equivalence alone does not carry memory safety from one function to the other: two functions can

@@ -38,7 +38,7 @@ theorem litOf_B (ρ : Env) : ∀ c : Tm, c.B ρ = ((litOf c).1.B ρ == (litOf c)
   | .bnot c => by
     simp only [litOf, Tm.B_bnot]; rw [litOf_B ρ c]; cases (litOf c).1.B ρ <;> cases (litOf c).2 <;> rfl
   | .var _ | .hv .. | .lit _ | .rop .. | .rwop .. | .uop .. | .sh .. | .shw .. | .ld .. | .b2w _
-  | .blit _ | .br .. | .mvar _ | .st .. | .ite .. => by simp [litOf]
+  | .blit _ | .br .. | .mvar _ | .st .. | .ite .. | .uf .. => by simp [litOf]
 
 theorem lookup_sound : DecSound Path.lookup := by
   intro ρ P c b h hP

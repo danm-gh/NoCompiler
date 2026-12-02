@@ -5,7 +5,7 @@ namespace NoCompiler.Rel
 open NoCompiler.Typed.Bytes
 
 /-- Any valuation (for statements that do not depend on one). -/
-def Env.zero : Env := ⟨fun _ => 0, fun _ _ => 0, fun _ => fun _ => 0⟩
+def Env.zero : Env := ⟨fun _ => 0, fun _ _ => 0, fun _ => fun _ => 0, fun _ _ _ _ => 0⟩
 
 namespace Tm
 
@@ -314,6 +314,120 @@ theorem nfIte_eval (ρ : Env) (c a b : Tm) : (nfIte c a b).eval ρ = (Tm.ite c a
 
 theorem minus_one : (-1 : Word) = BitVec.allOnes 64 := by decide
 
+theorem and_srl_mask (m k u : Word) (n : Nat) (h : (m <<< n) &&& ~~~k = 0) :
+    m &&& ((k &&& u) >>> n) = m &&& (u >>> n) := by
+  ext i hi
+  have hb := congrArg (fun z => z.getLsbD (i + n)) h
+  simp only [BitVec.getLsbD_and, BitVec.getLsbD_not, BitVec.getLsbD_shiftLeft] at hb
+  simp only [BitVec.getElem_and, BitVec.getElem_ushiftRight, BitVec.getLsbD_and]
+  rw [show i + n - n = i by omega, BitVec.getLsbD_eq_getElem hi, Nat.add_comm i n] at hb
+  cases hm : m[i] <;> cases hk : k.getLsbD (n + i) <;> simp_all
+
+theorem andLitView_W {y u : Tm} {k : Word} (h : andLitView y = some (k, u)) (ρ : Env) :
+    y.eval ρ = .w (k &&& u.W ρ) := by
+  unfold andLitView at h
+  split at h <;> simp only [Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at h
+  · obtain ⟨rfl, rfl⟩ := h; rfl
+  · obtain ⟨rfl, rfl⟩ := h; simp [Tm.eval, evalR, BitVec.and_comm]
+theorem b2wView_eq {y c : Tm} (h : b2wView y = some c) : y = .b2w c := by
+  unfold b2wView at h; split at h <;> simp_all
+theorem addw0View_eq {y u : Tm} (h : addw0View y = some u) : y = .rwop .addw u (.lit 0) := by
+  unfold addw0View at h; split at h <;> simp_all
+theorem srliView_eq {y z : Tm} {n : Nat} (h : srliView y = some (z, n)) : y = .sh .srli z n := by
+  unfold srliView at h; split at h <;> simp_all
+theorem litView_eq {y : Tm} {k : Word} (h : litView y = some k) : y = .lit k := by
+  unfold litView at h; split at h <;> simp_all
+
+theorem low_mask_sext (m u : Word) (h : m &&& ~~~0xffffffff = 0) :
+    m &&& evalRW .addw u 0 = m &&& u := by
+  ext i hi
+  have hb : (m &&& ~~~(0xffffffff : Word)).getLsbD i = (0 : Word).getLsbD i := by rw [h]
+  simp only [BitVec.getLsbD_and, BitVec.getLsbD_not, BitVec.getLsbD_zero] at hb
+  simp only [BitVec.getElem_and]
+  by_cases h32 : i < 32
+  · simp [evalRW, w32, BitVec.getElem_signExtend, h32, BitVec.getLsbD_eq_getElem hi]
+  · have e : (0xffffffff : Word).getLsbD i = false := by
+      simp only [BitVec.getLsbD]; rw [show (0xffffffff : Word).toNat = 2 ^ 32 - 1 from rfl]
+      rw [Nat.testBit_two_pow_sub_one]; simp; omega
+    have : m[i] = false := by
+      rw [e, BitVec.getLsbD_eq_getElem hi] at hb
+      cases hmi : m[i]
+      · rfl
+      · rw [hmi] at hb; simp at hb; omega
+    simp [this]
+
+theorem maskT_eval (ρ : Env) (m : Word) (y d : Tm) (hd : d.eval ρ = .w (m &&& y.W ρ)) :
+    (maskT m y d).eval ρ = .w (m &&& y.W ρ) := by
+  have vw : ∀ x : Word, (V.w x).W = x := fun _ => rfl
+  have yW : ∀ {k : Word} {u : Tm}, andLitView y = some (k, u) → y.W ρ = k &&& u.W ρ := by
+    intro k u h; rw [Tm.W, andLitView_W h ρ]; rfl
+  unfold maskT
+  cases h1 : andLitView y with
+  | some p =>
+    obtain ⟨k, u⟩ := p
+    simp only
+    have e := yW h1
+    by_cases hk : m &&& k = k
+    · rw [if_pos hk, andLitView_W h1 ρ, e, ← BitVec.and_assoc, hk]
+    · rw [if_neg hk]
+      split
+      · show V.w (m &&& k &&& u.W ρ) = V.w (m &&& y.W ρ)
+        rw [e, BitVec.and_assoc]
+      · exact hd
+  | none =>
+    simp only
+    cases h2 : b2wView y with
+    | some c =>
+      simp only
+      have ey := b2wView_eq h2
+      split
+      · rename_i hm1
+        subst ey
+        have e : (Tm.b2w c).eval ρ = .w (bool64 (c.eval ρ).B) := rfl
+        rw [e]
+        congr 1
+        show bool64 (c.eval ρ).B = m &&& bool64 (c.eval ρ).B
+        cases (c.eval ρ).B
+        · show (0 : Word) = m &&& 0; simp
+        · show (1 : Word) = m &&& 1; exact hm1.symm
+      · exact hd
+    | none =>
+      simp only
+      cases h3 : addw0View y with
+      | some u =>
+        simp only
+        have ey := addw0View_eq h3
+        split
+        · rename_i hm
+          subst ey
+          simp only [Tm.eval, evalR, evalRW, Tm.W, vw]
+          rw [Tm.eval_of_isW hm.2]
+          congr 1
+          exact (low_mask_sext m _ hm.1).symm
+        · exact hd
+      | none =>
+        simp only
+        cases h4 : srliView y with
+        | some p =>
+          obtain ⟨z, n⟩ := p
+          simp only
+          have ey := srliView_eq h4
+          cases h5 : andLitView z with
+          | some q =>
+            obtain ⟨k, u⟩ := q
+            simp only
+            split
+            · rename_i hm
+              subst ey
+              simp only [Tm.eval, evalR, evalSh, Tm.W, vw]
+              rw [andLitView_W h5 ρ]
+              simp only [vw]
+              congr 1
+              exact (and_srl_mask m k _ n hm).symm
+            · exact hd
+          | none => exact hd
+        | none => exact hd
+
 theorem andOrd_eval (ρ : Env) (x y : Tm) : (andOrd x y).eval ρ = .w (x.W ρ &&& y.W ρ) := by
   unfold andOrd
   by_cases h1 : x = y ∧ x.isW = true
@@ -324,7 +438,21 @@ theorem andOrd_eval (ρ : Env) (x y : Tm) : (andOrd x y).eval ρ = .w (x.W ρ &&
   · rw [if_pos h3, Tm.eval_of_isW h3.2, h3.1]; simp only [Tm.W_lit, minus_one, BitVec.allOnes_and]
   rw [if_neg h3]; by_cases h4 : y = .lit (-1) ∧ x.isW = true
   · rw [if_pos h4, Tm.eval_of_isW h4.2, h4.1]; simp only [Tm.W_lit, minus_one, BitVec.and_allOnes]
-  rw [if_neg h4]; rfl
+  rw [if_neg h4]
+  cases hx : litView x with
+  | some m =>
+    simp only
+    rw [litView_eq hx] at *
+    rw [maskT_eval ρ m y _ rfl]; rfl
+  | none =>
+    simp only
+    cases hy : litView y with
+    | some m =>
+      simp only
+      rw [litView_eq hy] at *
+      rw [maskT_eval ρ m x _ (by simp [Tm.eval, evalR, BitVec.and_comm])]
+      simp [BitVec.and_comm]
+    | none => rfl
 
 theorem orOrd_eval (ρ : Env) (x y : Tm) : (orOrd x y).eval ρ = .w (x.W ρ ||| y.W ρ) := by
   unfold orOrd
@@ -345,14 +473,125 @@ theorem xorOrd_eval (ρ : Env) (x y : Tm) : (xorOrd x y).eval ρ = .w (x.W ρ ^^
   rw [if_neg h2]; by_cases h3 : y = .lit 0 ∧ x.isW = true
   · rw [if_pos h3, Tm.eval_of_isW h3.2, h3.1]; simp
   rw [if_neg h3]
+  have notv : ∀ v : Word, (-1 : Word) - v = (-1) ^^^ v := by
+    intro v; rw [minus_one, BitVec.allOnes_xor]; apply BitVec.eq_of_toNat_eq
+    rw [BitVec.toNat_not, BitVec.toNat_sub]; simp; omega
   split
   · simp [Tm.eval, nfNot_eval]; exact (bool64_xor_one _).symm
   · simp [Tm.eval, nfNot_eval]; rw [BitVec.xor_comm]; exact (bool64_xor_one _).symm
+  · rename_i m y' _ _
+    split
+    · rename_i h
+      obtain ⟨rfl, hy⟩ := h
+      rw [nfLin_eval rfl ρ]; simp only [Tm.eval, evalR, Tm.W, V.W_w]
+      rw [Tm.eval_of_isW hy]; simp only [V.W_w]; rw [notv]
+    · rfl
+  · rename_i x' m _ _
+    split
+    · rename_i h
+      obtain ⟨rfl, hx⟩ := h
+      rw [nfLin_eval rfl ρ]; simp only [Tm.eval, evalR, Tm.W, V.W_w]
+      rw [Tm.eval_of_isW hx]; simp only [V.W_w]; rw [notv, BitVec.xor_comm]
+    · rfl
   · rfl
 
 theorem order_cases {a b : Tm} {P : Tm → Tm → Prop} (h1 : P a b) (h2 : P b a) :
     P (order a b).1 (order a b).2 := by
   unfold order; split <;> assumption
+
+theorem sw32_sext (x : Word) : (evalRW .addw x 0).setWidth 32 = x.setWidth 32 := by
+  apply BitVec.eq_of_getLsbD_eq; intro i hi
+  simp [evalRW, w32, BitVec.getLsbD_setWidth, BitVec.getLsbD_signExtend, hi]
+  omega
+
+theorem sw32_mask (x : Word) : (x &&& 0xffffffff#64).setWidth 32 = x.setWidth 32 := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_setWidth, BitVec.toNat_and]
+  rw [show BitVec.toNat (0xffffffff#64) = 2 ^ 32 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod,
+    Nat.mod_mod]
+
+theorem sw32_add (x y : Word) : (x + y).setWidth 32 = x.setWidth 32 + y.setWidth 32 :=
+  BitVec.setWidth_add _ _ (by omega)
+theorem sw32_mul (x y : Word) : (x * y).setWidth 32 = x.setWidth 32 * y.setWidth 32 :=
+  BitVec.setWidth_mul _ _ (by omega)
+theorem sw32_and (x y : Word) : (x &&& y).setWidth 32 = x.setWidth 32 &&& y.setWidth 32 := by
+  ext i hi; simp [BitVec.getElem_setWidth, hi]
+
+theorem strip32F_of_low (ρ : Env) (n : Nat)
+    (hl : ∀ t, ((low32F n t).eval ρ).setWidth 32 = (t.W ρ).setWidth 32) (l : LinW) :
+    ((strip32F n l).eval ρ).setWidth 32 = (l.eval ρ).setWidth 32 := by
+  have key : ∀ ts : List (Word × Tm),
+      ((ts.foldr (fun t acc => acc.add ((low32F n t.2).smul t.1)) (LinW.lit l.c)).eval ρ).setWidth 32 =
+        (l.c + LinW.evalT ρ ts).setWidth 32 := by
+    intro ts
+    induction ts with
+    | nil => simp [LinW.evalT]
+    | cons t r ih =>
+      rw [List.foldr_cons, LinW.eval_add, LinW.eval_smul, sw32_add, ih, sw32_mul, hl,
+        ← sw32_mul, ← sw32_add, LinW.evalT]
+      congr 1; grind
+  unfold strip32F stripWith
+  exact key l.ts
+
+theorem low32F_eval (ρ : Env) : ∀ (n : Nat) (t : Tm),
+    ((low32F n t).eval ρ).setWidth 32 = (t.W ρ).setWidth 32
+  | n, t => by
+    unfold low32F; split
+    · rw [lin_eval]; simp only [Tm.W_rwop, Tm.W_lit]; exact (sw32_sext _).symm
+    · rw [lin_eval]; simp only [Tm.W_rop, Tm.W_lit, evalR]; exact (sw32_mask _).symm
+    · rw [lin_eval]; simp only [Tm.W_rop, Tm.W_lit, evalR]; rw [BitVec.and_comm]; exact (sw32_mask _).symm
+    · rename_i m a b _ _
+      have hs : ∀ l, ((stripWith (low32F m) l).eval ρ).setWidth 32 = (l.eval ρ).setWidth 32 :=
+        strip32F_of_low ρ m (low32F_eval ρ m)
+      have ha := hs (lin a)
+      have hb := hs (lin b)
+      rw [lin_eval, ← LinW.W_toTm] at ha hb
+      have e : ∀ x y : Tm, (andOrd x y).W ρ = x.W ρ &&& y.W ρ := by
+        intro x y; rw [Tm.W, andOrd_eval]; rfl
+      have e2 : (andOrd (order (stripWith (low32F m) (lin a)).toTm (stripWith (low32F m) (lin b)).toTm).1
+          (order (stripWith (low32F m) (lin a)).toTm (stripWith (low32F m) (lin b)).toTm).2).W ρ =
+          (stripWith (low32F m) (lin a)).toTm.W ρ &&& (stripWith (low32F m) (lin b)).toTm.W ρ :=
+        order_cases (P := fun x y => (andOrd x y).W ρ =
+            (stripWith (low32F m) (lin a)).toTm.W ρ &&& (stripWith (low32F m) (lin b)).toTm.W ρ)
+          (e _ _) (by rw [e, BitVec.and_comm])
+      rw [LinW.eval_atom, e2]; simp only [Tm.W_rop, evalR, sw32_and, ha, hb]
+    · simp
+  termination_by n => n
+
+theorem low32_eval (ρ : Env) (t : Tm) : ((low32 t).eval ρ).setWidth 32 = (t.W ρ).setWidth 32 :=
+  low32F_eval ρ 2 t
+
+theorem strip32_eval (ρ : Env) (l : LinW) : ((strip32 l).eval ρ).setWidth 32 = (l.eval ρ).setWidth 32 :=
+  strip32F_of_low ρ 2 (low32F_eval ρ 2) l
+
+theorem sw32_shift6 {y y' : Word} (h : y.setWidth 32 = y'.setWidth 32) : y.toNat % 64 = y'.toNat % 64 := by
+  have := congrArg BitVec.toNat h
+  simp only [BitVec.toNat_setWidth] at this
+  have e1 : y.toNat % 64 = y.toNat % 2 ^ 32 % 64 := by rw [Nat.mod_mod_of_dvd _ (by decide)]
+  have e2 : y'.toNat % 64 = y'.toNat % 2 ^ 32 % 64 := by rw [Nat.mod_mod_of_dvd _ (by decide)]
+  rw [e1, e2, this]
+
+theorem sll_strip_eval (ρ : Env) (a b : Tm) :
+    (let b' := (strip32 (lin b)).toTm
+     match a with
+     | .lit c => if c = 1 then Tm.rop .sll a b' else nfLin (.rop .mul (.lit c) (.rop .sll (.lit 1) b'))
+     | a => .rop .sll a b').eval ρ = (Tm.rop .sll a b).eval ρ := by
+  have hb : ((strip32 (lin b)).toTm.W ρ).toNat % 64 = (b.W ρ).toNat % 64 := by
+    rw [LinW.W_toTm]; apply sw32_shift6; rw [strip32_eval, lin_eval]
+  simp only
+  split
+  · rename_i c
+    split
+    · rename_i h; subst h
+      simp only [Tm.eval, evalR, Tm.W, V.W_w] at hb ⊢
+      rw [hb]
+    · rw [nfLin_eval rfl ρ]
+      simp only [Tm.eval, evalR, Tm.W, V.W_w] at hb ⊢
+      rw [hb]; congr 1
+      simp only [BitVec.shiftLeft_eq_mul_twoPow]
+      congr 1; apply BitVec.eq_of_toNat_eq; simp [Nat.shiftLeft_eq]
+  · simp only [Tm.eval, evalR, Tm.W, V.W_w] at hb ⊢
+    rw [hb]
 
 theorem nfRop_eval (ρ : Env) (op : ROp) (a b : Tm) :
     (nfRop op a b).eval ρ = (Tm.rop op a b).eval ρ := by
@@ -373,7 +612,7 @@ theorem nfRop_eval (ρ : Env) (op : ROp) (a b : Tm) :
       simp only [Tm.eval, evalR, Tm.eval_B, hb, evalBr, Tm.eval_W]
     · split
       · rw [nfSh_eval]; simp [Tm.eval, evalR, evalSh]
-      · rfl
+      · exact sll_strip_eval ρ a b
     · split
       · rw [nfSh_eval]; simp [Tm.eval, evalR, evalSh]
       · rfl
@@ -405,42 +644,6 @@ theorem subw_sext (x y : Word) : evalRW .subw x y = evalRW .addw (x - y) 0 := by
   simp only [evalRW, w32]; congr 1
   apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_setWidth, BitVec.toNat_sub]; omega
 
-theorem sw32_sext (x : Word) : (evalRW .addw x 0).setWidth 32 = x.setWidth 32 := by
-  apply BitVec.eq_of_getLsbD_eq; intro i hi
-  simp [evalRW, w32, BitVec.getLsbD_setWidth, BitVec.getLsbD_signExtend, hi]
-  omega
-
-theorem sw32_mask (x : Word) : (x &&& 0xffffffff#64).setWidth 32 = x.setWidth 32 := by
-  apply BitVec.eq_of_toNat_eq
-  simp only [BitVec.toNat_setWidth, BitVec.toNat_and]
-  rw [show BitVec.toNat (0xffffffff#64) = 2 ^ 32 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod,
-    Nat.mod_mod]
-
-theorem low32_eval (ρ : Env) (t : Tm) : ((low32 t).eval ρ).setWidth 32 = (t.W ρ).setWidth 32 := by
-  unfold low32; split
-  · rw [lin_eval]; simp only [Tm.W_rwop, Tm.W_lit]; exact (sw32_sext _).symm
-  · rw [lin_eval]; simp only [Tm.W_rop, Tm.W_lit, evalR]; exact (sw32_mask _).symm
-  · rw [lin_eval]; simp only [Tm.W_rop, Tm.W_lit, evalR]; rw [BitVec.and_comm]; exact (sw32_mask _).symm
-  · simp
-
-theorem sw32_add (x y : Word) : (x + y).setWidth 32 = x.setWidth 32 + y.setWidth 32 :=
-  BitVec.setWidth_add _ _ (by omega)
-theorem sw32_mul (x y : Word) : (x * y).setWidth 32 = x.setWidth 32 * y.setWidth 32 :=
-  BitVec.setWidth_mul _ _ (by omega)
-
-theorem strip32_eval (ρ : Env) (l : LinW) : ((strip32 l).eval ρ).setWidth 32 = (l.eval ρ).setWidth 32 := by
-  have key : ∀ ts : List (Word × Tm),
-      ((ts.foldr (fun t acc => acc.add ((low32 t.2).smul t.1)) (LinW.lit l.c)).eval ρ).setWidth 32 =
-        (l.c + LinW.evalT ρ ts).setWidth 32 := by
-    intro ts
-    induction ts with
-    | nil => simp [LinW.evalT]
-    | cons t r ih =>
-      rw [List.foldr_cons, LinW.eval_add, LinW.eval_smul, sw32_add, ih, sw32_mul, low32_eval,
-        ← sw32_mul, ← sw32_add, LinW.evalT]
-      congr 1; grind
-  exact key l.ts
-
 theorem sext32T_eval (ρ : Env) {t : Tm} (ht : t.isW = true) :
     (sext32T t).eval ρ = .w (evalRW .addw (t.W ρ) 0) := by
   unfold sext32T; split
@@ -462,7 +665,34 @@ theorem nfRw_eval (ρ : Env) (op : RWOp) (a b : Tm) :
     · rw [sext32T_eval ρ (LinW.toTm_isW _), LinW.W_toTm,
         addw_low32 (strip32_eval ρ _), lin_eval]
       simp [Tm.eval, evalR]; exact (subw_sext _ _).symm
-    · rfl
+    · split
+      · rename_i k _
+        rw [sext32T_eval ρ (LinW.toTm_isW _), LinW.W_toTm,
+          addw_low32 (strip32_eval ρ _), lin_eval]
+        simp only [Tm.eval, Tm.W, evalR, evalRW, w32, V.W_w]
+        rw [show (BitVec.setWidth 32 k).toNat % 32 = k.toNat % 32 by
+          simp only [BitVec.toNat_setWidth]; exact Nat.mod_mod_of_dvd _ (by decide)]
+        have hj : k.toNat % 32 < 32 := Nat.mod_lt _ (by decide)
+        generalize k.toNat % 32 = j at hj ⊢
+        have tw : (BitVec.twoPow 64 j).setWidth 32 = BitVec.twoPow 32 j := by
+          apply BitVec.eq_of_toNat_eq
+          simp only [BitVec.toNat_setWidth, BitVec.toNat_twoPow]
+          have : 2 ^ j < 2 ^ 32 := Nat.pow_lt_pow_right (by decide) hj
+          rw [Nat.mod_mod_of_dvd _ (by decide), Nat.mod_eq_of_lt this]
+        rw [sw32_mul, tw, BitVec.shiftLeft_eq_mul_twoPow]
+        simp
+      · have ha := strip32_eval ρ (lin a)
+        have hb := strip32_eval ρ (lin b)
+        rw [lin_eval, ← LinW.W_toTm] at ha hb
+        simp only [Tm.eval, evalRW, w32, Tm.W] at ha hb ⊢
+        rw [ha, hb]
+    all_goals first
+      | rfl
+      | (have ha := strip32_eval ρ (lin a)
+         have hb := strip32_eval ρ (lin b)
+         rw [lin_eval, ← LinW.W_toTm] at ha hb
+         simp only [Tm.eval, evalRW, w32, Tm.W] at ha hb ⊢
+         rw [ha, hb])
 
 theorem nfU_eval (ρ : Env) (op : UOp) (a : Tm) : (nfU op a).eval ρ = (Tm.uop op a).eval ρ := by
   unfold nfU; split <;> rfl
@@ -578,7 +808,7 @@ theorem resolve_eval (ρ : Env) (op : LdOp) : ∀ (m a : Tm),
     · rfl
   | .var _, _ | .hv _ _, _ | .lit _, _ | .rop .., _ | .rwop .., _ | .uop .., _ | .sh .., _
   | .shw .., _ | .ld .., _ | .b2w _, _ | .blit _, _ | .br .., _ | .bnot _, _ | .mvar _, _
-  | .ite .., _ => by
+  | .ite .., _ | .uf .., _ => by
     unfold resolve; rfl
 
 theorem nf_eval (ρ : Env) (t : Tm) : (nf t).eval ρ = t.eval ρ := by

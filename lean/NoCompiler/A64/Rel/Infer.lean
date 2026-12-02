@@ -1,0 +1,330 @@
+import NoCompiler.A64.Rel.Main
+import NoCompiler.Rel.Infer
+
+/-
+Certificate inference for AArch64 pairs (untrusted: it only proposes; `A64.Rel.check` decides).
+The procedure is Rel/Infer.lean's (cut points at loop heads, symbolic samples, affine invariants
+solved modulo 2^64, Houdini for the facts, a table of refutations for the kernel), run with the
+AArch64 symbolic step through the generic checker. What differs is ISA data only: the branch
+targets that make loop heads, the registers an invariant ranges over (x0 to x30 and sp: there is
+no zero register), and which entry registers are not arguments (x30, sp).
+-/
+namespace NoCompiler.A64.Rel
+open NoCompiler.Rel Arm64
+
+abbrev keep : List Reg := preservedRegs
+
+/-- The check inference runs on its candidates (arithmetic by the SMT oracle). -/
+def checkI (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Cert) : Bool :=
+  Rel.Gen.checkWith isa decInfer keep cL DL eL cR DR eR X
+
+/-- The target of a direct branch at `pc`. -/
+def target (c : Code) (pc : Word) : Option Word :=
+  match instrAt c pc with
+  | some (.b off) | some (.bCond _ off) | some (.cbz _ _ _ off) | some (.tbz _ _ _ _ off) =>
+    some (pc + off)
+  | _ => none
+
+def loopCands (c : Code) (D : Dom) : List (List Word) :=
+  let pcs := domPcs D
+  let leaders := (pcs.flatMap fun pc => match target c pc with
+    | some t => [t, pc + 4]
+    | none => []).eraseDups
+  let backs := pcs.filterMap fun pc => match target c pc with
+    | some t => if t.toNat ≤ pc.toNat ∧ D.mem t then some (t, pc) else none
+    | none => none
+  let heads := (backs.map (·.1)).eraseDups.toArray.qsort (fun a b => a.toNat < b.toNat) |>.toList
+  heads.map fun h =>
+    let last := (backs.filter (·.1 == h)).foldl (fun m b => if m.toNat < b.2.toNat then b.2 else m) h
+    h :: ((leaders.filter fun l => h.toNat < l.toNat ∧ l.toNat ≤ last.toNat ∧ D.mem l).toArray.qsort
+      (fun a b => a.toNat < b.toNat)).toList
+
+/-- The pairs of path ends of one segment (as the checker explores them). -/
+def segEnds (X : Cert) (cL : Code) (DL : Dom) (cR : Code) (DR : Dom) (σL σR : Side) (P : Path)
+    (stL stR : Bool := true) : Option (List (Side × Side × Path)) := do
+  let outsL ← Rel.Gen.sideRun isa (cfgL decInfer X cL DL) X.fuel stL σL P
+  let ps ← outsL.mapM fun oL => do
+    let outsR ← Rel.Gen.sideRun isa (cfgR decInfer X cR DR) X.fuel stR σR oL.2
+    pure (outsR.map fun oR => (oL.1, oR.1, oR.2))
+  pure ps.flatten
+
+def samples (X : Cert) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word)
+    (rounds cap : Nat) : List Sample := Id.run do
+  let toS := fun (e : Side × Side × Path) => (cutIdx X e.1 e.2.1).map fun i => Sample.mk i e.1 e.2.1 e.2.2
+  let first := ((segEnds X cL DL cR DR (entrySide eL) (entrySide eR) (factsPath X.pre)).getD []).filterMap toS
+  let mut all := first
+  let mut front := first
+  for _ in [0:rounds] do
+    let next := front.flatMap fun s =>
+      ((segEnds X cL DL cR DR s.L s.R s.P).getD []).filterMap toS
+    all := all ++ next
+    front := next
+    if all.length ≥ cap then break
+  return all.take cap
+
+/-- An observable's value in a sample (AArch64 registers: no zero register). -/
+def obsValue (P : Path) (σ : Side) : Obsv → Tm
+  | .reg r => norm (simpP decInfer P (Rel.Gen.get σ r.val))
+  | .slot a w => norm (simpP decInfer P (nf (.ld (ldOfWidth w) σ.mem a)))
+
+/-- The stack slots one side stores to (in the zone below the entry sp). -/
+def slotsOf (zone : Nat) (ms : List Tm) : List (Tm × Nat) :=
+  (ms.flatMap fun m => (stores m).filterMap fun (a, w) =>
+    let a := norm a
+    if zone > 0 && Rel.Gen.inZone isa zone a w then some (a, w) else none).eraseDups
+
+/-- The invariant at a cut from its samples (Rel/Infer.lean's `invOf`, AArch64 registers). -/
+def invOf (zone : Nat) (ss : List Sample) :
+    List (Reg × Tm) × List (Reg × Tm) × List (Tm × Nat × Tm) × List (Tm × Nat × Tm) × List Nat × Bool ×
+      List Nat :=
+  Id.run do
+  let regs : List Reg := List.finRange 32
+  let stL := slotsOf zone (ss.map (·.L.mem))
+  let stR := slotsOf zone (ss.map (·.R.mem))
+  let baseR := stR.isEmpty && !stL.isEmpty
+  let slots := (stL ++ stR).eraseDups
+  let obs : List (Obsv × Nat × Nat) :=
+    regs.map (fun r => (.reg r, 32 + r.val, 64 + r.val)) ++
+      slots.zipIdx.map fun ((a, w), i) => (.slot a w, 96 + i, 160 + i)
+  let valsL := fun (o : Obsv) => ss.map fun s => obsValue s.P s.L o
+  let valsR := fun (o : Obsv) => ss.map fun s => obsValue s.P s.R o
+  -- a constant must be a word: an unknown flag or a condition is not a register's value
+  let constant := fun (vs : List Tm) => match vs with
+    | [] => none
+    | v :: rest => if rest.all (· == v) && noHv v && v.isW then some v else none
+  let fresh := obs.filter fun o => (constant (valsL o.1)).isNone
+  let linsL := fun (o : Obsv) => (valsL o).map lin
+  let mut indep := fresh
+  let mut deps : List (Nat × Tm) := []
+  for o in fresh do
+    let others := indep.erase o
+    match affine (others.map (linsL ·.1)) (linsL o.1) with
+    | some (cs, D) =>
+      indep := others
+      deps := deps ++ [(o.2.1, combo (others.map (·.2.1)) cs D)]
+    | none => pure ()
+  deps := deps.map fun (v, e) =>
+    match (fresh.find? (·.2.1 == v)) with
+    | some o => match affine (indep.map (linsL ·.1)) (linsL o.1) with
+      | some (cs, D) => (v, combo (indep.map (·.2.1)) cs D)
+      | none => (v, e)
+    | none => (v, e)
+  let exprL := fun (o : Obsv × Nat × Nat) =>
+    match constant (valsL o.1) with
+    | some v => v
+    | none => match deps.find? (·.1 == o.2.1) with
+      | some (_, e) => e
+      | none => .var o.2.1
+  let basis := indep.map (linsL ·.1)
+  let mut vars := indep.map (·.2.1)
+  let mut exprsR : List Tm := []
+  for o in obs do
+    let vs := valsR o.1
+    match constant vs with
+    | some v => exprsR := exprsR ++ [v]
+    | none =>
+      match affine basis (vs.map lin) with
+      | some (cs, D) => exprsR := exprsR ++ [combo (indep.map (·.2.1)) cs D]
+      | none => exprsR := exprsR ++ [.var o.2.2]; vars := vars ++ [o.2.2]
+  let both := obs.zip exprsR
+  let rL := both.filterMap fun (o, _) => match o.1 with | .reg r => some (r, exprL o) | _ => none
+  let rR := both.filterMap fun (o, e) => match o.1 with | .reg r => some (r, e) | _ => none
+  let sL := if stL.isEmpty then [] else
+    both.filterMap fun (o, _) => match o.1 with | .slot a w => some (a, w, exprL o) | _ => none
+  let sR := if stR.isEmpty then [] else
+    both.filterMap fun (o, e) => match o.1 with | .slot a w => some (a, w, e) | _ => none
+  let counter := fun (vs : List Tm) => vs.all fun v => (lin v).ts.all fun (_, a) =>
+    match a with | .var i => i < 32 | _ => false
+  let ints := (indep.filter fun o => counter (valsL o.1)).map (·.2.1)
+  return (rL, rR, sL, sR, vars, baseR, ints)
+
+/-- The entry registers (other than x30 and sp) a list of terms mentions. -/
+def entryVars (ts : List Tm) : List Tm :=
+  (ts.flatMap fun t => (lin t).ts.map (·.2) ++ [t]).filter (fun t =>
+    match t with | .var i => i < 30 | _ => false) |>.eraseDups
+
+def candFacts (vars : List Nat) (pre : List Tm) (inv : List Tm) : List Tm :=
+  let args := entryVars (inv ++ pre.flatMap fun f => (opsOf (litOf (norm f))))
+  let vs : List Tm := vars.map Tm.var
+  let others := (vs ++ args).eraseDups
+  pre ++ vs.map (fun x => .bnot (.br .beq x (.lit 0))) ++
+    vs.flatMap (fun x => others.filterMap fun y => if x == y then none else
+      some (.bnot (.br .bltu y x))) ++
+    -- signed comparisons too (int loop counters, -O0's `cmp; cset ge`)
+    vs.map (fun x => .bnot (.br .blt x (.lit 0))) ++
+    vs.flatMap (fun x => others.filterMap fun y => if x == y then none else
+      some (.br .blt x y))
+
+/-- Every arrival at a cut, with the cut's valuation of the variables. -/
+def arrivals (X : Cert) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) :
+    List (Nat × Side × Side × Path × List (Nat × Tm)) :=
+  let starts := (entrySide eL, entrySide eR, factsPath X.pre, true, true, ([] : List (Nat × Tm))) ::
+    X.cuts.map fun C => (cutSide false C.pcLo C.regsL C.slotsL C.mem,
+      cutSide true (some C.pcR) C.regsR C.slotsR C.mem, factsPath C.facts, C.stepL, C.stepR, C.carry)
+  starts.flatMap fun (σL, σR, P, sl, sr, cr) =>
+    ((segEnds X cL DL cR DR σL σR P sl sr).getD []).filterMap fun (a, b, Q) =>
+      (cutIdx X a b).map fun i => (i, a, b, Q, cr)
+
+def pathCount (X : Cert) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) :
+    Nat × Nat :=
+  let starts := (entrySide eL, entrySide eR, factsPath X.pre, true, true) ::
+    X.cuts.map fun C => (cutSide false C.pcLo C.regsL C.slotsL C.mem,
+      cutSide true (some C.pcR) C.regsR C.slotsR C.mem, factsPath C.facts, C.stepL, C.stepR)
+  let ns := starts.map fun (σL, σR, P, sl, sr) => ((segEnds X cL DL cR DR σL σR P sl sr).getD []).length
+  (ns.foldl max 0, ns.foldl (· + ·) 0)
+
+def houdini1 (X : Cert) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) : Cert :=
+  let arr := arrivals X cL DL eL cR DR eR
+  { X with cuts := X.cuts.zipIdx.map fun (C, i) =>
+      let here := arr.filter (·.1 == i)
+      { C with facts := C.facts.filter fun f => here.all fun (_, σL, σR, P, cr) =>
+          decInfer P (norm (subst (Rel.Gen.pin C cr σL σR) C.mem (C.base σL σR) f)) == some true } }
+
+def houdini (X : Cert) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) :
+    Nat → Cert
+  | 0 => X
+  | n + 1 =>
+    if X.cuts.all (·.facts.isEmpty) then X else
+    let Y := houdini1 X cL DL eL cR DR eR
+    if Y.cuts.map (·.facts.length) == X.cuts.map (·.facts.length) then Y
+    else houdini Y cL DL eL cR DR eR n
+
+def minimize (X : Cert) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) : Cert := Id.run do
+  let ok := fun (Z : Cert) => checkI cL DL eL cR DR eR Z
+  let prune := fun (C : Cut) =>
+    { C with vars := C.vars.filter fun v => (C.regsL ++ C.regsR).any (·.2 == .var v) ||
+        (C.slotsL ++ C.slotsR).any (·.2.2 == .var v) }
+  let mut Y := X
+  for i in [0:Y.cuts.length] do
+    for q in (Y.cuts.getD i default).regsR.reverse do
+      let Z := { Y with cuts := Y.cuts.modify i fun C => prune { C with regsR := C.regsR.erase q } }
+      if ok Z then Y := Z
+    for q in (Y.cuts.getD i default).slotsR.reverse do
+      let Z := { Y with cuts := Y.cuts.modify i fun C => prune { C with slotsR := C.slotsR.erase q } }
+      if ok Z then Y := Z
+    for q in (Y.cuts.getD i default).slotsL.reverse do
+      let Z := { Y with cuts := Y.cuts.modify i fun C => prune { C with slotsL := C.slotsL.erase q } }
+      if ok Z then Y := Z
+    for q in (Y.cuts.getD i default).regsL.reverse do
+      let Z := { Y with cuts := Y.cuts.modify i fun C => prune { C with regsL := C.regsL.erase q } }
+      if ok Z then Y := Z
+    for f in (Y.cuts.getD i default).facts.reverse do
+      let Z := { Y with cuts := Y.cuts.modify i fun C => { C with facts := C.facts.erase f } }
+      if ok Z then Y := Z
+  for f in Y.pre.reverse do
+    let Z := { Y with pre := Y.pre.erase f }
+    if ok Z then Y := Z
+  return Y
+
+/-! ## Refutation certificates for the kernel -/
+
+unsafe def refutationsImpl (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word)
+    (X : Cert) : Bool × List (List (Tm × Bool)) := unsafeBaseIO do
+  let r ← IO.mkRef ([] : List (List (Tm × Bool)))
+  let ok := Rel.Gen.checkWith isa (decArithWith (recordRefutation r)) keep cL DL eL cR DR eR X
+  -- branch on `ok` so that the check runs before the record is read
+  if ok then
+    let ls ← r.get
+    pure (true, ls)
+  else
+    let ls ← r.get
+    pure (false, ls)
+
+@[implemented_by refutationsImpl]
+opaque refutations (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word)
+    (X : Cert) : Bool × List (List (Tm × Bool))
+
+def withTable (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Cert) : Cert :=
+  let ls := subsumeRefs ((refutations cL DL eL cR DR eR X).2.map shrinkRef)
+  -- each certificate cut down to the steps its contradiction uses (`pruneCerts`, kept only if
+  -- the query still checks): the kernel replays a step in time linear in the steps before it
+  let tbl := ls.filterMap (fun L =>
+    let q := refuteQuery L
+    (Typed.Search.prove q).map fun cs => (L, Typed.STy.pruneCerts q cs))
+  { X with table := orderByUse tbl
+             (fun ref => Rel.Gen.checkWith isa (decArithWith ref) keep cL DL eL cR DR eR X),
+           search := false }
+
+/-- The invariants of the cuts of `X0` (points and visits given) from samples, the facts that
+    are not inductive dropped. -/
+def propose (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X0 : Cert) : Cert :=
+  let ss := samples X0 cL DL eL cR DR eR 3 24
+  let cuts1 := X0.cuts.zipIdx.map fun (C, i) =>
+    let (rL, rR, sL, sR, vars, bR, ints) := invOf X0.zone (ss.filter (·.cut == i))
+    { C with vars := vars, regsL := rL, regsR := rR, slotsL := sL, slotsR := sR, baseR := bR,
+             facts := candFacts ints X0.pre
+               (((rL ++ rR).filter fun (q : Reg × Tm) => q.2 != .var q.1.val).map (·.2) ++
+                 (sL ++ sR).map (·.2.2)) }
+  houdini { X0 with cuts := cuts1 } cL DL eL cR DR eR 8
+
+/-- Propose a certificate; `pre` is kept as given. -/
+def infer (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (outs : List Reg)
+    (zone : Nat) (pre : List Tm) (table : Bool := true) : Cert × Bool := Id.run do
+  let withTable := fun cL DL eL cR DR eR (X : Cert) =>
+    if table then withTable cL DL eL cR DR eR X else X
+  let lL := loopCands cL DL
+  let lR := loopCands cR DR
+  let base : Cert := { outs := outs, zone := zone, pre := pre }
+  if lL.isEmpty && lR.isEmpty then
+    -- the memoised check (`checkI`); Stage 2 proves the result with `check`
+    if checkI cL DL eL cR DR eR base then
+      return (withTable cL DL eL cR DR eR base, true)
+    return (base, false)
+  let ratios : List (Nat × Nat) := [(1, 1), (2, 1), (1, 2)]
+  let mut last := base
+  let tries := (ratios.flatMap fun r => (cutChoices (lL.zip lR)).map fun c => (c, r)).take 24
+  for (choice, (kL, kR)) in tries do
+    let cuts0 : List Cut := choice.zipIdx.map fun ((pL, pR), i) =>
+      { pcL := pL, pcR := pR, kL := kL, kR := kR, mem := i + 1 }
+    let X2 := propose cL DL eL cR DR eR { base with cuts := cuts0 }
+    last := X2
+    if checkI cL DL eL cR DR eR X2 then
+      let X3 := if table then minimize X2 cL DL eL cR DR eR else X2
+      if check cL DL eL cR DR eR X3 then return (withTable cL DL eL cR DR eR X3, true)
+      if check cL DL eL cR DR eR X2 then return (withTable cL DL eL cR DR eR X2, true)
+  return (last, false)
+
+/-- Why the checker rejects: the failing pairs of path ends, in words. -/
+def explain (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Cert) :
+    List String := Id.run do
+  let mut out : List String := []
+  for C in X.cuts do
+    if !C.wf then out := out ++ [s!"cut {showPc (some C.pcL)}~{showPc (some C.pcR)}: ill-formed (variables below 32 or hv terms)"]
+  let starts := ("entry", entrySide eL, entrySide eR, factsPath X.pre, true, true,
+      ([] : List (Nat × Tm))) ::
+    X.cuts.map fun C => (s!"cut {showPc (some C.pcL)}~{showPc (some C.pcR)}",
+      cutSide false C.pcLo C.regsL C.slotsL C.mem, cutSide true (some C.pcR) C.regsR C.slotsR C.mem,
+      factsPath C.facts, C.stepL, C.stepR, C.carry)
+  let dec := decArith
+  for (nm, σL, σR, P, sl, sr, cr) in starts do
+    match Rel.Gen.sideRun isa (cfgL dec X cL DL) X.fuel sl σL P with
+    | none => out := out ++ [s!"{nm}: left exploration failed (unsupported instruction, unknown flags, jump out of the function, or fuel)"]
+    | some outsL =>
+      for oL in outsL do
+        match Rel.Gen.sideRun isa (cfgR dec X cR DR) X.fuel sr σR oL.2 with
+        | none => out := out ++ [s!"{nm}: right exploration failed after left end {showPc oL.1.pc}"]
+        | some outsR =>
+          for oR in outsR do
+            if !Rel.Gen.checkPair isa dec keep X cr oL.1 oR.1 oR.2 then
+              let what := match oL.1.pc, oR.1.pc with
+                | none, none =>
+                  let bad := (X.outs ++ keep).filter fun (r : Reg) =>
+                    !eqUnder dec 4 oR.2 (Rel.Gen.get oL.1 r) (Rel.Gen.get oR.1 r)
+                  let mem := Rel.Gen.memEq isa (eqUnder dec 4 oR.2) (some X.zone) oL.1.mem oR.1.mem
+                  let terms := bad.map fun (r : Reg) =>
+                    s!"x{r.val}: left {tmLean (norm (simpP dec oR.2 (Rel.Gen.get oL.1 r)))} right {tmLean (norm (simpP dec oR.2 (Rel.Gen.get oR.1 r)))}"
+                  s!"both return; differing result registers {bad.map (fun (r : Reg) => r.val)}; memory equal: {mem}; {"; ".intercalate terms}; path {listLean (fun (q : Tm × Bool) => s!"{tmLean q.1}={q.2}") oR.2}"
+                | some _, some _ =>
+                  match X.cuts.find? (fun (C : Cut) => some C.pcL == oL.1.pc && some C.pcR == oR.1.pc) with
+                  | none => "the two sides stop at points that are not a cut pair"
+                  | some C =>
+                    let θ := Rel.Gen.pin C cr oL.1 oR.1
+                    let bl := C.regsL.filter fun (q : Reg × Tm) => !eqUnder dec 4 oR.2 (subst θ C.mem (C.base oL.1 oR.1) q.2) (Rel.Gen.get oL.1 q.1)
+                    let br := C.regsR.filter fun (q : Reg × Tm) => !eqUnder dec 4 oR.2 (subst θ C.mem (C.base oL.1 oR.1) q.2) (Rel.Gen.get oR.1 q.1)
+                    let bf := C.facts.filter fun (f : Tm) => dec oR.2 (norm (subst θ C.mem (C.base oL.1 oR.1) f)) != some true
+                    s!"invariant fails: left regs {bl.map (fun (q : Reg × Tm) => q.1.val)}, right regs {br.map (fun (q : Reg × Tm) => q.1.val)}, facts {bf.length}"
+                | _, _ => "one side returns while the other reaches a cut"
+              out := out ++ [s!"{nm}: left end {showPc oL.1.pc}, right end {showPc oR.1.pc}: {what}"]
+  return out
+
+end NoCompiler.A64.Rel

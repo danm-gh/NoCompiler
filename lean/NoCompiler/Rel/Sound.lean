@@ -26,7 +26,7 @@ theorem M_of_not_stores (ρ : Env) (x : Word) : ∀ T : Tm,
     exact M_of_not_stores ρ x m h.2
   | .var _, _ | .hv .., _ | .lit _, _ | .rop .., _ | .rwop .., _ | .uop .., _ | .sh .., _
   | .shw .., _ | .ld .., _ | .b2w _, _ | .blit _, _ | .br .., _ | .bnot _, _ | .mvar _, _
-  | .ite .., _ => by
+  | .ite .., _ | .uf .., _ => by
     simp [base]
 
 theorem byteAt_W (ρ : Env) (M a : Tm) (i : Nat) :
@@ -96,6 +96,9 @@ def Env.cut (ρ : Env) (θ : Nat → Option Tm) (mv : Nat) (Mt : Tm) : Env :=
     w := fun i => match θ i with | some t => t.W ρ | none => ρ.w i
     m := fun j => if j = mv then Mt.M ρ else ρ.m j }
 
+@[simp] theorem Env.cut_u (ρ : Env) (θ : Nat → Option Tm) (mv : Nat) (Mt : Tm) :
+    (ρ.cut θ mv Mt).u = ρ.u := rfl
+
 theorem subst_eval (ρ : Env) {θ : Nat → Option Tm} {mv : Nat} {Mt : Tm}
     (hθ : ∀ i t, θ i = some t → t.isW = true) (hM : Mt.isM = true) :
     ∀ e, (subst θ mv Mt e).eval ρ = e.eval (ρ.cut θ mv Mt) := by
@@ -129,7 +132,7 @@ def regN (s : State) (r : Nat) : Word := if h : r < 32 then s.reg ⟨r, h⟩ els
 /-- The valuation of a unary fact of side `side` at state `u` of the run entered in `s`: `var r`
     is the entry register, `hv side r` the register at `u`. -/
 def uniEnv (side : Bool) (s u : State) : Env :=
-  ⟨regN s, fun b r => if b = side then regN u r else 0, fun _ => s.mem⟩
+  ⟨regN s, fun b r => if b = side then regN u r else 0, fun _ => s.mem, fun _ _ _ _ => 0⟩
 
 theorem uni_eval {side : Bool} {ρ ρ' : Env} (hw : ∀ i, i < 32 → ρ.w i = ρ'.w i)
     (hh : ∀ r, ρ.h side r = ρ'.h side r) : ∀ f, uniOk side f = true → f.eval ρ = f.eval ρ' := by
@@ -314,6 +317,7 @@ theorem disjP_sound {dec : Path → Tm → Option Bool} (hdec : DecSound dec) {P
   obtain ⟨⟨hw, how⟩, hd⟩ := h
   have hconj : ∃ conj ∈ disjLits a b ow w, ∀ l ∈ conj, l.B ρ = true := by
     rcases Bool.or_eq_true_iff.1 hd with hd | hd
+    · exact provesCases_sound hdec _ _ _ hd hP
     · have hb := hdec ρ P _ true (by simpa using hd) hP
       rw [norm_B] at hb
       simp only [disjT, disjLits, List.foldr_cons, List.foldr_nil, orT_B, Tm.B_blit, Bool.or_false,
@@ -321,7 +325,6 @@ theorem disjP_sound {dec : Path → Tm → Option Bool} (hdec : DecSound dec) {P
       rcases hb with hb | hb
       · exact ⟨_, by simp [disjLits], andT_B ρ _ hb⟩
       · exact ⟨_, by simp [disjLits], andT_B ρ _ hb⟩
-    · exact provesCases_sound hdec _ _ _ hd hP
   obtain ⟨conj, hc, hs⟩ := hconj
   intro i hi
   simp only [disjLits, List.mem_cons, List.not_mem_nil, or_false] at hc
@@ -342,7 +345,19 @@ theorem resolveP_eval {dec : Path → Tm → Option Bool} (hdec : DecSound dec) 
   | .st w m b v, a => by
     unfold resolveP
     split
-    · exact nf_eval ..
+    · rename_i k hk
+      split
+      · rename_i h
+        have hab : a.W ρ = b.W ρ + BitVec.ofNat 64 k.toNat := by
+          have := LinW.const?_eval ρ hk; simp [lin_eval] at this; rw [BitVec.ofNat_toNat]; simp; bv_omega
+        rw [resolveP_eval hdec hP op m a]
+        simp only [Tm.eval, Tm.eval_M, Tm.eval_W, Tm.M_st]
+        congr 1; apply loadVal_congr; refine (readLE_writeLE_out _ _ _ _ ?_).symm
+        intro i hi; rw [hab]
+        have : b.W ρ + BitVec.ofNat 64 k.toNat + BitVec.ofNat 64 i - b.W ρ =
+          BitVec.ofNat 64 (k.toNat + i) := by apply BitVec.eq_of_toNat_eq; simp; omega
+        rw [this]; simp; omega
+      · exact nf_eval ..
     · split
       · rename_i _ hd
         rw [resolveP_eval hdec hP op m a]
@@ -352,7 +367,7 @@ theorem resolveP_eval {dec : Path → Tm → Option Bool} (hdec : DecSound dec) 
       · exact nf_eval ..
   | .var _, _ | .hv .., _ | .lit _, _ | .rop .., _ | .rwop .., _ | .uop .., _ | .sh .., _
   | .shw .., _ | .ld .., _ | .b2w _, _ | .blit _, _ | .br .., _ | .bnot _, _ | .mvar _, _
-  | .ite .., _ => by unfold resolveP; exact nf_eval ..
+  | .ite .., _ | .uf .., _ => by unfold resolveP; exact nf_eval ..
 
 theorem and_keep (x c : Word) (h : x &&& ~~~c = 0) : x &&& c = x := by
   apply BitVec.eq_of_getLsbD_eq

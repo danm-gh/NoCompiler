@@ -12,7 +12,7 @@ import NoCompiler.Rel.Arith
 namespace NoCompiler.Rel
 
 /-- The valuation of an entry state: `var r` is register `r`, `mvar 0` the memory. -/
-def entryEnv (s : State) : Env := ⟨regN s, fun _ _ => 0, fun _ => s.mem⟩
+def entryEnv (s : State) : Env := ⟨regN s, fun _ _ => 0, fun _ => s.mem, fun _ _ _ _ => 0⟩
 
 /-- The certificate's entry facts, on the entry state. -/
 def Cert.Pre (X : Cert) (s : State) : Prop := ∀ f ∈ X.pre, f.B (entryEnv s) = true
