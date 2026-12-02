@@ -1,0 +1,15 @@
+# musl 1.2.5 src/misc/a64l.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by scripts/musl-trial-a64/build.sh.
+# Instructions as compiled, unchanged (scripts/musl-trial-a64/verify.sh checks the bytes).
+# Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
+# Predicted (fixed after reading the compiled code, before running the checker): reject (writes the static buffer l64a.s: the static rw rule needs it lent by the signature; then lsr w by 6 per step, a finite disjunction as on RISC-V)
+# Expected now (after running the checker): accept, unlike RISC-V (srliw had no rule there): lsr w0, w0, #6 has the shift rule (y < 2^(32-6k) after k steps), and the static buffer l64a.s is lent by the signature. The first run failed with "unknown variable @l64a_s" in the inv: AArch64 annotations did not see the data symbols; fixed in check.rs (the scope starts from the @sym variables, as on RISC-V).
+#! expect l64a: accept
+#: fn l64a [x]
+#:   in     x0: int(x)
+#:   borrow @l64a_s |-> bytes[7] rw
+#:   out    x0: int
+#:   stack  0
+[at .Lo14]
+#: inv [k, y] x8: int(@l64a_s + k), x0: int(y) where (k = 0 || (k = 1 && 0 <= y < 2^26) || (k = 2 && 0 <= y < 2^20) || (k = 3 && 0 <= y < 2^14) || (k = 4 && 0 <= y < 2^8) || (k = 5 && 0 <= y < 2^2)) decreases 5 - k
+[at .Lo30]
+#: join [k] x8: int(@l64a_s + k) where 0 <= k <= 6

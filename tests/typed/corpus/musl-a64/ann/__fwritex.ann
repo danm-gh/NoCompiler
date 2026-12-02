@@ -1,0 +1,26 @@
+# musl 1.2.5 src/stdio/fwrite.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by scripts/musl-trial-a64/build.sh.
+# Instructions as compiled, unchanged (scripts/musl-trial-a64/verify.sh checks the bytes).
+# Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
+# Predicted (fixed after reading the compiled code, before running the checker): reject profile (f->write is called through a register; as on RISC-V)
+# Expected now (after running the checker): reject profile, as predicted: f->write is called through a register (br/blr of a loaded pointer). The message names a jump table; here the br is an indirect tail call.
+#! expect __fwritex: reject profile
+#: extern fn __towrite [f]
+#:   in     x0: int(f)
+#:   borrow f |-> bytes[232] rw
+#:   where  8 | f
+#:   out    x0: int
+#:   stack  0
+#: extern fn memcpy [d, s, n]
+#:   in     x0: int(d), x1: int(s), x2: u64(n)
+#:   borrow d |-> bytes[n] rw
+#:   borrow s |-> bytes[n] ro
+#:   out    x0: int(d)
+#:   stack  0
+#: fn __fwritex [b, l, f]
+#:   in     x0: int(b), x1: int(l), x2: int(f)
+#:   borrow b |-> bytes[l] ro
+#:   borrow f |-> bytes[232] rw
+#:   where  8 | f
+#:   out    x0: int(r)
+#:   where  0 <= r <= l
+#:   stack  64

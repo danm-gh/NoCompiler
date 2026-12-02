@@ -47,6 +47,10 @@ AArch64 (ARM_LOG.md, profile of 2026-12):
 - Stores (`str`, `strb`, `strh`, `stur…`; the same addresses as loads): inside a `rw`
   capability, when no capability of the function has fields (the memory is not tracked, so a
   field could not be kept). Read-only capabilities reject stores (`mem-bounds`).
+- Pairs through a capability: `ldp`/`stp` of x or w registers (offset, pre-, post-index; not
+  `ldpsw`) whose 2·8 or 2·4 bytes lie inside one held capability (`rw` for `stp`). Each word is
+  an access of its width; `ldp` gives each register an unknown value below 2^64 or 2^32. Pairs of
+  w registers through the stack are not followed (`stack-shape`).
 - Frames (audit A-7): `add`/`sub sp, sp, #imm`, accesses through `sp` (sp must be known 16-byte
   aligned) or any register into the stack `[sp₀ − stack, sp₀)` (`stack K` of the signature), and
   `stp`/`ldp` of x registers there (offset, pre-, post-index). An 8-byte store at a known stack
@@ -66,10 +70,10 @@ AArch64 (ARM_LOG.md, profile of 2026-12):
   taken one; what a callee takes must come from a writable range the caller took.
 - Loops (audit A-9): nested or apart intervals; an `inv` sees the variables of the loops it lies
   inside.
-- Not yet: tokens (`Heap`) and capabilities with fields across calls, indirect calls and jumps,
-  SIMD/FP, system instructions; slot types in `inv` annotations and 4-byte slots (-O0 `int`
-  locals in loops), `csel`/`cset` with known values.
-  These are rejected with the rule that names them (`profile`, `stack-shape`, `mem-bounds`).
+- Not yet: tokens (`Heap`) and capabilities with fields across calls, computed jumps (`br`),
+  SIMD/FP, system instructions (`svc`). These are rejected with the rule that names them
+  (`profile`, `stack-shape`, `mem-bounds`).
+- A file with no instruction (contracts only) can say `#! target aarch64` (or `riscv64`).
 
 ## Files
 

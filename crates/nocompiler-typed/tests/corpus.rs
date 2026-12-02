@@ -176,7 +176,16 @@ fn a64_verdicts(name: &str, src: &str, expects: &[(String, String)]) -> Vec<Stri
                     (None, nocompiler_typed::syntax::FnKind::Unsafe) => "assumed".into(),
                     (None, _) => "external".into(),
                 },
-                None => "missing".into(),
+                // a contract without a body: `extern` is external, `unsafe` assumed
+                None => match prog.sigs.iter().find(|(s, _)| s.name == *f) {
+                    Some((s, _)) if s.kind == nocompiler_typed::syntax::FnKind::Unsafe => {
+                        "assumed".into()
+                    }
+                    Some((s, _)) if s.kind != nocompiler_typed::syntax::FnKind::Safe => {
+                        "external".into()
+                    }
+                    _ => "missing".into(),
+                },
             }
         };
         if got != *want {

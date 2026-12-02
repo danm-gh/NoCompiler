@@ -195,6 +195,23 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
         eprintln!("--prove needs --image and --export-lean");
         return ExitCode::from(2);
     }
+    // a callee declared by signature only must be in the linked image: the proof assumes it
+    // meets its signature at its address
+    if prove && let Some(img) = &image {
+        for f in rep
+            .funcs
+            .iter()
+            .filter(|f| f.kind == crate::syntax::FnKind::Safe && f.error.is_none())
+        {
+            if let Some(c) = f.callees.iter().find(|c| !img.contains_key(c.as_str())) {
+                println!(
+                    "prove: not proved: {} calls {c}, which is not in the image (link the object that defines it)",
+                    f.name
+                );
+                return ExitCode::from(1);
+            }
+        }
+    }
     let stem = std::path::Path::new(file)
         .file_stem()
         .and_then(|s| s.to_str())

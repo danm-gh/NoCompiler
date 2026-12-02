@@ -110,6 +110,15 @@ impl Target {
             "li", "lui", "auipc", "ecall", "slli", "srli", "srai", "andi", "ori", "xori", "call",
             "tail", "jr", "mv",
         ];
+        // an explicit `#! target aarch64` / `#! target riscv64` line (a file with no
+        // instructions, contracts only, has nothing else to go by)
+        for line in src.lines() {
+            match line.trim().strip_prefix("#! target ").map(str::trim) {
+                Some("aarch64") => return Some(Target::Aarch64),
+                Some("riscv64") => return Some(Target::Riscv64),
+                _ => {}
+            }
+        }
         for line in src.lines() {
             let code = line.split("//").next().unwrap_or("");
             let code = match code.find('#') {
