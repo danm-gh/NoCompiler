@@ -401,22 +401,18 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
             eprintln!("{out}: {e}");
             return ExitCode::from(3);
         }
-        if prove
-            && (!rep.ok()
-                || !rep
-                    .funcs
-                    .iter()
-                    .any(|f| f.kind == Some(crate::syntax::FnKind::Safe) && f.error.is_none()))
-        {
-            record_proof(
-                "blocked",
-                Some(
-                    "proof requires an accepted safe function and a passing checker report".into(),
-                ),
-            );
-            println!(
-                "prove: blocked (requires an accepted safe function and a passing checker report)"
-            );
+        // The export contains the accepted functions. A rejected sibling keeps the file's
+        // exit status nonzero, while the ledger can still record evidence for that subset.
+        let blocked = if !rep.global.is_empty() {
+            Some("proof requires a checker report without global errors")
+        } else if !rep.funcs.iter().any(|f| f.export.is_some()) {
+            Some("proof requires at least one accepted safe function")
+        } else {
+            None
+        };
+        if let (true, Some(reason)) = (prove, blocked) {
+            record_proof("blocked", Some(reason.into()));
+            println!("prove: blocked ({reason})");
         } else if prove {
             let partial_fns: Vec<&str> = crate::export::callee_first(proof_program, &rep)
                 .into_iter()

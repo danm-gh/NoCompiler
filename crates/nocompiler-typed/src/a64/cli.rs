@@ -159,8 +159,10 @@ pub(crate) fn check_file(file: &str, src: &str, args: &crate::cli::CheckArgs) ->
         .collect();
     let blocked = if !prove {
         None
-    } else if !rep.ok() || safe_functions.is_empty() {
-        Some("proof requires an accepted safe function and a passing checker report".to_owned())
+    } else if !rep.global.is_empty() {
+        Some("proof requires a checker report without global errors".to_owned())
+    } else if safe_functions.is_empty() {
+        Some("proof requires at least one accepted safe function".to_owned())
     } else {
         safe_functions.iter().find_map(|f| {
             f.callees.iter().find_map(|c| {
