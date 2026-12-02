@@ -2797,6 +2797,41 @@ fn needs(
     }
 }
 
+/// `a ∧ P(y) ∨ ¬a ∧ Q(y)`, with `a` free of `y` and `P`, `Q` on `y` alone: `cset`'s case split
+/// on its result `y`. With `y` dead it says nothing about the other values (`∃y` of it is `a ∨ ¬a`).
+fn split_on(ds: &[Formula], y: Var) -> bool {
+    let parts = |d: &Formula| -> Option<(Vec<Formula>, bool)> {
+        let cs: Vec<Formula> = match d {
+            Formula::And(cs) => cs.clone(),
+            c => vec![c.clone()],
+        };
+        let mut free = Vec::new();
+        let mut on_y = false;
+        for c in cs {
+            let mut vs = BTreeSet::new();
+            c.vars(&mut vs);
+            if !vs.contains(&y) {
+                free.push(c);
+            } else if vs.len() == 1 {
+                on_y = true;
+            } else {
+                return None;
+            }
+        }
+        Some((free, on_y))
+    };
+    let [d1, d2] = ds else {
+        return false;
+    };
+    match (parts(d1), parts(d2)) {
+        (Some((a, true)), Some((b, true))) => match (a.as_slice(), b.as_slice()) {
+            ([x], [Formula::Not(z)]) | ([Formula::Not(z)], [x]) => **z == *x,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// The type at a point without what the rest of the function does not use: registers it
 /// neither reads nor needs to exist, the flags if it does not read them, and the facts not
 /// connected (through shared variables) to the registers it reads, the flags, the
@@ -2841,10 +2876,42 @@ fn forget(t: &Ty, nd: Need, base: &std::collections::BTreeSet<Var>) -> Ty {
         })
         .collect();
     let mut keep = vec![false; t.facts.len()];
+    // a case split on a value nothing uses any more (`cset`'s, after its register is
+    // overwritten): an `or` fact with a variable `y` outside the live ones that no other fact
+    // mentions but for bounds on `y` alone. Dropped with those bounds (a weakening; for
+    // `cset`'s split, `y ≡ 0 or y ≡ 1` under one condition or the other, nothing is lost). Left
+    // in, eight of them in a row cost 2^8 cases at the next entailment (musl memchr).
+    let mut dropped = vec![false; t.facts.len()];
+    // the values the type still holds (a register kept only to exist still holds its value)
+    let mut held = rel.clone();
+    for e in out.regs.values() {
+        held.extend(e.vars());
+    }
+    for (i, p) in t.facts.iter().enumerate() {
+        let Formula::Or(ds) = p else {
+            continue;
+        };
+        let dead = fv[i].iter().find(|y| {
+            !held.contains(y)
+                && fv
+                    .iter()
+                    .enumerate()
+                    .all(|(j, vs)| j == i || !vs.contains(y) || vs.len() == 1)
+                && split_on(ds, **y)
+        });
+        if let Some(y) = dead {
+            dropped[i] = true;
+            for (j, vs) in fv.iter().enumerate() {
+                if vs.len() == 1 && vs.contains(y) {
+                    dropped[j] = true;
+                }
+            }
+        }
+    }
     loop {
         let mut grew = false;
         for (i, vs) in fv.iter().enumerate() {
-            if !keep[i] && (vs.is_empty() || vs.iter().any(|v| rel.contains(v))) {
+            if !keep[i] && !dropped[i] && (vs.is_empty() || vs.iter().any(|v| rel.contains(v))) {
                 keep[i] = true;
                 rel.extend(vs.iter().copied());
                 grew = true;

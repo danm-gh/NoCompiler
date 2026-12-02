@@ -30,7 +30,7 @@ before compiling).
 | strncmp | accept | accept | 5.61 s, 0.8 GB |
 | ffsl | accept | accept | 1.19 s, 0.6 GB |
 | div | accept | accept | 1.21 s, 0.6 GB |
-| memchr | accept | accept | not finished: more than 12 GB (the dead path of 8 unaligned steps is checked, see below) |
+| memchr | accept | accept | 298.7 s, 13.0 GB max RSS (inside the 12 GB cgroup limit; see below) |
 | l64a | reject | accept | 9.77 s, 1.6 GB |
 | _Exit | reject | reject:profile at 0xc | - |
 | __towrite | reject | accept | 2.85 s, 0.7 GB |
@@ -72,15 +72,25 @@ where the bodies need `u64(n)`); they now match (docs/typed/decisions.md, A64-19
 
 Search mode (no certificates) for comparison: small functions 0.5–4 s / 0.6–0.8 GB, strncmp
 23 s / 3.5 GB, l64a 81 s / 12.1 GB, memchr out of memory. With `--certs` memchr's certificates
-are collected, and its points check in 1.5–3.7 GB each except two: point 72 (`cbz x9` at 0x120
-into the join at 0x140) and point 79 (`b` at 0x13c into the join at 0x148) each exceed 12 GB
-alone. The record keeps 58 facts of the eight unrolled steps, including facts on variables no
-longer used, because the Rust `forget` keeps facts connected through shared variables (c, s,
-n); entailing the join's disjunction from them is the cost.
+were collected, and its points checked in 1.5–3.7 GB each except two: point 72 (`cbz x9` at 0x120
+into the join at 0x140) and point 79 (`b` at 0x13c into the join at 0x148) each exceeded 12 GB
+alone. The record kept 58 facts of the eight unrolled steps, including facts on variables no
+longer used, because the Rust `forget` kept facts connected through shared variables (c, s,
+n); entailing the join's disjunction from them was the cost.
 
-For comparison, RISC-V memcpy-x took 653 s / 4.1 GB. memchr here is the open scale case: the
-record keeps the facts of all 8 unrolled alignment steps, and the kernel check of the two edges
-into the joins at 0x140/0x148 exceeds 12 GB each.
+The fix (A64-18): each of the eight steps leaves a `cset` case split, `(n − k ≡ 0 and y ≡ 0) or
+(n − k ≢ 0 and y ≡ 1)`, on a value `y` whose register is overwritten. Its other facts are bounds
+on `y` alone, so the split says nothing about the live values, but kept it costs a factor of 2
+per split in every later entailment (2^8 cases at the joins). `forget` now drops an `or` fact
+with such a dead variable, with the bounds on it, when the split has the shape `a ∧ P(y) or ¬a ∧
+Q(y)` (so `∃y` of it is `a ∨ ¬a`: a split whose condition is the dead value is kept, as the
+exit constraint of `o1_csel`'s `nz` needs). Point 72 went from 8 splits to 1, and memchr
+proves with `--certs` in 298.7 s and 314 s in two runs (GNU time's maximum RSS 13.0 GB, which counts shared pages;
+the run stayed inside the 12 GB cgroup limit).
+
+For comparison, RISC-V memcpy-x took 653 s / 4.1 GB. Before the fix memchr was the open scale
+case: the record kept the facts of all 8 unrolled alignment steps, and the kernel check of the
+two edges into the joins at 0x140/0x148 exceeded 12 GB each.
 
 Since the table was first written: natural loops (bsearch and fwrite now reach their indirect
 calls), and contradictory incoming types no longer weaken a join (a path that cannot be taken;

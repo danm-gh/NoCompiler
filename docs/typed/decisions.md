@@ -527,6 +527,10 @@ firmware binaries, with the same developer experience as RISC-V.
   point. Search mode without certificates on 32 loads took 31.5 s and 6.09 GB. Large functions
   should use `--certs`: one -O0 point (o0_isum, a bound under `ldrsw`, a `cset` disjunction and a
   `tbnz` fact) takes 10.5 GB in search mode and the whole function 1.0 GB with certificates.
+  `forget` also drops a case split (`or` fact) on a dead value whose other facts only bound
+  it: `cset` leaves one per use, and eight in a row in musl memchr made every later entailment
+  split 2^8 ways (two points over 12 GB); with them dropped memchr proves in 298.7 s
+  (docs/typed/musl-trial-a64.md).
 - **A64-19 Extern declarations must match their bodies.** A caller's theorem assumes its
   externals meet their declarations (`Lib.Ok`), so a declaration weaker than the body's real
   behaviour makes the theorem rest on a false hypothesis. The execution tester found one in the
