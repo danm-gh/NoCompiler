@@ -36,7 +36,7 @@ sumv:
 	and	x9, x1, #0xfffffffffffffffe
 	mov	x8, x9
 	mov	x10, x0
-
+	.p2align	4, 0x0, 8
 .LBB0_5:
 	#: inv [m, y] x9: int(y), x8: int(m), x10: int(p + 8y - 8m) where 2 ≤ m ≤ y, 2 | m, y ≤ n, n ≤ y + 1 decreases m
 	ldr	q1, [x10], #16
@@ -51,7 +51,7 @@ sumv:
 	#: join [y] x9: int(y), x8: int where 0 ≤ y < n, n ≤ y + 1
 	sub	x10, x1, x9
 	add	x9, x0, x9, lsl #3
-
+	.p2align	4, 0x0, 8
 .LBB0_8:
 	#: inv [j] x10: int(j), x9: int(p + 8n - 8j), x8: int where 1 ≤ j ≤ n decreases j
 	ldr	x11, [x9], #8
@@ -80,7 +80,7 @@ addv:
 	mov	x10, x8
 	mov	x11, x2
 	mov	x12, x1
-
+	.p2align	4, 0x0, 8
 .LBB1_4:
 	#: inv [m, y] x8: int(y), x10: int(m), x12: int(a + 4y - 4m), x11: int(b + 4y - 4m), x9: int(d + 4y - 4m) where 4 ≤ m ≤ y, 4 | m, y ≤ n, n < y + 4 decreases m
 	ldr	q0, [x12], #16
@@ -98,7 +98,7 @@ addv:
 	add	x8, x0, x11
 	add	x10, x2, x11
 	add	x11, x1, x11
-
+	.p2align	4, 0x0, 8
 .LBB1_7:
 	#: inv [j] x9: int(j), x11: int(a + 4n - 4j), x10: int(b + 4n - 4j), x8: int(d + 4n - 4j) where 1 ≤ j ≤ n decreases j
 	ldr	w12, [x11], #4

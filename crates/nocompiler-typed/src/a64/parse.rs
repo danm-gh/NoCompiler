@@ -701,10 +701,8 @@ fn handle_code(l: &Line, sec: &mut Sec, items: &mut Vec<Item>) -> Result<(), Par
                     .first()
                     .and_then(|s| s.parse().ok())
                     .ok_or_else(|| perr(format!("bad .{name}")))?;
-                if parts.len() > 2 {
-                    return Err(perr(format!(
-                        ".{name} with a maximum skip is not supported"
-                    )));
+                if parts.len() > 3 {
+                    return Err(perr(format!("bad .{name}")));
                 }
                 let al = if name == "balign" {
                     n
@@ -712,19 +710,33 @@ fn handle_code(l: &Line, sec: &mut Sec, items: &mut Vec<Item>) -> Result<(), Par
                     1u64 << n.min(16)
                 };
                 if sec.in_text() {
-                    if parts.get(1).is_some_and(|f| !f.is_empty()) {
+                    // in code the assembler pads with `nop`s whatever the fill (clang writes
+                    // `.p2align 4, 0x0, 8`); with a maximum skip, only if that many bytes suffice
+                    let zero = |f: &str| f.is_empty() || imm(&format!("#{f}")) == Some(0);
+                    if parts.get(1).is_some_and(|f| !zero(f)) {
                         return Err(perr(format!(
-                            ".{name} with a fill value in a code section is not supported"
+                            ".{name} with a nonzero fill value in a code section is not supported"
                         )));
                     }
-                    // the assembler pads code with `nop`s; they run
+                    let max: Option<u64> = match parts.get(2) {
+                        Some(m) => Some(
+                            m.parse()
+                                .map_err(|_| perr(format!("bad maximum skip in .{name}")))?,
+                        ),
+                        None => None,
+                    };
                     let a = sec.text_addr.entry(sec.name.clone()).or_insert(0);
-                    while al > 4 && *a % al != 0 {
-                        items.push(Item::Ins(PIns {
-                            ins: Ins::Nop,
-                            line: l.no,
-                        }));
-                        *a += 4;
+                    let pad = if al > 4 { (al - *a % al) % al } else { 0 };
+                    if max.is_some_and(|m| pad > m) {
+                        // the assembler skips the alignment
+                    } else {
+                        while al > 4 && *a % al != 0 {
+                            items.push(Item::Ins(PIns {
+                                ins: Ins::Nop,
+                                line: l.no,
+                            }));
+                            *a += 4;
+                        }
                     }
                 } else {
                     let fill = match parts.get(1) {
@@ -1888,7 +1900,11 @@ mod tests {
         ));
         assert!(matches!(
             parse_ins("ldp q2, q3, [x8, #-16]").unwrap(),
-            Ins::SimdMem { load: true, bytes: 16, .. }
+            Ins::SimdMem {
+                load: true,
+                bytes: 16,
+                ..
+            }
         ));
         assert!(matches!(
             parse_ins("ld1 { v0.4s }, [x0]").unwrap(),

@@ -635,8 +635,8 @@ Rust:
     条件が消えた。比較 (fcmp/fccmp) 以外はフラグを変えないことを各構成子で証明し (`FlK`, `*_flk`)、規則を
     「比較のときだけ忘れる」にした。
   - コーパス: o3_neon_loops (sumv: ldr q の後置インデックスと add v.2d と addp/fmov、addv: 2 つのロードと str q、
-    スカラーの残り)。Lean の証明 67 秒 / 2.4 GB。neg_neon_short、neg_neon_v9。`.p2align 4, 0x0, 8` (最大スキップつき) は
-    パーサが読まないので取り除いた (残る課題)。exec 試験 (a64_exec) も通る。
+    スカラーの残り)。Lean の証明 67 秒 / 2.4 GB。neg_neon_short、neg_neon_v9。`.p2align 4, 0x0, 8` (最大スキップつき) をパーサが読むようにした
+    (コードでは nop で埋め、必要なバイト数が最大スキップ以下のときだけ。llvm-mc の出力で確かめた)。exec 試験 (a64_exec) も通る。
 
 ### 3.0 監査メモ (`.kiro/arm-audit-vs-riscv.md`) の事実確認 (2026-12-01)
 
