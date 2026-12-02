@@ -11,10 +11,12 @@
 //! fields) means the checker or a rule is wrong. It cannot show there is no hole; it can find
 //! one.
 //!
-//! Callees: a function of the image runs for real (an `extern` callee whose body is another
-//! file of the same corpus directory is linked in, as scripts/musl-trial-a64/prove.sh does);
-//! one without a body is placed at an unused address and modelled by its contract (checks of
-//! what the caller provides, then the callee's effects as the signature allows them).
+//! Callees: a function of the image runs for real. One without a body (an `extern` or
+//! body-less `unsafe` signature) is placed at an unused address and modelled by its contract:
+//! checks of what the caller provides, then the callee's effects as the signature allows them
+//! (what the caller's theorem assumes, `Lib.Ok`). `a64_extern_bodies_meet_their_declarations`
+//! instead links the body another corpus file has (as scripts/musl-trial-a64/prove.sh does),
+//! which checks the declarations, not the checker.
 //!
 //! Needs clang, ld.lld and lake with the Lean project built; prints SKIPPED without them.
 

@@ -8,6 +8,19 @@
 
 (担当の 4 項目は全部済。新しい指示が無ければ、support-arm の取り込みと既存テストの再実行だけ。)
 
+## 再開の手順
+
+- 作業ツリー `/home/ec2-user/work/exec-wt` (ブランチ `a64-exec`)。`git merge support-arm` で相手の変更を取り込む。
+- ドライバ: `(cd lean && lake build a64exec)` (`lean/.lake/build/bin/a64exec`。プロトコルは `lean/A64Exec.lean` の冒頭)。
+- テスト (lean/lake は `systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0` で包む):
+  - `cargo test --release -p nocompiler-typed --test a64_exec` (D-21、並列 4 で約 110 s。`NC_A64_EXEC_RUNS=N` で回数、
+    `NC_A64_EXEC_ONLY=stem` で 1 ファイル、`NC_A64_EXEC_TIMES=1` で時間、`NC_A64_EXEC_TRACE=file` でドライバへの命令を記録、
+    `-- --ignored` で拒否関数の調査 `a64_rejected_functions_survey`)
+  - `cargo test --release -p nocompiler-typed --test a64_decode` (補足 2 (d)、約 5 s。`NC_A64_DECODE_ALL=1` で全部表示)
+  - `(cd lean && lake build TypedTests.A64Adequacy)` (B-13)、`scripts/arm64/upstream-step/check.sh [上流のチェックアウト]`
+- 全体の確認 (2026-12-02): `cargo test --release -p nocompiler-typed` 全 green (MemoryMax=12G、a64_lean 214 s を含む)、
+  `lake build` (既定ターゲット) 成功。
+
 ## 補足 5 (a) Core への載せ替えの棚卸し (2026-12-02、a64-exec @ 7b38e0a、読み取りのみ)
 
 規模: Core 367 行 / 定理 21。A64 は信頼基盤 (Machine, Spec, Sem) 297 行、Check 1126 行、Sound 6263 行 / 定理 315
@@ -130,8 +143,8 @@ ecall (RISC-V のみ)、フラグ (A64 のみ)。
   - `a64_decoders_agree_on_field_variants`: 各コーパス語の下位 24 ビットを 1〜4 ビット反転した 8918 語。LLVM の逆アセンブラ
     (`llvm-mc --disassemble`、上流が扱う拡張 +v8.4a,+crc,+lse,+rcpc,+neon,+aes,+sha2 を有効) を有効/無効の判定に使う。
     上流と LLVM が両方読める語で意味が食い違うものは 0 (8069 語が一致、テストはこれを要求)。
-    上流: LLVM は読むが上流は読まない 111 語、上流だけ読む 2 語 (下の「見つけた問題」3、4)。
-    nocompiler-arch: 8161 語一致、食い違いは「見つけた問題」5。
+    上流: LLVM は読むが上流は読まない 111 語、上流だけ読む 2 語 (下の「見つけた問題」2、3)。
+    nocompiler-arch: 8161 語一致、食い違いは「見つけた問題」4。
   - 所要 5 秒。
 
 - 2026-12-02: **B-13 適合性** (`lean/NoCompiler/A64/Adequacy.lean`、`lean/TypedTests/A64Adequacy.lean`、
@@ -195,9 +208,7 @@ ecall (RISC-V のみ)、フラグ (A64 のみ)。
    宣言と定義の照合 (`safe link` の AArch64 版、D-20 の残り) があれば機械的に見つかる。
    support-arm 50a2852 を取り込んだ後も同じ (__stpncpy は受理されるようになったが、署名は `stack 16` のまま)。
 
-2. (欠番。番号は再現手順の参照用に固定)
-
-3. **上流の `decode` は、アーキテクチャ上は有効な一部の符号化を読まない** (健全性には影響なし: 読めない語には
+2. **上流の `decode` は、アーキテクチャ上は有効な一部の符号化を読まない** (健全性には影響なし: 読めない語には
    `A64.Step` が無いので、その語を含むコードの定理が出ないだけ)。`a64_decoders_agree_on_field_variants` の
    「LLVM decodes, upstream does not」111 語の内訳:
    - 論理即値の非正規形 (例 `12209e28` = `and w8, w17, #0xff00ff` で immr の上位ビットが立つ): ARM ARM の
@@ -211,7 +222,7 @@ ecall (RISC-V のみ)、フラグ (A64 のみ)。
    clang/LLVM はどれも出さないので、コーパスでは起きない。手書きや別のアセンブラの出力では起きうる。
    再現: `NC_A64_DECODE_ALL=1 cargo test --release -p nocompiler-typed --test a64_decode variants -- --nocapture`。
 
-4. **上流の `decode` が未割り当ての AdvSIMD 符号化を読む** (2 語、健全性には影響なし: SIMD は `A64.access` が
+3. **上流の `decode` が未割り当ての AdvSIMD 符号化を読む** (2 語、健全性には影響なし: SIMD は `A64.access` が
    none で `A64.Step` が無い)。`6f00fc90` (modified immediate で op=1、cmode=1111、o2=1) を
    `simdImmShift true true 0x0 0x0 0x1f …`、`6f10ed00` (shift by immediate の opcode 11101) を
    `simdImmShift true true 0x2 0x0 0x1d …` と読む。LLVM は (+fullfp16 でも) 無効な符号化とする。A-11 (SIMD の既定規則)
@@ -219,7 +230,7 @@ ecall (RISC-V のみ)、フラグ (A64 のみ)。
    再現: `printf 'decode 6f00fc90\nquit\n' | lean/.lake/build/bin/a64exec`、
    `printf '0x90 0xfc 0x00 0x6f\n' | llvm-mc --disassemble -triple=aarch64 -mattr=+v8.4a,+neon,+fullfp16`。
 
-5. **nocompiler-arch の aarch64 デコーダ** (信頼基盤ではない。`nocompiler-ir` の lifter や逆アセンブル表示が使う):
+4. **nocompiler-arch の aarch64 デコーダ** (信頼基盤ではない。`nocompiler-ir` の lifter や逆アセンブル表示が使う):
    - 未割り当て/UNDEFINED の符号化を読む: `extr w…` で imms ≥ 32 (例 `1389e5ac` を `extr w12, w13, w9, #57`)、
      ロード/ストアで bit 21 = 1 の後置/前置インデックス (例 `38601408` を `ldrb w8, [x0], #1`)、`csel`/`csinc` で
      bit 11 = 1 (例 `1a81080a`)、sf=1 の `crc32w` (`9ad34b34`)。どれも LLVM は無効、上流も読まない。
@@ -227,4 +238,4 @@ ecall (RISC-V のみ)、フラグ (A64 のみ)。
      綴りを受けない。バイトのレジスタ索引の S=1 を `uxtw` と書き `#0` を落とす (`3860590b`)。
    - 読めない有効な語: `pacda`、`ldrab`、`ucvtf` (固定小数点のベクタ) の 4 語。
    (`addg`/`subg`/`smax` 即値などは LLVM 15 で該当拡張を有効にしていないための差で、不一致ではない。)
-   再現は 3 と同じコマンド (`arch:` の行)。
+   再現は 2 と同じコマンド (`arch:` の行)。
