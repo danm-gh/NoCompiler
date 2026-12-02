@@ -42,6 +42,8 @@ pub struct Ty {
     pub flags: Option<Flags>,
     /// The stack: the 8-byte word at `sp₀ + c` has the type (the Lean `Ty.slots`).
     pub slots: BTreeMap<i64, Lin>,
+    /// The 4-byte words: the one at `sp₀ + c` is the type modulo 2^32 (the Lean `Ty.slots4`).
+    pub slots4: BTreeMap<i64, Lin>,
 }
 
 /// The registers whose entry values are kept: x30, then x19 to x29 and sp (the Lean
@@ -186,7 +188,8 @@ impl Ty {
             .map(|fl| lin_max(&fl.a).max(lin_max(&fl.b)))
             .unwrap_or(0);
         let sl = self.slots.values().map(lin_max).max().unwrap_or(0);
-        r.max(f).max(g).max(sl)
+        let sl4 = self.slots4.values().map(lin_max).max().unwrap_or(0);
+        r.max(f).max(g).max(sl).max(sl4)
     }
 }
 
@@ -683,7 +686,8 @@ impl Ck<'_> {
                     let mut s2 = s1;
                     if in_stack {
                         let v = self.read(&s_orig, *rt);
-                        s2.slots = self.slots_after(s, &ea, *bytes as i64, v);
+                        s2.slots = self.slots_after(s, &ea, *bytes as i64, v.clone());
+                        s2.slots4 = self.slots4_after(s, &ea, *bytes as i64, v);
                     }
                     return Ok(Some(vec![(next, s2)]));
                 }
@@ -695,6 +699,29 @@ impl Ck<'_> {
                     && let Some(v) = s.slots.get(&c).cloned()
                 {
                     return Ok(Some(vec![(next, self.write(&s1, *rt, v, line)?)]));
+                }
+                // a 4-byte slot: zero-extended (`ldr w`) or sign-extended (`ldrsw`)
+                if in_stack
+                    && *bytes == 4
+                    && let Some(c) = self.off_of(&ea)
+                    && let Some(v) = s.slots4.get(&c).cloned()
+                {
+                    let x = self.fresh_at(s);
+                    if *signed {
+                        let vx = Lin::var(x);
+                        let mut t = self.write(&s1, *rt, vx.clone(), line)?;
+                        let m = 1i128 << 32;
+                        t.facts.splice(
+                            0..0,
+                            [
+                                Formula::Ge(vx.add_const(m / 2).unwrap()),
+                                Formula::lt(&vx, &Lin::konst(m / 2)).unwrap(),
+                                Formula::Dvd(m, v.sub(&vx).unwrap_or_default()),
+                            ],
+                        );
+                        return Ok(Some(vec![(next, t)]));
+                    }
+                    return Ok(Some(vec![(next, self.write32(&s1, *rt, x, &v, line)?)]));
                 }
                 let x = self.fresh_at(s);
                 let bound = if *signed {
@@ -831,6 +858,7 @@ impl Ck<'_> {
                         None => s.clone(),
                     };
                     t.slots = sl2;
+                    t.slots4 = self.slots4_after(s, &ea, 16, None);
                     vec![(next, t)]
                 } else {
                     if rt1 == rt2 {
@@ -1234,6 +1262,25 @@ impl Ck<'_> {
             .and_then(|c| i64::try_from(c).ok())
     }
 
+    /// The 4-byte slots after a store of `n` bytes of `v` at `e` (the Lean `slots4After`).
+    fn slots4_after(&self, s: &Ty, e: &Lin, n: i64, v: Option<Lin>) -> BTreeMap<i64, Lin> {
+        let Some(c) = self.off_of(e) else {
+            return BTreeMap::new();
+        };
+        let mut kept: BTreeMap<i64, Lin> = s
+            .slots4
+            .iter()
+            .filter(|(p, _)| **p + 4 <= c || c + n <= **p)
+            .map(|(p, e)| (*p, e.clone()))
+            .collect();
+        if let Some(v) = v
+            && n == 4
+        {
+            kept.insert(c, v);
+        }
+        kept
+    }
+
     /// The slots after a store of `n` bytes of `v` at `e` (the Lean `slotsAfter`).
     fn slots_after(&self, s: &Ty, e: &Lin, n: i64, v: Option<Lin>) -> BTreeMap<i64, Lin> {
         let Some(c) = self.off_of(e) else {
@@ -1483,6 +1530,12 @@ impl Ck<'_> {
             .filter(|(p, _)| c <= **p)
             .map(|(p, e)| (*p, e.clone()))
             .collect();
+        t.slots4 = s
+            .slots4
+            .iter()
+            .filter(|(p, _)| c <= **p)
+            .map(|(p, e)| (*p, e.clone()))
+            .collect();
         Ok(t)
     }
 
@@ -1528,6 +1581,11 @@ impl Ck<'_> {
                 .slots
                 .iter()
                 .find_map(|(c, e2)| (e2.as_var() == Some(*y)).then(|| s.slots.get(c)).flatten())
+                .or_else(|| {
+                    t.slots4.iter().find_map(|(c, e2)| {
+                        (e2.as_var() == Some(*y)).then(|| s.slots4.get(c)).flatten()
+                    })
+                })
             {
                 th.insert(*y, e.clone());
             }
@@ -1605,6 +1663,24 @@ impl Ck<'_> {
                 }
             }
         }
+        for (c, e2) in &t.slots4 {
+            let e2t = e2.subst_all(th).ok_or("overflow")?;
+            let ok = match s.slots4.get(c) {
+                Some(e1) => {
+                    e1 == &e2t
+                        || e1
+                            .sub(&e2t)
+                            .is_some_and(|d| self.ent(s, &Formula::Dvd(1i128 << 32, d)))
+                }
+                None => false,
+            };
+            if !ok {
+                return Err(format!(
+                    "the 4-byte stack word at sp₀{c:+} is not {}",
+                    self.show(&e2t)
+                ));
+            }
+        }
         if let Some(fl2) = &t.flags {
             let ok = match &s.flags {
                 Some(fl) => {
@@ -1655,11 +1731,18 @@ fn join(tys: &[Ty], names: &mut Names) -> Ty {
         .filter(|(c, e)| tys[1..].iter().all(|t| t.slots.get(c) == Some(e)))
         .map(|(c, e)| (*c, e.clone()))
         .collect();
+    let slots4 = first
+        .slots4
+        .iter()
+        .filter(|(c, e)| tys[1..].iter().all(|t| t.slots4.get(c) == Some(e)))
+        .map(|(c, e)| (*c, e.clone()))
+        .collect();
     Ty {
         regs,
         facts,
         flags,
         slots,
+        slots4,
     }
 }
 
@@ -1688,7 +1771,7 @@ fn annot_one(
 }
 
 /// An annotation's type, its measure, and its stack slots by their offset from the point's sp.
-type AnnotTy = (Ty, Option<Lin>, Vec<(i64, Lin)>);
+type AnnotTy = (Ty, Option<Lin>, Vec<(i64, u8, Lin)>);
 
 /// An annotation's type, and its stack slots by their offset from the point's sp.
 fn annot_ty(
@@ -1715,10 +1798,10 @@ fn annot_ty(
         }
     }
     let mut slots = Vec::new();
-    for (c, rt) in &inv.slots {
+    for (c, w, rt) in &inv.slots {
         let c = i64::try_from(*c).map_err(|_| "slot offset out of range".to_string())?;
         if let Some((l, fs)) = annot_one(rt, &sc)? {
-            slots.push((c, l));
+            slots.push((c, *w, l));
             t.facts.extend(fs);
         }
     }
@@ -1883,6 +1966,15 @@ fn inherit(f: &Func, t: &Ty, typed: u32, span: Option<(usize, usize)>, incoming:
                 .any(|(o, n)| (*c as i128) < o + n && *o < (*c as i128) + 8);
             if !hit && incoming[1..].iter().all(|s| s.slots.get(c) == Some(e)) {
                 out.slots.insert(*c, e.clone());
+                vars.extend(e.vars());
+            }
+        }
+        for (c, e) in &first.slots4 {
+            let hit = stored
+                .iter()
+                .any(|(o, n)| (*c as i128) < o + n && *o < (*c as i128) + 4);
+            if !hit && incoming[1..].iter().all(|s| s.slots4.get(c) == Some(e)) {
+                out.slots4.insert(*c, e.clone());
                 vars.extend(e.vars());
             }
         }
@@ -2136,6 +2228,10 @@ fn forget(t: &Ty, nd: Need, base: &std::collections::BTreeSet<Var>) -> Ty {
         rel.extend(e.vars());
     }
     out.slots = t.slots.clone();
+    for e in t.slots4.values() {
+        rel.extend(e.vars());
+    }
+    out.slots4 = t.slots4.clone();
     if nd.flags
         && let Some(fl) = &t.flags
     {
@@ -2314,7 +2410,7 @@ fn check_body(
     // annotations, in the order of the code (an enclosing loop's head comes first)
     let mut ann: BTreeMap<usize, Annotated> = BTreeMap::new();
     let mut bound_names: BTreeMap<usize, Vec<(String, Var)>> = BTreeMap::new();
-    let mut ann_slots: BTreeMap<usize, Vec<(i64, Lin)>> = BTreeMap::new();
+    let mut ann_slots: BTreeMap<usize, Vec<(i64, u8, Lin)>> = BTreeMap::new();
     for (ix, (inv, line)) in &f.invs {
         let mut sc = scope.clone();
         for (h, last) in &spans {
@@ -2521,8 +2617,12 @@ fn check_body(
                         "a slot type needs sp at a known offset from the entry sp here",
                     );
                 };
-                for (c, e) in sl {
-                    a.0.slots.insert(d + c, e.clone());
+                for (c, w, e) in sl {
+                    if *w == 4 {
+                        a.0.slots4.insert(d + c, e.clone());
+                    } else {
+                        a.0.slots.insert(d + c, e.clone());
+                    }
                 }
             }
         }

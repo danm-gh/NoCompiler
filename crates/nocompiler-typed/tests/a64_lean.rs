@@ -63,22 +63,27 @@ fn a64_corpus_proves() {
             failures.push(format!("{stem}: assemble or link failed"));
             continue;
         }
-        let out = Command::new(&bin)
-            .arg("check")
+        // `#! prove certs`: a function whose kernel search alone needs more than a few GB
+        // (-O0 code with many facts) is proved by the certificate path
+        let certs = src.lines().any(|l| l.trim() == "#! prove certs");
+        let mut cmd = Command::new(&bin);
+        cmd.arg("check")
             .arg(&f)
             .arg("--image")
             .arg(&elf)
             .arg("--export-lean")
             .arg(tmp.path().join(format!("{stem}.lean")))
-            .arg("--prove")
-            .arg("--lean-dir")
-            .arg(&lean)
-            .output()
-            .unwrap();
+            .arg("--prove");
+        if certs {
+            cmd.arg("--certs");
+        }
+        let out = cmd.arg("--lean-dir").arg(&lean).output().unwrap();
         let text = String::from_utf8_lossy(&out.stdout);
         let n = text
             .lines()
-            .filter(|l| l.starts_with("prove: NoCompiler.A64"))
+            .filter(|l| {
+                l.starts_with("prove: NoCompiler.A64") || (certs && l.starts_with("prove: meets_"))
+            })
             .count();
         if !out.status.success() || n == 0 {
             failures.push(format!("{stem}: {}", text.trim()));

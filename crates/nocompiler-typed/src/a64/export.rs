@@ -38,8 +38,18 @@ fn lean_ty(t: &Ty) -> String {
             .collect();
         format!(", slots := [{}]", v.join(", "))
     };
+    let slots4 = if t.slots4.is_empty() {
+        String::new()
+    } else {
+        let v: Vec<String> = t
+            .slots4
+            .iter()
+            .map(|(c, e)| format!("({c}, {})", lean_lin(e)))
+            .collect();
+        format!(", slots4 := [{}]", v.join(", "))
+    };
     format!(
-        "{{ regs := [{}], facts := [{}]{flags}{slots} }}",
+        "{{ regs := [{}], facts := [{}]{flags}{slots}{slots4} }}",
         regs.join(", "),
         facts.join(", ")
     )
@@ -203,7 +213,10 @@ pub fn to_lean(
     );
     let _ = writeln!(s, "namespace {module}");
     let _ = writeln!(s, "open NoCompiler NoCompiler.A64");
-    let _ = writeln!(s, "open NoCompiler.Typed (Sig TokEnv)\n");
+    let _ = writeln!(
+        s,
+        "open NoCompiler.Typed (Sig TokEnv rangeAll_succ rangeAll_zero)\n"
+    );
     let fns: Vec<&FnResult> = rep
         .funcs
         .iter()
@@ -267,10 +280,30 @@ pub fn to_lean(
         }
         for f in &fns {
             let id = ident(&f.name);
+            // one kernel check per point, then the function's (each point's search is its own
+            // declaration: a whole-function `decide` of a large -O0 function needs > 12 GB)
+            let size = f.types.len();
             let _ = writeln!(
                 s,
-                "set_option maxRecDepth 100000 in\ntheorem chk_{id} : fn_{id}.check code = true := by decide +kernel\n"
+                "set_option maxRecDepth 100000 in\ntheorem chk_{id}_s : (fn_{id}.structOk && fn_{id}.edge none fn_{id}.initTy 0) = true := by\n  decide +kernel\n"
             );
+            for k in 0..size {
+                let _ = writeln!(
+                    s,
+                    "set_option maxRecDepth 100000 in\ntheorem chk_{id}_{k} : fn_{id}.instr code {k} = true := by decide +kernel\n"
+                );
+            }
+            let mut body = format!(
+                "set_option maxRecDepth 100000 in\ntheorem chk_{id} : fn_{id}.check code = true :=\n  Fn.check_of_parts_n _ (n := {size}) rfl chk_{id}_s "
+            );
+            for _ in 0..size {
+                body.push_str("(rangeAll_succ ");
+            }
+            let _ = write!(body, "(rangeAll_zero (fn_{id}.instr code))");
+            for k in 0..size {
+                let _ = write!(body, " chk_{id}_{k})");
+            }
+            let _ = writeln!(s, "{body}\n");
             let partial = f.sig.as_ref().is_some_and(|g| g.partial);
             if f.callees.is_empty() && partial {
                 let _ = writeln!(

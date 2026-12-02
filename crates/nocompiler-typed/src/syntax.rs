@@ -300,8 +300,9 @@ pub struct SInv {
     pub is_loop: bool,
     pub vars: Vec<String>,
     pub regs: Vec<SRegTy>,
-    /// `[sp + c]: τ` (AArch64): the 8-byte stack word at the point's `sp` plus `c`.
-    pub slots: Vec<(i128, SRegTy)>,
+    /// `[sp + c]: τ` (AArch64): the 8-byte stack word at the point's `sp` plus `c`;
+    /// `[sp + c, 4]: τ` the 4-byte one (its value modulo 2^32).
+    pub slots: Vec<(i128, u8, SRegTy)>,
     pub wher: Vec<SFormula>,
     pub decreases: Option<SLin>,
 }
@@ -851,16 +852,30 @@ impl<'a> P<'a> {
                             _ => return Err(format!("expected a number, found {}", p.here())),
                         }
                     }
+                    let mut width = 8u8;
+                    if p.eat_p(",") {
+                        match p.peek() {
+                            Some(Tok::Num(4)) => width = 4,
+                            Some(Tok::Num(8)) => {}
+                            _ => {
+                                return Err(format!(
+                                    "expected a slot width 4 or 8, found {}",
+                                    p.here()
+                                ));
+                            }
+                        }
+                        p.i += 1;
+                    }
                     p.expect_p("]")?;
                     let t = p.ty_after(crate::isa::Reg(0))?;
-                    Ok((Some(off), t))
+                    Ok((Some((off, width)), t))
                 } else {
                     Ok((None, p.regty()?))
                 }
             })?;
             for (off, t) in items {
                 match off {
-                    Some(c) => inv.slots.push((c, t)),
+                    Some((c, w)) => inv.slots.push((c, w, t)),
                     None => inv.regs.push(t),
                 }
             }
