@@ -1,6 +1,7 @@
 //! The `nocompiler` command line. Verification: `safe` (memory safety of typed RISC-V
 //! assembly, crates/nocompiler-typed), `equiv` (equivalence of two functions,
-//! crates/nocompiler-rel) and `verify` (both, proved in Lean 4). And the binary analysis
+//! crates/nocompiler-rel), `verify` (both, proved in Lean 4) and `compile` (source in, run by
+//! the sibling `cargo-nocompiler`). And the binary analysis
 //! toolkit: `info`, `funcs`, `disasm`, `decompile`, `diff`, `xrefs`, `repl`, ...
 //!
 //! A thin client: it parses arguments, calls the libraries, and prints. Every
@@ -55,7 +56,8 @@ mod exit {
     about = "nocompiler: memory safety and equivalence of RISC-V machine code, proved in Lean 4 (safe, equiv, verify); and a binary analysis toolkit",
     long_about = "Verification: `safe` checks typed RISC-V assembly for memory safety, `equiv` \
                   checks or proves two functions equivalent, `verify` proves a rewrite safe and \
-                  equivalent in Lean 4 (docs/typed/).\n\n\
+                  equivalent in Lean 4 (docs/typed/). `compile` builds C, C++ or Rust source \
+                  for RV64 and type-checks it (docs/typed/frontend.md).\n\n\
                   The binary analysis toolkit (docs/toolkit/): load a binary, recover functions, \
                   disassemble, decompile and diff, and report what was found and why. \
                   Nothing the toolkit computes is an input to a proof.\n\n\

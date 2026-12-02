@@ -1,9 +1,78 @@
 # Frontend features
 
-Details of `cargo nocompiler check` and `check-c` beyond the
+Details of `nocompiler compile` beyond the
 [Rust integration guide](../../examples/rust-typed/README.md). Every candidate the
-frontend generates is validated by both checkers; the decisions cited are in
+frontend generates is validated by the checkers; the decisions cited are in
 [decisions.md](decisions.md).
+
+## One command for source code
+
+```sh
+nocompiler compile foo.c --function foo [--function bar ...] [-o out/] [--prove]
+nocompiler compile foo.cpp --function foo -o out/
+nocompiler compile --bin my_app --function my_app::foo [--manifest-path Cargo.toml] -o out/
+```
+
+`compile` builds the source for RV64 (`riscv64`; `--target riscv64` is accepted, no other
+target yet), generates the annotations, and type-checks the linked code with the checker of
+`nocompiler safe check`. `--prove` adds the Lean kernel proof. The input kind comes from the
+arguments: a `.c` file is C, a `.cpp`, `.cc` or `.cxx` file is C++ (several files are linked
+into one LLVM module), and `--bin` or `--manifest-path` selects a Cargo project. Anything else,
+or files together with a Cargo project, is a usage error that lists the accepted forms. A flag
+of the other input kind (`--profile` for a C file, `-I` for Rust) is a usage error too.
+`safe check`, `equiv` and `verify` take machine code (assembly or ELF) as before.
+
+`-o DIR` (or `--artifacts DIR`; default `nocompiler-out/` next to the first source file or the
+`Cargo.toml`) receives:
+
+| File | Content |
+| --- | --- |
+| `verified.elf` | the linked RV64 ELF the checker read |
+| `annotated.s` | the annotated assembly the checker read; `nocompiler safe check DIR/annotated.s --image DIR/verified.elf` checks it again |
+| `report.json` | per-function results, assumptions and the build record; `kernel_proof_requested` says whether `--prove` was given |
+| `contracts.s`, `contracts.json`, `entry-contracts.json` | the generated contracts and the provenance of each condition |
+| `ledger.json` | the checker's ledger |
+| `Proof.lean`, `Proof.lean.certs.lean` | with `--prove`: the Lean record and the proof module |
+
+The directory also holds the compiler's intermediate files (`clang.ll`, `clang.s`,
+`rustc.s`, Cargo's `target/`, ...). An existing directory must be empty or an earlier output
+of `compile` (marked by a `.nocompiler-compile` file); its contents are replaced, so a run
+never mixes with an earlier one. Any other directory is refused.
+
+Stdout has the per-function lines of `safe check` (`f: checked (...)`,
+`f: REJECTED FILE:LINE: [rule] ...`), with a Rust function under the path given to
+`--function` instead of its linker symbol, then `f: not checked [STATUS] (REASON)` for each
+requested function that did not reach the checker (`unsupported`, `entry_contract_mismatch`,
+...). With `--prove` the `prove:` line of the kernel check follows. The artifact directory is
+printed on stderr. Exit codes: 0 every requested function checked (with `--prove`: `proved`,
+or `proved_assuming` with `--allow-assumptions`); 1 a function was rejected, not checked or
+not proved; 2 bad usage; 3 bad input (an unreadable source, a failed build, a checker run
+without a verdict). Every flag of the former `check` and `check-c` keeps its name; `-o`,
+`--prove`, `--target` and the positional `FILE` are new.
+
+`cargo nocompiler check ...` remains the Cargo spelling of
+`nocompiler compile --bin ... --prove`, with its former output (an `Artifacts:` line and a
+`path: proved` line per function) and a fresh `--artifacts` directory. `cargo nocompiler
+check-c` works the same way for now and prints a deprecation line pointing to
+`nocompiler compile FILE.c`.
+
+Where the implementation lives (decided 2026-12-02):
+
+- `nocompiler compile ARGS` runs `cargo-nocompiler compile ARGS`, found next to the
+  `nocompiler` executable, else at `$NOCOMPILER_FRONTEND`, else on `PATH`. The command line
+  and the implementation are defined once, in `crates/cargo-nocompiler`, and shared with
+  `check` and `check-c`. Linking the frontend into `nocompiler` as a library (or a new crate)
+  was the alternative; it would make the published, cross-platform `nocompiler-cli` depend on
+  the frontend and its dependencies (`syn`, `libloading`, ...) for a command that needs the
+  pinned nightly Rust, clang and `llvm-tools` anyway, which the release does not ship. The
+  sibling binary keeps one copy of the logic and leaves the release as it is; it is also how
+  the frontend already runs the checker.
+- `cargo nocompiler check` keeps proving, unlike `compile`'s default: scripts, the benchmarks
+  and users read exit 0 and `"status": "proved"` as a proof, and the alias must not weaken
+  that silently.
+- The checker is `--checker`, else `$NOCOMPILER_TYPED`, else `nocompiler-typed` next to the
+  frontend, else `nocompiler safe` when only `nocompiler` is next to it (the same command
+  line and library). `nocompiler` and `cargo-nocompiler` are then enough.
 
 ## Integer arguments
 
@@ -105,7 +174,7 @@ header fields it lends. Run `scripts/clang-typed-trial/check-inband.sh` for the
 corpus proofs and a C example (decision I43).
 
 The frontend builds freestanding RV64IMA/LP64 code with `-mcmodel=medany`.
-Repeat `--source` to link several translation units into one LLVM module.
+Give several source files to link several translation units into one LLVM module.
 Callees defined in it with a supported register ABI are checked with the
 selection. `--link FILE` adds an object or archive to the image, and
 `--extern-contracts FILE` assumes contracts for functions outside the checked

@@ -17,7 +17,7 @@ NoCompiler is a typed RISC-V assembly language for statically verifying memory s
 - **Functional equivalence:** Verifies machine-code transformations using type invariants and relational reasoning.
 - **Composable verification:** Checked, manually proved, and trusted functions share a unified contract system.
 - **Standard toolchain compatibility:** Supports standard RISC-V assemblers and the LP64 calling convention.
-- **Verifiable compilation target:** Auto-generates typed RISC-V assembly from supported Rust and C/C++ functions.
+- **Verifiable compilation target:** Auto-generates typed RISC-V assembly from supported Rust and C/C++ functions (`nocompiler compile`).
 
 The grammar is in [docs/typed/syntax.md](docs/typed/syntax.md). Our work-in-progress papers cover [memory safety](https://nocompiler.dev/paper/nocompiler-memory-paper.pdf) and [functional equivalence & AI-driven binary optimization](https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf).
 
@@ -84,6 +84,15 @@ export PATH="$PWD/target/release:$PATH"
 nocompiler safe check examples/typed/sum.s # Rust checker for memory safety verification (fast, unverified)
 nocompiler safe prove examples/typed/sum.s # Lean checker for memory safety verification (formally verified)
 nocompiler safe link A.s B.s
+
+########## From Source Code (RV64) ######################
+# Build C, C++ or Rust for RV64, generate the annotations and type-check the linked code;
+# --prove adds the Lean proof. Needs the frontend (cargo build --release -p cargo-nocompiler)
+# and the toolchain in examples/rust-typed/README.md. Output: out/verified.elf,
+# out/annotated.s (re-check with `nocompiler safe check`), out/report.json.
+nocompiler compile examples/sum.c --function sum -o out/
+nocompiler compile --manifest-path examples/rust-typed/fixtures/word_ops/Cargo.toml \
+    --bin word_ops --function word_ops::read_word -o out/ --prove
 
 ########## Functional Equivalence Verification ##########
 # NoCompiler provides a formally verified relational checker for

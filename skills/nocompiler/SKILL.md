@@ -1,6 +1,6 @@
 ---
 name: nocompiler
-description: Write, check, and prove NoCompiler Typed Assembly for RV64 and AArch64, and prove optimized RV64 functions equivalent to their originals. Use for function contracts, memory capabilities, loop invariants, Rust-generated annotations, Lean 4 verification of linked ELF code, and checking that a rewrite (by a compiler, superoptimizer, LLM, or by hand) computes the same as the original machine code.
+description: Write, check, and prove NoCompiler Typed Assembly for RV64 and AArch64, and prove optimized RV64 functions equivalent to their originals. Use for function contracts, memory capabilities, loop invariants, annotations generated from Rust, C and C++ source (`nocompiler compile`), Lean 4 verification of linked ELF code, and checking that a rewrite (by a compiler, superoptimizer, LLM, or by hand) computes the same as the original machine code.
 ---
 
 # NoCompiler
@@ -92,11 +92,17 @@ limit (`--timeout`). Read
 [the relational checker guide](../../docs/typed/relational.md) for the
 certificate format, lemmas, preconditions and examples (`examples/rel/`).
 
-## Generate annotations for Rust
+## Generate annotations for Rust, C and C++
 
-Use `cargo-nocompiler check` for the supported Rust-to-RV64 pipeline. It
-generates annotations from compiler and machine-code information and checks
-them against the final linked ELF. Follow the
+Use `nocompiler compile` for the supported source-to-RV64 pipeline:
+`nocompiler compile foo.c --function foo -o out/` for C (`.cpp`, `.cc`, `.cxx` for
+C++), `nocompiler compile --bin my_app --function my_app::foo -o out/` for a Cargo
+project. It builds the code, generates annotations from compiler and machine-code
+information and type-checks them against the final linked ELF; add `--prove` for the
+Lean kernel proof. The output directory holds `verified.elf`, the `annotated.s` the
+checker read (`nocompiler safe check out/annotated.s --image out/verified.elf` checks
+it again) and `report.json`. `cargo nocompiler check` is the Cargo spelling of
+`compile --bin ... --prove`. Follow the
 [Rust integration guide](../../examples/rust-typed/README.md) for the pinned
 toolchain, function selectors, and proof artifacts. Treat MIR and LLVM facts as
 annotation candidates. Check public entry conditions and any external

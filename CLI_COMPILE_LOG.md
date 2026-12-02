@@ -32,6 +32,48 @@ worktree `/home/ec2-user/work/compile-wt`. Build with
   `nocompiler` next to the frontend, run `nocompiler safe check ...` (the same command line, the
   same library). So `nocompiler` + `cargo-nocompiler` is enough for `compile`.
 
+- **D4 Output directory.** `-o DIR` (alias `--artifacts DIR`, the old name, kept) may exist
+  only if empty or marked by `.nocompiler-compile` from an earlier `compile`; then its contents
+  are replaced. Reason: a reused directory must not mix stale `Proof.lean`/ledger files with a
+  new run, and Cargo's `target/` inside it must not skip the capturing rustc wrapper (a fresh
+  Cargo build would not rerun it and write no capture files). An unmarked non-empty directory
+  is refused (exit 2) so user files are never deleted. Default: `nocompiler-out/` next to the
+  first source or the `Cargo.toml` (added to `.gitignore`). The legacy aliases keep their
+  semantics (`--artifacts` must not exist; default a temp dir).
+- **D5 Stdout.** `compile` prints the checker's stdout of the final attempt (the LLVM-result
+  fallback can run the checker twice; only the last verdicts are printed), with a Rust
+  function's linker symbol replaced by the requested path at the start of a line, then
+  `NAME: not checked [STATUS] (REASON)` for requested functions that never reached the checker.
+  `Artifacts: DIR` goes to stderr. The aliases print what they printed before.
+- **D6 Exit codes.** 0 all checked (with `--prove`: proved, or `proved_assuming` with
+  `--allow-assumptions`); 1 rejected / not checked / not proved (as `safe check`: 1 when a
+  function is rejected); 2 usage (clap errors, input kind, flags of the other kind, refused
+  `-o`, missing frontend binary); 3 bad input (missing source or manifest, build failure, any
+  frontend error, checker run without a verdict). The aliases keep 0/1/2.
+- **D7 No flag renamed.** Every `check`/`check-c` flag keeps its name; `--source` is kept
+  beside the positional FILE. New: FILE, `-o/--output`, `--prove`, `--target riscv64` (only
+  value; clap rejects others with exit 2). `--bin`'s `required` and `--source`'s `required`
+  are lifted for `compile` with `mut_arg`, so the flag definitions exist once.
+- **D8 Benchmark.** `benchmarks/c/measure.py` now runs `cargo-nocompiler compile --prove -o`
+  instead of the deprecated `check-c` (same report). The trial scripts under
+  `scripts/clang-typed-trial/` keep calling `check-c`: they are the alias's regression tests.
+- Lean: the first baseline `check-c` run (before the brief's wrapper was in mind) ran one small
+  Lean proof outside `systemd-run`; every later Lean run is inside
+  `systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0`, one at a time.
+
 ## Done
+
+- `cargo-nocompiler`: `compile` (module `compile.rs`), `Mode {prove, compile}` threaded
+  through `run`; checker lookup with the `nocompiler safe` fallback; check-c deprecation line;
+  docs on the shared flags.
+- `nocompiler compile`: forwards to `cargo-nocompiler compile` (`$NOCOMPILER_FRONTEND`,
+  sibling, `PATH`).
+- Tests: unit tests in `compile.rs` (input kind, `-o` rules, flags of the other kind),
+  `crates/cargo-nocompiler/tests/cli.rs` (deprecation line, exit codes, help),
+  `crates/nocompiler-cli/tests/compile.rs` (listing, forwarding args/exit code, missing
+  frontend), `scripts/compile/check-compile.sh` end to end (in the smoke set and the CI path
+  filter).
+- Docs: README, docs/typed/frontend.md ("One command for source code", with the decisions),
+  examples/rust-typed/README.md, skills/nocompiler/SKILL.md, docs/toolkit/MANUAL.md.
 
 ## Next steps

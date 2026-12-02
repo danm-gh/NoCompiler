@@ -1,8 +1,9 @@
 # nocompiler
 
 This is the command reference for the binary analysis toolkit commands of `nocompiler`.
-The verification commands (`nocompiler safe`, `equiv`, `verify`) are described in
-[docs/typed/](../typed/). Nothing the toolkit computes is an input to a guarantee.
+The verification commands (`nocompiler safe`, `equiv`, `verify`, and `compile` for C,
+C++ and Rust source) are described in [docs/typed/](../typed/)
+([frontend.md](../typed/frontend.md) for `compile`). Nothing the toolkit computes is an input to a guarantee.
 
 Reverse engineering from the command line. Load a binary, recover its
 functions, disassemble them, decompile them, and ask questions about what is
