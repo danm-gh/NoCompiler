@@ -1940,7 +1940,10 @@ mod tests {
                 .unwrap_or_else(|| panic!("{text} does not decode"));
             let printed = nocompiler_arch::aarch64::format(
                 &back,
-                nocompiler_arch::aarch64::text::Style { objdump: false },
+                nocompiler_arch::aarch64::text::Style {
+                    objdump: false,
+                    ..Default::default()
+                },
             );
             assert_eq!(&printed, text, "{text}");
         }

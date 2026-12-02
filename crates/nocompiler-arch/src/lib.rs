@@ -41,7 +41,13 @@ pub fn decode(arch: &Arch, bytes: &[u8], addr: Addr) -> Option<Insn> {
 /// Render an instruction the way the architecture's usual disassembler does.
 pub fn format(arch: &Arch, i: &Insn, objdump: bool) -> String {
     match arch {
-        Arch::AArch64 => aarch64::format(i, aarch64::text::Style { objdump }),
+        Arch::AArch64 => aarch64::format(
+            i,
+            aarch64::text::Style {
+                objdump,
+                ..Default::default()
+            },
+        ),
         Arch::X86_64 | Arch::X86 => x86::format(i, x86::Style::default()),
         Arch::Arm | Arch::Thumb => arm::format(i),
         Arch::Sleigh(_) => sleigh::format(i),

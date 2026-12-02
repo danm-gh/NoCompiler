@@ -2,8 +2,10 @@
 
 Command reference for the binary analysis toolkit commands of `nocompiler`. The verification
 commands (`nocompiler safe`, `equiv`, `verify`, and `compile` for C, C++ and Rust source) are in
-[docs/typed/](../typed/) ([frontend.md](../typed/frontend.md) for `compile`). Nothing the
-toolkit computes is an input to a guarantee.
+[docs/typed/](../typed/) ([frontend.md](../typed/frontend.md) for `compile`;
+[skeleton.md](../typed/skeleton.md) for `safe skeleton`, `safe annotate` and `safe verify-text`,
+which turn a compiled function into checkable text). Nothing the toolkit computes is an input to
+a guarantee.
 
 Most analysis commands take `--json` (`nocompiler <command> --help` says which); `completions`,
 `ui` and `project new/add/import/dashboard` do not. Exit codes: `0` ok; `1` nothing found;

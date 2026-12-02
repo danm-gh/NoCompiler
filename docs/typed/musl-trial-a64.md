@@ -1,9 +1,11 @@
 # musl 1.2.5 on AArch64: trial (WIP)
 
 The AArch64 counterpart of the RISC-V musl trial. Scripts: `scripts/musl-trial-a64/`
-(`build.sh` pins the source and flags, `skeleton.sh` makes the re-assemblable skeleton,
-`annotate.sh` adds the annotations (both shell and awk, no Python), `verify.sh` ties each
-annotated file to the compiled bytes, `prove.sh` proves the accepted functions in Lean, each in
+(`build.sh` pins the source and flags; `skeletons.sh` makes the re-assemblable skeletons with
+`nocompiler safe skeleton`; `verify.sh` checks each annotated file against the compiled object
+with `nocompiler safe verify-text --ann` (the file is the skeleton annotated by
+`nocompiler safe annotate`, with the object's bytes, relocations and data; see
+[skeleton.md](skeleton.md)); `prove.sh` proves the accepted functions in Lean, each in
 its own 12 GB memory scope). Files and `expected.tsv`:
 `tests/typed/corpus/musl-a64/`.
 

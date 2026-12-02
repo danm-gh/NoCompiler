@@ -377,6 +377,7 @@ dependencies = [
  "nocompiler-frontend",
  "nocompiler-ir",
  "nocompiler-rel",
+ "nocompiler-rv",
  "nocompiler-typed",
  "nocompiler-types",
  "serde",

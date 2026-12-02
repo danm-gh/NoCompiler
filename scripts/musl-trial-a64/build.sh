@@ -2,7 +2,7 @@
 # Build the AArch64 musl trial functions from pinned musl 1.2.5 source with pinned flags
 # (the AArch64 counterpart of scripts/musl-trial/build.sh).
 # Usage: build.sh [OUT]   (default OUT=/tmp/musl-trial-a64-build; MUSL_SRC = musl-1.2.5 tree)
-# Writes OUT/<name>.o, OUT/<name>.dis, OUT/<name>.text, OUT/<name>.err on compile failure.
+# Writes OUT/<name>.o, OUT/<name>.text, OUT/<name>.err on compile failure.
 # Never commit OUT. musl's own src/string/aarch64/*.S are not used: the trial checks the C.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -29,12 +29,11 @@ echo "$CC $ARCHF $CFLAGS -c" > "$OUT/FLAGS"
 
 grep -v '^#' "$HERE/functions.txt" | while read -r name src sym extra; do
   [ -n "$name" ] || continue
-  rm -f "$OUT/$name".{o,dis,text,err}
+  rm -f "$OUT/$name".{o,text,err}
   if ! $CC $ARCHF $CFLAGS $extra $INC -c -o "$OUT/$name.o" "$MUSL/src/$src" 2> "$OUT/$name.err"; then
     echo "$name: COMPILE FAILED (see $OUT/$name.err)"; continue
   fi
   rm -f "$OUT/$name.err"
-  llvm-objdump -d -r "$OUT/$name.o" > "$OUT/$name.dis"
   llvm-objcopy -O binary --only-section=".text.$sym" "$OUT/$name.o" "$OUT/$name.text"
   echo "$name: $(stat -c %s "$OUT/$name.text") bytes, sha256 $(sha256sum < "$OUT/$name.text" | cut -c1-16)"
 done

@@ -15,6 +15,13 @@ pub struct Style {
     /// Print branch targets as bare hex with no `0x`, which is what objdump
     /// does. Off, they print as `0x...` for a reader.
     pub objdump: bool,
+    /// Spell the instruction the way LLVM (`llvm-objdump`, `llvm-mc`) does
+    /// rather than GNU objdump: arithmetic immediates in signed decimal
+    /// (`#94`, `mov w8, #-1`), `hs`/`lo` for the carry conditions, and
+    /// `// =N` after an immediate shifted by `lsl #12`. Logical immediates
+    /// stay hex, as LLVM prints them. `nocompiler safe skeleton` uses it so
+    /// its text matches what clang users read.
+    pub llvm: bool,
 }
 
 /// Render a register.
@@ -114,6 +121,9 @@ fn operand(out: &mut String, op: &Operand, style: Style) {
                 let _ = write!(out, " #{n}");
             }
         }
+        Operand::Imm(v) if style.llvm => {
+            let _ = write!(out, "#{v}");
+        }
         Operand::Imm(v) => imm(out, *v),
         Operand::UImm(v) => {
             let _ = write!(out, "#{v:#x}");
@@ -156,6 +166,7 @@ fn operand(out: &mut String, op: &Operand, style: Style) {
             }
         }
         Operand::Mem(m) => mem(out, *m, style),
+        Operand::Cond(c) if style.llvm => out.push_str(llvm_cond(cond_name(*c))),
         Operand::Cond(c) => out.push_str(cond_name(*c)),
         Operand::Sys(v) => out.push_str(&super::sysreg_name(*v)),
     }
@@ -174,13 +185,49 @@ fn fp_text(bits: u64) -> String {
     }
 }
 
+/// LLVM's names for the carry conditions (`cs` = `hs`, `cc` = `lo`).
+fn llvm_cond(name: &'static str) -> &'static str {
+    match name {
+        "cs" => "hs",
+        "cc" => "lo",
+        "b.cs" => "b.hs",
+        "b.cc" => "b.lo",
+        other => other,
+    }
+}
+
 /// Render a whole instruction as `mnemonic\toperands`.
 pub fn format(i: &Insn, style: Style) -> String {
     let mut out = String::with_capacity(32);
-    out.push_str(i.mnemonic);
-    for (n, op) in i.operands().iter().enumerate() {
+    out.push_str(if style.llvm {
+        llvm_cond(i.mnemonic)
+    } else {
+        i.mnemonic
+    });
+    let ops = i.operands();
+    for (n, op) in ops.iter().enumerate() {
         out.push_str(if n == 0 { "\t" } else { ", " });
-        operand(&mut out, op, style);
+        match op {
+            // LLVM reads a `mov` immediate at the register's width, signed.
+            Operand::Imm(_) | Operand::UImm(_) if style.llvm && i.mnemonic == "mov" => {
+                let v = match op {
+                    Operand::Imm(v) => *v,
+                    Operand::UImm(v) => *v as i64,
+                    _ => unreachable!(),
+                };
+                let narrow = matches!(ops.first(), Some(Operand::Reg(r)) if r.width == Width::W32);
+                let v = if narrow { v as i32 as i64 } else { v };
+                let _ = write!(out, "#{v}");
+            }
+            _ => operand(&mut out, op, style),
+        }
+    }
+    // An immediate shifted by 12 gets its value as a comment.
+    if style.llvm
+        && let [.., Operand::Imm(v), Operand::ShiftOp(sh, 12)] = ops
+        && sh.as_str() == "lsl"
+    {
+        let _ = write!(out, " // ={}", v << 12);
     }
     out
 }
@@ -245,7 +292,16 @@ mod tests {
     fn objdump_style_drops_the_hex_prefix_on_targets() {
         let mut i = Insn::new(Addr(0x1000), 4, "b", Flow::Branch(Addr(0x2000)));
         i.push(Operand::Addr(Addr(0x2000)));
-        assert_eq!(format(&i, Style { objdump: true }), "b\t2000");
+        assert_eq!(
+            format(
+                &i,
+                Style {
+                    objdump: true,
+                    ..Style::default()
+                }
+            ),
+            "b\t2000"
+        );
         assert_eq!(format(&i, Style::default()), "b\t0x2000");
     }
 }

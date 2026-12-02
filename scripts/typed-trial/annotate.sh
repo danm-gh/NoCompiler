@@ -10,6 +10,6 @@ B=${1:-/mnt/scratch/$USER/typed-trial-build}
 for a in examples/typed/ann/*.ann; do
   f=$(basename "$a" .ann)
   sed -E 's/^(\.?[A-Za-z_0-9.$]+:)[[:space:]]+#.*$/\1/' "$B/$f.s" > "$B/$f.skel.s"
-  python3 -I scripts/musl-trial/annotate.py "$B/$f.skel.s" "$a" > "examples/typed/$f.s"
+  "${NOCOMPILER:-target/release/nocompiler}" safe annotate "$B/$f.skel.s" "$a" -o "examples/typed/$f.s"
 done
 echo "annotated: $(ls examples/typed/ann/*.ann | wc -l) files"

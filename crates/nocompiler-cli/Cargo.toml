@@ -36,6 +36,7 @@ nocompiler-decomp = { workspace = true }
 nocompiler-api = { workspace = true }
 nocompiler-typed = { workspace = true }
 nocompiler-rel = { workspace = true }
+nocompiler-rv = { workspace = true }
 nocompiler-frontend = { workspace = true }
 clap = { workspace = true }
 memmap2 = { workspace = true }

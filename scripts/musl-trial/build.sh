@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the musl trial functions from pinned musl 1.2.5 source with pinned flags.
 # Usage: build.sh [OUT]   (default OUT=/mnt/scratch/ec2-user/musl-trial-build)
-# Writes OUT/<name>.o, OUT/<name>.dis (disassembly with encodings), OUT/<name>.text (raw .text
+# Writes OUT/<name>.o, OUT/<name>.text (raw .text
 # bytes of the function's section), OUT/<name>.err on compile failure. Never commit OUT.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -30,12 +30,11 @@ echo "$CC $ARCHF $CFLAGS -c" > "$OUT/FLAGS"
 
 grep -v '^#' "$HERE/functions.txt" | while read -r name src sym extra; do
   [ -n "$name" ] || continue
-  rm -f "$OUT/$name".{o,dis,text,err}
+  rm -f "$OUT/$name".{o,text,err}
   if ! $CC $ARCHF $CFLAGS $extra $INC -c -o "$OUT/$name.o" "$MUSL/src/$src" 2> "$OUT/$name.err"; then
     echo "$name: COMPILE FAILED (see $OUT/$name.err)"; continue
   fi
   rm -f "$OUT/$name.err"
-  llvm-objdump -d -r -M no-aliases --mattr=+m,+zba,+zbb "$OUT/$name.o" > "$OUT/$name.dis"
   llvm-objcopy -O binary --only-section=".text.$sym" "$OUT/$name.o" "$OUT/$name.text"
   echo "$name: $(stat -c %s "$OUT/$name.text") bytes, sha256 $(sha256sum < "$OUT/$name.text" | cut -c1-16)"
 done

@@ -185,7 +185,13 @@ fn check(path: &Path) -> Tally {
                 .push(l.text.split('\t').next().unwrap_or("?").to_string());
             continue;
         };
-        let got = aarch64::format(&insn, aarch64::Style { objdump: true });
+        let got = aarch64::format(
+            &insn,
+            aarch64::Style {
+                objdump: true,
+                ..Default::default()
+            },
+        );
         if got == want || is_relocated_branch(path, &insn) {
             t.matched += 1;
         } else {

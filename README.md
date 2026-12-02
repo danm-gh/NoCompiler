@@ -92,6 +92,9 @@ nocompiler compile --manifest-path examples/rust-typed/fixtures/word_ops/Cargo.t
 nocompiler safe check examples/typed/sum.s # Rust checker for memory safety verification (fast, unverified)
 nocompiler safe prove examples/typed/sum.s # Lean checker for memory safety verification (formally verified)
 nocompiler safe link A.s B.s
+# A compiled function as checkable text, tied to the object's bytes (docs/typed/skeleton.md)
+nocompiler safe skeleton foo.o --function foo -o foo.s    # then add #: lines (safe annotate)
+nocompiler safe verify-text foo.s foo.o
 
 ########## Functional Equivalence Verification ##########
 # NoCompiler provides a formally verified relational checker for

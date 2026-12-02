@@ -45,7 +45,13 @@ fn aarch64_decodes_anything_without_panicking() {
             assert_eq!(i.len, 4, "{w:08x} decoded as {} bytes", i.len);
             // Formatting must not panic either; it is the other half of the
             // decoder's surface.
-            let _ = aarch64::format(&i, aarch64::Style { objdump: true });
+            let _ = aarch64::format(
+                &i,
+                aarch64::Style {
+                    objdump: true,
+                    ..Default::default()
+                },
+            );
         }
         n += 1;
     }

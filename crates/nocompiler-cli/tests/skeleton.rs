@@ -1,0 +1,314 @@
+//! `nocompiler safe skeleton | annotate | verify-text` on small objects of both instruction
+//! sets, compiled here by clang (the tests print SKIPPED without it), and the negative cases:
+//! an edited instruction, a wrong relocation, a wrong encoding comment, a line that is
+//! neither skeleton nor annotation, a label the skeleton lacks. The musl corpora are checked by
+//! scripts/musl-trial/verify.sh and scripts/musl-trial-a64/verify.sh.
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+const SOURCE: &str = r#"
+static const unsigned char table[8] = {3, 1, 4, 1, 5, 9, 2, 6};
+static unsigned long counter;
+unsigned long helper(unsigned long);
+unsigned long f(const unsigned long *p, unsigned long n) {
+    unsigned long s = 0;
+    for (unsigned long i = 0; i < n; i++)
+        s += p[i] * table[i & 7];
+    counter += s;
+    return helper(s) + counter;
+}
+"#;
+
+fn have_clang() -> bool {
+    Command::new("clang")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+fn nc(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_nocompiler"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn text(o: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    )
+}
+
+struct Case {
+    dir: PathBuf,
+    comment: &'static str,
+}
+
+impl Drop for Case {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Case {
+    fn path(&self, name: &str) -> String {
+        self.dir.join(name).to_str().unwrap().to_owned()
+    }
+    fn obj(&self) -> String {
+        self.path("f.o")
+    }
+    /// Write `text` to `name` and run verify-text on it.
+    fn verify(&self, name: &str, text: &str, extra: &[&str]) -> Output {
+        std::fs::write(self.dir.join(name), text).unwrap();
+        let file = self.path(name);
+        let obj = self.obj();
+        let mut args = vec!["safe", "verify-text", file.as_str(), obj.as_str()];
+        args.extend(extra);
+        nc(&args)
+    }
+}
+
+fn compile(isa: &str, tag: &str) -> Option<Case> {
+    if !have_clang() {
+        eprintln!("SKIPPED: no clang");
+        return None;
+    }
+    let dir = std::env::temp_dir().join(format!(
+        "nocompiler-skeleton-{isa}-{tag}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("f.c"), SOURCE).unwrap();
+    let flags: &[&str] = match isa {
+        "riscv64" => &[
+            "--target=riscv64-linux-musl",
+            "-march=rv64im_zba_zbb",
+            "-mabi=lp64",
+            "-mno-relax",
+            "-mcmodel=medany",
+            "-msmall-data-limit=0",
+        ],
+        _ => &["--target=aarch64-linux-musl", "-mgeneral-regs-only"],
+    };
+    let out = Command::new("clang")
+        .args(flags)
+        .args(["-O2", "-ffreestanding", "-fno-pic", "-fno-jump-tables"])
+        .args(["-ffunction-sections", "-fdata-sections", "-c"])
+        .arg(dir.join("f.c"))
+        .arg("-o")
+        .arg(dir.join("f.o"))
+        .output()
+        .unwrap();
+    if !out.status.success() {
+        eprintln!("SKIPPED: clang cannot build for {isa}: {}", text(&out));
+        return None;
+    }
+    Some(Case {
+        dir,
+        comment: if isa == "riscv64" { "#" } else { "//" },
+    })
+}
+
+fn skeleton(c: &Case) -> String {
+    let obj = c.obj();
+    let out = nc(&["safe", "skeleton", &obj, "--function", "f"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// The instruction line whose comment is the first one containing `needle` in its text.
+fn line_with<'a>(skel: &'a str, needle: &str) -> &'a str {
+    skel.lines()
+        .find(|l| {
+            l.starts_with('\t')
+                && l.contains(needle)
+                && !l.contains(".section")
+                && (needle.contains("helper") || !(l.contains(":lo12:") || l.contains("%pcrel")))
+        })
+        .unwrap_or_else(|| panic!("no line with {needle} in\n{skel}"))
+}
+
+fn round_trip(isa: &str) {
+    let Some(c) = compile(isa, "round") else {
+        return;
+    };
+    let skel = skeleton(&c);
+    // ties to the binary, symbols, labels and the copied data
+    assert!(skel.contains(&format!("{} 0: ", c.comment)), "{skel}");
+    assert!(skel.contains("helper"), "{skel}");
+    assert!(skel.contains("table") || skel.contains(".rodata"), "{skel}");
+    let out = c.verify("skel.s", &skel, &["--function", "f"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(
+        text(&out).contains("f: text matches the object"),
+        "{}",
+        text(&out)
+    );
+    // -o and the default --function (the first .globl)
+    let (obj, s2) = (c.obj(), c.path("skel2.s"));
+    assert_eq!(
+        nc(&["safe", "skeleton", &obj, "--function", "f", "-o", &s2])
+            .status
+            .code(),
+        Some(0)
+    );
+    assert_eq!(std::fs::read_to_string(&s2).unwrap(), skel);
+    assert_eq!(c.verify("skel2.s", &skel, &[]).status.code(), Some(0));
+    // a wrong --target is a usage error
+    let other = if isa == "riscv64" {
+        "aarch64"
+    } else {
+        "riscv64"
+    };
+    let out = nc(&[
+        "safe",
+        "skeleton",
+        &obj,
+        "--function",
+        "f",
+        "--target",
+        other,
+    ]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    // annotate: header and a block after the function's label
+    let spec = "# header comment\n#: fn f [p, n]\n\n[at f]\n#: a note\n";
+    std::fs::write(c.dir.join("f.ann"), spec).unwrap();
+    let (sk, ann, annotated) = (c.path("skel.s"), c.path("f.ann"), c.path("f.s"));
+    let out = nc(&["safe", "annotate", &sk, &ann, "-o", &annotated]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let a = std::fs::read_to_string(&annotated).unwrap();
+    assert!(
+        a.starts_with("# header comment\n#: fn f [p, n]\n\t.section"),
+        "{a}"
+    );
+    assert!(a.contains("\nf:\n\t#: a note\n"), "{a}");
+    let out = c.verify("f.s", &a, &["--ann", &ann]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert_eq!(c.verify("f.s", &a, &[]).status.code(), Some(0));
+    // the file differs from the spec's result
+    let out = c.verify(
+        "f.s",
+        &a.replace("#: a note", "#: another note"),
+        &["--ann", &ann],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("[text-skeleton]"), "{}", text(&out));
+    // a label the skeleton lacks
+    std::fs::write(c.dir.join("bad.ann"), "[at .Lnowhere]\n#: x\n").unwrap();
+    let bad = c.path("bad.ann");
+    let out = nc(&["safe", "annotate", &sk, &bad]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out));
+    assert!(
+        text(&out).contains("bad.ann:1: [spec] label .Lnowhere is not in the skeleton"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn riscv64_round_trip_and_annotate() {
+    round_trip("riscv64");
+}
+
+#[test]
+fn aarch64_round_trip_and_annotate() {
+    round_trip("aarch64");
+}
+
+fn negatives(isa: &str, edit_from: &str, edit_to: &str, call: &str) {
+    let Some(c) = compile(isa, "neg") else { return };
+    let skel = skeleton(&c);
+    let check = |name: &str, text_: String, rule: &str| {
+        let out = c.verify(name, &text_, &[]);
+        assert_eq!(out.status.code(), Some(1), "{name}: {}", text(&out));
+        let t = text(&out);
+        assert!(t.contains(&format!("[{rule}]")), "{name}: {t}");
+        assert!(t.contains("f: TEXT DIFFERS"), "{name}: {t}");
+    };
+    // an edited instruction: the bytes differ (and the line is no longer the skeleton's)
+    let line = line_with(&skel, edit_from);
+    let edited = skel.replacen(line, &line.replacen(edit_from, edit_to, 1), 1);
+    check("edited.s", edited.clone(), "text-bytes");
+    check("edited.s", edited, "text-skeleton");
+    // a call to another symbol: a wrong relocation
+    let line = line_with(&skel, call);
+    let wrong = skel.replacen(line, &line.replacen("helper", "other", 1), 1);
+    check("reloc.s", wrong, "text-reloc");
+    // an encoding comment that is not the object's word
+    let line = line_with(&skel, &format!("{} 0: ", c.comment));
+    let (head, word) = line.rsplit_once(' ').unwrap();
+    let flipped = format!(
+        "{head} {}",
+        if word == "00000000" {
+            "ffffffff"
+        } else {
+            "00000000"
+        }
+    );
+    check(
+        "comment.s",
+        skel.replacen(line, &flipped, 1),
+        "text-encoding",
+    );
+    // a line that is neither the skeleton's nor an annotation
+    check(
+        "extra.s",
+        skel.replacen("f:\n", "f:\n\t.p2align 2\n", 1),
+        "text-skeleton",
+    );
+    // a missing label: the file does not assemble
+    let label = skel
+        .lines()
+        .find(|l| l.starts_with(".L") && l.ends_with(':') && !l.starts_with(".Lpcrel"))
+        .expect("a branch label");
+    check(
+        "label.s",
+        skel.replacen(&format!("{label}\n"), "", 1),
+        "text-assemble",
+    );
+}
+
+#[test]
+fn riscv64_negatives() {
+    negatives("riscv64", "addi\t", "xori\t", "call\thelper");
+}
+
+#[test]
+fn aarch64_negatives() {
+    negatives("aarch64", "add\t", "sub\t", "\tbl\thelper");
+}
+
+#[test]
+fn bad_inputs_exit_3() {
+    let dir = std::env::temp_dir().join(format!("nocompiler-skeleton-bad-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let not_elf = dir.join("x.o");
+    std::fs::write(&not_elf, "not an object").unwrap();
+    let p = not_elf.to_str().unwrap();
+    let out = nc(&["safe", "skeleton", p, "--function", "f"]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out));
+    assert!(text(&out).contains("not an ELF file"));
+    let out = nc(&["safe", "skeleton", "/nonexistent.o", "--function", "f"]);
+    assert_eq!(out.status.code(), Some(3));
+    let out = nc(&["safe", "skeleton", p]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn missing_symbol_is_bad_input() {
+    let Some(c) = compile("riscv64", "missing") else {
+        return;
+    };
+    let obj = c.obj();
+    let out = nc(&["safe", "skeleton", &obj, "--function", "nosuch"]);
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out));
+    assert!(
+        text(&out).contains("no defined symbol `nosuch`"),
+        "{}",
+        text(&out)
+    );
+}

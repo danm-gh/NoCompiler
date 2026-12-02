@@ -26,6 +26,7 @@ mod progress;
 mod projects;
 mod repl;
 mod shell;
+mod skeleton;
 mod work;
 
 use std::path::PathBuf;
@@ -111,7 +112,9 @@ pub struct Common {
 #[derive(Subcommand)]
 pub enum Command {
     /// Memory safety of typed RISC-V assembly (the type checker): `safe check FILE.s`,
-    /// `safe link FILE.s...`, `safe prove FILE.s[:fn,...]` for kernel-checked Lean theorems.
+    /// `safe link FILE.s...`, `safe prove FILE.s[:fn,...]` for kernel-checked Lean theorems;
+    /// compiled code as checkable text: `safe skeleton OBJ.o --function SYM`, `safe annotate
+    /// SKELETON.s SPEC`, `safe verify-text FILE.s OBJ.o`.
     #[command(disable_help_flag = true)]
     Safe {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
@@ -738,7 +741,12 @@ fn main() -> ExitCode {
         Command::Safe { args } if args.first().is_some_and(|a| a == "prove") => {
             return nocompiler_rel::kernel::main(&args[1..]);
         }
-        Command::Safe { args } => return nocompiler_typed::cli::run(args.clone()),
+        Command::Safe { args } => {
+            if let Some(code) = skeleton::cli::run(args) {
+                return ExitCode::from(code);
+            }
+            return nocompiler_typed::cli::run(args.clone());
+        }
         Command::Equiv { args } => return nocompiler_rel::cli::run(args.clone()),
         Command::Compile { args } => return ExitCode::from(compile(args)),
         Command::Verify { args } => {

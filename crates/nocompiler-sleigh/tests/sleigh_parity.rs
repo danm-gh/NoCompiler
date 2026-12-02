@@ -763,7 +763,10 @@ fn aarch64_agrees_with_the_hand_written_decoder() {
                     let ours = s.text(&spec);
                     let theirs = nocompiler_arch::aarch64::format(
                         &h,
-                        nocompiler_arch::aarch64::text::Style { objdump: true },
+                        nocompiler_arch::aarch64::text::Style {
+                            objdump: true,
+                            ..Default::default()
+                        },
                     );
                     if agree(&ours, &theirs) {
                         both += 1;
@@ -779,7 +782,10 @@ fn aarch64_agrees_with_the_hand_written_decoder() {
                             s.text(&spec),
                             nocompiler_arch::aarch64::format(
                                 &h,
-                                nocompiler_arch::aarch64::text::Style { objdump: true }
+                                nocompiler_arch::aarch64::text::Style {
+                                    objdump: true,
+                                    ..Default::default()
+                                }
                             ),
                             line.text
                         ));
