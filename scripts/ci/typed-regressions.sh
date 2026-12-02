@@ -9,7 +9,8 @@
 # -s I/M run shard I of M: the scripts are split into M sets of about equal time,
 #        using the durations in scripts/ci/typed-regression-seconds.txt (60 s if absent).
 # -o DIR write each script's log and `summary.txt` to DIR (default: a new temp dir).
-# SCRIPT run only these scripts (default: every `check*.sh` of both trials).
+# SCRIPT run only these scripts (default: every `check*.sh` of both trials and of
+#        scripts/compile/).
 #
 # Exits with 1 when any script fails. Build the release binaries and the Lean library
 # first, as in examples/rust-typed/README.md.
@@ -30,7 +31,7 @@ shift $((OPTIND - 1))
 [ -n "$out" ] || out=$(mktemp -d)
 mkdir -p "$out"
 if [ $# -eq 0 ]; then
-    set -- scripts/rust-typed-trial/check*.sh scripts/clang-typed-trial/check*.sh
+    set -- scripts/rust-typed-trial/check*.sh scripts/clang-typed-trial/check*.sh scripts/compile/check*.sh
 fi
 if [ -n "$shard" ]; then
     # Longest first, each to the shard with the least time so far.

@@ -11,3 +11,4 @@ scripts/rust-typed-trial/check-abi-panics.sh
 scripts/clang-typed-trial/check-regions.sh
 scripts/clang-typed-trial/check-closure.sh
 scripts/clang-typed-trial/check-contracts.sh
+scripts/compile/check-compile.sh
