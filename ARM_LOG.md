@@ -598,6 +598,30 @@ Rust:
      Lean は上流 decode を使う。arch は ir の lifter と表示のみ)。健全性に影響なし。直すのは nocompiler-arch の
      担当とし、ここでは記録だけ。
 
+- 2026-12-02: **A-11 SIMD/FP の既定規則** (Lean と Rust)。指示: e2e 最適化の実験で手書きの NEON を許すので A-11 を優先。
+  - 信頼基盤 (`Machine.lean` の `access`): SIMD/FP のデータ処理の構成子 (fmovGprVec、fpDataProc1/2/3、fpCompare、fpImm、
+    fpCondCompare、fpCondSelect、fpFixedConv、simdInsDup、simdThreeSame、simdTwoRegMisc、simdAcrossLanes、simdPermute、
+    simdExt、simdTbl、simdAddpScalar、simdDupScalar、simdPmull、simdThreeDiff、simdImmShift) を `pure` にした。根拠: 上流の
+    `execInstWithSvc` を読んでメモリに書くものがないことを確かめ、Lean でも各構成子について `(exec i s).mem = s.mem` を
+    証明した (`*_mem`、Adequacy の `exec_mem_pure` が使う)。暗号命令 (aes/sha/eor3 など) は入れていない (使い道がないので
+    検査範囲を広げない)。exec ワーカーの所見 3 の方針どおり、上流が誤って読む未割り当ての 2 形 (modified immediate の
+    o2 = 1、shift by immediate の opcode 11101) は `simdImmShift` でも歩を与えない。
+  - Lean 規則 `Fn.simdSuccs`: `simdDst` (書きうる汎用レジスタ 1 つと書きうるベクタレジスタ 1 つ、構成子とフィールドで決まる)、
+    `simdRuns` (空の状態で実行して例外にならない。上流は未実装の形を例外にするので)、v8〜v15 を書かない。後の型は汎用レジスタを
+    未知の語に、フラグを忘れる。ベクタレジスタは型付けしない。
+  - 健全性 (`Sound/SimdStep.lean`、`Sound/Simd.lean`): 意味論の `if` の構造をたどる戦術 (`eff_split`、`unif_split`) で、
+    値を計算せずに 2 つの性質を各構成子で示した。`Eff`: 走り続けるなら、メモリ・sp・g 以外の汎用レジスタは不変、v 以外の
+    ベクタレジスタは不変、pc は次。`Unif`: どの状態でも例外になるか、どの状態でもならない (未実装かどうかはフィールドだけで
+    決まる。上流の `Except` を返す補助関数 4 つについても同じ形の補題)。後者により、`simdRuns` の 1 回の評価 (kernel の
+    decide) で全状態の Running が出る。最初 `bv_decide` を使ったが、その証明は独自の公理 (`_native.bv_decide.ax`) を足す
+    ので、exec ワーカーの A64Adequacy の `#guard_msgs` (公理の検査) が落とした。kernel の証明 (`bv2_cases`) に替えた。
+    監査 A64AuditSimd (v8 を書く符号、書かれた汎用レジスタの値を残す記録、上流が誤読みする符号をそれぞれ拒否)。
+  - Rust: `Ins::Simd { gpr, vd }` (オペランドにベクタレジスタがあり、ロード・ストア・暗号でない命令。宛先が汎用レジスタなら
+    gpr、ベクタなら vd、fcmp/fccmp はなし)。v8〜v15 への書き込みは理由つきで拒否。
+  - コーパス: o3_simd_scalar (clang -O3 -mcpu=cortex-a53: cnt/uaddlv の popcount、fcmp、scvtf/fdiv/fcvtzs、rev)、
+    neg_simd_v8。既存の neg_sum_simd (movi を範囲外として拒否する例) は、今は受理されるので v8 を書く形に直した。
+  - 次: SIMD のロード・ストア (ldr/str の q/d/s、ldp/stp q、ld1/st1) のメモリ安全性。clang -O3 のループはこれを使う。
+
 ### 3.0 監査メモ (`.kiro/arm-audit-vs-riscv.md`) の事実確認 (2026-12-01)
 
 サイズ (A64 2535 行, Core 223, Typed 14840, Rel 10203, Rust a64 2494, check.rs 1040 対 4134) は正しい。誤り・古い項目:
@@ -711,7 +735,7 @@ example 名や sum 固有の定数は無い。ただし命令の形が狭く、s
 | A-8 呼び出し | 済 (トークンつき take/give は未) | 08dd361, 6fc3cea, bb121d1 ほか。`bl`、末尾呼び出し、Prog の定理、外部呼び出し先 (`Lib.Ok`)、partial、トークンなしの take/give |
 | A-9 入れ子ループ | 済 | Core.Rank をリストのランクに一般化 |
 | A-10 間接分岐 | 済 (RISC-V と同じ範囲) | 946b680。`blr` は候補の分かるもの、`br`/ジャンプ表は範囲外 |
-| A-11 SIMD/FP の既定規則 | 未 | |
+| A-11 SIMD/FP の既定規則 | 進行中 | データ処理の既定規則は済 (2026-12-02)。ロード・ストアは次 |
 | A-12 システム呼び出し | 未 (確認済) | `A64.exec = execInstWithSvc id`、SVC に環境フックなし |
 | B-13 適合性 | 未 | |
 | B-14 整列 | 文書のみ | environment.md。要整列の検査は未 |

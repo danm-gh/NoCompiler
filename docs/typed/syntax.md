@@ -70,8 +70,13 @@ AArch64 (ARM_LOG.md, profile of 2026-12):
   taken one; what a callee takes must come from a writable range the caller took.
 - Loops (audit A-9): nested or apart intervals; an `inv` sees the variables of the loops it lies
   inside.
+- SIMD/FP data processing (audit A-11): vector registers are not typed. An instruction that
+  writes a general register (`umov`, `fmov w0, s0`, `fcvtzs`) gives it an unknown value; every
+  such instruction forgets the flags (`fcmp`); writing v8 to v15 is rejected (their low halves are
+  callee-saved and saving them is not followed). Forms upstream's semantics does not model (vector
+  FP arithmetic, for one) are rejected by the Lean checker.
 - Not yet: tokens (`Heap`) and capabilities with fields across calls, computed jumps (`br`),
-  SIMD/FP, system instructions (`svc`). These are rejected with the rule that names them
+  SIMD/FP loads and stores, system instructions (`svc`). These are rejected with the rule that names them
   (`profile`, `stack-shape`, `mem-bounds`).
 - A file with no instruction (contracts only) can say `#! target aarch64` (or `riscv64`).
 

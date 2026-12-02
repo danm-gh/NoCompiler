@@ -1066,6 +1066,30 @@ impl Ck<'_> {
                 t.flags = None;
                 vec![(next, t)]
             }
+            // the Lean `simdSuccs`: the general register an unknown word, the flags forgotten,
+            // v8 to v15 (callee-saved low halves) not written
+            Ins::Simd { gpr, vd } => {
+                if let Some(n) = vd
+                    && (8..16).contains(n)
+                {
+                    return self.err(
+                        Rule::Profile,
+                        line,
+                        format!(
+                            "writes v{n}: v8 to v15 are callee-saved (low halves), and saving them is not followed yet"
+                        ),
+                    );
+                }
+                let mut t = match gpr {
+                    Some(r) => {
+                        let x = self.fresh_at(s);
+                        self.write_any(s, *r, x, line)?
+                    }
+                    None => s.clone(),
+                };
+                t.flags = None;
+                vec![(next, t)]
+            }
             Ins::Other { mnemonic } => {
                 return self.err(
                     Rule::Profile,
@@ -2227,6 +2251,7 @@ fn writes(ins: &Ins) -> (u32, bool) {
                 (wbase(addr), true)
             }
         }
+        Ins::Simd { gpr: Some(r), .. } => (bit(*r), false),
         // the callee writes the stack only below the call's sp: the type after the call keeps
         // the slots above, and the edges check what an annotation inherits
         Ins::Bl { .. } | Ins::Blr { .. } => {
@@ -2549,6 +2574,12 @@ fn needs(
                             nd.val |= 1 << r.0;
                         }
                     }
+                }
+                Ins::Simd { gpr, .. } => {
+                    if let Some(r) = gpr {
+                        def(&mut nd, *r);
+                    }
+                    nd.flags = false;
                 }
                 Ins::B { .. } | Ins::Nop | Ins::Other { .. } => {}
             }

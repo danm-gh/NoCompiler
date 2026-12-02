@@ -459,6 +459,14 @@ pub enum Ins {
     },
     /// `ccmp`/`ccmn`: only the flags change, to values the rules do not follow.
     CondCmp,
+    /// A SIMD/FP data-processing instruction (audit A-11, the Lean `simdDst`): the general
+    /// register it writes (`umov`, `fmov w, s`, `fcvtzs`), else the vector register it writes
+    /// (`vd`, its number); `fcmp`/`fccmp` write neither. The rules type no vector register:
+    /// the general register gets an unknown word, the flags are forgotten.
+    Simd {
+        gpr: Option<XReg>,
+        vd: Option<u8>,
+    },
     /// An instruction whose value the rules follow (the Lean `valInfo`): constants, bitfield
     /// moves, `and` with an immediate, multiply-add. When the rule does not apply (an operand
     /// with no known value, a form it does not follow) the result is an unknown word, as `Dp`.
@@ -1453,7 +1461,60 @@ pub fn parse_ins(code: &str) -> Result<Ins, String> {
         },
         _ => None,
     };
-    Ok(parsed.or_else(|| dp_ins(&mn, &ops)).unwrap_or_else(other))
+    Ok(parsed
+        .or_else(|| simd_ins(&mn, &ops))
+        .or_else(|| dp_ins(&mn, &ops))
+        .unwrap_or_else(other))
+}
+
+/// The number of a vector register operand (`v3.4s`, `q3`, `d3`, `s3`, `h3`, `b3`, `v3.s[1]`).
+fn vreg_num(o: &str) -> Option<u8> {
+    let t = o.trim();
+    let first = t.chars().next()?;
+    if !"vqdshb".contains(first) {
+        return None;
+    }
+    let digits: String = t[1..].chars().take_while(|c| c.is_ascii_digit()).collect();
+    let n: u8 = digits.parse().ok()?;
+    (n < 32).then_some(n)
+}
+
+/// A SIMD/FP data-processing instruction (`Ins::Simd`): one with a vector operand that is not a
+/// load or store and not a cryptographic instruction (outside the profile, as in Lean).
+fn simd_ins(mn: &str, ops: &[String]) -> Option<Ins> {
+    if !ops.iter().any(|o| simd_operand(o)) {
+        return None;
+    }
+    let mem = ["ld", "st", "prfm"];
+    if mem.iter().any(|m| mn.starts_with(m)) {
+        return None;
+    }
+    let crypto = ["aes", "sha", "eor3", "bcax", "rax1", "xar", "sm3", "sm4"];
+    if crypto.iter().any(|m| mn.starts_with(m)) {
+        return None;
+    }
+    if matches!(mn, "fcmp" | "fcmpe" | "fccmp" | "fccmpe") {
+        return Some(Ins::Simd {
+            gpr: None,
+            vd: None,
+        });
+    }
+    let d = ops.first()?;
+    if simd_operand(d) {
+        return vreg_num(d).map(|n| Ins::Simd {
+            gpr: None,
+            vd: Some(n),
+        });
+    }
+    let r = if d.starts_with('w') {
+        xreg(&w_to_x(d)?)?
+    } else {
+        xreg(d)?
+    };
+    (r != XReg::Sp).then_some(Ins::Simd {
+        gpr: Some(r),
+        vd: None,
+    })
 }
 
 /// The numbering signatures use for an operand register, for messages.
@@ -1722,12 +1783,37 @@ mod tests {
             }
         );
         assert_eq!(parse_ins("ccmp x0, x1, #0, ne").unwrap(), Ins::CondCmp);
-        assert!(matches!(
+        // SIMD/FP data processing (A-11): the general or vector register written
+        assert_eq!(
             parse_ins("fmov x8, d0").unwrap(),
-            Ins::Other { .. }
-        ));
-        assert!(matches!(
+            Ins::Simd {
+                gpr: Some(XReg::X(8)),
+                vd: None
+            }
+        );
+        assert_eq!(
             parse_ins("add v0.2d, v2.2d, v0.2d").unwrap(),
+            Ins::Simd {
+                gpr: None,
+                vd: Some(0)
+            }
+        );
+        assert_eq!(
+            parse_ins("umov w9, v1.s[2]").unwrap(),
+            Ins::Simd {
+                gpr: Some(XReg::X(9)),
+                vd: None
+            }
+        );
+        assert_eq!(
+            parse_ins("fcmp s0, s1").unwrap(),
+            Ins::Simd {
+                gpr: None,
+                vd: None
+            }
+        );
+        assert!(matches!(
+            parse_ins("aese v0.16b, v1.16b").unwrap(),
             Ins::Other { .. }
         ));
         assert!(matches!(
