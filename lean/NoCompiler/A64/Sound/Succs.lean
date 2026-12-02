@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.Pair
+import NoCompiler.A64.Sound.PairMem
 import NoCompiler.A64.Sound.Cond
 import NoCompiler.A64.Sound.Sel
 
@@ -114,6 +114,13 @@ theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
       · simp only [Option.some.injEq] at hs
         subst hs
         exact selSuccs_sound C h hpc hsel
+      simp only at hs
+      cases hpm : f.pairMemSuccs k S i <;> rw [hpm] at hs
+      rotate_left
+      · -- a pair through a capability
+        simp only [Option.some.injEq] at hs
+        subst hs
+        exact pairMemSuccs_sound C h hpc hpm
       simp only at hs
       cases hss : f.strSuccs k S i <;> rw [hss] at hs
       · simp only at hs

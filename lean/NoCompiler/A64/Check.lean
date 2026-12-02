@@ -574,6 +574,38 @@ def strSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (Option (List (Nat × T
     | none => none
   | _ => none
 
+/-- The bytes of one register of a pair at width `w`. -/
+def pairBytes : Arm64.RegWidth → Nat
+  | .W32 => 4
+  | .W64 => 8
+
+/-- A register pair through a held capability (`stp`/`ldp` of x or w registers, not `ldpsw`):
+    both words inside one capability (writable and exclusive for `stp`, which keeps the stack's
+    slots: a capability is apart from the stack); `ldp` gives each register a fresh value below
+    `2^(8·bytes)`. `none`: not such a pair, and the stack's pair rule is tried next. -/
+def pairMemSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
+  | .stp w rt1 rt2 addr =>
+    match ldrAddr S (f.freshAt S) addr with
+    | some (base, e, wb, ds) =>
+      let S1 := S.addFacts ds
+      if f.capForW S1 e (2 * pairBytes w) && f.fieldless && f.spOk S1 base &&
+          (wb.isNone || (rt1 != base && rt2 != base)) then
+        some [(k + 1, wbTy S1 base wb)]
+      else none
+    | none => none
+  | .ldp w false rt1 rt2 addr =>
+    match ldrAddr S (f.freshAt S) addr, gpr? rt1, gpr? rt2 with
+    | some (base, e, wb, ds), some _, some _ =>
+      let S1 := S.addFacts ds
+      if f.capFor S1 e (2 * pairBytes w) && f.spOk S1 base && rt1 != rt2 &&
+          (wb.isNone || (rt1 != base && rt2 != base)) then
+        ((writeBelow (wbTy S1 base wb) rt1 (f.freshAt S1) (2 ^ (8 * pairBytes w))).bind
+          fun S2 => writeBelow S2 rt2 (f.freshAt S2) (2 ^ (8 * pairBytes w))).map
+          fun S' => [(k + 1, S')]
+      else none
+    | _, _, _ => none
+  | _ => none
+
 /-- A register pair through the stack (`stp`/`ldp` of x registers, the frame's save and restore):
     each word a slot. `ldp` needs both slots known. Not a pair (`none`) or rejected (`some none`). -/
 def pairSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (Option (List (Nat × Ty)))
@@ -774,6 +806,8 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
   | i => match valInfo S (f.freshAt S) (f.pcOf k) i with
     | some (rd, ds, e) => (write S rd e).map fun S' => [(k + 1, S'.addFacts ds)]
     | none => match f.selSuccs k S i with
+      | some r => some r
+      | none => match f.pairMemSuccs k S i with
       | some r => some r
       | none => match f.strSuccs k S i with
       | some r => r
