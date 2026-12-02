@@ -46,7 +46,11 @@ fn a64_corpus_proves() {
         let elf = tmp.path().join(format!("{stem}.elf"));
         let ok = |c: &mut Command| c.output().is_ok_and(|o| o.status.success());
         if !ok(Command::new("clang")
-            .args(["--target=aarch64-unknown-elf", "-c"])
+            .args([
+                "--target=aarch64-unknown-elf",
+                "-march=armv8.2-a+dotprod",
+                "-c",
+            ])
             .arg(&f)
             .arg("-o")
             .arg(&obj))
@@ -122,7 +126,11 @@ fn a64_corpus_certs() {
         let elf = tmp.path().join(format!("{stem}.elf"));
         let ok = |c: &mut Command| c.output().is_ok_and(|o| o.status.success());
         assert!(ok(Command::new("clang")
-            .args(["--target=aarch64-unknown-elf", "-c"])
+            .args([
+                "--target=aarch64-unknown-elf",
+                "-march=armv8.2-a+dotprod",
+                "-c"
+            ])
             .arg(&f)
             .arg("-o")
             .arg(&obj)));
@@ -177,7 +185,11 @@ fn a64_object_compare() {
     let tmp = tempfile::tempdir().unwrap();
     let obj = tmp.path().join("set.o");
     let ok = Command::new("clang")
-        .args(["--target=aarch64-unknown-elf", "-c"])
+        .args([
+            "--target=aarch64-unknown-elf",
+            "-march=armv8.2-a+dotprod",
+            "-c",
+        ])
         .arg(&src)
         .arg("-o")
         .arg(&obj)
@@ -273,7 +285,11 @@ fn a64_generated_agree() {
         let elf = tmp.path().join(format!("g{p}.elf"));
         let ok = |c: &mut Command| c.output().is_ok_and(|o| o.status.success());
         assert!(ok(Command::new("clang")
-            .args(["--target=aarch64-unknown-elf", "-c"])
+            .args([
+                "--target=aarch64-unknown-elf",
+                "-march=armv8.2-a+dotprod",
+                "-c"
+            ])
             .arg(&f)
             .arg("-o")
             .arg(&obj)));

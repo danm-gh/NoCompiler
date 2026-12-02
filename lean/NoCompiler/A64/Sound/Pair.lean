@@ -15,7 +15,7 @@ def SlotsOk (f : Fn) (E : Env) (ι : Val) (m : Memory) (sl : List (Int × IExpr)
 theorem RuleCtx.setMem {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
     (C : RuleCtx f E P s ι) {m : Memory} (hm : MemMono s.mem m) : RuleCtx f E P (s.setMem m) ι :=
   ⟨C.struct, C.caps, C.perm, fun x hx => hm.canRead1 (C.mapped x hx), C.permW,
-    fun x hx => hm.canWrite1 (C.mappedW x hx), C.spv, C.spBound, C.stackW, C.capsStack, C.hP0⟩
+    fun x hx => hm.canWrite1 (C.mappedW x hx), C.spv, C.vv, C.spBound, C.stackW, C.capsStack, C.hP0, C.hP⟩
 
 /-- An 8-byte store at `w`, inside the stack, as `slotsAfter` says. -/
 theorem store8_slots {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
@@ -182,7 +182,13 @@ theorem stp_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
       rw [read32_pair_apart (by omega) (by omega) (by omega)]
       exact a3
   rw [wbTy_slots]
-  exact (h1.setMemSlots hmem hsl2 hsl4).wb hq (ldrAddr_wb h1.dropFacts ha)
+  have hown := h1.ownStore (m' := (s.mem.writeSized .X64 (evalAddrMode s addr).1 (s.readReg64 rt1)).writeSized
+      .X64 ((evalAddrMode s addr).1 + 8#64) (s.readReg64 rt2)) (w := ea s addr) (n := 16) (fun i hi => .inr (hreg i hi)) (fun x hx => by
+    rw [read8_writeSized _ .X64 ((evalAddrMode s addr).1 + 8#64) _ x (fun j hj e => hx (8 + j)
+        (by simp [MemWidth.bytes] at hj; omega) (by rw [e, bytes_shift]; rfl)),
+      read8_writeSized _ .X64 (evalAddrMode s addr).1 _ x
+        (fun j hj => hx j (by simp [MemWidth.bytes] at hj; omega))])
+  exact (h1.setMemSlots hmem hsl2 hsl4 hown).wb hq (ldrAddr_wb h1.dropFacts ha)
 
 theorem ldp_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)

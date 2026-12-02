@@ -6,7 +6,7 @@
 # int lt(float a, float b){ return a < b; }
 # long fdiv(long a, long b){ return (long)((double)a / (double)b); }
 # unsigned long bswapv(unsigned long x){ return __builtin_bswap64(x); }
-#! expect pc: reject profile
+#! expect pc: reject ret-preserved
 #: fn pc [x]
 #:   in     x0: int(x)
 #:   out    x0: int

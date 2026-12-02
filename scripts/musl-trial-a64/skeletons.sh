@@ -4,5 +4,5 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); OUT=${1:-/tmp/musl-trial-a64-build}
 while read -r name src sym extra; do
   [[ -z "$name" || "$name" == \#* ]] && continue
-  [ -s "$OUT/$name.text" ] && python3 "$HERE/skeleton.py" "$OUT/$name.dis" "$sym" "$OUT/$name.o" > "$OUT/$name.skel.s"
+  [ -s "$OUT/$name.text" ] && "$HERE/skeleton.sh" "$OUT/$name.dis" "$sym" "$OUT/$name.o" > "$OUT/$name.skel.s"
 done < "$HERE/functions.txt"

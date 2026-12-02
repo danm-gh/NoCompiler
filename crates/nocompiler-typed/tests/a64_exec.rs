@@ -1,4 +1,4 @@
-//! The AArch64 counterpart of `exec.rs` (ARM_EXEC_LOG.md, D-21): every function the AArch64
+//! The AArch64 counterpart of `exec.rs` (docs/typed/decisions.md, A64-T1): every function the AArch64
 //! checker accepts is run on the linked image, from random entry states that satisfy its
 //! signature, by upstream's evaluator under nocompiler's step relation (`A64.Step c P`, the
 //! relation the theorems are about; `lean/A64Exec.lean`, built as `lake build a64exec`).
@@ -399,7 +399,11 @@ fn build(
     let ok = |c: &mut Command| c.output().is_ok_and(|o| o.status.success());
     let obj = tmp.join(format!("{stem}.o"));
     if !ok(Command::new("clang")
-        .args(["--target=aarch64-unknown-elf", "-c"])
+        .args([
+            "--target=aarch64-unknown-elf",
+            "-march=armv8.2-a+dotprod",
+            "-c",
+        ])
         .arg(file)
         .arg("-o")
         .arg(&obj))
@@ -427,7 +431,11 @@ fn build(
             Some(p) => {
                 let o = tmp.join(format!("{stem}.ext.{}.o", s.name));
                 if !ok(Command::new("clang")
-                    .args(["--target=aarch64-unknown-elf", "-c"])
+                    .args([
+                        "--target=aarch64-unknown-elf",
+                        "-march=armv8.2-a+dotprod",
+                        "-c",
+                    ])
                     .arg(p)
                     .arg("-o")
                     .arg(&o))
@@ -542,6 +550,8 @@ struct Case<'a> {
 #[derive(Debug)]
 enum Stop {
     Returned(Box<Regs>),
+    /// The process ended (exit or exit_group): `Done`'s exit branch, nothing more to check.
+    Exited,
     Fault(String),
     /// The environment could not be modelled for this run (no sample of a contract).
     Skip,
@@ -613,6 +623,7 @@ impl Case<'_> {
                         Err(e) => return Stop::Fault(e),
                     }
                 }
+                "exit" => return Stop::Exited,
                 "fault" => return Stop::Fault(format!("after {k} steps: {}", w[2])),
                 _ => return Stop::Fault(format!("did not end in {budget} steps")),
             }
@@ -977,6 +988,7 @@ fn run_case(d: &mut Driver, u: &Unit, name: &str, s: &Sig, rng: &mut Rng) -> Res
     }
     let regs = match case.run(budget, rng) {
         Stop::Skip => return Ok(false),
+        Stop::Exited => return Ok(true),
         Stop::Fault(msg) if s.partial && msg.starts_with("did not end") => return Ok(true),
         Stop::Fault(msg) => return Err(what(msg)),
         Stop::Returned(r) => r,
@@ -1291,7 +1303,6 @@ fn a64_tester_finds_the_known_holes() {
         ("a64", "neg_sum_simd", "sum"),
         ("a64", "neg_o0_isum_short", "isum"),
         ("musl-a64", "strlen", "strlen"),
-        ("musl-a64", "_Exit", "_Exit"),
     ];
     let tmp = tempfile::tempdir().unwrap();
     let mut d = Driver::start(&bin);
@@ -1452,7 +1463,7 @@ fn a64_tester_catches_broken_rules() {
 /// the callee (`Lib.Ok`). Where the corpus has the callee's code (another file of the same
 /// directory), the caller is run with that code linked in, so a declaration the code does not
 /// meet shows as a fault inside the callee. Not a checker bug: a wrong assumption of a corpus
-/// file. The known ones are listed (ARM_EXEC_LOG.md, 見つけた問題); a new one fails the test.
+/// file. The known ones are listed (docs/typed/decisions.md, A64-19); a new one fails the test.
 #[test]
 fn a64_extern_bodies_meet_their_declarations() {
     let Some(bin) = driver_bin() else {

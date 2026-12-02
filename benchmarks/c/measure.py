@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Run the NoCompiler C benchmark: prove each manifest run with `nocompiler compile
---prove` and write coverage.json with per-target verdicts and failure classes."""
+"""Run the NoCompiler C benchmark: check each manifest run with `cargo nocompiler
+check-c` and write coverage.json with per-target verdicts and failure classes."""
 import argparse, collections, json, os, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -18,9 +18,8 @@ def main():
     runs, counts, failures = [], collections.Counter(), collections.Counter()
     for run in manifest["runs"]:
         out = os.path.join(args.artifacts, run["id"])
-        # `cargo-nocompiler compile` is what `nocompiler compile` runs.
-        command = [args.driver, "compile", "--prove", "--no-source-trace", "--allow-assumptions",
-                   "-o", out] + run.get("flags", [])
+        command = [args.driver, "check-c", "--no-source-trace", "--allow-assumptions",
+                   "--artifacts", out] + run.get("flags", [])
         for source in run["sources"]:
             command += ["--source", os.path.join(HERE, source)]
         for name in run["targets"]:

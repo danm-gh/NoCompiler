@@ -16,7 +16,7 @@ use crate::presburger::{Verdict, prove};
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, SInv};
 use crate::target::Target;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The flags as the rules know them: those of `a − b` (`sub`) or `a + b`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +44,47 @@ pub struct Ty {
     pub slots: BTreeMap<i64, Lin>,
     /// The 4-byte words: the one at `sp₀ + c` is the type modulo 2^32 (the Lean `Ty.slots4`).
     pub slots4: BTreeMap<i64, Lin>,
+    /// The vector registers among v8 to v15 whose low halves may differ from their entry values
+    /// (the Lean `Ty.vdirty`).
+    pub vdirty: BTreeSet<u8>,
+    /// The capabilities held beyond the static ones (the Lean `Ty.own`): tokens and heap units,
+    /// which calls on own capabilities take and give.
+    pub own: Vec<HCap>,
+}
+
+/// An own capability (the Lean `HCap`): its identity, the capability, the entry clause it came
+/// from (`None` for one a callee gave).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HCap {
+    pub id: usize,
+    pub cap: SigCap,
+    pub origin: Option<usize>,
+}
+
+/// A capability whose meaning depends on no token footprint: a byte range that is not a heap
+/// unit (the Lean `isStatic`).
+pub fn is_static(c: &SigCap) -> bool {
+    matches!(&c.kind, CapKind::Bytes { heap, .. } if !heap)
+}
+
+/// The variables a capability mentions (the Lean `capVars`).
+fn cap_vars(c: &SigCap) -> BTreeSet<Var> {
+    let mut s = BTreeSet::new();
+    c.guard.vars(&mut s);
+    if let CapKind::Bytes {
+        base,
+        len,
+        fields,
+        u8s,
+        ..
+    } = &c.kind
+    {
+        s.extend(base.vars().chain(len.vars()));
+        for e in fields.values().chain(u8s.values()) {
+            s.extend(e.vars());
+        }
+    }
+    s
 }
 
 /// The registers whose entry values are kept: x30, then x19 to x29 and sp (the Lean
@@ -83,6 +124,12 @@ fn callee_ok(g: &Sig) -> Result<(), String> {
             return Err("the callee borrows a token, a heap unit, a guarded range or fields (not in the AArch64 profile yet)".into());
         }
     }
+    callee_rest(g)
+}
+
+/// What every callee needs of its registers and variables (the rest of `calleeOk` and
+/// `tokCalleeOk`).
+fn callee_rest(g: &Sig) -> Result<(), String> {
     if g.ins.iter().any(|(r, _)| r.0 == 30) {
         return Err("x30 is an argument".into());
     }
@@ -124,6 +171,145 @@ fn callee_ok(g: &Sig) -> Result<(), String> {
     Ok(())
 }
 
+/// A callee whose clauses are tokens or heap units: one the call on own capabilities takes.
+fn tok_callee(g: &Sig) -> bool {
+    let heap = |c: &SigCap| matches!(&c.kind, CapKind::Bytes { heap: true, .. });
+    g.borrow
+        .iter()
+        .any(|b| matches!(b.kind, CapKind::Token(_)) || heap(b))
+        || g.take
+            .iter()
+            .chain(&g.give)
+            .any(|c| heap(c) || matches!(c.kind, CapKind::Token(_)))
+}
+
+/// A callee on own capabilities (the Lean `tokCalleeOk`): at most one borrowed token
+/// (unguarded), whole heap units taken (unguarded, `rw`, without fields), `rw` byte ranges
+/// given without fields (heap units only with the allocator's token borrowed).
+fn tok_callee_ok(g: &Sig) -> Result<(), String> {
+    if g.borrow.len() > 1 {
+        return Err("a callee on own capabilities borrows at most one token".into());
+    }
+    for b in &g.borrow {
+        if b.guard != Formula::True || !matches!(b.kind, CapKind::Token(_)) {
+            return Err("a callee on own capabilities borrows only unguarded tokens".into());
+        }
+    }
+    let bare = |c: &SigCap| {
+        matches!(&c.kind, CapKind::Bytes { fields, u8s, mode, .. }
+            if fields.is_empty() && u8s.is_empty() && *mode == crate::syntax::Mode::Rw)
+    };
+    for t in &g.take {
+        let ok = t.guard == Formula::True
+            && bare(t)
+            && matches!(&t.kind, CapKind::Bytes { heap: true, .. });
+        if !ok {
+            return Err("a callee on own capabilities takes only whole heap units (unguarded, rw, without fields)".into());
+        }
+    }
+    let heap_tok = g
+        .borrow
+        .iter()
+        .any(|b| matches!(&b.kind, CapKind::Token(t) if t == "Heap"));
+    for c in &g.give {
+        let scoped = cap_vars(c)
+            .iter()
+            .all(|v| g.params.contains(v) || g.out_vars.contains(v));
+        let heap = matches!(&c.kind, CapKind::Bytes { heap: true, .. });
+        if !scoped || !bare(c) || (heap && !heap_tok) {
+            return Err("a callee on own capabilities gives rw byte ranges without fields, heap units only with Heap borrowed".into());
+        }
+    }
+    callee_rest(g)
+}
+
+/// The callee's parameters (the Lean `callInst`): the register its `in` clause types by the
+/// parameter alone, the constant its entry constraint fixes, or the length of the own heap unit a
+/// `take` clause names by its base (`unitArg`). `Err`: the first one with none.
+fn call_inst(s: &Ty, g: &Sig) -> Result<BTreeMap<Var, Lin>, Var> {
+    let pre = Formula::and(g.pre.clone());
+    let arg0 = |y: Var| -> Option<Lin> {
+        match g.ins.iter().find(|(_, e)| e.as_var() == Some(y)) {
+            Some((r, _)) => s.regs.get(&r.0).cloned(),
+            None => pinned(y, &pre).map(Lin::konst),
+        }
+    };
+    let th0: BTreeMap<Var, Lin> = g
+        .params
+        .iter()
+        .filter_map(|y| arg0(*y).map(|v| (*y, v)))
+        .collect();
+    let unit = |y: Var| -> Option<Lin> {
+        g.take.iter().find_map(|c| match &c.kind {
+            CapKind::Bytes {
+                base,
+                len,
+                heap: true,
+                ..
+            } if len.as_var() == Some(y) => {
+                let b = base.subst_all(&th0)?;
+                s.own.iter().find_map(|d| match &d.cap.kind {
+                    CapKind::Bytes {
+                        base: ub,
+                        len: ul,
+                        heap: true,
+                        ..
+                    } if *ub == b => Some(ul.clone()),
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
+    };
+    let mut th = BTreeMap::new();
+    for y in &g.params {
+        let Some(v) = arg0(*y).or_else(|| unit(*y)) else {
+            return Err(*y);
+        };
+        th.entry(*y).or_insert(v);
+    }
+    Ok(th)
+}
+
+/// The first identity above every held one's (the Lean `nextId`).
+fn next_id(n_entry: usize, s: &Ty) -> usize {
+    (s.own.iter().map(|d| d.id).max().unwrap_or(0) + 1).max(n_entry)
+}
+
+/// A callee's capability renamed by `rho` (the Lean `Cap.subst`).
+fn subst_cap(c: &SigCap, rho: &BTreeMap<Var, Lin>) -> Option<SigCap> {
+    let guard = c.guard.map_lin(&mut |e| e.subst_all(rho))?;
+    let kind = match &c.kind {
+        CapKind::Token(t) => CapKind::Token(t.clone()),
+        CapKind::Bytes {
+            base,
+            len,
+            mode,
+            heap,
+            fields,
+            u8s,
+        } => CapKind::Bytes {
+            base: base.subst_all(rho)?,
+            len: len.subst_all(rho)?,
+            mode: *mode,
+            heap: *heap,
+            fields: fields
+                .iter()
+                .map(|(o, e)| Some((*o, e.subst_all(rho)?)))
+                .collect::<Option<_>>()?,
+            u8s: u8s
+                .iter()
+                .map(|(o, e)| Some((*o, e.subst_all(rho)?)))
+                .collect::<Option<_>>()?,
+        },
+    };
+    Some(SigCap {
+        guard,
+        kind,
+        out_fields: None,
+    })
+}
+
 #[derive(Clone, Debug)]
 pub struct Loop {
     pub head: usize,
@@ -151,6 +337,8 @@ pub struct FnResult {
     pub blrs: Vec<(usize, Vec<String>)>,
     /// The order τ of the points (natural loops); empty when it is the address order.
     pub tau: Vec<usize>,
+    /// The variable of the entry low half of each of v8 to v15 (when the function writes one).
+    pub v_var: Vec<(u8, Var)>,
 }
 
 pub struct Report {
@@ -191,7 +379,14 @@ impl Ty {
             .unwrap_or(0);
         let sl = self.slots.values().map(lin_max).max().unwrap_or(0);
         let sl4 = self.slots4.values().map(lin_max).max().unwrap_or(0);
-        r.max(f).max(g).max(sl).max(sl4)
+        let o = self
+            .own
+            .iter()
+            .flat_map(|c| cap_vars(&c.cap))
+            .map(|v| v.0)
+            .max()
+            .unwrap_or(0);
+        r.max(f).max(g).max(sl).max(sl4).max(o)
     }
 }
 
@@ -211,6 +406,8 @@ struct Ck<'a> {
     reg_var: Vec<(u8, Var)>,
     /// The callee of each `blr`, by its index.
     blr_targets: BTreeMap<usize, String>,
+    /// The entry low halves of v8 to v15 (the Lean `Fn.vVar`).
+    v_var: BTreeMap<u8, Var>,
 }
 
 /// The data symbols a function uses (as RISC-V's I30/I32): the variable for each symbol's
@@ -247,10 +444,21 @@ impl Ck<'_> {
         e.display(self.names).to_string()
     }
 
+    /// The capabilities held at a type: the static ones, then the own ones (the Lean
+    /// `f.caps ++ S.own`).
+    fn held(&self, s: &Ty) -> Vec<SigCap> {
+        self.caps
+            .iter()
+            .filter(|c| is_static(c))
+            .cloned()
+            .chain(s.own.iter().map(|c| c.cap.clone()))
+            .collect()
+    }
+
     /// The hypotheses of a query: the facts, and what each capability gives (as `STy.hyps`).
     fn hyps(&self, s: &Ty) -> Vec<Formula> {
         let mut h = s.facts.clone();
-        for c in &self.caps {
+        for c in self.held(s) {
             if let CapKind::Bytes { base, len, .. } = &c.kind {
                 let body = Formula::and(vec![
                     Formula::Ge(base.clone()),
@@ -940,6 +1148,7 @@ impl Ck<'_> {
                 }
             }
             Ins::Nop => vec![(next, s.clone())],
+            Ins::Svc { imm } => return self.svc(k, s, *imm, line),
             Ins::Sel {
                 rd,
                 rn,
@@ -1066,28 +1275,141 @@ impl Ck<'_> {
                 t.flags = None;
                 vec![(next, t)]
             }
-            // the Lean `simdSuccs`: the general register an unknown word, the flags forgotten,
-            // v8 to v15 (callee-saved low halves) not written
-            Ins::Simd { gpr, vd } => {
+            // the Lean `simdSuccs`: the general register an unknown word, the flags forgotten
+            // after a compare, a written one of v8 to v15 marked
+            Ins::Simd { gpr, vd, flags } => {
+                let mut s0 = s.clone();
                 if let Some(n) = vd
                     && (8..16).contains(n)
                 {
-                    return self.err(
-                        Rule::Profile,
-                        line,
-                        format!(
-                            "writes v{n}: v8 to v15 are callee-saved (low halves), and saving them is not followed yet"
-                        ),
-                    );
+                    s0.vdirty.insert(*n);
                 }
                 let mut t = match gpr {
                     Some(r) => {
-                        let x = self.fresh_at(s);
-                        self.write_any(s, *r, x, line)?
+                        let x = self.fresh_at(&s0);
+                        self.write_any(&s0, *r, x, line)?
                     }
-                    None => s.clone(),
+                    None => s0,
                 };
-                t.flags = None;
+                if *flags {
+                    t.flags = None;
+                }
+                vec![(next, t)]
+            }
+            // the Lean `simdMemSuccs`
+            Ins::SimdMem {
+                load,
+                vts,
+                bytes,
+                addr,
+                multi,
+            } => {
+                let n = *bytes as i128 * vts.len() as i128;
+                let (base, ea, wb) = match addr {
+                    Addr::Offset(b, o) | Addr::Pre(b, o) | Addr::Post(b, o) => {
+                        let Some(bv) = self.read(s, *b) else {
+                            return self.err(
+                                Rule::MemBounds,
+                                line,
+                                format!("the base register {} has no known value", b.name()),
+                            );
+                        };
+                        let m = bv.add_const(*o as i128).unwrap_or_default();
+                        match addr {
+                            Addr::Offset(..) => (*b, m, None),
+                            Addr::Pre(..) => (*b, m.clone(), Some(m)),
+                            _ => (*b, bv, Some(m)),
+                        }
+                    }
+                    Addr::Reg(b, ix, k) => match (self.read(s, *b), self.read(s, *ix)) {
+                        (Some(bv), Some(iv)) => (
+                            *b,
+                            bv.add(&iv.scale(1i128 << *k).unwrap_or_default())
+                                .unwrap_or_default(),
+                            None,
+                        ),
+                        _ => {
+                            return self.err(
+                                Rule::MemBounds,
+                                line,
+                                "a vector access whose base or index has no known value",
+                            );
+                        }
+                    },
+                    _ => {
+                        return self.err(
+                            Rule::Profile,
+                            line,
+                            "this addressing form of a vector load or store is not followed yet",
+                        );
+                    }
+                };
+                if base == XReg::Zr {
+                    return self.err(Rule::MemBounds, line, "an access through the zero register");
+                }
+                if base == XReg::Sp {
+                    let spe = s.regs.get(&31).cloned().unwrap_or_default();
+                    if !self.ent(s, &Formula::Dvd(16, spe)) {
+                        return self.err(
+                            Rule::StackShape,
+                            line,
+                            "an access through sp needs sp 16-byte aligned",
+                        );
+                    }
+                }
+                let mut t = s.clone();
+                if *load {
+                    if !self.cap_for(s, &ea, n) && !self.stack_for(s, &ea, n) {
+                        return self.err(
+                            Rule::MemBounds,
+                            line,
+                            format!(
+                                "the {n} bytes at {} are not inside a held capability or the stack",
+                                self.show(&ea)
+                            ),
+                        );
+                    }
+                    // each register as the Lean `vLoad` (`ld1`: `markVs`)
+                    for (i, vt) in vts.iter().enumerate() {
+                        let ei = ea.add_const(i as i128 * *bytes as i128).unwrap_or_default();
+                        if !*multi && self.v_back(&t, *bytes, *vt, &ei) {
+                            t.vdirty.remove(vt);
+                        } else if (8..16).contains(vt) {
+                            t.vdirty.insert(*vt);
+                        }
+                    }
+                } else if self.cap_for_w(s, &ea, n) && self.fieldless() {
+                } else if *bytes == 8 && !*multi && self.stack_for(s, &ea, n) && self.fieldless() {
+                    // d registers in the stack (the Lean `dStore`): 8-byte slots, one of v8 to
+                    // v15 still holding its entry low half saved as its variable
+                    let saved: Vec<Option<Lin>> = vts.iter().map(|v| self.v_saved(s, *v)).collect();
+                    for (i, v) in saved.into_iter().enumerate() {
+                        let ei = ea.add_const(8 * i as i128).unwrap_or_default();
+                        let sl = self.slots_after(&t, &ei, 8, v);
+                        let sl4 = self.slots4_after(&t, &ei, 8, None);
+                        t.slots = sl;
+                        t.slots4 = sl4;
+                    }
+                } else if !self.fieldless() {
+                    return self.err(
+                        Rule::Profile,
+                        line,
+                        "a store with a capability whose validity reads memory (fields, tokens) is not in the AArch64 profile yet",
+                    );
+                } else {
+                    return self.err(
+                        Rule::MemBounds,
+                        line,
+                        format!(
+                            "the {n} bytes at {} are not inside a held writable capability (of vector stores to the stack only d registers, by str/stp, are followed)",
+                            self.show(&ea)
+                        ),
+                    );
+                }
+                let t = match wb {
+                    Some(w) => self.write(&t, base, w, line)?,
+                    None => t,
+                };
                 vec![(next, t)]
             }
             Ins::Other { mnemonic } => {
@@ -1329,6 +1651,25 @@ impl Ck<'_> {
         };
         Some((ds, p))
     }
+    /// A d register loaded from a stack slot holding its entry low half (the Lean `vBack`).
+    fn v_back(&mut self, s: &Ty, bytes: u8, vt: u8, e: &Lin) -> bool {
+        let (Some(x), Some(c)) = (self.v_var.get(&vt).copied(), self.off_of(e)) else {
+            return false;
+        };
+        let Some(v) = s.slots.get(&c).cloned() else {
+            return false;
+        };
+        bytes == 8 && self.stack_for(s, e, 8) && self.ent_eqmod(s, &v, &Lin::var(x))
+    }
+
+    /// What a store of d register `vt` leaves in its slot: its entry variable while it holds
+    /// its entry low half (the Lean `vSaved`).
+    fn v_saved(&self, s: &Ty, vt: u8) -> Option<Lin> {
+        if !(8..16).contains(&vt) || s.vdirty.contains(&vt) {
+            return None;
+        }
+        self.v_var.get(&vt).map(|x| Lin::var(*x))
+    }
 
     /// The `n` bytes at `e` lie in the stack `[sp₀ − stack, sp₀)` (the Lean `stackFor`).
     fn stack_for(&mut self, s: &Ty, e: &Lin, n: i128) -> bool {
@@ -1387,10 +1728,144 @@ impl Ck<'_> {
     /// The capabilities' validity reads no memory (bytes without fields, no tokens): stores
     /// keep them valid (the Lean `fieldless`).
     fn fieldless(&self) -> bool {
-        self.caps.iter().all(|c| match &c.kind {
-            CapKind::Bytes { fields, u8s, .. } => fields.is_empty() && u8s.is_empty(),
-            CapKind::Token(_) => false,
-        })
+        self.caps
+            .iter()
+            .filter(|c| is_static(c))
+            .all(|c| match &c.kind {
+                CapKind::Bytes { fields, u8s, .. } => fields.is_empty() && u8s.is_empty(),
+                CapKind::Token(_) => false,
+            })
+    }
+
+    /// `svc #0` at point `k` (the Lean `svcOk` under the Linux AArch64 model, Env.lean): x8 a
+    /// known call number; exit (93) and exit_group (94) end the run; read (63) and write (64)
+    /// need their buffer (x1, x2 bytes) in a held capability, writable for read, and give x0 a
+    /// fresh value: an error −e (1 ≤ e ≤ 4095) or a count 0 ≤ r ≤ min(n, 0x7ffff000), at least 1
+    /// for a write of n ≥ 1 bytes.
+    fn svc(&mut self, k: usize, s: &Ty, imm: u16, line: usize) -> F<Option<Vec<(usize, Ty)>>> {
+        if imm != 0 {
+            return self.err(
+                Rule::Profile,
+                line,
+                format!("svc #{imm}: only svc #0 is a system call"),
+            );
+        }
+        let Some(num) = s.regs.get(&8).and_then(|e| e.as_const()) else {
+            return self.err(
+                Rule::Syscall,
+                line,
+                "svc: the system call number in x8 is not a known constant",
+            );
+        };
+        let write = match num {
+            93 | 94 => return Ok(Some(vec![])),
+            63 => false,
+            64 => true,
+            _ => {
+                return self.err(
+                    Rule::Syscall,
+                    line,
+                    format!("svc: system call {num} is not in the Linux model (read 63, write 64, exit 93, exit_group 94)"),
+                );
+            }
+        };
+        let what = if write { "write" } else { "read" };
+        if k + 1 >= self.f.instrs.len() {
+            return self.err(
+                Rule::Cfg,
+                line,
+                "a returning system call as the last instruction",
+            );
+        }
+        let (Some(b), Some(n)) = (s.regs.get(&1).cloned(), s.regs.get(&2).cloned()) else {
+            return self.err(
+                Rule::Syscall,
+                line,
+                format!("{what}: the buffer (x1) and its length (x2) must be known"),
+            );
+        };
+        let ovf = || CheckError {
+            rule: Rule::Syntax,
+            line,
+            msg: "overflow in an index expression".into(),
+            callee: None,
+        };
+        let inrange = Formula::and(vec![
+            Formula::Ge(n.clone()),
+            Formula::lt(&n, &Lin::konst(TWO64)).ok_or_else(ovf)?,
+        ]);
+        if !self.ent(s, &inrange) {
+            return self.err(
+                Rule::Syscall,
+                line,
+                format!("{what}: 0 ≤ x2 < 2^64 does not follow"),
+            );
+        }
+        // read writes its buffer: no capability whose validity reads memory may be held
+        if !write && !self.fieldless() {
+            return self.err(
+                Rule::Profile,
+                line,
+                "read with a capability whose validity reads memory (fields, tokens) is not in the AArch64 profile yet",
+            );
+        }
+        let end = b.add(&n).ok_or_else(ovf)?;
+        let held = self.held(s);
+        let mut ok = false;
+        for c in &held {
+            let CapKind::Bytes {
+                base, len, mode, ..
+            } = &c.kind
+            else {
+                continue;
+            };
+            if !write && *mode != crate::syntax::Mode::Rw {
+                continue;
+            }
+            let hi = base.add(len).ok_or_else(ovf)?;
+            if self.ent(s, &c.guard)
+                && self.ent(s, &Formula::le(base, &b).ok_or_else(ovf)?)
+                && self.ent(s, &Formula::le(&end, &hi).ok_or_else(ovf)?)
+            {
+                ok = true;
+                break;
+            }
+        }
+        if !ok {
+            return self.err(
+                Rule::MemBounds,
+                line,
+                format!(
+                    "{what}: the buffer [{}, {} + {}) is not inside a held{} capability",
+                    self.show(&b),
+                    self.show(&b),
+                    self.show(&n),
+                    if write { "" } else { " rw" }
+                ),
+            );
+        }
+        // the type after it (the Lean `svcAfter`): x0 a fresh value with the result constraint
+        let x = Lin::var(self.fresh_at(s));
+        let err = Formula::and(vec![
+            Formula::le(&Lin::konst(-4095), &x).ok_or_else(ovf)?,
+            Formula::le(&x, &Lin::konst(-1)).ok_or_else(ovf)?,
+        ]);
+        let mut count = vec![
+            Formula::Ge(x.clone()),
+            Formula::le(&x, &n).ok_or_else(ovf)?,
+            Formula::le(&x, &Lin::konst(0x7ffff000)).ok_or_else(ovf)?,
+        ];
+        if write {
+            count.push(Formula::or(vec![
+                Formula::negate(Formula::le(&Lin::konst(1), &n).ok_or_else(ovf)?),
+                Formula::le(&Lin::konst(1), &x).ok_or_else(ovf)?,
+            ]));
+        }
+        let mut t = s.clone();
+        t.regs.insert(0, x);
+        t.facts
+            .insert(0, Formula::or(vec![err, Formula::and(count)]));
+        Ok(Some(vec![(k + 1, t)]))
     }
 
     /// `bl` from point `k` (the Lean `callOk`): the type after the callee returns.
@@ -1399,7 +1874,14 @@ impl Ck<'_> {
             return self.err(Rule::CallSig, line, format!("no signature for '{callee}'"));
         };
         let what = format!("call of '{callee}'");
-        if let Err(m) = callee_ok(&g) {
+        // on static capabilities (the Lean `callAtS`), or on own ones (`tokCallAt`)
+        let tok = !tail && tok_callee(&g);
+        let ok = if tok {
+            tok_callee_ok(&g)
+        } else {
+            callee_ok(&g)
+        };
+        if let Err(m) = ok {
             return self.err(Rule::CallSig, line, format!("{what}: {m}"));
         }
         if g.partial && !self.sig.partial {
@@ -1421,22 +1903,27 @@ impl Ck<'_> {
         }
         // the parameters (the Lean `callInst`)
         let pre = Formula::and(g.pre.clone());
-        let mut th: BTreeMap<Var, Lin> = BTreeMap::new();
-        for y in &g.params {
-            let v = match g.ins.iter().find(|(_, e)| e.as_var() == Some(*y)) {
-                Some((r, _)) => s.regs.get(&r.0).cloned(),
-                None => pinned(*y, &pre).map(Lin::konst),
-            };
-            let Some(v) = v else {
-                let n = g.src_names.get(y).cloned().unwrap_or_default();
+        let th = match call_inst(s, &g) {
+            Ok(th) => th,
+            Err(y) => {
+                let n = g.src_names.get(&y).cloned().unwrap_or_default();
+                let unit = g.take.iter().any(|c| {
+                    matches!(&c.kind, CapKind::Bytes { len, heap: true, .. } if len.as_var() == Some(y))
+                });
+                if tok && unit {
+                    return self.err(
+                        Rule::CallCap,
+                        line,
+                        format!("{what}: no held heap unit has the base the call passes (freed, or never allocated?), so '{n}' has no value"),
+                    );
+                }
                 return self.err(
                     Rule::CallInst,
                     line,
                     format!("{what}: cannot instantiate '{n}' (no register holds it)"),
                 );
-            };
-            th.entry(*y).or_insert(v);
-        }
+            }
+        };
         let ovf = || CheckError {
             rule: Rule::Syntax,
             line,
@@ -1492,94 +1979,105 @@ impl Ck<'_> {
                 ),
             );
         }
-        // the borrowed ranges: each inside a held capability (the Lean `lends`), apart where
-        // one is written (`lendsApart`)
-        let caps = self.caps.clone();
-        let mut lent: Vec<(Lin, Lin, crate::syntax::Mode, usize)> = Vec::new();
-        for b in g.borrow.iter().chain(&g.take) {
-            let CapKind::Bytes {
-                base, len, mode, ..
-            } = &b.kind
-            else {
-                unreachable!("callee_ok");
-            };
-            let xb = base.subst_all(&th).ok_or_else(ovf)?;
-            let xl = len.subst_all(&th).ok_or_else(ovf)?;
-            let xe = xb.add(&xl).ok_or_else(ovf)?;
-            let mut from = None;
-            for (i, h) in caps.iter().enumerate() {
+        // on own capabilities: each clause lent from one (the Lean `tokLend`)
+        let srcs = if tok {
+            Some(self.tok_lends(s, &g, &th, &what, line)?)
+        } else {
+            None
+        };
+        if !tok {
+            // the borrowed ranges: each inside a held capability (the Lean `lends`), apart where
+            // one is written (`lendsApart`)
+            let caps = self.caps.clone();
+            let mut lent: Vec<(Lin, Lin, crate::syntax::Mode, usize)> = Vec::new();
+            for b in g.borrow.iter().chain(&g.take) {
                 let CapKind::Bytes {
-                    base: hb,
-                    len: hl,
-                    mode: hm,
-                    ..
-                } = &h.kind
+                    base, len, mode, ..
+                } = &b.kind
                 else {
-                    continue;
+                    unreachable!("callee_ok");
                 };
-                if !self.ent(s, &h.guard) {
-                    continue;
+                let xb = base.subst_all(&th).ok_or_else(ovf)?;
+                let xl = len.subst_all(&th).ok_or_else(ovf)?;
+                let xe = xb.add(&xl).ok_or_else(ovf)?;
+                let mut from = None;
+                for (i, h) in caps.iter().enumerate() {
+                    if !is_static(h) {
+                        continue;
+                    }
+                    let CapKind::Bytes {
+                        base: hb,
+                        len: hl,
+                        mode: hm,
+                        ..
+                    } = &h.kind
+                    else {
+                        continue;
+                    };
+                    if !self.ent(s, &h.guard) {
+                        continue;
+                    }
+                    if *mode == crate::syntax::Mode::Rw && *hm != crate::syntax::Mode::Rw {
+                        continue;
+                    }
+                    let he = hb.add(hl).ok_or_else(ovf)?;
+                    let inside = Formula::and(vec![
+                        Formula::le(hb, &xb).ok_or_else(ovf)?,
+                        Formula::le(&xe, &he).ok_or_else(ovf)?,
+                        Formula::Ge(xl.clone()),
+                    ]);
+                    if self.ent(s, &inside) {
+                        from = Some(i);
+                        break;
+                    }
                 }
-                if *mode == crate::syntax::Mode::Rw && *hm != crate::syntax::Mode::Rw {
-                    continue;
-                }
-                let he = hb.add(hl).ok_or_else(ovf)?;
-                let inside = Formula::and(vec![
-                    Formula::le(hb, &xb).ok_or_else(ovf)?,
-                    Formula::le(&xe, &he).ok_or_else(ovf)?,
-                    Formula::Ge(xl.clone()),
-                ]);
-                if self.ent(s, &inside) {
-                    from = Some(i);
-                    break;
-                }
+                let Some(i) = from else {
+                    return self.err(
+                        Rule::CallCap,
+                        line,
+                        format!(
+                            "{what}: no held capability holds [{}, {} + {})",
+                            self.show(&xb),
+                            self.show(&xb),
+                            self.show(&xl)
+                        ),
+                    );
+                };
+                lent.push((xb, xl, *mode, i));
             }
-            let Some(i) = from else {
-                return self.err(
-                    Rule::CallCap,
-                    line,
-                    format!(
-                        "{what}: no held capability holds [{}, {} + {})",
-                        self.show(&xb),
-                        self.show(&xb),
-                        self.show(&xl)
-                    ),
-                );
-            };
-            lent.push((xb, xl, *mode, i));
-        }
-        // what the callee takes it keeps: from a writable capability we took, not one we
-        // borrowed (the Lean `takesOk`)
-        for (_, _, _, i) in lent.iter().skip(g.borrow.len()) {
-            let rw = matches!(&caps[*i].kind, CapKind::Bytes { mode, .. } if *mode == crate::syntax::Mode::Rw);
-            if !rw || *i < self.sig.borrow.len() {
-                return self.err(
+            // what the callee takes it keeps: from a writable capability we took, not one we
+            // borrowed (the Lean `takesOk`)
+            for (_, _, _, i) in lent.iter().skip(g.borrow.len()) {
+                let rw = matches!(&caps[*i].kind, CapKind::Bytes { mode, .. } if *mode == crate::syntax::Mode::Rw);
+                if !rw || *i < self.sig.borrow.len() {
+                    return self.err(
                     Rule::CallCap,
                     line,
                     format!("{what}: a taken range must come from a writable capability this function took (a borrowed one must be given back)"),
                 );
-            }
-        }
-        for (i, p) in lent.iter().enumerate() {
-            for (j, q) in lent.iter().enumerate() {
-                if i == j
-                    || p.3 != q.3
-                    || (p.2 == crate::syntax::Mode::Ro && q.2 == crate::syntax::Mode::Ro)
-                {
-                    continue;
                 }
-                let pe = p.0.add(&p.1).ok_or_else(ovf)?;
-                let qe = q.0.add(&q.1).ok_or_else(ovf)?;
-                let apart = Formula::or(vec![
-                    Formula::le(&pe, &q.0).ok_or_else(ovf)?,
-                    Formula::le(&qe, &p.0).ok_or_else(ovf)?,
-                ]);
-                if !self.ent(s, &apart) {
-                    return self.err(
-                        Rule::CallCap,
-                        line,
-                        format!("{what}: two borrowed ranges, one written, may overlap"),
-                    );
+            }
+            for (i, p) in lent.iter().enumerate() {
+                for (j, q) in lent.iter().enumerate() {
+                    if i == j
+                        || p.3 != q.3
+                        || (p.2 == crate::syntax::Mode::Ro && q.2 == crate::syntax::Mode::Ro)
+                    {
+                        continue;
+                    }
+                    let pe = p.0.add(&p.1).ok_or_else(ovf)?;
+                    let qe = q.0.add(&q.1).ok_or_else(ovf)?;
+                    let apart = Formula::or(vec![
+                        Formula::le(&pe, &q.0).ok_or_else(ovf)?,
+                        Formula::le(&qe, &p.0).ok_or_else(ovf)?,
+                    ]);
+                    if !self.ent(s, &apart) {
+                        return self.err(
+                            Rule::CallCap,
+                            line,
+                            format!("{what}: two borrowed ranges, one written, may overlap"),
+                        );
+                    }
                 }
             }
         }
@@ -1620,12 +2118,127 @@ impl Ck<'_> {
             .filter(|(p, _)| c <= **p)
             .map(|(p, e)| (*p, e.clone()))
             .collect();
+        t.vdirty = s.vdirty.clone();
+        // the own capabilities: as they were, or without the taken units and with the given
+        // ranges, renamed, under new identities (the Lean `afterTokCall`)
+        t.own = match &srcs {
+            None => s.own.clone(),
+            Some(srcs) => {
+                let taken: Vec<usize> = srcs[g.borrow.len()..]
+                    .iter()
+                    .map(|i| s.own[*i].id)
+                    .collect();
+                let next = next_id(self.caps.len(), s);
+                let mut own: Vec<HCap> = s
+                    .own
+                    .iter()
+                    .filter(|d| !taken.contains(&d.id))
+                    .cloned()
+                    .collect();
+                for (i, c) in g.give.iter().enumerate() {
+                    own.push(HCap {
+                        id: next + i,
+                        cap: subst_cap(c, &rho).ok_or_else(ovf)?,
+                        origin: None,
+                    });
+                }
+                own
+            }
+        };
         Ok(t)
+    }
+
+    /// The own capability each clause of a callee on own capabilities is lent from (the Lean
+    /// `tokLend`): a held unguarded token of the name, or a held writable heap unit whose range
+    /// is the clause's; all distinct, a borrowed token the only own one of its name.
+    fn tok_lends(
+        &mut self,
+        s: &Ty,
+        g: &Sig,
+        th: &BTreeMap<Var, Lin>,
+        what: &str,
+        line: usize,
+    ) -> F<Vec<usize>> {
+        let ovf = || CheckError {
+            rule: Rule::Syntax,
+            line,
+            msg: "overflow in an index expression".into(),
+            callee: None,
+        };
+        let mut srcs: Vec<usize> = Vec::new();
+        for c in g.borrow.iter().chain(&g.take) {
+            let found = match &c.kind {
+                CapKind::Token(t) => s.own.iter().position(|d| {
+                    d.cap.guard == Formula::True
+                        && matches!(&d.cap.kind, CapKind::Token(u) if u == t)
+                }),
+                CapKind::Bytes { base, len, .. } => {
+                    let xb = base.subst_all(th).ok_or_else(ovf)?;
+                    let xl = len.subst_all(th).ok_or_else(ovf)?;
+                    let mut r = None;
+                    for (i, d) in s.own.iter().enumerate() {
+                        let CapKind::Bytes {
+                            base: yb,
+                            len: yl,
+                            mode,
+                            heap: true,
+                            ..
+                        } = &d.cap.kind
+                        else {
+                            continue;
+                        };
+                        if *mode == crate::syntax::Mode::Rw
+                            && self.ent(s, &d.cap.guard)
+                            && self.ent(s, &Formula::Eq(yb.sub(&xb).ok_or_else(ovf)?))
+                            && self.ent(s, &Formula::Eq(yl.sub(&xl).ok_or_else(ovf)?))
+                        {
+                            r = Some(i);
+                            break;
+                        }
+                    }
+                    r
+                }
+            };
+            let Some(i) = found else {
+                let m = match &c.kind {
+                    CapKind::Token(t) => format!("{what}: the token {t} is not held"),
+                    CapKind::Bytes { base, len, .. } => format!(
+                        "{what}: no held heap unit is [{}, {} + {}) (freed, or never allocated?)",
+                        self.show(&base.subst_all(th).unwrap_or_default()),
+                        self.show(&base.subst_all(th).unwrap_or_default()),
+                        self.show(&len.subst_all(th).unwrap_or_default())
+                    ),
+                };
+                return self.err(Rule::CallCap, line, m);
+            };
+            if srcs.iter().any(|j| s.own[*j].id == s.own[i].id) {
+                return self.err(
+                    Rule::CallCap,
+                    line,
+                    format!("{what}: two clauses are lent one own capability"),
+                );
+            }
+            srcs.push(i);
+        }
+        for &i in &srcs[..g.borrow.len()] {
+            let d = &s.own[i];
+            if s.own
+                .iter()
+                .any(|e| e.id != d.id && e.cap.kind == d.cap.kind)
+            {
+                return self.err(
+                    Rule::CallCap,
+                    line,
+                    format!("{what}: two own capabilities are the borrowed token"),
+                );
+            }
+        }
+        Ok(srcs)
     }
 
     /// A writable (exclusive) capability holds the `n` bytes at `e` (the Lean `capForW`).
     fn cap_for_w(&mut self, s: &Ty, e: &Lin, n: i128) -> bool {
-        let caps = self.caps.clone();
+        let caps = self.held(s);
         caps.iter().any(|c| match &c.kind {
             CapKind::Bytes {
                 base, len, mode, ..
@@ -1641,7 +2254,7 @@ impl Ck<'_> {
     }
 
     fn cap_for(&mut self, s: &Ty, e: &Lin, n: i128) -> bool {
-        let caps = self.caps.clone();
+        let caps = self.held(s);
         caps.iter().any(|c| match &c.kind {
             CapKind::Bytes { base, len, .. } => {
                 let end = base.add(len).unwrap_or_default();
@@ -1703,8 +2316,83 @@ impl Ck<'_> {
         th
     }
 
+    /// The own capability `c2` (renamed by `th`) is inside `c` held at `s` (the Lean `capSub`,
+    /// for capabilities without fields).
+    fn cap_sub(&mut self, s: &Ty, th: &BTreeMap<Var, Lin>, c: &HCap, c2: &HCap) -> bool {
+        if c.id != c2.id || c.origin != c2.origin {
+            return false;
+        }
+        let guards = (c2.cap.guard == Formula::True && c.cap.guard == Formula::True)
+            || c2
+                .cap
+                .guard
+                .map_lin(&mut |e| e.subst_all(th))
+                .is_some_and(|g2| {
+                    let imp = Formula::or(vec![Formula::negate(g2), c.cap.guard.clone()]);
+                    self.ent(s, &imp)
+                });
+        if !guards {
+            return false;
+        }
+        match (&c.cap.kind, &c2.cap.kind) {
+            (
+                CapKind::Bytes {
+                    base,
+                    len,
+                    mode,
+                    heap,
+                    ..
+                },
+                CapKind::Bytes {
+                    base: b2,
+                    len: l2,
+                    mode: m2,
+                    heap: h2,
+                    fields,
+                    u8s,
+                },
+            ) => {
+                if mode != m2 || heap != h2 || !fields.is_empty() || !u8s.is_empty() {
+                    return false;
+                }
+                let eq =
+                    |a: &Lin, b: &Lin| b.subst_all(th).and_then(|bt| a.sub(&bt)).map(Formula::Eq);
+                match (eq(base, b2), eq(len, l2)) {
+                    (Some(p), Some(q)) => self.ent(s, &p) && self.ent(s, &q),
+                    _ => false,
+                }
+            }
+            (CapKind::Token(t), CapKind::Token(t2)) => t == t2,
+            _ => false,
+        }
+    }
+
     /// `s ≤ θ t`: every fact and register of `t` follows from `s` (the Lean `sub`).
     fn sub(&mut self, s: &Ty, th: &BTreeMap<Var, Lin>, t: &Ty) -> Result<(), String> {
+        if let Some(v) = s.vdirty.iter().find(|v| !t.vdirty.contains(v)) {
+            return Err(format!(
+                "the low half of v{v} may not be its entry value here"
+            ));
+        }
+        // the own capabilities: each inside one held here (the Lean `capSub`), ids distinct
+        let mut ids = BTreeSet::new();
+        for c2 in &t.own {
+            if !ids.insert(c2.id) {
+                return Err("an own capability is held twice".into());
+            }
+            let ok = s.own.iter().any(|c| self.cap_sub(s, th, c, c2));
+            if !ok {
+                return Err(match &c2.cap.kind {
+                    CapKind::Token(t) => format!("the token {t} is not held here"),
+                    CapKind::Bytes { base, len, .. } => format!(
+                        "the heap unit [{}, {} + {}) is not held here",
+                        self.show(base),
+                        self.show(base),
+                        self.show(len)
+                    ),
+                });
+            }
+        }
         for p in &t.facts {
             let q = p.map_lin(&mut |e| e.subst_all(th)).ok_or("overflow")?;
             if !self.ent(s, &q) {
@@ -1827,6 +2515,14 @@ fn join(tys: &[Ty], names: &mut Names) -> Ty {
         flags,
         slots,
         slots4,
+        vdirty: tys.iter().flat_map(|t| t.vdirty.iter().copied()).collect(),
+        // the own capabilities every path holds
+        own: first
+            .own
+            .iter()
+            .filter(|c| tys[1..].iter().all(|t| t.own.contains(c)))
+            .cloned()
+            .collect(),
     }
 }
 
@@ -2204,6 +2900,37 @@ fn tau_region(
     out
 }
 
+/// `svc` at `k` ends the process: x8 is set to exit (93) or exit_group (94) by a `mov` before it
+/// in the same straight-line run (no branch lands in between, nothing else writes x8). Only for
+/// the control-flow structure; the rule itself reads x8 from the type.
+fn svc_exits(f: &Func, k: usize) -> bool {
+    let target = |j: usize| {
+        f.instrs.iter().any(|p| match &p.ins {
+            Ins::B { target }
+            | Ins::BCond { target, .. }
+            | Ins::Cbz { target, .. }
+            | Ins::Tbz { target, .. } => {
+                matches!(target, Label::Local(i) if *i == j)
+            }
+            _ => false,
+        })
+    };
+    let mut j = k;
+    while j > 0 && !target(j) {
+        j -= 1;
+        match &f.instrs[j].ins {
+            Ins::Val {
+                rd: XReg::X(8),
+                op: super::parse::ValOp::Const(v),
+            } => return *v == 93 || *v == 94,
+            ins if writes(ins).0 & (1 << 8) != 0 => return false,
+            Ins::B { .. } | Ins::Ret { .. } | Ins::TailCall { .. } => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// The successors of instruction `k` (`None`: the return).
 fn succ_ix(f: &Func, k: usize) -> Vec<usize> {
     let tgt = |l: &Label| match l {
@@ -2216,7 +2943,21 @@ fn succ_ix(f: &Func, k: usize) -> Vec<usize> {
             vec![tgt(target), k + 1]
         }
         Ins::Ret { .. } | Ins::TailCall { .. } => vec![],
+        Ins::Svc { .. } if svc_exits(f, k) => vec![],
         _ => vec![k + 1],
+    }
+}
+
+/// The registers among v8 to v15 an instruction writes (a bit per register number): a SIMD/FP
+/// result or a vector load.
+fn vwrites(ins: &Ins) -> u32 {
+    let bit = |v: u8| if (8..16).contains(&v) { 1u32 << v } else { 0 };
+    match ins {
+        Ins::Simd { vd: Some(v), .. } => bit(*v),
+        Ins::SimdMem {
+            load: true, vts, ..
+        } => vts.iter().map(|v| bit(*v)).fold(0, |a, b| a | b),
+        _ => 0,
     }
 }
 
@@ -2252,12 +2993,21 @@ fn writes(ins: &Ins) -> (u32, bool) {
             }
         }
         Ins::Simd { gpr: Some(r), .. } => (bit(*r), false),
+        Ins::SimdMem { load, addr, .. } => {
+            let w = match addr {
+                Addr::Pre(b, _) | Addr::Post(b, _) => bit(*b),
+                _ => 0,
+            };
+            (w, !*load)
+        }
         // the callee writes the stack only below the call's sp: the type after the call keeps
         // the slots above, and the edges check what an annotation inherits
         Ins::Bl { .. } | Ins::Blr { .. } => {
             let kept: u32 = PRESERVED.iter().map(|r| 1u32 << r).sum();
             (!kept, false)
         }
+        // a system call returns in x0 (read writes its buffer, a capability, not the stack)
+        Ins::Svc { .. } => (1, false),
         _ => (0, false),
     }
 }
@@ -2272,15 +3022,31 @@ fn inherit(f: &Func, t: &Ty, typed: u32, span: Option<&[usize]>, incoming: &[Ty]
         return t.clone();
     };
     let (mut wr, mut wstack) = (0u32, false);
+    let mut wv = 0u32;
     if let Some(body) = span {
         for p in body.iter().map(|i| &f.instrs[*i]) {
             let (m, st) = writes(&p.ins);
             wr |= m;
             wstack |= st;
+            wv |= vwrites(&p.ins);
         }
     }
     let mut out = t.clone();
-    let mut vars = std::collections::BTreeSet::new();
+    // the marked vector registers: any incoming one's, and those the loop writes
+    out.vdirty = incoming
+        .iter()
+        .flat_map(|s| s.vdirty.iter().copied())
+        .collect();
+    out.vdirty
+        .extend((8..16u8).filter(|v| wv & (1u32 << v) != 0));
+    // the own capabilities every incoming path holds, their variables kept
+    out.own = first
+        .own
+        .iter()
+        .filter(|c| incoming[1..].iter().all(|s| s.own.contains(c)))
+        .cloned()
+        .collect();
+    let mut vars: BTreeSet<Var> = out.own.iter().flat_map(|c| cap_vars(&c.cap)).collect();
     for (r, e) in &first.regs {
         let b = 1u32 << r;
         if typed & b != 0 || wr & b != 0 {
@@ -2316,6 +3082,22 @@ fn inherit(f: &Func, t: &Ty, typed: u32, span: Option<&[usize]>, incoming: &[Ty]
                         w32,
                         ..
                     } => v.push((d + *o as i128, if *w32 { 8 } else { 16 })),
+                    Ins::SimdMem {
+                        load: false,
+                        addr: Addr::Offset(XReg::Sp, o),
+                        vts,
+                        bytes,
+                        ..
+                    } => v.push((d + *o as i128, *bytes as i128 * vts.len() as i128)),
+                    Ins::SimdMem {
+                        load: false,
+                        addr:
+                            Addr::Pre(XReg::Sp, _)
+                            | Addr::Post(XReg::Sp, _)
+                            | Addr::Reg(XReg::Sp, ..)
+                            | Addr::RegW(XReg::Sp, ..),
+                        ..
+                    } => ok = false,
                     // through sp at an unknown place: any slot may change
                     Ins::Str {
                         addr:
@@ -2575,13 +3357,31 @@ fn needs(
                         }
                     }
                 }
-                Ins::Simd { gpr, .. } => {
+                Ins::Simd { gpr, flags, .. } => {
                     if let Some(r) = gpr {
                         def(&mut nd, *r);
                     }
-                    nd.flags = false;
+                    if *flags {
+                        nd.flags = false;
+                    }
                 }
+                Ins::SimdMem { addr, .. } => match addr {
+                    Addr::Offset(b, _) | Addr::Pre(b, _) | Addr::Post(b, _) | Addr::Lo12(b, _) => {
+                        use_(&mut nd, *b)
+                    }
+                    Addr::Reg(b, i, _) | Addr::RegW(b, i, _, _) => {
+                        use_(&mut nd, *b);
+                        use_(&mut nd, *i);
+                    }
+                    Addr::RegExt => {}
+                },
                 Ins::B { .. } | Ins::Nop | Ins::Other { .. } => {}
+                Ins::Svc { .. } => {
+                    def(&mut nd, XReg::X(0));
+                    use_(&mut nd, XReg::X(8));
+                    use_(&mut nd, XReg::X(1));
+                    use_(&mut nd, XReg::X(2));
+                }
             }
             if nd != need[k] {
                 need[k] = need[k].union(nd);
@@ -2591,6 +3391,41 @@ fn needs(
         if !changed {
             return need;
         }
+    }
+}
+
+/// `a ∧ P(y) ∨ ¬a ∧ Q(y)`, with `a` free of `y` and `P`, `Q` on `y` alone: `cset`'s case split
+/// on its result `y`. With `y` dead it says nothing about the other values (`∃y` of it is `a ∨ ¬a`).
+fn split_on(ds: &[Formula], y: Var) -> bool {
+    let parts = |d: &Formula| -> Option<(Vec<Formula>, bool)> {
+        let cs: Vec<Formula> = match d {
+            Formula::And(cs) => cs.clone(),
+            c => vec![c.clone()],
+        };
+        let mut free = Vec::new();
+        let mut on_y = false;
+        for c in cs {
+            let mut vs = BTreeSet::new();
+            c.vars(&mut vs);
+            if !vs.contains(&y) {
+                free.push(c);
+            } else if vs.len() == 1 {
+                on_y = true;
+            } else {
+                return None;
+            }
+        }
+        Some((free, on_y))
+    };
+    let [d1, d2] = ds else {
+        return false;
+    };
+    match (parts(d1), parts(d2)) {
+        (Some((a, true)), Some((b, true))) => match (a.as_slice(), b.as_slice()) {
+            ([x], [Formula::Not(z)]) | ([Formula::Not(z)], [x]) => **z == *x,
+            _ => false,
+        },
+        _ => false,
     }
 }
 
@@ -2620,6 +3455,12 @@ fn forget(t: &Ty, nd: Need, base: &std::collections::BTreeSet<Var>) -> Ty {
         rel.extend(e.vars());
     }
     out.slots4 = t.slots4.clone();
+    out.vdirty = t.vdirty.clone();
+    // the own capabilities stay, with what is known of their variables
+    out.own = t.own.clone();
+    for c in &t.own {
+        rel.extend(cap_vars(&c.cap));
+    }
     if nd.flags
         && let Some(fl) = &t.flags
     {
@@ -2637,10 +3478,42 @@ fn forget(t: &Ty, nd: Need, base: &std::collections::BTreeSet<Var>) -> Ty {
         })
         .collect();
     let mut keep = vec![false; t.facts.len()];
+    // a case split on a value nothing uses any more (`cset`'s, after its register is
+    // overwritten): an `or` fact with a variable `y` outside the live ones that no other fact
+    // mentions but for bounds on `y` alone. Dropped with those bounds (a weakening; for
+    // `cset`'s split, `y ≡ 0 or y ≡ 1` under one condition or the other, nothing is lost). Left
+    // in, eight of them in a row cost 2^8 cases at the next entailment (musl memchr).
+    let mut dropped = vec![false; t.facts.len()];
+    // the values the type still holds (a register kept only to exist still holds its value)
+    let mut held = rel.clone();
+    for e in out.regs.values() {
+        held.extend(e.vars());
+    }
+    for (i, p) in t.facts.iter().enumerate() {
+        let Formula::Or(ds) = p else {
+            continue;
+        };
+        let dead = fv[i].iter().find(|y| {
+            !held.contains(y)
+                && fv
+                    .iter()
+                    .enumerate()
+                    .all(|(j, vs)| j == i || !vs.contains(y) || vs.len() == 1)
+                && split_on(ds, **y)
+        });
+        if let Some(y) = dead {
+            dropped[i] = true;
+            for (j, vs) in fv.iter().enumerate() {
+                if vs.len() == 1 && vs.contains(y) {
+                    dropped[j] = true;
+                }
+            }
+        }
+    }
     loop {
         let mut grew = false;
         for (i, vs) in fv.iter().enumerate() {
-            if !keep[i] && (vs.is_empty() || vs.iter().any(|v| rel.contains(v))) {
+            if !keep[i] && !dropped[i] && (vs.is_empty() || vs.iter().any(|v| rel.contains(v))) {
                 keep[i] = true;
                 rel.extend(vs.iter().copied());
                 grew = true;
@@ -2689,6 +3562,7 @@ fn check_fn(
         callees: vec![],
         blrs: vec![],
         tau: vec![],
+        v_var: vec![],
     };
     for p in &f.instrs {
         if let Ins::Bl { callee } | Ins::TailCall { callee } = &p.ins
@@ -2710,16 +3584,36 @@ fn profile_sig(sig: &Sig) -> Result<(), String> {
         return Err("'frame' is not in the AArch64 profile yet".into());
     }
     for b in &sig.borrow {
-        if !matches!(b.kind, CapKind::Bytes { .. }) {
-            return Err("borrowed tokens are not in the AArch64 profile yet".into());
+        match &b.kind {
+            CapKind::Token(_) if b.guard != Formula::True => {
+                return Err("a borrowed token is unguarded (AArch64 profile)".into());
+            }
+            CapKind::Bytes { heap: true, .. } => {
+                return Err(
+                    "a borrowed heap unit is not in the AArch64 profile yet (take it)".into(),
+                );
+            }
+            _ => {}
         }
         if b.out_fields.is_some() {
             return Err("exit fields are not in the AArch64 profile yet".into());
         }
     }
     for t in &sig.take {
-        if !matches!(t.kind, CapKind::Bytes { .. }) {
-            return Err("taken tokens are not in the AArch64 profile yet".into());
+        match &t.kind {
+            CapKind::Token(_) => {
+                return Err("taken tokens are not in the AArch64 profile yet".into());
+            }
+            CapKind::Bytes {
+                heap: true,
+                fields,
+                u8s,
+                mode,
+                ..
+            } if !fields.is_empty() || !u8s.is_empty() || *mode != crate::syntax::Mode::Rw => {
+                return Err("a taken heap unit is rw without fields (AArch64 profile)".into());
+            }
+            _ => {}
         }
     }
     for c in &sig.give {
@@ -2780,6 +3674,15 @@ fn check_body(
         })
         .collect();
     res.reg_var = reg_var.clone();
+    // entry low halves of v8 to v15, when the function writes one (the Lean `Fn.vVar`)
+    let v_var: BTreeMap<u8, Var> = if f.instrs.iter().any(|p| vwrites(&p.ins) != 0) {
+        (8..16u8)
+            .map(|i| (i, names.fresh(&format!("d{i}₀"))))
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
+    res.v_var = v_var.iter().map(|(i, x)| (*i, *x)).collect();
     // the loop structure: the order τ, each point's position in it, the back edges and each
     // loop head's body (natural loops, or address intervals with `--loops interval`)
     let Structure {
@@ -2902,6 +3805,7 @@ fn check_body(
         callees,
         reg_var: reg_var.clone(),
         blr_targets: BTreeMap::new(),
+        v_var,
     };
     // the entry type
     let mut init = Ty::default();
@@ -2921,6 +3825,22 @@ fn check_body(
     init.facts.push(Formula::Dvd(16, spv.clone()));
     init.facts
         .push(Formula::le(&Lin::konst(sig.stack), &spv).unwrap());
+    // the tokens and heap units: own capabilities from the entry (the Lean `ownInit`)
+    init.own = sig
+        .borrow
+        .iter()
+        .chain(&sig.take)
+        .enumerate()
+        .filter(|(_, c)| !is_static(c))
+        .map(|(i, c)| HCap {
+            id: i,
+            cap: SigCap {
+                out_fields: None,
+                ..c.clone()
+            },
+            origin: Some(i),
+        })
+        .collect();
     if n == 0 {
         return ck.err(Rule::Cfg, line0, "a function with no instructions");
     }
@@ -3137,12 +4057,40 @@ fn ret_kept(ck: &mut Ck, s: &Ty, reg_var: &[(u8, Var)], line: usize) -> F<()> {
             );
         }
     }
+    if let Some(v) = s.vdirty.iter().next() {
+        return ck.err(
+            Rule::RetPreserved,
+            line,
+            format!("the low half of v{v} is not its entry value (save and restore it with a d register in the stack)"),
+        );
+    }
     Ok(())
 }
 
 /// The `out` registers and the exit constraint hold (the Lean `retOut`).
 fn ret_out(ck: &mut Ck, s: &Ty, line: usize) -> F<()> {
     let sig = ck.sig;
+    // the borrowed tokens are held again (the Lean `retOut`)
+    for (i, b) in sig.borrow.iter().enumerate() {
+        if is_static(b) {
+            continue;
+        }
+        let c = HCap {
+            id: i,
+            cap: SigCap {
+                out_fields: None,
+                ..b.clone()
+            },
+            origin: Some(i),
+        };
+        if !s.own.contains(&c) {
+            return ck.err(
+                Rule::RetOut,
+                line,
+                "a borrowed token or heap unit is not held at the return",
+            );
+        }
+    }
     let mut target = Ty::default();
     for (r, e) in &sig.outs {
         target.regs.insert(r.0, e.clone());
@@ -3193,6 +4141,9 @@ fn ret_out(ck: &mut Ck, s: &Ty, line: usize) -> F<()> {
             else {
                 continue;
             };
+            if matches!(&t.kind, CapKind::Bytes { heap: true, .. }) {
+                continue;
+            }
             if !ck.ent(s, &t.guard) {
                 continue;
             }
@@ -3470,6 +4421,7 @@ pub fn check_program_loops(
                 callees: vec![],
                 blrs: vec![],
                 tau: vec![],
+                v_var: vec![],
             });
             continue;
         }
@@ -3496,6 +4448,7 @@ pub fn check_program_loops(
                 callees: vec![],
                 blrs: vec![],
                 tau: vec![],
+                v_var: vec![],
             }),
         }
     }

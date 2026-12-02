@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.Call
+import NoCompiler.A64.Sound.Svc
 
 /-
 **Soundness of the AArch64 checker**: a function the checker accepts meets its signature on the
@@ -10,6 +10,17 @@ measures): every point steps to the return or to a point of smaller rank.
 -/
 namespace NoCompiler.A64
 open NoCompiler.Typed Arm64
+
+/-- An instruction of the extension layer lands at its successor (`Fn.extSuccs`). -/
+theorem ext_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
+    (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) (e : Ext.Instr) :
+    ∃ p ∈ Fn.extSuccs k S e, (Ext.exec e s).pc = f.pcOf p.1 ∧ Holds f E p.2 (Ext.exec e s) ι := by
+  cases e with
+  | dot d =>
+    refine ⟨_, List.mem_singleton_self _, ?_, ?_⟩
+    · show (Ext.Dot.exec d s).pc = _
+      simp only [Ext.Dot.exec, State.advancePC, State.writeVReg128]; rw [hpc, pcOf_succ]
+    · exact (h.writeVRegM d.rd _).advancePC
 
 theorem spans_before {f : Fn} (hst : f.structOk = true) : f.spans.Pairwise Core.Span.Before := by
   obtain ⟨-, -, -, -, -, -, hpw, -⟩ := structOk_spec hst
@@ -39,29 +50,6 @@ def At (f : Fn) (E : Env) (a : Nat × Val) (s : Arm64.State) : Prop :=
 
 def Fn.rk (f : Fn) (a : Nat × Val) : List Nat := Core.rank f.spans f.size (f.pos a.1) a.2
 
-/-- The capabilities are separated (`Sig.Pre`), by identity. -/
-theorem caps_sep {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} {F : TokFp}
-    {s0 : Arm64.State} (hpre : Sig.Pre f.sig T ιp F s0) {ι : Val}
-    (hι : ∀ y ∈ f.sig.params, ι y = ιp y) :
-    ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
-      ∀ x, c.cap.fp ι F x → ¬ d.cap.fp ι F x := by
-  obtain ⟨hs, -⟩ := structOk_spec hst
-  have hidx : ∀ c ∈ f.caps, ∃ i, ∃ hi : i < f.sig.entryCaps.length,
-      c.id = i ∧ c.cap = f.sig.entryCaps[i] := by
-    intro c hc
-    unfold Fn.caps at hc
-    obtain ⟨⟨c', i⟩, hm, rfl⟩ := List.mem_map.1 hc
-    obtain ⟨hi, he⟩ := List.getElem?_eq_some_iff.1 (List.mem_zipIdx_iff_getElem?.1 hm)
-    exact ⟨i, hi, rfl, he.symm⟩
-  have hfp : ∀ c ∈ f.caps, ∀ x, c.cap.fp ι F x ↔ c.cap.fp ιp F x := fun c hc x =>
-    (cap_congr (T := T) (fun y hy => hι y (capVars_params hs c hc y hy))).1 x
-  intro c hc d hd hne hex x hx hy
-  obtain ⟨i, hi, hci, hce⟩ := hidx c hc
-  obtain ⟨j, hj, hdj, hde⟩ := hidx d hd
-  have hij : i ≠ j := by rw [← hci, ← hdj]; exact hne
-  have := hpre.2.2.2.1 i j hi hj hij (by rw [← hce]; exact hex) x
-    (by rw [← hce]; exact (hfp c hc x).1 hx)
-  exact this (by rw [← hde]; exact (hfp d hd x).1 hy)
 
 /-- One point: its instruction steps to the return, or to a point of smaller rank. -/
 theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false)
@@ -86,18 +74,44 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
     rw [h.prot y (param_protected hy)]; exact entryVal_param hn ιp s0 hy
   have C : RuleCtx f (f.env T ιp F s0) ((Sig.spec f.sig T).perm (ιp, F) s0) s ι := by
     refine ⟨hst, hE, perm_caps hst hι, fun x hx => h.mem.rd x (hmap.1 x hx), perm_caps_w hst hι,
-      fun x hx => h.mem.wr x (hmap.2 x hx), fun x hx => ?_, hpre.2.2.2.2.2,
+      fun x hx => h.mem.wr x (hmap.2 x hx), fun x hx => ?_, fun p hp => ?_, hpre.2.2.2.2.2,
       fun x hx => ⟨_, by simp [Spec.perm, Sig.spec]; exact .inr rfl, hx⟩, caps_stack hst hpre hι,
-      fun _ h => h⟩
-    have hm : (Reg.sp, x) ∈ f.regVar := by unfold Fn.spVar at hx; exact lookup_mem hx
-    rw [h.prot x (List.mem_append_right _ (List.mem_map.2 ⟨_, hm, rfl⟩))]
-    exact entryVal_reg hn ιp s0 hm
-  have hd : InD D s := by unfold InD; rw [hpc]; exact hD _ (pcOf_mem hst hk)
+      fun _ h => h, fun _ => ⟨id, id⟩⟩
+    · have hm : (Reg.sp, x) ∈ f.regVar := by unfold Fn.spVar at hx; exact lookup_mem hx
+      rw [h.prot x (List.mem_append_left _ (List.mem_append_right _ (List.mem_map.2 ⟨_, hm, rfl⟩)))]
+      exact entryVal_reg hn ιp s0 hm
+    · rw [h.prot p.2 (List.mem_append_right _ (List.mem_map.2 ⟨_, hp, rfl⟩))]
+      exact entryVal_v hn ιp s0 hp
+  have hd : InD D s := ⟨by rw [hpc]; exact hD _ (pcOf_mem hst hk), h.run⟩
   have hi0 := hck k hk
   unfold Fn.instr at hi0
   rw [hS] at hi0
   cases hi : instrAt c (f.pcOf k) with
-  | none => rw [hi] at hi0; cases hi0
+  | none =>
+    -- an instruction of the extension layer
+    rw [hi] at hi0
+    simp only at hi0
+    cases hx : extAt c (f.pcOf k) with
+    | none => rw [hx] at hi0; cases hi0
+    | some e =>
+    rw [hx] at hi0
+    simp only [Fn.extRule, List.all_eq_true] at hi0
+    have hx' : extAt c s.pc = some e := by rw [hpc]; exact hx
+    obtain ⟨p, hp, hpc', h'⟩ := ext_sound h hpc e
+    have hrun' : (Ext.exec e s).status = .Running := (Ext.exec_fields e s).2.2.2.2.1.trans h.run
+    have hok : ExtOk ((Sig.spec f.sig T).perm (ιp, F) s0) e s := by cases e; exact extOk_dot _ _ _
+    refine Core.Reach.one hd ⟨_, .ext h.run hx' hok hrun'⟩ ?_
+    intro s' hst'
+    rw [(Step.extension hx' hst').1]
+    obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h' (hi0 p hp)
+    obtain ⟨hk', h'', hfwd, hback⟩ := edgeOk_sound hs hE h' hok'
+    refine .inr ⟨(p.1, IExpr.upd ι θ), ⟨hk', hpc', S'', hS'', h''⟩, ?_⟩
+    apply Core.rank_lt (spans_before hst) (pos_lt hst hk) (pos_lt hst hk')
+    · intro K hK hin hin' hlt
+      rw [hfwd k rfl K hK hin hin' hlt]
+    · intro hle
+      obtain ⟨K, hK, hh, hin, h0, hlt⟩ := hback hnp k rfl hle
+      exact ⟨K, hK, hh, hin, h0, hlt⟩
   | some i =>
     rw [hi] at hi0
     simp only at hi0
@@ -118,7 +132,7 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
         obtain ⟨hok, hrun, p, hp, hpc', ι', h', hlow⟩ := succs_sound C h hpc hsu
         refine Core.Reach.one hd ⟨_, .exec h.run hi' hok hrun⟩ ?_
         intro s' hst'
-        rw [step_det hi' hst']
+        rw [step_det hi' hok hst']
         obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h' (hi0 p hp)
         obtain ⟨hk', h'', hfwd, hback⟩ := edgeOk_sound hs hE h' hok'
         have hm := spans_meas hst hlow
@@ -135,12 +149,15 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
       have hr := ret_sound hst he hpre h hi0
       refine Core.Reach.one hd ⟨_, .exec h.run hi' trivial (by rw [exec_ret]; exact h.run)⟩ ?_
       intro s' hst'
-      rw [step_det hi' hst']
+      rw [step_det hi' trivial hst']
       exact .inl ⟨hr.1, hr.2, ret_frame h⟩
     · -- a call
       rename_i off
       obtain ⟨S', hedge, hrun⟩ := call_sound hnp C h hpc (caps_sep hst hpre hι) he.sp hcall hprot hi' hd hi0
-      refine Core.Reach.mono (fun s2 ⟨hpc2, ι2, h2, hlow⟩ => ?_) hrun
+      refine Core.Reach.mono (fun s2 hs2 => ?_) hrun
+      rcases hs2 with ⟨hpc2, ι2, h2, hlow⟩ | ⟨hex, hm2⟩
+      rotate_left
+      · exact .inl ⟨hex.not_inD, .inr hex, hm2.frame, hm2.mono.1, hm2.mono.2⟩
       obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h2 hedge
       obtain ⟨hk', h'', hfwd, hback⟩ := edgeOk_sound hs hE h2 hok'
       have hm := spans_meas hst hlow
@@ -157,8 +174,11 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
         blr_parts C h hpc (caps_sep hst hpre hι) he.sp hcall hi' hi0
       have hg : g.isPartial = false := by rw [hnp] at hgp; simpa using hgp
       refine .step hd ⟨_, hstep⟩ (fun s' hs' => ?_)
-      rw [step_det hi' hs']
-      refine Core.Reach.mono (fun s2 ⟨hpc2, ι2, h2, hlow⟩ => ?_) (hrun.reach hprot hg)
+      rw [step_det hi' trivial hs']
+      refine Core.Reach.mono (fun s2 hs2 => ?_) (hrun.reach hprot hg)
+      rcases hs2 with ⟨hpc2, ι2, h2, hlow⟩ | ⟨hex, hm2⟩
+      rotate_left
+      · exact .inl ⟨hex.not_inD, .inr hex, hm2.frame, hm2.mono.1, hm2.mono.2⟩
       obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h2 hedge
       obtain ⟨hk', h'', hfwd, hback⟩ := edgeOk_sound hs hE h2 hok'
       have hm := spans_meas hst hlow
@@ -174,6 +194,23 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
         exact Core.Reach.mono (fun _ h => .inl h)
           (tail_sound hnp hst he hpre C h hpc (caps_sep hst hpre hι) hcall hprot hi' hd hi0)
       · exact hdef _ hi' hi0
+    · -- a system call
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hi0
+      obtain ⟨rfl, hi0⟩ := hi0
+      obtain ⟨hex, hall⟩ := svc_sound C h hpc hi' hi0
+      refine Core.Reach.one hd hex (fun s' hs' => ?_)
+      rcases hall s' hs' with ⟨hx, hm2⟩ | ⟨S', ι2, hedge, hpc2, h2, hlow⟩
+      · exact .inl ⟨hx.not_inD, .inr hx, hm2.frame, hm2.mono.1, hm2.mono.2⟩
+      obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h2 hedge
+      obtain ⟨hk', h'', hfwd, hback⟩ := edgeOk_sound hs hE h2 hok'
+      have hm := spans_meas hst hlow
+      refine .inr ⟨(k + 1, IExpr.upd ι2 θ), ⟨hk', hpc2, S'', hS'', h''⟩, ?_⟩
+      apply Core.rank_lt (spans_before hst) (pos_lt hst hk) (pos_lt hst hk')
+      · intro K hK hin hin' hlt
+        rw [hfwd k rfl K hK hin hin' hlt, hm K hK]
+      · intro hle
+        obtain ⟨K, hK, hh, hin, h0, hlt⟩ := hback hnp k rfl hle
+        exact ⟨K, hK, hh, hin, by rw [← hm K hK]; exact h0, by rw [← hm K hK]; exact hlt⟩
     · exact hdef _ hi' hi0
 
 /-- One point of a `partial` function: its instruction steps, and from every successor every
@@ -201,18 +238,37 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
     rw [h.prot y (param_protected hy)]; exact entryVal_param hn ιp s0 hy
   have C : RuleCtx f (f.env T ιp F s0) ((Sig.spec f.sig T).perm (ιp, F) s0) s ι := by
     refine ⟨hst, hE, perm_caps hst hι, fun x hx => h.mem.rd x (hmap.1 x hx), perm_caps_w hst hι,
-      fun x hx => h.mem.wr x (hmap.2 x hx), fun x hx => ?_, hpre.2.2.2.2.2,
+      fun x hx => h.mem.wr x (hmap.2 x hx), fun x hx => ?_, fun p hp => ?_, hpre.2.2.2.2.2,
       fun x hx => ⟨_, by simp [Spec.perm, Sig.spec]; exact .inr rfl, hx⟩, caps_stack hst hpre hι,
-      fun _ h => h⟩
-    have hm : (Reg.sp, x) ∈ f.regVar := by unfold Fn.spVar at hx; exact lookup_mem hx
-    rw [h.prot x (List.mem_append_right _ (List.mem_map.2 ⟨_, hm, rfl⟩))]
-    exact entryVal_reg hn ιp s0 hm
-  have hd : InD D s := by unfold InD; rw [hpc]; exact hD _ (pcOf_mem hst hk)
+      fun _ h => h, fun _ => ⟨id, id⟩⟩
+    · have hm : (Reg.sp, x) ∈ f.regVar := by unfold Fn.spVar at hx; exact lookup_mem hx
+      rw [h.prot x (List.mem_append_left _ (List.mem_append_right _ (List.mem_map.2 ⟨_, hm, rfl⟩)))]
+      exact entryVal_reg hn ιp s0 hm
+    · rw [h.prot p.2 (List.mem_append_right _ (List.mem_map.2 ⟨_, hp, rfl⟩))]
+      exact entryVal_v hn ιp s0 hp
+  have hd : InD D s := ⟨by rw [hpc]; exact hD _ (pcOf_mem hst hk), h.run⟩
   have hi0 := hck k hk
   unfold Fn.instr at hi0
   rw [hS] at hi0
   cases hi : instrAt c (f.pcOf k) with
-  | none => rw [hi] at hi0; cases hi0
+  | none =>
+    -- an instruction of the extension layer
+    rw [hi] at hi0
+    simp only at hi0
+    cases hx : extAt c (f.pcOf k) with
+    | none => rw [hx] at hi0; cases hi0
+    | some e =>
+    rw [hx] at hi0
+    simp only [Fn.extRule, List.all_eq_true] at hi0
+    have hx' : extAt c s.pc = some e := by rw [hpc]; exact hx
+    obtain ⟨p, hp, hpc', h'⟩ := ext_sound h hpc e
+    have hrun' : (Ext.exec e s).status = .Running := (Ext.exec_fields e s).2.2.2.2.1.trans h.run
+    have hok : ExtOk ((Sig.spec f.sig T).perm (ιp, F) s0) e s := by cases e; exact extOk_dot _ _ _
+    refine ⟨hd, ⟨_, .ext h.run hx' hok hrun'⟩, fun s' hst' => ?_⟩
+    rw [(Step.extension hx' hst').1]
+    obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h' (hi0 p hp)
+    obtain ⟨hk', h'', -, -⟩ := edgeOk_sound hs hE h' hok'
+    exact Core.ReachP.of_done (.inr ⟨(p.1, IExpr.upd ι θ), ⟨hk', hpc', S'', hS'', h''⟩⟩)
   | some i =>
     rw [hi] at hi0
     simp only at hi0
@@ -234,7 +290,7 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
         simp only [List.all_eq_true] at hi0
         obtain ⟨hok, hrun, p, hp, hpc', ι', h', hlow⟩ := succs_sound C h hpc hsu
         refine ⟨hd, ⟨_, .exec h.run hi' hok hrun⟩, fun s' hst' => ?_⟩
-        rw [step_det hi' hst']
+        rw [step_det hi' hok hst']
         obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h' (hi0 p hp)
         obtain ⟨hk', h'', -, -⟩ := edgeOk_sound hs hE h' hok'
         exact Core.ReachP.of_done (.inr ⟨(p.1, IExpr.upd ι' θ), ⟨hk', hpc', S'', hS'', h''⟩⟩)
@@ -243,15 +299,18 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
     · -- the return
       have hr := ret_sound hst he hpre h hi0
       refine ⟨hd, ⟨_, .exec h.run hi' trivial (by rw [exec_ret]; exact h.run)⟩, fun s' hst' => ?_⟩
-      rw [step_det hi' hst']
+      rw [step_det hi' trivial hst']
       exact Core.ReachP.of_done (.inl ⟨hr.1, hr.2, ret_frame h⟩)
     · -- a call
       rename_i off
       obtain ⟨g, S', Dg, a, -, hedge, hstep, hrun⟩ :=
         call_parts C h hpc (caps_sep hst hpre hι) he.sp hcall hi' hi0
       refine ⟨hd, ⟨_, hstep⟩, fun s' hs' m => ?_⟩
-      rw [step_det hi' hs']
-      refine Core.ReachP.mono (fun s2 ⟨hpc2, ι2, h2, _⟩ => ?_) (hrun.reachP hprot m)
+      rw [step_det hi' trivial hs']
+      refine Core.ReachP.mono (fun s2 hs2 => ?_) (hrun.reachP hprot m)
+      rcases hs2 with ⟨hpc2, ι2, h2, _⟩ | ⟨hex, hm2⟩
+      rotate_left
+      · exact .inl ⟨hex.not_inD, .inr hex, hm2.frame, hm2.mono.1, hm2.mono.2⟩
       obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h2 hedge
       obtain ⟨hk', h'', -, -⟩ := edgeOk_sound hs hE h2 hok'
       exact .inr ⟨(k + 1, IExpr.upd ι2 θ), ⟨hk', hpc2, S'', hS'', h''⟩⟩
@@ -260,8 +319,11 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
       obtain ⟨g, S', Dg, a, t, -, hedge, hstep, hrun⟩ :=
         blr_parts C h hpc (caps_sep hst hpre hι) he.sp hcall hi' hi0
       refine ⟨hd, ⟨_, hstep⟩, fun s' hs' m => ?_⟩
-      rw [step_det hi' hs']
-      refine Core.ReachP.mono (fun s2 ⟨hpc2, ι2, h2, _⟩ => ?_) (hrun.reachP hprot m)
+      rw [step_det hi' trivial hs']
+      refine Core.ReachP.mono (fun s2 hs2 => ?_) (hrun.reachP hprot m)
+      rcases hs2 with ⟨hpc2, ι2, h2, _⟩ | ⟨hex, hm2⟩
+      rotate_left
+      · exact .inl ⟨hex.not_inD, .inr hex, hm2.frame, hm2.mono.1, hm2.mono.2⟩
       obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h2 hedge
       obtain ⟨hk', h'', -, -⟩ := edgeOk_sound hs hE h2 hok'
       exact .inr ⟨(k + 1, IExpr.upd ι2 θ), ⟨hk', hpc2, S'', hS'', h''⟩⟩
@@ -270,9 +332,19 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
         obtain ⟨g, Dg, a, -, hstep, hrun⟩ :=
           tail_parts hst he hpre C h hpc (caps_sep hst hpre hι) hcall hi' hi0
         refine ⟨hd, ⟨_, hstep⟩, fun s' hs' m => ?_⟩
-        rw [step_det hi' hs']
+        rw [step_det hi' trivial hs']
         exact Core.ReachP.mono (fun _ h => .inl h) (hrun.reachP hprot m)
       · exact hdef _ hi' hi0
+    · -- a system call
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hi0
+      obtain ⟨rfl, hi0⟩ := hi0
+      obtain ⟨hex, hall⟩ := svc_sound C h hpc hi' hi0
+      refine ⟨hd, hex, fun s' hs' => ?_⟩
+      rcases hall s' hs' with ⟨hx, hm2⟩ | ⟨S', ι2, hedge, hpc2, h2, -⟩
+      · exact Core.ReachP.of_done (.inl ⟨hx.not_inD, .inr hx, hm2.frame, hm2.mono.1, hm2.mono.2⟩)
+      obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h2 hedge
+      obtain ⟨hk', h'', -, -⟩ := edgeOk_sound hs hE h2 hok'
+      exact Core.ReachP.of_done (.inr ⟨(k + 1, IExpr.upd ι2 θ), ⟨hk', hpc2, S'', hS'', h''⟩⟩)
     · exact hdef _ hi' hi0
 
 /-- **Soundness of the AArch64 checker**, with calls: an accepted function meets its signature

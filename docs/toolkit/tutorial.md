@@ -1,11 +1,8 @@
 # From a stripped binary to a committed annotation log
 
-Forty minutes, one binary, and at the end the work is in git where a colleague
-can review it and a rebuild cannot throw it away.
-
-Everything below is a real command. The binary is whatever you have; the
-transcript uses a stripped build of the repository's own fixture so the output
-is reproducible.
+One binary, from first look to annotations committed in git. Every command is
+real; the transcript uses a stripped build of the repository's fixture so the
+output is reproducible.
 
 ```
 $ bash scripts/toolkit/build-fixtures.sh
@@ -13,20 +10,17 @@ $ cp fixtures/build/driver.a64.O2 ./prog
 $ strip ./prog
 ```
 
-## 1. Ask what it is before asking anything else
+## 1. Identify the binary
 
 ```
 $ nocompiler info prog
 ```
 
-Format, architecture, entry point, image base, whether it is position
-independent, and what the loader noticed. This does no analysis at all, so it
-is instant on a 500 MB binary.
+Prints format, architecture, entry point, image base, position independence and
+loader warnings. No analysis, so it is instant even on a 500 MB binary. Read the
+warnings: anything the loader guessed is reported here.
 
-Read the warnings. A loader that had to guess says so here, and everything
-after this point rests on it.
-
-## 2. Find the functions, and look at the evidence column
+## 2. Find the functions
 
 ```
 $ nocompiler funcs prog
@@ -37,28 +31,24 @@ address                 size  blocks   insns  strength  evidence                
 ...
 ```
 
-`strength` and `evidence` are the point, and this binary is a good example of
-why. It is freestanding, so there is no `.eh_frame` and the symbol table is
-gone: every one of these is `inferred`, found because something calls it.
-On an ordinary dynamically linked binary you will see `proven` from
-`.eh_frame`, which the compiler emits for unwinding and which survives
-stripping, and `heuristic` where a prologue scan found something that merely
-looked like a function. Those three fail differently, so they are never mixed
-into one number.
+Check `strength` and `evidence`:
 
-To see what is fact and what is a scanner's opinion, run it both ways:
+- `proven`: from `.eh_frame` (survives stripping on ordinary dynamically linked
+  binaries).
+- `inferred`: found because something calls it. This freestanding binary has
+  no `.eh_frame` or symbols, so everything here is `inferred`.
+- `heuristic`: a prologue scan found something that looks like a function.
+
+To measure the scan's contribution, compare:
 
 ```
 $ nocompiler funcs prog --no-scan | wc -l
 $ nocompiler funcs prog | wc -l
 ```
 
-The difference is the scan's contribution, and if it is large on your binary
-that is worth knowing before you trust it.
+## 3. Recover names from signatures
 
-## 3. Get the names back, if the code came from somewhere with names
-
-Build a signature library from a binary that has symbols:
+Build a signature library from a binary with symbols and apply it:
 
 ```
 $ nocompiler sig fixtures/build/driver.a64.O2 create -o driver.nocompiler-sig
@@ -71,9 +61,8 @@ address              match      name                         was
 ...
 ```
 
-A signature identifies a function by what it is rather than where it is, and
-`match` says how strongly. Apply the same library to builds at other
-optimization levels and the column earns its place:
+`match` says how strongly the content matched. Applied to other optimization
+levels:
 
 | build the signatures came from | applied to | exact | shape | none |
 | --- | --- | --- | --- | --- |
@@ -82,12 +71,9 @@ optimization levels and the column earns its place:
 | `driver.a64.O2` | `O1` | 27 | 1 | |
 | `driver.a64.O2` | `O0` | 0 | 0 | all |
 
-The one `shape` match at `-O1` is `_start`, whose bytes differ and whose
-instruction shapes do not. `-O0` recovers nothing, correctly: the code really
-is different, and a tool that claimed a match there would be lying to you.
-
-The number that matters is recall **with zero wrong names**. A wrong name is
-worse than no name, because you will believe it.
+The `O1` shape match is `_start` (different bytes, same instruction shapes).
+`O0` matches nothing because the code really differs. The goal is recall with
+zero wrong names.
 
 ## 4. Read the code
 
@@ -96,13 +82,11 @@ $ nocompiler disasm prog 0x400144
 $ nocompiler decompile prog 0x400144
 ```
 
-The C is a statement of what the machine does, in C's notation. Where the
-structuring could not express the control flow without a label, a `goto`
-appears and the count is printed, rather than a shape that is not there. Where
-an operation has no C, a named helper appears (`__bits`, `__clobbered`,
-`__condition`) and the unmodelled count is reported.
+Where control flow cannot be structured, a `goto` appears and the count is
+printed. Operations with no C equivalent appear as named helpers (`__bits`,
+`__clobbered`, `__condition`) and the unmodelled count is reported.
 
-To find the function worth reading first:
+To pick where to start:
 
 ```
 $ nocompiler query prog 'functions where insns > 100 and callees > 5'
@@ -110,7 +94,7 @@ $ nocompiler strings prog --min 8
 $ nocompiler xrefs prog 0x410008
 ```
 
-## 5. Write down what you worked out
+## 5. Annotate
 
 ```
 $ nocompiler notes prog name 0x400144 parse_header
@@ -118,7 +102,7 @@ $ nocompiler notes prog comment 0x400144 "length is little endian, unlike the re
 $ nocompiler notes prog type 0x400144 "int parse_header(const uint8_t *p, size_t n)"
 ```
 
-Each one prints what it recorded:
+Each prints what it recorded:
 
 ```
 0x400144 name = "parse_header"
@@ -141,22 +125,23 @@ comment shape=6a0730fc0e7aa36f bytes=893ddaba11934499 insns=9 abs=400144 off=0 \
   seq=1 id=c009f5fec3f16326 by="you" value="length is little endian, unlike the rest"
 ```
 
-(Two lines here, one line in the file.)
+(Each entry is one line in the file; wrapped here.)
 
-Each line is keyed by a **content anchor**: a fingerprint of the function's
-instruction shapes with branch targets excluded, an exact hash of its bytes,
-and its address as a tiebreak. The first two survive a rebase and a relink.
+Each line is keyed by a **content anchor**:
 
-Made a mistake:
+- `shape=`: fingerprint of instruction shapes, branch targets excluded;
+  survives rebase and relink.
+- `bytes=`: exact hash of the function's bytes; same-binary fast path.
+- `abs=`: address, used only as a tiebreak.
+
+Undo and redo append new assertions; history is never rewritten:
 
 ```
 $ nocompiler notes prog undo
 $ nocompiler notes prog redo
 ```
 
-Undo is a new assertion, not an edit, so the history is never rewritten.
-
-## 6. Commit it
+## 6. Commit
 
 ```
 $ echo '*.nocompiler merge=union' >> .gitattributes
@@ -164,10 +149,9 @@ $ git add .gitattributes prog.nocompiler
 $ git commit -m "Name the header parser and its length field"
 ```
 
-That one line in `.gitattributes` is what makes two branches of annotations
-merge without conflict markers. The tool prints a note if you forget it.
-
-Now a colleague can do this:
+The `.gitattributes` line lets annotation branches merge without conflicts (the
+tool warns if it is missing). The file is kept sorted by content id, so two
+branches' new lines land in different places and a union merge keeps both:
 
 ```
 $ git checkout -b theirs
@@ -175,12 +159,7 @@ $ git checkout -b theirs
 $ git checkout main && git merge theirs
 ```
 
-and get both sets of work, because the file is text written sorted by content id rather than appended,
-so two branches' new lines land at different places and git's line merge takes both.
-
-## 7. Prove the work survived the rebuild
-
-This is the step the incumbents cannot do.
+## 7. Survive a rebuild
 
 ```
 $ make -B                      # rebuild the program from changed source
@@ -189,16 +168,10 @@ $ nocompiler notes ./prog list
 0x400144            comment  "length is little endian, unlike the rest"
 ```
 
-The names come back because the log is keyed by content, not by address. The
-three fields at the front of each line are what did it: `shape=` is the
-fingerprint that survives a rebase and a relink, `bytes=` is the exact hash for
-the same-binary fast path, and `abs=` is the address, used only as a tiebreak.
-
-Where it matters most is the case where an anchor resolves on the address
-alone, because that means the code the annotation was written against is not
-there any more. Nothing hides that. `nocompiler sig ... apply` prints the resolution
-per function in its `match` column, and `nocompiler patch ... apply` refuses outright
-unless you pass `--allow-address-only`.
+Names return because the log is keyed by content, not address. If an anchor
+resolves on the address alone, the original code is gone: `nocompiler sig ...
+apply` shows the resolution per function in `match`, and `nocompiler patch ...
+apply` refuses unless you pass `--allow-address-only`.
 
 ## 8. Save the session
 
@@ -208,11 +181,5 @@ $ nocompiler project add prog.nocompiler-proj --signatures driver.nocompiler-sig
 $ git add prog.nocompiler-proj && git commit -m "Record the session"
 ```
 
-A project names its binary by content as well as by path. Opening it against a
-different build says so, rather than answering about bytes that are not there.
-
-## What you have now
-
-A text file in git that a colleague can review line by line, that merges, that
-`git blame` works on, and that survives the next build. That is the whole
-argument for this tool.
+A project records its binary by content as well as path; opening it against a
+different build reports the mismatch.

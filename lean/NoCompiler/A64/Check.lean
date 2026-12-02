@@ -2,7 +2,7 @@ import NoCompiler.A64.Sem
 import NoCompiler.Typed.Check
 
 /-
-The Lean checker for typed AArch64, first profile (ARM_LOG.md, M1).
+The Lean checker for typed AArch64, first profile (docs/typed/decisions.md, "AArch64").
 
 The record and the edge discipline are those of the RISC-V checker (NoCompiler/Typed/Check.lean):
 a type before every instruction, each instruction's rule computes the type after it, and every
@@ -51,7 +51,20 @@ structure Ty where
   /-- The 4-byte words: the one at `sp₀ + c` is `e` modulo 2^32, for each `(c, e)` (`int`
       locals of -O0 code). -/
   slots4 : List (Int × IExpr) := []
+  /-- The vector registers among v8 to v15 whose low halves may differ from their entry values
+      (AAPCS64 keeps them; the return needs none). An entry value saved in the stack is a slot
+      holding the register's entry variable (`Fn.vVar`). -/
+  vdirty : List Nat := []
+  /-- The capabilities held beyond the signature's static ones (`Fn.caps`): the tokens it
+      borrows, the heap units it takes, and what callees give (docs/typed/decisions.md, A64-23). -/
+  own : List HCap := []
   deriving DecidableEq, Repr
+
+/-- The variables a capability mentions. -/
+def capVars (c : Cap) : List Var :=
+  c.guard.vars ++ match c.kind with
+    | .bytes b => b.base.vars ++ b.len.vars ++ b.fields.flatMap (·.ty.vars)
+    | .token _ => []
 
 namespace Ty
 def reg (S : Ty) (r : Reg) : Option IExpr := S.regs.lookup r
@@ -61,6 +74,18 @@ def setReg (S : Ty) (r : Reg) (e : IExpr) : Ty :=
 
 def addFacts (S : Ty) (ps : List Constr) : Ty := { S with facts := ps ++ S.facts }
 
+/-- After a write of vector register `j`: among v8 to v15 it may now differ from its entry. -/
+def markV (S : Ty) (j : BitVec 5) : Ty :=
+  if 8 ≤ j.toNat ∧ j.toNat < 16 then { S with vdirty := j.toNat :: S.vdirty } else S
+
+/-- After writes of the `n` vector registers `j, j+1, …` (mod 32). -/
+def markVs (S : Ty) (j : BitVec 5) : Nat → Ty
+  | 0 => S
+  | n + 1 => (S.markV j).markVs (j + 1#5) n
+
+/-- Vector register `i` holds its entry low half again. -/
+def cleanV (S : Ty) (i : Nat) : Ty := { S with vdirty := S.vdirty.filter (· != i) }
+
 def flagsMaxVar : Option Flags → Nat
   | none => 0
   | some fl => max fl.a.maxVar fl.b.maxVar
@@ -69,7 +94,8 @@ def maxVar (S : Ty) : Nat :=
   max (S.regs.foldr (fun p m => max p.2.maxVar m) 0)
     (max (S.facts.foldr (fun p m => max p.maxVar m) 0)
       (max (flagsMaxVar S.flags) (max (S.slots.foldr (fun p m => max p.2.maxVar m) 0)
-        (S.slots4.foldr (fun p m => max p.2.maxVar m) 0))))
+        (max (S.slots4.foldr (fun p m => max p.2.maxVar m) 0)
+          (S.own.foldr (fun c m => max (STy.capMaxVar c) m) 0)))))
 end Ty
 
 /-! ### Register access in the rules -/
@@ -369,6 +395,9 @@ structure Fn where
       loop is an interval of τ and an edge that does not go up in τ is a back edge. Empty: the
       address order. `structOk` requires τ empty or a permutation of the points. -/
   tau : List Nat := []
+  /-- The variable standing for the entry low half of each of v8 to v15 the function saves and
+      restores (by number). Empty: the function writes none of them. -/
+  vVar : List (Nat × Var) := []
   deriving Repr
 
 /-- The registers the return check compares with their entry values. -/
@@ -387,16 +416,33 @@ def pos (k : Nat) : Nat := if f.tau = [] then k else f.tau.idxOf k
 /-- Point `k` lies in the loop's interval of τ. -/
 def inLoop (L : Loop) (k : Nat) : Bool := f.pos L.head ≤ f.pos k && f.pos k ≤ f.pos L.last
 
-/-- The capabilities held throughout: the signature's, as the entailment procedure takes them. -/
-def caps : List HCap := f.sig.entryCaps.zipIdx.map fun (c, i) => { id := i, cap := c, origin := some i }
+/-- A capability of the signature whose meaning depends on no token footprint: a byte range
+    that is not a heap unit. -/
+def isStatic (c : Cap) : Bool := match c.kind with
+  | .bytes b => !b.heap
+  | .token _ => false
+
+/-- The capabilities held throughout: the signature's static ones (tokens and heap units are
+    `Ty.own`), numbered by their place among the entry capabilities. -/
+def caps : List HCap :=
+  (f.sig.entryCaps.zipIdx.filter fun (c, _) => isStatic c).map fun (c, i) =>
+    { id := i, cap := c, origin := some i }
+
+/-- The entry capabilities that are not static: held in `Ty.own` from the entry. -/
+def ownInit : List HCap :=
+  (f.sig.entryCaps.zipIdx.filter fun (c, _) => !isStatic c).map fun (c, i) =>
+    { id := i, cap := c, origin := some i }
 
 /-- Parameters and entry values: never rebound. -/
-def protectedVars : List Var := f.sig.params ++ f.regVar.map (·.2)
+def protectedVars : List Var := f.sig.params ++ f.regVar.map (·.2) ++ f.vVar.map (·.2)
 
 
 
 /-- The type as the entailment procedure reads it: facts, and the capabilities' facts. -/
-def sty (S : Ty) : STy := { regs := [], facts := S.facts, caps := f.caps, certs := S.certs }
+def sty (S : Ty) : STy := { regs := [], facts := S.facts, caps := f.caps ++ S.own, certs := S.certs }
+
+/-- The same with the static capabilities only: what a call may lend (`Typed.Fn.lends`). -/
+def styS (S : Ty) : STy := { regs := [], facts := S.facts, caps := f.caps, certs := S.certs }
 
 def ent (S : Ty) (ψ : Constr) : Bool := (f.sty S).ent ψ
 def entEqMod (S : Ty) (a b : IExpr) : Bool := (f.sty S).entEqMod a b
@@ -410,6 +456,7 @@ def initTy : Ty where
                   .le (.lit f.sig.stack) (.var x)]
      | none => [])
   certs := f.entryCerts
+  own := f.ownInit
 
 /-! ### Edges -/
 
@@ -431,7 +478,12 @@ def sub (S : Ty) (θ : Subst) (S' : Ty) : Bool :=
     | none => false) &&
   S'.slots4.all (fun (c, e') => match S.slots4.lookup c with
     | some e => f.ent S (.dvd (2 ^ 32) (e.sub (e'.subst θ)))
-    | none => false)
+    | none => false) &&
+  S.vdirty.all (S'.vdirty.contains ·) &&
+  -- the target's own capabilities: each one of the source's, its footprint inside and its
+  -- validity implied (RISC-V's `capSub`), identities distinct
+  decide (S'.own.map (·.id)).Nodup &&
+  S'.own.all (fun c' => S.own.any fun c => (f.sty S).capSub θ c c')
 
 /-- `edgeOk` along a path that may be taken. -/
 def edgeOk0 (k : Option Nat) (S S' : Ty) (k' : Nat) (θ : Subst) : Bool :=
@@ -547,7 +599,7 @@ def slots4After (S : Ty) (e : IExpr) (n : Nat) (v : Option IExpr) : List (Int ×
 
 /-- The capability a load of `n` bytes at `e` uses: held, guard entailed, range entailed. -/
 def capFor (S : Ty) (e : IExpr) (n : Nat) : Bool :=
-  f.caps.any fun c => match c.cap.kind with
+  (f.caps ++ S.own).any fun c => match c.cap.kind with
     | .bytes b => f.ent S c.cap.guard && f.ent S (.le b.base e) &&
         f.ent S (.le (e.add (.lit n)) (b.base.add b.len))
     | .token _ => false
@@ -560,7 +612,7 @@ def wbTy (S : Ty) (base : Arm64.Reg) : Option IExpr → Ty
 /-- The capability a store of `n` bytes at `e` uses: held writable (exclusive), guard and range
     entailed. -/
 def capForW (S : Ty) (e : IExpr) (n : Nat) : Bool :=
-  f.caps.any fun c => c.cap.exclusive && match c.cap.kind with
+  (f.caps ++ S.own).any fun c => c.cap.exclusive && match c.cap.kind with
     | .bytes b => f.ent S c.cap.guard && f.ent S (.le b.base e) &&
         f.ent S (.le (e.add (.lit n)) (b.base.add b.len))
     | .token _ => false
@@ -618,22 +670,104 @@ def simdDst : Arm64.Instr → Option (Option Arm64.Reg × Option (BitVec 5))
     else some (none, some rd)
   | _ => none
 
+/-- The SIMD/FP data-processing instruction leaves the flags alone (all but the compares). -/
+def simdKeepsFlags : Arm64.Instr → Bool
+  | .fpCompare .. | .fpCondCompare .. => false
+  | _ => true
+
 /-- The instruction runs on (upstream models its form): from one state, so from every state
     (`Sound/Simd.lean`: a SIMD/FP step faults for every state or for none). -/
 def simdRuns (i : Arm64.Instr) : Bool := decide ((A64.exec i {}).status = .Running)
 
 /-- A SIMD/FP data-processing step (audit A-11): the general register it may write becomes an
-    unknown word, the flags unknown; no vector register is typed, and v8 to v15 (whose low
-    halves are callee-saved) are not written. -/
+    unknown word, the flags unknown after a compare (kept otherwise); no vector register is
+    typed, and one of v8 to v15 it writes is marked (`Ty.markV`: its entry low half is gone). -/
 def simdSuccs (k : Nat) (S : Ty) (i : Arm64.Instr) : Option (List (Nat × Ty)) :=
   match simdDst i with
   | some (g, v) =>
-    if simdRuns i && v.all (fun j => !(8 ≤ j.toNat && j.toNat < 16)) then
+    if simdRuns i then
+      let S0 := match v with | some j => S.markV j | none => S
       (match g with
-       | some r => writeAny S r (f.freshAt S)
-       | none => some S).map fun (S' : Ty) => [(k + 1, { S' with flags := none })]
+       | some r => writeAny S0 r (f.freshAt S0)
+       | none => some S0).map fun (S' : Ty) =>
+        [(k + 1, { S' with flags := if simdKeepsFlags i then S'.flags else none })]
     else none
   | none => none
+
+/-- Not v8 to v15 (whose low halves are callee-saved). -/
+def vFree (j : BitVec 5) : Bool := !(8 ≤ j.toNat && j.toNat < 16)
+
+/-- What a store of the d register `vt` leaves in its stack slot: the entry low half's variable,
+    when `vt` is one of v8 to v15 and still holds it. -/
+def vSaved (S : Ty) (vt : BitVec 5) : Option IExpr :=
+  if vFree vt || S.vdirty.contains vt.toNat then none else (f.vVar.lookup vt.toNat).map .var
+
+/-- A d register loaded from a stack slot holding its entry low half. -/
+def vBack (S : Ty) (sz : Arm64.SimdMemSize) (vt : BitVec 5) (e : IExpr) : Bool :=
+  match sz, f.vVar.lookup vt.toNat, (f.offOf e).bind (S.slots.lookup ·) with
+  | .D64, some x, some v => f.stackFor S e 8 && f.entEqMod S v (.var x)
+  | _, _, _ => false
+
+/-- After a load of `vt` from `e`: a d register loaded from a stack slot holding its entry low
+    half holds it again, any other load marks it. -/
+def vLoad (S : Ty) (sz : Arm64.SimdMemSize) (vt : BitVec 5) (e : IExpr) : Ty :=
+  if f.vBack S sz vt e then S.cleanV vt.toNat else S.markV vt
+
+/-- The type after an 8-byte store of `v` (if known) at `e` in the stack. -/
+def dStore (S : Ty) (e : IExpr) (v : Option IExpr) : Ty :=
+  { S with slots := f.slotsAfter S e 8 v, slots4 := f.slots4After S e 8 none }
+
+/-- SIMD/FP loads and stores (`ldr`/`str` of b/h/s/d/q registers, `ldp`/`stp` of them, `ld1`/`st1`
+    of whole registers; audit A-11): a load inside a held capability or the stack, a store inside
+    a held writable capability (which keeps the stack's slots) or, for d registers, the stack
+    (8-byte slots: how v8 to v15 are saved). A load writes no general register but the base's
+    write-back. `none`: not one. -/
+def simdMemSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
+  | .ldrSimd sz vt addr =>
+    (ldrAddr S (f.freshAt S) addr).bind fun (base, e, wb, ds) =>
+      let S1 := S.addFacts ds
+      if (f.capFor S1 e sz.bytes || f.stackFor S1 e sz.bytes) && f.spOk S1 base then
+        some [(k + 1, wbTy (f.vLoad S1 sz vt e) base wb)]
+      else none
+  | .ldpSimd sz vt1 vt2 addr =>
+    (ldrAddr S (f.freshAt S) addr).bind fun (base, e, wb, ds) =>
+      let S1 := S.addFacts ds
+      if (f.capFor S1 e (2 * sz.bytes) || f.stackFor S1 e (2 * sz.bytes)) && f.spOk S1 base then
+        some [(k + 1, wbTy (f.vLoad (f.vLoad S1 sz vt1 e) sz vt2 (e.add (.lit sz.bytes))) base wb)]
+      else none
+  | .strSimd sz vt addr =>
+    (ldrAddr S (f.freshAt S) addr).bind fun (base, e, wb, ds) =>
+      let S1 := S.addFacts ds
+      if f.capForW S1 e sz.bytes && f.fieldless && f.spOk S1 base then
+        some [(k + 1, wbTy S1 base wb)]
+      else if sz == .D64 && f.stackFor S1 e 8 && f.fieldless && f.spOk S1 base then
+        some [(k + 1, wbTy (f.dStore S1 e (f.vSaved S1 vt)) base wb)]
+      else none
+  | .stpSimd sz vt1 vt2 addr =>
+    (ldrAddr S (f.freshAt S) addr).bind fun (base, e, wb, ds) =>
+      let S1 := S.addFacts ds
+      if f.capForW S1 e (2 * sz.bytes) && f.fieldless && f.spOk S1 base then
+        some [(k + 1, wbTy S1 base wb)]
+      else if sz == .D64 && f.stackFor S1 e 16 && f.fieldless && f.spOk S1 base then
+        some [(k + 1, wbTy (f.dStore (f.dStore S1 e (f.vSaved S1 vt1)) (e.add (.lit 8))
+          (f.vSaved S1 vt2)) base wb)]
+      else none
+  -- `ld1`/`st1` (multiple structures, one to four registers) at the base register's value; a
+  -- post-index adds the size or a register
+  | .simdLdSt1Multi isLoad q _ nregs rn postIdx rm vt =>
+    let n := nregs * (Arm64.SimdMemSize.ofQ q).bytes
+    match (src? rn).bind S.reg with
+    | some e =>
+      let ok := if isLoad then f.capFor S e n || f.stackFor S e n else f.capForW S e n && f.fieldless
+      let S' := if isLoad then S.markVs vt nregs else S
+      if ok && f.spOk S rn && 0 < nregs then
+        if postIdx then
+          (if rm == 31#5 then some (IExpr.lit n) else readTy S (Arm64.Reg.fromZRBits rm)).bind fun d =>
+            (write S' rn (e.add d)).map fun S'' => [(k + 1, S'')]
+        else some [(k + 1, S')]
+      else none
+    | none => none
+  | _ => none
 
 /-- A register pair through a held capability (`stp`/`ldp` of x or w registers, not `ldpsw`):
     both words inside one capability (writable and exclusive for `stp`, which keeps the stack's
@@ -871,6 +1005,8 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
       | some r => r
       | none => match f.simdSuccs k S i with
       | some r => some r
+      | none => match f.simdMemSuccs k S i with
+      | some r => some r
       | none => if isNop i then some [(k + 1, S)] else match dpDest i with
         | some (rd, fl) => (writeAny S rd (f.freshAt S)).map fun S' =>
             [(k + 1, if fl then { S' with flags := none } else S')]
@@ -888,7 +1024,7 @@ def giveFrom (S : Ty) (θ : Subst) (c : Cap) : Option Nat :=
     let b := x.base.subst θ
     let l := x.len.subst θ
     (f.sig.take.zipIdx.find? fun (t, _) => f.ent S t.guard && match t.kind with
-      | .bytes y => (x.mode == .ro || y.mode == .rw) &&
+      | .bytes y => !y.heap && (x.mode == .ro || y.mode == .rw) &&
           f.ent S (.and (.le y.base b) (.and (.le (b.add l) (y.base.add y.len)) (.le (.lit 0) l)))
       | .token _ => false).map (·.2)
   | .token _ => none
@@ -916,13 +1052,15 @@ def retOut (S : Ty) : Bool :=
   f.sig.outRegs.all (fun (r, e) => match S.reg r with
     | some v => f.entEqMod S v (e.subst θ)
     | none => false) &&
-  f.ent S (f.sig.post.subst θ) && f.givesOk S θ
+  f.ent S (f.sig.post.subst θ) && f.givesOk S θ &&
+  -- the borrowed tokens are held again
+  f.ownInit.all (fun c => decide (f.sig.borrow.length ≤ c.id) || S.own.contains c)
 
 /-- The kept registers (x30, x19 to x29, sp) hold their entry values. -/
 def retKept (S : Ty) : Bool :=
   f.regVar.all (fun (r, x) => match S.reg r with
     | some e => f.entEqMod S e (.var x)
-    | none => false)
+    | none => false) && S.vdirty.isEmpty
 
 /-- The return check (`ret` through x30): the kept registers hold their entry values, and the
     exit conditions hold. -/
@@ -947,10 +1085,27 @@ def calleeOk (g : Sig) : Bool :=
 /-- The value of the callee's parameter `y`: the register its `in` clause types by `y` alone, or
     the constant its entry constraint fixes `y` to. (Untrusted: the rule checks the entry
     conditions under the result.) -/
-def callArg (S : Ty) (g : Sig) (y : Var) : Option IExpr :=
+def callArg0 (S : Ty) (g : Sig) (y : Var) : Option IExpr :=
   match g.inRegs.find? (fun p => p.2.asVar == some y) with
   | some (r, _) => S.reg r
   | none => (Typed.Fn.pinned y g.pre).map IExpr.lit
+
+/-- A parameter that is the bare length of a taken heap unit (`free [p, n]`) takes the length of
+    the own heap unit whose base is the clause's, instantiated as `callArg0` does. (Untrusted,
+    as `callArg0`.) -/
+def unitArg (S : Ty) (g : Sig) (y : Var) : Option IExpr :=
+  let θ0 : Subst := g.params.filterMap fun z => (callArg0 S g z).map (z, ·)
+  g.take.findSome? fun c => match c.kind with
+    | .bytes x =>
+      if x.heap && x.len.asVar == some y then
+        S.own.findSome? fun d => match d.cap.kind with
+          | .bytes u => if u.heap && u.base == x.base.subst θ0 then some u.len else none
+          | .token _ => none
+      else none
+    | .token _ => none
+
+def callArg (S : Ty) (g : Sig) (y : Var) : Option IExpr :=
+  (callArg0 S g y).orElse fun _ => unitArg S g y
 
 def callInst (S : Ty) (g : Sig) : Option Subst :=
   g.params.mapM fun y => (callArg S g y).map (y, ·)
@@ -982,7 +1137,9 @@ def afterCallAt (S : Ty) (g : Sig) (θ : Subst) (c : Int) (x : Var) : Ty :=
     flags := none
     certs := S.certs
     slots := S.slots.filter (fun p => decide (c ≤ p.1))
-    slots4 := S.slots4.filter (fun p => decide (c ≤ p.1)) }
+    slots4 := S.slots4.filter (fun p => decide (c ≤ p.1))
+    vdirty := S.vdirty
+    own := S.own }
 
 /-- `afterCallAt` with the variables after the type's. -/
 def afterCall (S : Ty) (g : Sig) (θ : Subst) (c : Int) : Ty := afterCallAt S g θ c (f.freshAt S)
@@ -991,7 +1148,7 @@ def afterCall (S : Ty) (g : Sig) (θ : Subst) (c : Int) : Ty := afterCallAt S g 
     registers and entry constraint under its instantiated parameters, its ranges lent from
     held capabilities (apart where one is written), its stack inside ours; no capability whose
     validity the callee could break (`fieldless`). -/
-def callAt (k : Nat) (S : Ty) (t : Word) : Bool :=
+def callAtS (k : Nat) (S : Ty) (t : Word) : Bool :=
   match f.callees.lookup t with
   | none => false
   | some g =>
@@ -1002,11 +1159,87 @@ def callAt (k : Nat) (S : Ty) (t : Word) : Bool :=
         | some e => f.entEqMod S e (p.2.subst θ)
         | none => false) &&
       f.ent S (g.pre.subst θ) &&
-      (match Typed.Fn.lends (f.sty S) g θ with
-       | some ls => Typed.Fn.lendsApart (f.sty S) ls && f.takesOk g ls
+      (match Typed.Fn.lends (f.styS S) g θ with
+       | some ls => Typed.Fn.lendsApart (f.styS S) ls && f.takesOk g ls
        | none => false) &&
       f.edge (some k) (f.afterCall S g θ c) (k + 1)
     | _, _ => false
+
+/-! ### Calls on own capabilities (allocator style: tokens, heap units) -/
+
+/-- A callee that works on own capabilities: it borrows tokens (unguarded), takes whole heap
+    units (unguarded, `rw`, without fields), gives `rw` byte ranges without fields (guarded or
+    not, heap units only with the allocator token borrowed), at most one token, its signature
+    scoped as `calleeOk`'s. -/
+def tokCalleeOk (g : Sig) : Bool :=
+  decide (g.borrow.length ≤ 1) &&
+  g.borrow.all (fun b => b.cap.guard == .tt && match b.cap.kind with
+    | .token _ => true
+    | .bytes _ => false) &&
+  g.take.all (fun t => t.guard == .tt && match t.kind with
+    | .bytes x => x.fields.isEmpty && x.mode == .rw && x.heap
+    | .token _ => false) &&
+  g.give.all (fun c => (capVars c).all (fun y => g.params.contains y || g.outVars.contains y) &&
+    match c.kind with
+    | .bytes x => x.fields.isEmpty && x.mode == .rw &&
+        (!x.heap || g.borrow.any fun b => b.cap.kind == .token heapTok)
+    | .token _ => false) &&
+  g.inRegs.all (fun p => p.1 != Reg.x30) &&
+  g.outRegs.all (fun p => !keptRegs.contains p.1 &&
+    p.2.vars.all (fun y => g.params.contains y || g.outVars.contains y)) &&
+  g.post.vars.all (fun y => g.params.contains y || g.outVars.contains y) &&
+  decide g.outVars.Nodup && g.outVars.all (fun y => !g.params.contains y)
+
+/-- The own capability a callee's clause is lent from: a held token of the name, or a held heap
+    unit whose range is the clause's (instantiated by θ) exactly (a unit stays whole). -/
+def tokLend (S : Ty) (θ : Subst) (c : Cap) : Option HCap :=
+  match c.kind with
+  | .token t => S.own.find? fun d => d.cap.guard == .tt && match d.cap.kind with
+    | .token u => u == t
+    | .bytes _ => false
+  | .bytes x => S.own.find? fun d => match d.cap.kind with
+    | .bytes y => y.heap && y.mode == .rw && f.ent S d.cap.guard &&
+        f.ent S (.eq y.base (x.base.subst θ)) && f.ent S (.eq y.len (x.len.subst θ))
+    | .token _ => false
+
+/-- The first identity above every held one's (static and own). -/
+def nextId (S : Ty) : Nat := max f.sig.entryCaps.length ((S.own.map (·.id)).foldr max 0 + 1)
+
+/-- The type after a call on own capabilities: as `afterCallAt`, the own capabilities without
+    the taken units (`srcs`, the sources of the callee's clauses, the takes after the borrows)
+    and with the given ranges (renamed, new identities). -/
+def afterTokCall (S : Ty) (g : Sig) (θ : Subst) (c : Int) (x : Var) (srcs : List HCap) : Ty :=
+  let ρ := θ ++ g.outVars.zipIdx.map fun (p : Var × Nat) => (p.1, IExpr.var (x + p.2))
+  let taken := (srcs.drop g.borrow.length).map (·.id)
+  { Fn.afterCallAt S g θ c x with
+    own := S.own.filter (fun d => !taken.contains d.id) ++
+      g.give.zipIdx.map fun (p : Cap × Nat) =>
+        { id := f.nextId S + p.2, cap := p.1.subst ρ, origin := none } }
+
+/-- A call from point `k` to a callee on own capabilities (`tokCalleeOk`) at `t`: its clauses
+    lent from distinct own capabilities, a borrowed token the only own one of its name (the
+    callee may change its footprint). -/
+def tokCallAt (k : Nat) (S : Ty) (t : Word) : Bool :=
+  match f.callees.lookup t with
+  | none => false
+  | some g =>
+    tokCalleeOk g && (!g.isPartial || f.sig.isPartial) && f.fieldless && decide (k + 1 < f.size) &&
+    match callInst S g, f.callStack S g with
+    | some θ, some c =>
+      (g.inRegs.all fun p => match S.reg p.1 with
+        | some e => f.entEqMod S e (p.2.subst θ)
+        | none => false) &&
+      f.ent S (g.pre.subst θ) &&
+      (match g.entryCaps.mapM (f.tokLend S θ) with
+       | some srcs => decide (srcs.map (·.id)).Nodup &&
+           (srcs.take g.borrow.length).all (fun d =>
+             S.own.all fun e => e.id == d.id || !(e.cap.kind == d.cap.kind)) &&
+           f.edge (some k) (f.afterTokCall S g θ c (f.freshAt S) srcs) (k + 1)
+       | none => false)
+    | _, _ => false
+
+/-- A call from point `k` to the callee at `t`: on static capabilities, or on own ones. -/
+def callAt (k : Nat) (S : Ty) (t : Word) : Bool := f.callAtS k S t || f.tokCallAt k S t
 
 /-- `bl` from point `k`. -/
 def callOk (k : Nat) (S : Ty) (off : Word) : Bool := f.callAt k S (f.pcOf k + off)
@@ -1035,8 +1268,8 @@ def tailOk (k : Nat) (S : Ty) (off : Word) : Bool :=
         | some e => f.entEqMod S e (p.2.subst θ)
         | none => false) &&
       f.ent S (g.pre.subst θ) &&
-      (match Typed.Fn.lends (f.sty S) g θ with
-       | some ls => Typed.Fn.lendsApart (f.sty S) ls && f.takesOk g ls
+      (match Typed.Fn.lends (f.styS S) g θ with
+       | some ls => Typed.Fn.lendsApart (f.styS S) ls && f.takesOk g ls
        | none => false) &&
       f.retOut (f.afterCall S g θ c)
     | _, _ => false
@@ -1046,6 +1279,50 @@ def succsOk (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
   match f.succs k S i with
   | some outs => outs.all fun (k', S') => f.edge (some k) S' k'
   | none => false
+/-! ### System calls (`svc #0`; decisions.md A64-24) -/
+
+/-- The bytes `[b, b + n)` lie in a held capability, writable when `w`: guard and range entailed. -/
+def capForN (S : Ty) (b n : IExpr) (w : Bool) : Bool :=
+  (f.caps ++ S.own).any fun c => (!w || c.cap.exclusive) && match c.cap.kind with
+    | .bytes x => f.ent S c.cap.guard && f.ent S (.le x.base b) &&
+        f.ent S (.le (b.add n) (x.base.add x.len))
+    | .token _ => false
+
+/-- The register `x_i` (`i < 31`) in the numbering of types. -/
+def xReg (i : Nat) : Reg := ⟨i % 32, Nat.mod_lt _ (by decide)⟩
+
+/-- The type after a returning system call `c` whose buffer has length `n`: x0 a fresh value
+    with the call's result constraint. Nothing else in the type changes: the registers but x0,
+    the flags and the vector registers are kept, and a buffer's bytes are neither a slot (they
+    lie in a capability) nor a field (`fieldless`). -/
+def svcAfter (S : Ty) (c : SysCall) (n : IExpr) : Ty :=
+  (S.setReg 0 (.var (f.freshAt S))).addFacts [c.res.subst [(0, .var (f.freshAt S)), (1, n)]]
+
+/-- `svc #0` at point `k` under the contract `K`: x8 a known number of one of its calls; a call
+    that ends the process needs nothing more; a returning one needs its buffer (pointer and
+    length registers known, `0 ≤ n < 2^64`) in a held capability, writable if it writes it (and
+    then no capability with fields), and the edge to `k + 1` from the type after it. -/
+def svcOk (K : SysContract) (k : Nat) (S : Ty) : Bool :=
+  match S.reg 8 with
+  | none => false
+  | some e =>
+    e.terms.isEmpty &&
+    match K.calls.find? (fun c => c.num == BitVec.ofInt 64 e.const) with
+    | none => false
+    | some c =>
+      (c.exits && c.buf.isNone) ||
+      (decide (k + 1 < f.size) && c.res.vars.all (· < 2) &&
+        match c.buf with
+        | none => f.edge (some k) (f.svcAfter S c (.lit 0)) (k + 1)
+        | some (p, n, w) =>
+          decide (p < 31) && decide (n < 31) &&
+          match S.reg (xReg p), S.reg (xReg n) with
+          | some b, some l =>
+            f.ent S (.and (.le (.lit 0) l) (.lt l (.lit (2 ^ 64)))) &&
+            (!w || f.fieldless) && f.capForN S b l w &&
+            f.edge (some k) (f.svcAfter S c l) (k + 1)
+          | _, _ => false)
+
 
 /-- Check instruction `k`, decoded as `i`, at a point of type `S`. -/
 def ruleAt (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
@@ -1055,17 +1332,30 @@ def ruleAt (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
   | .blr rn => f.blrOk k S rn
   | .b off => if (f.callees.lookup (f.pcOf k + off)).isSome then f.tailOk k S off
     else f.succsOk k S (.b off)
+  | .system false imm => decide (imm = 0#16) && f.svcOk sysEnv k S
   | _ => f.succsOk k S i
 
-/-- Check instruction `k` of the image. -/
+/-- The successors of an instruction of the extension layer (`A64/Ext`): dot product writes one
+    vector register (marked, as for upstream's SIMD; `Ext.exec_fields`) and nothing else. -/
+def extSuccs (k : Nat) (S : Ty) : Ext.Instr → List (Nat × Ty)
+  | .dot d => [(k + 1, S.markV d.rd)]
+
+/-- Check an extension instruction at point `k`. -/
+def extRule (k : Nat) (S : Ty) (e : Ext.Instr) : Bool :=
+  (Fn.extSuccs k S e).all fun (k', S') => f.edge (some k) S' k'
+
+/-- Check instruction `k` of the image: upstream's decoding, else the extension layer's. -/
 def instr (c : Code) (k : Nat) : Bool :=
   match f.tyAt k, instrAt c (f.pcOf k) with
   | some S, some i => f.ruleAt k S i
-  | some _, none => false
+  | some S, none => match extAt c (f.pcOf k) with
+    | some e => f.extRule k S e
+    | none => false
   | none, _ => true
 
 /-- The signature mentions parameters on entry and parameters and `out` variables on exit, and
-    stays inside this profile: borrowed byte capabilities that come back as they went, taken
+    stays inside this profile: borrowed byte capabilities (not heap units) that come back as they
+    went, borrowed tokens (unguarded), taken
     byte capabilities, given byte ranges without fields. -/
 def sigOk : Bool :=
   let σ := f.sig
@@ -1073,15 +1363,16 @@ def sigOk : Bool :=
   -- `take`: byte ranges, as borrowed ones; `give`: unguarded byte ranges without fields, out
   -- of the taken ones (`givesOk`)
   σ.take.all (fun t => match t.kind with
-    | .bytes x => (t.guard.vars ++ fv x).all σ.params.contains
+    | .bytes x => (!x.heap || (x.fields.isEmpty && x.mode == .rw)) &&
+        (t.guard.vars ++ fv x).all σ.params.contains
     | .token _ => false) &&
   σ.give.all (fun c => c.guard == .tt && match c.kind with
     | .bytes x => x.fields.isEmpty && !x.heap &&
         (x.base.vars ++ x.len.vars).all (fun y => σ.params.contains y || σ.outVars.contains y)
     | .token _ => false) &&
   σ.borrow.all (fun b => match b.cap.kind with
-    | .bytes x => b.outFields == x.fields && (b.cap.guard.vars ++ fv x).all σ.params.contains
-    | .token _ => false) &&
+    | .bytes x => !x.heap && b.outFields == x.fields && (b.cap.guard.vars ++ fv x).all σ.params.contains
+    | .token _ => b.cap.guard == .tt) &&
   (σ.inRegs.all fun p => p.2.vars.all σ.params.contains) &&
   σ.pre.vars.all σ.params.contains &&
   (σ.outRegs.all fun p => p.2.vars.all (fun y => σ.params.contains y || σ.outVars.contains y)) &&

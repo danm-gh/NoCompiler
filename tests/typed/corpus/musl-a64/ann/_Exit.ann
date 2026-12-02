@@ -2,8 +2,8 @@
 # Instructions as compiled, unchanged (scripts/musl-trial-a64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): reject (svc #0 is not in the AArch64 profile; RISC-V has ecall, I17)
-# Expected now (after running the checker): reject profile, as predicted: svc #0 (exit_group, 94) is not in the AArch64 profile. RISC-V accepts the ecall (I17).
-#! expect _Exit: reject profile
+# Expected now (after running the checker): reject profile, as predicted, until A-12; accept since svc #0 is in the profile under the Linux AArch64 model (decisions.md A64-24), as RISC-V accepts the ecall (I17).
+#! expect _Exit: accept
 #: fn _Exit [c]
 #:   in     x0: int(c)
 #:   stack  0

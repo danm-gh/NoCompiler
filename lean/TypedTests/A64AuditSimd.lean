@@ -2,7 +2,8 @@ import NoCompiler.A64.Sound.Prog
 
 /-! Soundness audit of the AArch64 SIMD/FP data-processing rule (A-11, audit E-24): the record of
     `pc` in `tests/typed/corpus/a64/o3_simd_scalar.s` (`fmov d0, x0; cnt; uaddlv; fmov w0, s0`)
-    is accepted, and rejected when the code writes v8 (callee-saved low half), when the record
+    is accepted, and rejected when the code writes v8 (callee-saved low half) and returns without
+    restoring it (with the record unmarked or marked), when the record
     claims the general register a SIMD instruction writes keeps a value, and for an encoding
     upstream decodes but does not model. -/
 
@@ -37,6 +38,11 @@ theorem pc_checked : fn_pc.check code = true := by decide +kernel
 /-- `fmov d8, x0`: writes v8. -/
 def code8 : Code := ⟨code.base, code.words.set! 0 0x9e670008#32⟩
 example : fn_pc.check code8 = false := by decide +kernel
+
+/-- The same with a record that marks v8 after the write: the return finds it not restored. -/
+def fn_pc8 : Fn :=
+  { fn_pc with types := fn_pc.types.map fun (k, t) => (k, if k = 0 then t else { t with vdirty := [8] }) }
+example : fn_pc8.check code8 = false := by decide +kernel
 
 /-- The record says x0 is still the argument after `fmov w0, s0`. -/
 def keepSig : Sig := { sig_pc with outVars := [], outRegs := [(0, ⟨0, [(1, 0)]⟩)] }

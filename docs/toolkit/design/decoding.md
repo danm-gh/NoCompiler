@@ -4,56 +4,41 @@
 
 ## What it is for
 
-Bytes at an address become an `Insn`: a mnemonic, typed operands, a length,
-and a `Flow` saying how control leaves it. Everything above depends on `Flow`
-being right, because that is what builds the control flow graph.
+Bytes at an address become an `Insn`: a mnemonic, typed operands, a length, and a `Flow` saying how
+control leaves it. The control flow graph is built from `Flow`, so it has to be right.
 
 ## The decision that shaped it
 
-**The gate is another disassembler, over every instruction in the corpus.**
-Not a table of expected outputs written by the same person who wrote the
-decoder, which only tests that the author was consistent with themselves.
+**The gate is another disassembler, over every instruction in the corpus**, not a table of expected
+outputs written by the decoder's author.
 
-`objdump -d` for AArch64, `llvm-objdump` for x86-64 and for ARM32 and Thumb-2.
-Every instruction in every fixture, plus libc, libstdc++, libcrypto, bash, ls,
-objdump and a static Go binary, is decoded and compared as text. A
-disagreement is either a bug here or a deliberate divergence with a written
-reason; there is no third category. There is exactly one divergence, and it is
-that `objdump` resolves an `R_AARCH64_CALL26` relocation in a `.o` while the
-decoder reports the encoded offset, which is the loader's job and not the
-decoder's.
+`objdump -d` for AArch64; `llvm-objdump` for x86-64, ARM32 and Thumb-2. Every instruction in every
+fixture, plus libc, libstdc++, libcrypto, bash, ls, objdump and a static Go binary, is decoded and
+compared as text. A disagreement is a bug or a documented divergence. There is one divergence: `objdump`
+resolves an `R_AARCH64_CALL26` relocation in a `.o`, while the decoder reports the encoded offset
+(relocation is the loader's job).
 
-This is expensive to set up and it is the reason the decoders are trustworthy.
-The corpus finds what a hand-written test never would. Adding one Go binary
-found five real bugs in a decoder that had been passing over 1.4 million
-instructions of C and C++ output, including a system register table with eight
-wrong entries that nothing had ever read.
+Adding one Go binary found five real bugs in a decoder already passing over 1.4 million instructions of
+C and C++, including a system register table with eight wrong entries.
 
-**For breadth, sweep encodings rather than waiting for a compiler to emit
-them.** A compiler emits a narrow slice of an instruction set. Generating
-random and strided encodings and pushing them through the oracle covers the
-rest: about 260,000 of them found and fixed roughly 15,000 disagreements in
-the ARM32 decoder before its fixture gate was first run.
+**For breadth, sweep encodings** instead of waiting for a compiler to emit them. About 260,000 random and
+strided encodings pushed through the oracle found and fixed roughly 15,000 disagreements in the ARM32
+decoder before its fixture gate first ran.
 
 ## Text is part of the contract
 
-Two spellings, both deliberate. `Style::objdump` matches the oracle exactly,
-because that is what the comparison needs. The default spelling is for a human
-reading a terminal. Where they differ the difference is in this crate, not
-smeared through the callers.
+Two spellings: `Style::objdump` matches the oracle exactly; the default is for a human at a terminal.
+The difference lives in this crate, not in the callers.
 
 ## What it deliberately does not do
 
-An unallocated encoding decodes to `None`. It is not an error: it is data, or
-a newer extension, and the caller decides which. Printing a guess would be the
-worst available answer.
+An unallocated encoding decodes to `None`, not an error: it is data or a newer extension, and the caller
+decides which.
 
-A decoder declines rather than printing something it cannot represent. ARM32's
-register-offset memory with a subtracted index or a non-`lsl` scale is not
-decoded, because the shared `Mem` type cannot express either and printing the
-nearest thing would be wrong.
+A decoder declines what it cannot represent. ARM32 register-offset memory with a subtracted index or a
+non-`lsl` scale is not decoded, because the shared `Mem` type cannot express either.
 
 ## Numbers
 
-In `docs/toolkit/scorecard.md`, per architecture: instructions compared, wrong (zero),
-and the share decoded, with the floor that only rises.
+In `docs/toolkit/scorecard.md`, per architecture: instructions compared, wrong (zero), and share decoded,
+with a floor that only rises.

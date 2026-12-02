@@ -1,6 +1,6 @@
 /-
 The program logic over an arbitrary step relation: `Reach` and `Exec` of NoCompiler/Step.lean
-with the machine abstracted away (ARM_LOG.md, design 2). A machine gives a state type, a step
+with the machine abstracted away (docs/typed/decisions.md, A64-6). A machine gives a state type, a step
 relation (which already says what accesses are allowed) and where the code region is; nothing
 here mentions registers or instructions.
 

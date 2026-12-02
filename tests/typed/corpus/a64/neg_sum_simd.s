@@ -1,8 +1,8 @@
 # clang 15 -O1 -fno-vectorize --target=aarch64-unknown-elf of the C in the comment, annotated.
 # long sum(const long *p, long n){long s=0; for(long i=0;i<n;i++) s+=p[i]; return s;}
-# a SIMD instruction that writes v8 (callee-saved low half; the rule types no vector register
-# and keeps v8 to v15 unwritten, audit A-11): the clang output had movi v0.2d, here v8
-#! expect sum: reject profile
+# a SIMD instruction that writes v8 (callee-saved low half) and returns without restoring it
+# (audit A-11): the clang output had movi v0.2d, here v8
+#! expect sum: reject ret-preserved
 	.text
 #: fn sum [ρ, n]
 #:   in     x0: int(ρ), x1: int(n)

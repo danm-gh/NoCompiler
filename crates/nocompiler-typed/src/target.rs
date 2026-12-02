@@ -1,4 +1,4 @@
-//! The instruction set a typed assembly file is written for (ARM_LOG.md, design 10).
+//! The instruction set a typed assembly file is written for (docs/typed/decisions.md, A64-20).
 //!
 //! Annotations, signatures, the solver and the ledger are shared; the target decides only how
 //! registers are named, which registers the calling convention fixes, and which checker and

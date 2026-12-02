@@ -259,6 +259,34 @@ macro "mem_split" : tactic => `(tactic| repeat' (first
   | exact MemK.sat _ _ _ _
   | refine MemK.ite ?_ ?_))
 
+
+/-! ### The flags, for the classes that do not set them -/
+
+def FlK (s s' : Arm64.State) : Prop := s'.status = .Running → s'.pstate = s.pstate
+
+theorem FlK.ite {s : Arm64.State} {c : Prop} [Decidable c] {a b : Arm64.State}
+    (ha : FlK s a) (hb : FlK s b) : FlK s (if c then a else b) := by
+  by_cases h : c
+  · simp only [h, ↓reduceIte]; exact ha
+  · simp only [h, ↓reduceIte]; exact hb
+
+theorem FlK.exc (s : Arm64.State) (t : Arm64.State) (m : String) :
+    FlK s { t with status := .Exception m } := by intro h; cases h
+
+theorem FlK.res (s : Arm64.State) (rd : BitVec 5) (r : Except String (BitVec 128)) :
+    FlK s (applySimdResult s rd r) := by cases r <;> (intro h; first | rfl | cases h)
+
+theorem FlK.sat (s : Arm64.State) (rd : BitVec 5) (r : Except String (BitVec 128))
+    (fl : Option (BitVec 32)) : FlK s (applySimdSatResult s rd r fl) := by
+  cases r <;> (try cases fl) <;> (intro h; first | rfl | cases h)
+
+macro "flk_split" : tactic => `(tactic| repeat' (first
+  | (intro _; rfl)
+  | exact FlK.exc _ _ _
+  | exact FlK.res _ _ _
+  | exact FlK.sat _ _ _ _
+  | refine FlK.ite ?_ ?_))
+
 /-! ### The helpers that may report an unmodeled form -/
 
 set_option maxHeartbeats 2000000 in
@@ -729,6 +757,143 @@ theorem immShift_mem (q op : Bool) (immh : BitVec 4) (immb : BitVec 3) (opc rn r
   unfold A64.exec execInstWithSvc
   dsimp only [State.writeVReg64, State.writeVReg32, State.writeReg32, State.writeReg]
   mem_split
+
+
+/-! ### Flags kept (all classes but the compares) -/
+
+set_option maxHeartbeats 4000000 in
+theorem threeSame_flk (q u : Bool) (size : BitVec 2) (rm opc rn rd : BitVec 5) (s : Arm64.State) :
+    FlK s (exec (.simdThreeSame q u size rm opc rn rd) s) := by
+  have hs := bv2_cases size
+  unfold A64.exec execInstWithSvc
+  dsimp only [State.writeVReg64, State.writeVReg32, State.writeReg32, State.writeReg]
+  rcases hs with rfl | rfl | rfl | rfl <;> cases u <;> flk_split
+
+set_option maxHeartbeats 4000000 in
+theorem twoReg_flk (q u : Bool) (size : BitVec 2) (opc rn rd : BitVec 5) (s : Arm64.State) :
+    FlK s (exec (.simdTwoRegMisc q u size opc rn rd) s) := by
+  unfold A64.exec execInstWithSvc
+  dsimp only [State.writeVReg64, State.writeVReg32, State.writeReg32, State.writeReg]
+  flk_split
+
+set_option maxHeartbeats 4000000 in
+theorem across_flk (q u : Bool) (size : BitVec 2) (opc rn rd : BitVec 5) (s : Arm64.State) :
+    FlK s (exec (.simdAcrossLanes q u size opc rn rd) s) := by
+  unfold A64.exec execInstWithSvc
+  dsimp only [State.writeVReg64, State.writeVReg32, State.writeReg32, State.writeReg]
+  flk_split
+
+set_option maxHeartbeats 4000000 in
+theorem permute_flk (q : Bool) (size : BitVec 2) (rm : BitVec 5) (opc : BitVec 3) (rn rd : BitVec 5) (s : Arm64.State) :
+    FlK s (exec (.simdPermute q size rm opc rn rd) s) := by
+  unfold A64.exec execInstWithSvc
+  dsimp only [State.writeVReg64, State.writeVReg32, State.writeReg32, State.writeReg]
+  flk_split
+
+set_option maxHeartbeats 4000000 in
+theorem ext_flk (q : Bool) (rm : BitVec 5) (imm4 : BitVec 4) (rn rd : BitVec 5) (s : Arm64.State) :
+    FlK s (exec (.simdExt q rm imm4 rn rd) s) := by
+  unfold A64.exec execInstWithSvc
+  dsimp only [State.writeVReg64, State.writeVReg32, State.writeReg32, State.writeReg]
+  flk_split
+
+set_option maxHeartbeats 4000000 in
+theorem tbl_flk (q : Bool) (rm : BitVec 5) (len : BitVec 2) (tbx : Bool) (rn rd : BitVec 5) (s : Arm64.State) :
+    FlK s (exec (.simdTbl q rm len tbx rn rd) s) := by
+  unfold A64.exec execInstWithSvc
+  dsimp only [State.writeVReg64, State.writeVReg32, State.writeReg32, State.writeReg]
+  flk_split
+
+set_option maxHeartbeats 4000000 in
+theorem addp_flk (rn rd : BitVec 5) (s : Arm64.State) :
+    FlK s (exec (.simdAddpScalar rn rd) s) := by
+  unfold A64.exec execInstWithSvc
+  dsimp only [State.writeVReg64, State.writeVReg32, State.writeReg32, State.writeReg]
+  flk_split
+
+set_option maxHeartbeats 4000000 in
+theorem dupS_flk (imm5 rn rd : BitVec 5) (s : Arm64.State) :
+    FlK s (exec (.simdDupScalar imm5 rn rd) s) := by
+  unfold A64.exec execInstWithSvc
+  dsimp only [State.writeVReg64, State.writeVReg32, State.writeReg32, State.writeReg]
+  flk_split
+
+set_option maxHeartbeats 4000000 in
+theorem pmull_flk (q is64 : Bool) (rm rn rd : BitVec 5) (s : Arm64.State) :
+    FlK s (exec (.simdPmull q is64 rm rn rd) s) := by
+  unfold A64.exec execInstWithSvc
+  dsimp only [State.writeVReg64, State.writeVReg32, State.writeReg32, State.writeReg]
+  flk_split
+
+set_option maxHeartbeats 4000000 in
+theorem threeDiff_flk (q u : Bool) (size : BitVec 2) (rm : BitVec 5) (opc : BitVec 4) (rn rd : BitVec 5) (s : Arm64.State) :
+    FlK s (exec (.simdThreeDiff q u size rm opc rn rd) s) := by
+  unfold A64.exec execInstWithSvc
+  dsimp only [State.writeVReg64, State.writeVReg32, State.writeReg32, State.writeReg]
+  flk_split
+
+set_option maxHeartbeats 4000000 in
+theorem fp1_flk (ft : BitVec 2) (opc : BitVec 6) (rn rd : BitVec 5) (s : Arm64.State) :
+    FlK s (exec (.fpDataProc1 ft opc rn rd) s) := by
+  unfold A64.exec execInstWithSvc
+  dsimp only [State.writeVReg64, State.writeVReg32, State.writeReg32, State.writeReg]
+  flk_split
+
+set_option maxHeartbeats 4000000 in
+theorem fp2_flk (ft : BitVec 2) (rm : BitVec 5) (opc : BitVec 4) (rn rd : BitVec 5) (s : Arm64.State) :
+    FlK s (exec (.fpDataProc2 ft rm opc rn rd) s) := by
+  unfold A64.exec execInstWithSvc
+  dsimp only [State.writeVReg64, State.writeVReg32, State.writeReg32, State.writeReg]
+  flk_split
+
+set_option maxHeartbeats 4000000 in
+theorem fpImm_flk (ft : BitVec 2) (imm8 : BitVec 8) (rd : BitVec 5) (s : Arm64.State) :
+    FlK s (exec (.fpImm ft imm8 rd) s) := by
+  unfold A64.exec execInstWithSvc
+  dsimp only [State.writeVReg64, State.writeVReg32, State.writeReg32, State.writeReg]
+  flk_split
+
+set_option maxHeartbeats 4000000 in
+theorem fpSel_flk (ft : BitVec 2) (rm : BitVec 5) (c : BitVec 4) (rn rd : BitVec 5) (s : Arm64.State) :
+    FlK s (exec (.fpCondSelect ft rm c rn rd) s) := by
+  unfold A64.exec execInstWithSvc
+  dsimp only [State.writeVReg64, State.writeVReg32, State.writeReg32, State.writeReg]
+  flk_split
+
+set_option maxHeartbeats 4000000 in
+theorem fp3_flk (ft : BitVec 2) (o1 : Bool) (rm : BitVec 5) (o0 : Bool) (ra rn rd : BitVec 5) (s : Arm64.State) :
+    FlK s (exec (.fpDataProc3 ft o1 rm o0 ra rn rd) s) := by
+  unfold A64.exec execInstWithSvc
+  dsimp only [State.writeVReg64, State.writeVReg32, State.writeReg32, State.writeReg]
+  flk_split
+
+set_option maxHeartbeats 4000000 in
+theorem fmov_flk (sf : Bool) (ft rmode : BitVec 2) (opc : BitVec 3) (rn rd : BitVec 5) (s : Arm64.State) :
+    FlK s (exec (.fmovGprVec sf ft rmode opc rn rd) s) := by
+  unfold A64.exec execInstWithSvc
+  dsimp only [State.writeVReg64, State.writeVReg32, State.writeReg32, State.writeReg]
+  flk_split
+
+set_option maxHeartbeats 4000000 in
+theorem fcvt_flk (sf : Bool) (ft rmode : BitVec 2) (opc : BitVec 3) (scale : BitVec 6) (rn rd : BitVec 5) (s : Arm64.State) :
+    FlK s (exec (.fpFixedConv sf ft rmode opc scale rn rd) s) := by
+  unfold A64.exec execInstWithSvc
+  dsimp only [State.writeVReg64, State.writeVReg32, State.writeReg32, State.writeReg]
+  flk_split
+
+set_option maxHeartbeats 4000000 in
+theorem insDup_flk (q op : Bool) (imm5 : BitVec 5) (imm4 : BitVec 4) (rn rd : BitVec 5) (s : Arm64.State) :
+    FlK s (exec (.simdInsDup q op imm5 imm4 rn rd) s) := by
+  unfold A64.exec execInstWithSvc
+  dsimp only [State.writeVReg64, State.writeVReg32, State.writeReg32, State.writeReg]
+  flk_split
+
+set_option maxHeartbeats 4000000 in
+theorem immShift_flk (q op : Bool) (immh : BitVec 4) (immb : BitVec 3) (opc rn rd : BitVec 5) (s : Arm64.State) :
+    FlK s (exec (.simdImmShift q op immh immb opc rn rd) s) := by
+  unfold A64.exec execInstWithSvc
+  dsimp only [State.writeVReg64, State.writeVReg32, State.writeReg32, State.writeReg]
+  flk_split
 
 /-- `access` of `simdImmShift`, without unfolding the whole match. -/
 theorem access_immShift (q op : Bool) (immh : BitVec 4) (immb : BitVec 3) (opc rn rd : BitVec 5)

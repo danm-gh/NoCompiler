@@ -11,7 +11,7 @@ The annotation grammar below is the same for RISC-V and AArch64; only register n
 instructions differ. `nocompiler safe check|prove` picks the target from `--target
 riscv64|aarch64`, else from the ELF header of `--image`, else from the file's mnemonics.
 
-AArch64 (ARM_LOG.md, profile of 2026-12):
+AArch64 (profile of 2026-12; the decisions behind it are docs/typed/decisions.md, A64-1 to A64-22):
 
 - Comments are `//` and lines that start with `#`; annotations start with `#:` as on RISC-V
   (an A64 immediate is `#8`, never `#:`). Assemble with `clang --target=aarch64-unknown-elf -c`; link with `ld.lld --no-relax` (ld.lld otherwise
@@ -68,16 +68,45 @@ AArch64 (ARM_LOG.md, profile of 2026-12):
   frame given back (x30, x19–x29, sp at their entry values). `partial` functions (loops without
   `decreases`) may call `partial` ones. `take`/`give` without tokens: a given range must lie in a
   taken one; what a callee takes must come from a writable range the caller took.
+- Tokens and heap units (`borrow Heap`, `take … heap`, `give … heap`): a function that borrows a
+  token or takes a heap unit holds it as an own capability. A call to a callee that borrows one
+  token, takes whole heap units and gives `rw` ranges (malloc, free) lends the token and the units
+  the call names (a unit by its base and length; free's length is the held unit's); the taken
+  units are gone after it (a later access or a second free is rejected), the given ranges are
+  held under their guard (`p ≠ 0 ⇒ …`: usable after `cbz`). A borrowed token must be held at the
+  return. Not yet: a tail call to such a callee (`b free`), giving back a unit that was
+  allocated, borrowing a heap unit.
 - Loops (audit A-9): nested or apart intervals; an `inv` sees the variables of the loops it lies
   inside.
 - SIMD/FP data processing (audit A-11): vector registers are not typed. An instruction that
-  writes a general register (`umov`, `fmov w0, s0`, `fcvtzs`) gives it an unknown value; every
-  such instruction forgets the flags (`fcmp`); writing v8 to v15 is rejected (their low halves are
-  callee-saved and saving them is not followed). Forms upstream's semantics does not model (vector
-  FP arithmetic, for one) are rejected by the Lean checker.
-- Not yet: tokens (`Heap`) and capabilities with fields across calls, computed jumps (`br`),
-  SIMD/FP loads and stores, system instructions (`svc`). These are rejected with the rule that names them
-  (`profile`, `stack-shape`, `mem-bounds`).
+  writes a general register (`umov`, `fmov w0, s0`, `fcvtzs`) gives it an unknown value.
+  Forms upstream's semantics does not model (vector FP arithmetic, for one) are rejected by the
+  Lean checker. Compares (`fcmp`, `fccmp`) forget the flags; every other SIMD/FP instruction
+  keeps them. Dot product (`sdot`/`udot`, vector and by-element forms; FEAT_DotProd, from
+  nocompiler's extension layer) follows the same rule; assemble with
+  `-march=armv8.2-a+dotprod` (`safe prove` does).
+- SIMD/FP loads and stores: `ldr`/`str`/`ldur`/`stur` of b/h/s/d/q registers, `ldp`/`stp` of
+  them, and `ld1`/`st1` of one to four consecutive whole registers of one arrangement
+  (`ld1 { v0.16b, v1.16b }, [x1], #32`: at the base, no write-back or a post-index by their size);
+  a load inside a held capability or the stack, a store inside a held `rw` capability or, for d
+  registers (`str d8, [sp, #-16]!`, `stp d9, d8, [sp, #16]`), the stack.
+- v8 to v15 (AAPCS64 keeps their low halves): a function may write them if it returns them as
+  they were. The checker follows which of them may have changed; a d register stored to an
+  8-byte stack slot while it still holds its entry value, and loaded back from that slot
+  (`ldr d8, [sp], #16`, `ldp d9, d8, [sp, #16]`), holds it again. Nothing is annotated: a loop
+  head counts the ones its body writes as changed. A return with one changed is rejected
+  (`ret-preserved`).
+- Not yet: capabilities with fields across calls, computed jumps (`br`),
+  `ld1`/`st1` of single lanes and the post-index by a register, `ld2`–`ld4`, vector stores to the
+  stack other than d registers, system instructions other than `svc #0`. These are rejected with the rule
+  that names them (`profile`, `stack-shape`, `mem-bounds`).
+- System calls (audit A-12): `svc #0` with x8 a known constant, under the Linux AArch64 model
+  (read 63, write 64, exit 93, exit_group 94; docs/isa/environment.md). read and write need x1
+  and x2 known, `0 ≤ x2 < 2^64` and the buffer `[x1, x1 + x2)` in a held capability (`rw` for
+  read); after them x0 is an error −e (1 ≤ e ≤ 4095) or a count 0 ≤ r ≤ min(n, 0x7ffff000), at
+  least 1 for a write of n ≥ 1 bytes, and every other register keeps its type. exit and
+  exit_group end the run (a function that ends the process needs no exit conditions there).
+  Other numbers are rejected (`syscall`).
 - A file with no instruction (contracts only) can say `#! target aarch64` (or `riscv64`).
 
 ## Files

@@ -199,17 +199,19 @@ theorem RuleCtx.congr {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι ι' : 
     ((cap_congr (T := E.T) (fun y hy =>
       hι y (C.protLt y (param_protected (capVars_params hs c hc y hy))))).1 x).1 hx
   refine ⟨C.struct, C.caps, fun c hc x hx => C.perm c hc x (hfp c hc x hx), C.mapped,
-    fun c hc he x hx => C.permW c hc he x (hfp c hc x hx), C.mappedW, fun x hx => ?_, C.spBound,
-    C.stackW, fun c hc x hx => C.capsStack c hc x (hfp c hc x hx), C.hP0⟩
-  have hm : x ∈ f.regVar.map (·.2) := by
-    unfold Fn.spVar at hx
-    exact List.mem_map.2 ⟨(Reg.sp, x), lookup_mem hx, rfl⟩
-  rw [hι x (C.protLt x (List.mem_append_right _ hm))]; exact C.spv x hx
+    fun c hc he x hx => C.permW c hc he x (hfp c hc x hx), C.mappedW, fun x hx => ?_, fun p hp => ?_,
+    C.spBound, C.stackW, fun c hc x hx => C.capsStack c hc x (hfp c hc x hx), C.hP0, C.hP⟩
+  · have hm : x ∈ f.regVar.map (·.2) := by
+      unfold Fn.spVar at hx
+      exact List.mem_map.2 ⟨(Reg.sp, x), lookup_mem hx, rfl⟩
+    rw [hι x (C.protLt x (List.mem_append_left _ (List.mem_append_right _ hm)))]; exact C.spv x hx
+  · rw [hι p.2 (C.protLt p.2 (List.mem_append_right _ (List.mem_map.2 ⟨p, hp, rfl⟩)))]
+    exact C.vv p hp
 
 theorem Holds.dropFacts {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     {ps : List Constr} (h : Holds f E (S.addFacts ps) s ι) : Holds f E S s ι :=
   ⟨h.regs, fun p hp => h.facts p (List.mem_append_right _ hp), h.flags, h.prot, h.mem, h.vregs,
-    h.slots, h.slots4, h.run⟩
+    h.slots, h.slots4, h.run, h.own⟩
 
 /-- The written-back base has the type `ldrAddr` gives. -/
 def WbOk (ι : Val) (base : Arm64.Reg) : Option IExpr → Option (Arm64.Reg × Word) → Prop

@@ -66,16 +66,32 @@ been checked yet.
 something a safe function does through a syscall), files as named objects (a file descriptor is only a stream of
 bytes in and out), signals, threads, and the vDSO.
 
-## AArch64 (`lean/NoCompiler/A64`, ARM_LOG.md)
+## AArch64 (`lean/NoCompiler/A64`; decisions: docs/typed/decisions.md, A64-1 to A64-24)
 
 - Semantics: the ISA layer of google-deepmind/code-verification `arm64-semantics`, vendored
   unmodified in `lean/Arm64/Trusted/ISA/` (`scripts/arm64/check-vendor.sh`). `A64.exec` is
-  `execInstWithSvc id`: `svc` has no environment hook, so it is outside the profile.
+  `execInstWithSvc noSyscalls` (upstream's fail-closed handler); `svc #0` steps by `Step.svc`
+  under the system-call model below.
+- System calls (`lean/NoCompiler/A64/Env.lean`, decision A64-24): the Linux AArch64 user-space
+  ABI, the counterpart of the RISC-V model above. Number in x8, arguments in x0 to x5, result
+  in x0, every other general register, sp, the vector registers and the flags kept, control at
+  pc + 4. The same four calls with the asm-generic numbers: read 63, write 64, exit 93,
+  exit_group 94, with the same results (an error −e with 1 ≤ e ≤ 4095, or a count
+  0 ≤ r ≤ min(n, 0x7ffff000), r ≥ 1 for a write of n ≥ 1 bytes). read may leave any bytes in
+  its buffer and changes no other byte; write changes no byte. exit and exit_group end the
+  process (`Spec.Done`'s exit branch). Any other number, a number that is not a known constant
+  at the `svc`, or `svc #imm` with imm ≠ 0 has no step. The model is one instance of a
+  contract (`SysContract`: calls by number, each with its buffer registers, whether it writes
+  them, its result constraint and whether it ends the process; a handler relation that keeps to
+  them); a firmware environment (another kernel, a hypervisor or secure-monitor call table) is
+  a second instance. Unlike the RISC-V model, no event trace is kept: the AArch64 results say
+  nothing about what a write emits or a read stores. The adequacy theorems assume the
+  machine's handler keeps to the contract (`Adequacy.HandlerOk`).
 - Calling convention: AAPCS64. On return sp, x19–x29 and the low 64 bits of v8–v15 are as on
   entry and control is at the entry x30 (`A64.Preserved`, `A64/Spec.lean`). x18 (the platform
   register) and x16/x17 (the intra-procedure-call registers a linker veneer may clobber) are
   not in `preservedRegs`: a checked function may use them, and a caller may not rely on them
-  across a call (audit B-15; the call rule, audit A-8, will treat them as clobbered).
+  across a call (the call rule treats them as clobbered).
 - Alignment (audit B-14): the upstream evaluator faults on misalignment only where the
   architecture always does (sp-based accesses with a misaligned sp, atomics, `ldar`/`stlr`,
   exclusives). Ordinary `ldr`/`str` at an unaligned address do not fault in the model, as on

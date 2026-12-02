@@ -1,9 +1,9 @@
 # G4: function boundaries against DWARF
 
-`ROADMAP-toolkit.md` has listed G4, "function boundary precision and recall against
-DWARF ground truth, per fixture", in the quality gate table since the start.
-Nothing measured it. `scripts/toolkit/boundary-gate.sh` does, over 95,697 ground-truth
-functions in 592 binaries from 16 real projects at three optimization levels.
+G4 in `ROADMAP-toolkit.md` is function boundary precision and recall against
+DWARF ground truth. `scripts/toolkit/boundary-gate.sh` measures it over 95,697
+ground-truth functions in 592 binaries from 16 real projects at three
+optimization levels.
 
 ```bash
 cargo build --release
@@ -11,81 +11,53 @@ scripts/toolkit/decbench-fixtures.sh --all     # optional but this is where the 
 scripts/toolkit/boundary-gate.sh
 ```
 
-It skips and says so when there is no corpus, like every other gate here, and
-exits non-zero only when a recorded floor is missed. A full run is 48 seconds.
+With no corpus it skips and says so. It exits non-zero only when a floor is
+missed. A full run takes 48 seconds.
 
-## Why this needs an oracle outside the repository
+## Method
 
-A boundary score computed against our own symbol reader measures agreement
-between two parts of the same program. The oracle here is `readelf
---debug-dump=info`: every DWARF `DW_TAG_subprogram` with a `low_pc` and a
-`high_pc` is a function whose true start and end the compiler wrote down.
-`readelf` is binutils' DWARF reader, the same relationship `objdump` has to the
-decoder parity gates.
+- **Oracle:** `readelf --debug-dump=info`. Every DWARF `DW_TAG_subprogram` with
+  `low_pc` and `high_pc` is a ground-truth function, read from the
+  **unstripped** binary. nocompiler runs on a copy without debug info.
+- **Two modes:**
 
-Ground truth is read from the **unstripped** binary. nocompiler is run on a copy with
-the debug information removed, so nothing it reports came from a symbol table.
+  | mode | what is removed | what it measures |
+  | --- | --- | --- |
+  | `stripped` | `strip --strip-all`: symbols and every `.debug_*` | reading `.eh_frame` |
+  | `blind` | also `.eh_frame` and `.eh_frame_hdr` | boundary *recovery* |
 
-## The two configurations, and why the first one is not enough
-
-| mode | what is removed | what it measures |
-| --- | --- | --- |
-| `stripped` | `strip --strip-all`: symbols and every `.debug_*` | reading `.eh_frame` |
-| `blind` | also `.eh_frame` and `.eh_frame_hdr` | boundary *recovery* |
-
-`strip --strip-all` does not remove `.eh_frame`, and `.eh_frame` carries an FDE
-per function with its exact start and length. A tool that reads it scores
-1.000 recall on a stripped ELF and has demonstrated nothing about boundary
-recovery. That is what the `stripped` table below shows, and quoting it alone
-would be as self-serving as grading ourselves.
-
-The `blind` table is the one worth reading. It is not an artificial handicap: a
-Windows binary without unwind data, firmware, a static blob, and anything
-deliberately hardened all arrive in exactly that state.
-
-## How precision is scoped, which is the part worth arguing about
-
-A stripped binary contains code the project did not compile: PLT thunks,
-`_init` and `_fini`, and whatever the C runtime linked in. None of it has
-DWARF, because none of it was built with `-g`. Counting all of it as false
-positives would report that nocompiler invented 47,000 functions where it found
-47,000 real ones the ground truth does not describe.
-
-So the precision denominator is the functions nocompiler reported **inside a byte
-range DWARF actually covers**. A reported function that starts in the middle of
-a ground-truth function body is a real false positive, a split, and it counts.
-A reported function in the PLT is out of scope. The wider denominator is
-printed too, as `reported`, because hiding it would be the same dishonesty
-pointing the other way.
-
-`exact` is the fraction of ground-truth functions where the start *and* the
-size both matched. It is the stricter number and the one that says whether the
-end of a function was found rather than guessed.
+  `strip --strip-all` keeps `.eh_frame`, which has an FDE with exact start and
+  length per function, so `stripped` only tests the `.eh_frame` reader. `blind`
+  is the real recovery test, and matches Windows binaries without unwind data,
+  firmware, static blobs and hardened binaries.
+- **Precision scope:** runtime code with no DWARF (PLT thunks, `_init`,
+  `_fini`, linked C runtime) is out of scope. The precision denominator is
+  reported functions **inside a byte range DWARF covers**; a function starting
+  inside a ground-truth body is a split and counts as a false positive. The
+  unscoped count is printed as `reported`.
+- **`exact`:** fraction of ground-truth functions where both start and size
+  match.
+- **Start matching is exact-address:** one instruction late scores zero, which
+  is stricter than some published F1 numbers.
 
 ## The corpus
 
-Two corpora, and the gate uses whichever are present.
+The gate uses whichever corpora are present.
 
-**`fixtures/build`**, built by `scripts/toolkit/build-fixtures.sh`: a handful of C
-files at two optimization levels plus the C++ and Go fixtures. 1,447
-ground-truth functions, 1,299 of them in the one Go binary. Useful, and far too
-small and too lopsided to conclude anything from.
+- **`fixtures/build`** (`scripts/toolkit/build-fixtures.sh`): a few C files at
+  two optimization levels plus the C++ and Go fixtures. 1,447 ground-truth
+  functions, 1,299 of them in the Go binary. Too small and lopsided to conclude
+  from.
+- **DecBench** (`scripts/toolkit/decbench-fixtures.sh`): 16 upstream projects at
+  O0, O2 and O2-noinline with DWARF kept; 94,250 ground-truth functions in 585
+  binaries.
 
-**DecBench**, built by `scripts/toolkit/decbench-fixtures.sh`: 16 upstream projects at
-O0, O2 and O2-noinline with DWARF retained, 94,250 ground-truth functions in
-585 binaries. This is why `ROADMAP-toolkit.md` wanted the DecBench dataset in the
-fixture corpus, and it is why the totals below are in the tens of thousands of
-functions rather than the hundreds.
-
-`scripts/toolkit/decbench-fixtures.sh` does not copy the corpus into the checkout. It
-reads each project's recipe out of the DecBench TOML, fetches and builds it in
-`~/.cache/nocompiler/decbench` (552 MB for these 16), and writes one text file into
-`fixtures/build/decbench/manifest.tsv`, which is gitignored along with the rest
-of `fixtures/build`. The DecBench checkout is read-only: nothing is written
-inside it, not even a `__pycache__`. It also does not use DecBench's Python
-package, a virtualenv, angr or Joern; `scripts/toolkit/decbench.sh` needs all of those
-because it runs the benchmark's own metrics, and this one needs only the
-recipe.
+`decbench-fixtures.sh` reads each project's recipe from the DecBench TOML,
+fetches and builds it in `~/.cache/nocompiler/decbench` (552 MB for these 16),
+and writes `fixtures/build/decbench/manifest.tsv` (gitignored with the rest of
+`fixtures/build`). It writes nothing inside the DecBench checkout and needs no
+DecBench Python package, virtualenv, angr or Joern (unlike
+`scripts/toolkit/decbench.sh`).
 
 ```bash
 scripts/toolkit/decbench-fixtures.sh --list          # the 39 recipes
@@ -94,11 +66,10 @@ scripts/toolkit/decbench-fixtures.sh --all           # everything that builds he
 DECBENCH_OPTS=O0,O2 scripts/toolkit/decbench-fixtures.sh zlib
 ```
 
-Sixteen of the 39 build on this machine. The rest want an autotools bootstrap,
-a sysroot, or a dependency that is not here; each failure names its log under
-`~/.cache/nocompiler/decbench/log/` and is skipped. The manifest is rebuilt from the
-cache on every run rather than from that run, so adding a project adds to the
-corpus instead of replacing it.
+16 of 39 build here; the rest need an autotools bootstrap, a sysroot, or a
+missing dependency. Each failure names its log under
+`~/.cache/nocompiler/decbench/log/` and is skipped. The manifest is rebuilt from
+the whole cache each run, so adding a project extends the corpus.
 
 ## The numbers
 
@@ -114,15 +85,11 @@ tree. 592 binaries, 95,697 ground-truth functions.
 | all projects O2-noinline | 195 | 35,026 | 1.000 | 1.000 | 0.959 |
 | **TOTAL** | **592** | **95,697** | **1.000** | **1.000** | **0.953** |
 
-Not one miss and not one false positive in 95,697 functions. Read it as "the
-`.eh_frame` reader is correct", which is worth knowing and is not a boundary
-result. `exact` is the informative column here: 0.953 overall, and the 0.922 at
-O2 is where a function's *end* is still being guessed wrong even when its start
-is handed over.
+This shows the `.eh_frame` reader is correct, not boundary recovery. `exact` is
+the informative column: at O2 (0.922) function ends are still misjudged even
+with the start given.
 
 ### blind: `.eh_frame` removed
-
-Per optimization level, over everything:
 
 | | bins | truth | scope | reported | recall | prec | F1 | exact |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -131,7 +98,7 @@ Per optimization level, over everything:
 | all O2-noinline | 195 | 35,026 | 23,366 | 38,940 | 0.599 | 0.899 | 0.719 | 0.528 |
 | **TOTAL** | **592** | **95,697** | **78,194** | **124,496** | **0.766** | **0.937** | **0.843** | **0.706** |
 
-Per project, all three levels together, largest first:
+Per project, all three levels, largest first:
 
 | project | bins | truth | recall | prec | exact |
 | --- | --- | --- | --- | --- | --- |
@@ -153,45 +120,28 @@ Per project, all three levels together, largest first:
 | gzip | 3 | 469 | 0.768 | 0.876 | 0.642 |
 | bzip2 | 6 | 316 | 0.737 | 0.866 | 0.642 |
 
-Five things this says.
+Observations:
 
-1. **Optimization costs a third of the recall, and inlining is not the
-   reason.** 0.985 at O0 against 0.683 at O2. O2-noinline, which DecBench added
-   precisely to separate inlining from the rest of optimization, scores 0.599,
-   *worse* than plain O2 rather than better. Whatever is being lost is ordinary
-   optimized code generation, not inlined bodies disappearing. That is worth
-   saying plainly, because "inlining destroys boundaries" is the usual
-   explanation and this corpus does not support it.
-
-2. **Precision holds up far better than recall.** 0.937 blind against 1.000
-   stripped. Without an unwind table nocompiler is not inventing functions, it is
-   failing to find them, which is the better of the two failure modes and the
-   one a user can work around.
-
-3. **Size is not the predictor; the project is.** `bash` at 8,257 functions
-   scores 0.963, `e2fsprogs` at 5,040 scores 0.950, and `coreutils` at 46,650
-   scores 0.716. The high scorers are single large binaries with dense internal
-   call graphs; the low scorers are many small binaries where most functions
-   are reached only from a table or not at all.
-
-4. **The tail is where the zeroes are.** `sysvinit` at 0.367 is the worst
-   project, and inside it `readbootlog` and `fstab-decode` return nothing at
-   all against three or four ground-truth functions each. Small static binaries
-   with a handful of functions and no unwind information are the worst case,
-   and they are worth looking at before anything in the average is.
-
-5. **The local fixture corpus is not representative,** which is the argument
-   for having DecBench at all. `fixtures` scores 0.964 recall and 0.240 exact,
-   both dominated by the one Go binary whose own metadata answers the question;
-   `fixtures O2` scores 0.075 blind on 53 functions, which is a
-   small-denominator artifact rather than a result. 98.5% of the ground truth
-   here comes from DecBench.
+1. **Optimization costs a third of recall, and inlining is not the cause.**
+   O2-noinline (0.599) scores below plain O2 (0.683), so the loss comes from
+   ordinary optimized code generation, not inlined bodies.
+2. **Precision holds up better than recall** (0.937 blind vs 1.000 stripped):
+   without unwind tables nocompiler misses functions rather than inventing them.
+3. **The project predicts the score, not its size.** Single large binaries with
+   dense call graphs (`bash`, `e2fsprogs`) score high; many small binaries with
+   table-reached or unreached functions (`coreutils`) score low.
+4. **Worst case: small static binaries.** In `sysvinit` (0.367),
+   `readbootlog` and `fstab-decode` return nothing against three or four
+   ground-truth functions each.
+5. **Local fixtures are not representative.** `fixtures` (0.964 recall, 0.240
+   exact) is dominated by the Go binary's own metadata; `fixtures O2` scores
+   0.075 blind on 53 functions, a small-denominator artifact. 98.5% of the
+   ground truth comes from DecBench.
 
 ## Floors
 
-The gate exits non-zero when a floor is missed. They are set a little under the
-measured run, the way the lifting floors are: a floor is a regression detector
-and not a target, and it is raised in the commit that moves the number.
+Set slightly under the measured run as regression detectors, not targets;
+raise a floor in the commit that moves the number.
 
 | floor | value | measured |
 | --- | --- | --- |
@@ -200,22 +150,15 @@ and not a target, and it is raised in the commit that moves the number.
 | blind recall | 0.75 | 0.766 |
 | blind precision | 0.90 | 0.937 |
 
-`BOUNDARY_FLOOR=0` turns the check off, for a run over a partial corpus where
-the totals are not comparable to these.
+`BOUNDARY_FLOOR=0` disables the check, for partial-corpus runs whose totals are
+not comparable.
 
-## What this does not say
+## Limitations
 
-- **aarch64 only**, because this machine is. Nothing here has been measured on
-  x86-64 code, and the discovery heuristics are not the same on a variable
-  length instruction set.
-- **Sixteen DecBench projects, not 39.** The recipes needing an autotools
-  bootstrap or an absent dependency were skipped rather than worked around.
-- **coreutils is 49% of the ground truth**, so the TOTAL row is weighted
-  towards one project's style of code. The per-project table is the one to read
-  before quoting a single number.
-- **No comparison against another tool.** These are absolute numbers; what
-  Ghidra or rizin score on the same binaries is the obvious next measurement
-  and is not in this document.
-- **Start matching is exact-address.** A tool reporting a function one
-  instruction late scores zero for it, which is the right strictness for a
-  boundary gate and is harsher than some published F1 numbers.
+- **aarch64 only.** Not measured on x86-64, where the discovery heuristics
+  differ.
+- **16 of 39 DecBench projects.** Recipes needing autotools bootstrap or missing
+  dependencies were skipped.
+- **coreutils is 49% of the ground truth**, so TOTAL is weighted towards it;
+  read the per-project table before quoting one number.
+- **No comparison with other tools** (e.g. Ghidra, rizin) yet.

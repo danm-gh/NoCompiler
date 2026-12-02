@@ -48,27 +48,26 @@ AArch64 assembly, with soundness proved against the AArch64 semantics of
 [google-deepmind/code-verification](https://github.com/google-deepmind/code-verification)
 (vendored in `lean/Arm64`): `nocompiler safe check examples/typed/a64/sum.s`,
 `nocompiler safe prove examples/typed/a64/sum.s`. The profile and what is not supported yet are in
-[docs/typed/syntax.md](docs/typed/syntax.md) ("Targets"); progress is in [ARM_LOG.md](ARM_LOG.md).
+[docs/typed/syntax.md](docs/typed/syntax.md) ("Targets"); the design decisions are in [docs/typed/decisions.md](docs/typed/decisions.md) ("AArch64").
 
 ## 1. `nocompiler` CLI
 
-**Install**
+### 1.1 Installation
+
+Quick install (CLI and prebuilt Lean project):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/h5i-dev/NoCompiler/main/install.sh | sh
 ```
 
-This installs the binary into `~/.local/bin`, and the Lean project the proofs are checked against, already built, into `~/.local/share/nocompiler/<version>/lean`, where
-the binary finds it. The Lean-backed commands (`safe prove`, `equiv`, `verify`) also need `clang` and `ld.lld` (LLVM) on `PATH`, to assemble and link the RISC-V code.
-
-With Cargo, the binary comes from crates.io and the Lean project from the installer:
+Via Cargo:
 
 ```sh
 cargo install nocompiler-cli
 curl -fsSL https://raw.githubusercontent.com/h5i-dev/NoCompiler/main/install.sh | sh -s -- --lean-only
 ```
 
-To build from source instead:
+From source:
 
 ```sh
 cargo build --release -p nocompiler-cli
@@ -76,7 +75,9 @@ export PATH="$PWD/target/release:$PATH"
 (cd lean && lake build NoCompiler)
 ```
 
-**CLI Examples**
+Lean-backed commands (`safe prove`, `equiv`, `verify`) require `clang` and `ld.lld` on `PATH`.
+
+### 1.2. CLI Examples
 
 ```sh
 ########## Memory Safety Verification ###################
@@ -99,6 +100,13 @@ nocompiler compile --manifest-path examples/rust-typed/fixtures/word_ops/Cargo.t
 # verifying the functional equivalence of machine-code implementations,
 # enabling AI-driven binary optimization.
 nocompiler verify examples/rel/sum.s examples/rel/sum_endptr.s
+
+########## Verifiable Compilation Target ################
+# NoCompiler automatically generates and verifies typed RISC-V
+# assembly from supported Rust and C/C++ functions.
+cargo nocompiler check --bin my_app --function my_app::foo
+cargo nocompiler check-c --source foo.c --function foo
+cargo nocompiler check-c --source foo.cpp --function foo
 
 ########## Binary Analysis Toolkit  #####################
 # NoCompiler also provides a binary analysis toolkit supporting ELF,
