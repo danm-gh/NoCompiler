@@ -14,6 +14,7 @@
 //! rejection. Each Lean job runs under a memory cap (`REL_MEM`, default 8G) in its own
 //! systemd scope, one at a time.
 
+use nocompiler_typed::prove::{STANDARD_AXIOMS, axiom_command, reported_axioms};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -828,7 +829,23 @@ fn run_lean_with_mem(path: &Path, native: bool, secs: Option<u64>, replacement: 
         Some(s) => s + 60,
         None => env_or("REL_TIMEOUT", "3600").parse().unwrap_or(3600),
     };
-    if which("systemd-run").is_some() {
+    let invoke = |cmd: &[String]| {
+        let mut c = Command::new("timeout");
+        c.arg("-k")
+            .arg("10")
+            .arg(limit.to_string())
+            .args(cmd)
+            .current_dir(lean_dir());
+        match c.output() {
+            Ok(o) => (
+                o.status.code().unwrap_or(-9),
+                String::from_utf8_lossy(&o.stdout).into_owned()
+                    + &String::from_utf8_lossy(&o.stderr),
+            ),
+            Err(e) => (127, format!("error: {e}")),
+        }
+    };
+    let (rc, mut out) = if which("systemd-run").is_some() {
         let mut p = vec![
             "systemd-run".into(),
             "--user".into(),
@@ -846,28 +863,24 @@ fn run_lean_with_mem(path: &Path, native: bool, secs: Option<u64>, replacement: 
         ]);
         p.push(format!("--setenv=PATH={}", env_or("PATH", "")));
         p.push("--".into());
-        p.extend(cmd);
-        cmd = p;
+        p.extend(cmd.iter().cloned());
+        let result = invoke(&p);
+        if replacement && result.0 == 1 && result.1.starts_with("Failed to connect to bus:") {
+            // Hosted CI and containers can have systemd-run on PATH without a user manager.
+            cmd.insert(cmd.len() - 1, "-M4096".into());
+            invoke(&cmd)
+        } else {
+            result
+        }
     } else if replacement {
-        // Keep a Lean memory budget on hosts without systemd scopes.
         cmd.insert(cmd.len() - 1, "-M4096".into());
+        invoke(&cmd)
     } else if let Some(s) = secs {
         let mut p = vec!["timeout".into(), "-k".into(), "5".into(), s.to_string()];
         p.extend(cmd);
-        cmd = p;
-    }
-    let mut c = Command::new("timeout");
-    c.arg("-k")
-        .arg("10")
-        .arg(limit.to_string())
-        .args(&cmd)
-        .current_dir(lean_dir());
-    let (rc, mut out) = match c.output() {
-        Ok(o) => (
-            o.status.code().unwrap_or(-9),
-            String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr),
-        ),
-        Err(e) => (127, format!("error: {e}")),
+        invoke(&p)
+    } else {
+        invoke(&cmd)
     };
     if rc == 124 {
         out.push_str(&format!("\nerror: timed out after {limit} s"));
@@ -907,25 +920,26 @@ pub(crate) fn errors(out: &str) -> Vec<String> {
         .collect()
 }
 
-/// The axioms `#print axioms` lists (all such lines).
-pub(crate) fn axioms(out: &str) -> Option<Vec<String>> {
-    let mut all = Vec::new();
-    let mut found = false;
-    let mut rest = out;
-    while let Some(i) = rest.find("depends on axioms: [") {
-        found = true;
-        let s = &rest[i + "depends on axioms: [".len()..];
-        let j = s.find(']').unwrap_or(s.len());
-        all.extend(
-            s[..j]
-                .split(',')
-                .map(|x| x.trim().to_string())
-                .filter(|x| !x.is_empty()),
-        );
-        rest = &s[j..];
-    }
-    found.then_some(all)
+/// The first Lean error, or a bounded UTF-8 suffix when no error line was printed.
+pub(crate) fn lean_diagnostic(out: &str) -> &str {
+    out.lines()
+        .find(|line| line.contains("error"))
+        .unwrap_or_else(|| {
+            let mut start = out.len().saturating_sub(2000);
+            while !out.is_char_boundary(start) {
+                start += 1;
+            }
+            &out[start..]
+        })
 }
+
+pub(crate) fn audited_module(body: &str, theorem: &str) -> String {
+    format!("import Lean\n{body}\n{}", axiom_command(theorem))
+}
+
+pub(crate) const PARTIAL_EQUIV: &str = "RelCheck.partial_equiv";
+pub(crate) const TOTAL_EQUIV: &str = "RelCheck.total_equiv";
+pub(crate) const TOTAL_EQUIV_LEFT: &str = "RelCheck.total_equiv_left";
 
 /// `X._native.KIND.ax_N_M`
 fn native_ax(x: &str, kinds: &[&str]) -> bool {
@@ -944,14 +958,13 @@ fn native_ax(x: &str, kinds: &[&str]) -> bool {
     })
 }
 
-const STD_AXIOMS: [&str; 3] = ["propext", "Classical.choice", "Quot.sound"];
 const NATIVE_AXIOMS: [&str; 2] = ["Lean.ofReduceBool", "Lean.trustCompiler"];
 
 /// The axioms that are neither standard nor allowed native ones.
 pub(crate) fn bad_axioms(axs: &[String], native: bool, kinds: &[&str]) -> Vec<String> {
     axs.iter()
         .filter(|x| {
-            !(STD_AXIOMS.contains(&x.as_str())
+            !(STANDARD_AXIOMS.contains(&x.as_str())
                 || (native && (NATIVE_AXIOMS.contains(&x.as_str()) || native_ax(x, kinds))))
         })
         .cloned()
@@ -1073,7 +1086,6 @@ theorem total_equiv (T : Typed.TokEnv) (s : State) (a b : Typed.Val × Typed.Tok
     (∀ sR, Run codeR DR (s.setPc eR) sR → (fnR.sig.spec T).Done b (s.setPc eR) sR) ∧
     (∀ sL sR, Run codeL DL s sL → Run codeR DR (s.setPc eR) sR → (⟨C.outs, C.zone⟩ : Obs).Eq s sL sR) :=
   {call} s a b heL hpL heR hpR
-#print axioms total_equiv
 "
     )
 }
@@ -1147,7 +1159,6 @@ theorem dag_ok : dagCheck codeL DL eL codeR DR eR C = true := by {dec}
     a writable member), end observably equal (results `outs`, memory outside the stack zone). -/
 theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (RegionsOk C.regions) ⟨C.outs, C.zone⟩ :=
   dag_sound dag_ok
-#print axioms partial_equiv
 ",
                 regs.join(", ")
             );
@@ -1156,10 +1167,11 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (RegionsOk C.region
         }
         body += "end RelCheck\n";
         let f = tmp.join(if safe { "DagSafe.lean" } else { "Dag.lean" });
-        write(&f, &body)?;
+        let theorem = if safe { TOTAL_EQUIV } else { PARTIAL_EQUIV };
+        write(&f, &audited_module(&body, theorem))?;
         let lr = run_lean(&f, !o.kernel, if safe { Some(safe_secs()) } else { None });
         let errs = errors(&lr.out);
-        let axs = axioms(&lr.out);
+        let axs = reported_axioms(&lr.out, theorem);
         let good = lr.rc == 0
             && errs.is_empty()
             && axs.as_ref().is_some_and(|a| {
@@ -1254,13 +1266,14 @@ fn auto_lemma(
     let secs: u64 = env_or("REL_LEMMA_SECS", "300").parse().unwrap_or(300);
     let mut why = Vec::new();
     for (tname, tac) in AUTO_TACTICS {
-        let thm = format!("theorem RelLemma.{name} : {prop} := by\n  {tac}\n");
+        let theorem = format!("RelLemma.{name}");
+        let thm = format!("theorem {theorem} : {prop} := by\n  {tac}\n");
         let f = tmp.join(format!("lemma_{name}_{tname}.lean"));
         write(
             &f,
-            &format!(
-                "{}\nopen NoCompiler\n\n{thm}#print axioms RelLemma.{name}\n",
-                LEMMA_IMPORTS.join("\n")
+            &audited_module(
+                &format!("{}\nopen NoCompiler\n\n{thm}", LEMMA_IMPORTS.join("\n")),
+                &theorem,
             ),
         )?;
         let lr = run_lean(&f, false, Some(secs));
@@ -1269,7 +1282,7 @@ fn auto_lemma(
             .lines()
             .filter(|l| l.starts_with("error") || l.contains(": error"))
             .collect();
-        let axs = axioms(&lr.out);
+        let axs = reported_axioms(&lr.out, &theorem);
         let bad = axs
             .as_ref()
             .map(|a| bad_axioms(a, true, &["bv_decide"]))
@@ -1413,6 +1426,10 @@ fn check_dagn(
     tmp: &Path,
     res: &mut Map<String, Value>,
 ) -> Result<Option<&'static str>, String> {
+    // DagN evaluates its checker with native_decide. Leave kernel requests to the path checker.
+    if o.kernel {
+        return Ok(None);
+    }
     note_unsafe(l, r, res);
     let ins = sig_inputs(l);
     let lemmas = match &o.lemmas {
@@ -1500,7 +1517,6 @@ theorem dagN_ok : dagCheckN codeL DL eL codeR DR eR C = true := by native_decide
     `outs`, memory outside the stack zone). -/
 theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (PreN C) ⟨C.outs, C.zone⟩ :=
   dagN_sound rules_valid dagN_ok
-#print axioms partial_equiv
 ";
     // typed pair, regions and bounds from the signature: first the theorem under the signatures
     // (both memory safe and equivalent)
@@ -1517,11 +1533,11 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (PreN C) ⟨C.outs,
             + &safe_thms(true)
             + "end RelCheck\n";
         let f = tmp.join("DagNSafe.lean");
-        write(&f, &body)?;
+        write(&f, &audited_module(&body, TOTAL_EQUIV))?;
         let lr = run_lean(&f, true, Some(safe_secs()));
         let errs = errors(&lr.out);
         res.insert("safe_seconds".into(), json!(lr.secs));
-        let axs = axioms(&lr.out);
+        let axs = reported_axioms(&lr.out, TOTAL_EQUIV);
         let good = lr.rc == 0
             && errs.is_empty()
             && axs
@@ -1552,6 +1568,9 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (PreN C) ⟨C.outs,
         body += partial;
     }
     body += "end RelCheck\n";
+    if theorem {
+        body = audited_module(&body, PARTIAL_EQUIV);
+    }
     let f = tmp.join("DagN.lean");
     write(&f, &body)?;
     let lr = run_lean(&f, true, None);
@@ -1565,7 +1584,7 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (PreN C) ⟨C.outs,
     }
     let ok = lr.rc == 0 && errs.is_empty();
     if ok && theorem {
-        let axs = axioms(&lr.out);
+        let axs = reported_axioms(&lr.out, PARTIAL_EQUIV);
         let bad = axs
             .as_ref()
             .map(|a| bad_axioms(a, true, &["native_decide", "bv_decide"]))
@@ -1589,7 +1608,7 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (PreN C) ⟨C.outs,
         res.insert(
             "dagn_error".into(),
             json!(if bad.is_empty() {
-                "no axioms line".to_string()
+                "missing or invalid axiom report".to_string()
             } else {
                 format!("unexpected axioms: {bad:?}")
             }),
@@ -1694,6 +1713,9 @@ fn prove_bv(
     tmp: &Path,
     res: &mut Map<String, Value>,
 ) -> Result<bool, String> {
+    if o.kernel {
+        return Err("--bv uses native proof steps and cannot be combined with --kernel".into());
+    }
     let fuel = 4096;
     let olist = format!(
         "[{}]",
@@ -1840,7 +1862,6 @@ fn prove_bv(
     {olist} (and leave memory unchanged). -/
 theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR pre ⟨{olist}, 0⟩ :=
   bv_equiv exploreL exploreR agree
-#print axioms partial_equiv
 ",
         pat(nl),
         pat(nr),
@@ -1851,13 +1872,16 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR pre ⟨{olist}, 0�
             .join("\n")
     );
     let f2 = tmp.join("Bv.lean");
-    write(&f2, &(head + &body + "end RelCheck\n"))?;
+    write(
+        &f2,
+        &audited_module(&(head + &body + "end RelCheck\n"), PARTIAL_EQUIV),
+    )?;
     let secs: u64 = env_or("REL_BV_SECS", "1200").parse().unwrap_or(1200);
     let lr = run_lean(&f2, false, Some(secs));
     res.insert("bv_seconds".into(), json!(lr.secs));
     res.insert("bv_module".into(), json!(f2.to_string_lossy()));
     let errs = errors(&lr.out);
-    let axs = axioms(&lr.out);
+    let axs = reported_axioms(&lr.out, PARTIAL_EQUIV);
     let bad = axs
         .as_ref()
         .map(|a| bad_axioms(a, true, &["native_decide", "bv_decide"]))
@@ -2013,7 +2037,6 @@ impl Gen<'_> {
             thms += &format!(
                 "theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR cert.Pre cert.obs :=
       rel_equiv.noUni (by {dec})
-    #print axioms partial_equiv
     "
             );
         }
@@ -2054,7 +2077,6 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
         (∀ sR, Run codeR DR (s.setPc eR) sR → (fnR.sig.spec T).Done b (s.setPc eR) sR) ∧
         (∀ sL sR, Run codeL DL s sL → Run codeR DR (s.setPc eR) sR → cert.obs.Eq s sL sR) :=
       equiv_of_typed chkL chkR rfl rfl (by decide) (by decide) rel_equiv pre_ok uni_ok s a b heL hpL heR hpR
-    #print axioms total_equiv
     ";
             }
             if weaker && !o.replacement {
@@ -2071,7 +2093,6 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
         (∀ sL sR, Run codeL DL s sL → Run codeR DR (s.setPc eR) sR → cert.obs.Eq s sL sR) :=
       equiv_of_typed_left chkL chkR rfl rfl (by decide) (by decide) rel_equiv pre_ok uni_ok weaker_ok s a
         heL hpL heR
-    #print axioms total_equiv_left
     "
                 );
             }
@@ -2122,16 +2143,22 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
         if typed {
             thms += "#eval IO.println s!\"REL weaker {sigWeaker fnL.sig fnR.sig}\"\n";
         }
-        let module = if o.replacement {
-            let audit = nocompiler_typed::prove::axiom_command(REPLACEMENT);
-            format!(
-                "import Lean\nimport NoCompiler.Rel.Replacement\n{}{thms}\nend RelCheck\n{audit}",
-                self.head
-            )
+        let theorem = if o.replacement {
+            REPLACEMENT
+        } else if typed && weaker {
+            TOTAL_EQUIV_LEFT
+        } else if typed {
+            TOTAL_EQUIV
         } else {
-            format!("{}{thms}\nend RelCheck\n", self.head)
+            PARTIAL_EQUIV
         };
-        write(&f2, &module)?;
+        let module = format!("{}{thms}\nend RelCheck\n", self.head);
+        let module = if o.replacement {
+            format!("import NoCompiler.Rel.Replacement\n{module}")
+        } else {
+            module
+        };
+        write(&f2, &audited_module(&module, theorem))?;
         let lr = run_lean_with_mem(&f2, !o.kernel, None, o.replacement);
         res.insert("kernel_seconds".into(), json!(lr.secs));
         if let Some(c) = rel_cert(&lr.out) {
@@ -2152,8 +2179,8 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
             }
         }
         let errs = errors(&lr.out);
+        let axioms = reported_axioms(&lr.out, theorem);
         let axioms_ok = if o.replacement {
-            let axioms = nocompiler_typed::prove::reported_axioms(&lr.out, REPLACEMENT);
             match &axioms {
                 Some(axioms) => {
                     res.insert("axioms".into(), json!(axioms));
@@ -2179,7 +2206,7 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
                 .as_deref()
                 .is_some_and(nocompiler_typed::prove::standard)
         } else {
-            axioms(&lr.out).as_ref().is_some_and(|a| {
+            axioms.as_ref().is_some_and(|a| {
                 !a.is_empty() && bad_axioms(a, !o.kernel, &["native_decide"]).is_empty()
             })
         };
@@ -2466,15 +2493,7 @@ fn general(
     let verdict = rel_line(&lr.out, "verdict")
         .filter(|_| !o.replacement || lr.rc == 0 && errors(&lr.out).is_empty());
     let Some(verdict) = verdict else {
-        let err = lr
-            .out
-            .lines()
-            .find(|x| x.contains("error"))
-            .map(String::from)
-            .unwrap_or_else(|| {
-                let n = lr.out.len();
-                lr.out[n.saturating_sub(2000)..].to_string()
-            });
+        let err = lean_diagnostic(&lr.out);
         res.insert("verdict".into(), json!("lean-error"));
         res.insert("error".into(), json!(err));
         return Ok(if o.replacement { 6 } else { 2 });
@@ -3057,19 +3076,47 @@ mod tests {
     }
 
     #[test]
-    fn lean_output_parsing() {
-        let out = "x.lean:3:4: error: boom\n'RelCheck.partial_equiv' depends on axioms: [propext,\n Classical.choice,\n dagN_ok._native.native_decide.ax_1_1]\n";
-        assert_eq!(errors(out), vec!["x.lean:3:4: error: boom".to_string()]);
-        let axs = axioms(out).unwrap();
-        assert_eq!(axs.len(), 3);
+    fn scoped_axiom_report_and_trust_modes() {
+        let report = |theorem: &str, axioms: &[&str]| {
+            format!(
+                "NOCOMPILER_AXIOMS {}",
+                json!({"theorem": theorem, "axioms": axioms})
+            )
+        };
+        let native = report(
+            TOTAL_EQUIV,
+            &["propext", "dagN_ok._native.native_decide.ax_1_1"],
+        );
+        let axs = reported_axioms(&native, TOTAL_EQUIV).unwrap();
         assert!(bad_axioms(&axs, true, &["native_decide"]).is_empty());
         assert_eq!(
             bad_axioms(&axs, false, &["native_decide"]),
-            vec!["dagN_ok._native.native_decide.ax_1_1".to_string()]
+            vec![axs[1].clone()]
         );
-        assert!(!bad_axioms(&["sorryAx".to_string()], true, &["native_decide"]).is_empty());
-        assert_eq!(list_len("[]"), 0);
-        assert_eq!(list_len("[(a (b, c), true), (d, false)]"), 2);
+        assert!(reported_axioms(&native, PARTIAL_EQUIV).is_none());
+        assert!(
+            reported_axioms("'total_equiv' depends on axioms: [propext]", TOTAL_EQUIV).is_none()
+        );
+        assert!(reported_axioms("NOCOMPILER_AXIOMS malformed", TOTAL_EQUIV).is_none());
+        assert!(reported_axioms(&format!("{native}\n{native}"), TOTAL_EQUIV).is_none());
+        let sorry = reported_axioms(&report(TOTAL_EQUIV, &["sorryAx"]), TOTAL_EQUIV).unwrap();
+        assert_eq!(
+            bad_axioms(&sorry, true, &["native_decide"]),
+            vec!["sorryAx"]
+        );
+        assert_eq!(bad_axioms(&sorry, false, &[]), vec!["sorryAx"]);
+    }
+
+    #[test]
+    fn lean_diagnostic_preserves_utf8_at_the_byte_limit() {
+        let out = format!("λ{}", "x".repeat(1999));
+        assert!(!out.is_char_boundary(out.len() - 2000));
+        assert_eq!(lean_diagnostic(&out), &out[2..]);
+        assert_eq!(lean_diagnostic("short λ"), "short λ");
+        let error = "x.lean:3:4: error: boom";
+        let out = format!("{error}\n{out}");
+        assert_eq!(lean_diagnostic(&out), error);
+        assert_eq!(errors(&out), vec![error]);
     }
 
     #[test]

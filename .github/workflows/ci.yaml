@@ -21,10 +21,9 @@ concurrency:
 # Keep package mirror/network stalls bounded, separately from analysis time.
 # apt options below retain retries and fail with the actual download error.
 jobs:
-  # The core: the nocompiler tool's tests with every oracle installed (llvm-mc for the
-  # decoder, qemu-riscv64 and the Sail model for the semantics), then the Lean library,
-  # the example proofs and their audit, then the example build compared with
-  # the committed binaries.
+  # Build the default Lake targets (NoCompiler, TypedTests, RelTests), run the
+  # RV64 and typed crate tests with their oracles, and check focused replacement
+  # proofs from the public CLI. Examples is a separate Lake target.
   core:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -35,7 +34,7 @@ jobs:
       - name: Oracles (llvm-mc, clang, ld.lld, qemu-riscv64)
         run: |
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -q
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends clang lld llvm qemu-user
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends clang jq lld llvm qemu-user
       - name: Lean (elan; the version comes from lean/lean-toolchain)
         run: |
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.1.2/elan-init.sh -o elan-init.sh
@@ -50,7 +49,7 @@ jobs:
           echo "c84d705711319112888f91315f3e4d93843b5b9c0de7f0dceac5f438d013c1dc  $RUNNER_TEMP/sail.tar.gz" | sha256sum -c
           tar -xzf "$RUNNER_TEMP/sail.tar.gz" -C "$RUNNER_TEMP"
           echo "SAIL_RISCV_SIM=$RUNNER_TEMP/sail-riscv-Linux-x86_64/bin/sail_riscv_sim" >> "$GITHUB_ENV"
-      - name: Lean library (machine model and typed-RISC-V semantics)
+      - name: Lean library and typed and relational test modules
         working-directory: lean
         run: lake build
       # the machine model's oracle tests (llvm-mc, qemu, Sail) and the typed-RISC-V checker
@@ -61,6 +60,14 @@ jobs:
           # each test binary would otherwise go through a thin-LTO link: optimized code, quick links
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
+      - name: Proof runtime and RV64 replacement regressions
+        run: |
+          cargo test --locked --release -p nocompiler-rel --lib
+          crates/nocompiler-rel/tests/verify.sh
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
+          REL_MEM: 4G
 
   # Tests and lints build the release profile, with overflow checks and debug assertions
   # switched on (CONTRIBUTING.md): an overflowing `-` panics here instead of wrapping quietly.

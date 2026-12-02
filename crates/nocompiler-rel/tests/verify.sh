@@ -4,7 +4,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$root"
 if [[ -z ${NOCOMPILER_VERIFY_BIN:-} ]]; then
-    cargo build --release -p nocompiler-cli
+    cargo build --locked --release -p nocompiler-cli
 fi
 bin=${NOCOMPILER_VERIFY_BIN:-${CARGO_TARGET_DIR:-$root/target}/release/nocompiler}
 export REL_MEM=${REL_MEM:-4G}
@@ -82,8 +82,8 @@ run nonterminating 1 not-established "$o" "$tmp/loop.s"
 run wrong-sum 1 not-established examples/rel/sum.s examples/rel/sum_wrong.s
 run aarch64 4 unsupported examples/rel/a64/sum.s examples/rel/a64/sum_idx.s
 
-# Keep the real Lean audit, but replace the dependency of the named theorem with a sorry
-# or mutate the linked input after its words have already been captured.
+# Run Lean with a missing or misdirected audit, a sorry dependency,
+# or an ELF mutation after its words have already been captured.
 export VERIFY_REAL_LAKE
 VERIFY_REAL_LAKE=$(command -v lake)
 mkdir "$tmp/bin"
@@ -93,6 +93,12 @@ set -euo pipefail
 for file; do
     [[ $file == */Stage2.lean ]] || continue
     case "$VERIFY_TEST_MUTATION" in
+        missing)
+            sed -i 's/^  IO.println ("NOCOMPILER_AXIOMS " ++ report.compress)$/  pure ()/' "$file"
+            ;;
+        wrong)
+            sed -i 's/let name := `RelCheck.verified_replacement/let name := `RelCheck.replacement_pre/' "$file"
+            ;;
         sorry)
             sed -i 's/^    theorem replacement_pre : .*$/    theorem replacement_pre : sigWeaker fnL.sig fnR.sig = true := by sorry/' "$file"
             ;;
@@ -105,6 +111,12 @@ exec "$VERIFY_REAL_LAKE" "$@"
 SH
 chmod +x "$tmp/bin/lake"
 export PATH="$tmp/bin:$PATH"
+export VERIFY_TEST_MUTATION=missing
+run missing-audit 1 not-established "$o" "$o"
+jq -e '.error == "no axiom audit for the replacement theorem" and (has("axioms") | not)' <<< "$verdict" >/dev/null
+export VERIFY_TEST_MUTATION=wrong
+run wrong-audit-target 1 not-established "$o" "$o"
+jq -e '.error == "no axiom audit for the replacement theorem" and (has("axioms") | not)' <<< "$verdict" >/dev/null
 export VERIFY_TEST_MUTATION=sorry
 run sorry 1 not-established "$o" "$o"
 jq -e '.axioms | index("sorryAx") != null' <<< "$verdict" >/dev/null

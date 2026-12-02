@@ -3,13 +3,13 @@
 # before that, a change is checked here.
 #
 #   scripts/ci/local.sh check   fmt + clippy (CI job `check`)
-#   scripts/ci/local.sh core    Lean build, core and typed-checker tests (CI job `core`)
+#   scripts/ci/local.sh core    Lean build, core and proof regression tests (CI job `core`)
 #   scripts/ci/local.sh test    the whole cargo suite with the fixture corpus built, in a
 #                               ubuntu:24.04 container like CI's runner (CI job `test`)
 #   scripts/ci/local.sh all     the three above
 #
 # Which to run before landing: always `check`; `core` when lean/**, crates/nocompiler-typed/**,
-# tests/typed/** or examples/** change; `test` when any crate changes.
+# crates/nocompiler-rel/**, tests/typed/** or examples/** change; `test` when any crate changes.
 # Lean runs under a memory cap (MEMCAP, default 6G), as everywhere on the shared machine.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -25,6 +25,10 @@ job_core() {
   (cd lean && cap lake build)
   env CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256 \
     cargo test --release -p nocompiler-rv -p nocompiler-typed --no-fail-fast
+  env CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256 \
+    cargo test --locked --release -p nocompiler-rel --lib
+  env CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256 \
+    crates/nocompiler-rel/tests/verify.sh
 }
 
 # The fixture corpus needs CI's apt packages; a container keeps them off the host.
