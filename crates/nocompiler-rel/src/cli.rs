@@ -38,14 +38,22 @@ fn side(spec: &str) -> Result<(Code, u64), String> {
         r.map_err(|e| format!("{s}: {e}"))
     };
     let (entry, size) = (num(entry)?, num(size)?);
+    let hi = entry.checked_add(size).ok_or("function address range overflows u64")?;
+    if size == 0 || entry % 4 != 0 || size % 4 != 0 {
+        return Err("function range must contain whole aligned instructions".into());
+    }
     let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
     let t = nocompiler_rv::Text::of_elf(&bytes)?;
+    let text_end = u128::from(t.text_addr) + t.text.len() as u128 * 4;
+    if entry < t.text_addr || u128::from(hi) > text_end {
+        return Err("function range falls outside .text".into());
+    }
     Ok((
         Code {
             base: t.text_addr,
             words: t.text,
             lo: entry,
-            hi: entry + size,
+            hi,
         },
         entry,
     ))

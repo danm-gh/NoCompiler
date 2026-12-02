@@ -116,7 +116,7 @@ pub struct Row {
     pub attention: Option<String>,
 }
 
-/// Shared dashboard/agent snapshot, versioned independently from binary analysis.
+/// Project task snapshot, versioned independently from binary analysis.
 #[derive(Serialize)]
 pub struct Board {
     /// Shape version.

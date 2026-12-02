@@ -322,6 +322,8 @@ const KEYWORDS: &[&str] = &[
     "take",
     "give",
     "where",
+    "requires",
+    "ensures",
     "stack",
     "frame",
     "partial",
@@ -772,6 +774,10 @@ impl<'a> P<'a> {
             } else if self.eat_kw("give") {
                 exit_side = true;
                 s.give.extend(self.list(|p| p.cap(true))?);
+            } else if self.eat_kw("requires") {
+                s.pre.extend(self.list(|p| p.formula())?);
+            } else if self.eat_kw("ensures") {
+                s.post.extend(self.list(|p| p.formula())?);
             } else if self.eat_kw("where") {
                 let fs = self.list(|p| p.formula())?;
                 if exit_side {

@@ -64,11 +64,38 @@ fn resolve_lean_dir(
 /// a user axiom, `Lean.ofReduceBool` from `native_decide`) means not proved.
 pub const STANDARD_AXIOMS: [&str; 3] = ["propext", "Classical.choice", "Quot.sound"];
 
-/// Run `lake env lean` in `lean_dir` on `module_text` followed by `#print axioms theorem`;
-/// the theorem's axioms, or why it failed.
+const AXIOM_REPORT: &str = "NOCOMPILER_AXIOMS ";
+
+/// Ask Lean for the transitive axioms of a fully qualified theorem.
+pub fn axiom_command(theorem: &str) -> String {
+    format!(r#"
+run_cmd do
+  let name := `{theorem}
+  let .thmInfo _ ← Lean.getConstInfo name
+    | throwError "expected a theorem: {{name}}"
+  let axioms ← Lean.collectAxioms name
+  let report := Lean.Json.mkObj [("theorem", Lean.toJson name.toString),
+    ("axioms", Lean.toJson (axioms.map Lean.Name.toString))]
+  IO.println ("{AXIOM_REPORT}" ++ report.compress)
+"#)
+}
+
+/// Read exactly one report for the requested theorem.
+pub fn reported_axioms(text: &str, theorem: &str) -> Option<Vec<String>> {
+    let mut reports = text.lines().filter_map(|line| line.strip_prefix(AXIOM_REPORT));
+    let record: serde_json::Value = serde_json::from_str(reports.next()?).ok()?;
+    if reports.next().is_some() || record["theorem"].as_str()? != theorem {
+        return None;
+    }
+    serde_json::from_value(record["axioms"].clone()).ok()
+}
+
+/// Check a generated module and return the named theorem's axioms.
 pub fn run_lean(lean_dir: &Path, module_text: &str, theorem: &str) -> Result<Vec<String>, String> {
-    let file = std::env::temp_dir().join(format!("nocompiler-prove-{}.lean", std::process::id()));
-    std::fs::write(&file, format!("{module_text}\n#print axioms {theorem}\n"))
+    let temp = tempfile::tempdir().map_err(|e| format!("Lean workspace: {e}"))?;
+    let file = temp.path().join("Proof.lean");
+    let audit = axiom_command(theorem);
+    std::fs::write(&file, format!("import Lean\n{module_text}\n{audit}"))
         .map_err(|e| format!("{}: {e}", file.display()))?;
     let out = Command::new("lake")
         .args(["env", "lean"])
@@ -76,7 +103,6 @@ pub fn run_lean(lean_dir: &Path, module_text: &str, theorem: &str) -> Result<Vec
         .current_dir(lean_dir)
         .output()
         .map_err(|e| format!("lake: {e}"))?;
-    let _ = std::fs::remove_file(&file);
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     if !out.status.success() || text.lines().any(|l| l.contains(": error")) {
         let first = text
@@ -87,13 +113,7 @@ pub fn run_lean(lean_dir: &Path, module_text: &str, theorem: &str) -> Result<Vec
             .to_string();
         return Err(first);
     }
-    // the named theorem's line: a module may print the axioms of other theorems too
-    let mine: String = text
-        .lines()
-        .filter(|l| l.contains(&format!("'{theorem}'")))
-        .collect::<Vec<_>>()
-        .join("\n");
-    parse_axioms(&mine).ok_or_else(|| format!("no `#print axioms {theorem}` output"))
+    reported_axioms(&text, theorem).ok_or_else(|| format!("no valid axiom report for {theorem}"))
 }
 
 /// The certificate path (docs/typed/export.md "Certificates"): the exported module's record and
@@ -129,27 +149,6 @@ pub fn certify_a64(lean_dir: &Path, module_text: &str, module: &str) -> Result<S
 /// Generate a Lean module with logged certificates and per-point kernel theorems.
 pub fn certgen_text(lean_dir: &Path, input: &str) -> Result<String, String> {
     crate::certgen::generate(lean_dir, input)
-}
-
-/// The axiom list of `#print axioms` output.
-pub fn parse_axioms(text: &str) -> Option<Vec<String>> {
-    for line in text.lines() {
-        if line.contains("does not depend on any axioms") {
-            return Some(vec![]);
-        }
-        if let Some(i) = line.find("depends on axioms: [") {
-            let rest = &line[i + "depends on axioms: [".len()..];
-            let inner = rest.split(']').next()?;
-            return Some(
-                inner
-                    .split(',')
-                    .map(|a| a.trim().to_string())
-                    .filter(|a| !a.is_empty())
-                    .collect(),
-            );
-        }
-    }
-    None
 }
 
 /// Only the standard axioms.

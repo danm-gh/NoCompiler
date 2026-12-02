@@ -106,9 +106,9 @@ nocompiler verify examples/rel/sum.s examples/rel/sum_endptr.s
 # NoCompiler also provides a binary analysis toolkit supporting ELF,
 # PE/COFF, and Mach-O binaries, with disassembly, decompilation,
 # function and CFG recovery, IR lifting, and binary differencing.
-nocompiler funcs /bin/ls
-nocompiler decompile <binary> <symbol|address|all>
-nocompiler diff /bin/true /bin/false
+nocompiler analyze funcs /bin/ls
+nocompiler analyze decompile <binary> <symbol|address|all>
+nocompiler analyze diff /bin/true /bin/false
 ```
 
 ## 2. Benchmarks

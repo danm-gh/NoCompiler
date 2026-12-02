@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 pub enum Command {
     /// Show tasks, readiness, blockers and review requests.
     List {
-        /// Emit the same snapshot used by the dashboard.
+        /// Emit the versioned task snapshot.
         #[arg(long)]
         json: bool,
     },
@@ -20,7 +20,7 @@ pub enum Command {
         /// Concrete outcome. Required unless --input is supplied.
         #[arg(required_unless_present = "input", conflicts_with = "input")]
         title: Option<String>,
-        /// Full task content as JSON (see docs/toolkit/dashboard.md).
+        /// Full task content as JSON (see docs/toolkit/projects.md).
         #[arg(long)]
         input: Option<PathBuf>,
         /// Responsible person or agent.

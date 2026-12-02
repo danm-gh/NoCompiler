@@ -17,6 +17,7 @@
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use sha2::{Digest, Sha256};
 use std::process::Command;
 use std::time::Instant;
 
@@ -144,6 +145,7 @@ pub struct Opts {
     pub sides: bool,
     /// `--target riscv64|aarch64`: what the sides must be (else taken from the linked ELF).
     pub target: Option<String>,
+    replacement: bool,
 }
 
 const USAGE: &str = "usage: nocompiler-rel prove LEFT.s[:fn] RIGHT.s[:fn] [--outs a0,a1] [--zone N] \
@@ -305,6 +307,7 @@ pub struct Side {
     pub entry: u64,
     pub size: u64,
     pub elf: String,
+    elf_sha256: String,
     pub labels: BTreeMap<String, u64>,
     /// AArch64: the functions of the source the function reaches by `bl` (transitively), as
     /// `(address, size, name)`; their code is run as part of the function.
@@ -430,12 +433,16 @@ fn signed(text: &str, f: &str) -> bool {
     })
 }
 
-/// Assemble and link `spec` (`FILE.s[:fn]`) as the corpus harness does; read its code image.
-pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
-    let (src, f) = match spec.rsplit_once(':') {
+fn source_spec(spec: &str) -> (String, Option<String>) {
+    match spec.rsplit_once(':') {
         Some((s, f)) if !f.contains('/') && !f.is_empty() => (s.to_string(), Some(f.to_string())),
         _ => (spec.to_string(), None),
-    };
+    }
+}
+
+/// Assemble and link `spec` (`FILE.s[:fn]`) as the corpus harness does; read its code image.
+pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
+    let (src, f) = source_spec(spec);
     let text = std::fs::read_to_string(&src).map_err(|e| format!("{src}: {e}"))?;
     let f = match f {
         Some(f) => f,
@@ -654,6 +661,7 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
         entry: addr,
         size,
         elf: elf.to_string_lossy().into_owned(),
+        elf_sha256: format!("{:x}", Sha256::digest(&bytes)),
         labels,
         callees,
         export,
@@ -2029,7 +2037,7 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
       equiv_of_typed chkL chkR rfl rfl (by decide) (by decide) rel_equiv pre_ok uni_ok s a b heL hpL heR hpR
     #print axioms total_equiv
     ";
-            if weaker {
+            if weaker || o.replacement {
                 thms += &format!(
                     "
     theorem weaker_ok : sigWeaker fnL.sig fnR.sig = true := by {dec}
@@ -2048,6 +2056,25 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
                 );
             }
         }
+        const REPLACEMENT: &str = "RelCheck.verified_replacement";
+        if o.replacement {
+            thms += r#"
+    def replacementObs : Obs :=
+      ⟨([10] ++ fnL.sig.outRegs.map Prod.fst).eraseDups, fnL.sig.stack⟩
+
+    theorem replacement_sig : fnR.sig = fnL.sig := by rfl
+    theorem replacement_obs : cert.obs = replacementObs := by rfl
+
+    theorem verified_replacement (T : Typed.TokEnv) (s : State) (a : Typed.Val × Typed.TokFp)
+        (heL : Entry DL eL s) (hpL : fnL.sig.Pre T a.1 a.2 s) (heR : Entry DR eR (s.setPc eR)) :
+        (∃ sL sR, Run codeL DL s sL ∧ Run codeR DR (s.setPc eR) sR) ∧
+        (∀ sL, Run codeL DL s sL → (fnL.sig.spec T).Done a s sL) ∧
+        (∀ sR, Run codeR DR (s.setPc eR) sR → (fnL.sig.spec T).Done a (s.setPc eR) sR) ∧
+        (∀ sL sR, Run codeL DL s sL → Run codeR DR (s.setPc eR) sR →
+          replacementObs.Eq s sL sR) := by
+      simpa only [replacement_sig, replacement_obs] using total_equiv_left T s a heL hpL heR
+"#;
+        }
         let f2 = self.tmp.join("Stage2.lean");
         if !o.kernel {
             thms += "#eval IO.println s!\"REL cert {cert.toLean}\"\n#eval IO.println \"REL end\"\n";
@@ -2055,7 +2082,13 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
         if typed {
             thms += "#eval IO.println s!\"REL weaker {sigWeaker fnL.sig fnR.sig}\"\n";
         }
-        write(&f2, &format!("{}{thms}\nend RelCheck\n", self.head))?;
+        let module = if o.replacement {
+            let audit = nocompiler_typed::prove::axiom_command(REPLACEMENT);
+            format!("import Lean\n{}{thms}\nend RelCheck\n{audit}", self.head)
+        } else {
+            format!("{}{thms}\nend RelCheck\n", self.head)
+        };
+        write(&f2, &module)?;
         let lr = run_lean(&f2, !o.kernel, None);
         res.insert("kernel_seconds".into(), json!(lr.secs));
         if let Some(c) = rel_cert(&lr.out) {
@@ -2076,16 +2109,30 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
             }
         }
         let errs = errors(&lr.out);
-        let axs = axioms(&lr.out);
+        let axioms_ok = if o.replacement {
+            let axioms = nocompiler_typed::prove::reported_axioms(&lr.out, REPLACEMENT);
+            if let Some(axioms) = &axioms {
+                res.insert("axioms".into(), json!(axioms));
+            }
+            if matches!(lr.rc, 124 | 137 | 143 | -9) {
+                res.insert("status".into(), json!("resource-limit"));
+            } else if matches!(lr.rc, 126 | 127) {
+                res.insert("status".into(), json!("tool-error"));
+            }
+            axioms.as_deref().is_some_and(nocompiler_typed::prove::standard)
+        } else {
+            axioms(&lr.out).as_ref().is_some_and(|a| {
+                !a.is_empty() && bad_axioms(a, !o.kernel, &["native_decide"]).is_empty()
+            })
+        };
         res.insert(
             "mode".into(),
             json!(if o.kernel { "kernel" } else { "native" }),
         );
-        let good = lr.rc == 0
-            && errs.is_empty()
-            && axs.as_ref().is_some_and(|a| {
-                !a.is_empty() && bad_axioms(a, !o.kernel, &["native_decide"]).is_empty()
-            });
+        let good = lr.rc == 0 && errs.is_empty() && axioms_ok;
+        if good && o.replacement {
+            res.insert("theorem".into(), json!(REPLACEMENT));
+        }
         res.insert(
             "proof".into(),
             json!(if good {
@@ -2350,6 +2397,12 @@ fn general(
     write(&f1, &stage1)?;
     let lr = run_lean(&f1, true, None);
     res.insert("infer_seconds".into(), json!(lr.secs));
+    if o.replacement && matches!(lr.rc, 124 | 137 | 143 | -9 | 126 | 127) {
+        let limit = !matches!(lr.rc, 126 | 127);
+        res.insert("status".into(), json!(if limit { "resource-limit" } else { "tool-error" }));
+        res.insert("error".into(), json!(lr.out.trim()));
+        return Ok(if limit { 5 } else { 6 });
+    }
     let Some(verdict) = rel_line(&lr.out, "verdict") else {
         let err = lr
             .out
@@ -2362,7 +2415,7 @@ fn general(
             });
         res.insert("verdict".into(), json!("lean-error"));
         res.insert("error".into(), json!(err));
-        return Ok(2);
+        return Ok(if o.replacement { 6 } else { 2 });
     };
     let ok = verdict.trim() == "true";
     let cert = rel_cert(&lr.out).ok_or("no certificate printed")?;
@@ -2428,6 +2481,9 @@ fn general(
         return Ok(if ok { 0 } else { 1 });
     }
     let good = g.prove(&cert, weaker, res)?;
+    if !good {
+        res.insert("verdict".into(), json!("not-proved"));
+    }
     Ok(if good { 0 } else { 1 })
 }
 
@@ -2480,18 +2536,14 @@ fn zone_of(o: &Opts, l: &Side, r: &Side) -> u64 {
 /// Run `prove`: the JSON verdict (printed by the caller) and the exit code.
 pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
     let tmp = match &o.keep {
-        Some(k) => PathBuf::from(k),
-        None => {
-            let base = std::env::temp_dir();
-            let mut k = 0u32;
-            loop {
-                let d = base.join(format!("relcheck-{}-{k}", std::process::id()));
-                if !d.exists() {
-                    break d;
-                }
-                k += 1;
-            }
+        Some(k) if o.replacement => {
+            std::fs::create_dir_all(k).map_err(|e| format!("{k}: {e}"))?;
+            tempfile::Builder::new().prefix("relcheck-").tempdir_in(k)
+                .map_err(|e| format!("proof workspace: {e}"))?.keep()
         }
+        Some(k) => PathBuf::from(k),
+        None => tempfile::Builder::new().prefix("relcheck-").tempdir()
+            .map_err(|e| format!("proof workspace: {e}"))?.keep(),
     };
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let tmp = tmp.canonicalize().map_err(|e| e.to_string())?;
@@ -2509,6 +2561,40 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
             return Err("--target riscv64, but the sides are AArch64".into());
         }
         _ => {}
+    }
+    if o.replacement {
+        let mut res = Map::new();
+        res.insert("left".into(), json!(format!("{}:{}", l.src, l.func)));
+        res.insert("right".into(), json!(format!("{}:{}", r.src, r.func)));
+        res.insert("dir".into(), json!(tmp));
+        if a64 {
+            res.insert("status".into(), json!("unsupported"));
+            res.insert("error".into(), json!("replacement proofs currently support RV64"));
+            return Ok((res, 4));
+        }
+        res.insert("target".into(), json!("riscv64"));
+        if !typed_pair(&l, &r) {
+            res.insert("error".into(), json!("both RV64 functions must pass the typed safety checker"));
+            return Ok((res, 1));
+        }
+        let source = std::fs::read_to_string(tmp.join("left.s")).map_err(|e| e.to_string())?;
+        let prog = nocompiler_typed::asm::parse(&source).map_err(|e| e.msg)?;
+        let (sig, _) = prog.sigs.iter().find(|(sig, _)| sig.name == l.func)
+            .ok_or("original function has no typed contract")?;
+        let mut outs = vec![10];
+        for out in &sig.outs {
+            if !outs.contains(&out.reg.0) {
+                outs.push(out.reg.0);
+            }
+        }
+        let zone = u64::try_from(sig.stack.unwrap_or(0)).map_err(|_| "invalid stack size")?;
+        res.insert("observations".into(), json!({"registers": outs, "stack_bytes": zone}));
+        res.insert("images".into(), json!({
+            "original": {"path": l.elf, "sha256": l.elf_sha256},
+            "replacement": {"path": r.elf, "sha256": r.elf_sha256},
+        }));
+        let code = general(o, &l, &r, &outs, zone, true, &tmp, &mut res)?;
+        return Ok((res, code));
     }
     if a64 {
         // AArch64 (the linked ELF's machine): the AArch64 relational checker
@@ -2683,30 +2769,86 @@ pub fn summary(res: &Map<String, Value>) -> String {
     format!("{what}; memory safety not established: {note}")
 }
 
-/// `verify LEFT RIGHT [prove's flags]`: the same as `prove`, plus the one-line verdict on stderr.
+/// Request a kernel proof of replacement under the original typed contract.
+#[derive(clap::Args)]
+pub struct VerifyArgs {
+    /// Original RV64 assembly, optionally followed by :FUNCTION.
+    left: String,
+    /// Candidate RV64 assembly, optionally followed by :FUNCTION.
+    right: String,
+    /// Store proof artifacts under this directory.
+    #[arg(long)]
+    keep: Option<String>,
+}
+
+#[derive(clap::Parser)]
+#[command(name = "verify")]
+struct VerifyCli {
+    #[command(flatten)]
+    args: VerifyArgs,
+}
+
 pub fn verify_main(args: &[String]) -> std::process::ExitCode {
-    // a verdict always rests on the Lean theorem
-    let mut args = args.to_vec();
-    if !args.iter().any(|a| a == "--prove") {
-        args.push("--prove".into());
+    use clap::Parser;
+    match VerifyCli::try_parse_from(std::iter::once("verify").chain(args.iter().map(String::as_str))) {
+        Ok(cli) => cli.args.run(),
+        Err(err) => {
+            let code = err.exit_code();
+            let _ = err.print();
+            std::process::ExitCode::from(code as u8)
+        }
     }
-    let o = match parse_args(&args) {
-        Ok(o) => o,
-        Err(e) => {
-            eprintln!("{e}");
-            return std::process::ExitCode::from(2);
-        }
-    };
-    match prove(&o) {
-        Ok((res, code)) => {
-            eprintln!("{}", summary(&res));
-            println!("{}", Value::Object(res));
-            std::process::ExitCode::from(code)
-        }
-        Err(e) => {
-            eprintln!("{e}");
-            std::process::ExitCode::from(2)
-        }
+}
+
+impl VerifyArgs {
+    pub fn run(&self) -> std::process::ExitCode {
+        let o = Opts {
+            left: self.left.clone(),
+            right: self.right.clone(),
+            keep: self.keep.clone(),
+            infer: "lean".into(),
+            kernel: true,
+            prove: true,
+            replacement: true,
+            ..Opts::default()
+        };
+        let missing = [&o.left, &o.right].into_iter().find_map(|spec| {
+            let (path, _) = source_spec(spec);
+            std::fs::read_to_string(&path).err().map(|e| format!("{path}: {e}"))
+        });
+        let (mut res, code) = if let Some(error) = missing {
+            (Map::from_iter([
+                ("status".into(), json!("invalid-input")),
+                ("error".into(), json!(error)),
+            ]), 3)
+        } else {
+            match prove(&o) {
+                Ok(result) => result,
+                Err(e) => (Map::from_iter([("error".into(), json!(e))]), 6),
+            }
+        };
+        let success = code == 0 && res.get("theorem").is_some();
+        let code = if success {
+            res.insert("status".into(), json!("verified-replacement"));
+            0
+        } else {
+            res.entry("status").or_insert_with(|| json!(if code == 6 {
+                "tool-error"
+            } else {
+                "not-established"
+            }));
+            match res["status"].as_str() {
+                Some("invalid-input") => 3,
+                Some("unsupported") => 4,
+                Some("resource-limit") => 5,
+                Some("tool-error") => 6,
+                _ => 1,
+            }
+        };
+        res.insert("schema_version".into(), json!(1));
+        eprintln!("{}", res["status"].as_str().unwrap_or_default());
+        println!("{}", Value::Object(res));
+        std::process::ExitCode::from(code)
     }
 }
 
@@ -2814,6 +2956,7 @@ mod tests {
             words,
             entry: 0x1000,
             elf: String::new(),
+            elf_sha256: String::new(),
             labels: BTreeMap::new(),
             callees: Vec::new(),
             export: None,

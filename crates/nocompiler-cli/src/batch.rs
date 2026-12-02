@@ -13,7 +13,7 @@ use std::path::Path;
 use clap::Parser;
 
 use crate::out::{Out, outln};
-use crate::{Cli, Command, Common, exit};
+use crate::{AnalysisCommand, Cli, Common, exit};
 
 /// Run a script of commands and print one JSON document.
 pub fn run(
@@ -91,8 +91,11 @@ fn one(cli: &Cli, common: &Common, line: &str) -> (u8, String) {
     };
     // A batch of batches would analyze the file again for each one, which is
     // the cost this exists to avoid.
-    if matches!(parsed.command, Command::Batch { .. }) {
-        return (exit::USAGE, quote("a batch cannot run a batch or a server"));
+    if matches!(
+        parsed.command.analysis(),
+        Some(AnalysisCommand::Batch { .. })
+    ) {
+        return (exit::USAGE, quote("a batch cannot run a batch"));
     }
     let _ = cli;
 

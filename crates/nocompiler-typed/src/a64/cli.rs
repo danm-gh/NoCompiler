@@ -5,69 +5,18 @@ use super::{check, export, parse};
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
-pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
-    let usage = "usage: nocompiler safe check FILE.s [--target aarch64] [--ledger OUT.json] [--states] [--object FILE.o] [--export-lean OUT.lean] [--export-json OUT.json] [--image LINKED.elf [--prove [--certs] [--lean-dir DIR]]] [--loops natural|interval]";
-    let mut ledger_out: Option<String> = None;
-    let mut states = false;
-    let mut export_lean: Option<String> = None;
-    let mut image_file: Option<String> = None;
-    let mut prove = false;
-    let mut lean_dir: Option<String> = None;
-    let mut certs = false;
-    let mut object: Option<String> = None;
-    let mut natural = true;
-    let mut export_json: Option<String> = None;
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
-        let val = |i: usize| args.get(i + 1).cloned();
-        match a {
-            "--ledger" => {
-                ledger_out = val(i);
-                i += 1;
-            }
-            "--states" => states = true,
-            "--export-lean" => {
-                export_lean = val(i);
-                i += 1;
-            }
-            "--image" => {
-                image_file = val(i);
-                i += 1;
-            }
-            "--prove" => prove = true,
-            "--lean-dir" => {
-                lean_dir = val(i);
-                i += 1;
-            }
-            "--target" => i += 1,
-            "--certs" => certs = true,
-            "--object" => {
-                object = val(i);
-                i += 1;
-            }
-            "--export-json" => {
-                export_json = val(i);
-                i += 1;
-            }
-            // natural loops (RISC-V's default, I36) or address intervals
-            "--loops" if val(i).as_deref() == Some("interval") => {
-                natural = false;
-                i += 1;
-            }
-            "--loops" if val(i).as_deref() == Some("natural") => i += 1,
-            _ => {
-                eprintln!("{usage}");
-                return ExitCode::from(2);
-            }
-        }
-        i += 1;
-    }
+pub(crate) fn check_file(file: &str, src: &str, args: &crate::cli::CheckArgs) -> ExitCode {
+    let natural = args.natural_loops();
+    let crate::cli::CheckArgs {
+        ledger: ledger_out, states, export_lean, image: image_file, prove,
+        lean_dir, certs, object, export_json, ..
+    } = args;
+    let (states, prove, certs) = (*states, *prove, *certs);
     let prog = match parse::parse(src) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("{file}:{}: [syntax] {}", e.line, e.msg);
-            return ExitCode::from(2);
+            return ExitCode::from(3);
         }
     };
     // the linked image: entry addresses and .text
@@ -77,7 +26,7 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
             Ok(b) => Some(b),
             Err(e) => {
                 eprintln!("{p}: {e}");
-                return ExitCode::from(2);
+                return ExitCode::from(3);
             }
         },
     };
@@ -88,7 +37,7 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
             "{}: not an AArch64 image",
             image_file.as_deref().unwrap_or("")
         );
-        return ExitCode::from(2);
+        return ExitCode::from(3);
     }
     let image: Option<BTreeMap<String, u64>> = match &image_bytes {
         None => None,
@@ -96,7 +45,7 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
             Ok(m) => Some(m),
             Err(e) => {
                 eprintln!("{}: {e}", image_file.as_deref().unwrap_or(""));
-                return ExitCode::from(2);
+                return ExitCode::from(3);
             }
         },
     };
@@ -109,7 +58,7 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
             Ok(t) => Some(t),
             Err(e) => {
                 eprintln!("{}: {e}", image_file.as_deref().unwrap_or(""));
-                return ExitCode::from(2);
+                return ExitCode::from(3);
             }
         },
     };
@@ -132,7 +81,7 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
             Ok(bytes) => rep.global.extend(compare_object(&prog, &bytes)),
             Err(e) => {
                 eprintln!("{o}: {e}");
-                return ExitCode::from(2);
+                return ExitCode::from(3);
             }
         }
     }
@@ -197,7 +146,7 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
     }
     if prove && (image.is_none() || export_lean.is_none()) {
         eprintln!("--prove needs --image and --export-lean");
-        return ExitCode::from(2);
+        return ExitCode::from(3);
     }
     // a callee declared by signature only must be in the linked image: the proof assumes it
     // meets its signature at its address
@@ -258,7 +207,7 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
         );
         if let Err(e) = std::fs::write(out, &lean) {
             eprintln!("{out}: {e}");
-            return ExitCode::from(2);
+            return ExitCode::from(3);
         }
         if prove {
             let dir = lean_dir
@@ -310,7 +259,7 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
         let j = export::to_json(&rep);
         if let Err(e) = std::fs::write(out, serde_json::to_string_pretty(&j).unwrap()) {
             eprintln!("{out}: {e}");
-            return ExitCode::from(2);
+            return ExitCode::from(3);
         }
     }
     if let Some(out) = ledger_out {
@@ -341,7 +290,7 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
         let j = serde_json::json!({"file": file, "target": "aarch64", "functions": funcs});
         if let Err(e) = std::fs::write(&out, serde_json::to_string_pretty(&j).unwrap()) {
             eprintln!("{out}: {e}");
-            return ExitCode::from(2);
+            return ExitCode::from(3);
         }
     }
     if rep.ok() && prove_ok {

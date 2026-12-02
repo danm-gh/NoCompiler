@@ -7,13 +7,17 @@ commands (`nocompiler safe`, `equiv`, `verify`, and `compile` for C, C++ and Rus
 which turn a compiled function into checkable text). Nothing the toolkit computes is an input to
 a guarantee.
 
-Most analysis commands take `--json` (`nocompiler <command> --help` says which); `completions`,
-`ui` and `project new/add/import/dashboard` do not. Exit codes: `0` ok; `1` nothing found;
+Use `nocompiler analyze --help` to list the binary toolkit commands.
+Existing top-level spellings such as `nocompiler info` continue to work with the
+same arguments and output. Examples elsewhere in this manual may use either spelling.
+
+Most analysis commands take `--json` (`nocompiler analyze <command> --help` says which); `completions`,
+`project new/add/import` do not. Exit codes: `0` ok; `1` nothing found;
 `2` bad usage; `3` bad input.
 
 ```
 cargo build --release
-./target/release/nocompiler info /bin/ls
+./target/release/nocompiler analyze info /bin/ls
 ```
 
 ## Installing
@@ -69,7 +73,7 @@ cargo install --git https://github.com/h5i-dev/NoCompiler nocompiler-cli
 cargo install --path crates/nocompiler-cli          # from a checkout
 ```
 
-Dependencies: `serde`, `serde_json`, `clap`, `memmap2`, `rayon`, and `tiny_http` for `ui`. No
+Dependencies: `serde`, `serde_json`, `clap`, `memmap2`, `rayon`. No
 workspace crate has a build script or links a C library, so cross-compiling only needs a target.
 
 To build the release archives for any target rustup has installed:
@@ -380,25 +384,21 @@ nocompiler project show prog.nocompiler-proj
 A project names its binary by content and path: a rebuilt binary is reported, a moved one is
 still accepted.
 
-## Project dashboard and tasks
+## Project workspaces and tasks
 
 ```bash
 nocompiler project new prog --name investigation     # global project, absolute references
 nocompiler project list --json
-nocompiler ui                                      # every registered project
 nocompiler project import prog.nocompiler-proj --name imported
 nocompiler project task investigation list --json
-nocompiler project dashboard prog.nocompiler-proj             # local overview + decompiler pane
-nocompiler project dashboard prog.nocompiler-proj --port 0    # choose a free loopback port
 nocompiler project task prog.nocompiler-proj add "Trace parser" --owner agent-a --next "Inspect main"
 nocompiler project task prog.nocompiler-proj list --json
 nocompiler project task prog.nocompiler-proj update T-0001 --revision 1 --input task.json
 ```
 
-Browser and CLI share durable tasks with revision checks, owners, blockers, prerequisites, next
-actions and evidence. Analysis loads on demand; tasks refresh live across projects. Global
+Project tasks track revisions, owners, blockers, prerequisites, next actions and evidence. Global
 projects live under `NOCOMPILER_PROJECT_HOME`, `$XDG_DATA_HOME/nocompiler/projects`, or
-`~/.local/share/nocompiler/projects`. See [docs/toolkit/dashboard.md](dashboard.md) for the
+`~/.local/share/nocompiler/projects`. See [project workspace guide](projects.md) for the
 content format and project options.
 
 ## Driving it from a program
