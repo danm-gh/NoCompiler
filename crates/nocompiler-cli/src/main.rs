@@ -97,9 +97,9 @@ pub struct Common {
     /// Do not page, even when a terminal is reading.
     #[arg(long, global = true)]
     no_pager: bool,
-    /// Stop after this many seconds and report what was finished.
-    #[arg(long, global = true, value_name = "SECONDS")]
-    budget: Option<f64>,
+    /// Time budget for disasm/decompile after analysis, checked between functions or chunks.
+    #[arg(long, global = true, value_name = "SECONDS", value_parser = budget::parse_seconds)]
+    budget: Option<std::time::Duration>,
     /// Stop after this many items and report what was finished.
     #[arg(long, global = true, value_name = "N")]
     limit: Option<usize>,
@@ -323,9 +323,9 @@ pub enum AnalysisCommand {
     },
     /// Run several commands over one file and print one document.
     ///
-    /// For a caller that wants every answer at once: each line of the script
-    /// is a command, and the results come back together with the command that
-    /// produced each one, so nothing has to be matched up afterwards.
+    /// Each entry is an analysis command with the binary omitted. Commands
+    /// run independently, with nested forms such as `sig create` supported.
+    /// Batch, repl and raw byte extraction are unavailable inside a batch.
     Batch {
         #[command(flatten)]
         common: Common,
@@ -656,7 +656,8 @@ impl Command {
             Command::Project { .. } => Some((out::When::Auto, false)),
             Command::Analyze { command } | Command::LegacyAnalysis(command) => {
                 let c = command.common();
-                (!c.json).then_some((c.color, !c.no_pager))
+                (!c.json && !matches!(command, AnalysisCommand::Batch { .. }))
+                    .then_some((c.color, !c.no_pager))
             }
         }
     }
@@ -791,6 +792,13 @@ pub fn run(cli: &Cli, w: &mut out::Out) -> Result<u8, String> {
         .analysis()
         .ok_or("expected an analysis command")?;
     let common = command.common();
+
+    if let AnalysisCommand::Batch {
+        script, command, ..
+    } = command
+    {
+        return batch::run(w, common, script.as_deref(), command);
+    }
 
     let file =
         std::fs::File::open(&common.file).map_err(|e| format!("{}: {e}", common.file.display()))?;
@@ -1010,11 +1018,6 @@ pub fn dispatch(
         AnalysisCommand::Classes { common, members } => {
             print::classes(w, program, *members, common.json)
         }
-        AnalysisCommand::Batch {
-            common,
-            script,
-            command,
-        } => batch::run(w, cli, common, script.as_deref(), command),
         AnalysisCommand::Query { common, query } => {
             print::query(w, program, &query.join(" "), common.json)
         }

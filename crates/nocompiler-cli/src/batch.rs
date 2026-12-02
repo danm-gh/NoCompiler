@@ -1,13 +1,9 @@
 //! Running several commands over one file and printing one document.
 //!
-//! An agent or a script that wants ten answers should not pay for ten
-//! analyses, and should not have to match ten outputs back to what it asked.
-//! Each command is run against the program already in memory and its answer is
-//! returned next to the command that produced it.
-//!
-//! A command that fails does not stop the rest: its entry carries the error
-//! instead of an answer, which is what a caller wants from a batch.
+//! Each entry uses the normal analysis command and its own options. The
+//! response pairs each exit status and output with the command that produced it.
 
+use std::ffi::OsString;
 use std::path::Path;
 
 use clap::Parser;
@@ -18,7 +14,6 @@ use crate::{AnalysisCommand, Cli, Common, exit};
 /// Run a script of commands and print one JSON document.
 pub fn run(
     w: &mut Out,
-    cli: &Cli,
     common: &Common,
     script: Option<&Path>,
     commands: &[String],
@@ -40,76 +35,149 @@ pub fn run(
         return Err("a batch needs commands: pass --command or --script".into());
     }
 
-    let file = common.file.display().to_string();
-    outln!(w, "{{");
-    outln!(w, "  \"schema\": \"nocompiler/1\",");
-    outln!(w, "  \"file\": {},", quote(&file));
-    outln!(w, "  \"results\": [");
-
+    let file = serde_json::json!(common.file.display().to_string());
+    outln!(
+        w,
+        "{{\"schema\":\"nocompiler/1\",\"file\":{file},\"results\":["
+    );
     let mut worst = exit::OK;
-    for (n, line) in lines.iter().enumerate() {
-        let separator = if n + 1 == lines.len() { "" } else { "," };
-        let (status, body) = one(cli, common, line);
-        if status != exit::OK {
-            worst = worst.max(status);
-        }
-        outln!(w, "    {{");
-        outln!(w, "      \"command\": {},", quote(line));
-        outln!(w, "      \"status\": {status},");
-        outln!(w, "      \"output\": {body}");
-        outln!(w, "    }}{separator}");
+    for (index, line) in lines.iter().enumerate() {
+        let (status, output) = one(common, line);
+        worst = worst.max(status);
+        let row = serde_json::json!({"command": line, "status": status, "output": output});
+        let separator = if index + 1 == lines.len() { "" } else { "," };
+        outln!(w, "  {row}{separator}");
     }
-    outln!(w, "  ]");
-    outln!(w, "}}");
+    outln!(w, "]}}");
     Ok(worst)
 }
 
-/// Run one command and return its status and its answer as JSON.
-fn one(cli: &Cli, common: &Common, line: &str) -> (u8, String) {
+/// Use a nested analysis parse so other top-level commands cannot run in a batch.
+fn one(common: &Common, line: &str) -> (u8, serde_json::Value) {
+    let usage = |message: &str| (exit::USAGE, serde_json::Value::String(message.to_owned()));
     let Some(words) = split(line) else {
-        return (exit::USAGE, quote("a quote was never closed"));
+        return usage("a quote was never closed");
     };
-    // The file comes from the batch, not from the line, so a script cannot be
-    // written once and silently read a different binary. It goes straight
-    // after the subcommand, where the command line puts it: a command whose
-    // last argument takes everything left would otherwise swallow it.
-    let mut words = words.into_iter();
-    let Some(subcommand) = words.next() else {
-        return (exit::USAGE, quote("an empty command"));
+    let Some((subcommand, rest)) = words.split_first() else {
+        return usage("an empty command");
     };
-    let mut argv: Vec<String> = vec![
-        "nocompiler".to_string(),
-        subcommand,
-        common.file.display().to_string(),
-    ];
-    argv.extend(words);
-    argv.push("--json".to_string());
+    let file = if common.file.as_os_str().as_encoded_bytes().starts_with(b"-") {
+        Path::new(".").join(&common.file)
+    } else {
+        common.file.clone()
+    };
+    let mut argv: Vec<OsString> = ["nocompiler", "analyze", subcommand]
+        .map(OsString::from)
+        .into();
+    argv.push(file.into_os_string());
+    argv.extend(rest.iter().map(OsString::from));
 
-    let parsed = match Cli::try_parse_from(&argv) {
+    let mut parsed = match Cli::try_parse_from(&argv) {
         Ok(parsed) => parsed,
-        Err(e) => return (exit::USAGE, quote(&first_line(&e.to_string()))),
+        Err(e) => {
+            let status = e.exit_code() as u8;
+            let text = e.to_string();
+            let output = if status == exit::OK {
+                text
+            } else {
+                first_line(&text)
+            };
+            return (status, output.into());
+        }
     };
-    // A batch of batches would analyze the file again for each one, which is
-    // the cost this exists to avoid.
+    let Some(command) = parsed.command.analysis() else {
+        return usage("expected an analysis command");
+    };
     if matches!(
-        parsed.command.analysis(),
-        Some(AnalysisCommand::Batch { .. })
+        command,
+        AnalysisCommand::Batch { .. } | AnalysisCommand::Repl { .. }
     ) {
-        return (exit::USAGE, quote("a batch cannot run a batch"));
+        return usage("batch and repl are unavailable inside a batch");
     }
-    let _ = cli;
+    let mut defaults = Vec::new();
+    let child = command.common();
+    // Insert options before positional command arguments, including any explicit `--`.
+    // The parsed child tells us which values the entry supplied itself.
+    for (flag, value) in [
+        (
+            "--arch",
+            common
+                .arch
+                .as_ref()
+                .filter(|_| child.arch.is_none())
+                .map(OsString::from),
+        ),
+        (
+            "--base",
+            common
+                .base
+                .filter(|_| child.base.is_none())
+                .map(|n| n.to_string().into()),
+        ),
+        (
+            "--db",
+            common
+                .db
+                .as_ref()
+                .filter(|_| child.db.is_none())
+                .map(|p| p.as_os_str().to_owned()),
+        ),
+        (
+            "--threads",
+            common
+                .threads
+                .filter(|_| child.threads.is_none())
+                .map(|n| n.to_string().into()),
+        ),
+        (
+            "--limit",
+            common
+                .limit
+                .filter(|_| child.limit.is_none())
+                .map(|n| n.to_string().into()),
+        ),
+        (
+            "--budget",
+            common
+                .budget
+                .filter(|_| child.budget.is_none())
+                .map(|n| n.as_secs_f64().to_string().into()),
+        ),
+    ] {
+        if let Some(value) = value {
+            defaults.push(OsString::from(flag));
+            defaults.push(value);
+        }
+    }
+    for (flag, enabled) in [
+        ("--json", !child.json),
+        ("--no-scan", common.no_scan && !child.no_scan),
+        ("--progress", common.progress && !child.progress),
+    ] {
+        if enabled {
+            defaults.push(flag.into());
+        }
+    }
+    if !defaults.is_empty() {
+        argv.splice(3..3, defaults);
+        parsed = match Cli::try_parse_from(&argv) {
+            Ok(parsed) => parsed,
+            Err(e) => return usage(&first_line(&e.to_string())),
+        };
+    }
 
     let mut buffer = Out::buffer();
     let status = match crate::run(&parsed, &mut buffer) {
         Ok(status) => status,
-        Err(e) => return (exit::BAD_INPUT, quote(&e)),
+        Err(e) => return (exit::BAD_INPUT, e.into()),
     };
     let text = buffer.take();
-    let text = text.trim();
-    if text.is_empty() {
-        return (status, "null".to_string());
-    }
-    (status, text.to_string())
+    let output = if text.trim().is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text))
+    };
+    (status, output)
 }
 
 /// The words of a command line, respecting quotes.
@@ -152,25 +220,6 @@ fn first_line(text: &str) -> String {
         .to_string()
 }
 
-/// A JSON string, escaped.
-fn quote(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,10 +240,5 @@ mod tests {
         let words = split("notes name main ''").expect("splits");
         assert_eq!(words.len(), 4);
         assert_eq!(words[3], "");
-    }
-
-    #[test]
-    fn a_string_is_escaped_for_json() {
-        assert_eq!(quote("a\"b\\c\nd"), "\"a\\\"b\\\\c\\nd\"");
     }
 }

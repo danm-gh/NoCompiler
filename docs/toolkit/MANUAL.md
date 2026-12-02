@@ -417,6 +417,28 @@ nocompiler manpage          > /usr/local/share/man/man1/nocompiler.1
 
 Both are generated from the command tree.
 
+## Batch commands
+
+`nocompiler analyze batch FILE --command info --command 'sig create'` emits one
+`nocompiler/1` JSON document. Use repeated `--command` flags, a `--script` file with
+one command per line, or both. Use `--script -` for standard input. Omit the binary
+path from every entry. Single and double quotes keep arguments together.
+
+Batch supports the subcommands listed by `nocompiler analyze --help`, including nested
+commands like `sig create`, `sig apply LIBRARY`, `notes list`, and `patch show SET`.
+The exceptions are `batch`, `repl`, and `bun --extract`, which writes raw bytes.
+Commands that normally write files still do so. Load, analysis, and budget options
+on the batch are defaults that individual entries can override where applicable.
+
+Each entry opens the binary and runs its normal command independently. Container-only
+commands skip analysis, and entries that need analysis each run it with their own
+options. Use `analyze repl` for an interactive session that reuses one analysis.
+
+Each result contains the original `command`, its numeric `status`, and its `output`.
+Structured output is embedded as JSON, text such as a signature library is a JSON
+string, and an empty result is `null`. Errors are reported per entry, later entries
+continue, and the batch exits with the highest entry status.
+
 ## Common options
 
 | Option | Effect |
@@ -427,12 +449,16 @@ Both are generated from the command tree.
 | `--threads N` | How much of the analysis to run in parallel. The output does not depend on this. |
 | `--color WHEN` | `auto` (a terminal only), `always`, or `never`. `NO_COLOR` is honoured. |
 | `--no-pager` | Do not page, even when a terminal is reading. `PAGER` and `NOCOMPILER_PAGER` choose the pager. |
-| `--budget SECONDS` | Stop after this long and report what was finished. |
+| `--budget SECONDS` | Nonnegative time budget for disassembly or decompilation, checked after analysis and between functions or chunks. |
 | `--limit N` | Stop after this many items and report what was finished. |
 | `--progress` | Show a counter on stderr. Silent when stderr is not a terminal. |
 
-Running out of budget prints the reason and the remainder on stderr; output already produced is
-still a valid document:
+Disassembly checks the time before each function. Decompilation checks between
+chunks, so a chunk already started can run past the time budget. Binary loading,
+analysis, and final JSON serialization are outside this limit. Text listings report
+actual truncation on stderr. JSON listings keep the same `schema`, `count`, and
+`items` fields and add a `truncation` object with `reason`, `done`, and `total`
+only when a function was skipped.
 
 ```
 $ nocompiler decompile libstdc++.so.6 all --budget 3 > partial.c
@@ -440,8 +466,8 @@ nocompiler: out of time after 3.5s and 1024 of 5609 function(s); 4585 not done.
 Raise --budget or --limit, or narrow the target.
 ```
 
-Colour, paging and width-fitting apply only on a terminal. Piped output has no escape sequences
-and is never truncated, so listings diff cleanly over time.
+Terminal width and paging do not shorten piped listings. Explicit budgets and limits
+still apply when piping or redirecting output.
 
 ## The roadmap
 

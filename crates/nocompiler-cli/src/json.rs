@@ -85,6 +85,28 @@ pub struct Listing<T> {
     schema: &'static str,
     count: usize,
     items: Vec<T>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    truncation: Option<Truncation>,
+}
+
+#[derive(Serialize)]
+struct Truncation {
+    reason: &'static str,
+    done: usize,
+    total: usize,
+}
+
+impl<T> Listing<T> {
+    pub fn with_truncation(mut self, why: crate::budget::Stopped, total: usize) -> Self {
+        if !why.complete() {
+            self.truncation = Some(Truncation {
+                reason: why.as_str(),
+                done: self.count,
+                total,
+            });
+        }
+        self
+    }
 }
 
 fn listing<T>(items: Vec<T>) -> Listing<T> {
@@ -92,6 +114,7 @@ fn listing<T>(items: Vec<T>) -> Listing<T> {
         schema: SCHEMA,
         count: items.len(),
         items,
+        truncation: None,
     }
 }
 
@@ -593,15 +616,15 @@ pub fn vtables(p: &Program, tables: &[nocompiler_api::VTable]) -> Listing<VTable
     )
 }
 
-pub fn disas(p: &Program, fns: &[&Function]) -> Listing<DisasOut> {
-    listing(
-        fns.iter()
-            .map(|f| DisasOut {
-                function: function_out(f),
-                insns: p.instructions(f).iter().map(|i| insn_out(p, i)).collect(),
-            })
-            .collect(),
-    )
+pub fn disas_item(p: &Program, f: &Function) -> DisasOut {
+    DisasOut {
+        function: function_out(f),
+        insns: p.instructions(f).iter().map(|i| insn_out(p, i)).collect(),
+    }
+}
+
+pub fn disas(items: Vec<DisasOut>) -> Listing<DisasOut> {
+    listing(items)
 }
 
 #[derive(Serialize)]
