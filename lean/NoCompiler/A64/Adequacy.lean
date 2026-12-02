@@ -1,4 +1,5 @@
 import NoCompiler.A64.Spec
+import NoCompiler.A64.Ext.Lemmas
 import NoCompiler.A64.Sound.SimdStep
 import NoCompiler.A64.Sound.SimdMem
 import NoCompiler.Adequacy
@@ -7,10 +8,12 @@ import NoCompiler.Adequacy
 What an AArch64 `Exec` proof says about the machine (B-13; RISC-V's NoCompiler/Adequacy.lean).
 
 The machine `A64.HwStep svc` is upstream's step relation (`Arm64.Step`, in the upstream file
-`Arm64/Trusted/ISA/Semantics.lean`, not vendored) for a program without hooks: fetch the word
-at pc from memory (4-byte aligned, executable, decodable: upstream's `Program.fetchMem`),
-execute it with upstream's evaluator and a supervisor-call handler `svc`, or halt when nothing
-can be fetched. It checks no permission of nocompiler's and knows no image.
+`Arm64/Trusted/ISA/Semantics.lean`, not vendored) for a program without hooks (`HwStepUp`):
+fetch the word at pc from memory (4-byte aligned, executable, decodable: upstream's
+`Program.fetchMem`), execute it with upstream's evaluator and a supervisor-call handler `svc`,
+or halt when nothing can be fetched; and, where the word is an instruction of nocompiler's
+extension layer (`fetchExt`, docs/isa/a64-extensions.md), the extension's execution instead of
+the halt. It checks no permission of nocompiler's and knows no image.
 docs/typed/decisions.md (A64-T3) says why the step is restated here rather than imported, and how the
 restatement is checked against upstream's (scripts/arm64/upstream-step/).
 
@@ -43,14 +46,31 @@ def fetchMem (m : Arm64.Memory) (pc : Word) : Option Arm64.Instr :=
 
 /-- The machine (upstream's `Arm64.Step` without hooks): with the status `Running`, execute the
     fetched instruction (a fault sets the status), or halt when nothing can be fetched. -/
-inductive HwStep (svc : Arm64.State → Arm64.State) : Arm64.State → Arm64.State → Prop
+inductive HwStepUp (svc : Arm64.State → Arm64.State) : Arm64.State → Arm64.State → Prop
   | exec {s : Arm64.State} {i : Arm64.Instr} :
       s.status = .Running → fetchMem s.mem s.pc = some i →
-      HwStep svc s (Arm64.execInstWithSvc svc i s)
+      HwStepUp svc s (Arm64.execInstWithSvc svc i s)
   | halt {s : Arm64.State} :
       s.status = .Running → fetchMem s.mem s.pc = none →
-      HwStep svc s { s with status := .Halted }
+      HwStepUp svc s { s with status := .Halted }
 -- END upstream-step
+
+/-- The extension instruction the machine fetches at `pc`: as `fetchMem`, for a word upstream
+    does not decode and the extension layer does (`decodeAll`). -/
+def fetchExt (m : Arm64.Memory) (pc : Word) : Option Ext.Instr :=
+  if pc.toNat % 4 ≠ 0 then none
+  else if !m.canExec pc 4 then none
+  else match decodeAll (m.read32 pc) with
+    | some (.inr i) => some i
+    | _ => none
+
+/-- The machine with the extension layer (docs/isa/a64-extensions.md): upstream's machine where
+    the word is not an extension instruction, and the extension's execution where it is (where
+    upstream's machine would halt). -/
+inductive HwStep (svc : Arm64.State → Arm64.State) : Arm64.State → Arm64.State → Prop
+  | up {s s' : Arm64.State} : HwStepUp svc s s' → fetchExt s.mem s.pc = none → HwStep svc s s'
+  | ext {s : Arm64.State} {i : Ext.Instr} :
+      s.status = .Running → fetchExt s.mem s.pc = some i → HwStep svc s (Ext.exec i s)
 
 /-- Memory holds the image (`Code`, the `.text` words), executable, from a 4-byte aligned base:
     what the loader establishes before the first instruction runs. -/
@@ -277,6 +297,8 @@ theorem step_frame {c : Code} {P : NoCompiler.Perm} {s s' : Arm64.State} (h : A6
           read8_writeSized _ _ _ _ _ fun j hj e => hx ?_]
         · rw [e]; exact hok j (by omega)
         · rw [e, BitVec.add_assoc, BitVec.ofNat_add_ofNat]; exact hok (sz.bytes + j) (by omega)
+  | ext _ _ _ _ =>
+    rw [(Ext.exec_fields _ _).1]; exact ⟨fun _ _ => rfl, fun _ => rfl⟩
 
 /-! ## The machine and the step relation -/
 
@@ -306,6 +328,33 @@ theorem fetchMem_eq {c : Code} {m : Arm64.Memory} (hl : c.LoadedA m) {pc : Word}
   rw [ite_eq_right_iff.2 (fun e => absurd (fetch_aligned hl.1 h) e), hx, hr]
   rfl
 
+/-- With the image loaded, the machine's extension fetch is the image's. -/
+theorem fetchExt_eq {c : Code} {m : Arm64.Memory} (hl : c.LoadedA m) {pc : Word} {w : BitVec 32}
+    (h : c.fetch pc = some w) :
+    fetchExt m pc = match decodeAll w with | some (.inr i) => some i | _ => none := by
+  obtain ⟨hr, hx⟩ := hl.2 pc w h
+  unfold fetchExt
+  rw [ite_eq_right_iff.2 (fun e => absurd (fetch_aligned hl.1 h) e), hx, hr]
+  rfl
+
+theorem extAt_fetch {c : Code} {pc : Word} {i : Ext.Instr} (h : extAt c pc = some i) :
+    ∃ w, c.fetch pc = some w ∧ (match decodeAll w with | some (.inr i) => some i | _ => none) = some i := by
+  unfold extAt at h
+  cases hf : c.fetch pc with
+  | none => rw [hf] at h; cases h
+  | some w => rw [hf] at h; exact ⟨w, rfl, h⟩
+
+theorem decodeAll_up {w : BitVec 32} {i : Arm64.Instr} (h : Arm64.decode w = some i) :
+    (match decodeAll w with | some (.inr i) => some i | _ => none) = (none : Option Ext.Instr) := by
+  simp only [decodeAll, h]
+
+theorem decode_none_of_ext {w : BitVec 32} {i : Ext.Instr}
+    (h : (match decodeAll w with | some (.inr i) => some i | _ => none) = some i) :
+    Arm64.decode w = none := by
+  cases hd : Arm64.decode w with
+  | none => rfl
+  | some j => rw [decodeAll_up hd] at h; cases h
+
 theorem instrAt_fetch {c : Code} {pc : Word} {i : Arm64.Instr} (h : instrAt c pc = some i) :
     ∃ w, c.fetch pc = some w ∧ Arm64.decode w = some i := by
   unfold instrAt at h
@@ -322,12 +371,20 @@ theorem hwStep_toStep {c : Code} {P : NoCompiler.Perm} {svc : Arm64.State → Ar
     obtain ⟨w, hfw, hdw⟩ := instrAt_fetch hi
     have hm := fetchMem_eq hl hfw
     cases h with
-    | exec _ hf =>
-      rw [hm, hdw] at hf; cases hf
-      have hne : access i s ≠ .none := by
-        intro e; unfold InstrOk at hok; rw [e] at hok; exact hok
-      rw [exec_svc hne]; exact .exec hr hi hok hx
-    | halt _ hf => rw [hm, hdw] at hf; cases hf
+    | up h _ =>
+      cases h with
+      | exec _ hf =>
+        rw [hm, hdw] at hf; cases hf
+        have hne : access i s ≠ .none := by
+          intro e; unfold InstrOk at hok; rw [e] at hok; exact hok
+        rw [exec_svc hne]; exact .exec hr hi hok hx
+      | halt _ hf => rw [hm, hdw] at hf; cases hf
+    | ext _ hf => rw [fetchExt_eq hl hfw, decodeAll_up hdw] at hf; cases hf
+  | ext hr hi hok hx =>
+    obtain ⟨w, hfw, hdw⟩ := extAt_fetch hi
+    cases h with
+    | up _ hf => rw [fetchExt_eq hl hfw, hdw] at hf; cases hf
+    | ext _ hf => rw [fetchExt_eq hl hfw, hdw] at hf; cases hf; exact .ext hr hi hok hx
 
 /-- A `P`-step is a machine step, under every supervisor-call handler. -/
 theorem step_toHw {c : Code} {P : NoCompiler.Perm} (svc : Arm64.State → Arm64.State) {s s' : Arm64.State}
@@ -339,7 +396,11 @@ theorem step_toHw {c : Code} {P : NoCompiler.Perm} (svc : Arm64.State → Arm64.
     have hne : access i s ≠ .none := by
       intro e; unfold InstrOk at hok; rw [e] at hok; exact hok
     rw [← exec_svc hne svc]
-    exact .exec hr (by rw [fetchMem_eq hl hfw, hdw])
+    exact .up (.exec hr (by rw [fetchMem_eq hl hfw, hdw]))
+      (by rw [fetchExt_eq hl hfw, decodeAll_up hdw])
+  | ext hr hi _ _ =>
+    obtain ⟨w, hfw, hdw⟩ := extAt_fetch hi
+    exact .ext hr (by rw [fetchExt_eq hl hfw, hdw])
 
 /-- A `P`-step keeps the image loaded: it writes no code byte (`Protected`) and changes no
     permission. -/

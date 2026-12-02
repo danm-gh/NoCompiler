@@ -1,4 +1,5 @@
 import NoCompiler.A64.Sound.Ret
+import NoCompiler.A64.Ext.Lemmas
 import NoCompiler.Typed.Sound.CallSpec
 import NoCompiler.Typed.Sound.Addr
 import NoCompiler.Typed.Sound.MemStore
@@ -59,15 +60,17 @@ theorem Step.mono {c : Code} {P P' : Perm} (hp : P.le P') {s s' : Arm64.State}
     (h : Step c P s s') : Step c P' s s' := by
   cases h with
   | exec hr hi hok hrun => exact .exec hr hi (hok.mono hp) hrun
+  | ext hr hi hok hrun => exact .ext hr hi (ExtOk.mono hp hok) hrun
 
 theorem Step.of_le {c : Code} {P P' : Perm} {s s' s1 : Arm64.State}
     (h1 : Step c P s s1) (h : Step c P' s s') : Step c P s s' := by
   cases h1 with
   | exec hr hi hok hrun =>
-    cases h with
-    | exec _ hi' _ _ =>
-      rw [hi] at hi'; cases hi'
-      exact .exec hr hi hok hrun
+    obtain ⟨rfl, -, -⟩ := Step.upstream hi h
+    exact .exec hr hi hok hrun
+  | ext hr hi hok hrun =>
+    obtain ⟨rfl, -, -⟩ := Step.extension hi h
+    exact .ext hr hi hok hrun
 
 /-- A run under a smaller permission in a smaller domain is a run of the caller. -/
 theorem Reach.lift {c : Code} {P P' : Perm} {D D' : Dom} {Q : Arm64.State → Prop}
@@ -503,9 +506,8 @@ theorem Holds.afterCall {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s2 : Arm64.Sta
 /-! ### The call -/
 
 theorem step_det {c : Code} {P : Perm} {s s' : Arm64.State} {i : Arm64.Instr}
-    (hi : instrAt c s.pc = some i) (h : Step c P s s') : s' = exec i s := by
-  cases h with
-  | exec _ hi' _ _ => rw [hi] at hi'; cases hi'; rfl
+    (hi : instrAt c s.pc = some i) (h : Step c P s s') : s' = exec i s :=
+  (Step.upstream hi h).1
 
 theorem pcOf_aligned {f : Fn} (h : f.entry.toNat % 4 = 0) (k : Nat) : aligned (f.pcOf k) 4 := by
   unfold aligned Fn.pcOf

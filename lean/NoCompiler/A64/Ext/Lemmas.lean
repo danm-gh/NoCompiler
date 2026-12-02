@@ -1,0 +1,67 @@
+import NoCompiler.A64.Machine
+
+/-
+Facts about the extension layer the proofs use (not part of the trusted base): an extension
+instruction is never where upstream decodes the word, it writes one vector register and the pc
+and nothing else, and today none of them steps (`extAccess` is `none`).
+-/
+namespace NoCompiler.A64
+open Arm64
+
+theorem extAt_none_of_instrAt {c : Code} {pc : Word} {i : Arm64.Instr}
+    (h : instrAt c pc = some i) : extAt c pc = none := by
+  unfold instrAt at h
+  unfold extAt
+  cases hf : c.fetch pc with
+  | none => rfl
+  | some w =>
+    rw [hf] at h
+    simp only [Option.bind_some, decodeAll] at h ⊢
+    rw [h]
+
+theorem instrAt_none_of_extAt {c : Code} {pc : Word} {i : Ext.Instr}
+    (h : extAt c pc = some i) : instrAt c pc = none := by
+  cases hi : instrAt c pc with
+  | none => rfl
+  | some j => rw [extAt_none_of_instrAt hi] at h; cases h
+
+/-- An extension instruction leaves everything but the vector registers and the pc. -/
+theorem Ext.exec_fields (i : Ext.Instr) (s : Arm64.State) :
+    (Ext.exec i s).mem = s.mem ∧ (Ext.exec i s).regs = s.regs ∧ (Ext.exec i s).sp = s.sp ∧
+    (Ext.exec i s).pstate = s.pstate ∧ (Ext.exec i s).status = s.status ∧
+    (Ext.exec i s).pc = s.pc + 4#64 := by
+  cases i
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- No extension instruction is in the profile yet. -/
+theorem not_extOk (P : Perm) (i : Ext.Instr) (s : Arm64.State) : ¬ ExtOk P i s := by
+  cases i
+  exact id
+
+/-- Where the image has an upstream instruction, a step is that instruction's. -/
+theorem Step.upstream {c : Code} {P : Perm} {s s' : Arm64.State} {i : Arm64.Instr}
+    (hi : instrAt c s.pc = some i) (h : Step c P s s') :
+    s' = A64.exec i s ∧ InstrOk P i s ∧ (A64.exec i s).status = .Running := by
+  cases h with
+  | exec _ hi' hok hx => rw [hi] at hi'; cases hi'; exact ⟨rfl, hok, hx⟩
+  | ext _ he _ _ => rw [extAt_none_of_instrAt hi] at he; cases he
+
+/-- Where the image has an extension instruction, a step is that instruction's. -/
+theorem Step.extension {c : Code} {P : Perm} {s s' : Arm64.State} {i : Ext.Instr}
+    (hi : extAt c s.pc = some i) (h : Step c P s s') :
+    s' = Ext.exec i s ∧ ExtOk P i s ∧ (Ext.exec i s).status = .Running := by
+  cases h with
+  | exec _ hi' _ _ => rw [instrAt_none_of_extAt hi] at hi'; cases hi'
+  | ext _ he hok hx => rw [hi] at he; cases he; exact ⟨rfl, hok, hx⟩
+
+theorem ExtOk.mono {P P' : Perm} (hp : P.le P') {i : Ext.Instr} {s : Arm64.State}
+    (h : ExtOk P i s) : ExtOk P' i s := by
+  unfold ExtOk at h ⊢
+  revert h
+  cases extAccess i s with
+  | none => exact id
+  | pure => exact id
+  | rd a n => exact fun h j hj => hp.read _ (h j hj)
+  | wr a n => exact fun h j hj => hp.write _ (h j hj)
+
+end NoCompiler.A64

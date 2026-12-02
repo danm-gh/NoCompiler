@@ -1,5 +1,6 @@
 import Arm64.Trusted.ISA.Decode
 import Arm64.Trusted.ISA.Eval
+import NoCompiler.A64.Ext.Instr
 import NoCompiler.Step
 import NoCompiler.Core.Reach
 
@@ -23,7 +24,12 @@ RISC-V, and nothing else:
   the fail-closed handler `noSyscalls`, so a profile that ever lets SVC step faults rather
   than continuing as if nothing happened;
 * a step that ends in an exception (a permission or alignment fault: upstream sets `status`)
-  is not a step: a result proves that no fault happens.
+  is not a step: a result proves that no fault happens;
+* the machine also has the instructions of nocompiler's extension layer (`A64/Ext`, today dot
+  product), decoded only where upstream's `Arm64.decode` has nothing (`decodeAll`), so no word
+  upstream decodes changes meaning. They step by the second constructor of `Step`, under the
+  same conditions, with their accesses given by `extAccess`. Until the checker has rules for
+  them, `extAccess` is `none`: no extension instruction steps, so no result is about one.
 
 Part of the trusted base of an AArch64 result (docs/isa/trust.md).
 -/
@@ -44,6 +50,20 @@ def mem (s : Arm64.State) : Word → Byte := fun a => s.mem.read8 a
 
 /-- The instruction at `pc` in the image. -/
 def instrAt (c : Code) (pc : Word) : Option Arm64.Instr := (c.fetch pc).bind Arm64.decode
+
+/-- What the machine decodes a word as: upstream's instruction, or, where upstream has none, the
+    extension layer's. -/
+def decodeAll (w : BitVec 32) : Option (Arm64.Instr ⊕ Ext.Instr) :=
+  match Arm64.decode w with
+  | some i => some (.inl i)
+  | none => (Ext.decode w).map .inr
+
+/-- The extension instruction at `pc` in the image (`none` where upstream decodes the word). -/
+def extAt (c : Code) (pc : Word) : Option Ext.Instr :=
+  (c.fetch pc).bind fun w =>
+    match decodeAll w with
+    | some (.inr i) => some i
+    | _ => none
 
 /-- The effective address of a load or store. -/
 def ea (s : Arm64.State) (addr : Arm64.AddrMode) : Word := (Arm64.evalAddrMode s addr).1
@@ -105,12 +125,28 @@ def InstrOk (P : Perm) (i : Arm64.Instr) (s : Arm64.State) : Prop :=
 def exec (i : Arm64.Instr) (s : Arm64.State) : Arm64.State :=
   Arm64.execInstWithSvc Arm64.noSyscalls i s
 
+/-- What an extension instruction accesses. None is in the profile yet (the checker has no rule
+    for them): a family enters the profile with its access condition here. -/
+def extAccess : Ext.Instr → Arm64.State → Access
+  | .dot _, _ => .none
+
+/-- `InstrOk` for an extension instruction. -/
+def ExtOk (P : Perm) (i : Ext.Instr) (s : Arm64.State) : Prop :=
+  match extAccess i s with
+  | .none => False
+  | .pure => True
+  | .rd a n => P.canRead a n
+  | .wr a n => P.canWrite a n
+
 /-- What proofs step through: an instruction of the image, its accesses within `P`, and no
-    exception. -/
+    exception. Upstream's instructions (`exec`) and the extension layer's (`ext`). -/
 inductive Step (c : Code) (P : Perm) : Arm64.State → Arm64.State → Prop
   | exec {s : Arm64.State} {i : Arm64.Instr} :
       s.status = .Running → instrAt c s.pc = some i → InstrOk P i s →
       (exec i s).status = .Running → Step c P s (exec i s)
+  | ext {s : Arm64.State} {i : Ext.Instr} :
+      s.status = .Running → extAt c s.pc = some i → ExtOk P i s →
+      (Ext.exec i s).status = .Running → Step c P s (Ext.exec i s)
 
 /-- The code region holds the pc. -/
 def InD (D : Dom) (s : Arm64.State) : Prop := D.mem s.pc

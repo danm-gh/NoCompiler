@@ -1,7 +1,7 @@
 import Arm64.Trusted.ISA.Semantics
 
 /-
-B-13 (docs/typed/decisions.md, A64-T3): nocompiler's AArch64 machine (`NoCompiler.A64.HwStep` and `fetchMem`,
+B-13 (docs/typed/decisions.md, A64-T3): nocompiler's AArch64 machine (`NoCompiler.A64.HwStepUp` and `fetchMem`,
 lean/NoCompiler/A64/Adequacy.lean) is upstream's `Arm64.Step` for a program without hooks,
 with the program's supervisor-call handler. Checked against the pinned upstream checkout by
 check.sh, which pastes the definitions between the BEGIN/END markers of Adequacy.lean at
@@ -19,7 +19,7 @@ theorem fetchMem_eq (prog : Program) (hno : ∀ pc, prog.externAt? pc = none) (m
 
 /-- Upstream's step is the restated one, for a program without hooks. -/
 theorem step_iff (prog : Program) (hno : ∀ pc, prog.externAt? pc = none) (s s' : State) :
-    Arm64.Step prog s s' ↔ HwStep (evalSvc prog.svc) s s' := by
+    Arm64.Step prog s s' ↔ HwStepUp (evalSvc prog.svc) s s' := by
   constructor
   · intro h
     cases h with
