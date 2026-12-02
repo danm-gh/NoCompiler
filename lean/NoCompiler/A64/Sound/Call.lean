@@ -626,15 +626,18 @@ def CalleeRun (c : Code) (P : Perm) (D : Dom) (Dg : Dom) (t : Word) (T : TokEnv)
 
 theorem CalleeRun.reach {c : Code} {P : Perm} {D Dg : Dom} {t : Word} {T : TokEnv} {g : Sig}
     {a : Val × TokFp} {s1 : Arm64.State} {R : Arm64.State → Prop}
-    (h : CalleeRun c P D Dg t T g a s1 R) (hp : g.isPartial = false) : Reach c P D R s1 := by
+    (h : CalleeRun c P D Dg t T g a s1 R) (hpr : Protected c P) (hp : g.isPartial = false) :
+    Reach c P D R s1 := by
   obtain ⟨hm, hDg, he, hpre, hmap, hle, hpost⟩ := h
-  exact Core.Reach.mono hpost (Reach.lift (hm.total hp a s1 he hpre hmap) hle hDg)
+  exact Core.Reach.mono hpost
+    (Reach.lift (hm.total hp a s1 he hpre hmap (fun x hx => hpr x (hle.write x hx))) hle hDg)
 
 theorem CalleeRun.reachP {c : Code} {P : Perm} {D Dg : Dom} {t : Word} {T : TokEnv} {g : Sig}
     {a : Val × TokFp} {s1 : Arm64.State} {R : Arm64.State → Prop}
-    (h : CalleeRun c P D Dg t T g a s1 R) : ∀ n, ReachP c P D R n s1 := by
+    (h : CalleeRun c P D Dg t T g a s1 R) (hpr : Protected c P) : ∀ n, ReachP c P D R n s1 := by
   obtain ⟨hm, hDg, he, hpre, hmap, hle, hpost⟩ := h
-  exact fun n => Core.ReachP.mono hpost (ReachP.lift (hm.partial a s1 he hpre hmap n) hle hDg)
+  exact fun n => Core.ReachP.mono hpost
+    (ReachP.lift (hm.partial a s1 he hpre hmap (fun x hx => hpr x (hle.write x hx)) n) hle hDg)
 
 /-- **A call** to the callee at `t` (in the table), from the state `s1` after the jump to it
     (registers but x30 and memory as at `s`, x30 the return point `k + 1`), unpacked: its run,
@@ -743,7 +746,7 @@ theorem call_sound {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)
     (hsep : ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
       ∀ x, c.cap.fp ι E.F x → ¬ d.cap.fp ι E.F x)
-    (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesOk c D E.T)
+    (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesOk c D E.T) (hpr : Protected c P)
     (hi : instrAt c s.pc = some (.bl off)) (hd : InD D s) (hok : f.callOk k S off = true) :
     ∃ S', f.edge (some k) S' (k + 1) = true ∧
       Reach c P D (fun s2 => s2.pc = f.pcOf (k + 1) ∧
@@ -752,7 +755,7 @@ theorem call_sound {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
   have hg : g.isPartial = false := by rw [hp] at hgp; simpa using hgp
   refine ⟨S', hedge, .step hd ⟨_, hstep⟩ (fun s' hs' => ?_)⟩
   rw [step_det hi hs']
-  exact hrun.reach hg
+  exact hrun.reach hpr hg
 
 /-- **A tail call** (`b` to a callee in the table, the frame given back), unpacked: the step to
     the callee and its run, returning (to the caller's caller) with the exit conditions. -/
@@ -822,7 +825,7 @@ theorem tail_sound {f : Fn} {c : Code} {D : Dom} {T : TokEnv} {ιp : Val} {F : T
     (h : Holds f (f.env T ιp F s0) S s ι) (hpc : s.pc = f.pcOf k)
     (hsep : ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
       ∀ x, c.cap.fp ι F x → ¬ d.cap.fp ι F x)
-    (hcall : f.CalleesOk c D T)
+    (hcall : f.CalleesOk c D T) (hpr : Protected c ((Sig.spec f.sig T).perm (ιp, F) s0))
     (hi : instrAt c s.pc = some (.b off)) (hd : InD D s) (hok : f.tailOk k S off = true) :
     Reach c ((Sig.spec f.sig T).perm (ιp, F) s0) D (fun s' => ¬ InD D s' ∧
       ((Sig.spec f.sig T).Done (ιp, F) s0 s' ∧
@@ -831,6 +834,6 @@ theorem tail_sound {f : Fn} {c : Code} {D : Dom} {T : TokEnv} {ιp : Val} {F : T
   have hg : g.isPartial = false := by rw [hp] at hgp; simpa using hgp
   refine .step hd ⟨_, hstep⟩ (fun s' hs' => ?_)
   rw [step_det hi hs']
-  exact hrun.reach hg
+  exact hrun.reach hpr hg
 
 end NoCompiler.A64

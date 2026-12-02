@@ -5,12 +5,18 @@ Function specifications for AArch64 under AAPCS64 (the counterpart of NoCompiler
 
 `VerifiedImg c D entry spec`: called at `entry` with a return address (x30) outside its code
 `D`, a 16-byte aligned sp, the memory it may touch mapped with the matching hardware
-permission, and the precondition, every execution
+permission and none of it writable over the code image, and the precondition, every execution
 
 * stays inside `D` until it returns to the entry x30, never faults, and terminates;
 * touches only `reads`, `writes` and the `stack` bytes below sp;
 * returns with sp, x19 to x29 and the low 64 bits of v8 to v15 as they were (AAPCS64's
   callee-saved state), and the postcondition.
+
+The calling convention is Linux AAPCS64: x18 is a temporary (not preserved), as are x16/x17,
+x30 and the flags. On platforms where x18 is reserved (Android, Fuchsia, Windows, Darwin) these
+results say nothing about x18. The environment assumed: one thread, no signal handlers and no
+other writer of the memory a function holds, which is what makes the stack relative to the entry
+sp and the run's memory frame meaningful (docs/isa/trust.md).
 
 Part of the trusted base of an AArch64 result.
 -/
@@ -54,6 +60,13 @@ end Spec
 def Mapped (P : Perm) (m : Arm64.Memory) : Prop :=
   (∀ x, P.readable x → m.canRead x 1 = true) ∧ (∀ x, P.writable x → m.canWrite x 1 = true)
 
+/-- No byte the permission lets a run write lies in the code image (RISC-V's `Protected`,
+    NoCompiler/Adequacy.lean): the instructions a proof executes from `c` cannot be overwritten
+    by the run. An assumption about the caller and the loader (W^X: the text is not lent
+    writable); no proof uses it yet, it is there so that a result does not claim more than the
+    machine (which fetches from memory) does. -/
+def Protected (c : Code) (P : Perm) : Prop := ∀ x, P.writable x → ¬ c.mem x
+
 /-- The conditions under which a function may be entered. -/
 structure Entry (D : Dom) (entry : Word) (s : Arm64.State) : Prop where
   pc : s.pc = entry
@@ -72,24 +85,24 @@ def Frame (P : Perm) (m m' : Arm64.Memory) : Prop :=
 /-- `VerifiedImg`, and every run's memory as `Frame` says: the form a callee's guarantee takes. -/
 def VerifiedImgF {α : Type} (c : Code) (D : Dom) (entry : Word) (sp : Spec α) : Prop :=
   ∀ a s, Entry D entry s → sp.pre a s → Mapped (sp.perm a s) s.mem →
-    Exec c (sp.perm a s) D (fun s' => sp.Done a s s' ∧ Frame (sp.perm a s) s.mem s'.mem) s
+    Protected c (sp.perm a s) → Exec c (sp.perm a s) D (fun s' => sp.Done a s s' ∧ Frame (sp.perm a s) s.mem s'.mem) s
 
 def VerifiedImg {α : Type} (c : Code) (D : Dom) (entry : Word) (sp : Spec α) : Prop :=
   ∀ a s, Entry D entry s → sp.pre a s → Mapped (sp.perm a s) s.mem →
-    Exec c (sp.perm a s) D (sp.Done a s) s
+    Protected c (sp.perm a s) → Exec c (sp.perm a s) D (sp.Done a s) s
 
 /-- `VerifiedImgF` without termination (a `partial` function): every prefix of every run is
     safe, and where a run returns the exit conditions and the frame hold. -/
 def VerifiedImgFP {α : Type} (c : Code) (D : Dom) (entry : Word) (sp : Spec α) : Prop :=
   ∀ a s, Entry D entry s → sp.pre a s → Mapped (sp.perm a s) s.mem →
-    ExecP c (sp.perm a s) D (fun s' => sp.Done a s s' ∧ Frame (sp.perm a s) s.mem s'.mem) s
+    Protected c (sp.perm a s) → ExecP c (sp.perm a s) D (fun s' => sp.Done a s s' ∧ Frame (sp.perm a s) s.mem s'.mem) s
 
 theorem VerifiedImgF.partial {α : Type} {c : Code} {D : Dom} {entry : Word} {sp : Spec α}
     (h : VerifiedImgF c D entry sp) : VerifiedImgFP c D entry sp :=
-  fun a s he hp hm => Core.ReachP.of_reach (h a s he hp hm)
+  fun a s he hp hm hc => Core.ReachP.of_reach (h a s he hp hm hc)
 
 theorem VerifiedImgF.verified {α : Type} {c : Code} {D : Dom} {entry : Word} {sp : Spec α}
     (h : VerifiedImgF c D entry sp) : VerifiedImg c D entry sp :=
-  fun a s he hp hm => Core.Exec.mono (fun _ h => h.1) (h a s he hp hm)
+  fun a s he hp hm hc => Core.Exec.mono (fun _ h => h.1) (h a s he hp hm hc)
 
 end NoCompiler.A64

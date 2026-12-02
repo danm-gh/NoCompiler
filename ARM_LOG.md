@@ -533,6 +533,49 @@ Rust:
     l64a 81 秒 / 12.1 GB (上限ぎりぎり)、memchr は探索で OOM。`--certs`: strncmp 5.5 秒 / 0.8 GB、l64a 9.6 秒 /
     1.7 GB。memchr は証明書の記録は終わるが、kernel 検査のファイル (117 定理) が 12G を超えて落ちる。点ごとに分けた
     計測: 点 0〜28 で 42 秒 / 2.0 GB、点 29〜57 で 101 秒 / 3.8 GB (続きを計測中)。
+    続き: 点 72 (0x120 `cbz x9` → join 0x140) と点 79 (0x13c `b` → join 0x148) は 1 点だけで 12G を超える
+    (他の点は 1.5〜3.7 GB)。記録の型に 8 段の展開ぶんの事実 (使い終わった変数の事実を含めて 58 個) が残り、join の
+    選言を entail する証明書の検査が重い。原因は Rust の `forget` が共有変数 (c、s、n) を通して事実をつなぐため、
+    死んだ変数の事実も残ること。対策は 4 章 (事実の削減を強める)。
+    他の受理 17 関数は `--certs` で全部 Lean の証明が通った (各 1〜10 秒、0.6〜1.7 GB、表は docs/typed/musl-trial-a64.md)。
+
+- 2026-12-02: **信頼基盤の独立レビュー (.kiro/review-a64-trusted-base.md) の型検査側の指摘を修正**。
+  指示: 信頼基盤の変更は最小にして理由を書く。
+  - M3 (外部呼び出し先の領域): export.rs が記号サイズ不明のとき `[(a, 4)]` にしていた。領域が実際より短いと
+    `Lib.Ok` が偽 (戻る前に領域を出る) になり、`hE` を仮定する定理が空虚に真になる。サイズ不明 (または 0) の外部は
+    `program_order` で使えないものとし、その呼び出し元の定理は書かない。`--prove` は「サイズ不明」と報告して止める。
+    trust.md に「各エントリの領域は呼び出し先のコード範囲そのものでなければならない」と書いた。
+  - M4 (コード像とメモリ): `Step` は像 `c` から命令を取り、メモリからは取らない。呼び出し元がテキストに重なる書き込み
+    範囲を貸すと、結果は古い命令を述べる。RISC-V の `Protected` に当たる `A64.Protected c P` (P で書ける byte は
+    像に無い) を `VerifiedImg`/`VerifiedImgF`/`VerifiedImgFP` の仮定に足した。理由: Entry にも Mapped にも `c` が無く、
+    VerifiedImg* は `c` を持つので、そこが最小の変更。証明ではまだ使わない (呼び出し先の分は `P_g ≤ P_f` から
+    導く: `CalleeRun.reach`/`reachP`、`call_sound`、`tail_sound`、`point_sound` に引数を通した)。`Code.Loaded` 相当は未。
+  - m1: Machine.lean 冒頭のコメントが ldp/stp を範囲外としていた。直した。
+  - m2/m3: Spec.lean 冒頭と trust.md に環境の前提 (単一スレッド、シグナルなし、他の書き手なし: エントリ sp 基準の
+    スタックと frame の前提) と「Linux AAPCS64 (x18 は一時レジスタ。Android/Fuchsia/Windows/Darwin では対象外)」。
+  - m4: trust.md の「partial に意味がない」を RISC-V に限定。
+  - m5: SVC は step を持たないので Done に exit の分岐が無いことを trust.md に。`A64.exec` の SVC ハンドラを `id` から
+    上流の fail-closed な `noSyscalls` に (理由: profile に SVC が入っても黙って続かない。今は到達しない)。
+  - equiv 側の指摘 (M1, M2, m6, m7) は equiv ワーカーの担当なので触っていない。Machine.lean/Spec.lean は equiv-wt と
+    共有なので、この変更はマージ時に向こうの証明 (VerifiedImg の引数) に影響する。
+
+- 2026-12-02: **musl 試行の続き: 自然ループ、mvn、死んだ経路** (8758073, b169ac0 ほか)。
+  - 自然ループ (RISC-V の I36 を AArch64 に): Lean は記録の順序 τ (`Fn.tau`) を持ち、ループは τ の区間、後ろ向き辺は
+    τ で上がらない辺、ランクは τ の位置 (`Fn.pos`、`pos_lt`)。τ が空なら番地順で従来どおり。Rust は支配関係で後ろ向き辺、
+    後ろ向き辺を除いたグラフの非巡回性、自然ループ、RISC-V の `tau_region` と同じ τ。既定を自然ループにした
+    (RISC-V と同じ)。`--loops interval` で番地の区間。理由: musl の 6 関数が clang の配置 (戻りブロックへの後ろ向き分岐) で
+    S2 に落ちていた。監査 A64AuditTau (番地順と重複した τ を拒否)、コーパス o2_bs (頭が本体の後ろ)、neg_bs_measure。
+  - `mvn` (orn xd, xzr, xm): −1 − e (Lean `valInfo`、`hasInt_not`)。bsearch と bs で要った。
+  - 矛盾した型の入る join: 8 段の展開で「全部整列していない」経路は矛盾 (s + i mod 8 が全剰余を覆う)。その経路のストアは
+    スタックと区別できずスロットを落とし、join でスロット (保存レジスタ) が消えていた。Rust の join と継承は矛盾した入力を
+    無視し、Lean の `edgeOk` は型が偽を entail する辺を通す (`edgeOk0 || ent S .ff`、健全性は Holds から False)。
+    最初は辺そのものを落とした (行き先に型なし) が、ランダムな Rust/Lean 一致テストで、Lean の探索が反駁できない矛盾
+    (定数同士の cmp を 2^64 の代表で表したもの) を Rust が見つけて食い違ったので、辺は残して join だけ無視にした。
+  - ループ内のストアでスロットを継承する条件を緩めた: sp 以外のレジスタ経由のストアは能力へのものとみなす (スタックに
+    当たれば後ろ向き辺の検査で落ちる)。`--states` にスロットを表示。
+  - 結果: __stpncpy が受理 (RISC-V は拒否。AArch64 は整列不要なので eor の整列判定に規則が要らない)、Lean の証明は
+    `--certs` で 400 秒 / 12.1 GB。bsearch と fwrite は間接呼び出し (call-sig) まで進んだ。memchr は死んだ経路の検査が
+    重く 12G を超える (辺を落とす版では 239 秒 / 8.3 GB で通っていた)。受理 19。
 
 ### 3.0 監査メモ (`.kiro/arm-audit-vs-riscv.md`) の事実確認 (2026-12-01)
 

@@ -302,6 +302,9 @@ def valInfo (S : Ty) (x : Var) (pc : Word) : Arm64.Instr → Option (Arm64.Reg �
         | some (j, k) => some (rd, lowFacts x j e ++ alignFacts x (x + 1) k, .var (x + 1))
         | none => none
     | none => none
+  -- `mvn` (`orn rd, xzr, rm`): the complement, −1 − e modulo 2^64
+  | .logicalShift .W64 .ORN rd .xzr rm .LSL 0 =>
+    (readTy S rm).map fun e => (rd, [], (IExpr.lit (-1)).sub e)
   -- `adr`/`adrp`: the instruction's address is known, so the result is a constant
   | .adr page rd off => some (rd, [], .lit (adrVal pc page off))
   | .dataProc3 w op rd rn rm ra =>
@@ -362,10 +365,11 @@ structure Fn where
   callees : List (Word × Sig) := []
   /-- For each `blr`, by its index, the callees it may go to (their entry addresses). -/
   blrs : List (Nat × List Word) := []
+  /-- The order τ of the points (word indices; RISC-V's natural loops, decisions.md I36): a
+      loop is an interval of τ and an edge that does not go up in τ is a back edge. Empty: the
+      address order. `structOk` requires τ empty or a permutation of the points. -/
+  tau : List Nat := []
   deriving Repr
-
-/-- Point `k` lies in the loop's interval. -/
-def inLoop (L : Loop) (k : Nat) : Bool := L.head ≤ k && k ≤ L.last
 
 /-- The registers the return check compares with their entry values. -/
 def keptRegs : List Reg := Reg.x30 :: preservedRegs
@@ -376,6 +380,12 @@ variable (f : Fn)
 def pcOf (k : Nat) : Word := f.entry + BitVec.ofNat 64 (4 * k)
 def tyAt (k : Nat) : Option Ty := f.types.lookup k
 def loopAt (k : Nat) : Option Loop := f.loops.find? (·.head == k)
+
+/-- The position of point `k` in τ (the address itself when the record has no order). -/
+def pos (k : Nat) : Nat := if f.tau = [] then k else f.tau.idxOf k
+
+/-- Point `k` lies in the loop's interval of τ. -/
+def inLoop (L : Loop) (k : Nat) : Bool := f.pos L.head ≤ f.pos k && f.pos k ≤ f.pos L.last
 
 /-- The capabilities held throughout: the signature's, as the entailment procedure takes them. -/
 def caps : List HCap := f.sig.entryCaps.zipIdx.map fun (c, i) => { id := i, cap := c, origin := some i }
@@ -423,23 +433,28 @@ def sub (S : Ty) (θ : Subst) (S' : Ty) : Bool :=
     | some e => f.ent S (.dvd (2 ^ 32) (e.sub (e'.subst θ)))
     | none => false)
 
-/-- Check the edge from instruction `k` (or the entry, `k = none`) to `k'`, the type after the
-    instruction being `S`. -/
-def edgeOk (k : Option Nat) (S S' : Ty) (k' : Nat) (θ : Subst) : Bool :=
-  let back := match k with | some k => decide (k' ≤ k) | none => false
+/-- `edgeOk` along a path that may be taken. -/
+def edgeOk0 (k : Option Nat) (S S' : Ty) (k' : Nat) (θ : Subst) : Bool :=
+  let back := match k with | some k => decide (f.pos k' ≤ f.pos k) | none => false
   decide (k' < f.size) &&
   θ.all (fun p => !f.protectedVars.contains p.1 &&
     f.loops.all fun K =>
       (match k with
-       | some k => !(inLoop K k && inLoop K k' && !(back && K.head == k'))
+       | some k => !(f.inLoop K k && f.inLoop K k' && !(back && K.head == k'))
        | none => true) || !K.meas.vars.contains p.1) &&
   f.sub S θ S' &&
   (if back && !f.sig.isPartial then
     match f.loopAt k', k with
-    | some L, some k => inLoop L k && f.ent S (.le (.lit 0) L.meas) &&
+    | some L, some k => f.inLoop L k && f.ent S (.le (.lit 0) L.meas) &&
         f.ent S (.lt (L.meas.subst θ) L.meas)
     | _, _ => false
    else true)
+
+/-- Check the edge from instruction `k` (or the entry, `k = none`) to `k'`, the type after the
+    instruction being `S`: the target's type and the measure, or `S` contradictory (a path
+    never taken; the record's joins need not follow it). -/
+def edgeOk (k : Option Nat) (S S' : Ty) (k' : Nat) (θ : Subst) : Bool :=
+  f.edgeOk0 k S S' k' θ || (decide (k' < f.size) && f.ent S .ff)
 
 /-- The register keys the RISC-V heuristic reads: `STy.reg` makes 0 the zero register, so x_r
     is passed as r + 1 (sp, whose variable is protected, is left out). -/
@@ -453,7 +468,7 @@ def edge (k : Option Nat) (S : Ty) (k' : Nat) : Bool :=
   match f.tyAt k' with
   | none => decide (k' < f.size) && f.ent S .ff
   | some S' =>
-    let back := match k with | some k => decide (k' ≤ k) | none => false
+    let back := match k with | some k => decide (f.pos k' ≤ f.pos k) | none => false
     let sv := (heur S).vars
     let changed := S'.regs.filterMap fun (r, e') =>
       match e'.asVar with
@@ -462,7 +477,7 @@ def edge (k : Option Nat) (S : Ty) (k' : Nat) : Bool :=
     let bindable (x : Var) : Bool := !f.protectedVars.contains x &&
       f.loops.all fun K =>
         (match k with
-         | some k => !(inLoop K k && inLoop K k' && !(back && K.head == k'))
+         | some k => !(f.inLoop K k && f.inLoop K k' && !(back && K.head == k'))
          | none => true) || !K.meas.vars.contains x
     let nv := (if back then ((f.loopAt k').map (·.vars)).getD [] else []) ++
       ((heur S').vars.filter (fun x => !sv.contains x)).eraseDups ++
@@ -1037,11 +1052,13 @@ def structOk : Bool :=
   f.protectedVars.Nodup &&
   (f.protectedVars.all (· < f.fresh)) &&
   (f.sig.outVars.all fun y => !f.protectedVars.contains y) &&
-  (f.loops.all fun L => L.head ≤ L.last && L.last < f.size &&
+  (f.tau.isEmpty || (f.tau.length == f.size && (List.range f.size).all f.tau.contains)) &&
+  (f.loops.all fun L => f.pos L.head ≤ f.pos L.last && L.head < f.size && L.last < f.size &&
      L.vars.all (fun x => x < f.fresh && !f.protectedVars.contains x) &&
      L.meas.vars.all (· < f.fresh)) &&
-  -- loops in the order of their heads, each apart from or inside the ones before it
-  decide (f.loops.Pairwise fun K L => K.head < L.head ∧ (K.last < L.head ∨ L.last ≤ K.last)) &&
+  -- loops in the order of their heads (in τ), each apart from or inside the ones before it
+  decide (f.loops.Pairwise fun K L => f.pos K.head < f.pos L.head ∧
+    (f.pos K.last < f.pos L.head ∨ f.pos L.last ≤ f.pos K.last)) &&
   decide (f.entry.toNat % 4 = 0) && decide (4 * f.size < 2 ^ 64)
 
 /-- The whole function. -/

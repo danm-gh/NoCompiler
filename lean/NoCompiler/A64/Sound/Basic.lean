@@ -183,16 +183,33 @@ theorem entryCaps_params {f : Fn} (h : f.sigOk = true) :
 theorem structOk_spec {f : Fn} (h : f.structOk = true) :
     f.sigOk = true ∧ f.regVar.map (·.1) = keptRegs ∧ f.protectedVars.Nodup ∧
     (∀ x ∈ f.protectedVars, x < f.fresh) ∧ (∀ y ∈ f.sig.outVars, y ∉ f.protectedVars) ∧
-    (∀ L ∈ f.loops, L.head ≤ L.last ∧ L.last < f.size ∧ ∀ x ∈ L.meas.vars, x < f.fresh) ∧
-    f.loops.Pairwise (fun K L => K.head < L.head ∧ (K.last < L.head ∨ L.last ≤ K.last)) ∧
+    (∀ L ∈ f.loops, f.pos L.head ≤ f.pos L.last ∧ L.last < f.size ∧ ∀ x ∈ L.meas.vars, x < f.fresh) ∧
+    f.loops.Pairwise (fun K L => f.pos K.head < f.pos L.head ∧
+      (f.pos K.last < f.pos L.head ∨ f.pos L.last ≤ f.pos K.last)) ∧
     f.entry.toNat % 4 = 0 ∧ 4 * f.size < 2 ^ 64 := by
   unfold Fn.structOk at h
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true,
     List.contains_iff_mem, Bool.not_eq_true', and_assoc] at h
-  obtain ⟨hs, hr, hn, hp, ho, hl, hpw, he, hsz⟩ := h
+  obtain ⟨hs, hr, hn, hp, ho, -, hl, hpw, he, hsz⟩ := h
   refine ⟨hs, hr, by simpa using hn, hp, fun y hy => by simpa using ho y hy, fun L hL => ?_, hpw, he, hsz⟩
   have := hl L hL
-  exact ⟨this.1, this.2.1, this.2.2.2⟩
+  exact ⟨this.1, this.2.2.1, this.2.2.2.2⟩
+
+/-- A point's position in τ is a position: τ is empty or a permutation of the points. -/
+theorem pos_lt {f : Fn} (h : f.structOk = true) {k : Nat} (hk : k < f.size) : f.pos k < f.size := by
+  unfold Fn.structOk at h
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true,
+    List.contains_iff_mem, Bool.not_eq_true', and_assoc] at h
+  obtain ⟨-, -, -, -, -, ht, -⟩ := h
+  unfold Fn.pos
+  split
+  · exact hk
+  · rename_i hne
+    simp only [Bool.or_eq_true, List.isEmpty_iff, Bool.and_eq_true, beq_iff_eq, List.all_eq_true,
+      List.mem_range, List.contains_iff_mem] at ht
+    rcases ht with ht | ⟨hl, hall⟩
+    · exact absurd ht hne
+    · rw [← hl]; exact List.idxOf_lt_length_of_mem (hall k hk)
 
 /-- The capabilities mention only parameters. -/
 theorem capVars_params {f : Fn} (h : f.sigOk = true) :
@@ -382,7 +399,8 @@ theorem sub_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
     · cases this
 
 /-- The loops as `Core.Span`s, for the rank. -/
-def Fn.spans (f : Fn) : List (Core.Span Val) := f.loops.map fun L => ⟨L.head, L.last, L.meas.eval⟩
+def Fn.spans (f : Fn) : List (Core.Span Val) :=
+  f.loops.map fun L => ⟨f.pos L.head, f.pos L.last, L.meas.eval⟩
 
 theorem loopAt_some {f : Fn} {k : Nat} {L : Loop} (h : f.loopAt k = some L) : L ∈ f.loops ∧ L.head = k := by
   unfold Fn.loopAt at h
@@ -396,11 +414,19 @@ theorem edgeOk_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
     (hs : f.sigOk = true) (hE : E.CapsOk f) (h : Holds f E S s ι) {k : Option Nat} {k' : Nat}
     {θ : Subst} (he : f.edgeOk k S S' k' θ = true) :
     k' < f.size ∧ Holds f E S' s (IExpr.upd ι θ) ∧
-    (∀ k₀, k = some k₀ → ∀ K ∈ f.spans, K.Inside k₀ → K.Inside k' → (k₀ < k' ∨ K.head ≠ k') →
-      K.meas (IExpr.upd ι θ) = K.meas ι) ∧
-    (f.sig.isPartial = false → ∀ k₀, k = some k₀ → k' ≤ k₀ → ∃ K ∈ f.spans, K.head = k' ∧
-      K.Inside k₀ ∧ 0 ≤ K.meas ι ∧ K.meas (IExpr.upd ι θ) < K.meas ι) := by
+    (∀ k₀, k = some k₀ → ∀ K ∈ f.spans, K.Inside (f.pos k₀) → K.Inside (f.pos k') →
+      (f.pos k₀ < f.pos k' ∨ K.head ≠ f.pos k') → K.meas (IExpr.upd ι θ) = K.meas ι) ∧
+    (f.sig.isPartial = false → ∀ k₀, k = some k₀ → f.pos k' ≤ f.pos k₀ → ∃ K ∈ f.spans,
+      K.head = f.pos k' ∧ K.Inside (f.pos k₀) ∧ 0 ≤ K.meas ι ∧ K.meas (IExpr.upd ι θ) < K.meas ι) := by
   unfold Fn.edgeOk at he
+  simp only [Bool.or_eq_true] at he
+  rcases he with he | he
+  rotate_left
+  · -- a contradictory type: no state has it
+    simp only [Bool.and_eq_true] at he
+    have := h.ent hs hE he.2
+    simp [Constr.holds, Constr.eval] at this
+  unfold Fn.edgeOk0 at he
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at he
   obtain ⟨⟨⟨hk', hθ⟩, hsub⟩, hback⟩ := he
   have hθp : ∀ p ∈ θ, p.1 ∉ f.protectedVars := fun p hp => by
@@ -418,18 +444,18 @@ theorem edgeOk_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
     have := (hθ p hp)
     simp only [Bool.and_eq_true, List.all_eq_true] at this
     have h2 := this.2 L hL
-    have hik : inLoop L k₀ = true := by simp [inLoop]; omega
-    have hik' : inLoop L k' = true := by simp [inLoop]; omega
-    have hnb : (decide (k' ≤ k₀) && L.head == k') = false := by
+    have hik : f.inLoop L k₀ = true := by simp [Fn.inLoop]; omega
+    have hik' : f.inLoop L k' = true := by simp [Fn.inLoop]; omega
+    have hnb : (decide (f.pos k' ≤ f.pos k₀) && L.head == k') = false := by
       rcases hlt with hlt | hlt
       · simp; omega
-      · simp; intro _; exact hlt
+      · simp; intro _ e; exact hlt (by rw [e])
     simp only [hnb, hik, hik', Bool.not_false, Bool.and_self, Bool.not_true,
       Bool.false_or, Bool.not_eq_true'] at h2
     have hc := List.contains_iff_mem.2 (e ▸ hx)
     rw [h2] at hc; cases hc
   · subst hk₀
-    have hb : decide (k' ≤ k₀) = true := by simpa using hle
+    have hb : decide (f.pos k' ≤ f.pos k₀) = true := by simpa using hle
     simp only [hb, hpp, Bool.not_false, Bool.and_true, Bool.and_self, and_self, ↓reduceIte,
       Bool.true_and] at hback
     split at hback
@@ -442,8 +468,9 @@ theorem edgeOk_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
       have hlt' := h.ent hs hE hlt
       simp only [Constr.holds, Constr.eval, Constr.lt, decide_eq_true_eq, IExpr.eval_lit,
         IExpr.eval_add, IExpr.eval_subst] at h0' hlt'
-      simp only [inLoop, Bool.and_eq_true, decide_eq_true_eq] at hin
-      exact ⟨⟨L.head, L.last, L.meas.eval⟩, List.mem_map.2 ⟨L, hLm, rfl⟩, hLh, hin, h0', by
+      simp only [Fn.inLoop, Bool.and_eq_true, decide_eq_true_eq] at hin
+      exact ⟨⟨f.pos L.head, f.pos L.last, L.meas.eval⟩, List.mem_map.2 ⟨L, hLm, rfl⟩,
+        by rw [hLh], hin, h0', by
         simp only; omega⟩
     · cases hback
 

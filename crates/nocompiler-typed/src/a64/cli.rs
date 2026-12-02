@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
-    let usage = "usage: nocompiler safe check FILE.s [--target aarch64] [--ledger OUT.json] [--states] [--object FILE.o] [--export-lean OUT.lean] [--export-json OUT.json] [--image LINKED.elf [--prove [--certs] [--lean-dir DIR]]] [--loops interval]";
+    let usage = "usage: nocompiler safe check FILE.s [--target aarch64] [--ledger OUT.json] [--states] [--object FILE.o] [--export-lean OUT.lean] [--export-json OUT.json] [--image LINKED.elf [--prove [--certs] [--lean-dir DIR]]] [--loops natural|interval]";
     let mut ledger_out: Option<String> = None;
     let mut states = false;
     let mut export_lean: Option<String> = None;
@@ -15,6 +15,7 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
     let mut lean_dir: Option<String> = None;
     let mut certs = false;
     let mut object: Option<String> = None;
+    let mut natural = true;
     let mut export_json: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
@@ -49,16 +50,12 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
                 export_json = val(i);
                 i += 1;
             }
-            // AArch64 loops are intervals (nested or apart) closed by a backward branch to an
-            // `inv` head; RISC-V's natural loops (back edges that may go forward in the code)
-            // are not read for AArch64
-            "--loops" if val(i).as_deref() == Some("interval") => i += 1,
-            "--loops" => {
-                eprintln!(
-                    "--loops natural is not supported for AArch64: loops are intervals closed by a backward branch (--loops interval)"
-                );
-                return ExitCode::from(2);
+            // natural loops (RISC-V's default, I36) or address intervals
+            "--loops" if val(i).as_deref() == Some("interval") => {
+                natural = false;
+                i += 1;
             }
+            "--loops" if val(i).as_deref() == Some("natural") => i += 1,
             _ => {
                 eprintln!("{usage}");
                 return ExitCode::from(2);
@@ -128,7 +125,7 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
         }
         _ => None,
     };
-    let mut rep = check::check_program_at(&prog, sym_addr.as_ref());
+    let mut rep = check::check_program_loops(&prog, sym_addr.as_ref(), natural);
     // --object: the assembled object has the instructions the checker read (one word each)
     if let Some(o) = &object {
         match std::fs::read(o) {
@@ -186,6 +183,13 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
                         ),
                         None => String::new(),
                     };
+                    let mut regs = regs;
+                    for (c, e) in &t.slots {
+                        regs.push(format!("[sp₀{c:+}]: {}", e.display(&rep.names)));
+                    }
+                    for (c, e) in &t.slots4 {
+                        regs.push(format!("[sp₀{c:+}, 4]: {}", e.display(&rep.names)));
+                    }
                     println!("  @{k}: {} | {}{flags}", regs.join(", "), facts.join(", "));
                 }
             }
@@ -206,6 +210,25 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
             if let Some(c) = f.callees.iter().find(|c| !img.contains_key(c.as_str())) {
                 println!(
                     "prove: not proved: {} calls {c}, which is not in the image (link the object that defines it)",
+                    f.name
+                );
+                return ExitCode::from(1);
+            }
+            // an external callee's domain is its symbol's size: unknown, no theorem
+            let defined = |c: &str| {
+                rep.funcs
+                    .iter()
+                    .any(|g| g.name == c && g.kind == crate::syntax::FnKind::Safe)
+            };
+            if let Some(c) = f.callees.iter().find(|c| {
+                !defined(c)
+                    && !sizes
+                        .as_ref()
+                        .and_then(|z| z.get(c.as_str()))
+                        .is_some_and(|n| *n > 0)
+            }) {
+                println!(
+                    "prove: not proved: {} calls {c}, whose size in the image is unknown (its code range is the external's domain)",
                     f.name
                 );
                 return ExitCode::from(1);

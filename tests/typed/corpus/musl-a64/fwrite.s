@@ -2,8 +2,8 @@
 # Instructions as compiled, unchanged (scripts/musl-trial-a64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): reject (the length is size*nmemb, not a linear index: the call to __fwritex cannot lend b; as on RISC-V)
-# Expected now (after running the checker): reject: S2 (7 non-nested pairs: return blocks reached by backward branches), before the predicted call-cap (size*nmemb is not linear); RISC-V reports call-cap first with S2 second.
-#! expect fwrite: reject loop-inv
+# Expected now (after running the checker): reject call-sig at 0x78: clang inlined __fwritex, and blr x8 calls f->write, a pointer loaded from the FILE (no candidate list). With interval loops S2 came first (7 non-nested pairs); with natural loops the only loop is 0x98. RISC-V: call-cap first (size*nmemb is not linear), which here is not reached.
+#! expect fwrite: reject call-sig
 #: unsafe fn __lockfile [f]
 #:   in     x0: int(f)
 #:   borrow f |-> bytes[232] rw
@@ -81,6 +81,7 @@ fwrite:
 	mov	x27, xzr                            // 90: aa1f03fb
 	add	x8, x23, x22                        // 94: 8b1602e8
 .Lo98:
+	#: inv [j, l] x27: int(j), x22: int(l) where 0 <= j + l, j <= 0 decreases l + j
 	cmn	x22, x27                            // 98: ab1b02df
 	b.eq	.Lo120                             // 9c: 54000420
 	add	x9, x8, x27                         // a0: 8b1b0109
