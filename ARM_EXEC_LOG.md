@@ -6,7 +6,50 @@
 
 ## 次の作業 (常に最新)
 
-1. 補足 5 (a) Core 載せ替えの棚卸し (読み取りのみ、表)。
+(担当の 4 項目は全部済。新しい指示が無ければ、support-arm の取り込みと既存テストの再実行だけ。)
+
+## 補足 5 (a) Core への載せ替えの棚卸し (2026-12-02、a64-exec @ 7b38e0a、読み取りのみ)
+
+規模: Core 367 行 / 定理 21。A64 は信頼基盤 (Machine, Spec, Sem) 297 行、Check 1126 行、Sound 6263 行 / 定理 315
+(+ 今回の Adequacy 約 330 行)。RISC-V は Step + Spec 473 行、Adequacy 178 行、Typed (Sound 以外) 4353 行、
+Typed/Sound 10487 行 / 定理 392。A64 の Sound と RISC-V の Typed/Sound で同名の定理は 29
+(addFacts, callInst_spec, calleeOk_spec, callee_pre, check_sound, check_soundP, congr, edgeOk_sound, ent,
+entryVal_param, entryVal_reg, fresh, giveFrom_spec, hasInt_toInt, hyps, le_maxVar_*, lookup_some_of_mem,
+lowFacts_holds, pcOf_aligned, pcOf_mem, pcOf_succ, pos_lt, read64_congr, regVar_nodup, structOk_spec, write)。
+
+すでに共有しているもの (A64 が RISC-V の定義・定理をそのまま使う): `Typed.Lang` (IExpr/Constr/Cap/Sig)、`Lin`、
+`Presburger`、`Search` (証明書)、`CheckBase` の `STy.ent`/`entEqMod` と健全性 (A64 は `f.sty S` で STy に写して使う)、
+`Typed.Sem` の能力・分離・pool・トークンの意味、`Bytes`、`Sound/Word` の `HasInt` 補題、`Fn.lends`/`lendsApart`、
+`regCallCases`、`Step.lean` の ISA 非依存部分 (Region, Perm, Code, Dom)。A64 から Typed を import するのは
+Sem, Check, Sound/{Basic, Values, Ret, Call}。
+
+同じ形で 2 か所にあるもの:
+
+| 概念 | RISC-V (場所, 行) | A64 / Core (場所, 行) | 違い | 共通化の見込み |
+| --- | --- | --- | --- | --- |
+| Reach / Exec | `Step.lean` の `Reach`, `Final`, `Exec` と `mono`/`bind`/`trans`/`inv`/`loop`/`exec_step` (約 110) | `Core/Reach.lean` (`Reach`/`Exec`/`ReachP`/`ExecP`、`mono`/`trans`/`one`/`wf`/`lift`/`cycle`, 172)。A64 は `A64.Reach := Core.Reach (Step c P) (InD D)` | RISC-V の `Final` は「D の外」か「プロセス終了 (`exit ≠ none`)」。Core は `inD` だけ | 高い: RISC-V を `inD s := D.mem s.pc ∧ s.exit = none` で Core のインスタンスにできる (Step が exit = none を要求するので Reach の場合分けは同じ)。RISC-V の `inv`/`loop` は Core に無いので Core に足す |
+| 停止性の順位 | `Typed/Sound/Rank.lean` (`LexN` on `Nat × Nat` のリスト、`rank_fwd`/`rank_back`、`Nested`, 160) | `Core/Rank.lean` (`Span`、`Before`、`rank : List Nat`、`rankLt_wf`、`rank_lt`, 195) | Core は入れ子・τ 区間を `Span.Before` で一般に扱う。RISC-V は (前/中/後, 測度) の対 | 中: RISC-V の `Loop` を `Span` に写せば Core の `rank_lt` で済むが、`edgeOk_sound` の測度の条件を合わせ直す必要がある |
+| 関数仕様 | `Spec.lean` の `Spec`/`Done`/`Entry`/`VerifiedImg`/`Preserved`/`stackRegion`/`perm` (約 100) | `A64/Spec.lean` (同名, 約 100) | 戻り先レジスタ (ra / x30)、保存レジスタ一覧、`exit` / `status`、`onExit` (RISC-V のみ)、`Mapped`・`Protected`・`Frame` (A64 のみ) | 中: 状態型・レジスタの読み・戻り先・保存集合・「生きている」述語を引数にした `Core.Spec` は書けるが、信頼基盤の定義なので変えるなら両方の監査が要る |
+| 署名の意味 | `Typed/Sem.lean` の `Sig.Pre`/`Post` (RISC-V の `State.reg`/`mem`) | `A64/Sem.lean` (`A64.reg`/`A64.mem` で同じ式, 79) | レジスタと記憶の読み方だけ | 高い: `Pre`/`Post` を「レジスタの読み」「バイトの読み」「sp」の関数で引数化すれば 1 つになる (A64 の方はもう式が同じ) |
+| 型が状態を記述する | `Typed/Sound/Inv.lean` の `Inv` (STy、トークン、フレーム, 748 の一部) | `A64/Sound/Basic.lean` の `Holds`, `MemOk`, `Env`, `RuleCtx` (488 の一部) | A64 はフラグ・スロット (8/4 バイト)・`MemOk` (ストア後のメモリ)。RISC-V はトークン・フレーム・ケイパビリティの並び | 低〜中: 共通部分 (事実が成り立つ `hyps`、能力が有効 `caps`、レジスタの値 `HasInt`) は `Core.Holds` に出せるが、本体は ISA の状態に依存 |
+| 辺の検査 | `CheckBase.Fn.edgeOk` + `Typed/Sound/Edge.lean` (`StructSpec`, `edgeOk_sound`, 137) | `A64/Check.lean` の `edgeOk0`/`edgeOk` + `Basic.edgeOk_sound` | θ による具体化と目標の含意は同じ。A64 はスロット・フラグも具体化 | 中: θ と ent の部分は共通の補題にできる |
+| 入口 | `Typed/Sound/Main.lean` の `entryVal`/`entryVal_reg`/`entryVal_param`/`regVar_nodup`/`entry_inv` (約 200) | `A64/Sound/Entry.lean` (同名ほぼ同文, 146) | レジスタの読み方 | 高い: `entryVal` 系はレジスタの読み関数で引数化すればそのまま共通 |
+| 戻り | `Typed/Sound/Ret.lean` の `giveFrom_spec`/`retOk_sound`/`kept_reg_sound`/`Cap.congr_vars` (362) | `A64/Sound/Ret.lean` の `giveFrom_spec`/`gives_sound`/`retOut_post`/`separated_*`/`cap_congr` (401) | `separated_append`/`left`/`right`/`cross`、`giveFrom_spec`、`cap_congr` は Typed のケイパビリティだけの補題 | 高い: 機械に触れない補題 (約 150 行) は Typed に移せる |
+| 主定理の骨組み | `Typed/Sound/{Runner, Main}.lean` (`Runner` で全域と partial を燃料つきで一本化、`Fn.run`/`runP`/`check_sound`/`check_soundP`, 約 750) | `A64/Sound/Main.lean` (`point_sound`/`pointP_sound` を全域と partial で別に、`Core.Reach.wf` と `ReachP.cycle`、`check_sound*`, 351) | RISC-V は Runner (燃料) で 1 つ、A64 は 2 本 | 中: 「各点で 1 歩進み次の点か戻りへ」の形は同じ。`point_sound` の引数を「1 点の規則の健全性」にした Core の定理にすれば A64 の 2 本も 1 本にできる |
+| プログラム全体 | `Typed/Sound/Prog.lean` (`apart_sound`, `Prog.check_sound`, 73) | `A64/Sound/Prog.lean` (`apartFrom_sound`, `Lib.Ok`, `Prog.check_sound`, 90) | A64 は外部の `Lib` | 高い |
+| 呼び出し | `Typed/Sound/Call*.lean` 10 ファイル (1641) | `A64/Sound/Call.lean` (839) | A64 は `MeetsF` を仮定 (frame を検査器が示す)、RISC-V は `Reach.frame` (全命令の frame)。トークン・単位・新しい能力は RISC-V のみ | 低: 仮定の形が違う。今回の `A64.Adequacy.step_frame` (A64 の全命令の frame が 3 s で通った) を使えば A64 も RISC-V と同じ「Step の frame」方式に寄せられる |
+| 適合性 | `Adequacy.lean` (`HwRun`, `Exec.hw_run`/`hw_safe`/`hw_final`/`hw_terminates`, 178) | `A64/Adequacy.lean` (同名・同じ証明の形, 今回) | 機械の歩 (`exec` が Option か status か)、Loaded の形 | 高い: `toStep`/`toHw`/`loaded` の 3 つを仮定にした Core の定理にすれば、4 つの定理の証明 (約 80 行) は 1 つになる |
+
+ISA 固有で共通化しないもの: 機械 (`Isa`/`Machine` と上流 ISA 層)、命令ごとの exec の等式と値の規則
+(RISC-V `Arith*` 2102 行、A64 `Values/Val/Rules/Step/Cond/Sel/Succs` 2293 行)、アドレス計算とロード/ストア
+(RISC-V `Mem*`/`Addr` 709、A64 `Load`/`Store` 902)、フレーム (RISC-V `Frame*` 547、A64 `Stack`/`Pair`/`PairMem`/`Mem` 753)、
+ecall (RISC-V のみ)、フラグ (A64 のみ)。
+
+見込み (行数の目安): 上の表で「高い」の行は RISC-V 側で約 700 行、A64 側で約 700 行が重複しており、共通化すれば
+片方 (約 700 行) が消える。「中」の行まで入れると約 1500 行。順序の案 (実際の載せ替えは別ブランチで arm/equiv と
+相談して): (1) 機械に触れない補題 (Ret の separated/giveFrom/cap_congr) を Typed へ、(2) Adequacy を Core に
+(A64 を先に)、(3) RISC-V の Reach/Exec を Core のインスタンスに、(4) Sig の Pre/Post の引数化、(5) entryVal 系、
+(6) Rank と主定理の骨組み。各段で `lake build` と `cargo test -p nocompiler-typed` を確認する。
 
 ## 決めたこと
 
