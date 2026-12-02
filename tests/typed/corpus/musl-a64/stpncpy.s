@@ -2,8 +2,8 @@
 # Instructions as compiled, unchanged (scripts/musl-trial-a64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): reject (eor alignment test at 0x4 as on RISC-V; the word loop exits into the byte loop)
-# Expected now (after running the checker): reject: S2 (3 non-nested pairs, the word loop exits into the byte loop), as on RISC-V. Then eor alignment test (0x4).
-#! expect __stpncpy: reject loop-inv
+# Expected now (after running the checker): accept, unlike RISC-V. The eor alignment test (0x4) needs no rule here: AArch64 loads and stores need no alignment, so the word loop (0x1ac) needs only m >= 8. Clang unrolled the 8 alignment steps as in memchr; the path through all 8 unaligned steps is contradictory (s + i mod 8 covers every residue), and the checker now drops contradictory edges, which kept the saved-register slots through the joins. First runs: S2 with interval loops; then the slots lost on that dead path.
+#! expect __stpncpy: accept
 #: extern fn memset [s, c, n]
 #:   in     x0: int(s), x1: int(c), x2: u64(n)
 #:   borrow s |-> bytes[n] rw
@@ -26,10 +26,13 @@ __stpncpy:
 	b.eq	.Lo3c                              // c: 54000180
 	mov	x19, x0                             // 10: aa0003f3
 .Lo14:
+	#: join [p, m] x1: int(p), x2: int(m), x19: int(d + p - s) where s <= p, p + m = s + n, 0 <= m, n < 2^64
 	cbz	x2, .Lo1e4                          // 14: b4000e82
 .Lo18:
+	#: join [p, m] x1: int(p), x2: int(m), x19: int(d + p - s) where s <= p, p + m = s + n, 1 <= m, n < 2^64
 	mov	x8, x2                              // 18: aa0203e8
 .Lo1c:
+	#: inv [p, k] x1: int(p), x8: int(k), x19: int(d + p - s) where s <= p, p + k = s + n, 1 <= k, n < 2^64 decreases k
 	ldrb	w9, [x1]                           // 1c: 39400029
 	strb	w9, [x19]                          // 20: 39000269
 	cbz	w9, .Lo1f4                          // 24: 34000e89
@@ -124,9 +127,11 @@ __stpncpy:
 	cbnz	w9, .Lo194                         // 184: 35000089
 	b	.Lo1e4                                // 188: 14000017
 .Lo18c:
+	#: join [b] x0: int(d), x1: int(s), x2: int(n), x9: int(b) where ((b = 1 && 1 <= n) || (b = 0 && n = 0)), n < 2^64
 	mov	x19, x0                             // 18c: aa0003f3
 	cbz	w9, .Lo1e4                          // 190: 340002a9
 .Lo194:
+	#: join [p, m] x1: int(p), x2: int(m), x19: int(d + p - s) where s <= p, p + m = s + n, 1 <= m, n < 2^64
 	ldrb	w8, [x1]                           // 194: 39400028
 	cbz	w8, .Lo1f0                          // 198: 340002c8
 	cmp	x2, #8                              // 19c: f100205f
@@ -134,6 +139,7 @@ __stpncpy:
 	mov	x8, #-72340172838076674             // 1a4: b207dbe8
 	movk	x8, #65279                         // 1a8: f29fdfe8
 .Lo1ac:
+	#: inv [p, m] x1: int(p), x2: int(m), x19: int(d + p - s) where s <= p, p + m = s + n, 8 <= m, n < 2^64 decreases m
 	ldr	x9, [x1]                            // 1ac: f9400029
 	add	x10, x9, x8                         // 1b0: 8b08012a
 	bic	x10, x10, x9                        // 1b4: 8a29014a
@@ -146,17 +152,21 @@ __stpncpy:
 	b.hi	.Lo1ac                             // 1d0: 54fffee8
 	b	.Lo14                                 // 1d4: 17ffff90
 .Lo1d8:
+	#: join [p, m, b] x10: int(p), x8: int(m), x19: int(d + p - s), x9: int(b) where s <= p, p + m = s + n, 0 <= m, ((b = 1 && 1 <= m) || (b = 0 && m = 0)), n < 2^64
 	mov	x1, x10                             // 1d8: aa0a03e1
 	mov	x2, x8                              // 1dc: aa0803e2
 	cbnz	w9, .Lo194                         // 1e0: 35fffda9
 .Lo1e4:
+	#: join [q] x19: int(q) where d <= q <= d + n, n < 2^64
 	mov	x8, xzr                             // 1e4: aa1f03e8
 	b	.Lo1f4                                // 1e8: 14000003
 .Lo1ec:
 	mov	x19, x0                             // 1ec: aa0003f3
 .Lo1f0:
+	#: join [p, m] x1: int(p), x2: int(m), x19: int(d + p - s) where s <= p, p + m = s + n, 0 <= m, n < 2^64
 	mov	x8, x2                              // 1f0: aa0203e8
 .Lo1f4:
+	#: join [q, r] x19: int(q), x8: int(r) where d <= q, 0 <= r, q + r <= d + n, n < 2^64
 	mov	x0, x19                             // 1f4: aa1303e0
 	mov	w1, wzr                             // 1f8: 2a1f03e1
 	mov	x2, x8                              // 1fc: aa0803e2

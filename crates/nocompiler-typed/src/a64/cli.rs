@@ -183,6 +183,13 @@ pub fn check_file(file: &str, src: &str, args: &[String]) -> ExitCode {
                         ),
                         None => String::new(),
                     };
+                    let mut regs = regs;
+                    for (c, e) in &t.slots {
+                        regs.push(format!("[sp₀{c:+}]: {}", e.display(&rep.names)));
+                    }
+                    for (c, e) in &t.slots4 {
+                        regs.push(format!("[sp₀{c:+}, 4]: {}", e.display(&rep.names)));
+                    }
                     println!("  @{k}: {} | {}{flags}", regs.join(", "), facts.join(", "));
                 }
             }

@@ -433,9 +433,8 @@ def sub (S : Ty) (θ : Subst) (S' : Ty) : Bool :=
     | some e => f.ent S (.dvd (2 ^ 32) (e.sub (e'.subst θ)))
     | none => false)
 
-/-- Check the edge from instruction `k` (or the entry, `k = none`) to `k'`, the type after the
-    instruction being `S`. -/
-def edgeOk (k : Option Nat) (S S' : Ty) (k' : Nat) (θ : Subst) : Bool :=
+/-- `edgeOk` along a path that may be taken. -/
+def edgeOk0 (k : Option Nat) (S S' : Ty) (k' : Nat) (θ : Subst) : Bool :=
   let back := match k with | some k => decide (f.pos k' ≤ f.pos k) | none => false
   decide (k' < f.size) &&
   θ.all (fun p => !f.protectedVars.contains p.1 &&
@@ -450,6 +449,12 @@ def edgeOk (k : Option Nat) (S S' : Ty) (k' : Nat) (θ : Subst) : Bool :=
         f.ent S (.lt (L.meas.subst θ) L.meas)
     | _, _ => false
    else true)
+
+/-- Check the edge from instruction `k` (or the entry, `k = none`) to `k'`, the type after the
+    instruction being `S`: the target's type and the measure, or `S` contradictory (a path
+    never taken; the record's joins need not follow it). -/
+def edgeOk (k : Option Nat) (S S' : Ty) (k' : Nat) (θ : Subst) : Bool :=
+  f.edgeOk0 k S S' k' θ || (decide (k' < f.size) && f.ent S .ff)
 
 /-- The register keys the RISC-V heuristic reads: `STy.reg` makes 0 the zero register, so x_r
     is passed as r + 1 (sp, whose variable is protected, is left out). -/

@@ -419,6 +419,14 @@ theorem edgeOk_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
     (f.sig.isPartial = false → ∀ k₀, k = some k₀ → f.pos k' ≤ f.pos k₀ → ∃ K ∈ f.spans,
       K.head = f.pos k' ∧ K.Inside (f.pos k₀) ∧ 0 ≤ K.meas ι ∧ K.meas (IExpr.upd ι θ) < K.meas ι) := by
   unfold Fn.edgeOk at he
+  simp only [Bool.or_eq_true] at he
+  rcases he with he | he
+  rotate_left
+  · -- a contradictory type: no state has it
+    simp only [Bool.and_eq_true] at he
+    have := h.ent hs hE he.2
+    simp [Constr.holds, Constr.eval] at this
+  unfold Fn.edgeOk0 at he
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at he
   obtain ⟨⟨⟨hk', hθ⟩, hsub⟩, hback⟩ := he
   have hθp : ∀ p ∈ θ, p.1 ∉ f.protectedVars := fun p hp => by

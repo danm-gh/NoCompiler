@@ -2291,7 +2291,23 @@ fn inherit(f: &Func, t: &Ty, typed: u32, span: Option<&[usize]>, incoming: &[Ty]
                         w32,
                         ..
                     } => v.push((d + *o as i128, if *w32 { 8 } else { 16 })),
-                    Ins::Str { .. } | Ins::Pair { load: false, .. } => ok = false,
+                    // through sp at an unknown place: any slot may change
+                    Ins::Str {
+                        addr:
+                            Addr::Pre(XReg::Sp, _)
+                            | Addr::Post(XReg::Sp, _)
+                            | Addr::Reg(XReg::Sp, ..)
+                            | Addr::RegW(XReg::Sp, ..),
+                        ..
+                    }
+                    | Ins::Pair {
+                        load: false,
+                        addr: Addr::Pre(XReg::Sp, _) | Addr::Post(XReg::Sp, _),
+                        ..
+                    } => ok = false,
+                    // through another register: usually a capability, which keeps the slots;
+                    // if it hits the stack, the back edge's check finds the slot changed
+                    Ins::Str { .. } | Ins::Pair { load: false, .. } => {}
                     _ => {}
                 }
             }
@@ -2924,6 +2940,19 @@ fn check_body(
     let mut back: Vec<(usize, usize, Ty)> = Vec::new();
     for &k in &order {
         let line = f.instrs[k].line;
+        // an incoming type that is contradictory comes from a path never taken: the join does
+        // not follow it (the Lean `edgeOk` accepts an edge whose type entails false), so a dead
+        // path does not weaken the type here. All of them contradictory: kept as they are.
+        if incoming[k].len() > 1 {
+            let live: Vec<Ty> = incoming[k]
+                .iter()
+                .filter(|t| !ck.ent(t, &Formula::False))
+                .cloned()
+                .collect();
+            if !live.is_empty() && live.len() < incoming[k].len() {
+                incoming[k] = live;
+            }
+        }
         if ann.contains_key(&k) && inherited.insert(k) {
             let typed: u32 = f.invs[&k].0.regs.iter().map(|r| 1u32 << r.reg.0).sum();
             let a = ann.get_mut(&k).unwrap();
@@ -3003,9 +3032,12 @@ fn check_body(
             }
         }
     }
-    // backward edges: the invariant again, and the measure
+    // backward edges: the invariant again, and the measure (not along a dead path)
     for (k, j, s) in back {
         let line = f.instrs[k].line;
+        if ck.ent(&s, &Formula::False) {
+            continue;
+        }
         let Annotated(t, meas, vs, aline, _) = ann.get(&j).cloned().unwrap();
         let th = ck.instantiate(&s, &t, &vs);
         if let Err(m) = ck.sub(&s, &th, &t) {
