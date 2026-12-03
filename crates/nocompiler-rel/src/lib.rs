@@ -3,6 +3,7 @@
 //! The command line is `cli::run` (the `nocompiler-rel` binary, and `nocompiler equiv`).
 
 pub mod a64;
+mod a64_infer;
 pub mod check;
 pub mod cli;
 pub mod emu;

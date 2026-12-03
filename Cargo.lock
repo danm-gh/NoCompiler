@@ -449,6 +449,9 @@ name = "nocompiler-rel"
 version = "0.1.2"
 dependencies = [
  "clap",
+ "nocompiler-arch",
+ "nocompiler-core",
+ "nocompiler-ir",
  "nocompiler-rv",
  "nocompiler-typed",
  "serde_json",

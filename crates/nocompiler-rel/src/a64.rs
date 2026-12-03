@@ -449,6 +449,7 @@ pub fn general(
     res.insert("zone".into(), json!(zone));
     // straight-line untyped pairs (calls into the image followed): the shared-graph checker
     // first; it fails fast on a branch it cannot follow
+    let rust = o.infer == "rust" && o.cert.is_none();
     if !o.no_dag && o.cert.is_none() && !typed(l, r) {
         if let Some(code) = dag(o, l, r, outs, zone, tmp, res)? {
             return Ok(code);
@@ -490,6 +491,9 @@ pub fn general(
     }
     let pre = format!("(([{}] : List Tm) ++ {auto})", given_pre.join(", "));
     let outs64: Vec<u64> = outs.iter().map(|&x| x as u64).collect();
+    let prepare = format!(
+        "fun (X : Cert) => {{ X with outs := (X.outs ++ {outs_lean}).eraseDups, pre := X.pre ++ {pre}, cuts := X.cuts.map fun (C : Cut) => {{ C with facts := {auto} ++ C.facts }} }}"
+    );
     let make = if let Some(cf) = &o.cert {
         let text = std::fs::read_to_string(cf)
             .map_err(|e| format!("{cf}: {e}"))?
@@ -514,13 +518,63 @@ pub fn general(
             }
         };
         format!(
-            "let X0 : Cert := {gv}\n  let X0 := {{ X0 with outs := (X0.outs ++ {outs_lean}).eraseDups, pre := X0.pre ++ {pre}, cuts := X0.cuts.map fun (C : Cut) => {{ C with facts := {auto} ++ C.facts }} }}\n  \
+            "let X0 : Cert := {gv}\n  let X0 := ({prepare}) X0\n  \
              let ok0 := A64.Rel.check codeL DL eL codeR DR eR X0\n  \
              let X := if ok0 && {k} then A64.Rel.withTable codeL DL eL codeR DR eR X0 else X0\n  \
              let ok := ok0",
             k = o.kernel
         )
+    } else if rust {
+        res.insert("inference".into(), json!("rust"));
+        let start = std::time::Instant::now();
+        let proposed = crate::a64_infer::propose(l, r, outs, zone);
+        res.insert(
+            "propose_seconds".into(),
+            json!(start.elapsed().as_secs_f64()),
+        );
+        let candidates = match proposed {
+            Ok(candidates) => candidates,
+            Err(reason) => {
+                res.insert("candidates".into(), json!(0));
+                res.insert("verdict".into(), json!("reject"));
+                res.insert(
+                    "why".into(),
+                    json!([format!("no Rust certificate proposed: {}", reason.message)]),
+                );
+                res.insert(
+                    "inference_failure".into(),
+                    json!({"code": reason.code, "message": reason.message}),
+                );
+                return Ok(1);
+            }
+        };
+        let candidates = candidates
+            .iter()
+            .map(|text| {
+                crate::relcert::text_to_cert(
+                    text,
+                    Some(outs64.clone()),
+                    Some(zone),
+                    Some(&l.labels),
+                    Some(&r.labels),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        res.insert("candidates".into(), json!(candidates.len()));
+        format!(
+            "let candidates : List Cert := [{}]
+  let prepare : Cert → Cert := {prepare}
+  let (X0, ok) := candidates.foldl (fun acc cand =>
+    if acc.2 then acc else
+    let Y := A64.Rel.houdini (prepare cand) codeL DL eL codeR DR eR 8
+    (Y, A64.Rel.check codeL DL eL codeR DR eR Y))
+    (prepare {{ outs := [], zone := {zone} }}, false)
+  let X := if ok && {} then A64.Rel.withTable codeL DL eL codeR DR eR X0 else X0",
+            candidates.join(", "),
+            o.kernel,
+        )
     } else {
+        res.insert("inference".into(), json!("lean"));
         format!(
             "let (X, ok) := A64.Rel.infer codeL DL eL codeR DR eR {outs_lean} {zone} {pre} {}",
             o.kernel
@@ -528,8 +582,11 @@ pub fn general(
     };
     let stage1 = format!(
         "{}
-#eval do
+#eval show IO Unit from do
+  let start ← IO.monoNanosNow
   {make}
+  let elapsed := (← IO.monoNanosNow) - start
+  IO.println s!\"REL search_ns {{elapsed}}\"
   IO.println s!\"REL verdict {{ok && {}}}\"
   IO.println s!\"REL paths {{A64.Rel.pathCount X codeL DL eL codeR DR eR}}\"
   {weaker}
@@ -555,6 +612,11 @@ end RelCheck
     std::fs::write(&f1, &stage1).map_err(|e| e.to_string())?;
     let lr = crate::prove::run_lean(&f1, true, None);
     res.insert("infer_seconds".into(), json!(lr.secs));
+    if let Some(ns) =
+        crate::prove::rel_line(&lr.out, "search_ns").and_then(|s| s.parse::<u64>().ok())
+    {
+        res.insert("lean_search_seconds".into(), json!(ns as f64 / 1e9));
+    }
     let Some(verdict) = crate::prove::rel_line(&lr.out, "verdict") else {
         let err = crate::prove::lean_diagnostic(&lr.out);
         res.insert("verdict".into(), json!("lean-error"));

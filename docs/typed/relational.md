@@ -44,9 +44,10 @@ checker accepts, it also states `total_equiv`, and `total_equiv_left` when `sigW
 | `--outs a0,a1` | result registers (default `a0`; `''` for `void`) |
 | `--zone N` | dead stack bytes (default: the larger signature `stack`) |
 | `--pre TERM` | extra entry facts |
-| `--cert FILE`, `--infer lean` | use this certificate; infer in Lean instead of Rust |
+| `--cert FILE` | use this certificate |
+| `--infer rust\|lean` | select the path certificate proposer (RV64 defaults to Rust, AArch64 to Lean) |
 | `--kernel` | kernel-only proofs |
-| `--dag`, `--no-dag`, `--region REG:OFF:LEN[:ro]`, `--lemmas FILE.lem` | straight-line checker: force / skip; regions; rewrite lemmas |
+| `--dag`, `--no-dag`, `--region REG:OFF:LEN[:ro]`, `--lemmas FILE.lem` | shared-graph checkers: legacy flag / skip; regions; rewrite lemmas |
 | `--bv`, `--sext REGS`, `--range r:lo:hi` | loop-free branch checker; C `int` arguments; signed ranges |
 | `--target aarch64` | force the target (otherwise from the ELF) |
 | `--keep DIR`, `--mem`, `--timeout`, … | keep generated files; limits (`REL_MEM` 4G, …) |
@@ -95,8 +96,8 @@ paths.
 
 ### Certificate inference
 
-Without `--cert`, the Rust inferrer runs both functions on random inputs. A run with differing
-results is reported as a counterexample. Cuts go at loop heads with visit ratios 1:1, 2:1 or 1:2.
+On the RV64 path, the Rust inferrer runs both functions on random inputs. A sampled
+discrepancy is reported as diagnostic evidence. Cuts go at loop heads with visit ratios 1:1, 2:1 or 1:2.
 Registers are solved as affine terms mod 2^64, and candidate facts are kept if true in every
 sample. Lean (`pickCert`) then drops non-inductive facts and keeps the first certificate the
 checker accepts. `--infer lean` uses `Rel/Infer.lean` instead.
@@ -195,6 +196,42 @@ Not covered: saturating, rounding, narrowing, pairwise and permute ops, table lo
 `ld2`–`ld4`, s-register loads/stores. Vector registers are not observed and cuts do not carry
 them, so a loop with a vector accumulator is rejected. Straight-line kernels and loops that
 rebuild vector state each iteration work. Examples: `examples/rel/a64/neon`.
+
+### Rust candidate inference
+
+AArch64 defaults to Lean's path proposer (`A64.Rel.infer`). Shared-graph eligibility is
+independent of `--infer`. Use `--no-dag` to select the path checker for a comparison.
+
+```sh
+nocompiler equiv prove examples/rel/a64/pair_sum.s:sumL examples/rel/a64/pair_sum.s:sumR \
+  --no-dag --infer rust --kernel --prove
+```
+
+The Rust proposer inspects control flow in the linked function words. If both leaf functions
+have no detected loops, it submits a cut-free candidate without lifting or executing samples.
+For loops, it lifts the words and uses the existing IR interpreter to collect paired states.
+It shares RV64's loop-cut search, modular affine fitting, and stack-slot matching. Samples
+with mismatching outputs or stores outside the stack zone are discarded, as are incomplete
+traces. Lean checks the candidate, the observation, and the signatures for typed proofs.
+Sampled discrepancies only affect candidate discovery.
+
+Loop sampling covers small integer leaf functions with direct branches and supported memory
+instructions. It caps each function at 256 instructions, each sampled run at 1024 instructions,
+and the sampled stack zone at 4096 bytes. It uses short counts and small synthetic buffers.
+
+When Rust proposes no candidate, the CLI returns `status: "unknown"` with exit status 1.
+The JSON includes `inference_failure.code` and `inference_failure.message` alongside `why`.
+The codes are `unsupported_cfg`, `different_loop_structures` (different detected loop header
+counts), `unsupported_sampling`, `sampling_fuel_exhausted` (every attempted pair hit the fuel
+limit on at least one side), `insufficient_usable_samples`, and `no_loop_cut_alignment`.
+Lean rejection also returns `unknown` with exit status 1 and reports checker diagnostics in
+`why`.
+
+The JSON reports `propose_seconds` for Rust candidate generation, `lean_search_seconds` for
+Lean candidate search and preparation (including validation and kernel table construction),
+and `infer_seconds` for the full first Lean stage. Run
+`crates/nocompiler-rel/tests/a64-rust-infer.sh /path/to/nocompiler` to check the routes and
+diagnostics and report these timings.
 
 ### Floating point (`A64/Rel/SoundFp.lean`)
 

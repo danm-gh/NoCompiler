@@ -140,7 +140,7 @@ pub struct Opts {
     pub bv: bool,
     pub cert: Option<String>,
     pub prove: bool,
-    /// Who proposes a certificate: "rust" (`nocompiler-rel infer`) or "lean" (`Rel.infer`).
+    /// Explicit inference override ("rust" or "lean"). Empty uses the target default.
     pub infer: String,
     pub paths: bool,
     pub no_sty: bool,
@@ -154,13 +154,12 @@ pub struct Opts {
 
 const USAGE: &str = "usage: nocompiler-rel prove LEFT.s[:fn] RIGHT.s[:fn] [--outs a0,a1] [--zone N] \
 [--pre TM] [--sext a0,a1] [--range REG:LO:HI] [--region REG:OFF:LEN] [--lemmas FILE.lem] [--bv] [--dag] \
-[--no-dag] [--kernel] [--keep DIR] [--cert FILE] [--prove] [--sides] [--target riscv64|aarch64]\n  limits (default: the environment variable, else the default): --mem 8G (REL_MEM), --timeout S (REL_TIMEOUT, 3600),\n  --safe-secs S (REL_SAFE_SECS, 180), --sat-secs S (REL_SAT_SECS, 300), --bv-secs S (REL_BV_SECS, 1200), --lemma-secs S (REL_LEMMA_SECS, 300)";
+[--no-dag] [--infer rust|lean] [--kernel] [--keep DIR] [--cert FILE] [--prove] [--sides] [--target riscv64|aarch64]\n  limits (default: the environment variable, else the default): --mem 8G (REL_MEM), --timeout S (REL_TIMEOUT, 3600),\n  --safe-secs S (REL_SAFE_SECS, 180), --sat-secs S (REL_SAT_SECS, 300), --bv-secs S (REL_BV_SECS, 1200), --lemma-secs S (REL_LEMMA_SECS, 300)";
 
 /// Parse the flags of `prove` (and `verify`).
 pub fn parse_args(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
         outs: "a0".into(),
-        infer: "rust".into(),
         ..Default::default()
     };
     let mut pos = Vec::new();
@@ -2261,7 +2260,7 @@ fn general(
                 "  let X := X0\n"
             }
             + "  let ok := check codeL DL eL codeR DR eR X"
-    } else if o.infer == "rust" {
+    } else if o.infer != "lean" {
         let t0 = Instant::now();
         let mut cmd = self_command("infer")?;
         cmd.arg("--left")

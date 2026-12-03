@@ -35,7 +35,7 @@ pub struct Opts {
 }
 
 /// A tiny deterministic generator (xorshift64*).
-pub struct Rng(u64);
+pub struct Rng(pub(crate) u64);
 impl Rng {
     #[allow(clippy::should_implement_trait)] // not an iterator: it never ends
     pub fn next(&mut self) -> u64 {
@@ -53,24 +53,26 @@ impl Rng {
 /// Targets of backward branches and jumps inside the function (loop heads), and the block
 /// leaders of each loop body after its head.
 pub fn loops(code: &Code) -> Vec<Vec<u64>> {
+    loop_points(code.lo, code.hi, |pc| match code.instr(pc) {
+        Some(Instr::Branch(_, _, _, imm)) | Some(Instr::Jal(_, imm)) => {
+            Some(pc.wrapping_add(imm.signed() as u64))
+        }
+        _ => None,
+    })
+}
+
+pub(crate) fn loop_points(lo: u64, hi: u64, target: impl Fn(u64) -> Option<u64>) -> Vec<Vec<u64>> {
     let mut targets = Vec::new();
     let mut leaders = Vec::new();
-    let mut pc = code.lo;
-    while pc < code.hi {
-        let t = match code.instr(pc) {
-            Some(Instr::Branch(_, _, _, imm)) | Some(Instr::Jal(_, imm)) => {
-                Some(pc.wrapping_add(imm.signed() as u64))
-            }
-            _ => None,
-        };
-        if let Some(t) = t {
+    let contains = |p| (lo..hi).contains(&p);
+    for pc in (lo..hi).step_by(4) {
+        if let Some(t) = target(pc) {
             leaders.push(t);
             leaders.push(pc + 4);
-            if t <= pc && code.contains(t) {
+            if t <= pc && contains(t) {
                 targets.push((t, pc));
             }
         }
-        pc += 4;
     }
     let mut heads: Vec<u64> = targets.iter().map(|x| x.0).collect();
     heads.sort();
@@ -87,7 +89,7 @@ pub fn loops(code: &Code) -> Vec<Vec<u64>> {
             let mut ls: Vec<u64> = leaders
                 .iter()
                 .copied()
-                .filter(|&l| h < l && l <= last && code.contains(l))
+                .filter(|&l| h < l && l <= last && contains(l))
                 .collect();
             ls.sort();
             ls.dedup();
@@ -510,11 +512,23 @@ impl Affine {
 /// Features: the constant, the entry registers (except x0), then the variables.
 struct Feats {
     names: Vec<String>,
+    prefer_equal: bool,
     cols: Vec<Vec<u64>>, // per feature, its value in each sample
 }
 
 impl Feats {
     fn express(&self, y: &[u64]) -> Option<Affine> {
+        // With aligned SP/LR and partitioned input samples, elimination can
+        // select a large coefficient even for a column already in the basis.
+        if self.prefer_equal
+            && let Some(i) = self.cols.iter().position(|c| c == y)
+        {
+            return Some(if i == 0 {
+                Affine(vec![], 1)
+            } else {
+                Affine(vec![(self.names[i].clone(), 1)], 0)
+            });
+        }
         let rows: Vec<Vec<u64>> = (0..y.len())
             .map(|i| self.cols.iter().map(|c| c[i]).collect())
             .collect();
@@ -610,18 +624,44 @@ fn stride_rank(ss: &[Sample], col: &dyn Fn(&Sample) -> u64) -> u32 {
     best
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Registers {
+    pub names: &'static [&'static str; 32],
+    pub first: usize,
+    pub arg_start: usize,
+    pub prefer_equal: bool,
+}
+
+const RV64: Registers = Registers {
+    names: &ABI,
+    first: 1,
+    arg_start: 10,
+    prefer_equal: false,
+};
+
 pub fn invariant(ss: &[Sample], pl: u64, pr: u64, kl: usize, kr: usize, prefix: &str) -> CutInv {
+    fit(ss, (pl, pr), (kl, kr), prefix, RV64)
+}
+
+fn fit(
+    ss: &[Sample],
+    (pl, pr): (u64, u64),
+    (kl, kr): (usize, usize),
+    prefix: &str,
+    abi: Registers,
+) -> CutInv {
     let mut f = Feats {
         names: vec!["1".into()],
+        prefer_equal: abi.prefer_equal,
         cols: vec![vec![1; ss.len()]],
     };
-    for r in 1..32 {
-        f.names.push(ABI[r].into());
+    for r in abi.first..32 {
+        f.names.push(abi.names[r].into());
         f.cols.push(ss.iter().map(|s| s.e[r]).collect());
     }
     let mut vars = Vec::new();
     let mut regs_l = Vec::new();
-    let mut order: Vec<usize> = (1..32).collect();
+    let mut order: Vec<usize> = (abi.first..32).collect();
     order.sort_by_key(|&r| stride_rank(ss, &|s: &Sample| s.l[r]));
     let mut var_vals: Vec<(String, Vec<u64>)> = Vec::new();
     for &r in &order {
@@ -656,7 +696,7 @@ pub fn invariant(ss: &[Sample], pl: u64, pr: u64, kl: usize, kr: usize, prefix: 
         }
     }
     let mut regs_r = Vec::new();
-    for r in 1..32 {
+    for r in abi.first..32 {
         let y: Vec<u64> = ss.iter().map(|s| s.r[r]).collect();
         match f.express(&y) {
             Some(a) => regs_r.push((r, a)),
@@ -689,8 +729,13 @@ pub fn invariant(ss: &[Sample], pl: u64, pr: u64, kl: usize, kr: usize, prefix: 
     // candidate facts: comparisons of the variables with each other and the argument registers,
     // kept when true in every sample
     let mut facts = Vec::new();
-    let args: Vec<(String, Vec<u64>)> = (10..18)
-        .map(|r| (ABI[r].to_string(), ss.iter().map(|s| s.e[r]).collect()))
+    let args: Vec<(String, Vec<u64>)> = (abi.arg_start..abi.arg_start + 8)
+        .map(|r| {
+            (
+                abi.names[r].to_string(),
+                ss.iter().map(|s| s.e[r]).collect(),
+            )
+        })
         .collect();
     for (v, xs) in &var_vals {
         if xs.iter().all(|&x| x != 0) {
@@ -725,6 +770,10 @@ pub fn invariant(ss: &[Sample], pl: u64, pr: u64, kl: usize, kr: usize, prefix: 
 
 impl CutInv {
     pub fn text(&self) -> String {
+        self.text_for(RV64)
+    }
+
+    fn text_for(&self, abi: Registers) -> String {
         let mut s = format!("cut L 0x{:x} R 0x{:x}\n", self.pl, self.pr);
         if (self.kl, self.kr) != (1, 1) {
             s += &format!("  k {} {}\n", self.kl, self.kr);
@@ -734,9 +783,9 @@ impl CutInv {
         }
         for (side, regs) in [("L", &self.regs_l), ("R", &self.regs_r)] {
             for (r, a) in regs.iter() {
-                let same = a.1 == 0 && a.0.len() == 1 && a.0[0].0 == ABI[*r] && a.0[0].1 == 1;
-                if !same {
-                    s += &format!("  {side} {} = {}\n", ABI[*r], a.text());
+                let same = a.1 == 0 && a.0.len() == 1 && a.0[0].0 == abi.names[*r] && a.0[0].1 == 1;
+                if !same || *r == 0 {
+                    s += &format!("  {side} {} = {}\n", abi.names[*r], a.text());
                 }
             }
         }
@@ -837,12 +886,22 @@ pub fn infer(l: &Code, el: u64, r: &Code, er: u64, o: &Opts) -> (Vec<String>, Op
     } else {
         head
     };
+    (loop_candidates(&rs, &ll, &lr, &head, RV64), note)
+}
+
+pub(crate) fn loop_candidates(
+    rs: &[Run],
+    ll: &[Vec<u64>],
+    lr: &[Vec<u64>],
+    head: &str,
+    abi: Registers,
+) -> Vec<String> {
     let mut out = Vec::new();
     // one cut per loop pair; choices: the heads first, then other points of the bodies
     for (kl, kr) in [(1, 1), (2, 1), (1, 2)] {
         let mut choices: Vec<Vec<(u64, u64)>> =
-            vec![ll.iter().zip(&lr).map(|(a, b)| (a[0], b[0])).collect()];
-        for (i, (a, b)) in ll.iter().zip(&lr).enumerate() {
+            vec![ll.iter().zip(lr).map(|(a, b)| (a[0], b[0])).collect()];
+        for (i, (a, b)) in ll.iter().zip(lr).enumerate() {
             for &x in a {
                 for &y in b {
                     if (x, y) != (a[0], b[0]) {
@@ -854,10 +913,10 @@ pub fn infer(l: &Code, el: u64, r: &Code, er: u64, o: &Opts) -> (Vec<String>, Op
             }
         }
         for choice in choices {
-            let mut text = head.clone();
+            let mut text = head.to_owned();
             let mut ok = true;
             for (i, &(pl, pr)) in choice.iter().enumerate() {
-                match pair(&rs, pl, pr, kl, kr) {
+                match pair(rs, pl, pr, kl, kr) {
                     Some(ss) => {
                         let prefix = if choice.len() > 1 {
                             format!("v{}_", i + 1)
@@ -865,7 +924,7 @@ pub fn infer(l: &Code, el: u64, r: &Code, er: u64, o: &Opts) -> (Vec<String>, Op
                             "v".into()
                         };
                         text += "\n";
-                        text += &invariant(&ss, pl, pr, kl, kr, &prefix).text();
+                        text += &fit(&ss, (pl, pr), (kl, kr), &prefix, abi).text_for(abi);
                     }
                     None => {
                         ok = false;
@@ -877,9 +936,9 @@ pub fn infer(l: &Code, el: u64, r: &Code, er: u64, o: &Opts) -> (Vec<String>, Op
                 out.push(text);
             }
             if out.len() >= 6 {
-                return (out, note);
+                return out;
             }
         }
     }
-    (out, note)
+    out
 }

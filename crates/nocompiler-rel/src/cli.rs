@@ -712,9 +712,10 @@ impl ProveArgs {
         o.bv = self.bv;
         o.cert = self.cert;
         o.prove = self.prove;
-        o.infer = match self.infer.unwrap_or(Inference::Rust) {
-            Inference::Rust => "rust",
-            Inference::Lean => "lean",
+        o.infer = match self.infer {
+            None => "",
+            Some(Inference::Rust) => "rust",
+            Some(Inference::Lean) => "lean",
         }
         .into();
         o.paths = self.paths;
@@ -774,7 +775,7 @@ impl ProveArgs {
                 BAD_INPUT,
             ),
             [Ok(target), Ok(_)] => {
-                let (mut report, code) = match validate_prove_inputs(&o, target, self.infer) {
+                let (mut report, code) = match validate_prove_inputs(&o, target) {
                     Ok(()) => prove::prove(&o).unwrap_or_else(|error| {
                         (Map::from_iter([("error".into(), json!(error))]), 6)
                     }),
@@ -797,11 +798,7 @@ impl ProveArgs {
     }
 }
 
-fn validate_prove_inputs(
-    o: &prove::Opts,
-    target: Target,
-    inference: Option<Inference>,
-) -> Result<(), String> {
+fn validate_prove_inputs(o: &prove::Opts, target: Target) -> Result<(), String> {
     if target == Target::Aarch64 {
         let unsupported = [
             (o.bv, "--bv"),
@@ -811,7 +808,6 @@ fn validate_prove_inputs(
             (o.paths, "--paths"),
             (o.no_sty, "--no-sty"),
             (o.no_cap, "--no-cap"),
-            (matches!(inference, Some(Inference::Rust)), "--infer rust"),
         ];
         if let Some((_, flag)) = unsupported.into_iter().find(|(specified, _)| *specified) {
             return Err(format!("{flag} is unavailable for AArch64"));
