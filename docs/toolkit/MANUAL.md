@@ -20,7 +20,7 @@ Existing top-level spellings such as `nocompiler info` are accepted. Exit codes 
 ## Installing
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/h5i-dev/NoCompiler/main/install.sh | sh
+curl -fsSL https://nocompiler.dev/install.sh | sh
 cargo install --git https://github.com/h5i-dev/NoCompiler nocompiler-cli    # or from source
 ```
 

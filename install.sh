@@ -2,7 +2,7 @@
 # Install nocompiler from a GitHub release: the binary, and the Lean project
 # its proofs are checked against, already built.
 #
-#   curl -fsSL https://raw.githubusercontent.com/h5i-dev/NoCompiler/main/install.sh | sh
+#   curl -fsSL https://nocompiler.dev/install.sh | sh
 #
 # Options go after `sh -s --` when piped:  ... | sh -s -- --help
 set -eu

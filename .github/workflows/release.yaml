@@ -278,7 +278,7 @@ jobs:
             echo "| --- | --- |"
             while read -r sum file; do echo "| \`$file\` | \`$sum\` |"; done < dist/SHA256SUMS
             echo
-            echo "Install with \`curl -fsSL https://raw.githubusercontent.com/$repo/main/install.sh | sh\`:"
+            echo "Install with \`curl -fsSL https://nocompiler.dev/install.sh | sh\`:"
             echo "the binary, and \`nocompiler-lean-*\` (the Lean project, built) for the Lean-backed commands."
             echo
             echo "The Linux archives are static musl binaries: no dynamic loader,"

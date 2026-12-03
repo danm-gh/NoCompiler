@@ -50,14 +50,14 @@ sum:
 Quick install (CLI and prebuilt Lean project):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/h5i-dev/NoCompiler/main/install.sh | sh
+curl -fsSL https://nocompiler.dev/install.sh | sh
 ```
 
 Via Cargo:
 
 ```sh
 cargo install nocompiler-cli
-curl -fsSL https://raw.githubusercontent.com/h5i-dev/NoCompiler/main/install.sh | sh -s -- --lean-only
+curl -fsSL https://nocompiler.dev/install.sh | sh -s -- --lean-only
 ```
 
 From source:
