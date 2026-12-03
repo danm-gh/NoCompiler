@@ -34,17 +34,17 @@ It prints one line per function (`checked`, or `REJECTED` with the rule and the 
 the `prove:` line. Without `--prove` it stops after the type check, which takes seconds.
 Exit code 0 means every selected function was checked (proved, with `--prove`).
 
-`/tmp/buffer_ops` then holds:
+`/tmp/buffer_ops/current` then holds:
 
-- `verified.elf`: the linked binary the result is about (its SHA-256 is in the report);
+- `linked.elf`: the linked binary the result is about (its SHA-256 is in the report);
 - `annotated.s`: the annotated assembly the checker read
-  (`nocompiler safe check annotated.s --image verified.elf` checks it again);
+  (`nocompiler safe check annotated.s --image linked.elf` checks it again);
 - `report.json`: the verdict and the reason for each function;
 - `entry-contracts.json`: the entry contract generated for each function.
 
 ## What a result means
 
-A proof covers the compiled function in `verified.elf` under its entry contract, which states
+A proof covers the compiled function in `linked.elf` under its entry contract, which states
 what the caller must provide (for example the bytes a pointer may access). For a public
 function, read `entry-contracts.json`, and pass it back with `--entry-contracts FILE` on later
 runs: the command then fails if the generated contract changes.

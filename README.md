@@ -84,7 +84,7 @@ export PATH="$PWD/target/release:$PATH"
 ```sh
 ########## From Source Code (RV64) ######################
 # Source → verified RV64 binary. Needs clang (C/C++) or nightly-2026-09-17 (Rust,
-# see examples/rust-typed/README.md). Writes out/verified.elf, out/annotated.s, out/report.json.
+# see examples/rust-typed/README.md). Writes out/current/linked.elf, out/current/annotated.s, out/current/report.json.
 nocompiler compile examples/sum.c --function sum -o out/
 nocompiler compile --manifest-path examples/rust-typed/fixtures/word_ops/Cargo.toml \
     --bin word_ops --function word_ops::read_word -o out/ --prove

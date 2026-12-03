@@ -16,7 +16,7 @@ check_result() {
         $f.status == "proved" and
         .inferred_raw_pointer_requirements[$f.name].a0.bytes == $bytes and
         (.chc_pruned_edges[$f.name] // 0) == $removed
-    ' "$3/report.json"
+    ' "$3/current/report.json"
 }
 check_result 65 0 "$artifacts/default"
 check_result 1 1 "$artifacts/refined"
@@ -30,4 +30,4 @@ chmod +x "$artifacts/wrong-solver"
 status=0
 "${check[@]}" --chc-solver "$artifacts/wrong-solver" --artifacts "$artifacts/invalid" || status=$?
 test "$status" -eq 1
-jq -e '.functions["buffer_ops::horn_branch_read"].error.rule == "mem-bounds"'     "$artifacts/invalid/report.json"
+jq -e '.functions["buffer_ops::horn_branch_read"].error.rule == "mem-bounds"'     "$artifacts/invalid/current/report.json"

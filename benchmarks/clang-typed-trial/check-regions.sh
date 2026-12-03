@@ -21,15 +21,15 @@ CPP
 "$driver" compile --prove --source "$artifacts/arrays.cpp" --no-source-trace \
     --function lookup --function clear --artifacts "$artifacts/guarded"
 jq -e '.functions.lookup.status == "proved" and .functions.clear.status == "proved"' \
-    "$artifacts/guarded/report.json"
+    "$artifacts/guarded/current/report.json"
 jq -e '
     (.functions.lookup.llvm_pointer_regions["0"] == {bytes:64,alignment:8,read_only:true})
     and (.functions.clear.llvm_pointer_regions["0"] == {bytes:64,alignment:8,read_only:false})
-' "$artifacts/guarded/contracts.json"
+' "$artifacts/guarded/current/contracts.json"
 
 status=0
 "$driver" compile --prove --source "$artifacts/arrays.cpp" --no-source-trace \
     --function unchecked --artifacts "$artifacts/unguarded" || status=$?
 test "$status" -eq 1
 jq -e '.functions.unchecked.status == "rejected" and .functions.unchecked.error.rule == "mem-bounds"' \
-    "$artifacts/unguarded/report.json"
+    "$artifacts/unguarded/current/report.json"

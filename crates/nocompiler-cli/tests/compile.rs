@@ -57,7 +57,7 @@ fn compile_help_documents_the_output_directory() {
     let help = String::from_utf8_lossy(&out.stdout);
     for item in [
         "nocompiler compile",
-        "verified.elf",
+        "linked.elf",
         "annotated.s",
         "report.json",
         "Proof.lean",

@@ -117,13 +117,13 @@ fn measure(run: &Run, root: &Path, base: &Path, checker: &Path, args: &Args) -> 
         command.args(["--function", &target.function]);
     }
     let status = command.status()?.code();
-    let report = match fs::read(dir.join("report.json")) {
+    let report = match fs::read(dir.join("current/report.json")) {
         Ok(data) => serde_json::from_slice::<Value>(&data)?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Value::Null,
         Err(error) => return Err(error.into()),
     };
     let elapsed_ms = elapsed.elapsed().as_millis();
-    let built = dir.join("verified.elf").is_file();
+    let built = dir.join("current/linked.elf").is_file();
     let missing = match status {
         Some(124 | 137) => "timeout",
         _ if !built && fs::read_to_string(log_path)?.contains("Cargo build exit status") => {

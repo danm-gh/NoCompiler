@@ -28,7 +28,7 @@ import sys
 
 directory = Path(sys.argv[1])
 positive = directory / "positive"
-report = json.loads((positive / "report.json").read_text())
+report = json.loads((positive / "current/report.json").read_text())
 assert len(report["functions"]) == 7
 inferred = report["inferred_raw_pointer_requirements"]
 assert len(inferred) == 3
@@ -36,12 +36,12 @@ assert {
     (region["a0"]["bytes"], region["a0"]["alignment"], region["a0"]["access"])
     for region in inferred.values()
 } == {(16, 8, "ro"), (8, 8, "rw"), (24, 8, "ro")}
-assembly = (positive / "annotated.s").read_text()
+assembly = (positive / "current/annotated.s").read_text()
 assert "#: join [prefix" in assembly and "#: inv [" in assembly
-contracts = (positive / "contracts.s").read_text().splitlines()
+contracts = (positive / "current/contracts.s").read_text().splitlines()
 assert any("read_pair_stack" in line and "addr [" in line for line in contracts)
 
-negative = json.loads((directory / "negative/report.json").read_text())["functions"]
+negative = json.loads((directory / "negative/current/report.json").read_text())["functions"]
 assert negative["buffer_ops::read_pair_raw"]["status"] == "proved"
 assert negative["buffer_ops::read_pair_short"]["error"]["rule"] == "call-cap"
 PY
@@ -49,6 +49,6 @@ PY
 nocompiler compile --prove "${buffer[@]}" --function buffer_ops::read_through_join_copy \
     --artifacts "$artifacts/copy-join"
 jq -e '.functions["buffer_ops::read_through_join_copy"].status == "proved"' \
-    "$artifacts/copy-join/report.json"
-rg -A1 '#: join \[offset[0-9]+_[0-9]+\].*8\*offset' "$artifacts/copy-join/annotated.s" |
+    "$artifacts/copy-join/current/report.json"
+rg -A1 '#: join \[offset[0-9]+_[0-9]+\].*8\*offset' "$artifacts/copy-join/current/annotated.s" |
     rg -q '^\s+mv\s'

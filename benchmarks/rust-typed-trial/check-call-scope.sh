@@ -15,4 +15,4 @@ jq -e '
     (.static_call_scope["buffer_ops::reset_and_read"].selected_bodies | length == 2 and
         any(.[]; endswith("clear"))) and
     (.static_call_scope["buffer_ops::reset_and_read"].unresolved_indirect_sites | length == 0)
-' "$artifacts/check/report.json"
+' "$artifacts/check/current/report.json"

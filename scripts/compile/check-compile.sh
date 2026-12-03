@@ -49,55 +49,115 @@ echo "== C: one checked, one rejected, one not found; exit 1"
 out=$tmp/c
 expect 1 "$nc" compile "$tmp/src/t.c" --function last --function too_small --function nosuch -o "$out"
 has '^last: checked \([0-9]+ queries'
-has "^too_small: REJECTED $out/annotated.s:[0-9]+: \[mem-bounds\]"
+has "^too_small: REJECTED $out/runs/run-[^/]+/annotated.s:[0-9]+: \[mem-bounds\]"
 has '^nosuch: not checked \[unsupported\]'
 if grep -q '^prove:' "$tmp/out.txt"; then echo "FAIL: a proof ran without --prove"; exit 1; fi
-err_has "^Artifacts: $out$"
-for file in verified.elf annotated.s report.json contracts.s ledger.json; do test -s "$out/$file"; done
-test ! -e "$out/Proof.lean"
+err_has "^Artifacts: $out/runs/run-[^/]+$"
+for file in linked.elf annotated.s report.json contracts.s ledger.json; do test -s "$out/current/$file"; done
+test ! -e "$out/current/Proof.lean"
 jq -e '.kernel_proof_requested == false and .frontend == "clang" and
     .functions.last.status == "checked" and (.functions.last | has("failure") | not) and
     .functions.too_small.status == "rejected" and .functions.too_small.error.rule == "mem-bounds" and
-    .functions.nosuch.status == "unsupported"' "$out/report.json"
-grep -E '^(last|too_small):' "$tmp/out.txt" | sed 's/(.*µs)//' > "$tmp/compile-lines.txt"
+    .functions.nosuch.status == "unsupported"' "$out/current/report.json"
+grep -E '^(last|too_small):' "$tmp/out.txt" | sed -E 's| (.*)/annotated.s:| annotated.s:|; s/\(.*µs\)//' > "$tmp/compile-lines.txt"
 
 echo "== the emitted assembly checks again with safe check"
-expect 1 "$nc" safe check "$out/annotated.s" --image "$out/verified.elf"
-grep -E '^(last|too_small):' "$tmp/out.txt" | sed 's/(.*µs)//' | diff "$tmp/compile-lines.txt" -
+expect 1 "$nc" safe check "$out/current/annotated.s" --image "$out/current/linked.elf"
+grep -E '^(last|too_small):' "$tmp/out.txt" | sed -E 's| (.*)/annotated.s:| annotated.s:|; s/\(.*µs\)//' | diff "$tmp/compile-lines.txt" -
 out=$tmp/c-last
 expect 0 "$nc" compile "$tmp/src/t.c" --function last -o "$out"
-expect 0 "$nc" safe check "$out/annotated.s" --image "$out/verified.elf"
+expect 0 "$nc" safe check "$out/current/annotated.s" --image "$out/current/linked.elf"
 has '^last: checked'
-expect 0 "$nc" safe check "$out/annotated.s"
+expect 0 "$nc" safe check "$out/current/annotated.s"
 has '^last: checked'
 
-echo "== -o: a directory this command wrote is replaced, any other is refused"
-touch "$out/stale"
-expect 0 "$nc" compile "$tmp/src/t.c" --function last --artifacts "$out"
-test ! -e "$out/stale" && test -s "$out/report.json"
+echo "== -o: preserve reviewed contracts and the previous result on build failure"
+cp "$out/current/entry-contracts.json" "$out/reviewed.json"
+expect 0 "$nc" compile "$tmp/src/t.c" --function last --artifacts "$out" --entry-contracts "$out/reviewed.json"
+test -s "$out/reviewed.json"
+cp "$out/current/report.json" "$tmp/previous-report.json"
+expect 3 "$nc" compile "$tmp/src/broken.c" --function broken -o "$out"
+cmp "$tmp/previous-report.json" "$out/current/report.json"
+test -s "$out/current/linked.elf"
+
+printf '#!/bin/sh\nexit 2\n' > "$tmp/crash-checker"
+chmod +x "$tmp/crash-checker"
+expect 3 "$nc" compile "$tmp/src/t.c" --function last --checker "$tmp/crash-checker" -o "$out"
+err_has 'without a usable ledger'
+cmp "$tmp/previous-report.json" "$out/current/report.json"
+
+echo "== occupied current path fails before compilation"
+mkdir "$tmp/occupied"
+echo keep > "$tmp/occupied/current"
+expect 3 "$nc" compile "$tmp/src/broken.c" --function broken -o "$tmp/occupied"
+err_has 'conflicts with the output link'
+test "$(cat "$tmp/occupied/current")" = keep
+
+echo "== concurrent runs publish complete, independently retained generations"
+out=$tmp/concurrent
+"$nc" compile "$tmp/src/t.c" --function last -o "$out" > "$tmp/parallel-a.log" 2>&1 &
+first_pid=$!
+"$nc" compile "$tmp/src/t.cpp" --function head -o "$out" > "$tmp/parallel-b.log" 2>&1 &
+second_pid=$!
+wait "$first_pid"
+wait "$second_pid"
+for log in "$tmp/parallel-a.log" "$tmp/parallel-b.log"; do
+    generation=$(sed -n 's/^Artifacts: //p' "$log")
+    test -s "$generation/annotated.s"
+    test "$(jq -r .elf_sha256 "$generation/report.json")" = "$(sha256sum "$generation/linked.elf" | cut -d' ' -f1)"
+done
+test "$(jq -r .elf_sha256 "$out/current/report.json")" = "$(sha256sum "$out/current/linked.elf" | cut -d' ' -f1)"
+
 mkdir "$tmp/mine" && echo keep > "$tmp/mine/notes.txt"
-expect 2 "$nc" compile "$tmp/src/t.c" --function last -o "$tmp/mine"
-err_has 'not written by `nocompiler compile`'
+expect 0 "$nc" compile "$tmp/src/t.c" --function last -o "$tmp/mine"
 test "$(cat "$tmp/mine/notes.txt")" = keep
 
 echo "== default output directory: nocompiler-out/ next to the source"
 (cd "$tmp" && expect 0 "$nc" compile src/t.c --function last)
-test -s "$tmp/src/nocompiler-out/report.json" && test -s "$tmp/src/nocompiler-out/verified.elf"
+test -s "$tmp/src/nocompiler-out/current/report.json" && test -s "$tmp/src/nocompiler-out/current/linked.elf"
 
 echo "== C++"
 out=$tmp/cpp
 expect 0 "$nc" compile "$tmp/src/t.cpp" --function head --function _Z5twicem -o "$out"
 has '^head: checked' && has '^_Z5twicem: checked'
-jq -e '.functions.head.status == "checked" and .functions._Z5twicem.status == "checked"' "$out/report.json"
+jq -e '.functions.head.status == "checked" and .functions._Z5twicem.status == "checked"' "$out/current/report.json"
 
 echo "== Rust (Cargo): verdicts under the requested paths"
 out=$tmp/rust
 expect 0 "$nc" compile "${word_ops[@]}" -o "$out"
 has '^word_ops::write_first: checked' && has '^word_ops::read_word: checked'
-jq -e '.frontend == "rust" and ([.functions[].status] == ["checked", "checked"])' "$out/report.json"
-for file in verified.elf annotated.s report.json; do test -s "$out/$file"; done
-expect 0 "$nc" safe check "$out/annotated.s" --image "$out/verified.elf"
+jq -e '.frontend == "rust" and ([.functions[].status] == ["checked", "checked"])' "$out/current/report.json"
+for file in linked.elf annotated.s report.json; do test -s "$out/current/$file"; done
+expect 0 "$nc" safe check "$out/current/annotated.s" --image "$out/current/linked.elf"
 has 'write_first: checked' && has 'read_word: checked'
+
+echo "== checker retry dies after the first attempt writes a ledger"
+out=$tmp/retry
+cast_args=(--manifest-path "$root/benchmarks/rust/probes/Cargo.toml" --bin rust100_probe
+    --function rust100_probe::cast_u32 --locked --llvm-hints -o "$out")
+expect 0 "$nc" compile "${cast_args[@]}"
+before=$(readlink "$out/current")
+cat > "$tmp/retry-checker" <<'SH'
+#!/bin/sh
+set -eu
+for arg; do ledger=$arg; done
+if test -f "$RETRY_LEDGER"; then
+    first=$(cat "$RETRY_LEDGER")
+    test "$first" != "$ledger"
+    test ! -e "$first"
+    printf 'second attempt reached\n' >&2
+    kill -KILL "$$"
+fi
+printf '%s\n' "$ledger" > "$RETRY_LEDGER"
+jq -n --arg name "$RETRY_SYMBOL" '{global_errors: [], functions: [{name: $name, status: "rejected", error: {rule: "ret-out"}}]}' > "$ledger"
+exit 1
+SH
+chmod +x "$tmp/retry-checker"
+RETRY_SYMBOL=$(jq -er '.functions["rust100_probe::cast_u32"].name' "$out/current/report.json")
+export RETRY_SYMBOL RETRY_LEDGER="$tmp/first-ledger"
+expect 3 "$nc" compile "${cast_args[@]}" --checker "$tmp/retry-checker"
+err_has 'second attempt reached'
+test "$(readlink "$out/current")" = "$before"
 
 echo "== usage errors exit 2, bad input exits 3"
 expect 2 "$nc" compile --function f
@@ -125,12 +185,18 @@ echo "== --prove: the Lean record and the proof module"
 out=$tmp/prove
 expect 0 "$nc" compile "$tmp/src/t.c" --function last -o "$out" --prove
 has '^last: checked' && has '^prove: prog_meets'
-test -s "$out/Proof.lean" && test -s "$out/Proof.lean.certs.lean"
-jq -e '.kernel_proof_requested == true and .functions.last.status == "proved"' "$out/report.json"
+test -s "$out/current/Proof.lean" && test -s "$out/current/Proof.lean.certs.lean"
+jq -e '.kernel_proof_requested == true and .functions.last.status == "proved"' "$out/current/report.json"
+
+proved_generation=$(sed -n 's/^Artifacts: //p' "$tmp/err.txt")
+expect 0 "$nc" compile "$tmp/src/t.c" --function last -o "$out"
+test ! -e "$out/current/Proof.lean"
+test -s "$proved_generation/Proof.lean"
+test "$(jq -r '.functions.last.evidence.lean_module' "$proved_generation/report.json")" = "$proved_generation/Proof.lean.certs.lean"
 
 echo "== --prove on a Cargo project"
 expect 0 "$nc" compile "${word_ops[@]}" -o "$tmp/rust-prove" --prove
 has '^word_ops::write_first: checked' && has '^word_ops::read_word: checked' && has '^prove: '
-jq -e '[.functions[].status] == ["proved", "proved"]' "$tmp/rust-prove/report.json"
+jq -e '[.functions[].status] == ["proved", "proved"]' "$tmp/rust-prove/current/report.json"
 
 echo "check-compile: all passed"

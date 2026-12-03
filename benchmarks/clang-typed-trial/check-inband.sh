@@ -62,8 +62,8 @@ test "$status" -eq 1
 jq -e '.functions.at.status == "proved" and .functions.get.status == "proved" and
     .functions.get_checked.status == "proved" and
     .functions.get_unchecked.status == "rejected" and
-    .functions.get_unchecked.error.rule == "mem-bounds"' "$artifacts/blob/report.json"
+    .functions.get_unchecked.error.rule == "mem-bounds"' "$artifacts/blob/current/report.json"
 jq -e '.functions.get.provenance["0"] == "source-annotation" and
-    .functions.get_checked.provenance["0"] == "source-annotation"' "$artifacts/blob/contracts.json"
+    .functions.get_checked.provenance["0"] == "source-annotation"' "$artifacts/blob/current/contracts.json"
 jq -e '(.get | test("bytes\\[16\\] ro \\{4: u8")) and (.get_checked | test("bytes\\[x1\\] ro"))' \
-    "$artifacts/blob/entry-contracts.json"
+    "$artifacts/blob/current/entry-contracts.json"

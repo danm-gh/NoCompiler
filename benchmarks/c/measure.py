@@ -27,7 +27,7 @@ def main():
         started = time.time()
         log = open(out + ".log", "w")
         status = subprocess.call(command, stdout=log, stderr=subprocess.STDOUT)
-        report_path = os.path.join(out, "report.json")
+        report_path = os.path.join(out, "current", "report.json")
         report = json.load(open(report_path)) if os.path.exists(report_path) else {"functions": {}}
         targets = []
         for name in run["targets"]:

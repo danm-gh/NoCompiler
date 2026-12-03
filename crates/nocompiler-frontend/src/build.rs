@@ -247,7 +247,7 @@ pub fn compile(
         &dir.join("cargo-build.json"),
         &json!({"artifacts": artifacts}),
     )?;
-    let image = dir.join("verified.elf");
+    let image = dir.join("linked.elf");
     fs::copy(path, &image)?;
     let llvm_hints = if args.llvm_hints {
         crate::llvm::capture(&sysroot, &llvm_bin, &llvm_ir, dir)?

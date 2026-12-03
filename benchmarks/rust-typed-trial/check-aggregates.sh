@@ -41,19 +41,19 @@ import sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
-contracts = (root / "collections/contracts.s").read_text().splitlines()
-collection_report = json.loads((root / "collections/report.json").read_text())
+contracts = (root / "collections/current/contracts.s").read_text().splitlines()
+collection_report = json.loads((root / "collections/current/report.json").read_text())
 assert len(collection_report["functions"]) == 6
 assert any("heapless::vec::VecInner" in callee and callee.endswith("::push")
            for callee in collection_report["mir_direct_callees"]["heapless_probe::append"])
 assert any("bytes[40]" in line and "<= 4" in line for line in contracts)
 assert any("bytes[72]" in line and "<= 8" in line and "_after" in line for line in contracts)
-scan = json.loads((root / "scan/report.json").read_text())
+scan = json.loads((root / "scan/current/report.json").read_text())
 spilled = scan["functions"]["buffer_ops::read_spilled"]
 assert scan["inferred_raw_pointer_requirements"][spilled["name"]]["a0"]["bytes"] == 16
-heap = json.loads((root / "heap/report.json").read_text())["functions"]
+heap = json.loads((root / "heap/current/report.json").read_text())["functions"]
 assert len(heap) == 3 and all(result["status"] == "proved_assuming" for result in heap.values())
-negative = json.loads((root / "negative/report.json").read_text())["functions"]
+negative = json.loads((root / "negative/current/report.json").read_text())["functions"]
 for name, rule in (
     ("use_after_release", "mem-bounds"),
     ("use_after_resize", "mem-bounds"),

@@ -29,6 +29,6 @@ status=0
 test "$status" -eq 1
 jq -e '(.functions | map(select(.name == "present"))[0].status == "proved") and
     (.functions | map(select(.name == "first"))[0].error.rule == "call-sig")' \
-    "$artifacts/out/report.json"
+    "$artifacts/out/current/report.json"
 jq -e 'any(.dependency_callees[]; .symbol == "at" and .status == "proved") and
-    (.dependency_callees_unsupported.make | test("ABI attribute"))' "$artifacts/out/report.json"
+    (.dependency_callees_unsupported.make | test("ABI attribute"))' "$artifacts/out/current/report.json"

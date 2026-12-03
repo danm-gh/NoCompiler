@@ -104,10 +104,10 @@ rust_status=0
     --artifacts "$artifacts/rust" || rust_status=$?
 
 jq -n \
-    --slurpfile clang "$artifacts/clang/report.json" \
-    --slurpfile rust "$artifacts/rust/report.json" \
-    --slurpfile clang_contracts "$artifacts/clang/entry-contracts.json" \
-    --slurpfile rust_contracts "$artifacts/rust/entry-contracts.json" '
+    --slurpfile clang "$artifacts/clang/current/report.json" \
+    --slurpfile rust "$artifacts/rust/current/report.json" \
+    --slurpfile clang_contracts "$artifacts/clang/current/entry-contracts.json" \
+    --slurpfile rust_contracts "$artifacts/rust/current/entry-contracts.json" '
     def result($entry; $contract):
         {status: $entry.status, reason: ($entry.error.rule // $entry.reason), contract: $contract};
     [("sum", "fill", "copy", "decode") as $name | ("loop_parity::" + $name) as $path |
@@ -126,12 +126,12 @@ jq -e '
     .functions.copy.llvm_loop_regions == {
         "0": {count_argument: 2, extra: 0, stride: 8, alignment: 8, write: true},
         "1": {count_argument: 2, extra: 0, stride: 8, alignment: 8, write: false}
-    } and .functions.decode.llvm_loop_regions["0"].stride == 1'     "$artifacts/clang/contracts.json"
+    } and .functions.decode.llvm_loop_regions["0"].stride == 1'     "$artifacts/clang/current/contracts.json"
 
 status=0
 "$driver" compile --prove --source "$artifacts/loops.c" --no-source-trace --function unchecked \
     --artifacts "$artifacts/unchecked" || status=$?
 test "$status" -eq 1
-jq -e '.functions.unchecked.error.rule == "mem-bounds"' "$artifacts/unchecked/report.json"
+jq -e '.functions.unchecked.error.rule == "mem-bounds"' "$artifacts/unchecked/current/report.json"
 jq -e '.functions.unchecked.llvm_loop_regions["0"].count_argument == 1' \
-    "$artifacts/unchecked/contracts.json"
+    "$artifacts/unchecked/current/contracts.json"

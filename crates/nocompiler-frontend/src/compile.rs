@@ -34,10 +34,10 @@ Input:
                                 a binary of a Cargo project (Rust)
 
 Output directory (-o DIR; default: nocompiler-out/ next to the first source file or the
-Cargo.toml):
-  verified.elf          the linked RV64 ELF the checker read
+Cargo.toml). The files below are in DIR/current/:
+  linked.elf          the linked RV64 ELF the checker read
   annotated.s           the annotated assembly the checker read;
-                        `nocompiler safe check DIR/annotated.s --image DIR/verified.elf`
+                        `nocompiler safe check DIR/current/annotated.s --image DIR/current/linked.elf`
                         checks it again
   report.json           per-function results, assumptions and the build record
   contracts.s, contracts.json, entry-contracts.json
@@ -45,8 +45,9 @@ Cargo.toml):
   ledger.json           the checker's ledger
   Proof.lean, Proof.lean.certs.lean
                         with --prove: the Lean record and the proof module
-and the compiler's intermediate files (clang.ll, clang.s, rustc.s, Cargo's target/, ...).
-An existing DIR must be empty or an earlier output of this command; its contents are replaced.
+Each completed run is retained in DIR/runs/. DIR/current points to the latest published
+run. Pin the path printed as Artifacts when consuming multiple files concurrently.
+Build failures and checker crashes preserve the previous current generation.
 
 Stdout: the per-function lines of `nocompiler safe check` (a Rust function under the path
 given to --function), then `NAME: not checked [STATUS] (REASON)` for each requested function
@@ -171,49 +172,69 @@ pub fn input_kind(sources: &[PathBuf], bin: bool, manifest: bool) -> Result<Kind
     }
 }
 
-/// Marks a directory this command wrote, so that a later run may replace its contents.
-const MARKER: &str = ".nocompiler-compile";
+const RUNS: &str = "runs";
+const CURRENT: &str = "current";
 
-/// Create DIR, or empty it if an earlier run wrote it. Anything else is left alone.
-pub fn prepare_output(dir: &Path) -> Result<PathBuf, (u8, String)> {
-    let bad = |error: std::io::Error| (exit::BAD_INPUT, format!("{}: {error}", dir.display()));
-    if dir.exists() {
-        if !dir.is_dir() {
-            return Err((
-                exit::USAGE,
-                format!("{}: exists and is not a directory", dir.display()),
-            ));
-        }
-        let entries: Vec<_> = fs::read_dir(dir)
-            .map_err(bad)?
-            .collect::<Result<_, _>>()
-            .map_err(bad)?;
-        if !entries.is_empty() && !dir.join(MARKER).is_file() {
-            return Err((
-                exit::USAGE,
-                format!(
-                    "{}: not empty and not written by `nocompiler compile`; choose another -o DIR",
-                    dir.display()
-                ),
-            ));
-        }
-        for entry in entries {
-            let path = entry.path();
-            if entry.file_type().map_err(bad)?.is_dir() {
-                fs::remove_dir_all(&path).map_err(bad)?;
-            } else {
-                fs::remove_file(&path).map_err(bad)?;
+fn prepare_runs(dir: &Path) -> std::io::Result<PathBuf> {
+    let runs = dir.join(RUNS);
+    match fs::create_dir(&runs) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
+    }
+    if !fs::symlink_metadata(&runs)?.is_dir() {
+        return Err(std::io::Error::other(format!(
+            "{} must be a real directory",
+            runs.display()
+        )));
+    }
+    Ok(runs)
+}
+
+fn check_current(dir: &Path) -> std::io::Result<()> {
+    let current = dir.join(CURRENT);
+    match fs::read_link(&current) {
+        Ok(target) => {
+            if target.parent() == Some(Path::new(RUNS))
+                && target
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("run-"))
+                && fs::symlink_metadata(dir.join(&target)).is_ok_and(|info| info.is_dir())
+            {
+                return Ok(());
             }
         }
-    } else {
-        fs::create_dir_all(dir).map_err(bad)?;
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => {}
     }
-    fs::write(
-        dir.join(MARKER),
-        "Written by `nocompiler compile`; the next run into this directory replaces its contents.\n",
-    )
-    .map_err(bad)?;
-    dir.canonicalize().map_err(bad)
+    Err(std::io::Error::other(format!(
+        "{} conflicts with the output link; choose another -o directory",
+        current.display()
+    )))
+}
+
+fn prepare_publication(
+    stage: tempfile::TempDir,
+    dir: &Path,
+) -> std::io::Result<(tempfile::TempDir, PathBuf)> {
+    check_current(dir)?;
+    let pending = tempfile::tempdir_in(dir)?;
+    let link = pending.path().join(CURRENT);
+    let target = Path::new(RUNS).join(stage.path().file_name().expect("run directory name"));
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, &link)?;
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(target, &link)?;
+    // Keep the complete generation before publishing it. Readers can pin its path.
+    Ok((pending, stage.keep()))
+}
+
+fn publish(stage: tempfile::TempDir, dir: &Path) -> std::io::Result<PathBuf> {
+    let (pending, generation) = prepare_publication(stage, dir)?;
+    // All visible publication is a single atomic rename. No publisher lock is needed.
+    fs::rename(pending.path().join(CURRENT), dir.join(CURRENT))?;
+    Ok(generation)
 }
 
 /// `nocompiler compile ARGS`; `args` are the arguments after `compile`.
@@ -274,8 +295,15 @@ fn execute(args: Vec<OsString>) -> Result<u8, (u8, String)> {
             .unwrap_or_default()
             .join("nocompiler-out"),
     };
-    let dir = prepare_output(&dir)?;
-    eprintln!("Artifacts: {}", dir.display());
+    let bad = |error: std::io::Error| (exit::BAD_INPUT, error.to_string());
+    fs::create_dir_all(&dir).map_err(bad)?;
+    let dir = dir.canonicalize().map_err(bad)?;
+    check_current(&dir).map_err(bad)?;
+    let runs = prepare_runs(&dir).map_err(bad)?;
+    let stage = tempfile::Builder::new()
+        .prefix("run-")
+        .tempdir_in(runs)
+        .map_err(bad)?;
     let frontend = if kind == Kind::Rust {
         Frontend::Rust(cli.rust)
     } else {
@@ -283,9 +311,12 @@ fn execute(args: Vec<OsString>) -> Result<u8, (u8, String)> {
         Frontend::Clang(cli.clang)
     };
     let mode = Mode { prove: cli.prove };
-    match crate::run(&frontend, &cli.common, &dir, mode) {
-        Ok(0) => Ok(exit::OK),
-        Ok(1) => Ok(exit::FAILED),
+    match crate::run(&frontend, &cli.common, stage.path(), mode) {
+        Ok(code @ (exit::OK | exit::FAILED)) => {
+            let generation = publish(stage, &dir).map_err(bad)?;
+            eprintln!("Artifacts: {}", generation.display());
+            Ok(code)
+        }
         // The checker failed without a verdict.
         Ok(_) => Ok(exit::BAD_INPUT),
         Err(error) => Err((exit::BAD_INPUT, error.to_string())),
@@ -331,26 +362,124 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
-    fn output_directory_is_created_reused_or_refused() {
-        let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join("a/out");
-        let made = prepare_output(&dir).unwrap();
-        assert!(made.join(MARKER).is_file());
-        fs::write(dir.join("old.txt"), "stale").unwrap();
-        fs::create_dir(dir.join("target")).unwrap();
-        prepare_output(&dir).unwrap();
-        assert!(!dir.join("old.txt").exists() && !dir.join("target").exists());
-        let mine = root.path().join("mine");
-        fs::create_dir(&mine).unwrap();
-        fs::write(mine.join("keep.txt"), "user data").unwrap();
-        let (code, message) = prepare_output(&mine).unwrap_err();
-        assert_eq!(code, exit::USAGE);
-        assert!(message.contains("not written by"), "{message}");
-        assert!(mine.join("keep.txt").is_file());
-        let empty = root.path().join("empty");
-        fs::create_dir(&empty).unwrap();
-        prepare_output(&empty).unwrap();
+    fn output_switches_generations_and_preserves_inputs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let runs = prepare_runs(root).unwrap();
+        let make_run = || {
+            tempfile::Builder::new()
+                .prefix("run-")
+                .tempdir_in(&runs)
+                .unwrap()
+        };
+        let reviewed = root.join("reviewed.json");
+        fs::write(&reviewed, "reviewed").unwrap();
+        fs::write(root.join(".nocompiler-compile"), "legacy marker").unwrap();
+        fs::write(root.join("report.json"), "legacy report").unwrap();
+        let first = make_run();
+        fs::write(first.path().join("report.json"), "first").unwrap();
+        fs::create_dir(first.path().join("target")).unwrap();
+        fs::write(first.path().join("Proof.lean"), "edited proof").unwrap();
+        let first = publish(first, root).unwrap();
+        assert_eq!(
+            fs::canonicalize(root.join(CURRENT)).unwrap(),
+            first.canonicalize().unwrap()
+        );
+        assert!(root.join("current/target").is_dir());
+
+        let failed = make_run();
+        fs::write(failed.path().join("report.json"), "partial").unwrap();
+        drop(failed);
+        assert_eq!(
+            fs::read_to_string(root.join("current/report.json")).unwrap(),
+            "first"
+        );
+
+        let next = make_run();
+        fs::write(next.path().join("report.json"), "second").unwrap();
+        let next = publish(next, root).unwrap();
+        assert_eq!(
+            fs::canonicalize(root.join(CURRENT)).unwrap(),
+            next.canonicalize().unwrap()
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("current/report.json")).unwrap(),
+            "second"
+        );
+        assert_eq!(fs::read_to_string(reviewed).unwrap(), "reviewed");
+        assert_eq!(
+            fs::read_to_string(root.join("report.json")).unwrap(),
+            "legacy report"
+        );
+        assert_eq!(
+            fs::read_to_string(first.join("Proof.lean")).unwrap(),
+            "edited proof"
+        );
+        assert!(!root.join("current/Proof.lean").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn killed_publisher_preserves_current_and_allows_next_run() {
+        const CHILD_DIR: &str = "NOCOMPILER_TEST_PUBLICATION_DIR";
+        fn stage(dir: &Path, report: &str) -> tempfile::TempDir {
+            let stage = tempfile::Builder::new()
+                .prefix("run-")
+                .tempdir_in(prepare_runs(dir).unwrap())
+                .unwrap();
+            fs::write(stage.path().join("report.json"), report).unwrap();
+            stage
+        }
+        if let Some(dir) = std::env::var_os(CHILD_DIR) {
+            let dir = PathBuf::from(dir);
+            let _pending = prepare_publication(stage(&dir, "interrupted"), &dir).unwrap();
+            fs::write(dir.join("ready"), "").unwrap();
+            loop {
+                std::thread::park();
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let original = publish(stage(root, "original"), root).unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "compile::tests::killed_publisher_preserves_current_and_allows_next_run",
+            ])
+            .env(CHILD_DIR, root)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !root.join("ready").is_file() && std::time::Instant::now() < deadline {
+            assert!(child.try_wait().unwrap().is_none());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        child.kill().unwrap();
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(child.wait().unwrap().signal(), Some(9));
+        assert!(root.join("ready").is_file());
+        assert_eq!(
+            fs::canonicalize(root.join(CURRENT)).unwrap(),
+            original.canonicalize().unwrap()
+        );
+        let next = publish(stage(root, "next"), root).unwrap();
+        assert_eq!(
+            fs::canonicalize(root.join(CURRENT)).unwrap(),
+            next.canonicalize().unwrap()
+        );
+    }
+
+    #[test]
+    fn output_preflight_rejects_unmanaged_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(CURRENT), "user file").unwrap();
+        fs::write(dir.path().join(RUNS), "user file").unwrap();
+        assert!(check_current(dir.path()).is_err());
+        assert!(prepare_runs(dir.path()).is_err());
     }
 
     #[test]

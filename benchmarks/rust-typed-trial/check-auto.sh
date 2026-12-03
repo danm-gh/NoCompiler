@@ -32,13 +32,13 @@ from pathlib import Path
 import sys
 
 directory = Path(sys.argv[1])
-buffers = (directory / "buffers/contracts.s").read_text().splitlines()
+buffers = (directory / "buffers/current/contracts.s").read_text().splitlines()
 assert len(buffers) == 2
 assert "bytes[8*n0] ro where 8 | p0" in buffers[0]
 assert "bytes[1*n0] rw, p1 |-> bytes[1*n1] ro" in buffers[1]
 assert "x1 <" not in buffers[0] and "x2 <" not in buffers[1]
 
-report = json.loads((directory / "rejected/report.json").read_text())
+report = json.loads((directory / "rejected/current/report.json").read_text())
 unchecked = report["functions"]["buffer_ops::read_unchecked"]
 assert unchecked["status"] == "rejected"
 assert unchecked["error"]["rule"] == "mem-bounds"

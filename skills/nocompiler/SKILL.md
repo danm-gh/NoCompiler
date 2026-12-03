@@ -99,8 +99,8 @@ Use `nocompiler compile` for the supported source-to-RV64 pipeline:
 C++), `nocompiler compile --bin my_app --function my_app::foo -o out/` for a Cargo
 project. It builds the code, generates annotations from compiler and machine-code
 information and type-checks them against the final linked ELF; add `--prove` for the
-Lean kernel proof. The output directory holds `verified.elf`, the `annotated.s` the
-checker read (`nocompiler safe check out/annotated.s --image out/verified.elf` checks
+Lean kernel proof. The output directory’s `current/` holds `linked.elf`, the `annotated.s` the
+checker read (`nocompiler safe check out/current/annotated.s --image out/current/linked.elf` checks
 it again) and `report.json`. Follow the
 [Rust integration guide](../../examples/rust-typed/README.md) for the pinned
 toolchain, function selectors, and proof artifacts. Treat MIR and LLVM facts as

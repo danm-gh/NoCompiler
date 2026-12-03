@@ -76,7 +76,7 @@ def main():
             command.extend(["--function", name])
         with log.open("x") as output:
             subprocess.run(command, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT, check=False)
-        report_path = directory / "report.json"
+        report_path = directory / "current" / "report.json"
         report = json.loads(report_path.read_text()) if report_path.exists() else {}
         functions = report.get("functions", {})
         return [{"run": label, "category": category, "function": name,

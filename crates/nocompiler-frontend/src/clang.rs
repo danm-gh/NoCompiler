@@ -66,7 +66,7 @@ pub fn compile(args: &ClangArgs, debug: bool, dir: &Path) -> Result<build::Build
                 .arg(&ir),
         )?;
     }
-    let image = dir.join("verified.elf");
+    let image = dir.join("linked.elf");
     build::output(
         Command::new(llvm_bin.join("rust-lld"))
             .args(["-flavor", "gnu", "--no-relax", "-e", "0", "-o"])

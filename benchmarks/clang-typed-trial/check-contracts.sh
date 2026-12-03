@@ -30,12 +30,12 @@ test "$status" -eq 1
 jq -e '.functions.last.status == "proved" and .functions.vec_last.status == "proved" and
     .functions.vec_push.status == "proved" and
     .functions.too_small.status == "rejected" and .functions.too_small.error.rule == "mem-bounds"' \
-    "$artifacts/single/report.json"
-jq -e '.type_invariants["struct vec"].fields == {"len": "items"}' "$artifacts/single/report.json"
+    "$artifacts/single/current/report.json"
+jq -e '.type_invariants["struct vec"].fields == {"len": "items"}' "$artifacts/single/current/report.json"
 jq -e '.functions.last.provenance["0"] == "source-annotation" and
-    .functions.vec_last.provenance["0"] == "c-pointee-type"' "$artifacts/single/contracts.json"
+    .functions.vec_last.provenance["0"] == "c-pointee-type"' "$artifacts/single/current/contracts.json"
 jq -e '(.vec_last | test("bytes\\[72\\] ro")) and (.vec_push | test("bytes\\[72\\] rw"))' \
-    "$artifacts/single/entry-contracts.json"
+    "$artifacts/single/current/entry-contracts.json"
 
 # Two translation units and a C library object with an assumed contract.
 cat > "$artifacts/util.c" <<'C'
@@ -73,4 +73,4 @@ jq -e '.functions.sum_eight.status == "proved_assuming" and
     .functions.copy32.status == "proved_assuming" and
     (.functions.copy32.evidence.assumes | index("memcpy") != null) and
     any(.dependency_callees[]; .symbol == "sum_words" and .status == "proved_assuming")' \
-    "$artifacts/units/report.json"
+    "$artifacts/units/current/report.json"
