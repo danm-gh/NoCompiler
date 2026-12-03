@@ -71,7 +71,9 @@ See [the model and its assumptions](../isa/trust.md#rv64-partial-correctness).
   may use compiled Lean evaluation; check the theorem and its axioms for the trust basis.
 - `--sides` reports the linked images and labels only.
 - Memory cap per job: 4 GiB by default (`--mem` or `REL_MEM`).
-- Some malformed inputs and proof failures currently appear as `unknown`.
+- On AArch64, if the checker accepts but Lean does not establish the theorem,
+  `checker_verdict: accept` and `verdict: not-proved` distinguish the two stages.
+  `proof_failure` identifies the theorem stage and its failure reason.
 
 **`verify`**
 - Its own versioned JSON. It succeeds only when the kernel proves the replacement theorem; see

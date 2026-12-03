@@ -99,6 +99,8 @@ run reject pairs_O1.s:absdiff pairs_O1.s:clamp
 # (neon_scalar.s), and SDOT/UDOT (-march=armv8.2-a+dotprod, neon_dot.s) against both; the
 # output buffer misses the inputs where the scalar code stores before it has loaded them all
 cd neon || exit 2
+run accept ld1r.s:replicate ld1r.s:replicate_scalar --no-dag --outs ""
+run accept ld1r.s:store_s32 ld1r.s:store_w32 --no-dag --outs ""
 NSEP=(--pre "x0 <=u x0 + 32" --pre "x1 <=u x1 + 32" --pre "x2 <=u x2 + 32"
   --pre "x0 + 32 <=u x1 || x1 + 32 <=u x0" --pre "x0 + 32 <=u x2 || x2 + 32 <=u x0")
 for f in add4 mla4; do

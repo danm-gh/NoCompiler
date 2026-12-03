@@ -834,6 +834,36 @@ fn replacement_lean_failure(run: &Run) -> Option<&'static str> {
     }
 }
 
+/// Record failure of theorem replay after the relational checker accepted.
+pub(crate) fn record_proof_failure(
+    res: &mut Map<String, Value>,
+    run: &Run,
+    audit: Option<&[String]>,
+) -> u8 {
+    let (reason, code) = match run.completion {
+        Completion::Timeout => ("timeout", 5),
+        Completion::MemoryLimit => ("memory-limit", 5),
+        Completion::Stopped => ("stopped", 5),
+        Completion::SpawnFailure => ("spawn-failure", 6),
+        Completion::Failed => ("lean-error", 1),
+        Completion::Success if audit.is_none() => ("missing-axiom-audit", 1),
+        Completion::Success => ("theorem-not-established", 1),
+    };
+    res.insert("checker_verdict".into(), json!("accept"));
+    res.insert("verdict".into(), json!("not-proved"));
+    res.insert(
+        "proof_failure".into(),
+        json!({ "stage": "theorem", "reason": reason }),
+    );
+    if !res.contains_key("error") {
+        let diagnostic = lean_diagnostic(&run.out).trim();
+        if !diagnostic.is_empty() && !run.success() {
+            res.insert("error".into(), json!(diagnostic));
+        }
+    }
+    code
+}
+
 pub(crate) fn errors(out: &str) -> Vec<String> {
     out.lines()
         .filter(|l| {
@@ -2797,6 +2827,16 @@ pub fn summary(res: &Map<String, Value>) -> String {
     let s = |k: &str| res.get(k).and_then(|v| v.as_str()).unwrap_or("");
     let verdict = s("verdict");
     let proof = s("proof");
+    if verdict == "not-proved" {
+        let detail = s("error");
+        return if detail.is_empty() {
+            "not proved: the checker accepted but Lean did not establish the theorem".into()
+        } else {
+            format!(
+                "not proved: the checker accepted but Lean did not establish the theorem: {detail}"
+            )
+        };
+    }
     let theorem = !proof.is_empty() && !verdict.contains("checker");
     if !verdict.starts_with("accept") {
         let why = res

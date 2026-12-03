@@ -95,6 +95,7 @@ def access : Arm64.Instr → Arm64.State → Access
   | .simdLdSt1Multi isLoad q _ nregs rn _ _ _, s =>
     if isLoad then .rd (s.readReg64 rn) (nregs * (Arm64.SimdMemSize.ofQ q).bytes)
     else .wr (s.readReg64 rn) (nregs * (Arm64.SimdMemSize.ofQ q).bytes)
+  | .simdLd1r _ size rn _ _ _, s => .rd (s.readReg64 rn) (Arm64.MemWidth.ofBits size).bytes
   | .adr .., _ | .addSubImm .., _ | .logicalImm .., _ | .moveWide .., _ | .bitfield .., _
   | .extr .., _ | .b _, _ | .bl _, _ | .bCond .., _ | .cbz .., _ | .tbz .., _ | .br _, _
   | .blr _, _ | .ret _, _ | .nop, _ | .logicalShift .., _ | .addSubShift .., _

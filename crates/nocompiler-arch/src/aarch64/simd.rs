@@ -138,6 +138,34 @@ pub fn decode(w: u32, addr: Addr) -> Option<Insn> {
     if w & 0x9F20_0400 == 0x0E20_0400 {
         return three_same(w, addr);
     }
+    // LD1R reads one element, independent of the destination vector width.
+    if w & 0xbfff_f000 == 0x0d40_c000 || w & 0xbfe0_f000 == 0x0dc0_c000 {
+        let size = bits(w, 11, 10);
+        let bytes = 1u64 << size;
+        let post = bits(w, 23, 23) != 0;
+        let rm = bits(w, 20, 16);
+        let mut i = ins(addr, "ld1r");
+        i.push(Operand::VectorList(
+            bits(w, 4, 0) as u8,
+            1,
+            lanes(size, bits(w, 30, 30))?,
+        ));
+        i.push(Operand::Mem(Mem {
+            seg: None,
+            base: Some(super::rsp_for(bits(w, 9, 5))),
+            index: (post && rm != 31)
+                .then(|| (super::gpr_for(rm, true), crate::insn::Extend::Lsl, 0)),
+            disp: if post && rm == 31 { bytes as i64 } else { 0 },
+            mode: if post {
+                AddrMode::PostIndex
+            } else {
+                AddrMode::Offset
+            },
+            size: bytes,
+        }));
+        return Some(i);
+    }
+
     // Load and store of multiple structures.
     if w & 0xBFBF_0000 == 0x0C00_0000 || w & 0xBFA0_0000 == 0x0C80_0000 {
         return load_store_structures(w, addr);

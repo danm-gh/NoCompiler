@@ -213,6 +213,7 @@ ELF header of `--image`, else from the file's mnemonics.
 | stores (`str*`, `stur*`) | inside a `rw` capability, and no capability of the function has fields |
 | `ldp`/`stp` of x or w registers (not `ldpsw`) | both words inside one capability (`rw` for `stp`) |
 | SIMD/FP `ldr`/`str`/`ldp`/`stp`, `ld1`/`st1` of 1–4 whole registers | loads: a capability or the stack; stores: a `rw` capability, or the stack for d registers |
+| `ld1r` | one element from a readable capability or the stack; the Rust checker follows base-only and immediate post-index forms |
 | `adrp` + `:lo12:`, `adr` to a data symbol | read-only data anywhere; writable data needs `@sym` in the signature |
 
 **Stack and frames:** `add`/`sub sp, sp, #imm`; accesses inside `[sp₀ − stack, sp₀)` with `sp`

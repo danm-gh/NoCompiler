@@ -752,6 +752,18 @@ def simdMemSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
         some [(k + 1, wbTy (f.dStore (f.dStore S1 e (f.vSaved S1 vt1)) (e.add (.lit 8))
           (f.vSaved S1 vt2)) base wb)]
       else none
+  | .simdLd1r _ size rn postIdx rm vt =>
+    let n := (Arm64.MemWidth.ofBits size).bytes
+    match (src? rn).bind S.reg with
+    | some e =>
+      if (f.capFor S e n || f.stackFor S e n) && f.spOk S rn then
+        let S' := S.markV vt
+        if postIdx then
+          (if rm == 31#5 then some (IExpr.lit n) else readTy S (Arm64.Reg.fromZRBits rm)).bind fun d =>
+            (write S' rn (e.add d)).map fun S'' => [(k + 1, S'')]
+        else some [(k + 1, S')]
+      else none
+    | none => none
   -- `ld1`/`st1` (multiple structures, one to four registers) at the base register's value; a
   -- post-index adds the size or a register
   | .simdLdSt1Multi isLoad q _ nregs rn postIdx rm vt =>

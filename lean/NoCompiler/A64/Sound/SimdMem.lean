@@ -412,6 +412,7 @@ theorem simdMemSuccs_shape {f : Fn} {k : Nat} {S : Ty} {i : Arm64.Instr} {r : Li
     (h : f.simdMemSuccs k S i = some r) :
     (∃ sz vt addr, i = .ldrSimd sz vt addr) ∨ (∃ sz vt1 vt2 addr, i = .ldpSimd sz vt1 vt2 addr) ∨
       (∃ sz vt addr, i = .strSimd sz vt addr) ∨ (∃ sz vt1 vt2 addr, i = .stpSimd sz vt1 vt2 addr) ∨
+      (∃ q size rn post rm vt, i = .simdLd1r q size rn post rm vt) ∨
       (∃ isLoad q size n rn post rm vt, i = .simdLdSt1Multi isLoad q size n rn post rm vt) := by
   unfold Fn.simdMemSuccs at h
   split at h
@@ -419,7 +420,8 @@ theorem simdMemSuccs_shape {f : Fn} {k : Nat} {S : Ty} {i : Arm64.Instr} {r : Li
   · exact .inr (.inl ⟨_, _, _, _, rfl⟩)
   · exact .inr (.inr (.inl ⟨_, _, _, rfl⟩))
   · exact .inr (.inr (.inr (.inl ⟨_, _, _, _, rfl⟩)))
-  · exact .inr (.inr (.inr (.inr ⟨_, _, _, _, _, _, _, _, rfl⟩)))
+  · exact .inr (.inr (.inr (.inr (.inl ⟨_, _, _, _, _, _, rfl⟩))))
+  · exact .inr (.inr (.inr (.inr (.inr ⟨_, _, _, _, _, _, _, _, rfl⟩))))
   · cases h
 
 /-- The common start: the address, its facts, and the type with them. -/
@@ -444,7 +446,8 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
     InstrOk P i s ∧ (exec i s).status = .Running ∧ Lands f E (exec i s) ι outs := by
   have hsp' := (reg E.s0 Reg.sp).isLt
   rcases simdMemSuccs_shape hs with ⟨sz, vt, addr, rfl⟩ | ⟨sz, vt1, vt2, addr, rfl⟩ |
-    ⟨sz, vt, addr, rfl⟩ | ⟨sz, vt1, vt2, addr, rfl⟩ | ⟨isLoad, q, size, n, rn, post, rm, vt, rfl⟩
+    ⟨sz, vt, addr, rfl⟩ | ⟨sz, vt1, vt2, addr, rfl⟩ | ⟨q, size, rn, post, rm, vt, rfl⟩ |
+    ⟨isLoad, q, size, n, rn, post, rm, vt, rfl⟩
   · -- ldr of a vector register
     simp only [Fn.simdMemSuccs] at hs
     cases ha : ldrAddr S (f.freshAt S) addr <;> simp only [ha, Option.bind_none, Option.bind_some] at hs
@@ -618,6 +621,44 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
       (vopt := f.vSaved (S.addFacts ds) vt2) (val := (s.readVReg128 vt2).truncate 64)
       (vSaved_val C0 h1 vt2)
     exact hd2.wb hq hwb
+  · -- ld1r reads one element and marks the replicated vector as overwritten
+    simp only [Fn.simdMemSuccs] at hs
+    cases he : (src? rn).bind S.reg <;> simp only [he] at hs
+    · cases hs
+    rename_i e
+    have hq : (src? rn).isSome = true := by
+      cases h' : src? rn <;> simp_all
+    have hre : readTy S rn = some e := by
+      cases rn with
+      | xzr => simp [src?, gpr?] at hq
+      | sp => exact he
+      | gpr _ => exact he
+    have hea := readTy_sound h hre
+    split at hs
+    rotate_left; · cases hs
+    rename_i hc
+    simp only [Bool.and_eq_true, Bool.or_eq_true] at hc
+    obtain ⟨hcap, hsp⟩ := hc
+    let sz := MemWidth.ofBits size
+    have hal : checkRegSPAligned s rn = true :=
+      spOk_aligned (addr := .Offset rn 0) C.sigOk C.caps h hq rfl hsp
+    have hn : 0 < sz.bytes := by
+      generalize sz = w
+      cases w <;> decide
+    have hacc : P.canRead (s.readReg64 rn) sz.bytes ∧
+        s.mem.canRead (s.readReg64 rn) sz.bytes = true := by
+      rcases hcap with hcap | hcap
+      · exact capFor_sound C h hn hea hcap
+      · obtain ⟨a, b, -, -⟩ := stack_access C h hn hea hcap; exact ⟨a, b⟩
+    let elem := (s.mem.readSized sz false (s.readReg64 rn)).zeroExtend 128
+    let v := mapSimdLanes q (sz.bytes * 8) 0#128 (fun _ => elem)
+    have h' := h.writeVRegM vt v
+    obtain ⟨hr, hl⟩ := ld1_fin h h' hpc rfl h.run hea hs
+    refine ⟨hacc.1, ?_, ?_⟩
+    · simpa only [A64.exec, execInstWithSvc, hal, hacc.2, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+        ld1Fin, ld1Inc, sz, elem, v] using hr
+    · simpa only [A64.exec, execInstWithSvc, hal, hacc.2, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+        ld1Fin, ld1Inc, sz, elem, v] using hl
   · -- ld1/st1: the base register's value, one to four whole registers
     simp only [Fn.simdMemSuccs] at hs
     cases he : (src? rn).bind S.reg <;> simp only [he] at hs

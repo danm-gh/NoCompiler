@@ -163,7 +163,7 @@ fn prove_cert(
     weaker: bool,
     tmp: &Path,
     res: &mut Map<String, Value>,
-) -> Result<bool, String> {
+) -> Result<u8, String> {
     let mut thms = String::new();
     if o.kernel {
         let (main, ents) = crate::prove::split_table(cert)?;
@@ -292,7 +292,11 @@ theorem total_equiv_left (T : Typed.TokEnv) (s : Arm64.State) (a : Typed.Val × 
     if let Some(e) = errs.first() {
         res.insert("error".into(), json!(e));
     }
-    Ok(good)
+    Ok(if good {
+        0
+    } else {
+        crate::prove::record_proof_failure(res, &lr, axs.as_deref())
+    })
 }
 
 /// The AArch64 general checker: the exit code (0 accept, 1 reject, 2 error).
@@ -425,8 +429,16 @@ end RelCheck
     if let Some(e) = errs.first() {
         res.insert("error".into(), json!(e));
     }
-    res.insert("verdict".into(), json!("accept"));
-    Ok(Some(if good { 0 } else { 1 }))
+    if good {
+        res.insert("verdict".into(), json!("accept"));
+        Ok(Some(0))
+    } else {
+        Ok(Some(crate::prove::record_proof_failure(
+            res,
+            &lr,
+            axs.as_deref(),
+        )))
+    }
 }
 
 pub fn general(
@@ -670,6 +682,5 @@ end RelCheck
     if typed(l, r) {
         res.insert("pre_weaker".into(), json!(weaker));
     }
-    let good = prove_cert(o, l, r, &cert, weaker, tmp, res)?;
-    Ok(if good { 0 } else { 1 })
+    prove_cert(o, l, r, &cert, weaker, tmp, res)
 }

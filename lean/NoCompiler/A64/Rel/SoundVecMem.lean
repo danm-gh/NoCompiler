@@ -134,10 +134,28 @@ theorem cov_ldrSimd (C : Ctx ld ρ σ s p) (sz : SimdMemSize) (vt : BitVec 5) (a
 theorem cov_strSimd (C : Ctx ld ρ σ s p) (sz : SimdMemSize) (vt : BitVec 5) (addr : AddrMode)
     (hs : (exec (.strSimd sz vt addr) s).status = .Running) :
     Cov ρ (exec (.strSimd sz vt addr) s) (step1 ld p (.strSimd sz vt addr) σ) := by
+  by_cases hs32 : sz = .S32
+  · subst sz
+    rw [exec_strSimd_ok .S32 vt addr s hs C.rep.2.1]
+    simp only [step1, ↓reduceIte]
+    have hok := addrT_ok C.rep addr
+    have hm : (Tm.st 4 σ.mem (addrT σ addr).1 (rdL σ vt.toNat 32 0)).M ρ =
+        view (s.mem.writeSimdSized .S32 (evalAddrMode s addr).1 (s.readVReg128 vt)) := by
+      rw [Tm.M_st, C.rep.memEq, hok.1, rdL_V C vt (by decide) (by decide)]
+      rw [← view_writeSized _ .W32]
+      congr 1
+      simp only [Memory.writeSized, Memory.writeSimdSized]
+      congr 1
+      apply BitVec.eq_of_toNat_eq
+      simp [laneN, BitVec.truncate_eq_setWidth, Nat.mod_mod]
+    exact rep_advance
+      (rep_wb (σ := { σ with mem := .st 4 σ.mem (addrT σ addr).1 (rdL σ vt.toNat 32 0) })
+        (rep_setMem C.rep hm) (p := addrT σ addr) hok)
+      (p := p) (by rw [wbS_pc, ← C.pc]; rfl)
   by_cases hb : simdBytes sz = 0
-  · simp only [step1, hb, if_true]; trivial
+  · simp only [step1, hs32, hb, ite_false, ite_true]; trivial
   rw [exec_strSimd_ok sz vt addr s hs C.rep.2.1]
-  simp only [step1, hb, if_false]
+  simp only [step1, hs32, hb, ite_false]
   have hok := addrT_ok C.rep addr
   have hnb : simdBytes sz = 8 ∨ simdBytes sz = 16 := by
     rcases simdBytes_cases hb with ⟨_, h⟩ | ⟨_, h⟩ <;> simp [h]

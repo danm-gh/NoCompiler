@@ -681,7 +681,10 @@ def step1 (ld : LdOp → Tm → Tm → Tm) (pc : Word) (i : Arm64.Instr) (σ : S
     let (ea, nb) := addrT σ addr
     go (wrV (wb σ nb) vt.toNat 64 (vLoad ld σ.mem ea (simdBytes sz) 64))
   | .strSimd sz vt addr =>
-    if simdBytes sz = 0 then .stuck else
+    if sz = .S32 then
+      let (ea, nb) := addrT σ addr
+      go (wb { σ with mem := .st 4 σ.mem ea (rdL σ vt.toNat 32 0) } nb)
+    else if simdBytes sz = 0 then .stuck else
     let (ea, nb) := addrT σ addr
     let e := esOf (σ.regs (vL vt.toNat))
     go (wb { σ with mem := vStore σ.mem ea e (rdL σ vt.toNat e) (simdBytes sz * 8 / e) } nb)
@@ -729,6 +732,16 @@ def step1 (ld : LdOp → Tm → Tm → Tm) (pc : Word) (i : Arm64.Instr) (σ : S
         go (wrV σ rd.toNat 64 fun i => if i = 0 then rdL σ rd.toNat 64 0 else if i = 1 then src else .lit 0)
       else .stuck
     else match fpStep σ (.fmovGprVec sf ftype rmode opc rn rd) with | some σ' => go σ' | none => .stuck
+  | .simdLd1r q size rn postIdx rm vt =>
+    let sz := MemWidth.ofBits size
+    let e := sz.bytes * 8
+    let ea := rd64 σ rn
+    let elem := mskT e (ld (ldOp sz false) σ.mem ea)
+    let σ' := wrV σ vt.toNat e (lowQ q e fun _ => elem)
+    if postIdx then
+      let inc := if rm = 31#5 then .lit (BitVec.ofNat 64 sz.bytes) else rd64 σ (Arm64.Reg.fromZRBits rm)
+      go (wr64 σ' rn (nf (.rop .add ea inc)))
+    else go σ'
   | .simdLdSt1Multi isLoad q size nregs rn postIdx rm vt =>
     let nb := if q then 16 else 8
     let e := 8 <<< size.toNat

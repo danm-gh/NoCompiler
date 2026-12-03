@@ -187,13 +187,13 @@ registers `x0`..`x30`, `sp`. Differences from RV64:
 The symbolic state holds the 32 vector registers as lanes of 8, 16, 32 or 64 bits. Lanes are
 recombined to the arrangement each instruction reads, so `ldr q` in 32-bit lanes meets scalar
 `ldr w`, and `smull`/`smlal` meet `ldrsh`/`madd`.
-Covered: d/q loads and stores, `ld1`/`st1`; bitwise ops, `add`, `sub`, `mul`, `mla`, `mls`;
+Covered: d/q loads and stores, s-register stores, `ld1`/`st1`, `ld1r`; bitwise ops, `add`, `sub`, `mul`, `mla`, `mls`;
 widening `saddl`/`smull`/`smlal`-style ops and unsigned forms; `addv`, `saddlv`, `uaddlv`; `dup`,
 `ins`, `umov`, `smov`, `fmov`; `shl`, `ushr`, `sshr`, `ushll`/`sshll`; one `movi` form; `SDOT`/`UDOT`
 (assembled with `+dotprod`).
 
 Not covered: saturating, rounding, narrowing, pairwise and permute ops, table lookups,
-`ld2`–`ld4`, s-register loads/stores. Vector registers are not observed and cuts do not carry
+`ld2`–`ld4`, s-register loads. Vector registers are not observed and cuts do not carry
 them, so a loop with a vector accumulator is rejected. Straight-line kernels and loops that
 rebuild vector state each iteration work. Examples: `examples/rel/a64/neon`.
 
@@ -248,3 +248,11 @@ precision and vector FP are not covered. Example: `examples/rel/a64/neon/fp.c`.
 `crates/nocompiler-rel/tests/` (`fiat.sh`, `tflm.sh`, `a64*.sh`, `rust-checks.sh`; `FIAT_LEAN=1`,
 `TFLM_LEAN=1` add theorems) and `lean/RelTests/` (RV64 cases from `lean/scripts/relcases.py`,
 `A64Basic.lean`).
+
+## Composing verified replacement regions
+
+`NoCompiler.Rel.Compose` provides Lean rules for interleaving common steps and checked
+replacement regions. Each region proves that both images safely reach the same complete
+machine state. The caller supplies a common derivation, including the legal starting states,
+control flow outside the changed regions, and the facts required by each region. The rule
+then yields safe reachability on both images. The CLI still checks individual proof targets.
