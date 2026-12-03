@@ -382,6 +382,26 @@ theorem meets_{function} (T : TokEnv){hyp} :
 }
 
 pub fn generate(lean_dir: &Path, input: &str) -> Result<String, String> {
+    let Rv64Certificates {
+        shared: mut module,
+        checks: functions,
+    } = generate_rv64(lean_dir, input)?;
+    for (_, checks) in functions {
+        module.push_str(&checks);
+    }
+    write_program(
+        &mut module,
+        input.split_once("\n#eval").map_or(input, |(base, _)| base),
+    )?;
+    Ok(module)
+}
+
+pub(crate) struct Rv64Certificates {
+    pub shared: String,
+    pub checks: Vec<(String, String)>,
+}
+
+pub(crate) fn generate_rv64(lean_dir: &Path, input: &str) -> Result<Rv64Certificates, String> {
     let input = input.split_once("\n#eval").map_or(input, |(base, _)| base);
     if !input
         .lines()
@@ -393,13 +413,19 @@ pub fn generate(lean_dir: &Path, input: &str) -> Result<String, String> {
     let output =
         evaluate(lean_dir, &logging_module(input, &funcs)).map_err(|e| format!("certgen: {e}"))?;
     let tables = read_tables(&output, &funcs);
-    let mut module = input.to_string();
-    module.push('\n');
-    for ((function, size), tables) in funcs.into_iter().zip(tables) {
-        write_function(&mut module, function, size, &tables);
-    }
-    write_program(&mut module, input)?;
-    Ok(module)
+    let checks = funcs
+        .into_iter()
+        .zip(tables)
+        .map(|((function, size), tables)| {
+            let mut checks = String::new();
+            write_function(&mut checks, function, size, &tables);
+            (function.to_owned(), checks)
+        })
+        .collect();
+    Ok(Rv64Certificates {
+        shared: format!("{input}\n"),
+        checks,
+    })
 }
 
 fn evaluate(lean_dir: &Path, module: &str) -> Result<String, Box<dyn std::error::Error>> {

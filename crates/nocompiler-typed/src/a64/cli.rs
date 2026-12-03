@@ -259,6 +259,11 @@ pub(crate) fn check_file(file: &str, src: &str, args: &crate::cli::CheckArgs) ->
                                 f.name.clone(),
                                 serde_json::json!({
                                     "lean_module": lean_module, "theorem": thm, "axioms": ax,
+                                    "kind": if f.sig.as_ref().is_some_and(|sig| sig.partial) {
+                                        crate::ledger::ProofKind::Partial
+                                    } else {
+                                        crate::ledger::ProofKind::Total
+                                    }.as_str(),
                                 }),
                             );
                         }

@@ -1,8 +1,8 @@
 //! The ledger (note, 台帳): per function, its status and the evidence — for a checked safe
 //! function, the checker's record of decisions (states, instantiations, solver queries).
 //! Status words: `checked` (accepted by this trusted checker), `proved` (also proved by
-//! the Lean checker: a kernel-checked `Prog.check … = true` and theorem D, `Prog.check_sound`,
-//! with the standard axioms only; see `Proof`), `rejected`, `assumed` (an unsafe contract),
+//! the Lean checker: a semantic theorem on the linked image with the standard axioms only),
+//! `rejected`, `assumed` (an unsafe contract),
 //! `external` (code outside the machine model).
 
 use crate::asm::Program;
@@ -11,15 +11,30 @@ use crate::presburger::Verdict;
 use crate::syntax::FnKind;
 use serde_json::{Value, json};
 
-/// The Lean evidence for a program (`nocompiler-typed check --prove`): the generated module
-/// compiled, and its theorem `prog_meets` (theorem D on the linked image) depends on the
-/// standard axioms only.
+/// The correctness guarantee of an audited theorem, independent of proof status.
+#[derive(Clone, Copy)]
+pub enum ProofKind {
+    Total,
+    Partial,
+}
+
+impl ProofKind {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Total => "total",
+            Self::Partial => "partial",
+        }
+    }
+}
+
+/// The audited Lean evidence for a program or partial leaf on a linked image.
 pub struct Proof {
+    pub kind: ProofKind,
     /// The Lean module file the theorem is in.
     pub module: String,
     /// The theorem's full name.
     pub theorem: String,
-    /// The axioms `#print axioms` reported.
+    /// The theorem’s audited transitive axioms.
     pub axioms: Vec<String>,
     /// The functions it covers, callee first, with the callees each one was proved with.
     pub functions: Vec<(String, Vec<String>)>,
@@ -38,14 +53,24 @@ pub fn to_json_proof(
     rep: &Report,
     proof: Option<&Proof>,
 ) -> Value {
+    with_evidence(file, ck, rep, proof, &[])
+}
+
+pub(crate) fn with_evidence(
+    file: &str,
+    ck: &Checker,
+    rep: &Report,
+    total: Option<&Proof>,
+    partial: &[Proof],
+) -> Value {
     let mut funcs = Vec::new();
     let with_body: std::collections::BTreeSet<&str> =
         rep.funcs.iter().map(|f| f.name.as_str()).collect();
     for f in &rep.funcs {
+        let covered = |p: &&Proof| p.functions.iter().any(|(n, _)| n == &f.name);
+        let proof = partial.iter().find(covered).or(total.filter(covered));
         let status = match (f.kind, &f.error) {
-            (Some(FnKind::Safe), None)
-                if proof.is_some_and(|p| p.functions.iter().any(|(n, _)| n == &f.name)) =>
-            {
+            (Some(FnKind::Safe), None) if proof.is_some() => {
                 // relative to the external callees' contracts: weaker, and said so
                 if proof.is_some_and(|p| !p.assumes.is_empty()) {
                     "proved_assuming"
@@ -71,7 +96,8 @@ pub fn to_json_proof(
             }),
             "evidence": proof.and_then(|p| {
                 let (_, callees) = p.functions.iter().find(|(n, _)| n == &f.name)?;
-                Some(json!({"lean_module": p.module, "theorem": p.theorem, "axioms": p.axioms, "callees": callees, "assumes": p.assumes}))
+                Some(json!({"lean_module": p.module, "theorem": p.theorem, "axioms": p.axioms, "callees": callees, "assumes": p.assumes,
+                    "kind": p.kind.as_str()}))
             }),
             "micros": f.micros,
             "retries": f.retries,
@@ -94,7 +120,7 @@ pub fn to_json_proof(
     json!({
         "file": file,
         "checker": concat!("nocompiler-typed ", env!("CARGO_PKG_VERSION")),
-        "trusted": "checked: the Rust checker and its Presburger procedure are trusted; proved: the Lean kernel, the machine model and the meaning of signatures (Typed/Sem.lean; docs/isa/trust.md)",
+        "trusted": "checked: the Rust checker and its Presburger procedure are trusted; proved: the Lean kernel, the machine model and the meaning of signatures (Typed/Sem.lean and Typed/SemPartial.lean; docs/isa/trust.md)",
         "global_errors": rep.global.iter().map(|e| json!({"rule": e.rule.as_str(), "line": e.line, "message": e.msg})).collect::<Vec<_>>(),
         "functions": funcs,
     })

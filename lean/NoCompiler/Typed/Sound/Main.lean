@@ -657,4 +657,12 @@ theorem Fn.check_soundP (f : Fn) (c : Code) (T : TokEnv) (h : f.check c = true) 
       (fun x h => f.entryVal_param hst a.1 s0 h) n 0 _ a.2 S0 s0 hS0 hk0
       (by simp [Fn.pcOf, he.pc]) hI1 (Fn.unitFrame_entry a s0)
 
+/-- Partial soundness on the function's own code, with no callee hypotheses. -/
+theorem Fn.check_soundP_leaf (f : Fn) (c : Code) (T : TokEnv) (h : f.check c = true)
+    (hnc : f.callees = [] := by rfl) :
+    MeetsP c [(f.entry, 4 * f.size)] f.entry T f.sig := by
+  have hso : f.structOk = true := by
+    unfold Fn.check at h; simp only [Bool.and_eq_true] at h; exact h.1.1
+  exact f.check_soundP c T h (fun k hk => f.pcOf_mem (Fn.structOk_spec hso) hk) (by simp [hnc])
+
 end NoCompiler.Typed

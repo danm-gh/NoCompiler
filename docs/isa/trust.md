@@ -1,6 +1,6 @@
 # What a result depends on
 
-A guarantee about a function is `VerifiedImg` of its signature's meaning ⟦σ⟧
+An RV64 function guarantee uses `VerifiedImg` (total) or `VerifiedImgP` (partial) for its signature’s meaning ⟦σ⟧
 ([spec.md](spec.md)). What it trusts depends on where it comes from, which the ledger records:
 
 | Source | Trusts |
@@ -19,8 +19,8 @@ A guarantee about a function is `VerifiedImg` of its signature's meaning ⟦σ�
 | Instruction semantics | `lean/NoCompiler/Machine.lean` | Tested, not proved: random programs on the Lean semantics, qemu-riscv64 and the Sail emulator (`tests/semantics.rs`, `tests/sail.rs`). |
 | The machine step `HwStep` | `lean/NoCompiler/Step.lean` | By reading: fetch, decode, execute, or hand `ecall` to the environment. |
 | The environment model | `lean/NoCompiler/Env.lean` | By reading; assumptions in [environment.md](environment.md). |
-| Result definitions | `Reach`, `Exec`, `Perm`, `Spec`, `Entry`, `VerifiedImg`, `Preserved` | By reading [spec.md](spec.md). |
-| The meaning of a signature | `lean/NoCompiler/Typed/Lang.lean`, `Typed/Sem.lean` (`Meets`) | By reading against the design note and D1–D5 of the soundness proof. |
+| Result definitions | `Reach`, `Exec`, `ReachP`, `ExecP`, `Perm`, `Spec`, `Entry`, `VerifiedImg`, `VerifiedImgP`, `Preserved` | By reading [spec.md](spec.md). |
+| The meaning of a signature | `lean/NoCompiler/Typed/Lang.lean`, `Typed/Sem.lean` (`Meets`), `Typed/SemPartial.lean` (`MeetsP`) | By reading against the design note and D1–D5 of the soundness proof. |
 | Token definitions | `TokDef` values of an unsafe module | By reading: each is a claim about what the token's memory holds. |
 | Assumed contracts | the ledger | Each is a hypothesis of every result depending on it. |
 | The Rust checker, for checker-only results | `crates/nocompiler-typed` | Unit tests (the Presburger procedure against brute force), the corpus `tests/typed/corpus/`, `tests/object.rs`, and `tests/exec.rs` (accepted functions run on a permission-enforcing interpreter). |
@@ -62,12 +62,30 @@ verdicts trust `crates/nocompiler-typed/src/a64`.
 - The program logic and adequacy theorems: proved from the definitions.
 - The binary analysis toolkit: nothing it computes is an input to a guarantee.
 
+## RV64 partial correctness
+
+`Typed.Fn.check_soundP` proves `Typed.MeetsP`. The correspondence in `Typed/SemPartial.lean`
+identifies RV64's `ReachP` and `ExecP` with the generic Core judgments using a PC in the
+function domain and `exit = none` as the live-state test. `Final` includes an exit while
+the PC is still in the domain. RV64 keeps its own `Spec.Done` return and process-exit cases
+and derives its bytewise memory frame through `VerifiedImgP.frame`. AArch64's
+`MeetsFP` includes the frame in its postcondition and takes `Mapped` and `Protected`
+as premises.
+
+`VerifiedImgP.hw` specializes the partial adequacy lemmas to the signature. Given entry,
+its precondition, a loaded and protected code image, and a 4-byte-aligned code base, every
+live state reached by a finite `HwRun` can take a modeled hardware step, and every
+`HwStep` from there respects the permission. If the run reaches a final state, the
+signature's `Done` holds. A run can continue indefinitely. This is a theorem about the
+repository's memory-fetching RV64 model. The loader, actual memory mappings, platform
+behavior and fidelity to physical hardware remain outside the theorem.
+
 ## Known gaps
 
 - Checker-only results trust the Rust implementation.
 - The link between the ELF file and the process image is an assumption (`Code.Loaded`).
 - The RISC-V semantics are tested against Sail, not proved equal to it.
-- RISC-V `partial` functions have no meaning yet; only total ⟦σ⟧ is defined.
+- RV64 partial proofs are exported for leaf functions. The Lean theorem `Fn.check_soundP` also supports calls when their required `MeetsP` hypotheses hold.
 - AArch64: no exceptions, interrupts or MMIO. The checker does not check natural alignment of
   `ldr`/`str` (see [environment.md](environment.md)).
 - There is no automated axiom audit over every declaration.

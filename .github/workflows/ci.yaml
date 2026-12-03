@@ -52,6 +52,14 @@ jobs:
       - name: Lean library and typed and relational test modules
         working-directory: lean
         run: lake build
+      - name: RV64 and AArch64 safety proof oracles
+        run: |
+          cargo test --locked --release -p nocompiler-typed --lib partial_leaf_audit
+          cargo test --locked --release -p nocompiler-cli --test verification safety_oracles_ -- --test-threads=1
+        env:
+          NOCOMPILER_REQUIRE_SAFETY_ORACLES: "1"
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
       # the machine model's oracle tests (llvm-mc, qemu, Sail) and the typed-RISC-V checker
       - run: cargo test --release -p nocompiler-rv -p nocompiler-typed --no-fail-fast -- --nocapture
         env:

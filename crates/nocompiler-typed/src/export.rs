@@ -591,6 +591,55 @@ pub fn callee_first(prog: &Program, rep: &Report) -> Vec<String> {
     order.into_iter().map(String::from).collect()
 }
 
+/// Select the partial leaf route using the accepted subset of the checker report.
+pub(crate) fn partial_leaves(
+    prog: &Program,
+    ck: &Checker,
+    rep: &Report,
+    image: &BTreeMap<String, u64>,
+) -> Result<Option<Vec<String>>, String> {
+    let names = callee_first(prog, rep);
+    let is_partial = |name: &str| ck.sigs.get(name).is_some_and(|sig| sig.partial);
+    if !names.iter().any(|name| is_partial(name)) {
+        return Ok(None);
+    }
+    if names.iter().any(|name| !is_partial(name)) {
+        return Err("mixed total and partial RV64 proof requests are unsupported".into());
+    }
+    for name in &names {
+        let callees = callees_in(prog, name);
+        if !callees.is_empty() {
+            return Err(format!(
+                "partial RV64 proof requires a leaf: {name} calls {}",
+                callees.join(", ")
+            ));
+        }
+        if !image.contains_key(name) {
+            return Err(format!("{name} is absent from the linked image"));
+        }
+    }
+    Ok(Some(names))
+}
+
+pub(crate) const SEARCH_CHECK_START: &str = "set_option maxRecDepth 100000 in\ntheorem chk_";
+
+pub(crate) fn write_search_check(out: &mut String, id: &str) {
+    let _ = writeln!(
+        out,
+        "{SEARCH_CHECK_START}{id} : fn_{id}.check code = true := by decide +kernel\n"
+    );
+}
+
+pub(crate) fn write_partial_leaf(out: &mut String, id: &str, record: &str) {
+    let _ = writeln!(
+        out,
+        "theorem meets_{id} (T : TokEnv) :
+    MeetsP code [({record}.entry, 4 * {record}.size)] {record}.entry T {record}.sig :=
+  Fn.check_soundP_leaf {record} code T chk_{id}
+"
+    );
+}
+
 /// Every callee of every exported function is exported too: theorem D needs no external
 /// functions (`Prog.check code [] prog`).
 /// The callees of the exported functions that are not exported themselves (declared by
@@ -716,6 +765,9 @@ pub fn to_lean_text(
     text: Option<&(u64, Vec<u32>)>,
     sizes: Option<&BTreeMap<String, u64>>,
 ) -> String {
+    let partial = image
+        .filter(|_| code.is_some())
+        .map_or(Ok(None), |img| partial_leaves(prog, ck, rep, img));
     let recovered = match (image, text) {
         (Some(img), Some(t)) => Some(recover_sym_addrs(prog, rep, img, t)),
         _ => None,
@@ -739,9 +791,10 @@ pub fn to_lean_text(
         o,
         "-- re-checks everything against the decoded image. Do not edit."
     );
-    // theorem D (or its relative form) needs Sound.Prog
-    let with_thm =
-        code.is_some() && image.is_some_and(|img| externals(prog, ck, rep, img).is_some());
+    // theorem D (or its relative form, P9) needs Sound.Prog
+    let with_thm = code.is_some()
+        && partial.is_ok()
+        && image.is_some_and(|img| externals(prog, ck, rep, img).is_some());
     let _ = writeln!(
         o,
         "import {}\n",
@@ -1091,7 +1144,7 @@ pub fn to_lean_text(
         let _ = writeln!(o, "/-- Callee-first (S5): `Prog.check code [] prog`. -/");
         let _ = writeln!(o, "def prog : List Fn := [{}]\n", names.join(", "));
         let ext = externals(prog, ck, rep, img);
-        if let (Some((base, words)), Some(ext)) = (code, ext) {
+        if let (true, Some((base, words)), Some(ext)) = (with_thm, code, ext) {
             // the ledger's evidence (theorem D): the linked image and the program's theorem
             let (proof_base, proof_words) = if words.len() > 512 {
                 proof_code_range(prog, &order, &ext, img, sizes, *base, words)
@@ -1127,11 +1180,16 @@ pub fn to_lean_text(
             }
             // one kernel check per function (each needs a few GB), then the program's
             for n in &names {
-                let _ = writeln!(
-                    o,
-                    "set_option maxRecDepth 100000 in\ntheorem chk_{} : {n}.check code = true := by decide +kernel\n",
-                    n.trim_start_matches("fn_")
-                );
+                write_search_check(&mut o, n.trim_start_matches("fn_"));
+            }
+            if let Ok(Some(leaves)) = &partial {
+                for name in leaves {
+                    let id = lean_ident(name);
+                    let id = id.trim_matches(['«', '»']);
+                    write_partial_leaf(&mut o, id, &format!("fn_{id}"));
+                }
+                let _ = writeln!(o, "end {module}");
+                return o;
             }
             let chks: Vec<String> = names
                 .iter()

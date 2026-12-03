@@ -1,5 +1,5 @@
 import NoCompiler.Typed.Sem
-import NoCompiler.Lemmas
+import NoCompiler.Core.Reach
 
 /-
 The partial meaning of a signature :
@@ -15,6 +15,17 @@ partial ones through `VerifiedImgP.call`.
 Part of the trusted base: what a checked `partial` function guarantees is `MeetsP`.
 -/
 namespace NoCompiler
+
+/-- A state can continue in the region only while the process is running. -/
+def LiveIn (D : Dom) (s : State) : Prop := D.mem s.pc ∧ s.exit = none
+
+theorem final_iff_not_liveIn {D : Dom} {s : State} : Final D s ↔ ¬ LiveIn D s := by
+  by_cases hd : D.mem s.pc <;> simp [Final, LiveIn, hd]
+
+theorem Step.liveIn {c : Code} {P : Perm} {D : Dom} {s s' : State}
+    (h : Step c P s s') (hd : D.mem s.pc) : LiveIn D s := by
+  obtain ⟨_, _, _, hx⟩ := h.instrOk
+  exact ⟨hd, hx⟩
 
 /-- The first `n` steps from `s` stay in `D`, take a step allowed by `P` whenever they have
     not stopped, and stop only where `Q` holds. -/
@@ -37,12 +48,29 @@ def VerifiedImgP {α : Type} (c : Code) (D : Dom) (entry : Word) (sp : Spec α) 
 namespace ReachP
 variable {c : Code} {P : Perm} {D : Dom}
 
-theorem mono {Q Q' : State → Prop} (hq : ∀ s, Q s → Q' s) {n s} (h : ReachP c P D Q n s) :
-    ReachP c P D Q' n s := by
+theorem toCore {Q : State → Prop} {n s} (h : ReachP c P D Q n s) :
+    Core.ReachP (Step c P) (LiveIn D) Q n s := by
   induction h with
   | zero => exact .zero
-  | done h => exact .done (hq _ h)
-  | step hd hex _ ih => exact .step hd hex ih
+  | done hq => exact .done hq
+  | step hd hex _ ih =>
+    obtain ⟨t, ht⟩ := hex
+    exact .step (ht.liveIn hd) ⟨t, ht⟩ ih
+
+theorem ofCore {Q : State → Prop} {n s} (h : Core.ReachP (Step c P) (LiveIn D) Q n s) :
+    ReachP c P D Q n s := by
+  induction h with
+  | zero => exact .zero
+  | done hq => exact .done hq
+  | step hd hex _ ih => exact .step hd.1 hex ih
+
+theorem iff_core {Q : State → Prop} {n s} :
+    ReachP c P D Q n s ↔ Core.ReachP (Step c P) (LiveIn D) Q n s :=
+  ⟨toCore, ofCore⟩
+
+theorem mono {Q Q' : State → Prop} (hq : ∀ s, Q s → Q' s) {n s} (h : ReachP c P D Q n s) :
+    ReachP c P D Q' n s :=
+  ofCore (h.toCore.mono hq)
 
 /-- A total run gives every prefix. -/
 theorem of_reach {Q : State → Prop} {s} (h : Reach c P D Q s) : ∀ n, ReachP c P D Q n s := by
@@ -101,12 +129,70 @@ theorem sys_step {Q : State → Prop} {n : Nat} {s : State}
 
 end ReachP
 
+theorem ExecP.iff_core {c : Code} {P : Perm} {D : Dom} {Q : State → Prop} {s : State} :
+    ExecP c P D Q s ↔ Core.ExecP (Step c P) (LiveIn D) Q s :=
+  ⟨fun h n => (h n).toCore.mono (fun _ ⟨hf, hq⟩ => ⟨final_iff_not_liveIn.mp hf, hq⟩),
+   fun h n => ReachP.ofCore ((h n).mono (fun _ ⟨hf, hq⟩ => ⟨final_iff_not_liveIn.mpr hf, hq⟩))⟩
+
+section Adequacy
+variable {c : Code} {P : Perm} {D : Dom} {Q : State → Prop}
+
+/-- The partial guarantee and loaded image persist along each finite machine run. -/
+theorem ExecP.hw_run {s t : State} (h : ExecP c P D Q s) (hl : c.Loaded s.mem)
+    (hp : Protected c P) (hr : HwRun D s t) : ExecP c P D Q t ∧ c.Loaded t.mem := by
+  induction hr with
+  | refl => exact ⟨h, hl⟩
+  | @step s s₁ t hd hs _ ih =>
+    have advance (n : Nat) : Step c P s s₁ ∧ ReachP c P D (fun v => Final D v ∧ Q v) n s₁ := by
+      cases h (n + 1) with
+      | done hf =>
+        rcases hf.1 with hf | hf
+        · exact absurd hd hf
+        · cases hs <;> contradiction
+      | step _ hex hall =>
+        obtain ⟨u, hu⟩ := hex
+        have ht := hs.toStep hl hu
+        exact ⟨ht, hall _ ht⟩
+    exact ih (fun n => (advance n).2) ((advance 0).1.loaded hp hl)
+
+/-- Every live state reached by the machine can step, and every machine step is permitted. -/
+theorem ExecP.hw_safe {s t : State} (h : ExecP c P D Q s) (hl : c.Loaded s.mem)
+    (hp : Protected c P) (hb : aligned c.base 4) (hr : HwRun D s t) (ht : LiveIn D t) :
+    (∃ t', HwStep t t') ∧ ∀ t', HwStep t t' → Step c P t t' := by
+  obtain ⟨h, hl⟩ := h.hw_run hl hp hr
+  cases h 1 with
+  | done hf => exact (final_iff_not_liveIn.mp hf.1 ht).elim
+  | step _ hex _ =>
+    obtain ⟨u, hu⟩ := hex
+    exact ⟨⟨u, hu.toHw hl hb⟩, fun _ hs => hs.toStep hl hu⟩
+
+/-- Every finite machine run that leaves the region or exits satisfies the postcondition. -/
+theorem ExecP.hw_final {s t : State} (h : ExecP c P D Q s) (hl : c.Loaded s.mem)
+    (hp : Protected c P) (hr : HwRun D s t) (hf : Final D t) : Q t := by
+  cases (h.hw_run hl hp hr).1 1 with
+  | done hq => exact hq.2
+  | step hd hex _ =>
+    obtain ⟨u, hu⟩ := hex
+    exact (final_iff_not_liveIn.mp hf (hu.liveIn hd)).elim
+
+end Adequacy
+
 variable {c : Code} {α : Type}
 
 /-- A total proof is a partial one. -/
 theorem VerifiedImg.toP {D : Dom} {entry : Word} {sp : Spec α} (h : VerifiedImg c D entry sp) :
     VerifiedImgP c D entry sp :=
   fun a s he hpre => ReachP.of_reach (h a s he hpre)
+
+/-- The partial signature's machine guarantee under the loaded-image assumptions. -/
+theorem VerifiedImgP.hw {D : Dom} {entry : Word} {sp : Spec α} (h : VerifiedImgP c D entry sp)
+    (a : α) (s : State) (he : Entry D entry s) (hpre : sp.pre a s) (hl : c.Loaded s.mem)
+    (hp : Protected c (sp.perm a s)) (hb : aligned c.base 4) :
+    (∀ t, HwRun D s t → LiveIn D t →
+      (∃ t', HwStep t t') ∧ ∀ t', HwStep t t' → Step c (sp.perm a s) t t') ∧
+    (∀ t, HwRun D s t → Final D t → sp.Done a s t) :=
+  ⟨fun _ hr ht => (h a s he hpre).hw_safe hl hp hb hr ht,
+   fun _ hr hf => (h a s he hpre).hw_final hl hp hr hf⟩
 
 /-- The frame property of a partially verified function. -/
 theorem VerifiedImgP.frame {D : Dom} {entry : Word} {sp : Spec α} (h : VerifiedImgP c D entry sp)

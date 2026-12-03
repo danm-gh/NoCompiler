@@ -213,3 +213,11 @@ rejected, a callee is defined nowhere, or the calls form a cycle.
 | `lean/scripts/corpus.py` | the Lean checker on the exported corpus; both checkers must agree on every case |
 | `lean/TypedTests/` | Lean-side rule tests (`Frame`, `Ecall`, `Static`, `ArithExt`, `Sum` with broken variants) |
 | `scripts/typed-trial/check.sh`, `scripts/musl-trial/check.sh` | trial files against objects compiled from C, run under qemu |
+
+## RV64 partial proofs
+
+`safe check --image FILE.elf --export-lean OUT.lean --prove` can export an audited
+`Typed.MeetsP` theorem for each accepted `partial` leaf function. `--certs` uses
+recorded certificates. Partial functions with calls and batches mixing accepted
+total and partial functions are currently blocked. See [verification results](cli.md#output)
+and [the model assumptions](../isa/trust.md#rv64-partial-correctness).
