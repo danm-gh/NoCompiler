@@ -298,6 +298,50 @@ the next path's entry contract or a `reach_of_call` continuation. A branch
 within the range must reach the next listed instruction for this path to apply.
 Use separate paths and the branch or call composition rules for other edges.
 
+The export also contains `dom`, the range as a proof domain, and `slice`. Given
+`binds c` for a containing image `c` and `dom.sub D`, `slice` returns a
+`NoCompiler.Slice c D image dom`. `Slice.a64Reach`/`Slice.a64Exec` (AArch64)
+and `Slice.rv64Reach`/`Slice.rv64Exec` (fixed-width RV64) lift a theorem about
+the range to `c` and `D` without restating it. The checks are in
+`NoCompiler.Rel.RegionSlice`, and the kernel decides them without native
+code:
+
+- `Slice.check` handles a small containing image. It checks domain coverage,
+  where adjacent ranges may jointly cover a range, and that every word of the
+  slice is fetched unchanged from the containing image.
+- `Slice.ofSegments` handles a linked image written as ranges and padding.
+  It decides from the layout (`Slice.Segment.words`/`fill`), so the kernel
+  never builds the concatenation. Use it for images with large gaps.
+
+A modified word, a misplaced range or a domain outside the containing one
+makes the check `false`. `lean/RelTests/RegionSlice.lean` has these negative
+cases.
+
+`NoCompiler.A64.Rel.Facts` (`A64/Rel/FactTransfer.lean`) moves checked facts
+from one AArch64 region to the next.
+
+- **Facts.** A `Fact` states an equality, a 32-bit memory value, a permission
+  or `Mapped`. Its symbolic `Term`s are registers, constants, offsets and
+  64-bit loads.
+- **Frames.** A region's postcondition becomes a `Frame`. A frame gives
+  register values in terms of the entry state, SP, and memory: the same,
+  changed only in listed write ranges (`MemFrame.writeSized` for a store), or
+  unknown.
+- **Pulling back.** `report` pulls each needed fact back through the frames.
+  A register must be given by the frame. A load must be separated from every
+  write by a common symbolic base and disjoint offsets. A permission depends
+  only on its address. The pulled-back fact must be one of the checked facts.
+- **Results.** `report` lists each fact that does not transfer, with the
+  register, memory range, mapping or missing source fact. `transferAll`
+  proves all needed facts when the report is empty; `transfer` proves the
+  resolved subset regardless. `Chain.eval` and `Chain.mem_eq` carry values
+  and unchanged memory to the final postcondition.
+
+`lean/RelTests/RegionFacts.lean` covers a store beside a loaded word, which
+keeps it, and an overlapping store, which reports it. Loads through a
+pointer are not separated from a store through an unrelated base: separation
+facts are not used yet, so these loads are reported unresolved.
+
 RV64 ranges with halfword-aligned entry, compressed instructions, or FLD/FSD
 encodings automatically use the mixed-width export. The generated lemmas use the byte-addressed
 `NoCompiler.Rel.RV64Mixed` model. It checks load/store permission and alignment,

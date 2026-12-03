@@ -65,6 +65,8 @@ import NoCompiler.Rel.Compose
 import NoCompiler.Rel.ImageStep
 import NoCompiler.Rel.RV64Mixed
 import NoCompiler.A64.Rel.CallEntry
+import NoCompiler.Rel.RegionSlice
+import NoCompiler.A64.Rel.FactTransfer
 import NoCompiler.Rel.InferTyped
 import NoCompiler.Rel.Dag
 import NoCompiler.Rel.DagSound

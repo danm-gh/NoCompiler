@@ -167,6 +167,8 @@ fn image_proof_exports_fixed_width_linked_ranges() {
         assert!(module.contains("theorem bound_0"));
         assert!(module.contains("theorem step_0"));
         assert!(!module.contains("theorem step_1"));
+        assert!(module.contains("def dom : Dom := [(0x1000#64, 4)]"));
+        assert!(module.contains("theorem slice"));
         let composed = nc(&[
             "safe",
             "image-proof",
