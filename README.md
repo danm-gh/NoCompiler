@@ -123,8 +123,6 @@ nocompiler analyze diff /bin/true /bin/false
 
 <p align="center"><img src="media/bench-equivalence.gif" alt="Estimated cycles relative to Clang 15 -O3 for six functions; AI-generated rewrites are up to 62% faster and proved equivalent in Lean 4" width="800"></p>
 
-[TFLite Micro RV64 showcase](examples/rel/tflm/README.md) includes the assembly rewrites, equivalence proof commands, and cycle estimates for four cores.
-
 ## 3. Trust
 
 NoCompiler minimizes the trusted computing base (TCB) by proving the soundness of its checkers in Lean 4.
