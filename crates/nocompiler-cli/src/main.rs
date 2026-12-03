@@ -17,6 +17,7 @@ mod addr;
 mod annotate;
 mod batch;
 mod budget;
+mod image_proof;
 mod json;
 mod out;
 mod patch;
@@ -707,6 +708,7 @@ pub enum SafeCommand {
     Link(nocompiler_typed::cli::LinkArgs),
     /// Request kernel-checked safety theorems for selected functions.
     Prove(nocompiler_rel::kernel::Args),
+    ImageProof(image_proof::ImageProofArgs),
     Skeleton(skeleton::cli::SkeletonArgs),
     Annotate(skeleton::cli::AnnotateArgs),
     VerifyText(skeleton::cli::VerifyArgs),
@@ -719,6 +721,7 @@ impl SafeCommand {
             Self::Check(args) => return nocompiler_typed::cli::check_file(args),
             Self::Link(args) => return nocompiler_typed::cli::link(args),
             Self::Prove(args) => return args.run(),
+            Self::ImageProof(args) => return args.run(),
             Self::Skeleton(args) => cli::report("skeleton", cli::skeleton(args)),
             Self::Annotate(args) => cli::report("annotate", cli::annotate(args)),
             Self::VerifyText(args) => cli::report("verify-text", cli::verify_text(args)),

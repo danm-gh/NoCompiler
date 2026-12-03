@@ -214,6 +214,30 @@ rejected, a callee is defined nowhere, or the calls form a cycle.
 | `lean/TypedTests/` | Lean-side rule tests (`Frame`, `Ecall`, `Static`, `ArithExt`, `Sum` with broken variants) |
 | `benchmarks/typed-trial/check.sh`, `benchmarks/musl-trial/check.sh` | trial files against objects compiled from C, run under qemu |
 
+### Replaying certificate chunks
+
+`safe check program.s --prove --certs --export-lean Record.lean --image program.elf`
+emits `Record.lean.certs.lean` with individual instruction checks and
+named chunks of up to 16 checks. The final theorem joins the chunk theorems
+without evaluating the instruction checks again. The AArch64 certificate
+record references one named, certificate-bearing type per point from an
+indexed array. Both the instruction check and edges to that point use the
+same entry.
+
+For a large certificate file, use the replay script to check the chunks in
+separate Lean processes.
+
+```sh
+python3 lean/scripts/replay_cert_chunks.py Record.lean.certs.lean replay
+```
+
+The script compiles the shared record once, compiles each chunk against that
+record, then checks the final theorem against the resulting modules. Use a
+fresh output directory for each replay. With `--emit-only`, the script writes
+the modules for an external scheduler. Compile `ProofRecord` first, then the
+independent `ProofPart*` modules, and finally `ProofReplay`, with the output
+directory on `LEAN_PATH`.
+
 ## RV64 partial proofs
 
 `safe check --image FILE.elf --export-lean OUT.lean --prove` can export an audited

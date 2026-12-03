@@ -156,7 +156,27 @@ fn read_tables(output: &str, funcs: &[(&str, usize)]) -> Vec<BTreeMap<usize, Tab
     tables
 }
 
-fn write_function(out: &mut String, f: &str, size: usize, tables: &BTreeMap<usize, Table>) {
+/// Build a balanced tree of applications of already checked subproofs.
+fn join_chunks(chunks: &[String]) -> String {
+    if let [only] = chunks {
+        return only.clone();
+    }
+    let (left, right) = chunks.split_at(chunks.len() / 2);
+    format!(
+        "(NoCompiler.Typed.rangeAll_join {} {})",
+        join_chunks(left),
+        join_chunks(right)
+    )
+}
+
+fn write_function(
+    out: &mut String,
+    f: &str,
+    size: usize,
+    tables: &BTreeMap<usize, Table>,
+    indexed: Option<&BTreeSet<usize>>,
+) {
+    out.push_str("\n-- nocompiler-certificate: record\n");
     let mut rows = Vec::new();
     for (point, table) in tables.iter().filter(|(point, _)| **point != ENTRY) {
         let _ = writeln!(
@@ -166,43 +186,84 @@ fn write_function(out: &mut String, f: &str, size: usize, tables: &BTreeMap<usiz
         );
         rows.push(format!("({point}, certs_{f}_{point})"));
     }
+    let _ = writeln!(
+        out,
+        "\ndef certs_{f} : List (Nat × CertMode) := [{}]",
+        rows.join(", ")
+    );
+    let types = if let Some(points) = indexed {
+        let mut slots = Vec::with_capacity(size);
+        for point in 0..size {
+            if points.contains(&point) {
+                let table = if tables.contains_key(&point) {
+                    format!("certs_{f}_{point}")
+                } else {
+                    "(.table [])".to_owned()
+                };
+                let _ = writeln!(
+                    out,
+                    "def checked_ty_{f}_{point} : Ty := {{ ty_{f}_{point} with certs := {table} }}"
+                );
+                slots.push(format!("some checked_ty_{f}_{point}"));
+            } else {
+                slots.push("none".to_owned());
+            }
+        }
+        format!("types := [], indexedTypes := some #[{}]", slots.join(", "))
+    } else {
+        format!(
+            "types := fn_{f}.types.map (fun p => (p.1, {{ p.2 with certs := (certs_{f}.lookup p.1).getD (.table []) }}))"
+        )
+    };
     let _ = write!(
         out,
         r#"
-def certs_{f} : List (Nat × CertMode) := [{rows}]
-
+{DEPTH}
 def fnc_{f} : Fn :=
   {{ fn_{f} with
-    types := fn_{f}.types.map (fun p => (p.1, {{ p.2 with certs := (certs_{f}.lookup p.1).getD (.table []) }})),
+    {types},
     entryCerts := {entry} }}
 
+-- nocompiler-certificate: part
 {DEPTH}
 theorem chk_{f}_s : (fnc_{f}.structOk && fnc_{f}.edge none fnc_{f}.initTy 0) = true := by
   decide +kernel
 "#,
-        rows = rows.join(", "),
         entry = tables
             .get(&ENTRY)
             .map_or_else(|| Table::default().render(), Table::render),
     );
-    for point in 0..size {
+    const CHUNK: usize = 16;
+    let mut chunks = Vec::new();
+    for start in (0..size).step_by(CHUNK) {
+        let len = CHUNK.min(size - start);
+        out.push_str("\n-- nocompiler-certificate: part\n");
+        for point in start..start + len {
+            let _ = writeln!(
+                out,
+                "\n{DEPTH}\ntheorem chk_{f}_{point} : fnc_{f}.instr code {point} = true := by decide +kernel"
+            );
+        }
+        let name = format!("chk_{f}_chunk_{start}");
+        let points = (start..start + len)
+            .map(|point| format!("(NoCompiler.Typed.rangeAll_single chk_{f}_{point})"))
+            .collect::<Vec<_>>();
         let _ = writeln!(
             out,
-            "\n{DEPTH}\ntheorem chk_{f}_{point} : fnc_{f}.instr code {point} = true := by decide +kernel"
+            "\n{DEPTH}\ntheorem {name} : (List.range' {start} {len}).all (fnc_{f}.instr code) = true :=\n  {}",
+            join_chunks(&points)
         );
+        chunks.push(name);
     }
-    let _ = write!(
+    let checks = if chunks.is_empty() {
+        format!("(NoCompiler.Typed.rangeAll_zero (fnc_{f}.instr code))")
+    } else {
+        join_chunks(&chunks)
+    };
+    let _ = writeln!(
         out,
-        "\n{DEPTH}\ntheorem chk_{f} : fnc_{f}.check code = true :=\n  Fn.check_of_parts_n _ (n := {size}) rfl chk_{f}_s "
+        "\n-- nocompiler-certificate: final\n{DEPTH}\ntheorem chk_{f} : fnc_{f}.check code = true :=\n  Fn.check_of_parts_n _ (n := {size}) rfl chk_{f}_s {checks}\n\n#print axioms chk_{f}\n"
     );
-    for _ in 0..size {
-        out.push_str("(rangeAll_succ ");
-    }
-    let _ = write!(out, "(rangeAll_zero (fnc_{f}.instr code))");
-    for point in 0..size {
-        let _ = write!(out, " chk_{f}_{point})");
-    }
-    let _ = writeln!(out, "\n\n#print axioms chk_{f}\n");
 }
 
 fn write_program(out: &mut String, input: &str) -> Result<(), String> {
@@ -309,7 +370,21 @@ pub fn generate_a64(lean_dir: &Path, input: &str) -> Result<String, String> {
     };
     let mut called: Vec<String> = Vec::new();
     for ((function, size), tables) in funcs.into_iter().zip(tables) {
-        write_function(&mut module, function, size, &tables);
+        let prefix = format!("def ty_{function}_");
+        let points: BTreeSet<_> = input
+            .lines()
+            .filter_map(|line| {
+                let (point, _) = line.strip_prefix(&prefix)?.split_once(" : Ty :=")?;
+                point.parse::<usize>().ok().filter(|&point| point < size)
+            })
+            .collect();
+        write_function(
+            &mut module,
+            function,
+            size,
+            &tables,
+            (!points.is_empty()).then_some(&points),
+        );
         if with_calls(function) {
             called.push(function.to_string());
             continue;
@@ -418,7 +493,7 @@ pub(crate) fn generate_rv64(lean_dir: &Path, input: &str) -> Result<Rv64Certific
         .zip(tables)
         .map(|((function, size), tables)| {
             let mut checks = String::new();
-            write_function(&mut checks, function, size, &tables);
+            write_function(&mut checks, function, size, &tables, None);
             (function.to_owned(), checks)
         })
         .collect();

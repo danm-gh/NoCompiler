@@ -10,6 +10,37 @@ namespace NoCompiler.Core
 
 variable {σ : Type}
 
+namespace Reach
+
+/-- Reuse a proof for a smaller code domain with the same machine and permissions. -/
+theorem widen {step : σ → σ → Prop} {small large post : σ → Prop} {s : σ}
+    (run : Reach step small post s) (inside : ∀ u, small u → large u) :
+    Reach step large post s :=
+  run.lift inside (fun _ _ h => h) (fun _ _ _ _ h => h)
+
+/-- Enter a callee, execute it in its own domain, then resume in the caller.
+    The entry contract supplies the callee's permissions and register facts via
+    `entry`. The continuation receives both the return contract and the fact
+    that execution left the callee domain. -/
+theorem call {step : σ → σ → Prop} {caller callee entry returned post : σ → Prop} {s : σ}
+    (transfer : Reach step caller entry s)
+    (inside : ∀ u, callee u → caller u)
+    (body : ∀ u, entry u → Exec step callee returned u)
+    (resume : ∀ u, ¬ callee u → returned u → Reach step caller post u) :
+    Reach step caller post s :=
+  transfer.trans fun u hu => ((body u hu).widen inside).trans
+    fun v ⟨outside, result⟩ => resume v outside result
+
+/-- A branch region may establish different entry facts for each continuation. -/
+theorem branch {step : σ → σ → Prop} {dom yes no post : σ → Prop} {s : σ}
+    (test : Reach step dom (fun u => yes u ∨ no u) s)
+    (taken : ∀ u, yes u → Reach step dom post u)
+    (fallthrough : ∀ u, no u → Reach step dom post u) :
+    Reach step dom post s :=
+  test.trans fun u h => h.elim (taken u) (fallthrough u)
+
+end Reach
+
 /-- Both images can continue together after either a shared instruction or an exact-state
     replacement. Each replacement may use a different number of machine steps. -/
 inductive CommonReach (left right : σ → σ → Prop) (inLeft inRight : σ → Prop)

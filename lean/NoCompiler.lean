@@ -60,6 +60,7 @@ import NoCompiler.Rel.Refine
 import NoCompiler.Rel.Point
 import NoCompiler.Rel.Replacement
 import NoCompiler.Rel.Compose
+import NoCompiler.Rel.ImageStep
 import NoCompiler.Rel.InferTyped
 import NoCompiler.Rel.Dag
 import NoCompiler.Rel.DagSound

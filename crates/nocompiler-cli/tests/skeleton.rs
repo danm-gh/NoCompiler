@@ -119,6 +119,64 @@ fn skeleton(c: &Case) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+#[test]
+fn image_proof_exports_fixed_width_linked_ranges() {
+    if !Command::new("ld.lld")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        eprintln!("SKIPPED: no ld.lld");
+        return;
+    }
+    for isa in ["riscv64", "aarch64"] {
+        let Some(c) = compile(isa, "image-proof") else {
+            continue;
+        };
+        let obj = c.obj();
+        let elf = c.path("f.elf");
+        let link = Command::new("ld.lld")
+            .args([
+                "--no-relax",
+                "--unresolved-symbols=ignore-all",
+                "-Ttext=0x1000",
+                "-e",
+                "f",
+                "-o",
+                &elf,
+                &obj,
+            ])
+            .output()
+            .unwrap();
+        assert!(link.status.success(), "{}", text(&link));
+        let out = nc(&[
+            "safe",
+            "image-proof",
+            &elf,
+            "--start",
+            "0x1000",
+            "--end",
+            "0x1004",
+            "--namespace",
+            "RangeCheck",
+        ]);
+        assert!(out.status.success(), "{}", text(&out));
+        let module = String::from_utf8(out.stdout).unwrap();
+        assert!(module.contains("namespace «RangeCheck»"));
+        assert!(module.contains("theorem bound_0"));
+        assert!(module.contains("theorem step_0"));
+        assert!(!module.contains("theorem step_1"));
+        for (input, start, end) in [
+            (&obj, "0x1000", "0x1004"),
+            (&elf, "0x1001", "0x1004"),
+            (&elf, "0x0", "0x4"),
+        ] {
+            let invalid = nc(&["safe", "image-proof", input, "--start", start, "--end", end]);
+            assert_eq!(invalid.status.code(), Some(3), "{}", text(&invalid));
+        }
+    }
+}
+
 /// The instruction line whose comment is the first one containing `needle` in its text.
 fn line_with<'a>(skel: &'a str, needle: &str) -> &'a str {
     skel.lines()

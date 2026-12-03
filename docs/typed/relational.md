@@ -266,3 +266,33 @@ establish that both states have left their respective domains. The theorem
 then produces permission-checked executions through the complete loop.
 `examples/rel/a64/neon/LoopCarry.lean` shows the rule with exact SIMD add
 opcodes carrying V0 across a cut, with only V0 and V2 constrained to agree.
+
+### Linked code ranges
+
+Use `safe image-proof` to extract a half-open virtual address range from a
+file-backed executable section of an RV64 or AArch64 ELF.
+
+```sh
+nocompiler safe image-proof program.elf --start 0x1000 --end 0x1020 \
+  --namespace ProgramRange -o ProgramRange.lean
+cd lean
+lake build NoCompiler
+lake env lean ../ProgramRange.lean
+```
+
+The generated module contains the literal instruction words, kernel-checked
+decoding, and `step_N` lemmas for ordinary execution. `binds` checks the same
+words at the same virtual addresses in a larger `Code` image; `bound_N` reuses
+that check as the fetch premise for each instruction. The caller supplies the
+current PC, permissions and successful execution. RV64 lemmas preserve the
+unused registers, syscall trace, exit status and bytes outside any store.
+AArch64 lemmas include memory frames for the supported arithmetic and
+branch families in `hasMemoryFrame` and memory, GPR and SP frames for dot-product
+extensions. SVC and ECALL require their dedicated environment-step proofs.
+
+`NoCompiler.Rel.reach_of_call` and `NoCompiler.A64.Rel.reach_of_call` join
+the actual control transfer, a callee checked under a delegated subset of the
+caller's permissions, and the continuation. The caller chooses the entry
+and return contracts. `Core.Reach.branch` dispatches to two continuations
+with separate entry conditions. `lean/RelTests/ImageCall.lean` exercises a
+decoded RV64 call and return with a separate callee code domain.

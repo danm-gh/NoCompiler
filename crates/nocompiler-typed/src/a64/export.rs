@@ -106,13 +106,13 @@ fn lean_fn(f: &FnResult, entry: u64, image: Option<&BTreeMap<String, u64>>) -> S
             )
         })
         .collect();
-    let types: Vec<String> = f
+    let id = ident(&f.name);
+    let types: Vec<(usize, String)> = f
         .types
         .iter()
         .enumerate()
-        .filter_map(|(k, t)| t.as_ref().map(|t| format!("    ({k}, {})", lean_ty(t))))
+        .filter_map(|(k, t)| t.as_ref().map(|t| (k, lean_ty(t))))
         .collect();
-    let id = ident(&f.name);
     let callees = if f.callees.is_empty() {
         String::new()
     } else {
@@ -164,6 +164,13 @@ fn lean_fn(f: &FnResult, entry: u64, image: Option<&BTreeMap<String, u64>>) -> S
     let mut s = String::new();
     let _ = writeln!(s, "/-- `{}` (Safe) -/", f.name);
     let _ = writeln!(s, "def sig_{id} : Sig := {}\n", lean_sig(sig));
+    for (point, ty) in &types {
+        let _ = writeln!(s, "def ty_{id}_{point} : Ty := {ty}\n");
+    }
+    let refs = types
+        .iter()
+        .map(|(point, _)| format!("    ({point}, ty_{id}_{point})"))
+        .collect::<Vec<_>>();
     // only the record's definition gets larger elaboration limits: its literal (one type per
     // point, each with its facts) grows with the function, and at 96 loads (195 points) it hit
     // the default heartbeats (200000) and recursion depth (512). It is data, no proof search;
@@ -182,7 +189,7 @@ fn lean_fn(f: &FnResult, entry: u64, image: Option<&BTreeMap<String, u64>>) -> S
         reg_var.join(", "),
         loops.join(", "),
         f.fresh,
-        types.join(",\n")
+        refs.join(",\n")
     );
     s
 }

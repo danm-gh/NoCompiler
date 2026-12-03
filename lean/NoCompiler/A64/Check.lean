@@ -383,6 +383,9 @@ structure Fn where
   loops : List Loop := []
   /-- The record: the type before each instruction, by index. -/
   types : List (Nat × Ty)
+  /-- Dense form of the same proof input, used by the certificate exporter.
+      When supplied it is the point-state record checked by every edge and rule. -/
+  indexedTypes : Option (Array (Option Ty)) := none
   /-- Fresh variables are allocated from here up. -/
   fresh : Nat
   entryCerts : CertMode := .search
@@ -407,7 +410,10 @@ namespace Fn
 variable (f : Fn)
 
 def pcOf (k : Nat) : Word := f.entry + BitVec.ofNat 64 (4 * k)
-def tyAt (k : Nat) : Option Ty := f.types.lookup k
+def tyAt (k : Nat) : Option Ty :=
+  match f.indexedTypes with
+  | none => f.types.lookup k
+  | some types => types[k]?.getD none
 def loopAt (k : Nat) : Option Loop := f.loops.find? (·.head == k)
 
 /-- The position of point `k` in τ (the address itself when the record has no order). -/

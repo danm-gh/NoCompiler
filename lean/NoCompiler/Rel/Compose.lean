@@ -1,6 +1,6 @@
 import NoCompiler.Core.Composition
 import NoCompiler.Step
-import NoCompiler.A64.Machine
+import NoCompiler.A64.Sound.Call
 
 /-! Equal decoding at a shared address gives the same permission-checked step in both images. -/
 
@@ -27,6 +27,22 @@ theorem reach_iff_core {c : Code} {P : Perm} {D : Dom} {Q : State → Prop} {s :
     | done hq => exact .done hq
     | step hd hex _ ih => exact .step hd hex ih
 
+/-- Run a callee checked under a smaller executable domain and resume the caller.
+    The postcondition can carry saved registers, stack permissions and the link address. -/
+theorem reach_of_call {c : Code} {P PC : Perm} {caller callee : Dom}
+    {entry returned post : State → Prop} {s : State}
+    (transfer : Reach c P caller entry s)
+    (inside : callee.sub caller) (permissions : PC.le P)
+    (body : ∀ u, entry u → Exec c PC callee returned u)
+    (resume : ∀ u, Final callee u → returned u → Reach c P caller post u) :
+    Reach c P caller post s := by
+  refine reach_iff_core.mpr ((reach_iff_core.mp transfer).trans fun u hu => ?_)
+  have calleeRun := reach_iff_core.mp (body u hu)
+  refine (calleeRun.lift (fun v hv => inside v.pc hv) (fun _ _ h => h.mono permissions)
+    (fun _ _ _ ⟨_, h⟩ h' => h.restrict h')).trans ?_
+  rintro v ⟨outside, result⟩
+  exact reach_iff_core.mp (resume v outside result)
+
 /-- A shared derivation establishes the same exit postcondition for both RV64 images. -/
 theorem exec_of_common_reach {L R : Code} {P : Perm} {DL DR : Dom}
     {Q : State → Prop} {s : State}
@@ -39,6 +55,18 @@ theorem exec_of_common_reach {L R : Code} {P : Perm} {DL DR : Dom}
 end NoCompiler.Rel
 
 namespace NoCompiler.A64.Rel
+
+/-- Compose the actual transfer, a callee using a delegated permission, and
+    the caller continuation without unfolding the callee's proof. -/
+theorem reach_of_call {c : Code} {P PC : Perm} {caller callee : Dom}
+    {entry returned post : Arm64.State → Prop} {s : Arm64.State}
+    (transfer : Reach c P caller entry s)
+    (inside : callee.sub caller) (permissions : PC.le P)
+    (body : ∀ u, entry u → Exec c PC callee returned u)
+    (resume : ∀ u, ¬ InD callee u → returned u → Reach c P caller post u) :
+    Reach c P caller post s :=
+  transfer.trans fun u hu => (A64.Reach.lift (body u hu) permissions inside).trans
+    fun v ⟨outside, result⟩ => resume v outside result
 
 theorem step_iff_of_same_decode {L R : Code} {P : Perm} {s t : Arm64.State}
     (same : instrAt L s.pc = instrAt R s.pc) (ext : extAt L s.pc = extAt R s.pc) :
