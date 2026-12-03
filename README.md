@@ -116,7 +116,7 @@ nocompiler analyze diff /bin/true /bin/false
 
 **Memory Safety Verification:** We evaluate NoCompiler on compiler-generated machine code from `musl` libc, verifying memory safety without modifying the original machine instructions.
 
-<p align="center"><img src="media/bench-memory-safety.gif" alt="musl libc: Rust checker verifies 23/29 functions, Lean checker 8/29" width="800"></p>
+<p align="center"><img src="media/bench-memory-safety.gif" alt="musl 1.2.5 functions accepted by the Rust checker and checked in Lean on linked code: RV64 23 of 29, AArch64 20 of 29." width="800"></p>
 
 **Machine-Code Equivalence & AI-Driven Optimization:** AI agents can optimize machine code beyond `-O3`, cutting estimated cycles by up to 62%, and NoCompiler formally proves each rewrite equivalent to the original.
 

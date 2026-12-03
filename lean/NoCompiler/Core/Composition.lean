@@ -44,4 +44,27 @@ theorem CommonReach.exec {left right : σ → σ → Prop} {inLeft inRight Q : �
   ⟨h.sound.1.mono (fun t hq => ⟨(exit t hq).1, hq⟩),
    h.sound.2.mono (fun t hq => ⟨(exit t hq).2, hq⟩)⟩
 
+/-- Compose bounded loop iterations with different machine states on the two sides.
+    The invariant can relate any part of those states. Exact boundary witnesses let
+    each unary reachability proof cover every execution of its own iteration. -/
+theorem pairedLoop {left right : σ → σ → Prop} {inLeft inRight : σ → Prop}
+    (inv : Nat → σ → σ → Prop)
+    (iteration : ∀ n l r, inv (n + 1) l r →
+      ∃ l' r', Reach left inLeft (· = l') l ∧
+        Reach right inRight (· = r') r ∧ inv n l' r') :
+    ∀ n l r, inv n l r →
+      ∃ l' r', Reach left inLeft (· = l') l ∧
+        Reach right inRight (· = r') r ∧ inv 0 l' r' := by
+  intro n
+  induction n with
+  | zero =>
+    intro l r h
+    exact ⟨l, r, .done rfl, .done rfl, h⟩
+  | succ n ih =>
+    intro l r h
+    obtain ⟨lm, rm, hl, hr, hm⟩ := iteration n l r h
+    obtain ⟨lf, rf, hlf, hrf, hf⟩ := ih lm rm hm
+    exact ⟨lf, rf, hl.trans (fun _ eq => eq.symm ▸ hlf),
+      hr.trans (fun _ eq => eq.symm ▸ hrf), hf⟩
+
 end NoCompiler.Core

@@ -256,3 +256,13 @@ replacement regions. Each region proves that both images safely reach the same c
 machine state. The caller supplies a common derivation, including the legal starting states,
 control flow outside the changed regions, and the facts required by each region. The rule
 then yields safe reachability on both images. The CLI still checks individual proof targets.
+
+For bounded AArch64 loops, `NoCompiler.A64.Rel.exec_of_loop` accepts an invariant
+indexed by the number of iterations remaining. The invariant can relate vector
+lanes, general-purpose registers and memory at the two concrete boundaries.
+Prove one iteration of each image with its own actual exit state and establish
+the invariant with the count decremented. At count zero, the invariant must
+establish that both states have left their respective domains. The theorem
+then produces permission-checked executions through the complete loop.
+`examples/rel/a64/neon/LoopCarry.lean` shows the rule with exact SIMD add
+opcodes carrying V0 across a cut, with only V0 and V2 constrained to agree.

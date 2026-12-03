@@ -51,4 +51,20 @@ theorem step_iff_of_same_decode {L R : Code} {P : Perm} {s t : Arm64.State}
     | svc live hi allowed hx => exact .svc live (eq ▸ hi) allowed hx
   exact ⟨go L R same ext, go R L same.symm ext.symm⟩
 
+/-- Replay a bounded loop using a proof for one iteration and an invariant over
+    the two concrete AArch64 states. The invariant may carry selected vector lanes,
+    scalar registers and memory facts without requiring equality of scratch state.
+    The zero-iteration case must establish the actual exit on both sides. -/
+theorem exec_of_loop {L R : Code} {PL PR : Perm} {DL DR : Dom}
+    (inv : Nat → Arm64.State → Arm64.State → Prop)
+    (iteration : ∀ n l r, inv (n + 1) l r →
+      ∃ l' r', Reach L PL DL (· = l') l ∧ Reach R PR DR (· = r') r ∧ inv n l' r')
+    (exit : ∀ l r, inv 0 l r → ¬ InD DL l ∧ ¬ InD DR r)
+    {n : Nat} {l r : Arm64.State} (entry : inv n l r) :
+    ∃ l' r', Exec L PL DL (· = l') l ∧ Exec R PR DR (· = r') r ∧ inv 0 l' r' := by
+  obtain ⟨l', r', hl, hr, h⟩ := Core.pairedLoop inv iteration n l r entry
+  obtain ⟨xl, xr⟩ := exit l' r' h
+  exact ⟨l', r', hl.mono (fun _ eq => ⟨eq.symm ▸ xl, eq⟩),
+                hr.mono (fun _ eq => ⟨eq.symm ▸ xr, eq⟩), h⟩
+
 end NoCompiler.A64.Rel
