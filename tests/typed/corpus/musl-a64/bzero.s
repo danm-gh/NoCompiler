@@ -1,5 +1,5 @@
-# musl 1.2.5 src/string/bzero.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by scripts/musl-trial-a64/build.sh.
-# Instructions as compiled, unchanged (scripts/musl-trial-a64/verify.sh checks the bytes).
+# musl 1.2.5 src/string/bzero.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/musl-trial-a64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/musl-trial-a64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): accept (tail call, with the signature of memset)
 # Expected now (after running the checker): accept. Tail call to memset. The extern declaration is the body's signature (u64(n), as memchr/memset/__stpncpy in their own files), and the caller's n is u64 to meet it.

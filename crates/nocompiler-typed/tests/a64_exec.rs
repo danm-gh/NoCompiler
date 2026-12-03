@@ -1,7 +1,7 @@
 //! The AArch64 counterpart of `exec.rs`: every function the AArch64
 //! checker accepts is run on the linked image, from random entry states that satisfy its
 //! signature, by upstream's evaluator under nocompiler's step relation (`A64.Step c P`, the
-//! relation the theorems are about; `lean/A64Exec.lean`, built as `lake build a64exec`).
+//! relation the theorems are about; `lean/tools/A64Exec.lean`, built as `lake build a64exec`).
 //! `P` is the signature's permission (the capabilities' ranges, `rw` for writes, the stack below
 //! the entry `sp`), the memory `P` names is mapped with the matching hardware permission
 //! (`A64.Mapped`), and the run must stay in the code region of the function and its callees.
@@ -15,7 +15,7 @@
 //! body-less `unsafe` signature) is placed at an unused address and modelled by its contract:
 //! checks of what the caller provides, then the callee's effects as the signature allows them
 //! (what the caller's theorem assumes, `Lib.Ok`). `a64_extern_bodies_meet_their_declarations`
-//! instead links the body another corpus file has (as scripts/musl-trial-a64/prove.sh does),
+//! instead links the body another corpus file has (as benchmarks/musl-trial-a64/prove.sh does),
 //! which checks the declarations, not the checker.
 //!
 //! Needs clang, ld.lld and lake with the Lean project built; prints SKIPPED without them.
@@ -216,7 +216,7 @@ fn sample(
 }
 
 // ---------------------------------------------------------------------------------------------
-// the machine (lean/A64Exec.lean)
+// the machine (lean/tools/A64Exec.lean)
 
 struct Driver {
     _child: Child,

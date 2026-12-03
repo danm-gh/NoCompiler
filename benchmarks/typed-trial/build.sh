@@ -2,7 +2,7 @@
 # Compiles the note's trial functions (tests/typed/corpus/README.md) as-is, with the musl trial's
 # pinned flags (tests/typed/corpus/README.md) except -std=gnu99 (the sources use inline asm for
 # ecall), to assembly and objects in $OUT.
-#   scripts/typed-trial/build.sh [OUT]      (default: /mnt/scratch/$USER/typed-trial-build)
+#   benchmarks/typed-trial/build.sh [OUT]      (default: /mnt/scratch/$USER/typed-trial-build)
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 OUT=${1:-/mnt/scratch/$USER/typed-trial-build}

@@ -31,7 +31,7 @@ shift $((OPTIND - 1))
 [ -n "$out" ] || out=$(mktemp -d)
 mkdir -p "$out"
 if [ $# -eq 0 ]; then
-    set -- scripts/rust-typed-trial/check*.sh scripts/clang-typed-trial/check*.sh scripts/compile/check*.sh
+    set -- benchmarks/rust-typed-trial/check*.sh benchmarks/clang-typed-trial/check*.sh scripts/compile/check*.sh
 fi
 if [ -n "$shard" ]; then
     # Longest first, each to the shard with the least time so far.

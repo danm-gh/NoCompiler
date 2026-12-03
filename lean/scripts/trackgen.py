@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The generated part of a copy or fill proof, for one function (lean/Examples/Musl/README.md,
+"""The generated part of a copy or fill proof, for one function (benchmarks/lean/Examples/Musl/README.md,
 "The next copy"): from the linked record (`corpus.py --link --keep` output) to the kernel module of
 its table check.
 
@@ -24,6 +24,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LEAN = os.path.dirname(HERE)
+MUSL_PROOFS = os.path.join(os.path.dirname(LEAN), "benchmarks", "lean", "Examples", "Musl")
 
 
 def run(cmd, out=None, timeout=1800):
@@ -54,7 +55,7 @@ def main():
     dr, sr, nr = a.regs.split(",")
     dv, sv, nv = a.vars.split(",")
     fill = "true" if a.fill else "false"
-    ex = os.path.join(LEAN, "Examples", "Musl")
+    ex = MUSL_PROOFS
     # 1. the record
     src = open(a.record, encoding="utf-8").read()
     i = src.find("\n#eval")
@@ -113,7 +114,7 @@ end NoCompiler.Examples.Musl.{Mod}Table
                         f"Examples.Musl.{Mod}Certs,NoCompiler.Typed.Sound.TrackStep",
                         f"NoCompiler.Typed.Export.{rns}", "tablec"], cwd=LEAN, capture_output=True, text=True)
     open(os.path.join(ex, f"{Mod}TabOk.lean"), "w").write(r.stdout)
-    print(f"wrote Examples/Musl/{Mod}{{Record,Table,Certs,TabOk}}.lean ({size} points)")
+    print(f"wrote {ex}/{Mod}{{Record,Table,Certs,TabOk}}.lean ({size} points)")
 
 
 if __name__ == "__main__":

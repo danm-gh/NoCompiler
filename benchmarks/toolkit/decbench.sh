@@ -8,10 +8,10 @@
 # minutes, most of it Joern parsing the source. The numbers it prints are
 # recorded by hand in docs/toolkit/results.md.
 #
-# Usage: scripts/toolkit/decbench.sh [results-tree] [project] [opt-levels] [decompilers]
+# Usage: benchmarks/toolkit/decbench.sh [results-tree] [project] [opt-levels] [decompilers]
 #
-#   scripts/toolkit/decbench.sh                       # zlib, O0, nocompiler alone
-#   scripts/toolkit/decbench.sh /tmp/db zlib O0 nocompiler,angr,ghidra
+#   benchmarks/toolkit/decbench.sh                       # zlib, O0, nocompiler alone
+#   benchmarks/toolkit/decbench.sh /tmp/db zlib O0 nocompiler,angr,ghidra
 #
 # Env: DECBENCH_REPO   the DecBench checkout (default ~/Ref/decbench)
 #      DECBENCH_VENV   virtualenv with decbench installed (default ~/.venvs/decbench)
@@ -57,9 +57,9 @@ python="$venv/bin/python"
 for opt in ${opts//,/ }; do
   if [ -z "$(ls "$tree/$opt/$project/compiled"/*.i 2> /dev/null || true)" ]; then
     echo "== compiling $project at $opt (first run only) =="
-    "$python" "$repo/scripts/toolkit/decbench_run.py" --compile "$tree" "$project" "$opt"
+    "$python" "$repo/benchmarks/toolkit/decbench_run.py" --compile "$tree" "$project" "$opt"
   fi
 done
 
 echo "== decompiling and evaluating: $project $opts [$decs] =="
-"$python" "$repo/scripts/toolkit/decbench_run.py" "$tree" "$project" "$opts" "$decs"
+"$python" "$repo/benchmarks/toolkit/decbench_run.py" "$tree" "$project" "$opts" "$decs"

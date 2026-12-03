@@ -1,5 +1,5 @@
-# musl 1.2.5 src/stdio/fwrite.c (MIT, see examples/musl/COPYRIGHT), compiled by scripts/musl-trial/build.sh.
-# Instructions as compiled, unchanged (scripts/musl-trial/verify.sh checks the bytes).
+# musl 1.2.5 src/stdio/fwrite.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/musl-trial/build.sh.
+# Instructions as compiled, unchanged (benchmarks/musl-trial/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed before compiling): unsafe contract (function pointer)
 # Expected now (after reading the compiled code): reject. Prediction was wrong about the reason: in this build fwrite is only a wrapper (the f->write call is in __fwritex, a separate unsafe contract), but (1) the buffer length is size*nmemb, not a linear index expression, so the signature cannot say how much of b is borrowed, and the call to __fwritex at 0x60/0xb8 cannot match borrow b |-> bytes[l] with l = a1 = mul s2 (a product of two variables: int); (2) S2: the return block 0x84 and the divu block 0x80 are placed before the second __fwritex call and reached by backward branches (0xc4, 0xc8): non-nested intervals, no real loop. divu is not in the table (int) - harmless.

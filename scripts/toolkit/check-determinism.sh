@@ -22,14 +22,14 @@ for f in "${fixtures[@]}"; do
   # it. The loader correctly declines those, and under `set -e` a correct
   # refusal would end the run, so they are skipped and counted rather than
   # treated as a failure.
-  if ! "$bin" info "$f" > /dev/null 2>&1; then
+  if ! "$bin" analyze info "$f" > /dev/null 2>&1; then
     skipped=$((skipped + 1))
     continue
   fi
   ref=""
   for threads in 1 4 10; do
     for _ in 1 2; do
-      got=$("$bin" funcs --json --threads "$threads" "$f" 2>/dev/null | sha256sum | cut -d' ' -f1)
+      got=$("$bin" analyze funcs --json --threads "$threads" "$f" 2>/dev/null | sha256sum | cut -d' ' -f1)
       if [ -z "$ref" ]; then
         ref="$got"
       elif [ "$got" != "$ref" ]; then

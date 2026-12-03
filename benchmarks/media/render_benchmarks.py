@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render the animated benchmark figures used in README section 2.
 
-    python3 scripts/media/render_benchmarks.py
+    python3 benchmarks/media/render_benchmarks.py
 
 Writes media/bench-memory-safety.gif and media/bench-equivalence.gif.
 Needs Pillow and the Inter / DejaVu fonts (fonts-inter, fonts-dejavu).
@@ -117,8 +117,8 @@ def memory_safety():
     H = 360
     total = 29
     rows = [
-        ("Rust checker", "fast", 23, GREEN),
-        ("Lean checker", "formally verified", 8, GREEN),
+        ("RV64", 23),
+        ("AArch64", 20),
     ]
     cell, gap = 21, 6
     grid_x = 260
@@ -131,20 +131,19 @@ def memory_safety():
             c,
             "BENCHMARK 2.1",
             "Memory safety of compiler-generated musl libc",
-            "Unmodified machine code from musl libc, type-checked function by function.",
+            "musl 1.2.5 functions accepted by the Rust checker and checked in Lean on linked code.",
         )
 
-        for ri, (name, tag, ok, col) in enumerate(rows):
+        for ri, (name, ok) in enumerate(rows):
             y = 180 + ri * 78
-            c.text((56, y - 2), name, inter("SemiBold", 19))
-            c.text((56, y + 24), tag, inter("Regular", 14), MUTED)
+            c.text((56, y + 20), name, inter("SemiBold", 19), anchor="lm")
             start = 6 + ri * 10
             lit = 0
             for k in range(total):
                 x = grid_x + k * (cell + gap)
                 t = (fi - start - k * 1.1) / 6
                 if k < ok:
-                    fill = mix(GRID, col, ease_out(t))
+                    fill = mix(GRID, GREEN, ease_out(t))
                     if t >= 1:
                         lit += 1
                 else:

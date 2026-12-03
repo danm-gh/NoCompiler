@@ -1,6 +1,6 @@
 //! The nocompiler instruction set, decoded from 32-bit words.
 //!
-//! This is a second, independent implementation of `lean/NoCompiler/Isa.lean`'s
+//! This is a second, independent implementation of `lean/isa/rv64/NoCompiler/Isa.lean`'s
 //! `decode`. Nothing a proof relies on comes from here: the Lean exporter
 //! writes the raw words, and each `instr_<addr>` lemma it emits is checked by
 //! the Lean kernel evaluating the Lean decoder. The two decoders, and
@@ -37,7 +37,7 @@ macro_rules! ops {
         impl $name {
             /// The assembler mnemonic.
             pub fn mnemonic(self) -> &'static str { match self { $($name::$v => $s),* } }
-            /// The constructor name in `lean/NoCompiler/Isa.lean`.
+            /// The constructor name in `lean/isa/rv64/NoCompiler/Isa.lean`.
             pub fn lean(self) -> &'static str {
                 match self { $($name::$v => lean_name(stringify!($v))),* }
             }
@@ -236,7 +236,7 @@ pub enum Instr {
     /// `unimp` (0xc0001073, `csrrw zero, cycle, zero`): defined to trap in every
     /// implementation. The process dies with SIGILL, which LPS models as a
     /// machine fault (RiscvSemantics.v `EDefinedIllegal` -> `MachineFault`); here,
-    /// as every fault, there is no step from it (lean/NoCompiler/Machine.lean).
+    /// as every fault, there is no step from it (lean/isa/rv64/NoCompiler/Machine.lean).
     Unimp,
 }
 
@@ -494,7 +494,7 @@ impl Instr {
         }
     }
 
-    /// The term `lean/NoCompiler/Isa.lean` writes for this instruction.
+    /// The term `lean/isa/rv64/NoCompiler/Isa.lean` writes for this instruction.
     pub fn lean(&self) -> String {
         match *self {
             Instr::Lui(rd, i) => format!(".lui {} {}", rd.0, i.lean()),

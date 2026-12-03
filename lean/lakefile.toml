@@ -7,11 +7,12 @@ defaultTargets = ["NoCompiler", "TypedTests", "RelTests"]
 
 # The AArch64 instruction set (syntax, decoder, state, memory, evaluator): six files of
 # google-deepmind/code-verification's arm64-semantics, vendored unmodified (Apache-2.0,
-# Arm64/LICENSE; scripts/arm64/check-vendor.sh checks them against the pinned commit).
+# isa/aarch64/Arm64/LICENSE; scripts/arm64/check-vendor.sh checks the pinned commit).
 # Part of the trusted base of an AArch64 result. Upstream's Linux syscall model is not
-# vendored: nocompiler's AArch64 step relation (NoCompiler/A64) does not use it.
+# vendored: the local step relation (NoCompiler/A64/Machine.lean) does not use it.
 [[lean_lib]]
 name = "Arm64"
+srcDir = "isa/aarch64"
 roots = ["Arm64"]
 globs = ["Arm64.*"]
 precompileModules = true
@@ -19,6 +20,20 @@ precompileModules = true
 name = "NoCompiler"
 # Native code for `#eval` (the corpus harness runs Fn.check through `lake lean`); the kernel
 # never runs it, so the trusted base is unchanged (no native_decide anywhere).
+precompileModules = true
+
+# ISA sources are grouped on disk by target. The roots keep the public module
+# names used by generated and external proof files.
+[[lean_lib]]
+name = "RV64Model"
+srcDir = "isa/rv64"
+roots = ["NoCompiler.Isa", "NoCompiler.Machine"]
+precompileModules = true
+
+[[lean_lib]]
+name = "AArch64Extensions"
+srcDir = "isa/aarch64"
+roots = ["NoCompiler.A64.Ext.Dot", "NoCompiler.A64.Ext.Instr"]
 precompileModules = true
 
 # Tests of the core library; not part of it.
@@ -34,15 +49,18 @@ globs = ["RelTests.+"]
 # Functional proofs on top of the type check (not part of the core library).
 [[lean_lib]]
 name = "Examples"
+srcDir = "../benchmarks/lean"
 globs = ["Examples.+"]
 
 # The AArch64 execution tester's machine (A64Exec.lean): upstream's evaluator behind a line
 # protocol, driven by crates/nocompiler-typed/tests/a64_exec.rs. A test tool, not a proof.
 [[lean_exe]]
 name = "a64exec"
+srcDir = "tools"
 root = "A64Exec"
 
 # Its modules (the instruction printer of the decoder comparison); not a default target.
 [[lean_lib]]
 name = "A64ExecTools"
+srcDir = "tools"
 globs = ["A64Exec.+"]

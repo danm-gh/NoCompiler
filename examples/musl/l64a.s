@@ -1,5 +1,5 @@
-# musl 1.2.5 src/misc/a64l.c (MIT, see examples/musl/COPYRIGHT), compiled by scripts/musl-trial/build.sh.
-# Instructions as compiled, unchanged (scripts/musl-trial/verify.sh checks the bytes).
+# musl 1.2.5 src/misc/a64l.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/musl-trial/build.sh.
+# Instructions as compiled, unchanged (benchmarks/musl-trial/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (batch 3, fixed before compiling): reject static-data
 # Expected now (after reading the compiled code): reject static-data at 0x8 (before I32). With I32 the buffer is lent by the signature (borrow @l64a.s |-> bytes[7] rw), and the loop runs at most 6 times: x < 2^(32-6k) after k shifts, a finite disjunction. It stops at the back edge because srliw is typed as an unknown word: the rule 'srliw rd, rs, c (c >= 1): zext32(e) = 2^c x + r, 0 <= x < 2^(32-c)' is missing.

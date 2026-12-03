@@ -5,7 +5,7 @@
 # per binary. It is the comparison the roadmap claims to beat, so it is run by
 # hand and its numbers are recorded in docs/toolkit/results.md.
 #
-# Usage: scripts/toolkit/compare-ghidra.sh <binary> [more binaries...]
+# Usage: benchmarks/toolkit/compare-ghidra.sh <binary> [more binaries...]
 set -euo pipefail
 
 # A fresh project each run: importing into an existing one is a no-op and
@@ -34,7 +34,7 @@ for binary in "$@"; do
 
   # Ghidra puts imported functions in a synthetic block past the end of the
   # file; those are not functions in the binary and are not counted.
-  limit=$("$nocompiler" sections "$binary" --json 2>/dev/null | python3 -c 'import json,sys
+  limit=$("$nocompiler" analyze sections "$binary" --json 2>/dev/null | python3 -c 'import json,sys
 data = json.load(sys.stdin)
 ends = [int(s["addr"], 16) + int(s["size"], 16) for s in data["items"] if int(s["addr"], 16)]
 print(max(ends) if ends else 0)')
@@ -51,7 +51,7 @@ for f in data:
         print(a)" | sort -u > /tmp/ghidra-functions.txt
 
   start=$(date +%s.%N)
-  "$nocompiler" funcs "$binary" --json 2>/dev/null \
+  "$nocompiler" analyze funcs "$binary" --json 2>/dev/null \
     | python3 -c 'import json,sys
 data = json.load(sys.stdin)
 for f in data["items"]:

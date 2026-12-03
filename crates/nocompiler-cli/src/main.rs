@@ -58,7 +58,7 @@ mod exit {
                   equivalence and can request a Lean proof, and `verify` requests an RV64 \
                   replacement proof (docs/typed/cli.md). `compile` builds C, C++ or Rust source \
                   for RV64 and type-checks it (docs/typed/frontend.md).\n\n\
-                  The binary analysis toolkit (docs/toolkit/): load a binary, recover functions, \
+                  Use `analyze` to load a binary, recover functions, \
                   disassemble, decompile and diff, and report what was found and why. \
                   Nothing the toolkit computes is an input to a proof.\n\n\
                   Use COMMAND --help for command options."
@@ -122,9 +122,7 @@ pub enum Command {
     },
     /// Request a kernel proof of RV64 replacement under the original typed contract.
     Verify(nocompiler_rel::prove::VerifyArgs),
-    /// Build C, C++ or Rust source for RV64 and type-check it: `compile FILE.c --function f
-    /// [-o DIR] [--prove]`, or `compile --bin NAME --function PATH` for a Cargo project.
-    /// `compile --help` lists the options and the output directory.
+    /// Build and type-check C, C++ or Rust for RV64.
     #[command(disable_help_flag = true)]
     Compile {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
@@ -134,17 +132,6 @@ pub enum Command {
     Analyze {
         #[command(subcommand)]
         command: AnalysisCommand,
-    },
-    #[command(flatten)]
-    LegacyAnalysis(AnalysisCommand),
-    /// Save and reopen an analysis session.
-    ///
-    /// A project file names the binary by content as well as by path, so
-    /// opening one against the wrong build says so rather than producing
-    /// answers about bytes that are not there.
-    Project {
-        #[command(subcommand)]
-        what: ProjectCommand,
     },
     /// Write a completion script for a shell.
     ///
@@ -296,7 +283,7 @@ pub enum AnalysisCommand {
         ///
         /// Not `--budget`, which is global and counts seconds. Two options
         /// with one name and two types is a clap panic at parse time, which is
-        /// what this was: `nocompiler emulate` could not be run at all.
+        /// what this was: `nocompiler analyze emulate` could not be run at all.
         #[arg(long, default_value_t = 1 << 22)]
         steps: u64,
     },
@@ -325,7 +312,7 @@ pub enum AnalysisCommand {
     ///
     /// Each entry is an analysis command with the binary omitted. Commands
     /// run independently, with nested forms such as `sig create` supported.
-    /// Batch, repl and raw byte extraction are unavailable inside a batch.
+    /// Batch, repl, project and raw byte extraction are unavailable inside a batch.
     Batch {
         #[command(flatten)]
         common: Common,
@@ -409,6 +396,13 @@ pub enum AnalysisCommand {
         common: Common,
         #[command(subcommand)]
         what: Annotation,
+    },
+    /// Save and reopen an analysis session.
+    ///
+    /// A project file identifies the binary by content and path.
+    Project {
+        #[command(subcommand)]
+        what: ProjectCommand,
     },
 }
 
@@ -653,9 +647,11 @@ impl Command {
             | Command::Compile { .. }
             | Command::Equiv { .. }
             | Command::Verify(_) => None,
-            Command::Project { .. } => Some((out::When::Auto, false)),
-            Command::Analyze { command } | Command::LegacyAnalysis(command) => {
-                let c = command.common();
+            Command::Analyze {
+                command: AnalysisCommand::Project { .. },
+            } => Some((out::When::Auto, false)),
+            Command::Analyze { command } => {
+                let c = command.common()?;
                 (!c.json && !matches!(command, AnalysisCommand::Batch { .. }))
                     .then_some((c.color, !c.no_pager))
             }
@@ -664,15 +660,16 @@ impl Command {
 
     fn analysis(&self) -> Option<&AnalysisCommand> {
         match self {
-            Self::Analyze { command } | Self::LegacyAnalysis(command) => Some(command),
+            Self::Analyze { command } => Some(command),
             _ => None,
         }
     }
 }
 
 impl AnalysisCommand {
-    fn common(&self) -> &Common {
-        match self {
+    fn common(&self) -> Option<&Common> {
+        Some(match self {
+            Self::Project { .. } => return None,
             Self::Info(c)
             | Self::Sections(c)
             | Self::Imports(c)
@@ -698,7 +695,7 @@ impl AnalysisCommand {
             | Self::Shapes { common, .. }
             | Self::Xrefs { common, .. }
             | Self::Strings { common, .. } => common,
-        }
+        })
     }
 }
 
@@ -766,11 +763,12 @@ fn main() -> ExitCode {
 }
 
 pub fn run(cli: &Cli, w: &mut out::Out) -> Result<u8, String> {
-    // The two writers below have no input at all.
     match &cli.command {
         // A project names its own files; none of them is the binary the other
         // commands open up front.
-        Command::Project { what } => return project(w, what),
+        Command::Analyze {
+            command: AnalysisCommand::Project { what },
+        } => return project(w, what),
         Command::Completions { shell } => {
             let script = shell::completions(&Cli::command(), *shell);
             for line in script.lines() {
@@ -791,7 +789,9 @@ pub fn run(cli: &Cli, w: &mut out::Out) -> Result<u8, String> {
         .command
         .analysis()
         .ok_or("expected an analysis command")?;
-    let common = command.common();
+    let common = command
+        .common()
+        .ok_or("expected a binary analysis command")?;
 
     if let AnalysisCommand::Batch {
         script, command, ..
@@ -924,7 +924,9 @@ pub fn dispatch(
         .command
         .analysis()
         .ok_or("expected an analysis command")?;
-    let common = command.common();
+    let common = command
+        .common()
+        .ok_or("expected a binary analysis command")?;
 
     // Names from the log override what the container said, because the point
     // of writing one down was to overrule the engine.
@@ -1283,7 +1285,7 @@ mod tests {
     /// runs the subcommand that contains it. `emulate` had one for its whole
     /// life -- a global `--budget` counting seconds and a subcommand
     /// `--budget` counting IR operations, two types under one name -- and
-    /// `nocompiler emulate` could not be run at all. Nothing noticed, because
+    /// `nocompiler analyze emulate` could not be run at all. Nothing noticed, because
     /// nothing ever built the parser outside of running the program.
     ///
     /// `debug_assert` is clap's own consistency check, and it is the same one
@@ -1304,10 +1306,11 @@ mod tests {
     #[test]
     fn no_subcommand_shadows_a_global_option() {
         let cli = Cli::command();
+        let analyze = cli.find_subcommand("analyze").unwrap();
         // The global options live on `Common`, which is flattened into every
         // subcommand rather than declared on the root, so that is where they
         // are visible.
-        let globals: std::collections::BTreeSet<String> = cli
+        let globals: std::collections::BTreeSet<String> = analyze
             .get_subcommands()
             .flat_map(|s| s.get_arguments())
             .filter(|a| a.is_global_set())
@@ -1316,7 +1319,7 @@ mod tests {
         assert!(!globals.is_empty(), "no global options were found at all");
 
         let mut clashes = Vec::new();
-        for sub in cli.get_subcommands() {
+        for sub in analyze.get_subcommands() {
             for arg in sub.get_arguments() {
                 let id = arg.get_id().to_string();
                 if !arg.is_global_set() && globals.contains(&id) {

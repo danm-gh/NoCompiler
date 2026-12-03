@@ -1,5 +1,5 @@
 //! The instruction profile (RV64IM + Zba + Zbb, no C), the same set as
-//! `lean/NoCompiler/Isa.lean`, with its encoding and a reference evaluator used for
+//! `lean/isa/rv64/NoCompiler/Isa.lean`, with its encoding and a reference evaluator used for
 //! constant folding.
 
 use std::fmt;

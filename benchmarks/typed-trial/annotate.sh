@@ -3,7 +3,7 @@
 # assembly from build.sh (clang's comments on label lines dropped, instructions unchanged),
 # written to examples/typed/<f>.s. That the instructions are unchanged is checked by
 # 'nocompiler-typed check examples/typed/<f>.s --object BUILD_DIR/<f>.o', see check.sh.
-#   scripts/typed-trial/annotate.sh [BUILD_DIR]
+#   benchmarks/typed-trial/annotate.sh [BUILD_DIR]
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 B=${1:-/mnt/scratch/$USER/typed-trial-build}

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks the annotated trial files against the objects compiled from C, with the
 # default rules and with --loops natural.
-#   scripts/typed-trial/check.sh [BUILD_DIR]
+#   benchmarks/typed-trial/check.sh [BUILD_DIR]
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 B=${1:-/mnt/scratch/$USER/typed-trial-build}

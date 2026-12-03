@@ -130,11 +130,11 @@ fn step(
         .find(|(short, _)| *short == first)
         .map(|(_, long)| *long)
         .unwrap_or(first);
-
     // The file comes from the session, not the line, so a command cannot be
     // pointed at a different binary than the one that was analyzed.
     let mut argv: Vec<String> = vec![
         "nocompiler".into(),
+        "analyze".into(),
         name.into(),
         common.file.display().to_string(),
     ];
@@ -156,16 +156,14 @@ fn step(
             return Step::Continue;
         }
     };
-    match parsed.command.analysis() {
-        // Both of these would analyze the file again, which is the cost this
-        // exists to avoid, and nesting a session inside one answers nothing.
-        None | Some(AnalysisCommand::Repl { .. } | AnalysisCommand::Batch { .. }) => {
-            eprintln!("nocompiler: not from a session");
-            return Step::Continue;
-        }
-        _ => {}
+    if !matches!(
+        parsed.command.analysis(),
+        Some(command) if command.common().is_some()
+            && !matches!(command, AnalysisCommand::Repl { .. } | AnalysisCommand::Batch { .. })
+    ) {
+        eprintln!("nocompiler: not from a session");
+        return Step::Continue;
     }
-
     // The same analysis, borrowed, for every command: this is the whole point.
     // Dispatch is exactly the command line's own path, so a session and a
     // one-shot invocation cannot disagree about what a command does.
@@ -179,10 +177,7 @@ fn step(
 }
 
 fn help(w: &mut Out) {
-    outln!(
-        w,
-        "Commands are the ones nocompiler takes, without the file:"
-    );
+    outln!(w, "Analysis commands, without the file:");
     outln!(w, "");
     outln!(
         w,

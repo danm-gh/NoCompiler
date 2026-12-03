@@ -212,7 +212,7 @@ rejected, a callee is defined nowhere, or the calls form a cycle.
 | `tests/link.rs` | `link`: S5 across files, declarations against definitions |
 | `lean/scripts/corpus.py` | the Lean checker on the exported corpus; both checkers must agree on every case |
 | `lean/TypedTests/` | Lean-side rule tests (`Frame`, `Ecall`, `Static`, `ArithExt`, `Sum` with broken variants) |
-| `scripts/typed-trial/check.sh`, `scripts/musl-trial/check.sh` | trial files against objects compiled from C, run under qemu |
+| `benchmarks/typed-trial/check.sh`, `benchmarks/musl-trial/check.sh` | trial files against objects compiled from C, run under qemu |
 
 ## RV64 partial proofs
 

@@ -9,7 +9,7 @@
 # of, and those are downloadable, versioned and already on most machines.
 #
 # So this takes packages or static libraries, splits each archive into the
-# objects it holds, fingerprints every named function in them with `nocompiler sig
+# objects it holds, fingerprints every named function in them with `nocompiler analyze sig
 # <object> create`, and merges the result into one sorted library. The output is the
 # ordinary text format: one signature per line, sorted, so a library reviews in
 # a diff and merges the way the annotation log does.
@@ -156,7 +156,7 @@ while IFS=$'\t' read -r archive label; do
   for o in "$d"/*; do
     [ -f "$o" ] || continue
     members=$((members + 1))
-    if ! "$nocompiler" sig "$o" create > "$work/one.sig" 2>/dev/null; then
+    if ! "$nocompiler" analyze sig "$o" create > "$work/one.sig" 2>/dev/null; then
       failed=$((failed + 1))
       continue
     fi

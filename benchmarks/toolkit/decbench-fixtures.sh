@@ -15,17 +15,17 @@
 # file, and which is under fixtures/build/ and therefore gitignored.
 #
 # It also does not use DecBench's Python package, a virtualenv, angr or Joern.
-# scripts/toolkit/decbench.sh needs all of those because it runs the benchmark's own
+# benchmarks/toolkit/decbench.sh needs all of those because it runs the benchmark's own
 # metrics. This one only needs the recipe, which is the TOML, so it reads the
 # TOML and drives gcc itself. The DecBench checkout is read-only throughout:
 # nothing is written inside it, not even a __pycache__.
 #
-# Usage: scripts/toolkit/decbench-fixtures.sh [project ...]
+# Usage: benchmarks/toolkit/decbench-fixtures.sh [project ...]
 #
-#   scripts/toolkit/decbench-fixtures.sh                 # the default short list
-#   scripts/toolkit/decbench-fixtures.sh zlib bzip2      # named projects
-#   scripts/toolkit/decbench-fixtures.sh --list          # what the checkout offers
-#   DECBENCH_OPTS=O0,O2 scripts/toolkit/decbench-fixtures.sh zlib
+#   benchmarks/toolkit/decbench-fixtures.sh                 # the default short list
+#   benchmarks/toolkit/decbench-fixtures.sh zlib bzip2      # named projects
+#   benchmarks/toolkit/decbench-fixtures.sh --list          # what the checkout offers
+#   DECBENCH_OPTS=O0,O2 benchmarks/toolkit/decbench-fixtures.sh zlib
 #
 # Env: DECBENCH_REPO      the DecBench checkout (default ~/Ref/decbench)
 #      DECBENCH_FIXTURES  where to build (default $XDG_CACHE_HOME/nocompiler/decbench,

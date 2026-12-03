@@ -1,5 +1,5 @@
-# musl 1.2.5 src/string/memset.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by scripts/musl-trial-a64/build.sh.
-# Instructions as compiled, unchanged (scripts/musl-trial-a64/verify.sh checks the bytes).
+# musl 1.2.5 src/string/memset.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/musl-trial-a64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/musl-trial-a64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): reject (stp w8, w8 through the borrowed pointer at 0x7c: the pair rule is for the stack only)
 # Expected now (after running the checker): reject. First run: stp w8, w8, [x10, #4] at 0x7c (pairs in the frame only); with the pair rule the stores up to 0xa4 pass and the failure moves to the entry of the loop 0xe4: orr x14, x13, #0x18 (0x90) has no value rule, so x10 + x14 loses the offset (RISC-V: andi 4 + ori 24, the same C). Missing rule: orr of disjoint bits (x & 4 | 24 = (x & 4) + 24).

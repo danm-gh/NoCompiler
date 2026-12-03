@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the AArch64 musl trial functions from pinned musl 1.2.5 source with pinned flags
-# (the AArch64 counterpart of scripts/musl-trial/build.sh).
+# (the AArch64 counterpart of benchmarks/musl-trial/build.sh).
 # Usage: build.sh [OUT]   (default OUT=/tmp/musl-trial-a64-build; MUSL_SRC = musl-1.2.5 tree)
 # Writes OUT/<name>.o, OUT/<name>.text, OUT/<name>.err on compile failure.
 # Never commit OUT. musl's own src/string/aarch64/*.S are not used: the trial checks the C.

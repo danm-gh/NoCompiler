@@ -6,7 +6,7 @@
 #
 #   fixtures/build          the local corpus, four C files at two levels
 #   fixtures/build/decbench the DecBench corpus, real projects at three levels,
-#                           built by scripts/toolkit/decbench-fixtures.sh
+#                           built by benchmarks/toolkit/decbench-fixtures.sh
 #
 # The method, which is the part worth arguing about:
 #
@@ -116,8 +116,8 @@ score_one() {
     image=$stripped
     [ "$mode" = stripped ] || image=$blind
     [ -n "$image" ] || continue
-    "$nocompiler" funcs --json "$image" > "$work/funcs.json" 2> /dev/null || continue
-    "$nocompiler" sections --json "$image" > "$work/sections.json" 2> /dev/null || continue
+    "$nocompiler" analyze funcs --json "$image" > "$work/funcs.json" 2> /dev/null || continue
+    "$nocompiler" analyze sections --json "$image" > "$work/sections.json" 2> /dev/null || continue
     python3 - "$project" "$opt" "$orig" "$mode" "$truth" "$work/funcs.json" \
       "$work/sections.json" <<'PY' >> "$rows"
 import json, os, sys
@@ -230,7 +230,7 @@ fi
 if [ ! -s "$rows" ]; then
   echo "no corpus with DWARF ground truth found." >&2
   echo "  local:    scripts/toolkit/build-fixtures.sh" >&2
-  echo "  DecBench: scripts/toolkit/decbench-fixtures.sh" >&2
+  echo "  DecBench: benchmarks/toolkit/decbench-fixtures.sh" >&2
   echo "Skipped." >&2
   exit 0
 fi

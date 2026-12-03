@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks that lean/Arm64 holds google-deepmind/code-verification's AArch64 ISA files unmodified,
+# Checks that lean/isa/aarch64/Arm64 holds google-deepmind/code-verification's AArch64 ISA files unmodified,
 # at the commit pinned below. Usage:
 #   scripts/arm64/check-vendor.sh [UPSTREAM_CHECKOUT]
 # Without an argument it clones the pinned commit into a temporary directory (needs git and
@@ -28,18 +28,18 @@ fi
 
 bad=0
 for f in "${FILES[@]}"; do
-  ours="$root/lean/Arm64/Trusted/ISA/$f.lean"
+  ours="$root/lean/isa/aarch64/Arm64/Trusted/ISA/$f.lean"
   theirs="$up/arm64-semantics/Arm64/Trusted/ISA/$f.lean"
   if ! cmp -s "$ours" "$theirs"; then
-    echo "DIFFERS: lean/Arm64/Trusted/ISA/$f.lean" >&2
+    echo "DIFFERS: lean/isa/aarch64/Arm64/Trusted/ISA/$f.lean" >&2
     bad=1
   fi
 done
-if ! cmp -s "$root/lean/Arm64/LICENSE" "$up/arm64-semantics/LICENSE"; then
-  echo "DIFFERS: lean/Arm64/LICENSE" >&2
+if ! cmp -s "$root/lean/isa/aarch64/Arm64/LICENSE" "$up/arm64-semantics/LICENSE"; then
+  echo "DIFFERS: lean/isa/aarch64/Arm64/LICENSE" >&2
   bad=1
 fi
 if [[ $bad -eq 0 ]]; then
-  echo "lean/Arm64: ${#FILES[@]} files identical to upstream $COMMIT"
+  echo "lean/isa/aarch64/Arm64: ${#FILES[@]} files identical to upstream $COMMIT"
 fi
 exit $bad

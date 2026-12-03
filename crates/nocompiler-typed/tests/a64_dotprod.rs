@@ -1,4 +1,4 @@
-//! The AArch64 extension layer's dot product (`lean/NoCompiler/A64/Ext/Dot.lean`,
+//! The AArch64 extension layer's dot product (`lean/isa/aarch64/NoCompiler/A64/Ext/Dot.lean`,
 //! docs/isa/a64-extensions.md) against independent implementations:
 //!
 //! * semantics: QEMU user mode (`qemu-aarch64-static -cpu max` and `-cpu cortex-a76`, both with

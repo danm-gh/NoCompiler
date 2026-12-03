@@ -13,7 +13,7 @@ explains them.
 ## Two step relations
 
 - `HwStep` is the machine: fetch the 32-bit word at `pc` from memory, decode it
-  (`lean/NoCompiler/Isa.lean`), execute it (`lean/NoCompiler/Machine.lean`), or hand an
+  (`lean/isa/rv64/NoCompiler/Isa.lean`), execute it (`lean/isa/rv64/NoCompiler/Machine.lean`), or hand an
   `ecall` to the environment model (`lean/NoCompiler/Env.lean`, [environment.md](environment.md)).
   It checks no permission.
 - `Step c P` is what proofs and the checker reason about. The instruction comes from the

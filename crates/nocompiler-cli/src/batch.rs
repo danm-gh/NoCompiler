@@ -94,8 +94,10 @@ fn one(common: &Common, line: &str) -> (u8, serde_json::Value) {
     ) {
         return usage("batch and repl are unavailable inside a batch");
     }
+    let Some(child) = command.common() else {
+        return usage("expected a binary analysis command");
+    };
     let mut defaults = Vec::new();
-    let child = command.common();
     // Insert options before positional command arguments, including any explicit `--`.
     // The parsed child tells us which values the entry supplied itself.
     for (flag, value) in [

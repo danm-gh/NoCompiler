@@ -1,5 +1,5 @@
-# musl 1.2.5 src/string/strncmp.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by scripts/musl-trial-a64/build.sh.
-# Instructions as compiled, unchanged (scripts/musl-trial-a64/verify.sh checks the bytes).
+# musl 1.2.5 src/string/strncmp.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/musl-trial-a64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/musl-trial-a64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): accept (the test m >= 1 is cset hs + cbz: selSuccs splits it)
 # Expected now (after running the checker): accept. The test m >= 1 is subs + cset hs + cbz (0x14-0x24); the cset rule splits it (RISC-V needed -jump-is-expensive=false for this).

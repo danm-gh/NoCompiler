@@ -1,5 +1,5 @@
-# musl 1.2.5 src/string/strncpy.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by scripts/musl-trial-a64/build.sh.
-# Instructions as compiled, unchanged (scripts/musl-trial-a64/verify.sh checks the bytes).
+# musl 1.2.5 src/string/strncpy.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/musl-trial-a64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/musl-trial-a64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): accept (bl __stpncpy, with its signature)
 # Expected now (after running the checker): accept. bl __stpncpy with its signature; d kept in x19. The declaration of __stpncpy says stack 16 as its body uses (stp x30, x19, [sp, #-16]!), so strncpy needs 16 + 16 = 32 (the first version said 0 and 16, which the exec tester found: linked with the body, __stpncpy wrote below strncpy's permission). The extern declaration is the body's signature (u64(n), as memchr/memset/__stpncpy in their own files), and the caller's n is u64 to meet it.

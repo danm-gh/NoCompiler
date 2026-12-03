@@ -1,7 +1,7 @@
 # AArch64 extension layer
 
 The trusted AArch64 semantics are six files of google-deepmind/code-verification, vendored
-unmodified in `lean/Arm64/Trusted/ISA/`. They cover Armv8.0-A and a few later features. The
+unmodified in `lean/isa/aarch64/Arm64/Trusted/ISA/`. They cover Armv8.0-A and a few later features. The
 extension layer adds instructions upstream lacks, currently dot product (`SDOT`/`UDOT`,
 FEAT_DotProd), without modifying upstream. It is part of the trusted base ([trust.md](trust.md)).
 
@@ -9,8 +9,8 @@ FEAT_DotProd), without modifying upstream. It is part of the trusted base ([trus
 
 | File | Contents | Trusted |
 | --- | --- | --- |
-| `lean/NoCompiler/A64/Ext/Dot.lean` | dot product: `Dot.Instr`, `Dot.decode`, `Dot.exec` | yes |
-| `lean/NoCompiler/A64/Ext/Instr.lean` | `Ext.Instr` (one constructor per family), `Ext.decode`, `Ext.exec` | yes |
+| `lean/isa/aarch64/NoCompiler/A64/Ext/Dot.lean` | dot product: `Dot.Instr`, `Dot.decode`, `Dot.exec` | yes |
+| `lean/isa/aarch64/NoCompiler/A64/Ext/Instr.lean` | `Ext.Instr` (one constructor per family), `Ext.decode`, `Ext.exec` | yes |
 | `lean/NoCompiler/A64/Machine.lean` | `decodeAll`, `extAt`, `extAccess`, `ExtOk`, `Step.ext` | yes |
 | `lean/NoCompiler/A64/Adequacy.lean` | `fetchExt`, `HwStep` | yes |
 | `lean/NoCompiler/A64/Ext/Lemmas.lean` | decoder exclusivity, `Ext.exec_fields`, `Step.upstream`/`Step.extension` | no (proved) |

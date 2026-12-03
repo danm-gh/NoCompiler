@@ -1,4 +1,4 @@
-# examples/typed/src/sum.c (bcb19fed), compiled by scripts/typed-trial/build.sh, unchanged;
+# examples/typed/src/sum.c (bcb19fed), compiled by benchmarks/typed-trial/build.sh, unchanged;
 # annotations are the '#:' lines (docs/typed/syntax.md).
 #! expect sum: accept
 #! expect sum2: accept

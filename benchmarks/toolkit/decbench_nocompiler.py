@@ -2,12 +2,12 @@
 
 DecBench's plugin contract (its `docs/decompilers.md`) is one class implementing
 `Decompiler` and a `@register_decompiler` call; an out-of-tree backend only has
-to be imported before the registry is consulted, which `scripts/toolkit/decbench_run.py`
+to be imported before the registry is consulted, which `benchmarks/toolkit/decbench_run.py`
 does. Keeping the class here rather than in the DecBench tree means the
 benchmark checkout stays exactly as upstream shipped it.
 
 nocompiler has no Python API, so the backend shells out to the CLI. One
-`nocompiler decompile <binary> all --json` call per binary is far cheaper than one
+`nocompiler analyze decompile <binary> all --json` call per binary is far cheaper than one
 call per function: every invocation re-analyzes the whole image from scratch,
 so `all` amortizes the analysis over every function instead of paying it
 per function (3.4s for 193 functions of zlib's `example`, against 3.4s each).
@@ -276,8 +276,8 @@ class NoCompilerDecompiler(Decompiler):
         return result
 
     def _run(self, binary_path: Path, target: str) -> list[dict]:
-        """One `nocompiler decompile` call, returning its JSON items."""
-        cmd = [str(self._bin), "decompile", str(binary_path), target, "--json"]
+        """One `nocompiler analyze decompile` call, returning its JSON items."""
+        cmd = [str(self._bin), "analyze", "decompile", str(binary_path), target, "--json"]
         threads = os.environ.get("NOCOMPILER_THREADS")
         if threads:
             cmd += ["--threads", threads]

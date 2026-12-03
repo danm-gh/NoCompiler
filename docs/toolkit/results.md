@@ -43,7 +43,7 @@ and 10 threads give identical output.
 
 ### Against the symbol table, compared with rizin
 
-`scripts/toolkit/compare-tools.sh`, rizin 0.8.2 (`rizin -A`). Recall counts exact entry addresses.
+`benchmarks/toolkit/compare-tools.sh`, rizin 0.8.2 (`rizin -A`). Recall counts exact entry addresses.
 
 | Binary | nocompiler | rizin |
 | --- | --- | --- |
@@ -57,7 +57,7 @@ Most rizin misses on aarch64 start one instruction late, after the leading `nop`
 stripped C++, nocompiler reads the `.eh_frame` FDEs and rizin does not. nocompiler reports 0
 functions outside executable sections on every binary.
 
-Against Ghidra 12.1.3 headless (`scripts/toolkit/compare-ghidra.sh`) the two tools agree on the
+Against Ghidra 12.1.3 headless (`benchmarks/toolkit/compare-ghidra.sh`) the two tools agree on the
 `driver` fixtures (38/38). On `hello`, Ghidra additionally reports the PLT stub and a padding `nop`,
 and nocompiler additionally reports `__wrap_main`.
 
@@ -88,7 +88,7 @@ blind precision 0.90. Set `BOUNDARY_FLOOR=0` for partial-corpus runs.
 
 ## Speed and memory
 
-Full analysis (`nocompiler stats`) against `rizin -A` (`aaa`), fastest of three runs:
+Full analysis (`nocompiler analyze stats`) against `rizin -A` (`aaa`), fastest of three runs:
 
 | Binary | Size | nocompiler | rizin -A | nocompiler peak | rizin peak |
 | --- | --- | --- | --- | --- | --- |
@@ -109,7 +109,7 @@ Full analysis (`nocompiler stats`) against `rizin -A` (`aaa`), fastest of three 
 
 ### Regression budget
 
-`scripts/toolkit/bench-budget.json`, checked by `scripts/toolkit/check-bench-budget.py`.
+`benchmarks/toolkit/bench-budget.json`, checked by `benchmarks/toolkit/check-bench-budget.py`.
 
 - Recall and unnamed counts are deterministic, and any change fails. CI checks them on every push.
 - Time and memory ceilings are checked only on the recording machine (`--no-timing` elsewhere),
@@ -117,10 +117,10 @@ Full analysis (`nocompiler stats`) against `rizin -A` (`aaa`), fastest of three 
 - `--update` moves the recorded values. Commit the result.
 
 ```bash
-scripts/toolkit/compare-tools.sh                                      # set GHIDRA_INSTALL_DIR to add Ghidra
-scripts/toolkit/compare_tools.py --markdown target/bench-tools.json   # full tables
-scripts/toolkit/compare_tools.py --explain  target/bench-tools.json   # per-address differences
-scripts/toolkit/check-bench-budget.py target/bench-tools.json
+benchmarks/toolkit/compare-tools.sh                                      # set GHIDRA_INSTALL_DIR to add Ghidra
+benchmarks/toolkit/compare_tools.py --markdown target/bench-tools.json   # full tables
+benchmarks/toolkit/compare_tools.py --explain  target/bench-tools.json   # per-address differences
+benchmarks/toolkit/check-bench-budget.py target/bench-tools.json
 ```
 
 ## Decompiler quality: DecBench
@@ -152,13 +152,13 @@ Recompile (`byte_match`) measures how similar the assembly looks. It does not me
 python3 -m venv /tmp/decbench-venv && /tmp/decbench-venv/bin/pip install -e "$DECBENCH_REPO"
 cargo build --release
 DECBENCH_REPO=... DECBENCH_VENV=/tmp/decbench-venv \
-  scripts/toolkit/decbench.sh /tmp/decbench-out zlib O0 nocompiler,angr
+  benchmarks/toolkit/decbench.sh /tmp/decbench-out zlib O0 nocompiler,angr
 ```
 
-The backend is `scripts/toolkit/decbench_nocompiler.py`. The first run downloads Joern (1.8 GB).
+The backend is `benchmarks/toolkit/decbench_nocompiler.py`. The first run downloads Joern (1.8 GB).
 Allow about one hour per project per optimization level. `DECBENCH_REDO=nocompiler` re-decompiles
 after a rebuild.
 
-`scripts/toolkit/decbench-fixtures.sh [--list | --all | PROJECT...]` builds the DecBench corpus with
+`benchmarks/toolkit/decbench-fixtures.sh [--list | --all | PROJECT...]` builds the DecBench corpus with
 gcc alone (DWARF kept) into `~/.cache/nocompiler/decbench`. It writes
 `fixtures/build/decbench/manifest.tsv`, which the boundary gate reads.

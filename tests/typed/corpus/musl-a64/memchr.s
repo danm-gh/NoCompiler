@@ -1,5 +1,5 @@
-# musl 1.2.5 src/string/memchr.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by scripts/musl-trial-a64/build.sh.
-# Instructions as compiled, unchanged (scripts/musl-trial-a64/verify.sh checks the bytes).
+# musl 1.2.5 src/string/memchr.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/musl-trial-a64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/musl-trial-a64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): accept (clang unrolled the 8 alignment steps, so no S2 problem as on RISC-V; 'n &&' is a cset/cbz pair; the word loads need no alignment)
 # Expected now (after running the checker): accept, unlike RISC-V: clang unrolled the 8 alignment steps (0x0-0x13c), so there is no S2 violation, the saved boolean of n != 0 is a cset ne decided by cbz w10 (the cset rule keeps the case split through the joins at 0x140/0x148), and the word loads need no 8 | p. The first run failed at the join 0x148: the edges into 0x140 were joined without an annotation and lost p + m = s + n; a join at 0x140 was added.

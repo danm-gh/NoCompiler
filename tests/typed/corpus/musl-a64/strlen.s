@@ -1,5 +1,5 @@
-# musl 1.2.5 src/string/strlen.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by scripts/musl-trial-a64/build.sh.
-# Instructions as compiled, unchanged (scripts/musl-trial-a64/verify.sh checks the bytes).
+# musl 1.2.5 src/string/strlen.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/musl-trial-a64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/musl-trial-a64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): not expressible (as on RISC-V: the loops stop on memory contents, so no bound on the address)
 # Expected now (after running the checker): not expressible, as predicted. With the closest signature (s |-> bytes[n] ro) the first failure is the first byte load (0xc) when n = 0; the loops stop on memory contents, so no bound on the address holds (RISC-V: loop-inv).

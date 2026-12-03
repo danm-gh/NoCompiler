@@ -1,5 +1,5 @@
-# musl 1.2.5 src/string/memcpy.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by scripts/musl-trial-a64/build.sh.
-# Instructions as compiled, unchanged (scripts/musl-trial-a64/verify.sh checks the bytes).
+# musl 1.2.5 src/string/memcpy.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/musl-trial-a64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/musl-trial-a64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): reject (ldp/stp of w registers through the borrowed pointers in the copy loops; tails n&8 .. n&1 as on RISC-V)
 # Expected now (after running the checker): reject: S2, 15 non-nested pairs among the back-edge targets 0x19c-0x1b4 (the misaligned cases share tail blocks reached backwards), as on RISC-V. Not annotated further. After that: ldp/stp w through the borrowed pointers in the copy loops (0xdc), and the tails n&8 .. n&1 (tbz) as on RISC-V.

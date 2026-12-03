@@ -1,5 +1,5 @@
-# musl 1.2.5 src/stdlib/bsearch.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by scripts/musl-trial-a64/build.sh.
-# Instructions as compiled, unchanged (scripts/musl-trial-a64/verify.sh checks the bytes).
+# musl 1.2.5 src/stdlib/bsearch.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/musl-trial-a64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/musl-trial-a64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): reject (blr of a parameter: blr only with a candidate list; RISC-V: reject profile)
 # Expected now (after running the checker): reject call-sig at 0x44: blr x19 calls the comparator parameter, which no candidate list names (RISC-V: reject profile). First runs: with interval loops the back edges 0x48 -> 0x2c and 0x5c -> 0x34 gave non-nested intervals (S2); with natural loops (added after the first run) 0x34 is the head and 0x2c a join, and the count needed u64(n).

@@ -1,4 +1,4 @@
-# examples/typed/src/cobs.c (bcb19fed), compiled by scripts/typed-trial/build.sh, unchanged;
+# examples/typed/src/cobs.c (bcb19fed), compiled by benchmarks/typed-trial/build.sh, unchanged;
 # annotations are the '#:' lines (docs/typed/syntax.md). The outer loop is entered at
 # .LBB0_8, in the middle of the address interval that starts at .LBB0_7: S2 rejects it.
 # The annotations are for the natural loops (the default `--loops natural`).

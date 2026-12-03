@@ -1,5 +1,5 @@
 //! The RISC-V instruction set of the profile (RV64IM + Zba + Zbb, no C) as
-//! `lean/NoCompiler/Isa.lean` has it, and a minimal ELF reader.
+//! `lean/isa/rv64/NoCompiler/Isa.lean` has it, and a minimal ELF reader.
 //!
 //! `isa::decode` mirrors the Lean decoder; `tests/decode.rs` checks it against
 //! llvm-mc, `tests/semantics.rs` checks the Lean decoder and semantics against

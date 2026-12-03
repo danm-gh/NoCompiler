@@ -4,7 +4,7 @@
 //!   same MC layer, assembles every file of `tests/typed/corpus/{a64,musl-a64}` and
 //!   `examples/typed/a64`; the linked `.text` is read back);
 //! * upstream's `Arm64.decode` (vendored, the trusted base): the decoded `Instr` is printed in
-//!   LLVM's base syntax (`lean/A64Exec/Print.lean`, through `a64exec print`) and assembled again
+//!   LLVM's base syntax (`lean/tools/A64Exec/Print.lean`, through `a64exec print`) and assembled again
 //!   by `llvm-mc`; the encoding must be the word;
 //! * `nocompiler-arch`'s objdump-compatible decoder: its text, assembled by `llvm-mc`, must be
 //!   the word too.

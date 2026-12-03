@@ -3,17 +3,17 @@
 #
 # Not a test: it needs rizin, and Ghidra with a JVM if that is asked for. The
 # numbers it prints are recorded in docs/toolkit/results.md,
-# and checked against scripts/toolkit/bench-budget.json by scripts/toolkit/check-bench-budget.py.
+# and checked against benchmarks/toolkit/bench-budget.json by benchmarks/toolkit/check-bench-budget.py.
 #
 # Ghidra is opt-in: set GHIDRA_INSTALL_DIR to an installation and it joins the
 # table. Without it the run says so rather than printing a two-tool table as
 # though a third had never been wanted.
 #
-# Usage: scripts/toolkit/compare-tools.sh [binary...]
+# Usage: benchmarks/toolkit/compare-tools.sh [binary...]
 #
-#   scripts/toolkit/compare-tools.sh                      # the default corpus
-#   scripts/toolkit/compare-tools.sh /bin/ls              # one binary
-#   RUNS=1 scripts/toolkit/compare-tools.sh               # the fast loop
+#   benchmarks/toolkit/compare-tools.sh                      # the default corpus
+#   benchmarks/toolkit/compare-tools.sh /bin/ls              # one binary
+#   RUNS=1 benchmarks/toolkit/compare-tools.sh               # the fast loop
 #
 # Env: NOCOMPILER                the nocompiler executable (default target/release/nocompiler)
 #      RIZIN               the rizin executable (default whatever is on PATH)
@@ -92,7 +92,7 @@ if [ ${#targets[@]} -eq 0 ]; then
 fi
 
 # Not exec: the trap has to run and delete the snapshot.
-python3 scripts/toolkit/compare_tools.py \
+python3 benchmarks/toolkit/compare_tools.py \
   --nocompiler "$snapshot" \
   --nocompiler-name "$nocompiler" \
   --rizin "$rizin" \

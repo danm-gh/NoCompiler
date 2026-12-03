@@ -1,5 +1,5 @@
-# musl 1.2.5 src/string/memmove.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by scripts/musl-trial-a64/build.sh.
-# Instructions as compiled, unchanged (scripts/musl-trial-a64/verify.sh checks the bytes).
+# musl 1.2.5 src/string/memmove.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/musl-trial-a64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/musl-trial-a64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): reject (eor alignment test at 0x1c as on RISC-V; the tail call to memcpy at 0x50 is fine)
 # Expected now (after running the checker): reject: S2 (non-nested [0x58,0x268]/[0x5c,0x28c]), as on RISC-V. Then eor alignment test (0x1c). The tail call b memcpy at 0x50 needs the disjointness from the test at 0x18.

@@ -21,5 +21,6 @@ scripts/toolkit/build-fixtures.sh           # the corpus the oracle-backed tests
 | --- | --- |
 | `crates/nocompiler-*` | the toolkit crates (all but `nocompiler-typed` and `nocompiler-rel`); `nocompiler-cli` is the binary |
 | `fixtures/` | test corpus sources; `scripts/toolkit/build-fixtures.sh` builds them into `fixtures/build/` |
-| `scripts/toolkit/` | corpus, benchmark, comparison and release scripts; run them from the repository root |
+| `scripts/toolkit/` | fixture generation, regression checks and release scripts |
+| `benchmarks/toolkit/` | benchmark, profiling and comparison scripts; run them from the repository root |
 | `skills/` | an agent skill for the toolkit commands |

@@ -8,7 +8,7 @@ import NoCompiler.A64.Env
 /-
 The AArch64 machine as nocompiler's proofs step through it.
 
-The instruction set is upstream's (lean/Arm64, vendored unmodified): `Arm64.decode` and
+The instruction set is upstream's (lean/isa/aarch64/Arm64, vendored unmodified): `Arm64.decode` and
 `Arm64.execInstWithSvc` over `Arm64.State`. This file adds what NoCompiler/Step.lean adds for
 RISC-V, and nothing else:
 

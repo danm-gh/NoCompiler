@@ -3,12 +3,12 @@
 # unchecked accesses, and the newer contract features. The full set runs by hand
 # (workflow_dispatch) or with the `full-verification` label, which takes effect on the
 # next push to the pull request.
-scripts/rust-typed-trial/check.sh
-scripts/rust-typed-trial/check-auto.sh
-scripts/rust-typed-trial/check-entry-contracts.sh
-scripts/rust-typed-trial/check-call-scope.sh
-scripts/rust-typed-trial/check-abi-panics.sh
-scripts/clang-typed-trial/check-regions.sh
-scripts/clang-typed-trial/check-closure.sh
-scripts/clang-typed-trial/check-contracts.sh
+benchmarks/rust-typed-trial/check.sh
+benchmarks/rust-typed-trial/check-auto.sh
+benchmarks/rust-typed-trial/check-entry-contracts.sh
+benchmarks/rust-typed-trial/check-call-scope.sh
+benchmarks/rust-typed-trial/check-abi-panics.sh
+benchmarks/clang-typed-trial/check-regions.sh
+benchmarks/clang-typed-trial/check-closure.sh
+benchmarks/clang-typed-trial/check-contracts.sh
 scripts/compile/check-compile.sh

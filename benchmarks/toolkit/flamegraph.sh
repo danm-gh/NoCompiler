@@ -6,9 +6,9 @@
 # it by hand when a change is supposed to have made something faster, or when
 # something is slow and nobody knows which part.
 #
-# Usage: scripts/toolkit/flamegraph.sh <nocompiler arguments...>
-#        scripts/toolkit/flamegraph.sh funcs /usr/lib/aarch64-linux-gnu/libcrypto.so.3
-#        OUT=/tmp/x.svg TOP=30 scripts/toolkit/flamegraph.sh stats /bin/bash
+# Usage: benchmarks/toolkit/flamegraph.sh <nocompiler arguments...>
+#        benchmarks/toolkit/flamegraph.sh analyze funcs /usr/lib/aarch64-linux-gnu/libcrypto.so.3
+#        OUT=/tmp/x.svg TOP=30 benchmarks/toolkit/flamegraph.sh analyze stats /bin/bash
 #
 # Environment:
 #   OUT    where the SVG goes (default target/profile/<command>-<binary>.svg)
@@ -78,7 +78,11 @@ if [ "$paranoid" -gt 2 ]; then
   exit 2
 fi
 
-name=$(printf '%s-%s' "$1" "$(basename "${2:-run}")" | tr -c 'A-Za-z0-9._-' '-')
+if [ "$1" = analyze ]; then
+  name=$(printf '%s-%s' "${2:-analyze}" "$(basename "${3:-run}")" | tr -c 'A-Za-z0-9._-' '-')
+else
+  name=$(printf '%s-%s' "$1" "$(basename "${2:-run}")" | tr -c 'A-Za-z0-9._-' '-')
+fi
 outdir=target/profile
 mkdir -p "$outdir"
 svg=${OUT:-$outdir/$name.svg}

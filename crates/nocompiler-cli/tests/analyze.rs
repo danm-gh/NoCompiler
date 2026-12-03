@@ -1,6 +1,7 @@
-//! The namespace and legacy spellings share the binary analysis pipeline.
+//! Binary analysis is available through the analyze namespace.
 
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
 #[test]
 fn analyze_help_lists_toolkit_commands() {
@@ -10,10 +11,15 @@ fn analyze_help_lists_toolkit_commands() {
         .unwrap();
     assert!(help.status.success());
     let stdout = String::from_utf8(help.stdout).unwrap();
-    for command in ["info", "funcs", "disasm", "decompile", "diff"] {
-        assert!(stdout.contains(command), "{command}: {stdout}");
+    for command in ["info", "funcs", "disasm", "decompile", "diff", "project"] {
+        assert!(
+            stdout
+                .lines()
+                .any(|line| line.split_whitespace().next() == Some(command)),
+            "{command}: {stdout}"
+        );
     }
-    for command in ["safe", "verify", "compile", "project"] {
+    for command in ["safe", "equiv", "verify", "compile"] {
         assert!(
             !stdout
                 .lines()
@@ -24,20 +30,60 @@ fn analyze_help_lists_toolkit_commands() {
 }
 
 #[test]
-fn analyze_info_matches_the_top_level_command() {
-    let bin = env!("CARGO_BIN_EXE_nocompiler");
-    let legacy = Command::new(bin)
-        .args(["info", bin, "--json"])
-        .output()
+fn top_level_help_contains_only_top_level_commands() {
+    let output = run(&["--help"]);
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).unwrap();
+    let commands: Vec<_> = help
+        .split_once("Commands:\n")
+        .unwrap()
+        .1
+        .lines()
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            "safe",
+            "equiv",
+            "verify",
+            "compile",
+            "analyze",
+            "completions",
+            "manpage",
+            "help"
+        ]
+    );
+}
+
+#[test]
+fn analysis_commands_require_the_namespace() {
+    let bin = "/bin/true";
+    assert_eq!(run(&["info", bin, "--json"]).status.code(), Some(2));
+    assert_eq!(run(&["project", "list"]).status.code(), Some(2));
+    let output = run(&["analyze", "info", bin, "--json"]);
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(json(&output)["schema"], "nocompiler/1");
+}
+
+#[test]
+fn repl_parses_analysis_commands_without_repeating_the_namespace() {
+    let mut repl = Command::new(env!("CARGO_BIN_EXE_nocompiler"))
+        .args(["analyze", "repl", "/bin/true"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .unwrap();
-    let namespaced = Command::new(bin)
-        .args(["analyze", "info", bin, "--json"])
-        .output()
+    repl.stdin
+        .take()
+        .unwrap()
+        .write_all(b"info --json\nquit\n")
         .unwrap();
-    assert!(legacy.status.success(), "{:?}", legacy.stderr);
-    assert_eq!(namespaced.status, legacy.status);
-    assert_eq!(namespaced.stdout, legacy.stdout);
-    assert_eq!(namespaced.stderr, legacy.stderr);
+    let output = repl.wait_with_output().unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(json(&output)["schema"], "nocompiler/1");
 }
 
 fn run(args: &[&str]) -> std::process::Output {
@@ -174,6 +220,10 @@ fn generated_bash_completes_analysis_namespace_and_options() {
             "-c",
             r#"
             source <("$1" completions bash)
+            COMP_WORDS=(nocompiler dec)
+            COMP_CWORD=1
+            _nocompiler
+            [[ "${COMPREPLY[*]}" != *decompile* ]] || exit 1
             COMP_WORDS=(nocompiler analyze dec)
             COMP_CWORD=2
             _nocompiler

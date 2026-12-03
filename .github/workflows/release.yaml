@@ -52,8 +52,8 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           ./inst/bin/nocompiler --version
-          ./inst/bin/nocompiler info /bin/ls
-          ./inst/bin/nocompiler funcs --json /bin/ls | head -c 200
+          ./inst/bin/nocompiler analyze info /bin/ls
+          ./inst/bin/nocompiler analyze funcs --json /bin/ls | head -c 200
 
   # Static musl, both architectures, linked with the rust-lld that ships in
   # every toolchain: no musl-gcc, no cross, no container. Verified on the
@@ -83,7 +83,7 @@ jobs:
           # the log recognizes.
           ldd "$bin" || true
           "$bin" --version
-          "$bin" info /bin/ls
+          "$bin" analyze info /bin/ls
       - uses: actions/upload-artifact@v4
         with:
           name: dist-linux
@@ -109,7 +109,7 @@ jobs:
           bin=$(find "$tmp" -name nocompiler -type f)
           otool -L "$bin"
           "$bin" --version
-          "$bin" info /bin/ls
+          "$bin" analyze info /bin/ls
       - uses: actions/upload-artifact@v4
         with:
           name: dist-macos

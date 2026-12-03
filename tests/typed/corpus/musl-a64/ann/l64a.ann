@@ -1,5 +1,5 @@
-# musl 1.2.5 src/misc/a64l.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by scripts/musl-trial-a64/build.sh.
-# Instructions as compiled, unchanged (scripts/musl-trial-a64/verify.sh checks the bytes).
+# musl 1.2.5 src/misc/a64l.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/musl-trial-a64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/musl-trial-a64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): reject (writes the static buffer l64a.s: the static rw rule needs it lent by the signature; then lsr w by 6 per step, a finite disjunction as on RISC-V)
 # Expected now (after running the checker): accept, unlike RISC-V (srliw had no rule there): lsr w0, w0, #6 has the shift rule (y < 2^(32-6k) after k steps), and the static buffer l64a.s is lent by the signature. The first run failed with "unknown variable @l64a_s" in the inv: AArch64 annotations did not see the data symbols; fixed in check.rs (the scope starts from the @sym variables, as on RISC-V).

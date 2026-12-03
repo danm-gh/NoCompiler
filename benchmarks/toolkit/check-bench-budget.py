@@ -2,14 +2,14 @@
 """Hold the benchmark numbers to a recorded budget.
 
 A benchmark nobody reruns is a number that rots, so the numbers in
-``scripts/toolkit/bench-budget.json`` are data this script checks rather than prose
+``benchmarks/toolkit/bench-budget.json`` are data this script checks rather than prose
 somebody reads. It is the same shape as the ratchets elsewhere in this
 repository: **a ceiling that only comes down** for wall time and peak memory,
 and **a floor that only rises** for recall.
 
-    scripts/toolkit/check-bench-budget.py bench-tools.json                      # G8
-    scripts/toolkit/check-bench-budget.py bench-tools.json --portable-only --no-timing
-    scripts/toolkit/check-bench-budget.py bench-tools.json --update    # move the ratchet
+    benchmarks/toolkit/check-bench-budget.py bench-tools.json                      # G8
+    benchmarks/toolkit/check-bench-budget.py bench-tools.json --portable-only --no-timing
+    benchmarks/toolkit/check-bench-budget.py bench-tools.json --update    # move the ratchet
 
 The budget has two halves, and they are checkable in different places.
 
@@ -256,7 +256,7 @@ def update(budget: dict, results: dict) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("results", type=Path, help="JSON from scripts/toolkit/compare-tools.sh")
+    ap.add_argument("results", type=Path, help="JSON from benchmarks/toolkit/compare-tools.sh")
     ap.add_argument("--budget", type=Path, default=BUDGET)
     ap.add_argument("--portable-only", action="store_true", help="skip system binaries")
     ap.add_argument(
@@ -289,7 +289,7 @@ def main() -> int:
         print(f"FAIL: {failure}", file=sys.stderr)
     if failures:
         print(
-            f"\n{len(failures)} breach(es) of scripts/toolkit/bench-budget.json. "
+            f"\n{len(failures)} breach(es) of benchmarks/toolkit/bench-budget.json. "
             "A deliberate change moves the budget with --update, in the same "
             "commit, so a reviewer sees the number move.",
             file=sys.stderr,

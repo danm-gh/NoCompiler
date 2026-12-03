@@ -16,7 +16,7 @@ const env = { ...process.env, NOCOMPILER_PROJECT_HOME: join(root, "registry") };
 const binary = join(root, "sample"),
   local = join(root, "local.nocompilerproj");
 const cli = (...args) =>
-  execFileSync(executable, args, { env, cwd: tmpdir(), encoding: "utf8" });
+  execFileSync(executable, ["analyze", ...args], { env, cwd: tmpdir(), encoding: "utf8" });
 try {
   writeFileSync(join(root, "sample.c"), "int main(void) { return 3; }\n");
   execFileSync("cc", ["-g", "-O0", join(root, "sample.c"), "-o", binary]);
@@ -54,7 +54,7 @@ try {
   );
   cli("project", "new", binary);
   const collision = JSON.parse(
-    execFileSync(executable, ["project", "task", "sample", "list", "--json"], {
+    execFileSync(executable, ["analyze", "project", "task", "sample", "list", "--json"], {
       env,
       cwd: root,
       encoding: "utf8",
@@ -68,10 +68,10 @@ try {
   const moved = join(root, "moved");
   renameSync(binary, moved);
   cli("project", "relocate", "alpha", moved);
-  const manifest = JSON.parse(readFileSync(
+  const manifest = readFileSync(
     join(env.NOCOMPILER_PROJECT_HOME, "alpha", "project.nocompilerproj"), "utf8",
-  ));
-  assert.match(JSON.stringify(manifest), new RegExp(moved));
+  );
+  assert.ok(manifest.includes(moved));
   console.log("Global project CLI checks passed.");
 } finally {
   rmSync(root, { recursive: true, force: true });

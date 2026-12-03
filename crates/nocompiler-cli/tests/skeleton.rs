@@ -2,7 +2,7 @@
 //! sets, compiled here by clang (the tests print SKIPPED without it), and the negative cases:
 //! an edited instruction, a wrong relocation, a wrong encoding comment, a line that is
 //! neither skeleton nor annotation, a label the skeleton lacks. The musl corpora are checked by
-//! scripts/musl-trial/verify.sh and scripts/musl-trial-a64/verify.sh.
+//! benchmarks/musl-trial/verify.sh and benchmarks/musl-trial-a64/verify.sh.
 use std::path::PathBuf;
 use std::process::{Command, Output};
 

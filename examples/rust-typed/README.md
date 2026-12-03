@@ -59,5 +59,5 @@ frames are handled automatically.
   exit codes.
 - [docs/typed/frontend.md#rust](../../docs/typed/frontend.md#rust): how the build is set up,
   where the contracts come from (MIR, LLVM, dataflow), loops, raw pointers, collections and
-  allocation, and the regression scripts in `scripts/rust-typed-trial/`.
+  allocation, and the regression scripts in `benchmarks/rust-typed-trial/`.
 - [benchmarks/rust/README.md](../../benchmarks/rust/README.md): coverage on 40 functions from 14 open-source crates.

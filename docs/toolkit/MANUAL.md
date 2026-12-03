@@ -14,7 +14,7 @@ nocompiler analyze decompile /bin/ls 0x4000
 ```
 
 Use an address or symbol reported by `analyze funcs` in place of `0x4000`.
-Existing top-level spellings such as `nocompiler info` are accepted. Exit codes are
+Exit codes are
 `0` for success, `1` when nothing was found, `2` for bad usage, and `3` for bad input.
 
 ## Installing
@@ -176,16 +176,16 @@ When `--budget` or `--limit` cuts output short, text output says so on stderr an
 
 ## Projects
 
-Use `nocompiler project` to register binaries and share investigation records.
+Use `nocompiler analyze project` to register binaries and share investigation records.
 
 ```
-nocompiler project new prog -o prog.nocompiler-proj      # a local project file
-nocompiler project new prog --name parser                # a registered project
-nocompiler project add parser --signatures libc.nocompiler-sig --patch fix.nocompiler-patch
-nocompiler project verify parser
-nocompiler project list
-nocompiler project import ./old.nocompiler-proj --name older
-nocompiler project relocate parser /new/path/a.out
+nocompiler analyze project new prog -o prog.nocompiler-proj      # a local project file
+nocompiler analyze project new prog --name parser                # a registered project
+nocompiler analyze project add parser --signatures libc.nocompiler-sig --patch fix.nocompiler-patch
+nocompiler analyze project verify parser
+nocompiler analyze project list
+nocompiler analyze project import ./old.nocompiler-proj --name older
+nocompiler analyze project relocate parser /new/path/a.out
 ```
 
 A project records its binary by path and content: a rebuilt binary is reported, a moved one is
@@ -196,10 +196,10 @@ a local file of the same name; use `./FILE` for the file.
 ### Tasks and records
 
 ```
-nocompiler project task parser add 'Trace input validation' --owner agent-a --next 'Inspect main'
-nocompiler project task parser list --json
-nocompiler project task parser update T-0001 --revision 1 --input task.json
-nocompiler project record parser finding add 'Length check' --evidence function:0x401000
+nocompiler analyze project task parser add 'Trace input validation' --owner agent-a --next 'Inspect main'
+nocompiler analyze project task parser list --json
+nocompiler analyze project task parser update T-0001 --revision 1 --input task.json
+nocompiler analyze project record parser finding add 'Length check' --evidence function:0x401000
 ```
 
 <details>
