@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>NoCompiler: Verify and Optimize Your Machine Code</title>
-  <meta name="description" content="NoCompiler is a typed RISC-V assembly language. Prove memory safety and verify that optimized binaries preserve the behavior of the original code, powered by Lean 4.">
+  <meta name="description" content="NoCompiler is a typed assembly framework. Prove memory safety and verify that optimized binaries preserve the behavior of the original code, powered by Lean 4.">
   <meta name="author" content="h5i-dev">
   <meta name="theme-color" content="#D21C1C">
   <meta name="color-scheme" content="dark">
@@ -16,24 +16,24 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="NoCompiler">
   <meta property="og:title" content="NoCompiler: Verify and Optimize Your Machine Code">
-  <meta property="og:description" content="A typed RISC-V assembly language: prove memory safety, and prove that optimized binaries preserve the original behavior, in Lean 4.">
+  <meta property="og:description" content="A typed assembly framework: prove memory safety, and prove that optimized binaries preserve the original behavior, in Lean 4.">
   <meta property="og:locale" content="en_US">
   <meta property="og:url" content="https://nocompiler.dev/">
   <meta property="og:image" content="https://nocompiler.dev/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="NoCompiler: Verify and Optimize Your Machine Code. Typed RISC-V assembly, memory safety, equivalence, Lean 4.">
+  <meta property="og:image:alt" content="NoCompiler: Verify and Optimize Your Machine Code. Typed assembly for RISC-V and Arm, memory safety, equivalence, Lean 4.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image" content="https://nocompiler.dev/og.png">
   <meta name="twitter:title" content="NoCompiler: Verify and Optimize Your Machine Code">
-  <meta name="twitter:description" content="A typed RISC-V assembly language: prove memory safety, and prove that optimized binaries preserve the original behavior, in Lean 4.">
+  <meta name="twitter:description" content="A typed assembly framework: prove memory safety, and prove that optimized binaries preserve the original behavior, in Lean 4.">
 
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "SoftwareSourceCode",
     "name": "NoCompiler",
-    "description": "A typed RISC-V assembly language with a formally verified type checker in Lean 4.",
+    "description": "A typed assembly framework with a formally verified type checker in Lean 4.",
     "codeRepository": "https://github.com/h5i-dev/NoCompiler",
     "programmingLanguage": ["Rust", "Lean", "RISC-V assembly"],
     "license": "https://www.apache.org/licenses/LICENSE-2.0"
@@ -440,6 +440,9 @@ code.o3 { font-family: var(--mono); font-size: .82em; letter-spacing: -.04em; co
 .vz-out text { fill: var(--green); font-size: 16px; font-weight: 600; }
 .vz-line { fill: none; stroke: var(--faint); stroke-width: 1.5; marker-end: url(#vz-arrow); }
 .vz-head { fill: var(--faint); }
+/* light moving along each arrow, in the direction of the flow */
+.vz-flow path { fill: none; stroke: var(--ink); stroke-opacity: .75; stroke-width: 1.5; stroke-linecap: round; stroke-dasharray: 5 19; animation: vz-flow 1.2s linear infinite; }
+@keyframes vz-flow { to { stroke-dashoffset: -24; } }
 
 /* the phone version */
 .vzm { display: none; }
@@ -454,12 +457,13 @@ code.o3 { font-family: var(--mono); font-size: .82em; letter-spacing: -.04em; co
 .vzm-node.nc small { color: var(--spot); font-weight: 400; }
 .vzm-node.ok { border-color: color-mix(in srgb, var(--green) 70%, transparent); background: color-mix(in srgb, var(--green) 10%, var(--bg)); color: var(--green); font-weight: 600; }
 .vzm-arr { position: relative; height: 26px; }
-.vzm-arr::before { content: ''; position: absolute; left: 50%; top: 3px; bottom: 7px; border-left: 1.5px solid var(--faint); }
+.vzm-arr::before { content: ''; position: absolute; left: 50%; top: 3px; bottom: 7px; width: 1.5px; background: linear-gradient(to bottom, color-mix(in srgb, var(--ink) 75%, transparent) 0 5px, transparent 5px) 0 0 / 100% 24px repeat-y, var(--faint); animation: vzm-flow 1.2s linear infinite; }
+@keyframes vzm-flow { to { background-position: 0 24px, 0 0; } }
 .vzm-arr::after { content: ''; position: absolute; left: calc(50% - 4px); bottom: 2px; border: 4.5px solid transparent; border-top: 6px solid var(--faint); border-bottom: 0; }
 /* two stems meet, then one arrow goes down */
 .vzm-join { position: relative; height: 40px; }
 .vzm-join::before { content: ''; position: absolute; left: 25%; right: 25%; top: 0; height: 16px; border: 1.5px solid var(--faint); border-top: 0; }
-.vzm-join::after { content: ''; position: absolute; left: 50%; top: 16px; bottom: 7px; border-left: 1.5px solid var(--faint); }
+.vzm-join::after { content: ''; position: absolute; left: 50%; top: 16px; bottom: 7px; width: 1.5px; background: linear-gradient(to bottom, color-mix(in srgb, var(--ink) 75%, transparent) 0 5px, transparent 5px) 0 0 / 100% 24px repeat-y, var(--faint); animation: vzm-flow 1.2s linear infinite; }
 .vzm-join + .vzm-node { position: relative; }
 .vzm-join + .vzm-node::before { content: ''; position: absolute; left: calc(50% - 4.5px); top: -8px; border: 4.5px solid transparent; border-top: 6px solid var(--faint); border-bottom: 0; }
 @media (max-width: 760px) {
@@ -634,7 +638,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
       <div class="hero-badge">Not only Compiler</div>
       <h1 class="hero-title"><em>Verify and Optimize</em><br>Your Machine Code.</h1>
       <p class="hero-sub">
-        NoCompiler is a typed RISC-V assembly language. <strong><a class="act-line" data-act="safe" href="#memory-safety">Prove memory safety</a></strong> and <strong><a class="act-line" data-act="equiv" href="#optimization">prove optimizations correct</a></strong>, even for AI-generated binaries. Powered by Lean&nbsp;4.
+        NoCompiler is a typed assembly framework. <strong><a class="act-line" data-act="safe" href="#memory-safety">Prove memory safety</a></strong> and <strong><a class="act-line" data-act="equiv" href="#optimization">prove optimizations correct</a></strong>, even for AI-generated binaries. Powered by Lean&nbsp;4.
       </p>
     </div>
     <div class="hero-side">
@@ -647,7 +651,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
         <a href="https://github.com/h5i-dev/NoCompiler" class="btn btn-ghost">View on GitHub &#8599;</a>
       </div>
       <ul class="hero-facts">
-        <li><b>RISC-V</b></li>
+        <li><b>RISC-V / Arm</b></li>
         <li><b>Lean 4</b></li>
         <li><b>Rust &amp; C/C++</b></li>
         <li><a href="https://github.com/h5i-dev/NoCompiler/blob/main/LICENSE"><b>Open source</b></a></li>
@@ -705,6 +709,15 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
       <path class="vz-line" d="M606 230H620V180H632"/>
       <g class="vz-nc"><rect x="640" y="104" width="225" height="112"/><text class="vz-name" x="752.5" y="155">NoCompiler</text><text class="vz-sub" x="752.5" y="182">Formal Verification · Lean 4</text></g>
       <path class="vz-line" d="M871 160H892"/>
+      <!-- the same arrows again, carrying the moving light -->
+      <g class="vz-flow" aria-hidden="true">
+        <path d="M156 90H392"/>
+        <path d="M156 230H182"/>
+        <path d="M366 230H392"/>
+        <path d="M606 90H620V140H632"/>
+        <path d="M606 230H620V180H632"/>
+        <path d="M871 160H892"/>
+      </g>
       <g class="vz-out"><rect x="900" y="126" width="200" height="68"/><text x="1000" y="166">✓ Verified Machine Code</text></g>
     </svg>
 
@@ -745,7 +758,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
       <ul class="ms-points">
         <li><b>No Need to Trust the Compiler</b><p>The checker reads the final assembly, so a compiler bug or an unsafe optimization cannot slip past it.</p></li>
         <li><b>C/C++ and Unsafe Rust Frontends <i class="tag">experimental</i></b><p>Generate typed assembly automatically from compiled C/C++ and Rust functions.</p></li>
-        <li><b>Formally Verified Checker in Lean&nbsp;4</b><p>A type checker whose soundness is proved against a formal semantics of RISC-V.</p></li>
+        <li><b>Formally Verified Checker in Lean&nbsp;4</b><p>Soundness proved against formal machine semantics for RISC-V and Arm.</p></li>
         <li><b>Formally Verified C Standard Library</b><p>79% of the musl libc functions we tried (23 of 29) verified on Clang's output, without changing an instruction.</p></li>
       </ul>
       <a class="more" href="https://github.com/h5i-dev/NoCompiler/blob/main/docs/typed/syntax.md">Explore the type system &rarr;</a>
