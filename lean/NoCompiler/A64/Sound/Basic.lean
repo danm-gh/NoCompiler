@@ -566,6 +566,39 @@ theorem flagsSub_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     · have := h.entEqMod hs hE hb; simpa using this
   · simp at hsub
 
+private theorem factsSub_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
+    (hs : f.sigOk = true) (hE : E.CapsOk f) (h : Holds f E S s ι) (θ : Subst)
+    (known goals : List Constr) (subset : ∀ p ∈ known, p ∈ S.facts)
+    (checked : f.factsSub S θ known goals = true) :
+    ∀ q ∈ goals, q.holds (IExpr.upd ι θ) := by
+  induction goals generalizing known with
+  | nil => simp
+  | cons q qs ih =>
+    cases known with
+    | nil =>
+      intro p hp
+      have hp' := h.ent hs hE (List.all_eq_true.1 checked p hp)
+      simpa [Constr.holds] using hp'
+    | cons a as =>
+      simp only [Fn.factsSub, Bool.and_eq_true, Bool.or_eq_true] at checked
+      intro p hp
+      rcases List.mem_cons.1 hp with rfl | hp
+      · have fact : (p.subst θ).holds ι := by
+          rcases checked.1 with ⟨empty, same⟩ | same | inferred
+          · cases θ with
+            | nil =>
+              have direct := h.facts a (subset _ (by simp))
+              have pq := eq_of_beq same
+              have identity : IExpr.upd ι [] = ι := rfl
+              rw [Constr.holds, Constr.eval_subst, identity, ← pq]
+              exact direct
+            | cons _ _ => cases empty
+          · rw [← eq_of_beq same]
+            exact h.facts a (subset _ (by simp))
+          · exact h.ent hs hE inferred
+        simpa [Constr.holds] using fact
+      · exact ih as (fun r hr => subset r (List.mem_cons_of_mem _ hr)) checked.2 p hp
+
 theorem sub_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
     (hs : f.sigOk = true) (hE : E.CapsOk f) (h : Holds f E S s ι) {θ : Subst}
     (hθ : ∀ p ∈ θ, p.1 ∉ f.protectedVars) (hsub : f.sub S θ S' = true) :
@@ -587,8 +620,7 @@ theorem sub_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
       have hv := h.regs _ (lookup_mem he)
       exact hv.congr' (by have := h.entEqMod hs hE this; simpa using this)
     · cases this
-  · have := h.ent hs hE (hf p hp)
-    simpa [Constr.holds] using this
+  · exact factsSub_sound hs hE h θ _ _ (fun _ hp => hp) hf p hp
   · rw [upd_of_not_mem (fun p hp e => hθ p hp (e ▸ hx))]; exact h.prot x hx
   · have := hsl p hp
     split at this
@@ -694,7 +726,9 @@ theorem edge_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     have := h.ent hs hE he.2
     simp [Constr.holds, Constr.eval] at this
   · rename_i S' hS'
-    exact ⟨S', _, hS', he⟩
+    rcases Bool.or_eq_true _ _ ▸ he with direct | inferred
+    · exact ⟨S', [], hS', (Bool.and_eq_true _ _ ▸ direct).2⟩
+    · exact ⟨S', _, hS', inferred⟩
 
 /-! ### Marking the vector registers -/
 

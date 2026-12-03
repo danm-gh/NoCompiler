@@ -166,6 +166,19 @@ fn image_proof_exports_fixed_width_linked_ranges() {
         assert!(module.contains("theorem bound_0"));
         assert!(module.contains("theorem step_0"));
         assert!(!module.contains("theorem step_1"));
+        let composed = nc(&[
+            "safe",
+            "image-proof",
+            &elf,
+            "--start",
+            "0x1000",
+            "--end",
+            "0x1008",
+        ]);
+        assert!(composed.status.success(), "{}", text(&composed));
+        let module = text(&composed);
+        assert!(module.contains("access_1004"));
+        assert!(module.contains("theorem path "));
         for (input, start, end) in [
             (&obj, "0x1000", "0x1004"),
             (&elf, "0x1001", "0x1004"),
@@ -175,6 +188,74 @@ fn image_proof_exports_fixed_width_linked_ranges() {
             assert_eq!(invalid.status.code(), Some(3), "{}", text(&invalid));
         }
     }
+}
+
+#[test]
+fn image_proof_exports_mixed_width_rv64_ranges() {
+    if !have_clang()
+        || !Command::new("ld.lld")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    {
+        eprintln!("SKIPPED: clang and ld.lld are required");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!(
+        "nocompiler-image-proof-mixed-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let case = Case { dir, comment: "#" };
+    let asm = case.path("mixed.s");
+    let obj = case.path("mixed.o");
+    let elf = case.path("mixed.elf");
+    std::fs::write(
+        &asm,
+        ".text\n.global f\nf:\n.2byte 0x7179\n.4byte 0x00813407\n.2byte 0x8082\n",
+    )
+    .unwrap();
+    let assemble = Command::new("clang")
+        .args(["--target=riscv64-linux-musl", "-march=rv64imafdc", "-c"])
+        .arg(&asm)
+        .arg("-o")
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(assemble.status.success(), "{}", text(&assemble));
+    let link = Command::new("ld.lld")
+        .args(["--no-relax", "-Ttext=0x1000", "-e", "f", "-o"])
+        .arg(&elf)
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(link.status.success(), "{}", text(&link));
+    let out = nc(&[
+        "safe",
+        "image-proof",
+        &elf,
+        "--start",
+        "0x1000",
+        "--end",
+        "0x1008",
+    ]);
+    assert!(out.status.success(), "{}", text(&out));
+    let module = text(&out);
+    assert!(module.contains("(.compressed, 0x7179#32)"));
+    assert!(module.contains("(.ordinary, 0x813407#32)"));
+    assert!(module.contains("access_1002"));
+    assert!(module.contains("access_1006"));
+    let truncated = nc(&[
+        "safe",
+        "image-proof",
+        &elf,
+        "--start",
+        "0x1000",
+        "--end",
+        "0x1004",
+    ]);
+    assert_eq!(truncated.status.code(), Some(3));
+    assert!(text(&truncated).contains("truncated instruction at 0x1002"));
 }
 
 /// The instruction line whose comment is the first one containing `needle` in its text.

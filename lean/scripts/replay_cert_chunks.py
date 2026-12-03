@@ -4,6 +4,7 @@
 import argparse
 import re
 import subprocess
+import time
 from pathlib import Path
 
 
@@ -53,13 +54,17 @@ def main():
     run = 'export LEAN_PATH="$1${LEAN_PATH:+:$LEAN_PATH}"; shift; exec lean "$@"'
     for name in modules:
         print(f"Checking {name}", flush=True)
-        subprocess.run(
-            ["lake", "env", "sh", "-c", run, "lean", str(output), "-j2",
-             "--root", str(output), "-o", str(output / f"{name}.olean"),
-             str(output / f"{name}.lean")],
-            cwd=args.lean_dir,
-            check=True,
-        )
+        started = time.perf_counter()
+        try:
+            subprocess.run(
+                ["lake", "env", "sh", "-c", run, "lean", str(output), "-j2",
+                 "--root", str(output), "-o", str(output / f"{name}.olean"),
+                 str(output / f"{name}.lean")],
+                cwd=args.lean_dir,
+                check=True,
+            )
+        finally:
+            print(f"{name}: {time.perf_counter() - started:.3f} s", flush=True)
 
 
 if __name__ == "__main__":

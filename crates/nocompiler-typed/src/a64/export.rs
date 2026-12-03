@@ -11,13 +11,12 @@ use crate::syntax::FnKind;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-fn lean_ty(t: &Ty) -> String {
+fn lean_ty(t: &Ty, facts: &str) -> String {
     let regs: Vec<String> = t
         .regs
         .iter()
         .map(|(r, e)| format!("({r}, {})", lean_lin(e)))
         .collect();
-    let facts: Vec<String> = t.facts.iter().map(lean_formula).collect();
     let flags = match &t.flags {
         None => String::new(),
         Some(fl) => format!(
@@ -75,10 +74,44 @@ fn lean_ty(t: &Ty) -> String {
         format!(", own := [{}]", v.join(", "))
     };
     format!(
-        "{{ regs := [{}], facts := [{}]{flags}{slots}{slots4}{vdirty}{own} }}",
-        regs.join(", "),
-        facts.join(", ")
+        "{{ regs := [{}], facts := {facts}{flags}{slots}{slots4}{vdirty}{own} }}",
+        regs.join(", ")
     )
+}
+
+/// Share equal suffixes of program-point facts as ordinary Lean definitions.
+fn lean_types(f: &FnResult, id: &str, out: &mut String) -> Vec<usize> {
+    const BLOCK: usize = 32;
+    let mut blocks = BTreeMap::new();
+    let mut points = Vec::new();
+    for (point, ty) in f.types.iter().enumerate() {
+        let Some(ty) = ty else { continue };
+        let facts: Vec<_> = ty.facts.iter().map(lean_formula).collect();
+        let mut tail = None;
+        for block in facts.rchunks(BLOCK) {
+            let key = (tail, block.to_vec());
+            if let Some(&old) = blocks.get(&key) {
+                tail = Some(old);
+                continue;
+            }
+            let index = blocks.len();
+            let suffix = tail.map_or("[]".into(), |n| format!("facts_{id}_{n}"));
+            let prefix = block
+                .iter()
+                .map(|f| format!("({f}) :: "))
+                .collect::<String>();
+            let _ = writeln!(
+                out,
+                "def facts_{id}_{index} : List NoCompiler.Typed.Constr := {prefix}{suffix}"
+            );
+            blocks.insert(key, index);
+            tail = Some(index);
+        }
+        let facts = tail.map_or("[]".into(), |n| format!("facts_{id}_{n}"));
+        let _ = writeln!(out, "def ty_{id}_{point} : Ty := {}\n", lean_ty(ty, &facts));
+        points.push(point);
+    }
+    points
 }
 
 fn ident(name: &str) -> String {
@@ -107,12 +140,6 @@ fn lean_fn(f: &FnResult, entry: u64, image: Option<&BTreeMap<String, u64>>) -> S
         })
         .collect();
     let id = ident(&f.name);
-    let types: Vec<(usize, String)> = f
-        .types
-        .iter()
-        .enumerate()
-        .filter_map(|(k, t)| t.as_ref().map(|t| (k, lean_ty(t))))
-        .collect();
     let callees = if f.callees.is_empty() {
         String::new()
     } else {
@@ -164,12 +191,9 @@ fn lean_fn(f: &FnResult, entry: u64, image: Option<&BTreeMap<String, u64>>) -> S
     let mut s = String::new();
     let _ = writeln!(s, "/-- `{}` (Safe) -/", f.name);
     let _ = writeln!(s, "def sig_{id} : Sig := {}\n", lean_sig(sig));
-    for (point, ty) in &types {
-        let _ = writeln!(s, "def ty_{id}_{point} : Ty := {ty}\n");
-    }
-    let refs = types
-        .iter()
-        .map(|(point, _)| format!("    ({point}, ty_{id}_{point})"))
+    let refs = lean_types(f, &id, &mut s)
+        .into_iter()
+        .map(|point| format!("    ({point}, ty_{id}_{point})"))
         .collect::<Vec<_>>();
     // only the record's definition gets larger elaboration limits: its literal (one type per
     // point, each with its facts) grows with the function, and at 96 loads (195 points) it hit

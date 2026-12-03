@@ -472,9 +472,19 @@ def flagsSub (S : Ty) (θ : Subst) : Option Flags → Option Flags → Bool
       f.entEqMod S fl.b (fl'.b.subst θ)
   | none, some _ => false
 
+/-- Compare carried facts at their original positions first. Transitions
+commonly change just a few facts; replay must not search the entire input
+context again for every fact carried unchanged into the next point. -/
+def factsSub (S : Ty) (θ : Subst) : List Constr → List Constr → Bool
+  | _, [] => true
+  | [], goals => goals.all fun p => f.ent S (p.subst θ)
+  | p :: known, q :: goals =>
+    let goal := q.subst θ
+    ((θ.isEmpty && p == q) || (p == goal || f.ent S goal)) && factsSub S θ known goals
+
 /-- `S ≤ θ S'`: every fact, register and the flags of `S'` follow from `S`. -/
 def sub (S : Ty) (θ : Subst) (S' : Ty) : Bool :=
-  S'.facts.all (fun p => f.ent S (p.subst θ)) &&
+  f.factsSub S θ S.facts S'.facts &&
   S'.regs.all (fun (r, e') => match S.reg r with
     | some e => f.entEqMod S e (e'.subst θ)
     | none => false) &&
@@ -526,7 +536,10 @@ def edge (k : Option Nat) (S : Ty) (k' : Nat) : Bool :=
   match f.tyAt k' with
   | none => decide (k' < f.size) && f.ent S .ff
   | some S' =>
-    let back := match k with | some k => decide (f.pos k' ≤ f.pos k) | none => false
+    -- Straight-line edges generally keep the same variables. Check that
+    -- witness first, without rescanning both contexts to infer an empty one.
+    ((k.map (· + 1) == some k') && f.edgeOk k S S' k' []) ||
+    (    let back := match k with | some k => decide (f.pos k' ≤ f.pos k) | none => false
     let sv := (heur S).vars
     let changed := S'.regs.filterMap fun (r, e') =>
       match e'.asVar with
@@ -546,7 +559,7 @@ def edge (k : Option Nat) (S : Ty) (k' : Nat) : Bool :=
       ((S'.slots.findSome? fun (c, e') => if e'.asVar == some y then S.slots.lookup c else none).orElse
         fun _ => S'.slots4.findSome? fun (c, e') =>
           if e'.asVar == some y then S.slots4.lookup c else none).map (y, ·)
-    f.edgeOk k S S' k' (θs ++ (heur S).instantiate (heur S') nv)
+    f.edgeOk k S S' k' (θs ++ (heur S).instantiate (heur S') nv))
 
 /-! ### The rules -/
 
@@ -1370,6 +1383,19 @@ def instr (c : Code) (k : Nat) : Bool :=
     | some e => f.extRule k S e
     | none => false
   | none, _ => true
+
+/-- Check a named program-point type without looking it up in the full record. -/
+def instrWithType (c : Code) (k : Nat) (S : Ty) : Bool :=
+  match instrAt c (f.pcOf k) with
+  | some i => f.ruleAt k S i
+  | none => match extAt c (f.pcOf k) with
+    | some e => f.extRule k S e
+    | none => false
+
+theorem instr_of_type {c : Code} {k : Nat} {S : Ty}
+    (atType : f.tyAt k = some S) (checked : f.instrWithType c k S = true) :
+    f.instr c k = true := by
+  cases h : instrAt c (f.pcOf k) <;> simpa [instr, instrWithType, atType, h] using checked
 
 /-- The signature mentions parameters on entry and parameters and `out` variables on exit, and
     stays inside this profile: borrowed byte capabilities (not heap units) that come back as they

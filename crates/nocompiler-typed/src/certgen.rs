@@ -239,10 +239,18 @@ theorem chk_{f}_s : (fnc_{f}.structOk && fnc_{f}.edge none fnc_{f}.initTy 0) = t
         let len = CHUNK.min(size - start);
         out.push_str("\n-- nocompiler-certificate: part\n");
         for point in start..start + len {
-            let _ = writeln!(
-                out,
-                "\n{DEPTH}\ntheorem chk_{f}_{point} : fnc_{f}.instr code {point} = true := by decide +kernel"
-            );
+            if indexed.is_some_and(|points| points.contains(&point)) {
+                let _ = writeln!(
+                    out,
+                    "\n{DEPTH}\ntheorem chk_{f}_{point} : fnc_{f}.instr code {point} = true := \
+                     \n  Fn.instr_of_type fnc_{f} (S := checked_ty_{f}_{point}) rfl (by decide +kernel)"
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "\n{DEPTH}\ntheorem chk_{f}_{point} : fnc_{f}.instr code {point} = true := by decide +kernel"
+                );
+            }
         }
         let name = format!("chk_{f}_chunk_{start}");
         let points = (start..start + len)

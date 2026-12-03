@@ -290,9 +290,30 @@ AArch64 lemmas include memory frames for the supported arithmetic and
 branch families in `hasMemoryFrame` and memory, GPR and SP frames for dot-product
 extensions. SVC and ECALL require their dedicated environment-step proofs.
 
+The export includes `path` for the ordered instructions in the range.
+Fill the named `PathConditions` fields using the boundary states. Field names
+include the ELF PC, so Lean identifies the instruction when a fetch, permission
+or execution condition remains open. The final state is exact and can supply
+the next path's entry contract or a `reach_of_call` continuation. A branch
+within the range must reach the next listed instruction for this path to apply.
+Use separate paths and the branch or call composition rules for other edges.
+
+RV64 ranges with halfword-aligned entry, compressed instructions, or FLD/FSD
+encodings automatically use the mixed-width export. The generated lemmas use the byte-addressed
+`NoCompiler.Rel.RV64Mixed` model. It checks load/store permission and alignment,
+uses PC+2 for compressed links, and treats double-register transfers as exact
+64-bit moves. `ordinaryStep` transports ordinary integer step proofs into that
+model. The typed checker and its original RV64 semantics still use the
+fixed-width profile. The mixed model covers a subset of RV64C and double-register
+transfers. Floating-point arithmetic and environment steps are outside this model.
+
 `NoCompiler.Rel.reach_of_call` and `NoCompiler.A64.Rel.reach_of_call` join
 the actual control transfer, a callee checked under a delegated subset of the
 caller's permissions, and the continuation. The caller chooses the entry
-and return contracts. `Core.Reach.branch` dispatches to two continuations
+and return contracts. `NoCompiler.A64.Rel.CallEntry` checks concrete target
+and argument values, alignment and the callee's stack and buffer permissions.
+For a PLT call, the transfer proof must establish the actual target via the
+resolved GOT load before the entry contract applies.
+`Core.Reach.branch` dispatches to two continuations
 with separate entry conditions. `lean/RelTests/ImageCall.lean` exercises a
 decoded RV64 call and return with a separate callee code domain.
