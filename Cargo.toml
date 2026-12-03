@@ -11,7 +11,7 @@ members = ["crates/*", "benchmarks/rust/tools"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0"
@@ -25,22 +25,22 @@ keywords = ["risc-v", "formal-verification", "lean4", "binary", "elf"]
 categories = ["command-line-utilities", "development-tools::debugging"]
 
 [workspace.dependencies]
-nocompiler-core = { path = "crates/nocompiler-core", version = "0.1.2" }
-nocompiler-format = { path = "crates/nocompiler-format", version = "0.1.2" }
-nocompiler-arch = { path = "crates/nocompiler-arch", version = "0.1.2" }
-nocompiler-asm = { path = "crates/nocompiler-asm", version = "0.1.2" }
-nocompiler-sleigh = { path = "crates/nocompiler-sleigh", version = "0.1.2" }
-nocompiler-analysis = { path = "crates/nocompiler-analysis", version = "0.1.2" }
-nocompiler-db = { path = "crates/nocompiler-db", version = "0.1.2" }
-nocompiler-types = { path = "crates/nocompiler-types", version = "0.1.2" }
-nocompiler-diff = { path = "crates/nocompiler-diff", version = "0.1.2" }
-nocompiler-ir = { path = "crates/nocompiler-ir", version = "0.1.2" }
-nocompiler-decomp = { path = "crates/nocompiler-decomp", version = "0.1.2" }
-nocompiler-api = { path = "crates/nocompiler-api", version = "0.1.2" }
-nocompiler-typed = { path = "crates/nocompiler-typed", version = "0.1.2" }
-nocompiler-rel = { path = "crates/nocompiler-rel", version = "0.1.2" }
-nocompiler-frontend = { path = "crates/nocompiler-frontend", version = "0.1.2" }
-nocompiler-rv = { path = "crates/nocompiler-rv", version = "0.1.2" }
+nocompiler-core = { path = "crates/nocompiler-core", version = "0.1.3" }
+nocompiler-format = { path = "crates/nocompiler-format", version = "0.1.3" }
+nocompiler-arch = { path = "crates/nocompiler-arch", version = "0.1.3" }
+nocompiler-asm = { path = "crates/nocompiler-asm", version = "0.1.3" }
+nocompiler-sleigh = { path = "crates/nocompiler-sleigh", version = "0.1.3" }
+nocompiler-analysis = { path = "crates/nocompiler-analysis", version = "0.1.3" }
+nocompiler-db = { path = "crates/nocompiler-db", version = "0.1.3" }
+nocompiler-types = { path = "crates/nocompiler-types", version = "0.1.3" }
+nocompiler-diff = { path = "crates/nocompiler-diff", version = "0.1.3" }
+nocompiler-ir = { path = "crates/nocompiler-ir", version = "0.1.3" }
+nocompiler-decomp = { path = "crates/nocompiler-decomp", version = "0.1.3" }
+nocompiler-api = { path = "crates/nocompiler-api", version = "0.1.3" }
+nocompiler-typed = { path = "crates/nocompiler-typed", version = "0.1.3" }
+nocompiler-rel = { path = "crates/nocompiler-rel", version = "0.1.3" }
+nocompiler-frontend = { path = "crates/nocompiler-frontend", version = "0.1.3" }
+nocompiler-rv = { path = "crates/nocompiler-rv", version = "0.1.3" }
 
 # Kept deliberately short. Loaders and decoders are written here rather than
 # pulled in, because provenance tagging and hostile-input behaviour are the
