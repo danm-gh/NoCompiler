@@ -1,5 +1,5 @@
 import NoCompiler.Typed.Sound.Main
-/-! The note's `sum` (docs/Tab 1.md, 例), assembled by clang, checked by the Lean checker.
+/-! The note's `sum`, assembled by clang, checked by the Lean checker.
     The record below is written by hand (the Rust export will produce it). -/
 open NoCompiler NoCompiler.Typed
 

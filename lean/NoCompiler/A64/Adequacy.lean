@@ -14,8 +14,8 @@ fetch the word at pc from memory (4-byte aligned, executable, decodable: upstrea
 or halt when nothing can be fetched; and, where the word is an instruction of nocompiler's
 extension layer (`fetchExt`, docs/isa/a64-extensions.md), the extension's execution instead of
 the halt. It checks no permission of nocompiler's and knows no image.
-docs/typed/decisions.md (A64-T3) says why the step is restated here rather than imported, and how the
-restatement is checked against upstream's (scripts/arm64/upstream-step/).
+The step is restated here so that upstream's Linux syscall model stays out of the trusted base;
+the restatement is checked against upstream's (scripts/arm64/upstream-step/).
 
 Given that memory holds the code image, executable (`Code.LoadedA`, the loader's job) and that
 nothing `P` lets the program write overlaps the code (`Protected`, a hypothesis of every
@@ -188,7 +188,7 @@ theorem exec_mem_wr {i : Arm64.Instr} {s : Arm64.State} {a : Word} {n : Nat} (h 
     (∃ sz v, sz.bytes ≤ n ∧ (exec i s).mem = s.mem.writeSized sz a v) ∨
     (∃ sz v₁ v₂, 2 * sz.bytes ≤ n ∧
       (exec i s).mem = (s.mem.writeSized sz a v₁).writeSized sz (a + BitVec.ofNat 64 sz.bytes) v₂) ∨
-    -- SIMD stores (A-11): any writes inside the access
+    -- SIMD stores: any writes inside the access
     ((∀ x, (∀ j < n, x ≠ a + BitVec.ofNat 64 j) → (exec i s).mem.read8 x = s.mem.read8 x) ∧
       MemMono s.mem (exec i s).mem) := by
   cases i

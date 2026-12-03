@@ -357,7 +357,7 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
     }
     // the linked .text, for the program's theorem (--prove)
     // the linked .text: for local data symbols' addresses, and the program's theorem (--prove)
-    // the linked image's symbol sizes: an external callee's code range (P9)
+    // the linked image's symbol sizes: an external callee's code range
     let sizes = image_bytes
         .as_ref()
         .and_then(|b| crate::object::symbol_sizes(b).ok());
@@ -444,7 +444,7 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
                     )),
                 );
                 println!(
-                    "prove: not attempted (partial functions {}: theorem D covers total programs; I19)",
+                    "prove: not attempted (partial functions {}: theorem D covers total programs)",
                     partial_fns.join(", ")
                 );
             } else {
@@ -455,7 +455,7 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
                 let lean_dir = dir.as_path();
                 // --certs: the kernel checks recorded certificates, one theorem per point
                 let assumes = ext.clone().unwrap_or_default();
-                // theorem D, or relative to the external callees' contracts (P9)
+                // theorem D, or relative to the external callees' contracts
                 let thm = if assumes.is_empty() {
                     "prog_meets"
                 } else {

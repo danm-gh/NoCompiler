@@ -1,5 +1,4 @@
-//! Instruction by instruction, three readings of each word of the AArch64 corpus agree
-//! (docs/typed/decisions.md, A64-T2):
+//! Instruction by instruction, three readings of each word of the AArch64 corpus agree:
 //!
 //! * the word is `llvm-mc`'s encoding of the corpus text (clang's integrated assembler, the
 //!   same MC layer, assembles every file of `tests/typed/corpus/{a64,musl-a64}` and
@@ -160,8 +159,8 @@ fn arch_text(w: u32) -> Option<String> {
     Some(t.replace('\t', " "))
 }
 
-/// Known disagreements and words outside the comparison, each with its reason
-/// (docs/typed/decisions.md, A64-T2). Keys are the words.
+/// Known disagreements and words outside the comparison, each with its reason.
+/// Keys are the words.
 const KNOWN: &[(u32, &str)] = &[
     // nocompiler-arch has no AdvSIMD load/store of multiple structures (`ld1`/`st1`); it is
     // not trusted and not an input of the checkers (the IR lifter and listings use it)

@@ -1,21 +1,25 @@
-# Development infrastructure
+# Binary analysis toolkit
 
-The binary analysis toolkit nocompiler started as (the toolkit commands of `nocompiler`): ELF, PE/COFF and Mach-O
-loaders, x86-64 and AArch64 decoders, a SLEIGH runtime, an IR with lifters,
-function and CFG recovery, a decompiler to C, a binary differ and an
-annotation log that merges in git. It is used to look at binaries while
-working on the core. Nothing it computes is an input to a proof.
-
-| Path | What |
-| --- | --- |
-| `crates/nocompiler-*` | the toolkit crates (every crate but `crates/nocompiler-typed`, the typed checker); `nocompiler-cli` is the binary |
-| `docs/toolkit/` | [MANUAL.md](MANUAL.md), [design notes](design/README.md), [scorecard](scorecard.md) and [benchmarks](benchmarks.md); [ROADMAP-toolkit.md](ROADMAP-toolkit.md) is the toolkit's milestone record |
-| `fixtures/` | sources of the test corpus; `scripts/toolkit/build-fixtures.sh` builds it into `fixtures/build/` |
-| `scripts/toolkit/` | corpus, benchmark, comparison and release scripts; they run from the repository root |
-| `skills/` | an agent skill for driving the toolkit commands |
-| `install.sh` | installs a released binary and the built Lean project |
+The toolkit commands of `nocompiler`: ELF, PE/COFF and Mach-O loaders, x86-64 and AArch64
+decoders, a SLEIGH runtime, an IR with lifters, function and CFG recovery, a decompiler to C, a
+binary differ and an annotation log that merges in git. It is a development aid; nothing it
+computes is an input to a proof.
 
 ```bash
 cargo build --release -p nocompiler-cli     # target/release/nocompiler
 scripts/toolkit/build-fixtures.sh           # the corpus the oracle-backed tests need
 ```
+
+| Document | What |
+| --- | --- |
+| [MANUAL.md](MANUAL.md) | installing, every command, project workspaces |
+| [design.md](design.md) | how each crate works and the rules they share |
+| [results.md](results.md) | measured accuracy and speed, and how to rerun each measurement |
+| [sla-format.md](sla-format.md) | the layout of Ghidra's compiled `.sla` files |
+
+| Path | What |
+| --- | --- |
+| `crates/nocompiler-*` | the toolkit crates (all but `nocompiler-typed` and `nocompiler-rel`); `nocompiler-cli` is the binary |
+| `fixtures/` | test corpus sources; `scripts/toolkit/build-fixtures.sh` builds them into `fixtures/build/` |
+| `scripts/toolkit/` | corpus, benchmark, comparison and release scripts; run them from the repository root |
+| `skills/` | an agent skill for the toolkit commands |

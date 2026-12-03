@@ -1,6 +1,6 @@
 //! `nocompiler safe skeleton | annotate | verify-text`: compiled code as assembly text that
 //! re-assembles to the same bytes, `#:` annotations added to it from a spec file, and the
-//! check that an annotated file is still exactly that code (docs/typed/skeleton.md).
+//! check that an annotated file is still exactly that code (docs/typed/cli.md).
 //!
 //! The text comes from the repository's decoders: `nocompiler-rv` for RISC-V (llvm-objdump's
 //! `-M no-aliases` spelling) and `nocompiler-arch` for AArch64 (its LLVM spelling). The

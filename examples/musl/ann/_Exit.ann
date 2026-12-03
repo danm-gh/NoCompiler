@@ -2,7 +2,7 @@
 # Instructions as compiled, unchanged (scripts/musl-trial/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (batch 3, fixed before compiling): accept
-# Expected now (after reading the compiled code): accept: ecall 94 has no successor (I17); the exit loop after it is unreachable, so its head is annotated 'where false' (true of an unreachable point).
+# Expected now (after reading the compiled code): accept: ecall 94 has no successor; the exit loop after it is unreachable, so its head is annotated 'where false' (true of an unreachable point).
 #! expect _Exit: accept
 #: fn _Exit [c]
 #:   in     a0: int(c)

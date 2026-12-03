@@ -1,7 +1,7 @@
 import NoCompiler.Typed.Check
 
 /-
-Theorem D's check (健全性の証明.md, 定理 D): a whole program, the functions in an order where
+Theorem D's check: a whole program, the functions in an order where
 each one's callees come earlier (S5: no recursion) or are external, with a signature and a
 domain assumed for them (U1). Each function's domain is its own code and its callees'.
 Proved in NoCompiler/Typed/Sound/Prog.lean (`Prog.check_sound`).

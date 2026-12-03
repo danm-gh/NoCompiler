@@ -28,9 +28,9 @@ word and an unmodelled syscall have no successor in either relation.
 A `Perm` is two lists of regions: `rd` (read only) and `wr` (read and write). A region is
 `size` bytes from `base`, wrapping at 2^64. `P.canRead a n` says that every one of the `n`
 bytes from `a` is readable; `P.canWrite a n` says the same for writing. The bytes need not
-lie in one region. This is decision 10 of the design note: a capability returned by
-`give` may span two regions of the receiver's permission. The one-region form survives as
-the lemmas `Perm.canRead_of_covers` and `Perm.canWrite_of_covers`.
+lie in one region, so a capability returned by `give` may span two regions of the
+receiver's permission (design note, decision 10). `Perm.canRead_of_covers` and
+`Perm.canWrite_of_covers` give the one-region case.
 
 ## Reach and Exec
 
@@ -129,9 +129,7 @@ def Meets (c : Code) (D : Dom) (entry : Word) (T : TokEnv) (σ : Sig) : Prop :=
   VerifiedImg c D entry (σ.spec T)
 ```
 
-`Meets` is the total version, which is the default. The partial version, for functions
-marked `partial`, is not defined yet. The design note defers it until a partial function
-is actually needed.
+`Meets` is the total version. RISC-V has no partial version yet (AArch64 has `MeetsFP`).
 
 ## The conditions are the caller's
 

@@ -1,5 +1,5 @@
 //! Assembles every corpus file that parses with clang (when clang is installed) and checks
-//! that the object's words are the encodings the checker computed (I15). This is also the
+//! that the object's words are the encodings the checker computed. This is also the
 //! cross-check of the encoder against LLVM's.
 
 use nocompiler_typed::{asm, object};

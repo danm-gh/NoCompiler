@@ -1,5 +1,4 @@
-//! The typing rules (docs/Tab 1.md, 型付け規則) and the structural checks S1–S5
-//! (docs/typed/decisions.md, I3), for safe functions.
+//! The typing rules and the structural checks S1–S5, for safe functions.
 //!
 //! One forward pass in address order: by S2 every edge is forward except back edges to
 //! `inv` heads, so the state type of each point is the join of its forward incoming edges,
@@ -124,7 +123,7 @@ pub struct CheckError {
     pub callee: Option<String>,
 }
 
-/// A held capability: its identity (I12), guard and kind (fields inside).
+/// A held capability: its identity, guard and kind (fields inside).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cap {
     pub id: u32,
@@ -136,7 +135,7 @@ pub struct Cap {
 #[derive(Clone, Debug)]
 pub struct State {
     pub regs: Vec<Lin>,
-    /// Ψ, each fact with an identity so joins can intersect (I16).
+    /// Ψ, each fact with an identity so joins can intersect.
     pub facts: Vec<(u32, Formula)>,
     /// Φ: slot offset (from the lowered `sp`) → expression.
     pub slots: BTreeMap<i128, Lin>,
@@ -155,7 +154,7 @@ pub struct Query {
     pub micros: u128,
 }
 
-/// What the exporter needs about a checked function (docs/typed/export.md).
+/// What the exporter needs about a checked function (docs/typed/checkers.md).
 #[derive(Clone, Debug, Default)]
 pub struct FnExport {
     /// The variable of each register's entry value: ra, then sp, gp, tp, s0–s11.
@@ -163,7 +162,7 @@ pub struct FnExport {
     /// (head index, last index, bound variables, measure) per loop; "last" is the body's
     /// last point in τ, so the loop is the τ-interval from head to last.
     pub loops: Vec<(usize, usize, Vec<Var>, Option<Lin>)>,
-    /// τ: the reached instruction indices in checking order (P1; address order under
+    /// τ: the reached instruction indices in checking order (address order under
     /// `--loops interval`). Every edge but a back edge goes up in τ; loops are intervals.
     pub tau: Vec<usize>,
     /// Identity of each entry `borrow` capability, by clause.
@@ -178,16 +177,16 @@ pub struct FnExport {
     /// The `%pcrel_lo` variable L of each `auipc %pcrel_hi(sym)`: (instruction index, L, sym).
     pub lo_vars: Vec<(usize, Var, String)>,
     /// The bit counts `k` of the masks `2^k − 1` whose fact `2^k ∣ a xor b ⇔ 2^k ∣ a − b` the
-    /// xor rule wrote (I23; the widths of the function's `andi` masks): the Lean checker adds
+    /// xor rule wrote (the widths of the function's `andi` masks): the Lean checker adds
     /// the same facts at each xor.
     pub xor_bits: Vec<u32>,
     /// `x = a xor b` for the xor results (true in every state): the export adds the facts
     /// `2^k ∣ x ⇔ 2^k ∣ a − b` (k in `xor_bits`) to each point where x, a and b are live.
     pub xor_defs: Vec<(Var, Lin, Lin)>,
     /// `x = a or b` for the or results: the export adds `2^k ∣ x ⇔ 2^k ∣ a ∧ 2^k ∣ b`
-    /// (k in `xor_bits`) where x, a and b are live, as the Lean checker's or rule (I41).
+    /// (k in `xor_bits`) where x, a and b are live, as the Lean checker's or rule.
     pub or_defs: Vec<(Var, Lin, Lin)>,
-    /// The widths `k` at which an `or` was found to have disjoint operands (I43):
+    /// The widths `k` at which an `or` was found to have disjoint operands:
     /// `2^k ∣ a` and `0 ≤ b < 2^k`, so `a or b = a + b`. The Lean or rule tries them.
     pub or_add_bits: Vec<u32>,
 }
@@ -229,17 +228,17 @@ pub struct Checker {
     pub sigs: BTreeMap<String, Sig>,
     /// Record every query and state in the report (the ledger); off for speed.
     pub record: bool,
-    /// Read-only data symbols: implicitly held by every function (note, 静的データ; I30).
+    /// Read-only data symbols: implicitly held by every function (note, 静的データ).
     pub statics: Vec<Static>,
-    /// Writable data symbols: no implicit capability; a signature lends them (I32).
+    /// Writable data symbols: no implicit capability; a signature lends them.
     pub writable_data: BTreeSet<String>,
-    /// Every data symbol's address variable ℓ_sym, named `@sym` in annotations (I32).
+    /// Every data symbol's address variable ℓ_sym, named `@sym` in annotations.
     pub sym_vars: BTreeMap<String, Var>,
     /// Size and alignment of every data symbol.
     pub sym_info: BTreeMap<String, (i128, i128)>,
     /// Data symbols that cannot be relied on, with the reason.
     pub unusable_data: BTreeMap<String, String>,
-    /// Loops as natural loops of a reducible CFG (proposal P1) instead of address
+    /// Loops as natural loops of a reducible CFG instead of address
     /// intervals (S2). Off by default.
     pub natural_loops: bool,
 }
@@ -259,13 +258,13 @@ pub struct Static {
 pub struct Options {
     /// Record states, instantiations and queries (ledger, export).
     pub record: bool,
-    /// Proposal P1: natural loops instead of S2's address intervals.
+    /// Natural loops instead of S2's address intervals.
     pub natural_loops: bool,
 }
 
 /// Checks every safe function of a parsed program.
 impl Default for Options {
-    /// Natural loops (P1) are the default since the user's decision of 2026-11-23.
+    /// Natural loops are the default since the user's decision of 2026-11-23.
     fn default() -> Self {
         Options {
             record: false,
@@ -469,7 +468,7 @@ pub fn check_program_opts(p: &Program, opts: Options) -> (Checker, Report) {
     (ck, rep)
 }
 
-/// Loop-head fields and slots to drop (I13), found by earlier attempts.
+/// Loop-head fields and slots to drop, found by earlier attempts.
 #[derive(Clone, Debug, Default)]
 struct Drops {
     fields: BTreeSet<(usize, u32, i128)>,
@@ -539,9 +538,9 @@ struct FnCheck<'a> {
     nqueries: usize,
     /// `x = a xor b` for the fresh variables xor results get (true in every state).
     xor_defs: BTreeMap<Var, (Lin, Lin)>,
-    /// `x = a or b` for the fresh variables or results get (I41).
+    /// `x = a or b` for the fresh variables or results get.
     or_defs: BTreeMap<Var, (Lin, Lin)>,
-    /// The `%pcrel_lo` value of each `auipc %pcrel_hi` (by instruction index), I30.
+    /// The `%pcrel_lo` value of each `auipc %pcrel_hi` (by instruction index).
     lo_vars: BTreeMap<usize, Var>,
     /// See `FnExport::xor_bits`.
     xor_bits: std::collections::BTreeSet<u32>,
@@ -550,7 +549,7 @@ struct FnCheck<'a> {
     /// Lean checker has no `xor_defs`, only the types).
     mask_ks: std::collections::BTreeSet<u32>,
     /// The function's constant shift amounts: candidate widths for an `or` of operands
-    /// with disjoint bits (I43).
+    /// with disjoint bits.
     shift_ks: std::collections::BTreeSet<u32>,
     /// See `FnExport::or_add_bits`.
     or_add_bits: std::collections::BTreeSet<u32>,
@@ -701,7 +700,7 @@ impl<'a> FnCheck<'a> {
             loops,
             tau: self.order.clone(),
             // the export lists the implicit data capabilities as borrow clauses after the
-            // signature's own (export.md), so their identities follow
+            // signature's own (docs/typed/checkers.md), so their identities follow
             borrow_ids: self
                 .borrow_ids
                 .iter()
@@ -813,7 +812,7 @@ impl<'a> FnCheck<'a> {
         let hyps = self.hyps(st);
         self.nqueries += 1;
         let t0 = std::time::Instant::now();
-        // reachability pruning only sharpens (I24): a small budget suffices
+        // reachability pruning only sharpens: a small budget suffices
         let budget = if why == "edge reachable?" {
             presburger::Budget {
                 constraints: 20_000,
@@ -1005,25 +1004,27 @@ impl<'a> FnCheck<'a> {
                         format!("branch to '{s}', which is not a label of this function"),
                     );
                 }
-                Instr::Auipc { .. } => {
-                    match &pi.reloc {
-                        Some(Reloc::LinkedAuipc(_)) => {}
-                        Some(Reloc::PcrelHi(sym)) if self.ck.sym_vars.contains_key(sym) => {}
-                        Some(Reloc::PcrelHi(sym)) if self.ck.unusable_data.contains_key(sym) => {
-                            let why = self.ck.unusable_data[sym].clone();
-                            return self.err(
-                                Rule::StaticData,
-                                format!("{why}: the linker may change it (I33)"),
-                            );
-                        }
-                        Some(Reloc::PcrelHi(sym)) => {
-                            return self.err(Rule::StaticData, format!("auipc to '{sym}', which is not a data symbol of this file (I30)"));
-                        }
-                        _ => {
-                            return self.err(Rule::StaticData, "auipc without %pcrel_hi(symbol): pc-relative values are not typed (I30)");
-                        }
+                Instr::Auipc { .. } => match &pi.reloc {
+                    Some(Reloc::LinkedAuipc(_)) => {}
+                    Some(Reloc::PcrelHi(sym)) if self.ck.sym_vars.contains_key(sym) => {}
+                    Some(Reloc::PcrelHi(sym)) if self.ck.unusable_data.contains_key(sym) => {
+                        let why = self.ck.unusable_data[sym].clone();
+                        return self
+                            .err(Rule::StaticData, format!("{why}: the linker may change it"));
                     }
-                }
+                    Some(Reloc::PcrelHi(sym)) => {
+                        return self.err(
+                            Rule::StaticData,
+                            format!("auipc to '{sym}', which is not a data symbol of this file"),
+                        );
+                    }
+                    _ => {
+                        return self.err(
+                            Rule::StaticData,
+                            "auipc without %pcrel_hi(symbol): pc-relative values are not typed",
+                        );
+                    }
+                },
                 i if pi.reloc.is_some() => match pi.reloc.as_ref().unwrap() {
                     Reloc::PcrelLo(label)
                         if matches!(
@@ -1043,7 +1044,7 @@ impl<'a> FnCheck<'a> {
                     r => {
                         return self.err(
                             Rule::StaticData,
-                            format!("relocation operand {r:?} is not supported (I30)"),
+                            format!("relocation operand {r:?} is not supported"),
                         );
                     }
                 },
@@ -1075,7 +1076,7 @@ impl<'a> FnCheck<'a> {
             });
         }
         for (ix, (inv, line)) in &self.f.invs {
-            // P1: an `inv` that is not a loop head is a `join` (its measure is unused)
+            // An `inv` that is not a loop head is a `join` (its measure is unused)
             if inv.is_loop && !self.ck.natural_loops && !self.loops.iter().any(|l| l.head == *ix) {
                 self.line = *line;
                 return self.err(Rule::Cfg, "'inv' on a label that no backward jump reaches (use 'join' for a forward join)");
@@ -1138,7 +1139,7 @@ impl<'a> FnCheck<'a> {
         Ok(())
     }
 
-    /// The natural-loop reading of S2 (proposal P1, opt-in): a back edge is an edge u → h
+    /// The natural-loop reading of S2: a back edge is an edge u → h
     /// where h dominates u, and goes to an `inv` head; the graph without back edges must be
     /// acyclic (the CFG is reducible); a loop is h's natural loop. Points are checked in a
     /// topological order of the acyclic graph.
@@ -1154,7 +1155,7 @@ impl<'a> FnCheck<'a> {
                 _ => {
                     return self.err(
                         Rule::Cfg,
-                        "back edge (to a dominating label) without an 'inv' annotation (P1)",
+                        "back edge (to a dominating label) without an 'inv' annotation",
                     );
                 }
             }
@@ -1190,11 +1191,11 @@ impl<'a> FnCheck<'a> {
             self.line = self.f.line;
             return self.err(
                 Rule::Cfg,
-                "the control-flow graph is irreducible: a cycle without a dominating head (P1)",
+                "the control-flow graph is irreducible: a cycle without a dominating head",
             );
         }
         let bodies = crate::cfg::loop_bodies(&graph.predecessors, &self.back);
-        // τ (T's form of P1): an order of the reached points in which every edge other than
+        // τ: an order of the reached points in which every edge other than
         // a back edge goes up and every natural loop is an interval. Built per region of
         // the loop-nesting forest: inner loops collapsed to their head, the region sorted
         // topologically (address order among ready points), inner loops expanded in place.
@@ -1223,7 +1224,7 @@ impl<'a> FnCheck<'a> {
                     self.line = self.f.instrs[u].line;
                     return self.err(
                         Rule::Cfg,
-                        "no loop-contiguous order τ for this control-flow graph (P1)",
+                        "no loop-contiguous order τ for this control-flow graph",
                     );
                 }
             }
@@ -1231,7 +1232,7 @@ impl<'a> FnCheck<'a> {
         for (h, lo, hi) in &ivs {
             if bodies[h].len() != hi - lo + 1 {
                 self.line = self.f.instrs[*h].line;
-                return self.err(Rule::Cfg, "a natural loop is not contiguous in τ (P1)");
+                return self.err(Rule::Cfg, "a natural loop is not contiguous in τ");
             }
         }
         self.order = tau;
@@ -1440,7 +1441,7 @@ impl<'a> FnCheck<'a> {
         Ok(())
     }
 
-    /// A forward join without annotation (I16, note decision 2).
+    /// A forward join without annotation (note decision 2).
     fn join(&mut self, mut edges: Vec<State>) -> F<State> {
         if edges.len() == 1 {
             return Ok(edges.pop().unwrap());
@@ -1695,7 +1696,7 @@ impl<'a> FnCheck<'a> {
                             e.1.caps.iter().any(|d| d.id == c.id && matches!(&d.kind, CapKind::Bytes { fields: g, .. } if g.get(k) == Some(v)))
                         })
                 });
-                // byte fields (I43) are dropped under the key -1 - offset
+                // byte fields are dropped under the key -1 - offset
                 u8s.retain(|k, v| {
                     !self.drops.fields.contains(&(ix, c.id, -1 - *k))
                         && edges.iter().all(|e| {
@@ -1737,7 +1738,7 @@ impl<'a> FnCheck<'a> {
             })?),
             None => None,
         };
-        // (P1: an `inv` on a label that heads no loop is a `join` and needs no measure)
+        // (an `inv` on a label that heads no loop is a `join` and needs no measure)
         let heads_loop = self.loops.iter().any(|l| l.head == ix);
         if inv.is_loop && heads_loop && measure.is_none() && !self.me.partial {
             return self.err(
@@ -2223,7 +2224,7 @@ impl<'a> FnCheck<'a> {
         let ins = pi.instr.clone();
         let next = ix + 1;
         let me = self.me;
-        // I30: the immediate of a `%pcrel_lo(label)` operand is the variable L of that auipc
+        // The immediate of a `%pcrel_lo(label)` operand is the variable L of that auipc
         let sym_off: Option<Lin> = match &pi.reloc {
             Some(Reloc::PcrelLo(label)) => {
                 let aix = self.f.labels[label];
@@ -2558,7 +2559,7 @@ impl<'a> FnCheck<'a> {
                 };
                 let mut out = Vec::new();
                 for (tgt, f) in [(t, taken), (next, not)] {
-                    // an edge whose condition the facts refute is never taken (I24); asked as
+                    // an edge whose condition the facts refute is never taken; asked as
                     // Ψ ⊢ ¬f rather than Ψ ∧ f ⊢ false, so unrelated facts are left out
                     if self.prove(&st, &Formula::negate(f.clone()), "edge reachable?") {
                         continue;
@@ -2628,7 +2629,9 @@ impl<'a> FnCheck<'a> {
                 Rule::Profile,
                 "unimp has no step: a safe function may not reach it",
             ),
-            Instr::Auipc { .. } => self.err(Rule::StaticData, "auipc (I14)"),
+            Instr::Auipc { .. } => {
+                self.err(Rule::StaticData, "auipc: static data is not supported")
+            }
             #[allow(unreachable_patterns)]
             _ => {
                 let _ = me;
@@ -2637,7 +2640,7 @@ impl<'a> FnCheck<'a> {
         }
     }
 
-    /// `and`/`or`/`xor` (I29): exact on two values provably in {0, 1}; `or`/`xor` with a
+    /// `and`/`or`/`xor`: exact on two values provably in {0, 1}; `or`/`xor` with a
     /// constant whose bits are provably disjoint from the other operand's is `+`; an `xor`
     /// result remembers its operands for the mask rule in `and_const`.
     fn bitop(&mut self, st: &mut State, op: BitOp, a: &Lin, b: &Lin) -> F<Lin> {
@@ -2701,7 +2704,7 @@ impl<'a> FnCheck<'a> {
             }
         }
         if c.is_none() && op == BitOp::Or {
-            // operands with disjoint bits: 2^k ∣ a and 0 ≤ b < 2^k give a or b = a + b (I43),
+            // operands with disjoint bits: 2^k ∣ a and 0 ≤ b < 2^k give a or b = a + b,
             // as a big-endian word is assembled from shifted bytes
             let shifts: Vec<u32> = self.shift_ks.iter().copied().collect();
             for k in shifts {
@@ -2720,7 +2723,7 @@ impl<'a> FnCheck<'a> {
         }
         if c.is_none() && op == BitOp::And {
             // and with a mask m ∈ {−1, 0} (seqz/snez then addi −1): a branchless select,
-            // 0 when m = 0 and the other operand (mod 2^64) when m = −1 (I42)
+            // 0 when m = 0 and the other operand (mod 2^64) when m = −1
             let mask = |e: &Lin| {
                 Formula::and(vec![
                     Formula::le(&Lin::konst(-1), e).unwrap_or(Formula::False),
@@ -2768,7 +2771,7 @@ impl<'a> FnCheck<'a> {
             && let Some(v) = x.as_var()
         {
             // 2^k ∣ x ⇔ 2^k ∣ a ∧ 2^k ∣ b: like xor's, used where a mask tests x and
-            // written into the record by the export (I41)
+            // written into the record by the export
             self.or_defs.insert(v, (a.clone(), b.clone()));
             self.xor_bits.extend(self.mask_ks.iter().copied());
         }
@@ -2782,7 +2785,7 @@ impl<'a> FnCheck<'a> {
         if c >= 0 && (c + 1).count_ones() == 1 {
             // c = 2^k − 1: x = e mod 2^k
             let r = self.divr(st, e, c + 1)?;
-            // (a or b) mod 2^k = 0 ⇔ 2^k ∣ a ∧ 2^k ∣ b (I41)
+            // (a or b) mod 2^k = 0 ⇔ 2^k ∣ a ∧ 2^k ∣ b
             if let Some((a, b)) = e.as_var().and_then(|v| self.or_defs.get(&v)).cloned() {
                 self.xor_bits.insert((c + 1).trailing_zeros());
                 let zero = Formula::Eq(r.clone());
@@ -3039,7 +3042,7 @@ impl<'a> FnCheck<'a> {
             && let Some(d) = a.sub(base).and_then(|d| d.as_const())
         {
             // The byte of a read-only capability does not change while it is held: the
-            // loaded value becomes a byte field (I43).
+            // loaded value becomes a byte field.
             u8s.insert(d, x.clone());
         }
         self.set(st, rd, x)
@@ -3115,7 +3118,7 @@ impl<'a> FnCheck<'a> {
 
     // ------------------------------------------------------------------ calls
 
-    /// The edge to a call's return point, absent for a callee that never returns (I40).
+    /// The edge to a call's return point, absent for a callee that never returns.
     fn returns_to(&self, callee: &str, next: usize, st: State) -> Vec<(usize, State)> {
         if self.ck.sigs.get(callee).is_some_and(Sig::no_return) {
             vec![]
@@ -3191,7 +3194,7 @@ impl<'a> FnCheck<'a> {
             .collect();
         let hints = self.f.instrs[ix].hints.clone();
         self.solve_vars(&mut th, &sg.params, &eqs, &[], &hint_scope, &st)?;
-        // from byte fields (I43): a clause whose base is known and whose byte field is a
+        // from byte fields: a clause whose base is known and whose byte field is a
         // bare unknown variable takes the value of a held byte field at the same address
         for c in &sg.borrow {
             let CapKind::Bytes { base, u8s, .. } = &c.kind else {
@@ -3612,7 +3615,7 @@ impl<'a> FnCheck<'a> {
                                 }
                             }
                         }
-                        // byte fields likewise (I43)
+                        // byte fields likewise
                         if ok && !u8s.is_empty() {
                             let Some(d) = d.as_const() else {
                                 continue;
@@ -3696,7 +3699,7 @@ impl<'a> FnCheck<'a> {
             );
         }
         // every field the clause names, on entry and on exit, lies inside the lent range
-        // (D2's k + 8 ≤ n for the callee's capability; Lemma 8 P4, I33)
+        // (D2's k + 8 ≤ n for the callee's capability; Lemma 8)
         let mut offs: BTreeSet<(i128, i128)> = fields.keys().map(|&k| (k, 8)).collect();
         offs.extend(clause.exit_fields().keys().map(|&k| (k, 8)));
         offs.extend(u8s.keys().map(|&k| (k, 1)));
@@ -3765,7 +3768,7 @@ impl<'a> FnCheck<'a> {
     }
 
     /// A `rw` loan does not overlap any other loan of the same call from the same
-    /// capability (loans from different capabilities are disjoint by I5).
+    /// capability (loans from different capabilities are disjoint).
     fn check_rw_disjoint(
         &mut self,
         st: &State,
@@ -3952,7 +3955,7 @@ impl<'a> FnCheck<'a> {
                 return self.err(Rule::RetOut, msg);
             }
         }
-        // borrowed capabilities come back, by identity (I12), with their exit fields
+        // borrowed capabilities come back, by identity, with their exit fields
         let mut used: BTreeSet<u32> = BTreeSet::new();
         for (ci, id) in self.borrow_ids.clone().into_iter().enumerate() {
             let clause = &me.borrow[ci];

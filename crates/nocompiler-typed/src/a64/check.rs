@@ -2631,7 +2631,7 @@ struct Structure {
     bodies: BTreeMap<usize, Vec<usize>>,
 }
 
-/// The loop structure. With `natural` (RISC-V's I36): a back edge goes to a point that
+/// The loop structure. With `natural`: a back edge goes to a point that
 /// dominates its source, the graph without back edges must be acyclic, a loop is its head's
 /// natural loop, and τ lists the points topologically with inner loops kept together (address
 /// order among ready points). Without: an edge to a lower or equal address is a back edge and a
@@ -4204,7 +4204,7 @@ pub fn check_program(prog: &Program) -> Report {
 }
 
 /// The data symbols' and the `:lo12:` values' facts, and the signature with a read-only
-/// capability for each read-only symbol the function uses (RISC-V's I30: readable
+/// capability for each read-only symbol the function uses (as on RISC-V: readable
 /// everywhere) and the image's address for each (`ℓ = address`).
 fn statics_for(
     prog: &Program,
@@ -4345,7 +4345,7 @@ pub fn check_program_at(prog: &Program, sym_addr: Option<&BTreeMap<String, u64>>
     check_program_loops(prog, sym_addr, true)
 }
 
-/// `check_program_at` with the loop rule: natural loops (`natural`, RISC-V's default, I36) or
+/// `check_program_at` with the loop rule: natural loops (`natural`, RISC-V's default) or
 /// address intervals (`--loops interval`).
 pub fn check_program_loops(
     prog: &Program,

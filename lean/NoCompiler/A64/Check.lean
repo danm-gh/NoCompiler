@@ -2,7 +2,7 @@ import NoCompiler.A64.Sem
 import NoCompiler.Typed.Check
 
 /-
-The Lean checker for typed AArch64, first profile (docs/typed/decisions.md, "AArch64").
+The Lean checker for typed AArch64, first profile.
 
 The record and the edge discipline are those of the RISC-V checker (NoCompiler/Typed/Check.lean):
 a type before every instruction, each instruction's rule computes the type after it, and every
@@ -56,7 +56,7 @@ structure Ty where
       holding the register's entry variable (`Fn.vVar`). -/
   vdirty : List Nat := []
   /-- The capabilities held beyond the signature's static ones (`Fn.caps`): the tokens it
-      borrows, the heap units it takes, and what callees give (docs/typed/decisions.md, A64-23). -/
+      borrows, the heap units it takes, and what callees give. -/
   own : List HCap := []
   deriving DecidableEq, Repr
 
@@ -391,7 +391,7 @@ structure Fn where
   callees : List (Word × Sig) := []
   /-- For each `blr`, by its index, the callees it may go to (their entry addresses). -/
   blrs : List (Nat × List Word) := []
-  /-- The order τ of the points (word indices; RISC-V's natural loops, decisions.md I36): a
+  /-- The order τ of the points (word indices; RISC-V's natural loops): a
       loop is an interval of τ and an edge that does not go up in τ is a back edge. Empty: the
       address order. `structOk` requires τ empty or a permutation of the points. -/
   tau : List Nat := []
@@ -1279,7 +1279,7 @@ def succsOk (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
   match f.succs k S i with
   | some outs => outs.all fun (k', S') => f.edge (some k) S' k'
   | none => false
-/-! ### System calls (`svc #0`; decisions.md A64-24) -/
+/-! ### System calls (`svc #0`) -/
 
 /-- The bytes `[b, b + n)` lie in a held capability, writable when `w`: guard and range entailed. -/
 def capForN (S : Ty) (b n : IExpr) (w : Bool) : Bool :=

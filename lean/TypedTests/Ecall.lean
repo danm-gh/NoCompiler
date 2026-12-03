@@ -1,5 +1,5 @@
 import NoCompiler.Typed.Sound.Main
-/-! The `ecall` rule (Lemma 9, I31): `write(fd, ρ, n)` of a borrowed read-only buffer.
+/-! The `ecall` rule (Lemma 9): `write(fd, ρ, n)` of a borrowed read-only buffer.
     `li a7, 64; ecall; ret`, encoded by hand (llvm-mc gives the same words). -/
 open NoCompiler NoCompiler.Typed
 

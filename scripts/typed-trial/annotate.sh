@@ -2,7 +2,7 @@
 # Annotates the compiled trial functions: examples/typed/ann/<f>.ann merged into the
 # assembly from build.sh (clang's comments on label lines dropped, instructions unchanged),
 # written to examples/typed/<f>.s. That the instructions are unchanged is checked by
-# 'nocompiler-typed check examples/typed/<f>.s --object BUILD_DIR/<f>.o' (I15), see check.sh.
+# 'nocompiler-typed check examples/typed/<f>.s --object BUILD_DIR/<f>.o', see check.sh.
 #   scripts/typed-trial/annotate.sh [BUILD_DIR]
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"

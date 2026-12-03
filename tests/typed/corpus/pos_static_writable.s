@@ -1,4 +1,4 @@
-# Writable static data lent by the signature (I32): `@counter` is the symbol's address.
+# Writable static data lent by the signature: `@counter` is the symbol's address.
 #! expect bump: accept
 	.text
 #: fn bump [] borrow @counter ↦ bytes[8] rw out a0: int stack 0

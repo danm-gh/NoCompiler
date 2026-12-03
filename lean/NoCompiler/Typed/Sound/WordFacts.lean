@@ -152,7 +152,7 @@ theorem or_low_zero_iff (x y : Word) (k : Nat) :
   rw [BitVec.toNat_or, Nat.or_mod_two_pow, Nat.or_eq_zero_iff]
 
 /-- For words standing for `a` and `b` (mod 2^64) and `k ≤ 64`:
-    `2^k ∣ x or y ⇔ 2^k ∣ a ∧ 2^k ∣ b` (I41). -/
+    `2^k ∣ x or y ⇔ 2^k ∣ a ∧ 2^k ∣ b`. -/
 theorem or_dvd_iff {x y : Word} {a b : Int} (hx : (x.toNat : Int) % 2 ^ 64 = a % 2 ^ 64)
     (hy : (y.toNat : Int) % 2 ^ 64 = b % 2 ^ 64) {k : Nat} (hk : k ≤ 64) :
     ((x ||| y).toNat : Int) % 2 ^ k = 0 ↔ a % 2 ^ k = 0 ∧ b % 2 ^ k = 0 := by
@@ -175,7 +175,7 @@ theorem or_dvd_iff {x y : Word} {a b : Int} (hx : (x.toNat : Int) % 2 ^ 64 = a %
     exact_mod_cast h.2 ⟨h3, h4⟩
 
 /-- For words standing for `a` and `b` (mod 2^64) and `k ≤ 64`: `2^k ∣ x xor y ⇔ 2^k ∣ a − b`
-    (the xor-then-mask idiom, I23). -/
+    (the xor-then-mask idiom). -/
 theorem xor_dvd_iff {x y : Word} {a b : Int} (hx : (x.toNat : Int) % 2 ^ 64 = a % 2 ^ 64)
     (hy : (y.toNat : Int) % 2 ^ 64 = b % 2 ^ 64) {k : Nat} (hk : k ≤ 64) :
     ((x ^^^ y).toNat : Int) % 2 ^ k = 0 ↔ (a - b) % 2 ^ k = 0 := by
@@ -198,7 +198,7 @@ theorem xor_dvd_iff {x y : Word} {a b : Int} (hx : (x.toNat : Int) % 2 ^ 64 = a 
     exact_mod_cast h2
 
 /-- For words standing for `a` and `b` (mod 2^64): when `2^k ∣ a` and `0 ≤ b < 2^k` their bits
-    are disjoint and `x or y` stands for `a + b` (I43). -/
+    are disjoint and `x or y` stands for `a + b`. -/
 theorem or_disjoint_add {x y : Word} {a b : Int} (hx : (x.toNat : Int) % 2 ^ 64 = a % 2 ^ 64)
     (hy : (y.toNat : Int) % 2 ^ 64 = b % 2 ^ 64) {k : Nat} (hk : k ≤ 64)
     (ha : a % 2 ^ k = 0) (hb0 : 0 ≤ b) (hb1 : b < 2 ^ k) :

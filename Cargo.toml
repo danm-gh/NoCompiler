@@ -5,7 +5,7 @@
 # crates/nocompiler-cli    the `nocompiler` command: safe, equiv, verify, and the toolkit commands
 # crates/nocompiler-*      the binary analysis toolkit (loaders, decoders, IR, decompiler, differ, ...)
 #
-# Toolkit crate boundaries are documented in docs/toolkit/boundaries.md.
+# Toolkit crates are described in docs/toolkit/design.md.
 [workspace]
 members = ["crates/*", "benchmarks/rust/tools"]
 resolver = "3"

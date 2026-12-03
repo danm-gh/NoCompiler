@@ -1,5 +1,5 @@
 # examples/typed/src/sum.c (bcb19fed), compiled by scripts/typed-trial/build.sh, unchanged;
-# annotations are the '#:' lines (docs/typed/note-trial.md).
+# annotations are the '#:' lines (docs/typed/syntax.md).
 #! expect sum: accept
 #! expect sum2: accept
 #! expect _start: accept

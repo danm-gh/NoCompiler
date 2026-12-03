@@ -175,7 +175,7 @@ pub struct SourceContract {
     result: Option<Expr>,
     fields: BTreeMap<(usize, u64), Expr>,
     initialized: BTreeSet<(usize, u64)>,
-    /// Header-length borrows from source annotations (I43).
+    /// Header-length borrows from source annotations.
     inband: BTreeMap<usize, crate::source_annotations::Inband>,
     /// A source exit condition and the source parameter names it uses.
     ensures: Option<(String, Vec<String>)>,
@@ -514,7 +514,7 @@ pub struct Contract {
     pub names: Names,
     pub state: State,
     pub slices: Vec<Slice>,
-    /// The exit condition from a source annotation, over `result` (I43).
+    /// The exit condition from a source annotation, over `result`.
     pub ensures: Option<String>,
 }
 
@@ -575,7 +575,7 @@ pub fn build(
             let machine_region = requirements.and_then(|r| r.get(&reg));
             if let Some(inband) = source.and_then(|s| s.inband.get(&index)) {
                 // A read-only header whose big-endian field at `offset` is the length of a
-                // read-only body (I43): the field's bytes are byte fields, so the length is
+                // read-only body: the field's bytes are byte fields, so the length is
                 // fixed at entry; the header and the body are separate capabilities.
                 let var = param(base.clone());
                 inputs.push(format!("{reg}: int({base})"));

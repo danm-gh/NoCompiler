@@ -1,5 +1,5 @@
 # clang 15 -O2 -fno-vectorize -mgeneral-regs-only --target=aarch64-unknown-elf of the C in the
-# comment, annotated. Natural loops (RISC-V's I36): the loop head .LBB1_4 comes after two blocks
+# comment, annotated. Natural loops: the loop head .LBB1_4 comes after two blocks
 # of its body (.LBB1_2, .LBB1_3, reached by backward branches that are not back edges), so the
 # points are checked in the order τ, not by address. `mvn` gives −1 − h.
 # long bs(const long *p, unsigned long n, long x){ const long *b=p; while(n>0){ unsigned long h=n/2;

@@ -1,4 +1,4 @@
-# Writable static data has no implicit capability (I32): reading it needs a signature that
+# Writable static data has no implicit capability: reading it needs a signature that
 # lends it.
 #! expect bump: reject mem-bounds
 	.text

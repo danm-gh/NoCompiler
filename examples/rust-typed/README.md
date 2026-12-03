@@ -57,7 +57,7 @@ frames are handled automatically.
 
 - [docs/typed/frontend.md](../../docs/typed/frontend.md): every flag, the output directory,
   exit codes.
-- [docs/typed/rust-frontend.md](../../docs/typed/rust-frontend.md): how the build is set up,
+- [docs/typed/frontend.md#rust](../../docs/typed/frontend.md#rust): how the build is set up,
   where the contracts come from (MIR, LLVM, dataflow), loops, raw pointers, collections and
   allocation, and the regression scripts in `scripts/rust-typed-trial/`.
 - [benchmarks/rust/README.md](../../benchmarks/rust/README.md): coverage on 40 functions from 14 open-source crates.

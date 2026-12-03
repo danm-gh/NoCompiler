@@ -1,6 +1,6 @@
 #!/bin/bash
-# Checks the annotated trial files against the objects compiled from C (I15), with the
-# default rules and with proposal P1 (--loops natural).
+# Checks the annotated trial files against the objects compiled from C, with the
+# default rules and with --loops natural.
 #   scripts/typed-trial/check.sh [BUILD_DIR]
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -9,7 +9,7 @@ T=${NOCOMPILER_TYPED:-${CARGO_TARGET_DIR:-target}/release/nocompiler-typed}
 for a in examples/typed/ann/*.ann; do
   f=$(basename "$a" .ann)
   echo "== $f (S2)"; "$T" check "examples/typed/$f.s" --object "$B/$f.o"
-  echo "== $f (P1)"; "$T" check "examples/typed/$f.s" --object "$B/$f.o" --loops natural
+  echo "== $f (natural loops)"; "$T" check "examples/typed/$f.s" --object "$B/$f.o" --loops natural
 done
 # Run the programs that have a _start under qemu (a sanity check of the compiled code).
 LLD=${LLD:-$(command -v ld.lld || command -v ld.lld-20 || true)}

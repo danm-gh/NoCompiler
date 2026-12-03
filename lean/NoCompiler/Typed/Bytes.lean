@@ -1,7 +1,7 @@
 import NoCompiler.Machine
 
 /-
-Bytes of words, for value invariants on top of the type check (docs/typed/value-tracker.md):
+Bytes of words, for value invariants on top of the type check (Typed/Track.lean):
 byte `i` of a shifted word, of an `or`, and of a loaded value.
 -/
 

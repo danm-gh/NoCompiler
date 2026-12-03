@@ -13,7 +13,7 @@
 //!                                            parameters, `result` and an `inband` length
 //! ```
 //!
-//! The `inband` form is a contract over a value stored in the borrowed bytes (decision I43). It is
+//! The `inband` form is a contract over a value stored in the borrowed bytes. It is
 //! only taken from an explicit annotation, never inferred.
 //!
 //! `<bytes>` is an affine expression over the integer parameters by source name, such as
@@ -30,7 +30,7 @@ pub struct Borrow {
     pub write: bool,
 }
 
-/// A header whose big-endian 32-bit field gives the length of the body (I43).
+/// A header whose big-endian 32-bit field gives the length of the body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Inband {
     pub header: u64,

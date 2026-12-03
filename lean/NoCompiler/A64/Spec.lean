@@ -51,7 +51,7 @@ def perm (sp : Spec α) (a : α) (s : Arm64.State) : Perm :=
 /-- How a run of the function ends, seen from its entry state `s`: it returns to x30 with the
     callee-saved state and the postcondition, or it ended the process (`exit`; RISC-V's
     `onExit`, which a typed signature leaves `True`: a run that ends the process promises
-    nothing more, I9). -/
+    nothing more). -/
 def Done (sp : Spec α) (a : α) (s s' : Arm64.State) : Prop :=
   (s'.status = .Running ∧ s'.pc = reg s Reg.x30 ∧ Preserved s s' ∧ sp.post a s s') ∨
     ∃ code, s'.status = .Exited code

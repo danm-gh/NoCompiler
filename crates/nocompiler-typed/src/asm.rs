@@ -1,5 +1,5 @@
 //! The assembly side: GNU/LLVM assembler syntax for RV64 as clang emits it, with the
-//! annotations in `#:` comments (decision I4). Produces functions with their instructions,
+//! annotations in `#:` comments. Produces functions with their instructions,
 //! local labels resolved to instruction indices, and annotations attached to labels and
 //! instructions. The accepted syntax is in docs/typed/syntax.md.
 
@@ -17,7 +17,7 @@ pub struct PInstr {
     /// `with` hints written right before the instruction.
     pub hints: Vec<(String, SLin)>,
     /// A relocation operand (`%pcrel_hi(sym)`, `%pcrel_lo(label)`, …), parsed as 0 in
-    /// `instr`; the linker fills it in (I30).
+    /// `instr`; the linker fills it in.
     pub reloc: Option<Reloc>,
 }
 
@@ -39,7 +39,7 @@ pub struct Program {
     pub funcs: Vec<Func>,
     /// Additional candidate callees for decoded indirect calls in an ELF proof.
     pub indirect_callees: BTreeMap<String, BTreeSet<String>>,
-    /// Symbols of data sections (I30).
+    /// Symbols of data sections.
     pub data: BTreeMap<String, DataSym>,
 }
 
@@ -797,7 +797,7 @@ fn imm(s: &str) -> Result<i64, String> {
     let s = s.trim();
     if s.starts_with('%') {
         return Err(format!(
-            "relocation operator '{s}': static data is not supported yet (I14)"
+            "relocation operator '{s}': static data is not supported yet"
         ));
     }
     let (neg, t) = match s.strip_prefix('-') {

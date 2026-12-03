@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The generated part of a copy or fill proof, for one function (docs/typed/value-tracker.md,
+"""The generated part of a copy or fill proof, for one function (lean/Examples/Musl/README.md,
 "The next copy"): from the linked record (`corpus.py --link --keep` output) to the kernel module of
 its table check.
 

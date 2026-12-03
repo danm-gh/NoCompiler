@@ -2,7 +2,7 @@ import NoCompiler.A64.Adequacy
 import TypedTests.A64Sum
 
 /-
-B-13 on a verified function (docs/typed/decisions.md, A64-T3): the kernel-checked AArch64 `sum` of
+B-13 on a verified function: the kernel-checked AArch64 `sum` of
 TypedTests/A64Sum.lean, seen on the machine (`A64.HwStep`, upstream's step relation without
 hooks). From an entry state with the code loaded executable and not writable under the
 signature's permission, under a supervisor-call handler that keeps to the system-call contract, every machine execution steps only

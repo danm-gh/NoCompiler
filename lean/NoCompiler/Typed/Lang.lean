@@ -1,11 +1,10 @@
 import NoCompiler.Spec
 
 /-
-The type language of typed RISC-V assembly, v0 (docs/Tab 1.md, "型の言語 v0";
-implementation choices in docs/typed/decisions.md).
+The type language of typed RISC-V assembly, v0.
 
 * Index variables range over the mathematical integers; a valuation gives each one a
-  value (I11: variables are numbers).
+  value (variables are numbers).
 * Index expressions are linear: `c0 + c1·x1 + …`.
 * Constraints are quantifier-free Presburger formulas: `≤`, `=`, `c ∣ e` under `∧ ∨ ¬`.
 * A value type is `int(e)`: the 64-bit word is `e` modulo 2^64.
@@ -20,7 +19,7 @@ NoCompiler/Typed/Sem.lean. Both are part of what one reads to trust a result
 -/
 namespace NoCompiler.Typed
 
-/-- Index variables are numbered (I11). -/
+/-- Index variables are numbered. -/
 abbrev Var := Nat
 /-- A valuation of the index variables. -/
 abbrev Val := Var → Int
@@ -105,7 +104,7 @@ inductive Mode | ro | rw
   deriving DecidableEq, Repr
 
 /-- A field: the 8-byte word `off` bytes from the capability's start is `int(ty)`; with
-    `byte`, the byte there is exactly `ty`, an integer in `[0, 2^8)` (`u8(ty)`, I43). -/
+    `byte`, the byte there is exactly `ty`, an integer in `[0, 2^8)` (`u8(ty)`). -/
 structure Field where
   off : Nat
   ty : IExpr
@@ -135,7 +134,7 @@ structure Cap where
   kind : CapKind
   deriving DecidableEq, Repr
 
-/-- A `borrow` clause: the capability lent, and the fields it comes back with (I6). -/
+/-- A `borrow` clause: the capability lent, and the fields it comes back with. -/
 structure Borrow where
   cap : Cap
   outFields : List Field
@@ -155,12 +154,12 @@ structure Sig where
   post : Constr := .tt
   /-- `stack`: bytes below the entry `sp` the function may use. -/
   stack : Nat := 0
-  /-- `partial` (I19): termination is not promised; the meaning is `MeetsP`. -/
+  /-- `partial`: termination is not promised; the meaning is `MeetsP`. -/
   isPartial : Bool := false
   deriving DecidableEq, Repr
 
 /-- A callee that never returns: no exit state meets `false`, so a run that calls it
-    ends inside it (by `exit`) and a call needs no edge to its return point (I40). -/
+    ends inside it (by `exit`) and a call needs no edge to its return point. -/
 def Sig.noReturn (σ : Sig) : Bool := σ.post == .ff
 
 end NoCompiler.Typed

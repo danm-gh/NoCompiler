@@ -1,5 +1,4 @@
-//! A decision procedure for quantifier-free Presburger arithmetic (decision I1 in
-//! docs/typed/decisions.md).
+//! A decision procedure for quantifier-free Presburger arithmetic.
 //!
 //! `prove(hyps, goal)` answers whether every integer valuation satisfying all `hyps`
 //! satisfies `goal`. It refutes `hyps ∧ ¬goal`:

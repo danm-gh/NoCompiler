@@ -1,7 +1,7 @@
 import NoCompiler.Typed.Lang
 
 /-
-The meaning ⟦σ⟧ of a signature (docs/Tab 1.md, "署名の意味"; docs/健全性の証明.md, D1–D5),
+The meaning ⟦σ⟧ of a signature (D1–D5),
 total version: a `Spec` for the existing judgment `VerifiedImg`, so that a function
 accepted by the checker, an unsafe function proved by hand, and an assumed contract all
 state the same thing.
@@ -23,17 +23,17 @@ valuation extending the entry one on the `out` variables under which the `out`
 registers have their types and the exit constraint holds; the borrowed capabilities,
 with their exit fields, and the given ones valid and separated; every byte of a token
 or a given capability one of the bytes of the `take` capabilities and borrowed tokens
-(the Pool). A run that ends the process promises nothing more (I9).
+(the Pool). A run that ends the process promises nothing more.
 -/
 namespace NoCompiler.Typed
 
-/-- What an unsafe module says a token means (I10): an invariant of the memory in its
+/-- What an unsafe module says a token means: an invariant of the memory in its
     footprint, which depends only on the bytes of the footprint (U1). -/
 structure TokDef where
   inv : List Region → (Word → Byte) → Prop
   local_ : ∀ fp m m', (∀ x, (∃ r ∈ fp, r.mem x) → m x = m' x) → inv fp m → inv fp m'
   /-- The live allocation units, for the allocator's token (`heapTok`): a function of the
-      token's footprint (decisions.md I38). -/
+      token's footprint. -/
   unit : List Region → Region → Prop := fun _ _ => False
 
 abbrev TokEnv := String → TokDef
@@ -67,7 +67,7 @@ def exclusive (c : Cap) : Bool :=
   | .token _ => true
 
 /-- A field holds in memory `m` (D2): an aligned word inside the range that is `int(ty)`,
-    or, for a byte field (I43), a byte inside the range whose value is `ty`. -/
+    or, for a byte field, a byte inside the range whose value is `ty`. -/
 def Field.holds (ι : Val) (m : Word → Byte) (b : BytesCap) (f : Field) : Prop :=
   if f.byte then
     (f.off : Int) + 1 ≤ b.len.eval ι ∧
@@ -145,7 +145,7 @@ def Post (T : TokEnv) (ι : Val) (F : TokFp) (s : State) (s' : State) : Prop :=
     RegsHave ι' s' σ.outRegs ∧ σ.post.holds ι' ∧
     (∀ c ∈ σ.exitCaps, c.valid T ι' F' s'.mem) ∧ Separated ι' F' σ.exitCaps ∧
     (∀ c ∈ σ.fresh, ∀ x, c.fp ι' F' x → σ.pool ι F x) ∧
-    -- Q5: the allocator's units that miss the Pool and the stack survive (I38)
+    -- Q5: the allocator's units that miss the Pool and the stack survive
     (∀ r, (T heapTok).unit (F heapTok) r → (∀ x, r.mem x → ¬ σ.pool ι F x ∧
       ¬ (Spec.stackRegion s σ.stack).mem x) → (T heapTok).unit (F' heapTok) r)
 

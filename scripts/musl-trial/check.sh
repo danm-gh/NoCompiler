@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the Rust checker on every annotated musl file against the object compiled from musl
-# (--object, I15: the checked instructions are the object's bytes). Run verify.sh first.
+# (--object: the checked instructions are the object's bytes). Run verify.sh first.
 # Usage: [CHECK_FLAGS="--loops natural"] check.sh [OUT]   (CHECKER defaults to the release build in target-nc-v)
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)

@@ -3,7 +3,7 @@ import Std.Data.HashMap
 import A64Exec.Print
 
 /-
-The AArch64 execution tester's machine (docs/typed/decisions.md, A64-T1): a line protocol on stdin and
+The AArch64 execution tester's machine: a line protocol on stdin and
 stdout around the step relation the proofs are about, `NoCompiler.A64.Step c P`, run with
 upstream's compiled evaluator. Not a proof and not part of any trusted base: a test of the
 checker (crates/nocompiler-typed/tests/a64_exec.rs drives it).

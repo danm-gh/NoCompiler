@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Certificates for a copy table's kernel check (docs/typed/value-tracker.md).
+"""Certificates for a copy table's kernel check (lean/NoCompiler/Typed/Track.lean).
 
 The tracker's entailments (`pointOk` on each point's type) are new goals, not the checker's,
 so the record's certificates do not cover them. This evaluates `pointOk` at every point with

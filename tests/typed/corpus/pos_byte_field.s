@@ -1,4 +1,4 @@
-# A region whose length is a big-endian 32-bit header field (I43): byte fields u8(b),
+# A region whose length is a big-endian 32-bit header field: byte fields u8(b),
 # byte loads, an or of disjoint bits, a call that instantiates the byte variables, and an
 # explicit-length wrapper that checks the header field against its own length first.
 #! expect rd: accept

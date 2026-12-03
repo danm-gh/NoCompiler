@@ -1,6 +1,6 @@
 # clang 15 -O1 -fno-vectorize --target=aarch64-unknown-elf of the C in the comment, annotated.
 # int counter; int getc2(void){ return counter; }
-# writable data: the signature holds a capability for @counter (I32); :lo12: as a load offset
+# writable data: the signature holds a capability for @counter; :lo12: as a load offset
 #! expect getc2: accept
 	.text
 	.globl	getc2

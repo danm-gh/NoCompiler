@@ -48,7 +48,7 @@ AArch64 assembly, with soundness proved against the AArch64 semantics of
 [google-deepmind/code-verification](https://github.com/google-deepmind/code-verification)
 (vendored in `lean/Arm64`): `nocompiler safe check examples/typed/a64/sum.s`,
 `nocompiler safe prove examples/typed/a64/sum.s`. The profile and what is not supported yet are in
-[docs/typed/syntax.md](docs/typed/syntax.md) ("Targets"); the design decisions are in [docs/typed/decisions.md](docs/typed/decisions.md) ("AArch64").
+[docs/typed/syntax.md](docs/typed/syntax.md) ("Targets").
 
 ## 1. `nocompiler` CLI
 
@@ -94,7 +94,7 @@ nocompiler compile --manifest-path examples/rust-typed/fixtures/word_ops/Cargo.t
 nocompiler safe check examples/typed/sum.s
 nocompiler safe prove examples/typed/sum.s
 nocompiler safe link A.s B.s
-# A compiled function as checkable text, tied to the object's bytes (docs/typed/skeleton.md)
+# A compiled function as checkable text, tied to the object's bytes (docs/typed/cli.md)
 nocompiler safe skeleton foo.o --function foo -o foo.s    # then add #: lines (safe annotate)
 nocompiler safe verify-text foo.s foo.o
 

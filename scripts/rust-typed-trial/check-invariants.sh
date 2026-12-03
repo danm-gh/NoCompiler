@@ -18,7 +18,7 @@ jq -e '.functions | all(.[]; .status == "proved")' "$artifacts/deque/report.json
 jq -e '.type_invariants["arraydeque::ArrayDeque"].preserved_by | length == 3' \
     "$artifacts/deque/report.json"
 
-# A ring buffer's head update is a branchless select (I42).
+# A ring buffer's head update is a branchless select.
 "${probe[@]}" --infer-type-invariants --function rust100_probe::ring_pop \
     --function rust100_probe::ring_push --artifacts "$artifacts/ring"
 jq -e '.type_invariants["circular_buffer::FixedCircularBuffer"].source == "candidate" and

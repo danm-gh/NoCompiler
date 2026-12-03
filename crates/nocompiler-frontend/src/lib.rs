@@ -274,7 +274,7 @@ fn compact_order(image: &build::Build, targets: &TextMap) -> Option<Vec<String>>
     let (body, _) = select(&image.assembly, &selected);
     let program = parse(&body).ok()?;
     // Callees come first: the word after a checked function, where a last call to a
-    // function that never returns would return to, must lie outside its callees (I40).
+    // function that never returns would return to, must lie outside its callees.
     let mut order: Vec<String> = vec![];
     for func in &program.funcs {
         for (callee, _) in flow::calls(func) {

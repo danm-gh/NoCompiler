@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Certificates for the kernel check (docs/typed/export.md "Certificates").
+"""Certificates for the kernel check (docs/typed/checkers.md "Certificates").
 
 Input: a generated module with the record and `def code` (the linked .text), as
 `corpus.py --link --keep DIR` writes it. Each function is evaluated point by point with every
@@ -183,7 +183,7 @@ def prog_theorems(base):
     progc = ", ".join(f"fnc_{n}" for n in names)
     chks = ", ".join(f"chk_{n}" for n in names)
     if re.search(r"^def ext : Env", base, re.M):
-        # callees declared by signature only (P9): theorem D relative to their contracts
+        # callees declared by signature only: theorem D relative to their contracts
         return f"""
 /-- The program with each function's certificate tables (same signatures and code). -/
 def progc : List Fn := [{progc}]
@@ -194,7 +194,7 @@ theorem prog_checked : Prog.check code ext progc = true := by
   simp only [progc, Prog.check, {chks}, Bool.true_and]
   decide +kernel
 
-/-- Every function of the program meets its signature, if the external callees meet theirs (P9). -/
+/-- Every function of the program meets its signature, if the external callees meet theirs. -/
 theorem prog_meets_rel (T : TokEnv) (hE : ∀ e ∈ ext, Meets code e.2.2 e.1 T e.2.1) :
     ∀ e ∈ Prog.env ext progc, Meets code e.2.2 e.1 T e.2.1 :=
   Prog.check_sound progc ext hE prog_checked

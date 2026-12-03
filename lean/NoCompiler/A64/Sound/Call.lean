@@ -6,7 +6,7 @@ import NoCompiler.Typed.Sound.MemStore
 import NoCompiler.Typed.Sound.CallStep
 
 /-
-Calls (`bl`; docs/typed/decisions.md, A64-13): the callee's whole run as one step of the caller.
+Calls (`bl`): the callee's whole run as one step of the caller.
 
 The callee meets its signature with the memory frame (`MeetsF`) on a domain inside the
 caller's. Its run is the caller's (`Core.Reach.lift`: its permission lies in the caller's, its

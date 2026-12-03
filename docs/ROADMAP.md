@@ -1,9 +1,7 @@
 # Roadmap
 
-nocompiler restarted on 2026-11-23 around typed RISC-V assembly ([design note](Tab%201.md),
-[soundness proof](健全性の証明.md)). This page is the order of work, not a schedule. What
-exists today is in the README's status table. Implementation choices are recorded in
-[typed/decisions.md](typed/decisions.md).
+nocompiler centres on typed assembly. This page is the order of work, not a schedule. What
+exists today is in the README's status table.
 
 ## Now: v0 end to end
 
@@ -42,9 +40,8 @@ programs with their expected verdicts, which every checker must agree on.
 **Trial set (agent V)**
 - musl 1.2.5 functions as compiled, with signatures and loop annotations added. No hand
   edits to the instructions.
-- Verdicts predicted before annotating ([typed/musl-trial.md](typed/musl-trial.md)), then
-  run through both checkers.
-- Results recorded against the predictions, including failures.
+- Verdicts recorded as `#! expect` lines in `tests/typed/corpus/` and checked by both
+  checkers ([corpus README](../tests/typed/corpus/README.md)).
 
 ## The tests the design has to pass
 
@@ -74,11 +71,31 @@ ones come first, and unbounded pointer structures are the next big design step.
 | Function pointers | a change to the indirect-jump rule |
 | Concurrency, floating point | an extension of the machine model |
 
+### What the trials still reject
+
+Each remaining rejection in the musl corpus needs a feature v0 leaves out:
+
+| Function | Target | Needs |
+| --- | --- | --- |
+| memchr | RISC-V | facts about memory contents across a join (`8 ∣ p` holds only because an unaligned exit found the byte) |
+| strlen, a64l | both | a string capability (a NUL inside readable memory) |
+| __fwritex, bsearch, fwrite | both | function-pointer types (`jalr`/`blr`/`br` through a loaded pointer) |
+| fwrite | RISC-V | product terms in lengths (`size·nmemb`) |
+| memset | AArch64 | a value rule for `orr` of disjoint bits |
+| memcpy, memccpy, memmove | AArch64 | natural-loop annotations; then the `tbz` tails (memcpy) and the `eor` alignment test (memccpy, memmove) |
+
+### Functional proofs
+
+Next after memcpy, wmemcpy and wmemset (lean/Examples/Musl/README.md): musl `memset`, a byte
+fill written from both ends. Its fill word comes from `mulhu`; the broadcast lemma
+(`Typed/BytesMul.lean`) and the two-ended relation `Written2` (`Typed/TrackTwo.lean`) exist. The
+step checker still needs a back cursor: an optional back register in the frame, the invariant
+stated over a base memory that includes the suffix, a back-store rule, and the return check
+`c + c2 ≥ n`.
+
 Other work that waits for v0:
 - Hand proofs that existing compiled code (for example musl's `memcpy`) meets an unsafe
   contract, as ledger entries of the "proved" kind.
 - A rebuilt axiom audit over every declaration.
 - Proving the semantics equal to Sail's generated Lean model.
 
-The binary analysis toolkit has its own milestone record,
-[toolkit/ROADMAP-toolkit.md](toolkit/ROADMAP-toolkit.md).

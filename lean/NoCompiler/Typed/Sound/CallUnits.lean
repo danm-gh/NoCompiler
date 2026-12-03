@@ -1,7 +1,7 @@
 import NoCompiler.Typed.Sound.CallTok
 
 /-
-The allocator's units across a call (decisions.md I38): the units at the function's entry that
+The allocator's units across a call: the units at the function's entry that
 miss its Pool and its stack stay units, whatever the callees do (their Q5).
 -/
 namespace NoCompiler.Typed

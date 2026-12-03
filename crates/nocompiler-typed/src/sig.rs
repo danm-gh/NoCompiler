@@ -17,7 +17,7 @@ pub enum CapKind {
         mode: Mode,
         heap: bool,
         fields: BTreeMap<i128, Lin>,
-        /// Byte fields (I43): the byte at the offset is the value, in `[0, 2^8)`. Only on
+        /// Byte fields: the byte at the offset is the value, in `[0, 2^8)`. Only on
         /// read-only capabilities.
         u8s: BTreeMap<i128, Lin>,
     },
@@ -28,7 +28,7 @@ pub enum CapKind {
 pub struct SigCap {
     pub guard: Formula,
     pub kind: CapKind,
-    /// For a borrow: the fields on exit (I6). `None`: the entry fields.
+    /// For a borrow: the fields on exit. `None`: the entry fields.
     pub out_fields: Option<BTreeMap<i128, Lin>>,
 }
 
@@ -74,8 +74,8 @@ pub struct Sig {
 }
 
 impl Sig {
-    /// The exit condition is `false`: no return meets it, so the callee never returns
-    /// (I40). This is the exported `post`'s being `.ff`, the Lean rule's test.
+    /// The exit condition is `false`: no return meets it, so the callee never returns.
+    /// This is the exported `post`'s being `.ff`, the Lean rule's test.
     pub fn no_return(&self) -> bool {
         Formula::and(self.post.clone()) == Formula::False
     }
@@ -248,7 +248,7 @@ pub fn resolve(s: &SSig, line: usize, names: &mut Names) -> Result<Sig, String> 
     resolve_with(s, line, names, &Scope::new())
 }
 
-/// `syms`: the data symbols' address variables, named `@sym` (I32).
+/// `syms`: the data symbols' address variables, named `@sym`.
 pub fn resolve_with(s: &SSig, line: usize, names: &mut Names, syms: &Scope) -> Result<Sig, String> {
     resolve_for(s, line, names, syms, crate::target::Target::Riscv64)
 }
@@ -277,7 +277,7 @@ pub fn resolve_for(
     let mut ins = Vec::new();
     for r in &s.ins {
         // the calling convention fixes these at a call: `jal` writes ra, sp is the
-        // caller's, x0 is 0 (review finding, I33)
+        // caller's, x0 is 0 (review finding)
         if target.fixed_at_call(r.reg) {
             return Err(format!(
                 "'in' may not type {} (fixed by the calling convention)",
@@ -452,7 +452,7 @@ pub fn resolve_for(
     })
 }
 
-/// S4 and the frame part of S3 (decision I8).
+/// S4 and the frame part of S3.
 fn check_frame(f: &Frame, stack: i128) -> Result<(), String> {
     if f.size <= 0 || f.size % 16 != 0 {
         return Err(format!(
@@ -488,10 +488,10 @@ fn check_frame(f: &Frame, stack: i128) -> Result<(), String> {
     Ok(())
 }
 
-/// The syscall signatures (note, システムコール; decision I17).
+/// The syscall signatures (note, システムコール).
 pub fn syscall_sig(num: i128, names: &mut Names) -> Option<Sig> {
     let text = match num {
-        // Env.lean's relation (decision I31): an error −e with 1 ≤ e ≤ 4095, or a count
+        // Env.lean's relation: an error −e with 1 ≤ e ≤ 4095, or a count
         // r ≤ min(n, MAX_RW_COUNT); a write of n ≥ 1 bytes accepts at least one.
         63 => {
             "fn sys_read [b, n] in a1: int(b), a2: int(n) borrow b ↦ bytes[n] rw where 0 ≤ n < 2^64 out a0: int(r) where −4095 ≤ r ≤ −1 ∨ (0 ≤ r ≤ n ∧ r ≤ 0x7ffff000)"

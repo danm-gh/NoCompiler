@@ -48,8 +48,8 @@ nocompiler safe check annotated.s --image program.elf \
 ```
 
 Use `nocompiler safe link A.s B.s ...` to check across assembly files. Read the
-[proof export and linking guide](../../docs/typed/export.md) for whole-program
-proofs and [the Lean checker guide](../../docs/typed/lean-checker.md) for the
+[proof export and linking guide](../../docs/typed/checkers.md) for whole-program
+proofs and [the Lean checker guide](../../docs/typed/checkers.md) for the
 machine model and theorems. Report Rust checker acceptance (`checked`), Lean
 proof (`proved`), and Lean proof with external callee contracts
 (`proved_assuming`) explicitly. All three are conditional on the function's
@@ -116,6 +116,6 @@ Use the disassembler, decompiler, and binary-inspection commands of
 `nocompiler` (`info`, `funcs`, `disasm`, `decompile`, `diff`) when debugging
 code generation or inspecting a binary. Use the
 [toolkit manual](../../docs/toolkit/MANUAL.md) for commands and the
-[project workspace guide](../../docs/toolkit/projects.md) for shared
+[projects section](../../docs/toolkit/MANUAL.md#projects) for shared
 investigation records. Pseudocode and recovered control flow are development
 aids. Use the checkers and proofs as verification evidence.

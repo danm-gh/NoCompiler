@@ -2,7 +2,7 @@ import NoCompiler.Typed.ArithExt
 import NoCompiler.Env
 
 /-
-The `ecall` rule (syscalls, Lemma 9 of 健全性の証明.md; signatures I17, I31). Proved in
+The `ecall` rule (syscalls). Proved in
 NoCompiler/Typed/Sound/Ecall.lean (`Fn.ecall_step`), which the main induction uses.
 
 Owned by agent U (STATUS.md). `a7` must be a known constant (`int(c)`); the environment

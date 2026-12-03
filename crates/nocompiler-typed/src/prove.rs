@@ -188,7 +188,7 @@ pub fn run_lean(lean_dir: &Path, module_text: &str, theorem: &str) -> Result<Vec
     Ok(axioms)
 }
 
-/// The certificate path (docs/typed/export.md "Certificates"): the exported module's record and
+/// The certificate path (docs/typed/checkers.md "Certificates"): the exported module's record and
 /// `def code` (cut before its search-mode theorems) go through compiled Lean evaluation.
 /// This records the search's certificates and writes the
 /// program's theorem D with one kernel theorem per point (`prog_meets`, in the root namespace).

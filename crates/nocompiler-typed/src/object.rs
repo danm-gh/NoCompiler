@@ -1,4 +1,4 @@
-//! Text versus object (decision I15): the words in the assembled ELF relocatable object
+//! Text versus object: the words in the assembled ELF relocatable object
 //! must be the encodings of the instructions the checker read, so what is checked is what
 //! runs. Calls to symbols are matched against the object's relocations.
 
@@ -162,7 +162,7 @@ impl<'a> Elf<'a> {
 }
 
 /// The addresses of the named symbols of a linked RISC-V or AArch64 ELF (for the export with
-/// `--image`, export.md "Linked image"). Undefined symbols (section 0) are left out.
+/// `--image`, docs/typed/checkers.md "Linked image"). Undefined symbols (section 0) are left out.
 pub fn symbol_addresses(bytes: &[u8]) -> Result<BTreeMap<String, u64>, String> {
     let elf = Elf::parse_kind(bytes, true)?;
     Ok(elf

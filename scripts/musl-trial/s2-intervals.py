@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Analysis aid for the musl trial (not a checker): apply decision I3's S2 reading to an
+"""Analysis aid for the musl trial (not a checker): apply the S2 address-interval reading to an
 annotated file — every edge to a lower address goes to a loop head, the loop of head L is
 [L, last back edge to L], loops are properly nested, no edge enters a loop except at its head —
 and print the heads and every violation. Usage: s2-intervals.py FILE.s"""

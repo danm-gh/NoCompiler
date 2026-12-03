@@ -4,7 +4,7 @@ import NoCompiler.A64.Ext.Instr
 /-
 Upstream's decoded instructions (`Arm64.Instr`) printed in LLVM's assembly syntax, in the base
 forms (no aliases: `orr x0, xzr, x1`, not `mov x0, x1`; `ubfm`, not `lsr`), which `llvm-mc`
-accepts. A test tool (docs/typed/decisions.md, A64-T2): a word, decoded by upstream and
+accepts. A test tool: a word, decoded by upstream and
 printed here, is assembled again by `llvm-mc`; the encoding should be the word. A wrong decode
 shows as a different word, or as text `llvm-mc` rejects; so does a wrong printer, which is then
 the thing to fix. Not a proof and not part of any trusted base.

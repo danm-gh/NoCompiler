@@ -2,7 +2,7 @@
 //!
 //! LLVM's `noreturn` function attribute comes from the source type: Rust's `!`
 //! (as for `core::panicking::panic_bounds_check`) or C's `_Noreturn`. The
-//! extern contract `where false` on exit lets a call end its path (I40). It is
+//! extern contract `where false` on exit lets a call end its path. It is
 //! an assumption, reported with the proof: under the total meaning, the callee
 //! ends the run (by `exit`) and uses at most the given stack.
 use crate::{build::Symbols, flow::calls};

@@ -1,7 +1,7 @@
 import NoCompiler.A64.Sound.Call
 
 /-
-Calls on own capabilities (`Fn.tokCallAt`; docs/typed/decisions.md, A64-23): a callee that
+Calls on own capabilities (`Fn.tokCallAt`): a callee that
 borrows a token and takes or gives whole heap units (malloc, free). Its clauses are lent from
 own capabilities (`Ty.own`), under the current token footprints; where it returns, the taken
 units are gone, the given ranges are own ones with new identities, and a borrowed token has

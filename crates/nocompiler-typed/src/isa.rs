@@ -41,7 +41,7 @@ impl Reg {
     pub fn is_saved(self) -> bool {
         matches!(self.0, 8 | 9 | 18..=27)
     }
-    /// Registers a callee must give back unchanged (I7): `sp`, `gp`, `tp`, `s0`–`s11`.
+    /// Registers a callee must give back unchanged: `sp`, `gp`, `tp`, `s0`–`s11`.
     /// `ra` is checked separately (it is where control returns to).
     pub fn is_preserved(self) -> bool {
         self == SP || self == GP || self == TP || self.is_saved()
@@ -297,7 +297,7 @@ pub enum Instr {
     Unimp,
     /// `call f` / `tail f`: `auipc tmp, %pcrel_hi(f)` then `jalr rd, %pcrel_lo(f)(tmp)`,
     /// two words. With `-mno-relax` this pair is what runs; it jumps to `f` and writes
-    /// `tmp` and `rd` (decision I21).
+    /// `tmp` and `rd`.
     CallPair {
         rd: Reg,
         tmp: Reg,

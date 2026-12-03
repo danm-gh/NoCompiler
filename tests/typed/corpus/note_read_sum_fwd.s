@@ -1,5 +1,5 @@
 # The note's stack buffer + call example with the error block moved before the join, so
-# every edge is forward (S2). Otherwise as in docs/Tab 1.md.
+# every edge is forward (S2). Otherwise as note_read_sum.s.
 #! expect sum_bytes: assumed
 #! expect read_sum: accept
     .text

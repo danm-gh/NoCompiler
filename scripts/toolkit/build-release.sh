@@ -94,7 +94,7 @@ for target in "${targets[@]}"; do
   cp "$bin" "$stage/nocompiler"
   cp README.md LICENSE "$stage/"
   mkdir -p "$stage/docs"
-  cp docs/toolkit/MANUAL.md docs/toolkit/ROADMAP-toolkit.md docs/toolkit/projects.md "$stage/docs/"
+  cp docs/toolkit/MANUAL.md "$stage/docs/"
   tar -C "$out" ${tarflags[@]+"${tarflags[@]}"} -czf "$out/$name.tar.gz" "$name"
   rm -rf "$stage"
   built+=("$name.tar.gz")

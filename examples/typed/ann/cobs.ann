@@ -1,7 +1,7 @@
 # examples/typed/src/cobs.c (bcb19fed), compiled by scripts/typed-trial/build.sh, unchanged;
-# annotations are the '#:' lines (docs/typed/note-trial.md). The outer loop is entered at
+# annotations are the '#:' lines (docs/typed/syntax.md). The outer loop is entered at
 # .LBB0_8, in the middle of the address interval that starts at .LBB0_7: S2 rejects it.
-# The annotations are for the natural loops (proposal P1, --loops natural).
+# The annotations are for the natural loops (the default `--loops natural`).
 #! expect cobs_decode: accept
 #! expect-interval cobs_decode: reject cfg
 #: fn cobs_decode [r, b, len]

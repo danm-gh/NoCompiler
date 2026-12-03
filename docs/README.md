@@ -2,10 +2,10 @@
 
 ## Typed RISC-V
 
-- [typed/decisions.md](typed/decisions.md): readings taken where the note is silent, as
-  implemented.
-- [typed/musl-trial.md](typed/musl-trial.md): the trial on musl functions as compiled, with
-  its verdicts fixed in advance.
+- [typed/README.md](typed/README.md): commands, syntax, checkers, equivalence and
+  frontend.
+- [tests/typed/corpus/](../tests/typed/corpus/README.md): the shared corpus, including musl as
+  compiled.
 - [ROADMAP.md](ROADMAP.md): the order of work.
 
 ## The machine model
@@ -35,7 +35,5 @@ yet is in progress.
 
 ## Binary analysis toolkit
 
-[toolkit/README.md](toolkit/README.md), with the command reference
-[toolkit/MANUAL.md](toolkit/MANUAL.md), the [design notes](toolkit/design/README.md), the
-[scorecard](toolkit/scorecard.md), the [benchmarks](toolkit/benchmarks.md) and its
-[milestone record](toolkit/ROADMAP-toolkit.md).
+[toolkit/README.md](toolkit/README.md): the [manual](toolkit/MANUAL.md), the
+[design](toolkit/design.md) and the [results](toolkit/results.md).

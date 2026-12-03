@@ -1,4 +1,4 @@
-# The note's `sum` (docs/Tab 1.md, 例 / sum).
+# The note's `sum`.
 #! expect sum: accept
     .text
 #: fn sum [ρ, n]

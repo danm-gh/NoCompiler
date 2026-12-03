@@ -5,7 +5,7 @@ Arithmetic rules beyond the ones in Check.lean (`Fn.arith`): what `Fn.arith` doe
 register-writing instruction it has no rule of its own for. Proved in
 NoCompiler/Typed/Sound/ArithExt.lean (`Fn.arithExt_sound`), which `Fn.arith_sound` uses.
 
-Owned by agent U (docs/typed, STATUS files): the rules the Rust checker has (I20/I23/I29/...).
+The arithmetic rules the Rust checker has beyond `arith`.
 The default is the note's last row: a fresh word `x` with `0 ≤ x < 2^64`.
 -/
 namespace NoCompiler.Typed
@@ -22,7 +22,7 @@ def arith2I (S : STy) (i : Instr) : Option STy :=
     else (S.reg rs).bind fun e => disjConst S rd e (imm.signExtend 64).toNat
   | .iop .ori rd rs imm =>
     (S.reg rs).bind fun e => disjConst S rd e (imm.signExtend 64).toNat
-  -- andi with a mask −2^k: the unsigned representative rounded down to a multiple of 2^k (I23)
+  -- andi with a mask −2^k: the unsigned representative rounded down to a multiple of 2^k
   | .iop .andi rd rs imm =>
     match (List.range 12).find? (fun k => imm.signExtend 64 == BitVec.allOnes 64 <<< k) with
     | some k =>
@@ -50,7 +50,7 @@ def arith2I (S : STy) (i : Instr) : Option STy :=
         ((Fn.srep S (x + 1) e).2 ++ [lessFact x (Fn.srep S (x + 1) e).1 (.lit imm.toInt)])
   | _ => none
 
-/-- Comparisons and min/max of two registers (I23). -/
+/-- Comparisons and min/max of two registers. -/
 def arith2Cmp (S : STy) (i : Instr) : Option STy :=
   let x := f.freshAt S
   match i with
@@ -80,11 +80,11 @@ def arith2Cmp (S : STy) (i : Instr) : Option STy :=
   | _ => none
 
 /-- Division and remainder (by constants, by positive divisors), the `xor` zero test, and
-    `and`/`or` of 0/1 values (I23, I29, I35). -/
+    `and`/`or` of 0/1 values. -/
 def arith2Div (S : STy) (i : Instr) : Option STy :=
   let x := f.freshAt S
   match i with
-  -- unsigned division and remainder by a constant `c` (mod 2^64) > 0 (I23)
+  -- unsigned division and remainder by a constant `c` (mod 2^64) > 0
   | .rop .divu rd a b | .rop .remu rd a b =>
     let isDiv := match i with | .rop .divu .. => true | _ => false
     match S.reg a, S.reg b with
@@ -105,7 +105,7 @@ def arith2Div (S : STy) (i : Instr) : Option STy :=
         some ((S.setReg rd (some (.var x))).addFacts (u1.2 ++ divBound isDiv x u1.1 u2.1))
       else none
     | _, _ => none
-  -- xor: a fresh word that is 0 exactly when the operands are equal mod 2^64 (I35)
+  -- xor: a fresh word that is 0 exactly when the operands are equal mod 2^64
   | .rop .xor rd a b =>
     match S.reg a, S.reg b with
     | some e1, some e2 =>
@@ -115,13 +115,13 @@ def arith2Div (S : STy) (i : Instr) : Option STy :=
               (.and (.not (.eq (.var x) (.lit 0))) (.not (Constr.eqMod e1 e2)))] ++
           ((f.xorBits.filter (· ≤ 64)).map fun k => xorBitFact k x e1 e2)))
     | _, _ => none
-  -- and/or/xor of two values provably in {0, 1}: exact (I29)
+  -- and/or/xor of two values provably in {0, 1}: exact
   | .rop .and rd a b =>
     match S.reg a, S.reg b with
     | some e1, some e2 =>
       if isBitE S e1 && isBitE S e2 then
         some ((S.setReg rd (some (.var x))).addFacts [bitTable (· &&& ·) x e1 e2])
-      -- and with a 0/−1 mask: a branchless select (I42)
+      -- and with a 0/−1 mask: a branchless select
       else if S.ent (isMask e1) then
         some ((S.setReg rd (some (.var x))).addFacts
           [.le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ 64)), selFact x e1 e2])
@@ -131,13 +131,13 @@ def arith2Div (S : STy) (i : Instr) : Option STy :=
       else none
     | _, _ => none
   -- or: exact for {0, 1} operands; otherwise a fresh word whose low bits are zero exactly
-  -- when both operands' are, for the widths of the function's masks (I41)
+  -- when both operands' are, for the widths of the function's masks
   | .rop .or rd a b =>
     match S.reg a, S.reg b with
     | some e1, some e2 =>
       if isBitE S e1 && isBitE S e2 then
         some ((S.setReg rd (some (.var x))).addFacts [bitTable (· ||| ·) x e1 e2])
-      -- operands with disjoint bits, `2^k ∣ a` and `0 ≤ b < 2^k`: the or is the sum (I43)
+      -- operands with disjoint bits, `2^k ∣ a` and `0 ≤ b < 2^k`: the or is the sum
       else if (f.orAddBits.filter (· ≤ 64)).any (fun k =>
           S.ent (disjLow k e1 e2) || S.ent (disjLow k e2 e1)) then
         some (S.setReg rd (some (e1.add e2)))
@@ -162,12 +162,12 @@ def arith2Sh (S : STy) (i : Instr) : Option STy :=
   | .shift .slliuw rd rs sh =>
     (S.reg rs).map fun e =>
       (S.setReg rd (some ((IExpr.var x).smul (2 ^ sh.toNat)))).addFacts (lowFacts x e 32)
-  -- bit counts: at most the width (I23)
+  -- bit counts: at most the width
   | .uop .clz rd _ | .uop .ctz rd _ | .uop .cpop rd _ =>
     some ((S.setReg rd (some (.var x))).addFacts (boundFacts x 64))
   | .uop .clzw rd _ | .uop .ctzw rd _ | .uop .cpopw rd _ =>
     some ((S.setReg rd (some (.var x))).addFacts (boundFacts x 32))
-  -- slliw and mulw by a constant: the sign-extended low word of the product (I23)
+  -- slliw and mulw by a constant: the sign-extended low word of the product
   | .shiftw .slliw rd rs sh =>
     (S.reg rs).map fun e => Fn.word32 S rd x (e.smul (2 ^ sh.toNat))
   | .rwop .mulw rd a b =>
@@ -183,7 +183,7 @@ def arith2Sh (S : STy) (i : Instr) : Option STy :=
       let r := Fn.srep S (x + 1) e
       (S.setReg rd (some (.var x))).addFacts (r.2 ++ quotFacts x r.1 (2 ^ sh.toNat))
   -- srliw by sh ≥ 1: the low word (zero-extended) divided by 2^sh; below 2^31, so the sign
-  -- extension keeps it (I35)
+  -- extension keeps it
   | .shiftw .srliw rd rs sh =>
     if 1 ≤ sh.toNat then
       (S.reg rs).map fun e =>
@@ -201,7 +201,7 @@ def arith2Sh (S : STy) (i : Instr) : Option STy :=
     | _, _ => none
   | _ => none
 
-/-- The rules of decisions.md I23 not in `arith`, by class. `x = f.freshAt S` is the result,
+/-- The rules not in `arith`, by class. `x = f.freshAt S` is the result,
     `x+1`, `x+2` the representatives' variables. -/
 def arith2 (S : STy) (i : Instr) : Option STy :=
   match f.arith2I S i with

@@ -2,7 +2,7 @@ import NoCompiler.Typed.Sound.Call
 import NoCompiler.Typed.Sound.Ecall
 
 /-
-The soundness theorem of the Lean checker (Theorems A–C of docs/健全性の証明.md for the
+The soundness theorem of the Lean checker (Theorems A–C for the
 functions milestone 1 accepts): a function the checker accepts meets its signature,
 ⟦σ⟧ in the total sense (`Typed.Meets`).
 -/
@@ -259,7 +259,7 @@ theorem Fn.auipc_step (hst : f.StructSpec) {c : Code} {P : Perm} {D : Dom} {Q : 
     (hI.exact hrd ?_ _) (fun _ _ => rfl) hk
   rw [hpc]; unfold HasInt; simp [IExpr.eval_lit]
 
-/-- A tail call (I21 `tail`): the callee returns to this function's caller. -/
+/-- A tail call (`tail`): the callee returns to this function's caller. -/
 theorem Fn.tail_step (hst : f.StructSpec) {c : Code} {D : Dom}
     {a : Val × TokFp} {s0 : State} (he : Entry D f.entry s0)
     (rn : Runner c ((f.sig.spec T).perm a s0) D (fun s => Final D s ∧ (f.sig.spec T).Done a s0 s))
@@ -571,7 +571,7 @@ theorem Fn.run (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.instr
         obtain ⟨hk', hI2, hrk⟩ := f.edgeOk_sound hst he' hI1 hag
         exact ih (k', _) (hrk hp k rfl) F1 S2 s' hS2 hk' hpc' hI2 hUF1)
 
-/-- A partial run (`partial` signatures, I19): the same dispatch with `n` steps of fuel in
+/-- A partial run (`partial` signatures): the same dispatch with `n` steps of fuel in
     place of the rank; no measure is needed. -/
 theorem Fn.runP (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.instr c k = true)
     {D : Dom} (hDf : ∀ k < f.size, D.mem (f.pcOf k))
@@ -633,7 +633,7 @@ theorem Fn.check_sound_leaf (f : Fn) (c : Code) (T : TokEnv) (h : f.check c = tr
     unfold Fn.check at h; simp only [Bool.and_eq_true] at h; exact h.1.1
   exact f.check_sound c T h hp (fun k hk => f.pcOf_mem (Fn.structOk_spec hso) hk) (by simp [hnc])
 
-/-- **Partial soundness** (I19): a function the checker accepts meets its signature's partial
+/-- **Partial soundness**: a function the checker accepts meets its signature's partial
     meaning (⟦σ⟧ without termination); callees may be partial. -/
 theorem Fn.check_soundP (f : Fn) (c : Code) (T : TokEnv) (h : f.check c = true) {D : Dom}
     (hDf : ∀ k < f.size, D.mem (f.pcOf k))

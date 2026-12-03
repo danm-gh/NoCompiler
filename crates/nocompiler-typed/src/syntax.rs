@@ -47,7 +47,7 @@ pub fn lex(s: &str) -> Result<Vec<Tok>, String> {
             continue;
         }
         if c.is_alphabetic() || c == '_' || c == '.' || c == '@' {
-            // `@sym`: the address of the data symbol sym (I32)
+            // `@sym`: the address of the data symbol sym
             let st = i;
             if c == '@' {
                 i += 1;
@@ -239,7 +239,7 @@ pub struct SField {
     pub off: i128,
     pub ty: SLin,
     /// `u8(e)`: the byte at `off` is `e` (an integer in `[0, 2^8)`); otherwise `int(e)`,
-    /// the 8-byte word at `off` (decision I43).
+    /// the 8-byte word at `off`.
     pub byte: bool,
 }
 
@@ -251,7 +251,7 @@ pub enum SCapKind {
         mode: Mode,
         heap: bool,
         fields: Vec<SField>,
-        /// `-> {…}`: the fields on exit (I6); `None` means the entry fields.
+        /// `-> {…}`: the fields on exit; `None` means the entry fields.
         out_fields: Option<Vec<SField>>,
     },
     Token(String),

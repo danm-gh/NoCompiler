@@ -1,6 +1,6 @@
 # musl 1.2.5 src/string/wmemcpy.c (MIT, see examples/musl/COPYRIGHT), compiled by scripts/musl-trial/build.sh.
 # Instructions as compiled, unchanged (scripts/musl-trial/verify.sh checks the bytes).
-# Annotations are the lines that start with hash-colon (provisional syntax of docs/Tab 1.md; see docs/typed/musl-trial.md).
+# Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (batch 2, fixed before compiling): accept
 # Expected now (after reading the compiled code): accept.
 #! expect wmemcpy: accept

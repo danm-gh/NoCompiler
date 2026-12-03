@@ -113,7 +113,7 @@ def constOff (a base : IExpr) : Option Nat :=
   | _ => none
 
 /-- The address of an access `off(rs)` of `w` bytes and the capability it lies in: first as
-    `e_rs + off`; failing that, as its unsigned representative `u(e_rs + off)` (I20), whose
+    `e_rs + off`; failing that, as its unsigned representative `u(e_rs + off)`, whose
     facts are added to the type. -/
 def addr (S : STy) (rs : Reg) (off : BitVec 12) (w : Nat) (needRw : Bool) :
     Option (STy × IExpr × HCap) := do
@@ -128,7 +128,7 @@ def addr (S : STy) (rs : Reg) (off : BitVec 12) (w : Nat) (needRw : Bool) :
     pure (S1, u, c)
 
 /-- The value of a byte field at address `a` in any unguarded held capability, `a` a
-    constant offset from its start (I43). -/
+    constant offset from its start. -/
 def byteAt (S : STy) (a : IExpr) : Option IExpr :=
   S.caps.findSome? fun c =>
     match c.cap.guard, c.cap.kind with
@@ -137,7 +137,7 @@ def byteAt (S : STy) (a : IExpr) : Option IExpr :=
     | _, _ => none
 
 /-- After `lbu` from a read-only capability at a constant offset `k`, the byte there is the
-    loaded value: the capability gains the byte field `k: u8(x)` (I43). -/
+    loaded value: the capability gains the byte field `k: u8(x)`. -/
 def addByte (S : STy) (op : LdOp) (c : HCap) (a : IExpr) (x : Var) : STy :=
   match op, c.cap.kind with
   | .lbu, .bytes b =>
@@ -343,7 +343,7 @@ def arithOk (k : Nat) (S : STy) (i : Instr) : Bool :=
 /-! ### Calls (the note's 呼出し rule, Lemma 8) -/
 
 /-- A constant the entry constraint fixes `y` to (a conjunct `y = c`), e.g. a static data
-    symbol's linked address (I30/I32). -/
+    symbol's linked address. -/
 def pinned (y : Var) : Constr → Option Int
   | .eq a b =>
     -- `±y + c₁ = c₂`, either side
@@ -365,8 +365,8 @@ def callInst0 (S : STy) (g : Sig) (y : Var) : Option IExpr :=
   | none => (pinned y g.pre).map IExpr.lit
 
 /-- A parameter that is a byte field's bare value in a `borrow` clause takes the value of the
-    held byte field at the same address, the clause's base instantiated from the registers
-    (I43). (Untrusted, as `callInst0`.) -/
+    held byte field at the same address, the clause's base instantiated from the registers.
+    (Untrusted, as `callInst0`.) -/
 def fieldInst (S : STy) (g : Sig) (y : Var) : Option IExpr :=
   let θ0 : Subst := g.params.filterMap fun z => (callInst0 S g z).map (z, ·)
   g.borrow.findSome? fun bc =>
@@ -392,12 +392,12 @@ def lendFrom (S : STy) (b : BytesCap) : Option HCap :=
     | .bytes h => (b.mode == .ro || h.mode == .rw) &&
         S.ent (.and (.le h.base b.base) (.and (.le (b.base.add b.len) (h.base.add h.len))
           (.le (.lit 0) b.len))) &&
-        -- a `heap` clause takes a whole allocation unit (decisions.md I38)
+        -- a `heap` clause takes a whole allocation unit
         (!b.heap || (h.heap && S.ent (.and (.eq h.base b.base) (.eq h.len b.len))))
     | .token _ => false
 
 /-- The clause's fields (its offsets, types in the callee's parameters) are fields of the held
-    capability at the same address with an equal type, inside the lent length (I33.1). -/
+    capability at the same address with an equal type, inside the lent length. -/
 def fieldsLent (S : STy) (θ : Subst) (b : BytesCap) (c : HCap) : Bool :=
   b.fields.all fun fl =>
     S.ent (.le (.lit ((fl.off : Int) + fl.width)) b.len) &&
@@ -431,7 +431,7 @@ def tokHeldOk (S : STy) (g : Sig) : Bool :=
   (g.tokNames.all fun t => (S.caps.filter fun c => c.cap.kind == .token t).length == 1) &&
   (g.giveToks.all fun t => g.tokNames.contains t || (S.caps.filter fun c => c.cap.kind == .token t).isEmpty)
 
-/-- The held capabilities at a call (decisions.md I38): the token conditions; no `take`
+/-- The held capabilities at a call: the token conditions; no `take`
     clause is lent from a capability that came from one of this function's borrows (it must be
     given back); and every borrow of this function is still held, a byte borrow with its whole
     range. -/
@@ -584,7 +584,7 @@ def callRegOk (k : Nat) (S : STy) (rs : Reg) (off : BitVec 12) : Bool :=
       f.callAt k S (regCallTarget base off)))
   | none => false
 
-/-- A tail call of the callee at `t` (I21 `tail`, 健全性の証明 末尾呼出し): the call's check, at
+/-- A tail call of the callee at `t` (`tail`, 健全性の証明 末尾呼出し): the call's check, at
     depth 0 with `ra` still the entry's, and the type after the callee returns passes this
     function's return check (without `ra`: the callee returned through it). -/
 def tailAt (S : STy) (t : Word) : Bool :=
@@ -702,7 +702,7 @@ def structOk : Bool :=
   (f.protectedVars.Nodup) &&
   ((List.range f.sig.entryCaps.length).map f.entryId).Nodup &&
   (f.protectedVars.all (· < f.fresh)) &&
-  -- τ: none (address order) or a permutation of the points (I36)
+  -- τ: none (address order) or a permutation of the points
   (f.tau.isEmpty || (f.tau.length == f.size && (List.range f.size).all f.tau.contains)) &&
   (f.loops.all fun L => f.pos L.head ≤ f.pos L.last && L.last < f.size &&
      L.vars.all (fun x => x < f.fresh && !f.protectedVars.contains x) &&
@@ -724,14 +724,14 @@ def structOk : Bool :=
   (σ.outRegs.all fun p => p.2.vars.all (fun y => σ.params.contains y || σ.outVars.contains y)) &&
   (σ.post.vars.all (fun y => σ.params.contains y || σ.outVars.contains y)) &&
   (σ.outVars.all fun y => !f.protectedVars.contains y) && σ.outVars.Nodup &&
-  -- a function that is not `partial` calls no `partial` function (I19)
+  -- a function that is not `partial` calls no `partial` function
   (σ.isPartial || f.callees.all fun p => !p.2.isPartial)
 
 /-- The whole function. -/
 def check (c : Code) : Bool :=
   f.structOk && f.edge none f.initTy 0 && (List.range f.size).all (f.instr c)
 
-/-- `check` from its parts, each its own (smaller) kernel computation (export.md
+/-- `check` from its parts, each its own (smaller) kernel computation (docs/typed/checkers.md
     "Certificates"): the structure and the entry edge, and every point. -/
 theorem check_of_parts {c : Code} (hs : (f.structOk && f.edge none f.initTy 0) = true)
     (hi : (List.range f.size).all (f.instr c) = true) : f.check c = true := by

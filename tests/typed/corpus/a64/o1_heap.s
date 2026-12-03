@@ -1,5 +1,5 @@
 # clang 15 -O1 -fno-builtin --target=aarch64-unknown-elf of the C in the comment, annotated
-# (tokens: calls on own capabilities, decisions.md A64-23). malloc and free with the note's
+# (tokens: calls on own capabilities). malloc and free with the note's
 # contracts (as tests/typed/corpus/note_malloc.s on RISC-V); the caller allocates, writes, frees.
 # long use_heap(void){ long *p = malloc(32); if (!p) return -1; p[0] = 0; p[3] = 7;
 #   free(p); return 0; }

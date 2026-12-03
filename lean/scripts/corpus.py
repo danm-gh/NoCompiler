@@ -2,7 +2,7 @@
 """Run the Lean checker on the shared corpus (tests/typed/corpus/, TWO-AGENTS.md).
 
 For each typed-assembly file: the Rust checker exports its record (`--export-lean`,
-docs/typed/export.md); clang assembles the file; the Lean checker (`Fn.check`) runs on
+docs/typed/checkers.md); clang assembles the file; the Lean checker (`Fn.check`) runs on
 the object's code words with that record. Prints one line per function:
 
     FILE NAME expected=<#! expect> rust=<accept|reject> lean=<accept|reject|no-record>
@@ -13,7 +13,7 @@ compare verdicts; a theorem needs the kernel (`decide`), as lean/TypedTests/Sum.
 With --link the object is linked first (ld.lld, entry `_start` when the file has one; every
 symbol the file leaves undefined, i.e. a callee declared here by its signature only, gets a
 one-word `ret` stub so it has an address, and the callee's signature is assumed there), the record is exported against the linked image (`--image`,
-export.md "Linked image": linked addresses, static data, call pairs), every function is
+docs/typed/checkers.md "Linked image": linked addresses, static data, call pairs), every function is
 checked on the linked `.text` at its address, and `Prog.check` runs on `prog`
 (callee-first): `PROG <file> accept|reject`.
 

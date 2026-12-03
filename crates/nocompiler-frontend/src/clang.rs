@@ -96,7 +96,7 @@ fn compile_unit(args: &ClangArgs, debug: bool, source: &Path, ir: &Path) -> Resu
         "-mabi=lp64",
         "-mno-relax",
         // PC-relative addressing of data, as for Rust's RV64 target: the checker resolves
-        // `auipc %pcrel_hi` pairs against the linked image (I30).
+        // `auipc %pcrel_hi` pairs against the linked image.
         "-mcmodel=medany",
         "-ffreestanding",
         "-fno-pic",

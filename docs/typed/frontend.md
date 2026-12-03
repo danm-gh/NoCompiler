@@ -1,176 +1,120 @@
-# Frontend features
+# `nocompiler compile`
 
-Details of `nocompiler compile` beyond the
-[Rust integration guide](../../examples/rust-typed/README.md). Every candidate the
-frontend generates is validated by the checkers; the decisions cited are in
-[decisions.md](decisions.md).
+`nocompiler compile` builds C, C++ or Rust source for RV64 and links it into one ELF. It
+generates annotations for the functions you select from the compiler output and the
+machine code. The checker of `nocompiler safe check` then type-checks that machine code.
+With `--prove`, the Lean kernel also proves the checked functions. The result for each
+function goes to stdout and `report.json`.
 
-## One command for source code
+A proof covers the selected functions of `verified.elf`, identified by its SHA-256. It assumes:
+
+- **Entry contracts.** The caller supplies what the generated contract states: buffer
+  permissions, alignment, ranges, type invariants and the stack budget. The checker validates
+  every annotation, but whether a contract matches your intended API is for you to review.
+- **External contracts.** Contracts for code outside the selection (`--extern-contracts`,
+  allocators, `noreturn` callees) are assumed. A proof that uses any is `proved_assuming`.
+- **Type invariants.** An invariant holds on entry and is proved on exit for mutable borrows.
+  Constructors outside the selection are not checked.
+
+Compiler facts (MIR, LLVM IR, DWARF) only propose annotations; they are not trusted.
+
+## Usage
 
 ```sh
-nocompiler compile foo.c --function foo [--function bar ...] [-o out/] [--prove]
-nocompiler compile foo.cpp --function foo -o out/
+nocompiler compile foo.c --function foo -o out/ --prove
+nocompiler compile a.cpp b.cpp --function f --function g
 nocompiler compile --bin my_app --function my_app::foo [--manifest-path Cargo.toml] -o out/
 ```
 
-`compile` builds the source for RV64 (`riscv64`; `--target riscv64` is accepted, no other
-target yet), generates the annotations, and type-checks the linked code with the checker of
-`nocompiler safe check`. `--prove` adds the Lean kernel proof. The input kind comes from the
-arguments: a `.c` file is C, a `.cpp`, `.cc` or `.cxx` file is C++ (several files are linked
-into one LLVM module), and `--bin` or `--manifest-path` selects a Cargo project. Anything else,
-or files together with a Cargo project, is a usage error that lists the accepted forms. A flag
-of the other input kind (`--profile` for a C file, `-I` for Rust) is a usage error too.
-`safe check`, `equiv` and `verify` take machine code (assembly or ELF) as before.
+A `.c` file is C; `.cpp`, `.cc` or `.cxx` is C++; `--bin` selects a Cargo project. Several
+C or C++ files are linked into one module. To check assembly or an ELF, use `nocompiler safe
+check` instead.
 
-`-o DIR` (or `--artifacts DIR`; default `nocompiler-out/` next to the first source file or the
-`Cargo.toml`) receives:
+| Option | Effect |
+| --- | --- |
+| `--function F` | function to check (C name or Rust path); repeatable |
+| `-o DIR` | artifact directory (default `nocompiler-out/` next to the source or `Cargo.toml`) |
+| `--prove` | also prove the checked functions in Lean |
+| `--allow-assumptions` | count `proved_assuming` as success |
+| `--extern-contracts FILE` | assumed contracts for linked functions outside the checked code |
+| `--entry-contracts FILE` | require each function's contract to match a reviewed one |
+| `--deployment-elf FILE` | require a deployed ELF to match `verified.elf` byte for byte |
+| `--infer-type-invariants`, `--invariants FILE` | inferred or declared struct length invariants |
+| `-I DIR`, `-D MACRO`, `--link FILE` | C/C++ only: passed to clang, or linked into the image |
+| `--profile`, `--features`, `--package`, `--locked` | Rust only: passed to Cargo |
+| `--checker`, `--lean-dir` | checker binary and Lean project, when not found automatically |
+
+Requirements: clang with the RISC-V target for C/C++. For Rust, nightly-2026-09-17 with
+`rustc-dev`, `llvm-tools` and the `riscv64imac-unknown-none-elf` target. The static musl
+release of `nocompiler` cannot run `compile`; build it from source.
+
+## Output
+
+An existing `-o` directory must be empty or an earlier `compile` output; its contents are
+replaced.
 
 | File | Content |
 | --- | --- |
-| `verified.elf` | the linked RV64 ELF the checker read |
-| `annotated.s` | the annotated assembly the checker read; `nocompiler safe check DIR/annotated.s --image DIR/verified.elf` checks it again |
-| `report.json` | per-function results, assumptions and the build record; `kernel_proof_requested` says whether `--prove` was given |
-| `contracts.s`, `contracts.json`, `entry-contracts.json` | the generated contracts and the provenance of each condition |
-| `ledger.json` | the checker's ledger |
-| `Proof.lean`, `Proof.lean.certs.lean` | with `--prove`: the Lean record and the proof module |
+| `verified.elf` | the linked RV64 ELF that was checked |
+| `annotated.s` | annotated assembly; `nocompiler safe check DIR/annotated.s --image DIR/verified.elf` rechecks it |
+| `report.json` | per-function results, assumptions, failure classes, build record, ELF hash |
+| `contracts.json`, `entry-contracts.json` | generated contracts and where each condition comes from |
+| `Proof.lean`, `Proof.lean.certs.lean` | with `--prove`: the Lean proof |
 
-The directory also holds the compiler's intermediate files (`clang.ll`, `clang.s`,
-`rustc.s`, Cargo's `target/`, ...). An existing directory must be empty or an earlier output
-of `compile` (marked by a `.nocompiler-compile` file); its contents are replaced, so a run
-never mixes with an earlier one. Any other directory is refused.
+Stdout has one line per function: `f: checked`, `f: REJECTED FILE:LINE: [rule] ...`, or
+`f: not checked [STATUS] (REASON)`. With `--prove`, a `prove:` line follows.
 
-Stdout has the per-function lines of `safe check` (`f: checked (...)`,
-`f: REJECTED FILE:LINE: [rule] ...`), with a Rust function under the path given to
-`--function` instead of its linker symbol, then `f: not checked [STATUS] (REASON)` for each
-requested function that did not reach the checker (`unsupported`, `entry_contract_mismatch`,
-...). With `--prove` the `prove:` line of the kernel check follows. The artifact directory is
-printed on stderr. Exit codes: 0 every requested function checked (with `--prove`: `proved`,
-or `proved_assuming` with `--allow-assumptions`); 1 a function was rejected, not checked or
-not proved; 2 bad usage; 3 bad input (an unreadable source, a failed build, a checker run
-without a verdict).
+| Exit code | Meaning |
+| --- | --- |
+| 0 | every function checked (with `--prove`: proved, or `proved_assuming` with `--allow-assumptions`) |
+| 1 | a function was rejected, not checked or not proved |
+| 2 | bad usage |
+| 3 | bad input: unreadable source, failed build, or checker gave no verdict |
 
-Where the implementation lives: `crates/nocompiler-frontend`, a library that `nocompiler`
-links (`nocompiler compile ARGS` calls `nocompiler_frontend::compile`). It defines the command
-line and the whole pipeline; there is no separate frontend binary. Building `nocompiler` itself
-needs only stable Rust: the frontend embeds the source of its rustc driver and builds it at run
-time with the pinned nightly (`build.rs`), and loads the toolchain's LLVM at run time
-(`llvm_ir.rs`). So Rust input needs nightly-2026-09-17 with `rustc-dev` and `llvm-tools` and
-the `riscv64imac-unknown-none-elf` target, and C or C++ input needs clang with the RISC-V
-target. The static musl release has no dynamic loader and cannot load LLVM; there `compile`
-stops with a message to build `nocompiler` from source. The other release builds and a source
-build run `compile` once the toolchains are installed. The checker is `--checker`, else
-`$NOCOMPILER_TYPED`, else `nocompiler-typed` next to `nocompiler`, else `nocompiler safe`.
+A function that fails has a `failure.class` in `report.json`:
 
-Until 2026-12-02 the frontend was a separate binary, `cargo-nocompiler` (`cargo nocompiler
-check` and `check-c`), which `nocompiler compile` ran as a child process. It was folded into
-`nocompiler` before it had users: one command, one binary to build.
+| Class | Meaning |
+| --- | --- |
+| `unsupported/<code>` | the function's signature or linkage is outside the supported subset (`argument`, `result`, `not_found`, `internal_linkage`, ...) |
+| `rejected/<rule>` | the checker rejected the machine code under this rule |
+| `rejected/call-sig/<kind>` | a callee has no contract: `linked_without_contract`, `not_linked` or `declared` |
 
-## Integer arguments
+## C and C++
 
-Integers narrower than 64 bits, including `bool`, get the register range that the
-LP64 calling convention gives them: the value is extended by its own signedness to
-32 bits and then sign-extended, so a `u8` is `0 <= x < 256` and a `u32` is held
-sign-extended. Integer elements may be `MaybeUninit`, since a borrow grants the
-bytes and says nothing about their values.
+- Code is built freestanding RV64IMA/LP64.
+- An entry takes up to eight integer or pointer parameters and returns an integer or void.
+- Callees defined in the same module are checked with the selection. Other linked functions
+  need `--extern-contracts`, for example
+  [examples/c-typed/libc.contracts](../../examples/c-typed/libc.contracts).
+- A pointer to a complete struct borrows one object of that type, read-only if it is never
+  written through.
+- You can state entry conditions in the source:
+  - `__attribute__((annotate("nocompiler.borrow p 8*n ro")))`: `p` points to `8*n` readable bytes;
+  - `annotate("nocompiler.align p 8")`: `p` is 8-byte aligned;
+  - `annotate("nocompiler.inband fdt 40 be32@4 total")`: a 40-byte header whose big-endian
+    field at offset 4 gives the body length `total`. This length is trusted; check it in a
+    wrapper with an ordinary `borrow` contract;
+  - `annotate("nocompiler.ensures result = 0 || ...")`: a return condition.
 
-## Inferred type invariants
+## Rust
 
-`--infer-type-invariants` proposes `0 <= field <= capacity` for every word field
-of a struct referent against the struct's only fixed-capacity array, including an
-array inside `MaybeUninit`. The checker refutes candidates: when a function fails
-a return obligation on a mutable borrow, the candidates of that borrow's types are
-dropped and the selection is checked again, until no candidate is refuted
-(Houdini). The survivors become entry requirements and, for mutable borrows,
-exit guarantees. `report.json` lists each invariant under `type_invariants` with
-its source (`declared` or `candidate`), the functions that require it, and those
-proved to preserve it. Constructors outside the selection are not checked, so an
-invariant remains an assumption that callers establish it on entry.
+- The crate is built with the chosen profile (default `release`), without compressed
+  instructions or LTO.
+- A selected function must have external linkage in the optimized code.
+- Supported entry types: integers, thin raw pointers, references to integers and integer
+  arrays, and slices of those. Raw-pointer requirements apply only to `unsafe fn` entries.
+- Dependency callees without a contract are checked with the selection when their layout is
+  supported (up to 64 functions).
+- Struct length invariants come from `--infer-type-invariants` or `--invariants FILE.json`,
+  e.g. `{"heapless::vec::VecInner": {"len": "buffer.buffer"}}`.
+- Heap allocation uses the global allocator or `--allocator-contracts FILE.json`. `Box<T>` of
+  an integer or integer array is supported; use after free and double free are rejected.
+  Results are `proved_assuming`.
+- Bounds-check panics are `noreturn` calls; they end the path, so the result is
+  `proved_assuming`.
+- To pin the contracts, review `entry-contracts.json` and pass it back with
+  `--entry-contracts`. Any difference is reported as `entry_contract_mismatch`.
+- Not supported: other allocator types, dynamically sized or zero-sized `Box` contents,
+  indirect calls outside a known finite target set, and loops whose progress is not affine.
 
-## Template loop invariants
-
-When the recurrence analysis proposes no invariant for a loop, the generator
-tries templates that the checker then validates:
-
-- a register that moves by a constant on every back edge and is the base of every
-  access in the body, kept inside a slice as `base + rem` (descending) or
-  `base + len - rem` (ascending), with its alignment and with registers that move
-  with it at a fixed distance;
-- at a join, an address register that one incoming edge holds as an offset into a
-  slice, kept as `base + offset` with `0 <= offset <= len`;
-- two indices of a loop that continues while `lo < hi`, kept as `lo = l` and
-  `hi = l + rem` inside the slice, with `rem` as the measure.
-
-## Calls that never return
-
-The IR of every build records which functions LLVM marks `noreturn`, as rustc
-does for functions returning `!` such as `core::panicking::panic_bounds_check`.
-A linked callee with this mark and no other contract gets the assumption
-`extern fn f [] out a0: int where false stack N`, with `N` set by
-`--noreturn-stack` (default 4096). A call to it ends the path (decision I40), so a
-function whose bounds checks call a panic can be proved. The report lists these
-as `noreturn_assumptions`, and the proof is `proved_assuming`. Under the total
-meaning, the assumption says that the panic ends the run by `exit`.
-
-The proof's code image runs from the first to the last checked or assumed
-function. If they lie more than 16 KiB apart, the tool links the image again with
-`--symbol-ordering-file`, placing the callees first and then the checked
-functions. A checked function's last call to a callee that never returns then
-returns to an address outside that callee, which the Lean checker requires.
-
-## Dependency callees
-
-Dependency crates for the RV64 target are compiled in the checked profile, without
-compressed instructions and with one codegen unit. Their assembly, IR and entry
-layouts are kept. A selected function's linked callee from a dependency that has no
-contract, a supported layout and an exported body is checked along with the
-selection, transitively, up to 64 functions. The report lists these callees and
-their results in `dependency_callees`, and the reasons for callees left out in
-`dependency_callees_unsupported`, for example a `f64` argument or an enum returned
-in memory.
-
-## Failure classes
-
-Each function that is not proved has a `failure.class` in `report.json`, built from
-structured fields only: `unsupported/<code>` with the adapter's reason code
-(`argument`, `result`, `not_found`, `internal_linkage`, ...), `rejected/<rule>` with
-the checker's rule, and `rejected/call-sig/<kind>` with the missing callee, which is
-`linked_without_contract`, `not_linked` or `declared`. The benchmark aggregates them
-as `failure_classes` in `coverage.json`.
-
-## C sources
-
-Entry conditions can be written in the source. Clang keeps
-`__attribute__((annotate("nocompiler.borrow p 8*n ro")))` and
-`annotate("nocompiler.align p 8")` on a function in the IR, and the frontend
-uses them as the declared contract (provenance `source-annotation`). A pointer
-to a complete struct names an object of that type: its DWARF layout gives the
-borrowed size and fields (provenance `c-pointee-type`), and the borrow is
-read-only when LLVM proves the function does not write through it.
-`--infer-type-invariants` then proposes length invariants such as
-`len <= capacity` for the struct's fields and keeps those the checked functions
-preserve. `contracts.json` records the provenance of every entry condition.
-
-Some formats store their own length. `annotate("nocompiler.inband fdt 40 be32@4 total")`
-says the caller lends a read-only 40-byte header at `fdt` and a read-only body
-whose length `total` is the big-endian 32-bit header field at offset 4, as in a
-flattened device tree. The contract gives the header byte fields `{4: u8(b0), …}`
-fixed at entry and the body `bytes[16777216*b0 + 65536*b1 + 256*b2 + b3]`. The
-checkers read big-endian words assembled from byte loads, shifts and ors.
-`annotate("nocompiler.ensures result = 0 || (fdt <= result && result + len <= fdt + total)")`
-states a return condition over the parameters and `result`. A length stored in
-the data is trusted by such a contract, so an end-to-end proof comes from a
-wrapper with an ordinary `nocompiler.borrow fdt n ro` contract that checks the
-stored length against `n` before calling. The wrapper's own byte loads supply the
-header fields it lends. Run `scripts/clang-typed-trial/check-inband.sh` for the
-corpus proofs and a C example (decision I43).
-
-The frontend builds freestanding RV64IMA/LP64 code with `-mcmodel=medany`.
-Give several source files to link several translation units into one LLVM module.
-Callees defined in it with a supported register ABI are checked with the
-selection. `--link FILE` adds an object or archive to the image, and
-`--extern-contracts FILE` assumes contracts for functions outside the checked
-code, such as the C library in [examples/c-typed/libc.contracts](../../examples/c-typed/libc.contracts).
-Selected entries must use a supported register ABI with up to eight integer or
-pointer parameters and an integer or void result. Proofs cover the selected
-linked functions under the recorded entry contracts and any external
-assumptions. The [C benchmark](../../benchmarks/c/README.md) measures these rules.
+See [examples/rust-typed/README.md](../../examples/rust-typed/README.md) for a walkthrough.

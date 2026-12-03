@@ -6,7 +6,7 @@ import NoCompiler.Core.Reach
 import NoCompiler.A64.Env
 
 /-
-The AArch64 machine as nocompiler's proofs step through it (docs/typed/decisions.md, A64-1, A64-3, A64-4).
+The AArch64 machine as nocompiler's proofs step through it.
 
 The instruction set is upstream's (lean/Arm64, vendored unmodified): `Arm64.decode` and
 `Arm64.execInstWithSvc` over `Arm64.State`. This file adds what NoCompiler/Step.lean adds for
@@ -108,7 +108,7 @@ def access : Arm64.Instr → Arm64.State → Access
   | .simdAcrossLanes .., _ | .simdPermute .., _ | .simdExt .., _ | .simdTbl .., _
   | .simdAddpScalar .., _ | .simdDupScalar .., _ | .simdPmull .., _ | .simdThreeDiff .., _ => .pure
   -- upstream's decoder reads two unallocated encodings as `simdImmShift` (modified immediate
-  -- with o2 = 1; shift by immediate with opcode 11101, docs/typed/decisions.md A64-2): no step for those
+  -- with o2 = 1; shift by immediate with opcode 11101): no step for those
   | .simdImmShift _ _ immh _ opc _ _, _ =>
     if (immh = 0 ∧ opc.getLsbD 0 = true) ∨ (immh ≠ 0 ∧ opc = 0b11101) then .none else .pure
   | _, _ => .none

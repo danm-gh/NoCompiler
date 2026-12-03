@@ -8,7 +8,7 @@ namespace NoCompiler.Typed
 variable {f : Fn} {T : TokEnv} {P : Perm} {s0 : State} {ι0 : Val}
 
 /-- `srliw` (and `srlw` by a constant) by `n ≥ 1`: the low word divided by `2^n`, below `2^31`,
-    so the sign extension keeps it (I35). -/
+    so the sign extension keeps it. -/
 theorem Fn.srlw_core (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S : STy} {s : State} {ι : Val}
     {F : TokFp} (hI : Inv f T P s0 ι0 S s ι F) {rd : Reg} (hrd : rd ≠ 2) {rs : Reg} {e : IExpr}
     (hr : S.reg rs = some e) {n : Nat} (hn : 1 ≤ n) :

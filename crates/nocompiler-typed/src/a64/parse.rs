@@ -499,7 +499,7 @@ pub enum Ins {
         inc: bool,
         w32: bool,
     },
-    /// `svc #imm`: a system call (`#0`, under the Linux AArch64 model, decisions.md A64-24).
+    /// `svc #imm`: a system call (`#0`, under the Linux AArch64 model).
     Svc {
         imm: u16,
     },
@@ -1926,7 +1926,7 @@ mod tests {
             }
         );
         assert_eq!(parse_ins("ccmp x0, x1, #0, ne").unwrap(), Ins::CondCmp);
-        // SIMD/FP data processing (A-11): the general or vector register written
+        // SIMD/FP data processing: the general or vector register written
         assert_eq!(
             parse_ins("fmov x8, d0").unwrap(),
             Ins::Simd {

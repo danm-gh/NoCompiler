@@ -2,7 +2,7 @@ import NoCompiler.Typed.Sem
 import NoCompiler.Lemmas
 
 /-
-The partial meaning of a signature (docs/Tab 1.md, 署名の意味, the row 部分; decision 1, I19):
+The partial meaning of a signature :
 a `partial` function promises everything a total one does except termination. Every run
 stays in the function and faults never, as long as it runs; if it ends (returns to `ra` or
 ends the process), the exit conditions hold.

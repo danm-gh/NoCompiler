@@ -1,5 +1,5 @@
 # examples/typed/src/hello.c (bcb19fed), compiled by scripts/typed-trial/build.sh, unchanged;
-# annotations are the '#:' lines (docs/typed/note-trial.md).
+# annotations are the '#:' lines (docs/typed/syntax.md).
 #! expect write_all: accept
 #! expect hello: accept
 #: fn write_all [fd, b, n]

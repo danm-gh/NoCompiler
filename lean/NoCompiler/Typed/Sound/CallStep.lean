@@ -3,7 +3,7 @@ import NoCompiler.Typed.Sound.CallPre
 import NoCompiler.Typed.Sound.CallPost
 
 /-
-Lemma 8: a call as one step (`VerifiedImg.call`), by `jal ra` and by `jalr ra` through a known constant (I21).
+Lemma 8: a call as one step (`VerifiedImg.call`), by `jal ra` and by `jalr ra` through a known constant.
 -/
 namespace NoCompiler.Typed
 
@@ -182,7 +182,7 @@ theorem regCallCases_mem {ι : Val} {w : Word} {e : IExpr} {xs : List Word}
       exact heq.symm ▸ List.Mem.head _
     · exact .tail _ (ih he)
 
-/-- I21: `jalr ra, off(rs)` with a proved set of possible targets. -/
+/-- `jalr ra, off(rs)` with a proved set of possible targets. -/
 theorem Fn.callReg_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → Prop} (rn : Runner c P D Q)
     {S : STy} {s : State} {ι : Val} {Ft : TokFp} {k : Nat} {rs : Reg} {off : BitVec 12}
     (hI : Inv f T P s0 ι0 S s ι Ft) (hd : D.mem s.pc) (hpc : s.pc = f.pcOf k) (hks : k < f.size)

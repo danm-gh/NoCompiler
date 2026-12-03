@@ -2,8 +2,33 @@ import NoCompiler.Typed.Bytes
 import NoCompiler.Typed.BytesMul
 
 /-
-The copy relation for value invariants (docs/typed/value-tracker.md): memory is the entry memory
-with a prefix of one range copied to another, and a store of the next bytes extends it.
+The byte-content tracker: functional correctness of copy and fill loops on top of the type
+check (examples: lean/Examples/Musl/README.md).
+
+The type check already proves addresses in range, `d`/`s` disjoint, `n` in range, each cursor's
+distance from `d`, `a0 = d` on exit and the frame. The tracker proves only which byte ends up
+where. `Fn.check_sound_val` (Sound/Values.lean) turns a per-point value invariant `J`, preserved
+by every step between typed states, into the signature's post plus an extra property.
+
+`J` comes from a table, not by hand:
+* `c k s = (s.reg cur[k] − d).toNat + δ[k]`: bytes written so far, read off the destination
+  cursor register (`δ[k]` counts bytes stored before the cursor advances).
+* `J k s := Written m0 s.mem d G (c k s) ∧ ∀ r, Cells.ok G (c k s) (s.reg r) (tab[k] r)`, where
+  each register has one cell per byte: `unk | zero | src o` (pattern byte `c + o`). A copy uses
+  `G = srcPat m0 src`, a fill `G = fillPat v w` (TrackFill.lean).
+* Transfer rules (Sound/TrackStep.lean): loads from `src + c + o` fill cells; shifts move cells
+  and zero vacated bytes; `or` keeps a cell when the other side is `zero`; a store of `w` bytes
+  at `d + c` whose cells are `src 0..w−1` extends `Written` by `w`; a register the type relates
+  to the cursor becomes the cursor; any other write makes the register `unk`. Address and bound
+  side conditions are entailments on the point's recorded type.
+* A fill's store of a multiple of `w` bytes keeps every cell (`Cells.ok_periodic`).
+* `copyArgs_of_sig`/`fillArgs_of_sig` (Sound/TrackArgs.lean) derive `0 ≤ n` and `w·n < 2^64`
+  from the capabilities; a fill's post is conditional on `w·n < 2^64`.
+
+The table is produced by an untrusted run (`lean/scripts/tablegen.lean`) and checked by the
+kernel as `tabOk fn code args table`, one `decide +kernel` per point (`tabOk_of_parts`), with
+certificates for its entailments (`Table.certs`, TrackCerts.lean). Soundness does not depend on
+the certificates.
 -/
 namespace NoCompiler.Typed.Track
 open NoCompiler NoCompiler.Typed.Bytes

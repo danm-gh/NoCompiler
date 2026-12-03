@@ -1,7 +1,7 @@
 import NoCompiler.A64.Sound.CallOwn
 
 /-
-System calls (`svc #0`; docs/typed/decisions.md, A64-24): the rule `Fn.svcOk` is sound for any
+System calls (`svc #0`): the rule `Fn.svcOk` is sound for any
 system-call contract the machine uses; the machine's is `sysEnv` (Env.lean). The call is one of
 the contract's (x8 known), its buffer lies in a held capability, and where it returns the type
 after it holds (x0 the result, the buffer's bytes anything).

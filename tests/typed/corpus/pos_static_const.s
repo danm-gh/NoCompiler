@@ -1,4 +1,4 @@
-# A constant loaded from read-only data (I30): the field gives the exact value.
+# A constant loaded from read-only data: the field gives the exact value.
 #! expect mask: accept
 	.text
 #: fn mask [x] in a0: int(x) out a0: int(x + 0x0101010101010101) stack 0

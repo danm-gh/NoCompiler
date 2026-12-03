@@ -1,5 +1,5 @@
 #!/bin/bash
-# A region whose length is a big-endian header field (decision I43): byte fields, the or of
+# A region whose length is a big-endian header field: byte fields, the or of
 # disjoint bits, calls that instantiate the byte variables, an explicit-length wrapper, and
 # the source annotations `nocompiler.inband` / `nocompiler.ensures`.
 set -euo pipefail

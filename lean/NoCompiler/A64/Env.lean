@@ -3,8 +3,7 @@ import NoCompiler.Step
 import NoCompiler.Typed.Lang
 
 /-
-The environment of `svc #0` on AArch64: what a system call does (docs/isa/environment.md,
-docs/typed/decisions.md A64-24).
+The environment of `svc #0` on AArch64: what a system call does (docs/isa/environment.md).
 
 The ISA hands `svc #0` to the kernel, so upstream's semantics leaves it to a handler
 (`Arm64.execInstWithSvc svc`). nocompiler's machine takes the handler as a contract
@@ -21,7 +20,7 @@ continues at pc + 4. A call outside the contract has no step, so no result is ab
 makes one.
 
 The machine uses `sysEnv`, the Linux AArch64 user-space model (`linux`, the counterpart of
-RISC-V's NoCompiler/Env.lean, decision I31). It admits four calls, asm-generic numbers, number in
+RISC-V's NoCompiler/Env.lean). It admits four calls, asm-generic numbers, number in
 x8, arguments in x0 to x5, result in x0:
 
 * read(fd, buf, n), 63: writes at most the n bytes at buf; an error −e with 1 ≤ e ≤ 4095, or a

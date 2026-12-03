@@ -1,6 +1,6 @@
 import NoCompiler.Typed.Sound.Main
 /-! ArithExt rules on small functions, checked by the kernel. `align`: `andi a0, a0, -8; ret`
-    (decisions.md I23, the −2^k mask) rounds a pointer down to a multiple of 8. -/
+    (the −2^k mask) rounds a pointer down to a multiple of 8. -/
 open NoCompiler NoCompiler.Typed
 
 namespace TypedTests.ArithExt

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Whole-program check (I34) over the musl trial: first all base files together (reports every
+# Whole-program check over the musl trial: first all base files together (reports every
 # rejection and every declaration/definition mismatch), then the largest closed subset that is
 # safe: accepted functions whose declared safe callees are accepted too.
 # Usage: [CHECK_FLAGS="--loops natural"] link.sh

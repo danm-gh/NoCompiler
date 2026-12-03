@@ -3,7 +3,7 @@ import NoCompiler.Typed.TrackFill
 import NoCompiler.Typed.Sound.Values
 
 /-
-The step checker of the byte-content tracker (docs/typed/value-tracker.md): a frame per point
+The step checker of the byte-content tracker (overview in Typed/Track.lean): a frame per point
 (the destination cursor register, the bytes stored past it, the cells of tracked registers), an
 abstract step per instruction, and side conditions as entailments on the point's recorded type.
 -/

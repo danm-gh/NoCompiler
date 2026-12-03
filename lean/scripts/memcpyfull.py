@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """musl memcpy, fully kernel-checked: a module that discharges both hypotheses of
-`memcpy_correct_of` (docs/typed/value-tracker.md).
+`memcpy_correct_of` (lean/NoCompiler/Typed/Track.lean).
 
 Input: U's certificate module for memcpy (`certgen.py --split` output; its record part equals
 `Examples.Musl.MemcpyRecord`, which this checks). Output: `import Examples.Musl.MemcpyAny`,

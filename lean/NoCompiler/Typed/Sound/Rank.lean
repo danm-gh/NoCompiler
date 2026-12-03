@@ -78,7 +78,7 @@ theorem lexN_at {α : Type} (g h : α → Nat × Nat) (x y : Nat × Nat) (post :
 
 namespace Fn
 
-/-- The component of loop `L` at instruction `k`, by positions in the order τ (I36). -/
+/-- The component of loop `L` at instruction `k`, by positions in the order τ. -/
 def comp (f : Fn) (L : Loop) (k : Nat) (ι : Val) : Nat × Nat :=
   if f.pos k < f.pos L.head then (2, 0) else if f.pos k ≤ f.pos L.last then (1, (L.meas.eval ι + 1).toNat)
   else (0, 0)

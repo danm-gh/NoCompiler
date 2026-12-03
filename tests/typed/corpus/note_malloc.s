@@ -1,4 +1,4 @@
-# The note's malloc/free contracts (docs/Tab 1.md, malloc と free の契約) and a safe
+# The note's malloc/free contracts and a safe
 # caller that allocates, writes, frees.
 #! expect malloc: assumed
 #! expect free: assumed

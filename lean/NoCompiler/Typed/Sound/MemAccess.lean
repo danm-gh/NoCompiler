@@ -4,7 +4,7 @@ import NoCompiler.Typed.Sound.Addr
 /-
 Accesses (Lemmas 5 and 6, common part): an access the checker accepts lies in a held
 capability, inside its footprint, aligned; the address, possibly through its unsigned
-representative (I20).
+representative.
 -/
 namespace NoCompiler.Typed
 

@@ -656,7 +656,7 @@ fn run_case(
             let v = b.unwrap_or(rng.next() as u8);
             m.mem.insert(a + j as u64, v);
         }
-        // read-only symbols are held implicitly (I30); writable ones only when lent (I32)
+        // read-only symbols are held implicitly; writable ones only when lent
         if d.ro {
             m.regions.push(Region {
                 lo: a,
@@ -822,7 +822,7 @@ fn accepted_functions_do_not_get_stuck() {
     for p in files() {
         let src = std::fs::read_to_string(&p).unwrap();
         let Ok(prog) = asm::parse(&src) else { continue };
-        // functions accepted with the default rules or with proposal P1 (natural loops)
+        // functions accepted with the default rules or with natural loops
         let (ck, rep) = check::check_program(&prog, false);
         let p1 = check::Options {
             record: false,

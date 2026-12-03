@@ -1,4 +1,4 @@
-# System calls (A-12, decisions.md A64-24) under the Linux AArch64 model: musl's syscall wrappers.
+# System calls under the Linux AArch64 model: musl's syscall wrappers.
 # sys_write, sys_read and write_all are clang 15 -O2 --target=aarch64-unknown-elf of the C below
 # with musl 1.2.5's arch/aarch64/syscall_arch.h (__syscall3: number in x8, svc 0, result in x0);
 # _Exit is musl's src/exit/_Exit.c as the musl trial builds it (exit_group, then exit forever).

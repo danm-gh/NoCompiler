@@ -10,7 +10,7 @@ namespace NoCompiler.Typed
 namespace Fn
 variable (f : Fn)
 
-/-! ### More arithmetic (decisions.md I23, I29, I35; tried before `arith`) -/
+/-! ### More arithmetic (tried before `arith`) -/
 
 /-- The value a register-writing instruction (other than `lui`, `auipc` and loads) computes
     from its operand values, exactly as `exec` does. -/
@@ -53,7 +53,7 @@ def minMaxFact (isMax : Bool) (x : Var) (a b : IExpr) : Constr :=
 def lowFacts (x : Var) (e : IExpr) (n : Nat) : List Constr :=
   [.dvd (2 ^ n) (e.sub (.var x)), .le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ n))]
 
-/-- `x = ⌊u / c⌋`: `0 ≤ u − c·x < c` (no remainder variable, I37). -/
+/-- `x = ⌊u / c⌋`: `0 ≤ u − c·x < c` (no remainder variable). -/
 def quotFacts (x : Var) (u : IExpr) (c : Int) : List Constr :=
   [.le (.lit 0) (u.sub ((IExpr.var x).smul c)), .lt (u.sub ((IExpr.var x).smul c)) (.lit c)]
 
@@ -64,7 +64,7 @@ def remFacts (x : Var) (u : IExpr) (c : Int) : List Constr :=
 /-- The number of trailing zero bits of `n > 0` (below 64; untrusted: the rule re-checks). -/
 def tz (n : Nat) : Nat := ((List.range 64).find? (fun j => n / 2 ^ j % 2 == 1)).getD 0
 
-/-- `or`/`xor` with a constant `cu` whose bits miss those of `e` (I23): `e + cu`. Needs
+/-- `or`/`xor` with a constant `cu` whose bits miss those of `e`: `e + cu`. Needs
     `0 ≤ e < 2^64` and either `e < 2^j` with `2^j ∣ cu`, or `2^t ∣ e` with `cu < 2^t`. -/
 def disjConst (S : STy) (rd : Reg) (e : IExpr) (cu : Nat) : Option STy :=
   if cu = 0 then some (S.setReg rd (some e))
@@ -82,19 +82,19 @@ def divBound (isDiv : Bool) (x : Var) (ua ub : IExpr) : List Constr :=
   [.le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ 64)), .le (.var x) ua] ++
     (if isDiv then [] else [.lt (.var x) ub])
 
-/-- `2^k ∣ x ⇔ 2^k ∣ a − b`, for `x = a xor b` (the xor-then-mask idiom, I23). -/
+/-- `2^k ∣ x ⇔ 2^k ∣ a − b`, for `x = a xor b` (the xor-then-mask idiom). -/
 def xorBitFact (k : Nat) (x : Var) (a b : IExpr) : Constr :=
   .or (.and (.dvd (2 ^ k) (.var x)) (.dvd (2 ^ k) (a.sub b)))
     (.and (.not (.dvd (2 ^ k) (.var x))) (.not (.dvd (2 ^ k) (a.sub b))))
 
 /-- `2^k ∣ x ⇔ 2^k ∣ a ∧ 2^k ∣ b`, for `x = a or b`: the low bits of an or are zero
-    exactly when both operands' are (the or-then-mask alignment test, I41). -/
+    exactly when both operands' are (the or-then-mask alignment test). -/
 def orBitFact (k : Nat) (x : Var) (a b : IExpr) : Constr :=
   .or (.and (.dvd (2 ^ k) (.var x)) (.and (.dvd (2 ^ k) a) (.dvd (2 ^ k) b)))
     (.and (.not (.dvd (2 ^ k) (.var x))) (.not (.and (.dvd (2 ^ k) a) (.dvd (2 ^ k) b))))
 
-/-- `2^k ∣ a` and `0 ≤ b < 2^k`: the bits of `a` and `b` are disjoint, so `a or b = a + b`
-    (I43). -/
+/-- `2^k ∣ a` and `0 ≤ b < 2^k`: the bits of `a` and `b` are disjoint, so `a or b = a + b`.
+-/
 def disjLow (k : Nat) (a b : IExpr) : Constr :=
   .and (.dvd (2 ^ k) a) (.and (.le (.lit 0) b) (.lt b (.lit (2 ^ k))))
 
@@ -111,7 +111,7 @@ def xorBitOf (k : Nat) (y : Var) (p : Constr) : Option IExpr :=
   | _ => none
 
 /-- `x = 0 ⇔ 2^k ∣ d`: the zero test of a mask `x = y mod 2^k` when `2^k ∣ y ⇔ 2^k ∣ d`
-    (xor then mask, I23; the Rust checker's fact). -/
+    (xor then mask; the Rust checker's fact). -/
 def xorZeroFact (x : Var) (k : Nat) (d : IExpr) : Constr :=
   .or (.and (.eq (.var x) (.lit 0)) (.dvd (2 ^ k) d))
     (.and (.not (.eq (.var x) (.lit 0))) (.not (.dvd (2 ^ k) d)))
@@ -125,7 +125,7 @@ def isBit (e : IExpr) : Constr := .and (.le (.lit 0) e) (.le e (.lit 1))
 /-- `e` is a mask, `−1` or `0` (as `seqz` then `addi −1` gives it). -/
 def isMask (e : IExpr) : Constr := .and (.le (.lit (-1)) e) (.le e (.lit 0))
 
-/-- `x = m and e` for a mask `m`: `0` when `m = 0`, `e` (mod 2^64) when `m = −1` (I42). -/
+/-- `x = m and e` for a mask `m`: `0` when `m = 0`, `e` (mod 2^64) when `m = −1`. -/
 def selFact (x : Var) (m e : IExpr) : Constr :=
   .or (.and (.eq m (.lit 0)) (.eq (.var x) (.lit 0)))
     (.and (.eq m (.lit (-1))) (Constr.eqMod (.var x) e))
@@ -149,7 +149,7 @@ def isBitE (S : STy) (e : IExpr) : Bool :=
    | some x => S.facts.any (pinsBit x)
    | none => false) || S.ent (isBit e)
 
-/-- The table of a bitwise operation on 0/1 operands `a`, `b`, result `x` (I29). -/
+/-- The table of a bitwise operation on 0/1 operands `a`, `b`, result `x`. -/
 def bitTable (g : Nat → Nat → Nat) (x : Var) (a b : IExpr) : Constr :=
   -- `e − v = 0`, the Rust checker's normal form, so its table is literally this fact after
   -- the instantiation (no search; STy.ent checks facts first)
@@ -157,7 +157,7 @@ def bitTable (g : Nat → Nat → Nat) (x : Var) (a b : IExpr) : Constr :=
   let row (p q : Nat) : Constr := .and (is a p) (.and (is b q) (is (.var x) (g p q)))
   .or (row 0 0) (.or (row 0 1) (.or (row 1 0) (row 1 1)))
 
-/-- `and` of `e` with the constant `c` (mod 2^64, I23): a mask `2^k − 1` gives `x = e mod 2^k`; a
+/-- `and` of `e` with the constant `c` (mod 2^64): a mask `2^k − 1` gives `x = e mod 2^k`; a
     mask `−2^k` gives `2^k·q` with `q` the representative's quotient (as `andi`). -/
 def andConstOf (S : STy) (rd : Reg) (x : Var) (e : IExpr) (c : Int) : Option STy :=
   let cu := (c % 2 ^ 64).toNat

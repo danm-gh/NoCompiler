@@ -8,13 +8,13 @@ the rules (the rules themselves are in Check.lean and ArithExt.lean).
 The type checker for safe functions, run on the decoded code image.
 
 A function is checked against a record of state types, one per instruction (the proof's
-D8; the Rust checker exports it, docs/typed/export.md). The record is a hint: every rule
+D8; the Rust checker exports it, docs/typed/checkers.md). The record is a hint: every rule
 is re-checked here, locally, instruction by instruction and edge by edge (T1), against
 the instructions `Code.instr` decodes from the image — never against assembly text.
 
 * Entry (T0): the type built from the signature must be a subtype of the record's type at
   the entry.
-* Each instruction: its rule (docs/Tab 1.md, 型付け規則) gives the type after it, with
+* Each instruction: its rule gives the type after it, with
   fresh variables above every variable of the type before; for each edge the result must
   be a subtype of the record at the target, under an instantiation θ of the target's new
   variables (D7).
@@ -125,14 +125,14 @@ end Constr
 /-! ## State types -/
 
 /-- A capability the checker holds: an identity (kept along edges, D7's one-to-one
-    correspondence), and the `borrow` clause it came from, if any (I12). -/
+    correspondence), and the `borrow` clause it came from, if any. -/
 structure HCap where
   id : Nat
   cap : Cap
   origin : Option Nat := none
   deriving DecidableEq, Repr
 
-/-- Where the entailments of a point get their certificates (export.md "Certificates"):
+/-- Where the entailments of a point get their certificates (docs/typed/checkers.md "Certificates"):
     `search` runs the (untrusted) search; `log tag` also prints each certificate it finds
     (`CERT tag goal ::: certs`, by `dbgTrace`, for compiled evaluation to record them; the tag
     names the point, and the types derived from the point's type keep it); `table`
@@ -738,7 +738,7 @@ structure Loop where
   meas : IExpr
   deriving DecidableEq, Repr
 
-/-- The frame (I8): `addi sp, sp, -size` in the prologue; 8-byte save slots and
+/-- The frame: `addi sp, sp, -size` in the prologue; 8-byte save slots and
     address-taken ranges `[o, o + l)`, all as offsets from the lowered `sp`. -/
 structure Frame where
   size : Nat
@@ -761,14 +761,14 @@ structure Fn where
   /-- Fresh variables are allocated from here up. -/
   fresh : Nat
   frame : Option Frame := none
-  /-- The order τ of the points (word indices) from the export (decisions.md I36); not used by
+  /-- The order τ of the points (word indices) from the export; not used by
       the checker yet. -/
   tau : List Nat := []
   /-- Bit counts `k` for which an `xor` result also gets `2^k ∣ x ⇔ 2^k ∣ a − b` (the
-      xor-then-mask idiom, I23). A hint from the record; sound for any list (U). -/
+      xor-then-mask idiom). A hint from the record; sound for any list (U). -/
   xorBits : List Nat := []
   /-- Bit counts `k` at which an `or` is tried as a sum of operands with disjoint bits
-      (`disjLow`, I43). A hint from the record; sound for any list. -/
+      (`disjLow`). A hint from the record; sound for any list. -/
   orAddBits : List Nat := []
   /-- Certificates for the entry edge's entailments (`initTy`'s `CertMode`). -/
   entryCerts : CertMode := .search
@@ -783,7 +783,7 @@ def writesReg : Instr → Option Reg
   | .shiftw _ rd _ _ | .rop _ rd _ _ | .rwop _ rd _ _ | .uop _ rd _ => some rd
   | _ => none
 
-/-- The registers the return check compares with their entry values (I7). -/
+/-- The registers the return check compares with their entry values. -/
 def keptRegs : List Reg := 1 :: preservedRegs
 
 namespace Fn
@@ -796,7 +796,7 @@ def loopAt (k : Nat) : Option Loop := f.loops.find? (·.head == k)
 /-- Parameters and entry values: never rebound. -/
 def protectedVars : List Var := f.sig.params ++ f.regVar.map (·.2)
 
-/-- The position of point `k` in the recorded order τ (I36; the address itself when the
+/-- The position of point `k` in the recorded order τ (the address itself when the
     record has no order). `structOk` requires τ empty or a permutation of the points. -/
 def pos (k : Nat) : Nat := if f.tau = [] then k else f.tau.idxOf k
 
@@ -843,7 +843,7 @@ def edgeOk (k : Option Nat) (S S' : STy) (k' : Nat) (θ : Subst) : Bool :=
   (if back then
     match f.loopAt k', k with
     | some L, some k => decide (f.pos k ≤ f.pos L.last) &&
-        -- the measure, unless the function is `partial` (I19)
+        -- the measure, unless the function is `partial`
         (f.sig.isPartial || (S.ent (.le (.lit 0) L.meas) && S.ent (.lt (L.meas.subst θ) L.meas)))
     | _, _ => false
    else true)

@@ -52,7 +52,7 @@ awk '
 ' "$artifacts/delayed-frame/annotated.s"
 
 # LLVM infers the word range of a little-endian u32 read; the checker keeps it through the
-# or of shifted bytes (I43), so the LLVM candidate is the checked contract.
+# or of shifted bytes, so the LLVM candidate is the checked contract.
 byteorder=(target/release/nocompiler compile --prove --locked
     --manifest-path benchmarks/rust/probes/Cargo.toml --bin rust100_probe
     --function rust100_probe::read_u32 --llvm-hints)

@@ -1,20 +1,18 @@
-# Corpus: musl 1.2.5 as compiled (real compiler output)
+# musl 1.2.5 as compiled
 
-Cases from the musl trial (agent V, `docs/typed/musl-trial.md`). The programs are
-`examples/musl/<name>.s`: musl functions compiled by `scripts/musl-trial/build.sh` and annotated,
-instructions unchanged (`scripts/musl-trial/verify.sh`, which runs `nocompiler safe verify-text`). They are **not** written to pass: a
-reject is a finding about the rules, not a bug in the case.
+Copies of `examples/musl/<name>.s`: musl functions compiled by `scripts/musl-trial/build.sh`
+and annotated without changing any instruction (`scripts/musl-trial/verify.sh`). Each file's
+`#! expect` lines give its verdict, and its header explains the annotation. How to rebuild and
+check them: [../README.md](../README.md).
 
-`expected.tsv` columns (tab-separated):
+Contracts worth knowing when reading the verdicts:
 
-- `file` — path from the repository root
-- `function` — the function to check (other `fn` blocks in the file are declarations)
-- `predicted` — the verdict fixed before compiling (never edited)
-- `expected` — the verdict from reading the compiled code against v0 + implementation decisions:
-  `accept`, `reject:<rule>` (`S2`, `memory`, `branch`, `inv`, `call`, `parse:I14`), `contract`
-  (unsafe/external, nothing to check)
-- `at` — first expected failure (offset in the function), `-` if none
-- `note`
-
-When U fixes a corpus format for tests/typed/corpus, this manifest is converted to it; until
-then checkers can read it directly.
+- `size_t` parameters are `u64(n)`. With `int(n)`, `n = 2^64` would be allowed and the compiled
+  `sltu`/`bltu` tests would not bound `n`.
+- memmove requires `0 ≤ n < 2^63`: musl's fast-path test implies disjoint ranges only below that
+  bound (musl assumes objects of at most `PTRDIFF_MAX` bytes).
+- strnlen, strncmp and strncpy require all `n` bytes to be readable, which is stronger than C.
+  free's contract does not cover `free(NULL)`.
+- l64a's buffer is lent by the signature (`borrow @l64a.s ↦ bytes[7] rw`).
+- Every declaration of a callee is a verbatim copy of its definition; `scripts/musl-trial/link.sh`
+  checks this.
