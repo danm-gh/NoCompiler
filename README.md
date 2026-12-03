@@ -140,7 +140,7 @@ Our work-in-progress papers cover [memory safety](https://nocompiler.dev/paper/n
 
 ```bibtex
 @misc{takahashi2026nocompiler_memory,
-  title  = {Not Only Compilers, But Also {LLMs}: Typed {RISC-V} Assembly with Memory Safety Proved in {Lean 4}},
+  title  = {Not Only Compilers: Typed {RISC-V} Assembly with Memory Safety Proved in {Lean 4}},
   author = {Takahashi, Hideaki},
   year   = {2026},
   url    = {https://nocompiler.dev/paper/nocompiler-memory-paper.pdf},
