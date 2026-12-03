@@ -1,5 +1,4 @@
-import NoCompiler.Step
-import NoCompiler.Core.Reach
+import NoCompiler.Rel.CallProof
 
 /-! An opt-in RV64 execution model for mixed-width integer instructions and
 double-register loads/stores. The existing typed checker uses the base model. -/
@@ -218,6 +217,45 @@ theorem step {image : Image} {P : Perm} {D : Dom} {s t : State}
   Core.Reach.one inside ⟨t, .exec fetch decode live allowed run⟩
     (fun _ other => other.deterministic (.exec fetch decode live allowed run))
 
+theorem step_iff_of_same_fetch {L R : Image} {P : Perm} {s t : State}
+    (same : L.fetch s.integer.pc = R.fetch s.integer.pc) : Step L P s t ↔ Step R P s t := by
+  have go (a b : Image) (eq : a.fetch s.integer.pc = b.fetch s.integer.pc) (h : Step a P s t) :
+      Step b P s t := by
+    cases h with
+    | exec f d l a r => exact .exec (eq ▸ f) d l a r
+  exact ⟨go L R same, go R L same.symm⟩
+
+/-- Thin `Core.CallTarget` adapter for mixed-width RV64 (`sp` 16-byte aligned, `ra` 2-byte aligned). -/
+@[reducible] def rv64MixedTarget : Core.CallTarget where
+  State := State
+  Image := Image
+  Perm := Perm
+  Dom := Dom
+  Word := Word
+  Reg := Reg
+  decWord := inferInstance
+  step := Step
+  inD := fun D s => D.mem s.integer.pc
+  domSub := Dom.sub
+  permLe := Perm.le
+  pc := fun s => s.integer.pc
+  live := fun s => s.integer.exit = none
+  liveOk := fun s => s.integer.exit.isNone
+  live_sound := Option.isNone_iff_eq_none.mp
+  sp := fun s => s.integer.reg Reg.sp
+  link := fun s => s.integer.reg Reg.ra
+  reg := fun s r => s.integer.reg r
+  abiOk := fun callee P stackBytes s =>
+    NoCompiler.Rel.abi64Ok 16 2 callee P stackBytes (s.integer.reg Reg.sp) (s.integer.reg Reg.ra)
+  AbiHolds := fun callee P stackBytes s =>
+    NoCompiler.Rel.Abi64Holds 16 2 callee P stackBytes (s.integer.reg Reg.sp) (s.integer.reg Reg.ra)
+  abi_sound := NoCompiler.Rel.abi64_sound
+  loansOk := NoCompiler.Rel.checkLoans
+  loans_sound := NoCompiler.Rel.checkLoans_sound
+  inD_mono := fun sub h => sub _ h
+  step_mono := fun le h => h.mono le
+  step_restrict := fun le h h' => h'.deterministic (h.mono le) ▸ h
+
 /-- Compose a mixed-width call with a callee that needs only a delegated
 permission and a subdomain of the caller's code. -/
 theorem reach_of_call {image : Image} {P PC : Perm} {caller callee : Dom}
@@ -227,10 +265,63 @@ theorem reach_of_call {image : Image} {P PC : Perm} {caller callee : Dom}
     (body : ∀ u, entry u → Core.Exec (Step image PC) (fun v => callee.mem v.integer.pc) returned u)
     (resume : ∀ u, ¬ callee.mem u.integer.pc → returned u → Reach image P caller post u) :
     Reach image P caller post s :=
-  transfer.trans fun u hu =>
-    let lifted := (body u hu).lift (fun _ h => inside _ h) (fun _ _ h => h.mono permissions)
-      (fun _ _ _ ⟨_, h⟩ h' => h'.deterministic (h.mono permissions) ▸ h)
-    lifted.trans fun v ⟨outside, result⟩ => resume v outside result
+  rv64MixedTarget.call transfer inside permissions body resume
+
+/-- Checked mixed-width RV64 call composition carrying caller-side facts `extra`. -/
+theorem checkedCallWith {image : Image} {P : Perm} {caller : Dom}
+    {contract : Core.CallContract rv64MixedTarget} {extra returned post : State → Prop} {s : State}
+    (transfer : Reach image P caller (fun u => contract.check P u = true ∧ extra u) s)
+    (inside : contract.callee.sub caller)
+    (body : ∀ u, contract.Holds P u → extra u →
+      Core.Exec (Step image contract.loans) (fun v => contract.callee.mem v.integer.pc) returned u)
+    (resume : ∀ u, ¬ contract.callee.mem u.integer.pc → returned u → Reach image P caller post u) :
+    Reach image P caller post s :=
+  rv64MixedTarget.checkedCallWith transfer inside body resume
+
+/-- Checked mixed-width RV64 call composition through the shared `Core.CallContract` interface. -/
+theorem checkedCall {image : Image} {P : Perm} {caller : Dom}
+    {contract : Core.CallContract rv64MixedTarget} {returned post : State → Prop} {s : State}
+    (transfer : Reach image P caller (fun u => contract.check P u = true) s)
+    (inside : contract.callee.sub caller)
+    (body : ∀ u, contract.Holds P u →
+      Core.Exec (Step image contract.loans) (fun v => contract.callee.mem v.integer.pc) returned u)
+    (resume : ∀ u, ¬ contract.callee.mem u.integer.pc → returned u → Reach image P caller post u) :
+    Reach image P caller post s :=
+  rv64MixedTarget.checkedCall transfer inside body resume
+
+/-- Checked mixed-width RV64 call with a return contract (exit at the checked `ra`). -/
+theorem checkedCallReturn {image : Image} {P : Perm} {caller : Dom}
+    {contract : Core.CallContract rv64MixedTarget} {ra : Word}
+    {extra : State → Prop} {returned : State → State → Prop} {post : State → Prop} {s : State}
+    (ret : contract.returnAddr = some ra)
+    (transfer : Reach image P caller (fun u => contract.check P u = true ∧ extra u) s)
+    (inside : contract.callee.sub caller)
+    (body : ∀ u, contract.Holds P u → extra u →
+      Core.Exec (Step image contract.loans) (fun v => contract.callee.mem v.integer.pc)
+        (fun v => v.integer.pc = ra ∧ returned u v) u)
+    (resume : ∀ u v, contract.Holds P u → extra u → u.integer.reg Reg.ra = ra →
+      v.integer.pc = ra → returned u v → Reach image P caller post v) :
+    Reach image P caller post s :=
+  rv64MixedTarget.checkedCallReturn ret transfer inside body resume
+
+/-- Lift a mixed-width RV64 `Reach` proof from a slice image into a linked image matching fetch. -/
+theorem liftImage {subImg fullImg : Image} {P : Perm} {subDom fullDom : Dom}
+    {Q : State → Prop} {s : State}
+    (incl : subDom.sub fullDom)
+    (sameFetch : ∀ pc, subDom.mem pc → subImg.fetch pc = fullImg.fetch pc)
+    (run : Reach subImg P subDom Q s) :
+    Reach fullImg P fullDom Q s :=
+  rv64MixedTarget.liftImage incl
+    (fun u _ hd => step_iff_of_same_fetch (sameFetch u.integer.pc hd)) run
+
+/-- Lift a mixed-width RV64 callee `Exec` proof from a slice image into a linked image. -/
+theorem liftExec {subImg fullImg : Image} {P : Perm} {dom : Dom}
+    {Q : State → Prop} {s : State}
+    (sameFetch : ∀ pc, dom.mem pc → subImg.fetch pc = fullImg.fetch pc)
+    (run : Core.Exec (Step subImg P) (fun v => dom.mem v.integer.pc) Q s) :
+    Core.Exec (Step fullImg P) (fun v => dom.mem v.integer.pc) Q s :=
+  rv64MixedTarget.liftExec
+    (fun u _ hd => step_iff_of_same_fetch (sameFetch u.integer.pc hd)) run
 
 /-- Lift an existing ordinary-instruction proof into a mixed-width range.
 The caller supplies the actual ELF fetch and excludes instructions whose decode

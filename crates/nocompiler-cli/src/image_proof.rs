@@ -159,7 +159,12 @@ fn render(target: Target, start: u64, words: &[u32], namespace: &str) -> String 
         .map(|i| format!("word_{i}"))
         .collect::<Vec<_>>()
         .join(", ");
-    let _ = writeln!(module, "\ndef image : Code := ⟨{start:#x}#64, #[{list}]⟩\n");
+    let byte_len = 4 * words.len();
+    let _ = writeln!(module, "\ndef image : Code := ⟨{start:#x}#64, #[{list}]⟩");
+    let _ = writeln!(
+        module,
+        "def domain : Dom := [({start:#x}#64, {byte_len})]\n"
+    );
     let entries = (0..words.len())
         .map(|i| format!("({:#x}#64, word_{i})", start + 4 * i as u64))
         .collect::<Vec<_>>()
@@ -243,6 +248,11 @@ fn render_mixed(start: u64, bytes: &[u8], namespace: &str) -> Result<String, Str
         .collect::<Vec<_>>()
         .join(", ");
     let _ = writeln!(module, "def image : Image := ⟨{start:#x}#64, #[{array}]⟩");
+    let _ = writeln!(
+        module,
+        "def domain : Dom := [({start:#x}#64, {})]",
+        bytes.len()
+    );
     let mut pcs = Vec::new();
     let mut offset = 0;
     while offset < bytes.len() {

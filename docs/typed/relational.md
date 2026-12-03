@@ -314,6 +314,22 @@ and return contracts. `NoCompiler.A64.Rel.CallEntry` checks concrete target
 and argument values, alignment and the callee's stack and buffer permissions.
 For a PLT call, the transfer proof must establish the actual target via the
 resolved GOT load before the entry contract applies.
+All three compose through one internal interface, `NoCompiler.Core.CallTarget`
+(`Core/CallProof.lean`). Each ISA supplies a thin adapter (`Rel.rv64Target`,
+`Rel.RV64Mixed.rv64MixedTarget`, `A64.Rel.a64Target`) with its step relation, PC, link
+register, stack alignment and link alignment (4 bytes for RV64 and AArch64, 2 for the
+mixed-width profile). `Core.CallContract` records the target, return address, callee
+domain, argument registers, callee frame size and delegated loans; `check` decides them at
+the entry state reached by the actual transfer. `checkedCallReturn` (per ISA as
+`checkedCallReturn`) runs the callee proof under the loans alone, requires it to leave the
+callee at the checked return address, and passes the entry state, its contract and the
+callee's entry/exit relation to the caller continuation. `checkedCall`/`checkedCallWith`
+leave the exit point to the callee's postcondition. `safe image-proof` also exports the
+range as `domain`. `lean/RelTests/KeywordStateShiftCall.lean` and
+`lean/RelTests/SpeechReshapeCall.lean` apply the interface to one measured call in the
+Keyword AArch64 and Micro Speech RV64 ELFs; their headers list the remaining entry
+hypotheses. `lean/RelTests/CallProofNegative.lean` rejects wrong targets, missing
+permissions and wrong returns.
 `Core.Reach.branch` dispatches to two continuations
 with separate entry conditions. `lean/RelTests/ImageCall.lean` exercises a
 decoded RV64 call and return with a separate callee code domain.

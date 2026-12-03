@@ -59,6 +59,8 @@ import NoCompiler.Rel.Infer
 import NoCompiler.Rel.Refine
 import NoCompiler.Rel.Point
 import NoCompiler.Rel.Replacement
+import NoCompiler.Core.CallProof
+import NoCompiler.Rel.CallProof
 import NoCompiler.Rel.Compose
 import NoCompiler.Rel.ImageStep
 import NoCompiler.Rel.RV64Mixed

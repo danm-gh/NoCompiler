@@ -163,6 +163,7 @@ fn image_proof_exports_fixed_width_linked_ranges() {
         assert!(out.status.success(), "{}", text(&out));
         let module = String::from_utf8(out.stdout).unwrap();
         assert!(module.contains("namespace «RangeCheck»"));
+        assert!(module.contains("def domain : Dom := [(0x1000#64, 4)]"));
         assert!(module.contains("theorem bound_0"));
         assert!(module.contains("theorem step_0"));
         assert!(!module.contains("theorem step_1"));
@@ -241,6 +242,7 @@ fn image_proof_exports_mixed_width_rv64_ranges() {
     ]);
     assert!(out.status.success(), "{}", text(&out));
     let module = text(&out);
+    assert!(module.contains("def domain : Dom := [(0x1000#64, 8)]"));
     assert!(module.contains("(.compressed, 0x7179#32)"));
     assert!(module.contains("(.ordinary, 0x813407#32)"));
     assert!(module.contains("access_1002"));
