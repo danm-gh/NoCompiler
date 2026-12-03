@@ -19,7 +19,17 @@ NoCompiler is a typed assembly framework for formally verifying memory safety an
 - **Standard toolchain compatibility:** Supports standard assemblers and calling conventions.
 - **Verifiable compilation target:** Auto-generates typed RV64 assembly from supported Rust and C/C++ functions.
 
-NoCompiler supports typed assembly for RISC-V (RV64) and AArch64. Below is an example of a typed RV64 function (see the grammar is in [docs/typed/syntax.md](docs/typed/syntax.md)):
+**Architecture Support**
+
+| Feature | RISC-V (RV64) | AArch64 |
+|---|:---:|:---:|
+| Typed assembly | ✅ | ✅ |
+| Memory safety verification | ✅ | ✅ |
+| Functional equivalence verification | ✅ | ✅ |
+| Compilation from C/C++ | ✅ | — |
+| Compilation from Rust | ✅ | — |
+
+Below is an example of a typed RV64 function (see the grammar is in [docs/typed/syntax.md](docs/typed/syntax.md)):
 
 ```asm
 #: fn sum [ρ, n]
