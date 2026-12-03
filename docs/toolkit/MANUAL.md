@@ -3,9 +3,19 @@
 Command reference for the binary analysis commands. The verification commands (`safe`, `equiv`,
 `verify`, `compile`) are documented in [docs/typed/](../typed/).
 
-`nocompiler analyze --help` lists the toolkit commands; the top-level spellings (`nocompiler info`)
-work too. Most commands take `--json`. Exit codes: `0` ok, `1` nothing found, `2` bad usage, `3`
-bad input.
+Use `nocompiler analyze` to inspect a binary, recover functions, and read their code.
+`nocompiler analyze --help` lists the commands. Most accept `--json`.
+
+```bash
+nocompiler analyze info /bin/ls
+nocompiler analyze funcs /bin/ls --json
+nocompiler analyze disasm /bin/ls 0x4000
+nocompiler analyze decompile /bin/ls 0x4000
+```
+
+Use an address or symbol reported by `analyze funcs` in place of `0x4000`.
+Existing top-level spellings such as `nocompiler info` are accepted. Exit codes are
+`0` for success, `1` when nothing was found, `2` for bad usage, and `3` for bad input.
 
 ## Installing
 
@@ -52,9 +62,10 @@ is reported as unknown, not guessed.
 | `inferred` | implied by the code: call target, jump table, import thunk |
 | `heuristic` | suggested by a pattern: prologue, linear sweep, pointer in data |
 
-## Commands
+## Analysis commands
 
-`TARGET` is an address (`0x401000`), a symbol name, or `all`.
+Prefix each command below with `nocompiler analyze`. A `TARGET` is an address
+(`0x401000`), a symbol name, or `all` where supported.
 
 ```
 info FILE                      container, architecture, entry, loader warnings
@@ -75,7 +86,13 @@ bun FILE [--extract PATH]      list or extract a Bun standalone module graph
 overlay FILE                   appended data and per-section entropy
 repl FILE                      the commands above without FILE, analysis paid once
 batch FILE --command C ...     several commands, one JSON document
-completions SHELL | manpage
+```
+
+Shell completions and the manual page are top-level commands.
+
+```bash
+nocompiler completions bash
+nocompiler manpage
 ```
 
 - `decompile` writes C notation for what the machine does. Operations with no C equivalent appear
@@ -88,8 +105,8 @@ completions SHELL | manpage
 ### Queries
 
 ```
-nocompiler query prog 'functions where insns > 100 and name ~ "crypt"'
-nocompiler query prog 'xrefs where kind = call and to = 0x401000 limit 20'
+nocompiler analyze query prog 'functions where insns > 100 and name ~ "crypt"'
+nocompiler analyze query prog 'xrefs where kind = call and to = 0x401000 limit 20'
 ```
 
 Entities: `functions`, `strings`, `symbols`, `imports`, `exports`, `sections`, `xrefs`. Operators:
@@ -97,6 +114,10 @@ Entities: `functions`, `strings`, `symbols`, `imports`, `exports`, `sections`, `
 unknown field is an error listing the valid ones.
 
 ### Batch
+
+```bash
+nocompiler analyze batch /bin/ls --command info --command funcs
+```
 
 `batch` takes repeated `--command`, a `--script FILE` (one command per line, `-` for stdin), or both,
 each without the binary path. Every entry runs independently; the output lists each `command`,
@@ -106,16 +127,16 @@ each without the binary path. Every entry runs independently; the output lists e
 ## Annotations
 
 ```
-nocompiler notes prog name 0x400144 parse_header
-nocompiler notes prog comment 0x400144 "length is little endian"
-nocompiler notes prog type 0x400144 "int parse_header(const uint8_t *p, size_t n)"
-nocompiler notes prog list | undo | redo
+nocompiler analyze notes prog name 0x400144 parse_header
+nocompiler analyze notes prog comment 0x400144 "length is little endian"
+nocompiler analyze notes prog type 0x400144 "int parse_header(const uint8_t *p, size_t n)"
+nocompiler analyze notes prog list
 ```
 
 Notes go to `prog.nocompiler`, one assertion per line, keyed by a content anchor (instruction-shape
 fingerprint, byte hash, then address) so they survive a rebuild. A `type` note changes the next
 `decompile`: parameters get names and types and the struct is emitted. Conflicts with recovered
-facts are listed in `--json`.
+facts are listed in `--json`. Use `notes undo` and `notes redo` to step through edits.
 
 The file is sorted by content id, so a union merge is correct:
 
@@ -126,25 +147,43 @@ echo '*.nocompiler merge=union' >> .gitattributes
 ## Patching
 
 ```
-nocompiler patch prog record 0x401234 --asm "nop" -o fix.nocompiler-patch
-nocompiler patch prog record 0x401234 --bytes 90909090 -o fix.nocompiler-patch
-nocompiler patch prog preview fix.nocompiler-patch
-nocompiler patch prog apply fix.nocompiler-patch -o prog.patched
-nocompiler patch prog.patched revert fix.nocompiler-patch -o prog
-nocompiler patch prog merge a.nocompiler-patch b.nocompiler-patch -o both.nocompiler-patch
+nocompiler analyze patch prog record 0x401234 --asm "nop" -o fix.nocompiler-patch
+nocompiler analyze patch prog record 0x401234 --bytes 90909090 -o fix.nocompiler-patch
+nocompiler analyze patch prog preview fix.nocompiler-patch
+nocompiler analyze patch prog apply fix.nocompiler-patch -o prog.patched
+nocompiler analyze patch prog.patched revert fix.nocompiler-patch -o prog
+nocompiler analyze patch prog merge a.nocompiler-patch b.nocompiler-patch -o both.nocompiler-patch
 ```
 
 Edits are anchored to the surrounding code and keep their length (`--pad-to N` fills with no-ops).
 A set applies all or nothing; overlapping edits conflict. `apply` refuses an edit that resolved by
 address alone unless `--allow-address-only` is given.
 
+## Common options
+
+| Option | Effect |
+| --- | --- |
+| `--json` | JSON output (`"schema": "nocompiler/1"`, addresses as hex strings) |
+| `--base ADDR` | load a raw image, or rebase a relocatable one |
+| `--arch NAME` | architecture of a raw image |
+| `--threads N` | parallelism; output does not depend on it |
+| `--budget SECONDS` | time limit for disassembly or decompilation, checked between functions |
+| `--limit N` | stop after N items |
+| `--color WHEN`, `--no-pager`, `--progress` | terminal behaviour (`NO_COLOR`, `PAGER`, `NOCOMPILER_PAGER`) |
+
+When `--budget` or `--limit` cuts output short, text output says so on stderr and JSON adds a
+`truncation` object with `reason`, `done` and `total`.
+
 ## Projects
+
+Use `nocompiler project` to register binaries and share investigation records.
 
 ```
 nocompiler project new prog -o prog.nocompiler-proj      # a local project file
 nocompiler project new prog --name parser                # a registered project
 nocompiler project add parser --signatures libc.nocompiler-sig --patch fix.nocompiler-patch
-nocompiler project verify | show | list
+nocompiler project verify parser
+nocompiler project list
 nocompiler project import ./old.nocompiler-proj --name older
 nocompiler project relocate parser /new/path/a.out
 ```
@@ -160,10 +199,13 @@ a local file of the same name; use `./FILE` for the file.
 nocompiler project task parser add 'Trace input validation' --owner agent-a --next 'Inspect main'
 nocompiler project task parser list --json
 nocompiler project task parser update T-0001 --revision 1 --input task.json
-nocompiler project record parser finding|note|report add TITLE --description TEXT --evidence function:0x401000
+nocompiler project record parser finding add 'Length check' --evidence function:0x401000
 ```
 
-`update` takes the last revision seen and a full document:
+<details>
+<summary>Task documents and storage</summary>
+
+`update` takes the last revision seen and a full document.
 
 ```json
 {
@@ -191,17 +233,4 @@ Writes take a lock and check the revision; a stale update is refused, so reread 
 writer died, remove `<project>.work/.lock` once its PID is gone. Findings, notes and reports use
 the same format under `<project>.work/{finding,note,report}/`.
 
-## Common options
-
-| Option | Effect |
-| --- | --- |
-| `--json` | JSON output (`"schema": "nocompiler/1"`, addresses as hex strings) |
-| `--base ADDR` | load a raw image, or rebase a relocatable one |
-| `--arch NAME` | architecture of a raw image |
-| `--threads N` | parallelism; output does not depend on it |
-| `--budget SECONDS` | time limit for disassembly or decompilation, checked between functions |
-| `--limit N` | stop after N items |
-| `--color WHEN`, `--no-pager`, `--progress` | terminal behaviour (`NO_COLOR`, `PAGER`, `NOCOMPILER_PAGER`) |
-
-When `--budget` or `--limit` cuts output short, text output says so on stderr and JSON adds a
-`truncation` object with `reason`, `done` and `total`.
+</details>

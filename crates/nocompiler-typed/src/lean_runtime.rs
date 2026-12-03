@@ -335,7 +335,11 @@ fn classify(status: ExitStatus, out: &str) -> (i32, Completion) {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+    use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, sync::Mutex};
+
+    // A concurrent fork can inherit the writable script descriptor until exec,
+    // making a test's attempt to execute that script fail with ETXTBSY.
+    static SCRIPT_JOBS: Mutex<()> = Mutex::new(());
 
     fn tool(dir: &Path, name: &str, script: &str) -> PathBuf {
         let file = dir.join(name);
@@ -346,6 +350,7 @@ mod tests {
 
     #[test]
     fn fake_jobs_report_spawn_failure_timeout_and_lean_failure() {
+        let _script_job = SCRIPT_JOBS.lock().unwrap();
         let dir = workspace("lean-runtime-test-", None).unwrap();
         let run = |tool: &Path, wall_secs| {
             run_with_tools(
@@ -370,7 +375,12 @@ mod tests {
             "case \"$1\" in env) printf 'Input.lean:1:2: error: failed\\n' >&2; exit 1;; esac",
         );
         let failed = run(&tool, None);
-        assert_eq!(failed.completion, Completion::Failed);
+        assert_eq!(
+            failed.completion,
+            Completion::Failed,
+            "{}",
+            failed.diagnostic()
+        );
         assert!(failed.stdout().is_empty());
         assert_eq!(failed.diagnostic(), "Input.lean:1:2: error: failed");
 
@@ -415,6 +425,7 @@ mod tests {
 
     #[test]
     fn unavailable_scope_uses_lean_memory_budget_and_project_directory() {
+        let _script_job = SCRIPT_JOBS.lock().unwrap();
         let dir = workspace("lean-runtime-test-", None).unwrap();
         let lake = tool(dir.path(), "lake", "pwd; printf '%s\\n' \"$@\"");
         let scope = tool(
@@ -455,7 +466,12 @@ mod tests {
         if cfg!(target_os = "linux") {
             fs::write(&scope, "#!/bin/sh\necho 'Lean failed' >&2\nexit 2\n").unwrap();
             let failed = request(Mode::Env);
-            assert_eq!(failed.completion, Completion::Failed);
+            assert_eq!(
+                failed.completion,
+                Completion::Failed,
+                "{}",
+                failed.diagnostic()
+            );
             assert!(failed.scope.is_some());
             assert_eq!(failed.diagnostic(), "Lean failed");
         }
