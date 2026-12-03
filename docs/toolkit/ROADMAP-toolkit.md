@@ -626,9 +626,7 @@ Tasks:
 
 Each is a decision; reopening needs a new reason.
 
-- **A full desktop GUI.** The 2026-10-08 request allows a local dashboard, durable project tasks and a
-  decompiler pane, with no mandatory service or desktop framework; the CLI stays complete. See
-  [`docs/toolkit/dashboard.md`](dashboard.md).
+- **A desktop GUI.** Project tasks and decompilation are available through the CLI.
 - **A debugger.** The M10 emulator runs paths for analysis; it does not attach to processes.
 - **Ghidra script compatibility.** Running Java is what this project avoids.
 - **Exotic architectures ahead of depth.** x86-64 and AArch64 on ELF, PE and Mach-O first, SLEIGH breadth

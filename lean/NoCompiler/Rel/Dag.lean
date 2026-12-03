@@ -38,6 +38,12 @@ def sumT (v : Nat → Word) : List (Nat × Word) → Word
 
 def Lin.eval (v : Nat → Word) (l : Lin) : Word := l.c + sumT v l.t
 
+/-- Bound a linear form using bounds for its atoms. Use the largest word if the
+    natural-number bound cannot fit in a word. -/
+def Lin.upperBound (x : Lin) (boundAt : Nat → Nat) : Nat :=
+  let s := x.c.toNat + (x.t.map fun p => p.2.toNat * boundAt p.1).sum
+  if s < 2 ^ 64 then s else 2 ^ 64 - 1
+
 /-- Add `k·xᵢ` to a sorted list of terms (coefficients merged, zeros dropped). -/
 def insT (i : Nat) (k : Word) : List (Nat × Word) → List (Nat × Word)
   | [] => if k = 0 then [] else [(i, k)]
@@ -157,12 +163,12 @@ abbrev Region := Nat × Word × Nat × Bool
 def wrOf (R : List Region) (i : Nat) : Bool := (R[i]?.map (·.2.2.2)).getD false
 
 /-- The address `a` as `entry r + k`: the register and `k`. -/
-def baseOf (T : Array Atom) (a : Lin) : Option (Nat × Word) :=
+def baseOfWith (entryAt : Nat → Option Nat) (a : Lin) : Option (Nat × Word) :=
   match a.t with
   | [(i, k)] =>
     if k = 1 then
-      match T[i]? with
-      | some (.entry r) => some (r, a.c)
+      match entryAt i with
+      | some r => some (r, a.c)
       | _ => none
     else none
   | _ => none
@@ -172,14 +178,26 @@ def regionOf (R : List Region) (r : Nat) (k : Word) (n : Nat) : Option Nat :=
   R.findIdx? fun (r', off, len, _) => r' == r && decide ((k - off).toNat + n ≤ len)
 
 /-- The `n` bytes at `a` miss the `w` bytes at `b`. -/
-def misses (T : Array Atom) (R : List Region) (a : Lin) (n : Nat) (b : Lin) (w : Nat) : Bool :=
+def missesWith (entryAt : Nat → Option Nat) (R : List Region) (a : Lin) (n : Nat) (b : Lin) (w : Nat) : Bool :=
   (a.t == b.t && (List.range n).all fun i => decide (w ≤ ((a.c - b.c).toNat + i) % 2 ^ 64)) ||
-    match baseOf T a, baseOf T b with
+    match baseOfWith entryAt a, baseOfWith entryAt b with
     | some (ra, ka), some (rb, kb) =>
       match regionOf R ra ka n, regionOf R rb kb w with
       | some i, some j => i != j && (wrOf R i || wrOf R j)
       | _, _ => false
     | _, _ => false
+
+/-- Look up an entry-register atom without interpreting any other atom. -/
+def entryAt (T : Array Atom) (i : Nat) : Option Nat :=
+  match T[i]? with
+  | some (.entry r) => some r
+  | _ => none
+
+def baseOf (T : Array Atom) (a : Lin) : Option (Nat × Word) := baseOfWith (entryAt T) a
+
+/-- The `n` bytes at `a` miss the `w` bytes at `b`. -/
+def misses (T : Array Atom) (R : List Region) (a : Lin) (n : Nat) (b : Lin) (w : Nat) : Bool :=
+  missesWith (entryAt T) R a n b w
 
 /-- A load of `op` at `a` through the stores (latest first). -/
 def dLoad (ds : DS) (R : List Region) (op : LdOp) (a : Lin) : List (Lin × Nat × Lin) → Option (DS × Lin)

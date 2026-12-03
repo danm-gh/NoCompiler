@@ -1,12 +1,11 @@
 //! Collect untrusted certificates from compiled Lean evaluation and render the
 //! per-point kernel checks used by the proof command.
+use crate::lean_runtime::{self, Completion, Limits, Mode};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
-    fs::{self, File},
+    fs,
     path::Path,
-    process::{Command, Stdio},
-    time::{Duration, Instant},
 };
 
 const TAG_STRIDE: usize = 1_000_000;
@@ -404,69 +403,37 @@ pub fn generate(lean_dir: &Path, input: &str) -> Result<String, String> {
 }
 
 fn evaluate(lean_dir: &Path, module: &str) -> Result<String, Box<dyn std::error::Error>> {
-    let tmp = tempfile::Builder::new()
-        .prefix("nocompiler-cert-")
-        .tempdir()?;
+    let tmp = lean_runtime::workspace("nocompiler-cert-", None)?;
     let lean = tmp.path().join("Log.lean");
-    let stdout = tmp.path().join("stdout");
-    let stderr = tmp.path().join("stderr");
     fs::write(&lean, module)?;
-    let mut command = if let Some(mem) = std::env::var("CERTGEN_MEM").ok().filter(|s| !s.is_empty())
-    {
-        let mut command = Command::new("systemd-run");
-        command.args([
-            "--user",
-            "--scope",
-            "--quiet",
-            "-p",
-            &format!("MemoryMax={mem}"),
-            "-p",
-            "MemorySwapMax=0",
-            "lake",
-        ]);
-        command
-    } else {
-        Command::new("lake")
-    };
+    let memory = std::env::var("CERTGEN_MEM").ok().filter(|s| !s.is_empty());
     let timeout = match std::env::var("LEAN_TIMEOUT") {
-        Ok(value) => Duration::from_secs(value.parse()?),
-        Err(_) => Duration::from_secs(900),
+        Ok(value) => value.parse()?,
+        Err(_) => 900,
     };
-    let mut child = command
-        .arg("lean")
-        .arg(lean)
-        .current_dir(lean_dir)
-        .stdout(Stdio::from(File::create(&stdout)?))
-        .stderr(Stdio::from(File::create(&stderr)?))
-        .spawn()?;
-    let start = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if start.elapsed() >= timeout {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!(
-                "Lean certificate collection timed out after {}s",
-                timeout.as_secs()
-            )
-            .into());
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    };
-    let output = format!(
-        "{}\n{}",
-        fs::read_to_string(stdout)?,
-        fs::read_to_string(stderr)?
+    let job = lean_runtime::run(
+        lean_dir,
+        &lean,
+        Mode::Build,
+        Limits {
+            wall_secs: Some(timeout),
+            memory: memory.as_deref(),
+            scope_secs: Some(timeout.saturating_add(5)),
+            ..Limits::default()
+        },
     );
-    if let Some(error) = output.lines().find(|line| line.contains(": error")) {
-        return Err(error.into());
+    if job.completion == Completion::Timeout {
+        return Err(format!("Lean certificate collection timed out after {timeout}s").into());
     }
-    if !status.success() {
-        return Err(format!("Lean certificate collection {status}").into());
+    if !job.success() {
+        let diagnostic = job.diagnostic();
+        return Err(if diagnostic.is_empty() {
+            format!("Lean certificate collection exit status: {}", job.rc)
+        } else {
+            diagnostic.to_owned()
+        }
+        .into());
     }
-    // A failed search for one point is not evidence. Keep its partial log;
-    // the generated kernel theorem independently rejects any missing facts.
-    Ok(output)
+    // A failed search for one point is not evidence. The kernel checks the resulting module.
+    Ok(job.out)
 }

@@ -94,7 +94,9 @@ main() {
   BASE="${NOCOMPILER_BASE_URL:-https://github.com/${REPO}/releases/download/${VERSION}}"
 
   TMP="$(mktemp -d)"
-  trap 'rm -rf "$TMP"' EXIT
+  lean_stage=""
+  trap cleanup EXIT
+  trap 'exit 1' HUP INT TERM
 
   # Not a substitute for the signature (SHA256SUMS.sig, checked with
   # `cosign verify-blob`; see the release notes), since the checksums come from
@@ -139,10 +141,11 @@ main() {
   lean_note=""
   if [ "$want_lean" = 1 ]; then
     bundle="nocompiler-lean-${BARE}-${platform}.tar.gz"
-    # What was there before is replaced only once the new one has verified.
-    mkdir -p "${TMP}/lean-new"
+    # Stage beside the destination so publishing the built directory is a rename.
+    mkdir -p "${DATA}/${BARE}"
+    lean_stage="$(mktemp -d "${DATA}/${BARE}/.lean-install.XXXXXX")"
     if [ "$build_lean" = 0 ] && fetch "$bundle"; then
-      tar -xzf "${TMP}/${bundle}" -C "${TMP}/lean-new" --no-same-owner
+      tar -xzf "${TMP}/${bundle}" -C "${lean_stage}" --no-same-owner
     else
       # No prebuilt bundle for this platform (or --build-lean): the sources of
       # the tag, built below. GitHub generates this archive, so it is not in
@@ -154,17 +157,13 @@ main() {
       fi
       mkdir -p "${TMP}/src"
       tar -xzf "${TMP}/src.tar.gz" -C "${TMP}/src" --no-same-owner
-      mv "${TMP}"/src/*/lean "${TMP}/lean-new/lean"
+      mv "${TMP}"/src/*/lean "${lean_stage}/lean"
       build_lean=1
     fi
-    if [ ! -f "${TMP}/lean-new/lean/lakefile.toml" ]; then
+    if [ ! -f "${lean_stage}/lean/lakefile.toml" ]; then
       echo "The download held no Lean project (lean/lakefile.toml)." >&2
       exit 1
     fi
-    rm -rf "${DATA:?}/${BARE:?}/lean"
-    mkdir -p "${DATA}/${BARE}"
-    mv "${TMP}/lean-new/lean" "${DATA}/${BARE}/lean"
-
     # Lean itself: lake reads lean/lean-toolchain and elan fetches that version.
     if ! command -v lake > /dev/null 2>&1 && [ -x "$HOME/.elan/bin/lake" ]; then
       PATH="$HOME/.elan/bin:$PATH"
@@ -178,20 +177,35 @@ main() {
     if command -v lake > /dev/null 2>&1; then
       # `--no-build` succeeds only when every module is up to date, which is
       # what a prebuilt bundle should be; otherwise build it here.
-      if [ "$build_lean" = 0 ] && (cd "$lean_dir" && lake build NoCompiler --no-build > /dev/null 2>&1); then
+      if [ "$build_lean" = 0 ] && (cd "$lean_stage/lean" && lake build NoCompiler --no-build > /dev/null 2>&1); then
         :
       else
         echo "   building the Lean project (a few minutes)"
-        (cd "$lean_dir" && lake build NoCompiler > "${TMP}/lake.log" 2>&1) || {
+        (cd "$lean_stage/lean" && lake build NoCompiler > "${TMP}/lake.log" 2>&1) || {
           tail -20 "${TMP}/lake.log" >&2
-          echo "lake build failed in ${lean_dir}." >&2
+          echo "lake build failed. The existing Lean installation was kept." >&2
           exit 1
         }
       fi
+    else
+      if [ "$build_lean" = 1 ]; then
+        echo "lake is required to build the Lean project from source." >&2
+        exit 1
+      fi
+      lean_note="Install elan (https://github.com/leanprover/elan) for the Lean-backed commands."
+    fi
+
+    if [ -e "$lean_dir" ] || [ -L "$lean_dir" ]; then
+      mv "$lean_dir" "$lean_stage/previous"
+    fi
+    if ! mv "$lean_stage/lean" "$lean_dir"; then
+      echo "Could not publish the replacement Lean project." >&2
+      exit 1
+    fi
+    if [ -z "$lean_note" ]; then
       echo "✔  Lean        ${lean_dir}"
     else
       echo "✔  Lean        ${lean_dir} (unpacked; Lean itself is not installed)"
-      lean_note="Install elan (https://github.com/leanprover/elan) for the Lean-backed commands."
     fi
   fi
 
@@ -225,6 +239,23 @@ main() {
     done
   fi
   return 0
+}
+
+# A build failure leaves the installed directory in place. If the final rename
+# fails or is interrupted after taking the backup, restore it before cleanup.
+cleanup() {
+  if [ -n "$lean_stage" ]; then
+    if { [ -e "$lean_stage/previous" ] || [ -L "$lean_stage/previous" ]; } &&
+      [ ! -e "$lean_dir" ] && [ ! -L "$lean_dir" ]; then
+      if ! mv "$lean_stage/previous" "$lean_dir"; then
+        echo "Could not restore Lean. The previous install is at $lean_stage/previous." >&2
+        rm -rf "$TMP"
+        return 1
+      fi
+    fi
+    rm -rf "$lean_stage"
+  fi
+  rm -rf "$TMP"
 }
 
 # Download one release asset into $TMP and check it against SHA256SUMS.

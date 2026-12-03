@@ -12,6 +12,15 @@
 
 use std::time::{Duration, Instant};
 
+/// Parse a nonnegative, finite duration representable by `Duration`.
+pub fn parse_seconds(value: &str) -> Result<Duration, &'static str> {
+    value
+        .parse::<f64>()
+        .ok()
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+        .ok_or("expected a finite, nonnegative duration in seconds")
+}
+
 /// Why a job stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stopped {
@@ -55,12 +64,10 @@ pub struct Budget {
 impl Budget {
     /// A budget from the command line's two options.
     ///
-    /// The clock starts here rather than at the first item, so the time spent
-    /// loading and analyzing counts against it: a caller who said "two
-    /// seconds" meant two seconds, not two seconds of the last phase.
-    pub fn new(seconds: Option<f64>, items: Option<usize>) -> Budget {
+    /// The clock starts after analysis, before the listing begins.
+    pub fn new(limit: Option<Duration>, items: Option<usize>) -> Budget {
         Budget {
-            limit: seconds.map(Duration::from_secs_f64),
+            limit,
             items,
             started: Some(Instant::now()),
             taken: 0,
@@ -144,7 +151,7 @@ mod tests {
 
     #[test]
     fn a_time_budget_stops_once_it_is_spent() {
-        let mut b = Budget::new(Some(0.0), None);
+        let mut b = Budget::new(Some(Duration::ZERO), None);
         assert_eq!(b.take(), Stopped::OutOfTime);
     }
 
@@ -152,7 +159,7 @@ mod tests {
     fn the_item_limit_is_checked_before_the_clock() {
         // Both exhausted: the item count is the more useful thing to report,
         // because it is the one the caller can reason about.
-        let mut b = Budget::new(Some(0.0), Some(0));
+        let mut b = Budget::new(Some(Duration::ZERO), Some(0));
         assert_eq!(b.take(), Stopped::OutOfItems);
     }
 }

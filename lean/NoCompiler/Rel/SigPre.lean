@@ -1,5 +1,5 @@
 import NoCompiler.Rel.Main
-import NoCompiler.Typed.Sem
+import NoCompiler.Typed.SigCompare
 
 /-
 The certificate's entry facts from a function's typed signature.
@@ -327,8 +327,7 @@ theorem sigPre2_sound {T : TokEnv} {ι ι' : Val} {F F' : TokFp} {s : State} {σ
     stack is not larger, and its constraint follows from the left one's. (`Sig.Pre` does not
     read the pc, so this holds at the right entry as well.) -/
 def sigWeaker (σL σR : Sig) : Bool :=
-  σR.inRegs.all (σL.inRegs.contains ·) && σR.entryCaps == σL.entryCaps &&
-    decide (σR.stack ≤ σL.stack) && Query.decide ⟨[σL.pre], σR.pre⟩
+  σL.entryWeaker σR
 
 theorem stackRegion_mono {s : State} {n m : Nat} (h : n ≤ m) (hm : m ≤ (s.reg Reg.sp).toNat)
     {x : Word} (hx : (Spec.stackRegion s n).mem x) : (Spec.stackRegion s m).mem x := by
@@ -343,7 +342,7 @@ theorem stackRegion_mono {s : State} {n m : Nat} (h : n ≤ m) (hm : m ≤ (s.re
 
 theorem sigWeaker_sound {T : TokEnv} {ι : Val} {F : TokFp} {s : State} {σL σR : Sig}
     (h : sigWeaker σL σR = true) (hp : σL.Pre T ι F s) (pc : Word) : σR.Pre T ι F (s.setPc pc) := by
-  simp only [sigWeaker, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  simp only [sigWeaker, Typed.Sig.entryWeaker, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, decide_eq_true_eq] at h
   obtain ⟨⟨⟨hr, hc⟩, hs⟩, hq⟩ := h
   obtain ⟨p1, p2, p3, p4, p5, p6⟩ := hp
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩

@@ -395,7 +395,7 @@ pub fn disas(
     limits: Limits<'_>,
 ) -> R {
     let (mut budget, progress, comments) = (limits.budget, limits.progress, limits.comments);
-    let mut chosen: Vec<&nocompiler_analysis::Function> = if target == "all" {
+    let chosen: Vec<&nocompiler_analysis::Function> = if target == "all" {
         p.functions_by_address().collect()
     } else {
         let Some(a) = addr::resolve(p, target) else {
@@ -415,26 +415,20 @@ pub fn disas(
     }
 
     let wanted = chosen.len();
-    if !budget.unlimited() {
-        let mut allowed = Vec::with_capacity(chosen.len());
-        let mut why = Stopped::Finished;
-        for f in chosen {
-            why = budget.take();
-            if !why.complete() {
-                break;
-            }
-            allowed.push(f);
-        }
-        crate::budget::report(&budget, why, allowed.len(), wanted, "function(s)");
-        chosen = allowed;
-    }
-
-    if as_json {
-        return json::emit(w, &json::disas(p, &chosen));
-    }
-
-    let mut bar = Progress::new("disassembled", chosen.len(), progress && !as_json);
+    let mut why = Stopped::Finished;
+    let mut done = 0;
+    let mut items = Vec::new();
+    let mut bar = Progress::new("disassembled", wanted, progress && !as_json);
     for (n, f) in chosen.iter().enumerate() {
+        why = budget.take();
+        if !why.complete() {
+            break;
+        }
+        done += 1;
+        if as_json {
+            items.push(json::disas_item(p, f));
+            continue;
+        }
         bar.step();
         if n > 0 {
             outln!(w);
@@ -484,6 +478,11 @@ pub fn disas(
             );
         }
     }
+    bar.finish();
+    if as_json {
+        return json::emit(w, &json::disas(items).with_truncation(why, wanted));
+    }
+    crate::budget::report(&budget, why, done, wanted, "function(s)");
     Ok(exit::OK)
 }
 
@@ -680,7 +679,7 @@ pub fn decompile(w: &mut Out, p: &Program, target: &str, as_json: bool, limits: 
             .iter()
             .map(|d| (p.function(d.addr).unwrap_or(chosen[0]), d))
             .collect();
-        return json::emit(w, &json::decompiled(items));
+        return json::emit(w, &json::decompiled(items).with_truncation(why, wanted));
     }
 
     if !unit.declarations.is_empty() {

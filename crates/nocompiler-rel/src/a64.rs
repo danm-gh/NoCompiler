@@ -11,6 +11,7 @@
 //!
 //! Nothing here is trusted: the verdict is a Lean theorem whose axioms are checked.
 
+use nocompiler_typed::prove::Evidence;
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
@@ -196,7 +197,6 @@ fn prove_cert(
              (A64.Rel.obsOf cert) := A64.Rel.check_sound rel_ok\n"
         );
     }
-    thms += "#print axioms partial_equiv\n";
     if typed(l, r) {
         let dec = if o.kernel {
             "decide +kernel"
@@ -225,7 +225,6 @@ theorem total_equiv (T : Typed.TokEnv) (s : Arm64.State) (a b : Typed.Val × Typ
       (A64.Rel.obsOf cert).Eq s sL sR) :=
   A64.Rel.equiv_of_sig (A64.Fn.check_sound fnL codeL T chkL) (A64.Fn.check_sound fnR codeR T chkR)
     partial_equiv pre_ok outs_ok s a b heL hpL hmL heR hpR hmR hkL hkR
-#print axioms total_equiv
 "
         );
         if weaker {
@@ -246,32 +245,37 @@ theorem total_equiv_left (T : Typed.TokEnv) (s : Arm64.State) (a : Typed.Val × 
       (A64.Rel.obsOf cert).Eq s sL sR) :=
   A64.Rel.equiv_of_sig_left (A64.Fn.check_sound fnL codeL T chkL) (A64.Fn.check_sound fnR codeR T chkR)
     partial_equiv pre_ok outs_ok weaker_ok s a heL hpL hmL heR hkL hkR
-#print axioms total_equiv_left
 "
             );
         }
     }
+    let theorem = if !typed(l, r) {
+        crate::prove::PARTIAL_EQUIV
+    } else if weaker {
+        crate::prove::TOTAL_EQUIV_LEFT
+    } else {
+        crate::prove::TOTAL_EQUIV
+    };
+    let module = format!("{}{thms}\nend RelCheck\n", header(l, r));
     let f2 = tmp.join("Stage2.lean");
-    std::fs::write(&f2, format!("{}{thms}\nend RelCheck\n", header(l, r)))
-        .map_err(|e| e.to_string())?;
+    let evidence = Evidence {
+        theorem,
+        policy: crate::prove::relational_policy(o.kernel),
+    };
+    std::fs::write(&f2, evidence.module(&module)).map_err(|e| e.to_string())?;
     let lr = crate::prove::run_lean(&f2, !o.kernel, None);
     res.insert("kernel_seconds".into(), json!(lr.secs));
     let errs = crate::prove::errors(&lr.out);
-    let axs = crate::prove::axioms(&lr.out);
+    let axs = evidence.report(&lr).filter(|a| !a.is_empty());
     res.insert(
         "mode".into(),
         json!(if o.kernel { "kernel" } else { "native" }),
     );
-    // the union of the theorems' axioms (`#print axioms` of the module)
     let mut ax_list = axs.clone().unwrap_or_default();
     ax_list.sort();
     ax_list.dedup();
     res.insert("axioms".into(), json!(ax_list));
-    let good = lr.rc == 0
-        && errs.is_empty()
-        && axs.as_ref().is_some_and(|a| {
-            !a.is_empty() && crate::prove::bad_axioms(a, !o.kernel, &["native_decide"]).is_empty()
-        });
+    let good = evidence.accepts(&lr, axs.as_deref()) && errs.is_empty();
     res.insert(
         "proof".into(),
         json!(if !good {
@@ -386,17 +390,21 @@ theorem dag_ok : A64.Rel.Dag.dagCheckA codeL DL eL codeR DR eR C = true := by {d
     same place with the same results, callee-saved registers and memory outside the zone. -/
 theorem partial_equiv : A64.Rel.PartialEquiv codeL DL eL codeR DR eR (A64.Rel.Dag.RegionsOk C.regions)
     ⟨C.outs, C.zone⟩ := A64.Rel.Dag.dagA_sound dag_ok
-#print axioms partial_equiv
 end RelCheck
 ",
         header(l, r)
     );
     let f2 = tmp.join("Stage2.lean");
-    std::fs::write(&f2, stage2).map_err(|e| e.to_string())?;
+    let theorem = crate::prove::PARTIAL_EQUIV;
+    let evidence = Evidence {
+        theorem,
+        policy: crate::prove::relational_policy(o.kernel),
+    };
+    std::fs::write(&f2, evidence.module(&stage2)).map_err(|e| e.to_string())?;
     let lr = crate::prove::run_lean(&f2, !o.kernel, None);
     res.insert("kernel_seconds".into(), json!(lr.secs));
     let errs = crate::prove::errors(&lr.out);
-    let axs = crate::prove::axioms(&lr.out);
+    let axs = evidence.report(&lr).filter(|a| !a.is_empty());
     let mut ax_list = axs.clone().unwrap_or_default();
     ax_list.sort();
     ax_list.dedup();
@@ -409,11 +417,7 @@ end RelCheck
     res.insert("regions".into(), json!(regs));
     res.insert("zone".into(), json!(zone));
     res.insert("module".into(), json!(f2.to_string_lossy()));
-    let good = lr.rc == 0
-        && errs.is_empty()
-        && axs.as_ref().is_some_and(|a| {
-            !a.is_empty() && crate::prove::bad_axioms(a, !o.kernel, &["native_decide"]).is_empty()
-        });
+    let good = evidence.accepts(&lr, axs.as_deref()) && errs.is_empty();
     res.insert(
         "proof".into(),
         json!(if good { "partial" } else { "failed" }),
@@ -552,15 +556,7 @@ end RelCheck
     let lr = crate::prove::run_lean(&f1, true, None);
     res.insert("infer_seconds".into(), json!(lr.secs));
     let Some(verdict) = crate::prove::rel_line(&lr.out, "verdict") else {
-        let err = lr
-            .out
-            .lines()
-            .find(|x| x.contains("error"))
-            .map(String::from)
-            .unwrap_or_else(|| {
-                let n = lr.out.len();
-                lr.out[n.saturating_sub(2000)..].to_string()
-            });
+        let err = crate::prove::lean_diagnostic(&lr.out);
         res.insert("verdict".into(), json!("lean-error"));
         res.insert("error".into(), json!(err));
         return Ok(2);

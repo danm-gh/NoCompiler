@@ -147,6 +147,12 @@ fn round_trip(isa: &str) {
         "{}",
         text(&out)
     );
+    let result = c.verify("skel.s", &skel, &["--json"]);
+    assert_eq!(result.status.code(), Some(0));
+    let json: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(json["status"], "matches");
+    assert_eq!(json["target"], isa);
+    assert!(json["differences"].as_array().unwrap().is_empty());
     // -o and the default --function (the first .globl)
     let (obj, s2) = (c.obj(), c.path("skel2.s"));
     assert_eq!(
@@ -157,7 +163,7 @@ fn round_trip(isa: &str) {
     );
     assert_eq!(std::fs::read_to_string(&s2).unwrap(), skel);
     assert_eq!(c.verify("skel2.s", &skel, &[]).status.code(), Some(0));
-    // a wrong --target is a usage error
+    // A valid target flag paired with a different object machine is invalid input.
     let other = if isa == "riscv64" {
         "aarch64"
     } else {
@@ -172,7 +178,7 @@ fn round_trip(isa: &str) {
         "--target",
         other,
     ]);
-    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out));
     // annotate: header and a block after the function's label
     let spec = "# header comment\n#: fn f [p, n]\n\n[at f]\n#: a note\n";
     std::fs::write(c.dir.join("f.ann"), spec).unwrap();
@@ -232,7 +238,29 @@ fn negatives(isa: &str, edit_from: &str, edit_to: &str, call: &str) {
     let line = line_with(&skel, edit_from);
     let edited = skel.replacen(line, &line.replacen(edit_from, edit_to, 1), 1);
     check("edited.s", edited.clone(), "text-bytes");
-    check("edited.s", edited, "text-skeleton");
+    check("edited.s", edited.clone(), "text-skeleton");
+    let result = c.verify("edited.s", &edited, &["--json"]);
+    assert_eq!(result.status.code(), Some(1));
+    let json: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(json["status"], "differs");
+    assert!(
+        json["differences"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["rule"] == "text-bytes")
+    );
+    let oversized = skel.replacen(
+        &format!("{} 0: ", c.comment),
+        &format!("{} ffffffffffffffff: ", c.comment),
+        1,
+    );
+    assert_eq!(
+        c.verify("oversized.s", &oversized, &["--json"])
+            .status
+            .code(),
+        Some(1)
+    );
     // a call to another symbol: a wrong relocation
     let line = line_with(&skel, call);
     let wrong = skel.replacen(line, &line.replacen("helper", "other", 1), 1);

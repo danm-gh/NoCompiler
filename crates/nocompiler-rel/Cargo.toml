@@ -9,9 +9,12 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+clap = { workspace = true }
+tempfile = "3"
 nocompiler-rv = { workspace = true }
 nocompiler-typed = { workspace = true }
 serde_json = { workspace = true }
+sha2 = "0.10"
 
 [[bin]]
 name = "nocompiler-rel"

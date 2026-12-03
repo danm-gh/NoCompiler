@@ -12,67 +12,22 @@ namespace NoCompiler.Rel.DagN
 open NoCompiler NoCompiler.Rel
 open NoCompiler.Rel.Dag (sumT DSide inRegion RegionsOk isRet regionOf eval_const eval_atom
   eval_add eval_scale eval_sub eval_isConst memOf DRep DSide.get_set DSide.set_stores DRep.set
-  regionOf_spec shift_diff base_diff base_diff' toNat_add_ofNat lin_one writeLE_congr stack_diff)
+  writeLE_congr stack_diff)
 
 set_option linter.unusedSectionVars false
 
 local notation "L" => NoCompiler.Rel.Dag.Lin
 
 theorem baseOf_evalP (s0 : State) {T F : Tab} {B : Inputs} (hw : wfTabN F B = true) (hT : Prefix T F)
-    {a : L} {r : Nat} {k : Word} (h : baseOf T a = some (r, k)) : a.eval (vals s0 F) = regN s0 r + k := by
-  unfold baseOf at h
-  split at h
-  · rename_i i k' ht
-    split at h
-    · rename_i hk
-      split at h
-      · rename_i e he
-        cases h
-        simp only [Dag.Lin.eval, ht, sumT, hk]
-        rw [vals_spec s0 hw (hT _ _ he)]
-        simp [Atom.eval, BitVec.add_comm]
-      · cases h
-    · cases h
-  · cases h
+    {a : L} {r : Nat} {k : Word} (h : baseOf T a = some (r, k)) :
+    a.eval (vals s0 F) = regN s0 r + k :=
+  Dag.baseOfWith_eval (entryAt_eval s0 hw hT) h
 
 theorem misses_spec (s0 : State) {T F : Tab} {B : Inputs} (hw : wfTabN F B = true) (hT : Prefix T F)
     {R : List NoCompiler.Rel.Dag.Region} (hR : RegionsOk R s0) {a b : L} {n w : Nat} (hn : n ≤ 8)
     (h : misses T R a n b w = true) :
-    ∀ i < n, w ≤ (a.eval (vals s0 F) + BitVec.ofNat 64 i - b.eval (vals s0 F)).toNat := by
-  intro i hi
-  have hi64 : i < 2 ^ 64 := by omega
-  unfold misses at h
-  rcases Bool.or_eq_true_iff.1 h with h | h
-  · simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range,
-      decide_eq_true_eq] at h
-    obtain ⟨ht, hall⟩ := h
-    simp only [Dag.Lin.eval, ht]
-    rw [shift_diff, toNat_add_ofNat _ hi64]
-    exact hall i hi
-  · split at h
-    · rename_i ra ka rb kb hA hB
-      split at h
-      · rename_i i' j' hi' hj'
-        simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h
-        obtain ⟨hne, hwr⟩ := h
-        obtain ⟨hi1, hr1, hk1⟩ := regionOf_spec hi'
-        obtain ⟨hj1, hr2, hk2⟩ := regionOf_spec hj'
-        rw [NoCompiler.Rel.Dag.wrOf_eq hi1, NoCompiler.Rel.Dag.wrOf_eq hj1] at hwr
-        have ea := baseOf_evalP s0 hw hT hA
-        have eb := baseOf_evalP s0 hw hT hB
-        apply Nat.le_of_not_lt
-        intro hlt
-        apply hR i' j' hi1 hj1 hne hwr (a.eval (vals s0 F) + BitVec.ofNat 64 i)
-        · unfold inRegion
-          rw [ea, hr1, base_diff, toNat_add_ofNat _ hi64]
-          have := (ka - R[i'].2.1).isLt
-          omega
-        · unfold inRegion
-          rw [hr2, base_diff' _ _ kb, ← eb, BitVec.toNat_add]
-          have := (kb - R[j'].2.1).isLt
-          omega
-      · cases h
-    · cases h
+    ∀ i < n, w ≤ (a.eval (vals s0 F) + BitVec.ofNat 64 i - b.eval (vals s0 F)).toNat :=
+  Dag.missesWith_spec (entryAt_eval s0 hw hT) hR hn h
 
 theorem dLoad_spec (s0 : State) {F : Tab} {B : Inputs} (hw : wfTabN F B = true) {R : List NoCompiler.Rel.Dag.Region}
     (hR : RegionsOk R s0) (op : LdOp) (a : L) :

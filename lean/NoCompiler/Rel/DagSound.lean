@@ -244,10 +244,11 @@ def memOf (v : Nat → Word) : List (Lin × Nat × Lin) → Mem → Mem
 
 theorem lin_one (c x : Word) : c + (1 * x + 0) = x + c := by bv_omega
 
-theorem baseOf_eval (s0 : State) {T F : Array Atom} (hw : wfTab F = true) (hT : Prefix T F)
-    {a : Lin} {r : Nat} {k : Word} (h : baseOf T a = some (r, k)) :
-    a.eval (vals s0 F) = regN s0 r + k := by
-  unfold baseOf at h
+theorem baseOfWith_eval {lookup : Nat → Option Nat} {v entry : Nat → Word}
+    (hEntry : ∀ i r, lookup i = some r → v i = entry r)
+    {a : Lin} {r : Nat} {k : Word} (h : baseOfWith lookup a = some (r, k)) :
+    a.eval v = entry r + k := by
+  unfold baseOfWith at h
   split at h
   next i k1 hat =>
     split at h
@@ -255,13 +256,25 @@ theorem baseOf_eval (s0 : State) {T F : Array Atom} (hw : wfTab F = true) (hT : 
       split at h
       next r' he =>
         cases h
-        have hv := vals_spec s0 hw (hT _ _ he)
-        simp only [Atom.eval] at hv
         simp only [Lin.eval, hat, sumT, hk]
-        rw [hv, lin_one]
+        rw [hEntry _ _ he, lin_one]
       next => cases h
     next => cases h
   next => cases h
+
+theorem entryAt_eval (s0 : State) {T F : Array Atom} (hw : wfTab F = true) (hT : Prefix T F)
+    (i r : Nat) (h : entryAt T i = some r) : vals s0 F i = regN s0 r := by
+  cases he : T[i]? with
+  | none => simp [entryAt, he] at h
+  | some atom =>
+    cases atom <;> simp [entryAt, he] at h
+    subst r
+    exact vals_spec s0 hw (hT _ _ he)
+
+theorem baseOf_eval (s0 : State) {T F : Array Atom} (hw : wfTab F = true) (hT : Prefix T F)
+    {a : Lin} {r : Nat} {k : Word} (h : baseOf T a = some (r, k)) :
+    a.eval (vals s0 F) = regN s0 r + k :=
+  baseOfWith_eval (entryAt_eval s0 hw hT) h
 
 theorem regionOf_spec {R : List Region} {r : Nat} {k : Word} {n i : Nat}
     (h : regionOf R r k n = some i) :
@@ -281,13 +294,21 @@ theorem toNat_add_ofNat (d : Word) {i : Nat} (hi : i < 2 ^ 64) :
     (d + BitVec.ofNat 64 i).toNat = (d.toNat + i) % 2 ^ 64 := by
   rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := i) hi]
 
-theorem misses_spec (s0 : State) {T F : Array Atom} (hw : wfTab F = true) (hT : Prefix T F)
-    {R : List Region} (hR : RegionsOk R s0) {a b : Lin} {n w : Nat} (hn : n ≤ 8)
-    (h : misses T R a n b w = true) :
-    ∀ i < n, w ≤ (a.eval (vals s0 F) + BitVec.ofNat 64 i - b.eval (vals s0 F)).toNat := by
+/-- Membership in a declared region, using only the entry register values. -/
+def inRegionWith (entry : Nat → Word) (g : Region) (x : Word) : Prop :=
+  (x - (entry g.1 + g.2.1)).toNat < g.2.2.1
+
+/-- A successful non-overlap check excludes every byte of the first range from the second. -/
+theorem missesWith_spec {lookup : Nat → Option Nat} {v entry : Nat → Word}
+    (hEntry : ∀ i r, lookup i = some r → v i = entry r) {R : List Region}
+    (hR : ∀ i j (hi : i < R.length) (hj : j < R.length), i ≠ j →
+      (R[i].2.2.2 || R[j].2.2.2) = true →
+      ∀ x, inRegionWith entry R[i] x → ¬ inRegionWith entry R[j] x)
+    {a b : Lin} {n w : Nat} (hn : n ≤ 8) (h : missesWith lookup R a n b w = true) :
+    ∀ i < n, w ≤ (a.eval v + BitVec.ofNat 64 i - b.eval v).toNat := by
   intro i hi
   have hi64 : i < 2 ^ 64 := by omega
-  unfold misses at h
+  unfold missesWith at h
   rcases Bool.or_eq_true_iff.1 h with h | h
   · simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range,
       decide_eq_true_eq] at h
@@ -304,21 +325,27 @@ theorem misses_spec (s0 : State) {T F : Array Atom} (hw : wfTab F = true) (hT : 
         obtain ⟨hi1, hr1, hk1⟩ := regionOf_spec hi'
         obtain ⟨hj1, hr2, hk2⟩ := regionOf_spec hj'
         rw [NoCompiler.Rel.Dag.wrOf_eq hi1, NoCompiler.Rel.Dag.wrOf_eq hj1] at hwr
-        have ea := baseOf_eval s0 hw hT hA
-        have eb := baseOf_eval s0 hw hT hB
+        have ea := baseOfWith_eval hEntry hA
+        have eb := baseOfWith_eval hEntry hB
         apply Nat.le_of_not_lt
         intro hlt
-        apply hR i' j' hi1 hj1 hne hwr (a.eval (vals s0 F) + BitVec.ofNat 64 i)
-        · unfold inRegion
+        apply hR i' j' hi1 hj1 hne hwr (a.eval v + BitVec.ofNat 64 i)
+        · unfold inRegionWith
           rw [ea, hr1, base_diff, toNat_add_ofNat _ hi64]
           have := (ka - R[i'].2.1).isLt
           omega
-        · unfold inRegion
+        · unfold inRegionWith
           rw [hr2, base_diff' _ _ kb, ← eb, BitVec.toNat_add]
           have := (kb - R[j'].2.1).isLt
           omega
       · cases h
     · cases h
+
+theorem misses_spec (s0 : State) {T F : Array Atom} (hw : wfTab F = true) (hT : Prefix T F)
+    {R : List Region} (hR : RegionsOk R s0) {a b : Lin} {n w : Nat} (hn : n ≤ 8)
+    (h : misses T R a n b w = true) :
+    ∀ i < n, w ≤ (a.eval (vals s0 F) + BitVec.ofNat 64 i - b.eval (vals s0 F)).toNat :=
+  missesWith_spec (entryAt_eval s0 hw hT) hR hn h
 
 theorem dLoad_spec (s0 : State) {F : Array Atom} (hw : wfTab F = true) {R : List Region}
     (hR : RegionsOk R s0) (op : LdOp) (a : Lin) :

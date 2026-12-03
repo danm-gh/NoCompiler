@@ -137,7 +137,7 @@ theorem sumN_le (v : Nat → Word) (T : Tab) (hb : ∀ i, (v i).toNat ≤ bndAt 
 
 theorem linBound_spec (v : Nat → Word) (T : Tab) (hb : ∀ i, (v i).toNat ≤ bndAt T i) (l : L) :
     (l.eval v).toNat ≤ linBound T l := by
-  unfold linBound
+  unfold linBound Dag.Lin.upperBound
   dsimp only
   split
   · rename_i hs
@@ -173,22 +173,21 @@ theorem mulhUU_toNat (x y : Word) : (mulhUU x y).toNat = x.toNat * y.toNat / 2 ^
   apply Nat.div_lt_of_lt_mul
   rw [← Nat.pow_add]; exact hp
 
-theorem baseOf_eval (s0 : State) {T : Tab} {B : Inputs} (hw : wfTabN T B = true) {a : L} {r : Nat} {k : Word}
-    (h : baseOf T a = some (r, k)) : a.eval (vals s0 T) = regN s0 r + k := by
-  unfold baseOf at h
-  split at h
-  · rename_i i k' ht
-    split at h
-    · rename_i hk
-      split at h
-      · rename_i e he
-        cases h
-        simp only [Dag.Lin.eval, ht, sumT, hk]
-        rw [vals_spec s0 hw he]
-        simp [Atom.eval, BitVec.add_comm]
-      · cases h
-    · cases h
-  · cases h
+theorem entryAt_eval (s0 : State) {T F : Tab} {B : Inputs} (hw : wfTabN F B = true)
+    (hT : Prefix T F) (i r : Nat) (h : entryAt T i = some r) :
+    vals s0 F i = regN s0 r := by
+  cases he : T[i]? with
+  | none => simp [entryAt, he] at h
+  | some p =>
+    obtain ⟨atom, bound⟩ := p
+    cases atom <;> simp [entryAt, he] at h
+    subst r
+    exact vals_spec s0 hw (hT _ _ he)
+
+theorem baseOf_eval (s0 : State) {T : Tab} {B : Inputs} (hw : wfTabN T B = true)
+    {a : L} {r : Nat} {k : Word} (h : baseOf T a = some (r, k)) :
+    a.eval (vals s0 T) = regN s0 r + k :=
+  Dag.baseOfWith_eval (entryAt_eval s0 hw (Prefix.refl T)) h
 
 theorem inputBound_spec {B : Inputs} {s : State} (hB : InputsOk B s) (r : Nat) (k : Word) :
     (loadVal .ld s.mem (regN s r + k)).toNat ≤ inputBound B r k := by

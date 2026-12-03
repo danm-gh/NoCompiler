@@ -166,7 +166,7 @@ theorem sumT_toNat_le (v : Nat → Word) (B : Array Nat) :
 
 theorem linUb_sound {v : Nat → Word} {B : Array Nat} (x : Lin) (h : BndOn v B x.refs) :
     (x.eval v).toNat ≤ linUb B x := by
-  unfold linUb
+  unfold linUb NoCompiler.Rel.Dag.Lin.upperBound
   simp only
   split
   · rename_i hs
@@ -519,33 +519,25 @@ theorem dCarry_spec (ds : DS) (x y : Lin) :
 
 /-! ## Memory -/
 
+theorem entryAt_eval {T : Array Atom} (hT : Prefix T F) (i r : Nat)
+    (h : entryAt T i = some r) : avals e m F i = e r := by
+  cases he : T[i]? with
+  | none => simp [entryAt, he] at h
+  | some atom =>
+    cases atom <;> simp [entryAt, he] at h
+    subst r
+    exact avals_spec e m hw (hT _ _ he)
+
 theorem baseOf_eval {T : Array Atom} (hT : Prefix T F) {a : Lin} {r : Nat} {k : Word}
-    (h : baseOf T a = some (r, k)) : a.eval (avals e m F) = e r + k := by
-  unfold baseOf at h
-  split at h
-  next i k1 hat =>
-    split at h
-    next hk =>
-      split at h
-      next r' he =>
-        cases h
-        have hv := avals_spec e m hw (hT _ _ he)
-        simp only [aeval] at hv
-        simp only [Lin.eval, hat, sumT, hk]
-        rw [hv, NoCompiler.Rel.Dag.lin_one]
-      next => cases h
-    next => cases h
-  next => cases h
+    (h : baseOf T a = some (r, k)) : a.eval (avals e m F) = e r + k :=
+  NoCompiler.Rel.Dag.baseOfWith_eval (entryAt_eval e m hw hT) h
 
 end
 
 theorem regionOf_spec {R : List DRegion} {r : Nat} {k : Word} {n i : Nat}
     (h : regionOf R r k n = some i) :
-    ∃ hi : i < R.length, R[i].1 = r ∧ (k - R[i].2.1).toNat + n ≤ R[i].2.2.1 := by
-  unfold regionOf at h
-  obtain ⟨hi, hp, _⟩ := List.findIdx?_eq_some_iff_getElem.1 h
-  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hp
-  exact ⟨hi, hp.1, hp.2⟩
+    ∃ hi : i < R.length, R[i].1 = r ∧ (k - R[i].2.1).toNat + n ≤ R[i].2.2.1 :=
+  NoCompiler.Rel.Dag.regionOf_spec h
 
 /-- The entry registers (31 is sp) and memory of a state, the atoms' `e` and `m`. -/
 abbrev eOf (s0 : Arm64.State) : Nat → Word := (Rel.Gen.entryEnv (M := mach) s0).w
@@ -559,43 +551,8 @@ include hw hR
 theorem misses_spec {T : Array Atom} (hT : Prefix T F) {a b : Lin} {n w : Nat} (hn : n ≤ 8)
     (h : misses T R a n b w = true) :
     ∀ i < n, w ≤ (a.eval (avals (eOf s0) (mOf s0) F) + BitVec.ofNat 64 i -
-      b.eval (avals (eOf s0) (mOf s0) F)).toNat := by
-  intro i hi
-  have hi64 : i < 2 ^ 64 := by omega
-  unfold misses at h
-  rcases Bool.or_eq_true_iff.1 h with h | h
-  · simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range,
-      decide_eq_true_eq] at h
-    obtain ⟨ht, hall⟩ := h
-    simp only [Lin.eval, ht]
-    rw [NoCompiler.Rel.Dag.shift_diff, NoCompiler.Rel.Dag.toNat_add_ofNat _ hi64]
-    exact hall i hi
-  · split at h
-    · rename_i ra ka rb kb hA hB
-      split at h
-      · rename_i i' j' hi' hj'
-        simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h
-        obtain ⟨hne, hwr⟩ := h
-        obtain ⟨hi1, hr1, hk1⟩ := regionOf_spec hi'
-        obtain ⟨hj1, hr2, hk2⟩ := regionOf_spec hj'
-        rw [NoCompiler.Rel.Dag.wrOf_eq hi1, NoCompiler.Rel.Dag.wrOf_eq hj1] at hwr
-        have ea : a.eval (avals (eOf s0) (mOf s0) F) = Rel.Gen.regN (M := mach) s0 ra + ka :=
-          baseOf_eval (eOf s0) (mOf s0) hw hT hA
-        have eb : b.eval (avals (eOf s0) (mOf s0) F) = Rel.Gen.regN (M := mach) s0 rb + kb :=
-          baseOf_eval (eOf s0) (mOf s0) hw hT hB
-        apply Nat.le_of_not_lt
-        intro hlt
-        apply hR i' j' hi1 hj1 hne hwr (a.eval (avals (eOf s0) (mOf s0) F) + BitVec.ofNat 64 i)
-        · unfold inRegion
-          rw [ea, hr1, NoCompiler.Rel.Dag.base_diff, NoCompiler.Rel.Dag.toNat_add_ofNat _ hi64]
-          have := (ka - R[i'].2.1).isLt
-          omega
-        · unfold inRegion
-          rw [hr2, NoCompiler.Rel.Dag.base_diff' _ _ kb, ← eb, BitVec.toNat_add]
-          have := (kb - R[j'].2.1).isLt
-          omega
-      · cases h
-    · cases h
+      b.eval (avals (eOf s0) (mOf s0) F)).toNat :=
+  NoCompiler.Rel.Dag.missesWith_spec (entryAt_eval (eOf s0) (mOf s0) hw hT) hR hn h
 
 end
 

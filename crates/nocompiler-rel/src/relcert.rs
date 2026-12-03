@@ -1421,54 +1421,58 @@ pub fn explain_text(line: &str) -> String {
 }
 
 /// `nocompiler-rel cert to-text|to-lean FILE [--labels L.json R.json]`
-pub fn main(args: &[String]) -> std::process::ExitCode {
-    let usage = "usage: nocompiler-rel cert to-text|to-lean|explain FILE [--labels-left L.json] [--labels-right R.json]";
-    let (Some(mode), Some(file)) = (args.first(), args.get(1)) else {
-        eprintln!("{usage}");
-        return std::process::ExitCode::from(2);
-    };
-    let mut ll: Option<Labels> = None;
-    let mut lr: Option<Labels> = None;
-    let mut i = 2;
-    while i + 1 < args.len() {
-        let read = |p: &str| -> Option<Labels> {
-            let v: serde_json::Value =
-                serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()?;
-            Some(
-                v.as_object()?
-                    .iter()
-                    .filter_map(|(k, a)| Some((k.clone(), a.as_u64()?)))
-                    .collect(),
-            )
+#[derive(Clone, clap::ValueEnum)]
+enum CertMode {
+    ToText,
+    ToLean,
+    Explain,
+}
+
+#[derive(clap::Args)]
+pub struct CertArgs {
+    mode: CertMode,
+    file: String,
+    #[arg(long)]
+    labels_left: Option<String>,
+    #[arg(long)]
+    labels_right: Option<String>,
+}
+
+impl CertArgs {
+    pub fn run(self) -> std::process::ExitCode {
+        use std::process::ExitCode;
+
+        let read_labels = |path: Option<&str>| -> Result<Option<Labels>, String> {
+            path.map(|p| {
+                let bytes = std::fs::read(p).map_err(|e| format!("{p}: {e}"))?;
+                serde_json::from_slice(&bytes).map_err(|e| format!("{p}: {e}"))
+            })
+            .transpose()
         };
-        match args[i].as_str() {
-            "--labels-left" => ll = read(&args[i + 1]),
-            "--labels-right" => lr = read(&args[i + 1]),
-            _ => {}
-        }
-        i += 2;
-    }
-    let src = match std::fs::read_to_string(file) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("{file}: {e}");
-            return std::process::ExitCode::from(2);
-        }
-    };
-    let r = match mode.as_str() {
-        "to-text" => cert_to_text(&src, ll.as_ref(), lr.as_ref()),
-        "to-lean" => text_to_cert(&src, None, None, ll.as_ref(), lr.as_ref()).map(|s| s + "\n"),
-        "explain" => Ok(src.lines().map(explain_text).collect::<Vec<_>>().join("\n") + "\n"),
-        _ => Err(usage.into()),
-    };
-    match r {
-        Ok(s) => {
-            print!("{s}");
-            std::process::ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("{e}");
-            std::process::ExitCode::from(1)
+        let result = || {
+            let src =
+                std::fs::read_to_string(&self.file).map_err(|e| format!("{}: {e}", self.file))?;
+            let left = read_labels(self.labels_left.as_deref())?;
+            let right = read_labels(self.labels_right.as_deref())?;
+            match self.mode {
+                CertMode::ToText => cert_to_text(&src, left.as_ref(), right.as_ref()),
+                CertMode::ToLean => {
+                    text_to_cert(&src, None, None, left.as_ref(), right.as_ref()).map(|s| s + "\n")
+                }
+                CertMode::Explain => {
+                    Ok(src.lines().map(explain_text).collect::<Vec<_>>().join("\n") + "\n")
+                }
+            }
+        };
+        match result() {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(3)
+            }
         }
     }
 }

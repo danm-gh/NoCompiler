@@ -43,7 +43,7 @@ sum:
 	ret
 ```
 
-**AArch64 (in progress, branch `support-arm`).** The same annotations and commands check typed
+**AArch64.** The same annotations and commands check typed
 AArch64 assembly, with soundness proved against the AArch64 semantics of
 [google-deepmind/code-verification](https://github.com/google-deepmind/code-verification)
 (vendored in `lean/Arm64`): `nocompiler safe check examples/typed/a64/sum.s`,
@@ -75,7 +75,9 @@ export PATH="$PWD/target/release:$PATH"
 (cd lean && lake build NoCompiler)
 ```
 
-Lean-backed commands (`safe prove`, `equiv`, `verify`) require `clang` and `ld.lld` on `PATH`.
+Commands that assemble and link inputs, including `safe prove`, `equiv prove` and `verify`, use
+`clang` and `ld.lld`. See [verification commands and results](docs/typed/cli.md) for target support,
+result formats, and the distinction between checker acceptance and proof success.
 
 ### 1.2. CLI Examples
 
@@ -88,27 +90,27 @@ nocompiler compile --manifest-path examples/rust-typed/fixtures/word_ops/Cargo.t
     --bin word_ops --function word_ops::read_word -o out/ --prove
 
 ########## Memory Safety Verification ###################
-# NoCompiler provides two checkers for verifying the memory safety of typed RISC-V assembly.
-nocompiler safe check examples/typed/sum.s # Rust checker for memory safety verification (fast, unverified)
-nocompiler safe prove examples/typed/sum.s # Lean checker for memory safety verification (formally verified)
+# Check contracts with Rust and request a separate kernel-checked result.
+nocompiler safe check examples/typed/sum.s
+nocompiler safe prove examples/typed/sum.s
 nocompiler safe link A.s B.s
 # A compiled function as checkable text, tied to the object's bytes (docs/typed/skeleton.md)
 nocompiler safe skeleton foo.o --function foo -o foo.s    # then add #: lines (safe annotate)
 nocompiler safe verify-text foo.s foo.o
 
 ########## Functional Equivalence Verification ##########
-# NoCompiler provides a formally verified relational checker for
-# verifying the functional equivalence of machine-code implementations,
-# enabling AI-driven binary optimization.
+# Request a Lean equivalence proof for two functions.
+nocompiler equiv prove examples/rel/sum.s examples/rel/sum_endptr.s --prove --kernel
+# Request an RV64 replacement proof under the original typed contract.
 nocompiler verify examples/rel/sum.s examples/rel/sum_endptr.s
 
 ########## Binary Analysis Toolkit  #####################
 # NoCompiler also provides a binary analysis toolkit supporting ELF,
 # PE/COFF, and Mach-O binaries, with disassembly, decompilation,
 # function and CFG recovery, IR lifting, and binary differencing.
-nocompiler funcs /bin/ls
-nocompiler decompile <binary> <symbol|address|all>
-nocompiler diff /bin/true /bin/false
+nocompiler analyze funcs /bin/ls
+nocompiler analyze decompile <binary> <symbol|address|all>
+nocompiler analyze diff /bin/true /bin/false
 ```
 
 ## 2. Benchmarks

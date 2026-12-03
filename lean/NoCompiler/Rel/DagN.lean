@@ -31,7 +31,7 @@ Sound by `dagN_sound` (Rel/DagNSound.lean).
 -/
 namespace NoCompiler.Rel.DagN
 open NoCompiler NoCompiler.Rel
-open NoCompiler.Rel.Dag (sumT insT Region DSide inRegion RegionsOk isRet regionOf)
+open NoCompiler.Rel.Dag (sumT insT Region DSide inRegion RegionsOk isRet)
 
 def TOP : Nat := 2 ^ 64 - 1
 
@@ -88,19 +88,16 @@ def bndAt (T : Tab) (i : Nat) : Nat := (T[i]?.map (·.2)).getD TOP
 
 /-- A bound of a linear form from its atoms' bounds: the sum, if it does not wrap. -/
 def linBound (T : Tab) (l : NoCompiler.Rel.Dag.Lin) : Nat :=
-  let s := l.c.toNat + (l.t.map fun p => p.2.toNat * bndAt T p.1).sum
-  if s < 2 ^ 64 then s else TOP
+  l.upperBound (bndAt T)
+
+def entryAt (T : Tab) (i : Nat) : Option Nat :=
+  match T[i]? with
+  | some (.entry r, _) => some r
+  | _ => none
 
 /-- The address `a` as `entry r + k`: the register and `k`. -/
 def baseOf (T : Tab) (a : NoCompiler.Rel.Dag.Lin) : Option (Nat × Word) :=
-  match a.t with
-  | [(i, k)] =>
-    if k = 1 then
-      match T[i]? with
-      | some (.entry r, _) => some (r, a.c)
-      | _ => none
-    else none
-  | _ => none
+  Dag.baseOfWith (entryAt T) a
 
 /-- Input bounds: the 8-byte word at `entry r + k` is at most `m`. -/
 abbrev Inputs := List (Nat × Word × Nat)
@@ -485,13 +482,7 @@ end
 /-! ## Memory -/
 
 def misses (T : Tab) (R : List NoCompiler.Rel.Dag.Region) (a : NoCompiler.Rel.Dag.Lin) (n : Nat) (b : NoCompiler.Rel.Dag.Lin) (w : Nat) : Bool :=
-  (a.t == b.t && (List.range n).all fun i => decide (w ≤ ((a.c - b.c).toNat + i) % 2 ^ 64)) ||
-    match baseOf T a, baseOf T b with
-    | some (ra, ka), some (rb, kb) =>
-      match regionOf R ra ka n, regionOf R rb kb w with
-      | some i, some j => i != j && (NoCompiler.Rel.Dag.wrOf R i || NoCompiler.Rel.Dag.wrOf R j)
-      | _, _ => false
-    | _, _ => false
+  Dag.missesWith (entryAt T) R a n b w
 
 def dLoad (B : Inputs) (ds : DS) (R : List NoCompiler.Rel.Dag.Region) (op : LdOp) (a : NoCompiler.Rel.Dag.Lin) : List (NoCompiler.Rel.Dag.Lin × Nat × NoCompiler.Rel.Dag.Lin) → Option (DS × NoCompiler.Rel.Dag.Lin)
   | [] => some (mkAtom B ds (.init op a))

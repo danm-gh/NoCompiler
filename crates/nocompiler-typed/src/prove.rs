@@ -2,8 +2,8 @@
 //! with the repository's Lean checker, and read the axioms its theorem depends on. The ledger
 //! records `proved` only when this succeeds with the standard axioms (ledger.rs `Proof`).
 
+use crate::lean_runtime::{self, Limits, Mode, Run};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// The Lean project to check proofs with when no `--lean-dir` names one. First match wins:
 ///
@@ -64,36 +64,128 @@ fn resolve_lean_dir(
 /// a user axiom, `Lean.ofReduceBool` from `native_decide`) means not proved.
 pub const STANDARD_AXIOMS: [&str; 3] = ["propext", "Classical.choice", "Quot.sound"];
 
-/// Run `lake env lean` in `lean_dir` on `module_text` followed by `#print axioms theorem`;
-/// the theorem's axioms, or why it failed.
-pub fn run_lean(lean_dir: &Path, module_text: &str, theorem: &str) -> Result<Vec<String>, String> {
-    let file = std::env::temp_dir().join(format!("nocompiler-prove-{}.lean", std::process::id()));
-    std::fs::write(&file, format!("{module_text}\n#print axioms {theorem}\n"))
-        .map_err(|e| format!("{}: {e}", file.display()))?;
-    let out = Command::new("lake")
-        .args(["env", "lean"])
-        .arg(&file)
-        .current_dir(lean_dir)
-        .output()
-        .map_err(|e| format!("lake: {e}"))?;
-    let _ = std::fs::remove_file(&file);
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    if !out.status.success() || text.lines().any(|l| l.contains(": error")) {
-        let first = text
-            .lines()
-            .chain(String::from_utf8_lossy(&out.stderr).lines())
-            .find(|l| l.contains("error"))
-            .unwrap_or("lean failed")
-            .to_string();
-        return Err(first);
-    }
-    // the named theorem's line: a module may print the axioms of other theorems too
-    let mine: String = text
+const AXIOM_REPORT: &str = "NOCOMPILER_AXIOMS ";
+
+/// Ask Lean for the transitive axioms of a fully qualified theorem.
+pub fn axiom_command(theorem: &str) -> String {
+    format!(
+        r#"
+run_cmd do
+  let name := `{theorem}
+  let .thmInfo _ ← Lean.getConstInfo name
+    | throwError "expected a theorem: {{name}}"
+  let axioms ← Lean.collectAxioms name
+  let report := Lean.Json.mkObj [("theorem", Lean.toJson name.toString),
+    ("axioms", Lean.toJson (axioms.map Lean.Name.toString))]
+  IO.println ("{AXIOM_REPORT}" ++ report.compress)
+"#
+    )
+}
+
+/// Read exactly one report for the requested theorem.
+pub fn reported_axioms(text: &str, theorem: &str) -> Option<Vec<String>> {
+    let mut reports = text
         .lines()
-        .filter(|l| l.contains(&format!("'{theorem}'")))
-        .collect::<Vec<_>>()
-        .join("\n");
-    parse_axioms(&mine).ok_or_else(|| format!("no `#print axioms {theorem}` output"))
+        .filter_map(|line| line.strip_prefix(AXIOM_REPORT));
+    let record: serde_json::Value = serde_json::from_str(reports.next()?).ok()?;
+    if reports.next().is_some() || record["theorem"].as_str()? != theorem {
+        return None;
+    }
+    serde_json::from_value(record["axioms"].clone()).ok()
+}
+
+#[derive(Clone, Copy)]
+pub enum AxiomPolicy<'a> {
+    Kernel,
+    Native(&'a [&'a str]),
+}
+
+impl AxiomPolicy<'_> {
+    pub fn unexpected(self, axioms: &[String]) -> Vec<String> {
+        axioms
+            .iter()
+            .filter(|name| {
+                let name = name.as_str();
+                if STANDARD_AXIOMS.contains(&name) {
+                    return false;
+                }
+                let Self::Native(kinds) = self else {
+                    return true;
+                };
+                !matches!(name, "Lean.ofReduceBool" | "Lean.trustCompiler")
+                    && !kinds.iter().any(|kind| native_axiom(name, kind))
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub fn accepts(self, axioms: &[String]) -> bool {
+        self.unexpected(axioms).is_empty()
+    }
+}
+
+fn native_axiom(name: &str, kind: &str) -> bool {
+    name.split_once(&format!("._native.{kind}.ax_"))
+        .is_some_and(|(prefix, suffix)| {
+            !prefix.is_empty()
+                && prefix
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || "_.'".contains(c))
+                && suffix.split_once('_').is_some_and(|(n, m)| {
+                    [n, m]
+                        .iter()
+                        .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                })
+        })
+}
+
+/// The exact theorem and the evidence policy for a proof claim.
+pub struct Evidence<'a> {
+    pub theorem: &'a str,
+    pub policy: AxiomPolicy<'a>,
+}
+
+impl Evidence<'_> {
+    pub fn module(&self, body: &str) -> String {
+        format!("import Lean\n{body}\n{}", axiom_command(self.theorem))
+    }
+
+    pub fn report(&self, run: &Run) -> Option<Vec<String>> {
+        reported_axioms(run.stdout(), self.theorem)
+    }
+
+    pub fn accepts(&self, run: &Run, report: Option<&[String]>) -> bool {
+        run.success() && report.is_some_and(|axioms| self.policy.accepts(axioms))
+    }
+}
+
+/// Check a generated module in kernel mode and return the named theorem's audited axioms.
+pub fn run_lean(lean_dir: &Path, module_text: &str, theorem: &str) -> Result<Vec<String>, String> {
+    let evidence = Evidence {
+        theorem,
+        policy: AxiomPolicy::Kernel,
+    };
+    let temp = lean_runtime::workspace("nocompiler-proof-", None)
+        .map_err(|e| format!("Lean workspace: {e}"))?;
+    let file = temp.path().join("Proof.lean");
+    std::fs::write(&file, evidence.module(module_text))
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    let job = lean_runtime::run(lean_dir, &file, Mode::Env, Limits::default());
+    if !job.success() {
+        let diagnostic = job.diagnostic();
+        return Err(if diagnostic.is_empty() {
+            format!("lean failed (exit {})", job.rc)
+        } else {
+            diagnostic.to_owned()
+        });
+    }
+    let axioms = evidence
+        .report(&job)
+        .ok_or_else(|| format!("no valid axiom report for {theorem}"))?;
+    if !evidence.policy.accepts(&axioms) {
+        return Err(format!("nonstandard axioms {}", axioms.join(", ")));
+    }
+    Ok(axioms)
 }
 
 /// The certificate path (docs/typed/export.md "Certificates"): the exported module's record and
@@ -131,30 +223,9 @@ pub fn certgen_text(lean_dir: &Path, input: &str) -> Result<String, String> {
     crate::certgen::generate(lean_dir, input)
 }
 
-/// The axiom list of `#print axioms` output.
-pub fn parse_axioms(text: &str) -> Option<Vec<String>> {
-    for line in text.lines() {
-        if line.contains("does not depend on any axioms") {
-            return Some(vec![]);
-        }
-        if let Some(i) = line.find("depends on axioms: [") {
-            let rest = &line[i + "depends on axioms: [".len()..];
-            let inner = rest.split(']').next()?;
-            return Some(
-                inner
-                    .split(',')
-                    .map(|a| a.trim().to_string())
-                    .filter(|a| !a.is_empty())
-                    .collect(),
-            );
-        }
-    }
-    None
-}
-
 /// Only the standard axioms.
 pub fn standard(axioms: &[String]) -> bool {
-    axioms.iter().all(|a| STANDARD_AXIOMS.contains(&a.as_str()))
+    AxiomPolicy::Kernel.accepts(axioms)
 }
 
 #[cfg(test)]

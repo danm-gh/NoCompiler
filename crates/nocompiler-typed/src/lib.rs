@@ -13,6 +13,7 @@ pub mod export;
 pub mod formula;
 pub mod indirect;
 pub mod isa;
+pub mod lean_runtime;
 pub mod ledger;
 pub mod lin;
 pub mod link;

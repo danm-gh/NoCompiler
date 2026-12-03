@@ -15,7 +15,7 @@ use nocompiler_analysis::Program;
 use nocompiler_core::Addr;
 
 use crate::out::{Out, outln};
-use crate::{Cli, Command, Common, exit};
+use crate::{AnalysisCommand, Cli, Common, exit};
 
 /// What a short name stands for. Only for the commands typed a hundred times
 /// an hour; everything else is spelled out, because a grammar of two-letter
@@ -156,10 +156,10 @@ fn step(
             return Step::Continue;
         }
     };
-    match &parsed.command {
+    match parsed.command.analysis() {
         // Both of these would analyze the file again, which is the cost this
         // exists to avoid, and nesting a session inside one answers nothing.
-        Command::Repl { .. } | Command::Batch { .. } => {
+        None | Some(AnalysisCommand::Repl { .. } | AnalysisCommand::Batch { .. }) => {
             eprintln!("nocompiler: not from a session");
             return Step::Continue;
         }

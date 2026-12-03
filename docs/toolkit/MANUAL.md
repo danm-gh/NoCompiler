@@ -7,13 +7,17 @@ commands (`nocompiler safe`, `equiv`, `verify`, and `compile` for C, C++ and Rus
 which turn a compiled function into checkable text). Nothing the toolkit computes is an input to
 a guarantee.
 
-Most analysis commands take `--json` (`nocompiler <command> --help` says which); `completions`,
-`ui` and `project new/add/import/dashboard` do not. Exit codes: `0` ok; `1` nothing found;
+Use `nocompiler analyze --help` to list the binary toolkit commands.
+Existing top-level spellings such as `nocompiler info` continue to work with the
+same arguments and output. Examples elsewhere in this manual may use either spelling.
+
+Most analysis commands take `--json` (`nocompiler analyze <command> --help` says which); `completions`,
+`project new/add/import` do not. Exit codes: `0` ok; `1` nothing found;
 `2` bad usage; `3` bad input.
 
 ```
 cargo build --release
-./target/release/nocompiler info /bin/ls
+./target/release/nocompiler analyze info /bin/ls
 ```
 
 ## Installing
@@ -69,7 +73,7 @@ cargo install --git https://github.com/h5i-dev/NoCompiler nocompiler-cli
 cargo install --path crates/nocompiler-cli          # from a checkout
 ```
 
-Dependencies: `serde`, `serde_json`, `clap`, `memmap2`, `rayon`, and `tiny_http` for `ui`. No
+Dependencies: `serde`, `serde_json`, `clap`, `memmap2`, `rayon`. No
 workspace crate has a build script or links a C library, so cross-compiling only needs a target.
 
 To build the release archives for any target rustup has installed:
@@ -380,25 +384,21 @@ nocompiler project show prog.nocompiler-proj
 A project names its binary by content and path: a rebuilt binary is reported, a moved one is
 still accepted.
 
-## Project dashboard and tasks
+## Project workspaces and tasks
 
 ```bash
 nocompiler project new prog --name investigation     # global project, absolute references
 nocompiler project list --json
-nocompiler ui                                      # every registered project
 nocompiler project import prog.nocompiler-proj --name imported
 nocompiler project task investigation list --json
-nocompiler project dashboard prog.nocompiler-proj             # local overview + decompiler pane
-nocompiler project dashboard prog.nocompiler-proj --port 0    # choose a free loopback port
 nocompiler project task prog.nocompiler-proj add "Trace parser" --owner agent-a --next "Inspect main"
 nocompiler project task prog.nocompiler-proj list --json
 nocompiler project task prog.nocompiler-proj update T-0001 --revision 1 --input task.json
 ```
 
-Browser and CLI share durable tasks with revision checks, owners, blockers, prerequisites, next
-actions and evidence. Analysis loads on demand; tasks refresh live across projects. Global
+Project tasks track revisions, owners, blockers, prerequisites, next actions and evidence. Global
 projects live under `NOCOMPILER_PROJECT_HOME`, `$XDG_DATA_HOME/nocompiler/projects`, or
-`~/.local/share/nocompiler/projects`. See [docs/toolkit/dashboard.md](dashboard.md) for the
+`~/.local/share/nocompiler/projects`. See [project workspace guide](projects.md) for the
 content format and project options.
 
 ## Driving it from a program
@@ -417,6 +417,28 @@ nocompiler manpage          > /usr/local/share/man/man1/nocompiler.1
 
 Both are generated from the command tree.
 
+## Batch commands
+
+`nocompiler analyze batch FILE --command info --command 'sig create'` emits one
+`nocompiler/1` JSON document. Use repeated `--command` flags, a `--script` file with
+one command per line, or both. Use `--script -` for standard input. Omit the binary
+path from every entry. Single and double quotes keep arguments together.
+
+Batch supports the subcommands listed by `nocompiler analyze --help`, including nested
+commands like `sig create`, `sig apply LIBRARY`, `notes list`, and `patch show SET`.
+The exceptions are `batch`, `repl`, and `bun --extract`, which writes raw bytes.
+Commands that normally write files still do so. Load, analysis, and budget options
+on the batch are defaults that individual entries can override where applicable.
+
+Each entry opens the binary and runs its normal command independently. Container-only
+commands skip analysis, and entries that need analysis each run it with their own
+options. Use `analyze repl` for an interactive session that reuses one analysis.
+
+Each result contains the original `command`, its numeric `status`, and its `output`.
+Structured output is embedded as JSON, text such as a signature library is a JSON
+string, and an empty result is `null`. Errors are reported per entry, later entries
+continue, and the batch exits with the highest entry status.
+
 ## Common options
 
 | Option | Effect |
@@ -427,12 +449,16 @@ Both are generated from the command tree.
 | `--threads N` | How much of the analysis to run in parallel. The output does not depend on this. |
 | `--color WHEN` | `auto` (a terminal only), `always`, or `never`. `NO_COLOR` is honoured. |
 | `--no-pager` | Do not page, even when a terminal is reading. `PAGER` and `NOCOMPILER_PAGER` choose the pager. |
-| `--budget SECONDS` | Stop after this long and report what was finished. |
+| `--budget SECONDS` | Nonnegative time budget for disassembly or decompilation, checked after analysis and between functions or chunks. |
 | `--limit N` | Stop after this many items and report what was finished. |
 | `--progress` | Show a counter on stderr. Silent when stderr is not a terminal. |
 
-Running out of budget prints the reason and the remainder on stderr; output already produced is
-still a valid document:
+Disassembly checks the time before each function. Decompilation checks between
+chunks, so a chunk already started can run past the time budget. Binary loading,
+analysis, and final JSON serialization are outside this limit. Text listings report
+actual truncation on stderr. JSON listings keep the same `schema`, `count`, and
+`items` fields and add a `truncation` object with `reason`, `done`, and `total`
+only when a function was skipped.
 
 ```
 $ nocompiler decompile libstdc++.so.6 all --budget 3 > partial.c
@@ -440,8 +466,8 @@ nocompiler: out of time after 3.5s and 1024 of 5609 function(s); 4585 not done.
 Raise --budget or --limit, or narrow the target.
 ```
 
-Colour, paging and width-fitting apply only on a terminal. Piped output has no escape sequences
-and is never truncated, so listings diff cleanly over time.
+Terminal width and paging do not shorten piped listings. Explicit budgets and limits
+still apply when piping or redirecting output.
 
 ## The roadmap
 

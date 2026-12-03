@@ -585,20 +585,20 @@ fn overlap(g: &Graph, a: V, wa: u64, b: V, wb: u64) -> Option<bool> {
     if let Some(d) = d {
         // b = a − d: disjoint when one ends before the other starts
         let d = d as i64;
-        return if d >= wb as i64 || -d >= wa as i64 {
+        return if d >= wb as i64 || d <= -(wa as i64) {
             Some(false)
         } else {
             None
         };
     }
     match (base_of(g, a), base_of(g, b)) {
-        // distinct bases: disjoint as the signature says, or (without one) always
+        // distinct bases: disjoint only where the signature establishes separation
         (Some((x, ox)), Some((y, oy))) if x != y => {
             match (&g.pre, &g.atoms[x as usize], &g.atoms[y as usize]) {
                 (Some(p), Atom::Entry(rx), Atom::Entry(ry)) => {
                     p.disjoint(*rx, ox, wa, *ry, oy, wb).then_some(false)
                 }
-                _ => Some(false),
+                _ => None,
             }
         }
         _ => None,

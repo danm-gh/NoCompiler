@@ -5,18 +5,15 @@
 //! or relocation the skeleton cannot write, a spec label the skeleton lacks).
 
 use super::{Isa, annotate, elf, verify};
-use clap::Parser;
-use std::ffi::OsString;
+use clap::Args;
 use std::path::{Path, PathBuf};
 
 const OK: u8 = 0;
 const FAILED: u8 = 1;
-const USAGE: u8 = 2;
 const BAD_INPUT: u8 = 3;
 
-#[derive(Parser)]
+#[derive(Args)]
 #[command(
-    name = "nocompiler safe skeleton",
     about = "Write one function of a relocatable object as assembly that re-assembles to the same bytes",
     long_about = "Write one function of a relocatable object (.o) as assembly text that clang \
 re-assembles to the same bytes and relocations: branch targets become labels; calls, jumps and \
@@ -28,7 +25,7 @@ refers to are copied after it. Every instruction line ends in `# <offset>: <word
 Exit codes: 0 ok; 2 bad usage; 3 bad input (no such symbol, an instruction or relocation the \
 skeleton cannot write)."
 )]
-struct SkeletonArgs {
+pub struct SkeletonArgs {
     /// The relocatable object, as the compiler wrote it (with -ffunction-sections).
     object: PathBuf,
     /// The function's symbol.
@@ -42,9 +39,8 @@ struct SkeletonArgs {
     output: Option<PathBuf>,
 }
 
-#[derive(Parser)]
+#[derive(Args)]
 #[command(
-    name = "nocompiler safe annotate",
     about = "Insert `#:` annotation lines into a skeleton from a spec file",
     long_about = "Insert annotation lines into a skeleton from a spec file. The spec's lines \
 before its first block are a header, put before the skeleton's first line (`[header]` may start \
@@ -52,7 +48,7 @@ it explicitly); `[at LABEL]` starts the lines put right after that label of the 
 indented by a tab. Blank lines are dropped; the skeleton's lines are copied unchanged.\n\n\
 Exit codes: 0 ok; 2 bad usage; 3 bad input (a label the skeleton lacks, two blocks for a label)."
 )]
-struct AnnotateArgs {
+pub struct AnnotateArgs {
     /// The skeleton (`nocompiler safe skeleton`).
     skeleton: PathBuf,
     /// The spec file (`.ann`).
@@ -62,9 +58,8 @@ struct AnnotateArgs {
     output: Option<PathBuf>,
 }
 
-#[derive(Parser)]
+#[derive(Args)]
 #[command(
-    name = "nocompiler safe verify-text",
     about = "Check that an annotated file is exactly a function of an object",
     long_about = "Check that an annotated assembly file is exactly a function of a relocatable \
 object, with annotations added: the file is the skeleton plus lines starting with `#` (or, with \
@@ -75,7 +70,7 @@ function, with the same relocations (offset, type, symbol) and the same data sec
 text-assemble, text-bytes, text-reloc, text-data and text-encoding.\n\n\
 Exit codes: 0 the file is the function; 1 it differs; 2 bad usage; 3 bad input."
 )]
-struct VerifyArgs {
+pub struct VerifyArgs {
     /// The annotated assembly file.
     file: PathBuf,
     /// The relocatable object it was made from.
@@ -89,6 +84,9 @@ struct VerifyArgs {
     /// The instruction set (default: the object's e_machine).
     #[arg(long, value_name = "ARCH", value_parser = ["riscv64", "aarch64"])]
     target: Option<String>,
+    /// Print the result and differences as JSON.
+    #[arg(long)]
+    json: bool,
 }
 
 type Failure = (u8, String);
@@ -113,38 +111,33 @@ fn write(output: Option<&Path>, text: &str) -> Result<(), Failure> {
 }
 
 fn isa_of(target: Option<&str>, obj: &elf::Object, path: &Path) -> Result<Isa, Failure> {
-    let of_elf = Isa::of_machine(obj.machine);
-    match target.and_then(Isa::parse) {
-        Some(isa) if of_elf.is_some_and(|e| e != isa) => Err((
-            USAGE,
+    let actual = Isa::of_machine(obj.machine).ok_or_else(|| {
+        (
+            BAD_INPUT,
             format!(
-                "--target {} but {} is {}",
-                isa.name(),
+                "{}: unsupported ELF machine {}",
                 path.display(),
-                of_elf.unwrap().name()
+                obj.machine
             ),
-        )),
-        Some(isa) => Ok(isa),
-        None => of_elf.ok_or_else(|| {
-            (
-                BAD_INPUT,
-                format!(
-                    "{}: e_machine {} is neither RISC-V nor AArch64",
-                    path.display(),
-                    obj.machine
-                ),
-            )
-        }),
+        )
+    })?;
+    if let Some(expected) = target.and_then(Isa::parse)
+        && expected != actual
+    {
+        return Err((
+            BAD_INPUT,
+            format!(
+                "{}: expected {}, found {}",
+                path.display(),
+                expected.name(),
+                actual.name()
+            ),
+        ));
     }
+    Ok(actual)
 }
 
-fn parse<T: Parser>(name: &str, args: &[String]) -> T {
-    T::try_parse_from(std::iter::once(OsString::from(name)).chain(args.iter().map(OsString::from)))
-        .unwrap_or_else(|e| e.exit())
-}
-
-fn skeleton(args: &[String]) -> Result<u8, Failure> {
-    let a: SkeletonArgs = parse("nocompiler safe skeleton", args);
+pub fn skeleton(a: SkeletonArgs) -> Result<u8, Failure> {
     let bytes = read(&a.object)?;
     let obj = elf::Object::parse(&bytes)
         .map_err(|e| (BAD_INPUT, format!("{}: {e}", a.object.display())))?;
@@ -155,8 +148,7 @@ fn skeleton(args: &[String]) -> Result<u8, Failure> {
     Ok(OK)
 }
 
-fn annotate(args: &[String]) -> Result<u8, Failure> {
-    let a: AnnotateArgs = parse("nocompiler safe annotate", args);
+pub fn annotate(a: AnnotateArgs) -> Result<u8, Failure> {
     let skeleton = read_text(&a.skeleton)?;
     let spec = read_text(&a.spec)?;
     match annotate::annotate(&skeleton, &spec) {
@@ -182,8 +174,7 @@ fn first_global(text: &str) -> Option<String> {
     })
 }
 
-fn verify_text(args: &[String]) -> Result<u8, Failure> {
-    let a: VerifyArgs = parse("nocompiler safe verify-text", args);
+pub fn verify_text(a: VerifyArgs) -> Result<u8, Failure> {
     let text = read_text(&a.file)?;
     let bytes = read(&a.object)?;
     let obj = elf::Object::parse(&bytes)
@@ -193,7 +184,7 @@ fn verify_text(args: &[String]) -> Result<u8, Failure> {
         Some(s) => s,
         None => {
             return Err((
-                USAGE,
+                BAD_INPUT,
                 format!("{}: no `.globl`; give --function SYM", a.file.display()),
             ));
         }
@@ -202,40 +193,49 @@ fn verify_text(args: &[String]) -> Result<u8, Failure> {
     let found = verify::verify(&a.file, &text, &obj, &sym, isa, spec.as_deref())
         .map_err(|e| (BAD_INPUT, format!("{}: {e}", a.object.display())))?;
     let file = a.file.display();
-    for f in &found {
-        println!("{file}:{}: [{}] {}", f.line, f.rule, f.msg);
-    }
-    if found.is_empty() {
-        let f = super::function(&obj, &sym).map_err(|e| (BAD_INPUT, e))?;
+    let matches = found.is_empty();
+    if a.json {
         println!(
-            "{sym}: text matches the object ({} bytes, {} relocations)",
-            f.bytes.len(),
-            f.relocs
-                .iter()
-                .filter(|r| !(obj.machine == elf::EM_RISCV && r.ty == 51))
-                .count()
+            "{}",
+            serde_json::json!({
+                "schema_version": 1,
+                "status": if matches { "matches" } else { "differs" },
+                "target": isa.name(),
+                "file": a.file,
+                "object": a.object,
+                "function": sym,
+                "differences": found.iter().map(|f| serde_json::json!({
+                    "line": f.line, "rule": f.rule, "message": f.msg,
+                })).collect::<Vec<_>>(),
+            })
         );
-        Ok(OK)
     } else {
-        println!("{sym}: TEXT DIFFERS from {}", a.object.display());
-        Ok(FAILED)
+        for f in &found {
+            println!("{file}:{}: [{}] {}", f.line, f.rule, f.msg);
+        }
+        if matches {
+            let f = super::function(&obj, &sym).map_err(|e| (BAD_INPUT, e))?;
+            println!(
+                "{sym}: text matches the object ({} bytes, {} relocations)",
+                f.bytes.len(),
+                f.relocs
+                    .iter()
+                    .filter(|r| !(obj.machine == elf::EM_RISCV && r.ty == 51))
+                    .count()
+            );
+        } else {
+            println!("{sym}: TEXT DIFFERS from {}", a.object.display());
+        }
     }
+    Ok(if matches { OK } else { FAILED })
 }
 
-/// `safe skeleton|annotate|verify-text ARGS`, or `None` for another `safe` command.
-pub fn run(args: &[String]) -> Option<u8> {
-    let (name, rest) = args.split_first()?;
-    let result = match name.as_str() {
-        "skeleton" => skeleton(rest),
-        "annotate" => annotate(rest),
-        "verify-text" => verify_text(rest),
-        _ => return None,
-    };
-    Some(match result {
+pub fn report(name: &str, result: Result<u8, Failure>) -> u8 {
+    match result {
         Ok(code) => code,
         Err((code, msg)) => {
             eprintln!("nocompiler safe {name}: {msg}");
             code
         }
-    })
+    }
 }

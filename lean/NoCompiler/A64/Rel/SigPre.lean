@@ -234,8 +234,7 @@ theorem equiv_of_sig {cL cR : Code} {DL DR : Dom} {eL eR : Word} {T : TokEnv} {�
 /-- Rel/SigPre.lean's `sigWeaker`: the right function's in-registers are among the left one's,
     the same capabilities, no larger stack, its constraint entailed by the left one's. -/
 def sigWeaker (σL σR : Typed.Sig) : Bool :=
-  σR.inRegs.all (σL.inRegs.contains ·) && σR.entryCaps == σL.entryCaps &&
-    decide (σR.stack ≤ σL.stack) && Query.decide ⟨[σL.pre], σR.pre⟩
+  σL.entryWeaker σR
 
 theorem stackRegion_mono {s : Arm64.State} {n m : Nat} (h : n ≤ m)
     (hm : m ≤ (A64.reg s Reg.sp).toNat) {x : Word} (hx : (Spec.stackRegion s n).mem x) :
@@ -255,7 +254,7 @@ theorem reg_setPC (s : Arm64.State) (pc : Word) (r : NoCompiler.Reg) :
 theorem sigWeaker_sound {T : TokEnv} {ι : Val} {F : TokFp} {s : Arm64.State} {σL σR : Typed.Sig}
     (h : sigWeaker σL σR = true) (hp : Sig.Pre σL T ι F s) (pc : Word) :
     Sig.Pre σR T ι F (s.setPC pc) := by
-  simp only [sigWeaker, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  simp only [sigWeaker, Typed.Sig.entryWeaker, Bool.and_eq_true, List.all_eq_true, beq_iff_eq, decide_eq_true_eq] at h
   obtain ⟨⟨⟨hr, hc⟩, hs⟩, hq⟩ := h
   obtain ⟨p1, p2, p3, p4, p5, p6⟩ := hp
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
@@ -275,7 +274,7 @@ theorem writable_weaker {T : TokEnv} {σL σR : Typed.Sig} {a : Val × TokFp} {s
     (h : sigWeaker σL σR = true) (hp : Sig.Pre σL T a.1 a.2 s) (pc : Word) (x : Word)
     (hx : ((Sig.spec σR T).perm a (s.setPC pc)).writable x) :
     ((Sig.spec σL T).perm a s).writable x := by
-  simp only [sigWeaker, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  simp only [sigWeaker, Typed.Sig.entryWeaker, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
   obtain ⟨⟨⟨_, hc⟩, hs⟩, _⟩ := h
   have p6 := hp.2.2.2.2.2
   have hst : ∀ x, (Spec.stackRegion (s.setPC pc) σR.stack).mem x →
@@ -301,7 +300,7 @@ theorem mapped_weaker {T : TokEnv} {σL σR : Typed.Sig} {a : Val × TokFp} {s :
     (h : sigWeaker σL σR = true) (hp : Sig.Pre σL T a.1 a.2 s) (pc : Word)
     (hm : Mapped ((Sig.spec σL T).perm a s) s.mem) :
     Mapped ((Sig.spec σR T).perm a (s.setPC pc)) (s.setPC pc).mem := by
-  simp only [sigWeaker, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  simp only [sigWeaker, Typed.Sig.entryWeaker, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
   obtain ⟨⟨⟨_, hc⟩, hs⟩, _⟩ := h
   have p6 := hp.2.2.2.2.2
   have hst : ∀ x, (Spec.stackRegion (s.setPC pc) σR.stack).mem x →

@@ -17,7 +17,6 @@ mod addr;
 mod annotate;
 mod batch;
 mod budget;
-mod dashboard;
 mod json;
 mod out;
 mod patch;
@@ -54,15 +53,15 @@ mod exit {
 #[command(
     name = "nocompiler",
     version,
-    about = "nocompiler: memory safety and equivalence of RISC-V machine code, proved in Lean 4 (safe, equiv, verify); and a binary analysis toolkit",
-    long_about = "Verification: `safe` checks typed RISC-V assembly for memory safety, `equiv` \
-                  checks or proves two functions equivalent, `verify` proves a rewrite safe and \
-                  equivalent in Lean 4 (docs/typed/). `compile` builds C, C++ or Rust source \
+    about = "Check typed assembly and equivalence, request Lean proofs, and analyze binaries",
+    long_about = "Verification: `safe` checks typed RV64 and AArch64 assembly, `equiv` checks \
+                  equivalence and can request a Lean proof, and `verify` requests an RV64 \
+                  replacement proof (docs/typed/cli.md). `compile` builds C, C++ or Rust source \
                   for RV64 and type-checks it (docs/typed/frontend.md).\n\n\
                   The binary analysis toolkit (docs/toolkit/): load a binary, recover functions, \
                   disassemble, decompile and diff, and report what was found and why. \
                   Nothing the toolkit computes is an input to a proof.\n\n\
-                  Exit codes: 0 ok; 1 nothing was found; 2 bad usage; 3 bad input."
+                  Use COMMAND --help for command options."
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -98,9 +97,9 @@ pub struct Common {
     /// Do not page, even when a terminal is reading.
     #[arg(long, global = true)]
     no_pager: bool,
-    /// Stop after this many seconds and report what was finished.
-    #[arg(long, global = true, value_name = "SECONDS")]
-    budget: Option<f64>,
+    /// Time budget for disasm/decompile after analysis, checked between functions or chunks.
+    #[arg(long, global = true, value_name = "SECONDS", value_parser = budget::parse_seconds)]
+    budget: Option<std::time::Duration>,
     /// Stop after this many items and report what was finished.
     #[arg(long, global = true, value_name = "N")]
     limit: Option<usize>,
@@ -111,30 +110,18 @@ pub struct Common {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Memory safety of typed RISC-V assembly (the type checker): `safe check FILE.s`,
-    /// `safe link FILE.s...`, `safe prove FILE.s[:fn,...]` for kernel-checked Lean theorems;
-    /// compiled code as checkable text: `safe skeleton OBJ.o --function SYM`, `safe annotate
-    /// SKELETON.s SPEC`, `safe verify-text FILE.s OBJ.o`.
-    #[command(disable_help_flag = true)]
+    /// Check typed assembly and request Lean safety proofs.
     Safe {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
-        args: Vec<String>,
+        #[command(subcommand)]
+        command: SafeCommand,
     },
-    /// Equivalence of two RISC-V functions: `equiv check|prove|infer|cert|lemmas|link|sig ...`
-    /// (`equiv prove LEFT.s:fn RIGHT.s:fn` gives the Lean theorem).
-    #[command(disable_help_flag = true)]
+    /// Check equivalence and request Lean proofs for pairs of functions.
     Equiv {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
-        args: Vec<String>,
+        #[command(subcommand)]
+        command: nocompiler_rel::cli::EquivCommand,
     },
-    /// A rewrite checked in full: `verify LEFT.s[:fn] RIGHT.s[:fn] [--lemmas F] ...`. Both
-    /// functions type-checked and proved equivalent in Lean: "safe and equivalent",
-    /// "equivalent; memory safety not established: …", or "rejected".
-    #[command(disable_help_flag = true)]
-    Verify {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
-        args: Vec<String>,
-    },
+    /// Request a kernel proof of RV64 replacement under the original typed contract.
+    Verify(nocompiler_rel::prove::VerifyArgs),
     /// Build C, C++ or Rust source for RV64 and type-check it: `compile FILE.c --function f
     /// [-o DIR] [--prove]`, or `compile --bin NAME --function PATH` for a Cargo project.
     /// `compile --help` lists the options and the output directory.
@@ -143,12 +130,36 @@ pub enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
         args: Vec<std::ffi::OsString>,
     },
-    /// Manage and monitor every registered project from one local UI.
-    Ui {
-        /// Loopback port; zero chooses a free port.
-        #[arg(long, default_value_t = 7879)]
-        port: u16,
+    /// Inspect, disassemble, decompile, and compare binaries.
+    Analyze {
+        #[command(subcommand)]
+        command: AnalysisCommand,
     },
+    #[command(flatten)]
+    LegacyAnalysis(AnalysisCommand),
+    /// Save and reopen an analysis session.
+    ///
+    /// A project file names the binary by content as well as by path, so
+    /// opening one against the wrong build says so rather than producing
+    /// answers about bytes that are not there.
+    Project {
+        #[command(subcommand)]
+        what: ProjectCommand,
+    },
+    /// Write a completion script for a shell.
+    ///
+    /// Generated from the command tree, so it cannot describe a command that
+    /// does not exist.
+    Completions {
+        /// Which shell.
+        shell: shell::Shell,
+    },
+    /// Write the manual page, in roff.
+    Manpage,
+}
+
+#[derive(Subcommand)]
+pub enum AnalysisCommand {
     /// Container, architecture, entry point, and what the loader noticed.
     Info(Common),
     /// Sections and their mapping.
@@ -312,9 +323,9 @@ pub enum Command {
     },
     /// Run several commands over one file and print one document.
     ///
-    /// For a caller that wants every answer at once: each line of the script
-    /// is a command, and the results come back together with the command that
-    /// produced each one, so nothing has to be matched up afterwards.
+    /// Each entry is an analysis command with the binary omitted. Commands
+    /// run independently, with nested forms such as `sig create` supported.
+    /// Batch, repl and raw byte extraction are unavailable inside a batch.
     Batch {
         #[command(flatten)]
         common: Common,
@@ -336,15 +347,6 @@ pub enum Command {
         common: Common,
         #[command(subcommand)]
         what: PatchCommand,
-    },
-    /// Save and reopen an analysis session.
-    ///
-    /// A project file names the binary by content as well as by path, so
-    /// opening one against the wrong build says so rather than producing
-    /// answers about bytes that are not there.
-    Project {
-        #[command(subcommand)]
-        what: ProjectCommand,
     },
     /// Report an overlay, section entropy, and what they suggest.
     ///
@@ -387,16 +389,6 @@ pub enum Command {
         #[arg(long, value_name = "N", default_value_t = 0)]
         which: usize,
     },
-    /// Write a completion script for a shell.
-    ///
-    /// Generated from the command tree, so it cannot describe a command that
-    /// does not exist.
-    Completions {
-        /// Which shell.
-        shell: shell::Shell,
-    },
-    /// Write the manual page, in roff.
-    Manpage,
     /// Open an interactive session.
     ///
     /// One analysis, many questions. The commands are the ones below, spelled
@@ -554,17 +546,6 @@ pub enum ProjectCommand {
         #[command(subcommand)]
         what: work::Command,
     },
-    /// Open a local project dashboard and decompiler workspace.
-    Dashboard {
-        /// Global project name or project file.
-        project: PathBuf,
-        /// Loopback port; zero chooses a free port.
-        #[arg(long, default_value_t = 7879)]
-        port: u16,
-        /// Override a moved binary path; content must still match.
-        #[arg(long)]
-        binary: Option<PathBuf>,
-    },
     /// Record what it takes to reopen this session.
     New {
         /// The binary.
@@ -671,56 +652,80 @@ impl Command {
             | Command::Safe { .. }
             | Command::Compile { .. }
             | Command::Equiv { .. }
-            | Command::Verify { .. } => None,
-            Command::Project { .. } | Command::Ui { .. } => Some((out::When::Auto, false)),
-            _ => {
-                let c = self.common();
-                if c.json {
-                    return None;
-                }
-                Some((c.color, !c.no_pager))
+            | Command::Verify(_) => None,
+            Command::Project { .. } => Some((out::When::Auto, false)),
+            Command::Analyze { command } | Command::LegacyAnalysis(command) => {
+                let c = command.common();
+                (!c.json && !matches!(command, AnalysisCommand::Batch { .. }))
+                    .then_some((c.color, !c.no_pager))
             }
         }
     }
 
+    fn analysis(&self) -> Option<&AnalysisCommand> {
+        match self {
+            Self::Analyze { command } | Self::LegacyAnalysis(command) => Some(command),
+            _ => None,
+        }
+    }
+}
+
+impl AnalysisCommand {
     fn common(&self) -> &Common {
         match self {
-            Command::Info(c)
-            | Command::Sections(c)
-            | Command::Imports(c)
-            | Command::Exports(c)
-            | Command::Funcs(c)
-            | Command::Stats(c) => c,
-            Command::Symbols { common, .. }
-            | Command::Notes { common, .. }
-            | Command::Batch { common, .. }
-            | Command::Diff { common, .. } => common,
-            Command::Project { .. }
-            | Command::Ui { .. }
-            | Command::Completions { .. }
-            | Command::Manpage
-            | Command::Safe { .. }
-            | Command::Compile { .. }
-            | Command::Equiv { .. }
-            | Command::Verify { .. } => {
-                unreachable!("handled before a file is opened")
-            }
-            Command::Vtables { common, .. }
-            | Command::Classes { common, .. }
-            | Command::Overlay { common, .. }
-            | Command::Archive { common, .. }
-            | Command::Bun { common, .. }
-            | Command::Repl { common }
-            | Command::Patch { common, .. }
-            | Command::Emulate { common, .. }
-            | Command::Query { common, .. }
-            | Command::Sig { common, .. }
-            | Command::Disasm { common, .. }
-            | Command::Decompile { common, .. }
-            | Command::Shapes { common, .. }
-            | Command::Xrefs { common, .. }
-            | Command::Strings { common, .. } => common,
+            Self::Info(c)
+            | Self::Sections(c)
+            | Self::Imports(c)
+            | Self::Exports(c)
+            | Self::Funcs(c)
+            | Self::Stats(c) => c,
+            Self::Symbols { common, .. }
+            | Self::Notes { common, .. }
+            | Self::Batch { common, .. }
+            | Self::Diff { common, .. }
+            | Self::Vtables { common, .. }
+            | Self::Classes { common, .. }
+            | Self::Overlay { common, .. }
+            | Self::Archive { common, .. }
+            | Self::Bun { common, .. }
+            | Self::Repl { common }
+            | Self::Patch { common, .. }
+            | Self::Emulate { common, .. }
+            | Self::Query { common, .. }
+            | Self::Sig { common, .. }
+            | Self::Disasm { common, .. }
+            | Self::Decompile { common, .. }
+            | Self::Shapes { common, .. }
+            | Self::Xrefs { common, .. }
+            | Self::Strings { common, .. } => common,
         }
+    }
+}
+
+#[derive(Subcommand)]
+pub enum SafeCommand {
+    /// Check the contracts of a typed assembly file.
+    Check(nocompiler_typed::cli::CheckArgs),
+    /// Check the contracts of a group of RV64 typed assembly files.
+    Link(nocompiler_typed::cli::LinkArgs),
+    /// Request kernel-checked safety theorems for selected functions.
+    Prove(nocompiler_rel::kernel::Args),
+    Skeleton(skeleton::cli::SkeletonArgs),
+    Annotate(skeleton::cli::AnnotateArgs),
+    VerifyText(skeleton::cli::VerifyArgs),
+}
+
+impl SafeCommand {
+    fn run(self) -> ExitCode {
+        use skeleton::cli;
+        ExitCode::from(match self {
+            Self::Check(args) => return nocompiler_typed::cli::check_file(args),
+            Self::Link(args) => return nocompiler_typed::cli::link(args),
+            Self::Prove(args) => return args.run(),
+            Self::Skeleton(args) => cli::report("skeleton", cli::skeleton(args)),
+            Self::Annotate(args) => cli::report("annotate", cli::annotate(args)),
+            Self::VerifyText(args) => cli::report("verify-text", cli::verify_text(args)),
+        })
     }
 }
 
@@ -735,25 +740,11 @@ fn parse_u64(s: &str) -> Result<u64, String> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    // the verification commands have command lines of their own (nocompiler-typed, nocompiler-rel)
-    match &cli.command {
-        // `safe prove`: kernel proofs of the verdicts (nocompiler-rel builds the linked images)
-        Command::Safe { args } if args.first().is_some_and(|a| a == "prove") => {
-            return nocompiler_rel::kernel::main(&args[1..]);
-        }
-        Command::Safe { args } => {
-            if let Some(code) = skeleton::cli::run(args) {
-                return ExitCode::from(code);
-            }
-            return nocompiler_typed::cli::run(args.clone());
-        }
-        Command::Equiv { args } => return nocompiler_rel::cli::run(args.clone()),
-        Command::Compile { args } => return ExitCode::from(compile(args)),
-        Command::Verify { args } => {
-            let mut a = vec!["verify".to_string()];
-            a.extend(args.iter().cloned());
-            return nocompiler_rel::cli::run(a);
-        }
+    match cli.command {
+        Command::Safe { command } => return command.run(),
+        Command::Equiv { command } => return command.run(),
+        Command::Compile { args } => return ExitCode::from(compile(&args)),
+        Command::Verify(args) => return args.run(),
         _ => {}
     }
     let mut w = out::Out::new();
@@ -780,7 +771,6 @@ pub fn run(cli: &Cli, w: &mut out::Out) -> Result<u8, String> {
         // A project names its own files; none of them is the binary the other
         // commands open up front.
         Command::Project { what } => return project(w, what),
-        Command::Ui { port } => return dashboard::serve_all(*port),
         Command::Completions { shell } => {
             let script = shell::completions(&Cli::command(), *shell);
             for line in script.lines() {
@@ -797,24 +787,35 @@ pub fn run(cli: &Cli, w: &mut out::Out) -> Result<u8, String> {
         }
         _ => {}
     }
-    let common = cli.command.common();
+    let command = cli
+        .command
+        .analysis()
+        .ok_or("expected an analysis command")?;
+    let common = command.common();
+
+    if let AnalysisCommand::Batch {
+        script, command, ..
+    } = command
+    {
+        return batch::run(w, common, script.as_deref(), command);
+    }
 
     let file =
         std::fs::File::open(&common.file).map_err(|e| format!("{}: {e}", common.file.display()))?;
     // Memory-mapped: opening a 500 MB binary should not copy it.
     let data = map_file(&file).map_err(|e| format!("{}: {e}", common.file.display()))?;
 
-    if let Command::Archive { common, symbols } = &cli.command {
+    if let AnalysisCommand::Archive { common, symbols } = command {
         return print::archive(w, &data, *symbols, common.json);
     }
     // Same reason as an archive: the answer is about bytes the loader does
     // not map as code, and analyzing the native image first would spend
     // seconds to ignore them.
-    if let Command::Bun {
+    if let AnalysisCommand::Bun {
         common,
         extract,
         which,
-    } = &cli.command
+    } = command
     {
         return print::bun(w, &data, extract.as_deref(), *which, common.json);
     }
@@ -848,10 +849,10 @@ pub fn run(cli: &Cli, w: &mut out::Out) -> Result<u8, String> {
 
     // Commands that only need the container skip analysis entirely, which is
     // what makes `info` on a 500 MB binary instant.
-    match &cli.command {
-        Command::Info(c) => return print::info(w, &object, c.json),
-        Command::Sections(c) => return print::sections(w, &object, c.json),
-        Command::Symbols { common, filter } => {
+    match command {
+        AnalysisCommand::Info(c) => return print::info(w, &object, c.json),
+        AnalysisCommand::Sections(c) => return print::sections(w, &object, c.json),
+        AnalysisCommand::Symbols { common, filter } => {
             return print::symbols(
                 w,
                 &object,
@@ -860,9 +861,11 @@ pub fn run(cli: &Cli, w: &mut out::Out) -> Result<u8, String> {
                 common.limit.unwrap_or(500),
             );
         }
-        Command::Imports(c) => return print::imports(w, &object, c.json),
-        Command::Exports(c) => return print::exports(w, &object, c.json),
-        Command::Overlay { common } => return print::overlay(w, &object, &data, common.json),
+        AnalysisCommand::Imports(c) => return print::imports(w, &object, c.json),
+        AnalysisCommand::Exports(c) => return print::exports(w, &object, c.json),
+        AnalysisCommand::Overlay { common } => {
+            return print::overlay(w, &object, &data, common.json);
+        }
         _ => {}
     }
 
@@ -873,7 +876,7 @@ pub fn run(cli: &Cli, w: &mut out::Out) -> Result<u8, String> {
     if common.no_scan {
         opts.scan_gaps = false;
     }
-    if let Command::Strings { min, in_code, .. } = &cli.command {
+    if let AnalysisCommand::Strings { min, in_code, .. } = command {
         opts.string_opts.min_len = *min;
         opts.string_opts.in_code = *in_code;
         // Nothing else is needed for a string scan.
@@ -881,10 +884,16 @@ pub fn run(cli: &Cli, w: &mut out::Out) -> Result<u8, String> {
         opts.scan_gaps = false;
         opts.xrefs = false;
     }
-    if matches!(cli.command, Command::Funcs(_) | Command::Stats(_)) {
-        opts.strings = matches!(cli.command, Command::Stats(_));
+    if matches!(
+        command,
+        AnalysisCommand::Funcs(_) | AnalysisCommand::Stats(_)
+    ) {
+        opts.strings = matches!(command, AnalysisCommand::Stats(_));
     }
-    if matches!(cli.command, Command::Notes { .. } | Command::Diff { .. }) {
+    if matches!(
+        command,
+        AnalysisCommand::Notes { .. } | AnalysisCommand::Diff { .. }
+    ) {
         opts.strings = false;
         opts.xrefs = false;
     }
@@ -892,7 +901,7 @@ pub fn run(cli: &Cli, w: &mut out::Out) -> Result<u8, String> {
     let program = nocompiler_analysis::analyze(object, &opts);
 
     let mut program = program;
-    if let Command::Repl { common } = &cli.command {
+    if let AnalysisCommand::Repl { common } = command {
         return repl::run(w, cli, common, &mut program, &data);
     }
     dispatch(cli, w, &mut program, &data, &load_opts, &opts)
@@ -911,7 +920,11 @@ pub fn dispatch(
     load_opts: &LoadOptions,
     opts: &Options,
 ) -> Result<u8, String> {
-    let common = cli.command.common();
+    let command = cli
+        .command
+        .analysis()
+        .ok_or("expected an analysis command")?;
+    let common = command.common();
 
     // Names from the log override what the container said, because the point
     // of writing one down was to overrule the engine.
@@ -921,7 +934,7 @@ pub fn dispatch(
         .unwrap_or_else(|| annotate::default_path(&common.file));
     let mut comments = std::collections::BTreeMap::new();
     let mut declared = std::collections::BTreeMap::new();
-    if !matches!(cli.command, Command::Notes { .. }) {
+    if !matches!(command, AnalysisCommand::Notes { .. }) {
         for (at, name, _) in annotate::names(program, &db) {
             if let Some(f) = program.functions.get_mut(&at) {
                 f.name = Some(name);
@@ -933,10 +946,10 @@ pub fn dispatch(
 
     // These need only the container, and a session reaches them through here
     // as well, so they are answered in the same place rather than twice.
-    match &cli.command {
-        Command::Info(c) => return print::info(w, &program.object, c.json),
-        Command::Sections(c) => return print::sections(w, &program.object, c.json),
-        Command::Symbols { common, filter } => {
+    match command {
+        AnalysisCommand::Info(c) => return print::info(w, &program.object, c.json),
+        AnalysisCommand::Sections(c) => return print::sections(w, &program.object, c.json),
+        AnalysisCommand::Symbols { common, filter } => {
             return print::symbols(
                 w,
                 &program.object,
@@ -945,12 +958,12 @@ pub fn dispatch(
                 common.limit.unwrap_or(500),
             );
         }
-        Command::Imports(c) => return print::imports(w, &program.object, c.json),
-        Command::Exports(c) => return print::exports(w, &program.object, c.json),
-        Command::Overlay { common } => {
+        AnalysisCommand::Imports(c) => return print::imports(w, &program.object, c.json),
+        AnalysisCommand::Exports(c) => return print::exports(w, &program.object, c.json),
+        AnalysisCommand::Overlay { common } => {
             return print::overlay(w, &program.object, data, common.json);
         }
-        Command::Bun {
+        AnalysisCommand::Bun {
             common,
             extract,
             which,
@@ -958,11 +971,11 @@ pub fn dispatch(
         _ => {}
     }
 
-    match &cli.command {
-        Command::Funcs(c) => print::funcs(w, program, c.json),
-        Command::Stats(c) => print::stats(w, program, c.json),
-        Command::Strings { common, .. } => print::strings(w, program, common.json),
-        Command::Disasm {
+    match command {
+        AnalysisCommand::Funcs(c) => print::funcs(w, program, c.json),
+        AnalysisCommand::Stats(c) => print::stats(w, program, c.json),
+        AnalysisCommand::Strings { common, .. } => print::strings(w, program, common.json),
+        AnalysisCommand::Disasm {
             common,
             target,
             bytes,
@@ -979,7 +992,7 @@ pub fn dispatch(
                 comments: &comments,
             },
         ),
-        Command::Decompile { common, target } => print::decompile(
+        AnalysisCommand::Decompile { common, target } => print::decompile(
             w,
             program,
             target,
@@ -991,23 +1004,24 @@ pub fn dispatch(
                 comments: &comments,
             },
         ),
-        Command::Shapes { common, target } => print::shapes(w, program, target, common.json),
-        Command::Emulate {
+        AnalysisCommand::Shapes { common, target } => {
+            print::shapes(w, program, target, common.json)
+        }
+        AnalysisCommand::Emulate {
             common,
             target,
             args,
             depth,
             steps,
         } => print::emulate(w, program, target, args, *depth, *steps, common.json),
-        Command::Vtables { common } => print::vtables(w, program, common.json),
-        Command::Classes { common, members } => print::classes(w, program, *members, common.json),
-        Command::Batch {
-            common,
-            script,
-            command,
-        } => batch::run(w, cli, common, script.as_deref(), command),
-        Command::Query { common, query } => print::query(w, program, &query.join(" "), common.json),
-        Command::Patch { what, common } => {
+        AnalysisCommand::Vtables { common } => print::vtables(w, program, common.json),
+        AnalysisCommand::Classes { common, members } => {
+            print::classes(w, program, *members, common.json)
+        }
+        AnalysisCommand::Query { common, query } => {
+            print::query(w, program, &query.join(" "), common.json)
+        }
+        AnalysisCommand::Patch { what, common } => {
             let subject = patch::Subject {
                 program,
                 file: data,
@@ -1069,7 +1083,7 @@ pub fn dispatch(
                 PatchCommand::Merge { sets, out } => patch::merge(w, sets, out),
             }
         }
-        Command::Sig { what, common } => match what {
+        AnalysisCommand::Sig { what, common } => match what {
             SigCommand::Create { out } => {
                 let library = nocompiler_api::collect_signatures(
                     program,
@@ -1101,12 +1115,12 @@ pub fn dispatch(
                 print::identified(w, program, &library, common.json)
             }
         },
-        Command::Xrefs {
+        AnalysisCommand::Xrefs {
             common,
             target,
             from,
         } => print::xrefs(w, program, target, *from, common.json),
-        Command::Diff { common, other, all } => {
+        AnalysisCommand::Diff { common, other, all } => {
             let other_data = std::fs::File::open(other)
                 .and_then(|f| map_file(&f))
                 .map_err(|e| format!("{}: {e}", other.display()))?;
@@ -1115,7 +1129,7 @@ pub fn dispatch(
             let other_prog = nocompiler_analysis::analyze(other_obj, opts);
             print::diff(w, program, &other_prog, *all, common.json)
         }
-        Command::Notes { what, common } => {
+        AnalysisCommand::Notes { what, common } => {
             let who = whoami();
             match what {
                 Annotation::Name { target, value } => annotate::set(
@@ -1184,11 +1198,6 @@ fn project(w: &mut out::Out, what: &ProjectCommand) -> Result<u8, String> {
                 what,
             )
         }
-        ProjectCommand::Dashboard {
-            project,
-            port,
-            binary,
-        } => dashboard::serve(&projects::resolve(project)?, *port, binary.as_deref()),
         ProjectCommand::New {
             binary,
             out,

@@ -68,8 +68,11 @@ pub fn function<'a>(obj: &Object<'a>, name: &str) -> Result<Function<'a>, String
     } else {
         sym.size
     };
+    let end = start
+        .checked_add(size)
+        .ok_or_else(|| format!("`{name}` lies outside its section"))?;
     let bytes = all
-        .get(start as usize..(start + size) as usize)
+        .get(start as usize..end as usize)
         .ok_or_else(|| format!("`{name}` lies outside its section"))?;
     if bytes.len() % 4 != 0 {
         return Err(format!(
@@ -79,7 +82,7 @@ pub fn function<'a>(obj: &Object<'a>, name: &str) -> Result<Function<'a>, String
     }
     let relocs = obj.relocs[section]
         .iter()
-        .filter(|r| r.offset >= start && r.offset < start + size)
+        .filter(|r| r.offset >= start && r.offset < end)
         .map(|r| elf::Reloc {
             offset: r.offset - start,
             ..r.clone()
