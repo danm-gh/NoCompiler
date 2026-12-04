@@ -62,6 +62,10 @@ import NoCompiler.Rel.Replacement
 import NoCompiler.Core.CallProof
 import NoCompiler.Rel.CallProof
 import NoCompiler.Rel.Compose
+import NoCompiler.Rel.LinkedBranch
+import NoCompiler.Rel.LinkedRegion
+import NoCompiler.Rel.LinkedData
+import NoCompiler.Rel.Runtime.Memcpy
 import NoCompiler.Rel.ImageStep
 import NoCompiler.Rel.RV64Mixed
 import NoCompiler.A64.Rel.CallEntry

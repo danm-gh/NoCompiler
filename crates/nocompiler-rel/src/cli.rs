@@ -615,6 +615,7 @@ impl CheckArgs {
                     "atoms": v.atoms,
                     "values": v.lins,
                     "reasons": v.reasons,
+                    "linked_region_candidates": crate::linked_region::report(&cl, &cr),
                     "lemmas": used.iter().map(|(name, count, by)| json!({
                         "name": name, "count": count, "provenance": by,
                     })).collect::<Vec<_>>(),

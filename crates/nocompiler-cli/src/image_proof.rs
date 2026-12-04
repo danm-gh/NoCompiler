@@ -6,6 +6,7 @@ use std::process::ExitCode;
 
 use clap::Args;
 use nocompiler_rv::elf::{Elf, SHF_ALLOC, SHF_EXECINSTR, SHT_PROGBITS};
+use nocompiler_rv::isa::{IOp, Instr, RA, decode};
 use nocompiler_typed::target::Target;
 
 use crate::{exit, parse_u64};
@@ -65,7 +66,7 @@ impl ImageProofArgs {
             render_mixed(self.start, bytes, &self.namespace)?
         } else {
             let words = executable_words(bytes, target, self.start)?;
-            render(target, self.start, &words, &self.namespace)
+            render(target, &elf, self.start, &words, &self.namespace)
         };
         match self.output {
             Some(path) => {
@@ -122,9 +123,17 @@ fn executable_bytes<'a>(
     }
     let start_offset = (start - section.addr) as usize;
     let end_offset = (end - section.addr) as usize;
-    elf.bytes(section)
+    let section_bytes = elf
+        .bytes(section)
         .get(start_offset..end_offset)
-        .ok_or_else(|| "executable range exceeds the file-backed data".into())
+        .ok_or("executable range exceeds the file-backed section data")?;
+    let loaded_bytes = elf
+        .executable_load_bytes(start, section_bytes.len())
+        .ok_or("range is not backed by one executable PT_LOAD")?;
+    if loaded_bytes != section_bytes {
+        return Err("executable section and PT_LOAD bytes disagree".into());
+    }
+    Ok(loaded_bytes)
 }
 
 fn executable_words(bytes: &[u8], target: Target, start: u64) -> Result<Vec<u32>, String> {
@@ -142,9 +151,16 @@ fn executable_words(bytes: &[u8], target: Target, start: u64) -> Result<Vec<u32>
     Ok(words)
 }
 
-fn render(target: Target, start: u64, words: &[u32], namespace: &str) -> String {
-    let mut module =
-        format!("import NoCompiler.Rel.RegionSlice\n\nnamespace «{namespace}»\nopen NoCompiler\n");
+fn render(target: Target, elf: &Elf<'_>, start: u64, words: &[u32], namespace: &str) -> String {
+    let imports = match target {
+        Target::Riscv64 => {
+            "import NoCompiler.Rel.LinkedBranch\nimport NoCompiler.Rel.LinkedRegion\nimport NoCompiler.Rel.LinkedData\nimport NoCompiler.Rel.Runtime.Memcpy"
+        }
+        Target::Aarch64 => "import NoCompiler.Rel.LinkedBranch\nimport NoCompiler.Rel.LinkedRegion",
+    };
+    let mut module = format!(
+        "import NoCompiler.Rel.RegionSlice\n{imports}\n\nnamespace «{namespace}»\nopen NoCompiler\n"
+    );
     let (ty, decoder) = match target {
         Target::Riscv64 => ("Instr", "NoCompiler.decode"),
         Target::Aarch64 => {
@@ -189,7 +205,25 @@ theorem slice {{c : Code}} {{D : Dom}} (h : binds c) (inside : dom.sub D) : Slic
 "#,
         size = 4 * words.len()
     );
-    for (i, _) in words.iter().enumerate() {
+    let (state, execution, reuse) = match target {
+        Target::Riscv64 => ("State", "Exec", "NoCompiler.Rel.reuseLinkedEntries"),
+        Target::Aarch64 => (
+            "Arm64.State",
+            "A64.Exec",
+            "NoCompiler.A64.Rel.reuseLinkedEntries",
+        ),
+    };
+    let _ = write!(
+        module,
+        r#"
+theorem reuse_linked_entries {{c : Code}} {{P : Perm}} {{s : {state}}}
+    {{Q : {state} → Prop}} (same : binds c)
+    (checked : {execution} image P (Code.entryDomain entries) Q s) :
+    {execution} c P (Code.entryDomain entries) Q s :=
+  {reuse} imageBinds same checked
+"#
+    );
+    for (i, &word) in words.iter().enumerate() {
         let pc = start + 4 * i as u64;
         let _ = write!(
             module,
@@ -218,6 +252,31 @@ theorem step_{i} {{c : Code}} {{P : Perm}} {{D : Dom}} {{s t : State}}
   Rel.ImageStep.rv64 fetch decode_{i} pc inside live allowed run
 "#
                 );
+                if let Some(Instr::Branch(op, rs1, rs2, offset)) = decode(word) {
+                    let op = op.lean();
+                    let rs1 = rs1.0;
+                    let rs2 = rs2.0;
+                    let offset = offset.lean();
+                    let _ = write!(
+                        module,
+                        r#"
+-- Both edges are premises checked against the address map of the linked pair.
+theorem linked_branch_{i} {{maps : Word → Word → Prop}} {{L R : Code}}
+    {{rightPc : Word}} {{rightWord : BitVec 32}} {{rightOffset : BitVec 13}}
+    (left : L.fetch {pc:#x}#64 = some word_{i})
+    (right : R.fetch rightPc = some rightWord)
+    (decodeRight : decode rightWord = some (.branch .{op} {rs1} {rs2} rightOffset))
+    (fallthrough : maps ({pc:#x}#64 + 4) (rightPc + 4))
+    (taken : maps ({pc:#x}#64 + ({offset}).signExtend 64)
+      (rightPc + rightOffset.signExtend 64))
+    (alignLeft : aligned ({pc:#x}#64 + ({offset}).signExtend 64) 4)
+    (alignRight : aligned (rightPc + rightOffset.signExtend 64) 4) :
+    Rel.LinkedBranch.Corresponds maps L R {pc:#x}#64 rightPc .{op} {rs1} {rs2} {offset} rightOffset :=
+  Rel.LinkedBranch.Corresponds.ofWords left right (by decide +kernel) decodeRight
+    fallthrough taken alignLeft alignRight
+"#
+                    );
+                }
             }
             Target::Aarch64 => {
                 let _ = write!(
@@ -233,8 +292,34 @@ theorem step_{i} {{c : Code}} {{P : Perm}} {{D : Dom}} {{s : Arm64.State}}
   A64.Rel.ImageStep.aarch64 fetch decode_{i} pc inside live allowed next
 "#
                 );
+                if word & 0xff00_0010 == 0x5400_0000 {
+                    let cond = word & 15;
+                    let imm19 = (word >> 5) & 0x7ffff;
+                    let offset = (((imm19 << 13) as i32 >> 13) as i64 * 4) as u64;
+                    let _ = write!(
+                        module,
+                        r#"
+theorem linked_branch_{i} {{maps : Word → Word → Prop}} {{L R : Code}}
+    {{rightPc rightOffset : Word}} {{rightWord : BitVec 32}}
+    (left : L.fetch {pc:#x}#64 = some word_{i})
+    (right : R.fetch rightPc = some rightWord)
+    (decodeRight : Arm64.decode rightWord = some (.bCond (Arm64.CondCode.ofBits {cond}#4) rightOffset))
+    (fallthrough : maps ({pc:#x}#64 + 4#64) (rightPc + 4#64))
+    (taken : maps ({pc:#x}#64 + {offset:#x}#64) (rightPc + rightOffset)) :
+    NoCompiler.A64.Rel.LinkedBranch.Corresponds maps L R {pc:#x}#64 rightPc
+      (Arm64.CondCode.ofBits {cond}#4) {offset:#x}#64 rightOffset :=
+  NoCompiler.A64.Rel.LinkedBranch.Corresponds.ofWords left right
+    (by decide +kernel) decodeRight fallthrough taken
+"#
+                    );
+                }
             }
         }
+    }
+    if target == Target::Riscv64 {
+        render_rv64_load_references(&mut module, elf, start, words);
+        render_rv64_call_facts(&mut module, start, words);
+        render_rv64_runtime_bindings(&mut module, start, words);
     }
     let pcs: Vec<_> = (0..words.len()).map(|i| start + 4 * i as u64).collect();
     render_path(
@@ -247,6 +332,193 @@ theorem step_{i} {{c : Code}} {{P : Perm}} {{D : Dom}} {{s : Arm64.State}}
     );
     let _ = writeln!(module, "\nend «{namespace}»");
     module
+}
+
+/// Candidates resolved in the regular RV64 profile. The emitted theorem
+/// checks the two exact decodes and the address calculation in Lean. The
+/// extracted bytes still have to be bound to runtime memory by the caller.
+fn render_rv64_load_references(module: &mut String, elf: &Elf<'_>, start: u64, words: &[u32]) {
+    for (i, pair) in words.windows(2).enumerate() {
+        let (Some(Instr::Auipc(base, high)), Some(Instr::Load(op, dest, source, low))) =
+            (decode(pair[0]), decode(pair[1]))
+        else {
+            continue;
+        };
+        if base != source || base.0 == 0 {
+            continue;
+        }
+        let pc = start + 4 * i as u64;
+        let next = i + 1;
+        let address = pc
+            .wrapping_add_signed(high.signed() << 12)
+            .wrapping_add_signed(low.signed());
+        let Some(bytes) = elf.readonly_load_bytes(address, op.width() as usize) else {
+            continue;
+        };
+        let bytes = bytes
+            .iter()
+            .map(|byte| format!("{byte:#x}#8"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let base = base.0;
+        let dest = dest.0;
+        let op = op.lean();
+        let high = high.lean();
+        let low = low.lean();
+        let _ = write!(
+            module,
+            r#"
+def linked_data_{i} : Array Byte := #[{bytes}]
+
+abbrev linked_data_loaded_{i} (s : State) : Prop :=
+  Rel.LinkedData.LoadedBytes s.mem {address:#x}#64 linked_data_{i}
+
+theorem linked_data_load_decode_{i} :
+    decode word_{next} = some (.load .{op} {dest} {base} {low}) := by decide +kernel
+
+theorem linked_data_address_{i} {{c : Code}} {{P : Perm}} {{s : State}}
+    (fetch : c.fetch {pc:#x}#64 = some word_{i}) (pc : s.pc = {pc:#x}#64)
+    (live : s.exit = none) :
+    ∃ t, Step c P s t ∧ t.pc = {pc:#x}#64 + 4 ∧ t.mem = s.mem ∧
+      ea t {base} {low} = {address:#x}#64 := by
+  have decoded : c.instr s.pc = some (.auipc {base} {high}) := by
+    rw [Code.instr, pc]
+    simp only [fetch]
+    decide +kernel
+  obtain ⟨t, step, next, memory, address⟩ :=
+    Rel.LinkedData.auipcAddress {low} decoded live (by decide)
+  rw [pc] at next address
+  have literal : {pc:#x}#64 + (((({high}).setWidth 32) <<< 12).signExtend 64) +
+      ({low}).signExtend 64 = {address:#x}#64 := by decide +kernel
+  exact ⟨t, step, next, memory, address.trans literal⟩
+"#
+        );
+    }
+}
+
+/// Derive the transfer and link only. Callee-entry and continuation obligations
+/// stay with the existing call composition logic.
+fn render_rv64_call_facts(module: &mut String, start: u64, words: &[u32]) {
+    for (i, &word) in words.iter().enumerate() {
+        let pc = start + 4 * i as u64;
+        if let Some(Instr::IOp(IOp::Addi, dest, source, offset)) = decode(word)
+            && (10..18).contains(&dest.0)
+        {
+            let next = pc + 4;
+            let dest = dest.0;
+            let source = source.0;
+            let offset = offset.lean();
+            let _ = write!(
+                module,
+                r#"
+theorem linked_addi_{i} {{c : Code}} {{P : Perm}} {{D : Dom}} {{s : State}}
+    (fetch : c.fetch {pc:#x}#64 = some word_{i}) (pc : s.pc = {pc:#x}#64)
+    (inside : D.mem {pc:#x}#64) (live : s.exit = none) :
+    Reach c P D
+      (· = (s.setReg {dest} (s.reg {source} + ({offset}).signExtend 64)).setPc {next:#x}#64) s :=
+  (Rel.ImageStep.rv64 (i := .iop .addi {dest} {source} {offset}) fetch
+    (by decide +kernel) pc inside live trivial
+    (by simp only [exec, evalI, pc] <;> rfl)).1
+"#
+            );
+        }
+        if let Some(Instr::Jal(RA, offset)) = decode(word) {
+            let dest = pc.wrapping_add_signed(offset.signed());
+            if dest % 4 != 0 {
+                continue;
+            }
+            let next = pc + 4;
+            let offset = offset.lean();
+            let _ = write!(
+                module,
+                r#"
+theorem linked_jal_{i} {{c : Code}} {{P : Perm}} {{D : Dom}} {{s : State}}
+    (fetch : c.fetch {pc:#x}#64 = some word_{i}) (pc : s.pc = {pc:#x}#64)
+    (inside : D.mem {pc:#x}#64) (live : s.exit = none) :
+    Reach c P D (· = (s.setReg 1 {next:#x}#64).setPc {dest:#x}#64) s :=
+  (Rel.ImageStep.rv64 (i := .jal 1 {offset}) fetch (by decide +kernel) pc inside live trivial (by
+    have alignedTarget : aligned {dest:#x}#64 4 := by decide
+    simp only [exec, jumpTo, pc]
+    change (if aligned {dest:#x}#64 4 then some ((s.setReg 1 {next:#x}#64).setPc {dest:#x}#64) else none) = _
+    rw [ite_eq_left alignedTarget])).1
+"#
+            );
+        }
+        let Some(&word2) = words.get(i + 1) else {
+            continue;
+        };
+        let (Some(Instr::Auipc(base, high)), Some(Instr::Jalr(RA, source, low))) =
+            (decode(word), decode(word2))
+        else {
+            continue;
+        };
+        if base != source || base.0 == 0 {
+            continue;
+        }
+        let target_base = pc.wrapping_add_signed(high.signed() << 12);
+        let target = target_base.wrapping_add_signed(low.signed()) & !1;
+        if target % 4 != 0 {
+            continue;
+        }
+        let base = base.0;
+        let next = i + 1;
+        let transfer = pc + 4;
+        let link = pc + 8;
+        let high = high.lean();
+        let low = low.lean();
+        let _ = write!(
+            module,
+            r#"
+theorem linked_auipc_jalr_{i} {{c : Code}} {{P : Perm}} {{D : Dom}} {{s : State}}
+    (fetch : c.fetch {pc:#x}#64 = some word_{i})
+    (fetchNext : c.fetch {transfer:#x}#64 = some word_{next})
+    (pc : s.pc = {pc:#x}#64) (inside : D.mem {pc:#x}#64)
+    (insideNext : D.mem {transfer:#x}#64) (live : s.exit = none) :
+    Reach c P D
+      (· = ((s.setReg {base} {target_base:#x}#64).setReg 1 {link:#x}#64).setPc {target:#x}#64) s := by
+  let mid := (s.setReg {base} {target_base:#x}#64).setPc {transfer:#x}#64
+  have first : Reach c P D (· = mid) s :=
+    (Rel.ImageStep.rv64 (i := .auipc {base} {high}) fetch (by decide +kernel) pc inside live trivial
+      (by simp only [exec, pc]; rfl)).1
+  have midLive : mid.exit = none := by simp [mid, live]
+  have atMid : mid.reg {base} = {target_base:#x}#64 := by
+    simp only [mid, State.setPc_reg, State.reg_setReg_same _ _ _ (by decide : ({base} : Reg) ≠ 0)]
+  have landed : ((mid.reg {base} + ({low}).signExtend 64) &&& ~~~1) = {target:#x}#64 := by
+    rw [atMid]
+    decide +kernel
+  have second : Reach c P D
+      (· = ((s.setReg {base} {target_base:#x}#64).setReg 1 {link:#x}#64).setPc {target:#x}#64) mid :=
+    (Rel.ImageStep.rv64 (i := .jalr 1 {base} {low})
+      fetchNext (by decide +kernel) (show mid.pc = {transfer:#x}#64 from rfl) insideNext midLive trivial
+      (by
+        have alignedTarget : aligned {target:#x}#64 4 := by decide
+        simp only [exec, jumpTo, landed, ite_eq_left alignedTarget] <;> rfl)).1
+  exact first.trans (fun _ eq => eq.symm ▸ second)
+"#
+        );
+    }
+}
+
+fn render_rv64_runtime_bindings(module: &mut String, start: u64, words: &[u32]) {
+    // lwu t0, 0(a1); sw t0, 0(a0); ret
+    const WORD_COPY: [u32; 3] = [0x0005e283, 0x00552023, 0x00008067];
+    for (i, window) in words.windows(3).enumerate() {
+        if window != WORD_COPY {
+            continue;
+        }
+        let pc = start + 4 * i as u64;
+        let store = i + 1;
+        let ret = i + 2;
+        let _ = write!(
+            module,
+            r#"
+theorem linked_memcpy_word_{i} {{c : Code}} (h : binds c) :
+    Rel.Runtime.Memcpy.WordLeaf c {pc:#x}#64 :=
+  Rel.Runtime.Memcpy.WordLeaf.ofWords (bound_{i} h) (bound_{store} h) (bound_{ret} h)
+    (by decide +kernel) (by decide +kernel) (by decide +kernel)
+"#
+        );
+    }
 }
 
 fn render_mixed(start: u64, bytes: &[u8], namespace: &str) -> Result<String, String> {

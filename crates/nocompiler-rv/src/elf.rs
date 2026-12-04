@@ -95,6 +95,72 @@ fn cstr(d: &[u8], o: usize) -> Result<String, Error> {
 }
 
 impl<'a> Elf<'a> {
+    /// Bytes backed by exactly one readable, non-writable PT_LOAD mapping.
+    /// This records link-time contents, including in a shared object. Runtime
+    /// byte equality after relocation is a separate proof premise.
+    pub fn readonly_load_bytes(&self, address: u64, length: usize) -> Option<&'a [u8]> {
+        self.load_bytes(address, length, 4, 2)
+    }
+
+    /// File bytes for a range backed by an executable PT_LOAD.
+    pub fn executable_load_bytes(&self, address: u64, length: usize) -> Option<&'a [u8]> {
+        self.load_bytes(address, length, 1, 0)
+    }
+
+    fn load_bytes(
+        &self,
+        address: u64,
+        length: usize,
+        required: u32,
+        forbidden: u32,
+    ) -> Option<&'a [u8]> {
+        let end = address.checked_add(u64::try_from(length).ok()?)?;
+        if end == address {
+            return None;
+        }
+        let phoff = usize::try_from(u64_at(self.data, 32).ok()?).ok()?;
+        let entsize = usize::from(u16_at(self.data, 54).ok()?);
+        let count = usize::from(u16_at(self.data, 56).ok()?);
+        if entsize < 56 || count == 0xffff {
+            return None;
+        }
+        let table_end = phoff.checked_add(entsize.checked_mul(count)?)?;
+        let table = self.data.get(phoff..table_end)?;
+        let mut found = None;
+        for header in table.chunks_exact(entsize) {
+            if u32_at(header, 0).ok()? != 1 {
+                // PT_LOAD
+                continue;
+            }
+            let base = u64_at(header, 16).ok()?;
+            let memory_size = u64_at(header, 40).ok()?;
+            let memory_end = base.checked_add(memory_size)?;
+            if end <= base || memory_end <= address || memory_size == 0 {
+                continue;
+            }
+            // Reject partial and competing mappings, even if one is read-only.
+            let flags = u32_at(header, 4).ok()?;
+            let file_size = u64_at(header, 32).ok()?;
+            if found.is_some()
+                || flags & required != required
+                || flags & forbidden != 0
+                || file_size > memory_size
+                || address < base
+                || end > base.checked_add(file_size)?
+            {
+                return None;
+            }
+            let file_offset = u64_at(header, 8).ok()?;
+            let file_end = usize::try_from(file_offset.checked_add(file_size)?).ok()?;
+            if file_end > self.data.len() {
+                return None;
+            }
+            let offset = usize::try_from(file_offset.checked_add(address - base)?).ok()?;
+            found = Some(self.data.get(offset..offset.checked_add(length)?)?);
+        }
+        found
+    }
+
     pub fn parse(data: &'a [u8]) -> Result<Self, Error> {
         if data.len() < 64 || &data[..4] != b"\x7fELF" {
             return err("not an ELF file");
@@ -239,5 +305,50 @@ impl<'a> Elf<'a> {
                 })
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod readonly_load_tests {
+    use super::*;
+
+    fn header(data: &mut [u8], index: usize, flags: u32, base: u64) {
+        let start = 64 + 56 * index;
+        data[start..start + 4].copy_from_slice(&1u32.to_le_bytes());
+        data[start + 4..start + 8].copy_from_slice(&flags.to_le_bytes());
+        data[start + 8..start + 16].copy_from_slice(&192u64.to_le_bytes());
+        data[start + 16..start + 24].copy_from_slice(&base.to_le_bytes());
+        data[start + 32..start + 40].copy_from_slice(&8u64.to_le_bytes());
+        data[start + 40..start + 48].copy_from_slice(&16u64.to_le_bytes());
+    }
+
+    fn extract(data: &[u8], address: u64, length: usize) -> Option<&[u8]> {
+        Elf {
+            data,
+            machine: EM_RISCV,
+            entry: 0,
+            flags: 0,
+            sections: Vec::new(),
+            symbols: Vec::new(),
+        }
+        .readonly_load_bytes(address, length)
+    }
+
+    #[test]
+    fn only_unambiguous_file_backed_readonly_data() {
+        let mut data = vec![0; 200];
+        data[32..40].copy_from_slice(&64u64.to_le_bytes());
+        data[54..56].copy_from_slice(&56u16.to_le_bytes());
+        data[56..58].copy_from_slice(&1u16.to_le_bytes());
+        data[192..].copy_from_slice(b"12345678");
+        header(&mut data, 0, 4, 0x1000);
+        assert_eq!(extract(&data, 0x1002, 3), Some(b"345".as_slice()));
+        assert_eq!(extract(&data, 0x1006, 3), None); // spans into zero fill
+        header(&mut data, 0, 6, 0x1000);
+        assert_eq!(extract(&data, 0x1002, 3), None);
+        header(&mut data, 0, 4, 0x1000);
+        header(&mut data, 1, 6, 0x1004);
+        data[56..58].copy_from_slice(&2u16.to_le_bytes());
+        assert_eq!(extract(&data, 0x1002, 3), None); // overlaps writable mapping
     }
 }

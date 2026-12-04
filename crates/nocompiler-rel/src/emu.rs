@@ -76,14 +76,15 @@ pub struct Code {
 }
 
 impl Code {
-    pub fn instr(&self, pc: u64) -> Option<Instr> {
+    pub(crate) fn word(&self, pc: u64) -> Option<u32> {
         if pc < self.base || pc % 4 != 0 {
             return None;
         }
-        let i = ((pc - self.base) / 4) as usize;
-        self.words
-            .get(i)
-            .and_then(|w| nocompiler_rv::isa::decode(*w))
+        let i = usize::try_from((pc - self.base) / 4).ok()?;
+        self.words.get(i).copied()
+    }
+    pub fn instr(&self, pc: u64) -> Option<Instr> {
+        self.word(pc).and_then(nocompiler_rv::isa::decode)
     }
     pub fn contains(&self, pc: u64) -> bool {
         self.lo <= pc && pc < self.hi

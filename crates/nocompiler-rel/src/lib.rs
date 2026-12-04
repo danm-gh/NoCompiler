@@ -10,6 +10,7 @@ pub mod emu;
 pub mod infer;
 pub mod kernel;
 pub mod linalg;
+mod linked_region;
 pub mod prove;
 pub mod relcert;
 pub mod rules;
