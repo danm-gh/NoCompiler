@@ -81,6 +81,7 @@ import NoCompiler.Rel.DagNNorm
 import NoCompiler.Rel.DagNRun
 import NoCompiler.Rel.BvEquiv
 import NoCompiler.Rel.DagSig
+import NoCompiler.Rel.RegionPair
 import NoCompiler.Core.Reach
 import NoCompiler.A64.Machine
 import NoCompiler.A64.Spec

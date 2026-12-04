@@ -1,3 +1,4 @@
+import NoCompiler.Core.Equiv
 import NoCompiler.Spec
 
 /-
@@ -55,5 +56,13 @@ def PartialEquiv (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR :
     (pre : State → Prop) (o : Obs) : Prop :=
   ∀ s sL sR, s.pc = eL → RelEntry DL DR s → pre s →
     Run cL DL s sL → Run cR DR (s.setPc eR) sR → o.Eq s sL sR
+
+/-- Expose the RV64 certificate through the common run transport interface. -/
+theorem PartialEquiv.commonEntry
+    {cL cR : Code} {DL DR : Dom} {eL eR : Word} {pre : State → Prop} {o : Obs}
+    (h : PartialEquiv cL DL eL cR DR eR pre o) :
+    ∀ s l r, (s.pc = eL ∧ RelEntry DL DR s ∧ pre s) →
+      Run cL DL s l → Run cR DR (s.setPc eR) r → o.Eq s l r :=
+  fun s l r ⟨pc, entry, hp⟩ => h s l r pc entry hp
 
 end NoCompiler.Rel

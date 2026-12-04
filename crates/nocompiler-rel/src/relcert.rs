@@ -20,7 +20,8 @@
 //!                            file (.Lxxx or a symbol), label+offset, or an address (0x...)
 //!   k 1 1                    visits that end a segment on each side (default 1 1)
 //!   vars k s                 the cut's variables (names; v43 is variable 43)
-//!   mem 1                    the common memory's variable (default: the cut's index + 1)
+//!   mem 1                    the common or left memory variable (default: the cut's index + 1)
+//!   mem-r 2                  optional separate right memory variable
 //!   L a0 = a0 + 8*a1 - 8*k   left register a0 at the cut (a0 alone: its entry value)
 //!   L free t0 t1             left registers whose values do not matter at the cut (any other
 //!                            register not given holds its entry value, which is checked)
@@ -266,6 +267,10 @@ impl LeanParser {
     fn value(&mut self) -> Result<LVal, String> {
         let t = self.peek().ok_or("unexpected end")?.to_string();
         match t.as_str() {
+            "some" => {
+                self.take(Some("some"))?;
+                Ok(LVal::Tm("some".into(), vec![self.value()?]))
+            }
             "{" => {
                 self.take(Some("{"))?;
                 let mut rec = Vec::new();
@@ -973,6 +978,12 @@ pub fn cert_to_text(
     let c = LeanParser::new(s).value()?;
     let none = BTreeMap::new();
     let mut out = vec!["# relational certificate (nocompiler equiv cert); the checker decides, the kernel re-checks".to_string()];
+    if let Some(id) = c.get("entryMemR") {
+        let id = id.int()?;
+        if id != 0 {
+            out.push(format!("entry-mem-r {id}"));
+        }
+    }
     let outs: Vec<String> = c
         .get("outs")
         .map(|o| {
@@ -1036,6 +1047,16 @@ pub fn cert_to_text(
         let mem = cut.get("mem").and_then(|v| v.int().ok()).unwrap_or(0);
         if mem != k as i128 + 1 {
             out.push(format!("  mem {mem}"));
+        }
+        if let Some(LVal::Tm(name, values)) = cut.get("memRight") {
+            if let ("some", [id]) = (name.as_str(), values.as_slice()) {
+                out.push(format!("  mem-r {}", id.int()?));
+            }
+        }
+        for (key, text) in [("keepMemL", "keep-mem-l"), ("keepMemR", "keep-mem-r")] {
+            if cut.get(key).is_some_and(|v| v.boolean() == Some(true)) {
+                out.push(format!("  {text}"));
+            }
         }
         for (side, key) in [("L", "regsL"), ("R", "regsR")] {
             let regs: Vec<(u64, T)> = cut
@@ -1131,6 +1152,9 @@ struct Cut {
     kr: u64,
     vars: Vec<u64>,
     mem: u64,
+    mem_right: Option<u64>,
+    keep_mem_l: bool,
+    keep_mem_r: bool,
     regs: [Vec<(u64, T)>; 2],
     free: [Vec<u64>; 2],
     slots: [Vec<(T, u64, T)>; 2],
@@ -1157,6 +1181,7 @@ pub fn text_to_cert(
 ) -> Result<String, String> {
     let mut c_outs = outs;
     let mut c_zone = zone;
+    let mut entry_mem_r = 0u64;
     let mut pre: Vec<T> = Vec::new();
     let mut cuts: Vec<Cut> = Vec::new();
     let mut names: BTreeMap<String, u64> = BTreeMap::new();
@@ -1183,6 +1208,10 @@ pub fn text_to_cert(
                 }
                 "zone" => {
                     c_zone = Some(num(w.get(1).ok_or("zone N")?)? as u64);
+                    return Ok(());
+                }
+                "entry-mem-r" => {
+                    entry_mem_r = rest.parse().map_err(|e| format!("{e}"))?;
                     return Ok(());
                 }
                 "pre" => {
@@ -1240,7 +1269,10 @@ pub fn text_to_cert(
                         cut.vars.push(i);
                     }
                 }
-                "mem" => cut.mem = w[1].parse().map_err(|e| format!("{e}"))?,
+                "mem" => cut.mem = rest.parse().map_err(|e| format!("{e}"))?,
+                "mem-r" => cut.mem_right = Some(rest.parse().map_err(|e| format!("{e}"))?),
+                "keep-mem-l" if rest.is_empty() => cut.keep_mem_l = true,
+                "keep-mem-r" if rest.is_empty() => cut.keep_mem_r = true,
                 "L" | "R" if w.get(1) == Some(&"keep") => {}
                 "L" | "R" if w.get(1) == Some(&"free") => {
                     for r in &w[2..] {
@@ -1341,7 +1373,7 @@ pub fn text_to_cert(
                 .collect())
         };
         format!(
-            "{{ pcL := 0x{:x}#64, pcR := 0x{:x}#64, kL := {}, kR := {}, vars := {}, mem := {}, regsL := {}, regsR := {}, \
+            "{{ pcL := 0x{:x}#64, pcR := 0x{:x}#64, kL := {}, kR := {}, vars := {}, mem := {}, {}{}{}regsL := {}, regsR := {}, \
              facts := {}, slotsL := {}, slotsR := {}, baseR := {}, baseC := {}, retL := {}, stepL := {}, stepR := {}, \
              carry := {}, uniL := {}, uniR := {} }}",
             c.pc_l,
@@ -1350,6 +1382,19 @@ pub fn text_to_cert(
             c.kr,
             lst(c.vars.iter().map(|v| v.to_string()).collect()),
             c.mem,
+            c.mem_right
+                .map(|id| format!("memRight := (.some {id}), "))
+                .unwrap_or_default(),
+            if c.keep_mem_l {
+                "keepMemL := true, "
+            } else {
+                ""
+            },
+            if c.keep_mem_r {
+                "keepMemR := true, "
+            } else {
+                ""
+            },
             regs(0),
             regs(1),
             lst(c
@@ -1375,8 +1420,13 @@ pub fn text_to_cert(
     };
     let outs = c_outs.unwrap_or(vec![10]);
     let zone = c_zone.unwrap_or(0);
+    let entry = if entry_mem_r == 0 {
+        String::new()
+    } else {
+        format!("entryMemR := {entry_mem_r}, ")
+    };
     Ok(format!(
-        "{{ outs := {}, zone := {zone}, pre := {}, cuts := {} }}",
+        "{{ outs := {}, zone := {zone}, {entry}pre := {}, cuts := {} }}",
         lst(outs.iter().map(|o| o.to_string()).collect()),
         lst(pre.iter().map(|t| format!("({} : Tm)", lean(t))).collect()),
         lst(cuts.iter().map(cut_lean).collect())
@@ -1499,6 +1549,20 @@ mod tests {
         assert_eq!(parse_expr("2**64", &names).unwrap(), T::Lit(0));
         assert!(parse_expr("a0 $ a1", &names).is_err());
         assert!(parse_expr("foo + 1", &names).is_err());
+    }
+
+    #[test]
+    fn separate_cut_memory_round_trips() {
+        let input = "entry-mem-r 7\ncut L 0x1000 R 0x2000\n  mem 4\n  mem-r 5\n  keep-mem-l\n  keep-mem-r\n";
+        let encoded = text_to_cert(input, None, None, None, None).unwrap();
+        assert!(encoded.contains("entryMemR := 7"));
+        assert!(encoded.contains("memRight := (.some 5)"));
+        let decoded = cert_to_text(&encoded, None, None).unwrap();
+        assert!(decoded.contains("  mem 4\n  mem-r 5\n  keep-mem-l\n  keep-mem-r\n"));
+        assert_eq!(
+            text_to_cert(&decoded, None, None, None, None).unwrap(),
+            encoded
+        );
     }
 
     #[test]

@@ -41,9 +41,16 @@ precompileModules = true
 name = "TypedTests"
 globs = ["TypedTests.+"]
 
+# Fixture bytes are read by the Lean elaborator. Include them in Lake's
+# trace so an ELF-only change invalidates the proof modules.
+[[input_dir]]
+name = "deploymentFixtures"
+path = "RelTests/deployment-fixtures"
+
 # Tests of the relational checker (NoCompiler/Rel); not part of the core library.
 [[lean_lib]]
 name = "RelTests"
+needs = ["@/deploymentFixtures"]
 globs = ["RelTests.+"]
 
 # Functional proofs on top of the type check (not part of the core library).

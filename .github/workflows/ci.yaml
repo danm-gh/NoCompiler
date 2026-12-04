@@ -49,6 +49,9 @@ jobs:
           echo "c84d705711319112888f91315f3e4d93843b5b9c0de7f0dceac5f438d013c1dc  $RUNNER_TEMP/sail.tar.gz" | sha256sum -c
           tar -xzf "$RUNNER_TEMP/sail.tar.gz" -C "$RUNNER_TEMP"
           echo "SAIL_RISCV_SIM=$RUNNER_TEMP/sail-riscv-Linux-x86_64/bin/sail_riscv_sim" >> "$GITHUB_ENV"
+      - name: Check deployment ELF fixture identities
+        working-directory: lean/RelTests/deployment-fixtures
+        run: sha256sum --check --strict SHA256SUMS
       - name: Lean library and typed and relational test modules
         working-directory: lean
         run: lake build

@@ -167,7 +167,7 @@ def stepBlock (c : Code) (D : Dom) (ls : List Word) (σ : Side) (P : Path) :
 
 /-- The start state of a node, as the kernel will take it. -/
 def nodeStart (C : Cut) : Item :=
-  ⟨cutSide false C.pcLo C.regsL C.slotsL C.mem, cutSide true (some C.pcR) C.regsR C.slotsR C.mem,
+  ⟨cutSide false C.pcLo C.regsL C.slotsL C.mem, cutSide true (some C.pcR) C.regsR C.slotsR C.rightMemory,
    factsPath (C.facts ++ C.uniFacts)⟩
 
 def mapSide (f : Tm → Tm) (σ : Side) : Side := ⟨σ.pc, fun r => f (σ.regs r), f σ.mem⟩
@@ -267,7 +267,7 @@ def segNodes (cL : Code) (DL : Dom) (lsL endsL : List Word) (cR : Code) (DR : Do
     unrolled cuts, or two nodes at the same pair of pcs). -/
 def refineCert (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Cert) :
     Option Cert := do
-  if !(X.cuts.all fun C => C.kL == 1 && C.kR == 1) then none
+  if X.entryMemR != 0 || !(X.cuts.all fun C => C.kL == 1 && C.kR == 1 && C.memRight.isNone) then none
   let lsL := leaders cL DL
   let lsR := leaders cR DR
   let endsL := X.cuts.map (·.pcL)

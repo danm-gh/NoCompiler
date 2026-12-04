@@ -31,8 +31,49 @@ def PartialEquiv (stepL : σ → σ → Prop) (inL : σ → Prop) (stepR : σ �
     (inR : σ → Prop) (enterL enterR : σ → σ) (pre : σ → Prop) (obs : σ → σ → σ → Prop) : Prop :=
   ∀ s sL sR, pre s → Run stepL inL (enterL s) sL → Run stepR inR (enterR s) sR → obs s sL sR
 
+/-- Reuse a checked common-entry theorem for independently initialized executions.
+    Each transport must explain every finished concrete run. The entry witness
+    and observation implication may depend on both concrete initial states. -/
+theorem transportEquiv {L R : Type}
+    {runL runR : σ → σ → Prop} {enterL enterR : σ → σ}
+    {pre : σ → Prop} {obs : σ → σ → σ → Prop}
+    {concreteL : L → L → Prop} {concreteR : R → R → Prop}
+    {related : L → R → Prop} {result : L → R → L → R → Prop}
+    (checked : ∀ s l r, pre s → runL (enterL s) l → runR (enterR s) r → obs s l r)
+    (bridge : ∀ l₀ r₀, related l₀ r₀ → ∃ s, pre s ∧
+      ∃ matchesL : L → σ → Prop, ∃ matchesR : R → σ → Prop,
+        (∀ l, concreteL l₀ l → ∃ a, runL (enterL s) a ∧ matchesL l a) ∧
+        (∀ r, concreteR r₀ r → ∃ b, runR (enterR s) b ∧ matchesR r b) ∧
+        (∀ l r a b, matchesL l a → matchesR r b → obs s a b → result l₀ r₀ l r))
+    {l₀ : L} {r₀ : R} {l : L} {r : R}
+    (entry : related l₀ r₀) (left : concreteL l₀ l) (right : concreteR r₀ r) :
+    result l₀ r₀ l r := by
+  obtain ⟨s, hs, _, _, liftL, liftR, reflect⟩ := bridge l₀ r₀ entry
+  obtain ⟨a, ha, ma⟩ := liftL l left
+  obtain ⟨b, hb, mb⟩ := liftR r right
+  exact reflect l r a b ma mb (checked s a b hs ha hb)
+
 namespace Run
 variable {step : σ → σ → Prop} {inD : σ → Prop}
+
+/-- Lift every concrete finished run through a step simulation. The domain
+    equivalence preserves the stopping boundary in both directions. -/
+theorem simulate {τ : Type} {concreteStep : τ → τ → Prop} {concreteIn : τ → Prop}
+    {stateRel : τ → σ → Prop}
+    (domain : ∀ c a, stateRel c a → (concreteIn c ↔ inD a))
+    (advance : ∀ c c' a, concreteIn c → concreteStep c c' → stateRel c a →
+      ∃ a', step a a' ∧ stateRel c' a')
+    {c c' : τ} (run : Run concreteStep concreteIn c c') :
+    ∀ a, stateRel c a → ∃ a', Run step inD a a' ∧ stateRel c' a' := by
+  induction run with
+  | done hf =>
+    intro a hm
+    exact ⟨a, .done (fun hd => hf ((domain _ _ hm).mpr hd)), hm⟩
+  | step hd hs _ ih =>
+    intro a hm
+    obtain ⟨b, hab, hb⟩ := advance _ _ _ hd hs hm
+    obtain ⟨b', tail, hb'⟩ := ih b hb
+    exact ⟨b', .step ((domain _ _ hm).mp hd) hab tail, hb'⟩
 
 /-- `Run` with its number of steps. -/
 inductive N (step : σ → σ → Prop) (inD : σ → Prop) : Nat → σ → σ → Prop

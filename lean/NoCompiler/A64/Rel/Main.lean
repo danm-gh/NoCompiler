@@ -151,6 +151,18 @@ theorem check_sound {cL cR : Code} {DL DR : Dom} {eL eR : Word} {X : Cert}
     (h : check cL DL eL cR DR eR X = true) : PartialEquiv cL DL eL cR DR eR (Pre X) (obsOf X) :=
   checkWith_sound (decArithWith_sound (refutesT_sound X.table X.search)) h
 
+theorem check_sound_fromEntries {cL cR : Code} {DL DR : Dom} {eL eR : Word} {X : Cert}
+    (checked : check cL DL eL cR DR eR X = true)
+    {s t l r : Arm64.State} {ρ : Env}
+    (ctx : Rel.Gen.Ctx (M := mach) isa ρ s DL DR X.entryMemR (A64.mem t))
+    (left : Rel.Gen.Rep mach isa.ra ρ (entrySide eL) s)
+    (right : Rel.Gen.Rep mach isa.ra ρ (X.rightEntry eR) t)
+    (pre : (factsPath X.pre).Holds ρ)
+    (runL : Run cL DL s l) (runR : Run cR DR t r) :
+    Rel.Gen.FinalFrom (M := mach) preservedRegs isa X.outs X.zone s l r (A64.mem t) :=
+  Rel.Gen.checkWith_sound_fromEntries (M := mach) sym_sound
+    (decArithWith_sound (refutesT_sound X.table X.search)) checked ctx left right rfl rfl pre runL runR
+
 theorem checkV_sound {cL cR : Code} {DL DR : Dom} {eL eR : Word} {X : Cert}
     (h : checkV cL DL eL cR DR eR X = true) (ht : TableOk X.table) :
     PartialEquiv cL DL eL cR DR eR (Pre X) (obsOf X) :=

@@ -370,4 +370,20 @@ theorem dag_equiv_of_typed {cL cR : Code} {fL fR : Fn} {T : TokEnv} {C : DagCert
   dag_equiv_of_sig (Fn.check_sound_leaf fL cL T hcL hnL hpL') (Fn.check_sound_leaf fR cR T hcR hnR hpR')
     hck hreg s a b heL hpL heR hpR
 
+/-- Bind a DAG input window to a typed capability on each side. The
+entry signatures identify the pointer registers, and the region pair
+supplies bytes at the two independently evaluated bases. -/
+theorem pairedReadWindow {pair : RegionPair} {sigL sigR : Sig} {valL valR : Val}
+    {s t : State} {bL bR : BytesCap} {r : Reg} {size : Nat}
+    (inputL : Sig.RegsHave valL s sigL.inRegs) (inputR : Sig.RegsHave valR t sigR.inRegs)
+    (regL : (r, bL.base) ∈ sigL.inRegs) (regR : (r, bR.base) ∈ sigR.inRegs)
+    (selectedL : byteCapAt sigL pair.left = some bL) (selectedR : byteCapAt sigR pair.right = some bR)
+    (paired : pair.Holds sigL sigR valL valR s.mem t.mem) (within : size ≤ (bL.region valL).size) :
+    BytesAgree s.mem t.mem (regN s r.val) (regN t r.val) size := by
+  have reg (state : State) : regN state r.val = state.reg r := by
+    unfold regN
+    simp [r.isLt]
+  rw [reg s, reg t]
+  exact RegionPair.readWindow selectedL selectedR (inputL _ regL) (inputR _ regR) paired within
+
 end NoCompiler.Rel.DagSig
