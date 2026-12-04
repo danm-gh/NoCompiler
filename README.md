@@ -4,19 +4,19 @@ NoCompiler is a typed assembly framework for formally verifying memory safety an
 
 **Motivation**
 
-- **Can we go beyond compilers?** AI agents can optimize machine code beyond conventional compiler passes. Formal verification ensures behavioral equivalence and memory safety.
-- **Why trust a compiler?** Source-level safety guarantees do not automatically extend to executable machine code without trusting the compilation process.
-- **Why manually prove machine-code properties?** A type system can automate reasoning about memory safety and functional equivalence directly at the machine-code level.
-- **Why restrict AI agents to high-level languages?** With a formally verified type system, AI agents could generate safe machine code directly, bypassing conventional compilers entirely.
+- **Why rely solely on compilers for safety?**
+	- Even compilers for memory-safe languages like Rust can have soundness bugs.
+- **Why rely solely on compilers for optimization?**
+	- AI agents can discover machine-code optimizations that conventional compilers miss.
+- **Why formally verify only source code before compilation?**
+	- Source-level guarantees do not automatically extend to executable machine code.
 
-**Our answer**
+**Our Answer: *Not Only Compilers***
 
 - **Typed assembly:** Assembly with function signatures, memory permissions, and loop invariants.
 - **Formally verified checker:** Soundness proved in Lean 4 against formal machine semantics.
-- **Static memory safety:** Verifies memory accesses using arithmetic constraints and memory capabilities.
-- **Functional equivalence:** Verifies machine-code transformations using type invariants and relational reasoning.
-- **Composable verification:** Checked, manually proved, and trusted functions share a unified contract system.
-- **Standard toolchain compatibility:** Supports standard assemblers and calling conventions.
+	- **Mmemory safety:** Verifies memory accesses using arithmetic constraints and memory capabilities.
+	- **Functional equivalence:** Verifies machine-code transformations using type invariants and relational reasoning.
 - **Verifiable compilation target:** Auto-generates typed RV64 assembly from supported Rust and C/C++ functions.
 - **Binary analysis toolkit**: Supports binary analysis through disassembly, decompilation, and structural analysis.
 
