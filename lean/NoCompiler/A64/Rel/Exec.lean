@@ -775,6 +775,6 @@ def sym (c : Code) (ld : LdOp → Tm → Tm → Tm) (pc : Word) (σ : Side) : Re
     | none => .dead
 
 /-- AArch64 for the generic checker: x30 holds the return address, sp is register 31. -/
-def isa : Rel.Gen.Isa := ⟨sym, 30, 31⟩
+def isa : Rel.Gen.Isa := { inDom := fun D p => decide (D.mem p), sym, ra := 30, sp := 31 }
 
 end NoCompiler.A64.Rel

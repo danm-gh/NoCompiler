@@ -78,6 +78,8 @@ end
 theorem sym_sound : Rel.Gen.Sym mach isa where
   ra_lt := by decide
   sp_lt := by decide
+  inDom_iff := fun _ _ => decide_eq_true_iff
+  cutOk_sound := fun _ _ _ _ _ _ _ _ => ⟨trivial, trivial⟩
   sound := by
     intro c ld ρ σ s s' p hld hr hp _ hu hst
     cases hst with
@@ -125,7 +127,7 @@ theorem regN_reg (s : Arm64.State) (r : NoCompiler.Reg) : regN s r.val = A64.reg
 theorem final_eq {X : Cert} {s sL sR : Arm64.State}
     (h : Rel.Gen.Final (M := mach) preservedRegs isa X.outs X.zone s sL sR) :
     (obsOf X).Eq s sL sR := by
-  obtain ⟨hpc, hL, hR, hregs, hmem⟩ := h
+  obtain ⟨hpc, hL, hR, hregs, hmem, _⟩ := h
   refine ⟨hpc, hL.trans hR.symm, fun r hr => ?_, fun x hx => ?_⟩
   · have := hregs r hr
     simp only [mach, regN_reg] at this
@@ -143,7 +145,7 @@ theorem checkWith_sound {dec : Path → Tm → Option Bool} (hdec : DecSound dec
   apply final_eq
   have e : mach.reg s isa.ra = reg s Reg.x30 := regN_reg s Reg.x30
   exact Rel.Gen.checkWith_sound (M := mach) sym_sound hdec h s sL sR hpc hent.live
-    (e ▸ hent.retL) (e ▸ hent.retR) (e ▸ hent.retAligned) hpre hrL hrR
+    (e ▸ hent.retL) (e ▸ hent.retR) (e ▸ hent.retAligned) hpre hrL hrR trivial trivial
 
 /-- **Soundness**: an accepted certificate proves partial equivalence on the entry states where
     its entry facts hold. -/

@@ -1,0 +1,1037 @@
+import NoCompiler.Armv7em.Rel.SoundBase
+
+/-!
+Soundness of the ARMv7E-M symbolic step (`Armv7em.Rel.sym`) against `Armv7em.Step prof c Perm32.top`,
+delivering `Rel.Gen.Sym (mach prof) (isa prof)` for the shared relational checker `Rel.Gen`.
+
+Covers mixed-width Thumb-2 fetch (`Code.instr`), profile feature gates, IT placement checks,
+IT conditional execution/skipping/advance and flag suppression, 32-bit ALU/shifts/logical/mul,
+loads/stores (`ldr`/`str`/`ldrLit`/`ldrd`/`strd`/`push`/`pop`/`ldm`/`stm`), branches (`b`/`bCond`/`cbz`),
+and ABI returns (`bx lr`, `pop {..., pc}`, `ldm {..., pc}`, `ldr pc, ...`).
+-/
+
+namespace NoCompiler.Armv7em.Rel
+
+open NoCompiler
+open NoCompiler.Rel
+open NoCompiler.Rel.Gen
+
+/-! ## Arithmetic & IT helpers -/
+
+private theorem addWithCarry_add (x y : Word32) : (addWithCarry x y false).1 = x + y := by
+  apply BitVec.eq_of_toNat_eq
+  simp [addWithCarry, BitVec.toNat_add]
+
+private theorem addWithCarry_sub (x y : Word32) : (addWithCarry x (~~~y) true).1 = x - y :=
+  (sub_flags_arith x y).1
+
+private theorem addWithCarry_comm (a b : Word32) (c : Bool) :
+    addWithCarry a b c = addWithCarry b a c := by
+  unfold addWithCarry
+  have hs : a.toNat + b.toNat + (if c then 1 else 0) = b.toNat + a.toNat + (if c then 1 else 0) := by omega
+  have hi : a.toInt + b.toInt + Int.ofNat (if c then 1 else 0) =
+      b.toInt + a.toInt + Int.ofNat (if c then 1 else 0) := by omega
+  simp only [hs, hi]
+
+private theorem shiftCarryT_ok {ρ : Env} (x : Word32) (st : ShiftType) (amt : Nat) (cin : Bool) :
+    match shiftCarryT amt with
+    | some ct => ct.isB = true → ct.B ρ = (shiftC x st amt cin).2
+    | none => (shiftC x st amt cin).2 = cin := by
+  unfold shiftCarryT
+  by_cases h0 : amt = 0
+  · subst h0; simp [shiftC]
+  · simp [beq_false_of_ne h0, unk, Tm.isB]
+
+private theorem optCarry_ok {ρ : Env} (c? : Option Bool) (cin : Bool) :
+    match c?.map Tm.blit with
+    | some ct => ct.isB = true → ct.B ρ = c?.getD cin
+    | none => c?.getD cin = cin := by
+  cases c? <;> simp [Option.getD]
+
+private theorem finish_eq (s : State) (pc' : Addr32) (it : BitVec 8) (hit : s.itState = it) :
+    (s.setPc pc').advanceIT =
+      { s with pc := pc', itState := if (it.toNat &&& 0xF) != 0 then State.itAdvance it else it } := by
+  unfold State.advanceIT State.inITBlock State.setPc
+  simp only [hit]
+  split <;> rfl
+
+private theorem rep_finish {prof : Profile} {ρ : Env} {σ : Side} {s : State}
+    (h : Rep prof ρ σ s) {p' : Addr32} {it : BitVec 8} (hit : s.itState = it)
+    {nextPc : Word} (hnp : p'.zeroExtend 64 = nextPc) :
+    Rep prof ρ
+      (setIT { σ with pc := some nextPc } (if (it.toNat &&& 0xF) != 0 then State.itAdvance it else it))
+      ((s.setPc p').advanceIT) := by
+  rw [finish_eq s p' it hit, ← hnp]
+  exact rep_setPc_setIT h
+
+private theorem rep_bx_finish {prof : Profile} {ρ : Env} {σ : Side} {s : State}
+    (h : Rep prof ρ σ s) {t : Tm} {v : Word32} (ht : t.W ρ = v.zeroExtend 64)
+    {tgt : Addr32} (hbx : bxWritePC v = some tgt) {it : BitVec 8} (hit : s.itState = it) :
+    Cov prof ρ ((s.setPc tgt).advanceIT)
+      (bxRes σ (if (it.toNat &&& 0xF) != 0 then State.itAdvance it else it) t) := by
+  rw [finish_eq s tgt it hit]
+  exact bxRes_sound h ht hbx _
+
+private theorem itIllegal_eq (i : Instr) (s : State) :
+    itIllegal i s = itIllegalT i s.itState := by
+  unfold itIllegal itIllegalT State.inITBlock State.lastInITBlock
+  rfl
+
+private theorem lit32_trunc (ρ : Env) (x : Word32) : ((lit32 x).W ρ).truncate 32 = x := by
+  rw [lit32, Tm.W_lit, truncate_zeroExtend_eq]
+
+private theorem rep_add32_trunc {ρ : Env} {a b : Tm} {x y : Word32}
+    (ha : a.W ρ = x.zeroExtend 64) (hb : b.W ρ = y.zeroExtend 64) :
+    ((nf (.rop .add a b)).W ρ).truncate 32 = x + y := by
+  rw [nf_W, Tm.W_rop, ha, hb]
+  exact add_zeroExtend_trunc x y
+
+private theorem rep_sub32_trunc {ρ : Env} {a b : Tm} {x y : Word32}
+    (ha : a.W ρ = x.zeroExtend 64) (hb : b.W ρ = y.zeroExtend 64) :
+    ((nf (.rop .sub a b)).W ρ).truncate 32 = x - y := by
+  rw [nf_W, Tm.W_rop, ha, hb]
+  exact sub_zeroExtend_trunc x y
+
+private theorem rep_mul32_trunc {ρ : Env} {a b : Tm} {x y : Word32}
+    (ha : a.W ρ = x.zeroExtend 64) (hb : b.W ρ = y.zeroExtend 64) :
+    ((nf (.rop .mul a b)).W ρ).truncate 32 = x * y := by
+  rw [nf_W, Tm.W_rop, ha, hb]
+  exact mul_zeroExtend_trunc x y
+
+private theorem rep_and32_trunc {ρ : Env} {a b : Tm} {x y : Word32}
+    (ha : a.W ρ = x.zeroExtend 64) (hb : b.W ρ = y.zeroExtend 64) :
+    ((nf (.rop .and a b)).W ρ).truncate 32 = x &&& y := by
+  rw [nf_W, Tm.W_rop, ha, hb]
+  exact and_zeroExtend_trunc x y
+
+private theorem rep_add4_W {ρ : Env} {ea : Tm} {a : Addr32} (hea : ea.W ρ = a.zeroExtend 64) :
+    (zx32T (nf (.rop .add ea (.lit 4#64)))).W ρ = (a + 4#32).zeroExtend 64 := by
+  rw [zx32T_W, nf_W, Tm.W_rop, hea, Tm.W_lit]
+  exact congrArg (BitVec.zeroExtend 64) (add_zeroExtend_trunc a 4#32)
+
+private theorem aligned32_add4 {a : Addr32} (h : aligned32 a 4) : aligned32 (a + 4#32) 4 := by
+  unfold aligned32 at h ⊢
+  have := a.isLt
+  simp [BitVec.toNat_add]; omega
+
+private theorem setReg_itState (s : State) (r : Reg4) (v : Word32) :
+    (s.setReg r v).itState = s.itState := by
+  unfold State.setReg; split <;> rfl
+
+private theorem setReg_flagC (s : State) (r : Reg4) (v : Word32) :
+    (s.setReg r v).flagC = s.flagC := by
+  unfold State.setReg; split <;> rfl
+
+private theorem wb_rep {prof : Profile} {ρ : Env} {σ : Side} {s : State}
+    (hrep : Rep prof ρ σ s) (rn : Reg4) {wbT : Option Tm} {wbV : Option Addr32}
+    (hwb : match wbT, wbV with
+      | some t, some a => t.W ρ = a.zeroExtend 64
+      | none, none => True
+      | _, _ => False) :
+    Rep prof ρ
+      (match wbT with | some a => if rn == Reg4.pc then σ else wr32Raw σ rn a | none => σ)
+      (match wbV with | some a => if rn == Reg4.pc then s else s.setReg rn a | none => s) := by
+  cases wbT <;> cases wbV
+  · exact hrep
+  · cases hwb
+  · cases hwb
+  · dsimp only at hwb ⊢
+    split
+    · exact hrep
+    · exact rep_wr32Raw hrep rn hwb
+
+private theorem wb_itState (s : State) (rn : Reg4) (wbV : Option Addr32) :
+    (match wbV with | some a => if rn == Reg4.pc then s else s.setReg rn a | none => s).itState =
+      s.itState := by
+  cases wbV with
+  | none => rfl
+  | some a =>
+    dsimp only
+    split
+    · rfl
+    · exact setReg_itState s rn a
+
+private theorem loadRegs_itState : ∀ (rs : List Reg4) (s : State) (m : Addr32 → Byte) (base : Addr32),
+    (loadRegs s m base rs).1.itState = s.itState
+  | [], _, _, _ => rfl
+  | r :: rs, s, m, base => by
+    unfold loadRegs
+    split
+    · exact loadRegs_itState rs s m (base + 4#32)
+    · rw [loadRegs_itState, setReg_itState]
+
+private theorem pow32_lt_pow64 : (2 ^ 32 : Nat) < 2 ^ 64 := by decide
+
+/-! ## Instruction execution soundness (`stepExec_sound`) -/
+
+theorem stepExec_sound {prof : Profile} {ld : LdOp → Tm → Tm → Tm} {ρ : Env} {σ : Side} {s s' : State}
+    {p : Word} {i : Instr}
+    (hld : ∀ op m a, (ld op m a).eval ρ = (Tm.ld op m a).eval ρ)
+    (hrep : Rep prof ρ σ s) (hp : σ.pc = some p)
+    (hfeat : prof.allowsFeature i.feature = true)
+    (hilleg : itIllegal i s = false)
+    (htaken : s.inITBlock = false ∨ condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true)
+    (hex : exec prof i s = some s') :
+    let it := s.itState
+    let inIT := (it.toNat &&& 0xF) != 0
+    let nextPc : Word := (p.truncate 32 + BitVec.ofNat 32 i.width).zeroExtend 64
+    let nextIT : BitVec 8 := if inIT then State.itAdvance it else it
+    Cov prof ρ s' (stepExec ld p inIT nextPc nextIT i σ) := by
+  intro it inIT nextPc nextIT
+  have hpc32 : s.pc = p.truncate 32 := hrep.pc32 hp
+  have hnextPc : (s.pc + BitVec.ofNat 32 i.width).zeroExtend 64 = nextPc := by
+    simp only [nextPc, hpc32]
+  have hnotSkip : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = false := by
+    rcases htaken with h | h <;> simp [h]
+  unfold exec at hex
+  simp only [hfeat, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hilleg, hnotSkip] at hex
+  -- a step exists only if the SP write is aligned (`spWriteGuard`); the symbolic step is the same
+  cases hsg : spWriteGuard i s
+  · simp [hsg] at hex
+  simp only [hsg, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hex
+  have hinIT_eq : s.inITBlock = inIT := rfl
+  cases i with
+  | movImm rd imm sf sup c? width =>
+    dsimp only [stepExec]
+    by_cases hrd : (rd == Reg4.pc) = true
+    · simp [hrd] at hex
+    · simp only [hrd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+      subst hex
+      have h1 : Rep prof ρ (wr32Raw σ rd (lit32 imm)) (s.setReg rd imm) :=
+        rep_wr32Raw hrep rd rfl
+      by_cases hf : (sf && !(sup && inIT)) = true
+      · simp only [hinIT_eq, hf, ↓reduceIte]
+        have h2 : Rep prof ρ (nzcFlags32 (wr32Raw σ rd (lit32 imm)) (lit32 imm) (c?.map Tm.blit))
+            ((s.setReg rd imm).setNZC imm.msb (imm == 0#32) (c?.getD s.flagC)) := by
+          rw [← setReg_flagC s rd imm]
+          exact rep_nzcFlags32 h1 (by simp [lit32, Tm.W_lit, truncate_zeroExtend_eq])
+            (optCarry_ok c? (s.setReg rd imm).flagC)
+        exact rep_finish h2 (setReg_itState s rd imm) hnextPc
+      · simp only [hinIT_eq, hf, Bool.false_eq_true, ↓reduceIte]
+        exact rep_finish h1 (setReg_itState s rd imm) hnextPc
+  | movt rd imm16 =>
+    dsimp only [stepExec]
+    by_cases hrd : (rd == Reg4.pc || rd == Reg4.sp) = true
+    · simp [hrd] at hex
+    · simp only [hrd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+      subst hex
+      have h1 : Rep prof ρ (wr32 σ rd (nf (.rop .or (nf (.rop .and (rd32 p σ rd) (.lit 0xFFFF#64)))
+          (.lit ((imm16.zeroExtend 32 <<< 16).zeroExtend 64)))))
+          (s.setReg rd (imm16 ++ (s.reg rd).extractLsb' 0 16)) := by
+        apply rep_wr32 hrep rd
+        rw [nf_W, Tm.W_rop, nf_W, Tm.W_rop, rd32_W hrep hp rd, Tm.W_lit, Tm.W_lit]
+        exact movt_val_eq (s.reg rd) imm16
+      exact rep_finish h1 (setReg_itState s rd _) hnextPc
+  | movReg rd rm sf width =>
+    dsimp only [stepExec]
+    by_cases hrd : (rd == Reg4.pc) = true
+    · simp only [hrd, ↓reduceIte] at hex ⊢
+      by_cases hsf : sf = true
+      · simp [hsf] at hex
+      · simp [hsf, Cov, Rel.Gen.Covers]
+    · simp only [hrd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+      subst hex
+      have hrm := rd32_W hrep hp rm
+      have h1 := rep_wr32Raw hrep rd hrm
+      by_cases hf : sf = true
+      · simp only [hinIT_eq, hf, ↓reduceIte]
+        have h2 : Rep prof ρ (nzcFlags32 (wr32Raw σ rd (rd32 p σ rm)) (rd32 p σ rm) none)
+            ((s.setReg rd (s.reg rm)).setNZC (s.reg rm).msb (s.reg rm == 0#32) s.flagC) := by
+          rw [← setReg_flagC s rd (s.reg rm)]
+          exact rep_nzcFlags32 h1 (by rw [hrm, truncate_zeroExtend_eq]) rfl
+        exact rep_finish h2 (setReg_itState s rd _) hnextPc
+      · simp only [hinIT_eq, hf, Bool.false_eq_true, ↓reduceIte]
+        exact rep_finish h1 (setReg_itState s rd _) hnextPc
+  | mvnImm rd imm sf c? =>
+    dsimp only [stepExec]
+    by_cases hrd : (rd == Reg4.pc) = true
+    · simp [hrd] at hex
+    · simp only [hrd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+      subst hex
+      have h1 := rep_wr32Raw hrep rd (t := lit32 (~~~imm)) (v := ~~~imm) rfl
+      by_cases hsf : sf = true
+      · simp only [hsf, ↓reduceIte]
+        have h2 : Rep prof ρ (nzcFlags32 (wr32Raw σ rd (lit32 (~~~imm))) (lit32 (~~~imm)) (c?.map Tm.blit))
+            ((s.setReg rd (~~~imm)).setNZC (~~~imm).msb (~~~imm == 0#32) (c?.getD s.flagC)) := by
+          rw [← setReg_flagC s rd (~~~imm)]
+          exact rep_nzcFlags32 h1 (by simp [lit32, Tm.W_lit, truncate_zeroExtend_eq])
+            (optCarry_ok c? (s.setReg rd (~~~imm)).flagC)
+        exact rep_finish h2 (setReg_itState s rd _) hnextPc
+      · simp only [hsf, Bool.false_eq_true, ↓reduceIte]
+        exact rep_finish h1 (setReg_itState s rd _) hnextPc
+  | mvnReg rd rm sh amt sf sup width =>
+    dsimp only [stepExec]
+    by_cases hrd : (rd == Reg4.pc) = true
+    · simp [hrd] at hex
+    · simp only [hrd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+      subst hex
+      have hsv := shiftValT_W ρ (rd32_W hrep hp rm) sh amt s.flagC
+      have hv : (zx32T (nf (.rop .xor (shiftValT (rd32 p σ rm) sh amt) (.lit mask32)))).W ρ =
+          (~~~(shiftC (s.reg rm) sh amt s.flagC).1).zeroExtend 64 := by
+        rw [zx32T_W, nf_W, Tm.W_rop, hsv, Tm.W_lit]; dsimp only [evalR]; rw [not_zeroExtend_eq]
+      have h1 := rep_wr32Raw hrep rd hv
+      by_cases hf : (sf && !(sup && inIT)) = true
+      · simp only [hinIT_eq, hf, ↓reduceIte]
+        have h2 := rep_nzcFlags32 h1 (by rw [hv, truncate_zeroExtend_eq])
+          (by rw [setReg_flagC]; exact shiftCarryT_ok (s.reg rm) sh amt s.flagC)
+        exact rep_finish h2 (setReg_itState s rd _) hnextPc
+      · simp only [hinIT_eq, hf, Bool.false_eq_true, ↓reduceIte]
+        exact rep_finish h1 (setReg_itState s rd _) hnextPc
+  | adr rd imm width =>
+    dsimp only [stepExec]
+    by_cases hrd : (rd == Reg4.pc) = true
+    · simp [hrd] at hex
+    · simp only [hrd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+      subst hex
+      have h1 : Rep prof ρ
+          (wr32Raw σ rd (lit32 (alignDown4 (p.truncate 32 + 4#32) + BitVec.ofInt 32 imm)))
+          (s.setReg rd (alignDown4 (s.pc + 4#32) + BitVec.ofInt 32 imm)) := by
+        rw [hpc32]; exact rep_wr32Raw hrep rd rfl
+      exact rep_finish h1 (setReg_itState s rd _) hnextPc
+  | addImm rd rn imm sf sup width =>
+    dsimp only [stepExec]
+    by_cases hrd : (rd == Reg4.pc) = true
+    · simp [hrd] at hex
+    · simp only [hrd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+      subst hex
+      have hrn := rd32_W hrep hp rn
+      have h1 : Rep prof ρ (wr32 σ rd (nf (.rop .add (rd32 p σ rn) (lit32 imm))))
+          (s.setReg rd (addWithCarry (s.reg rn) imm false).1) := by
+        rw [addWithCarry_add]; exact rep_wr32 hrep rd (rep_add32_trunc hrn rfl)
+      by_cases hf : (sf && !(sup && inIT)) = true
+      · simp only [hinIT_eq, hf, ↓reduceIte]
+        have h2 := rep_addFlags32 h1 (by rw [hrn, truncate_zeroExtend_eq]) (lit32_trunc ρ imm)
+        exact rep_finish h2 (setReg_itState s rd _) hnextPc
+      · simp only [hinIT_eq, hf, Bool.false_eq_true, ↓reduceIte]
+        exact rep_finish h1 (setReg_itState s rd _) hnextPc
+  | subImm rd rn imm sf sup width =>
+    dsimp only [stepExec]
+    by_cases hrd : (rd == Reg4.pc) = true
+    · simp [hrd] at hex
+    · simp only [hrd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+      subst hex
+      have hrn := rd32_W hrep hp rn
+      have h1 : Rep prof ρ (wr32 σ rd (nf (.rop .sub (rd32 p σ rn) (lit32 imm))))
+          (s.setReg rd (addWithCarry (s.reg rn) (~~~imm) true).1) := by
+        rw [addWithCarry_sub]; exact rep_wr32 hrep rd (rep_sub32_trunc hrn rfl)
+      by_cases hf : (sf && !(sup && inIT)) = true
+      · simp only [hinIT_eq, hf, ↓reduceIte]
+        have h2 := rep_subFlags32 h1 (by rw [hrn, truncate_zeroExtend_eq]) (lit32_trunc ρ imm)
+        exact rep_finish h2 (setReg_itState s rd _) hnextPc
+      · simp only [hinIT_eq, hf, Bool.false_eq_true, ↓reduceIte]
+        exact rep_finish h1 (setReg_itState s rd _) hnextPc
+  | rsbImm rd rn imm sf sup width =>
+    dsimp only [stepExec]
+    by_cases hrd : (rd == Reg4.pc) = true
+    · simp [hrd] at hex
+    · simp only [hrd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+      subst hex
+      have hrn := rd32_W hrep hp rn
+      rw [addWithCarry_comm (~~~s.reg rn) imm true]
+      have h1 : Rep prof ρ (wr32 σ rd (nf (.rop .sub (lit32 imm) (rd32 p σ rn))))
+          (s.setReg rd (addWithCarry imm (~~~s.reg rn) true).1) := by
+        rw [addWithCarry_sub]; exact rep_wr32 hrep rd (rep_sub32_trunc rfl hrn)
+      by_cases hf : (sf && !(sup && inIT)) = true
+      · simp only [hinIT_eq, hf, ↓reduceIte]
+        have h2 := rep_subFlags32 h1 (lit32_trunc ρ imm) (by rw [hrn, truncate_zeroExtend_eq])
+        exact rep_finish h2 (setReg_itState s rd _) hnextPc
+      · simp only [hinIT_eq, hf, Bool.false_eq_true, ↓reduceIte]
+        exact rep_finish h1 (setReg_itState s rd _) hnextPc
+  | addReg rd rn rm sh amt sf sup width =>
+    dsimp only [stepExec]
+    by_cases hrd : (rd == Reg4.pc) = true
+    · simp [hrd] at hex
+    · simp only [hrd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+      subst hex
+      have hrn := rd32_W hrep hp rn
+      have hsv := shiftValT_W ρ (rd32_W hrep hp rm) sh amt s.flagC
+      have h1 : Rep prof ρ (wr32 σ rd (nf (.rop .add (rd32 p σ rn) (shiftValT (rd32 p σ rm) sh amt))))
+          (s.setReg rd (addWithCarry (s.reg rn) (shiftC (s.reg rm) sh amt s.flagC).1 false).1) := by
+        rw [addWithCarry_add]; exact rep_wr32 hrep rd (rep_add32_trunc hrn hsv)
+      by_cases hf : (sf && !(sup && inIT)) = true
+      · simp only [hinIT_eq, hf, ↓reduceIte]
+        have h2 := rep_addFlags32 h1 (by rw [hrn, truncate_zeroExtend_eq])
+          (by rw [hsv, truncate_zeroExtend_eq])
+        exact rep_finish h2 (setReg_itState s rd _) hnextPc
+      · simp only [hinIT_eq, hf, Bool.false_eq_true, ↓reduceIte]
+        exact rep_finish h1 (setReg_itState s rd _) hnextPc
+  | subReg rd rn rm sh amt sf sup width =>
+    dsimp only [stepExec]
+    by_cases hrd : (rd == Reg4.pc) = true
+    · simp [hrd] at hex
+    · simp only [hrd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+      subst hex
+      have hrn := rd32_W hrep hp rn
+      have hsv := shiftValT_W ρ (rd32_W hrep hp rm) sh amt s.flagC
+      have h1 : Rep prof ρ (wr32 σ rd (nf (.rop .sub (rd32 p σ rn) (shiftValT (rd32 p σ rm) sh amt))))
+          (s.setReg rd (addWithCarry (s.reg rn) (~~~(shiftC (s.reg rm) sh amt s.flagC).1) true).1) := by
+        rw [addWithCarry_sub]; exact rep_wr32 hrep rd (rep_sub32_trunc hrn hsv)
+      by_cases hf : (sf && !(sup && inIT)) = true
+      · simp only [hinIT_eq, hf, ↓reduceIte]
+        have h2 := rep_subFlags32 h1 (by rw [hrn, truncate_zeroExtend_eq])
+          (by rw [hsv, truncate_zeroExtend_eq])
+        exact rep_finish h2 (setReg_itState s rd _) hnextPc
+      · simp only [hinIT_eq, hf, Bool.false_eq_true, ↓reduceIte]
+        exact rep_finish h1 (setReg_itState s rd _) hnextPc
+  | rsbReg rd rn rm sh amt sf =>
+    dsimp only [stepExec]
+    by_cases hrd : (rd == Reg4.pc) = true
+    · simp [hrd] at hex
+    · simp only [hrd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+      subst hex
+      have hrn := rd32_W hrep hp rn
+      have hsv := shiftValT_W ρ (rd32_W hrep hp rm) sh amt s.flagC
+      rw [addWithCarry_comm (~~~s.reg rn) (shiftC (s.reg rm) sh amt s.flagC).1 true]
+      have h1 : Rep prof ρ (wr32 σ rd (nf (.rop .sub (shiftValT (rd32 p σ rm) sh amt) (rd32 p σ rn))))
+          (s.setReg rd (addWithCarry (shiftC (s.reg rm) sh amt s.flagC).1 (~~~s.reg rn) true).1) := by
+        rw [addWithCarry_sub]; exact rep_wr32 hrep rd (rep_sub32_trunc hsv hrn)
+      by_cases hsf : sf = true
+      · simp only [hsf, ↓reduceIte]
+        have h2 := rep_subFlags32 h1 (by rw [hsv, truncate_zeroExtend_eq])
+          (by rw [hrn, truncate_zeroExtend_eq])
+        exact rep_finish h2 (setReg_itState s rd _) hnextPc
+      · simp only [hsf, Bool.false_eq_true, ↓reduceIte]
+        exact rep_finish h1 (setReg_itState s rd _) hnextPc
+  | cmpImm rn imm width =>
+    simp only [Option.some.injEq] at hex; subst hex
+    dsimp only [stepExec]
+    have h1 := rep_subFlags32 hrep (by rw [rd32_W hrep hp rn, truncate_zeroExtend_eq]) (lit32_trunc ρ imm)
+    exact rep_finish h1 rfl hnextPc
+  | cmnImm rn imm =>
+    simp only [Option.some.injEq] at hex; subst hex
+    dsimp only [stepExec]
+    have h1 := rep_addFlags32 hrep (by rw [rd32_W hrep hp rn, truncate_zeroExtend_eq]) (lit32_trunc ρ imm)
+    exact rep_finish h1 rfl hnextPc
+  | cmpReg rn rm sh amt width =>
+    simp only [Option.some.injEq] at hex; subst hex
+    dsimp only [stepExec]
+    have hsv := shiftValT_W ρ (rd32_W hrep hp rm) sh amt s.flagC
+    have h1 := rep_subFlags32 hrep (by rw [rd32_W hrep hp rn, truncate_zeroExtend_eq])
+      (by rw [hsv, truncate_zeroExtend_eq])
+    exact rep_finish h1 rfl hnextPc
+  | cmnReg rn rm sh amt width =>
+    simp only [Option.some.injEq] at hex; subst hex
+    dsimp only [stepExec]
+    have hsv := shiftValT_W ρ (rd32_W hrep hp rm) sh amt s.flagC
+    have h1 := rep_addFlags32 hrep (by rw [rd32_W hrep hp rn, truncate_zeroExtend_eq])
+      (by rw [hsv, truncate_zeroExtend_eq])
+    exact rep_finish h1 rfl hnextPc
+  | tstImm rn imm c? =>
+    simp only [Option.some.injEq] at hex; subst hex
+    dsimp only [stepExec]
+    have hr : ((zx32T (nf (.rop .and (rd32 p σ rn) (lit32 imm)))).W ρ).truncate 32 = s.reg rn &&& imm := by
+      rw [zx32T_W, rep_and32_trunc (rd32_W hrep hp rn) rfl, truncate_zeroExtend_eq]
+    have h1 := rep_nzcFlags32 hrep hr (optCarry_ok c? s.flagC)
+    exact rep_finish h1 rfl hnextPc
+  | tstReg rn rm sh amt width =>
+    simp only [Option.some.injEq] at hex; subst hex
+    dsimp only [stepExec]
+    have hsv := shiftValT_W ρ (rd32_W hrep hp rm) sh amt s.flagC
+    have hr : ((zx32T (nf (.rop .and (rd32 p σ rn) (shiftValT (rd32 p σ rm) sh amt)))).W ρ).truncate 32 =
+        s.reg rn &&& (shiftC (s.reg rm) sh amt s.flagC).1 := by
+      rw [zx32T_W, rep_and32_trunc (rd32_W hrep hp rn) hsv, truncate_zeroExtend_eq]
+    have h1 := rep_nzcFlags32 hrep hr (shiftCarryT_ok (s.reg rm) sh amt s.flagC)
+    exact rep_finish h1 rfl hnextPc
+  | logImm op rd rn imm sf c? =>
+    dsimp only [stepExec]
+    by_cases hrd : (rd == Reg4.pc) = true
+    · simp [hrd] at hex
+    · simp only [hrd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+      subst hex
+      have hres := logOpT_W ρ (rd32_W hrep hp rn) (b := lit32 imm) (y := imm) rfl op
+      have h1 := rep_wr32Raw hrep rd hres
+      by_cases hsf : sf = true
+      · simp only [hsf, ↓reduceIte]
+        have h2 := rep_nzcFlags32 h1 (by rw [hres, truncate_zeroExtend_eq])
+          (by rw [setReg_flagC]; exact optCarry_ok c? s.flagC)
+        exact rep_finish h2 (setReg_itState s rd _) hnextPc
+      · simp only [hsf, Bool.false_eq_true, ↓reduceIte]
+        exact rep_finish h1 (setReg_itState s rd _) hnextPc
+  | logReg op rd rn rm sh amt sf sup width =>
+    dsimp only [stepExec]
+    by_cases hrd : (rd == Reg4.pc) = true
+    · simp [hrd] at hex
+    · simp only [hrd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+      subst hex
+      have hsv := shiftValT_W ρ (rd32_W hrep hp rm) sh amt s.flagC
+      have hres := logOpT_W ρ (rd32_W hrep hp rn) hsv op
+      have h1 := rep_wr32Raw hrep rd hres
+      by_cases hf : (sf && !(sup && inIT)) = true
+      · simp only [hinIT_eq, hf, ↓reduceIte]
+        have h2 := rep_nzcFlags32 h1 (by rw [hres, truncate_zeroExtend_eq])
+          (by rw [setReg_flagC]; exact shiftCarryT_ok (s.reg rm) sh amt s.flagC)
+        exact rep_finish h2 (setReg_itState s rd _) hnextPc
+      · simp only [hinIT_eq, hf, Bool.false_eq_true, ↓reduceIte]
+        exact rep_finish h1 (setReg_itState s rd _) hnextPc
+  | shiftImm op rd rm amt sf sup width =>
+    dsimp only [stepExec]
+    by_cases hrd : (rd == Reg4.pc) = true
+    · simp [hrd] at hex
+    · simp only [hrd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+      subst hex
+      have hres := shiftValT_W ρ (rd32_W hrep hp rm) op amt s.flagC
+      have h1 := rep_wr32Raw hrep rd hres
+      by_cases hf : (sf && !(sup && inIT)) = true
+      · simp only [hinIT_eq, hf, ↓reduceIte]
+        have h2 := rep_nzcFlags32 h1 (by rw [hres, truncate_zeroExtend_eq])
+          (by rw [setReg_flagC]; exact shiftCarryT_ok (s.reg rm) op amt s.flagC)
+        exact rep_finish h2 (setReg_itState s rd _) hnextPc
+      · simp only [hinIT_eq, hf, Bool.false_eq_true, ↓reduceIte]
+        exact rep_finish h1 (setReg_itState s rd _) hnextPc
+  | mul rd rn rm sf sup width =>
+    dsimp only [stepExec]
+    by_cases hrd : (rd == Reg4.pc) = true
+    · simp [hrd] at hex
+    · simp only [hrd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+      subst hex
+      let rt := zx32T (nf (.rop .mul (rd32 p σ rn) (rd32 p σ rm)))
+      have hres : rt.W ρ = (s.reg rn * s.reg rm).zeroExtend 64 := by
+        dsimp only [rt]; rw [zx32T_W, rep_mul32_trunc (rd32_W hrep hp rn) (rd32_W hrep hp rm)]
+      have h1 := rep_wr32Raw hrep rd hres
+      by_cases hf : (sf && !(sup && inIT)) = true
+      · simp only [hinIT_eq, hf, ↓reduceIte]
+        have h2 : Rep prof ρ (nzcFlags32 (wr32Raw σ rd rt) rt none)
+            ((s.setReg rd (s.reg rn * s.reg rm)).setNZC
+              (s.reg rn * s.reg rm).msb (s.reg rn * s.reg rm == 0#32) s.flagC) := by
+          rw [← setReg_flagC s rd (s.reg rn * s.reg rm)]
+          exact rep_nzcFlags32 h1 (by rw [hres, truncate_zeroExtend_eq]) rfl
+        exact rep_finish h2 (setReg_itState s rd _) hnextPc
+      · simp only [hinIT_eq, hf, Bool.false_eq_true, ↓reduceIte]
+        exact rep_finish h1 (setReg_itState s rd _) hnextPc
+  | mla rd rn rm ra =>
+    dsimp only [stepExec]
+    by_cases hrd : (rd == Reg4.pc) = true
+    · simp [hrd] at hex
+    · simp only [hrd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+      subst hex
+      have hm := rep_mul32_trunc (rd32_W hrep hp rn) (rd32_W hrep hp rm)
+      have h1 : Rep prof ρ (wr32 σ rd (nf (.rop .add (nf (.rop .mul (rd32 p σ rn) (rd32 p σ rm))) (rd32 p σ ra))))
+          (s.setReg rd (s.reg rn * s.reg rm + s.reg ra)) := by
+        apply rep_wr32 hrep rd
+        rw [nf_W, Tm.W_rop, rd32_W hrep hp ra]
+        have h1' := congrArg BitVec.toNat hm
+        apply BitVec.eq_of_toNat_eq
+        simp [evalR, BitVec.toNat_setWidth, BitVec.toNat_add,
+          Nat.mod_eq_of_lt (s.reg ra).isLt] at h1' ⊢
+        omega
+      exact rep_finish h1 (setReg_itState s rd _) hnextPc
+  | mls rd rn rm ra =>
+    dsimp only [stepExec]
+    by_cases hrd : (rd == Reg4.pc) = true
+    · simp [hrd] at hex
+    · simp only [hrd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+      subst hex
+      have hm := rep_mul32_trunc (rd32_W hrep hp rn) (rd32_W hrep hp rm)
+      have h1 : Rep prof ρ (wr32 σ rd (nf (.rop .sub (rd32 p σ ra) (nf (.rop .mul (rd32 p σ rn) (rd32 p σ rm))))))
+          (s.setReg rd (s.reg ra - s.reg rn * s.reg rm)) := by
+        apply rep_wr32 hrep rd
+        rw [nf_W, Tm.W_rop, rd32_W hrep hp ra]
+        have h1' := congrArg BitVec.toNat hm
+        have hra := (s.reg ra).isLt
+        have hpr := (s.reg rn * s.reg rm).isLt
+        apply BitVec.eq_of_toNat_eq
+        simp [evalR, BitVec.toNat_setWidth, BitVec.toNat_sub,
+          Nat.mod_eq_of_lt hra, Nat.mod_eq_of_lt (Nat.lt_trans hra pow32_lt_pow64)] at h1' ⊢
+        omega
+      exact rep_finish h1 (setReg_itState s rd _) hnextPc
+  | ldr mw signed rt rn mode width =>
+    dsimp only [stepExec]
+    have ⟨hea, hwb⟩ := evalAddrModeT_ok hrep hp rn mode
+    by_cases hal : aligned32 (evalAddrMode s rn mode).1 mw.bytes
+    · simp only [hal, decide_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hex
+      have hv := loadValT_W hld hrep.memEq hea mw signed hal
+      cases hwbT : (evalAddrModeT p σ rn mode).2 <;> cases hwbV : (evalAddrMode s rn mode).2
+      · simp only [hwbV] at hex
+        by_cases hrt : (rt == Reg4.pc) = true
+        · simp only [hrt, ↓reduceIte] at hex ⊢
+          by_cases hmw : (mw != .w) = true
+          · simp [hmw] at hex
+          · simp only [hmw, Bool.false_eq_true, ↓reduceIte] at hex ⊢
+            cases hbx : bxWritePC (loadMemVal s.mem (evalAddrMode s rn mode).1 mw signed) with
+            | none => simp [hbx] at hex
+            | some tgt =>
+              simp only [hbx, Option.map_some, Option.some.injEq] at hex; subst hex
+              exact rep_bx_finish hrep hv hbx rfl
+        · simp only [hrt, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢; subst hex
+          exact rep_finish (rep_wr32Raw hrep rt hv) (setReg_itState s rt _) hnextPc
+      · simp [hwbT, hwbV] at hwb
+      · simp [hwbT, hwbV] at hwb
+      · rename_i wbT wbV
+        simp only [hwbT, hwbV] at hwb
+        simp only [hwbV] at hex
+        have h1 : Rep prof ρ (if rn == Reg4.pc then σ else wr32Raw σ rn wbT)
+            (if rn == Reg4.pc then s else s.setReg rn wbV) := by
+          split
+          · exact hrep
+          · exact rep_wr32Raw hrep rn hwb
+        have hit1' : (if rn == Reg4.pc then s else s.setReg rn wbV).itState = it := by
+          split
+          · rfl
+          · exact setReg_itState s rn wbV
+        by_cases hrt : (rt == Reg4.pc) = true
+        · simp only [hrt, ↓reduceIte] at hex ⊢
+          by_cases hmw : (mw != .w) = true
+          · simp [hmw] at hex
+          · simp only [hmw, Bool.false_eq_true, ↓reduceIte] at hex ⊢
+            cases hbx : bxWritePC (loadMemVal s.mem (evalAddrMode s rn mode).1 mw signed) with
+            | none => simp [hbx] at hex
+            | some tgt =>
+              simp only [hbx, Option.map_some, Option.some.injEq] at hex; subst hex
+              exact rep_bx_finish h1 hv hbx hit1'
+        · simp only [hrt, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢; subst hex
+          exact rep_finish (rep_wr32Raw h1 rt hv) (by rw [setReg_itState, hit1']) hnextPc
+    · simp [hal] at hex
+  | str mw rt rn mode width =>
+    dsimp only [stepExec]
+    by_cases hrt : (rt == Reg4.pc) = true
+    · simp [hrt] at hex
+    · simp only [hrt, Bool.false_eq_true, Bool.or_false, ↓reduceIte] at hex ⊢
+      by_cases hal : aligned32 (evalAddrMode s rn mode).1 mw.bytes
+      · simp only [hal, decide_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex
+        subst hex
+        have ⟨hea, hwb⟩ := evalAddrModeT_ok hrep hp rn mode
+        have hnw : (evalAddrMode s rn mode).1.toNat + mw.bytes ≤ 2 ^ 32 :=
+          aligned32_noWrap (by cases mw <;> simp [MemWidth.bytes]) hal
+        have hrv := rd32_W hrep hp rt
+        have hrv64 : (s.reg rt).toNat < 2 ^ 64 := Nat.lt_trans (s.reg rt).isLt pow32_lt_pow64
+        have hst : (Tm.st mw.bytes σ.mem (evalAddrModeT p σ rn mode).1 (rd32 p σ rt)).M ρ =
+            embedMem (Armv7em.writeLE s.mem (evalAddrMode s rn mode).1 (s.reg rt).toNat mw.bytes) := by
+          rw [Tm.M_st, hrep.memEq, hea, hrv]
+          simp only [BitVec.toNat_setWidth, Nat.mod_eq_of_lt hrv64]
+          exact (writeLE_embedMem s.mem (s.reg rt).toNat mw.bytes _ hnw).symm
+        have h1 := rep_setMem hrep hst
+        let σ1 : Side := { σ with mem := .st mw.bytes σ.mem (evalAddrModeT p σ rn mode).1 (rd32 p σ rt) }
+        let s1 : State := s.setMem (Armv7em.writeLE s.mem (evalAddrMode s rn mode).1 (s.reg rt).toNat mw.bytes)
+        cases hwbT : (evalAddrModeT p σ rn mode).2 <;> cases hwbV : (evalAddrMode s rn mode).2
+        · exact rep_finish h1 rfl hnextPc
+        · simp [hwbT, hwbV] at hwb
+        · simp [hwbT, hwbV] at hwb
+        · rename_i wbT wbV
+          simp only [hwbT, hwbV] at hwb
+          have h2 : Rep prof ρ (if rn == Reg4.pc then σ1 else wr32Raw σ1 rn wbT)
+              (if rn == Reg4.pc then s1 else s1.setReg rn wbV) := by
+            split
+            · exact h1
+            · exact rep_wr32Raw h1 rn hwb
+          have hit2 : (if rn == Reg4.pc then s1 else s1.setReg rn wbV).itState = it := by
+            split
+            · rfl
+            · exact setReg_itState s1 rn wbV
+          exact rep_finish h2 hit2 hnextPc
+      · simp [hal] at hex
+  | ldrLit mw signed rt imm width =>
+    dsimp only [stepExec]
+    rw [← hpc32]
+    by_cases hal : aligned32 (alignDown4 (s.pc + 4#32) + BitVec.ofInt 32 imm) mw.bytes
+    · simp only [hal, decide_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hex ⊢
+      have hv := loadValT_W hld hrep.memEq (a := alignDown4 (s.pc + 4#32) + BitVec.ofInt 32 imm)
+        (at_ := lit32 _) rfl mw signed hal
+      by_cases hrt : (rt == Reg4.pc) = true
+      · simp only [hrt, ↓reduceIte] at hex ⊢
+        by_cases hmw : (mw != .w) = true
+        · simp [hmw] at hex
+        · simp only [hmw, Bool.false_eq_true, ↓reduceIte] at hex ⊢
+          cases hbx : bxWritePC (loadMemVal s.mem (alignDown4 (s.pc + 4#32) + BitVec.ofInt 32 imm) mw signed) with
+          | none => simp [hbx] at hex
+          | some tgt =>
+            simp only [hbx, Option.map_some, Option.some.injEq] at hex
+            subst hex
+            exact rep_bx_finish hrep hv hbx rfl
+      · simp only [hrt, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+        subst hex
+        have h1 := rep_wr32Raw hrep rt hv
+        exact rep_finish h1 (setReg_itState s rt _) hnextPc
+    · simp [hal] at hex
+  | ldrd rt rt2 rn mode =>
+    dsimp only [stepExec]
+    by_cases hbad : (rt == Reg4.pc || rt2 == Reg4.pc || rt == rt2) = true
+    · rcases Bool.or_eq_true_iff.1 hbad with h12 | h3
+      · rcases Bool.or_eq_true_iff.1 h12 with h1 | h2
+        · simp [h1] at hex
+        · simp [h2] at hex
+      · simp [h3] at hex
+    · have hbad' : (rt == Reg4.pc) = false ∧ (rt2 == Reg4.pc) = false ∧ (rt == rt2) = false := by
+        cases h1 : (rt == Reg4.pc) <;> cases h2 : (rt2 == Reg4.pc) <;> cases h3 : (rt == rt2) <;>
+          simp [h1, h2, h3] at hbad ⊢
+      simp only [hbad, Bool.false_eq_true, ↓reduceIte]
+      simp only [hbad'.1, hbad'.2.1, hbad'.2.2, Bool.or_false] at hex
+      by_cases hal : aligned32 (evalDualMode s rn mode).1 4
+      · simp only [hal, decide_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex
+        subst hex
+        have ⟨hea, hwb⟩ := evalDualModeT_ok hrep hp rn mode
+        have hea2 := rep_add4_W hea
+        have hal2 := aligned32_add4 hal
+        have hv1 : (ld .lwu σ.mem (evalDualModeT p σ rn mode).1).W ρ =
+            (Armv7em.read32 s.mem (evalDualMode s rn mode).1).zeroExtend 64 := by
+          simpa [loadValT, loadMemVal] using loadValT_W hld hrep.memEq hea .w false hal
+        have hv2 : (ld .lwu σ.mem (zx32T (nf (.rop .add (evalDualModeT p σ rn mode).1 (.lit 4#64))))).W ρ =
+            (Armv7em.read32 s.mem ((evalDualMode s rn mode).1 + 4#32)).zeroExtend 64 := by
+          simpa [loadValT, loadMemVal] using loadValT_W hld hrep.memEq hea2 .w false hal2
+        cases hwbT : (evalDualModeT p σ rn mode).2 <;> cases hwbV : (evalDualMode s rn mode).2
+        · exact rep_finish (rep_wr32Raw (rep_wr32Raw hrep rt hv1) rt2 hv2)
+            (by rw [setReg_itState, setReg_itState]) hnextPc
+        · simp [hwbT, hwbV] at hwb
+        · simp [hwbT, hwbV] at hwb
+        · rename_i wbT wbV
+          simp only [hwbT, hwbV] at hwb
+          have h1 : Rep prof ρ (if rn == Reg4.pc then σ else wr32Raw σ rn wbT)
+              (if rn == Reg4.pc then s else s.setReg rn wbV) := by
+            split
+            · exact hrep
+            · exact rep_wr32Raw hrep rn hwb
+          have hit1 : (if rn == Reg4.pc then s else s.setReg rn wbV).itState = it := by
+            split
+            · rfl
+            · exact setReg_itState s rn wbV
+          exact rep_finish (rep_wr32Raw (rep_wr32Raw h1 rt hv1) rt2 hv2)
+            (by rw [setReg_itState, setReg_itState, hit1]) hnextPc
+      · simp [hal] at hex
+  | strd rt rt2 rn mode =>
+    dsimp only [stepExec]
+    by_cases hbad : (rt == Reg4.pc || rt2 == Reg4.pc) = true
+    · rcases Bool.or_eq_true_iff.1 hbad with h1 | h2
+      · simp [h1] at hex
+      · simp [h2] at hex
+    · have hbad' : (rt == Reg4.pc) = false ∧ (rt2 == Reg4.pc) = false := by
+        cases h1 : (rt == Reg4.pc) <;> cases h2 : (rt2 == Reg4.pc) <;> simp [h1, h2] at hbad ⊢
+      simp only [hbad, Bool.false_eq_true, ↓reduceIte]
+      simp only [hbad'.1, hbad'.2, Bool.or_false] at hex
+      by_cases hal : aligned32 (evalDualMode s rn mode).1 4
+      · simp only [hal, decide_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex
+        subst hex
+        have ⟨hea, hwb⟩ := evalDualModeT_ok hrep hp rn mode
+        have hea2 := rep_add4_W hea
+        have hal2 := aligned32_add4 hal
+        have hnw1 := aligned32_noWrap (Or.inr (Or.inr rfl)) hal
+        have hnw2 := aligned32_noWrap (Or.inr (Or.inr rfl)) hal2
+        have hrt1 := rd32_W hrep hp rt
+        have hrt2 := rd32_W hrep hp rt2
+        have hm1 : (Tm.st 4 σ.mem (evalDualModeT p σ rn mode).1 (rd32 p σ rt)).M ρ =
+            embedMem (Armv7em.writeLE s.mem (evalDualMode s rn mode).1 (s.reg rt).toNat 4) := by
+          rw [Tm.M_st, hrep.memEq, hea, hrt1]
+          simp only [BitVec.toNat_setWidth, Nat.mod_eq_of_lt (Nat.lt_trans (s.reg rt).isLt pow32_lt_pow64)]
+          exact (writeLE_embedMem s.mem (s.reg rt).toNat 4 _ hnw1).symm
+        have hm2 : (Tm.st 4 (Tm.st 4 σ.mem (evalDualModeT p σ rn mode).1 (rd32 p σ rt))
+            (zx32T (nf (.rop .add (evalDualModeT p σ rn mode).1 (.lit 4#64)))) (rd32 p σ rt2)).M ρ =
+            embedMem (Armv7em.writeLE (Armv7em.writeLE s.mem (evalDualMode s rn mode).1 (s.reg rt).toNat 4)
+              ((evalDualMode s rn mode).1 + 4#32) (s.reg rt2).toNat 4) := by
+          rw [Tm.M_st, hm1, hea2, hrt2]
+          simp only [BitVec.toNat_setWidth, Nat.mod_eq_of_lt (Nat.lt_trans (s.reg rt2).isLt pow32_lt_pow64)]
+          exact (writeLE_embedMem _ (s.reg rt2).toNat 4 _ hnw2).symm
+        have h1 := rep_setMem hrep hm2
+        let σ1 : Side := { σ with mem := (.st 4 (.st 4 σ.mem (evalDualModeT p σ rn mode).1 (rd32 p σ rt))
+            (zx32T (nf (.rop .add (evalDualModeT p σ rn mode).1 (.lit 4#64)))) (rd32 p σ rt2)) }
+        let s1 : State := s.setMem (Armv7em.writeLE (Armv7em.writeLE s.mem (evalDualMode s rn mode).1 (s.reg rt).toNat 4)
+            ((evalDualMode s rn mode).1 + 4#32) (s.reg rt2).toNat 4)
+        cases hwbT : (evalDualModeT p σ rn mode).2 <;> cases hwbV : (evalDualMode s rn mode).2
+        · exact rep_finish h1 rfl hnextPc
+        · simp [hwbT, hwbV] at hwb
+        · simp [hwbT, hwbV] at hwb
+        · rename_i wbT wbV
+          simp only [hwbT, hwbV] at hwb
+          have h2 : Rep prof ρ (if rn == Reg4.pc then σ1 else wr32Raw σ1 rn wbT)
+              (if rn == Reg4.pc then s1 else s1.setReg rn wbV) := by
+            split
+            · exact h1
+            · exact rep_wr32Raw h1 rn hwb
+          have hit2 : (if rn == Reg4.pc then s1 else s1.setReg rn wbV).itState = it := by
+            split
+            · rfl
+            · exact setReg_itState s1 rn wbV
+          exact rep_finish h2 hit2 hnextPc
+      · simp [hal] at hex
+  | push rl width =>
+    dsimp only [stepExec]
+    by_cases hbad : (rl.getLsbD 13 || rl.getLsbD 15) = true
+    · simp only [hbad, ↓reduceIte] at hex; cases hex
+    · simp only [hbad, Bool.false_eq_true, ↓reduceIte] at hex ⊢
+      by_cases hal : aligned32 (s.reg Reg4.sp - BitVec.ofNat 32 (4 * popcount16 rl)) 4
+      · simp only [hal, decide_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex
+        subst hex
+        have hsp : (zx32T (nf (.rop .sub (rd32 p σ Reg4.sp) (lit32 (BitVec.ofNat 32 (4 * popcount16 rl)))))).W ρ =
+            (s.reg Reg4.sp - BitVec.ofNat 32 (4 * popcount16 rl)).zeroExtend 64 := by
+          rw [zx32T_W, rep_sub32_trunc (rd32_W hrep hp Reg4.sp) rfl]
+        have hm' := storeRegsT_ok hrep hp (regListIndices rl) σ.mem s.mem _ _ hrep.memEq hsp hal
+        have h1 := rep_wr32Raw (rep_setMem hrep hm') Reg4.sp hsp
+        exact rep_finish h1 (setReg_itState (s.setMem _) Reg4.sp _) hnextPc
+      · simp [hal] at hex
+  | pop rl width =>
+    dsimp only [stepExec]
+    by_cases hbad : rl.getLsbD 13 = true
+    · simp only [hbad, ↓reduceIte] at hex; cases hex
+    · simp only [hbad, Bool.false_eq_true, ↓reduceIte] at hex ⊢
+      by_cases hal : aligned32 (s.reg Reg4.sp) 4
+      · simp only [hal, decide_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hex
+        have hsp0 := rd32_W hrep hp Reg4.sp
+        have hnewSp : (zx32T (nf (.rop .add (rd32 p σ Reg4.sp) (lit32 (BitVec.ofNat 32 (4 * popcount16 rl)))))).W ρ =
+            (s.reg Reg4.sp + BitVec.ofNat 32 (4 * popcount16 rl)).zeroExtend 64 := by
+          rw [zx32T_W, rep_add32_trunc hsp0 rfl]
+        have ⟨h1, hpcv⟩ := loadRegsT_ok hld σ.mem s.mem hrep.memEq (regListIndices rl) σ s _ _ hrep hsp0 hal
+        have h2 := rep_wr32Raw h1 Reg4.sp hnewSp
+        have hit2 : ((loadRegs s s.mem (s.reg Reg4.sp) (regListIndices rl)).1.setReg Reg4.sp
+            (s.reg Reg4.sp + BitVec.ofNat 32 (4 * popcount16 rl))).itState = it := by
+          rw [setReg_itState, loadRegs_itState]
+        cases hT : (loadRegsT ld σ σ.mem (rd32 p σ Reg4.sp) (regListIndices rl)).2 <;>
+          cases hV : (loadRegs s s.mem (s.reg Reg4.sp) (regListIndices rl)).2
+        · simp only [hV, Option.some.injEq] at hex; subst hex
+          exact rep_finish h2 hit2 hnextPc
+        · simp [hT, hV] at hpcv
+        · simp [hT, hV] at hpcv
+        · rename_i t v
+          simp only [hT, hV] at hpcv
+          simp only [hV] at hex
+          cases hbx : bxWritePC v with
+          | none => simp [hbx] at hex
+          | some tgt =>
+            simp only [hbx, Option.map_some, Option.some.injEq] at hex
+            subst hex
+            exact rep_bx_finish h2 hpcv hbx hit2
+      · simp [hal] at hex
+  | ldm rn rl wb width =>
+    dsimp only [stepExec]
+    by_cases hrn : (rn == Reg4.pc) = true
+    · simp only [hrn, ↓reduceIte] at hex; cases hex
+    · simp only [hrn, Bool.false_eq_true, ↓reduceIte] at hex ⊢
+      by_cases hal : aligned32 (s.reg rn) 4
+      · simp only [hal, decide_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hex
+        have hbase := rd32_W hrep hp rn
+        have hnewB : (zx32T (nf (.rop .add (rd32 p σ rn) (lit32 (BitVec.ofNat 32 (4 * popcount16 rl)))))).W ρ =
+            (s.reg rn + BitVec.ofNat 32 (4 * popcount16 rl)).zeroExtend 64 := by
+          rw [zx32T_W, rep_add32_trunc hbase rfl]
+        have ⟨h1, hpcv⟩ := loadRegsT_ok hld σ.mem s.mem hrep.memEq (regListIndices rl) σ s _ _ hrep hbase hal
+        have h2 : Rep prof ρ
+            (if wb && !rl.getLsbD rn.val then
+              wr32Raw (loadRegsT ld σ σ.mem (rd32 p σ rn) (regListIndices rl)).1 rn
+                (zx32T (nf (.rop .add (rd32 p σ rn) (lit32 (BitVec.ofNat 32 (4 * popcount16 rl))))))
+            else (loadRegsT ld σ σ.mem (rd32 p σ rn) (regListIndices rl)).1)
+            (if wb && !rl.getLsbD rn.val then
+              (loadRegs s s.mem (s.reg rn) (regListIndices rl)).1.setReg rn
+                (s.reg rn + BitVec.ofNat 32 (4 * popcount16 rl))
+            else (loadRegs s s.mem (s.reg rn) (regListIndices rl)).1) := by
+          split
+          · exact rep_wr32Raw h1 rn hnewB
+          · exact h1
+        have hit2 : (if wb && !rl.getLsbD rn.val then
+              (loadRegs s s.mem (s.reg rn) (regListIndices rl)).1.setReg rn
+                (s.reg rn + BitVec.ofNat 32 (4 * popcount16 rl))
+            else (loadRegs s s.mem (s.reg rn) (regListIndices rl)).1).itState = it := by
+          split
+          · rw [setReg_itState, loadRegs_itState]
+          · exact loadRegs_itState _ _ _ _
+        cases hT : (loadRegsT ld σ σ.mem (rd32 p σ rn) (regListIndices rl)).2 <;>
+          cases hV : (loadRegs s s.mem (s.reg rn) (regListIndices rl)).2
+        · simp only [hV, Option.some.injEq] at hex; subst hex
+          exact rep_finish h2 hit2 hnextPc
+        · simp [hT, hV] at hpcv
+        · simp [hT, hV] at hpcv
+        · rename_i t v
+          simp only [hT, hV] at hpcv
+          simp only [hV] at hex
+          cases hbx : bxWritePC v with
+          | none => simp [hbx] at hex
+          | some tgt =>
+            simp only [hbx, Option.map_some, Option.some.injEq] at hex
+            subst hex
+            exact rep_bx_finish h2 hpcv hbx hit2
+      · simp [hal] at hex
+  | stm rn rl wb width =>
+    dsimp only [stepExec]
+    by_cases hbad : (rn == Reg4.pc || rl.getLsbD 15) = true
+    · simp only [hbad, ↓reduceIte] at hex; cases hex
+    · simp only [hbad, Bool.false_eq_true, ↓reduceIte] at hex ⊢
+      by_cases hal : aligned32 (s.reg rn) 4
+      · simp only [hal, decide_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex
+        subst hex
+        have hbase := rd32_W hrep hp rn
+        have hm' := storeRegsT_ok hrep hp (regListIndices rl) σ.mem s.mem _ _ hrep.memEq hbase hal
+        have h1 := rep_setMem hrep hm'
+        have hnewB : (zx32T (nf (.rop .add (rd32 p σ rn) (lit32 (BitVec.ofNat 32 (4 * popcount16 rl)))))).W ρ =
+            (s.reg rn + BitVec.ofNat 32 (4 * popcount16 rl)).zeroExtend 64 := by
+          rw [zx32T_W, rep_add32_trunc hbase rfl]
+        have h2 : Rep prof ρ
+            (if wb then wr32Raw { σ with mem := storeRegsT p σ.mem (rd32 p σ rn) σ (regListIndices rl) } rn
+              (zx32T (nf (.rop .add (rd32 p σ rn) (lit32 (BitVec.ofNat 32 (4 * popcount16 rl))))))
+            else { σ with mem := storeRegsT p σ.mem (rd32 p σ rn) σ (regListIndices rl) })
+            (if wb then (s.setMem (storeRegs s.mem (s.reg rn) s (regListIndices rl))).setReg rn
+              (s.reg rn + BitVec.ofNat 32 (4 * popcount16 rl))
+            else s.setMem (storeRegs s.mem (s.reg rn) s (regListIndices rl))) := by
+          split
+          · exact rep_wr32Raw h1 rn hnewB
+          · exact h1
+        have hit2 : (if wb then (s.setMem (storeRegs s.mem (s.reg rn) s (regListIndices rl))).setReg rn
+              (s.reg rn + BitVec.ofNat 32 (4 * popcount16 rl))
+            else s.setMem (storeRegs s.mem (s.reg rn) s (regListIndices rl))).itState = it := by
+          split
+          · exact setReg_itState _ _ _
+          · rfl
+        exact rep_finish h2 hit2 hnextPc
+      · simp [hal] at hex
+  | b imm width =>
+    dsimp only [stepExec]
+    rw [← hpc32]
+    by_cases hodd : ((s.pc + 4#32) + BitVec.ofInt 32 imm).getLsbD 0 = true
+    · simp only [hodd, ↓reduceIte] at hex; cases hex
+    · simp only [hodd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+      subst hex
+      exact rep_finish hrep rfl rfl
+  | bCond cond imm width =>
+    dsimp only [stepExec]
+    by_cases hin : inIT = true
+    · simp [hinIT_eq, hin] at hex
+    · simp only [hinIT_eq, hin, Bool.false_eq_true, ↓reduceIte] at hex ⊢
+      cases hc : condT σ cond with
+      | none => exact trivial
+      | some cnd =>
+        simp only
+        rw [← hpc32]
+        by_cases hodd : ((s.pc + 4#32) + BitVec.ofInt 32 imm).getLsbD 0 = true
+        · simp [hodd, Cov, Rel.Gen.Covers]
+        · simp only [hodd, Bool.false_eq_true, ↓reduceIte, Cov, Rel.Gen.Covers]
+          have hcB := condT_B hrep hc
+          have hnit : nextIT = s.itState := by simp [nextIT, hin, it]
+          by_cases hcond : condHolds cond s.flagN s.flagZ s.flagC s.flagV = true
+          · simp only [hcond, ↓reduceIte, hodd, Bool.false_eq_true, Option.some.injEq] at hex
+            subst hex
+            left
+            refine ⟨by rw [hcB, hcond], ?_⟩
+            rw [hnit]
+            exact rep_setPc_setIT hrep (p' := (s.pc + 4#32) + BitVec.ofInt 32 imm) (it' := s.itState)
+          · simp only [hcond, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex
+            subst hex
+            right
+            refine ⟨by rw [hcB]; exact Bool.eq_false_iff.2 hcond, ?_⟩
+            rw [hnit, ← hnextPc]
+            exact rep_setPc_setIT hrep (p' := s.pc + BitVec.ofNat 32 _) (it' := s.itState)
+  | cbz nz rn imm =>
+    dsimp only [stepExec]
+    rw [← hpc32]
+    have hin : inIT = false := by
+      have := hilleg
+      unfold itIllegal State.inITBlock at this
+      exact this
+    have hnit : nextIT = s.itState := by simp [nextIT, hin, it]
+    by_cases hodd : ((s.pc + 4#32) + BitVec.ofNat 32 imm).getLsbD 0 = true
+    · simp [hodd, Cov, Rel.Gen.Covers]
+    · simp only [hodd, Bool.false_eq_true, ↓reduceIte, Cov, Rel.Gen.Covers]
+      have hz : (nfBr .beq (zx32T (rd32 p σ rn)) (.lit 0)).B ρ = (s.reg rn == 0#32) := by
+        rw [nfBr_B, zx32T_W, rd32_W hrep hp rn, truncate_zeroExtend_eq, Tm.W_lit]
+        simp only [evalBr]
+        by_cases h0 : s.reg rn = 0#32
+        · rw [h0]; rfl
+        · have hne : (s.reg rn).zeroExtend 64 ≠ 0#64 := fun e => h0 (by
+            have := congrArg (BitVec.truncate 32) e; simpa [truncate_zeroExtend_eq] using this)
+          simp [beq_false_of_ne h0, beq_false_of_ne hne]
+      have htk : (if nz then nfNot (nfBr .beq (zx32T (rd32 p σ rn)) (.lit 0))
+          else nfBr .beq (zx32T (rd32 p σ rn)) (.lit 0)).B ρ =
+          (if nz then !(s.reg rn == 0#32) else (s.reg rn == 0#32)) := by
+        cases nz
+        · exact hz
+        · simp only [↓reduceIte, nfNot_B, hz]
+      by_cases hcond : (if nz then !(s.reg rn == 0#32) else (s.reg rn == 0#32)) = true
+      · simp only [hcond, ↓reduceIte, hodd, Bool.false_eq_true, Option.some.injEq] at hex
+        subst hex
+        left
+        refine ⟨by rw [htk, hcond], ?_⟩
+        rw [hnit]
+        exact rep_setPc_setIT hrep (p' := (s.pc + 4#32) + BitVec.ofNat 32 imm) (it' := s.itState)
+      · simp only [hcond, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex
+        subst hex
+        right
+        refine ⟨by rw [htk]; exact Bool.eq_false_iff.2 hcond, ?_⟩
+        rw [hnit, ← hnextPc]
+        exact rep_setPc_setIT hrep (p' := s.pc + BitVec.ofNat 32 _) (it' := s.itState)
+  | bx rm =>
+    dsimp only [stepExec]
+    cases hbx : bxWritePC (s.reg rm) with
+    | none => simp [hbx] at hex
+    | some tgt =>
+      simp only [hbx, Option.map_some, Option.some.injEq] at hex
+      subst hex
+      exact rep_bx_finish hrep (rd32_W hrep hp rm) hbx rfl
+  | it firstCond mask =>
+    dsimp only [stepExec]
+    by_cases hbad : (firstCond == 0xF#4 || mask == 0#4) = true
+    · simp only [hbad, ↓reduceIte] at hex; cases hex
+    · simp only [hbad, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
+      subst hex
+      rw [← hnextPc]
+      exact rep_setPc_setIT hrep (p' := s.pc + BitVec.ofNat 32 _) (it' := firstCond ++ mask)
+  | nop width =>
+    simp only [Option.some.injEq] at hex; subst hex
+    dsimp only [stepExec]
+    exact rep_finish hrep rfl hnextPc
+  | fpUnsupported _ => simp at hex
+  | sysUnsupported _ _ => simp at hex
+  | _ => exact trivial
+
+/-! ## `Rel.Gen.Sym` instance -/
+
+theorem sym_sound (prof : Profile) : Rel.Gen.Sym (mach prof) (isa prof) where
+  ra_lt := by dsimp [isa]; decide
+  sp_lt := by dsimp [isa]; decide
+  inDom_iff := fun _ _ => decide_eq_true_iff
+  cutOk_sound := by
+    intro ρ σL σR uL uR hcut hL hR
+    simp only [isa, cutOk, Bool.and_eq_true, beq_iff_eq] at hcut
+    exact ⟨(Rep.itEq hL).trans hcut.1, (Rep.itEq hR).trans hcut.2⟩
+  sound := by
+    intro c ld ρ σ (s : State) (s' : State) p hld hrep hp _ _ hstep
+    cases hstep
+    rename_i i _ hinstr _ hex
+    have hpc32 : s.pc = p.truncate 32 := Rep.pc32 hrep hp
+    have hit : s.itState = itOf σ := Rep.itEq hrep
+    dsimp only [isa, sym]
+    rw [← hpc32, hinstr, hpc32]
+    dsimp only
+    by_cases hfeat : prof.allowsFeature i.feature = true
+    · simp only [hfeat, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      have hilleg_eq : itIllegalT i (itOf σ) = itIllegal i s := by
+        rw [← hit, itIllegal_eq]
+      rw [hilleg_eq]
+      by_cases hilleg : itIllegal i s = true
+      · unfold exec at hex
+        simp [hfeat, hilleg] at hex
+      · have hillegF : itIllegal i s = false := Bool.eq_false_iff.2 hilleg
+        simp only [hillegF, Bool.false_eq_true, ↓reduceIte]
+        rw [← hit]
+        by_cases hin : ((s.itState.toNat &&& 0xF) != 0) = true
+        · simp only [hin, ↓reduceIte]
+          cases hc : condT σ (BitVec.ofNat 4 (s.itState.toNat >>> 4)) with
+          | none => exact trivial
+          | some cnd =>
+            simp only
+            have hcur : s.currentCond = BitVec.ofNat 4 (s.itState.toNat >>> 4) := by
+              unfold State.currentCond State.inITBlock; simp [hin]
+            have hcB : cnd.B ρ = condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV := by
+              rw [hcur]; exact condT_B hrep hc
+            cases hres : stepExec ld p true ((p.truncate 32 + BitVec.ofNat 32 i.width).zeroExtend 64)
+                (State.itAdvance s.itState) i σ with
+            | next σT =>
+              simp only [Rel.Gen.Covers]
+              by_cases hcond : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true
+              · left
+                refine ⟨by rw [hcB, hcond], ?_⟩
+                have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inr hcond) hex
+                simp only [hin, ↓reduceIte, hres, Cov, Rel.Gen.Covers] at hcov
+                exact hcov
+              · right
+                have hcondF : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = false :=
+                  Bool.eq_false_iff.2 hcond
+                refine ⟨by rw [hcB, hcondF], ?_⟩
+                unfold exec at hex
+                have hinIT : s.inITBlock = true := hin
+                simp only [hfeat, Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte,
+                  hillegF, hinIT, hcondF, Bool.and_true, Option.some.injEq] at hex
+                subst hex
+                rw [← hpc32]
+                have hfin := rep_finish hrep (p' := s.pc + BitVec.ofNat 32 i.width) rfl rfl
+                simpa [hin] using hfin
+            | _ => exact trivial
+        · have hinF : ((s.itState.toNat &&& 0xF) != 0) = false := Bool.eq_false_iff.2 hin
+          simp only [hinF, Bool.false_eq_true, ↓reduceIte]
+          have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
+          simpa [hinF, Cov] using hcov
+    · unfold exec at hex
+      simp [hfeat] at hex
+
+end NoCompiler.Armv7em.Rel

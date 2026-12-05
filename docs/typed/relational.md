@@ -377,3 +377,36 @@ permissions and wrong returns.
 `Core.Reach.branch` dispatches to two continuations
 with separate entry conditions. `lean/RelTests/ImageCall.lean` exercises a
 decoded RV64 call and return with a separate callee code domain.
+
+### ARMv7E-M Thumb-2 (Cortex-M4/M7)
+
+`safe image-proof` accepts linked (`ET_EXEC`) `EM_ARM` images that the loader classifies as T32 with an
+ARMv7-M/ARMv7E-M `.ARM.attributes` architecture and splits the range into 16/32-bit
+instructions as the Lean fetch does. `NoCompiler.Armv7em.CallProof.thumbTarget` is the
+`Core.CallTarget` adapter (AAPCS 8-byte `sp`, Thumb bit in `lr`, no `EXC_RETURN`, return
+target `lr & ~1` outside the callee); everything else is the shared interface. On the
+clang/lld Cortex-M4 and Cortex-M7 ELFs in `fixtures/armv7em`:
+
+* `lean/RelTests/Armv7emTyped.lean`: the Thumb-2 typed checker accepts `copy_pair` (base
+  profile) and `sat_add`/`mac16` (DSP profile) on both images, `Fn.check_sound` lifts each
+  acceptance to `Meets`, and the negative cases are rejected.
+* `lean/RelTests/Armv7emLoop.lean`: loops. `sum_words` (read-only borrow) and `fill_words`
+  (read-write borrow, IT-block `bxeq lr` return) are checked with a declared loop invariant and
+  measure on both images (the M4 build pads the loop head with a `nop`, so its record differs)
+  and lifted to `Meets`; negative cases cover short and read-only borrows, missing alignment,
+  missing or non-decreasing measures and a too-weak invariant.
+* `lean/RelTests/Armv7emCall.lean`: `reset`'s `bl copy_pair` composed with
+  `checkedCallReturn`, with the callee proved under its loans; negative contract checks.
+* `lean/RelTests/Armv7emEquiv.lean`: the M4 (`ldrd`/`strd`) and M7 (interleaved `ldr`/`str`)
+  compilations of `init_pair` end in the same state (`Core.equiv_of_exec`).
+
+Floating-point and system instructions decode to `fpUnsupported`/`sysUnsupported` and are
+refused; DSP instructions need `Profile.withDsp`. Open: the typed checker treats `movt` as
+producing an unknown word, so `reset`, which builds the global buffer addresses with
+`movw`/`movt`, is covered by the call proof above and not by `Prog.check`. Equivalence goes
+through the shared relational checker (`Armv7em.Rel.check`, `check_sound`), loops included
+(`sum_words` and `fill_words` in `Armv7emEquiv`); `lean/RelTests/Armv7emWrap/` tests the 32-bit
+wraparound. The equivalence is ABI-level function equivalence: APSR (N, Z, C, V, Q) and the
+access trace are not observed ([what is compared](../isa/armv7em.md#what-relational-equivalence-means-abi-level-function-equivalence)).
+The back end is experimental (Lean only; no `safe prove`/`safe verify`, Rust checker or FPU):
+see [docs/isa/armv7em.md](../isa/armv7em.md).

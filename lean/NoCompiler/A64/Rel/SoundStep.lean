@@ -57,6 +57,7 @@ def fpU (k : Nat) (a b c : Word) : Word :=
 def mach : Rel.Gen.Mach where
   S := Arm64.State
   step c := A64.Step c Perm.top
+  inDom := Dom.mem
   pc s := s.pc
   live s := s.status = .Running
   reg := regN
@@ -64,15 +65,16 @@ def mach : Rel.Gen.Mach where
   flag s k := flagOf s.pstate k
   mem s := A64.mem s
   setPc s p := s.setPC p
-  setPc_pc _ _ := rfl
+  setPc_pc _ _ _ := rfl
   setPc_live _ _ := Iff.rfl
   setPc_reg _ _ _ := rfl
   setPc_mem _ _ := rfl
   xrep := VRep
   xw := vxw
-  xrep_init := VRep.init
+  xrep_init := fun ρ regs s _ h => VRep.init ρ regs s h
   setPc_xrep _ _ _ _ := Iff.rfl
   setPc_xw _ _ _ := rfl
+  setPc_xinit _ _ := Iff.rfl
   uf := fpU
 
 abbrev Rep (ρ : Env) (σ : Side) (s : Arm64.State) : Prop := Rel.Gen.Rep mach 30 ρ σ s

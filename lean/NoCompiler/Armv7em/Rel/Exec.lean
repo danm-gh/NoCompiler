@@ -1,0 +1,551 @@
+import NoCompiler.Armv7em.Machine
+import NoCompiler.Rel.Gen.Check
+
+/-!
+# ARMv7E-M / Thumb-2 symbolic execution for `NoCompiler.Rel.Gen`
+
+Registers and state layout in the shared `Rel.Gen.Side`:
+* Slots `0..14`: core registers `r0..r12`, `sp` (13), `lr` (14), stored as zero-extended 32-bit
+  words (`< 2^32`). Slot 15 (`pc`) is never stored in `regs`; reads of `Reg4.pc` yield `pc + 4`.
+* Slots `32..38`: APSR flag conditions — `N` (32), `Z` (33), `C` (34), `V` (35), and derived
+  `LT` (`N ≠ V`, 36), `HI` (`C ∧ ¬Z`, 37), `GT` (`¬Z ∧ N = V`, 38). A non-boolean term marks the
+  flag unknown.
+* Slot `64`: `EPSR.IT[7:0]` (`itState`). A literal `.lit w` holds exact `w.truncate 8`; any
+  non-literal (e.g. `.var 64` at entry, `.hv side 64` at a cut) represents `itState = 0#8`
+  (outside an IT block, enforced by `cutOk` at cuts and returns).
+
+Mixed-width fetch uses `Armv7em.Code.instr (p.truncate 32)` directly. Inside an IT block, `sym`
+forks on the block's current condition (`condT`), running the instruction with IT flag suppression
+on the taken branch and skipping with PC/ITSTATE advance on the untaken branch. Soundness is proved
+in `NoCompiler/Armv7em/Rel/Sound.lean`.
+-/
+namespace NoCompiler.Armv7em.Rel
+open NoCompiler.Rel
+
+/-! ## Slots and 32-bit term helpers -/
+
+abbrev slotN  : Nat := 32
+abbrev slotZ  : Nat := 33
+abbrev slotC  : Nat := 34
+abbrev slotV  : Nat := 35
+abbrev slotLT : Nat := 36
+abbrev slotHI : Nat := 37
+abbrev slotGT : Nat := 38
+abbrev slotIT : Nat := 64
+
+def mask32 : Word := 0xFFFFFFFF#64
+
+/-- Zero-extend the low 32 bits of `t`, stripping inner 32-bit extensions first. -/
+def zx32T (t : Tm) : Tm :=
+  match t with
+  | .b2w c => .b2w c
+  | t => nf (.rop .and (strip32 (lin t)).toTm (.lit mask32))
+
+/-- Sign-extend the low 32 bits of `t` to 64 bits (`addw t, 0`). -/
+def sx32T (t : Tm) : Tm := nf (.rwop .addw t (.lit 0))
+
+/-- Convert a 32-bit constant to a 64-bit literal term. -/
+def lit32 (w : Word32) : Tm := .lit (w.zeroExtend 64)
+
+/-- Read a core register (`r15`/`pc` reads as `pc + 4` mod `2^32`). -/
+def rd32 (p : Word) (σ : Side) (r : Reg4) : Tm :=
+  if r == Reg4.pc then lit32 (p.truncate 32 + 4#32)
+  else σ.regs r.val
+
+/-- Write a term already guaranteed to lie in `[0, 2^32)` to a non-PC core register. -/
+def wr32Raw (σ : Side) (r : Reg4) (t : Tm) : Side :=
+  if r == Reg4.pc then σ else Gen.set σ r.val t
+
+/-- Write the low 32 bits of `t` (zero-extended) to a non-PC core register. -/
+def wr32 (σ : Side) (r : Reg4) (t : Tm) : Side :=
+  if r == Reg4.pc then σ else Gen.set σ r.val (zx32T t)
+
+/-- Current concrete `itState` represented by `σ` (non-literal slot 64 means `0#8`). -/
+def itOf (σ : Side) : BitVec 8 :=
+  match σ.regs slotIT with
+  | .lit w => w.truncate 8
+  | _ => 0#8
+
+/-- Record the concrete `itState` in slot 64. -/
+def setIT (σ : Side) (it : BitVec 8) : Side :=
+  Gen.set σ slotIT (.lit (it.zeroExtend 64))
+
+/-! ## APSR flags and condition codes -/
+
+abbrev unk : Tm := .lit 0
+
+def asB (t : Tm) : Tm := if t.isB then t else .br .beq (.b2w t) (.lit 1)
+def andB (a b : Tm) : Tm := asB (nfIte a b (.blit false))
+def xorB (a b : Tm) : Tm := asB (nfIte a (nfNot b) b)
+
+def setFl (σ : Side) (n z c v lt hi gt : Tm) : Side :=
+  { σ with regs := fun x =>
+      if x = slotN then n else if x = slotZ then z else if x = slotC then c else
+      if x = slotV then v else if x = slotLT then lt else if x = slotHI then hi else
+      if x = slotGT then gt else σ.regs x }
+
+def flagT (σ : Side) (k : Nat) : Option Tm :=
+  let t := σ.regs k
+  if t.isB then some t else none
+
+/-- Flags of 32-bit `a - b` (`addWithCarry x (~~~y) true`: `subs`, `cmp`, `rsbs`). -/
+def subFlags32 (σ : Side) (a b : Tm) : Side :=
+  let ua := zx32T a
+  let ub := zx32T b
+  let sa := sx32T a
+  let sb := sx32T b
+  let n := nfBr .blt (nf (.rwop .subw a b)) (.lit 0)
+  let lt := nfBr .blt sa sb
+  setFl σ n (nfBr .beq ua ub) (nfNot (nfBr .bltu ua ub)) (xorB n lt) lt
+    (nfBr .bltu ub ua) (nfBr .blt sb sa)
+
+/-- Flags of 32-bit `a + b` (`addWithCarry x y false`: `adds`, `cmn`). -/
+def addFlags32 (σ : Side) (a b : Tm) : Side :=
+  let r := nf (.rop .add a b)
+  let ua := zx32T a
+  let n := nfBr .blt (sx32T r) (.lit 0)
+  let z := nfBr .beq (zx32T r) (.lit 0)
+  let c := nfBr .bltu (zx32T r) ua
+  setFl σ n z c unk unk (andB c (nfNot z)) unk
+
+/-- Flags of `setNZC`: updates N, Z, and optionally C; preserves V; recomputes LT/HI/GT when known. -/
+def nzcFlags32 (σ : Side) (r : Tm) (cNew : Option Tm) : Side :=
+  let n := nfBr .blt (sx32T r) (.lit 0)
+  let z := nfBr .beq (zx32T r) (.lit 0)
+  let c := match cNew with | some ct => ct | none => σ.regs slotC
+  let v := σ.regs slotV
+  let lt := if v.isB then xorB n v else unk
+  let hi := if c.isB then andB c (nfNot z) else unk
+  let gt := if v.isB then andB (nfNot z) (nfNot lt) else unk
+  setFl σ n z c v lt hi gt
+
+/-- Evaluate an ARMv7-M 4-bit condition code against the symbolic flags. -/
+def condT (σ : Side) (c : Cond) : Option Tm :=
+  match c.toNat with
+  | 0x0 => flagT σ slotZ
+  | 0x1 => (flagT σ slotZ).map nfNot
+  | 0x2 => flagT σ slotC
+  | 0x3 => (flagT σ slotC).map nfNot
+  | 0x4 => flagT σ slotN
+  | 0x5 => (flagT σ slotN).map nfNot
+  | 0x6 => flagT σ slotV
+  | 0x7 => (flagT σ slotV).map nfNot
+  | 0x8 => flagT σ slotHI
+  | 0x9 => (flagT σ slotHI).map nfNot
+  | 0xA => (flagT σ slotLT).map nfNot
+  | 0xB => flagT σ slotLT
+  | 0xC => flagT σ slotGT
+  | 0xD => (flagT σ slotGT).map nfNot
+  | 0xE => some (.blit true)
+  | _   => some (.blit false)
+
+/-! ## Shifts, logical ops, and addressing modes -/
+
+/-- Symbolic 32-bit shift value matching `(shiftC x st amt cin).1`. -/
+def shiftValT (t : Tm) (st : ShiftType) (amt : Nat) : Tm :=
+  if amt == 0 then zx32T t
+  else match st with
+  | .lsl => if amt < 32 then zx32T (nfSh .slli t amt) else .lit 0
+  | .lsr => if amt < 32 then nfSh .srli (zx32T t) amt else .lit 0
+  | .asr =>
+    if amt < 32 then zx32T (nfShW .sraiw t amt)
+    else zx32T (nfShW .sraiw t 31)
+  | .ror =>
+    let m := amt % 32
+    if m == 0 then zx32T t else zx32T (nfShW .roriw t m)
+
+/-- Symbolic carry out of `shiftC` when `amt = 0` (preserves `C`) or unknown otherwise. -/
+def shiftCarryT (amt : Nat) : Option Tm :=
+  if amt == 0 then none else some unk
+
+def logOpT (op : LogOp) (a b : Tm) : Tm :=
+  match op with
+  | .and_ => zx32T (nf (.rop .and a b))
+  | .bic  => zx32T (nf (.rop .and a (nf (.rop .xor b (.lit mask32)))))
+  | .orr  => zx32T (nf (.rop .or a b))
+  | .orn  => zx32T (nf (.rop .or a (nf (.rop .xor b (.lit mask32)))))
+  | .eor  => zx32T (nf (.rop .xor a b))
+
+def evalAddrModeT (p : Word) (σ : Side) (rn : Reg4) : AddrMode → Tm × Option Tm
+  | .off imm =>
+    (zx32T (nf (.rop .add (rd32 p σ rn) (lit32 (BitVec.ofInt 32 imm)))), none)
+  | .pre imm =>
+    let ea := zx32T (nf (.rop .add (rd32 p σ rn) (lit32 (BitVec.ofInt 32 imm))))
+    (ea, some ea)
+  | .post imm =>
+    let ea := rd32 p σ rn
+    (ea, some (zx32T (nf (.rop .add ea (lit32 (BitVec.ofInt 32 imm))))))
+  | .reg rm sh =>
+    let off := if sh < 32 then zx32T (nfSh .slli (rd32 p σ rm) sh) else .lit 0
+    (zx32T (nf (.rop .add (rd32 p σ rn) off)), none)
+
+def evalDualModeT (p : Word) (σ : Side) (rn : Reg4) : DualMode → Tm × Option Tm
+  | .off imm =>
+    (zx32T (nf (.rop .add (rd32 p σ rn) (lit32 (BitVec.ofInt 32 imm)))), none)
+  | .pre imm =>
+    let ea := zx32T (nf (.rop .add (rd32 p σ rn) (lit32 (BitVec.ofInt 32 imm))))
+    (ea, some ea)
+  | .post imm =>
+    let ea := rd32 p σ rn
+    (ea, some (zx32T (nf (.rop .add ea (lit32 (BitVec.ofInt 32 imm))))))
+
+/-- Load a value of width `mw` and signedness `signed` using the path-aware load simplifier `ld`. -/
+def loadValT (ld : LdOp → Tm → Tm → Tm) (m a : Tm) (mw : MemWidth) (signed : Bool) : Tm :=
+  match mw, signed with
+  | .b, false => ld .lbu m a
+  | .b, true  => zx32T (ld .lb m a)
+  | .h, false => ld .lhu m a
+  | .h, true  => zx32T (ld .lh m a)
+  | .w, _     => ld .lwu m a
+
+def loadRegsT (ld : LdOp → Tm → Tm → Tm) (σ : Side) (m base : Tm) : List Reg4 → Side × Option Tm
+  | [] => (σ, none)
+  | r :: rs =>
+    let v := ld .lwu m base
+    let base' := zx32T (nf (.rop .add base (.lit 4#64)))
+    if r == Reg4.pc then
+      let (σ', _) := loadRegsT ld σ m base' rs
+      (σ', some v)
+    else
+      let (σ', pcv) := loadRegsT ld (wr32Raw σ r v) m base' rs
+      (σ', pcv)
+
+def storeRegsT (p : Word) (m base : Tm) (σ : Side) : List Reg4 → Tm
+  | [] => m
+  | r :: rs =>
+    let m' := .st 4 m base (rd32 p σ r)
+    storeRegsT p m' (zx32T (nf (.rop .add base (.lit 4#64)))) σ rs
+
+/-- Return/interworking jump through a symbolic target `t` (matching `bxWritePC`). -/
+def bxRes (σ : Side) (nextIT : BitVec 8) (t : Tm) : Res :=
+  match t with
+  | .var i => if i == 14 then .next (setIT { σ with pc := none } nextIT) else .stuck
+  | .lit w =>
+    match bxWritePC (w.truncate 32) with
+    | some tgt => .next (setIT { σ with pc := some (tgt.zeroExtend 64) } nextIT)
+    | none => .dead
+  | _ => .stuck
+
+/-! ## Single-instruction symbolic execution -/
+
+/-- Execute an ARMv7E-M instruction `i` assuming its IT condition holds (or outside an IT block).
+    `inIT` controls IT flag suppression; `nextPc` and `nextIT` are the fall-through PC and ITSTATE. -/
+def stepExec (ld : LdOp → Tm → Tm → Tm) (p : Word) (inIT : Bool)
+    (nextPc : Word) (nextIT : BitVec 8) (i : Instr) (σ : Side) : Res :=
+  let effFlags (sf sup : Bool) : Bool := sf && !(sup && inIT)
+  let finish (σ' : Side) : Res := .next (setIT { σ' with pc := some nextPc } nextIT)
+  match i with
+  | .movImm rd imm sf sup c? _ =>
+    if rd == Reg4.pc then .dead
+    else
+      let v := lit32 imm
+      let σ1 := wr32Raw σ rd v
+      let σ2 := if effFlags sf sup then nzcFlags32 σ1 v (c?.map Tm.blit) else σ1
+      finish σ2
+  | .movt rd imm16 =>
+    if rd == Reg4.pc || rd == Reg4.sp then .dead
+    else
+      let lo := nf (.rop .and (rd32 p σ rd) (.lit 0xFFFF#64))
+      let hi : Word := (imm16.zeroExtend 32 <<< 16).zeroExtend 64
+      finish (wr32 σ rd (nf (.rop .or lo (.lit hi))))
+  | .movReg rd rm sf _ =>
+    let v := rd32 p σ rm
+    if rd == Reg4.pc then
+      if sf then .dead else .stuck
+    else
+      let σ1 := wr32Raw σ rd v
+      let σ2 := if sf then nzcFlags32 σ1 v none else σ1
+      finish σ2
+  | .mvnImm rd imm sf c? =>
+    if rd == Reg4.pc then .dead
+    else
+      let v := lit32 (~~~imm)
+      let σ1 := wr32Raw σ rd v
+      let σ2 := if sf then nzcFlags32 σ1 v (c?.map Tm.blit) else σ1
+      finish σ2
+  | .mvnReg rd rm sh amt sf sup _ =>
+    if rd == Reg4.pc then .dead
+    else
+      let sv := shiftValT (rd32 p σ rm) sh amt
+      let v := zx32T (nf (.rop .xor sv (.lit mask32)))
+      let σ1 := wr32Raw σ rd v
+      let σ2 := if effFlags sf sup then nzcFlags32 σ1 v (shiftCarryT amt) else σ1
+      finish σ2
+  | .adr rd imm _ =>
+    if rd == Reg4.pc then .dead
+    else
+      let res := alignDown4 (p.truncate 32 + 4#32) + BitVec.ofInt 32 imm
+      finish (wr32Raw σ rd (lit32 res))
+  | .addImm rd rn imm sf sup _ =>
+    if rd == Reg4.pc then .dead
+    else
+      let a := rd32 p σ rn
+      let b := lit32 imm
+      let σ1 := wr32 σ rd (nf (.rop .add a b))
+      let σ2 := if effFlags sf sup then addFlags32 σ1 a b else σ1
+      finish σ2
+  | .subImm rd rn imm sf sup _ =>
+    if rd == Reg4.pc then .dead
+    else
+      let a := rd32 p σ rn
+      let b := lit32 imm
+      let σ1 := wr32 σ rd (nf (.rop .sub a b))
+      let σ2 := if effFlags sf sup then subFlags32 σ1 a b else σ1
+      finish σ2
+  | .rsbImm rd rn imm sf sup _ =>
+    if rd == Reg4.pc then .dead
+    else
+      let a := lit32 imm
+      let b := rd32 p σ rn
+      let σ1 := wr32 σ rd (nf (.rop .sub a b))
+      let σ2 := if effFlags sf sup then subFlags32 σ1 a b else σ1
+      finish σ2
+  | .addReg rd rn rm sh amt sf sup _ =>
+    if rd == Reg4.pc then .dead
+    else
+      let a := rd32 p σ rn
+      let b := shiftValT (rd32 p σ rm) sh amt
+      let σ1 := wr32 σ rd (nf (.rop .add a b))
+      let σ2 := if effFlags sf sup then addFlags32 σ1 a b else σ1
+      finish σ2
+  | .subReg rd rn rm sh amt sf sup _ =>
+    if rd == Reg4.pc then .dead
+    else
+      let a := rd32 p σ rn
+      let b := shiftValT (rd32 p σ rm) sh amt
+      let σ1 := wr32 σ rd (nf (.rop .sub a b))
+      let σ2 := if effFlags sf sup then subFlags32 σ1 a b else σ1
+      finish σ2
+  | .rsbReg rd rn rm sh amt sf =>
+    if rd == Reg4.pc then .dead
+    else
+      let a := shiftValT (rd32 p σ rm) sh amt
+      let b := rd32 p σ rn
+      let σ1 := wr32 σ rd (nf (.rop .sub a b))
+      let σ2 := if sf then subFlags32 σ1 a b else σ1
+      finish σ2
+  | .cmpImm rn imm _ =>
+    finish (subFlags32 σ (rd32 p σ rn) (lit32 imm))
+  | .cmnImm rn imm =>
+    finish (addFlags32 σ (rd32 p σ rn) (lit32 imm))
+  | .cmpReg rn rm sh amt _ =>
+    finish (subFlags32 σ (rd32 p σ rn) (shiftValT (rd32 p σ rm) sh amt))
+  | .cmnReg rn rm sh amt _ =>
+    finish (addFlags32 σ (rd32 p σ rn) (shiftValT (rd32 p σ rm) sh amt))
+  | .tstImm rn imm c? =>
+    let res := zx32T (nf (.rop .and (rd32 p σ rn) (lit32 imm)))
+    finish (nzcFlags32 σ res (c?.map Tm.blit))
+  | .tstReg rn rm sh amt _ =>
+    let sv := shiftValT (rd32 p σ rm) sh amt
+    let res := zx32T (nf (.rop .and (rd32 p σ rn) sv))
+    finish (nzcFlags32 σ res (shiftCarryT amt))
+  | .logImm op rd rn imm sf c? =>
+    if rd == Reg4.pc then .dead
+    else
+      let res := logOpT op (rd32 p σ rn) (lit32 imm)
+      let σ1 := wr32Raw σ rd res
+      let σ2 := if sf then nzcFlags32 σ1 res (c?.map Tm.blit) else σ1
+      finish σ2
+  | .logReg op rd rn rm sh amt sf sup _ =>
+    if rd == Reg4.pc then .dead
+    else
+      let sv := shiftValT (rd32 p σ rm) sh amt
+      let res := logOpT op (rd32 p σ rn) sv
+      let σ1 := wr32Raw σ rd res
+      let σ2 := if effFlags sf sup then nzcFlags32 σ1 res (shiftCarryT amt) else σ1
+      finish σ2
+  | .shiftImm op rd rm amt sf sup _ =>
+    if rd == Reg4.pc then .dead
+    else
+      let res := shiftValT (rd32 p σ rm) op amt
+      let σ1 := wr32Raw σ rd res
+      let σ2 := if effFlags sf sup then nzcFlags32 σ1 res (shiftCarryT amt) else σ1
+      finish σ2
+  | .mul rd rn rm sf sup _ =>
+    if rd == Reg4.pc then .dead
+    else
+      let res := zx32T (nf (.rop .mul (rd32 p σ rn) (rd32 p σ rm)))
+      let σ1 := wr32Raw σ rd res
+      let σ2 := if effFlags sf sup then nzcFlags32 σ1 res none else σ1
+      finish σ2
+  | .mla rd rn rm ra =>
+    if rd == Reg4.pc then .dead
+    else
+      let prod := nf (.rop .mul (rd32 p σ rn) (rd32 p σ rm))
+      finish (wr32 σ rd (nf (.rop .add prod (rd32 p σ ra))))
+  | .mls rd rn rm ra =>
+    if rd == Reg4.pc then .dead
+    else
+      let prod := nf (.rop .mul (rd32 p σ rn) (rd32 p σ rm))
+      finish (wr32 σ rd (nf (.rop .sub (rd32 p σ ra) prod)))
+  | .ldr mw signed rt rn mode _ =>
+    let (ea, wb) := evalAddrModeT p σ rn mode
+    let v := loadValT ld σ.mem ea mw signed
+    let σ1 := match wb with
+      | some a => if rn == Reg4.pc then σ else wr32Raw σ rn a
+      | none => σ
+    if rt == Reg4.pc then
+      if mw != .w then .dead else bxRes σ1 nextIT v
+    else finish (wr32Raw σ1 rt v)
+  | .str mw rt rn mode _ =>
+    if rt == Reg4.pc then .dead
+    else
+      let (ea, wb) := evalAddrModeT p σ rn mode
+      let σ1 := { σ with mem := .st mw.bytes σ.mem ea (rd32 p σ rt) }
+      let σ2 := match wb with
+        | some a => if rn == Reg4.pc then σ1 else wr32Raw σ1 rn a
+        | none => σ1
+      finish σ2
+  | .ldrLit mw signed rt imm _ =>
+    let ea32 := alignDown4 (p.truncate 32 + 4#32) + BitVec.ofInt 32 imm
+    if !decide (aligned32 ea32 mw.bytes) then .dead
+    else
+      let v := loadValT ld σ.mem (lit32 ea32) mw signed
+      if rt == Reg4.pc then
+        if mw != .w then .dead else bxRes σ nextIT v
+      else finish (wr32Raw σ rt v)
+  | .ldrd rt rt2 rn mode =>
+    if rt == Reg4.pc || rt2 == Reg4.pc || rt == rt2 then .dead
+    else
+      let (ea, wb) := evalDualModeT p σ rn mode
+      let ea2 := zx32T (nf (.rop .add ea (.lit 4#64)))
+      let v1 := ld .lwu σ.mem ea
+      let v2 := ld .lwu σ.mem ea2
+      let σ1 := match wb with
+        | some a => if rn == Reg4.pc then σ else wr32Raw σ rn a
+        | none => σ
+      finish (wr32Raw (wr32Raw σ1 rt v1) rt2 v2)
+  | .strd rt rt2 rn mode =>
+    if rt == Reg4.pc || rt2 == Reg4.pc then .dead
+    else
+      let (ea, wb) := evalDualModeT p σ rn mode
+      let ea2 := zx32T (nf (.rop .add ea (.lit 4#64)))
+      let m1 := .st 4 σ.mem ea (rd32 p σ rt)
+      let m2 := .st 4 m1 ea2 (rd32 p σ rt2)
+      let σ1 := { σ with mem := m2 }
+      let σ2 := match wb with
+        | some a => if rn == Reg4.pc then σ1 else wr32Raw σ1 rn a
+        | none => σ1
+      finish σ2
+  | .push rl _ =>
+    if rl.getLsbD 13 || rl.getLsbD 15 then .dead
+    else
+      let n := 4 * popcount16 rl
+      let newSp := zx32T (nf (.rop .sub (rd32 p σ Reg4.sp) (lit32 (BitVec.ofNat 32 n))))
+      let m' := storeRegsT p σ.mem newSp σ (regListIndices rl)
+      finish (wr32Raw { σ with mem := m' } Reg4.sp newSp)
+  | .pop rl _ =>
+    if rl.getLsbD 13 then .dead
+    else
+      let sp0 := rd32 p σ Reg4.sp
+      let n := 4 * popcount16 rl
+      let newSp := zx32T (nf (.rop .add sp0 (lit32 (BitVec.ofNat 32 n))))
+      let (σ1, pcv?) := loadRegsT ld σ σ.mem sp0 (regListIndices rl)
+      let σ2 := wr32Raw σ1 Reg4.sp newSp
+      match pcv? with
+      | none => finish σ2
+      | some pcv => bxRes σ2 nextIT pcv
+  | .ldm rn rl wb _ =>
+    if rn == Reg4.pc then .dead
+    else
+      let base := rd32 p σ rn
+      let n := 4 * popcount16 rl
+      let (σ1, pcv?) := loadRegsT ld σ σ.mem base (regListIndices rl)
+      let σ2 := if wb && !rl.getLsbD rn.val then
+        wr32Raw σ1 rn (zx32T (nf (.rop .add base (lit32 (BitVec.ofNat 32 n)))))
+      else σ1
+      match pcv? with
+      | none => finish σ2
+      | some pcv => bxRes σ2 nextIT pcv
+  | .stm rn rl wb _ =>
+    if rn == Reg4.pc || rl.getLsbD 15 then .dead
+    else
+      let base := rd32 p σ rn
+      let n := 4 * popcount16 rl
+      let m' := storeRegsT p σ.mem base σ (regListIndices rl)
+      let σ1 := { σ with mem := m' }
+      let σ2 := if wb then wr32Raw σ1 rn (zx32T (nf (.rop .add base (lit32 (BitVec.ofNat 32 n))))) else σ1
+      finish σ2
+  | .b imm _ =>
+    let tgt := (p.truncate 32 + 4#32) + BitVec.ofInt 32 imm
+    if tgt.getLsbD 0 then .dead
+    else .next (setIT { σ with pc := some (tgt.zeroExtend 64) } nextIT)
+  | .bCond cond imm _ =>
+    if inIT then .dead
+    else
+      match condT σ cond with
+      | none => .stuck
+      | some cnd =>
+        let tgt := (p.truncate 32 + 4#32) + BitVec.ofInt 32 imm
+        if tgt.getLsbD 0 then .stuck
+        else .fork cnd (setIT { σ with pc := some (tgt.zeroExtend 64) } nextIT)
+          (setIT { σ with pc := some nextPc } nextIT)
+  | .cbz nz rn imm =>
+    let isZero := nfBr .beq (zx32T (rd32 p σ rn)) (.lit 0)
+    let taken := if nz then nfNot isZero else isZero
+    let tgt := (p.truncate 32 + 4#32) + BitVec.ofNat 32 imm
+    if tgt.getLsbD 0 then .stuck
+    else .fork taken (setIT { σ with pc := some (tgt.zeroExtend 64) } nextIT)
+      (setIT { σ with pc := some nextPc } nextIT)
+  | .bx rm => bxRes σ nextIT (rd32 p σ rm)
+  | .it firstCond mask =>
+    if firstCond == 0xF#4 || mask == 0#4 then .dead
+    else .next (setIT { σ with pc := some nextPc } (firstCond ++ mask))
+  | .nop _ => finish σ
+  | .fpUnsupported _ | .sysUnsupported _ _ => .dead
+  | _ => .stuck
+
+/-- IT placement check mirrored directly on concrete `itState`. -/
+def itIllegalT (i : Instr) (it : BitVec 8) : Bool :=
+  let inIT := (it.toNat &&& 0xF) != 0
+  let lastInIT := (it.toNat &&& 0xF) == 0b1000
+  match i with
+  | .it .. => inIT
+  | .cbz .. => inIT
+  | .movReg _ _ true 2 => inIT
+  | .bCond .. => inIT
+  | _ => inIT && i.isBranch && !lastInIT
+
+/-- Full ARMv7E-M symbolic step: mixed-width fetch/decode, profile check, IT placement check,
+    IT condition fork/skip/advance, and instruction execution. -/
+def sym (prof : Profile) (c : Code) (ld : LdOp → Tm → Tm → Tm) (p : Word) (σ : Side) : Res :=
+  match c.instr (p.truncate 32) with
+  | none => .dead
+  | some i =>
+    if !prof.allowsFeature i.feature then .dead
+    else
+      let it := itOf σ
+      if itIllegalT i it then .dead
+      else
+        let inIT := (it.toNat &&& 0xF) != 0
+        let nextPc : Word := (p.truncate 32 + BitVec.ofNat 32 i.width).zeroExtend 64
+        let nextIT : BitVec 8 := if inIT then State.itAdvance it else it
+        if inIT then
+          let cond : Cond := BitVec.ofNat 4 (it.toNat >>> 4)
+          match condT σ cond with
+          | none => .stuck
+          | some cnd =>
+            let skipped : Side := setIT { σ with pc := some nextPc } nextIT
+            match stepExec ld p true nextPc nextIT i σ with
+            | .next σT => .fork cnd σT skipped
+            | _ => .stuck
+        else
+          stepExec ld p false nextPc nextIT i σ
+
+/-- Both sides must be outside an IT block at cuts and returns (`itState = 0#8`). -/
+def cutOk (σL σR : Side) : Bool :=
+  (itOf σL == 0#8) && (itOf σR == 0#8)
+
+/-- `Dom32` membership lifted to the shared 64-bit `Word` PC space. -/
+def inDom32 (D : Dom32) (p : Word) : Bool :=
+  decide (p.toNat < 2 ^ 32 ∧ D.mem (p.truncate 32))
+
+/-- The ARMv7E-M `Rel.Gen.Isa` instance for architectural profile `prof`. -/
+def isa (prof : Profile) : Rel.Gen.Isa Code Dom32 where
+  inDom := inDom32
+  sym := sym prof
+  ra := 14
+  sp := 13
+  cutOk := cutOk
+
+end NoCompiler.Armv7em.Rel

@@ -326,8 +326,8 @@ theorem dagA_sound_effects {cL cR : Code} {DL DR : Dom} {eL eR : Word} {C : DAGC
           · simp [Rel.entrySide, memOf, entrySide]
         have hraL : regN s 30 = A64.reg s Reg.x30 := regN_reg s Reg.x30
         have hraR : regN t 30 = A64.reg t Reg.x30 := regN_reg t Reg.x30
-        have repL := Rel.Gen.entrySide_rep (M := mach) 30 s eL pcL entryL.live
-        have repR := Rel.Gen.entrySide_rep (M := mach) 30 t eR pcR entryR.live
+        have repL := Rel.Gen.entrySide_rep (M := mach) 30 s eL pcL entryL.live trivial
+        have repR := Rel.Gen.entrySide_rep (M := mach) 30 t eR pcR entryR.live trivial
         obtain ⟨fL1, fL2, fL3, fL4⟩ := hsL hWL h30 (by rw [hraL]; exact entryL.retAligned)
           (by rw [hraL]; exact entryL.retL) nL s l _ repL (hag s eL) rfl hnL
         obtain ⟨fR1, fR2, fR3, fR4⟩ := hsR hWR h30 (by rw [hraR]; exact entryR.retAligned)

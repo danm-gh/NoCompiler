@@ -26,31 +26,66 @@ def isWT : Tm → Bool
   | .ite _ a b => isWT a && isWT b
   | t => t.isW
 
-/-- An instruction set's symbolic execution, as the checker uses it. -/
-structure Isa where
+/-- An instruction set's symbolic execution, as the checker uses it. Parameterized over the code
+    image type `Img` (e.g. fixed-width `Code` or mixed-width `Armv7em.Code`) and code domain type
+    `DomT` (`Dom` or `Dom32`), with PCs embedded into the shared 64-bit `Word` space. -/
+structure Isa (Img : Type := Code) (DomT : Type := Dom) where
+  /-- Membership of a (zero-extended) PC in a code domain. -/
+  inDom : DomT → Word → Bool
   /-- The instruction of the image at `pc` on a symbolic state, given the load simplifier under
       the current path (its value must be the load's). -/
-  sym : Code → (LdOp → Tm → Tm → Tm) → Word → Side → Res
+  sym : Img → (LdOp → Tm → Tm → Tm) → Word → Side → Res
   /-- The register holding the return address at the entry (`var ra`); a jump to it returns. -/
   ra : Nat
   /-- The stack pointer (`var sp` at the entry): the stack zone lies below it. -/
   sp : Nat
+  /-- Extra per-ISA well-formedness check at cuts and returns (e.g. `itState = 0` on Thumb-2). -/
+  cutOk : Side → Side → Bool := fun _ _ => true
+
+/-- Per-side exploration configuration generalized over the ISA's code image and domain types. -/
+structure Cfg (Img DomT : Type) where
+  c : Img
+  D : DomT
+  inDom : DomT → Word → Bool
+  cuts : List (Word × Nat)
+  dec : Path → Tm → Option Bool
+  ldf : Path → LdOp → Tm → Tm → Tm := fun _ op m a => nf (.ld op m a)
+
+/-- After a step: stop at a return or at the visit of a cut point that ends the segment;
+    otherwise continue with `k`. -/
+def arrive {Img DomT : Type} (K : Cfg Img DomT)
+    (k : List (Word × Nat) → Side → Path → Option (List (Side × Path)))
+    (cnt : List (Word × Nat)) (σ : Side) (P : Path) : Option (List (Side × Path)) :=
+  match σ.pc with
+  | none => some [(σ, P)]
+  | some p =>
+    match K.cuts.lookup p with
+    | some n =>
+      let m := (cnt.lookup p).getD 0 + 1
+      if n ≤ m then some [(σ, P)] else k (bump cnt p m) σ P
+    | none => k cnt σ P
 
 /-- The most path ends one exploration may return (more: rejected, instead of exponential work). -/
 def pathCap : Nat := 4096
 
 section
-variable (I : Isa)
+variable {Img DomT : Type} (I : Isa Img DomT)
+
+def cfgL (dec : Path → Tm → Option Bool) (X : Cert) (c : Img) (D : DomT) : Cfg Img DomT :=
+  ⟨c, D, I.inDom, (X.cuts.filter (!·.retL)).map (fun C => (C.pcL, C.kL)), dec, resolveP dec⟩
+
+def cfgR (dec : Path → Tm → Option Bool) (X : Cert) (c : Img) (D : DomT) : Cfg Img DomT :=
+  ⟨c, D, I.inDom, X.cuts.map (fun C => (C.pcR, C.kR)), dec, resolveP dec⟩
 
 /-- Every path from `σ` to a return or a cut point, with the conditions it took; `none` if a
     path leaves the code region elsewhere, needs an unsupported instruction or runs out of fuel. -/
-def explore (K : Cfg) : Nat → List (Word × Nat) → Side → Path → Option (List (Side × Path))
+def explore (K : Cfg Img DomT) : Nat → List (Word × Nat) → Side → Path → Option (List (Side × Path))
   | 0, _, _, _ => none
   | fuel + 1, cnt, σ, P =>
     match σ.pc with
     | none => some [(σ, P)]
     | some pc =>
-      if K.D.mem pc then
+      if K.inDom K.D pc then
         match I.sym K.c (K.ldf P) pc σ with
         | .stuck => none
         | .dead => some []
@@ -112,7 +147,8 @@ variable (dec : Path → Tm → Option Bool)
 def checkCut (C : Cut) (cr : List (Nat × Tm)) (σL σR : Side) (P : Path) : Bool :=
   let θ := pin C cr σL σR
   let μ := C.memories σL σR
-  C.vars.all (fun v => match θ v with | some t => isWT t | none => false) && (C.base σL σR).isM && (C.memRight.isNone || (C.memRight != some C.mem && σR.mem.isM)) &&
+  I.cutOk σL σR &&
+    C.vars.all (fun v => match θ v with | some t => isWT t | none => false) && (C.base σL σR).isM && (C.memRight.isNone || (C.memRight != some C.mem && σR.mem.isM)) &&
     C.regsL.all (fun q => eqUnder dec 4 P (substUsing θ μ q.2) (get σL q.1)) &&
     C.regsR.all (fun q => eqUnder dec 4 P (substUsing θ μ q.2) (get σR q.1)) &&
     memEq I (eqUnder dec 4 P) none (substUsing θ μ C.memL) σL.mem &&
@@ -145,28 +181,30 @@ def checkPairUsing (checks : SegmentChecks) (X : Cert) (cr : List (Nat × Tm)) (
 /-- The existing return observations and ordinary cut conditions. -/
 def defaultChecks (keep : List Reg) (X : Cert) : SegmentChecks where
   final := fun L R P =>
-    (X.outs ++ keep).all (fun r => eqUnder dec 4 P (get L r) (get R r)) &&
-      checkFinalMemory I dec X L.mem R.mem P
+    I.cutOk L R &&
+      ((X.outs ++ keep).all (fun r => eqUnder dec 4 P (get L r) (get R r)) &&
+        checkFinalMemory I dec X L.mem R.mem P)
 
 def checkPair (keep : List Reg) (X : Cert) (cr : List (Nat × Tm)) (L R : Side) (P : Path) : Bool :=
   checkPairUsing I dec (defaultChecks I dec keep X) X cr L R P
 
 /-- One side of a segment: its paths to the next points, or, when it waits, where it is. -/
-def sideRun (K : Cfg) (fuel : Nat) (step : Bool) (σ : Side) (P : Path) : Option (List (Side × Path)) :=
+def sideRun (K : Cfg Img DomT) (fuel : Nat) (step : Bool) (σ : Side) (P : Path) :
+    Option (List (Side × Path)) :=
   if step then explore I K fuel [] σ P else some [(σ, P)]
 
 /-- One segment: every left path, then every right path under its conditions. -/
-def checkSegWith (checks : SegmentChecks) (extend : Side → Side → Path → Path) (X : Cert) (cL : Code) (DL : Dom) (cR : Code) (DR : Dom)
+def checkSegWith (checks : SegmentChecks) (extend : Side → Side → Path → Path) (X : Cert) (cL : Img) (DL : DomT) (cR : Img) (DR : DomT)
     (stL stR : Bool) (cr : List (Nat × Tm)) (σL σR : Side) (P : Path) : Bool :=
-  match sideRun I (cfgL dec X cL DL) X.fuel stL σL P with
+  match sideRun I (cfgL I dec X cL DL) X.fuel stL σL P with
   | none => false
   | some outsL => outsL.all fun oL =>
-    match sideRun I (cfgR dec X cR DR) X.fuel stR σR oL.2 with
+    match sideRun I (cfgR I dec X cR DR) X.fuel stR σR oL.2 with
     | none => false
     | some outsR => outsR.all fun oR => checkPairUsing I dec checks X cr oL.1 oR.1 (extend oL.1 oR.1 oR.2)
 
 /-- Verify the entry segment from two supplied symbolic states, then every cut. -/
-def checkWithChecks (checks : SegmentChecks) (extend : Side → Side → Path → Path) (cL : Code) (DL : Dom) (cR : Code) (DR : Dom)
+def checkWithChecks (checks : SegmentChecks) (extend : Side → Side → Path → Path) (cL : Img) (DL : DomT) (cR : Img) (DR : DomT)
     (X : Cert) (left right : Side) : Bool :=
   X.cuts.all (fun C => C.wf && C.keepsEntryMemories X) &&
     checkSegWith I dec checks extend X cL DL cR DR true true [] left right
@@ -177,24 +215,24 @@ def checkWithChecks (checks : SegmentChecks) (extend : Side → Side → Path �
         (cutSide true (some C.pcR) C.regsR C.slotsR C.rightMemory) (factsPath C.facts)
 
 def checkSegUsing (extend : Side → Side → Path → Path) (keep : List Reg) (X : Cert)
-    (cL : Code) (DL : Dom) (cR : Code) (DR : Dom) (stL stR : Bool)
+    (cL : Img) (DL : DomT) (cR : Img) (DR : DomT) (stL stR : Bool)
     (cr : List (Nat × Tm)) (L R : Side) (P : Path) : Bool :=
   checkSegWith I dec (defaultChecks I dec keep X) extend X cL DL cR DR stL stR cr L R P
 
-def checkWithUsing (extend : Side → Side → Path → Path) (keep : List Reg) (cL : Code) (DL : Dom)
-    (cR : Code) (DR : Dom) (X : Cert) (L R : Side) : Bool :=
+def checkWithUsing (extend : Side → Side → Path → Path) (keep : List Reg) (cL : Img) (DL : DomT)
+    (cR : Img) (DR : DomT) (X : Cert) (L R : Side) : Bool :=
   checkWithChecks I dec (defaultChecks I dec keep X) extend cL DL cR DR X L R
 
-def checkSeg (keep : List Reg) (X : Cert) (cL : Code) (DL : Dom) (cR : Code) (DR : Dom)
+def checkSeg (keep : List Reg) (X : Cert) (cL : Img) (DL : DomT) (cR : Img) (DR : DomT)
     (stL stR : Bool) (cr : List (Nat × Tm)) (σL σR : Side) (P : Path) : Bool :=
   checkSegUsing I dec (fun _ _ path => path) keep X cL DL cR DR stL stR cr σL σR P
 
-def checkWithFrom (keep : List Reg) (cL : Code) (DL : Dom) (cR : Code) (DR : Dom)
+def checkWithFrom (keep : List Reg) (cL : Img) (DL : DomT) (cR : Img) (DR : DomT)
     (X : Cert) (left right : Side) : Bool :=
   checkWithUsing I dec (fun _ _ path => path) keep cL DL cR DR X left right
 
 /-- Verify the certificate with its standard entry sides. -/
-def checkWith (keep : List Reg) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom)
+def checkWith (keep : List Reg) (cL : Img) (DL : DomT) (eL : Word) (cR : Img) (DR : DomT)
     (eR : Word) (X : Cert) : Bool :=
   checkWithFrom I dec keep cL DL cR DR X (entrySide eL) (X.rightEntry eR)
 end

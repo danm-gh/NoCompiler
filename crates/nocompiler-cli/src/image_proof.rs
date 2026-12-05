@@ -11,6 +11,8 @@ use nocompiler_typed::target::Target;
 
 use crate::{exit, parse_u64};
 
+mod thumb;
+
 #[derive(Args)]
 #[command(about = "Generate Lean step lemmas for an executable address range of a linked ELF")]
 pub struct ImageProofArgs {
@@ -43,6 +45,16 @@ impl ImageProofArgs {
 
     fn generate(self) -> Result<(), String> {
         let bytes = std::fs::read(&self.elf).map_err(|e| format!("{}: {e}", self.elf.display()))?;
+        if bytes.get(4) == Some(&1) && bytes.get(18..20) == Some(&[40, 0]) {
+            // Thumb-2 firmware is a statically linked ET_EXEC image. A relocatable object
+            // (ET_REL) has unrelocated section addresses and bytes, and ET_DYN is not a
+            // Cortex-M deployment, so refuse both before reading any section.
+            if bytes.get(16..18) != Some(&[2, 0]) {
+                return Err("expected a linked ET_EXEC ARM executable".into());
+            }
+            let module = thumb::generate(&bytes, self.start, self.end, &self.namespace)?;
+            return self.write(module);
+        }
         let elf = Elf::parse(&bytes).map_err(|e| e.to_string())?;
         if !matches!(u16::from_le_bytes(bytes[16..18].try_into().unwrap()), 2 | 3) {
             return Err("expected a linked executable or shared ELF".into());
@@ -68,6 +80,10 @@ impl ImageProofArgs {
             let words = executable_words(bytes, target, self.start)?;
             render(target, &elf, self.start, &words, &self.namespace)
         };
+        self.write(module)
+    }
+
+    fn write(self, module: String) -> Result<(), String> {
         match self.output {
             Some(path) => {
                 std::fs::write(&path, module).map_err(|e| format!("{}: {e}", path.display()))

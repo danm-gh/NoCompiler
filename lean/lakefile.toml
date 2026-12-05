@@ -31,6 +31,12 @@ roots = ["NoCompiler.Isa", "NoCompiler.Machine"]
 precompileModules = true
 
 [[lean_lib]]
+name = "Armv7emModel"
+srcDir = "isa/armv7em"
+roots = ["NoCompiler.Armv7em.Isa"]
+precompileModules = true
+
+[[lean_lib]]
 name = "AArch64Extensions"
 srcDir = "isa/aarch64"
 roots = ["NoCompiler.A64.Ext.Dot", "NoCompiler.A64.Ext.Instr"]

@@ -176,7 +176,7 @@ pub fn load(data: &[u8], opts: &LoadOptions) -> Result<Object> {
     let e_entry = h.uword("e_entry", wide)?;
     let e_phoff = h.uword("e_phoff", wide)?;
     let e_shoff = h.uword("e_shoff", wide)?;
-    let _e_flags = h.u32("e_flags")?;
+    let e_flags = h.u32("e_flags")?;
     let _e_ehsize = h.u16("e_ehsize")?;
     let e_phentsize = h.u16("e_phentsize")?;
     let e_phnum = h.u16("e_phnum")?;
@@ -305,7 +305,8 @@ pub fn load(data: &[u8], opts: &LoadOptions) -> Result<Object> {
         });
     }
 
-    resolve_arm_mode(&mut obj, arm_profile(&r, &shdrs, shstr.as_ref()));
+    let attrs = arm_attributes(&r, &shdrs, shstr.as_ref());
+    resolve_arm_mode(&mut obj, attrs.as_ref(), e_flags);
     read_arm_vectors(&mut obj);
 
     // What a language's own runtime needs to find at run time: Go's function
@@ -392,19 +393,47 @@ fn read_arm_vectors(obj: &mut Object) {
     }
 }
 
-/// The CPU architecture profile an `.ARM.attributes` section declares.
+/// Selected build attributes from an `.ARM.attributes` section.
 ///
 /// `Tag_CPU_arch_profile` is `'M'` for the microcontroller profile, whose
-/// processors execute T32 and have no A32 at all. That is a stronger statement
-/// than any address's low bit, and it is what says so in a Cortex-M image whose
-/// entry point was written without its Thumb bit -- which is most of them.
+/// processors execute T32 and have no A32 at all. `Tag_CPU_arch = 13` is
+/// ARMv7E-M (shared by Cortex-M4 and Cortex-M7); `Tag_FP_arch` and
+/// `Tag_DSP_extension` record optional floating-point and DSP extensions.
+#[derive(Default)]
+struct ArmAttrs {
+    cpu_name: Option<String>,
+    cpu_arch: Option<u8>,
+    profile: Option<u8>,
+    arm_isa: Option<u8>,
+    thumb_isa: Option<u8>,
+    fp_arch: Option<u8>,
+    dsp_ext: Option<u8>,
+}
+
+fn arm_cpu_arch_name(code: u8) -> &'static str {
+    match code {
+        10 => "armv7-m",
+        11 => "armv6s-m",
+        13 => "armv7e-m",
+        16 => "armv8-m.base",
+        17 => "armv8-m.main",
+        21 => "armv8.1-m.main",
+        _ => "other",
+    }
+}
+
+/// Parse the `aeabi` file-scope build attributes from `.ARM.attributes`.
 ///
 /// The section is a version byte, then subsections of a four-byte length, a
 /// vendor name and a body. The `aeabi` vendor's body is a sequence of tagged
 /// blocks, of which tag 1 holds the file attributes: pairs of ULEB128 tag and
 /// value. Everything here is bounds-checked and anything unexpected gives
 /// `None` rather than a guess.
-fn arm_profile(r: &Reader<'_>, shdrs: &[SecHdr], names: Option<&Reader<'_>>) -> Option<u8> {
+fn arm_attributes(
+    r: &Reader<'_>,
+    shdrs: &[SecHdr],
+    names: Option<&Reader<'_>>,
+) -> Option<ArmAttrs> {
     const SHT_ARM_ATTRIBUTES: u32 = 0x7000_0003;
     let sh = shdrs.iter().find(|s| {
         s.kind == SHT_ARM_ATTRIBUTES
@@ -427,8 +456,7 @@ fn arm_profile(r: &Reader<'_>, shdrs: &[SecHdr], names: Option<&Reader<'_>>) -> 
         return None;
     }
     let mut at = vendor_end + 1;
-    // The tagged blocks. Tag 1 is the file attributes, which is the only one
-    // that carries the profile.
+    // The tagged blocks. Tag 1 is the file attributes.
     while at + 5 <= sub.len() {
         let tag = sub[at];
         let size = u32::from_le_bytes(sub.get(at + 1..at + 5)?.try_into().ok()?) as usize;
@@ -436,20 +464,19 @@ fn arm_profile(r: &Reader<'_>, shdrs: &[SecHdr], names: Option<&Reader<'_>>) -> 
             return None;
         }
         if tag == 1 {
-            return file_attribute(&sub[at + 5..at + size], 7);
+            return parse_file_attributes(&sub[at + 5..at + size]);
         }
         at += size;
     }
     None
 }
 
-/// The value of one file attribute, read out of a run of ULEB128 pairs.
+/// Parse ARM EABI file attributes out of a run of ULEB128 tag/value pairs.
 ///
-/// Every tag before the one asked for has to be stepped over, and stepping
-/// over one means knowing whether its value is a number or a string, which the
-/// tag decides. The two string-valued tags below 32 are named; above 32 the
-/// low bit of the tag says which, as the ABI specifies.
-fn file_attribute(mut body: &[u8], want: u64) -> Option<u8> {
+/// String-valued tags below 32 are tags 4 and 5 (and 67 conformance); above 32
+/// odd tags are strings and even tags are ULEB128 integers, as specified by
+/// the Arm Addenda to the ELF ABI (Build Attributes).
+fn parse_file_attributes(mut body: &[u8]) -> Option<ArmAttrs> {
     fn uleb(b: &mut &[u8]) -> Option<u64> {
         let (mut out, mut shift) = (0u64, 0u32);
         loop {
@@ -465,20 +492,33 @@ fn file_attribute(mut body: &[u8], want: u64) -> Option<u8> {
             }
         }
     }
+    let mut out = ArmAttrs::default();
     while !body.is_empty() {
         let tag = uleb(&mut body)?;
         let string = tag == 4 || tag == 5 || tag == 67 || (tag > 32 && tag % 2 == 1);
         if string {
             let end = body.iter().position(|b| *b == 0)?;
+            if tag == 5 {
+                if let Ok(s) = std::str::from_utf8(&body[..end]) {
+                    out.cpu_name = Some(s.to_owned());
+                }
+            }
             body = body.get(end + 1..)?;
             continue;
         }
         let value = uleb(&mut body)?;
-        if tag == want {
-            return u8::try_from(value).ok();
+        let v = u8::try_from(value).ok();
+        match tag {
+            6 => out.cpu_arch = v,
+            7 => out.profile = v,
+            8 => out.arm_isa = v,
+            9 => out.thumb_isa = v,
+            10 => out.fp_arch = v,
+            46 => out.dsp_ext = v,
+            _ => {}
         }
     }
-    None
+    Some(out)
 }
 
 /// Which instruction set an ARM image holds, and the bit that said so.
@@ -495,10 +535,14 @@ fn file_attribute(mut body: &[u8], want: u64) -> Option<u8> {
 /// image that genuinely mixes the two in one file gets whichever its majority
 /// is, and the minority decodes wrongly; separating those needs the `$a` and
 /// `$t` mapping symbols, which a stripped image does not have.
-fn resolve_arm_mode(obj: &mut Object, profile: Option<u8>) {
+fn resolve_arm_mode(obj: &mut Object, attrs: Option<&ArmAttrs>, e_flags: u32) {
     if obj.arch != Arch::Arm {
         return;
     }
+    const EF_ARM_ABI_FLOAT_SOFT: u32 = 0x0000_0200;
+    const EF_ARM_ABI_FLOAT_HARD: u32 = 0x0000_0400;
+    let profile = attrs.and_then(|a| a.profile);
+    let m_profile = profile == Some(b'M');
     let mut thumb = 0usize;
     let mut total = 0usize;
     let mut count = |addr: Addr| {
@@ -515,7 +559,7 @@ fn resolve_arm_mode(obj: &mut Object, profile: Option<u8>) {
             count(s.addr);
         }
     }
-    if total == 0 {
+    if total == 0 && !m_profile {
         return;
     }
     let strip = |a: Addr| Addr(a.get() & !1);
@@ -533,16 +577,43 @@ fn resolve_arm_mode(obj: &mut Object, profile: Option<u8>) {
     // The profile outranks the bits: an M-profile processor has no A32 to
     // switch to, so an even entry point in one of its images is a linker that
     // wrote the address without the bit rather than an A32 function.
-    let m_profile = profile == Some(b'M');
     if m_profile || thumb * 2 > total {
         obj.arch = Arch::Thumb;
         obj.metadata.insert("arm.mode".into(), "thumb".into());
     } else {
         obj.metadata.insert("arm.mode".into(), "a32".into());
     }
-    if let Some(p) = profile {
-        obj.metadata
-            .insert("arm.profile".into(), (p as char).to_string());
+    if let Some(a) = attrs {
+        if let Some(p) = a.profile {
+            obj.metadata
+                .insert("arm.profile".into(), (p as char).to_string());
+        }
+        if let Some(cpu) = &a.cpu_name {
+            obj.metadata.insert("arm.cpu".into(), cpu.clone());
+        }
+        if let Some(ca) = a.cpu_arch {
+            obj.metadata
+                .insert("arm.cpu_arch".into(), arm_cpu_arch_name(ca).into());
+            obj.metadata
+                .insert("arm.cpu_arch_code".into(), ca.to_string());
+        }
+        if let Some(ai) = a.arm_isa {
+            obj.metadata.insert("arm.arm_isa".into(), ai.to_string());
+        }
+        if let Some(ti) = a.thumb_isa {
+            obj.metadata.insert("arm.thumb_isa".into(), ti.to_string());
+        }
+        if let Some(fp) = a.fp_arch {
+            obj.metadata.insert("arm.fp_arch".into(), fp.to_string());
+        }
+        if let Some(dsp) = a.dsp_ext {
+            obj.metadata.insert("arm.dsp_ext".into(), dsp.to_string());
+        }
+    }
+    if e_flags & EF_ARM_ABI_FLOAT_HARD != 0 {
+        obj.metadata.insert("arm.float_abi".into(), "hard".into());
+    } else if e_flags & EF_ARM_ABI_FLOAT_SOFT != 0 {
+        obj.metadata.insert("arm.float_abi".into(), "soft".into());
     }
 }
 

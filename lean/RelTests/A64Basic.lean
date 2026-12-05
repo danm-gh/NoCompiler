@@ -60,7 +60,8 @@ theorem chk : A64.Rel.check code DL 0x210120 code DR 0x210148 X = true := by dec
 /-- sumL and sumR: from the same entry state, finished runs return to the same place with the
     same x0, the same callee-saved registers and the same memory outside the (empty) zone. -/
 theorem sum_equiv : A64.Rel.PartialEquiv code DL 0x210120 code DR 0x210148 (A64.Rel.Pre X) (obsOf X) :=
-  check_sound chk
+  check_sound (cL := code) (cR := code) (DL := DL) (DR := DR) (eL := 0x210120) (eR := 0x210148)
+    (X := X) chk
 
 theorem wrong_rejected : A64.Rel.check code DL 0x210120 codeW DR 0x210148 X = false := by decide +kernel
 

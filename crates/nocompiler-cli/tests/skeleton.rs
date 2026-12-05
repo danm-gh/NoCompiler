@@ -570,3 +570,103 @@ fn missing_symbol_is_bad_input() {
         text(&out)
     );
 }
+
+/// Thumb-2 ranges of the committed Cortex-M4/M7 ELFs (`fixtures/armv7em`): mixed 16/32-bit
+/// instructions split as the Lean fetch splits them, and refused ranges.
+#[test]
+fn image_proof_exports_armv7em_thumb_ranges() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/armv7em");
+    for cpu in ["cortex-m4", "cortex-m7"] {
+        let elf = dir.join(format!("kernels-{cpu}.elf"));
+        let elf = elf.to_str().unwrap();
+        // copy_pair: ldrd (32), strd (32), bx lr (16).
+        let out = nc(&[
+            "safe",
+            "image-proof",
+            elf,
+            "--start",
+            "0x800000c",
+            "--end",
+            "0x8000016",
+            "--namespace",
+            "CopyPair",
+        ]);
+        assert!(out.status.success(), "{}", text(&out));
+        let module = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            module.contains(&format!("cpu {cpu}, arch armv7e-m")),
+            "{module}"
+        );
+        assert!(
+            module.contains("def raw_0 : RawInstr := .wide hw_0 hw_1"),
+            "{module}"
+        );
+        assert!(
+            module.contains("def raw_1 : RawInstr := .wide hw_2 hw_3"),
+            "{module}"
+        );
+        assert!(
+            module.contains("def raw_2 : RawInstr := .narrow hw_4"),
+            "{module}"
+        );
+        assert!(module.contains("theorem step_2 "), "{module}");
+        assert!(!module.contains("step_3"), "{module}");
+        for (start, end, why) in [
+            ("0x800000d", "0x8000016", "odd start (Thumb bit set)"),
+            ("0x800000c", "0x800000e", "32-bit ldrd cut by the range end"),
+            ("0x800000c", "0x800000c", "empty range"),
+            (
+                "0x7fffffe",
+                "0x8000002",
+                "range outside the executable section",
+            ),
+        ] {
+            let out = nc(&[
+                "safe",
+                "image-proof",
+                elf,
+                "--start",
+                start,
+                "--end",
+                end,
+                "--namespace",
+                "Bad",
+            ]);
+            assert_eq!(out.status.code(), Some(3), "{why}: {}", text(&out));
+        }
+    }
+}
+
+/// The Thumb path accepts only linked executables: the same committed ELF with `e_type`
+/// patched to ET_REL, ET_DYN or ET_NONE is refused before any range is read.
+#[test]
+fn image_proof_rejects_non_executable_arm_elf() {
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/armv7em/kernels-cortex-m4.elf");
+    let bytes = std::fs::read(src).unwrap();
+    assert_eq!(&bytes[16..18], &[2, 0], "fixture must be ET_EXEC");
+    let dir = std::env::temp_dir().join(format!("nocompiler-thumb-etype-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (e_type, name) in [(1u16, "ET_REL"), (3, "ET_DYN"), (0, "ET_NONE")] {
+        let mut patched = bytes.clone();
+        patched[16..18].copy_from_slice(&e_type.to_le_bytes());
+        let path = dir.join(format!("kernels-{name}.elf"));
+        std::fs::write(&path, &patched).unwrap();
+        let out = nc(&[
+            "safe",
+            "image-proof",
+            path.to_str().unwrap(),
+            "--start",
+            "0x800000c",
+            "--end",
+            "0x8000016",
+        ]);
+        assert_eq!(out.status.code(), Some(3), "{name}: {}", text(&out));
+        assert!(
+            text(&out).contains("expected a linked ET_EXEC ARM executable"),
+            "{name}: {}",
+            text(&out)
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

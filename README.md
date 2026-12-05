@@ -30,6 +30,8 @@ NoCompiler is a typed assembly framework for formally verifying memory safety an
 | Compilation from C/C++ | ✅ | — |
 | Compilation from Rust | ✅ | — |
 
+Thumb-2 (ARMv7E-M, Cortex-M4/M7) is experimental: Lean proofs only; no `safe prove`/`safe verify` integration, Rust typed checker or FPU ([docs/isa/armv7em.md](docs/isa/armv7em.md)).
+
 Below is an example of a typed RV64 function (see the grammar is in [docs/typed/syntax.md](docs/typed/syntax.md)):
 
 ```asm

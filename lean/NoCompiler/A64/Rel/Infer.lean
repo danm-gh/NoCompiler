@@ -42,9 +42,9 @@ def loopCands (c : Code) (D : Dom) : List (List Word) :=
 /-- The pairs of path ends of one segment (as the checker explores them). -/
 def segEnds (X : Cert) (cL : Code) (DL : Dom) (cR : Code) (DR : Dom) (σL σR : Side) (P : Path)
     (stL stR : Bool := true) : Option (List (Side × Side × Path)) := do
-  let outsL ← Rel.Gen.sideRun isa (cfgL decInfer X cL DL) X.fuel stL σL P
+  let outsL ← Rel.Gen.sideRun isa (Rel.Gen.cfgL isa decInfer X cL DL) X.fuel stL σL P
   let ps ← outsL.mapM fun oL => do
-    let outsR ← Rel.Gen.sideRun isa (cfgR decInfer X cR DR) X.fuel stR σR oL.2
+    let outsR ← Rel.Gen.sideRun isa (Rel.Gen.cfgR isa decInfer X cR DR) X.fuel stR σR oL.2
     pure (outsR.map fun oR => (oL.1, oR.1, oR.2))
   pure ps.flatten
 
@@ -297,11 +297,11 @@ def explain (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word
       factsPath C.facts, C.stepL, C.stepR, C.carry)
   let dec := decArith
   for (nm, σL, σR, P, sl, sr, cr) in starts do
-    match Rel.Gen.sideRun isa (cfgL dec X cL DL) X.fuel sl σL P with
+    match Rel.Gen.sideRun isa (Rel.Gen.cfgL isa dec X cL DL) X.fuel sl σL P with
     | none => out := out ++ [s!"{nm}: left exploration failed (unsupported instruction, unknown flags, jump out of the function, or fuel)"]
     | some outsL =>
       for oL in outsL do
-        match Rel.Gen.sideRun isa (cfgR dec X cR DR) X.fuel sr σR oL.2 with
+        match Rel.Gen.sideRun isa (Rel.Gen.cfgR isa dec X cR DR) X.fuel sr σR oL.2 with
         | none => out := out ++ [s!"{nm}: right exploration failed after left end {showPc oL.1.pc}"]
         | some outsR =>
           for oR in outsR do
