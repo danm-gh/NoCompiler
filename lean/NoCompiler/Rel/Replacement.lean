@@ -4,11 +4,11 @@ namespace NoCompiler.Rel
 
 /-- Range containment for linked function domains, including addresses near word wraparound. -/
 theorem replacementDom_sub {l r : Word} {nL nR : Nat}
-    (h : (r - l).toNat + nR ≤ nL) : Dom.sub [(r, nR)] [(l, nL)] := by
+    (h : (r - l).toNat + nR ≤ nL) : Shared.Dom.sub [(r, nR)] [(l, nL)] := by
   intro x hx
-  change Dom.mem [(r, nR)] x at hx
-  change Dom.mem [(l, nL)] x
-  simp only [Dom.mem, List.any_cons, List.any_nil, Bool.or_false, decide_eq_true_eq] at hx ⊢
+  change Shared.Dom.mem [(r, nR)] x at hx
+  change Shared.Dom.mem [(l, nL)] x
+  simp only [Shared.Dom.mem, List.any_cons, List.any_nil, Bool.or_false, decide_eq_true_eq] at hx ⊢
   have e : x - l = (x - r) + (r - l) := by bv_omega
   rw [e, BitVec.toNat_add]
   exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) (by omega)

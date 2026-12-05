@@ -25,16 +25,16 @@ def checkLoans (loans parent : Perm) : Bool :=
 
 theorem coversRegion_wr_sound {parent : Perm} {q : Region}
     (h : coversRegion parent.wr q = true) : ∃ r ∈ parent.wr, r.covers q.base q.size := by
-  simpa only [coversRegion, Region.covers, List.any_eq_true, decide_eq_true_eq] using h
+  simpa only [coversRegion, Shared.Region.covers, List.any_eq_true, decide_eq_true_eq] using h
 
 theorem checkStack_sound {parent : Perm} {sp : Word} {stackBytes : Nat}
     (h : checkStack parent sp stackBytes = true) :
     parent.canWrite (sp - BitVec.ofNat 64 stackBytes) stackBytes := by
   rcases Bool.or_eq_true _ _ ▸ h with empty | covered
   · rw [eq_of_beq empty]
-    exact Perm.canWrite_zero _ _
+    exact Shared.Perm.canWrite_zero _ _
   · obtain ⟨r, hr, hc⟩ := coversRegion_wr_sound covered
-    exact Perm.canWrite_of_covers hr hc
+    exact Shared.Perm.canWrite_of_covers hr hc
 
 theorem checkLoans_sound {loans parent : Perm}
     (h : checkLoans loans parent = true) : loans.le parent := by
@@ -44,16 +44,16 @@ theorem checkLoans_sound {loans parent : Perm}
       (covered : coversRegion (parent.rd ++ parent.wr) q = true) : parent.readable x := by
     obtain ⟨r, hr, hq⟩ := List.any_eq_true.1 covered
     have inside : (q.base - r.base).toNat + q.size ≤ r.size := of_decide_eq_true hq
-    exact ⟨r, hr, Region.covers_mem inside m⟩
+    exact ⟨r, hr, Shared.Region.covers_mem inside m⟩
   have writeLoan {x : Word} {q : Region} (m : q.mem x)
       (covered : coversRegion parent.wr q = true) : parent.writable x := by
     obtain ⟨r, hr, hq⟩ := coversRegion_wr_sound covered
-    exact ⟨r, hr, Region.covers_mem hq m⟩
+    exact ⟨r, hr, Shared.Region.covers_mem hq m⟩
   refine ⟨?_, ?_⟩
   · rintro x ⟨r, hr, hm⟩
     rcases List.mem_append.1 hr with fromRead | fromWrite
     · exact readLoan hm (List.all_eq_true.1 hrd r fromRead)
-    · exact Perm.readable_of_writable (writeLoan hm (List.all_eq_true.1 hwr r fromWrite))
+    · exact Shared.Perm.readable_of_writable (writeLoan hm (List.all_eq_true.1 hwr r fromWrite))
   · rintro x ⟨r, hr, hm⟩
     exact writeLoan hm (List.all_eq_true.1 hwr r hr)
 
@@ -139,8 +139,8 @@ theorem exec_iff_core_live {c : Code} {P : Perm} {D : Dom} {Q : State → Prop} 
   decWord := inferInstance
   step := Step
   inD := fun D s => D.mem s.pc ∧ s.exit = none
-  domSub := Dom.sub
-  permLe := Perm.le
+  domSub := Shared.Dom.sub
+  permLe := Shared.Perm.le
   pc := State.pc
   live := fun s => s.exit = none
   liveOk := fun s => s.exit.isNone

@@ -171,11 +171,6 @@ theorem check_sound {cL cR : Code} {DL DR : Dom} {eL eR : Word} {X : Cert}
 
 /-! ## With the unary guarantees -/
 
-theorem Perm.le_top (P : Perm) : P.le Perm.top := by
-  constructor
-  · intro x _; exact ⟨⟨0, 2 ^ 64⟩, by simp [Perm.top], by simp [Region.mem]; exact x.isLt⟩
-  · intro x _; exact ⟨⟨0, 2 ^ 64⟩, by simp [Perm.top], by simp [Region.mem]; exact x.isLt⟩
-
 theorem Exec.run_exists {c : Code} {P : Perm} {D : Dom} {Q : State → Prop} {s : State}
     (h : Exec c P D Q s) : ∃ s', Run c D s s' ∧ Q s' := by
   unfold Exec at h
@@ -184,7 +179,7 @@ theorem Exec.run_exists {c : Code} {P : Perm} {D : Dom} {Q : State → Prop} {s 
   | step hd hex _ ih =>
     obtain ⟨s₁, h₁⟩ := hex
     obtain ⟨s', hr, hq⟩ := ih s₁ h₁
-    exact ⟨s', .step hd (h₁.mono (Perm.le_top _)) hr, hq⟩
+    exact ⟨s', .step hd (h₁.mono (Shared.Perm.le_top _)) hr, hq⟩
 
 theorem Exec.run_all {c : Code} {P : Perm} {D : Dom} {Q : State → Prop} {s : State}
     (h : Exec c P D Q s) : ∀ s', Run c D s s' → Q s' := by

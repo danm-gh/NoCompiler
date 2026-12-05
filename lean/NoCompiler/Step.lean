@@ -1,4 +1,6 @@
 import NoCompiler.Env
+import NoCompiler.Shared.Mem
+import NoCompiler.Core.Reach
 
 /-
 Two step relations and the predicate proofs are stated with.
@@ -26,66 +28,12 @@ namespace NoCompiler
 
 /-! ## Regions and permissions -/
 
-/-- `size` bytes from `base`, wrapping at 2^64. -/
-structure Region where
-  base : Word
-  size : Nat
-
-namespace Region
-def mem (r : Region) (x : Word) : Prop := (x - r.base).toNat < r.size
-/-- The `n` bytes from `a` all lie in `r`. -/
-def covers (r : Region) (a : Word) (n : Nat) : Prop := (a - r.base).toNat + n ≤ r.size
-end Region
-
-structure Perm where
-  /-- Readable only. -/
-  rd : List Region
-  /-- Readable and writable. -/
-  wr : List Region
-
-namespace Perm
-/-- The byte at `x` may be read. -/
-def readable (P : Perm) (x : Word) : Prop := ∃ r ∈ P.rd ++ P.wr, r.mem x
-/-- The byte at `x` may be written. -/
-def writable (P : Perm) (x : Word) : Prop := ∃ r ∈ P.wr, r.mem x
-
-/-- Every byte of the `n` bytes from `a` may be read (decision 10 of the typed-RISC-V
-    design note: each byte on its own; the bytes need not lie in one region). -/
-def canRead (P : Perm) (a : Word) (n : Nat) : Prop :=
-  ∀ i, i < n → P.readable (a + BitVec.ofNat 64 i)
-/-- Every byte of the `n` bytes from `a` may be written. -/
-def canWrite (P : Perm) (a : Word) (n : Nat) : Prop :=
-  ∀ i, i < n → P.writable (a + BitVec.ofNat 64 i)
-
-/-- `P` allows no more than `Q`, byte by byte. -/
-structure le (P Q : Perm) : Prop where
-  read : ∀ x, P.readable x → Q.readable x
-  write : ∀ x, P.writable x → Q.writable x
-
-theorem le_refl (P : Perm) : P.le P := ⟨fun _ h => h, fun _ h => h⟩
-
-theorem le_trans {P Q R : Perm} (h1 : P.le Q) (h2 : Q.le R) : P.le R :=
-  ⟨fun x h => h2.read x (h1.read x h), fun x h => h2.write x (h1.write x h)⟩
-
-theorem readable_of_writable {P : Perm} {x : Word} (h : P.writable x) : P.readable x := by
-  obtain ⟨r, hr, hm⟩ := h
-  exact ⟨r, List.mem_append.2 (.inr hr), hm⟩
-
-theorem canRead_of_canWrite {P : Perm} {a : Word} {n : Nat} (h : P.canWrite a n) :
-    P.canRead a n := fun i hi => readable_of_writable (h i hi)
-
-theorem canRead_mono {P Q : Perm} (h : P.le Q) {a : Word} {n : Nat} (hc : P.canRead a n) :
-    Q.canRead a n := fun i hi => h.read _ (hc i hi)
-
-theorem canWrite_mono {P Q : Perm} (h : P.le Q) {a : Word} {n : Nat} (hc : P.canWrite a n) :
-    Q.canWrite a n := fun i hi => h.write _ (hc i hi)
-
-theorem canRead_zero (P : Perm) (a : Word) : P.canRead a 0 := fun _ h => absurd h (by omega)
-theorem canWrite_zero (P : Perm) (a : Word) : P.canWrite a 0 := fun _ h => absurd h (by omega)
+/-- Regions and permissions are the shared 64-bit ones (`isa/shared/NoCompiler/Shared/Mem.lean`). -/
+abbrev Region := Shared.Region 64
+abbrev Perm := Shared.Perm 64
 
 /-- Everything; what the hardware allows a user process, as far as nocompiler models it. -/
-def top : Perm := { rd := [], wr := [⟨0, 2 ^ 64⟩] }
-end Perm
+abbrev Perm.top : Perm := Shared.Perm.top 64
 
 /-- What an instruction at state `s` needs from the permission. -/
 def SysOk (P : Perm) (s : State) : Prop :=
@@ -99,10 +47,10 @@ def InstrOk (P : Perm) : Instr → State → Prop
   | _, _ => True
 
 theorem InstrOk.mono {P Q : Perm} (h : P.le Q) : ∀ {i s}, InstrOk P i s → InstrOk Q i s
-  | .load .., _, hi => Perm.canRead_mono h hi
-  | .store .., _, hi => Perm.canWrite_mono h hi
+  | .load .., _, hi => Shared.Perm.canRead_mono h hi
+  | .store .., _, hi => Shared.Perm.canWrite_mono h hi
   | .ecall, _, ⟨hw, hr⟩ =>
-    ⟨fun e => Perm.canRead_mono h (hw e), fun e => Perm.canWrite_mono h (hr e)⟩
+    ⟨fun e => Shared.Perm.canRead_mono h (hw e), fun e => Shared.Perm.canWrite_mono h (hr e)⟩
   | .lui .., _, _ | .auipc .., _, _ | .jal .., _, _ | .jalr .., _, _ | .branch .., _, _
   | .iop .., _, _ | .addiw .., _, _ | .shift .., _, _ | .shiftw .., _, _ | .rop .., _, _
   | .rwop .., _, _ | .uop .., _, _ | .unimp, _, _ => trivial
@@ -178,29 +126,15 @@ theorem Step.mono {c P Q s s'} (hle : P.le Q) (h : Step c P s s') : Step c Q s s
 
 /-! ## Reach and Exec -/
 
-/-- A code region, as a list of (start, length in bytes) ranges. Decidable,
+/-- A code region, as a list of (start, length in bytes) ranges (`Shared.Dom`). Decidable,
     so `D pc` for a concrete pc is settled by `decide`. -/
-abbrev Dom := List (Word × Nat)
+abbrev Dom := Shared.Dom 64
 
-def Dom.mem (D : Dom) (x : Word) : Prop := D.any (fun r => decide ((x - r.1).toNat < r.2)) = true
-
-instance (D : Dom) (x : Word) : Decidable (D.mem x) := inferInstanceAs (Decidable (_ = _))
-
-def Dom.sub (D E : Dom) : Prop := ∀ x, D.mem x → E.mem x
-
-/-- Every range of `D` is one of `E`'s: decidable, so `by decide` settles it
-    for the regions `nocompiler export` writes. -/
-theorem Dom.sub_of_ranges {D E : Dom} (h : D.all (fun r => E.contains r) = true) : D.sub E := by
-  intro x hx
-  unfold Dom.mem at *
-  obtain ⟨r, hr, hx⟩ := List.any_eq_true.1 hx
-  exact List.any_eq_true.2 ⟨r, List.elem_iff.1 (List.all_eq_true.1 h r hr), hx⟩
-
-inductive Reach (c : Code) (P : Perm) (D : Dom) (Q : State → Prop) : State → Prop
-  | done {s : State} : Q s → Reach c P D Q s
-  | step {s : State} :
-      D.mem s.pc → (∃ s', Step c P s s') → (∀ s', Step c P s s' → Reach c P D Q s') →
-      Reach c P D Q s
+/-- Every run from `s` stays in `D` (by pc), takes steps allowed by `P`, never gets stuck there,
+    terminates, and stops where `Q` holds: the shared `Core.Reach` over `Step c P` with the
+    region `D.mem s.pc`. Its constructors are `Core.Reach.done` and `Core.Reach.step`. -/
+abbrev Reach (c : Code) (P : Perm) (D : Dom) (Q : State → Prop) : State → Prop :=
+  Core.Reach (Step c P) (fun s => D.mem s.pc) Q
 
 /-- Left the region, or ended the process. -/
 def Final (D : Dom) (s : State) : Prop := ¬ D.mem s.pc ∨ s.exit ≠ none
@@ -213,25 +147,22 @@ namespace Reach
 variable {c : Code} {P : Perm} {D : Dom}
 
 theorem mono {Q Q' : State → Prop} (hq : ∀ s, Q s → Q' s) {s} (h : Reach c P D Q s) :
-    Reach c P D Q' s := by
-  induction h with
-  | done hq' => exact .done (hq _ hq')
-  | step hd hex _ ih => exact .step hd hex ih
+    Reach c P D Q' s :=
+  Core.Reach.mono hq h
 
 /-- Sequential composition, possibly into a larger region and permission:
     the rule for calls as well as for straight-line code. -/
 theorem bind {P₁ P₂ : Perm} {D₁ D₂ : Dom} {Q₁ Q₂ : State → Prop} {s}
     (h : Reach c P₁ D₁ Q₁ s) (hP : P₁.le P₂) (hD : D₁.sub D₂)
-    (k : ∀ s', Q₁ s' → Reach c P₂ D₂ Q₂ s') : Reach c P₂ D₂ Q₂ s := by
-  induction h with
-  | done hq => exact k _ hq
-  | step hd hex _ ih =>
-    obtain ⟨s₁, h₁⟩ := hex
-    exact .step (hD _ hd) ⟨s₁, h₁.mono hP⟩ (fun s' h' => ih s' (h₁.restrict h'))
+    (k : ∀ s', Q₁ s' → Reach c P₂ D₂ Q₂ s') : Reach c P₂ D₂ Q₂ s :=
+  Core.Reach.trans
+    (Core.Reach.lift h (fun _ hd => hD _ hd) (fun _ _ h' => h'.mono hP)
+      (fun _ _ _ ⟨_, h₁⟩ h' => h₁.restrict h'))
+    k
 
 theorem trans {Q₁ Q₂ : State → Prop} {s} (h : Reach c P D Q₁ s)
     (k : ∀ s', Q₁ s' → Reach c P D Q₂ s') : Reach c P D Q₂ s :=
-  bind h (Perm.le_refl P) (fun _ h => h) k
+  Core.Reach.trans h k
 
 /-- Carry an invariant of every step into the goal. -/
 theorem inv {Q I : State → Prop} (hI : ∀ u u', I u → Step c P u u' → I u') {s}

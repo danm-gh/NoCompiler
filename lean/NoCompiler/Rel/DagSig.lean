@@ -109,7 +109,7 @@ theorem capFor_mem {T : TokEnv} {ι : Val} {F : TokFp} {s : State} {σ : Sig} {c
   simp only at hr he hint
   subst he
   apply bytes_fp hb
-  unfold Region.mem BytesCap.region
+  unfold Shared.Region.mem BytesCap.region
   simp only
   -- the capability's base is the register's entry value
   have hbase : BitVec.ofInt 64 (b.base.eval ι) = s.reg r := by
@@ -133,7 +133,7 @@ theorem isStack_mem {s : State} {σ : Sig} {g : Dag.Region} (h : isStack σ g = 
   unfold inRegion at hx
   have hreg : regN s g.1 = s.reg Reg.sp := by rw [h1]; rfl
   rw [hreg, h2] at hx
-  unfold Spec.stackRegion Region.mem
+  unfold Spec.stackRegion Shared.Region.mem
   exact in_stack_bv x (s.reg Reg.sp) g.2.2.1 σ.stack hx h3 hS
 
 theorem srcOf_stack {σ : Sig} {g : Dag.Region} (h : srcOf σ g = some none) : isStack σ g = true := by

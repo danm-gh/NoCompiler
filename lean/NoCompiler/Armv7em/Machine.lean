@@ -1,5 +1,6 @@
 import NoCompiler.Armv7em.Isa
 import NoCompiler.Core.Reach
+import NoCompiler.Shared.Mem
 
 /-
 ARMv7E-M / Thumb-2 architectural machine state, permissions, execution semantics, and step
@@ -34,112 +35,29 @@ def aligned32 (a : Addr32) (n : Nat) : Prop := a.toNat % n = 0
 instance (a : Addr32) (n : Nat) : Decidable (aligned32 a n) :=
   inferInstanceAs (Decidable (a.toNat % n = 0))
 
-/-- `size` bytes from `base`, wrapping modulo `2^32`. -/
-structure Region32 where
-  base : Addr32
-  size : Nat
-  deriving DecidableEq, Repr
-
-namespace Region32
-def mem (r : Region32) (x : Addr32) : Prop := (x - r.base).toNat < r.size
-def covers (r : Region32) (a : Addr32) (n : Nat) : Prop := (a - r.base).toNat + n ≤ r.size
-end Region32
-
-structure Perm32 where
-  rd : List Region32
-  wr : List Region32
+/-- Regions, permissions and code domains are the shared 32-bit ones (`isa/shared/NoCompiler/Shared/Mem.lean`). -/
+abbrev Region32 := Shared.Region 32
+abbrev Perm32 := Shared.Perm 32
+abbrev Dom32 := Shared.Dom 32
 
 namespace Perm32
-def readable (P : Perm32) (x : Addr32) : Prop := ∃ r ∈ P.rd ++ P.wr, r.mem x
-def writable (P : Perm32) (x : Addr32) : Prop := ∃ r ∈ P.wr, r.mem x
+abbrev top : Perm32 := Shared.Perm.top 32
 
-def canRead (P : Perm32) (a : Addr32) (n : Nat) : Prop :=
-  ∀ i, i < n → P.readable (a + BitVec.ofNat 32 i)
-
-def canWrite (P : Perm32) (a : Addr32) (n : Nat) : Prop :=
-  ∀ i, i < n → P.writable (a + BitVec.ofNat 32 i)
-
-structure le (P Q : Perm32) : Prop where
-  read : ∀ x, P.readable x → Q.readable x
-  write : ∀ x, P.writable x → Q.writable x
-
-theorem le_refl (P : Perm32) : P.le P := ⟨fun _ h => h, fun _ h => h⟩
-
-theorem le_trans {P Q R : Perm32} (h1 : P.le Q) (h2 : Q.le R) : P.le R :=
-  ⟨fun x h => h2.read x (h1.read x h), fun x h => h2.write x (h1.write x h)⟩
-
-theorem readable_of_writable {P : Perm32} {x : Addr32} (h : P.writable x) : P.readable x := by
-  obtain ⟨r, hr, hm⟩ := h
-  exact ⟨r, List.mem_append.2 (.inr hr), hm⟩
-
-theorem canRead_of_canWrite {P : Perm32} {a : Addr32} {n : Nat} (h : P.canWrite a n) :
-    P.canRead a n := fun i hi => readable_of_writable (h i hi)
-
-theorem canRead_mono {P Q : Perm32} (h : P.le Q) {a : Addr32} {n : Nat} (hc : P.canRead a n) :
-    Q.canRead a n := fun i hi => h.read _ (hc i hi)
-
-theorem canWrite_mono {P Q : Perm32} (h : P.le Q) {a : Addr32} {n : Nat} (hc : P.canWrite a n) :
-    Q.canWrite a n := fun i hi => h.write _ (hc i hi)
-
-theorem canRead_zero (P : Perm32) (a : Addr32) : P.canRead a 0 := fun _ h => absurd h (by omega)
-theorem canWrite_zero (P : Perm32) (a : Addr32) : P.canWrite a 0 := fun _ h => absurd h (by omega)
-
-def top : Perm32 := { rd := [], wr := [⟨0#32, 2 ^ 32⟩] }
-
-theorem top_readable (x : Addr32) : top.readable x :=
-  ⟨⟨0#32, 2 ^ 32⟩, by simp [top], by simpa [Region32.mem] using x.isLt⟩
-
-theorem top_writable (x : Addr32) : top.writable x :=
-  ⟨⟨0#32, 2 ^ 32⟩, by simp [top], by simpa [Region32.mem] using x.isLt⟩
-
-theorem top_canRead (a : Addr32) (n : Nat) : top.canRead a n := fun _ _ => top_readable _
-theorem top_canWrite (a : Addr32) (n : Nat) : top.canWrite a n := fun _ _ => top_writable _
+theorem top_readable (x : Addr32) : top.readable x := Shared.Perm.top_readable x
+theorem top_writable (x : Addr32) : top.writable x := Shared.Perm.top_writable x
+theorem top_canRead (a : Addr32) (n : Nat) : top.canRead a n := Shared.Perm.top_canRead a n
+theorem top_canWrite (a : Addr32) (n : Nat) : top.canWrite a n := Shared.Perm.top_canWrite a n
 end Perm32
-
-/-- A code domain: a finite list of half-open `[base, base + size)` ranges. -/
-abbrev Dom32 := List (Addr32 × Nat)
-
-namespace Dom32
-def mem (D : Dom32) (x : Addr32) : Prop :=
-  D.any (fun r => decide ((x - r.1).toNat < r.2)) = true
-
-instance (D : Dom32) (x : Addr32) : Decidable (D.mem x) :=
-  inferInstanceAs (Decidable (_ = true))
-
-def sub (D₁ D₂ : Dom32) : Prop := ∀ x, D₁.mem x → D₂.mem x
-
-theorem sub_refl (D : Dom32) : D.sub D := fun _ h => h
-end Dom32
 
 /-! ## Little-endian 32-bit memory helpers -/
 
-def readLE (m : Addr32 → Byte) (a : Addr32) : Nat → Nat
-  | 0 => 0
-  | n + 1 => (m a).toNat + 256 * readLE m (a + 1#32) n
-
-def writeLE (m : Addr32 → Byte) (a : Addr32) (v : Nat) : Nat → (Addr32 → Byte)
-  | 0 => m
-  | n + 1 =>
-    let m' := writeLE m (a + 1#32) (v / 256) n
-    fun x => if x = a then BitVec.ofNat 8 v else m' x
+export Shared (readLE writeLE writeLE_other readLE_congr readLE_writeLE_same)
 
 def read8 (m : Addr32 → Byte) (a : Addr32) : Word32 := BitVec.ofNat 32 (readLE m a 1)
 def read16 (m : Addr32 → Byte) (a : Addr32) : Word32 := BitVec.ofNat 32 (readLE m a 2)
 def read32 (m : Addr32 → Byte) (a : Addr32) : Word32 := BitVec.ofNat 32 (readLE m a 4)
 
 def readHalf (m : Addr32 → Byte) (a : Addr32) : Halfword := BitVec.ofNat 16 (readLE m a 2)
-
-theorem writeLE_other (m : Addr32 → Byte) (a : Addr32) (v : Nat) :
-    ∀ n x, n ≤ (x - a).toNat → writeLE m a v n x = m x
-  | 0, _, _ => rfl
-  | n + 1, x, h => by
-    have hne : x ≠ a := by
-      intro heq; subst heq; simp at h
-    have hlt : n ≤ (x - (a + 1#32)).toNat := by
-      have hsub : x - (a + 1#32) = (x - a) - 1#32 := by bv_omega
-      rw [hsub]
-      bv_omega
-    simp [writeLE, hne, writeLE_other m (a + 1#32) (v / 256) n x hlt]
 
 /-- Code image `c` is loaded verbatim in memory `m`. -/
 def Code.Loaded (c : Code) (m : Addr32 → Byte) : Prop :=
@@ -403,8 +321,8 @@ theorem InstrOk.mono {prof : Profile} {P Q : Perm32} (h : P.le Q) {i : Instr} {s
   cases hacc : access prof i s with
   | none => rw [hacc] at hi; exact hi
   | pure => trivial
-  | rd a n => rw [hacc] at hi; exact Perm32.canRead_mono h hi
-  | wr a n => rw [hacc] at hi; exact Perm32.canWrite_mono h hi
+  | rd a n => rw [hacc] at hi; exact Shared.Perm.canRead_mono h hi
+  | wr a n => rw [hacc] at hi; exact Shared.Perm.canWrite_mono h hi
 
 /-! ## Deterministic instruction execution (`exec`) -/
 

@@ -14,7 +14,7 @@ def entryDomain (entries : List (Word × BitVec 32)) : Dom :=
 theorem entryDomain_contains {entries : List (Word × BitVec 32)} {pc : Word}
     (inside : (entryDomain entries).mem pc) :
     ∃ word, (pc, word) ∈ entries := by
-  unfold entryDomain Dom.mem at inside
+  unfold entryDomain Shared.Dom.mem at inside
   rw [List.any_eq_true] at inside
   obtain ⟨region, member, yes⟩ := inside
   obtain ⟨⟨a,w⟩, inside, eq⟩ := List.mem_map.mp member

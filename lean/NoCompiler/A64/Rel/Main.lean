@@ -179,8 +179,8 @@ theorem instrOk_mono {P Q : Perm} (hle : P.le Q) {i : Arm64.Instr} {s : Arm64.St
   cases access i s with
   | none => exact id
   | pure => exact id
-  | rd a n => exact Perm.canRead_mono hle
-  | wr a n => exact Perm.canWrite_mono hle
+  | rd a n => exact Shared.Perm.canRead_mono hle
+  | wr a n => exact Shared.Perm.canWrite_mono hle
 
 theorem sysOk_mono {P Q : Perm} (hle : P.le Q) {s : Arm64.State} (h : sysEnv.Ok P s) :
     sysEnv.Ok Q s := by
@@ -194,9 +194,9 @@ theorem sysOk_mono {P Q : Perm} (hle : P.le Q) {s : Arm64.State} (h : sysEnv.Ok 
 theorem step_top {c : Code} {P : Perm} {s s' : Arm64.State} (h : A64.Step c P s s') :
     A64.Step c Perm.top s s' := by
   cases h with
-  | exec h1 h2 h3 h4 => exact .exec h1 h2 (instrOk_mono (NoCompiler.Rel.Perm.le_top P) h3) h4
-  | ext h1 h2 h3 h4 => exact .ext h1 h2 (ExtOk.mono (NoCompiler.Rel.Perm.le_top P) h3) h4
-  | svc h1 h2 h3 h4 => exact .svc h1 h2 (sysOk_mono (NoCompiler.Rel.Perm.le_top P) h3) h4
+  | exec h1 h2 h3 h4 => exact .exec h1 h2 (instrOk_mono (Shared.Perm.le_top P) h3) h4
+  | ext h1 h2 h3 h4 => exact .ext h1 h2 (ExtOk.mono (Shared.Perm.le_top P) h3) h4
+  | svc h1 h2 h3 h4 => exact .svc h1 h2 (sysOk_mono (Shared.Perm.le_top P) h3) h4
 
 /-- A state that steps under `P` steps the same way under every permission: the machine is
     deterministic and the permission only adds a condition. -/

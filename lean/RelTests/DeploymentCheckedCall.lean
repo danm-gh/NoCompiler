@@ -67,7 +67,7 @@ theorem checkedFrameFromStart (T : TokEnv) (input : Linux.Input) (w : LinuxRV64.
     ⟨fun _ h => fits.pageReadable h, fun _ h => fits.pageWritable h⟩
   have meets : Meets linkedCode frameDom frame.entry T frame.sig :=
     Fn.check_sound_leaf frame linkedCode T checked rfl
-  refine ⟨entry, .step (by change Dom.mem [(0x1000e8, 4)] s.pc; rw [pc]; decide)
+  refine ⟨entry, .step (by change Shared.Dom.mem [(0x1000e8, 4)] s.pc; rw [pc]; decide)
     (call.toHw loaded (codeCheck_aligned imageOK)) .refl,
     (meets.hw params entry entryAt pre loaded protectedCode (codeCheck_aligned imageOK)).2.1, ?_⟩
   intro l r left right
@@ -177,7 +177,7 @@ private theorem leafLeftProfile (p : Word) (i : Instr) (_ : leafLeftDom.mem p)
   by_cases hal : (p - leafLeftCode.base).toNat % 4 = 0
   · rw [ite_eq_left hal] at fetch
     have hb : (p - leafLeftCode.base).toNat / 4 = 0 ∨ (p - leafLeftCode.base).toNat / 4 = 1 := by
-      have inside : (p - leafLeftCode.base).toNat < 8 := by simpa [Dom.mem, leafLeftDom] using ‹leafLeftDom.mem p›
+      have inside : (p - leafLeftCode.base).toNat < 8 := by simpa [Shared.Dom.mem, leafLeftDom] using ‹leafLeftDom.mem p›
       omega
     rcases hb with h|h <;> rw [h] at fetch
     · have eq : i = .iop .addi Reg.a0 Reg.a0 2 := Option.some.inj fetch.symm
@@ -193,7 +193,7 @@ private theorem leafRightProfile (p : Word) (i : Instr) (_ : leafRightDom.mem p)
   · rw [ite_eq_left hal] at fetch
     have hb : (p - leafRightCode.base).toNat / 4 = 0 ∨ (p - leafRightCode.base).toNat / 4 = 1 ∨
         (p - leafRightCode.base).toNat / 4 = 2 := by
-      have inside : (p - leafRightCode.base).toNat < 12 := by simpa [Dom.mem, leafRightDom] using ‹leafRightDom.mem p›
+      have inside : (p - leafRightCode.base).toNat < 12 := by simpa [Shared.Dom.mem, leafRightDom] using ‹leafRightDom.mem p›
       omega
     rcases hb with h|h|h <;> rw [h] at fetch
     · have eq : i = .iop .addi Reg.a0 Reg.a0 1 := Option.some.inj fetch.symm

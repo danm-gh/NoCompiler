@@ -1,5 +1,6 @@
 import NoCompiler.A64.Sound.Basic
 import NoCompiler.Typed.Sound.Word
+import NoCompiler.Shared.Flags
 
 /-
 How the rules' value types follow the evaluator: reading an operand, writing a register,
@@ -11,27 +12,19 @@ open NoCompiler.Typed Arm64
 /-! ### AddWithCarry -/
 
 theorem awc_sub (x y : Word) : (AddWithCarry64 x (~~~y) true).1 = x - y := by
-  simp only [AddWithCarry64]
-  apply BitVec.eq_of_toNat_eq
-  simp [BitVec.toNat_setWidth, BitVec.toNat_add, BitVec.toNat_not, BitVec.toNat_sub]
-  omega
+  rw [Shared.awc64]; exact Shared.awc_sub 64 x y
 
 theorem awc_add (x y : Word) : (AddWithCarry64 x y false).1 = x + y := by
-  simp only [AddWithCarry64]
-  apply BitVec.eq_of_toNat_eq
-  simp [BitVec.toNat_setWidth, BitVec.toNat_add]
-  omega
+  rw [Shared.awc64]; exact Shared.awc_add 64 x y
 
 theorem awc_z (x y : Word) (c : Bool) :
     (AddWithCarry64 x y c).2.z = ((AddWithCarry64 x y c).1 == 0#64) := by
-  simp [AddWithCarry64]
+  rw [Shared.awc64]; exact Shared.awc_z 64 x y c
 
 /-- The result of an add or subtract: `x − y` or `x + y`. -/
 theorem awc_res (sub : Bool) (x y : Word) :
     (AddWithCarry64 x (if sub then ~~~y else y) sub).1 = if sub then x - y else x + y := by
-  cases sub
-  · simp [awc_add]
-  · simp [awc_sub]
+  rw [Shared.awc64]; exact Shared.awc_res 64 sub x y
 
 theorem hasInt_awc {ι : Val} {sub : Bool} {x y : Word} {a b : IExpr} (ha : HasInt ι x a)
     (hb : HasInt ι y b) :
@@ -58,26 +51,18 @@ theorem zero_iff {ι : Val} {w : Word} {e : IExpr} (h : HasInt ι w e) :
 /-! ### At 32 bits -/
 
 theorem awc32_sub (x y : BitVec 32) : (AddWithCarry32 x (~~~y) true).1 = x - y := by
-  simp only [AddWithCarry32]
-  apply BitVec.eq_of_toNat_eq
-  simp [BitVec.toNat_setWidth, BitVec.toNat_add, BitVec.toNat_not, BitVec.toNat_sub]
-  omega
+  rw [Shared.awc32]; exact Shared.awc_sub 32 x y
 
 theorem awc32_add (x y : BitVec 32) : (AddWithCarry32 x y false).1 = x + y := by
-  simp only [AddWithCarry32]
-  apply BitVec.eq_of_toNat_eq
-  simp [BitVec.toNat_setWidth, BitVec.toNat_add]
-  omega
+  rw [Shared.awc32]; exact Shared.awc_add 32 x y
 
 theorem awc32_z (x y : BitVec 32) (c : Bool) :
     (AddWithCarry32 x y c).2.z = ((AddWithCarry32 x y c).1 == 0#32) := by
-  simp [AddWithCarry32]
+  rw [Shared.awc32]; exact Shared.awc_z 32 x y c
 
 theorem awc32_res (sub : Bool) (x y : BitVec 32) :
     (AddWithCarry32 x (if sub then ~~~y else y) sub).1 = if sub then x - y else x + y := by
-  cases sub
-  · simp [awc32_add]
-  · simp [awc32_sub]
+  rw [Shared.awc32]; exact Shared.awc_res 32 sub x y
 
 /-- The low word of a 32-bit add or subtract, as a number: `a ± b` modulo 2^32. -/
 theorem awc32_toNat {ι : Val} {sub : Bool} {x y : Word} {a b : IExpr} (ha : HasInt ι x a)
@@ -121,91 +106,37 @@ theorem flagZ_iff {ι : Val} {fl : Flags} {s : Arm64.State} (h : FlagsOk ι (som
       simp [Constr.holds, Constr.eval, IExpr.eval_sub, IExpr.eval_add, IExpr.eval_lit] at hc ⊢ <;>
       constructor <;> intro h <;> omega
 
-theorem toInt_not64 (y : Word) : (~~~y).toInt = -y.toInt - 1 := by
-  rw [BitVec.toInt_eq_toNat_cond, BitVec.toInt_eq_toNat_cond (x := y), BitVec.toNat_not]
-  have := y.isLt
-  split <;> split <;> omega
+theorem toInt_not64 (y : Word) : (~~~y).toInt = -y.toInt - 1 :=
+  Shared.toInt_not 64 (by decide) y
 
-theorem toInt_not32 (y : BitVec 32) : (~~~y).toInt = -y.toInt - 1 := by
-  rw [BitVec.toInt_eq_toNat_cond, BitVec.toInt_eq_toNat_cond (x := y), BitVec.toNat_not]
-  have := y.isLt
-  split <;> split <;> omega
+theorem toInt_not32 (y : BitVec 32) : (~~~y).toInt = -y.toInt - 1 :=
+  Shared.toInt_not 32 (by decide) y
 
 /-- C after `x − y`: no borrow, `y ≤ x` unsigned. -/
 theorem sub_c (x y : Word) :
     (AddWithCarry64 x (~~~y) true).2.c = decide (y.toNat ≤ x.toNat) := by
-  simp only [AddWithCarry64, BitVec.msb_eq_decide]
-  congr 1
-  apply propext
-  simp [BitVec.toNat_add, BitVec.toNat_setWidth, BitVec.toNat_not]
-  omega
+  rw [Shared.awc64]; exact Shared.sub_c 64 x y
 
 theorem sub_c32 (x y : BitVec 32) :
     (AddWithCarry32 x (~~~y) true).2.c = decide (y.toNat ≤ x.toNat) := by
-  simp only [AddWithCarry32, BitVec.msb_eq_decide]
-  congr 1
-  apply propext
-  simp [BitVec.toNat_add, BitVec.toNat_setWidth, BitVec.toNat_not]
-  omega
+  rw [Shared.awc32]; exact Shared.sub_c 32 x y
 
 /-- N ≠ V after `x − y`: `x < y` signed. -/
 theorem sub_nv (x y : Word) :
     ((AddWithCarry64 x (~~~y) true).2.n != (AddWithCarry64 x (~~~y) true).2.v) =
       decide (x.toInt < y.toInt) := by
-  simp only [AddWithCarry64]
-  have hb : ∀ a b : Bool, (a != (b != a)) = b := by decide
-  rw [hb, BitVec.msb_eq_toInt]
-  congr 1
-  apply propext
-  have h1 : (1#65 : BitVec 65).toInt = 1 := by decide
-  simp only [ite_true]
-  rw [BitVec.toInt_add, BitVec.toInt_add, h1, BitVec.toInt_signExtend_of_le (by omega),
-    BitVec.toInt_signExtend_of_le (by omega), toInt_not64]
-  have := x.toInt_lt; have := x.le_toInt; have := y.toInt_lt; have := y.le_toInt
-  simp only [Nat.reducePow] at *
-  have e1 : (-y.toInt - 1 + x.toInt).bmod 36893488147419103232 = -y.toInt - 1 + x.toInt :=
-    Int.bmod_eq_of_le (by omega) (by omega)
-  rw [e1]
-  have e2 : (1 + (-y.toInt - 1 + x.toInt)).bmod 36893488147419103232 = 1 + (-y.toInt - 1 + x.toInt) :=
-    Int.bmod_eq_of_le (by omega) (by omega)
-  rw [e2]
-  omega
+  rw [Shared.awc64]; exact Shared.sub_nv 64 (by decide) x y
 
 theorem sub_nv32 (x y : BitVec 32) :
     ((AddWithCarry32 x (~~~y) true).2.n != (AddWithCarry32 x (~~~y) true).2.v) =
       decide (x.toInt < y.toInt) := by
-  simp only [AddWithCarry32]
-  have hb : ∀ a b : Bool, (a != (b != a)) = b := by decide
-  rw [hb, BitVec.msb_eq_toInt]
-  congr 1
-  apply propext
-  have h1 : (1#33 : BitVec 33).toInt = 1 := by decide
-  simp only [ite_true]
-  rw [BitVec.toInt_add, BitVec.toInt_add, h1, BitVec.toInt_signExtend_of_le (by omega),
-    BitVec.toInt_signExtend_of_le (by omega), toInt_not32]
-  have := x.toInt_lt; have := x.le_toInt; have := y.toInt_lt; have := y.le_toInt
-  simp only [Nat.reducePow] at *
-  have e1 : (-y.toInt - 1 + x.toInt).bmod 8589934592 = -y.toInt - 1 + x.toInt :=
-    Int.bmod_eq_of_le (by omega) (by omega)
-  rw [e1]
-  have e2 : (1 + (-y.toInt - 1 + x.toInt)).bmod 8589934592 = 1 + (-y.toInt - 1 + x.toInt) :=
-    Int.bmod_eq_of_le (by omega) (by omega)
-  rw [e2]
-  omega
+  rw [Shared.awc32]; exact Shared.sub_nv 32 (by decide) x y
 
 theorem sub_z64 (x y : Word) : (AddWithCarry64 x (~~~y) true).2.z = decide (x = y) := by
-  rw [awc_z, awc_sub]
-  by_cases h : x = y
-  · subst h; simp
-  · have : x - y ≠ 0#64 := fun e => h (by bv_omega)
-    simp [h, this]
+  rw [Shared.awc64]; exact Shared.sub_z 64 x y
 
 theorem sub_z32 (x y : BitVec 32) : (AddWithCarry32 x (~~~y) true).2.z = decide (x = y) := by
-  rw [awc32_z, awc32_sub]
-  by_cases h : x = y
-  · subst h; simp
-  · have : x - y ≠ 0#32 := fun e => h (by bv_omega)
-    simp [h, this]
+  rw [Shared.awc32]; exact Shared.sub_z 32 x y
 
 /-- After a subtraction, the flags as comparisons of the operands' unsigned (`ua`, `ub`) and
     signed (`sa`, `sb`) values at the flags' width `M`: what every condition code reads. -/
@@ -277,81 +208,29 @@ theorem flag_core {ι : Val} {fl : Flags} {s : Arm64.State} (h : FlagsOk ι (som
 
 theorem add_c (x y : Word) :
     (AddWithCarry64 x y false).2.c = decide (2 ^ 64 ≤ x.toNat + y.toNat) := by
-  simp only [AddWithCarry64, BitVec.msb_eq_decide]
-  congr 1
-  apply propext
-  simp [BitVec.toNat_add, BitVec.toNat_setWidth]
-  omega
+  rw [Shared.awc64]; exact Shared.add_c 64 x y
 
 theorem add_c32 (x y : BitVec 32) :
     (AddWithCarry32 x y false).2.c = decide (2 ^ 32 ≤ x.toNat + y.toNat) := by
-  simp only [AddWithCarry32, BitVec.msb_eq_decide]
-  congr 1
-  apply propext
-  simp [BitVec.toNat_add, BitVec.toNat_setWidth]
-  omega
+  rw [Shared.awc32]; exact Shared.add_c 32 x y
 
 theorem add_nv (x y : Word) :
     ((AddWithCarry64 x y false).2.n != (AddWithCarry64 x y false).2.v) =
       decide (x.toInt + y.toInt < 0) := by
-  simp only [AddWithCarry64]
-  have hb : ∀ a b : Bool, (a != (b != a)) = b := by decide
-  rw [hb, BitVec.msb_eq_toInt]
-  congr 1
-  apply propext
-  have h0 : (0#65 : BitVec 65).toInt = 0 := by decide
-  simp only [Bool.false_eq_true, ite_false]
-  rw [BitVec.toInt_add, BitVec.toInt_add, h0, BitVec.toInt_signExtend_of_le (by omega),
-    BitVec.toInt_signExtend_of_le (by omega)]
-  have := x.toInt_lt; have := x.le_toInt; have := y.toInt_lt; have := y.le_toInt
-  simp only [Nat.reducePow] at *
-  have e1 : (y.toInt + x.toInt).bmod 36893488147419103232 = y.toInt + x.toInt :=
-    Int.bmod_eq_of_le (by omega) (by omega)
-  rw [e1]
-  have e2 : (0 + (y.toInt + x.toInt)).bmod 36893488147419103232 = 0 + (y.toInt + x.toInt) :=
-    Int.bmod_eq_of_le (by omega) (by omega)
-  rw [e2]
-  omega
+  rw [Shared.awc64]; exact Shared.add_nv 64 (by decide) x y
 
 theorem add_nv32 (x y : BitVec 32) :
     ((AddWithCarry32 x y false).2.n != (AddWithCarry32 x y false).2.v) =
       decide (x.toInt + y.toInt < 0) := by
-  simp only [AddWithCarry32]
-  have hb : ∀ a b : Bool, (a != (b != a)) = b := by decide
-  rw [hb, BitVec.msb_eq_toInt]
-  congr 1
-  apply propext
-  have h0 : (0#33 : BitVec 33).toInt = 0 := by decide
-  simp only [Bool.false_eq_true, ite_false]
-  rw [BitVec.toInt_add, BitVec.toInt_add, h0, BitVec.toInt_signExtend_of_le (by omega),
-    BitVec.toInt_signExtend_of_le (by omega)]
-  have := x.toInt_lt; have := x.le_toInt; have := y.toInt_lt; have := y.le_toInt
-  simp only [Nat.reducePow] at *
-  have e1 : (y.toInt + x.toInt).bmod 8589934592 = y.toInt + x.toInt :=
-    Int.bmod_eq_of_le (by omega) (by omega)
-  rw [e1]
-  have e2 : (0 + (y.toInt + x.toInt)).bmod 8589934592 = 0 + (y.toInt + x.toInt) :=
-    Int.bmod_eq_of_le (by omega) (by omega)
-  rw [e2]
-  omega
+  rw [Shared.awc32]; exact Shared.add_nv 32 (by decide) x y
 
 theorem add_z64 (x y : Word) :
     (AddWithCarry64 x y false).2.z = decide ((x.toNat + y.toNat) % 2 ^ 64 = 0) := by
-  rw [awc_z, awc_add]
-  by_cases h : (x.toNat + y.toNat) % 2 ^ 64 = 0
-  · have : x + y = 0#64 := by apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_add, h]
-    simp [h, this]
-  · have : x + y ≠ 0#64 := fun e => h (by have := congrArg BitVec.toNat e; simpa [BitVec.toNat_add] using this)
-    simp [h, this]
+  rw [Shared.awc64]; exact Shared.add_z 64 x y
 
 theorem add_z32 (x y : BitVec 32) :
     (AddWithCarry32 x y false).2.z = decide ((x.toNat + y.toNat) % 2 ^ 32 = 0) := by
-  rw [awc32_z, awc32_add]
-  by_cases h : (x.toNat + y.toNat) % 2 ^ 32 = 0
-  · have : x + y = 0#32 := by apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_add, h]
-    simp [h, this]
-  · have : x + y ≠ 0#32 := fun e => h (by have := congrArg BitVec.toNat e; simpa [BitVec.toNat_add] using this)
-    simp [h, this]
+  rw [Shared.awc32]; exact Shared.add_z 32 x y
 
 /-- After an addition, the flags as sums of the operands' unsigned (`ua + ub`) and signed
     (`sa + sb`) values at the flags' width `M`. -/

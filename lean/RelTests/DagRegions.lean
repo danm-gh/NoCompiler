@@ -227,8 +227,8 @@ example :
       (writeLE (fun _ => 99) 0x6000 42 1) 0x3000 0x6000 1 :=
   bytesAgree_writeLE 0x3000 0x6000 42 1 (by decide)
 
-#guard writeLE (fun _ => 0) 0x3000 42 1 0x3001 = 0
-#guard writeLE (fun _ => 99) 0x6000 42 1 0x6001 = 99
+#guard writeLE (fun _ : Word => 0) 0x3000 42 1 0x3001 = 0
+#guard writeLE (fun _ : Word => 99) 0x6000 42 1 0x6001 = 99
 
 -- Both checkers must bind the two memories simultaneously when arriving
 -- at a cut. A shared-memory cut cannot accept these independent sides.

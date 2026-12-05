@@ -25,10 +25,7 @@ theorem ofNat_add_lit (m n : Nat) :
   rw [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
   omega
 
-/-- A pointer advanced by `n` from `a + m`. -/
-theorem add_ofNat_add (a : Word) (m n : Nat) :
-    a + BitVec.ofNat 64 m + BitVec.ofNat 64 n = a + BitVec.ofNat 64 (m + n) := by
-  rw [BitVec.add_assoc, ofNat_add_lit]
+export Shared (add_ofNat_add)
 
 theorem toNat_ofNat_of_lt {m : Nat} (h : m < 2 ^ 64) : (BitVec.ofNat 64 m).toNat = m := by
   rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt h]

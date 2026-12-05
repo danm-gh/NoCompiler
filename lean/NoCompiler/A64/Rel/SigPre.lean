@@ -239,7 +239,7 @@ def sigWeaker (σL σR : Typed.Sig) : Bool :=
 theorem stackRegion_mono {s : Arm64.State} {n m : Nat} (h : n ≤ m)
     (hm : m ≤ (A64.reg s Reg.sp).toNat) {x : Word} (hx : (Spec.stackRegion s n).mem x) :
     (Spec.stackRegion s m).mem x := by
-  simp only [Spec.stackRegion, Region.mem] at *
+  simp only [Spec.stackRegion, Shared.Region.mem] at *
   have hm' : m < 2 ^ 64 := by have := (A64.reg s Reg.sp).isLt; omega
   have e : x - (A64.reg s Reg.sp - BitVec.ofNat 64 m) =
       (x - (A64.reg s Reg.sp - BitVec.ofNat 64 n)) + BitVec.ofNat 64 (m - n) := by
@@ -323,7 +323,7 @@ theorem mapped_weaker {T : TokEnv} {σL σR : Typed.Sig} {a : Val × TokFp} {s :
   simp only [Spec.perm, List.mem_append] at hr
   rcases hr with hr | hr
   · rw [hrd] at hr; exact m1 x ⟨r, by simp [Spec.perm, hr], hx⟩
-  · exact m1 x (Perm.readable_of_writable (wr x ⟨r, by simpa [Spec.perm] using hr, hx⟩))
+  · exact m1 x (Shared.Perm.readable_of_writable (wr x ⟨r, by simpa [Spec.perm] using hr, hx⟩))
 
 /-- **Total equivalence on the left function's inputs.** When the right signature asks no more
     than the left one (`sigWeaker`), every entry state the left signature admits is covered: the

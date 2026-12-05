@@ -32,18 +32,6 @@ def checkLoans32 (loans parent : Perm32) : Bool :=
   loans.rd.all (coversRegion32 (parent.rd ++ parent.wr)) &&
   loans.wr.all (coversRegion32 parent.wr)
 
-theorem Region32.covers_mem {r q : Region32} {x : Addr32}
-    (hc : (q.base - r.base).toNat + q.size ≤ r.size) (hm : q.mem x) : r.mem x := by
-  unfold Region32.mem at *
-  have split : x - r.base = (x - q.base) + (q.base - r.base) := by bv_omega
-  rw [split, BitVec.toNat_add]
-  have hq := (q.base - r.base).isLt
-  have hx := (x - q.base).isLt
-  rcases Nat.lt_or_ge ((x - q.base).toNat + (q.base - r.base).toNat) (2 ^ 32) with lt | ge
-  · rw [Nat.mod_eq_of_lt lt]; omega
-  · have : (x - q.base).toNat + (q.base - r.base).toNat - 2 ^ 32 < 2 ^ 32 := by omega
-    rw [Nat.mod_eq_sub_mod ge, Nat.mod_eq_of_lt this]; omega
-
 theorem coversRegion32_sound {available : List Region32} {q : Region32}
     (h : coversRegion32 available q = true) :
     ∃ r ∈ available, (q.base - r.base).toNat + q.size ≤ r.size := by
@@ -54,10 +42,10 @@ theorem checkStack32_sound {parent : Perm32} {sp : Addr32} {stackBytes : Nat}
     parent.canWrite (sp - BitVec.ofNat 32 stackBytes) stackBytes := by
   rcases Bool.or_eq_true _ _ ▸ h with empty | covered
   · rw [eq_of_beq empty]
-    exact Perm32.canWrite_zero _ _
+    exact Shared.Perm.canWrite_zero _ _
   · obtain ⟨r, hr, hc⟩ := coversRegion32_sound covered
     intro i hi
-    refine ⟨r, hr, Region32.covers_mem hc ?_⟩
+    refine ⟨r, hr, Shared.Region.mem_of_within ?_ hc⟩
     show ((sp - BitVec.ofNat 32 stackBytes + BitVec.ofNat 32 i) -
       (sp - BitVec.ofNat 32 stackBytes)).toNat < stackBytes
     rw [BitVec.add_comm, BitVec.add_sub_cancel, BitVec.toNat_ofNat]
@@ -71,12 +59,12 @@ theorem checkLoans32_sound {loans parent : Perm32}
   · rintro x ⟨q, hq, hm⟩
     rcases List.mem_append.1 hq with fromRead | fromWrite
     · obtain ⟨r, hr, hc⟩ := coversRegion32_sound (List.all_eq_true.1 hrd q fromRead)
-      exact ⟨r, hr, Region32.covers_mem hc hm⟩
+      exact ⟨r, hr, Shared.Region.mem_of_within hm hc⟩
     · obtain ⟨r, hr, hc⟩ := coversRegion32_sound (List.all_eq_true.1 hwr q fromWrite)
-      exact Perm32.readable_of_writable ⟨r, hr, Region32.covers_mem hc hm⟩
+      exact Shared.Perm.readable_of_writable ⟨r, hr, Shared.Region.mem_of_within hm hc⟩
   · rintro x ⟨q, hq, hm⟩
     obtain ⟨r, hr, hc⟩ := coversRegion32_sound (List.all_eq_true.1 hwr q hq)
-    exact ⟨r, hr, Region32.covers_mem hc hm⟩
+    exact ⟨r, hr, Shared.Region.mem_of_within hm hc⟩
 
 /-- The address a Thumb `bx lr` returns to: `lr` with the Thumb bit cleared. -/
 def linkTarget (lr : Word32) : Addr32 := lr &&& 0xFFFFFFFE#32
@@ -125,8 +113,8 @@ theorem AbiThumbHolds.bxReturn {callee : Dom32} {parent : Perm32} {stackBytes : 
   decWord := inferInstance
   step := Step prof
   inD := InD
-  domSub := Dom32.sub
-  permLe := Perm32.le
+  domSub := Shared.Dom.sub
+  permLe := Shared.Perm.le
   pc := State.pc
   live := fun s => s.halted = false
   liveOk := fun s => !s.halted

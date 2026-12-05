@@ -99,7 +99,7 @@ theorem rvRunOfHardware {c : Code} {D : Dom} {P : Perm} {Q : State → Prop} {s 
     | step _ next rest =>
       obtain ⟨_, witness⟩ := next
       have step := hw.toStep loaded witness
-      exact .step inside (step.mono (Rel.Perm.le_top P))
+      exact .step inside (step.mono (Shared.Perm.le_top P))
         (ih (rest _ step) (step.loaded protect loaded) final)
 
 /-- The corresponding bridge for AArch64, under the existing SVC contract. -/

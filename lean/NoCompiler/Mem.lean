@@ -6,32 +6,7 @@ outside a region, and arrays of words.
 -/
 namespace NoCompiler
 
-theorem mod_pow_succ_256 (v n : Nat) :
-    v % 256 + 256 * (v / 256 % 256 ^ n) = v % 256 ^ (n + 1) := by
-  rw [Nat.pow_succ', Nat.mod_mul]
-
-/-- Reading back the `n` bytes just stored. -/
-theorem readLE_writeLE_same (m : Word → Byte) (a : Word) (v : Nat) {n : Nat} (hn : n ≤ 8) :
-    readLE (writeLE m a v n) a n = v % 256 ^ n := by
-  induction n generalizing a v with
-  | zero => simp [readLE, Nat.mod_one]
-  | succ n ih =>
-    simp only [readLE, writeLE, ite_true]
-    have hc : readLE (fun x => if x = a then BitVec.ofNat 8 v else writeLE m (a + 1) (v / 256) n x)
-        (a + 1) n = readLE (writeLE m (a + 1) (v / 256) n) (a + 1) n := by
-      apply readLE_congr
-      intro k hk
-      have : a + 1 + BitVec.ofNat 64 k ≠ a := by
-        intro e
-        have := congrArg BitVec.toNat (show a + 1 + BitVec.ofNat 64 k - a = 0 by rw [e]; simp)
-        have e2 : a + 1 + BitVec.ofNat 64 k - a = BitVec.ofNat 64 (1 + k) := by
-          apply BitVec.eq_of_toNat_eq; simp; omega
-        rw [e2, toNat_ofNat_of_lt (by omega)] at this
-        simp at this
-      simp only [ite_eq_right_iff]
-      intro e; exact absurd e this
-    rw [hc, ih _ _ (by omega), BitVec.toNat_ofNat]
-    exact mod_pow_succ_256 v n
+export Shared (mod_pow_succ_256 readLE_writeLE_same)
 
 theorem read64_writeLE_same (m : Word → Byte) (a : Word) (v : Word) :
     read64 (writeLE m a v.toNat 8) a = v := by
@@ -44,7 +19,7 @@ theorem read64_writeLE_same (m : Word → Byte) (a : Word) (v : Word) :
 /-- A store to one region leaves memory outside it alone. -/
 theorem writeLE_of_not_mem {r : Region} {m : Word → Byte} {b : Word} {v n : Nat} {x : Word}
     (hc : r.covers b n) (hx : ¬ r.mem x) : writeLE m b v n x = m x :=
-  writeLE_other m b v n x (Nat.le_of_not_lt fun h => hx (Region.covers_mem hc h))
+  writeLE_other m b v n x (Nat.le_of_not_lt fun h => hx (Shared.Region.covers_mem hc h))
 
 /-- Two 8-byte slots at offsets `i` and `j` from the same base do not overlap. -/
 theorem read64_writeLE_other (m : Word → Byte) (base : Word) (v : Nat) {i j : Nat}
@@ -196,15 +171,15 @@ theorem BytesAgree.copy64 {left right : Word → Byte} {srcL srcR dstL dstR : Wo
     let outL := writeLE left dstL (read64 left srcL).toNat 8
     let outR := writeLE right dstR (read64 right srcR).toNat 8
     read64 outL dstL = read64 outR dstR ∧
-    (∀ x, ¬ (Region.mk dstL 8).mem x → outL x = left x) ∧
-    (∀ x, ¬ (Region.mk dstR 8).mem x → outR x = right x) := by
+    (∀ x, ¬ (Shared.Region.mk dstL 8).mem x → outL x = left x) ∧
+    (∀ x, ¬ (Shared.Region.mk dstR 8).mem x → outR x = right x) := by
   dsimp only
   rw [read64_writeLE_same, read64_writeLE_same]
   refine ⟨congrArg (BitVec.ofNat 64) same.readLE, ?_, ?_⟩
   · intro x outside
-    exact writeLE_of_not_mem (by simp [Region.covers]) outside
+    exact writeLE_of_not_mem (by simp [Shared.Region.covers]) outside
   · intro x outside
-    exact writeLE_of_not_mem (by simp [Region.covers]) outside
+    exact writeLE_of_not_mem (by simp [Shared.Region.covers]) outside
 
 theorem writeBytesAt (bytes : List Byte) (base : Word) (mem : Word → Byte)
     (i : Nat) (inside : i < bytes.length) (nowrap : i < 2^64) :
@@ -264,7 +239,7 @@ theorem copyBytes_at {mem : Word → Byte} {src dst : Word} {n i : Nat}
   exact readBytes_at mem src n i hi
 
 theorem copyBytes_outside {mem : Word → Byte} {src dst : Word} {n : Nat} {x : Word}
-    (outside : ¬ (Region.mk dst n).mem x) : copyBytes mem src dst n x = mem x := by
+    (outside : ¬ (Shared.Region.mk dst n).mem x) : copyBytes mem src dst n x = mem x := by
   apply writeBytes_other
   rw [readBytes_length]
   exact Nat.le_of_not_lt outside

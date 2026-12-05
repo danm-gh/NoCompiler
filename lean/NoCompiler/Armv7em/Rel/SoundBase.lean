@@ -240,13 +240,13 @@ theorem readLE_embedMem (m : Addr32 → Byte) :
     | succ w' =>
       have h1 : a.toNat + 1 < 2 ^ 32 := by omega
       have ha64 : a.toNat < 2 ^ 64 := Nat.lt_trans a.isLt (by decide)
-      have hadd : a.zeroExtend 64 + 1 = (a + 1#32).zeroExtend 64 := by
+      have hadd : a.zeroExtend 64 + 1 = (a + 1).zeroExtend 64 := by
         apply BitVec.eq_of_toNat_eq
         simp [BitVec.toNat_add, BitVec.toNat_setWidth, Nat.mod_eq_of_lt ha64,
           Nat.mod_eq_of_lt h1, Nat.mod_eq_of_lt (show a.toNat + 1 < 2 ^ 64 by omega)]
-      have hnext : (a + 1#32).toNat + (w' + 1) ≤ 2 ^ 32 := by
+      have hnext : (a + 1).toNat + (w' + 1) ≤ 2 ^ 32 := by
         simp [BitVec.toNat_add, Nat.mod_eq_of_lt h1]; omega
-      have ih := readLE_embedMem m (w' + 1) (a + 1#32) hnext
+      have ih := readLE_embedMem m (w' + 1) (a + 1) hnext
       rw [hadd, ih]
 
 theorem writeLE_embedMem (m : Addr32 → Byte) (v : Nat) :
@@ -273,14 +273,14 @@ theorem writeLE_embedMem (m : Addr32 → Byte) (v : Nat) :
         simp [hx, hx']
     | succ w' =>
       have h1 : a.toNat + 1 < 2 ^ 32 := by omega
-      have hadd : a.zeroExtend 64 + 1 = (a + 1#32).zeroExtend 64 := by
+      have hadd : a.zeroExtend 64 + 1 = (a + 1).zeroExtend 64 := by
         apply BitVec.eq_of_toNat_eq
         simp [BitVec.toNat_add, BitVec.toNat_setWidth, Nat.mod_eq_of_lt ha64,
           Nat.mod_eq_of_lt h1, Nat.mod_eq_of_lt (show a.toNat + 1 < 2 ^ 64 by omega)]
-      have hnext : (a + 1#32).toNat + (w' + 1) ≤ 2 ^ 32 := by
+      have hnext : (a + 1).toNat + (w' + 1) ≤ 2 ^ 32 := by
         simp [BitVec.toNat_add, Nat.mod_eq_of_lt h1]; omega
-      have ih := congrFun (writeLE_embedMem m (v / 256) (w' + 1) (a + 1#32) hnext) x
-      show embedMem (fun y => if y = a then BitVec.ofNat 8 v else Armv7em.writeLE m (a + 1#32) (v / 256) (w' + 1) y) x =
+      have ih := congrFun (writeLE_embedMem m (v / 256) (w' + 1) (a + 1) hnext) x
+      show embedMem (fun y => if y = a then BitVec.ofNat 8 v else Armv7em.writeLE m (a + 1) (v / 256) (w' + 1) y) x =
         (if x = a.zeroExtend 64 then BitVec.ofNat 8 v else NoCompiler.writeLE (embedMem m) (a.zeroExtend 64 + 1) (v / 256) (w' + 1) x)
       rw [hadd]
       by_cases hx : x.toNat < 2 ^ 32

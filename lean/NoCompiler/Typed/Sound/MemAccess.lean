@@ -58,9 +58,9 @@ theorem ldRange_sound (ι : Val) (op : LdOp) (m : Word → Byte) (A : Word) (x :
     IExpr.eval_lit, IExpr.eval_add, hx]
   -- unsigned loads
   all_goals first
-    | (have := readLE_lt m A 1; rw [BitVec.toNat_ofNat]; omega)
-    | (have := readLE_lt m A 2; rw [BitVec.toNat_ofNat]; omega)
-    | (have := readLE_lt m A 4; rw [BitVec.toNat_ofNat]; omega)
+    | (have := Shared.readLE_lt m A 1; rw [BitVec.toNat_ofNat]; omega)
+    | (have := Shared.readLE_lt m A 2; rw [BitVec.toNat_ofNat]; omega)
+    | (have := Shared.readLE_lt m A 4; rw [BitVec.toNat_ofNat]; omega)
     | (have := (BitVec.ofNat 64 (readLE m A 8)).isLt; omega)
     | (rw [BitVec.toInt_signExtend_of_le (by omega)];
        first | (have := BitVec.le_toInt (BitVec.ofNat 8 (readLE m A 1)); simp at this; omega)

@@ -346,7 +346,7 @@ theorem Fn.runObs (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.in
       p.1 < f.size → s.pc = f.pcOf p.1 →
       Inv f T ((f.sig.spec T).perm a s0) s0 (f.entryVal a.1 s0) S s p.2 F →
       f.UnitFrame T a s0 F → ObsAfter c A J D s)
-    (InvImage.wf (fun p : Nat × Val => f.rank p.1 p.2) LexN.wf) p ?_
+    (InvImage.wf (fun p : Nat × Val => f.rank p.1 p.2) Core.rankLt_wf) p ?_
   intro p ih
   obtain ⟨k, ι⟩ := p
   intro F S s hS hk hpc hI hUF
@@ -464,7 +464,7 @@ theorem Prog.check_soundO {c : Code} {T : TokEnv} {A : Word → State → Prop} 
       obtain ⟨⟨rfl, hap⟩, hal⟩ := hq
       refine ⟨hal, Dg, hE _ (lookup_mem hl), ?_, fun j hj => Fn.apart_sound hap hj⟩
       intro y hy
-      unfold Dom.mem at hy ⊢
+      unfold Shared.Dom.mem at hy ⊢
       obtain ⟨r, hr, hry⟩ := List.any_eq_true.1 hy
       refine List.any_eq_true.2 ⟨r, ?_, hry⟩
       refine List.mem_cons_of_mem _ (List.mem_flatMap.2 ⟨p, hp, ?_⟩)

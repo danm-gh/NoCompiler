@@ -129,7 +129,7 @@ theorem Fn.slotLoad_sound (hst : f.StructSpec) {S : STy} {s : State} {ι : Val} 
   obtain ⟨hal, hb⟩ := slot_bytes (f := f) s0 hg hF0 hI.spAl hI.stackLe hFr hj
   have hea := slot_ea hI hoff
   rw [hd] at hea
-  refine ⟨fun i hi => Perm.readable_of_writable (hI.stackW _ (by rw [hea]; exact (hb i hi).1)), ?_⟩
+  refine ⟨fun i hi => Shared.Perm.readable_of_writable (hI.stackW _ (by rw [hea]; exact (hb i hi).1)), ?_⟩
   simp only [exec, show LdOp.width .ld = 8 from rfl, hea, if_pos hal]
   refine ⟨_, rfl, ?_, by simp⟩
   have := hI.write (e := S.slots.lookup j) (ps := []) hrd (ι' := ι) (fun _ _ => rfl) (fun _ _ => rfl)

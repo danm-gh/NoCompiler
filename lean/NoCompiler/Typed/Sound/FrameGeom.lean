@@ -82,7 +82,7 @@ theorem slot_bytes (s0 : State) {F : Frame} {K : Nat} (hg : FrameGeom F K) (hF0 
     have := below_sp_toNat (s0.reg Reg.sp) F.size 0 (by omega) (by omega)
     simpa using this
   constructor
-  · unfold Spec.stackRegion Region.mem
+  · unfold Spec.stackRegion Shared.Region.mem
     simp only
     rw [diff_toNat _ _ (by rw [hx, hB]; omega), hx, hB]; omega
   · rintro ⟨F', hF', hd, -, r, hr, h1, h2⟩

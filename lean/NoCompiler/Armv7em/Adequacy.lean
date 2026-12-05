@@ -19,18 +19,6 @@ inductive HwRun (prof : Profile) (D : Dom32) : State → State → Prop
 
 /-! ## Memory preservation of `Code.Loaded` across writes inside `P` -/
 
-private theorem readLE_congr {m₁ m₂ : Addr32 → Byte} (a : Addr32) :
-    ∀ n, (∀ i, i < n → m₁ (a + BitVec.ofNat 32 i) = m₂ (a + BitVec.ofNat 32 i)) →
-      readLE m₁ a n = readLE m₂ a n
-  | 0, _ => rfl
-  | n + 1, h => by
-    have h0 : m₁ a = m₂ a := by simpa using h 0 (Nat.zero_lt_succ n)
-    have hrest := readLE_congr (m₁ := m₁) (m₂ := m₂) (a + 1#32) n fun i hi => by
-      have := h (i + 1) (Nat.succ_lt_succ hi)
-      have heq : a + BitVec.ofNat 32 (i + 1) = (a + 1#32) + BitVec.ofNat 32 i := by bv_omega
-      rwa [heq] at this
-    simp [readLE, h0, hrest]
-
 private theorem fetch16_mem {c : Code} {pc : Addr32} {hw : Halfword}
     (h : c.fetch16 pc = some hw) :
     c.mem pc ∧ c.mem (pc + 1#32) := by
@@ -64,7 +52,7 @@ theorem Loaded.of_frame {c : Code} {P : Perm32} {m m' : Addr32 → Byte}
   have heq0 : m' pc = m pc := hf pc (fun hw0 => hp pc hw0 hm0)
   have heq1 : m' (pc + 1#32) = m (pc + 1#32) := hf (pc + 1#32) (fun hw1 => hp _ hw1 hm1)
   have hle : readLE m' pc 2 = readLE m pc 2 := by
-    apply readLE_congr pc 2
+    apply readLE_congr (a := pc) (n := 2)
     intro i hi
     match i with
     | 0 => simpa using heq0

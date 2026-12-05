@@ -22,6 +22,14 @@ name = "NoCompiler"
 # never runs it, so the trusted base is unchanged (no native_decide anywhere).
 precompileModules = true
 
+# Layer 1 of docs/isa/layered-soundness.md: definitions and lemmas shared by every ISA
+# (memory, permissions, code domains). The ISA models import it, so it is a library of its own.
+[[lean_lib]]
+name = "SharedModel"
+srcDir = "isa/shared"
+roots = ["NoCompiler.Shared.Mem", "NoCompiler.Shared.Access"]
+precompileModules = true
+
 # ISA sources are grouped on disk by target. The roots keep the public module
 # names used by generated and external proof files.
 [[lean_lib]]

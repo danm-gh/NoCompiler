@@ -205,7 +205,7 @@ theorem slot4_byte {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
   have ht : ((reg E.s0 Reg.sp + BitVec.ofInt 64 c).toNat : Int) = (reg E.s0 Reg.sp).toNat + c := by
     rw [BitVec.toNat_add, BitVec.toNat_ofInt]; omega
   refine ⟨by omega, ht, fun i hi => ?_⟩
-  simp only [Region.mem, Spec.stackRegion]
+  simp only [Shared.Region.mem, Spec.stackRegion]
   rw [BitVec.toNat_sub, BitVec.toNat_add, BitVec.toNat_sub, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
   have hst : f.sig.stack < 2 ^ 64 := by omega
   rw [Nat.mod_eq_of_lt (show i < 2 ^ 64 by omega), Nat.mod_eq_of_lt hst]
@@ -223,7 +223,7 @@ theorem slot_byte {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
   have ht : ((reg E.s0 Reg.sp + BitVec.ofInt 64 c).toNat : Int) = (reg E.s0 Reg.sp).toNat + c := by
     rw [BitVec.toNat_add, BitVec.toNat_ofInt]; omega
   refine ⟨by omega, ht, fun i hi => ?_⟩
-  simp only [Region.mem, Spec.stackRegion]
+  simp only [Shared.Region.mem, Spec.stackRegion]
   rw [BitVec.toNat_sub, BitVec.toNat_add, BitVec.toNat_sub, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
   have hst : f.sig.stack < 2 ^ 64 := by omega
   rw [Nat.mod_eq_of_lt (show i < 2 ^ 64 by omega), Nat.mod_eq_of_lt hst]

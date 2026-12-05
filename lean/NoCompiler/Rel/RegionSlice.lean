@@ -86,7 +86,7 @@ theorem Dom.mem_of_coverB {E : Dom} : ∀ {fuel : Nat} {b : Word} {n : Nat},
     obtain ⟨q, hq, start, rest⟩ := h
     generalize hk : min (n + 1) (q.2 - (b - q.1).toNat) = k at rest
     by_cases near : (x - b).toNat < k
-    · unfold Dom.mem
+    · unfold Shared.Dom.mem
       refine List.any_eq_true.2 ⟨q, hq, decide_eq_true ?_⟩
       have split : x - q.1 = (x - b) + (b - q.1) := by bv_omega
       rw [split, BitVec.toNat_add]
@@ -100,7 +100,7 @@ theorem Dom.mem_of_coverB {E : Dom} : ∀ {fuel : Nat} {b : Word} {n : Nat},
 
 theorem Dom.sub_of_subB {D E : Dom} (h : D.subB E = true) : D.sub E := by
   intro x hx
-  unfold Dom.mem at hx
+  unfold Shared.Dom.mem at hx
   obtain ⟨r, hr, hxr⟩ := List.any_eq_true.1 hx
   exact Dom.mem_of_coverB (List.all_eq_true.1 h r hr) x (of_decide_eq_true hxr)
 

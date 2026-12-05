@@ -29,12 +29,8 @@ theorem Step.liveIn {c : Code} {P : Perm} {D : Dom} {s s' : State}
 
 /-- The first `n` steps from `s` stay in `D`, take a step allowed by `P` whenever they have
     not stopped, and stop only where `Q` holds. -/
-inductive ReachP (c : Code) (P : Perm) (D : Dom) (Q : State → Prop) : Nat → State → Prop
-  | zero {s : State} : ReachP c P D Q 0 s
-  | done {n : Nat} {s : State} : Q s → ReachP c P D Q (n + 1) s
-  | step {n : Nat} {s : State} :
-      D.mem s.pc → (∃ s', Step c P s s') → (∀ s', Step c P s s' → ReachP c P D Q n s') →
-      ReachP c P D Q (n + 1) s
+abbrev ReachP (c : Code) (P : Perm) (D : Dom) (Q : State → Prop) : Nat → State → Prop :=
+  Core.ReachP (Step c P) (fun s => D.mem s.pc) Q
 
 /-- Partial execution: every prefix of every run is safe, and where it leaves `D` (or ends
     the process) `Q` holds. -/

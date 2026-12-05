@@ -145,7 +145,7 @@ theorem Fn.framePush_sound (hst : f.StructSpec) {S : STy} {s : State} {ι : Val}
     rcases hcaps c hc with h | h
     · exact hI.perm c h x hx
     · have hw := hI.stackW x (hnew_stack c h x hx).1
-      exact ⟨Perm.readable_of_writable hw, fun _ => hw⟩
+      exact ⟨Shared.Perm.readable_of_writable hw, fun _ => hw⟩
   · simp only [State.setPc_reg, Fn.framePush]
     rw [State.reg_setReg_same _ _ _ (by decide)]
 

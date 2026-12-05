@@ -58,7 +58,7 @@ theorem stackFor_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
     have hb := C.spBound
     have he : (w.toNat : Int) = e.eval ι := hw.toNat_eq (by omega) (by omega)
     refine ⟨by omega, by omega, he, fun i hi => ?_⟩
-    simp only [Region.mem, Spec.stackRegion]
+    simp only [Shared.Region.mem, Spec.stackRegion]
     rw [BitVec.toNat_sub, BitVec.toNat_add, BitVec.toNat_sub, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
     have : w.toNat + i < 2 ^ 64 := by omega
     rw [Nat.mod_eq_of_lt (show i < 2 ^ 64 by omega), Nat.mod_eq_of_lt this,

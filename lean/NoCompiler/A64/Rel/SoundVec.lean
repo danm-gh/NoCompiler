@@ -152,7 +152,7 @@ theorem loadVal_zx {op : LdOp} (h : zxLd op = true) (f : Word → Byte) (a : Wor
 
 theorem readLE_toNat_ofNat (f : Word → Byte) (a : Word) {n : Nat} (hn : n ≤ 8) :
     (BitVec.ofNat 64 (readLE f a n)).toNat = readLE f a n := by
-  rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le (Typed.Bytes.readLE_lt f a n)
+  rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le (Shared.readLE_lt f a n)
     (Nat.pow_le_pow_right (by omega) hn : 256 ^ n ≤ 256 ^ 8))]
 
 theorem width_le (op : LdOp) : op.width ≤ 8 := by cases op <;> decide

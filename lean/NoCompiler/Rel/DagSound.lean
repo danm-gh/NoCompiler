@@ -640,7 +640,7 @@ theorem memOf_outside (s0 : State) {F : Array Atom} (hw : wfTab F = true) (zone 
         · rename_i k hb
           simp only [Bool.not_eq_true', decide_eq_false_iff_not, Decidable.not_not] at hk
           have ea := baseOf_eval s0 hw (Prefix.refl F) hb
-          simp only [Spec.stackRegion, Region.mem, Nat.not_lt] at hx
+          simp only [Spec.stackRegion, Shared.Region.mem, Nat.not_lt] at hx
           rw [ea]
           have hsp : regN s0 2 = s0.reg Reg.sp := rfl
           rw [hsp, stack_diff x (s0.reg Reg.sp) k (BitVec.ofNat 64 zone), BitVec.toNat_sub]

@@ -29,14 +29,14 @@ theorem readLE_digits (f : Word → Byte) (a : Word) {n k b : Nat} (h : k + b �
     readLE f a n / 256 ^ k % 256 ^ b = readLE f (a + BitVec.ofNat 64 k) b := by
   have e : n = k + (b + (n - k - b)) := by omega
   rw [e, readLE_add, readLE_add]
-  have h1 := Typed.Bytes.readLE_lt f a k
-  have h2 := Typed.Bytes.readLE_lt f (a + BitVec.ofNat 64 k) b
+  have h1 := Shared.readLE_lt f a k
+  have h2 := Shared.readLE_lt f (a + BitVec.ofNat 64 k) b
   rw [Nat.add_mul_div_left _ _ (Nat.pow_pos (by omega : 0 < 256)), Nat.div_eq_of_lt h1, Nat.zero_add,
     Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt h2]
 
 theorem readLE_lt_of_le (f : Word → Byte) (a : Word) {n m : Nat} (h : n ≤ m) :
     readLE f a n < 256 ^ m :=
-  Nat.lt_of_lt_of_le (Typed.Bytes.readLE_lt f a n) (Nat.pow_le_pow_right (by omega) h)
+  Nat.lt_of_lt_of_le (Shared.readLE_lt f a n) (Nat.pow_le_pow_right (by omega) h)
 
 /-- The lane sizes in bytes. -/
 theorem okE_bytes {e : Nat} (he : okE e = true) : e = 8 * (e / 8) ∧ (e / 8 = 1 ∨ e / 8 = 2 ∨ e / 8 = 4 ∨ e / 8 = 8) := by

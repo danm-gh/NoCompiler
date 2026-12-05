@@ -1,4 +1,5 @@
 import NoCompiler.Typed.Sound.Call
+import NoCompiler.Core.Driver
 import NoCompiler.Typed.Sound.Ecall
 
 /-
@@ -97,9 +98,9 @@ theorem Fn.entryVal_param (hst : f.StructSpec) (ι : Val) (s0 : State) {x : Var}
 /-! ## Instruction addresses -/
 
 theorem Fn.pcOf_mem (hst : f.StructSpec) {k : Nat} (hk : k < f.size) :
-    Dom.mem [(f.entry, 4 * f.size)] (f.pcOf k) := by
+    Shared.Dom.mem [(f.entry, 4 * f.size)] (f.pcOf k) := by
   have := hst.size
-  unfold Dom.mem Fn.pcOf
+  unfold Shared.Dom.mem Fn.pcOf
   simp only [List.any_cons, List.any_nil, Bool.or_false, decide_eq_true_eq]
   have : f.entry + BitVec.ofNat 64 (4 * k) - f.entry = BitVec.ofNat 64 (4 * k) := by bv_omega
   rw [this, BitVec.toNat_ofNat]; omega
@@ -186,7 +187,7 @@ theorem Fn.entry_inv (hst : f.StructSpec) {D : Dom} {a : Val × TokFp} {s0 : Sta
         simp only [Spec.perm, Sig.spec, Sig.writeRegions, List.mem_append, List.mem_flatMap,
           List.mem_filter]
         exact .inl ⟨_, ⟨hmemE i hi, hex⟩, hr⟩
-      exact ⟨Perm.readable_of_writable hw, fun _ => hw⟩
+      exact ⟨Shared.Perm.readable_of_writable hw, fun _ => hw⟩
     · refine ⟨⟨r, ?_, hm⟩, fun h => absurd h hex⟩
       simp only [Spec.perm, Sig.spec, Sig.readRegions, List.mem_append, List.mem_flatMap,
         List.mem_filter]
@@ -354,7 +355,7 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
       (∀ y : Nat, y < f.fresh → ι1 y = ι y) → f.edge (some k) S1 k' = true → rn.later s') :
     rn.R s := by
   have cont := fun S1 s' ι1 k' hpc' hI1 hag he' => contF F S1 s' ι1 k' hpc' hI1 hUF hag he'
-  have hd : Dom.mem D s.pc := hpc ▸ hDf k hk
+  have hd : Shared.Dom.mem D s.pc := hpc ▸ hDf k hk
   have hprot := hst.protFresh
   obtain ⟨S', i, hS', hci, hk1⟩ := Fn.instr_spec hS (hinstr k hk)
   rw [hS] at hS'; cases hS'
@@ -539,7 +540,8 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
 
 /-- Theorems A, B and C together, for the instructions of `f`: from any point of the record
     whose invariant holds, every run stays in the function, is allowed by the permission,
-    ends, and ends returning with the exit conditions. By well-founded induction on the rank. -/
+    ends, and ends returning with the exit conditions. By the shared program-point driver
+    `Core.Reach.points` on the rank (`Fn.rank`, on `Core.Rank`). -/
 theorem Fn.run (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.instr c k = true)
     (hp : f.sig.isPartial = false)
     {D : Dom} (hDf : ∀ k < f.size, D.mem (f.pcOf k))
@@ -551,17 +553,14 @@ theorem Fn.run (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.instr
     ∀ p : Nat × Val, ∀ (F : TokFp) S s, f.tyAt p.1 = some S → p.1 < f.size → s.pc = f.pcOf p.1 →
       Inv f T ((f.sig.spec T).perm a s0) s0 (f.entryVal a.1 s0) S s p.2 F →
       f.UnitFrame T a s0 F → Exec c ((f.sig.spec T).perm a s0) D ((f.sig.spec T).Done a s0) s := by
-  intro p
-  refine WellFounded.induction (C := fun p : Nat × Val => ∀ (F : TokFp) S s, f.tyAt p.1 = some S →
-      p.1 < f.size → s.pc = f.pcOf p.1 →
-      Inv f T ((f.sig.spec T).perm a s0) s0 (f.entryVal a.1 s0) S s p.2 F →
-      f.UnitFrame T a s0 F → Exec c ((f.sig.spec T).perm a s0) D ((f.sig.spec T).Done a s0) s)
-    (InvImage.wf (fun p : Nat × Val => f.rank p.1 p.2) LexN.wf) p ?_
-  intro p ih
-  obtain ⟨k, ι⟩ := p
-  intro F S s hS hk hpc hI hUF
-  simp only at hS hk hpc hI
-  exact f.runStep hst hinstr hDf he (Runner.total _ _ _ _) hcall hι0r hι0p hS hk hpc hI hUF
+  intro p F S s hS hk hpc hI hUF
+  refine Core.Reach.points (fun b : Nat × Val × TokFp => f.rank b.1 b.2.1)
+    (fun b s => ∃ S, f.tyAt b.1 = some S ∧ b.1 < f.size ∧ s.pc = f.pcOf b.1 ∧
+      Inv f T ((f.sig.spec T).perm a s0) s0 (f.entryVal a.1 s0) S s b.2.1 b.2.2 ∧
+      f.UnitFrame T a s0 b.2.2)
+    ?_ (p.1, p.2, F) s ⟨S, hS, hk, hpc, hI, hUF⟩
+  rintro ⟨k, ι, F⟩ s ⟨S, hS, hk, hpc, hI, hUF⟩
+  exact f.runStep hst hinstr hDf he (Runner.toward _ _ _ _ _) hcall hι0r hι0p hS hk hpc hI hUF
     (fun F1 S1 s' ι1 k' hpc' hI1 hUF1 hag he' => by
       rcases Fn.edge_cases _ he' with he' | he'
       · simp only [Bool.and_eq_true] at he'
@@ -572,7 +571,7 @@ theorem Fn.run (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.instr
         exact absurd (hI1.ent he'.2) (by simp [Constr.holds, Constr.eval])
       · rename_i S2 hS2
         obtain ⟨hk', hI2, hrk⟩ := f.edgeOk_sound hst he' hI1 hag
-        exact ih (k', _) (hrk hp k rfl) F1 S2 s' hS2 hk' hpc' hI2 hUF1)
+        exact .done (.inr ⟨(k', _, F1), ⟨S2, hS2, hk', hpc', hI2, hUF1⟩, hrk hp k rfl⟩))
 
 /-- A partial run (`partial` signatures): the same dispatch with `n` steps of fuel in
     place of the rank; no measure is needed. -/

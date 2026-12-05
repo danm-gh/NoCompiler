@@ -222,7 +222,7 @@ theorem argcRange {policy : Policy} {elf : Elf} {input : Input} {layout : Layout
   omega
 
 private theorem argcOnStack {policy : Policy} {elf : Elf} {input : Input} {layout : Layout} (legal : Legal policy elf input layout)
-    {a : Word} (inside : (Region.mk layout.sp 8).mem a) : stackContains layout a = true := by
+    {a : Word} (inside : (Shared.Region.mk layout.sp 8).mem a) : stackContains layout a = true := by
   have add : layout.sp + (a - layout.sp) = a := by
     rw [BitVec.add_comm, BitVec.sub_add_cancel]
   have off : (a-layout.sp).toNat < 8 := inside
@@ -287,7 +287,7 @@ theorem stackGrantFits {policy : Policy} {elf : Elf} {input : Input} {layout : L
     (legal : Legal policy elf input layout) (base : Word) (size : Nat)
     (lower : layout.stackLo ≤ base.toNat) (upper : base.toNat + size ≤ layout.stackHi) :
     GrantFits elf layout ⟨[], [⟨base,size⟩]⟩ := by
-  have bounds {x : Word} (h : (Region.mk base size).mem x) :
+  have bounds {x : Word} (h : (Shared.Region.mk base size).mem x) :
       layout.stackLo ≤ x.toNat ∧ x.toNat < layout.stackHi := by
     have offset : (x-base).toNat < size := h
     have sum : base + (x-base) = x := by rw [BitVec.add_comm, BitVec.sub_add_cancel]

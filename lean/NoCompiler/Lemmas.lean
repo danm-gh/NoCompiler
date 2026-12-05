@@ -72,14 +72,7 @@ theorem sub_succ_toNat (x a : Word) (h : x ≠ a) : (x - (a + 1)).toNat = (x - a
   have : x - (a + 1) = (x - a) - 1 := by bv_omega
   rw [this]; bv_omega
 
-theorem writeLE_other (m : Word → Byte) (a : Word) (v n : Nat) (x : Word)
-    (h : n ≤ (x - a).toNat) : writeLE m a v n x = m x := by
-  induction n generalizing a v with
-  | zero => rfl
-  | succ n ih =>
-    have hxa : x ≠ a := by intro e; subst e; simp at h
-    simp only [writeLE, hxa, ite_false]
-    exact ih _ _ (by rw [sub_succ_toNat x a hxa]; omega)
+export Shared (writeLE_other readLE_congr)
 
 theorem writeBytes_other (m : Word → Byte) (a : Word) (bs : List Byte) (x : Word)
     (h : bs.length ≤ (x - a).toNat) : writeBytes m a bs x = m x := by
@@ -90,53 +83,8 @@ theorem writeBytes_other (m : Word → Byte) (a : Word) (bs : List Byte) (x : Wo
     simp only [writeBytes, hxa, ite_false]
     exact ih _ (by rw [sub_succ_toNat x a hxa]; simp only [List.length_cons] at h; omega)
 
-theorem readLE_congr {m m' : Word → Byte} {a : Word} {n : Nat}
-    (h : ∀ k, k < n → m (a + BitVec.ofNat 64 k) = m' (a + BitVec.ofNat 64 k)) :
-    readLE m a n = readLE m' a n := by
-  induction n generalizing a with
-  | zero => rfl
-  | succ n ih =>
-    simp only [readLE]
-    have h0 := h 0 (by omega)
-    simp only [BitVec.add_zero] at h0
-    rw [h0, ih]
-    intro k hk
-    have := h (k + 1) (by omega)
-    have e : a + 1 + BitVec.ofNat 64 k = a + BitVec.ofNat 64 (k + 1) := by
-      apply BitVec.eq_of_toNat_eq; simp; omega
-    rw [e]; exact this
+export Shared (add_ofNat_sub)
 
-theorem Region.covers_mem {r : Region} {a x : Word} {n : Nat} (hc : r.covers a n)
-    (hx : (x - a).toNat < n) : r.mem x := by
-  unfold Region.covers at hc; unfold Region.mem
-  have e : x - r.base = (x - a) + (a - r.base) := by bv_omega
-  rw [e, BitVec.toNat_add]
-  exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) (by omega)
-
-/-- The bytes `a + i`, `i < n`, are the words `x` with `(x - a).toNat < n`. -/
-theorem add_ofNat_sub (a x : Word) : a + BitVec.ofNat 64 (x - a).toNat = x := by
-  rw [BitVec.ofNat_toNat, BitVec.setWidth_eq]; bv_omega
-
-/-- A byte the permission does not let one write is not among the bytes a
-    permitted write of `n` bytes from `a` changes. -/
-theorem Perm.canWrite_far {P : Perm} {a x : Word} {n : Nat} (hc : P.canWrite a n)
-    (hx : ¬ P.writable x) : n ≤ (x - a).toNat :=
-  Nat.le_of_not_lt fun hlt => hx (by have := hc _ hlt; rwa [add_ofNat_sub] at this)
-
-/-- The one-region form of the permission judgment: `n` bytes inside one readable region. -/
-theorem Perm.canRead_of_covers {P : Perm} {r : Region} {a : Word} {n : Nat}
-    (hr : r ∈ P.rd ++ P.wr) (hc : r.covers a n) : P.canRead a n := by
-  intro i hi
-  refine ⟨r, hr, Region.covers_mem hc ?_⟩
-  have e : a + BitVec.ofNat 64 i - a = BitVec.ofNat 64 i := by bv_omega
-  rw [e, BitVec.toNat_ofNat]; exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) hi
-
-theorem Perm.canWrite_of_covers {P : Perm} {r : Region} {a : Word} {n : Nat}
-    (hr : r ∈ P.wr) (hc : r.covers a n) : P.canWrite a n := by
-  intro i hi
-  refine ⟨r, hr, Region.covers_mem hc ?_⟩
-  have e : a + BitVec.ofNat 64 i - a = BitVec.ofNat 64 i := by bv_omega
-  rw [e, BitVec.toNat_ofNat]; exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) hi
 
 /-! ## The frame property: a step changes no byte `P` does not let it write -/
 
@@ -169,7 +117,7 @@ theorem Step.frame {c : Code} {P : Perm} {s s' : State} (h : Step c P s s') (x :
     rcases exec_frame hxs with e | ⟨op, rs1, rs2, off, rfl, e⟩
     · rw [e]
     · rw [e]
-      exact writeLE_other _ _ _ _ _ (Perm.canWrite_far hok hx)
+      exact writeLE_other _ _ _ _ _ (Shared.Perm.canWrite_far hok hx)
   | sys _ _ hok hy =>
     cases hy with
     | writeOk => simp
@@ -179,7 +127,7 @@ theorem Step.frame {c : Code} {P : Perm} {s s' : State} (h : Step c P s s') (x :
     | readOk ds hn hlen hmax =>
       simp only [State.emit_mem, State.setMem_mem]
       apply writeBytes_other
-      have := Perm.canWrite_far (hok.2 hn) hx
+      have := Shared.Perm.canWrite_far (hok.2 hn) hx
       omega
 
 /-- Memory outside the writable regions of `P` is unchanged when a run ends. -/

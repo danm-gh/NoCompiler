@@ -57,12 +57,6 @@ theorem byte_eq (w : Word) (i : Nat) : byte w i = BitVec.ofNat 8 (w.toNat / 2 ^ 
   apply BitVec.eq_of_toNat_eq
   simp [byte, BitVec.toNat_setWidth, BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
 
-theorem readLE_lt (m : Word → Byte) (a : Word) : ∀ n, readLE m a n < 256 ^ n
-  | 0 => by simp [readLE]
-  | n + 1 => by
-    have := readLE_lt m (a + 1) n
-    have := (m a).isLt
-    simp only [readLE, Nat.pow_succ]; omega
 
 theorem readLE_digit (m : Word → Byte) : ∀ (n : Nat) (a : Word) (i : Nat), i < n →
     readLE m a n / 256 ^ i % 256 = (m (a + BitVec.ofNat 64 i)).toNat
@@ -86,7 +80,7 @@ theorem readLE_digit (m : Word → Byte) : ∀ (n : Nat) (a : Word) (i : Nat), i
 
 theorem byte_ofNat_readLE (m : Word → Byte) (a : Word) {n i : Nat} (hn : n ≤ 8) (hi : i < n) :
     byte (BitVec.ofNat 64 (readLE m a n)) i = m (a + BitVec.ofNat 64 i) := by
-  have hlt := readLE_lt m a n
+  have hlt := Shared.readLE_lt m a n
   have h64 : 256 ^ n ≤ 2 ^ 64 := by
     calc 256 ^ n ≤ 256 ^ 8 := Nat.pow_le_pow_right (by decide) hn
       _ = 2 ^ 64 := by decide

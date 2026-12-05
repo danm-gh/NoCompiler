@@ -196,7 +196,7 @@ theorem memOf_outside (zone : Nat) (m : Mem) {x : Word} (hx : ¬ (Spec.stackRegi
         · rename_i k hb
           simp only [Bool.not_eq_true', decide_eq_false_iff_not, Decidable.not_not] at hk
           have ea := baseOf_eval (eOf s0) (mOf s0) hw (Prefix.refl F) hb
-          simp only [Spec.stackRegion, Region.mem, Nat.not_lt] at hx
+          simp only [Spec.stackRegion, Shared.Region.mem, Nat.not_lt] at hx
           rw [ea]
           have hsp : eOf s0 31 = A64.reg s0 Reg.sp := by
             rw [eOf_eq s0 hw hR 31 (by decide)]; rfl

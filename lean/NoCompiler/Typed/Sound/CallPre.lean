@@ -251,7 +251,7 @@ theorem Fn.callee_pre (hst : f.StructSpec) {S : STy} {s : State} {ι : Val} {Ft 
         obtain ⟨_hl, fi, mi, -, -⟩ := hcl i hi
         exact (hI.perm _ mi x (fi x ⟨r, hrc, hm⟩)).1
       · subst hr
-        exact Perm.readable_of_writable (hI.stackW x (hsg x hm).1)
+        exact Shared.Perm.readable_of_writable (hI.stackW x (hsg x hm).1)
     · rintro x ⟨r, hr, hm⟩
       simp only [Sig.spec, Spec.perm, List.mem_append, List.mem_singleton] at hr
       rcases hr with hr | hr

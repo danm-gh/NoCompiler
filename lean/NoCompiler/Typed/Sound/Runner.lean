@@ -82,6 +82,21 @@ def Runner.total (c : Code) (P : Perm) (D : Dom) (Q : State → Prop) : Runner c
   call := fun hd hx hi _ hok hs hg a he hpre hD hP k =>
     Reach.exec_step hd hx hi hok (by rw [hs, Reach.opt_some]; exact VerifiedImg.call hg a he hpre hD hP k)
 
+/-- Total runs toward the next program point: `Reach` of the goal `Q` or of `G` (the program-point
+    driver `Core.Reach.points` takes `G` to be "a point of smaller rank"). -/
+def Runner.toward (c : Code) (P : Perm) (D : Dom) (Q G : State → Prop) : Runner c P D Q where
+  R := Reach c P D (fun s => Q s ∨ G s)
+  next := Reach c P D (fun s => Q s ∨ G s)
+  later := Reach c P D (fun s => Q s ∨ G s)
+  callee := fun Dg entry sp => VerifiedImg c Dg entry sp
+  later_next := fun _ h => h
+  done := fun _ h => .done (.inl h)
+  done_later := fun _ h => .done (.inl h)
+  exec := fun hd hx hi hok hs h => Reach.exec_step hd hx hi hok (by rw [hs, Reach.opt_some]; exact h)
+  sys := fun hd hx hi hok hex h => Reach.sys_step hd hx hi hok hex h
+  call := fun hd hx hi _ hok hs hg a he hpre hD hP k =>
+    Reach.exec_step hd hx hi hok (by rw [hs, Reach.opt_some]; exact VerifiedImg.call hg a he hpre hD hP k)
+
 namespace ReachP
 
 /-- Composition needing the continuation only up to the fuel the first part had. -/

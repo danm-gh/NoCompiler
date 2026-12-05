@@ -11,7 +11,7 @@ open NoCompiler.Typed Arm64
 theorem apartFrom_sound {f : Fn} {Dg : Dom} (h : f.apartFrom Dg = true) :
     ∀ j < f.size, ¬ Dg.mem (f.pcOf j) := by
   intro j hj hm
-  unfold Dom.mem at hm
+  unfold Shared.Dom.mem at hm
   obtain ⟨r, hr, hlt⟩ := List.any_eq_true.1 hm
   have := List.all_eq_true.1 h r hr
   simp only [decide_eq_true_eq] at this hlt
@@ -39,7 +39,7 @@ theorem callsOk_sound {f : Fn} {c : Code} {T : TokEnv} {L : Lib} (hL : L.Ok c T)
     simp only [Bool.and_eq_true, decide_eq_true_eq] at this
     obtain ⟨rfl, hap⟩ := this
     refine ⟨Dg, hL _ (lookup_mem hl), fun x hx => ?_, apartFrom_sound hap⟩
-    unfold Dom.mem at hx ⊢
+    unfold Shared.Dom.mem at hx ⊢
     obtain ⟨r, hr, hlt⟩ := List.any_eq_true.1 hx
     refine List.any_eq_true.2 ⟨r, ?_, hlt⟩
     unfold Fn.domIn
@@ -56,7 +56,7 @@ theorem Prog.check_sound (c : Code) (T : TokEnv) :
     obtain ⟨⟨hf, hc⟩, hrest⟩ := h
     have hm : MeetsFA c (f.domIn L) f.entry T f.sig :=
       f.check_soundA c T (fun x hx => by
-        unfold Dom.mem at hx ⊢
+        unfold Shared.Dom.mem at hx ⊢
         obtain ⟨r, hr, hlt⟩ := List.any_eq_true.1 hx
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
         subst hr

@@ -85,7 +85,7 @@ private theorem returnPc_eq (lr : Word32) :
 
 private theorem zone_mem_stack {sp x : Addr32} {z : Nat} (hz : z ≤ sp.toNat)
     (h : (zoneRegion (sp.zeroExtend 64) z).mem (x.zeroExtend 64)) :
-    (Region32.mk (sp - BitVec.ofNat 32 z) z).mem x := by
+    (Shared.Region.mk (sp - BitVec.ofNat 32 z) z).mem x := by
   have hsp := sp.isLt
   have hx := x.isLt
   have hsp64 : sp.toNat < 2 ^ 64 := Nat.lt_trans hsp (by decide)
@@ -98,8 +98,8 @@ private theorem zone_mem_stack {sp x : Addr32} {z : Nat} (hz : z ≤ sp.toNat)
   have hb32 : (sp - BitVec.ofNat 32 z).toNat = sp.toNat - z := by
     simp only [BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (show z < 2 ^ 32 by omega)]
     omega
-  unfold zoneRegion Region.mem at h
-  unfold Region32.mem
+  unfold zoneRegion Shared.Region.mem at h
+  unfold Shared.Region.mem
   simp only [BitVec.toNat_sub, BitVec.toNat_setWidth, Nat.mod_eq_of_lt hx64, hb64] at h
   simp only [BitVec.toNat_sub, hb32]
   omega

@@ -350,7 +350,7 @@ theorem eMovs {prof : Profile} (v : State) (pc : v.pc = 0x8000048#32) (it0 : v.i
     fin, pc, State.advanceIT]
 
 theorem inside : calleeDom.sub callerDom := fun x h => by
-  simp only [Dom32.mem, calleeDom, callerDom, List.any_cons, List.any_nil, Bool.or_false,
+  simp only [Shared.Dom.mem, calleeDom, callerDom, List.any_cons, List.any_nil, Bool.or_false,
     Bool.or_eq_true] at h ⊢
   exact .inr h
 

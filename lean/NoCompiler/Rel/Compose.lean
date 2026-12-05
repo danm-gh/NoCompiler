@@ -64,8 +64,8 @@ namespace NoCompiler.A64.Rel
   decWord := inferInstance
   step := Step
   inD := InD
-  domSub := Dom.sub
-  permLe := Perm.le
+  domSub := Shared.Dom.sub
+  permLe := Shared.Perm.le
   pc := Arm64.State.pc
   live := fun s => s.status = .Running
   liveOk := fun s => decide (s.status = .Running)

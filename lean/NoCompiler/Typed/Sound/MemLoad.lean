@@ -170,7 +170,7 @@ theorem constLE_sound {S : STy} {s : State} {ι : Val} {F : TokFp} (hI : Inv f T
 theorem constLoad_hasInt (ι : Val) (op : LdOp) (m : Word → Byte) (A : Word) (v : Nat)
     (hop1 : op ≠ .lbu) (hop2 : op ≠ .ld) (hr : readLE m A op.width = v) :
     HasInt ι (loadVal op m A) (.lit (Fn.constExt op v)) := by
-  have hlt := readLE_lt m A op.width
+  have hlt := Shared.readLE_lt m A op.width
   rw [hr] at hlt
   have signed : ∀ k, 0 < k → k ≤ 64 → v < 2 ^ k →
       (BitVec.ofNat k v).toInt = if 2 ^ (k - 1) ≤ v then (v : Int) - 2 ^ k else v := by

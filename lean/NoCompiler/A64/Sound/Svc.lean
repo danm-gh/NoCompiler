@@ -41,7 +41,7 @@ theorem held_rangeE {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
   have hfp : ∀ (G : TokFp), ∀ i < n, c.cap.fp ι G (w + BitVec.ofNat 64 i) := by
     intro G i hi
     refine ⟨b.region ι, by simp [Cap.regions, hk, show c.cap.guard.eval ι = true from hg'], ?_⟩
-    simp only [Region.mem, BytesCap.region]
+    simp only [Shared.Region.mem, BytesCap.region]
     have hb : (BitVec.ofInt 64 (b.base.eval ι)).toNat = (b.base.eval ι).toNat := by
       rw [BitVec.toNat_ofInt]; omega
     rw [BitVec.toNat_sub, BitVec.toNat_add, hb, BitVec.toNat_ofNat]

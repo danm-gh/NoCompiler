@@ -295,7 +295,7 @@ theorem byte_loadVal (op : LdOp) (m : Word → Byte) (a : Word) {i : Nat} (hi : 
   | lw =>
     simp only [LdOp.width] at hi
     simp only [loadVal]
-    rw [byte_signExtend32 _ hi, setWidth_ofNat32 (by have := readLE_lt m a 4; omega)]
+    rw [byte_signExtend32 _ hi, setWidth_ofNat32 (by have := Shared.readLE_lt m a 4; omega)]
     exact byte_ofNat_readLE m a (by decide) hi
   | lwu => simp only [LdOp.width] at hi; exact byte_ofNat_readLE m a (by decide) hi
   | ld => simp only [LdOp.width] at hi; exact byte_ofNat_readLE m a (by decide) hi

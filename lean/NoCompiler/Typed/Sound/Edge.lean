@@ -88,7 +88,8 @@ theorem Fn.edgeOk_sound (hst : f.StructSpec) {k : Option Nat} {S S' : STy} {k' :
     (he : f.edgeOk k S S' k' θ = true) {s : State} {ι ιpre : Val} {F : TokFp}
     (hI : Inv f T P s0 ι0 S s ι F) (hag : ∀ y : Nat, y < f.fresh → ι y = ιpre y) :
     k' < f.size ∧ Inv f T P s0 ι0 S' s (IExpr.upd ι θ) F ∧
-      (f.sig.isPartial = false → ∀ kk, k = some kk → LexN (f.rank k' (IExpr.upd ι θ)) (f.rank kk ιpre)) := by
+      (f.sig.isPartial = false → ∀ kk, k = some kk →
+        Core.RankLt (f.rank k' (IExpr.upd ι θ)) (f.rank kk ιpre)) := by
   unfold Fn.edgeOk at he
   simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.not_eq_true',
     List.contains_iff_mem] at he
@@ -114,6 +115,7 @@ theorem Fn.edgeOk_sound (hst : f.StructSpec) {k : Option Nat} {S S' : STy} {k' :
     · simp only [Bool.not_eq_false', Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
       exact hn h
     · simp_all
+  have hspans := f.spans_before (fun L hL => (hst.loopsIn L hL).1) hst.sorted hst.nested
   by_cases hb : f.pos k' ≤ f.pos kk
   · simp only [hb, decide_true, ite_true] at hback
     split at hback
@@ -128,10 +130,11 @@ theorem Fn.edgeOk_sound (hst : f.StructSpec) {k : Option Nat} {S S' : STy} {k' :
         IExpr.eval_add, IExpr.eval_subst] at h0 hlt
       have e1 : L.meas.eval ι = L.meas.eval ιpre :=
         IExpr.eval_congr L.meas (fun x hx => hag x (hst.measFresh L hLm x hx))
-      refine f.rank_back hLm hLh hb hlast hst.sorted hst.nested (fun K hK hne h1 h2 x hx =>
+      refine f.rank_back hspans hLm hLh hb hlast (f.pos_lt hst (hst.loopsIn L hLm).2)
+        (fun K hK hne h1 h2 x hx =>
         hmeas K hK (hfree K hK h1 h2 (fun ⟨_, h⟩ => hne h)) x hx) (by omega) (by omega)
     · simp at hback
-  · refine f.rank_fwd (by omega) (f.pos_lt hst hk') (fun K hK h1 h2 x hx =>
+  · refine f.rank_fwd hspans (by omega) (f.pos_lt hst hk') (fun K hK h1 h2 x hx =>
       hmeas K hK (hfree K hK h1 h2 (fun ⟨h, _⟩ => hb h)) x hx)
 
 end NoCompiler.Typed

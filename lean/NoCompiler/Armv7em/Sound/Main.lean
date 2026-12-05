@@ -1,4 +1,5 @@
 import NoCompiler.Armv7em.Sound.Step
+import NoCompiler.Core.Driver
 
 /-!
 Soundness of the ARMv7E-M typed assembly checker (`Fn.check_sound`, `Prog.check_sound`)
@@ -2688,7 +2689,7 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
         have hspHas := h.regs (Reg4.sp, spCur) (lookup_mem hsp)
         have ⟨halign, hcanRd⟩ := stackCovers_sound sf he hpre h hspHas (by omega) hcov
         have hok : InstrOk prof ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) (.pop rl wd) s := by
-          unfold InstrOk; rw [hAccessExec]; simp only [hpop]; exact Perm32.canRead_of_canWrite hcanRd
+          unfold InstrOk; rw [hAccessExec]; simp only [hpop]; exact Shared.Perm.canRead_of_canWrite hcanRd
         have hnLt : n < 2 ^ 32 := by
           have : regs.length ≤ 16 := Nat.le_trans (List.length_filterMap_le _ _) (by simp)
           omega
@@ -3508,7 +3509,7 @@ set_option maxHeartbeats 2000000 in
 /-- Point-level soundness for `Fn.instrOk`: handles both normal instructions and IT-block
     taken / skipped execution paths. -/
 theorem point_sound {prof : Profile} {c : Code} {f : Fn} {D : Dom32}
-    (sf : StructFacts f) (hD : Dom32.sub [(f.entry, f.byteSize)] D)
+    (sf : StructFacts f) (hD : Shared.Dom.sub [(f.entry, f.byteSize)] D)
     (hck : ∀ k < f.size, f.instrOk prof c k = true)
     {T : TokEnv32} {ιp : Val} {F : TokFp32} {s0 : State}
     (he : Entry D f.entry s0) (hcall : f.CalleesOk prof c D T)
@@ -3653,7 +3654,7 @@ private theorem itTypesWf_spec {f : Fn} (h : f.itTypesWf = true) :
 
 /-- **Soundness of the ARMv7E-M checker**, with callees (`MeetsF`). -/
 theorem Fn.check_soundIn {prof : Profile} (f : Fn) (c : Code) (T : TokEnv32) {D : Dom32}
-    (hD : Dom32.sub [(f.entry, f.byteSize)] D)
+    (hD : Shared.Dom.sub [(f.entry, f.byteSize)] D)
     (hcall : f.CalleesOk prof c D T)
     (h : f.check prof c = true) :
     MeetsF prof c D f.entry T f.sig := by
@@ -3679,8 +3680,7 @@ theorem Fn.check_soundIn {prof : Profile} (f : Fn) (c : Code) (T : TokEnv32) {D 
         simp [he.pc]
     have hat : At f ⟨T, ιp, F, s0⟩ (0, IExpr.upd (entryVal f ιp s0) (f.inferSubst f.entryTy S0)) s0 :=
       ⟨hk0, hpc0, S0, hty0, h1⟩
-    exact Core.Reach.wf (InvImage.wf f.rk Core.rankLt_wf)
-      (fun a s => At f ⟨T, ιp, F, s0⟩ a s)
+    exact Core.Reach.points f.rk (fun a s => At f ⟨T, ιp, F, s0⟩ a s)
       (point_sound sf hD hinstr he hcall hpre hprot (itTypesWf_spec sf.itWf))
       _ s0 hat
 
@@ -3701,7 +3701,7 @@ theorem Fn.check_sound {prof : Profile} (f : Fn) (c : Code) (T : TokEnv32)
 /-- **Hardware adequacy corollary**: a checked function running on actual loaded RAM bytes
     (mixed-width 16-bit/32-bit Thumb-2 halfwords) terminates cleanly and meets its signature. -/
 theorem Fn.check_sound_hw {prof : Profile} (f : Fn) (c : Code) (T : TokEnv32) {D : Dom32}
-    (hD : Dom32.sub [(f.entry, f.byteSize)] D)
+    (hD : Shared.Dom.sub [(f.entry, f.byteSize)] D)
     (hcall : f.CalleesOk prof c D T)
     (h : f.check prof c = true)
     {ιp : Val} {F : TokFp32} {s0 : State}
@@ -3721,12 +3721,12 @@ def Lib.Ok (prof : Profile) (c : Code) (T : TokEnv32) (L : Lib) : Prop :=
   ∀ e σ Dg, L.lookup e = some (σ, Dg) → MeetsF prof c Dg e T σ
 
 private theorem apartFrom_spec {f : Fn} {Dg : Dom32} (h : f.apartFrom Dg = true) :
-    ∀ a, Dom32.mem [(f.entry, f.byteSize)] a → ¬ Dg.mem a := by
+    ∀ a, Shared.Dom.mem [(f.entry, f.byteSize)] a → ¬ Dg.mem a := by
   unfold Fn.apartFrom at h
   rw [List.all_eq_true] at h
   intro a ha hDg
-  simp only [Dom32.mem, List.any_cons, List.any_nil, Bool.or_false, decide_eq_true_eq] at ha
-  rw [Dom32.mem, List.any_eq_true] at hDg
+  simp only [Shared.Dom.mem, List.any_cons, List.any_nil, Bool.or_false, decide_eq_true_eq] at ha
+  rw [Shared.Dom.mem, List.any_eq_true] at hDg
   obtain ⟨r, hr, har⟩ := hDg
   simp only [decide_eq_true_eq] at har
   have hap := of_decide_eq_true (h r hr)
@@ -3748,19 +3748,19 @@ private theorem apartFrom_spec {f : Fn} {Dg : Dom32} (h : f.apartFrom Dg = true)
   · rw [heq] at hap; simp at hap; omega
 
 private theorem domIn_sub_self (f : Fn) (L : Lib) :
-    Dom32.sub [(f.entry, f.byteSize)] (f.domIn L) := by
+    Shared.Dom.sub [(f.entry, f.byteSize)] (f.domIn L) := by
   intro a ha
   unfold Fn.domIn
-  unfold Dom32.mem at ha ⊢
+  unfold Shared.Dom.mem at ha ⊢
   simp only [List.any_cons, List.any_nil, Bool.or_false] at ha ⊢
   rw [Bool.or_eq_true]; exact .inl ha
 
 private theorem domIn_sub_callee {f : Fn} {L : Lib} {p : Addr32 × Typed.Sig} {σ : Typed.Sig} {Dg : Dom32}
     (hp : p ∈ f.callees) (hlu : L.lookup p.1 = some (σ, Dg)) :
-    Dom32.sub Dg (f.domIn L) := by
+    Shared.Dom.sub Dg (f.domIn L) := by
   intro a ha
   unfold Fn.domIn
-  unfold Dom32.mem at ha ⊢
+  unfold Shared.Dom.mem at ha ⊢
   rw [List.any_cons, Bool.or_eq_true]
   right
   rw [List.any_eq_true] at ha ⊢

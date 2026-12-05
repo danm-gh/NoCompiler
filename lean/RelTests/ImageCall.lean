@@ -19,7 +19,7 @@ theorem imageCall (P PC : Perm) (delegated : PC.le P) (s : State)
     (pc : s.pc = 0x1000) (live : s.exit = none) :
     Reach image P caller (· = result s) s := by
   refine Rel.reach_of_call (callee := callee) (entry := (· = atLeaf s))
-    (returned := (· = result s)) ?_ (Dom.sub_of_ranges (by decide)) delegated ?_ ?_
+    (returned := (· = result s)) ?_ (Shared.Dom.sub_of_ranges (by decide)) delegated ?_ ?_
   · refine (Rel.ImageStep.rv64 (c := image) (P := P) (D := caller) (t := atLeaf s)
         (word := 0x008000ef) (i := .jal Reg.ra 8)
         rfl rfl pc (by decide) live trivial ?_).1

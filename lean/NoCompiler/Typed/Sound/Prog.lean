@@ -10,7 +10,7 @@ namespace NoCompiler.Typed
 theorem Fn.apart_sound {f : Fn} {Dg : Dom} {n : Nat} (h : f.apartFrom Dg n = true) {j : Nat}
     (hj : j < n) : ¬ Dg.mem (f.pcOf j) := by
   unfold Fn.apartFrom at h
-  unfold Dom.mem
+  unfold Shared.Dom.mem
   simp only [List.all_eq_true, decide_eq_true_eq] at h
   simp only [List.any_eq_true, decide_eq_true_eq, not_exists, not_and, Nat.not_lt]
   intro r hr
@@ -23,12 +23,12 @@ theorem Fn.apart_sound {f : Fn} {Dg : Dom} {n : Nat} (h : f.apartFrom Dg n = tru
   omega
 
 theorem Dom.mem_cons_of_mem {r : Word × Nat} {D : Dom} {x : Word} (h : D.mem x) :
-    Dom.mem (r :: D) x := by
-  unfold Dom.mem at *; rw [List.any_cons, h, Bool.or_true]
+    Shared.Dom.mem (r :: D) x := by
+  unfold Shared.Dom.mem at *; rw [List.any_cons, h, Bool.or_true]
 
-theorem Dom.mem_head {r : Word × Nat} {D : Dom} {x : Word} (h : Dom.mem [r] x) :
-    Dom.mem (r :: D) x := by
-  unfold Dom.mem at *
+theorem Dom.mem_head {r : Word × Nat} {D : Dom} {x : Word} (h : Shared.Dom.mem [r] x) :
+    Shared.Dom.mem (r :: D) x := by
+  unfold Shared.Dom.mem at *
   rw [List.any_cons, List.any_nil, Bool.or_false] at h
   rw [List.any_cons, h, Bool.true_or]
 
@@ -58,7 +58,7 @@ theorem Prog.check_sound {c : Code} {T : TokEnv} : ∀ (fs : List Fn) (E : Env),
       obtain ⟨⟨rfl, hap⟩, hal⟩ := hq
       refine ⟨hal, Dg, hE _ (lookup_mem hl), ?_, fun j hj => Fn.apart_sound hap hj⟩
       intro x hx
-      unfold Dom.mem at hx ⊢
+      unfold Shared.Dom.mem at hx ⊢
       obtain ⟨r, hr, hrx⟩ := List.any_eq_true.1 hx
       refine List.any_eq_true.2 ⟨r, ?_, hrx⟩
       refine List.mem_cons_of_mem _ (List.mem_flatMap.2 ⟨p, hp, ?_⟩)

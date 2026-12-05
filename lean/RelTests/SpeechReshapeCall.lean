@@ -129,7 +129,7 @@ theorem reshapeCall (image : Image) (P : Perm) (s : NoCompiler.State) (fp : Reg 
     (returned := fun u v => v.integer.exit = none ∧ returned u v) rfl
     ((transfer image P s fp site pc live).mono fun _ h =>
       h ▸ ⟨entryChecked P s fp dst src n live a0 a1 a2 spAligned frame delegated, trivial⟩)
-    (Dom.sub_of_ranges (show calleeDom.all (callerDom.contains ·) = true by decide))
+    (Shared.Dom.sub_of_ranges (show calleeDom.all (callerDom.contains ·) = true by decide))
     (fun u holds _ => body u holds)
     fun u v holds _ _ hpc ⟨vlive, hret⟩ =>
       (continuation image P v site hpc vlive).mono fun _ ⟨wpc, wa0, wmem⟩ =>

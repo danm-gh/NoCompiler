@@ -51,7 +51,7 @@ theorem inZone_sound (ρ : Env) {z : Nat} {a : Tm} {w : Nat} (h : inZone z a w =
     simp only [LinW.eval_sub, lin_eval, Tm.W_var] at hk'
     simp only [decide_eq_true_eq] at h
     obtain ⟨h1, h2, h3⟩ := h
-    unfold zoneRegion Region.mem
+    unfold zoneRegion Shared.Region.mem
     simp only
     have hd : (-k).toNat < 2 ^ 64 := (-k).isLt
     have ea : a.W ρ = ρ.w 2 - BitVec.ofNat 64 (-k).toNat := by

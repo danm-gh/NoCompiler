@@ -1,4 +1,5 @@
 import NoCompiler.Isa
+import NoCompiler.Shared.Mem
 
 /-
 Machine state and the deterministic part of the semantics: what one
@@ -55,17 +56,10 @@ end State
 
 /-! ## Memory, little-endian -/
 
-/-- `n` bytes from `a` as a natural number, least significant byte first. -/
-def readLE (m : Word → Byte) (a : Word) : Nat → Nat
-  | 0 => 0
-  | n + 1 => (m a).toNat + 256 * readLE m (a + 1) n
-
-/-- Store the low `n` bytes of `v` at `a`. -/
-def writeLE (m : Word → Byte) (a : Word) (v : Nat) : Nat → (Word → Byte)
-  | 0 => m
-  | n + 1 =>
-    let m' := writeLE m (a + 1) (v / 256) n
-    fun x => if x = a then BitVec.ofNat 8 v else m' x
+/- `readLE m a n` (the `n` bytes from `a` as a natural number, least significant byte first)
+    and `writeLE m a v n` (store the low `n` bytes of `v` at `a`) are the shared definitions
+    of `isa/shared/NoCompiler/Shared/Mem.lean`, at width 64. -/
+export Shared (readLE writeLE)
 
 def read8 (m : Word → Byte) (a : Word) : Word := BitVec.ofNat 64 (readLE m a 1)
 def read16 (m : Word → Byte) (a : Word) : Word := BitVec.ofNat 64 (readLE m a 2)

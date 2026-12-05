@@ -299,7 +299,7 @@ theorem tok_pre {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s1 : Arm64.State} {ι 
     exact ho.stack _ (hsm k hk) y hfp (hsg y hm)
   · rcases hrd x hx with ⟨k, hk, hfp⟩ | hm
     · exact (C.hP x).1 (ho.perm _ (hsm k hk) x hfp).1
-    · exact Perm.readable_of_writable (C.stackW x (hsg x hm))
+    · exact Shared.Perm.readable_of_writable (C.stackW x (hsg x hm))
   · rcases hwr x hx with ⟨k, hk, hfp⟩ | hm
     · exact (C.hP x).2 ((ho.perm _ (hsm k hk) x hfp).2 (ho.excl _ (hsm k hk)))
     · exact C.stackW x (hsg x hm)

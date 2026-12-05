@@ -554,9 +554,9 @@ private theorem rvCopyEffect (extra : Bool) (input : Linux.Input) (choice : Linu
       t.mem = writeLE s.mem (s.reg Reg.a0) (read64 s.mem (s.reg Reg.a1)).toNat 8 := by
   intro s fits ha hb hra ret t run final
   have rd : (rvCopyGrant input s).canRead (s.reg Reg.a1) 8 :=
-    Perm.canRead_of_covers (r := ⟨s.reg Reg.a1,8⟩) (by simp [rvCopyGrant]) (by simp [Region.covers])
+    Shared.Perm.canRead_of_covers (r := ⟨s.reg Reg.a1,8⟩) (by simp [rvCopyGrant]) (by simp [Shared.Region.covers])
   have wr : (rvCopyGrant input s).canWrite (s.reg Reg.a0) 8 :=
-    Perm.canWrite_of_covers (r := ⟨s.reg Reg.a0,8⟩) (by simp [rvCopyGrant]) (by simp [Region.covers])
+    Shared.Perm.canWrite_of_covers (r := ⟨s.reg Reg.a0,8⟩) (by simp [rvCopyGrant]) (by simp [Shared.Region.covers])
   have atEntry : s.pc = (rvCopy extra).base := by cases extra <;> rfl
   have checked := rvCopyExec extra s (rvCopyGrant input s) atEntry rfl ha hb rd wr hra ret
   have codeLoaded := codeCheck_loaded (rvCopyBound extra) (Linux.initialBacking input choice.toLayout)
@@ -586,8 +586,8 @@ theorem rvCopyIndependent (inputL inputR : Linux.Input) (left right : LinuxRV64.
     ∀ l r, HwRun (body rvCopyL) sL l → HwRun (body rvCopyR) sR r →
       Final (body rvCopyL) l → Final (body rvCopyR) r →
       read64 l.mem (sL.reg Reg.a0) = read64 r.mem (sR.reg Reg.a0) ∧
-      (∀ x, ¬ (Region.mk (sL.reg Reg.a0) 8).mem x → l.mem x = sL.mem x) ∧
-      (∀ x, ¬ (Region.mk (sR.reg Reg.a0) 8).mem x → r.mem x = sR.mem x) := by
+      (∀ x, ¬ (Shared.Region.mk (sL.reg Reg.a0) 8).mem x → l.mem x = sL.mem x) ∧
+      (∀ x, ¬ (Shared.Region.mk (sR.reg Reg.a0) 8).mem x → r.mem x = sR.mem x) := by
   intro sL sR fitsL fitsR rdL wrL rdR wrR linkL linkR retL retR same l r runL runR finalL finalR
   rw [rvCopyEffect false inputL left legalL fitsL rdL wrL linkL retL l runL finalL,
       rvCopyEffect true inputR right legalR fitsR rdR wrR linkR retR r runR finalR]
@@ -892,9 +892,9 @@ private theorem armCopyEffect (extra : Bool) (input : Linux.Input) (choice : Lin
   intro s fits ret t run final
   let P := armCopyGrant src dst
   have rd : P.canRead src 8 :=
-    Perm.canRead_of_covers (r := ⟨src,8⟩) (by simp [P, armCopyGrant]) (by simp [Region.covers])
+    Shared.Perm.canRead_of_covers (r := ⟨src,8⟩) (by simp [P, armCopyGrant]) (by simp [Shared.Region.covers])
   have wr : P.canWrite dst 8 :=
-    Perm.canWrite_of_covers (r := ⟨dst,8⟩) (by simp [P, armCopyGrant]) (by simp [Region.covers])
+    Shared.Perm.canWrite_of_covers (r := ⟨dst,8⟩) (by simp [P, armCopyGrant]) (by simp [Shared.Region.covers])
   have mapped : Mapped P s.mem :=
     LinuxA64.mapped (fun _ h => fits.pageReadable h) (fun _ h => fits.pageWritable h)
   have mr : s.mem.canRead src 8 = true :=
@@ -937,12 +937,12 @@ theorem armCopyIndependent (inputL inputR : Linux.Input) (left right : LinuxA64.
     ∀ l r, A64.HwRun svc (body armCopyL) sL l → A64.HwRun svc (body armCopyR) sR r →
       ¬ InD (body armCopyL) l → ¬ InD (body armCopyR) r →
       read64 (A64.Rel.view l.mem) dstL = read64 (A64.Rel.view r.mem) dstR ∧
-      (∀ x, ¬ (Region.mk dstL 8).mem x → l.mem.read8 x = sL.mem.read8 x) ∧
-      (∀ x, ¬ (Region.mk dstR 8).mem x → r.mem.read8 x = sR.mem.read8 x) := by
+      (∀ x, ¬ (Shared.Region.mk dstL 8).mem x → l.mem.read8 x = sL.mem.read8 x) ∧
+      (∀ x, ¬ (Shared.Region.mk dstR 8).mem x → r.mem.read8 x = sR.mem.read8 x) := by
   intro sL sR fitsL fitsR retL retR same l r runL runR stopL stopR
   change read64 (A64.Rel.view l.mem) dstL = read64 (A64.Rel.view r.mem) dstR ∧
-    (∀ x, ¬ (Region.mk dstL 8).mem x → A64.Rel.view l.mem x = A64.Rel.view sL.mem x) ∧
-    (∀ x, ¬ (Region.mk dstR 8).mem x → A64.Rel.view r.mem x = A64.Rel.view sR.mem x)
+    (∀ x, ¬ (Shared.Region.mk dstL 8).mem x → A64.Rel.view l.mem x = A64.Rel.view sL.mem x) ∧
+    (∀ x, ¬ (Shared.Region.mk dstR 8).mem x → A64.Rel.view r.mem x = A64.Rel.view sR.mem x)
   rw [armCopyEffect false inputL left legalL srcL dstL linkL handler fitsL retL l runL stopL,
     armCopyEffect true inputR right legalR srcR dstR linkR handler fitsR retR r runR stopR]
   exact same.copy64

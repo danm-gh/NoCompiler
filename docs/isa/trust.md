@@ -17,6 +17,7 @@ An RV64 function guarantee uses `VerifiedImg` (total) or `VerifiedImgP` (partial
 | Lean 4 kernel | `lean/lean-toolchain` | Kernel-only proofs admit `propext`, `Classical.choice`, `Quot.sound`; the proof drivers check `#print axioms`. Native relational paths may admit compiled-evaluation axioms. |
 | Instruction decoding | `lean/isa/rv64/NoCompiler/Isa.lean` | `decode_encode` (proved); a Rust mirror compared with llvm-mc over a word sweep (`crates/nocompiler-rv/tests/decode.rs`) and with the Lean decoder (`tests/semantics.rs`). |
 | Instruction semantics | `lean/isa/rv64/NoCompiler/Machine.lean` | Tested, not proved: random programs on the Lean semantics, qemu-riscv64 and the Sail emulator (`tests/semantics.rs`, `tests/sail.rs`). |
+| Shared memory definitions | `lean/isa/shared/NoCompiler/Shared/Mem.lean` (`readLE`, `writeLE`, `Region`, `Perm`, `Dom`; also used by ARMv7E-M) | By reading: little-endian bytes, wrapping at 2^w; regions and permissions byte by byte. |
 | The machine step `HwStep` | `lean/NoCompiler/Step.lean` | By reading: fetch, decode, execute, or hand `ecall` to the environment. |
 | The environment model | `lean/NoCompiler/Env.lean` | By reading; assumptions in [environment.md](environment.md). |
 | Result definitions | `Reach`, `Exec`, `ReachP`, `ExecP`, `Perm`, `Spec`, `Entry`, `VerifiedImg`, `VerifiedImgP`, `Preserved` | By reading [spec.md](spec.md). |

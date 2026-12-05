@@ -71,10 +71,10 @@ def hexByte (b : Nat) : String :=
 
 /-- `Perm.canRead` and `Perm.canWrite` decided on their definitions (bytes, regions). -/
 instance (P : NoCompiler.Perm) (a : BitVec 64) (n : Nat) : Decidable (P.canRead a n) := by
-  unfold NoCompiler.Perm.canRead NoCompiler.Perm.readable NoCompiler.Region.mem; infer_instance
+  unfold NoCompiler.Shared.Perm.canRead NoCompiler.Shared.Perm.readable NoCompiler.Shared.Region.mem; infer_instance
 
 instance (P : NoCompiler.Perm) (a : BitVec 64) (n : Nat) : Decidable (P.canWrite a n) := by
-  unfold NoCompiler.Perm.canWrite NoCompiler.Perm.writable NoCompiler.Region.mem; infer_instance
+  unfold NoCompiler.Shared.Perm.canWrite NoCompiler.Shared.Perm.writable NoCompiler.Shared.Region.mem; infer_instance
 
 structure M where
   code : Code := ⟨0, #[]⟩
