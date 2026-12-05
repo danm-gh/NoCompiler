@@ -358,6 +358,26 @@ body > section { position: relative; padding: 44px var(--gut) 50px; border-botto
 .cta-path p { margin-top: 4px; font-size: 14px; color: var(--dim); }
 .cta-path .hero-install { margin-top: 12px; }
 .cta-path .hero-install code { font-size: 12px; }
+/* the demo film, drawn as a browser window around a YouTube embed */
+.browser-win { display: flex; flex-direction: column; min-width: 0; margin: 0; border: 1px solid var(--line2); border-radius: 8px; overflow: hidden; background: var(--panel); box-shadow: 0 24px 60px -30px rgba(0, 0, 0, 0.8); }
+.win-bar { display: flex; align-items: flex-end; gap: 4px; padding: 8px 10px 0; height: 38px; background: var(--bg); border-bottom: 1px solid var(--line2); font-family: var(--disp); font-size: 11.5px; color: var(--dim); }
+.win-tab { display: inline-flex; align-items: center; gap: 7px; max-width: 70%; padding: 6px 12px 7px; margin-bottom: -1px; border: 1px solid var(--line2); border-bottom-color: var(--panel); border-radius: 6px 6px 0 0; background: var(--panel); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.win-tab .fav { width: 10px; height: 10px; border-radius: 2px; background: var(--spot); flex: none; }
+.win-plus { padding: 0 6px 8px; font-size: 14px; line-height: 1; color: var(--faint); }
+.win-ctl { margin-left: auto; display: flex; gap: 8px; padding: 0 2px 11px; }
+.win-ctl i { display: block; width: 9px; height: 9px; border-radius: 50%; }
+.win-ctl i:nth-child(1) { background: #ff5f57; }
+.win-ctl i:nth-child(2) { background: #febc2e; }
+.win-ctl i:nth-child(3) { background: #28c840; }
+.bw-url { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--bg); border-bottom: 1px solid var(--line2); font-family: var(--mono); font-size: 11px; color: var(--dim); }
+.bw-addr { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 4px 10px; border: 1px solid var(--line2); border-radius: 14px; background: var(--panel); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bw-addr .lock { width: 7px; height: 8px; border: 1.5px solid var(--dim); border-radius: 2px; flex: none; }
+.bw-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.film-btn { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; flex: none; border: 1px solid var(--line2); border-radius: 50%; background: var(--panel); color: var(--ink); font-size: 11px; line-height: 1; cursor: pointer; text-decoration: none; }
+.film-btn:hover { border-color: var(--spot); color: var(--spot); }
+.film-expand { font-size: 13px; }
+.film-screen { position: relative; aspect-ratio: 16 / 9; background: #060608; }
+.film-screen iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
 .papers { display: grid; gap: 0; border: 1px solid var(--line2); }
 .paper { position: relative; display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 0 16px; padding: 18px 20px; border-bottom: 1px solid var(--line2); transition: background .15s; }
 .paper:hover, .paper.cited { background: color-mix(in srgb, var(--spot-solid) 5%, transparent); }
@@ -939,18 +959,37 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
   <div class="cta-grid" id="start">
     <div class="cta-copy">
       <span class="section-tag">Get started</span>
-      <h2 class="cta-title">Check Your First Function.</h2>
+      <h2 class="cta-title">Not Only Compiler</h2>
       <a href="https://github.com/h5i-dev/NoCompiler#1-type-checker" class="btn btn-primary" style="margin-top: 28px">Read the tutorial</a>
-    </div>
-    <div class="cta-paths">
-      <div class="cta-path">
-        <h3>Install</h3>
-        <div class="hero-install">
-          <code><span class="p">$ </span>curl -fsSL https://nocompiler.dev/install.sh | sh</code>
-          <button class="copy-btn" type="button">copy</button>
+      <div class="cta-paths">
+        <div class="cta-path">
+          <h3>Install CLI</h3>
+          <div class="hero-install">
+            <code><span class="p">$ </span>curl -fsSL https://nocompiler.dev/install.sh | sh</code>
+            <button class="copy-btn" type="button">copy</button>
+          </div>
+        </div>
+        <div class="cta-path">
+          <h3>Install Skill for Agents</h3>
+          <div class="hero-install">
+            <code><span class="p">$ </span>npx skills add h5i-dev/NoCompiler</code>
+            <button class="copy-btn" type="button">copy</button>
+          </div>
         </div>
       </div>
     </div>
+    <!-- The demo film, embedded straight from YouTube so the player shows YouTube's own thumbnail. -->
+    <figure class="cta-film browser-win">
+      <div class="win-bar"><span class="win-tab"><i class="fav"></i>NoCompiler &#183; demo film</span><span class="win-plus">+</span><span class="win-ctl"><i></i><i></i><i></i></span></div>
+      <div class="bw-url">
+        <button class="film-btn film-toggle" type="button" aria-label="Play the demo film">&#9654;</button>
+        <span class="bw-addr"><i class="lock"></i><span class="bw-text">youtu.be/OQHdeDxekFE</span></span>
+        <a class="film-btn film-expand" href="https://youtu.be/OQHdeDxekFE" target="_blank" rel="noopener" aria-label="Open the demo film on YouTube" title="Open on YouTube">&#10530;</a>
+      </div>
+      <div class="film-screen">
+        <iframe src="https://www.youtube-nocookie.com/embed/OQHdeDxekFE?rel=0&amp;playsinline=1&amp;enablejsapi=1" title="NoCompiler demo film" loading="lazy" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+      </div>
+    </figure>
   </div>
 </section>
 
@@ -1410,6 +1449,23 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px soli
   pauseBtn.addEventListener('click', function () { paused = !paused; setPause(); });
   if (reduce) pauseBtn.style.display = 'none';
 })();
+document.querySelectorAll('.cta-film').forEach(function (fig) {
+  var frame = fig.querySelector('.film-screen iframe'), toggle = fig.querySelector('.film-toggle'), playing = false;
+  var YT = 'https://www.youtube-nocookie.com';
+  // YouTube's iframe API reports state and takes commands by postMessage when enablejsapi=1
+  function show(on) { playing = on; toggle.innerHTML = on ? '&#10074;&#10074;' : '&#9654;'; toggle.setAttribute('aria-label', on ? 'Pause the demo film' : 'Play the demo film'); }
+  frame.addEventListener('load', function () { frame.contentWindow.postMessage(JSON.stringify({ event: 'listening' }), YT); });
+  window.addEventListener('message', function (e) {
+    if (e.origin !== YT || e.source !== frame.contentWindow) return;
+    try { var d = JSON.parse(e.data); } catch (_) { return; }
+    var st = d.info && d.info.playerState;
+    if (typeof st === 'number') show(st === 1 || st === 3);
+  });
+  toggle.addEventListener('click', function () {
+    frame.contentWindow.postMessage(JSON.stringify({ event: 'command', func: playing ? 'pauseVideo' : 'playVideo', args: [] }), YT);
+    show(!playing);
+  });
+});
 </script>
 </body>
 </html>
