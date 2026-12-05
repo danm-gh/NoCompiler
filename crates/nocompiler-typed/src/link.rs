@@ -6,7 +6,6 @@
 
 use crate::asm::{self, Program};
 use crate::check::{self, CheckError, Rule};
-use crate::isa::{Instr, Target};
 use crate::syntax::{FnKind, SSig};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -73,23 +72,13 @@ pub fn link(files: &[(String, String)], opts: check::Options) -> LinkReport {
                 declared.push((file.clone(), s.clone(), *line));
             }
         }
-        for f in &p.funcs {
-            let set = calls.entry(f.name.clone()).or_default();
-            for pi in &f.instrs {
-                if let Instr::Jal {
-                    target: Target::Symbol(t),
-                    ..
-                }
-                | Instr::CallPair {
-                    target: Target::Symbol(t),
-                    ..
-                } = &pi.instr
-                {
-                    set.insert(t.clone());
-                }
-            }
-        }
         let (_, r) = check::check_program_opts(p, opts);
+        for f in &p.funcs {
+            calls
+                .entry(f.name.clone())
+                .or_default()
+                .extend(crate::export::checked_callees_in(p, &r, &f.name));
+        }
         for g in r.global {
             rep.errors.push((file.clone(), g));
         }

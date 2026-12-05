@@ -534,7 +534,12 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
                             assumes,
                             functions: order
                                 .iter()
-                                .map(|n| (n.clone(), crate::export::callees_in(proof_program, n)))
+                                .map(|n| {
+                                    (
+                                        n.clone(),
+                                        crate::export::checked_callees_in(proof_program, &rep, n),
+                                    )
+                                })
                                 .collect(),
                         });
                     }

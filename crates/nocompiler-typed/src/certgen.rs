@@ -156,16 +156,20 @@ fn read_tables(output: &str, funcs: &[(&str, usize)]) -> Vec<BTreeMap<usize, Tab
     tables
 }
 
-/// Build a balanced tree of applications of already checked subproofs.
-fn join_chunks(chunks: &[String]) -> String {
-    if let [only] = chunks {
-        return only.clone();
+/// Build a balanced tree of applications of already checked consecutive ranges.
+fn join_chunks(chunks: &[(usize, usize, String)], predicate: &str) -> String {
+    if let [(_, _, proof)] = chunks {
+        return proof.clone();
     }
     let (left, right) = chunks.split_at(chunks.len() / 2);
+    let start = chunks[0].0;
+    let left_len: usize = left.iter().map(|range| range.1).sum();
+    let right_len: usize = right.iter().map(|range| range.1).sum();
     format!(
-        "(NoCompiler.Typed.rangeAll_join {} {})",
-        join_chunks(left),
-        join_chunks(right)
+        "(NoCompiler.Typed.rangeAll_join (p := {predicate}) (start := {start}) \
+         (m := {left_len}) (n := {right_len}) {} {})",
+        join_chunks(left, predicate),
+        join_chunks(right, predicate),
     )
 }
 
@@ -234,6 +238,7 @@ theorem chk_{f}_s : (fnc_{f}.structOk && fnc_{f}.edge none fnc_{f}.initTy 0) = t
             .map_or_else(|| Table::default().render(), Table::render),
     );
     const CHUNK: usize = 16;
+    let predicate = format!("fnc_{f}.instr code");
     let mut chunks = Vec::new();
     for start in (0..size).step_by(CHUNK) {
         let len = CHUNK.min(size - start);
@@ -254,19 +259,24 @@ theorem chk_{f}_s : (fnc_{f}.structOk && fnc_{f}.edge none fnc_{f}.initTy 0) = t
         }
         let name = format!("chk_{f}_chunk_{start}");
         let points = (start..start + len)
-            .map(|point| format!("(NoCompiler.Typed.rangeAll_single chk_{f}_{point})"))
+            .map(|point| {
+                let proof = format!(
+                    "(NoCompiler.Typed.rangeAll_single (p := {predicate}) (k := {point}) chk_{f}_{point})"
+                );
+                (point, 1, proof)
+            })
             .collect::<Vec<_>>();
         let _ = writeln!(
             out,
             "\n{DEPTH}\ntheorem {name} : (List.range' {start} {len}).all (fnc_{f}.instr code) = true :=\n  {}",
-            join_chunks(&points)
+            join_chunks(&points, &predicate)
         );
-        chunks.push(name);
+        chunks.push((start, len, name));
     }
     let checks = if chunks.is_empty() {
         format!("(NoCompiler.Typed.rangeAll_zero (fnc_{f}.instr code))")
     } else {
-        join_chunks(&chunks)
+        join_chunks(&chunks, &predicate)
     };
     let _ = writeln!(
         out,

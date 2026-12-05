@@ -466,7 +466,7 @@ pub fn used_syms(
     loop {
         let mut changed = false;
         for name in ck.sigs.keys() {
-            let add: BTreeSet<String> = callees_of(prog, name)
+            let add: BTreeSet<String> = checked_callees_in(prog, rep, name)
                 .iter()
                 .filter_map(|g| used.get(g).cloned())
                 .flatten()
@@ -525,37 +525,54 @@ pub fn to_lean_image(
 }
 
 /// The functions a call instruction of `name` names.
-fn callees_of(prog: &Program, name: &str) -> Vec<String> {
-    let mut direct: Vec<_> = prog
-        .funcs
-        .iter()
-        .find(|g| g.name == name)
-        .map(|g| {
-            g.instrs
-                .iter()
-                .filter_map(|pi| match &pi.instr {
-                    Instr::Jal {
-                        target: Target::Symbol(s),
-                        ..
-                    }
-                    | Instr::CallPair {
-                        target: Target::Symbol(s),
-                        ..
-                    } => Some(s.clone()),
-                    _ => None,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+fn callees_of(prog: &Program, name: &str, checked: Option<&crate::check::FnExport>) -> Vec<String> {
+    let mut direct: Vec<_> = if let Some(checked) = checked {
+        checked.reachable_calls.iter().cloned().collect()
+    } else {
+        prog.funcs
+            .iter()
+            .find(|g| g.name == name)
+            .map(|g| {
+                g.instrs
+                    .iter()
+                    .filter_map(|pi| match &pi.instr {
+                        Instr::Jal {
+                            target: Target::Symbol(s),
+                            ..
+                        }
+                        | Instr::CallPair {
+                            target: Target::Symbol(s),
+                            ..
+                        } => Some(s.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
     if let Some(indirect) = prog.indirect_callees.get(name) {
         direct.extend(indirect.iter().cloned());
     }
     direct
 }
 
-/// The functions `name` calls, deduplicated (the ledger's evidence).
+/// All syntactic direct and possible indirect callees, deduplicated.
 pub fn callees_in(prog: &Program, name: &str) -> Vec<String> {
-    let mut v = callees_of(prog, name);
+    let mut entries = callees_of(prog, name, None);
+    let mut seen = std::collections::BTreeSet::new();
+    entries.retain(|callee| seen.insert(callee.clone()));
+    entries
+}
+
+/// Calls at checked reachable points, plus conservative indirect targets, deduplicated.
+/// For a function without a successful check, keep the syntactic call set.
+pub fn checked_callees_in(prog: &Program, rep: &Report, name: &str) -> Vec<String> {
+    let checked = rep
+        .funcs
+        .iter()
+        .find(|f| f.name == name)
+        .and_then(|f| f.export.as_ref());
+    let mut v = callees_of(prog, name, checked);
     let mut seen = std::collections::BTreeSet::new();
     v.retain(|callee| seen.insert(callee.clone()));
     v
@@ -573,7 +590,7 @@ pub fn callee_first(prog: &Program, rep: &Report) -> Vec<String> {
     while order.len() < exported.len() {
         let next = exported.iter().find(|n| {
             !order.contains(n)
-                && callees_of(prog, n)
+                && checked_callees_in(prog, rep, n)
                     .iter()
                     .all(|c| !exported.contains(&c.as_str()) || order.contains(&c.as_str()))
         });
@@ -607,7 +624,7 @@ pub(crate) fn partial_leaves(
         return Err("mixed total and partial RV64 proof requests are unsupported".into());
     }
     for name in &names {
-        let callees = callees_in(prog, name);
+        let callees = checked_callees_in(prog, rep, name);
         if !callees.is_empty() {
             return Err(format!(
                 "partial RV64 proof requires a leaf: {name} calls {}",
@@ -659,7 +676,7 @@ pub fn externals(
         .collect();
     let mut out: Vec<String> = Vec::new();
     for n in &ex {
-        for c in callees_of(prog, n) {
+        for c in checked_callees_in(prog, rep, n) {
             if ex.contains(&c.as_str()) || out.contains(&c) {
                 continue;
             }
@@ -680,9 +697,11 @@ pub fn closed(prog: &Program, rep: &Report) -> bool {
         .map(|f| f.name.as_str())
         .collect();
     !ex.is_empty()
-        && ex
-            .iter()
-            .all(|n| callees_of(prog, n).iter().all(|c| ex.contains(&c.as_str())))
+        && ex.iter().all(|n| {
+            checked_callees_in(prog, rep, n)
+                .iter()
+                .all(|c| ex.contains(&c.as_str()))
+        })
 }
 
 /// `to_lean_image`, and with the linked `.text` (`code`) for a closed program, the program's
@@ -922,7 +941,7 @@ pub fn to_lean_text(
         // signature it is called at; only callees in the same file and section have a known
         // address before linking (docs/typed/checkers.md)
         let mut callees: Vec<String> = Vec::new();
-        for s in callees_of(prog, &func.name) {
+        for s in checked_callees_in(prog, rep, &func.name) {
             if !ck.sigs.contains_key(&s) {
                 continue;
             }
@@ -1274,7 +1293,7 @@ pub fn to_lean_linked(
         bodies.push(keep.join("\n"));
         modules.push(module);
         for n in callee_first(prog, rep) {
-            fns.push((n.clone(), callees_in(prog, &n)));
+            fns.push((n.clone(), checked_callees_in(prog, rep, &n)));
         }
     }
     // callee-first across files
@@ -1380,6 +1399,11 @@ fn proof_code_range<'a>(
 
 /// Split the literal into declarations so Lean elaborates each chunk within
 /// its normal resource limits, even when a linked dependency is large.
+///
+/// The chunks are lists joined by `List.append` and wrapped by `Array.mk`.
+/// The kernel reduces `Code.fetch` in every instruction theorem. `Array.append`
+/// and `List.toArray` push one word at a time, so each fetch rebuilt the whole
+/// image quadratically (several GiB for a 1268-word image); `List.append` is linear.
 fn write_linked_code(out: &mut String, base: u64, words: &[u32]) {
     let mut chunks = Vec::new();
     for (index, words) in words.chunks(512).enumerate() {
@@ -1390,7 +1414,7 @@ fn write_linked_code(out: &mut String, base: u64, words: &[u32]) {
             .collect();
         let _ = writeln!(
             out,
-            "private def {name} : Array (BitVec 32) := #[{}]",
+            "private def {name} : List (BitVec 32) := [{}]",
             values.join(", ")
         );
         chunks.push(name);
@@ -1398,7 +1422,7 @@ fn write_linked_code(out: &mut String, base: u64, words: &[u32]) {
     let image = if chunks.is_empty() {
         "#[]".into()
     } else {
-        chunks.join(" ++ ")
+        format!("Array.mk ({})", chunks.join(" ++ "))
     };
     let _ = writeln!(
         out,

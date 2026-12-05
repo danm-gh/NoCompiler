@@ -52,6 +52,8 @@ pub struct Function<'a> {
     pub name: String,
     pub bytes: &'a [u8],
     pub relocs: Vec<elf::Reloc>,
+    section: usize,
+    start: u64,
 }
 
 /// The function `name` of `obj`: its symbol's range (the rest of the section when the
@@ -92,6 +94,8 @@ pub fn function<'a>(obj: &Object<'a>, name: &str) -> Result<Function<'a>, String
         name: name.to_owned(),
         bytes,
         relocs,
+        section,
+        start,
     })
 }
 
@@ -140,6 +144,44 @@ const R_RISCV_PCREL_LO12_I: u32 = 24;
 const R_RISCV_PCREL_LO12_S: u32 = 25;
 const R_RISCV_RELAX: u32 = 51;
 
+fn is_riscv_pcrel_lo(r: &elf::Reloc) -> bool {
+    matches!(r.ty, R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S)
+}
+
+/// LO12 names the address of the HI20 relocation in this section. Normalize
+/// that anchor to a function-relative offset so local names and section placement
+/// can change between the original and reassembled objects.
+fn riscv_pcrel_anchor(obj: &Object, f: &Function, r: &elf::Reloc) -> Result<u64, String> {
+    let anchor = &obj.symbols[r.symbol];
+    let error = |reason: &str| {
+        format!(
+            "{}+{:#x}: {} anchor `{}` (addend {}): {reason}",
+            f.name,
+            r.offset,
+            elf::reloc_name(EM_RISCV, r.ty),
+            anchor.name,
+            r.addend
+        )
+    };
+    if anchor.section != Some(f.section) {
+        return Err(error("does not refer to the function's section"));
+    }
+    let off = anchor
+        .value
+        .checked_add_signed(r.addend)
+        .and_then(|addr| addr.checked_sub(f.start))
+        .filter(|&off| off < f.bytes.len() as u64 && off % 4 == 0)
+        .ok_or_else(|| error("does not refer to an instruction in the function"))?;
+    let mut hi = f
+        .relocs
+        .iter()
+        .filter(|h| h.offset == off && h.ty != R_RISCV_RELAX);
+    if !matches!(hi.next(), Some(h) if h.ty == R_RISCV_PCREL_HI20) || hi.next().is_some() {
+        return Err(error("does not identify a unique PCREL_HI20 relocation"));
+    }
+    Ok(off)
+}
+
 /// RISC-V: llvm-objdump's `-M no-aliases` text; `call`/`tail` for an R_RISCV_CALL pair;
 /// `%pcrel_hi`/`%pcrel_lo` through a `.Lpcrel_<offset>` label at each `auipc`; the data
 /// sections of the referenced local symbols copied after the function. Each line ends in
@@ -182,7 +224,6 @@ fn riscv(obj: &Object, f: &Function) -> Result<String, String> {
     }
     let label = |t: u64| format!(".L{sym}_{t:x}");
     let mut data = BTreeSet::new();
-    let mut last_hi = None;
     let mut out = header(sym);
     let mut k = 0;
     while k < insns.len() {
@@ -212,15 +253,15 @@ fn riscv(obj: &Object, f: &Function) -> Result<String, String> {
                 continue;
             }
             Some(r) if r.ty == R_RISCV_PCREL_HI20 => {
-                let rd = ops.split(',').next().unwrap_or_default();
+                let Instr::Auipc(rd, _) = i else {
+                    return Err(format!("{sym}+{off:#x}: PCREL_HI20 without its auipc"));
+                };
                 out.push(format!(".Lpcrel_{off:x}:"));
                 out.push(line(format!("{rd}, %pcrel_hi({})", symbol_text(obj, r))));
-                last_hi = Some(off);
                 data.insert(r.symbol);
             }
-            Some(r) if matches!(r.ty, R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S) => {
-                let hi = last_hi
-                    .ok_or_else(|| format!("{sym}+{off:#x}: %pcrel_lo before any %pcrel_hi"))?;
+            Some(r) if is_riscv_pcrel_lo(r) => {
+                let hi = riscv_pcrel_anchor(obj, f, r)?;
                 let lo = format!("%pcrel_lo(.Lpcrel_{hi:x})");
                 let ops = match ops.rfind('(') {
                     // `rd, imm(rs1)`

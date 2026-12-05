@@ -169,6 +169,8 @@ pub struct FnExport {
     pub borrow_ids: Vec<u32>,
     /// The state type before each reached instruction (instruction index).
     pub snapshots: Vec<(usize, State)>,
+    /// Direct calls whose entry points were checked on a reachable path.
+    pub reachable_calls: BTreeSet<String>,
     /// θ per edge into an `inv`/`join` point: (source instruction or `usize::MAX` for the
     /// entry, target instruction, θ).
     pub thetas: Vec<(usize, usize, BTreeMap<Var, Lin>)>,
@@ -530,6 +532,7 @@ struct FnCheck<'a> {
     loops: Vec<Loop>,
     states: Vec<(usize, usize, String)>,
     snapshots: Vec<(usize, State)>,
+    reachable_calls: BTreeSet<String>,
     /// θ chosen on each edge into an annotated point: (source, target, θ); source
     /// `usize::MAX` = the function's entry.
     thetas: Vec<(usize, usize, BTreeMap<Var, Lin>)>,
@@ -594,6 +597,7 @@ impl<'a> FnCheck<'a> {
             loops: vec![],
             states: vec![],
             snapshots: vec![],
+            reachable_calls: BTreeSet::new(),
             thetas: vec![],
             insts: vec![],
             queries: vec![],
@@ -708,6 +712,7 @@ impl<'a> FnCheck<'a> {
                 .copied()
                 .collect(),
             snapshots: self.snapshots.clone(),
+            reachable_calls: self.reachable_calls.clone(),
             thetas: self.thetas.clone(),
             fresh: self.ck.names.len() as u32,
         }
@@ -973,14 +978,6 @@ impl<'a> FnCheck<'a> {
                     Target::Symbol(s) if *rd != ZERO && *rd != RA => {
                         return self.err(Rule::Profile, format!("call of '{s}' must link in ra"));
                     }
-                    Target::Symbol(s) if !self.ck.sigs.contains_key(s) => {
-                        return self.missing_signature(
-                            s,
-                            format!(
-                                "no signature for '{s}' (jump to an unknown label or function)"
-                            ),
-                        );
-                    }
                     _ => {}
                 },
                 Instr::CallPair {
@@ -988,12 +985,6 @@ impl<'a> FnCheck<'a> {
                     ..
                 } => {
                     return self.err(Rule::Profile, "call/tail of a local label");
-                }
-                Instr::CallPair {
-                    target: Target::Symbol(s),
-                    ..
-                } if !self.ck.sigs.contains_key(s) => {
-                    return self.missing_signature(s, format!("no signature for '{s}'"));
                 }
                 Instr::Branch {
                     target: Target::Symbol(s),
@@ -3131,6 +3122,7 @@ impl<'a> FnCheck<'a> {
         let Some(sg) = self.ck.sigs.get(f).cloned() else {
             return self.missing_signature(f, format!("no signature for '{f}'"));
         };
+        self.reachable_calls.insert(f.to_owned());
         let _ = link;
         self.apply_call(st, &sg, ix, None)
     }
@@ -3139,6 +3131,7 @@ impl<'a> FnCheck<'a> {
         let Some(sg) = self.ck.sigs.get(f).cloned() else {
             return self.missing_signature(f, format!("no signature for '{f}'"));
         };
+        self.reachable_calls.insert(f.to_owned());
         if st.depth != 0 {
             return self.err(
                 Rule::StackShape,

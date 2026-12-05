@@ -1,0 +1,46 @@
+# One row per entry of benchmarks/musl-trial/functions.txt (39 rows, 31 distinct, 29 in relibc).
+# row	symbol	bytes	result	image	sources	note
+# result: proved | proved-extra (needs `s + n < 2^64`, not counted as comparable) | open | unavailable
+# image:  archive:SYM  ld.lld -u SYM -e SYM abi-4.a (lazy member extraction)
+#         slice:SYM    ld.lld -u SYM -e SYM over the member objects defining SYM and its callees
+#         text:SYM     ld.lld -e SYM over .text.SYM alone (llvm-objcopy --only-section)
+# sources: annotated assembly, comma separated, relative to this directory
+labs	labs	16	proved	archive:labs	asm/labs.s	copied musl contract
+memcmp	memcmp	480	proved	archive:bcmp	asm/memcmp.s,asm/bcmp.s	16-byte spill frame; panic edge at +0x1a0 refuted by certificate
+bcmp	bcmp	8	proved	archive:bcmp	asm/memcmp.s,asm/bcmp.s	tail call into the actual memcmp
+memrchr	memrchr	372	proved	slice:memrchr	asm/memrchr.s	relibc loop invariants, constant boundaries labeled
+memchr	memchr	388	proved-extra	slice:memchr	asm/memchr-strict.s	musl contract alone admits s+n = 2^64: word loop reads address 0 (open/memchr-musl.s)
+strnlen	strnlen	60	open	-	open/strnlen.s	Rust unwrap_failed on s = 0; musl contract admits it
+strncmp	strncmp	52	proved	slice:strncmp	asm/strncmp.s	new loop invariant
+swab	swab	60	proved	slice:swab	asm/swab.s	loop invariant including odd length
+bzero	bzero	16	proved	slice:bzero	asm/memset.s,asm/bzero.s	linked with the actual memset
+memset	memset	28	proved	slice:memset	asm/memset.s	new loop invariant
+memcpy	memcpy	36	proved	slice:memcpy	asm/memcpy.s	new loop invariant
+memccpy	memccpy	476	proved-extra	slice:memccpy	asm/memccpy-strict.s	inlines the memchr word loop (open/memccpy-musl.s); closed over the actual memcpy
+memmove	memmove	88	proved	slice:memmove	asm/memmove.s	forward/backward loop invariants
+strlen	strlen	48	open	-	open/strlen.s	a finite byte borrow does not specify a NUL inside its bound
+malloc	malloc	96	open	-	-	R_RISCV_TLS_GOT_HI20 relocation unsupported
+free	free	8	open	-	-	no musl annotation; tail-calls the allocator
+fwrite	fwrite	804	open	-	-	R_RISCV_GOT_HI20 relocation unsupported
+memchr-ic	memchr	388	proved-extra	slice:memchr	asm/memchr-strict.s	same relibc code as memchr
+memccpy-ic	memccpy	476	proved-extra	slice:memccpy	asm/memccpy-strict.s	same relibc code as memccpy
+strlen-ic	strlen	48	open	-	open/strlen.s	same relibc code as strlen
+wmemcpy	wmemcpy	12	proved	slice:wmemcpy	asm/memcpy-unsigned.s,asm/wmemcpy.s	callee memcpy proved with an unsigned word count
+wmemset	wmemset	32	proved	slice:wmemset	asm/wmemset.s	new loop invariant
+wmemcmp	wmemcmp	48	proved	archive:wmemcmp	asm/wmemcmp.s	copied musl contract and invariant
+wmemchr	wmemchr	32	proved	archive:wmemchr	asm/wmemchr.s	copied musl contract and invariant
+stpncpy	stpncpy	44	proved	slice:stpncpy	asm/memset.s,asm/stpncpy.s	loop invariant and call join; actual memset
+strncpy	strncpy	80	proved	slice:strncpy	asm/memset.s,asm/strncpy.s	loop invariant and call join; actual memset
+strncmp-x	strncmp	52	proved	slice:strncmp	asm/strncmp.s	same relibc code as strncmp
+memcpy-x	memcpy	36	proved	slice:memcpy	asm/memcpy.s	same relibc code as memcpy
+memchr-x	memchr	388	proved-extra	slice:memchr	asm/memchr-strict.s	same relibc code as memchr
+memccpy-x	memccpy	476	proved-extra	slice:memccpy	asm/memccpy-strict.s	same relibc code as memccpy
+stpncpy-x	stpncpy	44	proved	slice:stpncpy	asm/memset.s,asm/stpncpy.s	same relibc code as stpncpy
+_Exit	_Exit	8	open	-	-	tail-calls _exit; redox_rt proc-manager ecall loop and panic paths
+__towrite	-	-	unavailable	-	-	musl-internal helper, no relibc symbol
+__fwritex	-	-	unavailable	-	-	musl-internal helper, no relibc symbol
+bsearch	bsearch	176	open	-	open/bsearch.s	callback needs an independently verified contract
+ffsl	ffsl	52	proved	slice:ffsl	asm/ffsl.s	labels split at constant entries
+div	div	84	open	-	open/div.s	reaches Rust divide-by-zero and overflow panics on inputs musl admits
+a64l	a64l	532	proved	text:a64l	asm/a64l.s	copied musl contract; .text.a64l only (the object's init_array needs the runtime)
+l64a	l64a	296	open	-	open/l64a.s	relibc uses a different static buffer than musl's contract

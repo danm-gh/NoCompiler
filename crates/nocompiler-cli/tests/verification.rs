@@ -409,6 +409,29 @@ fn safety_evidence<'a>(
 }
 
 #[test]
+fn rv64_safety_proof_excludes_a_call_without_a_contract() {
+    let Some(oracle) = SafetyOracle::new("riscv64", "Typed") else {
+        return;
+    };
+    let source = "#: partial fn f [x] in a0: int(x) stack 0\n\
+        .text\n.globl f\n.type f,@function\nf:\n\
+        beq a0, a0, .Lreturn\ncall panic_without_contract\n\
+        .Lreturn:\nret\n.size f, .-f\n\
+        .section .text.panic,\"ax\"\npanic_without_contract:\nret\n";
+    oracle.link(source);
+    for certs in [false, true] {
+        let report = oracle.prove(certs, 0);
+        let evidence = safety_evidence(&report, "f", "partial", "meets_f", "MeetsP code");
+        assert_eq!(evidence["assumes"], serde_json::json!([]));
+    }
+
+    oracle.link(&source.replace("beq a0, a0", "bne a0, a0"));
+    let report = oracle.prove(false, 1);
+    assert_eq!(report["functions"][0]["status"], "rejected");
+    assert!(report["functions"][0]["evidence"].is_null());
+}
+
+#[test]
 fn safety_oracles_rv64() {
     let Some(oracle) = SafetyOracle::new("riscv64", "Typed") else {
         return;

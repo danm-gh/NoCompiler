@@ -240,12 +240,22 @@ theorem decide2_sound {ι : Val} {m : CertMode} {hs : List Constr} {ψ : Constr}
     (h : decide2 m hs ψ = true) (hh : ∀ p ∈ hs, p.holds ι) : ψ.holds ι := by
   unfold decide2 at h
   rcases Bool.or_eq_true _ _ ▸ h with h | h
-  · exact decideQ_sound h fun p hp => hh p (List.mem_filter.1 hp).1
+  · rcases Bool.or_eq_true _ _ ▸ h with h | h
+    · have hm := Bool.and_eq_true_iff.mp h
+      exact decideQ_sound hm.2 fun p hp => by
+        obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp
+        exact (q.reduceDivisibility_holds ι).2 (hh q (List.mem_filter.1 hq).1)
+    · exact decideQ_sound h fun p hp => hh p (List.mem_filter.1 hp).1
   · exact decideQ_sound h hh
 
 theorem entQ'_sound {ι : Val} {S : STy} {ψ : Constr} (h : S.entQ' ψ = true)
     (hh' : ∀ p ∈ S.hyps, p.holds ι) : ψ.holds ι := by
-  have hh : ∀ p ∈ relevant S.hyps ψ, p.holds ι := fun p hp => hh' p (List.mem_filter.1 hp).1
+  have hh : ∀ p ∈ S.queryHyps ψ, p.holds ι := by
+    intro p hp
+    unfold queryHyps at hp
+    split at hp
+    · exact hh' p hp
+    · exact hh' p (List.mem_filter.1 hp).1
   unfold entQ' at h
   split at h
   · rfl

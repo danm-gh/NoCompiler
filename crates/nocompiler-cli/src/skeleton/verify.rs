@@ -4,8 +4,8 @@
 //! 1. `text-skeleton`: the file is the skeleton plus comment and annotation lines (lines
 //!    starting with `#`), or exactly `annotate(skeleton, SPEC)` with `--ann SPEC`;
 //! 2. `text-bytes`: clang assembles it to the object's bytes for the function;
-//! 3. `text-reloc`: with the same relocations (offset, type, symbol and addend; a RISC-V
-//!    `%pcrel_lo` names its `auipc`, so its symbol is not compared), and `text-data`: every
+//! 3. `text-reloc`: with the same relocations (offset, type, symbol and addend; compare a
+//!    RISC-V `%pcrel_lo` by its resolved HI20 anchor), and `text-data`: every
 //!    data section it defines has the object's type, size and bytes;
 //! 4. `text-encoding`: every `<offset>: <word>` comment is the object's word there.
 
@@ -76,18 +76,20 @@ pub fn assemble(file: &Path, out: &Path, isa: Isa) -> Result<Result<(), String>,
     })
 }
 
-/// (offset, type, symbol) of each relocation, the way the two objects are compared.
-fn reloc_keys(obj: &elf::Object, f: &super::Function) -> Vec<(u64, u32, String)> {
+type RelocKey = (u64, u32, String);
+
+/// Compare local LO12 anchors by position, independent of their symbol names.
+fn reloc_keys(obj: &elf::Object, f: &super::Function) -> Result<Vec<RelocKey>, String> {
     f.relocs
         .iter()
         .map(|r| {
-            let lo12 = obj.machine == elf::EM_RISCV && matches!(r.ty, 24 | 25);
-            let name = if lo12 {
-                "(auipc)".to_owned()
+            let name = if obj.machine == elf::EM_RISCV && super::is_riscv_pcrel_lo(r) {
+                let anchor = super::riscv_pcrel_anchor(obj, f, r)?;
+                format!("(PCREL_HI20 at function+{anchor:#x})")
             } else {
                 super::symbol_text(obj, r)
             };
-            (r.offset, r.ty, name)
+            Ok((r.offset, r.ty, name))
         })
         .collect()
 }
@@ -235,14 +237,21 @@ pub fn verify(
             ));
         }
         // 3. relocations and data
-        let (a, b) = (reloc_keys(&re, &g), reloc_keys(obj, &f));
+        let b = reloc_keys(obj, &f)?;
+        let a = match reloc_keys(&re, &g) {
+            Ok(a) => a,
+            Err(e) => {
+                found.push(finding(0, "text-reloc", format!("the assembled file: {e}")));
+                return Ok(());
+            }
+        };
         if a != b {
             let k = a
                 .iter()
                 .zip(&b)
                 .position(|(x, y)| x != y)
                 .unwrap_or(a.len().min(b.len()));
-            let show = |o: &elf::Object, r: Option<&(u64, u32, String)>| {
+            let show = |o: &elf::Object, r: Option<&RelocKey>| {
                 r.map_or("none".into(), |(off, ty, s)| {
                     format!("{off:#x} {} {s}", elf::reloc_name(o.machine, *ty))
                 })

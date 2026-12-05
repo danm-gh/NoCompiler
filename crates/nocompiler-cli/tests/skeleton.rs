@@ -443,6 +443,93 @@ fn negatives(isa: &str, edit_from: &str, edit_to: &str, call: &str) {
 }
 
 #[test]
+fn riscv64_pcrel_relocations_keep_their_own_high_anchor() {
+    if !have_clang() {
+        eprintln!("SKIPPED: no clang");
+        return;
+    }
+    let c = Case {
+        dir: std::env::temp_dir().join(format!("nocompiler-pcrel-{}", std::process::id())),
+        comment: "#",
+    };
+    std::fs::create_dir_all(&c.dir).unwrap();
+    let source = c.path("f.s");
+    // The first load uses the first AUIPC despite the intervening AUIPC.
+    // The original function begins four bytes into its section.
+    let input = r#"
+.text
+.Lbase:
+nop
+.globl f
+.type f,@function
+f:
+.Lfirst:
+    auipc a0, %pcrel_hi(data + 8)
+.Lsecond:
+    auipc a1, %pcrel_hi(data)
+    .reloc ., R_RISCV_PCREL_LO12_I, .Lbase+4
+    ld a0, 0(a0)
+    sd a0, %pcrel_lo(.Lsecond)(a1)
+    ret
+.size f, .-f
+.section .data,"aw",@progbits
+.p2align 3
+.globl data
+data:
+    .quad 1, 2
+"#;
+    let build = |input: &str| {
+        std::fs::write(&source, input).unwrap();
+        let built = Command::new("clang")
+            .args([
+                "--target=riscv64-linux-musl",
+                "-march=rv64im",
+                "-mno-relax",
+                "-c",
+                &source,
+                "-o",
+                &c.obj(),
+            ])
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "{}", text(&built));
+    };
+    build(input);
+
+    let skel = skeleton(&c);
+    assert!(skel.contains("%pcrel_lo(.Lpcrel_0)(a0)"));
+    assert!(skel.contains("%pcrel_lo(.Lpcrel_4)(a1)"));
+    let verified = c.verify("correct.s", &skel, &[]);
+    assert_eq!(verified.status.code(), Some(0), "{}", text(&verified));
+
+    // The placeholder instruction bytes stay identical after this edit.
+    // The relocation check must independently diagnose the wrong anchor.
+    let wrong = skel.replace("%pcrel_lo(.Lpcrel_0)(a0)", "%pcrel_lo(.Lpcrel_4)(a0)");
+    let checked = c.verify("wrong.s", &wrong, &[]);
+    assert_eq!(checked.status.code(), Some(1), "{}", text(&checked));
+    let findings = text(&checked);
+    assert!(!findings.contains("[text-bytes]"), "{findings}");
+    assert!(
+        findings.lines().any(|l| l.contains("[text-reloc]")
+            && l.contains("function+0x4")
+            && l.contains("function+0x0")),
+        "{findings}"
+    );
+    for (anchor, reason) in [
+        ("data", "does not refer to the function's section"),
+        (
+            ".Lbase+12",
+            "does not identify a unique PCREL_HI20 relocation",
+        ),
+    ] {
+        build(&input.replace(".Lbase+4", anchor));
+        let out = nc(&["safe", "skeleton", &c.obj(), "--function", "f"]);
+        assert_eq!(out.status.code(), Some(3), "{}", text(&out));
+        assert!(text(&out).contains(reason), "{}", text(&out));
+    }
+}
+
+#[test]
 fn riscv64_negatives() {
     negatives("riscv64", "addi\t", "xori\t", "call\thelper");
 }

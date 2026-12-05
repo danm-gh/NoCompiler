@@ -45,3 +45,36 @@ fn declarations_must_match_and_exist() {
             .any(|(_, e)| e.msg.contains("defined in none"))
     );
 }
+
+#[test]
+fn only_reachable_calls_require_a_contract() {
+    use nocompiler_typed::{asm, check, export};
+
+    let source = "#: fn f [x] in a0: int(x) where x = 0 stack 0
+f:
+    beq a0, zero, .Lreturn
+    call missing
+.Lreturn:
+    ret
+";
+    let prog = asm::parse(source).unwrap();
+    let (checker, report) = check::check_program_opts(&prog, Options::default());
+    assert!(report.ok(), "{:?}", report.funcs[0].error);
+    assert_eq!(export::callees_in(&prog, "f"), vec!["missing"]);
+    assert!(export::checked_callees_in(&prog, &report, "f").is_empty());
+    assert!(export::closed(&prog, &report));
+    assert_eq!(
+        export::externals(&prog, &checker, &report, &Default::default()),
+        Some(vec![])
+    );
+    assert!(link(&[f("f.s", source)], Options::default()).ok());
+
+    let reachable = source.replace("where x = 0 ", "");
+    let report = link(&[f("f.s", &reachable)], Options::default());
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|(_, e)| e.rule == Rule::CallSig && e.callee.as_deref() == Some("missing"))
+    );
+}
