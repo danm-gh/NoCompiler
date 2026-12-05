@@ -69,6 +69,8 @@ import NoCompiler.Rel.LinkedData
 import NoCompiler.Rel.Runtime.Memcpy
 import NoCompiler.Rel.ImageStep
 import NoCompiler.Rel.RV64Mixed
+import NoCompiler.Rel.RV64MixedProcess
+import NoCompiler.Rel.RV64MixedRelocate
 import NoCompiler.A64.Rel.CallEntry
 import NoCompiler.Rel.RegionSlice
 import NoCompiler.A64.Rel.FactTransfer

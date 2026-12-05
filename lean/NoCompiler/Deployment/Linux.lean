@@ -259,15 +259,15 @@ private theorem stackNotExecutable {policy : Policy} {elf : Elf} {input : Input}
     (lo : layout.stackLo ≤ a.toNat) (hi : a.toNat < layout.stackHi) :
     pageExec elf layout a = false := by
   have noElf : elf.executable a = false := by
-    cases h : elf.executable a with
-    | false => rfl
-    | true =>
-      simp only [Elf.executable, List.any_eq_true, Bool.and_eq_true] at h
-      obtain ⟨seg, member, _, mapped⟩ := h
-      have disjoint := legal.disjoint seg member
+    unfold Elf.executable
+    have missing : elf.segmentAt a = none := by
+      apply List.find?_eq_none.mpr
+      intro seg member mapped
+      have disjoint := legal.disjoint seg (List.mem_reverse.mp member)
       have inside := of_decide_eq_true mapped
       change seg.pageStart elf.page ≤ a.toNat ∧ a.toNat < seg.pageEnd elf.page at inside
       omega
+    simp [missing]
   have noExtra : layout.mappingAt a = none := by
     apply List.find?_eq_none.mpr
     intro m member occupies
@@ -355,10 +355,10 @@ private theorem noSegmentByte {policy : Policy} {elf : Elf} {input : Input} {lay
     {a : Word} (lo : layout.stackLo ≤ a.toNat) (hi : a.toNat < layout.stackHi) :
     elf.byte a = none := by
   unfold Elf.byte
-  have none : elf.segments.find? (fun seg => seg.pagesContain elf.page a.toNat) = none := by
+  have none : elf.segmentAt a = none := by
     apply List.find?_eq_none.mpr
     intro seg member
-    have bound := legal.disjoint seg member
+    have bound := legal.disjoint seg (List.mem_reverse.mp member)
     unfold Segment.pagesContain
     intro h
     have occupied := of_decide_eq_true h
@@ -470,10 +470,10 @@ theorem mappedByte {policy : Policy} {elf : Elf} {input : Input} {layout : Layou
   have noStack : stackContains layout a = false := by
     apply decide_eq_false (p := layout.stackLo ≤ a.toNat ∧ a.toNat < layout.stackHi)
     omega
-  have noElf : elf.segments.find? (fun seg => seg.pagesContain elf.page a.toNat) = none := by
+  have noElf : elf.segmentAt a = none := by
     apply List.find?_eq_none.mpr
     intro seg segMember mapped
-    have sep := of_decide_eq_true (List.all_eq_true.mp checked.2 seg segMember)
+    have sep := of_decide_eq_true (List.all_eq_true.mp checked.2 seg (List.mem_reverse.mp segMember))
     have hit := of_decide_eq_true mapped
     change seg.pageStart elf.page ≤ a.toNat ∧ a.toNat < seg.pageEnd elf.page at hit
     omega

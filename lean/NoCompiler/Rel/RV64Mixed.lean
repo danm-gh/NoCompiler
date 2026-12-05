@@ -1,11 +1,15 @@
 import NoCompiler.Rel.CallProof
 
 /-! An opt-in RV64 execution model for mixed-width integer instructions and
-double-register loads/stores. The existing typed checker uses the base model. -/
+floating-point memory operations and bit transfers. The existing typed checker uses the base model. -/
 namespace NoCompiler.Rel.RV64Mixed
 
 inductive Operation where
   | integer (instr : Instr)
+  | flw (fd rs1 : Reg) (off : BitVec 12)
+  | fsw (rs1 fs2 : Reg) (off : BitVec 12)
+  | fmvToFp (isDouble : Bool) (fd rs1 : Reg)
+  | fmvFromFp (isDouble : Bool) (rd fs1 : Reg)
   | fld (fd rs1 : Reg) (off : BitVec 12)
   | fsd (rs1 fs2 : Reg) (off : BitVec 12)
   deriving DecidableEq, Repr
@@ -35,6 +39,10 @@ private def decodeCompressed (w : Nat) : Option Operation := do
   let loadStack : BitVec 12 := BitVec.ofNat 12 (field w 2 3 * 64 + bit * 32 + field w 5 2 * 8)
   let storeStack : BitVec 12 := BitVec.ofNat 12 (field w 7 3 * 64 + field w 10 3 * 8)
   match w % 4, f with
+  | 0, 0 =>
+    let off := field w 7 4 * 64 + field w 11 2 * 16 + field w 5 1 * 8 + field w 6 1 * 4
+    if off = 0 then none
+    else some (.integer (.iop .addi (shortReg w 2) Reg.sp (BitVec.ofNat 12 off)))
   | 0, 1 => some (.fld (shortReg w 2) (shortReg w 7) wideOff)
   | 0, 3 => some (.integer (.load .ld (shortReg w 2) (shortReg w 7) wideOff))
   | 0, 5 => some (.fsd (shortReg w 7) (shortReg w 2) wideOff)
@@ -70,6 +78,7 @@ private def decodeCompressed (w : Nat) : Option Operation := do
     let off : BitVec 9 := BitVec.ofNat 9 (bit * 256 + field w 5 2 * 64 +
       field w 2 1 * 32 + field w 10 2 * 8 + field w 3 2 * 2)
     some (.integer (.branch (if f = 6 then .beq else .bne) (shortReg w 7) 0 (off.signExtend 13)))
+  | 2, 0 => some (.integer (.shift .slli rd rd (imm6.setWidth 6)))
   | 2, 1 => some (.fld rd Reg.sp loadStack)
   | 2, 3 => if rd = 0 then none else some (.integer (.load .ld rd Reg.sp loadStack))
   | 2, 4 =>
@@ -82,12 +91,26 @@ private def decodeCompressed (w : Nat) : Option Operation := do
 
 def decodeOrdinary (word : BitVec 32) : Option Operation :=
   let w := word.toNat
-  if field w 12 3 = 3 && w % 128 = 7 then
-    some (.fld (regField w 7) (regField w 15) (BitVec.ofNat 12 (field w 20 12)))
-  else if field w 12 3 = 3 && w % 128 = 39 then
-    some (.fsd (regField w 15) (regField w 20)
-      (BitVec.ofNat 12 (field w 25 7 * 32 + field w 7 5)))
-  else (NoCompiler.decode word).map .integer
+  let funct3 := field w 12 3
+  let rd := regField w 7
+  let rs1 := regField w 15
+  let rs2 := regField w 20
+  let loadOff := BitVec.ofNat 12 (field w 20 12)
+  let storeOff := BitVec.ofNat 12 (field w 25 7 * 32 + field w 7 5)
+  match w % 128, funct3 with
+  | 7, 2 => some (.flw rd rs1 loadOff)
+  | 7, 3 => some (.fld rd rs1 loadOff)
+  | 39, 2 => some (.fsw rs1 rs2 storeOff)
+  | 39, 3 => some (.fsd rs1 rs2 storeOff)
+  | 83, 0 =>
+    if rs2 != 0 then none else
+    match field w 25 7 with
+    | 112 => some (.fmvFromFp false rd rs1)
+    | 113 => some (.fmvFromFp true rd rs1)
+    | 120 => some (.fmvToFp false rd rs1)
+    | 121 => some (.fmvToFp true rd rs1)
+    | _ => none
+  | _, _ => (NoCompiler.decode word).map .integer
 
 /-- A file-backed contiguous executable range; byte bounds are checked before decoding. -/
 structure Image where
@@ -162,6 +185,9 @@ theorem ordinaryAgrees {s t : NoCompiler.State} {i : Instr}
 def Allowed (P : Perm) (op : Operation) (s : State) : Prop :=
   match op with
   | .integer i => InstrOk P i s.integer
+  | .flw _ rs1 off => P.canRead (ea s.integer rs1 off) 4
+  | .fsw rs1 _ off => P.canWrite (ea s.integer rs1 off) 4
+  | .fmvToFp .. | .fmvFromFp .. => True
   | .fld _ rs1 off => P.canRead (ea s.integer rs1 off) 8
   | .fsd rs1 _ off => P.canWrite (ea s.integer rs1 off) 8
 
@@ -169,13 +195,35 @@ theorem Allowed.mono {P Q : Perm} (h : P.le Q) {op : Operation} {s : State}
     (allowed : Allowed P op s) : Allowed Q op s := by
   cases op with
   | integer i => exact InstrOk.mono h allowed
-  | fld => exact Perm.canRead_mono h allowed
-  | fsd => exact Perm.canWrite_mono h allowed
+  | flw | fld => exact Perm.canRead_mono h allowed
+  | fsw | fsd => exact Perm.canWrite_mono h allowed
+  | fmvToFp | fmvFromFp => trivial
+
+/-- A narrow value occupies the low word of an RV64D floating-point register. -/
+def nanBox32 (value : BitVec 32) : Word := 0xffffffff00000000 ||| value.zeroExtend 64
 
 def exec (width : Width) (op : Operation) (s : State) : Option State :=
   let pc := s.integer.pc + width.bytes
   match op with
   | .integer i => (execInteger width i s.integer).map fun t => {s with integer := t}
+  | .flw rd rs1 off =>
+    let a := ea s.integer rs1 off
+    if aligned a 4 then
+      let value := nanBox32 ((read32 s.integer.mem a).setWidth 32)
+      some ⟨s.integer.setPc pc, NoCompiler.State.upd s.fp rd value⟩
+    else none
+  | .fsw rs1 rs2 off =>
+    let a := ea s.integer rs1 off
+    if aligned a 4 then
+      some {s with integer := (s.integer.setMem (writeLE s.integer.mem a (s.fp rs2).toNat 4)).setPc pc}
+    else none
+  | .fmvToFp d rd rs1 =>
+    let value := s.integer.reg rs1
+    let value := if d then value else nanBox32 (value.setWidth 32)
+    some ⟨s.integer.setPc pc, NoCompiler.State.upd s.fp rd value⟩
+  | .fmvFromFp d rd rs1 =>
+    let value := if d then s.fp rs1 else sext32 (s.fp rs1)
+    some {s with integer := (s.integer.setReg rd value).setPc pc}
   | .fld rd rs1 off =>
     let a := ea s.integer rs1 off
     if aligned a 8 then some ⟨s.integer.setPc pc, NoCompiler.State.upd s.fp rd (read64 s.integer.mem a)⟩ else none

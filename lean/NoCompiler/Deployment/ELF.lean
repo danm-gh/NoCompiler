@@ -49,10 +49,18 @@ private def Segment.supported (seg : Segment) (page : PageRules) (bytes : ByteAr
     page.size ≤ seg.address ∧ seg.address % page.size = seg.fileOffset % page.size ∧ seg.flags < 8) &&
     seg.readable && (seg.fileSize == seg.memorySize || seg.writable) && !(seg.writable && seg.executable)
 
-private def sortedDisjoint (page : PageRules) (segments : List Segment) : Bool :=
+/-- Permit disjoint LOAD payloads sharing one boundary page when both are
+ordinary file mappings of that same page. Later mappings set its permissions
+(Linux v6.12 binfmt_elf uses MAP_FIXED after the first PT_LOAD). -/
+private def sortedLoads (page : PageRules) (segments : List Segment) : Bool :=
   match segments with
   | [] | [_] => true
-  | a :: b :: rest => decide (a.pageEnd page ≤ b.pageStart page) && sortedDisjoint page (b :: rest)
+  | a :: b :: rest =>
+    (decide (a.pageEnd page ≤ b.pageStart page) ||
+      (decide (a.endAddress ≤ b.address) &&
+        a.fileSize == a.memorySize && b.fileSize == b.memorySize &&
+        a.address + b.fileOffset == b.address + a.fileOffset)) &&
+    sortedLoads page (b :: rest)
 
 structure Elf where
   bytes : ByteArray
@@ -63,22 +71,26 @@ structure Elf where
   phnum : Word
   segments : List Segment
 
+/-- Linux applies later PT_LOAD page mappings after earlier ones. -/
+def Elf.segmentAt (elf : Elf) (addr : Word) : Option Segment :=
+  elf.segments.reverse.find? (fun s => s.pagesContain elf.page addr.toNat)
+
 def Elf.readable (elf : Elf) (addr : Word) : Bool :=
-  elf.segments.any fun s => s.readable && s.pagesContain elf.page addr.toNat
+  (elf.segmentAt addr).any Segment.readable
 
 def Elf.writable (elf : Elf) (addr : Word) : Bool :=
-  elf.segments.any fun s => s.writable && s.pagesContain elf.page addr.toNat
+  (elf.segmentAt addr).any Segment.writable
 
 def Elf.executable (elf : Elf) (addr : Word) : Bool :=
-  elf.segments.any fun s => s.executable && s.pagesContain elf.page addr.toNat
+  (elf.segmentAt addr).any Segment.executable
 
-/-- Bytes of supported page-disjoint LOAD mappings. A file mapping
+/-- Bytes of supported LOAD mappings. A file mapping
 includes its leading page bytes and, without BSS, its trailing file page.
 A writable file mapping with BSS has its final page zeroed from p_filesz.
 For p_filesz = 0, Linux v6.12 elf_load instead maps anonymous pages
 starting at ELF_PAGESTART(addr), including the bytes before p_vaddr. -/
 def Elf.byte (elf : Elf) (addr : Word) : Option Byte :=
-  match elf.segments.find? (fun s => s.pagesContain elf.page addr.toNat) with
+  match elf.segmentAt addr with
   | none => none
   | some s =>
     let lead := s.address % elf.page.size
@@ -101,6 +113,11 @@ private def programHeaders (bytes : ByteArray) (page : PageRules) (offset : Nat)
       let validAlign := align ≤ 1 ||
         (align &&& (align-1) == 0 && s.address % align == s.fileOffset % align)
       if s.supported page bytes && validAlign then some (s :: tail) else none
+    -- The kernel does not source initial mappings from these metadata headers.
+    -- Their bytes are still visible in the mapped program headers to libc.
+    | 7 | 0x6474e550 | 0x6474e552 =>
+      if field 8 8 + field 32 8 ≤ bytes.size ∧ field 32 8 ≤ field 40 8
+      then some tail else none
     | 0x6474e551 => if field 4 4 == 6 then some tail else none -- PT_GNU_STACK (RW)
     | _ => none
 
@@ -115,7 +132,7 @@ private def phdrDeclarationOk (bytes : ByteArray) (offset count address : Nat) :
     field 8 == offset && field 16 == address && field 32 == count*56 && field 40 == count*56
   | _ => false
 
-/-- Static little-endian ET_EXEC, with page-disjoint LOAD segments. The
+/-- Static little-endian ET_EXEC with sorted, nonoverlapping LOAD payloads. The
 caller identifies the machine, using the ELF machine number. -/
 def parseElfWith (page : PageRules) (machine : Nat) (bytes : ByteArray) : Option Elf := do
   let field := readBytesLE bytes
@@ -128,8 +145,9 @@ def parseElfWith (page : PageRules) (machine : Nat) (bytes : ByteArray) : Option
       field 52 2 == 64 && field 54 2 == 56) then none
   else
     let segments ← programHeaders bytes page offset count
-    if entry % 4 == 0 && sortedDisjoint page segments &&
-        segments.any (fun s => s.executable && s.fileContainsRange entry 4) then
+    let entryMapped := segments.reverse.find? (fun s => s.pagesContain page entry)
+    if entry % 4 == 0 && sortedLoads page segments &&
+        entryMapped.any (fun s => s.executable && s.fileContainsRange entry 4) then
       match segments.filter (fun s =>
           decide (s.fileOffset ≤ offset ∧ offset < s.fileOffset+s.fileSize)) with
       | [s] =>
