@@ -3,7 +3,7 @@ import NoCompiler.Typed.BytesMul
 
 /-
 The byte-content tracker: functional correctness of copy and fill loops on top of the type
-check (examples: benchmarks/lean/Examples/Musl/README.md).
+check (examples: benchmarks/memory-safety/musl-rv64/lean/Examples/Musl/README.md).
 
 The type check already proves addresses in range, `d`/`s` disjoint, `n` in range, each cursor's
 distance from `d`, `a0 = d` on exit and the frame. The tracker proves only which byte ends up

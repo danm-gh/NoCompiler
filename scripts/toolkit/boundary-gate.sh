@@ -6,7 +6,7 @@
 #
 #   fixtures/build          the local corpus, four C files at two levels
 #   fixtures/build/decbench the DecBench corpus, real projects at three levels,
-#                           built by benchmarks/toolkit/decbench-fixtures.sh
+#                           built by benchmarks/reverse-engineering/toolkit/decbench-fixtures.sh
 #
 # The method, which is the part worth arguing about:
 #
@@ -230,7 +230,7 @@ fi
 if [ ! -s "$rows" ]; then
   echo "no corpus with DWARF ground truth found." >&2
   echo "  local:    scripts/toolkit/build-fixtures.sh" >&2
-  echo "  DecBench: benchmarks/toolkit/decbench-fixtures.sh" >&2
+  echo "  DecBench: benchmarks/reverse-engineering/toolkit/decbench-fixtures.sh" >&2
   echo "Skipped." >&2
   exit 0
 fi

@@ -1,7 +1,7 @@
 # relibc on RV64: musl-contract cohort
 
 This cohort checks the memory-safety contracts of the musl RV64 trial
-(`benchmarks/musl-trial/functions.txt`) against Redox's Rust libc. The relibc build is
+(`benchmarks/memory-safety/musl-rv64/functions.txt`) against Redox's Rust libc. The relibc build is
 pinned: commit `bae93cff6667bd74c25ff875c3e5aee815acf613`, Rust `nightly-2026-05-24`, target
 `riscv64gc-unknown-redox`, release, `-C target-feature=-c,-zca`. Each proof is a closed Lean
 theorem `prog_meets` over the actual linked code words. The annotations state the function

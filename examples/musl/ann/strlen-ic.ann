@@ -1,6 +1,6 @@
-# musl 1.2.5 src/string/strlen.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/musl-trial/build.sh
+# musl 1.2.5 src/string/strlen.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/memory-safety/musl-rv64/build.sh
 # with -mllvm -riscv-disable-using-constant-pool-for-large-ints (constants inline, no static data).
-# Instructions as compiled, unchanged (benchmarks/musl-trial/verify.sh checks the bytes).
+# Instructions as compiled, unchanged (benchmarks/memory-safety/musl-rv64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed before compiling this variant): not expressible
 # Expected now (after reading the compiled code): not expressible, as predicted. The closest signature borrows s |-> bytes[n] ro, but nothing ties n to where the NUL is: the byte loop 0x14 and the word loop 0x64 stop on memory contents, so no invariant bounds the address and no decreases clause is provable. The word loop also reads whole aligned words past the NUL.

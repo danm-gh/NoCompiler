@@ -1,5 +1,5 @@
-# musl 1.2.5 src/stdlib/bsearch.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/musl-trial/build.sh.
-# Instructions as compiled, unchanged (benchmarks/musl-trial/verify.sh checks the bytes).
+# musl 1.2.5 src/stdlib/bsearch.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/memory-safety/musl-rv64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/memory-safety/musl-rv64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (batch 3, fixed before compiling): reject profile
 # Expected now (after reading the compiled code): reject: cmp is called through a register (jalr ra, 0(s0) at 0x68), outside S1. The signature is also only approximate: the array is nel*width bytes, not a linear length.

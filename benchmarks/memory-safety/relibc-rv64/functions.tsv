@@ -1,4 +1,4 @@
-# One row per entry of benchmarks/musl-trial/functions.txt (39 rows, 31 distinct, 29 in relibc).
+# One row per entry of benchmarks/memory-safety/musl-rv64/functions.txt (39 rows, 31 distinct, 29 in relibc).
 # row	symbol	bytes	result	image	sources	note
 # result: proved | proved-extra (needs `s + n < 2^64`, not counted as comparable) | open | unavailable
 # image:  archive:SYM  ld.lld -u SYM -e SYM abi-4.a (lazy member extraction)

@@ -133,7 +133,7 @@ has 'write_first: checked' && has 'read_word: checked'
 
 echo "== checker retry dies after the first attempt writes a ledger"
 out=$tmp/retry
-cast_args=(--manifest-path "$root/benchmarks/rust/probes/Cargo.toml" --bin rust100_probe
+cast_args=(--manifest-path "$root/benchmarks/memory-safety/rust-crates/probes/Cargo.toml" --bin rust100_probe
     --function rust100_probe::cast_u32 --locked --llvm-hints -o "$out")
 expect 0 "$nc" compile "${cast_args[@]}"
 before=$(readlink "$out/current")

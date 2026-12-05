@@ -233,7 +233,7 @@ func main() {
 }
 EOF
   # `GOARCH=arm64` rather than the host's, for the same reason the C fixtures
-  # take a cross compiler: the recall floors in `benchmarks/toolkit/bench-budget.json`
+  # take a cross compiler: the recall floors in `benchmarks/reverse-engineering/toolkit/bench-budget.json`
   # count functions in a particular binary, and a Go runtime compiled for
   # another architecture is a different binary with a different count. Go
   # cross-compiles without a toolchain, and nothing here needs cgo.
@@ -879,7 +879,7 @@ fi
 # with its own cache outside the checkout, and the G4 boundary gate uses it when
 # it is there and the local fixtures when it is not:
 #
-#   benchmarks/toolkit/decbench-fixtures.sh zlib bzip2 gzip   # or --all, or --list
+#   benchmarks/reverse-engineering/toolkit/decbench-fixtures.sh zlib bzip2 gzip   # or --all, or --list
 #   scripts/toolkit/boundary-gate.sh                       # G4, both corpora
 #
-# See docs/toolkit/results.md.
+# See benchmarks/reverse-engineering/toolkit/results.md.

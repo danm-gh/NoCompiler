@@ -6,7 +6,7 @@
 //! made readable without installing anything.
 //!
 //! It belongs in the CLI as `nocompiler demangle` rather than here. It is an example
-//! because the analysis crate is the one `benchmarks/toolkit/flamegraph.sh` profiles, and
+//! because the analysis crate is the one `benchmarks/reverse-engineering/toolkit/flamegraph.sh` profiles, and
 //! an example needs no new command, no new flag and no other crate's consent.
 //!
 //! Usage: ... | cargo run --release -p nocompiler-analysis --example demangle

@@ -86,7 +86,7 @@ Each remaining rejection in the musl corpus needs a feature v0 leaves out:
 
 ### Functional proofs
 
-Next after memcpy, wmemcpy and wmemset (benchmarks/lean/Examples/Musl/README.md): musl `memset`, a byte
+Next after memcpy, wmemcpy and wmemset (benchmarks/memory-safety/musl-rv64/lean/Examples/Musl/README.md): musl `memset`, a byte
 fill written from both ends. Its fill word comes from `mulhu`; the broadcast lemma
 (`Typed/BytesMul.lean`) and the two-ended relation `Written2` (`Typed/TrackTwo.lean`) exist. The
 step checker still needs a back cursor: an optional back register in the frame, the invariant

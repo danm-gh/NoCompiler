@@ -1,5 +1,5 @@
-# musl 1.2.5 src/stdio/__towrite.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/musl-trial-a64/build.sh.
-# Instructions as compiled, unchanged (benchmarks/musl-trial-a64/verify.sh checks the bytes).
+# musl 1.2.5 src/stdio/__towrite.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/memory-safety/musl-a64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/memory-safety/musl-a64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): reject (ldp/stp through the FILE pointer: the pair rule is for the stack only)
 # Expected now (after running the checker): accept, after the pair rule was added: the first run rejected ldp x9, x10, [x0, #88] (pairs were followed in the frame only). Added rule (one class: ldp/stp of x or w registers through a held capability, two accesses of the width; Lean pairMemSuccs) and the FILE pointer pairs are inside f |-> bytes[232]. RISC-V: accept.

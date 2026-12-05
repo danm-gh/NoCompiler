@@ -56,7 +56,7 @@ globs = ["RelTests.+"]
 # Functional proofs on top of the type check (not part of the core library).
 [[lean_lib]]
 name = "Examples"
-srcDir = "../benchmarks/lean"
+srcDir = "../benchmarks/memory-safety/musl-rv64/lean"
 globs = ["Examples.+"]
 
 # The AArch64 execution tester's machine (A64Exec.lean): upstream's evaluator behind a line

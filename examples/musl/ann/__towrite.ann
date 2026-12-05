@@ -1,5 +1,5 @@
-# musl 1.2.5 src/stdio/__towrite.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/musl-trial/build.sh.
-# Instructions as compiled, unchanged (benchmarks/musl-trial/verify.sh checks the bytes).
+# musl 1.2.5 src/stdio/__towrite.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/memory-safety/musl-rv64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/memory-safety/musl-rv64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (batch 3, fixed before compiling): accept
 # Expected now (after reading the compiled code): accept: fixed-offset 4- and 8-byte accesses inside the FILE capability (offsets 0, 8, 16, 32, 40, 56, 88, 96, 136).

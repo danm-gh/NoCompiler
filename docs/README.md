@@ -40,4 +40,4 @@ yet is in progress.
 ## Binary analysis toolkit
 
 [toolkit/README.md](toolkit/README.md): the [manual](toolkit/MANUAL.md), the
-[design](toolkit/design.md) and the [results](toolkit/results.md).
+[design](toolkit/design.md) and the [results](../benchmarks/reverse-engineering/toolkit/results.md).

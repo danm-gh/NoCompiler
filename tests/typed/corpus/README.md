@@ -75,9 +75,9 @@ Open rejections are listed in docs/ROADMAP.md.
 
 | Cases | Build | Check against the object | Rust checker | Lean |
 | --- | --- | --- | --- | --- |
-| `musl/` | `MUSL_SRC=… benchmarks/musl-trial/build.sh OUT` | `benchmarks/musl-trial/verify.sh OUT` | `CHECKER=target/release/nocompiler-typed benchmarks/musl-trial/check.sh OUT`, `link.sh` | `lean/scripts/corpus.py --link tests/typed/corpus/musl` |
-| `musl-a64/` | `MUSL_SRC=… benchmarks/musl-trial-a64/build.sh OUT` | `benchmarks/musl-trial-a64/verify.sh OUT` | `nocompiler-typed check --target aarch64 FILE.s` | `CERTS=1 benchmarks/musl-trial-a64/prove.sh OUT` |
-| `note-trial/` | `benchmarks/typed-trial/build.sh OUT` | `benchmarks/typed-trial/annotate.sh OUT` | `benchmarks/typed-trial/check.sh OUT` | `lean/scripts/corpus.py --link tests/typed/corpus/note-trial` |
+| `musl/` | `MUSL_SRC=… benchmarks/memory-safety/musl-rv64/build.sh OUT` | `benchmarks/memory-safety/musl-rv64/verify.sh OUT` | `CHECKER=target/release/nocompiler-typed benchmarks/memory-safety/musl-rv64/check.sh OUT`, `link.sh` | `lean/scripts/corpus.py --link tests/typed/corpus/musl` |
+| `musl-a64/` | `MUSL_SRC=… benchmarks/memory-safety/musl-a64/build.sh OUT` | `benchmarks/memory-safety/musl-a64/verify.sh OUT` | `nocompiler-typed check --target aarch64 FILE.s` | `CERTS=1 benchmarks/memory-safety/musl-a64/prove.sh OUT` |
+| `note-trial/` | `benchmarks/memory-safety/c-toy/build.sh OUT` | `benchmarks/memory-safety/c-toy/annotate.sh OUT` | `benchmarks/memory-safety/c-toy/check.sh OUT` | `lean/scripts/corpus.py --link tests/typed/corpus/note-trial` |
 
 The build scripts pin the musl source (`musl-tree.sha256`) and the compiler flags. Annotated
 sources are `examples/musl/ann/*.ann`, `musl-a64/ann/*.ann` and `examples/typed/ann/*.ann`,

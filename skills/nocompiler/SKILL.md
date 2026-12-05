@@ -107,7 +107,7 @@ toolchain, function selectors, and proof artifacts. Treat MIR and LLVM facts as
 annotation candidates. Check public entry conditions and any external
 assumptions before using a generated proof. Source-level Rust soundness,
 including aliasing and provenance, requires separate reasoning. Use the
-[Rust-100 benchmark](../../benchmarks/rust/README.md) to measure coverage and
+[Rust-100 benchmark](../../benchmarks/memory-safety/rust-crates/README.md) to measure coverage and
 timing on the recorded cohort.
 
 ## Optional development toolkit

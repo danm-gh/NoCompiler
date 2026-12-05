@@ -206,7 +206,7 @@ jobs:
       - run: cargo build --release
       - run: ./scripts/toolkit/check-determinism.sh
 
-  # G8: what the analysis FOUND, against the floors in benchmarks/toolkit/bench-budget.json.
+  # G8: what the analysis FOUND, against the floors in benchmarks/reverse-engineering/toolkit/bench-budget.json.
   #
   # Not a benchmark, and deliberately not run as one. Recall against the symbol
   # table and the count of entries no symbol names are the same bytes in, same
@@ -214,7 +214,7 @@ jobs:
   # and peak memory are facts about a machine, and a shared runner with a noisy
   # neighbour is not the machine the ceilings were recorded on -- so timing is
   # not measured here, not gated here, and not published from here. It is
-  # measured by hand on a known machine and written down in docs/toolkit/results.md.
+  # measured by hand on a known machine and written down in benchmarks/reverse-engineering/toolkit/results.md.
   #
   # One run per binary for the same reason: the fastest of three exists to beat
   # down timing noise, and there is no timing to beat down.
@@ -239,8 +239,8 @@ jobs:
       # Release, like determinism above: the recall numbers have to come from
       # the code path a user runs.
       - run: cargo build --release
-      - run: RUNS=1 SKIP=rizin OUT="$GITHUB_WORKSPACE/target/recall.json" ./benchmarks/toolkit/compare-tools.sh
-      - run: ./benchmarks/toolkit/check-bench-budget.py "$GITHUB_WORKSPACE/target/recall.json" --portable-only --no-timing
+      - run: RUNS=1 SKIP=rizin OUT="$GITHUB_WORKSPACE/target/recall.json" ./benchmarks/reverse-engineering/toolkit/compare-tools.sh
+      - run: ./benchmarks/reverse-engineering/toolkit/check-bench-budget.py "$GITHUB_WORKSPACE/target/recall.json" --portable-only --no-timing
 
   # `install.sh` is what people pipe into a shell, and nothing else in this
   # workflow would notice it rotting: it is not built, not linked and not
@@ -305,7 +305,7 @@ jobs:
           if [ "$EVENT" != pull_request ] || [ "$FULL_LABEL" = true ]; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"; echo "full=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          if git diff --name-only "$BASE"...HEAD | grep -qE '^(crates/(nocompiler-frontend|nocompiler-typed|nocompiler-format|nocompiler-rel|nocompiler-cli)/|lean/|scripts/(ci/typed-|compile/)|examples/|benchmarks/(lean/|rust/probes/|(musl-trial|musl-trial-a64|typed-trial|rust-typed-trial|clang-typed-trial)/)|tests/typed/|Cargo\.lock$|\.github/workflows/ci\.yaml$)'; then
+          if git diff --name-only "$BASE"...HEAD | grep -qE '^(crates/(nocompiler-frontend|nocompiler-typed|nocompiler-format|nocompiler-rel|nocompiler-cli)/|lean/|scripts/(ci/typed-|compile/)|examples/|benchmarks/memory-safety/(rust-crates/probes/|(musl-rv64|musl-a64|c-toy|rust-toy)/)|tests/typed/|Cargo\.lock$|\.github/workflows/ci\.yaml$)'; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"

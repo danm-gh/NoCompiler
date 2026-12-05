@@ -5,7 +5,7 @@ One section per crate, in the order a binary passes through them. The code is th
 ## Shared rules
 
 - **Wrong and missing are different.** A wrong answer is a bug, and tests assert zero of them. A
-  missing answer is a gap, tracked as a number in [results.md](results.md) that may only improve.
+  missing answer is a gap, tracked as a number in [results.md](../../benchmarks/reverse-engineering/toolkit/results.md) that may only improve.
 - **Test against an external oracle.** Decoder against `objdump`/`llvm-objdump`, lifter against a
   real processor, demangler against `c++filt`, debug info against `readelf`, merge against
   `git merge`, decompiler against running its own output.

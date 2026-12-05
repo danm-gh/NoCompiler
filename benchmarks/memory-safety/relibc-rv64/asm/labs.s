@@ -1,5 +1,5 @@
-# musl 1.2.5 src/stdlib/labs.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/musl-trial/build.sh.
-# Instructions as compiled, unchanged (benchmarks/musl-trial/verify.sh checks the bytes).
+# musl 1.2.5 src/stdlib/labs.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/memory-safety/musl-rv64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/memory-safety/musl-rv64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed before compiling): accept
 # Expected now (after reading the compiled code): accept. max (Zbb) is not in the table, so a0 is just int.

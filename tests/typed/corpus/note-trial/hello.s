@@ -1,4 +1,4 @@
-# examples/typed/src/hello.c (bcb19fed), compiled by benchmarks/typed-trial/build.sh, unchanged;
+# examples/typed/src/hello.c (bcb19fed), compiled by benchmarks/memory-safety/c-toy/build.sh, unchanged;
 # annotations are the '#:' lines (docs/typed/syntax.md).
 #! expect write_all: accept
 #! expect hello: accept

@@ -24,11 +24,11 @@ the respective branchless costs of 8.04 and 9.04. LLVM 23.1.6 `llvm-mca`
 replays each instruction path 100 times and reports total cycles divided by
 100. These estimates cover one function call and exclude branch prediction.
 
-From the repository root, run the [measurement driver](../../../benchmarks/tflm/measure.py)
+From the repository root, run the [measurement driver](../../../benchmarks/optimization/tflm/measure.py)
 with LLVM 23.1.6 on your path or pass its location explicitly:
 
 ```sh
-python3 benchmarks/tflm/measure.py --llvm-mca /path/to/llvm-mca
+python3 benchmarks/optimization/tflm/measure.py --llvm-mca /path/to/llvm-mca
 ```
 
 ## Replay the equivalence proofs

@@ -1,4 +1,4 @@
-# musl 1.2.5 src/string/memchr.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/musl-trial/build.sh
+# musl 1.2.5 src/string/memchr.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/memory-safety/musl-rv64/build.sh
 # with -mllvm -riscv-disable-using-constant-pool-for-large-ints -mllvm -jump-is-expensive=false
 # (constants inline; && kept as branches). Instructions as compiled, unchanged (verify.sh).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).

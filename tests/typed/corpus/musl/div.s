@@ -1,5 +1,5 @@
-# musl 1.2.5 src/stdlib/div.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/musl-trial/build.sh.
-# Instructions as compiled, unchanged (benchmarks/musl-trial/verify.sh checks the bytes).
+# musl 1.2.5 src/stdlib/div.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/memory-safety/musl-rv64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/memory-safety/musl-rv64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (batch 3, fixed before compiling): accept
 # Expected now (after reading the compiled code): accept: divw/mulw/subw/add.uw/or give int; div_t comes back packed in a0.

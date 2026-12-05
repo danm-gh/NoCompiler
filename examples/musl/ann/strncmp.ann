@@ -1,5 +1,5 @@
-# musl 1.2.5 src/string/strncmp.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/musl-trial/build.sh.
-# Instructions as compiled, unchanged (benchmarks/musl-trial/verify.sh checks the bytes).
+# musl 1.2.5 src/string/strncmp.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/memory-safety/musl-rv64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/memory-safety/musl-rv64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed before compiling): accept (signature stronger than C)
 # Expected now (after reading the compiled code): reject (v0 rules). The loop test 'l[i] && r[i] && n && l[i]==r[i]' is compiled branch-free (sltu/sltiu/and/xor at 0x18-0x30, one beq at 0x34). Those ops are 'not in the table' (int only), so the fall-through of 0x34 has no fact m >= 1, and the load lbu a3, 0(a0) at 0x38 (address l + n - m) is not provably below l + n. First failure: memory rule at 0x38.

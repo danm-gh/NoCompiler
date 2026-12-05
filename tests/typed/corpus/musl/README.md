@@ -1,7 +1,7 @@
 # musl 1.2.5 as compiled
 
-Copies of `examples/musl/<name>.s`: musl functions compiled by `benchmarks/musl-trial/build.sh`
-and annotated without changing any instruction (`benchmarks/musl-trial/verify.sh`). Each file's
+Copies of `examples/musl/<name>.s`: musl functions compiled by `benchmarks/memory-safety/musl-rv64/build.sh`
+and annotated without changing any instruction (`benchmarks/memory-safety/musl-rv64/verify.sh`). Each file's
 `#! expect` lines give its verdict, and its header explains the annotation. How to rebuild and
 check them: [../README.md](../README.md).
 
@@ -14,5 +14,5 @@ Contracts worth knowing when reading the verdicts:
 - strnlen, strncmp and strncpy require all `n` bytes to be readable, which is stronger than C.
   free's contract does not cover `free(NULL)`.
 - l64a's buffer is lent by the signature (`borrow @l64a.s ↦ bytes[7] rw`).
-- Every declaration of a callee is a verbatim copy of its definition; `benchmarks/musl-trial/link.sh`
+- Every declaration of a callee is a verbatim copy of its definition; `benchmarks/memory-safety/musl-rv64/link.sh`
   checks this.

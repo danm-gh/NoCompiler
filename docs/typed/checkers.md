@@ -212,7 +212,7 @@ rejected, a callee is defined nowhere, or the calls form a cycle.
 | `tests/link.rs` | `link`: S5 across files, declarations against definitions |
 | `lean/scripts/corpus.py` | the Lean checker on the exported corpus; both checkers must agree on every case |
 | `lean/TypedTests/` | Lean-side rule tests (`Frame`, `Ecall`, `Static`, `ArithExt`, `Sum` with broken variants) |
-| `benchmarks/typed-trial/check.sh`, `benchmarks/musl-trial/check.sh` | trial files against objects compiled from C, run under qemu |
+| `benchmarks/memory-safety/c-toy/check.sh`, `benchmarks/memory-safety/musl-rv64/check.sh` | trial files against objects compiled from C, run under qemu |
 | [`benchmarks/memory-safety/relibc-rv64/`](../../benchmarks/memory-safety/relibc-rv64/README.md) | musl contracts on Redox relibc (Rust) RV64 code: pinned build, image hashes, closed Lean proofs |
 
 ### Replaying certificate chunks

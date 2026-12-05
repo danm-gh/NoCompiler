@@ -15,7 +15,7 @@
 //! body-less `unsafe` signature) is placed at an unused address and modelled by its contract:
 //! checks of what the caller provides, then the callee's effects as the signature allows them
 //! (what the caller's theorem assumes, `Lib.Ok`). `a64_extern_bodies_meet_their_declarations`
-//! instead links the body another corpus file has (as benchmarks/musl-trial-a64/prove.sh does),
+//! instead links the body another corpus file has (as benchmarks/memory-safety/musl-a64/prove.sh does),
 //! which checks the declarations, not the checker.
 //!
 //! Needs clang, ld.lld and lake with the Lean project built; prints SKIPPED without them.

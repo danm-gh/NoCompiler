@@ -1,5 +1,5 @@
-# musl 1.2.5 src/exit/_Exit.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/musl-trial-a64/build.sh.
-# Instructions as compiled, unchanged (benchmarks/musl-trial-a64/verify.sh checks the bytes).
+# musl 1.2.5 src/exit/_Exit.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/memory-safety/musl-a64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/memory-safety/musl-a64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): reject (svc #0 is not in the AArch64 profile; RISC-V has ecall)
 # Expected now (after running the checker): reject profile, as predicted, until A-12; accept since svc #0 is in the profile under the Linux AArch64 model, as RISC-V accepts the ecall.

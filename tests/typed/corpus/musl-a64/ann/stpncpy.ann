@@ -1,5 +1,5 @@
-# musl 1.2.5 src/string/stpncpy.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/musl-trial-a64/build.sh.
-# Instructions as compiled, unchanged (benchmarks/musl-trial-a64/verify.sh checks the bytes).
+# musl 1.2.5 src/string/stpncpy.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/memory-safety/musl-a64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/memory-safety/musl-a64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): reject (eor alignment test at 0x4 as on RISC-V; the word loop exits into the byte loop)
 # Expected now (after running the checker): accept, unlike RISC-V. The eor alignment test (0x4) needs no rule here: AArch64 loads and stores need no alignment, so the word loop (0x1ac) needs only m >= 8. Clang unrolled the 8 alignment steps as in memchr; the path through all 8 unaligned steps is contradictory (s + i mod 8 covers every residue), and the checker now drops contradictory edges, which kept the saved-register slots through the joins. First runs: S2 with interval loops; then the slots lost on that dead path.

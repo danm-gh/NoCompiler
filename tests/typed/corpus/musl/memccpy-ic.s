@@ -1,6 +1,6 @@
-# musl 1.2.5 src/string/memccpy.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/musl-trial/build.sh
+# musl 1.2.5 src/string/memccpy.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/memory-safety/musl-rv64/build.sh
 # with -mllvm -riscv-disable-using-constant-pool-for-large-ints (constants inline, no static data).
-# Instructions as compiled, unchanged (benchmarks/musl-trial/verify.sh checks the bytes).
+# Instructions as compiled, unchanged (benchmarks/memory-safety/musl-rv64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed before compiling this variant): reject (as memccpy without static data)
 # Expected now (after reading the compiled code): reject. (1) S2: 7 backward-edge targets (0x10, 0x14, 0x18, 0x34, 0x58, 0x9c, 0xf8); only 0x18, 0x58, 0xf8 are loops; the word loop exits back into the byte loop (0x10c -> 0x14) and return blocks are reached backwards, giving 5 non-nested pairs. (2) As predicted: '(s & 7) == (d & 7)' became xor a4, a1, a0; andi a4, a4, 7 (0x0-0x4); xor is not in the table, so s = d (mod 8) is lost and the aligned sd at 0x110 fails 8 | a. (3) The alignment-loop test is branch-free (sltu/xor/and, 0x6c-0x80).

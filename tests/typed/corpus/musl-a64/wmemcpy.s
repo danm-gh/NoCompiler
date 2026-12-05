@@ -1,5 +1,5 @@
-# musl 1.2.5 src/string/wmemcpy.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/musl-trial-a64/build.sh.
-# Instructions as compiled, unchanged (benchmarks/musl-trial-a64/verify.sh checks the bytes).
+# musl 1.2.5 src/string/wmemcpy.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/memory-safety/musl-a64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/memory-safety/musl-a64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): reject (unrolled by 2: ldp/stp of w registers through a borrowed pointer; the pair rule is for the stack only)
 # Expected now (after running the checker): accept, after the pair rule was added: the first run rejected ldp w15, w16 at 0x3c (w pairs were not parsed). The loop is unrolled by 2; the and #~1 rule gives the even count. The invariants were written before the first run and needed no change.

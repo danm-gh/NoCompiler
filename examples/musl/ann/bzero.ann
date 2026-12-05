@@ -1,5 +1,5 @@
-# musl 1.2.5 src/string/bzero.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/musl-trial/build.sh.
-# Instructions as compiled, unchanged (benchmarks/musl-trial/verify.sh checks the bytes).
+# musl 1.2.5 src/string/bzero.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/memory-safety/musl-rv64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/memory-safety/musl-rv64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed before compiling): accept
 # Expected now (after reading the compiled code): accept iff the tail-call pair is taken as a call (see bcmp); uses memset's signature (memset itself is expected to be rejected).

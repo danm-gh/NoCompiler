@@ -1,5 +1,5 @@
-# musl 1.2.5 src/string/strnlen.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/musl-trial/build.sh.
-# Instructions as compiled, unchanged (benchmarks/musl-trial/verify.sh checks the bytes).
+# musl 1.2.5 src/string/strnlen.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/memory-safety/musl-rv64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/memory-safety/musl-rv64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed before compiling): accept (signature stronger than C: n bytes readable)
 # Expected now (after reading the compiled code): accept iff auipc/jalr (R_RISCV_CALL) is taken as a call; uses memchr's signature (memchr itself is expected to be rejected).

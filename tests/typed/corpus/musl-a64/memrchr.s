@@ -1,5 +1,5 @@
-# musl 1.2.5 src/string/memrchr.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/musl-trial-a64/build.sh.
-# Instructions as compiled, unchanged (benchmarks/musl-trial-a64/verify.sh checks the bytes).
+# musl 1.2.5 src/string/memrchr.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/memory-safety/musl-a64/build.sh.
+# Instructions as compiled, unchanged (benchmarks/memory-safety/musl-a64/verify.sh checks the bytes).
 # Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): accept (the loop head is the entry, offset 0)
 # Expected now (after running the checker): accept. The loop head is the entry (offset 0).
