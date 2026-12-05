@@ -1,0 +1,51 @@
+name: Lean toolchain and build cache
+description: >
+  Installs elan, restores the Lean toolchain of lean/lean-toolchain and the newest
+  lean/.lake/build for the same toolchain. The caller still runs
+  `lake build`; this only saves work. Saving is the caller's job (ci.yaml, core).
+
+# Lake 4.35 decides what to rebuild from the content hashes in the .trace files
+# under .lake/build, not from mtimes, so a restored build survives a fresh
+# checkout. A changed .lean file or deployment fixture is always rebuilt, with
+# everything that imports it; a module whose source is gone is a bad import,
+# not a stale .olean. Checked by hand in the PR that added this cache.
+
+outputs:
+  elan-hit:
+    description: whether ~/.elan was restored
+    value: ${{ steps.elan.outputs.cache-hit }}
+  build-key:
+    description: the exact key of this tree's build, for actions/cache/save
+    value: ${{ steps.build.outputs.cache-primary-key }}
+  build-hit:
+    description: whether a build of exactly this tree was restored
+    value: ${{ steps.build.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - id: elan
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/.elan
+        key: elan-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain') }}
+    # On a miss, the toolchain itself is downloaded by the first `lake` call.
+    - name: elan
+      shell: bash
+      env:
+        HIT: ${{ steps.elan.outputs.cache-hit }}
+      run: |
+        if [ "$HIT" != true ]; then
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.1.2/elan-init.sh -o "$RUNNER_TEMP/elan-init.sh"
+          sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
+        fi
+        echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+    - id: build
+      uses: actions/cache/restore@v4
+      with:
+        path: lean/.lake/build
+        key: lean-build-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain') }}-${{ hashFiles('lean/lakefile.toml', 'lean/**/*.lean', 'lean/RelTests/deployment-fixtures/**') }}
+        # Any build of the same toolchain will do, even one with another lakefile: a
+        # pull request runs on its merge with main, which may have changed since.
+        restore-keys: |
+          lean-build-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain') }}-
