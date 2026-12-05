@@ -348,11 +348,13 @@ def hyps (S : STy) : List Constr :=
 
 /-- The hypotheses that share a variable with the goal, directly or through other kept
     hypotheses (the rest cannot matter for a satisfiable `Ψ`, and dropping hypotheses is
-    always sound; it keeps the normal form small). -/
+    always sound; it keeps the normal form small). A goal without variables (`ff`, an
+    infeasible edge) starts from the newest hypothesis's variables (the branch condition). -/
 def relevant (hs : List Constr) (ψ : Constr) : List Constr :=
   let grow (vs : List Var) : List Var :=
     hs.foldl (fun acc p => if p.vars.any acc.contains then acc ++ p.vars else acc) vs
-  let vs := grow (grow (grow (grow ψ.vars)))
+  let seed := if ψ.vars.isEmpty then (hs.head?.map Constr.vars).getD [] else ψ.vars
+  let vs := grow (grow (grow (grow seed)))
   hs.filter fun p => p.vars.any vs.contains || p.vars.isEmpty
 
 instance : Inhabited CStep := ⟨.hyp 0⟩
@@ -925,7 +927,7 @@ def edgeOk (k : Option Nat) (S S' : STy) (k' : Nat) (θ : Subst) : Bool :=
 
 /-- Check the edge from instruction `k` (or the entry, `k = none`) to `k'`, the type after
     the instruction being `S`; the instantiation is found heuristically. -/
-def edge (k : Option Nat) (S : STy) (k' : Nat) : Bool :=
+def edgeCore (k : Option Nat) (S : STy) (k' : Nat) : Bool :=
   match f.tyAt k' with
   -- no type at the target: only an edge no run takes (the facts are contradictory, e.g. a
   -- branch direction the record found infeasible)
@@ -950,6 +952,16 @@ def edge (k : Option Nat) (S : STy) (k' : Nat) : Bool :=
       (S'.vars.filter (fun x => !sv.contains x)).eraseDups ++ (changed.filter bindable).eraseDups
     f.edgeOk k S S' k' (S.instantiate S' nv)
 
+/-- An edge: by the target's type, or one no run takes (contradictory facts, e.g. a branch
+    direction the record found infeasible into a point other edges reach). -/
+def edge (k : Option Nat) (S : STy) (k' : Nat) : Bool :=
+  f.edgeCore k S k' || (decide (k' < f.size) && S.ent .ff)
+
+theorem edge_cases {k : Option Nat} {S : STy} {k' : Nat} (h : f.edge k S k' = true) :
+    (decide (k' < f.size) && S.ent .ff) = true ∨ f.edgeCore k S k' = true := by
+  simp only [edge, Bool.or_eq_true] at h
+  exact h.symm
+
 /-! ### The rules -/
 
 /-- Fresh variables for the instruction at a point of type `S`. -/
@@ -969,9 +981,11 @@ def srep (S : STy) (x : Var) (e : IExpr) : IExpr × List Constr :=
 def anyWord (S : STy) (rd : Reg) (x : Var) : STy :=
   (S.setReg rd (some (.var x))).addFacts [.le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ 64))]
 
-/-- `rd` is the sign-extended low 32 bits of `e`: `x ≡ e (mod 2^32)`, `−2^31 ≤ x < 2^31`. -/
+/-- `rd` is the sign-extended low 32 bits of `e`: `e` itself when Ψ puts it in the signed
+    32-bit range, else `x ≡ e (mod 2^32)`, `−2^31 ≤ x < 2^31`. -/
 def word32 (S : STy) (rd : Reg) (x : Var) (e : IExpr) : STy :=
-  (S.setReg rd (some (.var x))).addFacts
+  if S.ent (.and (.le (.lit (-2 ^ 31)) e) (.lt e (.lit (2 ^ 31)))) then S.setReg rd (some e)
+  else (S.setReg rd (some (.var x))).addFacts
     [.dvd (2 ^ 32) (e.sub (.var x)), .le (.lit (-2 ^ 31)) (.var x), .lt (.var x) (.lit (2 ^ 31))]
 
 end Fn

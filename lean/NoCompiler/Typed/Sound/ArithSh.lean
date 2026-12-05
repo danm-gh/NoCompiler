@@ -168,12 +168,25 @@ theorem Fn.arith2Sh_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S'
         have u1 := Fn.srep_spec (x := f.freshAt S + 1) hI (STy.reg_hasInt hI.regs hr) (STy.reg_maxVar' hr)
           (hag vs).1 (by simp [vs, setFrom_x1])
         simp only [List.mem_append] at hp
-        rcases hp with hp | hp
-        · exact u1.2 p hp
-        · refine quotFacts_holds (by have := Nat.two_pow_pos sh.toNat; exact_mod_cast this) ?_ p hp
-          rw [u1.1]
+        have hq : setFrom ι (f.freshAt S) vs (f.freshAt S) = (s.reg rs).toInt / 2 ^ sh.toNat := by
           simp only [vs, setFrom_x, evalSh, BitVec.toInt_sshiftRight, Int.shiftRight_eq_div_pow]
           norm_cast
+        rcases hp with hp | hp
+        · exact u1.2 p hp
+        · split at hp
+          · rename_i h63
+            simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; subst hp
+            rw [h63] at hq
+            have hlo := BitVec.le_toInt (s.reg rs)
+            have hhi := BitVec.toInt_lt (x := s.reg rs)
+            have hp63 : (2 : Int) ^ 63 = 9223372036854775808 := by decide
+            simp only [Nat.add_one_sub_one, hp63] at hlo hhi hq
+            simp only [signFact, Constr.holds, Constr.eval, Constr.lt, Bool.or_eq_true,
+              Bool.and_eq_true, decide_eq_true_eq, IExpr.eval_var, IExpr.eval_lit, IExpr.eval_add,
+              u1.1, hq]
+            omega
+          · refine quotFacts_holds (by have := Nat.two_pow_pos sh.toNat; exact_mod_cast this) ?_ p hp
+            rw [u1.1, hq]
     all_goals simp [Fn.arith2Sh] at ha
   | shiftw op rd' rs sh =>
     simp only [writesReg, Option.some.injEq] at hw; subst hw
@@ -203,6 +216,42 @@ theorem Fn.arith2Sh_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S'
           simp only [hr, Option.map_some, Option.some.injEq] at ha; subst ha
           exact f.srlw_core hprot hI hrd hr hsh
       · cases ha
+    case sraiw =>
+      simp only [Fn.arith2Sh] at ha
+      cases hr : S.reg rs with
+      | none => simp [hr] at ha
+      | some e =>
+        simp only [hr, Option.map_some, Option.some.injEq] at ha; subst ha
+        have hre := STy.reg_hasInt hI.regs hr
+        let z : BitVec 32 := (s.reg rs).setWidth 32
+        let vs : List Int := [z.toInt / 2 ^ sh.toNat, z.toInt]
+        have hev := Fn.eval_setFrom_old (f := f) (STy.reg_maxVar' hr) ι vs
+        refine hI.fresh4 hprot hrd vs (.var (f.freshAt S)) _ _ ?_ (fun p hp => ?_)
+        · apply hasInt_toInt
+          simp only [vs, setFrom_x, evalShW]
+          rw [BitVec.toInt_signExtend_of_le (by omega), BitVec.toInt_sshiftRight,
+            Int.shiftRight_eq_div_pow]
+          norm_cast
+        · have hz := BitVec.toInt_eq_toNat_cond z
+          have hzl := z.isLt
+          have hzn : z.toNat = (s.reg rs).toNat % 2 ^ 32 := by
+            simp [z, BitVec.toNat_setWidth]
+          unfold HasInt at hre
+          simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hp
+          rcases hp with (rfl | rfl | rfl) | hp
+          · simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_sub,
+              IExpr.eval_var, IExpr.eval_smul, setFrom_x1, hev, vs]
+            have : (((2 ^ 32 : Nat)) : Int) = 2 ^ 32 := by norm_cast
+            rw [this]
+            split at hz <;> omega
+          · simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_var,
+              IExpr.eval_lit, setFrom_x1, vs]
+            split at hz <;> omega
+          · simp only [Constr.holds, Constr.eval, Constr.lt, decide_eq_true_eq, IExpr.eval_var,
+              IExpr.eval_lit, IExpr.eval_add, setFrom_x1, vs]
+            split at hz <;> omega
+          · refine quotFacts_holds (by have := Nat.two_pow_pos sh.toNat; exact_mod_cast this) ?_ p hp
+            simp [vs, setFrom_x, setFrom_x1]
     all_goals (simp only [Fn.arith2Sh, reduceCtorEq] at ha)
   | uop op rd' rs =>
     simp only [writesReg, Option.some.injEq] at hw; subst hw

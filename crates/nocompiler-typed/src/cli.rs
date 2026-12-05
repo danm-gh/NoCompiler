@@ -506,17 +506,17 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
                 } else {
                     (Ok(text.clone()), format!("{module}.{thm}"))
                 };
+                if certs && let Ok(t) = &proof_text {
+                    // the module the proof is in, next to the export (written before the
+                    // kernel check, so a killed check leaves it for diagnosis)
+                    if let Err(e) = std::fs::write(format!("{out}.certs.lean"), t) {
+                        return input_error(format!("{out}.certs.lean: {e}"));
+                    }
+                }
                 let attempt = match &proof_text {
                     Ok(t) => crate::prove::run_lean(lean_dir, t, &theorem),
                     Err(e) => Err(e.clone()),
                 };
-                let proof_text = proof_text.unwrap_or_default();
-                if certs && !proof_text.is_empty() {
-                    // the module the proof is in, next to the export
-                    if let Err(e) = std::fs::write(format!("{out}.certs.lean"), &proof_text) {
-                        return input_error(format!("{out}.certs.lean: {e}"));
-                    }
-                }
                 match attempt {
                     Ok(ax) if crate::prove::standard(&ax) => {
                         record_proof("proved", None);

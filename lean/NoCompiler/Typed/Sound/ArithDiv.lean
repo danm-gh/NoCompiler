@@ -7,6 +7,55 @@ namespace NoCompiler.Typed
 
 variable {f : Fn} {T : TokEnv} {P : Perm} {s0 : State} {ι0 : Val}
 
+/-- The xor rule's type is sound for any two words `va`, `vb` the operands denote. -/
+theorem Fn.xorTy_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S : STy} {s : State}
+    {ι : Val} {F : TokFp} (hI : Inv f T P s0 ι0 S s ι F) {rd : Reg} (hrd : rd ≠ 2)
+    {e1 e2 : IExpr} {va vb : Word} (k1 : HasInt ι va e1) (k2 : HasInt ι vb e2)
+    (m1 : e1.maxVar ≤ S.maxVar) (m2 : e2.maxVar ≤ S.maxVar) :
+    ∃ ι', (∀ y : Nat, y < f.fresh → ι' y = ι y) ∧
+      Inv f T P s0 ι0 (f.xorTy S rd (f.freshAt S) e1 e2) ((s.setReg rd (va ^^^ vb)).setPc (s.pc + 4)) ι' F ∧
+      ((s.setReg rd (va ^^^ vb)).setPc (s.pc + 4)).pc = s.pc + 4 := by
+  let vs : List Int := [((va ^^^ vb).toNat : Int)]
+  refine hI.fresh4 hprot hrd vs (.var (f.freshAt S)) _ (va ^^^ vb)
+    (hasInt_toNat _ _ _ (by simp [vs, setFrom_x])) (fun p hp => ?_)
+  have ev1 := Fn.eval_setFrom_old (f := f) m1 ι vs
+  have ev2 := Fn.eval_setFrom_old (f := f) m2 ι vs
+  have hv : setFrom ι (f.freshAt S) vs (f.freshAt S) = ((va ^^^ vb).toNat : Int) := by
+    simp [vs, setFrom_x]
+  have hiff : (va ^^^ vb).toNat = 0 ↔ va.toNat = vb.toNat := by
+    constructor
+    · intro h
+      have : va ^^^ vb = 0#64 := BitVec.eq_of_toNat_eq (by simpa using h)
+      rw [BitVec.xor_eq_zero_iff] at this; rw [this]
+    · intro h
+      rw [BitVec.eq_of_toNat_eq h, BitVec.xor_self]; rfl
+  have hiffk := fun k (hk : k ≤ 64) => xor_dvd_iff (k := k) k1 k2 hk
+  unfold HasInt at k1 k2
+  have ha' := va.isLt; have hb' := vb.isLt
+  have hx' := (va ^^^ vb).isLt
+  simp only [Fn.xorTy, List.mem_append, List.mem_cons, List.not_mem_nil, or_false, List.mem_map,
+    List.mem_filter, decide_eq_true_eq] at hp
+  rcases hp with (rfl | rfl | rfl) | ⟨k, ⟨-, hk⟩, rfl⟩
+  rotate_left 3
+  · have hiffk := hiffk k hk
+    simp only [Fn.xorBitFact, Constr.holds, Constr.eval, Bool.or_eq_true, Bool.and_eq_true,
+      Bool.not_eq_true', decide_eq_true_eq, decide_eq_false_iff_not, IExpr.eval_var,
+      IExpr.eval_sub, hv, ev1, ev2]
+    have hc : (((2 ^ k : Nat) : Int)) = 2 ^ k := by norm_cast
+    rw [hc]
+    by_cases h : (e1.eval ι - e2.eval ι) % 2 ^ k = 0
+    · left; exact ⟨hiffk.2 h, h⟩
+    · right; exact ⟨fun h' => h (hiffk.1 h'), h⟩
+  · simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_var, IExpr.eval_lit, hv]; omega
+  · simp only [Constr.holds, Constr.eval, Constr.lt, decide_eq_true_eq, IExpr.eval_var,
+      IExpr.eval_lit, IExpr.eval_add, hv]; omega
+  · simp only [Constr.holds, Constr.eval, Constr.eqMod, Bool.or_eq_true, Bool.and_eq_true,
+      Bool.not_eq_true', decide_eq_true_eq, decide_eq_false_iff_not, IExpr.eval_var,
+      IExpr.eval_lit, IExpr.eval_sub, hv, ev1, ev2]
+    by_cases h : va.toNat = vb.toNat
+    · left; exact ⟨by have := hiff.2 h; omega, by omega⟩
+    · right; exact ⟨by intro h'; exact h (hiff.1 (by omega)), by omega⟩
+
 theorem Fn.arith2Div_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : STy} {s s' : State}
     {ι : Val} {F : TokFp} (hI : Inv f T P s0 ι0 S s ι F) {i : Instr} {rd : Reg}
     (hw : writesReg i = some rd) (hrd : rd ≠ 2) (ha : f.arith2Div S i = some S')
@@ -343,6 +392,19 @@ theorem Fn.arith2Div_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S
                 refine ⟨fun h' => h (hiffk.1 h'), ?_⟩
                 rw [Bool.and_eq_false_iff, decide_eq_false_iff_not, decide_eq_false_iff_not]
                 exact Classical.not_and_iff_not_or_not.mp h
+    all_goals simp [Fn.arith2Div] at ha
+  | iop op rd' rs imm =>
+    simp only [writesReg, Option.some.injEq] at hw; subst hw
+    simp only [exec, Option.some.injEq] at hx; subst hx
+    cases op
+    case xori =>
+      simp only [Fn.arith2Div] at ha
+      cases h1 : S.reg rs with
+      | none => simp [h1] at ha
+      | some e1 =>
+        simp only [h1, Option.map_some, Option.some.injEq] at ha; subst ha
+        exact Fn.xorTy_sound hprot hI hrd (STy.reg_hasInt hI.regs h1)
+          (hasInt_signExtend (by omega) ι imm) (STy.reg_maxVar' h1) (by simp [IExpr.maxVar, IExpr.lit])
     all_goals simp [Fn.arith2Div] at ha
   | _ => simp [Fn.arith2Div] at ha
 

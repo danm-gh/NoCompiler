@@ -127,12 +127,38 @@ pub fn prove_with(hyps: &[Formula], goal: &Formula, budget: Budget) -> Verdict {
         }
         return worst;
     }
-    // A goal that is a hypothesis, or a conjunct of one, needs no search.
+    // Reuse bounds before exploring disjunctions or eliminating variables.
+    // If a source expression is nonnegative, weakening its constant keeps
+    // it nonnegative without invoking the solver.
+    let implies = |hyp: &Formula| {
+        hyp == goal
+            || matches!((hyp, goal), (Formula::Ge(from), Formula::Ge(to))
+                if from.terms == to.terms && from.konst <= to.konst)
+    };
     if hyps
         .iter()
-        .any(|h| h == goal || matches!(h, Formula::And(hs) if hs.contains(goal)))
+        .any(|h| implies(h) || matches!(h, Formula::And(hs) if hs.iter().any(implies)))
     {
         return Verdict::Proved;
+    }
+    if matches!(goal, Formula::Ge(_)) {
+        // A linear bound can often be proved from a subset of the context.
+        // Omitting disjunctions and divisibility reduces solver work, and
+        // even a concrete failure in this subset says nothing of the full context.
+        let inequalities: Vec<Formula> = hyps
+            .iter()
+            .flat_map(|h| match h {
+                Formula::And(items) => items.as_slice(),
+                _ => std::slice::from_ref(h),
+            })
+            .filter(|h| matches!(h, Formula::Ge(_) | Formula::Eq(_)))
+            .cloned()
+            .collect();
+        if inequalities.as_slice() != hyps
+            && prove_search(&inequalities, goal, budget) == Verdict::Proved
+        {
+            return Verdict::Proved;
+        }
     }
     prove_search(hyps, goal, budget)
 }
@@ -625,6 +651,25 @@ mod tests {
         assert_eq!(prove(&[], &Formula::True), Verdict::Proved);
         assert_eq!(prove(&[], &Formula::False), Verdict::Refuted);
         assert_eq!(prove(&[Formula::False], &Formula::False), Verdict::Proved);
+    }
+
+    #[test]
+    fn weaker_affine_bounds_need_no_search() {
+        let x = v(Var(1));
+        let bounds = Formula::and(vec![le(k(-128), x.clone()), lt(x.clone(), k(128))]);
+        let wide = Formula::and(vec![le(k(-32768), x.clone()), lt(x.clone(), k(32768))]);
+        let narrow = lt(x, k(64));
+        let budget = Budget {
+            constraints: 0,
+            leaves: 0,
+            splinters: 0,
+        };
+
+        assert_eq!(
+            prove_with(std::slice::from_ref(&bounds), &wide, budget),
+            Verdict::Proved
+        );
+        assert_ne!(prove_with(&[bounds], &narrow, budget), Verdict::Proved);
     }
 
     #[test]

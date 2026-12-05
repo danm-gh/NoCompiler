@@ -166,6 +166,20 @@ theorem IExpr.maxVar_smul' (k : Int) (a : IExpr) : (a.smul k).maxVar = a.maxVar 
   | nil => rfl
   | cons t r ih => simp only [List.map_cons, List.foldr_cons]; rw [ih]
 
+/-- When Ψ puts `e` in the signed 32-bit range, a word with signed value `≡ e (mod 2^32)` in
+    that range has exactly the value `e`. -/
+theorem word32_inRange {S : STy} {ι : Val} (hh : ∀ p ∈ S.hyps, p.holds ι) {e : IExpr}
+    (hr : S.ent (.and (.le (.lit (-2 ^ 31)) e) (.lt e (.lit (2 ^ 31)))) = true)
+    (v : Word) (hv : (v.toInt - e.eval ι) % 2 ^ 32 = 0)
+    (hlo : -2 ^ 31 ≤ v.toInt) (hhi : v.toInt < 2 ^ 31) : HasInt ι v e := by
+  have hr := STy.ent_sound hr hh
+  simp only [Constr.holds, Constr.eval, Constr.lt, IExpr.eval_add, IExpr.eval_lit, Bool.and_eq_true,
+    decide_eq_true_eq] at hr
+  unfold HasInt
+  have hc := BitVec.toInt_eq_toNat_cond v
+  have hl := v.isLt
+  split at hc <;> omega
+
 /-- The type `word32` gives a sign-extended 32-bit value `z` that is `e` modulo 2^32. -/
 theorem Inv.word32' (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S : STy} {s : State} {ι : Val}
     {F : TokFp} (hI : Inv f T P s0 ι0 S s ι F) {rd : Reg} (hrd : rd ≠ 2) {e : IExpr}
@@ -177,6 +191,11 @@ theorem Inv.word32' (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S : STy} {
   have hl := z.isLt
   have hse : (z.signExtend 64).toInt = z.toInt := BitVec.toInt_signExtend_of_le (by omega)
   unfold Fn.word32
+  split
+  · rename_i hr
+    have hcs := BitVec.toInt_eq_toNat_cond z
+    refine ⟨ι, fun _ _ => rfl, hI.exact hrd (word32_inRange hI.hyps hr _ ?_ ?_ ?_) _, by simp⟩ <;>
+      rw [hse] <;> split at hcs <;> omega
   refine hI.fresh4 hprot hrd [z.toInt] (.var (f.freshAt S)) _ (z.signExtend 64) ?_ (fun p hp => ?_)
   · unfold HasInt
     simp only [IExpr.eval_var, setFrom_x]

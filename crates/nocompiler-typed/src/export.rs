@@ -940,9 +940,23 @@ pub fn to_lean_text(
         // callees (T's ask 6): each called function's entry address in the image with the
         // signature it is called at; only callees in the same file and section have a known
         // address before linking (docs/typed/checkers.md)
+        // a callee called directly only at points the check never reached (a refuted branch's
+        // `call abort`, no state there) is left out: the Lean checker only checks reached points
+        let indirect = prog.indirect_callees.get(&func.name);
+        let called_at_reached = |s: &str| {
+            indirect.is_some_and(|v| v.iter().any(|c| c == s))
+                || ex.snapshots.iter().any(|&(i, _)| {
+                    matches!(&func.instrs[i].instr,
+                        Instr::Jal { target: Target::Symbol(t), .. }
+                        | Instr::CallPair { target: Target::Symbol(t), .. } if t == s)
+                })
+        };
         let mut callees: Vec<String> = Vec::new();
         for s in checked_callees_in(prog, rep, &func.name) {
             if !ck.sigs.contains_key(&s) {
+                continue;
+            }
+            if !called_at_reached(&s) {
                 continue;
             }
             let local = prog
@@ -1375,20 +1389,19 @@ fn proof_code_range<'a>(
         start = start.min(first);
         end = end.max(first.checked_add(count)?);
     }
+    // an external callee only has to lie inside the kept words: its entry may be
+    // halfword aligned (compressed code), so keep the words that cover its bytes
     for name in external {
         let offset = image.get(name)?.checked_sub(base)?;
-        if offset % 4 != 0 {
-            return None;
-        }
-        let first = usize::try_from(offset / 4).ok()?;
         let bytes = sizes
             .and_then(|map| map.get(name))
             .copied()
             .unwrap_or(0)
             .max(4);
-        let count = usize::try_from(bytes.div_ceil(4)).ok()?;
+        let first = usize::try_from(offset / 4).ok()?;
+        let last = usize::try_from(offset.checked_add(bytes)?.div_ceil(4)).ok()?;
         start = start.min(first);
-        end = end.max(first.checked_add(count)?);
+        end = end.max(last);
     }
     let kept = words.get(start..end)?;
     Some((
@@ -1419,6 +1432,9 @@ fn write_linked_code(out: &mut String, base: u64, words: &[u32]) {
         );
         chunks.push(name);
     }
+    // the chunks are lists, joined under the constructor: a kernel check reads a word by
+    // walking the list to it (`Code.instrK`), and `++` of lists unfolds lazily, while
+    // `Array.append` would build the whole image
     let image = if chunks.is_empty() {
         "#[]".into()
     } else {

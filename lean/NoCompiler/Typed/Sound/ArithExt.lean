@@ -3,6 +3,7 @@ import NoCompiler.Typed.Sound.ArithCmp
 import NoCompiler.Typed.Sound.ArithDiv
 import NoCompiler.Typed.Sound.ArithSh
 import NoCompiler.Typed.Sound.ArithConst
+import NoCompiler.Typed.Sound.ArithMul
 
 /-
 Soundness of `Fn.arithExt` (NoCompiler/Typed/ArithExt.lean), in the shape `Fn.arith_sound`
@@ -20,6 +21,10 @@ theorem Fn.arith2_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' :
     (hx : exec i s = some s') :
     ∃ ι', (∀ y : Nat, y < f.fresh → ι' y = ι y) ∧ Inv f T P s0 ι0 S' s' ι' F ∧ s'.pc = s.pc + 4 := by
   unfold Fn.arith2 at ha
+  split at ha
+  · rename_i S1 h1
+    simp only [Option.some.injEq] at ha; subst ha
+    exact f.arith2Mul_sound hprot hI hw hrd h1 hx
   split at ha
   · rename_i S1 h1
     simp only [Option.some.injEq] at ha; subst ha

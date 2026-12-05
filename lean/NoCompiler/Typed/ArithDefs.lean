@@ -53,6 +53,10 @@ def minMaxFact (isMax : Bool) (x : Var) (a b : IExpr) : Constr :=
 def lowFacts (x : Var) (e : IExpr) (n : Nat) : List Constr :=
   [.dvd (2 ^ n) (e.sub (.var x)), .le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ n))]
 
+/-- `x` is the sign mask of `e`: `x = −1 ∧ e < 0 ∨ x = 0 ∧ e ≥ 0`. -/
+def signFact (x : Var) (e : IExpr) : Constr :=
+  .or (.and (.eq (.var x) (.lit (-1))) (.lt e (.lit 0))) (.and (.eq (.var x) (.lit 0)) (.le (.lit 0) e))
+
 /-- `x = ⌊u / c⌋`: `0 ≤ u − c·x < c` (no remainder variable). -/
 def quotFacts (x : Var) (u : IExpr) (c : Int) : List Constr :=
   [.le (.lit 0) (u.sub ((IExpr.var x).smul c)), .lt (u.sub ((IExpr.var x).smul c)) (.lit c)]

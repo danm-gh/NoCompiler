@@ -34,7 +34,9 @@ theorem Fn.pcOf_aligned (hst : f.StructSpec) (k : Nat) : aligned (f.pcOf k) 4 :=
   simp only [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
 
 theorem Fn.edge_lt {k : Option Nat} {S : STy} {k' : Nat} (h : f.edge k S k' = true) : k' < f.size := by
-  unfold Fn.edge at h
+  rcases Fn.edge_cases _ h with h | h
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1
+  unfold Fn.edgeCore at h
   split at h
   · simp only [Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1
   · unfold Fn.edgeOk at h
@@ -46,7 +48,7 @@ theorem Fn.edge_lt {k : Option Nat} {S : STy} {k' : Nat} (h : f.edge k S k' = tr
 theorem Fn.callAt_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → Prop} (rn : Runner c P D Q)
     {S : STy} {s : State} {ι : Val} {Ft : TokFp} {k : Nat} {i : Instr} {t : Word}
     (hI : Inv f T P s0 ι0 S s ι Ft) (hd : D.mem s.pc) (hpc : s.pc = f.pcOf k) (hks : k < f.size)
-    (hi : c.instr s.pc = some i) (hiok : InstrOk P i s)
+    (hi : c.instr s.pc = some i) (hic : i.IsCall) (hiok : InstrOk P i s)
     (hxi : aligned t 4 → exec i s = some ((s.setReg 1 (s.pc + 4)).setPc t))
     (hk : f.callAt k S t = true)
     (hcall : ∀ p ∈ f.callees, aligned p.1 4 ∧ ∃ Dg, rn.callee Dg p.1 (p.2.spec T) ∧ Dg.sub D ∧
@@ -97,7 +99,7 @@ theorem Fn.callAt_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → 
   have hra : ((s.setReg 1 (s.pc + 4)).setPc t).reg 1 = f.pcOf (k + 1) := by
     simp only [State.setPc_reg]
     rw [State.reg_setReg_same _ _ _ (by decide), hpc, f.pcOf_succ]
-  refine rn.call hd hI.live hi hiok (hxi hal) hmeets (IExpr.upd ι θ, Ft)
+  refine rn.call hd hI.live hi hic hiok (hxi hal) hmeets (IExpr.upd ι θ, Ft)
     ⟨by simp, by simp [hI.live], ?_, ?_, ?_⟩ hpre' hDg hle ?_
   · rw [hra]; exact hret _ hk1
   · rw [hra]; exact f.pcOf_aligned hst _
@@ -137,7 +139,7 @@ theorem Fn.call_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → Pr
       f.UnitFrame T a s0 F1 → (∀ y : Nat, y < f.fresh → ι1 y = ι y) → f.edge (some k) S1 (k + 1) = true →
       rn.later s') :
     rn.R s :=
-  f.callAt_step hst rn hI hd hpc hks hi trivial
+  f.callAt_step hst rn hI hd hpc hks hi rfl trivial
     (fun hal => by simp only [exec, jumpTo, hpc, hal, if_true]) hk hcall hP hι0p hUF hexit cont
 
 theorem IExpr.eval_of_terms_nil {e : IExpr} (h : e.terms.isEmpty = true) (ι : Val) :
@@ -210,7 +212,7 @@ theorem Fn.callReg_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State →
       have hcases := STy.ent_sound hk hI.hyps
       have hw := regCallCases_mem ht hcases
       exact (List.mem_filter.1 hw).2
-  exact f.callAt_step hst rn hI hd hpc hks hi trivial
+  exact f.callAt_step hst rn hI hd hpc hks hi trivial trivial
     (fun hal => by
       unfold Fn.regCallTarget at hal
       simp only [Fn.regCallTarget, exec, jumpTo, hal, if_true]) htarget hcall hP hι0p hUF hexit cont

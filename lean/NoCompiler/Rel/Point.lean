@@ -92,7 +92,7 @@ def Runner.points (hDf : ∀ k < f.size, D.mem (f.pcOf k)) :
   done_later := fun _ hq => ⟨ptInv_final hDf hq.1, ptAfter_final hq.1⟩
   exec := fun _ _ hi _ hx hn => ptAfter_exec hi hx hn
   sys := fun _ _ hi _ _ hn => ptAfter_sys hi hn
-  call := fun _ _ _ _ _ hg _ _ _ _ _ _ => hg.elim
+  call := fun _ _ _ _ _ _ hg _ _ _ _ _ _ => hg.elim
 
 theorem runPts (hst : f.StructSpec) (hinstr : ∀ k < f.size, f.instr c k = true)
     (hp : f.sig.isPartial = false) (hDf : ∀ k < f.size, D.mem (f.pcOf k)) (hnc : f.callees = [])
@@ -114,7 +114,10 @@ theorem runPts (hst : f.StructSpec) (hinstr : ∀ k < f.size, f.instr c k = true
   simp only at hS hk hpc hI
   exact f.runStep hst hinstr hDf he (Runner.points hDf) (by simp [hnc]) hι0r hι0p hS hk hpc hI hUF
     (fun F1 S1 s' ι1 k' hpc' hI1 hUF1 hag he' => by
-      unfold Fn.edge at he'
+      rcases Fn.edge_cases _ he' with he' | he'
+      · simp only [Bool.and_eq_true] at he'
+        exact absurd (hI1.ent he'.2) (by simp [Constr.holds, Constr.eval])
+      unfold Fn.edgeCore at he'
       split at he'
       · simp only [Bool.and_eq_true] at he'
         exact absurd (hI1.ent he'.2) (by simp [Constr.holds, Constr.eval])
@@ -134,7 +137,10 @@ theorem reach_inv (h : f.check c = true) (hp : f.sig.isPartial = false) (hnc : f
   obtain ⟨⟨hso, hentry⟩, hinstr⟩ := h
   have hst := Fn.structOk_spec hso
   have hI0 := f.entry_inv (T := T) hst he hpre
-  unfold Fn.edge at hentry
+  rcases Fn.edge_cases _ hentry with hentry | hentry
+  · simp only [Bool.and_eq_true] at hentry
+    exact absurd (hI0.ent hentry.2) (by simp [Constr.holds, Constr.eval])
+  unfold Fn.edgeCore at hentry
   split at hentry
   · simp only [Bool.and_eq_true] at hentry
     exact absurd (hI0.ent hentry.2) (by simp [Constr.holds, Constr.eval])

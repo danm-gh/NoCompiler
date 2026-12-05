@@ -5,6 +5,17 @@ The type checker, part 2: the rules for each instruction, frames, returns, the w
 -/
 namespace NoCompiler.Typed
 
+/-- `Code.instr` with the word read through the list: `List` indexing walks only up to the
+    word, while `Array` indexing first takes the image's size, which a kernel check computes
+    by walking the whole image (a linked range with a distant callee is tens of thousands
+    of words). -/
+def _root_.NoCompiler.Code.instrK (c : Code) (pc : Word) : Option Instr :=
+  let off := (pc - c.base).toNat
+  (if off % 4 = 0 then c.words.toList[off / 4]? else none).bind decode
+
+theorem _root_.NoCompiler.Code.instrK_eq (c : Code) (pc : Word) : c.instrK pc = c.instr pc := by
+  simp [Code.instrK, Code.instr, Code.fetch]
+
 namespace Fn
 variable (f : Fn)
 
@@ -36,10 +47,11 @@ def arith (S : STy) (i : Instr) : Option STy :=
       | some e1, some e2 => S.setReg rd (some ((e1.smul (2 ^ n)).add e2))
       | _, _ => anyWord S rd x)
   | .rop .mul rd a b =>
-    some (match r a, r b with
-      | some e1, some ⟨c, []⟩ => S.setReg rd (some (e1.smul c))
-      | some ⟨c, []⟩, some e2 => S.setReg rd (some (e2.smul c))
-      | _, _ => anyWord S rd x)
+    match r a, r b with
+    | some e1, some ⟨c, []⟩ => some (S.setReg rd (some (e1.smul c)))
+    | some ⟨c, []⟩, some e2 => some (S.setReg rd (some (e2.smul c)))
+    -- non-constant operands: `arithExt` (bounded products), else a fresh word
+    | _, _ => f.arithExt S i
   | .iop .andi rd rs imm =>
     -- a single bit `2^k` (k ≥ 1) and a negative mask go to `arithExt` (agent U's rules)
     if 0 ≤ imm.toInt ∧
@@ -151,6 +163,41 @@ def addByte (S : STy) (op : LdOp) (c : HCap) (a : IExpr) (x : Var) : STy :=
     else S
   | _, _ => S
 
+/-- The `n` little-endian bytes at `a` when each is a constant byte field (as `byteAt` finds
+    it). -/
+def constLE (S : STy) (a : IExpr) : Nat → Option Nat
+  | 0 => some 0
+  | n + 1 =>
+    match byteAt S a with
+    | some t =>
+      match t.toLin with
+      | ⟨c, []⟩ =>
+        if 0 ≤ c ∧ c < 256 then (constLE S (a.add (.lit 1)) n).map fun r => c.toNat + 256 * r
+        else none
+      | _ => none
+    | none => none
+
+/-- `constLE` at `a`, or, failing that, at `base + k` for the first byte field `k` of an
+    unguarded capability that Ψ proves equal to `a` (an offset with loop variables). -/
+def constLoad (S : STy) (a : IExpr) (w : Nat) : Option Nat :=
+  match constLE S a w with
+  | some v => some v
+  | none => S.caps.findSome? fun c =>
+    match c.cap.guard, c.cap.kind with
+    | .tt, .bytes b => b.fields.findSome? fun g =>
+      if g.byte then
+        match constLE S (b.base.add (.lit g.off)) w with
+        | some v => if S.ent (.eq a (b.base.add (.lit g.off))) then some v else none
+        | none => none
+      else none
+    | _, _ => none
+
+/-- A constant loaded value, extended as the opcode says. -/
+def constExt (op : LdOp) (v : Nat) : Int :=
+  match op with
+  | .lb | .lh | .lw => if 2 ^ (8 * op.width - 1) ≤ v then (v : Int) - 2 ^ (8 * op.width) else v
+  | _ => v
+
 def load (S : STy) (op : LdOp) (rd rs : Reg) (off : BitVec 12) : Option STy := do
   let (S1, a, c) ← f.addr S rs off op.width false
   let x := f.freshAt S1
@@ -159,7 +206,9 @@ def load (S : STy) (op : LdOp) (rd rs : Reg) (off : BitVec 12) : Option STy := d
     | .ld, .bytes b =>
       (constOff a b.base).bind fun k => (b.fields.find? (fun g => g.off == k && !g.byte)).map (·.ty)
     | .lbu, _ => byteAt S1 a
-    | _, _ => none
+    | .ld, _ => none
+    -- a narrower load of constant byte fields: the constant
+    | _, _ => (constLoad S1 a op.width).map fun v => .lit (constExt op v)
   match fieldTy with
   | some t => pure (S1.setReg rd (some t))
   | none => pure (addByte ((S1.setReg rd (some (.var x))).addFacts (ldRange x op)) op c a x)
@@ -645,7 +694,7 @@ def instrAt (k : Nat) (S : STy) : Instr → Bool
 
 /-- Check instruction `k` of the image. -/
 def instr (c : Code) (k : Nat) : Bool :=
-  match f.tyAt k, c.instr (f.pcOf k) with
+  match f.tyAt k, c.instrK (f.pcOf k) with
   | some S, some i => f.instrAt k S i
   | some _, none => false
   -- no type in the record: no edge reaches the point (every edge needs its target's type)

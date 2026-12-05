@@ -15,6 +15,12 @@ No checker definitions here.
 -/
 namespace NoCompiler
 
+/-- The instructions the call rule handles: `jal ra`, `jalr ra` (calls) and `jalr` (tail calls). -/
+def Instr.IsCall : Instr → Prop
+  | .jal rd _ => rd = 1
+  | .jalr _ _ _ => True
+  | _ => False
+
 structure Runner (c : Code) (P : Perm) (D : Dom) (Q : State → Prop) where
   R : State → Prop
   next : State → Prop
@@ -30,7 +36,7 @@ structure Runner (c : Code) (P : Perm) (D : Dom) (Q : State → Prop) where
     (∃ s', Sys s s') → (∀ s', Sys s s' → next s') → R s
   /-- A call: the instruction at `s` enters the callee at `s₁`, whose whole run is one step. -/
   call : ∀ {α : Type} {Dg : Dom} {entry : Word} {sp : Spec α} {s s₁ : State} {i : Instr},
-    D.mem s.pc → s.exit = none → c.instr s.pc = some i → InstrOk P i s →
+    D.mem s.pc → s.exit = none → c.instr s.pc = some i → i.IsCall → InstrOk P i s →
     NoCompiler.exec i s = some s₁ → callee Dg entry sp → ∀ a, Entry Dg entry s₁ → sp.pre a s₁ → Dg.sub D →
     (sp.perm a s₁).le P →
     (∀ s', sp.Done a s₁ s' → (∀ x, ¬ (sp.perm a s₁).writable x → s'.mem x = s₁.mem x) →
@@ -73,7 +79,7 @@ def Runner.total (c : Code) (P : Perm) (D : Dom) (Q : State → Prop) : Runner c
   done_later := fun _ h => .done h
   exec := fun hd hx hi hok hs h => Reach.exec_step hd hx hi hok (by rw [hs, Reach.opt_some]; exact h)
   sys := fun hd hx hi hok hex h => Reach.sys_step hd hx hi hok hex h
-  call := fun hd hx hi hok hs hg a he hpre hD hP k =>
+  call := fun hd hx hi _ hok hs hg a he hpre hD hP k =>
     Reach.exec_step hd hx hi hok (by rw [hs, Reach.opt_some]; exact VerifiedImg.call hg a he hpre hD hP k)
 
 namespace ReachP
@@ -106,7 +112,7 @@ def Runner.fuel (c : Code) (P : Perm) (D : Dom) (Q : State → Prop) (n : Nat) :
     | succ m => exact .done h
   exec := fun hd hx hi hok hs h => ReachP.exec_step hd hx hi hok hs h
   sys := fun hd hx hi hok hex h => ReachP.sys_step hd hx hi hok hex h
-  call := fun hd hx hi hok hs hg a he hpre hD hP k =>
+  call := fun hd hx hi _ hok hs hg a he hpre hD hP k =>
     ReachP.exec_step hd hx hi hok hs
       (ReachP.bind_le (hg.frame a _ he hpre n) hP hD
         (fun m hm s' ⟨⟨_, hdn⟩, hfr⟩ => k s' hdn hfr m hm))

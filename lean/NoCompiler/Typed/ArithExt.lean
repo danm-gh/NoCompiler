@@ -79,11 +79,22 @@ def arith2Cmp (S : STy) (i : Instr) : Option STy :=
     | _, _ => none
   | _ => none
 
+/-- The xor rule's type: a fresh word that is 0 exactly when the operands are equal mod 2^64,
+    with the low-bit facts. -/
+def xorTy (S : STy) (rd : Reg) (x : Var) (e1 e2 : IExpr) : STy :=
+  (S.setReg rd (some (.var x))).addFacts
+    ([.le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ 64)),
+      .or (.and (.eq (.var x) (.lit 0)) (Constr.eqMod e1 e2))
+          (.and (.not (.eq (.var x) (.lit 0))) (.not (Constr.eqMod e1 e2)))] ++
+      ((f.xorBits.filter (· ≤ 64)).map fun k => xorBitFact k x e1 e2))
+
 /-- Division and remainder (by constants, by positive divisors), the `xor` zero test, and
     `and`/`or` of 0/1 values. -/
 def arith2Div (S : STy) (i : Instr) : Option STy :=
   let x := f.freshAt S
   match i with
+  -- xori with a constant that is not disjoint (arith2I takes the others): as xor
+  | .iop .xori rd rs imm => (S.reg rs).map fun e1 => f.xorTy S rd x e1 (.lit imm.toInt)
   -- unsigned division and remainder by a constant `c` (mod 2^64) > 0
   | .rop .divu rd a b | .rop .remu rd a b =>
     let isDiv := match i with | .rop .divu .. => true | _ => false
@@ -177,11 +188,13 @@ def arith2Sh (S : STy) (i : Instr) : Option STy :=
     | _, _ => none
   | .uop .zexth rd rs =>
     (S.reg rs).map fun e => (S.setReg rd (some (.var x))).addFacts (lowFacts x e 16)
-  -- arithmetic right shift: the signed representative divided by 2^sh, rounded down
+  -- arithmetic right shift: the signed representative divided by 2^sh, rounded down; by 63,
+  -- its sign mask
   | .shift .srai rd rs sh =>
     (S.reg rs).map fun e =>
       let r := Fn.srep S (x + 1) e
-      (S.setReg rd (some (.var x))).addFacts (r.2 ++ quotFacts x r.1 (2 ^ sh.toNat))
+      (S.setReg rd (some (.var x))).addFacts (r.2 ++
+        if sh.toNat = 63 then [signFact x r.1] else quotFacts x r.1 (2 ^ sh.toNat))
   -- srliw by sh ≥ 1: the low word (zero-extended) divided by 2^sh; below 2^31, so the sign
   -- extension keeps it
   | .shiftw .srliw rd rs sh =>
@@ -190,6 +203,13 @@ def arith2Sh (S : STy) (i : Instr) : Option STy :=
         (S.setReg rd (some (.var x))).addFacts
           (lowFacts (x + 1) e 32 ++ quotFacts x (.var (x + 1)) (2 ^ sh.toNat))
     else none
+  -- sraiw: the low word's signed value `w` (`2^32 ∣ e − w`, `−2^31 ≤ w < 2^31`) divided by
+  -- 2^sh, rounded down
+  | .shiftw .sraiw rd rs sh =>
+    (S.reg rs).map fun e =>
+      (S.setReg rd (some (.var x))).addFacts
+        ([.dvd (2 ^ 32) (e.sub (.var (x + 1))), .le (.lit (-2 ^ 31)) (.var (x + 1)),
+          .lt (.var (x + 1)) (.lit (2 ^ 31))] ++ quotFacts x (.var (x + 1)) (2 ^ sh.toNat))
   -- srlw by a constant register: as srliw with the amount c mod 32 (the Rust checker)
   | .rwop .srlw rd a b =>
     match S.reg a, S.reg b with
@@ -201,9 +221,79 @@ def arith2Sh (S : STy) (i : Instr) : Option STy :=
     | _, _ => none
   | _ => none
 
+/-- A bound on `v` read off one fact `a ≤ b` whose linear form `b − a` is `c + k·v`: `v ≥ ⌈−c/k⌉`
+    (`lower`, `k > 0`) or `v ≤ ⌊c/(−k)⌋` (`k < 0`). A hint only: the rule re-checks the bound. -/
+def varBoundOf (lower : Bool) (v : Var) : Constr → Option Int
+  | .le a b =>
+    let l := (b.sub a).toLin
+    match l.t with
+    | [(v', k)] =>
+      if v' = v then
+        if lower && 0 < k then some (-(l.c / k))
+        else if !lower && k < 0 then some (l.c / (-k))
+        else none
+      else none
+    | _ => none
+  | _ => none
+
+/-- The tightest bound on `v` among the facts' conjuncts (a hint). -/
+def varBound (S : STy) (lower : Bool) (v : Var) : Option Int :=
+  (S.facts.flatMap Constr.conjuncts).foldl (fun acc p =>
+    match varBoundOf lower v p, acc with
+    | some b, some a => some (if lower then max a b else min a b)
+    | some b, none => some b
+    | none, a => a) none
+
+/-- A lower (`lower`) or upper bound on `e` from its variables' bounds (a hint). -/
+def exprBound (S : STy) (lower : Bool) (e : IExpr) : Option Int :=
+  e.terms.foldl (fun acc t => acc.bind fun a =>
+    (varBound S (if 0 ≤ t.1 then lower else !lower) t.2).map fun b => a + t.1 * b) (some e.const)
+
+/-- `mul` of two operands with entailed ranges `[l1, u1]`, `[l2, u2]` (read off the facts, then
+    checked): a fresh `x`, the integer product (congruent to the word mod 2^64), between the
+    corner products, and `x ≥ 0` for a square. -/
+def mulBound (S : STy) (rd : Reg) (x : Var) (e1 e2 : IExpr) : Option STy :=
+  match exprBound S true e1, exprBound S false e1, exprBound S true e2, exprBound S false e2 with
+  | some l1, some u1, some l2, some u2 =>
+    if S.ent (.le (.lit l1) e1) && S.ent (.le e1 (.lit u1)) && S.ent (.le (.lit l2) e2) &&
+        S.ent (.le e2 (.lit u2)) then
+      some ((S.setReg rd (some (.var x))).addFacts
+        ([.le (.lit (min (min (l1 * l2) (l1 * u2)) (min (u1 * l2) (u1 * u2)))) (.var x),
+          .le (.var x) (.lit (max (max (l1 * l2) (l1 * u2)) (max (u1 * l2) (u1 * u2))))] ++
+          (if e1 = e2 then [.le (.lit 0) (.var x)] else [])))
+    else none
+  | _, _, _, _ => none
+
+/-- `or` with a constant `cu = 2^64 − 2^k` (all bits from `k` up): the low `k` bits, minus
+    `2^k`. -/
+def orHigh (S : STy) (rd : Reg) (x : Var) (e : IExpr) (cu : Nat) : Option STy :=
+  match (List.range 64).find? (fun k => 1 ≤ k && cu + 2 ^ k == 2 ^ 64) with
+  | some k => some ((S.setReg rd (some ((IExpr.var x).add (.lit (-2 ^ k))))).addFacts (lowFacts x e k))
+  | none => none
+
+/-- Products of bounded operands, and `or`/`ori` with a high mask. -/
+def arith2Mul (S : STy) (i : Instr) : Option STy :=
+  let x := f.freshAt S
+  match i with
+  | .rop .mul rd a b =>
+    match S.reg a, S.reg b with
+    | some e1, some e2 => mulBound S rd x e1 e2
+    | _, _ => none
+  | .rop .or rd a b =>
+    match S.reg a, S.reg b with
+    | some e1, some ⟨c, []⟩ => orHigh S rd x e1 (c % 2 ^ 64).toNat
+    | some ⟨c, []⟩, some e2 => orHigh S rd x e2 (c % 2 ^ 64).toNat
+    | _, _ => none
+  | .iop .ori rd rs imm =>
+    (S.reg rs).bind fun e => orHigh S rd x e (imm.signExtend 64).toNat
+  | _ => none
+
 /-- The rules not in `arith`, by class. `x = f.freshAt S` is the result,
     `x+1`, `x+2` the representatives' variables. -/
 def arith2 (S : STy) (i : Instr) : Option STy :=
+  match f.arith2Mul S i with
+  | some S' => some S'
+  | none =>
   match f.arith2I S i with
   | some S' => some S'
   | none =>

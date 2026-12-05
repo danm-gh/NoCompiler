@@ -64,6 +64,7 @@ import NoCompiler.Rel.CallProof
 import NoCompiler.Rel.Compose
 import NoCompiler.Rel.LinkedBranch
 import NoCompiler.Rel.LinkedRegion
+import NoCompiler.Rel.CallObs
 import NoCompiler.Rel.LinkedData
 import NoCompiler.Rel.Runtime.Memcpy
 import NoCompiler.Rel.ImageStep
