@@ -1,16 +1,20 @@
 # Documentation
 
+Start at [architecture.md](architecture.md): the layers, the specification, guides and
+implementation pages.
+
 ## Typed RISC-V
 
-- [typed/README.md](typed/README.md): commands, syntax, checkers, equivalence and
-  frontend.
+- [guides/cli.md](guides/cli.md): the commands; [specification/](specification/): what is proved;
+  [implementation/](implementation/): how the checkers work; [typed/frontend.md](typed/frontend.md): compiling source.
 - [tests/typed/corpus/](../tests/typed/corpus/README.md): the shared corpus, including musl as
   compiled.
 - [ROADMAP.md](ROADMAP.md): the order of work.
 
 ## The machine model
 
-- [specification/memory-safety.md](specification/memory-safety.md): `Reach`, `Exec`, `Spec`, `VerifiedImg`, adequacy to the
+- [specification/execution.md](specification/execution.md): step relations, `Reach`, `Exec`;
+  [specification/memory-safety.md](specification/memory-safety.md): `Spec`, `VerifiedImg`, adequacy to the
   hardware step, and ⟦σ⟧ as a `Spec`.
 - [trust.md](trust.md): what a result depends on.
 - [isa/environment.md](isa/environment.md): the Linux syscall model.

@@ -3,7 +3,7 @@
 What every nocompiler guarantee is stated over: RV64IM + Zba + Zbb and AArch64, in
 user mode, with Linux syscalls.
 
-- [spec.md](../specification/memory-safety.md): the step relations, `Reach`/`Exec`, `Spec` and `VerifiedImg`, what
+- [specification/execution.md](../specification/execution.md) and [specification/memory-safety.md](../specification/memory-safety.md): the step relations, `Reach`/`Exec`, `Spec` and `VerifiedImg`, what
   they say about the hardware, and how a signature's meaning ⟦σ⟧ is a `Spec`.
 - [trust.md](../trust.md): what a result depends on, by where it comes from (Rust checker,
   Lean checker, hand proof, assumed contract).
