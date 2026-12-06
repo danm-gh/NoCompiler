@@ -1016,6 +1016,30 @@ private theorem smallAligned_sound {acc : Shared.Access} (h : smallAligned acc =
   obtain ⟨halign, hwidth⟩ := Bool.and_eq_true_iff.mp h
   exact ⟨eq_of_beq halign, by simpa using List.contains_iff_mem.mp hwidth⟩
 
+private theorem flowJump_sound {prof : Profile} {ρ : Env} {q q' : Side} {s : State}
+    {target : Tm} {addr : Addr32} (hq : Rep prof ρ q s)
+    (haddr : (target.W ρ).truncate 32 = addr) (hjump : flowJump q target = some q') :
+    Rep prof ρ q' (s.setPc addr) := by
+  unfold flowJump at hjump
+  split at hjump
+  · cases hjump
+    refine ⟨?_, hq.2⟩
+    exact congrArg (BitVec.zeroExtend 64) haddr.symm
+  · rename_i mask
+    split at hjump
+    · rename_i hm
+      cases hjump
+      subst mask
+      refine ⟨?_, hq.2⟩
+      change addr.zeroExtend 64 = retPc32 (ρ.w 14)
+      have heq : (retPc32 (ρ.w 14)).truncate 32 = addr := haddr
+      rw [← heq, zeroExtend_truncate_eq]
+      unfold retPc32
+      rw [BitVec.toNat_and]
+      exact Nat.lt_of_le_of_lt Nat.and_le_right (show (0xFFFFFFFE#64).toNat < 2 ^ 32 by decide)
+    · cases hjump
+  · cases hjump
+
 private theorem flowStep_sound {prof : Profile} {ρ : Env}
     {ld : LdOp → Tm → Tm → Tm}
     (hld : ∀ op m a, (ld op m a).eval ρ = (Tm.ld op m a).eval ρ)
@@ -1027,18 +1051,11 @@ private theorem flowStep_sound {prof : Profile} {ρ : Env}
     Rep prof ρ q' (Lower.unview t) ∧ t.reg none = s.reg none := by
   unfold flowStep at habs
   split at habs
-  · rename_i e
-    split at habs
-    · rename_i target hword
-      simp only [Option.some.injEq] at habs
-      subst q'
-      have htarget := flowWord_sound hq hs hword
-      simp only [Shared.MOp.step, Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
-      obtain ⟨rfl, _⟩ := hrun
-      refine ⟨⟨?_, hq.2⟩, rfl⟩
-      change (e.eval s).zeroExtend 64 = (target.truncate 32).zeroExtend 64
-      exact congrArg (BitVec.zeroExtend 64) htarget.symm
-    · cases habs
+  · obtain ⟨target, hw, hjump⟩ := Option.bind_eq_some_iff.mp habs
+    have htarget := flowWord_sound hq hs hw
+    simp only [Shared.MOp.step, Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
+    obtain ⟨rfl, _⟩ := hrun
+    exact ⟨flowJump_sound hq htarget hjump, rfl⟩
   · rename_i r e
     split at habs
     · cases habs
@@ -1145,15 +1162,15 @@ private theorem flowStep_sound {prof : Profile} {ρ : Env}
           simp [embedMem, hx]
       · cases hrun
     · cases habs
-  · rename_i c
-    split at habs
+  · split at habs
+    · cases habs
+    · cases habs
     · cases habs
       simp only [Shared.MOp.step] at hrun
       split at hrun
       · cases hrun
         exact ⟨hq, rfl⟩
       · cases hrun
-    · cases habs
   · simp only [Option.some.injEq] at habs
     subst q'
     simp only [Shared.MOp.step, Lower.sem, Shared.MState.setRegs,
@@ -1409,6 +1426,10 @@ theorem sym_sound (prof : Profile) : Rel.Gen.Sym (mach prof) (isa prof) where
             · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
               simpa [hinF, Cov] using hcov
             · exact conditionalViaLowering_sound hld hrep hex
+          · split
+            · exact takenViaLowering_sound hld hrep hinF hex true 3
+            · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
+              simpa only [hinF, Bool.false_eq_true, ↓reduceIte, Cov, stepExec] using hcov
           · split
             · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
               simpa [hinF, Cov] using hcov

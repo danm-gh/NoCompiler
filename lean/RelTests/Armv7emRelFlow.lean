@@ -32,7 +32,7 @@ example (prof : Profile) (σ : NoCompiler.Rel.Side) (pc : Word) (width : Nat)
   cases prof <;>
     simp only [nopViaLowering, Generic.Rel.sym, Lower.isa, Lower.lowerFor, Instr.feature,
       Profile.allowsFeature, ↓reduceIte, Lower.lower, Lower.fallthrough,
-      Generic.Rel.Symbolic.run, symbolicFlow, scratchStep, flowStep, flowWord, hword, hlow, itOf,
+      Generic.Rel.Symbolic.run, symbolicFlow, scratchStep, flowStep, flowJump, flowWord, hword, Option.bind_some, Option.map_some, hlow, itOf,
       Generic.Rel.Result.finish] <;> rfl
 
 
@@ -148,6 +148,19 @@ private def branchOnZ : NoCompiler.Rel.Res :=
 
 example : selectedPc 0 branchOnZ = some 0x100a := by decide +kernel
 example : selectedPc 3 branchOnZ = some 0x1002 := by decide +kernel
+
+
+private def exchange (σ : NoCompiler.Rel.Side) : NoCompiler.Rel.Res :=
+  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1002 0 (.bx Reg4.lr) σ
+
+example : (match exchange (symbolic 0x1000) with
+    | .next σ => σ.pc.isNone | _ => false) = true := by decide +kernel
+
+example : resultPc (exchange { symbolic 0x1000 with regs := fun _ => .lit 0x2001 }) =
+    some 0x2000 := by decide +kernel
+
+example : (match exchange { symbolic 0x1000 with regs := fun _ => .lit 0x2000 } with
+    | .dead => true | _ => false) = true := by decide +kernel
 
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound

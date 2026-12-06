@@ -524,13 +524,17 @@ def loadAccess32 (acc : Shared.Access) : Shared.Access :=
 def smallAligned (acc : Shared.Access) : Bool :=
   (acc.align == acc.bytes) && [1, 2, 4].contains acc.bytes
 
+/-- Recognize the 32-bit entry link with its Thumb bit cleared. -/
+def flowJump (σ : Side) : Tm → Option Side
+  | .lit target => some { σ with pc := some ((target.truncate 32).zeroExtend 64) }
+  | .rop .and (.var 14) (.lit mask) =>
+    if mask = 0xFFFFFFFE#64 then some { σ with pc := none } else none
+  | _ => none
+
 /-- Interpret the PC and ITSTATE effects shared by Thumb fallthrough paths. -/
 def flowStep (ld : LdOp → Tm → Tm → Tm) (σ : Side) (scratch : Option Tm) :
     Lower.Op → Option Side
-  | .setPc e =>
-    match flowWord σ scratch e with
-    | some (.lit target) => some { σ with pc := some ((target.truncate 32).zeroExtend 64) }
-    | _ => none
+  | .setPc e => (flowWord σ scratch e).bind (flowJump σ)
   | .setReg (some r) e =>
     if r = Reg4.pc then none
     else (flowWord σ scratch e).map fun t => wr32Raw σ r (Generic.Rel.low 32 t)
@@ -549,8 +553,8 @@ def flowStep (ld : LdOp → Tm → Tm → Tm) (σ : Side) (scratch : Option Tm) 
     else none
   | .guard c =>
     match Generic.Rel.condition (flowReg σ scratch) (σ.pc.map Tm.lit) (fun _ => none) c with
-    | some (.blit true) => some σ
-    | _ => none
+    | none | some (.blit false) => none
+    | some _ => some σ
   | .opaque .advanceIT [] [] =>
     let it := itOf σ
     some (setIT σ (if (it.toNat &&& 0xF) != 0 then State.itAdvance it else it))
@@ -633,6 +637,10 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
     if (p.truncate 32 + 4#32 + BitVec.ofInt 32 imm).getLsbD 0 then
       stepExec ld p false nextPc it (.bCond c imm width) σ
     else conditionalViaLowering prof ld (.bCond c imm width) σ
+  | .bx rm =>
+    match bxRes σ it (rd32 p σ rm) with
+    | .next _ => takenViaLowering prof ld (.bx rm) true 3 σ
+    | result => result
   | .adr rd imm width =>
     if rd = Reg4.pc then stepExec ld p false nextPc it (.adr rd imm width) σ
     else takenViaLowering prof ld (.adr rd imm width) false 4 σ
