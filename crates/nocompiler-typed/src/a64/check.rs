@@ -13,7 +13,7 @@ use crate::formula::Formula;
 use crate::isa::Reg;
 use crate::lin::{Lin, Names, TWO64, Var};
 use crate::point::{
-    BindingMismatch, Point, check_bindings, check_facts, intersect_facts, intersect_slots,
+    BindingMismatch, Point, check_bindings, check_facts, intersect_slots,
     slots_after_write, solve_affine_bindings,
 };
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
@@ -1805,44 +1805,14 @@ impl Ck<'_> {
             );
         };
         // the arguments and the entry constraint
-        match crate::program::check_arguments(
-            &g,
-            &th,
-            |r| s.regs.get(&r.0),
-            |have, want| self.ent_eqmod(s, have, want),
-        ) {
-            Ok(()) => {}
-            Err(BindingMismatch::Overflow) => return Err(ovf()),
-            Err(BindingMismatch::Value {
-                key,
-                actual,
-                expected,
-            }) => {
-                let have = actual.map(|v| self.show(v)).unwrap_or("unknown".into());
-                return self.err(
-                    Rule::CallArg,
-                    line,
-                    format!(
-                        "{what}: {} is {have} but the signature needs {}",
-                        Target::Aarch64.reg_name(key),
-                        self.show(&expected),
-                    ),
-                );
-            }
-        }
-        if let Err(query) =
-            crate::point::check_facts(std::slice::from_ref(&pre), &th, |g| self.ent(s, g))
-        {
-            let pre_th = query.ok_or_else(ovf)?;
-            return self.err(
-                Rule::CallPre,
-                line,
-                format!(
-                    "{what}: the precondition {} does not follow",
-                    pre_th.display(self.names)
-                ),
-            );
-        }
+        use crate::program::{CallGoal, CallSite, check_call_contract};
+        check_call_contract(&g, std::slice::from_ref(&pre), &th, |r| s.regs.get(&r.0), |goal| match goal {
+            CallGoal::Argument(have, want) => self.ent_eqmod(s, have, want),
+            CallGoal::Precondition(goal) => self.ent(s, goal),
+        }).map_err(|failure| failure.diagnostic(
+            CallSite { target: Target::Aarch64, names: self.names, description: &what, line, syscall: false },
+            String::new, ovf,
+        ))?;
         // on own capabilities: each clause lent from one (the Lean `tokLend`)
         let srcs = if tok {
             Some(self.tok_lends(s, &g, &th, &what, line)?)
@@ -1922,20 +1892,8 @@ impl Ck<'_> {
             .ok_or_else(ovf)?;
         t.facts = post.conjuncts();
         t.facts.extend(s.facts.iter().cloned());
-        t.slots.wide = s
-            .slots
-            .wide
-            .iter()
-            .filter(|(p, _)| c <= **p)
-            .map(|(p, e)| (*p, e.clone()))
-            .collect();
-        t.slots.narrow = s
-            .slots
-            .narrow
-            .iter()
-            .filter(|(p, _)| c <= **p)
-            .map(|(p, e)| (*p, e.clone()))
-            .collect();
+        t.slots.wide = crate::point::stable_slots(&s.slots.wide, std::iter::empty(), |p| c <= p);
+        t.slots.narrow = crate::point::stable_slots(&s.slots.narrow, std::iter::empty(), |p| c <= p);
         t.extra.vdirty = s.extra.vdirty.clone();
         // the own capabilities: as they were, or without the taken units and with the given
         // ranges, renamed, under new identities (the Lean `afterTokCall`)
@@ -2314,17 +2272,12 @@ fn join(tys: &[Ty], names: &mut Names) -> Ty {
             regs.insert(*r, joined);
         }
     }
-    let facts = intersect_facts(
-        &first.facts,
-        tys[1..].iter().map(|t| t.facts.as_slice()),
-        |f| f,
-    );
+    let (facts, slots) = first.join_facts_and_slots(&tys[1..], |fact| fact);
     let flags = if tys[1..].iter().all(|t| t.extra.flags == first.extra.flags) {
         first.extra.flags.clone()
     } else {
         None
     };
-    let slots = intersect_slots(&first.slots.wide, tys[1..].iter().map(|t| &t.slots.wide));
     let slots4 = intersect_slots(
         &first.slots.narrow,
         tys[1..].iter().map(|t| &t.slots.narrow),
@@ -2343,13 +2296,7 @@ fn join(tys: &[Ty], names: &mut Names) -> Ty {
                 .flat_map(|t| t.extra.vdirty.iter().copied())
                 .collect(),
         },
-        // the own capabilities every path holds
-        caps: first
-            .caps
-            .iter()
-            .filter(|c| tys[1..].iter().all(|t| t.caps.contains(c)))
-            .cloned()
-            .collect(),
+        caps: crate::point::equal_capabilities(&first.caps, tys[1..].iter().map(|t| t.caps.as_slice())),
     }
 }
 
@@ -2660,12 +2607,9 @@ fn inherit(f: &Func, t: &Ty, typed: u32, span: Option<&[usize]>, incoming: &[Ty]
         .vdirty
         .extend((8..16u8).filter(|v| wv & (1u32 << v) != 0));
     // the own capabilities every incoming path holds, their variables kept
-    out.caps = first
-        .caps
-        .iter()
-        .filter(|c| incoming[1..].iter().all(|s| s.caps.contains(c)))
-        .cloned()
-        .collect();
+    out.caps = crate::point::equal_capabilities(
+        &first.caps, incoming[1..].iter().map(|s| s.caps.as_slice()),
+    );
     let mut vars: BTreeSet<Var> = out
         .caps
         .iter()

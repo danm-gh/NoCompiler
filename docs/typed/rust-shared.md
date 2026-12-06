@@ -89,3 +89,8 @@ Intermediate counts reflect source before the final formatting pass.
 | Body edge routing, call obligations and point tables | 3,889 | 3,792 | 7,681 | 1,600 | 172 |
 | Return dispatch, exit constraints and instantiated ranges | 3,884 | 3,781 | 7,665 | 1,643 | 172 |
 | Shared field retention after stores and calls | 3,867 | 3,781 | 7,648 | 1,669 | 172 |
+
+| Checkpoint after 8226ae55 | RV64 | AArch64 | Combined | Shared modules | Certificate rendering |
+|---|---:|---:|---:|---:|---:|
+| Formatted baseline | 3,892 | 3,811 | 7,703 | 1,680 | 175 |
+| Call contracts and state joins (intermediate) | 3,814 | 3,755 | 7,569 | 1,788 | 175 |

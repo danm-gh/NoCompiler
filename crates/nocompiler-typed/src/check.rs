@@ -10,7 +10,7 @@ use crate::formula::Formula;
 use crate::isa::*;
 use crate::lin::{Lin, Names, TWO64, Var};
 use crate::point::{
-    BindingMismatch, Point, check_bindings, intersect_facts, intersect_slots, solve_affine_bindings,
+    BindingMismatch, Point, check_bindings, solve_affine_bindings,
 };
 use crate::presburger::{self, Verdict};
 use crate::sig::{self, CapKind, Scope, Sig};
@@ -1138,48 +1138,13 @@ impl<'a> FnCheck<'a> {
             )
             .expect("RV64 register bindings are dense");
         }
-        out.facts = intersect_facts(
-            &edges[0].facts,
-            edges[1..].iter().map(|e| e.facts.as_slice()),
-            |(id, _)| id,
+        (out.facts, out.slots.wide) = edges[0].join_facts_and_slots(&edges[1..], |(id, _)| id);
+        let mut caps = crate::point::join_capabilities(
+            &edges[0].caps,
+            edges[1..].iter().map(|e| e.caps.as_slice()),
+            |c, d| c.id == d.id,
+            crate::point::merge_capability,
         );
-        out.slots.wide = intersect_slots(
-            &edges[0].slots.wide,
-            edges[1..].iter().map(|e| &e.slots.wide),
-        );
-        let mut caps = Vec::new();
-        for c in &edges[0].caps {
-            let others: Vec<&Cap> = edges[1..]
-                .iter()
-                .filter_map(|e| e.caps.iter().find(|d| d.id == c.id))
-                .collect();
-            if others.len() + 1 != edges.len() {
-                continue;
-            }
-            let mut c = c.clone();
-            let mut guards = vec![c.guard.clone()];
-            for o in &others {
-                if o.guard != c.guard {
-                    guards.push(o.guard.clone());
-                }
-                if let (
-                    CapKind::Bytes { fields, u8s, .. },
-                    CapKind::Bytes {
-                        fields: of,
-                        u8s: ou,
-                        ..
-                    },
-                ) = (&mut c.kind, &o.kind)
-                {
-                    fields.retain(|k, v| of.get(k) == Some(v));
-                    u8s.retain(|k, v| ou.get(k) == Some(v));
-                }
-            }
-            if guards.len() > 1 {
-                c.guard = Formula::and(guards);
-            }
-            caps.push(c);
-        }
         // Preserve a bounded entry field across a join when every incoming
         // edge can establish the same bound for its current value.
         let entry_fields: Vec<_> = self
@@ -2973,11 +2938,6 @@ impl<'a> FnCheck<'a> {
         } else {
             format!("call of '{}'", sg.name)
         };
-        let crule = if sg.syscall {
-            Rule::Syscall
-        } else {
-            Rule::CallArg
-        };
         crate::program::check_partial_call(me, sg, self.line, &what)?;
         let mut st = st.clone();
         // 1. instantiation
@@ -3080,48 +3040,15 @@ impl<'a> FnCheck<'a> {
             }
         }
         // 2. arguments and constraints
-        match crate::program::check_arguments(
-            sg,
-            &th,
-            |r| Some(&st.regs[r.0 as usize]),
-            |have, want| self.prove_eq64(&st, have, want, "argument"),
-        ) {
-            Ok(()) => {}
-            Err(BindingMismatch::Overflow) => return Err(ovf_().into()),
-            Err(BindingMismatch::Value {
-                key,
-                actual,
-                expected,
-            }) => {
-                let have = actual.expect("RV64 register bindings are dense");
-                return self.err(
-                    crule,
-                    format!(
-                        "{what}: {key} is {} but the signature needs {}{}",
-                        self.show(have),
-                        self.show(&expected),
-                        self.fail_detail(&st),
-                    ),
-                );
-            }
-        }
-        if let Err(query) =
-            crate::point::check_facts(&sg.pre, &th, |g| self.prove(&st, g, "callee precondition"))
-        {
-            let g = query.ok_or_else(ovf_)?;
-            return self.err(
-                if sg.syscall {
-                    Rule::Syscall
-                } else {
-                    Rule::CallPre
-                },
-                format!(
-                    "{what}: the precondition {} does not follow{}",
-                    self.showf(&g),
-                    self.fail_detail(&st)
-                ),
-            );
-        }
+        use crate::program::{CallGoal, CallSite, check_call_contract};
+        check_call_contract(sg, &sg.pre, &th, |r| Some(&st.regs[r.0 as usize]), |goal| match goal {
+            CallGoal::Argument(have, want) => self.prove_eq64(&st, have, want, "argument"),
+            CallGoal::Precondition(goal) => self.prove(&st, goal, "callee precondition"),
+        }).map_err(|failure| failure.diagnostic(
+            CallSite { target: crate::target::Target::Riscv64, names: &self.ck.names,
+                description: &what, line: self.line, syscall: sg.syscall },
+            || self.fail_detail(&st), ovf_,
+        ))?;
         // the borrowed ranges' checks need θ complete: redo the range part now
         for m in &matched {
             self.check_match_range(&st, sg, m, &th, &what)?;
@@ -3754,21 +3681,16 @@ impl<'a> FnCheck<'a> {
                 );
             }
             if let CapKind::Bytes { fields, .. } = &c.kind {
-                for (k, e) in clause.exit_fields() {
-                    let want = e.subst_all(&th).ok_or_else(ovf_)?;
-                    let ok = match fields.get(&k).cloned() {
-                        Some(have) => self.prove_eq64(st, &have, &want, "exit field"),
-                        None => false,
-                    };
-                    if !ok {
-                        return self.err(
-                            Rule::RetBorrow,
-                            format!(
-                                "borrow clause {}: field {k} is not int({}) at the return",
-                                ci + 1,
-                                self.show(&want)
-                            ),
-                        );
+                match check_bindings(fields, &clause.exit_fields(), &th, |have, want| {
+                    self.prove_eq64(st, have, want, "exit field")
+                }) {
+                    Ok(()) => {}
+                    Err(BindingMismatch::Overflow) => return Err(ovf_().into()),
+                    Err(BindingMismatch::Value { key, expected, .. }) => {
+                        return self.err(Rule::RetBorrow, format!(
+                            "borrow clause {}: field {key} is not int({}) at the return",
+                            ci + 1, self.show(&expected),
+                        ));
                     }
                 }
             }

@@ -35,6 +35,54 @@ impl<Id, Origin> HeldCapability<Id, Origin> {
     }
 }
 
+/// Intersect held capabilities in first-edge order. Profiles select either
+/// exact equality or identity followed by conservative payload weakening.
+pub(crate) fn join_capabilities<'a, C: Clone + 'a>(
+    first: &[C],
+    incoming: impl Iterator<Item = &'a [C]> + Clone,
+    same: impl Fn(&C, &C) -> bool,
+    merge: impl Fn(&C, Vec<&C>) -> C,
+) -> Vec<C> {
+    first.iter().filter_map(|c| {
+        let peers = incoming.clone().map(|caps| caps.iter().find(|d| same(c, d)))
+            .collect::<Option<Vec<_>>>()?;
+        Some(merge(c, peers))
+    }).collect()
+}
+
+pub(crate) fn equal_capabilities<'a, C: Clone + PartialEq + 'a>(
+    first: &[C],
+    incoming: impl Iterator<Item = &'a [C]> + Clone,
+) -> Vec<C> {
+    join_capabilities(first, incoming, PartialEq::eq, |cap, _| cap.clone())
+}
+
+/// Weaken a tracked capability to the fields and guards available at a join.
+pub(crate) fn merge_capability<Id: Clone, Origin: Clone>(
+    first: &HeldCapability<Id, Origin>,
+    peers: Vec<&HeldCapability<Id, Origin>>,
+) -> HeldCapability<Id, Origin> {
+    let mut cap = first.clone();
+    let mut guards = vec![first.guard.clone()];
+    for peer in peers {
+        if peer.guard != first.guard {
+            guards.push(peer.guard.clone());
+        }
+        if let (
+            CapKind::Bytes { fields, u8s, .. },
+            CapKind::Bytes { fields: known, u8s: known_bytes, .. },
+        ) = (&mut cap.kind, &peer.kind)
+        {
+            fields.retain(|offset, value| known.get(offset) == Some(value));
+            u8s.retain(|offset, value| known_bytes.get(offset) == Some(value));
+        }
+    }
+    if guards.len() > 1 {
+        cap.guard = Formula::and(guards);
+    }
+    cap
+}
+
 /// Stack slots keyed by an offset in the target's stack coordinate system.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct StackSlots<Key, Narrow = BTreeMap<Key, Lin>> {
@@ -66,6 +114,19 @@ impl<Registers: Default, Fact, Slots: Default, Capability, Extension: Default> D
             caps: Vec::new(),
             extra: Extension::default(),
         }
+    }
+}
+
+impl<R, F: Clone, K: Ord + Copy, N, C, E> Point<R, F, StackSlots<K, N>, C, E> {
+    /// Join the constraints and word slots common to all incoming states.
+    pub(crate) fn join_facts_and_slots<Q: PartialEq + ?Sized>(
+        &self,
+        peers: &[Self],
+        fact_key: impl Fn(&F) -> &Q,
+    ) -> (Vec<F>, BTreeMap<K, Lin>) {
+        let facts = intersect_facts(&self.facts, peers.iter().map(|p| p.facts.as_slice()), fact_key);
+        let slots = intersect_slots(&self.slots.wide, peers.iter().map(|p| &p.slots.wide));
+        (facts, slots)
     }
 }
 

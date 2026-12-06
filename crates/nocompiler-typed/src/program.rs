@@ -139,19 +139,66 @@ pub(crate) fn changed_preserved<'a, R: Copy>(
     None
 }
 
-pub(crate) fn check_arguments<'a>(
+pub(crate) enum CallGoal<'a> {
+    Argument(&'a Lin, &'a Lin),
+    Precondition(&'a Formula),
+}
+
+pub(crate) enum CallFailure<'a> {
+    Argument(crate::point::BindingMismatch<'a, Reg>),
+    Precondition(Option<Formula>),
+}
+
+pub(crate) struct CallSite<'a> {
+    pub(crate) target: Target,
+    pub(crate) names: &'a Names,
+    pub(crate) description: &'a str,
+    pub(crate) line: usize,
+    pub(crate) syscall: bool,
+}
+
+impl CallFailure<'_> {
+    pub(crate) fn diagnostic(
+        self,
+        site: CallSite<'_>,
+        detail: impl FnOnce() -> String,
+        overflow: impl FnOnce() -> CheckError,
+    ) -> CheckError {
+        use crate::point::BindingMismatch;
+        let CallSite { target, names, description, line, syscall } = site;
+        let rule = |ordinary| if syscall { Rule::Syscall } else { ordinary };
+        match self {
+            Self::Argument(BindingMismatch::Overflow) | Self::Precondition(None) => overflow(),
+            Self::Argument(BindingMismatch::Value { key, actual, expected }) => {
+                let have = actual.map_or_else(|| "unknown".into(), |v| v.display(names).to_string());
+                let register = target.reg_name(key);
+                let want = expected.display(names);
+                CheckError::new(rule(Rule::CallArg), line, format!(
+                    "{description}: {register} is {have} but the signature needs {want}{}", detail()
+                ))
+            }
+            Self::Precondition(Some(goal)) => CheckError::new(rule(Rule::CallPre), line, format!(
+                "{description}: the precondition {} does not follow{}", goal.display(names), detail()
+            )),
+        }
+    }
+}
+
+/// Check arguments in signature order, then the caller-selected form of the precondition.
+pub(crate) fn check_call_contract<'a>(
     callee: &'a Sig,
+    preconditions: &[Formula],
     substitution: &BTreeMap<Var, Lin>,
     read: impl Fn(Reg) -> Option<&'a Lin>,
-    mut equal: impl FnMut(&Lin, &Lin) -> bool,
-) -> Result<(), crate::point::BindingMismatch<'a, Reg>> {
-    let bindings = callee
-        .ins
-        .iter()
-        .map(|(reg, value)| (*reg, read(*reg), value));
+    mut prove: impl FnMut(CallGoal<'_>) -> bool,
+) -> Result<(), CallFailure<'a>> {
+    let bindings = callee.ins.iter().map(|(reg, value)| (*reg, read(*reg), value));
     crate::point::check_values(bindings, substitution, |_, actual, expected| {
-        equal(actual, expected)
-    })
+        prove(CallGoal::Argument(actual, expected))
+    }).map_err(CallFailure::Argument)?;
+    crate::point::check_facts(preconditions, substitution, |goal| {
+        prove(CallGoal::Precondition(goal))
+    }).map_err(CallFailure::Precondition)
 }
 
 pub(crate) fn check_partial_call(
