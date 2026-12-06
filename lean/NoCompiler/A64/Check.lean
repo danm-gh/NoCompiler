@@ -1,3 +1,4 @@
+import NoCompiler.A64.Lower.MixedFlow
 import NoCompiler.A64.Lower.VectorAccessFlow
 import NoCompiler.A64.Lower.ScalarFlow
 import NoCompiler.A64.Sem
@@ -727,7 +728,7 @@ def simdPureTy (S : Ty) (op : Lower.VectorOp) : Option Ty :=
 def simdSuccs (k : Nat) (S : Ty) (i : Arm64.Instr) : Option (List (Nat × Ty)) :=
   match simdDst i with
   | some (g, v) =>
-    if simdRuns i then
+    if simdRuns i && Lower.checkSimdShape i then
       let S0 := match v with | some j => S.markV j | none => S
       (match g with
        | some r => writeAny S0 r (f.freshAt S0)
@@ -1387,9 +1388,11 @@ def svcOk (K : SysContract) (k : Nat) (S : Ty) : Bool :=
 def controlOk (k : Nat) : Arm64.Instr → Bool
   | .nop => Lower.checkFlow .nop (f.pcOf k) (f.pcOf (k + 1))
   | .ret r => Lower.checkIndirect (.ret r) r (f.pcOf k)
+  | .bl off => Lower.checkScalar (.bl off)
+  | .blr r => Lower.checkScalar (.blr r)
   | .b off =>
-    (f.callees.lookup (f.pcOf k + off)).isSome ||
-      (f.target k off).any (fun j => Lower.checkFlow (.b off) (f.pcOf k) (f.pcOf j))
+    if (f.callees.lookup (f.pcOf k + off)).isSome then Lower.checkScalar (.b off)
+    else (f.target k off).any (fun j => Lower.checkFlow (.b off) (f.pcOf k) (f.pcOf j))
   | .cbz w nz r off =>
     (f.target k off).any fun j =>
       Lower.checkBranch (.cbz w nz r off) (Lower.testZero w nz r) (f.pcOf k) (f.pcOf j) (f.pcOf (k + 1))
@@ -1435,7 +1438,7 @@ def extSuccs (k : Nat) (S : Ty) : Ext.Instr → List (Nat × Ty)
 
 /-- Check an extension instruction at point `k`. -/
 def extRule (k : Nat) (S : Ty) (e : Ext.Instr) : Bool :=
-  Lower.isaAll.checkTransfer (.inr e) (fun _ => true) &&
+  Lower.checkExtTransfer e &&
   (Fn.extSuccs k S e).all fun (k', S') => f.edge (some k) S' k'
 
 /-- Check instruction `k` of the image: upstream's decoding, else the extension layer's. -/

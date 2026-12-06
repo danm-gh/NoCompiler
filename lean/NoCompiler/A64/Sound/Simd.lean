@@ -230,7 +230,8 @@ private theorem simdPure_lands {f : Fn} {E : Env} {P : Perm} {S : Ty}
     unfold Fn.simdSuccs at hs
     simp only [Fn.simdPureTy, hd] at hs ⊢
     split at hs <;> rename_i hr
-    · simp only [hr, ↓reduceIte]
+    · have hr := (Bool.and_eq_true_iff.mp hr).1
+      simp only [hr, ↓reduceIte]
       cases d <;> exact hs
     · contradiction
   obtain ⟨T, hT, rfl⟩ := Option.map_eq_some_iff.mp ht
@@ -246,7 +247,7 @@ private theorem simdPure_lands {f : Fn} {E : Env} {P : Perm} {S : Ty}
 
 private theorem simdSuccs_fallback {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {i : Arm64.Instr}
-    {outs : List (Nat × Ty)} (hs : f.simdSuccs k S i = some outs) :
+    {outs : List (Nat × Ty)} (hs : f.simdSuccs k S i = some outs) (hv : Lower.vectorOp? i = none) :
     InstrOk P i s ∧ (exec i s).status = .Running ∧ Lands f E (exec i s) ι outs := by
   unfold Fn.simdSuccs at hs
   cases hd : Fn.simdDst i with
@@ -259,14 +260,29 @@ private theorem simdSuccs_fallback {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : A
   rotate_left
   · cases hs
   rename_i hruns
-  obtain ⟨heff, hunif, hacc⟩ := simd_step hd
+  obtain ⟨hruns, hchecked⟩ := Bool.and_eq_true_iff.mp hruns
+  obtain ⟨heff, hunif, _⟩ := simd_step hd
   have hrun : (exec i s).status = .Running := by
     rcases hunif with hu | hu
     · exact (hu s).2 h.run
     · simp only [Fn.simdRuns, decide_eq_true_eq] at hruns
       exact absurd hruns (hu _)
-  have hok : InstrOk P i s := by unfold InstrOk; rw [hacc s]; trivial
-  refine ⟨hok, hrun, ?_⟩
+  have hsafe : InstrOk P i s ∧ (exec i s).status = .Running := by
+    unfold Lower.checkSimdShape at hchecked
+    cases hm : Lower.mixedOp? i with
+    | none =>
+      rw [hm] at hchecked
+      simp [Lower.vectorOp?, hchecked] at hv
+    | some op =>
+      rw [hm] at hchecked
+      have hi : op.val = i := by
+        unfold Lower.mixedOp? at hm
+        split at hm
+        · exact congrArg Subtype.val (Option.some.inj hm).symm
+        · contradiction
+      subst i
+      exact Lower.checkMixed_sound op s P h.run hrun hchecked
+  refine ⟨hsafe.1, hsafe.2, ?_⟩
   obtain ⟨hm, hpc', hsp, hregs, hvr⟩ := heff s hrun
   -- the type with the written vector register marked
   suffices key : ∀ S0 : Ty, Holds f E S0 s ι → (∀ j : Nat, 8 ≤ j → j < 16 → j ∉ S0.vdirty →
@@ -306,7 +322,7 @@ theorem simdSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State}
     {outs : List (Nat × Ty)} (hs : f.simdSuccs k S i = some outs) :
     InstrOk P i s ∧ (exec i s).status = .Running ∧ Lands f E (exec i s) ι outs := by
   cases hv : Lower.vectorOp? i with
-  | none => exact simdSuccs_fallback C h hpc hs
+  | none => exact simdSuccs_fallback C h hpc hs hv
   | some op =>
     have hi : op.val = i := by
       unfold Lower.vectorOp? at hv

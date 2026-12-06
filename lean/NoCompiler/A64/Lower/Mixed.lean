@@ -11,7 +11,7 @@ def mixed (op : MixedOp) : List Op :=
    .setReg .scratch (.lit 0),
    .setPc nextPc]
 
-private theorem mixed_exec (op : MixedOp) (s : Arm64.State) :
+theorem mixed_exec (op : MixedOp) (s : Arm64.State) :
     let input := s.readReg64 op.source
     let out := op.eval s input
     MOp.exec1 sem ((view s).setReg .scratch input)

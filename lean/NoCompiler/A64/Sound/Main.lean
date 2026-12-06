@@ -97,12 +97,11 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
     | some e =>
     rw [hx] at hi0
     unfold Fn.extRule at hi0
-    have hi0 := (Bool.and_eq_true_iff.mp hi0).2
+    obtain ⟨hcheck, hi0⟩ := Bool.and_eq_true_iff.mp hi0
     simp only [List.all_eq_true] at hi0
     have hx' : extAt c s.pc = some e := by rw [hpc]; exact hx
     obtain ⟨p, hp, hpc', h'⟩ := ext_sound h hpc e
-    have hrun' : (Ext.exec e s).status = .Running := (Ext.exec_fields e s).2.2.2.2.1.trans h.run
-    have hok : ExtOk ((Sig.spec f.sig T).perm (ιp, F) s0) e s := by cases e; exact extOk_dot _ _ _
+    obtain ⟨hok, hrun'⟩ := Lower.checkExtTransfer_sound h.run ((Sig.spec f.sig T).perm (ιp, F) s0) hcheck
     refine Core.Reach.one hd ⟨_, .ext h.run hx' hok hrun'⟩ ?_
     intro s' hst'
     rw [(Step.extension hx' hst').1]
@@ -267,12 +266,11 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
     | some e =>
     rw [hx] at hi0
     unfold Fn.extRule at hi0
-    have hi0 := (Bool.and_eq_true_iff.mp hi0).2
+    obtain ⟨hcheck, hi0⟩ := Bool.and_eq_true_iff.mp hi0
     simp only [List.all_eq_true] at hi0
     have hx' : extAt c s.pc = some e := by rw [hpc]; exact hx
     obtain ⟨p, hp, hpc', h'⟩ := ext_sound h hpc e
-    have hrun' : (Ext.exec e s).status = .Running := (Ext.exec_fields e s).2.2.2.2.1.trans h.run
-    have hok : ExtOk ((Sig.spec f.sig T).perm (ιp, F) s0) e s := by cases e; exact extOk_dot _ _ _
+    obtain ⟨hok, hrun'⟩ := Lower.checkExtTransfer_sound h.run ((Sig.spec f.sig T).perm (ιp, F) s0) hcheck
     refine ⟨hd, ⟨_, .ext h.run hx' hok hrun'⟩, fun s' hst' => ?_⟩
     rw [(Step.extension hx' hst').1]
     obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h' (hi0 p hp)

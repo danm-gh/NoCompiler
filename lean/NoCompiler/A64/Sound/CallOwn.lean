@@ -854,7 +854,8 @@ theorem call_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
   obtain ⟨hm1, hv1, hst1, hpc1, hr1, hx1⟩ := bl_fields off s
   obtain ⟨g, S', Dg, a, hgp, hedge, hrun⟩ := callAt_parts C h hpc hsep hsp0 hcall hok hm1 hv1 hst1
     (by rw [hpc1, hpc]) hr1 hx1
-  exact ⟨g, S', Dg, a, hgp, hedge, .exec h.run hi trivial (by rw [hst1]; exact h.run), hrun⟩
+  obtain ⟨hallow, hrun'⟩ := Lower.checkScalar_sound h.run P (Lower.checkScalar_bl off)
+  exact ⟨g, S', Dg, a, hgp, hedge, .exec h.run hi hallow hrun', hrun⟩
 
 /-- **A register call** by `blr`, unpacked: the register holds one of the callees the record
     lists for it; the step to that one and its run. -/
@@ -891,7 +892,8 @@ theorem blr_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
   obtain ⟨hm1, hv1, hst1, hpc1, hr1, hx1⟩ := blr_fields rn s
   obtain ⟨g, S', Dg, a, hgp, hedge, hrun⟩ := callAt_parts C h hpc hsep hsp0 hcall (hall _ hmem)
     hm1 hv1 hst1 (by rw [hpc1, hrd]) hr1 hx1
-  exact ⟨g, S', Dg, a, _, hgp, hedge, .exec h.run hi trivial (by rw [hst1]; exact h.run), hrun⟩
+  obtain ⟨hallow, hrun'⟩ := Lower.checkScalar_sound h.run P (Lower.checkScalar_blr rn)
+  exact ⟨g, S', Dg, a, _, hgp, hedge, .exec h.run hi hallow hrun', hrun⟩
 
 /-- **A call**, total. -/
 theorem call_sound {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
