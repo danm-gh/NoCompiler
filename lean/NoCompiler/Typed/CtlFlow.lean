@@ -7,7 +7,7 @@ import NoCompiler.Generic.Affine
 Control transfers and affine register writes of the RV64 typed checker through the shared
 lowering (M6d): branches, `jal zero`, the affine register writes (`lui`, `auipc`, `addi`,
 `add`, `sub`, `slli`, `shNadd`), the register writes the lowering leaves opaque (by `Fn.arith`),
-and loads and stores outside frame slots are checked by interpreting their lowered micro-operations
+loads (into `x0` too, whose lowering loads into the lowering's temporary) and stores are checked by interpreting their lowered micro-operations
 (`NoCompiler/RV64/Lower.lean`) with `Generic.Transfer`, on an abstract state of the type at the
 point and the concrete program counter. The soundness of the step (execution, access
 permissions, the successor's pc) comes from the lowering's correspondence
@@ -145,7 +145,31 @@ def slotPut (S : STy) (j : Nat) (v : Option IExpr) : STy :=
     | some e => [(j, e)]
     | none => []) ++ S.slots.filter (·.1 != j) }
 
-def step (f : Fn) (R : Rules) (q : Q) : RV64.Lower.Op → Option Q
+/-- An expression reads the lowering's temporary. -/
+def vTmp : VExp 64 LReg → Bool
+  | .reg none => true
+  | .bin _ a b => vTmp a || vTmp b
+  | .not a | .zext _ a | .sext _ a => vTmp a
+  | _ => false
+
+def cTmp : CExp 64 LReg → Bool
+  | .eq a b | .ult a b | .slt a b => vTmp a || vTmp b
+  | .not c => cTmp c
+  | .and c d | .or c d => cTmp c || cTmp d
+  | _ => false
+
+/-- A micro-operation the domain cannot run without knowing the temporary: it reads it, writes
+    it by an opaque operation, or is not one the domain runs. -/
+def readsTmp : RV64.Lower.Op → Bool
+  | .setReg _ e => vTmp e
+  | .load _ _ a => vTmp a
+  | .store _ a v => vTmp a || vTmp v
+  | .guard c => cTmp c
+  | .setPc e => vTmp e
+  | .opaque _ ds srcs => ds.contains none || srcs.contains none
+  | _ => true
+
+def step0 (f : Fn) (R : Rules) (q : Q) : RV64.Lower.Op → Option Q
   | .guard c => if known q c = some true then some q else none
   | .setPc e => (Generic.Known.eval (fun _ => none) q.pc (fun _ => none) e).map fun pc => { q with pc }
   -- a register write: its affine expression, else a fresh word (`sp` and `x0` are not written
@@ -165,6 +189,20 @@ def step (f : Fn) (R : Rules) (q : Q) : RV64.Lower.Op → Option Q
       match instrOfExp rd e with
       | some i => (R.arith q.S i).map fun S => { q with S }
       | none => some { q with S := Fn.anyWord q.S rd (f.freshAt q.S) }
+  -- the lowering's temporary is not tracked: a write to it changes nothing the type states
+  | .setReg none _ => some q
+  -- a load into `x0` (the lowering loads into the temporary): checked as an access, by the
+  -- frame slot or `Fn.loadE` rule with destination `x0` (whose type is unchanged)
+  | .load none acc a =>
+    match ldOf acc with
+    | none => none
+    | some op =>
+      match (if op = .ld then slotOf R q.S a else none) with
+      | some _ => some q
+      | none =>
+        match affine q a with
+        | some a0 => (R.load q.S op 0 a0).map fun S => { q with S }
+        | none => none
   -- a load into a register other than `x0`/`sp`, at an affine address (`Fn.loadE`)
   | .load (some rd) acc a =>
     if rd = 0 ∨ rd = 2 then none else
@@ -197,6 +235,11 @@ def step (f : Fn) (R : Rules) (q : Q) : RV64.Lower.Op → Option Q
     | some i => (R.arith q.S i).map fun S => { q with S }
     | none => none
   | _ => none
+
+/-- A step of the domain: none for an operation that reads the temporary (its value is not
+    tracked). -/
+def step (f : Fn) (R : Rules) (q : Q) (op : RV64.Lower.Op) : Option Q :=
+  if readsTmp op then none else step0 f R q op
 
 /-- On a branch edge: the facts of the comparison's outcome (`Fn.branchFacts`). -/
 def assume (facts : STy → BrOp → IExpr → IExpr → List Constr × List Constr) (q : Q)

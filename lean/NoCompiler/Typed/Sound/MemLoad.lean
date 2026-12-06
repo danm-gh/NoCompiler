@@ -342,20 +342,4 @@ theorem Fn.loadE_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : 
       have hb := (s.mem (A)).isLt
       simp [ldInt, loadVal, read8, readLE, Nat.mod_eq_of_lt (show (s.mem (A)).toNat < 2 ^ 64 by omega)]
 
-/-- Lemma 5. -/
-theorem Fn.load_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : STy} {s : State}
-    {ι : Val} {F : TokFp} (hI : Inv f T P s0 ι0 S s ι F) {op : LdOp} {rd rs : Reg} {off : BitVec 12}
-    (hl : f.load S op rd rs off = some S') (hrd : rd ≠ 2) :
-    InstrOk P (.load op rd rs off) s ∧ ∃ s', exec (.load op rd rs off) s = some s' ∧
-      ∃ ι', (∀ y : Nat, y < f.fresh → ι' y = ι y) ∧ Inv f T P s0 ι0 S' s' ι' F ∧ s'.pc = s.pc + 4 := by
-  unfold Fn.load at hl
-  cases he : S.reg rs with
-  | none => simp [he] at hl
-  | some e =>
-    simp only [he, Option.bind_some] at hl
-    obtain ⟨hal, hok, ι', g, hI'⟩ :=
-      f.loadE_sound hprot hI (ea_hasInt off hI.regs he) (ea_maxVar off he) hl hrd (s.pc + 4)
-    refine ⟨hok, _, ?_, ι', g, hI', by simp⟩
-    simp only [exec, if_pos hal]
-
 end NoCompiler.Typed

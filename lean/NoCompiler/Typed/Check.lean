@@ -195,9 +195,6 @@ def loadE (S : STy) (op : LdOp) (rd : Reg) (a0 : IExpr) : Option STy := do
   | some t => pure (S1.setReg rd (some t))
   | none => pure (addByte ((S1.setReg rd (some (.var x))).addFacts (ldRange x op)) op c a x)
 
-def load (S : STy) (op : LdOp) (rd rs : Reg) (off : BitVec 12) : Option STy :=
-  (S.reg rs).bind fun e => f.loadE S op rd (e.add (.lit off.toInt))
-
 /-- Fields of `b` that the store to `[a, a + w)` may change are dropped; an 8-byte store at
     a constant offset replaces the field there. -/
 def storeFields (S : STy) (b : BytesCap) (a : IExpr) (w : Nat) (v : Option IExpr) : List Field :=
@@ -339,15 +336,10 @@ def frameStep (k : Nat) (S : STy) (imm : BitVec 12) : Option STy :=
 def rules (k : Nat) : CtlFlow.Rules :=
   ⟨f.branchFacts, f.loadE, f.storeE, f.arith, f.slotAt, f.frameStep k⟩
 
-/-- A load: into `x0` by the rules themselves; every other one through the lowering (a frame
-    slot, else `Fn.loadE`). -/
+/-- A load (into `x0` too): through the lowering (a frame slot, else `Fn.loadE`); never into
+    `sp`. -/
 def loadOk (k : Nat) (S : STy) (op : LdOp) (rd rs : Reg) (off : BitVec 12) : Bool :=
-  rd != 2 && if rd == 0 then (match op, f.slotAt S rs off with
-    | .ld, some j => f.edge (some k) (S.setReg rd (S.slots.lookup j)) (k + 1)
-    | _, _ => match f.load S op rd rs off with
-      | some S' => f.edge (some k) S' (k + 1)
-      | none => false)
-  else CtlFlow.Fn.flowOk f (f.rules k) k S (.load op rd rs off)
+  rd != 2 && CtlFlow.Fn.flowOk f (f.rules k) k S (.load op rd rs off)
 
 /-! ### Calls (the note's 呼出し rule, Lemma 8) -/
 
