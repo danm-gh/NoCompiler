@@ -16,152 +16,16 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-pub(crate) fn lean_lin(e: &Lin) -> String {
-    let terms: Vec<String> = e
-        .terms
-        .iter()
-        .map(|(v, c)| format!("({c}, {})", v.0))
-        .collect();
-    format!("⟨{}, [{}]⟩", e.konst, terms.join(", "))
-}
-
-pub(crate) fn lean_formula(f: &Formula) -> String {
-    match f {
-        Formula::True => ".tt".into(),
-        Formula::False => ".ff".into(),
-        Formula::Ge(e) => format!("(.le ⟨0, []⟩ {})", lean_lin(e)),
-        Formula::Eq(e) => format!("(.eq {} ⟨0, []⟩)", lean_lin(e)),
-        Formula::Dvd(c, e) => format!("(.dvd {c} {})", lean_lin(e)),
-        Formula::And(v) | Formula::Or(v) => {
-            let and = matches!(f, Formula::And(_));
-            let (op, unit) = if and { (".and", ".tt") } else { (".or", ".ff") };
-            let mut it = v.iter().rev();
-            match it.next() {
-                None => unit.to_string(),
-                Some(last) => it.fold(lean_formula(last), |acc, g| {
-                    format!("({op} {} {acc})", lean_formula(g))
-                }),
-            }
-        }
-        Formula::Not(g) => format!("(.not {})", lean_formula(g)),
-    }
-}
-
-fn lean_fields(fs: &BTreeMap<i128, Lin>) -> String {
-    lean_fields_u8(fs, &BTreeMap::new())
-}
-
-/// Word fields, then byte fields.
-fn lean_fields_u8(fs: &BTreeMap<i128, Lin>, u8s: &BTreeMap<i128, Lin>) -> String {
-    let v: Vec<String> = fs
-        .iter()
-        .map(|(k, e)| format!("⟨{k}, {}, false⟩", lean_lin(e)))
-        .chain(
-            u8s.iter()
-                .map(|(k, e)| format!("⟨{k}, {}, true⟩", lean_lin(e))),
-        )
-        .collect();
-    format!("[{}]", v.join(", "))
-}
-
-fn lean_kind(k: &CapKind) -> String {
-    match k {
-        CapKind::Token(t) => format!(".token {t:?}"),
-        CapKind::Bytes {
-            base,
-            len,
-            mode,
-            heap,
-            fields,
-            u8s,
-        } => format!(
-            ".bytes {{ base := {}, len := {}, mode := {}, heap := {heap}, fields := {} }}",
-            lean_lin(base),
-            lean_lin(len),
-            if *mode == Mode::Rw { ".rw" } else { ".ro" },
-            lean_fields_u8(fields, u8s)
-        ),
-    }
-}
-
-fn lean_cap(guard: &Formula, kind: &CapKind) -> String {
-    format!(
-        "{{ guard := {}, kind := {} }}",
-        lean_formula(guard),
-        lean_kind(kind)
-    )
-}
-
-pub(crate) fn lean_sigcap(c: &SigCap) -> String {
-    lean_cap(&c.guard, &c.kind)
-}
-
-fn lean_regs(v: &[(Reg, Lin)]) -> String {
-    let x: Vec<String> = v
-        .iter()
-        .map(|(r, e)| format!("({}, {})", r.0, lean_lin(e)))
-        .collect();
-    format!("[{}]", x.join(", "))
-}
-
-fn conj(fs: &[Formula]) -> Formula {
-    Formula::and(fs.to_vec())
-}
-
-pub fn lean_sig(s: &Sig) -> String {
-    let borrow: Vec<String> = s
-        .borrow
-        .iter()
-        .map(|b| {
-            format!(
-                "{{ cap := {}, outFields := {} }}",
-                lean_sigcap(b),
-                lean_fields(&b.exit_fields())
-            )
-        })
-        .collect();
-    let take: Vec<String> = s.take.iter().map(lean_sigcap).collect();
-    let give: Vec<String> = s.give.iter().map(lean_sigcap).collect();
-    let vars = |v: &[crate::lin::Var]| {
-        v.iter()
-            .map(|x| x.0.to_string())
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    format!(
-        "{{ params := [{}], inRegs := {}, borrow := [{}], take := [{}], pre := {}, outVars := [{}], outRegs := {}, give := [{}], post := {}, stack := {}{} }}",
-        vars(&s.params),
-        lean_regs(&s.ins),
-        borrow.join(", "),
-        take.join(", "),
-        lean_formula(&conj(&s.pre)),
-        vars(&s.out_vars),
-        lean_regs(&s.outs),
-        give.join(", "),
-        lean_formula(&conj(&s.post)),
-        s.stack,
-        // Printed only when set, so total signatures read as before
-        if s.partial { ", isPartial := true" } else { "" }
-    )
-}
+pub use crate::certificate::lean_sig;
+use crate::certificate::{conj, lean_bindings, lean_formula, lean_held, lean_lin};
 
 fn lean_hcap(c: &Cap, borrow_ids: &[u32]) -> String {
-    let origin = match borrow_ids.iter().position(|i| *i == c.id) {
-        Some(i) => format!("some {i}"),
-        None => "none".into(),
-    };
-    format!(
-        "{{ id := {}, cap := {}, origin := {origin} }}",
-        c.id,
-        lean_cap(&c.guard, &c.kind)
-    )
+    let origin = borrow_ids.iter().position(|id| *id == c.id);
+    lean_held(c.id, &c.guard, &c.kind, origin)
 }
 
 fn lean_sty(st: &State, borrow_ids: &[u32], extra: &[Formula]) -> String {
-    let regs: Vec<(Reg, Lin)> = Reg::all()
-        .skip(1)
-        .map(|r| (r, st.regs[r.0 as usize].clone()))
-        .collect();
+    let regs = lean_bindings(Reg::all().skip(1).map(|r| (r.0, &st.regs[r.0 as usize])));
     let facts: Vec<String> = st
         .facts
         .iter()
@@ -169,18 +33,12 @@ fn lean_sty(st: &State, borrow_ids: &[u32], extra: &[Formula]) -> String {
         .chain(extra.iter().map(lean_formula))
         .collect();
     let caps: Vec<String> = st.caps.iter().map(|c| lean_hcap(c, borrow_ids)).collect();
-    let slots: Vec<String> = st
-        .slots
-        .iter()
-        .map(|(k, e)| format!("({k}, {})", lean_lin(e)))
-        .collect();
+    let slots = lean_bindings(&st.slots.wide);
     format!(
-        "{{ regs := {}, facts := [{}], caps := [{}], slots := [{}], depth := {} }}",
-        lean_regs(&regs),
+        "{{ regs := {regs}, facts := [{}], caps := [{}], slots := {slots}, depth := {} }}",
         facts.join(", "),
         caps.join(", "),
-        slots.join(", "),
-        st.depth
+        st.extra.depth
     )
 }
 
@@ -341,7 +199,7 @@ fn pin_state(st: &State, m: &BTreeMap<crate::lin::Var, Lin>) -> State {
     let mut out = st.clone();
     out.regs = st.regs.iter().map(l).collect();
     out.facts = st.facts.iter().map(|(i, p)| (*i, f(p))).collect();
-    out.slots = st.slots.iter().map(|(k, e)| (*k, l(e))).collect();
+    out.slots.wide = st.slots.wide.iter().map(|(k, e)| (*k, l(e))).collect();
     for c in &mut out.caps {
         c.guard = f(&c.guard);
         if let CapKind::Bytes {
@@ -586,25 +444,14 @@ pub fn callee_first(prog: &Program, rep: &Report) -> Vec<String> {
         .filter(|f| f.export.is_some())
         .map(|f| f.name.as_str())
         .collect();
-    let mut order: Vec<&str> = Vec::new();
-    while order.len() < exported.len() {
-        let next = exported.iter().find(|n| {
-            !order.contains(n)
-                && checked_callees_in(prog, rep, n)
-                    .iter()
-                    .all(|c| !exported.contains(&c.as_str()) || order.contains(&c.as_str()))
-        });
-        match next {
-            Some(n) => order.push(n),
-            // a cycle (S5 rejects it): keep the rest in file order
-            None => order.extend(
-                exported
-                    .iter()
-                    .filter(|n| !order.contains(n))
-                    .collect::<Vec<_>>(),
-            ),
-        }
-    }
+    let (mut order, cyclic) = crate::cfg::callee_order(
+        &exported,
+        |n| checked_callees_in(prog, rep, n),
+        |_| true,
+        crate::cfg::CalleeOrder::FirstReady,
+    );
+    // S5 rejects cycles; keep any remaining records in source order.
+    order.extend(cyclic);
     order.into_iter().map(String::from).collect()
 }
 
@@ -1131,14 +978,8 @@ pub fn to_lean_text(
             }
         }
         let mut defs = String::new();
-        for (w, t) in &types {
-            let _ = writeln!(defs, "def ty_{n}_{w} : STy := {t}\n");
-        }
+        let refs = crate::certificate::point_table(&mut defs, &n, "STy", types, |_, term| term);
         o.insert_str(fn_start, &defs);
-        let refs: Vec<String> = types
-            .iter()
-            .map(|(w, _)| format!("({w}, ty_{n}_{w})"))
-            .collect();
         let _ = writeln!(o, "  types := [{}]", refs.join(", "));
         // the renumbering is a bijection of [0, vm.len()), which may exceed ex.fresh
         let _ = writeln!(o, "  fresh := {}\n", ex.fresh.max(vm.len() as u32));
@@ -1518,10 +1359,10 @@ fn j_state(st: &State, ex: &FnExport, extra: &[Formula]) -> Value {
     json!({
         "regs": j_regs(&regs),
         "facts": st.facts.iter().map(|(_, f)| j_formula(f)).chain(extra.iter().map(j_formula)).collect::<Vec<_>>(),
-        "slots": st.slots.iter().map(|(k, e)| json!([k.to_string(), j_lin(e)])).collect::<Vec<_>>(),
+        "slots": st.slots.wide.iter().map(|(k, e)| json!([k.to_string(), j_lin(e)])).collect::<Vec<_>>(),
         "caps": st.caps.iter().map(|c| json!({"id": c.id, "guard": j_formula(&c.guard), "kind": j_kind(&c.kind),
             "origin": ex.borrow_ids.iter().position(|i| *i == c.id)})).collect::<Vec<_>>(),
-        "depth": st.depth.to_string(),
+        "depth": st.extra.depth.to_string(),
     })
 }
 

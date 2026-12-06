@@ -433,7 +433,7 @@ whose code outside the region has no typed certificate):
     - `missHyp_of_known` leaves the hypothesis `MissHypRest` for the other loads only.
       `missHyp_of_all` covers the case where every covered load is discharged.
     - Frame loads (`sp`-relative): `missHyp_of_sp` reduces them to one hypothesis, H-sp
-      (`SpHyp`): at the reached shared states, `sp` lies in `[slo, shi)`. A Bool check per load
+      (`CallSpHyp`): at the reached shared states, `sp` lies in `[slo, shi)`. A Bool check per load
       (`spLoadB`, without wrap-around) shows that the bytes read miss the zone `[zlo, zhi)` for
       every such `sp`. `loadMissSB` combines it with `loadMissB`.
   - H-fp (`FpHyp`): at a reached region entry, the candidate's permission reads no byte of `Z`.
@@ -633,9 +633,10 @@ Not required for the first L3, since person terminates.
 | Hypothesis | Category |
 |---|---|
 | entry relation, input, layout choice and its legality, region preconditions | public input |
-| properties of an untyped original: H-safe (`FaultFreeS`), H-term (`TermS`), H-cfi, H-miss, H-sys | input contract (asserted by the user; a typed original derives H-safe and H-term instead, §14) |
+| properties of an untyped original: H-safe (`FaultFreeS`), H-term (`TermS`), H-cfi, H-miss (H-miss-rest: the original never reads the replaced code as data), H-sys | input contract (asserted by the user; a typed original derives H-safe and H-term instead, §14) |
 | H-dyn (`DynHyp`, §15): the original never enters the replaced region partway, after an indirect jump or a system call | input contract (user decision 2026-12-06; deriving it from the typed check for a typed original is future work, as option (b) for H-safe) |
-| `∀ E`, environment model, equal-layout coupling | explicit environment assumption |
+| H-call (`CallHyp`, §16): a dynamic jump into the region comes from a listed call site; H-callsp (`CallSpHyp`): `sp` 16-aligned there; H-sysmiss (`SysMissHyp`): no reached system call reads the replaced bytes | input contract (user decision 2026-12-06); H-call is supported by the address-taken scan (§16) |
+| `∀ E`, environment model, equal-layout coupling, environment locality (`EnvLocal`, §16) | explicit environment assumption |
 | region theorems, the candidate's totality and safety, indirect targets, silence, `SameOutside`, code binding, code immutability | derived from certificates; never a hypothesis of a public theorem |
 | L2 run-time relocation | stated (L2 only) |
 | the conclusion restated | forbidden |
@@ -738,11 +739,15 @@ Test `RelTests/PersonL4` covers person `MultiplyByQuantizedMultiplier`, **candid
 - `person_l4` loads `examples/deploy/person-orig.elf` and its B2 patch.
 - It proves `TotalRefine` between the two processes, conditional on H-safe, H-term, H-cfi,
   H-entry, H-miss and H-sys. `person_prefix` drops H-term.
-- **Status: vacuous for now.** Person's real run executes 196 distinct instruction words that
-  RV64Mixed does not decode (coord 17:40), such as compressed `c.lui`/`c.lw`/`c.sw`/`c.addiw`,
-  `fence`, the A extension, F/D arithmetic and fcsr. In the model the original therefore gets
-  stuck early, during glibc start, and H-safe is false.
-  - The theorems become meaningful once C extends RV64Mixed.
+- **Status: the decode gap is closed** (C's `rv64mixed/decode-ext`, merged into this stack). Person's
+  real run executed 196 distinct instruction words that RV64Mixed did not decode (coord 17:40),
+  such as compressed `c.lui`/`c.lw`/`c.sw`/`c.addiw`, `fence`, the A extension, F/D arithmetic and
+  fcsr. All of them now decode:
+  - LR/SC/AMO are modelled.
+  - F/D arithmetic, fcsr accesses and `fence` run as one deterministic but unspecified step
+    (`unmodeledStep`). Both sides take the same step, so the theorems hold for every such step.
+  - H-safe for person's run in the model is no longer refuted by a missing decode. It is still a
+    hypothesis (input contract), not checked.
   - The syscall gap is closed by `stepM`.
 - `elfL`'s header fields were written from `readelf`; `RelTests.PersonParsed.elfL_parsed` checks in
   the kernel that the header-only parser (#154) reads exactly them from the file
@@ -826,8 +831,7 @@ H-safe and H-term are.
 
 Person keeps (a) for now. Its glibc is not typed, and person also executes instructions the
 mixed model does not decode yet (coord 17:40: compressed c.lui/c.lw/c.sw/c.addiw/c.addw/c.subw,
-fence, the A extension, F/D arithmetic, fcsr). Until C extends RV64Mixed, H-safe is false for
-person's real run, and so is H-total.
+fence, the A extension, F/D arithmetic, fcsr). C's `rv64mixed/decode-ext` closes that gap (§13).
 
 ## 15. Discharging H-cfi and H-miss by scans (Rel/ReplaceMixedCfi, Rel/ReplaceMixedMiss)
 
@@ -874,6 +878,157 @@ Person, `RelTests/PersonCfi`:
 **H-miss.** `missHypM_of_sp` splits it by the load's base register:
 - **H-sp** (`SpHypM`): at reached states outside the region, `sp ≥ zhi + 2048` and
   `sp + 2055 < 2^64`. The stack stays above the code, so every `sp`-based load misses the zone.
-- **H-miss-rest** (`MissRestM`): loads with another base miss the zone.
+- **H-miss-rest** (`MissRestM`): loads with another base miss the zone. **Input contract**
+  (user decision, 2026-12-06): the original program never reads the replaced function's code as
+  data. No discharge is planned for auipc-based loads.
 
 Only loads read memory (`evs_rd`). In person, sp-based loads are 8,560 of the 23,888 static loads.
+## 16. H-entry and H-sys from checks (Rel/ReplaceMixedEntry, Rel/ReplaceMixedSys)
+
+Both follow the pattern of H-cfi (`cfiHyp_of_scan`): Boolean checks over the original's image,
+decided in the kernel, a soundness lemma "check = true → hypothesis", and the smallest residual
+left explicit.
+
+**H-entry** (`entryHyp_of_scan`). An invariant of the original's reached states (`EntInv`): a
+running state in the region `D` is at one of its words, with `sp` 16-aligned and `ra` 4-aligned
+and outside `D`. By induction over the run (`entInv_reached`):
+- inside `D`: `regionOk` on every region word — an ordinary integer instruction that writes
+  neither `ra` nor `sp` (`keepsRS`, `execInteger_reg`), static successors in `D` at words of the
+  region, the only dynamic jump `ret` (it lands at `ra`, outside `D`: `ret_target`), no `ecall`;
+- entering `D` from outside, at its entry (H-cfi):
+  - not by a static step: the **strict** scan `cfiOk fetch D e'` with `e' ∉ D` (no static
+    successor in `D` at all). The same scan gives H-cfi's static part at the entry
+    (`cfiOk_strict`), so one whole-image scan serves both;
+  - by a dynamic step (`jalr`, `ecall`) only from a listed call site — residual **H-call**
+    (`CallHyp`, input contract). Each site is checked (`callOk`): a 4-byte `jalr ra, …` whose return address is
+    4-aligned and outside `D`, so after the step `ra` is that address and `sp` is unchanged;
+  - `sp` 16-aligned at the call sites — **H-callsp** (`CallSpHyp`, input contract). A scan cannot give it:
+    person writes `sp` by `alloca` (`sub sp, sp, a0`), frame-pointer restores (`addi sp, s0, k`)
+    and loads (`ld sp, …`, setjmp/longjmp).
+- the precondition: `freePre` (no facts, capabilities or stack; inputs distinct plain variables)
+  makes `Sig.Pre` hold in every state (`pre_of_free`).
+
+**H-sys** (`sysHyp_of_local`). Split into
+- environment locality `EnvLocal E foot` (explicit environment assumption, §10, independent of
+  the program): for any set `S`, states equal outside `S` whose call footprint misses `S` are
+  answered with states equal outside `S`. `linuxFoot` is the read footprint of the Linux calls
+  person makes, by `a7` (`write`: the buffer; `readlinkat`/`newfstatat`: the path, at most
+  `PATH_MAX`; `prlimit64`: the new limit; `read`, `brk`, `mprotect`, `getrandom`, `exit_group`, …:
+  none); any other call reads the whole memory, so locality says nothing about it. Effects after
+  `exit_group` (robust-list walk, `clear_child_tid`) are not observable and not modelled.
+- the assumption is satisfiable by a kernel that performs writes: `writeEnv` (writes the whole
+  buffer, up to `maxRW`; `read` fails; `exit`/`exit_group` exit; anything else `-ENOSYS`) agrees
+  with `Sys` (`SysEnv.valid`) and is local for `linuxFoot` (`writeEnv_local`).
+- **H-sysmiss** (`SysMissHyp`, input contract): the footprint of every reached `ecall`
+  misses `Z` — the program never hands the kernel a pointer into the replaced bytes.
+- checks: no halfword of the region fetches as `ecall` (`noEcall`), and the images fetch the same
+  outside the region.
+
+**Status** (user decision 2026-12-06): H-call, H-callsp and H-sysmiss are **input contracts** of
+the caller — what the program around the replaced function must meet — and listed as such in the
+statement audit. `EnvLocal` stays an explicit environment assumption.
+
+**Address-taken scan** (supporting H-call, `Rel/ReplaceMixedAddr`). A cheap kernel-decided check
+that the program has no other way to obtain the entry's address than the listed call sites:
+- data: no 8-byte little-endian value at any byte offset of the file part of a loaded segment
+  other than the text equals the entry (`dataFree`, over the tree reader's leaves);
+- relocations: the image is `ET_EXEC` without `.rela`/`.rel` sections, so no run-time relocation
+  writes an address (checked by the generator from the section headers; recorded in the instance);
+- immediate pairs: in the text, no `auipc`/`lui rd` followed within the next instructions by an
+  `addi`/`addiw`/`jalr`/load/store on `rd` (or `auipc` alone) computes the entry, except the
+  `auipc ra; jalr ra` pairs of the call sites (`textFree`).
+It does not prove H-call (an address can be computed arithmetically), but it rules out the
+usual ways a function pointer is made: a table, a relocation, an `la`.
+
+How far the residuals go down: H-call is already the weakest form of its kind — combined with
+H-dyn it says "a dynamic jump from outside lands in the region only at its entry, and then from
+a listed call site"; any target table `T` disjoint from the region gives a stronger statement.
+H-callsp and H-sysmiss concern register values at specific pcs (sp at the call sites, buffer
+pointers at system calls); deriving them needs data flow along the original's paths to those pcs,
+which again needs control-flow integrity of the whole program (no jump into the middle of
+`li a7, N; ecall` or of a caller's prologue-to-call path).
+
+Test `RelTests/PersonHyps`: `person_entry` (requant's 35 words, its 18 `auipc ra`+`jalr ra`
+call sites, `freePre`, initial pc outside the region, the strict whole-image scan
+`PersonCfi.scan_strict`; H-dyn and the input contracts H-call and H-callsp) and `person_sys` (the
+input contract H-sysmiss, environment locality). `RelTests/PersonL4Full.person_l4_full`
+is person L4 under input contracts and environment assumptions only (statement audit).
+`RelTests/PersonAddr` is the address-taken scan for person (`addr_scan`, `data_free`).
+
+## 17. person L4 with everything wired (RelTests/PersonL4Full)
+
+`person_l4_full` (total refinement) and `person_prefix_full` (prefixes, no H-term) are about person
+requant, **candidate B2**, on the parsed ELF (`PersonParsed.elfL_parsed`). They combine:
+- H-cfi: the strict image scan (`PersonCfi.scan_strict`) plus H-dyn;
+- H-entry: J's checks (`PersonHyps.person_entry`) plus H-call and H-callsp;
+- H-miss: `missHypM_of_sp` from H-sp plus H-miss-rest;
+- H-sys: `PersonHyps.person_sys` from `EnvLocal` plus H-sysmiss.
+
+The remaining hypotheses, by category (§10):
+
+| Hypothesis | Category |
+|---|---|
+| H-safe (`FaultFreeS`): the original never faults | input contract |
+| H-term (`TermS`): the original terminates (not in `person_prefix_full`) | input contract |
+| H-dyn (`DynHyp`): the original never enters requant partway, after a `jalr` or an `ecall` | input contract |
+| H-call (`CallHyp`): the original enters requant dynamically only from its 18 call sites | input contract |
+| H-callsp (`CallSpHyp`): `sp` is 16-aligned at those call sites | input contract |
+| H-sp (`SpHypM`): the original's stack stays above requant's code | input contract |
+| H-miss-rest (`MissRestM`): the original never reads requant's code as data | input contract |
+| H-sysmiss (`SysMissHyp`): no system call of the original reads requant's code | input contract |
+| `EnvLocal E linuxFoot`: the environment's answer depends only on the call's footprint | explicit environment assumption |
+
+Person's static loads (23,888): 8,560 are sp-based and covered by H-sp. 1,224 are auipc-based
+(their addresses do not reach requant). The other 14,103 take pointers from memory or arguments.
+H-miss-rest is the input contract for all non-sp loads (user decision); auipc-based loads are not
+discharged separately.
+
+**Non-vacuity, checked on the real run (2026-12-06).** person-orig ran under qemu-user 7.2 with
+`-singlestep -d exec,cpu` (215,669,191 steps). The pc and registers before every step were
+streamed into a checker, which tested each hypothesis of `person_l4_full` on that run:
+- every pc lies in the text segment, and none of the 46,089,145 memory accesses is misaligned (the
+  model faults on a misaligned access): H-safe, given the decode coverage of decode-ext;
+- the run exits: H-term;
+- every entry into requant is at its entry: H-dyn;
+- `sp` is 16-aligned at the call sites: H-callsp;
+- `sp` always lies far above requant's code: H-sp;
+- no load reads requant's bytes: H-miss, for sp-based loads and the rest;
+- all 24 system calls are in `linuxFoot`, and their footprints miss requant: H-sysmiss.
+
+**H-call fails as first stated.** requant has 18 auipc+jalr call sites. `PersonHyps.callSites`
+listed 12 of them, and 214,272 entries in the run come from the other six (0x8f468, 0x8f614,
+0x8f71c, 0x8f80c, 0x8f8e8, 0x931c0). With 12 sites, H-call is false and `person_l4_full` is
+vacuous. The list goes to 18 (J). The rerun with all 18 sites is clean: every one of the
+463,108 entries into requant comes from one of the 18, and `sp` is 16-aligned at all of them.
+With 18 sites, every hypothesis of `person_l4_full` holds on the real run. The kernel address-taken
+scan (`RelTests/PersonAddr`, §16) fails on the 12-site list at 0x931c0's `auipc ra` and passes
+with the 18.
+
+This is evidence for one run under one emulator, not a proof. The F/D results of `unmodeledStep`
+are qemu's.
+
+## 18. Generating an L4 instance (`nocompiler-rel l4`)
+
+    nocompiler-rel l4 ORIG.elf:START:END CAND.s[:FN] --name NAME [--keep DIR] [--build]
+
+replaces the function at `[START, END)` of a static RV64 `ET_EXEC` by a typed candidate of the
+same size and writes the L4 theorem for it (crates/nocompiler-rel/src/l4gen.rs, templates in
+`l4gen/*.lean.in`). It
+- checks the file: ELF64 little-endian RISC-V `ET_EXEC`, no `PT_DYNAMIC`/`PT_INTERP`, no
+  `.rela`/`.rel` section (the relocation part of the address-taken scan), one executable LOAD
+  segment holding the region and sharing no page with another segment;
+- disassembles the region's words into typed assembly (the candidate's `#:` signature, labels
+  for in-region targets; a static jump out of the region is rejected) and proves the pair with
+  `prove --outs <all 31> --zone 0 --infer lean --kernel`, both sides linked at `START`;
+- finds the call sites (`auipc ra` + `jalr ra` targeting `START`) and prechecks the kernel scans
+  (static jumps into the region, the address-taken scan over data and immediate pairs), so a
+  failing scan is reported before Lean runs (`--force` writes the modules anyway);
+- writes `lean/L4Gen/NAME/{Region, RegionOk, Elf, Parsed, Cfi, Hyps, Addr, Main}.lean`, a linear
+  import chain (lean_lib `L4Gen`, not a default target), and the patched candidate ELF in the work
+  directory.
+
+`L4Gen.NAME.Main.l4_contracts` is the L4 theorem under the input contracts (H-safe, H-term,
+H-dyn, H-call, H-callsp, H-sp, H-miss-rest, H-sysmiss) and the environment assumption
+(`EnvLocal`, coupling) only; `Elf.l4` is the form with the original hypotheses, `Addr` the
+address-taken scan supporting H-call. The person instance (`--name Person`, region
+`0x8dbf4:0x8dc80`, `examples/rel/requant_b2.s`) reproduces `RelTests/PersonL4Full`.

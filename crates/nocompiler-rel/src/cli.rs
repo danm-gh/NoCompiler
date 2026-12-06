@@ -486,6 +486,8 @@ pub enum EquivCommand {
     Sig { source: String },
     /// Request a kernel proof of RV64 replacement.
     Verify(prove::VerifyArgs),
+    /// Generate the L4 theorem for replacing one function of a static RV64 ELF in place.
+    L4(crate::l4gen::L4Args),
 }
 
 #[derive(Parser)]
@@ -534,6 +536,7 @@ impl EquivCommand {
                 Err(e) => input_error(format!("{source}: {e}")),
             },
             Self::Verify(args) => args.run(),
+            Self::L4(args) => args.run(),
         }
     }
 }
