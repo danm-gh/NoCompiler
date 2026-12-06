@@ -245,34 +245,35 @@ theorem constLoad_sound {S : STy} {s : State} {ι : Val} {F : TokFp} (hI : Inv f
       · cases hg
     · cases hc
 
-/-- Lemma 5. -/
-theorem Fn.load_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : STy} {s : State}
-    {ι : Val} {F : TokFp} (hI : Inv f T P s0 ι0 S s ι F) {op : LdOp} {rd rs : Reg} {off : BitVec 12}
-    (hl : f.load S op rd rs off = some S') (hrd : rd ≠ 2) :
-    InstrOk P (.load op rd rs off) s ∧ ∃ s', exec (.load op rd rs off) s = some s' ∧
-      ∃ ι', (∀ y : Nat, y < f.fresh → ι' y = ι y) ∧ Inv f T P s0 ι0 S' s' ι' F ∧ s'.pc = s.pc + 4 := by
-  unfold Fn.load at hl
-  cases ha : f.addr S rs off op.width false with
+/-- Lemma 5, at an address `A` with expression `a0`: the access is aligned and readable, and the
+    type after the load describes the state after it. -/
+theorem Fn.loadE_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : STy} {s : State}
+    {ι : Val} {F : TokFp} (hI : Inv f T P s0 ι0 S s ι F) {A : Word} {a0 : IExpr}
+    (hA0 : HasInt ι A a0) (hm : a0.maxVar ≤ S.maxVar) {op : LdOp} {rd : Reg}
+    (hl : f.loadE S op rd a0 = some S') (hrd : rd ≠ 2) (pc : Word) :
+    aligned A op.width ∧ P.canRead A op.width ∧
+      ∃ ι', (∀ y : Nat, y < f.fresh → ι' y = ι y) ∧
+        Inv f T P s0 ι0 S' ((s.setReg rd (loadVal op s.mem A)).setPc pc) ι' F := by
+  unfold Fn.loadE at hl
+  cases ha : f.addrE S a0 op.width false with
   | none => simp [ha] at hl
   | some r =>
     obtain ⟨S1, a, c⟩ := r
     simp only [ha, Option.bind_eq_bind, Option.bind_some] at hl
-    obtain ⟨ι1, g0, hI1, hA, hcm, hcin, -, -⟩ := f.addr_sound hprot hI ha
+    obtain ⟨ι1, g0, hI1, hA, hcm, hcin, -, -⟩ := f.addrE_sound hprot hI hA0 hm ha
     obtain ⟨b, hk, -, hg, h0, h1, h2, hf, hlo, hhi, hAt, hal⟩ :=
       inCap_sound hcin hI1.hyps (hI1.valid c hcm) hA (LdOp.width_pos op)
-    have hfp := access_fp (F := F) hk hg h0 h1 h2 (A := ea s rs off) (w := op.width) (by omega) (by omega)
-    have haligned : aligned (ea s rs off) op.width := by
+    have hfp := access_fp (F := F) hk hg h0 h1 h2 (A := A) (w := op.width) (by omega) (by omega)
+    have haligned : aligned A op.width := by
       unfold aligned
-      have : ((ea s rs off).toNat : Int) % (op.width : Int) = 0 := by rw [hAt]; exact hal
+      have : (A.toNat : Int) % (op.width : Int) = 0 := by rw [hAt]; exact hal
       omega
-    refine ⟨fun i hi => (hI1.perm c hcm _ (hfp i hi)).1, ?_⟩
-    simp only [exec, if_pos haligned]
-    refine ⟨_, rfl, ?_⟩
+    refine ⟨haligned, fun i hi => (hI1.perm c hcm _ (hfp i hi)).1, ?_⟩
     split at hl
     · -- a field: the word at a word field, or the byte at a byte field
       rename_i t ht
       simp only [Option.pure_def, Option.some.injEq] at hl; subst hl
-      refine ⟨ι1, g0, hI1.exact hrd ?_ _, by simp⟩
+      refine ⟨ι1, g0, hI1.exact hrd ?_ _⟩
       split at ht
       · rename_i b' hk'
         rw [hk] at hk'; cases hk'
@@ -289,7 +290,7 @@ theorem Fn.load_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : S
           unfold Cap.Field.holds at hfh
           rw [if_neg (by simp [hfo.2])] at hfh
           obtain ⟨-, -, k3⟩ := hfh
-          have hw : BitVec.ofInt 64 (b.base.eval ι1 + fd.off) = ea s rs off := by
+          have hw : BitVec.ofInt 64 (b.base.eval ι1 + fd.off) = A := by
             apply BitVec.eq_of_toNat_eq
             have := toNat_ofInt_of (a := b.base.eval ι1 + fd.off) (by omega) (by omega)
             omega
@@ -299,18 +300,18 @@ theorem Fn.load_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : S
       · cases ht
       · rename_i op' _ _ hlbu hld _
         obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.1 ht
-        have hread := constLoad_sound hI1 op'.width (ea s rs off) hv hAt (by omega)
-        exact constLoad_hasInt ι1 op' s.mem (ea s rs off) v hlbu hld hread
+        have hread := constLoad_sound hI1 op'.width (A) hv hAt (by omega)
+        exact constLoad_hasInt ι1 op' s.mem (A) v hlbu hld hread
     · -- a fresh value; after `lbu` from a read-only capability, also a byte field
       simp only [Option.pure_def, Option.some.injEq] at hl; subst hl
-      obtain ⟨g1, g2, g3⟩ := setFrom_fresh hprot S1 ι1 [ldInt op (loadVal op s.mem (ea s rs off))]
+      obtain ⟨g1, g2, g3⟩ := setFrom_fresh hprot S1 ι1 [ldInt op (loadVal op s.mem (A))]
       have hx := setFrom_at (ι := ι1) (x := f.freshAt S1)
-        (vs := [ldInt op (loadVal op s.mem (ea s rs off))]) 0 (by simp)
+        (vs := [ldInt op (loadVal op s.mem (A))]) 0 (by simp)
       simp only [Nat.add_zero, List.getElem?_cons_zero, Option.getD_some] at hx
       have hW := hI1.write (e := some (.var (f.freshAt S1))) hrd g1 g2
         (fun e' he' _ => by simp only [Option.some.injEq] at he'; subst he'; exact ldInt_hasInt _ op _ _ hx)
-        (ldRange_sound _ op s.mem _ _ hx) (s.pc + 4)
-      refine ⟨_, fun y hy => (g3 y hy).trans (g0 y hy), ?_, by simp⟩
+        (ldRange_sound _ op s.mem _ _ hx) pc
+      refine ⟨_, fun y hy => (g3 y hy).trans (g0 y hy), ?_⟩
       have hcm' : c ∈ ((S1.setReg rd (some (.var (f.freshAt S1)))).addFacts
           (ldRange (f.freshAt S1) op)).caps := by
         unfold STy.addFacts STy.setReg; split <;> exact hcm
@@ -324,21 +325,37 @@ theorem Fn.load_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : S
       have hlm : b.len.maxVar ≤ S1.maxVar := by
         have := STy.le_maxVar_cap hcm
         simp only [STy.capMaxVar, hk] at this; omega
-      have eb : b.base.eval (setFrom ι1 (f.freshAt S1) [ldInt .lbu (loadVal .lbu s.mem (ea s rs off))]) =
+      have eb : b.base.eval (setFrom ι1 (f.freshAt S1) [ldInt .lbu (loadVal .lbu s.mem (A))]) =
           b.base.eval ι1 := IExpr.eval_congr_max (fun y hy => g1 y (by omega))
-      have el : b.len.eval (setFrom ι1 (f.freshAt S1) [ldInt .lbu (loadVal .lbu s.mem (ea s rs off))]) =
+      have el : b.len.eval (setFrom ι1 (f.freshAt S1) [ldInt .lbu (loadVal .lbu s.mem (A))]) =
           b.len.eval ι1 := IExpr.eval_congr_max (fun y hy => g1 y (by omega))
       unfold Cap.Field.holds
       simp only [ite_true, IExpr.eval_var, eb, el, State.setPc_mem, State.setReg_mem]
       have hw1 : LdOp.width .lbu = 1 := rfl
       rw [hw1] at hhi
       refine ⟨by omega, ?_⟩
-      have hw : BitVec.ofInt 64 (b.base.eval ι1 + (k : Nat)) = ea s rs off := by
+      have hw : BitVec.ofInt 64 (b.base.eval ι1 + (k : Nat)) = A := by
         apply BitVec.eq_of_toNat_eq
         have := toNat_ofInt_of (a := b.base.eval ι1 + k) (by omega) (by omega)
         omega
       rw [hw, hx]
-      have hb := (s.mem (ea s rs off)).isLt
-      simp [ldInt, loadVal, read8, readLE, Nat.mod_eq_of_lt (show (s.mem (ea s rs off)).toNat < 2 ^ 64 by omega)]
+      have hb := (s.mem (A)).isLt
+      simp [ldInt, loadVal, read8, readLE, Nat.mod_eq_of_lt (show (s.mem (A)).toNat < 2 ^ 64 by omega)]
+
+/-- Lemma 5. -/
+theorem Fn.load_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : STy} {s : State}
+    {ι : Val} {F : TokFp} (hI : Inv f T P s0 ι0 S s ι F) {op : LdOp} {rd rs : Reg} {off : BitVec 12}
+    (hl : f.load S op rd rs off = some S') (hrd : rd ≠ 2) :
+    InstrOk P (.load op rd rs off) s ∧ ∃ s', exec (.load op rd rs off) s = some s' ∧
+      ∃ ι', (∀ y : Nat, y < f.fresh → ι' y = ι y) ∧ Inv f T P s0 ι0 S' s' ι' F ∧ s'.pc = s.pc + 4 := by
+  unfold Fn.load at hl
+  cases he : S.reg rs with
+  | none => simp [he] at hl
+  | some e =>
+    simp only [he, Option.bind_some] at hl
+    obtain ⟨hal, hok, ι', g, hI'⟩ :=
+      f.loadE_sound hprot hI (ea_hasInt off hI.regs he) (ea_maxVar off he) hl hrd (s.pc + 4)
+    refine ⟨hok, _, ?_, ι', g, hI', by simp⟩
+    simp only [exec, if_pos hal]
 
 end NoCompiler.Typed

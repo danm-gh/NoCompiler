@@ -89,7 +89,46 @@ theorem ea_hasInt {ι : Val} {S : STy} {s : State} {rs : Reg} {e : IExpr} (off :
     HasInt ι (ea s rs off) (e.add (.lit off.toInt)) :=
   hasInt_add (STy.reg_hasInt hr he) (hasInt_signExtend (by omega) ι off)
 
-/-- The address of an accepted access, possibly through its unsigned representative. -/
+/-- The address `A` of an accepted access (`a0` its expression), possibly through its unsigned
+    representative. -/
+theorem Fn.addrE_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S1 : STy} {s : State}
+    {ι : Val} {F : TokFp} (hI : Inv f T P s0 ι0 S s ι F) {A : Word} {a0 : IExpr}
+    (hA : HasInt ι A a0) (hm : a0.maxVar ≤ S.maxVar) {w : Nat}
+    {needRw : Bool} {a : IExpr} {c : HCap} (h : f.addrE S a0 w needRw = some (S1, a, c)) :
+    ∃ ι1, (∀ y : Nat, y < f.fresh → ι1 y = ι y) ∧ Inv f T P s0 ι0 S1 s ι1 F ∧
+      HasInt ι1 A a ∧ c ∈ S1.caps ∧ Fn.inCap S1 a w c needRw = true ∧
+      S1.caps = S.caps ∧ S1.regs = S.regs := by
+  unfold Fn.addrE at h
+  cases hc : S.caps.find? (fun c => Fn.inCap S a0 w c needRw) with
+  | some c' =>
+    simp only [hc, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl, rfl⟩ := h
+    have h2 := List.find?_some hc
+    exact ⟨ι, fun _ _ => rfl, hI, hA, List.mem_of_find?_eq_some hc, h2, rfl, rfl⟩
+  | none =>
+    simp only [hc] at h
+    obtain ⟨g1, g2, g3⟩ := setFrom_fresh hprot S ι [(A.toNat : Int)]
+    have hx := setFrom_at (ι := ι) (x := f.freshAt S) (vs := [(A.toNat : Int)]) 0 (by simp)
+    simp only [Nat.add_zero, List.getElem?_cons_zero, Option.getD_some] at hx
+    have hu := urep_sound (x := f.freshAt S) hI.hyps hA (fun y hy => g1 y (by omega)) hx
+    cases hc1 : (S.addFacts (Fn.urep S (f.freshAt S) a0).2).caps.find?
+        (fun c => Fn.inCap (S.addFacts (Fn.urep S (f.freshAt S) a0).2)
+          (Fn.urep S (f.freshAt S) a0).1 w c needRw) with
+    | none => simp [hc1] at h
+    | some c' =>
+      simp only [hc1, Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl, rfl⟩ := h
+      have h2 := List.find?_some hc1
+      refine ⟨_, g3, (hI.congr g1 g2).addFacts hu.2, ?_, List.mem_of_find?_eq_some hc1,
+        h2, rfl, rfl⟩
+      exact hasInt_toNat' hu.1
+
+theorem ea_maxVar {S : STy} {rs : Reg} {e : IExpr} (off : BitVec 12) (he : S.reg rs = some e) :
+    (e.add (.lit off.toInt)).maxVar ≤ S.maxVar := by
+  have := STy.reg_maxVar he
+  simp only [IExpr.maxVar, IExpr.add, IExpr.lit, List.append_nil] at this ⊢; exact this
+
+/-- The address of an accepted access `off(rs)`. -/
 theorem Fn.addr_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S1 : STy} {s : State}
     {ι : Val} {F : TokFp} (hI : Inv f T P s0 ι0 S s ι F) {rs : Reg} {off : BitVec 12} {w : Nat}
     {needRw : Bool} {a : IExpr} {c : HCap} (h : f.addr S rs off w needRw = some (S1, a, c)) :
@@ -100,33 +139,7 @@ theorem Fn.addr_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S1 : S
   cases he : S.reg rs with
   | none => simp [he] at h
   | some e =>
-    simp only [he, Option.bind_eq_bind, Option.bind_some] at h
-    have hA := ea_hasInt off hI.regs he
-    cases hc : S.caps.find? (fun c => Fn.inCap S (e.add (.lit off.toInt)) w c needRw) with
-    | some c' =>
-      simp only [hc, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
-      obtain ⟨rfl, rfl, rfl⟩ := h
-      have h2 := List.find?_some hc
-      exact ⟨ι, fun _ _ => rfl, hI, hA, List.mem_of_find?_eq_some hc, h2, rfl, rfl⟩
-    | none =>
-      simp only [hc] at h
-      have hm : (e.add (.lit off.toInt)).maxVar ≤ S.maxVar := by
-        have := STy.reg_maxVar he
-        simp only [IExpr.maxVar, IExpr.add, IExpr.lit, List.append_nil] at this ⊢; exact this
-      obtain ⟨g1, g2, g3⟩ := setFrom_fresh hprot S ι [((ea s rs off).toNat : Int)]
-      have hx := setFrom_at (ι := ι) (x := f.freshAt S) (vs := [((ea s rs off).toNat : Int)]) 0 (by simp)
-      simp only [Nat.add_zero, List.getElem?_cons_zero, Option.getD_some] at hx
-      have hu := urep_sound (x := f.freshAt S) hI.hyps hA (fun y hy => g1 y (by omega)) hx
-      cases hc1 : (S.addFacts (Fn.urep S (f.freshAt S) (e.add (.lit off.toInt))).2).caps.find?
-          (fun c => Fn.inCap (S.addFacts (Fn.urep S (f.freshAt S) (e.add (.lit off.toInt))).2)
-            (Fn.urep S (f.freshAt S) (e.add (.lit off.toInt))).1 w c needRw) with
-      | none => simp [hc1] at h
-      | some c' =>
-        simp only [hc1, Option.bind_some, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl, rfl⟩ := h
-        have h2 := List.find?_some hc1
-        refine ⟨_, g3, (hI.congr g1 g2).addFacts hu.2, ?_, List.mem_of_find?_eq_some hc1,
-          h2, rfl, rfl⟩
-        exact hasInt_toNat' hu.1
+    simp only [he, Option.bind_some] at h
+    exact f.addrE_sound hprot hI (ea_hasInt off hI.regs he) (ea_maxVar off he) h
 
 end NoCompiler.Typed

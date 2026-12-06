@@ -104,20 +104,20 @@ def constOff (a base : IExpr) : Option Nat :=
   | ⟨c, []⟩ => if 0 ≤ c then some c.toNat else none
   | _ => none
 
-/-- The address of an access `off(rs)` of `w` bytes and the capability it lies in: first as
-    `e_rs + off`; failing that, as its unsigned representative `u(e_rs + off)`, whose
-    facts are added to the type. -/
-def addr (S : STy) (rs : Reg) (off : BitVec 12) (w : Nat) (needRw : Bool) :
-    Option (STy × IExpr × HCap) := do
-  let e ← S.reg rs
-  let a := e.add (.lit off.toInt)
-  match S.caps.find? (fun c => inCap S a w c needRw) with
-  | some c => pure (S, a, c)
+/-- The capability an access of `w` bytes at address `a0` lies in: first as `a0`; failing
+    that, as its unsigned representative `u(a0)`, whose facts are added to the type. -/
+def addrE (S : STy) (a0 : IExpr) (w : Nat) (needRw : Bool) : Option (STy × IExpr × HCap) :=
+  match S.caps.find? (fun c => inCap S a0 w c needRw) with
+  | some c => some (S, a0, c)
   | none =>
-    let (u, fs) := urep S (f.freshAt S) a
+    let (u, fs) := urep S (f.freshAt S) a0
     let S1 := S.addFacts fs
-    let c ← S1.caps.find? (fun c => inCap S1 u w c needRw)
-    pure (S1, u, c)
+    (S1.caps.find? (fun c => inCap S1 u w c needRw)).map fun c => (S1, u, c)
+
+/-- The address of an access `off(rs)` of `w` bytes and the capability it lies in. -/
+def addr (S : STy) (rs : Reg) (off : BitVec 12) (w : Nat) (needRw : Bool) :
+    Option (STy × IExpr × HCap) :=
+  (S.reg rs).bind fun e => f.addrE S (e.add (.lit off.toInt)) w needRw
 
 /-- The value of a byte field at address `a` in any unguarded held capability, `a` a
     constant offset from its start. -/
@@ -178,8 +178,9 @@ def constExt (op : LdOp) (v : Nat) : Int :=
   | .lb | .lh | .lw => if 2 ^ (8 * op.width - 1) ≤ v then (v : Int) - 2 ^ (8 * op.width) else v
   | _ => v
 
-def load (S : STy) (op : LdOp) (rd rs : Reg) (off : BitVec 12) : Option STy := do
-  let (S1, a, c) ← f.addr S rs off op.width false
+/-- A load of `op` into `rd` from address `a0`. -/
+def loadE (S : STy) (op : LdOp) (rd : Reg) (a0 : IExpr) : Option STy := do
+  let (S1, a, c) ← f.addrE S a0 op.width false
   let x := f.freshAt S1
   let fieldTy : Option IExpr :=
     match op, c.cap.kind with
@@ -193,6 +194,9 @@ def load (S : STy) (op : LdOp) (rd rs : Reg) (off : BitVec 12) : Option STy := d
   | some t => pure (S1.setReg rd (some t))
   | none => pure (addByte ((S1.setReg rd (some (.var x))).addFacts (ldRange x op)) op c a x)
 
+def load (S : STy) (op : LdOp) (rd rs : Reg) (off : BitVec 12) : Option STy :=
+  (S.reg rs).bind fun e => f.loadE S op rd (e.add (.lit off.toInt))
+
 /-- Fields of `b` that the store to `[a, a + w)` may change are dropped; an 8-byte store at
     a constant offset replaces the field there. -/
 def storeFields (S : STy) (b : BytesCap) (a : IExpr) (w : Nat) (v : Option IExpr) : List Field :=
@@ -203,14 +207,18 @@ def storeFields (S : STy) (b : BytesCap) (a : IExpr) (w : Nat) (v : Option IExpr
   | 8, some k, some t => { off := k, ty := t } :: keep.filter (·.off != k)
   | _, _, _ => keep
 
-def store (S : STy) (op : StOp) (rs1 rs2 : Reg) (off : BitVec 12) : Option STy := do
-  let (S1, a, c) ← f.addr S rs1 off op.width true
+/-- A store of `w` bytes of `v` to address `a0`. -/
+def storeE (S : STy) (w : Nat) (v : Option IExpr) (a0 : IExpr) : Option STy := do
+  let (S1, a, c) ← f.addrE S a0 w true
   match c.cap.kind with
   | .bytes b =>
-    let b' := { b with fields := storeFields S1 b a op.width (S1.reg rs2) }
+    let b' := { b with fields := storeFields S1 b a w v }
     pure { S1 with caps := S1.caps.map fun d =>
       if d.id == c.id then { d with cap := { d.cap with kind := .bytes b' } } else d }
   | .token _ => none
+
+def store (S : STy) (op : StOp) (rs1 rs2 : Reg) (off : BitVec 12) : Option STy :=
+  (S.reg rs1).bind fun e => f.storeE S op.width (S.reg rs2) (e.add (.lit off.toInt))
 
 /-- Branch facts on the taken and fall-through edges. -/
 def branchFacts (S : STy) (op : BrOp) (e1 e2 : IExpr) : List Constr × List Constr :=
