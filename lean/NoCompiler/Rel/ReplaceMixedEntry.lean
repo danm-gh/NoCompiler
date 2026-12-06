@@ -418,6 +418,37 @@ theorem entInv_reached {D : Dom} {e e' : Word} {S : List Word}
         rw [decode_ecall] at hd; cases hd
         simp [staticSuccs, succI] at hL
 
+variable (E imgL P s0) in
+/-- **H-pre** (input contract): at a reached running state at the entry, the original's
+    precondition holds (ranges of the arguments, the memory its borrows name, its stack frame):
+    **every caller passes arguments the replaced function's signature admits.** A signature with
+    no facts, capabilities or stack over plain variables has it for free (`preHyp_of_free`). -/
+def PreHyp (fL : Typed.Fn) (T : Typed.TokEnv) : Prop :=
+  ∀ l, ReachedM E imgL P s0 l → inP P l → l.integer.pc = fL.entry →
+    ∃ a : Typed.Val × Typed.TokFp, fL.sig.Pre T a.1 a.2 l.integer
+
+theorem preHyp_of_free {fL : Typed.Fn} {T : Typed.TokEnv} (h : freePre fL.sig = true) :
+    PreHyp E imgL P s0 fL T :=
+  fun l _ _ _ => pre_of_free h T l.integer
+
+/-- **H-entry from the checks**, with the input contracts H-call (`CallHyp`), H-callsp
+    (`CallSpHyp`) and H-pre (`PreHyp`). -/
+theorem entryHyp_of_scanP {fL : Typed.Fn} (T : Typed.TokEnv) {e' : Word} {S : List Word}
+    (hcfi : CfiHyp E imgL P s0 (regionDL fL []) fL.entry)
+    (hscan : ∀ pc, cfiOk imgL.fetch (regionDL fL []) e' pc = true)
+    (he' : ¬ (regionDL fL []).mem e')
+    (hreg : ∀ pc, (regionDL fL []).mem pc → (pc - fL.entry).toNat % 4 = 0 →
+      regionOk imgL.fetch (regionDL fL []) fL.entry pc = true)
+    (hcalls : ∀ pc ∈ S, callOk imgL.fetch (regionDL fL []) pc = true)
+    (hpre : PreHyp E imgL P s0 fL T) (hent : (regionDL fL []).mem fL.entry)
+    (h0 : EntInv (regionDL fL []) fL.entry s0)
+    (hcall : CallHyp E imgL P s0 (regionDL fL []) fL.entry S) (hsp : CallSpHyp E imgL P s0 S) :
+    EntryHypM E imgL P s0 fL T := by
+  intro l reach hl hpc
+  have hD : (regionDL fL []).mem l.integer.pc := hpc ▸ hent
+  obtain ⟨_, h1, h2, h3⟩ := entInv_reached hcfi hscan he' hreg hcalls h0 hcall hsp reach hl.2 hD
+  exact ⟨h1, h2, h3, hpre l reach hl hpc⟩
+
 /-- **H-entry from the checks**, with the input contracts H-call (`CallHyp`) and H-callsp (`CallSpHyp`). -/
 theorem entryHyp_of_scan {fL : Typed.Fn} (T : Typed.TokEnv) {e' : Word} {S : List Word}
     (hcfi : CfiHyp E imgL P s0 (regionDL fL []) fL.entry)

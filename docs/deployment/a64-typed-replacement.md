@@ -33,11 +33,12 @@ existing `nocompiler verify` ELF command emits an L2 certificate.
 
 ## Check a certificate against two input files
 
-Use the L4 mode with raw ELF paths and the name of a built Lean module:
+Pass the raw ELF paths and the name of a built Lean module (the ISA comes from the ELF;
+`--a64-l4` is the old spelling):
 
 ```sh
 nocompiler verify examples/deploy/a64-main_l.elf examples/deploy/a64-main_r.elf \
-  --a64-l4 RelTests.L4MainA64
+  --certificate RelTests.L4MainA64
 ```
 
 The module exports `MODULE.certificate` using
