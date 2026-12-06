@@ -500,3 +500,10 @@ label = "semantic-negative"
 plan = "§4 binding: changed .rodata / other code / entry; a region that misses a changed byte"
 what = "Elf.sameOutside is false for the files changing k, twice or the entry, and for a slot that leaves out a changed byte; the coupled handoffs differ inside the slot"
 lean = "RelTests.InPlace"
+
+[[case]]
+id = "lean-ctx-seg"
+label = "semantic-negative"
+plan = "§4 composition: the segmented context table (large programs)"
+what = "one segment's check fails (Rel/ReplaceCtxSeg segOk/codeOk): the candidate differs at a covered pc; a segment's code is not the program's; a row drops a register the exit needs"
+lean = "RelTests.CtxScale.SmallNeg"

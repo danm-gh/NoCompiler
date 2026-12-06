@@ -7,17 +7,20 @@ per-pc table of agreeing sets over the shared code, and its soundness as a `Core
 
 The machine of either program is an ISA with an `IsaLowering` and its code map:
 `Ctx.step code P s t` — the instruction at the pc is allowed by `P` and steps `s` to `t`.
-The two programs share the instructions at the covered pcs `C.pcs`; everywhere else (replaced
+The two programs share the instructions at the covered pcs (`C.cov`); everywhere else (replaced
 regions, dead code) they may differ.
 
 `Cert` gives, for every pc, the agreeing registers/flags `C.agr p` the two states must have
-there (memory agrees outside a zone `Z`). `ctxOk` checks every covered pc `p`:
+there (memory agrees outside a zone `Z`). `RowsOk` says that every covered pc `p` passes `rowOk`:
 the two programs have the same instruction `i` at `p`, its lowering gives an agreeing set `a`
 after `i` (`postList`, `Rel.ReplaceCongr`), and every static successor `q` of `i`
 (`succList`) is a valid point (covered, a region entry, or outside both programs' domains,
 with the two domains agreeing at `q`) and `C.agr q ⊆ a`.
 
-`relSim`: with `ctxOk`, the shared code is matched step by step (`run_congr`), and segments at
+`RowsOk` comes from one Bool check over a list of the covered pcs (`ctxOk`, `rowsOk_of_ctxOk`)
+or, for large programs, segment by segment (Rel/ReplaceCtxSeg.lean).
+
+`relSim`: with `RowsOk`, the shared code is matched step by step (`run_congr`), and segments at
 region entries are the hypothesis `hreg` (what a region checker supplies through
 `RegionRefines`). The other hypotheses are
 * `hmiss`: the shared instructions load no byte of `Z` (from a typed bound),
@@ -230,8 +233,9 @@ def inX (dom : BitVec w → Bool) (live : L.A → Bool) (s : L.State) : Prop :=
 
 /-- The context certificate. -/
 structure Cert (L : IsaLowering w) where
-  /-- The covered (shared) pcs. -/
-  pcs : List (BitVec w)
+  /-- The covered (shared) pcs. A function, so that a large table can answer it by a search
+      tree (Rel/ReplaceCtxSeg.lean) instead of a list search. -/
+  cov : BitVec w → Bool
   /-- The agreeing registers and flags required at each pc. -/
   agr : BitVec w → Ab L.R
   /-- Region entries (their segments come from the region checker). -/
@@ -261,7 +265,7 @@ theorem subAb_sound {regs : List L.R} (hregs : ∀ r, r ∈ regs) {a b : Ab L.R}
 
 /-- A valid point: covered, a region entry, or outside the left domain; the two domains agree. -/
 def okPt (q : BitVec w) : Bool :=
-  (C.pcs.contains q || C.entry q || !C.domL q) && (C.domL q == C.domR q)
+  (C.cov q || C.entry q || !C.domL q) && (C.domL q == C.domR q)
 
 /-- The check of one covered pc. -/
 def rowOk [DecidableEq L.Instr] (codeL codeR : BitVec w → Option L.Instr) (regs : List L.R) (p : BitVec w) : Bool :=
@@ -277,9 +281,20 @@ def rowOk [DecidableEq L.Instr] (codeL codeR : BitVec w → Option L.Instr) (reg
     | none => false
   | _, _ => false
 
-/-- **The context check.** -/
-def ctxOk [DecidableEq L.Instr] (codeL codeR : BitVec w → Option L.Instr) (regs : List L.R) : Bool :=
-  C.pcs.all (rowOk C codeL codeR regs)
+/-- Every covered pc passes `rowOk`. -/
+def RowsOk [DecidableEq L.Instr] (codeL codeR : BitVec w → Option L.Instr) (regs : List L.R) : Prop :=
+  ∀ p, C.cov p = true → rowOk C codeL codeR regs p = true
+
+/-- **The context check** over a list `ps` of the covered pcs (small tables). -/
+def ctxOk [DecidableEq L.Instr] (ps : List (BitVec w)) (codeL codeR : BitVec w → Option L.Instr)
+    (regs : List L.R) : Bool :=
+  ps.all (rowOk C codeL codeR regs)
+
+theorem rowsOk_of_ctxOk [DecidableEq L.Instr] {ps : List (BitVec w)}
+    {codeL codeR : BitVec w → Option L.Instr} {regs : List L.R}
+    (h : ctxOk C ps codeL codeR regs = true) (hc : ∀ q, C.cov q = true → q ∈ ps) :
+    RowsOk C codeL codeR regs :=
+  fun p hp => List.all_eq_true.mp h p (hc p hp)
 
 /-- The relation between the two runs at compared points. -/
 def Inv (G : L.State → Prop) (Z : BitVec w → Prop) (l r : L.State) : Prop :=
@@ -311,11 +326,11 @@ variable [DecidableEq L.Instr] (C : Cert L) {codeL codeR : BitVec w → Option L
 
 /-- **Soundness of the context check.** With `ctxOk`, the two programs' runs are a `RelSim`
     for `Inv`: the shared pcs are matched instruction by instruction, region entries by `hreg`. -/
-theorem relSim (hok : ctxOk C codeL codeR regs = true) (hregs : ∀ r, r ∈ regs)
-    (hmiss : ∀ l i ops, G l → pcOf L l ∈ C.pcs → codeL (pcOf L l) = some i → L.lower i = some ops →
+theorem relSim (hok : RowsOk C codeL codeR regs) (hregs : ∀ r, r ∈ regs)
+    (hmiss : ∀ l i ops, G l → C.cov (pcOf L l) = true → codeL (pcOf L l) = some i → L.lower i = some ops →
       ∀ e ∈ (MOp.run L.I ops (L.view l)).2, MissesRd Z e)
-    (hG : ∀ l l', G l → pcOf L l ∈ C.pcs → step L codeL P l l' → G l')
-    (hreg : ∀ l r, Inv C G Z l r → pcOf L l ∉ C.pcs → C.entry (pcOf L l) = true →
+    (hG : ∀ l l', G l → C.cov (pcOf L l) = true → step L codeL P l l' → G l')
+    (hreg : ∀ l r, Inv C G Z l r → C.cov (pcOf L l) = false → C.entry (pcOf L l) = true →
       inX C.domL live l → ∃ DL DR : L.State → Prop, DL l ∧ (∀ u, DL u → inX C.domL live u) ∧
         (∀ u, DR u → inX C.domR live u) ∧
         ∀ l', Run (step L codeL P) DL l l' → ∃ r', Run (step L codeR P) DR r r' ∧ Inv C G Z l' r') :
@@ -330,9 +345,10 @@ theorem relSim (hok : ctxOk C codeL codeR regs = true) (hregs : ∀ r, r ∈ reg
   seg := by
     intro l r inv hin
     obtain ⟨g, ag, ok⟩ := inv
-    by_cases hp : pcOf L l ∈ C.pcs
-    · -- a shared instruction: one step on each side
-      have row := List.all_eq_true.mp hok _ hp
+    cases hp : C.cov (pcOf L l)
+    case true =>
+      -- a shared instruction: one step on each side
+      have row := hok _ hp
       generalize hpp : pcOf L l = p at row hp ag ok
       have hpr : pcOf L r = p := by rw [← hpp]; exact ag.pc.symm
       simp only [rowOk, Bool.and_eq_true] at row
@@ -386,12 +402,12 @@ theorem relSim (hok : ctxOk C codeL codeR regs = true) (hregs : ∀ r, r ∈ reg
           · cases row
         · cases row
       · cases row
-    · -- a region entry
+    case false =>
+      -- a region entry
       have hent : C.entry (pcOf L l) = true := by
-        simp only [okPt, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
-          List.contains_iff_mem] at ok
+        simp only [okPt, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at ok
         rcases ok.1 with (h | h) | h
-        · exact absurd h hp
+        · rw [hp] at h; cases h
         · exact h
         · rw [hin.1] at h; cases h
       exact hreg l r ⟨g, ag, ok⟩ hp hent hin
@@ -399,11 +415,11 @@ theorem relSim (hok : ctxOk C codeL codeR regs = true) (hregs : ∀ r, r ∈ reg
 /-- **The context theorem.** Every finished left run from related states is matched by a
     finished right run, the two final states related by `Inv` (agreeing on `C.agr` at the final
     pc, memory outside `Z`). -/
-theorem match_run (hok : ctxOk C codeL codeR regs = true) (hregs : ∀ r, r ∈ regs)
-    (hmiss : ∀ l i ops, G l → pcOf L l ∈ C.pcs → codeL (pcOf L l) = some i → L.lower i = some ops →
+theorem match_run (hok : RowsOk C codeL codeR regs) (hregs : ∀ r, r ∈ regs)
+    (hmiss : ∀ l i ops, G l → C.cov (pcOf L l) = true → codeL (pcOf L l) = some i → L.lower i = some ops →
       ∀ e ∈ (MOp.run L.I ops (L.view l)).2, MissesRd Z e)
-    (hG : ∀ l l', G l → pcOf L l ∈ C.pcs → step L codeL P l l' → G l')
-    (hreg : ∀ l r, Inv C G Z l r → pcOf L l ∉ C.pcs → C.entry (pcOf L l) = true →
+    (hG : ∀ l l', G l → C.cov (pcOf L l) = true → step L codeL P l l' → G l')
+    (hreg : ∀ l r, Inv C G Z l r → C.cov (pcOf L l) = false → C.entry (pcOf L l) = true →
       inX C.domL live l → ∃ DL DR : L.State → Prop, DL l ∧ (∀ u, DL u → inX C.domL live u) ∧
         (∀ u, DR u → inX C.domR live u) ∧
         ∀ l', Run (step L codeL P) DL l l' → ∃ r', Run (step L codeR P) DR r r' ∧ Inv C G Z l' r')
@@ -429,7 +445,7 @@ theorem hreg_of_regionRefines (DL DR : BitVec w → L.State → Prop) (c : BitVe
       Inv C G Z l' r')
     (htot : ∀ l r, Inv C G Z l r → C.entry (pcOf L l) = true →
       Exec (step L codeL P) (DL (pcOf L l)) (fun _ => True) l) :
-    ∀ l r, Inv C G Z l r → pcOf L l ∉ C.pcs → C.entry (pcOf L l) = true →
+    ∀ l r, Inv C G Z l r → C.cov (pcOf L l) = false → C.entry (pcOf L l) = true →
       inX C.domL live l → ∃ DL' DR' : L.State → Prop, DL' l ∧ (∀ u, DL' u → inX C.domL live u) ∧
         (∀ u, DR' u → inX C.domR live u) ∧
         ∀ l', Run (step L codeL P) DL' l l' → ∃ r', Run (step L codeR P) DR' r r' ∧ Inv C G Z l' r' := by
