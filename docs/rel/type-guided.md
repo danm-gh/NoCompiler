@@ -460,6 +460,12 @@ It is an acceptance test after 8.2–8.4, not a separate rule.
 2. `nocompiler-rel infer` then rejects both sides: "built with the C extension (e_flags RVC)". The
    RV64 relational step has no compressed instructions, so no person function reaches the
    checker as linked.
+
+   Fixed on rel/loop-infer: the preflight takes the target from the ELF's `e_machine` (1), and the
+   `FILE.elf:SYMBOL` route of `equiv prove`, which had no RVC check and read compressed code as
+   32-bit words, now refuses RVC with the same reason as the proposer (2). (2) stays a refusal
+   until the relational step runs RV64Mixed with compressed decoding (C, rv64mixed/decode-ext);
+   person cannot reach the alignment before that.
 3. Past that (from the disassembly): the original has 30 backward-branch targets and 6 calls, the
    candidate 39 and 12 (the pointwise path is a second loop nest that calls `nc_pair_dot`). The
    Rust proposer stops at `ll.len() != lr.len()` ("loops differ", no candidate), and both

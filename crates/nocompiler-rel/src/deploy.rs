@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 const EM_RISCV: u16 = 243;
-const EM_AARCH64: u16 = 183;
+pub(crate) const EM_AARCH64: u16 = 183;
 
 /// The file part of a side spec, when it names an ELF file.
 pub fn elf_path(spec: &str) -> Option<&str> {
@@ -68,6 +68,12 @@ fn read_side(spec: &str, path: &str) -> Result<Side, String> {
     }
     if e.machine != EM_RISCV && e.machine != EM_AARCH64 {
         return Err(format!("{path}: not an RV64 or AArch64 ELF"));
+    }
+    // the RV64 step decodes 32-bit words only: compressed code would be read as other instructions
+    if e.machine == EM_RISCV && e.flags & nocompiler_rv::EF_RISCV_RVC != 0 {
+        return Err(format!(
+            "{path}: built with the C extension (e_flags RVC); the RV64 relational step has no compressed instructions"
+        ));
     }
     let text = e
         .sections

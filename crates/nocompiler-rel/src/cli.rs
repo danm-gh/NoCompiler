@@ -759,6 +759,25 @@ impl ProveArgs {
                 Some((path, name)) if !name.is_empty() && !name.contains('/') => path,
                 _ => spec,
             };
+            // a linked ELF (`FILE.elf:SYMBOL`): the target is its machine, not a guess from text
+            if let Some(elf) = crate::deploy::elf_path(spec) {
+                return std::fs::read(elf)
+                    .map_err(|e| format!("{side}: {elf}: {e}"))
+                    .and_then(|bytes| {
+                        let machine = u16::from_le_bytes([
+                            *bytes.get(18).unwrap_or(&0),
+                            *bytes.get(19).unwrap_or(&0),
+                        ]);
+                        match machine {
+                            nocompiler_rv::elf::EM_RISCV => Ok(Target::Riscv64),
+                            crate::deploy::EM_AARCH64 => Ok(Target::Aarch64),
+                            m => Err(format!(
+                                "{side}: {elf}: ELF machine {m}: not RV64 or AArch64"
+                            )),
+                        }
+                    })
+                    .map(|t| requested_target.unwrap_or(t));
+            }
             std::fs::read_to_string(path)
                 .map(|text| {
                     requested_target
