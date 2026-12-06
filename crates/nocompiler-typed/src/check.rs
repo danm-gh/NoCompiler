@@ -3097,69 +3097,29 @@ impl<'a> FnCheck<'a> {
         }
 
         // 5. the state after the call
-        let th2 = crate::program::call_outputs(sg, th, |_, v| self.fresh(&sg.src_names[&v]));
-        for r in Reg::all().skip(1) {
-            let keep = r.is_preserved() || (sg.syscall && r != A0);
-            if !keep {
-                let v = self.fresh(r.name());
-                st.regs[r.0 as usize] = Lin::var(v);
-            }
-        }
-        crate::program::with_register_bindings(&sg.outs, &th2, ovf_, |r, value| {
-            st.regs[r.0 as usize] = value;
-            Ok(())
-        })?;
+        let mut regs = st.regs;
+        let (regs, th2) = crate::program::call_registers(
+            self, sg, th,
+            |ck, _, v| ck.fresh(&sg.src_names[&v]),
+            |ck| {
+                for r in Reg::all().skip(1) {
+                    if !r.is_preserved() && (!sg.syscall || r == A0) {
+                        regs[r.0 as usize] = Lin::var(ck.fresh(r.name()));
+                    }
+                }
+                regs
+            },
+            |regs, r, value| regs[r.0 as usize] = value,
+            ovf_,
+        )?;
+        st.regs = regs;
         // Apply field invalidation before installing the callee's postconditions.
         crate::program::remove_taken(
             &mut st.caps,
             matched.iter().filter(|m| m.take).map(|m| m.cap_id),
         );
-        let mut returned = Vec::new();
-        for clause in &sg.borrow {
-            if clause.guard != Formula::True {
-                continue;
-            }
-            if let CapKind::Bytes { base, len, .. } = &clause.kind {
-                let fields = clause.exit_fields();
-                if !fields.is_empty() {
-                    returned.push((
-                        base.subst_all(&th2).ok_or_else(ovf_)?,
-                        len.subst_all(&th2).ok_or_else(ovf_)?,
-                        fields
-                            .into_iter()
-                            .map(|(off, expr)| Ok((off, expr.subst_all(&th2).ok_or_else(ovf_)?)))
-                            .collect::<F<BTreeMap<_, _>>>()?,
-                    ));
-                }
-            }
-        }
-        for cap in &mut st.caps {
-            if let CapKind::Bytes {
-                base, len, fields, ..
-            } = &mut cap.kind
-            {
-                if let Some(retained) = fields_after_writes.remove(&cap.id) {
-                    *fields = retained;
-                }
-                for (borrow_base, borrow_len, restored) in returned.iter().rev() {
-                    let Some(offset) = borrow_base.sub(base).and_then(|d| d.as_const()) else {
-                        continue;
-                    };
-                    let Some(slack) = borrow_len
-                        .add_const(offset)
-                        .and_then(|end| len.sub(&end))
-                        .and_then(|d| d.as_const())
-                    else {
-                        continue;
-                    };
-                    if offset >= 0 && slack >= 0 {
-                        for (&off, expr) in restored {
-                            fields.insert(off.checked_add(offset).ok_or_else(ovf_)?, expr.clone());
-                        }
-                    }
-                }
-            }
-        }
+        crate::program::restore_borrowed_fields(&mut st.caps, sg, &th2, fields_after_writes)
+            .ok_or_else(ovf_)?;
         for cap in crate::program::given_capabilities(sg, &th2) {
             let cap = cap.ok_or_else(ovf_)?;
             let c = self.new_cap(cap.guard, cap.kind);

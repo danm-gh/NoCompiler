@@ -445,10 +445,7 @@ impl Ck<'_> {
     /// As the Lean `freshAt`.
     fn fresh_at(&mut self, s: &Ty) -> Var {
         let v = self.fresh.max(s.max_var() + 1);
-        while self.names.len() as u32 <= v {
-            self.names.fresh("x");
-        }
-        Var(v)
+        self.names.ensure(Var(v))
     }
 
     fn read(&self, s: &Ty, r: XReg) -> Option<Lin> {
@@ -1096,9 +1093,7 @@ impl Ck<'_> {
                     (Some((ds, p)), Some(a), Some(b)) => {
                         let x = self.fresh_at(s);
                         let y = Var(x.0 + 2);
-                        while self.names.len() as u32 <= y.0 {
-                            self.names.fresh("x");
-                        }
+                        self.names.ensure(y);
                         let vy = Lin::var(y);
                         let m = if *w32 { 1i128 << 32 } else { TWO64 };
                         let b2 = if *inc { b.add_const(1) } else { Some(b) };
@@ -1361,9 +1356,7 @@ impl Ck<'_> {
             )
         };
         let two = |v: &mut Self| {
-            while v.names.len() as u32 <= y.0 {
-                v.names.fresh("x");
-            }
+            v.names.ensure(y);
         };
         match *op {
             ValOp::Const(v) => Some((vec![], Lin::konst(v as i128))),
@@ -1515,9 +1508,7 @@ impl Ck<'_> {
         }
         let x = self.fresh_at(s);
         let y = Var(x.0 + 1);
-        while self.names.len() as u32 <= y.0 {
-            self.names.fresh("x");
-        }
+        self.names.ensure(y);
         let (vx, vy) = (Lin::var(x), Lin::var(y));
         let rep = |v: &Lin, e: &Lin, signed| {
             crate::transfer::representative_facts(v, m, signed, e.sub(v).unwrap_or_default())
@@ -1870,23 +1861,17 @@ impl Ck<'_> {
         }
         // the type after the call (the Lean `afterCallAt`)
         let x = self.fresh_at(s);
-        let rho = crate::program::call_outputs(&g, th, |i, _| {
-            let v = Var(x.0 + i as u32);
-            while self.names.len() as u32 <= v.0 {
-                self.names.fresh("x");
-            }
-            v
-        });
-        let mut t = Ty::default();
-        for (r, e) in &s.regs {
-            if PRESERVED.contains(r) {
-                t.regs.insert(*r, e.clone());
-            }
-        }
-        crate::program::with_register_bindings(&g.outs, &rho, ovf, |r, value| {
-            t.regs.entry(r.0).or_insert(value);
-            Ok(())
-        })?;
+        let (regs, rho) = crate::program::call_registers(
+            self, &g, th,
+            |ck, i, _| {
+                ck.names.ensure(Var(x.0 + i as u32))
+            },
+            |_| s.regs.iter().filter(|(r, _)| PRESERVED.contains(r))
+                .map(|(r, value)| (*r, value.clone())).collect::<BTreeMap<_, _>>(),
+            |regs, r, value| { regs.entry(r.0).or_insert(value); },
+            ovf,
+        )?;
+        let mut t = Ty { regs, ..Default::default() };
         let post = Formula::and(g.post.clone())
             .map_lin(&mut |e| e.subst_all(&rho))
             .ok_or_else(ovf)?;

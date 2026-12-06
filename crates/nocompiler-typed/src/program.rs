@@ -4,7 +4,7 @@ use crate::diagnostic::{CheckError, Rule};
 use crate::formula::Formula;
 use crate::isa::Reg;
 use crate::lin::{Lin, Names, TWO64, Var};
-use crate::sig::{self, Scope, Sig, SigCap};
+use crate::sig::{self, CapKind, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, SSig};
 use crate::target::Target;
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
@@ -113,7 +113,7 @@ pub(crate) fn check_declared<C, Body, Summary>(
 
 /// Extend the call's parameter instantiation with the callee result witnesses.
 /// The ISA supplies their numbering and human-readable names.
-pub(crate) fn call_outputs(
+fn call_outputs(
     callee: &Sig,
     mut input: BTreeMap<Var, Lin>,
     mut fresh: impl FnMut(usize, Var) -> Var,
@@ -122,6 +122,26 @@ pub(crate) fn call_outputs(
         input.insert(variable, Lin::var(fresh(index, variable)));
     }
     input
+}
+
+/// Build the register state after a call. Allocate result witnesses before
+/// the ABI initializes clobbers, then install the signature's output bindings.
+pub(crate) fn call_registers<C, R, E>(
+    context: &mut C,
+    signature: &Sig,
+    input: BTreeMap<Var, Lin>,
+    mut fresh: impl FnMut(&mut C, usize, Var) -> Var,
+    initialize: impl FnOnce(&mut C) -> R,
+    mut write: impl FnMut(&mut R, Reg, Lin),
+    overflow: impl Fn() -> E,
+) -> Result<(R, BTreeMap<Var, Lin>), E> {
+    let substitution = call_outputs(signature, input, |i, v| fresh(context, i, v));
+    let mut registers = initialize(context);
+    with_register_bindings(&signature.outs, &substitution, overflow, |reg, value| {
+        write(&mut registers, reg, value);
+        Ok(())
+    })?;
+    Ok((registers, substitution))
 }
 
 /// Return the first preserved register whose entry value cannot be established.
@@ -232,4 +252,48 @@ pub(crate) fn given_capabilities<'a>(
     substitution: &'a BTreeMap<Var, Lin>,
 ) -> impl Iterator<Item = Option<SigCap>> + 'a {
     signature.give.iter().map(|clause| clause.instantiate_output(substitution))
+}
+
+/// Update known fields after call writes, then apply unconditional borrow
+/// postconditions at the corresponding offsets inside each surviving capability.
+pub(crate) fn restore_borrowed_fields<Id: Ord, Origin>(
+    held: &mut [crate::point::HeldCapability<Id, Origin>],
+    signature: &Sig,
+    substitution: &BTreeMap<Var, Lin>,
+    mut retained: BTreeMap<Id, BTreeMap<i128, Lin>>,
+) -> Option<()> {
+    let mut returned = Vec::new();
+    for clause in &signature.borrow {
+        let CapKind::Bytes { base, len, .. } = &clause.kind else { continue };
+        if clause.guard != Formula::True {
+            continue;
+        }
+        let fields = clause.exit_fields();
+        if !fields.is_empty() {
+            returned.push((
+                base.subst_all(substitution)?,
+                len.subst_all(substitution)?,
+                fields.into_iter().map(|(offset, value)| {
+                    Some((offset, value.subst_all(substitution)?))
+                }).collect::<Option<BTreeMap<_, _>>>()?,
+            ));
+        }
+    }
+    for cap in held {
+        let CapKind::Bytes { base, len, fields, .. } = &mut cap.kind else { continue };
+        if let Some(kept) = retained.remove(&cap.id) {
+            *fields = kept;
+        }
+        for (borrow_base, borrow_len, restored) in returned.iter().rev() {
+            let Some(offset) = borrow_base.sub(base).and_then(|d| d.as_const()) else { continue };
+            let slack = borrow_len.add_const(offset)
+                .and_then(|end| len.sub(&end)).and_then(|d| d.as_const());
+            if offset >= 0 && slack.is_some_and(|bytes| bytes >= 0) {
+                for (&off, value) in restored {
+                    fields.insert(off.checked_add(offset)?, value.clone());
+                }
+            }
+        }
+    }
+    Some(())
 }
