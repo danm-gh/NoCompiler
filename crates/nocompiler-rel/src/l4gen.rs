@@ -802,6 +802,12 @@ impl L4Args {
         if let Some(cert) = &self.cert {
             prove.arg("--cert").arg(cert);
         }
+        // A hand-written region proof needs the region's definitions, not the checkers'
+        // verdicts: export the functions even when the typed checker rejects them (the
+        // statement `Elf.region_equiv` carries the signatures' pre and the observation).
+        if self.region_proof.is_some() {
+            prove.env("REL_EXPORT_REJECTED", "1");
+        }
         let out = prove.output().map_err(|e| e.to_string())?;
         fs::write(keep.join("prove.stdout"), &out.stdout).map_err(|e| e.to_string())?;
         fs::write(keep.join("prove.stderr"), &out.stderr).map_err(|e| e.to_string())?;
