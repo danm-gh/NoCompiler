@@ -139,9 +139,15 @@ theorem sysFree_lower (i : Width × Operation) (ops : List RV64MixedLower.Op)
   case integer i =>
     rw [sysFree_liftOps]
     exact sysFree_lowerInt w i (fun h => hne (h ▸ rfl))
+  case amo op d rd rs1 rs2 =>
+    cases op <;>
+      simp [RV64MixedLower.amoOps, RV64MixedLower.amoStore, RV64MixedLower.writeM,
+        RV64MixedLower.nextL, sysFreeOp] <;> split <;> simp [sysFreeOp]
   all_goals
-    simp [RV64MixedLower.fpLoad, RV64MixedLower.fpStore, RV64MixedLower.nextL, sysFreeOp]
-  all_goals split <;> simp [sysFreeOp]
+    simp [RV64MixedLower.fpLoad, RV64MixedLower.fpStore, RV64MixedLower.nextL,
+      RV64MixedLower.lrOps, RV64MixedLower.scOps, RV64MixedLower.unmodeledOps,
+      RV64MixedLower.writeM, sysFreeOp]
+  all_goals (try split) <;> simp [sysFreeOp]
 
 /-- With every register and flag agreeing before, every one agrees after (no `ecall`). -/
 theorem post_allM (i : Width × Operation) (ops : List RV64MixedLower.Op)
@@ -163,7 +169,7 @@ theorem agm_pc {Z : Word → Prop} {s t : RV64Mixed.State} (ag : AgM Z s t) :
 
 theorem agm_parts {Z : Word → Prop} {s t : RV64Mixed.State} (ag : AgM Z s t) :
     s.integer.regs 0 = t.integer.regs 0 ∧ s.integer.trace = t.integer.trace ∧
-      s.integer.exit = t.integer.exit ∧ s.fp = t.fp := by
+      s.integer.exit = t.integer.exit ∧ RV64MixedLower.extOf s = RV64MixedLower.extOf t := by
   have := MAgree.aux ag
   simp only [RV64MixedLower.view, RV64MixedLower.liftM, RV64.Lower.view, Prod.mk.injEq] at this
   exact ⟨this.1.1, this.1.2.1, this.1.2.2, this.2⟩
@@ -238,7 +244,8 @@ theorem step_congrM {imgL imgR : Image} {P : Perm} {Z : Word → Prop}
 /-- Two mixed states equal but for memory in `Z` are two integer states equal but for memory in
     `Z` (`ReplaceCongrRV64.AgZ`) with the same floating-point registers. -/
 theorem agm_iff {Z : Word → Prop} {s t : RV64Mixed.State} :
-    AgM Z s t ↔ ReplaceCongrRV64.AgZ Z s.integer t.integer ∧ s.fp = t.fp := by
+    AgM Z s t ↔ ReplaceCongrRV64.AgZ Z s.integer t.integer ∧
+      RV64MixedLower.extOf s = RV64MixedLower.extOf t := by
   constructor
   · intro ag
     have ha := MAgree.aux ag
@@ -250,7 +257,8 @@ theorem agm_iff {Z : Word → Prop} {s t : RV64Mixed.State} :
     have hp : s.integer.pc = t.integer.pc := ReplaceCongrRV64.agz_pc ag
     refine ⟨fun r h => MAgree.reg ag r h, fun f h => MAgree.flag ag f h,
       fun x h => MAgree.mem ag x h, hp, ?_⟩
-    show ((RV64.Lower.view s.integer).aux, s.fp) = ((RV64.Lower.view t.integer).aux, t.fp)
+    show ((RV64.Lower.view s.integer).aux, RV64MixedLower.extOf s) =
+      ((RV64.Lower.view t.integer).aux, RV64MixedLower.extOf t)
     rw [MAgree.aux ag, hf]
 
 /-! ## The machine: a Linux process on a mixed image, system calls answered by a fixed environment
@@ -357,12 +365,12 @@ theorem bind_sound {img : Image} {c : Code} (hb : bindB img c = true) {pc : Word
 
 /-- A fixed-width step of bound code is a mixed step, the floating-point registers unchanged. -/
 theorem step_lift {img : Image} {c : Code} (hb : bindB img c = true) {u v : NoCompiler.State}
-    (st : stepOf c u v) (fp : NoCompiler.Reg → Word) :
-    RV64Mixed.Step img Perm.top ⟨u, fp⟩ ⟨v, fp⟩ := by
+    (st : stepOf c u v) (w : RV64Mixed.State) :
+    RV64Mixed.Step img Perm.top { w with integer := u } { w with integer := v } := by
   cases st with
   | exec he hi hok hx =>
-    obtain ⟨w, f, d, _⟩ := bind_sound hb hi
-    refine .exec (raw := (.ordinary, w)) f d he hok ?_
+    obtain ⟨wd, f, d, _⟩ := bind_sound hb hi
+    refine .exec (raw := (.ordinary, wd)) f d he hok ?_
     simp [RV64Mixed.exec, RV64Mixed.ordinaryAgrees hx]
   | sys _ hi _ _ =>
     obtain ⟨_, _, _, hne⟩ := bind_sound hb hi
@@ -370,12 +378,13 @@ theorem step_lift {img : Image} {c : Code} (hb : bindB img c = true) {u v : NoCo
 
 /-- The candidate's region run, lifted into the mixed image. -/
 theorem run_lift {E : SysEnv} {img : Image} {c : Code} (hb : bindB img c = true) {D : Dom}
-    (fp : NoCompiler.Reg → Word) {a a' : NoCompiler.State}
+    (w : RV64Mixed.State) {a a' : NoCompiler.State}
     (run : Core.Run (stepOf c) (inDom D) a a') :
-    Core.Run (stepM E img) (fun u => inDom D u.integer) ⟨a, fp⟩ ⟨a', fp⟩ := by
+    Core.Run (stepM E img) (fun u => inDom D u.integer) { w with integer := a }
+      { w with integer := a' } := by
   induction run with
   | done hn => exact .done hn
-  | step hin st _ ih => exact .step hin (stepM_of_step (step_lift hb st fp)) ih
+  | step hin st _ ih => exact .step hin (stepM_of_step (step_lift hb st w)) ih
 
 /-- The original's region run in the mixed image is its fixed-width run, when the fixed-width
     run from its start is total (the typed region's `Exec`): each fixed-width step is a mixed step
@@ -384,7 +393,8 @@ theorem run_lower {E : SysEnv} {img : Image} {c : Code} (hb : bindB img c = true
     {Q : NoCompiler.State → Prop} {l l' : RV64Mixed.State}
     (run : Core.Run (stepM E img) (fun u => inDom D u.integer) l l') :
     Core.Exec (stepOf c) (inDom D) Q l.integer →
-      Core.Run (stepOf c) (inDom D) l.integer l'.integer ∧ l'.fp = l.fp := by
+      Core.Run (stepOf c) (inDom D) l.integer l'.integer ∧
+        RV64MixedLower.extOf l' = RV64MixedLower.extOf l := by
   induction run with
   | done hn => exact fun _ => ⟨.done hn, rfl⟩
   | @step u u1 _ hin st _ ih =>
@@ -394,8 +404,8 @@ theorem run_lower {E : SysEnv} {img : Image} {c : Code} (hb : bindB img c = true
     | done hq => exact absurd hin hq.1
     | step _ hex hall =>
       obtain ⟨v, sv⟩ := hex
-      have e : u1 = ⟨v, u.fp⟩ :=
-        stepM_det E img (fun _ => True) u u1 ⟨v, u.fp⟩ trivial st (stepM_of_step (step_lift hb sv u.fp))
+      have e : u1 = { u with integer := v } :=
+        stepM_det E img (fun _ => True) u u1 _ trivial st (stepM_of_step (step_lift hb sv u))
       subst e
       obtain ⟨r, hf⟩ := ih (hall v sv)
       exact ⟨.step hin sv r, hf⟩
@@ -403,17 +413,18 @@ theorem run_lower {E : SysEnv} {img : Image} {c : Code} (hb : bindB img c = true
 /-- A total fixed-width run of code bound in the image (every reached word bound by `bindB`, so
     no `ecall`) is a total run of the mixed process, floating-point registers unchanged. -/
 theorem exec_lift {E : SysEnv} {img : Image} {c : Code} (hb : bindB img c = true) {D : Dom}
-    {Q : NoCompiler.State → Prop} (fp : NoCompiler.Reg → Word) {s : NoCompiler.State}
+    {Q : NoCompiler.State → Prop} (w : RV64Mixed.State) {s : NoCompiler.State}
     (h : Core.Exec (stepOf c) (inDom D) Q s) :
-    Core.Exec (stepM E img) (fun u => inDom D u.integer) (fun u => Q u.integer) ⟨s, fp⟩ := by
+    Core.Exec (stepM E img) (fun u => inDom D u.integer) (fun u => Q u.integer)
+      { w with integer := s } := by
   unfold Core.Exec at *
   induction h with
   | done hq => exact .done hq
   | @step u hin hex _ ih =>
     obtain ⟨v, sv⟩ := hex
-    refine .step hin ⟨⟨v, fp⟩, stepM_of_step (step_lift hb sv fp)⟩ fun t ht => ?_
-    have e : t = ⟨v, fp⟩ :=
-      stepM_det E img (fun _ => True) _ t _ trivial ht (stepM_of_step (step_lift hb sv fp))
+    refine .step hin ⟨{ w with integer := v }, stepM_of_step (step_lift hb sv w)⟩ fun t ht => ?_
+    have e : t = { w with integer := v } :=
+      stepM_det E img (fun _ => True) _ t _ trivial ht (stepM_of_step (step_lift hb sv w))
     subst e
     exact ih v sv
 
@@ -510,7 +521,7 @@ theorem regionSegM {E : SysEnv} {imgL imgR : Image} {cL cR : Code} {fL fR : Type
   obtain ⟨totL, seg⟩ := regionSeg T hc ht ho hz hfp hne heL heR hpa agz
   obtain ⟨frun, hfl⟩ := run_lower hbL run totL
   obtain ⟨r2, hr2, ag2⟩ := seg _ frun
-  exact ⟨⟨r2, r.fp⟩, run_lift hbR r.fp hr2, agm_iff.mpr ⟨ag2, hfl.trans hfr⟩⟩
+  exact ⟨{ r with integer := r2 }, run_lift hbR r hr2, agm_iff.mpr ⟨ag2, hfl.trans hfr⟩⟩
 
 /-! ## Whole-program refinement in place, table-free -/
 
@@ -655,11 +666,12 @@ theorem segM {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} {Z : Word → Prop} (T
       exact h rfl
     obtain ⟨totL, _⟩ := regionSeg T hc ht ho hz hfp hne heL heR hpa agz
     obtain ⟨a', runF, _⟩ := totL.run
-    have run : Core.Run (stepM E imgL) (fun u => inDom (regionDL fL []) u.integer) l ⟨a', l.fp⟩ :=
-      run_lift (E := E) hbL l.fp runF
+    have run : Core.Run (stepM E imgL) (fun u => inDom (regionDL fL []) u.integer) l
+        { l with integer := a' } :=
+      run_lift (E := E) hbL l runF
     obtain ⟨r', hr', ag'⟩ := regionSegM T hc ht ho hz hfp hbL hbR heL heR hpa ag _ run
     have hend := run_last run
-    have inv' : InvM E imgL P s0 (regionDL fL []) fL.entry Z ⟨a', l.fp⟩ r' :=
+    have inv' : InvM E imgL P s0 (regionDL fL []) fL.entry Z { l with integer := a' } r' :=
       ⟨reach.trans (run_steps hsubL run), ag', fun hl' hD' => absurd ⟨hD', hl'⟩ hend⟩
     have hrD : inDom (regionDR fR []) r.integer := by
       unfold inDom; rw [← agm_exit ag, ← agm_pc ag, hdom]; exact ⟨hD, hl.2⟩
