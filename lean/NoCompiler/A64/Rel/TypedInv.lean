@@ -165,6 +165,79 @@ theorem CalleeRun.pointFrame {f : Fn} {c : Code} {P : Perm} {D Dg : Dom}
   exact ⟨at_entry checked entry pre, (Sig.spec f.sig T).callContract_holds a entry loans,
     fun t outside done frame => finish t ⟨outside, done, frame⟩⟩
 
+/-- Reconstruct the suspended caller's checked point from its call-resumption edge. -/
+theorem PointFrame.resumeAt {caller : PointFrame} {T : TokEnv} {k : Nat} {S : Ty}
+    {t : Arm64.State}
+    (checked : caller.fn.structOk = true)
+    (pre : Sig.Pre caller.fn.sig T caller.parameters caller.loans caller.entryState)
+    (edge : caller.fn.edge (some k) S (k + 1) = true)
+    (pc : t.pc = caller.fn.pcOf (k + 1))
+    (post : ∃ ι, Holds caller.fn
+      (caller.fn.env T caller.parameters caller.loans caller.entryState) S t ι) :
+    caller.atPoint T t := by
+  obtain ⟨ι, holds⟩ := post
+  have caps := env_caps checked pre
+  have structureOk := (structOk_spec checked).1
+  obtain ⟨S', θ, hS', hok⟩ := edge_sound structureOk caps holds edge
+  obtain ⟨hk, ht, _, _⟩ := edgeOk_sound structureOk caps holds hok
+  exact ⟨(k + 1, IExpr.upd ι θ), hk, pc, S', hS', ht⟩
+
+/-- The concrete direct-call step enters its resolved point table and saves a
+    continuation which reconstructs the caller point on an ordinary return. -/
+theorem PointFrame.directCall {caller : PointFrame} {T : TokEnv} {c : Code} {D : Dom}
+    {s t : Arm64.State} {k : Nat} {ι : Val} {S : Ty} {off : Word}
+    (structureOk : caller.fn.structOk = true) (entry : Entry D caller.fn.entry caller.entryState)
+    (pre : Sig.Pre caller.fn.sig T caller.parameters caller.loans caller.entryState)
+    (mapped : Mapped ((Sig.spec caller.fn.sig T).perm
+      (caller.parameters, caller.loans) caller.entryState) caller.entryState.mem)
+    (holds : Holds caller.fn
+      (caller.fn.env T caller.parameters caller.loans caller.entryState) S s ι)
+    (pc : s.pc = caller.fn.pcOf k)
+    (calls : caller.fn.CalleesOk c D T) (decode : instrAt c s.pc = some (.bl off))
+    (checked : caller.fn.callOk k S off = true) (step : A64.Step c Perm.top s t)
+    (resolve : ∀ g, caller.fn.callees.lookup (caller.fn.pcOf k + off) = some g →
+      ∃ f : Fn, f.entry = caller.fn.pcOf k + off ∧
+      f.sig = g ∧ f.check c = true) :
+    ∃ callee : PointFrame, callee.atPoint T t ∧ ∃ Dg : Dom, ∀ u,
+      ¬ InD Dg u →
+      (Sig.spec callee.fn.sig T).Done (callee.parameters, callee.loans) t u →
+      Frame ((Sig.spec callee.fn.sig T).perm (callee.parameters, callee.loans) t)
+        t.mem u.mem → u.status = .Running → caller.atPoint T u := by
+  have ctx := ruleCtx_of_entry structureOk pre mapped holds
+  obtain ⟨g, _, Dg, a, lookup, _, edge, _, run⟩ := call_parts ctx holds pc
+    (caps_sep structureOk pre (params_eq_of_holds structureOk holds)) entry.sp calls decode checked
+  have ht := step_det decode trivial step
+  subst t
+  obtain ⟨f, target, sig, hf⟩ := resolve g lookup
+  rw [← target, ← sig] at run
+  obtain ⟨atCallee, _, finish⟩ := run.pointFrame hf
+  refine ⟨⟨f, _, a.1, a.2⟩, atCallee, Dg, ?_⟩
+  intro u hu done frame running
+  rcases finish u hu done frame with ⟨hpc, ι', hhold, _⟩ | ⟨exited, _⟩
+  · exact caller.resumeAt structureOk pre edge hpc ⟨ι', hhold⟩
+  · cases exited <;> simp_all
+
+/-- The concrete return establishes the exit and memory evidence that a
+    suspended call continuation consumes. -/
+theorem PointFrame.returnStep {callee : PointFrame} {T : TokEnv} {c : Code} {D : Dom}
+    {s t : Arm64.State} {S : Ty} {ι : Val}
+    (structureOk : callee.fn.structOk = true)
+    (entry : Entry D callee.fn.entry callee.entryState)
+    (pre : Sig.Pre callee.fn.sig T callee.parameters callee.loans callee.entryState)
+    (holds : Holds callee.fn
+      (callee.fn.env T callee.parameters callee.loans callee.entryState) S s ι)
+    (decode : instrAt c s.pc = some (.ret (.gpr 30#5)))
+    (checked : callee.fn.retOk S = true) (step : A64.Step c Perm.top s t) :
+    ¬ InD D t ∧
+    (Sig.spec callee.fn.sig T).Done (callee.parameters, callee.loans) callee.entryState t ∧
+    Frame ((Sig.spec callee.fn.sig T).perm (callee.parameters, callee.loans) callee.entryState)
+      callee.entryState.mem t.mem := by
+  obtain ⟨allowed, _⟩ := Lower.checkIndirect_sound holds.run Perm.top
+    (Lower.checkIndirect_ret (.gpr 30#5) s.pc)
+  rw [step_det decode allowed step]
+  obtain ⟨outside, done⟩ := ret_sound structureOk entry pre holds checked
+  exact ⟨outside, done, ret_frame holds⟩
+
 /-- Machine-prefix soundness for a linked component with certified frame transitions. -/
 theorem reach_linked_points {f : Fn} {c : Code} {D : Dom} {T : TokEnv}
     {ιp : Val} {F : TokFp} {s0 u : Arm64.State}

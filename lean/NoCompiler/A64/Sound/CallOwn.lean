@@ -639,7 +639,7 @@ theorem tokCallAt_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : 
     {s1 : Arm64.State} (hm1 : s1.mem = s.mem) (hv1 : s1.vregs = s.vregs)
     (hst1 : s1.status = s.status) (hpc1 : s1.pc = t)
     (hr1 : ∀ r, r ≠ Reg.x30 → reg s1 r = reg s r) (hx1 : reg s1 Reg.x30 = s.pc + 4#64) :
-    ∃ g S' Dg a, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
+    ∃ g S' Dg a, f.callees.lookup t = some g ∧ (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
       CalleeRun c P D Dg t E.T g a s1 (fun s2 =>
         (s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨
           (Exited s2 ∧ MemOk f E s2.mem)) := by
@@ -694,7 +694,7 @@ theorem tokCallAt_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : 
   have hmap : Mapped ((Sig.spec g E.T).perm (IExpr.upd ι θ, Fc) s1) s1.mem :=
     ⟨fun x hx => by rw [hm1]; exact C.mapped x (hle.read x hx),
      fun x hx => by rw [hm1]; exact C.mappedW x (hle.write x hx)⟩
-  refine ⟨g, _, Dg, (IExpr.upd ι θ, Fc), hgp, hedge, hmeets, hDg, hentry, hPre, hmap, hle,
+  refine ⟨g, _, Dg, (IExpr.upd ι θ, Fc), rfl, hgp, hedge, hmeets, hDg, hentry, hPre, hmap, hle,
     fun s2 hq => ?_⟩
   obtain ⟨-, hdone, hfr⟩ := hq
   -- the memory: only bytes the callee may write changed
@@ -780,7 +780,7 @@ theorem callAtS_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty
     {s1 : Arm64.State} (hm1 : s1.mem = s.mem) (hv1 : s1.vregs = s.vregs)
     (hst1 : s1.status = s.status) (hpc1 : s1.pc = t)
     (hr1 : ∀ r, r ≠ Reg.x30 → reg s1 r = reg s r) (hx1 : reg s1 Reg.x30 = s.pc + 4#64) :
-    ∃ g S' Dg a, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
+    ∃ g S' Dg a, f.callees.lookup t = some g ∧ (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
       CalleeRun c P D Dg t E.T g a s1 (fun s2 =>
         (s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨
           (Exited s2 ∧ MemOk f E s2.mem)) := by
@@ -812,7 +812,7 @@ theorem callAtS_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty
   obtain ⟨hentry, hPre, hmap, hle, hpost⟩ := callee_setup C h hsep hsp0 hgok hf hθ hcs hin hpre
     hls hlsok hm1 hv1 hst1 hpc1 hr1 (by rw [hret]; exact hapart _ hk1)
     (by rw [hret]; exact pcOf_aligned he4 _)
-  refine ⟨g, _, Dg, _, hgp, hedge, hmeets, hDg, hentry, hPre, hmap, hle, fun s2 hq => ?_⟩
+  refine ⟨g, _, Dg, _, rfl, hgp, hedge, hmeets, hDg, hentry, hPre, hmap, hle, fun s2 hq => ?_⟩
   rcases hpost s2 hq with ⟨hpc2, -, -, -, -, hrest⟩ | hex
   · exact .inl ⟨by rw [hpc2, hret], hrest⟩
   · exact .inr hex
@@ -829,7 +829,7 @@ theorem callAt_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
     {s1 : Arm64.State} (hm1 : s1.mem = s.mem) (hv1 : s1.vregs = s.vregs)
     (hst1 : s1.status = s.status) (hpc1 : s1.pc = t)
     (hr1 : ∀ r, r ≠ Reg.x30 → reg s1 r = reg s r) (hx1 : reg s1 Reg.x30 = s.pc + 4#64) :
-    ∃ g S' Dg a, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
+    ∃ g S' Dg a, f.callees.lookup t = some g ∧ (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
       CalleeRun c P D Dg t E.T g a s1 (fun s2 =>
         (s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨
           (Exited s2 ∧ MemOk f E s2.mem)) := by
@@ -846,16 +846,17 @@ theorem call_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
       ∀ x, c.cap.fp ι E.F x → ¬ d.cap.fp ι E.F x)
     (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesOk c D E.T)
     (hi : instrAt c s.pc = some (.bl off)) (hok : f.callOk k S off = true) :
-    ∃ g S' Dg a, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
+    ∃ g S' Dg a, f.callees.lookup (f.pcOf k + off) = some g ∧
+      (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
       Step c P s (exec (.bl off) s) ∧
       CalleeRun c P D Dg (f.pcOf k + off) E.T g a (exec (.bl off) s) (fun s2 =>
         (s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨
           (Exited s2 ∧ MemOk f E s2.mem)) := by
   obtain ⟨hm1, hv1, hst1, hpc1, hr1, hx1⟩ := bl_fields off s
-  obtain ⟨g, S', Dg, a, hgp, hedge, hrun⟩ := callAt_parts C h hpc hsep hsp0 hcall hok hm1 hv1 hst1
+  obtain ⟨g, S', Dg, a, lookup, hgp, hedge, hrun⟩ := callAt_parts C h hpc hsep hsp0 hcall hok hm1 hv1 hst1
     (by rw [hpc1, hpc]) hr1 hx1
   obtain ⟨hallow, hrun'⟩ := Lower.checkScalar_sound h.run P (Lower.checkScalar_bl off)
-  exact ⟨g, S', Dg, a, hgp, hedge, .exec h.run hi hallow hrun', hrun⟩
+  exact ⟨g, S', Dg, a, lookup, hgp, hedge, .exec h.run hi hallow hrun', hrun⟩
 
 /-- **A register call** by `blr`, unpacked: the register holds one of the callees the record
     lists for it; the step to that one and its run. -/
@@ -890,7 +891,7 @@ theorem blr_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
   have hmem := regCallCases_mem hv (h.ent C.sigOk C.caps hcases)
   have hrd : s.readReg64 rn = reg s r := readReg64_src? hr
   obtain ⟨hm1, hv1, hst1, hpc1, hr1, hx1⟩ := blr_fields rn s
-  obtain ⟨g, S', Dg, a, hgp, hedge, hrun⟩ := callAt_parts C h hpc hsep hsp0 hcall (hall _ hmem)
+  obtain ⟨g, S', Dg, a, _, hgp, hedge, hrun⟩ := callAt_parts C h hpc hsep hsp0 hcall (hall _ hmem)
     hm1 hv1 hst1 (by rw [hpc1, hrd]) hr1 hx1
   obtain ⟨hallow, hrun'⟩ := Lower.checkScalar_sound h.run P (Lower.checkScalar_blr rn)
   exact ⟨g, S', Dg, a, _, hgp, hedge, .exec h.run hi hallow hrun', hrun⟩
@@ -906,7 +907,7 @@ theorem call_sound {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
     ∃ S', f.edge (some k) S' (k + 1) = true ∧
       Reach c P D (fun s2 => (s2.pc = f.pcOf (k + 1) ∧
         ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨ (Exited s2 ∧ MemOk f E s2.mem)) s := by
-  obtain ⟨g, S', Dg, a, hgp, hedge, hstep, hrun⟩ := call_parts C h hpc hsep hsp0 hcall hi hok
+  obtain ⟨g, S', Dg, a, _, hgp, hedge, hstep, hrun⟩ := call_parts C h hpc hsep hsp0 hcall hi hok
   have hg : g.isPartial = false := by rw [hp] at hgp; simpa using hgp
   exact ⟨S', hedge, hrun.afterStep hpr hg hd hstep (fun _ hs' => step_det hi trivial hs')⟩
 

@@ -246,7 +246,11 @@ and loans. `local_point_step` handles ordinary instructions in a function
 that can also contain calls. `CalleeRun.pointFrame` opens the shared ABI
 contract and initializes a resolved callee at its checked entry. It exposes
 the continuation under the callee's actual exit, postcondition and frame
-evidence. `reach_linked_points` then gives the active point on concrete
+evidence. For a resolved direct call, `PointFrame.directCall` matches the
+actual instruction successor and constructs the callee point and suspended
+continuation. `PointFrame.returnStep` produces the exit and frame evidence
+from the actual return. `PointFrame.resumeAt` applies the checked caller
+edge to recover its point type. `reach_linked_points` then gives the active point on concrete
 machine prefixes, including prefixes ending before a call returns.
 
 The component still supplies the one-step dispatch certificate. It must

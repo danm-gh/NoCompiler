@@ -323,7 +323,7 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
       exact Core.ReachP.of_done (.inl ⟨hr.1, hr.2, ret_frame h⟩)
     · -- a call
       rename_i off
-      obtain ⟨g, S', Dg, a, -, hedge, hstep, hrun⟩ :=
+      obtain ⟨g, S', Dg, a, -, -, hedge, hstep, hrun⟩ :=
         call_parts C h hpc (caps_sep hst hpre hι) he.sp hcall hi' hi0
       refine ⟨hd, ⟨_, hstep⟩, fun s' hs' m => ?_⟩
       rw [step_det hi' trivial hs']
