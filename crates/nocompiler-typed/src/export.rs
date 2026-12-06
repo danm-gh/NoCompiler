@@ -33,7 +33,7 @@ fn lean_sty(st: &State, borrow_ids: &[u32], extra: &[Formula]) -> String {
         .chain(extra.iter().map(lean_formula))
         .collect();
     let caps: Vec<String> = st.caps.iter().map(|c| lean_hcap(c, borrow_ids)).collect();
-    let slots = lean_bindings(&st.slots);
+    let slots = lean_bindings(&st.slots.wide);
     format!(
         "{{ regs := {regs}, facts := [{}], caps := [{}], slots := {slots}, depth := {} }}",
         facts.join(", "),
@@ -199,7 +199,7 @@ fn pin_state(st: &State, m: &BTreeMap<crate::lin::Var, Lin>) -> State {
     let mut out = st.clone();
     out.regs = st.regs.iter().map(l).collect();
     out.facts = st.facts.iter().map(|(i, p)| (*i, f(p))).collect();
-    out.slots = st.slots.iter().map(|(k, e)| (*k, l(e))).collect();
+    out.slots.wide = st.slots.wide.iter().map(|(k, e)| (*k, l(e))).collect();
     for c in &mut out.caps {
         c.guard = f(&c.guard);
         if let CapKind::Bytes {
@@ -1361,7 +1361,7 @@ fn j_state(st: &State, ex: &FnExport, extra: &[Formula]) -> Value {
     json!({
         "regs": j_regs(&regs),
         "facts": st.facts.iter().map(|(_, f)| j_formula(f)).chain(extra.iter().map(j_formula)).collect::<Vec<_>>(),
-        "slots": st.slots.iter().map(|(k, e)| json!([k.to_string(), j_lin(e)])).collect::<Vec<_>>(),
+        "slots": st.slots.wide.iter().map(|(k, e)| json!([k.to_string(), j_lin(e)])).collect::<Vec<_>>(),
         "caps": st.caps.iter().map(|c| json!({"id": c.id, "guard": j_formula(&c.guard), "kind": j_kind(&c.kind),
             "origin": ex.borrow_ids.iter().position(|i| *i == c.id)})).collect::<Vec<_>>(),
         "depth": st.extra.depth.to_string(),

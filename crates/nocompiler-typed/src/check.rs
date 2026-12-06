@@ -24,7 +24,7 @@ pub use crate::diagnostic::{CheckError, Query, Rule};
 pub type Cap = crate::point::HeldCapability<u32, ()>;
 
 /// RV64 stores slots relative to lowered SP and facts with identities for joins.
-pub type State = Point<Vec<Lin>, (u32, Formula), BTreeMap<i128, Lin>, Cap, Rv64Point>;
+pub type State = Point<Vec<Lin>, (u32, Formula), crate::point::StackSlots<i128, ()>, Cap, Rv64Point>;
 
 #[derive(Clone, Debug, Default)]
 pub struct Rv64Point {
@@ -687,9 +687,9 @@ impl<'a> FnCheck<'a> {
         for (_, f) in &st.facts {
             let _ = write!(s, " [{}]", f.display(n));
         }
-        if !st.slots.is_empty() {
+        if !st.slots.wide.is_empty() {
             let _ = write!(s, "\n  slots:");
-            for (k, e) in &st.slots {
+            for (k, e) in &st.slots.wide {
                 let _ = write!(s, " {k}:{}", e.display(n));
             }
         }
@@ -1016,7 +1016,7 @@ impl<'a> FnCheck<'a> {
         let mut st = State {
             regs,
             facts: vec![],
-            slots: BTreeMap::new(),
+            slots: Default::default(),
             caps: vec![],
             extra: Rv64Point { depth: 0 },
         };
@@ -1136,7 +1136,7 @@ impl<'a> FnCheck<'a> {
             edges[1..].iter().map(|e| e.facts.as_slice()),
             |(id, _)| id,
         );
-        out.slots = intersect_slots(&edges[0].slots, edges[1..].iter().map(|e| &e.slots));
+        out.slots.wide = intersect_slots(&edges[0].slots.wide, edges[1..].iter().map(|e| &e.slots.wide));
         let mut caps = Vec::new();
         for c in &edges[0].caps {
             let others: Vec<&Cap> = edges[1..]
@@ -1354,9 +1354,9 @@ impl<'a> FnCheck<'a> {
         }
         st.facts
             .retain(|(id, _)| edges.iter().all(|e| e.1.facts.iter().any(|(j, _)| j == id)));
-        st.slots = crate::point::stable_slots(
-            &st.slots,
-            edges[1..].iter().map(|(_, state)| &state.slots),
+        st.slots.wide = crate::point::stable_slots(
+            &st.slots.wide,
+            edges[1..].iter().map(|(_, state)| &state.slots.wide),
             |key| !self.drops.slots.contains(&(ix, key)),
         );
         st.caps
@@ -1567,7 +1567,7 @@ impl<'a> FnCheck<'a> {
                 ));
             }
         }
-        match check_bindings(&e.slots, &t.slots, th, |have, want| {
+        match check_bindings(&e.slots.wide, &t.slots.wide, th, |have, want| {
             self.prove_eq64(e, have, want, "slot")
         }) {
             Ok(()) => {}
@@ -2539,7 +2539,7 @@ impl<'a> FnCheck<'a> {
         if imm as i128 == -fr.size && st.extra.depth == 0 {
             st.extra.depth = fr.size;
             st.regs[SP.0 as usize] = s0.add_const(-fr.size).unwrap();
-            st.slots.clear();
+            st.slots.wide.clear();
             self.frame_ids.clear();
             for (o, l) in &fr.addr {
                 let c = self.new_cap(
@@ -2565,7 +2565,7 @@ impl<'a> FnCheck<'a> {
                 }
             }
             st.caps.retain(|c| !self.frame_ids.contains(&c.id));
-            st.slots.clear();
+            st.slots.wide.clear();
             st.extra.depth = 0;
             st.regs[SP.0 as usize] = s0;
             Ok(())
@@ -2681,7 +2681,7 @@ impl<'a> FnCheck<'a> {
             if op != LdOp::Ld {
                 return self.err(Rule::Frame, "a save slot is accessed only with ld/sd");
             }
-            let v = match st.slots.get(&k) {
+            let v = match st.slots.wide.get(&k) {
                 Some(e) => e.clone(),
                 None => self.unknown_word(st, "x"),
             };
@@ -2812,7 +2812,7 @@ impl<'a> FnCheck<'a> {
             if op != StOp::Sd {
                 return self.err(Rule::Frame, "a save slot is accessed only with ld/sd");
             }
-            st.slots.insert(k, val);
+            st.slots.wide.insert(k, val);
             return Ok(());
         }
         let w = op.width() as i128;

@@ -26,6 +26,13 @@ impl<Id, Origin> HeldCapability<Id, Origin> {
     }
 }
 
+/// Stack slots keyed by an offset in the target's stack coordinate system.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct StackSlots<Key, Narrow = BTreeMap<Key, Lin>> {
+    pub wide: BTreeMap<Key, Lin>,
+    pub narrow: Narrow,
+}
+
 /// Register bindings, ordered facts, stack slots, held capabilities and ISA state.
 ///
 /// Existing ISA policies determine the register container, whether facts carry

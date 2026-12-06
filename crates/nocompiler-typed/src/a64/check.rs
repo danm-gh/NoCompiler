@@ -42,13 +42,8 @@ impl Flags {
 /// AArch64 uses sparse bindings and entry-SP-relative slots.
 pub type Ty = Point<BTreeMap<u8, Lin>, Formula, A64Slots, HCap, A64Point>;
 
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
-pub struct A64Slots {
-    /// 8-byte words at `sp₀ + offset`.
-    pub wide: BTreeMap<i64, Lin>,
-    /// 4-byte words at `sp₀ + offset`, typed modulo 2^32.
-    pub narrow: BTreeMap<i64, Lin>,
-}
+/// Saved 8-byte and 4-byte values at entry-SP-relative offsets.
+pub type A64Slots = crate::point::StackSlots<i64>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct A64Point {
