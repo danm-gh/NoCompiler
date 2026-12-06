@@ -38,7 +38,7 @@ def add : List Typed.Fn := [Right.fn_h]
 
 theorem ctx_ok : ctxOk C rets cL cR = true := by decide +kernel
 
-theorem main_ok : mainOk C cL cR rs [] 16 16 Left.fn_main rets add = true := by decide +kernel
+theorem main_ok : mainOk C cL cR rs [] [] 16 16 Left.fn_main rets add = true := by decide +kernel
 
 theorem tables : ∀ x ∈ rs, TableOk x.2.2.table := by
   intro x hx
@@ -55,7 +55,7 @@ theorem replace_helper {T : Typed.TokEnv} {a : Typed.Val × Typed.TokFp} {s0 : S
     (he : Entry C.domL Left.fn_main.entry s0) (hR0 : ¬ C.domR.mem (s0.reg 1))
     (hpre : (Left.fn_main.sig.spec T).pre a s0) :
     Core.TotalRefine (stepOf cL) (stepOf cR) (inDom C.domL) (inDom C.domR)
-      (InvT C rets (deadZ 16 16 s0) (JT C cL rs [] 16 Left.fn_main T a s0)) s0 s0 :=
+      (InvT C rets (deadZ 16 16 s0) (JT C cL rs [] [] 16 Left.fn_main T a s0)) s0 s0 :=
   wholeRefine ctx_ok main_ok tables det_R he hR0 hpre
 
 #print axioms replace_helper
@@ -65,18 +65,18 @@ theorem replace_helper {T : Typed.TokEnv} {a : Typed.Val × Typed.TokFp} {s0 : S
 def setWord (c : Code) (k : Nat) (w : BitVec 32) : Code := ⟨c.base, c.words.set! k w⟩
 
 /-- The helper not declared: the candidate's `f` calls a function outside its typed program. -/
-example : mainOk C cL cR rs [] 16 16 Left.fn_main rets = false := by decide +kernel
+example : mainOk C cL cR rs [] [] 16 16 Left.fn_main rets = false := by decide +kernel
 
 /-- The candidate's domain without the helper's code. -/
-example : mainOk { C with domR := [(0x11120, 24), (0x11138, 24)] } cL cR rs [] 16 16 Left.fn_main
+example : mainOk { C with domR := [(0x11120, 24), (0x11138, 24)] } cL cR rs [] [] 16 16 Left.fn_main
     rets add = false := by decide +kernel
 
 /-- A different helper (`addi a0, a0, 1` in place of `add a0, a0, a0`): the relational check on
     `regionDR` fails. -/
-example : mainOk C cL (setWord cR 12 0x00150513) rs [] 16 16 Left.fn_main rets add = false := by
+example : mainOk C cL (setWord cR 12 0x00150513) rs [] [] 16 16 Left.fn_main rets add = false := by
   decide +kernel
 
 /-- No dead zone declared (`N = 0`): the candidate's frame below the caller's `sp` is not allowed. -/
-example : mainOk C cL cR rs [] 16 0 Left.fn_main rets add = false := by decide +kernel
+example : mainOk C cL cR rs [] [] 16 0 Left.fn_main rets add = false := by decide +kernel
 
 end RelTests.ReplaceHelperCtx

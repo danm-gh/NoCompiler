@@ -39,7 +39,7 @@ def rs : List (Typed.Fn × Typed.Fn × Cert) := [(F.fnL, F.fnR, F.cert)]
 
 theorem ctx_ok : ctxOk C rets cL cR = true := by decide +kernel
 
-theorem main_ok : mainOk C cL cR rs [] 16 0 Left.fn_main rets = true := by decide +kernel
+theorem main_ok : mainOk C cL cR rs [] [] 16 0 Left.fn_main rets = true := by decide +kernel
 
 theorem tables : ∀ x ∈ rs, TableOk x.2.2.table := by
   intro x hx
@@ -53,7 +53,7 @@ theorem replace_sys (E : SysEnv) {T : Typed.TokEnv} {a : Typed.Val × Typed.TokF
     (he : Entry C.domL Left.fn_main.entry s0) (hR0 : ¬ C.domR.mem (s0.reg 1))
     (hpre : (Left.fn_main.sig.spec T).pre a s0) :
     Core.TotalRefine (stepE E cL) (stepE E cR) (inDom C.domL) (inDom C.domR)
-      (InvT C rets (deadZ 16 0 s0) (JT C cL rs [] 16 Left.fn_main T a s0)) s0 s0 :=
+      (InvT C rets (deadZ 16 0 s0) (JT C cL rs [] [] 16 Left.fn_main T a s0)) s0 s0 :=
   wholeRefineE E ctx_ok main_ok tables he hR0 hpre
 
 #print axioms replace_sys
@@ -73,11 +73,11 @@ example : ctxOk { C with ra := fun q => if q == eF || q == pSys + 4 then some 0x
 
 /-- A stack zone (`N = 16`, the region certified with that zone): the memories may differ below
     `sp`, which a syscall could read. The region fits; only the syscall rule fails. -/
-example : mainOk C cL cR [(F.fnL, F.fnR, F.certZ)] [] 16 16 Left.fn_main rets = false := by
+example : mainOk C cL cR [(F.fnL, F.fnR, F.certZ)] [] [] 16 16 Left.fn_main rets = false := by
   decide +kernel
 
 /-- An `ecall` inside the candidate's region (its first instruction): regions stay syscall-free. -/
-example : mainOk C cL (setWord cR 9 0x00000073) rs [] 16 0 Left.fn_main rets = false := by
+example : mainOk C cL (setWord cR 9 0x00000073) rs [] [] 16 0 Left.fn_main rets = false := by
   decide +kernel
 
 end RelTests.ReplaceSysCtx

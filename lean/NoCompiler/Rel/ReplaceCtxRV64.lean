@@ -3,6 +3,7 @@ import NoCompiler.RV64.Lower
 import NoCompiler.Rel.ReplaceAdapter
 import NoCompiler.Rel.TypedInv
 import NoCompiler.Typed.Sound.Prog
+import NoCompiler.Core.RelCall
 
 /-!
 The RV64 instance of the shared context checker (`Rel/ReplaceCtx`, docs/rel/replacement.md §5) on
@@ -410,6 +411,11 @@ theorem domSubAll_sound {D' D : Dom} (h : domSubAllB D' D = true) :
   refine domSub_sound (List.all_eq_true.mp h r hr) u ⟨?_, hx⟩
   simpa [Shared.Dom.mem] using hrx
 
+theorem domSubAll_sub {D' D : Dom} (h : domSubAllB D' D = true) : Shared.Dom.sub D' D := by
+  intro x hm
+  obtain ⟨r, hr, hrx⟩ := List.any_eq_true.mp hm
+  exact domSubB_sub (List.all_eq_true.mp h r hr) x (by simpa [Shared.Dom.mem] using hrx)
+
 /-- No `ecall` at any byte of `D` (a region's code runs the same on every machine). -/
 def noEcallDomB (c : Code) (D : Dom) : Bool :=
   D.all fun r => (List.range r.2).all fun k => c.instr (r.1 + BitVec.ofNat 64 k) != some .ecall
@@ -446,39 +452,60 @@ theorem check_last : ∀ {c : Code} {E : Typed.Env} (pre : List Typed.Fn) {f : T
     simp only [List.cons_append, Typed.Prog.check, Bool.and_eq_true] at h
     exact check_last gs h.2
 
-/-- The region's checker results: the left function a typed leaf; the right function and the
-    added helpers `add` a closed typed program of the candidate (Theorem D); the relational
-    certificate on the right domain `regionDR` (the symbolic executor follows the calls into the
-    helpers); unary cut facts on the left only, or on both sides for a right leaf. -/
-def regionChecks (cL cR : Code) (fL fR : Typed.Fn) (X : Cert) (add : List Typed.Fn := []) : Bool :=
-  fL.check cL && fL.callees.isEmpty && !fL.sig.isPartial &&
-  Typed.Prog.check cR [] (add ++ [fR]) &&
-  checkV cL [(fL.entry, 4 * fL.size)] fL.entry cR (regionDR fR add) fR.entry X &&
-  sigPreOk2 fL.sig fR.sig X.pre && (X.uniOkL fL || (fR.callees.isEmpty && X.uniOkWith fL fR)) &&
-  sigWeaker fL.sig fR.sig && fR.sig.memFree
+/-- A region's left domain: the original function's code and the domains of the functions it
+    calls (`sh`: functions of the original, typed on its image; unchanged functions the candidate
+    calls too, through `add`). With no calls, `[(fL.entry, 4 * fL.size)]`. -/
+def regionDL (fL : Typed.Fn) (sh : List Typed.Fn) : Dom := fL.domIn (Typed.Prog.env [] sh)
 
-/-- What `regionChecks` gives: the left leaf's facts and the region refinement on `regionDR`. -/
-theorem regionChecks_sound {fL fR : Typed.Fn} {X : Cert} {add : List Typed.Fn}
-    (hc : regionChecks cL cR fL fR X add = true) (ht : TableOk X.table) (T : Typed.TokEnv) :
-    fL.check cL = true ∧ fL.callees = [] ∧ fL.sig.isPartial = false ∧
+/-- The region's checker results, in one of two forms:
+    - the left function a typed leaf, with unary cut facts on the left only, or on both sides for
+      a right leaf;
+    - the left function and the functions it calls (`sh`) a closed typed program of the original
+      (Theorem D), with no unary cut facts.
+    The right function and the added helpers `add` are a closed typed program of the candidate
+    (Theorem D). The relational certificate is checked on `regionDL` and `regionDR` (the symbolic
+    executor follows the calls on both sides). -/
+def regionChecks (cL cR : Code) (fL fR : Typed.Fn) (X : Cert) (add : List Typed.Fn := [])
+    (sh : List Typed.Fn := []) : Bool :=
+  ((fL.check cL && fL.callees.isEmpty && !fL.sig.isPartial &&
+      (X.uniOkL fL || (fR.callees.isEmpty && X.uniOkWith fL fR))) ||
+    (Typed.Prog.check cL [] (sh ++ [fL]) && X.noUni)) &&
+  Typed.Prog.check cR [] (add ++ [fR]) &&
+  checkV cL (regionDL fL sh) fL.entry cR (regionDR fR add) fR.entry X &&
+  sigPreOk2 fL.sig fR.sig X.pre && sigWeaker fL.sig fR.sig && fR.sig.memFree
+
+/-- What `regionChecks` gives: the left function's totality on `regionDL` and the region
+    refinement on `regionDL`, `regionDR`. -/
+theorem regionChecks_sound {fL fR : Typed.Fn} {X : Cert} {add sh : List Typed.Fn}
+    (hc : regionChecks cL cR fL fR X add sh = true) (ht : TableOk X.table) (T : Typed.TokEnv) :
+    Typed.Meets cL (regionDL fL sh) fL.entry T fL.sig ∧
     Core.RegionRefines (Step cL Perm.top) (Step cR Perm.top)
-      (inDom [(fL.entry, 4 * fL.size)]) (inDom (regionDR fR add))
-      (typedZContractH fL fR (regionDR fR add) X T) := by
+      (inDom (regionDL fL sh)) (inDom (regionDR fR add))
+      (typedZContractC fL fR (regionDL fL sh) (regionDR fR add) X T) := by
   simp only [regionChecks, Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true',
     Bool.or_eq_true] at hc
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hcL, hnL⟩, hpL'⟩, hP⟩, hck⟩, hpre⟩, hu⟩, hw⟩, hmf⟩ := hc
+  obtain ⟨⟨⟨⟨⟨hl, hP⟩, hck⟩, hpre⟩, hw⟩, hmf⟩ := hc
   have hMR : Typed.Meets cR (regionDR fR add) fR.entry T fR.sig := by
     have hm : (fR.entry, fR.sig, regionDR fR add) ∈ Typed.Prog.env [] (add ++ [fR]) := by
       rw [env_append]; exact List.mem_cons_self ..
     exact Typed.Prog.check_sound_closed (T := T) hP _ hm
-  have hu' : X.uniOkL fL = true ∨ (fR.check cR = true ∧ fR.callees = [] ∧
-      fR.sig.isPartial = false ∧ regionDR fR add = [(fR.entry, 4 * fR.size)] ∧
-      X.uniOkWith fL fR = true) := by
-    rcases hu with hu | ⟨hn, hu⟩
-    · exact .inl hu
-    · obtain ⟨h1, h2⟩ := check_last add hP
-      exact .inr ⟨h1, hn, h2, regionDR_leaf add hn, hu⟩
-  exact ⟨hcL, hnL, hpL', regionRefines_of_typedZH hcL hnL hpL' hMR hck ht hpre hu' hw hmf⟩
+  rcases hl with ⟨⟨⟨hcL, hnL⟩, hpL'⟩, hu⟩ | ⟨hPL, hnu⟩
+  · have hDL : regionDL fL sh = [(fL.entry, 4 * fL.size)] := regionDR_leaf sh hnL
+    rw [hDL] at hck ⊢
+    have hu' : X.uniOkL fL = true ∨ (fR.check cR = true ∧ fR.callees = [] ∧
+        fR.sig.isPartial = false ∧ regionDR fR add = [(fR.entry, 4 * fR.size)] ∧
+        X.uniOkWith fL fR = true) := by
+      rcases hu with hu | ⟨hn, hu⟩
+      · exact .inl hu
+      · obtain ⟨h1, h2⟩ := check_last add hP
+        exact .inr ⟨h1, hn, h2, regionDR_leaf add hn, hu⟩
+    exact ⟨Typed.Fn.check_sound_leaf fL cL T hcL hnL hpL',
+      regionRefines_of_typedZH hcL hnL hpL' hMR hck ht hpre hu' hw hmf⟩
+  · have hML : Typed.Meets cL (regionDL fL sh) fL.entry T fL.sig := by
+      have hm : (fL.entry, fL.sig, regionDL fL sh) ∈ Typed.Prog.env [] (sh ++ [fL]) := by
+        rw [env_append]; exact List.mem_cons_self ..
+      exact Typed.Prog.check_sound_closed (T := T) hPL _ hm
+    exact ⟨hML, regionRefines_of_typedC hMR hck ht hpre hnu hw hmf⟩
 
 theorem and_not_one {x : Word} (h : aligned x 4) : x &&& ~~~1#64 = x := by
   apply BitVec.eq_of_getLsbD_eq
@@ -584,42 +611,77 @@ theorem pre_of_leafSigZ {σ : Typed.Sig} (T : Typed.TokEnv) (s : State) (h : lea
 /-- A region in the context with the stack zone `N`: the certificate's entry and result zones
     `N`, the same entry on both sides, the domains inside the programs', every register agreeing
     at the entry, the return address known, outside the region and a valid point. -/
-def regionFitsZ (C : CtxCert) (N : Nat) (fL fR : Typed.Fn) (X : Cert) (add : List Typed.Fn := []) :
-    Bool :=
+def regionFitsZ (C : CtxCert) (N : Nat) (fL fR : Typed.Fn) (X : Cert) (add : List Typed.Fn := [])
+    (sh : List Typed.Fn := []) : Bool :=
   leafSigZ fL.sig && outsAll X && X.zone == N && X.entryZone == N && fR.entry == fL.entry &&
-  0 < fL.size && C.entry fL.entry && domSubB fL.entry (4 * fL.size) C.domL &&
+  0 < fL.size && C.entry fL.entry && domSubAllB (regionDL fL sh) C.domL &&
   domSubAllB (regionDR fR add) C.domR && allAgr (C.agr fL.entry) &&
   match C.ra fL.entry with
-  | some v => !decide (Shared.Dom.mem [(fL.entry, 4 * fL.size)] v) &&
+  | some v => !decide ((regionDL fL sh).mem v) &&
       !decide ((regionDR fR add).mem v) && decide (aligned v 4) &&
       C.okPt v && C.ra v == none
   | none => false
 
+/-! ## Regions as relational call contracts
+
+A replaced region is an instance of the shared call model (`Core.RelContract` over
+`rv64Target`, `Core/RelCall.lean`): on each side the call shape (the entry, the known return
+address, the region's domain, the whole permission) and, between the two sides, the region's
+typed/rel contract (`typedZContractC`). The region's checks give `RelContract.Refines`, and the
+whole-program proof takes the region's segment from `RelContract.seg`. -/
+
+/-- The relational call contract of a region returning to `v`. -/
+def regionK (T : Typed.TokEnv) (fL fR : Typed.Fn) (X : Cert) (add sh : List Typed.Fn) (v : Word) :
+    Core.RelContract rv64Target where
+  left := { target := fL.entry, returnAddr := some v, callee := regionDL fL sh, arguments := [],
+            stackBytes := 0, loans := Perm.top }
+  right := { target := fR.entry, returnAddr := some v, callee := regionDR fR add, arguments := [],
+             stackBytes := 0, loans := Perm.top }
+  Rin := (typedZContractC fL fR (regionDL fL sh) (regionDR fR add) X T).Rin
+  Rout := (typedZContractC fL fR (regionDL fL sh) (regionDR fR add) X T).Rout
+
+/-- **The region meets its relational call contract.** -/
+theorem regionK_refines {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} {add sh : List Typed.Fn}
+    (hc : regionChecks cL cR fL fR X add sh = true) (ht : TableOk X.table) (T : Typed.TokEnv)
+    (v : Word) : (regionK T fL fR X add sh v).Refines cL cR Perm.top Perm.top :=
+  fun s t hin => (regionChecks_sound hc ht T).2 s t hin.2.2
+
+/-- The call shape holds at a region entry (whole permission, no stack bytes delegated). -/
+theorem holds_entry {D : Dom} {e v : Word} {s : State} (hpc : s.pc = e) (hx : s.exit = none)
+    (hra : s.reg 1 = v) (hout : ¬ D.mem v) (hal : aligned v 4) (hsp : aligned (s.reg 2) 16) :
+    (({ target := e, returnAddr := some v, callee := D, arguments := [], stackBytes := 0,
+        loans := Perm.top } : Core.CallContract rv64Target)).Holds Perm.top s :=
+  ⟨hpc, hx, (fun _ h => by cases h; exact hra), (fun _ _ h => by cases h),
+    ⟨hsp, by show aligned (s.reg 1) 4; rw [hra]; exact hal,
+      by show ¬ D.mem (s.reg 1); rw [hra]; exact hout, Shared.Perm.top_canWrite _ _⟩,
+    Shared.Perm.le_refl _⟩
+
 variable {C : CtxCert} {rets : List Word} {cL cR : Code}
 
-/-- **A region segment with a stack zone**: a replaced leaf function whose typed and rel checks
+/-- **A region segment with a stack zone**: a replaced function whose typed and rel checks
     are accepted and which fits the table gives, from related states at its entry, the matching
     right run, after which the states are related again (agreement outside the zone `W`, which is
-    the stack zone of size `N` below the region's entry `sp`), at the known return address. -/
+    the stack zone of size `N` below the region's entry `sp`), at the known return address. The
+    match is `RelContract.seg` of the region's contract `regionK`. -/
 theorem regionSegZ (T : Typed.TokEnv) {N : Nat} {fL fR : Typed.Fn} {X : Cert} {W : Word → Prop}
-    {add : List Typed.Fn}
-    (hc : regionChecks cL cR fL fR X add = true) (ht : TableOk X.table)
-    (hf : regionFitsZ C N fL fR X add = true) {l r : State}
+    {add sh : List Typed.Fn}
+    (hc : regionChecks cL cR fL fR X add sh = true) (ht : TableOk X.table)
+    (hf : regionFitsZ C N fL fR X add sh = true) {l r : State}
     (hW : ∀ x, W x ↔ (Spec.stackRegion l N).mem x) (hstk : fL.sig.stack ≤ (l.reg 2).toNat)
     (hsp : aligned (l.reg 2) 16)
     (ag : MAgree ((C.toCtx rets).agr l.pc).1 ((C.toCtx rets).agr l.pc).2 W (RV64.Lower.view l)
       (RV64.Lower.view r))
     (kv : KHolds ((C.toCtx rets).kv l.pc) (RV64.Lower.view l))
     (hpc : l.pc = fL.entry) (hin : inDom C.domL l) :
-    inDom [(fL.entry, 4 * fL.size)] l ∧
-      (∀ u, inDom [(fL.entry, 4 * fL.size)] u → inDom C.domL u) ∧
+    inDom (regionDL fL sh) l ∧
+      (∀ u, inDom (regionDL fL sh) u → inDom C.domL u) ∧
       (∀ u, inDom (regionDR fR add) u → inDom C.domR u) ∧
-      ∀ l', Core.Run (stepOf cL) (inDom [(fL.entry, 4 * fL.size)]) l l' →
+      ∀ l', Core.Run (stepOf cL) (inDom (regionDL fL sh)) l l' →
         ∃ r', Core.Run (stepOf cR) (inDom (regionDR fR add)) r r' ∧
           MAgree ((C.toCtx rets).agr l'.pc).1 ((C.toCtx rets).agr l'.pc).2 W (RV64.Lower.view l')
             (RV64.Lower.view r') ∧
           (l'.exit = none → C.okPt l'.pc = true ∧ C.ra l'.pc = none) := by
-  obtain ⟨hcL, hnL, hpL', rr⟩ := regionChecks_sound hc ht T
+  have hML := (regionChecks_sound hc ht T).1
   simp only [regionFitsZ, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hf
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hsig, ho⟩, hz⟩, hez⟩, heR⟩, hsize⟩, _⟩, hsubL⟩, hsubR⟩, hall⟩, hra⟩ := hf
   generalize hv0 : C.ra fL.entry = ov at hra
@@ -636,23 +698,30 @@ theorem regionSegZ (T : Typed.TokEnv) {N : Nat} {fL fR : Typed.Fn} {X : Cert} {W
   have hV : ∀ x : Reg, ((C.toCtx rets).agr l.pc).1 (some x) = true := fun x => by
     simp only [CtxCert.toCtx, Option.elim, hpc]; exact allAgr_sound hall x
   obtain ⟨agall, h0, htr, hexit, hpcr⟩ := agree_parts hV ag
-  have heL : Entry [(fL.entry, 4 * fL.size)] fL.entry l :=
+  have heL : Entry (regionDL fL sh) fL.entry l :=
     ⟨hpc, hex, by rw [show Reg.ra = 1 from rfl, hral]; exact hretL,
       by rw [show Reg.ra = 1 from rfl, hral]; exact hretA, hsp⟩
   obtain ⟨a, hpa⟩ := pre_of_leafSigZ T l hsig hstk
+  have hrr : r.reg 1 = v := by rw [← agall, hral]
+  have hpcR : r.pc = fR.entry := by rw [heR, ← hpcr, hpc]
   have heRe : Entry (regionDR fR add) fR.entry r :=
-    ⟨by rw [heR, ← hpcr, hpc], by rw [← hexit]; exact hex,
-      by rw [show Reg.ra = 1 from rfl, ← agall, hral]; exact hretR,
-      by rw [show Reg.ra = 1 from rfl, ← agall, hral]; exact hretA,
+    ⟨hpcR, by rw [← hexit]; exact hex,
+      by rw [show Reg.ra = 1 from rfl, hrr]; exact hretR,
+      by rw [show Reg.ra = 1 from rfl, hrr]; exact hretA,
       by rw [show Reg.sp = 2 from rfl, ← agall]; exact hsp⟩
   have zt : ZoneEntry X.entryZone fR.entry l r :=
-    ⟨by rw [heR, ← hpcr, hpc], fun x => (agall x).symm, htr.symm, hexit.symm,
+    ⟨hpcR, fun x => (agall x).symm, htr.symm, hexit.symm,
       fun x hx => (ag.mem x (by rw [hW, ← hez]; exact hx)).symm⟩
-  have totL := exec_top ((Typed.Fn.check_sound_leaf fL cL T hcL hnL hpL') a l heL hpa)
-  have hin0 : Shared.Dom.mem [(fL.entry, 4 * fL.size)] fL.entry := by
-    simp [Shared.Dom.mem]; omega
-  refine ⟨⟨by rw [hpc]; exact hin0, hex⟩, domSub_sound hsubL, domSubAll_sound hsubR, fun l' run => ?_⟩
-  obtain ⟨r', hr', hob⟩ := rr.matchRun ⟨heL, ⟨a, hpa⟩, heRe, zt⟩
+  have totL := exec_top (hML a l heL hpa)
+  have hin0 : (regionDL fL sh).mem fL.entry := by
+    simp [regionDL, Typed.Fn.domIn, Shared.Dom.mem]; omega
+  have hl := holds_entry (D := regionDL fL sh) hpc hex hral hretL hretA hsp
+  have hr := holds_entry (D := regionDR fR add) hpcR (by rw [← hexit]; exact hex) hrr hretR
+    hretA (by rw [← agall]; exact hsp)
+  refine ⟨⟨by rw [hpc]; exact hin0, hex⟩, domSubAll_sound hsubL, domSubAll_sound hsubR,
+    fun l' run => ?_⟩
+  obtain ⟨r', hr', hob⟩ := (regionK T fL fR X add sh v).seg (regionK_refines hc ht T v)
+    (Shared.Perm.le_refl _) (Shared.Perm.le_refl _) hl hr ⟨heL, ⟨a, hpa⟩, heRe, zt⟩
     (totL.mono fun _ _ => trivial) l' run
   have done := Core.Exec.run_all (step' := stepOf cL) (fun _ _ _ _ h => h) totL l' run
   refine ⟨r', hr', agree_of_obs ho hz hW ag h0 (run_regs0 run) (run_regs0 hr') hob, fun hx => ?_⟩
@@ -720,18 +789,20 @@ theorem sameCode_sound {cL cR : Code} {e : Word} {n : Nat} (h : sameCodeB cL cR 
 
 section Typed
 variable (C) (cL cR) (rs : List (Typed.Fn × Typed.Fn × Cert)) (hs : List Typed.Fn)
+  (sh : List Typed.Fn)
 
 /-- The callee judgment for `main`'s calls: verified on the domain of one of the regions `rs`
-    or of one of the unchanged callees `hs`, a region entry of the table. -/
+    (`regionDL`: with the functions `sh` it calls) or of one of the unchanged callees `hs`, a
+    region entry of the table. -/
 def KT : Typed.CalleeJ := fun Dg e sp =>
   VerifiedImg cL Dg e sp ∧
-    ((∃ x ∈ rs, x.1.entry = e ∧ Dg = [(x.1.entry, 4 * x.1.size)]) ∨
+    ((∃ x ∈ rs, x.1.entry = e ∧ Dg = regionDL x.1 sh) ∨
       (∃ h ∈ hs, h.entry = e ∧ Dg = [(h.entry, 4 * h.size)])) ∧
     C.entry e = true
 
 /-- A call of `main` in progress: at a callee's entry, every return of the callee is `N`. -/
 def Pending (N : State → Prop) (l : State) : Prop :=
-  ∃ (α : Type) (sp : Spec α) (a : α) (Dg : Dom) (e : Word), KT C cL rs hs Dg e sp ∧ Entry Dg e l ∧
+  ∃ (α : Type) (sp : Spec α) (a : α) (Dg : Dom) (e : Word), KT C cL rs hs sh Dg e sp ∧ Entry Dg e l ∧
     sp.pre a l ∧
     ∀ s', sp.Done a l s' → (∀ x, ¬ (sp.perm a l).writable x → s'.mem x = l.mem x) → N s'
 
@@ -749,7 +820,7 @@ def NT (fM : Typed.Fn) (T : Typed.TokEnv) (a : Typed.Val × Typed.TokFp) (s0 : S
     `main`'s frame of `A` bytes). -/
 def JT (A : Nat) (fM : Typed.Fn) (T : Typed.TokEnv) (a : Typed.Val × Typed.TokFp) (s0 : State)
     (l : State) : Prop :=
-  NT C fM T a s0 l ∨ (Pending C cL rs hs (NT C fM T a s0) l ∧
+  NT C fM T a s0 l ∨ (Pending C cL rs hs sh (NT C fM T a s0) l ∧
     (C.domL.mem l.pc → l.reg 2 = s0.reg 2 - BitVec.ofNat 64 A))
 
 /-- An unchanged callee: checked (any signature, no calls), the same code on both sides inside
@@ -765,6 +836,10 @@ def sameFits (h : Typed.Fn) : Bool :=
 /-- The span of `main`'s code a callee on `[(e, n)]` must avoid. -/
 def awayB (fM : Typed.Fn) (g : Typed.Sig) (e : Word) (n : Nat) : Bool :=
   (List.range (fM.callSpan g)).all fun j => !decide (Shared.Dom.mem [(e, n)] (fM.pcOf j))
+
+/-- The span of `main`'s code a callee on `D` must avoid. -/
+def awayDB (fM : Typed.Fn) (g : Typed.Sig) (D : Dom) : Bool :=
+  (List.range (fM.callSpan g)).all fun j => !decide (D.mem (fM.pcOf j))
 
 /-- Every call (`jal ra`) of `main` at a point of depth `A`. -/
 def callDepthB (fM : Typed.Fn) (A : Nat) : Bool :=
@@ -799,9 +874,10 @@ def mainOk (A N : Nat) (fM : Typed.Fn) (rets : List Word) (add : List Typed.Fn :
   rets.all (fun p => (List.range fM.size).any fun k => fM.pcOf k == p && fM.keepsAt k 1) &&
   fM.callees.all (fun p => decide (aligned p.1 4) && C.entry p.1 &&
     ((rs.any fun x => x.1.entry == p.1 && x.1.sig == p.2 &&
-        awayB fM p.2 x.1.entry (4 * x.1.size)) ||
+        awayDB fM p.2 (regionDL x.1 sh)) ||
       (hs.any fun h => h.entry == p.1 && h.sig == p.2 && awayB fM p.2 h.entry (4 * h.size)))) &&
-  rs.all (fun x => regionChecks cL cR x.1 x.2.1 x.2.2 add && regionFitsZ C N x.1 x.2.1 x.2.2 add &&
+  rs.all (fun x => regionChecks cL cR x.1 x.2.1 x.2.2 add sh &&
+    regionFitsZ C N x.1 x.2.1 x.2.2 add sh &&
     noEcallDomB cR (regionDR x.2.1 add)) &&
   hs.all (sameFits C cL cR) &&
   C.okPt fM.entry && C.ra fM.entry == none &&
@@ -809,11 +885,11 @@ def mainOk (A N : Nat) (fM : Typed.Fn) (rets : List Word) (add : List Typed.Fn :
   decide (A + N < 2 ^ 40) && rs.all (fun x => decide (A + x.1.sig.stack ≤ fM.sig.stack)) &&
   (N == 0 || C.pcs.all (fun p => cL.instr p != some .ecall))
 
-variable {C cL cR rs hs}
+variable {C cL cR rs hs sh}
 variable {fM : Typed.Fn} {T : Typed.TokEnv} {A N : Nat}
 
 structure MainFacts (C : CtxCert) (cL cR : Code) (rs : List (Typed.Fn × Typed.Fn × Cert))
-    (hs : List Typed.Fn) (A N : Nat) (fM : Typed.Fn) (rets : List Word) (add : List Typed.Fn) :
+    (hs sh : List Typed.Fn) (A N : Nat) (fM : Typed.Fn) (rets : List Word) (add : List Typed.Fn) :
     Prop where
   chk : fM.check cL = true
   np : fM.sig.isPartial = false
@@ -822,10 +898,10 @@ structure MainFacts (C : CtxCert) (cL cR : Code) (rs : List (Typed.Fn × Typed.F
   noEnt : ∀ p ∈ C.pcs, C.entry p = false
   rets : ∀ p ∈ rets, ∃ k < fM.size, fM.pcOf k = p ∧ fM.keepsAt k 1 = true
   calls : ∀ p ∈ fM.callees, aligned p.1 4 ∧ C.entry p.1 = true ∧
-    ((∃ x ∈ rs, x.1.entry = p.1 ∧ x.1.sig = p.2 ∧ awayB fM p.2 x.1.entry (4 * x.1.size) = true) ∨
+    ((∃ x ∈ rs, x.1.entry = p.1 ∧ x.1.sig = p.2 ∧ awayDB fM p.2 (regionDL x.1 sh) = true) ∨
       (∃ h ∈ hs, h.entry = p.1 ∧ h.sig = p.2 ∧ awayB fM p.2 h.entry (4 * h.size) = true))
-  regs : ∀ x ∈ rs, (regionChecks cL cR x.1 x.2.1 x.2.2 add = true ∧
-    regionFitsZ C N x.1 x.2.1 x.2.2 add = true) ∧ noEcallDomB cR (regionDR x.2.1 add) = true
+  regs : ∀ x ∈ rs, (regionChecks cL cR x.1 x.2.1 x.2.2 add sh = true ∧
+    regionFitsZ C N x.1 x.2.1 x.2.2 add sh = true) ∧ noEcallDomB cR (regionDR x.2.1 add) = true
   sames : ∀ h ∈ hs, sameFits C cL cR h = true
   okE : C.okPt fM.entry = true
   raE : C.ra fM.entry = none
@@ -837,7 +913,7 @@ structure MainFacts (C : CtxCert) (cL cR : Code) (rs : List (Typed.Fn × Typed.F
   sysz : N = 0 ∨ ∀ p ∈ C.pcs, cL.instr p ≠ some .ecall
 
 theorem mainFacts {rets : List Word} {add : List Typed.Fn}
-    (h : mainOk C cL cR rs hs A N fM rets add = true) : MainFacts C cL cR rs hs A N fM rets add := by
+    (h : mainOk C cL cR rs hs sh A N fM rets add = true) : MainFacts C cL cR rs hs sh A N fM rets add := by
   simp only [mainOk, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq,
     List.all_eq_true, List.mem_range, List.contains_iff_mem, List.any_eq_true, beq_iff_eq,
     List.isEmpty_iff] at h
@@ -879,6 +955,12 @@ theorem loads_sound (h : loadsB cL fM A = true) {k : Nat} (hk : k < fM.size) {op
   · exact ⟨_, by assumption, by simpa using h3⟩
   · cases h3
 
+theorem awayD_sound {g : Typed.Sig} {D : Dom} (h : awayDB fM g D = true) :
+    ∀ j < fM.callSpan g, ¬ D.mem (fM.pcOf j) := by
+  intro j hj
+  have := List.all_eq_true.mp h _ (List.mem_range.mpr hj)
+  simpa using this
+
 theorem away_sound {g : Typed.Sig} {e : Word} {n : Nat} (h : awayB fM g e n = true) :
     ∀ j < fM.callSpan g, ¬ Shared.Dom.mem [(e, n)] (fM.pcOf j) := by
   intro j hj
@@ -886,20 +968,18 @@ theorem away_sound {g : Typed.Sig} {e : Word} {n : Nat} (h : awayB fM g e n = tr
   simpa using this
 
 /-- The callee hypothesis of `Fn.pt_sound` (and of `Fn.check_sound`) from the facts. -/
-theorem callsT {rets : List Word} {add : List Typed.Fn}
-    (mf : MainFacts C cL cR rs hs A N fM rets add) :
-    ∀ p ∈ fM.callees, aligned p.1 4 ∧ ∃ Dg, KT C cL rs hs Dg p.1 (p.2.spec T) ∧
+theorem callsT {rets : List Word} {add : List Typed.Fn} (ht : ∀ x ∈ rs, TableOk x.2.2.table)
+    (mf : MainFacts C cL cR rs hs sh A N fM rets add) :
+    ∀ p ∈ fM.callees, aligned p.1 4 ∧ ∃ Dg, KT C cL rs hs sh Dg p.1 (p.2.spec T) ∧
       Dg.sub C.domL ∧ ∀ j < fM.callSpan p.2, ¬ Dg.mem (fM.pcOf j) := by
   intro p hp
   obtain ⟨hal, hent, hx⟩ := mf.calls p hp
   rcases hx with ⟨x, hx, hxe, hxs, hsp⟩ | ⟨g, hg, hge, hgs, hsp⟩
   · obtain ⟨⟨hc, hf⟩, -⟩ := mf.regs x hx
-    simp only [regionChecks, Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true'] at hc
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hcL, hnL⟩, hpL⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := hc
-    have hmeets := Typed.Fn.check_sound_leaf x.1 cL T hcL hnL hpL
+    have hmeets := (regionChecks_sound hc (ht x hx) T).1
     simp only [regionFitsZ, Bool.and_eq_true] at hf
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, hsubL⟩, -⟩, -⟩, -⟩ := hf
-    refine ⟨hal, _, ⟨?_, .inl ⟨x, hx, hxe, rfl⟩, hent⟩, domSubB_sub hsubL, away_sound hsp⟩
+    refine ⟨hal, _, ⟨?_, .inl ⟨x, hx, hxe, rfl⟩, hent⟩, domSubAll_sub hsubL, awayD_sound hsp⟩
     rw [← hxe, ← hxs]
     exact hmeets
   · have hf := mf.sames g hg
@@ -940,16 +1020,16 @@ theorem stepsR {M : Code → State → State → Prop} (hM : Mach M) (cf : CtxFa
     memory agreeing outside the dead zone. -/
 theorem wholeSim {M : Code → State → State → Prop} (hM : Mach M) {rets : List Word}
     (hok : ctxOk C rets cL cR = true)
-    {add : List Typed.Fn} (hm : mainOk C cL cR rs hs A N fM rets add = true) (ht : ∀ x ∈ rs, TableOk x.2.2.table)
+    {add : List Typed.Fn} (hm : mainOk C cL cR rs hs sh A N fM rets add = true) (ht : ∀ x ∈ rs, TableOk x.2.2.table)
     {a : Typed.Val × Typed.TokFp} {s0 : State} (he : Entry C.domL fM.entry s0)
     (hR0 : ¬ C.domR.mem (s0.reg 1)) (hpre : (fM.sig.spec T).pre a s0) :
     Core.RelSim (M cL) (M cR) (inDom C.domL) (inDom C.domR)
-      (InvT C rets (deadZ A N s0) (JT C cL rs hs A fM T a s0))
-      (InvT C rets (deadZ A N s0) (JT C cL rs hs A fM T a s0)) := by
+      (InvT C rets (deadZ A N s0) (JT C cL rs hs sh A fM T a s0))
+      (InvT C rets (deadZ A N s0) (JT C cL rs hs sh A fM T a s0)) := by
   have cf := ctxFacts hok
   have mf := mainFacts hm
   have hDf : ∀ k < fM.size, C.domL.mem (fM.pcOf k) := fun k hk => (cf.row (mf.pts k hk)).1
-  have pt := fM.pt_sound cL T mf.chk hDf (KT C cL rs hs) (callsT mf) he hpre
+  have pt := fM.pt_sound cL T mf.chk hDf (KT C cL rs hs sh) (callsT ht mf) he hpre
   have hst : fM.StructSpec := by
     have h := mf.chk
     unfold Typed.Fn.check at h
@@ -957,7 +1037,7 @@ theorem wholeSim {M : Code → State → State → Prop} (hM : Mach M) {rets : L
     exact Typed.Fn.structOk_spec h.1.1
   have notFin : ∀ l, C.domL.mem l.pc → l.exit = none → ¬ fM.Finished T C.domL a s0 l :=
     fun l hd hx ⟨hf, _⟩ => by rcases hf with h | h; exact h hd; exact h hx
-  have notPend : ∀ {N'} l, l.pc ∈ C.pcs → ¬ Pending C cL rs hs N' l := by
+  have notPend : ∀ {N'} l, l.pc ∈ C.pcs → ¬ Pending C cL rs hs sh N' l := by
     rintro N' l hp ⟨_, _, _, _, e, ⟨_, _, hce⟩, hE, _⟩
     have := mf.noEnt _ hp
     rw [hE.pc, hce] at this
@@ -991,7 +1071,7 @@ theorem wholeSim {M : Code → State → State → Prop} (hM : Mach M) {rets : L
       rw [this] at hdom
       exact absurd hdom he.ret
     | _ => simp [Instr.IsCall] at hc
-  have sim := Replace.Ctx.relSimOn (C.toCtx rets) (live := live) (G := JT C cL rs hs A fM T a s0)
+  have sim := Replace.Ctx.relSimOn (C.toCtx rets) (live := live) (G := JT C cL rs hs sh A fM T a s0)
     (Z := deadZ A N s0) (stepL := M cL) (stepR := M cR) (hand := handPc cL) cf.rows regsAll_mem
     (stepsL hM cf) (stepsR hM cf) ?miss ?hG ?hret ?hjt ?hreg ?hsys
   · rw [show (C.toCtx rets).domL = dom C.domL from rfl,
@@ -1088,7 +1168,7 @@ theorem wholeSim {M : Code → State → State → Prop} (hM : Mach M) {rets : L
     suffices h : ∃ DL DR : State → Prop, DL l ∧ (∀ u, DL u → inDom C.domL u) ∧
         (∀ u, DR u → inDom C.domR u) ∧ ∀ l', Core.Run (M cL) DL l l' →
           ∃ r', Core.Run (M cR) DR r r' ∧
-            InvT C rets (deadZ A N s0) (JT C cL rs hs A fM T a s0) l' r' by
+            InvT C rets (deadZ A N s0) (JT C cL rs hs sh A fM T a s0) l' r' by
       obtain ⟨DL, DR, h1, h2, h3, h4⟩ := h
       exact ⟨DL, DR, h1, fun u hu => (inX_iff C.domL u).mpr (h2 u hu),
         fun u hu => (inX_iff C.domR u).mpr (h3 u hu), h4⟩
@@ -1100,7 +1180,7 @@ theorem wholeSim {M : Code → State → State → Prop} (hM : Mach M) {rets : L
     · exact absurd hfin (notFin l hin.1 hin.2)
     · exact absurd (hpc ▸ mf.pts k hk) hp
     · have back : ∀ l', Core.Run (M cL) (inDom Dg) l l' →
-          JT C cL rs hs A fM T a s0 l' ∧ (l'.exit = none → l'.pc = l.reg 1) := by
+          JT C cL rs hs sh A fM T a s0 l' ∧ (l'.exit = none → l'.pc = l.reg 1) := by
         intro l' run
         replace run := hM.run_sub run
         have fr := Core.Exec.run_all (step' := stepOf cL) (fun _ _ _ _ h => h)
@@ -1181,19 +1261,19 @@ theorem wholeSim {M : Code → State → State → Prop} (hM : Mach M) {rets : L
     outside the dead zone below `main`'s frame. -/
 theorem wholeRefineM {M : Code → State → State → Prop} (hM : Mach M) {rets : List Word}
     (hok : ctxOk C rets cL cR = true)
-    {add : List Typed.Fn} (hm : mainOk C cL cR rs hs A N fM rets add = true) (ht : ∀ x ∈ rs, TableOk x.2.2.table)
+    {add : List Typed.Fn} (hm : mainOk C cL cR rs hs sh A N fM rets add = true) (ht : ∀ x ∈ rs, TableOk x.2.2.table)
     (hdet : Core.Det (M cR) (inDom C.domR))
     {a : Typed.Val × Typed.TokFp} {s0 : State} (he : Entry C.domL fM.entry s0)
     (hR0 : ¬ C.domR.mem (s0.reg 1)) (hpre : (fM.sig.spec T).pre a s0) :
     Core.TotalRefine (M cL) (M cR) (inDom C.domL) (inDom C.domR)
-      (InvT C rets (deadZ A N s0) (JT C cL rs hs A fM T a s0)) s0 s0 := by
+      (InvT C rets (deadZ A N s0) (JT C cL rs hs sh A fM T a s0)) s0 s0 := by
   have cf := ctxFacts hok
   have mf := mainFacts hm
   have hDf : ∀ k < fM.size, C.domL.mem (fM.pcOf k) := fun k hk => (cf.row (mf.pts k hk)).1
-  have pt := fM.pt_sound cL T mf.chk hDf (KT C cL rs hs) (callsT mf) he hpre
+  have pt := fM.pt_sound cL T mf.chk hDf (KT C cL rs hs sh) (callsT ht mf) he hpre
   have hmeets : Typed.Meets cL C.domL fM.entry T fM.sig :=
     fM.check_sound cL T mf.chk mf.np hDf fun p hp =>
-      let ⟨hal, Dg, ⟨hV, _⟩, hs, hsp⟩ := callsT (T := T) mf p hp
+      let ⟨hal, Dg, ⟨hV, _⟩, hs, hsp⟩ := callsT (T := T) ht mf p hp
       ⟨hal, Dg, hV, hs, hsp⟩
   exact (wholeSim hM hok hm ht he hR0 hpre).totalRefine hdet
     ⟨.inl (.inr pt.1), MAgree.rfl', C.pt_of_ra fun _ => ⟨he.pc ▸ mf.okE, he.pc ▸ mf.raE⟩⟩
@@ -1202,23 +1282,23 @@ theorem wholeRefineM {M : Code → State → State → Prop} (hM : Mach M) {rets
 /-- **Whole-program total refinement from certificates** on the hardware step (any kernel
     answer), for a deterministic candidate (e.g. one without `ecall`). -/
 theorem wholeRefine {rets : List Word} (hok : ctxOk C rets cL cR = true)
-    {add : List Typed.Fn} (hm : mainOk C cL cR rs hs A N fM rets add = true)
+    {add : List Typed.Fn} (hm : mainOk C cL cR rs hs sh A N fM rets add = true)
     (ht : ∀ x ∈ rs, TableOk x.2.2.table) (hdet : Core.Det (stepOf cR) (inDom C.domR))
     {a : Typed.Val × Typed.TokFp} {s0 : State} (he : Entry C.domL fM.entry s0)
     (hR0 : ¬ C.domR.mem (s0.reg 1)) (hpre : (fM.sig.spec T).pre a s0) :
     Core.TotalRefine (stepOf cL) (stepOf cR) (inDom C.domL) (inDom C.domR)
-      (InvT C rets (deadZ A N s0) (JT C cL rs hs A fM T a s0)) s0 s0 :=
+      (InvT C rets (deadZ A N s0) (JT C cL rs hs sh A fM T a s0)) s0 s0 :=
   wholeRefineM machOf hok hm ht hdet he hR0 hpre
 
 /-- **Whole-program total refinement in every fixed environment**: both programs answered by the
     same kernel `E` (system calls in the shared code included); no determinism hypothesis. -/
 theorem wholeRefineE (E : SysEnv) {rets : List Word} (hok : ctxOk C rets cL cR = true)
-    {add : List Typed.Fn} (hm : mainOk C cL cR rs hs A N fM rets add = true)
+    {add : List Typed.Fn} (hm : mainOk C cL cR rs hs sh A N fM rets add = true)
     (ht : ∀ x ∈ rs, TableOk x.2.2.table)
     {a : Typed.Val × Typed.TokFp} {s0 : State} (he : Entry C.domL fM.entry s0)
     (hR0 : ¬ C.domR.mem (s0.reg 1)) (hpre : (fM.sig.spec T).pre a s0) :
     Core.TotalRefine (stepE E cL) (stepE E cR) (inDom C.domL) (inDom C.domR)
-      (InvT C rets (deadZ A N s0) (JT C cL rs hs A fM T a s0)) s0 s0 :=
+      (InvT C rets (deadZ A N s0) (JT C cL rs hs sh A fM T a s0)) s0 s0 :=
   wholeRefineM (machE E) hok hm ht (stepE_det E cR _) he hR0 hpre
 
 end Typed

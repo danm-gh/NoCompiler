@@ -41,14 +41,14 @@ example : ctxOk C [] cL cR = false := by decide +kernel
 /-! The typed original -/
 
 /-- A region entry whose return address the table does not know. -/
-example : mainOk { C with ra := fun _ => none } cL cR rs [] 16 0 Left.fn_main rets = false := by
+example : mainOk { C with ra := fun _ => none } cL cR rs [] [] 16 0 Left.fn_main rets = false := by
   decide +kernel
 
 /-- A declared return where `ra` is not the entry `ra` (the loop head, after the calls). -/
-example : mainOk C cL cR rs [] 16 0 Left.fn_main [0x11130] = false := by decide +kernel
+example : mainOk C cL cR rs [] [] 16 0 Left.fn_main [0x11130] = false := by decide +kernel
 
 /-- A region missing: `main`'s call of `g` is not to a replaced region. -/
-example : mainOk C cL cR [(F.fnL, F.fnR, F.cert)] [] 16 0 Left.fn_main rets = false := by decide +kernel
+example : mainOk C cL cR [(F.fnL, F.fnR, F.cert)] [] [] 16 0 Left.fn_main rets = false := by decide +kernel
 
 /-- A region certificate with an unobserved stack zone (the generator's default from `main`'s
     frame): its fit in the context requires the zone `0` declared. -/

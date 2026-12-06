@@ -37,7 +37,7 @@ def rs : List (Typed.Fn × Typed.Fn × Cert) := [(F.fnL, F.fnR, F.cert), (G.fnL,
 
 theorem ctx_ok : ctxOk C rets cL cR = true := by decide +kernel
 
-theorem main_ok : mainOk C cL cR rs [] 16 0 Left.fn_main rets = true := by decide +kernel
+theorem main_ok : mainOk C cL cR rs [] [] 16 0 Left.fn_main rets = true := by decide +kernel
 
 theorem tables : ∀ x ∈ rs, TableOk x.2.2.table := by
   intro x hx
@@ -57,7 +57,7 @@ theorem replace_main {T : Typed.TokEnv} {a : Typed.Val × Typed.TokFp} {s0 : Sta
     (he : Entry C.domL Left.fn_main.entry s0) (hR0 : ¬ C.domR.mem (s0.reg 1))
     (hpre : (Left.fn_main.sig.spec T).pre a s0) :
     Core.TotalRefine (stepOf cL) (stepOf cR) (inDom C.domL) (inDom C.domR)
-      (InvT C rets (deadZ 16 0 s0) (JT C cL rs [] 16 Left.fn_main T a s0)) s0 s0 :=
+      (InvT C rets (deadZ 16 0 s0) (JT C cL rs [] [] 16 Left.fn_main T a s0)) s0 s0 :=
   wholeRefine ctx_ok main_ok tables det_R he hR0 hpre
 
 #print axioms replace_main

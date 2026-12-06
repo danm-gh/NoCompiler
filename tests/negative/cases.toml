@@ -578,3 +578,10 @@ label = "semantic-negative"
 plan = "§4 composition: a syscall in unchanged code; a call outside the replaced regions"
 what = "an ecall in the shared code (Rel/ReplaceCtxRV64 codeOk, RelTests/ReplaceSysCtx) is rejected when a register is not known to agree there, when ra is known after it, when a stack zone is declared, and when the candidate's region contains an ecall"
 lean = "RelTests.ReplaceSysCtx"
+
+[[case]]
+id = "lean-replace-call"
+label = "semantic-negative"
+plan = "§4 composition: a call outside the replaced regions; a changed instruction in unchanged code"
+what = "a replaced function calling an unchanged function (Rel/ReplaceCtxRV64 regionDL/regionK, RelTests/ReplaceCallCtx) fails mainOk when the callee is not declared on the left or on the right, when the candidate's copy of the callee differs, and when the original's domain lacks the callee's code"
+lean = "RelTests.ReplaceCallCtx"

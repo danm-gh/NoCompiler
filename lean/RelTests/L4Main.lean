@@ -69,7 +69,7 @@ theorem l4_main {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}
     Core.TotalRefine (stepOf ReplaceMainCtx.cL) (stepOf ReplaceMainCtx.cR) (inDom C.domL)
       (inDom C.domR)
       (InvT C ReplaceMainCtx.rets (deadZ 16 0 (LinuxRV64.initial elfL inL chL))
-        (JT C ReplaceMainCtx.cL rs [] 16 ReplaceMain.Left.fn_main T a
+        (JT C ReplaceMainCtx.cL rs [] [] 16 ReplaceMain.Left.fn_main T a
           (LinuxRV64.initial elfL inL chL)))
       (LinuxRV64.initial elfL inL chL) (LinuxRV64.initial elfL inL chL) := by
   obtain ⟨hr, hpc, hm⟩ := Linux.coupled_inplace h same aux
