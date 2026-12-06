@@ -658,22 +658,296 @@ theorem multiplyDualAccumulate_run (prof : Profile) (rd rn rm ra : Reg4) (exchan
   · rfl
   · exact dualValue_eval s rn rm (some ra) exchange
 
-def saturatingAddSub (sub dbl : Bool) (rd rm rn : Reg4) : List Op :=
-  dataWrite false [rd] [rm, rn] (fun args flags =>
-    match args with
-    | [x, y] => let (v, sat) := qAddSub x y sub dbl
-        ([v], { flags with q := flags.q || sat })
-    | _ => ([], flags)) 4
+-- Signed comparisons against representable thresholds avoid widening the machine word.
+-- Keep modular conversion separate from the integer inequalities.
+private theorem addWithin (x y : Word32)
+    (lo : -(2147483648 : Int) ≤ x.toInt + y.toInt)
+    (hi : x.toInt + y.toInt < (2147483648 : Int)) :
+    (x + y).toInt = x.toInt + y.toInt := by
+  rw [BitVec.toInt_add]
+  exact Int.bmod_eq_of_le lo hi
 
-theorem saturatingAddSub_run (prof : Profile) (sub dbl : Bool) (rd rm rn : Reg4) (s : State) (hp : prof.dsp = true) :
+private theorem maxWordSigned :
+    (0x7fffffff : Word32).toInt = 2147483647 := by decide
+
+private theorem subtractWithin (x y : Word32)
+    (lo : -(2147483648 : Int) ≤ x.toInt - y.toInt)
+    (hi : x.toInt - y.toInt < (2147483648 : Int)) :
+    (x - y).toInt = x.toInt - y.toInt := by
+  rw [BitVec.toInt_sub]
+  exact Int.bmod_eq_of_le lo hi
+
+private theorem maxMinus (y : Word32) (hy : 0 ≤ y.toInt) :
+    ((0x7fffffff : Word32) - y).toInt = 2147483647 - y.toInt := by
+  have hyhi : y.toInt < (2147483648 : Int) := BitVec.toInt_lt
+  calc
+    _ = (0x7fffffff : Word32).toInt - y.toInt :=
+      subtractWithin (0x7fffffff : Word32) y (by rw [maxWordSigned]; omega) (by rw [maxWordSigned]; omega)
+    _ = _ := by rw [maxWordSigned]
+
+private theorem maxPlus (y : Word32) (hy : y.toInt < 0) :
+    ((0x7fffffff : Word32) + y).toInt = 2147483647 + y.toInt := by
+  have hylo : -(2147483648 : Int) ≤ y.toInt := BitVec.le_toInt y
+  calc
+    _ = (0x7fffffff : Word32).toInt + y.toInt :=
+      addWithin (0x7fffffff : Word32) y (by rw [maxWordSigned]; omega) (by rw [maxWordSigned]; omega)
+    _ = _ := by rw [maxWordSigned]
+
+private theorem addHigh (x y : Word32) :
+    (!y.slt 0 && ((0x7fffffff : Word32) - y).slt x) =
+      decide (2147483647 < x.toInt + y.toInt) := by
+  have hxhi : x.toInt < (2147483648 : Int) := BitVec.toInt_lt
+  have hzero : (0 : Word32).toInt = 0 := rfl
+  by_cases hy : y.toInt < 0
+  · have h : ¬2147483647 < x.toInt + y.toInt := by omega
+    simp only [BitVec.slt_eq_decide, hzero, hy, h, decide_true, decide_false,
+      Bool.not_true, Bool.false_and]
+  · have hy' : 0 ≤ y.toInt := Int.le_of_not_gt hy
+    simp only [BitVec.slt_eq_decide, hzero, hy, decide_false, Bool.not_false,
+      Bool.true_and, maxMinus y hy']
+    rw [decide_eq_decide]
+    omega
+
+private theorem minWordSigned :
+    (0x80000000 : Word32).toInt = -2147483648 := by decide
+
+private theorem minMinus (y : Word32) (hy : y.toInt < 0) :
+    ((0x80000000 : Word32) - y).toInt = -2147483648 - y.toInt := by
+  have hylo : -(2147483648 : Int) ≤ y.toInt := BitVec.le_toInt y
+  calc
+    _ = (0x80000000 : Word32).toInt - y.toInt :=
+      subtractWithin (0x80000000 : Word32) y (by rw [minWordSigned]; omega) (by rw [minWordSigned]; omega)
+    _ = _ := by rw [minWordSigned]
+
+private theorem minPlus (y : Word32) (hy : 0 ≤ y.toInt) :
+    ((0x80000000 : Word32) + y).toInt = -2147483648 + y.toInt := by
+  have hyhi : y.toInt < (2147483648 : Int) := BitVec.toInt_lt
+  calc
+    _ = (0x80000000 : Word32).toInt + y.toInt :=
+      addWithin (0x80000000 : Word32) y (by rw [minWordSigned]; omega) (by rw [minWordSigned]; omega)
+    _ = _ := by rw [minWordSigned]
+
+private theorem wordNegative (y : Word32) :
+    y.slt 0 = decide (y.toInt < 0) := by
+  rw [BitVec.slt_eq_decide]
+  rfl
+
+private theorem subHigh (x y : Word32) :
+    (y.slt 0 && ((0x7fffffff : Word32) + y).slt x) =
+      decide (2147483647 < x.toInt - y.toInt) := by
+  have hxhi : x.toInt < (2147483648 : Int) := BitVec.toInt_lt
+  by_cases hy : y.toInt < 0
+  · have sign : y.slt 0 = true := (wordNegative y).trans (decide_eq_true hy)
+    rw [sign, Bool.true_and, BitVec.slt_eq_decide, maxPlus y hy, decide_eq_decide]
+    omega
+  · have sign : y.slt 0 = false := (wordNegative y).trans (decide_eq_false hy)
+    have h : ¬2147483647 < x.toInt - y.toInt := by omega
+    rw [sign, Bool.false_and, decide_eq_false h]
+
+private theorem addLow (x y : Word32) :
+    (y.slt 0 && x.slt ((0x80000000 : Word32) - y)) =
+      decide (x.toInt + y.toInt < -2147483648) := by
+  have hxlo : -(2147483648 : Int) ≤ x.toInt := BitVec.le_toInt x
+  by_cases hy : y.toInt < 0
+  · have sign : y.slt 0 = true := (wordNegative y).trans (decide_eq_true hy)
+    rw [sign, Bool.true_and, BitVec.slt_eq_decide, minMinus y hy, decide_eq_decide]
+    omega
+  · have sign : y.slt 0 = false := (wordNegative y).trans (decide_eq_false hy)
+    have h : ¬x.toInt + y.toInt < -2147483648 := by omega
+    rw [sign, Bool.false_and, decide_eq_false h]
+
+private theorem subLow (x y : Word32) :
+    (!y.slt 0 && x.slt ((0x80000000 : Word32) + y)) =
+      decide (x.toInt - y.toInt < -2147483648) := by
+  have hxlo : -(2147483648 : Int) ≤ x.toInt := BitVec.le_toInt x
+  by_cases hy : y.toInt < 0
+  · have sign : y.slt 0 = true := (wordNegative y).trans (decide_eq_true hy)
+    have h : ¬x.toInt - y.toInt < -2147483648 := by omega
+    rw [sign, Bool.not_true, Bool.false_and, decide_eq_false h]
+  · have sign : y.slt 0 = false := (wordNegative y).trans (decide_eq_false hy)
+    rw [sign, Bool.not_false, Bool.true_and, BitVec.slt_eq_decide,
+      minPlus y (Int.le_of_not_gt hy), decide_eq_decide]
+    omega
+
+private def qHigh (sub : Bool) (x y : VExp 32 Reg) : CExp 32 Reg :=
+  let sign := CExp.slt y (.lit 0)
+  .and (if sub then sign else .not sign)
+    (.slt (.bin (if sub then .add else .sub) (.lit 0x7fffffff) y) x)
+
+private def qLow (sub : Bool) (x y : VExp 32 Reg) : CExp 32 Reg :=
+  let sign := CExp.slt y (.lit 0)
+  .and (if sub then .not sign else sign)
+    (.slt x (.bin (if sub then .add else .sub) (.lit 0x80000000) y))
+
+private def markSaturated : Op :=
+  .opaque (.data fun _ flags => ([], { flags with q := true })) [] []
+
+private def qArithmetic (sub : Bool) (rd : Reg4) (x y : VExp 32 Reg) : List Op :=
+  [.ite (qHigh sub x y) [markSaturated, .setReg (some rd) (.lit 0x7fffffff)]
+    [.ite (qLow sub x y) [markSaturated, .setReg (some rd) (.lit 0x80000000)]
+      [.setReg (some rd) (.bin (if sub then .sub else .add) x y)]]]
+
+private theorem signedSat32 (v : Int) :
+    signedSat v 32 =
+      (if 2147483647 < v then (0x7fffffff, true)
+       else if v < -2147483648 then (0x80000000, true)
+       else (BitVec.ofInt 32 v, false)) := by
+  rfl
+
+private theorem intSubtract (x y : Word32) :
+    BitVec.ofInt 32 (x.toInt - y.toInt) = x - y := by
+  rw [Int.sub_eq_add_neg, BitVec.ofInt_add, BitVec.ofInt_neg, BitVec.ofInt_toInt,
+    BitVec.ofInt_toInt, BitVec.sub_eq_add_neg]
+
+private def exactArith (sub : Bool) (x y : Word32) : Int :=
+  if sub then x.toInt - y.toInt else x.toInt + y.toInt
+
+private theorem qHigh_eval (sub : Bool) (x y : VExp 32 Reg) (m : MState 32 Reg Aux) :
+    (qHigh sub x y).eval m = decide (2147483647 < exactArith sub (x.eval m) (y.eval m)) := by
+  cases sub
+  · exact addHigh (x.eval m) (y.eval m)
+  · exact subHigh (x.eval m) (y.eval m)
+
+private theorem qLow_eval (sub : Bool) (x y : VExp 32 Reg) (m : MState 32 Reg Aux) :
+    (qLow sub x y).eval m = decide (exactArith sub (x.eval m) (y.eval m) < -2147483648) := by
+  cases sub
+  · exact addLow (x.eval m) (y.eval m)
+  · exact subLow (x.eval m) (y.eval m)
+
+private theorem qWord_eval (sub : Bool) (x y : VExp 32 Reg) (m : MState 32 Reg Aux) :
+    (VExp.bin (if sub then .sub else .add) x y).eval m =
+      BitVec.ofInt 32 (exactArith sub (x.eval m) (y.eval m)) := by
+  cases sub
+  · simp only [Bool.false_eq_true, ↓reduceIte, VExp.eval, BinOp.eval, exactArith,
+      BitVec.ofInt_add, BitVec.ofInt_toInt]
+  · exact (intSubtract (x.eval m) (y.eval m)).symm
+
+private theorem qArithmetic_run (sub : Bool) (rd : Reg4) (x y : VExp 32 Reg) (s : State)
+    (hr : rd ≠ Reg4.pc) (v : Int)
+    (hv : exactArith sub (x.eval (view s)) (y.eval (view s)) = v) :
+    MOp.run sem (qArithmetic sub rd x y) (view s) =
+      (.ok (view ((s.setReg rd (signedSat v 32).1).setQ (signedSat v 32).2)), []) := by
+  by_cases hhi : 2147483647 < v
+  · simp only [qArithmetic, MOp.run_cons, MOp.exec1, MOp.step, qHigh_eval, hv,
+      hhi, decide_true, ↓reduceIte, signedSat32, markSaturated]
+    simp [MOp.run_cons, MOp.exec1, MOp.step, seqR, sem, view, MState.setRegs, MState.setReg, State.setReg, State.setQ, hr, VExp.eval]
+    funext r
+    cases r <;> simp
+  by_cases hlo : v < -2147483648
+  · simp only [qArithmetic, MOp.run_cons, MOp.exec1, MOp.step, qHigh_eval, qLow_eval, hv,
+      hhi, hlo, decide_false, decide_true, Bool.false_eq_true, ↓reduceIte, signedSat32,
+      markSaturated]
+    simp [MOp.run_cons, MOp.exec1, MOp.step, seqR, sem, view, MState.setRegs, MState.setReg, State.setReg, State.setQ, hr, VExp.eval]
+    funext r
+    cases r <;> simp
+  · simp only [qArithmetic, MOp.run_cons, MOp.exec1, MOp.step, qHigh_eval, qLow_eval, qWord_eval, hv,
+      hhi, hlo, decide_false, Bool.false_eq_true, ↓reduceIte, signedSat32]
+    simp [seqR, view, MState.setReg, State.setReg, State.setQ, hr]
+    funext r
+    cases r <;> simp
+
+private def qBody (sub dbl : Bool) (rd rm rn : Reg4) : List Op :=
+  let x := readReg rm
+  let y := readReg rn
+  if dbl then
+    [.ite (.slt (.lit 0x3fffffff) y)
+      (markSaturated :: qArithmetic sub rd x (.lit 0x7fffffff))
+      [.ite (.slt y (.lit 0xc0000000))
+        (markSaturated :: qArithmetic sub rd x (.lit 0x80000000))
+        (qArithmetic sub rd x (.bin .add y y))]]
+  else qArithmetic sub rd x y
+
+private theorem markSaturated_step (s : State) :
+    MOp.exec1 sem (view s) markSaturated = (.ok (view (s.setQ true)), []) := by
+  simp [markSaturated, MOp.exec1, MOp.step, sem, MState.setRegs, view, State.setQ]
+
+private theorem doubleHigh (s : State) (rn : Reg4) :
+    (CExp.slt (.lit 0x3fffffff) (readReg rn)).eval (view s) =
+      decide (2147483647 < 2 * (s.reg rn).toInt) := by
+  simp only [CExp.eval, VExp.eval, evalReadReg, BitVec.slt_eq_decide]
+  have h : (0x3fffffff : Word32).toInt = 1073741823 := by decide
+  rw [h, decide_eq_decide]
+  omega
+
+private theorem doubleLow (s : State) (rn : Reg4) :
+    (CExp.slt (readReg rn) (.lit 0xc0000000)).eval (view s) =
+      decide (2 * (s.reg rn).toInt < -2147483648) := by
+  simp only [CExp.eval, VExp.eval, evalReadReg, BitVec.slt_eq_decide]
+  have h : (0xc0000000 : Word32).toInt = -1073741824 := by decide
+  rw [h, decide_eq_decide]
+  omega
+
+private theorem doubleWord (y : Word32) :
+    y + y = BitVec.ofInt 32 (2 * y.toInt) := by
+  rw [Int.two_mul, BitVec.ofInt_add, BitVec.ofInt_toInt]
+
+private theorem setQSticky (s : State) (rd : Reg4) (w : Word32) (b : Bool) :
+    (((s.setQ true).setReg rd w).setQ b) = (s.setReg rd w).setQ true := by
+  cases b <;> by_cases hr : rd = Reg4.pc <;> simp [State.setQ, State.setReg, hr]
+
+private theorem qBody_run (sub dbl : Bool) (rd rm rn : Reg4) (s : State) (hr : rd ≠ Reg4.pc) :
+    MOp.run sem (qBody sub dbl rd rm rn) (view s) =
+      (.ok (view ((s.setReg rd (qAddSub (s.reg rm) (s.reg rn) sub dbl).1).setQ
+         (qAddSub (s.reg rm) (s.reg rn) sub dbl).2)), []) := by
+  cases dbl
+  · simp only [qBody, Bool.false_eq_true, ↓reduceIte, qAddSub, Bool.false_or]
+    exact qArithmetic_run sub rd _ _ s hr _ (by rw [evalReadReg, evalReadReg]; rfl)
+  simp only [qBody, ↓reduceIte, qAddSub]
+  rw [signedSat32 (2 * (s.reg rn).toInt)]
+  let d := 2 * (s.reg rn).toInt
+  by_cases hhi : 2147483647 < d
+  · have hq : exactArith sub ((readReg rm).eval (view (s.setQ true)))
+          ((VExp.lit 0x7fffffff).eval (view (s.setQ true))) =
+        exactArith sub (s.reg rm) 0x7fffffff := by
+      rw [evalReadReg]; rfl
+    simp only [MOp.run_cons, MOp.exec1, doubleHigh]
+    simp only [markSaturated_step, seqR, qArithmetic_run sub rd _ _ _ hr _ hq]
+    rw [setQSticky]
+    cases sub <;> simp [exactArith, d, hhi]
+  by_cases hlo : d < -2147483648
+  · have hq : exactArith sub ((readReg rm).eval (view (s.setQ true)))
+          ((VExp.lit 0x80000000).eval (view (s.setQ true))) =
+        exactArith sub (s.reg rm) 0x80000000 := by
+      rw [evalReadReg]; rfl
+    simp only [MOp.run_cons, MOp.exec1, doubleHigh, doubleLow]
+    simp only [markSaturated_step, seqR, qArithmetic_run sub rd _ _ _ hr _ hq]
+    rw [setQSticky]
+    cases sub <;> simp [exactArith, d, hhi, hlo]
+  · have hq : exactArith sub ((readReg rm).eval (view s))
+          ((VExp.bin .add (readReg rn) (readReg rn)).eval (view s)) =
+        exactArith sub (s.reg rm) (BitVec.ofInt 32 d) := by
+      simp only [VExp.eval, evalReadReg, BinOp.eval, doubleWord, d]
+    simp only [MOp.run_cons, MOp.exec1, doubleHigh, doubleLow]
+    simp only [seqR, qArithmetic_run sub rd _ _ _ hr _ hq]
+    cases sub <;> simp [exactArith, d, hhi, hlo]
+
+def saturatingAddSub (sub dbl : Bool) (rd rm rn : Reg4) : List Op :=
+  withIT false 4
+    ([.guard (if rd = Reg4.pc then .not .tt else .tt)] ++
+      qBody sub dbl rd rm rn ++ fallthrough 4)
+
+theorem saturatingAddSub_run (prof : Profile) (sub dbl : Bool) (rd rm rn : Reg4)
+    (s : State) (hp : prof.dsp = true) :
     MOp.run sem (saturatingAddSub sub dbl rd rm rn) (view s) =
       ((exec prof (.qaddsub sub dbl rd rm rn) s).elim .fault (fun t => .ok (view t)), []) := by
-  unfold saturatingAddSub
-  rw [dataWrite_run]
-  by_cases hr : rd = Reg4.pc <;>
-  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
-    itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs, hp]
+  rw [saturatingAddSub, withIT_linear_run]
+  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true
+  · simp [hs, exec, Instr.feature, Profile.allowsFeature, hp, itIllegal, Instr.isBranch, Instr.width]
+  by_cases hr : rd = Reg4.pc
+  · simp [hs, hr, MOp.run_cons, MOp.exec1, MOp.step, CExp.eval, seqR, exec,
+      Instr.feature, Profile.allowsFeature, hp, itIllegal, Instr.isBranch, spWriteGuard]
+  have hguard : MOp.exec1 sem (view s) (.guard .tt) = (.ok (view s), []) := rfl
+  have hseq (m : MState 32 Reg Aux) (k : MState 32 Reg Aux → Out 32 Reg Aux × List (Ev 32)) :
+      seqR (.ok m, []) k = k m := by simp [seqR]
+  have hscratch (t : State) : (view t).setReg none 0 = view t := by
+    simp [MState.setReg, view]
+    funext r
+    cases r <;> simp
+  simp only [hs, hr, ↓reduceIte, Bool.false_eq_true, List.cons_append, List.nil_append,
+    MOp.run_cons, hguard, hseq]
+  rw [MOp.run_append, qBody_run sub dbl rd rm rn s hr, hseq, ← hscratch, finishData]
+  simp [exec, Instr.feature, Profile.allowsFeature, hp, itIllegal, Instr.isBranch,
+    spWriteGuard, Instr.width, hs, hr, State.setReg, setQ_eq]
 
 private def laneArith (sub : Bool) (rn rm : Reg4) (shift : Word32) : VExp 32 Reg :=
   .zext 16 (.bin (if sub then .sub else .add)
@@ -714,67 +988,65 @@ theorem parallelAdd_run (prof : Profile) (signed : Bool) (sub : Bool) (rd rn rm 
   simp [moveResult, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, hr, hs, hp]
 
-private def wideResult (p : BitVec 64) : List Word32 :=
-  [p.extractLsb' 0 32, p.extractLsb' 32 32]
+private def wideMultiplyData (signed accumulate : Bool) (args : List Word32) (flags : Flags) :
+    List Word32 × Flags := (wideMultiplyWords signed accumulate args, flags)
 
 def multiplyWide (signed : Bool) (rdLo rdHi rn rm : Reg4) : List Op :=
-  dataWrite (rdLo == rdHi) [rdLo, rdHi] [rn, rm] (fun args flags =>
-    match args with
-    | [x, y] => (wideResult (mulWideWord signed x y), flags)
-    | _ => ([], flags)) 4
+  dataWriteWith (rdLo == rdHi) [rdLo, rdHi] [rn, rm] (.wideMultiply signed false) 4
 
 def multiplyWideAccumulate (signed : Bool) (rdLo rdHi rn rm : Reg4) : List Op :=
-  dataWrite (rdLo == rdHi) [rdLo, rdHi] [rn, rm, rdLo, rdHi] (fun args flags =>
-    match args with
-    | [x, y, lo, hi] => (wideResult (mulWideWord signed x y + (hi ++ lo)), flags)
-    | _ => ([], flags)) 4
+  dataWriteWith (rdLo == rdHi) [rdLo, rdHi] [rn, rm, rdLo, rdHi] (.wideMultiply signed true) 4
 
 theorem umull_run (prof : Profile) (rdLo rdHi rn rm : Reg4) (s : State) :
     MOp.run sem (multiplyWide false rdLo rdHi rn rm) (view s) =
       ((exec prof (.umull rdLo rdHi rn rm) s).elim .fault (fun t => .ok (view t)), []) := by
   unfold multiplyWide
-  rw [dataWrite_run]
+  rw [dataWriteWith_run (operation := wideMultiplyData false false)
+    (hsem := by intro args flags aux; cases flags; rfl)]
   by_cases hlo : rdLo = Reg4.pc <;>
   by_cases hhi : rdHi = Reg4.pc <;>
   by_cases heq : rdLo = rdHi <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideResult, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideMultiplyData, wideMultiplyWords, splitWideWord, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, eq_comm (a := Reg4.pc), hlo, hhi, heq, hs]
 
 theorem smull_run (prof : Profile) (rdLo rdHi rn rm : Reg4) (s : State) :
     MOp.run sem (multiplyWide true rdLo rdHi rn rm) (view s) =
       ((exec prof (.smull rdLo rdHi rn rm) s).elim .fault (fun t => .ok (view t)), []) := by
   unfold multiplyWide
-  rw [dataWrite_run]
+  rw [dataWriteWith_run (operation := wideMultiplyData true false)
+    (hsem := by intro args flags aux; cases flags; rfl)]
   by_cases hlo : rdLo = Reg4.pc <;>
   by_cases hhi : rdHi = Reg4.pc <;>
   by_cases heq : rdLo = rdHi <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideResult, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideMultiplyData, wideMultiplyWords, splitWideWord, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, eq_comm (a := Reg4.pc), hlo, hhi, heq, hs]
 
 theorem umlal_run (prof : Profile) (rdLo rdHi rn rm : Reg4) (s : State) :
     MOp.run sem (multiplyWideAccumulate false rdLo rdHi rn rm) (view s) =
       ((exec prof (.umlal rdLo rdHi rn rm) s).elim .fault (fun t => .ok (view t)), []) := by
   unfold multiplyWideAccumulate
-  rw [dataWrite_run]
+  rw [dataWriteWith_run (operation := wideMultiplyData false true)
+    (hsem := by intro args flags aux; cases flags; rfl)]
   by_cases hlo : rdLo = Reg4.pc <;>
   by_cases hhi : rdHi = Reg4.pc <;>
   by_cases heq : rdLo = rdHi <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideResult, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideMultiplyData, wideMultiplyWords, splitWideWord, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, eq_comm (a := Reg4.pc), hlo, hhi, heq, hs]
 
 theorem smlal_run (prof : Profile) (rdLo rdHi rn rm : Reg4) (s : State) :
     MOp.run sem (multiplyWideAccumulate true rdLo rdHi rn rm) (view s) =
       ((exec prof (.smlal rdLo rdHi rn rm) s).elim .fault (fun t => .ok (view t)), []) := by
   unfold multiplyWideAccumulate
-  rw [dataWrite_run]
+  rw [dataWriteWith_run (operation := wideMultiplyData true true)
+    (hsem := by intro args flags aux; cases flags; rfl)]
   by_cases hlo : rdLo = Reg4.pc <;>
   by_cases hhi : rdHi = Reg4.pc <;>
   by_cases heq : rdLo = rdHi <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideResult, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideMultiplyData, wideMultiplyWords, splitWideWord, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, eq_comm (a := Reg4.pc), hlo, hhi, heq, hs]
 
 end NoCompiler.Armv7em.Lower

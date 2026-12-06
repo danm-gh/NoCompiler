@@ -262,28 +262,42 @@ what = "wrong variants of an AArch64 record (read-only buffer stored to, …) fa
 lean = "TypedTests.A64Audit"
 
 [[case]]
-id = "lean-replace-ctx-rv64"
+id = "lean-replace-ctx-a64"
 label = "semantic-negative"
 plan = "§4 composition: a changed instruction in unchanged code, clobbered caller-used registers, an unproven indirect target"
-what = "the RV64 context certificate (Rel/ReplaceCtxRV64) fails for a changed shared instruction, a register read without agreement, an indirect jump in shared code, an unknown return address, an unmarked region entry"
-lean = "RelTests.ReplaceCtxRV64Negative"
+what = "the shared context rows (Rel/ReplaceCtx) on AArch64 (A64.Lower.isa) fail for a changed shared instruction, a register read without agreement, an exit set the code does not establish, an undeclared ret, a return address or known value the code does not establish"
+lean = "RelTests.ReplaceCtxA64"
 
 [[case]]
 id = "lean-replace-callee"
 label = "semantic-negative"
 plan = "§4 composition: a changed instruction in unchanged code"
-what = "an unchanged typed callee (Rel/ReplaceCtxTypedRV64 sameFits) fails when the candidate changes one of its instructions; mainOk fails when the callee is not declared"
+what = "an unchanged typed callee (Rel/ReplaceCtxRV64 sameFits) fails when the candidate changes one of its instructions; mainOk fails when the callee is not declared"
 lean = "RelTests.ReplaceCalleeCtx"
 
 [[case]]
 id = "lean-replace-main-typed"
 label = "semantic-negative"
-plan = "§4 composition: an unjustified return; a call outside the replaced regions"
-what = "the typed whole-program check (Rel/ReplaceCtxTypedRV64) fails for an undeclared ret, a return point where ra is not the entry ra, a missing region, a region certificate with a stack zone"
+plan = "§4 composition: a changed instruction in unchanged code, clobbered caller-used registers, an unproven indirect target, an unjustified return, a call outside the replaced regions"
+what = "on RV64 (Rel/ReplaceCtxRV64, the program of RelTests/ReplaceMainCtx), the shared context rows (Rel/ReplaceCtx) fail for a changed shared instruction, a register read without agreement, an indirect jump in shared code, a known return address the call does not establish, an unmarked region entry, an undeclared ret; the typed check (mainOk) fails for a region entry without a known ra, a return point where ra is not the entry ra, a missing region, a region certificate with a stack zone"
 lean = "RelTests.ReplaceMainCtxNegative"
 
+[[case]]
+id = "lean-replace-helper"
+label = "semantic-negative"
+plan = "§4 composition: a call outside the replaced regions; a changed instruction in unchanged code; a later read of a stack-zone value"
+what = "a region whose candidate calls an added helper (Rel/ReplaceCtxRV64 regionDR, RelTests/ReplaceHelperCtx) fails mainOk for an undeclared helper, a candidate domain without the helper's code, a different helper, and an undeclared stack zone"
+lean = "RelTests.ReplaceHelperCtx"
+
+[[case]]
+id = "lean-replace-main-safe"
+label = "semantic-negative"
+plan = "§4 composition: a changed instruction in unchanged code; an observably equal but out-of-bounds candidate"
+what = "the candidate's typed program (Rel/ReplaceSafeRV64, RelTests/ReplaceMainSafe) does not reuse the original's typing of main when the candidate changes one of main's instructions (Fn.sameAt), main's domain is not the candidate's with the original's smaller g record, and the original's g record does not type the candidate's g"
+lean = "RelTests.ReplaceMainSafe"
+
 # ---------------------------------------------------------------------------------------------
-# Whole-program replacement (A): regions of examples/rel/replace_loop_{l,r}.s (RelTests/ReplaceRV64Ctx).
+# Whole-program replacement (A): regions of examples/rel/replace_loop_{l,r}.s (RelTests/ReplaceRV64).
 
 [[case]]
 id = "replace-region-positive"
@@ -323,7 +337,7 @@ timeout = 300
 id = "walk-read-in-zone"
 label = "semantic-negative"
 plan = "§4 composition: a later read of a stack-zone value"
-what = "the caller reads the stack zone the candidate changed: with a dead zone (Rel/ReplaceCtxTypedRV64 mainOk A N, N > 0) every load of main must be from sp upward at depth ≤ A (loadsB); ld s1, -8(sp) fails, as do a region certificate without the zone and an undeclared zone (RelTests/ReplaceZoneCtx; the ELF walk-neg-zread-*.elf pairs need the ELF binding, B)"
+what = "the caller reads the stack zone the candidate changed: with a dead zone (Rel/ReplaceCtxRV64 mainOk A N, N > 0) every load of main must be from sp upward at depth ≤ A (loadsB); ld s1, -8(sp) fails, as do a region certificate without the zone and an undeclared zone (RelTests/ReplaceZoneCtx; the ELF walk-neg-zread-*.elf pairs need the ELF binding, B)"
 lean = "RelTests.ReplaceZoneCtx"
 
 [[case]]

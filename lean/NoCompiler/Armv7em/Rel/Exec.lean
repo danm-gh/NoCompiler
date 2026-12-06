@@ -523,6 +523,27 @@ def flowLoad (ld : LdOp → Tm → Tm → Tm) (σ : Side) (scratch : Option Tm)
     pure (if (loadAccess32 acc).signed then zx32T value else value)
   else none
 
+def wideProduct (signed : Bool) (a b : Tm) : Tm :=
+  let extend := if signed then sx32T else zx32T
+  nf (.rop .mul (extend a) (extend b))
+
+def wideAccumulate (p lo hi : Tm) : Tm :=
+  let pair := nf (.rop .or (nfSh .slli (zx32T hi) 32) (zx32T lo))
+  nf (.rop .add p pair)
+
+def wideMultiplyTerm (signed : Bool) : Bool → List Tm → Option Tm
+  | false, [a, b] => some (wideProduct signed a b)
+  | true, [a, b, lo, hi] => some (wideAccumulate (wideProduct signed a b) lo hi)
+  | _, _ => none
+
+def flowWideMultiply (σ : Side) (scratch : Option Tm) (signed accumulate : Bool)
+    (lo hi : Reg4) (src : List Lower.Reg) : Option Side :=
+  if lo = Reg4.pc ∨ hi = Reg4.pc then none
+  else do
+    let args ← src.mapM (flowReg σ scratch)
+    let p ← wideMultiplyTerm signed accumulate args
+    pure (wr32Raw (wr32Raw σ lo (zx32T p)) hi (zx32T (nfSh .srli p 32)))
+
 /-- Interpret the PC and ITSTATE effects shared by Thumb fallthrough paths. -/
 def flowStep (ld : LdOp → Tm → Tm → Tm) (σ : Side) (scratch : Option Tm) (known : List Tm) :
     Lower.Op → Option Side
@@ -550,6 +571,8 @@ def flowStep (ld : LdOp → Tm → Tm → Tm) (σ : Side) (scratch : Option Tm) 
     (flowWord σ scratch x).bind fun a => (flowWord σ scratch y).map fun b => addFlags32 σ a b
   | .setFlags (.awc x y .tt) =>
     (flowWord σ scratch x).bind fun a => (flowWord σ scratch (.not y)).map fun b => subFlags32 σ a b
+  | .opaque (.wideMultiply signed accumulate) [some lo, some hi] src =>
+    flowWideMultiply σ scratch signed accumulate lo hi src
   -- Without destinations a data operation can only update the untracked Q flag.
   | .opaque (.data _) [] _ => some σ
   | .opaque (.setIT bits) [] [] => some (setIT σ bits)
@@ -653,9 +676,13 @@ def joinFlow (test : Tm) (yes no : FlowState) : Option FlowState :=
 def finishFlow (q : FlowState) : Option Side :=
   some (setIT q.side (itOf q.side))
 
+def nestedBudget : Instr → Nat
+  | .qaddsub _ true .. => 5
+  | _ => 4
+
 def nestedViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
     (i : Instr) (σ : Side) : Res :=
-  (Generic.Rel.symWithin (Lower.isa prof) (symbolicFlow ld) joinFlow 64 4 i { side := σ }).finish finishFlow
+  (Generic.Rel.symWithin (Lower.isa prof) (symbolicFlow ld) joinFlow 64 (nestedBudget i) i { side := σ }).finish finishFlow
 
 def fullViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
     (i : Instr) (σ : Side) : Res :=
@@ -729,9 +756,10 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
     else legacy ()
   | .tstImm .. | .cmpImm .. | .cmnImm ..
   | .tstReg .. | .cmpReg .. | .cmnReg ..
-  | .bfc .. | .bfi .. | .extend .. | .div .. | .rev .. | .smulxy .. | .smlaxy .. | .smuad .. | .smlad .. | .padd16 .. | .bl .. | .blx .. =>
+  | .bfc .. | .bfi .. | .extend .. | .div .. | .rev .. | .smulxy .. | .smlaxy .. | .smuad .. | .smlad .. | .padd16 .. | .bl .. | .blx ..
+  | .umull .. | .smull .. | .umlal .. | .smlal .. =>
     fullViaLowering prof ld i σ
-  | .shiftReg .. | .adcReg .. | .sbcReg .. | .bfx .. | .clz .. | .sat .. => nestedViaLowering prof ld i σ
+  | .shiftReg .. | .adcReg .. | .sbcReg .. | .bfx .. | .clz .. | .sat .. | .qaddsub .. => nestedViaLowering prof ld i σ
   | i =>
     if plainData i then takenViaLowering prof ld i false 8 σ
     else if plainBlock i then fullViaLowering prof ld i σ
@@ -744,11 +772,12 @@ def itLowered (i : Instr) : Bool :=
   match i with
   | .nop .. | .adr .. | .tstImm .. | .cmpImm .. | .cmnImm ..
   | .tstReg .. | .cmpReg .. | .cmnReg ..
-  | .bfc .. | .bfi .. | .extend .. | .div .. | .rev .. | .smulxy .. | .smlaxy .. | .smuad .. | .smlad .. | .padd16 .. | .bl .. | .blx .. => true
+  | .bfc .. | .bfi .. | .extend .. | .div .. | .rev .. | .smulxy .. | .smlaxy .. | .smuad .. | .smlad .. | .padd16 .. | .bl .. | .blx ..
+  | .umull .. | .smull .. | .umlal .. | .smlal .. => true
   | _ => plainData i
 
 def itNested : Instr → Bool
-  | .shiftReg .. | .adcReg .. | .sbcReg .. | .bfx .. | .clz .. | .sat .. => true
+  | .shiftReg .. | .adcReg .. | .sbcReg .. | .bfx .. | .clz .. | .sat .. | .qaddsub .. => true
   | _ => false
 
 def itGuarded (i : Instr) : Bool :=

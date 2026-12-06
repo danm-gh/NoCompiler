@@ -37,8 +37,8 @@ theorem sim {P : Perm 32} {G : toy.State → Prop}
     (hjt : ∀ l l', G l → C.cov (Ctx.pcOf toy l) = true → (C.jt (Ctx.pcOf toy l)).isEmpty = false →
       Ctx.step toy code P l l' → Ctx.pcOf toy l' ∈ C.jt (Ctx.pcOf toy l)) :
     RelSim (Ctx.step toy code P) (Ctx.step toy code P) (Ctx.inX (L := toy) dom (fun _ => true))
-      (Ctx.inX (L := toy) dom (fun _ => true)) (Ctx.Inv C G (fun _ => False))
-      (Ctx.Inv C G (fun _ => False)) :=
+      (Ctx.inX (L := toy) dom (fun _ => true)) (Ctx.Inv C (fun _ => true) G (fun _ => False))
+      (Ctx.Inv C (fun _ => true) G (fun _ => False)) :=
   Ctx.relSim C (Ctx.rowsOk_of_ctxOk C ctx_ok fun q h => by simpa [C] using h)
     (fun r => List.mem_finRange r)
     (fun _ _ _ _ _ _ _ e _ => by cases e <;> simp [MissesRd])

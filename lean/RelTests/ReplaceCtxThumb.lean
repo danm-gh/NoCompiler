@@ -70,8 +70,8 @@ theorem ctx_ok : Ctx.ctxOk C [0x1000, 0x1004, 0x1008] codeL codeR regs = true :=
 /-- **The shared Thumb code as a `RelSim`** (no zone, no left invariant, no regions). -/
 theorem sim {P : Perm 32} {live : Lower.Aux → Bool} :
     RelSim (Ctx.step L codeL P) (Ctx.step L codeR P) (Ctx.inX (L := L) dom live)
-      (Ctx.inX (L := L) dom live) (Ctx.Inv C (fun _ => True) (fun _ => False))
-      (Ctx.Inv C (fun _ => True) (fun _ => False)) :=
+      (Ctx.inX (L := L) dom live) (Ctx.Inv C live (fun _ => True) (fun _ => False))
+      (Ctx.Inv C live (fun _ => True) (fun _ => False)) :=
   Ctx.relSim C (Ctx.rowsOk_of_ctxOk C ctx_ok fun q h => by simpa [C] using h) regs_all
     (fun _ _ _ _ _ _ _ e _ => by cases e <;> simp [MissesRd])
     (fun _ _ _ _ _ => trivial)
@@ -107,8 +107,8 @@ theorem sim_ret {P : Perm 32} {live : Lower.Aux → Bool} {G : L.State → Prop}
         (∀ r, (CR.agr (Ctx.pcOf L l')).1 r = true → CR.out.1 r = true) ∧
         (∀ f, (CR.agr (Ctx.pcOf L l')).2 f = true → CR.out.2 f = true)) :
     RelSim (Ctx.step L sharedRet P) (Ctx.step L sharedRet P) (Ctx.inX (L := L) dom live)
-      (Ctx.inX (L := L) dom live) (Ctx.Inv CR G (fun _ => False))
-      (Ctx.Inv CR G (fun _ => False)) :=
+      (Ctx.inX (L := L) dom live) (Ctx.Inv CR live G (fun _ => False))
+      (Ctx.Inv CR live G (fun _ => False)) :=
   Ctx.relSim CR (Ctx.rowsOk_of_ctxOk CR ctx_ok_ret fun q h => by simpa [CR, C] using h) regs_all
     (fun _ _ _ _ _ _ _ e _ => by cases e <;> simp [MissesRd])
     hG hret (fun _ _ _ _ h _ => by simp [CR, C] at h)
