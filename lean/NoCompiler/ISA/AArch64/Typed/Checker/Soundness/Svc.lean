@@ -265,7 +265,7 @@ theorem svc_sound {f : Fn} {c : Code} {E : Env} {P : Perm} {S : Ty} {s : Arm64.S
     {k : Nat} (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)
     (hi : instrAt c s.pc = some (.system false 0#16)) (hok : f.svcOk sysEnv k S = true) :
     (∃ s', Step c P s s') ∧ ∀ s', Step c P s s' →
-      (Exited s' ∧ MemOk f E s'.mem) ∨
+      (f.Ended s' ∧ MemOk f E s'.mem) ∨
       ∃ S' ι', f.edge (some k) S' (k + 1) = true ∧ s'.pc = f.pcOf (k + 1) ∧ Holds f E S' s' ι' ∧
         ∀ v < f.fresh, ι' v = ι v := by
   have hs := C.sigOk
@@ -282,6 +282,12 @@ theorem svc_sound {f : Fn} {c : Code} {E : Env} {P : Perm} {S : Ty} {s : Arm64.S
   | some sc =>
   rw [hfc] at hok
   simp only at hok
+  rw [Bool.and_eq_true] at hok
+  obtain ⟨hpol, hok⟩ := hok
+  have hmay : sc.exits = true → f.sig.exits.Allows := fun hx => by
+    rw [hx] at hpol
+    simp only [Bool.not_true, Bool.false_or, beq_iff_eq] at hpol
+    rw [hpol]; trivial
   obtain ⟨hcm, hn8⟩ := svc_call h he8 ht hfc
   obtain ⟨hhandoff, hauthorize⟩ :=
     Lower.checkHandoff_sound h.run P (Lower.checkHandoff_svc s.pc)
@@ -308,12 +314,12 @@ theorem svc_sound {f : Fn} {c : Code} {E : Env} {P : Perm} {S : Ty} {s : Arm64.S
     exact ⟨s', .svc hrunning hi hSys hst⟩
   have hnob : sc.buf = none → sc.Ok P s := fun hb x hx => by
     unfold SysCall.inBuf at hx; rw [hb] at hx; exact hx.elim
-  have hexit : ∀ s', sc.Allowed s s' → sc.exits = true → Exited s' ∧ MemOk f E s'.mem := by
+  have hexit : ∀ s', sc.Allowed s s' → sc.exits = true → f.Ended s' ∧ MemOk f E s'.mem := by
     intro s' hal' hxe
     unfold SysCall.Allowed at hal'
     rw [if_pos hxe] at hal'
     subst hal'
-    exact ⟨⟨_, rfl⟩, h.mem⟩
+    exact ⟨⟨hmay hxe, _, rfl⟩, h.mem⟩
   rw [Bool.or_eq_true] at hok
   rcases hok with hok1 | hok
   · -- a call that ends the process

@@ -8,13 +8,13 @@ or it ended the process (an `exit` system call), after which nothing more is pro
 The policy has the same meaning on every ISA (`ISA.<X>.Typed.Ends`): `Ends pol` is "returned, or
 `pol` allows exiting and the process exited". What the checkers establish today:
 
-* RV64 and AArch64: `mayExit` (the checker accepts `exit`/`exit_group` and calls to functions
-  that do not return; `Sig.spec`'s `onExit` is `True`, A64's `Spec.Done` has `∨ Exited`).
-* ARMv7E-M: `returns` (bare metal: there is no process to end; `Spec.Done` requires a return),
-  hence also `mayExit`.
+* A signature's policy is `Sig.exits` (default `returns`; `exits` in the signature syntax gives
+  `mayExit`). RV64 `Sig.spec`'s `onExit` and A64 `Spec.mayExit` are `σ.exits.Allows`; the
+  checkers accept `exit`/`exit_group` and calls to callees that may exit only under `mayExit`.
+* ARMv7E-M: `returns` whatever the signature says (bare metal: no process to end).
 
-So `mayExit` is the common statement on all three ISAs (`MeetsTotal.ends`), and Thumb also
-gives `returns` (`MeetsTotal.returns`).
+`MeetsTotal.returnsOrExits` gives a checked function's own policy on RV64 and AArch64; every
+signature gives `mayExit` (`MeetsTotal.ends`), the statement the three ISAs share.
 -/
 namespace NoCompiler.Typed
 

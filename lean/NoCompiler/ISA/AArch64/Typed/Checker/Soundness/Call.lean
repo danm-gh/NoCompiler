@@ -640,6 +640,12 @@ theorem Exited.not_inD {D : Dom} {s : Arm64.State} (h : Exited s) : ¬ InD D s :
   rw [hd.2] at hc
   cases hc
 
+/-- The process ended and `f`'s signature allows it (`exits`): `Spec.Done`'s second case. -/
+def Fn.Ended (f : Fn) (s : Arm64.State) : Prop := f.sig.exits.Allows ∧ Exited s
+
+theorem Fn.Ended.not_inD {f : Fn} {D : Dom} {s : Arm64.State} (h : f.Ended s) : ¬ InD D s :=
+  h.2.not_inD
+
 /-- Where the callee returns, from the caller's view: at x30, running, the kept registers and
     vector halves as at the call, the memory as `MemOk` says, the type after the call. -/
 def AfterCall (f : Fn) (E : Env) (S : Ty) (s : Arm64.State) (ι : Val) (g : Sig) (θ : Subst)
@@ -657,7 +663,8 @@ theorem callee_setup {f : Fn} {E : Env} {P : Perm} {S : Ty}
     (hsep : ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
       ∀ x, c.cap.fp ι E.F x → ¬ d.cap.fp ι E.F x)
     (hsp0 : aligned (reg E.s0 Reg.sp) 16)
-    {g : Sig} (hgok : Fn.calleeOk g = true) (hf : f.fieldless = true) {θ : Subst} {cc : Int}
+    {g : Sig} (hgok : Fn.calleeOk g = true) (hgx : g.exits.Allows → f.sig.exits.Allows)
+    (hf : f.fieldless = true) {θ : Subst} {cc : Int}
     (hθ : Fn.callInst S g = some θ) (hcs : f.callStack S g = some cc)
     (hin : g.inRegs.all (fun p => match S.reg p.1 with
         | some e => f.entEqMod S e (p.2.subst θ)
@@ -675,7 +682,7 @@ theorem callee_setup {f : Fn} {E : Env} {P : Perm} {S : Ty}
       ((Sig.spec g E.T).perm (IExpr.upd ι θ, E.F) s1).le P ∧
       ∀ s2, (¬ InD Dg s2 ∧ ((Sig.spec g E.T).Done (IExpr.upd ι θ, E.F) s1 s2 ∧
         Frame ((Sig.spec g E.T).perm (IExpr.upd ι θ, E.F) s1) s1.mem s2.mem)) →
-        AfterCall f E S s ι g θ cc s1 s2 ∨ (Exited s2 ∧ MemOk f E s2.mem) := by
+        AfterCall f E S s ι g θ cc s1 s2 ∨ (f.Ended s2 ∧ MemOk f E s2.mem) := by
   obtain ⟨hPre, hle, hW⟩ := callee_pre C h hsep hgok hin hpre hls hlsok hcs hr1
   obtain ⟨-, -, hc16, hsp⟩ := callStack_spec C h hcs
   have hentry : Entry Dg t s1 := by
@@ -696,7 +703,7 @@ theorem callee_setup {f : Fn} {E : Env} {P : Perm} {S : Ty}
     rw [hfr.1 x (fun hw => hx (C.hP0 x (hle.write x hw))), hm1]
   rcases hdone with ⟨hrun2, hpc2, hpres, hpost⟩ | hex
   rotate_left
-  · exact .inr ⟨hex, hmem⟩
+  · exact .inr ⟨⟨hgx hex.1, hex.2⟩, hmem⟩
   refine .inl ?_
   obtain ⟨ι', F', hag, hout, hph, -⟩ := hpost
   have hsl : ∀ p ∈ S.slots, cc ≤ p.1 → s2.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) =
@@ -861,7 +868,7 @@ theorem tail_parts {f : Fn} {c : Code} {D : Dom} {T : TokEnv} {ιp : Val} {F : T
   have hx30 : reg (exec (.b off) s) Reg.x30 = reg s0 Reg.x30 := by
     rw [exec_b]; exact hk _ (List.mem_cons_self ..)
   obtain ⟨hentry, hPre, hmap, hle, hpost⟩ := callee_setup (s1 := exec (.b off) s) C h hsep he.sp
-    hgok hf hθ hcs hin hpre hls hlsok (by rw [exec_b]; rfl) (by rw [exec_b]; rfl)
+    hgok (structOk_exits C.struct (lookup_mem hgl)) hf hθ hcs hin hpre hls hlsok (by rw [exec_b]; rfl) (by rw [exec_b]; rfl)
     (by rw [exec_b]; rfl) (by rw [exec_b, hpc]; try rfl) (fun r _ => by rw [exec_b]; rfl)
     (by rw [hx30]; exact fun hm => he.ret (hDg _ hm)) (by rw [hx30]; exact he.retAligned)
   obtain ⟨hallow, hrun'⟩ := Lower.checkScalar_sound h.run ((Sig.spec f.sig T).perm (ιp, F) s0) (Lower.checkScalar_b off)

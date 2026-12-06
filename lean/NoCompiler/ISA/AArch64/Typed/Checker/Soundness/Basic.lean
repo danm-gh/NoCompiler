@@ -286,10 +286,21 @@ theorem structOk_spec {f : Fn} (h : f.structOk = true) :
   unfold Fn.structOk at h
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, List.all_eq_true,
     List.contains_iff_mem, Bool.not_eq_true', and_assoc] at h
-  obtain ⟨hs, hr, hn, hp, ho, -, hl, hpw, he, hsz⟩ := h
+  obtain ⟨hs, hr, hn, hp, ho, -, hl, hpw, he, hsz, -⟩ := h
   refine ⟨hs, hr, by simpa using hn, hp, fun y hy => by simpa using ho y hy, fun L hL => ?_, hpw, he, hsz⟩
   have := hl L hL
   exact ⟨this.1, this.2.2.1, this.2.2.2.2⟩
+
+/-- A callee that may exit makes the caller one that may (`structOk`'s last conjunct). -/
+theorem structOk_exits {f : Fn} (h : f.structOk = true) {p : Word × Typed.Sig} (hp : p ∈ f.callees)
+    (hg : p.2.exits.Allows) : f.sig.exits.Allows := by
+  unfold Fn.structOk at h
+  simp only [Bool.and_eq_true] at h
+  have := List.all_eq_true.mp h.2 p hp
+  simp only [Bool.or_eq_true, beq_iff_eq] at this
+  rcases this with h1 | h1
+  · rw [h1] at hg; exact hg.elim
+  · rw [h1]; trivial
 
 /-- A point's position in τ is a position: τ is empty or a permutation of the points. -/
 theorem pos_lt {f : Fn} (h : f.structOk = true) {k : Nat} (hk : k < f.size) : f.pos k < f.size := by

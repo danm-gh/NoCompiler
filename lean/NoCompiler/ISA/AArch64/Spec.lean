@@ -39,6 +39,8 @@ structure Spec (α : Type) where
   writes : α → Arm64.State → List Region := fun _ _ => []
   /-- Bytes of stack below the entry sp the function may use. -/
   stack : Nat := 0
+  /-- If the function may end the process instead of returning (RISC-V's `onExit`). -/
+  mayExit : Prop := True
 
 namespace Spec
 variable {α : Type}
@@ -50,11 +52,11 @@ def perm (sp : Spec α) (a : α) (s : Arm64.State) : Perm :=
 
 /-- How a run of the function ends, seen from its entry state `s`: it returns to x30 with the
     callee-saved state and the postcondition, or it ended the process (`exit`; RISC-V's
-    `onExit`, which a typed signature leaves `True`: a run that ends the process promises
-    nothing more). -/
+    `onExit`), if `mayExit` allows it (a typed signature: `σ.exits`); a run that ends the
+    process promises nothing more. -/
 def Done (sp : Spec α) (a : α) (s s' : Arm64.State) : Prop :=
   (s'.status = .Running ∧ s'.pc = reg s Reg.x30 ∧ Preserved s s' ∧ sp.post a s s') ∨
-    ∃ code, s'.status = .Exited code
+    (sp.mayExit ∧ ∃ code, s'.status = .Exited code)
 
 end Spec
 
