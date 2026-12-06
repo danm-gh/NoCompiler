@@ -1,5 +1,4 @@
 import Lean
-import NoCompiler.Deployment.ChunkedBytes
 import NoCompiler.Deployment.BindLinux
 import NoCompiler.Deployment.InPlace
 
@@ -22,57 +21,16 @@ that these images are what the ELF files deliver (docs/deployment/elf-image.md):
 namespace NoCompiler.Deployment.Image
 open Lean Elab Term
 
-private def readElfFixture (file : String) : TermElabM ByteArray := do
-  let given := System.FilePath.mk file
-  let here := System.FilePath.mk (← getFileName)
-  let path := if given.isAbsolute then given else (here.parent.getD ".") / given
-  IO.FS.readBinFile path
-
 /-- The bytes of an ELF file, read during elaboration (the kernel then checks the literal). A
 relative path is relative to the directory of the Lean file (checked-in instances). -/
 elab "elf_file " file:str : term => do
-  let bytes ← readElfFixture file.getString
+  let given := System.FilePath.mk file.getString
+  let here := System.FilePath.mk (← getFileName)
+  let path := if given.isAbsolute then given else (here.parent.getD ".") / given
+  let bytes ← IO.FS.readBinFile path
   let literals : Array (TSyntax `term) := bytes.data.map fun b =>
     ⟨Syntax.mkNumLit (toString b.toNat)⟩
   elabTerm (← `(ByteArray.mk #[$[$literals],*])) none
-
-private def packElfFixture (bytes : Array UInt8) (start len : Nat) : Nat := Id.run do
-  let mut value := 0
-  for i in [:len] do
-    value := value ||| (bytes[start+i]!.toNat <<< (8*i))
-  return value
-
-private def joinChunks (chunks : Array (Nat × Expr)) : Nat → Nat → Nat × Expr
-  | start, 0 => chunks[start]!
-  | start, count+1 =>
-    if count = 0 then chunks[start]!
-    else
-      let left := (count+1) / 2
-      let (lSize, l) := joinChunks chunks start left
-      let (rSize, r) := joinChunks chunks (start+left) (count+1-left)
-      let lLit := mkNatLit lSize
-      let rLit := mkNatLit rSize
-      let refl := mkApp (mkConst ``Eq.refl [.succ .zero]) (mkConst ``Nat)
-      (lSize+rSize, mkAppN (mkConst ``ChunkedBytes.appendSized)
-        #[lLit, rLit, l, r, mkApp refl lLit, mkApp refl rLit])
-termination_by _ n => n
-decreasing_by all_goals omega
-
-/-- Read an ELF fixture into a balanced tree of compact, checked little-endian literals.
-Project `ChunkedBytes.bytes` for the existing loader and use `size` and `at?` in
-kernel-evaluated checks over individual ranges. -/
-elab "elf_file_chunked " file:str : term => do
-  let bytes ← readElfFixture file.getString
-  let data := bytes.data
-  let chunkSize := 256
-  let mut chunks := #[]
-  for start in [0:bytes.size:chunkSize] do
-    let len := min chunkSize (bytes.size-start)
-    chunks := chunks.push (len, mkApp2 (mkConst ``ChunkedBytes.packed) (mkNatLit len)
-      (mkNatLit (packElfFixture data start len)))
-  if chunks.isEmpty then
-    return mkApp2 (mkConst ``ChunkedBytes.packed) (mkNatLit 0) (mkNatLit 0)
-  return (joinChunks chunks 0 chunks.size).2
 
 /-- A decided `isSome` names the value (for results without decidable equality, as `Elf`). -/
 theorem eq_some_getD {α} {o : Option α} {d : α} (h : o.isSome = true) : o = some (o.getD d) := by
