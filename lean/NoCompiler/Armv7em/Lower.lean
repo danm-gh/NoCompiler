@@ -69,17 +69,33 @@ private def adr (rd : Reg4) (imm : Int) (width : Nat) : List Op :=
     (.guard (if rd = Reg4.pc then .not .tt else .tt) ::
       .setReg (some rd) value :: fallthrough width)
 
-private def storeOff (size : MemWidth) (rt rn : Reg4) (imm : Int) (width : Nat) : List Op :=
-  let addr := VExp.bin .add (readReg rn) (.lit (BitVec.ofInt 32 imm))
+private def addresses (rn : Reg4) : AddrMode → VExp 32 Reg × Option (VExp 32 Reg)
+  | .off imm => (.bin .add (readReg rn) (.lit (BitVec.ofInt 32 imm)), none)
+  | .pre imm =>
+    let ea := VExp.bin .add (readReg rn) (.lit (BitVec.ofInt 32 imm))
+    (ea, some ea)
+  | .post imm => (readReg rn, some (.bin .add (readReg rn) (.lit (BitVec.ofInt 32 imm))))
+  | .reg rm shift =>
+    let index := VExp.bin .shl (readReg rm) (.lit (BitVec.ofNat 32 (min shift 32)))
+    (.bin .add (readReg rn) index, none)
+
+private def store (size : MemWidth) (rt rn : Reg4) (mode : AddrMode) (width : Nat) : List Op :=
+  let (addr, wb) := addresses rn mode
+  let wbGuard := match wb with
+    | some e => if rn = Reg4.sp then [.guard (.eq (.bin .and e (.lit 3#32)) (.lit 0#32))] else []
+    | none => []
+  let writeback := match wb with
+    | some e => if rn = Reg4.pc then [] else [.setReg (some rn) e]
+    | none => []
   withIT false width
-    (.guard (if rt = Reg4.pc then .not .tt else .tt) ::
-      .store ⟨size.bytes, size.bytes, false⟩ addr (readReg rt) :: fallthrough width)
+    (wbGuard ++ [.guard (if rt = Reg4.pc then .not .tt else .tt),
+      .store ⟨size.bytes, size.bytes, false⟩ addr (readReg rt)] ++ writeback ++ fallthrough width)
 
 def lower : Instr → Option (List Op)
   | .nop width => some (fallthrough width)
   | .b imm width => some (branch imm width)
   | .adr rd imm width => some (adr rd imm width)
-  | .str size rt rn (.off imm) width => some (storeOff size rt rn imm width)
+  | .str size rt rn mode width => some (store size rt rn mode width)
   | _ => none
 
 private theorem nop_run (width : Nat) (s : State) :
@@ -143,35 +159,60 @@ private theorem adr_ok (prof : Profile) (P : Perm32) (rd : Reg4) (imm : Int)
     (width : Nat) (s : State) : InstrOk prof P (.adr rd imm width) s := by
   simp [InstrOk, access, Instr.feature, Profile.allowsFeature, Instr.isBranch]
 
-private def storeTrace (size : MemWidth) (rn : Reg4) (imm : Int) (s : State) : List (Ev 32) :=
+private def storeTrace (size : MemWidth) (rn : Reg4) (mode : AddrMode) (s : State) : List (Ev 32) :=
   if s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV then []
-  else [.wr (s.reg rn + BitVec.ofInt 32 imm) size.bytes]
+  else [.wr (evalAddrMode s rn mode).1 size.bytes]
 
-private theorem storeOff_run (prof : Profile) (size : MemWidth) (rt rn : Reg4)
-    (imm : Int) (width : Nat) (s : State) :
-    MOp.run sem (storeOff size rt rn imm width) (view s) =
-      ((exec prof (.str size rt rn (.off imm) width) s).elim .fault (fun s' => .ok (view s')),
-       if (exec prof (.str size rt rn (.off imm) width) s).isSome then storeTrace size rn imm s else []) := by
+private theorem shift_clamped (v : Word32) (shift : Nat) :
+    v <<< (min shift 32 % 4294967296) = v <<< shift := by
+  rw [Nat.mod_eq_of_lt (by have := Nat.min_le_right shift 32; omega)]
+  rcases Nat.le_total shift 32 with h | h
+  · rw [Nat.min_eq_left h]
+  · rw [Nat.min_eq_right h, BitVec.shiftLeft_eq_zero (by decide), BitVec.shiftLeft_eq_zero h]
+
+set_option maxHeartbeats 600000 in
+private theorem store_run (prof : Profile) (size : MemWidth) (rt rn : Reg4)
+    (mode : AddrMode) (width : Nat) (s : State) :
+    MOp.run sem (store size rt rn mode width) (view s) =
+      ((exec prof (.str size rt rn mode width) s).elim .fault (fun s' => .ok (view s')),
+       if (exec prof (.str size rt rn mode width) s).isSome then storeTrace size rn mode s else []) := by
   by_cases hzero : s.itState.toNat &&& 15 = 0 <;>
   by_cases hcond : condHolds (BitVec.ofNat 4 (s.itState.toNat >>> 4))
     s.flagN s.flagZ s.flagC s.flagV = true <;>
   by_cases hrt : rt = Reg4.pc <;>
   by_cases hrn : rn = Reg4.pc <;>
-  by_cases hal : (s.reg rn + BitVec.ofInt 32 imm).toNat % size.bytes = 0 <;>
-  simp [State.reg, hrn] at hal <;>
-  simp [storeOff, withIT, fallthrough, MOp.run_cons, MOp.exec1, MOp.step, VExp.eval, CExp.eval,
-    BinOp.eval, seqR, MState.setReg, MState.setRegs, sem, view, readReg, storeTrace,
-    exec, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, State.currentCond,
-    State.inITBlock, State.reg, State.setMem, State.setPc, State.advanceIT, spWriteGuard,
-    Instr.width, evalAddrMode, aligned32, hzero, hcond, hrt, hrn, hal] <;>
-  funext r <;> cases r <;> simp
+  by_cases hal : (evalAddrMode s rn mode).1.toNat % size.bytes = 0 <;>
+  by_cases hwb : (evalAddrMode s rn mode).2.all (spWriteOk rn) = true <;>
+  cases mode <;>
+  simp [evalAddrMode, State.reg, hrn, -BitVec.toNat_shiftLeft, -BitVec.toNat_add,
+    -BitVec.shiftLeft_add_distrib] at hal <;>
+  simp [evalAddrMode, State.reg, spWriteOk, hrn] at hwb <;>
+  simp [store, addresses, withIT, fallthrough, MOp.run_cons, MOp.exec1, MOp.step,
+    VExp.eval, CExp.eval, BinOp.eval, seqR, MState.setReg, MState.setRegs, sem, view, readReg,
+    storeTrace, exec, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, State.currentCond,
+    State.inITBlock, State.reg, State.setMem, State.setPc, State.setReg, State.advanceIT, spWriteGuard,
+    spWriteOk, Instr.width, evalAddrMode, aligned32, hzero, hcond, hrt, hrn, hal, shift_clamped,
+    -BitVec.toNat_shiftLeft, -BitVec.toNat_add, -BitVec.shiftLeft_add_distrib] <;>
+  try (funext r; cases r <;> simp [Option.elim])
+  all_goals
+    by_cases hsp : rn = Reg4.sp
+    <;> simp_all [MOp.run_cons, MOp.exec1, MOp.step, VExp.eval, CExp.eval, BinOp.eval,
+      seqR, MState.setReg, MState.setRegs, Option.elim, shift_clamped,
+      -BitVec.toNat_shiftLeft, -BitVec.toNat_add, -BitVec.shiftLeft_add_distrib]
+    <;> try (funext r; cases r <;> simp_all)
+  all_goals
+    rename_i rm shift
+    by_cases hrm : rm = Reg4.pc <;>
+      simp_all [VExp.eval, BinOp.eval, seqR, shift_clamped, -BitVec.toNat_shiftLeft,
+        -BitVec.toNat_add, -BitVec.shiftLeft_add_distrib] <;>
+      try (funext r; cases r <;> simp_all)
 
-private theorem storeOff_ok (prof : Profile) (P : Perm32) (size : MemWidth) (rt rn : Reg4)
-    (imm : Int) (width : Nat) (s : State) :
-    InstrOk prof P (.str size rt rn (.off imm) width) s ↔
-      ∀ e ∈ storeTrace size rn imm s, e.allowedBy P := by
+private theorem store_ok (prof : Profile) (P : Perm32) (size : MemWidth) (rt rn : Reg4)
+    (mode : AddrMode) (width : Nat) (s : State) :
+    InstrOk prof P (.str size rt rn mode width) s ↔
+      ∀ e ∈ storeTrace size rn mode s, e.allowedBy P := by
   by_cases hskip : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [InstrOk, access, Instr.feature, Profile.allowsFeature, Instr.isBranch, evalAddrMode,
+  simp [InstrOk, access, Instr.feature, Profile.allowsFeature, Instr.isBranch,
     storeTrace, hskip, Ev.allowedBy]
 
 private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
@@ -181,9 +222,7 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
   case nop width => subst ops; rw [nop_run, nop_exec]; rfl
   case b imm width => subst ops; rw [branch_run prof]
   case adr rd imm width => subst ops; rw [adr_run prof]
-  case str size rt rn mode width =>
-    cases mode <;> simp at hl
-    case off imm => subst ops; rw [storeOff_run prof]
+  case str size rt rn mode width => subst ops; rw [store_run prof]
 
 /-- Shared lowering for the opcode classes with an established exact correspondence. -/
 def isa (prof : Profile) : IsaLowering 32 where
@@ -223,13 +262,11 @@ def isa (prof : Profile) : IsaLowering 32 where
       rw [adr_run prof]
       simp [adr_ok]
     case str size rt rn mode width =>
-      cases mode <;> simp at hl
-      case off imm =>
-        subst ops
-        rw [storeOff_run prof] at hnf ⊢
-        cases hex : exec prof (.str size rt rn (.off imm) width) s with
-        | none => simp [hex] at hnf
-        | some _ => simpa [hex] using storeOff_ok prof P size rt rn imm width s
+      subst ops
+      rw [store_run prof] at hnf ⊢
+      cases hex : exec prof (.str size rt rn mode width) s with
+      | none => simp [hex] at hnf
+      | some _ => simpa [hex] using store_ok prof P size rt rn mode width s
   lower_sys := by
     intro i ops s hl
     rw [outcome prof i ops s hl]

@@ -54,6 +54,26 @@ example : run store entry = some (some 0x1002#32, []) := by decide +kernel
 example : run (Instr.str .w Reg4.r0 Reg4.r1 (.off 1) 2) { entry with itState := 0 } =
     some (none, []) := by decide +kernel
 
+private def storeWriteback (mode : AddrMode) :=
+  (Lower.lower (.str .w Reg4.r0 Reg4.r1 mode 4)).map fun ops =>
+    let s : State := { entry with itState := 0, regs := fun r => if r = Reg4.r1 then 0x2000#32 else 7#32 }
+    let (out, trace) := MOp.run Lower.sem ops (Lower.view s)
+    (out.toOption.map (fun (m : MState 32 Lower.Reg Lower.Aux) =>
+      (m.reg (some Reg4.r1), m.mem 0x2004#32)), trace)
+
+example : storeWriteback (.pre 4) = some (some (0x2004#32, 7#8), [.wr 0x2004#32 4]) := by
+  decide +kernel
+
+example : storeWriteback (.post 4) = some (some (0x2004#32, 0#8), [.wr 0x2000#32 4]) := by
+  decide +kernel
+
+example : storeWriteback (.reg Reg4.r0 2) =
+    some (some (0x2000#32, 0#8), [.wr 0x201c#32 4]) := by decide +kernel
+
+/-- With byte alignment satisfied, the invalid SP writeback still faults before any store. -/
+example : run (.str .b Reg4.r0 Reg4.sp (.post 1) 4) { entry with itState := 0 } =
+    some (none, []) := by decide +kernel
+
 /-- Unsupported: the Thumb model has no SVC environment handoff. -/
 example : (Lower.isa .base).checkTransfer (.sysUnsupported "svc" 2) (fun _ => true) = false := by
   decide +kernel
