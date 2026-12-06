@@ -139,3 +139,6 @@ import NoCompiler.Deployment.L2
 import NoCompiler.Deployment.ThumbStartup
 import NoCompiler.Deployment.ThumbFlash
 import NoCompiler.Deployment.ThumbBootPrefix
+import NoCompiler.ISA.RV64.Typed.Api
+import NoCompiler.ISA.AArch64.Typed.Api
+import NoCompiler.ISA.Armv7EM.Typed.Api
