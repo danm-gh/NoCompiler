@@ -136,6 +136,7 @@ theorem sound (P : Perm32) (s : State) (entryIT : BitVec 8) (hit : s.itState = e
     case «opaque» x ds srcs =>
       cases x
       case data operation => simp [transfer, step] at hc
+      case wideMultiply signed accumulate => simp [transfer, step] at hc
       case boundedData bound operation => simp [transfer, step] at hc
       case condValue cond =>
         cases ds with

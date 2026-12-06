@@ -1,4 +1,5 @@
 import NoCompiler.A64.Sound.Ret
+import NoCompiler.Rel.CallProof
 import NoCompiler.A64.Ext.Lemmas
 import NoCompiler.Typed.Sound.CallSpec
 import NoCompiler.Typed.Sound.Addr
@@ -88,6 +89,60 @@ theorem Step.of_le {c : Code} {P P' : Perm} {s s' s1 : Arm64.State}
       unfold InstrOk at hok'; rw [access_svc] at hok'; exact hok'.elim
     | ext _ he _ _ => rw [instrAt_none_of_extAt he] at hi; cases hi
     | svc _ _ _ hst' => exact .svc hr hi hok hst'
+
+namespace Rel
+
+/-- AAPCS64 integer register and return-link conventions. -/
+def a64Abi : Core.Abi 64 NoCompiler.Reg where
+  sp := 31
+  link := 30
+  preserved := A64.preservedRegs
+  stackAlignment := 16
+  linkTarget := id
+  linkOk := fun link => decide (NoCompiler.aligned link 4)
+
+theorem a64Abi_preserves (s t : Arm64.State) :
+    a64Abi.preserves A64.reg s t ↔
+      ∀ r ∈ A64.preservedRegs, A64.reg t r = A64.reg s r :=
+  Iff.rfl
+
+theorem a64Abi_checkEntry_eq (callee : Dom) (parent : Perm) (stackBytes : Nat) (sp link : Word) :
+    a64Abi.checkEntry callee parent stackBytes sp link =
+      NoCompiler.Rel.abi64Ok 16 4 callee parent stackBytes sp link :=
+  rfl
+
+/-- Thin `Core.CallTarget` adapter for AArch64 (`sp` 16-byte aligned, `x30` 4-byte aligned). -/
+@[reducible] def a64Target : Core.CallTarget where
+  State := Arm64.State
+  Image := Code
+  Perm := Perm
+  Dom := Dom
+  Word := Word
+  Reg := BitVec 5
+  decWord := inferInstance
+  step := Step
+  inD := InD
+  domSub := Shared.Dom.sub
+  permLe := Shared.Perm.le
+  pc := Arm64.State.pc
+  live := fun s => s.status = .Running
+  liveOk := fun s => decide (s.status = .Running)
+  live_sound := of_decide_eq_true
+  sp := Arm64.State.sp
+  link := fun s => s.readReg64 (.gpr 30#5)
+  reg := fun s r => s.readReg64 (.gpr r)
+  abiOk := fun callee P stackBytes s =>
+    a64Abi.checkEntry callee P stackBytes s.sp (s.readReg64 (.gpr 30#5))
+  AbiHolds := fun callee P stackBytes s =>
+    NoCompiler.Rel.Abi64Holds 16 4 callee P stackBytes s.sp (s.readReg64 (.gpr 30#5))
+  abi_sound := NoCompiler.Rel.abi64_sound
+  loansOk := NoCompiler.Rel.checkLoans
+  loans_sound := NoCompiler.Rel.checkLoans_sound
+  inD_mono := fun sub h => ⟨sub _ h.1, h.2⟩
+  step_mono := fun le h => h.mono le
+  step_restrict := fun _ h h' => h.of_le h'
+
+end Rel
 
 /-- A run under a smaller permission in a smaller domain is a run of the caller. -/
 theorem Reach.lift {c : Code} {P P' : Perm} {D D' : Dom} {Q : Arm64.State → Prop}
@@ -714,8 +769,31 @@ theorem callee_setup {f : Fn} {E : Env} {P : Perm} {S : Ty}
 theorem ReachP.lift {c : Code} {P P' : Perm} {D D' : Dom} {Q : Arm64.State → Prop} {n : Nat}
     {s : Arm64.State} (h : ReachP c P D Q n s) (hp : P.le P') (hD : D.sub D') :
     ReachP c P' D' Q n s :=
-  Core.ReachP.lift h (fun _ h => ⟨hD _ h.1, h.2⟩) (fun _ _ h => h.mono hp)
-    (fun _ _ _ ⟨_, h1⟩ h => h1.of_le h)
+  Rel.a64Target.liftPrefix hD hp h
+
+namespace Spec
+
+/-- Machine boundary of a typed call. The signature precondition supplies the logical arguments. -/
+def callContract {α : Type} (sp : Spec α) (a : α) (D : Dom) (entry : Word) (s : Arm64.State) :
+    Core.CallContract Rel.a64Target where
+  target := entry
+  returnAddr := some (s.readReg64 (.gpr 30#5))
+  callee := D
+  arguments := []
+  stackBytes := sp.stack
+  loans := sp.perm a s
+
+theorem callContract_holds {α : Type} (sp : Spec α) {D : Dom} {entry : Word}
+    {s : Arm64.State} {P : Perm} (a : α) (he : Entry D entry s) (hP : (sp.perm a s).le P) :
+    (sp.callContract a D entry s).Holds P s := by
+  refine ⟨he.pc, he.live, fun _ h => Option.some.inj h, ?_, ?_, hP⟩
+  · simp [callContract]
+  · exact NoCompiler.Rel.abi64_of_frame he.sp he.retAligned he.ret
+      (by
+        change stackRegion s sp.stack ∈ (sp.perm a s).wr
+        simp [perm]) hP
+
+end Spec
 
 /-- What the callee promises at `s1`, from the caller's view: its run, total or not, keeps
     to our permission and domain and returns as `AfterCall` says. -/
@@ -732,14 +810,16 @@ theorem CalleeRun.reach {c : Code} {P : Perm} {D Dg : Dom} {t : Word} {T : TokEn
     Reach c P D R s1 := by
   obtain ⟨hm, hDg, he, hpre, hmap, hle, hpost⟩ := h
   exact Core.Reach.mono hpost
-    (Reach.lift (hm.total hp a s1 he hpre hmap (fun x hx => hpr x (hle.write x hx))) hle hDg)
+    (Rel.a64Target.enterContract hDg ((Sig.spec g T).callContract_holds a he hle)
+      (hm.total hp a s1 he hpre hmap (fun x hx => hpr x (hle.write x hx))))
 
 theorem CalleeRun.reachP {c : Code} {P : Perm} {D Dg : Dom} {t : Word} {T : TokEnv} {g : Sig}
     {a : Val × TokFp} {s1 : Arm64.State} {R : Arm64.State → Prop}
     (h : CalleeRun c P D Dg t T g a s1 R) (hpr : Protected c P) : ∀ n, ReachP c P D R n s1 := by
   obtain ⟨hm, hDg, he, hpre, hmap, hle, hpost⟩ := h
   exact fun n => Core.ReachP.mono hpost
-    (ReachP.lift (hm.partial a s1 he hpre hmap (fun x hx => hpr x (hle.write x hx)) n) hle hDg)
+    (ReachP.lift (hm.partial a s1 he hpre hmap (fun x hx => hpr x (hle.write x hx)) n)
+      ((Sig.spec g T).callContract_holds a he hle).loans hDg)
 
 /-- **A tail call** (`b` to a callee in the table, the frame given back), unpacked: the step to
     the callee and its run, returning (to the caller's caller) with the exit conditions. -/

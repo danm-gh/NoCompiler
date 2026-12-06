@@ -554,6 +554,50 @@ example : (match saturated false 3 (.var 1) with
     | .fork _ yes _ => resultReg Reg4.r1 (.next yes) == some 7
     | _ => false) = true := by decide +kernel
 
+private def saturatedArithmetic (sub dbl : Bool) (left right : NoCompiler.Rel.Tm) :
+    NoCompiler.Rel.Res :=
+  let σ := NoCompiler.Rel.Gen.set (NoCompiler.Rel.Gen.set operands 1 left) 2 right
+  outsideSym .withDsp NoCompiler.Rel.Tm.ld 0x1000 0x1004 0
+    (.qaddsub sub dbl Reg4.r2 Reg4.r1 Reg4.r2) σ
+
+example : resultReg Reg4.r2 (saturatedArithmetic false false (.lit 0x7fffffff) (.lit 1)) =
+    some 0x7fffffff := by decide +kernel
+example : resultReg Reg4.r2 (saturatedArithmetic false false (.lit 0x80000000) (.lit 0xffffffff)) =
+    some 0x80000000 := by decide +kernel
+example : resultReg Reg4.r2 (saturatedArithmetic true false (.lit 0x80000000) (.lit 1)) =
+    some 0x80000000 := by decide +kernel
+example : resultReg Reg4.r2 (saturatedArithmetic true true (.lit 0) (.lit 0x40000000)) =
+    some 0x80000001 := by decide +kernel
+example : resultReg Reg4.r2 (saturatedArithmetic false true (.lit 3) (.lit 0xc0000000)) =
+    some 0x80000003 := by decide +kernel
+example : (match saturatedArithmetic true true (.var 1) (.var 2) with
+    | .fork _ yes no => yes.pc == some 0x1004 && no.pc == some 0x1004
+    | _ => false) = true := by decide +kernel
+
+example : (match nestedViaLowering .withDsp NoCompiler.Rel.Tm.ld
+    (.qaddsub true true Reg4.r0 Reg4.r1 Reg4.r2) (setIT conditionInputs 8) with
+    | .fork _ yes no => yes.pc == some 0x1004 && no.pc == some 0x1004
+    | _ => false) = true := by decide +kernel
+
+private def wideMultiply (signed accumulate : Bool) (lo hi : Word) : NoCompiler.Rel.Res :=
+  let σ := NoCompiler.Rel.Gen.set (NoCompiler.Rel.Gen.set operands 0 (.lit lo)) 1 (.lit hi)
+  let σ := NoCompiler.Rel.Gen.set σ 2 (.lit 2)
+  let i := match signed, accumulate with
+    | false, false => Instr.umull Reg4.r0 Reg4.r1 Reg4.r0 Reg4.r2
+    | true, false => Instr.smull Reg4.r0 Reg4.r1 Reg4.r0 Reg4.r2
+    | false, true => Instr.umlal Reg4.r0 Reg4.r1 Reg4.r0 Reg4.r2
+    | true, true => Instr.smlal Reg4.r0 Reg4.r1 Reg4.r0 Reg4.r2
+  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1004 0 i σ
+
+example : resultReg Reg4.r0 (wideMultiply false false 0xffffffff 0) = some 0xfffffffe ∧
+    resultReg Reg4.r1 (wideMultiply false false 0xffffffff 0) = some 1 := by decide +kernel
+example : resultReg Reg4.r0 (wideMultiply true false 0xffffffff 0) = some 0xfffffffe ∧
+    resultReg Reg4.r1 (wideMultiply true false 0xffffffff 0) = some 0xffffffff := by decide +kernel
+example : resultReg Reg4.r0 (wideMultiply false true 0xffffffff 3) = some 0xfffffffd ∧
+    resultReg Reg4.r1 (wideMultiply false true 0xffffffff 3) = some 5 := by decide +kernel
+example : resultReg Reg4.r0 (wideMultiply true true 0xffffffff 3) = some 0xfffffffd ∧
+    resultReg Reg4.r1 (wideMultiply true true 0xffffffff 3) = some 3 := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 

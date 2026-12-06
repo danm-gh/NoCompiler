@@ -78,16 +78,18 @@ theorem of_reach {Q : State → Prop} {s} (h : Reach c P D Q s) : ∀ n, ReachP 
     | zero => exact .zero
     | succ n => exact .step hd hex (fun s' h' => ih s' h' n)
 
-/-- Sequential composition, into a larger region and permission (calls). -/
+/-- Sequential composition into the caller, using at most the remaining fuel. -/
+theorem bind_le {P₁ P₂ : Perm} {D₁ D₂ : Dom} {Q₁ Q₂ : State → Prop} {n s}
+    (h : ReachP c P₁ D₁ Q₁ n s) (hP : P₁.le P₂) (hD : D₁.sub D₂)
+    (k : ∀ m ≤ n, ∀ s', Q₁ s' → ReachP c P₂ D₂ Q₂ m s') : ReachP c P₂ D₂ Q₂ n s :=
+  ofCore <| (Rel.rv64Target.liftPrefix hD hP h.toCore).bind
+    fun m hm s' hq => (k m hm s' hq).toCore
+
+/-- Sequential composition into a larger region and permission. -/
 theorem bind {P₁ P₂ : Perm} {D₁ D₂ : Dom} {Q₁ Q₂ : State → Prop} {n s}
     (h : ReachP c P₁ D₁ Q₁ n s) (hP : P₁.le P₂) (hD : D₁.sub D₂)
-    (k : ∀ m s', Q₁ s' → ReachP c P₂ D₂ Q₂ m s') : ReachP c P₂ D₂ Q₂ n s := by
-  induction h with
-  | zero => exact .zero
-  | done hq => exact k _ _ hq
-  | step hd hex _ ih =>
-    obtain ⟨s₁, h₁⟩ := hex
-    exact .step (hD _ hd) ⟨s₁, h₁.mono hP⟩ (fun s' h' => ih s' (h₁.restrict h'))
+    (k : ∀ m s', Q₁ s' → ReachP c P₂ D₂ Q₂ m s') : ReachP c P₂ D₂ Q₂ n s :=
+  h.bind_le hP hD (fun m _ => k m)
 
 /-- Carry an invariant of every step into the goal. -/
 theorem inv {Q I : State → Prop} (hI : ∀ u u', I u → Step c P u u' → I u') {n s}
@@ -205,7 +207,8 @@ theorem VerifiedImgP.call {Dg D : Dom} {entry : Word} {sp : Spec α} {P : Perm}
     (he : Entry Dg entry s) (hpre : sp.pre a s) (hD : Dg.sub D) (hP : (sp.perm a s).le P)
     (k : ∀ m s', sp.Done a s s' → (∀ x, ¬ (sp.perm a s).writable x → s'.mem x = s.mem x) →
       ReachP c P D Q m s') (n : Nat) : ReachP c P D Q n s :=
-  ReachP.bind (hg.frame a s he hpre n) hP hD (fun m s' ⟨⟨_, hd⟩, hm⟩ => k m s' hd hm)
+  ReachP.bind (hg.frame a s he hpre n) (sp.callContract_holds a he hP).loans hD
+    (fun m s' ⟨⟨_, hd⟩, hm⟩ => k m s' hd hm)
 
 namespace Typed
 

@@ -137,4 +137,9 @@ theorem Reach.frame {c : Code} {P : Perm} {D : Dom} {Q : State → Prop} {s : St
   Reach.inv (I := fun u => ∀ x, ¬ P.writable x → u.mem x = s.mem x)
     (fun _ _ hu hs x hx => (hs.frame x hx).trans (hu x hx)) h (fun _ _ => rfl)
 
+/-- Registers a callee must give back unchanged: sp, gp, tp, s0 to s11. -/
+def preservedRegs : List Reg := [2, 3, 4, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
+
+def Preserved (s s' : State) : Prop := ∀ r ∈ preservedRegs, s'.reg r = s.reg r
+
 end NoCompiler

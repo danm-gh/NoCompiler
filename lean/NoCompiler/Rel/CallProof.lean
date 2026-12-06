@@ -1,5 +1,4 @@
 import NoCompiler.Core.Abi
-import NoCompiler.Spec
 import NoCompiler.Lemmas
 
 /-!
@@ -75,6 +74,16 @@ theorem abi64_sound {spAlign linkAlign : Nat} {callee : Dom} {parent : Perm}
     Abi64Holds spAlign linkAlign callee parent stackBytes sp link := by
   have entry := Core.Abi.checkEntry_sound (abi := rv64Abi spAlign linkAlign) h
   exact ⟨entry.stackAligned, of_decide_eq_true entry.linkValid, entry.linkOutside, entry.writable⟩
+
+/-- A typed callee's frame is writable under the parent permission whenever its loans fit. -/
+theorem abi64_of_frame {spAlign linkAlign : Nat} {callee : Dom} {loans parent : Perm}
+    {stackBytes : Nat} {sp link : Word}
+    (hsp : aligned sp spAlign) (hlink : aligned link linkAlign) (hout : ¬ callee.mem link)
+    (frame : (⟨sp - BitVec.ofNat 64 stackBytes, stackBytes⟩ : Region) ∈ loans.wr)
+    (permissions : loans.le parent) :
+    Abi64Holds spAlign linkAlign callee parent stackBytes sp link :=
+  ⟨hsp, hlink, hout, Shared.Perm.canWrite_mono permissions
+    (Shared.Perm.canWrite_of_covers frame (by simp [Shared.Region.covers]))⟩
 
 /-! ### RV64 fixed-width adapter -/
 

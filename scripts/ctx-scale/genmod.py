@@ -56,8 +56,8 @@ L = [f"import Big.Chk{j}" for j in range(M)] + [hdr,
  f"theorem rows : Ctx.RowsOk T.cert code code regs :=\n  T.rowsOk_of_segsB fit {allp(ks, lambda k: f'ok{k}')}",
  """theorem sim {P : Perm 32} :
     RelSim (Ctx.step toy code P) (Ctx.step toy code P) (Ctx.inX (L := toy) dom (fun _ => true))
-      (Ctx.inX (L := toy) dom (fun _ => true)) (Ctx.Inv T.cert (fun _ => True) (fun _ => False))
-      (Ctx.Inv T.cert (fun _ => True) (fun _ => False)) :=
+      (Ctx.inX (L := toy) dom (fun _ => true)) (Ctx.Inv T.cert (fun _ => true) (fun _ => True) (fun _ => False))
+      (Ctx.Inv T.cert (fun _ => true) (fun _ => True) (fun _ => False)) :=
   Ctx.relSim T.cert rows (fun r => List.mem_finRange r)
     (fun _ _ _ _ _ _ _ e _ => by cases e <;> simp [MissesRd])
     (fun _ _ _ _ _ => trivial)

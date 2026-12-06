@@ -56,17 +56,17 @@ theorem replaces_of_ctx [DecidableEq L.Instr] (C : Ctx.Cert L)
         (∀ f, (C.agr (pcOf L l')).2 f = true → C.out.2 f = true))
     (hjt : ∀ l l', G l → C.cov (pcOf L l) = true → (C.jt (pcOf L l)).isEmpty = false →
       Ctx.step L codeL P l l' → pcOf L l' ∈ C.jt (pcOf L l))
-    (hreg : ∀ l r, Ctx.Inv C G Z l r → C.cov (pcOf L l) = false → C.entry (pcOf L l) = true →
+    (hreg : ∀ l r, Ctx.Inv C live G Z l r → C.cov (pcOf L l) = false → C.entry (pcOf L l) = true →
       Ctx.inX C.domL live l → ∃ DL DR : L.State → Prop, DL l ∧
         (∀ u, DL u → Ctx.inX C.domL live u) ∧ (∀ u, DR u → Ctx.inX C.domR live u) ∧
         ∀ l', Run (Ctx.step L codeL P) DL l l' →
-          ∃ r', Run (Ctx.step L codeR P) DR r r' ∧ Ctx.Inv C G Z l' r')
+          ∃ r', Run (Ctx.step L codeR P) DR r r' ∧ Ctx.Inv C live G Z l' r')
     (har : ∀ x vs f a, C.ar x ≤ (L.I.opSem x vs f a).1.length)
-    (inv : Ctx.Inv C G Z l0 r0)
+    (inv : Ctx.Inv C live G Z l0 r0)
     (totL : Exec (stepU L codeL) (Ctx.inX C.domL live) (fun _ => True) l0)
     (safeL : MemSafe L codeL P (Ctx.inX C.domL live) l0)
     (safeR : MemSafe L codeR P (Ctx.inX C.domR live) r0) :
-    Replaces L codeL codeR P (Ctx.inX C.domL live) (Ctx.inX C.domR live) (Ctx.Inv C G Z) l0 r0 :=
+    Replaces L codeL codeR P (Ctx.inX C.domL live) (Ctx.inX C.domR live) (Ctx.Inv C live G Z) l0 r0 :=
   replaces_of_relSim (Ctx.relSim C hok hregs hmiss hG hret hjt hreg har) inv totL safeL safeR
 
 end NoCompiler.Rel.Replace.Safe

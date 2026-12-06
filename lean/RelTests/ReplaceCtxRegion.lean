@@ -171,7 +171,7 @@ theorem pc4 {l : St} (h : C.entry (Ctx.pcOf toy l) = true) : l.pc = 4 := by
   simpa [C, Ctx.pcOf, toy] using h
 
 def hreg (P : Perm 8) :=
-  Ctx.hreg_of_regionRefines (L := toy) (codeL := codeL) (codeR := codeR) (P := P) (live := live)
+  Ctx.hreg_of_regionRefines (L := toy) (live := live)
     (G := G) (Z := Z) C (fun _ => DL 4) (fun _ => DR 4) (fun _ => contract)
     (fun _ _ => region_refines P)
     (fun l h hin => ⟨hin, .inl (pc4 h)⟩)
@@ -186,7 +186,7 @@ def hreg (P : Perm 8) :=
     (fun l r l' r' _ _ ⟨hl, hr, h2, hm, ha⟩ => by
       refine ⟨trivial, ⟨fun x hx => ?_, fun f hf => ?_, fun a _ => by show l'.mem a = r'.mem a; rw [hm],
         hl.trans hr.symm, ha⟩,
-        by show Ctx.okPt C l'.pc = true; rw [hl]; decide⟩
+        Ctx.pt_of C (by show Ctx.okPt C l'.pc = true; rw [hl]; decide) rfl⟩
       · have key : ∀ y : Fin 4, (agr 2).1 y = true → y = 2 := by decide
         have hx' : (agr 2).1 x = true := by rw [← hl]; exact hx
         have : x = (2 : R) := key x hx'
@@ -208,8 +208,8 @@ theorem ctx_region_match {P : Perm 8} {l r f : St}
     · have : x = 0 := by revert hx; revert x; decide
       subst this; exact h0r
     · cases f <;> simp [agr, noFlags] at hf
-  have inv : Ctx.Inv C G Z l r :=
-    ⟨trivial, ag0, by show Ctx.okPt C l.pc = true; rw [hl]; decide⟩
+  have inv : Ctx.Inv C live G Z l r :=
+    ⟨trivial, ag0, Ctx.pt_of C (by show Ctx.okPt C l.pc = true; rw [hl]; decide) rfl⟩
   obtain ⟨g, hg, _, ag, _⟩ := Ctx.match_run (live := live) C (Ctx.rowsOk_of_ctxOk C ctx_ok fun q h => by simpa [C] using h)
     (fun r => List.mem_finRange r)
     (fun _ _ _ _ _ _ _ e _ => by cases e <;> simp [MissesRd])
