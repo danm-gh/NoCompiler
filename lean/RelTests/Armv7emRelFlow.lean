@@ -476,6 +476,17 @@ example : resultReg Reg4.r1 (reverseBytes .rev16) = some 0xcdab88f6 := by decide
 example : resultReg Reg4.r1 (reverseBytes .revsh) = some 0xffff88f6 := by decide +kernel
 example : resultReg Reg4.r1 (reverseBytes .rbit) = some 0x116fb3d5 := by decide +kernel
 
+private def multiplyHalfwords (topLeft topRight : Bool) : NoCompiler.Rel.Res :=
+  let σ := NoCompiler.Rel.Gen.set (NoCompiler.Rel.Gen.set operands 1 (.lit 0xfffd0002))
+    2 (.lit 0x0004fffb)
+  outsideSym .withDsp NoCompiler.Rel.Tm.ld 0x1000 0x1004 0
+    (.smulxy Reg4.r1 Reg4.r1 Reg4.r2 topLeft topRight) σ
+
+example : resultReg Reg4.r1 (multiplyHalfwords false false) = some 0xfffffff6 := by decide +kernel
+example : resultReg Reg4.r1 (multiplyHalfwords false true) = some 8 := by decide +kernel
+example : resultReg Reg4.r1 (multiplyHalfwords true false) = some 15 := by decide +kernel
+example : resultReg Reg4.r1 (multiplyHalfwords true true) = some 0xfffffff4 := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 
