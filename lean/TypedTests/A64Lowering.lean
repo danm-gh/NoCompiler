@@ -74,6 +74,56 @@ example : observe .nop { entry with status := .Halted } = some (none, []) := by 
 example : Lower.isa.checkTransfer (.ldrLit .W64 false (.gpr 0) 16) (fun _ => true) = false :=
   by decide +kernel
 
+private def memEntry : Arm64.State :=
+  { entry with
+    sp := 0x2000
+    regs := ⟨fun i => if i = 0 then 0x2000 else if i = 1 then 0xffffffff else 0x1234⟩
+    mem := Arm64.Memory.ofFn (fun a => BitVec.ofNat 8 a.toNat) (fun _ => some Arm64.Perm.rw) }
+
+private def memory (i : Arm64.Instr) (s : Arm64.State) :=
+  (Lower.lower i).map fun ops =>
+    let (out, trace) := MOp.run Lower.sem ops (Lower.view s)
+    (out.toOption.map fun m : MState 64 Lower.Slot Arm64.State =>
+      let t := Lower.unview m
+      (t.readReg64 (.gpr 0), t.sp, t.mem.read8 0x2001, t.mem.isLazyFree 0x2001), trace)
+
+example : memory (.ldr .W64 .B8 false (.gpr 0) (.Offset .sp 1)) memEntry =
+    some (some (1, 0x2000, 1, false), [.rd 0x2001 1]) := by decide +kernel
+
+example : memory (.ldr .W64 .B8 true (.gpr 0) (.UnscaledOffset .sp (-1))) memEntry =
+    some (some (0xffffffffffffffff, 0x2000, 1, false), [.rd 0x1fff 1]) := by decide +kernel
+
+-- A pre-index load applies writeback before an aliased destination write.
+example : memory (.ldr .W64 .B8 false (.gpr 0) (.PreIndex (.gpr 0) 2)) memEntry =
+    some (some (2, 0x2000, 1, false), [.rd 0x2002 1]) := by decide +kernel
+
+example : memory (.str .B8 (.gpr 2) (.PostIndex (.gpr 0) 8))
+    { memEntry with regs := ⟨fun i => if i = 0 then 0x2001 else 0x1234⟩ } =
+      some (some (0x2009, 0x2000, 0x34, false), [.wr 0x2001 1]) := by decide +kernel
+
+example : memory (.ldr .W64 .B8 false (.gpr 0) (.RegOffset .sp (.gpr 1) .SXTW 1)) memEntry =
+    some (some (0xfe, 0x2000, 1, false), [.rd 0x1ffe 1]) := by decide +kernel
+
+-- Semantic negative: SP alignment is checked on the old base, even when
+-- the effective address produced by pre-indexing is aligned.
+example : memory (.ldr .W64 .X64 false (.gpr 0) (.PreIndex .sp (-1)))
+    { memEntry with sp := 0x2001 } = some (none, []) := by decide +kernel
+
+-- Semantic negative: an unmapped byte fails before emitting an access.
+example : memory (.str .B8 (.gpr 2) (.Offset .sp 1)) { memEntry with mem := .empty } =
+    some (none, []) := by decide +kernel
+
+private def lazyEntry : Arm64.State :=
+  { memEntry with
+    mem := Arm64.Memory.ofFn (fun _ => 0) (fun _ => some { Arm64.Perm.rw with lazyFree := true }) }
+
+-- A store clears lazyFree on the written byte, making it deterministically readable.
+example : memory (.str .B8 (.gpr 2) (.Offset .sp 1)) lazyEntry =
+    some (some (0x2000, 0x2000, 0x34, false), [.wr 0x2001 1]) := by decide +kernel
+
+example : memory (.ldr .W64 .B8 false (.gpr 0) (.Offset .sp 1)) lazyEntry =
+    some (none, []) := by decide +kernel
+
 #print axioms Lower.isa
 #print axioms Lower.run_lower
 

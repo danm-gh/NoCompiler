@@ -1,5 +1,4 @@
-import NoCompiler.A64.Machine
-import NoCompiler.Shared.MOp
+import NoCompiler.A64.Lower.MemoryValue
 
 namespace NoCompiler.A64.Lower
 
@@ -29,19 +28,24 @@ def view (s : Arm64.State) : MState 64 Slot Arm64.State :=
     mem := A64.mem s
     flags := nzcv s.pstate
     pc := s.pc
-    aux := { s with regs := Arm64.RegFile.empty, sp := 0, pstate := {}, pc := 0 } }
+    aux := { s with regs := Arm64.RegFile.empty, sp := 0, pstate := {}, pc := 0,
+                     mem := eraseBytes s.mem } }
 
 def unview (m : MState 64 Slot Arm64.State) : Arm64.State :=
   { m.aux with
     regs := ⟨fun i => m.reg (.gpr i)⟩
     sp := m.reg .sp
-    pstate := ⟨m.flags.n, m.flags.z, m.flags.c, m.flags.v⟩, pc := m.pc }
+    pstate := ⟨m.flags.n, m.flags.z, m.flags.c, m.flags.v⟩, pc := m.pc,
+    mem := restoreBytes m.aux.mem m.mem }
 
 theorem unview_view (s : Arm64.State) : unview (view s) = s := by
+  have h : restoreBytes (eraseBytes s.mem) (A64.mem s) = s.mem := restore_erase s.mem
   cases s
-  rfl
+  simp [unview, view, nzcv, Arm64.RegFile.read, h]
 
 def sem : OpSem 64 Slot Opaque Arm64.State where
+  accessOk s write a n := if write then s.mem.canWrite a n else s.mem.canRead a n
+  storeAux s a n := s.setMem (storeMetadata s.mem a n)
   opSem
     | .running, _, f, s => ([if s.status = .Running then 1 else 0], f, s)
 
@@ -93,37 +97,83 @@ def read : Arm64.Reg → Exp
   cases r <;> simp [read, view, VExp.eval, Arm64.State.readReg64, beq_iff_eq]
   split <;> simp_all [VExp.eval]
 
-def write (r : Arm64.Reg) (e : Exp) : List Op :=
-  match r with
-  | .gpr i => if i = 31#5 then [] else [.setReg (.gpr i) e]
-  | .sp => [.setReg .sp e]
-  | .xzr => []
+def writeSlot : Arm64.Reg → Option Slot
+  | .gpr i => if i = 31#5 then none else some (.gpr i)
+  | .sp => some .sp
+  | .xzr => none
 
-theorem run_write (s : Arm64.State) (r : Arm64.Reg) (e : Exp) :
-    MOp.run sem (write r e) (view s) = (.ok (view (s.writeReg64 r (e.eval (view s)))), []) := by
+def write (r : Arm64.Reg) (e : Exp) : List Op :=
+  (writeSlot r).elim [] fun d => [.setReg d e]
+
+def put (m : MState 64 Slot Arm64.State) (r : Arm64.Reg) (v : Word) :
+    MState 64 Slot Arm64.State :=
+  (writeSlot r).elim m fun d => m.setReg d v
+
+theorem run_write_raw (m : MState 64 Slot Arm64.State) (r : Arm64.Reg) (e : Exp) :
+    MOp.run sem (write r e) m = (.ok (put m r (e.eval m)), []) := by
+  cases h : writeSlot r <;>
+    simp [write, put, h, MOp.run_cons, MOp.exec1, MOp.step, seqR]
+
+theorem put_view (s : Arm64.State) (r : Arm64.Reg) (v : Word) :
+    put (view s) r v = view (s.writeReg64 r v) := by
   cases r with
   | xzr => rfl
   | sp =>
-    simp only [write, MOp.run_cons, MOp.run_nil, MOp.exec1, MOp.step, seqR, List.append_nil]
-    congr 2
-    simp only [MState.setReg, view, Arm64.State.writeReg64, MState.mk.injEq, and_true]
+    simp only [put, writeSlot, Option.elim_some, MState.setReg, view, Arm64.State.writeReg64,
+      MState.mk.injEq, and_true]
     constructor
     · funext a
       cases a <;> rfl
     · rfl
   | gpr i =>
     by_cases h : i = 31#5
-    · simp [write, h, Arm64.State.writeReg64]
-    · simp only [write, ite_eq_right h, MOp.run_cons, MOp.run_nil, MOp.exec1, MOp.step, seqR,
-        List.append_nil]
-      have hb : (i == 31#5) = false := by simp [h]
-      simp only [Arm64.State.writeReg64, hb, Bool.false_eq_true, ↓reduceIte]
-      congr 2
-      simp only [MState.setReg, view, MState.mk.injEq, and_true]
+    · simp [put, writeSlot, h, Arm64.State.writeReg64]
+    · have hb : (i == 31#5) = false := by simp [h]
+      simp only [put, writeSlot, ite_eq_right h, Option.elim_some, Arm64.State.writeReg64,
+        hb, Bool.false_eq_true, ↓reduceIte, MState.setReg, view, MState.mk.injEq, and_true]
       constructor
       · funext a
         cases a <;> simp [Arm64.RegFile.read, Arm64.RegFile.write]
       · rfl
+
+theorem run_write (s : Arm64.State) (r : Arm64.Reg) (e : Exp) :
+    MOp.run sem (write r e) (view s) = (.ok (view (s.writeReg64 r (e.eval (view s)))), []) := by
+  rw [run_write_raw, put_view]
+
+theorem put_scratch (m : MState 64 Slot Arm64.State) (r : Arm64.Reg) (saved v : Word) :
+    put (m.setReg .scratch saved) r v = (put m r v).setReg .scratch saved := by
+  have comm (d : Slot) (h : d ≠ .scratch) :
+      (m.setReg .scratch saved).setReg d v = (m.setReg d v).setReg .scratch saved := by
+    simp only [MState.setReg, MState.mk.injEq, and_true]
+    funext slot
+    by_cases hs : slot = .scratch
+    · subst slot
+      simp [Ne.symm h]
+    · simp [hs]
+  cases r with
+  | gpr i => by_cases h : i = 31#5 <;> simp [put, writeSlot, h, comm]
+  | sp => exact comm .sp (by decide)
+  | xzr => rfl
+
+theorem eval_read_scratch (s : Arm64.State) (r : Arm64.Reg) (v : Word) :
+    (read r).eval ((view s).setReg .scratch v) = s.readReg64 r := by
+  cases r with
+  | gpr i => by_cases h : i = 31#5 <;> simp [read, view, VExp.eval, MState.setReg,
+      Arm64.State.readReg64, h]
+  | sp => rfl
+  | xzr => rfl
+
+@[simp] theorem clear_scratch (s : Arm64.State) (v : Word) :
+    ((view s).setReg .scratch v).setReg .scratch 0 = view s := by
+  simp only [view, MState.setReg, MState.mk.injEq, and_true]
+  funext r
+  cases r <;> rfl
+
+theorem view_setMem (s : Arm64.State) (m : Arm64.Memory) :
+    view (s.setMem m) =
+      { view s with
+        mem := A64.Rel.view m
+        aux := (view s).aux.setMem (eraseBytes m) } := rfl
 
 def nextPc : Exp := .bin .add .pc (.lit 4)
 def target (off : Word) : Exp := .bin .add .pc (.lit off)

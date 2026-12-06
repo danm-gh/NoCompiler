@@ -520,5 +520,5 @@ lean = "RelTests.InPlace"
 [[case]]
 id = "lean-a64-lowering-halted"
 label = "semantic-negative"
-what = "the ordinary AArch64 lowering faults when started from a halted state"
+what = "the AArch64 lowering faults on a halted state, a misaligned SP, an unmapped store, or a lazy-free load"
 lean = "TypedTests.A64Lowering"

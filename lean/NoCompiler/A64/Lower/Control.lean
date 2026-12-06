@@ -75,7 +75,7 @@ def blr (r : Arm64.Reg) : List Op :=
 
 theorem run_blr (s : Arm64.State) (r : Arm64.Reg) :
     MOp.run sem (blr r) (view s) = (.ok (view (A64.exec (.blr r) s)), []) := by
-  simp only [blr, write, show (30#5 = 31#5) = False by decide,
+  simp only [blr, write, writeSlot, Option.elim_some, show (30#5 = 31#5) = False by decide,
     ite_false, List.cons_append, List.nil_append, MOp.run_cons, MOp.run_nil, MOp.exec1,
     MOp.step, seqR, List.append_nil, eval_read, nextPc, VExp.eval, BinOp.eval]
   simp only [A64.exec, Arm64.execInstWithSvc, Arm64.State.setPC, Arm64.State.writeReg64,
