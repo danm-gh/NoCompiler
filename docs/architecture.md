@@ -1,9 +1,29 @@
 # Architecture
 
-NoCompiler checks machine code, not source. Its inputs are typed assembly (ordinary assembly
+NoCompiler is a Lean 4 library for verifying machine code, with a command-line front end. It
+checks machine code, not source. Its inputs are typed assembly (ordinary assembly
 with `#:` annotations) and linked ELF files; its results are either *checker-accepted* (a fast
 Rust checker said yes) or *proved* (a Lean theorem about the bytes of the linked image, checked
 by the Lean kernel).
+
+```
+                ┌───────────────── Lean library (lean/NoCompiler) ─────────────────┐
+                │ machine models (RV64, AArch64, Armv7E-M)                         │
+ Lean proofs ──▶│ specifications: Meets / VerifiedImg, PartialEquiv, TotalRefine   │──▶ theorems
+ (import        │ checkers proved sound: Fn.check, Rel.check, … (+ residual goals) │    (kernel-checked)
+  NoCompiler)   │ composition: calls, linked programs, replacement, deployment     │
+                └───────────────▲───────────────────────────────────▲──────────────┘
+                                │ definitions + certificates        │ residual goals
+ nocompiler CLI ────────────────┘ (export, safe/equiv prove)        └── omega, bv_decide, lemmas,
+ (Rust: search, inference,                                              hand or AI proofs
+  checker-accepted verdicts)
+```
+
+The library is the product: everything `nocompiler` proves is a Lean theorem that can be stated
+and proved directly against it ([guides/lean-library.md](guides/lean-library.md)). The command
+line searches (Rust checkers, certificate inference, solvers), writes the program and its
+certificates as Lean definitions, and asks the library's checkers to decide them. Its fast
+checks alone give *checker-accepted* verdicts, which are not proofs.
 
 ```
  source ──compile──▶ typed assembly ──safe check──▶ checker-accepted

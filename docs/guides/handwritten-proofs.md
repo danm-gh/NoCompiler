@@ -138,7 +138,8 @@ The report lists the axioms the theorem uses; `sorry`, a user `axiom` or `native
 4. Keep the program as it is. A functional specification next to the code is fine; replacing the
    original by a specification in an original-vs-optimized comparison is not.
 
-Other places a hand proof plugs in:
+Every such hand proof is a *residual goal* of a checker; [lean-library.md](lean-library.md#4-residual-goals)
+maps the command-line features to the library form. Other places a hand proof plugs in:
 - a region of a replacement: `equiv prove ORIG.elf CAND --function FUNC --region-proof FUNC=Module.theorem`, or
   `proof export ORIG.elf:FUNC CAND.s` then `proof check FILE --theorem T --for ORIG.elf:FUNC
   --candidate CAND.s` ([specification/replacement.md](../specification/replacement.md#3-the-region-theorem));
