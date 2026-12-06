@@ -86,3 +86,50 @@ and Linux model), the AArch64 PIE at load bases 0 and `0x5555_5555_0000`, the Th
 a one-word slice; rejections: a changed word, the other binary's code, the code one unit higher,
 a misaligned RV64 base, a load base that breaks AArch64 alignment, an odd Thumb base, swapped
 halfwords of a 32-bit Thumb instruction, a halfword past the executable segment.
+
+## `nocompiler verify` on linked ELF files (level 2)
+
+```
+nocompiler verify LEFT.elf:FUNCTION RIGHT.elf:FUNCTION [--keep DIR]
+nocompiler verify LEFT.elf:0xSTART:0xEND RIGHT.elf:0xSTART:0xEND        # stripped files
+```
+
+When both sides are RV64 or AArch64 ELF files (`crates/nocompiler-rel/src/deploy.rs`), the
+relational proof (`nocompiler-rel prove --prove --kernel`) is run on the files' `.text` with the
+function or region as the domain. The module it emits then gets a level-2 section, checked by the
+kernel in `DIR/Deployed.lean`:
+
+- the files' bytes, embedded (`elf_file`, `Deployment/L2.lean`);
+- `parse` of each file, and `rvBind` of `.text` to the parsed image (`decide +kernel`);
+- `RelCheck.deployed_equiv` (`mL mR` memories; hypotheses `hL hR : Holds img 0 m`, and on
+  AArch64 also `xL xR : HoldsExec img 0 m`; all in category `l2-relocation`). It concludes:
+  - both files parse;
+  - each code image is `Loaded` (`LoadedA`) in its memory;
+  - `PartialEquiv` of the two code images.
+- for `ET_EXEC` files the Linux model accepts: `RelCheck.linux_loaded{L,R}`. This is the same
+  binding in `Linux.memory` / `LinuxA64.memory`, with no hypothesis (the relocation assumption is
+  proved).
+
+For `ET_DYN` (PIE, dynamically linked), `Holds img 0` stays a hypothesis. It says that the
+executable bytes are at their link-time addresses, unchanged by relocation. A load base other
+than 0 is not covered, because the code image and the proof use absolute addresses.
+
+The JSON verdict has:
+
+- `status`: `verified-l2`, `not-established` or `invalid-input`;
+- `theorem`, `hypotheses`, `axioms`;
+- `images`: path, SHA-256, type, `.text` address;
+- `linux_model`;
+- `level1`: the `prove` verdict.
+
+Limitations:
+
+- The level-1 theorem is `PartialEquiv` with no typed contract, because a file carries no
+  signatures. Pairs whose equivalence needs a precondition are rejected.
+- `.text` must be whole aligned 32-bit words. Thumb-2 and RV64C files are bound in Lean
+  (`thumbBind_loaded`, `rvcBind_loaded`), but `verify` does not take them yet.
+
+Examples: `examples/deploy/build.sh` builds the pairs and `examples/deploy/check.sh` checks them.
+The pairs are RV64 `ET_EXEC` (`add3`) and dynamically linked AArch64 PIEs (`sum`, by symbol and by
+region of a stripped file). The negatives are a pair that is not equivalent, and the module of one
+pair checked against another file, which fails at `boundL`.

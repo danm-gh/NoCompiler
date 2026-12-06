@@ -316,7 +316,7 @@ pub struct Side {
     pub entry: u64,
     pub size: u64,
     pub elf: String,
-    elf_sha256: String,
+    pub(crate) elf_sha256: String,
     pub labels: BTreeMap<String, u64>,
     /// AArch64: the functions of the source the function reaches by `bl` (transitively), as
     /// `(address, size, name)`; their code is run as part of the function.
@@ -451,6 +451,10 @@ fn source_spec(spec: &str) -> (String, Option<String>) {
 
 /// Assemble and link `spec` (`FILE.s[:fn]`) as the corpus harness does; read its code image.
 pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
+    // a linked ELF file (`FILE.elf:FUNCTION` or `FILE.elf:START:END`): read, not assembled
+    if let Some(side) = crate::deploy::elf_side(spec) {
+        return side;
+    }
     let (src, f) = source_spec(spec);
     let text = std::fs::read_to_string(&src).map_err(|e| format!("{src}: {e}"))?;
     let f = match f {
@@ -2910,9 +2914,10 @@ pub fn summary(res: &Map<String, Value>) -> String {
 /// Request a kernel proof of replacement under the original typed contract.
 #[derive(clap::Args)]
 pub struct VerifyArgs {
-    /// Original RV64 assembly, optionally followed by :FUNCTION.
+    /// Original RV64 assembly, optionally followed by :FUNCTION; or a linked RV64/AArch64 ELF
+    /// file followed by :FUNCTION or :START:END (level 2, both sides ELF files).
     left: String,
-    /// Candidate RV64 assembly, optionally followed by :FUNCTION.
+    /// Candidate: the same forms as the original.
     right: String,
     /// Store proof artifacts under this directory.
     #[arg(long)]
@@ -2942,6 +2947,15 @@ pub fn verify_main(args: &[String]) -> std::process::ExitCode {
 
 impl VerifyArgs {
     pub fn run(&self) -> std::process::ExitCode {
+        if crate::deploy::is_elf_pair(&self.left, &self.right) {
+            // level 2: two linked ELF files (crate::deploy)
+            let (mut res, code) =
+                crate::deploy::verify(&self.left, &self.right, self.keep.as_deref());
+            res.insert("schema_version".into(), json!(1));
+            eprintln!("{}", res["status"].as_str().unwrap_or_default());
+            println!("{}", Value::Object(res));
+            return std::process::ExitCode::from(code);
+        }
         let o = Opts {
             left: self.left.clone(),
             right: self.right.clone(),
