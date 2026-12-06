@@ -115,4 +115,22 @@ theorem ownerAt_agrees {F : Type} {covers : F → Word → Bool} {fs : List F} {
   · exact equal
   · exact False.elim (unique f member g found equal pc inside hpc)
 
+/-- Resolve the active body and omit any bindings to its private entry registers. -/
+def linkedView {F : Type} (owner : Word → Option F) (viewAt : F → Word → Option TyView)
+    (pc : Word) : Option TyView :=
+  (owner pc).bind fun f => (viewAt f pc).map withoutEntry
+
+theorem linkedView_some {F : Type} {owner : Word → Option F}
+    {viewAt : F → Word → Option TyView} {pc : Word} {V : TyView}
+    (found : linkedView owner viewAt pc = some V) :
+    ∃ f original, owner pc = some f ∧ viewAt f pc = some original ∧ V = original.withoutEntry := by
+  cases hOwner : owner pc with
+  | none => simp [linkedView, hOwner] at found
+  | some f =>
+    cases hView : viewAt f pc with
+    | none => simp [linkedView, hOwner, hView] at found
+    | some original =>
+      simp [linkedView, hOwner, hView] at found
+      exact ⟨f, original, rfl, hView, found.symm⟩
+
 end NoCompiler.Rel.TyView

@@ -271,46 +271,40 @@ theorem points_of_closed_program {c : Code} {T : TokEnv} {fs : List Fn}
     (unique : ∀ {pc f g d}, (f, d) ∈ Typed.Prog.frameTable [] fs →
       Shared.Dom.mem [(f.entry, 4 * f.size)] pc → owner pc = some g → f = g) :
     Gen.PointsHold (M := Lowered.mach)
-      (fun pc => (owner pc).bind fun f => (typedViewAt f pc).map TyView.withoutEntry)
+      (TyView.linkedView owner typedViewAt)
       c root.domain root.entry w := by
   intro u steps live V found
-  change ((owner u.pc).bind fun f => (typedViewAt f u.pc).map TyView.withoutEntry) = some V at found
+  change TyView.linkedView owner typedViewAt u.pc = some V at found
   have lift {s t : State} (h : Core.Steps (Lowered.mach.step c) (Lowered.mach.inD root.domain) s t) :
       Core.Steps (Step c Perm.top) (fun v => root.domain.mem v.pc) s t := by
     induction h with
     | refl => exact .refl _
     | step hd hs _ ih => exact .step hd.1 hs ih
-  cases hOwner : owner u.pc with
-  | none => simp [hOwner] at found
-  | some g =>
-    have inv := Typed.reach_closed_points checked ready (lift steps) (owns hOwner) live
-    obtain ⟨active, _, ⟨point, _⟩, activeReady, _⟩ := inv
-    obtain ⟨j, ι, F, S, hS, hj, hpc, holds, _⟩ := point
-    have body := (Typed.Prog.closed_frameTable_sound (T := T) checked).bodies _ _ activeReady.member
-    have structureOk := Fn.structOk_spec (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp body).1).1
-    have covers : Shared.Dom.mem [(active.fn.entry, 4 * active.fn.size)] u.pc := by
-      rw [hpc]
-      exact active.fn.pcOf_mem structureOk hj
-    have ownerEq := unique activeReady.member covers hOwner
-    subst g
-    cases hview : typedViewAt active.fn u.pc with
-    | none => simp [hOwner, hview] at found
-    | some V' =>
-      simp only [hOwner, Option.bind, hview, Option.map_some, Option.some.injEq] at found
-      subst V
-      obtain ⟨k, S', hk, hpc', ht, eq⟩ := TyView.atPc_some hview
-      have same := Track.Fn.pcOf_inj (f := active.fn) structureOk.size hj hk (hpc.symm.trans hpc'.symm)
-      subst k
-      rw [hS] at ht
-      cases ht
-      subst V'
-      have view := styView_holds (fun _ _ h => active.fn.entryVal_reg structureOk active.args.1 active.entry h)
-        holds
-      have current : Gen.regN (M := Lowered.mach) u = regN u := by
-        funext r
-        by_cases hr : r < 32 <;> simp [Gen.regN, Lowered.mach, regN, hr]
-      rw [current]
-      exact ⟨ι, view.withoutEntry⟩
+  obtain ⟨g, V', hOwner, hview, rfl⟩ := TyView.linkedView_some found
+  have inv := Typed.reach_closed_points checked ready (lift steps) (owns hOwner) live
+  obtain ⟨active, _, ⟨point, _⟩, activeReady, _⟩ := inv
+  obtain ⟨j, ι, F, S, hS, hj, hpc, holds, _⟩ := point
+  have body := (Typed.Prog.closed_frameTable_sound (T := T) checked).bodies _ _ activeReady.member
+  have structureOk := Fn.structOk_spec (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp body).1).1
+  have covers : Shared.Dom.mem [(active.fn.entry, 4 * active.fn.size)] u.pc := by
+    rw [hpc]
+    exact active.fn.pcOf_mem structureOk hj
+  have ownerEq := unique activeReady.member covers hOwner
+  subst g
+  obtain ⟨k, S', hk, hpc', ht, eq⟩ := TyView.atPc_some hview
+  have same := Track.Fn.pcOf_inj (f := active.fn) structureOk.size hj hk (hpc.symm.trans hpc'.symm)
+  subst k
+  rw [hS] at ht
+  cases ht
+  subst V'
+  have view := styView_holds (fun _ _ h => active.fn.entryVal_reg structureOk active.args.1 active.entry h)
+    holds
+  have current : Gen.regN (M := Lowered.mach) u = regN u := by
+    funext r
+    by_cases hr : r < 32 <;> simp [Gen.regN, Lowered.mach, regN, hr]
+  rw [current]
+  exact ⟨ι, view.withoutEntry⟩
+
 
 /-- Instruction extents are the RV64 owner test for the shared linked lookup. -/
 def linkedOwner (fs : List Fn) : Word → Option Fn :=
@@ -326,8 +320,8 @@ theorem points_of_closed_table {c : Code} {T : TokEnv} {fs : List Fn}
       ∀ b ∈ (Typed.Prog.frameTable [] fs).map Prod.fst, a ≠ b → ∀ pc,
         Shared.Dom.mem [(a.entry, 4 * a.size)] pc → ¬ Shared.Dom.mem [(b.entry, 4 * b.size)] pc) :
     Gen.PointsHold (M := Lowered.mach)
-      (fun pc => (linkedOwner ((Typed.Prog.frameTable [] fs).map Prod.fst) pc).bind fun f =>
-        (typedViewAt f pc).map TyView.withoutEntry) c root.domain root.entry w := by
+      (TyView.linkedView (linkedOwner ((Typed.Prog.frameTable [] fs).map Prod.fst)) typedViewAt)
+      c root.domain root.entry w := by
   apply points_of_closed_program checked ready
   · intro pc g lookup
     have ⟨member, inside⟩ := TyView.ownerAt_some lookup
