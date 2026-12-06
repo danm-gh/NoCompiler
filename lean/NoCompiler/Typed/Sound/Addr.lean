@@ -21,10 +21,6 @@ theorem below_sp_toNat (sp : Word) (d o : Nat) (h1 : d ≤ sp.toNat) (h2 : sp.to
     (sp - BitVec.ofNat 64 d + BitVec.ofNat 64 o).toNat = sp.toNat - d + o :=
   Shared.below_toNat sp d o h1 h2
 
-/-- `sp0 − d` as a number (`Shared.sub_ofNat_toNat`). -/
-theorem sp_sub_toNat (sp : Word) (d : Nat) (h : d ≤ sp.toNat) :
-    (sp - BitVec.ofNat 64 d).toNat = sp.toNat - d := Shared.sub_ofNat_toNat sp d h
-
 /-- Membership in a capability's region, for a region inside the address space. -/
 theorem region_mem_iff {ι : Val} {b : BytesCap} (h0 : 0 ≤ b.base.eval ι) (h1 : 0 ≤ b.len.eval ι)
     (h2 : b.base.eval ι + b.len.eval ι ≤ 2 ^ 64) (x : Word) :
@@ -36,7 +32,6 @@ theorem stack_mem_iff (s0 : State) (K : Nat) (hK : K ≤ (s0.reg Reg.sp).toNat) 
     (Spec.stackRegion s0 K).mem x ↔
       (s0.reg Reg.sp).toNat - K ≤ x.toNat ∧ x.toNat < (s0.reg Reg.sp).toNat :=
   Shared.Region.below_mem_iff (s0.reg Reg.sp) K hK x
-
 
 /-- Equal bytes give equal words (instead of `unfold read64; congr 1`, which is slow). -/
 theorem read64_congr {m m' : Word → Byte} {a : Word}

@@ -22,9 +22,6 @@ theorem lookup_map_snd {β γ : Type} (h : Nat → β → γ) :
       simp only [List.map_cons, List.lookup, this]
       exact lookup_map_snd h r k
 
-theorem withCerts_withCerts (S : STy) (m m' : CertMode) :
-    ({ S with certs := m } : STy).withCerts m' = S.withCerts m' := rfl
-
 /-- Records that differ only in their types' certificates pass the same point checks. -/
 theorem pointOk_certs {f f' : Fn} {c : Code} {C : CopyArgs} {t : Table} {k : Nat}
     (g : Nat → CertMode)

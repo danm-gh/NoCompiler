@@ -79,8 +79,6 @@ def arith (S : STy) (i : Instr) : Option STy :=
   -- every other instruction: the rules of ArithExt.lean (by default a fresh word)
   | _ => f.arithExt S i
 
-def ldWidth : LdOp → Nat := LdOp.width
-
 /-- The range of a loaded value (sign or zero extension). -/
 def ldRange (x : Var) : LdOp → List Constr
   | .lbu => [.le (.lit 0) (.var x), .lt (.var x) (.lit 256)]
@@ -316,7 +314,6 @@ def framePop (S : STy) (F : Frame) (e : IExpr) (cs : List HCap) : STy :=
     depth := 0
     slots := []
     caps := S.caps.filter fun c => !cs.any (·.id == c.id) }
-
 
 /-- The prologue or the epilogue, `addi sp, sp, imm` (Lemma 7): the type after it. -/
 def frameStep (k : Nat) (S : STy) (imm : BitVec 12) : Option STy :=

@@ -302,8 +302,6 @@ theorem instrOfExp_exec {rd : Reg} {e : VExp 64 LReg} {i : Instr} (h : instrOfEx
     · cases h
   · cases h
 
-theorem setPc_self_setMem (s : State) (m : Word → Byte) : (s.setMem m).setPc s.pc = s.setMem m := rfl
-
 theorem addrOf_eq {a : VExp 64 LReg} {rs : Reg} {off : BitVec 12} (h : addrOf a = some (rs, off)) :
     a = RV64.Lower.eaExp rs off := by
   match a, h with

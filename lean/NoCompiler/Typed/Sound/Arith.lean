@@ -7,18 +7,6 @@ namespace NoCompiler.Typed
 
 variable {f : Fn} {T : TokEnv} {P : Perm} {s0 : State} {ι0 : Val}
 
-theorem lui_toInt (imm : BitVec 20) : (imm.setWidth 32 <<< 12).toInt = imm.toInt * 4096 := by
-  rw [BitVec.toInt_eq_toNat_cond, BitVec.toInt_eq_toNat_cond, BitVec.toNat_shiftLeft,
-    BitVec.toNat_setWidth]
-  have := imm.isLt
-  rw [Nat.mod_eq_of_lt (by omega : imm.toNat < 2 ^ 32), Nat.shiftLeft_eq]
-  split <;> split <;> omega
-
-theorem hasInt_lui (ι : Val) (imm : BitVec 20) :
-    HasInt ι ((imm.setWidth 32 <<< 12).signExtend 64) (.lit (imm.toInt * 4096)) := by
-  have := hasInt_signExtend (by omega) ι (imm.setWidth 32 <<< 12)
-  rwa [lui_toInt] at this
-
 set_option hygiene false in
 /-- The default rule: the register is a fresh word. -/
 local macro "arith_any" : tactic => `(tactic| (
