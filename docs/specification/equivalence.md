@@ -2,7 +2,7 @@
 
 The relational checker proves that two functions, an original and a rewrite, compute the same
 thing. It works on decoded machine code from the linked ELFs and trusts neither the assembler,
-the compiler, nor the author of the rewrite. The statement (`Rel/Spec.lean`) is:
+the compiler, nor the author of the rewrite. The statement (`Rel/Spec/Equiv.lean`) is:
 
 ```lean
 def PartialEquiv cL DL eL cR DR eR pre o : Prop :=
@@ -16,7 +16,7 @@ stack bytes below the entry `sp`. Other registers and the instruction count may 
 
 | | |
 |---|---|
-| Trusted | `Rel/Spec.lean`, the Lean kernel; with the default `native_decide` also the Lean compiler |
+| Trusted | `Rel/Spec/Equiv.lean`, the Lean kernel; with the default `native_decide` also the Lean compiler |
 | Untrusted | certificates, inference (Lean and Rust), Presburger / linear-algebra searches, SMT solvers, lemma matching. A wrong certificate is rejected. |
 | Partial | `Rel.check_sound`: an accepted certificate gives `PartialEquiv` |
 | Total | `Rel.equiv_of_typed`: both signatures type-check, so both runs terminate and meet their specs (incl. callee-saved registers) |
