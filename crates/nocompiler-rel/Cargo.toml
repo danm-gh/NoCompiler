@@ -10,6 +10,7 @@ authors.workspace = true
 
 [dependencies]
 clap = { workspace = true }
+nocompiler-proof = { workspace = true }
 tempfile = "3"
 nocompiler-arch = { workspace = true }
 nocompiler-core = { workspace = true }

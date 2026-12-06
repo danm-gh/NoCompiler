@@ -102,14 +102,188 @@ pub struct L4Args {
     /// `L4Gen.<NAME>.Region`). Wired to a CLI flag by the caller.
     #[arg(skip)]
     pub region_proof: Option<(String, String)>,
+    /// Export only (`proof export ORIG.elf:FUNC CAND.s`): write the region's definitions
+    /// (`Region`) and the region equivalence a hand-written proof must give (`Obligation`),
+    /// whatever the checkers say; no other module, no build.
+    #[arg(skip)]
+    pub export_only: bool,
 }
 
-/// The axioms `#print axioms THEOREM` reported in a build log.
-fn lean_axioms(log: &str, theorem: &str) -> Option<Vec<String>> {
-    let tag = format!("'{theorem}' depends on axioms:");
-    let line = log.lines().find(|l| l.contains(&tag))?;
-    let list = line.split('[').nth(1)?.split(']').next()?;
-    Some(list.split(',').map(|a| a.trim().to_string()).collect())
+/// The kind of a hypothesis the generated L4 theorem keeps, by its binder name in the templates
+/// (`Main.lean.in`, `MainDead.lean.in`, `l4multi/Main.lean.in`; a multi-region binder carries the
+/// region's number). The L4 theorem starts from the ELF entry with arbitrary input, so nothing
+/// is an input precondition: what the original program's runs must satisfy is an obligation of
+/// the original program, not a contract of its inputs.
+pub(crate) fn l4_hypothesis_kind(name: &str) -> nocompiler_proof::report::AssumptionKind {
+    use nocompiler_proof::report::AssumptionKind as K;
+    match name.trim_end_matches(|c: char| c.is_ascii_digit()) {
+        // both processes start from the same input, choices and auxiliary vector
+        "h" | "aux" => K::Deployment,
+        // the kernel's answers depend only on what the call reads
+        "hloc" => K::Environment,
+        // the candidate's readable footprint misses the replaced bytes
+        "hrd" => K::CandidateObligation,
+        // H-safe, H-term, H-dyn, H-call, H-callsp, H-pre, H-sp, H-miss-rest, H-sysmiss,
+        // H-sysdead, and any binder a template adds later: about the original's runs
+        _ => K::OriginalProgramObligation,
+    }
+}
+
+/// The statement a hand-written region proof gives (`--region-proof`), over `L4Gen.<NAME>.R`
+/// (`open NoCompiler NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64 NoCompiler.Rel.ReplaceMixed`
+/// and the instance's `R`). `Elf.region_equiv` takes it with `obsV` unfolded.
+pub(crate) fn region_obligation(obs: &str) -> String {
+    format!(
+        "∀ T : Typed.TokEnv,\n    RegionEqV codeL codeR (regionDL fnL []) fnL.entry (sigPreRdV fnL fnR T)\n      (obsOf [{obs}])"
+    )
+}
+
+/// The opens `region_obligation` needs, for instance `p`.
+pub(crate) fn obligation_opens(p: &str) -> String {
+    format!(
+        "open NoCompiler NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64 NoCompiler.Rel.ReplaceMixed\nopen {p}.R"
+    )
+}
+
+/// The library modules (`NoCompiler.*`) the generated modules in `dir` import: the audit's
+/// trusted roots (the caller adds the generated modules elaborated before any hand-written one).
+pub(crate) fn generated_imports(dir: &Path) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let Ok(text) = fs::read_to_string(e.path()) else {
+                continue;
+            };
+            for l in text.lines() {
+                if let Some(m) = l.strip_prefix("import ").map(str::trim)
+                    && m.starts_with("NoCompiler.")
+                {
+                    out.insert(m.to_owned());
+                }
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Build a generated L4 instance and audit its theorem (`nocompiler_typed::audit`): the proof
+/// counts only when the build succeeds, the audit accepts the theorem in kernel mode (standard
+/// axioms only, the generated statement, no elaboration-changing hand-written module), and the
+/// input files are unchanged. Fail-closed: every other outcome is an error.
+pub(crate) struct ProofBuild<'a> {
+    pub(crate) lean: &'a Path,
+    pub(crate) lean_dir: &'a Path,
+    pub(crate) dir: &'a Path,
+    pub(crate) keep: &'a Path,
+    pub(crate) module: String,
+    pub(crate) theorem: String,
+    pub(crate) trusted: Vec<String>,
+    pub(crate) untrusted: Vec<String>,
+    /// `(role, path, sha256)` of each input the theorem is about; re-hashed after the build.
+    pub(crate) artifacts: Vec<(String, PathBuf, String)>,
+    pub(crate) tag: &'a str,
+}
+
+/// The prefix of an error from a failed build (`reason: build-failed`).
+pub(crate) const BUILD_FAILED: &str = "lake build";
+/// The prefix of an error from a failed proof audit (`reason: audit-failed`).
+pub(crate) const AUDIT_FAILED: &str = "proof audit failed";
+
+impl ProofBuild<'_> {
+    pub(crate) fn build_and_audit(&self, report: &mut serde_json::Value) -> Result<(), String> {
+        let target = &self.module;
+        let generated: Vec<(PathBuf, String)> = fs::read_dir(self.dir)
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "lean"))
+            .map(|e| {
+                let p = e.path();
+                let h = fs::read(&p).map(|b| sha256_hex(&b)).unwrap_or_default();
+                (p, h)
+            })
+            .collect();
+        let nc = Command::new("sh")
+            .args(["-c", "command -v nc-lean"])
+            .output();
+        let mut cmd = if nc.is_ok_and(|o| o.status.success()) {
+            let mut c = Command::new("nc-lean");
+            c.args(["-t", "5400", "--", "lake", "build", target]);
+            c
+        } else {
+            let mut c = Command::new("lake");
+            c.args(["build", target]);
+            c
+        };
+        let out = cmd
+            .current_dir(self.lean)
+            .output()
+            .map_err(|e| e.to_string())?;
+        let log = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
+        fs::write(self.keep.join("build.log"), &log).map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            for d in diagnose(self.dir, &log) {
+                eprintln!("{}: {d}", self.tag);
+            }
+            return Err(format!(
+                "{BUILD_FAILED} {target} failed (log: {})",
+                self.keep.join("build.log").display()
+            ));
+        }
+        eprintln!("{}: built {target}", self.tag);
+        report["built"] = serde_json::json!(true);
+        let spec = nocompiler_proof::audit::AuditSpec {
+            imports: std::iter::once(target.clone())
+                .chain(self.untrusted.iter().cloned())
+                .collect(),
+            trusted: self.trusted.clone(),
+            untrusted: self.untrusted.clone(),
+            theorem: Some((self.theorem.clone(), target.clone())),
+            expected: None,
+        };
+        let audit = nocompiler_proof::audit::run_audit(
+            self.lean_dir,
+            &spec,
+            nocompiler_typed::prove::AxiomPolicy::Kernel,
+        );
+        if let Some(r) = &audit.report {
+            report["audit"] = serde_json::json!({
+                "theorem": r.theorem,
+                "axioms": r.axioms,
+                "untrusted_modules": r.untrusted_modules,
+                "statement_deps": r.statement_deps,
+                "violations": r.violations,
+            });
+        }
+        let axioms = audit.verdict.map_err(|e| format!("{AUDIT_FAILED}: {e}"))?;
+        // The generated modules and the inputs are the ones the theorem was built from.
+        for (p, h) in &generated {
+            if fs::read(p).map(|b| sha256_hex(&b)).ok().as_ref() != Some(h) {
+                return Err(format!(
+                    "{AUDIT_FAILED}: {} changed during the build",
+                    p.display()
+                ));
+            }
+        }
+        let mut artifacts = serde_json::Map::new();
+        for (role, path, h) in &self.artifacts {
+            if fs::read(path).map(|b| sha256_hex(&b)).ok().as_ref() != Some(h) {
+                return Err(format!(
+                    "{AUDIT_FAILED}: {} changed during verification",
+                    path.display()
+                ));
+            }
+            artifacts.insert(
+                role.clone(),
+                serde_json::json!({"path": path.display().to_string(), "sha256": h}),
+            );
+        }
+        report["axioms"] = serde_json::json!(axioms);
+        report["artifacts"] = serde_json::Value::Object(artifacts);
+        report["trust"] = serde_json::json!("kernel");
+        report["verified"] = serde_json::json!(true);
+        Ok(())
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -582,7 +756,8 @@ impl L4Args {
         // A hand-written region proof always takes the dead-register route (an empty dead map
         // and all registers observed when the walk does not close).
         let dead_closed = dead.is_some();
-        let dead = if self.region_proof.is_some() {
+        let hand_route = self.region_proof.is_some() || self.export_only;
+        let dead = if hand_route {
             Some(dead.unwrap_or_default())
         } else {
             dead
@@ -670,6 +845,11 @@ impl L4Args {
         if let Some(cert) = &self.cert {
             prove.arg("--cert").arg(cert);
         }
+        // A hand-written proof (or an export for one) needs the region's definitions, not the
+        // checkers' verdicts (`safe check --export-rejected`, where supported).
+        if hand_route {
+            prove.env("REL_EXPORT_REJECTED", "1");
+        }
         let out = prove.output().map_err(|e| e.to_string())?;
         fs::write(keep.join("prove.stdout"), &out.stdout).map_err(|e| e.to_string())?;
         fs::write(keep.join("prove.stderr"), &out.stderr).map_err(|e| e.to_string())?;
@@ -682,7 +862,7 @@ impl L4Args {
         })?;
         let hand = self.region_proof.clone();
         let accepted = report["status"] == "checker-accepted" && report["typed"] == true;
-        if !accepted && !(hand.is_some() && report["typed"] == true) {
+        if !accepted && !(hand_route && report["typed"] == true) {
             let why: Vec<String> = report["error"]
                 .as_str()
                 .into_iter()
@@ -708,7 +888,7 @@ impl L4Args {
         }
         let stage1 = fs::read_to_string(pdir.join("Stage1.lean")).map_err(|e| e.to_string())?;
         // The certificate, unless a hand-written region proof replaces it.
-        let cert = if hand.is_none() {
+        let cert = if !hand_route {
             Some(fs::read_to_string(pdir.join("cert.lean")).map_err(|e| e.to_string())?)
         } else {
             None
@@ -731,6 +911,46 @@ impl L4Args {
             cand_elf[at..at + 4].copy_from_slice(&w.to_le_bytes());
         }
         fs::write(keep.join("cand.elf"), &cand_elf).map_err(|e| e.to_string())?;
+
+        if self.export_only {
+            let p = format!("L4Gen.{}", self.name);
+            let g = Gen {
+                p: p.clone(),
+                vars: vec![],
+            };
+            fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            let region = g.region(&stage1, None, &fname, path, &cand_path, self.infer())?;
+            fs::write(dir.join("Region.lean"), region).map_err(|e| format!("Region.lean: {e}"))?;
+            let obs = obs_list(dead_closed, outs_r.as_deref());
+            let statement = region_obligation(&obs);
+            fs::write(
+                dir.join("Obligation.lean"),
+                format!(
+                    "import {p}.Region\nimport NoCompiler.Rel.ReplaceMixedDead\n\n/-!\nGenerated by `proof export` (crates/nocompiler-rel/src/l4gen.rs): the region equivalence a\nhand-written proof must give for `--region-proof` (`Elf.region_equiv` uses it).\n-/\nnamespace {p}.Obligation\n{}\n\ndef region_obligation : Prop :=\n  {statement}\n\nend {p}.Obligation\n",
+                    obligation_opens(&p)
+                ),
+            )
+            .map_err(|e| format!("Obligation.lean: {e}"))?;
+            let sha = sha256_hex(&elf.bytes);
+            return Ok(serde_json::json!({
+                "modules": [format!("{p}.Region"), format!("{p}.Obligation")],
+                "dir": dir.display().to_string(),
+                "keep": keep.display().to_string(),
+                "checker": {"status": report["status"], "typed": report["typed"]},
+                "obligation": format!("{p}.Obligation.region_obligation"),
+                "statement": statement,
+                "opens": obligation_opens(&p),
+                "remaining_obligations": [{
+                    "name": "region_equiv",
+                    "kind": "candidate-obligation",
+                    "statement": statement,
+                }],
+                "artifacts": {
+                    "original_elf": {"path": elf_path.display().to_string(), "sha256": sha},
+                    "candidate": {"path": cand_path, "sha256": sha256_hex(cand_src.as_bytes())},
+                },
+            }));
+        }
 
         // Call sites, and the prechecks of the kernel scans.
         let mut sites = BTreeSet::new();
@@ -886,7 +1106,7 @@ impl L4Args {
                 ("ELFPATH", relative(&elf_path, &dir)),
                 ("ELFNAME", path.to_owned()),
                 ("CAND", cand_path.clone()),
-                ("SHA", sha[..8].to_owned() + "…"),
+                ("SHA", sha.clone()),
                 ("D", d.to_string()),
                 ("FS", fsize.to_string()),
                 ("SEGS", segs),
@@ -1171,42 +1391,37 @@ impl L4Args {
             "dead_jump_contract": dead_x,
             "theorem": format!("{p}.Main.l4_contracts"),
             "built": false,
+            "verified": false,
         });
         if self.build {
-            let target = format!("{p}.Main");
-            let nc = Command::new("sh")
-                .args(["-c", "command -v nc-lean"])
-                .output();
-            let mut cmd = if nc.is_ok_and(|o| o.status.success()) {
-                let mut c = Command::new("nc-lean");
-                c.args(["-t", "5400", "--", "lake", "build", &target]);
-                c
-            } else {
-                let mut c = Command::new("lake");
-                c.args(["build", &target]);
-                c
+            let module = format!("{p}.Main");
+            let mut trusted = generated_imports(&dir);
+            trusted.push(format!("{p}.Region"));
+            let proof = ProofBuild {
+                lean: &self.lean,
+                lean_dir: &lean_dir,
+                dir: &dir,
+                keep: &keep,
+                module: module.clone(),
+                theorem: format!("{module}.l4_contracts"),
+                trusted,
+                untrusted: hand.iter().map(|(m, _)| m.clone()).collect(),
+                artifacts: vec![
+                    ("original_elf".into(), elf_path.clone(), sha.clone()),
+                    (
+                        "candidate".into(),
+                        fs::canonicalize(&cand_path).map_err(|e| e.to_string())?,
+                        sha256_hex(cand_src.as_bytes()),
+                    ),
+                    (
+                        "candidate_elf".into(),
+                        keep.join("cand.elf"),
+                        sha256_hex(&cand_elf),
+                    ),
+                ],
+                tag: "l4",
             };
-            let out = cmd
-                .current_dir(&self.lean)
-                .output()
-                .map_err(|e| e.to_string())?;
-            let log = String::from_utf8_lossy(&out.stdout).into_owned()
-                + &String::from_utf8_lossy(&out.stderr);
-            fs::write(keep.join("build.log"), &log).map_err(|e| e.to_string())?;
-            if !out.status.success() {
-                for d in diagnose(&dir, &log) {
-                    eprintln!("l4: {d}");
-                }
-                return Err(format!(
-                    "lake build {target} failed (log: {})",
-                    keep.join("build.log").display()
-                ));
-            }
-            eprintln!("l4: built {target}");
-            report["built"] = serde_json::json!(true);
-            if let Some(axs) = lean_axioms(&log, &format!("{p}.Main.l4_contracts")) {
-                report["axioms"] = serde_json::json!(axs);
-            }
+            proof.build_and_audit(&mut report)?;
         }
         Ok(report)
     }
@@ -1745,7 +1960,7 @@ fn set_exec(p: &Path) -> Result<(), String> {
     fs::set_permissions(p, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())
 }
 
-fn sha256_hex(b: &[u8]) -> String {
+pub(crate) fn sha256_hex(b: &[u8]) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(b)
         .iter()

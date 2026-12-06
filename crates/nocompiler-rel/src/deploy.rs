@@ -21,23 +21,12 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
+// Moved to `nocompiler_typed::toolchain`.
+use nocompiler_typed::toolchain::{cstr, u16_le, u32_le};
+
 const EM_RISCV: u16 = 243;
 const EM_AARCH64: u16 = 183;
 const EM_ARM: u16 = 40;
-
-fn u16_le(b: &[u8], off: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(b.get(off..off + 2)?.try_into().ok()?))
-}
-
-fn u32_le(b: &[u8], off: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(b.get(off..off + 4)?.try_into().ok()?))
-}
-
-fn cstr(b: &[u8], off: usize) -> Option<String> {
-    let s = b.get(off..)?;
-    let e = s.iter().position(|x| *x == 0)?;
-    Some(String::from_utf8_lossy(&s[..e]).into_owned())
-}
 
 /// Detect whether any Thumb-2 wide instruction in `halfwords[lo..hi]` uses ARMv7E-M DSP encodings
 /// (`qadd`/`qsub`/`qdadd`/`qdsub` or `smla*`/`smul*`/`smlad*`/`smlsd*` / `ssat`/`usat` etc.).
@@ -68,49 +57,6 @@ fn has_thumb_dsp(halfwords: &[u16], lo: usize, hi: usize) -> bool {
         }
     }
     false
-}
-
-/// Parse undefined symbol names from an ELF32 relocatable object (for Thumb stub generation).
-pub(crate) fn elf32_undef_symbols(bytes: &[u8]) -> Result<Vec<String>, String> {
-    if bytes.get(0..4) != Some(b"\x7fELF") || bytes.get(4) != Some(&1) || bytes.get(5) != Some(&1) {
-        return Err("not a little-endian ELF32 file".into());
-    }
-    let bad = || "truncated ELF32".to_string();
-    let shoff = u32_le(bytes, 0x20).ok_or_else(bad)? as usize;
-    let shentsize = u16_le(bytes, 0x2e).ok_or_else(bad)? as usize;
-    let shnum = u16_le(bytes, 0x30).ok_or_else(bad)? as usize;
-    let mut secs = Vec::with_capacity(shnum);
-    for i in 0..shnum {
-        let h = shoff + i * shentsize;
-        secs.push((
-            u32_le(bytes, h + 4).ok_or_else(bad)?,
-            u32_le(bytes, h + 16).ok_or_else(bad)? as usize,
-            u32_le(bytes, h + 20).ok_or_else(bad)? as usize,
-            u32_le(bytes, h + 24).ok_or_else(bad)? as usize,
-        ));
-    }
-    let mut undef = Vec::new();
-    for &(ty, off, size, link) in &secs {
-        if ty != 2 {
-            continue;
-        }
-        let str_off = secs.get(link).map(|s| s.1).unwrap_or(0);
-        for k in 0..size / 16 {
-            let e = off + k * 16;
-            let (Some(n), Some(sh)) = (u32_le(bytes, e), u16_le(bytes, e + 14)) else {
-                continue;
-            };
-            if sh == 0 {
-                let name = cstr(bytes, str_off + n as usize).unwrap_or_default();
-                if !name.is_empty() && !name.starts_with('.') {
-                    undef.push(name);
-                }
-            }
-        }
-    }
-    undef.sort();
-    undef.dedup();
-    Ok(undef)
 }
 
 /// Read a Thumb-2 (`EM_ARM` ELF32 `ET_EXEC`) side by symbol name or explicit `START:END` range.
@@ -626,11 +572,59 @@ fn insert(module: &str, section: &str, thumb: bool) -> Option<String> {
     Some(format!("{imports}{head}{section}{}", &module[at..]))
 }
 
+/// The axioms `#print axioms RelCheck.THEOREM` reported, from exactly one report (none or
+/// several: `None`, which the callers treat as not established).
 fn axioms(out: &str, theorem: &str) -> Option<Vec<String>> {
     let tag = format!("'RelCheck.{theorem}' depends on axioms:");
-    let line = out.lines().find(|l| l.contains(&tag))?;
-    let list = line.split('[').nth(1)?.split(']').next()?;
-    Some(list.split(',').map(|a| a.trim().to_string()).collect())
+    let none = format!("'RelCheck.{theorem}' does not depend on any axioms");
+    let mut lines = out
+        .lines()
+        .filter(|l| l.contains(&tag) || l.contains(&none));
+    let line = lines.next()?;
+    if lines.next().is_some() {
+        return None;
+    }
+    if line.contains(&none) {
+        return Some(vec![]);
+    }
+    let list = line
+        .split_once(&tag)?
+        .1
+        .split('[')
+        .nth(1)?
+        .split(']')
+        .next()?;
+    Some(
+        list.split(',')
+            .map(|a| a.trim().to_string())
+            .filter(|a| !a.is_empty())
+            .collect(),
+    )
+}
+
+/// Kernel-mode evidence: a report, and only the standard axioms.
+fn kernel_axioms(axs: Option<&Vec<String>>) -> bool {
+    axs.is_some_and(|a| nocompiler_typed::prove::AxiomPolicy::Kernel.accepts(a))
+}
+
+/// A user-supplied certificate module may not change how the checking file elaborates (no
+/// syntax, macro, elaborator, instance, alias or initializer: `nocompiler_typed::audit`).
+fn lint_certificate(module: &str, trusted: &[&str]) -> Result<(), String> {
+    let spec = nocompiler_proof::audit::AuditSpec {
+        imports: vec![module.to_owned()],
+        trusted: trusted.iter().map(|m| (*m).to_owned()).collect(),
+        untrusted: vec![module.to_owned()],
+        theorem: None,
+        expected: None,
+    };
+    nocompiler_proof::audit::run_audit(
+        &prove::lean_dir(),
+        &spec,
+        nocompiler_typed::prove::AxiomPolicy::Kernel,
+    )
+    .verdict
+    .map(|_| ())
+    .map_err(|e| format!("proof audit failed: {e}"))
 }
 
 /// Check the certified Cortex-M firmware pair against the supplied raw ELF files.
@@ -703,6 +697,18 @@ pub(crate) fn verify_thumb_l4(
         return fail(result, "tool-error", err.to_string(), 6);
     }
     result.insert("module".into(), json!(proof));
+    if let Some(module) = module
+        && let Err(e) = lint_certificate(
+            module,
+            &[
+                "NoCompiler.Deployment.L2",
+                "NoCompiler.Deployment.ThumbReplacement",
+            ],
+        )
+    {
+        result.insert("reason".into(), json!("audit-failed"));
+        return fail(result, "not-established", e, 1);
+    }
     let run = lean_runtime::run(
         &prove::lean_dir(),
         &proof,
@@ -730,6 +736,10 @@ pub(crate) fn verify_thumb_l4(
         );
     };
     result.insert("axioms".into(), json!(used));
+    if !kernel_axioms(Some(&used)) {
+        result.insert("reason".into(), json!("audit-failed"));
+        return fail(result, "not-established", "nonstandard axioms".into(), 1);
+    }
     for (path, bytes) in [(left, &left_bytes), (right, &right_bytes)] {
         if !fs::read(path).is_ok_and(|current| &current == bytes) {
             return fail(
@@ -951,11 +961,10 @@ pub fn verify(
             1,
         );
     }
-    let axs = axioms(&run.out, "deployed_equiv").unwrap_or_default();
-    let standard = ["propext", "Classical.choice", "Quot.sound"];
-    let bad =
-        |axs: &Vec<String>| axs.is_empty() || axs.iter().any(|a| !standard.contains(&a.as_str()));
-    if bad(&axs) || (region.is_some() && bad(&axioms(&run.out, "in_place").unwrap_or_default())) {
+    let axs = axioms(&run.out, "deployed_equiv");
+    if !kernel_axioms(axs.as_ref())
+        || (region.is_some() && !kernel_axioms(axioms(&run.out, "in_place").as_ref()))
+    {
         res.insert("axioms".into(), json!(axs));
         return fail(
             res,
@@ -980,7 +989,7 @@ pub fn verify(
     }
     res.insert("status".into(), json!("verified-l2"));
     res.insert("theorem".into(), json!("RelCheck.deployed_equiv"));
-    res.insert("axioms".into(), json!(axs));
+    res.insert("axioms".into(), json!(axs.unwrap_or_default()));
     res.insert(
         "target".into(),
         json!(if l.machine == EM_AARCH64 {
@@ -1125,6 +1134,16 @@ end RelCheck
         return fail(result, "tool-error", err.to_string(), 6);
     }
     result.insert("module".into(), json!(proof));
+    if let Err(e) = lint_certificate(
+        module,
+        &[
+            "NoCompiler.Deployment.L2",
+            "NoCompiler.Deployment.LinuxReplacementA64",
+        ],
+    ) {
+        result.insert("reason".into(), json!("audit-failed"));
+        return fail(result, "not-established", e, 1);
+    }
     let run = lean_runtime::run(
         &prove::lean_dir(),
         &proof,
@@ -1159,11 +1178,7 @@ end RelCheck
             1,
         );
     };
-    if used
-        .iter()
-        .chain(&hardware_used)
-        .any(|a| !["propext", "Classical.choice", "Quot.sound"].contains(&a.as_str()))
-    {
+    if !kernel_axioms(Some(&used)) || !kernel_axioms(Some(&hardware_used)) {
         return fail(result, "not-established", "nonstandard axioms".into(), 1);
     }
     for (path, expected) in [(left, &left_bytes), (right, &right_bytes)] {
@@ -1195,9 +1210,9 @@ end RelCheck
             "hypotheses": [
                 {"name": "legal", "category": "environment"},
                 {"name": "handler", "category": "environment"},
-                {"name": "pre", "category": "input-contract"},
-                {"name": "mapped", "category": "input-contract"},
-                {"name": "protectCode", "category": "input-contract"}
+                {"name": "pre", "category": "input-precondition"},
+                {"name": "mapped", "category": "deployment"},
+                {"name": "protectCode", "category": "deployment"}
             ]
         }),
     );
@@ -1231,6 +1246,20 @@ mod tests {
             vec!["propext", "Classical.choice", "Quot.sound"]
         );
         assert!(axioms("nothing", "deployed_equiv").is_none());
+        assert!(kernel_axioms(axioms(out, "deployed_equiv").as_ref()));
+        // missing report: not established
+        assert!(!kernel_axioms(None));
+        // two reports (one could be printed by an imported module): fail closed
+        assert!(axioms(&format!("{out}\n{out}"), "deployed_equiv").is_none());
+        // sorry, a custom axiom, a native axiom: rejected in kernel mode
+        for bad in ["sorryAx", "Cert.myAxiom", "Lean.ofReduceBool"] {
+            let o = format!("'RelCheck.deployed_l4' depends on axioms: [propext, {bad}]");
+            assert!(!kernel_axioms(axioms(&o, "deployed_l4").as_ref()), "{bad}");
+        }
+        let none = "'RelCheck.deployed_l4' does not depend on any axioms";
+        assert_eq!(axioms(none, "deployed_l4"), Some(vec![]));
+        // another theorem's report does not count
+        assert!(axioms(out, "deployed_l4").is_none());
     }
 
     #[test]
