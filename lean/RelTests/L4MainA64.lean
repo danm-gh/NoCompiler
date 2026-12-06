@@ -20,10 +20,43 @@ def bytes (b : Bool) : ByteArray :=
   if b then elf_file "../../examples/deploy/a64-main_r.elf" else elf_file "../../examples/deploy/a64-main_l.elf"
 
 def image (b : Bool) : Elf :=
-  (parseElf 183 (bytes b)).getD ⟨ByteArray.empty, linux4K, 0, 0, 0, 0, []⟩
+  (parseElfWith LinuxA64.pageRules LinuxA64.machine (bytes b)).getD ⟨ByteArray.empty, LinuxA64.pageRules, 0, 0, 0, 0, []⟩
 
-theorem parses (b : Bool) : parseElf 183 (bytes b) = some (image b) := by
+theorem parses (b : Bool) : parseElfWith LinuxA64.pageRules LinuxA64.machine (bytes b) = some (image b) := by
   cases b <;> exact Image.eq_some_getD (by decide +kernel)
+
+theorem parsedOnTarget (b : Bool) : (image b).ParsedFor LinuxA64.pageRules LinuxA64.machine := by
+  have raw : (image b).bytes = bytes b := by cases b <;> rfl
+  unfold Elf.ParsedFor
+  rw [raw]
+  exact parses b
+
+def sampleInput : Linux.Input := ⟨[[112]], [], 42⟩
+
+def samplePolicy : Linux.Policy := ⟨128⟩
+
+def sampleLayout : Linux.Layout :=
+  let layout : Linux.Layout := ⟨0x700000, 0x701000, 0x700100, 0x700400, 0x700380, [],
+    fun _ => 0, []⟩
+  { layout with auxiliary := Linux.requiredAux (image false) layout }
+
+theorem sampleLegal (b : Bool) (machineState : Arm64.State) :
+    (LinuxA64.target samplePolicy (image b)).legal sampleInput ⟨sampleLayout, machineState⟩ := by
+  refine ⟨parsedOnTarget b, ?_⟩
+  constructor
+  all_goals first
+    | cases b <;> decide +kernel
+    | intro seg member
+      have checked : (image b).segments.all (fun s =>
+          decide (s.pageEnd (image b).page ≤ sampleLayout.stackLo ∨
+            sampleLayout.stackHi ≤ s.pageStart (image b).page)) = true := by
+        cases b <;> decide +kernel
+      exact of_decide_eq_true (List.all_eq_true.mp checked seg member)
+    | intro pair required
+      have auxiliary : Linux.requiredAux (image b) sampleLayout = sampleLayout.auxiliary := by
+        cases b <;> decide +kernel
+      exact auxiliary ▸ required
+    | simp [sampleInput]
 
 theorem binding (b : Bool) : codeCheck (image b) (code b) = true := by
   cases b <;> decide +kernel
