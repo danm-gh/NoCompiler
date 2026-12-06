@@ -390,9 +390,17 @@ pub struct ProveArgs {
     /// Write proof artifacts under DIR.
     #[arg(long)]
     keep: Option<String>,
-    /// RV64 normalization rules and their proof provenance.
-    #[arg(long)]
+    /// RV64 normalization rules and their proof provenance; its `(goal …)` items are goals of
+    /// the path checker proved by hand (docs/typed/relational.md, "Goals proved by hand").
+    #[arg(long, alias = "hand")]
     lemmas: Option<String>,
+    /// Report each path-checker goal still undecided after N seconds as a goal to prove by hand
+    /// (0: off; default 60).
+    #[arg(long)]
+    goal_secs: Option<u64>,
+    /// After a rejection with an open goal, assume it and check again, up to N times.
+    #[arg(long, default_value_t = 0)]
+    goal_rounds: u32,
     /// Request kernel-mode proof checking.
     #[arg(long)]
     kernel: bool,
@@ -734,6 +742,8 @@ impl ProveArgs {
         o.region = self.region;
         o.keep = self.keep;
         o.lemmas = self.lemmas;
+        o.goal_secs = self.goal_secs;
+        o.goal_rounds = self.goal_rounds;
         o.kernel = self.kernel;
         o.no_dag = self.no_dag || self.sides;
         o.dag = self.dag;

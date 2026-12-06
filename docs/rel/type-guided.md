@@ -643,6 +643,20 @@ captured goals went from 188 s to 34 s and from 56 s to 8.5 s with the same verd
 `udiv7` needs `mulhu` facts (the high half of a 128-bit product); that is the next atom, with the
 same shape of fact as `mul`.
 
+Stopped (user, 2026-12-06 21:2x; goal-level hand proofs instead, docs/typed/relational.md
+"Goals proved by hand"). Where it stands: with `--sext a0,a1,a2` and `--goal-rounds 6` the path
+checker collects 7 goals (6 open paths: M < 0 with s > 0 and s ≤ 0, s = 0, the saturation
+corner with s > 0, s < 0, s = 0; plus one goal undecided after 60 s) and accepts with them
+assumed (`accept (checker)`). Each goal is proved by `goal_unfold; bv_decide` (53 s for all, the
+product left to `bv_decide`), which serves native proofs only. For `--kernel` (and L4, which is
+kernel-only), three standard-axiom facts on the product M of two sign-extended words were
+proved (M ≥ −2^62 + 2^31; M ≤ 2^62 − 2^31 unless saturated; M = 2^62 when saturated), but with
+these bounds the checker still leaves the simplest path open (s > 0, M < 0:
+`srli(srai(M − c, 63), 33)` against the candidate's floor), so the rest needs either kernel
+proofs of the 6 goals (case split on s, then `toInt` and `omega`) or extended-query facts for a
+sign mask shifted right. L4 also needs the generator to pass `--lemmas` and to compare the ABI's
+outputs, not all 31 registers (the two sides clobber different scratch registers).
+
 ### 8.6 ConvPerChannel against pair-dot: is 2:1 enough?
 
 No. From `pair-dot-scalar.s` and `integrate-pair-dot.py` (A's person recheck directory):

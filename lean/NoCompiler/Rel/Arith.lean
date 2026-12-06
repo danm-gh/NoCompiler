@@ -2218,4 +2218,93 @@ theorem decArithWith_sound {ref : List (Tm × Bool) → Bool} (href : RefSound r
 
 theorem decArith_sound : DecSound decArith := decArithWith_sound refutes_sound'
 
+/-! ## Goals proved by hand
+
+A goal the checker cannot decide, or decides too slowly, is a list of literals: the path and the
+condition, with the polarity the check needs (`(c, false) :: P` when it needs `c` true). A Lean
+proof that no environment satisfies them (`HandGoal`) settles the condition before the search is
+asked; an entry also settles any path that contains its literals, and each query of the search
+(`ref`) that contains them. `prove` writes the goals it could not decide as such statements, with
+`sorry` slots (docs/typed/relational.md, "Goals proved by hand"). -/
+
+/-- No environment satisfies the literals. -/
+abbrev HandGoal (e : List (Tm × Bool)) : Prop := ∀ ρ : Env, (∀ q ∈ e, q.1.B ρ = q.2) → False
+
+/-- The facts the hand-proved goals give on a path: a goal `q :: W` whose other literals `W` are
+    all on the path says that `q` does not hold, so `(q.1, !q.2)` does. -/
+def handFacts (hs : HandRefs) (P : Path) : Path :=
+  hs.filterMap fun e => match e with
+    | q :: W => if W.all (P.contains ·) then some (q.1, !q.2) else none
+    | [] => none
+
+theorem handFacts_holds {hs : HandRefs} (hh : HandOk hs) {ρ : Env} {P : Path} (hP : P.Holds ρ) :
+    (handFacts hs P).Holds ρ := by
+  intro q hq
+  obtain ⟨e, he, hq⟩ := List.mem_filterMap.1 hq
+  match e, he, hq with
+  | q' :: W, he, hq =>
+    simp only at hq
+    split at hq
+    · rename_i hW
+      cases hq
+      cases hc : q'.1.B ρ <;> cases hb : q'.2 <;> simp only [Bool.not_true, Bool.not_false]
+      all_goals first
+        | rfl
+        | (exfalso
+           refine hh _ he ρ ?_
+           intro r hr
+           rcases List.mem_cons.1 hr with rfl | hr
+           · rw [hc, hb]
+           · exact hP r (List.contains_iff_mem.1 (List.all_eq_true.1 hW r hr)))
+    · cases hq
+
+/-- A condition settled by a hand-proved goal (either polarity), else by `dec` on the path with
+    the goals' facts (`handFacts`). -/
+def decHand (hs : HandRefs) (dec : Path → Tm → Option Bool) (P : Path) (c : Tm) : Option Bool :=
+  if hs.any (fun e => entryIn e ((c, false) :: P)) then some true
+  else if hs.any (fun e => entryIn e ((c, true) :: P)) then some false
+  else match handFacts hs P with
+    | [] => dec P c
+    | F => dec (P ++ F) c
+
+theorem decHand_sound {hs : HandRefs} {dec : Path → Tm → Option Bool} (hh : HandOk hs)
+    (hd : DecSound dec) : DecSound (decHand hs dec) := by
+  intro ρ P c b h hP
+  have hlit : ∀ v : Bool, hs.any (fun e => entryIn e ((c, v) :: P)) = true → c.B ρ = !v := by
+    intro v hv
+    obtain ⟨e, he, hsub⟩ := List.any_eq_true.1 hv
+    cases hc : c.B ρ <;> cases v <;> try rfl
+    all_goals
+      exfalso
+      refine hh e he ρ (entryIn_holds hsub ρ ?_)
+      intro q hq
+      rcases List.mem_cons.1 hq with rfl | hq
+      · exact hc
+      · exact hP q hq
+  unfold decHand at h
+  split at h
+  · rename_i h1; cases h; exact hlit false h1
+  · split at h
+    · rename_i _ h2; cases h; exact hlit true h2
+    · split at h
+      · exact hd ρ P c b h hP
+      · refine hd ρ _ c b h ?_
+        intro q hq
+        rcases List.mem_append.1 hq with hq | hq
+        · exact hP q hq
+        · exact handFacts_holds hh hP q hq
+
+/-- The decision with hand-proved goals: first as whole conditions, then inside each query. -/
+def decH (hs : HandRefs) (ref : List (Tm × Bool) → Bool) : Path → Tm → Option Bool :=
+  decHand hs (decArithWith fun L => ref L || hs.any fun e => entryIn e L)
+
+theorem decH_sound {hs : HandRefs} {ref : List (Tm × Bool) → Bool} (hh : HandOk hs)
+    (hr : RefSound ref) : DecSound (decH hs ref) := by
+  refine decHand_sound hh (decArithWith_sound ?_)
+  intro L h ρ hL
+  rcases Bool.or_eq_true_iff.1 h with h | h
+  · exact hr L h ρ hL
+  · obtain ⟨e, he, hsub⟩ := List.any_eq_true.1 h
+    exact hh e he ρ (entryIn_holds hsub ρ hL)
+
 end NoCompiler.Rel

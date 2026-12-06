@@ -52,6 +52,7 @@ import NoCompiler.Rel.SoundStep
 import NoCompiler.Rel.SoundExplore
 import NoCompiler.Rel.Sound
 import NoCompiler.Rel.Arith
+import NoCompiler.Rel.HandGoal
 import NoCompiler.Rel.Main
 import NoCompiler.Rel.SigPre
 import NoCompiler.Rel.Smt

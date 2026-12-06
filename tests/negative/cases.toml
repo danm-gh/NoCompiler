@@ -707,3 +707,24 @@ label = "semantic-negative"
 plan = "§14 H-safe/H-term derived from the typed check (option b)"
 what = "typed original of ReplaceMain in a mixed image (RelTests/ReplaceMixedSafe): the candidate's image does not bind the original's code, so the typed glue does not apply"
 lean = "RelTests.ReplaceMixedSafe"
+
+[[case]]
+id = "rv64-prove-goal-parity-kernel"
+label = "positive"
+what = "RV64: low bit of x*x ~ low bit of x, the nonlinear goal proved by hand (examples/rel/goals/parity.lem), kernel"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/goals/parity_l.s:parity_l", "examples/rel/goals/parity_r.s:parity_r", "--outs", "a0", "--no-dag", "--kernel", "--prove", "--lemmas", "examples/rel/goals/parity.lem"]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "rv64-prove-goal-parity-open"
+label = "semantic-negative"
+what = "RV64: the same pair without the goal's proof: the checker cannot decide it (the goal is written to goals.lem)"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/goals/parity_l.s:parity_l", "examples/rel/goals/parity_r.s:parity_r", "--outs", "a0", "--no-dag", "--kernel", "--prove"]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "rv64-prove-goal-wrong-statement"
+label = "semantic-negative"
+what = "RV64: a goal whose named proof states another goal (a0*a1 for a0*a0): Lean rejects the proof"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/goals/parity_l.s:parity_l", "examples/rel/goals/parity_r.s:parity_r", "--outs", "a0", "--no-dag", "--kernel", "--prove", "--lemmas", "examples/rel/goals/parity_wrong.lem"]
+accept_json = { verdict = "accept" }
