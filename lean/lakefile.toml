@@ -1,6 +1,6 @@
 name = "nocompiler"
 version = "0.1.0"
-defaultTargets = ["NoCompiler", "NoCompilerCompat", "TypedTests", "RelTests"]
+defaultTargets = ["NoCompiler", "NoCompilerCompat", "TypedTests", "RelTests", "GuideExamples"]
 
 # No dependencies on purpose: the trusted base of a nocompiler proof is the Lean
 # kernel plus the definitions docs/isa/trust.md lists.
@@ -91,6 +91,12 @@ globs = ["L4Gen.+"]
 name = "Examples"
 srcDir = "../benchmarks/memory-safety/musl-rv64/lean"
 globs = ["Examples.+"]
+
+# Worked examples of the guides (lean/Examples/): a checked function and a hand proof on top of
+# it (docs: handwritten proofs). Declared after `Examples` so these modules resolve here.
+[[lean_lib]]
+name = "GuideExamples"
+roots = ["Examples.SumCorrect"]
 
 # The AArch64 execution tester's machine (A64Exec.lean): upstream's evaluator behind a line
 # protocol, driven by crates/nocompiler-typed/tests/a64_exec.rs. A test tool, not a proof.
