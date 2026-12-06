@@ -261,36 +261,56 @@ label = "semantic-negative"
 what = "wrong variants of an AArch64 record (read-only buffer stored to, …) fail Fn.check"
 lean = "TypedTests.A64Audit"
 
+[[case]]
+id = "lean-replace-ctx-rv64"
+label = "semantic-negative"
+plan = "§4 composition: a changed instruction in unchanged code, clobbered caller-used registers, an unproven indirect target"
+what = "the RV64 context certificate (Rel/ReplaceCtxRV64) fails for a changed shared instruction, a register read without agreement, an indirect jump in shared code, an unknown return address, an unmarked region entry"
+lean = "RelTests.ReplaceCtxRV64Negative"
+
+# ---------------------------------------------------------------------------------------------
+# Whole-program replacement (A): regions of examples/rel/replace_loop_{l,r}.s (RelTests/ReplaceRV64Ctx).
+
+[[case]]
+id = "replace-region-positive"
+label = "positive"
+what = "f: slli a0,a0,1 replaced by add a0,a0,a0 (the region of the whole-program test)"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/replace_loop_l.s:f", "examples/rel/replace_loop_r.s:f", "--outs", "ra,sp,gp,tp,t0,t1,t2,s0,s1,a0,a1,a2,a3,a4,a5,a6,a7,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,t3,t4,t5,t6"]
+timeout = 300
+
+[[case]]
+id = "replace-region-wrong-result"
+label = "semantic-negative"
+plan = "§4 composition: a wrong result"
+what = "f returns 4x instead of 2x"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/replace_loop_l.s:f", "tests/negative/replace/f-times4.s:f", "--outs", "ra,sp,gp,tp,t0,t1,t2,s0,s1,a0,a1,a2,a3,a4,a5,a6,a7,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,t3,t4,t5,t6"]
+timeout = 300
+
+[[case]]
+id = "replace-region-clobbers-caller-register"
+label = "semantic-negative"
+plan = "§4 composition: clobbered caller-used registers"
+what = "g overwrites s1, which main's loop reads after the call"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/replace_loop_l.s:g", "tests/negative/replace/g-clobber-s1.s:g", "--outs", "ra,sp,gp,tp,t0,t1,t2,s0,s1,a0,a1,a2,a3,a4,a5,a6,a7,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,t3,t4,t5,t6"]
+timeout = 300
+
+[[case]]
+id = "replace-region-nonterminating"
+label = "semantic-negative"
+plan = "§4 composition: a non-terminating candidate"
+what = "g spins forever after computing its result"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/replace_loop_l.s:g", "tests/negative/replace/g-loops.s:g", "--outs", "ra,sp,gp,tp,t0,t1,t2,s0,s1,a0,a1,a2,a3,a4,a5,a6,a7,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,t3,t4,t5,t6"]
+timeout = 300
+
 # ---------------------------------------------------------------------------------------------
 # Planned (plan v4 §4 and the P0 review): not runnable yet.
-
-[[case]]
-id = "walk-changed-unchanged-code"
-label = "pending"
-plan = "§4 composition: a changed instruction in unchanged code"
-what = "the candidate ELF changes one instruction of main (walk-neg-cchg.elf)"
-blocked_on = "P1-A whole-program composition (A); archived form: archive/2026-12-06/person/tests-p1 walk-neg.sh, RelTests/WalkNeg.lean"
-
-[[case]]
-id = "walk-caller-used-register"
-label = "pending"
-plan = "§4 composition: clobbered caller-used registers"
-what = "the caller reads a register the candidate leaves different (walk-neg-cuse-*.elf)"
-blocked_on = "P1-A whole-program composition (A); archive walk-neg.sh"
 
 [[case]]
 id = "walk-read-in-zone"
 label = "pending"
 plan = "§4 composition: a later read of a stack-zone value"
 what = "the caller reads the stack zone the candidate changed (walk-neg-zread-*.elf)"
-blocked_on = "P1-A whole-program composition (A); archive walk-neg.sh"
-
-[[case]]
-id = "walk-indirect-jump"
-label = "pending"
-plan = "§4 composition: an unproven indirect target"
-what = "an indirect jump without proved targets (walk-neg-jr-*.elf)"
-blocked_on = "P1-A whole-program composition (A); archive walk-neg.sh"
+blocked_on = "P1-A: stack zones in the RV64 context certificate (Rel/ReplaceCtxRV64; A); archive walk-neg.sh"
 
 [[case]]
 id = "elf-changed-rodata"
