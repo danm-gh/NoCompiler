@@ -1,6 +1,7 @@
 import RelTests.Elf.CortexM4Kernels
 import RelTests.Elf.CortexM7Kernels
 import NoCompiler.Armv7em.Sound.Main
+import NoCompiler.Armv7em.Rel.TypedView
 
 /-!
 Typed memory safety of actual linked ARMv7E-M functions (`fixtures/armv7em`, clang/lld 15,
@@ -131,5 +132,142 @@ def tysSame : List (Nat × Ty) :=
   [(0, { regs := kept ++ [(0, v 0), (1, v 1)] }), (1, { regs := kept ++ [(0, v 0)] })]
 example : ({ fnSat with sig := sigSame, types := tysSame } : Fn).check Profile.withDsp
     CortexM4Kernels.image = false := by decide +kernel
+
+/-! ### Call-crossing multi-function program (`reset -> copy_pair`) on real Cortex-M4/M7 ELFs -/
+
+/-- Constant-address byte borrow `[base, base + n)` in SRAM. -/
+def constBytes (base n : Int) (m : Typed.Mode) : Typed.Borrow :=
+  ⟨⟨.tt, .bytes ⟨⟨base, []⟩, ⟨n, []⟩, m, false, []⟩⟩, []⟩
+
+/-- Preserved registers without `r7` and `sp` (which `reset` updates in its prologue). -/
+def keptNo7Sp : List (Reg4 × IExpr) :=
+  [(4, v 3), (5, v 4), (6, v 5), (8, v 7), (9, v 8), (10, v 9), (11, v 10)]
+
+def spSub8 : IExpr := ⟨-8, [(1, 11)]⟩
+def savedSlots : List (Int × IExpr) := [(-8, v 6), (-4, v 2)]
+
+def sigReset : Sig :=
+  { params := [],
+    inRegs := [],
+    borrow := [constBytes 0x20000008 8 .rw, constBytes 0x20000000 8 .ro],
+    stack := 8,
+    outVars := [],
+    outRegs := [(0, ⟨15, []⟩)] }
+
+/-- Real linked `reset` at `0x8000030..0x800004c` in both `CortexM4Kernels` and `CortexM7Kernels`:
+    `push {r7, lr}`; `mov r7, sp`; `movw/movt r0, buf_dst`; `movw/movt r1, buf_src`;
+    `bl copy_pair`; `movs r0, #15`; `pop {r7, pc}`. -/
+def fnReset : Fn where
+  sig := sigReset
+  entry := 0x8000030#32
+  offsets := [0, 2, 4, 8, 12, 16, 20, 24, 26, 28]
+  regVar := regVar
+  fresh := 12
+  callees := [(0x800000c#32, sigCopy)]
+  types :=
+    [(0, { regs := kept }),
+     (1, { regs := (14, v 2) :: (7, v 6) :: (13, spSub8) :: keptNo7Sp, slots4 := savedSlots }),
+     (2, { regs := (14, v 2) :: (7, spSub8) :: (13, spSub8) :: keptNo7Sp, slots4 := savedSlots }),
+     (3, { regs := (0, ⟨8, []⟩) :: (14, v 2) :: (7, spSub8) :: (13, spSub8) :: keptNo7Sp,
+           slots4 := savedSlots }),
+     (4, { regs := (0, ⟨8, []⟩) :: (1, ⟨0, []⟩) :: (14, v 2) :: (7, spSub8) :: (13, spSub8) :: keptNo7Sp,
+           slots4 := savedSlots }),
+     (5, { regs := (0, ⟨0x20000008, []⟩) :: (1, ⟨0, []⟩) :: (14, v 2) :: (7, spSub8) :: (13, spSub8) :: keptNo7Sp,
+           slots4 := savedSlots }),
+     (6, { regs := (0, ⟨0x20000008, []⟩) :: (1, ⟨0x20000000, []⟩) :: (14, v 2) :: (7, spSub8) :: (13, spSub8) :: keptNo7Sp,
+           slots4 := savedSlots }),
+     (7, { regs := (7, spSub8) :: (13, spSub8) :: keptNo7Sp, slots4 := savedSlots }),
+     (8, { regs := (0, ⟨15, []⟩) :: (7, spSub8) :: (13, spSub8) :: keptNo7Sp, slots4 := savedSlots })]
+
+def progReset : List Fn := [fnCopy, fnReset]
+def resetTable : List (Fn × Dom32) := Prog.frameTable [] progReset
+def resetDom : Dom32 := fnReset.domIn (frameLib [(fnCopy, [(fnCopy.entry, fnCopy.byteSize)])])
+
+theorem prog_m4 : Prog.check Profile.base CortexM4Kernels.image [] progReset = true := by
+  decide +kernel
+
+theorem prog_m7 : Prog.check Profile.base CortexM7Kernels.image [] progReset = true := by
+  decide +kernel
+
+private theorem reset_in_table : (fnReset, resetDom) ∈ resetTable := by
+  simp [resetTable, progReset, Prog.frameTable, resetDom, frameLib, Fn.domIn, fnCopy]
+
+private theorem reset_covers :
+    ∀ g ∈ resetTable.map Prod.fst, Shared.Dom.sub [(g.entry, g.byteSize)] resetDom := by
+  intro g hg pc hpc
+  have hg' : g = fnReset ∨ g = fnCopy := by
+    simpa [resetTable, progReset, Prog.frameTable] using hg
+  rcases hg' with rfl | rfl
+  · exact domIn_sub_self fnReset _ pc hpc
+  · exact domIn_sub_callee (p := (0x800000c#32, sigCopy)) (by simp [fnReset]) (by rfl) pc hpc
+
+private theorem reset_disjoint :
+    ∀ a ∈ resetTable.map Prod.fst, ∀ b ∈ resetTable.map Prod.fst, a ≠ b → ∀ pc,
+      Shared.Dom.mem [(a.entry, a.byteSize)] pc →
+      ¬ Shared.Dom.mem [(b.entry, b.byteSize)] pc := by
+  intro a ha b hb hne pc hpa hpb
+  have ha' : a = fnReset ∨ a = fnCopy := by
+    simpa [resetTable, progReset, Prog.frameTable] using ha
+  have hb' : b = fnReset ∨ b = fnCopy := by
+    simpa [resetTable, progReset, Prog.frameTable] using hb
+  rcases ha' with rfl | rfl <;> rcases hb' with rfl | rfl
+  · exact hne rfl
+  · exact apartFrom_spec (f := fnReset) (Dg := [(fnCopy.entry, fnCopy.byteSize)])
+      (by decide +kernel) pc hpa hpb
+  · exact apartFrom_spec (f := fnReset) (Dg := [(fnCopy.entry, fnCopy.byteSize)])
+      (by decide +kernel) pc hpb hpa
+  · exact hne rfl
+
+/-- Call-crossing `Generic.reach_frames` point invariant on the real linked Cortex-M4 ELF:
+    every in-domain state reached from `reset` (across `bl copy_pair` and `bx lr`) satisfies the
+    active frame's checked point type with a valid call stack. -/
+theorem reset_m4_reach_frames {T : TokEnv32} {ιp : Typed.Val} {F : TokFp32} {s0 u : Armv7em.State}
+    (he : Entry resetDom fnReset.entry s0) (hpre : Sig32.Pre sigReset T ιp F s0)
+    (hprot : Protected CortexM4Kernels.image ((Sig32.spec sigReset T).perm (ιp, F) s0))
+    (hs : Core.Steps (Step Profile.base CortexM4Kernels.image Perm32.top) (InD resetDom) s0 u)
+    (hin : InD resetDom u) :
+    ∃ frame stack, frame.atPoint T u ∧
+      frame.Ready T CortexM4Kernels.image resetTable ∧
+      PointStack T CortexM4Kernels.image resetTable resetDom frame stack :=
+  reach_closed_program prog_m4 reset_in_table he hpre hprot hs hin
+
+/-- Call-crossing `Rel.Gen.PointsHold` projection on both real linked Cortex-M4 and Cortex-M7 ELFs. -/
+theorem reset_m4_points_hold {T : TokEnv32} {ιp : Typed.Val} {F : TokFp32} {s0 : Armv7em.State}
+    {w : Nat → Word}
+    (he : Entry resetDom fnReset.entry s0) (hpre : Sig32.Pre sigReset T ιp F s0)
+    (hprot : Protected CortexM4Kernels.image ((Sig32.spec sigReset T).perm (ιp, F) s0)) :
+    NoCompiler.Rel.Gen.PointsHold (M := Armv7em.Rel.mach Profile.base)
+      (Armv7em.Rel.linkedViewAt (Armv7em.Rel.linkedOwner (resetTable.map Prod.fst)))
+      CortexM4Kernels.image resetDom s0 w :=
+  Armv7em.Rel.points_of_closed_program prog_m4 reset_in_table he hpre hprot
+    reset_covers reset_disjoint
+
+theorem reset_m7_points_hold {T : TokEnv32} {ιp : Typed.Val} {F : TokFp32} {s0 : Armv7em.State}
+    {w : Nat → Word}
+    (he : Entry resetDom fnReset.entry s0) (hpre : Sig32.Pre sigReset T ιp F s0)
+    (hprot : Protected CortexM7Kernels.image ((Sig32.spec sigReset T).perm (ιp, F) s0)) :
+    NoCompiler.Rel.Gen.PointsHold (M := Armv7em.Rel.mach Profile.base)
+      (Armv7em.Rel.linkedViewAt (Armv7em.Rel.linkedOwner (resetTable.map Prod.fst)))
+      CortexM7Kernels.image resetDom s0 w :=
+  Armv7em.Rel.points_of_closed_program prog_m7 reset_in_table he hpre hprot
+    reset_covers reset_disjoint
+
+/-- Both caller post-call facts (`r0 ≡ 15 (mod 2^32)` at `0x800004a`) and callee facts
+    (`4 ∣ r0` inside `copy_pair` at `0x8000010`) are entailed by the linked view table. -/
+theorem reset_post_call_fact :
+    (match Armv7em.Rel.linkedViewAt (Armv7em.Rel.linkedOwner (resetTable.map Prod.fst)) 0x800004a#64 with
+    | some V => V.entails false (.br .beq (.rop .and (.hv false 0) (.lit 0xFFFFFFFF#64)) (.lit 15#64))
+    | none => false) = true := by
+  decide +kernel
+
+theorem copy_callee_fact :
+    (match Armv7em.Rel.linkedViewAt (Armv7em.Rel.linkedOwner (resetTable.map Prod.fst)) 0x8000010#64 with
+    | some V => V.entails false (.br .beq (.rop .and (.hv false 0) (.lit 3#64)) (.lit 0#64))
+    | none => false) = true := by
+  decide +kernel
+
+#print axioms reset_m4_reach_frames
+#print axioms reset_m4_points_hold
+#print axioms reset_m7_points_hold
 
 end RelTests.Armv7emTyped

@@ -64,6 +64,30 @@ relational theorems are listed too: they share `Rel.Gen` with the Thumb-2 one.
 #guard_msgs in
 #print axioms NoCompiler.Armv7em.Rel.equiv_of_sigU
 
+/-- info: 'NoCompiler.Armv7em.Prog.closed_frameTable_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms NoCompiler.Armv7em.Prog.closed_frameTable_sound
+
+/-- info: 'NoCompiler.Armv7em.checkedStackStep' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms NoCompiler.Armv7em.checkedStackStep
+
+/-- info: 'NoCompiler.Armv7em.reach_linked_points' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms NoCompiler.Armv7em.reach_linked_points
+
+/-- info: 'NoCompiler.Armv7em.reach_closed_program' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms NoCompiler.Armv7em.reach_closed_program
+
+/-- info: 'NoCompiler.Armv7em.Rel.points_of_closed_program' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms NoCompiler.Armv7em.Rel.points_of_closed_program
+
+/-- info: 'NoCompiler.Armv7em.Rel.uniFrom_of_closed_program' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms NoCompiler.Armv7em.Rel.uniFrom_of_closed_program
+
 /-- info: 'NoCompiler.Rel.Gen.checkWith_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms NoCompiler.Rel.Gen.checkWith_sound
