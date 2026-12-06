@@ -60,6 +60,13 @@ example : arithmetic (.logicalShift .W32 .ANDS (.gpr 0) (.gpr 0) (.gpr 0) .ASR 3
     { entry with regs := ⟨fun _ => 0x80000000⟩, pstate := { c := true, v := true } } =
       some (0x80000000, { n := true }) := by decide +kernel
 
+example : arithmetic (.addSubShift .W64 .ADDS (.gpr 0) (.gpr 30) (.gpr 0) .LSR 32) entry =
+    some (0x2001, {}) := by decide +kernel
+
+example : arithmetic (.addSubExt .W32 .SUBS (.gpr 0) (.gpr 30) (.gpr 0) .SXTB 2)
+    { entry with regs := ⟨fun i => if i = 30 then 0x2000 else 0xff⟩ } =
+      some (0x2004, {}) := by decide +kernel
+
 -- Semantic negative: a halted state cannot take an ordinary ISA step.
 example : observe .nop { entry with status := .Halted } = some (none, []) := by decide +kernel
 

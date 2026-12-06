@@ -15,7 +15,6 @@ inductive Slot where
 
 inductive Opaque where
   | running
-  | addSubImm32Flags (op : Arm64.AddSubOp) (imm : Word)
 
 /-- Keep the native memory representation and the state fields outside the
 integer datapath in the auxiliary state. -/
@@ -45,9 +44,6 @@ theorem unview_view (s : Arm64.State) : unview (view s) = s := by
 def sem : OpSem 64 Slot Opaque Arm64.State where
   opSem
     | .running, _, f, s => ([if s.status = .Running then 1 else 0], f, s)
-    | .addSubImm32Flags op y, xs, f, s =>
-      let ps := (Arm64.evalAddSub .W32 op (xs.headD 0) y).2
-      ([], ps.elim f nzcv, s)
 
 @[simp] theorem sem_running (xs : List Word) (f : Flags) (s : Arm64.State) :
     sem.opSem .running xs f s = ([if s.status = .Running then 1 else 0], f, s) := rfl
@@ -81,6 +77,12 @@ theorem running_run (ops : List Op) (s : Arm64.State) :
   · simp [running, MOp.run_cons, MOp.exec1, MOp.step, VExp.eval, CExp.eval,
       seqR, MState.setRegs, MState.setReg, view, h]
 
+theorem run_setFlags (s : Arm64.State) (f : FlagExp 64 Slot) (ps : Arm64.PState)
+    (h : f.eval (view s) = nzcv ps) :
+    MOp.run sem [.setFlags f] (view s) = (.ok (view (s.setPState ps)), []) := by
+  simp only [MOp.run_cons, MOp.exec1, MOp.step, h, seqR, MOp.run_nil, List.append_nil]
+  rfl
+
 def read : Arm64.Reg → Exp
   | .gpr i => if i = 31#5 then .lit 0 else .reg (.gpr i)
   | .sp => .reg .sp
@@ -90,18 +92,6 @@ def read : Arm64.Reg → Exp
     (read r).eval (view s) = s.readReg64 r := by
   cases r <;> simp [read, view, VExp.eval, Arm64.State.readReg64, beq_iff_eq]
   split <;> simp_all [VExp.eval]
-
-def readSlot : Arm64.Reg → Slot
-  | .gpr i => if i = 31#5 then .scratch else .gpr i
-  | .sp => .sp
-  | .xzr => .scratch
-
-@[simp] theorem view_readSlot (s : Arm64.State) (r : Arm64.Reg) :
-    (view s).reg (readSlot r) = s.readReg64 r := by
-  cases r with
-  | gpr i => by_cases h : i = 31#5 <;> simp [readSlot, view, Arm64.State.readReg64, h]
-  | sp => rfl
-  | xzr => rfl
 
 def write (r : Arm64.Reg) (e : Exp) : List Op :=
   match r with

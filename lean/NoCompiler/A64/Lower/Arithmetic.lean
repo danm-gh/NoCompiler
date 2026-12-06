@@ -1,4 +1,5 @@
 import NoCompiler.A64.Lower.Control
+import NoCompiler.A64.Lower.Address
 import NoCompiler.Shared.Flags
 
 namespace NoCompiler.A64.Lower
@@ -32,50 +33,88 @@ theorem eval_arithmeticResult (m : MState 64 Slot Arm64.State) (w op) (x y : Exp
     | generalize x.eval m = a; generalize y.eval m = b
       bv_omega
 
-def immediateFlags (w : Arm64.RegWidth) (op : Arm64.AddSubOp) (rn : Arm64.Reg)
-    (imm : Word) : List Op :=
+def arithmeticFlags (w : Arm64.RegWidth) (op : Arm64.AddSubOp) (x y : Exp) : List Op :=
   if setsFlags op then
-    match w with
-    | .W32 => [.opaque (.addSubImm32Flags op imm) [] [readSlot rn]]
-    | .W64 =>
-      if subtract op then [.setFlags (.awc (read rn) (.not (.lit imm)) .tt)]
-      else [.setFlags (.awc (read rn) (.lit imm) (.not .tt))]
+    let b := if subtract op then .not y else y
+    let cin := if subtract op then CExp.tt else .not .tt
+    [match w with
+     | .W32 => .setFlags (.awcN 32 x b cin)
+     | .W64 => .setFlags (.awc x b cin)]
   else []
 
 private def updateFlags (s : Arm64.State) (ps : Option Arm64.PState) : Arm64.State :=
   ps.elim s s.setPState
 
-theorem run_immediateFlags (s : Arm64.State) (w op rn imm) :
-    MOp.run sem (immediateFlags w op rn imm) (view s) =
-      (.ok (view (updateFlags s (Arm64.evalAddSub w op (s.readReg64 rn) imm).2)), []) := by
+theorem run_arithmeticFlags (s : Arm64.State) (w op) (x y : Exp) :
+    MOp.run sem (arithmeticFlags w op x y) (view s) =
+      (.ok (view (updateFlags s (Arm64.evalAddSub w op (x.eval (view s)) (y.eval (view s))).2)), []) := by
   cases w <;> cases op <;>
-    simp [immediateFlags, setsFlags, subtract, MOp.run_cons, MOp.exec1, MOp.step, seqR,
-      MState.setRegs, sem, updateFlags, eval_read, view_readSlot, FlagExp.eval, CExp.eval,
-      VExp.eval, Arm64.evalAddSub, awc32, awc64, awcFlags_eq, show 0 < 64 by decide] <;> rfl
+    simp only [arithmeticFlags, setsFlags, subtract, Arm64.evalAddSub, updateFlags,
+      ite_true, Bool.false_eq_true, ite_false, Option.elim_some, Option.elim_none]
+  case W32.ADDS | W32.SUBS | W64.ADDS | W64.SUBS =>
+    apply run_setFlags
+    simp [FlagExp.eval, CExp.eval, VExp.eval, awc32, awc64, awcFlags_eq,
+      show 0 < 64 by decide, show 0 < 32 by decide, show 32 ≤ 64 by decide, view, nzcv]
+  all_goals exact MOp.run_nil sem (view s)
 
-def addSubImm (w : Arm64.RegWidth) (op : Arm64.AddSubOp) (rd rn : Arm64.Reg)
-    (imm : BitVec 12) (shift12 : Bool) : List Op :=
-  let y := immediate imm shift12
-  immediateFlags w op rn y ++
-    (write rd (arithmeticResult w op (read rn) (.lit y)) ++ [.setPc nextPc])
+def addSub (w : Arm64.RegWidth) (op : Arm64.AddSubOp) (rd rn : Arm64.Reg) (y : Exp) : List Op :=
+  arithmeticFlags w op (read rn) y ++
+    (write rd (arithmeticResult w op (read rn) y) ++ [.setPc nextPc])
 
 private theorem readReg64_setPState (s : Arm64.State) (r : Arm64.Reg) (ps : Arm64.PState) :
     (s.setPState ps).readReg64 r = s.readReg64 r := by
   cases r <;> rfl
 
-theorem run_addSubImm (s : Arm64.State) (w op rd rn imm sh) :
-    MOp.run sem (addSubImm w op rd rn imm sh) (view s) =
-      (.ok (view (A64.exec (.addSubImm w op rd rn imm sh) s)), []) := by
-  simp only [addSubImm, MOp.run_append, run_immediateFlags, seqR, run_write, run_pc,
-    List.nil_append, eval_arithmeticResult, eval_read, VExp.eval]
+theorem run_addSub (s : Arm64.State) (w op rd rn) (y : Exp)
+    (hy : ∀ ps, y.eval (view (s.setPState ps)) = y.eval (view s)) :
+    MOp.run sem (addSub w op rd rn y) (view s) =
+      (.ok (view (let r := Arm64.evalAddSub w op (s.readReg w rn) (y.eval (view s))
+                  (updateFlags (s.writeReg w rd r.1) r.2).advancePC)), []) := by
+  simp only [addSub, MOp.run_append, run_arithmeticFlags, seqR, run_write, run_pc,
+    List.nil_append, eval_arithmeticResult, eval_read]
   have hread (ps : Option Arm64.PState) :
       (updateFlags s ps).readReg64 rn = s.readReg64 rn := by
     cases ps <;> simp [updateFlags, readReg64_setPState]
-  rw [hread]
+  have hy' (ps : Option Arm64.PState) :
+      y.eval (view (updateFlags s ps)) = y.eval (view s) := by
+    cases ps <;> simp [updateFlags, hy]
+  rw [hread, hy']
   cases w <;> cases op <;>
-    simp [updateFlags, immediate, A64.exec, Arm64.execInstWithSvc, Arm64.execAddSubImm,
-      Arm64.evalAddSub, Arm64.State.setPState, Arm64.State.readReg, Arm64.State.readReg32,
-      Arm64.State.writeReg, Arm64.State.writeReg64, Arm64.State.setPC, nextPc,
-      VExp.eval, BinOp.eval, view, Arm64.State.advancePC] <;> rfl
+    simp [updateFlags, Arm64.evalAddSub, Arm64.State.setPState, Arm64.State.readReg,
+      Arm64.State.readReg32, Arm64.State.writeReg, Arm64.State.writeReg64,
+      Arm64.State.setPC, nextPc, VExp.eval, BinOp.eval, view, Arm64.State.advancePC] <;> rfl
+
+def addSubImm (w : Arm64.RegWidth) (op : Arm64.AddSubOp) (rd rn : Arm64.Reg)
+    (imm : BitVec 12) (shift12 : Bool) : List Op :=
+  addSub w op rd rn (.lit (immediate imm shift12))
+
+theorem run_addSubImm (s : Arm64.State) (w op rd rn imm sh) :
+    MOp.run sem (addSubImm w op rd rn imm sh) (view s) =
+      (.ok (view (A64.exec (.addSubImm w op rd rn imm sh) s)), []) := by
+  rw [addSubImm, run_addSub s w op rd rn _ (fun _ => rfl)]
+  cases w <;> cases op <;> rfl
+
+theorem run_addSubShift (s : Arm64.State) (w op rd rn rm kind amount) :
+    MOp.run sem (addSub w op rd rn (shift w (read rm) kind amount)) (view s) =
+      (.ok (view (A64.exec (.addSubShift w op rd rn rm kind amount) s)), []) := by
+  have hy (ps : Arm64.PState) :
+      (shift w (read rm) kind amount).eval (view (s.setPState ps)) =
+        (shift w (read rm) kind amount).eval (view s) := by
+    simp only [eval_shift, eval_read, readReg64_setPState]
+  rw [run_addSub s w op rd rn _ hy, eval_shift, eval_read]
+  cases w <;> cases op <;>
+    simp [updateFlags, A64.exec, Arm64.execInstWithSvc, Arm64.execAddSubShift,
+      Arm64.State.readReg, Arm64.State.readReg32, Arm64.shiftVal, Arm64.evalAddSub,
+      BitVec.truncate_eq_setWidth, BitVec.zeroExtend]
+
+theorem run_addSubExt (s : Arm64.State) (w op rd rn rm ext amount) :
+    MOp.run sem (addSub w op rd rn (extendShift w rm ext amount)) (view s) =
+      (.ok (view (A64.exec (.addSubExt w op rd rn rm ext amount) s)), []) := by
+  have hy (ps : Arm64.PState) :
+      (extendShift w rm ext amount).eval (view (s.setPState ps)) =
+        (extendShift w rm ext amount).eval (view s) := by
+    simp only [eval_extendShift, readReg64_setPState]
+  rw [run_addSub s w op rd rn _ hy, eval_extendShift]
+  cases w <;> cases op <;> rfl
 
 end NoCompiler.A64.Lower

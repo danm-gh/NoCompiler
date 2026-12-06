@@ -54,12 +54,6 @@ private theorem logic_flags (m : MState 64 Slot Arm64.State) (w : Arm64.RegWidth
     Bool.not_true, show min 32 64 = 32 by decide, BitVec.slt_zero_eq_msb, shift_msb,
     narrow_zero, hq, nzcv]
 
-private theorem run_setFlags (s : Arm64.State) (f : FlagExp 64 Slot) (ps : Arm64.PState)
-    (h : f.eval (view s) = nzcv ps) :
-    MOp.run sem [.setFlags f] (view s) = (.ok (view (s.setPState ps)), []) := by
-  simp only [MOp.run_cons, MOp.exec1, MOp.step, h, seqR, MOp.run_nil, List.append_nil]
-  rfl
-
 private theorem logical_flags_run (s : Arm64.State) (w op rn) (y : Exp) :
     let raw := logicalValue op (width w (read rn)) y
     MOp.run sem (logicalFlags w op raw) (view s) =
