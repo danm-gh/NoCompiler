@@ -487,6 +487,16 @@ example : resultReg Reg4.r1 (multiplyHalfwords false true) = some 8 := by decide
 example : resultReg Reg4.r1 (multiplyHalfwords true false) = some 15 := by decide +kernel
 example : resultReg Reg4.r1 (multiplyHalfwords true true) = some 0xfffffff4 := by decide +kernel
 
+private def parallelHalfwords (signed sub : Bool) (left right : Word) : NoCompiler.Rel.Res :=
+  let σ := NoCompiler.Rel.Gen.set (NoCompiler.Rel.Gen.set operands 1 (.lit left)) 2 (.lit right)
+  outsideSym .withDsp NoCompiler.Rel.Tm.ld 0x1000 0x1004 0
+    (.padd16 signed sub Reg4.r1 Reg4.r1 Reg4.r2) σ
+
+example : resultReg Reg4.r1 (parallelHalfwords false false 0x0000ffff 0x00010001) =
+    some 0x00010000 := by decide +kernel
+example : resultReg Reg4.r1 (parallelHalfwords true true 0x00010000 0x00000001) =
+    some 0x0001ffff := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 

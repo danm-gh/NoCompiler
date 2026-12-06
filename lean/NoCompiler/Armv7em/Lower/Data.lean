@@ -1,3 +1,4 @@
+import NoCompiler.Shared.BV
 import NoCompiler.Armv7em.Lower.Shift
 
 namespace NoCompiler.Armv7em.Lower
@@ -453,21 +454,44 @@ theorem saturatingAddSub_run (prof : Profile) (sub dbl : Bool) (rd rm rn : Reg4)
   simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs, hp]
 
+private def laneArith (sub : Bool) (rn rm : Reg4) (shift : Word32) : VExp 32 Reg :=
+  .zext 16 (.bin (if sub then .sub else .add)
+    (.bin .lshr (readReg rn) (.lit shift)) (.bin .lshr (readReg rm) (.lit shift)))
+
+private theorem laneArith_eval (s : State) (sub : Bool) (rn rm : Reg4) (shift : Word32) :
+    (laneArith sub rn rm shift).eval (view s) =
+      ((if sub then
+          (s.reg rn).extractLsb' shift.toNat 16 - (s.reg rm).extractLsb' shift.toNat 16
+        else
+          (s.reg rn).extractLsb' shift.toNat 16 + (s.reg rm).extractLsb' shift.toNat 16)).setWidth 32 := by
+  cases sub <;>
+    simp only [laneArith, VExp.eval, BinOp.eval, Bool.false_eq_true, ite_false, ite_true,
+      evalReadReg, Shared.setWidth_sub (by decide : 16 ≤ 32),
+      BitVec.setWidth_add _ _ (by decide : 16 ≤ 32),
+      ← BitVec.setWidth_ushiftRight_eq_extractLsb]
+
+private def parallelAddExpr (sub : Bool) (rn rm : Reg4) : VExp 32 Reg :=
+  .bin .or (.bin .shl (laneArith sub rn rm 16) (.lit 16)) (laneArith sub rn rm 0)
+
 def parallelAdd (sub : Bool) (rd rn rm : Reg4) : List Op :=
-  dataWrite false [rd] [rn, rm] (fun args flags =>
-    match args with
-    | [x, y] => ([parallelAdd16 x y sub], flags)
-    | _ => ([], flags)) 4
+  writeValue rd (parallelAddExpr sub rn rm) false false none 4
+
+private theorem parallelAdd_eval (s : State) (sub : Bool) (rn rm : Reg4) :
+    (parallelAddExpr sub rn rm).eval (view s) =
+      parallelAdd16 (s.reg rn) (s.reg rm) sub := by
+  have zero : (0 : Word32).toNat = 0 := rfl
+  have sixteen : (16 : Word32).toNat = 16 := rfl
+  simp only [parallelAddExpr, VExp.eval, BinOp.eval, laneArith_eval, zero, sixteen, parallelAdd16]
+  rw [← BitVec.setWidth_append_eq_shiftLeft_setWidth_or, BitVec.setWidth_eq]
 
 theorem parallelAdd_run (prof : Profile) (signed : Bool) (sub : Bool) (rd rn rm : Reg4) (s : State) (hp : prof.dsp = true) :
     MOp.run sem (parallelAdd sub rd rn rm) (view s) =
       ((exec prof (.padd16 signed sub rd rn rm) s).elim .fault (fun t => .ok (view t)), []) := by
-  unfold parallelAdd
-  rw [dataWrite_run]
+  rw [parallelAdd, writeValue_run, parallelAdd_eval]
   by_cases hr : rd = Reg4.pc <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
-    itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs, hp]
+  simp [moveResult, exec, Instr.feature, Profile.allowsFeature,
+    itIllegal, Instr.isBranch, spWriteGuard, Instr.width, hr, hs, hp]
 
 private def wideResult (p : BitVec 64) : List Word32 :=
   [p.extractLsb' 0 32, p.extractLsb' 32 32]
