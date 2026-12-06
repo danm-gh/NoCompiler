@@ -1,5 +1,5 @@
 import NoCompiler.Shared.MOp
-import NoCompiler.Rel.NormSound
+import NoCompiler.Rel.Symbolic.NormSound
 
 /-! Relational load and store terms over the shared 64-bit little-endian memory. -/
 namespace NoCompiler.Generic.Rel

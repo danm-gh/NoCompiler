@@ -1,4 +1,4 @@
-import NoCompiler.Spec
+import NoCompiler.ISA.RV64.Spec
 
 /-
 The type language of typed RISC-V assembly, v0.

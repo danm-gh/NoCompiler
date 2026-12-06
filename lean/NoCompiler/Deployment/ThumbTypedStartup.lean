@@ -1,6 +1,6 @@
 import NoCompiler.Deployment.ThumbFlash
 import NoCompiler.Deployment.ThumbBootPrefix
-import NoCompiler.Armv7em.Sound.Main
+import NoCompiler.ISA.Armv7EM.Typed.Checker.Soundness
 
 namespace NoCompiler.Deployment.ThumbFlash
 

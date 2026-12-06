@@ -15,7 +15,7 @@ if [[ -z "$up" ]]; then
   git -C "$up" fetch -q --depth 1 origin "$COMMIT"; git -C "$up" checkout -q FETCH_HEAD
 fi
 pkg="$up/arm64-semantics/Arm64"
-defs=$(sed -n '/^-- BEGIN upstream-step/,/^-- END upstream-step/p' "$ROOT/lean/NoCompiler/A64/Adequacy.lean" |
+defs=$(sed -n '/^-- BEGIN upstream-step/,/^-- END upstream-step/p' "$ROOT/lean/NoCompiler/ISA/AArch64/Adequacy.lean" |
   sed '1d;$d' | sed 's/\bWord\b/BitVec 64/g')
 [ -n "$defs" ] || { echo "no definitions between the markers" >&2; exit 2; }
 out="$pkg/NocompilerStepCheck.lean"

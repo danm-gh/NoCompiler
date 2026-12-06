@@ -1,4 +1,4 @@
-import NoCompiler.Rel.Gen.Sound
+import NoCompiler.Rel.Checker.Gen.Sound
 
 /-! Carry an unchanged concrete observation through relational segments. -/
 namespace NoCompiler.Generic.Rel

@@ -1,6 +1,6 @@
 import NoCompiler.Deployment.BindRV64
-import NoCompiler.A64.Adequacy
-import NoCompiler.A64.Rel.Lemmas
+import NoCompiler.ISA.AArch64.Adequacy
+import NoCompiler.ISA.AArch64.Rel.Lemmas
 
 /-!
 # AArch64 code-image binding (32-bit words) to an ELF image

@@ -1,5 +1,5 @@
 import NoCompiler.Shared.MOp
-import NoCompiler.Rel.Gen.Sound
+import NoCompiler.Rel.Checker.Gen.Sound
 
 /-!
 Symbolic execution of lowered instructions for relational checking. The symbolic domain

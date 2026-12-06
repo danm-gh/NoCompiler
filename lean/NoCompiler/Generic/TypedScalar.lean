@@ -1,4 +1,4 @@
-import NoCompiler.Typed.CheckBase
+import NoCompiler.Typed.Checker.Base
 
 /-!
 The register and fact layer of the shared point type (`Generic.Typed.Ty`,
