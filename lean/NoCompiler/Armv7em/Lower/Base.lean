@@ -60,6 +60,12 @@ def sem : OpSem 32 Reg Opaque Aux where
     | .condValue cond =>
       ([if condHolds cond flags.n flags.z flags.c flags.v then 1 else 0], flags, aux)
 
+@[simp] theorem sem_accessOk (aux : Aux) (write : Bool) (addr : Addr32) (bytes : Nat) :
+    sem.accessOk aux write addr bytes = true := rfl
+
+@[simp] theorem sem_storeAux (aux : Aux) (addr : Addr32) (bytes : Nat) :
+    sem.storeAux aux addr bytes = aux := rfl
+
 abbrev Op := MOp 32 Reg Opaque
 
 def fallthrough (width : Nat) : List Op :=

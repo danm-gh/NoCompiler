@@ -811,9 +811,7 @@ theorem checkExecuted_sound {f : Fn} {E : Env32} {D : Dom32} {S : Ty} {s : State
   have hx := (Lower.isa prof).exec_of_run_ok (i := i) (s := s) hlp (congrArg Prod.fst hrun')
   change exec prof i s = some (Lower.unview (m.setReg none 0)) at hx
   rw [hmu] at hx
-  have hnf : (MOp.run Lower.sem ops (Lower.view s)).1 ≠ .fault := by
-    simp [hrun']
-  have hok := ((Lower.isa prof).lower_access i ops s P hlp hnf).mpr
+  have hok := ((Lower.isa prof).lower_access_ok P hlp (congrArg Prod.fst hrun')).mpr
     (by
       change ∀ e ∈ (MOp.run Lower.sem ops (Lower.view s)).2, e.allowedBy P
       simpa [hrun'] using hperm)

@@ -1,0 +1,842 @@
+{
+ "isa": "rv64",
+ "group": "c1-memory",
+ "pairs": [
+  {
+   "id": "rv64-c1-memory-storeswap",
+   "class": "C1",
+   "transformation": "memory/store-reordering",
+   "level": "basic",
+   "left": "memory.s:storeswap_l",
+   "right": "memory.s:storeswap_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "16",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "rv64-c1-memory-storeptr",
+   "class": "C1",
+   "transformation": "memory/store-reordering",
+   "level": "medium",
+   "left": "memory.s:storeptr_l",
+   "right": "memory.s:storeptr_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:q"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    },
+    {
+     "reg": "a3",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "q",
+     "bytes": "8",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "p and q disjoint"
+  },
+  {
+   "id": "rv64-c1-memory-storeptr-alias",
+   "class": "C1",
+   "transformation": "memory/store-reordering",
+   "level": "medium",
+   "left": "memory.s:storeptr_l",
+   "right": "memory.s:storeptr_r",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:q"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    },
+    {
+     "reg": "a3",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "q",
+     "bytes": "8",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [
+    [
+     "p",
+     "q"
+    ]
+   ],
+   "outs": [],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "the same pair without the disjointness precondition",
+   "witness": {
+    "args": {
+     "a2": "0x80000000",
+     "a3": "0x80"
+    },
+    "regs": {
+     "a0": "0x100020",
+     "a1": "0x100020",
+     "a2": "0x80000000",
+     "a3": "0x80",
+     "a4": "0x21e48da6cc2de876",
+     "a5": "0xc9682a070855d274",
+     "a6": "0x6fd3b450899435f5",
+     "a7": "0x1a01ee300eac0729",
+     "gp": "0x7512d5b183221112",
+     "s0": "0x2c6ce09c6626f043",
+     "s1": "0x4ef4bea7a39e8578",
+     "s10": "0xe1cc03b6d1a04ad2",
+     "s11": "0xf0b4ae6ed9ecd688",
+     "s2": "0x13011bb843cb261f",
+     "s3": "0x9058f84506dfb953",
+     "s4": "0x36ecd52ba88535e4",
+     "s5": "0x707155d0106a4bc4",
+     "s6": "0x8fbbef60c2eb41a",
+     "s7": "0xf18e7c9f1ded8bb8",
+     "s8": "0xf044c7636c4d30df",
+     "s9": "0xd004491fe43924f",
+     "t0": "0xf31055a699f64048",
+     "t1": "0x53f08b27f6679037",
+     "t2": "0x19ce5aa4c84f4b1",
+     "t3": "0xeccfbeccb5d16e37",
+     "t4": "0xd0be1713ce5172dd",
+     "t5": "0xa365a87e94f568ad",
+     "t6": "0xdd13417dcd19d31a",
+     "tp": "0xec123bc3a3f49c23"
+    },
+    "buffers": [
+     {
+      "name": "p",
+      "base": "0x100000",
+      "data": "c5cef281ae09519d45ac81ab9d40864c0c211b90b86ee89ac8dc2c9fa8899508b6694964d0a4ac68522e7092160bbc0070c9123685d9de45f7e30b80a50008d6ecf07565da7ae40e",
+      "rw": true
+     }
+    ]
+   }
+  },
+  {
+   "id": "rv64-c1-memory-forward",
+   "class": "C1",
+   "transformation": "memory/store-to-load-forwarding",
+   "level": "basic",
+   "left": "memory.s:forward_l",
+   "right": "memory.s:forward_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "rv64-c1-memory-rle",
+   "class": "C1",
+   "transformation": "memory/redundant-load-elimination",
+   "level": "basic",
+   "left": "memory.s:rle_l",
+   "right": "memory.s:rle_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "rv64-c1-memory-reuse",
+   "class": "C1",
+   "transformation": "memory/load-reuse-across-store",
+   "level": "medium",
+   "left": "memory.s:reuse_l",
+   "right": "memory.s:reuse_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:q"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "q",
+     "bytes": "8",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "p and q disjoint"
+  },
+  {
+   "id": "rv64-c1-memory-reuse-alias",
+   "class": "C1",
+   "transformation": "memory/load-reuse-across-store",
+   "level": "medium",
+   "left": "memory.s:reuse_l",
+   "right": "memory.s:reuse_r",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:q"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "q",
+     "bytes": "8",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [
+    [
+     "p",
+     "q"
+    ]
+   ],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "the same pair without the disjointness precondition",
+   "witness": {
+    "args": {
+     "a2": "0x12d5097"
+    },
+    "regs": {
+     "a0": "0x100020",
+     "a1": "0x100020",
+     "a2": "0x12d5097",
+     "a3": "0x3d3ba2179bb146e1",
+     "a4": "0xfb4192db4d9e951b",
+     "a5": "0xa62b04364743be02",
+     "a6": "0xf88b3746eb8ed38c",
+     "a7": "0xdf796191e75a67bb",
+     "gp": "0x22db8430970317c",
+     "s0": "0x1ee95b61593b6aa6",
+     "s1": "0x6aebd26344adce8d",
+     "s10": "0x4ce642a72cce9b31",
+     "s11": "0xd95bc5ac9f5fad2f",
+     "s2": "0xa385fe7336a7d648",
+     "s3": "0xcca09ffb4cdaae87",
+     "s4": "0x2a31935cf7f0c409",
+     "s5": "0xf1e5a138d8a1f409",
+     "s6": "0xb73fc8555d72c4a7",
+     "s7": "0xe492dbe1fad51f4",
+     "s8": "0x18dc53b11deb4100",
+     "s9": "0x2ddfedbebff911e9",
+     "t0": "0xdce4ca30615a40a5",
+     "t1": "0x879aadf15dec85b8",
+     "t2": "0xa2b1bf857d90259a",
+     "t3": "0x83011c1620482b8a",
+     "t4": "0x8e26d6bd747a5bb9",
+     "t5": "0xfee4226ca93cdbe9",
+     "t6": "0xed2cec21cf66369e",
+     "tp": "0xc18faba1b8e311bf"
+    },
+    "buffers": [
+     {
+      "name": "p",
+      "base": "0x100000",
+      "data": "4b38ae52f1c65f953344bd149000b3a5135e2efad90555370711e168e5f8beb4ae6e2074d6d148eb8275d573a534d9112a08b6a00e6a62029670cfbb3175304b11869a1b46532f46",
+      "rw": true
+     }
+    ]
+   }
+  },
+  {
+   "id": "rv64-c1-memory-storemerge",
+   "class": "C1",
+   "transformation": "memory/store-merging",
+   "level": "basic",
+   "left": "memory.s:storemerge_l",
+   "right": "memory.s:storemerge_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "rv64-c1-memory-storemerge-bad",
+   "class": "C1",
+   "transformation": "memory/store-merging",
+   "level": "basic",
+   "left": "memory.s:storemerge_l",
+   "right": "memory.s:storemerge_bad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "only four bytes stored",
+   "witness": {
+    "args": {
+     "a1": "0x40"
+    },
+    "regs": {
+     "a0": "0x100020",
+     "a1": "0x40",
+     "a2": "0xea80156b003ac2c2",
+     "a3": "0xb3e81c4ee81f2181",
+     "a4": "0xe7c6b0732713b102",
+     "a5": "0xe5e11703d2951036",
+     "a6": "0x6c248f4b80121749",
+     "a7": "0x227fa060940aaa0e",
+     "gp": "0x84e5190479552c96",
+     "s0": "0xfabb155d263ec30e",
+     "s1": "0x83cfb4a73401d7f3",
+     "s10": "0x71a1573a082f8374",
+     "s11": "0xf3f4b5e71ce6adf8",
+     "s2": "0x5435863562344836",
+     "s3": "0xe5806f0c080c6eb3",
+     "s4": "0xa36c128e75de29b2",
+     "s5": "0x2ba6a20c65ecde33",
+     "s6": "0xfa6d98c947f2f4f9",
+     "s7": "0x26717e1cda2b58dd",
+     "s8": "0x6bbd809b593da21e",
+     "s9": "0xd6d4555f090acf7f",
+     "t0": "0xc169e0c51540d3a9",
+     "t1": "0xffe3058b2fc86d4f",
+     "t2": "0x166e4786e0ff7272",
+     "t3": "0xdcca6fad8515d3c8",
+     "t4": "0xd61a880c26fdf76c",
+     "t5": "0xcc8f5cb72e52a214",
+     "t6": "0x5b07c7740510005a",
+     "tp": "0x7c6d5196a730459b"
+    },
+    "buffers": [
+     {
+      "name": "p",
+      "base": "0x100000",
+      "data": "ac42c012b684e3fed688ba7ae4e4b3e19c538680b651849f5fd93ba49fde16568b9cd159e5dd6c167fadeddc08e5bc4e12f0559af182473d5f2c63dfc41b35e22dd551381f9c7e0f",
+      "rw": true
+     }
+    ]
+   }
+  },
+  {
+   "id": "rv64-c1-memory-loadwiden",
+   "class": "C1",
+   "transformation": "memory/load-widening",
+   "level": "medium",
+   "left": "memory.s:loadwiden_l",
+   "right": "memory.s:loadwiden_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "2",
+     "access": "ro",
+     "align": 2
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "rv64-c1-memory-loadwiden-bad",
+   "class": "C1",
+   "transformation": "memory/load-widening",
+   "level": "medium",
+   "left": "memory.s:loadwiden_l",
+   "right": "memory.s:loadwiden_bad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "2",
+     "access": "ro",
+     "align": 2
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "sign- instead of zero-extending load",
+   "witness": {
+    "args": {},
+    "regs": {
+     "a0": "0x100020",
+     "a1": "0x61403269b85576c8",
+     "a2": "0xd2478fdae1e4de70",
+     "a3": "0x3d74176f48822545",
+     "a4": "0x492db01990bc8e88",
+     "a5": "0x429a5bdf7cc5de34",
+     "a6": "0x3f890817486fb65e",
+     "a7": "0x74139ae04b919978",
+     "gp": "0x5819a8a866a1b90f",
+     "s0": "0xb998f3986fce93a3",
+     "s1": "0x39f6caff284fc8f1",
+     "s10": "0xa6d6f1dcaccc00f6",
+     "s11": "0xa2b17980e5137781",
+     "s2": "0x4a7c1d8bee313f7d",
+     "s3": "0xa2c914adde394a2a",
+     "s4": "0x9f66cfbd9f57c262",
+     "s5": "0x2031382ca434ba7e",
+     "s6": "0x98b11dc0e49c0997",
+     "s7": "0x2b9065fd46f41f88",
+     "s8": "0x715f84444b842a58",
+     "s9": "0x121ce6ce820a799e",
+     "t0": "0xdd0c44ddc2e7782d",
+     "t1": "0x60acb42d5bec3992",
+     "t2": "0x2d2635626047bd59",
+     "t3": "0xebb3168e43eafe85",
+     "t4": "0xe5dc343f61ef9928",
+     "t5": "0xedbadedec3d1d91",
+     "t6": "0x2322bd9136de7fb7",
+     "tp": "0xe94432a97d078c4d"
+    },
+    "buffers": [
+     {
+      "name": "p",
+      "base": "0x100000",
+      "data": "0e9cda9b6fbf525e26ab24ec6a65f6a9be7ea43094044e55cf00ee6295f7d11b5aa65e19b2a920cb0bfe58ae8663c7756490307f9a75ff885ad783d565b055a615fe",
+      "rw": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "rv64-c1-memory-frame",
+   "class": "C1",
+   "transformation": "memory/stack-layout",
+   "level": "basic",
+   "left": "memory.s:frame_l",
+   "right": "memory.s:frame_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 32,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "rv64-c1-memory-copy8",
+   "class": "C1",
+   "transformation": "memory/word-copy",
+   "level": "advanced",
+   "left": "memory.s:copy8_l",
+   "right": "memory.s:copy8_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "a2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [
+    "a2 % 8 == 0"
+   ],
+   "may_alias": [],
+   "outs": [],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "n a multiple of 8; 8 byte iterations per word iteration"
+  },
+  {
+   "id": "rv64-c1-memory-copy8-nopre",
+   "class": "C1",
+   "transformation": "memory/word-copy",
+   "level": "advanced",
+   "left": "memory.s:copy8_l",
+   "right": "memory.s:copy8_r",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "a2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "the same pair without the precondition n % 8 == 0",
+   "witness": {
+    "args": {
+     "a2": "0x2"
+    },
+    "regs": {
+     "a0": "0x100020",
+     "a1": "0x200020",
+     "a2": "0x2",
+     "a3": "0xbdf01e9aeac0fb21",
+     "a4": "0x74f10b731a88603",
+     "a5": "0x60d635b9411c47f2",
+     "a6": "0xb7f45d6a80353237",
+     "a7": "0x18a2f7223e52b544",
+     "gp": "0x1ca98449e1d11891",
+     "s0": "0xccc9f75368321065",
+     "s1": "0x3cfa5683c4c773f6",
+     "s10": "0xcd5fd23b609d7d7c",
+     "s11": "0xfe3cb4be06412242",
+     "s2": "0x50888a1b79e26990",
+     "s3": "0x77c988a597d9d813",
+     "s4": "0x312e01fe9f0b5f6d",
+     "s5": "0xabb5c29d055e9b67",
+     "s6": "0x1d1efef11ec6655b",
+     "s7": "0x80cbb7314528cd15",
+     "s8": "0x8440cc2148642cee",
+     "s9": "0xcd0d88053b0e1218",
+     "t0": "0x192b13754623a984",
+     "t1": "0x5e98ea4280b9b1df",
+     "t2": "0x2afc724d9f62bd75",
+     "t3": "0x33f971c9a676d22b",
+     "t4": "0x669000d8b10fec13",
+     "t5": "0xf942c13c866db8ed",
+     "t6": "0xead6262177042805",
+     "tp": "0x6a55c2404f7ea5b9"
+    },
+    "buffers": [
+     {
+      "name": "d",
+      "base": "0x100000",
+      "data": "b6af61002082a243a7a14c9d9e24f650fff831add64e644576653338a9679bb94170a79c71f99ed70172c1e810214bc1a392e269e46a39d5b064965c950723101b66",
+      "rw": true
+     },
+     {
+      "name": "s",
+      "base": "0x200000",
+      "data": "bb3a2e3da34a1020230320550fbc9f6539603a5e15d7a6e1983d91988c9de8e27e82374d88e1af98d4dd59a36ae23be8d212631c3c1b37da1b3a4d45b8a6b5129b7b",
+      "rw": false
+     }
+    ]
+   }
+  }
+ ]
+}
