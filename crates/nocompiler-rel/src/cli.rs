@@ -389,6 +389,9 @@ pub struct ProveArgs {
     /// Request kernel-mode proof checking.
     #[arg(long)]
     kernel: bool,
+    /// Require typed exports before running the RV64 equivalence checker.
+    #[arg(long)]
+    require_typed: bool,
     /// Skip the initial shared-graph checkers.
     #[arg(long, conflicts_with = "dag")]
     no_dag: bool,
@@ -717,6 +720,7 @@ impl ProveArgs {
         o.keep = self.keep;
         o.lemmas = self.lemmas;
         o.kernel = self.kernel;
+        o.require_typed = self.require_typed;
         o.no_dag = self.no_dag || self.sides;
         o.dag = self.dag;
         o.bv = self.bv;

@@ -153,11 +153,12 @@ pub struct Opts {
     /// `--target riscv64|aarch64`: what the sides must be (else taken from the linked ELF).
     pub target: Option<String>,
     replacement: bool,
+    pub(crate) require_typed: bool,
 }
 
 const USAGE: &str = "usage: nocompiler-rel prove LEFT.s[:fn] RIGHT.s[:fn] [--outs a0,a1] [--zone N] [--entry-zone N] \
 [--pre TM] [--sext a0,a1] [--range REG:LO:HI] [--region REG:OFF:LEN] [--lemmas FILE.lem] [--bv] [--dag] \
-[--no-dag] [--infer rust|lean] [--kernel] [--keep DIR] [--cert FILE] [--prove] [--sides] [--target riscv64|aarch64]\n  limits (default: the environment variable, else the default): --mem 8G (REL_MEM), --timeout S (REL_TIMEOUT, 3600),\n  --safe-secs S (REL_SAFE_SECS, 180), --sat-secs S (REL_SAT_SECS, 300), --bv-secs S (REL_BV_SECS, 1200), --lemma-secs S (REL_LEMMA_SECS, 300)";
+[--no-dag] [--infer rust|lean] [--kernel] [--require-typed] [--keep DIR] [--cert FILE] [--prove] [--sides] [--target riscv64|aarch64]\n  limits (default: the environment variable, else the default): --mem 8G (REL_MEM), --timeout S (REL_TIMEOUT, 3600),\n  --safe-secs S (REL_SAFE_SECS, 180), --sat-secs S (REL_SAT_SECS, 300), --bv-secs S (REL_BV_SECS, 1200), --lemma-secs S (REL_LEMMA_SECS, 300)";
 
 /// Parse the flags of `prove` (and `verify`).
 pub fn parse_args(args: &[String]) -> Result<Opts, String> {
@@ -201,6 +202,7 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
                 o.infer = v;
             }
             "--kernel" => o.kernel = true,
+            "--require-typed" => o.require_typed = true,
             "--no-dag" => o.no_dag = true,
             "--dag" => o.dag = true,
             "--bv" => o.bv = true,
@@ -2823,6 +2825,15 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
         return Ok((res, code));
     }
     let typed = l.export.is_some() && r.export.is_some();
+    if o.require_typed && !typed {
+        let missing = [&l, &r]
+            .into_iter()
+            .filter(|side| side.export.is_none())
+            .map(|side| format!("{}:{}", side.src, side.func))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(format!("missing required typed export: {missing}"));
+    }
     let outs_v: Vec<u8> = o
         .outs
         .split(',')
