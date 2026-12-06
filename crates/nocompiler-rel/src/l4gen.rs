@@ -29,33 +29,41 @@ const TEXT_CHUNK: u64 = 0xc000;
 /// File bytes per kernel walk of the data scan.
 const DATA_CHUNK: u64 = 0x20000;
 
-#[derive(clap::Args)]
+#[derive(clap::Args, Default)]
 pub struct L4Args {
     /// The original static RV64 ELF and the replaced region: hex addresses (END exclusive), or a
     /// function symbol of the ELF's `.symtab`.
     #[arg(value_name = "ORIG.elf:START:END | ORIG.elf:FUNC")]
-    region: String,
+    pub(crate) region: String,
     /// The candidate: typed assembly with a `#:` signature header.
     #[arg(value_name = "CAND.s[:FUNCTION]")]
-    cand: String,
+    pub(crate) cand: String,
     /// Module name: the modules are `L4Gen.<NAME>.*` (an identifier starting with a capital).
     #[arg(long)]
-    name: String,
+    pub(crate) name: String,
     /// The Lean project directory.
     #[arg(long, default_value = "lean")]
-    lean: PathBuf,
+    pub(crate) lean: PathBuf,
     /// Work directory: the disassembled original, the prove artifacts, the candidate ELF.
     #[arg(long)]
-    keep: Option<PathBuf>,
+    pub(crate) keep: Option<PathBuf>,
     /// Build the generated modules (`lake build L4Gen.<NAME>.Main`, through `nc-lean` if found).
     #[arg(long)]
-    build: bool,
+    pub(crate) build: bool,
     /// Write the modules even if a precheck of a kernel scan fails.
     #[arg(long)]
-    force: bool,
+    pub(crate) force: bool,
     /// Replace an existing `L4Gen/<NAME>` directory.
     #[arg(long)]
-    overwrite: bool,
+    pub(crate) overwrite: bool,
+}
+
+/// The axioms `#print axioms THEOREM` reported in a build log.
+fn lean_axioms(log: &str, theorem: &str) -> Option<Vec<String>> {
+    let tag = format!("'{theorem}' depends on axioms:");
+    let line = log.lines().find(|l| l.contains(&tag))?;
+    let list = line.split('[').nth(1)?.split(']').next()?;
+    Some(list.split(',').map(|a| a.trim().to_string()).collect())
 }
 
 pub(crate) struct Seg {
@@ -344,8 +352,11 @@ struct Gen {
 
 impl L4Args {
     pub fn run(self) -> ExitCode {
-        match self.go() {
-            Ok(()) => ExitCode::SUCCESS,
+        match self.generate() {
+            Ok(report) => {
+                println!("{report}");
+                ExitCode::SUCCESS
+            }
             Err(e) => {
                 eprintln!("nocompiler-rel l4: {e}");
                 ExitCode::from(3)
@@ -353,7 +364,9 @@ impl L4Args {
         }
     }
 
-    fn go(&self) -> Result<(), String> {
+    /// Generate (and with `build`, build) the L4 modules; the report (`verify` and `l4multi`
+    /// call this; `l4` prints it).
+    pub(crate) fn generate(&self) -> Result<serde_json::Value, String> {
         let parts: Vec<&str> = self.region.rsplitn(3, ':').collect();
         let (path, range) = match parts[..] {
             [end, start, path] if parse_hex(start).is_ok() && parse_hex(end).is_ok() => {
@@ -850,18 +863,16 @@ impl L4Args {
             ),
         )?;
         write("Main", g.fill(include_str!("l4gen/Main.lean.in")))?;
-        println!(
-            "{}",
-            serde_json::json!({
-                "modules": format!("{p}.Main"),
-                "dir": dir.display().to_string(),
-                "keep": keep.display().to_string(),
-                "candidate_elf": keep.join("cand.elf").display().to_string(),
-                "call_sites": sites.iter().map(|s| hex(*s)).collect::<Vec<_>>(),
-                "prechecks": problems,
-                "theorem": format!("{p}.Main.l4_contracts"),
-            })
-        );
+        let mut report = serde_json::json!({
+            "modules": format!("{p}.Main"),
+            "dir": dir.display().to_string(),
+            "keep": keep.display().to_string(),
+            "candidate_elf": keep.join("cand.elf").display().to_string(),
+            "call_sites": sites.iter().map(|s| hex(*s)).collect::<Vec<_>>(),
+            "prechecks": problems,
+            "theorem": format!("{p}.Main.l4_contracts"),
+            "built": false,
+        });
         if self.build {
             let target = format!("{p}.Main");
             let nc = Command::new("sh")
@@ -893,8 +904,12 @@ impl L4Args {
                 ));
             }
             eprintln!("l4: built {target}");
+            report["built"] = serde_json::json!(true);
+            if let Some(axs) = lean_axioms(&log, &format!("{p}.Main.l4_contracts")) {
+                report["axioms"] = serde_json::json!(axs);
+            }
         }
-        Ok(())
+        Ok(report)
     }
 }
 
