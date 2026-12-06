@@ -612,9 +612,18 @@ in all literals and the goal (`iteFix`, then `norm`). A path that has simplified
 under `0 < s` and a copy that still holds `ite(s<0,0,s)` then share one atom (`sllw x s`), and
 no split is needed. Soundness `iteSimp_sound` (`iteFix_eval`).
 
+**Collapsed `ite`s** (`iteColl`). An `ite c a b` of two words whose branches the path shows
+equal where `c` does not pick `a` (then it is `a`), or where it does (then it is `b`), is
+replaced by that branch: `max(s,0)` under `s ≤ 0` is `0` (so `sllw x (max s 0)` is the sign
+extension of `x`), and `min(q, INT_MAX)` where `q ≤ INT_MAX` is `q`. The two queries are
+ordinary goals of the same decision. Soundness `iteColl_sound` (`iteTo_eval`, `collOf_sound`).
+With `ite`s in the goal or the path, the simplified goal is decided first (`itePrep`): the
+unsimplified one is weaker, and a failed extended query on it costs most of the time.
+
 **Gate.** The extended query runs when the linear one fails and the goal is an equality, or a
 branch condition over an extended-kind atom, an operand of one, or a mask (`xGoal`; the parity
-of a count halved by `srli` at a k:1 loop exit).
+of a count halved by `srli` at a k:1 loop exit). A goal comparing a variable with a constant (a
+shift-amount bound the split probes, an `ite` condition) is linear and does not run it.
 
 **Packed values** (two 16-bit lanes in one register, as in a pair dot product) use the same
 facts: a lane is `and`/`srli`/`srai` of the register. These are the mask and quotient facts
@@ -624,9 +633,13 @@ handled when an acceptance test needs it, not by a rule for one shape.
 
 Measure: F3 arithmetic classes on the kernel stage (`udiv7`, `sdiv4`, `mulh`, `addw`, `madd32`,
 `satadd` × 2 ISAs). Acceptance: person requant (`rq_{orig,cand}.s`, A's scratch) with `--kernel`.
-Status (2026-12-06): with `iteSimp` the 63-way split on `s` is gone, and the run rejects in 174 s
-(it used to take more than 30 min). Still undecided: the saturation corner (`x = m = INT_MIN`: the
-product of two values the path fixes) and the `s ≤ 0` paths (`sra` by the variable `1 − s`).
+Status (2026-12-06): with `iteSimp` the 63-way split on `s` is gone. The saturation corner and
+the `s ≤ 0` paths were one problem: the path's `sllw x (max s 0)` and the goal's product did not
+share atoms, so `mulC` (which excludes `x = m = INT_MIN`) did not meet the path's literal.
+`iteColl` makes them one atom. The rounding identity on the `p ≥ 0` path (the
+original's truncating division of `p + 2^30` by `2^31` against the candidate's floor, its
+`min` with `INT_MAX`, and the sign extension) is now decided (`some true`); the slowest
+captured goals went from 188 s to 34 s and from 56 s to 8.5 s with the same verdicts.
 `udiv7` needs `mulhu` facts (the high half of a 128-bit product); that is the next atom, with the
 same shape of fact as `mul`.
 
