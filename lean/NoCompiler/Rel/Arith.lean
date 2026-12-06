@@ -673,18 +673,19 @@ def iteFix (c : Tm) (v : Bool) : Tm → Tm
   | .sh op a n => .sh op (iteFix c v a) n
   | .shw op a n => .shw op (iteFix c v a) n
   | .ld op m a => .ld op (iteFix c v m) (iteFix c v a)
-  | .b2w d => .b2w (iteFix c v d)
+  | .b2w d => if d == c then .lit (bool64 v) else .b2w (iteFix c v d)
   | .br op a b => .br op (iteFix c v a) (iteFix c v b)
   | .bnot d => .bnot (iteFix c v d)
   | .st w m a x => .st w (iteFix c v m) (iteFix c v a) (iteFix c v x)
   | .uf f a b d => .uf f (iteFix c v a) (iteFix c v b) (iteFix c v d)
   | t => t
 
-/-- The conditions of the `ite`s in a term. -/
+/-- The conditions of the `ite`s and `b2w`s in a term. -/
 def itesOf : Tm → List Tm
   | .ite d a b => d :: (itesOf d ++ itesOf a ++ itesOf b)
+  | .b2w d => d :: itesOf d
   | .rop _ a b | .rwop _ a b | .br _ a b | .ld _ a b => itesOf a ++ itesOf b
-  | .uop _ a | .sh _ a _ | .shw _ a _ | .b2w a | .bnot a => itesOf a
+  | .uop _ a | .sh _ a _ | .shw _ a _ | .bnot a => itesOf a
   | .st _ m a x | .uf _ m a x => itesOf m ++ itesOf a ++ itesOf x
   | _ => []
 
@@ -1691,6 +1692,40 @@ theorem refutesV_sound {tbl : RefTable} (ht : TableOk tbl) : RefSound (refutesV 
   obtain ⟨e, he, hsub⟩ := List.any_eq_true.1 h
   exact refCheck_sound (ht.mem e he) ρ (entryIn_holds hsub ρ hL)
 
+/-! ## Refutations proved by hand
+
+A goal the search cannot decide, or decides too slowly, can be refuted by a Lean proof: a list of
+literals no environment satisfies (`HandOk`). The checker then looks it up like a table entry. -/
+
+/-- Literal lists proved contradictory, each by its own theorem. -/
+abbrev HandRefs := List (List (Tm × Bool))
+
+/-- Every listed literal list is contradictory. -/
+def HandOk (hs : HandRefs) : Prop :=
+  ∀ e ∈ hs, ∀ ρ : Env, (∀ q ∈ e, q.1.B ρ = q.2) → False
+
+theorem HandOk.nil : HandOk [] := by
+  intro e he; cases he
+
+theorem HandOk.cons {e : List (Tm × Bool)} {hs : HandRefs}
+    (h : ∀ ρ : Env, (∀ q ∈ e, q.1.B ρ = q.2) → False) (t : HandOk hs) : HandOk (e :: hs) := by
+  intro e' he'
+  rcases List.mem_cons.1 he' with rfl | he'
+  · exact h
+  · exact t e' he'
+
+/-- The table, then the hand-proved refutations (an entry refutes any superset of it). -/
+def refutesVH (tbl : RefTable) (hs : HandRefs) (L : List (Tm × Bool)) : Bool :=
+  refutesV tbl L || hs.any fun e => entryIn e L
+
+theorem refutesVH_sound {tbl : RefTable} {hs : HandRefs} (ht : TableOk tbl) (hh : HandOk hs) :
+    RefSound (refutesVH tbl hs) := by
+  intro L h ρ hL
+  rcases Bool.or_eq_true_iff.1 h with h | h
+  · exact refutesV_sound ht L h ρ hL
+  · obtain ⟨e, he, hsub⟩ := List.any_eq_true.1 h
+    exact hh e he ρ (entryIn_holds hsub ρ hL)
+
 theorem refutes_sound {L : List (Tm × Bool)} (h : refutes L = true) (ρ : Env)
     (hL : ∀ q ∈ L, q.1.B ρ = q.2) : False := refutes_sound' L h ρ hL
 
@@ -2001,6 +2036,16 @@ theorem iteFix_eval (ρ : Env) (c : Tm) (v : Bool) (hc : c.B ρ = v) :
       rw [e, hc]; cases v <;> simp [iha, ihb]
     · show (if (Tm.eval ρ (iteFix c v d)).B then _ else _) = (if (Tm.eval ρ d).B then _ else _)
       rw [ihd, iha, ihb]
+  | b2w d ihd =>
+    unfold iteFix
+    split
+    · rename_i hd
+      have hd : d = c := by simpa using hd
+      subst hd
+      show V.w (bool64 v) = V.w (bool64 (d.B ρ))
+      rw [hc]
+    · show V.w (bool64 (Tm.eval ρ (iteFix c v d)).B) = V.w (bool64 (Tm.eval ρ d).B)
+      rw [ihd]
   | hv => rfl
   | lit => rfl
   | blit => rfl

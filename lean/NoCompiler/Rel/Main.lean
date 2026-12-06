@@ -313,6 +313,24 @@ theorem checkV_soundU {cL cR : Code} {DL DR : Dom} {eL eR : Word} {X : Cert}
     PartialEquiv cL DL eL cR DR eR (fun s => X.Pre s ∧ X.Uni cL DL cR DR eR s) X.obs :=
   checkWith_sound (decArithWith_sound (refutesV_sound ht)) h
 
+/-- `checkV` with refutations proved by hand (`HandOk`) besides the table: a goal the search
+    cannot decide, or decides too slowly, is settled by a Lean proof of its literals'
+    contradiction. -/
+def checkVH (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Cert)
+    (hs : HandRefs) : Bool :=
+  checkWith (decArithWith (refutesVH X.table hs)) cL DL eL cR DR eR X
+
+theorem checkVH_soundU {cL cR : Code} {DL DR : Dom} {eL eR : Word} {X : Cert} {hs : HandRefs}
+    (h : checkVH cL DL eL cR DR eR X hs = true) (ht : TableOk X.table) (hh : HandOk hs) :
+    PartialEquiv cL DL eL cR DR eR (fun s => X.Pre s ∧ X.Uni cL DL cR DR eR s) X.obs :=
+  checkWith_sound (decArithWith_sound (refutesVH_sound ht hh)) h
+
+/-- The search checker with hand-proved refutations (Stage 1). -/
+def checkH (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Cert)
+    (hs : HandRefs) : Bool :=
+  checkWith (decArithWith (fun L => refutesT X.table X.search L || hs.any fun e => entryIn e L))
+    cL DL eL cR DR eR X
+
 /-- `checkV_soundU` from a right entry state that differs in the certificate's entry zone. -/
 theorem checkV_soundZ {cL cR : Code} {DL DR : Dom} {eL eR : Word} {X : Cert}
     (h : checkV cL DL eL cR DR eR X = true) (ht : TableOk X.table) {s t l r : State}

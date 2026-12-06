@@ -592,6 +592,27 @@ def withTable (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Wo
   { X with table := orderByUse tbl (fun ref => checkWith (decArithWith ref) cL DL eL cR DR eR X),
            search := false }
 
+/-- `refutations` with refutations proved by hand taken as they are (not searched, not recorded). -/
+unsafe def refutationsHImpl (hs : HandRefs) (cL : Code) (DL : Dom) (eL : Word) (cR : Code)
+    (DR : Dom) (eR : Word) (X : Cert) : Bool × List (List (Tm × Bool)) := unsafeBaseIO do
+  let r ← IO.mkRef ([] : List (List (Tm × Bool)))
+  let ok := checkWith (decArithWith fun L => hs.any (fun e => entryIn e L) || recordRefutation r L)
+    cL DL eL cR DR eR X
+  pure (ok, ← r.get)
+
+@[implemented_by refutationsHImpl]
+opaque refutationsH (hs : HandRefs) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom)
+    (eR : Word) (X : Cert) : Bool × List (List (Tm × Bool))
+
+/-- `withTable` beside refutations proved by hand (`checkVH`). -/
+def withTableH (hs : HandRefs) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom)
+    (eR : Word) (X : Cert) : Cert :=
+  let ls := subsumeRefs ((refutationsH hs cL DL eL cR DR eR X).2.map shrinkRef)
+  let tbl := ls.filterMap proveRef
+  { X with table := orderByUse tbl (fun ref => checkWith
+      (decArithWith fun L => ref L || hs.any fun e => entryIn e L) cL DL eL cR DR eR X),
+           search := false }
+
 /-- Propose a certificate; `pre` is kept as given. -/
 def infer (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (outs : List Reg)
     (zone : Nat) (pre : List Tm) (uni : Bool → Word → List Tm := fun _ _ => [])

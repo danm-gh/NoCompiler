@@ -1363,6 +1363,9 @@ pub(crate) fn loop_candidates(
     for choice in &choices {
         let rats: Vec<Vec<(usize, usize)>> =
             choice.iter().map(|&(pl, pr)| ratios(rs, pl, pr)).collect();
+        if std::env::var("REL_DEBUG").is_ok() {
+            eprintln!("choice {choice:x?} ratios {rats:?}");
+        }
         if rats.iter().any(|r| r.is_empty()) {
             continue;
         }

@@ -137,6 +137,10 @@ pub struct Opts {
     pub region: Vec<String>,
     pub keep: Option<String>,
     pub lemmas: Option<String>,
+    /// `--hand FILE`: refutations proved by hand (RV64): a Lean fragment defining
+    /// `hand : HandRefs` and `hand_ok : HandOk hand` (docs/rel/type-guided.md §8.5); the checker
+    /// takes them beside its own (`checkVH`).
+    pub hand: Option<String>,
     pub kernel: bool,
     pub no_dag: bool,
     pub dag: bool,
@@ -192,6 +196,7 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
             "--region" => o.region.push(val()?),
             "--keep" => o.keep = Some(val()?),
             "--lemmas" => o.lemmas = Some(val()?),
+            "--hand" => o.hand = Some(val()?),
             "--cert" => o.cert = Some(val()?),
             "--infer" => {
                 let v = val()?;
@@ -2033,10 +2038,17 @@ impl Gen<'_> {
             };
             thms += &format!(
                 "theorem tab_ok : TableOk cert.table := {tab}
-    theorem rel_ok : checkV codeL DL eL codeR DR eR cert = true := by decide +kernel
+    {}
+    ",
+                if o.hand.is_some() {
+                    "theorem rel_ok : checkVH codeL DL eL codeR DR eR cert hand = true := by decide +kernel
     theorem rel_equiv : PartialEquiv codeL DL eL codeR DR eR
-        (fun s => cert.Pre s ∧ cert.Uni codeL DL codeR DR eR s) cert.obs := checkV_soundU rel_ok tab_ok
-    "
+        (fun s => cert.Pre s ∧ cert.Uni codeL DL codeR DR eR s) cert.obs := checkVH_soundU rel_ok tab_ok hand_ok"
+                } else {
+                    "theorem rel_ok : checkV codeL DL eL codeR DR eR cert = true := by decide +kernel
+    theorem rel_equiv : PartialEquiv codeL DL eL codeR DR eR
+        (fun s => cert.Pre s ∧ cert.Uni codeL DL codeR DR eR s) cert.obs := checkV_soundU rel_ok tab_ok"
+                }
             );
         } else {
             thms += &format!("\n    @[irreducible] def cert : Cert := {cert}\n\n    ");
@@ -2328,12 +2340,22 @@ fn general(
         // (a typed pair's certificate precondition must follow from the signatures: sigPreOk2)
         auto_pre = sig;
     }
+    if o.hand.is_some() && (!o.kernel || o.replacement) {
+        return Err("--hand needs --kernel (the hand-proved refutations enter checkVH)".into());
+    }
     let g = Gen {
         o,
         l,
         r,
         typed,
-        head: header(l, r, typed, "NoCompiler.Rel.InferTyped"),
+        head: header(l, r, typed, "NoCompiler.Rel.InferTyped")
+            + &match &o.hand {
+                Some(f) => format!(
+                    "\n-- refutations proved by hand ({f})\n{}\n",
+                    std::fs::read_to_string(f).map_err(|e| format!("--hand {f}: {e}"))?
+                ),
+                None => String::new(),
+            },
         tmp,
     };
     let sty = typed && !o.no_sty;
@@ -2521,6 +2543,16 @@ fn general(
             "let (X, ok, blk) := inferBlocks codeL DL eL codeR DR eR {outs_lean} {zone} {pre} {uni} {blocks} {table}\n  IO.println s!\"REL blocks {{blk}}\""
         )
     };
+    // with refutations proved by hand: the check takes them, and the kernel's table is built
+    // beside them
+    let make = if o.hand.is_some() {
+        format!(
+            "{make}\n  let ok := ok || checkH codeL DL eL codeR DR eR X hand\n  let X := if ok && {} then withTableH hand codeL DL eL codeR DR eR X else X",
+            o.kernel
+        )
+    } else {
+        make
+    };
     let stage1 = format!(
         "{}
 #eval do
@@ -2538,7 +2570,11 @@ fn general(
     for l in explain codeL DL eL codeR DR eR X do IO.println s!\"REL why {{l}}\"
 ",
         g.head,
-        if o.kernel { "checkV codeL DL eL codeR DR eR X" } else { "true" },
+        match (o.kernel, o.hand.is_some()) {
+            (true, true) => "checkVH codeL DL eL codeR DR eR X hand",
+            (true, false) => "checkV codeL DL eL codeR DR eR X",
+            _ => "true",
+        },
         if typed { "IO.println s!\"REL weaker {sigWeaker sigL sigR}\"" } else { "pure ()" },
         if typed { "IO.println s!\"REL uniok {X.uniOkWith fnL fnR}\"" } else { "pure ()" },
     );
