@@ -19,7 +19,7 @@ inductive Op | mul
   deriving DecidableEq
 
 def I : OpSem 32 R Op Unit :=
-  ⟨fun | .mul, vs, f, u => ([vs.headD 0 * (vs.getD 1 0)], f, u)⟩
+  { opSem := fun | .mul, vs, f, u => ([vs.headD 0 * (vs.getD 1 0)], f, u) }
 
 inductive TI
   | mul (rd rs1 rs2 : R)
@@ -47,7 +47,7 @@ def toy : IsaLowering 32 where
   handoff _ _ := none
   lower i := some (lowerT i)
   lower_exact i ops s h := by cases h; simp
-  lower_access i ops s P h _ := by cases h; rfl
+  lower_access i ops s P h _ := by cases h; simp
   lower_sys i ops s h := by
     cases h
     cases i <;> simp only [lowerT, nextPc, MOp.run_cons, MOp.run_nil, MOp.exec1, MOp.step, seqR,

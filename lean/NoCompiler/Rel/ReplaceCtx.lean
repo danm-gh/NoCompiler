@@ -436,11 +436,7 @@ theorem relSim (hok : RowsOk C codeL codeR regs) (hregs : ∀ r, r ∈ regs)
               cases hs'
               have hsR : step L codeR P r t' :=
                 ⟨i, by rw [hpr]; exact hcj,
-                  (Lowered.instrOk_congr L P hl ev (by
-                      show (MOp.run L.I ops (L.view l)).1 ≠ .fault
-                      rw [run_ok_of_exec hl he]; nofun) (by
-                      show (MOp.run L.I ops (L.view r)).1 ≠ .fault
-                      rw [run_ok_of_exec hl ht']; nofun)).mp hok', ht'⟩
+                  (Lowered.instrOk_congr L P hl ev (run_ok_of_exec hl he) (run_ok_of_exec hl ht')).mp hok', ht'⟩
               have hst : step L codeL P l l' := ⟨i, hpp ▸ hci, hok', he⟩
               have hinv : MAgree (C.agr (pcOf L l')).1 (C.agr (pcOf L l')).2 Z (L.view l')
                   (L.view t') ∧ okPt C (pcOf L l') = true := by
