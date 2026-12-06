@@ -92,3 +92,15 @@ replaced code bytes. The missing step is an L3 whose memory agreement leaves out
 That holds when neither program loads or stores them; typed accesses stay in the frame and the
 capabilities. This is agreed with A in coord.md. Once it is in, `l4_main` concludes
 `TotalRefine … sL sR`.
+
+**In place, with untyped shared code (`lean/RelTests/L4InPlace.lean`).** The same two files, with
+`main` treated as untyped shared code (`Rel/ReplaceUntypedRV64`), reach `TotalRefine … sL sR`
+(`l4_inplace`). The L3 part is `ReplaceInPlaceRV64.refine_inplace`: `wholeRefineZM` with the zone
+`[lo, hi)` of the replaced code bytes, its start agreement from `coupled_inplace`
+(`agz_inplace`). The results are equal except for memory in `[0x11150, 0x11164)`.
+- Discharged by Bool checks: H-jt (no declared targets), H-fp (`noFpB`), H-sys (no `ecall`).
+- Remaining hypotheses about the original's run from `sL` (category `program-property`):
+  - H-total;
+  - H-entry: `f`'s and `g`'s preconditions and `sp` alignment;
+  - H-miss: `main`'s loads miss the replaced bytes;
+  - H-dyn: `main`'s `ret` lands on a valid point.

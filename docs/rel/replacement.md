@@ -433,6 +433,10 @@ whose code outside the region has no typed certificate):
     the right state by a step congruence modulo `Z` (`Rel/ReplaceCongrRV64`: `step_congrZ`,
     `run_congrZ`). The congruence comes from the lowering's `Lowered.exec_congr` with every
     register agreeing (`post_all`), along the candidate's typed `Exec`.
+- From the Linux handoff (`Rel/ReplaceInPlaceRV64`): `agz_inplace` turns `coupled_inplace` into
+  `AgZ` on the replaced code bytes `[lo, hi)` (`codeZone`). `refine_inplace` then gives
+  `TotalRefine` from the left process's initial state to the right one's. Test
+  `RelTests/L4InPlace` (docs/deployment/coupled.md).
 - Test: `RelTests/ReplaceUntypedCtx` (the binaries of `ReplaceTwoCtx`, with `main` treated as
   untyped and its `ret` a declared jump to `0x10000`; `replace_inplace`: `Z` is `f`'s code
   bytes; `replace_dyn`: the `ret` in `dyns`; `replace_known_call`: a call through
