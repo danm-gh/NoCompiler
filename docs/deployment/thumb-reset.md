@@ -1,0 +1,33 @@
+# Cortex-M startup from linked ELF32
+
+`Deployment.ThumbReset` models a reset handoff for a static ARM ELF32 with
+`PT_LOAD` bytes already installed at their virtual addresses. The board
+supplies the vector address and an allowed stack interval. The check requires
+eight readable vector bytes, an aligned initial stack pointer in that
+interval, and a Thumb reset PC in executable memory. `loaded` supplies the
+existing L2 code-binding premise for this initial memory.
+
+`Deployment.ThumbStartup` connects that state to ordinary AAPCS32 entry. For
+a reset handler that starts with `BL`, `directCallHandoff` derives the return
+link from the decoded instruction and preserves the loaded code. The general
+`check_sound_after_reset` theorem composes a witnessed startup prefix and ELF
+binding with `Fn.check_sound_hw`. The function signature's precondition and
+code protection are premises at the reached entry.
+
+`RelTests.ThumbStartup` checks a linked ELF32 vector table and a real `BL`
+to a leaf routine. The fixture covers execution from the reset vector to the
+leaf's AAPCS32 entry and binding the leaf's instruction bytes.
+
+The virtual-address handoff assumes the loader or board has already placed
+the image. Cold-reset firmware with separate Flash load addresses and SRAM
+execution addresses needs an additional Flash layout and initialization
+proof.
+
+`Deployment.ThumbFlash` supplies that Flash layout. It checks disjoint
+Flash/SRAM windows, nonoverlapping file-backed physical load ranges, XIP
+executable segments, and the SRAM stack budget. It reads the vectors from the
+Flash bytes and keeps SRAM at its power-on values. The reset LR is
+`0xffffffff`. The fixture also exercises separate `.data` load and virtual
+addresses and uninitialized `.bss`. Running the copy and zero routines and
+proving their effects are separate obligations before an application entry
+that depends on them.

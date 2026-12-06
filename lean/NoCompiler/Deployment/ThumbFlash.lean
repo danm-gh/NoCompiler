@@ -103,6 +103,22 @@ theorem stack_aligned {board : Board} {img : Image.Image} {seed : State}
   change aligned32 (vectors board img).1 8
   exact of_decide_eq_true checked.1.2.1.1.1.1
 
+theorem vectors_loaded {board : Board} {img : Image.Image} {seed : State}
+    (checked : check board img = true) :
+    read32 (initial board img seed).mem board.reset.vectors = (vectors board img).1 ∧
+    read32 (initial board img seed).mem (board.reset.vectors + 4) = (vectors board img).2 := by
+  have hv : vectorsOk board img = true := by
+    simp only [check, Bool.and_eq_true] at checked
+    exact checked.1.1.2
+  simp only [vectorsOk, Bool.and_eq_true, decide_eq_true_eq] at hv
+  have read {n : Nat} (fits : n + 4 ≤ 8) :=
+    ThumbReset.readMappedVector (flashByte img) board.reset.vectors hv.1.2
+      (fun i hi => List.all_eq_true.mp hv.2 i (List.mem_range.mpr hi)) seed.mem fits
+  refine ⟨?_, read (n := 4) (by decide)⟩
+  have first := read (n := 0) (by decide)
+  simp only [BitVec.add_zero] at first
+  exact first
+
 /-- Non-Flash bytes, including the entire SRAM window, retain their power-on value. -/
 theorem memory_outside_flash {board : Board} {img : Image.Image}
     (layout : layoutOk board img = true) (outside : Addr32 → Byte) {a : Addr32}

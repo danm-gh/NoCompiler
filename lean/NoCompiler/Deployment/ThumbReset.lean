@@ -84,29 +84,40 @@ theorem boot_bounds {board : Board} {img : Image.Image} (checked : check board i
   obtain ⟨⟨_, ⟨⟨aligned, low⟩, high⟩⟩, ⟨⟨thumb, executable⟩, _⟩⟩ := checked
   exact ⟨thumb, of_decide_eq_true aligned, low, high, executable⟩
 
+/-- Reading a mapped vector word is independent of the backing memory. -/
+theorem readMappedVector (byteAt : Nat → Option UInt8) (vectors : Addr32)
+    (nowrap : vectors.toNat + 8 ≤ 2 ^ 32)
+    (present : ∀ i < 8, (byteAt (vectors.toNat + i)).isSome = true)
+    (outside : Addr32 → Byte) {offset : Nat} (fits : offset + 4 ≤ 8) :
+    read32 (fun a => (byteAt a.toNat).map UInt8.toBitVec |>.getD (outside a))
+      (vectors + BitVec.ofNat 32 offset) =
+    read32 (fun a => (byteAt a.toNat).map UInt8.toBitVec |>.getD 0)
+      (vectors + BitVec.ofNat 32 offset) := by
+  unfold read32
+  congr 1
+  apply Shared.readLE_congr
+  intro i hi
+  rw [BitVec.add_assoc, ← BitVec.ofNat_add]
+  have hlt : vectors.toNat + (offset + i) < 2 ^ 32 := by omega
+  have actual : (vectors + BitVec.ofNat 32 (offset + i)).toNat =
+      vectors.toNat + (offset + i) := by
+    rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : offset + i < 2 ^ 32),
+      Nat.mod_eq_of_lt hlt]
+  rw [actual]
+  have presentByte := present (offset + i) (by omega)
+  cases hb : byteAt (vectors.toNat + (offset + i)) with
+  | none => simp [hb] at presentByte
+  | some _ => simp
+
 private theorem vector_read {board : Board} {img : Image.Image} (checked : vectorsOk board img = true)
     (outside : Addr32 → Byte) {offset : Nat} (fits : offset + 4 ≤ 8) :
     read32 (memory img outside) (board.vectors + BitVec.ofNat 32 offset) =
       read32 (memory img fun _ => 0) (board.vectors + BitVec.ofNat 32 offset) := by
   simp only [vectorsOk, Bool.and_eq_true, decide_eq_true_eq] at checked
   obtain ⟨⟨_, nowrap⟩, present⟩ := checked
-  unfold read32
-  congr 1
-  apply Shared.readLE_congr
-  intro i hi
-  rw [BitVec.add_assoc, ← BitVec.ofNat_add]
-  have hlt : board.vectors.toNat + (offset + i) < 2 ^ 32 := by omega
-  have hv := List.all_eq_true.1 present (offset + i) (List.mem_range.2 (by omega))
-  have actual : (board.vectors + BitVec.ofNat 32 (offset + i)).toNat =
-      board.vectors.toNat + (offset + i) := by
-    rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : offset + i < 2 ^ 32),
-      Nat.mod_eq_of_lt hlt]
-  unfold memory
-  rw [actual]
-  have presentByte := (Bool.and_eq_true_iff.mp hv).2
-  cases hb : img.byte (board.vectors.toNat + (offset + i)) with
-  | none => simp [hb] at presentByte
-  | some _ => simp
+  exact readMappedVector img.byte board.vectors nowrap
+    (fun i hi => (Bool.and_eq_true_iff.mp (List.all_eq_true.mp present i (List.mem_range.mpr hi))).2)
+    outside fits
 
 /-- The state is driven by the actual mapped vector table, independently of
     memory outside the ELF's mappings. -/
