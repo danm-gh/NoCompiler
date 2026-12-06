@@ -79,4 +79,4 @@ Shared certificate serialization is measured separately in `certificate.rs`
 
 The intermediate counts reflect each checkpoint's source. The final row
 uses the formatted tree. The existing signature, formula and Presburger
-modules total 1,990 lines there.
+modules total 1,991 lines there.

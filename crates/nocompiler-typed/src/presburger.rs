@@ -1198,6 +1198,7 @@ pub(crate) fn project_live_facts(
     facts
         .iter()
         .zip(keep)
-        .filter_map(|(fact, keep)| keep.then(|| fact.clone()))
+        .filter(|(_, keep)| *keep)
+        .map(|(fact, _)| fact.clone())
         .collect()
 }
