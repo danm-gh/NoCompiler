@@ -242,6 +242,29 @@ example : ¬ Lower.isaWithSvc.InstrOk ⟨[], []⟩ (.system false 0) svcWrite :=
   · contradiction
   · contradiction
 
+
+-- The two limbs of a Q register occupy consecutive little-endian words.
+example : vectorResult (.ldrSimd .Q128 0 (.Offset .sp 0)) memEntry =
+    some (some (0x1004, 0x0f0e0d0c0b0a09080706050403020100, { z := true }, 0),
+      [.rd 0x2000 8, .rd 0x2008 8]) := by decide +kernel
+
+private def firstVectorOnly : Arm64.State :=
+  { memEntry with mem := (Arm64.Memory.ofFn (fun _ => 0)
+      (fun a => if 0x2000 ≤ a ∧ a < 0x2010 then some Arm64.Perm.rw else none)) }
+
+-- The second register of a pair faults before any trace or architectural effect.
+example : vectorResult (.ldpSimd .Q128 0 1 (.PostIndex .sp 32)) firstVectorOnly =
+    some (none, []) := by decide +kernel
+example : memory (.stpSimd .Q128 0 1 (.PostIndex .sp 32)) firstVectorOnly =
+    some (none, []) := by decide +kernel
+
+-- Structure loads wrap V31 to V0 and write back the original base.
+example : vectorResult (.simdLdSt1Multi true false 0 2 .sp true 31 31) memEntry =
+    some (some (0x1004, 0x0f0e0d0c0b0a0908, { z := true }, 0),
+      [.rd 0x2000 8, .rd 0x2008 8]) := by decide +kernel
+example : memory (.simdLdSt1Multi false false 0 2 .sp true 31 31) memEntry =
+    some (some (0x2000, 0x2010, 0, false), [.wr 0x2000 8, .wr 0x2008 8]) := by decide +kernel
+
 #print axioms Lower.isaWithSvc
 #print axioms Lower.isaAll
 #print axioms Lower.isa

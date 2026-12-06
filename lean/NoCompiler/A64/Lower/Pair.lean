@@ -75,7 +75,7 @@ private theorem perm_write_sized (m : Arm64.Memory) (size : Arm64.MemWidth)
   cases size <;> simp only [Arm64.Memory.writeSized, Arm64.Memory.write16,
     Arm64.Memory.write32, Arm64.Memory.write64, perm_write_byte]
 
-private theorem canWrite_after_store (m : Arm64.Memory) (size : Arm64.MemWidth)
+theorem canWrite_after_store (m : Arm64.Memory) (size : Arm64.MemWidth)
     (a : Word) (v : Word) (p : Word) (n : Nat) :
     (m.writeSized size a v).canWrite p n = m.canWrite p n := by
   unfold Arm64.Memory.canWrite

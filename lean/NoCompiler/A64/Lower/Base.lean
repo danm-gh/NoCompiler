@@ -13,6 +13,7 @@ inductive Slot where
   | sp
   | scratch
   | pairSecond
+  | addressTemp
   deriving DecidableEq
 
 inductive Opaque where
@@ -22,6 +23,9 @@ inductive Opaque where
   | vector (op : VectorOp)
   | dot (d : Ext.Dot.Instr)
   | replicate (q : Bool) (size : Arm64.MemWidth) (vt : BitVec 5)
+  | packVector (wide : Bool) (vt : BitVec 5)
+  | splitVector (vt : BitVec 5)
+  | checkSpan (write : Bool) (bytes : Nat)
 
 /-- Keep the native memory representation and the state fields outside the
 integer datapath in the auxiliary state. -/
@@ -32,7 +36,7 @@ def view (s : Arm64.State) : MState 64 Slot Arm64.State :=
   { reg := fun
       | .gpr i => s.regs.read i
       | .sp => s.sp
-      | .scratch | .pairSecond => 0
+      | .scratch | .pairSecond | .addressTemp => 0
     mem := A64.mem s
     flags := nzcv s.pstate
     pc := s.pc
@@ -76,6 +80,15 @@ def sem : OpSem 64 Slot Opaque Arm64.State where
       ([], f, { s with vregs := out.vregs })
     | .replicate q size vt, xs, f, s =>
       ([], f, s.writeVReg128 vt (replicated q size (xs.headD 0)))
+    | .packVector wide vt, xs, f, s =>
+      let lo := xs.headD 0
+      let v := if wide then xs[1]?.getD 0 ++ lo else lo.zeroExtend 128
+      ([], f, s.writeVReg128 vt v)
+    | .splitVector vt, _, f, s =>
+      let v := s.readVReg128 vt
+      ([v.truncate 64, (v >>> 64).truncate 64], f, s)
+    | .checkSpan wr n, xs, f, s =>
+      ([if physicalPerm s.mem wr (xs.headD 0) n then 1 else 0], f, s)
 
 @[simp] theorem sem_running (xs : List Word) (f : Flags) (s : Arm64.State) :
     sem.opSem .running xs f s = ([if s.status = .Running then 1 else 0], f, s) := rfl

@@ -2,7 +2,7 @@ import NoCompiler.A64.Lower.Data
 import NoCompiler.A64.Lower.Logic
 import NoCompiler.A64.Lower.Pair
 import NoCompiler.A64.Lower.Vector
-import NoCompiler.A64.Lower.Replicate
+import NoCompiler.A64.Lower.VectorStructure
 
 namespace NoCompiler.A64.Lower
 
@@ -44,6 +44,11 @@ def memoryBody : Arm64.Instr → Option (List Op)
   | .ldp w signed rt1 rt2 addr => some (loadPair w signed rt1 rt2 addr)
   | .stp w rt1 rt2 addr => some (storePair w rt1 rt2 addr)
   | .simdLd1r q size rn post rm vt => some (replicateLoad q size rn post rm vt)
+  | .ldrSimd sz v addr => some (vectorBlock false sz [v] addr)
+  | .strSimd sz v addr => some (vectorBlock true sz [v] addr)
+  | .ldpSimd sz v1 v2 addr => some (vectorBlock false sz [v1, v2] addr)
+  | .stpSimd sz v1 v2 addr => some (vectorBlock true sz [v1, v2] addr)
+  | .simdLdSt1Multi load q _ n rn post rm v => some (vectorStructure load q n rn post rm v)
   | _ => none
 
 private def memoryEffects (i : Arm64.Instr) (s : Arm64.State) : Bool × List (Ev 64) :=
@@ -66,6 +71,18 @@ private def memoryEffects (i : Arm64.Instr) (s : Arm64.State) : Bool × List (Ev
     let sz := Arm64.MemWidth.ofBits size
     let ea := s.readReg64 rn
     (Arm64.checkRegSPAligned s rn && s.mem.canRead ea sz.bytes, [.rd ea sz.bytes])
+  | .ldrSimd sz v addr =>
+    (vectorOk s false ([v].length * sz.bytes) addr, groupTrace false sz (A64.ea s addr) [v])
+  | .strSimd sz v addr =>
+    (vectorOk s true ([v].length * sz.bytes) addr, groupTrace true sz (A64.ea s addr) [v])
+  | .ldpSimd sz v1 v2 addr =>
+    (vectorOk s false (2 * sz.bytes) addr, groupTrace false sz (A64.ea s addr) [v1, v2])
+  | .stpSimd sz v1 v2 addr =>
+    (vectorOk s true (2 * sz.bytes) addr, groupTrace true sz (A64.ea s addr) [v1, v2])
+  | .simdLdSt1Multi load q _ n rn _ _ v =>
+    let sz := Arm64.SimdMemSize.ofQ q
+    (vectorOk s (!load) (n * sz.bytes) (structureAddr rn),
+      groupTrace (!load) sz (s.readReg64 rn) (adjacentRegs n v))
   | _ => (false, [])
 
 def lower (i : Arm64.Instr) : Option (List Op) :=
@@ -185,6 +202,11 @@ private theorem memory_status {i : Arm64.Instr} {ops : List Op}
     (hi : memoryBody i = some ops) (s : Arm64.State) :
     (A64.exec i s).status = .Running ↔ s.status = .Running ∧ (memoryEffects i s).1 = true := by
   cases i <;> simp only [memoryBody] at hi <;> try contradiction
+  case ldrSimd => exact vectorInstr_status s false false _ _ 0 _
+  case strSimd => exact vectorInstr_status s true false _ _ 0 _
+  case ldpSimd => exact vectorInstr_status s false true _ _ _ _
+  case stpSimd => exact vectorInstr_status s true true _ _ _ _
+  case simdLdSt1Multi => exact structure_status ..
   · exact ldr_status ..
   · exact str_status ..
   · exact ldp_status ..
@@ -197,6 +219,11 @@ private theorem memory_run {i : Arm64.Instr} {ops : List Op} (hi : memoryBody i 
       (.ok (view (A64.exec i s)), (memoryEffects i s).2) else (.fault, []) := by
   cases i <;> simp only [memoryBody, Option.some.injEq] at hi <;> try contradiction
   all_goals subst ops
+  case ldrSimd => exact run_vectorInstr s false false _ _ 0 _
+  case strSimd => exact run_vectorInstr s true false _ _ 0 _
+  case ldpSimd => exact run_vectorInstr s false true _ _ _ _
+  case stpSimd => exact run_vectorInstr s true true _ _ _ _
+  case simdLdSt1Multi => exact run_vectorStructure ..
   · exact run_load ..
   · exact run_store ..
   · exact run_loadPair ..
@@ -207,6 +234,11 @@ private theorem memory_perm {i : Arm64.Instr} {ops : List Op} (hi : memoryBody i
     (s : Arm64.State) (P : Perm) :
     InstrOk P i s ↔ ∀ e ∈ (memoryEffects i s).2, e.allowedBy P := by
   cases i <;> simp only [memoryBody] at hi <;> try contradiction
+  case ldrSimd => exact vectorInstr_perm s P false false _ _ 0 _
+  case strSimd => exact vectorInstr_perm s P true false _ _ 0 _
+  case ldpSimd => exact vectorInstr_perm s P false true _ _ _ _
+  case stpSimd => exact vectorInstr_perm s P true true _ _ _ _
+  case simdLdSt1Multi => exact vectorStructure_perm ..
   case ldp => exact loadPair_perm ..
   case stp => exact storePair_perm ..
   all_goals
