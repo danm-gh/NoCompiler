@@ -265,6 +265,24 @@ example : vectorResult (.simdLdSt1Multi true false 0 2 .sp true 31 31) memEntry 
 example : memory (.simdLdSt1Multi false false 0 2 .sp true 31 31) memEntry =
     some (some (0x2000, 0x2010, 0, false), [.wr 0x2000 8, .wr 0x2008 8]) := by decide +kernel
 
+
+-- ADDV sums the low eight byte lanes, while ORR writes the whole D vector.
+private def laneEntry : Arm64.State :=
+  { vectorEntry with vregs := ⟨fun n => if n = 2 then 0x0202020202020202 else 0x0101010101010101⟩ }
+
+example : vectorResult (.simdAcrossLanes false false 0 0b11011 1 0) laneEntry =
+    some (some (0x1004, 8, { z := true }, 0), []) := by decide +kernel
+example : vectorResult (.simdThreeSame false false 2 2 0b00011 1 0) laneEntry =
+    some (some (0x1004, 0x0303030303030303, { z := true }, 0), []) := by decide +kernel
+example : vectorResult (.simdImmShift false false 0 1 0b11100 2 0) laneEntry =
+    some (some (0x1004, 0x2222222222222222, { z := true }, 0), []) := by decide +kernel
+
+-- Both unallocated forms rejected by A64.access fail closed at lowering.
+example : Lower.isaAll.checkTransfer (.inl (.simdImmShift false false 0 0 1 0 0))
+    (fun _ => true) = false := by decide +kernel
+example : Lower.isaAll.checkTransfer (.inl (.simdImmShift false false 1 0 0b11101 0 0))
+    (fun _ => true) = false := by decide +kernel
+
 #print axioms Lower.isaWithSvc
 #print axioms Lower.isaAll
 #print axioms Lower.isa

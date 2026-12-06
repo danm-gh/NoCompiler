@@ -1,4 +1,6 @@
-import NoCompiler.A64.Machine
+import NoCompiler.A64.Lower.VectorAcross
+import NoCompiler.A64.Lower.VectorShift
+import NoCompiler.A64.Lower.VectorThree
 
 namespace NoCompiler.A64.Lower
 
@@ -6,7 +8,9 @@ namespace NoCompiler.A64.Lower
 def vectorOnly : Arm64.Instr → Bool
   | .fpDataProc1 .. | .fpDataProc2 .. | .fpDataProc3 .. | .fpImm ..
   | .fpCompare .. | .fpCondCompare .. | .fpCondSelect ..
-  | .simdTwoRegMisc .. => true
+  | .simdTwoRegMisc .. | .simdAcrossLanes .. | .simdThreeSame .. => true
+  | .simdImmShift _ _ immh _ opc _ _ =>
+    !decide ((immh = 0 ∧ opc.getLsbD 0 = true) ∨ (immh ≠ 0 ∧ opc = 0b11101))
   | .simdPermute .. | .simdExt .. | .simdTbl .. => true
   | .simdAddpScalar .. | .simdDupScalar .. | .simdPmull .. | .simdThreeDiff .. => true
   | _ => false
@@ -15,17 +19,6 @@ abbrev VectorOp := { i : Arm64.Instr // vectorOnly i = true }
 
 def vectorOp? (i : Arm64.Instr) : Option VectorOp :=
   if h : vectorOnly i = true then some ⟨i, h⟩ else none
-
-/-- The pure vector evaluator cannot see memory, scalar registers or PC. -/
-def vectorInput (s : Arm64.State) : Arm64.State :=
-  { vregs := s.vregs, fpsr := s.fpsr, pstate := s.pstate, status := s.status }
-
-def vectorResult (s output : Arm64.State) : Arm64.State :=
-  { s with
-    vregs := output.vregs
-    fpsr := output.fpsr
-    pstate := output.pstate
-    status := output.status }
 
 def VectorOp.eval (op : VectorOp) (s : Arm64.State) : Arm64.State :=
   A64.exec op.val (vectorInput s)
@@ -41,6 +34,9 @@ theorem vector_result (op : VectorOp) (s : Arm64.State) (hs : s.status = .Runnin
       if out.status = .Running then t.advancePC else t := by
   rcases op with ⟨i, h⟩
   cases i <;> simp only [vectorOnly] at h <;> try contradiction
+  case simdAcrossLanes q u size opc rn rd _ => exact across_result s hs q u size opc rn rd
+  case simdThreeSame q u size rm opc rn rd _ => exact three_same_result s hs q u size rm opc rn rd
+  case simdImmShift => exact immediate_shift_result s hs _ _ _ _ _ _ _
   all_goals
     simp only [VectorOp.eval, A64.exec, Arm64.execInstWithSvc, vectorInput,
       Arm64.State.readVReg128, Arm64.State.readVReg64, Arm64.State.readVReg32,

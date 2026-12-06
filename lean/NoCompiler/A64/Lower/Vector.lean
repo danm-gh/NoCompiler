@@ -58,6 +58,20 @@ theorem run_vector (op : VectorOp) (s : Arm64.State) (hs : s.status = .Running) 
 theorem vector_perm (op : VectorOp) (s : Arm64.State) (P : Perm) : InstrOk P op.val s := by
   rcases op with ⟨i, h⟩
   cases i <;> simp only [vectorOnly] at h <;> try contradiction
+  case simdImmShift q op immh immb opc rn rd =>
+    let invalid := (immh = 0 ∧ opc.getLsbD 0 = true) ∨ (immh ≠ 0 ∧ opc = 0b11101)
+    change (!decide invalid) = true at h
+    have hn : ¬invalid := by
+      intro hb
+      rw [decide_eq_true hb] at h
+      contradiction
+    change (match (if invalid then Access.none else Access.pure) with
+      | .none => False
+      | .pure => True
+      | .rd a n => P.canRead a n
+      | .wr a n => P.canWrite a n)
+    rw [if_neg hn]
+    exact True.intro
   all_goals exact True.intro
 
 end NoCompiler.A64.Lower
