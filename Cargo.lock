@@ -528,6 +528,7 @@ dependencies = [
  "nocompiler-arch",
  "nocompiler-core",
  "nocompiler-proof",
+ "nocompiler-rv",
  "serde_json",
  "tempfile",
 ]

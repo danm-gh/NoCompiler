@@ -27,5 +27,6 @@ pub mod prove;
 pub mod sig;
 pub mod syntax;
 pub mod target;
+pub mod toolchain;
 pub mod thumb;
 mod transfer;

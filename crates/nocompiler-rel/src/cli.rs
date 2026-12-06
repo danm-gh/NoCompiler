@@ -26,27 +26,12 @@ use nocompiler_typed::target::Target;
 use serde_json::{Map, Value, json};
 use std::process::ExitCode;
 
+// Moved to `nocompiler_typed::toolchain`.
+pub(crate) use nocompiler_typed::toolchain::{memory_bytes, memory_limit};
+
 const BAD_INPUT: u8 = 3;
 
-pub(crate) fn memory_bytes(value: &str) -> Option<u64> {
-    let (number, scale) = match value.as_bytes().last() {
-        Some(b'K') => (&value[..value.len() - 1], 1 << 10),
-        Some(b'M') => (&value[..value.len() - 1], 1 << 20),
-        Some(b'G') => (&value[..value.len() - 1], 1 << 30),
-        _ => (value, 1),
-    };
-    number
-        .parse::<u64>()
-        .ok()?
-        .checked_mul(scale)
-        .filter(|n| *n > 0)
-}
 
-pub(crate) fn memory_limit(value: &str) -> Result<String, &'static str> {
-    memory_bytes(value)
-        .map(|_| value.to_owned())
-        .ok_or("expected a positive byte count with an optional K, M or G suffix")
-}
 
 fn input_error(error: impl std::fmt::Display) -> ExitCode {
     eprintln!("{error}");
