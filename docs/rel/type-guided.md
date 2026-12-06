@@ -196,10 +196,45 @@ case split is made. Typed facts that decide `disjP`:
   handles constant offsets.
 
 No new separation logic: the facts are the existing capability semantics (`Typed/Sem.lean`),
-entailed by the type and checked by `styEntails`. Milestone 3 adds candidate generation at load
-pcs and, if `styHyps` lacks it, the in-capability fact of the access (it is part of what the
-typed checker proved at that pc; `styHyps` currently encodes separation and bounds of held
-capabilities, not the access's own containment).
+entailed by the type and checked by `TyView.entails` (`styEntails` for RV64).
+
+**As built (rel/rq-kernel).** The candidates are in the shared view, so A64, RV64 and Thumb get
+them, and they are proposed in Lean (`uniFor`/`uniForA`) for both `--infer rust` and
+`--infer lean`. `TyView.addrCands` produces three kinds:
+
+* **Address links:** each typed register equals its expression over the registers holding the
+  expression's variables, else over the entry registers bound to them (`x0 = δ + 8n − 8·x2` at a
+  loop head). This is what connects an address register to its capability. The capabilities are
+  stated over the type's variables, which the checker does not see.
+* **No wrap:** a capability's bytes do not wrap.
+* **Separation:** an exclusive capability misses each other one (`disjRangeT`).
+
+Each candidate is kept when the view entails it, which the kernel repeats in `uniOkG`. The
+existing disjointness test (`disjLits` under the path, which includes the cut's unary facts) then
+resolves a load through a store whose addresses lie in different capabilities. Containment
+needs no extra fact: it follows from the link, the index bounds (`1 ≤ k ≤ n`) and the
+capability's length, by the same Presburger query.
+
+**Width 32 (Thumb).** A link is an equality modulo `2^32`, so as a 64-bit equality the view does
+not entail it and it is dropped. Thumb needs the link stated on the low 32 bits (`addw` form);
+open.
+
+**F3 targets** (§8.1):
+
+* `regalloc-loopspill` (rv64, a64): `ld(st8(st8(M1, sp−24, ·), sp−16, ·), v206+8)`. This needs the
+  input array to be disjoint from the stack frame. Typed caps are disjoint from the frame, but
+  the view does not carry the frame yet (`TyView.caps` has only byte capabilities). The next step
+  is a frame entry in the view, `[sp_entry − stack, sp_entry)`, entailed by the signature's
+  `sigSeps` at entry.
+* `memory/copy8` (rv64, a64): the source and destination are disjoint by the precondition. The
+  remaining failure is the loop alignment, which is I's (§8.2).
+
+The acceptance example is `examples/rel/a64/reload_{l,r}.s`: a store to `d[i]` followed by a
+re-read of `s[i]`, equal to the stored value only because the buffers are disjoint. It is proved
+(native, 4 min), but with no unary facts in the certificate. The entry separation
+(`sigCapSeps` in `pre`) and the sampled affine invariants already decide it. So the new
+candidates matter only where sampling does not relate a pointer to an entry register, and for
+the stack frame, which needs a frame entry in `TyView` (shared `Holds`, coordinated with D).
 
 ### 3.3 P1 unary loop-invariant reuse (milestone 4)
 

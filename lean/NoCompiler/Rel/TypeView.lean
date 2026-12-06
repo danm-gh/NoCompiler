@@ -193,13 +193,56 @@ end NoCompiler.Rel
 
 /-! ## Candidate facts (inference, untrusted) -/
 
+namespace NoCompiler.Rel
+
+/-- The bytes `[base, base + len)` do not wrap. -/
+def nowrapT (base len : Tm) : Tm :=
+  .ite (.br .beq len (.lit 0)) (.blit true)
+    (.bnot (.br .bltu (.rop .add (.rop .add base len) (.lit (-1))) base))
+
+/-- Two byte ranges are disjoint. -/
+def disjRangeT (b l b' l' : Tm) : Tm :=
+  .ite (.br .beq l (.lit 0)) (.blit true) (.ite (.br .beq l' (.lit 0)) (.blit true)
+    (.ite (.br .bltu (.rop .add (.rop .add b l) (.lit (-1))) b') (.blit true)
+      (.br .bltu (.rop .add (.rop .add b' l') (.lit (-1))) b)))
+
+end NoCompiler.Rel
+
 namespace NoCompiler.Rel.TyView
 open NoCompiler.Typed
+
+/-- A view expression as a term at the point: each variable by a register that holds exactly it
+    there, else by the entry register bound to it. -/
+def exprTm (side : Bool) (V : TyView) (e : IExpr) : Option Tm := do
+  let ts ← e.terms.mapM fun (k, v) => do
+    let a ← match V.regs.find? (fun q => q.2 == IExpr.var v) with
+      | some q => some (Tm.hv side q.1)
+      | none => (V.ent.find? (·.2 == v)).map fun q => Tm.var q.1
+    pure (Tm.rop .mul (.lit (BitVec.ofInt 64 k)) a)
+  pure (ts.foldl (fun acc t => .rop .add acc t) (.lit (BitVec.ofInt 64 e.const)))
+
+/-- The address facts of a view (milestone 3, aliasing): each typed register equal to its
+    expression over the other registers and the entry registers (`x0 = δ + 8n − 8·x2`), and for
+    the byte capabilities that they do not wrap and that an exclusive one misses each other one.
+    With them the checker's disjointness test (`disjLits`, a load through a store) is decided
+    for addresses inside different capabilities. -/
+def addrCands (side : Bool) (V : TyView) : List Tm :=
+  let links := V.regs.filterMap fun (r, e) =>
+    if e.terms.length == 1 && e.const == 0 && (e.terms.head?.map (·.1)) == some 1 then none
+    else (exprTm side V e).map fun t => Tm.br .beq (.hv side r) t
+  let bs := V.caps.filterMap fun (i, ex, b) =>
+    match exprTm side V b.base, exprTm side V b.len with
+    | some x, some y => some (i, ex, x, y)
+    | _, _ => none
+  let nowrap := bs.map fun (_, _, b, l) => nowrapT b l
+  let seps := bs.flatMap fun (i, ex, b, l) => bs.filterMap fun (j, _, b', l') =>
+    if i != j && ex then some (disjRangeT b l b' l') else none
+  links ++ nowrap ++ seps
 
 /-- The candidate unary facts at a point whose type has view `V` (Rel/InferTyped.lean's
     `uniCands`, for any typed checker): for each typed register the least power-of-two bound and
     the alignment the type entails, and its order against the other typed registers and the
-    entry registers, each kept when `V` entails it. -/
+    entry registers; the address facts (`addrCands`). Each kept when `V` entails it. -/
 def cands (side : Bool) (V : TyView) : List Tm :=
   let cur := (V.regs.map (·.1)).eraseDups.map (Tm.hv side)
   let ent := (V.ent.map (·.1)).eraseDups.map Tm.var
@@ -213,6 +256,6 @@ def cands (side : Bool) (V : TyView) : List Tm :=
     [3, 2, 1].findSome? fun j =>
       let t := Tm.br .beq (.rop .and x (.lit (BitVec.ofNat 64 (2 ^ j - 1)))) (.lit 0)
       if V.entails side t then some t else none
-  bounds ++ align ++ rels.filter (V.entails side)
+  bounds ++ align ++ (rels ++ addrCands side V).filter (V.entails side)
 
 end NoCompiler.Rel.TyView
