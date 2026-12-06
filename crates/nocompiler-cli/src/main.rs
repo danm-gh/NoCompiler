@@ -92,6 +92,9 @@ pub enum Command {
         #[command(subcommand)]
         command: commands::equiv::EquivCommand,
     },
+    /// Write Lean definitions of a program's region (and a candidate) with their binding to
+    /// the ELF bytes, for use from Lean: `export ELF:FUNC [CAND.s] -o OUT.lean`.
+    Export(commands::proof::ExportFileArgs),
     /// Lean proofs on their own: `export`, `check`, `inspect`.
     Proof {
         #[command(subcommand)]
@@ -138,6 +141,7 @@ impl Command {
             | Command::Compile { .. }
             | Command::Equiv { .. }
             | Command::Proof { .. }
+            | Command::Export(_)
             | Command::Typed { .. } => None,
             Command::Analyze {
                 command: AnalysisCommand::Project { .. },
@@ -168,6 +172,7 @@ fn main() -> ExitCode {
         Command::Safe { command } => return command.run(),
         Command::Equiv { command } => return command.run(),
         Command::Proof { command } => return command.run(),
+        Command::Export(args) => return args.run(),
         Command::Typed { command } => return command.run(),
         Command::Compile { args } => return ExitCode::from(compile(&args)),
         _ => {}

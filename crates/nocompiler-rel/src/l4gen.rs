@@ -24,6 +24,7 @@ use nocompiler_rv::isa::{IOp, Instr, Reg, decode};
 
 mod deadstack;
 mod deadx;
+pub(crate) mod export;
 
 /// All 31 registers, in the order the region certificate lists them.
 /// The registers a caller sees after the call besides the results (RISC-V psABI): the
@@ -100,6 +101,13 @@ pub struct L4Args {
     /// whatever the checkers say; no other module, no build.
     #[arg(skip)]
     pub export_only: bool,
+    /// With `export_only`: write one Lean file here (`nocompiler export … -o FILE`,
+    /// `l4gen/export.rs`) instead of the `L4Gen.<NAME>` modules.
+    #[arg(skip)]
+    pub export_file: Option<PathBuf>,
+    /// The namespace of `export_file`.
+    #[arg(skip)]
+    pub export_ns: String,
     /// The region's stack zone: the bytes below the entry `sp` the candidate may leave different
     /// (`prove --zone N`). With `N > 0` they are followed after the region by the stack map
     /// (`Replacement/Mixed/DeadStackScan`, `stackOk`) until the original program overwrites
@@ -631,13 +639,14 @@ impl L4Args {
         let lean_dir = fs::canonicalize(&self.lean).map_err(|e| e.to_string())?;
         let lakefile = fs::read_to_string(self.lean.join("lakefile.toml"))
             .map_err(|e| format!("{}: {e}", self.lean.join("lakefile.toml").display()))?;
-        if !lakefile.contains("name = \"L4Gen\"") {
+        let to_file = self.export_only && self.export_file.is_some();
+        if !to_file && !lakefile.contains("name = \"L4Gen\"") {
             return Err(format!(
                 "{}: no `L4Gen` lean_lib (add `[[lean_lib]] name = \"L4Gen\" globs = [\"L4Gen.+\"]`)",
                 self.lean.join("lakefile.toml").display()
             ));
         }
-        if dir.exists() && !self.overwrite {
+        if !to_file && dir.exists() && !self.overwrite {
             return Err(format!(
                 "{} exists (--overwrite replaces it)",
                 dir.display()
@@ -947,6 +956,43 @@ impl L4Args {
         }
         fs::write(keep.join("cand.elf"), &cand_elf).map_err(|e| e.to_string())?;
 
+        if let (true, Some(out)) = (self.export_only, &self.export_file) {
+            let ns = &self.export_ns;
+            let exports = stage1_exports(&stage1, ns)?;
+            let code_r = stage1
+                .lines()
+                .find(|l| l.starts_with("def codeR : Code"))
+                .ok_or("Stage1.lean: no `def codeR : Code`")?
+                .to_owned();
+            // The certificate, when the relational checker produced one (definitions only).
+            let cert = match fs::read_to_string(pdir.join("cert.lean")) {
+                Ok(c) => Some(cert_defs(c.trim())?.0),
+                Err(_) => None,
+            };
+            let typed = export::TypedPart {
+                exports,
+                code_r,
+                fname: fname.clone(),
+                cert,
+                obligation: region_obligation(&obs_list(dead_closed, outs_r.as_deref())),
+                cand_path: fs::canonicalize(&cand_path)
+                    .map_or(cand_path.clone(), |p| p.display().to_string()),
+                cand_sha: sha256_hex(cand_src.as_bytes()),
+                checker: serde_json::json!({"status": report["status"], "typed": report["typed"]}),
+            };
+            let func = self.region.rsplit_once(':').map_or("", |x| x.1);
+            let b = export::Bound {
+                elf_abs: &elf_path,
+                elf: &elf,
+                ts,
+                lo,
+                hi,
+                func,
+            };
+            fs::write(out, export::source(ns, &b, Some(&typed))?)
+                .map_err(|e| format!("{}: {e}", out.display()))?;
+            return Ok(export::report(ns, out, &b, Some(&typed)));
+        }
         if self.export_only {
             let p = format!("L4Gen.{}", self.name);
             let g = Gen {
@@ -1566,15 +1612,7 @@ impl Gen {
         infer: &str,
     ) -> Result<String, String> {
         let p = &self.p;
-        let a = stage1
-            .find("namespace NoCompiler.Typed.Export.left")
-            .ok_or("Stage1.lean: no left export")?;
-        let b = stage1
-            .find("end NoCompiler.Typed.Export.right")
-            .ok_or("Stage1.lean: no right export")?;
-        let exports = stage1[a..b + "end NoCompiler.Typed.Export.right".len()]
-            .replace("NoCompiler.Typed.Export.left", &format!("{p}.Left"))
-            .replace("NoCompiler.Typed.Export.right", &format!("{p}.Right"));
+        let exports = stage1_exports(stage1, p)?;
         let line = |pre: &str| {
             stage1
                 .lines()
@@ -1927,7 +1965,21 @@ fn dead_map(
 
 /// The certificate with its agreement table's entries split out (`ref_k`), each entry checked by
 /// its own kernel `decide` (`tab_k`), and `tab_ok : TableOk cert.table`.
-fn table_thms(cert: &str) -> Result<String, String> {
+/// The typed exports of `Stage1.lean`, in `{p}.Left` and `{p}.Right`.
+fn stage1_exports(stage1: &str, p: &str) -> Result<String, String> {
+    let a = stage1
+        .find("namespace NoCompiler.Typed.Export.left")
+        .ok_or("Stage1.lean: no left export")?;
+    let b = stage1
+        .find("end NoCompiler.Typed.Export.right")
+        .ok_or("Stage1.lean: no right export")?;
+    Ok(stage1[a..b + "end NoCompiler.Typed.Export.right".len()]
+        .replace("NoCompiler.Typed.Export.left", &format!("{p}.Left"))
+        .replace("NoCompiler.Typed.Export.right", &format!("{p}.Right")))
+}
+
+/// The certificate's definitions (`pre_k`, `ref_k`, `cert`) and its number of table entries.
+fn cert_defs(cert: &str) -> Result<(String, usize), String> {
     let (main, ents) = crate::prove::split_table(cert)?;
     let (main, pres) = split_list(&main, "pre := [", "pre")?;
     let mut t = String::new();
@@ -1938,15 +1990,21 @@ fn table_thms(cert: &str) -> Result<String, String> {
         t += &format!("def ref_{k} : List (Tm × Bool) × List Typed.Cert := {e}\n");
     }
     t += &format!("def cert : Cert := {main}\n");
+    Ok((t, ents.len()))
+}
+
+fn table_thms(cert: &str) -> Result<String, String> {
+    let (mut t, n) = cert_defs(cert)?;
+    let ents = 0..n;
     let mut v = Vec::new();
-    for k in 0..ents.len() {
+    for k in ents.clone() {
         t += &format!(
             "theorem tab_{k} : (refuteQuery ref_{k}.1).check ref_{k}.2 = true := by decide +kernel\n"
         );
         v.push(format!("tab_{k}"));
     }
     v.push("trivial".into());
-    let tab = if ents.is_empty() {
+    let tab = if n == 0 {
         "trivial".to_string()
     } else {
         format!("⟨{}⟩", v.join(", "))

@@ -182,6 +182,12 @@ fn regrouped_commands_and_their_aliases() {
     assert_eq!(result["status"], "not-established");
     let result = report(&nc(&["proof", "export", "missing.elf:f", "c.s"], 3));
     assert_eq!(result["reason"], "invalid-input");
+    // `export` writes one Lean file: it needs `-o`, and a readable ELF.
+    nc(&["export", "a.elf:f"], 2);
+    let result = report(&nc(&["export", "missing.elf:f", "-o", "Gen.lean"], 3));
+    assert_eq!(result["reason"], "invalid-input");
+    let result = report(&nc(&["export", "missing.elf:f", "-o", "1x.lean"], 3));
+    assert_eq!(result["reason"], "invalid-input");
     nc(
         &[
             "proof",
