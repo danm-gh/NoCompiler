@@ -149,6 +149,15 @@ theorem patch_get {b : ByteArray} {fo : Nat} {nb : List UInt8} (hs : fo + nb.len
     · rw [if_neg h2, if_neg (by omega)]
       congr 1; omega
 
+/-- Patching inside the file keeps its size. -/
+theorem patch_size {b : ByteArray} {fo : Nat} {nb : List UInt8} (hs : fo + nb.length ≤ b.size) :
+    (patchBytes b fo nb).size = b.size := by
+  show (b.data.toList.take fo ++ nb ++ b.data.toList.drop (fo + nb.length)).toArray.size = b.size
+  have hl : b.data.toList.length = b.size :=
+    (by simp : b.data.toList.length = b.data.size).trans rfl
+  simp only [List.size_toArray, List.length_append, List.length_take, List.length_drop, hl]
+  omega
+
 /-- The ELF `elf` with its file bytes patched (segments, entry and headers unchanged). -/
 def patchElf (elf : Elf) (fo : Nat) (nb : List UInt8) : Elf := { elf with bytes := patchBytes elf.bytes fo nb }
 
