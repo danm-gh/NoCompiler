@@ -404,6 +404,9 @@ pub struct ProveArgs {
     /// Request kernel-mode proof checking.
     #[arg(long)]
     kernel: bool,
+    /// Require typed exports before running the RV64 equivalence checker.
+    #[arg(long)]
+    require_typed: bool,
     /// Skip the initial shared-graph checkers.
     #[arg(long, conflicts_with = "dag")]
     no_dag: bool,
@@ -756,6 +759,7 @@ impl ProveArgs {
         o.goal_secs = self.goal_secs;
         o.goal_rounds = self.goal_rounds;
         o.kernel = self.kernel;
+        o.require_typed = self.require_typed;
         o.no_dag = self.no_dag || self.sides;
         o.dag = self.dag;
         o.bv = self.bv;
@@ -867,6 +871,9 @@ impl ProveArgs {
 }
 
 fn validate_prove_inputs(o: &prove::Opts, target: Target) -> Result<(), String> {
+    if o.require_typed && target != Target::Riscv64 {
+        return Err("--require-typed is only supported for RV64".into());
+    }
     if target == Target::Aarch64 {
         let unsupported = [
             (o.bv, "--bv"),
