@@ -1,5 +1,6 @@
 import NoCompiler.A64.Rel.Infer
 import NoCompiler.A64.Rel.TypedInv
+import NoCompiler.Rel.Gen.InferPoints
 
 /-!
 Inference with the AArch64 typed checker's types (untrusted; `A64.Rel.checkU` decides and
@@ -14,32 +15,17 @@ open NoCompiler.Rel Arm64
 
 /-- The candidate unary facts at `pc` of side `side`. -/
 def uniForA (fL fR : Fn) (side : Bool) (pc : Word) : List Tm :=
-  match viewAt (if side then fR else fL) pc with
-  | some V => V.cands side
-  | none => []
+  Rel.Gen.pointCandidates (viewAt fL) (viewAt fR) side pc
 
 /-- The check inference runs with the unary facts (arithmetic by the SMT oracle). -/
 def checkIU (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Rel.Cert) :
     Bool :=
   Rel.Gen.checkWithU isa decInfer keep cL DL eL cR DR eR X
 
-/-- Drop the unary facts the check does not need, one at a time. -/
-def dropUnis (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Rel.Cert) :
-    Rel.Cert := Id.run do
-  let mut Y := X
-  for i in [0:X.cuts.length] do
-    for side in [false, true] do
-      let C := Y.cuts[i]!
-      let fs := if side then C.uniR else C.uniL
-      let mut keepFs := fs
-      for f in fs do
-        let fewer := keepFs.erase f
-        let C' := if side then { C with uniR := fewer } else { C with uniL := fewer }
-        let Y' := { Y with cuts := Y.cuts.set i C' }
-        if checkIU cL DL eL cR DR eR Y' then
-          keepFs := fewer
-          Y := Y'
-  return Y
+/-- Drop unary facts in the order used by the shared inference driver. -/
+def dropUnis (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) :
+    Rel.Cert → Rel.Cert :=
+  Rel.Gen.dropUnis (checkIU cL DL eL cR DR eR)
 
 /-- `infer`, then for a typed pair the cut choices again with the types' unary facts at the cuts.
     The result is to be checked with `checkU` (and `uniOkWith`). -/
@@ -53,17 +39,9 @@ def inferU (fL fR : Fn) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom
   let base : Rel.Cert := { outs := outs, zone := zone, pre := pre }
   let ratios : List (Nat × Nat) := [(1, 1), (2, 1), (1, 2)]
   let tries := (ratios.flatMap fun r => (cutChoices (lL.zip lR)).map fun c => (c, r)).take 24
-  for (choice, (kL, kR)) in tries do
-    let cuts0 : List Cut := choice.zipIdx.map fun ((pL, pR), i) =>
-      { pcL := pL, pcR := pR, kL := kL, kR := kR, mem := i + 1 }
-    let X2 := propose cL DL eL cR DR eR { base with cuts := cuts0 }
-    let X3 := { X2 with cuts := X2.cuts.map fun C =>
-      { C with uniL := uniForA fL fR false C.pcL, uniR := uniForA fL fR true C.pcR } }
-    if checkIU cL DL eL cR DR eR X3 then
-      let X4 := dropUnis cL DL eL cR DR eR X3
-      if checkU cL DL eL cR DR eR X4 && uniOkWith fL fR X4 then return (X4, true)
-      if checkU cL DL eL cR DR eR X3 && uniOkWith fL fR X3 then return (X3, true)
-  return (X, false)
+  return Rel.Gen.inferPoints base tries (propose cL DL eL cR DR eR) (uniForA fL fR)
+    (checkIU cL DL eL cR DR eR)
+    (fun Y => checkU cL DL eL cR DR eR Y && uniOkWith fL fR Y) (X, false)
 
 /-! ## The kernel's refutation table for `checkUV` -/
 
