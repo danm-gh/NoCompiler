@@ -1014,6 +1014,14 @@ const DP: &[(&str, bool)] = &[
     ("umulh", false),
     ("adr", false),
     ("adrp", false),
+    ("crc32b", false),
+    ("crc32h", false),
+    ("crc32w", false),
+    ("crc32x", false),
+    ("crc32cb", false),
+    ("crc32ch", false),
+    ("crc32cw", false),
+    ("crc32cx", false),
 ];
 
 /// Flag-setting comparisons written without a destination: `cmp`, `cmn`, `tst`.

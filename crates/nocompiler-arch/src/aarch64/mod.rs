@@ -1917,6 +1917,17 @@ fn dp_2source(w: u32, addr: Addr) -> Option<Insn> {
         other => other,
     };
     let mut i = ins(addr, shown, Flow::Next);
+    if mnem.starts_with("crc32") {
+        // CRC32{C}{B,H,W,X} Wd, Wn, Wm|Xm: the accumulator and result are W registers; only
+        // the X form (sf = 1, sz = 11, the only valid pairing) takes Xm.
+        if sf != (opcode & 0b11 == 0b11) {
+            return None;
+        }
+        i.push(Operand::Reg(r(rd, false)));
+        i.push(Operand::Reg(r(rn, false)));
+        i.push(Operand::Reg(r(rm, sf)));
+        return Some(i);
+    }
     i.push(Operand::Reg(r(rd, sf)));
     i.push(Operand::Reg(r(rn, sf)));
     i.push(Operand::Reg(r(rm, sf)));

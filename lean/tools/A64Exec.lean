@@ -46,6 +46,9 @@ Commands (numbers are hexadecimal without prefix):
   extexec W             apply the extension's execution of W to the state (no profile); answers ok
   extmut K W            as extexec, with mutant K of the dot product semantics (1 signedness
                         flipped, 2 the wrong bytes of Vm, 3 the upper half kept): the mutation check
+  crcmut K W            apply a mutant of upstream's CRC32/CRC32C semantics to the state (1 the
+                        other polynomial, 2 the next wider data size); answers ok: the mutation
+                        check of the crc32 differential test (tests/a64_crc32.rs)
   vregs                 answers: vregs v0..v31 (128 bits each)
   quit
 -/
@@ -330,6 +333,18 @@ def M.exec (m : M) (ws : List String) : Except String (M × Option String) := do
           else t.writeVReg128 d.rd ((old.extractLsb' 64 64) ++ (t.readVReg128 d.rd).extractLsb' 0 64)
       pure ({ m with s := s' }, some "ok")
     | _ => throw "not a dot product instruction"
+  | ["crcmut", k, w] => do
+    -- deliberately wrong semantics, for the crc32 differential test's mutation check only
+    let k ← num k; let w ← num w
+    match Arm64.decode (BitVec.ofNat 32 w) with
+    | some (.crc32 c sz rd rn rm) =>
+      let s := m.s
+      let (c', sz') := match k with
+        | 1 => (!c, sz)
+        | _ => (c, match sz with | .B8 => .H16 | .H16 => .W32 | _ => .X64)
+      let s' := (s.writeReg32 rd (Arm64.evalCrc32 c' sz' (s.readReg32 rn) (s.readReg64 rm))).advancePC
+      pure ({ m with s := { s' with regs := compactRegs s'.regs } }, some "ok")
+    | _ => throw "not a crc32 instruction"
   | ["vregs"] =>
     let vs := (List.range 32).map fun i => hex (m.s.vregs.read (BitVec.ofNat 5 i)).toNat
     pure (m, some (" ".intercalate ("vregs" :: vs)))

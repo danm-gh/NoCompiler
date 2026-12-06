@@ -147,6 +147,10 @@ def print : Instr → Option String
       | .UDIV => "udiv" | .SDIV => "sdiv" | .LSLV => "lslv" | .LSRV => "lsrv"
       | .ASRV => "asrv" | .RORV => "rorv"
     some s!"{n} {reg w rd}, {reg w rn}, {reg w rm}"
+  | .crc32 c sz rd rn rm =>
+    let n := match sz with | .B8 => "b" | .H16 => "h" | .W32 => "w" | .X64 => "x"
+    let m := match sz with | .X64 => reg .W64 rm | _ => reg .W32 rm
+    some s!"crc32{if c then "c" else ""}{n} {reg .W32 rd}, {reg .W32 rn}, {m}"
   | .dataProc3 w op rd rn rm ra =>
     match op with
     | .MADD => some s!"madd {reg w rd}, {reg w rn}, {reg w rm}, {reg w ra}"

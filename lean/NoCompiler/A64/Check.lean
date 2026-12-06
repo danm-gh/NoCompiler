@@ -163,6 +163,7 @@ def dpDest : Arm64.Instr → Option (Arm64.Reg × Bool)
   | .dataProc2 _ _ rd _ _ => some (rd, false)
   | .dataProc3 _ _ rd _ _ _ => some (rd, false)
   | .adr _ rd _ => some (rd, false)
+  | .crc32 _ _ rd _ _ => some (rd, false)
   | _ => none
 
 /-- An add or subtract of two known values, with its flags when it sets them. -/

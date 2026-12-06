@@ -101,6 +101,8 @@ def access : Arm64.Instr → Arm64.State → Access
   | .blr _, _ | .ret _, _ | .nop, _ | .logicalShift .., _ | .addSubShift .., _
   | .addSubExt .., _ | .addSubCarry .., _ | .condCompareReg .., _ | .condCompareImm .., _
   | .condSelect .., _ | .dataProc1 .., _ | .dataProc2 .., _ | .dataProc3 .., _ => .pure
+  -- CRC32/CRC32C (`FEAT_CRC32`): writes one general register, touches no memory
+  | .crc32 .., _ => .pure
   -- SIMD/FP data processing (audit A-11): no memory access in upstream's `execInstWithSvc`
   -- (they write vector registers, at most one general register, FPSR and the flags)
   | .fmovGprVec .., _ | .fpDataProc1 .., _ | .fpDataProc2 .., _ | .fpCompare .., _
