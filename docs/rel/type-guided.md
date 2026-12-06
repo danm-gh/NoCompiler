@@ -557,7 +557,7 @@ is shared: whichever inference proposes the certificate, the same Lean check dec
 |---|---|---|---|
 | RV64 | `infer.rs` (loop heads, samples, affine solve, alignments) | `Rel/Infer.lean` (`infer`, `withTable`; typed cut facts through `inferBlocks … uni`, `uniFor fnL fnR`) | — |
 | AArch64 | `a64_infer.rs` (callees run as part of the function since §3.4 level 0) | `A64/Rel/Infer.lean`, `InferTyped.lean` | — |
-| Thumb (Armv7-M) | none (`nocompiler-rel prove` has no Thumb route) | none (Lean `check`/`checkU` only) | both: a proposer for loop cuts and the `prove` route |
+| Thumb (Armv7-M) | `thumb_infer.rs` (`--infer rust`: mixed-width loop scan, lifted samples, equalities only for 32-bit registers) | `Armv7em/Rel/Infer.lean` (H, the default) | typed cut facts in both (needs Thumb `checkU`/`equiv_of_sigU` on main, D's integration); callees run as part of the function (§3.4 level 0: Thumb `bl` callee collection) |
 
 Status of the §8 items:
 
@@ -572,8 +572,8 @@ Status of the §8 items:
 | 8.4 degree-2 candidates (`invOf`), distributing `norm` (shared) | to do | to do |
 
 Division of the remaining work (coord.md, 2026-12-06): I takes 8.2–8.4 in both proposers and the
-parity test. G takes the A64 Rust proposer with callees (done) and the Thumb proposers (Lean first, on H's `thumb/cli` prove route; then
-Rust).
+parity test. G takes the A64 Rust proposer with callees (done) and the Thumb Rust proposer (done; the Lean
+one is H's, on main).
 
 **Parity test.** As with the typed checker's corpus, there should be a test that runs both
 inferences on the same pairs. It compares the outcome (proved / rejected, and the check's

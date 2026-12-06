@@ -156,6 +156,20 @@ run = ["{bin}/nocompiler-rel", "prove", "examples/rel/a64/calls_loop.s:call_l", 
 accept_json = { verdict = "accept" }
 
 [[case]]
+id = "thumb-prove-sum-words-rust"
+label = "positive"
+what = "Thumb-2: sum_words Cortex-M4 ~ Cortex-M7 build, Rust proposer, kernel"
+run = ["{bin}/nocompiler-rel", "prove", "fixtures/armv7em/kernels-cortex-m4.elf:sum_words", "fixtures/armv7em/kernels-cortex-m7.elf:sum_words", "--outs", "r0", "--zone", "0", "--infer", "rust", "--prove", "--kernel"]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "thumb-prove-sat-add-mac16-rust"
+label = "semantic-negative"
+what = "Thumb-2: sat_add ~ mac16 (different functions), Rust proposer"
+run = ["{bin}/nocompiler-rel", "prove", "fixtures/armv7em/kernels-cortex-m4.elf:sat_add", "fixtures/armv7em/kernels-cortex-m7.elf:mac16", "--outs", "r0", "--zone", "0", "--infer", "rust", "--prove"]
+accept_json = { verdict = "accept" }
+
+[[case]]
 id = "zone-prove-candidate"
 label = "positive"
 what = "f ~ f′: equivalent and both typed"
