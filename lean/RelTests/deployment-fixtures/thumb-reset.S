@@ -7,6 +7,14 @@
     .global reset
     .thumb_func
 reset:
+#ifdef INITIALIZE
+    ldr r0, =_data_load
+    ldr r1, =_data_start
+    ldr r2, [r0]
+    str r2, [r1]
+    movs r2, #0
+    str r2, [r1, #4]
+#endif
     bl leaf
     b .
     .global leaf
