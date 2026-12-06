@@ -121,7 +121,7 @@ theorem stp_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
   simp only [Option.some.injEq] at hs
   subst hs
   simp only [Bool.and_eq_true] at hc
-  obtain ⟨⟨⟨hst, hf⟩, hok⟩, -⟩ := hc
+  obtain ⟨⟨⟨⟨hst, hf⟩, hok⟩, -⟩, hcheck⟩ := hc
   have h0 := C.fresh h (idxVal s addr)
   have C0 := C.congr (setVal_low (S := S) ι (idxVal s addr))
   have hy : setVal ι (f.freshAt S) (idxVal s addr) (f.freshAt S) = idxVal s addr := by simp [setVal]
@@ -136,8 +136,10 @@ theorem stp_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
     canWrite_of_bytes _ 8 _ (fun i hi => by
       rw [bytes_shift]; exact C0.mappedW _ (hwr (8 + i) (by omega)))
   have hsp := spOk_aligned C0.sigOk C0.caps h1 hq hbase hok
+  obtain ⟨hp1, hp2⟩ := (Lower.range_split P.writable (ea s addr) 8 8).mp hwr
+  obtain ⟨hp, hrun⟩ := Lower.checkStorePair_sound s h.run P hcheck hsp hcw1 hcw2 hp1 hp2
+  refine ⟨hp, hrun, ?_⟩
   rw [exec_stp_eq hsp hcw1 hcw2]
-  refine ⟨hwr, by simp only [State.advancePC, wbState_status]; exact h.run, ?_⟩
   refine lands_next hpc (by simp only [State.advancePC]; rw [wbState_pc]; rfl) ?_
     (setVal_low (S := S) ι (idxVal s addr))
   apply Holds.advancePC
@@ -208,7 +210,7 @@ theorem ldp_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
   · cases hs
   rename_i hc
   simp only [Bool.and_eq_true] at hc
-  obtain ⟨⟨⟨hst, hok⟩, -⟩, -⟩ := hc
+  obtain ⟨⟨⟨⟨hst, hok⟩, -⟩, -⟩, hcheck⟩ := hc
   cases h1o : f.offOf e <;> simp only [h1o, Option.bind_none, Option.bind_some] at hs
   · cases hs
   cases h2o : f.offOf (e.add (.lit 8)) <;> simp only [h2o, Option.bind_none, Option.bind_some] at hs
@@ -234,8 +236,10 @@ theorem ldp_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
     canRead_of_bytes _ 8 _ (fun i hi => by
       rw [bytes_shift]; exact C0.mapped _ (hrd (8 + i) (by omega)))
   have hsp := spOk_aligned C0.sigOk C0.caps h1 hq hbase hok
+  obtain ⟨hp1, hp2⟩ := (Lower.range_split P.readable (ea s addr) 8 8).mp hrd
+  obtain ⟨hp, hrun⟩ := Lower.checkLoadPair_sound s h.run P hcheck hsp hcr1 hcr2 hp1 hp2
+  refine ⟨hp, hrun, ?_⟩
   rw [exec_ldp_eq hsp hcr1 hcr2]
-  refine ⟨hrd, by simp only [State.advancePC, writeReg64_status, wbState_status]; exact h.run, ?_⟩
   -- the two words are the slots'
   obtain ⟨x1, hx1, hev1⟩ := offOf_sound h1o (setVal ι (f.freshAt S) (idxVal s addr))
   obtain ⟨x2, hx2, hev2⟩ := offOf_sound h2o (setVal ι (f.freshAt S) (idxVal s addr))

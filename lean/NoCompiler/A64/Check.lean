@@ -3,6 +3,7 @@ import NoCompiler.A64.Lower.VectorFlow
 import NoCompiler.A64.Lower.BranchFlow
 import NoCompiler.A64.Lower.IndirectFlow
 import NoCompiler.A64.Lower.AccessFlow
+import NoCompiler.A64.Lower.PairFlow
 import NoCompiler.A64.Lower.HandoffFlow
 import NoCompiler.A64.Lower.Extension
 import NoCompiler.Typed.Check
@@ -830,7 +831,7 @@ def pairMemSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
     | some (base, e, wb, ds) =>
       let S1 := S.addFacts ds
       if f.capForW S1 e (2 * pairBytes w) && f.fieldless && f.spOk S1 base &&
-          (wb.isNone || (rt1 != base && rt2 != base)) then
+          (wb.isNone || (rt1 != base && rt2 != base)) && Lower.checkStorePair w rt1 rt2 addr then
         some [(k + 1, wbTy S1 base wb)]
       else none
     | none => none
@@ -839,7 +840,7 @@ def pairMemSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
     | some (base, e, wb, ds), some _, some _ =>
       let S1 := S.addFacts ds
       if f.capFor S1 e (2 * pairBytes w) && f.spOk S1 base && rt1 != rt2 &&
-          (wb.isNone || (rt1 != base && rt2 != base)) then
+          (wb.isNone || (rt1 != base && rt2 != base)) && Lower.checkLoadPair w false rt1 rt2 addr then
         ((writeBelow (wbTy S1 base wb) rt1 (f.freshAt S1) (2 ^ (8 * pairBytes w))).bind
           fun S2 => writeBelow S2 rt2 (f.freshAt S2) (2 ^ (8 * pairBytes w))).map
           fun S' => [(k + 1, S')]
@@ -855,7 +856,7 @@ def pairSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (Option (List (Nat × 
     | some (base, e, wb, ds) =>
       let S1 := S.addFacts ds
       if f.stackFor S1 e 16 && f.fieldless && f.spOk S1 base &&
-          (wb.isNone || (rt1 != base && rt2 != base)) then
+          (wb.isNone || (rt1 != base && rt2 != base)) && Lower.checkStorePair .W64 rt1 rt2 addr then
         let sl1 := f.slotsAfter S1 e 8 (readTy S rt1)
         let sl2 := f.slotsAfter { S1 with slots := sl1 } (e.add (.lit 8)) 8 (readTy S rt2)
         some [(k + 1, { wbTy S1 base wb with slots := sl2, slots4 := f.slots4After S1 e 16 none })]
@@ -866,7 +867,7 @@ def pairSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (Option (List (Nat × 
     | some (base, e, wb, ds) =>
       let S1 := S.addFacts ds
       if f.stackFor S1 e 16 && f.spOk S1 base && rt1 != rt2 &&
-          (wb.isNone || (rt1 != base && rt2 != base)) then
+          (wb.isNone || (rt1 != base && rt2 != base)) && Lower.checkLoadPair .W64 false rt1 rt2 addr then
         match (f.offOf e).bind fun c => S1.slots.lookup c,
             (f.offOf (e.add (.lit 8))).bind fun c => S1.slots.lookup c with
         | some a, some b =>

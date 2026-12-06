@@ -159,7 +159,7 @@ private theorem eval_pairNext_scratch (s : Arm64.State) (size : Arm64.MemWidth)
   cases addr <;> simp [pairNext, address, baseOffset, A64.ea, Arm64.evalAddrMode, VExp.eval,
     BinOp.eval, eval_read_scratch, eval_extendShift_raw]
 
-private theorem run_load_second (s : Arm64.State) (size : Arm64.MemWidth)
+theorem run_load_second (s : Arm64.State) (size : Arm64.MemWidth)
     (signed : Bool) (addr : Arm64.AddrMode) (v : Word) :
     let ea := A64.ea s addr + BitVec.ofNat 64 size.bytes
     MOp.exec1 sem ((view s).setReg .scratch v) (.load .pairSecond (accessSize size signed) (pairNext size addr)) =
