@@ -40,11 +40,6 @@ theorem toNat_ofInt_of {a : Int} (h0 : 0 ≤ a) (h1 : a < 2 ^ w) :
   rw [BitVec.toNat_ofInt, Int.toNat_of_nonneg (Int.emod_nonneg _ (by omega)),
     Int.emod_eq_of_lt h0 (by omega)]
 
-theorem toNat_add_ofNat {A : BitVec w} {i : Nat} (h : A.toNat + i < 2 ^ w) :
-    (A + BitVec.ofNat w i).toNat = A.toNat + i := by
-  rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := i) (by omega),
-    Nat.mod_eq_of_lt h]
-
 theorem diff_toNat (x y : BitVec w) (h : y.toNat ≤ x.toNat) :
     (x - y).toNat = x.toNat - y.toNat := by
   rw [BitVec.toNat_sub]; have := x.isLt; have := y.isLt
