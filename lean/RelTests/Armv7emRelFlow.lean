@@ -309,6 +309,17 @@ private def conditionalLoad : NoCompiler.Rel.Res :=
 example : selectedReg 0 conditionalLoad = some 0x12345678 := by decide +kernel
 example : selectedReg 3 conditionalLoad = some 3 := by decide +kernel
 
+private def bitFields : NoCompiler.Rel.Side :=
+  NoCompiler.Rel.Gen.set (NoCompiler.Rel.Gen.set operands 0 (.lit 0xcafebabe)) 1 (.lit 0xa5)
+
+private def fieldResult (i : Armv7em.Instr) : Option Word :=
+  resultReg Reg4.r0 (outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1004 0 i bitFields)
+
+example : fieldResult (.bfc Reg4.r0 8 15) = some 0xcafe00be := by decide +kernel
+example : fieldResult (.bfi Reg4.r0 Reg4.r1 8 15) = some 0xcafea5be := by decide +kernel
+example : fieldResult (.bfx false Reg4.r0 Reg4.r1 4 3) = some 0xa := by decide +kernel
+example : fieldResult (.bfx true Reg4.r0 Reg4.r1 4 3) = some 0xfffffffa := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 

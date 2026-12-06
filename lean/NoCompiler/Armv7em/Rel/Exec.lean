@@ -735,7 +735,8 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
       takenViaLowering prof ld (.str mw rt rn mode width) false 5 σ
     else stepExec ld p false nextPc it (.str mw rt rn mode width) σ
   | .tstImm .. | .cmpImm .. | .cmnImm ..
-  | .tstReg .. | .cmpReg .. | .cmnReg .. => fullViaLowering prof ld i σ
+  | .tstReg .. | .cmpReg .. | .cmnReg ..
+  | .bfc .. | .bfi .. | .bfx .. => fullViaLowering prof ld i σ
   | i =>
     if plainData i then takenViaLowering prof ld i false 8 σ
     else if plainBlock i then fullViaLowering prof ld i σ
@@ -749,7 +750,8 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
 def itLowered (i : Instr) : Bool :=
   match i with
   | .nop .. | .adr .. | .tstImm .. | .cmpImm .. | .cmnImm ..
-  | .tstReg .. | .cmpReg .. | .cmnReg .. => true
+  | .tstReg .. | .cmpReg .. | .cmnReg ..
+  | .bfc .. | .bfi .. | .bfx .. => true
   | _ => plainData i
 
 def itMemory (i : Instr) : Bool :=

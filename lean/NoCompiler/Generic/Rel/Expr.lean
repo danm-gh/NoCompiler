@@ -200,12 +200,13 @@ def condition {w : Nat} {R : Type} (reg : R → Option Tm) (pc : Option Tm)
     (word reg pc b).map fun y => nf (.br .beq (low w x) (low w y))
   | .ult a b => (word reg pc a).bind fun x =>
     (word reg pc b).map fun y => nf (.br .bltu (low w x) (low w y))
+  | .slt a b => (word reg pc a).bind fun x =>
+    (word reg pc b).map fun y => nf (.br .blt (signedLow (min w 64) x) (signedLow (min w 64) y))
   | .not c => (condition reg pc flags c).map fun t => nf (.bnot t)
   | .and a b => (condition reg pc flags a).bind fun x =>
     (condition reg pc flags b).map fun y => nf (.ite x y (.blit false))
   | .or a b => (condition reg pc flags a).bind fun x =>
     (condition reg pc flags b).map fun y => nf (.ite x (.blit true) y)
-  | .slt .. => none
 
 theorem condition_sound {w : Nat} {R A : Type} (hw : w ≤ 64) {ρ : Env}
     {reg : R → Option Tm} {pc : Option Tm} {flags : FlagBit → Option Tm} {s : MState w R A}
@@ -242,6 +243,16 @@ theorem condition_sound {w : Nat} {R A : Type} (hw : w ≤ 64) {ρ : Env}
       word_sound hw hreg hpc hx, word_sound hw hreg hpc hy,
       BitVec.ult, BitVec.toNat_setWidth, Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le
         (BitVec.isLt _) (Nat.pow_le_pow_right (by decide) hw))]
+  | slt a b =>
+    obtain ⟨x, hx, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨y, hy, h⟩ := Option.map_eq_some_iff.mp h
+    subst term
+    have hx' := signedLow_sound ρ x hw (Nat.le_refl 64)
+    have hy' := signedLow_sound ρ y hw (Nat.le_refl 64)
+    simp only [BitVec.setWidth_eq] at hx' hy'
+    simp only [NoCompiler.Rel.nf_B, Tm.B_br, evalBr, CExp.eval, Nat.min_eq_left hw, hx', hy',
+      word_sound hw hreg hpc hx, word_sound hw hreg hpc hy, BitVec.slt,
+      BitVec.toInt_signExtend_of_le hw]
   | and a b ha hb =>
     obtain ⟨x, hx, h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨y, hy, h⟩ := Option.map_eq_some_iff.mp h
@@ -258,6 +269,5 @@ theorem condition_sound {w : Nat} {R A : Type} (hw : w ≤ 64) {ρ : Env}
     change (if x.B ρ then NoCompiler.Rel.V.b true else y.eval ρ).B = (a.eval s || b.eval s)
     rw [← ha hx, ← hb hy]
     cases x.B ρ <;> rfl
-  | slt => cases h
 
 end NoCompiler.Generic.Rel
