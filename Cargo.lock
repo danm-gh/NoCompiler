@@ -361,6 +361,7 @@ dependencies = [
  "nocompiler-format",
  "nocompiler-frontend",
  "nocompiler-ir",
+ "nocompiler-proof",
  "nocompiler-rel",
  "nocompiler-rv",
  "nocompiler-typed",

@@ -170,9 +170,13 @@ fn regrouped_commands_and_their_aliases() {
     help(&["equiv", "l4", "--help"]);
     // `safe link` is `safe check` over a group; single-file options are refused there.
     nc(&["safe", "link", "a.s", "b.s", "--ledger", "l.json"], 2);
-    // A proof command never succeeds without a checked proof.
-    for args in [
-        &["proof", "export", "a.elf:f"][..],
+    // A proof command never succeeds without a checked proof: bad targets are invalid input,
+    // `--for` needs the candidate, `inspect` needs a theorem.
+    let result = report(&nc(&["proof", "export", "a.elf"], 3));
+    assert_eq!(result["status"], "not-established");
+    let result = report(&nc(&["proof", "export", "missing.elf:f", "c.s"], 3));
+    assert_eq!(result["reason"], "invalid-input");
+    nc(
         &[
             "proof",
             "check",
@@ -182,11 +186,36 @@ fn regrouped_commands_and_their_aliases() {
             "--for",
             "a.elf:f",
         ],
-        &["proof", "inspect", "P.lean"],
-    ] {
-        let result = report(&nc(args, 1));
-        assert_eq!(result["status"], "not-established", "{args:?}");
-    }
+        2,
+    );
+    nc(
+        &[
+            "proof",
+            "check",
+            "P.lean",
+            "--theorem",
+            "T",
+            "--candidate",
+            "c.s",
+        ],
+        2,
+    );
+    nc(&["proof", "inspect", "P.lean"], 2);
+    let result = report(&nc(
+        &[
+            "proof",
+            "check",
+            "P.lean",
+            "--theorem",
+            "T",
+            "--for",
+            "missing.elf:f",
+            "--candidate",
+            "c.s",
+        ],
+        3,
+    ));
+    assert_eq!(result["reason"], "invalid-input");
     // `equiv prove` requires the theorem, `equiv check` never asks for one; with a missing
     // input both stop before any checker runs.
     let result = report(&nc(&["equiv", "check", "missing.s:f", "other.s"], 3));
@@ -199,37 +228,52 @@ fn regrouped_commands_and_their_aliases() {
 #[test]
 fn proof_check_audits_axioms() {
     let dir = Temp::new("proof-check");
-    let file = dir.path("P.lean");
+    let good = dir.path("Good.lean");
+    std::fs::write(&good, "theorem good : 1 + 1 = 2 := rfl\n").unwrap();
+    let r = report(&nc(&["proof", "check", &good, "--theorem", "good"], 0));
+    assert_eq!(r["status"], "proved");
+    assert_eq!(r["proof"]["axioms"], serde_json::json!([]));
+    assert!(r["artifacts"].to_string().contains("sha256"), "{r}");
+    // `#exit` ends only the proof's own module; the audit runs on its own.
+    let exit = dir.path("Exit.lean");
     std::fs::write(
-        &file,
-        "theorem good : 1 + 1 = 2 := rfl\n\
-         theorem holey : 1 = 1 := by sorry\n\
+        &exit,
+        "theorem early : True := trivial\n#exit\nthis is not Lean\n",
+    )
+    .unwrap();
+    assert_eq!(
+        report(&nc(&["proof", "check", &exit, "--theorem", "early"], 0))["status"],
+        "proved"
+    );
+
+    let bad = dir.path("Bad.lean");
+    std::fs::write(
+        &bad,
+        "theorem holey : 1 = 1 := by sorry\n\
          axiom cheat : False\n\
          theorem bogus : 1 = 2 := cheat.elim\n\
          def notThm : Nat := 0\n",
     )
     .unwrap();
-    let check =
-        |theorem: &str, code| report(&nc(&["proof", "check", &file, "--theorem", theorem], code));
-    let good = check("good", 0);
-    assert_eq!(good["status"], "proved");
-    assert_eq!(good["proof"]["axioms"], serde_json::json!([]));
     for theorem in ["holey", "bogus", "notThm", "missing"] {
-        let r = check(theorem, 1);
+        let r = report(&nc(&["proof", "check", &bad, "--theorem", theorem], 1));
         assert_eq!(r["status"], "not-established", "{theorem}: {r}");
+        if matches!(theorem, "holey" | "bogus") {
+            assert_eq!(r["reason"], "audit-failed", "{theorem}: {r}");
+        }
     }
-    assert_eq!(check("holey", 1)["reason"], "audit-failed");
-    let inspected = report(&nc(&["proof", "inspect", &file, "--theorem", "bogus"], 0));
-    assert_eq!(inspected["standard_axioms_only"], false);
-    assert_eq!(
-        inspected["nonstandard_axioms"],
-        serde_json::json!(["cheat"])
+    // A file that does not compile is not established either.
+    let broken = dir.path("Broken.lean");
+    std::fs::write(&broken, "theorem t : 1 = 2 := rfl\n").unwrap();
+    let r = report(&nc(&["proof", "check", &broken, "--theorem", "t"], 1));
+    assert_eq!(r["reason"], "build-failed");
+    // `inspect` reports what the audit found, without a verdict.
+    let inspected = report(&nc(&["proof", "inspect", &bad, "--theorem", "bogus"], 0));
+    assert_eq!(inspected["status"], "inspected");
+    assert!(
+        inspected["audit"]["axioms"].to_string().contains("cheat"),
+        "{inspected}"
     );
-    // A file that could stop before the report is refused.
-    let exit = dir.path("E.lean");
-    std::fs::write(&exit, "theorem good : True := trivial\n#exit\n").unwrap();
-    let r = report(&nc(&["proof", "check", &exit, "--theorem", "good"], 1));
-    assert_eq!(r["reason"], "invalid-input");
 }
 
 /// A vacuous precondition is accepted, and said to be vacuous.
