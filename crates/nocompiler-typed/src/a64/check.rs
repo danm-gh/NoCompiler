@@ -2653,65 +2653,21 @@ fn structure(f: &Func, natural: bool) -> F<Structure> {
                 .collect(),
         });
     }
-    let mut preds: Vec<Vec<usize>> = vec![vec![]; n];
-    for (k, ss) in succ.iter().enumerate() {
-        for &j in ss {
-            preds[j].push(k);
-        }
-    }
-    // the points reachable from the entry
+    let graph = crate::cfg::ControlFlow::from_successors(succ);
+    let succ = graph.successors;
     let mut reach = vec![false; n];
-    let mut stack = vec![0usize];
-    while let Some(k) = stack.pop() {
-        if k < n && !reach[k] {
-            reach[k] = true;
-            stack.extend(succ[k].iter().copied());
-        }
+    for k in graph.reverse_postorder {
+        reach[k] = true;
     }
-    // dominators (iterative, over the reachable points)
-    let mut dom: Vec<Vec<bool>> = (0..n)
-        .map(|k| {
-            if k == 0 {
-                (0..n).map(|i| i == 0).collect()
-            } else {
-                reach.clone()
-            }
-        })
-        .collect();
-    loop {
-        let mut changed = false;
-        for k in 1..n {
-            if !reach[k] {
-                continue;
-            }
-            let mut d: Vec<bool> = vec![true; n];
-            for &p in preds[k].iter().filter(|p| reach[**p]) {
-                for i in 0..n {
-                    d[i] = d[i] && dom[p][i];
-                }
-            }
-            d[k] = true;
-            if d != dom[k] {
-                dom[k] = d;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    let mut back = Vec::new();
-    for k in (0..n).filter(|k| reach[*k]) {
-        for &j in &succ[k] {
-            if dom[k][j] {
-                if !is_inv(j) {
-                    return err(
-                        f.instrs[k].line,
-                        "a back edge goes to a point without a loop invariant ('inv')",
-                    );
-                }
-                back.push((k, j));
-            }
+    let mut back = graph.back_edges;
+    // Keep diagnostics and certificates in source order, with the ISA's successor order on ties.
+    back.sort_by_key(|&(source, _)| source);
+    for &(k, j) in &back {
+        if !is_inv(j) {
+            return err(
+                f.instrs[k].line,
+                "a back edge goes to a point without a loop invariant ('inv')",
+            );
         }
     }
     let is_back = |k: usize, j: usize| back.contains(&(k, j));
@@ -2743,19 +2699,10 @@ fn structure(f: &Func, natural: bool) -> F<Structure> {
             "the control flow is not reducible (a cycle without a back edge to a dominating point)",
         );
     }
-    // natural loops
-    let mut bodies: BTreeMap<usize, std::collections::BTreeSet<usize>> = BTreeMap::new();
-    for &(k, h) in &back {
-        let body = bodies.entry(h).or_insert_with(|| [h].into_iter().collect());
-        let mut stack = vec![k];
-        while let Some(x) = stack.pop() {
-            if body.insert(x) {
-                stack.extend(preds[x].iter().copied().filter(|p| reach[*p]));
-            }
-        }
-    }
-    let all: std::collections::BTreeSet<usize> = (0..n).filter(|k| reach[*k]).collect();
-    let mut order = tau_region(&all, None, &succ, &bodies, &back);
+    let bodies = crate::cfg::loop_bodies(&graph.predecessors, &back);
+    let all: BTreeSet<usize> = (0..n).filter(|k| reach[*k]).collect();
+    let back_set = back.iter().copied().collect();
+    let mut order = crate::cfg::tau_region(&all, None, &succ, &bodies, &back_set);
     order.extend((0..n).filter(|k| !reach[*k]));
     let mut pos = vec![0usize; n];
     for (i, k) in order.iter().enumerate() {
@@ -2792,74 +2739,6 @@ fn structure(f: &Func, natural: bool) -> F<Structure> {
             .map(|(h, b)| (h, b.into_iter().collect()))
             .collect(),
     })
-}
-
-/// The τ order of `region` (a loop body with head `head`, or the whole function): RISC-V's
-/// `tau_region` (inner loops collapsed to their head, topological order with the lowest address
-/// first among ready points, inner loops expanded in place).
-fn tau_region(
-    region: &std::collections::BTreeSet<usize>,
-    head: Option<usize>,
-    succ: &[Vec<usize>],
-    bodies: &BTreeMap<usize, std::collections::BTreeSet<usize>>,
-    back: &[(usize, usize)],
-) -> Vec<usize> {
-    let inner: Vec<(usize, &std::collections::BTreeSet<usize>)> = bodies
-        .iter()
-        .filter(|(h, b)| Some(**h) != head && b.is_subset(region) && region.contains(h))
-        .filter(|(h, b)| {
-            !bodies.iter().any(|(h2, b2)| {
-                *h2 != **h
-                    && Some(*h2) != head
-                    && b2.is_subset(region)
-                    && b.is_subset(b2)
-                    && b2.len() > b.len()
-            })
-        })
-        .map(|(h, b)| (*h, b))
-        .collect();
-    let rep = |x: usize| -> usize {
-        inner
-            .iter()
-            .find(|(_, b)| b.contains(&x))
-            .map(|(h, _)| *h)
-            .unwrap_or(x)
-    };
-    let nodes: std::collections::BTreeSet<usize> = region.iter().map(|x| rep(*x)).collect();
-    let mut indeg: BTreeMap<usize, usize> = nodes.iter().map(|x| (*x, 0)).collect();
-    let mut edges: BTreeMap<usize, std::collections::BTreeSet<usize>> = BTreeMap::new();
-    for &u in region {
-        for &t in &succ[u] {
-            if !region.contains(&t) || back.contains(&(u, t)) {
-                continue;
-            }
-            let (a, b) = (rep(u), rep(t));
-            if a != b && edges.entry(a).or_default().insert(b) {
-                *indeg.get_mut(&b).unwrap() += 1;
-            }
-        }
-    }
-    let mut ready: std::collections::BTreeSet<usize> = indeg
-        .iter()
-        .filter(|(_, d)| **d == 0)
-        .map(|(x, _)| *x)
-        .collect();
-    let mut out = Vec::new();
-    while let Some(&x) = ready.iter().next() {
-        ready.remove(&x);
-        match inner.iter().find(|(h, _)| *h == x) {
-            Some((h, b)) => out.extend(tau_region(b, Some(*h), succ, bodies, back)),
-            None => out.push(x),
-        }
-        for y in edges.get(&x).cloned().unwrap_or_default() {
-            let d = indeg.get_mut(&y).unwrap();
-            *d -= 1;
-            if *d == 0 {
-                ready.insert(y);
-            }
-        }
-    }
-    out
 }
 
 /// `svc` at `k` ends the process: x8 is set to exit (93) or exit_group (94) by a `mov` before it

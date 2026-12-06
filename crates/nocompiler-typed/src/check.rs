@@ -1189,7 +1189,7 @@ impl<'a> FnCheck<'a> {
         // the loop-nesting forest: inner loops collapsed to their head, the region sorted
         // topologically (address order among ready points), inner loops expanded in place.
         let reached: BTreeSet<usize> = rpo.iter().copied().collect();
-        let tau = self.tau_region(&reached, 0, &succ, &bodies);
+        let tau = crate::cfg::tau_region(&reached, Some(0), &succ, &bodies, &self.back);
         // check the τ conditions themselves (what the Lean checker will check)
         let mut pos = vec![usize::MAX; n];
         for (i, u) in tau.iter().enumerate() {
@@ -1227,73 +1227,6 @@ impl<'a> FnCheck<'a> {
         self.order = tau;
         self.loop_bodies = bodies.into_iter().collect();
         Ok(())
-    }
-
-    /// The τ order of `region` (a loop body with head `head`, or the whole function).
-    fn tau_region(
-        &self,
-        region: &BTreeSet<usize>,
-        head: usize,
-        succ: &[Vec<usize>],
-        bodies: &BTreeMap<usize, BTreeSet<usize>>,
-    ) -> Vec<usize> {
-        // the maximal loops strictly inside the region
-        let inner: Vec<(usize, &BTreeSet<usize>)> = bodies
-            .iter()
-            .filter(|(h, b)| **h != head && b.is_subset(region) && region.contains(h))
-            .filter(|(h, b)| {
-                !bodies.iter().any(|(h2, b2)| {
-                    *h2 != **h
-                        && *h2 != head
-                        && b2.is_subset(region)
-                        && b.is_subset(b2)
-                        && b2.len() > b.len()
-                })
-            })
-            .map(|(h, b)| (*h, b))
-            .collect();
-        let rep = |x: usize| -> usize {
-            inner
-                .iter()
-                .find(|(_, b)| b.contains(&x))
-                .map(|(h, _)| *h)
-                .unwrap_or(x)
-        };
-        let nodes: BTreeSet<usize> = region.iter().map(|x| rep(*x)).collect();
-        let mut indeg: BTreeMap<usize, usize> = nodes.iter().map(|x| (*x, 0)).collect();
-        let mut edges: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
-        for &u in region {
-            for &t in &succ[u] {
-                if !region.contains(&t) || self.back.contains(&(u, t)) {
-                    continue;
-                }
-                let (a, b) = (rep(u), rep(t));
-                if a != b && edges.entry(a).or_default().insert(b) {
-                    *indeg.get_mut(&b).unwrap() += 1;
-                }
-            }
-        }
-        let mut ready: BTreeSet<usize> = indeg
-            .iter()
-            .filter(|(_, d)| **d == 0)
-            .map(|(x, _)| *x)
-            .collect();
-        let mut out = Vec::new();
-        while let Some(&x) = ready.iter().next() {
-            ready.remove(&x);
-            match inner.iter().find(|(h, _)| *h == x) {
-                Some((h, b)) => out.extend(self.tau_region(b, *h, succ, bodies)),
-                None => out.push(x),
-            }
-            for y in edges.get(&x).cloned().unwrap_or_default() {
-                let d = indeg.get_mut(&y).unwrap();
-                *d -= 1;
-                if *d == 0 {
-                    ready.insert(y);
-                }
-            }
-        }
-        out
     }
 
     // ------------------------------------------------------------------ entry (T0)

@@ -35,22 +35,29 @@ pub struct ControlFlow {
 impl ControlFlow {
     pub fn new(function: &Func) -> Self {
         let n = function.instrs.len();
+        Self::from_successors(
+            (0..n)
+                .map(|i| {
+                    static_successors(&function.instrs[i].instr, i)
+                        .into_iter()
+                        .filter(|t| *t < n)
+                        .collect()
+                })
+                .collect(),
+        )
+    }
+
+    /// Analyse an already range-checked instruction-index graph.
+    pub(crate) fn from_successors(succ: Vec<Vec<usize>>) -> Self {
+        let n = succ.len();
         if n == 0 {
             return Self {
-                successors: vec![],
+                successors: succ,
                 predecessors: vec![],
                 reverse_postorder: vec![],
                 back_edges: vec![],
             };
         }
-        let succ: Vec<Vec<usize>> = (0..n)
-            .map(|i| {
-                static_successors(&function.instrs[i].instr, i)
-                    .into_iter()
-                    .filter(|t| *t < n)
-                    .collect()
-            })
-            .collect();
         // reverse postorder from the entry
         let mut post = Vec::new();
         let mut seen = vec![false; n];
@@ -155,4 +162,71 @@ pub fn loop_bodies<'a>(
         }
     }
     bodies
+}
+
+/// Order one region with each nested natural loop contiguous. Collapse inner loops,
+/// order the remaining nodes by lowest-address topological order, then expand the loops.
+pub(crate) fn tau_region(
+    region: &BTreeSet<usize>,
+    head: Option<usize>,
+    succ: &[Vec<usize>],
+    bodies: &BTreeMap<usize, BTreeSet<usize>>,
+    back: &BTreeSet<(usize, usize)>,
+) -> Vec<usize> {
+    let inner: Vec<(usize, &BTreeSet<usize>)> = bodies
+        .iter()
+        .filter(|(h, b)| Some(**h) != head && b.is_subset(region) && region.contains(h))
+        .filter(|(h, b)| {
+            !bodies.iter().any(|(h2, b2)| {
+                *h2 != **h
+                    && Some(*h2) != head
+                    && b2.is_subset(region)
+                    && b.is_subset(b2)
+                    && b2.len() > b.len()
+            })
+        })
+        .map(|(h, b)| (*h, b))
+        .collect();
+    let rep = |x: usize| -> usize {
+        inner
+            .iter()
+            .find(|(_, b)| b.contains(&x))
+            .map(|(h, _)| *h)
+            .unwrap_or(x)
+    };
+    let nodes: BTreeSet<usize> = region.iter().map(|x| rep(*x)).collect();
+    let mut indeg: BTreeMap<usize, usize> = nodes.iter().map(|x| (*x, 0)).collect();
+    let mut edges: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    for &u in region {
+        for &t in &succ[u] {
+            if !region.contains(&t) || back.contains(&(u, t)) {
+                continue;
+            }
+            let (a, b) = (rep(u), rep(t));
+            if a != b && edges.entry(a).or_default().insert(b) {
+                *indeg.get_mut(&b).unwrap() += 1;
+            }
+        }
+    }
+    let mut ready: BTreeSet<usize> = indeg
+        .iter()
+        .filter(|(_, d)| **d == 0)
+        .map(|(x, _)| *x)
+        .collect();
+    let mut out = Vec::new();
+    while let Some(&x) = ready.iter().next() {
+        ready.remove(&x);
+        match inner.iter().find(|(h, _)| *h == x) {
+            Some((h, b)) => out.extend(tau_region(b, Some(*h), succ, bodies, back)),
+            None => out.push(x),
+        }
+        for y in edges.get(&x).cloned().unwrap_or_default() {
+            let d = indeg.get_mut(&y).unwrap();
+            *d -= 1;
+            if *d == 0 {
+                ready.insert(y);
+            }
+        }
+    }
+    out
 }
