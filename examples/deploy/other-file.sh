@@ -10,8 +10,8 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 status=$("$bin/nocompiler" verify "$left" "$right" --keep "$work/v" 2>/dev/null | tail -1 |
     sed -n 's/.*"status":"\([^"]*\)".*/\1/p')
-if [[ "$status" != verified-l2 ]]; then
-    echo "setup: $left $right is $status, not verified-l2"
+if [[ "$status" != proved ]]; then
+    echo "setup: $left $right is $status, not proved"
     exit 0
 fi
 sed "s#/$from\"#/$to\"#" "$work/v/Deployed.lean" > "$work/swapped.lean"
