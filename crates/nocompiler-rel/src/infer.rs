@@ -50,18 +50,64 @@ impl Rng {
     }
 }
 
-/// Targets of backward branches and jumps inside the function (loop heads), and the block
-/// leaders of each loop body after its head.
+/// Targets of backward branches and jumps inside the function that close a cycle (loop heads),
+/// and the block leaders of each loop body after its head.
 pub fn loops(code: &Code) -> Vec<Vec<u64>> {
-    loop_points(code.lo, code.hi, |pc| match code.instr(pc) {
-        Some(Instr::Branch(_, _, _, imm)) | Some(Instr::Jal(_, imm)) => {
-            Some(pc.wrapping_add(imm.signed() as u64))
-        }
-        _ => None,
-    })
+    loop_points(
+        code.lo,
+        code.hi,
+        |pc| match code.instr(pc) {
+            Some(Instr::Branch(_, _, _, imm)) | Some(Instr::Jal(_, imm)) => {
+                Some(pc.wrapping_add(imm.signed() as u64))
+            }
+            _ => None,
+        },
+        // a plain jump and a return do not fall through; a call returns to the next instruction
+        |pc| match code.instr(pc) {
+            Some(Instr::Jal(rd, _)) | Some(Instr::Jalr(rd, _, _)) => rd.0 != 0,
+            _ => true,
+        },
+    )
 }
 
-pub(crate) fn loop_points(lo: u64, hi: u64, target: impl Fn(u64) -> Option<u64>) -> Vec<Vec<u64>> {
+/// `to` is reachable from `from` inside `[lo, hi)` by fall-through and branch edges.
+fn reaches(
+    lo: u64,
+    hi: u64,
+    from: u64,
+    to: u64,
+    target: &impl Fn(u64) -> Option<u64>,
+    falls: &impl Fn(u64) -> bool,
+) -> bool {
+    let contains = |p: u64| (lo..hi).contains(&p) && (p - lo) % 4 == 0;
+    let mut seen = std::collections::HashSet::new();
+    let mut todo = vec![from];
+    while let Some(p) = todo.pop() {
+        if p == to {
+            return true;
+        }
+        if !contains(p) || !seen.insert(p) {
+            continue;
+        }
+        if falls(p) {
+            todo.push(p + 4);
+        }
+        if let Some(t) = target(p) {
+            todo.push(t);
+        }
+    }
+    false
+}
+
+/// Loop heads (targets of backward edges that close a cycle: an acyclic backward branch is not a
+/// loop) and the block leaders of each loop body after its head. `falls pc`: the instruction at
+/// `pc` can continue at `pc + 4`.
+pub(crate) fn loop_points(
+    lo: u64,
+    hi: u64,
+    target: impl Fn(u64) -> Option<u64>,
+    falls: impl Fn(u64) -> bool,
+) -> Vec<Vec<u64>> {
     let mut targets = Vec::new();
     let mut leaders = Vec::new();
     let contains = |p| (lo..hi).contains(&p);
@@ -69,7 +115,7 @@ pub(crate) fn loop_points(lo: u64, hi: u64, target: impl Fn(u64) -> Option<u64>)
         if let Some(t) = target(pc) {
             leaders.push(t);
             leaders.push(pc + 4);
-            if t <= pc && contains(t) {
+            if t <= pc && contains(t) && reaches(lo, hi, t, pc, &target, &falls) {
                 targets.push((t, pc));
             }
         }

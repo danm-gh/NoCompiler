@@ -51,6 +51,23 @@ def loopHeads (c : Code) (D : Dom) : List Word :=
     | _ => none
   (hs.eraseDups.toArray.qsort (fun a b => a.toNat < b.toNat)).toList
 
+/-- `to` is reachable from `from` in `D` by fall-through and branch edges (an acyclic backward
+    branch closes no loop). -/
+def reachesIn (c : Code) (D : Dom) (target : Word → Option Word) (src dst : Word) : Bool :=
+  let falls := fun (pc : Word) => match c.instr pc with
+    | some (.jal rd _) | some (.jalr rd _ _) => rd.val != 0
+    | _ => true
+  let succs := fun (pc : Word) =>
+    (if falls pc then [pc + 4] else []) ++ (target pc).toList
+  let rec go : Nat → List Word → List Word → Bool
+    | 0, _, _ => false
+    | _ + 1, [], _ => false
+    | n + 1, p :: todo, seen =>
+      if p == dst then true
+      else if !D.mem p || seen.contains p then go n todo seen
+      else go n (succs p ++ todo) (p :: seen)
+  go (4 * (domPcs D).length + 4) [src] []
+
 /-- Each loop (by back edge, innermost-first order of heads): the block leaders from its head to
     its back edge, the candidate cut points (head first). -/
 def loopCands (c : Code) (D : Dom) : List (List Word) :=
@@ -63,7 +80,7 @@ def loopCands (c : Code) (D : Dom) : List (List Word) :=
     | some t => [t, pc + 4]
     | none => []).eraseDups
   let backs := pcs.filterMap fun pc => match target pc with
-    | some t => if t.toNat ≤ pc.toNat ∧ D.mem t then some (t, pc) else none
+    | some t => if t.toNat ≤ pc.toNat ∧ D.mem t ∧ reachesIn c D target t pc then some (t, pc) else none
     | none => none
   let heads := (backs.map (·.1)).eraseDups.toArray.qsort (fun a b => a.toNat < b.toNat) |>.toList
   heads.map fun h =>

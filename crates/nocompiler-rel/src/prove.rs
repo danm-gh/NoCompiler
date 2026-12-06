@@ -2235,7 +2235,7 @@ fn general(
             int0(p[2])?
         ));
     }
-    let mut pre = format!("[{}]", facts.join(", "));
+    let mut pre = format!("([{}] : List Tm)", facts.join(", "));
     let mut auto_pre = "[]".to_string();
     if typed {
         let caps = if o.no_cap {

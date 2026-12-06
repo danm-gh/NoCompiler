@@ -83,9 +83,17 @@ impl Cfg {
     }
 
     fn loops(&self) -> Vec<Vec<u64>> {
-        loop_points(self.entry, self.entry + 4 * self.insns.len() as u64, |pc| {
-            self.insns[((pc - self.entry) / 4) as usize].1
-        })
+        loop_points(
+            self.entry,
+            self.entry + 4 * self.insns.len() as u64,
+            |pc| self.insns[((pc - self.entry) / 4) as usize].1,
+            |pc| {
+                !matches!(
+                    self.insns[((pc - self.entry) / 4) as usize].0.flow,
+                    Flow::Branch(_) | Flow::Return
+                )
+            },
+        )
     }
 }
 
