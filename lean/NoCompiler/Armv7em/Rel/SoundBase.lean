@@ -221,9 +221,8 @@ theorem movt_val_eq (x : Word32) (imm16 : BitVec 16) :
 
 theorem aligned32_noWrap {a : Addr32} {n : Nat} (hn : n = 1 ∨ n = 2 ∨ n = 4)
     (hal : aligned32 a n) : a.toNat + n ≤ 2 ^ 32 := by
-  unfold aligned32 at hal
-  have hlt := a.isLt
-  rcases hn with rfl | rfl | rfl <;> omega
+  apply Shared.aligned_noWrap _ hal
+  rcases hn with rfl | rfl | rfl <;> decide
 
 theorem readLE_embedMem (m : Addr32 → Byte) :
     ∀ (w : Nat) (a : Addr32), a.toNat + w ≤ 2 ^ 32 →
