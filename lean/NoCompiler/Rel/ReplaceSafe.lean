@@ -230,6 +230,40 @@ theorem safe_of_reach (hloc : ∀ s t t', inD s → C s t' → U s t → C s t)
 theorem SafeS.next {s0 t : σ} (hs : SafeS U C inD s0) (hin : inD s0) (h : U s0 t) :
     SafeS U C inD t := fun u hr hu => hs u (.step hin h hr) hu
 
+/-- **Termination** (any machine): no infinite run from `s` inside `inD` (every run stepping
+    only from states in `inD` is finite). With `FaultFreeS` it is `Exec` (`exec_iff_safe_term`). -/
+inductive TermS (U : σ → σ → Prop) (inD : σ → Prop) : σ → Prop
+  | intro {s : σ} : (inD s → ∀ t, U s t → TermS U inD t) → TermS U inD s
+
+/-- Fault freedom is kept along a step. -/
+theorem FaultFreeS.next {s0 t : σ} (hs : FaultFreeS U inD s0) (hin : inD s0) (h : U s0 t) :
+    FaultFreeS U inD t := fun u hr hu => hs u (.step hin h hr) hu
+
+/-- **H-total split**: totality (`Exec`, nothing to show at the end) is fault freedom and
+    termination. -/
+theorem exec_iff_safe_term {s0 : σ} :
+    Core.Exec U inD (fun _ => True) s0 ↔ FaultFreeS U inD s0 ∧ TermS U inD s0 := by
+  constructor
+  · intro h
+    unfold Core.Exec at h
+    induction h with
+    | done hq =>
+      refine ⟨fun s hr hin => ?_, .intro fun hin => absurd hin hq.1⟩
+      cases hr with
+      | refl => exact absurd hin hq.1
+      | step hin' _ _ => exact absurd hin' hq.1
+    | @step s hin hex _ ih =>
+      refine ⟨fun x hr hx => ?_, .intro fun _ t ht => (ih t ht).2⟩
+      cases hr with
+      | refl => exact hex
+      | step _ hst rest => exact (ih _ hst).1 x rest hx
+  · rintro ⟨hs, ht⟩
+    induction ht with
+    | @intro s _ ih =>
+      by_cases hin : inD s
+      · exact .step hin (hs s (.refl _) hin) fun t h => ih hin t h (hs.next hin h)
+      · exact .done ⟨hin, trivial⟩
+
 end Gen
 
 /-- `MemSafe` is `SafeS` of `stepU` and `Ctx.step`, plus the handoff clause. -/
