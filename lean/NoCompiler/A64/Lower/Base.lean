@@ -1,4 +1,5 @@
 import NoCompiler.A64.Lower.MemoryValue
+import NoCompiler.A64.Lower.Value
 
 namespace NoCompiler.A64.Lower
 
@@ -16,6 +17,7 @@ inductive Slot where
 inductive Opaque where
   | running
   | pairPerm (write : Bool) (bytes : Nat)
+  | value (op : ValueOp)
 
 /-- Keep the native memory representation and the state fields outside the
 integer datapath in the auxiliary state. -/
@@ -57,6 +59,7 @@ def sem : OpSem 64 Slot Opaque Arm64.State where
       let a := xs.headD 0
       let b := a + BitVec.ofNat 64 n
       ([if physicalPerm s.mem wr a n && physicalPerm s.mem wr b n then 1 else 0], f, s)
+    | .value op, xs, f, s => ([op.eval xs], f, s)
 
 @[simp] theorem sem_running (xs : List Word) (f : Flags) (s : Arm64.State) :
     sem.opSem .running xs f s = ([if s.status = .Running then 1 else 0], f, s) := rfl

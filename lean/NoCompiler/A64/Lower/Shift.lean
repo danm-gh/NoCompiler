@@ -37,7 +37,7 @@ def shift (w : Arm64.RegWidth) (x : Exp) (kind : Arm64.ShiftType) (amount : Nat)
     | .W64 => ashr low k
   | .ROR => width w (.bin .or (lshr low k) (shl low (n - k)))
 
-private theorem shift32_lshr (x : BitVec 64) (k : Nat) :
+theorem shift32_lshr (x : BitVec 64) (k : Nat) :
     ((x.truncate 32).zeroExtend 64) >>> k = ((x.truncate 32) >>> k).zeroExtend 64 := by
   apply BitVec.eq_of_getLsbD_eq_iff.mpr
   intro i

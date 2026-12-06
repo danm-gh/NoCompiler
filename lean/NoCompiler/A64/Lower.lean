@@ -1,4 +1,4 @@
-import NoCompiler.A64.Lower.Arithmetic
+import NoCompiler.A64.Lower.Data
 import NoCompiler.A64.Lower.Logic
 import NoCompiler.A64.Lower.Pair
 
@@ -7,6 +7,19 @@ namespace NoCompiler.A64.Lower
 open Shared
 
 def body : Arm64.Instr → Option (List Op)
+  | .adr page rd off => some (adr page rd off)
+  | .addSubCarry w op rd rn rm => some (addSubCarry w op rd rn rm)
+  | .condSelect w op rd rn rm c => some (conditionalSelect w op rd rn rm c)
+  | .condCompareImm w sub rn imm nz c =>
+    some (conditionalCompare w sub rn (.lit (imm.zeroExtend 64)) nz c)
+  | .condCompareReg w sub rn rm nz c =>
+    some (conditionalCompare w sub rn (width w (read rm)) nz c)
+  | .extr w rd rn rm lsb => some (extract w rd rn rm lsb)
+  | .bitfield w op rd rn r s => some (value (.bitfield w op r s) rd [rd, rn])
+  | .dataProc1 w op rd rn => some (value (.unary w op) rd [rn])
+  | .dataProc2 w op rd rn rm => some (value (.binary w op) rd [rn, rm])
+  | .dataProc3 w op rd rn rm ra => some (multiplyAdd w op rd rn rm ra)
+  | .crc32 c sz rd rn rm => some (value (.crc c sz) rd [rn, rm])
   | .nop => some [.setPc nextPc]
   | .b off => some [.setPc (target off)]
   | .bl off => some (write Arm64.Reg.lr nextPc ++ [.setPc (target off)])
@@ -60,24 +73,36 @@ theorem body_run {i : Arm64.Instr} {ops : List Op} (h : body i = some ops) (s : 
     MOp.run sem ops (view s) = (.ok (view (A64.exec i s)), []) := by
   cases i <;> simp only [body, Option.some.injEq] at h <;> try contradiction
   all_goals subst ops
-  all_goals first
-    | exact run_blr ..
-    | exact run_moveWide ..
-    | exact run_addSubImm ..
-    | exact run_addSubShift ..
-    | exact run_addSubExt ..
-    | exact run_logicalImm ..
-    | exact run_logicalShift ..
-    | simp [MOp.run_append, run_write, run_pc, run_jumpIf, eval_testZero, eval_testBit,
-        A64.exec, Arm64.execInstWithSvc, seqR, nextPc, target, VExp.eval, BinOp.eval]
-      <;> rfl
+  case adr => exact run_adr ..
+  case addSubCarry => exact run_addSubCarry ..
+  case condSelect => exact run_conditionalSelect ..
+  case condCompareImm => exact run_conditionalCompareImm ..
+  case condCompareReg => exact run_conditionalCompareReg ..
+  case bitfield => exact run_bitfield ..
+  case extr => exact run_extract ..
+  case dataProc1 => exact run_dataProc1 ..
+  case dataProc2 => exact run_dataProc2 ..
+  case dataProc3 => exact run_multiplyAdd ..
+  case crc32 => exact run_crc ..
+  case blr => exact run_blr ..
+  case moveWide => exact run_moveWide ..
+  case addSubImm => exact run_addSubImm ..
+  case addSubShift => exact run_addSubShift ..
+  case addSubExt => exact run_addSubExt ..
+  case logicalImm => exact run_logicalImm ..
+  case logicalShift => exact run_logicalShift ..
+  all_goals
+    simp [MOp.run_append, run_write, run_pc, run_jumpIf, eval_testZero, eval_testBit,
+      A64.exec, Arm64.execInstWithSvc, seqR, nextPc, target, VExp.eval, BinOp.eval] <;> rfl
 
 private theorem body_status {i : Arm64.Instr} {ops : List Op} (h : body i = some ops)
     (s : Arm64.State) : (A64.exec i s).status = s.status := by
   cases i <;> simp only [body] at h <;> try contradiction
   all_goals simp only [A64.exec, Arm64.execInstWithSvc, Arm64.execMoveWide, Arm64.execAddSubImm,
     Arm64.execAddSubShift, Arm64.execAddSubExt,
-    Arm64.execLogicalImm, Arm64.execLogicalShift, Arm64.State.setPState, Arm64.State.writeReg,
+    Arm64.execLogicalImm, Arm64.execLogicalShift, Arm64.execCondCompare, Arm64.execCondSelect,
+    Arm64.execAddSubCarry, Arm64.execBitfield, Arm64.execDataProc1, Arm64.execDataProc2,
+    Arm64.execDataProc3, Arm64.State.writeReg32, Arm64.State.setPState, Arm64.State.writeReg,
     Arm64.State.writeReg64, Arm64.State.advancePC, Arm64.State.setPC]
   all_goals repeat' first | rfl | split
 

@@ -151,6 +151,31 @@ example : memory (.ldp .W32 false (.gpr 0) (.gpr 2) (.Offset .sp 0)) halfPair =
 example : memory (.stp .W32 (.gpr 0) (.gpr 2) (.Offset .sp 0)) halfPair =
     some (none, []) := by decide +kernel
 
+example : observe (.adr true (.gpr 0) 16) { entry with pc := 0x1234 } =
+    some (some (0x1238, 0x1010, 0x2000), []) := by decide +kernel
+
+example : arithmetic (.addSubCarry .W32 .ADDS (.gpr 0) (.gpr 0) .xzr)
+    { entry with regs := ⟨fun _ => 0x7fffffff⟩, pstate := { c := true } } =
+      some (0x80000000, { n := true, v := true }) := by decide +kernel
+
+example : arithmetic (.condCompareImm .W64 true (.gpr 0) 1 0b0110 .NE) entry =
+    some (0x100000000, { z := true, c := true }) := by decide +kernel
+
+example : observe (.condSelect .W32 .CSINC (.gpr 0) (.gpr 0) (.gpr 30) .NE) entry =
+    some (some (0x1004, 0x2001, 0x2000), []) := by decide +kernel
+
+example : observe (.dataProc1 .W64 .CLZ (.gpr 0) (.gpr 0)) entry =
+    some (some (0x1004, 31, 0x2000), []) := by decide +kernel
+
+example : observe (.dataProc2 .W64 .UDIV (.gpr 0) (.gpr 0) .xzr) entry =
+    some (some (0x1004, 0, 0x2000), []) := by decide +kernel
+
+example : observe (.dataProc3 .W64 .MADD (.gpr 0) (.gpr 30) (.gpr 30) (.gpr 0)) entry =
+    some (some (0x1004, 0x104000000, 0x2000), []) := by decide +kernel
+
+example : observe (.extr .W64 (.gpr 0) (.gpr 30) (.gpr 0) 40) entry =
+    some (some (0x1004, 0x2000000000, 0x2000), []) := by decide +kernel
+
 #print axioms Lower.isa
 #print axioms Lower.run_lower
 
