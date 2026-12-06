@@ -96,6 +96,21 @@ def nfLin (t : Tm) : Tm := (lin t).toTm
 /-- Sort two operands. -/
 def order (a b : Tm) : Tm × Tm := if Tm.cmp b a == .lt then (b, a) else (a, b)
 
+/-- The product of two atoms, its operands in order. -/
+def pmul (a b : Tm) : Tm := .rop .mul (order a b).1 (order a b).2
+
+namespace LinW
+
+/-- `k·a · y`: each summand of `y` times the atom `a` is a product atom. -/
+def mulT (k : Word) (a : Tm) (y : LinW) : LinW :=
+  ⟨0, y.ts.foldr (fun u acc => ins (k * u.1) (pmul a u.2) acc) (ins (k * y.c) a [])⟩
+
+/-- `x · y`, distributed: a polynomial of degree two whose monomials are product atoms. -/
+def mulL (x y : LinW) : LinW :=
+  (y.smul x.c).add (x.ts.foldr (fun t acc => (mulT t.1 t.2 y).add acc) (lit 0))
+
+end LinW
+
 /-- The negation of a condition. -/
 def nfNot : Tm → Tm
   | .blit b => .blit (!b)
@@ -269,6 +284,15 @@ def strip32F (n : Nat) (l : LinW) : LinW := stripWith (low32F n) l
 def low32 : Tm → LinW := low32F 2
 def strip32 (l : LinW) : LinW := strip32F 2 l
 
+/-- The operands of an `and` with a mask within the low word: the other operand only matters in
+    its low 32 bits, so its atoms' own 32-bit masks and extensions go (`((a & 0xffffffff) + b) &
+    0xffffffff` is `(a + b) & 0xffffffff`, the 32-bit pointer arithmetic of Thumb). -/
+def maskLow (a b : Tm) : Tm × Tm :=
+  match a, b with
+  | .lit m, y => if m &&& ~~~0xffffffff = 0 ∧ y.isW then (.lit m, (strip32 (lin y)).toTm) else (a, b)
+  | y, .lit m => if m &&& ~~~0xffffffff = 0 ∧ y.isW then ((strip32 (lin y)).toTm, .lit m) else (a, b)
+  | _, _ => (a, b)
+
 /-- Register-register operations. -/
 def nfRop (op : ROp) (a b : Tm) : Tm :=
   match a, b with
@@ -279,7 +303,10 @@ def nfRop (op : ROp) (a b : Tm) : Tm :=
     | .mul =>
       match a, b with
       | .lit _, _ | _, .lit _ => nfLin (.rop .mul a b)
-      | a, b => .rop .mul (order a b).1 (order a b).2
+      | a, b =>
+        -- a product of sums is the sum of the products (`(i + 1)·s` meets `i·s + s`), when small
+        if (lin a).ts.length * (lin b).ts.length ≤ 16 then (LinW.mulL (lin a) (lin b)).toTm
+        else pmul a b
     | .slt => .b2w (nfBr .blt a b)
     | .sltu => .b2w (nfBr .bltu a b)
     | .sll =>
@@ -299,7 +326,9 @@ def nfRop (op : ROp) (a b : Tm) : Tm :=
       match b with
       | .lit y => nfSh .srai a (y.toNat % 64)
       | b => .rop .sra a b
-    | .and => andOrd (order a b).1 (order a b).2
+    | .and =>
+      let p := maskLow a b
+      andOrd (order p.1 p.2).1 (order p.1 p.2).2
     | .or => orOrd (order a b).1 (order a b).2
     | .xor => xorOrd (order a b).1 (order a b).2
     -- min/max are conditionals, so they meet the branches that compute them

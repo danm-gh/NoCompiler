@@ -194,7 +194,7 @@ fn prove_cert(
         thms += &format!("\ndef cert : Cert := {main}\n\n");
         for k in 0..ents.len() {
             thms += &format!(
-                "theorem tab_{k} : (refuteQuery ref_{k}.1).check ref_{k}.2 = true := by decide +kernel\n"
+                "theorem tab_{k} : refCheck ref_{k}.1 ref_{k}.2 = true := by decide +kernel\n"
             );
         }
         let tab = if ents.is_empty() {
@@ -539,6 +539,15 @@ pub fn general(
         } else {
             let t = crate::relcert::parse_expr(p, &std::collections::BTreeMap::new())
                 .map_err(|e| format!("--pre {p}: {e}"))?;
+            given_pre.push(crate::relcert::lean(&t));
+        }
+    }
+    // the Lean proposer: the buffers' entry facts from sample runs (no wrap, no overlap with the
+    // stack zone or a written buffer), as the Rust proposers put in their certificates
+    if !rust && o.cert.is_none() {
+        for f in crate::a64_infer::buffer_pre(l, r, outs, zone) {
+            let t = crate::relcert::parse_expr(&f, &std::collections::BTreeMap::new())
+                .map_err(|e| format!("buffer fact {f}: {e}"))?;
             given_pre.push(crate::relcert::lean(&t));
         }
     }

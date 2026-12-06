@@ -154,7 +154,7 @@ theorem loadField_sound {f : Fn} {E : Env32} {S : Ty} {ι : Val}
   simp only [Bool.and_eq_true, beq_iff_eq] at hgp
   obtain ⟨⟨hgc, hgo⟩, hgb⟩ := hgp
   obtain ⟨b0, bc0, hb0, hk0, _, hea⟩ := fieldAddr?_spec hfa
-  obtain ⟨b, bc, hb, hk, ho, hf⟩ := h.fld g hgm
+  obtain ⟨b, bc, hb, hk, _, ho, hf⟩ := h.fld g hgm
   rw [hgc, hb0] at hb; cases hb; rw [hk0] at hk; injection hk with hk; subst hk
   have hoff : ((g.off.toNat : Nat) : Int) = g.off := Int.toNat_of_nonneg ho
   have haddr : a = BitVec.ofInt 32 (bc0.base.eval ι + g.off) := by
@@ -952,6 +952,28 @@ theorem sound {f : Fn} {E : Env32} {D : Dom32} {entryVal : Val}
         cases hwrite : writeUnknowns f q.reserve q.ty ds <;> simp [transfer, step, stepLocal, hactive, hwrite] at hc
         subst q'
         let outputs := Lower.wideMultiplyWords signed accumulate (srcs.map m.reg)
+        have ht := writeUnknowns_sound sf outputs
+          (q := q) (entryVal := entryVal)
+          ⟨by simpa [MState.setReg, hactive] using hpc, hn, hsMax, ι, h, hs, hl⟩ hwrite
+        have ⟨haux, hflags⟩ := setRegsAuxFlags m ds outputs
+        refine ⟨m.setRegs ds outputs, [], ?_, by simpa [hactive] using ht, by simp⟩
+        change (Out.ok { m.setRegs ds outputs with flags := m.flags, aux := m.aux }, []) = _
+        rw [← haux, ← hflags]
+      case wideHalfMultiply nTop mTop =>
+        cases hwrite : writeUnknowns f q.reserve q.ty ds <;> simp [transfer, step, stepLocal, hactive, hwrite] at hc
+        subst q'
+        let outputs := Lower.wideHalfMultiplyWords nTop mTop (srcs.map m.reg)
+        have ht := writeUnknowns_sound sf outputs
+          (q := q) (entryVal := entryVal)
+          ⟨by simpa [MState.setReg, hactive] using hpc, hn, hsMax, ι, h, hs, hl⟩ hwrite
+        have ⟨haux, hflags⟩ := setRegsAuxFlags m ds outputs
+        refine ⟨m.setRegs ds outputs, [], ?_, by simpa [hactive] using ht, by simp⟩
+        change (Out.ok { m.setRegs ds outputs with flags := m.flags, aux := m.aux }, []) = _
+        rw [← haux, ← hflags]
+      case wideDualMultiply swap =>
+        cases hwrite : writeUnknowns f q.reserve q.ty ds <;> simp [transfer, step, stepLocal, hactive, hwrite] at hc
+        subst q'
+        let outputs := Lower.wideDualMultiplyWords swap (srcs.map m.reg)
         have ht := writeUnknowns_sound sf outputs
           (q := q) (entryVal := entryVal)
           ⟨by simpa [MState.setReg, hactive] using hpc, hn, hsMax, ι, h, hs, hl⟩ hwrite

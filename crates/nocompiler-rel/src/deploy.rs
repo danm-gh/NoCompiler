@@ -57,6 +57,10 @@ fn has_thumb_dsp(halfwords: &[u16], lo: usize, hi: usize) -> bool {
                 if (0xFB10..=0xFB4F).contains(&hw) {
                     return true;
                 }
+                // SMLALBB/BT/TB/TT, SMLALD{X} (0xFBC0..0xFBCF, hw2[7:6] == 0b10)
+                if (0xFBC0..=0xFBCF).contains(&hw) && (hw2 & 0x00C0) == 0x0080 {
+                    return true;
+                }
             }
             i += 2;
         } else {
@@ -325,6 +329,12 @@ fn read_side(spec: &str, path: &str) -> Result<Side, String> {
     }
     if e.machine != EM_RISCV && e.machine != EM_AARCH64 {
         return Err(format!("{path}: not an RV64 or AArch64 ELF"));
+    }
+    // the RV64 step decodes 32-bit words only: compressed code would be read as other instructions
+    if e.machine == EM_RISCV && e.flags & nocompiler_rv::EF_RISCV_RVC != 0 {
+        return Err(format!(
+            "{path}: built with the C extension (e_flags RVC); the RV64 relational step has no compressed instructions"
+        ));
     }
     let text = e
         .sections
