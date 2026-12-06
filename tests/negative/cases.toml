@@ -454,3 +454,17 @@ label = "semantic-negative"
 plan = "§4 binding: an old proof on a changed ELF"
 what = "code-image binding (RV64, AArch64 PIE, Thumb-2, RV64C, Linux model) rejects a changed word, the other binary, shifted code, misaligned and odd bases, swapped Thumb halfwords, a halfword past the segment, a slice word not in the image"
 lean = "RelTests.CodeBinding"
+
+[[case]]
+id = "lean-coupled-handoffs"
+label = "semantic-negative"
+plan = "P0-8 Coupled (L4): inputs that are not coupled"
+what = "Linux.Coupled rejects another argv, other AT_RANDOM bytes, another sp, an AT_PAGESZ value that differs; the AT_ENTRY value word of the two initial memories really differs"
+lean = "RelTests.Coupled"
+
+[[case]]
+id = "lean-coupled-handoffs-a64"
+label = "semantic-negative"
+plan = "P0-8 Coupled (L4): inputs that are not coupled"
+what = "Linux.CoupledA64 rejects a different machine state; the AT_ENTRY value word and the code page's permission of the two initial AArch64 memories really differ"
+lean = "RelTests.CoupledA64"
