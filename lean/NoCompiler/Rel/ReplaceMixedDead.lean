@@ -348,6 +348,21 @@ def RegionEqV (cL cR : Code) (D : Dom) (e : Word)
         ∃ r', Core.Run (stepOf cR) (inDom D) r r' ∧
           MAgree V (fun _ => true) Z (RV64.Lower.view l') (RV64.Lower.view r')
 
+/-- The registers `rs` (and `x0`): an observed register set given by a list. -/
+def obsOf (rs : List NoCompiler.Reg) : RV64MixedLower.Reg → Bool
+  | none => true
+  | some x => x == 0 || rs.contains x
+
+theorem outsV_eq (X : Cert) : outsV X = obsOf X.outs := by
+  funext r; cases r <;> rfl
+
+/-- No `ecall` in a bound candidate's region (from the binding). -/
+theorem noEcall_bindB {img : Image} {cR : Code} (hb : bindB img cR = true) (D : Dom) :
+    ∀ u, inDom D u → cR.instr u.pc ≠ some .ecall := by
+  intro u _ hi
+  obtain ⟨_, _, _, h⟩ := bind_sound hb hi
+  exact h rfl
+
 /-- **A typed region's checks give its region equivalence**, observing the certificate's
     registers. -/
 theorem regionEqV_typed {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} (T : Typed.TokEnv)
