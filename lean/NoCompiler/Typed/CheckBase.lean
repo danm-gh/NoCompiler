@@ -1,5 +1,6 @@
 import NoCompiler.Typed.Sem
 import NoCompiler.Generic.Typed
+import NoCompiler.Generic.TypedMemory
 import NoCompiler.Typed.Search
 
 /-
@@ -152,8 +153,9 @@ inductive CertMode where
     frame depth and tokens come with frames and calls.) -/
 structure STy extends Generic.Typed.Ty Reg where
   caps : List HCap := []
-  /-- Φ: the saved words in the frame's slots, by offset from the lowered `sp`. -/
-  slots : List (Nat × IExpr) := []
+  /-- Φ: the saved words in the frame's slots, by offset from the lowered `sp` (the shared
+      `Slots` with natural offsets; RV64's own invalidation, not the entry-relative `Slots.after`). -/
+  slots : Generic.Typed.Slots Nat := []
   /-- How far `sp` is below its entry value: 0 or the frame size (S3). -/
   depth : Nat := 0
   /-- Certificates for this point's entailments (a hint; the types derived from it keep it). -/
