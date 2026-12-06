@@ -200,6 +200,22 @@ private def suppressedMove : NoCompiler.Rel.Res :=
 example : resultReg Reg4.r0 suppressedMove = some 0 := by decide +kernel
 example : resultFlag slotZ suppressedMove = some false := by decide +kernel
 
+
+private def carryAdd : NoCompiler.Rel.Res :=
+  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1004 0
+    (.addImm Reg4.r0 Reg4.r1 1 true false 4)
+    (NoCompiler.Rel.Gen.set operands 1 (.lit 0xffffffff))
+
+private def compareSeven (imm : Word32) : NoCompiler.Rel.Res :=
+  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1002 0 (.cmpImm Reg4.r1 imm 2) operands
+
+example : resultReg Reg4.r0 carryAdd = some 0 := by decide +kernel
+example : resultFlag slotC carryAdd = some true := by decide +kernel
+example : resultFlag slotZ carryAdd = some true := by decide +kernel
+example : resultFlag slotZ (compareSeven 7) = some true := by decide +kernel
+example : resultFlag slotC (compareSeven 8) = some false := by decide +kernel
+example : resultFlag slotN (compareSeven 8) = some true := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 

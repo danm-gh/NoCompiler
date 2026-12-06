@@ -1232,6 +1232,27 @@ private theorem flowStep_sound {prof : Profile} {ρ : Env}
     simp only [Shared.MOp.step, Shared.FlagExp.eval, Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
     obtain ⟨rfl, _⟩ := hrun
     exact ⟨rep_nzcFlags32 hq (flowWord_sound hq hs hterm) (flowCarry_sound hq hs carry), rfl⟩
+  · rename_i x y
+    obtain ⟨a, ha, habs⟩ := Option.bind_eq_some_iff.mp habs
+    obtain ⟨b, hb, heq⟩ := Option.map_eq_some_iff.mp habs
+    subst q'
+    simp only [Shared.MOp.step, Shared.FlagExp.eval, Shared.CExp.eval, Bool.not_true,
+      Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
+    obtain ⟨rfl, _⟩ := hrun
+    refine ⟨?_, rfl⟩
+    have h := rep_addFlags32 hq (flowWord_sound hq hs ha) (flowWord_sound hq hs hb)
+    simpa only [Lower.addWithCarry_flags, Lower.unview, State.setNZCV] using h
+  · rename_i x y
+    obtain ⟨a, ha, habs⟩ := Option.bind_eq_some_iff.mp habs
+    obtain ⟨b, hb, heq⟩ := Option.map_eq_some_iff.mp habs
+    subst q'
+    simp only [Shared.MOp.step, Shared.FlagExp.eval, Shared.CExp.eval, Prod.mk.injEq,
+      Shared.Out.ok.injEq] at hrun
+    obtain ⟨rfl, _⟩ := hrun
+    refine ⟨?_, rfl⟩
+    have h := rep_subFlags32 hq (flowWord_sound hq hs ha) (flowWord_sound hq hs hb)
+    simpa only [Shared.VExp.eval, BitVec.not_not, Lower.addWithCarry_flags, Lower.unview,
+      State.setNZCV] using h
   · rename_i it
     simp only [Option.some.injEq] at habs
     subst q'
@@ -1537,6 +1558,8 @@ theorem sym_sound (prof : Profile) : Rel.Gen.Sym (mach prof) (isa prof) where
             · exact takenViaLowering_sound hld hrep hinF hex false 5
             · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
               simpa [hinF, Cov] using hcov
+          · exact fullViaLowering_sound hld hrep hex
+          · exact fullViaLowering_sound hld hrep hex
           · exact fullViaLowering_sound hld hrep hex
           · split
             · exact takenViaLowering_sound hld hrep hinF hex false 8

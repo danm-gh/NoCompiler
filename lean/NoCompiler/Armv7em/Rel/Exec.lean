@@ -568,6 +568,10 @@ def flowStep (ld : LdOp → Tm → Tm → Tm) (σ : Side) (scratch : Option Tm) 
     | some _ => some σ
   | .setFlags (.nzc e carry) =>
     (flowWord σ scratch e).map fun t => nzcFlags32 σ t (flowCarry σ scratch carry)
+  | .setFlags (.awc x y (.not .tt)) =>
+    (flowWord σ scratch x).bind fun a => (flowWord σ scratch y).map fun b => addFlags32 σ a b
+  | .setFlags (.awc x y .tt) =>
+    (flowWord σ scratch x).bind fun a => (flowWord σ scratch (.not y)).map fun b => subFlags32 σ a b
   | .opaque (.setIT bits) [] [] => some (setIT σ bits)
   | .opaque .advanceIT [] [] =>
     let it := itOf σ
@@ -625,7 +629,7 @@ def takenViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
 def plainDst : Instr → Option Reg4
   | .movImm rd _ _ _ _ _ | .movReg rd _ _ _ | .movt rd _
   | .mvnImm rd _ _ _ => some rd
-  | .addImm rd _ _ false _ _ | .subImm rd _ _ false _ _ | .rsbImm rd _ _ false _ _ => some rd
+  | .addImm rd _ _ _ _ _ | .subImm rd _ _ _ _ _ | .rsbImm rd _ _ _ _ _ => some rd
   | .mul rd _ _ _ _ _ | .mla rd _ _ _ | .mls rd _ _ _ => some rd
   | _ => none
 
@@ -684,7 +688,7 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
     if rt != Reg4.pc && plainAddress rn mode then
       takenViaLowering prof ld (.str mw rt rn mode width) false 5 σ
     else stepExec ld p false nextPc it (.str mw rt rn mode width) σ
-  | .tstImm .. => fullViaLowering prof ld i σ
+  | .tstImm .. | .cmpImm .. | .cmnImm .. => fullViaLowering prof ld i σ
   | i =>
     if plainData i then takenViaLowering prof ld i false 8 σ
     else stepExec ld p false nextPc it i σ
@@ -692,7 +696,7 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
 /-- Bodies already using shared term transfer can keep their lowered IT split. -/
 def itLowered (i : Instr) : Bool :=
   match i with
-  | .nop .. | .adr .. | .tstImm .. => true
+  | .nop .. | .adr .. | .tstImm .. | .cmpImm .. | .cmnImm .. => true
   | _ => plainData i
 
 /-- Full ARMv7E-M symbolic step: mixed-width fetch/decode, profile check, IT placement check,
