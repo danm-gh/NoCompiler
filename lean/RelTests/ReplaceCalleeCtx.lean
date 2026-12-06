@@ -41,7 +41,7 @@ def hs : List Typed.Fn := [Left.fn_h]
 
 theorem ctx_ok : ctxOkT C (fun _ => true) rets cL cR = true := by decide +kernel
 
-theorem main_ok : mainOk C cL cR rs hs Left.fn_main rets = true := by decide +kernel
+theorem main_ok : mainOk C cL cR rs hs 16 0 Left.fn_main rets = true := by decide +kernel
 
 theorem hout : ∀ q, ¬ C.domL.mem q → AgreeRV64.sub (C.agr q) (fun _ => true) = true ∧ C.ra q = none := by
   intro q hq
@@ -66,7 +66,7 @@ theorem replace_call3 {T : Typed.TokEnv} {a : Typed.Val × Typed.TokFp} {s0 : St
     (he : Entry C.domL Left.fn_main.entry s0) (hR0 : ¬ C.domR.mem (s0.reg 1))
     (hpre : (Left.fn_main.sig.spec T).pre a s0) :
     Core.TotalRefine (stepOf cL) (stepOf cR) (inDom C.domL) (inDom C.domR)
-      (InvT C (JT C cL rs hs Left.fn_main T a s0)) s0 s0 :=
+      (InvT C (deadZ 16 0 s0) (JT C cL rs hs 16 Left.fn_main T a s0)) s0 s0 :=
   wholeRefine ctx_ok hout main_ok tables det_R he hR0 hpre
 
 /-! Negatives (cases.toml `lean-replace-callee`). -/
@@ -76,6 +76,6 @@ example : sameFits C cL ⟨F.codeR.base, F.codeR.words.set! 16 0x40a50433⟩ Lef
   decide +kernel
 
 /-- `h` left out of `hs`: `main`'s call of `h` is to no checked callee. -/
-example : mainOk C cL cR rs [] Left.fn_main rets = false := by decide +kernel
+example : mainOk C cL cR rs [] 16 0 Left.fn_main rets = false := by decide +kernel
 
 end RelTests.ReplaceCalleeCtx
