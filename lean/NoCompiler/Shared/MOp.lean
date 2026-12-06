@@ -64,6 +64,7 @@ inductive VExp (w : Nat) (R : Type) where
   | sext (bits : Nat) (a : VExp w R)
   /-- `1` if the flag is set, else `0` (carry-in, `cset`). -/
   | flag (f : FlagBit)
+  deriving DecidableEq
 
 /-- Conditions. -/
 inductive CExp (w : Nat) (R : Type) where
@@ -75,6 +76,7 @@ inductive CExp (w : Nat) (R : Type) where
   | not (c : CExp w R)
   | and (c d : CExp w R)
   | or (c d : CExp w R)
+  deriving DecidableEq
 
 /-- How an instruction sets the flags. -/
 inductive FlagExp (w : Nat) (R : Type) where
