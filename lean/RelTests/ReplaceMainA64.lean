@@ -146,7 +146,7 @@ private theorem regionSegment (b : Bool) (T : Typed.TokEnv) {l r u : Arm64.State
     exact ag
   have knows := (inv.2.2 (show live (L.view l).aux = true from decide_eq_true running)).2
       (by rw [pc_eq, entry]; decide +kernel)
-  have link : A64.xr l 30 = 0x210128 := knows (.gpr 30, 0x210128) (by rw [pc_eq, entry]; decide +kernel)
+  have link : A64.xr l 30 = 0x210128 := knows.1 (.gpr 30, 0x210128) (by rw [pc_eq, entry]; decide +kernel)
   have rlink : A64.xr r 30 = 0x210128 := (full.reg (.gpr 30) rfl).symm.trans link
   have rstack : G r := by
     change aligned r.sp 16
@@ -196,8 +196,10 @@ private theorem regionSegment (b : Bool) (T : Typed.TokEnv) {l r u : Arm64.State
     refine ⟨?_, fun _ => ?_⟩
     · rw [pc_eq, outPC]; decide +kernel
     · rw [pc_eq, outPC]
-      intro item h
-      simp [C] at h
+      constructor
+      · intro item h
+        simp [C] at h
+      · simp [C, KIn]
 
 private theorem rowsFrame (b : Bool) :
     covered.all (fun p => (rowInstruction (code b) p).any frameInstr) = true := by
@@ -258,7 +260,7 @@ private theorem handStep (b : Bool) {l r u : Arm64.State}
   have covR : C.cov r.pc = true := by rw [rpc, ← lpc]; exact cov
   have hv := (inv.2.2 (show live (L.view l).aux = true from decide_eq_true insideL.2)).2
     (show C.domL (Ctx.pcOf L l) = true from decide_eq_true insideL.1)
-  have numL : A64.xr l 8 = 93 := hv (.gpr 8, 93) (by rw [pc_eq, lpc]; exact List.mem_cons_self)
+  have numL : A64.xr l 8 = 93 := hv.1 (.gpr 8, 93) (by rw [pc_eq, lpc]; exact List.mem_cons_self)
   have numR : A64.xr r 8 = 93 := (ag.reg (.gpr 8) (by rw [pc_eq,lpc]; decide +kernel)).symm.trans numL
   have aux : (A64.Lower.view l).aux = (A64.Lower.view r).aux := ag.aux
   have statuses := congrArg (fun a : Arm64.State => a.status) aux
@@ -339,8 +341,10 @@ theorem initialInv {l r : Arm64.State} (entry : A64.Entry D 0x210120 l) (h : Mai
   intro _
   rw [pc_eq, entry.pc]
   refine ⟨by decide +kernel, fun _ => ?_⟩
-  intro pair member
-  simp [C] at member
+  constructor
+  · intro pair member
+    simp [C] at member
+  · simp [C, KIn]
 
 def mainArgs : Typed.Val × Typed.TokFp := (fun _ => 0, fun _ => [])
 
