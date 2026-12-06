@@ -171,6 +171,7 @@ theorem Holds.setPc_it {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
     (hnoPc : ∀ p ∈ S.regs, p.1 ≠ Reg4.pc)
     (h : Holds f E S s ι) (pc' : Addr32) (it' : BitVec 8) :
     Holds f E { S with it := it' } { s with pc := pc', itState := it' } ι where
+  fld := h.fld
   live := h.live
   it := rfl
   prot := h.prot
@@ -189,6 +190,7 @@ theorem Holds.setPc_it {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
 theorem Holds.withFacts {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
     (h : Holds f E S s ι) {ps : List Constr} (hps : ∀ p ∈ ps, p.holds ι) :
     Holds f E (S.addFacts ps) s ι where
+  fld := h.fld
   live := h.live
   it := h.it
   prot := h.prot
@@ -206,6 +208,7 @@ theorem Holds.setReg_expr {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
     {rd : Reg4} {v : Word32} {e : IExpr}
     (hrd : rd ≠ Reg4.pc) (h : Holds f E S s ι) (hv : HasInt32 ι v e) :
     Holds f E (S.setReg rd e) (s.setReg rd v) ι where
+  fld := by unfold State.setReg; split <;> exact h.fld
   live := by simp [State.setReg, hrd, h.live]
   it := by simp [State.setReg, Ty.setReg, hrd, h.it]
   prot := h.prot
@@ -266,33 +269,33 @@ theorem Constr.var_le_maxVar (p : Constr) {v : Var} (hv : v ∈ p.vars) : v ≤ 
     · exact Nat.le_trans (ihb h2) (Nat.le_max_right ..)
   | not a iha => exact iha hv
 
+private theorem le_max_l' {a b c : Nat} (h : a ≤ b) : a ≤ max b c := Nat.le_trans h (Nat.le_max_left ..)
+private theorem le_max_r' {a b c : Nat} (h : a ≤ c) : a ≤ max b c := Nat.le_trans h (Nat.le_max_right ..)
+
 theorem Ty.maxVar_bound (S : Ty) :
     (∀ p ∈ S.regs, ∀ v ∈ p.2.vars, v ≤ S.maxVar) ∧
     (∀ p ∈ S.facts, ∀ v ∈ p.vars, v ≤ S.maxVar) ∧
     (∀ fl, S.flags = some fl → (∀ v ∈ fl.a.vars, v ≤ S.maxVar) ∧ (∀ v ∈ fl.b.vars, v ≤ S.maxVar)) ∧
-    (∀ p ∈ S.slots4, ∀ v ∈ p.2.vars, v ≤ S.maxVar) := by
+    (∀ p ∈ S.slots4, ∀ v ∈ p.2.vars, v ≤ S.maxVar) ∧
+    (∀ g ∈ S.fld, ∀ v ∈ g.val.vars, v ≤ S.maxVar) := by
   unfold Ty.maxVar
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · intro p hp v hv
-    exact Nat.le_trans (IExpr.var_le_maxVar p.2 hv)
-      (Nat.le_trans (foldr_max_ge (fun q : Reg4 × IExpr => q.2.maxVar) S.regs p hp) (Nat.le_max_left ..))
+    exact le_max_l' (Nat.le_trans (IExpr.var_le_maxVar p.2 hv)
+      (foldr_max_ge (fun q : Reg4 × IExpr => q.2.maxVar) S.regs p hp))
   · intro p hp v hv
-    exact Nat.le_trans (Constr.var_le_maxVar p hv)
-      (Nat.le_trans (foldr_max_ge Constr.maxVar S.facts p hp)
-        (Nat.le_trans (Nat.le_max_left ..) (Nat.le_max_right ..)))
+    exact le_max_r' (le_max_l' (Nat.le_trans (Constr.var_le_maxVar p hv)
+      (foldr_max_ge Constr.maxVar S.facts p hp)))
   · intro fl hfl
     simp only [hfl, Ty.flagsMaxVar]
-    refine ⟨fun v hv => ?_, fun v hv => ?_⟩
-    · exact Nat.le_trans (IExpr.var_le_maxVar fl.a hv)
-        (Nat.le_trans (Nat.le_max_left ..) (Nat.le_trans (Nat.le_max_left ..)
-          (Nat.le_trans (Nat.le_max_right ..) (Nat.le_max_right ..))))
-    · exact Nat.le_trans (IExpr.var_le_maxVar fl.b hv)
-        (Nat.le_trans (Nat.le_max_right ..) (Nat.le_trans (Nat.le_max_left ..)
-          (Nat.le_trans (Nat.le_max_right ..) (Nat.le_max_right ..))))
+    exact ⟨fun v hv => le_max_r' (le_max_r' (le_max_l' (le_max_l' (IExpr.var_le_maxVar fl.a hv)))),
+      fun v hv => le_max_r' (le_max_r' (le_max_l' (le_max_r' (IExpr.var_le_maxVar fl.b hv))))⟩
   · intro p hp v hv
-    exact Nat.le_trans (IExpr.var_le_maxVar p.2 hv)
-      (Nat.le_trans (foldr_max_ge (fun q : Int × IExpr => q.2.maxVar) S.slots4 p hp)
-        (Nat.le_trans (Nat.le_max_right ..) (Nat.le_trans (Nat.le_max_right ..) (Nat.le_max_right ..))))
+    exact le_max_r' (le_max_r' (le_max_r' (le_max_l' (Nat.le_trans (IExpr.var_le_maxVar p.2 hv)
+      (foldr_max_ge (fun q : Int × IExpr => q.2.maxVar) S.slots4 p hp)))))
+  · intro g hg v hv
+    exact le_max_r' (le_max_r' (le_max_r' (le_max_r' (Nat.le_trans (IExpr.var_le_maxVar g.val hv)
+      (foldr_max_ge (fun q : FieldFact => q.val.maxVar) S.fld g hg)))))
 
 theorem Holds.reval {f : Fn} {E : Env32} {S : Ty} {s : State} {ι ι' : Val}
     (sf : StructFacts f) (h : Holds f E S s ι)
@@ -303,7 +306,7 @@ theorem Holds.reval {f : Fn} {E : Env32} {S : Ty} {s : State} {ι ι' : Val}
     hlow x (Nat.lt_of_lt_of_le (Nat.lt_succ_of_le hx) (Nat.le_max_right ..))
   have hgeF : ∀ x, x < f.fresh → ι' x = ι x := fun x hx =>
     hlow x (Nat.lt_of_lt_of_le hx (Nat.le_max_left ..))
-  refine ⟨h.live, h.it, ?_, ?_, ?_, ?_, ?_, h.frame⟩
+  refine ⟨h.live, h.it, ?_, ?_, ?_, ?_, ?_, h.frame, ?_⟩
   · intro x hx
     have hlt : x < f.fresh := by
       unfold Fn.protectedVars at hx
@@ -326,8 +329,13 @@ theorem Holds.reval {f : Fn} {E : Env32} {S : Ty} {s : State} {ι ι' : Val}
       by unfold HasInt32 at hvb ⊢; rwa [eb], hN, hZ, hC, hV⟩
   · intro p hp
     obtain ⟨h1, h2, h3, h4⟩ := h.slots4 p hp
-    have heq := IExpr.eval_congr_vars p.2 (fun v hv => hge1 v (hmv.2.2.2 p hp v hv))
+    have heq := IExpr.eval_congr_vars p.2 (fun v hv => hge1 v (hmv.2.2.2.1 p hp v hv))
     exact ⟨h1, h2, h3, by unfold HasInt32 at h4 ⊢; rwa [heq]⟩
+  · intro g hg
+    refine FieldOk.transfer (g := g) (fun b hb x hx => hgeF x (sf.paramsFresh x (sf.sigF.borrowVars b hb x hx)))
+      rfl rfl rfl ?_ (h.fld g hg)
+    have heq := IExpr.eval_congr_vars g.val (fun v hv => hge1 v (hmv.2.2.2.2 g hg v hv))
+    split <;> rw [heq]
 
 theorem Holds.writeFresh_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
     (sf : StructFacts f) {rd : Reg4} {v : Word32} {x b : Nat}
@@ -379,12 +387,318 @@ theorem writeLE_other_of_ne (m : Addr32 → Byte) (a : Addr32) (v w : Nat) (x : 
     have hx := x.isLt; have ha := a.isLt
     omega)
 
+/-! ## Field facts across memory writes -/
+
+theorem Holds.params_eq {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
+    (sf : StructFacts f) (h : Holds f E S s ι) : ∀ x ∈ f.sig.params, ι x = E.ιp x := fun x hx => by
+  rw [h.prot x (List.mem_append_left _ hx)]
+  exact entryVal_param (fun v hv => (sf.regVarDisj v hv).1) E.ιp E.s0 hx
+
+/-- An entry borrow's range at the current valuation, and its footprint by numbers. -/
+theorem borrow_range {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
+    (sf : StructFacts f) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0) (h : Holds f E S s ι)
+    {b : Borrow} {bc : BytesCap} (hbm : b ∈ f.sig.borrow) (hk : b.cap.kind = .bytes bc) :
+    b.cap.guard = .tt ∧ 0 ≤ bc.base.eval ι ∧ 0 ≤ bc.len.eval ι ∧
+    bc.base.eval ι + bc.len.eval ι ≤ 2 ^ 32 ∧
+    ∀ x : Addr32, Shared.CapW.fp E.ιp E.F b.cap x ↔
+      bc.base.eval ι ≤ x.toNat ∧ (x.toNat : Int) < bc.base.eval ι + bc.len.eval ι := by
+  obtain ⟨bc', hk', _, hbg⟩ := sf.sigF.borrowOk b hbm
+  rw [hk] at hk'; cases hk'
+  have hιp := h.params_eq sf
+  have hvars := sf.sigF.borrowVars b hbm
+  have hbe : bc.base.eval ι = bc.base.eval E.ιp :=
+    IExpr.eval_congr_vars bc.base fun x hx => hιp x (hvars x (by simp [capVars, hk, hx]))
+  have hle : bc.len.eval ι = bc.len.eval E.ιp :=
+    IExpr.eval_congr_vars bc.len fun x hx => hιp x (hvars x (by simp [capVars, hk, hx]))
+  have hvalid := hpre.2.2.1 b.cap (List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩))
+  unfold capValid32 at hvalid; rw [hk, hbg] at hvalid
+  obtain ⟨hb0, hl0, hsum, _, _⟩ := hvalid rfl
+  rw [hbe, hle]
+  refine ⟨hbg, hb0, hl0, hsum, fun x => ?_⟩
+  rw [← Shared.Region.ofInt_mem_iff hb0 hl0 hsum x]
+  simp [Shared.CapW.fp, Shared.CapW.regions, Shared.CapW.bytesRegion, hk, hbg, Constr.eval]
+
+/-- Byte `k` of a field fact inside the byte capability `bc`. -/
+def fieldByte (bc : BytesCap) (ι : Val) (g : FieldFact) (k : Nat) : Addr32 :=
+  BitVec.ofInt 32 (bc.base.eval ι + g.off) + BitVec.ofNat 32 k
+
+theorem toNat_ofInt_add {z : Int} {k : Nat} (h0 : 0 ≤ z) (h1 : z + k < 2 ^ 32) :
+    ((BitVec.ofInt 32 z + BitVec.ofNat 32 k).toNat : Int) = z + k := by
+  have hk : k < 2 ^ 32 := by omega
+  rw [BitVec.toNat_add, BitVec.toNat_ofInt, BitVec.toNat_ofNat, Int.emod_eq_of_lt h0 (by omega),
+    Nat.mod_eq_of_lt hk, Nat.mod_eq_of_lt (by omega)]
+  push_cast [Int.toNat_of_nonneg h0]; rfl
+
+/-- The bytes of a tracked field lie in its borrow's footprint. -/
+theorem FieldOk.bytes {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {m : Addr32 → Byte}
+    (sf : StructFacts f) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0) (h : Holds f E S s ι)
+    {g : FieldFact} (hg : FieldOk f.sig ι m g) :
+    ∃ b bc, f.sig.borrow[g.cap]? = some b ∧ b.cap.kind = .bytes bc ∧ 0 ≤ g.off ∧
+      g.off + g.width ≤ bc.len.eval ι ∧
+      ∀ k < g.width, Shared.CapW.fp E.ιp E.F b.cap (fieldByte bc ι g k) ∧
+        ((fieldByte bc ι g k).toNat : Int) = bc.base.eval ι + g.off + k := by
+  obtain ⟨b, bc, hb, hk, ho, hf⟩ := hg
+  have hbm : b ∈ f.sig.borrow := List.mem_of_getElem? hb
+  obtain ⟨_, hb0, hl0, hsum, hfp⟩ := borrow_range sf hpre h hbm hk
+  have hoff : ((g.off.toNat : Nat) : Int) = g.off := Int.toNat_of_nonneg ho
+  have hw : g.off + g.width ≤ bc.len.eval ι := by
+    unfold Shared.CapW.fieldHolds at hf
+    unfold FieldFact.width
+    cases hgb : g.byte
+    · simp only [hgb, Bool.false_eq_true, ↓reduceIte, hoff] at hf ⊢; push_cast; omega
+    · simp only [hgb, ↓reduceIte, hoff] at hf ⊢; push_cast; omega
+  refine ⟨b, bc, hb, hk, ho, hw, fun k hk' => ?_⟩
+  have hn := toNat_ofInt_add (z := bc.base.eval ι + g.off) (k := k) (by omega) (by omega)
+  refine ⟨(hfp _).2 ?_, hn⟩
+  unfold fieldByte; rw [hn]; omega
+
+/-- A field fact survives a memory change that keeps its bytes. -/
+theorem FieldOk.mem_congr {σ : Typed.Sig} {ι : Val} {m m' : Addr32 → Byte} {g : FieldFact}
+    (h : FieldOk σ ι m g)
+    (hag : ∀ b bc, σ.borrow[g.cap]? = some b → b.cap.kind = .bytes bc →
+      ∀ k < g.width, m' (fieldByte bc ι g k) = m (fieldByte bc ι g k)) :
+    FieldOk σ ι m' g := by
+  obtain ⟨b, bc, hb, hk, ho, hf⟩ := h
+  refine ⟨b, bc, hb, hk, ho, ?_⟩
+  have hag' := hag b bc hb hk
+  have hoff : ((g.off.toNat : Nat) : Int) = g.off := Int.toNat_of_nonneg ho
+  unfold Shared.CapW.fieldHolds at hf ⊢
+  unfold fieldByte FieldFact.width at hag'
+  cases hgb : g.byte
+  · simp only [hgb, Bool.false_eq_true, ↓reduceIte, hoff] at hf hag' ⊢
+    obtain ⟨h1, h2, h3⟩ := hf
+    refine ⟨h1, h2, ?_⟩
+    unfold Shared.readW at h3 ⊢
+    rw [Shared.readLE_congr (m := m') (m' := m) hag']
+    exact h3
+  · simp only [hgb, ↓reduceIte, hoff] at hf hag' ⊢
+    obtain ⟨h1, h2⟩ := hf
+    refine ⟨h1, ?_⟩
+    have := hag' 0 (by decide)
+    simp only [BitVec.ofNat_eq_ofNat, BitVec.add_zero] at this
+    rw [this]; exact h2
+
+/-- A stack byte at `sp₀ + c + i` (below `sp₀`) is in the frame region. -/
+theorem stack_byte_mem {f : Fn} {E : Env32} {c : Int} {i : Nat}
+    (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
+    (hc1 : -(Int.ofNat f.sig.stack) ≤ c) (hci : c + i < 0) :
+    (Spec.stackRegion E.s0 f.sig.stack).mem ((E.s0.reg Reg4.sp + BitVec.ofInt 32 c) + BitVec.ofNat 32 i) := by
+  unfold Shared.Region.mem Spec.stackRegion
+  have hst := hpre.2.2.2.2.2
+  have hspLt := (E.s0.reg Reg4.sp).isLt
+  simp only [Int.ofNat_eq_natCast] at hc1
+  have hsub : (E.s0.reg Reg4.sp + BitVec.ofInt 32 c) + BitVec.ofNat 32 i -
+      (E.s0.reg Reg4.sp - BitVec.ofNat 32 f.sig.stack) =
+      BitVec.ofInt 32 (c + (f.sig.stack : Int) + (i : Int)) := by
+    apply BitVec.eq_of_toNat_eq
+    simp only [BitVec.toNat_add, BitVec.toNat_sub, BitVec.toNat_ofInt, BitVec.toNat_ofNat]
+    have h1 : ((c % (2 ^ 32 : Int)).toNat : Int) = c % (2 ^ 32 : Int) :=
+      Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
+    have h2 : (((c + (f.sig.stack : Int) + (i : Int)) % (2 ^ 32 : Int)).toNat : Int) =
+        (c + (f.sig.stack : Int) + (i : Int)) % (2 ^ 32 : Int) :=
+      Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
+    omega
+  rw [hsub, BitVec.toNat_ofInt, Int.emod_eq_of_lt (by omega) (by omega)]
+  have hge0 : 0 ≤ c + (f.sig.stack : Int) + (i : Int) := by omega
+  have htn : ((c + (f.sig.stack : Int) + (i : Int)).toNat : Int) = c + (f.sig.stack : Int) + (i : Int) :=
+    Int.toNat_of_nonneg hge0
+  change (c + (f.sig.stack : Int) + (i : Int)).toNat < f.sig.stack
+  omega
+
+/-- A frame store keeps every field fact. -/
+theorem Holds.fld_stackWrite {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
+    (sf : StructFacts f) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0) (h : Holds f E S s ι)
+    {c : Int} {val w : Nat} (hc1 : -(Int.ofNat f.sig.stack) ≤ c) (hc2 : c + Int.ofNat w ≤ 0) :
+    ∀ g ∈ S.fld, FieldOk f.sig ι (writeLE s.mem (E.s0.reg Reg4.sp + BitVec.ofInt 32 c) val w) g := by
+  intro g hg
+  have hok := h.fld g hg
+  obtain ⟨b, bc, hb, hk, _, _, hby⟩ := FieldOk.bytes sf hpre h hok
+  refine hok.mem_congr fun b' bc' hb' hk' k hkw => ?_
+  rw [hb] at hb'; cases hb'; rw [hk] at hk'; cases hk'
+  apply writeLE_other_of_ne
+  intro j hj heq
+  have hmem := stack_byte_mem (i := j) hpre hc1 (by simp only [Int.ofNat_eq_natCast] at hc2; omega)
+  have hbm : b ∈ f.sig.borrow := List.mem_of_getElem? hb
+  have hdisj := hpre.2.2.2.2.1 b.cap (List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩))
+    _ (hby k hkw).1
+  exact hdisj (heq ▸ hmem)
+
+theorem constOf_eval {e : IExpr} {c : Int} (h : Fn.constOf e = some c) (ι : Val) : e.eval ι = c := by
+  unfold Fn.constOf at h
+  dsimp only at h
+  split at h
+  · rename_i ht
+    cases h
+    rw [← IExpr.eval_toLin]
+    simp only [List.isEmpty_iff] at ht
+    simp [Lin.eval, ht, Lin.evalT]
+  · cases h
+
+theorem fieldAddr?_spec {f : Fn} {ea : IExpr} {i : Nat} {c : Int}
+    (h : f.fieldAddr? ea = some (i, c)) :
+    ∃ b bc, f.sig.borrow[i]? = some b ∧ b.cap.kind = .bytes bc ∧ b.cap.guard = .tt ∧
+      ∀ ι, ea.eval ι = bc.base.eval ι + c := by
+  unfold Fn.fieldAddr? at h
+  obtain ⟨⟨b, j⟩, hm, hf⟩ := List.exists_of_findSome?_eq_some h
+  have hbj : f.sig.borrow[j]? = some b := List.mem_zipIdx_iff_getElem?.1 hm
+  dsimp only at hf
+  cases hk : b.cap.kind with
+  | token _ => rw [hk] at hf; cases hf
+  | bytes bc =>
+    rw [hk] at hf
+    dsimp only at hf
+    split at hf
+    · rename_i hg
+      split at hf
+      · rename_i ht
+        cases hf
+        refine ⟨b, bc, hbj, hk, by simpa using hg, fun ι => ?_⟩
+        have := constOf_eval (e := ea.sub bc.base) (c := (ea.sub bc.base).toLin.c)
+          (by unfold Fn.constOf; simp [ht]) ι
+        simp only [IExpr.eval_sub] at this
+        omega
+      · cases hf
+    · cases hf
+
+/-- A checked store into a writable borrow keeps the field facts `fieldsAfterStore` lists. -/
+theorem Holds.fld_capWrite {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : Dom32}
+    {a : Addr32} {ea : IExpr} {word : Word32} {value : Option IExpr} {width : Nat}
+    (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
+    (h : Holds f E S s ι) (ha : HasInt32 ι a ea)
+    (hv : ∀ v, value = some v → HasInt32 ι word v) (hwidth : 1 ≤ width) :
+    ∀ g ∈ f.fieldsAfterStore S ea width value,
+      FieldOk f.sig ι (writeLE s.mem a word.toNat width) g := by
+  have hH := baseFacts_hold sf he rfl hpre h
+  intro g hg
+  unfold Fn.fieldsAfterStore at hg
+  dsimp only at hg
+  cases hfa : f.fieldAddr? ea with
+  | none => rw [hfa] at hg; cases hg
+  | some ic =>
+  obtain ⟨i, c⟩ := ic
+  rw [hfa] at hg
+  obtain ⟨b, bc, hb, hk, hgd, hea⟩ := fieldAddr?_spec hfa
+  dsimp only at hg
+  rw [hb] at hg
+  dsimp only at hg
+  rw [hk] at hg
+  dsimp only at hg
+  split at hg
+  case isFalse => cases hg
+  rename_i hcond
+  simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+  obtain ⟨hrw, hacc⟩ := hcond
+  obtain ⟨⟨_, hlo⟩, hhi⟩ := Generic.Typed.byteAccessCheck_spec.mp hacc
+  have hlo' := ent_sound hlo ι hH
+  have hhi' := ent_sound hhi ι hH
+  simp only [Constr.holds, Constr.eval, IExpr.eval_add, IExpr.eval_lit, decide_eq_true_eq,
+    Int.ofNat_eq_natCast] at hlo' hhi'
+  have hbm : b ∈ f.sig.borrow := List.mem_of_getElem? hb
+  obtain ⟨_, hb0, hl0, hsum, hfp⟩ := borrow_range sf hpre h hbm hk
+  have he' := hea ι
+  have hatn : (a.toNat : Int) = ea.eval ι := hasInt32_toNat_eq ha (by omega) (by omega)
+  -- written bytes, by numbers
+  have hwb : ∀ j < width, ((a + BitVec.ofNat 32 j).toNat : Int) = bc.base.eval ι + c + j := by
+    intro j hj
+    have hj32 : j < 2 ^ 32 := by omega
+    rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hj32, Nat.mod_eq_of_lt (by omega)]
+    push_cast; omega
+  have hwfp : ∀ j < width, Shared.CapW.fp E.ιp E.F b.cap (a + BitVec.ofNat 32 j) := fun j hj =>
+    (hfp _).2 (by rw [hwb j hj]; omega)
+  have haddr : a = BitVec.ofInt 32 (bc.base.eval ι + c) := by
+    apply BitVec.eq_of_toNat_eq
+    rw [BitVec.toNat_ofInt, Int.emod_eq_of_lt (by omega) (by omega)]
+    omega
+  unfold Fn.fieldsAfter at hg
+  dsimp only at hg
+  rcases List.mem_append.1 hg with hnew | hkept
+  · -- the new fact
+    split at hnew
+    · -- word store
+      rename_i e
+      split at hnew
+      case isFalse => cases hnew
+      rename_i hal
+      simp only [List.mem_singleton] at hnew; subst hnew
+      have hal' := ent_sound hal ι hH
+      simp only [Constr.holds, Constr.eval, decide_eq_true_eq] at hal'
+      refine ⟨b, bc, hb, hk, show 0 ≤ c by omega, ?_⟩
+      unfold Shared.CapW.fieldHolds
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      have hoff : ((c.toNat : Nat) : Int) = c := Int.toNat_of_nonneg (by omega)
+      rw [hoff, ← haddr]
+      refine ⟨by omega, by omega, ?_⟩
+      have := read32_writeLE4 s.mem a word
+      unfold read32 at this
+      unfold Shared.readW
+      rw [this]
+      exact hv e rfl
+    · -- byte store of a constant
+      rename_i e
+      split at hnew
+      · rename_i bv hbv
+        simp only [List.mem_singleton] at hnew; subst hnew
+        refine ⟨b, bc, hb, hk, show 0 ≤ c by omega, ?_⟩
+        unfold Shared.CapW.fieldHolds
+        simp only [↓reduceIte]
+        have hoff : ((c.toNat : Nat) : Int) = c := Int.toNat_of_nonneg (by omega)
+        rw [hoff, ← haddr]
+        refine ⟨by omega, ?_⟩
+        have hw := hasInt32_iff.1 (hv e rfl)
+        rw [constOf_eval hbv ι] at hw
+        simp only [writeLE, ↓reduceIte, BitVec.toNat_ofNat, IExpr.eval_lit]
+        omega
+      · cases hnew
+    · cases hnew
+  · -- kept facts
+    obtain ⟨hgm, hap⟩ := List.mem_filter.1 hkept
+    simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq] at hap
+    have hok := h.fld g hgm
+    obtain ⟨b', bc', hb', hk', _, _, hby⟩ := FieldOk.bytes sf hpre h hok
+    refine hok.mem_congr fun b'' bc'' hb'' hk'' k hkw => ?_
+    rw [hb'] at hb''; cases hb''; rw [hk'] at hk''; cases hk''
+    apply writeLE_other_of_ne
+    intro j hj heq
+    by_cases hci : g.cap = i
+    · -- same borrow: the offsets are apart
+      rw [hci, hb] at hb'; cases hb'; rw [hk] at hk'; cases hk'
+      have h1 := hwb j hj
+      have h2 := (hby k hkw).2
+      rw [heq] at h1
+      simp only [Int.ofNat_eq_natCast] at hap
+      have hkw' : (k : Int) < g.width := by exact_mod_cast hkw
+      have hj' : (j : Int) < width := by exact_mod_cast hj
+      rcases hap with (hne | hlt) | hlt
+      · exact hne hci
+      · omega
+      · omega
+    · -- another borrow: separated from the writable one
+      have hsep := hpre.2.2.2.1
+      have hbm' : b' ∈ f.sig.borrow := List.mem_of_getElem? hb'
+      have hil : i < f.sig.borrow.length := (List.getElem?_eq_some_iff.1 hb).1
+      have hjl : g.cap < f.sig.borrow.length := (List.getElem?_eq_some_iff.1 hb').1
+      have hgi : f.sig.borrow[i] = b := (List.getElem?_eq_some_iff.1 hb).2
+      have hgj : f.sig.borrow[g.cap] = b' := (List.getElem?_eq_some_iff.1 hb').2
+      unfold Typed.Sig.entryCaps at hsep
+      have hi2 : i < (f.sig.borrow.map (·.cap) ++ f.sig.take).length := by simp; omega
+      have hj2 : g.cap < (f.sig.borrow.map (·.cap) ++ f.sig.take).length := by simp; omega
+      have hci' : (f.sig.borrow.map (·.cap) ++ f.sig.take)[i] = b.cap := by
+        rw [List.getElem_append_left (by simpa using hil)]; simp [hgi]
+      have hcj' : (f.sig.borrow.map (·.cap) ++ f.sig.take)[g.cap] = b'.cap := by
+        rw [List.getElem_append_left (by simpa using hjl)]; simp [hgj]
+      have hx := hsep i g.cap hi2 hj2 (Ne.symm hci)
+        (by rw [hci']; simp [Cap.exclusive, hk, hrw]) _ (by rw [hci']; exact hwfp j hj)
+      rw [hcj'] at hx
+      exact hx (heq ▸ (hby k hkw).1)
+
 theorem Holds.writeMem_cap {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
     (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
     (h : Holds f E S s ι) {a : Addr32} {val w : Nat}
     (hperm : ∀ j < w, ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).writable (a + BitVec.ofNat 32 j))
-    (hdisj : ∃ b ∈ f.sig.borrow, ∀ j < w, Shared.CapW.fp E.ιp E.F b.cap (a + BitVec.ofNat 32 j)) :
-    Holds f E S (s.setMem (writeLE s.mem a val w)) ι where
+    (hdisj : ∃ b ∈ f.sig.borrow, ∀ j < w, Shared.CapW.fp E.ιp E.F b.cap (a + BitVec.ofNat 32 j))
+    {F : List FieldFact} (hF : ∀ g ∈ F, FieldOk f.sig ι (writeLE s.mem a val w) g) :
+    Holds f E { S with fld := F } (s.setMem (writeLE s.mem a val w)) ι where
+  fld := hF
   live := h.live
   it := h.it
   prot := h.prot
@@ -405,7 +719,8 @@ theorem Holds.writeMem_cap {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
 theorem Holds.writeMem_clearSlots {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
     (h : Holds f E S s ι) {a : Addr32} {val w : Nat}
     (hperm : ∀ j < w, ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).writable (a + BitVec.ofNat 32 j)) :
-    Holds f E S.clearSlots (s.setMem (writeLE s.mem a val w)) ι where
+    Holds f E { S.clearSlots with fld := [] } (s.setMem (writeLE s.mem a val w)) ι where
+  fld := fun _ hp => by cases hp
   live := h.live
   it := h.it
   prot := h.prot
@@ -419,13 +734,16 @@ theorem Holds.writeMem_clearSlots {f : Fn} {E : Env32} {S : Ty} {s : State} {ι 
     exact h.frame x hnw
 
 theorem Holds.writeMem_killSlots {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
-    (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
+    (sf : StructFacts f) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
     (h : Holds f E S s ι) {c : Int} {val w : Nat}
     (hc1 : -(Int.ofNat f.sig.stack) ≤ c) (hc2 : c + Int.ofNat w ≤ 0)
     (hperm : ∀ j < w, ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).writable
       ((E.s0.reg Reg4.sp + BitVec.ofInt 32 c) + BitVec.ofNat 32 j)) :
     Holds f E (S.killSlots c (c + Int.ofNat w))
       (s.setMem (writeLE s.mem (E.s0.reg Reg4.sp + BitVec.ofInt 32 c) val w)) ι where
+  fld := fun g hg => by
+    simp only [State.setMem]
+    exact h.fld_stackWrite sf hpre hc1 hc2 g hg
   live := h.live
   it := h.it
   prot := h.prot
@@ -445,7 +763,7 @@ theorem Holds.writeMem_killSlots {f : Fn} {E : Env32} {S : Ty} {s : State} {ι :
     exact h.frame x hnw
 
 theorem Holds.writeMem_setSlot4 {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
-    (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
+    (sf : StructFacts f) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
     (h : Holds f E S s ι) {c : Int} {v : Word32} {e : IExpr}
     (hc1 : -(Int.ofNat f.sig.stack) ≤ c) (hc2 : c + 4 ≤ 0) (hc4 : c % 4 = 0)
     (hv : HasInt32 ι v e)
@@ -453,6 +771,9 @@ theorem Holds.writeMem_setSlot4 {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : 
       ((E.s0.reg Reg4.sp + BitVec.ofInt 32 c) + BitVec.ofNat 32 j)) :
     Holds f E (S.setSlot4 c e)
       (s.setMem (writeLE s.mem (E.s0.reg Reg4.sp + BitVec.ofInt 32 c) v.toNat 4)) ι where
+  fld := fun g hg => by
+    simp only [State.setMem]
+    exact h.fld_stackWrite sf hpre hc1 (by simp only [Int.ofNat_eq_natCast]; push_cast; omega) g hg
   live := h.live
   it := h.it
   prot := h.prot
@@ -504,7 +825,7 @@ theorem storeUpdate_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {
   by_cases hcap : f.capCovers S ea width align true = true
   · simp only [hcap, ↓reduceIte]
     obtain ⟨_, ⟨b, hbm, hfp, _⟩, _⟩ := capCovers_sound sf he hpre h ha hwidth halign hcap
-    exact ⟨h.writeMem_cap hpre hperm ⟨b, hbm, hfp⟩, trivial, trivial⟩
+    exact ⟨h.writeMem_cap hpre hperm ⟨b, hbm, hfp⟩ (h.fld_capWrite sf he hpre ha hv hwidth), trivial, trivial⟩
   · simp only [hcap, Bool.false_eq_true, ↓reduceIte]
     cases hstack : f.stackOffset? S ea width align with
     | none =>
@@ -515,16 +836,16 @@ theorem storeUpdate_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {
       by_cases hc4 : c % 4 = 0
       · simp only [hc4, beq_self_eq_true, ↓reduceIte]
         cases hvalue : value with
-        | none => exact ⟨h.writeMem_killSlots hpre hc1 hc2 hperm, trivial, trivial⟩
+        | none => exact ⟨h.writeMem_killSlots sf hpre hc1 hc2 hperm, trivial, trivial⟩
         | some v =>
           by_cases hw4 : width = 4
           · subst hw4
-            exact ⟨h.writeMem_setSlot4 hpre hc1 hc2 hc4 (hv v hvalue) hperm, trivial, trivial⟩
+            exact ⟨h.writeMem_setSlot4 sf hpre hc1 hc2 hc4 (hv v hvalue) hperm, trivial, trivial⟩
           · simp only [hw4, ↓reduceIte]
-            exact ⟨h.writeMem_killSlots hpre hc1 hc2 hperm, trivial, trivial⟩
+            exact ⟨h.writeMem_killSlots sf hpre hc1 hc2 hperm, trivial, trivial⟩
       · have hne4 : (c % 4 == 0) = false := beq_false_of_ne hc4
         simp only [hne4, Bool.false_eq_true, ↓reduceIte]
-        exact ⟨h.writeMem_killSlots hpre hc1 hc2 hperm, trivial, trivial⟩
+        exact ⟨h.writeMem_killSlots sf hpre hc1 hc2 hperm, trivial, trivial⟩
 
 /-! ## Callee environment & `applyCall_sound` -/
 
@@ -977,7 +1298,7 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
   have hborrowCover : ∀ b ∈ σg.borrow,
       ∃ bcg, b.cap.kind = .bytes bcg ∧ bcg.fields = [] ∧ bcg.heap = false ∧ b.cap.guard = .tt ∧
       0 ≤ bcg.base.eval ιg ∧ 0 ≤ bcg.len.eval ιg ∧ bcg.base.eval ιg + bcg.len.eval ιg ≤ 2 ^ 32 ∧
-      ∃ bf ∈ f.sig.borrow, ∃ bcf, bf.cap.kind = .bytes bcf ∧ bcf.fields = [] ∧ bcf.heap = false ∧ bf.cap.guard = .tt ∧
+      ∃ bf ∈ f.sig.borrow, ∃ bcf, bf.cap.kind = .bytes bcf ∧ bcf.heap = false ∧ bf.cap.guard = .tt ∧
         (bcg.mode = .ro ∨ bcf.mode = .rw) ∧
         bcf.base.eval E.ιp ≤ bcg.base.eval ιg ∧
         bcg.base.eval ιg + bcg.len.eval ιg ≤ bcf.base.eval E.ιp + bcf.len.eval E.ιp := by
@@ -987,7 +1308,7 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
     rw [hkind] at hcb
     simp only [Bool.and_eq_true, List.any_eq_true] at hcb
     obtain ⟨⟨⟨hb0, hl0⟩, hsum⟩, bf, hbfm, hbfOk⟩ := hcb
-    obtain ⟨_, bcf, hbfKind, hbfFlds, hbfHp, hbfGrd⟩ := sf.sigF.borrowOk bf hbfm
+    obtain ⟨bcf, hbfKind, hbfHp, hbfGrd⟩ := sf.sigF.borrowOk bf hbfm
     rw [hbfKind] at hbfOk
     obtain ⟨⟨hmode, hloB⟩, hhiB⟩ := Generic.Typed.byteAccessCheck_spec.mp hbfOk
     simp only [Bool.or_eq_true, beq_iff_eq] at hmode
@@ -1011,7 +1332,7 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         rw [h.prot v (List.mem_append_left _ hvm)]
         exact entryVal_param (fun u hu => (sf.regVarDisj u hu).1) E.ιp E.s0 hvm)
     rw [hιpBase] at e4 e5; rw [hιpLen] at e5
-    exact ⟨bcg, hkind, hflds, hhp, hgrd, e1, e2, e3, bf, hbfm, bcf, hbfKind, hbfFlds, hbfHp, hbfGrd,
+    exact ⟨bcg, hkind, hflds, hhp, hgrd, e1, e2, e3, bf, hbfm, bcf, hbfKind, hbfHp, hbfGrd,
       hmode, e4, e5⟩
   have hPreG : Sig32.Pre σg E.T ιg E.F s1 := by
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
@@ -1082,7 +1403,7 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
       unfold Typed.Sig.entryCaps at hcap
       rw [hsigG.noTake, List.append_nil] at hcap
       obtain ⟨b, hbm, rfl⟩ := List.mem_map.1 hcap
-      obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, bf, hbfm, bcf, hbfKind, _, _, hbfGrd, _, hle1, hle2⟩ :=
+      obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, bf, hbfm, bcf, hbfKind, _, hbfGrd, _, hle1, hle2⟩ :=
         hborrowCover b hbm
       have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
       unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
@@ -1100,7 +1421,7 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         ∃ bf ∈ f.sig.borrow, Shared.CapW.fp E.ιp E.F bf.cap x ∧
           (Typed.Cap.exclusive b.cap = true → Typed.Cap.exclusive bf.cap = true) := by
       intro b hbm x hfp
-      obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, bf, hbfm, bcf, hbfKind, _, _, hbfGrd, hmode, hle1, hle2⟩ :=
+      obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, bf, hbfm, bcf, hbfKind, _, hbfGrd, hmode, hle1, hle2⟩ :=
         hborrowCover b hbm
       have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
       unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
@@ -1278,7 +1599,7 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
     have := hθfull_var v (hvs v hv)
     rwa [IExpr.eval_subst, IExpr.eval_var] at this
   have hHolds2 : Holds f E resTy s2 ι2 := by
-    refine ⟨hhalt2, by rw [hit2], ?_, ?_, ?_, (fun _ hfl => nomatch hfl), ?_, ?_⟩
+    refine ⟨hhalt2, by rw [hit2], ?_, ?_, ?_, (fun _ hfl => nomatch hfl), ?_, ?_, fun _ hg => nomatch hg⟩
     · intro x hx
       have hlt : x < f.fresh := by
         unfold Fn.protectedVars at hx
@@ -1334,7 +1655,7 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
           obtain ⟨cap, hcap, hrc⟩ := List.mem_flatMap.1 hr
           simp only [List.mem_filter, List.mem_map] at hcap
           obtain ⟨⟨b, hbm, rfl⟩, _⟩ := hcap
-          obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, bf, hbfm, bcf, hbfKind, _, _, hbfGrd, _, hle1, hle2⟩ :=
+          obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, bf, hbfm, bcf, hbfKind, _, hbfGrd, _, hle1, hle2⟩ :=
             hborrowCover b hbm
           have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
           unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
@@ -1369,7 +1690,7 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         rw [hFrameG _ (hnotW j hj), hs1_mem]
       rw [hreadEq]
       have heq := IExpr.eval_congr_vars p.2 (fun w hw =>
-        hlow2 w (Nat.lt_of_lt_of_le (Nat.lt_succ_of_le (S.maxVar_bound.2.2.2 p hpm w hw)) hx0S))
+        hlow2 w (Nat.lt_of_lt_of_le (Nat.lt_succ_of_le (S.maxVar_bound.2.2.2.1 p hpm w hw)) hx0S))
       unfold HasInt32 at hval ⊢; rwa [heq]
     · intro x hnw
       have hnwG : ¬ ((Sig32.spec σg E.T).perm (ιg, E.F) s1).writable x := fun hw => hnw (hPermLe.2 x hw)

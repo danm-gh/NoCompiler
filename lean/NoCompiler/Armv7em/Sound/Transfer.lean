@@ -132,6 +132,55 @@ theorem loadSlot_sound {f : Fn} {E : Env32} {S : Ty} {ι : Val}
       cases sign <;> simpa [heq, Shared.loadVal, read32, unview] using hslot.2.2.2
   · simp [Fn.loadSlot, hw] at hc
 
+/-- A field-backed load reads the tracked field value. -/
+theorem loadField_sound {f : Fn} {E : Env32} {S : Ty} {ι : Val}
+    {m : MState 32 Reg Aux} {ea : IExpr} {a : Addr32} {acc : Shared.Access} {e : IExpr}
+    (h : Holds f E S (unview m) ι) (ha : HasInt32 ι a ea)
+    (hc : f.loadField S ea acc = some e) :
+    HasInt32 ι (Shared.loadVal m.mem acc a) e := by
+  unfold Fn.loadField at hc
+  split at hc
+  case isFalse => cases hc
+  rename_i hacc
+  cases hfa : f.fieldAddr? ea with
+  | none => rw [hfa] at hc; cases hc
+  | some ic =>
+  obtain ⟨i, c⟩ := ic
+  rw [hfa] at hc
+  simp only [Option.bind_some, Option.map_eq_some_iff] at hc
+  obtain ⟨g, hfind, rfl⟩ := hc
+  have hgm := List.mem_of_find?_eq_some hfind
+  have hgp := List.find?_some hfind
+  simp only [Bool.and_eq_true, beq_iff_eq] at hgp
+  obtain ⟨⟨hgc, hgo⟩, hgb⟩ := hgp
+  obtain ⟨b0, bc0, hb0, hk0, _, hea⟩ := fieldAddr?_spec hfa
+  obtain ⟨b, bc, hb, hk, ho, hf⟩ := h.fld g hgm
+  rw [hgc, hb0] at hb; cases hb; rw [hk0] at hk; injection hk with hk; subst hk
+  have hoff : ((g.off.toNat : Nat) : Int) = g.off := Int.toNat_of_nonneg ho
+  have haddr : a = BitVec.ofInt 32 (bc0.base.eval ι + g.off) := by
+    apply BitVec.eq_of_toNat_eq
+    have := hasInt32_iff.1 ha
+    rw [BitVec.toNat_ofInt, hgo, ← hea ι]
+    have h0 := Int.emod_nonneg (ea.eval ι) (show (2 ^ 32 : Int) ≠ 0 by decide)
+    omega
+  unfold Shared.CapW.fieldHolds at hf
+  rw [hoff, ← haddr] at hf
+  obtain ⟨n, al, sign⟩ := acc
+  simp only at hacc hgb
+  rcases hacc with rfl | ⟨rfl, rfl⟩
+  · simp only [show (4 == 1) = false from rfl] at hgb
+    simp only [hgb, Bool.false_eq_true, ↓reduceIte] at hf
+    have h3 := hf.2.2
+    cases sign <;> simpa [Shared.loadVal, Shared.readW, unview, HasInt32, Shared.HasIntW] using h3
+  · simp only [show (1 == 1) = true from rfl] at hgb
+    simp only [hgb, ↓reduceIte] at hf
+    have h2 := hf.2
+    have hlt := (m.mem a).isLt
+    simp only [unview] at h2 ⊢
+    rw [hasInt32_iff]
+    simp only [Shared.loadVal, Bool.false_eq_true, ↓reduceIte, readLE, BitVec.toNat_ofNat]
+    omega
+
 theorem loadTransfer_sound {f : Fn} {E : Env32} {D : Dom32} {S S' : Ty} {ι : Val}
     {m : MState 32 Reg Aux} {pc : Addr32} {dest : Reg4} {reserve : Nat} {scratch : Option IExpr}
     {acc : Shared.Access} {addr : VExp 32 Reg}
@@ -164,12 +213,19 @@ theorem loadTransfer_sound {f : Fn} {E : Env32} {D : Dom32} {S S' : Ty} {ι : Va
         simpa [Ev.allowedBy] using hperm
       cases hslot : f.loadSlot S ea acc.bytes with
       | none =>
-        simp [Fn.loadTransfer, Fn.loadAt, hea, hd, hck, hslot] at hc
-        subst S'
-        obtain ⟨hnext, hlow⟩ := h.writeFresh_sound sf hdest (Nat.le_max_left ..)
-          (Generic.loadVal_bound m.mem a acc)
-        exact ⟨_, _, _, hrun, hs.symm ▸ hnext,
-          hlow, hp⟩
+        cases hfld : f.loadField S ea acc with
+        | none =>
+          simp [Fn.loadTransfer, Fn.loadAt, hea, hd, hck, hslot, hfld] at hc
+          subst S'
+          obtain ⟨hnext, hlow⟩ := h.writeFresh_sound sf hdest (Nat.le_max_left ..)
+            (Generic.loadVal_bound m.mem a acc)
+          exact ⟨_, _, _, hrun, hs.symm ▸ hnext,
+            hlow, hp⟩
+        | some e =>
+          simp [Fn.loadTransfer, Fn.loadAt, hea, hd, hck, hslot, hfld] at hc
+          subst S'
+          have hv : HasInt32 ι v e := loadField_sound h ha hfld
+          exact ⟨_, _, ι, hrun, hs.symm ▸ h.setReg_expr hdest hv, fun _ _ => rfl, hp⟩
       | some e =>
         simp [Fn.loadTransfer, Fn.loadAt, hea, hd, hck, hslot] at hc
         subst S'
@@ -472,7 +528,7 @@ private theorem setQFrom {f : Fn} {E : Env32} {entryVal : Val} {q : ValueFlow}
     {m : MState 32 Lower.Reg Lower.Aux} (h : HoldsFrom f E entryVal q m) (Q : Bool) :
     HoldsFrom f E entryVal q { m with flags := { m.flags with q := Q } } := by
   obtain ⟨hp, hn, hsMax, ι, h, hs, hl⟩ := h
-  exact ⟨hp, hn, hsMax, ι, ⟨h.live, h.it, h.prot, h.regs, h.facts, h.flags, h.slots4, h.frame⟩, hs, hl⟩
+  exact ⟨hp, hn, hsMax, ι, ⟨h.live, h.it, h.prot, h.regs, h.facts, h.flags, h.slots4, h.frame, h.fld⟩, hs, hl⟩
 
 private theorem store_noPc {f : Fn} {S S' : Ty} {pc : Addr32}
     {acc : Shared.Access} {addr value : VExp 32 Lower.Reg} {scratch : Option IExpr}
@@ -501,9 +557,11 @@ private theorem load_noPc {f : Fn} {S S' : Ty} {pc : Addr32} {dest : Reg4}
     have hp : dest ≠ Reg4.pc := fun e => hd (.inl e)
     by_cases hk : f.memAccessOk S ea acc.bytes acc.align false = true <;>
       simp [Fn.loadTransfer, Fn.loadAt, he, hd, hk] at hc
-    cases hslot : f.loadSlot S ea acc.bytes <;> simp only [hslot, Option.some.injEq] at hc <;> subst S'
-    · exact Ty.writeFresh_noPc hn hp
-    · exact Ty.setReg_noPc hn hp
+    cases hslot : f.loadSlot S ea acc.bytes <;> simp only [hslot, Option.some.injEq] at hc
+    · cases hfld : f.loadField S ea acc <;> simp only [hfld, Option.some.injEq] at hc <;> subst S'
+      · exact Ty.writeFresh_noPc hn hp
+      · exact Ty.setReg_noPc hn hp
+    · subst S'; exact Ty.setReg_noPc hn hp
 
 private theorem guardGoal_eval {f : Fn} {E : Env32} {q : ValueFlow}
     {m : MState 32 Lower.Reg Lower.Aux} {ι : Val} {c : CExp 32 Lower.Reg} {p : Constr}
@@ -786,7 +844,7 @@ theorem sound {f : Fn} {E : Env32} {D : Dom32} {entryVal : Val}
       subst q'
       refine ⟨{ m with flags := fe.eval m }, [], rfl, ⟨by simpa [MState.setReg, hactive] using hpc, hn, hsMax, ι, ?_, hs, hl⟩, by simp⟩
       exact ⟨h.live, h.it, h.prot, h.regs, h.facts, fun fl hf => flagsTransfer_sound h hpc hs hf,
-        h.slots4, h.frame⟩
+        h.slots4, h.frame, h.fld⟩
     case store acc addr value =>
       by_cases hw : 0 < acc.bytes <;> by_cases ha : 0 < acc.align <;>
         simp [transfer, step, stepLocal, hactive, hw, ha] at hc
