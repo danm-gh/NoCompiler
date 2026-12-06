@@ -554,14 +554,18 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(format!("{}: {e}", exp.display())),
             }
-            let check = ck
-                .arg("check")
+            ck.arg("check")
                 .arg(&checked)
                 .arg("--export-lean")
                 .arg(&exp)
                 .arg("--image")
-                .arg(&elf)
-                .output();
+                .arg(&elf);
+            // `REL_EXPORT_REJECTED=1` (l4 with a hand-written region proof): the definitions of
+            // a function the typed checker rejects too; its `Fn.check` stays false.
+            if env_or("REL_EXPORT_REJECTED", "") == "1" {
+                ck.arg("--export-rejected");
+            }
+            let check = ck.output();
             if let Ok(body) = std::fs::read_to_string(&exp) {
                 let ident: String = f
                     .chars()
