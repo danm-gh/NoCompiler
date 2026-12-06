@@ -170,6 +170,20 @@ run = ["{bin}/nocompiler-rel", "prove", "fixtures/armv7em/kernels-cortex-m4.elf:
 accept_json = { verdict = "accept" }
 
 [[case]]
+id = "thumb-prove-tail-loop-rust"
+label = "positive"
+what = "Thumb-2: a b.w tail call to a summing loop ~ the loop inline (Rust proposer over the callee)"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/thumb/tail_loop.s:tail_l", "examples/rel/thumb/tail_loop.s:tail_r", "--outs", "r0", "--zone", "0", "--infer", "rust", "--prove"]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "thumb-prove-tail-loop-bad-rust"
+label = "semantic-negative"
+what = "Thumb-2: a b.w tail call to a summing loop ~ the loop inline starting at 1"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/thumb/tail_loop.s:tail_l", "examples/rel/thumb/tail_loop.s:tail_bad", "--outs", "r0", "--zone", "0", "--infer", "rust", "--prove"]
+accept_json = { verdict = "accept" }
+
+[[case]]
 id = "zone-prove-candidate"
 label = "positive"
 what = "f ~ f′: equivalent and both typed"

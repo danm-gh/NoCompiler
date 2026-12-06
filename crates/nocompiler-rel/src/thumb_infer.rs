@@ -35,7 +35,8 @@ const FUEL: u64 = 2048;
 const STACK: u64 = 4096;
 const BUFFER: u64 = 2048;
 
-/// The instructions of the function, by address (`target`: a direct branch inside it).
+/// The instructions of the function and of the functions it calls (run as part of it, as in
+/// the checker's domain), by address (`target`: a direct branch inside them).
 struct Cfg {
     pcs: Vec<u64>,
     insns: Vec<(Insn, Option<u64>)>,
@@ -46,37 +47,47 @@ impl Cfg {
         if side.size == 0 || side.size % 2 != 0 || side.entry % 2 != 0 {
             return Err("expected a nonempty, halfword-aligned function".into());
         }
-        let end = side.entry + side.size;
+        let ranges: Vec<(u64, u64)> = std::iter::once((side.entry, side.size))
+            .chain(side.callees.iter().map(|c| (c.0, c.1)))
+            .collect();
+        let inside = |t: u64| ranges.iter().any(|&(a, n)| a <= t && t < a + n);
         let half = |a: u64| -> Option<u16> {
             let i = usize::try_from(a.checked_sub(side.base)? / 2).ok()?;
             side.halfwords.get(i).copied()
         };
-        let mut pcs = Vec::new();
-        let mut insns = Vec::new();
-        let mut pc = side.entry;
-        while pc < end {
-            let h0 = half(pc).ok_or("function is outside the code image")?;
-            let mut bytes = h0.to_le_bytes().to_vec();
-            if let Some(h1) = half(pc + 2) {
-                bytes.extend(h1.to_le_bytes());
+        let mut code = Vec::new();
+        for &(start, size) in &ranges {
+            if start % 2 != 0 || size % 2 != 0 {
+                return Err(format!("callee at {start:#x} is not halfword-aligned"));
             }
-            let insn = nocompiler_arch::decode(&Arch::Thumb, &bytes, Addr(pc))
-                .ok_or_else(|| format!("decode failed at {pc:#x}"))?;
-            let target = match insn.flow {
-                Flow::Branch(t) | Flow::CondBranch(t) if (side.entry..end).contains(&t.get()) => {
-                    Some(t.get())
+            let end = start + size;
+            let mut pc = start;
+            while pc < end {
+                let h0 = half(pc).ok_or("function is outside the code image")?;
+                let mut bytes = h0.to_le_bytes().to_vec();
+                if let Some(h1) = half(pc + 2) {
+                    bytes.extend(h1.to_le_bytes());
                 }
-                Flow::Next | Flow::Return => None,
-                _ => return Err(format!("unsupported control flow at {pc:#x}")),
-            };
-            let next = insn.next().get();
-            if next <= pc {
-                return Err(format!("no progress at {pc:#x}"));
+                let insn = nocompiler_arch::decode(&Arch::Thumb, &bytes, Addr(pc))
+                    .ok_or_else(|| format!("decode failed at {pc:#x}"))?;
+                let target = match insn.flow {
+                    Flow::Branch(t) | Flow::CondBranch(t) if inside(t.get()) => Some(t.get()),
+                    // a call to a function run as part of this one returns to the next instruction
+                    Flow::Call(t) if inside(t.get()) => None,
+                    Flow::Next | Flow::Return => None,
+                    _ => return Err(format!("unsupported control flow at {pc:#x}")),
+                };
+                let next = insn.next().get();
+                if next <= pc {
+                    return Err(format!("no progress at {pc:#x}"));
+                }
+                code.push((pc, (insn, target)));
+                pc = next;
             }
-            pcs.push(pc);
-            insns.push((insn, target));
-            pc = next;
         }
+        code.sort_by_key(|c| c.0);
+        code.dedup_by_key(|c| c.0);
+        let (pcs, insns) = code.into_iter().unzip();
         Ok(Self { pcs, insns })
     }
 
@@ -103,11 +114,12 @@ enum TraceFailure {
 
 struct Program<'c> {
     cfg: &'c Cfg,
+    entry: u64,
     ops: Vec<Vec<IrOp>>,
 }
 
 impl<'c> Program<'c> {
-    fn new(cfg: &'c Cfg) -> Result<Self, String> {
+    fn new(cfg: &'c Cfg, entry: u64) -> Result<Self, String> {
         if cfg.insns.len() > MAX_INSNS {
             return Err(format!(
                 "sampling supports at most {MAX_INSNS} instructions per side"
@@ -115,7 +127,14 @@ impl<'c> Program<'c> {
         }
         let mut ops = Vec::new();
         for (insn, _) in &cfg.insns {
-            let lifted = lift_mode(insn, true);
+            let mut lifted = lift_mode(insn, true);
+            if matches!(insn.flow, Flow::Call(_)) {
+                // the callee runs here (`Cfg` admits only calls into the function's callees):
+                // keep the link write and the call, not the clobbers of an opaque call
+                if let Some(k) = lifted.ops.iter().position(|op| op.op == Op::Undefine) {
+                    lifted.ops.truncate(k);
+                }
+            }
             if !lifted.complete
                 || lifted.ops.iter().any(|op| {
                     op.op == Op::Undefine
@@ -130,7 +149,7 @@ impl<'c> Program<'c> {
             }
             ops.push(lifted.ops);
         }
-        Ok(Self { cfg, ops })
+        Ok(Self { cfg, entry, ops })
     }
 
     fn trace<'a>(
@@ -145,7 +164,7 @@ impl<'c> Program<'c> {
             m.set_reg(gpr_offset(r as u8), 4, value);
         }
         let mut marks = Vec::new();
-        let mut pc = self.cfg.pcs[0];
+        let mut pc = self.entry;
         let mut stack_bytes = 0;
         for _ in 0..FUEL {
             let i = self.cfg.index(pc).ok_or(TraceFailure::Incomplete)?;
@@ -186,6 +205,11 @@ impl<'c> Program<'c> {
                         break;
                     }
                     Step::Leave(t) if t.get() & !1 == entry[LINK] & !1 => return Ok((m, marks)),
+                    // a call into, and the return from, a function run as part of this one
+                    Step::Call(t) | Step::Leave(t) if self.cfg.index(t.get() & !1).is_some() => {
+                        pc = t.get() & !1;
+                        break;
+                    }
                     _ => return Err(TraceFailure::Incomplete),
                 }
             }
@@ -259,6 +283,7 @@ pub(crate) fn propose(
     );
     // code this decoder does not read (e.g. DSP instructions): the certificate without cuts,
     // which the Lean checker explores with its own decoder (and rejects if there is a loop)
+    let (ls, rs) = (l, r);
     let (l, r) = match (Cfg::new(l), Cfg::new(r)) {
         (Ok(l), Ok(r)) => (l, r),
         _ => return Ok(vec![head]),
@@ -283,9 +308,11 @@ pub(crate) fn propose(
             format!("sampling supports a stack zone of at most {STACK} bytes"),
         ));
     }
-    let lift =
-        |cfg| Program::new(cfg).map_err(|err| InferenceFailure::new("unsupported_sampling", err));
-    let (pl, pr) = (lift(&l)?, lift(&r)?);
+    let lift = |cfg, side: &Side| {
+        Program::new(cfg, side.entry)
+            .map_err(|err| InferenceFailure::new("unsupported_sampling", err))
+    };
+    let (pl, pr) = (lift(&l, ls)?, lift(&r, rs)?);
     let mut rng = Rng(1);
     let mut runs = Vec::new();
     let mut marks = 0;
