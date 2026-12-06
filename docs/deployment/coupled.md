@@ -68,3 +68,27 @@ The tests are `lean/RelTests/CoupledA64.lean`, on the AArch64 fixtures:
 - argv and the stack permissions agree;
 - 0x180078 is executable only on the right;
 - a different machine state is not coupled.
+
+## First L4 example (`lean/RelTests/L4Main.lean`)
+
+A's typed whole-program `main` (`RelTests.ReplaceMainCtx.replace_main`, L3; `f` and `g` replaced)
+is linked into two RV64 `ET_EXEC` files, `examples/deploy/rv64-main_{l,r}.elf`. The linker script
+`layout-main.ld` puts `.text` at the certificates' addresses and pads it to the same size in both
+files.
+
+`l4_main` combines four results, all checked by the kernel:
+- the L2 binding of both files under the Linux model (`rvLinux_loaded`);
+- the in-place check: the files differ only in `[0x11150, 0x11164)`;
+- `coupled_inplace`;
+- `replace_main` at the left process's initial state `sL`.
+
+The hypotheses are:
+- the coupled deployment and the same auxv (category `environment`);
+- `main`'s entry contract and precondition at `sL` (category `input-contract`).
+
+**Not yet the full L4 theorem.** The L3 theorem starts both machines in one state, because its
+agreement includes `mem` equality. The right process starts in `sR`, which equals `sL` except in the
+replaced code bytes. The missing step is an L3 whose memory agreement leaves out the replaced bytes.
+That holds when neither program loads or stores them; typed accesses stay in the frame and the
+capabilities. This is agreed with A in coord.md. Once it is in, `l4_main` concludes
+`TotalRefine … sL sR`.

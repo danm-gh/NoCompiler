@@ -27,6 +27,13 @@ for f in inplace_l inplace_r inplace_rodata; do
     clang --target=aarch64-unknown-elf -march=armv8.2-a -c "a64_$f.s" -o "$scratch/a64_$f.o"
     ld.lld --build-id=none -z max-page-size=4096 -T layout.ld -e add3 "$scratch/a64_$f.o" -o "a64-$f.elf"
 done
+# the L4 example (lean/RelTests/L4Main.lean): examples/rel/replace_main_{l,r}.s at the L3 addresses
+for f in l r; do
+    clang --target=riscv64-unknown-elf -march=rv64im_zba_zbb -mabi=lp64 -mno-relax \
+        -c "../rel/replace_main_$f.s" -o "$scratch/main_$f.o"
+    ld.lld --build-id=none -z max-page-size=4096 -T layout-main.ld -e main "$scratch/main_$f.o" \
+        -o "rv64-main_$f.elf"
+done
 for f in sum sum_idx sum_wrong; do
     clang --target=aarch64-unknown-elf -march=armv8.2-a -c "../rel/a64/$f.s" -o "$scratch/$f.o"
     ld.lld --build-id=none -z max-page-size=4096 -pie --hash-style=gnu \
