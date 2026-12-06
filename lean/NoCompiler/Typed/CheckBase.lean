@@ -1,4 +1,5 @@
 import NoCompiler.Typed.Sem
+import NoCompiler.Generic.Typed
 import NoCompiler.Typed.Search
 
 /-
@@ -149,9 +150,7 @@ inductive CertMode where
 
 /-- The type of a program point: Γ (a register not listed is `int`), Ψ, C. (Φ, the
     frame depth and tokens come with frames and calls.) -/
-structure STy where
-  regs : List (Reg × IExpr)
-  facts : List Constr
+structure STy extends Generic.Typed.Ty Reg where
   caps : List HCap := []
   /-- Φ: the saved words in the frame's slots, by offset from the lowered `sp`. -/
   slots : List (Nat × IExpr) := []

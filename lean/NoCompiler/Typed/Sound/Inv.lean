@@ -552,8 +552,8 @@ def Fn.depthOk (f : Fn) (d : Nat) : Prop := d = 0 ∨ ∃ F, f.frame = some F �
     entry valuation `ι0` and the function's permission `P`. -/
 structure Inv (f : Fn) (T : TokEnv) (P : Perm) (s0 : State) (ι0 : Val)
     (S : STy) (s : State) (ι : Val) (F : TokFp) : Prop where
-  facts : ∀ p ∈ S.facts, p.holds ι
-  regs : ∀ p ∈ S.regs, HasInt ι (s.reg p.1) p.2
+  facts : Generic.Typed.FactsHold S.facts ι
+  regs : Generic.Typed.RegsHold S.regs s.reg ι
   prot : ∀ x ∈ f.protectedVars, ι x = ι0 x
   valid : ∀ c ∈ S.caps, c.cap.valid T ι F s.mem
   sep : ∀ c ∈ S.caps, ∀ d ∈ S.caps, c.id ≠ d.id → c.cap.exclusive = true →
