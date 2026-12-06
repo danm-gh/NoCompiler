@@ -56,7 +56,7 @@ def vok (V : R → Bool) (F : FlagBit → Bool) : VExp w R → Bool
   | .reg r => V r
   | .pc => true
   | .bin _ a b => vok V F a && vok V F b
-  | .not a => vok V F a
+  | .not a | .zext _ a | .sext _ a => vok V F a
   | .flag f => F f
 
 def cok (V : R → Bool) (F : FlagBit → Bool) : CExp w R → Bool
@@ -78,7 +78,7 @@ theorem VExp.eval_congr (h : MAgree V F Z s t) :
   | .bin _ a b, ok => by
     simp only [vok, Bool.and_eq_true] at ok
     simp only [VExp.eval, VExp.eval_congr h a ok.1, VExp.eval_congr h b ok.2]
-  | .not a, ok => by simp only [VExp.eval, VExp.eval_congr h a ok]
+  | .not a, ok | .zext _ a, ok | .sext _ a, ok => by simp only [VExp.eval, VExp.eval_congr h a ok]
   | .flag f, ok => by simp only [VExp.eval, h.flag f ok]
 
 omit [DecidableEq R] in
@@ -109,7 +109,7 @@ def delR (V : R → Bool) (d : R) : R → Bool := fun r => !decide (r = d) && V 
 
 /-- The flags that agree after `setFlags f`. -/
 def fpost (V : R → Bool) (F : FlagBit → Bool) : FlagExp w R → FlagBit → Bool
-  | .awc a b cin => fun
+  | .awc a b cin | .awcN _ a b cin => fun
     | .q => F .q
     | _ => vok V F a && vok V F b && cok V F cin
   | .nzc v c => fun
@@ -205,7 +205,7 @@ theorem fpost_congr (h : MAgree V F Z s t) (fe : FlagExp w R) :
     ∀ f, fpost V F fe f = true → (fe.eval s).get f = (fe.eval t).get f := by
   intro f hf
   cases fe with
-  | awc a b cin =>
+  | awc a b cin | awcN _ a b cin =>
     cases f <;> simp only [fpost, Bool.and_eq_true] at hf <;>
       first
       | exact h.flag _ hf
@@ -284,8 +284,9 @@ theorem exec1_congr : ∀ (op : MOp w R X) {V : R → Bool} {F : FlagBit → Boo
       subst hp
       have ea := VExp.eval_congr h ae ok
       simp only [MOp.exec1, MOp.step]
-      rw [← ea]
-      by_cases hal : (VExp.eval s ae).toNat % acc.align = 0
+      rw [← ea, ← h.aux]
+      by_cases hal : (I.accessOk s.aux false (VExp.eval s ae) acc.bytes &&
+          decide ((VExp.eval s ae).toNat % acc.align = 0)) = true
       · simp only [MOp.exec1, MOp.step, hal, ite_true, List.mem_singleton, forall_eq] at miss
         simp only [hal, ite_true]
         refine ⟨by simp, .ok ?_, trivial⟩
@@ -304,9 +305,9 @@ theorem exec1_congr : ∀ (op : MOp w R X) {V : R → Bool} {F : FlagBit → Boo
       have ea := VExp.eval_congr h ae ok.1
       have ev := VExp.eval_congr h ve ok.2
       simp only [MOp.exec1, MOp.step]
-      rw [← ea, ← ev]
+      rw [← ea, ← ev, ← h.aux]
       split
-      · exact ⟨by simp, .ok ⟨h.reg, h.flag, writeLE_congr h.mem _ _ _, h.pc, h.aux⟩, trivial⟩
+      · exact ⟨by simp, .ok ⟨h.reg, h.flag, writeLE_congr h.mem _ _ _, h.pc, rfl⟩, trivial⟩
       · exact ⟨by simp, .fault, trivial⟩
     · cases hp
   | .setFlags fe, V, F, a, s, t, hp, h, _ => by
@@ -502,15 +503,13 @@ theorem exec_congr {i : L.Instr} {ops : List (MOp w L.R L.X)} {V : L.R → Bool}
     · cases hs : L.exec i s <;> simp_all [Out.toOption]
     · cases ht : L.exec i t <;> simp_all [Out.toOption]
 
-/-- The same accesses: one state's step is allowed by `P` exactly when the other's is (both
-    runs nonfaulting: the permission correspondence of `IsaLowering` holds on completion). -/
+/-- Ordinary runs with the same trace require the same permissions. -/
 theorem instrOk_congr {i : L.Instr} {ops : List (MOp w L.R L.X)} {s t : L.State} (P : Perm w)
     (hl : L.lower i = some ops) (ev : (L.runAt i ops t).2 = (L.runAt i ops s).2)
-    (hs : (L.runAt i ops s).1 ≠ .fault) (ht : (L.runAt i ops t).1 ≠ .fault) :
+    {ms mt : MState w L.R L.A}
+    (hs : (L.runAt i ops s).1 = .ok ms) (ht : (L.runAt i ops t).1 = .ok mt) :
     L.InstrOk P i s ↔ L.InstrOk P i t := by
-  rw [L.lower_access i ops s P hl hs, L.lower_access i ops t P hl ht]
-  unfold IsaLowering.runAt at ev
-  rw [ev]
+  rw [L.lower_access_ok P hl hs, L.lower_access_ok P hl ht, ev]
 
 end Lowered
 
