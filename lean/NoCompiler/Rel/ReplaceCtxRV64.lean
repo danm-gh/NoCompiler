@@ -283,6 +283,9 @@ structure CtxCert where
   /-- The left values `ra` may hold at a pc (a region entry called from several sites: its
       return addresses), used where `ra` gives none. Default: none. -/
   ras : Word → List Word := fun _ => []
+  /-- Further registers with a known left value at a pc (e.g. the base of a PC-relative load,
+      after its `auipc`). Default: none. -/
+  kvx : Word → List (Reg × Word) := fun _ => []
   entry : Word → Bool
   domL : Dom
   domR : Dom
@@ -299,9 +302,9 @@ def toCtx (rets : List Word) : Replace.Ctx.Cert L where
   domR := dom C.domR
   ret q := rets.contains q
   out := (fun _ => true, fun _ => true)
-  kv p := match C.ra p with
+  kv p := ((match C.ra p with
     | some v => [(some 1, v)]
-    | none => []
+    | none => []) : List (Option Reg × Word)) ++ (C.kvx p).map fun rv => (some rv.1, rv.2)
   kvIn p := if (C.ras p).isEmpty then [] else [(some 1, C.ras p)]
 
 /-- The return addresses known at a pc: the one of `ra`, else the set `ras`. -/
@@ -310,8 +313,8 @@ def raAt (q : Word) : List Word :=
   | some v => [v]
   | none => C.ras q
 
-/-- No `ra` value known at a pc. -/
-def noRa (q : Word) : Bool := C.ra q == none && (C.ras q).isEmpty
+/-- No `ra` value (nor any other register value) known at a pc. -/
+def noRa (q : Word) : Bool := C.ra q == none && (C.ras q).isEmpty && (C.kvx q).isEmpty
 
 /-- A valid point (as the shared `okPt`). -/
 def okPt (q : Word) : Bool :=
@@ -332,8 +335,8 @@ theorem pt_of_ra {rets : List Word} {l : State}
   obtain ⟨ok, nr⟩ := h ((live_iff l).mp hl)
   simp only [noRa, Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff] at nr
   refine ⟨ok, fun _ => ⟨fun rv hrv => ?_, fun rv hrv => ?_⟩⟩
-  · simp [toCtx, nr.1] at hrv
-  · simp [toCtx, nr.2] at hrv
+  · simp [toCtx, nr.1.1, nr.2] at hrv <;> cases hrv
+  · simp [toCtx, nr.1.2] at hrv
 
 /-- At a pc of the left domain, the point facts give `ra` one of the known return addresses. -/
 theorem ra_of_pt {rets : List Word} {l : State}
@@ -345,7 +348,7 @@ theorem ra_of_pt {rets : List Word} {l : State}
   generalize hv0 : C.ra l.pc = ov at hne ⊢
   cases ov with
   | some v =>
-    have := kv.1 (some 1, v) (by simp [toCtx, hv0])
+    have := kv.1 (some 1, v) (by simp [toCtx, hv0] <;> exact List.mem_cons_self)
     simp only [List.mem_singleton]
     exact this
   | none =>
@@ -1277,7 +1280,7 @@ theorem wholeSim {M : Code → State → State → Prop} (hM : Mach M) {rets : L
         | some v =>
         simp only [Bool.and_eq_true, beq_iff_eq] at hra
         obtain ⟨hvok, hvra⟩ := hra
-        have hral : l.reg 1 = v := kv.1 (some 1, v) (by simp [CtxCert.toCtx, pcOf_eq, hpc, hv0])
+        have hral : l.reg 1 = v := kv.1 (some 1, v) (by simp [CtxCert.toCtx, pcOf_eq, hpc, hv0] <;> exact List.mem_cons_self)
         have hlr : l = r := eq_of_agree (V := ((C.toCtx rets).agr l.pc).1)
           (fun x => by simp only [CtxCert.toCtx, Option.elim, hpc]; exact allAgr_sound hall x)
           ⟨ag.reg, ag.flag, fun y _ => ag.mem y (by simp [deadZ, Shared.Region.mem]), ag.pc, ag.aux⟩

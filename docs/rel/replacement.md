@@ -423,7 +423,19 @@ whose code outside the region has no typed certificate):
   replaced code bytes (`Deployment/InPlace`: `coupled_inplace`), so the memories agree outside a
   zone `Z` (`InvZ`). Three more hypotheses, each trivial for `Z = ∅` (`wholeRefineUM` is the
   case `Z = ∅`):
-  - H-miss (`MissHyp`): no load of the shared code at a reached state reads `Z`.
+  - H-miss (`MissHyp`): no load of the shared code at a reached state, where the rows' known
+    values hold, reads `Z`.
+    - `CtxCert.kvx` lists further registers with a known left value at a pc. One example is the
+      base of a PC-relative load after its `auipc`. The rows check these values like `ra`, and
+      `noRa` (nothing claimed at a landing point) covers them too.
+    - `loadMissB zb` discharges a load whose base register is known (`knownReg`), when every byte
+      it reads is outside the Bool zone `zb`.
+    - `missHyp_of_known` leaves the hypothesis `MissHypRest` for the other loads only.
+      `missHyp_of_all` covers the case where every covered load is discharged.
+    - Frame loads (`sp`-relative): `missHyp_of_sp` reduces them to one hypothesis, H-sp
+      (`SpHyp`): at the reached shared states, `sp` lies in `[slo, shi)`. A Bool check per load
+      (`spLoadB`, without wrap-around) shows that the bytes read miss the zone `[zlo, zhi)` for
+      every such `sp`. `loadMissSB` combines it with `loadMissB`.
   - H-fp (`FpHyp`): at a reached region entry, the candidate's permission reads no byte of `Z`.
     It is discharged by `noFpB` when the candidate has no entry capability and no stack frame
     (`fpHyp_of_noFp`).
@@ -440,7 +452,8 @@ whose code outside the region has no typed certificate):
 - Test: `RelTests/ReplaceUntypedCtx` (the binaries of `ReplaceTwoCtx`, with `main` treated as
   untyped and its `ret` a declared jump to `0x10000`; `replace_inplace`: `Z` is `f`'s code
   bytes; `replace_dyn`: the `ret` in `dyns`; `replace_known_call`: a call through
-  `auipc ra, 0; jalr ra, 20(ra)`, H-jt discharged by `jtKnownB`). Negatives:
+  `auipc ra, 0; jalr ra, 20(ra)`, H-jt discharged by `jtKnownB`; `replace_known_load`: `auipc a5, 0; ld a4, 4(a5)`, H-miss
+  discharged by `loadMissB`). Negatives:
   - no target declared;
   - a target inside the region;
   - a missing call site in `ras`;
@@ -449,7 +462,11 @@ whose code outside the region has no typed certificate):
   - a dynamic jump that is also covered;
   - a wrong known `ra` at the call's `jalr`;
   - a target set other than the computed target;
-  - no known `ra`.
+  - no known `ra`;
+  - a known-base load that meets the zone;
+  - a load with no known base;
+  - a wrong known base;
+  - a value claimed at a region's return site.
 
 ## 6. Safety
 
@@ -540,7 +557,13 @@ RV64 (`Rel/ReplaceCtxRV64`, used by `wholeRefineE`):
 - Run completeness is partial. `E` is keyed by the whole state, so a run that reaches the same
   state twice and gets two different kernel answers is not a `stepE E` run. That needs a
   syscall that leaves no trace event (a failing one) and a program that then comes back to the
-  same state. A history-keyed environment (answers indexed by the trace) closes this gap.
+  same state. An example is an `EAGAIN` retry loop that reloads its arguments.
+
+This is extended only when a concrete proof fails, and then minimally (decision of 2026-12-06).
+`SysEnv` is sound as it is: what it lacks is run completeness only, and person and unzip do not
+need that. If a proof does need it, the extension is not a history list. It is an abstract
+environment state, like the world of CompCert's `Events.v`: a relation
+`E → Req → Resp → E → Prop`, with the environment state carried in the run state.
 
 ## 8. Trace refinement (separate milestone)
 
