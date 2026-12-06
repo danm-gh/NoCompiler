@@ -555,6 +555,7 @@ def flowStep (ld : LdOp → Tm → Tm → Tm) (σ : Side) (scratch : Option Tm) 
     match Generic.Rel.condition (flowReg σ scratch) (σ.pc.map Tm.lit) (fun _ => none) c with
     | none | some (.blit false) => none
     | some _ => some σ
+  | .opaque (.setIT bits) [] [] => some (setIT σ bits)
   | .opaque .advanceIT [] [] =>
     let it := itOf σ
     some (setIT σ (if (it.toNat &&& 0xF) != 0 then State.itAdvance it else it))
@@ -571,11 +572,20 @@ structure FlowState where
   side : Side
   scratch : Option Tm := none
 
+def flowITDecision (σ : Side) (branch : Bool) : Option Tm :=
+  let it := itOf σ
+  let mask := it.toNat &&& 0xF
+  if mask = 0 then some (.lit 0)
+  else if branch && mask != 8 then some (.lit 2)
+  else (condT σ (BitVec.ofNat 4 (it.toNat >>> 4))).map fun t => .b2w (nfNot t)
+
 def scratchStep (ld : LdOp → Tm → Tm → Tm) (q : FlowState) : Lower.Op → Option FlowState
   | .setReg none e => (flowWord q.side q.scratch e).map fun t =>
       { q with scratch := some t }
   | .opaque .itActive [none] [] =>
     some { q with scratch := some (.lit (if (itOf q.side).toNat &&& 0xF = 0 then 0 else 1)) }
+  | .opaque (.itDecision branch) [none] [] =>
+    (flowITDecision q.side branch).map fun t => { q with scratch := some t }
   | .opaque (.condValue cond) [none] [] =>
     (condT q.side cond).map fun t => { q with scratch := some (.b2w t) }
   | op => (flowStep ld q.side q.scratch op).map fun side => { q with side }
@@ -615,7 +625,7 @@ def plainAddress (base : Reg4) : AddrMode → Bool
   | .pre _ | .post _ => base != Reg4.sp
   | .reg .. => false
 
-def conditionalViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
+def fullViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
     (i : Instr) (σ : Side) : Res :=
   (Generic.Rel.sym (Lower.isa prof) (symbolicFlow ld) 8 i ⟨σ, none⟩).finish fun t =>
     some (setIT t.side (itOf t.side))
@@ -632,11 +642,11 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
   | .cbz nz rn imm =>
     if (p.truncate 32 + 4#32 + BitVec.ofNat 32 imm).getLsbD 0 then
       stepExec ld p false nextPc it (.cbz nz rn imm) σ
-    else conditionalViaLowering prof ld (.cbz nz rn imm) σ
+    else fullViaLowering prof ld (.cbz nz rn imm) σ
   | .bCond c imm width =>
     if (p.truncate 32 + 4#32 + BitVec.ofInt 32 imm).getLsbD 0 then
       stepExec ld p false nextPc it (.bCond c imm width) σ
-    else conditionalViaLowering prof ld (.bCond c imm width) σ
+    else fullViaLowering prof ld (.bCond c imm width) σ
   | .bx rm =>
     match bxRes σ it (rd32 p σ rm) with
     | .next _ => takenViaLowering prof ld (.bx rm) true 3 σ
@@ -644,6 +654,10 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
   | .adr rd imm width =>
     if rd = Reg4.pc then stepExec ld p false nextPc it (.adr rd imm width) σ
     else takenViaLowering prof ld (.adr rd imm width) false 4 σ
+  | .it firstCond mask =>
+    if firstCond == 0xF#4 || mask == 0#4 then
+      stepExec ld p false nextPc it (.it firstCond mask) σ
+    else fullViaLowering prof ld (.it firstCond mask) σ
   | .ldrLit mw signed rd imm width =>
     let ea := alignDown4 (p.truncate 32 + 4#32) + BitVec.ofInt 32 imm
     if rd = Reg4.pc ∨ rd = Reg4.sp ∨ ¬ aligned32 ea mw.bytes then
@@ -661,6 +675,12 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
     if plainData i then takenViaLowering prof ld i false 4 σ
     else stepExec ld p false nextPc it i σ
 
+/-- Bodies already using shared term transfer can keep their lowered IT split. -/
+def itLowered (i : Instr) : Bool :=
+  match i with
+  | .nop .. | .adr .. => true
+  | _ => plainData i
+
 /-- Full ARMv7E-M symbolic step: mixed-width fetch/decode, profile check, IT placement check,
     IT condition fork/skip/advance, and instruction execution. -/
 def sym (prof : Profile) (c : Code) (ld : LdOp → Tm → Tm → Tm) (p : Word) (σ : Side) : Res :=
@@ -676,6 +696,7 @@ def sym (prof : Profile) (c : Code) (ld : LdOp → Tm → Tm → Tm) (p : Word) 
         let nextPc : Word := (p.truncate 32 + BitVec.ofNat 32 i.width).zeroExtend 64
         let nextIT : BitVec 8 := if inIT then State.itAdvance it else it
         if inIT then
+          if itLowered i then fullViaLowering prof ld i σ else
           let cond : Cond := BitVec.ofNat 4 (it.toNat >>> 4)
           match condT σ cond with
           | none => .stuck

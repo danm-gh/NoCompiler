@@ -162,6 +162,25 @@ example : resultPc (exchange { symbolic 0x1000 with regs := fun _ => .lit 0x2001
 example : (match exchange { symbolic 0x1000 with regs := fun _ => .lit 0x2000 } with
     | .dead => true | _ => false) = true := by decide +kernel
 
+
+example : (match outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1002 0
+    (.it 0 8) (symbolic 0x1000) with
+    | .next σ => some (itOf σ)
+    | _ => none) = some (8#8) := by decide +kernel
+
+private def conditionalMove : NoCompiler.Rel.Res :=
+  fullViaLowering .base NoCompiler.Rel.Tm.ld (.movImm Reg4.r0 7 false false none 4)
+    (setIT conditionInputs 8)
+
+private def selectedReg (v : Word) : NoCompiler.Rel.Res → Option Word
+  | .fork test yes no =>
+    let ρ := { NoCompiler.Rel.Env.zero with w := fun _ => v }
+    some (((if test.B ρ then yes else no).regs 0).W ρ)
+  | _ => none
+
+example : selectedReg 0 conditionalMove = some 7 := by decide +kernel
+example : selectedReg 3 conditionalMove = some 3 := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 
