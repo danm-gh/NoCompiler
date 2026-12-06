@@ -323,7 +323,7 @@ theorem kept_eq {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} {F :
     have hx : ι x0 = (reg s0 r0).toNat := by
       rw [h.prot x0 (List.mem_append_left _ (List.mem_append_right _ (List.mem_map.2 ⟨_, hp, rfl⟩)))]
       exact entryVal_reg hn ιp s0 hp
-    exact hv.word_eq (by simp [HasInt, hx])
+    exact hv.word_eq (by simp [Shared.HasIntW, hx])
   · cases this
 
 theorem readReg64_x30 (s : Arm64.State) : s.readReg64 (.gpr 30#5) = reg s Reg.x30 :=
@@ -413,7 +413,8 @@ theorem retOut_post {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} 
     have := ho p hp
     split at this
     · rename_i v hv
-      have h1 := (h.regs _ (lookup_mem hv)).congr' (ι' := IExpr.upd ι θ)
+      have hreg : HasInt ι (reg s p.1) v := h.regs _ (lookup_mem hv)
+      have h1 := hreg.congr' (ι' := IExpr.upd ι θ)
         (by have := h.entEqMod hs hE this; simpa using this)
       rw [hrg]
       exact h1.of_eq (hscope _ (hor p hp))
