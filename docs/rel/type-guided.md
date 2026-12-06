@@ -400,11 +400,31 @@ Measure: F3 arithmetic classes on the kernel stage (`udiv7`, `sdiv4`, `mulh`, `a
 `udiv7` needs `mulhu` facts (the high half of a 128-bit product); that is the next atom, with the
 same shape of fact as `mul`.
 
-### 8.6 Order
+### 8.6 ConvPerChannel against pair-dot: is 2:1 enough?
+
+No. From `pair-dot-scalar.s` and `integrate-pair-dot.py` (A's person recheck directory):
+
+* The original inner loop runs over the input depth once per output channel: one multiply and
+  add per element.
+* `nc_pair_dot` runs over the depth in chunks of 8, unrolled 8 times. Each 64-bit `ld` holds
+  the weights of two channels. One `mul` and `add` accumulate both channels' sums, in the two
+  32-bit halves of `a3`. ConvPerChannel' calls it once per pair of output channels.
+* The alignment is unroll-and-jam: one candidate inner loop covers two consecutive runs of the
+  original inner loop, 8 elements per iteration. That needs ratio 8:1 (8.2) and two runs of one
+  loop fused (8.3 phase cuts). The outer channel loop is 2:1, which exists already.
+* The arithmetic needs lane facts. `(x + 128)·(w0 + 2^32·w1)` must split into two lane sums,
+  which needs the distributing `norm` (8.4). The lanes must not carry into each other, which
+  follows from the bounds of 8-bit inputs times 32-bit weights over at most 256 elements (8.5,
+  facts on the masks and quotients that extract a lane).
+* The weights change layout: packed int64 words against the original int8 filter. The cut's
+  memory relation has to relate the two tables (8.3 range relations, over the weights).
+
+It is an acceptance test after 8.2–8.4, not a separate rule.
+
+### 8.7 Order
 
 1. 8.5: the kernel route for non-linear arithmetic (built; requant acceptance pending).
-2. Check whether ConvPerChannel's two-channel form fits the existing 2:1 alignment. Then 8.2
-   (ratios from samples, exit alignment).
+2. 8.2 (ratios from samples, exit alignment). ConvPerChannel needs more than 2:1 (8.6).
 3. 8.4 (degree-2 candidates, distributing `norm`).
 4. 8.3 (phase cuts, range memory relations).
 
