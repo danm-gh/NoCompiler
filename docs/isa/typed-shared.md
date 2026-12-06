@@ -123,3 +123,22 @@ certificate order and fixed witness choices. Verify a changed module and
 its dependents under `nc-lean` first, then run the required whole-tree build
 once for each PR-ready milestone. Record counts, any verdict delta and
 standard-axiom checks alongside the comparison.
+
+## Stored scalar type checkpoint
+
+AArch64 and Thumb-2 store the ordered register bindings and facts in
+`Generic.Typed.Ty`. Each checker extends that record with its existing slot,
+flag and ISA-specific payload. Named certificate fields, defaults, and
+checker entry points keep their existing layout at the source interface.
+The capability/slot interpretation and the per-ISA type-guided bridges still
+follow the migration plan above.
+
+- **AArch64.** Against `d478f2ef` (the design branch integrated with main
+  `8ae26874`), replayed the same frozen `tests/typed/corpus/a64` and
+  `musl-a64` exports. All 111 Lean function and program verdicts matched
+  (110 true, one false). The false verdict was the same for `o2_crc32` in
+  both runs. The release Rust typed corpus test also passed, including the
+  negative expectations.
+- **Thumb-2.** Compared with AArch64 migration commit `e72a8617`, using the
+  same linked Cortex-M4/M7 proof inputs. All 33 boolean verdicts across loop,
+  typed memory safety, equivalence-side types, returns and calls matched.
