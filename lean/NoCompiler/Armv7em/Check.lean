@@ -364,6 +364,19 @@ def stackCovers (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) : Bool :=
 def memAccessOk (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (needWrite : Bool) : Bool :=
   f.stackCovers S ea width align || f.capCovers S ea width align needWrite
 
+/-- Update tracked stack slots after a checked store. -/
+def storeUpdate (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (value : Option IExpr) : Ty :=
+  if f.capCovers S ea width align true then S
+  else
+    match f.stackOffset? S ea width align with
+    | some c =>
+      if width == 4 && c % 4 == 0 then
+        match value with
+        | some v => S.setSlot4 c v
+        | none => S.killSlots c (c + 4)
+      else S.killSlots c (c + Int.ofNat width)
+    | none => S.clearSlots
+
 /-! ## Condition facts from `Flags32` -/
 
 /-- Exact arithmetic fact implied when `cond` holds (or fails) on `Flags32`.
@@ -749,17 +762,7 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
       | some (ea, wb) =>
         if !f.memAccessOk S ea w.bytes w.bytes true then false
         else
-          let S1 :=
-            if f.capCovers S ea w.bytes w.bytes true then S
-            else
-              match f.stackOffset? S ea w.bytes w.bytes with
-              | some c =>
-                if w == .w && c % 4 == 0 then
-                  match S.reg rt with
-                  | some v => S.setSlot4 c v
-                  | none => S.killSlots c (c + 4)
-                else S.killSlots c (c + Int.ofNat w.bytes)
-              | none => S.clearSlots
+          let S1 := f.storeUpdate S ea w.bytes w.bytes (S.reg rt)
           let S2 := match wb with
             | some a => if rn == Reg4.pc then S1 else S1.setReg rn a
             | none => S1

@@ -2239,46 +2239,10 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
       have hex' : exec prof (.str wid rt rn mode wd) s =
           some ((s2.setPc (s.pc + BitVec.ofNat 32 (Instr.str wid rt rn mode wd).width)).advanceIT) := by
         rw [hExec] <;> simp [ea, wb, s1, s2, halign, hrtB]
-      let S1 :=
-        if f.capCovers S eaE wid.bytes wid.bytes true then S
-        else match f.stackOffset? S eaE wid.bytes wid.bytes with
-          | some c =>
-            if wid == .w && c % 4 == 0 then
-              match S.reg rt with | some v => S.setSlot4 c v | none => S.killSlots c (c + 4)
-            else S.killSlots c (c + Int.ofNat wid.bytes)
-          | none => S.clearSlots
-      have hS1 : Holds f E S1 s1 ι ∧ S1.regs = S.regs ∧ S1.it = S.it := by
-        by_cases hcap : f.capCovers S eaE wid.bytes wid.bytes true = true
-        · simp only [S1, hcap, ↓reduceIte]
-          obtain ⟨_, ⟨b, hbm, hfp, _⟩, _⟩ := capCovers_sound sf he hpre h hea hwPos hwPos hcap
-          exact ⟨h.writeMem_cap hpre hcanWr ⟨b, hbm, hfp⟩, by simp, by simp⟩
-        · simp only [S1, hcap, Bool.false_eq_true, ↓reduceIte]
-          cases hstOff : f.stackOffset? S eaE wid.bytes wid.bytes with
-          | none =>
-            exact ⟨h.writeMem_clearSlots hcanWr, rfl, rfl⟩
-          | some c =>
-            obtain ⟨heaEq, hc1, hc2, hcAl⟩ := stackOffset_sound sf h hea hstOff
-            by_cases hwc : wid = .w ∧ c % 4 = 0
-            · obtain ⟨rfl, hc4⟩ := hwc
-              simp only [beq_self_eq_true, hc4, Bool.and_self, ↓reduceIte]
-              cases hsrt : S.reg rt with
-              | some ev =>
-                have hv := h.regs (rt, ev) (lookup_mem hsrt)
-                have hwr := h.writeMem_setSlot4 hpre hc1 (by simpa [MemWidth.bytes] using hc2) hc4 hv
-                  (by rw [← heaEq]; exact hcanWr)
-                exact ⟨by simpa [s1, ea, heaEq, MemWidth.bytes] using hwr, rfl, rfl⟩
-              | none =>
-                have hwr := h.writeMem_killSlots (val := (s.reg rt).toNat) hpre hc1 hc2 (by rw [← heaEq]; exact hcanWr)
-                exact ⟨by simpa [s1, ea, heaEq, MemWidth.bytes] using hwr, rfl, rfl⟩
-            · have hwcB : (wid == .w && c % 4 == 0) = false := by
-                cases h1 : (wid == .w)
-                · rfl
-                · have r1 : wid = .w := eq_of_beq h1
-                  have h2 : c % 4 ≠ 0 := fun hc => hwc ⟨r1, hc⟩
-                  simp [beq_false_of_ne h2]
-              simp only [hwcB, Bool.false_eq_true, ↓reduceIte]
-              have hwr := h.writeMem_killSlots (val := (s.reg rt).toNat) hpre hc1 hc2 (by rw [← heaEq]; exact hcanWr)
-              exact ⟨by simpa [s1, ea, heaEq] using hwr, rfl, rfl⟩
+      let S1 := f.storeUpdate S eaE wid.bytes wid.bytes (S.reg rt)
+      have hS1 : Holds f E S1 s1 ι ∧ S1.regs = S.regs ∧ S1.it = S.it :=
+        storeUpdate_sound sf he hpre h hea (fun ev hev => h.regs (rt, ev) (lookup_mem hev))
+          hwPos hwPos hmemOk
       let S2 := match (generalizing := false) wbE with | some a => if rn == Reg4.pc then S1 else S1.setReg rn a | none => S1
       have hS2 : Holds f E S2 s2 ι ∧ (∀ p ∈ S2.regs, p.1 ≠ Reg4.pc) ∧ s2.itState = s.itState ∧ S2.it = S.it := by
         rcases hwb with ⟨hwbC, hwbE⟩ | ⟨a, aE, hwbC, hwbE, hwb⟩

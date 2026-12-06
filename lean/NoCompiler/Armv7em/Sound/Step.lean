@@ -540,6 +540,38 @@ theorem bv_add_ofInt_ofNat (b : Addr32) (c : Int) (n : Nat) :
     Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
   omega
 
+/-- A checked byte store updates the slots indicated by its abstract address and value. -/
+theorem storeUpdate_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : Dom32}
+    {a : Addr32} {ea : IExpr} {word : Word32} {value : Option IExpr} {width align : Nat}
+    (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
+    (h : Holds f E S s ι) (ha : HasInt32 ι a ea)
+    (hv : ∀ v, value = some v → HasInt32 ι word v)
+    (hwidth : 1 ≤ width) (halign : 1 ≤ align)
+    (hc : f.memAccessOk S ea width align true = true) :
+    let S' := f.storeUpdate S ea width align value
+    Holds f E S' (s.setMem (writeLE s.mem a word.toNat width)) ι ∧
+      S'.regs = S.regs ∧ S'.it = S.it := by
+  have ⟨_, hperm⟩ := memAccessOk_sound sf he hpre h ha hwidth halign hc
+  dsimp only [Fn.storeUpdate]
+  by_cases hcap : f.capCovers S ea width align true = true
+  · simp only [hcap, ↓reduceIte]
+    obtain ⟨_, ⟨b, hbm, hfp, _⟩, _⟩ := capCovers_sound sf he hpre h ha hwidth halign hcap
+    exact ⟨h.writeMem_cap hpre hperm ⟨b, hbm, hfp⟩, trivial, trivial⟩
+  · simp only [hcap, Bool.false_eq_true, ↓reduceIte]
+    cases hstack : f.stackOffset? S ea width align with
+    | none => exact ⟨h.writeMem_clearSlots hperm, rfl, rfl⟩
+    | some c =>
+      obtain ⟨rfl, hc1, hc2, _⟩ := stackOffset_sound sf h ha hstack
+      by_cases hs : width = 4 ∧ c % 4 = 0
+      · obtain ⟨rfl, hc4⟩ := hs
+        simp only [beq_self_eq_true, hc4, Bool.and_self, ↓reduceIte]
+        cases hvalue : value with
+        | none => exact ⟨h.writeMem_killSlots hpre hc1 hc2 hperm, rfl, rfl⟩
+        | some v =>
+          exact ⟨h.writeMem_setSlot4 hpre hc1 hc2 hc4 (hv v hvalue) hperm, rfl, rfl⟩
+      · simp only [Bool.and_eq_true, beq_iff_eq, hs, ↓reduceIte]
+        exact ⟨h.writeMem_killSlots hpre hc1 hc2 hperm, rfl, rfl⟩
+
 theorem storeRegs_frame {P : Perm32} {m0 : Addr32 → Byte} {s : State}
     (regs : List Reg4) (a : Addr32) (m : Addr32 → Byte)
     (hfr : Frame P m0 m)
