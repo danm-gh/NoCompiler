@@ -2987,30 +2987,38 @@ pub fn summary(res: &Map<String, Value>) -> String {
     format!("{what}; memory safety not established: {note}")
 }
 
-/// Request a kernel proof of replacement under the original typed contract.
+/// Prove that the candidate replaces the original: the strongest theorem available for the
+/// inputs (ISA from the ELF), reported with the level it reaches and the assumptions left.
 #[derive(clap::Args)]
 pub struct VerifyArgs {
-    /// Original RV64 assembly, optionally followed by :FUNCTION; or a linked RV64/AArch64 ELF
-    /// file followed by :FUNCTION or :START:END (level 2, both sides ELF files).
+    /// The original: a linked ELF file with `:FUNCTION[,FUNCTION…]` or `:START:END`, or RV64
+    /// assembly `FILE.s[:FUNCTION]`.
     left: String,
-    /// Candidate: the same forms as the original.
+    /// The candidate: assembly `FILE.s[:FUNCTION]` (one per function, comma-separated), or a
+    /// linked ELF file.
     right: String,
     /// Store proof artifacts under this directory.
     #[arg(long)]
     keep: Option<String>,
-    /// ELF files only: also prove that the two files are equal outside the replaced region
-    /// (both ET_EXEC, the functions at the same address).
+    /// Two ELF files: also prove that they are equal outside the replaced region (both
+    /// ET_EXEC, the functions at the same address).
     #[arg(long)]
     in_place: bool,
-    /// Check raw ELF files against the certified Cortex-M firmware pair.
-    #[arg(long, conflicts_with_all = ["in_place", "a64_l4"])]
-    thumb_l4: bool,
-    /// Use MODULE.certificate for a different Thumb firmware pair.
-    #[arg(long, requires = "thumb_l4")]
-    thumb_l4_certificate: Option<String>,
-    /// Check an AArch64 L4 certificate from a built Lean module against two raw ELF paths.
-    /// The module must export MODULE.certificate.
+    /// A Lean module exporting `MODULE.certificate`, the proof to bind to the two ELF files
+    /// (AArch64, Thumb-2; a Thumb pair without it uses the certified firmware pair).
     #[arg(long, value_name = "MODULE", conflicts_with = "in_place")]
+    certificate: Option<String>,
+    /// Write the generated Lean modules without building them (no theorem).
+    #[arg(long)]
+    no_build: bool,
+    /// (deprecated: the ISA comes from the ELF) Thumb-2 firmware pair.
+    #[arg(long, hide = true, conflicts_with_all = ["in_place", "a64_l4"])]
+    thumb_l4: bool,
+    /// (deprecated: --certificate) Thumb-2 certificate module.
+    #[arg(long, hide = true)]
+    thumb_l4_certificate: Option<String>,
+    /// (deprecated: --certificate) AArch64 certificate module.
+    #[arg(long, hide = true, value_name = "MODULE", conflicts_with = "in_place")]
     a64_l4: Option<String>,
     /// Several functions of one RV64 ELF (`ORIG.elf:F1,F2 C1.s,C2.s`): a hand-written region
     /// equivalence `FUNC=Module.theorem` used for FUNC in place of the checks (repeatable;
@@ -3023,12 +3031,98 @@ pub struct VerifyArgs {
     /// Several functions: the Lean project directory.
     #[arg(long, default_value = "lean")]
     lean: String,
-    /// Several functions: build the generated modules.
-    #[arg(long)]
+    /// (deprecated: modules are built unless --no-build)
+    #[arg(long, hide = true)]
     build: bool,
     /// Several functions: replace existing generated modules.
     #[arg(long)]
     overwrite: bool,
+}
+
+/// The Lean name of a generated instance: the ELF's stem (and the function), alphanumeric,
+/// starting with a capital.
+fn l4_name(elf: &str, func: Option<&str>) -> String {
+    let stem = std::path::Path::new(elf)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Multi");
+    let mut out = String::new();
+    for part in std::iter::once(stem).chain(func) {
+        let mut cs: Vec<char> = part.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        if let Some(c) = cs.first_mut() {
+            *c = c.to_ascii_uppercase();
+        }
+        out.extend(cs);
+    }
+    if out.starts_with(|c: char| c.is_ascii_uppercase()) {
+        out
+    } else {
+        format!("M{out}")
+    }
+}
+
+/// The ELF machine of a file (`e_machine`), if it is an ELF file.
+fn elf_machine(path: &str) -> Option<u16> {
+    use std::io::Read;
+    let mut head = [0u8; 20];
+    std::fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
+    (head[..4] == *b"\x7fELF").then(|| u16::from_le_bytes([head[18], head[19]]))
+}
+
+const EM_ARM: u16 = 40;
+const EM_AARCH64: u16 = 183;
+const EM_RISCV: u16 = 243;
+
+/// The hypotheses of the generated L4 theorem (`l4_contracts` in `DIR/Main.lean`): each binder
+/// `(hX : …)`, as an input contract of the original program or an environment assumption.
+fn l4_assumptions(dir: &str) -> Vec<Value> {
+    let Ok(text) = std::fs::read_to_string(std::path::Path::new(dir).join("Main.lean")) else {
+        return vec![];
+    };
+    let Some(start) = text.find("theorem l4_contracts") else {
+        return vec![];
+    };
+    let end = text[start..].find(":=").map_or(text.len(), |e| start + e);
+    let stmt = &text[start..end];
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut cur = String::new();
+    for ch in stmt.chars() {
+        match ch {
+            '(' => {
+                if depth == 0 {
+                    cur.clear();
+                } else {
+                    cur.push(ch);
+                }
+                depth += 1;
+            }
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    if let Some((name, ty)) = cur.split_once(" : ") {
+                        let name = name.trim();
+                        if name.starts_with('h') || name == "aux" {
+                            let ty = ty.split_whitespace().collect::<Vec<_>>().join(" ");
+                            let head = ty.split_whitespace().next().unwrap_or("");
+                            let kind =
+                                if matches!(head, "EnvLocal" | "Linux.Coupled") || name == "aux" {
+                                    "environment"
+                                } else {
+                                    "input-contract"
+                                };
+                            out.push(json!({"name": name, "kind": kind, "statement": ty}));
+                        }
+                    }
+                } else {
+                    cur.push(ch);
+                }
+            }
+            _ if depth > 0 => cur.push(ch),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// `ORIG.elf:F1,F2,…`: the ELF and the function names, when more than one.
@@ -3041,6 +3135,54 @@ fn multi_functions(left: &str) -> Option<(&str, Vec<&str>)> {
 }
 
 impl VerifyArgs {
+    /// `verify ORIG.elf:FUNC CAND.s` (or `ORIG.elf:START:END`), RV64: the generated L4
+    /// instance (`l4gen`), built.
+    fn run_l4(&self) -> (serde_json::Map<String, Value>, u8) {
+        let mut res = serde_json::Map::new();
+        let (elf, what) = self.left.split_once(':').unwrap_or((&self.left, ""));
+        let func = (!what.contains(':') && !what.is_empty()).then_some(what);
+        let args = crate::l4gen::L4Args {
+            region: self.left.clone(),
+            cand: self.right.clone(),
+            name: self
+                .name
+                .clone()
+                .unwrap_or_else(|| l4_name(elf, func.or(Some("Region")))),
+            lean: self.lean.clone().into(),
+            keep: self.keep.clone().map(Into::into),
+            build: !self.no_build,
+            force: false,
+            overwrite: self.overwrite,
+        };
+        match args.generate() {
+            Ok(Value::Object(m)) => {
+                let built = m.get("built").and_then(Value::as_bool) == Some(true);
+                let dir = m
+                    .get("dir")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                res.extend(m);
+                res.insert(
+                    "status".into(),
+                    json!(if built { "verified-l4" } else { "generated" }),
+                );
+                res.insert("assumptions".into(), json!(l4_assumptions(&dir)));
+                (res, 0)
+            }
+            Ok(v) => {
+                res.insert("status".into(), json!("tool-error"));
+                res.insert("error".into(), json!(format!("unexpected report {v}")));
+                (res, 6)
+            }
+            Err(e) => {
+                res.insert("status".into(), json!("not-established"));
+                res.insert("error".into(), json!(e));
+                (res, 1)
+            }
+        }
+    }
+
     /// `verify ORIG.elf:F1,F2 C1.s,C2.s`: the multi-region L4 instance (`l4multi`).
     fn run_multi(&self, elf: &str, fs: &[&str]) -> (serde_json::Map<String, Value>, u8) {
         let mut res = serde_json::Map::new();
@@ -3079,29 +3221,14 @@ impl VerifyArgs {
                 None => format!("{f}:{c}"),
             })
             .collect();
-        let name = self.name.clone().unwrap_or_else(|| {
-            let stem = std::path::Path::new(elf)
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("Multi");
-            let mut cs: Vec<char> = stem.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-            if let Some(c) = cs.first_mut() {
-                *c = c.to_ascii_uppercase();
-            }
-            let s: String = cs.into_iter().collect();
-            if s.starts_with(|c: char| c.is_ascii_uppercase()) {
-                s
-            } else {
-                format!("M{s}")
-            }
-        });
+        let name = self.name.clone().unwrap_or_else(|| l4_name(elf, None));
         let spec = crate::l4multi::MultiSpec {
             elf: elf.to_owned(),
             regions,
             name,
             lean: self.lean.clone().into(),
             keep: self.keep.clone().map(Into::into),
-            build: self.build,
+            build: !self.no_build,
             force: false,
             overwrite: self.overwrite,
             exe: None,
@@ -3110,7 +3237,11 @@ impl VerifyArgs {
             Ok(v) => {
                 res.insert(
                     "status".into(),
-                    json!(if self.build { "proved" } else { "generated" }),
+                    json!(if !self.no_build {
+                        "verified-l4"
+                    } else {
+                        "generated"
+                    }),
                 );
                 res.insert("level".into(), json!("L4"));
                 if let Value::Object(m) = v {
@@ -3123,6 +3254,23 @@ impl VerifyArgs {
                 res.insert("error".into(), json!(e));
                 (res, 1)
             }
+        }
+    }
+}
+
+/// The level a verified result reaches (`level`), and the assumptions left (`assumptions`: the
+/// generated theorem's, else the result's `hypotheses`).
+fn report_level(res: &mut serde_json::Map<String, Value>) {
+    let level = match res.get("status").and_then(Value::as_str) {
+        Some("verified-l4") => "L4",
+        Some("verified-l2") => "L2",
+        Some("verified-replacement") => "region",
+        _ => return,
+    };
+    res.insert("level".into(), json!(level));
+    if !res.contains_key("assumptions") {
+        if let Some(h) = res.get("hypotheses").cloned() {
+            res.insert("assumptions".into(), h);
         }
     }
 }
@@ -3150,22 +3298,35 @@ pub fn verify_main(args: &[String]) -> std::process::ExitCode {
 
 impl VerifyArgs {
     pub fn run(&self) -> std::process::ExitCode {
+        // the ISA from the original ELF; the certificate module (or a deprecated flag's)
+        let left_elf = crate::deploy::elf_path(&self.left)
+            .or_else(|| elf_machine(&self.left).map(|_| self.left.as_str()));
+        let right_elf = crate::deploy::elf_path(&self.right)
+            .or_else(|| elf_machine(&self.right).map(|_| self.right.as_str()));
+        let machine = left_elf.and_then(elf_machine);
+        let certificate = self
+            .certificate
+            .as_deref()
+            .or(self.a64_l4.as_deref())
+            .or(self.thumb_l4_certificate.as_deref());
         let deployed = if let Some((elf, fs)) = multi_functions(&self.left) {
             Some(self.run_multi(elf, &fs))
-        } else if self.thumb_l4 {
+        } else if self.thumb_l4 || machine == Some(EM_ARM) {
             Some(crate::deploy::verify_thumb_l4(
-                &self.left,
-                &self.right,
-                self.thumb_l4_certificate.as_deref(),
+                left_elf.unwrap_or(&self.left),
+                right_elf.unwrap_or(&self.right),
+                certificate,
                 self.keep.as_deref(),
             ))
-        } else if let Some(module) = self.a64_l4.as_deref() {
+        } else if let (Some(module), Some(EM_AARCH64)) = (certificate, machine) {
             Some(crate::deploy::verify_a64_l4(
-                &self.left,
-                &self.right,
+                left_elf.unwrap_or(&self.left),
+                right_elf.unwrap_or(&self.right),
                 module,
                 self.keep.as_deref(),
             ))
+        } else if machine == Some(EM_RISCV) && right_elf.is_none() && !self.in_place {
+            Some(self.run_l4())
         } else if crate::deploy::is_elf_pair(&self.left, &self.right) {
             Some(crate::deploy::verify(
                 &self.left,
@@ -3177,6 +3338,7 @@ impl VerifyArgs {
             None
         };
         if let Some((mut res, code)) = deployed {
+            report_level(&mut res);
             res.insert("schema_version".into(), json!(1));
             eprintln!("{}", res["status"].as_str().unwrap_or_default());
             println!("{}", Value::Object(res));
@@ -3222,6 +3384,7 @@ impl VerifyArgs {
         let success = code == 0 && res.get("theorem").is_some();
         let code = if success {
             res.insert("status".into(), json!("verified-replacement"));
+            report_level(&mut res);
             0
         } else {
             res.entry("status").or_insert_with(|| {
