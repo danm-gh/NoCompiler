@@ -25,28 +25,7 @@ def arith (S : STy) (i : Instr) : Option STy :=
   let x := f.freshAt S
   let r := S.reg
   match i with
-  | .lui rd imm => some (S.setReg rd (some (.lit (imm.toInt * 4096))))
-  | .iop .addi rd rs imm =>
-    some (match r rs with
-      | some e => S.setReg rd (some (e.add (.lit imm.toInt)))
-      | none => anyWord S rd x)
-  | .rop .add rd a b =>
-    some (match r a, r b with
-      | some e1, some e2 => S.setReg rd (some (e1.add e2))
-      | _, _ => anyWord S rd x)
-  | .rop .sub rd a b =>
-    some (match r a, r b with
-      | some e1, some e2 => S.setReg rd (some (e1.sub e2))
-      | _, _ => anyWord S rd x)
-  | .shift .slli rd rs sh =>
-    some (match r rs with
-      | some e => S.setReg rd (some (e.smul (2 ^ sh.toNat)))
-      | none => anyWord S rd x)
-  | .rop .sh1add rd a b | .rop .sh2add rd a b | .rop .sh3add rd a b =>
-    let n : Nat := match i with | .rop .sh1add .. => 1 | .rop .sh2add .. => 2 | _ => 3
-    some (match r a, r b with
-      | some e1, some e2 => S.setReg rd (some ((e1.smul (2 ^ n)).add e2))
-      | _, _ => anyWord S rd x)
+  -- lui, auipc, addi, add, sub, slli, shNadd: through the lowering (`Fn.aluOk`, CtlFlow.lean)
   | .rop .mul rd a b =>
     match r a, r b with
     | some e1, some ⟨c, []⟩ => some (S.setReg rd (some (e1.smul c)))

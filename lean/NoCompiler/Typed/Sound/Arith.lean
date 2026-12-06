@@ -126,28 +126,12 @@ theorem Fn.arith_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : 
     ∃ ι', (∀ y : Nat, y < f.fresh → ι' y = ι y) ∧ Inv f T P s0 ι0 S' s' ι' F ∧ s'.pc = s.pc + 4 := by
   cases i with
   | lui rd' imm =>
-    simp only [writesReg, Option.some.injEq] at hw; subst hw
-    simp only [Fn.arith, Option.some.injEq] at ha; subst ha
-    simp only [exec, Option.some.injEq] at hx; subst hx
-    exact ⟨ι, fun _ _ => rfl, hI.exact hrd (hasInt_lui ι imm) _, by simp⟩
+    simp only [writesReg, Option.some.injEq] at hw; subst hw; arith_any
   | auipc rd' imm =>
     simp only [writesReg, Option.some.injEq] at hw; subst hw; arith_any
   | iop op rd' rs imm =>
     simp only [writesReg, Option.some.injEq] at hw; subst hw
     cases op
-    case addi =>
-      simp only [Fn.arith] at ha
-      cases hr : S.reg rs with
-      | none => rw [hr] at ha; simp only [Option.some.injEq] at ha; subst ha
-                simp only [exec, Option.some.injEq] at hx; subst hx
-                obtain ⟨ι', h1, h2⟩ := hI.any hprot hrd _ _
-                exact ⟨ι', h1, h2, by simp⟩
-      | some e =>
-        rw [hr] at ha; simp only [Option.some.injEq] at ha; subst ha
-        simp only [exec, Option.some.injEq] at hx; subst hx
-        refine ⟨ι, fun _ _ => rfl, hI.exact hrd ?_ _, by simp⟩
-        simp only [evalI]
-        exact hasInt_add (STy.reg_hasInt hI.regs hr) (hasInt_signExtend (by omega) ι imm)
     case andi =>
       simp only [Fn.arith] at ha
       split at ha
@@ -281,17 +265,6 @@ theorem Fn.arith_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : 
   | shift op rd' rs sh =>
     simp only [writesReg, Option.some.injEq] at hw; subst hw
     cases op
-    case slli =>
-      simp only [Fn.arith] at ha
-      simp only [exec, Option.some.injEq] at hx; subst hx
-      cases hr : S.reg rs with
-      | none => rw [hr] at ha; simp only [Option.some.injEq] at ha; subst ha
-                obtain ⟨ι', h1, h2⟩ := hI.any hprot hrd _ _
-                exact ⟨ι', h1, h2, by simp⟩
-      | some e =>
-        rw [hr] at ha; simp only [Option.some.injEq] at ha; subst ha
-        have := hasInt_shl (STy.reg_hasInt hI.regs hr) sh.toNat
-        exact ⟨ι, fun _ _ => rfl, hI.exact hrd this _, by simp⟩
     case srli =>
       simp only [Fn.arith] at ha
       simp only [exec, Option.some.injEq] at hx; subst hx
@@ -361,39 +334,6 @@ theorem Fn.arith_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : 
     simp only [writesReg, Option.some.injEq] at hw; subst hw
     simp only [exec, Option.some.injEq] at hx; subst hx
     cases op
-    case add =>
-      simp only [Fn.arith, Option.some.injEq] at ha
-      obtain ⟨ι', h1, h2⟩ := hI.bin hprot hrd (evalR .add (s.reg a) (s.reg b)) (s.pc + 4)
-        (fun e1 e2 => e1.add e2) (fun e1 e2 h1 h2 => by
-          simp only [evalR]; exact hasInt_add (STy.reg_hasInt hI.regs h1) (STy.reg_hasInt hI.regs h2)) ha
-      exact ⟨ι', h1, h2, by simp⟩
-    case sub =>
-      simp only [Fn.arith, Option.some.injEq] at ha
-      obtain ⟨ι', h1, h2⟩ := hI.bin hprot hrd (evalR .sub (s.reg a) (s.reg b)) (s.pc + 4)
-        (fun e1 e2 => e1.sub e2) (fun e1 e2 h1 h2 => by
-          simp only [evalR]; exact hasInt_sub (STy.reg_hasInt hI.regs h1) (STy.reg_hasInt hI.regs h2)) ha
-      exact ⟨ι', h1, h2, by simp⟩
-    case sh1add =>
-      simp only [Fn.arith, Option.some.injEq] at ha
-      obtain ⟨ι', h1, h2⟩ := hI.bin hprot hrd (evalR .sh1add (s.reg a) (s.reg b)) (s.pc + 4)
-        (fun e1 e2 => (e1.smul (2 ^ 1)).add e2) (fun e1 e2 h1 h2 => by
-          simp only [evalR]
-          exact hasInt_add (hasInt_shl (STy.reg_hasInt hI.regs h1) 1) (STy.reg_hasInt hI.regs h2)) ha
-      exact ⟨ι', h1, h2, by simp⟩
-    case sh2add =>
-      simp only [Fn.arith, Option.some.injEq] at ha
-      obtain ⟨ι', h1, h2⟩ := hI.bin hprot hrd (evalR .sh2add (s.reg a) (s.reg b)) (s.pc + 4)
-        (fun e1 e2 => (e1.smul (2 ^ 2)).add e2) (fun e1 e2 h1 h2 => by
-          simp only [evalR]
-          exact hasInt_add (hasInt_shl (STy.reg_hasInt hI.regs h1) 2) (STy.reg_hasInt hI.regs h2)) ha
-      exact ⟨ι', h1, h2, by simp⟩
-    case sh3add =>
-      simp only [Fn.arith, Option.some.injEq] at ha
-      obtain ⟨ι', h1, h2⟩ := hI.bin hprot hrd (evalR .sh3add (s.reg a) (s.reg b)) (s.pc + 4)
-        (fun e1 e2 => (e1.smul (2 ^ 3)).add e2) (fun e1 e2 h1 h2 => by
-          simp only [evalR]
-          exact hasInt_add (hasInt_shl (STy.reg_hasInt hI.regs h1) 3) (STy.reg_hasInt hI.regs h2)) ha
-      exact ⟨ι', h1, h2, by simp⟩
     case mul =>
       simp only [Fn.arith] at ha
       cases h1 : S.reg a with
