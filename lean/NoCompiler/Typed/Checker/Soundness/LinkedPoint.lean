@@ -1,5 +1,5 @@
-import NoCompiler.Typed.Sound.PointStep
-import NoCompiler.Typed.Sound.Prog
+import NoCompiler.Typed.Checker.Soundness.PointStep
+import NoCompiler.Typed.Checker.Soundness.Prog
 import NoCompiler.Generic.Point
 
 namespace NoCompiler.Typed

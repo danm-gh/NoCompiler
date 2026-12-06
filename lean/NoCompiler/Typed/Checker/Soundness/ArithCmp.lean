@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.ArithFacts
+import NoCompiler.Typed.Checker.Soundness.ArithFacts
 
 /-
 Comparisons and min/max of two registers (Fn.arith2Cmp).

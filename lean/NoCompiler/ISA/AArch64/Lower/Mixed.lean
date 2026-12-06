@@ -1,4 +1,4 @@
-import NoCompiler.A64.Lower.Vector
+import NoCompiler.ISA.AArch64.Lower.Vector
 
 namespace NoCompiler.A64.Lower
 

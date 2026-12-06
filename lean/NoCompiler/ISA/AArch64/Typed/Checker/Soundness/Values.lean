@@ -1,5 +1,5 @@
-import NoCompiler.A64.Sound.Basic
-import NoCompiler.Typed.Sound.Word
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Basic
+import NoCompiler.Typed.Checker.Soundness.Word
 import NoCompiler.Shared.Flags
 
 /-

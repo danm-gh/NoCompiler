@@ -1,4 +1,4 @@
-import NoCompiler.Rel.Point
+import NoCompiler.Rel.Composition.Point
 
 namespace NoCompiler.Rel
 

@@ -1,5 +1,5 @@
-import NoCompiler.Rel.SoundExplore
-import NoCompiler.Typed.Search
+import NoCompiler.Rel.Checker.SoundExplore
+import NoCompiler.Typed.Checker.Search
 
 /-
 Conditions decided by arithmetic: a path's literals as Presburger constraints over the

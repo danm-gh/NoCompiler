@@ -1,5 +1,5 @@
-import NoCompiler.Rel.RV64Mixed
-import NoCompiler.RV64.Lower
+import NoCompiler.ISA.RV64.Mixed
+import NoCompiler.ISA.RV64.Lower
 
 /-!
 The mixed-width RV64 lowering (`RV64MixedLower.isa : Shared.IsaLowering 64`) for

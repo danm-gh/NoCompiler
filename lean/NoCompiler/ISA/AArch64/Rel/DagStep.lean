@@ -1,4 +1,4 @@
-import NoCompiler.A64.Rel.DagSound
+import NoCompiler.ISA.AArch64.Rel.DagSound
 
 /-!
 # The AArch64 shared-graph step against the instruction formulas

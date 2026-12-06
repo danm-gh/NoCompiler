@@ -1,5 +1,5 @@
-import NoCompiler.A64.Rel.SoundVecShift
-import NoCompiler.A64.Ext.Lemmas
+import NoCompiler.ISA.AArch64.Rel.SoundVecShift
+import NoCompiler.ISA.AArch64.Ext.Lemmas
 
 /-!
 Dot product (`SDOT`/`UDOT`, the extension layer's `Ext/Dot.lean`): `vDot`'s lanes are

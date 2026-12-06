@@ -1,4 +1,4 @@
-import NoCompiler.Rel.CallProof
+import NoCompiler.Rel.Composition.CallProof
 
 /-! An opt-in RV64 execution model for mixed-width integer instructions, floating-point memory
 operations and bit transfers, the A extension's LR/SC/AMO, and an unspecified deterministic step

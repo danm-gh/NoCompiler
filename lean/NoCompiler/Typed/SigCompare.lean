@@ -1,5 +1,5 @@
 import NoCompiler.Typed.Sem
-import NoCompiler.Typed.Search
+import NoCompiler.Typed.Checker.Search
 
 namespace NoCompiler.Typed
 

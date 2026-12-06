@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.Edge
+import NoCompiler.Typed.Checker.Soundness.Edge
 
 /-
 Lemma 10 (return): the return check gives the exit conditions Q1–Q4 of ⟦σ⟧.

@@ -1,6 +1,6 @@
-import NoCompiler.Lemmas
-import NoCompiler.A64.Ext.Lemmas
-import NoCompiler.A64.Sound.SimdStep
+import NoCompiler.ISA.RV64.Lemmas
+import NoCompiler.ISA.AArch64.Ext.Lemmas
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.SimdStep
 
 /-! Permission-checked single steps for instruction words extracted from an ELF. -/
 

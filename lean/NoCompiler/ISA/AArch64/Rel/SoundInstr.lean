@@ -1,4 +1,4 @@
-import NoCompiler.A64.Rel.SoundMem
+import NoCompiler.ISA.AArch64.Rel.SoundMem
 
 /-!
 Each instruction class: the symbolic step covers the machine step (`Gen.Covers`).

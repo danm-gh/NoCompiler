@@ -1,5 +1,5 @@
-import NoCompiler.Rel.Point
-import NoCompiler.Rel.Refine
+import NoCompiler.Rel.Composition.Point
+import NoCompiler.Rel.Certificate.Refine
 
 /-
 Inference with the type checker's types (untrusted): the unary facts of each cut, read off the

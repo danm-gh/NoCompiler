@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.CallTok
+import NoCompiler.Typed.Checker.Soundness.CallTok
 
 /-
 The allocator's units across a call: the units at the function's entry that

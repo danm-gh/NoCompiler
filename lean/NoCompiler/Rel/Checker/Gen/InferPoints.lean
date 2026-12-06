@@ -1,4 +1,4 @@
-import NoCompiler.Rel.TypeGuided
+import NoCompiler.Rel.Checker.TypeGuided
 
 namespace NoCompiler.Rel.Gen
 

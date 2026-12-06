@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Bytes
+import NoCompiler.Typed.Checker.Bytes
 
 /-!
 # The byte broadcast of `mulhu`

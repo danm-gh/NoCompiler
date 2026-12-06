@@ -1,8 +1,8 @@
 import NoCompiler.Shared.Access
 import NoCompiler.Shared.BV
 import NoCompiler.Shared.Flags
-import NoCompiler.Armv7em.Check
-import NoCompiler.Armv7em.ImageStep
+import NoCompiler.ISA.Armv7EM.Typed.Checker
+import NoCompiler.ISA.Armv7EM.ImageStep
 
 /-
 Soundness of the ARMv7E-M typed checker, Part 1:

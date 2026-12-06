@@ -1,5 +1,5 @@
-import NoCompiler.Typed.CheckBase
-import NoCompiler.RV64.Lower
+import NoCompiler.Typed.Checker.Base
+import NoCompiler.ISA.RV64.Lower
 import NoCompiler.Shared.MOpFrame
 import NoCompiler.Generic.Transfer
 import NoCompiler.Generic.Affine

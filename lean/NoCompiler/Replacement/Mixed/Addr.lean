@@ -1,4 +1,4 @@
-import NoCompiler.Rel.ReplaceMixedCfi
+import NoCompiler.Replacement.Mixed.Cfi
 
 /-!
 # The address-taken scan (supporting H-call, docs/rel/replacement.md §16)

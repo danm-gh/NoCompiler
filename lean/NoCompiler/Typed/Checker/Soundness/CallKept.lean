@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.CallFresh
+import NoCompiler.Typed.Checker.Soundness.CallFresh
 
 /-
 Lemma 8.3, the caller's side: what a callee may write (the ranges and tokens lent to it,

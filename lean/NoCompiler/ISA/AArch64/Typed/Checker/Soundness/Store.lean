@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.Val
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Val
 
 /-!
 Lemma 2 for stores: the bytes lie in a held writable capability, the permission allows writing

@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.TrackStep
+import NoCompiler.Typed.Checker.Soundness.TrackStep
 
 /-!
 # The table check does not see a record's certificates

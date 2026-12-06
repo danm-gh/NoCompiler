@@ -1,4 +1,4 @@
-import NoCompiler.Rel.DagNSound
+import NoCompiler.Rel.Symbolic.DagNSound
 
 /-!
 # Soundness of the normalizers of `Rel/DagN.lean`

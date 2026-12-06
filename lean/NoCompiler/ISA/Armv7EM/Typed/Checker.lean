@@ -1,9 +1,9 @@
 import NoCompiler.Generic.TypedMemory
 import NoCompiler.Generic.Typed
-import NoCompiler.Armv7em.Sem
-import NoCompiler.Armv7em.BranchTransfer
+import NoCompiler.ISA.Armv7EM.Typed.Sem
+import NoCompiler.ISA.Armv7EM.BranchTransfer
 import NoCompiler.Generic.Affine
-import NoCompiler.Typed.CheckBase
+import NoCompiler.Typed.Checker.Base
 import NoCompiler.Core.Rank
 
 /-

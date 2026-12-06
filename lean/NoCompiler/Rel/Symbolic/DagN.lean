@@ -1,4 +1,4 @@
-import NoCompiler.Rel.DagSound
+import NoCompiler.Rel.Symbolic.DagSound
 
 /-!
 # The shared-graph checker with normal forms for bit-split arithmetic

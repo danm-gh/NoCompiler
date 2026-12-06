@@ -1,4 +1,4 @@
-import NoCompiler.Rel.Check
+import NoCompiler.Rel.Certificate
 
 /-
 The relational checker over an arbitrary instruction set (docs/typed/relational.md, "AArch64").

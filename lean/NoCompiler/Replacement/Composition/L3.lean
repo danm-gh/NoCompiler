@@ -1,4 +1,4 @@
-import NoCompiler.Rel.ReplaceSafe
+import NoCompiler.Replacement.Composition.Safe
 
 /-!
 The joint L3 statement of a replacement from the shared pieces (P1-A item 8; docs/rel/replacement.md

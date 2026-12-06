@@ -1,4 +1,4 @@
-import NoCompiler.Rel.SoundStep
+import NoCompiler.ISA.RV64.Rel.SoundStep
 
 /-! Counted runs, steps inside a region, and the soundness conditions on the decision procedure
     and the load simplifier that the generic checker (`Rel.Gen`) takes for RV64. -/

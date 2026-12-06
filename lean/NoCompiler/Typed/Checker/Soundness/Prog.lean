@@ -1,5 +1,5 @@
-import NoCompiler.Typed.Prog
-import NoCompiler.Typed.Sound.Main
+import NoCompiler.Typed.Checker.Prog
+import NoCompiler.Typed.Checker.Soundness
 
 /-
 Theorem D: every function of a program the checker accepts meets its signature, given that

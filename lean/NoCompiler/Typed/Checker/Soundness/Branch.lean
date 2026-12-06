@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.Arith
+import NoCompiler.Typed.Checker.Soundness.Arith
 
 /-
 Lemma 3 (branches): the facts the checker adds on each edge of a branch hold of the

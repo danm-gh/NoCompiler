@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.Ret
+import NoCompiler.Typed.Checker.Soundness.Ret
 
 /-
 Frames (Lemma 7, S3/S4), geometry: what frameDeclOk says, the save slots' bytes, inFrame by

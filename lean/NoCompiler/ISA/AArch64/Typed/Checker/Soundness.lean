@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.Svc
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Svc
 import NoCompiler.Core.Driver
 
 /-

@@ -1,5 +1,5 @@
 import NoCompiler.Shared.Access
-import NoCompiler.A64.Sound.Rules
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Rules
 
 /-
 Lemma 2, instruction by instruction, and `succs_sound`: the rule for any instruction of the

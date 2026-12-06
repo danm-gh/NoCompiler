@@ -1,4 +1,4 @@
-import NoCompiler.Rel.Infer
+import NoCompiler.Rel.Certificate.Infer
 
 /-
 Block-level certificates (untrusted): from a certificate whose cuts are the loops' points, one

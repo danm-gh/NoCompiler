@@ -1,4 +1,4 @@
-import NoCompiler.Typed.ArithDefs
+import NoCompiler.Typed.Checker.ArithDefs
 
 /-
 Arithmetic rules beyond the ones in Check.lean (`Fn.arith`): what `Fn.arith` does for every

@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.ArithBase
+import NoCompiler.Typed.Checker.Soundness.ArithBase
 
 /-
 The facts the ArithExt rules add hold for the values computed (comparisons, min/max, low

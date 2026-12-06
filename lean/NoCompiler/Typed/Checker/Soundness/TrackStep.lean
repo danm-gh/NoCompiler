@@ -1,6 +1,6 @@
-import NoCompiler.Typed.Track
-import NoCompiler.Typed.TrackFill
-import NoCompiler.Typed.Sound.Values
+import NoCompiler.Typed.Checker.Track
+import NoCompiler.Typed.Checker.TrackFill
+import NoCompiler.Typed.Checker.Soundness.Values
 
 /-
 The step checker of the byte-content tracker (overview in Typed/Track.lean): a frame per point

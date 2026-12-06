@@ -1,5 +1,5 @@
-import NoCompiler.A64.Lower.Flow
-import NoCompiler.A64.Lower.Extension
+import NoCompiler.ISA.AArch64.Lower.Flow
+import NoCompiler.ISA.AArch64.Lower.Extension
 
 namespace NoCompiler.A64.Lower
 

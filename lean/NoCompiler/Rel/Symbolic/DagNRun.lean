@@ -1,5 +1,5 @@
-import NoCompiler.Rel.DagNNorm
-import NoCompiler.Rel.RegionPair
+import NoCompiler.Rel.Symbolic.DagNNorm
+import NoCompiler.Rel.Composition.RegionPair
 
 /-!
 # Soundness of the normalizing shared-graph checker: the runs (`dagN_sound`)

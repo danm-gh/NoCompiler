@@ -1,8 +1,8 @@
-import NoCompiler.Armv7em.Lower
+import NoCompiler.ISA.Armv7EM.Lower
 import NoCompiler.Generic.Rel
 import NoCompiler.Generic.Rel.Expr
 import NoCompiler.Generic.Rel.Memory
-import NoCompiler.Rel.Gen.Check
+import NoCompiler.Rel.Checker.Gen.Check
 
 /-!
 # ARMv7E-M / Thumb-2 symbolic execution for `NoCompiler.Rel.Gen`

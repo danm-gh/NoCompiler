@@ -1,7 +1,7 @@
-import NoCompiler.A64.Lower.MemoryValue
-import NoCompiler.A64.Lower.Value
-import NoCompiler.A64.Lower.VectorValue
-import NoCompiler.A64.Lower.MixedValue
+import NoCompiler.ISA.AArch64.Lower.MemoryValue
+import NoCompiler.ISA.AArch64.Lower.Value
+import NoCompiler.ISA.AArch64.Lower.VectorValue
+import NoCompiler.ISA.AArch64.Lower.MixedValue
 
 namespace NoCompiler.A64.Lower
 

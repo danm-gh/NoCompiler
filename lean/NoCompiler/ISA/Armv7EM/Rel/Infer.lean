@@ -1,5 +1,5 @@
-import NoCompiler.Armv7em.Rel.Main
-import NoCompiler.Rel.Infer
+import NoCompiler.ISA.Armv7EM.Rel.Main
+import NoCompiler.Rel.Certificate.Infer
 
 /-!
 Certificate inference for ARMv7E-M / Thumb-2 pairs (untrusted: it only proposes;

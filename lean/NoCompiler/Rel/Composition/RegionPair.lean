@@ -1,5 +1,5 @@
-import NoCompiler.Rel.SigPre
-import NoCompiler.Mem
+import NoCompiler.Rel.Checker.SigPre
+import NoCompiler.ISA.RV64.Mem
 
 /-!
 A relational entry identifies regions by their typed byte capabilities.

@@ -1,4 +1,4 @@
-import NoCompiler.A64.Lower
+import NoCompiler.ISA.AArch64.Lower
 
 namespace NoCompiler.A64.Lower
 

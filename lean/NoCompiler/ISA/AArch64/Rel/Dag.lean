@@ -1,5 +1,5 @@
-import NoCompiler.A64.Rel.Main
-import NoCompiler.Rel.Dag
+import NoCompiler.ISA.AArch64.Rel.Main
+import NoCompiler.Rel.Symbolic.Dag
 
 /-!
 # A shared-graph checker for straight-line AArch64 code

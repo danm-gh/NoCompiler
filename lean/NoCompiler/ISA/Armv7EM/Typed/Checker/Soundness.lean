@@ -1,5 +1,5 @@
 import NoCompiler.Generic.Point
-import NoCompiler.Armv7em.Sound.Transfer
+import NoCompiler.ISA.Armv7EM.Typed.Checker.Soundness.Transfer
 import NoCompiler.Core.Driver
 
 /-!

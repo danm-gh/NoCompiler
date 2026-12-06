@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.Values
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Values
 
 /-
 Lemma 2 for AArch64: each rule of the profile describes what its instruction does. From a state

@@ -1,5 +1,5 @@
-import NoCompiler.A64.Rel.DagStep
-import NoCompiler.Rel.RegionPair
+import NoCompiler.ISA.AArch64.Rel.DagStep
+import NoCompiler.Rel.Composition.RegionPair
 
 /-!
 # Runs and the theorem of the AArch64 shared-graph checker (`dagA_sound`)

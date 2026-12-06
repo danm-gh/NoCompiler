@@ -1,7 +1,7 @@
-import NoCompiler.Typed.Sound.Call
+import NoCompiler.Typed.Checker.Soundness.Call
 import NoCompiler.Core.Driver
-import NoCompiler.Typed.Sound.Ecall
-import NoCompiler.Typed.Sound.CtlFlow
+import NoCompiler.Typed.Checker.Soundness.Ecall
+import NoCompiler.Typed.Checker.Soundness.CtlFlow
 
 /-
 The soundness theorem of the Lean checker (Theorems A–C for the

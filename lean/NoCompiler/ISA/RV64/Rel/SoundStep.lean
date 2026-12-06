@@ -1,5 +1,5 @@
-import NoCompiler.Rel.Exec
-import NoCompiler.Lemmas
+import NoCompiler.Rel.Symbolic.Exec
+import NoCompiler.ISA.RV64.Lemmas
 
 /-! RV64 symbolic sides represent machine states (`Side.Rep`); the step itself is `Rel/Lowered.lean`. -/
 namespace NoCompiler.Rel

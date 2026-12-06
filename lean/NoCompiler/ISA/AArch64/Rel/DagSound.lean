@@ -1,6 +1,6 @@
-import NoCompiler.A64.Rel.Dag
-import NoCompiler.Rel.DagSound
-import NoCompiler.Rel.DagNSound
+import NoCompiler.ISA.AArch64.Rel.Dag
+import NoCompiler.Rel.Symbolic.DagSound
+import NoCompiler.Rel.Symbolic.DagNSound
 
 /-!
 # Soundness of the AArch64 shared-graph checker (`dagA_sound`)

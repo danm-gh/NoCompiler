@@ -1,7 +1,7 @@
-import NoCompiler.Typed.Sound.Runner
-import NoCompiler.Typed.Sound.CallPre
-import NoCompiler.Typed.Sound.CallPost
-import NoCompiler.Typed.Sound.Link
+import NoCompiler.Typed.Checker.Soundness.Runner
+import NoCompiler.Typed.Checker.Soundness.CallPre
+import NoCompiler.Typed.Checker.Soundness.CallPost
+import NoCompiler.Typed.Checker.Soundness.Link
 
 /-
 Lemma 8: a call as one step (`VerifiedImg.call`, through `Spec.callContract` and `Core.CallTarget.enterContract`), by `jal ra` and

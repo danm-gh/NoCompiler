@@ -1,5 +1,5 @@
-import NoCompiler.Typed.Sound.Branch
-import NoCompiler.Typed.Sound.Addr
+import NoCompiler.Typed.Checker.Soundness.Branch
+import NoCompiler.Typed.Checker.Soundness.Addr
 
 /-
 Accesses (Lemmas 5 and 6, common part): an access the checker accepts lies in a held

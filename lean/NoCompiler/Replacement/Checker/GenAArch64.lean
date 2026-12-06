@@ -1,6 +1,6 @@
-import NoCompiler.Rel.ReplaceGen
-import NoCompiler.A64.Rel.Main
-import NoCompiler.A64.Sem
+import NoCompiler.Replacement.Checker.Gen
+import NoCompiler.ISA.AArch64.Rel.Main
+import NoCompiler.ISA.AArch64.Typed.Sem
 
 /-!
 AArch64's use of the ISA-generic replacement adapter (`Rel.Gen.regionRefines_of_gen`).

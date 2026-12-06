@@ -1,4 +1,4 @@
-import NoCompiler.A64.Lower.VectorProjection
+import NoCompiler.ISA.AArch64.Lower.VectorProjection
 
 namespace NoCompiler.A64.Lower
 

@@ -1,5 +1,5 @@
-import NoCompiler.A64.Sound.Cond
-import NoCompiler.A64.Sound.Val
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Cond
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Val
 
 /-!
 Conditional selects (`csel`, `csinc`, hence `cset`/`cinc`) after flags the rules know: the

@@ -1,5 +1,5 @@
-import NoCompiler.Rel.Compose
-import NoCompiler.Rel.ImageStep
+import NoCompiler.Rel.Composition
+import NoCompiler.Rel.Composition.ImageStep
 
 /-! Transport an existing proof between linked images at shared addresses.
 The theorem keeps the entry state, permissions, domain and postcondition

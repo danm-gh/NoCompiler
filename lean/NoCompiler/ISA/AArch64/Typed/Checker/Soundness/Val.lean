@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.Load
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Load
 
 /-!
 Lemma 2 for the instructions `valInfo` follows: constants, bitfield moves, `and` with a low

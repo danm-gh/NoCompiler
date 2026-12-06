@@ -1,10 +1,10 @@
-import NoCompiler.Rel.SigPre
-import NoCompiler.Rel.TypedPointView
-import NoCompiler.Rel.TypeGuided
-import NoCompiler.Rel.LoweredSound
-import NoCompiler.Typed.Sound.LinkedPoint
-import NoCompiler.Typed.Sound.Main
-import NoCompiler.Typed.Sound.TrackStep
+import NoCompiler.Rel.Checker.SigPre
+import NoCompiler.Rel.Checker.TypedPointView
+import NoCompiler.Rel.Checker.TypeGuided
+import NoCompiler.ISA.RV64.Rel.LoweredSound
+import NoCompiler.Typed.Checker.Soundness.LinkedPoint
+import NoCompiler.Typed.Checker.Soundness
+import NoCompiler.Typed.Checker.Soundness.TrackStep
 import NoCompiler.Generic.Point
 
 /-

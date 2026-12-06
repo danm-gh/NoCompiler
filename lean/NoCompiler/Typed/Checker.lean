@@ -1,6 +1,6 @@
-import NoCompiler.Typed.Ecall
-import NoCompiler.Typed.Link
-import NoCompiler.Typed.CtlFlow
+import NoCompiler.Typed.Checker.Ecall
+import NoCompiler.Typed.Checker.Link
+import NoCompiler.Typed.Checker.CtlFlow
 
 /-
 The type checker, part 2: the rules for each instruction, frames, returns, the whole function.

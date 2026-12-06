@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.CallOwn
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.CallOwn
 
 /-
 System calls (`svc #0`): the rule `Fn.svcOk` is sound for any

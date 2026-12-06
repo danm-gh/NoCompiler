@@ -1,4 +1,4 @@
-import NoCompiler.Isa
+import NoCompiler.ISA.RV64.Isa
 import NoCompiler.Shared.Mem
 
 /-

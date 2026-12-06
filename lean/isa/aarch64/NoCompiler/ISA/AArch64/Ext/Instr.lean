@@ -1,4 +1,4 @@
-import NoCompiler.A64.Ext.Dot
+import NoCompiler.ISA.AArch64.Ext.Dot
 
 /-
 nocompiler's AArch64 extension layer (docs/isa/a64-extensions.md): the instructions it adds to

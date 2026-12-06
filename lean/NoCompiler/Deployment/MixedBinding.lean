@@ -1,5 +1,5 @@
 import NoCompiler.Deployment.Binding
-import NoCompiler.Rel.RV64Mixed
+import NoCompiler.ISA.RV64.Mixed
 
 namespace NoCompiler.Deployment
 open NoCompiler.Rel.RV64Mixed in

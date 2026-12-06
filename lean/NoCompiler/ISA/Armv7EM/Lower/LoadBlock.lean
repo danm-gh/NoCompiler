@@ -1,4 +1,4 @@
-import NoCompiler.Armv7em.Lower.Block
+import NoCompiler.ISA.Armv7EM.Lower.Block
 
 namespace NoCompiler.Armv7em.Lower
 open NoCompiler.Shared

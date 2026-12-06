@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.Call
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Call
 
 /-
 Calls on own capabilities (`Fn.tokCallAt`): a callee that

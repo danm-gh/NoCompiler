@@ -1,8 +1,8 @@
-import NoCompiler.Rel.SigPre
-import NoCompiler.Rel.Smt
-import NoCompiler.Typed.CheckBase
-import NoCompiler.Rel.Lowered
-import NoCompiler.Rel.Gen.Check
+import NoCompiler.Rel.Checker.SigPre
+import NoCompiler.Rel.Checker.Smt
+import NoCompiler.Typed.Checker.Base
+import NoCompiler.ISA.RV64.Rel.Lowered
+import NoCompiler.Rel.Checker.Gen.Check
 
 /-
 Certificate inference (untrusted: everything here only proposes a certificate, which

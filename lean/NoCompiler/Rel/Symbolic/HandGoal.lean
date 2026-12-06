@@ -1,4 +1,4 @@
-import NoCompiler.Rel.Arith
+import NoCompiler.Rel.Symbolic.Arith
 import Std.Tactic.BVDecide
 
 /-! # Goals proved by hand: tactics

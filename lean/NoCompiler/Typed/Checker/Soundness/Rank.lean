@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.Inv
+import NoCompiler.Typed.Checker.Soundness.Inv
 import NoCompiler.Core.Rank
 
 /-

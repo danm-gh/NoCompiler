@@ -1,4 +1,4 @@
-import NoCompiler.Armv7em.Lower.Base
+import NoCompiler.ISA.Armv7EM.Lower.Base
 import NoCompiler.Shared.AccessTrace
 
 namespace NoCompiler.Armv7em

@@ -1,5 +1,5 @@
 import NoCompiler.Generic.Point
-import NoCompiler.A64.Sound.Main
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness
 
 /-
 A whole AArch64 program: its functions, callees first, each checked against

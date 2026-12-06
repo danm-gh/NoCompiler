@@ -1,6 +1,6 @@
-import NoCompiler.Armv7em.Rel.Exec
-import NoCompiler.Armv7em.Rel.Spec
-import NoCompiler.Rel.Gen.Sound
+import NoCompiler.ISA.Armv7EM.Rel.Exec
+import NoCompiler.ISA.Armv7EM.Rel.Spec
+import NoCompiler.Rel.Checker.Gen.Sound
 
 /-!
 # Foundations for ARMv7E-M symbolic step soundness

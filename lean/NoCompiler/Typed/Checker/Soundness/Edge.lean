@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.Mem
+import NoCompiler.Typed.Checker.Soundness.Mem
 
 /-
 The structural conditions and the edge rule: an accepted edge carries the invariant to

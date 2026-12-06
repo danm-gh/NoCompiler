@@ -2,18 +2,18 @@ import NoCompiler.Generic.TypedBindings
 import NoCompiler.Generic.TypedProgram
 import NoCompiler.Generic.TypedMemory
 import NoCompiler.Generic.Typed
-import NoCompiler.A64.Lower.MixedFlow
-import NoCompiler.A64.Lower.VectorAccessFlow
-import NoCompiler.A64.Lower.ScalarFlow
-import NoCompiler.A64.Sem
-import NoCompiler.A64.Lower.VectorFlow
-import NoCompiler.A64.Lower.BranchFlow
-import NoCompiler.A64.Lower.IndirectFlow
-import NoCompiler.A64.Lower.AccessFlow
-import NoCompiler.A64.Lower.PairFlow
-import NoCompiler.A64.Lower.HandoffFlow
-import NoCompiler.A64.Lower.Extension
-import NoCompiler.Typed.Check
+import NoCompiler.ISA.AArch64.Lower.MixedFlow
+import NoCompiler.ISA.AArch64.Lower.VectorAccessFlow
+import NoCompiler.ISA.AArch64.Lower.ScalarFlow
+import NoCompiler.ISA.AArch64.Typed.Sem
+import NoCompiler.ISA.AArch64.Lower.VectorFlow
+import NoCompiler.ISA.AArch64.Lower.BranchFlow
+import NoCompiler.ISA.AArch64.Lower.IndirectFlow
+import NoCompiler.ISA.AArch64.Lower.AccessFlow
+import NoCompiler.ISA.AArch64.Lower.PairFlow
+import NoCompiler.ISA.AArch64.Lower.HandoffFlow
+import NoCompiler.ISA.AArch64.Lower.Extension
+import NoCompiler.Typed.Checker
 
 /-
 The Lean checker for typed AArch64, first profile.

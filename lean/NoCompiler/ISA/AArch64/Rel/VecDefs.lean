@@ -1,5 +1,5 @@
-import NoCompiler.A64.Machine
-import NoCompiler.Rel.Gen.Check
+import NoCompiler.ISA.AArch64.Machine
+import NoCompiler.Rel.Checker.Gen.Check
 
 /-
 The vector registers in the AArch64 symbolic state (docs/typed/relational.md, "AArch64", "Vector

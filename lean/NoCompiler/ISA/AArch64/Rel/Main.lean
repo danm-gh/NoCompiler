@@ -1,9 +1,9 @@
-import NoCompiler.A64.Rel.Lowered
+import NoCompiler.ISA.AArch64.Rel.Lowered
 import NoCompiler.Generic.Rel.Entries
-import NoCompiler.A64.Rel.Spec
-import NoCompiler.A64.Sem
-import NoCompiler.A64.Ext.Lemmas
-import NoCompiler.Rel.Main
+import NoCompiler.ISA.AArch64.Rel.Spec
+import NoCompiler.ISA.AArch64.Typed.Sem
+import NoCompiler.ISA.AArch64.Ext.Lemmas
+import NoCompiler.Rel.Checker.Soundness
 
 /-!
 # The AArch64 relational theorems

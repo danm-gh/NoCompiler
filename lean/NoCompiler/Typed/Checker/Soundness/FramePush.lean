@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.FrameGeom
+import NoCompiler.Typed.Checker.Soundness.FrameGeom
 
 /-
 Frames (Lemma 7): the prologue `addi sp, sp, -F` and the address-taken ranges' capabilities.

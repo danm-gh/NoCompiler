@@ -1,4 +1,4 @@
-import NoCompiler.Armv7em.Machine
+import NoCompiler.ISA.Armv7EM.Machine
 
 /-
 Function specifications for ARMv7E-M under AAPCS32 (counterpart of A64/Spec.lean and Spec.lean).

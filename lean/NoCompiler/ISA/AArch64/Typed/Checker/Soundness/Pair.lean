@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.Store
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Store
 
 /-!
 Register pairs through the stack (`stp`/`ldp` of x registers): the frame's save and restore.

@@ -1,5 +1,5 @@
 import NoCompiler.Generic.Point
-import NoCompiler.Armv7em.Sound.Main
+import NoCompiler.ISA.Armv7EM.Typed.Checker.Soundness
 
 /-!
 Checked point soundness for ARMv7E-M (Thumb-2) functions and linked call stacks,

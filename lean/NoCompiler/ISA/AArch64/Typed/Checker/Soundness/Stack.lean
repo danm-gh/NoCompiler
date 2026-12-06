@@ -1,5 +1,5 @@
-import NoCompiler.A64.Sound.Step
-import NoCompiler.A64.Sound.Mem
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Step
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Mem
 
 /-!
 The stack below the entry sp (`Spec.stackRegion`): an access the rules place there

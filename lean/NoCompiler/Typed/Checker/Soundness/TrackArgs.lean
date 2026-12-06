@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.TrackStep
+import NoCompiler.Typed.Checker.Soundness.TrackStep
 
 /-!
 # A copy's arguments from its signature

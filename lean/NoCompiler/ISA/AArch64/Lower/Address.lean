@@ -1,4 +1,4 @@
-import NoCompiler.A64.Lower.Shift
+import NoCompiler.ISA.AArch64.Lower.Shift
 
 namespace NoCompiler.A64.Lower
 

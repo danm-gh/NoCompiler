@@ -1,8 +1,8 @@
-import NoCompiler.A64.Spec
-import NoCompiler.A64.Ext.Lemmas
-import NoCompiler.A64.Sound.SimdStep
-import NoCompiler.A64.Sound.SimdMem
-import NoCompiler.Adequacy
+import NoCompiler.ISA.AArch64.Spec
+import NoCompiler.ISA.AArch64.Ext.Lemmas
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.SimdStep
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.SimdMem
+import NoCompiler.ISA.RV64.Adequacy
 
 /-
 What an AArch64 `Exec` proof says about the machine (B-13; RISC-V's NoCompiler/Adequacy.lean).

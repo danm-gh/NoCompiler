@@ -1,4 +1,4 @@
-import NoCompiler.Rel.RV64Mixed
+import NoCompiler.ISA.RV64.Mixed
 import NoCompiler.Core.Equiv
 open NoCompiler
 

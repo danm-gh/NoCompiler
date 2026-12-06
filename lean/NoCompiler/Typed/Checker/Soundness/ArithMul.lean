@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.ArithFacts
+import NoCompiler.Typed.Checker.Soundness.ArithFacts
 
 /-
 Soundness of `Fn.arith2Mul` (NoCompiler/Typed/ArithExt.lean): products of operands with

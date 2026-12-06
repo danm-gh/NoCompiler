@@ -1,4 +1,4 @@
-import NoCompiler.Machine
+import NoCompiler.ISA.RV64.Machine
 
 /-!
 # Arithmetic behind the normal forms of `Rel/DagN.lean`

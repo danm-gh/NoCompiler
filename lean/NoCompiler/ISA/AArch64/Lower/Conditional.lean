@@ -1,4 +1,4 @@
-import NoCompiler.A64.Lower.Arithmetic
+import NoCompiler.ISA.AArch64.Lower.Arithmetic
 
 namespace NoCompiler.A64.Lower
 

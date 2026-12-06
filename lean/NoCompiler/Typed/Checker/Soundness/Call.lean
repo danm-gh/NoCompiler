@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.CallStep
+import NoCompiler.Typed.Checker.Soundness.CallStep
 
 /-
 Lemma 8 (calls): a call the checker accepts enters the callee in a state its signature

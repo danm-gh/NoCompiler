@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.CallKept
+import NoCompiler.Typed.Checker.Soundness.CallKept
 
 /-
 Calls with tokens: the held token each of the callee's token names is lent from.

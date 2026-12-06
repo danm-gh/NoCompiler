@@ -1,9 +1,9 @@
-import NoCompiler.Typed.Sound.ArithI
-import NoCompiler.Typed.Sound.ArithCmp
-import NoCompiler.Typed.Sound.ArithDiv
-import NoCompiler.Typed.Sound.ArithSh
-import NoCompiler.Typed.Sound.ArithConst
-import NoCompiler.Typed.Sound.ArithMul
+import NoCompiler.Typed.Checker.Soundness.ArithI
+import NoCompiler.Typed.Checker.Soundness.ArithCmp
+import NoCompiler.Typed.Checker.Soundness.ArithDiv
+import NoCompiler.Typed.Checker.Soundness.ArithSh
+import NoCompiler.Typed.Checker.Soundness.ArithConst
+import NoCompiler.Typed.Checker.Soundness.ArithMul
 
 /-
 Soundness of `Fn.arithExt` (NoCompiler/Typed/ArithExt.lean), in the shape `Fn.arith_sound`

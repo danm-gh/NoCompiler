@@ -1,4 +1,4 @@
-import NoCompiler.Armv7em.Isa
+import NoCompiler.ISA.Armv7EM.Isa
 import NoCompiler.Core.Reach
 import NoCompiler.Shared.Mem
 

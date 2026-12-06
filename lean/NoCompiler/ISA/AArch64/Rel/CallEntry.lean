@@ -1,4 +1,4 @@
-import NoCompiler.Rel.Compose
+import NoCompiler.Rel.Composition
 
 /-! Check the concrete register and permission contract at an AArch64 call boundary.
 The actual transfer remains a `Reach` proof, including the loads for a PLT route.

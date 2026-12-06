@@ -1,5 +1,5 @@
 import NoCompiler.Deployment.ThumbReset
-import NoCompiler.Armv7em.Sound.Main
+import NoCompiler.ISA.Armv7EM.Typed.Checker.Soundness
 
 namespace NoCompiler.Deployment.ThumbReset
 

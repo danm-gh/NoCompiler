@@ -1,4 +1,4 @@
-import NoCompiler.Rel.ReplaceMixedSys
+import NoCompiler.Replacement.Mixed.Sys
 
 /-!
 # Dead registers after the replaced region

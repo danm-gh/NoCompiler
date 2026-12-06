@@ -1,5 +1,5 @@
-import NoCompiler.Rel.ReplaceMixed
-import NoCompiler.Rel.ReplaceSafeRV64
+import NoCompiler.Replacement.Mixed
+import NoCompiler.Replacement.Composition.SafeRV64
 
 /-!
 H-safe and H-term **derived from nocompiler's typed check** on the mixed machine

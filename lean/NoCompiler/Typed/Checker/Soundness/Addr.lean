@@ -1,6 +1,6 @@
 import NoCompiler.Typed.Sem
-import NoCompiler.Mem
-import NoCompiler.Lemmas
+import NoCompiler.ISA.RV64.Mem
+import NoCompiler.ISA.RV64.Lemmas
 import NoCompiler.Shared.Access
 
 /-

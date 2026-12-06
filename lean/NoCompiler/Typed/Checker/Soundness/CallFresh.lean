@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.CallSpec
+import NoCompiler.Typed.Checker.Soundness.CallSpec
 
 /-
 Calls: what the callee returns fresh (its borrowed tokens, its given capabilities) lies, by

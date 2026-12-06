@@ -1,4 +1,4 @@
-import NoCompiler.Rel.Norm
+import NoCompiler.Rel.Symbolic.Norm
 
 /-! The normaliser preserves values: `nf_eval`, `norm_eval`. -/
 namespace NoCompiler.Rel

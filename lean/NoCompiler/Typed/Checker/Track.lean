@@ -1,5 +1,5 @@
-import NoCompiler.Typed.Bytes
-import NoCompiler.Typed.BytesMul
+import NoCompiler.Typed.Checker.Bytes
+import NoCompiler.Typed.Checker.BytesMul
 
 /-
 The byte-content tracker: functional correctness of copy and fill loops on top of the type

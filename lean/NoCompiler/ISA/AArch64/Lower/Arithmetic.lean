@@ -1,5 +1,5 @@
-import NoCompiler.A64.Lower.Control
-import NoCompiler.A64.Lower.Address
+import NoCompiler.ISA.AArch64.Lower.Control
+import NoCompiler.ISA.AArch64.Lower.Address
 import NoCompiler.Shared.Flags
 
 namespace NoCompiler.A64.Lower

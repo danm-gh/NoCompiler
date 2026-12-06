@@ -1,9 +1,9 @@
-import NoCompiler.Armv7em.Lower.RegisterShift
-import NoCompiler.Armv7em.Lower.Data
-import NoCompiler.Armv7em.Lower.LoadBlock
-import NoCompiler.Armv7em.Lower.Move
-import NoCompiler.Armv7em.Lower.Fields
-import NoCompiler.Armv7em.Lower.Memory
+import NoCompiler.ISA.Armv7EM.Lower.RegisterShift
+import NoCompiler.ISA.Armv7EM.Lower.Data
+import NoCompiler.ISA.Armv7EM.Lower.LoadBlock
+import NoCompiler.ISA.Armv7EM.Lower.Move
+import NoCompiler.ISA.Armv7EM.Lower.Fields
+import NoCompiler.ISA.Armv7EM.Lower.Memory
 
 namespace NoCompiler.Armv7em
 

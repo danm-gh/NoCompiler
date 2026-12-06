@@ -1,4 +1,4 @@
-import NoCompiler.A64.Rel.SoundVecIns
+import NoCompiler.ISA.AArch64.Rel.SoundVecIns
 
 /-!
 Shifts by an immediate (`simdImmShift`, `immh ≠ 0`): `shl`, `ushr`, `sshr`, and the widening

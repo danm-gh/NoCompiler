@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.Pair
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Pair
 
 /-!
 Register pairs through a held capability (`stp`/`ldp` of x or w registers, `pairMemSuccs`): the

@@ -1,4 +1,4 @@
-import NoCompiler.Rel.Dag
+import NoCompiler.Rel.Symbolic.Dag
 
 /-!
 # Soundness of the shared-graph checker (`dag_sound`)

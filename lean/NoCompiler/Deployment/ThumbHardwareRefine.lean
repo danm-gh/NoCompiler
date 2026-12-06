@@ -1,5 +1,5 @@
-import NoCompiler.Armv7em.Adequacy
-import NoCompiler.Armv7em.Rel.Main
+import NoCompiler.ISA.Armv7EM.Adequacy
+import NoCompiler.ISA.Armv7EM.Rel.Main
 import NoCompiler.Generic.Rel.Entries
 import NoCompiler.Core.Refine
 

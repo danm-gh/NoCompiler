@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.FrameGeom
+import NoCompiler.Typed.Checker.Soundness.FrameGeom
 
 /-
 Frames (Lemma 7): the epilogue `addi sp, sp, F`.

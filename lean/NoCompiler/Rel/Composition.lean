@@ -1,5 +1,5 @@
-import NoCompiler.Rel.CallProof
-import NoCompiler.A64.Sound.Call
+import NoCompiler.Rel.Composition.CallProof
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Call
 
 /-! Equal decoding at a shared address gives the same permission-checked step in both images. -/
 

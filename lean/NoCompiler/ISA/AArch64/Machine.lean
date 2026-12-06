@@ -1,9 +1,9 @@
 import Arm64.Trusted.ISA.Decode
 import Arm64.Trusted.ISA.Eval
-import NoCompiler.A64.Ext.Instr
-import NoCompiler.Step
+import NoCompiler.ISA.AArch64.Ext.Instr
+import NoCompiler.ISA.RV64.Step
 import NoCompiler.Core.Reach
-import NoCompiler.A64.Env
+import NoCompiler.ISA.AArch64.Env
 
 /-
 The AArch64 machine as nocompiler's proofs step through it.

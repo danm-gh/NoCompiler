@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.MemStore
+import NoCompiler.Typed.Checker.Soundness.MemStore
 
 /-
 Lemma 5 (loads).

@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.CallTok
+import NoCompiler.Typed.Checker.Soundness.CallTok
 
 /-
 Calls: the callee's parameters and `out` variables at the caller (instantiation and renaming).

@@ -1,5 +1,5 @@
-import NoCompiler.Typed.Sound.Frame
-import NoCompiler.Typed.Sound.Runner
+import NoCompiler.Typed.Checker.Soundness.Frame
+import NoCompiler.Typed.Checker.Soundness.Runner
 
 /-
 Soundness of the `ecall` rule (Lemma 9). Owned by agent U (STATUS.md).

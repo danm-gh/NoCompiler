@@ -1,7 +1,7 @@
-import NoCompiler.Rel.ImageStep
-import NoCompiler.Typed.Bytes
-import NoCompiler.Mem
-import NoCompiler.Typed.Sound.Ret
+import NoCompiler.Rel.Composition.ImageStep
+import NoCompiler.Typed.Checker.Bytes
+import NoCompiler.ISA.RV64.Mem
+import NoCompiler.Typed.Checker.Soundness.Ret
 
 /-! A reusable RV64 memcpy leaf for the three-instruction, four-byte path.
 The contract is deliberately keyed by decoded code and the concrete ABI.

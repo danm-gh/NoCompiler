@@ -1,4 +1,4 @@
-import NoCompiler.Rel.NormSound
+import NoCompiler.Rel.Symbolic.NormSound
 
 /-
 Symbolic execution of one side: an instruction transforms a symbolic state (`Side`), whose

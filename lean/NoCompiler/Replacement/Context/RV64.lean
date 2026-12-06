@@ -1,8 +1,8 @@
-import NoCompiler.Rel.ReplaceCtx
-import NoCompiler.RV64.Lower
-import NoCompiler.Rel.ReplaceAdapter
-import NoCompiler.Typed.Sound.PointStep
-import NoCompiler.Typed.Sound.Prog
+import NoCompiler.Replacement.Context
+import NoCompiler.ISA.RV64.Lower
+import NoCompiler.Replacement.Checker.Adapter
+import NoCompiler.Typed.Checker.Soundness.PointStep
+import NoCompiler.Typed.Checker.Soundness.Prog
 import NoCompiler.Core.RelCall
 
 /-!

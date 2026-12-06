@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.ArithFacts
+import NoCompiler.Typed.Checker.Soundness.ArithFacts
 
 /-
 Division and remainder, the xor zero test, and/or of 0/1 values (Fn.arith2Div).

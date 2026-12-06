@@ -1,4 +1,4 @@
-import NoCompiler.Lemmas
+import NoCompiler.ISA.RV64.Lemmas
 
 /-
 What an `Exec` proof says about the machine (`HwStep`), which fetches its

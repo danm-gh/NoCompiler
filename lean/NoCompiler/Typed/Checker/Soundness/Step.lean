@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.Congr
+import NoCompiler.Typed.Checker.Soundness.Congr
 
 /-
 One instruction at a time (the proof's Lemmas 2, 3, 5, 6): the type after an

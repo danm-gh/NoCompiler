@@ -1,4 +1,4 @@
-import NoCompiler.Armv7em.Machine
+import NoCompiler.ISA.Armv7EM.Machine
 import NoCompiler.Shared.MOp
 
 namespace NoCompiler.Armv7em

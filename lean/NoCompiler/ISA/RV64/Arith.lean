@@ -1,4 +1,4 @@
-import NoCompiler.Spec
+import NoCompiler.ISA.RV64.Spec
 
 /-
 Word arithmetic lemmas for proofs about compiled code. They are stated so

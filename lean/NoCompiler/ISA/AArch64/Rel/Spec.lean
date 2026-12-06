@@ -1,4 +1,4 @@
-import NoCompiler.A64.Spec
+import NoCompiler.ISA.AArch64.Spec
 import NoCompiler.Core.Equiv
 
 /-

@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Link
+import NoCompiler.Typed.Checker.Link
 
 /-!
 Soundness of the link domain (`Typed/Link.lean`): its transfers (`Link.sound`), then the step

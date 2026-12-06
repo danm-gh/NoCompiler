@@ -1,9 +1,9 @@
-import NoCompiler.A64.Sound.Point
-import NoCompiler.Rel.TypedPointView
-import NoCompiler.Rel.TypeGuided
-import NoCompiler.A64.Rel.Main
-import NoCompiler.Rel.SigPre
-import NoCompiler.Rel.InferTyped
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Point
+import NoCompiler.Rel.Checker.TypedPointView
+import NoCompiler.Rel.Checker.TypeGuided
+import NoCompiler.ISA.AArch64.Rel.Main
+import NoCompiler.Rel.Checker.SigPre
+import NoCompiler.Rel.Certificate.InferTyped
 
 /-
 The certificate's entry facts from two AArch64 signatures (Rel/SigPre.lean's procedure; sp is

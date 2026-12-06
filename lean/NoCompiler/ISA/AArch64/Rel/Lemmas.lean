@@ -1,5 +1,5 @@
-import NoCompiler.A64.Machine
-import NoCompiler.Typed.Bytes
+import NoCompiler.ISA.AArch64.Machine
+import NoCompiler.Typed.Checker.Bytes
 
 /-!
 Facts about upstream's evaluator in the terms of the relational checker (Rel/Term.lean's word

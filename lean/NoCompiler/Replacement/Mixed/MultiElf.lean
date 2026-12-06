@@ -1,5 +1,5 @@
-import NoCompiler.Rel.ReplaceMixedElf
-import NoCompiler.Rel.ReplaceMixedMulti
+import NoCompiler.Replacement.Mixed.Elf
+import NoCompiler.Replacement.Mixed.Multi
 
 /-!
 ELF helpers for replacing several regions of one file (docs/rel/multi-region.md): the size of a

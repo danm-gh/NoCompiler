@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.ArithFacts
+import NoCompiler.Typed.Checker.Soundness.ArithFacts
 
 /-
 The immediate forms of ArithExt (Fn.arith2I): xori −1, ori/xori with a disjoint constant,

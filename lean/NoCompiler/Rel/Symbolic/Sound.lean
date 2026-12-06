@@ -1,5 +1,5 @@
-import NoCompiler.Rel.Check
-import NoCompiler.Rel.SoundExplore
+import NoCompiler.Rel.Certificate
+import NoCompiler.Rel.Checker.SoundExplore
 
 /-!
 # Lemmas of the relational checker's terms

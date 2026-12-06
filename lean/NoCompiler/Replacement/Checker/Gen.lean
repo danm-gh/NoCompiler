@@ -1,4 +1,4 @@
-import NoCompiler.Rel.Gen.Sound
+import NoCompiler.Rel.Checker.Gen.Sound
 import NoCompiler.Core.RelComposition
 
 /-!

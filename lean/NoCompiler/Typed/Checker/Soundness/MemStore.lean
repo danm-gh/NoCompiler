@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.MemAccess
+import NoCompiler.Typed.Checker.Soundness.MemAccess
 
 /-
 Lemma 6 (stores): a store changes only bytes of an exclusive capability, so every other

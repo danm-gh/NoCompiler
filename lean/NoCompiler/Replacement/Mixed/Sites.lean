@@ -1,4 +1,4 @@
-import NoCompiler.Rel.ReplaceMixedEntry
+import NoCompiler.Replacement.Mixed.Entry
 
 /-!
 Generalising the H-cfi and H-entry scans of the mixed replacement (docs/rel/replacement.md §19)

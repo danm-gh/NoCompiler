@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.Main
+import NoCompiler.Typed.Checker.Soundness
 
 /-
 Functional correctness on top of the type check (design note, 手書きの機能証明に対して型が与えるもの).

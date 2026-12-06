@@ -1,5 +1,5 @@
-import NoCompiler.A64.Lower.VectorAddress
-import NoCompiler.A64.Lower.Replicate
+import NoCompiler.ISA.AArch64.Lower.VectorAddress
+import NoCompiler.ISA.AArch64.Lower.Replicate
 
 namespace NoCompiler.A64.Lower
 

@@ -1,4 +1,4 @@
-import NoCompiler.A64.Rel.SoundVecMove
+import NoCompiler.ISA.AArch64.Rel.SoundVecMove
 
 /-!
 Lane moves (`simdInsDup`): `dup` from a general register or a lane, `ins` from a general

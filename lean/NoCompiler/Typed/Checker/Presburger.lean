@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Lin
+import NoCompiler.Typed.Checker.Lin
 
 /-
 Entailment between quantifier-free Presburger constraints: `Ψ ⊢ ψ`, decided by

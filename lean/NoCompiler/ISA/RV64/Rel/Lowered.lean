@@ -1,6 +1,6 @@
 import NoCompiler.Generic.Rel
 import NoCompiler.Generic.Rel.Memory
-import NoCompiler.RV64.Lower
+import NoCompiler.ISA.RV64.Lower
 
 /-!
 The RV64 symbolic step of the generic relational checker (`Rel.Gen`), read off the RV64 lowering

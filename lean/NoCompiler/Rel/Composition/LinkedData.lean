@@ -1,4 +1,4 @@
-import NoCompiler.Rel.ImageStep
+import NoCompiler.Rel.Composition.ImageStep
 
 /-! Relocated immutable data regions and permission-checked loads. The
 loader must establish the bytes at each runtime address. Neither ELF byte

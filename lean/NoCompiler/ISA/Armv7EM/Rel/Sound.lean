@@ -1,4 +1,4 @@
-import NoCompiler.Armv7em.Rel.SoundBase
+import NoCompiler.ISA.Armv7EM.Rel.SoundBase
 
 /-!
 Soundness of the ARMv7E-M symbolic step (`Armv7em.Rel.sym`) against `Armv7em.Step prof c Perm32.top`,

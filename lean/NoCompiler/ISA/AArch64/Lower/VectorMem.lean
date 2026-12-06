@@ -1,6 +1,6 @@
-import NoCompiler.A64.Lower.Replicate
-import NoCompiler.A64.Lower.Pair
-import NoCompiler.A64.Lower.Span
+import NoCompiler.ISA.AArch64.Lower.Replicate
+import NoCompiler.ISA.AArch64.Lower.Pair
+import NoCompiler.ISA.AArch64.Lower.Span
 
 namespace NoCompiler.A64.Lower
 

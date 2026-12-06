@@ -1,4 +1,4 @@
-import NoCompiler.Rel.ReplaceMixedEntry
+import NoCompiler.Replacement.Mixed.Entry
 
 /-!
 Discharging **H-sys** of the table-free mixed replacement (docs/rel/replacement.md §7, §16).

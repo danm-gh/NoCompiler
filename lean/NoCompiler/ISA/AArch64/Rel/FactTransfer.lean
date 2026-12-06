@@ -1,6 +1,6 @@
-import NoCompiler.A64.Spec
-import NoCompiler.A64.Sound.Store
-import NoCompiler.A64.Adequacy
+import NoCompiler.ISA.AArch64.Spec
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Store
+import NoCompiler.ISA.AArch64.Adequacy
 
 /-!
 Transfer of checked facts across AArch64 proof regions.

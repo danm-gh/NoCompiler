@@ -1,7 +1,7 @@
-import NoCompiler.A64.Rel.VecLanes
-import NoCompiler.A64.Rel.VecExec
-import NoCompiler.A64.Rel.Lemmas
-import NoCompiler.Typed.Bytes
+import NoCompiler.ISA.AArch64.Rel.VecLanes
+import NoCompiler.ISA.AArch64.Rel.VecExec
+import NoCompiler.ISA.AArch64.Rel.Lemmas
+import NoCompiler.Typed.Checker.Bytes
 
 /-!
 Vector loads and stores byte by byte: a 64- or 128-bit value read little-endian is its lanes'

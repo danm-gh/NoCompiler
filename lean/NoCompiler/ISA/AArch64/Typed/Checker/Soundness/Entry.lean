@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.Succs
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Succs
 
 /-
 The entry: the valuation that gives the kept registers' variables their entry values, the

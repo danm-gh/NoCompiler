@@ -1,4 +1,4 @@
-import NoCompiler.Armv7em.Spec
+import NoCompiler.ISA.Armv7EM.Spec
 import NoCompiler.Core.Equiv
 
 /-!

@@ -1,4 +1,4 @@
-import NoCompiler.Armv7em.Adequacy
+import NoCompiler.ISA.Armv7EM.Adequacy
 
 /-! Execute a bounded startup prefix using the typed proof machine's access
 predicate. Successful replay proves termination at the boot-domain exit and

@@ -1,5 +1,5 @@
-import NoCompiler.Armv7em.ImageStep
-import NoCompiler.Armv7em.Spec
+import NoCompiler.ISA.Armv7EM.ImageStep
+import NoCompiler.ISA.Armv7EM.Spec
 import NoCompiler.Core.Abi
 
 /-!

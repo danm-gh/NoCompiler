@@ -1,4 +1,4 @@
-import NoCompiler.A64.Rel.SoundVecDiff
+import NoCompiler.ISA.AArch64.Rel.SoundVecDiff
 
 /-!
 Across lanes (`simdAcrossLanes`): `addv`, `saddlv` and `uaddlv`, the sum of the lanes (each

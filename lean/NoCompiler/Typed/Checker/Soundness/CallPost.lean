@@ -1,7 +1,7 @@
-import NoCompiler.Typed.Sound.Rename
-import NoCompiler.Typed.Sound.CallTok
-import NoCompiler.Typed.Sound.CallCaps
-import NoCompiler.Typed.Sound.CallUnits
+import NoCompiler.Typed.Checker.Soundness.Rename
+import NoCompiler.Typed.Checker.Soundness.CallTok
+import NoCompiler.Typed.Checker.Soundness.CallCaps
+import NoCompiler.Typed.Checker.Soundness.CallUnits
 
 /-
 Lemma 8.3: when the callee returns, the type after the call holds.

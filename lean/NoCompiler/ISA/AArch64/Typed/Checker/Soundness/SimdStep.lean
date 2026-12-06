@@ -1,4 +1,4 @@
-import NoCompiler.A64.Check
+import NoCompiler.ISA.AArch64.Typed.Checker
 
 /-!
 What a SIMD/FP data-processing step does (audit A-11), read off upstream's `execInstWithSvc`:

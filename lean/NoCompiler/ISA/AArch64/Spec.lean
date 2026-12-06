@@ -1,4 +1,4 @@
-import NoCompiler.A64.Machine
+import NoCompiler.ISA.AArch64.Machine
 
 /-
 Function specifications for AArch64 under AAPCS64 (the counterpart of NoCompiler/Spec.lean).

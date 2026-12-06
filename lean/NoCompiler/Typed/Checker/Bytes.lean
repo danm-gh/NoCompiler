@@ -1,4 +1,4 @@
-import NoCompiler.Machine
+import NoCompiler.ISA.RV64.Machine
 
 /-
 Bytes of words, for value invariants on top of the type check (Typed/Track.lean):

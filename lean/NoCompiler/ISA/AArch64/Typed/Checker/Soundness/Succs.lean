@@ -1,8 +1,8 @@
-import NoCompiler.A64.Sound.PairMem
-import NoCompiler.A64.Sound.Simd
-import NoCompiler.A64.Sound.SimdMem
-import NoCompiler.A64.Sound.Cond
-import NoCompiler.A64.Sound.Sel
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.PairMem
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Simd
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.SimdMem
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Cond
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Sel
 
 /-! `succs_sound`: every rule of the profile describes its instruction's step (Lemma 2). -/
 namespace NoCompiler.A64

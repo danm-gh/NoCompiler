@@ -1,8 +1,8 @@
-import NoCompiler.A64.Lower.Data
-import NoCompiler.A64.Lower.Logic
-import NoCompiler.A64.Lower.Pair
-import NoCompiler.A64.Lower.Mixed
-import NoCompiler.A64.Lower.VectorStructure
+import NoCompiler.ISA.AArch64.Lower.Data
+import NoCompiler.ISA.AArch64.Lower.Logic
+import NoCompiler.ISA.AArch64.Lower.Pair
+import NoCompiler.ISA.AArch64.Lower.Mixed
+import NoCompiler.ISA.AArch64.Lower.VectorStructure
 
 namespace NoCompiler.A64.Lower
 

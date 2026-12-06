@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.Word
+import NoCompiler.Typed.Checker.Soundness.Word
 import NoCompiler.Generic.TypedScalar
 
 /-

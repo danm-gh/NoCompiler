@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Presburger
+import NoCompiler.Typed.Checker.Presburger
 
 /-
 Finding cutting-plane certificates: Fourier–Motzkin elimination with rounding.

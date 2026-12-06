@@ -1,5 +1,5 @@
-import NoCompiler.Rel.Exec
-import NoCompiler.Typed.Lin
+import NoCompiler.Rel.Symbolic.Exec
+import NoCompiler.Typed.Checker.Lin
 
 /-
 The relational checker.

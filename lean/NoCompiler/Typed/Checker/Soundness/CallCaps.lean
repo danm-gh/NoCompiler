@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.Mem
+import NoCompiler.Typed.Checker.Soundness.Mem
 
 /-
 Calls: the capabilities after a call are either old ones (a held capability, unchanged in

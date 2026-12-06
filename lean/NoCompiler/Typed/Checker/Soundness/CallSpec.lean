@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.Frame
+import NoCompiler.Typed.Checker.Soundness.Frame
 
 /-
 Calls (Lemma 8): what the call rule's checks say: callee signatures, lent clauses, their ranges.

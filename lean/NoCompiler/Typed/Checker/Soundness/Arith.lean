@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.ArithExt
+import NoCompiler.Typed.Checker.Soundness.ArithExt
 
 /-
 Lemma 2 (arithmetic): every register-writing instruction the checker types.

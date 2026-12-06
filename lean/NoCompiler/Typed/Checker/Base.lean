@@ -2,7 +2,7 @@ import NoCompiler.Typed.Sem
 import NoCompiler.Generic.Typed
 import NoCompiler.Generic.TypedMemory
 import NoCompiler.Generic.TypedBindings
-import NoCompiler.Typed.Search
+import NoCompiler.Typed.Checker.Search
 
 /-
 The type checker, part 1: substitution, state types, subtyping, edges, the shared helpers of

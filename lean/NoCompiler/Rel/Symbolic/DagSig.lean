@@ -1,7 +1,7 @@
-import NoCompiler.Rel.SigPre
-import NoCompiler.Rel.DagSound
-import NoCompiler.Rel.DagNRun
-import NoCompiler.Typed.Sound.Main
+import NoCompiler.Rel.Checker.SigPre
+import NoCompiler.Rel.Symbolic.DagSound
+import NoCompiler.Rel.Symbolic.DagNRun
+import NoCompiler.Typed.Checker.Soundness
 
 /-!
 # From a typed signature to the shared-graph checkers' regions

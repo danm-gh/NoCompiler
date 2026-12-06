@@ -1,6 +1,6 @@
-import NoCompiler.A64.Lower.VectorAcross
-import NoCompiler.A64.Lower.VectorShift
-import NoCompiler.A64.Lower.VectorThree
+import NoCompiler.ISA.AArch64.Lower.VectorAcross
+import NoCompiler.ISA.AArch64.Lower.VectorShift
+import NoCompiler.ISA.AArch64.Lower.VectorThree
 
 namespace NoCompiler.A64.Lower
 

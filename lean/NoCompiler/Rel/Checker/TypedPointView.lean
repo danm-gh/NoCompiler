@@ -1,6 +1,6 @@
-import NoCompiler.Rel.TypeView
+import NoCompiler.Rel.Checker.TypeView
 import NoCompiler.Generic.Typed
-import NoCompiler.Typed.Sound.Congr
+import NoCompiler.Typed.Checker.Soundness.Congr
 
 namespace NoCompiler.Rel.TyView
 open NoCompiler.Typed

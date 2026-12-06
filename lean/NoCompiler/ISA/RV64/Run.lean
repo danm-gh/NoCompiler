@@ -1,4 +1,4 @@
-import NoCompiler.Step
+import NoCompiler.ISA.RV64.Step
 
 /-
 An executable run of the deterministic semantics, for the differential test

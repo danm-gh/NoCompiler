@@ -1,6 +1,6 @@
-import NoCompiler.Rel.Term
-import NoCompiler.Mem
-import NoCompiler.Typed.Bytes
+import NoCompiler.Rel.Symbolic.Term
+import NoCompiler.ISA.RV64.Mem
+import NoCompiler.Typed.Checker.Bytes
 
 /-
 The normaliser: rewrites a term to a canonical form with the same value.

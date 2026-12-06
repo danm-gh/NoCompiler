@@ -1,4 +1,4 @@
-import NoCompiler.RV64.Lower
+import NoCompiler.ISA.RV64.Lower
 import NoCompiler.Generic.Transfer
 
 /-!

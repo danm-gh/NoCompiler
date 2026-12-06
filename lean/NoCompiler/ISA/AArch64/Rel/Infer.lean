@@ -1,7 +1,7 @@
-import NoCompiler.A64.Rel.SigPre
-import NoCompiler.Rel.Gen.InferPoints
-import NoCompiler.A64.Rel.Main
-import NoCompiler.Rel.Infer
+import NoCompiler.ISA.AArch64.Rel.SigPre
+import NoCompiler.Rel.Checker.Gen.InferPoints
+import NoCompiler.ISA.AArch64.Rel.Main
+import NoCompiler.Rel.Certificate.Infer
 
 /-
 Certificate inference for AArch64 pairs (untrusted: it only proposes; `A64.Rel.check` decides).

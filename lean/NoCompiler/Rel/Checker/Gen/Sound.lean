@@ -1,5 +1,5 @@
-import NoCompiler.Rel.Gen.Check
-import NoCompiler.Rel.Sound
+import NoCompiler.Rel.Checker.Gen.Check
+import NoCompiler.Rel.Symbolic.Sound
 import NoCompiler.Core.Equiv
 
 /-!

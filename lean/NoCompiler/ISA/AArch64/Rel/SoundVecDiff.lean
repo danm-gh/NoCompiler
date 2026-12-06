@@ -1,5 +1,5 @@
-import NoCompiler.A64.Rel.SoundVecInt
-import NoCompiler.A64.Rel.SoundVec3
+import NoCompiler.ISA.AArch64.Rel.SoundVecInt
+import NoCompiler.ISA.AArch64.Rel.SoundVec3
 
 /-!
 Three registers of different arrangements (`simdThreeDiff`): the widening `saddl`, `saddw`,

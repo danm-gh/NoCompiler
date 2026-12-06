@@ -1,4 +1,4 @@
-import NoCompiler.Arith
+import NoCompiler.ISA.RV64.Arith
 
 /-
 Memory lemmas for proofs about compiled code: a load after a store, stores

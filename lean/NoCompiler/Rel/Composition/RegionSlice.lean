@@ -1,5 +1,5 @@
-import NoCompiler.Rel.Compose
-import NoCompiler.Rel.ImageStep
+import NoCompiler.Rel.Composition
+import NoCompiler.Rel.Composition.ImageStep
 
 /-!
 Proof regions checked against a smaller code image ("slice") and reused inside a containing

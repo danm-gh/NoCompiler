@@ -1,4 +1,4 @@
-import NoCompiler.Rel.ReplaceMixedElf
+import NoCompiler.Replacement.Mixed.Elf
 
 /-!
 Discharging hypotheses of the table-free mixed replacement (docs/rel/replacement.md §13, §15) by

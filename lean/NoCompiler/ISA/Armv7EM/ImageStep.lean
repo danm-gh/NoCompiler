@@ -1,4 +1,4 @@
-import NoCompiler.Armv7em.Adequacy
+import NoCompiler.ISA.Armv7EM.Adequacy
 import NoCompiler.Core.Composition
 
 /-!

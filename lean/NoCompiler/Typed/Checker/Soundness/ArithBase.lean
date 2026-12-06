@@ -1,5 +1,5 @@
-import NoCompiler.Typed.Sound.Step
-import NoCompiler.Typed.Sound.WordFacts
+import NoCompiler.Typed.Checker.Soundness.Step
+import NoCompiler.Typed.Checker.Soundness.WordFacts
 
 /-
 The arithmetic rules' common part: register writes, fresh variables (`Inv.fresh`), the

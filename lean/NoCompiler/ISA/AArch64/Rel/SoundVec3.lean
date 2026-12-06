@@ -1,4 +1,4 @@
-import NoCompiler.A64.Rel.SoundVecOps
+import NoCompiler.ISA.AArch64.Rel.SoundVecOps
 
 /-!
 Three registers of the same arrangement (`simdThreeSame`): the bitwise operations and the

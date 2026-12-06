@@ -1,7 +1,7 @@
-import NoCompiler.Rel.ReplaceUntypedRV64
-import NoCompiler.Rel.RV64MixedLower
-import NoCompiler.Rel.RV64MixedProcess
-import NoCompiler.Rel.ReplaceSafe
+import NoCompiler.Replacement.RV64.Untyped
+import NoCompiler.ISA.RV64.Mixed.Lower
+import NoCompiler.ISA.RV64.Mixed.Process
+import NoCompiler.Replacement.Composition.Safe
 
 /-!
 Whole-program replacement **in place on the mixed-width RV64 machine** (compressed and ordinary

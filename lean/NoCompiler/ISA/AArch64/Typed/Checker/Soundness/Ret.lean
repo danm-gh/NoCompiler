@@ -1,6 +1,6 @@
-import NoCompiler.A64.Sound.Entry
-import NoCompiler.Typed.Sound.FrameGeom
-import NoCompiler.Typed.Sound.Addr
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Entry
+import NoCompiler.Typed.Checker.Soundness.FrameGeom
+import NoCompiler.Typed.Checker.Soundness.Addr
 
 /-
 Lemma 3 for AArch64: `ret` through x30 at a point whose type passes `retOk` leaves the code

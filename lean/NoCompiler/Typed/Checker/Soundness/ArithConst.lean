@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.ArithFacts
+import NoCompiler.Typed.Checker.Soundness.ArithFacts
 
 /-
 `and`/`or`/`xor` with a constant register (Fn.andConst).

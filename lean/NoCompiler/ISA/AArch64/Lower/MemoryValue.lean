@@ -1,5 +1,5 @@
 import NoCompiler.Shared.MOp
-import NoCompiler.A64.Rel.Lemmas
+import NoCompiler.ISA.AArch64.Rel.Lemmas
 
 namespace NoCompiler.A64.Lower
 

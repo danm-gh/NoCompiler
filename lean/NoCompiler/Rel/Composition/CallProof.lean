@@ -1,5 +1,5 @@
 import NoCompiler.Core.Abi
-import NoCompiler.Lemmas
+import NoCompiler.ISA.RV64.Lemmas
 
 /-!
 Shared 64-bit ABI/permission checkers and the RV64 `Core.CallTarget` adapter.

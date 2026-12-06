@@ -1,4 +1,4 @@
-import NoCompiler.Rel.SigPre
+import NoCompiler.Rel.Checker.SigPre
 
 /-!
 # What a typed checker's point type says, independent of the instruction set

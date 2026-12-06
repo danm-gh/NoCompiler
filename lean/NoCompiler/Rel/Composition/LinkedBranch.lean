@@ -1,5 +1,5 @@
-import NoCompiler.Rel.ImageStep
-import NoCompiler.A64.Sound.Rules
+import NoCompiler.Rel.Composition.ImageStep
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Rules
 
 /-! Reuse of linked RV64 direct conditional branches. The correspondence
 comes from a caller's address map. The checker must establish both actual

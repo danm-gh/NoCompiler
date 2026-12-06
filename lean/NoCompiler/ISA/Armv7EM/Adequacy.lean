@@ -1,4 +1,4 @@
-import NoCompiler.Armv7em.Spec
+import NoCompiler.ISA.Armv7EM.Spec
 
 /-
 Hardware adequacy for ARMv7E-M / Thumb-2: connects the proof step relation `Step prof c P`

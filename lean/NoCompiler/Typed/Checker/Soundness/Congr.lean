@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.Rank
+import NoCompiler.Typed.Checker.Soundness.Rank
 import NoCompiler.Generic.TypedScalar
 
 /-

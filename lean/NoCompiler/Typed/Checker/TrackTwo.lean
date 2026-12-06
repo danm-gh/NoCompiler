@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Track
+import NoCompiler.Typed.Checker.Track
 
 /-!
 # Writes from both ends (memset)

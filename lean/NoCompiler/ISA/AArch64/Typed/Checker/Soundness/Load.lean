@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.Stack
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Stack
 
 /-
 Lemma 2 for 64-bit loads (offset, pre- and post-index): the address lies in a held capability,

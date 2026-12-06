@@ -1,7 +1,7 @@
-import NoCompiler.A64.Rel.SoundCarry
-import NoCompiler.A64.Rel.VecLanes
-import NoCompiler.A64.Rel.VecExec
-import NoCompiler.A64.Rel.VecMem
+import NoCompiler.ISA.AArch64.Rel.SoundCarry
+import NoCompiler.ISA.AArch64.Rel.VecLanes
+import NoCompiler.ISA.AArch64.Rel.VecExec
+import NoCompiler.ISA.AArch64.Rel.VecMem
 
 /-!
 The vector registers of the symbolic state: a written register says its lanes

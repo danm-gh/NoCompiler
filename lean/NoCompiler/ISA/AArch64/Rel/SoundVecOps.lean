@@ -1,4 +1,4 @@
-import NoCompiler.A64.Rel.SoundVec
+import NoCompiler.ISA.AArch64.Rel.SoundVec
 
 /-!
 Lanes of upstream's vector operations: a lane loop (`zipSimdLanes`, `mapSimdLanes`) lane by

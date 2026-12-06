@@ -1,5 +1,5 @@
-import NoCompiler.Rel.TypeView
-import NoCompiler.Rel.Gen.Sound
+import NoCompiler.Rel.Checker.TypeView
+import NoCompiler.Rel.Checker.Gen.Sound
 
 /-!
 # Typed unary facts at cuts, for the generic relational checker

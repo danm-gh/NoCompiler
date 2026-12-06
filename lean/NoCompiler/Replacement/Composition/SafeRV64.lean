@@ -1,6 +1,6 @@
-import NoCompiler.Rel.ReplaceSafe
-import NoCompiler.Rel.ReplaceCtxRV64
-import NoCompiler.Typed.Sound.Prog
+import NoCompiler.Replacement.Composition.Safe
+import NoCompiler.Replacement.Context.RV64
+import NoCompiler.Typed.Checker.Soundness.Prog
 
 /-!
 Safety beside equivalence for an RV64 whole-program replacement (P1-E 1, docs/rel/replacement.md

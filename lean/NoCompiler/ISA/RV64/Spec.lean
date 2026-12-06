@@ -1,5 +1,5 @@
-import NoCompiler.Adequacy
-import NoCompiler.Rel.CallProof
+import NoCompiler.ISA.RV64.Adequacy
+import NoCompiler.Rel.Composition.CallProof
 
 /-
 Function specifications (docs/isa/spec.md).

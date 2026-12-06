@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.PairMem
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.PairMem
 
 /-!
 SIMD/FP loads and stores (`Fn.simdMemSuccs`, audit A-11): `ldr`/`str` of b/h/s/d/q registers

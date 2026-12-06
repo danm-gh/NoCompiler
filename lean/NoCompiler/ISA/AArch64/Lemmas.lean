@@ -1,4 +1,4 @@
-import NoCompiler.A64.Check
+import NoCompiler.ISA.AArch64.Typed.Checker
 
 /-
 Facts about upstream's AArch64 state and evaluator, in the terms the checker's proofs use:

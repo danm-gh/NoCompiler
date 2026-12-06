@@ -1,4 +1,4 @@
-import NoCompiler.A64.Rel.VecDefs
+import NoCompiler.ISA.AArch64.Rel.VecDefs
 
 /-!
 Lanes of 128-bit values: upstream's lane loops (`zipSimdLanes`, `mapSimdLanes` and the like, a

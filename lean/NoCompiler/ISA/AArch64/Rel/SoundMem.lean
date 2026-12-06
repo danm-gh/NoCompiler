@@ -1,4 +1,4 @@
-import NoCompiler.A64.Rel.SoundData
+import NoCompiler.ISA.AArch64.Rel.SoundData
 
 /-!
 Loads and stores (single and pair): addresses, write-back, the loaded value as Rel/'s `loadVal`

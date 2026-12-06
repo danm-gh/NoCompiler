@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.ArithFacts
+import NoCompiler.Typed.Checker.Soundness.ArithFacts
 
 /-
 The .uw forms, shifts, word forms and unary operations of ArithExt (Fn.arith2Sh).

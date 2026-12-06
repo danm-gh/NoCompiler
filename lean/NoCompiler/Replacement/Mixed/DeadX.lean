@@ -1,4 +1,4 @@
-import NoCompiler.Rel.ReplaceMixedDead
+import NoCompiler.Replacement.Mixed.Dead
 
 /-!
 # Dead registers after the region: the per-step fact, its scan, and an input contract

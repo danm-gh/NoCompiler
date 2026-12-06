@@ -1,4 +1,4 @@
-import NoCompiler.A64.Rel.VecDefs
+import NoCompiler.ISA.AArch64.Rel.VecDefs
 
 /-
 Symbolic execution of the integer AdvSIMD instructions (docs/typed/relational.md, "AArch64",

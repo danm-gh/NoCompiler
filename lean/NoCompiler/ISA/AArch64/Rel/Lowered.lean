@@ -1,7 +1,7 @@
-import NoCompiler.A64.Rel.SoundVecDot
-import NoCompiler.A64.Rel.SoundFp
-import NoCompiler.A64.Rel.VecMem
-import NoCompiler.A64.Lower.Extension
+import NoCompiler.ISA.AArch64.Rel.SoundVecDot
+import NoCompiler.ISA.AArch64.Rel.SoundFp
+import NoCompiler.ISA.AArch64.Rel.VecMem
+import NoCompiler.ISA.AArch64.Lower.Extension
 import NoCompiler.Generic.Rel
 import NoCompiler.Generic.Rel.Expr
 import NoCompiler.Generic.Rel.Memory

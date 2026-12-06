@@ -1,5 +1,5 @@
 import NoCompiler.Generic.Point
-import NoCompiler.A64.Sound.Prog
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Prog
 
 /-! Checked point soundness for AArch64 functions and linked call stacks. -/
 

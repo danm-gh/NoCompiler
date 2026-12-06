@@ -1,5 +1,5 @@
 import NoCompiler.Shared.BV
-import NoCompiler.Armv7em.Lower.Shift
+import NoCompiler.ISA.Armv7EM.Lower.Shift
 
 namespace NoCompiler.Armv7em.Lower
 open NoCompiler.Shared

@@ -1,5 +1,5 @@
-import NoCompiler.Armv7em.Sound.Core
-import NoCompiler.Armv7em.CallProof
+import NoCompiler.ISA.Armv7EM.Typed.Checker.Soundness.Core
+import NoCompiler.ISA.Armv7EM.CallProof
 
 /-!
 Single-instruction and call soundness helpers for the ARMv7E-M typed checker (`Check.lean`).

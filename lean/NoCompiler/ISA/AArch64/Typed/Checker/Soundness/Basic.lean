@@ -1,8 +1,8 @@
 import NoCompiler.Generic.Typed
-import NoCompiler.A64.Lemmas
+import NoCompiler.ISA.AArch64.Lemmas
 import NoCompiler.Core.Rank
-import NoCompiler.Typed.Sound.Inv
-import NoCompiler.Typed.Sound.Congr
+import NoCompiler.Typed.Checker.Soundness.Inv
+import NoCompiler.Typed.Checker.Soundness.Congr
 
 /-
 The invariant of a checked AArch64 function at a point (`Holds`), and what carries it: the

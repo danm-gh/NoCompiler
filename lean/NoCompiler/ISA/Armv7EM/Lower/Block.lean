@@ -1,5 +1,5 @@
-import NoCompiler.Armv7em.Lower.Memory
-import NoCompiler.Armv7em.Lower.Control
+import NoCompiler.ISA.Armv7EM.Lower.Memory
+import NoCompiler.ISA.Armv7EM.Lower.Control
 
 namespace NoCompiler.Armv7em.Lower
 open NoCompiler.Shared

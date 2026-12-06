@@ -1,4 +1,4 @@
-import NoCompiler.A64.Rel.SoundVecOps
+import NoCompiler.ISA.AArch64.Rel.SoundVecOps
 
 /-!
 Lanes as integers: upstream computes signed and widening lanes on `Int` (`simdLaneSInt`,

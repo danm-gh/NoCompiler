@@ -1,10 +1,10 @@
-import NoCompiler.Typed.Sound.Branch
-import NoCompiler.Typed.Sound.MemLoad
-import NoCompiler.Typed.Sound.FramePush
-import NoCompiler.Typed.Sound.FramePop
-import NoCompiler.Typed.Sound.FrameSlot
-import NoCompiler.Typed.Sound.Edge
-import NoCompiler.Typed.Sound.Runner
+import NoCompiler.Typed.Checker.Soundness.Branch
+import NoCompiler.Typed.Checker.Soundness.MemLoad
+import NoCompiler.Typed.Checker.Soundness.FramePush
+import NoCompiler.Typed.Checker.Soundness.FramePop
+import NoCompiler.Typed.Checker.Soundness.FrameSlot
+import NoCompiler.Typed.Checker.Soundness.Edge
+import NoCompiler.Typed.Checker.Soundness.Runner
 
 /-!
 Soundness of the control transfers checked through the shared lowering

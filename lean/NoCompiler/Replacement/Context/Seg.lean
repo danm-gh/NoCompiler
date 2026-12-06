@@ -1,4 +1,4 @@
-import NoCompiler.Rel.ReplaceCtx
+import NoCompiler.Replacement.Context
 
 /-!
 The context table of a large program, checked segment by segment (docs/rel/replacement.md §5;

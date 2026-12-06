@@ -1,5 +1,5 @@
-import NoCompiler.Typed.ArithExt
-import NoCompiler.Env
+import NoCompiler.Typed.Checker.ArithExt
+import NoCompiler.ISA.RV64.Env
 
 /-
 The `ecall` rule (syscalls). Proved in

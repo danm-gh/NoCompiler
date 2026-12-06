@@ -1,6 +1,6 @@
-import NoCompiler.Rel.Sound
-import NoCompiler.Rel.Arith
-import NoCompiler.Rel.LoweredSound
+import NoCompiler.Rel.Symbolic.Sound
+import NoCompiler.Rel.Symbolic.Arith
+import NoCompiler.ISA.RV64.Rel.LoweredSound
 import NoCompiler.Generic.Rel.Invariant
 
 /-!

@@ -1,6 +1,6 @@
 import NoCompiler.Core.RelComposition
-import NoCompiler.Rel.Point
-import NoCompiler.Rel.CallProof
+import NoCompiler.Rel.Composition.Point
+import NoCompiler.Rel.Composition.CallProof
 
 /-!
 The RV64 relational and typed checkers' theorems as `Core.RegionRefines`

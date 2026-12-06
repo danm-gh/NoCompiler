@@ -1,4 +1,4 @@
-import NoCompiler.A64.Rel.SoundVecMove
+import NoCompiler.ISA.AArch64.Rel.SoundVecMove
 
 /-!
 Floating point as uninterpreted functions (`fpStep`, Exec.lean): each covered operation's result

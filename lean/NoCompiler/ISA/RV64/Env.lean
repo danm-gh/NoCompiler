@@ -1,4 +1,4 @@
-import NoCompiler.Machine
+import NoCompiler.ISA.RV64.Machine
 
 /-
 The environment model: what an ECALL does (docs/isa/environment.md).

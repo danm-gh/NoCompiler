@@ -1,4 +1,4 @@
-import NoCompiler.Rel.ReplaceMixedMulti
+import NoCompiler.Replacement.Mixed.Multi
 
 /-!
 Helpers for **hand-written region equivalences** (`ReplaceMixedMulti.RegionEq`) of straight-line

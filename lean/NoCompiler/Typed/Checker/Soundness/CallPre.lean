@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.CallSpec
+import NoCompiler.Typed.Checker.Soundness.CallSpec
 
 /-
 Lemma 8.1–8.2: the callee is entered in a state its signature admits, with a smaller permission.

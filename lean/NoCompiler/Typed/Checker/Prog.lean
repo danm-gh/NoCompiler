@@ -1,5 +1,5 @@
 import NoCompiler.Generic.TypedProgram
-import NoCompiler.Typed.Check
+import NoCompiler.Typed.Checker
 
 /-
 Theorem D's check: a whole program, the functions in an order where

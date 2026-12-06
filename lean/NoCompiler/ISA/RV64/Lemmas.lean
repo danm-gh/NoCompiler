@@ -1,4 +1,4 @@
-import NoCompiler.Step
+import NoCompiler.ISA.RV64.Step
 
 /-! Rewriting lemmas for states, used by every proof and by the step tactics. -/
 namespace NoCompiler

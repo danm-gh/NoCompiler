@@ -1,5 +1,5 @@
-import NoCompiler.A64.Sound.SimdStep
-import NoCompiler.A64.Sound.Rules
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.SimdStep
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Rules
 
 /-!
 The SIMD/FP data-processing rule (`Fn.simdSuccs`, audit A-11) is sound: from `SimdStep`, a step

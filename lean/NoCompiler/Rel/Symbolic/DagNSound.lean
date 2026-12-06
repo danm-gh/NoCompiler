@@ -1,5 +1,5 @@
-import NoCompiler.Rel.DagNMath
-import NoCompiler.Rel.DagN
+import NoCompiler.Rel.Symbolic.DagNMath
+import NoCompiler.Rel.Symbolic.DagN
 
 /-!
 # Soundness of the normalizing shared-graph checker (`Rel/DagN.lean`)

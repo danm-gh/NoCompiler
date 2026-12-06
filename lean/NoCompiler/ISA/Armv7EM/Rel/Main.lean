@@ -1,10 +1,10 @@
-import NoCompiler.Rel.TypedPointView
-import NoCompiler.Rel.TypeGuided
-import NoCompiler.Armv7em.Sound.Point
-import NoCompiler.Armv7em.Rel.Sound
-import NoCompiler.Armv7em.Rel.Spec
-import NoCompiler.Armv7em.Sem
-import NoCompiler.Rel.Main
+import NoCompiler.Rel.Checker.TypedPointView
+import NoCompiler.Rel.Checker.TypeGuided
+import NoCompiler.ISA.Armv7EM.Typed.Checker.Soundness.Point
+import NoCompiler.ISA.Armv7EM.Rel.Sound
+import NoCompiler.ISA.Armv7EM.Rel.Spec
+import NoCompiler.ISA.Armv7EM.Typed.Sem
+import NoCompiler.Rel.Checker.Soundness
 
 /-!
 # The ARMv7E-M / Thumb-2 relational theorems

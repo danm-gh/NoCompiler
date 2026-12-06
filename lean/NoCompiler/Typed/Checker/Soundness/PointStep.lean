@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.Main
+import NoCompiler.Typed.Checker.Soundness
 
 /-!
 The per-point invariant of a checked function, from the typed soundness proof.

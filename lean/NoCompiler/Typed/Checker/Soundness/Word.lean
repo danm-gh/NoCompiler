@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Check
+import NoCompiler.Typed.Checker
 import NoCompiler.Shared.BV
 
 /-
