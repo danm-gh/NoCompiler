@@ -142,6 +142,20 @@ run = ["{bin}/nocompiler-rel", "prove", "examples/rel/calls_loop.s:call_l", "exa
 accept_json = { verdict = "accept" }
 
 [[case]]
+id = "a64-prove-call-loop"
+label = "positive"
+what = "AArch64: a call to a summing loop ~ the loop inline (Rust proposer)"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/a64/calls_loop.s:call_l", "examples/rel/a64/calls_loop.s:call_r", "--outs", "x0", "--zone", "16", "--infer", "rust", "--pre", "16 <=u sp", "--pre", "x1 <=u 64", "--pre", "x0 <u x0 + 512", "--pre", "x0 + 512 <=u sp - 16", "--prove"]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "a64-prove-call-loop-bad"
+label = "semantic-negative"
+what = "AArch64: a call to a summing loop ~ the loop inline adding 1 twice (Lean proposer)"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/a64/calls_loop.s:call_l", "examples/rel/a64/calls_loop.s:call_bad", "--outs", "x0", "--zone", "16", "--infer", "lean", "--pre", "16 <=u sp", "--pre", "x1 <=u 64", "--pre", "x0 <u x0 + 512", "--pre", "x0 + 512 <=u sp - 16", "--prove"]
+accept_json = { verdict = "accept" }
+
+[[case]]
 id = "zone-prove-candidate"
 label = "positive"
 what = "f ~ f′: equivalent and both typed"

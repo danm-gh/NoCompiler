@@ -577,6 +577,23 @@ impl Feats {
                 Affine(vec![(self.names[i].clone(), 1)], 0)
             });
         }
+        // a column plus a constant (a frame pointer `sp - 16`): the elimination may pick another
+        // basis with large coefficients for it
+        if self.prefer_equal
+            && !y.is_empty()
+            && let Some(i) = (1..self.cols.len()).find(|&i| {
+                let k = y[0].wrapping_sub(self.cols[i][0]);
+                self.cols[i]
+                    .iter()
+                    .zip(y)
+                    .all(|(c, v)| v.wrapping_sub(*c) == k)
+            })
+        {
+            return Some(Affine(
+                vec![(self.names[i].clone(), 1)],
+                y[0].wrapping_sub(self.cols[i][0]),
+            ));
+        }
         let rows: Vec<Vec<u64>> = (0..y.len())
             .map(|i| self.cols.iter().map(|c| c[i]).collect())
             .collect();

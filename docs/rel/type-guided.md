@@ -555,19 +555,25 @@ is shared: whichever inference proposes the certificate, the same Lean check dec
 
 | ISA | Rust inference | Lean inference | Remaining |
 |---|---|---|---|
-| RV64 | `infer.rs` (loop heads, samples, affine solve, alignments) | `Rel/Infer.lean` (`infer`, `withTable`) | Lean side: match the Rust proposer's features (typed cut facts are on the Rust side only: `inferT` exists for A64, not for RV64 Lean) |
-| AArch64 | `a64_infer.rs` | `A64/Rel/Infer.lean`, `InferTyped.lean` | — |
+| RV64 | `infer.rs` (loop heads, samples, affine solve, alignments) | `Rel/Infer.lean` (`infer`, `withTable`; typed cut facts through `inferBlocks … uni`, `uniFor fnL fnR`) | — |
+| AArch64 | `a64_infer.rs` (callees run as part of the function since §3.4 level 0) | `A64/Rel/Infer.lean`, `InferTyped.lean` | — |
 | Thumb (Armv7-M) | none (`nocompiler-rel prove` has no Thumb route) | none (Lean `check`/`checkU` only) | both: a proposer for loop cuts and the `prove` route |
 
 Status of the §8 items:
 
 | Item | Rust | Lean |
 |---|---|---|
+| §3.4 level 0: callees run as part of the function (domain, sampler, loop scan) | RV64 `infer.rs`/`emu.rs`, A64 `a64_infer.rs` | RV64, A64 (`loopCands` over the whole domain) |
+| user entry facts (`--pre`, `--range`) at every cut (untyped pairs) | RV64, A64 | RV64 (`inferBlocks` `pre`), A64 (`infer` `pre`) |
 | acyclic backward branch is not a loop | RV64 `infer.rs`, A64 `a64_infer.rs` | RV64 `Rel/Infer.lean`, A64 `A64/Rel/Infer.lean` |
 | 8.5 extended query, shift split | shared checker; the certificate tables built by `proveRef` (Lean); the Rust `tab_k` template uses `refCheck` | shared |
 | 8.2 ratios from samples, exit alignment | to do | to do |
 | 8.3 phase cuts, range memory relations | to do | to do |
 | 8.4 degree-2 candidates (`invOf`), distributing `norm` (shared) | to do | to do |
+
+Division of the remaining work (coord.md, 2026-12-06): I takes 8.2–8.4 in both proposers and the
+parity test. G takes the A64 Rust proposer with callees (done) and the Thumb proposers (Lean first, on H's `thumb/cli` prove route; then
+Rust).
 
 **Parity test.** As with the typed checker's corpus, there should be a test that runs both
 inferences on the same pairs. It compares the outcome (proved / rejected, and the check's
