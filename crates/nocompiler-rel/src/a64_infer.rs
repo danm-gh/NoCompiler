@@ -11,7 +11,7 @@ use nocompiler_ir::{
 
 use crate::{
     emu::Mark,
-    infer::{Registers, Rng, Run, loop_candidates, loop_points},
+    infer::{Registers, Rng, Run, buffer_facts_for, buffers_of, loop_candidates, loop_points},
     prove::Side,
     relcert::REGS_A64,
 };
@@ -19,8 +19,10 @@ use crate::{
 const ABI: Registers = Registers {
     names: &REGS_A64,
     first: 0,
+    end: 32,
     arg_start: 0,
     prefer_equal: true,
+    affine: true,
 };
 const SP: usize = 31;
 const LINK: usize = 30;
@@ -37,7 +39,13 @@ fn offset(r: usize) -> u64 {
     }
 }
 
+/// The function's code (first segment) and the code of the functions it calls (run as part of
+/// it, as in the checker's domain).
 struct Cfg {
+    segs: Vec<Seg>,
+}
+
+struct Seg {
     entry: u64,
     insns: Vec<(Insn, Option<u64>)>,
 }
@@ -45,53 +53,85 @@ struct Cfg {
 impl Cfg {
     fn new(side: &Side) -> Result<Self, String> {
         let n = side.size / 4;
-        if !side.callees.is_empty() || n == 0 || side.size % 4 != 0 {
-            return Err("expected a nonempty, aligned leaf function".into());
+        if n == 0 || side.size % 4 != 0 {
+            return Err("expected a nonempty, aligned function".into());
         }
-        let start = side
-            .entry
-            .checked_sub(side.base)
-            .filter(|n| n % 4 == 0)
-            .ok_or("entry is outside the aligned code image")?
-            / 4;
-        let words = side
-            .words
-            .get(start as usize..(start + n) as usize)
-            .ok_or("function is outside the code image")?;
-        Self::from_words(side.entry, words)
+        let ranges: Vec<(u64, u64)> = std::iter::once((side.entry, side.size))
+            .chain(side.callees.iter().map(|c| (c.0, c.1)))
+            .collect();
+        let mut segs = Vec::new();
+        for &(entry, size) in &ranges {
+            let start = entry
+                .checked_sub(side.base)
+                .filter(|n| n % 4 == 0)
+                .ok_or("entry is outside the aligned code image")?
+                / 4;
+            let words = side
+                .words
+                .get(start as usize..(start + size / 4) as usize)
+                .ok_or("function is outside the code image")?;
+            segs.push(Self::seg(entry, words, &ranges)?);
+        }
+        Ok(Self { segs })
     }
 
+    #[cfg(test)]
     fn from_words(entry: u64, words: &[u32]) -> Result<Self, String> {
-        let end = entry
+        let ranges = [(entry, 4 * words.len() as u64)];
+        Ok(Self {
+            segs: vec![Self::seg(entry, words, &ranges)?],
+        })
+    }
+
+    fn seg(entry: u64, words: &[u32], ranges: &[(u64, u64)]) -> Result<Seg, String> {
+        entry
             .checked_add(4 * words.len() as u64)
             .ok_or("function address overflow")?;
+        let inside = |t: u64| ranges.iter().any(|&(a, n)| a <= t && t < a + n);
         let mut insns = Vec::new();
         for (i, word) in words.iter().enumerate() {
             let pc = Addr(entry + 4 * i as u64);
             let insn = nocompiler_arch::decode(&Arch::AArch64, &word.to_le_bytes(), pc)
                 .ok_or_else(|| format!("decode failed at {pc}"))?;
             let target = match insn.flow {
-                Flow::Branch(t) | Flow::CondBranch(t) if (entry..end).contains(&t.get()) => {
-                    Some(t.get())
-                }
+                Flow::Branch(t) | Flow::CondBranch(t) if inside(t.get()) => Some(t.get()),
+                // a call to a function run as part of this one returns to the next instruction
+                Flow::Call(t) if inside(t.get()) => None,
                 Flow::Next | Flow::Return => None,
                 _ => return Err(format!("unsupported control flow at {pc}")),
             };
             insns.push((insn, target));
         }
-        Ok(Self { entry, insns })
+        Ok(Seg { entry, insns })
     }
 
     fn loops(&self) -> Vec<Vec<u64>> {
-        loop_points(self.entry, self.entry + 4 * self.insns.len() as u64, |pc| {
-            self.insns[((pc - self.entry) / 4) as usize].1
-        })
+        let mut out = Vec::new();
+        for seg in &self.segs {
+            let insn = |pc: u64| &seg.insns[((pc - seg.entry) / 4) as usize].0;
+            out.extend(loop_points(
+                seg.entry,
+                seg.entry + 4 * seg.insns.len() as u64,
+                |pc| seg.insns[((pc - seg.entry) / 4) as usize].1,
+                |pc| !matches!(insn(pc).flow, Flow::Branch(_) | Flow::Return),
+                // `b.cond` reads the flags, which a cut does not relate: the instruction before it
+                |pc| {
+                    let i = insn(pc);
+                    if matches!(i.flow, Flow::CondBranch(_)) && i.mnemonic.starts_with("b.") {
+                        pc - 4
+                    } else {
+                        pc
+                    }
+                },
+            ));
+        }
+        out
     }
 }
 
 struct Program {
     entry: u64,
-    insns: Vec<Vec<IrOp>>,
+    segs: Vec<(u64, Vec<Vec<IrOp>>)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -102,40 +142,51 @@ enum TraceFailure {
 
 impl Program {
     fn new(cfg: &Cfg) -> Result<Self, String> {
-        if cfg.insns.len() as u64 > MAX_INSNS {
+        if cfg.segs.iter().map(|s| s.insns.len() as u64).sum::<u64>() > MAX_INSNS {
             return Err(format!(
                 "sampling supports at most {MAX_INSNS} instructions per side"
             ));
         }
-        let mut insns = Vec::new();
-        for (i, (insn, _)) in cfg.insns.iter().enumerate() {
-            let pc = Addr(cfg.entry + 4 * i as u64);
-            let lifted = lift(insn);
-            if !lifted.complete
-                || lifted.ops.iter().any(|op| {
-                    op.op == Op::Undefine
-                        || op.out.iter().chain(op.inputs()).any(|v| {
-                            v.space == Space::Register
-                                && v.offset >= nocompiler_ir::lift::aarch64::vec_offset(0)
-                        })
-                })
-            {
-                return Err(format!("unsupported integer lift at {pc}"));
+        let mut segs = Vec::new();
+        for seg in &cfg.segs {
+            let mut insns = Vec::new();
+            for (i, (insn, _)) in seg.insns.iter().enumerate() {
+                let pc = Addr(seg.entry + 4 * i as u64);
+                let mut lifted = lift(insn);
+                if matches!(insn.flow, Flow::Call(_)) {
+                    // the callee runs here (`Cfg` admits only calls into the segments): keep the
+                    // link write and the call, not the caller-saved clobbers of an opaque call
+                    lifted.ops.truncate(2);
+                }
+                if !lifted.complete
+                    || lifted.ops.iter().any(|op| {
+                        op.op == Op::Undefine
+                            || op.out.iter().chain(op.inputs()).any(|v| {
+                                v.space == Space::Register
+                                    && v.offset >= nocompiler_ir::lift::aarch64::vec_offset(0)
+                            })
+                    })
+                {
+                    return Err(format!("unsupported integer lift at {pc}"));
+                }
+                insns.push(lifted.ops);
             }
-            insns.push(lifted.ops);
+            segs.push((seg.entry, insns));
         }
         Ok(Self {
-            entry: cfg.entry,
-            insns,
+            entry: cfg.segs[0].entry,
+            segs,
         })
     }
 
     fn at(&self, pc: u64) -> Option<&[IrOp]> {
-        let d = pc.checked_sub(self.entry)?;
-        if d % 4 != 0 {
-            return None;
-        }
-        self.insns.get((d / 4) as usize).map(Vec::as_slice)
+        self.segs.iter().find_map(|(entry, insns)| {
+            let d = pc.checked_sub(*entry)?;
+            if d % 4 != 0 {
+                return None;
+            }
+            insns.get((d / 4) as usize).map(Vec::as_slice)
+        })
     }
 
     fn trace<'a>(
@@ -146,6 +197,7 @@ impl Program {
         zone: u64,
     ) -> Result<(Machine<'a>, Vec<Mark>), TraceFailure> {
         let mut m = Machine::over(memory);
+        m.log = Some(Vec::new());
         for (r, &value) in entry.iter().enumerate() {
             m.set_reg(offset(r), 8, value);
         }
@@ -185,6 +237,11 @@ impl Program {
                         break;
                     }
                     Step::Leave(t) if t.get() == entry[LINK] => return Ok((m, marks)),
+                    // a call into, and the return from, a function run as part of this one
+                    Step::Call(t) | Step::Leave(t) if self.at(t.get()).is_some() => {
+                        pc = t.get();
+                        break;
+                    }
                     _ => return Err(TraceFailure::Incomplete),
                 }
             }
@@ -211,7 +268,8 @@ fn sample_input(rng: &mut Rng) -> ([u64; 32], MemoryMap) {
     // the seeded range so that the affine solver sees more than page-aligned pointers.
     for (r, value) in entry.iter_mut().enumerate().skip(ABI.arg_start).take(8) {
         if *value & 1 == 0 {
-            *value = (*value >> 32) % 17;
+            // short counts, and some up to 64 (the buffer facts' extents come from these runs)
+            *value = (*value >> 32) % if *value & 2 == 0 { 17 } else { 65 };
         } else {
             let base = 0x1000_0000 + (r as u64) * 0x0100_0000 + ((*value >> 32) % 1024) * 4096;
             *value = base + 8 + (*value >> 16) % 64;
@@ -249,7 +307,7 @@ pub(crate) struct InferenceFailure {
 }
 
 impl InferenceFailure {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -293,9 +351,36 @@ pub(crate) fn propose(
             format!("sampling supports a stack zone of at most {STACK} bytes"),
         ));
     }
+    let runs = sample_runs(&l, &r, &ll, &lr, outs, zone)?;
+    // the buffers the samples access: entry facts (no wrap, no overlap with each other or the
+    // stack), as on RV64 (`infer::buffer_facts`)
+    let mut head = head;
+    for f in buffer_facts_for(&a64_buffers(&runs, zone), zone, ABI.names) {
+        head += &format!("pre {f}\n");
+    }
+    let candidates = loop_candidates(&runs, &ll, &lr, &head, ABI);
+    if candidates.is_empty() {
+        return Err(InferenceFailure::new(
+            "no_loop_cut_alignment",
+            "no loop cut alignment found in the clean samples",
+        ));
+    }
+    Ok(candidates)
+}
+
+/// Paired sample runs of both sides (the loop points marked), at least 3.
+fn sample_runs(
+    l: &Cfg,
+    r: &Cfg,
+    ll: &[Vec<u64>],
+    lr: &[Vec<u64>],
+    outs: &[u8],
+    zone: u64,
+) -> Result<Vec<Run>, InferenceFailure> {
+    let (ll, lr) = (ll.to_vec(), lr.to_vec());
     let lift =
         |cfg| Program::new(cfg).map_err(|err| InferenceFailure::new("unsupported_sampling", err));
-    let (l, r) = (lift(&l)?, lift(&r)?);
+    let (l, r) = (lift(l)?, lift(r)?);
     let mut rng = Rng(1);
     let mut runs = Vec::new();
     // Sampling only filters the data used to suggest invariants. In particular
@@ -310,13 +395,15 @@ pub(crate) fn propose(
             l.trace(&entry, &memory, &ll, zone),
             r.trace(&entry, &memory, &lr, zone),
         ) {
-            (Ok((ml, left)), Ok((mr, right)))
+            (Ok((mut ml, left)), Ok((mut mr, right)))
                 if same_observation(&ml, &mr, outs, entry[SP], zone, &memory) =>
             {
                 marks += left.len() + right.len();
+                let mut log = ml.log.take().unwrap_or_default();
+                log.extend(mr.log.take().unwrap_or_default());
                 runs.push(Run {
                     entry,
-                    log: vec![],
+                    log,
                     left,
                     right,
                 });
@@ -344,14 +431,33 @@ pub(crate) fn propose(
             ),
         ));
     }
-    let candidates = loop_candidates(&runs, &ll, &lr, &head, ABI);
-    if candidates.is_empty() {
-        return Err(InferenceFailure::new(
-            "no_loop_cut_alignment",
-            "no loop cut alignment found in the clean samples",
-        ));
+    Ok(runs)
+}
+
+/// The buffers of the runs, each extent rounded up to twice a power of two: a sampled maximum
+/// count is below the precondition's bound (`x1 <=u 64`), and a larger extent only strengthens
+/// the entry fact (the caller's buffers are further from the stack).
+fn a64_buffers(runs: &[Run], zone: u64) -> Vec<(usize, u64, bool)> {
+    buffers_of(runs, zone, SP, ABI.arg_start)
+        .into_iter()
+        .map(|(q, l, w)| (q, 2 * l.next_power_of_two(), w))
+        .collect()
+}
+
+/// The buffer entry facts of a pair (certificate notation), from sample runs; none when the
+/// pair has no loops or cannot be sampled. For the Lean proposer, which takes them as `pre`.
+pub(crate) fn buffer_pre(l: &Side, r: &Side, outs: &[u8], zone: u64) -> Vec<String> {
+    let (Ok(l), Ok(r)) = (Cfg::new(l), Cfg::new(r)) else {
+        return vec![];
+    };
+    let (ll, lr) = (l.loops(), r.loops());
+    if ll.is_empty() && lr.is_empty() || zone > STACK {
+        return vec![];
     }
-    Ok(candidates)
+    match sample_runs(&l, &r, &ll, &lr, outs, zone) {
+        Ok(runs) => buffer_facts_for(&a64_buffers(&runs, zone), zone, ABI.names),
+        Err(_) => vec![],
+    }
 }
 
 #[cfg(test)]
@@ -381,10 +487,14 @@ mod tests {
         let memory = MemoryMap::new();
         let loops = cfg.loops();
         let p = Program::new(&cfg).unwrap();
-        assert_eq!(loops, vec![vec![0x1008]]);
+        assert_eq!(loops, vec![vec![0x1008, 0x100c]]);
         let (end, marks) = p.trace(&entry, &memory, &loops, 16).unwrap();
         assert_eq!(
-            marks.iter().map(|m| m.regs[1]).collect::<Vec<_>>(),
+            marks
+                .iter()
+                .filter(|m| m.pc == 0x1008)
+                .map(|m| m.regs[1])
+                .collect::<Vec<_>>(),
             [3, 2, 1]
         );
         assert_eq!(marks[0].regs[SP], 0x7ff0);

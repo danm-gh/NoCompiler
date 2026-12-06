@@ -32,6 +32,18 @@ structure Flags32 where
   b : IExpr
   deriving DecidableEq, Repr
 
+/-- A known field of the signature's borrow number `cap`: the aligned word (`byte = false`) or the
+    byte at `base + off` is `int32(val)` (resp. exactly `val`). -/
+structure FieldFact where
+  cap : Nat
+  off : Int
+  val : IExpr
+  byte : Bool := false
+  deriving DecidableEq, Repr
+
+/-- The bytes a field fact covers. -/
+def FieldFact.width (g : FieldFact) : Nat := if g.byte then 1 else 4
+
 /-- Abstract state at a program point. -/
 structure Ty extends Generic.Typed.Ty Reg4 where
   facts := []
@@ -39,6 +51,8 @@ structure Ty extends Generic.Typed.Ty Reg4 where
   it : BitVec 8 := 0#8
   /-- 4-byte aligned stack slots at `sp₀ + c` (`-stack ≤ c < 0`, `4 ∣ c`) holding `int32(e)`. -/
   slots4 : Generic.Typed.Slots Int := []
+  /-- Known fields of borrowed capabilities (`FieldFact`). -/
+  fld : List FieldFact := []
   deriving DecidableEq, Repr
 
 namespace Ty
@@ -72,7 +86,8 @@ def maxVar (S : Ty) : Nat :=
   max (S.regs.foldr (fun p m => max p.2.maxVar m) 0)
     (max (S.facts.foldr (fun p m => max p.maxVar m) 0)
       (max (flagsMaxVar S.flags)
-        (S.slots4.foldr (fun p m => max p.2.maxVar m) 0)))
+        (max (S.slots4.foldr (fun p m => max p.2.maxVar m) 0)
+          (S.fld.foldr (fun g m => max g.val.maxVar m) 0))))
 end Ty
 
 namespace Lower
@@ -185,15 +200,17 @@ def baseFacts (f : Fn) : List Constr :=
 
 def hypsOf (f : Fn) (S : Ty) : List Constr := S.facts ++ f.baseFacts
 
-/-- Signature restrictions for Milestone 1 Lean checker: `borrow` of `.bytes` capabilities with no
-    `take`/`give`/tokens/fields (all checked explicitly, fail-closed). -/
-def sigOk (σ : Typed.Sig) : Bool :=
+/-- Signature restrictions: `borrow` of unguarded `.bytes` capabilities, no `take`/`give`/tokens/
+    heap (all checked explicitly, fail-closed). With `fields` (the checked function's own
+    signature), borrows may carry `fields` and `outFields` (docs/typed/thumb-caps.md, M1);
+    a callee's may not. -/
+def sigOkWith (fields : Bool) (σ : Typed.Sig) : Bool :=
   !σ.isPartial &&
   σ.take.isEmpty && σ.give.isEmpty &&
   σ.borrow.all (fun b =>
-    b.outFields.isEmpty &&
+    (fields || b.outFields.isEmpty) &&
     match b.cap.kind with
-    | .bytes bc => bc.fields.isEmpty && !bc.heap && b.cap.guard == .tt
+    | .bytes bc => (fields || bc.fields.isEmpty) && !bc.heap && (fields || b.cap.guard == .tt)
     | .token _ => false) &&
   σ.inRegs.all (fun p => p.1.val < 14) &&
   σ.outRegs.all (fun p => p.1.val < 15) &&
@@ -201,7 +218,11 @@ def sigOk (σ : Typed.Sig) : Bool :=
   σ.post.vars.all (fun v => v ∈ σ.params || v ∈ σ.outVars) &&
   σ.inRegs.all (fun p => p.2.vars.all (fun v => v ∈ σ.params)) &&
   σ.pre.vars.all (fun v => v ∈ σ.params) &&
-  σ.borrow.all (fun b => (capVars b.cap).all (fun v => v ∈ σ.params))
+  σ.borrow.all (fun b => (capVars b.cap).all (fun v => v ∈ σ.params)) &&
+  σ.borrow.all (fun b => b.outFields.all fun g => g.ty.vars.all fun v => v ∈ σ.params || v ∈ σ.outVars)
+
+/-- A callee's signature: no fields. -/
+def sigOk (σ : Typed.Sig) : Bool := sigOkWith false σ
 
 /-- Check that `offsets` starts at 0 and advances by 2 or 4 at each step. -/
 def offsetsOk : List Nat → Bool
@@ -224,7 +245,7 @@ def itTypesWf (f : Fn) : Bool :=
 def structOk (f : Fn) : Bool :=
   let needRegs := Reg4.lr :: preservedRegs
   let rvars := f.regVar.map (·.2)
-  sigOk f.sig &&
+  sigOkWith true f.sig &&
   !f.entry.getLsbD 0 &&
   f.offsets.length ≥ 2 &&
   f.offsets.head? == some 0 &&
@@ -252,6 +273,14 @@ def structOk (f : Fn) : Bool :=
 def spans (f : Fn) : List (Core.Span Val) :=
   f.loops.map fun L => { head := L.head, last := L.last, meas := fun ι => L.meas.eval ι }
 
+/-- The fields of the signature's borrows, as field facts. -/
+def entryFields (f : Fn) : List FieldFact :=
+  f.sig.borrow.zipIdx.flatMap fun (b, i) =>
+    match b.cap.kind with
+    | .bytes bc =>
+      if b.cap.guard == .tt then bc.fields.map fun g => ⟨i, Int.ofNat g.off, g.ty, g.byte⟩ else []
+    | .token _ => []
+
 /-- Entry abstract state built directly from `f.sig`. -/
 def entryTy (f : Fn) : Ty :=
   let keptRegs : List (Reg4 × IExpr) := f.regVar.map fun (r, v) => (r, .var v)
@@ -265,7 +294,8 @@ def entryTy (f : Fn) : Ty :=
       | some v => some (eqMod32 (.var v) e)
       | none => none
   let baseRegs := keptRegs ++ inRegs.filter (fun p => (f.regVar.lookup p.1).isNone)
-  { regs := baseRegs, facts := f.sig.pre :: extraFacts, flags := none, it := 0#8, slots4 := [] }
+  { regs := baseRegs, facts := f.sig.pre :: extraFacts, flags := none, it := 0#8, slots4 := [],
+    fld := f.entryFields }
 
 /-! ## Subtyping and edges -/
 
@@ -315,7 +345,10 @@ def sub (f : Fn) (S S' : Ty) (θ : Subst) : Bool :=
        fl.sub == fl'.sub &&
        ent H (eqMod32 fl.a (fl'.a.subst θ)) &&
        ent H (eqMod32 fl.b (fl'.b.subst θ))) &&
-  S'.facts.all (fun p => ent H (p.subst θ))
+  S'.facts.all (fun p => ent H (p.subst θ)) &&
+  S'.fld.all (fun g' => S.fld.any fun g =>
+    g.cap == g'.cap && g.off == g'.off && g.byte == g'.byte &&
+    ent H (if g.byte then .eq g.val (g'.val.subst θ) else eqMod32 g.val (g'.val.subst θ)))
 
 /-- Check an edge from point `k` with state `S` to target point `k'`. -/
 def edgeOk (f : Fn) (k k' : Nat) (S : Ty) : Bool :=
@@ -362,6 +395,10 @@ def stackOffset? (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) : Option Int
       else none
     else none
 
+/-- A borrow is usable here: unguarded, or its guard is entailed. -/
+def guardOk (H : List Constr) (b : Typed.Borrow) : Bool :=
+  b.cap.guard == .tt || ent H b.cap.guard
+
 /-- Check if `[ea, ea + width)` is covered by some borrowed capability (writable if `needWrite`),
     and naturally aligned to `align`. -/
 def capCovers (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (needWrite : Bool) : Bool :=
@@ -371,7 +408,7 @@ def capCovers (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (needWrite : Bo
   else f.sig.borrow.any fun b =>
     match b.cap.kind with
     | .bytes bc =>
-      Generic.Typed.byteAccessCheck (ent H) (!needWrite || bc.mode == .rw) bc ea (.lit (Int.ofNat width))
+      guardOk H b && Generic.Typed.byteAccessCheck (ent H) (!needWrite || bc.mode == .rw) bc ea (.lit (Int.ofNat width))
     | .token _ => false
 
 /-- Check if `[ea, ea + width)` lies within the stack region `[sp₀ - stack, sp₀)` and is aligned. -/
@@ -389,13 +426,67 @@ def stackCovers (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) : Bool :=
 def memAccessOk (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (needWrite : Bool) : Bool :=
   f.stackCovers S ea width align || f.capCovers S ea width align needWrite
 
-/-- Update tracked stack slots after a checked store. -/
+/-- `ea = base_i + c` for the borrow number `i` (an unguarded byte capability) and a constant `c`. -/
+def fieldAddr? (f : Fn) (ea : IExpr) : Option (Nat × Int) :=
+  f.sig.borrow.zipIdx.findSome? fun (b, i) =>
+    match b.cap.kind with
+    | .bytes bc =>
+      if b.cap.guard == .tt then
+        let d := (ea.sub bc.base).toLin
+        if d.t.isEmpty then some (i, d.c) else none
+      else none
+    | .token _ => none
+
+/-- The constant of an expression without variables. -/
+def constOf (e : IExpr) : Option Int :=
+  let d := e.toLin
+  if d.t.isEmpty then some d.c else none
+
+/-- Field facts after a store of `width` bytes at `base_i + c` into the writable borrow `i`:
+    the facts it overlaps are dropped; a word store at a word-aligned offset sets that word
+    field, and a store of a constant byte sets that byte field. -/
+def fieldsAfter (S : Ty) (i : Nat) (c : Int) (width : Nat) (value : Option IExpr)
+    (aligned4 : Bool) : List FieldFact :=
+  let apart (g : FieldFact) : Bool :=
+    g.cap != i || g.off + Int.ofNat g.width ≤ c || c + Int.ofNat width ≤ g.off
+  let kept := S.fld.filter apart
+  let new : List FieldFact :=
+    match width, value with
+    | 4, some e => if aligned4 then [⟨i, c, e, false⟩] else []
+    | 1, some e =>
+      match constOf e with
+      | some b => [⟨i, c, .lit (b % 256), true⟩]
+      | none => []
+    | _, _ => []
+  new ++ kept
+
+/-- Field facts after a checked store into a capability. -/
+def fieldsAfterStore (f : Fn) (S : Ty) (ea : IExpr) (width : Nat) (value : Option IExpr) :
+    List FieldFact :=
+  let H := f.hypsOf S
+  match f.fieldAddr? ea with
+  | some (i, c) =>
+    match f.sig.borrow[i]? with
+    | some b =>
+      match b.cap.kind with
+      | .bytes bc =>
+        if bc.mode == .rw &&
+            Generic.Typed.byteAccessCheck (ent H) true bc ea (.lit (Int.ofNat width)) then
+          fieldsAfter S i c width value (ent H (.dvd 4 ea))
+        else []
+      | .token _ => []
+    | none => []
+  | none => []
+
+/-- Update tracked stack slots and fields after a checked store. -/
 def storeUpdate (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (value : Option IExpr) : Ty :=
-  if f.capCovers S ea width align true then S
+  if f.capCovers S ea width align true then { S with fld := f.fieldsAfterStore S ea width value }
   else
     let off := f.stackOffset? S ea width align
     let stored := off.bind fun c => if c % 4 == 0 then value else none
-    { S with slots4 := Generic.Typed.Slots.after S.slots4 4 off width stored }
+    -- a store outside every proved capability and outside the frame may hit a borrow
+    { S with slots4 := Generic.Typed.Slots.after S.slots4 4 off width stored,
+             fld := if off.isSome then S.fld else [] }
 
 /-- Check a symbolic store address and update the affected slot facts. -/
 def storeAt (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (value : Option IExpr) : Option Ty :=
@@ -455,7 +546,11 @@ def retOk (f : Fn) (S : Ty) : Bool :=
       match S.reg (regOfTyped r) with
       | some e => ent H (eqMod32 e (e'.subst θout))
       | none => false
-    outRegsOk && ent H (f.sig.post.subst θout)
+    let outFieldsOk := f.sig.borrow.zipIdx.all fun (b, i) =>
+      b.outFields.all fun g => S.fld.any fun h =>
+        h.cap == i && h.off == Int.ofNat g.off && h.byte == g.byte &&
+        ent H (if g.byte then .eq h.val (g.ty.subst θout) else eqMod32 h.val (g.ty.subst θout))
+    outRegsOk && ent H (f.sig.post.subst θout) && outFieldsOk
 
 /-- Compute post-call state when calling callee `σg` from state `S` (with next IT state `nextIt`). -/
 def applyCall (f : Fn) (S : Ty) (σg : Typed.Sig) (nextIt : BitVec 8) : Option Ty :=
@@ -496,6 +591,7 @@ def applyCall (f : Fn) (S : Ty) (σg : Typed.Sig) (nextIt : BitVec 8) : Option T
         f.sig.borrow.any fun bf =>
           match bf.cap.kind with
           | .bytes bcf =>
+            guardOk H bf &&
             Generic.Typed.byteAccessCheck (ent H) (bcg.mode == .ro || bcf.mode == .rw) bcf baseG lenG
           | .token _ => false
       | .token _ => false
@@ -578,15 +674,25 @@ theorem assignTransfer_literalAddress (f : Fn) (S : Ty) (pc : Addr32) (dest : Re
 def loadSlot (f : Fn) (S : Ty) (ea : IExpr) (bytes : Nat) : Option IExpr :=
   if bytes = 4 then (f.stackOffset? S ea 4 4).bind S.getSlot4 else none
 
-/-- Check a typed read and recover a stack slot when one is tracked. -/
+/-- A load of a known field: `ldr` of a word field or `ldrb` of a byte field. -/
+def loadField (f : Fn) (S : Ty) (ea : IExpr) (acc : Shared.Access) : Option IExpr :=
+  if acc.bytes = 4 ∨ (acc.bytes = 1 ∧ acc.signed = false) then
+    (f.fieldAddr? ea).bind fun (i, c) =>
+      (S.fld.find? fun g => g.cap == i && g.off == c && g.byte == (acc.bytes == 1)).map (·.val)
+  else none
+
+/-- Check a typed read and recover a stack slot or a field when one is tracked. -/
 def loadAt (f : Fn) (S : Ty) (dest : Reg4) (acc : Shared.Access) (ea : IExpr) (reserve : Nat := 0) : Option Ty :=
   if dest = Reg4.pc ∨ dest = Reg4.sp then none
   else if !f.memAccessOk S ea acc.bytes acc.align false then none
   else match f.loadSlot S ea acc.bytes with
     | some e => some (S.setReg dest e)
     | none =>
-      let bound := if acc.signed then 2 ^ 32 else 2 ^ (8 * acc.bytes)
-      some (Fn.writeFresh S dest (f.transferFresh S reserve) bound)
+      match f.loadField S ea acc with
+      | some e => some (S.setReg dest e)
+      | none =>
+        let bound := if acc.signed then 2 ^ 32 else 2 ^ (8 * acc.bytes)
+        some (Fn.writeFresh S dest (f.transferFresh S reserve) bound)
 
 /-- Consume one lowered load micro-op. -/
 def loadTransfer (f : Fn) (S : Ty) (pc : Addr32) (dest : Reg4) (acc : Shared.Access)
@@ -719,7 +825,8 @@ def stepLocal (f : Fn) (q : ValueFlow) : Lower.Op → Option ValueFlow
   | .opaque (.boundedData bound _) [some dest] _ =>
     if dest = Reg4.pc then none
     else some { q with ty := writeFresh q.ty dest (f.transferFresh q.ty q.reserve) bound }
-  | .opaque (.data _) dests _ | .opaque (.wideMultiply _ _) dests _ =>
+  | .opaque (.data _) dests _ | .opaque (.wideMultiply _ _) dests _
+  | .opaque (.wideHalfMultiply _ _) dests _ | .opaque (.wideDualMultiply _) dests _ =>
     (writeUnknowns f q.reserve q.ty dests).map fun ty => { q with ty }
   | _ => none
 

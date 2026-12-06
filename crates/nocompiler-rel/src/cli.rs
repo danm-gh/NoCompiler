@@ -108,6 +108,7 @@ fn side(spec: &LinkedSide) -> Result<Code, String> {
         words: t.text,
         lo: entry,
         hi,
+        extra: Vec::new(),
     })
 }
 
@@ -333,6 +334,12 @@ pub struct CheckArgs {
 pub struct InferArgs {
     #[command(flatten)]
     pair: LinkedPair,
+    /// Functions the left side calls, run as part of it (ADDR:SIZE, repeatable).
+    #[arg(long, value_parser = callee_range)]
+    left_extra: Vec<(u64, u64)>,
+    /// Functions the right side calls (ADDR:SIZE, repeatable).
+    #[arg(long, value_parser = callee_range)]
+    right_extra: Vec<(u64, u64)>,
     #[arg(long, conflicts_with = "zone")]
     zone_auto: bool,
     #[arg(long)]
@@ -383,9 +390,17 @@ pub struct ProveArgs {
     /// Write proof artifacts under DIR.
     #[arg(long)]
     keep: Option<String>,
-    /// RV64 normalization rules and their proof provenance.
-    #[arg(long)]
+    /// RV64 normalization rules and their proof provenance; its `(goal …)` items are goals of
+    /// the path checker proved by hand (docs/typed/relational.md, "Goals proved by hand").
+    #[arg(long, alias = "hand")]
     lemmas: Option<String>,
+    /// Report each path-checker goal still undecided after N seconds as a goal to prove by hand
+    /// (0: off; default 60).
+    #[arg(long)]
+    goal_secs: Option<u64>,
+    /// After a rejection with an open goal, assume it and check again, up to N times.
+    #[arg(long, default_value_t = 0)]
+    goal_rounds: u32,
     /// Request kernel-mode proof checking.
     #[arg(long)]
     kernel: bool,
@@ -484,9 +499,12 @@ pub enum EquivCommand {
     Lemmas(LemmaArgs),
     /// Print the regions and input ranges of an RV64 signature as JSON.
     Sig { source: String },
-    /// Request a kernel proof of RV64 replacement.
+    /// Prove that CANDIDATE may replace FUNC in ORIG.elf (`verify ORIG.elf:FUNC[,FUNC] CANDIDATE`):
+    /// the ISA comes from the ELF, the strongest theorem available is built, and the JSON
+    /// report gives the level reached and the remaining assumptions.
     Verify(prove::VerifyArgs),
-    /// Generate the L4 theorem for replacing one function of a static RV64 ELF in place.
+    /// Deprecated alias: use `verify ORIG.elf:FUNC CANDIDATE`.
+    #[command(hide = true)]
     L4(crate::l4gen::L4Args),
 }
 
@@ -536,7 +554,12 @@ impl EquivCommand {
                 Err(e) => input_error(format!("{source}: {e}")),
             },
             Self::Verify(args) => args.run(),
-            Self::L4(args) => args.run(),
+            Self::L4(args) => {
+                eprintln!(
+                    "nocompiler-rel: `l4` is deprecated; use `verify ORIG.elf:FUNC CANDIDATE`"
+                );
+                args.run()
+            }
         }
     }
 }
@@ -656,12 +679,26 @@ impl CheckArgs {
     }
 }
 
+fn callee_range(s: &str) -> Result<(u64, u64), String> {
+    let (a, n) = s.split_once(':').ok_or("expected ADDR:SIZE")?;
+    let num = |s: &str| match s.trim().strip_prefix("0x") {
+        Some(h) => u64::from_str_radix(h, 16).map_err(|e| e.to_string()),
+        None => s
+            .trim()
+            .parse()
+            .map_err(|e: std::num::ParseIntError| e.to_string()),
+    };
+    Ok((num(a)?, num(n)?))
+}
+
 impl InferArgs {
     fn run(self) -> ExitCode {
-        let (cl, cr) = match self.pair.load() {
+        let (mut cl, mut cr) = match self.pair.load() {
             Ok(sides) => sides,
             Err(e) => return input_error(e),
         };
+        cl.extra = self.left_extra.clone();
+        cr.extra = self.right_extra.clone();
         let Ok(runs) = usize::try_from(self.runs) else {
             eprintln!("--runs exceeds the platform limit");
             return ExitCode::from(2);
@@ -716,6 +753,8 @@ impl ProveArgs {
         o.region = self.region;
         o.keep = self.keep;
         o.lemmas = self.lemmas;
+        o.goal_secs = self.goal_secs;
+        o.goal_rounds = self.goal_rounds;
         o.kernel = self.kernel;
         o.no_dag = self.no_dag || self.sides;
         o.dag = self.dag;

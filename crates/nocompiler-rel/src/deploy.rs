@@ -57,6 +57,10 @@ fn has_thumb_dsp(halfwords: &[u16], lo: usize, hi: usize) -> bool {
                 if (0xFB10..=0xFB4F).contains(&hw) {
                     return true;
                 }
+                // SMLALBB/BT/TB/TT, SMLALD{X} (0xFBC0..0xFBCF, hw2[7:6] == 0b10)
+                if (0xFBC0..=0xFBCF).contains(&hw) && (hw2 & 0x00C0) == 0x0080 {
+                    return true;
+                }
             }
             i += 2;
         } else {
@@ -260,6 +264,72 @@ pub(crate) fn read_thumb_side(
     let lo = ((entry - text_addr) / 2) as usize;
     let hi = lo + (size / 2) as usize;
     let thumb_dsp = has_thumb_dsp(&halfwords, lo, hi);
+    // Calls (`bl`) and tail calls (`b.w`) to function symbols, transitively: their code runs as
+    // part of the function (docs/rel/type-guided.md §3.4, level 0).
+    let mut callees: Vec<(u64, u64, String)> = Vec::new();
+    let mut todo = vec![(entry, size)];
+    while let Some((a, n)) = todo.pop() {
+        let lo = ((a - text_addr) / 2) as usize;
+        let hi = (lo + (n / 2) as usize).min(halfwords.len());
+        let mut i = lo;
+        while i < hi {
+            let h0 = halfwords[i];
+            let wide = h0 >> 11 >= 0b11101;
+            if wide && i + 1 < hi {
+                let h1 = halfwords[i + 1];
+                // T1 `bl` (11x1) and T4 `b.w` (10x1): S:J1:J2 with imm10:imm11
+                if h0 >> 11 == 0b11110 && (h1 & 0xd000 == 0xd000 || h1 & 0xd000 == 0x9000) {
+                    let s_ = u32::from((h0 >> 10) & 1);
+                    let j1 = u32::from((h1 >> 13) & 1);
+                    let j2 = u32::from((h1 >> 11) & 1);
+                    let i1 = 1 ^ (j1 ^ s_);
+                    let i2 = 1 ^ (j2 ^ s_);
+                    let imm = (s_ << 24)
+                        | (i1 << 23)
+                        | (i2 << 22)
+                        | (u32::from(h0 & 0x3ff) << 12)
+                        | (u32::from(h1 & 0x7ff) << 1);
+                    let off = ((imm << 7) as i32 >> 7) as i64;
+                    let pc = text_addr + 2 * i as u64;
+                    let t = (pc as i64 + 4 + off) as u64;
+                    let inside = (t >= entry && t < entry + size)
+                        || callees.iter().any(|c| t >= c.0 && t < c.0 + c.1);
+                    if !inside
+                        && let Some(f) = syms.iter().find(|x| {
+                            x.2 == t
+                                && x.1 == text_idx
+                                && !x.0.is_empty()
+                                && !x.0.starts_with('$')
+                                && !x.0.starts_with("__rl_")
+                        })
+                    {
+                        let n = if f.3 != 0 {
+                            f.3
+                        } else {
+                            syms.iter()
+                                .filter(|u| {
+                                    u.1 == f.1
+                                        && u.2 > f.2
+                                        && !u.0.is_empty()
+                                        && !u.0.starts_with('$')
+                                })
+                                .map(|u| u.2)
+                                .min()
+                                .unwrap_or(text_end)
+                                .saturating_sub(f.2)
+                        };
+                        if n > 0 && n % 2 == 0 && t + n <= text_end {
+                            callees.push((t, n, f.0.clone()));
+                            todo.push((t, n));
+                        }
+                    }
+                }
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+    }
     Ok(Side {
         src: src_path.to_string(),
         func,
@@ -272,7 +342,7 @@ pub(crate) fn read_thumb_side(
         elf: elf_path.to_string(),
         elf_sha256: format!("{:x}", Sha256::digest(bytes)),
         labels,
-        callees: Vec::new(),
+        callees,
         export: None,
         signed: false,
     })
@@ -325,6 +395,12 @@ fn read_side(spec: &str, path: &str) -> Result<Side, String> {
     }
     if e.machine != EM_RISCV && e.machine != EM_AARCH64 {
         return Err(format!("{path}: not an RV64 or AArch64 ELF"));
+    }
+    // the RV64 step decodes 32-bit words only: compressed code would be read as other instructions
+    if e.machine == EM_RISCV && e.flags & nocompiler_rv::EF_RISCV_RVC != 0 {
+        return Err(format!(
+            "{path}: built with the C extension (e_flags RVC); the RV64 relational step has no compressed instructions"
+        ));
     }
     let text = e
         .sections

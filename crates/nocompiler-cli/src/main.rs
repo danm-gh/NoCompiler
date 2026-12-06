@@ -56,8 +56,9 @@ mod exit {
     version,
     about = "Check typed assembly and equivalence, request Lean proofs, and analyze binaries",
     long_about = "Verification: `safe` checks typed RV64 and AArch64 assembly, `equiv` checks \
-                  equivalence and can request a Lean proof, and `verify` requests an RV64 \
-                  replacement proof (docs/typed/cli.md). `compile` builds C, C++ or Rust source \
+                  equivalence and can request a Lean proof, and `verify ORIG.elf:FUNC CANDIDATE` \
+                  proves a replacement in an RV64, AArch64 or Thumb ELF, reporting the level \
+                  reached and the remaining assumptions (docs/typed/cli.md). `compile` builds C, C++ or Rust source \
                   for RV64 and type-checks it (docs/typed/frontend.md).\n\n\
                   Use `analyze` to load a binary, recover functions, \
                   disassemble, decompile and diff, and report what was found and why. \
@@ -121,7 +122,8 @@ pub enum Command {
         #[command(subcommand)]
         command: nocompiler_rel::cli::EquivCommand,
     },
-    /// Check replacement proofs for typed programs or linked ELF files.
+    /// Prove that CANDIDATE may replace FUNC in ORIG.elf (`verify ORIG.elf:FUNC[,FUNC] CANDIDATE`);
+    /// the ISA comes from the ELF, the JSON report gives the level and remaining assumptions.
     Verify(nocompiler_rel::prove::VerifyArgs),
     /// Build and type-check C, C++ or Rust for RV64.
     #[command(disable_help_flag = true)]

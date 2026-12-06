@@ -194,7 +194,7 @@ fn prove_cert(
         thms += &format!("\ndef cert : Cert := {main}\n\n");
         for k in 0..ents.len() {
             thms += &format!(
-                "theorem tab_{k} : (refuteQuery ref_{k}.1).check ref_{k}.2 = true := by decide +kernel\n"
+                "theorem tab_{k} : refCheck ref_{k}.1 ref_{k}.2 = true := by decide +kernel\n"
             );
         }
         let tab = if ents.is_empty() {
@@ -542,10 +542,26 @@ pub fn general(
             given_pre.push(crate::relcert::lean(&t));
         }
     }
+    // the Lean proposer: the buffers' entry facts from sample runs (no wrap, no overlap with the
+    // stack zone or a written buffer), as the Rust proposers put in their certificates
+    if !rust && o.cert.is_none() {
+        for f in crate::a64_infer::buffer_pre(l, r, outs, zone) {
+            let t = crate::relcert::parse_expr(&f, &std::collections::BTreeMap::new())
+                .map_err(|e| format!("buffer fact {f}: {e}"))?;
+            given_pre.push(crate::relcert::lean(&t));
+        }
+    }
     let pre = format!("(([{}] : List Tm) ++ {auto})", given_pre.join(", "));
+    // the facts every cut gets: the signatures' (typed), else the given entry facts (entry values
+    // are fixed, so the checker re-establishes them at each cut from the entry's)
+    let cut_facts = if typed(l, r) || given_pre.is_empty() {
+        auto.to_string()
+    } else {
+        pre.clone()
+    };
     let outs64: Vec<u64> = outs.iter().map(|&x| x as u64).collect();
     let prepare = format!(
-        "fun (X : Cert) => {{ X with outs := (X.outs ++ {outs_lean}).eraseDups, pre := X.pre ++ {pre}, cuts := X.cuts.map fun (C : Cut) => {{ C with facts := {auto} ++ C.facts }} }}"
+        "fun (X : Cert) => {{ X with outs := (X.outs ++ {outs_lean}).eraseDups, pre := X.pre ++ {pre}, cuts := X.cuts.map fun (C : Cut) => {{ C with facts := {cut_facts} ++ C.facts }} }}"
     );
     let make = if let Some(cf) = &o.cert {
         let text = std::fs::read_to_string(cf)

@@ -53,6 +53,8 @@ pub struct Machine<'a> {
     pub unknown_reads: Vec<Addr>,
     /// How many operations may run before [`Stop::Budget`].
     pub budget: u64,
+    /// When set, every memory access: address, size in bytes, whether it is a write.
+    pub log: Option<Vec<(u64, u64, bool)>>,
 }
 
 impl<'a> Machine<'a> {
@@ -66,6 +68,7 @@ impl<'a> Machine<'a> {
             wide: BTreeMap::new(),
             unknown_reads: Vec::new(),
             budget: 1 << 22,
+            log: None,
         }
     }
 
@@ -103,6 +106,9 @@ impl<'a> Machine<'a> {
 
     /// Write bytes into the machine's memory.
     pub fn write_mem(&mut self, at: u64, bytes: &[u8]) {
+        if let Some(log) = &mut self.log {
+            log.push((at, bytes.len() as u64, true));
+        }
         for (i, b) in bytes.iter().enumerate() {
             self.memory.insert(at + i as u64, *b);
         }
@@ -110,6 +116,9 @@ impl<'a> Machine<'a> {
 
     /// Read bytes from memory, falling back to the image.
     pub fn read_mem(&mut self, at: u64, size: u8) -> u64 {
+        if let Some(log) = &mut self.log {
+            log.push((at, size as u64, false));
+        }
         let mut v = 0u64;
         for i in 0..size as u64 {
             let addr = at.wrapping_add(i);

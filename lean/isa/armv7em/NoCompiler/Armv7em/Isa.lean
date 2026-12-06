@@ -180,6 +180,8 @@ inductive Instr
   | nop (width : Nat)
   -- Explicit ARMv7E-M DSP extension instructions (feature = .dsp)
   | smlaxy (rd rn rm ra : Reg4) (nTop mTop : Bool)
+  | smlalxy (rdLo rdHi rn rm : Reg4) (nTop mTop : Bool)
+  | smlald (rdLo rdHi rn rm : Reg4) (swap : Bool)
   | smulxy (rd rn rm : Reg4) (nTop mTop : Bool)
   | smuad (rd rn rm : Reg4) (x : Bool)
   | smlad (rd rn rm ra : Reg4) (x : Bool)
@@ -205,10 +207,10 @@ def Instr.width : Instr → Nat
   | .bfx .. | .bfc .. | .bfi .. | .sat .. | .clz .. | .mla .. | .mls ..
   | .umull .. | .smull .. | .umlal .. | .smlal .. | .div ..
   | .ldrd .. | .strd .. | .bl _
-  | .smlaxy .. | .smulxy .. | .smuad .. | .smlad .. | .qaddsub .. | .padd16 .. => 4
+  | .smlaxy .. | .smlalxy .. | .smlald .. | .smulxy .. | .smuad .. | .smlad .. | .qaddsub .. | .padd16 .. => 4
 
 def Instr.feature : Instr → Feature
-  | .smlaxy .. | .smulxy .. | .smuad .. | .smlad .. | .qaddsub .. | .padd16 .. => .dsp
+  | .smlaxy .. | .smlalxy .. | .smlald .. | .smulxy .. | .smuad .. | .smlad .. | .qaddsub .. | .padd16 .. => .dsp
   | .fpUnsupported _ => .fp
   | .sysUnsupported _ _ => .system
   | _ => .base
@@ -1003,6 +1005,12 @@ private def decodeMultiplyLong (w : Nat) : Option Instr :=
     | 0b000, 0b0000 => some (.smull rdLo rdHi rn rm)
     | 0b010, 0b0000 => some (.umull rdLo rdHi rn rm)
     | 0b100, 0b0000 => some (.smlal rdLo rdHi rn rm)
+    | 0b100, 0b1000 => some (.smlalxy rdLo rdHi rn rm false false)
+    | 0b100, 0b1001 => some (.smlalxy rdLo rdHi rn rm false true)
+    | 0b100, 0b1010 => some (.smlalxy rdLo rdHi rn rm true false)
+    | 0b100, 0b1011 => some (.smlalxy rdLo rdHi rn rm true true)
+    | 0b100, 0b1100 => some (.smlald rdLo rdHi rn rm false)
+    | 0b100, 0b1101 => some (.smlald rdLo rdHi rn rm true)
     | 0b110, 0b0000 => some (.umlal rdLo rdHi rn rm)
     | _, _ => none
 

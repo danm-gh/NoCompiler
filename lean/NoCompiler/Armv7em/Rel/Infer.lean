@@ -87,15 +87,28 @@ def obsValue (P : Path) (σ : Side) : Obsv → Tm
   | .reg r => norm (simpP decInfer P (Rel.Gen.get σ r.val))
   | .slot a w => norm (simpP decInfer P (nf (.ld (ldOfWidth w) σ.mem a)))
 
-/-- The stack slots one side stores to (in the zone below entry `sp`). -/
+/-- Strip an outer 32-bit zero-extension mask (`& 0xFFFFFFFF`) when matching stack-slot offsets. -/
+def stripMask32 : Tm → Tm
+  | .rop .and (.lit 0xFFFFFFFF#64) a => a
+  | .rop .and a (.lit 0xFFFFFFFF#64) => a
+  | a => a
+
+/-- The stack slots one side stores to (in the zone below entry `sp`), matching both unmasked
+    and 32-bit masked Thumb-2 stack addresses (`(sp - k) & 0xFFFFFFFF`). -/
 def slotsOf (prof : Profile) (zone : Nat) (ms : List Tm) : List (Tm × Nat) :=
   (ms.flatMap fun m => (stores m).filterMap fun (a, w) =>
     let a := norm a
-    if zone > 0 && Rel.Gen.inZone (isa prof) zone a w then some (a, w) else none).eraseDups
+    if zone > 0 && Rel.Gen.inZone (isa prof) zone (stripMask32 a) w then some (a, w) else none).eraseDups
 
 /-- All 15 Thumb-2 core registers (`r0..r14`) embedded in `NoCompiler.Reg`. -/
 def thumbRegs : List NoCompiler.Reg :=
   (List.finRange 15).map fun r => ⟨r.val, by omega⟩
+
+/-- A 32-bit value from a relation found over low words (`strip32`): the term with the mask,
+    unless it is a variable (a 32-bit cut value) or a word literal. -/
+def lowMask : Tm → Tm
+  | .var v => .var v
+  | t => .rop .and t (.lit 0xffffffff)
 
 /-- The invariant at a cut from its samples (Thumb-2 registers `r0..r14` and stack slots). -/
 def invOf (prof : Profile) (zone : Nat) (ss : List Sample) :
@@ -115,7 +128,8 @@ def invOf (prof : Profile) (zone : Nat) (ss : List Sample) :
     | [] => none
     | v :: rest => if rest.all (· == v) && noHv v && v.isW then some v else none
   let fresh := obs.filter fun o => (constant (valsL o.1)).isNone
-  let linsL := fun (o : Obsv) => (valsL o).map lin
+  -- linear forms of the low words: offset pointers and negated counters are linear modulo 2^32
+  let linsL := fun (o : Obsv) => (valsL o).map fun v => strip32 (lin v)
   let mut indep := fresh
   let mut deps : List (Nat × Tm) := []
   for o in fresh do
@@ -123,12 +137,12 @@ def invOf (prof : Profile) (zone : Nat) (ss : List Sample) :
     match affine (others.map (linsL ·.1)) (linsL o.1) with
     | some (cs, D) =>
       indep := others
-      deps := deps ++ [(o.2.1, combo (others.map (·.2.1)) cs D)]
+      deps := deps ++ [(o.2.1, lowMask (combo (others.map (·.2.1)) cs D))]
     | none => pure ()
   deps := deps.map fun (v, e) =>
     match (fresh.find? (·.2.1 == v)) with
     | some o => match affine (indep.map (linsL ·.1)) (linsL o.1) with
-      | some (cs, D) => (v, combo (indep.map (·.2.1)) cs D)
+      | some (cs, D) => (v, lowMask (combo (indep.map (·.2.1)) cs D))
       | none => (v, e)
     | none => (v, e)
   let exprL := fun (o : Obsv × Nat × Nat) =>
@@ -145,8 +159,8 @@ def invOf (prof : Profile) (zone : Nat) (ss : List Sample) :
     match constant vs with
     | some v => exprsR := exprsR ++ [v]
     | none =>
-      match affine basis (vs.map lin) with
-      | some (cs, D) => exprsR := exprsR ++ [combo (indep.map (·.2.1)) cs D]
+      match affine basis (vs.map fun v => strip32 (lin v)) with
+      | some (cs, D) => exprsR := exprsR ++ [lowMask (combo (indep.map (·.2.1)) cs D)]
       | none => exprsR := exprsR ++ [.var o.2.2]; vars := vars ++ [o.2.2]
   let both := obs.zip exprsR
   let rL := both.filterMap fun (o, _) => match o.1 with | .reg r => some (r, exprL o) | _ => none
@@ -255,9 +269,7 @@ opaque refutations (prof : Profile) (cL : Code) (DL : Dom32) (eL : Addr32)
 def withTable (prof : Profile) (cL : Code) (DL : Dom32) (eL : Addr32)
     (cR : Code) (DR : Dom32) (eR : Addr32) (X : Cert) : Cert :=
   let ls := subsumeRefs ((refutations prof cL DL eL cR DR eR X).2.map shrinkRef)
-  let tbl := ls.filterMap (fun L =>
-    let q := refuteQuery L
-    (Typed.Search.prove q).map fun cs => (L, Typed.STy.pruneCerts q cs))
+  let tbl := ls.filterMap proveRef
   { X with table := orderByUse tbl
              (fun ref => Rel.Gen.checkWith (isa prof) (decArithWith ref) keepRegs
                cL DL (eL.zeroExtend 64) cR DR (eR.zeroExtend 64) X),
