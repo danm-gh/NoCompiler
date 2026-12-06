@@ -3729,103 +3729,110 @@ fn check_body(
     for l in st.lo.values() {
         base_vars.extend(l.vars());
     }
-    let mut incoming: Vec<Vec<Ty>> = vec![vec![]; n];
-    incoming[0].push(init);
     let mut back: Vec<(usize, usize, Ty)> = Vec::new();
-    for &k in &order {
-        let line = f.instrs[k].line;
-        // an incoming type that is contradictory comes from a path never taken: the join does
-        // not follow it (the Lean `edgeOk` accepts an edge whose type entails false), so a dead
-        // path does not weaken the type here. All of them contradictory: kept as they are.
-        if incoming[k].len() > 1 {
-            let live: Vec<Ty> = incoming[k]
-                .iter()
-                .filter(|t| !ck.ent(t, &Formula::False))
-                .cloned()
-                .collect();
-            if !live.is_empty() && live.len() < incoming[k].len() {
-                incoming[k] = live;
-            }
-        }
-        if ann.contains_key(&k) && inherited.insert(k) {
-            let typed: u32 = f.invs[&k].0.regs.iter().map(|r| 1u32 << r.reg.0).sum();
-            let a = ann.get_mut(&k).unwrap();
-            // kept registers the annotation does not type default to their entry values;
-            // inheriting replaces the default when the incoming types agree
-            let mut base = a.0.clone();
-            for (r, _) in reg_var.iter() {
-                if typed & (1 << r) == 0 {
-                    base.regs.remove(r);
+    crate::cfg::check_points(
+        &mut ck,
+        order.iter().copied(),
+        n,
+        init,
+        |ck, k, mut incoming| {
+            let line = f.instrs[k].line;
+            // an incoming type that is contradictory comes from a path never taken: the join does
+            // not follow it (the Lean `edgeOk` accepts an edge whose type entails false), so a dead
+            // path does not weaken the type here. All of them contradictory: kept as they are.
+            if incoming.len() > 1 {
+                let live: Vec<Ty> = incoming
+                    .iter()
+                    .filter(|t| !ck.ent(t, &Formula::False))
+                    .cloned()
+                    .collect();
+                if !live.is_empty() && live.len() < incoming.len() {
+                    incoming = live;
                 }
             }
-            a.0 = inherit(f, &base, typed, span_of(k), &incoming[k]);
-            // the annotation's slots, at the point's sp (`sp₀ + d`)
-            if let Some(sl) = ann_slots.get(&k) {
-                let d =
-                    a.0.regs
-                        .get(&31)
-                        .and_then(|e| e.sub(&Lin::var(ck.sp0))?.as_const());
-                let Some(d) = d.and_then(|d| i64::try_from(d).ok()) else {
-                    return ck.err(
-                        Rule::StackShape,
-                        a.3,
-                        "a slot type needs sp at a known offset from the entry sp here",
-                    );
-                };
-                for (c, w, e) in sl {
-                    if *w == 4 {
-                        a.0.slots.narrow.insert(d + c, e.clone());
-                    } else {
-                        a.0.slots.wide.insert(d + c, e.clone());
+            if ann.contains_key(&k) && inherited.insert(k) {
+                let typed: u32 = f.invs[&k].0.regs.iter().map(|r| 1u32 << r.reg.0).sum();
+                let a = ann.get_mut(&k).unwrap();
+                // kept registers the annotation does not type default to their entry values;
+                // inheriting replaces the default when the incoming types agree
+                let mut base = a.0.clone();
+                for (r, _) in reg_var.iter() {
+                    if typed & (1 << r) == 0 {
+                        base.regs.remove(r);
+                    }
+                }
+                a.0 = inherit(f, &base, typed, span_of(k), &incoming);
+                // the annotation's slots, at the point's sp (`sp₀ + d`)
+                if let Some(sl) = ann_slots.get(&k) {
+                    let d =
+                        a.0.regs
+                            .get(&31)
+                            .and_then(|e| e.sub(&Lin::var(ck.sp0))?.as_const());
+                    let Some(d) = d.and_then(|d| i64::try_from(d).ok()) else {
+                        return ck.err(
+                            Rule::StackShape,
+                            a.3,
+                            "a slot type needs sp at a known offset from the entry sp here",
+                        );
+                    };
+                    for (c, w, e) in sl {
+                        if *w == 4 {
+                            a.0.slots.narrow.insert(d + c, e.clone());
+                        } else {
+                            a.0.slots.wide.insert(d + c, e.clone());
+                        }
                     }
                 }
             }
-        }
-        let ty = if let Some(Annotated(t, _, vs, aline, _)) = ann.get(&k).cloned() {
-            for s in &incoming[k] {
-                let th = ck.instantiate(s, &t, &vs);
-                if let Err(m) = ck.sub(s, &th, &t) {
-                    return ck.err(
-                        Rule::LoopInv,
-                        aline,
-                        format!("the invariant does not hold on entry: {m}"),
-                    );
-                }
-            }
-            Some(t)
-        } else if incoming[k].is_empty() {
-            None
-        } else if incoming[k].len() == 1 {
-            Some(incoming[k][0].clone())
-        } else {
-            Some(join(&incoming[k], ck.names))
-        };
-        let ty = match ty {
-            Some(t) if !ann.contains_key(&k) => Some(forget(&t, need[k], &base_vars)),
-            t => t,
-        };
-        res.types[k] = ty.clone();
-        let Some(s) = ty else { continue };
-        match ck.step(k, &s)? {
-            None => ret_check(&mut ck, &s, &reg_var, line)?,
-            Some(outs) => {
-                for (j, t) in outs {
-                    if j >= n {
+            let ty = if let Some(Annotated(t, _, vs, aline, _)) = ann.get(&k).cloned() {
+                for s in &incoming {
+                    let th = ck.instantiate(s, &t, &vs);
+                    if let Err(m) = ck.sub(s, &th, &t) {
                         return ck.err(
-                            Rule::Cfg,
-                            line,
-                            "control falls off the end of the function",
+                            Rule::LoopInv,
+                            aline,
+                            format!("the invariant does not hold on entry: {m}"),
                         );
                     }
-                    if pos[j] <= pos[k] {
-                        back.push((k, j, t));
-                    } else {
-                        incoming[j].push(t);
-                    }
                 }
+                Some(t)
+            } else if incoming.is_empty() {
+                None
+            } else if incoming.len() == 1 {
+                Some(incoming[0].clone())
+            } else {
+                Some(join(&incoming, ck.names))
+            };
+            let ty = match ty {
+                Some(t) if !ann.contains_key(&k) => Some(forget(&t, need[k], &base_vars)),
+                t => t,
+            };
+            res.types[k] = ty.clone();
+            let Some(s) = ty else { return Ok(Vec::new()) };
+            match ck.step(k, &s)? {
+                None => {
+                    ret_check(ck, &s, &reg_var, line)?;
+                    Ok(Vec::new())
+                }
+                Some(outs) => Ok(outs),
             }
-        }
-    }
+        },
+        |ck, k, j, t| {
+            if j >= n {
+                return ck.err(
+                    Rule::Cfg,
+                    f.instrs[k].line,
+                    "control falls off the end of the function",
+                );
+            }
+            if pos[j] <= pos[k] {
+                back.push((k, j, t));
+                Ok(None)
+            } else {
+                Ok(Some(t))
+            }
+        },
+    )?;
     // backward edges: the invariant again, and the measure (not along a dead path)
     for (k, j, s) in back {
         let line = f.instrs[k].line;

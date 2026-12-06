@@ -1326,42 +1326,47 @@ impl<'a> FnCheck<'a> {
     fn run(&mut self) -> F<()> {
         self.structure()?;
         let n = self.f.instrs.len();
-        let mut incoming: Vec<Vec<(usize, State)>> = vec![Vec::new(); n];
         let entry = self.entry_state()?;
-        incoming[0].push((usize::MAX, entry));
-        for ix in self.order.clone() {
-            let edges = std::mem::take(&mut incoming[ix]);
-            self.line = self.f.instrs[ix].line;
-            let st = if let Some((inv, line)) = self.f.invs.get(&ix).cloned() {
+        let order = self.order.clone();
+        crate::cfg::check_points(
+            self,
+            order,
+            n,
+            (usize::MAX, entry),
+            |ck, ix, edges| {
+                ck.line = ck.f.instrs[ix].line;
                 if edges.is_empty() {
-                    continue;
+                    return Ok(Vec::new());
                 }
-                self.build_point(ix, &inv, line, edges)?
-            } else {
-                if edges.is_empty() {
-                    continue;
-                }
-                self.join(edges.into_iter().map(|e| e.1).collect())?
-            };
-            if self.ck.record {
-                let s = self.fstate(&st);
-                self.states.push((ix, self.f.instrs[ix].line, s));
-                self.snapshots.push((ix, st.clone()));
-            }
-            let succs = self.step(ix, st)?;
-            for (t, s) in succs {
-                self.line = self.f.instrs[ix].line;
-                if t >= n {
-                    return self.err(Rule::Cfg, "control falls off the end of the function");
-                }
-                if !self.back.contains(&(ix, t)) {
-                    incoming[t].push((ix, s));
+                let st = if let Some((inv, line)) = ck.f.invs.get(&ix).cloned() {
+                    ck.build_point(ix, &inv, line, edges)?
                 } else {
-                    self.back_edge(ix, t, s)?;
+                    ck.join(edges.into_iter().map(|e| e.1).collect())?
+                };
+                if ck.ck.record {
+                    let state = ck.fstate(&st);
+                    ck.states.push((ix, ck.f.instrs[ix].line, state));
+                    ck.snapshots.push((ix, st.clone()));
                 }
-            }
-        }
-        Ok(())
+                Ok(ck
+                    .step(ix, st)?
+                    .into_iter()
+                    .map(|(to, st)| (to, (ix, st)))
+                    .collect())
+            },
+            |ck, ix, to, edge| {
+                ck.line = ck.f.instrs[ix].line;
+                if to >= n {
+                    return ck.err(Rule::Cfg, "control falls off the end of the function");
+                }
+                if ck.back.contains(&(ix, to)) {
+                    ck.back_edge(ix, to, edge.1)?;
+                    Ok(None)
+                } else {
+                    Ok(Some(edge))
+                }
+            },
+        )
     }
 
     /// A forward join without annotation (note decision 2).

@@ -230,3 +230,28 @@ pub(crate) fn tau_region(
     }
     out
 }
+
+/// Visit typed points in the chosen order, collecting their incoming edges.
+/// The edge policy checks exits and handles back edges without adding them to
+/// the forward worklist. The point policy joins inputs and interprets the
+/// instruction's lowered effects.
+pub(crate) fn check_points<C, E, Error>(
+    context: &mut C,
+    order: impl IntoIterator<Item = usize>,
+    count: usize,
+    entry: E,
+    mut point: impl FnMut(&mut C, usize, Vec<E>) -> Result<Vec<(usize, E)>, Error>,
+    mut edge: impl FnMut(&mut C, usize, usize, E) -> Result<Option<E>, Error>,
+) -> Result<(), Error> {
+    let mut incoming: Vec<Vec<E>> = (0..count).map(|_| Vec::new()).collect();
+    incoming[0].push(entry);
+    for source in order {
+        let edges = std::mem::take(&mut incoming[source]);
+        for (target, next) in point(context, source, edges)? {
+            if let Some(next) = edge(context, source, target, next)? {
+                incoming[target].push(next);
+            }
+        }
+    }
+    Ok(())
+}
