@@ -6,7 +6,8 @@
 //! Not trusted: the Lean checker re-checks the record against the decoded image.
 
 use super::check::{FnResult, Report, Ty};
-use crate::export::{lean_bindings, lean_formula, lean_ident, lean_lin, lean_sig, lean_sigcap};
+use crate::certificate::{lean_bindings, lean_formula, lean_held, lean_lin, lean_sig};
+use crate::export::lean_ident;
 use crate::syntax::FnKind;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -45,17 +46,7 @@ fn lean_ty(t: &Ty, facts: &str) -> String {
         let v: Vec<String> = t
             .caps
             .iter()
-            .map(|c| {
-                let origin = match c.origin {
-                    Some(i) => format!("some {i}"),
-                    None => "none".into(),
-                };
-                format!(
-                    "{{ id := {}, cap := {}, origin := {origin} }}",
-                    c.id,
-                    lean_sigcap(&c.cap)
-                )
-            })
+            .map(|c| lean_held(c.id, &c.cap.guard, &c.cap.kind, c.origin))
             .collect();
         format!(", own := [{}]", v.join(", "))
     };

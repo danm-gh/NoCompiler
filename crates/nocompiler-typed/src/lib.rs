@@ -5,6 +5,7 @@
 pub mod a64;
 pub mod asm;
 mod certgen;
+mod certificate;
 pub mod cfg;
 pub mod check;
 pub mod cli;
