@@ -62,9 +62,8 @@ noncomputable def getR (j : Nat) : Option Byte :=
      else if @T0@ + j < @FS@ then getP @D@ origTree (@T0@ + j) else none).map toByte
   else none
 
-theorem imgL_get : (fun j => imgL.bytes[j]?) = getL := by
-  funext j
-  simp only [imgL, textImage_get, elfL, bytesL, treeBytes_get, origSize_eq, getL, treeGet]
+theorem imgL_get : (fun j => imgL.bytes[j]?) = getL :=
+  textImage_tree_get @D@ origSize origTree @BASE@ @T0@ @TS@
 
 theorem hs : fo + candBytes.length ≤ elfL.bytes.size := by
   rw [candBytes_length]; show _ ≤ bytesL.size; rw [bytesL_size]; decide
@@ -75,8 +74,8 @@ theorem imgR_get : (fun j => imgR.bytes[j]?) = getR := by
   rw [patch_get hs, candBytes_length]
   simp only [elfL, bytesL, treeBytes_get, origSize_eq, getR]
 
-theorem fetchL : imgL.fetch = fetchG getL @BASE@ := by
-  rw [fetch_eq_fetchG, imgL_get]; rfl
+theorem fetchL : imgL.fetch = fetchG getL @BASE@ :=
+  fetch_textImage_tree @D@ origSize origTree @BASE@ @T0@ @TS@
 
 theorem fetchR : imgR.fetch = fetchG getR @BASE@ := by
   rw [fetch_eq_fetchG, imgR_get]; rfl
