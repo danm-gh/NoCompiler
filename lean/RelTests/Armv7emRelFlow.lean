@@ -376,6 +376,19 @@ private def branchLinkAliased : NoCompiler.Rel.Res :=
 example : resultPc branchLinkAliased = some 0x2000 := by decide +kernel
 example : resultReg Reg4.lr branchLinkAliased = some 0x1003 := by decide +kernel
 
+private def itJump (encoding : Halfword) : NoCompiler.Rel.Res :=
+  sym .base (⟨0x1000, #[encoding]⟩ : Armv7em.Code) NoCompiler.Rel.Tm.ld 0x1000
+    (setIT conditionInputs 8)
+
+example : selectedPc 0 (itJump 0xe002) = some 0x1008 := by decide +kernel
+example : selectedPc 1 (itJump 0xe002) = some 0x1002 := by decide +kernel
+
+example : (match itJump 0x4770 with
+    | .fork test yes no =>
+      let select (v : Word) := if test.B { NoCompiler.Rel.Env.zero with w := fun _ => v } then yes else no
+      (select 0).pc.isNone && (select 1).pc == some 0x1002
+    | _ => false) = true := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 

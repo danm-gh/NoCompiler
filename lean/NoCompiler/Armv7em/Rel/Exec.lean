@@ -750,6 +750,7 @@ def itLowered (i : Instr) : Bool :=
 
 def itGuarded (i : Instr) : Bool :=
   match i with
+  | .b .. | .bx .. => true
   | .ldr _ _ rt _ _ _ => rt != Reg4.pc && rt != Reg4.sp
   | .str _ rt _ _ _ => rt != Reg4.pc
   | .ldrLit _ _ rt _ _ => rt != Reg4.pc && rt != Reg4.sp
