@@ -29,6 +29,15 @@ example : evalWord (.zext 40 (.reg ()) : VExp 32 Unit) = some 0x9abcdef0 :=
 example : evalWord (.sext 1 (.lit 1) : VExp 32 Unit) = some 0xffffffff :=
   by decide +kernel
 
+private def compareSigned (w : Nat) (a b : BitVec w) : Option Bool :=
+  (condition (fun _ : Unit => none) none (fun _ => none) (.slt (.lit a) (.lit b))).map
+    (·.B Env.zero)
+
+example : compareSigned 32 0x80000000 0x7fffffff = some true := by decide +kernel
+example : compareSigned 32 0x7fffffff 0xffffffff = some false := by decide +kernel
+example : compareSigned 64 0xffffffffffffffff 0 = some true := by decide +kernel
+example : compareSigned 0 0 0 = some false := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 
