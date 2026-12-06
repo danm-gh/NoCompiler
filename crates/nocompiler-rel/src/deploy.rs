@@ -22,7 +22,261 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 const EM_RISCV: u16 = 243;
-pub(crate) const EM_AARCH64: u16 = 183;
+const EM_AARCH64: u16 = 183;
+const EM_ARM: u16 = 40;
+
+fn u16_le(b: &[u8], off: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(b.get(off..off + 2)?.try_into().ok()?))
+}
+
+fn u32_le(b: &[u8], off: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(b.get(off..off + 4)?.try_into().ok()?))
+}
+
+fn cstr(b: &[u8], off: usize) -> Option<String> {
+    let s = b.get(off..)?;
+    let e = s.iter().position(|x| *x == 0)?;
+    Some(String::from_utf8_lossy(&s[..e]).into_owned())
+}
+
+/// Detect whether any Thumb-2 wide instruction in `halfwords[lo..hi]` uses ARMv7E-M DSP encodings
+/// (`qadd`/`qsub`/`qdadd`/`qdsub` or `smla*`/`smul*`/`smlad*`/`smlsd*` / `ssat`/`usat` etc.).
+fn has_thumb_dsp(halfwords: &[u16], lo: usize, hi: usize) -> bool {
+    let mut i = lo.min(hi);
+    let end = hi.min(halfwords.len());
+    while i < end {
+        let hw = halfwords[i];
+        if hw >= 0xE800 {
+            if i + 1 < end {
+                let hw2 = halfwords[i + 1];
+                // QADD / QDADD / QSUB / QDSUB (0xFA80..0xFA8F, hw2[7:4] in {8,9,A,B})
+                if (hw & 0xFFF0) == 0xFA80 && (hw2 & 0x00C0) == 0x0080 {
+                    return true;
+                }
+                // SMLABB/BT/TB/TT, SMULBB/BT/TB/TT, SMLAWB/WT, SMULWB/WT, SMLAD/SMLSD (0xFB10..0xFB4F)
+                if (0xFB10..=0xFB4F).contains(&hw) {
+                    return true;
+                }
+            }
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+/// Parse undefined symbol names from an ELF32 relocatable object (for Thumb stub generation).
+pub(crate) fn elf32_undef_symbols(bytes: &[u8]) -> Result<Vec<String>, String> {
+    if bytes.get(0..4) != Some(b"\x7fELF") || bytes.get(4) != Some(&1) || bytes.get(5) != Some(&1) {
+        return Err("not a little-endian ELF32 file".into());
+    }
+    let bad = || "truncated ELF32".to_string();
+    let shoff = u32_le(bytes, 0x20).ok_or_else(bad)? as usize;
+    let shentsize = u16_le(bytes, 0x2e).ok_or_else(bad)? as usize;
+    let shnum = u16_le(bytes, 0x30).ok_or_else(bad)? as usize;
+    let mut secs = Vec::with_capacity(shnum);
+    for i in 0..shnum {
+        let h = shoff + i * shentsize;
+        secs.push((
+            u32_le(bytes, h + 4).ok_or_else(bad)?,
+            u32_le(bytes, h + 16).ok_or_else(bad)? as usize,
+            u32_le(bytes, h + 20).ok_or_else(bad)? as usize,
+            u32_le(bytes, h + 24).ok_or_else(bad)? as usize,
+        ));
+    }
+    let mut undef = Vec::new();
+    for &(ty, off, size, link) in &secs {
+        if ty != 2 {
+            continue;
+        }
+        let str_off = secs.get(link).map(|s| s.1).unwrap_or(0);
+        for k in 0..size / 16 {
+            let e = off + k * 16;
+            let (Some(n), Some(sh)) = (u32_le(bytes, e), u16_le(bytes, e + 14)) else {
+                continue;
+            };
+            if sh == 0 {
+                let name = cstr(bytes, str_off + n as usize).unwrap_or_default();
+                if !name.is_empty() && !name.starts_with('.') {
+                    undef.push(name);
+                }
+            }
+        }
+    }
+    undef.sort();
+    undef.dedup();
+    Ok(undef)
+}
+
+/// Read a Thumb-2 (`EM_ARM` ELF32 `ET_EXEC`) side by symbol name or explicit `START:END` range.
+pub(crate) fn read_thumb_side(
+    spec: &str,
+    elf_path: &str,
+    src_path: &str,
+    bytes: &[u8],
+    rest: &[&str],
+) -> Result<Side, String> {
+    if bytes.get(0..4) != Some(b"\x7fELF") || bytes.get(4) != Some(&1) || bytes.get(5) != Some(&1) {
+        return Err(format!("{elf_path}: not a little-endian ELF32 file"));
+    }
+    let kind = u16_le(bytes, 0x10).ok_or("truncated ELF32")?;
+    if kind != 2 {
+        return Err(format!(
+            "{elf_path}: expected a linked ET_EXEC ARM/Thumb executable (ELF type {kind})"
+        ));
+    }
+    let machine = u16_le(bytes, 0x12).ok_or("truncated ELF32")?;
+    if machine != EM_ARM {
+        return Err(format!("{elf_path}: not an ARM/Thumb ELF32"));
+    }
+    let bad = || format!("{elf_path}: truncated ELF32");
+    let shoff = u32_le(bytes, 0x20).ok_or_else(bad)? as usize;
+    let shentsize = u16_le(bytes, 0x2e).ok_or_else(bad)? as usize;
+    let shnum = u16_le(bytes, 0x30).ok_or_else(bad)? as usize;
+    let shstrndx = u16_le(bytes, 0x32).ok_or_else(bad)? as usize;
+    let mut raw = Vec::with_capacity(shnum);
+    for i in 0..shnum {
+        let h = shoff + i * shentsize;
+        raw.push((
+            u32_le(bytes, h).ok_or_else(bad)?,
+            u32_le(bytes, h + 4).ok_or_else(bad)?,
+            u64::from(u32_le(bytes, h + 12).ok_or_else(bad)?),
+            u32_le(bytes, h + 16).ok_or_else(bad)? as usize,
+            u32_le(bytes, h + 20).ok_or_else(bad)? as usize,
+            u32_le(bytes, h + 24).ok_or_else(bad)? as usize,
+        ));
+    }
+    let strtab_off = raw.get(shstrndx).ok_or_else(bad)?.3;
+    let secs: Vec<(String, u32, u64, usize, usize, usize)> = raw
+        .into_iter()
+        .map(|(n, ty, addr, off, size, link)| {
+            (
+                cstr(bytes, strtab_off + n as usize).unwrap_or_default(),
+                ty,
+                addr,
+                off,
+                size,
+                link,
+            )
+        })
+        .collect();
+    let (text_idx, text_addr, text_off, text_size) = secs
+        .iter()
+        .enumerate()
+        .find(|(_, s)| s.0 == ".text")
+        .map(|(i, s)| (i as u16, s.2, s.3, s.4))
+        .ok_or_else(|| format!("{elf_path}: no .text"))?;
+    let data = bytes
+        .get(text_off..text_off + text_size)
+        .ok_or_else(|| format!("{elf_path}: .text outside the file"))?;
+    if text_addr % 2 != 0 || data.len() % 2 != 0 {
+        return Err(format!("{elf_path}: .text is not halfword-aligned"));
+    }
+    let halfwords: Vec<u16> = data
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    let mut syms = Vec::new();
+    for s in secs.iter().filter(|s| s.1 == 2) {
+        let sym_str = secs.get(s.5).map(|t| t.3).unwrap_or(0);
+        for k in 0..s.4 / 16 {
+            let e = s.3 + k * 16;
+            let (Some(n), Some(v), Some(sz), Some(info), Some(sh)) = (
+                u32_le(bytes, e),
+                u32_le(bytes, e + 4),
+                u32_le(bytes, e + 8),
+                bytes.get(e + 12).copied(),
+                u16_le(bytes, e + 14),
+            ) else {
+                continue;
+            };
+            let name = cstr(bytes, sym_str + n as usize).unwrap_or_default();
+            let mut addr = u64::from(v);
+            let is_func = (info & 0xf) == 2;
+            if is_func || (sh == text_idx && addr % 2 == 1) {
+                addr &= !1;
+            }
+            syms.push((name, sh, addr, u64::from(sz)));
+        }
+    }
+    let text_end = text_addr + 2 * halfwords.len() as u64;
+    let (func, entry, size) = match rest {
+        [f] => {
+            let s = syms.iter().find(|s| s.0 == *f && s.1 != 0).ok_or_else(|| {
+                format!("{f}: not a symbol of {elf_path} (stripped? give START:END)")
+            })?;
+            let size = if s.3 != 0 {
+                s.3
+            } else {
+                syms.iter()
+                    .filter(|t| {
+                        t.1 == s.1
+                            && t.2 > s.2
+                            && !t.0.is_empty()
+                            && !t.0.starts_with("__rl_")
+                            && !t.0.starts_with('$')
+                    })
+                    .map(|t| t.2)
+                    .min()
+                    .unwrap_or(text_end)
+                    .saturating_sub(s.2)
+            };
+            ((*f).to_string(), s.2, size)
+        }
+        [a, b] => {
+            let (a, b) = (num(a)? & !1, num(b)?);
+            if b <= a {
+                return Err(format!("{spec}: empty region"));
+            }
+            (format!("{a:#x}"), a, b - a)
+        }
+        _ => {
+            return Err(format!(
+                "{spec}: expected FILE.elf:FUNCTION or FILE.elf:START:END"
+            ));
+        }
+    };
+    if size == 0 || entry % 2 != 0 || size % 2 != 0 || entry < text_addr || entry + size > text_end
+    {
+        return Err(format!(
+            "{spec}: the region [{entry:#x}, {:#x}) is not halfword-aligned inside .text [{text_addr:#x}, {text_end:#x})",
+            entry + size
+        ));
+    }
+    let mut labels = BTreeMap::new();
+    for (raw_name, sh, val, _) in &syms {
+        if *sh == 0 || raw_name.is_empty() || raw_name.starts_with('$') {
+            continue;
+        }
+        let name = match raw_name.strip_prefix("__rl_") {
+            Some(r) => format!(".{r}"),
+            None => raw_name.clone(),
+        };
+        if *val >= entry && *val < entry + size {
+            labels.entry(name).or_insert(*val);
+        }
+    }
+    let lo = ((entry - text_addr) / 2) as usize;
+    let hi = lo + (size / 2) as usize;
+    let thumb_dsp = has_thumb_dsp(&halfwords, lo, hi);
+    Ok(Side {
+        src: src_path.to_string(),
+        func,
+        base: text_addr,
+        words: Vec::new(),
+        halfwords,
+        thumb_dsp,
+        entry,
+        size,
+        elf: elf_path.to_string(),
+        elf_sha256: format!("{:x}", Sha256::digest(bytes)),
+        labels,
+        callees: Vec::new(),
+        export: None,
+        signed: false,
+    })
+}
 
 /// The file part of a side spec, when it names an ELF file.
 pub fn elf_path(spec: &str) -> Option<&str> {
@@ -58,6 +312,9 @@ fn read_side(spec: &str, path: &str) -> Result<Side, String> {
         .filter(|s| !s.is_empty())
         .collect();
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    if bytes.get(4) == Some(&1) && bytes.get(18..20) == Some(&[40, 0]) {
+        return read_thumb_side(spec, path, path, &bytes, &rest);
+    }
     let e = nocompiler_rv::elf::Elf::parse(&bytes).map_err(|e| format!("{path}: {e}"))?;
     let kind = u16::from_le_bytes([bytes[16], bytes[17]]);
     if kind != 2 && kind != 3 {
@@ -146,6 +403,8 @@ fn read_side(spec: &str, path: &str) -> Result<Side, String> {
         func,
         base: text.addr,
         words,
+        halfwords: Vec::new(),
+        thumb_dsp: false,
         entry,
         size,
         elf: path.to_string(),
@@ -196,7 +455,9 @@ fn partial_statement(module: &str) -> Option<String> {
 /// The level-2 section, inserted before the module's last `end RelCheck`.
 fn section(l: &Image, r: &Image, equiv: &str, linux: bool, region: Option<(u64, u64)>) -> String {
     let a64 = l.machine == EM_AARCH64;
+    let thumb = l.machine == EM_ARM;
     let d = "NoCompiler.Deployment";
+    let bind_fn = if thumb { "thumbBind" } else { "rvBind" };
     let mut s = String::from("\n-- Level 2: the code images are what the ELF files deliver.\n");
     for (x, img) in [("L", l), ("R", r)] {
         s += &format!(
@@ -204,12 +465,14 @@ fn section(l: &Image, r: &Image, equiv: &str, linux: bool, region: Option<(u64, 
              def bytes{x} : ByteArray := elf_file \"{}\"\n\
              def img{x} : {d}.Image.Image := ({d}.Image.parse bytes{x}).getD ({d}.Image.decode ByteArray.empty)\n\
              theorem parsed{x} : {d}.Image.parse bytes{x} = some img{x} := {d}.Image.parse_getD (by decide +kernel)\n\
-             theorem bound{x} : {d}.Image.rvBind img{x} {:#x} code{x} = true := by decide +kernel\n",
+             theorem bound{x} : {d}.Image.{bind_fn} img{x} {:#x} code{x} = true := by decide +kernel\n",
             img.path, img.sha256, img.path, img.base
         );
     }
     let (mem, view, loaded) = if a64 {
         ("Arm64.Memory", "(A64.Rel.view m{x})", "LoadedA")
+    } else if thumb {
+        ("Armv7em.Addr32 → Shared.Byte", "m{x}", "Loaded")
     } else {
         ("Word → Shared.Byte", "m{x}", "Loaded")
     };
@@ -222,6 +485,10 @@ fn section(l: &Image, r: &Image, equiv: &str, linux: bool, region: Option<(u64, 
             hyps += &format!(" (x{x} : {d}.Image.HoldsExec img{x} 0 m{x})");
             proofs.push(format!(
                 "{d}.Image.a64Bind_loaded bound{x} h{x} x{x} (by decide)"
+            ));
+        } else if thumb {
+            proofs.push(format!(
+                "({d}.Image.thumbBind_loaded bound{x} h{x} (by decide)).1"
             ));
         } else {
             proofs.push(format!(
@@ -278,10 +545,14 @@ fn section(l: &Image, r: &Image, equiv: &str, linux: bool, region: Option<(u64, 
     s
 }
 
-fn insert(module: &str, section: &str) -> Option<String> {
+fn insert(module: &str, section: &str, thumb: bool) -> Option<String> {
     let at = module.rfind("end RelCheck")?;
     let head = &module[..at];
-    let imports = "import NoCompiler.Deployment.L2\n";
+    let imports = if thumb {
+        "import NoCompiler.Deployment.L2\nimport NoCompiler.Deployment.BindThumb\n"
+    } else {
+        "import NoCompiler.Deployment.L2\n"
+    };
     Some(format!("{imports}{head}{section}{}", &module[at..]))
 }
 
@@ -322,6 +593,14 @@ pub fn verify(
         );
     }
     let region = if in_place {
+        if l.machine == EM_ARM {
+            return fail(
+                res,
+                "invalid-input",
+                "--in-place is currently supported for Linux ELF64 (RV64 and AArch64)".into(),
+                3,
+            );
+        }
         if !(l.exec && r.exec) {
             return fail(
                 res,
@@ -362,6 +641,8 @@ pub fn verify(
     args.extend(["--keep".into(), dir.to_string_lossy().into_owned()]);
     if l.machine == EM_AARCH64 {
         args.extend(["--outs".into(), "x0".into()]);
+    } else if l.machine == EM_ARM {
+        args.extend(["--outs".into(), "r0".into()]);
     }
     let o = match prove::parse_args(&args) {
         Ok(o) => o,
@@ -400,10 +681,12 @@ pub fn verify(
             6,
         );
     };
-    let linux = l.exec && r.exec;
+    let thumb = l.machine == EM_ARM;
+    let linux = l.exec && r.exec && !thumb;
     let out = dir.join("Deployed.lean");
     let run_with = |linux: bool| {
-        let text = insert(&module, &section(&l, &r, &equiv, linux, region)).unwrap_or_default();
+        let text =
+            insert(&module, &section(&l, &r, &equiv, linux, region), thumb).unwrap_or_default();
         std::fs::write(&out, text).map_err(|e| e.to_string())?;
         let run = lean_runtime::run(
             &prove::lean_dir(),
@@ -503,6 +786,8 @@ pub fn verify(
         "target".into(),
         json!(if l.machine == EM_AARCH64 {
             "aarch64"
+        } else if l.machine == EM_ARM {
+            "thumb"
         } else {
             "riscv64"
         }),
@@ -565,7 +850,7 @@ mod tests {
         let m =
             "import X\nnamespace RelCheck\ntheorem partial_equiv : A\n    B := foo\nend RelCheck\n";
         assert_eq!(partial_statement(m).unwrap(), "A\n    B");
-        let out = insert(m, "SECTION\n").unwrap();
+        let out = insert(m, "SECTION\n", false).unwrap();
         assert!(out.starts_with("import NoCompiler.Deployment.L2\nimport X"));
         assert!(out.ends_with("SECTION\nend RelCheck\n"));
     }

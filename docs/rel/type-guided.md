@@ -257,7 +257,7 @@ pairs.
 |---|---|---|---|---|
 | 1 | this document | — | — | — |
 | 2a | P0 assume points on `Rel.Gen` | `explore`/`explore_sound` hook (D's file) | — | D (request sent) |
-| 2b | typed connection RV64 (table form of `uni_sound`); A64 `PtInv` + `styEntails` for `A64.Ty` (new file `A64/Rel/TypedInv.lean`, read-only use of `A64/Sound/*`) | new files | — | G; E informed |
+| 2b | typed connection RV64 (table form of `uni_sound`); A64 `PtInv` + `styEntails` for `A64.Ty` (new file `A64/Rel/SigPre.lean`, read-only use of `A64/Sound/*`) | new files | — | G; E informed |
 | 2c | inference of assume facts at undecided forks; JSON counters | — | `prove.rs`/`a64.rs` + Lean `InferTyped` | G |
 | 3 | P0 memory: in-capability and separation facts at load pcs | `styHyps` extension if needed | candidates | G |
 | 4 | P1 typed cut candidates | — | inference | G |
@@ -585,7 +585,7 @@ Status of the §8 items:
 | 8.5 extended query, shift split | shared checker; the certificate tables built by `proveRef` (Lean); the Rust `tab_k` template uses `refCheck` | shared |
 | 8.2 ratios from samples, exit alignment | built: latch cuts, `ratios` from visit counts, counter relations (RV64 `infer.rs`; A64 `a64_infer.rs` latch before `b.cond`) | built: `withLatches`, `loopRatios` + `endsAlign`, `scaledFact` (RV64 `Rel/Infer.lean`, A64 `A64/Rel/Infer.lean`) |
 | 8.3 phase cuts, range memory relations | not buildable as proposer work: needs a checker extension (fold term or self-composed product, see §8.3) | same |
-| 8.4 degree-2 candidates (`invOf`), distributing `norm` (shared) | built: `fit` degree-2 relations, hoisted argument polynomials in registers | to do: the same bases in `invOf` (counter × argument, argument × argument; substitution when the term has only arguments). `norm` is shared and built |
+| 8.4 degree-2 candidates (`invOf`), distributing `norm` (shared) | built: `fit` degree-2 relations, hoisted argument polynomials in registers | built: `prodFact` (counter × argument register) in RV64 and A64 `invOf`; argument × argument needs nothing, as a hoisted `a·a + 1` is the same term in every symbolic sample. `norm` is shared |
 
 **Parity test.** As with the typed checker's corpus, there should be a test that runs both
 inferences on the same pairs. It compares the outcome (proved / rejected, and the check's

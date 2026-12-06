@@ -212,6 +212,22 @@ def scaledFact (basis : List (List LinW)) (vs : List Nat) (target : List LinW) (
     (affine basis (target.map (LinW.smul (BitVec.ofNat 64 k)))).map fun (cs, D) =>
       Tm.br .beq (.rop .mul (.lit (BitVec.ofNat 64 k)) (.var v)) (combo vs cs D)
 
+/-- A degree-2 relation (strength reduction: `t = (i − 1)·k` against `t += k`): a variable that is
+    no affine term of the others as `D + c₁·u + c₂·(u·r)`, `u` a counter variable and `r` an
+    argument register. The fact `v = …`; Houdini drops it if it is not inductive. -/
+def prodFact (ctrs : List (Nat × List LinW)) (args : List Nat) (target : List LinW) (v : Nat) :
+    Option Tm :=
+  ctrs.findSome? fun (u, us) => if u == v then none else args.findSome? fun r =>
+    let col := us.map fun l => LinW.mulL l (LinW.atom (.var r))
+    (affine [us, col] target).bind fun (cs, D) =>
+      match cs with
+      | [c1, c2] =>
+        if c2 = 0 then none else
+          some (Tm.br .beq (.var v)
+            ((((LinW.atom (.var u)).smul c1).add
+              ((LinW.atom (.rop .mul (.var u) (.var r))).smul c2)).add D).toTm)
+      | _ => none
+
 /-- What an invariant talks about on one side: a register, or a stack slot. -/
 inductive Obsv where
   | reg (r : Reg)
@@ -304,7 +320,10 @@ def invOf (zone : Nat) (ss : List Sample) :
   let counter := fun (vs : List Tm) => vs.all fun v => (lin v).ts.all fun (_, a) =>
     match a with | .var i => i < 32 | _ => false
   let ints := (indep.filter fun o => counter (valsL o.1)).map (·.2.1)
-  return (rL, rR, sL, sR, vars, baseR, ints ++ rints, rels)
+  let ctrs := (indep.filter fun o => counter (valsL o.1)).map fun o => (o.2.1, linsL o.1)
+  let prods := (indep.filter fun o => !counter (valsL o.1)).filterMap fun o =>
+    prodFact ctrs ((List.range 8).map (10 + ·)) (linsL o.1) o.2.1
+  return (rL, rR, sL, sR, vars, baseR, ints ++ rints, rels ++ prods)
 
 /-- The entry registers (`var r`, other than `ra`/`sp`) an invariant mentions. -/
 def entryVars (ts : List Tm) : List Tm :=

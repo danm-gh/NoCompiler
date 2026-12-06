@@ -1,3 +1,5 @@
+import NoCompiler.A64.Rel.SigPre
+import NoCompiler.Rel.Gen.InferPoints
 import NoCompiler.A64.Rel.Main
 import NoCompiler.Rel.Infer
 
@@ -184,7 +186,11 @@ def invOf (zone : Nat) (ss : List Sample) :
   let counter := fun (vs : List Tm) => vs.all fun v => (lin v).ts.all fun (_, a) =>
     match a with | .var i => i < 32 | _ => false
   let ints := (indep.filter fun o => counter (valsL o.1)).map (·.2.1)
-  return (rL, rR, sL, sR, vars, baseR, ints ++ rints, rels)
+  -- degree-2 relations of the other variables (x0–x7 as the argument factor)
+  let ctrs := (indep.filter fun o => counter (valsL o.1)).map fun o => (o.2.1, linsL o.1)
+  let prods := (indep.filter fun o => !counter (valsL o.1)).filterMap fun o =>
+    prodFact ctrs (List.range 8) (linsL o.1) o.2.1
+  return (rL, rR, sL, sR, vars, baseR, ints ++ rints, rels ++ prods)
 
 /-- The entry registers (other than x30 and sp) a list of terms mentions. -/
 def entryVars (ts : List Tm) : List Tm :=
@@ -376,5 +382,93 @@ def explain (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word
                 | _, _ => "one side returns while the other reaches a cut"
               out := out ++ [s!"{nm}: left end {showPc oL.1.pc}, right end {showPc oR.1.pc}: {what}"]
   return out
+
+end NoCompiler.A64.Rel
+
+namespace NoCompiler.A64.Rel
+open NoCompiler.Rel Arm64
+
+/-- The candidate unary facts at `pc` of side `side`. -/
+def uniForA (fL fR : Fn) (side : Bool) (pc : Word) : List Tm :=
+  Rel.Gen.pointCandidates (viewAt fL) (viewAt fR) side pc
+
+/-- The check inference runs with the unary facts (arithmetic by the SMT oracle). -/
+def checkIU (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Rel.Cert) :
+    Bool :=
+  Rel.Gen.checkWithU isa decInfer keep cL DL eL cR DR eR X
+
+/-- Drop unary facts in the order used by the shared inference driver. -/
+def dropUnis (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) :
+    Rel.Cert → Rel.Cert :=
+  Rel.Gen.dropUnis (checkIU cL DL eL cR DR eR)
+
+/-- `infer`, then for a typed pair the cut choices again with the types' unary facts at the cuts.
+    The result is to be checked with `checkU` (and `uniOkWith`). -/
+def inferU (fL fR : Fn) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word)
+    (outs : List Reg) (zone : Nat) (pre : List Tm) (table : Bool := true) : Rel.Cert × Bool := Id.run do
+  let (X, ok) := infer cL DL eL cR DR eR outs zone pre table
+  if ok then return (X, ok)
+  let lL := loopCands cL DL
+  let lR := loopCands cR DR
+  if lL.isEmpty && lR.isEmpty then return (X, ok)
+  let base : Rel.Cert := { outs := outs, zone := zone, pre := pre }
+  -- the alignments `infer` tries (k:1 ratios, latches), those whose segment ends can align
+  let tries := ((loopTries lL lR).filter fun (choice, (kL, kR)) =>
+    endsAlign { base with cuts := choice.zipIdx.map fun ((pL, pR), i) =>
+      { pcL := pL, pcR := pR, kL := kL, kR := kR, mem := i + 1 } } cL DL eL cR DR eR).take 24
+  return Rel.Gen.inferPoints base tries (propose cL DL eL cR DR eR) (uniForA fL fR)
+    (checkIU cL DL eL cR DR eR)
+    (fun Y => checkU cL DL eL cR DR eR Y && uniOkWith fL fR Y) (X, false)
+
+/-! ## The kernel's refutation table for `checkUV` -/
+
+unsafe def refutationsUImpl (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word)
+    (X : Rel.Cert) : Bool × List (List (Tm × Bool)) := unsafeBaseIO do
+  let r ← IO.mkRef ([] : List (List (Tm × Bool)))
+  let ok := Rel.Gen.checkWithU isa (decArithWith (recordRefutation r)) keep cL DL eL cR DR eR X
+  if ok then
+    let ls ← r.get
+    pure (true, ls)
+  else
+    let ls ← r.get
+    pure (false, ls)
+
+@[implemented_by refutationsUImpl]
+opaque refutationsU (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word)
+    (X : Rel.Cert) : Bool × List (List (Tm × Bool))
+
+/-- `withTable` for `checkUV`: the refutations the check with the unary facts asks for. -/
+def withTableU (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Rel.Cert) :
+    Rel.Cert :=
+  let ls := subsumeRefs ((refutationsU cL DL eL cR DR eR X).2.map shrinkRef)
+  let tbl := ls.filterMap (fun L =>
+    let q := refuteQuery L
+    (Typed.Search.prove q).map fun cs => (L, Typed.STy.pruneCerts q cs))
+  { X with table := orderByUse tbl
+             (fun ref => Rel.Gen.checkWithU isa (decArithWith ref) keep cL DL eL cR DR eR X),
+           search := false }
+
+/-- The number of unary facts the certificate assumes at its cuts. -/
+def uniCount (X : Rel.Cert) : Nat := X.cuts.foldl (fun n C => n + C.uniL.length + C.uniR.length) 0
+
+/-- `pathCount` with the cuts' unary facts on the segments' paths (what `checkU` explores). -/
+def pathCountU (X : Rel.Cert) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) :
+    Nat × Nat :=
+  let starts := (entrySide eL, X.rightEntry eR, factsPath X.pre, true, true) ::
+    X.cuts.map fun C => (cutSide false C.pcLo C.regsL C.slotsL C.mem,
+      cutSide true (some C.pcR) C.regsR C.slotsR C.rightMemory, factsPath (C.facts ++ C.uniFactsG),
+      C.stepL, C.stepR)
+  let ns := starts.map fun (σL, σR, P, sl, sr) => ((segEnds X cL DL cR DR σL σR P sl sr).getD []).length
+  (ns.foldl max 0, ns.foldl (· + ·) 0)
+
+/-- Inference for a typed pair: `inferU` when both functions are leaves (the unary facts are then
+    discharged by `equiv_of_sigU`), else `infer`. With `table`, a certificate with unary facts
+    gets `withTableU`'s table. -/
+def inferT (fL fR : Fn) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word)
+    (outs : List Reg) (zone : Nat) (pre : List Tm) (table : Bool := true) : Rel.Cert × Bool :=
+  if fL.leaf cL && fR.leaf cR then
+    let (X, ok) := inferU fL fR cL DL eL cR DR eR outs zone pre table
+    if ok && table && uniCount X > 0 then (withTableU cL DL eL cR DR eR X, ok) else (X, ok)
+  else infer cL DL eL cR DR eR outs zone pre table
 
 end NoCompiler.A64.Rel

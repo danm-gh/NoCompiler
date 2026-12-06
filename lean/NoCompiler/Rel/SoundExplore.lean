@@ -54,16 +54,13 @@ theorem lookup_sound : DecSound Path.lookup := by
       rw [litOf_B, ← he, hP q hm]
     · cases h
 
-/-- Finitely many steps inside the region. -/
-inductive Steps (c : Code) (D : Dom) : State → State → Prop
-  | refl (s : State) : Steps c D s s
-  | step {s s₁ s' : State} : D.mem s.pc → Step c Perm.top s s₁ → Steps c D s₁ s' → Steps c D s s'
+/-- Finitely many steps inside the region: the shared `Core.Steps`. -/
+abbrev Steps (c : Code) (D : Dom) : State → State → Prop :=
+  Core.Steps (Step c Perm.top) (fun s => D.mem s.pc)
 
 theorem Steps.trans {c : Code} {D : Dom} {s t u : State} (h1 : Steps c D s t) (h2 : Steps c D t u) :
-    Steps c D s u := by
-  induction h1 with
-  | refl => exact h2
-  | step hd hs _ ih => exact .step hd hs (ih h2)
+    Steps c D s u :=
+  Core.Steps.trans h1 h2
 
 /-- The load simplifier keeps a load's value under the path. -/
 def LdSound (f : Path → LdOp → Tm → Tm → Tm) : Prop :=

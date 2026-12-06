@@ -229,3 +229,41 @@ theorem RegionRefines.matchRun {stepL stepR : σ → σ → Prop} {inL inR : σ 
   exact ⟨r, hr, part s l r trivial hl hr⟩
 
 end NoCompiler.Core
+
+/-! ## Prefixes of the right run, without termination -/
+
+namespace NoCompiler.Core
+
+/-- **Prefix refinement** (no termination needed): with a deterministic right side, and from every
+    related pair whose right state runs, a non-empty right segment to a related pair, every
+    running prefix of the right run from a related pair extends to a related pair. Divergent
+    runs are covered: each of their prefixes is. -/
+theorem prefix_of_segs {σ : Type} {stepR : σ → σ → Prop} {inR : σ → Prop} {Inv : σ → σ → Prop}
+    (hdR : Det stepR inR)
+    (seg : ∀ l r, Inv l r → inR r →
+      ∃ l' r' r1, stepR r r1 ∧ Steps stepR inR r1 r' ∧ Inv l' r')
+    {r x : σ} (hx : Steps stepR inR r x) :
+    ∀ y l, Steps stepR inR r y → Inv l y → ∃ l' r', Inv l' r' ∧ Steps stepR inR x r' := by
+  induction hx with
+  | refl => exact fun y l hy inv => ⟨l, y, inv, hy⟩
+  | @step r r1 x hin st _ ih =>
+    intro y l hy inv
+    cases hy with
+    | refl =>
+      obtain ⟨l', r', r1', st', rest', inv'⟩ := seg l r inv hin
+      rw [hdR r r1' r1 hin st' st] at rest'
+      exact ih r' l' rest' inv'
+    | step _ st2 rest2 =>
+      rw [hdR _ _ _ hin st2 st] at rest2
+      exact ih _ l rest2 inv
+
+/-- `prefix_of_segs` from a related start pair. -/
+theorem prefix_of_segs' {σ : Type} {stepR : σ → σ → Prop} {inR : σ → Prop} {Inv : σ → σ → Prop}
+    (hdR : Det stepR inR)
+    (seg : ∀ l r, Inv l r → inR r →
+      ∃ l' r' r1, stepR r r1 ∧ Steps stepR inR r1 r' ∧ Inv l' r')
+    {l0 r0 : σ} (h0 : Inv l0 r0) {x : σ} (hx : Steps stepR inR r0 x) :
+    ∃ l' r', Inv l' r' ∧ Steps stepR inR x r' :=
+  prefix_of_segs hdR seg hx r0 l0 (.refl _) h0
+
+end NoCompiler.Core

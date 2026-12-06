@@ -144,51 +144,6 @@ theorem checkRelatedV_sound {cL cR : Code} {DL DR : Dom} {eL eR : Word} {X : Cer
 
 /-! ## With the unary guarantees -/
 
-theorem instrOk_mono {P Q : Perm} (hle : P.le Q) {i : Arm64.Instr} {s : Arm64.State}
-    (h : InstrOk P i s) : InstrOk Q i s := by
-  unfold InstrOk at h ⊢
-  revert h
-  cases access i s with
-  | none => exact id
-  | pure => exact id
-  | rd a n => exact Shared.Perm.canRead_mono hle
-  | wr a n => exact Shared.Perm.canWrite_mono hle
-
-theorem sysOk_mono {P Q : Perm} (hle : P.le Q) {s : Arm64.State} (h : sysEnv.Ok P s) :
-    sysEnv.Ok Q s := by
-  obtain ⟨c, hc, hn, hok⟩ := h
-  refine ⟨c, hc, hn, fun x hx => ?_⟩
-  have := hok x hx
-  split at this
-  · rw [if_pos ‹_›]; exact hle.write _ this
-  · rw [if_neg ‹_›]; exact hle.read _ this
-
-theorem step_top {c : Code} {P : Perm} {s s' : Arm64.State} (h : A64.Step c P s s') :
-    A64.Step c Perm.top s s' := by
-  cases h with
-  | exec h1 h2 h3 h4 => exact .exec h1 h2 (instrOk_mono (Shared.Perm.le_top P) h3) h4
-  | ext h1 h2 h3 h4 => exact .ext h1 h2 (ExtOk.mono (Shared.Perm.le_top P) h3) h4
-  | svc h1 h2 h3 h4 => exact .svc h1 h2 (sysOk_mono (Shared.Perm.le_top P) h3) h4
-
-/-- A state that steps under `P` steps the same way under every permission: the machine is
-    deterministic and the permission only adds a condition. -/
-theorem step_restrict {c : Code} {P : Perm} {s s₁ s' : Arm64.State} (h1 : A64.Step c P s s₁)
-    (h2 : A64.Step c Perm.top s s') : A64.Step c P s s' := by
-  cases h1 with
-  | exec a1 a2 a3 a4 =>
-    obtain ⟨rfl, _, _⟩ := Step.upstream a2 a3 h2
-    exact .exec a1 a2 a3 a4
-  | ext a1 a2 a3 a4 =>
-    obtain ⟨rfl, _, _⟩ := Step.extension a2 h2
-    exact .ext a1 a2 a3 a4
-  | svc a1 a2 a3 _ =>
-    cases h2 with
-    | exec _ b2 b3 _ =>
-      rw [a2] at b2; cases b2
-      unfold InstrOk at b3; rw [access_svc] at b3; exact b3.elim
-    | ext _ b2 _ _ => rw [extAt_none_of_instrAt a2] at b2; cases b2
-    | svc _ _ _ b4 => exact .svc a1 a2 a3 b4
-
 /-- **Total equivalence.** Two functions that meet their signatures (`A64.Meets`, e.g. from the
     type checker), partially equivalent: from a state that enters both and satisfies both
     signatures' entry conditions, both runs finish, meet their signatures, and every pair of

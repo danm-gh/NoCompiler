@@ -632,14 +632,14 @@ theorem afterTokCall_own {f : Fn} {S : Ty} {g : Sig} {θ : Subst} {c : Int} {x :
     it, unpacked as `callAtS_parts`: the callee starts under the current token footprints, and
     where it returns the type after the call holds. -/
 theorem tokCallAt_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
-    {s : Arm64.State} {ι : Val} {k : Nat}
+    {s : Arm64.State} {ι : Val} {k : Nat} {resolved : Word → Sig → Dom → Prop}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)
-    (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesOk c D E.T)
+    (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesWith c D E.T resolved)
     {t : Word} (hok : f.tokCallAt k S t = true)
     {s1 : Arm64.State} (hm1 : s1.mem = s.mem) (hv1 : s1.vregs = s.vregs)
     (hst1 : s1.status = s.status) (hpc1 : s1.pc = t)
     (hr1 : ∀ r, r ≠ Reg.x30 → reg s1 r = reg s r) (hx1 : reg s1 Reg.x30 = s.pc + 4#64) :
-    ∃ g S' Dg a, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
+    ∃ g S' Dg a, f.callees.lookup t = some g ∧ resolved t g Dg ∧ (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
       CalleeRun c P D Dg t E.T g a s1 (fun s2 =>
         (s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨
           (Exited s2 ∧ MemOk f E s2.mem)) := by
@@ -667,7 +667,7 @@ theorem tokCallAt_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : 
   obtain ⟨⟨hnd, huniq⟩, hedge⟩ := hok
   have hs := C.sigOk
   have hE := C.caps
-  obtain ⟨Dg, hmeets, hDg, hapart⟩ := hcall _ (lookup_mem hgl)
+  obtain ⟨Dg, hmeets, hDg, hapart, linked⟩ := hcall _ (lookup_mem hgl)
   obtain ⟨-, -, -, -, -, -, -, he4, -⟩ := structOk_spec C.struct
   have hret : reg s1 Reg.x30 = f.pcOf (k + 1) := by rw [hx1, hpc, pcOf_succ]
   obtain ⟨Fc, ho⟩ := h.own
@@ -694,7 +694,7 @@ theorem tokCallAt_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : 
   have hmap : Mapped ((Sig.spec g E.T).perm (IExpr.upd ι θ, Fc) s1) s1.mem :=
     ⟨fun x hx => by rw [hm1]; exact C.mapped x (hle.read x hx),
      fun x hx => by rw [hm1]; exact C.mappedW x (hle.write x hx)⟩
-  refine ⟨g, _, Dg, (IExpr.upd ι θ, Fc), hgp, hedge, hmeets, hDg, hentry, hPre, hmap, hle,
+  refine ⟨g, _, Dg, (IExpr.upd ι θ, Fc), rfl, linked, hgp, hedge, hmeets, hDg, hentry, hPre, hmap, hle,
     fun s2 hq => ?_⟩
   obtain ⟨-, hdone, hfr⟩ := hq
   -- the memory: only bytes the callee may write changed
@@ -771,16 +771,16 @@ theorem tokCallAt_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : 
     (registers but x30 and memory as at `s`, x30 the return point `k + 1`), unpacked: its run,
     and where it returns the type after the call; the rule checked the edge from it. -/
 theorem callAtS_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
-    {s : Arm64.State} {ι : Val} {k : Nat}
+    {s : Arm64.State} {ι : Val} {k : Nat} {resolved : Word → Sig → Dom → Prop}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)
     (hsep : ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
       ∀ x, c.cap.fp ι E.F x → ¬ d.cap.fp ι E.F x)
-    (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesOk c D E.T)
+    (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesWith c D E.T resolved)
     {t : Word} (hok : f.callAtS k S t = true)
     {s1 : Arm64.State} (hm1 : s1.mem = s.mem) (hv1 : s1.vregs = s.vregs)
     (hst1 : s1.status = s.status) (hpc1 : s1.pc = t)
     (hr1 : ∀ r, r ≠ Reg.x30 → reg s1 r = reg s r) (hx1 : reg s1 Reg.x30 = s.pc + 4#64) :
-    ∃ g S' Dg a, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
+    ∃ g S' Dg a, f.callees.lookup t = some g ∧ resolved t g Dg ∧ (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
       CalleeRun c P D Dg t E.T g a s1 (fun s2 =>
         (s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨
           (Exited s2 ∧ MemOk f E s2.mem)) := by
@@ -806,13 +806,13 @@ theorem callAtS_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty
   rw [hls] at hlsok
   simp only [Bool.and_eq_true] at hlsok
   replace hlsok := hlsok.1
-  obtain ⟨Dg, hmeets, hDg, hapart⟩ := hcall _ (lookup_mem hgl)
+  obtain ⟨Dg, hmeets, hDg, hapart, linked⟩ := hcall _ (lookup_mem hgl)
   obtain ⟨-, -, -, -, -, -, -, he4, -⟩ := structOk_spec C.struct
   have hret : reg s1 Reg.x30 = f.pcOf (k + 1) := by rw [hx1, hpc, pcOf_succ]
   obtain ⟨hentry, hPre, hmap, hle, hpost⟩ := callee_setup C h hsep hsp0 hgok hf hθ hcs hin hpre
     hls hlsok hm1 hv1 hst1 hpc1 hr1 (by rw [hret]; exact hapart _ hk1)
     (by rw [hret]; exact pcOf_aligned he4 _)
-  refine ⟨g, _, Dg, _, hgp, hedge, hmeets, hDg, hentry, hPre, hmap, hle, fun s2 hq => ?_⟩
+  refine ⟨g, _, Dg, _, rfl, linked, hgp, hedge, hmeets, hDg, hentry, hPre, hmap, hle, fun s2 hq => ?_⟩
   rcases hpost s2 hq with ⟨hpc2, -, -, -, -, hrest⟩ | hex
   · exact .inl ⟨by rw [hpc2, hret], hrest⟩
   · exact .inr hex
@@ -820,16 +820,16 @@ theorem callAtS_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty
 /-- **A call** to the callee at `t`: on static capabilities (`callAtS_parts`), or on own ones
     (`tokCallAt_parts`). -/
 theorem callAt_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
-    {s : Arm64.State} {ι : Val} {k : Nat}
+    {s : Arm64.State} {ι : Val} {k : Nat} {resolved : Word → Sig → Dom → Prop}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)
     (hsep : ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
       ∀ x, c.cap.fp ι E.F x → ¬ d.cap.fp ι E.F x)
-    (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesOk c D E.T)
+    (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesWith c D E.T resolved)
     {t : Word} (hok : f.callAt k S t = true)
     {s1 : Arm64.State} (hm1 : s1.mem = s.mem) (hv1 : s1.vregs = s.vregs)
     (hst1 : s1.status = s.status) (hpc1 : s1.pc = t)
     (hr1 : ∀ r, r ≠ Reg.x30 → reg s1 r = reg s r) (hx1 : reg s1 Reg.x30 = s.pc + 4#64) :
-    ∃ g S' Dg a, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
+    ∃ g S' Dg a, f.callees.lookup t = some g ∧ resolved t g Dg ∧ (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
       CalleeRun c P D Dg t E.T g a s1 (fun s2 =>
         (s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨
           (Exited s2 ∧ MemOk f E s2.mem)) := by
@@ -840,33 +840,35 @@ theorem callAt_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
 
 /-- **A call** by `bl`, unpacked: the step to the callee and its run. -/
 theorem call_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
-    {s : Arm64.State} {ι : Val} {k : Nat} {off : Word}
+    {s : Arm64.State} {ι : Val} {k : Nat} {resolved : Word → Sig → Dom → Prop} {off : Word}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)
     (hsep : ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
       ∀ x, c.cap.fp ι E.F x → ¬ d.cap.fp ι E.F x)
-    (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesOk c D E.T)
+    (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesWith c D E.T resolved)
     (hi : instrAt c s.pc = some (.bl off)) (hok : f.callOk k S off = true) :
-    ∃ g S' Dg a, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
+    ∃ g S' Dg a, f.callees.lookup (f.pcOf k + off) = some g ∧ resolved (f.pcOf k + off) g Dg ∧
+      (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
       Step c P s (exec (.bl off) s) ∧
       CalleeRun c P D Dg (f.pcOf k + off) E.T g a (exec (.bl off) s) (fun s2 =>
         (s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨
           (Exited s2 ∧ MemOk f E s2.mem)) := by
   obtain ⟨hm1, hv1, hst1, hpc1, hr1, hx1⟩ := bl_fields off s
-  obtain ⟨g, S', Dg, a, hgp, hedge, hrun⟩ := callAt_parts C h hpc hsep hsp0 hcall hok hm1 hv1 hst1
+  obtain ⟨g, S', Dg, a, lookup, linked, hgp, hedge, hrun⟩ := callAt_parts C h hpc hsep hsp0 hcall hok hm1 hv1 hst1
     (by rw [hpc1, hpc]) hr1 hx1
   obtain ⟨hallow, hrun'⟩ := Lower.checkScalar_sound h.run P (Lower.checkScalar_bl off)
-  exact ⟨g, S', Dg, a, hgp, hedge, .exec h.run hi hallow hrun', hrun⟩
+  exact ⟨g, S', Dg, a, lookup, linked, hgp, hedge, .exec h.run hi hallow hrun', hrun⟩
 
 /-- **A register call** by `blr`, unpacked: the register holds one of the callees the record
     lists for it; the step to that one and its run. -/
 theorem blr_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
-    {s : Arm64.State} {ι : Val} {k : Nat} {rn : Arm64.Reg}
+    {s : Arm64.State} {ι : Val} {k : Nat} {resolved : Word → Sig → Dom → Prop} {rn : Arm64.Reg}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)
     (hsep : ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
       ∀ x, c.cap.fp ι E.F x → ¬ d.cap.fp ι E.F x)
-    (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesOk c D E.T)
+    (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesWith c D E.T resolved)
     (hi : instrAt c s.pc = some (.blr rn)) (hok : f.blrOk k S rn = true) :
-    ∃ g S' Dg a t, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
+    ∃ g S' Dg a t, f.callees.lookup t = some g ∧ resolved t g Dg ∧
+      (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
       Step c P s (exec (.blr rn) s) ∧
       CalleeRun c P D Dg t E.T g a (exec (.blr rn) s) (fun s2 =>
         (s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨
@@ -890,10 +892,10 @@ theorem blr_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
   have hmem := regCallCases_mem hv (h.ent C.sigOk C.caps hcases)
   have hrd : s.readReg64 rn = reg s r := readReg64_src? hr
   obtain ⟨hm1, hv1, hst1, hpc1, hr1, hx1⟩ := blr_fields rn s
-  obtain ⟨g, S', Dg, a, hgp, hedge, hrun⟩ := callAt_parts C h hpc hsep hsp0 hcall (hall _ hmem)
+  obtain ⟨g, S', Dg, a, lookup, linked, hgp, hedge, hrun⟩ := callAt_parts C h hpc hsep hsp0 hcall (hall _ hmem)
     hm1 hv1 hst1 (by rw [hpc1, hrd]) hr1 hx1
   obtain ⟨hallow, hrun'⟩ := Lower.checkScalar_sound h.run P (Lower.checkScalar_blr rn)
-  exact ⟨g, S', Dg, a, _, hgp, hedge, .exec h.run hi hallow hrun', hrun⟩
+  exact ⟨g, S', Dg, a, _, lookup, linked, hgp, hedge, .exec h.run hi hallow hrun', hrun⟩
 
 /-- **A call**, total. -/
 theorem call_sound {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
@@ -906,10 +908,8 @@ theorem call_sound {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
     ∃ S', f.edge (some k) S' (k + 1) = true ∧
       Reach c P D (fun s2 => (s2.pc = f.pcOf (k + 1) ∧
         ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨ (Exited s2 ∧ MemOk f E s2.mem)) s := by
-  obtain ⟨g, S', Dg, a, hgp, hedge, hstep, hrun⟩ := call_parts C h hpc hsep hsp0 hcall hi hok
+  obtain ⟨g, S', Dg, a, _, _, hgp, hedge, hstep, hrun⟩ := call_parts C h hpc hsep hsp0 hcall hi hok
   have hg : g.isPartial = false := by rw [hp] at hgp; simpa using hgp
-  refine ⟨S', hedge, .step hd ⟨_, hstep⟩ (fun s' hs' => ?_)⟩
-  rw [step_det hi trivial hs']
-  exact hrun.reach hpr hg
+  exact ⟨S', hedge, hrun.afterStep hpr hg hd hstep (fun _ hs' => step_det hi trivial hs')⟩
 
 end NoCompiler.A64

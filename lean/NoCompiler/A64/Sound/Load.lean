@@ -140,12 +140,6 @@ theorem wbState_mem (s : Arm64.State) (ev : Option (Arm64.Reg × Word)) :
   | none => rfl
   | some p => obtain ⟨b, nb⟩ := p; cases b <;> rfl
 
-theorem wbState_status (s : Arm64.State) (ev : Option (Arm64.Reg × Word)) :
-    (wbState s ev).status = s.status := by
-  cases ev with
-  | none => rfl
-  | some p => obtain ⟨b, nb⟩ := p; cases b <;> rfl
-
 theorem wbState_pc (s : Arm64.State) (ev : Option (Arm64.Reg × Word)) :
     (wbState s ev).pc = s.pc := by
   cases ev with

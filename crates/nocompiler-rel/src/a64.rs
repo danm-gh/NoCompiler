@@ -137,10 +137,6 @@ fn header(l: &Side, r: &Side) -> String {
     let mut h = String::from(
         "import NoCompiler.A64.Rel.Infer\nimport NoCompiler.A64.Rel.SigPre\nimport NoCompiler.A64.Rel.DagRun\nimport NoCompiler.A64.Sound.Main\n",
     );
-    if typed(l, r) {
-        // the typed cut facts (`inferT`, `equiv_of_sigU`)
-        h += "import NoCompiler.A64.Rel.InferTyped\n";
-    }
     h += "set_option maxRecDepth 200000\nset_option maxHeartbeats 0\n";
     if typed(l, r) {
         for s in [l, r] {
