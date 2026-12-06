@@ -585,3 +585,10 @@ label = "semantic-negative"
 plan = "§4 composition: a call outside the replaced regions; a changed instruction in unchanged code"
 what = "a replaced function calling an unchanged function (Rel/ReplaceCtxRV64 regionDL/regionK, RelTests/ReplaceCallCtx) fails mainOk when the callee is not declared on the left or on the right, when the candidate's copy of the callee differs, and when the original's domain lacks the callee's code"
 lean = "RelTests.ReplaceCallCtx"
+
+[[case]]
+id = "lean-replace-two"
+label = "semantic-negative"
+plan = "§4 composition: a call outside the replaced regions"
+what = "a region called from two sites (Rel/ReplaceCtx kvIn, Rel/ReplaceCtxRV64 ras, RelTests/ReplaceTwoCtx) fails the context check when its return-address set misses a call site or is a single known value, and fails mainOk when no return address is known or one lies inside the region"
+lean = "RelTests.ReplaceTwoCtx"

@@ -101,7 +101,7 @@ theorem toy_match {P : Perm 8} {l r f : St} (h0 : (l.pc = 0) ∧ l.reg 0 = r.reg
       subst this; exact h0r
     · cases f <;> simp [agr, noFlags] at hf
   have inv : Ctx.Inv C (fun _ => true) (fun _ => True) (fun _ => False) l r :=
-    ⟨trivial, ag0, Ctx.pt_of C (by show Ctx.okPt C l.pc = true; rw [hl]; decide) rfl⟩
+    ⟨trivial, ag0, Ctx.pt_of C (by show Ctx.okPt C l.pc = true; rw [hl]; decide) rfl rfl⟩
   obtain ⟨g, hg, _, ag, _⟩ := Ctx.match_run (live := fun _ => true) C (Ctx.rowsOk_of_ctxOk C ctx_ok fun q h => by simpa [C] using h)
     (fun r => List.mem_finRange r)
     (fun _ _ _ _ _ _ _ e _ => by cases e <;> simp [MissesRd])

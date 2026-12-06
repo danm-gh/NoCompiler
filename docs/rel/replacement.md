@@ -234,6 +234,12 @@ Implemented (shared `MOp` form, every ISA with an `IsaLowering`):
   while the pc is known adds a value, every other write removes it; `run_kv`). `Ctx.Inv` carries
   them (`Pt`: valid point and known values, for a running left state; a state stopped inside a
   region, e.g. by an exit, needs neither).
+  Known value sets (`Cert.kvIn`, default none): a register holds one of several values at a pc,
+  e.g. `ra` at the entry of a region called from several sites. Each predecessor row shows that
+  its exact known value is one of them (`kinSub`). On RV64 the table gives the set as `ras`;
+  `regionFitsZ` checks every address in it (`raAt`). Test: `RelTests/ReplaceTwoCtx`, where `f` is
+  called from two sites. Negatives: a set missing a call site, a single known value, no value,
+  and a value inside the region.
   Any step relation (`Ctx.relSimOn`): the `RelSim` holds for step relations that are the lowered
   machine's at covered pcs (`hsL`, `hsR`), e.g. RV64's `Step`, whose `ecall` steps through the
   system-call model, which the covered code does not contain. `Ctx.relSim` is the instance with

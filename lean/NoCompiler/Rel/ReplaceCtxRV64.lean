@@ -280,6 +280,9 @@ structure CtxCert where
   agr : Word → Reg → Bool
   /-- The left value of `ra` at a pc, when known (at region entries: the return address). -/
   ra : Word → Option Word
+  /-- The left values `ra` may hold at a pc (a region entry called from several sites: its
+      return addresses), used where `ra` gives none. Default: none. -/
+  ras : Word → List Word := fun _ => []
   entry : Word → Bool
   domL : Dom
   domR : Dom
@@ -299,6 +302,16 @@ def toCtx (rets : List Word) : Replace.Ctx.Cert L where
   kv p := match C.ra p with
     | some v => [(some 1, v)]
     | none => []
+  kvIn p := if (C.ras p).isEmpty then [] else [(some 1, C.ras p)]
+
+/-- The return addresses known at a pc: the one of `ra`, else the set `ras`. -/
+def raAt (q : Word) : List Word :=
+  match C.ra q with
+  | some v => [v]
+  | none => C.ras q
+
+/-- No `ra` value known at a pc. -/
+def noRa (q : Word) : Bool := C.ra q == none && (C.ras q).isEmpty
 
 /-- A valid point (as the shared `okPt`). -/
 def okPt (q : Word) : Bool :=
@@ -313,12 +326,31 @@ theorem cov_iff (rets : List Word) (s : State) :
 
 /-- The point facts of a state at a valid point with no known `ra` (or stopped). -/
 theorem pt_of_ra {rets : List Word} {l : State}
-    (h : l.exit = none → C.okPt l.pc = true ∧ C.ra l.pc = none) :
+    (h : l.exit = none → C.okPt l.pc = true ∧ C.noRa l.pc = true) :
     Replace.Ctx.Pt (C.toCtx rets) live l := by
   intro hl
-  obtain ⟨ok, ra⟩ := h ((live_iff l).mp hl)
-  refine ⟨ok, fun _ rv hrv => ?_⟩
-  simp [toCtx, ra] at hrv
+  obtain ⟨ok, nr⟩ := h ((live_iff l).mp hl)
+  simp only [noRa, Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff] at nr
+  refine ⟨ok, fun _ => ⟨fun rv hrv => ?_, fun rv hrv => ?_⟩⟩
+  · simp [toCtx, nr.1] at hrv
+  · simp [toCtx, nr.2] at hrv
+
+/-- At a pc of the left domain, the point facts give `ra` one of the known return addresses. -/
+theorem ra_of_pt {rets : List Word} {l : State}
+    (kv : KHolds ((C.toCtx rets).kv l.pc) (RV64.Lower.view l) ∧
+      Replace.KIn ((C.toCtx rets).kvIn l.pc) (RV64.Lower.view l))
+    {q : Word} (hq : l.pc = q) (hne : (C.raAt q) ≠ []) : l.reg 1 ∈ C.raAt q := by
+  subst hq
+  unfold raAt at hne ⊢
+  generalize hv0 : C.ra l.pc = ov at hne ⊢
+  cases ov with
+  | some v =>
+    have := kv.1 (some 1, v) (by simp [toCtx, hv0])
+    simp only [List.mem_singleton]
+    exact this
+  | none =>
+    have := kv.2 (some 1, C.ras l.pc) (by simp [toCtx, List.isEmpty_iff, hne])
+    exact this
 
 end CtxCert
 
@@ -333,7 +365,7 @@ theorem allAgr_sound {V : Reg → Bool} (h : allAgr V = true) (x : Reg) : V x = 
     is a declared `ret`, and every declared `ret` is `jalr x0, 0(ra)`. -/
 def codeOk (C : CtxCert) (rets : List Word) (cL : Code) : Bool :=
   C.pcs.all (fun p => match cL.instr p with
-    | some .ecall => allAgr (C.agr p) && C.okPt (p + 4) && C.ra (p + 4) == none
+    | some .ecall => allAgr (C.agr p) && C.okPt (p + 4) && C.noRa (p + 4)
     | some (.jalr _ _ _) => rets.contains p
     | _ => true) &&
   rets.all (fun p => cL.instr p == some (.jalr 0 1 0))
@@ -354,7 +386,7 @@ variable {C : CtxCert} {rets : List Word} {cL cR : Code}
 structure CtxFacts (C : CtxCert) (rets : List Word) (cL cR : Code) : Prop where
   rows : Replace.Ctx.RowsOk (C.toCtx rets) cL.instr cR.instr regsAll
   sys : ∀ p ∈ C.pcs, cL.instr p = some .ecall →
-    allAgr (C.agr p) = true ∧ C.okPt (p + 4) = true ∧ C.ra (p + 4) = none
+    allAgr (C.agr p) = true ∧ C.okPt (p + 4) = true ∧ C.noRa (p + 4) = true
   jalr : ∀ p ∈ C.pcs, ∀ rd rs1 off, cL.instr p = some (.jalr rd rs1 off) → p ∈ rets
   rets : ∀ p ∈ rets, cL.instr p = some (.jalr 0 1 0)
 
@@ -616,11 +648,9 @@ def regionFitsZ (C : CtxCert) (N : Nat) (fL fR : Typed.Fn) (X : Cert) (add : Lis
   leafSigZ fL.sig && outsAll X && X.zone == N && X.entryZone == N && fR.entry == fL.entry &&
   0 < fL.size && C.entry fL.entry && domSubAllB (regionDL fL sh) C.domL &&
   domSubAllB (regionDR fR add) C.domR && allAgr (C.agr fL.entry) &&
-  match C.ra fL.entry with
-  | some v => !decide ((regionDL fL sh).mem v) &&
-      !decide ((regionDR fR add).mem v) && decide (aligned v 4) &&
-      C.okPt v && C.ra v == none
-  | none => false
+  !(C.raAt fL.entry).isEmpty &&
+  (C.raAt fL.entry).all fun v => !decide ((regionDL fL sh).mem v) &&
+      !decide ((regionDR fR add).mem v) && decide (aligned v 4) && C.okPt v && C.noRa v
 
 /-! ## Regions as relational call contracts
 
@@ -671,7 +701,8 @@ theorem regionSegZ (T : Typed.TokEnv) {N : Nat} {fL fR : Typed.Fn} {X : Cert} {W
     (hsp : aligned (l.reg 2) 16)
     (ag : MAgree ((C.toCtx rets).agr l.pc).1 ((C.toCtx rets).agr l.pc).2 W (RV64.Lower.view l)
       (RV64.Lower.view r))
-    (kv : KHolds ((C.toCtx rets).kv l.pc) (RV64.Lower.view l))
+    (kv : KHolds ((C.toCtx rets).kv l.pc) (RV64.Lower.view l) ∧
+      Replace.KIn ((C.toCtx rets).kvIn l.pc) (RV64.Lower.view l))
     (hpc : l.pc = fL.entry) (hin : inDom C.domL l) :
     inDom (regionDL fL sh) l ∧
       (∀ u, inDom (regionDL fL sh) u → inDom C.domL u) ∧
@@ -680,21 +711,18 @@ theorem regionSegZ (T : Typed.TokEnv) {N : Nat} {fL fR : Typed.Fn} {X : Cert} {W
         ∃ r', Core.Run (stepOf cR) (inDom (regionDR fR add)) r r' ∧
           MAgree ((C.toCtx rets).agr l'.pc).1 ((C.toCtx rets).agr l'.pc).2 W (RV64.Lower.view l')
             (RV64.Lower.view r') ∧
-          (l'.exit = none → C.okPt l'.pc = true ∧ C.ra l'.pc = none) := by
+          (l'.exit = none → C.okPt l'.pc = true ∧ C.noRa l'.pc = true) := by
   have hML := (regionChecks_sound hc ht T).1
   simp only [regionFitsZ, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hf
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hsig, ho⟩, hz⟩, hez⟩, heR⟩, hsize⟩, _⟩, hsubL⟩, hsubR⟩, hall⟩, hra⟩ := hf
-  generalize hv0 : C.ra fL.entry = ov at hra
-  cases ov with
-  | none => cases hra
-  | some v =>
-  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_false_iff_not, decide_eq_true_eq,
-    beq_iff_eq] at hra
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hsig, ho⟩, hz⟩, hez⟩, heR⟩, hsize⟩, _⟩, hsubL⟩, hsubR⟩, hall⟩, hne⟩, hras⟩ :=
+    hf
+  have hmem := C.ra_of_pt kv hpc (by simpa using hne)
+  generalize hv : l.reg 1 = v at hmem
+  have hra := List.all_eq_true.mp hras v hmem
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_false_iff_not, decide_eq_true_eq] at hra
   obtain ⟨⟨⟨⟨hretL, hretR⟩, hretA⟩, hretOk⟩, hrav⟩ := hra
   have hex : l.exit = none := hin.2
-  have hral : l.reg 1 = v := by
-    have := kv (some 1, v) (by simp [CtxCert.toCtx, pcOf_eq, hpc, hv0])
-    exact this
+  have hral : l.reg 1 = v := hv
   have hV : ∀ x : Reg, ((C.toCtx rets).agr l.pc).1 (some x) = true := fun x => by
     simp only [CtxCert.toCtx, Option.elim, hpc]; exact allAgr_sound hall x
   obtain ⟨agall, h0, htr, hexit, hpcr⟩ := agree_parts hV ag
@@ -830,7 +858,7 @@ def sameFits (h : Typed.Fn) : Bool :=
   domSubB h.entry (4 * h.size) C.domL && domSubB h.entry (4 * h.size) C.domR &&
   sameCodeB cL cR h.entry (4 * h.size) && allAgr (C.agr h.entry) &&
   match C.ra h.entry with
-  | some v => C.okPt v && C.ra v == none
+  | some v => C.okPt v && C.noRa v
   | none => false
 
 /-- The span of `main`'s code a callee on `[(e, n)]` must avoid. -/
@@ -880,7 +908,7 @@ def mainOk (A N : Nat) (fM : Typed.Fn) (rets : List Word) (add : List Typed.Fn :
     regionFitsZ C N x.1 x.2.1 x.2.2 add sh &&
     noEcallDomB cR (regionDR x.2.1 add)) &&
   hs.all (sameFits C cL cR) &&
-  C.okPt fM.entry && C.ra fM.entry == none &&
+  C.okPt fM.entry && C.noRa fM.entry &&
   (N == 0 || hs.isEmpty) && callDepthB cL fM A && (N == 0 || loadsB cL fM A) &&
   decide (A + N < 2 ^ 40) && rs.all (fun x => decide (A + x.1.sig.stack ≤ fM.sig.stack)) &&
   (N == 0 || C.pcs.all (fun p => cL.instr p != some .ecall))
@@ -904,7 +932,7 @@ structure MainFacts (C : CtxCert) (cL cR : Code) (rs : List (Typed.Fn × Typed.F
     regionFitsZ C N x.1 x.2.1 x.2.2 add sh = true) ∧ noEcallDomB cR (regionDR x.2.1 add) = true
   sames : ∀ h ∈ hs, sameFits C cL cR h = true
   okE : C.okPt fM.entry = true
-  raE : C.ra fM.entry = none
+  raE : C.noRa fM.entry = true
   zh : N = 0 ∨ hs = []
   calld : callDepthB cL fM A = true
   loads : N = 0 ∨ loadsB cL fM A = true
@@ -978,7 +1006,7 @@ theorem callsT {rets : List Word} {add : List Typed.Fn} (ht : ∀ x ∈ rs, Tabl
   · obtain ⟨⟨hc, hf⟩, -⟩ := mf.regs x hx
     have hmeets := (regionChecks_sound hc (ht x hx) T).1
     simp only [regionFitsZ, Bool.and_eq_true] at hf
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, hsubL⟩, -⟩, -⟩, -⟩ := hf
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, hsubL⟩, -⟩, -⟩, -⟩, -⟩ := hf
     refine ⟨hal, _, ⟨?_, .inl ⟨x, hx, hxe, rfl⟩, hent⟩, domSubAll_sub hsubL, awayD_sound hsp⟩
     rw [← hxe, ← hxs]
     exact hmeets
@@ -1222,7 +1250,7 @@ theorem wholeSim {M : Code → State → State → Prop} (hM : Mach M) {rets : L
         | some v =>
         simp only [Bool.and_eq_true, beq_iff_eq] at hra
         obtain ⟨hvok, hvra⟩ := hra
-        have hral : l.reg 1 = v := kv (some 1, v) (by simp [CtxCert.toCtx, pcOf_eq, hpc, hv0])
+        have hral : l.reg 1 = v := kv.1 (some 1, v) (by simp [CtxCert.toCtx, pcOf_eq, hpc, hv0])
         have hlr : l = r := eq_of_agree (V := ((C.toCtx rets).agr l.pc).1)
           (fun x => by simp only [CtxCert.toCtx, Option.elim, hpc]; exact allAgr_sound hall x)
           ⟨ag.reg, ag.flag, fun y _ => ag.mem y (by simp [deadZ, Shared.Region.mem]), ag.pc, ag.aux⟩
@@ -1252,7 +1280,7 @@ theorem wholeSim {M : Code → State → State → Prop} (hM : Mach M) {rets : L
     refine ⟨l', hM.sysc hi hiR st, fun h => sys_ne (step_sys hiR (hM.sub h)).2 rfl, MAgree.rfl',
       C.pt_of_ra fun hx => ?_⟩
     have e : (l'.pc : Word) = l.pc + 4 := sys_pc (step_sys hi (hM.sub st)).2 hx
-    show C.okPt l'.pc = true ∧ C.ra l'.pc = none
+    show C.okPt l'.pc = true ∧ C.noRa l'.pc = true
     rw [e]
     exact ⟨hok4, hra4⟩
 
