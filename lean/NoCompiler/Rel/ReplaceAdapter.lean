@@ -10,6 +10,10 @@ typed checker of both functions) and `Fn.check_sound_leaf`; no checker-internal 
 
 The domain of a side is `inDom D`: the pc in `D` and the process running, so that leaving it is
 `Final D` (`not_inD_iff_final`). Steps are `Step c Perm.top`.
+
+Kept minimal on purpose (leaf regions: `callees = []`, `¬ isPartial`, `memFree`): it is the RV64
+instance only. AArch64 and Thumb-2 enter through one ISA-generic adapter on the `Rel.Gen`
+soundness theorems (`Rel/ReplaceGen.lean`), not through copies of this file.
 -/
 namespace NoCompiler.Rel
 open NoCompiler.Typed
@@ -64,7 +68,7 @@ theorem regionRefines_of_typedZ {cL cR : Code} {fL fR : Fn} {X : Cert} {T : TokE
       (typedZContract fL fR X T) := by
   rintro s t ⟨heL, ⟨a, hpL⟩, heR, zt⟩
   have eq := equiv_of_typed_leftZ hcL hcR hnL hnR hpL' hpR' hck ht hpre hu hw hmf s t a heL hpL heR zt
-  refine ⟨fun l r hl hr => eq.2.2.2 l r (run_iff_core.mpr hl) (run_iff_core.mpr hr), fun _ => ?_⟩
+  refine ⟨fun _ l r _ hl hr => eq.2.2.2 l r (run_iff_core.mpr hl) (run_iff_core.mpr hr), fun _ => ?_⟩
   have hpR : fR.sig.Pre T a.1 a.2 t :=
     Typed.Sig.pre_of_regs hmf (sigWeaker_sound hw hpL fR.entry) (fun r => zt.regs r)
   exact (exec_top (Fn.check_sound_leaf fR cR T hcR hnR hpR' a t heR hpR)).mono (fun _ _ => trivial)
