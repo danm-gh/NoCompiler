@@ -1,6 +1,7 @@
 import NoCompiler.Deployment.BindA64
 import NoCompiler.Deployment.BindThumb
 import NoCompiler.Deployment.BindRV64C
+import NoCompiler.Deployment.Slice
 import RelTests.ElfImage
 
 /-! Code-image binding through each ISA's code image (`Deployment.Bind*`) on linked fixtures,
@@ -94,6 +95,19 @@ example {m : Word → Byte} (h : Holds rvImg 0 m) {i : Nat} (hi : i < rvcImage.b
   (rvcBind_loaded rvc_ok h rfl hi).1
 example : rvcBind rvImg 0x10007a ⟨0x10007a, rvcImage.bytes⟩ = false := by decide +kernel
 
+/-! ## Slice transport: a one-word slice of the bound RV64 code, and the domain it covers -/
+
+def rvSlice : Code := ⟨0x10007c, #[0x05d00893]⟩
+example : rvLeftCode.Binds rvSlice.entries := by decide +kernel
+example : rvSlice.coversB [(0x10007c, 4)] = true := by decide +kernel
+/-- Runs inside the slice's domain are the same in the slice and in the bound image. -/
+example {s t : State} : Rel.Run rvLeftCode [(0x10007c, 4)] s t ↔ Rel.Run rvSlice [(0x10007c, 4)] s t :=
+  Rel.Run.ofBinds (by decide +kernel) (by decide +kernel)
+-- A slice word the image does not hold.
+example : ¬ rvLeftCode.Binds (⟨0x10007c, #[0x00000013]⟩ : Code).entries := by decide +kernel
+
+#print axioms NoCompiler.Rel.PartialEquiv.ofBinds
+#print axioms NoCompiler.A64.Rel.PartialEquiv.ofBinds
 #print axioms NoCompiler.Deployment.Image.rvBind_loaded
 #print axioms NoCompiler.Deployment.Image.a64Bind_loaded
 #print axioms NoCompiler.Deployment.Image.thumbBind_loaded
