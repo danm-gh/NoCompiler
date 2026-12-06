@@ -553,6 +553,14 @@ def flowCarry (σ : Side) (scratch : Option Tm) : Shared.CExp 32 Lower.Reg → O
   | .flag .c => none
   | c => some ((Generic.Rel.condition (flowReg σ scratch) (σ.pc.map Tm.lit) (flowFlag σ) c).getD unk)
 
+def flowLoad (ld : LdOp → Tm → Tm → Tm) (σ : Side) (scratch : Option Tm)
+    (known : List Tm) (acc : Shared.Access) (ea : Shared.VExp 32 Lower.Reg) : Option Tm :=
+  if accessAligned σ scratch known acc ea then do
+    let a ← flowWord σ scratch ea
+    let value ← Generic.Rel.loadTerm ld (loadAccess32 acc) σ.mem (Generic.Rel.low 32 a)
+    pure (if (loadAccess32 acc).signed then zx32T value else value)
+  else none
+
 /-- Interpret the PC and ITSTATE effects shared by Thumb fallthrough paths. -/
 def flowStep (ld : LdOp → Tm → Tm → Tm) (σ : Side) (scratch : Option Tm) (known : List Tm) :
     Lower.Op → Option Side
@@ -561,11 +569,8 @@ def flowStep (ld : LdOp → Tm → Tm → Tm) (σ : Side) (scratch : Option Tm) 
     if r = Reg4.pc then none
     else (flowWord σ scratch e).map fun t => wr32Raw σ r (Generic.Rel.low 32 t)
   | .load (some d) acc ea =>
-    if d = Reg4.pc ∨ accessAligned σ scratch known acc ea = false then none
-    else do
-      let a ← flowWord σ scratch ea
-      let value ← Generic.Rel.loadTerm ld (loadAccess32 acc) σ.mem (Generic.Rel.low 32 a)
-      pure (wr32Raw σ d (if (loadAccess32 acc).signed then zx32T value else value))
+    if d = Reg4.pc then none
+    else (flowLoad ld σ scratch known acc ea).map (wr32Raw σ d)
   | .store acc ea e =>
     if accessAligned σ scratch known acc ea then do
       let a ← flowWord σ scratch ea
@@ -617,6 +622,9 @@ def recordAlignment (q : FlowState) : Lower.Op → Option Tm
 def scratchStep (ld : LdOp → Tm → Tm → Tm) (q : FlowState) : Lower.Op → Option FlowState
   | .setReg none e => (flowWord q.side q.scratch e).map fun t =>
       { q with scratch := some t }
+  | .load none acc ea =>
+    (flowLoad ld q.side q.scratch q.aligned acc ea).map fun t =>
+      { q with scratch := some t, aligned := (recordAlignment q (.load none acc ea)).toList ++ q.aligned }
   | .opaque .itActive [none] [] =>
     some { q with scratch := some (.lit (if (itOf q.side).toNat &&& 0xF = 0 then 0 else 1)) }
   | .opaque (.itDecision branch) [none] [] =>
@@ -670,7 +678,7 @@ def fullViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
   (Generic.Rel.sym (Lower.isa prof) (symbolicFlow ld) 64 i { side := σ }).finish fun t =>
     some (setIT t.side (itOf t.side))
 
-/-- The invalid block encodings and loads into PC keep their existing dispatcher. -/
+/-- Block transfers whose completion does not depend on a loaded control target. -/
 def plainBlock : Instr → Bool
   | .push regs _ => !regs.getLsbD 13 && !regs.getLsbD 15
   | .stm rn regs _ _ => rn != Reg4.pc && !regs.getLsbD 15
@@ -678,6 +686,11 @@ def plainBlock : Instr → Bool
   | .ldm rn regs _ _ => rn != Reg4.pc && !regs.getLsbD 15
   | .ldrd rt rt2 _ _ => rt != Reg4.pc && rt2 != Reg4.pc && rt != rt2
   | .strd rt rt2 _ _ => rt != Reg4.pc && rt2 != Reg4.pc
+  | _ => false
+
+def loadsBlockPC : Instr → Bool
+  | .pop regs _ => !regs.getLsbD 13 && regs.getLsbD 15
+  | .ldm rn regs _ _ => rn != Reg4.pc && regs.getLsbD 15
   | _ => false
 
 /-- Execute an instruction outside an IT block. -/
@@ -726,6 +739,10 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
   | i =>
     if plainData i then takenViaLowering prof ld i false 8 σ
     else if plainBlock i then fullViaLowering prof ld i σ
+    else if loadsBlockPC i then
+      match fullViaLowering prof ld i σ with
+      | .stuck => stepExec ld p false nextPc it i σ
+      | result => result
     else stepExec ld p false nextPc it i σ
 
 /-- Bodies already using shared term transfer can keep their lowered IT split. -/

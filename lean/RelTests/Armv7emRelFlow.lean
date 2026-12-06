@@ -278,6 +278,30 @@ example : (match readPair with
     | .next σ => some ((σ.regs 1).W lastHalfword, (σ.regs 2).W lastHalfword)
     | _ => none) = some (0x80340000, 0) := by decide +kernel
 
+private def returnStack : NoCompiler.Rel.Side :=
+  NoCompiler.Rel.Gen.set blockOperands 13 (.lit 0xfffffffc)
+
+private def literalTarget (target : Word) : LdOp → NoCompiler.Rel.Tm →
+    NoCompiler.Rel.Tm → NoCompiler.Rel.Tm :=
+  fun _ _ _ => .lit target
+
+example : resultPc (fullViaLowering .base (literalTarget 0x2001) (.pop 0x8000 2) returnStack) =
+    some 0x2000 := by decide +kernel
+
+example : resultReg Reg4.sp
+    (fullViaLowering .base (literalTarget 0x2001) (.pop 0x8000 2) returnStack) =
+    some 0 := by decide +kernel
+
+example : (match fullViaLowering .base (fun _ _ _ => .var 14)
+    (.ldm Reg4.r1 0x8000 true 4) blockOperands with
+    | .next σ => σ.pc.isNone
+    | _ => false) = true := by decide +kernel
+
+example : (match outsideSym .base (literalTarget 0x2000) 0x1000 0x1002 0
+    (.pop 0x8000 2) returnStack with
+    | .dead => true
+    | _ => false) = true := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 
