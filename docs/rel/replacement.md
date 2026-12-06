@@ -433,7 +433,7 @@ whose code outside the region has no typed certificate):
     - `missHyp_of_known` leaves the hypothesis `MissHypRest` for the other loads only.
       `missHyp_of_all` covers the case where every covered load is discharged.
     - Frame loads (`sp`-relative): `missHyp_of_sp` reduces them to one hypothesis, H-sp
-      (`SpHyp`): at the reached shared states, `sp` lies in `[slo, shi)`. A Bool check per load
+      (`CallSpHyp`): at the reached shared states, `sp` lies in `[slo, shi)`. A Bool check per load
       (`spLoadB`, without wrap-around) shows that the bytes read miss the zone `[zlo, zhi)` for
       every such `sp`. `loadMissSB` combines it with `loadMissB`.
   - H-fp (`FpHyp`): at a reached region entry, the candidate's permission reads no byte of `Z`.
@@ -877,3 +877,56 @@ Person, `RelTests/PersonCfi`:
 - **H-miss-rest** (`MissRestM`): loads with another base miss the zone.
 
 Only loads read memory (`evs_rd`). In person, sp-based loads are 8,560 of the 23,888 static loads.
+## 16. H-entry and H-sys from checks (Rel/ReplaceMixedEntry, Rel/ReplaceMixedSys)
+
+Both follow the pattern of H-cfi (`cfiHyp_of_scan`): Boolean checks over the original's image,
+decided in the kernel, a soundness lemma "check = true → hypothesis", and the smallest residual
+left explicit.
+
+**H-entry** (`entryHyp_of_scan`). An invariant of the original's reached states (`EntInv`): a
+running state in the region `D` is at one of its words, with `sp` 16-aligned and `ra` 4-aligned
+and outside `D`. By induction over the run (`entInv_reached`):
+- inside `D`: `regionOk` on every region word — an ordinary integer instruction that writes
+  neither `ra` nor `sp` (`keepsRS`, `execInteger_reg`), static successors in `D` at words of the
+  region, the only dynamic jump `ret` (it lands at `ra`, outside `D`: `ret_target`), no `ecall`;
+- entering `D` from outside, at its entry (H-cfi):
+  - not by a static step: the **strict** scan `cfiOk fetch D e'` with `e' ∉ D` (no static
+    successor in `D` at all). The same scan gives H-cfi's static part at the entry
+    (`cfiOk_strict`), so one whole-image scan serves both;
+  - by a dynamic step (`jalr`, `ecall`) only from a listed call site — residual **H-call**
+    (`CallHyp`). Each site is checked (`callOk`): a 4-byte `jalr ra, …` whose return address is
+    4-aligned and outside `D`, so after the step `ra` is that address and `sp` is unchanged;
+  - `sp` 16-aligned at the call sites — residual **H-callsp** (`CallSpHyp`). A scan cannot give it:
+    person writes `sp` by `alloca` (`sub sp, sp, a0`), frame-pointer restores (`addi sp, s0, k`)
+    and loads (`ld sp, …`, setjmp/longjmp).
+- the precondition: `freePre` (no facts, capabilities or stack; inputs distinct plain variables)
+  makes `Sig.Pre` hold in every state (`pre_of_free`).
+
+**H-sys** (`sysHyp_of_local`). Split into
+- environment locality `EnvLocal E foot` (explicit environment assumption, §10, independent of
+  the program): for any set `S`, states equal outside `S` whose call footprint misses `S` are
+  answered with states equal outside `S`. `linuxFoot` is the read footprint of the Linux calls
+  person makes, by `a7` (`write`: the buffer; `readlinkat`/`newfstatat`: the path, at most
+  `PATH_MAX`; `prlimit64`: the new limit; `read`, `brk`, `mprotect`, `getrandom`, `exit_group`, …:
+  none); any other call reads the whole memory, so locality says nothing about it. Effects after
+  `exit_group` (robust-list walk, `clear_child_tid`) are not observable and not modelled.
+- the assumption is satisfiable by a kernel that performs writes: `writeEnv` (writes the whole
+  buffer, up to `maxRW`; `read` fails; `exit`/`exit_group` exit; anything else `-ENOSYS`) agrees
+  with `Sys` (`SysEnv.valid`) and is local for `linuxFoot` (`writeEnv_local`).
+- residual **H-sysmiss** (`SysMissHyp`, input contract): the footprint of every reached `ecall`
+  misses `Z` — the program never hands the kernel a pointer into the replaced bytes.
+- checks: no halfword of the region fetches as `ecall` (`noEcall`), and the images fetch the same
+  outside the region.
+
+How far the residuals go down: H-call is already the weakest form of its kind — combined with
+H-dyn it says "a dynamic jump from outside lands in the region only at its entry, and then from
+a listed call site"; any target table `T` disjoint from the region gives a stronger statement.
+H-callsp and H-sysmiss concern register values at specific pcs (sp at the call sites, buffer
+pointers at system calls); deriving them needs data flow along the original's paths to those pcs,
+which again needs control-flow integrity of the whole program (no jump into the middle of
+`li a7, N; ecall` or of a caller's prologue-to-call path).
+
+Test `RelTests/PersonHyps`: `person_entry` (requant's 35 words, its 12 `auipc ra`+`jalr ra`
+call sites, `freePre`, initial pc outside the region; residuals H-call and H-callsp; the strict scan
+as a hypothesis until the whole-image scan is in the kernel) and `person_sys` (residual
+H-sysmiss, environment locality).
