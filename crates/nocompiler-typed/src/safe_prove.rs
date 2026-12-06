@@ -27,8 +27,8 @@
 //! without running Lean. The limits default to `KERNEL_MEM` (4G), `KERNEL_TIMEOUT` (3600 s) and
 //! `KERNEL_LOGDIR`.
 
-use crate::prove::{cflags_for, clang, env_or, lean_dir, link, root, run, typed_command};
-use nocompiler_typed::{
+use crate::toolchain::{cflags_for, clang, env_or, lean_dir, link, root, run, typed_command};
+use crate::{
     lean_runtime::{self, Completion, Limits, Mode},
     prove::{AxiomPolicy, Evidence},
 };
@@ -51,7 +51,7 @@ pub struct Args {
     #[arg(long, requires = "ledger")]
     ledger_from: Option<String>,
     /// Memory limit per Lean job, e.g. 4G (KERNEL_MEM).
-    #[arg(long, value_parser = crate::cli::memory_limit)]
+    #[arg(long, value_parser = crate::toolchain::memory_limit)]
     mem: Option<String>,
     /// Time limit per Lean job in seconds (KERNEL_TIMEOUT).
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=i64::MAX as u64))]
@@ -72,7 +72,7 @@ struct Opts {
 }
 
 fn mem_bytes(s: &str) -> u64 {
-    crate::cli::memory_bytes(s).unwrap_or(4 << 30)
+    crate::toolchain::memory_bytes(s).unwrap_or(4 << 30)
 }
 
 /// A `/proc/meminfo` field in bytes; `None` where there is no such file (macOS, Windows).
@@ -158,8 +158,8 @@ fn module(src: &str, tmp: &Path) -> Result<(String, Vec<String>), String> {
             .unwrap_or_default(),
     );
     let obj = tmp.join(format!("{stem}.o"));
-    let a64 = nocompiler_typed::target::Target::detect(&text)
-        == Some(nocompiler_typed::target::Target::Aarch64);
+    let a64 = crate::target::Target::detect(&text)
+        == Some(crate::target::Target::Aarch64);
     if !run(Command::new(clang())
         .args(cflags_for(&text))
         .arg(src)

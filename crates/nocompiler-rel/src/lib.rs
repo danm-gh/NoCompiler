@@ -9,7 +9,10 @@ pub mod cli;
 pub mod deploy;
 pub mod emu;
 pub mod infer;
-pub mod kernel;
+/// `safe prove` moved to `nocompiler_typed::safe_prove`; this path stays.
+pub mod kernel {
+    pub use nocompiler_typed::safe_prove::*;
+}
 pub mod l4gen;
 pub mod l4multi;
 pub mod linalg;

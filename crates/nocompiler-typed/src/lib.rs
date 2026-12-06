@@ -24,6 +24,7 @@ pub mod point;
 pub mod presburger;
 mod program;
 pub mod prove;
+pub mod safe_prove;
 pub mod sig;
 pub mod syntax;
 pub mod target;

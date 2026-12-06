@@ -29,7 +29,7 @@ use crate::{rules, sigpre};
 
 // Moved to `nocompiler_typed::toolchain` (the toolchain the safe and equivalence drivers share).
 pub(crate) use nocompiler_typed::toolchain::{
-    cflags_for, clang, env_or, lean_dir, link, root, run, set_setting, target_of, typed_command,
+    cflags_for, clang, env_or, lean_dir, link, run, set_setting, target_of, typed_command,
 };
 
 

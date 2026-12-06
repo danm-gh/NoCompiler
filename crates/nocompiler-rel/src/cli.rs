@@ -27,7 +27,7 @@ use serde_json::{Map, Value, json};
 use std::process::ExitCode;
 
 // Moved to `nocompiler_typed::toolchain`.
-pub(crate) use nocompiler_typed::toolchain::{memory_bytes, memory_limit};
+pub(crate) use nocompiler_typed::toolchain::memory_limit;
 
 const BAD_INPUT: u8 = 3;
 
