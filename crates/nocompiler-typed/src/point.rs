@@ -89,7 +89,7 @@ pub(crate) fn slots_after_write<K: Copy + Ord + Add<Output = K>>(
 pub(crate) enum BindingMismatch<'a, K> {
     Overflow,
     Value {
-        key: &'a K,
+        key: K,
         actual: Option<&'a Lin>,
         expected: Lin,
     },
@@ -97,21 +97,27 @@ pub(crate) enum BindingMismatch<'a, K> {
 
 /// Reuse the source point's binding after instantiating the successor's
 /// variables. The ISA supplies the width-dependent equality query.
-pub(crate) fn check_bindings<'a, K: Ord>(
+pub(crate) fn check_bindings<'a, K: Ord + Copy>(
     source: &'a BTreeMap<K, Lin>,
     target: &'a BTreeMap<K, Lin>,
     subst: &BTreeMap<Var, Lin>,
     mut equal: impl FnMut(&Lin, &Lin) -> bool,
 ) -> Result<(), BindingMismatch<'a, K>> {
-    for (key, need) in target {
+    check_values(
+        target.iter().map(|(key, expected)| (*key, source.get(key), expected)),
+        subst, |_, actual, expected| equal(actual, expected)
+    )
+}
+
+pub(crate) fn check_values<'a, K: Copy>(
+    bindings: impl Iterator<Item = (K, Option<&'a Lin>, &'a Lin)>,
+    subst: &BTreeMap<Var, Lin>,
+    mut equal: impl FnMut(K, &Lin, &Lin) -> bool,
+) -> Result<(), BindingMismatch<'a, K>> {
+    for (key, actual, need) in bindings {
         let expected = need.subst_all(subst).ok_or(BindingMismatch::Overflow)?;
-        let actual = source.get(key);
-        if !actual.is_some_and(|actual| equal(actual, &expected)) {
-            return Err(BindingMismatch::Value {
-                key,
-                actual,
-                expected,
-            });
+        if !actual.is_some_and(|actual| equal(key, actual, &expected)) {
+            return Err(BindingMismatch::Value { key, actual, expected });
         }
     }
     Ok(())
@@ -119,8 +125,8 @@ pub(crate) fn check_bindings<'a, K: Ord>(
 
 /// Check instantiated facts in certificate order. Failure retains the exact
 /// query for the ISA's diagnostic; None denotes substitution overflow.
-pub(crate) fn check_facts(
-    facts: &[Formula],
+pub(crate) fn check_facts<'a>(
+    facts: impl IntoIterator<Item = &'a Formula>,
     subst: &BTreeMap<Var, Lin>,
     mut entails: impl FnMut(&Formula) -> bool,
 ) -> Result<(), Option<Formula>> {

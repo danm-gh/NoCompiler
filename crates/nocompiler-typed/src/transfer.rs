@@ -80,9 +80,41 @@ pub(crate) struct Access<'a> {
     pub(crate) width: i128,
 }
 
+/// Keep the profile's guard order and the shape of its arithmetic goals.
+pub(crate) enum AccessProof {
+    BoundsThenGuard,
+    GuardThenBounds,
+}
+
+pub(crate) enum AccessRequirement {
+    Bounds,
+    Guard,
+}
+
 impl Access<'_> {
+    pub(crate) fn covered(
+        &self,
+        (base, len): (&Lin, &Lin),
+        guard: &Formula,
+        policy: AccessProof,
+        mut entails: impl FnMut(AccessRequirement, &Formula) -> bool,
+    ) -> Option<bool> {
+        use AccessRequirement::{Bounds, Guard};
+        match policy {
+            AccessProof::BoundsThenGuard => {
+                let bounds = self.within(base, len)?;
+                Some(entails(Bounds, &bounds)
+                    && (*guard == Formula::True || entails(Guard, guard)))
+            }
+            AccessProof::GuardThenBounds => {
+                let [lo, hi] = self.bounds(base, len);
+                Some(entails(Guard, guard) && entails(Bounds, &lo) && entails(Bounds, &hi))
+            }
+        }
+    }
+
     /// Bounds as a single query, with checked linear arithmetic.
-    pub(crate) fn within(&self, base: &Lin, len: &Lin) -> Option<Formula> {
+    fn within(&self, base: &Lin, len: &Lin) -> Option<Formula> {
         Some(Formula::and(vec![
             Formula::le(base, self.address)?,
             Formula::le(&self.address.add_const(self.width)?, &base.add(len)?)?,
@@ -91,7 +123,7 @@ impl Access<'_> {
 
     /// Bounds as two separate queries, matching Lean's default endpoint
     /// arithmetic for the AArch64 profile.
-    pub(crate) fn bounds(&self, base: &Lin, len: &Lin) -> [Formula; 2] {
+    fn bounds(&self, base: &Lin, len: &Lin) -> [Formula; 2] {
         let end = base.add(len).unwrap_or_default();
         let high = self.address.add_const(self.width).unwrap_or_default();
         [
@@ -176,5 +208,15 @@ pub(crate) fn constant_representative(value: i128, modulus: i128, signed: bool) 
         unsigned - modulus
     } else {
         unsigned
+    }
+}
+
+/// The predicate of a branch and its complement, in taken/fallthrough order.
+pub(crate) fn branch_guards(predicate: Formula, taken_on_true: bool) -> (Formula, Formula) {
+    let complement = Formula::negate(predicate.clone());
+    if taken_on_true {
+        (predicate, complement)
+    } else {
+        (complement, predicate)
     }
 }

@@ -67,3 +67,4 @@ modules. Shared-module counts below cover `point.rs`, `transfer.rs`,
 | Declared-function driver and loan checks | 4,023 | 4,149 | 8,172 | 986 |
 | Affine edge bindings and word representatives | 4,010 | 4,110 | 8,120 | 1,045 |
 | Query dispatch, affine bounds and signature scopes | 3,913 | 4,059 | 7,972 | 1,106 |
+| Edge obligations and guarded memory access | 3,908 | 4,054 | 7,962 | 1,154 |

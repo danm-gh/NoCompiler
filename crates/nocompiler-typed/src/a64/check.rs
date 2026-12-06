@@ -19,7 +19,7 @@ use crate::point::{
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, SInv};
 use crate::target::Target;
-use crate::transfer::{Access, AddSub, Arithmetic, Operand, branch};
+use crate::transfer::{Access, AccessProof, AddSub, Arithmetic, Operand, branch};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The flags as the rules know them: those of `a − b` (`sub`) or `a + b`.
@@ -651,11 +651,7 @@ impl Ck<'_> {
                 let conditions = self.read(s, *rt).map(|e| {
                     // The register at the instruction's width is zero.
                     let z = Formula::Dvd(if *w32 { 1i128 << 32 } else { TWO64 }, e);
-                    let (taken, fall) = if *nz {
-                        (Formula::negate(z.clone()), z)
-                    } else {
-                        (z.clone(), Formula::negate(z))
-                    };
+                    let (taken, fall) = crate::transfer::branch_guards(z, !*nz);
                     (vec![], taken, fall)
                 });
                 Self::conditional(s, j, next, conditions)
@@ -2169,8 +2165,7 @@ impl Ck<'_> {
             CapKind::Bytes {
                 base, len, mode, ..
             } if !write || *mode == crate::syntax::Mode::Rw => {
-                let [lo, hi] = access.bounds(base, len);
-                self.ent(s, &c.guard) && self.ent(s, &lo) && self.ent(s, &hi)
+                access.covered((base, len), &c.guard, AccessProof::GuardThenBounds, |_, goal| self.ent(s, goal)).unwrap_or(false)
             }
             _ => false,
         })
@@ -2302,7 +2297,7 @@ impl Ck<'_> {
                     expected,
                 } => format!(
                     "{} is {}, not {}",
-                    Target::Aarch64.reg_name(Reg(*key)),
+                    Target::Aarch64.reg_name(Reg(key)),
                     self.show(actual),
                     self.show(&expected)
                 ),
@@ -2312,7 +2307,7 @@ impl Ck<'_> {
                     expected,
                 } => format!(
                     "{} has no known value, the type says {}",
-                    Target::Aarch64.reg_name(Reg(*key)),
+                    Target::Aarch64.reg_name(Reg(key)),
                     self.show(&expected)
                 ),
             },

@@ -15,7 +15,7 @@ use crate::point::{
 use crate::presburger::{self, Verdict};
 use crate::sig::{self, CapKind, Scope, Sig};
 use crate::syntax::{FnKind, Mode, SInv, SLin};
-use crate::transfer::{Access, AddSub, Operand, branch};
+use crate::transfer::{Access, AccessProof, AccessRequirement, AddSub, Operand, branch};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -1582,20 +1582,21 @@ impl<'a> FnCheck<'a> {
                 "frame depth differs from the annotated point (S3)",
             );
         }
-        for r in Reg::all().skip(1) {
-            let Some(want) = t.regs[r.0 as usize].subst_all(th) else {
-                return Err(ovf(self.line).into());
-            };
-            let have = e.regs[r.0 as usize].clone();
-            if !self.prove_eq64(e, &have, &want, &format!("{r} at the annotated point")) {
-                let msg = format!(
-                    "{r} is {} here but the annotation at line {} needs {}{}",
-                    self.show(&have),
-                    h.line,
-                    self.show(&want),
-                    self.fail_detail(e)
-                );
-                return self.err(rule, msg);
+        let bindings = Reg::all().skip(1).map(|r| {
+            let i = r.0 as usize;
+            (r, Some(&e.regs[i]), &t.regs[i])
+        });
+        match crate::point::check_values(bindings, th, |r, have, want| {
+            self.prove_eq64(e, have, want, &format!("{r} at the annotated point"))
+        }) {
+            Ok(()) => {}
+            Err(BindingMismatch::Overflow) => return Err(ovf(self.line).into()),
+            Err(BindingMismatch::Value { key, actual, expected }) => {
+                return self.err(rule, format!(
+                    "{key} is {} here but the annotation at line {} needs {}{}",
+                    self.show(actual.expect("RV64 register bindings are dense")),
+                    h.line, self.show(&expected), self.fail_detail(e)
+                ));
             }
         }
         match check_bindings(&e.slots, &t.slots, th, |have, want| {
@@ -1606,7 +1607,7 @@ impl<'a> FnCheck<'a> {
             Err(BindingMismatch::Value { key, .. }) => {
                 if let Some(hix) = back_head {
                     let mut drops = Drops::default();
-                    drops.slots.insert((hix, *key));
+                    drops.slots.insert((hix, key));
                     return Err(Fail::Retry(drops));
                 }
                 return self.err(
@@ -1649,26 +1650,22 @@ impl<'a> FnCheck<'a> {
                 self.check_edge_fields(e, ef, fields, th, rule, back_head, c.id, false)?;
             }
         }
-        for (id, f) in &t.facts {
-            // Skipping by identity is right only if θ does not move the fact: a head's own
-            // constraint is inherited by the back edge but is about this iteration.
-            let mut fv = BTreeSet::new();
-            f.vars(&mut fv);
-            if e.facts.iter().any(|(j, _)| j == id) && !fv.iter().any(|v| th.contains_key(v)) {
-                continue;
-            }
-            let Some(g) = f.map_lin(&mut |x| x.subst_all(th)) else {
-                return Err(ovf(self.line).into());
-            };
-            if !self.prove(e, &g, "annotation constraint") {
-                let msg = format!(
-                    "the constraint {} of the annotation at line {} does not follow here{}",
-                    self.showf(&g),
-                    h.line,
-                    self.fail_detail(e)
-                );
-                return self.err(rule, msg);
-            }
+        // An inherited fact only discharges the target fact if θ leaves it unchanged.
+        let required = t.facts.iter().filter_map(|(id, fact)| {
+            let mut variables = BTreeSet::new();
+            fact.vars(&mut variables);
+            let inherited = e.facts.iter().any(|(j, _)| j == id)
+                && !variables.iter().any(|v| th.contains_key(v));
+            (!inherited).then_some(fact)
+        });
+        if let Err(query) = crate::point::check_facts(required, th, |g| {
+            self.prove(e, g, "annotation constraint")
+        }) {
+            let g = query.ok_or_else(|| ovf(self.line))?;
+            return self.err(rule, format!(
+                "the constraint {} of the annotation at line {} does not follow here{}",
+                self.showf(&g), h.line, self.fail_detail(e)
+            ));
         }
         Ok(())
     }
@@ -1697,7 +1694,7 @@ impl<'a> FnCheck<'a> {
             Err(BindingMismatch::Value { key, .. }) => {
                 if let Some(head) = back_head {
                     let mut drops = Drops::default();
-                    let field = if byte { -1 - *key } else { *key };
+                    let field = if byte { -1 - key } else { key };
                     drops.fields.insert((head, cap_id, field));
                     return Err(Fail::Retry(drops));
                 }
@@ -2283,25 +2280,20 @@ impl<'a> FnCheck<'a> {
                 let (a, b) = (self.reg(&st, rs1), self.reg(&st, rs2));
                 let (taken, not) = match op {
                     BrOp::Beq | BrOp::Bne => {
-                        let d = a.sub(&b).ok_or_else(ovf_)?;
-                        let eq = Formula::Dvd(TWO64, d);
-                        if op == BrOp::Beq {
-                            (eq.clone(), Formula::negate(eq))
+                        let equal = Formula::eq64(&a, &b).ok_or_else(ovf_)?;
+                        crate::transfer::branch_guards(equal, op == BrOp::Beq)
+                    }
+                    BrOp::Bltu | BrOp::Bgeu | BrOp::Blt | BrOp::Bge => {
+                        let signed = matches!(op, BrOp::Blt | BrOp::Bge);
+                        let lhs = self.representative(&mut st, &a, signed)?;
+                        let rhs = self.representative(&mut st, &b, signed)?;
+                        let lt = Formula::lt(&lhs, &rhs).ok_or_else(ovf_)?;
+                        let ge = Formula::le(&rhs, &lhs).ok_or_else(ovf_)?;
+                        if matches!(op, BrOp::Blt | BrOp::Bltu) {
+                            (lt, ge)
                         } else {
-                            (Formula::negate(eq.clone()), eq)
+                            (ge, lt)
                         }
-                    }
-                    BrOp::Bltu | BrOp::Bgeu => {
-                        let (ua, ub) = (self.urep(&mut st, &a)?, self.urep(&mut st, &b)?);
-                        let lt = Formula::lt(&ua, &ub).ok_or_else(ovf_)?;
-                        let ge = Formula::le(&ub, &ua).ok_or_else(ovf_)?;
-                        if op == BrOp::Bltu { (lt, ge) } else { (ge, lt) }
-                    }
-                    BrOp::Blt | BrOp::Bge => {
-                        let (sa, sb) = (self.srep(&mut st, &a)?, self.srep(&mut st, &b)?);
-                        let lt = Formula::lt(&sa, &sb).ok_or_else(ovf_)?;
-                        let ge = Formula::le(&sb, &sa).ok_or_else(ovf_)?;
-                        if op == BrOp::Blt { (lt, ge) } else { (ge, lt) }
                     }
                 };
                 Ok(branch(
@@ -2685,6 +2677,7 @@ impl<'a> FnCheck<'a> {
             CapKind::Bytes { base, .. } => !base.vars().any(|v| av.contains(&v)),
             _ => true,
         });
+        let access = Access { address: a, width: w };
         let mut ro_hit = false;
         for i in order {
             let c = st.caps[i].clone();
@@ -2694,18 +2687,20 @@ impl<'a> FnCheck<'a> {
             else {
                 continue;
             };
-            let access = Access {
-                address: a,
-                width: w,
-            };
-            let inb = access.within(base, len).ok_or_else(ovf_)?;
-            if !self.prove(st, &inb, "access within capability") {
+            let covered = access.covered(
+                (base, len), &c.guard, AccessProof::BoundsThenGuard,
+                |condition, goal| {
+                    let why = match condition {
+                        AccessRequirement::Bounds => "access within capability",
+                        AccessRequirement::Guard => "capability guard",
+                    };
+                    self.prove(st, goal, why)
+                },
+            ).ok_or_else(ovf_)?;
+            if !covered {
                 continue;
             }
             if c.guard != Formula::True {
-                if !self.prove(st, &c.guard, "capability guard") {
-                    continue;
-                }
                 st.caps[i].guard = Formula::True;
             }
             if write && *mode == Mode::Ro {
