@@ -20,7 +20,7 @@ NoCompiler is a typed assembly framework for formally verifying memory safety an
 - **Verifiable compilation target:** Auto-generates typed RV64 assembly from supported Rust and C/C++ functions.
 - **Binary analysis toolkit**: Supports binary analysis through disassembly, decompilation, and structural analysis.
 
-**Architecture Support**
+**Architecture Support** ([matrix](docs/specification/support-matrix.md))
 
 | Feature | RISC-V (RV64) | AArch64 | Thumb-2 (ARMv7E-M, experimental) |
 |---|:---:|:---:|:---:|
@@ -29,9 +29,6 @@ NoCompiler is a typed assembly framework for formally verifying memory safety an
 | Functional equivalence verification | ✅ | ✅ | ✅ (partial: finished runs) |
 | Compilation from C/C++ | ✅ | — | — |
 | Compilation from Rust | ✅ | — | — |
-| Per-feature support, with tests | [matrix](docs/specification/support-matrix.md) | [matrix](docs/specification/support-matrix.md#aarch64) | [matrix](docs/specification/support-matrix.md#thumb-2-armv7e-m-experimental) |
-
-✅ means both a fast Rust checker (`check`: *checker-accepted*, trusts the Rust implementation) and a Lean proof against the machine model (`prove`: *kernel-checked*, trusts the Lean kernel and the model). Results are about the bytes of the linked ELF image: compilers and assemblers are not trusted, and loading the ELF into memory is a stated assumption except for whole-program replacement, which proves it. Thumb-2 has no source compilation and no FPU ([docs/isa/armv7em.md](docs/isa/armv7em.md)).
 
 Below is an example of a typed RV64 function (grammar: [docs/specification/typed-assembly.md](docs/specification/typed-assembly.md)):
 
