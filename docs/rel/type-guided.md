@@ -306,7 +306,7 @@ loop is in `nc_pair_dot`). The call becomes a *call cut*:
 **Level 2: different callees (`f_L ≠ f_R`), already proved equivalent.** These are the same as
 level 1, with the equivalence theorem of `(f_L, f_R)` in place of determinism. The equivalence
 must be relative to the inputs (precondition) that the call cut establishes. This is A's
-`R_in ⇒ R_out` contracts (replacement, §9 of replacement.md).
+`R_in ⇒ R_out` contracts (replacement, §9 of replacement-notes.md).
 
 ConvPerChannel: only the candidate calls `nc_pair_dot`, and the original's inner loop is inline.
 So it is level 0 (the callee's loop is in `DR`, and Lean `loopCands` sees it) plus the loop
