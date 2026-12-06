@@ -13,6 +13,23 @@ private def nopRun := (Lower.lower (.nop 2)).map fun ops =>
 
 example : nopRun = some (some (0x1002#32, 0#8)) := by decide +kernel
 
+private def moveFlags (i : Instr) (s : State) :=
+  (Lower.lower i).map fun ops =>
+    (MOp.run Lower.sem ops (Lower.view s)).1.toOption.map
+      fun (m : MState 32 Lower.Reg Lower.Aux) =>
+        (m.reg (some Reg4.r0), m.flags.n, m.flags.z, m.flags.c)
+
+private def setNegative := Instr.movImm Reg4.r0 0x80000000#32 true true (some true) 2
+
+example : moveFlags setNegative { entry with itState := 0 } =
+    some (some (0x80000000#32, true, false, true)) := by decide +kernel
+
+example : moveFlags setNegative { entry with flagZ := true } =
+    some (some (0x80000000#32, false, true, false)) := by decide +kernel
+
+example : moveFlags (.mvnImm Reg4.r0 0xffffffff#32 true (some true)) { entry with itState := 0 } =
+    some (some (0#32, false, true, true)) := by decide +kernel
+
 /-- On the layout already checked by `instrOk`, the lowered NOP has the previous edge verdict. -/
 theorem nop_verdict (f : Fn) (k width : Nat) (S : Ty)
     (hw : f.offOf (k + 1) = f.offOf k + width) :
@@ -88,6 +105,28 @@ private def signedLiteral :=
     (out.toOption.map (fun (m : MState 32 Lower.Reg Lower.Aux) => m.reg (some Reg4.r0)), trace)
 
 example : signedLiteral = some (some 0xffffff80#32, [.rd 0x1004#32 1]) := by decide +kernel
+
+private def literalImage : Code := ⟨0x1000#32, #[0x4800#16, 0x4770#16]⟩
+
+private def literalFn (extent : Int) : Fn :=
+  let regs : List (Reg4 × NoCompiler.Typed.Var) :=
+    [(14, 0), (4, 1), (5, 2), (6, 3), (7, 4), (8, 5), (9, 6), (10, 7), (11, 8), (13, 9)]
+  let start : Ty := { regs := regs.map fun (r, x) => (r, .var x) }
+  let sig : NoCompiler.Typed.Sig :=
+    { params := []
+      inRegs := []
+      borrow := [⟨⟨.tt, .bytes ⟨.lit 0x1004, .lit extent, .ro, false, []⟩⟩, []⟩] }
+  { sig := sig
+    entry := literalImage.base
+    offsets := [0, 2, 4]
+    regVar := regs
+    fresh := 10
+    types := [(0, start), (1, start)] }
+
+example : (literalFn 4).check .base literalImage = true := by decide +kernel
+
+-- Semantic negative: the load would read beyond the capability.
+example : (literalFn 3).check .base literalImage = false := by decide +kernel
 
 example : run (.strd Reg4.r0 Reg4.r1 Reg4.r2 (.off 4)) { entry with itState := 0 } =
     some (some 0x1004#32, [.wr 4#32 4, .wr 8#32 4]) := by decide +kernel

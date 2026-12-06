@@ -1,4 +1,4 @@
-import NoCompiler.Armv7em.Sound.Step
+import NoCompiler.Armv7em.Sound.Transfer
 import NoCompiler.Core.Driver
 
 /-!
@@ -2260,35 +2260,36 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
         (fun _ _ => rfl) (by rw [hS2.2.2.2]; exact hstep)
   | ldrLit wid signed rt imm wd =>
     unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hrt : rt = Reg4.pc
-    · simp [hrt] at hstep
-    have hrtB : (rt == Reg4.pc) = false := beq_false_of_ne hrt
-    simp only [hrtB, Bool.false_eq_true, ↓reduceIte] at hstep
+    simp only [Option.any_eq_true] at hstep
+    obtain ⟨S', hload, hedge⟩ := hstep
+    have hshape := hload
+    rw [Fn.loadTransfer_literal] at hshape
+    split at hshape
+    · cases hshape
+    rename_i hbad
+    have hrt : rt ≠ Reg4.pc := fun heq => hbad (.inl heq)
+    split at hshape
+    · cases hshape
+    have hshape := Option.some.inj hshape
+    subst S'
+    obtain ⟨halign, hread, ι', hhold, hlow⟩ :=
+      Lower.literalTransfer_sound sf he hpre h hpc wid signed imm hload
     let ea := alignDown4 (f.pcOf k + 4#32) + BitVec.ofInt 32 imm
-    cases hcap : f.capCovers S (.lit (Int.ofNat ea.toNat)) wid.bytes wid.bytes false with
-    | false => dsimp only [ea] at hcap; rw [hcap] at hstep; cases hstep
-    | true =>
-      have hcap' := hcap; dsimp only [ea] at hcap'
-      simp only [hcap', Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hstep
-      have hwPos : 1 ≤ wid.bytes := by cases wid <;> decide
-      obtain ⟨halign, _, hcanRd⟩ := capCovers_sound sf he hpre h (hasInt32_lit ι ea) hwPos hwPos hcap
-      have hok : InstrOk prof ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) (.ldrLit wid signed rt imm wd) s := by
-        unfold InstrOk; rw [hAccessExec, hpc]; exact hcanRd
-      let v := loadMemVal s.mem ea wid signed
-      have hvLt : v.toNat < (if signed then 2 ^ 32 else 2 ^ (8 * wid.bytes)) := by
-        cases signed
-        · exact loadMemVal_unsigned_lt s.mem ea wid
-        · exact v.isLt
-      have hex' : exec prof (.ldrLit wid signed rt imm wd) s =
-          some (((s.setReg rt v).setPc (s.pc + BitVec.ofNat 32 (Instr.ldrLit wid signed rt imm wd).width)).advanceIT) := by
-        rw [hExec] <;> simp [hpc, ea, v, halign, hrtB]
-      obtain ⟨h1, hlow1⟩ := h.writeFresh_sound sf hrt (Nat.le_refl _) hvLt
-      exact finish_step_reach sf he hpre hk hd hi hok hpc hw hex'
-        (Ty.writeFresh_noPc hnoPc hrt)
-        (by have hm : (s.setReg rt v).itState = s.itState := by simp [State.setReg, hrt]
-            unfold State.inITBlock; rw [hm]; exact hitWf) h1
-        (by unfold State.inITBlock; simp [State.setReg, Fn.writeFresh, Ty.addFacts, Ty.setReg, hrt]; simpa [State.inITBlock] using hitEq)
-        (fun x hx => hlow1 x (Nat.lt_of_lt_of_le hx (Nat.le_max_left ..))) hstep
+    let v := loadMemVal s.mem ea wid signed
+    have hok : InstrOk prof ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) (.ldrLit wid signed rt imm wd) s := by
+      unfold InstrOk; rw [hAccessExec, hpc]; exact hread
+    have hex' : exec prof (.ldrLit wid signed rt imm wd) s =
+        some (((s.setReg rt v).setPc (s.pc + BitVec.ofNat 32 (Instr.ldrLit wid signed rt imm wd).width)).advanceIT) := by
+      rw [hExec] <;> simp [hpc, ea, v, halign, hrt]
+    exact finish_step_reach sf he hpre hk hd hi hok hpc hw hex'
+      (Ty.writeFresh_noPc hnoPc hrt)
+      (by have hm : (s.setReg rt v).itState = s.itState := by simp [State.setReg, hrt]
+          unfold State.inITBlock at hitWf ⊢; rw [hm]; exact hitWf)
+      hhold
+      (by unfold State.inITBlock
+          simp [State.setReg, Fn.writeFresh, Ty.addFacts, Ty.setReg, hrt]
+          simpa [State.inITBlock] using hitEq)
+      hlow hedge
   | ldrd rt rt2 rn mode =>
     unfold Fn.stepBody at hstep; dsimp only at hstep
     by_cases hbad : rt = Reg4.pc ∨ rt2 = Reg4.pc ∨ rt = rt2

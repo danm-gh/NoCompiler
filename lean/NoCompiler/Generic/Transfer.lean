@@ -98,6 +98,15 @@ theorem cond_sound {w : Nat} {R A : Type} {s : MState w R A}
 
 end Known
 
+/-- A zero-extending read is bounded by the bytes it reads. A signed read is
+    bounded by the destination width. -/
+theorem loadVal_bound {w : Nat} (m : BitVec w → Byte) (a : BitVec w) (acc : Access) :
+    (loadVal m acc a).toNat < (if acc.signed then 2 ^ w else 2 ^ (8 * acc.bytes)) := by
+  cases h : acc.signed
+  · simp [loadVal, h, Nat.pow_mul]
+    exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) (readLE_lt m a acc.bytes)
+  · simpa [h] using (loadVal m acc a).isLt
+
 /-- The abstract domain supplies primitive transfers and branch refinements. -/
 structure Transfer (w : Nat) (R X S : Type) where
   step : S → MOp w R X → Option S

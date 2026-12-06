@@ -1,5 +1,6 @@
 import NoCompiler.Armv7em.Sem
 import NoCompiler.Armv7em.BranchTransfer
+import NoCompiler.Generic.Affine
 import NoCompiler.Typed.CheckBase
 import NoCompiler.Core.Rank
 
@@ -72,6 +73,20 @@ def maxVar (S : Ty) : Nat :=
       (max (flagsMaxVar S.flags)
         (S.slots4.foldr (fun p m => max p.2.maxVar m) 0)))
 end Ty
+
+namespace Lower
+
+/-- Physical registers with a symbolic type. The pipeline PC is supplied separately. -/
+def typedReg (S : Ty) : Reg → Option IExpr
+  | some r => if r = Reg4.pc then none else S.reg r
+  | none => none
+
+def affine (S : Ty) (pc : Addr32) (e : Shared.VExp 32 Reg) : Option IExpr :=
+  match Generic.Known.eval (fun _ => none) pc (fun _ => none) e with
+  | some x => some (.lit (Int.ofNat x.toNat))
+  | none => Generic.Affine.eval (fun x => .lit x.toInt) (typedReg S) (.lit (Int.ofNat pc.toNat)) e
+
+end Lower
 
 /-- Check `a ≡ b (mod 2^32)`. -/
 def eqMod32 (a b : IExpr) : Constr := .dvd (2 ^ 32) (a.sub b)
@@ -377,6 +392,13 @@ def storeUpdate (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (value : Opti
       else S.killSlots c (c + Int.ofNat width)
     | none => S.clearSlots
 
+/-- The typed store primitive consumes one access, then updates slot facts for that access. -/
+def storeTransfer (f : Fn) (S : Ty) (pc : Addr32) (acc : Shared.Access)
+    (addr value : Shared.VExp 32 Lower.Reg) : Option Ty := do
+  let ea ← Lower.affine S pc addr
+  if !f.memAccessOk S ea acc.bytes acc.align true then none
+  else some (f.storeUpdate S ea acc.bytes acc.align (Lower.affine S pc value))
+
 /-! ## Condition facts from `Flags32` -/
 
 /-- Exact arithmetic fact implied when `cond` holds (or fails) on `Flags32`.
@@ -523,6 +545,25 @@ def evalShiftExpr (e : IExpr) (sh : ShiftType) (amt : Nat) : Option IExpr :=
   match sh with
   | .lsl => if amt < 32 then some (e.smul (Int.ofNat (2 ^ amt))) else some (.lit 0)
   | _ => if amt == 0 then some e else none
+
+/-- A capability-covered load introduces a fresh symbolic value with its width bound. -/
+def loadTransfer (f : Fn) (S : Ty) (pc : Addr32) (dest : Reg4) (acc : Shared.Access)
+    (addr : Shared.VExp 32 Lower.Reg) : Option Ty := do
+  let ea ← Lower.affine S pc addr
+  if dest = Reg4.pc ∨ dest = Reg4.sp then none
+  else if !f.capCovers S ea acc.bytes acc.align false then none
+  else
+    let bound := if acc.signed then 2 ^ 32 else 2 ^ (8 * acc.bytes)
+    some (Fn.writeFresh S dest (max f.fresh (S.maxVar + 1)) bound)
+
+theorem loadTransfer_literal (f : Fn) (S : Ty) (pc : Addr32) (dest : Reg4)
+    (acc : Shared.Access) (imm : Int) :
+    f.loadTransfer S pc dest acc (Lower.literalAddress imm) =
+      if dest = Reg4.pc ∨ dest = Reg4.sp then none
+      else if !f.capCovers S (.lit (Int.ofNat
+        ((alignDown4 (pc + 4#32) + BitVec.ofInt 32 imm).toNat))) acc.bytes acc.align false then none
+      else some (Fn.writeFresh S dest (max f.fresh (S.maxVar + 1))
+        (if acc.signed then 2 ^ 32 else 2 ^ (8 * acc.bytes))) := rfl
 
 /-- Check that executing `i` (assumed NOT skipped by IT) from state `S` at index `k` satisfies all
     memory permissions, profile constraints, and target edge / return obligations. -/
@@ -768,13 +809,7 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
             | none => S1
           goNext S2
   | .ldrLit w signed rt imm _ =>
-    if rt == Reg4.pc then false
-    else
-      let ea := IExpr.lit (Int.ofNat (alignDown4 (f.pcOf k + 4#32) + BitVec.ofInt 32 imm).toNat)
-      if !f.capCovers S ea w.bytes w.bytes false then false
-      else
-        let bound := if signed then 2 ^ 32 else 2 ^ (8 * w.bytes)
-        goNext (writeFresh S rt x0 bound)
+    (f.loadTransfer S (f.pcOf k) rt ⟨w.bytes, w.bytes, signed⟩ (Lower.literalAddress imm)).any goNext
   | .ldrd rt rt2 rn mode =>
     if rt == Reg4.pc || rt2 == Reg4.pc || rt == rt2 then false
     else

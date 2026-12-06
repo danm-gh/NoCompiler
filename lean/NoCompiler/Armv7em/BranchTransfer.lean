@@ -101,6 +101,7 @@ theorem sound (P : Perm32) (s : State) (entryIT : BitVec 8) (hit : s.itState = e
       exact ⟨image s q, [], by simp [MOp.step, test_sound s q hb], rfl, by simp⟩
     case «opaque» x ds srcs =>
       cases x
+      case itActive => simp [transfer, step] at hc
       case advanceIT =>
         cases ds <;> cases srcs <;> simp [transfer, step] at hc
         subst q'

@@ -14,6 +14,7 @@ abbrev Reg := Option Reg4
 inductive Opaque where
   | advanceIT
   | itDecision (branch : Bool)
+  | itActive
 
 /-- Store the register file verbatim. Pipeline reads of PC can use the separate pc field. -/
 def view (s : State) : MState 32 Reg Aux :=
@@ -42,6 +43,8 @@ def sem : OpSem 32 Reg Opaque Aux where
         else if branch && mask != 8 then 2
         else if condHolds cond flags.n flags.z flags.c flags.v then 0 else 1
       ([decision], flags, aux)
+    | .itActive =>
+      ([if aux.1.toNat &&& 0xF = 0 then 0 else 1], flags, aux)
 
 abbrev Op := MOp 32 Reg Opaque
 
@@ -63,6 +66,21 @@ private def branch (imm : Int) (width : Nat) : List Op :=
 private def readReg (r : Reg4) : VExp 32 Reg :=
   if r = Reg4.pc then .bin .add .pc (.lit 4#32) else .reg (some r)
 
+private def moveImmediate (rd : Reg4) (value : Word32) (setFlags suppress : Bool)
+    (carry : Option Bool) (width : Nat) : List Op :=
+  let cin := match carry with
+    | none => CExp.flag .c
+    | some b => if b then .tt else .not .tt
+  let flags : Op := .setFlags (.nzc (.lit value) cin)
+  let flagOps :=
+    if !setFlags then []
+    else if !suppress then [flags]
+    else [.opaque .itActive [none] [],
+      .ite (.eq (.reg none) (.lit 0#32)) [flags] []]
+  withIT false width
+    ([.guard (if rd = Reg4.pc then .not .tt else .tt), .setReg (some rd) (.lit value)] ++
+      flagOps ++ fallthrough width)
+
 private def adr (rd : Reg4) (imm : Int) (width : Nat) : List Op :=
   let base := VExp.bin .and (readReg Reg4.pc) (.lit 0xfffffffc#32)
   let value := VExp.bin .add base (.lit (BitVec.ofInt 32 imm))
@@ -70,7 +88,7 @@ private def adr (rd : Reg4) (imm : Int) (width : Nat) : List Op :=
     (.guard (if rd = Reg4.pc then .not .tt else .tt) ::
       .setReg (some rd) value :: fallthrough width)
 
-private def literalAddress (imm : Int) : VExp 32 Reg :=
+def literalAddress (imm : Int) : VExp 32 Reg :=
   .bin .add (.bin .and (readReg Reg4.pc) (.lit 0xfffffffc#32)) (.lit (BitVec.ofInt 32 imm))
 
 private def loadLiteral (size : MemWidth) (signed : Bool) (rt : Reg4) (imm : Int)
@@ -136,6 +154,8 @@ private def loadDual (rt rt2 rn : Reg4) (mode : DualMode) : List Op :=
 def lower : Instr → Option (List Op)
   | .nop width => some (fallthrough width)
   | .b imm width => some (branch imm width)
+  | .movImm rd value sf sup carry width => some (moveImmediate rd value sf sup carry width)
+  | .mvnImm rd value sf carry => some (moveImmediate rd (~~~value) sf false carry 4)
   | .adr rd imm width => some (adr rd imm width)
   | .ldrLit size signed rt imm width =>
     if rt = Reg4.pc ∨ rt = Reg4.sp then none else some (loadLiteral size signed rt imm width)
@@ -187,6 +207,47 @@ private theorem branch_ok (prof : Profile) (P : Perm32) (imm : Int) (width : Nat
   simp [InstrOk, access, Instr.feature, Profile.allowsFeature, Instr.isBranch, hi, hl, hc] <;>
   simp [exec, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, hi, hl] at hex
 
+private def moveResult (rd : Reg4) (value : Word32) (setFlags suppress : Bool)
+    (carry : Option Bool) (width : Nat) (s : State) : Option State :=
+  let next := s.pc + BitVec.ofNat 32 width
+  if s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV then
+    some ((s.setPc next).advanceIT)
+  else if rd = Reg4.pc then none
+  else
+    let moved := s.setReg rd value
+    let flagged := if setFlags && !(suppress && s.inITBlock) then
+      moved.setNZC value.msb (value == 0#32) (carry.getD s.flagC)
+      else moved
+    some ((flagged.setPc next).advanceIT)
+
+private theorem moveImmediate_run (rd : Reg4) (value : Word32) (sf sup : Bool)
+    (carry : Option Bool) (width : Nat) (s : State) :
+    MOp.run sem (moveImmediate rd value sf sup carry width) (view s) =
+      ((moveResult rd value sf sup carry width s).elim .fault (fun s' => .ok (view s')), []) := by
+  by_cases hzero : s.itState.toNat &&& 15 = 0 <;>
+  by_cases hcond : condHolds (BitVec.ofNat 4 (s.itState.toNat >>> 4))
+    s.flagN s.flagZ s.flagC s.flagV = true <;>
+  by_cases hrd : rd = Reg4.pc <;>
+  cases sf <;> cases sup <;> cases carry <;>
+  simp [moveImmediate, moveResult, withIT, fallthrough, MOp.run_cons, MOp.exec1, MOp.step,
+    VExp.eval, CExp.eval, Shared.FlagExp.eval, Shared.Flags.get, BinOp.eval, seqR, MState.setReg,
+    MState.setRegs, sem, view, State.currentCond, State.inITBlock, State.setNZC, State.setReg,
+    State.setPc, State.advanceIT, hzero, hcond, hrd] <;>
+  try (funext r; cases r <;> simp)
+  all_goals split <;> simp_all [CExp.eval] <;> funext r <;> cases r <;> simp
+
+private theorem movImm_exec (prof : Profile) (rd : Reg4) (value : Word32) (sf sup : Bool)
+    (carry : Option Bool) (width : Nat) (s : State) :
+    exec prof (.movImm rd value sf sup carry width) s = moveResult rd value sf sup carry width s := by
+  simp [exec, moveResult, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch,
+    spWriteGuard, Instr.width]
+
+private theorem mvnImm_exec (prof : Profile) (rd : Reg4) (value : Word32) (sf : Bool)
+    (carry : Option Bool) (s : State) :
+    exec prof (.mvnImm rd value sf carry) s = moveResult rd (~~~value) sf false carry 4 s := by
+  simp [exec, moveResult, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch,
+    spWriteGuard, Instr.width]
+
 private theorem adr_run (prof : Profile) (rd : Reg4) (imm : Int) (width : Nat) (s : State) :
     MOp.run sem (adr rd imm width) (view s) =
       ((exec prof (.adr rd imm width) s).elim .fault (fun s' => .ok (view s')), []) := by
@@ -205,7 +266,7 @@ private theorem adr_ok (prof : Profile) (P : Perm32) (rd : Reg4) (imm : Int)
     (width : Nat) (s : State) : InstrOk prof P (.adr rd imm width) s := by
   simp [InstrOk, access, Instr.feature, Profile.allowsFeature, Instr.isBranch]
 
-private theorem loadVal_eq (size : MemWidth) (signed : Bool) (m : Addr32 → Byte) (a : Addr32) :
+theorem loadVal_eq (size : MemWidth) (signed : Bool) (m : Addr32 → Byte) (a : Addr32) :
     loadVal m ⟨size.bytes, size.bytes, signed⟩ a = loadMemVal m a size signed := by
   cases size <;> cases signed <;> simp [loadVal, MemWidth.bytes, loadMemVal, read8, read16, read32]
 
@@ -382,6 +443,12 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
   cases i <;> simp [lower] at hl
   case nop width => subst ops; rw [nop_run, nop_exec]; rfl
   case b imm width => subst ops; rw [branch_run prof]
+  case movImm rd value sf sup carry width =>
+    subst ops
+    rw [moveImmediate_run, movImm_exec]
+  case mvnImm rd value sf carry =>
+    subst ops
+    rw [moveImmediate_run, mvnImm_exec]
   case adr rd imm width => subst ops; rw [adr_run prof]
   case ldrLit size signed rt imm width =>
     obtain ⟨⟨hpc, hsp⟩, rfl⟩ := hl
@@ -423,6 +490,14 @@ def isa (prof : Profile) : IsaLowering 32 where
         intro he
         exact hnf (by rw [he]; rfl)
       simp [branch_ok prof P imm width s hex]
+    case movImm rd value sf sup carry width =>
+      subst ops
+      rw [moveImmediate_run]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case mvnImm rd value sf carry =>
+      subst ops
+      rw [moveImmediate_run]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
     case adr rd imm width =>
       subst ops
       rw [adr_run prof]
