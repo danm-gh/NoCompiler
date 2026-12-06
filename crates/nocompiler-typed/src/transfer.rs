@@ -118,3 +118,16 @@ pub(crate) fn equal_modulo(
 ) -> bool {
     a == b || a.sub(b).is_some_and(|d| entails(&Formula::Dvd(modulus, d)))
 }
+
+/// Validity supplies the lower bounds and end bound of a held byte range.
+pub(crate) fn byte_range_facts(base: &Lin, len: &Lin, end_bound: Formula) -> Vec<Formula> {
+    vec![
+        Formula::Ge(base.clone()),
+        Formula::Ge(len.clone()),
+        end_bound,
+    ]
+}
+
+pub(crate) fn guarded_fact(guard: &Formula, fact: Formula) -> Formula {
+    Formula::or(vec![Formula::negate(guard.clone()), fact])
+}

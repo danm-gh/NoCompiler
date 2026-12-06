@@ -657,11 +657,11 @@ impl<'a> FnCheck<'a> {
         else {
             return None;
         };
-        let mut v = vec![
-            Formula::Ge(base.clone()),
-            Formula::Ge(len.clone()),
+        let mut v = crate::transfer::byte_range_facts(
+            base,
+            len,
             Formula::le(&base.add(len)?, &Lin::konst(TWO64))?,
-        ];
+        );
         for k in fields.keys() {
             v.push(Formula::le(&Lin::konst(k + 8), len)?);
             v.push(Formula::Dvd(8, base.add_const(*k)?));
@@ -670,7 +670,7 @@ impl<'a> FnCheck<'a> {
         Some(if c.guard == Formula::True {
             body
         } else {
-            Formula::or(vec![Formula::negate(c.guard.clone()), body])
+            crate::transfer::guarded_fact(&c.guard, body)
         })
     }
 
@@ -690,7 +690,7 @@ impl<'a> FnCheck<'a> {
             _ => {}
         }
         let hyps = self.hyps(st);
-        let hyps = relevant_hyps(hyps, goal);
+        let hyps = presburger::relevant_hyps(hyps, goal);
         self.nqueries += 1;
         let t0 = std::time::Instant::now();
         // reachability pruning only sharpens: a small budget suffices
@@ -1121,8 +1121,9 @@ impl<'a> FnCheck<'a> {
         }
         let s0 = Lin::var(self.sigma0);
         self.add_fact(&mut st, Formula::in_u64(&s0).unwrap());
-        self.add_fact(&mut st, Formula::Dvd(16, s0.clone()));
-        self.add_fact(&mut st, Formula::le(&Lin::konst(me.stack), &s0).unwrap());
+        for fact in crate::program::stack_entry_facts(&s0, me.stack) {
+            self.add_fact(&mut st, fact);
+        }
         for b in &me.borrow {
             let c = self.new_cap(b.guard.clone(), b.kind.clone());
             self.borrow_ids.push(c.id);
@@ -1135,14 +1136,8 @@ impl<'a> FnCheck<'a> {
         // every data symbol's address is its linked address (S6): in range and aligned
         for (name, v) in self.ck.sym_vars.clone() {
             let (size, align) = self.ck.sym_info[&name];
-            let l = Lin::var(v);
-            self.add_fact(&mut st, Formula::Ge(l.clone()));
-            self.add_fact(
-                &mut st,
-                Formula::le(&l.add_const(size).unwrap(), &Lin::konst(TWO64)).unwrap(),
-            );
-            if align > 1 {
-                self.add_fact(&mut st, Formula::Dvd(align, l.clone()));
+            for fact in crate::program::data_address_facts(&Lin::var(v), size, align) {
+                self.add_fact(&mut st, fact);
             }
         }
         for sd in self.ck.statics.clone() {
@@ -4065,40 +4060,4 @@ fn comp_operands(i: &Instr) -> Option<(Reg, Reg, Reg)> {
         Instr::ROp { rd, rs1, rs2, .. } | Instr::RWOp { rd, rs1, rs2, .. } => (*rd, *rs1, *rs2),
         _ => return None,
     })
-}
-
-/// The hypotheses connected to the goal through shared variables (the rest cannot matter
-/// for a satisfiable Ψ; dropping hypotheses is sound). A goal without variables keeps all.
-fn relevant_hyps(hyps: Vec<Formula>, goal: &Formula) -> Vec<Formula> {
-    let mut vs = BTreeSet::new();
-    goal.vars(&mut vs);
-    if vs.is_empty() {
-        return hyps;
-    }
-    let hv: Vec<BTreeSet<Var>> = hyps
-        .iter()
-        .map(|h| {
-            let mut s = BTreeSet::new();
-            h.vars(&mut s);
-            s
-        })
-        .collect();
-    let mut keep = vec![false; hyps.len()];
-    loop {
-        let mut grew = false;
-        for (i, s) in hv.iter().enumerate() {
-            if !keep[i] && (s.is_empty() || s.iter().any(|v| vs.contains(v))) {
-                keep[i] = true;
-                vs.extend(s.iter().copied());
-                grew = true;
-            }
-        }
-        if !grew {
-            break;
-        }
-    }
-    hyps.into_iter()
-        .zip(keep)
-        .filter_map(|(h, k)| k.then_some(h))
-        .collect()
 }

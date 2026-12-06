@@ -439,13 +439,10 @@ impl Ck<'_> {
         let mut h = s.facts.clone();
         for c in self.held(s) {
             if let CapKind::Bytes { base, len, .. } = &c.kind {
-                let body = Formula::and(vec![
-                    Formula::Ge(base.clone()),
-                    Formula::Ge(len.clone()),
-                    Formula::le(&base.add(len).unwrap_or_default(), &Lin::konst(TWO64))
-                        .unwrap_or(Formula::False),
-                ]);
-                h.push(Formula::or(vec![Formula::negate(c.guard.clone()), body]));
+                let bound = Formula::le(&base.add(len).unwrap_or_default(), &Lin::konst(TWO64))
+                    .unwrap_or(Formula::False);
+                let facts = crate::transfer::byte_range_facts(base, len, bound);
+                h.push(crate::transfer::guarded_fact(&c.guard, Formula::and(facts)));
             }
         }
         h
@@ -3609,9 +3606,8 @@ fn check_body(
     init.facts.push(Formula::Ge(spv.clone()));
     init.facts
         .push(Formula::lt(&spv, &Lin::konst(TWO64)).unwrap());
-    init.facts.push(Formula::Dvd(16, spv.clone()));
     init.facts
-        .push(Formula::le(&Lin::konst(sig.stack), &spv).unwrap());
+        .extend(crate::program::stack_entry_facts(&spv, sig.stack));
     // the tokens and heap units: own capabilities from the entry (the Lean `ownInit`)
     init.caps = sig
         .borrow
@@ -4074,13 +4070,7 @@ fn statics_for(
         if seen.insert(at.sym.clone()) {
             st.sym_var.insert(at.sym.clone(), v);
             let size = d.bytes.len() as i128;
-            let mut fs = vec![
-                Formula::Ge(l.clone()),
-                Formula::le(&l.add_const(size).unwrap(), &Lin::konst(TWO64)).unwrap(),
-            ];
-            if d.align > 1 {
-                fs.push(Formula::Dvd(d.align as i128, l.clone()));
-            }
+            let mut fs = crate::program::data_address_facts(&l, size, d.align as i128);
             if let Some(a) = sym_addr.and_then(|m| m.get(&at.sym)) {
                 fs.push(Formula::eq(&l, &Lin::konst(*a as i128)).unwrap());
             }

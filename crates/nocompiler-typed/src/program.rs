@@ -1,8 +1,9 @@
 //! Signature preparation for both typed program checkers.
 
 use crate::diagnostic::{CheckError, Rule};
+use crate::formula::Formula;
 use crate::isa::Reg;
-use crate::lin::{Lin, Names, Var};
+use crate::lin::{Lin, Names, TWO64, Var};
 use crate::sig::{self, Scope, Sig};
 use crate::syntax::SSig;
 use crate::target::Target;
@@ -68,4 +69,22 @@ pub(crate) fn check_arguments<E>(
         check(*reg, &expected)?;
     }
     Ok(())
+}
+
+pub(crate) fn data_address_facts(address: &Lin, size: i128, align: i128) -> Vec<Formula> {
+    let mut facts = vec![
+        Formula::Ge(address.clone()),
+        Formula::le(&address.add_const(size).unwrap(), &Lin::konst(TWO64)).unwrap(),
+    ];
+    if align > 1 {
+        facts.push(Formula::Dvd(align, address.clone()));
+    }
+    facts
+}
+
+pub(crate) fn stack_entry_facts(sp: &Lin, budget: i128) -> [Formula; 2] {
+    [
+        Formula::Dvd(16, sp.clone()),
+        Formula::le(&Lin::konst(budget), sp).unwrap(),
+    ]
 }

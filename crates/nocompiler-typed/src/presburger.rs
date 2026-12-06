@@ -972,3 +972,39 @@ mod tests {
         }
     }
 }
+
+/// The hypotheses connected to the goal through shared variables (the rest cannot matter
+/// for a satisfiable Ψ; dropping hypotheses is sound). A goal without variables keeps all.
+pub(crate) fn relevant_hyps(hyps: Vec<Formula>, goal: &Formula) -> Vec<Formula> {
+    let mut vs = BTreeSet::new();
+    goal.vars(&mut vs);
+    if vs.is_empty() {
+        return hyps;
+    }
+    let hv: Vec<BTreeSet<Var>> = hyps
+        .iter()
+        .map(|h| {
+            let mut s = BTreeSet::new();
+            h.vars(&mut s);
+            s
+        })
+        .collect();
+    let mut keep = vec![false; hyps.len()];
+    loop {
+        let mut grew = false;
+        for (i, s) in hv.iter().enumerate() {
+            if !keep[i] && (s.is_empty() || s.iter().any(|v| vs.contains(v))) {
+                keep[i] = true;
+                vs.extend(s.iter().copied());
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    hyps.into_iter()
+        .zip(keep)
+        .filter_map(|(h, k)| k.then_some(h))
+        .collect()
+}
