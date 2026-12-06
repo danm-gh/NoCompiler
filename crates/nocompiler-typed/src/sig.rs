@@ -7,7 +7,7 @@ use crate::lin::{Lin, Names, TWO64, Var};
 use crate::syntax::{
     FnKind, Mode, RangeKind, SCap, SCapKind, SField, SFormula, SLin, SRegTy, SSig,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CapKind {
@@ -24,6 +24,55 @@ pub enum CapKind {
     Token(String),
 }
 
+/// The variables a capability mentions (the Lean `capVars`).
+pub(crate) fn cap_vars(guard: &Formula, kind: &CapKind) -> BTreeSet<Var> {
+    let mut s = BTreeSet::new();
+    guard.vars(&mut s);
+    if let CapKind::Bytes {
+        base,
+        len,
+        fields,
+        u8s,
+        ..
+    } = kind
+    {
+        s.extend(base.vars().chain(len.vars()));
+        for e in fields.values().chain(u8s.values()) {
+            s.extend(e.vars());
+        }
+    }
+    s
+}
+
+impl CapKind {
+    pub(crate) fn subst(&self, th: &BTreeMap<Var, Lin>) -> Option<Self> {
+        Some(match self {
+            CapKind::Token(t) => CapKind::Token(t.clone()),
+            CapKind::Bytes {
+                base,
+                len,
+                mode,
+                heap,
+                fields,
+                u8s,
+            } => CapKind::Bytes {
+                base: base.subst_all(th)?,
+                len: len.subst_all(th)?,
+                mode: *mode,
+                heap: *heap,
+                fields: fields
+                    .iter()
+                    .map(|(k, e)| Some((*k, e.subst_all(th)?)))
+                    .collect::<Option<_>>()?,
+                u8s: u8s
+                    .iter()
+                    .map(|(k, e)| Some((*k, e.subst_all(th)?)))
+                    .collect::<Option<_>>()?,
+            },
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SigCap {
     pub guard: Formula,
@@ -33,6 +82,15 @@ pub struct SigCap {
 }
 
 impl SigCap {
+    /// Instantiate a capability transferred to the caller.
+    pub(crate) fn instantiate_output(&self, subst: &BTreeMap<Var, Lin>) -> Option<Self> {
+        Some(Self {
+            guard: self.guard.map_lin(&mut |e| e.subst_all(subst))?,
+            kind: self.kind.subst(subst)?,
+            out_fields: None,
+        })
+    }
+
     pub fn exit_fields(&self) -> BTreeMap<i128, Lin> {
         match (&self.out_fields, &self.kind) {
             (Some(f), _) => f.clone(),
@@ -74,6 +132,9 @@ pub struct Sig {
 }
 
 impl Sig {
+    pub(crate) fn entry_caps(&self) -> impl Iterator<Item = &SigCap> {
+        self.borrow.iter().chain(&self.take)
+    }
     /// The exit condition is `false`: no return meets it, so the callee never returns.
     /// This is the exported `post`'s being `.ff`, the Lean rule's test.
     pub fn no_return(&self) -> bool {
@@ -124,15 +185,45 @@ pub fn formula(f: &SFormula, scope: &Scope) -> Result<Formula, String> {
     })
 }
 
+pub(crate) fn bind_point_variables(
+    variables: &[String],
+    scope: &mut Scope,
+    names: &mut Names,
+) -> Vec<Var> {
+    variables
+        .iter()
+        .map(|name| {
+            let variable = names.fresh(name);
+            scope.insert(name.clone(), variable);
+            variable
+        })
+        .collect()
+}
+
+/// Resolve a point annotation in its program scope.
+pub(crate) fn point_constraints(
+    annotation: &crate::syntax::SInv,
+    scope: &Scope,
+) -> Result<(Vec<Formula>, Option<Lin>), String> {
+    let facts = annotation
+        .wher
+        .iter()
+        .map(|f| formula(f, scope))
+        .collect::<Result<_, _>>()?;
+    let measure = annotation
+        .decreases
+        .as_ref()
+        .map(|e| lin(e, scope))
+        .transpose()?;
+    Ok((facts, measure))
+}
+
 pub fn range_fact(k: RangeKind, e: &Lin) -> Formula {
     let (lo, hi) = match k {
         RangeKind::U64 => (0, TWO64),
         RangeKind::I64 => (-(TWO64 / 2), TWO64 / 2),
     };
-    Formula::and(vec![
-        Formula::le(&Lin::konst(lo), e).unwrap(),
-        Formula::lt(e, &Lin::konst(hi)).unwrap(),
-    ])
+    Formula::and(Formula::bounds(e, lo, hi).unwrap().into())
 }
 
 fn fields(fs: &[SField], scope: &Scope) -> Result<BTreeMap<i128, Lin>, String> {

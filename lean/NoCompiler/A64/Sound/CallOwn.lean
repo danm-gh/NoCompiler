@@ -326,16 +326,9 @@ theorem Cap.fp_tokF {c : Cap} {ι : Val} {F F' : TokFp}
   | bytes b => simp
   | token t => simp [h t hk]
 
-theorem foldr_max_le {l : List Nat} {a : Nat} (h : a ∈ l) : a ≤ l.foldr max 0 := by
-  induction l with
-  | nil => cases h
-  | cons b l ih =>
-    rcases List.mem_cons.1 h with rfl | h
-    · exact Nat.le_max_left _ _
-    · exact Nat.le_trans (ih h) (Nat.le_max_right _ _)
-
 theorem own_lt_nextId {f : Fn} {S : Ty} {d : HCap} (hd : d ∈ S.own) : d.id < f.nextId S := by
-  have := foldr_max_le (List.mem_map.2 ⟨d, hd, rfl⟩ : d.id ∈ S.own.map (·.id))
+  have := Typed.foldr_max_le id _ _ (List.mem_map.2 ⟨d, hd, rfl⟩ : d.id ∈ S.own.map (·.id))
+  change d.id ≤ (S.own.map (·.id)).foldr max 0 at this
   unfold Fn.nextId; omega
 
 theorem caps_lt_nextId {f : Fn} {S : Ty} {d : HCap} (hd : d ∈ f.caps) : d.id < f.nextId S := by

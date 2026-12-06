@@ -1,6 +1,5 @@
 import NoCompiler.Armv7em.Sound.Main
 import NoCompiler.Armv7em.Rel.Main
-import NoCompiler.Armv7em.Rel.TypedView
 import NoCompiler.Armv7em.CallProof
 import NoCompiler.A64.Rel.Main
 import NoCompiler.Rel.Main

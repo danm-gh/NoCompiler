@@ -38,7 +38,7 @@ theorem Prog.check_sound {c : Code} {T : TokEnv} : ∀ (fs : List Fn) (E : Env),
     ∀ e ∈ Prog.env E fs, Meets c e.2.2 e.1 T e.2.1
   | [], _, hE, _ => hE
   | f :: fs, E, hE, h => by
-    simp only [Prog.check, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp only [Prog.check, Generic.Typed.checkProgram, Bool.and_eq_true, Bool.not_eq_true'] at h
     obtain ⟨⟨⟨hc, hnp⟩, hcalls⟩, hrest⟩ := h
     refine Prog.check_sound fs _ ?_ hrest
     intro e he
@@ -56,13 +56,8 @@ theorem Prog.check_sound {c : Code} {T : TokEnv} : ∀ (fs : List Fn) (E : Env),
       rw [hl] at hq
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hq
       obtain ⟨⟨rfl, hap⟩, hal⟩ := hq
-      refine ⟨hal, Dg, hE _ (lookup_mem hl), ?_, fun j hj => Fn.apart_sound hap hj⟩
-      intro x hx
-      unfold Shared.Dom.mem at hx ⊢
-      obtain ⟨r, hr, hrx⟩ := List.any_eq_true.1 hx
-      refine List.any_eq_true.2 ⟨r, ?_, hrx⟩
-      refine List.mem_cons_of_mem _ (List.mem_flatMap.2 ⟨p, hp, ?_⟩)
-      rw [hl]; exact hr
+      exact ⟨hal, Dg, hE _ (lookup_mem hl), Generic.Typed.callee_sub_program (extent := (f.entry, 4 * f.size)) (lookup := fun pc => E.lookup pc) hp hl,
+        fun j hj => Fn.apart_sound hap hj⟩
     · exact hE e he
 
 /-- Theorem D for a program with no external functions. -/

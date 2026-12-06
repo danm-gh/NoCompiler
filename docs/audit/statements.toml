@@ -460,3 +460,32 @@ name = "hpre"
 category = "input-contract"
 source = "main's typed signature precondition, as in replace_main"
 type = "(RelTests.ReplaceMain.Left.fn_main.sig.spec T).pre a (NoCompiler.Deployment.LinuxRV64.initial RelTests.L4Main.elfL inL chL)"
+
+[[theorem]]
+name = "NoCompiler.Deployment.ThumbBootPrefix.Fixture.replacement_observations"
+module = "RelTests.ThumbBootPrefix"
+about = "Cold-reset firmware replacement: linked ELF32 images with the same Flash/SRAM board profile and seed observe the same return PC, r0 and initialized data"
+
+[[theorem.hypothesis]]
+name = "runL"
+category = "input-contract"
+source = "the original hardware execution from the modeled reset state; its existence is proved by complete_hardware"
+type = "NoCompiler.Armv7em.HwRun NoCompiler.Armv7em.Profile.base NoCompiler.Deployment.ThumbBootPrefix.Fixture.completeBody (NoCompiler.Deployment.ThumbBootPrefix.Fixture.completeBoot Bool.false) left"
+
+[[theorem.hypothesis]]
+name = "runR"
+category = "input-contract"
+source = "the candidate hardware execution from the modeled reset state; its existence is proved by complete_hardware"
+type = "NoCompiler.Armv7em.HwRun NoCompiler.Armv7em.Profile.base NoCompiler.Deployment.ThumbBootPrefix.Fixture.completeBody (NoCompiler.Deployment.ThumbBootPrefix.Fixture.completeBoot Bool.true) right"
+
+[[theorem.hypothesis]]
+name = "exitL"
+category = "input-contract"
+source = "the original outcome is outside the checked domain"
+type = "¬NoCompiler.Armv7em.InD NoCompiler.Deployment.ThumbBootPrefix.Fixture.completeBody left"
+
+[[theorem.hypothesis]]
+name = "exitR"
+category = "input-contract"
+source = "the candidate outcome is outside the checked domain"
+type = "¬NoCompiler.Armv7em.InD NoCompiler.Deployment.ThumbBootPrefix.Fixture.completeBody right"

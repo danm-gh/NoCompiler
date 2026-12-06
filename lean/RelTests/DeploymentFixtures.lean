@@ -1,19 +1,8 @@
-import Lean
+import RelTests.DeploymentElf
 import NoCompiler.Deployment.LinuxRV64
 import NoCompiler.Deployment.LinuxA64
 
-open Lean Elab Term
 set_option maxRecDepth 32000
-
--- Read the linked fixture during elaboration. The proof kernel subsequently
--- checks its embedded raw bytes and does not trust the filesystem reader.
-elab "deployment_elf " file:str : term => do
-  let path := System.FilePath.mk (← getFileName)
-  let fixtures := (path.parent.getD ".") / "deployment-fixtures"
-  let bytes ← IO.FS.readBinFile (fixtures / file.getString)
-  let literals : Array (TSyntax `term) := bytes.data.map fun b =>
-    ⟨Syntax.mkNumLit (toString b.toNat)⟩
-  elabTerm (← `(ByteArray.mk #[$[$literals],*])) none
 
 namespace NoCompiler.Deployment.Fixtures
 
