@@ -78,7 +78,8 @@ that no checked-in instance witnesses. Not covered today:
   is input contract, as H-safe and H-term are; deriving it from the typed check is future work.
   `RelTests.PersonL4Full.person_l4_full` / `person_prefix_full` wire in every discharge (strict
   scan, J's H-entry/H-sys checks, sp-based H-miss); what remains is input contract (H-safe, H-term,
-  H-dyn, H-call, H-callsp, H-sp, H-miss-rest, H-sysmiss) and the environment assumption
+  H-dyn, H-call, H-callsp, H-sp, H-miss-rest = the original never reads requant's code as data,
+  H-sysmiss) and the environment assumption
   `EnvLocal E linuxFoot` (replacement.md §17).
   Every instruction person executes now decodes in RV64Mixed (decode-ext), so H-safe is no longer
   refuted by a decode gap (replacement.md §13).

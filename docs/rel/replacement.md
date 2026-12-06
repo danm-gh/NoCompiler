@@ -633,7 +633,7 @@ Not required for the first L3, since person terminates.
 | Hypothesis | Category |
 |---|---|
 | entry relation, input, layout choice and its legality, region preconditions | public input |
-| properties of an untyped original: H-safe (`FaultFreeS`), H-term (`TermS`), H-cfi, H-miss, H-sys | input contract (asserted by the user; a typed original derives H-safe and H-term instead, §14) |
+| properties of an untyped original: H-safe (`FaultFreeS`), H-term (`TermS`), H-cfi, H-miss (H-miss-rest: the original never reads the replaced code as data), H-sys | input contract (asserted by the user; a typed original derives H-safe and H-term instead, §14) |
 | H-dyn (`DynHyp`, §15): the original never enters the replaced region partway, after an indirect jump or a system call | input contract (user decision 2026-12-06; deriving it from the typed check for a typed original is future work, as option (b) for H-safe) |
 | `∀ E`, environment model, equal-layout coupling | explicit environment assumption |
 | region theorems, the candidate's totality and safety, indirect targets, silence, `SameOutside`, code binding, code immutability | derived from certificates; never a hypothesis of a public theorem |
@@ -877,7 +877,9 @@ Person, `RelTests/PersonCfi`:
 **H-miss.** `missHypM_of_sp` splits it by the load's base register:
 - **H-sp** (`SpHypM`): at reached states outside the region, `sp ≥ zhi + 2048` and
   `sp + 2055 < 2^64`. The stack stays above the code, so every `sp`-based load misses the zone.
-- **H-miss-rest** (`MissRestM`): loads with another base miss the zone.
+- **H-miss-rest** (`MissRestM`): loads with another base miss the zone. **Input contract**
+  (user decision, 2026-12-06): the original program never reads the replaced function's code as
+  data. No discharge is planned for auipc-based loads.
 
 Only loads read memory (`evs_rd`). In person, sp-based loads are 8,560 of the 23,888 static loads.
 ## 16. H-entry and H-sys from checks (Rel/ReplaceMixedEntry, Rel/ReplaceMixedSys)
@@ -951,7 +953,7 @@ The remaining hypotheses, by category (§10):
 | H-dyn (`DynHyp`) | input contract |
 | H-call, H-callsp (`CallHyp`, `CallSpHyp`: requant is entered dynamically only from its 12 call sites, with `sp` 16-aligned) | input contract |
 | H-sp (`SpHypM`: `sp` at least 2048 above requant's code) | input contract |
-| H-miss-rest (`MissRestM`: loads with a base other than `sp` miss requant's 140 bytes) | input contract |
+| H-miss-rest (`MissRestM`: the original never reads requant's code as data, through a base other than `sp`) | input contract |
 | H-sysmiss (`SysMissHyp`: no reached system call's kernel read footprint meets the 140 bytes) | input contract |
 | `EnvLocal E linuxFoot` | explicit environment assumption |
 

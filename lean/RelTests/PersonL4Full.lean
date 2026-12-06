@@ -6,7 +6,8 @@ import RelTests.PersonHyps
 (docs/rel/replacement.md §13–16). What remains is stated in the theorem, by category (§10):
 - input contract (properties of the original that the user asserts): H-safe, H-term, H-dyn
   (`DynHyp`), H-call and H-callsp (`CallHyp`, `CallSpHyp`: requant is entered dynamically only from
-  its 12 call sites, with `sp` 16-aligned), H-sp (`SpHypM`), H-miss-rest (`MissRestM`) and
+  its 12 call sites, with `sp` 16-aligned), H-sp (`SpHypM`), H-miss-rest (`MissRestM`: **the original never reads requant's code as
+  data** through a base other than `sp`) and
   H-sysmiss (`SysMissHyp`);
 - explicit environment assumption: `EnvLocal E linuxFoot`.
 H-cfi comes from the strict image scan (`PersonCfi.scan_strict`) and H-dyn, H-entry from J's
@@ -31,6 +32,7 @@ theorem person_l4_full (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64
       PersonHyps.callSites)
     (hcallsp : CallSpHyp E imgL fullDom (initM elfL inL chL fp) PersonHyps.callSites)
     (hsp : SpHypM E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) 0x8dc80)
+    -- input contract: the original never reads requant's code as data (`sp`-based loads: `hsp`)
     (hrest : MissRestM E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) Z)
     (hsysmiss : SysMissHyp E imgL fullDom (initM elfL inL chL fp) linuxFoot Z) :
     Loaded imgL (initM elfL inL chL fp) ∧ Loaded imgR (initM elfR inR chR fp) ∧

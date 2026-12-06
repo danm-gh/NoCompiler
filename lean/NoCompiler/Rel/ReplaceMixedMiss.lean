@@ -76,8 +76,9 @@ def SpHypM (D : Dom) (zhi : Nat) : Prop :=
   ∀ l, ReachedM E imgL P s0 l → inP P l → ¬ D.mem l.integer.pc →
     zhi + 2048 ≤ (l.integer.reg Reg.sp).toNat ∧ (l.integer.reg Reg.sp).toNat + 2055 < 2 ^ 64
 
-/-- **H-miss-rest**: at a reached running state outside the region `D`, a load whose base is not
-    `sp` misses `Z`. -/
+/-- **H-miss-rest** (input contract): at a reached running state outside the region `D`, a load
+    whose base is not `sp` misses `Z`. For a replacement, `Z` is the replaced code: **the original
+    program never reads the replaced function's code as data.** -/
 def MissRestM (D : Dom) (Z : Word → Prop) : Prop :=
   ∀ l, ReachedM E imgL P s0 l → inP P l → ¬ D.mem l.integer.pc → ∀ raw op,
     imgL.fetch l.integer.pc = some raw → decodeFetched raw = some op →
