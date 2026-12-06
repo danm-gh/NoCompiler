@@ -65,6 +65,24 @@ example : shiftTerm 32 .ashr 0x80000000 128 = some 0xffffffff := by decide +kern
 example : shiftTerm 32 .ashr 0x80000000 1 = some 0xc0000000 := by decide +kernel
 example : shiftTerm 8 .ashr 0x80 4 = some 0xf8 := by decide +kernel
 
+example : evalWord (.bin .udiv (.lit 255) (.lit 2) : VExp 8 Unit) = some 127 :=
+  by decide +kernel
+
+example : evalWord (.bin .udiv (.lit 255) (.lit 0) : VExp 8 Unit) = some 0 :=
+  by decide +kernel
+
+example : evalWord (.bin .sdiv (.lit 0xffffffff) (.lit 2) : VExp 32 Unit) = some 0 :=
+  by decide +kernel
+
+example : evalWord (.bin .sdiv (.lit 0x80000000) (.lit 0xffffffff) : VExp 32 Unit) =
+    some 0x80000000 := by decide +kernel
+
+example : evalWord (.bin .sdiv (.lit 0xffffffffffffffec) (.lit 3) : VExp 64 Unit) =
+    some 0xfffffffffffffffa := by decide +kernel
+
+example : evalWord (.bin .sdiv (.lit 14) (.lit 0) : VExp 64 Unit) = some 0 :=
+  by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.wordUsing_sound
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound

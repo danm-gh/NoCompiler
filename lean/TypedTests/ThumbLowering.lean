@@ -30,6 +30,75 @@ example : moveFlags (.movt Reg4.r0 0x1234) lowHalf =
 
 example : moveFlags (.movt Reg4.sp 0x1234) lowHalf = some none := by decide +kernel
 
+example : moveFlags (.extend false false Reg4.r0 Reg4.r0 8 4) lowHalf =
+    some (some (0x56#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.extend true true Reg4.r0 Reg4.r0 8 4) lowHalf =
+    some (some (0xffffcd56#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.extend true true Reg4.r0 Reg4.r0 8 4) entry =
+    some (some (0#32, false, false, false)) := by decide +kernel
+
+example : NoCompiler.Generic.wordBound (.zext 8 (.reg Reg4.r0) : VExp 32 Reg4) = 256 := rfl
+
+example : NoCompiler.Generic.wordBound (.zext 40 (.reg Reg4.r0) : VExp 32 Reg4) = 2 ^ 32 := rfl
+
+example : moveFlags (.rev .rev Reg4.r0 Reg4.r0 2) lowHalf =
+    some (some (0x7856cdab#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.rev .rev16 Reg4.r0 Reg4.r0 2) lowHalf =
+    some (some (0xcdab7856#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.rev .revsh Reg4.r0 Reg4.r0 2) { lowHalf with regs := fun _ => 0xabcdf688 } =
+    some (some (0xffff88f6#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.rev .rbit Reg4.r0 Reg4.r0 4) { lowHalf with regs := fun _ => 1 } =
+    some (some (0x80000000#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.padd16 false false Reg4.r0 Reg4.r0 Reg4.r0)
+    { lowHalf with itState := entry.itState } =
+    some (some (0xabcd5678#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.padd16 true false Reg4.r0 Reg4.r0 Reg4.r0) lowHalf =
+    some (some (0x579aacf0#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.clz Reg4.r0 Reg4.r0) { entry with itState := 0 } =
+    some (some (32#32, false, false, false)) := by decide +kernel
+
+example : moveFlags (.clz Reg4.r0 Reg4.r0) { lowHalf with regs := fun _ => 1 } =
+    some (some (31#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.clz Reg4.r0 Reg4.r0) lowHalf =
+    some (some (0#32, false, false, true)) := by decide +kernel
+
+private def halfAccumulate (acc : Word32) (q : Bool) :=
+  let s := { lowHalf with
+    flagQ := q
+    regs := fun r => if r = Reg4.r0 then acc else if r = Reg4.r1 then 2 else 3 }
+  (Lower.lower (.smlaxy Reg4.r0 Reg4.r1 Reg4.r2 Reg4.r0 false false)).map fun ops =>
+    (MOp.run Lower.sem ops (Lower.view s)).1.toOption.map fun t => (t.reg (some Reg4.r0), t.flags.q)
+
+example : halfAccumulate 4 false = some (some (10#32, false)) := by decide +kernel
+example : halfAccumulate 4 true = some (some (10#32, true)) := by decide +kernel
+example : halfAccumulate 0x7fffffff false = some (some (0x80000005#32, true)) := by decide +kernel
+
+private def dualOverflow : Option (Option (Word32 × Bool)) :=
+  let s := { lowHalf with regs := fun _ => 0x80008000 }
+  (Lower.lower (.smuad Reg4.r0 Reg4.r0 Reg4.r0 false)).map fun ops =>
+    (MOp.run Lower.sem ops (Lower.view s)).1.toOption.map fun t => (t.reg (some Reg4.r0), t.flags.q)
+
+example : dualOverflow = some (some (0x80000000#32, true)) := by decide +kernel
+
+private def saturateResult (signed : Bool) (bits : Nat) (word : Word32) :=
+  let s := { lowHalf with regs := fun _ => word }
+  (Lower.lower (.sat signed Reg4.r0 Reg4.r0 bits .lsl 0)).map fun ops =>
+    (MOp.run Lower.sem ops (Lower.view s)).1.toOption.map fun t => (t.reg (some Reg4.r0), t.flags.q)
+
+example : saturateResult true 8 0x7fffffff = some (some (127#32, true)) := by decide +kernel
+example : saturateResult true 8 0xffffff00 = some (some (0xffffff80#32, true)) := by decide +kernel
+example : saturateResult false 3 0xffffffff = some (some (0#32, true)) := by decide +kernel
+example : saturateResult false 3 7 = some (some (7#32, false)) := by decide +kernel
+
 example : moveFlags (.cmpImm Reg4.r0 0xabcd5678 2) lowHalf =
     some (some (0xabcd5678#32, false, true, true)) := by decide +kernel
 
@@ -301,6 +370,13 @@ private def literalFn (extent : Int) : Fn :=
     regVar := regs
     fresh := 10
     types := [(0, start), (1, start)] }
+
+private def clzImage : Code := ⟨0x1000#32, #[0xfab0#16, 0xf080#16, 0x4770#16]⟩
+
+example : clzImage.instr clzImage.base = some (.clz Reg4.r0 Reg4.r0) := by decide +kernel
+
+example : ({ literalFn 0 with offsets := [0, 4, 6] } : Fn).instrOk .base clzImage 0 =
+    true := by decide +kernel
 
 example :
     ((literalFn 4).assignTransfer { regs := [] } 0x1002 Reg4.r0 (Lower.literalAddress 8)).bind

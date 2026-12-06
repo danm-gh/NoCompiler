@@ -1,6 +1,7 @@
 import NoCompiler.Armv7em.Lower
 import NoCompiler.Generic.Rel
 import NoCompiler.Generic.Rel.Expr
+import NoCompiler.Generic.Rel.Memory
 import NoCompiler.Rel.Gen.Check
 
 /-!
@@ -273,11 +274,7 @@ def stepExec (ld : LdOp → Tm → Tm → Tm) (p : Word) (inIT : Bool)
       let σ1 := wr32Raw σ rd v
       let σ2 := if effFlags sf sup then nzcFlags32 σ1 v (shiftCarryT amt) else σ1
       finish σ2
-  | .adr rd imm _ =>
-    if rd == Reg4.pc then .dead
-    else
-      let res := alignDown4 (p.truncate 32 + 4#32) + BitVec.ofInt 32 imm
-      finish (wr32Raw σ rd (lit32 res))
+  | .adr rd _ _ => if rd == Reg4.pc then .dead else .stuck
   | .addImm rd rn imm sf sup _ =>
     if rd == Reg4.pc then .dead
     else
@@ -326,21 +323,6 @@ def stepExec (ld : LdOp → Tm → Tm → Tm) (p : Word) (inIT : Bool)
       let σ1 := wr32 σ rd (nf (.rop .sub a b))
       let σ2 := if sf then subFlags32 σ1 a b else σ1
       finish σ2
-  | .cmpImm rn imm _ =>
-    finish (subFlags32 σ (rd32 p σ rn) (lit32 imm))
-  | .cmnImm rn imm =>
-    finish (addFlags32 σ (rd32 p σ rn) (lit32 imm))
-  | .cmpReg rn rm sh amt _ =>
-    finish (subFlags32 σ (rd32 p σ rn) (shiftValT (rd32 p σ rm) sh amt))
-  | .cmnReg rn rm sh amt _ =>
-    finish (addFlags32 σ (rd32 p σ rn) (shiftValT (rd32 p σ rm) sh amt))
-  | .tstImm rn imm c? =>
-    let res := zx32T (nf (.rop .and (rd32 p σ rn) (lit32 imm)))
-    finish (nzcFlags32 σ res (c?.map Tm.blit))
-  | .tstReg rn rm sh amt _ =>
-    let sv := shiftValT (rd32 p σ rm) sh amt
-    let res := zx32T (nf (.rop .and (rd32 p σ rn) sv))
-    finish (nzcFlags32 σ res (shiftCarryT amt))
   | .logImm op rd rn imm sf c? =>
     if rd == Reg4.pc then .dead
     else
@@ -472,28 +454,9 @@ def stepExec (ld : LdOp → Tm → Tm → Tm) (p : Word) (inIT : Bool)
     let tgt := (p.truncate 32 + 4#32) + BitVec.ofInt 32 imm
     if tgt.getLsbD 0 then .dead
     else .next (setIT { σ with pc := some (tgt.zeroExtend 64) } nextIT)
-  | .bCond cond imm _ =>
-    if inIT then .dead
-    else
-      match condT σ cond with
-      | none => .stuck
-      | some cnd =>
-        let tgt := (p.truncate 32 + 4#32) + BitVec.ofInt 32 imm
-        if tgt.getLsbD 0 then .stuck
-        else .fork cnd (setIT { σ with pc := some (tgt.zeroExtend 64) } nextIT)
-          (setIT { σ with pc := some nextPc } nextIT)
-  | .cbz nz rn imm =>
-    let isZero := nfBr .beq (zx32T (rd32 p σ rn)) (.lit 0)
-    let taken := if nz then nfNot isZero else isZero
-    let tgt := (p.truncate 32 + 4#32) + BitVec.ofNat 32 imm
-    if tgt.getLsbD 0 then .stuck
-    else .fork taken (setIT { σ with pc := some (tgt.zeroExtend 64) } nextIT)
-      (setIT { σ with pc := some nextPc } nextIT)
   | .bx rm => bxRes σ nextIT (rd32 p σ rm)
   | .it firstCond mask =>
-    if firstCond == 0xF#4 || mask == 0#4 then .dead
-    else .next (setIT { σ with pc := some nextPc } (firstCond ++ mask))
-  | .nop _ => finish σ
+    if firstCond == 0xF#4 || mask == 0#4 then .dead else .stuck
   | .fpUnsupported _ | .sysUnsupported _ _ => .dead
   | _ => .stuck
 
@@ -508,32 +471,216 @@ def itIllegalT (i : Instr) (it : BitVec 8) : Bool :=
   | .bCond .. => inIT
   | _ => inIT && i.isBranch && !lastInIT
 
+def flowReg (σ : Side) (scratch : Option Tm) : Lower.Reg → Option Tm
+  | none => scratch
+  | some r => if r.val < 15 then some (σ.regs r.val) else none
+
+def flowFlag (σ : Side) : Shared.FlagBit → Option Tm
+  | .n => flagT σ slotN
+  | .z => flagT σ slotZ
+  | .c => flagT σ slotC
+  | .v => flagT σ slotV
+  | .q => none
+
+def flowWord (σ : Side) (scratch : Option Tm) (e : Shared.VExp 32 Lower.Reg) : Option Tm :=
+  Generic.Rel.wordUsing (flowReg σ scratch) (σ.pc.map Tm.lit) (flowFlag σ) e
+
+/-- A word load already fills the Thumb destination, so the wide term can stay unsigned. -/
+def loadAccess32 (acc : Shared.Access) : Shared.Access :=
+  { acc with signed := acc.signed && acc.bytes != 4 }
+
+/-- These accesses have natural alignment, so their byte spans fit in 32-bit addresses. -/
+def smallAligned (acc : Shared.Access) : Bool :=
+  (acc.align == acc.bytes) && [1, 2, 4].contains acc.bytes
+
+def accessAligned (σ : Side) (scratch : Option Tm) (known : List Tm)
+    (acc : Shared.Access) (ea : Shared.VExp 32 Lower.Reg) : Bool :=
+  smallAligned acc ||
+    (acc.bytes == 4 && (flowWord σ scratch ea).any fun a => known.any fun b =>
+      Generic.Rel.alignedOffset 4 b a)
+
+def guardAlignment (σ : Side) (scratch : Option Tm) : Shared.CExp 32 Lower.Reg → Option Tm
+  | .eq (.bin .and address (.lit mask)) (.lit zero) =>
+    if mask = 3#32 ∧ zero = 0#32 then flowWord σ scratch address else none
+  | _ => none
+
+/-- Recognize the 32-bit entry link with its Thumb bit cleared. -/
+def flowJump (σ : Side) : Tm → Option Side
+  | .lit target => some { σ with pc := some ((target.truncate 32).zeroExtend 64) }
+  | .rop .and (.var 14) (.lit mask) =>
+    if mask = 0xFFFFFFFE#64 then some { σ with pc := none } else none
+  | _ => none
+
+def flowCarry (σ : Side) (scratch : Option Tm) : Shared.CExp 32 Lower.Reg → Option Tm
+  | .flag .c => none
+  | c => some ((Generic.Rel.condition (flowReg σ scratch) (σ.pc.map Tm.lit) (flowFlag σ) c).getD unk)
+
+def flowLoad (ld : LdOp → Tm → Tm → Tm) (σ : Side) (scratch : Option Tm)
+    (known : List Tm) (acc : Shared.Access) (ea : Shared.VExp 32 Lower.Reg) : Option Tm :=
+  if accessAligned σ scratch known acc ea then do
+    let a ← flowWord σ scratch ea
+    let value ← Generic.Rel.loadTerm ld (loadAccess32 acc) σ.mem (Generic.Rel.low 32 a)
+    pure (if (loadAccess32 acc).signed then zx32T value else value)
+  else none
+
 /-- Interpret the PC and ITSTATE effects shared by Thumb fallthrough paths. -/
-def flowStep (σ : Side) : Lower.Op → Option Side
-  | .setPc e =>
-    match Generic.Rel.word (fun _ => none) (σ.pc.map Tm.lit) e with
-    | some (.lit target) => some { σ with pc := some ((target.truncate 32).zeroExtend 64) }
-    | _ => none
+def flowStep (ld : LdOp → Tm → Tm → Tm) (σ : Side) (scratch : Option Tm) (known : List Tm) :
+    Lower.Op → Option Side
+  | .setPc e => (flowWord σ scratch e).bind (flowJump σ)
+  | .setReg (some r) e =>
+    if r = Reg4.pc then none
+    else (flowWord σ scratch e).map fun t => wr32Raw σ r (Generic.Rel.low 32 t)
+  | .load (some d) acc ea =>
+    if d = Reg4.pc then none
+    else (flowLoad ld σ scratch known acc ea).map (wr32Raw σ d)
+  | .store acc ea e =>
+    if accessAligned σ scratch known acc ea then do
+      let a ← flowWord σ scratch ea
+      let value ← flowWord σ scratch e
+      pure { σ with mem :=
+        Generic.Rel.storeTerm acc σ.mem (Generic.Rel.low 32 a) (Generic.Rel.low 32 value) }
+    else none
   | .guard c =>
-    match Generic.Rel.condition (fun _ => none) (σ.pc.map Tm.lit) (fun _ => none) c with
-    | some (.blit true) => some σ
-    | _ => none
+    match Generic.Rel.condition (flowReg σ scratch) (σ.pc.map Tm.lit) (flowFlag σ) c with
+    | none | some (.blit false) => none
+    | some _ => some σ
+  | .setFlags (.nzc e carry) =>
+    (flowWord σ scratch e).map fun t => nzcFlags32 σ t (flowCarry σ scratch carry)
+  | .setFlags (.awc x y (.not .tt)) =>
+    (flowWord σ scratch x).bind fun a => (flowWord σ scratch y).map fun b => addFlags32 σ a b
+  | .setFlags (.awc x y .tt) =>
+    (flowWord σ scratch x).bind fun a => (flowWord σ scratch (.not y)).map fun b => subFlags32 σ a b
+  -- Without destinations a data operation can only update the untracked Q flag.
+  | .opaque (.data _) [] _ => some σ
+  | .opaque (.setIT bits) [] [] => some (setIT σ bits)
   | .opaque .advanceIT [] [] =>
     let it := itOf σ
     some (setIT σ (if (it.toNat &&& 0xF) != 0 then State.itAdvance it else it))
   | _ => none
 
-def symbolicFlow : Generic.Rel.Symbolic 32 Lower.Reg Lower.Opaque Tm Side where
-  step := flowStep
-  cond _ _ := none
+def flowCond (σ : Side) (scratch : Option Tm) (c : Shared.CExp 32 Lower.Reg) :
+    Option (Generic.Rel.Cond Tm) :=
+  (Generic.Rel.condition (flowReg σ scratch) (σ.pc.map Tm.lit) (flowFlag σ) c).map fun
+    | .blit b => .known b
+    | t => .term t
+
+/-- The scratch word is local to one lowered instruction and discarded before Gen sees the state. -/
+structure FlowState where
+  side : Side
+  scratch : Option Tm := none
+  aligned : List Tm := []
+
+def flowITDecision (σ : Side) (branch : Bool) : Option Tm :=
+  let it := itOf σ
+  let mask := it.toNat &&& 0xF
+  if mask = 0 then some (.lit 0)
+  else if branch && mask != 8 then some (.lit 2)
+  else (condT σ (BitVec.ofNat 4 (it.toNat >>> 4))).map fun t => .b2w (nfNot t)
+
+def recordAlignment (q : FlowState) : Lower.Op → Option Tm
+  | .guard c => guardAlignment q.side q.scratch c
+  | .load _ acc ea | .store acc ea _ =>
+    if acc.align = 4 then flowWord q.side q.scratch ea else none
+  | _ => none
+
+def scratchStep (ld : LdOp → Tm → Tm → Tm) (q : FlowState) : Lower.Op → Option FlowState
+  | .setReg none e => (flowWord q.side q.scratch e).map fun t =>
+      { q with scratch := some t }
+  | .load none acc ea =>
+    (flowLoad ld q.side q.scratch q.aligned acc ea).map fun t =>
+      { q with scratch := some t, aligned := (recordAlignment q (.load none acc ea)).toList ++ q.aligned }
+  | .opaque .itActive [none] [] =>
+    some { q with scratch := some (.lit (if (itOf q.side).toNat &&& 0xF = 0 then 0 else 1)) }
+  | .opaque (.itDecision branch) [none] [] =>
+    (flowITDecision q.side branch).map fun t => { q with scratch := some t }
+  | .opaque (.condValue cond) [none] [] =>
+    (condT q.side cond).map fun t => { q with scratch := some (.b2w t) }
+  | op => (flowStep ld q.side q.scratch q.aligned op).map fun side =>
+    { q with side, aligned := (recordAlignment q op).toList ++ q.aligned }
+
+def symbolicFlow (ld : LdOp → Tm → Tm → Tm) :
+    Generic.Rel.Symbolic 32 Lower.Reg Lower.Opaque Tm FlowState where
+  step := scratchStep ld
+  cond q := flowCond q.side q.scratch
 
 def nopViaLowering (prof : Profile) (width : Nat) (σ : Side) : Res :=
-  (Generic.Rel.sym (Lower.isa prof) symbolicFlow 2 (.nop width) σ).finish some
+  (Generic.Rel.sym (Lower.isa prof) (symbolicFlow Tm.ld) 2 (.nop width) { side := σ }).finish fun q => some q.side
 
-def branchViaLowering (imm : Int) (width : Nat) (σ : Side) : Res :=
-  match Lower.takenBody width true (Lower.branch imm width) with
-  | some ops => (symbolicFlow.run 3 true ops σ).finish some
+def takenViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
+    (i : Instr) (allowBranch : Bool) (fuel : Nat)
+    (σ : Side) : Res :=
+  match (Lower.isa prof).lower i with
   | none => .stuck
+  | some lowered =>
+    match Lower.takenBody i.width allowBranch lowered with
+    | some ops => ((symbolicFlow ld).run fuel true ops { side := σ }).finish fun q => some q.side
+    | none => .stuck
+
+/-- Register bodies supported by the shared transfer, with no dynamic SP guard. -/
+def plainDst : Instr → Option Reg4
+  | .movImm rd _ _ _ _ _ | .movReg rd _ _ _ | .movt rd _
+  | .mvnImm rd _ _ _ | .mvnReg rd _ _ _ _ _ _
+  | .logImm _ rd _ _ _ _ | .logReg _ rd _ _ _ _ _ _ _
+  | .shiftImm _ rd _ _ _ _ _ => some rd
+  | .addImm rd _ _ _ _ _ | .subImm rd _ _ _ _ _ | .rsbImm rd _ _ _ _ _ => some rd
+  | .addReg rd _ _ _ _ _ _ _ | .subReg rd _ _ _ _ _ _ _
+  | .rsbReg rd _ _ _ _ _ => some rd
+  | .mul rd _ _ _ _ _ | .mla rd _ _ _ | .mls rd _ _ _ => some rd
+  | _ => none
+
+def plainData (i : Instr) : Bool :=
+  (plainDst i).any fun d => d != Reg4.pc && d != Reg4.sp
+
+def stackData (i : Instr) : Bool :=
+  plainDst i == some Reg4.sp
+
+/-- Address forms whose writeback needs no symbolic SP alignment check. -/
+def plainAddress (base : Reg4) : AddrMode → Bool
+  | .off _ => true
+  | .pre _ | .post _ => base != Reg4.sp
+  | .reg .. => true
+
+/-- Join completed data paths with an identical control position and memory term. -/
+def joinFlow (test : Tm) (yes no : FlowState) : Option FlowState :=
+  if yes.side.pc = no.side.pc ∧ yes.side.mem = no.side.mem ∧ itOf yes.side = itOf no.side then
+    let side := { yes.side with regs := fun r =>
+      let a := yes.side.regs r
+      let b := no.side.regs r
+      if r < 32 || (a.isB && b.isB) then nfIte test a b else unk }
+    some { side := setIT side (itOf yes.side) }
+  else none
+
+def finishFlow (q : FlowState) : Option Side :=
+  some (setIT q.side (itOf q.side))
+
+def nestedViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
+    (i : Instr) (σ : Side) : Res :=
+  (Generic.Rel.symWithin (Lower.isa prof) (symbolicFlow ld) joinFlow 64 4 i { side := σ }).finish finishFlow
+
+def fullViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
+    (i : Instr) (σ : Side) : Res :=
+  (Generic.Rel.sym (Lower.isa prof) (symbolicFlow ld) 64 i { side := σ }).finish finishFlow
+
+/-- Block transfers whose completion does not depend on a loaded control target. -/
+def plainBlock : Instr → Bool
+  | .push regs _ => !regs.getLsbD 13 && !regs.getLsbD 15
+  | .stm rn regs _ _ => rn != Reg4.pc && !regs.getLsbD 15
+  | .pop regs _ => !regs.getLsbD 13 && !regs.getLsbD 15
+  | .ldm rn regs _ _ => rn != Reg4.pc && !regs.getLsbD 15
+  | .ldrd rt rt2 _ _ => rt != Reg4.pc && rt2 != Reg4.pc && rt != rt2
+  | .strd rt rt2 _ _ => rt != Reg4.pc && rt2 != Reg4.pc
+  | _ => false
+
+def loadsBlockPC : Instr → Bool
+  | .pop regs _ => !regs.getLsbD 13 && regs.getLsbD 15
+  | .ldm rn regs _ _ => rn != Reg4.pc && regs.getLsbD 15
+  | _ => false
+
+/-- Keep the existing result for operand forms the lowered symbolic domain cannot represent. -/
+def onStuck (result : Res) (fallback : Unit → Res) : Res :=
+  match result with
+  | .stuck => fallback ()
+  | result => result
 
 /-- Execute an instruction outside an IT block. -/
 def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Word)
@@ -543,8 +690,85 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
   | .b imm width =>
     if (p.truncate 32 + 4#32 + BitVec.ofInt 32 imm).getLsbD 0 then
       stepExec ld p false nextPc it (.b imm width) σ
-    else branchViaLowering imm width σ
-  | i => stepExec ld p false nextPc it i σ
+    else takenViaLowering prof ld (.b imm width) true 3 σ
+  | .cbz nz rn imm =>
+    if (p.truncate 32 + 4#32 + BitVec.ofNat 32 imm).getLsbD 0 then
+      .stuck
+    else fullViaLowering prof ld (.cbz nz rn imm) σ
+  | .bCond c imm width =>
+    if (p.truncate 32 + 4#32 + BitVec.ofInt 32 imm).getLsbD 0 then
+      .stuck
+    else fullViaLowering prof ld (.bCond c imm width) σ
+  | .bx rm =>
+    match bxRes σ it (rd32 p σ rm) with
+    | .next _ => takenViaLowering prof ld (.bx rm) true 3 σ
+    | result => result
+  | .adr rd imm width =>
+    if rd = Reg4.pc then stepExec ld p false nextPc it (.adr rd imm width) σ
+    else takenViaLowering prof ld (.adr rd imm width) false 4 σ
+  | .it firstCond mask =>
+    if firstCond == 0xF#4 || mask == 0#4 then
+      stepExec ld p false nextPc it (.it firstCond mask) σ
+    else fullViaLowering prof ld (.it firstCond mask) σ
+  | .ldrLit mw signed rd imm width =>
+    let ea := alignDown4 (p.truncate 32 + 4#32) + BitVec.ofInt 32 imm
+    if rd = Reg4.pc ∨ rd = Reg4.sp ∨ ¬ aligned32 ea mw.bytes then
+      stepExec ld p false nextPc it (.ldrLit mw signed rd imm width) σ
+    else takenViaLowering prof ld (.ldrLit mw signed rd imm width) false 3 σ
+  | .ldr mw signed rt rn mode width =>
+    let legacy := fun () => stepExec ld p false nextPc it (.ldr mw signed rt rn mode width) σ
+    if rt != Reg4.pc && rt != Reg4.sp then
+      if plainAddress rn mode then takenViaLowering prof ld (.ldr mw signed rt rn mode width) false 4 σ
+      else onStuck (fullViaLowering prof ld (.ldr mw signed rt rn mode width) σ) legacy
+    else legacy ()
+  | .str mw rt rn mode width =>
+    let legacy := fun () => stepExec ld p false nextPc it (.str mw rt rn mode width) σ
+    if rt != Reg4.pc then
+      if plainAddress rn mode then takenViaLowering prof ld (.str mw rt rn mode width) false 5 σ
+      else onStuck (fullViaLowering prof ld (.str mw rt rn mode width) σ) legacy
+    else legacy ()
+  | .tstImm .. | .cmpImm .. | .cmnImm ..
+  | .tstReg .. | .cmpReg .. | .cmnReg ..
+  | .bfc .. | .bfi .. | .extend .. | .div .. | .rev .. | .smulxy .. | .smlaxy .. | .smuad .. | .smlad .. | .padd16 .. | .bl .. | .blx .. =>
+    fullViaLowering prof ld i σ
+  | .shiftReg .. | .adcReg .. | .sbcReg .. | .bfx .. | .clz .. | .sat .. => nestedViaLowering prof ld i σ
+  | i =>
+    if plainData i then takenViaLowering prof ld i false 8 σ
+    else if plainBlock i then fullViaLowering prof ld i σ
+    else if loadsBlockPC i || stackData i then
+      onStuck (fullViaLowering prof ld i σ) (fun () => stepExec ld p false nextPc it i σ)
+    else stepExec ld p false nextPc it i σ
+
+/-- Bodies already using shared term transfer can keep their lowered IT split. -/
+def itLowered (i : Instr) : Bool :=
+  match i with
+  | .nop .. | .adr .. | .tstImm .. | .cmpImm .. | .cmnImm ..
+  | .tstReg .. | .cmpReg .. | .cmnReg ..
+  | .bfc .. | .bfi .. | .extend .. | .div .. | .rev .. | .smulxy .. | .smlaxy .. | .smuad .. | .smlad .. | .padd16 .. | .bl .. | .blx .. => true
+  | _ => plainData i
+
+def itNested : Instr → Bool
+  | .shiftReg .. | .adcReg .. | .sbcReg .. | .bfx .. | .clz .. | .sat .. => true
+  | _ => false
+
+def itGuarded (i : Instr) : Bool :=
+  match i with
+  | .b .. | .bx .. => true
+  | .ldr _ _ rt _ _ _ => rt != Reg4.pc && rt != Reg4.sp
+  | .str _ rt _ _ _ => rt != Reg4.pc
+  | .ldrLit _ _ rt _ _ => rt != Reg4.pc && rt != Reg4.sp
+  | _ => plainBlock i || loadsBlockPC i || stackData i
+
+def itLegacy (ld : LdOp → Tm → Tm → Tm) (p nextPc : Word) (it nextIT : BitVec 8)
+    (i : Instr) (σ : Side) : Res :=
+  let cond : Cond := BitVec.ofNat 4 (it.toNat >>> 4)
+  match condT σ cond with
+  | none => .stuck
+  | some cnd =>
+    let skipped : Side := setIT { σ with pc := some nextPc } nextIT
+    match stepExec ld p true nextPc nextIT i σ with
+    | .next σT => .fork cnd σT skipped
+    | _ => .stuck
 
 /-- Full ARMv7E-M symbolic step: mixed-width fetch/decode, profile check, IT placement check,
     IT condition fork/skip/advance, and instruction execution. -/
@@ -561,14 +785,11 @@ def sym (prof : Profile) (c : Code) (ld : LdOp → Tm → Tm → Tm) (p : Word) 
         let nextPc : Word := (p.truncate 32 + BitVec.ofNat 32 i.width).zeroExtend 64
         let nextIT : BitVec 8 := if inIT then State.itAdvance it else it
         if inIT then
-          let cond : Cond := BitVec.ofNat 4 (it.toNat >>> 4)
-          match condT σ cond with
-          | none => .stuck
-          | some cnd =>
-            let skipped : Side := setIT { σ with pc := some nextPc } nextIT
-            match stepExec ld p true nextPc nextIT i σ with
-            | .next σT => .fork cnd σT skipped
-            | _ => .stuck
+          if itNested i then nestedViaLowering prof ld i σ else
+          if itLowered i then fullViaLowering prof ld i σ else
+          let legacy := fun () => itLegacy ld p nextPc it nextIT i σ
+          if itGuarded i then onStuck (fullViaLowering prof ld i σ) legacy
+          else legacy ()
         else
           outsideSym prof ld p nextPc nextIT i σ
 
