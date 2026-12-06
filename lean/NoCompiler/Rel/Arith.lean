@@ -654,11 +654,53 @@ def splitOn (dec : Path → Tm → Option Bool) (P : Path) (c : Tm) (v : Nat) : 
 def decSplit (dec : Path → Tm → Option Bool) (P : Path) (c : Tm) : Option Bool :=
   (amtVars c).eraseDups.findSome? (splitOn dec P c)
 
-/-- Arithmetic decision, with the case split on shift amounts when it fails. -/
+/-- Replace `ite c a b` by `a` (`v` true) or `b` (`v` false) for the condition `c`. -/
+def iteFix (c : Tm) (v : Bool) : Tm → Tm
+  | .ite d a b =>
+    if d == c then (if v then iteFix c v a else iteFix c v b)
+    else .ite (iteFix c v d) (iteFix c v a) (iteFix c v b)
+  | .rop op a b => .rop op (iteFix c v a) (iteFix c v b)
+  | .rwop op a b => .rwop op (iteFix c v a) (iteFix c v b)
+  | .uop op a => .uop op (iteFix c v a)
+  | .sh op a n => .sh op (iteFix c v a) n
+  | .shw op a n => .shw op (iteFix c v a) n
+  | .ld op m a => .ld op (iteFix c v m) (iteFix c v a)
+  | .b2w d => .b2w (iteFix c v d)
+  | .br op a b => .br op (iteFix c v a) (iteFix c v b)
+  | .bnot d => .bnot (iteFix c v d)
+  | .st w m a x => .st w (iteFix c v m) (iteFix c v a) (iteFix c v x)
+  | .uf f a b d => .uf f (iteFix c v a) (iteFix c v b) (iteFix c v d)
+  | t => t
+
+/-- The conditions of the `ite`s in a term. -/
+def itesOf : Tm → List Tm
+  | .ite d a b => d :: (itesOf d ++ itesOf a ++ itesOf b)
+  | .rop _ a b | .rwop _ a b | .br _ a b | .ld _ a b => itesOf a ++ itesOf b
+  | .uop _ a | .sh _ a _ | .shw _ a _ | .b2w a | .bnot a => itesOf a
+  | .st _ m a x | .uf _ m a x => itesOf m ++ itesOf a ++ itesOf x
+  | _ => []
+
+/-- Fix the `ite`s whose conditions the path decides (so that a term the path has simplified, say
+    `sllw x s` under `0 < s`, and its unsimplified copy `sllw x (max s 0)` become one atom). -/
+def iteSimp (dec : Path → Tm → Option Bool) (P : Path) (c : Tm) : Option (Path × Tm) :=
+  let ds := ((c :: P.map (·.1)).flatMap itesOf).eraseDups
+  let fx := ds.filterMap fun d => (dec P d).map (d, ·)
+  if fx.isEmpty then none else
+  let f := fun t => norm (fx.foldl (fun t dv => iteFix dv.1 dv.2 t) t)
+  some (P.map fun q => (f q.1, q.2), f c)
+
+/-- Arithmetic decision; when it fails, after fixing the decided `ite`s, then with the case split
+    on shift amounts. -/
 def decArithWith (ref : List (Tm × Bool) → Bool) (P : Path) (c : Tm) : Option Bool :=
   match decArith1 ref P c with
   | some b => some b
-  | none => decSplit (decArith1 ref) P c
+  | none =>
+    match iteSimp (decArith1 ref) P c with
+    | some (P', c') =>
+      match decArith1 ref P' c' with
+      | some b => some b
+      | none => decSplit (decArith1 ref) P' c'
+    | none => decSplit (decArith1 ref) P c
 
 def decArith : Path → Tm → Option Bool := decArithWith refutes
 
@@ -1883,13 +1925,76 @@ theorem decSplit_sound {dec : Path → Tm → Option Bool} (hd : DecSound dec) :
   obtain ⟨v, _, hv⟩ := List.exists_of_findSome?_eq_some h
   exact splitOn_sound hd hv hP
 
+theorem iteFix_eval (ρ : Env) (c : Tm) (v : Bool) (hc : c.B ρ = v) :
+    ∀ t, (iteFix c v t).eval ρ = t.eval ρ := by
+  intro t
+  induction t with
+  | ite d a b ihd iha ihb =>
+    unfold iteFix
+    split
+    · rename_i hd
+      have hd : d = c := by simpa using hd
+      subst hd
+      have e : (Tm.ite d a b).eval ρ = if d.B ρ = true then a.eval ρ else b.eval ρ := rfl
+      rw [e, hc]; cases v <;> simp [iha, ihb]
+    · show (if (Tm.eval ρ (iteFix c v d)).B then _ else _) = (if (Tm.eval ρ d).B then _ else _)
+      rw [ihd, iha, ihb]
+  | hv => rfl
+  | lit => rfl
+  | blit => rfl
+  | mvar => rfl
+  | var => rfl
+  | _ => simp_all [iteFix, Tm.eval, ← Tm.eval_W, ← Tm.eval_B, ← Tm.eval_M] <;> rfl
+
+theorem iteSimp_sound {dec : Path → Tm → Option Bool} (hd : DecSound dec) {P P' : Path} {c c' : Tm}
+    (h : iteSimp dec P c = some (P', c')) {ρ : Env} (hP : P.Holds ρ) :
+    P'.Holds ρ ∧ c'.B ρ = c.B ρ := by
+  unfold iteSimp at h
+  simp only at h
+  split at h
+  · cases h
+  · simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    have hfx : ∀ dv ∈ (((c :: P.map (·.1)).flatMap itesOf).eraseDups.filterMap
+        fun d => (dec P d).map (d, ·)), dv.1.B ρ = dv.2 := by
+      intro dv hdv
+      obtain ⟨d, _, hdv⟩ := List.mem_filterMap.1 hdv
+      cases hdd : dec P d <;> rw [hdd] at hdv <;> simp only [Option.map_none, Option.map_some,
+        reduceCtorEq, Option.some.injEq] at hdv
+      subst hdv
+      exact hd ρ P d _ hdd hP
+    have hf : ∀ (L : List (Tm × Bool)), (∀ dv ∈ L, dv.1.B ρ = dv.2) →
+        ∀ t, (L.foldl (fun t dv => iteFix dv.1 dv.2 t) t).eval ρ = t.eval ρ := by
+      intro L
+      induction L with
+      | nil => intro _ t; rfl
+      | cons dv L ih =>
+        intro hL t
+        simp only [List.foldl_cons]
+        rw [ih (fun e he => hL e (List.mem_cons_of_mem _ he)),
+          iteFix_eval ρ dv.1 dv.2 (hL dv List.mem_cons_self)]
+    have hB : ∀ t, (norm ((((c :: P.map (·.1)).flatMap itesOf).eraseDups.filterMap
+        fun d => (dec P d).map (d, ·)).foldl (fun t dv => iteFix dv.1 dv.2 t) t)).B ρ = t.B ρ := by
+      intro t; rw [norm_B]; unfold Tm.B; rw [hf _ hfx]
+    refine ⟨?_, hB c⟩
+    intro q hq
+    obtain ⟨q0, hq0, rfl⟩ := List.mem_map.1 hq
+    simp only; rw [hB]; exact hP q0 hq0
+
 theorem decArithWith_sound {ref : List (Tm × Bool) → Bool} (href : RefSound ref) :
     DecSound (decArithWith ref) := by
   intro ρ P c b h hP
   unfold decArithWith at h
   split at h
   · rename_i b0 h0; cases h; exact decArith1_sound href ρ P c _ h0 hP
-  · exact decSplit_sound (decArith1_sound href) ρ P c b h hP
+  · split at h
+    · rename_i P' c' hs
+      obtain ⟨hP', hc⟩ := iteSimp_sound (decArith1_sound href) hs hP
+      rw [← hc]
+      split at h
+      · rename_i b0 h0; cases h; exact decArith1_sound href ρ P' c' _ h0 hP'
+      · exact decSplit_sound (decArith1_sound href) ρ P' c' b h hP'
+    · exact decSplit_sound (decArith1_sound href) ρ P c b h hP
 
 theorem decArith_sound : DecSound decArith := decArithWith_sound refutes_sound'
 

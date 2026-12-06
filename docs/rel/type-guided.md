@@ -452,6 +452,15 @@ the terms are normalised, so the shifts become shifts by constants. Every possib
 give the same answer; a case whose path normalises to a false literal is impossible. The
 soundness proofs are `decSplit_sound` (`substVar_eval`, `norm_B`) and `decArithWith_sound`.
 
+**Decided `ite`s** (`iteSimp`). Before the split, every `ite` condition the path decides is fixed
+in all literals and the goal (`iteFix`, then `norm`). A path that has simplified `max(s,0)` to `s`
+under `0 < s` and a copy that still holds `ite(s<0,0,s)` then share one atom (`sllw x s`), and
+no split is needed. Soundness `iteSimp_sound` (`iteFix_eval`).
+
+**Gate.** The extended query runs when the linear one fails and the goal is an equality, or a
+branch condition over an extended-kind atom, an operand of one, or a mask (`xGoal`; the parity
+of a count halved by `srli` at a k:1 loop exit).
+
 **Packed values** (two 16-bit lanes in one register, as in a pair dot product) use the same
 facts: a lane is `and`/`srli`/`srai` of the register. These are the mask and quotient facts
 above, so `(x >> 16) & 0xffff` and `x & 0xffff` are integers with `x = 2^16·hi + lo`. The open
