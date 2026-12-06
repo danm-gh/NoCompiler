@@ -21,19 +21,19 @@ def V01 : R → Bool := fun r => r.val < 2
 def Fnone : FlagBit → Bool := fun _ => false
 
 /-- Positive: from `{r0, r1}` the agreeing set after `prog` is all four registers. -/
-theorem prog_post : ((postList (X := Empty) true V01 Fnone prog).map fun a =>
+theorem prog_post : ((postList (X := Empty) (fun _ => 0) true V01 Fnone prog).map fun a =>
     (List.finRange 4).map a.1) = some [true, true, true, true] := by decide
 
 theorem prog_congr {Z : BitVec 8 → Prop} {s t : MState 8 R Unit} {a}
-    (hp : postList true V01 Fnone prog = some a)
+    (hp : postList (fun _ => 0) true V01 Fnone prog = some a)
     (h : MAgree V01 Fnone Z s t) (miss : ∀ e ∈ (MOp.run I prog s).2, MissesRd Z e) :
     (MOp.run I prog t).2 = (MOp.run I prog s).2 ∧
       OutRel (MAgree a.1 a.2 Z) (MOp.run I prog s).1 (MOp.run I prog t).1 :=
-  let ⟨e, r, _⟩ := run_congr I true prog hp h miss; ⟨e, r⟩
+  let ⟨e, r, _⟩ := run_congr I (fun _ => 0) (fun x => x.elim) true prog hp h miss; ⟨e, r⟩
 
 /-- Negative: the address register `r2` not agreeing is rejected. -/
 def loadVia2 : List (MOp 8 R Empty) := [.load 3 { bytes := 1 } (.reg 2)]
-theorem loadVia2_rejected : postList (X := Empty) true V01 Fnone loadVia2 = none := by decide
+theorem loadVia2_rejected : postList (X := Empty) (fun _ => 0) true V01 Fnone loadVia2 = none := by decide
 
 def st (r : R → BitVec 8) (m : BitVec 8 → Byte) : MState 8 R Unit := ⟨r, m, {}, 0, ()⟩
 def m0 : BitVec 8 → Byte := fun a => if a = 5 then 7 else 0
@@ -53,15 +53,15 @@ theorem load5_differs :
 /-- Negative: an operand outside the set takes the destination out (`r1 := r2`): `r1` was
     agreeing and is no longer. -/
 def mov12 : List (MOp 8 R Empty) := [.setReg 1 (.reg 2)]
-theorem mov12_drops : ((postList (X := Empty) true V01 Fnone mov12).map fun a =>
+theorem mov12_drops : ((postList (X := Empty) (fun _ => 0) true V01 Fnone mov12).map fun a =>
     (List.finRange 4).map a.1) = some [true, false, false, false] := by decide
 
 /-- Negative: `sys` is admitted only last. -/
 theorem sys_mid_rejected :
-    postList (X := Empty) true V01 Fnone ([.sys, .setReg 0 (.lit 0)] : List (MOp 8 R Empty)) = none := by
+    postList (X := Empty) (fun _ => 0) true V01 Fnone ([.sys, .setReg 0 (.lit 0)] : List (MOp 8 R Empty)) = none := by
   decide
 theorem sys_last_ok :
-    (postList (X := Empty) true V01 Fnone ([.setReg 0 (.lit 0), .sys] : List (MOp 8 R Empty))).isSome := by
+    (postList (X := Empty) (fun _ => 0) true V01 Fnone ([.setReg 0 (.lit 0), .sys] : List (MOp 8 R Empty))).isSome := by
   decide
 
 end RelTests.ReplaceCongr
