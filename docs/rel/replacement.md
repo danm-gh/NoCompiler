@@ -633,8 +633,9 @@ Not required for the first L3, since person terminates.
 | Hypothesis | Category |
 |---|---|
 | entry relation, input, layout choice and its legality, region preconditions | public input |
+| properties of an untyped original: H-safe (`FaultFreeS`), H-term (`TermS`), H-cfi, H-miss, H-sys | input contract (asserted by the user; a typed original derives H-safe and H-term instead, §14) |
 | `∀ E`, environment model, equal-layout coupling | explicit environment assumption |
-| region theorems, totality, safety, indirect targets, silence, `SameOutside`, code binding, code immutability | derived from certificates; never a hypothesis of a public theorem |
+| region theorems, the candidate's totality and safety, indirect targets, silence, `SameOutside`, code binding, code immutability | derived from certificates; never a hypothesis of a public theorem |
 | L2 run-time relocation | stated (L2 only) |
 | the conclusion restated | forbidden |
 
@@ -735,3 +736,62 @@ Test `RelTests/PersonL4` covers person `MultiplyByQuantizedMultiplier`, **candid
   - B2's code does not bind the original image;
   - the images differ inside the region;
   - a patch one byte past the region start is rejected.
+
+## 14. Splitting H-total: H-safe and H-term (design, 2026-12-06)
+
+`Core.Exec step inD (fun _ => True) s0` (H-total) says two things about the original:
+- no state it reaches inside `inD` is stuck;
+- every run terminates.
+
+They are split into:
+- **H-safe**: `FaultFreeS step inD s0` (`Rel/ReplaceSafe`). Every reached state in `inD` can
+  step. On the mixed machine a stuck state is a fetch or decode failure, a misaligned access
+  or a faulting jump. An `ecall` always steps, since `E` answers it (`stepM`).
+- **H-term**: `TermS step inD s0`. No infinite run inside `inD`: the accessibility of the step
+  relation restricted to reached states in `inD`, as an inductive like `Core.Reach` without the
+  progress clause.
+- `exec_iff_safe_term`: `Exec step inD (fun _ => True) s0 ↔ FaultFreeS step inD s0 ∧ TermS step inD s0`.
+
+**Two theorems on the mixed machine** (`Rel/ReplaceMixed`):
+- `refineM` (total): `TotalRefine` under H-safe and H-term (they give H-total by the lemma
+  above), plus the other hypotheses.
+- `prefixM` (no termination): under H-safe alone. Every running prefix of the candidate's run
+  extends to a state related to a reached original state:
+  `∀ x, Steps stepR live r0 x → ∃ l r, ReachedM l ∧ Steps stepR live x r ∧ AgM Z l r`.
+  - `AgM` makes the traces and exits equal, and a trace only grows along steps. So the
+    candidate's events up to `x` are a prefix of the original's events up to `l`. This covers
+    diverging runs, such as servers and `while (1)` loops, too.
+  - Proof: strong induction on the length of the right prefix.
+    - Outside the region, H-safe gives the left step and `step_congrM` the right one. Right
+      determinism puts `x` on that run.
+    - In the region, the region's typed totality gives the left segment and `regionSegM` the
+      right one. Either `x` lies on the right segment (it reaches the segment's end), or the
+      remaining prefix is shorter.
+  - H-safe is what makes the original able to move while the candidate moves. Without it, the
+    candidate could continue after an original fault.
+
+**Where H-safe comes from.** Both options are kept:
+- **(a) Assumed.** A hypothesis of the public theorem. The statement audit lists it under a new
+  category, *input contract*: a property of the original that the user asserts and the
+  checkers do not establish, as for an untyped original (person, with glibc). H-term is in the
+  same category.
+- **(b) Derived** from nocompiler's typed check. For a closed typed program `fs` whose `main`
+  record has domain `D`:
+  - `Typed.Prog.check_sound_closed` gives `Meets`.
+  - `ReplaceSafeRV64.safe_of_meets` gives `FaultFreeS` and `Exec` on the fixed-width machine
+    `stepOf c`, inside `inDom D`, from every admitted entry.
+  - The glue lifts both to the mixed image: every word of `c` bound by `bindB`, `step_lift`,
+    and determinism of `stepM`.
+  - An `ecall`'s `E` answer is one of `stepOf c`'s answers, by `SysEnv.valid`, where `Sys`
+    answers. A program that the typed checker accepts uses only `Sys`'s system calls.
+  - That gives H-safe and H-term on `inDom D` of the mixed machine.
+  - So `refineM` and `prefixM` are stated for a process domain `P`:
+    `inP u := inDom P u.integer`. For person, `P` is the whole address space, where `inP` is
+    `live`. For a typed program, `P` is its `main` domain.
+  - Shown on a small typed example: the binaries of `RelTests/ReplaceMainSafe`, placed in a
+    mixed image.
+
+Person keeps (a) for now. Its glibc is not typed, and person also executes instructions the
+mixed model does not decode yet (coord 17:40: compressed c.lui/c.lw/c.sw/c.addiw/c.addw/c.subw,
+fence, the A extension, F/D arithmetic, fcsr). Until C extends RV64Mixed, H-safe is false for
+person's real run, and so is H-total.
