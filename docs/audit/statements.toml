@@ -489,3 +489,8 @@ name = "exitR"
 category = "input-contract"
 source = "the candidate outcome is outside the checked domain"
 type = "¬NoCompiler.Armv7em.InD NoCompiler.Deployment.ThumbBootPrefix.Fixture.completeBody right"
+
+[[theorem]]
+name = "RelTests.ThumbTypedReplacement.typed_l4"
+module = "RelTests.ThumbTypedReplacement"
+about = "Typed Thumb firmware replacement from cold reset for the linked pair and fixed power-on seed. The kernel checks ELF binding, boot replay, closed-program typing and the related-entry certificate. The statement exhibits a finished candidate run and matches every finished candidate body run with a finished original run."
