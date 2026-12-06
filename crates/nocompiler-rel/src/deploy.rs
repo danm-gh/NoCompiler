@@ -225,7 +225,7 @@ fn section(l: &Image, r: &Image, equiv: &str, linux: bool) -> String {
             if a64 {
                 s += &format!(
                     "def elf{x} : {d}.Elf := ({d}.parseElfWith {d}.LinuxA64.pageRules 183 bytes{x}).getD ⟨ByteArray.empty, {d}.linux4K, 0, 0, 0, 0, []⟩\n\
-                     theorem linuxParsed{x} : {d}.parseElfWith {d}.LinuxA64.pageRules 183 bytes{x} = some elf{x} := by decide +kernel\n\
+                     theorem linuxParsed{x} : {d}.parseElfWith {d}.LinuxA64.pageRules 183 bytes{x} = some elf{x} :=\n  {d}.Image.eq_some_getD (by decide +kernel)\n\
                      /-- `ET_EXEC` under the Linux loader model: no loader hypothesis. -/\n\
                      theorem linux_loaded{x} (input : {d}.Linux.Input) (layout : {d}.Linux.Layout) :\n    \
                      code{x}.LoadedA ({d}.LinuxA64.memory elf{x} input layout) :=\n  \
@@ -234,7 +234,7 @@ fn section(l: &Image, r: &Image, equiv: &str, linux: bool) -> String {
             } else {
                 s += &format!(
                     "def elf{x} : {d}.Elf := ({d}.parseElf 243 bytes{x}).getD ⟨ByteArray.empty, {d}.linux4K, 0, 0, 0, 0, []⟩\n\
-                     theorem linuxParsed{x} : {d}.parseElf 243 bytes{x} = some elf{x} := by decide +kernel\n\
+                     theorem linuxParsed{x} : {d}.parseElf 243 bytes{x} = some elf{x} :=\n  {d}.Image.eq_some_getD (by decide +kernel)\n\
                      /-- `ET_EXEC` under the Linux loader model: no loader hypothesis. -/\n\
                      theorem linux_loaded{x} (input : {d}.Linux.Input) (layout : {d}.Linux.Layout) :\n    \
                      code{x}.Loaded ({d}.Linux.memory elf{x} input layout) :=\n  \
@@ -363,8 +363,19 @@ pub fn verify(left: &str, right: &str, keep: Option<&str>) -> (Map<String, Value
     };
     let mut linux_model = linux;
     if linux && !(run.success() && prove::errors(&run.out).is_empty()) {
-        // the Linux model's parser rejects the file: state the binding under `Holds` only
+        // the Linux model's parser rejects the file: state the binding under `Holds` only (the
+        // attempt is kept next to the module, its first error in the verdict)
         linux_model = false;
+        let _ = std::fs::copy(&out, dir.join("DeployedLinux.lean"));
+        let errs = prove::errors(&run.out);
+        res.insert(
+            "linux_error".into(),
+            json!(
+                errs.first()
+                    .cloned()
+                    .unwrap_or_else(|| prove::lean_diagnostic(&run.out).to_string())
+            ),
+        );
         run = match run_with(false) {
             Ok(r) => r,
             Err(e) => return fail(res, "tool-error", e, 6),

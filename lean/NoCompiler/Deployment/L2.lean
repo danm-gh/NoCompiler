@@ -27,6 +27,10 @@ elab "elf_file " file:str : term => do
     ⟨Syntax.mkNumLit (toString b.toNat)⟩
   elabTerm (← `(ByteArray.mk #[$[$literals],*])) none
 
+/-- A decided `isSome` names the value (for results without decidable equality, as `Elf`). -/
+theorem eq_some_getD {α} {o : Option α} {d : α} (h : o.isSome = true) : o = some (o.getD d) := by
+  cases o <;> simp_all
+
 theorem parse_getD {b : ByteArray} {d : Image} (h : (parse b).isSome = true) :
     parse b = some ((parse b).getD d) := by
   cases e : parse b <;> simp_all

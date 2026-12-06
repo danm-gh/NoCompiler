@@ -22,15 +22,20 @@ expect verified-l2 a64-pie "$dir/a64-pie-sum.elf:sum" "$dir/a64-pie-sum_idx.elf:
 expect verified-l2 a64-pie-region "$dir/a64-pie-sum.elf:sum" "$dir/a64-pie-sum_idx-stripped.elf:0x1258:0x1288"
 expect not-established rv64-wrong "$dir/rv64-add3_l.elf:add3" "$dir/rv64-add3_wrong.elf:add3"
 expect not-established a64-pie-wrong "$dir/a64-pie-sum.elf:sum" "$dir/a64-pie-sum_wrong.elf:sum"
-# the proof for one file must fail on another: the a64-pie module with its left file replaced
-if [[ -f "$work/a64-pie/Deployed.lean" ]]; then
-    sed 's#a64-pie-sum\.elf"#a64-pie-sum_wrong.elf"#' "$work/a64-pie/Deployed.lean" > "$work/Swapped.lean"
-    if (cd lean && lake env lean "$work/Swapped.lean" 2>&1 | grep -q "error"); then
-        echo "ok   a64-pie-other-file: rejected"
+# the proof for one file must fail on another: a module with its left file replaced must fail at
+# the binding (`boundL`: `decide` proves `rvBind imgL … codeL = true` false)
+swap() { # NAME FROM TO
+    local name=$1 from=$2 to=$3
+    if [[ ! -f "$work/$name/Deployed.lean" ]]; then echo "FAIL $name-other-file: no module"; fail=1; return; fi
+    sed "s#$from\"#$to\"#" "$work/$name/Deployed.lean" > "$work/$name-swapped.lean"
+    local out
+    out=$(cd lean && ${LAKE:-lake} env lean "$work/$name-swapped.lean" 2>&1)
+    if grep -q "rvBind imgL" <<<"$out" && grep -q "is false" <<<"$out"; then
+        echo "ok   $name-other-file: rejected at the binding"
     else
-        echo "FAIL a64-pie-other-file: accepted"; fail=1
+        echo "FAIL $name-other-file:"; head -5 <<<"$out"; fail=1
     fi
-else
-    echo "FAIL a64-pie-other-file: no module"; fail=1
-fi
+}
+swap rv64-exec rv64-add3_l.elf rv64-add3_wrong.elf
+swap a64-pie a64-pie-sum.elf a64-pie-sum_wrong.elf
 exit $fail
