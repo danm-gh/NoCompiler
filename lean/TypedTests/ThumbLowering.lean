@@ -94,8 +94,11 @@ example : run (.strd Reg4.r0 Reg4.r1 Reg4.r2 (.off 4)) { entry with itState := 0
 
 private def dualLoad (rt rt2 rn : Reg4) (mode : DualMode) :=
   (Lower.lower (.ldrd rt rt2 rn mode)).map fun ops =>
-    let s : State := { entry with itState := 0, regs := fun _ => 0x2000#32,
-      mem := fun a => if a = 0x2000#32 then 0x12#8 else if a = 0x2004#32 then 0x34#8 else 0#8 }
+    let s : State :=
+      { entry with
+        itState := 0
+        regs := fun _ => 0x2000#32
+        mem := fun a => if a = 0x2000#32 then 0x12#8 else if a = 0x2004#32 then 0x34#8 else 0#8 }
     let (out, trace) := MOp.run Lower.sem ops (Lower.view s)
     (out.toOption.map (fun (m : MState 32 Lower.Reg Lower.Aux) =>
       (m.reg (some rt), m.reg (some rt2), m.reg (some rn))), trace)
