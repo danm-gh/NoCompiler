@@ -470,7 +470,43 @@ theorem _root_.NoCompiler.Typed.Sig.pre_of_regs {σ : Sig} (h : σ.memFree = tru
       exact ⟨a1, a2, a3, by simp [hf], a5⟩
   · rw [sp]; exact p5
 
-/-- `uni_sound` with the right run entered in `t` (the left entry's registers, any memory). -/
+/-- The point invariants of a run (semantic evidence): every state a run from `s0` reaches
+    satisfies its point's type. The type checker gives it by `reach_inv`
+    (`pointsHold_of_check`); a hand proof may give it directly. -/
+def PointsHold (f : Fn) (T : TokEnv) (a : Val × TokFp) (s0 : State) (c : Code) (D : Dom) :
+    Prop :=
+  ∀ u, Steps c D s0 u → PtInv f T a s0 u
+
+/-- **Adapter.** A function the type checker accepts (no calls, total) has its point invariants
+    on every run from an entry its signature admits. -/
+theorem pointsHold_of_check {f : Fn} {T : TokEnv} {a : Val × TokFp} {s0 : State} {c : Code}
+    {D : Dom} (h : f.check c = true) (hp : f.sig.isPartial = false) (hnc : f.callees = [])
+    (hDf : ∀ k < f.size, D.mem (f.pcOf k)) (he : Entry D f.entry s0)
+    (hpre : (f.sig.spec T).pre a s0) : PointsHold f T a s0 c D :=
+  reach_inv h hp hnc hDf he hpre
+
+/-- `uni_soundZ` from the point invariants of both runs (no type check). -/
+theorem uni_soundZ_of_points {cL cR : Code} {fL fR : Fn} {X : Cert} {T : TokEnv}
+    (hsL : fL.StructSpec) (hsR : fR.StructSpec) (hu : X.uniOkWith fL fR = true)
+    {s t : State} {a b : Val × TokFp}
+    (hPL : PointsHold fL T a s cL [(fL.entry, 4 * fL.size)])
+    (hPR : PointsHold fR T b t cR [(fR.entry, 4 * fR.size)])
+    (hr : ∀ r, t.reg r = s.reg r) :
+    X.UniFrom cL [(fL.entry, 4 * fL.size)] cR [(fR.entry, 4 * fR.size)] s t := by
+  intro C hC
+  have h := List.all_eq_true.1 hu C hC
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨h1, h2⟩ := h
+  refine ⟨fun hret u hs hpc hx f hf _ => ?_, fun u hs hpc hx f hf hok => ?_⟩
+  · rw [hret] at h1
+    exact uniCheck_sound (by simpa using h1) hsL (hPL u hs) hpc hx f hf
+  · have := uniCheck_sound h2 hsR (hPR u hs) hpc hx f hf
+    rw [Tm.B, uni_eval (ρ := uniEnv true s u) (ρ' := uniEnv true t u) (fun i hi => by
+      simp [uniEnv, regN, hi, hr]) (fun _ => rfl) f hok]
+    exact this
+
+/-- `uni_sound` with the right run entered in `t` (the left entry's registers, any memory):
+    the checker adapter over `uni_soundZ_of_points`. -/
 theorem uni_soundZ {cL cR : Code} {fL fR : Fn} {X : Cert} {T : TokEnv}
     (hcL : fL.check cL = true) (hcR : fR.check cR = true) (hnL : fL.callees = [])
     (hnR : fR.callees = []) (hpL' : fL.sig.isPartial = false) (hpR' : fR.sig.isPartial = false)
@@ -481,23 +517,49 @@ theorem uni_soundZ {cL cR : Code} {fL fR : Fn} {X : Cert} {T : TokEnv}
     X.UniFrom cL [(fL.entry, 4 * fL.size)] cR [(fR.entry, 4 * fR.size)] s t := by
   have hsL := check_struct hcL
   have hsR := check_struct hcR
-  intro C hC
-  have h := List.all_eq_true.1 hu C hC
-  simp only [Bool.and_eq_true] at h
-  obtain ⟨h1, h2⟩ := h
-  refine ⟨fun hret u hs hpc hx f hf _ => ?_, fun u hs hpc hx f hf hok => ?_⟩
-  · rw [hret] at h1
-    exact uniCheck_sound (by simpa using h1) hsL
-      (reach_inv hcL hpL' hnL (fun k hk => fL.pcOf_mem hsL hk) heL hpL u hs) hpc hx f hf
-  · have := uniCheck_sound h2 hsR
-      (reach_inv hcR hpR' hnR (fun k hk => fR.pcOf_mem hsR hk) heR hpR u hs) hpc hx f hf
-    rw [Tm.B, uni_eval (ρ := uniEnv true s u) (ρ' := uniEnv true t u) (fun i hi => by
-      simp [uniEnv, regN, hi, hr]) (fun _ => rfl) f hok]
-    exact this
+  exact uni_soundZ_of_points hsL hsR hu
+    (pointsHold_of_check hcL hpL' hnL (fun k hk => fL.pcOf_mem hsL hk) heL hpL)
+    (pointsHold_of_check hcR hpR' hnR (fun k hk => fR.pcOf_mem hsR hk) heR hpR) hr
 
-/-- **Total equivalence from entries that differ in a zone.** `equiv_of_typed_left` for a
-    certificate with an entry zone: the right function entered in `t`, which is the left entry
-    `s` (at the right entry) except in the `X.entryZone` bytes below `sp`. Its signature reads no
+/-- What an accepted relational certificate with an entry zone says (semantic): from a left
+    entry `s` and a right entry `t` equal to it outside the zone, with the certificate's entry
+    and unary facts, every pair of finished runs meets `ObsFrom`. -/
+def ZoneEquiv (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Cert) :
+    Prop :=
+  ∀ s t l r, s.pc = eL → RelEntry DL DR s → X.Pre s → X.UniFrom cL DL cR DR s t →
+    ZoneEntry X.entryZone eR s t → Run cL DL s l → Run cR DR t r → ObsFrom X.obs s l r t.mem
+
+/-- **Adapter.** The relational checker's result as `ZoneEquiv` (`checkV_soundZ`). -/
+theorem zoneEquiv_of_checkV {cL cR : Code} {DL DR : Dom} {eL eR : Word} {X : Cert}
+    (h : checkV cL DL eL cR DR eR X = true) (ht : TableOk X.table) :
+    ZoneEquiv cL DL eL cR DR eR X :=
+  fun _ _ _ _ hpc hent hpre uni zt rl rr => checkV_soundZ h ht hpc hent hpre uni zt rl rr
+
+/-- **Total equivalence from entries that differ in a zone, from semantic evidence.** Both
+    functions meet their signatures (`Meets`, by a checker or by hand), the pair meets
+    `ZoneEquiv`, and the entry facts of the certificate hold. -/
+theorem equiv_of_meets_leftZ {cL cR : Code} {DL DR : Dom} {eL eR : Word} {σL σR : Sig}
+    {X : Cert} {T : TokEnv}
+    (mL : Meets cL DL eL T σL) (mR : Meets cR DR eR T σR) (hrel : ZoneEquiv cL DL eL cR DR eR X)
+    (s t : State) (a b : Val × TokFp) (heL : Entry DL eL s) (hpL : σL.Pre T a.1 a.2 s)
+    (heR : Entry DR eR t) (hpR : σR.Pre T b.1 b.2 t) (hXpre : X.Pre s)
+    (huni : X.UniFrom cL DL cR DR s t) (zt : ZoneEntry X.entryZone eR s t) :
+    (∃ sL sR, Run cL DL s sL ∧ Run cR DR t sR) ∧
+    (∀ sL, Run cL DL s sL → (σL.spec T).Done a s sL) ∧
+    (∀ sR, Run cR DR t sR → (σR.spec T).Done b t sR) ∧
+    (∀ sL sR, Run cL DL s sL → Run cR DR t sR → ObsFrom X.obs s sL sR t.mem) := by
+  have eL := mL a s heL hpL
+  have eR := mR b t heR hpR
+  obtain ⟨sL, hsL, _⟩ := Exec.run_exists eL
+  obtain ⟨sR, hsR, _⟩ := Exec.run_exists eR
+  have hent : RelEntry DL DR s :=
+    ⟨heL.live, heL.ret, by rw [← zt.regs]; exact heR.ret, heL.retAligned⟩
+  exact ⟨⟨sL, sR, hsL, hsR⟩, Exec.run_all eL, Exec.run_all eR,
+    fun l r rl rr => hrel s t l r heL.pc hent hXpre huni zt rl rr⟩
+
+/-- **Total equivalence from entries that differ in a zone** (checker adapter over
+    `equiv_of_meets_leftZ`). `equiv_of_typed_left` for a certificate with an entry zone: the
+    right function entered in `t`, which is the left entry `s` (at the right entry) except in the `X.entryZone` bytes below `sp`. Its signature reads no
     memory contents (`memFree`), so it admits `t`. -/
 theorem equiv_of_typed_leftZ {cL cR : Code} {fL fR : Fn} {X : Cert} {T : TokEnv}
     (hcL : fL.check cL = true) (hcR : fR.check cR = true) (hnL : fL.callees = [])
@@ -516,14 +578,8 @@ theorem equiv_of_typed_leftZ {cL cR : Code} {fL fR : Fn} {X : Cert} {T : TokEnv}
       ObsFrom X.obs s sL sR t.mem) := by
   have hpR0 := sigWeaker_sound hw hpL fR.entry
   have hpR : fR.sig.Pre T a.1 a.2 t := Typed.Sig.pre_of_regs hmf hpR0 (fun r => zt.regs r)
-  have eL := Fn.check_sound_leaf fL cL T hcL hnL hpL' a s heL hpL
-  have eR := Fn.check_sound_leaf fR cR T hcR hnR hpR' a t heR hpR
-  obtain ⟨sL, hsL, _⟩ := Exec.run_exists eL
-  obtain ⟨sR, hsR, _⟩ := Exec.run_exists eR
-  have hent : RelEntry [(fL.entry, 4 * fL.size)] [(fR.entry, 4 * fR.size)] s :=
-    ⟨heL.live, heL.ret, by rw [← zt.regs]; exact heR.ret, heL.retAligned⟩
-  refine ⟨⟨sL, sR, hsL, hsR⟩, Exec.run_all eL, Exec.run_all eR, fun l r rl rr => ?_⟩
-  exact checkV_soundZ hck ht heL.pc hent (sigPre2_sound hpre hpL hpR0)
-    (uni_soundZ hcL hcR hnL hnR hpL' hpR' hu heL hpL heR hpR zt.regs) zt rl rr
+  exact equiv_of_meets_leftZ (Fn.check_sound_leaf fL cL T hcL hnL hpL')
+    (Fn.check_sound_leaf fR cR T hcR hnR hpR') (zoneEquiv_of_checkV hck ht) s t a a heL hpL heR hpR
+    (sigPre2_sound hpre hpL hpR0) (uni_soundZ hcL hcR hnL hnR hpL' hpR' hu heL hpL heR hpR zt.regs) zt
 
 end NoCompiler.Rel
