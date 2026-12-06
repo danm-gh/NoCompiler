@@ -6,6 +6,13 @@
 
 `safe check` reads typed assembly for RV64 (`riscv64`) or AArch64 (`aarch64`), and typed assembly or Lean `Armv7em.Fn` modules (`.lean`) for ARMv7E-M / Thumb-2 (`thumb`, aliases `thumbv7em`, `armv7em`, `armv7m`, `cortex-m`). It selects the target from `--target`, a recognizable linked image (ELF64 `EM_RISCV` / `EM_AARCH64` or ELF32 `EM_ARM` with Thumb interworking bit handling), or source detection, with RV64 as the fallback. `--prove` requires both `--image FILE.elf` and `--export-lean OUT.lean` (for Thumb-2, `--image` is an `ET_EXEC` ELF32 and the Lean checker uses `Armv7em.Fn.check_sound` for leaf certificates and `Armv7em.Prog.check_sound` for linked call graphs). `safe link` checks groups of RV64, AArch64, or Thumb assembly files. Use `safe link --target thumb caller.s callee.s` to check cross-file direct calls.
 
+Use `safe link --target thumb caller.s callee.s --image linked.elf
+--prove --certs --export-lean Linked.lean` to check a closed group of Thumb
+functions against the linked executable. Identical declarations across
+files are allowed. The checker writes `Linked.lean.certs.lean` with a
+kernel decision per instruction and a closed-program safety theorem.
+The linked proof uses the current Thumb Lean certificate profile.
+
 The Thumb assembly route supports affine scalar arithmetic, scalar loads
 and stores, aligned immediate SP adjustments, direct `bl` calls to safe
 functions in the checked file group, and loops with an `inv` and a `decreases`
@@ -162,3 +169,14 @@ exactly the object's function. Each difference is printed as `FILE:LINE: [rule] 
 Thumb source-only checking also accepts guarded byte borrows, `int` fields with checked exit values, read-only `u8` fields, and transfers of whole fieldless writable heap
 ranges and tokens. These contracts currently require source-only mode
 because the Thumb Lean certificate checker uses a smaller signature profile.
+
+A Thumb loop can declare its owned capabilities with `owns [ ... ]` in
+the `inv` annotation. Clauses can use the invariant variables and may
+have guards. Each incoming edge instantiates the clauses using its
+register and stack bindings, then checks the complete owned capability
+set. For example, `owns [phase = 0 => Buffer]` requires the `Buffer`
+token exactly when the edge's phase is zero. `owns []` requires no
+owned capabilities. Omit `owns` to infer the owned set at the loop
+entry. Borrowed regions continue to follow the function's borrow
+contract. Explicit loop ownership and partial contracts use the
+source-only Thumb checker.
