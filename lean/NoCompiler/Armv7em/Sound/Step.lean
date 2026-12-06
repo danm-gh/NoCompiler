@@ -1,5 +1,5 @@
 import NoCompiler.Armv7em.Sound.Core
-import NoCompiler.Armv7em.ImageStep
+import NoCompiler.Armv7em.CallProof
 
 /-!
 Single-instruction and call soundness helpers for the ARMv7E-M typed checker (`Check.lean`).
@@ -1498,18 +1498,44 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         unfold Shared.SigW.writeRegions Typed.Sig.entryCaps
         exact List.mem_flatMap.2 ⟨bf.cap, List.mem_filter.2 ⟨List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩), hexC hex⟩, hrf⟩
       · exact ⟨Spec.stackRegion E.s0 f.sig.stack, List.mem_append_right _ (List.mem_cons_self ..), hStackSub x hxr⟩
-  refine Armv7em.reach_of_call
-    (returned := fun s' => (Sig32.spec σg E.T).Done (ιg, E.F) s1 s' ∧
-      Frame ((Sig32.spec σg E.T).perm (ιg, E.F) s1) s1.mem s'.mem)
-    (Core.Reach.one hd ⟨s1, hstep⟩ (fun _ ht => (Step.det hstep ht).symm))
-    hDgSub hPermLe
-    (fun u hu => by
-      have heq : u = s1 := hu
-      rw [heq]
-      exact hMeetsG (ιg, E.F) s1 hEntryG hPreG (fun x hx => hprot x (hPermLe.2 x hx)))
-    (fun s2 _ ⟨hDoneG, hFrameG⟩ => ?_)
-  obtain ⟨hhalt2, hpc2, hit2, hpres2, hpostG⟩ := hDoneG
-  rw [hretPc] at hpc2
+  let contract : Core.CallContract (thumbTarget prof) := {
+    target := tgt
+    returnAddr := some (f.pcOf (k + 1))
+    callee := Dg
+    arguments := σg.inRegs.map fun (r, e) => (regOfTyped r, BitVec.ofInt 32 (e.eval ιg))
+    stackBytes := σg.stack
+    loans := (Sig32.spec σg E.T).perm (ιg, E.F) s1 }
+  have hcontract :
+      contract.Holds ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) s1 := by
+    refine ⟨hEntryG.pc, hEntryG.live, ?_, ?_, ?_, hPermLe⟩
+    · intro ret hret
+      cases hret
+      exact hretPc
+    · intro r v hm
+      obtain ⟨p, hp, heq⟩ := List.mem_map.mp hm
+      cases heq
+      have hreg : Shared.HasIntW 32 ιg (s1.reg (regOfTyped p.1)) p.2 := hPreG.1 p hp
+      exact hreg.word_eq ((Shared.HasIntW.ofInt (n := 32) (ι := ιg) (p.2.eval ιg)).of_eq
+        (IExpr.eval_lit _ _))
+    · refine ⟨hEntryG.spAligned, hEntryG.lrThumb, hEntryG.lrNotExc, hEntryG.retOutside, ?_⟩
+      apply Shared.Perm.canWrite_mono hPermLe
+      apply Shared.Perm.canWrite_of_covers (r := Spec.stackRegion s1 σg.stack)
+      · exact List.mem_append_right _ (List.mem_singleton_self _)
+      · change (Spec.stackRegion s1 σg.stack).within (Spec.stackRegion s1 σg.stack)
+        exact Shared.Region.within_refl _
+  refine (thumbTarget prof).callReturnOfHolds (c := contract) (extra := fun u => u = s1)
+    (returned := fun u v => (Sig32.spec σg E.T).Done (ιg, E.F) u v ∧
+      Frame ((Sig32.spec σg E.T).perm (ιg, E.F) u) u.mem v.mem)
+    rfl (Core.Reach.one hd ⟨s1, hstep⟩ (fun t ht => by
+      have eq := Step.det hstep ht
+      exact eq ▸ ⟨hcontract, rfl⟩)) hDgSub ?_ ?_
+  · intro u _ hu
+    subst u
+    have run := hMeetsG (ιg, E.F) s1 hEntryG hPreG (fun x hx => hprot x (hPermLe.2 x hx))
+    exact Core.Exec.mono (fun _ hv => ⟨hv.1.2.1.trans hretPc, hv⟩) run
+  intro u s2 _ hu _ hpc2 ⟨hDoneG, hFrameG⟩
+  subst u
+  obtain ⟨hhalt2, _, hit2, hpres2, hpostG⟩ := hDoneG
   obtain ⟨ιg', _, hιg'Eq, houtRegsG, hpostHoldG, _, _, _, _⟩ := hpostG
   let x0 := max f.fresh (S.maxVar + 1)
   have hx0F : f.fresh ≤ x0 := Nat.le_max_left ..
