@@ -332,6 +332,38 @@ Implemented (`Rel/ReplaceSafe.lean`, generic over `IsaLowering`; P1-E 1):
 - `faultFree_of_exec`: a total candidate is fault free.
 - `Replaces`: the joint L3 statement (unrestricted `TotalRefine`, candidate `MemSafe` and
   `FaultFree`).
+- `SafeS U C inD s0` and `FaultFreeS U inD s0`: the same two judgements for any pair of an
+  unrestricted machine `U` and a permission-checked machine `C`:
+  - `SafeS`: every `U`-step from a reached state is a `C`-step;
+  - `FaultFreeS`: every reached state has a `U`-step.
+  - They are only stated together. A faulting access has no step, so `FaultFreeS` excludes it.
+    This is the warning of the design note below.
+  - `safe_of_reach`: a total checked run (`Core.Reach C`) gives `SafeS`, `FaultFreeS` and
+    totality of `U`, when the permission is local: where a `C`-step exists, every `U`-step is one.
+    `safe_of_exec` is the `IsaLowering` instance; `MemSafe.safeS` relates the two forms.
+
+RV64 (`Rel/ReplaceSafeRV64.lean`):
+- The judgements use the refinement's own machine `stepOf c = Step c Perm.top` (`ecall` with any
+  kernel answer included), `Step c P` with `P` the signature's `Spec.perm`, and the domain
+  `inDom D`. Locality is `Step.restrict`.
+- `safe_of_meets`: a function meeting its signature is `SafeS`, `FaultFreeS` and total from every
+  admitted entry.
+- Typed reuse:
+  - `Fn.check_congr`: `Fn.check` reads the image only at the function's points.
+  - `Prog.check_iff`: `Prog.check` = every function's own check ∧ `Prog.checkEnv` (signatures, call
+    distances, callee domains; arithmetic only).
+  - `Fn.check_of_same`: an unchanged function's check on the original image is its check on the
+    candidate when `Fn.sameAt` holds (one decode per point, no re-typing).
+  - This generalizes the archived `Prog.check_replace` to any number of replaced or added records:
+    the environment part is re-checked and may change, since a replaced callee can grow.
+- `safe_equiv`, the joint theorem: from `wholeRefine`'s certificates and the candidate's closed
+  typed program (with `main` in its environment at `C.domR`):
+  - the candidate totally refines the original;
+  - it is `SafeS` under `main`'s permission;
+  - it is `FaultFreeS`;
+  - it terminates where `main`'s signature holds.
+  - Test: `RelTests/ReplaceMainSafe`, where the candidate's program reuses the original's `main`
+    record.
 
 Design notes (unchanged):
 
@@ -343,7 +375,8 @@ semantics is checked:
     safe.
 - Each ISA adapter separates Running / Returned-Exited / Faulted / Stuck, and says whether a
   fault is the absence of a step (RV64, AArch64 today) or a transition to a fault state.
-- First implementation: the candidate's safety comes from its typed whole-program check.
+- First implementation: the candidate's safety comes from its typed whole-program check (done for
+  RV64: `safe_equiv`).
 
 Code immutability, needed for the code image to stay the ELF's image, must be derived from
 certificates for **both** sides, syscalls included. The original side is a proof-internal

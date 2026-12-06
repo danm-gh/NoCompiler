@@ -20,6 +20,11 @@ shared `IsaLowering` (its `exec`, `handoff`, `InstrOk`) and the shared `Core` ru
 - `totalRefine_of_safe`: a total refinement of the permission-checked machines (what
   `Ctx.relSim` and the region checkers give) is one of the unrestricted machines, given both
   sides `MemSafe`.
+- `SafeS`/`FaultFreeS`: the same two judgements for any pair (unrestricted, checked) of step
+  relations; `safe_of_reach`: a total checked run (the typed checkers' `Exec`) gives both and the
+  totality of the unrestricted machine, when the permission is local (a state where a checked
+  step exists takes only checked steps). RV64 (`Step c Perm.top`, `Step c P`, with `ecall`) is
+  an instance (Rel/ReplaceSafeRV64); `safe_of_exec` is the `IsaLowering` instance.
 - `Replaces`: the joint statement of a replacement at L3: total refinement of the unrestricted
   machines and the candidate memory safe and fault free.
 -/
@@ -170,5 +175,79 @@ theorem faultFree_of_exec {Q : L.State → Prop} {s0 : L.State}
   | step _ hex _ =>
     obtain ⟨t, i, hc, he⟩ := hex
     exact ⟨i, hc, .inl (by rw [he]; rfl)⟩
+
+/-! ## Safety of any machine pair
+
+The same two judgements for an arbitrary pair of step relations: `U` the unrestricted machine
+(what the hardware runs) and `C` the permission-checked one. RV64's `Step c Perm.top` and
+`Step c P` (whose environment steps, `ecall`, are steps of both) are an instance; so are
+`stepU` and `Ctx.step` above. -/
+
+section Gen
+variable {σ : Type} {U C : σ → σ → Prop} {inD Q : σ → Prop}
+
+/-- **Memory safety** (any machine pair): every step the unrestricted machine takes from a state
+    it reaches from `s0` inside `inD` is a permission-checked step. -/
+def SafeS (U C : σ → σ → Prop) (inD : σ → Prop) (s0 : σ) : Prop :=
+  ∀ s, Steps U inD s0 s → inD s → ∀ t, U s t → C s t
+
+/-- **Fault freedom** (any machine): every state the machine reaches from `s0` inside `inD` can
+    step. -/
+def FaultFreeS (U : σ → σ → Prop) (inD : σ → Prop) (s0 : σ) : Prop :=
+  ∀ s, Steps U inD s0 s → inD s → ∃ t, U s t
+
+/-- A checked `Reach` holds at every state the unrestricted machine reaches, when the
+    permission is local (where a checked step exists, every unrestricted step is checked). -/
+theorem reach_of_steps (hloc : ∀ s t t', inD s → C s t' → U s t → C s t)
+    (hQ : ∀ s, Q s → ¬ inD s) {s0 s : σ} (hr : Steps U inD s0 s) (h : Core.Reach C inD Q s0) :
+    Core.Reach C inD Q s := by
+  induction hr with
+  | refl => exact h
+  | step hin hst _ ih =>
+    cases h with
+    | done hq => exact absurd hin (hQ _ hq)
+    | step _ hex hall =>
+      obtain ⟨t', ht'⟩ := hex
+      exact ih (hall _ (hloc _ _ _ hin ht' hst))
+
+/-- **Safety from a checked `Reach`.** A total run of the permission-checked machine (what the
+    typed checkers give: `VerifiedImg`, `Meets`) makes the unrestricted machine memory safe,
+    fault free and total from the same state, stopping at the same `Q`. -/
+theorem safe_of_reach (hloc : ∀ s t t', inD s → C s t' → U s t → C s t)
+    (hCU : ∀ s t, C s t → U s t) (hQ : ∀ s, Q s → ¬ inD s) {s0 : σ}
+    (h : Core.Reach C inD Q s0) :
+    SafeS U C inD s0 ∧ FaultFreeS U inD s0 ∧ Core.Reach U inD Q s0 := by
+  refine ⟨fun s hr hin t ht => ?_, fun s hr hin => ?_,
+    h.lift (fun _ h => h) hCU fun s s' hin ⟨_, h1⟩ h' => hloc s s' _ hin h1 h'⟩
+  · cases reach_of_steps hloc hQ hr h with
+    | done hq => exact absurd hin (hQ _ hq)
+    | step _ hex _ => obtain ⟨t', ht'⟩ := hex; exact hloc _ _ _ hin ht' ht
+  · cases reach_of_steps hloc hQ hr h with
+    | done hq => exact absurd hin (hQ _ hq)
+    | step _ hex _ => obtain ⟨t', ht'⟩ := hex; exact ⟨t', hCU _ _ ht'⟩
+
+/-- Safety is kept along an unrestricted step. -/
+theorem SafeS.next {s0 t : σ} (hs : SafeS U C inD s0) (hin : inD s0) (h : U s0 t) :
+    SafeS U C inD t := fun u hr hu => hs u (.step hin h hr) hu
+
+end Gen
+
+/-- `MemSafe` is `SafeS` of `stepU` and `Ctx.step`, plus the handoff clause. -/
+theorem MemSafe.safeS {s0 : L.State} (h : MemSafe L code P inD s0) :
+    SafeS (stepU L code) (Ctx.step L code P) inD s0 :=
+  fun _ hr hin _ ht => step_of_safe h hr hin ht
+
+/-- For a lowering, a total run of `Ctx.step` gives `SafeS`, `FaultFree` and totality of the
+    unrestricted machine. -/
+theorem safe_of_exec {Q : L.State → Prop} {s0 : L.State} (h : Exec (Ctx.step L code P) inD Q s0) :
+    SafeS (stepU L code) (Ctx.step L code P) inD s0 ∧ FaultFree L code inD s0 ∧
+      Exec (stepU L code) inD Q s0 := by
+  obtain ⟨hs, _, hx⟩ := safe_of_reach (U := stepU L code) (C := Ctx.step L code P)
+    (fun s t t' _ h1 h2 => by
+      obtain ⟨i', hc', hok, _⟩ := h1
+      obtain ⟨i, hc, he⟩ := h2
+      rw [hc] at hc'; cases hc'; exact ⟨_, hc, hok, he⟩)
+    (fun _ _ => stepU_of_step) (fun _ hq => hq.1) h
+  exact ⟨hs, faultFree_of_exec hx, hx⟩
 
 end NoCompiler.Rel.Replace.Safe

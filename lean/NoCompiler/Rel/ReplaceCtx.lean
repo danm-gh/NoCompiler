@@ -304,7 +304,7 @@ theorem exec1_kv : ∀ (op : MOp w R X) {pk : Option (BitVec w)} {K : List (R ×
       intro rv hrv
       rcases List.mem_cons.mp hrv with e' | hrv
       · subst e'
-        simp only [MState.setReg_reg, if_true]
+        simp only [MState.setReg_reg, ite_true]
         exact cpcO_eval hp hv
       · exact hkill rv hrv
     · exact hkill

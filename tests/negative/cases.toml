@@ -282,6 +282,13 @@ plan = "§4 composition: a changed instruction in unchanged code, clobbered call
 what = "on RV64 (Rel/ReplaceCtxRV64, the program of RelTests/ReplaceMainCtx), the shared context rows (Rel/ReplaceCtx) fail for a changed shared instruction, a register read without agreement, an indirect jump in shared code, a known return address the call does not establish, an unmarked region entry, an undeclared ret; the typed check (mainOk) fails for a region entry without a known ra, a return point where ra is not the entry ra, a missing region, a region certificate with a stack zone"
 lean = "RelTests.ReplaceMainCtxNegative"
 
+[[case]]
+id = "lean-replace-main-safe"
+label = "semantic-negative"
+plan = "§4 composition: a changed instruction in unchanged code; an observably equal but out-of-bounds candidate"
+what = "the candidate's typed program (Rel/ReplaceSafeRV64, RelTests/ReplaceMainSafe) does not reuse the original's typing of main when the candidate changes one of main's instructions (Fn.sameAt), main's domain is not the candidate's with the original's smaller g record, and the original's g record does not type the candidate's g"
+lean = "RelTests.ReplaceMainSafe"
+
 # ---------------------------------------------------------------------------------------------
 # Whole-program replacement (A): regions of examples/rel/replace_loop_{l,r}.s (RelTests/ReplaceRV64).
 
