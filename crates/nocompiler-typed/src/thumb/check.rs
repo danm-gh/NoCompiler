@@ -302,47 +302,48 @@ fn retained_fields<'a>(
 fn write_fields(
     state: &mut Ty,
     facts: &[Formula],
+    names: &mut Names,
     start: &Lin,
     width: u8,
     value: Option<&Lin>,
 ) -> Option<()> {
     let end = start.add_const(width as i128)?;
     let mut retained = retained_fields(state, facts, std::iter::once((start, &end)))?;
-    for cap in &state.caps {
-        let CapKind::Bytes {
-            base,
-            fields,
-            mode: Mode::Rw,
-            ..
-        } = &cap.kind
-        else {
-            continue;
-        };
-        let Some((offset, value)) = start.sub(base)?.as_const().zip(value) else {
-            continue;
-        };
-        if width != 4 || !in_word(state, facts, value) {
-            continue;
-        }
-        let updated = if let Some(old) = fields.get(&offset) {
-            let high = old
-                .as_const()
-                .map(|old| Lin::konst(old.div_euclid(WORD) * WORD))
-                .or_else(|| in_word(state, facts, old).then(|| Lin::konst(0)));
-            high.and_then(|high| high.add(value))
-                .map(|new| (offset, new))
-        } else {
-            let low_offset = offset.checked_sub(4)?;
-            fields.get(&low_offset).and_then(|old| {
-                let low = old
-                    .as_const()
-                    .map(|old| Lin::konst(old.rem_euclid(WORD)))
-                    .or_else(|| in_word(state, facts, old).then(|| old.clone()))?;
-                low.add(&value.scale(WORD)?).map(|new| (low_offset, new))
+    let mut derived = Vec::new();
+    if let Some(value) = value.filter(|_| matches!(width, 1 | 2 | 4)) {
+        let mut fresh = || Lin::var(names.fresh("q"));
+        let mut slice = |value, offset, width| {
+            crate::transfer::byte_slice(value, offset, width, &mut fresh, &mut derived, |goal| {
+                entails(state, facts, goal)
             })
         };
-        if let Some((offset, value)) = updated {
-            retained.get_mut(&cap.id)?.insert(offset, value);
+        for cap in &state.caps {
+            let CapKind::Bytes {
+                base,
+                fields,
+                mode: Mode::Rw,
+                ..
+            } = &cap.kind
+            else {
+                continue;
+            };
+            let Some(offset) = start.sub(base)?.as_const() else {
+                continue;
+            };
+            for (&field, old) in fields {
+                let displacement = offset.checked_sub(field)?;
+                let low = displacement.max(0);
+                let high = displacement.checked_add(width.into())?.min(8);
+                if low >= high {
+                    continue;
+                }
+                let count = (high - low) as u32;
+                let from = (low - displacement) as u32;
+                let stored = slice(value, from, count)?;
+                let old_slice = slice(old, low as u32, count)?;
+                let delta = stored.sub(&old_slice)?.scale(1_i128 << (8 * low))?;
+                retained.get_mut(&cap.id)?.insert(field, old.add(&delta)?);
+            }
         }
     }
     for cap in &mut state.caps {
@@ -352,8 +353,10 @@ fn write_fields(
             *fields = known;
         }
     }
+    state.facts.extend(derived);
     Some(())
 }
+
 fn stack_block(
     state: &mut Ty,
     base: &[Formula],
@@ -451,8 +454,7 @@ fn effect(instr: &Instr) -> Option<(u8, AddSub<u8>)> {
 }
 
 fn supported_signature(sig: &Sig) -> bool {
-    !(sig.partial
-        || sig.syscall
+    !(sig.syscall
         || sig.frame.is_some()
         || sig
             .take
@@ -460,13 +462,7 @@ fn supported_signature(sig: &Sig) -> bool {
             .chain(&sig.give)
             .any(|clause| match &clause.kind {
                 CapKind::Token(_) => false,
-                CapKind::Bytes {
-                    heap,
-                    mode,
-                    fields,
-                    u8s,
-                    ..
-                } => !heap || *mode != Mode::Rw || !fields.is_empty() || !u8s.is_empty(),
+                CapKind::Bytes { heap, mode, .. } => !heap || *mode != Mode::Rw,
             })
         || sig
             .borrow
@@ -478,6 +474,7 @@ fn supported_signature(sig: &Sig) -> bool {
 
 pub(super) fn supports_lean(sig: &Sig) -> bool {
     supported_signature(sig)
+        && !sig.partial
         && sig.take.is_empty()
         && sig.give.is_empty()
         && sig.borrow.iter().all(|clause| {
@@ -488,6 +485,27 @@ pub(super) fn supports_lean(sig: &Sig) -> bool {
                         if fields.is_empty() && u8s.is_empty(),
                 )
         })
+}
+
+fn field_requirements(
+    required: &BTreeMap<i128, Lin>,
+    known: &BTreeMap<i128, Lin>,
+    shift: i128,
+    resolve: impl Fn(&Lin) -> Option<Lin>,
+    modulus: Option<i128>,
+) -> Option<Vec<Formula>> {
+    required
+        .iter()
+        .map(|(&offset, expected)| {
+            let difference = known
+                .get(&shift.checked_add(offset)?)?
+                .sub(&resolve(expected)?)?;
+            Some(match modulus {
+                Some(modulus) => Formula::Dvd(modulus, difference),
+                None => Formula::Eq(difference),
+            })
+        })
+        .collect()
 }
 
 fn match_owned(
@@ -523,6 +541,7 @@ fn match_owned(
                         CapKind::Bytes {
                             base: a,
                             len: l,
+                            fields: known,
                             heap: true,
                             mode: Mode::Rw,
                             ..
@@ -530,6 +549,7 @@ fn match_owned(
                         CapKind::Bytes {
                             base: b,
                             len: m,
+                            fields: required,
                             heap: true,
                             mode: Mode::Rw,
                             ..
@@ -537,6 +557,14 @@ fn match_owned(
                     ) => {
                         Formula::eq(a, b).is_some_and(under_guard)
                             && Formula::eq(l, m).is_some_and(under_guard)
+                            && field_requirements(
+                                required,
+                                known,
+                                0,
+                                |value| Some(value.clone()),
+                                Some(1_i128 << 64),
+                            )
+                            .is_some_and(|facts| facts.into_iter().all(under_guard))
                     }
                     _ => false,
                 }
@@ -555,6 +583,7 @@ fn call(
     entry_sp: &Lin,
     line: usize,
 ) -> Result<(), CheckError> {
+    crate::program::check_partial_call(caller, callee, line, &callee.name)?;
     let error = |rule, message| CheckError::new(rule, line, message);
     let prove = |goal: &Formula| entails(state, base, goal);
     let le = |a: &Lin, b: &Lin| Formula::le(a, b).is_some_and(|g| prove(&g));
@@ -696,19 +725,17 @@ fn call(
                         (fields, held_fields, Some(1_i128 << 64)),
                         (u8s, held_u8s, None),
                     ] {
-                        for (&offset, expected) in required {
-                            let Some(value) = shift.checked_add(offset).and_then(|k| known.get(&k))
-                            else {
-                                requirements.push(Formula::False);
-                                break;
-                            };
-                            let expected = expected.subst_all(&input).ok_or_else(invalid)?;
-                            let difference = value.sub(&expected).ok_or_else(invalid)?;
-                            requirements.push(match modulus {
-                                Some(modulus) => Formula::Dvd(modulus, difference),
-                                None => Formula::Eq(difference),
-                            });
-                        }
+                        let Some(conditions) = field_requirements(
+                            required,
+                            known,
+                            shift,
+                            |expr| expr.subst_all(&input),
+                            modulus,
+                        ) else {
+                            requirements.push(Formula::False);
+                            break;
+                        };
+                        requirements.extend(conditions);
                     }
                 }
                 sources.push(Formula::and(requirements));
@@ -796,7 +823,7 @@ fn call(
         if let Some(fact) = capability_facts(
             &clause.guard,
             &clause.kind,
-            CapabilityValidity::RangeBounds,
+            CapabilityValidity::FieldBounds,
             WORD,
         ) {
             state.facts.push(fact);
@@ -975,8 +1002,13 @@ pub(super) fn function(
         let vars = crate::sig::bind_point_variables(&annotation.vars, &mut scope, names);
         let (mut facts, measure) = crate::sig::point_constraints(annotation, &scope)
             .map_err(|msg| CheckError::new(Rule::LoopInv, p.line, msg))?;
-        let measure = measure
-            .ok_or_else(|| error(Rule::LoopDecreases, p.line, "missing decreases measure"))?;
+        if measure.is_none() && !sig.partial {
+            return Err(error(
+                Rule::LoopDecreases,
+                p.line,
+                "missing decreases measure",
+            ));
+        }
         let binding = |binding: &crate::syntax::SRegTy, facts: &mut Vec<Formula>| {
             let expr = binding.expr.as_ref().ok_or_else(|| {
                 error(
@@ -1019,12 +1051,14 @@ pub(super) fn function(
                 })?;
             wide.insert(offset, binding(slot_binding, &mut facts)?);
         }
-        loops.push(Loop {
-            head: index,
-            last: *layout.bodies[&index].last().unwrap(),
-            vars: vars.clone(),
-            measure: measure.clone(),
-        });
+        if let Some(measure) = measure.clone() {
+            loops.push(Loop {
+                head: index,
+                last: *layout.bodies[&index].last().unwrap(),
+                vars: vars.clone(),
+                measure,
+            });
+        }
         invariants.insert(
             index,
             crate::point::Annotation {
@@ -1032,17 +1066,16 @@ pub(super) fn function(
                     regs,
                     facts,
                     slots: StackSlots { wide, narrow: () },
-                    caps: entry.caps.clone(),
                     ..Default::default()
                 },
                 bound: vars,
-                measure: Some(measure),
+                measure,
                 line: p.line,
                 extra: (),
             },
         );
     }
-    let check_invariant = |names: &mut Names, target: usize, incoming: &Ty| {
+    let check_invariant = |names: &mut Names, target: usize, incoming: &Ty, expected: &[Owned]| {
         let invariant = &invariants[&target];
         let fail = || {
             error(
@@ -1051,9 +1084,6 @@ pub(super) fn function(
                 "incoming edge does not establish the invariant",
             )
         };
-        if incoming.caps != invariant.state.caps {
-            return Err(fail());
-        }
         invariant.check_edge(
             names,
             incoming,
@@ -1090,6 +1120,72 @@ pub(super) fn function(
                     |a, b| equivalent(source, &base, a, b),
                 )
                 .map_err(|_| fail())?;
+                let expected_owned = expected
+                    .iter()
+                    .filter(|cap| cap.origin.is_none())
+                    .map(|cap| cap.clause().instantiate_output(subst));
+                if match_owned(source, &base, expected_owned).is_none_or(|matched| {
+                    matched.len()
+                        != source
+                            .caps
+                            .iter()
+                            .filter(|cap| {
+                                cap.origin.is_none()
+                                    && !entails(source, &base, &Formula::negate(cap.guard.clone()))
+                            })
+                            .count()
+                }) {
+                    return Err(fail());
+                }
+                for cap in expected.iter().filter(|cap| cap.origin.is_some()) {
+                    let Some(actual) = source.caps.iter().find(|other| other.origin == cap.origin)
+                    else {
+                        return Err(fail());
+                    };
+                    let CapKind::Bytes {
+                        fields: wanted,
+                        u8s: wanted_bytes,
+                        ..
+                    } = &cap.kind
+                    else {
+                        return Err(fail());
+                    };
+                    let CapKind::Bytes {
+                        fields: known,
+                        u8s: known_bytes,
+                        ..
+                    } = &actual.kind
+                    else {
+                        return Err(fail());
+                    };
+                    let guard = cap
+                        .guard
+                        .map_lin(&mut |e| e.subst_all(subst))
+                        .ok_or_else(fail)?;
+                    let implies =
+                        |fact| entails(source, &base, &crate::transfer::guarded_fact(&guard, fact));
+                    if !implies(actual.guard.clone()) {
+                        return Err(fail());
+                    }
+                    if !implies(Formula::False) {
+                        for (needed, have, modulus) in [
+                            (wanted, known, Some(1_i128 << 64)),
+                            (wanted_bytes, known_bytes, None),
+                        ] {
+                            let goals = field_requirements(
+                                needed,
+                                have,
+                                0,
+                                |e| e.subst_all(subst),
+                                modulus,
+                            )
+                            .ok_or_else(fail)?;
+                            if !goals.into_iter().all(implies) {
+                                return Err(fail());
+                            }
+                        }
+                    }
+                }
                 crate::point::check_facts(&ann.state.facts, subst, |fact| {
                     entails(source, &base, fact)
                 })
@@ -1098,19 +1194,33 @@ pub(super) fn function(
         )
     };
     let mut points = vec![None; count];
+    let mut context = (&mut *names, BTreeMap::<usize, Vec<Owned>>::new());
     check_points(
-        names,
+        &mut context,
         layout.order,
         count,
         entry,
-        |names, index, incoming| {
+        |(names, loop_caps), index, incoming| {
             let state = match incoming.as_slice() {
                 [] => None,
                 edges if invariants.contains_key(&index) => {
+                    let mut head = invariants[&index].state.clone();
+                    head.caps = edges[0].caps.clone();
                     for edge in edges {
-                        check_invariant(names, index, edge)?;
+                        check_invariant(names, index, edge, &head.caps)?;
                     }
-                    Some(invariants[&index].state.clone())
+                    loop_caps.insert(index, head.caps.clone());
+                    for cap in head.caps.iter().filter(|cap| cap.origin.is_none()) {
+                        if let Some(fact) = capability_facts(
+                            &cap.guard,
+                            &cap.kind,
+                            CapabilityValidity::FieldBounds,
+                            WORD,
+                        ) {
+                            head.facts.push(fact);
+                        }
+                    }
+                    Some(head)
                 }
                 [state] => Some(state.clone()),
                 [first, peers @ ..] => {
@@ -1147,7 +1257,7 @@ pub(super) fn function(
             points[index] = state.clone();
             Ok(state)
         },
-        |names, index, mut state| {
+        |(names, _), index, mut state| {
             let p = &func.instrs[index];
             match &p.instr {
                 Instr::Bx { rm: LR, cond: None } => {
@@ -1188,9 +1298,9 @@ pub(super) fn function(
                             "push may overwrite a read-only field",
                         ));
                     }
-                    write_fields(&mut state, &base, &start, width, None).ok_or_else(|| {
-                        error(Rule::MemWrite, p.line, "overflow in push field update")
-                    })?;
+                    write_fields(&mut state, &base, names, &start, width, None).ok_or_else(
+                        || error(Rule::MemWrite, p.line, "overflow in push field update"),
+                    )?;
                 }
                 Instr::Pop { regs, pop_pc } => {
                     let mut regs = regs.clone();
@@ -1388,7 +1498,7 @@ pub(super) fn function(
                         ));
                     }
                     let stored = state.regs.get(rt).cloned();
-                    write_fields(&mut state, &base, &address, *width, stored.as_ref())
+                    write_fields(&mut state, &base, names, &address, *width, stored.as_ref())
                         .ok_or_else(|| error(Rule::MemWrite, p.line, "overflow in field update"))?;
                     if matches!(region, Memory::Stack) {
                         let offset = slot(&address);
@@ -1580,9 +1690,11 @@ pub(super) fn function(
             )
         },
         |_, from, to| to <= from,
-        |names, from, to, state| {
-            let substitution = check_invariant(names, to, &state)?;
-            let measure = invariants[&to].measure.as_ref().unwrap();
+        |(names, loop_caps), from, to, state| {
+            let substitution = check_invariant(names, to, &state, &loop_caps[&to])?;
+            let Some(measure) = &invariants[&to].measure else {
+                return Ok(());
+            };
             crate::transfer::check_decrease(
                 measure,
                 &substitution,
