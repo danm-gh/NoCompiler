@@ -1,6 +1,6 @@
 import NoCompiler.Rel.TypedPointView
 import NoCompiler.Rel.TypeGuided
-import NoCompiler.Armv7em.Sound.Main
+import NoCompiler.Armv7em.Sound.Point
 import NoCompiler.Armv7em.Rel.Sound
 import NoCompiler.Armv7em.Rel.Spec
 import NoCompiler.Armv7em.Sem
@@ -502,5 +502,211 @@ theorem equiv_of_sigU {prof : Profile} {cL cR : Code} {fL fR : Fn} {TL TR : TokE
     heL hpL hkL heR hpR hkR hsp
     ⟨hpre, uniFrom_of_typed hL hR hnL hnR (fun _ hm => hm) (fun _ hm => hm) huni
       heL hpL hkL heR hpR hkR⟩
+
+/-! ## Call-crossing point invariants for linked programs (`Prog.frameTable`) -/
+
+/-- Find the linked function whose mixed-width code extent contains `pc` (zero-extended 32-bit). -/
+def linkedOwner (fs : List Fn) (pc : Word) : Option Fn :=
+  if pc.toNat < 2 ^ 32 then
+    fs.find? fun f => Shared.Dom.mem [(f.entry, f.byteSize)] (BitVec.ofNat 32 pc.toNat)
+  else none
+
+theorem linkedOwner_spec {fs : List Fn} {pc : Word} {f : Fn}
+    (lookup : linkedOwner fs pc = some f) :
+    pc.toNat < 2 ^ 32 ∧ f ∈ fs ∧
+      Shared.Dom.mem [(f.entry, f.byteSize)] (BitVec.ofNat 32 pc.toNat) := by
+  unfold linkedOwner at lookup
+  split at lookup
+  · rename_i hlt
+    exact ⟨hlt, List.mem_of_find?_eq_some lookup,
+      List.find?_some
+        (p := fun g : Fn => Shared.Dom.mem [(g.entry, g.byteSize)] (BitVec.ofNat 32 pc.toNat))
+        lookup⟩
+  · cases lookup
+
+theorem linkedOwner_agrees {fs : List Fn} {pc : Word} {f g : Fn}
+    (lookup : linkedOwner fs pc = some g) (member : f ∈ fs)
+    (inside : Shared.Dom.mem [(f.entry, f.byteSize)] (BitVec.ofNat 32 pc.toNat))
+    (disjoint : ∀ a ∈ fs, ∀ b ∈ fs, a ≠ b → ∀ p,
+      Shared.Dom.mem [(a.entry, a.byteSize)] p →
+      ¬ Shared.Dom.mem [(b.entry, b.byteSize)] p) : f = g := by
+  obtain ⟨_, found, covers⟩ := linkedOwner_spec lookup
+  by_cases equal : f = g
+  · exact equal
+  · exact False.elim (disjoint f member g found equal _ inside covers)
+
+/-- Linked views keep point facts (and register/parameter facts) while omitting bindings to
+    the root activation's entry registers (since callees have their own entry states). -/
+def linkedViewAt (owner : Word → Option Fn) (pc : Word) : Option TyView :=
+  TyView.linkedView owner viewAt pc
+
+/-- Project the active checked point of a linked execution to `Rel.Gen.PointsHold`.
+    The owner table must agree with the active frame wherever it provides a view. -/
+theorem points_of_linked {prof : Profile} {c : Code} {D : Dom32} {T : TokEnv32} {s0 : State}
+    {owner : Word → Option Fn} {w : Nat → Word}
+    (active : ∀ u, Core.Steps (Step prof c Perm32.top) (InD D) s0 u →
+      u.halted = false → ∀ f, owner (u.pc.zeroExtend 64) = some f →
+        ∃ frame : PointFrame, frame.fn = f ∧ frame.atPoint T u ∧
+          f.structOk = true ∧ Sig32.Pre f.sig T frame.parameters frame.loans frame.entryState) :
+    Rel.Gen.PointsHold (M := mach prof) (linkedViewAt owner) c D s0 w := by
+  intro u steps live V hv
+  change linkedViewAt owner (u.pc.zeroExtend 64) = some V at hv
+  obtain ⟨f, original, ho, hview, rfl⟩ := TyView.linkedView_some hv
+  have steps' : Core.Steps (Step prof c Perm32.top) (InD D) s0 u := by
+    rw [inD_eq_mach prof D]; exact steps
+  obtain ⟨frame, hf, atPoint, checked, pre⟩ := active u steps' live f ho
+  subst f
+  obtain ⟨k, S, hk, hpk, hS, rfl⟩ := viewAt_some hview
+  obtain ⟨⟨j, ι⟩, hj, hpj, S', hS', holds⟩ := atPoint
+  have sf := structOk_spec checked
+  have hpc : u.pc = frame.fn.pcOf k := (zeroExtend_inj32 hpk).symm
+  have heq : j = k := by
+    have hidx : frame.fn.indexOfPc (frame.fn.pcOf j) = frame.fn.indexOfPc (frame.fn.pcOf k) := by
+      rw [← hpj, hpc]
+    rw [Fn.indexOfPc_pcOf sf hj, Fn.indexOfPc_pcOf sf hk] at hidx
+    exact Option.some.inj hidx
+  subst j
+  rw [hS] at hS'
+  cases hS'
+  have hnoPc : ∀ p ∈ S.regs, p.1 ≠ Reg4.pc := sf.tysNoPc (k, S) (lookup_mem hS)
+  have h := tyView_holds (prof := prof) sf hnoPc pre.2.1 holds
+  exact ⟨ι, h.withoutEntry⟩
+
+/-- The linked prefix and owner certificates discharge `Rel.Gen.PointsHold`. -/
+theorem points_of_linked_dispatch {prof : Profile} {f : Fn} {c : Code} {D : Dom32} {T : TokEnv32}
+    {ιp : Val} {F : TokFp32} {s0 : State} {owner : Word → Option Fn} {w : Nat → Word}
+    {suspended : PointFrame → List PointFrame → Prop}
+    {resume : PointFrame → PointFrame → State → Prop}
+    (checked : f.check prof c = true) (entry : Entry D f.entry s0)
+    (pre : Sig32.Pre f.sig T ιp F s0)
+    (initial : suspended ⟨f, s0, ιp, F, D⟩ [])
+    (dispatch : ∀ {a stack s t}, InD D s → Step prof c Perm32.top s t →
+      a.atPoint T s → suspended a stack → InD D t →
+      ∃ b next, Generic.FrameMove resume a t stack b next ∧ b.atPoint T t ∧ suspended b next)
+    (inDomain : ∀ {pc : Addr32} {g}, owner (pc.zeroExtend 64) = some g → D.mem pc)
+    (agrees : ∀ {a stack u g}, a.atPoint T u → suspended a stack →
+      owner (u.pc.zeroExtend 64) = some g →
+      a.fn = g ∧ g.structOk = true ∧ Sig32.Pre g.sig T a.parameters a.loans a.entryState) :
+    Rel.Gen.PointsHold (M := mach prof) (linkedViewAt owner) c D s0 w := by
+  apply points_of_linked (T := T)
+  intro u steps live g lookup
+  obtain ⟨frame, stack, point, pending⟩ :=
+    reach_linked_points checked entry pre initial dispatch steps ⟨inDomain lookup, live⟩
+  obtain ⟨hf, hc, hp⟩ := agrees point pending lookup
+  exact ⟨frame, hf, point, hc, hp⟩
+
+/-- A disjoint linked function table supplies owner agreement for `Rel.Gen.PointsHold`. -/
+theorem points_of_linked_table {prof : Profile} {f : Fn} {c : Code} {D : Dom32} {T : TokEnv32}
+    {ιp : Val} {F : TokFp32} {s0 : State} {fs : List Fn} {w : Nat → Word}
+    {suspended : PointFrame → List PointFrame → Prop}
+    {resume : PointFrame → PointFrame → State → Prop}
+    (checked : f.check prof c = true) (entry : Entry D f.entry s0)
+    (pre : Sig32.Pre f.sig T ιp F s0)
+    (initial : suspended ⟨f, s0, ιp, F, D⟩ [])
+    (dispatch : ∀ {a stack s t}, InD D s → Step prof c Perm32.top s t →
+      a.atPoint T s → suspended a stack → InD D t →
+      ∃ b next, Generic.FrameMove resume a t stack b next ∧ b.atPoint T t ∧ suspended b next)
+    (covers : ∀ g ∈ fs, Shared.Dom.sub [(g.entry, g.byteSize)] D)
+    (disjoint : ∀ a ∈ fs, ∀ b ∈ fs, a ≠ b → ∀ p,
+      Shared.Dom.mem [(a.entry, a.byteSize)] p →
+      ¬ Shared.Dom.mem [(b.entry, b.byteSize)] p)
+    (valid : ∀ {a stack}, suspended a stack → a.fn ∈ fs ∧ a.fn.structOk = true ∧
+      Sig32.Pre a.fn.sig T a.parameters a.loans a.entryState) :
+    Rel.Gen.PointsHold (M := mach prof) (linkedViewAt (linkedOwner fs)) c D s0 w := by
+  have hofNat : ∀ pc : Addr32, BitVec.ofNat 32 (pc.zeroExtend 64).toNat = pc := fun pc => by
+    rw [toNat_zeroExtend32]; exact BitVec.eq_of_toNat_eq (by simp)
+  apply points_of_linked_dispatch checked entry pre initial dispatch
+  · intro pc g lookup
+    obtain ⟨_, member, inside⟩ := linkedOwner_spec lookup
+    rw [hofNat] at inside
+    exact covers g member pc inside
+  · intro a stack u g point pending lookup
+    obtain ⟨member, structureOk, pre⟩ := valid pending
+    obtain ⟨_, hk, hpc, _⟩ := point
+    have inside : Shared.Dom.mem [(a.fn.entry, a.fn.byteSize)]
+        (BitVec.ofNat 32 (u.pc.zeroExtend 64).toNat) := by
+      rw [hofNat, hpc]
+      exact pcOf_mem (structOk_spec structureOk) hk
+    have h := linkedOwner_agrees lookup member inside disjoint
+    subst g
+    exact ⟨rfl, structureOk, pre⟩
+
+/-- A checked linked table discharges `Rel.Gen.PointsHold` for a non-leaf root. -/
+theorem points_of_checked_table {prof : Profile} {f : Fn} {c : Code} {D : Dom32} {T : TokEnv32}
+    {ιp : Val} {F : TokFp32} {s0 : State} {table : List (Fn × Dom32)} {w : Nat → Word}
+    (member : (f, D) ∈ table) (entry : Entry D f.entry s0)
+    (pre : Sig32.Pre f.sig T ιp F s0)
+    (prot : Protected c ((Sig32.spec f.sig T).perm (ιp, F) s0))
+    (bodies : ∀ g d, (g, d) ∈ table → g.check prof c = true)
+    (doms : ∀ g d, (g, d) ∈ table → Shared.Dom.sub [(g.entry, g.byteSize)] d)
+    (links : ∀ g d, (g, d) ∈ table → g.CalleesWith prof c d T (linkedTarget table))
+    (covers : ∀ g ∈ table.map Prod.fst, Shared.Dom.sub [(g.entry, g.byteSize)] D)
+    (disjoint : ∀ a ∈ table.map Prod.fst, ∀ b ∈ table.map Prod.fst, a ≠ b → ∀ pc,
+      Shared.Dom.mem [(a.entry, a.byteSize)] pc →
+      ¬ Shared.Dom.mem [(b.entry, b.byteSize)] pc) :
+    Rel.Gen.PointsHold (M := mach prof) (linkedViewAt (linkedOwner (table.map Prod.fst))) c D s0 w := by
+  apply points_of_linked_table
+    (suspended := fun a stack => a.Ready T c table ∧ PointStack T c table D a stack)
+    (resume := fun _ caller u => caller.atPoint T u) (bodies f D member) entry pre
+  · exact ⟨⟨member, entry, pre, prot⟩, .root fun _ h => h.1⟩
+  · intro a stack u v _ step point pending inside
+    exact checkedStackStep bodies doms links point step inside pending.1 pending.2
+  · exact covers
+  · exact disjoint
+  · intro a stack pending
+    have checked := bodies _ _ pending.1.member
+    unfold Fn.check at checked
+    simp only [Bool.and_eq_true] at checked
+    exact ⟨List.mem_map.2 ⟨_, pending.1.member, rfl⟩, checked.1.1, pending.1.pre⟩
+
+/-- The closed program checker supplies the bodies, domains, and linked call transitions for
+    `Rel.Gen.PointsHold` across calls and returns. -/
+theorem points_of_closed_program {prof : Profile} {f : Fn} {c : Code} {D : Dom32} {T : TokEnv32}
+    {ιp : Val} {F : TokFp32} {s0 : State} {fs : List Fn} {w : Nat → Word}
+    (checked : Prog.check prof c [] fs = true)
+    (member : (f, D) ∈ Prog.frameTable [] fs) (entry : Entry D f.entry s0)
+    (pre : Sig32.Pre f.sig T ιp F s0)
+    (prot : Protected c ((Sig32.spec f.sig T).perm (ιp, F) s0))
+    (covers : ∀ g ∈ (Prog.frameTable [] fs).map Prod.fst, Shared.Dom.sub [(g.entry, g.byteSize)] D)
+    (disjoint : ∀ a ∈ (Prog.frameTable [] fs).map Prod.fst,
+      ∀ b ∈ (Prog.frameTable [] fs).map Prod.fst, a ≠ b → ∀ pc,
+      Shared.Dom.mem [(a.entry, a.byteSize)] pc →
+      ¬ Shared.Dom.mem [(b.entry, b.byteSize)] pc) :
+    Rel.Gen.PointsHold (M := mach prof)
+      (linkedViewAt (linkedOwner ((Prog.frameTable [] fs).map Prod.fst))) c D s0 w := by
+  obtain ⟨bodies, doms, links⟩ := Prog.closed_frameTable_sound (T := T) checked
+  exact points_of_checked_table member entry pre prot bodies doms links covers disjoint
+
+/-- Discharge `Rel.Gen.UniFromG` for two checked closed multi-function programs. -/
+theorem uniFrom_of_closed_program {prof : Profile} {fL fR : Fn} {cL cR : Code}
+    {DL DR : Dom32} {fsL fsR : List Fn} {X : Cert}
+    (checkedL : Prog.check prof cL [] fsL = true)
+    (checkedR : Prog.check prof cR [] fsR = true)
+    (memL : (fL, DL) ∈ Prog.frameTable [] fsL)
+    (memR : (fR, DR) ∈ Prog.frameTable [] fsR)
+    (coversL : ∀ g ∈ (Prog.frameTable [] fsL).map Prod.fst, Shared.Dom.sub [(g.entry, g.byteSize)] DL)
+    (coversR : ∀ g ∈ (Prog.frameTable [] fsR).map Prod.fst, Shared.Dom.sub [(g.entry, g.byteSize)] DR)
+    (disjointL : ∀ a ∈ (Prog.frameTable [] fsL).map Prod.fst,
+      ∀ b ∈ (Prog.frameTable [] fsL).map Prod.fst, a ≠ b → ∀ pc,
+      Shared.Dom.mem [(a.entry, a.byteSize)] pc →
+      ¬ Shared.Dom.mem [(b.entry, b.byteSize)] pc)
+    (disjointR : ∀ a ∈ (Prog.frameTable [] fsR).map Prod.fst,
+      ∀ b ∈ (Prog.frameTable [] fsR).map Prod.fst, a ≠ b → ∀ pc,
+      Shared.Dom.mem [(a.entry, a.byteSize)] pc →
+      ¬ Shared.Dom.mem [(b.entry, b.byteSize)] pc)
+    (hu : Rel.Gen.uniOkG
+      (linkedViewAt (linkedOwner ((Prog.frameTable [] fsL).map Prod.fst)))
+      (linkedViewAt (linkedOwner ((Prog.frameTable [] fsR).map Prod.fst))) X = true)
+    {TL TR : TokEnv32} {s : State} {a b : Val × TokFp32}
+    (heL : Entry DL fL.entry s) (hpL : (Sig32.spec fL.sig TL).pre a s)
+    (hkL : Protected cL ((Sig32.spec fL.sig TL).perm a s))
+    (heR : Entry DR fR.entry (s.setPc fR.entry))
+    (hpR : (Sig32.spec fR.sig TR).pre b (s.setPc fR.entry))
+    (hkR : Protected cR ((Sig32.spec fR.sig TR).perm b (s.setPc fR.entry))) :
+    Rel.Gen.UniFromG (M := mach prof) X cL DL cR DR s (s.setPc fR.entry) :=
+  Rel.Gen.uniFromG_of_points
+    (points_of_closed_program checkedL memL heL hpL hkL coversL disjointL)
+    (points_of_closed_program checkedR memR heR hpR hkR coversR disjointR)
+    hu
 
 end NoCompiler.Armv7em.Rel
