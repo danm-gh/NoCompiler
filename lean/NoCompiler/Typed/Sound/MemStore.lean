@@ -207,20 +207,4 @@ theorem Fn.storeE_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' :
           exact (hb i hi).2 (hI.stack c hcm _ this (hb i hi).1)
         rw [this]; exact h2
 
-/-- Lemma 6. -/
-theorem Fn.store_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : STy} {s : State}
-    {ι : Val} {F : TokFp} (hI0 : Inv f T P s0 ι0 S s ι F)
-    {op : StOp} {rs1 rs2 : Reg} {off : BitVec 12} (hl : f.store S op rs1 rs2 off = some S') :
-    InstrOk P (.store op rs1 rs2 off) s ∧ ∃ s', exec (.store op rs1 rs2 off) s = some s' ∧
-      ∃ ι', (∀ y : Nat, y < f.fresh → ι' y = ι y) ∧ Inv f T P s0 ι0 S' s' ι' F ∧ s'.pc = s.pc + 4 := by
-  unfold Fn.store at hl
-  cases he : S.reg rs1 with
-  | none => simp [he] at hl
-  | some e =>
-    simp only [he, Option.bind_some] at hl
-    obtain ⟨hal, hok, ι', g, hI'⟩ := f.storeE_sound hprot hI0 (ea_hasInt off hI0.regs he)
-      (ea_maxVar off he) (StOp.width_pos op) hl (s.pc + 4)
-    refine ⟨hok, _, ?_, ι', g, hI', by simp⟩
-    simp only [exec, if_pos hal]
-
 end NoCompiler.Typed

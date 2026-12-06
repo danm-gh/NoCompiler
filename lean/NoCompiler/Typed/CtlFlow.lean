@@ -5,8 +5,8 @@ import NoCompiler.Generic.Affine
 
 /-!
 Control transfers and affine register writes of the RV64 typed checker through the shared
-lowering (M6d): branches, `jal zero` and the affine register writes (`lui`, `auipc`, `addi`,
-`add`, `sub`, `slli`, `shNadd`) are checked by interpreting their lowered micro-operations
+lowering (M6d): branches, `jal zero`, the affine register writes (`lui`, `auipc`, `addi`,
+`add`, `sub`, `slli`, `shNadd`), and loads and stores outside frame slots are checked by interpreting their lowered micro-operations
 (`NoCompiler/RV64/Lower.lean`) with `Generic.Transfer`, on an abstract state of the type at the
 point and the concrete program counter. The soundness of the step (execution, access
 permissions, the successor's pc) comes from the lowering's correspondence
@@ -47,7 +47,18 @@ def regIE (S : STy) : LReg → Option IExpr
 def affine (q : Q) (e : VExp 64 LReg) : Option IExpr :=
   Generic.Affine.eval (fun x => .lit x.toInt) (regIE q.S) (.lit q.pc.toNat) e
 
-def step (f : Fn) (q : Q) : RV64.Lower.Op → Option Q
+/-- The checker's own rules the transfers use (defined in Check.lean, after this file). -/
+structure Rules where
+  facts : STy → BrOp → IExpr → IExpr → List Constr × List Constr
+  load : STy → LdOp → Reg → IExpr → Option STy
+  store : STy → Nat → Option IExpr → IExpr → Option STy
+
+/-- The RV64 load a lowered access stands for. -/
+def ldOf (acc : Access) : Option LdOp :=
+  [LdOp.lb, .lh, .lw, .ld, .lbu, .lhu, .lwu].find? fun op =>
+    acc == RV64.Lower.acc op.width (RV64.Lower.ldSigned op)
+
+def step (f : Fn) (R : Rules) (q : Q) : RV64.Lower.Op → Option Q
   | .guard c => if known q c = some true then some q else none
   | .setPc e => (Generic.Known.eval (fun _ => none) q.pc (fun _ => none) e).map fun pc => { q with pc }
   -- a register write: its affine expression, else a fresh word (`sp` and `x0` are not written
@@ -57,6 +68,20 @@ def step (f : Fn) (q : Q) : RV64.Lower.Op → Option Q
     some { q with S := match affine q e with
       | some ie => q.S.setReg rd (some ie)
       | none => Fn.anyWord q.S rd (f.freshAt q.S) }
+  -- a load into a register other than `x0`/`sp`, at an affine address (`Fn.loadE`)
+  | .load (some rd) acc a =>
+    if rd = 0 ∨ rd = 2 then none else
+    match ldOf acc, affine q a with
+    | some op, some a0 => (R.load q.S op rd a0).map fun S => { q with S }
+    | _, _ => none
+  -- a store of a register at an affine address (`Fn.storeE`)
+  | .store acc a (.reg (some r)) =>
+    match affine q a with
+    | some a0 =>
+      if acc = RV64.Lower.acc acc.bytes false ∧ 0 < acc.bytes then
+        (R.store q.S acc.bytes (q.S.reg r) a0).map fun S => { q with S }
+      else none
+    | none => none
   | _ => none
 
 /-- On a branch edge: the facts of the comparison's outcome (`Fn.branchFacts`). -/
@@ -70,19 +95,17 @@ def assume (facts : STy → BrOp → IExpr → IExpr → List Constr × List Con
     | _, _ => some q
   | none => some q
 
-def transfer (f : Fn) (facts : STy → BrOp → IExpr → IExpr → List Constr × List Constr) :
-    Generic.Transfer 64 LReg RV64.Lower.Opaque Q where
-  step := step f
-  assume := assume facts
+def transfer (f : Fn) (R : Rules) : Generic.Transfer 64 LReg RV64.Lower.Opaque Q where
+  step := step f R
+  assume := assume R.facts
 
 /-- The index of a program counter inside the function, if it is one. -/
 def Fn.indexOf (f : Fn) (pc : Word) : Nat := (pc - f.entry).toNat / 4
 
 /-- Every lowered path ends at an instruction of the function, by an edge the checker accepts. -/
-def Fn.flowOk (f : Fn) (facts : STy → BrOp → IExpr → IExpr → List Constr × List Constr)
-    (k : Nat) (S : STy) (i : Instr) : Bool :=
+def Fn.flowOk (f : Fn) (R : Rules) (k : Nat) (S : STy) (i : Instr) : Bool :=
   RV64.Lower.isa.checkTransfer i fun ops =>
-    (transfer f facts).check ops ⟨S, f.pcOf k⟩ fun q =>
+    (transfer f R).check ops ⟨S, f.pcOf k⟩ fun q =>
       f.pcOf (Fn.indexOf f q.pc) == q.pc && f.edge (some k) q.S (Fn.indexOf f q.pc)
 
 end NoCompiler.Typed.CtlFlow
