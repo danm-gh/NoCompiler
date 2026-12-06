@@ -61,3 +61,22 @@ the reset prefix also establishes the r0 fact used by the shared relation
 checker. The kernel-checked `typed_l4` theorem includes both startup
 prefixes, a finished candidate execution, and a matching original execution
 for every finished candidate execution.
+
+## Replay the certified firmware pair from the CLI
+
+From the repository root, build `RelTests.ThumbTypedReplacement` in the Lean
+project, then pass the original and candidate ELF files in that order.
+
+```sh
+nocompiler verify --thumb-l4 \
+  lean/RelTests/deployment-fixtures/thumb-init.elf \
+  lean/RelTests/deployment-fixtures/thumb-replacement.elf
+```
+
+This mode covers the shipped Cortex-M fixture and its board and reset model.
+The generated Lean module checks both raw input files byte for byte against
+the images used by the typed startup and replacement certificate.
+`RelCheck.deployed_l4` combines that binding with the two startup runs,
+candidate termination and the matching original run for each finished
+candidate run. The JSON verdict identifies the proof file and both input
+digests. Use `--keep DIR` to choose the parent directory for proof artifacts.

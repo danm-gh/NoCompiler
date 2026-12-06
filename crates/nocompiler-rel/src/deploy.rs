@@ -557,6 +557,108 @@ fn axioms(out: &str, theorem: &str) -> Option<Vec<String>> {
     Some(list.split(',').map(|a| a.trim().to_string()).collect())
 }
 
+/// Check the certified Cortex-M firmware pair against the supplied raw ELF files.
+pub(crate) fn verify_thumb_l4(
+    left: &str,
+    right: &str,
+    keep: Option<&str>,
+) -> (Map<String, Value>, u8) {
+    use std::{fs, path::Path};
+
+    let mut result = Map::new();
+    let fail = |mut result: Map<String, Value>, status: &str, error: String, code| {
+        result.insert("status".into(), json!(status));
+        result.insert("error".into(), json!(error));
+        (result, code)
+    };
+    let read = |path: &str| {
+        let bytes = fs::read(path).map_err(|err| format!("{path}: {err}"))?;
+        if !bytes.starts_with(b"\x7fELF\x01\x01")
+            || u16_le(&bytes, 16) != Some(2)
+            || u16_le(&bytes, 18) != Some(EM_ARM)
+        {
+            return Err(format!("{path}: expected a little-endian ARM ET_EXEC"));
+        }
+        Ok(bytes)
+    };
+    let (left_bytes, right_bytes) = match (read(left), read(right)) {
+        (Ok(left), Ok(right)) => (left, right),
+        (Err(err), _) | (_, Err(err)) => return fail(result, "invalid-input", err, 3),
+    };
+    let parent = keep.map(Path::new);
+    if let Some(parent) = parent
+        && let Err(err) = fs::create_dir_all(parent)
+    {
+        return fail(result, "tool-error", err.to_string(), 6);
+    }
+    let dir = match lean_runtime::workspace("verify-thumb-l4-", parent) {
+        Ok(dir) => dir.keep(),
+        Err(err) => return fail(result, "tool-error", err.to_string(), 6),
+    };
+    let proof = dir.join("Deployed.lean");
+    let write = || -> std::io::Result<()> {
+        fs::write(dir.join("left.elf"), &left_bytes)?;
+        fs::write(dir.join("right.elf"), &right_bytes)?;
+        fs::write(
+            &proof,
+            include_str!("../../../lean/tools/deploy/thumb-verify-l4.lean"),
+        )
+    };
+    if let Err(err) = write() {
+        return fail(result, "tool-error", err.to_string(), 6);
+    }
+    result.insert("module".into(), json!(proof));
+    let run = lean_runtime::run(
+        &prove::lean_dir(),
+        &proof,
+        Mode::Env,
+        Limits {
+            wall_secs: Some(3600),
+            memory: Some("8G"),
+            ..Limits::default()
+        },
+    );
+    if !run.success() {
+        let (status, code) = if run.completion == lean_runtime::Completion::Failed {
+            ("not-established", 1)
+        } else {
+            ("tool-error", 6)
+        };
+        return fail(result, status, run.diagnostic().into(), code);
+    }
+    let Some(used) = axioms(&run.out, "deployed_l4") else {
+        return fail(
+            result,
+            "not-established",
+            "missing L4 axiom report".into(),
+            1,
+        );
+    };
+    result.insert("axioms".into(), json!(used));
+    for (path, bytes) in [(left, &left_bytes), (right, &right_bytes)] {
+        if !fs::read(path).is_ok_and(|current| &current == bytes) {
+            return fail(
+                result,
+                "tool-error",
+                format!("{path} changed during verification"),
+                6,
+            );
+        }
+    }
+    result.insert("status".into(), json!("verified-l4"));
+    result.insert("target".into(), json!("thumb"));
+    result.insert("theorem".into(), json!("RelCheck.deployed_l4"));
+    result.insert("binding".into(), json!("RelCheck.firmware_inputs"));
+    result.insert(
+        "images".into(),
+        json!({
+            "left": {"path": left, "sha256": format!("{:x}", Sha256::digest(&left_bytes))},
+            "right": {"path": right, "sha256": format!("{:x}", Sha256::digest(&right_bytes))}
+        }),
+    );
+    (result, 0)
+}
+
 /// `nocompiler verify LEFT.elf:… RIGHT.elf:…`: the JSON verdict and the exit code.
 pub fn verify(
     left: &str,
