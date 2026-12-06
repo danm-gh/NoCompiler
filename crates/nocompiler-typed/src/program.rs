@@ -145,8 +145,13 @@ pub(crate) fn check_arguments<'a>(
     read: impl Fn(Reg) -> Option<&'a Lin>,
     mut equal: impl FnMut(&Lin, &Lin) -> bool,
 ) -> Result<(), crate::point::BindingMismatch<'a, Reg>> {
-    let bindings = callee.ins.iter().map(|(reg, value)| (*reg, read(*reg), value));
-    crate::point::check_values(bindings, substitution, |_, actual, expected| equal(actual, expected))
+    let bindings = callee
+        .ins
+        .iter()
+        .map(|(reg, value)| (*reg, read(*reg), value));
+    crate::point::check_values(bindings, substitution, |_, actual, expected| {
+        equal(actual, expected)
+    })
 }
 
 pub(crate) fn check_partial_call(

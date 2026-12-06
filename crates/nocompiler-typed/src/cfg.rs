@@ -256,7 +256,9 @@ pub(crate) fn check_points<C, E, State, Error>(
     incoming[0].push(entry);
     for source in order {
         let edges = std::mem::take(&mut incoming[source]);
-        let Some(state) = point(context, source, edges)? else { continue };
+        let Some(state) = point(context, source, edges)? else {
+            continue;
+        };
         let edges = match transfer(context, source, state)? {
             Step::Edges(edges) => edges,
             Step::Return(state) => {
@@ -508,5 +510,7 @@ pub(crate) fn last_in_order<'a>(
     body: impl IntoIterator<Item = &'a usize>,
     position: impl Fn(usize) -> usize,
 ) -> Option<usize> {
-    body.into_iter().copied().max_by_key(|&index| position(index))
+    body.into_iter()
+        .copied()
+        .max_by_key(|&index| position(index))
 }

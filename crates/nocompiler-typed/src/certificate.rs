@@ -163,10 +163,13 @@ pub(crate) fn point_table<T>(
     points: impl IntoIterator<Item = (usize, T)>,
     mut render: impl FnMut(&mut String, T) -> String,
 ) -> Vec<String> {
-    points.into_iter().map(|(point, state)| {
-        let term = render(out, state);
-        let name = format!("ty_{id}_{point}");
-        let _ = writeln!(out, "def {name} : {lean_type} := {term}\n");
-        format!("({point}, {name})")
-    }).collect()
+    points
+        .into_iter()
+        .map(|(point, state)| {
+            let term = render(out, state);
+            let name = format!("ty_{id}_{point}");
+            let _ = writeln!(out, "def {name} : {lean_type} := {term}\n");
+            format!("({point}, {name})")
+        })
+        .collect()
 }

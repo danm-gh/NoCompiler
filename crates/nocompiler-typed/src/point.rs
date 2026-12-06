@@ -210,7 +210,9 @@ pub(crate) fn check_facts<'a>(
     entails: impl FnMut(&Formula) -> bool,
 ) -> Result<(), Option<Formula>> {
     check_goals(
-        facts.into_iter().map(|fact| fact.map_lin(&mut |e| e.subst_all(subst))),
+        facts
+            .into_iter()
+            .map(|fact| fact.map_lin(&mut |e| e.subst_all(subst))),
         entails,
     )
 }

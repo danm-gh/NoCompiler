@@ -57,7 +57,11 @@ fn lean_ty(t: &Ty, facts: &str) -> String {
 fn lean_types(f: &FnResult, id: &str, out: &mut String) -> Vec<String> {
     const BLOCK: usize = 32;
     let mut blocks = BTreeMap::new();
-    let points = f.types.iter().enumerate().filter_map(|(i, ty)| ty.as_ref().map(|ty| (i, ty)));
+    let points = f
+        .types
+        .iter()
+        .enumerate()
+        .filter_map(|(i, ty)| ty.as_ref().map(|ty| (i, ty)));
     crate::certificate::point_table(out, id, "Ty", points, |out, ty| {
         let facts: Vec<_> = ty.facts.iter().map(lean_formula).collect();
         let mut tail = None;

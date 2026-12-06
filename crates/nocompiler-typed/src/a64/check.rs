@@ -883,7 +883,11 @@ impl Ck<'_> {
                 }
                 let x = self.fresh_at(s);
                 use crate::transfer::{LoadExtension, load_limits};
-                let extension = if *signed { LoadExtension::Word } else { LoadExtension::Zero };
+                let extension = if *signed {
+                    LoadExtension::Word
+                } else {
+                    LoadExtension::Zero
+                };
                 let (_, bound) = load_limits(*bytes as i128, extension);
                 vec![(next, self.write_below(&s1, *rt, x, bound, line)?)]
             }
@@ -1802,16 +1806,28 @@ impl Ck<'_> {
         };
         // the arguments and the entry constraint
         match crate::program::check_arguments(
-            &g, &th, |r| s.regs.get(&r.0), |have, want| self.ent_eqmod(s, have, want),
+            &g,
+            &th,
+            |r| s.regs.get(&r.0),
+            |have, want| self.ent_eqmod(s, have, want),
         ) {
             Ok(()) => {}
             Err(BindingMismatch::Overflow) => return Err(ovf()),
-            Err(BindingMismatch::Value { key, actual, expected }) => {
+            Err(BindingMismatch::Value {
+                key,
+                actual,
+                expected,
+            }) => {
                 let have = actual.map(|v| self.show(v)).unwrap_or("unknown".into());
-                return self.err(Rule::CallArg, line, format!(
-                    "{what}: {} is {have} but the signature needs {}",
-                    Target::Aarch64.reg_name(key), self.show(&expected),
-                ));
+                return self.err(
+                    Rule::CallArg,
+                    line,
+                    format!(
+                        "{what}: {} is {have} but the signature needs {}",
+                        Target::Aarch64.reg_name(key),
+                        self.show(&expected),
+                    ),
+                );
             }
         }
         if let Err(query) =
@@ -3107,9 +3123,10 @@ fn check_body(
         bodies,
     } = structure(f, natural)?;
     // each loop's last point in τ
-    let spans: BTreeMap<_, _> = bodies.iter().map(|(&head, body)| {
-        (head, crate::cfg::last_in_order(body, |k| pos[k]).unwrap())
-    }).collect();
+    let spans: BTreeMap<_, _> = bodies
+        .iter()
+        .map(|(&head, body)| (head, crate::cfg::last_in_order(body, |k| pos[k]).unwrap()))
+        .collect();
     // annotations, in the order of the code (an enclosing loop's head comes first)
     let mut ann: BTreeMap<usize, Annotated> = BTreeMap::new();
     let mut bound_names: BTreeMap<usize, Vec<(String, Var)>> = BTreeMap::new();
@@ -3382,11 +3399,13 @@ fn check_body(
             })
         },
         |ck, k, state| ret_check(ck, &state, &reg_var, f.instrs[k].line),
-        |_, k| CheckError::new(
-            Rule::Cfg,
-            f.instrs[k].line,
-            "control falls off the end of the function",
-        ),
+        |_, k| {
+            CheckError::new(
+                Rule::Cfg,
+                f.instrs[k].line,
+                "control falls off the end of the function",
+            )
+        },
         |_, k, j| pos[j] <= pos[k],
         |_, k, j, t| {
             back.push((k, j, t));
@@ -3404,7 +3423,9 @@ fn check_body(
         if ck.sig.partial {
             continue;
         }
-        let Some(m) = &annotation.measure else { continue };
+        let Some(m) = &annotation.measure else {
+            continue;
+        };
         use crate::transfer::{DecreaseFailure, DecreaseProof, check_decrease};
         let msg = match check_decrease(m, &th, DecreaseProof::SeparateGoals, |goal| {
             ck.ent(&s, goal)
@@ -3474,7 +3495,10 @@ fn ret_kept(ck: &mut Ck, s: &Ty, reg_var: &[(u8, Var)], line: usize) -> F<()> {
         return ck.err(
             Rule::RetPreserved,
             line,
-            format!("{} is not its entry value", Target::Aarch64.reg_name(Reg(r))),
+            format!(
+                "{} is not its entry value",
+                Target::Aarch64.reg_name(Reg(r))
+            ),
         );
     }
     if let Some(v) = s.extra.vdirty.iter().next() {
@@ -3513,14 +3537,20 @@ fn ret_out(ck: &mut Ck, s: &Ty, line: usize) -> F<()> {
         return ck.err(Rule::RetOut, line, m);
     }
     let goals = sig.post.iter().map(|fact| {
-        Some(fact.map_lin(&mut |e| e.subst_all(&th)).unwrap_or(Formula::False))
+        Some(
+            fact.map_lin(&mut |e| e.subst_all(&th))
+                .unwrap_or(Formula::False),
+        )
     });
     if let Err(query) = crate::point::check_goals(goals, |q| ck.ent(s, q)) {
         let query = query.expect("the return uses a false goal on overflow");
         return ck.err(
             Rule::RetOut,
             line,
-            format!("the exit constraint {} does not hold", query.display(ck.names)),
+            format!(
+                "the exit constraint {} does not hold",
+                query.display(ck.names)
+            ),
         );
     }
     // the given ranges: each inside a taken one, apart where one is written (the Lean

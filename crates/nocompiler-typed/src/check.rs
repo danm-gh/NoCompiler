@@ -512,9 +512,9 @@ impl<'a> FnCheck<'a> {
             .iter()
             .map(|l| {
                 let h = self.heads.get(&l.head);
-                let last = crate::cfg::last_in_order(&l.body, |x| {
-                    tpos.get(&x).copied().unwrap_or(0)
-                }).unwrap();
+                let last =
+                    crate::cfg::last_in_order(&l.body, |x| tpos.get(&x).copied().unwrap_or(0))
+                        .unwrap();
                 (
                     l.head,
                     last,
@@ -1092,14 +1092,22 @@ impl<'a> FnCheck<'a> {
                 if matches!(&ck.f.instrs[ix].instr, Instr::Jalr { .. }) {
                     return Ok(Step::Return(st));
                 }
-                Ok(Step::Edges(ck.step(ix, st)?.into_iter().map(|(to, st)| (to, (ix, st))).collect()))
+                Ok(Step::Edges(
+                    ck.step(ix, st)?
+                        .into_iter()
+                        .map(|(to, st)| (to, (ix, st)))
+                        .collect(),
+                ))
             },
             |ck, ix, state| ck.ret(&state, None, ix),
-            |ck, ix| CheckError::new(
-                Rule::Cfg,
-                ck.f.instrs[ix].line,
-                "control falls off the end of the function",
-            ).into(),
+            |ck, ix| {
+                CheckError::new(
+                    Rule::Cfg,
+                    ck.f.instrs[ix].line,
+                    "control falls off the end of the function",
+                )
+                .into()
+            },
             |ck, ix, to| ck.back.contains(&(ix, to)),
             |ck, ix, to, edge| {
                 ck.line = ck.f.instrs[ix].line;
@@ -2773,7 +2781,11 @@ impl<'a> FnCheck<'a> {
         }
         let x = Lin::var(self.fresh("x"));
         use crate::transfer::{LoadExtension, load_limits};
-        let extension = if op.signed() { LoadExtension::Signed } else { LoadExtension::Zero };
+        let extension = if op.signed() {
+            LoadExtension::Signed
+        } else {
+            LoadExtension::Zero
+        };
         let (lo, hi) = load_limits(w, extension);
         for fact in Formula::bounds(&x, lo, hi).unwrap() {
             self.add_fact(st, fact);
@@ -2891,7 +2903,8 @@ impl<'a> FnCheck<'a> {
                     &fields,
                     std::iter::once((&a, &end)),
                     |goal| self.prove(st, goal, "store misses field"),
-                ).ok_or_else(|| ovf(self.line))?;
+                )
+                .ok_or_else(|| ovf(self.line))?;
             }
             _ => {}
         }
@@ -3068,17 +3081,28 @@ impl<'a> FnCheck<'a> {
         }
         // 2. arguments and constraints
         match crate::program::check_arguments(
-            sg, &th, |r| Some(&st.regs[r.0 as usize]),
+            sg,
+            &th,
+            |r| Some(&st.regs[r.0 as usize]),
             |have, want| self.prove_eq64(&st, have, want, "argument"),
         ) {
             Ok(()) => {}
             Err(BindingMismatch::Overflow) => return Err(ovf_().into()),
-            Err(BindingMismatch::Value { key, actual, expected }) => {
+            Err(BindingMismatch::Value {
+                key,
+                actual,
+                expected,
+            }) => {
                 let have = actual.expect("RV64 register bindings are dense");
-                return self.err(crule, format!(
-                    "{what}: {key} is {} but the signature needs {}{}",
-                    self.show(have), self.show(&expected), self.fail_detail(&st),
-                ));
+                return self.err(
+                    crule,
+                    format!(
+                        "{what}: {key} is {} but the signature needs {}{}",
+                        self.show(have),
+                        self.show(&expected),
+                        self.fail_detail(&st),
+                    ),
+                );
             }
         }
         if let Err(query) =
@@ -3140,7 +3164,8 @@ impl<'a> FnCheck<'a> {
                 fields,
                 loans.iter().map(|(start, end)| (start, end)),
                 |goal| self.prove(&st, goal, "write loan misses field"),
-            ).ok_or_else(ovf_)?;
+            )
+            .ok_or_else(ovf_)?;
             fields_after_writes.insert(cap.id, retained);
         }
 
