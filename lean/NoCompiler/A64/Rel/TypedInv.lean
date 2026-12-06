@@ -182,6 +182,41 @@ theorem PointFrame.resumeAt {caller : PointFrame} {T : TokEnv} {k : Nat} {S : Ty
   obtain ⟨hk, ht, _, _⟩ := edgeOk_sound structureOk caps holds hok
   exact ⟨(k + 1, IExpr.upd ι θ), hk, pc, S', hS', ht⟩
 
+/-- Entry and return evidence retained for a resolved ordinary call. -/
+def PointFrame.CallContinuation (caller : PointFrame) (T : TokEnv) (c : Code)
+    (t : Arm64.State) : Prop :=
+  ∃ (callee : PointFrame) (Dg : Dom), callee.entryState = t ∧ callee.atPoint T t ∧
+      callee.fn.check c = true ∧ Entry Dg callee.fn.entry t ∧
+      Sig.Pre callee.fn.sig T callee.parameters callee.loans t ∧
+      Mapped ((Sig.spec callee.fn.sig T).perm (callee.parameters, callee.loans) t) t.mem ∧
+      (∀ u, ¬ InD Dg u →
+        (Sig.spec callee.fn.sig T).Done (callee.parameters, callee.loans) t u →
+        Frame ((Sig.spec callee.fn.sig T).perm (callee.parameters, callee.loans) t)
+          t.mem u.mem → u.status = .Running → caller.atPoint T u)
+
+theorem PointFrame.callContinuation {caller : PointFrame} {T : TokEnv}
+    {c : Code} {D Dg : Dom} {P : Perm} {t : Arm64.State} {target : Word}
+    {f : Fn} {g : Sig} {a : Val × TokFp} {k : Nat} {S : Ty} {old : Val}
+    (structureOk : caller.fn.structOk = true)
+    (pre : Sig.Pre caller.fn.sig T caller.parameters caller.loans caller.entryState)
+    (edge : caller.fn.edge (some k) S (k + 1) = true)
+    (targetEq : f.entry = target) (sig : f.sig = g) (hf : f.check c = true)
+    (run : CalleeRun c P D Dg target T g a t (fun u =>
+      (u.pc = caller.fn.pcOf (k + 1) ∧ ∃ ι, Holds caller.fn
+        (caller.fn.env T caller.parameters caller.loans caller.entryState) S u ι ∧
+        ∀ v < caller.fn.fresh, ι v = old v) ∨
+      (Exited u ∧ MemOk caller.fn
+        (caller.fn.env T caller.parameters caller.loans caller.entryState) u.mem))) :
+    caller.CallContinuation T c t := by
+  rw [← targetEq, ← sig] at run
+  obtain ⟨atCallee, _, finish⟩ := run.pointFrame hf
+  obtain ⟨_, _, calleeEntry, calleePre, calleeMapped, _, _⟩ := run
+  refine ⟨⟨f, _, a.1, a.2⟩, Dg, rfl, atCallee, hf, calleeEntry, calleePre, calleeMapped, ?_⟩
+  intro u hu done frame running
+  rcases finish u hu done frame with ⟨hpc, ι', hhold, _⟩ | ⟨exited, _⟩
+  · exact caller.resumeAt structureOk pre edge hpc ⟨ι', hhold⟩
+  · cases exited <;> simp_all
+
 /-- The concrete direct-call step enters its resolved point table and saves a
     continuation which reconstructs the caller point on an ordinary return. -/
 theorem PointFrame.directCall {caller : PointFrame} {T : TokEnv} {c : Code} {D : Dom}
@@ -198,28 +233,39 @@ theorem PointFrame.directCall {caller : PointFrame} {T : TokEnv} {c : Code} {D :
     (resolve : ∀ g, caller.fn.callees.lookup (caller.fn.pcOf k + off) = some g →
       ∃ f : Fn, f.entry = caller.fn.pcOf k + off ∧
       f.sig = g ∧ f.check c = true) :
-    ∃ (callee : PointFrame) (Dg : Dom), callee.entryState = t ∧ callee.atPoint T t ∧
-      callee.fn.check c = true ∧ Entry Dg callee.fn.entry t ∧
-      Sig.Pre callee.fn.sig T callee.parameters callee.loans t ∧
-      Mapped ((Sig.spec callee.fn.sig T).perm (callee.parameters, callee.loans) t) t.mem ∧
-      (∀ u, ¬ InD Dg u →
-        (Sig.spec callee.fn.sig T).Done (callee.parameters, callee.loans) t u →
-        Frame ((Sig.spec callee.fn.sig T).perm (callee.parameters, callee.loans) t)
-          t.mem u.mem → u.status = .Running → caller.atPoint T u) := by
+    caller.CallContinuation T c t := by
   have ctx := ruleCtx_of_entry structureOk pre mapped holds
   obtain ⟨g, _, Dg, a, lookup, _, edge, _, run⟩ := call_parts ctx holds pc
     (caps_sep structureOk pre (params_eq_of_holds structureOk holds)) entry.sp calls decode checked
   have ht := step_det decode trivial step
   subst t
   obtain ⟨f, target, sig, hf⟩ := resolve g lookup
-  rw [← target, ← sig] at run
-  obtain ⟨atCallee, _, finish⟩ := run.pointFrame hf
-  obtain ⟨_, _, calleeEntry, calleePre, calleeMapped, _, _⟩ := run
-  refine ⟨⟨f, _, a.1, a.2⟩, Dg, rfl, atCallee, hf, calleeEntry, calleePre, calleeMapped, ?_⟩
-  intro u hu done frame running
-  rcases finish u hu done frame with ⟨hpc, ι', hhold, _⟩ | ⟨exited, _⟩
-  · exact caller.resumeAt structureOk pre edge hpc ⟨ι', hhold⟩
-  · cases exited <;> simp_all
+  exact caller.callContinuation structureOk pre edge target sig hf run
+
+/-- The concrete register-call step enters its resolved point table and saves a
+    continuation which reconstructs the caller point on an ordinary return. -/
+theorem PointFrame.registerCall {caller : PointFrame} {T : TokEnv} {c : Code} {D : Dom}
+    {s t : Arm64.State} {k : Nat} {ι : Val} {S : Ty} {rn : Arm64.Reg}
+    (structureOk : caller.fn.structOk = true) (entry : Entry D caller.fn.entry caller.entryState)
+    (pre : Sig.Pre caller.fn.sig T caller.parameters caller.loans caller.entryState)
+    (mapped : Mapped ((Sig.spec caller.fn.sig T).perm
+      (caller.parameters, caller.loans) caller.entryState) caller.entryState.mem)
+    (holds : Holds caller.fn
+      (caller.fn.env T caller.parameters caller.loans caller.entryState) S s ι)
+    (pc : s.pc = caller.fn.pcOf k)
+    (calls : caller.fn.CalleesOk c D T) (decode : instrAt c s.pc = some (.blr rn))
+    (checked : caller.fn.blrOk k S rn = true) (step : A64.Step c Perm.top s t)
+    (resolve : ∀ target g, caller.fn.callees.lookup target = some g →
+      ∃ f : Fn, f.entry = target ∧
+      f.sig = g ∧ f.check c = true) :
+    caller.CallContinuation T c t := by
+  have ctx := ruleCtx_of_entry structureOk pre mapped holds
+  obtain ⟨g, _, Dg, a, dst, lookup, _, edge, _, run⟩ := blr_parts ctx holds pc
+    (caps_sep structureOk pre (params_eq_of_holds structureOk holds)) entry.sp calls decode checked
+  have ht := step_det decode trivial step
+  subst t
+  obtain ⟨f, target, sig, hf⟩ := resolve dst g lookup
+  exact caller.callContinuation structureOk pre edge target sig hf run
 
 /-- The concrete return establishes the exit and memory evidence that a
     suspended call continuation consumes. -/

@@ -867,7 +867,8 @@ theorem blr_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
       ∀ x, c.cap.fp ι E.F x → ¬ d.cap.fp ι E.F x)
     (hsp0 : aligned (reg E.s0 Reg.sp) 16) (hcall : f.CalleesOk c D E.T)
     (hi : instrAt c s.pc = some (.blr rn)) (hok : f.blrOk k S rn = true) :
-    ∃ g S' Dg a t, (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
+    ∃ g S' Dg a t, f.callees.lookup t = some g ∧
+      (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
       Step c P s (exec (.blr rn) s) ∧
       CalleeRun c P D Dg t E.T g a (exec (.blr rn) s) (fun s2 =>
         (s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨
@@ -891,10 +892,10 @@ theorem blr_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
   have hmem := regCallCases_mem hv (h.ent C.sigOk C.caps hcases)
   have hrd : s.readReg64 rn = reg s r := readReg64_src? hr
   obtain ⟨hm1, hv1, hst1, hpc1, hr1, hx1⟩ := blr_fields rn s
-  obtain ⟨g, S', Dg, a, _, hgp, hedge, hrun⟩ := callAt_parts C h hpc hsep hsp0 hcall (hall _ hmem)
+  obtain ⟨g, S', Dg, a, lookup, hgp, hedge, hrun⟩ := callAt_parts C h hpc hsep hsp0 hcall (hall _ hmem)
     hm1 hv1 hst1 (by rw [hpc1, hrd]) hr1 hx1
   obtain ⟨hallow, hrun'⟩ := Lower.checkScalar_sound h.run P (Lower.checkScalar_blr rn)
-  exact ⟨g, S', Dg, a, _, hgp, hedge, .exec h.run hi hallow hrun', hrun⟩
+  exact ⟨g, S', Dg, a, _, lookup, hgp, hedge, .exec h.run hi hallow hrun', hrun⟩
 
 /-- **A call**, total. -/
 theorem call_sound {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
