@@ -420,6 +420,66 @@ theorem PointFrame.checkedStep {a : PointFrame} {T : TokEnv} {c : Code} {table :
       exact .inl (a.svcStep hst pre mapped holds hpc decode hsvc step live)
     · exact .inl (localStep rule)
 
+/-- Facts retained with each activation, independent of the current state. -/
+structure PointFrame.Ready (a : PointFrame) (T : TokEnv) (table : List (Fn × Dom)) : Prop where
+  member : (a.fn, a.domain) ∈ table
+  entry : Entry a.domain a.fn.entry a.entryState
+  pre : Sig.Pre a.fn.sig T a.parameters a.loans a.entryState
+  mapped : Mapped ((Sig.spec a.fn.sig T).perm (a.parameters, a.loans) a.entryState) a.entryState.mem
+
+/-- The top continuation consumes the active activation's exit evidence.
+    Lower continuations retain their own activation evidence. -/
+inductive PointStack (T : TokEnv) (table : List (Fn × Dom)) (component : Dom) :
+    PointFrame → List PointFrame → Prop where
+  | root {a} (exit : ∀ t, a.Returned T a.domain t → ¬ InD component t) :
+      PointStack T table component a []
+  | pending {a caller rest} (ready : caller.Ready T table)
+      (resume : ∀ t, a.Returned T a.domain t → t.status = .Running → caller.atPoint T t)
+      (below : PointStack T table component caller rest) :
+      PointStack T table component a (caller :: rest)
+
+theorem PointStack.replace {T : TokEnv} {table : List (Fn × Dom)} {D : Dom}
+    {a b : PointFrame} {stack : List PointFrame}
+    (pending : PointStack T table D a stack)
+    (exit : ∀ t, b.Returned T b.domain t → a.Returned T a.domain t) :
+    PointStack T table D b stack := by
+  cases pending with
+  | root finish => exact .root fun t actual => finish t (exit t actual)
+  | pending ready resume below =>
+    exact .pending ready (fun t actual => resume t (exit t actual)) below
+
+/-- Derive stack preservation from the linked checker evidence for an actual step. -/
+theorem checkedStackStep {T : TokEnv} {table : List (Fn × Dom)} {D : Dom} {c : Code}
+    {a : PointFrame} {stack : List PointFrame} {s t : Arm64.State}
+    (bodies : ∀ f d, (f, d) ∈ table → f.check c = true)
+    (links : ∀ f d, (f, d) ∈ table → f.CalleesWith c d T (linkedTarget table))
+    (point : a.atPoint T s) (step : A64.Step c Perm.top s t) (inside : InD D t)
+    (ready : a.Ready T table) (stackOk : PointStack T table D a stack) :
+    ∃ b next, Generic.FrameMove (fun _ caller u => caller.atPoint T u) a t stack b next ∧
+      b.atPoint T t ∧ b.Ready T table ∧ PointStack T table D b next := by
+  rcases a.checkedStep (bodies _ _ ready.member) ready.entry ready.pre ready.mapped
+      (links _ _ ready.member) bodies point step inside.2 with localPoint | returned | call | tail
+  · exact ⟨a, stack, .stay _, localPoint, ready, stackOk⟩
+  · cases stackOk with
+    | root exit => exact False.elim (exit t returned inside)
+    | pending callerReady resume below =>
+      have resumed := resume t returned inside.2
+      exact ⟨_, _, .pop _ _ resumed, resumed, callerReady, below⟩
+  · obtain ⟨b, member, entryEq, atCallee, _, entry, pre, mapped, continuation⟩ := call
+    have bReady : b.Ready T table := ⟨member, by simpa only [entryEq] using entry,
+      by simpa only [entryEq] using pre, by simpa only [entryEq] using mapped⟩
+    refine ⟨b, a :: stack, .push _ _, atCallee, bReady, .pending ready ?_ stackOk⟩
+    intro u exited live
+    rw [PointFrame.Returned, entryEq] at exited
+    exact continuation u exited.1 exited.2.1 exited.2.2 live
+  · obtain ⟨b, member, entryEq, atCallee, _, entry, pre, mapped, continuation⟩ := tail
+    have bReady : b.Ready T table := ⟨member, by simpa only [entryEq] using entry,
+      by simpa only [entryEq] using pre, by simpa only [entryEq] using mapped⟩
+    refine ⟨b, stack, .tail _ _, atCallee, bReady, stackOk.replace ?_⟩
+    intro u exited
+    rw [PointFrame.Returned, entryEq] at exited
+    exact continuation u exited.1 exited.2.1 exited.2.2
+
 /-- Machine-prefix soundness for a linked component with certified frame transitions. -/
 theorem reach_linked_points {f : Fn} {c : Code} {D : Dom} {T : TokEnv}
     {ιp : Val} {F : TokFp} {s0 u : Arm64.State}
@@ -594,6 +654,32 @@ theorem points_of_linked_table {f : Fn} {c : Code} {D : Dom} {T : TokEnv}
     have h := linkedOwner_agrees lookup member inside disjoint
     subst g
     exact ⟨rfl, structureOk, pre⟩
+
+/-- A checked linked table discharges Gen's premise for a non-leaf root. -/
+theorem points_of_checked_table {f : Fn} {c : Code} {D : Dom} {T : TokEnv}
+    {ιp : Val} {F : TokFp} {s0 : Arm64.State} {table : List (Fn × Dom)} {w : Nat → Word}
+    (member : (f, D) ∈ table) (entry : Entry D f.entry s0)
+    (pre : Sig.Pre f.sig T ιp F s0)
+    (mapped : Mapped ((Sig.spec f.sig T).perm (ιp, F) s0) s0.mem)
+    (bodies : ∀ g d, (g, d) ∈ table → g.check c = true)
+    (links : ∀ g d, (g, d) ∈ table → g.CalleesWith c d T (linkedTarget table))
+    (covers : ∀ g ∈ table.map Prod.fst, Shared.Dom.sub [(g.entry, 4 * g.size)] D)
+    (disjoint : ∀ a ∈ table.map Prod.fst, ∀ b ∈ table.map Prod.fst, a ≠ b → ∀ pc,
+      Shared.Dom.mem [(a.entry, 4 * a.size)] pc →
+      ¬ Shared.Dom.mem [(b.entry, 4 * b.size)] pc) :
+    Rel.Gen.PointsHold (M := mach) (linkedViewAt (linkedOwner (table.map Prod.fst))) c D s0 w := by
+  apply points_of_linked_table (suspended := fun a stack => a.Ready T table ∧ PointStack T table D a stack)
+    (resume := fun _ caller u => caller.atPoint T u) (bodies f D member) entry pre
+  · exact ⟨⟨member, entry, pre, mapped⟩, .root fun _ h => h.1⟩
+  · intro a stack u v _ step point pending inside
+    exact checkedStackStep bodies links point step inside pending.1 pending.2
+  · exact covers
+  · exact disjoint
+  · intro a stack pending
+    have checked := bodies _ _ pending.1.member
+    unfold Fn.check at checked
+    simp only [Bool.and_eq_true] at checked
+    exact ⟨List.mem_map.2 ⟨_, pending.1.member, rfl⟩, checked.1.1, pending.1.pre⟩
 
 /-- The views of a typed leaf function hold on its runs (`Gen.PointsHold`, the AArch64 adapter's
     soundness). -/
