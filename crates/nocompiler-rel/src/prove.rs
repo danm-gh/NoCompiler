@@ -567,10 +567,11 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
             labels.entry(name).or_insert(s.value);
         }
     }
-    // AArch64 calls (`bl`) to functions the source defines (not the link's stubs), transitively
+    // Calls and tail calls to functions the source defines (not the link's stubs), transitively:
+    // AArch64 `bl`/`b`, RV64 `jal` (any link register). Their code runs as part of the function
+    // (the checker follows a `jal`/`bl` and the return to its constant link address).
     let mut callees: Vec<(u64, u64, String)> = Vec::new();
-    if nocompiler_typed::target::Target::detect(&text)
-        == Some(nocompiler_typed::target::Target::Aarch64)
+    let is_a64 = target_of(&text) == Some(nocompiler_typed::target::Target::Aarch64);
     {
         let defined = |n: &str| {
             text.lines()
@@ -581,31 +582,58 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
             let lo = ((a - text_sec.addr) / 4) as usize;
             let hi = (lo + (n / 4) as usize).min(words.len());
             for (k, &w) in words.iter().enumerate().take(hi).skip(lo.min(hi)) {
-                if w & 0xfc00_0000 != 0x9400_0000 {
-                    continue;
-                }
-                let imm = (w & 0x03ff_ffff) as i64;
-                let off = if imm & 0x0200_0000 != 0 {
-                    imm - 0x0400_0000
+                let off = if is_a64 {
+                    if w & 0x7c00_0000 != 0x1400_0000 {
+                        continue; // not `b`/`bl`
+                    }
+                    let imm = (w & 0x03ff_ffff) as i64;
+                    (if imm & 0x0200_0000 != 0 {
+                        imm - 0x0400_0000
+                    } else {
+                        imm
+                    }) * 4
+                } else if w & 0x7f == 0x17 && k + 1 < hi {
+                    // `auipc rX, hi; jalr rd, lo(rX)` (`call`/`tail`): target relative to the auipc
+                    let j = words[k + 1];
+                    let rx = (w >> 7) & 0x1f;
+                    if j & 0x707f != 0x67 || (j >> 15) & 0x1f != rx || rx == 0 {
+                        continue;
+                    }
+                    let hi20 = (w & 0xffff_f000) as i32 as i64;
+                    let lo12 = ((j as i32) >> 20) as i64;
+                    hi20 + lo12
                 } else {
-                    imm
-                } * 4;
+                    if w & 0x7f != 0x6f {
+                        continue; // not `jal`
+                    }
+                    let imm = (((w >> 31) & 1) << 20)
+                        | (((w >> 21) & 0x3ff) << 1)
+                        | (((w >> 20) & 1) << 11)
+                        | (((w >> 12) & 0xff) << 12);
+                    let imm = imm as i64;
+                    if imm & 0x10_0000 != 0 {
+                        imm - 0x20_0000
+                    } else {
+                        imm
+                    }
+                };
                 let t = (text_sec.addr + 4 * k as u64).wrapping_add(off as u64);
                 if t >= addr && t < addr + size || callees.iter().any(|c| t >= c.0 && t < c.0 + c.1)
                 {
                     continue;
                 }
+                // (not a mapping symbol `$x` at the same address)
                 if let Some(cs) = e.symbols.iter().find(|s| {
                     s.shndx == text_idx
                         && s.value == t
                         && !s.name.is_empty()
                         && !s.name.starts_with("__rl_")
+                        && !s.name.starts_with('$')
+                        && defined(&s.name)
                 }) {
-                    if defined(&cs.name) {
-                        let cn = size_of(cs.value, cs.size);
-                        callees.push((cs.value, cn, cs.name.clone()));
-                        todo.push((cs.value, cn));
-                    }
+                    let cn = size_of(cs.value, cs.size);
+                    callees.push((cs.value, cn, cs.name.clone()));
+                    todo.push((cs.value, cn));
                 }
             }
         }
@@ -765,9 +793,13 @@ pub(crate) fn code_def(name: &str, s: &Side, typed: bool) -> String {
             "def D{name} : Dom := [(fn{name}.entry, 4 * fn{name}.size)]\ndef e{name} : Word := fn{name}.entry\n"
         )
     } else {
+        // the function and the functions it calls (run as part of it)
+        let mut dom = vec![format!("(0x{:x}, {})", s.entry, s.size)];
+        dom.extend(s.callees.iter().map(|c| format!("(0x{:x}, {})", c.0, c.1)));
         format!(
-            "def D{name} : Dom := [(0x{:x}, {})]\ndef e{name} : Word := 0x{:x}\n",
-            s.entry, s.size, s.entry
+            "def D{name} : Dom := [{}]\ndef e{name} : Word := 0x{:x}\n",
+            dom.join(", "),
+            s.entry
         )
     };
     format!(
@@ -2344,6 +2376,14 @@ fn general(
             )
             .arg("--zone")
             .arg(zone.to_string());
+        for c in &l.callees {
+            cmd.arg("--left-extra")
+                .arg(format!("{:#x}:{:#x}", c.0, c.1));
+        }
+        for c in &r.callees {
+            cmd.arg("--right-extra")
+                .arg(format!("{:#x}:{:#x}", c.0, c.1));
+        }
         if typed {
             // a typed pair's precondition must follow from the signatures (sigPreOk2): no
             // sample-based buffer facts, the signatures' bounds instead

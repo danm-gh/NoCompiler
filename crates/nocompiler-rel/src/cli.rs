@@ -108,6 +108,7 @@ fn side(spec: &LinkedSide) -> Result<Code, String> {
         words: t.text,
         lo: entry,
         hi,
+        extra: Vec::new(),
     })
 }
 
@@ -333,6 +334,12 @@ pub struct CheckArgs {
 pub struct InferArgs {
     #[command(flatten)]
     pair: LinkedPair,
+    /// Functions the left side calls, run as part of it (ADDR:SIZE, repeatable).
+    #[arg(long, value_parser = callee_range)]
+    left_extra: Vec<(u64, u64)>,
+    /// Functions the right side calls (ADDR:SIZE, repeatable).
+    #[arg(long, value_parser = callee_range)]
+    right_extra: Vec<(u64, u64)>,
     #[arg(long, conflicts_with = "zone")]
     zone_auto: bool,
     #[arg(long)]
@@ -652,12 +659,26 @@ impl CheckArgs {
     }
 }
 
+fn callee_range(s: &str) -> Result<(u64, u64), String> {
+    let (a, n) = s.split_once(':').ok_or("expected ADDR:SIZE")?;
+    let num = |s: &str| match s.trim().strip_prefix("0x") {
+        Some(h) => u64::from_str_radix(h, 16).map_err(|e| e.to_string()),
+        None => s
+            .trim()
+            .parse()
+            .map_err(|e: std::num::ParseIntError| e.to_string()),
+    };
+    Ok((num(a)?, num(n)?))
+}
+
 impl InferArgs {
     fn run(self) -> ExitCode {
-        let (cl, cr) = match self.pair.load() {
+        let (mut cl, mut cr) = match self.pair.load() {
             Ok(sides) => sides,
             Err(e) => return input_error(e),
         };
+        cl.extra = self.left_extra.clone();
+        cr.extra = self.right_extra.clone();
         let Ok(runs) = usize::try_from(self.runs) else {
             eprintln!("--runs exceeds the platform limit");
             return ExitCode::from(2);
