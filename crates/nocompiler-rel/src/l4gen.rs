@@ -31,24 +31,16 @@ const ABI_KEPT: &str = "ra,sp,gp,tp,s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11";
 /// The caller-saved registers (`t0`–`t6`, `a0`–`a7`).
 const CALLER_SAVED: [u8; 15] = [5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 28, 29, 30, 31];
 
-/// The result registers of the candidate's signature (`#:   out a0: …, a1: …`), as numbers;
-/// `None` for a register other than `a0`–`a7`.
-fn header_outs(header: &[&str]) -> Option<Vec<u8>> {
-    let mut v = Vec::new();
-    for l in header {
-        let Some(r) = l.trim_start_matches("#:").trim().strip_prefix("out ") else {
-            continue;
-        };
-        for item in r.split(',') {
-            let name = item.split(':').next()?.trim();
-            let n = name.strip_prefix('a').and_then(|k| k.parse::<u8>().ok())?;
-            if n > 7 {
-                return None;
-            }
-            v.push(10 + n);
-        }
-    }
-    Some(v)
+/// The result registers of the candidate function's signature (its `out` list, from the typed
+/// parser's structured signature), as numbers; `None` for a register other than `a0`–`a7`, or
+/// when the file does not parse or has no signature for `fname` (then every register is observed).
+fn sig_outs(src: &str, fname: &str) -> Option<Vec<u8>> {
+    let prog = nocompiler_typed::asm::parse(src).ok()?;
+    let (sig, _) = prog.sigs.iter().find(|(s, _)| s.name == fname)?;
+    sig.outs
+        .iter()
+        .map(|o| (10..=17).contains(&o.reg.0).then_some(o.reg.0))
+        .collect()
 }
 const ALL_OUTS: &str = "a0,a1,a2,a3,a4,a5,a6,a7,ra,sp,gp,tp,t0,t1,t2,s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,t3,t4,t5,t6";
 /// Text bytes per kernel walk (`walkT`) of the control-flow and immediate-pair scans.
@@ -703,7 +695,7 @@ impl L4Args {
             .into_iter()
             .map(|s| s + 4)
             .collect();
-        let outs_r = header_outs(&header);
+        let outs_r = sig_outs(&cand_src, &fname);
         let dead = outs_r.as_ref().and_then(|o| {
             let k0: BTreeSet<u8> = CALLER_SAVED
                 .into_iter()
@@ -1884,4 +1876,35 @@ pub(crate) fn sha256_hex(b: &[u8]) -> String {
         .iter()
         .map(|x| format!("{x:02x}"))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CAND: &str = "#: fn identity [n]
+#:   in a0: int(n)
+#:   where 0 ≤ n
+#:   out a1: int
+#:   stack 0
+    .text
+    .globl identity
+identity:
+    mv a1, a0
+    ret
+";
+
+    /// The result registers come from the parsed signature of the named function.
+    #[test]
+    fn sig_outs_from_the_structured_signature() {
+        assert_eq!(sig_outs(CAND, "identity"), Some(vec![11]));
+        // another function: no signature, every register observed
+        assert_eq!(sig_outs(CAND, "other"), None);
+        // a result outside a0–a7
+        let s0 = CAND.replace("out a1: int", "out s0: int");
+        assert_eq!(sig_outs(&s0, "identity"), None);
+        // a commented-out `out` line is not a result (the old text scan read any `#: … out`)
+        let two = CAND.replace("#:   stack 0", "#:   stack 0\n# out a2: int");
+        assert_eq!(sig_outs(&two, "identity"), Some(vec![11]));
+    }
 }
