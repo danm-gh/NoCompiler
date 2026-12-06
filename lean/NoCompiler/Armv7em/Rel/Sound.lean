@@ -1000,12 +1000,32 @@ private theorem flowReg_sound {prof : Profile} {ρ : Env} {σ : Side}
       simp [regN, hlt, Lower.unview]
     · simp [flowReg, hlt] at hu
 
+private theorem flowFlag_sound {prof : Profile} {ρ : Env} {σ : Side}
+    {s : Shared.MState 32 Lower.Reg Lower.Aux} (hrep : Rep prof ρ σ (Lower.unview s))
+    {f : Shared.FlagBit} {u : Tm} (hu : flowFlag σ f = some u) :
+    u.B ρ = s.flags.get f := by
+  have get {index : Nat} (hi : index < 7) (h : flagT σ (32 + index) = some u) :
+      u.B ρ = flagOf (Lower.unview s) index := by
+    dsimp only [flagT] at h
+    split at h
+    · rename_i hb
+      cases h
+      exact hrep.2.2.2.1 index hi hb
+    · cases h
+  cases f with
+  | n => exact get (index := 0) (by decide) hu
+  | z => exact get (index := 1) (by decide) hu
+  | c => exact get (index := 2) (by decide) hu
+  | v => exact get (index := 3) (by decide) hu
+  | q => cases hu
+
 private theorem flowWord_sound {prof : Profile} {ρ : Env} {σ : Side}
     {s : Shared.MState 32 Lower.Reg Lower.Aux}
     {scratch : Option Tm} {e : Shared.VExp 32 Lower.Reg} {t : Tm}
     (hrep : Rep prof ρ σ (Lower.unview s)) (hs : ScratchHolds ρ scratch s)
     (hword : flowWord σ scratch e = some t) : (t.W ρ).truncate 32 = e.eval s :=
-  Generic.Rel.word_sound (by decide : 32 ≤ 64) (flowReg_sound hrep hs) (flowPc_sound hrep) hword
+  Generic.Rel.wordUsing_sound (by decide : 32 ≤ 64) (flowReg_sound hrep hs)
+    (flowPc_sound hrep) (flowFlag_sound hrep) hword
 
 private theorem loadAccess32_value (acc : Shared.Access) (mem : Addr32 → Byte) (addr : Addr32) :
     Shared.loadVal mem (loadAccess32 acc) addr = Shared.loadVal mem acc addr := by
@@ -1105,25 +1125,6 @@ private theorem rep_writeIT {prof : Profile} {ρ : Env} {σ : Side} {s : State}
     exact hfl k hk hb
   · change itRep ρ (setIT σ it).regs { s with itState := it }
     simp [itRep, setIT, Gen.set]
-
-private theorem flowFlag_sound {prof : Profile} {ρ : Env} {σ : Side}
-    {s : Shared.MState 32 Lower.Reg Lower.Aux} (hrep : Rep prof ρ σ (Lower.unview s))
-    {f : Shared.FlagBit} {u : Tm} (hu : flowFlag σ f = some u) :
-    u.B ρ = s.flags.get f := by
-  have get {index : Nat} (hi : index < 7) (h : flagT σ (32 + index) = some u) :
-      u.B ρ = flagOf (Lower.unview s) index := by
-    dsimp only [flagT] at h
-    split at h
-    · rename_i hb
-      cases h
-      exact hrep.2.2.2.1 index hi hb
-    · cases h
-  cases f with
-  | n => exact get (index := 0) (by decide) hu
-  | z => exact get (index := 1) (by decide) hu
-  | c => exact get (index := 2) (by decide) hu
-  | v => exact get (index := 3) (by decide) hu
-  | q => cases hu
 
 private theorem flowCarry_sound {prof : Profile} {ρ : Env} {q : Side}
     {s : Shared.MState 32 Lower.Reg Lower.Aux} {scratch : Option Tm}
@@ -1691,6 +1692,8 @@ theorem sym_sound (prof : Profile) : Rel.Gen.Sym (mach prof) (isa prof) where
             · exact takenViaLowering_sound hld hrep hinF hex false 5
             · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
               simpa [hinF, Cov] using hcov
+          · exact fullViaLowering_sound hld hrep hex
+          · exact fullViaLowering_sound hld hrep hex
           · exact fullViaLowering_sound hld hrep hex
           · exact fullViaLowering_sound hld hrep hex
           · exact fullViaLowering_sound hld hrep hex

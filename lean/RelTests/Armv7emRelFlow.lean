@@ -19,7 +19,7 @@ example (prof : Profile) (σ : NoCompiler.Rel.Side) (pc : Word) (width : Nat)
       .next (setIT { σ with pc := some ((pc.truncate 32 + BitVec.ofNat 32 width).zeroExtend 64) }
         (if ((itOf σ).toNat &&& 0xF) != 0 then State.itAdvance (itOf σ) else itOf σ)) := by
   have hword :
-      Generic.Rel.word (flowReg σ none) (σ.pc.map NoCompiler.Rel.Tm.lit)
+      Generic.Rel.wordUsing (flowReg σ none) (σ.pc.map NoCompiler.Rel.Tm.lit) (flowFlag σ)
         (.bin .add .pc (.lit (BitVec.ofNat 32 width))) =
       some (.lit (pc + (BitVec.ofNat 32 width).zeroExtend 64)) := by
     rw [hp]
@@ -319,6 +319,20 @@ example : fieldResult (.bfc Reg4.r0 8 15) = some 0xcafe00be := by decide +kernel
 example : fieldResult (.bfi Reg4.r0 Reg4.r1 8 15) = some 0xcafea5be := by decide +kernel
 example : fieldResult (.bfx false Reg4.r0 Reg4.r1 4 3) = some 0xa := by decide +kernel
 example : fieldResult (.bfx true Reg4.r0 Reg4.r1 4 3) = some 0xfffffffa := by decide +kernel
+
+private def carryInputs : NoCompiler.Rel.Side :=
+  NoCompiler.Rel.Gen.set operands slotC (.br .beq (.var 0) (.lit 0))
+
+private def carryTransfer (i : Armv7em.Instr) : NoCompiler.Rel.Res :=
+  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1004 0 i carryInputs
+
+private def adc := Armv7em.Instr.adcReg Reg4.r0 Reg4.r1 Reg4.r2 .lsl 0 true false 4
+private def sbc := Armv7em.Instr.sbcReg Reg4.r0 Reg4.r1 Reg4.r2 .lsl 0 true false 4
+
+example : selectedReg 0 (carryTransfer adc) = some 11 := by decide +kernel
+example : selectedReg 1 (carryTransfer adc) = some 10 := by decide +kernel
+example : selectedReg 0 (carryTransfer sbc) = some 4 := by decide +kernel
+example : selectedReg 1 (carryTransfer sbc) = some 3 := by decide +kernel
 
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound

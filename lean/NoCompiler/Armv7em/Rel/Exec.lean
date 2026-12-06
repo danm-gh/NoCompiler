@@ -513,8 +513,15 @@ def flowReg (σ : Side) (scratch : Option Tm) : Lower.Reg → Option Tm
   | none => scratch
   | some r => if r.val < 15 then some (σ.regs r.val) else none
 
+def flowFlag (σ : Side) : Shared.FlagBit → Option Tm
+  | .n => flagT σ slotN
+  | .z => flagT σ slotZ
+  | .c => flagT σ slotC
+  | .v => flagT σ slotV
+  | .q => none
+
 def flowWord (σ : Side) (scratch : Option Tm) (e : Shared.VExp 32 Lower.Reg) : Option Tm :=
-  Generic.Rel.word (flowReg σ scratch) (σ.pc.map Tm.lit) e
+  Generic.Rel.wordUsing (flowReg σ scratch) (σ.pc.map Tm.lit) (flowFlag σ) e
 
 /-- A word load already fills the Thumb destination, so the wide term can stay unsigned. -/
 def loadAccess32 (acc : Shared.Access) : Shared.Access :=
@@ -541,13 +548,6 @@ def flowJump (σ : Side) : Tm → Option Side
   | .rop .and (.var 14) (.lit mask) =>
     if mask = 0xFFFFFFFE#64 then some { σ with pc := none } else none
   | _ => none
-
-def flowFlag (σ : Side) : Shared.FlagBit → Option Tm
-  | .n => flagT σ slotN
-  | .z => flagT σ slotZ
-  | .c => flagT σ slotC
-  | .v => flagT σ slotV
-  | .q => none
 
 def flowCarry (σ : Side) (scratch : Option Tm) : Shared.CExp 32 Lower.Reg → Option Tm
   | .flag .c => none
@@ -736,7 +736,8 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
     else stepExec ld p false nextPc it (.str mw rt rn mode width) σ
   | .tstImm .. | .cmpImm .. | .cmnImm ..
   | .tstReg .. | .cmpReg .. | .cmnReg ..
-  | .bfc .. | .bfi .. | .bfx .. => fullViaLowering prof ld i σ
+  | .bfc .. | .bfi .. | .bfx ..
+  | .adcReg .. | .sbcReg .. => fullViaLowering prof ld i σ
   | i =>
     if plainData i then takenViaLowering prof ld i false 8 σ
     else if plainBlock i then fullViaLowering prof ld i σ
@@ -751,7 +752,8 @@ def itLowered (i : Instr) : Bool :=
   match i with
   | .nop .. | .adr .. | .tstImm .. | .cmpImm .. | .cmnImm ..
   | .tstReg .. | .cmpReg .. | .cmnReg ..
-  | .bfc .. | .bfi .. | .bfx .. => true
+  | .bfc .. | .bfi .. | .bfx ..
+  | .adcReg .. | .sbcReg .. => true
   | _ => plainData i
 
 def itMemory (i : Instr) : Bool :=
