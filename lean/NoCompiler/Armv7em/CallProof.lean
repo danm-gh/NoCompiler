@@ -1,5 +1,6 @@
 import NoCompiler.Armv7em.ImageStep
-import NoCompiler.Core.CallProof
+import NoCompiler.Armv7em.Spec
+import NoCompiler.Core.Abi
 
 /-!
 ARMv7E-M Thumb-2 adapter for the shared `Core.CallTarget` / `Core.CallContract` interface.
@@ -21,61 +22,49 @@ namespace NoCompiler.Armv7em
 
 /-- Decidable check that one region in `available` covers `need`. -/
 def coversRegion32 (available : List Region32) (need : Region32) : Bool :=
-  available.any fun r => decide ((need.base - r.base).toNat + need.size ≤ r.size)
+  Core.Abi.covers available need
 
 /-- Decidable check that `stackBytes` below `sp` are writable under `parent`. -/
 def checkStack32 (parent : Perm32) (sp : Addr32) (stackBytes : Nat) : Bool :=
-  stackBytes == 0 || coversRegion32 parent.wr ⟨sp - BitVec.ofNat 32 stackBytes, stackBytes⟩
+  Core.Abi.checkStack parent sp stackBytes
 
 /-- Decidable check that every read/write loan in `loans` is covered by `parent`. -/
 def checkLoans32 (loans parent : Perm32) : Bool :=
-  loans.rd.all (coversRegion32 (parent.rd ++ parent.wr)) &&
-  loans.wr.all (coversRegion32 parent.wr)
+  Core.Abi.checkLoans loans parent
 
 theorem coversRegion32_sound {available : List Region32} {q : Region32}
     (h : coversRegion32 available q = true) :
-    ∃ r ∈ available, (q.base - r.base).toNat + q.size ≤ r.size := by
-  simpa only [coversRegion32, List.any_eq_true, decide_eq_true_eq] using h
+    ∃ r ∈ available, (q.base - r.base).toNat + q.size ≤ r.size :=
+  Core.Abi.covers_sound h
 
 theorem checkStack32_sound {parent : Perm32} {sp : Addr32} {stackBytes : Nat}
     (h : checkStack32 parent sp stackBytes = true) :
-    parent.canWrite (sp - BitVec.ofNat 32 stackBytes) stackBytes := by
-  rcases Bool.or_eq_true _ _ ▸ h with empty | covered
-  · rw [eq_of_beq empty]
-    exact Shared.Perm.canWrite_zero _ _
-  · obtain ⟨r, hr, hc⟩ := coversRegion32_sound covered
-    intro i hi
-    refine ⟨r, hr, Shared.Region.mem_of_within ?_ hc⟩
-    show ((sp - BitVec.ofNat 32 stackBytes + BitVec.ofNat 32 i) -
-      (sp - BitVec.ofNat 32 stackBytes)).toNat < stackBytes
-    rw [BitVec.add_comm, BitVec.add_sub_cancel, BitVec.toNat_ofNat]
-    exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) hi
+    parent.canWrite (sp - BitVec.ofNat 32 stackBytes) stackBytes :=
+  Core.Abi.checkStack_sound h
 
 theorem checkLoans32_sound {loans parent : Perm32}
-    (h : checkLoans32 loans parent = true) : loans.le parent := by
-  simp only [checkLoans32, Bool.and_eq_true] at h
-  obtain ⟨hrd, hwr⟩ := h
-  refine ⟨?_, ?_⟩
-  · rintro x ⟨q, hq, hm⟩
-    rcases List.mem_append.1 hq with fromRead | fromWrite
-    · obtain ⟨r, hr, hc⟩ := coversRegion32_sound (List.all_eq_true.1 hrd q fromRead)
-      exact ⟨r, hr, Shared.Region.mem_of_within hm hc⟩
-    · obtain ⟨r, hr, hc⟩ := coversRegion32_sound (List.all_eq_true.1 hwr q fromWrite)
-      exact Shared.Perm.readable_of_writable ⟨r, hr, Shared.Region.mem_of_within hm hc⟩
-  · rintro x ⟨q, hq, hm⟩
-    obtain ⟨r, hr, hc⟩ := coversRegion32_sound (List.all_eq_true.1 hwr q hq)
-    exact ⟨r, hr, Shared.Region.mem_of_within hm hc⟩
+    (h : checkLoans32 loans parent = true) : loans.le parent :=
+  Core.Abi.checkLoans_sound h
 
 /-- The address a Thumb `bx lr` returns to: `lr` with the Thumb bit cleared. -/
 def linkTarget (lr : Word32) : Addr32 := lr &&& 0xFFFFFFFE#32
 
+/-- AAPCS32 register and return-link conventions. -/
+def thumbAbi : Core.Abi 32 Reg4 where
+  sp := Reg4.sp
+  link := Reg4.lr
+  preserved := preservedRegs
+  stackAlignment := 8
+  linkTarget := linkTarget
+  linkOk := fun lr => lr.getLsbD 0 && decide (lr.toNat < 0xF0000000)
+
+theorem thumbAbi_preserves (s t : State) :
+    thumbAbi.preserves State.reg s t ↔ Preserved s t :=
+  Iff.rfl
+
 /-- Decidable AAPCS call-entry check for Thumb-2 (see the module docstring). -/
 def abiThumbOk (callee : Dom32) (parent : Perm32) (stackBytes : Nat) (sp lr : Word32) : Bool :=
-  decide (aligned32 sp 8) &&
-  lr.getLsbD 0 &&
-  decide (lr.toNat < 0xF0000000) &&
-  !decide (callee.mem (linkTarget lr)) &&
-  checkStack32 parent sp stackBytes
+  thumbAbi.checkEntry callee parent stackBytes sp lr
 
 /-- Propositional AAPCS call-entry obligations guaranteed by `abiThumbOk`. -/
 structure AbiThumbHolds (callee : Dom32) (parent : Perm32) (stackBytes : Nat)
@@ -89,10 +78,10 @@ structure AbiThumbHolds (callee : Dom32) (parent : Perm32) (stackBytes : Nat)
 theorem abiThumb_sound {callee : Dom32} {parent : Perm32} {stackBytes : Nat} {sp lr : Word32}
     (h : abiThumbOk callee parent stackBytes sp lr = true) :
     AbiThumbHolds callee parent stackBytes sp lr := by
-  simp only [abiThumbOk, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq,
-    decide_eq_false_iff_not] at h
-  obtain ⟨⟨⟨⟨hsp, hbit⟩, hexc⟩, hout⟩, hstk⟩ := h
-  exact ⟨hsp, hbit, hexc, hout, checkStack32_sound hstk⟩
+  have entry := Core.Abi.checkEntry_sound (abi := thumbAbi) h
+  have valid := entry.linkValid
+  simp only [thumbAbi, Bool.and_eq_true, decide_eq_true_eq] at valid
+  exact ⟨entry.stackAligned, valid.1, valid.2, entry.linkOutside, entry.writable⟩
 
 /-- On a checked entry, `bx lr` returns exactly to the contract's link target. -/
 theorem AbiThumbHolds.bxReturn {callee : Dom32} {parent : Perm32} {stackBytes : Nat}
@@ -119,13 +108,13 @@ theorem AbiThumbHolds.bxReturn {callee : Dom32} {parent : Perm32} {stackBytes : 
   live := fun s => s.halted = false
   liveOk := fun s => !s.halted
   live_sound := fun h => by simpa using h
-  sp := fun s => s.reg Reg4.sp
-  link := fun s => linkTarget (s.reg Reg4.lr)
+  sp := fun s => s.reg thumbAbi.sp
+  link := fun s => linkTarget (s.reg thumbAbi.link)
   reg := State.reg
   abiOk := fun callee P stackBytes s =>
-    abiThumbOk callee P stackBytes (s.reg Reg4.sp) (s.reg Reg4.lr)
+    abiThumbOk callee P stackBytes (s.reg thumbAbi.sp) (s.reg thumbAbi.link)
   AbiHolds := fun callee P stackBytes s =>
-    AbiThumbHolds callee P stackBytes (s.reg Reg4.sp) (s.reg Reg4.lr)
+    AbiThumbHolds callee P stackBytes (s.reg thumbAbi.sp) (s.reg thumbAbi.link)
   abi_sound := abiThumb_sound
   loansOk := checkLoans32
   loans_sound := checkLoans32_sound
