@@ -1540,9 +1540,9 @@ end Fn
 namespace Prog
 
 /-- Check the functions in order, callees first; each joins the library of the next. -/
-def check (c : Code) : Lib → List Fn → Bool
-  | _, [] => true
-  | L, f :: fs => f.check c && f.callsOk L && check c ((f.entry, f.sig, f.domIn L) :: L) fs
+def check (c : Code) : Lib → List Fn → Bool :=
+  Generic.Typed.checkProgram (fun L f => f.check c && f.callsOk L)
+    (fun L f => (f.entry, f.sig, f.domIn L) :: L)
 
 /-- The library after the functions. -/
 def lib : Lib → List Fn → Lib

@@ -46,4 +46,10 @@ theorem frameLibrary_member {Fn Sig : Type} {w : Nat} {entry : Fn → BitVec w}
   subst d
   exact ⟨f, hf, pcEq, sigEq⟩
 
+/-- Check definitions in callee-first order, extending the checked environment at each body. -/
+def checkProgram {Fn Env : Type} (checkBody : Env → Fn → Bool) (extend : Env → Fn → Env)
+    (prior : Env) : List Fn → Bool
+  | [] => true
+  | f :: fs => checkBody prior f && checkProgram checkBody extend (extend prior f) fs
+
 end NoCompiler.Generic.Typed

@@ -160,7 +160,7 @@ theorem Prog.frameTable_sound {c : Code} {T : TokEnv} :
       LinkedTable c T (Prog.frameTable table fs)
   | _, [], _, prior => prior
   | table, f :: fs, checked, prior => by
-    simp only [Prog.check, Bool.and_eq_true] at checked
+    simp only [Prog.check, Generic.Typed.checkProgram, Bool.and_eq_true] at checked
     obtain ⟨⟨⟨body, _⟩, calls⟩, rest⟩ := checked
     let env := frameEnv table
     let D := f.domIn env

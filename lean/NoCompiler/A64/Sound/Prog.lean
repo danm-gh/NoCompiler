@@ -58,7 +58,7 @@ theorem Prog.check_sound (c : Code) (T : TokEnv) :
     ∀ (L : Lib) (fs : List Fn), Prog.check c L fs = true → L.Ok c T → (Prog.lib L fs).Ok c T
   | _, [], _, hL => hL
   | L, f :: fs, h, hL => by
-    simp only [Prog.check, Bool.and_eq_true] at h
+    simp only [Prog.check, Generic.Typed.checkProgram, Bool.and_eq_true] at h
     obtain ⟨⟨hf, hc⟩, hrest⟩ := h
     have hm : MeetsFA c (f.domIn L) f.entry T f.sig :=
       f.check_soundA c T (Generic.Typed.extent_sub_program
@@ -107,7 +107,7 @@ theorem Prog.frameTable_sound (c : Code) (T : TokEnv) :
         f.CalleesWith c d T (linkedTarget (Prog.frameTable table fs)))
   | table, [], _, _, bodies, links => ⟨bodies, links⟩
   | table, f :: fs, checked, libOk, bodies, links => by
-    simp only [Prog.check, Bool.and_eq_true] at checked
+    simp only [Prog.check, Generic.Typed.checkProgram, Bool.and_eq_true] at checked
     obtain ⟨⟨body, calls⟩, rest⟩ := checked
     let D := f.domIn (frameLib table)
     have inside : Shared.Dom.sub [(f.entry, 4 * f.size)] D :=

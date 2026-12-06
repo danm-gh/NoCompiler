@@ -37,10 +37,9 @@ end Fn
 namespace Prog
 
 /-- Check the functions in order; each one is added to the environment of the next. -/
-def check (c : Code) : Env → List Fn → Bool
-  | _, [] => true
-  | E, f :: fs => f.check c && !f.sig.isPartial && f.callsOk E &&
-      check c ((f.entry, f.sig, f.domIn E) :: E) fs
+def check (c : Code) : Env → List Fn → Bool :=
+  Generic.Typed.checkProgram (fun E f => f.check c && !f.sig.isPartial && f.callsOk E)
+    (fun E f => (f.entry, f.sig, f.domIn E) :: E)
 
 /-- The environment after the functions: theirs and the external ones. -/
 def env : Env → List Fn → Env
