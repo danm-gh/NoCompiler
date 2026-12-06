@@ -416,6 +416,9 @@ theorem simdMemSuccs_shape {f : Fn} {k : Nat} {S : Ty} {i : Arm64.Instr} {r : Li
       (∃ isLoad q size n rn post rm vt, i = .simdLdSt1Multi isLoad q size n rn post rm vt) := by
   unfold Fn.simdMemSuccs at h
   split at h
+  rotate_left; · cases h
+  unfold Fn.simdMemCoreSuccs at h
+  split at h
   · exact .inl ⟨_, _, _, rfl⟩
   · exact .inr (.inl ⟨_, _, _, _, rfl⟩)
   · exact .inr (.inr (.inl ⟨_, _, _, rfl⟩))
@@ -445,11 +448,16 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
     {i : Arm64.Instr} {outs : List (Nat × Ty)} (hs : f.simdMemSuccs k S i = some outs) :
     InstrOk P i s ∧ (exec i s).status = .Running ∧ Lands f E (exec i s) ι outs := by
   have hsp' := (reg E.s0 Reg.sp).isLt
-  rcases simdMemSuccs_shape hs with ⟨sz, vt, addr, rfl⟩ | ⟨sz, vt1, vt2, addr, rfl⟩ |
+  have hshape := simdMemSuccs_shape hs
+  unfold Fn.simdMemSuccs at hs
+  split at hs
+  rotate_left; · cases hs
+  rename_i hcheck
+  rcases hshape with ⟨sz, vt, addr, rfl⟩ | ⟨sz, vt1, vt2, addr, rfl⟩ |
     ⟨sz, vt, addr, rfl⟩ | ⟨sz, vt1, vt2, addr, rfl⟩ | ⟨q, size, rn, post, rm, vt, rfl⟩ |
     ⟨isLoad, q, size, n, rn, post, rm, vt, rfl⟩
   · -- ldr of a vector register
-    simp only [Fn.simdMemSuccs] at hs
+    simp only [Fn.simdMemCoreSuccs] at hs
     cases ha : ldrAddr S (f.freshAt S) addr <;> simp only [ha, Option.bind_none, Option.bind_some] at hs
     · cases hs
     rename_i t; obtain ⟨base, e, wb, ds⟩ := t
@@ -467,8 +475,10 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
       · exact capFor_sound C0 h1 hn hea hcap
       · obtain ⟨a, b, -, -⟩ := stack_access C0 h1 hn hea hcap; exact ⟨a, b⟩
     have hsp := spOk_aligned C0.sigOk C0.caps h1 hq hbase hok
+    obtain ⟨hok', hrun'⟩ := Lower.checkedVectorBlock h.run P false sz [vt] addr
+      (i := .ldrSimd sz vt addr) rfl hcheck hsp (by simpa [Lower.physicalPerm] using hacc.2) (by simpa using hacc.1)
+    refine ⟨hok', hrun', ?_⟩
     rw [exec_ldrSimd_eq hsp hacc.2]
-    refine ⟨hacc.1, by simp only [State.advancePC, State.writeVReg128, wbState_status]; exact h.run, ?_⟩
     refine lands_next hpc (by simp only [State.advancePC, State.writeVReg128]; rw [wbState_pc]) ?_ hlow
     have hv := vLoad_holds C0 h1 (sz := sz) (vt := vt) hea
       (x := s.mem.readSimdSized sz (evalAddrMode s addr).1)
@@ -476,7 +486,7 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
     rw [wbState_writeVReg]
     exact (hv.wb hq hwb).advancePC
   · -- ldp of vector registers
-    simp only [Fn.simdMemSuccs] at hs
+    simp only [Fn.simdMemCoreSuccs] at hs
     cases ha : ldrAddr S (f.freshAt S) addr <;> simp only [ha, Option.bind_none, Option.bind_some] at hs
     · cases hs
     rename_i t; obtain ⟨base, e, wb, ds⟩ := t
@@ -500,8 +510,10 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
       canRead_of_bytes _ _ _ (fun i hi => by
         rw [simdStep_eq, pair_shift]; exact C0.mapped _ (hacc.1 _ (by omega)))
     have hsp := spOk_aligned C0.sigOk C0.caps h1 hq hbase hok
+    obtain ⟨hok', hrun'⟩ := Lower.checkedVectorBlock h.run P false sz [vt1, vt2] addr
+      (i := .ldpSimd sz vt1 vt2 addr) rfl hcheck hsp hacc.2 hacc.1
+    refine ⟨hok', hrun', ?_⟩
     rw [exec_ldpSimd_eq hsp hr1 hr2]
-    refine ⟨hacc.1, by simp only [State.advancePC, State.writeVReg128, wbState_status]; exact h.run, ?_⟩
     refine lands_next hpc (by simp only [State.advancePC, State.writeVReg128]; rw [wbState_pc]) ?_ hlow
     have hv1 := vLoad_holds C0 h1 (sz := sz) (vt := vt1) hea
       (x := s.mem.readSimdSized sz (evalAddrMode s addr).1)
@@ -515,7 +527,7 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
     rw [wbState_writeVReg, wbState_writeVReg]
     exact (hv2.wb hq hwb).advancePC
   · -- str of a vector register
-    simp only [Fn.simdMemSuccs] at hs
+    simp only [Fn.simdMemCoreSuccs] at hs
     cases ha : ldrAddr S (f.freshAt S) addr <;> simp only [ha, Option.bind_none, Option.bind_some] at hs
     · cases hs
     rename_i t; obtain ⟨base, e, wb, ds⟩ := t
@@ -530,8 +542,10 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
       have hn : 0 < sz.bytes := by cases sz <;> decide
       obtain ⟨hP, hM, hout⟩ := capForW_sound C0 h1 hn hea hcap
       have hsp := spOk_aligned C0.sigOk C0.caps h1 hq hbase hok
+      obtain ⟨hok', hrun'⟩ := Lower.checkedVectorBlock h.run P true sz [vt] addr
+        (i := .strSimd sz vt addr) rfl hcheck hsp (by simpa [Lower.physicalPerm] using hM) (by simpa using hP)
+      refine ⟨hok', hrun', ?_⟩
       rw [exec_strSimd_eq hsp hM]
-      refine ⟨hP, by simp only [State.advancePC, wbState_status]; exact h.run, ?_⟩
       refine lands_next hpc (by simp only [State.advancePC]; rw [wbState_pc]; rfl) ?_ hlow
       apply Holds.advancePC
       exact (capStore_holds C0 h1 hf hP hout (capForW_caps C0 h1 hn hea hcap) (writeSimd_mono _ _ _ _)
@@ -550,14 +564,16 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
     have hcw : s.mem.canWrite (evalAddrMode s addr).1 SimdMemSize.D64.bytes = true :=
       canWrite_of_bytes _ 8 _ (fun i hi => C0.mappedW _ (hwr i hi))
     have hsp := spOk_aligned C0.sigOk C0.caps h1 hq hbase hok
+    obtain ⟨hok', hrun'⟩ := Lower.checkedVectorBlock h.run P true .D64 [vt] addr
+      (i := .strSimd .D64 vt addr) rfl hcheck hsp hcw hwr
+    refine ⟨hok', hrun', ?_⟩
     rw [exec_strSimd_eq hsp hcw]
-    refine ⟨hwr, by simp only [State.advancePC, wbState_status]; exact h.run, ?_⟩
     refine lands_next hpc (by simp only [State.advancePC]; rw [wbState_pc]; rfl) ?_ hlow
     apply Holds.advancePC
     simp only [writeSimd_eq]
     exact (dStore_holds C0 h1 hf hlo hhi hwe hwr hreg (vSaved_val C0 h1 vt)).wb hq hwb
   · -- stp of vector registers
-    simp only [Fn.simdMemSuccs] at hs
+    simp only [Fn.simdMemCoreSuccs] at hs
     cases ha : ldrAddr S (f.freshAt S) addr <;> simp only [ha, Option.bind_none, Option.bind_some] at hs
     · cases hs
     rename_i t; obtain ⟨base, e, wb, ds⟩ := t
@@ -570,15 +586,17 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
       simp only [Bool.and_eq_true] at hc
       obtain ⟨⟨hcap, hf⟩, hok⟩ := hc
       have hn : 0 < 2 * sz.bytes := by cases sz <;> decide
-      obtain ⟨hP, -, hout⟩ := capForW_sound C0 h1 hn hea hcap
+      obtain ⟨hP, hM, hout⟩ := capForW_sound C0 h1 hn hea hcap
       have hw1 : s.mem.canWrite (evalAddrMode s addr).1 sz.bytes = true :=
         canWrite_of_bytes _ _ _ (fun i hi => C0.mappedW _ (hP i (by omega)))
       have hw2 : s.mem.canWrite ((evalAddrMode s addr).1 + simdStep sz) sz.bytes = true :=
         canWrite_of_bytes _ _ _ (fun i hi => by
           rw [simdStep_eq, pair_shift]; exact C0.mappedW _ (hP _ (by omega)))
       have hsp := spOk_aligned C0.sigOk C0.caps h1 hq hbase hok
+      obtain ⟨hok', hrun'⟩ := Lower.checkedVectorBlock h.run P true sz [vt1, vt2] addr
+        (i := .stpSimd sz vt1 vt2 addr) rfl hcheck hsp hM hP
+      refine ⟨hok', hrun', ?_⟩
       rw [exec_stpSimd_eq hsp hw1 hw2]
-      refine ⟨hP, by simp only [State.advancePC, wbState_status]; exact h.run, ?_⟩
       refine lands_next hpc (by simp only [State.advancePC]; rw [wbState_pc]; rfl) ?_ hlow
       apply Holds.advancePC
       refine (capStore_holds C0 h1 hf hP hout (capForW_caps C0 h1 hn hea hcap) ((writeSimd_mono _ _ _ _).trans (writeSimd_mono _ _ _ _))
@@ -604,8 +622,12 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
       canWrite_of_bytes _ 8 _ (fun i hi => by
         rw [simdStep_eq, pair_shift]; exact C0.mappedW _ (hwr (8 + i) (by omega)))
     have hsp := spOk_aligned C0.sigOk C0.caps h1 hq hbase hok
+    have hM : s.mem.canWrite (ea s addr) 16 = true :=
+      canWrite_of_bytes _ _ _ (fun i hi => C0.mappedW _ (hwr i hi))
+    obtain ⟨hok', hrun'⟩ := Lower.checkedVectorBlock h.run P true .D64 [vt1, vt2] addr
+      (i := .stpSimd .D64 vt1 vt2 addr) rfl hcheck hsp hM hwr
+    refine ⟨hok', hrun', ?_⟩
     rw [exec_stpSimd_eq hsp hw1 hw2]
-    refine ⟨hwr, by simp only [State.advancePC, wbState_status]; exact h.run, ?_⟩
     refine lands_next hpc (by simp only [State.advancePC]; rw [wbState_pc]; rfl) ?_ hlow
     apply Holds.advancePC
     simp only [writeSimd_eq]
@@ -622,7 +644,7 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
       (vSaved_val C0 h1 vt2)
     exact hd2.wb hq hwb
   · -- ld1r reads one element and marks the replicated vector as overwritten
-    simp only [Fn.simdMemSuccs] at hs
+    simp only [Fn.simdMemCoreSuccs] at hs
     cases he : (src? rn).bind S.reg <;> simp only [he] at hs
     · cases hs
     rename_i e
@@ -653,14 +675,13 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
     let elem := (s.mem.readSized sz false (s.readReg64 rn)).zeroExtend 128
     let v := mapSimdLanes q (sz.bytes * 8) 0#128 (fun _ => elem)
     have h' := h.writeVRegM vt v
-    obtain ⟨hr, hl⟩ := ld1_fin h h' hpc rfl h.run hea hs
-    refine ⟨hacc.1, ?_, ?_⟩
-    · simpa only [A64.exec, execInstWithSvc, hal, hacc.2, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
-        ld1Fin, ld1Inc, sz, elem, v] using hr
-    · simpa only [A64.exec, execInstWithSvc, hal, hacc.2, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
-        ld1Fin, ld1Inc, sz, elem, v] using hl
+    obtain ⟨hok', hrun'⟩ := Lower.checkedReplicate h.run P q size rn post rm vt (hpc.symm ▸ hcheck) hal hacc.2 hacc.1
+    refine ⟨hok', hrun', ?_⟩
+    have hl := (ld1_fin h h' hpc rfl h.run hea hs).2
+    simpa only [A64.exec, execInstWithSvc, hal, hacc.2, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+      ld1Fin, ld1Inc, sz, elem, v] using hl
   · -- ld1/st1: the base register's value, one to four whole registers
-    simp only [Fn.simdMemSuccs] at hs
+    simp only [Fn.simdMemCoreSuccs] at hs
     cases he : (src? rn).bind S.reg <;> simp only [he] at hs
     · cases hs
     rename_i e
@@ -685,11 +706,13 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
         spOk_aligned (addr := .Offset rn 0) C.sigOk C.caps h hq rfl hsp
       have hn' : 0 < n * (SimdMemSize.ofQ q).bytes := Nat.mul_pos hn hbn
       obtain ⟨hP, hM, hout⟩ := capForW_sound C h hn' hea hcap
+      obtain ⟨hok', hrun'⟩ := Lower.checkedVectorStructure h.run P false q size n rn post rm vt
+        hcheck hal hM hP
+      refine ⟨hok', hrun', ?_⟩
       rw [exec_st1_eq hal hM]
       have h' := capStore_holds C h hf hP hout (capForW_caps C h hn' hea hcap) (simdStoreRegs_mono _ s.readVReg128 n vt _ _)
         (fun x hx => simdStoreRegs_out _ s.readVReg128 n vt _ _ x hx)
-      obtain ⟨hr, hl⟩ := ld1_fin h h' hpc rfl h.run hea hs
-      exact ⟨hP, hr, hl⟩
+      exact (ld1_fin h h' hpc rfl h.run hea hs).2
     · -- ld1
       simp only [↓reduceIte] at hs
       split at hs
@@ -705,10 +728,12 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
         rcases hcap with hcap | hcap
         · exact capFor_sound C h hn' hea hcap
         · obtain ⟨a, b, -, -⟩ := stack_access C h hn' hea hcap; exact ⟨a, b⟩
+      obtain ⟨hok', hrun'⟩ := Lower.checkedVectorStructure h.run P true q size n rn post rm vt
+        hcheck hal hacc.2 hacc.1
+      refine ⟨hok', hrun', ?_⟩
       rw [exec_ld1_eq hal hacc.2]
       obtain ⟨h', hpc', hst⟩ :=
         simdLoadRegs_holds (SimdMemSize.ofQ q) s.mem n vt (s.readReg64 rn) s S h
-      obtain ⟨hr, hl⟩ := ld1_fin h h' hpc hpc' (hst.trans h.run) hea hs
-      exact ⟨hacc.1, hr, hl⟩
+      exact (ld1_fin h h' hpc hpc' (hst.trans h.run) hea hs).2
 
 end NoCompiler.A64

@@ -8,20 +8,26 @@ structure AccessFlow where
   flow : Flow
   accessed : Bool := false
 
+private def supportsAddress (addr : Arm64.AddrMode) (a : Exp) : Prop :=
+  a = (address addr).1 ∨ (addr = structureAddr addr.baseReg ∧ a = read addr.baseReg)
+
+private instance (addr : Arm64.AddrMode) (a : Exp) : Decidable (supportsAddress addr a) :=
+  inferInstanceAs (Decidable (_ ∨ (_ ∧ _)))
+
 /-- Check one access to the authorized range, followed by scalar commits. Before the
 access, only the running-state temporary and PC may change. -/
 def accessTransfer (wr : Bool) (acc : Shared.Access) (addr : Arm64.AddrMode) : Transfer 64 Slot Opaque AccessFlow where
   step q op :=
     if q.accessed then
       match op with
-      | .setReg .. | .setPc .. => some q
+      | .setReg .. | .setPc .. | .opaque (.replicate ..) [] _ => some q
       | _ => none
     else
       let plain := (flowTransfer.step q.flow op).map (fun flow => ⟨flow, false⟩)
       match op with
       | .guard c => if c = spAligned addr.baseReg then some q else plain
       | .load _ width a =>
-        if wr = false ∧ width = acc ∧ a = (address addr).1 then some { q with accessed := true } else none
+        if wr = false ∧ width = acc ∧ supportsAddress addr a then some { q with accessed := true } else none
       | .store width a _ =>
         if wr = true ∧ width = acc ∧ a = (address addr).1 then some { q with accessed := true } else none
       | _ => plain
@@ -45,6 +51,13 @@ private theorem flow_address (s : Arm64.State) (q : Flow) (addr : Arm64.AddrMode
     (address addr).1.eval (flowView s q) = A64.ea s addr := by
   cases addr <;> simp [address, A64.ea, Arm64.evalAddrMode, baseOffset, VExp.eval, BinOp.eval,
     flow_readReg, eval_extendShift_raw]
+
+private theorem flow_loadAddress (s : Arm64.State) (q : Flow) (addr : Arm64.AddrMode)
+    (a : Exp) (h : supportsAddress addr a) : a.eval (flowView s q) = A64.ea s addr := by
+  rcases h with rfl | ⟨h, rfl⟩
+  · exact flow_address s q addr
+  · rw [flow_readReg, show A64.ea s addr = A64.ea s (structureAddr addr.baseReg) by rw [← h],
+      structure_ea]
 
 theorem accessTransfer_sound (s : Arm64.State) (hs : s.status = .Running) (P : Perm)
     (wr : Bool) (acc : Shared.Access) (addr : Arm64.AddrMode) (hsp : Arm64.checkAddrSPAligned s addr = true)
@@ -80,14 +93,14 @@ theorem accessTransfer_sound (s : Arm64.State) (hs : s.status = .Running) (P : P
         · rename_i hin
           rcases hin with ⟨hwr, hsize, haddr⟩
           subst wr size
-          subst a
+          have hea := flow_loadAddress s q.flow addr a haddr
           cases hstep
           have hread : sem.accessOk (flowView s q.flow).aux false (A64.ea s addr) acc.bytes = true :=
             (erase_canRead s.mem _ _).trans hphys
           let m := flowView s q.flow
           let v := Shared.loadVal m.mem acc (A64.ea s addr)
           refine ⟨m.setReg d v, [.rd (A64.ea s addr) acc.bytes], ?_, by simp [accessHolds], ?_⟩
-          · simp [MOp.step, flow_address, hread, ha, m, v]
+          · simp [MOp.step, hea, hread, ha, m, v]
           · simpa [Ev.allowedBy] using hp
         · contradiction
       case store size a e =>
@@ -112,9 +125,20 @@ theorem accessTransfer_sound (s : Arm64.State) (hs : s.status = .Running) (P : P
         simp only [accessTransfer, hq, Bool.false_eq_true, ↓reduceIte] at hstep
         obtain ⟨flow', hf, rfl⟩ := Option.map_eq_some_iff.mp hstep
         exact keep hf
-    · cases op <;> simp only [accessTransfer, hq, ↓reduceIte, Option.some.injEq] at hstep <;> try contradiction
+    · have finish {op : Op} {m' : MState 64 Slot Arm64.State}
+          (he : MOp.step sem m op = (.ok m', [])) :
+          ∃ t es, MOp.step sem m op = (.ok t, es) ∧
+            accessHolds s q t ∧ ∀ e ∈ es, e.allowedBy P :=
+        ⟨m', [], he, by simp [accessHolds, hq], by simp⟩
+      cases op <;> simp only [accessTransfer, hq, ↓reduceIte, Option.some.injEq] at hstep <;> try contradiction
+      case «opaque» cmd dst args =>
+        cases cmd <;> try contradiction
+        case replicate =>
+          cases dst <;> try contradiction
+          cases hstep
+          exact finish rfl
       all_goals subst q'
-      all_goals exact ⟨_, [], rfl, by simp [accessHolds, hq], by simp⟩
+      all_goals exact finish rfl
   · intro q c m hm
     exact ⟨q, rfl, hm⟩
 
@@ -137,5 +161,25 @@ theorem checkAccess_sound {s : Arm64.State} (hs : s.status = .Running) (P : Perm
   · rename_i hrun
     exact ⟨hok, hrun.2⟩
   · contradiction
+
+def checkReplicate (pc : Word) (q : Bool) (size : BitVec 2) (rn : Arm64.Reg)
+    (post : Bool) (rm vt : BitVec 5) : Bool :=
+  checkAccess (.simdLd1r q size rn post rm vt) pc false
+    (accessSize (.ofBits size)) (structureAddr rn)
+
+theorem checkedReplicate {s : Arm64.State} (hs : s.status = .Running) (P : Perm)
+    (q : Bool) (size : BitVec 2) (rn : Arm64.Reg) (post : Bool) (rm vt : BitVec 5)
+    (hc : checkReplicate s.pc q size rn post rm vt = true)
+    (hsp : Arm64.checkRegSPAligned s rn = true)
+    (hm : s.mem.canRead (s.readReg64 rn) (Arm64.MemWidth.ofBits size).bytes = true)
+    (hp : P.canRead (s.readReg64 rn) (Arm64.MemWidth.ofBits size).bytes) :
+    InstrOk P (.simdLd1r q size rn post rm vt) s ∧
+      (A64.exec (.simdLd1r q size rn post rm vt) s).status = .Running := by
+  have hpc : checkAccess (.simdLd1r q size rn post rm vt) s.pc false
+      (accessSize (.ofBits size)) (structureAddr rn) = true := hc
+  exact checkAccess_sound hs P hpc hsp
+    (by simpa [structure_ea, accessSize, physicalPerm] using hm)
+    (by simp [accessSize, Nat.mod_one])
+    (by simpa [structure_ea, accessSize] using hp)
 
 end NoCompiler.A64.Lower

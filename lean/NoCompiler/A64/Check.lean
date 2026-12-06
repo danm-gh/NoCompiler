@@ -1,3 +1,4 @@
+import NoCompiler.A64.Lower.VectorAccessFlow
 import NoCompiler.A64.Lower.ScalarFlow
 import NoCompiler.A64.Sem
 import NoCompiler.A64.Lower.VectorFlow
@@ -763,7 +764,7 @@ def dStore (S : Ty) (e : IExpr) (v : Option IExpr) : Ty :=
     a held writable capability (which keeps the stack's slots) or, for d registers, the stack
     (8-byte slots: how v8 to v15 are saved). A load writes no general register but the base's
     write-back. `none`: not one. -/
-def simdMemSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
+def simdMemCoreSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
   | .ldrSimd sz vt addr =>
     (ldrAddr S (f.freshAt S) addr).bind fun (base, e, wb, ds) =>
       let S1 := S.addFacts ds
@@ -821,6 +822,9 @@ def simdMemSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
       else none
     | none => none
   | _ => none
+
+def simdMemSuccs (k : Nat) (S : Ty) (i : Arm64.Instr) : Option (List (Nat × Ty)) :=
+  if Lower.checkVectorMemory (f.pcOf k) i then f.simdMemCoreSuccs k S i else none
 
 /-- A register pair through a held capability (`stp`/`ldp` of x or w registers, not `ldpsw`):
     both words inside one capability (writable and exclusive for `stp`, which keeps the stack's

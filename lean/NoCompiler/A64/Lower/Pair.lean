@@ -58,7 +58,7 @@ theorem run_pairGuard (s : Arm64.State) (wr : Bool) (size : Arm64.MemWidth)
     cases r <;> rfl
   · simp only [Bool.eq_false_iff.mpr hs, Bool.false_eq_true, Bool.false_and, ↓reduceIte, seqR]
 
-private theorem perm_write_byte (m : Arm64.Memory) (a : Word) (v : Byte) (x : Word) :
+theorem perm_write_byte (m : Arm64.Memory) (a : Word) (v : Byte) (x : Word) :
     (m.write8 a v).perm x = m.perm x := by
   unfold Arm64.Memory.write8 Arm64.Memory.perm
   by_cases h : x = a
