@@ -135,19 +135,25 @@ theorem (`bv_equiv`). `--sext` and `--range` become part of the precondition. RV
 
 ## Replacement proofs (`verify`)
 
-    nocompiler verify ORIG.elf:FUNC[,FUNC…] CANDIDATE [--certificate MODULE] [--keep DIR] [--no-build]
+    nocompiler verify ORIG.elf:FUNC[,FUNC…] CANDIDATE[,CANDIDATE…] [--region-proof FUNC=THM]…
+                      [--certificate MODULE] [--name NAME] [--keep DIR] [--no-build]
 
 One command for every ISA: the ISA comes from the ORIG ELF header (RISC-V, AArch64, ARM/Thumb)
 and the command builds the strongest theorem it can. `CANDIDATE` is typed assembly
 (`CAND.s[:FN]`, RV64: the in-place L4 instance of [replacement.md §18](../rel/replacement.md))
 or a linked ELF (the L2 replacement theorem below); several functions give the multi-region
-instance ([multi-region.md](../rel/multi-region.md)). On AArch64 and Thumb, `--certificate
+instance ([multi-region.md](../rel/multi-region.md)), one candidate per function in the same
+order. `--region-proof FUNC=Module.theorem` uses a hand-written region equivalence for FUNC in
+place of the checker (one function or several). On AArch64 and Thumb, `--certificate
 MODULE` names a built Lean module with the replacement certificate. The JSON report has
 - `level`: `L4` (the whole ELF, from reset/launch to exit), `L2` (the replaced functions in the
   linked ELFs) or `region`;
-- `assumptions`: what the theorem still assumes, each with `kind` `input-contract` (H-safe,
-  H-term, H-dyn, H-call, …) or `environment` (launch environment, coupling) and its Lean
-  statement.
+- `assumptions`: what the theorem still assumes, each `{name, kind, statement}` with `kind`
+  `input-contract` (H-safe, H-term, H-dyn, H-call, …; the caller's side) or `environment`
+  (launch environment, coupling, loading, handoff); `statement` is the Lean hypothesis for
+  generated instances;
+- `status`: `verified-l4`, `verified-l2`, `verified-replacement`, `generated` (`--no-build`),
+  or a failure status (`invalid-input`, `not-established`, …).
 
 `nocompiler-rel verify` is the same command; `nocompiler-rel l4` and `--a64-l4`, `--thumb-l4`,
 `--thumb-l4-certificate` remain as hidden aliases.
