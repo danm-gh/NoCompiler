@@ -6,7 +6,8 @@ This report records an end-to-end evaluation of the `nocompiler` CLI (`nocompile
 
 - **Toolchain**: `clang` 15.0.7 (`--target=thumbv7em-none-eabi -mthumb -mfloat-abi=soft -ffreestanding -fno-builtin -nostdlib`) + `ld.lld` (`-Wl,-T,link.ld -Wl,--build-id=none`).
 - **Build targets**: Cortex-M4 (`-mcpu=cortex-m4`) and Cortex-M7 (`-mcpu=cortex-m7`) across `-O1`, `-O2`, and `-Os`.
-- **Lean / CLI**: Lean 4.35.0 via `nc-lean` (8 GiB memory cap, single Lean job at a time); release `nocompiler` binary built from `origin/main` (`8f4a008e`, including `thumb/cli` #153).
+- **Lean / CLI**: Lean 4.35.0 via `nc-lean` (8 GiB memory cap, single Lean job at a time); release `nocompiler` binary built from `origin/main` (`8f4a008e`, including `thumb/cli` #153), plus the fixes on `thumb/eval-fixes` (F1, F2, and the Lean thread count below).
+- **Lean memory and threads**: `nocompiler equiv prove` runs each Lean job in a `systemd-run` scope capped at `--mem` (`REL_MEM`, default **4G**). Lean is passed `-j N`: `N` is `LEAN_NUM_THREADS` when set, else 2 under a memory cap. `arm_dot_prod_q15_64` needs `--mem 8G` in kernel mode (§4, F2).
 
 Reproduce the ELF32 binaries:
 
@@ -43,7 +44,7 @@ Two suites were run across all 16 kernels (32 pairs total):
 
 Every `proved` verdict below used kernel mode (`decide +kernel`) and depended strictly on Lean's three standard axioms (`propext`, `Classical.choice`, `Quot.sound`).
 
-### Suite A: Cortex-M4 (`-O2`) vs Cortex-M7 (`-O2`) — **12 / 16 kernel-proved via CLI (13 / 16 accepted; `arm_dot_prod_q15_64` kernel-proved under `LEAN_NUM_THREADS=2` and native-proved via CLI)**
+### Suite A: Cortex-M4 (`-O2`) vs Cortex-M7 (`-O2`) — **13 / 16 kernel-proved via CLI**
 
 | Kernel | Family | Bytes differ? | Profile | Outs / Zone | Status | Infer (s) | Kernel (s) | Wall (s) | Notes / Failure Cause |
 | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | --- |
@@ -62,7 +63,7 @@ Every `proved` verdict below used kernel mode (`decide +kernel`) and depended st
 | `cmsis_qadd` | CMSIS-DSP | no | `armv7e-m+dsp` | `r0` / 0 | **proved** | 0.8 | 1.5 | 2.30 | Scalar `qadd` intrinsic |
 | `cmsis_smlabb` | CMSIS-DSP | no | `armv7e-m+dsp` | `r0` / 0 | **proved** | 0.8 | 1.4 | 2.24 | Scalar `smlabb` intrinsic |
 | `arm_copy_q31_unroll4` | CMSIS-DSP | **yes** | `armv7-m` | `""` / 16 | resource-limit | 60.0 | — | 60.03 | **F4**: 60s timeout on 106-instr 16x-unrolled multi-loop CFG |
-| `arm_dot_prod_q15_64` | CMSIS-DSP | no | `armv7e-m+dsp` | `r0,r1` / 16 | **accept** (native **proved** / kernel OOM under CLI default threads; **proved** under `LEAN_NUM_THREADS=2`) | 4.3 | 51.0 (`-j 2`) / 3.0 (native) | 5.95 (native) | **F2 fixed**: `smlalbb` accepted; CLI `--kernel` hits 8 GiB OOM at 42.2 s across 24 parallel `decide +kernel` stack-slot Farkas proofs (`lean_runtime` does not forward `LEAN_NUM_THREADS`); same `Stage2.lean` kernel-proves in 51 s with standard axioms under `LEAN_NUM_THREADS=2 nc-lean` |
+| `arm_dot_prod_q15_64` | CMSIS-DSP | no | `armv7e-m+dsp` | `r0,r1` / 16 | **proved** (`--mem 8G`) | 4.5 | 52.5 | 57.0 | **F2 fixed**: `smlalbb` accepted; 24 stack-slot Farkas `decide +kernel` proofs need ~4.7 GiB, so the default 4G scope is OOM-killed (`resource-limit`) even on one thread; under `--mem 8G` with Lean's default threads (all cores) they also exceeded 8 GiB before the `-j` fix |
 
 ### Suite B: Cortex-M4 (`-Os`) vs Cortex-M4 (`-O2`) — **4 / 16 proved**
 
@@ -113,7 +114,10 @@ Every rejected equivalence pair in §2 reduces to four concrete, isolated causes
    - Fixed: Added `Instr.smlalxy` (`SMLALBB`/`BT`/`TB`/`TT`, `0xfbc0..0xfbcf` `op2=0b1000..0b1011`) and `Instr.smlald` (`SMLALD`/`SMLALDX`, `op2=0b1100..0b1101`) across `Armv7em.Isa`, `Armv7em.Machine`, `Armv7em.Lower` (`wideHalfMultiply` / `wideDualMultiply`), `Armv7em.Check` / `Sound.Transfer`, `Armv7em.Rel.Exec` / `Rel.Sound`, and `has_thumb_dsp` in `crates/nocompiler-rel/src/deploy.rs`.
    - Impact:
      - `arm_dot_prod_q15_64` (M4-O2 vs M7-O2) now detects `armv7e-m+dsp`, **accepts** in `infer` (4.3 s, 1 cut, 24 stack-slot Farkas table entries for `push {r4, r6, r7, lr}`), and **proves in native mode** (`--prove`, 5.95 s).
-     - **OOM finding (8 GiB cap)**: In `--prove --kernel` mode, `nocompiler equiv prove`'s `systemd-run` 8 GiB scope (`lean_runtime.rs`) does not propagate `LEAN_NUM_THREADS`, so Lean elaborates the 24 `tab_0..tab_23` `decide +kernel` proofs in parallel and hits the 8 GiB cap at 42.2 s (`status: resource-limit`, `reason: stopped`). Replaying the exact same generated `Stage2.lean` under `LEAN_NUM_THREADS=2 nc-lean` (same 8 GiB cap) **proves `RelCheck.partial_equiv` in 51 s with only the three standard axioms** (`propext`, `Classical.choice`, `Quot.sound`).
+     - **Kernel mode memory (fixed)**: The generated `Stage2.lean` has 24 `tab_0..tab_23` `decide +kernel` proofs. Two causes made `--prove --kernel` end in `resource-limit` (`reason: stopped`, an OOM kill of the scope):
+       - `nocompiler equiv prove` caps each Lean job at `--mem` (`REL_MEM`), default **4G**. The proof peaks at ~4.7 GiB even on one thread.
+       - Lean ran on every core, because `lean_runtime` passed no thread count. With `--mem 8G` it then also passed the cap.
+     - Fix: `lean_runtime` now passes `-j N` to Lean (`LEAN_NUM_THREADS` when set, else 2 under a memory cap). With `--mem 8G`, the CLI **kernel-proves `RelCheck.partial_equiv` in 52.5 s with only the three standard axioms** (`propext`, `Classical.choice`, `Quot.sound`).
      - `arm_dot_prod_q15_64` (M4-Os vs M4-O2) now executes `smlalbb` on both sides and fails solely on **F3** (post-index `v33` vs pre-index `v67 + 2`).
 
 3. **F3 — Affine-shifted loop pointers & induction-variable changes (`-Os` vs `-O2`)**
