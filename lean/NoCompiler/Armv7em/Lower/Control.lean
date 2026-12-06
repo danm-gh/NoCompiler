@@ -68,15 +68,19 @@ def flagUpdates (flags : FlagExp 32 Reg) (update suppress : Bool) : List Op :=
   else [.opaque .itActive [none] [],
     .ite (.eq (.reg none) (.lit 0#32)) [.setFlags flags] []]
 
-def moveImmediate (rd : Reg4) (value : Word32) (setFlags suppress : Bool)
+def writeValue (rd : Reg4) (value : VExp 32 Reg) (setFlags suppress : Bool)
     (carry : Option Bool) (width : Nat) : List Op :=
   let cin := match carry with
     | none => CExp.flag .c
     | some b => if b then .tt else .not .tt
-  let flagOps := flagUpdates (.nzc (.lit value) cin) setFlags suppress
+  let written := VExp.reg (some rd)
   withIT false width
-    ([.guard (if rd = Reg4.pc then .not .tt else .tt), .setReg (some rd) (.lit value)] ++
-      flagOps ++ fallthrough width)
+    ([.guard (if rd = Reg4.pc then .not .tt else .tt), .setReg (some rd) value] ++
+      flagUpdates (.nzc written cin) setFlags suppress ++ fallthrough width)
+
+abbrev moveImmediate (rd : Reg4) (value : Word32) (setFlags suppress : Bool)
+    (carry : Option Bool) (width : Nat) : List Op :=
+  writeValue rd (.lit value) setFlags suppress carry width
 
 def arithmeticImmediate (rd : Reg4) (x y : VExp 32 Reg) (carry checkSp flags suppress : Bool)
     (width : Nat) : List Op :=
@@ -283,22 +287,6 @@ private def moveResult (rd : Reg4) (value : Word32) (setFlags suppress : Bool)
       else moved
     some ((flagged.setPc next).advanceIT)
 
-theorem moveImmediate_run (rd : Reg4) (value : Word32) (sf sup : Bool)
-    (carry : Option Bool) (width : Nat) (s : State) :
-    MOp.run sem (moveImmediate rd value sf sup carry width) (view s) =
-      ((moveResult rd value sf sup carry width s).elim .fault (fun s' => .ok (view s')), []) := by
-  by_cases hzero : s.itState.toNat &&& 15 = 0 <;>
-  by_cases hcond : condHolds (BitVec.ofNat 4 (s.itState.toNat >>> 4))
-    s.flagN s.flagZ s.flagC s.flagV = true <;>
-  by_cases hrd : rd = Reg4.pc <;>
-  cases sf <;> cases sup <;> cases carry <;>
-  simp [moveImmediate, flagUpdates, moveResult, withIT, fallthrough, MOp.run_cons, MOp.exec1, MOp.step,
-    VExp.eval, CExp.eval, Shared.FlagExp.eval, Shared.Flags.get, BinOp.eval, seqR, MState.setReg,
-    MState.setRegs, sem, view, State.currentCond, State.inITBlock, State.setNZC, State.setReg,
-    State.setPc, State.advanceIT, hzero, hcond, hrd] <;>
-  try (funext r; cases r <;> simp)
-  all_goals split <;> simp_all [CExp.eval] <;> funext r <;> cases r <;> simp
-
 theorem movImm_exec (prof : Profile) (rd : Reg4) (value : Word32) (sf sup : Bool)
     (carry : Option Bool) (width : Nat) (s : State) :
     exec prof (.movImm rd value sf sup carry width) s = moveResult rd value sf sup carry width s := by
@@ -347,6 +335,28 @@ private theorem withIT_linear_run (width : Nat) (body : List Op) (s : State) :
     State.setPc, State.advanceIT, hz, hc, hreg, hrestored] <;>
   all_goals try (funext r; cases r <;> simp)
   all_goals congr 3 <;> try (funext r; cases r <;> simp)
+
+theorem writeValue_run (rd : Reg4) (value : VExp 32 Reg) (sf sup : Bool)
+    (carry : Option Bool) (width : Nat) (s : State) :
+    MOp.run sem (writeValue rd value sf sup carry width) (view s) =
+      ((moveResult rd (value.eval (view s)) sf sup carry width s).elim .fault
+        (fun s' => .ok (view s')), []) := by
+  unfold writeValue
+  rw [withIT_linear_run]
+  by_cases hin : s.itState.toNat &&& 15 = 0 <;>
+  by_cases hcond : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true <;>
+  by_cases hrd : rd = Reg4.pc <;>
+  cases sf <;> cases sup <;> cases carry <;> (try cases ‹Bool›) <;>
+  simp [hcond, hrd, moveResult, flagUpdates, fallthrough, MOp.run_cons, MOp.exec1, MOp.step,
+    VExp.eval, CExp.eval, FlagExp.eval, Flags.get, BinOp.eval, seqR, MState.setReg, MState.setRegs,
+    sem, view, State.inITBlock, State.setNZC, State.setReg, State.setPc, State.advanceIT, hin] <;>
+  funext r <;> cases r <;> simp
+
+theorem moveImmediate_run (rd : Reg4) (value : Word32) (sf sup : Bool)
+    (carry : Option Bool) (width : Nat) (s : State) :
+    MOp.run sem (moveImmediate rd value sf sup carry width) (view s) =
+      ((moveResult rd value sf sup carry width s).elim .fault (fun s' => .ok (view s')), []) :=
+  writeValue_run rd (.lit value) sf sup carry width s
 
 def arithmeticResult (rd rn : Reg4) (invert : Bool) (y : Word32)
     (carry checkSp flags suppress : Bool) (width : Nat) (s : State) : Option State :=
@@ -527,6 +537,51 @@ theorem tstImmediate_run (prof : Profile) (rn : Reg4) (imm : Word32) (carry : Op
         Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, State.currentCond, State.inITBlock,
         State.reg, State.setPc, State.setNZC, State.advanceIT, spWriteGuard, Instr.width, hz, hc, hpc] <;>
       funext r <;> cases r <;> simp
+
+def logExpression (op : LogOp) (a b : VExp 32 Reg) : VExp 32 Reg :=
+  match op with
+  | .and_ => .bin .and a b
+  | .bic => .bin .and a (.not b)
+  | .orr => .bin .or a b
+  | .orn => .bin .or a (.not b)
+  | .eor => .bin .xor a b
+
+private theorem evalReadReg (s : State) (r : Reg4) : (readReg r).eval (view s) = s.reg r := by
+  by_cases h : r = Reg4.pc <;> simp [readReg, VExp.eval, BinOp.eval, view, State.reg, h]
+
+theorem logImmediate_run (prof : Profile) (op : LogOp) (rd rn : Reg4) (imm : Word32)
+    (sf : Bool) (carry : Option Bool) (s : State) :
+    MOp.run sem (writeValue rd (logExpression op (readReg rn) (.lit imm)) sf false carry 4) (view s) =
+      ((exec prof (.logImm op rd rn imm sf carry) s).elim .fault (fun s' => .ok (view s')), []) := by
+  rw [writeValue_run]
+  have hv : (logExpression op (readReg rn) (.lit imm)).eval (view s) = evalLog op (s.reg rn) imm := by
+    cases op <;> simp [logExpression, VExp.eval, BinOp.eval, evalReadReg, evalLog]
+  rw [hv]
+  simp [exec, moveResult, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch,
+    spWriteGuard, Instr.width]
+
+theorem multiply_run (prof : Profile) (rd rn rm : Reg4) (sf sup : Bool) (width : Nat) (s : State) :
+    MOp.run sem (writeValue rd (.bin .mul (readReg rn) (readReg rm)) sf sup none width) (view s) =
+      ((exec prof (.mul rd rn rm sf sup width) s).elim .fault (fun s' => .ok (view s')), []) := by
+  rw [writeValue_run]
+  simp [VExp.eval, BinOp.eval, evalReadReg, exec, moveResult, Instr.feature, Profile.allowsFeature,
+    itIllegal, Instr.isBranch, spWriteGuard, Instr.width]
+
+theorem multiplyAdd_run (prof : Profile) (rd rn rm ra : Reg4) (s : State) :
+    MOp.run sem (writeValue rd (.bin .add (.bin .mul (readReg rn) (readReg rm)) (readReg ra))
+      false false none 4) (view s) =
+      ((exec prof (.mla rd rn rm ra) s).elim .fault (fun s' => .ok (view s')), []) := by
+  rw [writeValue_run]
+  simp [VExp.eval, BinOp.eval, evalReadReg, exec, moveResult, Instr.feature, Profile.allowsFeature,
+    itIllegal, Instr.isBranch, spWriteGuard, Instr.width]
+
+theorem multiplySub_run (prof : Profile) (rd rn rm ra : Reg4) (s : State) :
+    MOp.run sem (writeValue rd (.bin .sub (readReg ra) (.bin .mul (readReg rn) (readReg rm)))
+      false false none 4) (view s) =
+      ((exec prof (.mls rd rn rm ra) s).elim .fault (fun s' => .ok (view s')), []) := by
+  rw [writeValue_run]
+  simp [VExp.eval, BinOp.eval, evalReadReg, exec, moveResult, Instr.feature, Profile.allowsFeature,
+    itIllegal, Instr.isBranch, spWriteGuard, Instr.width]
 
 end Lower
 end NoCompiler.Armv7em

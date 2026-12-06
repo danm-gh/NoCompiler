@@ -39,6 +39,21 @@ example : moveFlags (.cmnImm Reg4.r0 0x5432a988) lowHalf =
 example : moveFlags (.tstImm Reg4.r0 0x80000000 (some false)) lowHalf =
     some (some (0xabcd5678#32, true, false, false)) := by decide +kernel
 
+-- A destination that aliases an input is evaluated before the write.
+example : moveFlags (.logImm .eor Reg4.r0 Reg4.r0 0xabcd5678 true (some false)) lowHalf =
+    some (some (0#32, false, true, false)) := by decide +kernel
+
+private def multiplyInput : State :=
+  { entry with
+    itState := 0
+    regs := fun r => if r = Reg4.r0 then 2 else if r = Reg4.r1 then 3 else 11 }
+
+example : moveFlags (.mul Reg4.r0 Reg4.r0 Reg4.r1 true false 2) multiplyInput =
+    some (some (6#32, false, false, false)) := by decide +kernel
+
+example : moveFlags (.mls Reg4.r0 Reg4.r0 Reg4.r1 Reg4.r2) multiplyInput =
+    some (some (5#32, false, false, false)) := by decide +kernel
+
 private def setNegative := Instr.movImm Reg4.r0 0x80000000#32 true true (some true) 2
 
 example : moveFlags setNegative { entry with itState := 0 } =
@@ -277,6 +292,12 @@ example : Lower.checkConditional 0 3 2 0x1000 false
 
 example : Lower.checkConditional 0 4 4 0x1000 true
     (fun q => q.pc == 0x1008 && q.it == 0) = true := by decide +kernel
+
+example : Lower.checkCompareBranch true Reg4.r1 8 0x1000 true
+    (fun q => q.pc == 0x100c && q.it == 0) = true := by decide +kernel
+
+example : Lower.checkCompareBranch false Reg4.r1 8 0x1000 false
+    (fun q => q.pc == 0x1002 && q.it == 0) = true := by decide +kernel
 
 private def flowEntry : Lower.BranchFlow := ⟨Lower.Flow.entry 0x1000#32 0#8, 0⟩
 

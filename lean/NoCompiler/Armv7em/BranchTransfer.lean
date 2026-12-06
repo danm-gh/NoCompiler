@@ -44,12 +44,19 @@ private theorem reg_sound (s : State) (q : BranchFlow) :
   · simpa [knownReg, image, MState.setReg] using hx
   · simp [knownReg] at hx
 
-private def test (q : BranchFlow) : CExp 32 Reg → Option Bool :=
-  Known.cond (knownReg q) q.pc knownFlag
+private def test (zero : Reg → Option Bool) (q : BranchFlow) (c : CExp 32 Reg) : Option Bool :=
+  (Known.cond (knownReg q) q.pc knownFlag c).orElse fun _ => Known.zeroCond zero c
 
-private theorem test_sound (s : State) (q : BranchFlow) {c : CExp 32 Reg} {b : Bool}
-    (h : test q c = some b) : c.eval (image s q) = b :=
-  Known.cond_sound (reg_sound s q) rfl (by simp [knownFlag]) h
+private theorem test_sound (s : State) (q : BranchFlow) {zero : Reg → Option Bool}
+    (hz : ∀ r b, zero r = some b → ((image s q).reg r == 0) = b)
+    {c : CExp 32 Reg} {b : Bool} (h : test zero q c = some b) : c.eval (image s q) = b := by
+  cases he : Known.cond (knownReg q) q.pc knownFlag c with
+  | none =>
+    apply Known.zeroCond_sound hz
+    simpa [test, he] using h
+  | some v =>
+    apply Known.cond_sound (pc := q.pc) (flag := knownFlag) (reg_sound s q) rfl (by simp [knownFlag])
+    simpa [test, he] using h
 
 private def decideIT (entryIT : BitVec 8) (isBranch : Bool) (it : BitVec 8) : Option Word32 :=
   let mask := it.toNat &&& 0xF
@@ -57,11 +64,11 @@ private def decideIT (entryIT : BitVec 8) (isBranch : Bool) (it : BitVec 8) : Op
   else if isBranch && mask != 8 then some 2
   else if it = entryIT then some 0 else none
 
-private def step (entryIT : BitVec 8) (knownCond : Cond → Option Bool) (q : BranchFlow) : Op → Option BranchFlow
+private def step (entryIT : BitVec 8) (knownCond : Cond → Option Bool) (zero : Reg → Option Bool) (q : BranchFlow) : Op → Option BranchFlow
   | .setPc e => (Known.eval (knownReg q) q.pc knownFlag e).map fun pc => { q with pc }
   | .setReg none e =>
     (Known.eval (knownReg q) q.pc knownFlag e).map fun scratch => { q with scratch }
-  | .guard c => if test q c = some true then some q else none
+  | .guard c => if test zero q c = some true then some q else none
   | .opaque .advanceIT [] [] => some { q with it := Flow.advance q.it }
   | .opaque (.setIT bits) [] [] => some { q with it := bits }
   | .opaque .itActive [none] [] =>
@@ -72,10 +79,11 @@ private def step (entryIT : BitVec 8) (knownCond : Cond → Option Bool) (q : Br
     (decideIT entryIT branch q.it).map fun scratch => { q with scratch }
   | _ => none
 
-def transfer (entryIT : BitVec 8) (knownCond : Cond → Option Bool := fun _ => none) :
+def transfer (entryIT : BitVec 8) (knownCond : Cond → Option Bool := fun _ => none)
+    (zero : Reg → Option Bool := fun _ => none) :
     Transfer 32 Reg Opaque BranchFlow where
-  step := step entryIT knownCond
-  assume q c taken := if test q c = some (!taken) then none else some q
+  step := step entryIT knownCond zero
+  assume q c taken := if test zero q c = some (!taken) then none else some q
 
 private theorem decision_sound {entryIT it : BitVec 8} {flags : Flags} {halted : Bool}
     (htaken : it = entryIT → (it.toNat &&& 0xF) != 0 →
@@ -94,8 +102,10 @@ private theorem decision_sound {entryIT it : BitVec 8} {flags : Flags} {halted :
 theorem sound (P : Perm32) (s : State) (entryIT : BitVec 8) (hit : s.itState = entryIT)
     (htaken : s.inITBlock = true → condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true)
     (knownCond : Cond → Option Bool)
-    (hknown : ∀ c b, knownCond c = some b → condHolds c s.flagN s.flagZ s.flagC s.flagV = b) :
-    Transfer.Sound (transfer entryIT knownCond) sem P (holds s) := by
+    (hknown : ∀ c b, knownCond c = some b → condHolds c s.flagN s.flagZ s.flagC s.flagV = b)
+    (zero : Reg → Option Bool)
+    (hz : ∀ q r b, zero r = some b → ((image s q).reg r == 0) = b) :
+    Transfer.Sound (transfer entryIT knownCond zero) sem P (holds s) := by
   constructor
   · intro q q' op m hc hm
     unfold holds at hm
@@ -122,7 +132,7 @@ theorem sound (P : Perm32) (s : State) (entryIT : BitVec 8) (hit : s.itState = e
       cases r <;> simp
     case guard c =>
       obtain ⟨hb, rfl⟩ := hc
-      exact ⟨image s q, [], by simp [MOp.step, test_sound s q hb], rfl, by simp⟩
+      exact ⟨image s q, [], by simp [MOp.step, test_sound s q (hz q) hb], rfl, by simp⟩
     case «opaque» x ds srcs =>
       cases x
       case condValue cond =>
@@ -177,18 +187,18 @@ theorem sound (P : Perm32) (s : State) (entryIT : BitVec 8) (hit : s.itState = e
   · intro q c m h
     unfold holds at h
     subst m
-    by_cases hc : test q c = some (!c.eval (image s q))
-    · have he := test_sound s q hc
+    by_cases hc : test zero q c = some (!c.eval (image s q))
+    · have he := test_sound s q (hz q) hc
       cases hb : c.eval (image s q) <;> simp [hb] at he
     · exact ⟨q, by simp [transfer, hc], rfl⟩
 
 end BranchFlow
 
 def checkFlow (i : Instr) (pc : Addr32) (it : BitVec 8)
-    (knownCond : Cond → Option Bool) (post : Flow → Bool) : Bool :=
+    (knownCond : Cond → Option Bool) (zero : Reg → Option Bool) (post : Flow → Bool) : Bool :=
   let initial := Flow.entry pc it
   (isa .base).checkTransfer i fun ops =>
-    (BranchFlow.transfer initial.it knownCond).check ops ⟨initial, 0⟩ (fun q => post q.toFlow)
+    (BranchFlow.transfer initial.it knownCond zero).check ops ⟨initial, 0⟩ (fun q => post q.toFlow)
 
 theorem checkFlow_sound (prof : Profile) (P : Perm32) {s : State} {pc : Addr32} {it : BitVec 8}
     {i : Instr} {post : Flow → Bool} (hpc : s.pc = pc) (hit : s.itState = it)
@@ -196,7 +206,9 @@ theorem checkFlow_sound (prof : Profile) (P : Perm32) {s : State} {pc : Addr32} 
     (htaken : s.inITBlock = true → condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true)
     {knownCond : Cond → Option Bool}
     (hknown : ∀ c b, knownCond c = some b → condHolds c s.flagN s.flagZ s.flagC s.flagV = b)
-    (hc : checkFlow i pc it knownCond post = true) :
+    {zero : Reg → Option Bool}
+    (hz : ∀ q r b, zero r = some b → ((BranchFlow.image s q).reg r == 0) = b)
+    (hc : checkFlow i pc it knownCond zero post = true) :
     ∃ q, InstrOk prof P i s ∧
       exec prof i s = some { s with pc := q.pc, itState := q.it } ∧ post q = true := by
   let initial := Flow.entry pc it
@@ -217,14 +229,14 @@ theorem checkFlow_sound (prof : Profile) (P : Perm32) {s : State} {pc : Addr32} 
     funext r
     cases r <;> simp
   obtain ⟨s', q, hp, he, hs', hpost⟩ := Transfer.checkInstruction_sound (isa prof)
-    (BranchFlow.transfer initial.it knownCond)
-    (BranchFlow.sound P s initial.it hsi htaken knownCond hknown) hs hc
+    (BranchFlow.transfer initial.it knownCond zero)
+    (BranchFlow.sound P s initial.it hsi htaken knownCond hknown zero hz) hs hc
   have heq := congrArg unview hs'
   have heq' : s' = { s with pc := q.pc, itState := q.it } := heq
   exact ⟨q.toFlow, hp, heq' ▸ he, hpost⟩
 
 abbrev checkTaken (i : Instr) (pc : Addr32) (it : BitVec 8) (post : Flow → Bool) : Bool :=
-  checkFlow i pc it (fun _ => none) post
+  checkFlow i pc it (fun _ => none) (fun _ => none) post
 
 theorem checkTaken_sound (prof : Profile) (P : Perm32) {s : State} {pc : Addr32} {it : BitVec 8}
     {i : Instr} {post : Flow → Bool} (hpc : s.pc = pc) (hit : s.itState = it)
@@ -233,11 +245,11 @@ theorem checkTaken_sound (prof : Profile) (P : Perm32) {s : State} {pc : Addr32}
     (hc : checkTaken i pc it post = true) :
     ∃ q, InstrOk prof P i s ∧
       exec prof i s = some { s with pc := q.pc, itState := q.it } ∧ post q = true :=
-  checkFlow_sound prof P hpc hit hwf htaken (by simp) hc
+  checkFlow_sound prof P hpc hit hwf htaken (by simp) (by simp) hc
 
 def checkConditional (cond : Cond) (imm : Int) (width : Nat) (pc : Addr32)
     (taken : Bool) (post : Flow → Bool) : Bool :=
-  checkFlow (.bCond cond imm width) pc 0 (fun c => if c = cond then some taken else none) post
+  checkFlow (.bCond cond imm width) pc 0 (fun c => if c = cond then some taken else none) (fun _ => none) post
 
 theorem checkConditional_sound (prof : Profile) (P : Perm32) {s : State} {pc : Addr32}
     {cond : Cond} {imm : Int} {width : Nat} {taken : Bool} {post : Flow → Bool}
@@ -246,13 +258,39 @@ theorem checkConditional_sound (prof : Profile) (P : Perm32) {s : State} {pc : A
     (hc : checkConditional cond imm width pc taken post = true) :
     ∃ q, InstrOk prof P (.bCond cond imm width) s ∧
       exec prof (.bCond cond imm width) s = some { s with pc := q.pc, itState := q.it } ∧ post q = true := by
-  apply checkFlow_sound prof P hpc hit (fun _ => hit) ?_ ?_ hc
+  apply checkFlow_sound prof P hpc hit (fun _ => hit) ?_ ?_ (by simp) hc
   · simp [State.inITBlock, hit]
   · intro c b hb
     split at hb
     · rename_i h
       cases hb
       simpa [h] using hcond
+    · cases hb
+
+private def zeroHint (rn : Reg4) (isZero : Bool) (r : Reg) : Option Bool :=
+  if rn ≠ Reg4.pc ∧ r = some rn then some isZero else none
+
+def checkCompareBranch (nz : Bool) (rn : Reg4) (imm : Nat) (pc : Addr32)
+    (taken : Bool) (post : Flow → Bool) : Bool :=
+  checkFlow (.cbz nz rn imm) pc 0 (fun _ => none) (zeroHint rn (if nz then !taken else taken)) post
+
+theorem checkCompareBranch_sound (prof : Profile) (P : Perm32) {s : State} {pc : Addr32}
+    {nz : Bool} {rn : Reg4} {imm : Nat} {taken : Bool} {post : Flow → Bool}
+    (hpc : s.pc = pc) (hit : s.itState = 0)
+    (hcnd : (if nz then !(s.reg rn == 0) else s.reg rn == 0) = taken)
+    (hc : checkCompareBranch nz rn imm pc taken post = true) :
+    ∃ q, InstrOk prof P (.cbz nz rn imm) s ∧
+      exec prof (.cbz nz rn imm) s = some { s with pc := q.pc, itState := q.it } ∧ post q = true := by
+  apply checkFlow_sound prof P hpc hit (fun _ => hit) ?_ (by simp) ?_ hc
+  · simp [State.inITBlock, hit]
+  · intro q r b hb
+    unfold zeroHint at hb
+    split at hb
+    · rename_i hh
+      obtain ⟨hn, rfl⟩ := hh
+      cases hb
+      cases nz <;> cases taken <;> simp [BranchFlow.image, MState.setReg, view, State.reg, hn] at hcnd ⊢ <;>
+        exact hcnd
     · cases hb
 
 abbrev checkBranch (imm : Int) (width : Nat) :=

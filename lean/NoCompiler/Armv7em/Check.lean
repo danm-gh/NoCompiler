@@ -971,7 +971,6 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
   | .cbz nz rn imm =>
     if inIT then false
     else
-      let tgt := (f.pcOf k + 4#32) + BitVec.ofNat 32 imm
       let (fT, fF) := match S.reg rn with
         | some e =>
           let u32 := ent H (.le (.lit 0) e) && ent H (.lt e (.lit (2 ^ 32)))
@@ -982,12 +981,16 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
       let Sf := match fF with | some p => S.addFacts [p] | none => S
       let takenOk :=
         if ent (f.hypsOf St) .ff then true
-        else match f.indexOfPc tgt with
-          | some k' => f.edgeOk k k' St
-          | none => false
+        else
+          Lower.checkCompareBranch nz rn imm (f.pcOf k) true fun q =>
+            match f.indexOfPc q.pc with
+            | some k' => f.edgeOk k k' { St with it := q.it }
+            | none => false
       let fallOk :=
         if ent (f.hypsOf Sf) .ff then true
-        else f.edgeOk k (k + 1) Sf
+        else
+          Lower.checkCompareBranch nz rn imm (f.pcOf k) false fun q =>
+            q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { Sf with it := q.it }
       takenOk && fallOk
   | .bl imm =>
     let tgt := (f.pcOf k + 4#32) + BitVec.ofInt 32 imm

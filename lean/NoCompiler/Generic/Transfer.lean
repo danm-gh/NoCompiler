@@ -96,6 +96,25 @@ theorem cond_sound {w : Nat} {R A : Type} {s : MState w R A}
     subst v
     simp [CExp.eval, eval_sound hr hp hf ha, eval_sound hr hp hf hb]
 
+/-- Resolve equality with zero when the abstract state knows only zero or nonzero. -/
+def zeroCond {w : Nat} {R : Type} (zero : R → Option Bool) : CExp w R → Option Bool
+  | .eq (.reg r) (.lit value) => if value = 0 then zero r else none
+  | .not c => (zeroCond zero c).map (! ·)
+  | _ => none
+
+theorem zeroCond_sound {w : Nat} {R A : Type} {s : MState w R A} {zero : R → Option Bool}
+    (hz : ∀ r b, zero r = some b → (s.reg r == 0) = b)
+    {c : CExp w R} {b : Bool} (h : zeroCond zero c = some b) : c.eval s = b := by
+  induction c generalizing b
+  case not c ih =>
+    cases hc : zeroCond zero c <;> simp [zeroCond, hc] at h
+    simp [CExp.eval, ih hc, h]
+  case eq a c =>
+    cases a <;> cases c <;> simp [zeroCond] at h
+    obtain ⟨rfl, h⟩ := h
+    exact hz _ _ h
+  all_goals simp [zeroCond] at h
+
 end Known
 
 /-- A zero-extending read is bounded by the bytes it reads. A signed read is

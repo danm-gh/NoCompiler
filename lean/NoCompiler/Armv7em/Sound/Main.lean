@@ -3131,7 +3131,9 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
     have hInF : ((S.it.toNat &&& 0xF) != 0) = false := Bool.eq_false_iff.2 hIn
     simp only [hInF, Bool.false_eq_true, ↓reduceIte] at hstep
     obtain ⟨htakenOk, hfallOk⟩ := Bool.and_eq_true_iff.mp hstep
-    let tgt := (f.pcOf k + 4#32) + BitVec.ofNat 32 imm
+    have hsInF : s.inITBlock = false := by rw [hinIT]; exact hInF
+    have hsIt : s.itState = 0 := hitWf (by simp [hsInF])
+    let P := (Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0
     let eq0Of (e : IExpr) : Constr :=
       let u32 := ent (f.hypsOf S) (.le (.lit 0) e) && ent (f.hypsOf S) (.lt e (.lit (2 ^ 32)))
       if u32 then Constr.eq e (.lit 0) else eqMod32 e (.lit 0)
@@ -3198,26 +3200,19 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
       by_cases hbot : ent (f.hypsOf (match fPair.1 with | some p => S.addFacts [p] | none => S)) .ff = true
       · exfalso; have := ent_sound hbot ι hHSt; simp [Constr.holds, Constr.eval] at this
       · replace htakenOk := ite_true_elim htakenOk (Bool.eq_false_iff.2 fun hb => hbot hb)
-        cases hidx : f.indexOfPc tgt with
-        | none => rw [hidx] at htakenOk; cases htakenOk
+        obtain ⟨q, hok, hex, hpost⟩ := Lower.checkCompareBranch_sound prof P hpc hsIt htaken htakenOk
+        cases hidx : f.indexOfPc q.pc with
+        | none => rw [hidx] at hpost; cases hpost
         | some k' =>
-          rw [hidx] at htakenOk
-          have htgtEq : f.pcOf k' = tgt := by
-            unfold Fn.indexOfPc at hidx; have hp := List.find?_some hidx; exact eq_of_beq hp
-          have hev : tgt.getLsbD 0 = false := by rw [← htgtEq]; exact pcOf_even sf k'
-          have hex' : exec prof (.cbz nz rn imm) s = some (s.setPc tgt) := by
-            rw [hExec]; have hev2 : tgt[0] = false := by rw [← BitVec.getLsbD_eq_getElem (by decide)]; exact hev
-            simp [htaken, hpc, tgt, hev, hev2]
-          have hst : Step prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) s { s with pc := tgt, itState := s.itState } :=
-            .exec hd.2 hi (hPureOk (by simpa using hAccessExec)) hex'
+          rw [hidx] at hpost
+          have htgtEq : f.pcOf k' = q.pc := by
+            unfold Fn.indexOfPc at hidx
+            have hp := List.find?_some hidx
+            exact eq_of_beq hp
           have hnoPcSt : ∀ p ∈ (match fPair.1 with | some p => S.addFacts [p] | none => S).regs, p.1 ≠ Reg4.pc := by
             cases fPair.1 <;> exact hnoPc
-          have h1 := hSt.setPc_it hnoPcSt tgt s.itState
-          have hitSt : { (match fPair.1 with | some p => S.addFacts [p] | none => S) with it := s.itState } =
-              (match fPair.1 with | some p => S.addFacts [p] | none => S) := by
-            cases fPair.1 <;> simp [Ty.addFacts, h.it]
-          rw [hitSt] at h1
-          exact step_to_edge sf he hpre hk hd hst htgtEq.symm h1 (fun _ _ => rfl) htakenOk
+          exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) htgtEq.symm
+            (hSt.setPc_it hnoPcSt q.pc q.it) (fun _ _ => rfl) hpost
     | false =>
       have hSf : Holds f E (match fPair.2 with | some p => S.addFacts [p] | none => S) s ι := by
         cases hsr : S.reg rn with
@@ -3235,20 +3230,12 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
       by_cases hbot : ent (f.hypsOf (match fPair.2 with | some p => S.addFacts [p] | none => S)) .ff = true
       · exfalso; have := ent_sound hbot ι hHSf; simp [Constr.holds, Constr.eval] at this
       · replace hfallOk := ite_true_elim hfallOk (Bool.eq_false_iff.2 fun hb => hbot hb)
-        have hpcNext : s.pc + BitVec.ofNat 32 (Instr.cbz nz rn imm).width = f.pcOf (k + 1) := by
-          rw [hpc]; exact pcOf_step hw
-        have hex' : exec prof (.cbz nz rn imm) s = some (s.setPc (f.pcOf (k + 1))) := by
-          rw [hExec] <;> simp [htaken, hpcNext]
-        have hst : Step prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) s { s with pc := f.pcOf (k + 1), itState := s.itState } :=
-          .exec hd.2 hi (hPureOk (by simpa using hAccessExec)) hex'
+        obtain ⟨q, hok, hex, hpost⟩ := Lower.checkCompareBranch_sound prof P hpc hsIt htaken hfallOk
+        obtain ⟨hnext, hedge⟩ := Bool.and_eq_true_iff.mp hpost
         have hnoPcSf : ∀ p ∈ (match fPair.2 with | some p => S.addFacts [p] | none => S).regs, p.1 ≠ Reg4.pc := by
           cases fPair.2 <;> exact hnoPc
-        have h1 := hSf.setPc_it hnoPcSf (f.pcOf (k + 1)) s.itState
-        have hitSf : { (match fPair.2 with | some p => S.addFacts [p] | none => S) with it := s.itState } =
-            (match fPair.2 with | some p => S.addFacts [p] | none => S) := by
-          cases fPair.2 <;> simp [Ty.addFacts, h.it]
-        rw [hitSf] at h1
-        exact step_to_edge sf he hpre hk hd hst rfl h1 (fun _ _ => rfl) hfallOk
+        exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) (eq_of_beq hnext)
+          (hSf.setPc_it hnoPcSf q.pc q.it) (fun _ _ => rfl) hedge
   | bl imm =>
     unfold Fn.stepBody at hstep; dsimp only at hstep
     let tgt := (f.pcOf k + 4#32) + BitVec.ofInt 32 imm

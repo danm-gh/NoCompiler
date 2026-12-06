@@ -25,6 +25,14 @@ def lower : Instr → Option (List Op)
     some (arithmeticImmediate rd (readReg rn) (.lit (~~~imm)) true true sf sup width)
   | .rsbImm rd rn imm sf sup width =>
     some (arithmeticImmediate rd (.not (readReg rn)) (.lit imm) true false sf sup width)
+  | .logImm op rd rn imm sf carry =>
+    some (writeValue rd (logExpression op (readReg rn) (.lit imm)) sf false carry 4)
+  | .mul rd rn rm sf sup width =>
+    some (writeValue rd (.bin .mul (readReg rn) (readReg rm)) sf sup none width)
+  | .mla rd rn rm ra =>
+    some (writeValue rd (.bin .add (.bin .mul (readReg rn) (readReg rm)) (readReg ra)) false false none 4)
+  | .mls rd rn rm ra =>
+    some (writeValue rd (.bin .sub (readReg ra) (.bin .mul (readReg rn) (readReg rm))) false false none 4)
   | .cmpImm rn imm width => some (compareImmediate rn (~~~imm) true width)
   | .cmnImm rn imm => some (compareImmediate rn imm false 4)
   | .tstImm rn imm carry => some (testImmediate rn imm carry)
@@ -69,6 +77,10 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
     rw [rsbImm_exec]
     exact congrArg Prod.fst (arithmetic_run rd rn true imm true false sf sup width s)
   case movt rd imm => subst ops; rw [moveTop_run prof]
+  case logImm op rd rn imm sf carry => subst ops; rw [logImmediate_run prof]
+  case mul rd rn rm sf sup width => subst ops; rw [multiply_run prof]
+  case mla rd rn rm ra => subst ops; rw [multiplyAdd_run prof]
+  case mls rd rn rm ra => subst ops; rw [multiplySub_run prof]
   case cmpImm rn imm width => subst ops; rw [cmpImmediate_run prof]
   case cmnImm rn imm => subst ops; rw [cmnImmediate_run prof]
   case tstImm rn imm carry => subst ops; rw [tstImmediate_run prof]
@@ -184,6 +196,22 @@ def isa (prof : Profile) : IsaLowering 32 where
     case movt rd imm =>
       subst ops
       rw [moveTop_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case logImm op rd rn imm sf carry =>
+      subst ops
+      rw [logImmediate_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case mul rd rn rm sf sup width =>
+      subst ops
+      rw [multiply_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case mla rd rn rm ra =>
+      subst ops
+      rw [multiplyAdd_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case mls rd rn rm ra =>
+      subst ops
+      rw [multiplySub_run prof]
       simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
     case cmpImm rn imm width =>
       subst ops
