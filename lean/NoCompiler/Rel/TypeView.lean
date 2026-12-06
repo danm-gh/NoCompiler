@@ -24,9 +24,19 @@ is the same query for `STy`.)
 namespace NoCompiler.Rel
 open NoCompiler.Typed
 
+/-- `w : int(e)` at width `n`: the word is `e` modulo `2^n` (`HasInt` is width 64). -/
+def HasIntW (n : Nat) (ι : Val) (w : Word) (e : IExpr) : Prop :=
+  (w.toNat : Int) % 2 ^ n = e.eval ι % 2 ^ n
+
+theorem hasIntW_64 {ι : Val} {w : Word} {e : IExpr} : HasIntW 64 ι w e ↔ HasInt ι w e := Iff.rfl
+
 /-- The ISA-independent content of a point type. Registers use the relational checker's numbering. -/
 structure TyView where
-  /-- Register `r` holds `int(e)`: its value is `e` modulo `2^64`. -/
+  /-- The register width: `int(e)` is `e` modulo `2^width`, capabilities lie below `2^width`.
+      64 for RV64 and AArch64, 32 for Thumb-2 (whose registers the relational checker holds
+      zero-extended). -/
+  width : Nat := 64
+  /-- Register `r` holds `int(e)`: its value is `e` modulo `2^width`. -/
   regs : List (Nat × IExpr) := []
   /-- Constraints over the type's variables. -/
   facts : List Constr := []
@@ -42,14 +52,14 @@ namespace TyView
 def hyps (side : Bool) (V : TyView) (K : Tables) : List Constr :=
   let n := K.size
   let regs := V.regs.filterMap fun (r, e) =>
-    (K.A.idxOf? (Tm.hv side r)).map fun j => cDvd ((IExpr.var j).sub (IExpr.shift n e))
+    (K.A.idxOf? (Tm.hv side r)).map fun j => .dvd (2 ^ V.width) ((IExpr.var j).sub (IExpr.shift n e))
   let ent := V.ent.filterMap fun (r, x) =>
     (K.A.idxOf? (Tm.var r)).map fun j => cLe (IExpr.var j) (IExpr.var (x + n))
   let ent' := V.ent.filterMap fun (r, x) =>
     (K.A.idxOf? (Tm.var r)).map fun j => cLe (IExpr.var (x + n)) (IExpr.var j)
   let bounds := V.caps.flatMap fun c =>
     [cLe (.lit 0) (IExpr.shift n c.2.2.base), cLe (.lit 0) (IExpr.shift n c.2.2.len),
-      cLe ((IExpr.shift n c.2.2.base).add (IExpr.shift n c.2.2.len)) (.lit two64)]
+      cLe ((IExpr.shift n c.2.2.base).add (IExpr.shift n c.2.2.len)) (.lit (2 ^ V.width))]
   let seps := V.caps.flatMap fun c => V.caps.filterMap fun d =>
     if c.1 != d.1 && c.2.1 then some (disjC n c.2.2 d.2.2) else none
   V.facts.map (Constr.shift n) ++ regs ++ ent ++ ent' ++ bounds ++ seps
@@ -64,10 +74,10 @@ def entails (side : Bool) (V : TyView) (t : Tm) : Bool :=
 /-- The semantic content of `V`: entry registers `w`, registers at the point `h`, valuation `ι`. -/
 structure Holds (V : TyView) (w h : Nat → Word) (ι : Val) : Prop where
   facts : ∀ c ∈ V.facts, c.holds ι
-  regs : ∀ p ∈ V.regs, HasInt ι (h p.1) p.2
+  regs : ∀ p ∈ V.regs, HasIntW V.width ι (h p.1) p.2
   ent : ∀ p ∈ V.ent, ι p.2 = ((w p.1).toNat : Int)
   caps : ∀ c ∈ V.caps, 0 ≤ c.2.2.base.eval ι ∧ 0 ≤ c.2.2.len.eval ι ∧
-    c.2.2.base.eval ι + c.2.2.len.eval ι ≤ two64
+    c.2.2.base.eval ι + c.2.2.len.eval ι ≤ 2 ^ V.width
   sep : ∀ c ∈ V.caps, ∀ d ∈ V.caps, c.1 ≠ d.1 → c.2.1 = true →
     c.2.2.len.eval ι ≤ 0 ∨ d.2.2.len.eval ι ≤ 0 ∨
       c.2.2.base.eval ι + c.2.2.len.eval ι ≤ d.2.2.base.eval ι ∨
@@ -105,9 +115,11 @@ theorem hyps_holds {V : TyView} {w h : Nat → Word} {ι : Val} (side : Bool) (m
       have hv : ival (viewEnv side w h m) K ι j = ((h r).toNat : Int) := by
         simp only [ival, idx_lt hj, ite_true, idx_get hj, Tm.W, Tm.eval, viewEnv]; simp [NoCompiler.Rel.V.W]
       have := hV.regs (r, e) hre
-      unfold HasInt at this
-      rw [dvd_ev, IExpr.eval_sub, IExpr.eval_var, hv, hsE]
-      unfold two64; dsimp only at this ⊢; omega
+      unfold HasIntW at this
+      unfold Constr.holds Constr.eval; rw [decide_eq_true_iff]
+      rw [IExpr.eval_sub, IExpr.eval_var, hv, hsE]
+      push_cast
+      rw [Int.sub_emod, this, Int.sub_self, Int.zero_emod]
   · cases hj : K.A.idxOf? (Tm.var r) with
     | none => rw [hj] at hpe; cases hpe
     | some j =>
