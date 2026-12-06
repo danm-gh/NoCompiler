@@ -608,6 +608,12 @@ def flowITDecision (σ : Side) (branch : Bool) : Option Tm :=
   else if branch && mask != 8 then some (.lit 2)
   else (condT σ (BitVec.ofNat 4 (it.toNat >>> 4))).map fun t => .b2w (nfNot t)
 
+def recordAlignment (q : FlowState) : Lower.Op → Option Tm
+  | .guard c => guardAlignment q.side q.scratch c
+  | .load _ acc ea | .store acc ea _ =>
+    if acc.align = 4 then flowWord q.side q.scratch ea else none
+  | _ => none
+
 def scratchStep (ld : LdOp → Tm → Tm → Tm) (q : FlowState) : Lower.Op → Option FlowState
   | .setReg none e => (flowWord q.side q.scratch e).map fun t =>
       { q with scratch := some t }
@@ -617,10 +623,8 @@ def scratchStep (ld : LdOp → Tm → Tm → Tm) (q : FlowState) : Lower.Op → 
     (flowITDecision q.side branch).map fun t => { q with scratch := some t }
   | .opaque (.condValue cond) [none] [] =>
     (condT q.side cond).map fun t => { q with scratch := some (.b2w t) }
-  | .guard c =>
-    (flowStep ld q.side q.scratch q.aligned (.guard c)).map fun side =>
-      { q with side, aligned := (guardAlignment q.side q.scratch c).toList ++ q.aligned }
-  | op => (flowStep ld q.side q.scratch q.aligned op).map fun side => { q with side }
+  | op => (flowStep ld q.side q.scratch q.aligned op).map fun side =>
+    { q with side, aligned := (recordAlignment q op).toList ++ q.aligned }
 
 def symbolicFlow (ld : LdOp → Tm → Tm → Tm) :
     Generic.Rel.Symbolic 32 Lower.Reg Lower.Opaque Tm FlowState where
@@ -672,6 +676,8 @@ def plainBlock : Instr → Bool
   | .stm rn regs _ _ => rn != Reg4.pc && !regs.getLsbD 15
   | .pop regs _ => !regs.getLsbD 13 && !regs.getLsbD 15
   | .ldm rn regs _ _ => rn != Reg4.pc && !regs.getLsbD 15
+  | .ldrd rt rt2 _ _ => rt != Reg4.pc && rt2 != Reg4.pc && rt != rt2
+  | .strd rt rt2 _ _ => rt != Reg4.pc && rt2 != Reg4.pc
   | _ => false
 
 /-- Execute an instruction outside an IT block. -/

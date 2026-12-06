@@ -261,6 +261,23 @@ example : (match readBlock with
     | .next σ => some ((σ.regs 2).W lastHalfword)
     | _ => none) = some 0x80340000 := by decide +kernel
 
+private def writePair : NoCompiler.Rel.Res :=
+  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1004 0
+    (.strd Reg4.r2 Reg4.r3 Reg4.r1 (.off 0)) blockOperands
+
+example : (match writePair with
+    | .next σ => some (σ.mem.M NoCompiler.Rel.Env.zero 0xffffffff,
+                       σ.mem.M NoCompiler.Rel.Env.zero 0)
+    | _ => none) = some (0x44, 0x55) := by decide +kernel
+
+private def readPair : NoCompiler.Rel.Res :=
+  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1004 0
+    (.ldrd Reg4.r1 Reg4.r2 Reg4.r1 (.post 8)) blockOperands
+
+example : (match readPair with
+    | .next σ => some ((σ.regs 1).W lastHalfword, (σ.regs 2).W lastHalfword)
+    | _ => none) = some (0x80340000, 0) := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 

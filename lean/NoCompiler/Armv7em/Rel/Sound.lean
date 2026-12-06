@@ -1336,6 +1336,44 @@ private theorem flowStep_sound {prof : Profile} {ρ : Env}
       simpa only [hqEq, it, Lower.unview] using h
   · cases habs
 
+private theorem recordAlignment_sound {prof : Profile} {ρ : Env} {q : FlowState}
+    {s t : Shared.MState 32 Lower.Reg Lower.Aux} {es : List (Shared.Ev 32)}
+    (hq : FlowHolds prof ρ q s) {op : Lower.Op} {u : Tm}
+    (ha : recordAlignment q op = some u) (hrun : Shared.MOp.step Lower.sem s op = (.ok t, es)) :
+    ((u.W ρ).setWidth 32).toNat % 4 = 0 := by
+  have access {ea : Shared.VExp 32 Lower.Reg} (h : flowWord q.side q.scratch ea = some u)
+      (halign : aligned32 (ea.eval s) 4) : ((u.W ρ).setWidth 32).toNat % 4 = 0 := by
+    have hword := flowWord_sound hq.1 hq.2.1 h
+    change (u.W ρ).setWidth 32 = ea.eval s at hword
+    rw [hword]
+    exact halign
+  unfold recordAlignment at ha
+  split at ha
+  · rename_i c
+    have hc : c.eval s = true := by
+      simp only [Shared.MOp.step] at hrun
+      split at hrun
+      · assumption
+      · cases hrun
+    exact guardAlignment_sound hq.1 hq.2.1 ha hc
+  · split at ha
+    · rename_i halign
+      simp only [Shared.MOp.step, Lower.sem_accessOk, Bool.true_and, halign] at hrun
+      split at hrun
+      · rename_i hok
+        exact access ha (of_decide_eq_true hok)
+      · cases hrun
+    · cases ha
+  · split at ha
+    · rename_i halign
+      simp only [Shared.MOp.step, Lower.sem_accessOk, Bool.true_and, halign] at hrun
+      split at hrun
+      · rename_i hok
+        exact access ha (of_decide_eq_true hok)
+      · cases hrun
+    · cases ha
+  · cases ha
+
 private theorem symbolicFlow_sound (prof : Profile) (ρ : Env)
     (ld : LdOp → Tm → Tm → Tm)
     (hld : ∀ op m a, (ld op m a).eval ρ = (Tm.ld op m a).eval ρ) :
@@ -1414,8 +1452,7 @@ private theorem symbolicFlow_sound (prof : Profile) (ρ : Env)
       change u.B ρ = condHolds _ s.flags.n s.flags.z s.flags.c s.flags.v at hc
       simp only [Tm.W_b2w, hc]
       split <;> rename_i h <;> simp [h, bool64, Shared.MState.setReg]
-    · rename_i c
-      obtain ⟨side, hside, h⟩ := Option.map_eq_some_iff.mp habs
+    · obtain ⟨side, hside, h⟩ := Option.map_eq_some_iff.mp habs
       cases h
       obtain ⟨hrep, hs⟩ := flowStep_sound hld hq.1 hq.2.1 hq.2.2 hside hrun
       refine ⟨hrep, ?_, ?_⟩
@@ -1424,24 +1461,12 @@ private theorem symbolicFlow_sound (prof : Profile) (ρ : Env)
         exact hq.2.1 hu
       · intro u hu
         rcases List.mem_append.mp hu with hu | hu
-        · have ha : guardAlignment q.side q.scratch c = some u := by
-            cases ha : guardAlignment q.side q.scratch c with
+        · have ha : recordAlignment q op = some u := by
+            cases ha : recordAlignment q op with
             | none => simp [ha] at hu
             | some word => simpa [ha, eq_comm] using hu
-          have hc : c.eval s = true := by
-            simp only [Shared.MOp.step] at hrun
-            split at hrun
-            · assumption
-            · cases hrun
-          exact guardAlignment_sound hq.1 hq.2.1 ha hc
+          exact recordAlignment_sound hq ha hrun
         · exact hq.2.2 u hu
-    · obtain ⟨side, hside, h⟩ := Option.map_eq_some_iff.mp habs
-      cases h
-      obtain ⟨hrep, hs⟩ := flowStep_sound hld hq.1 hq.2.1 hq.2.2 hside hrun
-      refine ⟨hrep, ?_, hq.2.2⟩
-      intro u hu
-      rw [hs]
-      exact hq.2.1 hu
 
 private theorem nopViaLowering_sound {prof : Profile} {ρ : Env} {σ : Side} {s t : State}
     {width : Nat} (hrep : Rep prof ρ σ s) (hex : exec prof (.nop width) s = some t) :
