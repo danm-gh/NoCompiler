@@ -1,0 +1,1387 @@
+{
+ "isa": "a64",
+ "group": "c0",
+ "pairs": [
+  {
+   "id": "a64-c0-ident-sum",
+   "class": "C0",
+   "transformation": "identity/ident",
+   "level": "basic",
+   "left": "kernels_O2.s:k_sum",
+   "right": "kernels_O2.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same function in the same image"
+  },
+  {
+   "id": "a64-c0-moved-sum",
+   "class": "C0",
+   "transformation": "identity/moved",
+   "level": "basic",
+   "left": "kernels_O2.s:k_sum",
+   "right": "kernels_O2_moved.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same code linked 148 bytes later (a padding function before it)"
+  },
+  {
+   "id": "a64-c0-ident-dot",
+   "class": "C0",
+   "transformation": "identity/ident",
+   "level": "basic",
+   "left": "kernels_O2.s:k_dot",
+   "right": "kernels_O2.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same function in the same image"
+  },
+  {
+   "id": "a64-c0-moved-dot",
+   "class": "C0",
+   "transformation": "identity/moved",
+   "level": "basic",
+   "left": "kernels_O2.s:k_dot",
+   "right": "kernels_O2_moved.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same code linked 148 bytes later (a padding function before it)"
+  },
+  {
+   "id": "a64-c0-ident-fill",
+   "class": "C0",
+   "transformation": "identity/ident",
+   "level": "basic",
+   "left": "kernels_O2.s:k_fill",
+   "right": "kernels_O2.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    },
+    {
+     "reg": "x2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same function in the same image"
+  },
+  {
+   "id": "a64-c0-moved-fill",
+   "class": "C0",
+   "transformation": "identity/moved",
+   "level": "basic",
+   "left": "kernels_O2.s:k_fill",
+   "right": "kernels_O2_moved.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    },
+    {
+     "reg": "x2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same code linked 148 bytes later (a padding function before it)"
+  },
+  {
+   "id": "a64-c0-ident-copy",
+   "class": "C0",
+   "transformation": "identity/ident",
+   "level": "basic",
+   "left": "kernels_O2.s:k_copy",
+   "right": "kernels_O2.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*x2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same function in the same image"
+  },
+  {
+   "id": "a64-c0-moved-copy",
+   "class": "C0",
+   "transformation": "identity/moved",
+   "level": "basic",
+   "left": "kernels_O2.s:k_copy",
+   "right": "kernels_O2_moved.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*x2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same code linked 148 bytes later (a padding function before it)"
+  },
+  {
+   "id": "a64-c0-ident-strnlen",
+   "class": "C0",
+   "transformation": "identity/ident",
+   "level": "basic",
+   "left": "kernels_O2.s:k_strnlen",
+   "right": "kernels_O2.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same function in the same image"
+  },
+  {
+   "id": "a64-c0-moved-strnlen",
+   "class": "C0",
+   "transformation": "identity/moved",
+   "level": "basic",
+   "left": "kernels_O2.s:k_strnlen",
+   "right": "kernels_O2_moved.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same code linked 148 bytes later (a padding function before it)"
+  },
+  {
+   "id": "a64-c0-ident-clamp",
+   "class": "C0",
+   "transformation": "identity/ident",
+   "level": "basic",
+   "left": "kernels_O2.s:k_clamp",
+   "right": "kernels_O2.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    },
+    {
+     "reg": "x2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "x1 <= x2"
+   ],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same function in the same image"
+  },
+  {
+   "id": "a64-c0-moved-clamp",
+   "class": "C0",
+   "transformation": "identity/moved",
+   "level": "basic",
+   "left": "kernels_O2.s:k_clamp",
+   "right": "kernels_O2_moved.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    },
+    {
+     "reg": "x2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "x1 <= x2"
+   ],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same code linked 148 bytes later (a padding function before it)"
+  },
+  {
+   "id": "a64-c0-ident-absdiff",
+   "class": "C0",
+   "transformation": "identity/ident",
+   "level": "basic",
+   "left": "kernels_O2.s:k_absdiff",
+   "right": "kernels_O2.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same function in the same image"
+  },
+  {
+   "id": "a64-c0-moved-absdiff",
+   "class": "C0",
+   "transformation": "identity/moved",
+   "level": "basic",
+   "left": "kernels_O2.s:k_absdiff",
+   "right": "kernels_O2_moved.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same code linked 148 bytes later (a padding function before it)"
+  },
+  {
+   "id": "a64-c0-ident-popcount",
+   "class": "C0",
+   "transformation": "identity/ident",
+   "level": "basic",
+   "left": "kernels_O2.s:k_popcount",
+   "right": "kernels_O2.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same function in the same image"
+  },
+  {
+   "id": "a64-c0-moved-popcount",
+   "class": "C0",
+   "transformation": "identity/moved",
+   "level": "basic",
+   "left": "kernels_O2.s:k_popcount",
+   "right": "kernels_O2_moved.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same code linked 148 bytes later (a padding function before it)"
+  },
+  {
+   "id": "a64-c0-ident-maxv",
+   "class": "C0",
+   "transformation": "identity/ident",
+   "level": "basic",
+   "left": "kernels_O2.s:k_maxv",
+   "right": "kernels_O2.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same function in the same image"
+  },
+  {
+   "id": "a64-c0-moved-maxv",
+   "class": "C0",
+   "transformation": "identity/moved",
+   "level": "basic",
+   "left": "kernels_O2.s:k_maxv",
+   "right": "kernels_O2_moved.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same code linked 148 bytes later (a padding function before it)"
+  },
+  {
+   "id": "a64-c0-ident-bytesum",
+   "class": "C0",
+   "transformation": "identity/ident",
+   "level": "basic",
+   "left": "kernels_O2.s:k_bytesum",
+   "right": "kernels_O2.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same function in the same image"
+  },
+  {
+   "id": "a64-c0-moved-bytesum",
+   "class": "C0",
+   "transformation": "identity/moved",
+   "level": "basic",
+   "left": "kernels_O2.s:k_bytesum",
+   "right": "kernels_O2_moved.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same code linked 148 bytes later (a padding function before it)"
+  },
+  {
+   "id": "a64-c0-ident-axpy32",
+   "class": "C0",
+   "transformation": "identity/ident",
+   "level": "basic",
+   "left": "kernels_O2.s:k_axpy32",
+   "right": "kernels_O2.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "x2",
+     "type": "u32"
+    },
+    {
+     "reg": "x3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*x3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*x3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same function in the same image"
+  },
+  {
+   "id": "a64-c0-moved-axpy32",
+   "class": "C0",
+   "transformation": "identity/moved",
+   "level": "basic",
+   "left": "kernels_O2.s:k_axpy32",
+   "right": "kernels_O2_moved.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "x2",
+     "type": "u32"
+    },
+    {
+     "reg": "x3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*x3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*x3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same code linked 148 bytes later (a padding function before it)"
+  },
+  {
+   "id": "a64-c0-ident-memcmp",
+   "class": "C0",
+   "transformation": "identity/ident",
+   "level": "basic",
+   "left": "kernels_O2.s:k_memcmp",
+   "right": "kernels_O2.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same function in the same image"
+  },
+  {
+   "id": "a64-c0-moved-memcmp",
+   "class": "C0",
+   "transformation": "identity/moved",
+   "level": "basic",
+   "left": "kernels_O2.s:k_memcmp",
+   "right": "kernels_O2_moved.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same code linked 148 bytes later (a padding function before it)"
+  },
+  {
+   "id": "a64-c0-ident-crc32",
+   "class": "C0",
+   "transformation": "identity/ident",
+   "level": "basic",
+   "left": "kernels_O2.s:k_crc32",
+   "right": "kernels_O2.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same function in the same image"
+  },
+  {
+   "id": "a64-c0-moved-crc32",
+   "class": "C0",
+   "transformation": "identity/moved",
+   "level": "basic",
+   "left": "kernels_O2.s:k_crc32",
+   "right": "kernels_O2_moved.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same code linked 148 bytes later (a padding function before it)"
+  },
+  {
+   "id": "a64-c0-ident-nibsq",
+   "class": "C0",
+   "transformation": "identity/ident",
+   "level": "basic",
+   "left": "kernels_O2.s:k_nibsq",
+   "right": "kernels_O2.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same function in the same image"
+  },
+  {
+   "id": "a64-c0-moved-nibsq",
+   "class": "C0",
+   "transformation": "identity/moved",
+   "level": "basic",
+   "left": "kernels_O2.s:k_nibsq",
+   "right": "kernels_O2_moved.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same code linked 148 bytes later (a padding function before it)"
+  },
+  {
+   "id": "a64-c0-ident-satadd",
+   "class": "C0",
+   "transformation": "identity/ident",
+   "level": "basic",
+   "left": "kernels_O2.s:k_satadd",
+   "right": "kernels_O2.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i32"
+    },
+    {
+     "reg": "x1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same function in the same image"
+  },
+  {
+   "id": "a64-c0-moved-satadd",
+   "class": "C0",
+   "transformation": "identity/moved",
+   "level": "basic",
+   "left": "kernels_O2.s:k_satadd",
+   "right": "kernels_O2_moved.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i32"
+    },
+    {
+     "reg": "x1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same code linked 148 bytes later (a padding function before it)"
+  },
+  {
+   "id": "a64-c0-ident-mulhi",
+   "class": "C0",
+   "transformation": "identity/ident",
+   "level": "basic",
+   "left": "kernels_O2.s:k_mulhi",
+   "right": "kernels_O2.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same function in the same image"
+  },
+  {
+   "id": "a64-c0-moved-mulhi",
+   "class": "C0",
+   "transformation": "identity/moved",
+   "level": "basic",
+   "left": "kernels_O2.s:k_mulhi",
+   "right": "kernels_O2_moved.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2",
+   "notes": "the same code linked 148 bytes later (a padding function before it)"
+  },
+  {
+   "id": "a64-c0-mutant-clamp",
+   "class": "C0",
+   "transformation": "identity/mutant",
+   "level": "basic",
+   "left": "kernels_O2.s:k_clamp",
+   "right": "kernels_O2_mut.s:k_clamp",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    },
+    {
+     "reg": "x2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "x1 <= x2"
+   ],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2, one instruction changed",
+   "notes": "upper clamp inverted: `csel x8, x0, x2, lt` -> `csel x8, x0, x2, ge`",
+   "witness": {
+    "seed": 2176634989,
+    "edge": false,
+    "inputs": {
+     "x0": "0x3495538097fd01e4",
+     "x1": "-0x3a2ee3448df60cb3",
+     "x2": "0x4"
+    }
+   }
+  },
+  {
+   "id": "a64-c0-mutant-satadd",
+   "class": "C0",
+   "transformation": "identity/mutant",
+   "level": "basic",
+   "left": "kernels_O2.s:k_satadd",
+   "right": "kernels_O2_mut.s:k_satadd",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i32"
+    },
+    {
+     "reg": "x1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2, one instruction changed",
+   "notes": "saturation value wrong: `eor w9, w9, #0x80000000` -> `eor w9, w9, #0x7fffffff`",
+   "witness": {
+    "seed": 1278016886,
+    "edge": false,
+    "inputs": {
+     "x0": "-0x758a2863",
+     "x1": "-0x22575934"
+    }
+   }
+  },
+  {
+   "id": "a64-c0-mutant-absdiff",
+   "class": "C0",
+   "transformation": "identity/mutant",
+   "level": "basic",
+   "left": "kernels_O2.s:k_absdiff",
+   "right": "kernels_O2_mut.s:k_absdiff",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2, one instruction changed",
+   "notes": "condition swapped: `csel x0, x9, x8, gt` -> `csel x0, x9, x8, lt`",
+   "witness": {
+    "seed": 766599254,
+    "edge": true,
+    "inputs": {
+     "x0": "0x80",
+     "x1": "0x0"
+    }
+   }
+  },
+  {
+   "id": "a64-c0-mutant-crc32",
+   "class": "C0",
+   "transformation": "identity/mutant",
+   "level": "basic",
+   "left": "kernels_O2.s:k_crc32",
+   "right": "kernels_O2_mut.s:k_crc32",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c, clang 15.0.7 -O2, one instruction changed",
+   "notes": "polynomial constant off by one: `movk w8, #60856, lsl #16` -> `movk w8, #60857, lsl #16`",
+   "witness": {
+    "seed": 3983274319,
+    "edge": true,
+    "inputs": {
+     "x1": "0x1"
+    }
+   }
+  }
+ ]
+}
