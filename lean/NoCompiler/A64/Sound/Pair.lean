@@ -24,7 +24,7 @@ theorem store8_slots {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
     (hhi : w.toNat + 8 ≤ (reg E.s0 Reg.sp).toNat) {e : IExpr} (hw : (w.toNat : Int) = e.eval ι)
     {vopt : Option IExpr} {val : Word} (hv : ∀ v, vopt = some v → HasInt ι val v) :
     SlotsOk f E ι (m.writeSized .X64 w val) (f.slotsAfter S e 8 vopt) := by
-  unfold Fn.slotsAfter
+  unfold Fn.slotsAfter Generic.Typed.Slots.after Generic.Typed.Slots.keep
   cases hoff : f.offOf e with
   | none => intro p hp; simp at hp
   | some c =>
@@ -166,12 +166,12 @@ theorem stp_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
           (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)).toNat : Int) % 2 ^ 32 =
         p.2.eval (setVal ι (f.freshAt S) (idxVal s addr)) % 2 ^ 32 := by
     intro p hp
-    unfold Fn.slots4After at hp
+    unfold Fn.slots4After Generic.Typed.Slots.after at hp
     cases hoff : f.offOf e with
     | none => rw [hoff] at hp; cases hp
     | some c =>
       rw [hoff] at hp
-      simp only [List.mem_filter, Bool.or_eq_true, decide_eq_true_eq] at hp
+      simp only [Generic.Typed.Slots.mem_keep] at hp
       obtain ⟨hp, hd⟩ := hp
       obtain ⟨a1, a2, a3⟩ := h1.slots4 p hp
       refine ⟨a1, a2, ?_⟩

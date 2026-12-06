@@ -177,6 +177,191 @@ theorem loadTransfer_sound {f : Fn} {E : Env32} {D : Dom32} {S S' : Ty} {ι : Va
         exact ⟨_, _, ι, hrun, hs.symm ▸ h.setReg_expr hdest hv, fun _ _ => rfl, hp⟩
     · simp [Fn.loadTransfer, Fn.loadAt, hea, hd, hck] at hc
 
+private def skipsInIT (width : Nat) (allowBranch : Bool) : List Op → Bool
+  | [.ite _ yes no] => skipsInIT width allowBranch yes && skipsInIT width allowBranch no
+  | ops =>
+    match ops with
+    | [.setPc (.bin .add .pc (.lit w)), .opaque .advanceIT [] []] => w == BitVec.ofNat 32 width
+    | _ => (linearBody width allowBranch ops).isSome
+
+private theorem skipsInIT_run {width : Nat} {allowBranch : Bool} {ops : List Op} {s : State}
+    (h : skipsInIT width allowBranch ops = true)
+    (hsIn : s.inITBlock = true)
+    (hch : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = false)
+    (hbranch : allowBranch = true → s.lastInITBlock = true) :
+    MOp.run sem ops (view s) =
+      (.ok (view ((s.setPc (s.pc + BitVec.ofNat 32 width)).advanceIT)), []) := by
+  unfold skipsInIT at h
+  split at h
+  next cond yes no =>
+    obtain ⟨hy, hn⟩ := Bool.and_eq_true_iff.mp h
+    rw [runSingleCond]
+    split
+    · exact skipsInIT_run hy hsIn hch hbranch
+    · exact skipsInIT_run hn hsIn hch hbranch
+  next =>
+    split at h
+    next w _ =>
+      have hw : w = BitVec.ofNat 32 width := eq_of_beq h
+      subst hw
+      exact nop_run width s
+    next =>
+      obtain ⟨body, hlin⟩ := Option.isSome_iff_exists.mp h
+      obtain ⟨branch, rfl, hb⟩ := linearBody_sound hlin
+      have hl : (s.inITBlock && branch && !s.lastInITBlock) = false := by
+        cases branch
+        · simp
+        · simp [hbranch (hb rfl)]
+      rw [withIT_branch_run, hl]
+      simp [hsIn, hch]
+termination_by sizeOf ops
+
+private theorem lower_skipsInIT {i : Instr} {ops : List Op} {s : State}
+    (hl : lower i = some ops) (hsIn : s.inITBlock = true) (hill : itIllegal i s = false) :
+    skipsInIT i.width s.lastInITBlock ops = true := by
+  have hlin : ∀ (branch : Bool) (width : Nat) (body : List Op),
+      (branch = true → s.lastInITBlock = true) →
+      skipsInIT width s.lastInITBlock (withIT branch width body) = true := by
+    intro branch width body hb
+    cases branch
+    · simp [skipsInIT, linearBody, withIT, fallthrough]
+    · simp [skipsInIT, linearBody, withIT, fallthrough, hb rfl]
+  cases i <;> simp only [lower] at hl
+  case nop width =>
+    cases hl
+    simp [skipsInIT, fallthrough, Instr.width]
+  case it | bCond | cbz =>
+    simp [itIllegal, hsIn] at hill
+  case b | bl | bx | blx =>
+    cases hl
+    have hlast : s.lastInITBlock = true := by
+      simp [itIllegal, hsIn, Instr.isBranch] at hill; exact hill
+    exact hlin true _ _ (fun _ => hlast)
+  case movReg rd rm sf width =>
+    cases hl
+    have hno16 : (sf && width == 2) = false := by
+      cases sf
+      · rfl
+      · match width with
+        | 2 => simp [itIllegal, hsIn] at hill
+        | 0 | 1 | n + 3 => rfl
+    have hbr : (rd == Reg4.pc) = true → s.lastInITBlock = true := by
+      intro hpc
+      have hrd : rd.val = 15 := by
+        have : rd = Reg4.pc := eq_of_beq hpc
+        rw [this]
+      cases sf
+      · simp [itIllegal, hsIn, Instr.isBranch, hrd] at hill; exact hill
+      · match width with
+        | 2 => simp [itIllegal, hsIn] at hill
+        | 0 | 1 | n + 3 => simp [itIllegal, hsIn, Instr.isBranch, hrd] at hill; exact hill
+    simp only [registerMove, hno16, Bool.false_eq_true, ↓reduceIte, List.nil_append, Instr.width]
+    exact hlin (rd == Reg4.pc) width _ hbr
+  case pop rl width =>
+    cases hl
+    have hbr : rl.getLsbD 15 = true → s.lastInITBlock = true := by
+      intro h15
+      simp [itIllegal, hsIn, Instr.isBranch, h15] at hill; exact hill
+    exact hlin (rl.getLsbD 15) width _ hbr
+  case ldm rn rl wb width =>
+    cases hl
+    have hbr : rl.getLsbD 15 = true → s.lastInITBlock = true := by
+      intro h15
+      simp [itIllegal, hsIn, Instr.isBranch, h15] at hill; exact hill
+    exact hlin (rl.getLsbD 15) width _ hbr
+  case shiftReg st rd rn rm sf sup width =>
+    cases hl
+    cases st <;> simp [registerShift, writeWithCarry, skipsInIT, linearBody, withIT, fallthrough, Instr.width]
+  case adcReg | sbcReg =>
+    cases hl
+    simp [shiftedCarry, arithmeticImmediate, skipsInIT, linearBody, withIT, fallthrough, Instr.width]
+  case ldrLit | ldr =>
+    split at hl <;> cases hl
+    simp only [loadLiteral, loadReg, Instr.width]
+    exact hlin false _ _ (by simp)
+  case fpUnsupported | sysUnsupported => cases hl
+  all_goals
+    cases hl
+    simp only [Instr.width, moveImmediate, writeValue, arithmeticImmediate, adr,
+      moveTop, shiftedWrite, shiftedNot, shiftedLog, divide, countLeadingZeros, reverse,
+      extendData, saturating, multiplyHalfAccumulate, multiplyHalves, multiplyDual,
+      multiplyDualAccumulate, saturatingAddSub, parallelAdd, multiplyWide, multiplyWideAccumulate,
+      clearBits, insertBits, extractBits, shiftedAdd, shiftedSub, shiftedRsb,
+      compareShifted, testShifted, compareImmediate, testImmediate, store, push, stm,
+      storeDual, loadDual, writeWithCarry, flagsOnly, writeChecked]
+    exact hlin false _ _ (by simp)
+
+/-- A skipped IT-block instruction satisfies `InstrOk` and advances PC and IT state via the
+    shared lowering (`Lower.isa`), without unfolding `exec` or `access`. -/
+theorem skipped_sound {prof : Profile} {P : Perm32} {i : Instr} {ops : List Op} {s : State}
+    (hl : lowerFor prof i = some ops) (hsIn : s.inITBlock = true)
+    (hch : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = false)
+    (hill : itIllegal i s = false) :
+    InstrOk prof P i s ∧
+      exec prof i s =
+        some { s with pc := s.pc + BitVec.ofNat 32 i.width, itState := State.itAdvance s.itState } := by
+  have hl' := (lowerFor_some hl).2
+  have hrun := skipsInIT_run (lower_skipsInIT hl' hsIn hill) hsIn hch id
+  have hex := (isa prof).exec_of_run_ok (i := i) (s := s) hl (congrArg Prod.fst hrun)
+  have hok := ((isa prof).lower_access_ok P hl (congrArg Prod.fst hrun)).mpr (by
+    change ∀ e ∈ (MOp.run sem ops (view s)).2, e.allowedBy P
+    simp [hrun])
+  refine ⟨hok, ?_⟩
+  change exec prof i s = some (unview (view ((s.setPc (s.pc + BitVec.ofNat 32 i.width)).advanceIT))) at hex
+  rw [unview_view] at hex
+  have hnz : s.itState.toNat &&& 15 ≠ 0 := by simpa [State.inITBlock] using hsIn
+  simpa [State.setPc, State.advanceIT, State.inITBlock, hnz] using hex
+
+/-- A taken `bl`/`blx` sets LR and preserves memory and all other non-PC registers, derived
+    directly from the shared lowering (`Lower.isa`) rather than unfolding `exec`. -/
+theorem link_effects_lowered {prof : Profile} {i : Instr} {s t : State}
+    (hi : (∃ imm, i = .bl imm) ∨ (∃ rm, i = .blx rm))
+    (hill : itIllegal i s = false)
+    (htake : s.inITBlock = true → condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true)
+    (hex : exec prof i s = some t) :
+    t.reg Reg4.lr = ((s.pc + BitVec.ofNat 32 i.width) ||| 1#32) ∧
+      t.mem = s.mem ∧ ∀ r, r ≠ Reg4.lr → r ≠ Reg4.pc → t.reg r = s.reg r := by
+  have hskip : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = false := by
+    cases hs : s.inITBlock
+    · rfl
+    · simp [htake hs]
+  rcases hi with ⟨imm, rfl⟩ | ⟨rm, rfl⟩
+  · have hlast : (s.inITBlock && true && !s.lastInITBlock) = false := by
+      cases hs : s.inITBlock
+      · simp
+      · simp [itIllegal, hs, Instr.isBranch] at hill; simp [hill]
+    have hrun := (isa prof).run_ok_of_exec (i := .bl imm) (ops := branchLink imm) (s := s)
+      (by simp [isa, lowerFor, lower, Instr.feature, Profile.allowsFeature]) hex
+    change (MOp.run sem (branchLink imm) (view s)).1 = .ok (view t) at hrun
+    simp only [branchLink, withIT_branch_run, hlast, hskip, Bool.false_eq_true, ↓reduceIte] at hrun
+    by_cases hodd : (((s.pc + 4#32) + BitVec.ofInt 32 imm) &&& 1#32 == 1#32) = true <;>
+      simp [MOp.run, MOp.exec1, MOp.step, VExp.eval, CExp.eval, BinOp.eval,
+        thumbBit, seqR, MState.setReg, MState.setRegs, sem, view, hodd] at hrun
+    obtain ⟨hreg, hmem, -⟩ := hrun
+    refine ⟨?_, hmem.symm, fun r hlr hpc => ?_⟩
+    · have := congrFun hreg (some Reg4.lr)
+      simpa [State.reg, Instr.width] using this.symm
+    · have := congrFun hreg (some r)
+      simpa [State.reg, hlr, hpc] using this.symm
+  · have hlast : (s.inITBlock && true && !s.lastInITBlock) = false := by
+      cases hs : s.inITBlock
+      · simp
+      · simp [itIllegal, hs, Instr.isBranch] at hill; simp [hill]
+    have hrun := (isa prof).run_ok_of_exec (i := .blx rm) (ops := branchLinkExchange rm) (s := s)
+      (by simp [isa, lowerFor, lower, Instr.feature, Profile.allowsFeature]) hex
+    change (MOp.run sem (branchLinkExchange rm) (view s)).1 = .ok (view t) at hrun
+    simp only [branchLinkExchange, withIT_branch_run, hlast, hskip, Bool.false_eq_true, ↓reduceIte] at hrun
+    by_cases hodd : ((readReg rm).eval (view s) &&& 1#32 == 1#32) = true <;>
+      simp [MOp.run, MOp.exec1, MOp.step, VExp.eval, CExp.eval, BinOp.eval,
+        thumbBit, maskThumb, seqR, MState.setReg, MState.setRegs, sem, hodd] at hrun
+    simp only [view, MState.mk.injEq] at hrun
+    obtain ⟨hreg, hmem, -⟩ := hrun
+    refine ⟨?_, hmem.symm, fun r hlr hpc => ?_⟩
+    · have := congrFun hreg (some Reg4.lr)
+      simpa [State.reg, Instr.width] using this.symm
+    · have := congrFun hreg (some r)
+      simpa [State.reg, hlr, hpc] using this.symm
+
 end Lower
 namespace Fn.ValueFlow
 
@@ -301,9 +486,6 @@ private theorem store_noPc {f : Fn} {S S' : Ty} {pc : Addr32}
       simp [Fn.storeTransfer, Fn.storeAt, he, hk] at hc
     subst S'
     unfold Fn.storeUpdate
-    split <;> try exact hn
-    split <;> try exact hn
-    split <;> try exact hn
     split <;> exact hn
 
 private theorem load_noPc {f : Fn} {S S' : Ty} {pc : Addr32} {dest : Reg4}
@@ -490,43 +672,14 @@ private theorem calleePointer_sound {f : Fn} {E : Env32} {D : Dom32} {q : ValueF
         apply BitVec.eq_of_toNat_eq
         simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : t.toNat + 1 < 2 ^ 32)]
         omega
-      have htMod2 : t.toNat % 2 = 0 := by
-        rw [BitVec.getLsbD_eq_getElem (by omega), BitVec.getElem_eq_testBit_toNat, Nat.testBit_zero] at htEven
-        have : t.toNat % 2 ≠ 1 := by simpa using htEven
-        omega
+      have hor : BitVec.ofNat 32 (t.toNat + 1) = t ||| 1#32 := by
+        apply BitVec.eq_of_toNat_eq
+        rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega), even_or_one_toNat htEven]
       constructor
-      · rw [hptr, BitVec.getElem_eq_testBit_toNat, Nat.testBit_zero, BitVec.toNat_ofNat,
-          Nat.mod_eq_of_lt (show t.toNat + 1 < 2 ^ 32 by omega)]
-        simp; omega
+      · rw [hptr, hor]; simp
       · change e.eval m &&& 0xfffffffe#32 = t
-        rw [hptr]
-        have hor : BitVec.ofNat 32 (t.toNat + 1) = t ||| 1#32 := by
-          have hnat : ∀ q : Nat, (2 * q) ||| 1 = 2 * q + 1 := fun q => by
-            apply Nat.eq_of_testBit_eq; intro j; rw [Nat.testBit_or]
-            cases j with
-            | zero => simp [Nat.testBit_zero]
-            | succ m =>
-              rw [Nat.testBit_succ, Nat.testBit_succ, Nat.testBit_succ]
-              rw [show (1 : Nat) / 2 = 0 from rfl, Nat.zero_testBit, Bool.or_false]
-              congr 1
-              omega
-          apply BitVec.eq_of_toNat_eq
-          have hq : t.toNat = 2 * (t.toNat / 2) := by omega
-          rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega), BitVec.toNat_or,
-            show (1#32 : Word32).toNat = 1 from rfl, hq, hnat, ← hq]
-        rw [hor]
-        apply BitVec.eq_of_getLsbD_eq
-        intro j hj
-        simp only [BitVec.getLsbD_and, BitVec.getLsbD_or]
-        cases j with
-        | zero => simp [BitVec.getElem_eq_testBit_toNat, Nat.testBit_zero, htMod2]
-        | succ m =>
-          have h1 : (1#32 : Word32).getLsbD (m + 1) = false := by
-            rw [BitVec.getLsbD_eq_getElem hj, BitVec.getElem_eq_testBit_toNat]; simp [Nat.testBit_succ]
-          have h2 : (0xFFFFFFFE#32 : Word32).getLsbD (m + 1) = true := by
-            have hdec : ∀ (n : Fin 31), (0xFFFFFFFE#32 : Word32).getLsbD (n.val + 1) = true := by decide
-            exact hdec ⟨m, by omega⟩
-          simp [h1, h2]
+        rw [hptr, hor]
+        exact even_or_one_and_mask htEven
 
 private theorem calleeGuard_sound {f : Fn} {E : Env32} {D : Dom32} {q : ValueFlow}
     {m : MState 32 Lower.Reg Lower.Aux} {ι : Val} {c : CExp 32 Lower.Reg}

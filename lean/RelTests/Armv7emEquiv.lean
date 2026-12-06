@@ -1,6 +1,7 @@
 import RelTests.Armv7emCall
 import RelTests.Armv7emLoop
 import NoCompiler.Armv7em.Rel.Main
+import NoCompiler.Armv7em.Rel.TypedView
 import NoCompiler.Armv7em.Sound.Main
 
 /-!
@@ -287,6 +288,64 @@ theorem sumWords_partialEquiv :
       (Armv7em.Rel.Pre Profile.base sumWordsCert) (obsOf sumWordsCert) :=
   Armv7em.Rel.check_sound sumWords_rel_ok
 
+/-- Type-guided certificate for `sum_words`: carries unary cut facts checked against `sumM4` /
+    `sumM7` via `Armv7em.Rel.uniOkWith`, then discharged into total equivalence by
+    `Armv7em.Rel.equiv_of_sigU` with no `Rel.Gen.UniFromG` hypothesis. -/
+def sumWordsCertU : NoCompiler.Rel.Cert where
+  outs := [⟨0, by decide⟩]
+  zone := 0
+  cuts := [{
+    pcL := 0x8000054#64
+    pcR := 0x8000052#64
+    vars := [32, 33, 34]
+    regsL := [(⟨0, by decide⟩, .var 32), (⟨1, by decide⟩, .var 33), (⟨2, by decide⟩, .var 34)] ++ keptCutRegs
+    regsR := [(⟨0, by decide⟩, .var 32), (⟨1, by decide⟩, .var 33), (⟨2, by decide⟩, .var 34)] ++ keptCutRegs
+    uniL := [.br .beq (.rop .and (.hv false 2) (.lit 3)) (.lit 0)]
+    uniR := [.br .beq (.rop .and (.hv true 2) (.lit 3)) (.lit 0)]
+  }]
+
+theorem sumWordsU_uni_ok :
+    Armv7em.Rel.uniOkWith RelTests.Armv7emLoop.sumM4 RelTests.Armv7emLoop.sumM7 sumWordsCertU = true := by
+  decide +kernel
+
+theorem sumWordsU_rel_ok :
+    Armv7em.Rel.checkU Profile.base
+      CortexM4Kernels.image sumDomM4 0x800004c#32
+      CortexM7Kernels.image sumDomM7 0x800004c#32
+      sumWordsCertU = true := by
+  decide +kernel
+
+/-- End-to-end type-guided total equivalence of `sum_words` (M4 vs M7), discharging the cut's
+    unary facts from the two checked leaf functions via `Armv7em.Rel.equiv_of_sigU`. -/
+theorem sumWordsU_equiv (TL TR : TokEnv32) (s : Armv7em.State) (a b : Typed.Val × TokFp32)
+    (heL : Entry sumDomM4 0x800004c#32 s)
+    (hpL : (Sig32.spec RelTests.Armv7emLoop.sumM4.sig TL).pre a s)
+    (hkL : Protected CortexM4Kernels.image ((Sig32.spec RelTests.Armv7emLoop.sumM4.sig TL).perm a s))
+    (heR : Entry sumDomM7 0x800004c#32 (s.setPc 0x800004c#32))
+    (hpR : (Sig32.spec RelTests.Armv7emLoop.sumM7.sig TR).pre b (s.setPc 0x800004c#32))
+    (hkR : Protected CortexM7Kernels.image ((Sig32.spec RelTests.Armv7emLoop.sumM7.sig TR).perm b (s.setPc 0x800004c#32))) :
+    (∃ sL sR, Armv7em.Rel.Run Profile.base CortexM4Kernels.image sumDomM4 s sL ∧
+      Armv7em.Rel.Run Profile.base CortexM7Kernels.image sumDomM7 (s.setPc 0x800004c#32) sR) ∧
+    (∀ sL, Armv7em.Rel.Run Profile.base CortexM4Kernels.image sumDomM4 s sL →
+      (Sig32.spec RelTests.Armv7emLoop.sumM4.sig TL).Done a s sL) ∧
+    (∀ sR, Armv7em.Rel.Run Profile.base CortexM7Kernels.image sumDomM7 (s.setPc 0x800004c#32) sR →
+      (Sig32.spec RelTests.Armv7emLoop.sumM7.sig TR).Done b (s.setPc 0x800004c#32) sR) ∧
+    (∀ sL sR, Armv7em.Rel.Run Profile.base CortexM4Kernels.image sumDomM4 s sL →
+      Armv7em.Rel.Run Profile.base CortexM7Kernels.image sumDomM7 (s.setPc 0x800004c#32) sR →
+      (obsOf sumWordsCertU).Eq s sL sR) :=
+  Armv7em.Rel.equiv_of_sigU
+    RelTests.Armv7emLoop.sum_m4 RelTests.Armv7emLoop.sum_m7 rfl rfl
+    (Armv7em.Rel.checkU_sound sumWordsU_rel_ok) sumWordsU_uni_ok
+    s a b heL hpL hkL heR hpR hkR (Nat.zero_le _)
+    (by simp [Armv7em.Rel.Pre, NoCompiler.Rel.Gen.Pre, sumWordsCertU])
+
+/-- Negative check: an unentailed unary fact at the loop cut (`r0 = 0`) is rejected by `uniOkWith`. -/
+theorem reject_sumWordsU_bad_uni :
+    Armv7em.Rel.uniOkWith RelTests.Armv7emLoop.sumM4 RelTests.Armv7emLoop.sumM7
+      { sumWordsCertU with cuts := sumWordsCertU.cuts.map fun c =>
+          { c with uniL := [.br .beq (.hv false 0) (.lit 0)] } } = false := by
+  decide +kernel
+
 /-- `fill_words`: M4 (0x8000064, 18B) vs M7 (0x8000062, 18B), exercising `cmp; it eq; bxeq lr`
     (conditional return inside an IT block) and pre-indexed `str r2, [r0, #4]!`. -/
 def fillDomM4 : Dom32 := [(0x8000064#32, 18)]
@@ -373,6 +432,7 @@ theorem reject_bad_it :
 #print axioms initPair_partialEquiv
 #print axioms initPair_equiv
 #print axioms sumWords_partialEquiv
+#print axioms sumWordsU_equiv
 #print axioms fillWords_partialEquiv
 
 end RelTests.Armv7emEquiv
