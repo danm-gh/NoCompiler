@@ -818,3 +818,46 @@ Person keeps (a) for now. Its glibc is not typed, and person also executes instr
 mixed model does not decode yet (coord 17:40: compressed c.lui/c.lw/c.sw/c.addiw/c.addw/c.subw,
 fence, the A extension, F/D arithmetic, fcsr). Until C extends RV64Mixed, H-safe is false for
 person's real run, and so is H-total.
+
+## 16. H-entry and H-sys from checks (Rel/ReplaceMixedEntry, Rel/ReplaceMixedSys)
+
+Both follow the pattern of H-cfi (`cfiHyp_of_scan`): Boolean checks over the original's image,
+decided in the kernel, a soundness lemma "check = true → hypothesis", and the smallest residual
+left explicit.
+
+**H-entry** (`entryHyp_of_scan`). An invariant of the original's reached states (`EntInv`): a
+running state in the region `D` is at one of its words, with `sp` 16-aligned and `ra` 4-aligned
+and outside `D`. By induction over the run (`entInv_reached`):
+- inside `D`: `regionOk` on every region word — an ordinary integer instruction that writes
+  neither `ra` nor `sp` (`keepsRS`, `execInteger_reg`), static successors in `D` at words of the
+  region, the only dynamic jump `ret` (it lands at `ra`, outside `D`: `ret_target`), no `ecall`;
+- entering `D` from outside, at its entry (H-cfi):
+  - not by a static step: the **strict** scan `cfiOk fetch D e'` with `e' ∉ D` (no static
+    successor in `D` at all). The same scan gives H-cfi's static part at the entry
+    (`cfiOk_strict`), so one whole-image scan serves both;
+  - by a dynamic step (`jalr`, `ecall`) only from a listed call site — residual **H-call**
+    (`CallHyp`). Each site is checked (`callOk`): a 4-byte `jalr ra, …` whose return address is
+    4-aligned and outside `D`, so after the step `ra` is that address and `sp` is unchanged;
+  - `sp` 16-aligned at the call sites — residual **H-sp** (`SpHyp`). A scan cannot give it:
+    person writes `sp` by `alloca` (`sub sp, sp, a0`), frame-pointer restores (`addi sp, s0, k`)
+    and loads (`ld sp, …`, setjmp/longjmp).
+- the precondition: `freePre` (no facts, capabilities or stack; inputs distinct plain variables)
+  makes `Sig.Pre` hold in every state (`pre_of_free`).
+
+**H-sys** (`sysHyp_of_local`). Split into
+- environment locality `EnvLocal E foot` (explicit environment assumption, §10, independent of
+  the program): for any set `S`, states equal outside `S` whose call footprint misses `S` are
+  answered with states equal outside `S`. `linuxFoot` is the read footprint of the Linux calls
+  person makes, by `a7` (`write`: the buffer; `readlinkat`/`newfstatat`: the path, at most
+  `PATH_MAX`; `prlimit64`: the new limit; `read`, `brk`, `mprotect`, `getrandom`, `exit_group`, …:
+  none); any other call reads the whole memory, so locality says nothing about it. Effects after
+  `exit_group` (robust-list walk, `clear_child_tid`) are not observable and not modelled.
+- residual **H-sysmiss** (`SysMissHyp`, input contract): the footprint of every reached `ecall`
+  misses `Z` — the program never hands the kernel a pointer into the replaced bytes.
+- checks: no halfword of the region fetches as `ecall` (`noEcall`), and the images fetch the same
+  outside the region.
+
+Test `RelTests/PersonHyps`: `person_entry` (requant's 35 words, its 12 `auipc ra`+`jalr ra`
+call sites, `freePre`, initial pc outside the region; residuals H-call and H-sp; the strict scan
+as a hypothesis until the whole-image scan is in the kernel) and `person_sys` (residual
+H-sysmiss, environment locality).
