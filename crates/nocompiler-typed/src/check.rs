@@ -1485,13 +1485,7 @@ impl<'a> FnCheck<'a> {
         hint_scope: &Scope,
         st: &State,
     ) -> F<()> {
-        for (pat, val) in eqs {
-            if let Some(v) = pat.as_var()
-                && vars.contains(&v)
-            {
-                th.entry(v).or_insert_with(|| val.clone());
-            }
-        }
+        crate::point::seed_bindings(th, vars, eqs.iter().map(|(pattern, value)| (pattern, value)));
         solve_affine_bindings(
             th,
             vars,

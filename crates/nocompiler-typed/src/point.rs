@@ -354,6 +354,19 @@ pub(crate) fn join_register<'a>(
     })
 }
 
+/// Seed a substitution from equations whose pattern is a single variable.
+pub(crate) fn seed_bindings<'a>(
+    subst: &mut BTreeMap<Var, Lin>,
+    variables: &[Var],
+    equations: impl IntoIterator<Item = (&'a Lin, &'a Lin)>,
+) {
+    for (pattern, value) in equations {
+        if let Some(variable) = pattern.as_var().filter(|v| variables.contains(v)) {
+            subst.entry(variable).or_insert_with(|| value.clone());
+        }
+    }
+}
+
 /// Solve equations in the supplied order, retaining the first binding found.
 /// A target may require a unit coefficient and prescribe the order of variables.
 pub(crate) fn solve_affine_bindings<'a>(

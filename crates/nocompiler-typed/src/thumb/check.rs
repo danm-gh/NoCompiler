@@ -339,13 +339,9 @@ pub(super) fn function(func: &Func, sig: &Sig, names: &mut Names) -> Result<Reco
                 )));
             }
             let mut output = BTreeMap::new();
-            for (r, expected) in &sig.outs {
-                if let Some(v) = expected.as_var().filter(|v| sig.out_vars.contains(v))
-                    && let Some(actual) = state.regs.get(&r.0)
-                {
-                    output.entry(v).or_insert_with(|| actual.clone());
-                }
-            }
+            crate::point::seed_bindings(&mut output, &sig.out_vars, sig.outs.iter().filter_map(
+                |(r, expected)| state.regs.get(&r.0).map(|actual| (expected, actual)),
+            ));
             let registers = sig.outs.iter().map(|(r, want)| (r.0, state.regs.get(&r.0), want));
             check_values(registers, &output, |_, have, want| equivalent(&state, &base, have, want))
                 .map_err(|_| error(Rule::RetOut, line, "return register does not satisfy its output binding"))?;
