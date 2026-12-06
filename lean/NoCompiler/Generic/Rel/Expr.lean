@@ -1,3 +1,4 @@
+import NoCompiler.Shared.BV
 import NoCompiler.Shared.MOp
 import NoCompiler.Rel.NormSound
 
@@ -16,12 +17,6 @@ private def ringOp : Shared.BinOp → Option ROp
   | .xor => some .xor
   | _ => none
 
-private theorem setWidth_sub {n w : Nat} (h : n ≤ w) (a b : BitVec w) :
-    (a - b).setWidth n = a.setWidth n - b.setWidth n := by
-  have eq : (a - b).setWidth n + b.setWidth n = a.setWidth n := by
-    rw [← BitVec.setWidth_add _ b h, BitVec.sub_add_cancel]
-  simpa only [BitVec.add_sub_cancel] using congrArg (· - b.setWidth n) eq
-
 private theorem ringOp_sound {w : Nat} (hw : w ≤ 64) {op : Shared.BinOp} {rop : ROp}
     (h : ringOp op = some rop) (a b : Word) :
     (evalR rop a b).setWidth w = op.eval (a.setWidth w) (b.setWidth w) := by
@@ -29,7 +24,7 @@ private theorem ringOp_sound {w : Nat} (hw : w ≤ 64) {op : Shared.BinOp} {rop 
   all_goals
     subst rop
     simp [evalR, Shared.BinOp.eval, BitVec.setWidth_add _ _ hw,
-      BitVec.setWidth_mul _ _ hw, setWidth_sub hw]
+      BitVec.setWidth_mul _ _ hw, Shared.setWidth_sub hw]
 
 /-- Zero-extend the low machine-width bits of a Gen word term. -/
 def low (w : Nat) (t : Tm) : Tm :=
