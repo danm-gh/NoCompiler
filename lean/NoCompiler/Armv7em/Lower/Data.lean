@@ -229,21 +229,57 @@ theorem countLeadingZeros_run (prof : Profile) (rd rm : Reg4) (s : State) :
   simp [dataResult, boundEval, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs]
 
+private def byteAt (x : VExp 32 Reg) (source target : Word32) : VExp 32 Reg :=
+  .bin .shl (.zext 8 (.bin .lshr x (.lit source))) (.lit target)
+
+private def reverseExpr (x : VExp 32 Reg) : RevKind → Option (VExp 32 Reg)
+  | .rev => some (.bin .or (.bin .or (byteAt x 0 24) (byteAt x 8 16))
+                           (.bin .or (byteAt x 16 8) (byteAt x 24 0)))
+  | .rev16 => some (.bin .or (.bin .or (byteAt x 16 24) (byteAt x 24 16))
+                             (.bin .or (byteAt x 0 8) (byteAt x 8 0)))
+  | .revsh => some (.sext 16 (.bin .or (byteAt x 0 8) (byteAt x 8 0)))
+  | .rbit => none
+
+private theorem reverseExpr_eval (kind : RevKind) (x value : VExp 32 Reg) (m : MState 32 Reg Aux)
+    (h : reverseExpr x kind = some value) : value.eval m = rev32 kind (x.eval m) := by
+  cases kind
+  case rbit => cases h
+  all_goals simp only [reverseExpr, Option.some.injEq] at h
+  all_goals subst value
+  all_goals
+    apply BitVec.eq_of_getLsbD_eq
+    intro i hi
+    simp only [rev32, byteAt, VExp.eval, BinOp.eval, BitVec.getLsbD_or, BitVec.getLsbD_shiftLeft,
+      BitVec.getLsbD_ushiftRight, BitVec.getLsbD_setWidth, BitVec.getLsbD_append,
+      BitVec.getLsbD_extractLsb', BitVec.getLsbD_signExtend, BitVec.msb_eq_getLsbD_last]
+    by_cases h8 : i < 8 <;> by_cases h16 : i < 16 <;> by_cases h24 : i < 24 <;>
+      simp (disch := omega) [hi, h8, h16, h24, decide_eq_true, decide_eq_false,
+        ite_eq_left, ite_eq_right, Nat.sub_sub] <;> try omega
+
 def reverse (kind : RevKind) (rd rm : Reg4) (width : Nat) : List Op :=
-  dataWrite false [rd] [rm] (fun args flags =>
-    match args with
-    | [x] => ([rev32 kind x], flags)
-    | _ => ([], flags)) width
+  match reverseExpr (readReg rm) kind with
+  | some value => writeValue rd value false false none width
+  | none => dataWrite false [rd] [rm] (fun args flags =>
+      match args with
+      | [x] => ([rev32 kind x], flags)
+      | _ => ([], flags)) width
 
 theorem reverse_run (prof : Profile) (kind : RevKind) (rd rm : Reg4) (width : Nat) (s : State) :
     MOp.run sem (reverse kind rd rm width) (view s) =
       ((exec prof (.rev kind rd rm width) s).elim .fault (fun t => .ok (view t)), []) := by
   unfold reverse
-  rw [dataWrite_run]
-  by_cases hr : rd = Reg4.pc <;>
-  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
-    itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs]
+  split
+  · rename_i value hv
+    rw [writeValue_run, reverseExpr_eval kind (readReg rm) value (view s) hv, evalReadReg]
+    by_cases hr : rd = Reg4.pc <;>
+    by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
+    simp [moveResult, exec, Instr.feature, Profile.allowsFeature,
+      itIllegal, Instr.isBranch, spWriteGuard, Instr.width, hr, hs]
+  · rw [dataWrite_run]
+    by_cases hr : rd = Reg4.pc <;>
+    by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
+    simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
+      itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, eq_comm (a := Reg4.pc), hr, hs]
 
 private def extendExpr (signed half : Bool) (rm : Reg4) (rot : Nat) : VExp 32 Reg :=
   let bits := if half then 16 else 8

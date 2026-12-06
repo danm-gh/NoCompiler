@@ -43,6 +43,18 @@ example : NoCompiler.Generic.wordBound (.zext 8 (.reg Reg4.r0) : VExp 32 Reg4) =
 
 example : NoCompiler.Generic.wordBound (.zext 40 (.reg Reg4.r0) : VExp 32 Reg4) = 2 ^ 32 := rfl
 
+example : moveFlags (.rev .rev Reg4.r0 Reg4.r0 2) lowHalf =
+    some (some (0x7856cdab#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.rev .rev16 Reg4.r0 Reg4.r0 2) lowHalf =
+    some (some (0xcdab7856#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.rev .revsh Reg4.r0 Reg4.r0 2) { lowHalf with regs := fun _ => 0xabcdf688 } =
+    some (some (0xffff88f6#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.rev .rbit Reg4.r0 Reg4.r0 4) { lowHalf with regs := fun _ => 1 } =
+    some (some (0x80000000#32, false, false, true)) := by decide +kernel
+
 example : moveFlags (.cmpImm Reg4.r0 0xabcd5678 2) lowHalf =
     some (some (0xabcd5678#32, false, true, true)) := by decide +kernel
 
