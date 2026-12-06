@@ -1,0 +1,10 @@
+; Negative test: the goal says a0 * a1, the named proof (parity.lean) states a0 * a0, so Lean rejects it.
+; prove parity_l.s:parity_l parity_r.s:parity_r --outs a0 --lemmas parity.lem [--kernel]
+; writes this goal (as goal_1) when run without the file.
+
+; (a0 & 1) - (1 & a0 * a0) == 0 fails for no a0
+(goal low_bit
+  (lits [(.br .beq (.rop .add (.rop .and (.var 10) (.lit 0x1#64))
+           (.rop .mul (.lit 0xffffffffffffffff#64) (.rop .and (.lit 0x1#64) (.rop .mul (.var 10) (.var 11)))))
+           (.lit 0x0#64), false)])
+  (proof lean parity.lean low_bit_parity))

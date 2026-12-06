@@ -22,9 +22,10 @@ theorem rel_ok : checkV codeL (regionDL fnL []) fnL.entry codeR (regionDR fnR []
     true := by
   decide +kernel
 
+@SIGPRE@
 theorem sig_ok : sigPreOk2 fnL.sig fnR.sig cert.pre = true ∧ sigWeaker fnL.sig fnR.sig = true ∧
     fnR.sig.memFree = true := by
-  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+  refine ⟨sig_pre, ?_, ?_⟩ <;> decide +kernel
 
 theorem region_ok : regionChecks codeL codeR fnL fnR cert = true := by
   unfold regionChecks

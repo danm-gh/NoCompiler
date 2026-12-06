@@ -22,53 +22,94 @@ use std::process::{Command, ExitCode};
 
 use nocompiler_rv::isa::{IOp, Instr, Reg, decode};
 
+mod deadx;
+
 /// All 31 registers, in the order the region certificate lists them.
+/// The registers a caller sees after the call besides the results (RISC-V psABI): the
+/// callee-saved `s0`–`s11`, and `ra`, `sp`, `gp`, `tp`.
+const ABI_KEPT: &str = "ra,sp,gp,tp,s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11";
+/// The caller-saved registers (`t0`–`t6`, `a0`–`a7`).
+const CALLER_SAVED: [u8; 15] = [5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 28, 29, 30, 31];
+
+/// The result registers of the candidate's signature (`#:   out a0: …, a1: …`), as numbers;
+/// `None` for a register other than `a0`–`a7`.
+fn header_outs(header: &[&str]) -> Option<Vec<u8>> {
+    let mut v = Vec::new();
+    for l in header {
+        let Some(r) = l.trim_start_matches("#:").trim().strip_prefix("out ") else {
+            continue;
+        };
+        for item in r.split(',') {
+            let name = item.split(':').next()?.trim();
+            let n = name.strip_prefix('a').and_then(|k| k.parse::<u8>().ok())?;
+            if n > 7 {
+                return None;
+            }
+            v.push(10 + n);
+        }
+    }
+    Some(v)
+}
 const ALL_OUTS: &str = "a0,a1,a2,a3,a4,a5,a6,a7,ra,sp,gp,tp,t0,t1,t2,s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,t3,t4,t5,t6";
 /// Text bytes per kernel walk (`walkT`) of the control-flow and immediate-pair scans.
 const TEXT_CHUNK: u64 = 0xc000;
 /// File bytes per kernel walk of the data scan.
 const DATA_CHUNK: u64 = 0x20000;
 
-#[derive(clap::Args)]
+#[derive(clap::Args, Default)]
 pub struct L4Args {
     /// The original static RV64 ELF and the replaced region: hex addresses (END exclusive), or a
     /// function symbol of the ELF's `.symtab`.
     #[arg(value_name = "ORIG.elf:START:END | ORIG.elf:FUNC")]
-    region: String,
+    pub(crate) region: String,
     /// The candidate: typed assembly with a `#:` signature header.
     #[arg(value_name = "CAND.s[:FUNCTION]")]
-    cand: String,
+    pub(crate) cand: String,
     /// Annotated assembly for the original region, with the same function name as the candidate.
     /// Its linked words must match the original ELF region.
     #[arg(long)]
-    original_asm: Option<PathBuf>,
+    pub(crate) original_asm: Option<PathBuf>,
     /// Independently linked candidate at the original region address, with shared ELF context.
     #[arg(long)]
-    linked_candidate: Option<PathBuf>,
+    pub(crate) linked_candidate: Option<PathBuf>,
     /// Module name: the modules are `L4Gen.<NAME>.*` (an identifier starting with a capital).
     #[arg(long)]
-    name: String,
+    pub(crate) name: String,
     /// The Lean project directory.
     #[arg(long, default_value = "lean")]
-    lean: PathBuf,
+    pub(crate) lean: PathBuf,
     /// Work directory: the disassembled original, the prove artifacts, the candidate ELF.
     #[arg(long)]
-    keep: Option<PathBuf>,
+    pub(crate) keep: Option<PathBuf>,
     /// Proposer for the region certificate. Lean always checks the resulting certificate.
     #[arg(long, default_value = "lean", value_parser = ["lean", "rust"])]
-    infer: String,
+    pub(crate) infer: String,
     /// Use a supplied region cut certificate instead of inferring one.
     #[arg(long)]
-    cert: Option<PathBuf>,
+    pub(crate) cert: Option<PathBuf>,
     /// Build the generated modules (`lake build L4Gen.<NAME>.Main`, through `nc-lean` if found).
     #[arg(long)]
-    build: bool,
+    pub(crate) build: bool,
     /// Write the modules even if a precheck of a kernel scan fails.
     #[arg(long)]
-    force: bool,
+    pub(crate) force: bool,
     /// Replace an existing `L4Gen/<NAME>` directory.
     #[arg(long)]
-    overwrite: bool,
+    pub(crate) overwrite: bool,
+    /// A hand-written region proof `(module, theorem)` in place of the checker's certificate:
+    /// `theorem : ∀ T, RegionEqV R.codeL R.codeR (regionDL R.fnL []) R.fnL.entry
+    /// (sigPreRdV R.fnL R.fnR T) Elf.obsV` (Rel/ReplaceMixedDead; the module imports
+    /// `L4Gen.<NAME>.Region`). Wired to a CLI flag by the caller.
+    #[arg(skip)]
+    pub region_proof: Option<(String, String)>,
+}
+
+/// The axioms `#print axioms THEOREM` reported in a build log.
+fn lean_axioms(log: &str, theorem: &str) -> Option<Vec<String>> {
+    let tag = format!("'{theorem}' depends on axioms:");
+    let line = log.lines().find(|l| l.contains(&tag))?;
+    let list = line.split('[').nth(1)?.split(']').next()?;
+    Some(list.split(',').map(|a| a.trim().to_string()).collect())
 }
 
 #[derive(PartialEq, Eq)]
@@ -357,9 +398,21 @@ struct Gen {
 }
 
 impl L4Args {
+    /// The proposer (`--infer`; `lean` when built in code with `Default`).
+    fn infer(&self) -> &str {
+        if self.infer.is_empty() {
+            "lean"
+        } else {
+            &self.infer
+        }
+    }
+
     pub fn run(self) -> ExitCode {
-        match self.go() {
-            Ok(()) => ExitCode::SUCCESS,
+        match self.generate() {
+            Ok(report) => {
+                println!("{report}");
+                ExitCode::SUCCESS
+            }
             Err(e) => {
                 eprintln!("nocompiler-rel l4: {e}");
                 ExitCode::from(3)
@@ -367,7 +420,9 @@ impl L4Args {
         }
     }
 
-    fn go(&self) -> Result<(), String> {
+    /// Generate (and with `build`, build) the L4 modules; the report (`verify` and `l4multi`
+    /// call this; `l4` prints it).
+    pub(crate) fn generate(&self) -> Result<serde_json::Value, String> {
         let parts: Vec<&str> = self.region.rsplitn(3, ':').collect();
         let (path, range) = match parts[..] {
             [end, start, path] if parse_hex(start).is_ok() && parse_hex(end).is_ok() => {
@@ -510,6 +565,65 @@ impl L4Args {
             let _ = writeln!(orig, "\t{s}");
         }
 
+        // The observed registers: the ABI outputs when the registers they leave out are dead
+        // after every return site (`dead_map`), else all.
+        let rets: Vec<u64> = call_sites(&text, ts.vaddr, ts.vaddr + ts.filesz, lo)
+            .into_iter()
+            .map(|s| s + 4)
+            .collect();
+        let outs_r = header_outs(&header);
+        let dead = outs_r.as_ref().and_then(|o| {
+            let k0: BTreeSet<u8> = CALLER_SAVED
+                .into_iter()
+                .filter(|r| !o.contains(r))
+                .collect();
+            dead_map(&text, &rets, &k0, lo, hi)
+        });
+        // A hand-written region proof always takes the dead-register route (an empty dead map
+        // and all registers observed when the walk does not close).
+        let dead_closed = dead.is_some();
+        let dead = if self.region_proof.is_some() {
+            Some(dead.unwrap_or_default())
+        } else {
+            dead
+        };
+        let abi_outs = match &outs_r {
+            Some(o) => {
+                o.iter()
+                    .map(|r| format!("a{},", r - 10))
+                    .collect::<String>()
+                    + ABI_KEPT
+            }
+            None => ALL_OUTS.into(),
+        };
+        // Where the plain scan gives up: the dead map with exceptions (`deadx`), whose jumps
+        // the input contract H-deadjump covers (reported only; `Rel/ReplaceMixedDeadX`).
+        let dead_x = match (&dead, &outs_r) {
+            (None, Some(o)) => {
+                let k0: BTreeSet<u8> = CALLER_SAVED
+                    .into_iter()
+                    .filter(|r| !o.contains(r))
+                    .collect();
+                deadx::dead_map_x(&text, &deadx::functions(&elf.bytes), &rets, &k0, lo, hi)
+                    .map(|(_, xs)| xs.iter().map(|x| hex(*x)).collect::<Vec<_>>())
+            }
+            _ => None,
+        };
+        if let Some(xs) = &dead_x {
+            eprintln!(
+                "l4: dead map with the jump contract H-deadjump at {}",
+                xs.join(", ")
+            );
+        }
+        eprintln!(
+            "l4: observed registers: {}",
+            if dead.is_some() {
+                "ABI outputs and callee-saved (dead map)"
+            } else {
+                "all"
+            }
+        );
+
         // The region proof.
         let keep = match &self.keep {
             Some(k) => k.clone(),
@@ -540,11 +654,11 @@ impl L4Args {
                 "--target",
                 "riscv64",
                 "--outs",
-                ALL_OUTS,
+                if dead.is_some() { &abi_outs } else { ALL_OUTS },
                 "--zone",
                 "0",
                 "--infer",
-                &self.infer,
+                self.infer(),
                 "--kernel",
                 "--require-typed",
                 "--no-dag",
@@ -566,7 +680,9 @@ impl L4Args {
                 String::from_utf8_lossy(&out.stderr)
             )
         })?;
-        if report["status"] != "checker-accepted" || report["typed"] != true {
+        let hand = self.region_proof.clone();
+        let accepted = report["status"] == "checker-accepted" && report["typed"] == true;
+        if !accepted && !(hand.is_some() && report["typed"] == true) {
             let why: Vec<String> = report["error"]
                 .as_str()
                 .into_iter()
@@ -591,7 +707,12 @@ impl L4Args {
             ));
         }
         let stage1 = fs::read_to_string(pdir.join("Stage1.lean")).map_err(|e| e.to_string())?;
-        let cert = fs::read_to_string(pdir.join("cert.lean")).map_err(|e| e.to_string())?;
+        // The certificate, unless a hand-written region proof replaces it.
+        let cert = if hand.is_none() {
+            Some(fs::read_to_string(pdir.join("cert.lean")).map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
 
         let left = region_words(&stage1, "L", lo, len)?;
         if left.iter().copied().ne((lo..hi)
@@ -745,6 +866,19 @@ impl L4Args {
         );
         let sha = sha256_hex(&elf.bytes);
         let (t0, tsz, base) = (ts.off, ts.filesz, ts.vaddr);
+        // H-pre and H-rdz: checked (`freePre`, `noFpR`) when the signatures allow, else input
+        // contracts.
+        let (sig_l, sig_r) = sig_lines(&stage1)?;
+        let (free, nofp) = (free_pre(&sig_l), no_fp(&sig_r));
+        let contract = |b: bool, s: &str| if b { String::new() } else { s.to_owned() };
+        let pre_param = contract(
+            free,
+            "\n    (hpre : PreHyp E imgL fullDom (initM elfL inL chL fp) fnL T)",
+        );
+        let rd_param = contract(
+            nofp,
+            "\n    (hrd : RdHyp E imgL fullDom (initM elfL inL chL fp) fnL fnR T Z)",
+        );
         let g = Gen {
             p: p.clone(),
             vars: vec![
@@ -773,6 +907,111 @@ impl L4Args {
                 ("NW", (len / 4).to_string()),
                 ("NH", (len / 2).to_string()),
                 ("SITES", sites_l),
+                (
+                    "OUTSOK",
+                    if dead.is_some() || cert.is_none() {
+                        String::new()
+                    } else {
+                        "theorem outs_ok : outsAll cert = true := by decide +kernel\n".into()
+                    },
+                ),
+                (
+                    "DEADK",
+                    match &dead {
+                        Some(k) => format!(
+                            "[{}]",
+                            k.iter()
+                                .map(|(pc, rs)| format!(
+                                    "({}, [{}])",
+                                    hex(*pc),
+                                    rs.iter().map(u8::to_string).collect::<Vec<_>>().join(", ")
+                                ))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                        None => String::new(),
+                    },
+                ),
+                (
+                    "SIGPRE",
+                    match &cert {
+                        Some(c) => sig_pre_thms(c)?,
+                        None => String::new(),
+                    },
+                ),
+                (
+                    "OBSV",
+                    match (&cert, &hand) {
+                        (Some(_), _) => "outsV cert".to_string(),
+                        (None, _) => {
+                            format!("obsOf [{}]", obs_list(dead_closed, outs_r.as_deref()))
+                        }
+                    },
+                ),
+                (
+                    "REGIONEQPF",
+                    match &hand {
+                        Some((_, thm)) => format!("{thm} T"),
+                        None => format!(
+                            "by\n  rw [show obsV = outsV cert from rfl]\n  exact regionEqV_typed T {p}.RegionOk.region_ok tab_ok zone_ok (noEcall_bindB bindR _)\n    dom_ok entry_ok"
+                        ),
+                    },
+                ),
+                (
+                    "ZONEOK",
+                    if cert.is_some() {
+                        "theorem zone_ok : cert.zone = 0 := by decide +kernel\n".into()
+                    } else {
+                        String::new()
+                    },
+                ),
+                (
+                    "FREE",
+                    if free {
+                        "theorem free_ok : freePre fnL.sig = true := by decide +kernel\n".into()
+                    } else {
+                        String::new()
+                    },
+                ),
+                (
+                    "PREARG",
+                    if free {
+                        "(preHyp_of_free free_ok)"
+                    } else {
+                        "hpre"
+                    }
+                    .into(),
+                ),
+                ("PREUSE", contract(free, " hpre")),
+                ("PREPARAM", pre_param),
+                (
+                    "NOFP",
+                    if nofp {
+                        "theorem noFp_ok : noFpR fnR = true := by decide +kernel\n".into()
+                    } else {
+                        String::new()
+                    },
+                ),
+                (
+                    "RDARG",
+                    if nofp {
+                        "(rdHyp_of_noFp _ _ _ _ noFp_ok)"
+                    } else {
+                        "hrd"
+                    }
+                    .into(),
+                ),
+                ("RDUSE", contract(nofp, " hrd")),
+                ("RDPARAM", rd_param),
+                (
+                    "CONTRACTS",
+                    match (free, nofp) {
+                        (true, true) => String::new(),
+                        (false, true) => " H-pre (`PreHyp`),".into(),
+                        (true, false) => " H-rdz (`RdHyp`),".into(),
+                        (false, false) => " H-pre (`PreHyp`), H-rdz (`RdHyp`),".into(),
+                    },
+                ),
             ],
         };
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -781,10 +1020,33 @@ impl L4Args {
         };
         write(
             "Region",
-            g.region(&stage1, &cert, &fname, path, &cand_path, &self.infer)?,
+            g.region(
+                &stage1,
+                cert.as_deref(),
+                &fname,
+                path,
+                &cand_path,
+                self.infer(),
+            )?,
         )?;
-        write("RegionOk", g.fill(include_str!("l4gen/RegionOk.lean.in")))?;
-        write("Elf", g.fill(include_str!("l4gen/Elf.lean.in")))?;
+        match &hand {
+            Some((module, _)) => write(
+                "RegionOk",
+                g.fill(&format!(
+                    "import @P@.Region\nimport {module}\n\n/-!\nGenerated by `nocompiler-rel l4`: the region's equivalence is the hand-written proof in\n`{module}` (`Elf.region_equiv` fixes its statement), not the checker's certificate.\n-/\n"
+                )),
+            )?,
+            None => write("RegionOk", g.fill(include_str!("l4gen/RegionOk.lean.in")))?,
+        }
+        let l4thm = if dead.is_some() {
+            include_str!("l4gen/ElfL4Dead.lean.in")
+        } else {
+            include_str!("l4gen/ElfL4.lean.in")
+        };
+        write(
+            "Elf",
+            g.fill(&include_str!("l4gen/Elf.lean.in").replace("@L4THM@", l4thm)),
+        )?;
         write("Parsed", g.fill(include_str!("l4gen/Parsed.lean.in")))?;
         let tcs = chunks(t0, t0 + tsz, TEXT_CHUNK);
         let mut walks = String::new();
@@ -814,7 +1076,15 @@ impl L4Args {
             "Cfi",
             g.fill(&include_str!("l4gen/Cfi.lean.in").replace("@WALKS@", &walks)),
         )?;
-        write("Hyps", g.fill(include_str!("l4gen/Hyps.lean.in")))?;
+        let hyps_dead = if dead.is_some() {
+            include_str!("l4gen/HypsDead.lean.in")
+        } else {
+            ""
+        };
+        write(
+            "Hyps",
+            g.fill(&include_str!("l4gen/Hyps.lean.in").replace("@HYPSDEAD@", hyps_dead)),
+        )?;
         let mut tw = String::new();
         for (i, (a, b)) in tcs.iter().enumerate() {
             let _ = writeln!(
@@ -883,19 +1153,25 @@ impl L4Args {
                     .replace("@DATAWALKS@", &dw),
             ),
         )?;
-        write("Main", g.fill(include_str!("l4gen/Main.lean.in")))?;
-        println!(
-            "{}",
-            serde_json::json!({
-                "modules": format!("{p}.Main"),
-                "dir": dir.display().to_string(),
-                "keep": keep.display().to_string(),
-                "candidate_elf": keep.join("cand.elf").display().to_string(),
-                "call_sites": sites.iter().map(|s| hex(*s)).collect::<Vec<_>>(),
-                "prechecks": problems,
-                "theorem": format!("{p}.Main.l4_contracts"),
-            })
-        );
+        write(
+            "Main",
+            g.fill(if dead.is_some() {
+                include_str!("l4gen/MainDead.lean.in")
+            } else {
+                include_str!("l4gen/Main.lean.in")
+            }),
+        )?;
+        let mut report = serde_json::json!({
+            "modules": format!("{p}.Main"),
+            "dir": dir.display().to_string(),
+            "keep": keep.display().to_string(),
+            "candidate_elf": keep.join("cand.elf").display().to_string(),
+            "call_sites": sites.iter().map(|s| hex(*s)).collect::<Vec<_>>(),
+            "prechecks": problems,
+            "dead_jump_contract": dead_x,
+            "theorem": format!("{p}.Main.l4_contracts"),
+            "built": false,
+        });
         if self.build {
             let target = format!("{p}.Main");
             let nc = Command::new("sh")
@@ -927,8 +1203,12 @@ impl L4Args {
                 ));
             }
             eprintln!("l4: built {target}");
+            report["built"] = serde_json::json!(true);
+            if let Some(axs) = lean_axioms(&log, &format!("{p}.Main.l4_contracts")) {
+                report["axioms"] = serde_json::json!(axs);
+            }
         }
-        Ok(())
+        Ok(report)
     }
 }
 
@@ -949,7 +1229,7 @@ impl Gen {
     fn region(
         &self,
         stage1: &str,
-        cert: &str,
+        cert: Option<&str>,
         fname: &str,
         orig: &str,
         cand: &str,
@@ -965,27 +1245,6 @@ impl Gen {
         let exports = stage1[a..b + "end NoCompiler.Typed.Export.right".len()]
             .replace("NoCompiler.Typed.Export.left", &format!("{p}.Left"))
             .replace("NoCompiler.Typed.Export.right", &format!("{p}.Right"));
-        // The agreement table: one kernel-checked refutation per entry (as `prove --kernel`).
-        let (main, ents) = crate::prove::split_table(cert.trim())?;
-        let mut refs = String::new();
-        let mut tabs = String::new();
-        for (k, e) in ents.iter().enumerate() {
-            let _ = writeln!(
-                refs,
-                "def ref_{k} : List (Tm × Bool) × List Typed.Cert := {e}"
-            );
-            let _ = writeln!(
-                tabs,
-                "theorem tab_{k} : (refuteQuery ref_{k}.1).check ref_{k}.2 = true := by decide +kernel"
-            );
-        }
-        let tab = if ents.is_empty() {
-            "trivial".to_owned()
-        } else {
-            let mut v: Vec<String> = (0..ents.len()).map(|k| format!("tab_{k}")).collect();
-            v.push("trivial".into());
-            format!("⟨{}⟩", v.join(", "))
-        };
         let line = |pre: &str| {
             stage1
                 .lines()
@@ -997,11 +1256,16 @@ impl Gen {
             "import NoCompiler.Rel.InferTyped\nimport NoCompiler.Typed.Sound.Main\nset_option maxRecDepth 200000\nset_option maxHeartbeats 0\n\n\
 /-!\nGenerated by `nocompiler-rel l4` (crates/nocompiler-rel/src/l4gen.rs): `nocompiler-rel prove orig.s:{fname} {cand}:{fname} --outs <all 31> --zone 0 --infer {infer} --kernel`,\n\
 both sides linked at the region's address (`orig.s`: the region of `{orig}`, disassembled).\nThe typed exports `Left` (the original's words)\n\
-and `Right` (the candidate), and the region certificate `R.cert`, which observes every register.\n-/\n\
+and `Right` (the candidate), and the region certificate `R.cert` (none when a hand-written region\n\
+proof replaces it).\n-/\n\
 {exports}\n\nnamespace {p}.R\nopen NoCompiler NoCompiler.Rel\n{code_l}\n{code_r}\nopen {p}.Left in\ndef fnL : Typed.Fn := fn_{fname}\nopen {p}.Right in\ndef fnR : Typed.Fn := fn_{fname}\n\
-{refs}def cert : Cert := {main}\n{tabs}theorem tab_ok : TableOk cert.table := {tab}\nend {p}.R\n",
+{tabs}\nend {p}.R\n",
             code_l = line("def codeL : Code")?,
             code_r = line("def codeR : Code")?,
+            tabs = match cert {
+                Some(c) => table_thms(c.trim())?,
+                None => String::new(),
+            },
         ))
     }
 }
@@ -1115,6 +1379,250 @@ fn region_words(stage: &str, side: &str, lo: u64, len: u64) -> Result<Vec<u32>, 
         ));
     }
     Ok(words)
+}
+
+/// `RegionOk`: one kernel `decide` per entry fact of the certificate (`pre_ok_k`; one `decide`
+/// over all of them can exceed the memory cap), combined into `sig_pre`.
+fn sig_pre_thms(cert: &str) -> Result<String, String> {
+    let (_, pres) = split_list(cert, "pre := [", "pre")?;
+    let mut t = String::new();
+    let mut names = Vec::new();
+    for k in 0..pres.len() {
+        t += &format!(
+            "theorem pre_ok_{k} : (sigEntails fnL.sig pre_{k} || sigEntails fnR.sig pre_{k}) = true := by\n  decide +kernel\n\n"
+        );
+        names.push(format!("pre_ok_{k}"));
+    }
+    let list: Vec<String> = (0..pres.len()).map(|k| format!("pre_{k}")).collect();
+    t += &format!(
+        "theorem sig_pre : sigPreOk2 fnL.sig fnR.sig cert.pre = true := by\n  unfold sigPreOk2\n  rw [show cert.pre = [{}] from rfl]\n  simp only [List.all_cons, List.all_nil{}{}]\n",
+        list.join(", "),
+        names.iter().map(|n| format!(", {n}")).collect::<String>(),
+        ", Bool.and_true"
+    );
+    Ok(t)
+}
+
+/// The list after `key` (`key` ends with `[`) in `cert`: its items (split at top-level commas),
+/// and `cert` with the items replaced by `{name}_k`.
+fn split_list(cert: &str, key: &str, name: &str) -> Result<(String, Vec<String>), String> {
+    let i = cert
+        .find(key)
+        .ok_or(format!("no `{key}` in the certificate"))?
+        + key.len();
+    let (mut depth, mut items, mut cur) = (1i32, Vec::new(), String::new());
+    let mut end = None;
+    for (j, ch) in cert[i..].char_indices() {
+        match ch {
+            '(' | '[' | '⟨' | '{' => depth += 1,
+            ')' | ']' | '⟩' | '}' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            end = Some(i + j);
+            break;
+        }
+        if depth == 1 && ch == ',' {
+            items.push(cur.trim().to_owned());
+            cur.clear();
+        } else {
+            cur.push(ch);
+        }
+    }
+    let end = end.ok_or(format!("unbalanced `{key}` list"))?;
+    if !cur.trim().is_empty() {
+        items.push(cur.trim().to_owned());
+    }
+    let names: Vec<String> = (0..items.len()).map(|k| format!("{name}_{k}")).collect();
+    Ok((
+        format!("{}{}{}", &cert[..i], names.join(", "), &cert[end..]),
+        items,
+    ))
+}
+
+/// The left and the right signature lines of `Stage1.lean` (the line after each `def sig_… : Sig
+/// :=`, left export first).
+fn sig_lines(stage1: &str) -> Result<(String, String), String> {
+    let ls: Vec<&str> = stage1.lines().collect();
+    let v: Vec<String> = ls
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.starts_with("def sig_") && l.trim_end().ends_with(": Sig :="))
+        .filter_map(|(i, _)| ls.get(i + 1).map(|l| l.trim().to_owned()))
+        .collect();
+    match v.as_slice() {
+        [l, r, ..] => Ok((l.clone(), r.clone())),
+        _ => Err("Stage1.lean: no left and right signature".into()),
+    }
+}
+
+/// Rust mirror of `noFpR` on a signature line: no borrows, no takes, no stack.
+fn no_fp(sig: &str) -> bool {
+    sig.contains("borrow := [], take := []") && sig.trim_end().ends_with("stack := 0 }")
+}
+
+/// Rust mirror of `freePre` on a signature line: `noFpR`, precondition `tt`, the input registers
+/// distinct plain variables.
+fn free_pre(sig: &str) -> bool {
+    let Some(a) = sig.find("inRegs := [") else {
+        return false;
+    };
+    let Some(b) = sig.find("], borrow := ") else {
+        return false;
+    };
+    let regs = &sig[a + "inRegs := [".len()..b];
+    let mut vars = BTreeSet::new();
+    for e in regs.split('⟨').skip(1) {
+        let Some(e) = e.split('⟩').next() else {
+            return false;
+        };
+        let Some(k) = e
+            .strip_prefix("0, [(1, ")
+            .and_then(|k| k.strip_suffix(")]"))
+        else {
+            return false;
+        };
+        if !vars.insert(k.to_owned()) {
+            return false;
+        }
+    }
+    no_fp(sig) && sig.contains("take := [], pre := .tt,")
+}
+
+/// The observed registers as numbers: the results and `ABI_KEPT` when the dead map closed, else
+/// all of `x1`–`x31`.
+fn obs_list(closed: bool, results: Option<&[u8]>) -> String {
+    let v: Vec<u8> = match results {
+        Some(r) if closed => r
+            .iter()
+            .copied()
+            .chain([1, 2, 3, 4, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27])
+            .collect(),
+        _ => (1..32).collect(),
+    };
+    v.iter().map(u8::to_string).collect::<Vec<_>>().join(", ")
+}
+
+/// The `jalr ra` of each `auipc ra; jalr ra` pair in `[a, b)` targeting `lo`.
+fn call_sites(text: &Text, a: u64, b: u64, lo: u64) -> BTreeSet<u64> {
+    let mut sites = BTreeSet::new();
+    for pc in (a..b).step_by(2) {
+        if let (Some(w1), Some(w2)) = (text.get(pc, 4), text.get(pc + 4, 4))
+            && let (Some(Instr::Auipc(Reg(1), i)), Some(Instr::Jalr(Reg(1), Reg(1), o))) = (
+                decode(w1).filter(|_| w1 & 3 == 3),
+                decode(w2).filter(|_| w2 & 3 == 3),
+            )
+            && pc
+                .wrapping_add(upper(i.value) as u64)
+                .wrapping_add(o.signed() as u64)
+                & !1
+                == lo
+        {
+            sites.insert(pc + 4);
+        }
+    }
+    sites
+}
+
+/// The dead map (`Rel/ReplaceMixedDead`, `deadOk`): forward from each return site with the
+/// registers `k0` (caller-saved, not results), each instruction dropping the register it writes, until none is left.
+/// `None` when an instruction reads one of them, a dynamic jump or a compressed or undecoded
+/// instruction is met with one left, or the walk enters the region `[lo, hi)`. An `ecall` keeps
+/// them (`SysDeadHyp` asks that the call reads none); a pc fetching nothing ends the walk.
+fn dead_map(
+    text: &Text,
+    rets: &[u64],
+    k0: &BTreeSet<u8>,
+    lo: u64,
+    hi: u64,
+) -> Option<Vec<(u64, Vec<u8>)>> {
+    use std::collections::BTreeMap;
+    let mut map: BTreeMap<u64, BTreeSet<u8>> = BTreeMap::new();
+    let mut work: Vec<u64> = Vec::new();
+    let join =
+        |map: &mut BTreeMap<u64, BTreeSet<u8>>, work: &mut Vec<u64>, q: u64, k: &BTreeSet<u8>| {
+            let e = map.entry(q).or_default();
+            if !k.is_subset(e) {
+                e.extend(k.iter().copied());
+                work.push(q);
+            }
+        };
+    for &q in rets {
+        join(&mut map, &mut work, q, k0);
+    }
+    let mut fuel = 100_000;
+    while let Some(pc) = work.pop() {
+        fuel -= 1;
+        if fuel == 0 || (lo <= pc && pc < hi) {
+            return None;
+        }
+        let k = map[&pc].clone();
+        let w = match text.fetch(pc) {
+            None => continue,
+            Some((4, w)) => w,
+            Some(_) => return None,
+        };
+        let i = decode(w)?;
+        if let Instr::Ecall = i {
+            join(&mut map, &mut work, pc + 4, &k);
+            continue;
+        }
+        if i.srcs().iter().any(|r| k.contains(&r.0)) {
+            return None;
+        }
+        let mut k2 = k.clone();
+        if let Some(rd) = i.dest() {
+            k2.remove(&rd.0);
+        }
+        if k2.is_empty() {
+            continue;
+        }
+        let succs = match i {
+            Instr::Jal(_, o) => vec![pc.wrapping_add(o.signed() as u64)],
+            Instr::Branch(_, _, _, o) => vec![pc + 4, pc.wrapping_add(o.signed() as u64)],
+            Instr::Jalr(..) | Instr::Unimp | Instr::Ecall => return None,
+            _ => vec![pc + 4],
+        };
+        for q in succs {
+            join(&mut map, &mut work, q, &k2);
+        }
+    }
+    Some(
+        map.into_iter()
+            .filter(|(_, k)| !k.is_empty())
+            .map(|(pc, k)| (pc, k.into_iter().collect()))
+            .collect(),
+    )
+}
+
+/// The certificate with its agreement table's entries split out (`ref_k`), each entry checked by
+/// its own kernel `decide` (`tab_k`), and `tab_ok : TableOk cert.table`.
+fn table_thms(cert: &str) -> Result<String, String> {
+    let (main, ents) = crate::prove::split_table(cert)?;
+    let (main, pres) = split_list(&main, "pre := [", "pre")?;
+    let mut t = String::new();
+    for (k, e) in pres.iter().enumerate() {
+        t += &format!("def pre_{k} : Tm := {e}\n");
+    }
+    for (k, e) in ents.iter().enumerate() {
+        t += &format!("def ref_{k} : List (Tm × Bool) × List Typed.Cert := {e}\n");
+    }
+    t += &format!("def cert : Cert := {main}\n");
+    let mut v = Vec::new();
+    for k in 0..ents.len() {
+        t += &format!(
+            "theorem tab_{k} : (refuteQuery ref_{k}.1).check ref_{k}.2 = true := by decide +kernel\n"
+        );
+        v.push(format!("tab_{k}"));
+    }
+    v.push("trivial".into());
+    let tab = if ents.is_empty() {
+        "trivial".to_string()
+    } else {
+        format!("⟨{}⟩", v.join(", "))
+    };
+    t += &format!("theorem tab_ok : TableOk cert.table := {tab}");
+    Ok(t)
 }
 
 /// The ELF symbol `name` (`.symtab`, a function): its address and size.

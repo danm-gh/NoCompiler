@@ -129,9 +129,9 @@ def ref_2 : List (Tm × Bool) × List Typed.Cert := ([((.br NoCompiler.BrOp.beq 
 
     def cert : Cert := { outs := [10], zone := 0, fuel := 4096, search := false, table := [ref_0, ref_1, ref_2],   pre := [(.bnot (.br NoCompiler.BrOp.bltu (.lit 0x2000000000000000#64) (.var 11)))],   cuts := [{ pcL := 0x11128#64, pcR := 0x1112c#64, kL := 1, kR := 1, vars := [43, 44], mem := 1, regsL := [(1, (.var 1)), (10, (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.add (.var 10) (.rop NoCompiler.ROp.mul (.lit 0x8#64) (.var 11))) (.rop NoCompiler.ROp.mul (.lit 0xfffffffffffffff8#64) (.var 43)))), (11, (.var 43)), (12, (.var 44))],       regsR := [(1, (.var 1)), (10, (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.add (.var 10) (.rop NoCompiler.ROp.mul (.lit 0x8#64) (.var 11))) (.rop NoCompiler.ROp.mul (.lit 0xfffffffffffffff8#64) (.var 43)))), (11, (.rop NoCompiler.ROp.add (.var 10) (.rop NoCompiler.ROp.mul (.lit 0x8#64) (.var 11)))), (12, (.var 44))],       facts := [(.bnot (.br NoCompiler.BrOp.bltu (.lit 0x2000000000000000#64) (.var 11))), (.bnot (.br NoCompiler.BrOp.beq (.var 43) (.lit 0x0#64))), (.bnot (.br NoCompiler.BrOp.bltu (.var 11) (.var 43)))], slotsL := [], slotsR := [], baseR := false, baseC := false, retL := false, stepL := true, stepR := true, carry := [], uniL := [], uniR := [] }] }
 
-    theorem tab_0 : (refuteQuery ref_0.1).check ref_0.2 = true := by decide +kernel
-theorem tab_1 : (refuteQuery ref_1.1).check ref_1.2 = true := by decide +kernel
-theorem tab_2 : (refuteQuery ref_2.1).check ref_2.2 = true := by decide +kernel
+    theorem tab_0 : refCheck ref_0.1 ref_0.2 = true := by decide +kernel
+theorem tab_1 : refCheck ref_1.1 ref_1.2 = true := by decide +kernel
+theorem tab_2 : refCheck ref_2.1 ref_2.2 = true := by decide +kernel
 theorem tab_ok : TableOk cert.table := ⟨tab_0, tab_1, tab_2, trivial⟩
     theorem rel_ok : checkV codeL DL eL codeR DR eR cert = true := by decide +kernel
     theorem rel_equiv : PartialEquiv codeL DL eL codeR DR eR

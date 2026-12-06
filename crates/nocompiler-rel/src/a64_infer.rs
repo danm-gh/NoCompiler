@@ -19,8 +19,10 @@ use crate::{
 const ABI: Registers = Registers {
     names: &REGS_A64,
     first: 0,
+    end: 32,
     arg_start: 0,
     prefer_equal: true,
+    affine: true,
 };
 const SP: usize = 31;
 const LINK: usize = 30;
@@ -37,7 +39,13 @@ fn offset(r: usize) -> u64 {
     }
 }
 
+/// The function's code (first segment) and the code of the functions it calls (run as part of
+/// it, as in the checker's domain).
 struct Cfg {
+    segs: Vec<Seg>,
+}
+
+struct Seg {
     entry: u64,
     insns: Vec<(Insn, Option<u64>)>,
 }
@@ -45,70 +53,85 @@ struct Cfg {
 impl Cfg {
     fn new(side: &Side) -> Result<Self, String> {
         let n = side.size / 4;
-        if !side.callees.is_empty() || n == 0 || side.size % 4 != 0 {
-            return Err("expected a nonempty, aligned leaf function".into());
+        if n == 0 || side.size % 4 != 0 {
+            return Err("expected a nonempty, aligned function".into());
         }
-        let start = side
-            .entry
-            .checked_sub(side.base)
-            .filter(|n| n % 4 == 0)
-            .ok_or("entry is outside the aligned code image")?
-            / 4;
-        let words = side
-            .words
-            .get(start as usize..(start + n) as usize)
-            .ok_or("function is outside the code image")?;
-        Self::from_words(side.entry, words)
+        let ranges: Vec<(u64, u64)> = std::iter::once((side.entry, side.size))
+            .chain(side.callees.iter().map(|c| (c.0, c.1)))
+            .collect();
+        let mut segs = Vec::new();
+        for &(entry, size) in &ranges {
+            let start = entry
+                .checked_sub(side.base)
+                .filter(|n| n % 4 == 0)
+                .ok_or("entry is outside the aligned code image")?
+                / 4;
+            let words = side
+                .words
+                .get(start as usize..(start + size / 4) as usize)
+                .ok_or("function is outside the code image")?;
+            segs.push(Self::seg(entry, words, &ranges)?);
+        }
+        Ok(Self { segs })
     }
 
+    #[cfg(test)]
     fn from_words(entry: u64, words: &[u32]) -> Result<Self, String> {
-        let end = entry
+        let ranges = [(entry, 4 * words.len() as u64)];
+        Ok(Self {
+            segs: vec![Self::seg(entry, words, &ranges)?],
+        })
+    }
+
+    fn seg(entry: u64, words: &[u32], ranges: &[(u64, u64)]) -> Result<Seg, String> {
+        entry
             .checked_add(4 * words.len() as u64)
             .ok_or("function address overflow")?;
+        let inside = |t: u64| ranges.iter().any(|&(a, n)| a <= t && t < a + n);
         let mut insns = Vec::new();
         for (i, word) in words.iter().enumerate() {
             let pc = Addr(entry + 4 * i as u64);
             let insn = nocompiler_arch::decode(&Arch::AArch64, &word.to_le_bytes(), pc)
                 .ok_or_else(|| format!("decode failed at {pc}"))?;
             let target = match insn.flow {
-                Flow::Branch(t) | Flow::CondBranch(t) if (entry..end).contains(&t.get()) => {
-                    Some(t.get())
-                }
+                Flow::Branch(t) | Flow::CondBranch(t) if inside(t.get()) => Some(t.get()),
+                // a call to a function run as part of this one returns to the next instruction
+                Flow::Call(t) if inside(t.get()) => None,
                 Flow::Next | Flow::Return => None,
                 _ => return Err(format!("unsupported control flow at {pc}")),
             };
             insns.push((insn, target));
         }
-        Ok(Self { entry, insns })
+        Ok(Seg { entry, insns })
     }
 
     fn loops(&self) -> Vec<Vec<u64>> {
-        loop_points(
-            self.entry,
-            self.entry + 4 * self.insns.len() as u64,
-            |pc| self.insns[((pc - self.entry) / 4) as usize].1,
-            |pc| {
-                !matches!(
-                    self.insns[((pc - self.entry) / 4) as usize].0.flow,
-                    Flow::Branch(_) | Flow::Return
-                )
-            },
-            // `b.cond` reads the flags, which a cut does not relate: the instruction before it
-            |pc| {
-                let i = &self.insns[((pc - self.entry) / 4) as usize].0;
-                if matches!(i.flow, Flow::CondBranch(_)) && i.mnemonic.starts_with("b.") {
-                    pc - 4
-                } else {
-                    pc
-                }
-            },
-        )
+        let mut out = Vec::new();
+        for seg in &self.segs {
+            let insn = |pc: u64| &seg.insns[((pc - seg.entry) / 4) as usize].0;
+            out.extend(loop_points(
+                seg.entry,
+                seg.entry + 4 * seg.insns.len() as u64,
+                |pc| seg.insns[((pc - seg.entry) / 4) as usize].1,
+                |pc| !matches!(insn(pc).flow, Flow::Branch(_) | Flow::Return),
+                // `b.cond` reads the flags, which a cut does not relate: the instruction before it
+                |pc| {
+                    let i = insn(pc);
+                    if matches!(i.flow, Flow::CondBranch(_)) && i.mnemonic.starts_with("b.") {
+                        pc - 4
+                    } else {
+                        pc
+                    }
+                },
+            ));
+        }
+        out
     }
 }
 
 struct Program {
     entry: u64,
-    insns: Vec<Vec<IrOp>>,
+    segs: Vec<(u64, Vec<Vec<IrOp>>)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -119,40 +142,51 @@ enum TraceFailure {
 
 impl Program {
     fn new(cfg: &Cfg) -> Result<Self, String> {
-        if cfg.insns.len() as u64 > MAX_INSNS {
+        if cfg.segs.iter().map(|s| s.insns.len() as u64).sum::<u64>() > MAX_INSNS {
             return Err(format!(
                 "sampling supports at most {MAX_INSNS} instructions per side"
             ));
         }
-        let mut insns = Vec::new();
-        for (i, (insn, _)) in cfg.insns.iter().enumerate() {
-            let pc = Addr(cfg.entry + 4 * i as u64);
-            let lifted = lift(insn);
-            if !lifted.complete
-                || lifted.ops.iter().any(|op| {
-                    op.op == Op::Undefine
-                        || op.out.iter().chain(op.inputs()).any(|v| {
-                            v.space == Space::Register
-                                && v.offset >= nocompiler_ir::lift::aarch64::vec_offset(0)
-                        })
-                })
-            {
-                return Err(format!("unsupported integer lift at {pc}"));
+        let mut segs = Vec::new();
+        for seg in &cfg.segs {
+            let mut insns = Vec::new();
+            for (i, (insn, _)) in seg.insns.iter().enumerate() {
+                let pc = Addr(seg.entry + 4 * i as u64);
+                let mut lifted = lift(insn);
+                if matches!(insn.flow, Flow::Call(_)) {
+                    // the callee runs here (`Cfg` admits only calls into the segments): keep the
+                    // link write and the call, not the caller-saved clobbers of an opaque call
+                    lifted.ops.truncate(2);
+                }
+                if !lifted.complete
+                    || lifted.ops.iter().any(|op| {
+                        op.op == Op::Undefine
+                            || op.out.iter().chain(op.inputs()).any(|v| {
+                                v.space == Space::Register
+                                    && v.offset >= nocompiler_ir::lift::aarch64::vec_offset(0)
+                            })
+                    })
+                {
+                    return Err(format!("unsupported integer lift at {pc}"));
+                }
+                insns.push(lifted.ops);
             }
-            insns.push(lifted.ops);
+            segs.push((seg.entry, insns));
         }
         Ok(Self {
-            entry: cfg.entry,
-            insns,
+            entry: cfg.segs[0].entry,
+            segs,
         })
     }
 
     fn at(&self, pc: u64) -> Option<&[IrOp]> {
-        let d = pc.checked_sub(self.entry)?;
-        if d % 4 != 0 {
-            return None;
-        }
-        self.insns.get((d / 4) as usize).map(Vec::as_slice)
+        self.segs.iter().find_map(|(entry, insns)| {
+            let d = pc.checked_sub(*entry)?;
+            if d % 4 != 0 {
+                return None;
+            }
+            insns.get((d / 4) as usize).map(Vec::as_slice)
+        })
     }
 
     fn trace<'a>(
@@ -203,6 +237,11 @@ impl Program {
                         break;
                     }
                     Step::Leave(t) if t.get() == entry[LINK] => return Ok((m, marks)),
+                    // a call into, and the return from, a function run as part of this one
+                    Step::Call(t) | Step::Leave(t) if self.at(t.get()).is_some() => {
+                        pc = t.get();
+                        break;
+                    }
                     _ => return Err(TraceFailure::Incomplete),
                 }
             }
@@ -268,7 +307,7 @@ pub(crate) struct InferenceFailure {
 }
 
 impl InferenceFailure {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),

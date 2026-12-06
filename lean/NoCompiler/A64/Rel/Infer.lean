@@ -448,9 +448,7 @@ opaque refutationsU (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (e
 def withTableU (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Rel.Cert) :
     Rel.Cert :=
   let ls := subsumeRefs ((refutationsU cL DL eL cR DR eR X).2.map shrinkRef)
-  let tbl := ls.filterMap (fun L =>
-    let q := refuteQuery L
-    (Typed.Search.prove q).map fun cs => (L, Typed.STy.pruneCerts q cs))
+  let tbl := ls.filterMap proveRef
   { X with table := orderByUse tbl
              (fun ref => Rel.Gen.checkWithU isa (decArithWith ref) keep cL DL eL cR DR eR X),
            search := false }

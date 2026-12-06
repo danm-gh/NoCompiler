@@ -94,6 +94,7 @@ mod tests {
             base,
             lo: base,
             hi: base + 4 * words.len() as u64,
+            extra: Vec::new(),
             words,
         }
     }

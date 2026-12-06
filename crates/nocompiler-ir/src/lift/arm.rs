@@ -565,6 +565,15 @@ pub fn lift_mode(i: &Insn, thumb: bool) -> Lifted {
             let Some((target, _)) = ops.first().and_then(|o| source(&mut b, o)) else {
                 return b.unimplemented();
             };
+            if p.cond != 14 {
+                // in an IT block (`bxeq lr`): when the condition fails, the next instruction
+                let skip = condition(&mut b, p.cond ^ 1);
+                b.emit(
+                    Op::CBranch,
+                    None,
+                    &[Varnode::constant(i.next().get(), 4), skip],
+                );
+            }
             b.emit(Op::Return, None, &[target]);
             return b.finish(true);
         }
