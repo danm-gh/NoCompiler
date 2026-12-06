@@ -83,7 +83,7 @@ def rvMemcpySplit := splitMemcpyCert rvMemcpyCert 10 12 11 13 1
 def armMemcpySplit := splitMemcpyCert armMemcpyCert 0 2 1 3 30
 
 private def checkRvMemcpySplit : Bool :=
-  Rel.checkWithChecks rvMemcpyDec (splitMemcpyChecks rvMemcpyDec rvCopyLoop Rel.Cut.pin)
+  Rel.Gen.checkWithChecks Rel.Lowered.isa rvMemcpyDec (splitMemcpyChecks rvMemcpyDec rvCopyLoop Rel.Gen.pin)
     (copyLoadFacts rvMemcpyDec rvCopyLoop 14 15) rvMemcpyL (body rvMemcpyL) rvMemcpyR (body rvMemcpyR)
     rvMemcpySplit (Rel.entrySide leftBase) (splitMemcpyEntry rvMemcpySplit 10 11 12 1)
 
@@ -150,7 +150,7 @@ private theorem armMemcpySplitCertified : checkArmMemcpySplit = true := by decid
 
 -- Semantic negatives: the candidate stores one byte past the intended offset.
 set_option maxHeartbeats 0 in
-example : Rel.checkWithChecks Rel.decArith (splitMemcpyChecks Rel.decArith rvCopyLoop Rel.Cut.pin)
+example : Rel.Gen.checkWithChecks Rel.Lowered.isa Rel.decArith (splitMemcpyChecks Rel.decArith rvCopyLoop Rel.Gen.pin)
     (copyLoadFacts Rel.decArith rvCopyLoop 14 15) rvMemcpyL (body rvMemcpyL)
     { rvMemcpyR with words := rvMemcpyR.words.set! 3 0x00f680a3 } (body rvMemcpyR)
     rvMemcpySplit (Rel.entrySide leftBase) (splitMemcpyEntry rvMemcpySplit 10 11 12 1) = false := by decide +kernel
@@ -163,28 +163,25 @@ example : Rel.Gen.checkWithChecks A64.Rel.isa Rel.decArith (splitMemcpyChecks Re
 
 set_option maxHeartbeats 0 in
 theorem rvMemcpySplitSound {W : Rel.RegionPair.CopyWindows} {ρ : Rel.Env} {s t l r : State}
-    (ctx : Rel.Ctx ρ s (body rvMemcpyL) (body rvMemcpyR) 9 t.mem)
-    (left : (Rel.entrySide leftBase).Rep ρ s.trace s)
-    (right : (splitMemcpyEntry rvMemcpySplit 10 11 12 1).Rep ρ s.trace t)
+    (ctx : Rel.Gen.Ctx (M := Rel.traceMach s.trace) Rel.Lowered.isa ρ s
+      (body rvMemcpyL) (body rvMemcpyR) 9 t.mem)
+    (left : Rel.Gen.Rep (Rel.traceMach s.trace) 1 ρ (Rel.entrySide leftBase) s)
+    (right : Rel.Gen.Rep (Rel.traceMach s.trace) 1 ρ (splitMemcpyEntry rvMemcpySplit 10 11 12 1) t)
     (pre : (Rel.factsPath rvMemcpySplit.pre).Holds ρ)
     (inv : rvCopyLoop.Inv W ρ)
     (runL : Rel.Run rvMemcpyL (body rvMemcpyL) s l)
     (runR : Rel.Run rvMemcpyR (body rvMemcpyR) t r) :
     memcpyObservation W s.mem t.mem l.mem r.mem (l.reg 10) (r.reg 10) := by
-  have unary : rvMemcpySplit.UniFrom rvMemcpyL (body rvMemcpyL) rvMemcpyR (body rvMemcpyR) s t := by
-    intro C member
-    simp [rvMemcpySplit, splitMemcpyCert, rvMemcpyCert, memcpyCert] at member
-    subst C
-    constructor <;> intros <;> simp_all
-  apply Rel.checkWith_sound_with (Inv := rvCopyLoop.Inv W) rvMemcpyDecSound rvMemcpySplitCertified
-    (fun _ _ _ _ => rvCopyLoop.extend_sound rvMemcpyDecSound) _ ctx left right rfl rfl pre inv unary
-      _ runL runR
+  apply Rel.Gen.checkWith_sound_with (M := Rel.traceMach s.trace) (Inv := rvCopyLoop.Inv W)
+    (Rel.traceSym s.trace) rvMemcpyDecSound rvMemcpySplitCertified
+    (fun _ _ _ _ => rvCopyLoop.extend_sound rvMemcpyDecSound) _ ctx left right rfl rfl pre inv
+      _ (Rel.run_gen runL) (Rel.run_gen runR)
   · intro C cr a b p env u v member ih path _ checked
     simp [rvMemcpySplit, splitMemcpyCert, rvMemcpyCert, memcpyCert] at member
     subst C
-    apply memcpyAdvance (h := (env.start u v).h) rvMemcpyDecSound ih path checked
+    apply memcpyAdvance (h := (Rel.Gen.startEnv (M := Rel.traceMach s.trace) env u v).h) rvMemcpyDecSound ih path checked
     · intro i hi
-      apply Rel.pin_none
+      apply Rel.Gen.pin_none
       simp [rvCopyLoop, memcpyLoop] at hi
       rcases hi with (rfl | rfl | rfl | rfl | rfl | rfl) <;> decide
     · rfl
@@ -195,9 +192,9 @@ theorem rvMemcpySplitSound {W : Rel.RegionPair.CopyWindows} {ρ : Rel.Env} {s t 
     have observed := memcpyObserve rvMemcpyDecSound ih path checked
     obtain ⟨entryL, entryR⟩ := cx.entryMemory (by decide)
     rw [show env.m rvCopyLoop.entryL = _ from entryL, show env.m rvCopyLoop.entryR = _ from entryR,
-      ← repL.2.2.2.2, ← repR.2.2.2.2,
-      show (a.regs rvCopyLoop.dstL).W env = u.reg 10 from repL.get 10,
-      show (b.regs rvCopyLoop.dstL).W env = v.reg 10 from repR.get 10] at observed
+      ← repL.2.2.2.2.1, ← repR.2.2.2.2.1,
+      show (a.regs rvCopyLoop.dstL).W env = u.reg 10 from (repL.2.2.1 10 (by decide)).symm,
+      show (b.regs rvCopyLoop.dstL).W env = v.reg 10 from (repR.2.2.1 10 (by decide)).symm] at observed
     exact observed
 
 set_option maxHeartbeats 0 in

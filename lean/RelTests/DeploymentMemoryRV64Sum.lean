@@ -23,24 +23,25 @@ private theorem rvSumLeftSafe (T : Typed.TokEnv) :
   Typed.Fn.check_sound_leaf rvSumLeftTyped rvSumL T (by decide +kernel) rfl
 
 private theorem rvSumPreserve (C : Rel.Cut) (cr : List (Nat × Rel.Tm))
-    (a b : Rel.Side) (ρ : Rel.Env) (uL uR : State)
+    (a b : Rel.Side) (ρ : Rel.Env) (uL uR : State) (tr : List Event)
     (member : C ∈ rvSumIndependentCert.cuts) (memory : rvSumRead.Holds ρ) :
-    rvSumRead.Holds ((ρ.cutUsing (C.pin cr a b) (C.memories a b)).start uL uR) := by
+    rvSumRead.Holds (Rel.Gen.startEnv (M := Rel.traceMach tr)
+      (ρ.cutUsing (Rel.Gen.pin C cr a b) (C.memories a b)) uL uR) := by
   simp [rvSumIndependentCert, rvSumCert, RelTests.Sum.cert] at member
   subst C
   apply Rel.RegionPair.InputRead.preserve memory
-  · apply Rel.pin_none
+  · apply Rel.Gen.pin_none
     decide
-  · apply Rel.pin_none
+  · apply Rel.Gen.pin_none
     decide
-  · apply Rel.pin_none
+  · apply Rel.Gen.pin_none
     decide
   · rfl
   · rfl
   · intro i hi
     simp [rvSumRead] at hi
     subst i
-    apply Rel.pin_none
+    apply Rel.Gen.pin_none
     decide
 
 private def rvSumRightTyped : Typed.Fn :=
@@ -64,9 +65,9 @@ theorem rvSumIndependentHardware (inputL inputR : Linux.Input) (left right : Lin
     Linux.GrantFits (rvSumElf true) right.toLayout PR →
     Entry (body rvSumL) leftBase sL → rvSumLeftTyped.sig.Pre T argsL.1 argsL.2 sL →
     Entry (body rvSumR) rightBase sR → rvSumRightTyped.sig.Pre T argsR.1 argsR.2 sR →
-    Rel.Ctx ρ sL (body rvSumL) (body rvSumR) 9 sR.mem →
-    (Rel.entrySide leftBase).Rep ρ sL.trace sL →
-    rvSumRightStart.Rep ρ sL.trace sR →
+    Rel.Gen.Ctx (M := Rel.traceMach sL.trace) Rel.Lowered.isa ρ sL (body rvSumL) (body rvSumR) 9 sR.mem →
+    Rel.Gen.Rep (Rel.traceMach sL.trace) 1 ρ (Rel.entrySide leftBase) sL →
+    Rel.Gen.Rep (Rel.traceMach sL.trace) 1 ρ rvSumRightStart sR →
     (Rel.factsPath rvSumIndependentCert.pre).Holds ρ → rvSumRead.Holds ρ →
     ∀ l r, HwRun (body rvSumL) sL l → HwRun (body rvSumR) sR r →
       Final (body rvSumL) l → Final (body rvSumR) r → l.reg 10 = r.reg 10 := by
@@ -77,16 +78,11 @@ theorem rvSumIndependentHardware (inputL inputR : Linux.Input) (left right : Lin
     (deploymentCodeProtected (rvSumBound false) fitsL) runL endL
   have relR := rvRunOfHardware execR (codeCheck_loaded (rvSumBound true) (Linux.initialBacking inputR right.toLayout))
     (deploymentCodeProtected (rvSumBound true) fitsR) runR endR
-  have unary : rvSumIndependentCert.UniFrom rvSumL (body rvSumL) rvSumR (body rvSumR) sL sR := by
-    intro cut member
-    simp [rvSumIndependentCert, rvSumCert, RelTests.Sum.cert] at member
-    subst cut
-    constructor <;> intros <;> simp [rvSumIndependentCert, rvSumCert, RelTests.Sum.cert] at *
-  have result := Rel.checkWith_sound_using (Inv := rvSumRead.Holds)
-    rvSumDecSound rvSumCheckCertified
+  have result := Rel.Gen.checkWith_sound_using (M := Rel.traceMach sL.trace) (Inv := rvSumRead.Holds)
+    (Rel.traceSym sL.trace) rvSumDecSound rvSumCheckCertified
     (fun _ _ _ _ hMemory hPath => Rel.RegionPair.InputRead.extend_sound rvSumDecSound hMemory hPath)
-    (fun cut cr a b _ env uL uR member reads _ _ => rvSumPreserve cut cr a b env uL uR member reads)
-    ctx repL repR rfl rfl pre memory unary relL relR
+    (fun cut cr a b _ env uL uR member reads _ _ => rvSumPreserve cut cr a b env uL uR sL.trace member reads)
+    ctx repL repR rfl rfl pre memory (Rel.run_gen relL) (Rel.run_gen relR)
   exact result.2.2.2.1 10 (by decide)
 
 
