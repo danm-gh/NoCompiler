@@ -599,8 +599,8 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
 
 /// Thin Lean-checker driver for Thumb-2 (`Armv7em.Fn.check` / `Fn.check_sound`).
 ///
-/// Accepts a `.lean` file declaring one or more `def <id> : Fn` values (optionally bound to an
-/// ELF32 `EM_ARM` `--image`) and runs the Lean checker directly—no per-ISA Rust typed checker.
+/// Runs the Lean checker on hand-supplied or assembly-generated `Fn` records,
+/// optionally bound to an ELF32 `EM_ARM` image.
 pub(crate) fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs) -> ExitCode {
     use crate::lean_runtime::{self, Limits, Mode};
     use std::fmt::Write as _;

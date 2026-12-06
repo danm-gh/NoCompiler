@@ -1,6 +1,6 @@
 //! Lower the acyclic Thumb leaf profile and check it with the shared point walker.
 
-use super::parse::{AddrMode, Func, Instr};
+use super::parse::{AddrMode, Cond, Func, Instr};
 use crate::cfg::{Step, check_points};
 use crate::diagnostic::{CheckError, Rule};
 use crate::formula::Formula;
@@ -21,7 +21,14 @@ const LR: u8 = 14;
 const PC: u8 = 15;
 const KEPT: [u8; 10] = [LR, 4, 5, 6, 7, 8, 9, 10, 11, SP];
 
-pub(super) type Ty = Point<BTreeMap<u8, Lin>, Formula, StackSlots<i128, ()>, (), ()>;
+pub(super) type Ty = Point<BTreeMap<u8, Lin>, Formula, StackSlots<i128, ()>, (), Option<Compare>>;
+
+/// The operands of the last comparison, at their 32-bit width.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Compare {
+    pub(super) left: Lin,
+    pub(super) right: Lin,
+}
 
 pub(super) struct Record {
     pub(super) kept: Vec<(u8, Var)>,
@@ -41,6 +48,48 @@ fn entails(state: &Ty, base: &[Formula], goal: &Formula) -> bool {
 
 fn equivalent(state: &Ty, base: &[Formula], a: &Lin, b: &Lin) -> bool {
     equal_modulo(a, b, WORD, |goal| entails(state, base, goal))
+}
+
+fn in_word(state: &Ty, base: &[Formula], value: &Lin) -> bool {
+    Formula::unsigned_bounds(value, WORD)
+        .is_some_and(|bounds| bounds.iter().all(|goal| entails(state, base, goal)))
+}
+
+fn condition(state: &Ty, base: &[Formula], cond: Cond) -> Option<(Formula, Formula)> {
+    let cmp = state.extra.as_ref()?;
+    let (a, b) = (&cmp.left, &cmp.right);
+    let bounded = in_word(state, base, a) && in_word(state, base, b);
+    match cond {
+        Cond::Eq | Cond::Ne => {
+            let equal = if bounded { Formula::eq(a, b)? } else { congruence(a, b)? };
+            Some(crate::transfer::branch_guards(equal, cond == Cond::Eq))
+        }
+        Cond::Cs | Cond::Cc if bounded => Some(if cond == Cond::Cs {
+            (Formula::le(b, a)?, Formula::lt(a, b)?)
+        } else {
+            (Formula::lt(a, b)?, Formula::le(b, a)?)
+        }),
+        Cond::Hi | Cond::Ls if bounded => Some(if cond == Cond::Hi {
+            (Formula::lt(b, a)?, Formula::le(a, b)?)
+        } else {
+            (Formula::le(a, b)?, Formula::lt(b, a)?)
+        }),
+        _ => None,
+    }
+}
+
+fn conditional_edges(
+    state: &Ty, target: usize, fallthrough: usize, guards: Option<(Formula, Formula)>,
+) -> Step<Ty, Ty> {
+    let (yes, no) = guards.map_or((None, None), |(yes, no)| (Some(yes), Some(no)));
+    Step::Edges(crate::transfer::branch(
+        state, [(target, yes), (fallthrough, no)], &[],
+        |point, facts| {
+            let mut point = point.clone();
+            point.facts.splice(0..0, facts);
+            Some(point)
+        },
+    ))
 }
 
 fn memory_address(state: &Ty, mode: &AddrMode) -> Option<Lin> {
@@ -175,6 +224,7 @@ pub(super) fn function(func: &Func, sig: &Sig, names: &mut Names) -> Result<Reco
                         ),
                         facts,
                         slots: StackSlots { wide, narrow: () },
+                        extra: crate::point::agreed(&first.extra, peers.iter().map(|p| &p.extra)).flatten(),
                         ..Default::default()
                     })
                 }
@@ -193,25 +243,32 @@ pub(super) fn function(func: &Func, sig: &Sig, names: &mut Names) -> Result<Reco
                 Instr::Cbz { nz, rn, target } => {
                     let target = target_index(target)?;
                     let guards = state.regs.get(rn).map(|value| {
-                        let bounded = Formula::unsigned_bounds(value, WORD)
-                            .is_some_and(|bounds| bounds.iter().all(|goal| entails(&state, &base, goal)));
+                        let bounded = in_word(&state, &base, value);
                         let zero = if bounded { Formula::Eq(value.clone()) } else {
                             Formula::Dvd(WORD, value.clone())
                         };
                         crate::transfer::branch_guards(zero, !nz)
                     });
-                    let (yes, no) = guards.map_or((None, None), |(yes, no)| (Some(yes), Some(no)));
-                    let edges = crate::transfer::branch(
-                        &state, [(target, yes), (index + 1, no)], &[],
-                        |point, facts| {
-                            let mut point = point.clone();
-                            point.facts.splice(0..0, facts);
-                            Some(point)
-                        },
-                    );
-                    return Ok(Step::Edges(edges));
+                    return Ok(conditional_edges(&state, target, index + 1, guards));
                 }
-                Instr::Nop => {}
+                Instr::BCond { cond, target } => return Ok(conditional_edges(
+                    &state, target_index(target)?, index + 1, condition(&state, &base, *cond),
+                )),
+                Instr::Movt { rd, imm } if *rd < SP || *rd == LR => {
+                    let old = state.regs.get(rd).and_then(Lin::as_const).ok_or_else(|| {
+                        error(Rule::Profile, p.line, "movt requires a constant prior register value")
+                    })?;
+                    state.regs.insert(*rd, crate::transfer::replace_halfword(old, *imm, 16, true));
+                }
+                Instr::CmpImm { rn, imm } => {
+                    state.extra = state.regs.get(rn).map(|left| Compare {
+                        left: left.clone(), right: Lin::konst((*imm as i128).rem_euclid(WORD)),
+                    });
+                }
+                Instr::CmpReg { rn, rm } => {
+                    state.extra = state.regs.get(rn).zip(state.regs.get(rm))
+                        .map(|(left, right)| Compare { left: left.clone(), right: right.clone() });
+                }
                 Instr::Load { rt, width, align, signed, mode } => {
                     let address = memory_address(&state, mode).ok_or_else(|| {
                         error(Rule::Profile, p.line, "unsupported or unknown Thumb load address")
@@ -258,6 +315,14 @@ pub(super) fn function(func: &Func, sig: &Sig, names: &mut Names) -> Result<Reco
                         .ok_or_else(|| error(Rule::Profile, p.line, "register operand has no known value"))?;
                     if dest == SP && !entails(&state, &base, &Formula::Dvd(4, result.value.clone())) {
                         return Err(error(Rule::StackShape, p.line, "stack adjustment is not aligned"));
+                    }
+                    match instr {
+                        Instr::MovImm { set_flags: true, .. } | Instr::MovReg { set_flags: true, .. }
+                        | Instr::AddImm { set_flags: true, .. } | Instr::SubImm { set_flags: true, .. }
+                        | Instr::AddReg { set_flags: true, .. } | Instr::SubReg { set_flags: true, .. } => {
+                            state.extra = None;
+                        }
+                        _ => {}
                     }
                     state.regs.insert(dest, result.value);
                 }

@@ -1,5 +1,5 @@
 use super::{check, parse};
-use crate::certificate::{lean_bindings, lean_formula, lean_sig, point_table};
+use crate::certificate::{lean_bindings, lean_formula, lean_lin, lean_sig, point_table};
 use crate::cli::CheckArgs;
 use crate::lin::Names;
 use crate::syntax::FnKind;
@@ -101,7 +101,10 @@ pub(crate) fn check_file(file: &str, source: &str, args: &CheckArgs) -> ExitCode
                 let registers = lean_bindings(&point.regs);
                 let facts = point.facts.iter().map(lean_formula).collect::<Vec<_>>().join(", ");
                 let slots = lean_bindings(&point.slots.wide);
-                format!("{{ regs := {registers}, facts := [{facts}], slots4 := {slots} }}")
+                let flags = point.extra.as_ref().map_or_else(|| "none".into(), |cmp| {
+                    format!("some {{ sub := true, a := {}, b := {} }}", lean_lin(&cmp.left), lean_lin(&cmp.right))
+                });
+                format!("{{ regs := {registers}, facts := [{facts}], slots4 := {slots}, flags := {flags} }}")
             });
             let kept = record.kept.iter().map(|(r, v)| format!("({r}, {})", v.0)).collect::<Vec<_>>();
             let _ = writeln!(out,

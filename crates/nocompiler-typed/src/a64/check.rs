@@ -1362,14 +1362,8 @@ impl Ck<'_> {
         match *op {
             ValOp::Const(v) => Some((vec![], Lin::konst(v as i128))),
             ValOp::Movk { imm, hw, w32 } => {
-                let c = self.read(s, rd)?.as_const()?;
-                let old = c.rem_euclid(1i128 << 64) as u64;
-                let old = if w32 { old & 0xffff_ffff } else { old };
-                let sh = (imm as u64).checked_shl(hw).unwrap_or(0);
-                let clear = !(0xffffu64.checked_shl(hw).unwrap_or(0));
-                let r = (old & clear) | sh;
-                let r = if w32 { r & 0xffff_ffff } else { r };
-                Some((vec![], Lin::konst(r as i128)))
+                let old = self.read(s, rd)?.as_const()?;
+                Some((vec![], crate::transfer::replace_halfword(old, imm, hw, w32)))
             }
             ValOp::Bitfield {
                 rn,
@@ -2244,11 +2238,7 @@ fn join(tys: &[Ty], names: &mut Names) -> Ty {
         |r| names.fresh(Target::Aarch64.reg_name(Reg(r))),
     );
     let (facts, slots) = first.join_facts_and_slots(&tys[1..], |fact| fact);
-    let flags = if tys[1..].iter().all(|t| t.extra.flags == first.extra.flags) {
-        first.extra.flags.clone()
-    } else {
-        None
-    };
+    let flags = crate::point::agreed(&first.extra.flags, tys[1..].iter().map(|t| &t.extra.flags)).flatten();
     let slots4 = intersect_slots(
         &first.slots.narrow,
         tys[1..].iter().map(|t| &t.slots.narrow),

@@ -522,3 +522,11 @@ pub(crate) fn prove_loan_separation(
     let goal = loans_apart((left_base, left_len), (right_base, right_len))?;
     Some(prove(&goal))
 }
+
+/// Replace a halfword in a constant 32- or 64-bit register value.
+pub(crate) fn replace_halfword(value: i128, halfword: u16, shift: u32, word32: bool) -> Lin {
+    let mask = 0xffffu64.checked_shl(shift).unwrap_or(0);
+    let bits = u64::from(halfword).checked_shl(shift).unwrap_or(0);
+    let value = ((value as u64) & !mask) | bits;
+    Lin::konst(if word32 { value as u32 as i128 } else { value as i128 })
+}

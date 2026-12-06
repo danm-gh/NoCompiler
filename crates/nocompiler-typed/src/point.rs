@@ -317,6 +317,14 @@ fn solve_binding(
     Some(result)
 }
 
+/// Keep a component only when every incoming edge agrees.
+pub(crate) fn agreed<'a, T: 'a + Clone + PartialEq>(
+    first: &T,
+    incoming: impl IntoIterator<Item = &'a T>,
+) -> Option<T> {
+    incoming.into_iter().all(|value| value == first).then(|| first.clone())
+}
+
 pub(crate) fn join_sparse_registers<'a, R: Copy + Ord + 'a>(
     first: &BTreeMap<R, Lin>,
     incoming: impl Iterator<Item = &'a BTreeMap<R, Lin>> + Clone,
