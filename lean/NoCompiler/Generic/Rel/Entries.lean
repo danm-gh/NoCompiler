@@ -75,6 +75,43 @@ def checkRelated (I : Isa Img DomT) (dec : Path → Tm → Option Bool) (keep : 
     (X : Cert) (shared : List Nat) : Bool :=
   checkWithFrom I dec keep cL DL cR DR X (entrySide eL) (relatedRightEntry X shared eR)
 
+/-- Related entries with a checked extension of the facts available at each segment end. -/
+def checkRelatedUsing (I : Isa Img DomT) (dec : Path → Tm → Option Bool)
+    (extend : Side → Side → Path → Path) (keep : List Reg)
+    (cL : Img) (DL : DomT) (eL : Word) (cR : Img) (DR : DomT) (eR : Word)
+    (X : Cert) (shared : List Nat) : Bool :=
+  checkWithUsing I dec extend keep cL DL cR DR X (entrySide eL) (relatedRightEntry X shared eR)
+
+theorem checkRelatedUsing_sound {I : Isa Img DomT} {dec : Path → Tm → Option Bool}
+    {Inv : Env → Prop} {extend : Side → Side → Path → Path}
+    {keep : List Reg} {cL cR : Img} {DL DR : DomT} {eL eR : Word}
+    {X : Cert} {shared : List Nat} {s t l r : M.S}
+    (hI : Sym M I) (hdec : DecSound dec)
+    (hc : checkRelatedUsing I dec extend keep cL DL eL cR DR eR X shared = true)
+    (extendSound : ∀ ρ a b path, Inv ρ → path.Holds ρ → (extend a b path).Holds ρ)
+    (preserve : ∀ (C : Cut) cr a b path (ρ : Env) (uL uR : M.S),
+      C ∈ X.cuts → Inv ρ → path.Holds ρ → checkCut I dec C cr a b path = true →
+      Inv (startEnv (M := M) (ρ.cutUsing (pin C cr a b) (C.memories a b)) uL uR))
+    (hpc : M.pc s = eL) (hlive : M.live s) (hinit : M.xinit s)
+    (hr : RelatedEntry X shared eR s t)
+    (hretL : ¬ M.inDom DL (M.retPc (M.reg s I.ra)))
+    (hretR : ¬ M.inDom DR (M.retPc (M.reg s I.ra)))
+    (hretOk : M.retOk (M.reg s I.ra))
+    (pre : ∀ fact ∈ X.pre, fact.B (relatedEnv X s t) = true)
+    (initial : Inv (relatedEnv X s t))
+    (runL : Core.Run (M.step cL) (M.inD DL) s l)
+    (runR : Core.Run (M.step cR) (M.inD DR) t r) :
+    FinalFrom keep I X.outs X.zone s l r (M.mem t) := by
+  have regs (n : Nat) (hn : n < 32) : (relatedEnv X s t).w n = M.reg s n := by
+    simp [relatedEnv, startEnv, splitEnv, Gen.regN, hn]
+  have hra := regs I.ra hI.ra_lt
+  have hctx : Ctx I (relatedEnv X s t) s DL DR X.entryMemR (M.mem t) :=
+    ⟨hra ▸ hretL, hra ▸ hretR, hra ▸ hretOk, regs, rfl,
+     fun _ => ⟨relatedEnv_leftMemory X s t, relatedEnv_rightMemory hr⟩⟩
+  exact checkWith_sound_using hI hdec hc extendSound preserve hctx
+    (relatedLeft_rep I.ra X s t eL hpc hlive hinit) (relatedRight_rep I.ra hr)
+    rfl rfl (factsPath_holds pre) initial runL runR
+
 theorem checkRelated_sound {I : Isa Img DomT} {dec : Path → Tm → Option Bool}
     {keep : List Reg} {cL cR : Img} {DL DR : DomT} {eL eR : Word}
     {X : Cert} {shared : List Nat} {s t l r : M.S}
@@ -88,15 +125,9 @@ theorem checkRelated_sound {I : Isa Img DomT} {dec : Path → Tm → Option Bool
     (pre : ∀ fact ∈ X.pre, fact.B (relatedEnv X s t) = true)
     (runL : Core.Run (M.step cL) (M.inD DL) s l)
     (runR : Core.Run (M.step cR) (M.inD DR) t r) :
-    FinalFrom keep I X.outs X.zone s l r (M.mem t) := by
-  have regs (n : Nat) (hn : n < 32) : (relatedEnv X s t).w n = M.reg s n := by
-    simp [relatedEnv, startEnv, splitEnv, Gen.regN, hn]
-  have hra := regs I.ra hI.ra_lt
-  have hctx : Ctx I (relatedEnv X s t) s DL DR X.entryMemR (M.mem t) :=
-    ⟨hra ▸ hretL, hra ▸ hretR, hra ▸ hretOk, regs, rfl,
-     fun _ => ⟨relatedEnv_leftMemory X s t, relatedEnv_rightMemory hr⟩⟩
-  exact checkWith_sound_fromEntries hI hdec hc hctx
-    (relatedLeft_rep I.ra X s t eL hpc hlive hinit) (relatedRight_rep I.ra hr)
-    rfl rfl (factsPath_holds pre) runL runR
+    FinalFrom keep I X.outs X.zone s l r (M.mem t) :=
+  checkRelatedUsing_sound (Inv := fun _ => True) (extend := fun _ _ path => path)
+    hI hdec hc (fun _ _ _ _ _ hp => hp) (fun _ _ _ _ _ _ _ _ _ _ _ _ => trivial)
+    hpc hlive hinit hr hretL hretR hretOk pre trivial runL runR
 
 end NoCompiler.Generic.Rel

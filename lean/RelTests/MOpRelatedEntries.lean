@@ -26,6 +26,26 @@ example : checkEntries preserve (0 :: shared) = true := by decide +kernel
 example :
     (relatedRightEntry { cert with entryMemR := 1 } shared 0x1000).mem = .mvar 1 := rfl
 
+private def resultEquality : Tm :=
+  .br .beq (.var 0) (.hv true 0)
+
+private def extendResult (_left _right : Side) (path : Path) : Path :=
+  (resultEquality, true) :: path
+
+private theorem extendResult_sound (ρ : Env) (left right : Side) (path : Path)
+    (hentry : ρ.h true 0 = ρ.w 0) (hp : path.Holds ρ) :
+    (extendResult left right path).Holds ρ := by
+  intro fact hmem
+  rcases List.mem_cons.mp hmem with rfl | hmem
+  · simp [resultEquality, Tm.B, Tm.eval, evalBr, hentry]
+  · exact hp fact hmem
+
+example :
+    checkRelatedUsing (Armv7em.Rel.isa .base) (decArithWith (refutesT cert.table cert.search))
+      extendResult Armv7em.Rel.keepRegs preserve dom 0x1000 preserve dom 0x1000 cert shared =
+      true := by decide +kernel
+
+#print axioms NoCompiler.Generic.Rel.checkRelatedUsing_sound
 #print axioms NoCompiler.Generic.Rel.checkRelated_sound
 
 end RelTests.MOpRelatedEntries
