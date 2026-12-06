@@ -254,7 +254,7 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
         return crate::a64::cli::check_file(file, &src, &args);
     }
     if target == crate::target::Target::Thumb {
-        return crate::thumb::cli::check_file(file, &src, &args);
+        return check_thumb_lean(file, &src, &args);
     }
     let natural = args.natural_loops();
     let CheckArgs {
@@ -290,9 +290,10 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
         },
     };
     if let (Some(path), Some(bytes)) = (&image_file, &image_bytes)
-        && Target::of_elf(bytes) == Some(Target::Aarch64)
+        && let Some(got) = Target::of_elf(bytes)
+        && got != Target::Riscv64
     {
-        return input_error(format!("{path}: expected riscv64, found aarch64"));
+        return input_error(format!("{path}: expected riscv64, found {}", got.as_str()));
     }
     let prog = match asm::parse(&src) {
         Ok(p) => p,
@@ -586,6 +587,294 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
         }
     }
     if rep.ok() && (!prove || proved) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+/// Thin Lean-checker driver for Thumb-2 (`Armv7em.Fn.check` / `Fn.check_sound`).
+///
+/// Accepts a `.lean` file declaring one or more `def <id> : Fn` values (optionally bound to an
+/// ELF32 `EM_ARM` `--image`) and runs the Lean checker directly—no per-ISA Rust typed checker.
+fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs) -> ExitCode {
+    use crate::lean_runtime::{self, Limits, Mode};
+    use std::fmt::Write as _;
+
+    if !file.ends_with(".lean") {
+        return input_error(format!(
+            "{file}: Thumb-2 typed checks use the Lean checker; pass a .lean file defining `Armv7em.Fn` (with --image FILE.elf)"
+        ));
+    }
+    if args.object.is_some() {
+        return input_error("--object is not supported for Thumb-2");
+    }
+    let image_bytes = match &args.image {
+        None => None,
+        Some(p) => match std::fs::read(p) {
+            Ok(b) => Some(b),
+            Err(e) => return input_error(format!("{p}: {e}")),
+        },
+    };
+    if let Some(b) = &image_bytes
+        && Target::of_elf(b) != Some(Target::Thumb)
+    {
+        return input_error(format!(
+            "{}: expected an ARM/Thumb ELF32 image",
+            args.image.as_deref().unwrap_or("")
+        ));
+    }
+    let text = match &image_bytes {
+        None => None,
+        Some(b) => match crate::object::text_halfwords(b) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                return input_error(format!("{}: {e}", args.image.as_deref().unwrap_or("")));
+            }
+        },
+    };
+
+    // Collect `def <id> : Fn` declarations in source order.
+    let mut fn_defs: Vec<(String, String)> = Vec::new();
+    for line in src.lines() {
+        let t = line.trim();
+        if let Some(rest) = t.strip_prefix("def ")
+            && let Some((lhs, rhs)) = rest.split_once(':')
+        {
+            let id = lhs.trim();
+            let ty = rhs.trim();
+            if !id.is_empty()
+                && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && (ty == "Fn"
+                    || ty.starts_with("Fn ")
+                    || ty.starts_with("Armv7em.Fn")
+                    || ty.starts_with("NoCompiler.Armv7em.Fn"))
+            {
+                let name = id.strip_prefix("fn_").unwrap_or(id).to_string();
+                fn_defs.push((name, id.to_string()));
+            }
+        }
+    }
+    if fn_defs.is_empty() {
+        return input_error(format!(
+            "{file}: no `def <id> : Fn` declaration found for the Thumb-2 Lean checker"
+        ));
+    }
+    let has_code = src.lines().any(|l| l.trim_start().starts_with("def code "));
+    if !has_code && text.is_none() {
+        return input_error(format!(
+            "{file}: pass --image FILE.elf (or define `def code : Code` in the .lean file)"
+        ));
+    }
+    let prof = if src.contains("Profile.withDsp") {
+        "Profile.withDsp"
+    } else {
+        "Profile.base"
+    };
+    let stem = std::path::Path::new(file)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("thumb");
+    let module_id: String = stem
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '_' })
+        .collect();
+    let module = format!("NoCompiler.Armv7em.Export.{module_id}");
+    let body: String = src
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("import "))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let mut base_module = String::new();
+    let _ = writeln!(base_module, "import NoCompiler.Armv7em.Sound.Main\n");
+    let _ = writeln!(base_module, "set_option maxRecDepth 200000");
+    let _ = writeln!(base_module, "set_option maxHeartbeats 0\n");
+    let _ = writeln!(base_module, "namespace {module}");
+    let _ = writeln!(base_module, "open NoCompiler NoCompiler.Armv7em\n");
+    if let Some((base, hws)) = &text
+        && !has_code
+    {
+        let hs: Vec<String> = hws.iter().map(|h| format!("0x{h:04x}#16")).collect();
+        let _ = writeln!(
+            base_module,
+            "def code : Code := ⟨0x{base:x}#32, #[{}]⟩\n",
+            hs.join(", ")
+        );
+    }
+    let _ = writeln!(base_module, "{body}\n");
+
+    let dir = args
+        .lean_dir
+        .clone()
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(crate::prove::default_lean_dir);
+
+    // Stage 1: evaluate `Fn.check` in Lean for every declared `Fn`.
+    let mut eval_module = base_module.clone();
+    let _ = writeln!(eval_module, "#eval show IO Unit from do");
+    for (name, id) in &fn_defs {
+        let _ = writeln!(
+            eval_module,
+            "  IO.println s!\"THUMB_CHK {name} {{{id}.check {prof} code}}\""
+        );
+    }
+    let _ = writeln!(eval_module, "end {module}");
+    let ws = match lean_runtime::workspace("thumb-safe-", None) {
+        Ok(w) => w,
+        Err(e) => return input_error(format!("workspace: {e}")),
+    };
+    let eval_file = ws.path().join("Check.lean");
+    if let Err(e) = std::fs::write(&eval_file, &eval_module) {
+        return input_error(format!("{}: {e}", eval_file.display()));
+    }
+    let run = lean_runtime::run(
+        &dir,
+        &eval_file,
+        Mode::Env,
+        Limits {
+            wall_secs: Some(600),
+            memory: Some("4G"),
+            ..Limits::default()
+        },
+    );
+    let mut verdicts = std::collections::BTreeMap::new();
+    for line in run.out.lines() {
+        if let Some(rest) = line.strip_prefix("THUMB_CHK ")
+            && let Some((name, val)) = rest.split_once(' ')
+        {
+            verdicts.insert(name.to_string(), val.trim() == "true");
+        }
+    }
+    if verdicts.len() != fn_defs.len() {
+        let msg = run
+            .out
+            .lines()
+            .find(|l| l.contains("error:"))
+            .unwrap_or("Lean check failed");
+        return input_error(format!("{file}: {msg}"));
+    }
+
+    let mut all_accepted = true;
+    for (name, _) in &fn_defs {
+        let ok = verdicts.get(name).copied().unwrap_or(false);
+        if ok {
+            println!("{name}: checked (lean)");
+        } else {
+            all_accepted = false;
+            println!("{name}: REJECTED {file}: [lean] Armv7em.Fn.check returned false");
+        }
+    }
+
+    let mut proved = std::collections::BTreeMap::new();
+    let mut proof_errors = Vec::new();
+    let blocked = if !args.prove {
+        None
+    } else if !all_accepted {
+        Some("proof requires all functions to be accepted".to_string())
+    } else {
+        None
+    };
+    if let Some(out) = &args.export_lean {
+        let mut proof_module = base_module;
+        if args.prove && blocked.is_none() {
+            for (name, id) in &fn_defs {
+                let tid = crate::export::lean_ident(name)
+                    .trim_matches(['«', '»'])
+                    .to_string();
+                let _ = writeln!(
+                    proof_module,
+                    "theorem chk_{tid} : {id}.check {prof} code = true := by decide +kernel\n\n\
+                     theorem meets_{tid} (T : TokEnv32) :\n    \
+                       Meets {prof} code [({id}.entry, {id}.byteSize)] {id}.entry T {id}.sig :=\n  \
+                       Fn.check_sound {id} code T chk_{tid}\n"
+                );
+            }
+        }
+        let _ = writeln!(proof_module, "end {module}");
+        if let Err(e) = std::fs::write(out, &proof_module) {
+            return input_error(format!("{out}: {e}"));
+        }
+        if args.prove && blocked.is_none() {
+            for (name, _) in &fn_defs {
+                let tid = crate::export::lean_ident(name)
+                    .trim_matches(['«', '»'])
+                    .to_string();
+                let thm = format!("{module}.meets_{tid}");
+                match crate::prove::run_lean(&dir, &proof_module, &thm) {
+                    Ok(ax) if crate::prove::standard(&ax) => {
+                        println!("prove: {thm} (axioms: {})", ax.join(", "));
+                        proved.insert(
+                            name.clone(),
+                            serde_json::json!({
+                                "lean_module": out,
+                                "theorem": thm,
+                                "axioms": ax,
+                                "kind": crate::ledger::ProofKind::Total.as_str(),
+                            }),
+                        );
+                    }
+                    Ok(ax) => {
+                        println!("prove: not proved: nonstandard axioms {}", ax.join(", "));
+                        proof_errors.push(format!("nonstandard axioms {}", ax.join(", ")));
+                    }
+                    Err(e) => {
+                        println!("prove: not proved: {e}");
+                        proof_errors.push(e);
+                    }
+                }
+            }
+        }
+    }
+
+    let proof_attempt = args.prove.then(|| {
+        use serde_json::json;
+        if let Some(reason) = &blocked {
+            json!({"status": "blocked", "reason": reason})
+        } else if !proof_errors.is_empty() {
+            json!({"status": "failed", "reason": proof_errors.join("\n")})
+        } else {
+            json!({"status": "proved", "reason": null})
+        }
+    });
+    let prove_ok = !args.prove || (blocked.is_none() && proof_errors.is_empty());
+    if let Some(out) = &args.ledger {
+        let funcs: Vec<serde_json::Value> = fn_defs
+            .iter()
+            .map(|(name, _)| {
+                let ok = verdicts.get(name).copied().unwrap_or(false);
+                let status = if !ok {
+                    "rejected"
+                } else if proved.contains_key(name) {
+                    "proved"
+                } else {
+                    "checked"
+                };
+                serde_json::json!({
+                    "name": name,
+                    "status": status,
+                    "evidence": proved.get(name),
+                    "error": if ok { serde_json::Value::Null } else {
+                        serde_json::json!({"rule": "lean", "line": 0, "msg": "Armv7em.Fn.check returned false"})
+                    },
+                })
+            })
+            .collect();
+        let j = finish_ledger(
+            serde_json::json!({
+                "file": file,
+                "functions": funcs,
+                "global_errors": [],
+            }),
+            Target::Thumb,
+            all_accepted,
+            proof_attempt,
+        );
+        if let Err(e) = std::fs::write(out, serde_json::to_string_pretty(&j).unwrap()) {
+            return input_error(format!("{out}: {e}"));
+        }
+    }
+    if all_accepted && prove_ok {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)

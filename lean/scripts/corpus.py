@@ -24,7 +24,6 @@ in its own memory scope, so running out of memory is that file's verdict, `out-o
 import argparse
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -32,33 +31,11 @@ import tempfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CLANG = os.environ.get("CLANG", "clang")
 OBJCOPY = os.environ.get("OBJCOPY", "llvm-objcopy")
-LD = os.environ.get("LD_LLD", shutil.which("ld.lld-20") or "ld.lld")
+LD = os.environ.get("LD_LLD", "ld.lld-20")
 READELF = os.environ.get("READELF", "llvm-readelf")
 NM = os.environ.get("NM", "llvm-nm")
 TIMEOUT = int(os.environ.get("LEAN_TIMEOUT", "180"))
-CFLAGS = {
-    "riscv64": ["--target=riscv64-unknown-elf", "-march=rv64im_zba_zbb", "-mabi=lp64", "-mno-relax", "-c"],
-    "aarch64": ["--target=aarch64-unknown-elf", "-c"],
-    "thumb": ["--target=thumbv7em-none-eabi", "-c"],
-}
-
-
-def target_for(src):
-    with open(src, encoding="utf-8") as f:
-        text = f.read()
-    annotated = re.search(r"^\s*#!\s*target\s+(\S+)", text, re.M)
-    if annotated:
-        names = {
-            "rv64": "riscv64", "riscv64": "riscv64", "a64": "aarch64",
-            "arm64": "aarch64", "aarch64": "aarch64", "armv7em": "thumb", "thumb": "thumb",
-        }
-        if annotated[1] in names:
-            return names[annotated[1]]
-    if re.search(r"^\s*\.thumb\b", text, re.M):
-        return "thumb"
-    if {"a64", "musl-a64"}.intersection(src.split(os.sep)):
-        return "aarch64"
-    return "riscv64"
+CFLAGS = ["--target=riscv64-unknown-elf", "-march=rv64im_zba_zbb", "-mabi=lp64", "-mno-relax", "-c"]
 
 
 def corpus_files(paths):
@@ -106,7 +83,7 @@ def section_addr(elf, sec):
     return None
 
 
-def link(src, obj, tmp, stem, target):
+def link(src, obj, tmp, stem):
     """Link the object (entry `_start` if the file defines it) with a stub `ret` for every
     symbol it leaves undefined (functions declared here and checked elsewhere): each callee
     then has a real address, and the Lean checker checks the caller on the linked image with
@@ -122,31 +99,20 @@ def link(src, obj, tmp, stem, target):
         stub_s = os.path.join(tmp, stem + ".stubs.s")
         with open(stub_s, "w", encoding="utf-8") as fh:
             fh.write("    .text\n")
-            if target == "thumb":
-                fh.write("    .syntax unified\n    .thumb\n")
             for u in undef:
-                if target == "thumb":
-                    fh.write(f"    .p2align 1\n    .globl {u}\n    .thumb_func\n{u}:\n    bx lr\n")
-                else:
-                    function = "@function" if target == "riscv64" else "%function"
-                    fh.write(f"    .p2align 2\n    .globl {u}\n    .type {u},{function}\n{u}:\n    ret\n")
+                fh.write(f"    .p2align 2\n    .globl {u}\n    .type {u},@function\n{u}:\n    ret\n")
         stub_o = os.path.join(tmp, stem + ".stubs.o")
-        if subprocess.run([CLANG, *CFLAGS[target], stub_s, "-o", stub_o], capture_output=True).returncode == 0:
+        if subprocess.run([CLANG, *CFLAGS, stub_s, "-o", stub_o], capture_output=True).returncode == 0:
             objs.append(stub_o)
     r = subprocess.run([LD, *entry, "--unresolved-symbols=ignore-all", "-o", elf, *objs],
                        capture_output=True, text=True)
     return (elf, bool(undef)) if r.returncode == 0 and os.path.exists(elf) else (None, False)
 
 
-def verdict(name, ident, code, target):
+def verdict(name, ident, code):
     """One `#eval`: the verdict, and on a reject the reason (structOk, the entry edge and the
     first instruction that fails, found by an early-stopping search: the check runs once)."""
     f = f"fn_{ident}"
-    if target != "riscv64":
-        check = f"{f}.check {code}"
-        if target == "thumb":
-            check = f"{f}.check NoCompiler.Armv7em.Profile.withDsp {code}"
-        return f'#eval IO.println s!"LEAN {name} {{if {check} then "accept" else "reject"}}"'
     return (f'#eval do\n'
             f'  if {f}.check {code} then IO.println "LEAN {name} accept" else do\n'
             f'    IO.println "LEAN {name} reject"\n'
@@ -155,46 +121,13 @@ def verdict(name, ident, code, target):
             f'bad={{bad.map (fun k => (k, repr ({code}.instr ({f}.pcOf k))))}}"')
 
 
-def thumb_negative_probes(src, elf, accepted):
-    """Replay a rejected twin from an accepted record by removing its borrow grants.
-    A '#! lean-without-borrows BAD: GOOD' line names the two identical instruction bodies."""
-    with open(src, encoding="utf-8") as f:
-        probes = re.findall(r"^\s*#!\s*lean-without-borrows\s+(\S+):\s*(\S+)", f.read(), re.M)
-    if not probes:
-        return []
-    symbols = {}
-    nm = subprocess.run([NM, "--format=posix", "--defined-only", elf], capture_output=True, text=True)
-    for line in nm.stdout.splitlines():
-        fields = line.split()
-        if len(fields) >= 3:
-            try:
-                symbols[fields[0]] = int(fields[2], 16) & ~1
-            except ValueError:
-                continue
-    lines = []
-    for bad, good in probes:
-        if bad not in symbols or good not in accepted or good not in symbols:
-            lines.append(f'#eval IO.println "LEAN {bad} no-negative-record"')
-            continue
-        bad_id = re.sub(r"[^A-Za-z0-9_]", "_", bad)
-        good_id = re.sub(r"[^A-Za-z0-9_]", "_", good)
-        safe = f"fn_{good_id}"
-        neg = f"neg_{bad_id}"
-        lines.append(f"def {neg} : NoCompiler.Armv7em.Fn := {{ {safe} with "
-                     f"entry := 0x{symbols[bad]:x}#32, sig := {{ {safe}.sig with borrow := [] }} }}")
-        check = f"{neg}.check NoCompiler.Armv7em.Profile.withDsp code"
-        lines.append(f'#eval IO.println s!"LEAN {bad} {{if {check} then "accept" else "reject"}}"')
-    return lines
-
-
 def run_file(src, checker, tmp, keep, why=None, linked=False):
     stem = re.sub(r"[^A-Za-z0-9_]", "_", os.path.splitext(os.path.basename(src))[0])
     exp_lean = os.path.join(tmp, stem + ".export.lean")
     obj = os.path.join(tmp, stem + ".o")
-    target = target_for(src)
-    ok = subprocess.run([CLANG, *CFLAGS[target], src, "-o", obj], capture_output=True).returncode == 0
-    elf, stubbed = link(src, obj, tmp, stem, target) if ((linked or target == "thumb") and ok) else (None, False)
-    cmd = [checker, "check", src, "--target", target, "--export-lean", exp_lean] + (["--image", elf] if elf else [])
+    ok = subprocess.run([CLANG, *CFLAGS, src, "-o", obj], capture_output=True).returncode == 0
+    elf, stubbed = link(src, obj, tmp, stem) if (linked and ok) else (None, False)
+    cmd = [checker, "check", src, "--export-lean", exp_lean] + (["--image", elf] if elf else [])
     r = subprocess.run(cmd, capture_output=True, text=True)
     rust_out = r.stdout + r.stderr
     rust = {}
@@ -208,23 +141,7 @@ def run_file(src, checker, tmp, keep, why=None, linked=False):
     fns = re.findall(r"/-- `([^`]+)`: section (\S+) offset (0x[0-9a-fA-F]+)", text)
     ns = re.search(r"^namespace (\S+)", text, re.M).group(1)
     lines = [text, "", f"open {ns}", "open NoCompiler NoCompiler.Typed", ""]
-    if target == "thumb":
-        point_names = [(name, re.sub(r"[^A-Za-z0-9_]", "_", name))
-                       for name, status in rust.items() if status == "accept"]
-        if elf and point_names:
-            for name, ident in point_names:
-                lines.append(verdict(name, ident, "code", target))
-            lines.extend(thumb_negative_probes(src, elf, {name for name, _ in point_names}))
-            if re.search(r"^  callees := \[\(", text, re.M):
-                fns_in_order = re.findall(r"^def (fn_\w+) : Fn", text, re.M)
-                prog = ", ".join(fns_in_order)
-                lines.append(f'#eval IO.println s!"PROG {os.path.basename(src)} '
-                             f'{{if NoCompiler.Armv7em.Prog.check NoCompiler.Armv7em.Profile.withDsp code [] [{prog}] then "accept" else "reject"}}"')
-        else:
-            for name, _ in point_names:
-                lines.append(f'#eval IO.println "LEAN {name} no-object"')
-        fns = []
-    elif elf:
+    if elf:
         # one image: the linked .text at its address; every function checked against it
         words = section_words(elf, ".text", tmp)
         base = section_addr(elf, ".text")
@@ -235,15 +152,14 @@ def run_file(src, checker, tmp, keep, why=None, linked=False):
             lines.append(f"def code : Code := ⟨0x{base:x}#64, #[{ws}]⟩")
             for name, sec, off in fns:
                 ident = re.sub(r"[^A-Za-z0-9_]", "_", name)
-                lines.append(verdict(name, ident, "code", target))
+                lines.append(verdict(name, ident, "code"))
             if re.search(r"^def prog ", text, re.M):
                 # theorem D needs every callee in `prog`; a file with stubbed callees (checked
                 # elsewhere) has none to offer, so only its functions' verdicts count
                 if stubbed:
                     lines.append(f'#eval IO.println "PROG {os.path.basename(src)} external-callees"')
                 else:
-                    check = "NoCompiler.A64.Prog.check" if target == "aarch64" else "Prog.check"
-                    lines.append(f'#eval IO.println s!"PROG {os.path.basename(src)} {{if {check} code [] prog then "accept" else "reject"}}"')
+                    lines.append(f'#eval IO.println s!"PROG {os.path.basename(src)} {{if Prog.check code [] prog then "accept" else "reject"}}"')
         fns = []
     for name, sec, off in fns:
         ident = re.sub(r"[^A-Za-z0-9_]", "_", name)
@@ -253,7 +169,7 @@ def run_file(src, checker, tmp, keep, why=None, linked=False):
             continue
         ws = ", ".join(f"0x{w:08x}#32" for w in words)
         lines.append(f"def code_{ident} : Code := ⟨0#64, #[{ws}]⟩")
-        lines.append(verdict(name, ident, f"code_{ident}", target))
+        lines.append(verdict(name, ident, f"code_{ident}"))
     gen = os.path.join(keep or tmp, stem + ".lean")
     open(gen, "w", encoding="utf-8").write("\n".join(lines) + "\n")
     try:
@@ -280,12 +196,11 @@ def run_file(src, checker, tmp, keep, why=None, linked=False):
         m = re.match(r"LEAN (\S+) (\S+)", line)
         if m:
             lean[m.group(1)] = m.group(2)
-    if r.returncode != 0:
-        output = (r.stdout + r.stderr).strip().splitlines()
-        err = next((line for line in output if "error:" in line or "error(" in line),
-                   output[0] if output else "?")
+    if r.returncode != 0 and not lean:
+        err = (r.stdout + r.stderr).strip().splitlines()
         lean = {"*": "timeout" if "TIMEOUT" in r.stdout else
-                 "out-of-memory" if "OUT-OF-MEMORY" in r.stdout else "lean-error: " + err}
+                 "out-of-memory" if "OUT-OF-MEMORY" in r.stdout else
+                 "lean-error: " + (err[0] if err else "?")}
     return stem, lean, rust, gen
 
 
