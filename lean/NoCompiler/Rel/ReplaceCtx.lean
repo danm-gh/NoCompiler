@@ -641,10 +641,12 @@ theorem inX_iff {V : L.R → Bool} {F : FlagBit → Bool} {l r : L.State}
     system calls, which the covered code does not contain. With `RowsOk`, the two programs' runs
     are a `RelSim` for `Inv`: the shared pcs are matched instruction by instruction, region
     entries by `hreg`. -/
-theorem relSimOn {stepL stepR : L.State → L.State → Prop}
+theorem relSimOn {stepL stepR : L.State → L.State → Prop} {hand : BitVec w → Bool}
     (hok : RowsOk C codeL codeR regs) (hregs : ∀ r, r ∈ regs)
-    (hsL : ∀ s t, C.cov (pcOf L s) = true → inX C.domL live s → (stepL s t ↔ step L codeL P s t))
-    (hsR : ∀ s t, C.cov (pcOf L s) = true → inX C.domR live s → (stepR s t ↔ step L codeR P s t))
+    (hsL : ∀ s t, C.cov (pcOf L s) = true → inX C.domL live s → hand (pcOf L s) = false →
+      (stepL s t ↔ step L codeL P s t))
+    (hsR : ∀ s t, C.cov (pcOf L s) = true → inX C.domR live s → hand (pcOf L s) = false →
+      (stepR s t ↔ step L codeR P s t))
     (hmiss : ∀ l i ops, G l → C.cov (pcOf L l) = true → inX C.domL live l →
       codeL (pcOf L l) = some i → L.lower i = some ops →
       ∀ e ∈ (MOp.run L.I ops (L.view l)).2, MissesRd Z e)
@@ -659,6 +661,9 @@ theorem relSimOn {stepL stepR : L.State → L.State → Prop}
       inX C.domL live l → ∃ DL DR : L.State → Prop, DL l ∧ (∀ u, DL u → inX C.domL live u) ∧
         (∀ u, DR u → inX C.domR live u) ∧
         ∀ l', Run stepL DL l l' → ∃ r', Run stepR DR r r' ∧ Inv C live G Z l' r')
+    (hsys : ∀ l r l', Inv C live G Z l r → C.cov (pcOf L l) = true → hand (pcOf L l) = true →
+      inX C.domL live l → stepL l l' → ∃ r', stepR r r' ∧ ¬ stepR r r ∧
+        MAgree (C.agr (pcOf L l')).1 (C.agr (pcOf L l')).2 Z (L.view l') (L.view r') ∧ Pt C live l')
     (har : ∀ x vs f a, C.ar x ≤ (L.I.opSem x vs f a).1.length := by intros; exact Nat.zero_le _) :
     RelSim stepL stepR (inX C.domL live) (inX C.domR live) (Inv C live G Z) (Inv C live G Z) where
   dom := fun l r ⟨_, ag, pt⟩ => by
@@ -673,9 +678,20 @@ theorem relSimOn {stepL stepR : L.State → L.State → Prop}
     obtain ⟨ok, kv⟩ := pt hin.2
     cases hp : C.cov (pcOf L l)
     case true =>
+      have hinR : inX C.domR live r := (inX_iff C ag ok).mp hin
+      cases hh : hand (pcOf L l)
+      case true =>
+        -- a handoff to the environment (a system call): `hsys`
+        refine ⟨(· = l), fun u => u = r ∧ ¬ stepR r r, rfl, fun u e => e ▸ hin,
+          fun u ⟨e, _⟩ => e ▸ hinR, fun l' run => ?_⟩
+        have hs := (Core.Run.single run).1
+        obtain ⟨r', hst, hself, ag', pt'⟩ := hsys l r l' ⟨g, ag, pt⟩ hp hh hin hs
+        refine ⟨r', .step ⟨rfl, hself⟩ hst (.done ?_), hG l l' g hp hin hs, ag', pt'⟩
+        rintro ⟨e, _⟩
+        subst e
+        exact hself hst
       -- a shared instruction: one step on each side
       have row := hok _ hp
-      have hinR : inX C.domR live r := (inX_iff C ag ok).mp hin
       have kv' := kv
       generalize hpp : pcOf L l = p at row hp ag ok kv'
       have hpr : pcOf L r = p := by rw [← hpp]; exact ag.pc.symm
@@ -696,7 +712,7 @@ theorem relSimOn {stepL stepR : L.State → L.State → Prop}
               KHolds (kvList (some p) (C.kv p) ops).2 (L.view l') ∧
               (MOp.run L.I ops (L.view l)).1 = .ok (L.view l') := by
             intro l' hs
-            have hs' := (hsL l l' (hpp ▸ hp) hin).mp hs
+            have hs' := (hsL l l' (hpp ▸ hp) hin (hpp ▸ hh)).mp hs
             refine ⟨hs', ?_⟩
             obtain ⟨i', hci', hok', he⟩ := hs'
             rw [hpp, hci] at hci'
@@ -733,10 +749,11 @@ theorem relSimOn {stepL stepR : L.State → L.State → Prop}
             have hs := (Core.Run.single run).1
             obtain ⟨_, t', hst, ag', hk, hrun⟩ := key l' hs
             have hcovR : C.cov (pcOf L r) = true := by rw [hpr]; exact hp
-            have hsR' := (hsR r t' hcovR hinR).mpr hst
+            have hhR : hand (pcOf L r) = false := by rw [hpr, ← hpp]; exact hh
+            have hsR' := (hsR r t' hcovR hinR hhR).mpr hst
             refine ⟨t', ?_, post l' hs t' hst ag' hk hrun⟩
             by_cases hself : stepR r r
-            · have : t' = r := step_det hst ((hsR r r hcovR hinR).mp hself)
+            · have : t' = r := step_det hst ((hsR r r hcovR hinR hhR).mp hself)
               subst this
               exact .done (fun h => h.2 hself)
             · refine .step ⟨rfl, hself⟩ hsR' (.done ?_)
@@ -806,9 +823,11 @@ theorem relSim (hok : RowsOk C codeL codeR regs) (hregs : ∀ r, r ∈ regs)
     (har : ∀ x vs f a, C.ar x ≤ (L.I.opSem x vs f a).1.length := by intros; exact Nat.zero_le _) :
     RelSim (step L codeL P) (step L codeR P) (inX C.domL live) (inX C.domR live)
       (Inv C live G Z) (Inv C live G Z) :=
-  relSimOn C hok hregs (fun _ _ _ _ => Iff.rfl) (fun _ _ _ _ => Iff.rfl)
+  relSimOn C (hand := fun _ => false) hok hregs (fun _ _ _ _ _ => Iff.rfl)
+    (fun _ _ _ _ _ => Iff.rfl)
     (fun l i ops g c _ => hmiss l i ops g c) (fun l l' g c _ => hG l l' g c)
-    (fun l l' g c _ => hret l l' g c) (fun l l' g c _ => hjt l l' g c) hreg har
+    (fun l l' g c _ => hret l l' g c) (fun l l' g c _ => hjt l l' g c) hreg
+    (fun _ _ _ _ _ h => by cases h) har
 
 /-- **The context theorem.** Every finished left run from related states is matched by a
     finished right run, the two final states related by `Inv` (agreeing on `C.agr` at the final
