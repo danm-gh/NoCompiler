@@ -902,10 +902,21 @@ and outside `D`. By induction over the run (`entInv_reached`):
   `PATH_MAX`; `prlimit64`: the new limit; `read`, `brk`, `mprotect`, `getrandom`, `exit_group`, …:
   none); any other call reads the whole memory, so locality says nothing about it. Effects after
   `exit_group` (robust-list walk, `clear_child_tid`) are not observable and not modelled.
+- the assumption is satisfiable by a kernel that performs writes: `writeEnv` (writes the whole
+  buffer, up to `maxRW`; `read` fails; `exit`/`exit_group` exit; anything else `-ENOSYS`) agrees
+  with `Sys` (`SysEnv.valid`) and is local for `linuxFoot` (`writeEnv_local`).
 - residual **H-sysmiss** (`SysMissHyp`, input contract): the footprint of every reached `ecall`
   misses `Z` — the program never hands the kernel a pointer into the replaced bytes.
 - checks: no halfword of the region fetches as `ecall` (`noEcall`), and the images fetch the same
   outside the region.
+
+How far the residuals go down: H-call is already the weakest form of its kind — combined with
+H-dyn it says "a dynamic jump from outside lands in the region only at its entry, and then from
+a listed call site"; any target table `T` disjoint from the region gives a stronger statement.
+H-callsp and H-sysmiss concern register values at specific pcs (sp at the call sites, buffer
+pointers at system calls); deriving them needs data flow along the original's paths to those pcs,
+which again needs control-flow integrity of the whole program (no jump into the middle of
+`li a7, N; ecall` or of a caller's prologue-to-call path).
 
 Test `RelTests/PersonHyps`: `person_entry` (requant's 35 words, its 12 `auipc ra`+`jalr ra`
 call sites, `freePre`, initial pc outside the region; residuals H-call and H-callsp; the strict scan

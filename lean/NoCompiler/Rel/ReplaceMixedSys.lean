@@ -84,4 +84,127 @@ theorem sysHyp_of_local {foot : NoCompiler.State → Word → Prop} {Z : Word �
 
 end
 
+/-! ## Environment locality is satisfiable: a kernel that performs writes
+
+`writeEnv` answers `write` by writing the whole buffer (at most `maxRW` bytes), `read` with an
+error, `exit`/`exit_group` by exiting, and every other call with `-ENOSYS`. It agrees with `Sys`
+(`SysEnv.valid`) and is local for `linuxFoot` (`writeEnv_local`), so `EnvLocal E linuxFoot` does
+not make a theorem vacuous. -/
+
+/-- Two integer states equal but for memory in `S`, by components. -/
+theorem agz_iff {S : Word → Prop} {u v : NoCompiler.State} :
+    AgZ S u v ↔ u.regs = v.regs ∧ u.pc = v.pc ∧ u.trace = v.trace ∧ u.exit = v.exit ∧
+      ∀ x, ¬ S x → u.mem x = v.mem x := by
+  constructor
+  · intro ag
+    have ha := ag.aux
+    simp only [RV64.Lower.view, Prod.mk.injEq] at ha
+    refine ⟨funext fun r => ?_, ag.pc, ha.2.1, ha.2.2, fun x h => ag.mem x h⟩
+    by_cases h0 : r = 0
+    · subst h0; exact ha.1
+    · have := ag.reg (some r) rfl
+      simp only [RV64.Lower.view, Option.elim] at this
+      simpa [State.reg, h0] using this
+  · rintro ⟨hr, hp, ht, he, hm⟩
+    refine ⟨fun r _ => ?_, fun _ _ => rfl, hm, hp, ?_⟩
+    · cases r <;> simp [RV64.Lower.view, State.reg, hr]
+    · simp [RV64.Lower.view, hr, ht, he]
+
+theorem readBytes_congr {m m' : Word → Byte} : ∀ {a : Word} {n : Nat},
+    (∀ k, k < n → m (a + BitVec.ofNat 64 k) = m' (a + BitVec.ofNat 64 k)) →
+    readBytes m a n = readBytes m' a n
+  | _, 0, _ => rfl
+  | a, n + 1, h => by
+    simp only [readBytes, List.cons.injEq]
+    refine ⟨by simpa using h 0 (by omega), readBytes_congr fun k hk => ?_⟩
+    have := h (k + 1) (by omega)
+    rwa [show a + BitVec.ofNat 64 (k + 1) = a + 1 + BitVec.ofNat 64 k by
+      rw [BitVec.add_assoc]; congr 1; apply BitVec.eq_of_toNat_eq; simp; omega] at this
+
+/-- The bytes `write` sends. -/
+def wlen (u : NoCompiler.State) : Nat := min (u.reg Reg.a2).toNat maxRW
+
+/-- The answer of `writeEnv`. -/
+def writeNext (u : NoCompiler.State) : NoCompiler.State :=
+  if u.reg Reg.a7 = sysWrite then
+    (u.sysRet (BitVec.ofNat 64 (wlen u))).emit
+      (.write (u.reg Reg.a0 &&& 0xffffffff#64) (readBytes u.mem (u.reg Reg.a1) (wlen u)))
+  else if u.reg Reg.a7 = sysRead then u.sysRet (-(BitVec.ofNat 64 1))
+  else if u.reg Reg.a7 = sysExit ∨ u.reg Reg.a7 = sysExitGroup then
+    (u.halt (u.reg Reg.a0)).emit (.exit (u.reg Reg.a0))
+  else u.sysRet (-(BitVec.ofNat 64 38))
+
+theorem sys_a7 {u t : NoCompiler.State} (h : Sys u t) :
+    u.reg Reg.a7 = sysWrite ∨ u.reg Reg.a7 = sysRead ∨ u.reg Reg.a7 = sysExit ∨
+      u.reg Reg.a7 = sysExitGroup := by
+  cases h with
+  | writeOk _ h => exact .inl h
+  | writeErr _ h => exact .inl h
+  | readOk _ h => exact .inr (.inl h)
+  | readErr _ h => exact .inr (.inl h)
+  | exit h => rcases h with h | h <;> simp [h]
+
+/-- The kernel that performs writes. -/
+def writeEnv : SysEnv where
+  next := writeNext
+  valid u := by
+    rintro ⟨t, ht⟩
+    unfold writeNext
+    by_cases hw : u.reg Reg.a7 = sysWrite
+    · rw [if_pos hw]
+      refine Sys.writeOk _ hw (Nat.min_le_left _ _) (Nat.min_le_right _ _) fun h => ?_
+      simp only [wlen, maxRW]; omega
+    · rw [if_neg hw]
+      by_cases hr : u.reg Reg.a7 = sysRead
+      · rw [if_pos hr]; exact Sys.readErr 1 hr (Nat.le_refl _) (by decide)
+      · rw [if_neg hr]
+        by_cases he : u.reg Reg.a7 = sysExit ∨ u.reg Reg.a7 = sysExitGroup
+        · rw [if_pos he]; exact Sys.exit he
+        · exfalso
+          rcases sys_a7 ht with h | h | h | h
+          · exact hw h
+          · exact hr h
+          · exact he (.inl h)
+          · exact he (.inr h)
+
+/-- **`writeEnv` is local for `linuxFoot`.** -/
+theorem writeEnv_local : EnvLocal writeEnv linuxFoot := by
+  intro S u v ag hf
+  obtain ⟨hr, hp, ht, he, hm⟩ := agz_iff.mp ag
+  have hreg : ∀ r, u.reg r = v.reg r := fun r => by simp [State.reg, hr]
+  show AgZ S (writeNext u) (writeNext v)
+  unfold writeNext
+  simp only [← hreg]
+  have h0 : Reg.a0 ≠ 0 := by decide
+  have hst : ∀ (w : Word), AgZ S (u.sysRet w) (v.sysRet w) := fun w => by
+    refine agz_iff.mpr ⟨?_, ?_, ?_, ?_, ?_⟩ <;>
+      simp [State.sysRet, State.setReg, State.setPc, h0, hr, hp, ht, he] <;> exact hm
+  by_cases hw : u.reg Reg.a7 = sysWrite
+  · simp only [if_pos hw]
+    have hb : readBytes u.mem (u.reg Reg.a1) (wlen u) = readBytes v.mem (u.reg Reg.a1) (wlen u) := by
+      apply readBytes_congr
+      intro k hk
+      apply hm
+      apply hf
+      have h64 : (u.reg 17).toNat = 64 := by
+        have : u.reg Reg.a7 = 64 := hw
+        rw [show (17 : Reg) = Reg.a7 from rfl, this]; rfl
+      simp only [linuxFoot, h64, inBytes]
+      have : wlen u ≤ (u.reg Reg.a2).toNat := Nat.min_le_left _ _
+      have hk' : k < 2 ^ 64 := by simp only [wlen, maxRW] at hk; omega
+      rw [show u.reg Reg.a1 + BitVec.ofNat 64 k - u.reg Reg.a1 = BitVec.ofNat 64 k by bv_omega]
+      simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hk']
+      exact Nat.lt_of_lt_of_le hk this
+    have hwl : wlen u = wlen v := by simp [wlen, hreg]
+    rw [← hwl, hb]
+    obtain ⟨a, b, c, d, e⟩ := agz_iff.mp (hst (BitVec.ofNat 64 (wlen u)))
+    exact agz_iff.mpr ⟨a, b, by simp [State.emit, State.sysRet, State.setReg, State.setPc, h0, ht], d, e⟩
+  · simp only [if_neg hw]
+    by_cases hrd : u.reg Reg.a7 = sysRead
+    · simp only [if_pos hrd]; exact hst _
+    · simp only [if_neg hrd]
+      split
+      · refine agz_iff.mpr ⟨hr, hp, ?_, ?_, hm⟩ <;> simp [State.emit, State.halt, ht]
+      · exact hst _
+
 end NoCompiler.Rel.ReplaceMixed
