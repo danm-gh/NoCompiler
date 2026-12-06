@@ -74,9 +74,9 @@ Add `--certs` to check recorded point certificates and write `OUT.lean.certs.lea
 | `equiv infer` | candidates found | no candidates | linked-range load error | |
 | `replace prove` | `verified-*` | `not-established` | `invalid-input` | **4** `unsupported`, **5** `resource-limit`, **6** `tool-error` |
 | `equiv prove` | `proved` | `unknown`, `proof-mode-mismatch` | unreadable or mismatched sources, bad output registers, unsupported AArch64/Thumb options | **5** `resource-limit`, **6** `tool-error` |
-| `proof check` | `proved` | `not-established` (with `reason`) | | |
-| `proof inspect` | `inspected` | `not-established` | | |
-| `proof export` | | `not-established` (`unsupported` in this release) | | |
+| `proof check` | `proved` | `not-established` (with `reason`) | invalid input | **5** timeout/memory, **6** tool error |
+| `proof inspect` | `inspected` | Lean did not reach the audit | invalid input | |
+| `proof export` | `exported` | | invalid input, no candidate | |
 
 Usage errors exit **2**; `--help` exits **0**.
 
@@ -145,21 +145,28 @@ random sample with differing results is only a candidate counterexample: the inp
 the precondition and both runs must be reproducible. There is no replay-validated
 counterexample format yet. See [trust.md](../trust.md) for the trust base.
 
-## Lean proofs: `proof check`, `proof inspect`
+## Lean proofs: `proof export`, `proof check`, `proof inspect`
 
-    nocompiler proof check FILE.lean --theorem NAME [--timeout SECONDS] [--mem 8G]
+    nocompiler proof export ORIG.elf:FUNC CAND.s [--name NAME] [--lean-dir DIR] [--overwrite]
+    nocompiler proof check FILE.lean --theorem NAME [--for ORIG.elf:FUNC --candidate CAND.s]
+                           [--native] [--timeout SECONDS] [--mem 8G]
     nocompiler proof inspect FILE.lean --theorem NAME
 
-`proof check` elaborates FILE in the Lean project (`lake lean`, so its imports are built) and asks
-Lean for NAME's transitive axioms. It reports `proved` (exit 0) only when Lean accepts the file and
-the axioms are among `propext`, `Classical.choice`, `Quot.sound`; `sorry`, a user `axiom` or
-`native_decide` give `not-established` with `reason: audit-failed`. A file containing `#exit` is
-refused. `proof inspect` prints the axioms without a verdict.
+`proof export` writes the region's Lean definitions (`L4Gen.<NAME>.Region`, `.Obligation`) and
+reports the obligation a hand proof must give, whatever the checkers say about the pair (RV64; a
+candidate is required). It proves nothing and reports `exported`.
 
-What `proof check` does not do yet: bind the theorem to a binary. `--for ELF:FUNC` (the theorem
-must be the generated statement about those ELF bytes) and `proof export ELF:FUNC` report
-`not-established` / `unsupported`; for a replacement use `replace prove --region-proof` or
-`replace export`.
+`proof check` compiles FILE as its own module and audits it in a separate Lean process. It reports
+`proved` (exit 0) only when NAME is a theorem of FILE, its axioms are `propext`,
+`Classical.choice`, `Quot.sound` (with `--native` also the compiler axioms of `native_decide` /
+`bv_decide`), and FILE declares nothing that changes elaboration. With `--for`, NAME must state —
+up to kernel definitional equality — the statement generated for those ELF bytes and that
+candidate, and the files must be unchanged when the check ends (their sha256 is in `artifacts`).
+Anything else is `not-established` with a `reason` (`audit-failed`, `build-failed`,
+`invalid-input`, `timeout`, …).
+
+`proof inspect` runs the same audit and prints its findings (axioms, untrusted modules,
+violations) without a verdict.
 
 ## Compiled objects: `typed skeleton`, `annotate`, `verify-text`
 
