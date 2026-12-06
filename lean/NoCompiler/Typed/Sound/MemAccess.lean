@@ -84,11 +84,6 @@ theorem constOff_sound {a b : IExpr} {k : Nat} (h : Fn.constOff a b = some k) (�
     · cases h
   · cases h
 
-theorem ea_hasInt {ι : Val} {S : STy} {s : State} {rs : Reg} {e : IExpr} (off : BitVec 12)
-    (hr : ∀ p ∈ S.regs, HasInt ι (s.reg p.1) p.2) (he : S.reg rs = some e) :
-    HasInt ι (ea s rs off) (e.add (.lit off.toInt)) :=
-  hasInt_add (STy.reg_hasInt hr he) (hasInt_signExtend (by omega) ι off)
-
 /-- The address `A` of an accepted access (`a0` its expression), possibly through its unsigned
     representative. -/
 theorem Fn.addrE_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S1 : STy} {s : State}
@@ -122,24 +117,5 @@ theorem Fn.addrE_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S1 : 
       refine ⟨_, g3, (hI.congr g1 g2).addFacts hu.2, ?_, List.mem_of_find?_eq_some hc1,
         h2, rfl, rfl⟩
       exact hasInt_toNat' hu.1
-
-theorem ea_maxVar {S : STy} {rs : Reg} {e : IExpr} (off : BitVec 12) (he : S.reg rs = some e) :
-    (e.add (.lit off.toInt)).maxVar ≤ S.maxVar := by
-  have := STy.reg_maxVar he
-  simp only [IExpr.maxVar, IExpr.add, IExpr.lit, List.append_nil] at this ⊢; exact this
-
-/-- The address of an accepted access `off(rs)`. -/
-theorem Fn.addr_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S1 : STy} {s : State}
-    {ι : Val} {F : TokFp} (hI : Inv f T P s0 ι0 S s ι F) {rs : Reg} {off : BitVec 12} {w : Nat}
-    {needRw : Bool} {a : IExpr} {c : HCap} (h : f.addr S rs off w needRw = some (S1, a, c)) :
-    ∃ ι1, (∀ y : Nat, y < f.fresh → ι1 y = ι y) ∧ Inv f T P s0 ι0 S1 s ι1 F ∧
-      HasInt ι1 (ea s rs off) a ∧ c ∈ S1.caps ∧ Fn.inCap S1 a w c needRw = true ∧
-      S1.caps = S.caps ∧ S1.regs = S.regs := by
-  unfold Fn.addr at h
-  cases he : S.reg rs with
-  | none => simp [he] at h
-  | some e =>
-    simp only [he, Option.bind_some] at h
-    exact f.addrE_sound hprot hI (ea_hasInt off hI.regs he) (ea_maxVar off he) h
 
 end NoCompiler.Typed

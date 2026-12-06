@@ -186,14 +186,6 @@ theorem IExpr.upd_pins {ι : Val} (ps : List (Var × Int)) (h : ∀ r ∈ ps, ι
     simp only at hx; subst hx; simp [h _ hm]
   · rfl
 
-theorem IExpr.upd_pin {ι : Val} {x : Var} {v : Int} (hx : ι x = v) :
-    IExpr.upd ι [(x, .lit v)] = ι := by
-  funext y
-  by_cases h : y = x
-  · subst h; simp [IExpr.upd, List.lookup, hx]
-  · have hb : (y == x) = false := by simpa using h
-    simp [IExpr.upd, List.lookup, hb]
-
 namespace STy
 
 theorem hyps_holds {T : TokEnv} {ι : Val} {F : TokFp} {m : Word → Byte} {S : STy}
@@ -268,7 +260,6 @@ theorem entQ'_sound {ι : Val} {S : STy} {ψ : Constr} (h : S.entQ' ψ = true)
     · simp [Constr.holds, Constr.eval, IExpr.eval_of_same h ι]
     · exact decide2_sound h hh
   · exact decide2_sound h hh
-
 
 theorem entIn_sound {ι : Val} {S : STy} {d ψ : Constr} (h : S.entIn d ψ = true)
     (hd : d.eval ι = true) (hh' : ∀ p ∈ S.hyps, p.holds ι) : ψ.holds ι := by

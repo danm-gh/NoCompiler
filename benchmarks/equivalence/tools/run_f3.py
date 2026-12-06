@@ -13,6 +13,10 @@ Modes (benchmarks/equivalence/F3.md):
              flags plus, in turn, each alternative the checker offers (other route, other
              inference, a supplied certificate corpus/<isa>/<group>/assist/<pair id>.cert);
              the first that reaches a theorem is recorded.
+  typed      only on request (`--modes typed`), never mixed with the two above: the same flags as
+             automatic, on the annotated copies corpus/<isa>/<group>/typed/<file> (`#:` signatures
+             and loop invariants, checked by the typed checker; typed-annotations.md lists them).
+             A pair runs when both sides have a signature there.
   reference  not run here: tools/reference.py classifies whether the pair's statement is
              expressible in the checker's logic.
 
@@ -67,9 +71,22 @@ def load_pairs(filters, subset):
     return out
 
 
-def side(p, which):
+def side(p, which, typed=False):
     f, fn = p[which].split(":")
-    return "%s:%s" % (os.path.relpath(os.path.join(p["dir"], f), REPO), fn)
+    path = os.path.join(p["dir"], "typed", f) if typed else os.path.join(p["dir"], f)
+    return "%s:%s" % (os.path.relpath(path, REPO), fn)
+
+
+def annotated(p):
+    """Both sides have a signature in the pair's annotated copies (typed mode)."""
+    for which in ("left", "right"):
+        f, fn = p[which].split(":")
+        path = os.path.join(p["dir"], "typed", f)
+        if not os.path.exists(path):
+            return False
+        if not re.search(r"^#:\s*fn\s+%s\b" % re.escape(fn), open(path).read(), re.M):
+            return False
+    return True
 
 
 def flags(p):
@@ -298,7 +315,8 @@ def run_stage(p, mode, stage, variant, extra, timeout, keep):
             cmd = [NC, "equiv", "check", "--left", ls[0], "--right", ls[1], "--json"] + rf
             heavy = False
         else:
-            cmd = [NC, "equiv", "prove", side(p, "left"), side(p, "right"), "--prove"] + fl + extra
+            ty = mode == "typed"
+            cmd = [NC, "equiv", "prove", side(p, "left", ty), side(p, "right", ty), "--prove"] + fl + extra
             if stage == "kernel":
                 cmd.append("--kernel")
             cmd += ["--keep", tmp]
@@ -399,6 +417,10 @@ def main():
             nat = get(p, "automatic", "native", "default", []) if "native" in stages else None
             if "kernel" in stages and nat and nat["outcome"] == "theorem-native":
                 get(p, "automatic", "kernel", "default", [])
+        if "typed" in modes and annotated(p):
+            nat = get(p, "typed", "native", "default", []) if "native" in stages else None
+            if "kernel" in stages and nat and nat["outcome"] == "theorem-native":
+                get(p, "typed", "kernel", "default", [])
         if "assisted" in modes and p["label"] == "equivalent":
             auto = prior.get((p["id"], "automatic", "native", "default"))
             if auto and auto["outcome"] == "theorem-native":

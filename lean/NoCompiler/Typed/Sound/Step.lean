@@ -8,21 +8,6 @@ namespace NoCompiler.Typed
 
 variable {f : Fn} {T : TokEnv} {P : Perm} {s0 : State} {ι0 : Val}
 
-theorem STy.reg_setReg_type {S : STy} {rd r : Reg} {e : Option IExpr} {e' : IExpr}
-    (h : (S.setReg rd e).regs.lookup r = some e') (hne : rd ≠ 0) :
-    (r = rd ∧ e = some e') ∨ (r ≠ rd ∧ (r, e') ∈ S.regs) := by
-  have hm := lookup_mem h
-  unfold STy.setReg at hm; rw [if_neg hne] at hm
-  cases e with
-  | some e0 =>
-    simp only [List.mem_cons, List.mem_filter, bne_iff_ne, ne_eq] at hm
-    rcases hm with hm | ⟨hm, hne'⟩
-    · cases hm; exact .inl ⟨rfl, rfl⟩
-    · exact .inr ⟨hne', hm⟩
-  | none =>
-    simp only [List.mem_filter, bne_iff_ne, ne_eq] at hm
-    exact .inr ⟨hm.2, hm.1⟩
-
 /-- Writing a register: the new type and facts hold under the new valuation, which
     agrees with the old one on the type's and the protected variables. -/
 theorem Inv.write {S : STy} {s : State} {ι ι' : Val} {F : TokFp} (hI : Inv f T P s0 ι0 S s ι F)

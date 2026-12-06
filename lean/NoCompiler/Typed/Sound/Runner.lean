@@ -55,14 +55,6 @@ def optR (rn : Runner c P D Q) : Option State → Prop
 @[simp] theorem optR_some (rn : Runner c P D Q) {s : State} : rn.optR (some s) = rn.next s := rfl
 @[simp] theorem optR_none (rn : Runner c P D Q) : rn.optR none = False := rfl
 
-/-- Step over one instruction other than ECALL, in `Reach.exec_step`'s shape. -/
-theorem exec' (rn : Runner c P D Q) {s : State} {i : Instr} (hd : D.mem s.pc) (hx : s.exit = none)
-    (hi : c.instr s.pc = some i) (hok : InstrOk P i s) (h : rn.optR (NoCompiler.exec i s)) :
-    rn.R s := by
-  cases hxs : NoCompiler.exec i s with
-  | none => rw [hxs] at h; exact h.elim
-  | some s₁ => rw [hxs] at h; exact rn.exec hd hx hi hok hxs h
-
 end Runner
 
 -- never unfolded by unification (a goal `optR (exec i s)` would reduce through `exec`)
