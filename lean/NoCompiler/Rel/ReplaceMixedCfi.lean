@@ -31,6 +31,7 @@ def succI (pc next : Word) : Instr → Option (List Word)
 def staticSuccs (pc : Word) (w : Width) : Operation → Option (List Word)
   | .integer i => succI pc (pc + w.bytes) i
   | .flw .. | .fsw .. | .fmvToFp .. | .fmvFromFp .. | .fld .. | .fsd .. => some [pc + w.bytes]
+  | .lr .. | .sc .. | .amo .. | .unmodeled _ => some [pc + w.bytes]
 
 /-- At `pc` (outside `D`), no static successor lies in `D` except `e`. -/
 def cfiOk (fetch : Word → Option (Width × BitVec 32)) (D : Dom) (e pc : Word) : Bool :=
@@ -141,6 +142,16 @@ theorem step_succ {img : Image} {P : Perm} {s t : RV64Mixed.State} (st : RV64Mix
       simp only [staticSuccs, Option.some.injEq] at hs; subst hs
       simp only [RV64Mixed.exec] at run
       cases run; simp [NoCompiler.State.setPc]
+    | lr | sc | amo =>
+      simp only [staticSuccs, Option.some.injEq] at hs; subst hs
+      simp only [RV64Mixed.exec] at run
+      repeat' split at run
+      all_goals first | cases run | skip
+      all_goals simp [NoCompiler.State.setPc, NoCompiler.State.setReg, NoCompiler.State.setMem]
+    | unmodeled =>
+      simp only [staticSuccs, Option.some.injEq] at hs; subst hs
+      simp only [RV64Mixed.exec] at run
+      cases run; simp
 
 /-! ## The jump filter: only jump-like halfwords have a static successor other than the
 fall-through -/
@@ -214,6 +225,14 @@ theorem notJumpC_all (x : Nat) (hx : x < 65536) : notJumpC x = true := by
   by_cases h6 : x < 57344; · exact hs 6 notJumpC_6 (by omega) (by omega)
   exact hs 7 notJumpC_7 (by omega) (by omega)
 
+/-- An ordinary word decoded as an integer instruction is the base decoder's. -/
+theorem decodeOrdinary_integer {x : BitVec 32} {i : Instr}
+    (h : RV64Mixed.decodeOrdinary x = some (.integer i)) : decode x = some i := by
+  unfold RV64Mixed.decodeOrdinary RV64Mixed.decodeAmo at h
+  dsimp only at h
+  repeat' split at h
+  all_goals simp_all
+
 /-- **The filter is sound**: an instruction whose low halfword is not jump-like has no static
     successor but the fall-through (or none). -/
 theorem succs_fall {raw : Width × BitVec 32} {op : Operation} (pc : Word)
@@ -241,22 +260,16 @@ theorem succs_fall {raw : Width × BitVec 32} {op : Operation} (pc : Word)
         bne_iff_ne, ne_eq] at hj
       rcases hk' with rfl | rfl <;> simp_all
     change RV64Mixed.decodeOrdinary x = some op at hd
-    unfold RV64Mixed.decodeOrdinary at hd
-    dsimp only at hd
-    split at hd
-    all_goals first
-      | (cases hd; simp [staticSuccs])
-      | skip
-    all_goals try (split at hd; · cases hd)
-    all_goals try (split at hd <;> cases hd <;> simp [staticSuccs])
-    all_goals try
-      (obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp hd
-       cases i with
-       | jal rd off =>
-         exact absurd (decode_jal hi) fun h => hjo _ (by simpa [bits] using h) (.inl rfl)
-       | branch o a b off =>
-         exact absurd (decode_branch hi) fun h => hjo _ (by simpa [bits] using h) (.inr rfl)
-       | _ => simp [staticSuccs, succI])
+    cases op with
+    | integer i =>
+      have hi := decodeOrdinary_integer hd
+      cases i with
+      | jal rd off =>
+        exact absurd (decode_jal hi) fun h => hjo _ (by simpa [bits] using h) (.inl rfl)
+      | branch o a b off =>
+        exact absurd (decode_branch hi) fun h => hjo _ (by simpa [bits] using h) (.inr rfl)
+      | _ => simp [staticSuccs, succI]
+    | _ => simp [staticSuccs]
 
 /-! ## Scanning a tree-embedded file leaf by leaf
 
