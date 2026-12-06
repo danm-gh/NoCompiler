@@ -134,14 +134,13 @@ theorem svc_buf {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : V
   have hw : c.writes = w := by unfold SysCall.writes; rw [hb]
   refine ⟨by rw [hlen, hlenc], ?_⟩
   -- the capability
-  unfold Fn.capForN Generic.Typed.byteAccessCheck at hcap
+  unfold Fn.capForN at hcap
   obtain ⟨d, hdm, hd⟩ := List.any_eq_true.1 hcap
   simp only [Bool.and_eq_true] at hd
   obtain ⟨hex, hd⟩ := hd
   split at hd
   · rename_i bc hk
-    simp only [Bool.and_eq_true] at hd
-    obtain ⟨⟨hg, hlo⟩, hhi⟩ := hd
+    obtain ⟨⟨hg, hlo⟩, hhi⟩ := Generic.Typed.byteAccessCheck_spec.mp hd
     by_cases hz : (xr s n).toNat = 0
     · have hno : ∀ x, ¬ c.inBuf s x := fun x hx => by
         obtain ⟨i, hi, -⟩ := (inBuf_iff hb x).1 hx

@@ -44,20 +44,9 @@ theorem point_step {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
   obtain ⟨k, ι⟩ := a
   obtain ⟨hk, hpc, S, hS, h⟩ := hat
   dsimp only at hk hpc hS h
-  obtain ⟨hs, -, hn, -⟩ := structOk_spec hst
-  have hE := env_caps hst hpre
-  have hι : ∀ y ∈ f.sig.params, ι y = ιp y := fun y hy => by
-    rw [h.prot y (param_protected hy)]; exact entryVal_param hn ιp s0 hy
-  have C : RuleCtx f (f.env T ιp F s0) ((Sig.spec f.sig T).perm (ιp, F) s0) s ι := by
-    refine ⟨hst, hE, perm_caps hst hι, fun x hx => h.mem.rd x (hmap.1 x hx), perm_caps_w hst hι,
-      fun x hx => h.mem.wr x (hmap.2 x hx), fun x hx => ?_, fun p hp => ?_, hpre.2.2.2.2.2,
-      fun x hx => ⟨_, by simp [Spec.perm, Sig.spec]; exact .inr rfl, hx⟩, caps_stack hst hpre hι,
-      fun _ h => h, fun _ => ⟨id, id⟩⟩
-    · have hm : (Reg.sp, x) ∈ f.regVar := by unfold Fn.spVar at hx; exact lookup_mem hx
-      rw [h.prot x (List.mem_append_left _ (List.mem_append_right _ (List.mem_map.2 ⟨_, hm, rfl⟩)))]
-      exact entryVal_reg hn ιp s0 hm
-    · rw [h.prot p.2 (List.mem_append_right _ (List.mem_map.2 ⟨_, hp, rfl⟩))]
-      exact entryVal_v hn ιp s0 hp
+  have hs := (structOk_spec hst).1
+  have C := ruleCtx_of_entry hst hpre hmap h
+  have hE := C.caps
   have hi0 := hck k hk
   have hlk := List.all_eq_true.1 hleaf k (List.mem_range.2 hk)
   unfold Fn.instr at hi0
@@ -85,18 +74,9 @@ theorem point_step {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
     have hi' : instrAt c s.pc = some i := by rw [hpc]; exact hi
     have hdef : f.succsOk k S i = true → ¬ InD D s' ∨ ∃ a', At f (f.env T ιp F s0) a' s' := by
       intro hi0
-      unfold Fn.succsOk at hi0
-      obtain ⟨hscalar, hi0⟩ := Bool.and_eq_true_iff.mp hi0
-      cases hsu : f.succs k S i with
-      | none => rw [hsu] at hi0; cases hi0
-      | some outs =>
-        rw [hsu] at hi0
-        simp only [List.all_eq_true] at hi0
-        obtain ⟨hok, -, p, hp, hpc', ι', h', -⟩ := checkedSuccs_sound C h hpc hsu hscalar
-        rw [step_det hi' (Rel.instrOk_mono (Shared.Perm.le_top _) hok) hstep]
-        obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h' (hi0 p hp)
-        obtain ⟨hk', h'', -, -⟩ := edgeOk_sound hs hE h' hok'
-        exact .inr ⟨(p.1, IExpr.upd ι' θ), ⟨hk', hpc', S'', hS'', h''⟩⟩
+      obtain ⟨a', hok, _, hat', _⟩ := checked_point_succ C h hk hpc hi0
+      rw [step_det hi' (Rel.instrOk_mono (Shared.Perm.le_top _) hok) hstep]
+      exact .inr ⟨a', hat'⟩
     unfold Fn.ruleAt at hi0
     have hi0 := (Bool.and_eq_true_iff.mp hi0).2
     unfold Fn.leafAt at hlk
@@ -127,12 +107,7 @@ theorem at_entry {f : Fn} {c : Code} {D : Dom} (h : f.check c = true) {T : TokEn
   unfold Fn.check at h
   simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
   obtain ⟨⟨hst, hentry⟩, -⟩ := h
-  obtain ⟨hs, -⟩ := structOk_spec hst
-  have hE := env_caps hst hpre
-  have h0 := init_holds hst he hpre
-  obtain ⟨S0, θ, hS0, hok⟩ := edge_sound hs hE h0 hentry
-  obtain ⟨hk0, h1, -, -⟩ := edgeOk_sound hs hE h0 hok
-  exact ⟨(0, IExpr.upd (f.entryVal ιp s0) θ), hk0, by simp [Fn.pcOf, he.pc], S0, hS0, h1⟩
+  exact at_entry_of_edge hst hentry he hpre
 
 /-- Along any run inside the domain from a point (or from outside the domain), every state is
     outside the domain or at a point. -/

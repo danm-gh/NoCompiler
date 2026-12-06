@@ -144,12 +144,6 @@ theorem a64Abi_checkEntry_eq (callee : Dom) (parent : Perm) (stackBytes : Nat) (
 
 end Rel
 
-/-- A run under a smaller permission in a smaller domain is a run of the caller. -/
-theorem Reach.lift {c : Code} {P P' : Perm} {D D' : Dom} {Q : Arm64.State → Prop}
-    {s : Arm64.State} (h : Reach c P D Q s) (hp : P.le P') (hD : D.sub D') : Reach c P' D' Q s :=
-  Core.Reach.lift h (fun _ h => ⟨hD _ h.1, h.2⟩) (fun _ _ h => h.mono hp)
-    (fun _ _ _ ⟨_, h1⟩ h => h1.of_le h)
-
 /-! ### `bl` -/
 
 theorem exec_bl (off : Word) (s : Arm64.State) :
@@ -766,11 +760,6 @@ theorem callee_setup {f : Fn} {E : Env} {P : Perm} {S : Ty}
     hmem hsl hsl4 hrun2 hown
   exact ⟨hpc2, hrun2, hpr, hvr, hmem, _, hH, hlow⟩
 
-theorem ReachP.lift {c : Code} {P P' : Perm} {D D' : Dom} {Q : Arm64.State → Prop} {n : Nat}
-    {s : Arm64.State} (h : ReachP c P D Q n s) (hp : P.le P') (hD : D.sub D') :
-    ReachP c P' D' Q n s :=
-  Rel.a64Target.liftPrefix hD hp h
-
 namespace Spec
 
 /-- Machine boundary of a typed call. The signature precondition supplies the logical arguments. -/
@@ -804,22 +793,36 @@ def CalleeRun (c : Code) (P : Perm) (D : Dom) (Dg : Dom) (t : Word) (T : TokEnv)
     ∀ s2, (¬ InD Dg s2 ∧ ((Sig.spec g T).Done a s1 s2 ∧
       Frame ((Sig.spec g T).perm a s1) s1.mem s2.mem)) → R s2
 
-theorem CalleeRun.reach {c : Code} {P : Perm} {D Dg : Dom} {t : Word} {T : TokEnv} {g : Sig}
-    {a : Val × TokFp} {s1 : Arm64.State} {R : Arm64.State → Prop}
-    (h : CalleeRun c P D Dg t T g a s1 R) (hpr : Protected c P) (hp : g.isPartial = false) :
-    Reach c P D R s1 := by
+/-- Compose the concrete call instruction, the checked ABI boundary, and the callee return. -/
+theorem CalleeRun.afterStep {c : Code} {P : Perm} {D Dg : Dom} {t : Word} {T : TokEnv} {g : Sig}
+    {a : Val × TokFp} {s s1 : Arm64.State} {R : Arm64.State → Prop}
+    (h : CalleeRun c P D Dg t T g a s1 R) (hpr : Protected c P) (hp : g.isPartial = false)
+    (hd : InD D s) (hstep : Step c P s s1) (hdet : ∀ u, Step c P s u → u = s1) :
+    Reach c P D R s := by
   obtain ⟨hm, hDg, he, hpre, hmap, hle, hpost⟩ := h
-  exact Core.Reach.mono hpost
-    (Rel.a64Target.enterContract hDg ((Sig.spec g T).callContract_holds a he hle)
-      (hm.total hp a s1 he hpre hmap (fun x hx => hpr x (hle.write x hx))))
+  let spec := Sig.spec g T
+  let contract := spec.callContract a Dg t s1
+  refine Rel.a64Target.callOfHolds (c := contract) (extra := fun u => u = s1)
+    (returned := fun u v => spec.Done a u v ∧ Frame (spec.perm a u) u.mem v.mem)
+    ?_ hDg ?_ ?_
+  · refine Core.Reach.one hd ⟨s1, hstep⟩ ?_
+    intro u hu
+    rw [hdet u hu]
+    exact ⟨spec.callContract_holds a he hle, rfl⟩
+  · intro u _ hu
+    subst u
+    exact hm.total hp a s1 he hpre hmap (fun x hx => hpr x (hle.write x hx))
+  · intro u v _ hu outside result
+    subst u
+    exact .done (hpost v ⟨outside, result⟩)
 
 theorem CalleeRun.reachP {c : Code} {P : Perm} {D Dg : Dom} {t : Word} {T : TokEnv} {g : Sig}
     {a : Val × TokFp} {s1 : Arm64.State} {R : Arm64.State → Prop}
     (h : CalleeRun c P D Dg t T g a s1 R) (hpr : Protected c P) : ∀ n, ReachP c P D R n s1 := by
   obtain ⟨hm, hDg, he, hpre, hmap, hle, hpost⟩ := h
   exact fun n => Core.ReachP.mono hpost
-    (ReachP.lift (hm.partial a s1 he hpre hmap (fun x hx => hpr x (hle.write x hx)) n)
-      ((Sig.spec g T).callContract_holds a he hle).loans hDg)
+    (Rel.a64Target.liftPrefix hDg ((Sig.spec g T).callContract_holds a he hle).loans
+      (hm.partial a s1 he hpre hmap (fun x hx => hpr x (hle.write x hx)) n))
 
 /-- **A tail call** (`b` to a callee in the table, the frame given back), unpacked: the step to
     the callee and its run, returning (to the caller's caller) with the exit conditions. -/
@@ -899,8 +902,6 @@ theorem tail_sound {f : Fn} {c : Code} {D : Dom} {T : TokEnv} {ιp : Val} {F : T
         Frame ((Sig.spec f.sig T).perm (ιp, F) s0) s0.mem s'.mem)) s := by
   obtain ⟨g, Dg, a, hgp, hstep, hrun⟩ := tail_parts hst he hpre0 C h hpc hsep hcall hi hok
   have hg : g.isPartial = false := by rw [hp] at hgp; simpa using hgp
-  refine .step hd ⟨_, hstep⟩ (fun s' hs' => ?_)
-  rw [step_det hi trivial hs']
-  exact hrun.reach hpr hg
+  exact hrun.afterStep hpr hg hd hstep (fun _ hs' => step_det hi trivial hs')
 
 end NoCompiler.A64
