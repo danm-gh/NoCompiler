@@ -1,4 +1,5 @@
 import NoCompiler.Deployment.Coupled
+import NoCompiler.Deployment.CoupledA64
 
 /-!
 # In-place replacement (L2): two ELF files equal outside a region
@@ -118,6 +119,26 @@ theorem coupled_inplace {elfL elfR : Elf} {inL inR : Input} {cL cR : LinuxRV64.C
   obtain ⟨he, -, -, hb⟩ := Elf.sameOutside_sound same
   obtain ⟨hr, hpcL, hpcR, hmem⟩ := coupled_initial (elfL := elfL) (elfR := elfR) h
   refine ⟨hr, by rw [hpcL, hpcR, he], fun x hx => hmem x (hb x hx).1 ?_⟩
+  rintro ⟨j, r, -, hv, -⟩
+  simp only [auxEntries, aux] at hv
+  exact hv rfl
+
+/-- **In-place L4 entry (AArch64)**: coupled handoffs of two images equal outside `[lo, hi)`, with
+    the same auxiliary vector, start in states equal except memory, and the memories have the same
+    bytes and permissions at every address outside `[lo, hi)`. -/
+theorem coupled_inplace_a64 {elfL elfR : Elf} {inL inR : Input} {cL cR : LinuxA64.Choice}
+    {lo hi : Nat} (h : CoupledA64 inL inR cL cR) (same : elfL.sameOutside elfR lo hi = true)
+    (aux : cL.auxiliary = cR.auxiliary) :
+    (∀ m, { LinuxA64.initial elfL inL cL with mem := m } =
+      { LinuxA64.initial elfR inR cR with mem := m }) ∧
+    ∀ x : Word, inRegion lo hi x.toNat = false →
+      (LinuxA64.initial elfL inL cL).mem.read8 x = (LinuxA64.initial elfR inR cR).mem.read8 x ∧
+      (LinuxA64.initial elfL inL cL).mem.rawPerm x = (LinuxA64.initial elfR inR cR).mem.rawPerm x := by
+  obtain ⟨he, -, -, hb⟩ := Elf.sameOutside_sound same
+  obtain ⟨-, -, -, hmem, hperm⟩ := coupled_initial_a64 (elfL := elfL) (elfR := elfR) h
+  refine ⟨fun m => ?_, fun x hx => ⟨hmem x (hb x hx).1 ?_, hperm x (hb x hx).2.1 (hb x hx).2.2.1
+    (hb x hx).2.2.2⟩⟩
+  · simp only [LinuxA64.initial, h.machineState, h.sp, he]
   rintro ⟨j, r, -, hv, -⟩
   simp only [auxEntries, aux] at hv
   exact hv rfl
