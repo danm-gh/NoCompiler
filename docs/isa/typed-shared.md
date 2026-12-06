@@ -328,3 +328,27 @@ queries, modular widths, capability identity and the certificate layout
 when consolidating checkers. An apparent duplicate that differs in any
 of those properties needs a parameterized interface and a checker
 comparison before replacement.
+
+### Cleanup checkpoint
+
+1. RV64 and AArch64 share the callee-first checker traversal, the linked
+   frame-table fold, the library projection and lookup proof, and the
+   proof that a resolved callee domain lies inside its caller. The
+   target still supplies the code extent and its callee checks.
+2. AArch64 register writes and fact extension use the shared binding
+   and fact-preservation proofs. The local lookup and variable-bound
+   copies were removed. Subtyping still uses each ISA's slot and
+   capability invariants.
+3. AArch64 uses the shared known-or-affine operand evaluation proof.
+   The fallback literal policy remains an input so a signed offset
+   need not be treated as an unsigned value. RV64 retains the
+   instruction-family proofs that justify the transfer-domain
+   operations passed to the common driver.
+4. Thumb-2 now retains the checked call's selected domain, callee
+   entry environment and continuation. Its linked theorem applies
+   `Generic.reach_frames` and maintains point types through both
+   direct and register calls. The linked fixtures cover Cortex-M4
+   and Cortex-M7 call/resume boundaries.
+5. The three targets use the shared linked view projection, which
+   drops entry-register bindings and keeps facts witnessed by the
+   active point's local valuation.
