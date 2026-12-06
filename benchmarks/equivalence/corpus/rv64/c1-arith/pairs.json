@@ -1,0 +1,571 @@
+{
+ "isa": "rv64",
+ "group": "c1-arith",
+ "pairs": [
+  {
+   "id": "rv64-c1-arith-constfold",
+   "class": "C1",
+   "transformation": "arithmetic/constant-folding",
+   "level": "basic",
+   "left": "arith.s:constfold_l",
+   "right": "arith.s:constfold_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "rv64-c1-arith-mul10",
+   "class": "C1",
+   "transformation": "arithmetic/strength-reduction",
+   "level": "basic",
+   "left": "arith.s:mul10_l",
+   "right": "arith.s:mul10_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "rv64-c1-arith-mul10-bad",
+   "class": "C1",
+   "transformation": "arithmetic/strength-reduction",
+   "level": "basic",
+   "left": "arith.s:mul10_l",
+   "right": "arith.s:mul10_bad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "9x instead of 10x",
+   "witness": {
+    "seed": 2489221994,
+    "edge": true,
+    "inputs": {
+     "a0": "0x2"
+    }
+   }
+  },
+  {
+   "id": "rv64-c1-arith-reassoc",
+   "class": "C1",
+   "transformation": "arithmetic/reassociation",
+   "level": "basic",
+   "left": "arith.s:reassoc_l",
+   "right": "arith.s:reassoc_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    },
+    {
+     "reg": "a3",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "rv64-c1-arith-andnot",
+   "class": "C1",
+   "transformation": "arithmetic/bit-identity",
+   "level": "medium",
+   "left": "arith.s:andnot_l",
+   "right": "arith.s:andnot_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "a - (a & b) == a & ~b: not a linear identity"
+  },
+  {
+   "id": "rv64-c1-arith-udiv7",
+   "class": "C1",
+   "transformation": "arithmetic/division-by-constant",
+   "level": "advanced",
+   "left": "arith.s:udiv7_l",
+   "right": "arith.s:udiv7_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "multiply-high by the magic number 0x2492492492492493 with the add fix-up"
+  },
+  {
+   "id": "rv64-c1-arith-udiv7-bad",
+   "class": "C1",
+   "transformation": "arithmetic/division-by-constant",
+   "level": "advanced",
+   "left": "arith.s:udiv7_l",
+   "right": "arith.s:udiv7_bad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "fix-up and final shift missing",
+   "witness": {
+    "seed": 2473118865,
+    "edge": false,
+    "inputs": {
+     "a0": "0x9a50c7cbdf54cbff"
+    }
+   }
+  },
+  {
+   "id": "rv64-c1-arith-sdiv4",
+   "class": "C1",
+   "transformation": "arithmetic/division-by-constant",
+   "level": "medium",
+   "left": "arith.s:sdiv4_l",
+   "right": "arith.s:sdiv4_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "signed division rounds toward zero: bias negative values by 3"
+  },
+  {
+   "id": "rv64-c1-arith-sdiv4-bad",
+   "class": "C1",
+   "transformation": "arithmetic/division-by-constant",
+   "level": "medium",
+   "left": "arith.s:sdiv4_l",
+   "right": "arith.s:sdiv4_bad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "no bias: rounds toward minus infinity",
+   "witness": {
+    "seed": 979364032,
+    "edge": false,
+    "inputs": {
+     "a0": "-0x239897528aec2456"
+    }
+   }
+  },
+  {
+   "id": "rv64-c1-arith-abs",
+   "class": "C1",
+   "transformation": "arithmetic/branch-to-branchless",
+   "level": "medium",
+   "left": "arith.s:abs_l",
+   "right": "arith.s:abs_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "rv64-c1-arith-abs-max",
+   "class": "C1",
+   "transformation": "arithmetic/branch-to-branchless",
+   "level": "medium",
+   "left": "arith.s:abs_l",
+   "right": "arith.s:abs_max",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "Zbb max(x, -x)"
+  },
+  {
+   "id": "rv64-c1-arith-abs-bad",
+   "class": "C1",
+   "transformation": "arithmetic/branch-to-branchless",
+   "level": "medium",
+   "left": "arith.s:abs_l",
+   "right": "arith.s:abs_bad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "one's complement: off by one for negatives",
+   "witness": {
+    "seed": 4294127788,
+    "edge": false,
+    "inputs": {
+     "a0": "-0x4dfcc9640b196b43"
+    }
+   }
+  },
+  {
+   "id": "rv64-c1-arith-addw",
+   "class": "C1",
+   "transformation": "arithmetic/32-bit-operations",
+   "level": "basic",
+   "left": "arith.s:addw_l",
+   "right": "arith.s:addw_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i32"
+    },
+    {
+     "reg": "a1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "int + int; RV64: addw against add + sext.w (full register observed, sign-extended by both); AArch64: 32-bit against 64-bit add, low 32 bits observed"
+  },
+  {
+   "id": "rv64-c1-arith-madd32",
+   "class": "C1",
+   "transformation": "arithmetic/32-bit-operations",
+   "level": "basic",
+   "left": "arith.s:madd32_l",
+   "right": "arith.s:madd32_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i32"
+    },
+    {
+     "reg": "a1",
+     "type": "i32"
+    },
+    {
+     "reg": "a2",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "int a*b+c without overflow is not assumed: the pairs agree modulo 2^32",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "rv64-c1-arith-madd32-bad",
+   "class": "C1",
+   "transformation": "arithmetic/32-bit-operations",
+   "level": "basic",
+   "left": "arith.s:madd32_l",
+   "right": "arith.s:madd32_bad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i32"
+    },
+    {
+     "reg": "a1",
+     "type": "i32"
+    },
+    {
+     "reg": "a2",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "result not sign-extended: violates the LP64 int return convention",
+   "witness": {
+    "seed": 1005486038,
+    "edge": false,
+    "inputs": {
+     "a0": "-0x6d944d38",
+     "a1": "0x31f",
+     "a2": "0x53bdd108"
+    }
+   }
+  },
+  {
+   "id": "rv64-c1-arith-mulh",
+   "class": "C1",
+   "transformation": "arithmetic/signed-from-unsigned-product",
+   "level": "advanced",
+   "left": "arith.s:mulh_l",
+   "right": "arith.s:mulh_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "rv64-c1-arith-mulh-bad",
+   "class": "C1",
+   "transformation": "arithmetic/signed-from-unsigned-product",
+   "level": "advanced",
+   "left": "arith.s:mulh_l",
+   "right": "arith.s:mulh_bad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "correction for a negative b missing",
+   "witness": {
+    "seed": 2189523764,
+    "edge": false,
+    "inputs": {
+     "a0": "0x352835a7aa54a96b",
+     "a1": "-0x700dd8f86f38cdbc"
+    }
+   }
+  }
+ ]
+}

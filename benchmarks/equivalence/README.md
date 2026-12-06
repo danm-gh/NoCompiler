@@ -67,6 +67,7 @@ python3 -m venv ~/.local/opt/nc-eval-venv && ~/.local/opt/nc-eval-venv/bin/pip i
 PY=~/.local/opt/nc-eval-venv/bin/python
 $PY benchmarks/equivalence/tools/selftest.py rv64 && $PY benchmarks/equivalence/tools/selftest.py a64
 python3 benchmarks/equivalence/tools/gen_c0.py         # regenerate C0 (clang 15)
+python3 benchmarks/equivalence/tools/gen_c1.py         # rewrite the C1 manifests from their spec
 $PY benchmarks/equivalence/tools/labels.py [-n N] [--write-witness] [ID-FILTER…]
 ```
 
@@ -78,3 +79,4 @@ assembler flags: `tools/build.py`).
 | Group | Class | Pairs | Content |
 |---|---|---|---|
 | `rv64/c0`, `a64/c0` | C0 | 36 + 36 | 16 kernels of `corpus/src/kernels.c` (clang -O2) against themselves (`ident`), against the same code linked at another address (`moved`), and 4 one-instruction mutants each (`mutant`, semantic negatives) |
+| `rv64/c1-arith`, `a64/c1-arith` | C1 | 17 + 17 | constant folding, strength reduction, reassociation, a bit identity, division by constants (unsigned magic multiply, signed bias), branchless abs, 32-bit against 64-bit operations, signed high product from the unsigned one; 7 semantic negatives each |
