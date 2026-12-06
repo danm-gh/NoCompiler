@@ -1051,6 +1051,35 @@ pub(super) fn function(
                 })?;
             wide.insert(offset, binding(slot_binding, &mut facts)?);
         }
+        let explicit_owned = annotation
+            .owns
+            .as_ref()
+            .map(|clauses| {
+                clauses
+                    .iter()
+                    .map(|clause| {
+                        let cap = crate::sig::cap(clause, &scope)
+                            .map_err(|msg| CheckError::new(Rule::LoopInv, p.line, msg))?;
+                        if !matches!(
+                            cap.kind,
+                            CapKind::Token(_)
+                                | CapKind::Bytes {
+                                    heap: true,
+                                    mode: Mode::Rw,
+                                    ..
+                                }
+                        ) {
+                            return Err(error(
+                                Rule::LoopInv,
+                                p.line,
+                                "'owns' expects tokens or writable heap capabilities",
+                            ));
+                        }
+                        Ok(Owned::from_clause(names.fresh("cap"), None, cap))
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()?;
         if let Some(measure) = measure.clone() {
             loops.push(Loop {
                 head: index,
@@ -1071,7 +1100,7 @@ pub(super) fn function(
                 bound: vars,
                 measure,
                 line: p.line,
-                extra: (),
+                extra: explicit_owned,
             },
         );
     }
@@ -1204,8 +1233,13 @@ pub(super) fn function(
             let state = match incoming.as_slice() {
                 [] => None,
                 edges if invariants.contains_key(&index) => {
-                    let mut head = invariants[&index].state.clone();
+                    let invariant = &invariants[&index];
+                    let mut head = invariant.state.clone();
                     head.caps = edges[0].caps.clone();
+                    if let Some(explicit) = &invariant.extra {
+                        head.caps.retain(|cap| cap.origin.is_some());
+                        head.caps.extend(explicit.iter().cloned());
+                    }
                     for edge in edges {
                         check_invariant(names, index, edge, &head.caps)?;
                     }

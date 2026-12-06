@@ -154,3 +154,14 @@ exactly the object's function. Each difference is printed as `FILE:LINE: [rule] 
 Thumb source-only checking also accepts guarded byte borrows, `int` fields with checked exit values, read-only `u8` fields, and transfers of whole fieldless writable heap
 ranges and tokens. These contracts currently require source-only mode
 because the Thumb Lean certificate checker uses a smaller signature profile.
+
+A Thumb loop can declare its owned capabilities with `owns [ ... ]` in
+the `inv` annotation. Clauses can use the invariant variables and may
+have guards. Each incoming edge instantiates the clauses using its
+register and stack bindings, then checks the complete owned capability
+set. For example, `owns [phase = 0 => Buffer]` requires the `Buffer`
+token exactly when the edge's phase is zero. `owns []` requires no
+owned capabilities. Omit `owns` to infer the owned set at the loop
+entry. Borrowed regions continue to follow the function's borrow
+contract. Explicit loop ownership and partial contracts use the
+source-only Thumb checker.

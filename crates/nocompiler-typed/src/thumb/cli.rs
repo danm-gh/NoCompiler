@@ -163,9 +163,11 @@ pub(crate) fn check_sources<'a>(
             }
         };
         if let Some(((base, text), symbols, sizes)) = &image {
-            if !check::supports_lean(sig) {
+            let explicit_ownership = func.instrs.iter().flat_map(|point| &point.annots)
+                .any(|(_, annotation)| matches!(annotation, crate::syntax::Annot::Inv(inv) if inv.owns.is_some()));
+            if !check::supports_lean(sig) || explicit_ownership {
                 return fail(format!(
-                    "{}: signature requires a Thumb Lean certificate extension",
+                    "{}: contract requires a Thumb Lean certificate extension",
                     sig.name
                 ));
             }
