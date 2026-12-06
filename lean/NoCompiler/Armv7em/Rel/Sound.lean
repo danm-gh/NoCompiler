@@ -1495,6 +1495,16 @@ private theorem takenViaLowering_sound {prof : Profile} {ρ : Env} {σ : Side} {
           simpa only [hunview] using hq.1
     · exact True.intro
 
+private theorem finishFlow_sound {prof : Profile} {ρ : Env} {q : FlowState}
+    {side : Side} {t : State} (hq : FlowHolds prof ρ q (Lower.view t))
+    (hf : finishFlow q = some side) : Rep prof ρ side t := by
+  cases hf
+  have hp := hq.1
+  change Rep prof ρ q.side (Lower.unview (Lower.view t)) at hp
+  rw [Lower.unview_view] at hp
+  have eq : { t with itState := itOf q.side } = t := by rw [← Rep.itEq hp]
+  simpa only [eq] using rep_writeIT hp (itOf q.side)
+
 private theorem fullViaLowering_sound {prof : Profile} {ρ : Env}
     {σ : Side} {s t : State} {i : Instr} {ld : LdOp → Tm → Tm → Tm}
     (hld : ∀ op m a, (ld op m a).eval ρ = (Tm.ld op m a).eval ρ)
@@ -1506,16 +1516,65 @@ private theorem fullViaLowering_sound {prof : Profile} {ρ : Env}
     simpa only [Lower.unview_view] using hrep
   have h := Generic.Rel.sym_sound (Lower.isa prof) (symbolicFlow ld)
     (symbolicFlow_sound prof ρ ld hld) 64 (s := s) (t := t) (i := i) hr hex
-  refine Generic.Rel.Result.covers_finish (mach prof) ?_ h
-  intro q side hq hf
-  cases hf
-  have hp := hq.1
-  change Rep prof ρ q.side (Lower.unview (Lower.view t)) at hp
-  rw [Lower.unview_view] at hp
-  have hit := Rep.itEq hp
-  have h := rep_writeIT hp (itOf q.side)
-  have eq : { t with itState := itOf q.side } = t := by rw [← hit]
-  simpa only [eq] using h
+  exact Generic.Rel.Result.covers_finish (mach prof) finishFlow_sound h
+
+private theorem joinFlow_sound {prof : Profile} {ρ : Env}
+    {test : Tm} {yes no merged : FlowState} {s : Shared.MState 32 Lower.Reg Lower.Aux}
+    (hm : joinFlow test yes no = some merged)
+    (hs : if test.B ρ then FlowHolds prof ρ yes s else FlowHolds prof ρ no s) :
+    FlowHolds prof ρ merged s := by
+  unfold joinFlow at hm
+  split at hm
+  · rename_i heq
+    cases hm
+    let chosen := if test.B ρ then yes.side else no.side
+    have hr : Rep prof ρ chosen (Lower.unview s) := by
+      cases ht : test.B ρ <;> simp [chosen, ht] at hs ⊢ <;> exact hs.1
+    have hpc : chosen.pc = yes.side.pc := by
+      cases ht : test.B ρ <;> simp [chosen, ht, heq.1]
+    have hmem : chosen.mem = yes.side.mem := by
+      cases ht : test.B ρ <;> simp [chosen, ht, heq.2.1]
+    have hit : itOf chosen = itOf yes.side := by
+      cases ht : test.B ρ <;> simp [chosen, ht, heq.2.2]
+    have hterm (r : Nat) : (nfIte test (yes.side.regs r) (no.side.regs r)).eval ρ =
+        (chosen.regs r).eval ρ := by
+      rw [NoCompiler.Rel.nfIte_eval]
+      cases ht : test.B ρ <;> simp [chosen, ht, Tm.eval]
+    refine ⟨⟨?_, hr.2.1, ?_, ?_, ?_, ?_⟩, (fun h => by cases h), by simp [AlignedWords]⟩
+    · simpa [setIT, Gen.set, hpc] using hr.1
+    · intro r hlt
+      have hne : r ≠ slotIT := by unfold slotIT; omega
+      have hw : (nfIte test (yes.side.regs r) (no.side.regs r)).W ρ = (chosen.regs r).W ρ :=
+        congrArg NoCompiler.Rel.V.W (hterm r)
+      simpa [Gen.get, setIT, Gen.set, hne, hlt, hw] using hr.2.2.1 r hlt
+    · intro k hlt hb
+      have hne : 32 + k ≠ slotIT := by change k < 7 at hlt; unfold slotIT; omega
+      simp [Gen.get, setIT, Gen.set, hne] at hb ⊢
+      split at hb
+      · rename_i hflags
+        have hknown : (chosen.regs (32 + k)).isB = true := by
+          rcases hflags with hbad | ⟨hyes, hno⟩
+          · omega
+          · cases ht : test.B ρ <;> simp [chosen, ht, hyes, hno]
+        have hval := congrArg NoCompiler.Rel.V.B (hterm (32 + k))
+        rw [if_pos hflags]
+        exact hval.trans (hr.2.2.2.1 k hlt hknown)
+      · cases hb
+    · simpa [setIT, Gen.set, hmem] using hr.2.2.2.2.1
+    · change (Lower.unview s).itState.zeroExtend 64 = (itOf yes.side).zeroExtend 64
+      rw [Rep.itEq hr, hit]
+  · cases hm
+
+private theorem shiftViaLowering_sound {prof : Profile} {ρ : Env}
+    {ld : LdOp → Tm → Tm → Tm}
+    (hld : ∀ op m a, (ld op m a).eval ρ = (Tm.ld op m a).eval ρ)
+    {σ : Side} {s t : State} {i : Instr} (hrep : Rep prof ρ σ s)
+    (hex : exec prof i s = some t) : Cov prof ρ t (shiftViaLowering prof ld i σ) := by
+  have hr : FlowHolds prof ρ { side := σ } (Lower.view s) :=
+    ⟨by simpa only [Lower.unview_view] using hrep, (fun h => by cases h), by simp [AlignedWords]⟩
+  have h := Generic.Rel.symWithin_sound (Lower.isa prof) (symbolicFlow ld)
+    (symbolicFlow_sound prof ρ ld hld) joinFlow_sound 64 4 (s := s) (t := t) (i := i) hr hex
+  exact Generic.Rel.Result.covers_finish (mach prof) finishFlow_sound h
 
 private theorem onStuck_sound {prof : Profile} {ρ : Env} {t : State}
     {result : Res} {fallback : Unit → Res} (hresult : Cov prof ρ t result)
@@ -1555,46 +1614,48 @@ theorem sym_sound (prof : Profile) : Rel.Gen.Sym (mach prof) (isa prof) where
         by_cases hin : ((s.itState.toNat &&& 0xF) != 0) = true
         · simp only [hin, ↓reduceIte]
           split
-          · exact fullViaLowering_sound hld hrep hex
-          · have legacy : Cov prof ρ s'
-                (itLegacy ld p ((p.truncate 32 + BitVec.ofNat 32 i.width).zeroExtend 64)
-                  s.itState (State.itAdvance s.itState) i σ) := by
-              unfold itLegacy
-              dsimp only
-              cases hc : condT σ (BitVec.ofNat 4 (s.itState.toNat >>> 4)) with
-              | none => exact trivial
-              | some cnd =>
-                simp only
-                have hcur : s.currentCond = BitVec.ofNat 4 (s.itState.toNat >>> 4) := by
-                  unfold State.currentCond State.inITBlock; simp [hin]
-                have hcB : cnd.B ρ = condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV := by
-                  rw [hcur]; exact condT_B hrep hc
-                cases hres : stepExec ld p true ((p.truncate 32 + BitVec.ofNat 32 i.width).zeroExtend 64)
-                    (State.itAdvance s.itState) i σ with
-                | next σT =>
-                  simp only [Rel.Gen.Covers]
-                  by_cases hcond : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true
-                  · left
-                    refine ⟨by rw [hcB, hcond], ?_⟩
-                    have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inr hcond) hex
-                    simp only [hin, ↓reduceIte, hres, Cov, Rel.Gen.Covers] at hcov
-                    exact hcov
-                  · right
-                    have hcondF : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = false :=
-                      Bool.eq_false_iff.2 hcond
-                    refine ⟨by rw [hcB, hcondF], ?_⟩
-                    unfold exec at hex
-                    have hinIT : s.inITBlock = true := hin
-                    simp only [hfeat, Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte,
-                      hillegF, hinIT, hcondF, Bool.and_true, Option.some.injEq] at hex
-                    subst hex
-                    rw [← hpc32]
-                    have hfin := rep_finish hrep (p' := s.pc + BitVec.ofNat 32 i.width) rfl rfl
-                    simpa [hin] using hfin
-                | _ => exact trivial
-            split
-            · exact onStuck_sound (fullViaLowering_sound hld hrep hex) legacy
-            · exact legacy
+          · exact shiftViaLowering_sound hld hrep hex
+          · split
+            · exact fullViaLowering_sound hld hrep hex
+            · have legacy : Cov prof ρ s'
+                  (itLegacy ld p ((p.truncate 32 + BitVec.ofNat 32 i.width).zeroExtend 64)
+                    s.itState (State.itAdvance s.itState) i σ) := by
+                unfold itLegacy
+                dsimp only
+                cases hc : condT σ (BitVec.ofNat 4 (s.itState.toNat >>> 4)) with
+                | none => exact trivial
+                | some cnd =>
+                  simp only
+                  have hcur : s.currentCond = BitVec.ofNat 4 (s.itState.toNat >>> 4) := by
+                    unfold State.currentCond State.inITBlock; simp [hin]
+                  have hcB : cnd.B ρ = condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV := by
+                    rw [hcur]; exact condT_B hrep hc
+                  cases hres : stepExec ld p true ((p.truncate 32 + BitVec.ofNat 32 i.width).zeroExtend 64)
+                      (State.itAdvance s.itState) i σ with
+                  | next σT =>
+                    simp only [Rel.Gen.Covers]
+                    by_cases hcond : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true
+                    · left
+                      refine ⟨by rw [hcB, hcond], ?_⟩
+                      have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inr hcond) hex
+                      simp only [hin, ↓reduceIte, hres, Cov, Rel.Gen.Covers] at hcov
+                      exact hcov
+                    · right
+                      have hcondF : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = false :=
+                        Bool.eq_false_iff.2 hcond
+                      refine ⟨by rw [hcB, hcondF], ?_⟩
+                      unfold exec at hex
+                      have hinIT : s.inITBlock = true := hin
+                      simp only [hfeat, Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte,
+                        hillegF, hinIT, hcondF, Bool.and_true, Option.some.injEq] at hex
+                      subst hex
+                      rw [← hpc32]
+                      have hfin := rep_finish hrep (p' := s.pc + BitVec.ofNat 32 i.width) rfl rfl
+                      simpa [hin] using hfin
+                  | _ => exact trivial
+              split
+              · exact onStuck_sound (fullViaLowering_sound hld hrep hex) legacy
+              · exact legacy
         · have hinF : ((s.itState.toNat &&& 0xF) != 0) = false := Bool.eq_false_iff.2 hin
           simp only [hinF, Bool.false_eq_true, ↓reduceIte]
           unfold outsideSym
@@ -1656,7 +1717,7 @@ theorem sym_sound (prof : Profile) : Rel.Gen.Sym (mach prof) (isa prof) where
           · exact fullViaLowering_sound hld hrep hex
           · exact fullViaLowering_sound hld hrep hex
           · exact fullViaLowering_sound hld hrep hex
-          · exact fullViaLowering_sound hld hrep hex
+          · exact shiftViaLowering_sound hld hrep hex
           · split
             · exact takenViaLowering_sound hld hrep hinF hex false 8
             · split

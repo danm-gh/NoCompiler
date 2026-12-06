@@ -164,6 +164,17 @@ end
 def check (T : Transfer w R X S) (ops : List (MOp w R X)) (q : S) (post : S → Bool) : Bool :=
   T.checkAux post (count ops) ops q
 
+@[simp] theorem check_nil (T : Transfer w R X S) (q : S) (post : S → Bool) :
+    T.check [] q post = post q := rfl
+
+/-- An ordinary micro-op uses the primitive transfer before checking the remaining list. -/
+theorem check_cons (T : Transfer w R X S) {op : MOp w R X}
+    (h : ∀ c yes no, op ≠ .ite c yes no) (ops : List (MOp w R X)) (q : S) (post : S → Bool) :
+    T.check (op :: ops) q post = (T.step q op).any (fun q' => T.check ops q' post) := by
+  cases op
+  case ite c yes no => exact (h c yes no rfl).elim
+  all_goals simp only [check, count, opCount, Nat.add_comm 1, checkAux]
+
 /-- Soundness obligations for an abstract domain. A primitive transfer guarantees ordinary
     progress and accounts for the permissions of every access it performs. -/
 structure Sound [DecidableEq R] (T : Transfer w R X S) (I : OpSem w R X A)

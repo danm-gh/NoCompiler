@@ -655,10 +655,26 @@ def plainAddress (base : Reg4) : AddrMode → Bool
   | .pre _ | .post _ => base != Reg4.sp
   | .reg .. => true
 
+/-- Join completed data paths with an identical control position and memory term. -/
+def joinFlow (test : Tm) (yes no : FlowState) : Option FlowState :=
+  if yes.side.pc = no.side.pc ∧ yes.side.mem = no.side.mem ∧ itOf yes.side = itOf no.side then
+    let side := { yes.side with regs := fun r =>
+      let a := yes.side.regs r
+      let b := no.side.regs r
+      if r < 32 || (a.isB && b.isB) then nfIte test a b else unk }
+    some { side := setIT side (itOf yes.side) }
+  else none
+
+def finishFlow (q : FlowState) : Option Side :=
+  some (setIT q.side (itOf q.side))
+
+def shiftViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
+    (i : Instr) (σ : Side) : Res :=
+  (Generic.Rel.symWithin (Lower.isa prof) (symbolicFlow ld) joinFlow 64 4 i { side := σ }).finish finishFlow
+
 def fullViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
     (i : Instr) (σ : Side) : Res :=
-  (Generic.Rel.sym (Lower.isa prof) (symbolicFlow ld) 64 i { side := σ }).finish fun t =>
-    some (setIT t.side (itOf t.side))
+  (Generic.Rel.sym (Lower.isa prof) (symbolicFlow ld) 64 i { side := σ }).finish finishFlow
 
 /-- Block transfers whose completion does not depend on a loaded control target. -/
 def plainBlock : Instr → Bool
@@ -729,8 +745,9 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
   | .tstImm .. | .cmpImm .. | .cmnImm ..
   | .tstReg .. | .cmpReg .. | .cmnReg ..
   | .bfc .. | .bfi .. | .bfx ..
-  | .adcReg .. | .sbcReg .. | .shiftReg ..
+  | .adcReg .. | .sbcReg ..
   | .bl .. | .blx .. => fullViaLowering prof ld i σ
+  | .shiftReg .. => shiftViaLowering prof ld i σ
   | i =>
     if plainData i then takenViaLowering prof ld i false 8 σ
     else if plainBlock i then fullViaLowering prof ld i σ
@@ -744,7 +761,7 @@ def itLowered (i : Instr) : Bool :=
   | .nop .. | .adr .. | .tstImm .. | .cmpImm .. | .cmnImm ..
   | .tstReg .. | .cmpReg .. | .cmnReg ..
   | .bfc .. | .bfi .. | .bfx ..
-  | .adcReg .. | .sbcReg .. | .shiftReg ..
+  | .adcReg .. | .sbcReg ..
   | .bl .. | .blx .. => true
   | _ => plainData i
 
@@ -782,6 +799,7 @@ def sym (prof : Profile) (c : Code) (ld : LdOp → Tm → Tm → Tm) (p : Word) 
         let nextPc : Word := (p.truncate 32 + BitVec.ofNat 32 i.width).zeroExtend 64
         let nextIT : BitVec 8 := if inIT then State.itAdvance it else it
         if inIT then
+          if let .shiftReg .. := i then shiftViaLowering prof ld i σ else
           if itLowered i then fullViaLowering prof ld i σ else
           let legacy := fun () => itLegacy ld p nextPc it nextIT i σ
           if itGuarded i then onStuck (fullViaLowering prof ld i σ) legacy

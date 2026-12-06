@@ -32,7 +32,7 @@ example (prof : Profile) (σ : NoCompiler.Rel.Side) (pc : Word) (width : Nat)
   cases prof <;>
     simp only [nopViaLowering, Generic.Rel.sym, Lower.isa, Lower.lowerFor, Instr.feature,
       Profile.allowsFeature, ↓reduceIte, Lower.lower, Lower.fallthrough,
-      Generic.Rel.Symbolic.run, symbolicFlow, scratchStep, flowStep, flowJump, flowWord, hword, Option.bind_some, Option.map_some, hlow, itOf,
+      Generic.Rel.Symbolic.run, Generic.Rel.Symbolic.runWithin, symbolicFlow, scratchStep, flowStep, flowJump, flowWord, hword, Option.bind_some, Option.map_some, hlow, itOf,
       Generic.Rel.Result.finish] <;> rfl
 
 
@@ -388,6 +388,36 @@ example : (match itJump 0x4770 with
       let select (v : Word) := if test.B { NoCompiler.Rel.Env.zero with w := fun _ => v } then yes else no
       (select 0).pc.isNone && (select 1).pc == some 0x1002
     | _ => false) = true := by decide +kernel
+
+private def symbolicArithmeticShift : NoCompiler.Rel.Res :=
+  let σ := NoCompiler.Rel.Gen.set (NoCompiler.Rel.Gen.set operands 1 (.lit 0x80000000)) 2 (.var 2)
+  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1004 0
+    (.shiftReg .asr Reg4.r0 Reg4.r1 Reg4.r2 true false 4) σ
+
+example : selectedReg 0 symbolicArithmeticShift = some 0x80000000 := by decide +kernel
+example : selectedReg 1 symbolicArithmeticShift = some 0xc0000000 := by decide +kernel
+example : selectedReg 32 symbolicArithmeticShift = some 0xffffffff := by decide +kernel
+example : selectedReg 257 symbolicArithmeticShift = some 0xc0000000 := by decide +kernel
+
+private def shiftUnderIT : NoCompiler.Rel.Res :=
+  sym .base (⟨0x1000, #[0x4088]⟩ : Armv7em.Code) NoCompiler.Rel.Tm.ld 0x1000
+    (setIT (NoCompiler.Rel.Gen.set conditionInputs 0 (.lit 1)) 8)
+
+private def itShiftResult (guard count : Word) : Option Word :=
+  match shiftUnderIT with
+  | .fork test yes no =>
+    let env := { NoCompiler.Rel.Env.zero with w := fun r => if r = 0 then guard else count }
+    some (((if test.B env then yes else no).regs 0).W env)
+  | _ => none
+
+example : itShiftResult 0 3 = some 8 := by decide +kernel
+example : itShiftResult 1 3 = some 1 := by decide +kernel
+
+example : (joinFlow (.blit true) { side := symbolic 0x1000 } { side := symbolic 0x1002 }).isNone =
+    true := by decide +kernel
+
+example : (joinFlow (.blit true) { side := symbolic 0x1000 }
+    { side := { symbolic 0x1000 with mem := .mvar 1 } }).isNone = true := by decide +kernel
 
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
