@@ -561,6 +561,7 @@ fn axioms(out: &str, theorem: &str) -> Option<Vec<String>> {
 pub(crate) fn verify_thumb_l4(
     left: &str,
     right: &str,
+    module: Option<&str>,
     keep: Option<&str>,
 ) -> (Map<String, Value>, u8) {
     use std::{fs, path::Path};
@@ -571,6 +572,22 @@ pub(crate) fn verify_thumb_l4(
         result.insert("error".into(), json!(error));
         (result, code)
     };
+    if let Some(module) = module
+        && !module.split('.').all(|part| {
+            let mut chars = part.chars();
+            chars
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+    {
+        return fail(
+            result,
+            "invalid-input",
+            "invalid Lean module name".into(),
+            3,
+        );
+    }
     let read = |path: &str| {
         let bytes = fs::read(path).map_err(|err| format!("{path}: {err}"))?;
         if !bytes.starts_with(b"\x7fELF\x01\x01")
@@ -596,13 +613,15 @@ pub(crate) fn verify_thumb_l4(
         Err(err) => return fail(result, "tool-error", err.to_string(), 6),
     };
     let proof = dir.join("Deployed.lean");
+    let source = match module {
+        Some(module) => include_str!("../../../lean/tools/deploy/thumb-certificate-l4.lean")
+            .replace("CERTIFICATE_MODULE", module),
+        None => include_str!("../../../lean/tools/deploy/thumb-verify-l4.lean").to_string(),
+    };
     let write = || -> std::io::Result<()> {
         fs::write(dir.join("left.elf"), &left_bytes)?;
         fs::write(dir.join("right.elf"), &right_bytes)?;
-        fs::write(
-            &proof,
-            include_str!("../../../lean/tools/deploy/thumb-verify-l4.lean"),
-        )
+        fs::write(&proof, source)
     };
     if let Err(err) = write() {
         return fail(result, "tool-error", err.to_string(), 6);
@@ -648,7 +667,15 @@ pub(crate) fn verify_thumb_l4(
     result.insert("status".into(), json!("verified-l4"));
     result.insert("target".into(), json!("thumb"));
     result.insert("theorem".into(), json!("RelCheck.deployed_l4"));
-    result.insert("binding".into(), json!("RelCheck.firmware_inputs"));
+    if module.is_some() {
+        result.insert("binding".into(), json!("RelCheck.certificate"));
+        result.insert(
+            "hypotheses".into(),
+            json!(["leftReady", "rightReady", "entries", "retR", "pre"]),
+        );
+    } else {
+        result.insert("binding".into(), json!("RelCheck.firmware_inputs"));
+    }
     result.insert(
         "images".into(),
         json!({

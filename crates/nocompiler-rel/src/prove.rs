@@ -3003,6 +3003,9 @@ pub struct VerifyArgs {
     /// Check raw ELF files against the certified Cortex-M firmware pair.
     #[arg(long, conflicts_with = "in_place")]
     thumb_l4: bool,
+    /// Use MODULE.certificate for a different Thumb firmware pair.
+    #[arg(long, requires = "thumb_l4")]
+    thumb_l4_certificate: Option<String>,
 }
 
 #[derive(clap::Parser)]
@@ -3032,6 +3035,7 @@ impl VerifyArgs {
             Some(crate::deploy::verify_thumb_l4(
                 &self.left,
                 &self.right,
+                self.thumb_l4_certificate.as_deref(),
                 self.keep.as_deref(),
             ))
         } else if crate::deploy::is_elf_pair(&self.left, &self.right) {

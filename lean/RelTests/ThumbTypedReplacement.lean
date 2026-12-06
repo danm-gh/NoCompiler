@@ -9,6 +9,8 @@ open NoCompiler.Rel NoCompiler.Generic.Rel
 
 set_option maxRecDepth 32000
 
+def profile : Profile := .base
+
 def input (right : Bool) : ByteArray := if right then candidateBytes else bytes
 
 /-- For this leaf pair, propose its unmodified ABI entry type at every PC.
@@ -48,7 +50,7 @@ def bootR0 : Tm := .br .beq (.var 0) (.lit 0x08000028)
 def relation : Cert :=
   { outs := [0], zone := 0, entryMemR := 1, fuel := 8, pre := [bootR0] }
 
-def certificate : ThumbFlash.ReplacementCertificate Profile.base (input false) (input true) where
+def certificate : ThumbFlash.ReplacementCertificate profile (input false) (input true) where
   original := launch false
   candidate := launch true
   sameBoard := rfl

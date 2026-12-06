@@ -80,3 +80,11 @@ the images used by the typed startup and replacement certificate.
 candidate termination and the matching original run for each finished
 candidate run. The JSON verdict identifies the proof file and both input
 digests. Use `--keep DIR` to choose the parent directory for proof artifacts.
+
+For a different pair, add `--thumb-l4-certificate MODULE`. Build the module
+in the Lean project and expose `MODULE.profile : Armv7em.Profile` and
+`MODULE.certificate : ThumbFlash.ReplacementCertificate MODULE.profile left right`
+under the indicated namespace. The CLI checks the certificate at the exact
+input bytes. Its generated result is conditional on the two checked handoffs,
+the related entries, the candidate return address being outside its body, and
+the relational entry facts. The proof artifact states those premises.
