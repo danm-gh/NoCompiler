@@ -85,6 +85,10 @@ theorem exec_b (off : BitVec 64) (s : Arm64.State) : exec (.b off) s = s.setPC (
 theorem exec_ret (rn : Arm64.Reg) (s : Arm64.State) : exec (.ret rn) s = s.setPC (s.readReg64 rn) := by
   simp [A64.exec, execInstWithSvc]
 
+theorem exec_ldr (rt : Arm64.Reg) (addr : AddrMode) (s : Arm64.State) :
+    exec (.ldr .W64 .X64 false rt addr) s = execLdr .W64 .X64 false rt addr s := by
+  simp [A64.exec, execInstWithSvc]
+
 /-! ### Landing at a successor -/
 
 /-- The state after the instruction is at one of the successors, described by its type. -/
