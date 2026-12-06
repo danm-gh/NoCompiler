@@ -661,4 +661,64 @@ theorem deadWStepHyp_of_scan {E : SysEnv} {imgL : Image} {P : Dom} {s0 : RV64Mix
   · exact ag1.mem x h1
 
 
+/-! ## H-sys with a dead stack -/
+
+section
+variable (E : SysEnv) (imgL : Image) (P : Dom) (s0 : RV64Mixed.State)
+
+/-- **H-deadstack (system calls)**: at a reached running `ecall`, the call's memory footprint
+    misses the window there, and the window after the call covers it. An obligation of the
+    original program (no system call reads a stack byte the region left different; the kernel
+    keeps `sp`, and the stack map lists the return pc with that window). -/
+def SysStackHyp (foot : NoCompiler.State → Word → Prop) (S : StackMap) : Prop :=
+  ∀ l, ReachedM E imgL P s0 l → live l → imgL.fetch l.integer.pc = some (.ordinary, 0x00000073) →
+    (∀ x, foot l.integer x → ¬ inWin (wAt S l.integer.pc) (l.integer.reg Reg.sp) x) ∧
+    ∀ x, inWin (wAt S l.integer.pc) (l.integer.reg Reg.sp) x →
+      inWin (wAt S (E.next l.integer).pc) ((E.next l.integer).reg Reg.sp) x
+
+end
+
+/-- **H-sys with dead registers and a dead stack** from register locality (environment
+    assumption), H-sysmiss, H-sysdead and H-deadstack (system calls), the dead map checked, no
+    `ecall` in the region and the images fetching the same outside it. -/
+theorem sysHypW_of_regs {E : SysEnv} {imgL imgR : Image} {P : Dom} {s0 : RV64Mixed.State}
+    {foot : NoCompiler.State → Word → Prop} {regs : NoCompiler.State → List NoCompiler.Reg}
+    {Z : Word → Prop} {D : Dom} {K : DeadMap} {S : StackMap} {Xd : List Word}
+    (hloc : EnvRegs E foot regs) (hmiss : SysMissHyp E imgL P s0 foot Z)
+    (hsd : SysDeadHyp E imgL P s0 regs K) (hss : SysStackHyp E imgL P s0 foot S)
+    (hdead : deadOkX imgL.fetch D K Xd = true)
+    (hno : ∀ pc, D.mem pc → noEcall imgL.fetch pc = true)
+    (hfetch : ∀ pc, ¬ D.mem pc → imgL.fetch pc = imgR.fetch pc) :
+    SysHypW E imgL imgR P s0 Z K S := by
+  intro l r l' reach _ hf ag st
+  rcases st with sm | ⟨_, hl, rfl⟩
+  · exact absurd hf sm.notSyscall
+  · have hD : ¬ D.mem l.integer.pc := fun hD => by
+      have := hno _ hD
+      simp [noEcall, hf] at this
+    have hfp := (agV_parts ag).2.2.2
+    obtain ⟨hfw, hcov⟩ := hss l reach hl hf
+    refine ⟨{r with integer := E.next r.integer}, .inr ⟨?_, ?_, rfl⟩, ?_⟩
+    · rw [← agV_pc ag, ← hfetch _ hD]; exact hf
+    · rw [← (agV_parts ag).2.2.1]; exact hl
+    · have h1 := hloc.1 (zW Z S l) _ _ _ (agV_int ag)
+        (fun x hx h => h.elim (hmiss l reach hf hl x hx) (hfw x hx)) (hsd l reach hl hf)
+      refine agV_mono ?_ (agV_monoZ ?_ (agV_of h1 hfp))
+      · intro x hx
+        unfold vSt at hx
+        split at hx
+        · next hlv =>
+          have hpc : (E.next l.integer).pc = l.integer.pc + 4 := hloc.2 _ hlv
+          change vAt K (E.next l.integer).pc x = true at hx
+          rw [hpc] at hx
+          cases hk : K.lookup l.integer.pc with
+          | none => rw [vAt_none hk]
+          | some ks => exact vLe_sound ((deadOkX_mem hdead hk).2.1 hf) x hx
+        · cases hx
+      · intro x hx
+        rcases hx with hz | hw
+        · exact Or.inl hz
+        · exact Or.inr (hcov x hw)
+
+
 end NoCompiler.Rel.ReplaceMixed
