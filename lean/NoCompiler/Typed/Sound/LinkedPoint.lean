@@ -138,9 +138,8 @@ theorem reach_linked_points {c : Code} {D : Dom} {T : TokEnv}
 def frameEnv (table : List (Fn × Dom)) : Env :=
   table.map fun (f, d) => (f.entry, f.sig, d)
 
-def Prog.frameTable (table : List (Fn × Dom)) : List Fn → List (Fn × Dom)
-  | [] => table
-  | f :: fs => frameTable ((f, f.domIn (frameEnv table)) :: table) fs
+abbrev Prog.frameTable : List (Fn × Dom) → List Fn → List (Fn × Dom) :=
+  Generic.frameTable (fun f table => f.domIn (frameEnv table))
 
 structure LinkedTable (c : Code) (T : TokEnv) (table : List (Fn × Dom)) : Prop where
   bodies : ∀ f d, (f, d) ∈ table → f.check c = true
@@ -200,14 +199,8 @@ theorem Prog.frameTable_sound {c : Code} {T : TokEnv} :
           have witness : LinkedCallee T table cd p.1 (p.2.spec T) := by
             rw [← pcEq, ← sigEq]
             exact .body linked
-          refine ⟨align, cd, witness.cons, ?_, fun j hj => Fn.apart_sound apart hj⟩
-          intro x hx
-          unfold Shared.Dom.mem at hx ⊢
-          obtain ⟨r, hr, test⟩ := List.any_eq_true.1 hx
-          refine List.any_eq_true.2 ⟨r, List.mem_cons_of_mem _
-            (List.mem_flatMap.2 ⟨p, hp, ?_⟩), test⟩
-          rw [lookup]
-          exact hr
+          exact ⟨align, cd, witness.cons, Generic.Typed.callee_sub_program (extent := (f.entry, 4 * f.size)) (lookup := fun pc => env.lookup pc) hp lookup,
+            fun j hj => Fn.apart_sound apart hj⟩
       · obtain ⟨align, dg, callee, sub, apart⟩ := prior.links g d old p hp
         exact ⟨align, dg, callee.cons, sub, apart⟩
 

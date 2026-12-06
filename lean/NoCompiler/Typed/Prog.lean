@@ -1,3 +1,4 @@
+import NoCompiler.Generic.TypedProgram
 import NoCompiler.Typed.Check
 
 /-
@@ -22,10 +23,7 @@ def apartFrom (Dg : Dom) (n : Nat) : Bool :=
 
 /-- `f`'s domain in `E`: its own code and its callees' domains. -/
 def domIn (E : Env) : Dom :=
-  (f.entry, 4 * f.size) :: f.callees.flatMap fun p =>
-    match E.lookup p.1 with
-    | some (_, Dg) => Dg
-    | none => []
+  Generic.Typed.programDomain (f.entry, 4 * f.size) f.callees (fun pc => E.lookup pc)
 
 /-- Every callee is in `E` with the signature `f` uses, aligned, and away from `f`'s code. -/
 def callsOk (E : Env) : Bool :=

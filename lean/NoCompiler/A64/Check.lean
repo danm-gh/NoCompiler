@@ -1,3 +1,4 @@
+import NoCompiler.Generic.TypedProgram
 import NoCompiler.Generic.TypedMemory
 import NoCompiler.Generic.Typed
 import NoCompiler.A64.Lower.MixedFlow
@@ -1524,10 +1525,7 @@ def apartFrom (Dg : Dom) : Bool :=
 
 /-- `f`'s domain: its code and its callees' domains. -/
 def domIn (L : Lib) : Dom :=
-  (f.entry, 4 * f.size) :: f.callees.flatMap fun p =>
-    match L.lookup p.1 with
-    | some (_, Dg) => Dg
-    | none => []
+  Generic.Typed.programDomain (f.entry, 4 * f.size) f.callees (fun pc => L.lookup pc)
 
 /-- Every callee is in the library with the signature `f` uses, its domain apart from `f`. -/
 def callsOk (L : Lib) : Bool :=

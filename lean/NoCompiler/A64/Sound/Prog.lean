@@ -1,3 +1,4 @@
+import NoCompiler.Generic.Point
 import NoCompiler.A64.Sound.Main
 
 /-
@@ -44,13 +45,8 @@ theorem callsOk_soundWith {resolved : Word → Sig → Dom → Prop} {f : Fn} {c
     rw [hl] at this
     simp only [Bool.and_eq_true, decide_eq_true_eq] at this
     obtain ⟨rfl, hap⟩ := this
-    refine ⟨Dg, hL _ (lookup_mem hl), fun x hx => ?_, apartFrom_sound hap, resolve _ (lookup_mem hl)⟩
-    unfold Shared.Dom.mem at hx ⊢
-    obtain ⟨r, hr, hlt⟩ := List.any_eq_true.1 hx
-    refine List.any_eq_true.2 ⟨r, ?_, hlt⟩
-    unfold Fn.domIn
-    refine List.mem_cons_of_mem _ (List.mem_flatMap.2 ⟨p, hp, ?_⟩)
-    rw [hl]; exact hr
+    exact ⟨Dg, hL _ (lookup_mem hl), Generic.Typed.callee_sub_program (extent := (f.entry, 4 * f.size)) (lookup := fun pc => L.lookup pc) hp hl,
+      apartFrom_sound hap, resolve _ (lookup_mem hl)⟩
 
 theorem callsOk_sound {f : Fn} {c : Code} {T : TokEnv} {L : Lib} (hL : L.Ok c T)
     (h : f.callsOk L = true) : f.CalleesOk c (f.domIn L) T :=
@@ -65,12 +61,9 @@ theorem Prog.check_sound (c : Code) (T : TokEnv) :
     simp only [Prog.check, Bool.and_eq_true] at h
     obtain ⟨⟨hf, hc⟩, hrest⟩ := h
     have hm : MeetsFA c (f.domIn L) f.entry T f.sig :=
-      f.check_soundA c T (fun x hx => by
-        unfold Shared.Dom.mem at hx ⊢
-        obtain ⟨r, hr, hlt⟩ := List.any_eq_true.1 hx
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
-        subst hr
-        exact List.any_eq_true.2 ⟨_, List.mem_cons_self .., hlt⟩) (callsOk_sound hL hc) hf
+      f.check_soundA c T (Generic.Typed.extent_sub_program
+        (extent := (f.entry, 4 * f.size)) (callees := f.callees) (lookup := fun pc => L.lookup pc))
+        (callsOk_sound hL hc) hf
     refine Prog.check_sound c T _ fs hrest (fun q hq => ?_)
     rcases List.mem_cons.1 hq with rfl | hq
     · exact hm
@@ -101,9 +94,8 @@ theorem Lib.ok_nil (c : Code) (T : TokEnv) : Lib.Ok c T [] := fun _ h => nomatch
 def frameLib (table : List (Fn × Dom)) : Lib :=
   table.map fun (f, d) => (f.entry, f.sig, d)
 
-def Prog.frameTable (table : List (Fn × Dom)) : List Fn → List (Fn × Dom)
-  | [] => table
-  | f :: fs => frameTable ((f, f.domIn (frameLib table)) :: table) fs
+abbrev Prog.frameTable : List (Fn × Dom) → List Fn → List (Fn × Dom) :=
+  Generic.frameTable (fun f table => f.domIn (frameLib table))
 
 theorem Prog.frameTable_sound (c : Code) (T : TokEnv) :
     ∀ (table : List (Fn × Dom)) (fs : List Fn), Prog.check c (frameLib table) fs = true →
@@ -118,13 +110,9 @@ theorem Prog.frameTable_sound (c : Code) (T : TokEnv) :
     simp only [Prog.check, Bool.and_eq_true] at checked
     obtain ⟨⟨body, calls⟩, rest⟩ := checked
     let D := f.domIn (frameLib table)
-    have inside : Shared.Dom.sub [(f.entry, 4 * f.size)] D := by
-      intro pc h
-      unfold Shared.Dom.mem at h ⊢
-      obtain ⟨r, hr, hlt⟩ := List.any_eq_true.1 h
-      simp only [List.mem_singleton] at hr
-      subst r
-      exact List.any_eq_true.2 ⟨_, List.mem_cons_self .., hlt⟩
+    have inside : Shared.Dom.sub [(f.entry, 4 * f.size)] D :=
+      Generic.Typed.extent_sub_program (extent := (f.entry, 4 * f.size))
+        (callees := f.callees) (lookup := fun pc => (frameLib table).lookup pc)
     have meets := f.check_soundA c T inside (callsOk_sound libOk calls) body
     have resolved := callsOk_soundWith (resolved := linkedTarget table) libOk calls (by
       intro q hq

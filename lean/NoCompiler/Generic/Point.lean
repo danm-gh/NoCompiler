@@ -63,4 +63,10 @@ theorem ReturnStack.replace {State Frame : Type} {ready : Frame → Prop}
   | pending callerReady resume below =>
     exact .pending callerReady (fun s actual => resume s (exit s actual)) below
 
+/-- Record each checked function with the domain computed from earlier entries. -/
+def frameTable {Fn Dom : Type} (domain : Fn → List (Fn × Dom) → Dom)
+    (prior : List (Fn × Dom)) : List Fn → List (Fn × Dom)
+  | [] => prior
+  | f :: fs => frameTable domain ((f, domain f prior) :: prior) fs
+
 end NoCompiler.Generic
