@@ -668,7 +668,7 @@ def joinFlow (test : Tm) (yes no : FlowState) : Option FlowState :=
 def finishFlow (q : FlowState) : Option Side :=
   some (setIT q.side (itOf q.side))
 
-def shiftViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
+def nestedViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
     (i : Instr) (σ : Side) : Res :=
   (Generic.Rel.symWithin (Lower.isa prof) (symbolicFlow ld) joinFlow 64 4 i { side := σ }).finish finishFlow
 
@@ -744,10 +744,8 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
     else legacy ()
   | .tstImm .. | .cmpImm .. | .cmnImm ..
   | .tstReg .. | .cmpReg .. | .cmnReg ..
-  | .bfc .. | .bfi .. | .bfx ..
-  | .adcReg .. | .sbcReg ..
-  | .bl .. | .blx .. => fullViaLowering prof ld i σ
-  | .shiftReg .. => shiftViaLowering prof ld i σ
+  | .bfc .. | .bfi .. | .bl .. | .blx .. => fullViaLowering prof ld i σ
+  | .shiftReg .. | .adcReg .. | .sbcReg .. | .bfx .. => nestedViaLowering prof ld i σ
   | i =>
     if plainData i then takenViaLowering prof ld i false 8 σ
     else if plainBlock i then fullViaLowering prof ld i σ
@@ -760,10 +758,12 @@ def itLowered (i : Instr) : Bool :=
   match i with
   | .nop .. | .adr .. | .tstImm .. | .cmpImm .. | .cmnImm ..
   | .tstReg .. | .cmpReg .. | .cmnReg ..
-  | .bfc .. | .bfi .. | .bfx ..
-  | .adcReg .. | .sbcReg ..
-  | .bl .. | .blx .. => true
+  | .bfc .. | .bfi .. | .bl .. | .blx .. => true
   | _ => plainData i
+
+def itNested : Instr → Bool
+  | .shiftReg .. | .adcReg .. | .sbcReg .. | .bfx .. => true
+  | _ => false
 
 def itGuarded (i : Instr) : Bool :=
   match i with
@@ -799,7 +799,7 @@ def sym (prof : Profile) (c : Code) (ld : LdOp → Tm → Tm → Tm) (p : Word) 
         let nextPc : Word := (p.truncate 32 + BitVec.ofNat 32 i.width).zeroExtend 64
         let nextIT : BitVec 8 := if inIT then State.itAdvance it else it
         if inIT then
-          if let .shiftReg .. := i then shiftViaLowering prof ld i σ else
+          if itNested i then nestedViaLowering prof ld i σ else
           if itLowered i then fullViaLowering prof ld i σ else
           let legacy := fun () => itLegacy ld p nextPc it nextIT i σ
           if itGuarded i then onStuck (fullViaLowering prof ld i σ) legacy

@@ -1565,11 +1565,11 @@ private theorem joinFlow_sound {prof : Profile} {ρ : Env}
       rw [Rep.itEq hr, hit]
   · cases hm
 
-private theorem shiftViaLowering_sound {prof : Profile} {ρ : Env}
+private theorem nestedViaLowering_sound {prof : Profile} {ρ : Env}
     {ld : LdOp → Tm → Tm → Tm}
     (hld : ∀ op m a, (ld op m a).eval ρ = (Tm.ld op m a).eval ρ)
     {σ : Side} {s t : State} {i : Instr} (hrep : Rep prof ρ σ s)
-    (hex : exec prof i s = some t) : Cov prof ρ t (shiftViaLowering prof ld i σ) := by
+    (hex : exec prof i s = some t) : Cov prof ρ t (nestedViaLowering prof ld i σ) := by
   have hr : FlowHolds prof ρ { side := σ } (Lower.view s) :=
     ⟨by simpa only [Lower.unview_view] using hrep, (fun h => by cases h), by simp [AlignedWords]⟩
   have h := Generic.Rel.symWithin_sound (Lower.isa prof) (symbolicFlow ld)
@@ -1614,7 +1614,7 @@ theorem sym_sound (prof : Profile) : Rel.Gen.Sym (mach prof) (isa prof) where
         by_cases hin : ((s.itState.toNat &&& 0xF) != 0) = true
         · simp only [hin, ↓reduceIte]
           split
-          · exact shiftViaLowering_sound hld hrep hex
+          · exact nestedViaLowering_sound hld hrep hex
           · split
             · exact fullViaLowering_sound hld hrep hex
             · have legacy : Cov prof ρ s'
@@ -1704,20 +1704,8 @@ theorem sym_sound (prof : Profile) : Rel.Gen.Sym (mach prof) (isa prof) where
               · exact takenViaLowering_sound hld hrep hinF hex false 5
               · exact onStuck_sound (fullViaLowering_sound hld hrep hex) hlegacy
             · exact hlegacy
-          · exact fullViaLowering_sound hld hrep hex
-          · exact fullViaLowering_sound hld hrep hex
-          · exact fullViaLowering_sound hld hrep hex
-          · exact fullViaLowering_sound hld hrep hex
-          · exact fullViaLowering_sound hld hrep hex
-          · exact fullViaLowering_sound hld hrep hex
-          · exact fullViaLowering_sound hld hrep hex
-          · exact fullViaLowering_sound hld hrep hex
-          · exact fullViaLowering_sound hld hrep hex
-          · exact fullViaLowering_sound hld hrep hex
-          · exact fullViaLowering_sound hld hrep hex
-          · exact fullViaLowering_sound hld hrep hex
-          · exact fullViaLowering_sound hld hrep hex
-          · exact shiftViaLowering_sound hld hrep hex
+          all_goals try exact fullViaLowering_sound hld hrep hex
+          all_goals try exact nestedViaLowering_sound hld hrep hex
           · split
             · exact takenViaLowering_sound hld hrep hinF hex false 8
             · split

@@ -403,15 +403,31 @@ private def shiftUnderIT : NoCompiler.Rel.Res :=
   sym .base (⟨0x1000, #[0x4088]⟩ : Armv7em.Code) NoCompiler.Rel.Tm.ld 0x1000
     (setIT (NoCompiler.Rel.Gen.set conditionInputs 0 (.lit 1)) 8)
 
-private def itShiftResult (guard count : Word) : Option Word :=
-  match shiftUnderIT with
+private def itDataResult (guard operand : Word) : NoCompiler.Rel.Res → Option Word
   | .fork test yes no =>
-    let env := { NoCompiler.Rel.Env.zero with w := fun r => if r = 0 then guard else count }
+    let env := { NoCompiler.Rel.Env.zero with w := fun r => if r = 0 then guard else operand }
     some (((if test.B env then yes else no).regs 0).W env)
   | _ => none
 
-example : itShiftResult 0 3 = some 8 := by decide +kernel
-example : itShiftResult 1 3 = some 1 := by decide +kernel
+private def carryUnderIT : NoCompiler.Rel.Res :=
+  let regs := NoCompiler.Rel.Gen.set (NoCompiler.Rel.Gen.set conditionInputs 0 (.lit 7)) 1 (.lit 3)
+  let regs := NoCompiler.Rel.Gen.set regs slotC (.br .beq (.var 1) (.lit 0))
+  sym .base (⟨0x1000, #[0x4148]⟩ : Armv7em.Code) NoCompiler.Rel.Tm.ld 0x1000 (setIT regs 8)
+
+example : itDataResult 0 0 carryUnderIT = some 11 := by decide +kernel
+example : itDataResult 0 1 carryUnderIT = some 10 := by decide +kernel
+example : itDataResult 1 0 carryUnderIT = some 7 := by decide +kernel
+
+private def fieldUnderIT : NoCompiler.Rel.Res :=
+  sym .base (⟨0x1000, #[0xf341, 0x1003]⟩ : Armv7em.Code) NoCompiler.Rel.Tm.ld 0x1000
+    (setIT (NoCompiler.Rel.Gen.set conditionInputs 0 (.lit 1)) 8)
+
+example : itDataResult 0 0xa5 fieldUnderIT = some 0xfffffffa := by decide +kernel
+example : itDataResult 0 0x25 fieldUnderIT = some 2 := by decide +kernel
+example : itDataResult 1 0xa5 fieldUnderIT = some 1 := by decide +kernel
+
+example : itDataResult 0 3 shiftUnderIT = some 8 := by decide +kernel
+example : itDataResult 1 3 shiftUnderIT = some 1 := by decide +kernel
 
 example : (joinFlow (.blit true) { side := symbolic 0x1000 } { side := symbolic 0x1002 }).isNone =
     true := by decide +kernel
