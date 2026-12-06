@@ -502,11 +502,13 @@ theorem exec_congr {i : L.Instr} {ops : List (MOp w L.R L.X)} {V : L.R → Bool}
     · cases hs : L.exec i s <;> simp_all [Out.toOption]
     · cases ht : L.exec i t <;> simp_all [Out.toOption]
 
-/-- The same accesses: one state's step is allowed by `P` exactly when the other's is. -/
+/-- The same accesses: one state's step is allowed by `P` exactly when the other's is (both
+    runs nonfaulting: the permission correspondence of `IsaLowering` holds on completion). -/
 theorem instrOk_congr {i : L.Instr} {ops : List (MOp w L.R L.X)} {s t : L.State} (P : Perm w)
-    (hl : L.lower i = some ops) (ev : (L.runAt i ops t).2 = (L.runAt i ops s).2) :
+    (hl : L.lower i = some ops) (ev : (L.runAt i ops t).2 = (L.runAt i ops s).2)
+    (hs : (L.runAt i ops s).1 ≠ .fault) (ht : (L.runAt i ops t).1 ≠ .fault) :
     L.InstrOk P i s ↔ L.InstrOk P i t := by
-  rw [L.lower_access i ops s P hl, L.lower_access i ops t P hl]
+  rw [L.lower_access i ops s P hl hs, L.lower_access i ops t P hl ht]
   unfold IsaLowering.runAt at ev
   rw [ev]
 
