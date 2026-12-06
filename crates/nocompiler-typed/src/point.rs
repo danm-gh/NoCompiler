@@ -1,6 +1,7 @@
 //! Stored program-point types and joins shared by the ISA checkers.
 
-use crate::lin::Lin;
+use crate::formula::Formula;
+use crate::lin::{Lin, Var};
 use std::collections::BTreeMap;
 use std::ops::Add;
 
@@ -82,4 +83,52 @@ pub(crate) fn slots_after_write<K: Copy + Ord + Add<Output = K>>(
         kept.insert(offset, value);
     }
     kept
+}
+
+/// First unsuccessful binding during a typed edge check.
+pub(crate) enum BindingMismatch<'a, K> {
+    Overflow,
+    Value {
+        key: &'a K,
+        actual: Option<&'a Lin>,
+        expected: Lin,
+    },
+}
+
+/// Reuse the source point's binding after instantiating the successor's
+/// variables. The ISA supplies the width-dependent equality query.
+pub(crate) fn check_bindings<'a, K: Ord>(
+    source: &'a BTreeMap<K, Lin>,
+    target: &'a BTreeMap<K, Lin>,
+    subst: &BTreeMap<Var, Lin>,
+    mut equal: impl FnMut(&Lin, &Lin) -> bool,
+) -> Result<(), BindingMismatch<'a, K>> {
+    for (key, need) in target {
+        let expected = need.subst_all(subst).ok_or(BindingMismatch::Overflow)?;
+        let actual = source.get(key);
+        if !actual.is_some_and(|actual| equal(actual, &expected)) {
+            return Err(BindingMismatch::Value {
+                key,
+                actual,
+                expected,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Check instantiated facts in certificate order. Failure retains the exact
+/// query for the ISA's diagnostic; None denotes substitution overflow.
+pub(crate) fn check_facts(
+    facts: &[Formula],
+    subst: &BTreeMap<Var, Lin>,
+    mut entails: impl FnMut(&Formula) -> bool,
+) -> Result<(), Option<Formula>> {
+    for fact in facts {
+        let query = fact.map_lin(&mut |e| e.subst_all(subst)).ok_or(None)?;
+        if !entails(&query) {
+            return Err(Some(query));
+        }
+    }
+    Ok(())
 }

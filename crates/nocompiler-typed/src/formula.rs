@@ -89,12 +89,16 @@ impl Formula {
             Formula::True | Formula::False => self.clone(),
         }
     }
+    /// The two bounds, in certificate order, for an unsigned word representative.
+    pub(crate) fn unsigned_bounds(e: &Lin, limit: i128) -> Option<[Formula; 2]> {
+        Some([Formula::Ge(e.clone()), Formula::lt(e, &Lin::konst(limit))?])
+    }
+
     /// `0 ≤ e < 2^64`.
     pub fn in_u64(e: &Lin) -> Option<Formula> {
-        Some(Formula::and(vec![
-            Formula::Ge(e.clone()),
-            Formula::lt(e, &Lin::konst(crate::lin::TWO64))?,
-        ]))
+        Some(Formula::and(
+            Self::unsigned_bounds(e, crate::lin::TWO64)?.into(),
+        ))
     }
     pub fn vars(&self, out: &mut BTreeSet<Var>) {
         match self {

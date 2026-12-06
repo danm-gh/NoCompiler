@@ -5,8 +5,10 @@ use crate::cfg::check_points;
 use crate::check::{CheckError, Rule};
 use crate::formula::Formula;
 use crate::lin::{Lin, Names, Var};
-use crate::point::{Point, intersect_facts, intersect_slots, slots_after_write};
-use crate::presburger::{Verdict, prove};
+use crate::point::{
+    Point, check_bindings, check_facts, intersect_facts, intersect_slots, slots_after_write,
+};
+use crate::presburger;
 use crate::sig::{self, CapKind, Scope, Sig};
 use crate::syntax::{Annot, FnKind, Mode, SInv};
 use crate::target::Target;
@@ -85,10 +87,7 @@ fn eq32(a: &Lin, b: &Lin) -> Formula {
 }
 
 fn range(e: &Lin) -> Formula {
-    Formula::and(vec![
-        Formula::Ge(e.clone()),
-        Formula::lt(e, &Lin::konst(WORD)).unwrap_or(Formula::False),
-    ])
+    Formula::unsigned_bounds(e, WORD).map_or(Formula::False, |bounds| Formula::and(bounds.into()))
 }
 
 fn write(point: &mut Ty, register: u8, value: Option<Lin>) {
@@ -128,12 +127,11 @@ struct Thumb<'a> {
 impl Thumb<'_> {
     fn entails(&self, state: &Ty, goal: &Formula) -> bool {
         let goal = goal.fold();
-        if goal == Formula::True || state.facts.contains(&goal) {
-            return true;
-        }
-        let mut facts = state.facts.clone();
-        facts.extend_from_slice(&self.base_facts);
-        prove(&facts, &goal) == Verdict::Proved
+        presburger::entails(&state.facts, &goal, || {
+            let mut facts = state.facts.clone();
+            facts.extend_from_slice(&self.base_facts);
+            facts
+        })
     }
 
     fn edge(
@@ -174,14 +172,9 @@ impl Thumb<'_> {
             got.zip(need.subst_all(&theta))
                 .is_some_and(|(got, need)| self.entails(source, &eq32(got, &need)))
         };
-        let regs_ok = target
-            .regs
-            .iter()
-            .all(|(r, e)| matches(source.regs.get(r), e));
-        let slots_ok = target
-            .slots
-            .iter()
-            .all(|(k, e)| matches(source.slots.get(k), e));
+        let equal = |got: &Lin, need: &Lin| self.entails(source, &eq32(got, need));
+        let regs_ok = check_bindings(&source.regs, &target.regs, &theta, equal).is_ok();
+        let slots_ok = check_bindings(&source.slots, &target.slots, &theta, equal).is_ok();
         let flags_ok = target.extra.flags.as_ref().is_none_or(|need| {
             source.extra.flags.as_ref().is_some_and(|got| {
                 got.sub == need.sub
@@ -189,10 +182,7 @@ impl Thumb<'_> {
                     && matches(Some(&got.b), &need.b)
             })
         });
-        let facts_ok = target.facts.iter().all(|fact| {
-            fact.map_lin(&mut |e| e.subst_all(&theta))
-                .is_some_and(|f| self.entails(source, &f))
-        });
+        let facts_ok = check_facts(&target.facts, &theta, |p| self.entails(source, p)).is_ok();
         if !(regs_ok && slots_ok && flags_ok && facts_ok) {
             return Err(error(
                 line,
@@ -399,13 +389,9 @@ impl Thumb<'_> {
     fn fresh_word(&self, state: &mut Ty, rd: u8, bound: i128) {
         let next = self.fresh_at(state);
         let value = Lin::var(Var(next));
-        state.facts.splice(
-            0..0,
-            [
-                Formula::Ge(value.clone()),
-                Formula::lt(&value, &Lin::konst(bound)).unwrap(),
-            ],
-        );
+        state
+            .facts
+            .splice(0..0, Formula::unsigned_bounds(&value, bound).unwrap());
         write(state, rd, Some(value));
     }
 
@@ -718,6 +704,24 @@ impl Thumb<'_> {
                 "nested IT block",
             ));
         }
+        let ins = &self.func.instrs[k].instr;
+        if matches!(ins, Instr::Cbz { .. })
+            || advance != 0
+                && matches!(
+                    ins,
+                    Instr::B { .. }
+                        | Instr::BCond { .. }
+                        | Instr::Bx { .. }
+                        | Instr::Bl { .. }
+                        | Instr::Pop { pop_pc: true, .. }
+                )
+        {
+            return Err(error(
+                self.func.instrs[k].line,
+                Rule::Profile,
+                "branch is not valid at this IT position",
+            ));
+        }
         if let Instr::Bx {
             cond: Some(explicit),
             ..
@@ -844,6 +848,9 @@ impl Thumb<'_> {
                 }
             }
             Instr::Push { regs } => {
+                if regs.contains(&SP) {
+                    return Err(error(line, Rule::Profile, "push cannot include sp"));
+                }
                 let sp = old_sp
                     .as_ref()
                     .and_then(|sp| sp.add_const(-4 * regs.len() as i128))
@@ -858,6 +865,9 @@ impl Thumb<'_> {
                 write(&mut state, SP, Some(sp));
             }
             Instr::Pop { regs, pop_pc } => {
+                if regs.contains(&SP) || *pop_pc && regs.contains(&LR) {
+                    return Err(error(line, Rule::Profile, "invalid pop register list"));
+                }
                 let sp = old_sp
                     .as_ref()
                     .ok_or_else(|| error(line, Rule::StackShape, "pop has no known sp"))?;

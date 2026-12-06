@@ -110,6 +110,15 @@ struct Solver {
 
 /// Decides `hyps ⊢ goal`. Hypotheses that share no variable with the goal (directly or
 /// through other hypotheses) are left out first; dropping hypotheses is sound.
+/// Discharge an exact fact before constructing the solver's hypotheses.
+pub(crate) fn entails(
+    facts: &[Formula],
+    goal: &Formula,
+    hypotheses: impl FnOnce() -> Vec<Formula>,
+) -> bool {
+    *goal == Formula::True || facts.contains(goal) || prove(&hypotheses(), goal) == Verdict::Proved
+}
+
 pub fn prove(hyps: &[Formula], goal: &Formula) -> Verdict {
     prove_with(hyps, goal, Budget::default())
 }

@@ -47,3 +47,28 @@ layouts, point ordering, freshness, stack slots, capability identity and
 rejection diagnostics during the migration. Compare Lean replay failures
 separately from export gaps and infrastructure timeouts. Keep Thumb-2
 positives and negatives separate from the fixed RV64/AArch64 baseline.
+
+## Thumb-2
+
+Use an explicit `#! target thumb` directive or `--target thumb`. The adapter
+uses AAPCS32, 32-bit word expressions and a separate IT/flags extension. A
+linked ELF32 enables exact mixed-width offsets and kernel replay. Closed
+direct calls are ordered callee-first and checked as a Lean program.
+
+```sh
+nocompiler safe check input.s --target thumb --image input.elf \
+  --export-lean Checked.lean --prove
+```
+
+The current Thumb signature profile allows unconditional, fieldless byte
+borrows and checked total code. The checker rejects unsupported
+instructions, unresolved callees, and loops without a checked invariant and
+decreasing measure. It shares the point scheduler, solver, scalar datapath,
+branch and access rules. The ISA adapter supplies AAPCS32 preservation,
+Thumb addressing, stack layout and predication.
+
+The Lean corpus runner selects the correct assembler for each ISA. It
+links Thumb fixtures to obtain the actual instruction widths, then
+rechecks the exported records. The load-without-borrow case reuses the
+accepted twin's types with the identical code and no borrow grant to test
+that Lean independently rejects the access.

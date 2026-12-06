@@ -12,8 +12,10 @@ use crate::check::{CheckError, Rule};
 use crate::formula::Formula;
 use crate::isa::Reg;
 use crate::lin::{Lin, Names, TWO64, Var};
-use crate::point::{Point, intersect_facts, intersect_slots, slots_after_write};
-use crate::presburger::{Verdict, prove};
+use crate::point::{
+    BindingMismatch, Point, check_bindings, check_facts, intersect_facts, intersect_slots,
+    slots_after_write,
+};
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, SInv};
 use crate::target::Target;
@@ -455,10 +457,7 @@ impl Ck<'_> {
 
     fn ent(&mut self, s: &Ty, goal: &Formula) -> bool {
         self.nqueries += 1;
-        if s.facts.contains(goal) || *goal == Formula::True {
-            return true;
-        }
-        prove(&self.hyps(s), goal) == Verdict::Proved
+        crate::presburger::entails(&s.facts, goal, || self.hyps(s))
     }
 
     fn ent_eqmod(&mut self, s: &Ty, a: &Lin, b: &Lin) -> bool {
@@ -500,11 +499,11 @@ impl Ck<'_> {
     }
 
     fn write_any(&mut self, s: &Ty, rd: XReg, x: Var, line: usize) -> F<Ty> {
-        let mut t = self.write(s, rd, Lin::var(x), line)?;
+        let value = Lin::var(x);
+        let mut t = self.write(s, rd, value.clone(), line)?;
         if rd != XReg::Zr {
             t.facts
-                .insert(0, Formula::lt(&Lin::var(x), &Lin::konst(TWO64)).unwrap());
-            t.facts.insert(0, Formula::Ge(Lin::var(x)));
+                .splice(0..0, Formula::unsigned_bounds(&value, TWO64).unwrap());
         }
         Ok(t)
     }
@@ -513,13 +512,12 @@ impl Ck<'_> {
     /// `write32`).
     fn write32(&self, s: &Ty, rd: XReg, x: Var, e: &Lin, line: usize) -> F<Ty> {
         // as the Lean `write32`: the facts even when `rd` is the zero register (`cmp w…`)
-        let mut t = self.write(s, rd, Lin::var(x), line)?;
+        let value = Lin::var(x);
+        let mut t = self.write(s, rd, value.clone(), line)?;
         let w = 1i128 << 32;
-        t.facts
-            .insert(0, Formula::Dvd(w, e.sub(&Lin::var(x)).unwrap_or_default()));
-        t.facts
-            .insert(0, Formula::lt(&Lin::var(x), &Lin::konst(w)).unwrap());
-        t.facts.insert(0, Formula::Ge(Lin::var(x)));
+        let [lo, hi] = Formula::unsigned_bounds(&value, w).unwrap();
+        let congruent = Formula::Dvd(w, e.sub(&value).unwrap_or_default());
+        t.facts.splice(0..0, [lo, hi, congruent]);
         Ok(t)
     }
 
@@ -2353,48 +2351,44 @@ impl Ck<'_> {
                 });
             }
         }
-        for p in &t.facts {
-            let q = p.map_lin(&mut |e| e.subst_all(th)).ok_or("overflow")?;
-            if !self.ent(s, &q) {
-                return Err(format!(
-                    "the fact {} does not hold here",
-                    q.display(self.names)
-                ));
-            }
-        }
-        for (r, e2) in &t.regs {
-            let e2t = e2.subst_all(th).ok_or("overflow")?;
-            match s.regs.get(r) {
-                Some(e1) if self.ent_eqmod(s, e1, &e2t) => {}
-                Some(e1) => {
-                    return Err(format!(
-                        "{} is {}, not {}",
-                        Target::Aarch64.reg_name(Reg(*r)),
-                        self.show(e1),
-                        self.show(&e2t)
-                    ));
-                }
-                None => {
-                    return Err(format!(
-                        "{} has no known value, the type says {}",
-                        Target::Aarch64.reg_name(Reg(*r)),
-                        self.show(&e2t)
-                    ));
-                }
-            }
-        }
-        for (c, e2) in &t.slots.wide {
-            let e2t = e2.subst_all(th).ok_or("overflow")?;
-            match s.slots.wide.get(c) {
-                Some(e1) if self.ent_eqmod(s, e1, &e2t) => {}
-                _ => {
-                    return Err(format!(
-                        "the stack word at sp₀{c:+} is not {}",
-                        self.show(&e2t)
-                    ));
-                }
-            }
-        }
+        check_facts(&t.facts, th, |q| self.ent(s, q)).map_err(|failure| match failure {
+            None => "overflow".into(),
+            Some(q) => format!("the fact {} does not hold here", q.display(self.names)),
+        })?;
+        check_bindings(&s.regs, &t.regs, th, |a, b| self.ent_eqmod(s, a, b)).map_err(
+            |failure| match failure {
+                BindingMismatch::Overflow => "overflow".into(),
+                BindingMismatch::Value {
+                    key,
+                    actual: Some(actual),
+                    expected,
+                } => format!(
+                    "{} is {}, not {}",
+                    Target::Aarch64.reg_name(Reg(*key)),
+                    self.show(actual),
+                    self.show(&expected)
+                ),
+                BindingMismatch::Value {
+                    key,
+                    actual: None,
+                    expected,
+                } => format!(
+                    "{} has no known value, the type says {}",
+                    Target::Aarch64.reg_name(Reg(*key)),
+                    self.show(&expected)
+                ),
+            },
+        )?;
+        check_bindings(&s.slots.wide, &t.slots.wide, th, |a, b| {
+            self.ent_eqmod(s, a, b)
+        })
+        .map_err(|failure| match failure {
+            BindingMismatch::Overflow => "overflow".into(),
+            BindingMismatch::Value { key, expected, .. } => format!(
+                "the stack word at sp₀{key:+} is not {}",
+                self.show(&expected)
+            ),
+        })?;
         for (c, e2) in &t.slots.narrow {
             let e2t = e2.subst_all(th).ok_or("overflow")?;
             let ok = match s.slots.narrow.get(c) {
