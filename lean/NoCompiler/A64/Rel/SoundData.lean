@@ -425,25 +425,28 @@ theorem bop_beq : (BitfieldOp.SBFM == BitfieldOp.UBFM) = false ∧ (BitfieldOp.B
     (BitfieldOp.UBFM == BitfieldOp.UBFM) = true ∧ (BitfieldOp.SBFM == BitfieldOp.SBFM) = true ∧
     (RegWidth.W64 == RegWidth.W64) = true ∧ (RegWidth.W32 == RegWidth.W64) = false := by decide
 
-theorem bitfield_weq {ρ : Env} {σ : Side} {s : Arm64.State} (h : Rep ρ σ s) (w : Width)
-    (op : BitfieldOp) (rd rn : Arm64.Reg) (immr imms : Nat) {t : Tm}
-    (hb : bitfieldT σ w op rd rn immr imms = some t) :
-    WEq w (t.W ρ) (evalBitfield w op (s.readReg w rd) (s.readReg w rn) immr imms) := by
-  have hsrc := rdW_W h w rn
-  have hdst := rdW_W h w rd
-  unfold bitfieldT at hb
-  unfold evalBitfield
-  simp only [srcW_eq] at hb ⊢
+def narrowValue (w : Arm64.RegWidth) (v : Word) : Word :=
+  match w with
+  | .W32 => (v.truncate 32).zeroExtend 64
+  | .W64 => v
+
+theorem bitfieldTerm_weq {ρ : Env} (w : Arm64.RegWidth) (op : Arm64.BitfieldOp)
+    {dst src : Tm} {d s : Word} (hdst : dst.W ρ = narrowValue w d)
+    (hsrc : src.W ρ = narrowValue w s) (immr imms : Nat) {t : Tm}
+    (hb : bitfieldTerm w op dst src immr imms = some t) :
+    WEq w (t.W ρ) (Arm64.evalBitfield w op d s immr imms) := by
+  unfold bitfieldTerm at hb
+  unfold Arm64.evalBitfield
   obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8⟩ := bop_beq
-  cases w <;> cases op <;> simp only [b1, b2, b3, b4, b5, b6, b7, b8, beq_self_eq_true, Bool.true_and, Bool.false_and,
-    reduceCtorEq, beq_iff_eq, Bool.false_eq_true, ite_false, decide_eq_true_eq] at hb ⊢
+  cases w <;> cases op <;> simp only [b1, b2, b3, b4, b5, b6, b7, b8, Bool.true_and, Bool.false_and,
+    beq_iff_eq, Bool.false_eq_true, ite_false] at hb ⊢
   all_goals
     generalize immr % _ = R at hb ⊢
     generalize imms % _ = S at hb ⊢
   iterate 8 (all_goals (try (split at hb <;> rename_i c <;>
-    (try simp only [c, ite_true, ite_false, Bool.false_eq_true, Bool.not_eq_true] at ⊢))))
+    (try simp only [c, ite_true, ite_false, Bool.false_eq_true] at ⊢))))
   all_goals (first | (cases hb; done) | (injection hb with e; subst e))
-  all_goals simp only [readReg_w32_idem, hsrc, hdst, nf_W, Tm.W_rop, evalR, W_nfSh, W_nfShW,
+  all_goals simp only [hsrc, hdst, narrowValue, nf_W, Tm.W_rop, evalR, W_nfSh, W_nfShW,
     evalSh, evalShW, Tm.W_lit, Tm.W_uop, evalU, sx32T_W]
   all_goals first
     | exact WEq.rfl' _ _
@@ -455,92 +458,19 @@ theorem bitfield_weq {ρ : Env} {σ : Side} {s : Arm64.State} (h : Rep ρ σ s) 
     simp only [Bool.and_eq_true, beq_iff_eq] at c
     obtain ⟨rfl, rfl⟩ := c
     exact (sext_bits _ _ (by decide)).symm
+
+theorem bitfield_weq {ρ : Env} {σ : Side} {s : Arm64.State} (h : Rep ρ σ s) (w : Width)
+    (op : BitfieldOp) (rd rn : Arm64.Reg) (immr imms : Nat) {t : Tm}
+    (hb : bitfieldT σ w op rd rn immr imms = some t) :
+    WEq w (t.W ρ) (evalBitfield w op (s.readReg w rd) (s.readReg w rn) immr imms) := by
+  have value (r : Arm64.Reg) : (rdW σ w r).W ρ = narrowValue w (s.readReg w r) := by
+    rw [rdW_W h, ← srcW_eq s w r]
+    cases w <;> simp [narrowValue]
+  exact bitfieldTerm_weq w op (value rd) (value rn) immr imms hb
+
 theorem exec_bitfield (w : Width) (op : BitfieldOp) (rd rn : Arm64.Reg) (immr imms : Nat)
     (s : Arm64.State) :
     exec (.bitfield w op rd rn immr imms) s =
       (s.writeReg w rd (evalBitfield w op (s.readReg w rd) (s.readReg w rn) immr imms)).advancePC := rfl
-
-/-! ## Conditional compares -/
-
-theorem exec_condCompareReg (w : Width) (isSub : Bool) (rn rm : Arm64.Reg) (nzcv : BitVec 4)
-    (cond : CondCode) (s : Arm64.State) :
-    exec (.condCompareReg w isSub rn rm nzcv cond) s =
-      if ConditionHolds cond s.pstate then
-        (match (evalAddSub w (if isSub then .SUBS else .ADDS) (s.readReg w rn) (s.readReg w rm) none).2 with
-         | some ps => s.setPState ps
-         | none => s).advancePC
-      else (s.setPState (PState.ofBits4 nzcv)).advancePC := by
-  simp only [A64.exec, execInstWithSvc, execCondCompare]; rfl
-
-theorem exec_condCompareImm (w : Width) (isSub : Bool) (rn : Arm64.Reg) (imm : BitVec 5)
-    (nzcv : BitVec 4) (cond : CondCode) (s : Arm64.State) :
-    exec (.condCompareImm w isSub rn imm nzcv cond) s =
-      if ConditionHolds cond s.pstate then
-        (match (evalAddSub w (if isSub then .SUBS else .ADDS) (s.readReg w rn) (imm.zeroExtend 64) none).2 with
-         | some ps => s.setPState ps
-         | none => s).advancePC
-      else (s.setPState (PState.ofBits4 nzcv)).advancePC := by
-  simp only [A64.exec, execInstWithSvc, execCondCompare]; rfl
-
-theorem rep_cmpFlags {ρ : Env} {σ : Side} {s : Arm64.State} (h : Rep ρ σ s) (w : Width)
-    (isSub : Bool) {a b : Tm} {x y : Word} (ha : WEq w (a.W ρ) x) (hb : WEq w (b.W ρ) y) :
-    ∃ ps, (evalAddSub w (if isSub then .SUBS else .ADDS) x y none).2 = some ps ∧
-      Rep ρ (cmpFlags σ w isSub a b) (s.setPState ps) := by
-  cases isSub
-  · exact rep_addFlags h w ha hb
-  · exact rep_subFlags h w ha hb
-
-theorem pick_ok {ρ : Env} {σt : Side} {st : Arm64.State} (ht : Rep ρ σt st) {c : Tm} {j : Nat}
-    (hj : j < 7) (b : Bool) :
-    FlOk ρ (pick σt c (32 + j) b) (if c.B ρ then flagOf st.pstate j else b) := by
-  intro hb
-  unfold pick at hb ⊢
-  cases hf : flagT σt (32 + j) with
-  | none => rw [hf] at hb; cases hb
-  | some t =>
-    simp only [B_asB, B_nfIte, Tm.B_blit, flagT_sound ht hj hf]
-
-theorem rep_ccFlags {ρ : Env} {σ σt : Side} {s : Arm64.State} (h : Rep ρ σ s) {c : Tm}
-    {cond : CondCode} (hc : c.B ρ = ConditionHolds cond s.pstate) {ps : PState}
-    (ht : Rep ρ σt (s.setPState ps)) (nzcv : BitVec 4) :
-    Rep ρ (ccFlags σ σt c nzcv)
-      (s.setPState (if ConditionHolds cond s.pstate then ps else PState.ofBits4 nzcv)) := by
-  have hp : (s.setPState ps).pstate = ps := rfl
-  have e : ∀ j (b : Bool), (if c.B ρ then flagOf ps j else b) =
-      (if ConditionHolds cond s.pstate then flagOf ps j else b) := by intro j b; rw [hc]
-  unfold ccFlags
-  apply rep_setFl h
-  · have := pick_ok ht (j := 0) (c := c) (by decide) (PState.ofBits4 nzcv).n
-    rw [hp, e] at this; intro hb; rw [this hb]; split <;> rfl
-  · have := pick_ok ht (j := 1) (c := c) (by decide) (PState.ofBits4 nzcv).z
-    rw [hp, e] at this; intro hb; rw [this hb]; split <;> rfl
-  · have := pick_ok ht (j := 2) (c := c) (by decide) (PState.ofBits4 nzcv).c
-    rw [hp, e] at this; intro hb; rw [this hb]; split <;> rfl
-  · have := pick_ok ht (j := 3) (c := c) (by decide) (PState.ofBits4 nzcv).v
-    rw [hp, e] at this; intro hb; rw [this hb]; split <;> rfl
-  · have := pick_ok ht (j := 4) (c := c) (by decide) ((PState.ofBits4 nzcv).n != (PState.ofBits4 nzcv).v)
-    rw [hp, e] at this; intro hb; rw [this hb]; split <;> rfl
-  · have := pick_ok ht (j := 5) (c := c) (by decide) ((PState.ofBits4 nzcv).c && !(PState.ofBits4 nzcv).z)
-    rw [hp, e] at this; intro hb; rw [this hb]; split <;> rfl
-  · have := pick_ok ht (j := 6) (c := c) (by decide)
-      (!(PState.ofBits4 nzcv).z && (PState.ofBits4 nzcv).n == (PState.ofBits4 nzcv).v)
-    rw [hp, e] at this; intro hb; rw [this hb]; split <;> rfl
-
-theorem rep_ccmp {ρ : Env} {σ : Side} {s : Arm64.State} (h : Rep ρ σ s) {p : Word}
-    (hp : s.pc = p) {c : Tm} {cond : CondCode} (hc : c.B ρ = ConditionHolds cond s.pstate)
-    (w : Width) (isSub : Bool) {a b : Tm} {x y : Word} (ha : WEq w (a.W ρ) x)
-    (hb : WEq w (b.W ρ) y) (nzcv : BitVec 4) :
-    Rep ρ { ccFlags σ (cmpFlags σ w isSub a b) c nzcv with pc := some (p + 4) }
-      (if ConditionHolds cond s.pstate then
-        (match (evalAddSub w (if isSub then .SUBS else .ADDS) x y none).2 with
-         | some ps => s.setPState ps
-         | none => s).advancePC
-      else (s.setPState (PState.ofBits4 nzcv)).advancePC) := by
-  obtain ⟨ps, hps, ht⟩ := rep_cmpFlags h w isSub ha hb
-  have r := rep_advance (rep_ccFlags h hc ht nzcv) (p := p) hp
-  rw [hps]
-  split
-  · rename_i hh; simpa only [hh, ite_true] using r
-  · rename_i hh; simpa only [hh, Bool.false_eq_true, ite_false] using r
 
 end NoCompiler.A64.Rel

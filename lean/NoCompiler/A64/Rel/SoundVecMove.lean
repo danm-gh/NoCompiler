@@ -1,5 +1,4 @@
 import NoCompiler.A64.Rel.SoundVecAcross
-import NoCompiler.A64.Rel.SoundVecMem
 
 /-!
 Moves between general and vector registers: `fmov` of a w, x or the upper half of a vector

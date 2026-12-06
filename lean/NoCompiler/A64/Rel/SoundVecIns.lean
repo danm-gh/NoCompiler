@@ -111,44 +111,6 @@ theorem cov_lowQ_const (C : Ctx ld ρ σ s p) (rd : BitVec 5) {e : Nat} (he : ok
   · by_cases h : i < 64 / e <;> simp [h, ht]
   · simp [hi, ht]
 
-theorem cov_simdLd1r (C : Ctx ld ρ σ s p) (q : Bool) (size : BitVec 2)
-    (rn : Arm64.Reg) (postIdx : Bool) (rm vt : BitVec 5)
-    (hs : (exec (.simdLd1r q size rn postIdx rm vt) s).status = .Running) :
-    Cov ρ (exec (.simdLd1r q size rn postIdx rm vt) s)
-      (step1 ld p (.simdLd1r q size rn postIdx rm vt) σ) := by
-  let sz := MemWidth.ofBits size
-  let e := sz.bytes * 8
-  let t := mskT e (ld (ldOp sz false) σ.mem (rd64 σ rn))
-  let v := (s.mem.readSized sz false (s.readReg64 rn)).zeroExtend 128
-  have he : okE e = true := by
-    rcases bv2_cases size with rfl | rfl | rfl | rfl <;> decide
-  have ht : t.W ρ = BitVec.ofNat 64 (v.toNat % 2 ^ e) := by
-    dsimp [t, v]
-    rw [mskT_W ρ (okE_le he), ld_W C.ld C.rep sz false (rd64_W C.rep rn)]
-    have hlt := (s.mem.readSized sz false (s.readReg64 rn)).isLt
-    simp [Nat.mod_eq_of_lt (Nat.lt_trans hlt (show 2 ^ 64 < 2 ^ 128 by decide))]
-  have h := rep_wrV' C.rep vt he (f := lowQ q e fun _ => t) (V := mapSimdLanes q e 0#128 fun _ => v)
-    (fun i hi => by
-      rw [lowQ_W, laneN_mapConst he, ht]
-      cases q <;> simp [hi])
-  simp only [A64.exec, execInstWithSvc] at hs ⊢
-  split at hs
-  · simp [State.setStatus] at hs
-  · rename_i ha
-    rw [if_neg ha]
-    split at hs
-    · simp [State.setStatus] at hs
-    · rename_i hr
-      rw [if_neg hr]
-      cases postIdx
-      · exact rep_advance h C.pc
-      · simp only [step1, if_true]
-        apply rep_advance (rep_wr64 h rn _) (by rw [writeReg64_pc]; exact C.pc)
-        rw [nf_W, Tm.W_rop, evalR, rd64_W C.rep]
-        by_cases h31 : rm = 31#5
-        · simp [h31, Tm.W_lit, sz]
-        · simp [h31, rd64_W C.rep]
-
 theorem cov_simdInsDup (C : Ctx ld ρ σ s p) (q op : Bool) (imm5 : BitVec 5) (imm4 : BitVec 4)
     (rn rd : BitVec 5) (hs : (exec (.simdInsDup q op imm5 imm4 rn rd) s).status = .Running) :
     Cov ρ (exec (.simdInsDup q op imm5 imm4 rn rd) s)
