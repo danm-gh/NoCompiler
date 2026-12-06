@@ -227,7 +227,7 @@ pub(crate) fn check_file(file: &str, src: &str, args: &crate::cli::CheckArgs) ->
             let prepared = if certs {
                 match crate::prove::certify_a64(&dir, &lean, &module) {
                     Ok(t) => {
-                        if let Err(e) = std::fs::write(format!("{out}.certs.lean"), &t) {
+                        if let Err(e) = std::fs::write(crate::certificate::artifact_path(out), &t) {
                             return crate::cli::input_error(format!("{out}.certs.lean: {e}"));
                         }
                         Some((t, String::new()))
@@ -251,7 +251,7 @@ pub(crate) fn check_file(file: &str, src: &str, args: &crate::cli::CheckArgs) ->
                         Ok(ax) if crate::prove::standard(&ax) => {
                             println!("prove: {thm} (axioms: {})", ax.join(", "));
                             let lean_module = if certs {
-                                format!("{out}.certs.lean")
+                                crate::certificate::artifact_path(out)
                             } else {
                                 out.clone()
                             };

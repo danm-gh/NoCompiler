@@ -534,3 +534,53 @@ pub(crate) fn replace_halfword(value: i128, halfword: u16, shift: u32, word32: b
         value as i128
     })
 }
+
+/// Floor-divide an affine term by a positive constant, recording the
+/// quotient constraints when the result cannot be computed directly.
+fn floor_quotient(
+    value: &Lin,
+    divisor: i128,
+    mut fresh: impl FnMut() -> Lin,
+    facts: &mut Vec<Formula>,
+) -> Option<Lin> {
+    if divisor == 1 {
+        return Some(value.clone());
+    }
+    if let Some(value) = value.as_const() {
+        return Some(Lin::konst(value.div_euclid(divisor)));
+    }
+    let quotient = fresh();
+    facts.extend(quotient_facts(
+        value,
+        &quotient,
+        divisor,
+        QuotientProof::RemainderBounds,
+    )?);
+    Some(quotient)
+}
+
+/// Extract a little-endian byte slice from an affine value. Quotient bounds
+/// keep the slice exact even when the original value is symbolic or negative.
+pub(crate) fn byte_slice(
+    value: &Lin,
+    offset: u32,
+    width: u32,
+    mut fresh: impl FnMut() -> Lin,
+    facts: &mut Vec<Formula>,
+    mut entails: impl FnMut(&Formula) -> bool,
+) -> Option<Lin> {
+    let scale = 1_i128.checked_shl(offset.checked_mul(8)?)?;
+    let modulus = 1_i128.checked_shl(width.checked_mul(8)?)?;
+    let end = scale.checked_mul(modulus)?;
+    let mut quotient = |divisor| {
+        if Formula::unsigned_bounds(value, divisor)?
+            .iter()
+            .all(&mut entails)
+        {
+            Some(Lin::konst(0))
+        } else {
+            floor_quotient(value, divisor, &mut fresh, facts)
+        }
+    };
+    quotient(scale)?.sub(&quotient(end)?.scale(modulus)?)
+}
