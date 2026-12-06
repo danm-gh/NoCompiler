@@ -328,6 +328,14 @@ run = ["{bin}/nocompiler", "verify", "examples/deploy/rv64-inplace_l.elf:add3", 
 timeout = 900
 
 [[case]]
+id = "elf-changed-rodata-a64"
+label = "semantic-negative"
+plan = "§4 binding: changed .rodata"
+what = "verify --in-place on AArch64 ET_EXEC: the slot replacement of l2-inplace-a64, plus a changed constant in .rodata: not in place"
+run = ["{bin}/nocompiler", "verify", "examples/deploy/a64-inplace_l.elf:add3", "examples/deploy/a64-inplace_rodata.elf:add3", "--in-place"]
+timeout = 900
+
+[[case]]
 id = "elf-changed-other-code"
 label = "semantic-negative"
 plan = "§4 binding: changed code outside the region"
@@ -402,6 +410,14 @@ id = "l2-inplace"
 label = "positive"
 what = "RV64 ET_EXEC in-place replacement of add3 in a 16-byte slot: verified-l2 with RelCheck.in_place"
 run = ["{bin}/nocompiler", "verify", "examples/deploy/rv64-inplace_l.elf:add3", "examples/deploy/rv64-inplace_r.elf:add3", "--in-place"]
+accept_json = { status = "verified-l2" }
+timeout = 900
+
+[[case]]
+id = "l2-inplace-a64"
+label = "positive"
+what = "AArch64 ET_EXEC in-place replacement of add3 in a 16-byte slot: verified-l2 with RelCheck.in_place"
+run = ["{bin}/nocompiler", "verify", "examples/deploy/a64-inplace_l.elf:add3", "examples/deploy/a64-inplace_r.elf:add3", "--in-place"]
 accept_json = { status = "verified-l2" }
 timeout = 900
 

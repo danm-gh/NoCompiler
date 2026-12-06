@@ -158,6 +158,9 @@ size. The verdict is `not-established` with the reason "not in place". The JSON 
 
 With coupled handoffs (`Deployment/Coupled.lean`) and the same auxiliary vector,
 `Linux.coupled_inplace` says the two initial RV64 states differ at most in the bytes of the region.
+`Linux.coupled_inplace_a64` says the same for AArch64: the initial states are equal except memory,
+and the memories have the same bytes and permissions outside the region. `--in-place` works the same
+way on AArch64 `ET_EXEC` (`a64-inplace_*.elf`).
 
 Not claimed: that code outside the region does not read the region (`elf-load-from-changed-code`).
 That is a whole-program fact (P1-A).
