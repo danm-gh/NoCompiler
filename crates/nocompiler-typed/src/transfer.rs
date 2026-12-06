@@ -1,7 +1,7 @@
 //! ISA-independent transfer of lowered integer expressions.
 
 use crate::formula::Formula;
-use crate::lin::{Lin, TWO64};
+use crate::lin::Lin;
 use crate::sig::CapKind;
 use crate::syntax::Mode;
 
@@ -162,6 +162,7 @@ pub(crate) fn capability_facts(
     guard: &Formula,
     kind: &CapKind,
     policy: CapabilityValidity,
+    word_limit: i128,
 ) -> Option<Formula> {
     let CapKind::Bytes {
         base, len, fields, ..
@@ -169,7 +170,7 @@ pub(crate) fn capability_facts(
     else {
         return None;
     };
-    let limit = Lin::konst(TWO64);
+    let limit = Lin::konst(word_limit);
     let end_bound = match policy {
         CapabilityValidity::FieldBounds => Formula::le(&base.add(len)?, &limit)?,
         CapabilityValidity::RangeBounds => {
@@ -460,14 +461,14 @@ pub(crate) enum LoadExtension {
 }
 
 /// Range of an unknown loaded value in the checker's integer representation.
-pub(crate) fn load_limits(bytes: i128, extension: LoadExtension) -> (i128, i128) {
+pub(crate) fn load_limits(word_bytes: i128, bytes: i128, extension: LoadExtension) -> (i128, i128) {
     match extension {
-        LoadExtension::Signed if bytes < 8 => {
+        LoadExtension::Signed if bytes < word_bytes => {
             let half = 1i128 << (8 * bytes - 1);
             (-half, half)
         }
         LoadExtension::Zero => (0, 1i128 << (8 * bytes)),
-        _ => (0, TWO64),
+        _ => (0, 1i128 << (8 * word_bytes)),
     }
 }
 

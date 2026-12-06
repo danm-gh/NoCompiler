@@ -423,6 +423,7 @@ impl Ck<'_> {
                 guard,
                 kind,
                 crate::transfer::CapabilityValidity::RangeBounds,
+                TWO64,
             )
         }));
         hyps
@@ -885,7 +886,7 @@ impl Ck<'_> {
                 } else {
                     LoadExtension::Zero
                 };
-                let (_, bound) = load_limits(*bytes as i128, extension);
+                let (_, bound) = load_limits(8, *bytes as i128, extension);
                 vec![(next, self.write_below(&s1, *rt, x, bound, line)?)]
             }
             Ins::Ret { rn } => {
@@ -2238,16 +2239,10 @@ impl Ck<'_> {
 /// edges instantiate it).
 fn join(tys: &[Ty], names: &mut Names) -> Ty {
     let first = &tys[0];
-    let mut regs = BTreeMap::new();
-    for (r, e) in &first.regs {
-        if let Some(joined) =
-            crate::point::join_register(e, tys[1..].iter().map(|t| t.regs.get(r)), || {
-                names.fresh(Target::Aarch64.reg_name(Reg(*r)))
-            })
-        {
-            regs.insert(*r, joined);
-        }
-    }
+    let regs = crate::point::join_sparse_registers(
+        &first.regs, tys[1..].iter().map(|t| &t.regs),
+        |r| names.fresh(Target::Aarch64.reg_name(Reg(r))),
+    );
     let (facts, slots) = first.join_facts_and_slots(&tys[1..], |fact| fact);
     let flags = if tys[1..].iter().all(|t| t.extra.flags == first.extra.flags) {
         first.extra.flags.clone()

@@ -254,7 +254,11 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
         return crate::a64::cli::check_file(file, &src, &args);
     }
     if target == crate::target::Target::Thumb {
-        return check_thumb_lean(file, &src, &args);
+        return if file.ends_with(".lean") {
+            check_thumb_lean(file, &src, &args)
+        } else {
+            crate::thumb::cli::check_file(file, &src, &args)
+        };
     }
     let natural = args.natural_loops();
     let CheckArgs {
@@ -597,15 +601,10 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
 ///
 /// Accepts a `.lean` file declaring one or more `def <id> : Fn` values (optionally bound to an
 /// ELF32 `EM_ARM` `--image`) and runs the Lean checker directly—no per-ISA Rust typed checker.
-fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs) -> ExitCode {
+pub(crate) fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs) -> ExitCode {
     use crate::lean_runtime::{self, Limits, Mode};
     use std::fmt::Write as _;
 
-    if !file.ends_with(".lean") {
-        return input_error(format!(
-            "{file}: Thumb-2 typed checks use the Lean checker; pass a .lean file defining `Armv7em.Fn` (with --image FILE.elf)"
-        ));
-    }
     if args.object.is_some() {
         return input_error("--object is not supported for Thumb-2");
     }

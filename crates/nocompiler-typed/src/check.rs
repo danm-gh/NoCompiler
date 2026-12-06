@@ -622,6 +622,7 @@ impl<'a> FnCheck<'a> {
                 &cap.guard,
                 &cap.kind,
                 crate::transfer::CapabilityValidity::FieldBounds,
+                TWO64,
             )
         }));
         h
@@ -2751,7 +2752,7 @@ impl<'a> FnCheck<'a> {
         } else {
             LoadExtension::Zero
         };
-        let (lo, hi) = load_limits(w, extension);
+        let (lo, hi) = load_limits(8, w, extension);
         for fact in Formula::bounds(&x, lo, hi).unwrap() {
             self.add_fact(st, fact);
         }

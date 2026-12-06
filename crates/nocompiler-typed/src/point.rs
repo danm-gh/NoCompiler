@@ -317,6 +317,17 @@ fn solve_binding(
     Some(result)
 }
 
+pub(crate) fn join_sparse_registers<'a, R: Copy + Ord + 'a>(
+    first: &BTreeMap<R, Lin>,
+    incoming: impl Iterator<Item = &'a BTreeMap<R, Lin>> + Clone,
+    mut fresh: impl FnMut(R) -> Var,
+) -> BTreeMap<R, Lin> {
+    first.iter().filter_map(|(&reg, value)| {
+        join_register(value, incoming.clone().map(|regs| regs.get(&reg)), || fresh(reg))
+            .map(|joined| (reg, joined))
+    }).collect()
+}
+
 /// Join one register. A sparse input can lose the binding entirely, while
 /// different known values require a fresh variable in the join.
 pub(crate) fn join_register<'a>(

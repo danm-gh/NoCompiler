@@ -94,3 +94,14 @@ Intermediate counts reflect source before the final formatting pass.
 |---|---:|---:|---:|---:|---:|
 | Formatted baseline | 3,892 | 3,811 | 7,703 | 1,680 | 175 |
 | Call contracts and state joins (intermediate) | 3,814 | 3,755 | 7,569 | 1,788 | 175 |
+| Call result states and the first Thumb adapter (intermediate) | 3,771 | 3,726 | 7,497 | 1,895 | 175 |
+
+The Thumb assembly route uses the shared point walker, sparse joins, affine
+transfer, capability bounds, and return obligations. The initial profile
+checks leaf functions with supported scalar arithmetic, borrowed byte
+ranges for scalar loads and stores, forward `b` and `cbz/cbnz`, and
+`bx lr`. It rejects unsupported operations at reachable points. Existing
+Thumb Lean input continues to go through the Lean checker. For assembly
+with a linked `--image`, the generated point table also goes through that
+checker before acceptance or proof. The Rust adapter is 247 lines at this
+checkpoint, plus 119 lines for the CLI and the reused 921-line parser.
