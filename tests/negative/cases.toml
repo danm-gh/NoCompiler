@@ -507,3 +507,10 @@ label = "semantic-negative"
 plan = "§4 composition: the segmented context table (large programs)"
 what = "one segment's check fails (Rel/ReplaceCtxSeg segOk/codeOk): the candidate differs at a covered pc; a segment's code is not the program's; a row drops a register the exit needs"
 lean = "RelTests.CtxScale.SmallNeg"
+
+[[case]]
+id = "lean-ctx-jt"
+label = "semantic-negative"
+plan = "§4 composition: indirect jumps (declared target sets)"
+what = "Rel/ReplaceCtx rejects a dynamic jump with no declared target set, and a declared target that is not a valid point (RelTests/CtxScale/Jt)"
+lean = "RelTests.CtxScale.Jt"

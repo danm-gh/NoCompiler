@@ -220,6 +220,10 @@ Implemented (shared `MOp` form, every ISA with an `IsaLowering`):
   (`ret`, `bx lr`) passes when its post set covers `out`; `relSim`'s `hret` (from a left
   invariant: the target is the entry return address) says the target leaves both programs and its
   agreeing set is within `out`.
+  Declared target sets (`Cert.jt`): a dynamic jump or call whose possible targets are listed
+  passes when every listed target is a valid point whose agreeing set the post set covers;
+  `relSim`'s `hjt` (from a left invariant, or later a value analysis) says the actual target is
+  listed. Test: `RelTests/CtxScale/Jt`.
 - `Rel/ReplaceCtxSeg.lean` (large programs): the table as a search tree of segments (`STree`),
   each a separate constant with its rows (`ITree`, O(log n) lookup) and its own code maps. One
   `decide` per segment (`segOk`, `codeOk`); `rowsOk_of_segsB` assembles `RowsOk` from the
