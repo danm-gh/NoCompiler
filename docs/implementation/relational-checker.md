@@ -53,7 +53,7 @@ checker accepts. `--infer lean` uses `Rel/Infer.lean` instead.
 Loop-free pairs without conditional branches (e.g. Fiat-Crypto field arithmetic) need no cuts.
 Both sides run into one graph of linear forms mod 2^64, with carries as atoms (`dag_sound`). The
 precondition (regions, separation, input ranges) comes from the left `#:` signature
-([syntax.md](typed-assembly.md)). An input range is a `where` fact `0 ≤ f ≤ M` on a field `{k: int(f)}`.
+([typed assembly](../specification/typed-assembly.md)). An input range is a `where` fact `0 ≤ f ≤ M` on a field `{k: int(f)}`.
 For typed pairs, `dag_equiv_of_typed` gives total equivalence (JSON `"safe": true`); otherwise the
 result is partial with `"safe": false`.
 
