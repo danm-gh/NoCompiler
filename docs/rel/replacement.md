@@ -211,10 +211,30 @@ Implemented (shared `MOp` form, every ISA with an `IsaLowering`):
   `Z`); `postList` computes the agreeing set after an instruction (Bool); `run_congr`: same
   access trace and related outcomes, given the run loads no byte of `Z` (`MissesRd`, a run-time
   premise discharged from a static bound).
-- `Rel/ReplaceCtx.lean`: `Ctx.Cert` (covered pcs, agreeing set per pc, region entries, domains);
-  `Ctx.ctxOk` (Bool: same instruction on both sides, `postList`, static successors `succList`
-  valid and `agr q ⊆ a`); `Ctx.relSim`: a `RelSim` for `Ctx.Inv`, hypotheses `hmiss`, `hG`
-  (left invariant) and `hreg` (region segments, from `RegionRefines` later).
+- `Rel/ReplaceCtx.lean`: `Ctx.Cert` (covered pcs `cov` as a function, agreeing set per pc,
+  region entries, domains); `Ctx.rowOk` (Bool: same instruction on both sides, `postList`,
+  static successors `succList` valid and `agr q ⊆ a`); `Ctx.RowsOk` (every covered pc passes);
+  `Ctx.relSim`: a `RelSim` for `Ctx.Inv`, hypotheses `hmiss`, `hG` (left invariant) and `hreg`
+  (region segments, from `RegionRefines` later). Small tables: `Ctx.ctxOk` over a list of pcs.
+- `Rel/ReplaceCtxSeg.lean` (large programs): the table as a search tree of segments (`STree`),
+  each a separate constant with its rows (`ITree`, O(log n) lookup) and its own code maps. One
+  `decide` per segment (`segOk`, `codeOk`); `rowsOk_of_segsB` assembles `RowsOk` from the
+  per-segment theorems without evaluating anything over the whole program.
+  - Why: `ctxOk` over a list is O(n²) in the kernel (list search in `okPt`, array-literal
+    indexing). Measured: 256 pcs 5.6 s / 1.8 GB.
+  - Segmented, on a 32-bit toy lowering (RelTests/CtxScale, generator
+    scripts/ctx-scale/genseg.py):
+    - 1 × 1024 rows: 7.9 s, 1.8 GB;
+    - 4 × 1024: 33 s, 2.0 GB;
+    - 16 × 1024 with code agreement and `RelSim`: 186 s, 2.56 GB.
+  - Linear in time, memory bounded per module.
+  - 300k rows, run (293 × 1024 = 300,032 rows, 19 check modules of 16 segments,
+    scripts/ctx-scale/genmod.py and runmod.sh, one lean process at a time):
+    - segment definitions: 12 s / 1.16 GB per module;
+    - each check module: about 205 s / 2.27 GB, flat from the first to the last;
+    - the assembly into `RowsOk` and `RelSim`: 0.5 s / 0.57 GB;
+    - 66 min in all; standard axioms.
+  - Not yet done: sharing the lookups inside one row (a third of the time).
 
 Interim RV64 form (until RV64 has an `IsaLowering`; §11):
 - `Rel/ReplaceCtxRV64.lean`: `ctxOk` over the archived RV64 congruence (`Rel/ReplaceAgreeRV64`),

@@ -75,11 +75,11 @@ def agr : BitVec 8 → Ab R := fun p =>
   else if p = 2 then (regsOf [0, 2, 3], noFlags)
   else (regsOf [2], noFlags)
 
-def C : Ctx.Cert toy := { pcs := [0, 1, 2], agr := agr, entry := fun _ => false, domL := dom, domR := dom }
+def C : Ctx.Cert toy := { cov := fun q => [0, 1, 2].contains q, agr := agr, entry := fun _ => false, domL := dom, domR := dom }
 
 def regs : List R := List.finRange 4
 
-theorem ctx_ok : Ctx.ctxOk C codeL codeR regs = true := by decide
+theorem ctx_ok : Ctx.ctxOk C [0, 1, 2] codeL codeR regs = true := by decide
 
 theorem run_not_in {σ : Type} {step : σ → σ → Prop} {inD : σ → Prop} {s f : σ}
     (h : Run step inD s f) : ¬ inD f := by
@@ -102,7 +102,7 @@ theorem toy_match {P : Perm 8} {l r f : St} (h0 : (l.pc = 0) ∧ l.reg 0 = r.reg
     · cases f <;> simp [agr, noFlags] at hf
   have inv : Ctx.Inv C (fun _ => True) (fun _ => False) l r :=
     ⟨trivial, ag0, by show Ctx.okPt C l.pc = true; rw [hl]; decide⟩
-  obtain ⟨g, hg, _, ag, _⟩ := Ctx.match_run (live := fun _ => true) C ctx_ok
+  obtain ⟨g, hg, _, ag, _⟩ := Ctx.match_run (live := fun _ => true) C (Ctx.rowsOk_of_ctxOk C ctx_ok fun q h => by simpa [C] using h)
     (fun r => List.mem_finRange r)
     (fun _ _ _ _ _ _ _ e _ => by cases e <;> simp [MissesRd])
     (fun _ _ _ _ _ => trivial)
@@ -129,24 +129,24 @@ theorem toy_match {P : Perm 8} {l r f : St} (h0 : (l.pc = 0) ∧ l.reg 0 = r.reg
 /-- `r0` not agreeing at entry: `r3 = r0 + 1` may differ, but the table claims it agrees at 1. -/
 def agrNoR0 : BitVec 8 → Ab R := fun p => if p = 0 then (regsOf [], noFlags) else agr p
 theorem noR0_rejected :
-    Ctx.ctxOk ({ C with agr := agrNoR0 } : Ctx.Cert toy) codeL codeR regs = false := by decide
+    Ctx.ctxOk ({ C with agr := agrNoR0 } : Ctx.Cert toy) [0, 1, 2] codeL codeR regs = false := by decide
 
 /-- `r3` (the load address) not agreeing at 1: the load is rejected (`postList = none`). -/
 def agrAddr : BitVec 8 → Ab R := fun p => if p = 1 then (regsOf [0], noFlags) else agr p
-theorem addr_rejected : Ctx.ctxOk ({ C with agr := agrAddr } : Ctx.Cert toy) codeL codeR regs = false := by
+theorem addr_rejected : Ctx.ctxOk ({ C with agr := agrAddr } : Ctx.Cert toy) [0, 1, 2] codeL codeR regs = false := by
   decide
 
 /-- Pc 2 (reached from 1) not covered. -/
-theorem uncovered_rejected : Ctx.ctxOk ({ C with pcs := [0, 1] } : Ctx.Cert toy) codeL codeR regs = false := by
+theorem uncovered_rejected : Ctx.ctxOk ({ C with cov := fun q => [0, 1].contains q } : Ctx.Cert toy) [0, 1] codeL codeR regs = false := by
   decide
 
 /-- Claiming `r1` agrees at the exit: never established. -/
 def agrR1 : BitVec 8 → Ab R := fun p => if p = 9 then (regsOf [1, 2], noFlags) else agr p
-theorem overclaim_rejected : Ctx.ctxOk ({ C with agr := agrR1 } : Ctx.Cert toy) codeL codeR regs = false := by
+theorem overclaim_rejected : Ctx.ctxOk ({ C with agr := agrR1 } : Ctx.Cert toy) [0, 1, 2] codeL codeR regs = false := by
   decide
 
 /-- The programs differ at a covered pc. -/
 def codeR' : BitVec 8 → Option TI := fun p => if p = 1 then some (.ld 2 0) else codeR p
-theorem differ_rejected : Ctx.ctxOk C codeL codeR' regs = false := by decide
+theorem differ_rejected : Ctx.ctxOk C [0, 1, 2] codeL codeR' regs = false := by decide
 
 end RelTests.ReplaceCtx

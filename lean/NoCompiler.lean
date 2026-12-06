@@ -70,6 +70,8 @@ import NoCompiler.Rel.ReplaceCtxTypedRV64
 import NoCompiler.Rel.ReplaceCongr
 import NoCompiler.Rel.ReplaceCtx
 import NoCompiler.Rel.ReplaceSafe
+import NoCompiler.Rel.ReplaceL3
+import NoCompiler.Rel.ReplaceCtxSeg
 import NoCompiler.Core.CallProof
 import NoCompiler.Rel.CallProof
 import NoCompiler.Rel.Compose

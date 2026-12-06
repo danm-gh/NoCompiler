@@ -42,9 +42,9 @@ def agr : BitVec 8 → Ab R := fun p =>
   else (regsOf [2], noFlags)
 
 def C : Ctx.Cert toy :=
-  { pcs := [0, 1, 2], agr := agr, entry := fun p => p == 4, domL := dom, domR := dom }
+  { cov := fun q => [0, 1, 2].contains q, agr := agr, entry := fun p => p == 4, domL := dom, domR := dom }
 
-theorem ctx_ok : Ctx.ctxOk C codeL codeR regs = true := by decide
+theorem ctx_ok : Ctx.ctxOk C [0, 1, 2] codeL codeR regs = true := by decide
 
 /-! ## The toy step, computed -/
 
@@ -210,7 +210,7 @@ theorem ctx_region_match {P : Perm 8} {l r f : St}
     · cases f <;> simp [agr, noFlags] at hf
   have inv : Ctx.Inv C G Z l r :=
     ⟨trivial, ag0, by show Ctx.okPt C l.pc = true; rw [hl]; decide⟩
-  obtain ⟨g, hg, _, ag, _⟩ := Ctx.match_run (live := live) C ctx_ok
+  obtain ⟨g, hg, _, ag, _⟩ := Ctx.match_run (live := live) C (Ctx.rowsOk_of_ctxOk C ctx_ok fun q h => by simpa [C] using h)
     (fun r => List.mem_finRange r)
     (fun _ _ _ _ _ _ _ e _ => by cases e <;> simp [MissesRd])
     (fun _ _ _ _ _ => trivial) (hreg P) inv run

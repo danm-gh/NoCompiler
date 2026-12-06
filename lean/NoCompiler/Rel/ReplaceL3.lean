@@ -22,6 +22,7 @@ open NoCompiler.Shared NoCompiler.Core NoCompiler.Rel.Replace
 open NoCompiler.Rel.Replace.Ctx (pcOf)
 
 variable {w : Nat} {L : IsaLowering w}
+attribute [local instance] IsaLowering.decR
 
 /-- The permission-checked machine is deterministic. -/
 theorem det_step (code : BitVec w → Option L.Instr) (P : Perm w) (inD : L.State → Prop) :
