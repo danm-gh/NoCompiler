@@ -89,6 +89,16 @@ private def dualOverflow : Option (Option (Word32 × Bool)) :=
 
 example : dualOverflow = some (some (0x80000000#32, true)) := by decide +kernel
 
+private def saturateResult (signed : Bool) (bits : Nat) (word : Word32) :=
+  let s := { lowHalf with regs := fun _ => word }
+  (Lower.lower (.sat signed Reg4.r0 Reg4.r0 bits .lsl 0)).map fun ops =>
+    (MOp.run Lower.sem ops (Lower.view s)).1.toOption.map fun t => (t.reg (some Reg4.r0), t.flags.q)
+
+example : saturateResult true 8 0x7fffffff = some (some (127#32, true)) := by decide +kernel
+example : saturateResult true 8 0xffffff00 = some (some (0xffffff80#32, true)) := by decide +kernel
+example : saturateResult false 3 0xffffffff = some (some (0#32, true)) := by decide +kernel
+example : saturateResult false 3 7 = some (some (7#32, false)) := by decide +kernel
+
 example : moveFlags (.cmpImm Reg4.r0 0xabcd5678 2) lowHalf =
     some (some (0xabcd5678#32, false, true, true)) := by decide +kernel
 
