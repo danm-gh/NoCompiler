@@ -147,6 +147,14 @@ region's totality, which comes from its typed certificate.
 - Kept minimal (leaf regions: `callees = []`, `¬ isPartial`, `memFree`); RV64 only. AArch64 and
   Thumb-2 reuse one ISA-generic adapter on the `Rel.Gen` soundness theorems
   (`Rel/ReplaceGen.lean`), not copies.
+- The ISA-generic adapter is `Rel.Gen.regionRefines_of_gen` (`Rel/ReplaceGen.lean`).
+  - The partial part is `checkWith_sound_split`, with a right entry state of its own (`SplitEntry`).
+  - The termination part is the candidate's totality under a precondition `PreR` (`totR`). `Rel.Gen`
+    proves nothing about termination.
+  - Each ISA supplies only `totR` from its typed theorem. For AArch64 this is
+    `Rel/ReplaceGenA64.lean`: `exec_mach` (typed `Exec` under a permission → the generic machine
+    via `step_top` / `step_restrict`) and `regionRefines_of_checkV`.
+  - Test: `RelTests/ReplaceGenA64Dbl` (`examples/rel/a64/replace_dbl_{l,r}.s`, generated certificates).
 
 Tests:
 - `RelTests/ReplaceAdapter.lean` is the positive adapter test: the checked pair
