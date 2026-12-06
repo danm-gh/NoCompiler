@@ -333,6 +333,29 @@ theorem checkInstruction_sound {w : Nat} {D : Type} (L : IsaLowering w)
     ∃ s' q', L.InstrOk P i s ∧ L.exec i s = some s' ∧ holds q' (L.view s') ∧ post q' = true :=
   checkInstructionSuffix_sound L T H (pre := []) (fun ops _ => ⟨ops, rfl⟩) rfl hq hc
 
+/-- Reflect a checked ordinary prefix followed by `.sys`. The environment permission is
+    supplied for the actual state reached at the handoff. -/
+theorem checkTerminalHandoff_sound {w : Nat} {D : Type} (L : IsaLowering w)
+    (T : Transfer w L.R L.X D) {P : Perm w}
+    {holds : D → MState w L.R L.A → Prop}
+    (H : @Sound w L.R L.X L.A D L.decR T L.I P holds)
+    {s : L.State} {i : L.Instr} {pre : List (MOp w L.R L.X)} {q : D} {post : D → Bool}
+    (hl : L.lower i = some (pre ++ [.sys]))
+    (hq : holds q (L.view s))
+    (hc : T.check pre q post = true) :
+    ∃ s' q', L.handoff i s = some s' ∧ holds q' (L.view s') ∧ post q' = true ∧
+      (L.handoffOk P s' → L.InstrOk P i s) := by
+  letI := L.decR
+  obtain ⟨m, es, q', hpre, hm, hpost, hp⟩ := check_sound H hq hc
+  have hr : MOp.run L.I (pre ++ [.sys]) (L.view s) = (.trap m, es) := by
+    rw [MOp.run_append, hpre]
+    simp only [seqR, MOp.run_cons, MOp.exec1, MOp.step, List.append_nil]
+  have hrun := congrArg Prod.fst hr
+  have hh := L.handoff_of_run_trap hl hrun
+  have hv : m = L.view (L.unview m) := Out.trap.inj (hrun.symm.trans (L.run_trap_of_handoff hl hh))
+  refine ⟨L.unview m, q', hh, hv ▸ hm, hpost, fun henv => ?_⟩
+  exact (L.lower_access_trap P hl hrun).mpr ⟨by simpa [IsaLowering.runAt, hr] using hp, henv⟩
+
 /-- A checked handoff proves permissions at the state actually passed to the environment. -/
 theorem checkInstructionWithHandoff_sound {w : Nat} {D : Type} (L : IsaLowering w)
     (T : Transfer w L.R L.X D) {P : Perm w}
