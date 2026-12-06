@@ -3244,7 +3244,7 @@ impl<'a> FnCheck<'a> {
                         if take && out.iter().any(|m| m.cap_id == c.id) {
                             continue;
                         }
-                        if *mode == Mode::Rw && *hm == Mode::Ro {
+                        if !hm.permits(*mode) {
                             continue;
                         }
                         if (take || *heap) && (hm != mode || hh != heap) {

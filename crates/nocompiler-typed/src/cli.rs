@@ -80,6 +80,8 @@ fn parse_target(value: &str) -> Result<crate::target::Target, &'static str> {
 
 #[derive(Args)]
 pub struct LinkArgs {
+    #[arg(long, value_parser = parse_target)]
+    target: Option<Target>,
     #[arg(required = true)]
     files: Vec<String>,
     #[arg(long, default_value = "natural")]
@@ -141,6 +143,32 @@ pub fn link(args: LinkArgs) -> ExitCode {
                 return ExitCode::from(3);
             }
         }
+    }
+    let detected = files.iter().filter_map(|(_, source)| Target::detect(source));
+    let target = args.target.or_else(|| {
+        let bytes = std::fs::read(args.image.as_ref()?).ok()?;
+        Target::of_elf(&bytes)
+    }).or_else(|| detected.clone().find(|&target| target == Target::Thumb));
+    if target == Some(Target::Thumb) {
+        if detected.into_iter().any(|target| target != Target::Thumb) {
+            return input_error("Thumb link inputs must all target Thumb");
+        }
+        let args = CheckArgs {
+            file: files[0].0.clone(),
+            target,
+            ledger: None,
+            states: false,
+            object: None,
+            image: args.image,
+            export_lean: args.export_lean,
+            export_json: None,
+            prove: args.prove,
+            certs: false,
+            lean_dir: args.lean_dir,
+            loops: args.loops,
+        };
+        let sources = files.iter().map(|(path, source)| (path.as_str(), source.as_str()));
+        return crate::thumb::cli::check_sources(&args.file, sources, &args);
     }
     let r = crate::link::link(
         &files,

@@ -1960,7 +1960,7 @@ impl Ck<'_> {
                 continue;
             };
             if !self.ent(s, &capability.guard)
-                || (mode == crate::syntax::Mode::Rw && *held_mode != crate::syntax::Mode::Rw)
+                || !held_mode.permits(mode)
             {
                 continue;
             }

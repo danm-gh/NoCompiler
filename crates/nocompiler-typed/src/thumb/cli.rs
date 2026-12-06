@@ -24,6 +24,14 @@ fn offsets(text: &[u16], start: u64, count: usize) -> Option<Vec<u64>> {
 }
 
 pub(crate) fn check_file(file: &str, source: &str, args: &CheckArgs) -> ExitCode {
+    check_sources(file, [(file, source)], args)
+}
+
+pub(crate) fn check_sources<'a>(
+    file: &str,
+    sources: impl IntoIterator<Item = (&'a str, &'a str)>,
+    args: &CheckArgs,
+) -> ExitCode {
     let fail = |message: String| {
         eprintln!("{file}: {message}");
         ExitCode::FAILURE
@@ -38,13 +46,20 @@ pub(crate) fn check_file(file: &str, source: &str, args: &CheckArgs) -> ExitCode
     {
         return fail("Thumb assembly export needs a linked --image".into());
     }
-    let program = match parse::parse(source) {
-        Ok(program) => program,
-        Err(error) => return fail(format!("{}: {}", error.line, error.msg)),
-    };
+    let mut declarations = Vec::new();
+    let mut functions = Vec::new();
+    for (path, source) in sources {
+        match parse::parse(source) {
+            Ok(program) => {
+                declarations.extend(program.sigs);
+                functions.extend(program.funcs);
+            }
+            Err(error) => return fail(format!("{path}:{}: {}", error.line, error.msg)),
+        }
+    }
     let mut names = Names::default();
     let (signatures, errors) = crate::program::resolve_signatures(
-        &program.sigs,
+        &declarations,
         Target::Thumb,
         &mut names,
         &BTreeMap::new(),
@@ -82,7 +97,7 @@ pub(crate) fn check_file(file: &str, source: &str, args: &CheckArgs) -> ExitCode
     let safe: Vec<_> = signatures.values().filter(|s| s.kind == FnKind::Safe)
         .map(|s| s.name.as_str()).collect();
     let dependencies = |name: &str| -> Vec<String> {
-        program.funcs.iter().filter(|f| f.name == name).flat_map(|f| &f.instrs)
+        functions.iter().filter(|f| f.name == name).flat_map(|f| &f.instrs)
             .filter_map(|p| match &p.instr {
                 parse::Instr::Bl { target } => Some(target.clone()),
                 _ => None,
@@ -102,7 +117,7 @@ pub(crate) fn check_file(file: &str, source: &str, args: &CheckArgs) -> ExitCode
     }
     let mut checked = Vec::new();
     for sig in order.iter().map(|name| &signatures[*name]) {
-        let mut bodies = program.funcs.iter().filter(|f| f.name == sig.name);
+        let mut bodies = functions.iter().filter(|f| f.name == sig.name);
         let Some(func) = bodies.next() else {
             return fail(format!("missing body for {}", sig.name));
         };

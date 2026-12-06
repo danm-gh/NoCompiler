@@ -234,6 +234,13 @@ pub enum Mode {
     Rw,
 }
 
+impl Mode {
+    pub(crate) fn permits(self, requested: Self) -> bool {
+        self == Self::Rw || requested == Self::Ro
+    }
+}
+
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SField {
     pub off: i128,

@@ -113,22 +113,37 @@ fn conditional_edges(
     ))
 }
 
-fn memory_address(state: &Ty, mode: &AddrMode) -> Option<Lin> {
-    let (base, offset) = match *mode {
-        AddrMode::Offset { rn, imm } => (rn, Lin::konst(imm as i128)),
+fn memory_address(
+    state: &Ty,
+    facts: &[Formula],
+    mode: &AddrMode,
+    data: u8,
+) -> Option<(Lin, Option<(u8, Lin)>)> {
+    let (base, offset, indexing) = match *mode {
+        AddrMode::Offset { rn, imm } => (rn, Lin::konst(imm as i128), Indexing::Offset),
+        AddrMode::PreIndex { rn, imm } => (rn, Lin::konst(imm as i128), Indexing::Before),
+        AddrMode::PostIndex { rn, imm } => (rn, Lin::konst(imm as i128), Indexing::After),
         AddrMode::RegOffset { rn, rm, shift } if shift < 32 => {
-            (rn, state.regs.get(&rm)?.scale(1i128 << shift)?)
+            (rn, state.regs.get(&rm)?.scale(1i128 << shift)?, Indexing::Offset)
         }
         _ => return None,
     };
-    let (address, _) = crate::transfer::address(
+    let (address, writeback) = crate::transfer::address(
         state.regs.get(&base)?.clone(),
         &offset,
-        Indexing::Offset,
+        indexing,
         || Err(()),
     )
     .ok()?;
-    Some(address)
+    if let Some(value) = &writeback {
+        if base == data || base >= PC {
+            return None;
+        }
+        if base == SP && !entails(state, facts, &Formula::Dvd(4, value.clone())) {
+            return None;
+        }
+    }
+    Some((address, writeback.map(|value| (base, value))))
 }
 
 #[derive(Clone, Copy)]
@@ -299,7 +314,7 @@ fn call(
         if !le(&zero, &address) || !le(&zero, &length) || !le(&end, &Lin::konst(WORD))
             || !caller.borrow.iter().any(|clause| match &clause.kind {
                 CapKind::Bytes {base, len, mode: caller_mode, ..} => {
-                    (*mode == Mode::Ro || *caller_mode == Mode::Rw)
+                    caller_mode.permits(*mode)
                         && le(base, &address)
                         && base.add(len).is_some_and(|limit| le(&end, &limit))
                 }
@@ -318,9 +333,9 @@ fn call(
         loans.push((address, end, *mode));
     }
 
-    let slots = state.slots.wide.iter().filter(|(offset, _)| {
-        entry_sp.add_const(**offset).is_some_and(|address| le(sp, &address))
-    }).map(|(&offset, value)| (offset, value.clone())).collect();
+    let slots = crate::point::stable_slots(&state.slots.wide, std::iter::empty(), |offset| {
+        entry_sp.add_const(offset).is_some_and(|address| le(sp, &address))
+    });
     let overflow = || error(Rule::Syntax, "overflow in call result");
     let (regs, output) = crate::program::call_registers(
         names,
@@ -613,7 +628,7 @@ pub(super) fn function(
                     signed,
                     mode,
                 } => {
-                    let address = memory_address(&state, mode).ok_or_else(|| {
+                    let (address, writeback) = memory_address(&state, &base, mode, *rt).ok_or_else(|| {
                         error(
                             Rule::Profile,
                             p.line,
@@ -633,6 +648,9 @@ pub(super) fn function(
                             p.line,
                             "load is not covered by an aligned byte range",
                         ));
+                    }
+                    if let Some((reg, value)) = writeback {
+                        state.regs.insert(reg, value);
                     }
                     if *width == 4
                         && let Some(value) = slot(&address)
@@ -660,7 +678,7 @@ pub(super) fn function(
                     align,
                     mode,
                 } => {
-                    let address = memory_address(&state, mode).ok_or_else(|| {
+                    let (address, writeback) = memory_address(&state, &base, mode, *rt).ok_or_else(|| {
                         error(
                             Rule::Profile,
                             p.line,
@@ -688,6 +706,9 @@ pub(super) fn function(
                             .cloned();
                         state.slots.wide =
                             slots_after_write(&state.slots.wide, offset, *width as i128, 4, value);
+                    }
+                    if let Some((reg, value)) = writeback {
+                        state.regs.insert(reg, value);
                     }
                 }
                 instr => {
