@@ -216,6 +216,19 @@ Implemented (shared `MOp` form, every ISA with an `IsaLowering`):
   valid and `agr q ⊆ a`); `Ctx.relSim`: a `RelSim` for `Ctx.Inv`, hypotheses `hmiss`, `hG`
   (left invariant) and `hreg` (region segments, from `RegionRefines` later).
 
+Interim RV64 form (until RV64 has an `IsaLowering`; §11):
+- `Rel/ReplaceCtxRV64.lean`: `ctxOk` over the archived RV64 congruence (`Rel/ReplaceAgreeRV64`),
+  and `regionSeg` (a region from its typed and rel Bools: `regionChecks`, `regionFits`).
+- `Rel/ReplaceCtxTypedRV64.lean`: the same table with a left invariant `J`.
+  - `ctxOkT` adds `ret` rows and allows `sp` writes; `relSimT`.
+  - `J` comes from the original's typed certificate: `Typed.Fn.PtInv` (Rel/TypedInv.lean; derived
+    from `Fn.runStep`, no change to Typed/Sound), a pending call of a region, or finished.
+  - `mainOk` (Bool) checks `main`'s typed record, its return points (`keepsAt`: `ra` holds the
+    entry `ra`), and its callees (exactly the regions).
+  - `wholeRefine`: `TotalRefine` from these Bools, the original's totality from `Fn.check_sound`.
+  - Test: `RelTests/ReplaceMainCtx` (`examples/rel/replace_main_{l,r}.s`). Negatives:
+    `RelTests/ReplaceMainCtxNegative`.
+
 Caller-saved registers:
 - They need not be ABI-preserved. The context checker proves the caller does not read them
   after the call.
