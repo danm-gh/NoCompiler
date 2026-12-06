@@ -560,13 +560,13 @@ is shared: whichever inference proposes the certificate, the same Lean check dec
 |---|---|---|---|
 | RV64 | `infer.rs` (loop heads, samples, affine solve, alignments) | `Rel/Infer.lean` (`infer`, `withTable`; typed cut facts through `inferBlocks … uni`, `uniFor fnL fnR`) | — |
 | AArch64 | `a64_infer.rs` (callees run as part of the function since §3.4 level 0) | `A64/Rel/Infer.lean`, `InferTyped.lean` | — |
-| Thumb (Armv7-M) | `thumb_infer.rs` (`--infer rust`: mixed-width loop scan, lifted samples, equalities only for 32-bit registers) | `Armv7em/Rel/Infer.lean` (H, the default) | typed cut facts in both (needs Thumb `checkU`/`equiv_of_sigU` on main, D's integration); callees: collected (`bl`/`b.w`, `deploy.rs`) and in `DL`/`DR`, tail calls proved; `bl` + `pop {.., pc}` need the Thumb symbolic step (`Armv7em/Rel/Exec.lean`: a `push {.., lr}`/`pop {.., pc}` frame is not explored today, with or without a call) |
+| Thumb (Armv7-M) | `thumb_infer.rs` (`--infer rust`: mixed-width loop scan over the function and its callees, lifted samples, equalities only for 32-bit registers) | `Armv7em/Rel/Infer.lean` (H, the default) | typed cut facts in both (Thumb `checkU`/`equiv_of_sigU` are on main in `Armv7em/Rel/TypedView.lean`; the proposers do not use them yet); callees: collected (`bl`/`b.w`, `deploy.rs`) and in `DL`/`DR`, tail calls proved; `bl` + `pop {.., pc}` need the Thumb symbolic step (`Armv7em/Rel/Exec.lean`: a `push {.., lr}`/`pop {.., pc}` frame is not explored today, with or without a call) |
 
 Status of the §8 items:
 
 | Item | Rust | Lean |
 |---|---|---|
-| §3.4 level 0: callees run as part of the function (domain, sampler, loop scan) | RV64 `infer.rs`/`emu.rs`, A64 `a64_infer.rs` | RV64, A64 (`loopCands` over the whole domain) |
+| §3.4 level 0: callees run as part of the function (domain, sampler, loop scan) | RV64 `infer.rs`/`emu.rs`, A64 `a64_infer.rs`, Thumb `thumb_infer.rs` (example `examples/rel/thumb/tail_loop.s`) | RV64, A64 (`loopCands` over the whole domain), Thumb (H's `Infer.lean` over `DL`/`DR`) |
 | user entry facts (`--pre`, `--range`) at every cut (untyped pairs) | RV64, A64 | RV64 (`inferBlocks` `pre`), A64 (`infer` `pre`) |
 | acyclic backward branch is not a loop | RV64 `infer.rs`, A64 `a64_infer.rs` | RV64 `Rel/Infer.lean`, A64 `A64/Rel/Infer.lean` |
 | 8.5 extended query, shift split | shared checker; the certificate tables built by `proveRef` (Lean); the Rust `tab_k` template uses `refCheck` | shared |
