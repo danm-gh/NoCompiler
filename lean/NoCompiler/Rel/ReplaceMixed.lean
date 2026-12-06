@@ -1,6 +1,7 @@
 import NoCompiler.Rel.ReplaceUntypedRV64
 import NoCompiler.Rel.RV64MixedLower
 import NoCompiler.Rel.RV64MixedProcess
+import NoCompiler.Rel.ReplaceSafe
 
 /-!
 Whole-program replacement **in place on the mixed-width RV64 machine** (compressed and ordinary
@@ -95,6 +96,7 @@ namespace NoCompiler.Rel.ReplaceMixed
 open NoCompiler NoCompiler.Shared NoCompiler.Rel NoCompiler.Rel.Replace
 open NoCompiler.Rel.RV64Mixed (Image Width Operation decodeFetched)
 open NoCompiler.Rel.RV64MixedLower (isa liftOp liftOps)
+open NoCompiler.Rel.Replace.Safe (FaultFreeS TermS exec_iff_safe_term)
 
 /-! ## Every register agrees after a mixed instruction -/
 
@@ -273,6 +275,21 @@ def stepM (E : SysEnv) (img : Image) (s t : RV64Mixed.State) : Prop :=
 /-- The process is running. -/
 def live (s : RV64Mixed.State) : Prop := s.integer.exit = none
 
+/-- The process runs in the domain `P`: its pc in `P` and not exited (`P` the whole address space
+    for a whole process, `fullDom`; a typed program's `main` domain otherwise). -/
+def inP (P : Dom) (s : RV64Mixed.State) : Prop := inDom P s.integer
+
+/-- The whole address space. -/
+def fullDom : Dom := [(0, 2 ^ 64)]
+
+theorem fullDom_mem (x : Word) : fullDom.mem x := by
+  simp only [fullDom, Shared.Dom.mem, List.any_cons, List.any_nil, Bool.or_false,
+    decide_eq_true_eq]
+  exact BitVec.isLt _
+
+theorem inP_full (s : RV64Mixed.State) : inP fullDom s ↔ live s :=
+  ⟨fun h => h.2, fun h => ⟨fullDom_mem _, h⟩⟩
+
 theorem stepM_det (E : SysEnv) (img : Image) (D : RV64Mixed.State → Prop) :
     Core.Det (stepM E img) D := by
   intro s a b _ ha hb
@@ -383,6 +400,28 @@ theorem run_lower {E : SysEnv} {img : Image} {c : Code} (hb : bindB img c = true
       obtain ⟨r, hf⟩ := ih (hall v sv)
       exact ⟨.step hin sv r, hf⟩
 
+/-- A total fixed-width run of code bound in the image (every reached word bound by `bindB`, so
+    no `ecall`) is a total run of the mixed process, floating-point registers unchanged. -/
+theorem exec_lift {E : SysEnv} {img : Image} {c : Code} (hb : bindB img c = true) {D : Dom}
+    {Q : NoCompiler.State → Prop} (fp : NoCompiler.Reg → Word) {s : NoCompiler.State}
+    (h : Core.Exec (stepOf c) (inDom D) Q s) :
+    Core.Exec (stepM E img) (fun u => inDom D u.integer) (fun u => Q u.integer) ⟨s, fp⟩ := by
+  unfold Core.Exec at *
+  induction h with
+  | done hq => exact .done hq
+  | @step u hin hex _ ih =>
+    obtain ⟨v, sv⟩ := hex
+    refine .step hin ⟨⟨v, fp⟩, stepM_of_step (step_lift hb sv fp)⟩ fun t ht => ?_
+    have e : t = ⟨v, fp⟩ :=
+      stepM_det E img (fun _ => True) _ t _ trivial ht (stepM_of_step (step_lift hb sv fp))
+    subst e
+    exact ih v sv
+
+/-- The mixed image of a fixed-width code: its words, little-endian, at its base. -/
+def codeImage (c : Code) : Image :=
+  ⟨c.base, (c.words.toList.flatMap fun w =>
+    [w.extractLsb' 0 8, w.extractLsb' 8 8, w.extractLsb' 16 8, w.extractLsb' 24 8]).toArray⟩
+
 /-- A run inside a running domain is a sequence of steps of the running process. -/
 theorem run_steps {σ : Type} {step : σ → σ → Prop} {D L : σ → Prop} (hD : ∀ u, D u → L u)
     {a b : σ} (run : Core.Run step D a b) : Core.Steps step L a b := by
@@ -492,10 +531,10 @@ theorem single_right {σ : Type} {R : σ → σ → Prop} (hdet : Core.Det R (fu
   · exact .step ⟨rfl, hrr⟩ st (.done fun h => hrr (h.1 ▸ st))
 
 section
-variable (E : SysEnv) (imgL imgR : Image) (s0 : RV64Mixed.State)
+variable (E : SysEnv) (imgL imgR : Image) (P : Dom) (s0 : RV64Mixed.State)
 
-/-- The original's states reached from `s0` by the running process. -/
-abbrev ReachedM (l : RV64Mixed.State) : Prop := Core.Steps (stepM E imgL) live s0 l
+/-- The original's states reached from `s0` by the process running in `P`. -/
+abbrev ReachedM (l : RV64Mixed.State) : Prop := Core.Steps (stepM E imgL) (inP P) s0 l
 
 /-- A running state in the region `D` is at its entry `e`. -/
 def AtEntry (D : Dom) (e : Word) (l : RV64Mixed.State) : Prop :=
@@ -504,37 +543,37 @@ def AtEntry (D : Dom) (e : Word) (l : RV64Mixed.State) : Prop :=
 /-- The relation at segment boundaries: the left state reached and in the region only at its
     entry, the two equal but for memory in `Z`. -/
 abbrev InvM (D : Dom) (e : Word) (Z : Word → Prop) (l r : RV64Mixed.State) : Prop :=
-  ReachedM E imgL s0 l ∧ AgM Z l r ∧ AtEntry D e l
+  ReachedM E imgL P s0 l ∧ AgM Z l r ∧ AtEntry D e l
 
 /-- **H-cfi**: the start state is in the region `D` only at its entry `e`, and a step from a
     reached running state outside `D` enters `D` only at `e` (no jump lands strictly inside the
     replaced region). The original's states inside the region, during its run, are not
     constrained. -/
 def CfiHyp (D : Dom) (e : Word) : Prop :=
-  AtEntry D e s0 ∧ ∀ l l', ReachedM E imgL s0 l → live l → ¬ D.mem l.integer.pc →
+  AtEntry D e s0 ∧ ∀ l l', ReachedM E imgL P s0 l → inP P l → ¬ D.mem l.integer.pc →
     stepM E imgL l l' → AtEntry D e l'
 
 /-- **H-entry**: at a reached region entry, `sp` is 16-aligned, `ra` is 4-aligned and outside the
     region, and the original's precondition holds. -/
 def EntryHypM (fL : Typed.Fn) (T : Typed.TokEnv) : Prop :=
-  ∀ l, ReachedM E imgL s0 l → live l → l.integer.pc = fL.entry →
+  ∀ l, ReachedM E imgL P s0 l → inP P l → l.integer.pc = fL.entry →
     aligned (l.integer.reg Reg.sp) 16 ∧ aligned (l.integer.reg Reg.ra) 4 ∧
       ¬ (regionDL fL []).mem (l.integer.reg Reg.ra) ∧
       ∃ a : Typed.Val × Typed.TokFp, fL.sig.Pre T a.1 a.2 l.integer
 
 /-- **H-miss**: a reached running state outside the region `D` reads no byte of `Z`. -/
 def MissHypM (D : Dom) (Z : Word → Prop) : Prop :=
-  ∀ l, ReachedM E imgL s0 l → live l → ¬ D.mem l.integer.pc → ∀ raw op,
+  ∀ l, ReachedM E imgL P s0 l → inP P l → ¬ D.mem l.integer.pc → ∀ raw op,
     imgL.fetch l.integer.pc = some raw → decodeFetched raw = some op →
     ∀ e ∈ RV64MixedLower.evs (raw.1, op) l, MissesRd Z e
 
 /-- **H-sys**: at a reached `ecall`, the environment answers two states equal but for memory in
     `Z` with states equal but for memory in `Z`. -/
 def SysHypM (Z : Word → Prop) : Prop :=
-  ∀ l r l', ReachedM E imgL s0 l → imgL.fetch l.integer.pc = some (.ordinary, 0x00000073) →
+  ∀ l r l', ReachedM E imgL P s0 l → imgL.fetch l.integer.pc = some (.ordinary, 0x00000073) →
     AgM Z l r → stepM E imgL l l' → ∃ r', stepM E imgR r r' ∧ AgM Z l' r'
 
-variable {E imgL imgR s0}
+variable {E imgL imgR P s0}
 
 /-- **The relational simulation, table-free**: outside the region one step at a time (step
     congruence modulo `Z`, or the environment at an `ecall`), the region as one segment
@@ -545,31 +584,33 @@ theorem simM {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} {Z : Word → Prop} (T
     (hbL : bindB imgL cL = true) (hbR : bindB imgR cR = true)
     (hdom : regionDR fR [] = regionDL fL []) (hent : fR.entry = fL.entry)
     (hfetch : ∀ pc, ¬ (regionDL fL []).mem pc → imgL.fetch pc = imgR.fetch pc)
-    (hcfi : CfiHyp E imgL s0 (regionDL fL []) fL.entry) (hentry : EntryHypM E imgL s0 fL T)
-    (hmiss : MissHypM E imgL s0 (regionDL fL []) Z) (hsys : SysHypM E imgL imgR s0 Z) :
-    Core.RelSim (stepM E imgL) (stepM E imgR) live live (InvM E imgL s0 (regionDL fL []) fL.entry Z)
-      (InvM E imgL s0 (regionDL fL []) fL.entry Z) where
-  dom l r h := by unfold live; rw [agm_exit h.2.1]
+    (hsub : ∀ pc, (regionDL fL []).mem pc → P.mem pc)
+    (hcfi : CfiHyp E imgL P s0 (regionDL fL []) fL.entry) (hentry : EntryHypM E imgL P s0 fL T)
+    (hmiss : MissHypM E imgL P s0 (regionDL fL []) Z) (hsys : SysHypM E imgL imgR P s0 Z) :
+    Core.RelSim (stepM E imgL) (stepM E imgR) (inP P) (inP P)
+      (InvM E imgL P s0 (regionDL fL []) fL.entry Z) (InvM E imgL P s0 (regionDL fL []) fL.entry Z) where
+  dom l r h := by unfold inP inDom; rw [agm_exit h.2.1, agm_pc h.2.1]
   final _ _ h _ := h
   seg l r h hl := by
     obtain ⟨reach, ag, hat⟩ := h
     by_cases hD : (regionDL fL []).mem l.integer.pc
-    · have hpc := hat hl hD
+    · have hpc := hat hl.2 hD
       obtain ⟨hsp, hral, hrout, hpa⟩ := hentry l reach hl hpc
-      have heL : Entry (regionDL fL []) fL.entry l.integer := ⟨hpc, hl, hrout, hral, hsp⟩
+      have heL : Entry (regionDL fL []) fL.entry l.integer := ⟨hpc, hl.2, hrout, hral, hsp⟩
       have heR : Entry (regionDR fR []) fR.entry l.integer :=
-        ⟨hent ▸ hpc, hl, hdom ▸ hrout, hral, hsp⟩
+        ⟨hent ▸ hpc, hl.2, hdom ▸ hrout, hral, hsp⟩
+      have hsubL : ∀ u, inDom (regionDL fL []) u.integer → inP P u := fun _ h => ⟨hsub _ h.1, h.2⟩
       refine ⟨fun u => inDom (regionDL fL []) u.integer, fun u => inDom (regionDR fR []) u.integer,
-        ⟨hD, hl⟩, fun _ h => h.2, fun _ h => h.2, fun l' run => ?_⟩
+        ⟨hD, hl.2⟩, hsubL, fun u h => hsubL u (hdom ▸ h), fun l' run => ?_⟩
       obtain ⟨r', hr', ag'⟩ := regionSegM T hc ht ho hz hfp hbL hbR heL heR hpa ag l' run
       have hend := run_last run
-      exact ⟨r', hr', reach.trans (run_steps (fun _ h => h.2) run), ag',
+      exact ⟨r', hr', reach.trans (run_steps hsubL run), ag',
         fun hl' hD' => absurd ⟨hD', hl'⟩ hend⟩
     · refine ⟨(· = l), fun u => u = r ∧ ¬ stepM E imgR r r, rfl, fun _ h => h ▸ hl,
         fun _ h => ?_, fun l' run => ?_⟩
-      · rw [h.1]; unfold live; rw [← agm_exit ag]; exact hl
+      · rw [h.1]; unfold inP inDom; rw [← agm_exit ag, ← agm_pc ag]; exact hl
       obtain ⟨st, _⟩ := ReplaceUntypedRV64.run_eq_single run rfl
-      have reach' : ReachedM E imgL s0 l' := reach.trans (.step hl st (.refl _))
+      have reach' : ReachedM E imgL P s0 l' := reach.trans (.step hl st (.refl _))
       have hr : ∃ r', stepM E imgR r r' ∧ AgM Z l' r' := by
         by_cases hs : imgL.fetch l.integer.pc = some (.ordinary, 0x00000073)
         · exact hsys l r l' reach hs ag st
@@ -581,27 +622,107 @@ theorem simM {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} {Z : Word → Prop} (T
       obtain ⟨r', sr, ag'⟩ := hr
       exact ⟨r', single_right (stepM_det E imgR _) sr, reach', ag', hcfi.2 l l' reach hl hD st⟩
 
+/-- From a related pair whose candidate state runs, a non-empty candidate segment to a related
+    pair: outside the region the original's step (H-safe) and the step congruence, in the region
+    the original's typed region run and `regionSegM`. -/
+theorem segM {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} {Z : Word → Prop} (T : Typed.TokEnv)
+    (hc : regionChecks cL cR fL fR X [] [] = true) (ht : TableOk X.table)
+    (ho : outsAll X = true) (hz : X.zone = 0) (hfp : noFpR fR = true)
+    (hbL : bindB imgL cL = true) (hbR : bindB imgR cR = true)
+    (hdom : regionDR fR [] = regionDL fL []) (hent : fR.entry = fL.entry)
+    (hfetch : ∀ pc, ¬ (regionDL fL []).mem pc → imgL.fetch pc = imgR.fetch pc)
+    (hsub : ∀ pc, (regionDL fL []).mem pc → P.mem pc)
+    (hsafe : FaultFreeS (stepM E imgL) (inP P) s0)
+    (hcfi : CfiHyp E imgL P s0 (regionDL fL []) fL.entry) (hentry : EntryHypM E imgL P s0 fL T)
+    (hmiss : MissHypM E imgL P s0 (regionDL fL []) Z) (hsys : SysHypM E imgL imgR P s0 Z)
+    (l r : RV64Mixed.State) (inv : InvM E imgL P s0 (regionDL fL []) fL.entry Z l r)
+    (hr : inP P r) :
+    ∃ l' r' r1, stepM E imgR r r1 ∧ Core.Steps (stepM E imgR) (inP P) r1 r' ∧
+      InvM E imgL P s0 (regionDL fL []) fL.entry Z l' r' := by
+  obtain ⟨reach, ag, hat⟩ := inv
+  have hl : inP P l := by unfold inP inDom; rw [agm_exit ag, agm_pc ag]; exact hr
+  by_cases hD : (regionDL fL []).mem l.integer.pc
+  · have hpc := hat hl.2 hD
+    obtain ⟨hsp, hral, hrout, hpa⟩ := hentry l reach hl hpc
+    have heL : Entry (regionDL fL []) fL.entry l.integer := ⟨hpc, hl.2, hrout, hral, hsp⟩
+    have heR : Entry (regionDR fR []) fR.entry l.integer :=
+      ⟨hent ▸ hpc, hl.2, hdom ▸ hrout, hral, hsp⟩
+    have hsubL : ∀ u, inDom (regionDL fL []) u.integer → inP P u := fun _ h => ⟨hsub _ h.1, h.2⟩
+    obtain ⟨agz, _⟩ := agm_iff.mp ag
+    have hne : ∀ u, inDom (regionDR fR []) u → cR.instr u.pc ≠ some .ecall := by
+      intro u _ hi
+      obtain ⟨_, _, _, h⟩ := bind_sound hbR hi
+      exact h rfl
+    obtain ⟨totL, _⟩ := regionSeg T hc ht ho hz hfp hne heL heR hpa agz
+    obtain ⟨a', runF, _⟩ := totL.run
+    have run : Core.Run (stepM E imgL) (fun u => inDom (regionDL fL []) u.integer) l ⟨a', l.fp⟩ :=
+      run_lift (E := E) hbL l.fp runF
+    obtain ⟨r', hr', ag'⟩ := regionSegM T hc ht ho hz hfp hbL hbR heL heR hpa ag _ run
+    have hend := run_last run
+    have inv' : InvM E imgL P s0 (regionDL fL []) fL.entry Z ⟨a', l.fp⟩ r' :=
+      ⟨reach.trans (run_steps hsubL run), ag', fun hl' hD' => absurd ⟨hD', hl'⟩ hend⟩
+    have hrD : inDom (regionDR fR []) r.integer := by
+      unfold inDom; rw [← agm_exit ag, ← agm_pc ag, hdom]; exact ⟨hD, hl.2⟩
+    cases hr' with
+    | done h => exact absurd hrD h
+    | step _ st rest =>
+      exact ⟨_, r', _, st, run_steps (fun u h => hsubL u (hdom ▸ h)) rest, inv'⟩
+  · obtain ⟨l1, st⟩ := hsafe l reach hl
+    have reach' : ReachedM E imgL P s0 l1 := reach.trans (.step hl st (.refl _))
+    have hr1 : ∃ r1, stepM E imgR r r1 ∧ AgM Z l1 r1 := by
+      by_cases hs : imgL.fetch l.integer.pc = some (.ordinary, 0x00000073)
+      · exact hsys l r l1 reach hs ag st
+      · rcases st with sm | ⟨f, _, _⟩
+        · obtain ⟨r1, sr, ag'⟩ := step_congrM sm (hfetch _ hD) (hmiss l reach hl hD) ag
+          exact ⟨r1, stepM_of_step sr, ag'⟩
+        · exact absurd f hs
+    obtain ⟨r1, sr, ag1⟩ := hr1
+    exact ⟨l1, r1, r1, sr, .refl _, reach', ag1, hcfi.2 l l1 reach hl hD st⟩
+
+/-- **Prefix refinement in place on the mixed machine, no termination needed**: under H-safe
+    (not H-term), every running prefix of the candidate's run from `r0` extends to a state equal
+    but for memory in `Z` to a state the original reaches from `s0` (so its trace is a prefix of
+    the original's trace there). Diverging runs are covered: each of their prefixes is. -/
+theorem prefixM {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} {Z : Word → Prop} (T : Typed.TokEnv)
+    (hc : regionChecks cL cR fL fR X [] [] = true) (ht : TableOk X.table)
+    (ho : outsAll X = true) (hz : X.zone = 0) (hfp : noFpR fR = true)
+    (hbL : bindB imgL cL = true) (hbR : bindB imgR cR = true)
+    (hdom : regionDR fR [] = regionDL fL []) (hent : fR.entry = fL.entry)
+    (hfetch : ∀ pc, ¬ (regionDL fL []).mem pc → imgL.fetch pc = imgR.fetch pc)
+    (hsub : ∀ pc, (regionDL fL []).mem pc → P.mem pc)
+    {r0 : RV64Mixed.State} (ag0 : AgM Z s0 r0)
+    (hsafe : FaultFreeS (stepM E imgL) (inP P) s0)
+    (hcfi : CfiHyp E imgL P s0 (regionDL fL []) fL.entry) (hentry : EntryHypM E imgL P s0 fL T)
+    (hmiss : MissHypM E imgL P s0 (regionDL fL []) Z) (hsys : SysHypM E imgL imgR P s0 Z)
+    {x : RV64Mixed.State} (hx : Core.Steps (stepM E imgR) (inP P) r0 x) :
+    ∃ l r, ReachedM E imgL P s0 l ∧ Core.Steps (stepM E imgR) (inP P) x r ∧ AgM Z l r := by
+  obtain ⟨l, r, ⟨reach, ag, _⟩, hxr⟩ := Core.prefix_of_segs' (stepM_det E imgR _)
+    (segM T hc ht ho hz hfp hbL hbR hdom hent hfetch hsub hsafe hcfi hentry hmiss hsys)
+    (⟨.refl _, ag0, hcfi.1⟩ : InvM E imgL P s0 (regionDL fL []) fL.entry Z s0 r0) hx
+  exact ⟨l, r, reach, hxr, ag⟩
+
 /-- **Whole-program refinement in place on the mixed machine, table-free**: two mixed images
     fetching the same outside the replaced region, the region's checks (both sides typed, the rel
     certificate observing every register, the candidate reading no memory) and the region words
     bound in the images, from start states `s0`, `r0` equal but for memory in `Z`: every run of the
     original from `s0` is matched by the candidate's from `r0`, the results equal but for memory
-    in `Z`, under the hypotheses about the original's run from `s0`: H-total, H-cfi, H-entry,
-    H-miss and H-sys. -/
+    in `Z`, under the hypotheses about the original's run from `s0` in the process domain `P`:
+    H-safe (fault freedom), H-term (termination), H-cfi, H-entry, H-miss and H-sys. -/
 theorem refineM {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} {Z : Word → Prop} (T : Typed.TokEnv)
     (hc : regionChecks cL cR fL fR X [] [] = true) (ht : TableOk X.table)
     (ho : outsAll X = true) (hz : X.zone = 0) (hfp : noFpR fR = true)
     (hbL : bindB imgL cL = true) (hbR : bindB imgR cR = true)
     (hdom : regionDR fR [] = regionDL fL []) (hent : fR.entry = fL.entry)
     (hfetch : ∀ pc, ¬ (regionDL fL []).mem pc → imgL.fetch pc = imgR.fetch pc)
+    (hsub : ∀ pc, (regionDL fL []).mem pc → P.mem pc)
     {r0 : RV64Mixed.State} (ag0 : AgM Z s0 r0)
-    (htot : Core.Exec (stepM E imgL) live (fun _ => True) s0)
-    (hcfi : CfiHyp E imgL s0 (regionDL fL []) fL.entry) (hentry : EntryHypM E imgL s0 fL T)
-    (hmiss : MissHypM E imgL s0 (regionDL fL []) Z) (hsys : SysHypM E imgL imgR s0 Z) :
-    Core.TotalRefine (stepM E imgL) (stepM E imgR) live live
-      (InvM E imgL s0 (regionDL fL []) fL.entry Z) s0 r0 :=
-  (simM T hc ht ho hz hfp hbL hbR hdom hent hfetch hcfi hentry hmiss hsys).totalRefine
-    (stepM_det E imgR _) ⟨.refl _, ag0, hcfi.1⟩ htot
+    (hsafe : FaultFreeS (stepM E imgL) (inP P) s0) (hterm : TermS (stepM E imgL) (inP P) s0)
+    (hcfi : CfiHyp E imgL P s0 (regionDL fL []) fL.entry) (hentry : EntryHypM E imgL P s0 fL T)
+    (hmiss : MissHypM E imgL P s0 (regionDL fL []) Z) (hsys : SysHypM E imgL imgR P s0 Z) :
+    Core.TotalRefine (stepM E imgL) (stepM E imgR) (inP P) (inP P)
+      (InvM E imgL P s0 (regionDL fL []) fL.entry Z) s0 r0 :=
+  (simM T hc ht ho hz hfp hbL hbR hdom hent hfetch hsub hcfi hentry hmiss hsys).totalRefine
+    (stepM_det E imgR _) ⟨.refl _, ag0, hcfi.1⟩ (exec_iff_safe_term.mpr ⟨hsafe, hterm⟩)
 
 end
 

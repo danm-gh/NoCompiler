@@ -633,8 +633,10 @@ Not required for the first L3, since person terminates.
 | Hypothesis | Category |
 |---|---|
 | entry relation, input, layout choice and its legality, region preconditions | public input |
+| properties of an untyped original: H-safe (`FaultFreeS`), H-term (`TermS`), H-cfi, H-miss, H-sys | input contract (asserted by the user; a typed original derives H-safe and H-term instead, §14) |
+| H-dyn (`DynHyp`, §15): the original never enters the replaced region partway, after an indirect jump or a system call | input contract (user decision 2026-12-06; deriving it from the typed check for a typed original is future work, as option (b) for H-safe) |
 | `∀ E`, environment model, equal-layout coupling | explicit environment assumption |
-| region theorems, totality, safety, indirect targets, silence, `SameOutside`, code binding, code immutability | derived from certificates; never a hypothesis of a public theorem |
+| region theorems, the candidate's totality and safety, indirect targets, silence, `SameOutside`, code binding, code immutability | derived from certificates; never a hypothesis of a public theorem |
 | L2 run-time relocation | stated (L2 only) |
 | the conclusion restated | forbidden |
 
@@ -700,13 +702,19 @@ instructions) without an agreement table. The certificate observes all 31 regist
 - `step_congrM`: one step from equal fetches, modulo `Z` (`AgM`: `AgZ` plus equal `fp`). It is
   built from `Lowered.exec_congr` through `RV64MixedLower.isa`, with `postList_all` for
   op lists that have no system op.
-- `stepM E img`: a `ProcessStep` where a fixed `SysEnv` answers each `ecall`.
+- `stepM E img`: a hardware step (`RV64Mixed.Step`), or at an `ecall` the answer of a fixed
+  `SysEnv` `E`.
+  - `E` agrees with `Sys` where `Sys` answers (read, write, exit).
+  - The other Linux system calls (`brk`, `mprotect`, …) are answered by `E` without
+    constraint; person makes seven of them.
+  - `stepM_of_process` embeds C's `ProcessStep`.
 - `bindB img c`: every region word is fetched as an ordinary instruction that decodes to `c`.
   `run_lower`/`run_lift` move a typed region run between the fixed-width code and the image.
-- `refineM`: `TotalRefine (stepM E imgL) (stepM E imgR)` under `regionChecks`.
+- `refineM`: `TotalRefine (stepM E imgL) (stepM E imgR)` under `regionChecks`, in a process
+  domain `P` (`inP P`; `fullDom` for a whole process, where `inP_full` makes it `live`).
 
-  Its hypotheses are program properties of the original:
-  - H-total;
+  Its hypotheses are program properties of the original (§14):
+  - H-safe (`FaultFreeS`) and H-term (`TermS`); `prefixM` drops H-term;
   - H-cfi (`CfiHyp`): a step from a reached state outside the region enters it only at its
     entry. The original's own states inside the region are not constrained; the relation
     `InvM` carries `AtEntry` at segment boundaries;
@@ -728,10 +736,144 @@ instructions) without an agreement table. The certificate observes all 31 regist
 Test `RelTests/PersonL4` covers person `MultiplyByQuantizedMultiplier`, **candidate B2**: 140 B at
 0x8dbf4, layout only.
 - `person_l4` loads `examples/deploy/person-orig.elf` and its B2 patch.
-- It proves `TotalRefine` between the two processes, conditional on H-total, H-cfi, H-entry,
-  H-miss and H-sys.
-- `elfL`'s header fields were written from `readelf`; `RelTests.PersonParsed.elfL_parsed` checks in the kernel that the header-only parser (#154) reads exactly them from the file (`ElfHeaders.parsedFor`, about 1 s).
+- It proves `TotalRefine` between the two processes, conditional on H-safe, H-term, H-cfi,
+  H-entry, H-miss and H-sys. `person_prefix` drops H-term.
+- **Status: vacuous for now.** Person's real run executes 196 distinct instruction words that
+  RV64Mixed does not decode (coord 17:40), such as compressed `c.lui`/`c.lw`/`c.sw`/`c.addiw`,
+  `fence`, the A extension, F/D arithmetic and fcsr. In the model the original therefore gets
+  stuck early, during glibc start, and H-safe is false.
+  - The theorems become meaningful once C extends RV64Mixed.
+  - The syscall gap is closed by `stepM`.
+- `elfL`'s header fields were written from `readelf`; `RelTests.PersonParsed.elfL_parsed` checks in
+  the kernel that the header-only parser (#154) reads exactly them from the file
+  (`ElfHeaders.parsedFor`, about 1 s).
 - Negatives:
   - B2's code does not bind the original image;
   - the images differ inside the region;
   - a patch one byte past the region start is rejected.
+
+## 14. Splitting H-total: H-safe and H-term (design, 2026-12-06)
+
+`Core.Exec step inD (fun _ => True) s0` (H-total) says two things about the original:
+- no state it reaches inside `inD` is stuck;
+- every run terminates.
+
+They are split into:
+- **H-safe**: `FaultFreeS step inD s0` (`Rel/ReplaceSafe`). Every reached state in `inD` can
+  step. On the mixed machine a stuck state is a fetch or decode failure, a misaligned access
+  or a faulting jump. An `ecall` always steps, since `E` answers it (`stepM`).
+- **H-term**: `TermS step inD s0`. No infinite run inside `inD`: the accessibility of the step
+  relation restricted to reached states in `inD`, as an inductive like `Core.Reach` without the
+  progress clause.
+- `exec_iff_safe_term`: `Exec step inD (fun _ => True) s0 ↔ FaultFreeS step inD s0 ∧ TermS step inD s0`.
+
+Implemented:
+- `Rel/ReplaceSafe`: `TermS`, `FaultFreeS.next`, `exec_iff_safe_term`.
+- `Core/RelComposition`: `prefix_of_segs`.
+- `Rel/ReplaceMixed`: `inP`, `fullDom`, `segM`, `prefixM`, `refineM`, `exec_lift`, `codeImage`.
+- `Rel/ReplaceMixedSafe`: `safe_term_of_meets`, `safe_term_of_prog`.
+- Tests: `RelTests/PersonL4` (`person_l4`, `person_prefix`) and `RelTests/ReplaceMixedSafe`
+  (option (b) on the typed original of `ReplaceMain`).
+- Glue restriction: `bindB` binds no `ecall`, so (b) applies today to typed programs without
+  system calls. Programs with system calls need `bindB` to admit `ecall` words, with `E` answering
+  them as `Sys` does.
+
+**Two theorems on the mixed machine** (`Rel/ReplaceMixed`):
+- `refineM` (total): `TotalRefine` under H-safe and H-term (they give H-total by the lemma
+  above), plus the other hypotheses.
+- `prefixM` (no termination): under H-safe alone. Every running prefix of the candidate's run
+  extends to a state related to a reached original state:
+  `∀ x, Steps stepR live r0 x → ∃ l r, ReachedM l ∧ Steps stepR live x r ∧ AgM Z l r`.
+  - `AgM` makes the traces and exits equal, and a trace only grows along steps. So the
+    candidate's events up to `x` are a prefix of the original's events up to `l`. This covers
+    diverging runs, such as servers and `while (1)` loops, too.
+  - Proof: strong induction on the length of the right prefix.
+    - Outside the region, H-safe gives the left step and `step_congrM` the right one. Right
+      determinism puts `x` on that run.
+    - In the region, the region's typed totality gives the left segment and `regionSegM` the
+      right one. Either `x` lies on the right segment (it reaches the segment's end), or the
+      remaining prefix is shorter.
+  - H-safe is what makes the original able to move while the candidate moves. Without it, the
+    candidate could continue after an original fault.
+
+**Where H-safe comes from.** Both options are kept:
+- **(a) Assumed.** A hypothesis of the public theorem. The statement audit lists it under a new
+  category, *input contract*: a property of the original that the user asserts and the
+  checkers do not establish, as for an untyped original (person, with glibc). H-term is in the
+  same category.
+- **(b) Derived** from nocompiler's typed check. For a closed typed program `fs` whose `main`
+  record has domain `D`:
+  - `Typed.Prog.check_sound_closed` gives `Meets`.
+  - `ReplaceSafeRV64.safe_of_meets` gives `FaultFreeS` and `Exec` on the fixed-width machine
+    `stepOf c`, inside `inDom D`, from every admitted entry.
+  - The glue lifts both to the mixed image: every word of `c` bound by `bindB`, `step_lift`,
+    and determinism of `stepM`.
+  - An `ecall`'s `E` answer is one of `stepOf c`'s answers, by `SysEnv.valid`, where `Sys`
+    answers. A program that the typed checker accepts uses only `Sys`'s system calls.
+  - That gives H-safe and H-term on `inDom D` of the mixed machine.
+  - So `refineM` and `prefixM` are stated for a process domain `P`:
+    `inP u := inDom P u.integer`. For person, `P` is the whole address space, where `inP` is
+    `live`. For a typed program, `P` is its `main` domain.
+  - Shown on a small typed example: the binaries of `RelTests/ReplaceMainSafe`, placed in a
+    mixed image.
+
+**H-dyn** is in the same category (user decision, 2026-12-06). It is what remains of H-cfi after
+the image scan (§15): a reached indirect jump (`jalr`, including returns) or `ecall` outside the
+region does not land strictly inside the region. In words, the original never enters the
+replaced region partway, after an indirect jump or a system call. It is asserted by the user, as
+H-safe and H-term are.
+- Future work: derive it from the typed check for a typed original, as (b) does for H-safe.
+
+Person keeps (a) for now. Its glibc is not typed, and person also executes instructions the
+mixed model does not decode yet (coord 17:40: compressed c.lui/c.lw/c.sw/c.addiw/c.addw/c.subw,
+fence, the A extension, F/D arithmetic, fcsr). Until C extends RV64Mixed, H-safe is false for
+person's real run, and so is H-total.
+
+## 15. Discharging H-cfi and H-miss by scans (Rel/ReplaceMixedCfi, Rel/ReplaceMixedMiss)
+
+**H-cfi.** A machine step's next pc is one of the instruction's static successors (`staticSuccs`,
+`step_succ`):
+- the fall-through;
+- a `jal` target;
+- a branch target or the fall-through.
+
+`jalr` and `ecall` have none. They are dynamic.
+
+`cfiHyp_of_scan` reduces `CfiHyp` to three facts:
+- a Bool scan `cfiOk`: at every pc outside `D`, no static successor lies in `D` except its
+  entry;
+- the start state is not strictly inside `D`;
+- **H-dyn** (`DynHyp`): a reached dynamic jump or `ecall` outside `D` does not land strictly
+  inside it. Input contract (§10, §14).
+
+The scan covers every 2-aligned pc of the image, including pcs that fall in the middle of an
+instruction. It does not need to know which pcs are reachable.
+
+Cost of the scan:
+- Reading each byte through the tree embedding is a 17-level descent. In the kernel that costs
+  about 0.13 MB and 0.75 ms per byte (oom-log 17:47). The scan therefore walks the tree's 8-byte
+  leaves in order (`walkT`). It checks each leaf's halfwords from that leaf and its successor
+  (`chkLeaf`, `pairGet`).
+- Most halfwords are filtered on the opcode bits (`jumpLike`): only an ordinary `jal`/branch
+  opcode or a compressed `c.j`/`c.beqz`/`c.bnez` can have a successor other than the
+  fall-through. Those halfwords, and those whose fall-through meets `D`, are decoded fully.
+- The filter is proved sound in three parts:
+  - `decode_jal` and `decode_branch` for the base decoder;
+  - the compressed decoder, checked on all 2^16 halfwords in eight kernel chunks (about 22 s);
+  - `succs_fall`.
+
+  The compressed check would become a structural proof if `decodeCompressed` were not private.
+- `cfiOk_of_walks` assembles walks that cover the text into `cfiOk` at every pc.
+
+Person, `RelTests/PersonCfi`:
+- The text of person-orig is scanned in eight chunks of 48 KB; together they take about 5 minutes.
+- `person_l4_dyn` and `person_prefix_dyn` replace H-cfi with H-dyn.
+- The compiled check found no pc of person's text with a static successor strictly inside
+  requant. There are 3,597 dynamic positions.
+
+**H-miss.** `missHypM_of_sp` splits it by the load's base register:
+- **H-sp** (`SpHypM`): at reached states outside the region, `sp ≥ zhi + 2048` and
+  `sp + 2055 < 2^64`. The stack stays above the code, so every `sp`-based load misses the zone.
+- **H-miss-rest** (`MissRestM`): loads with another base miss the zone.
+
+Only loads read memory (`evs_rd`). In person, sp-based loads are 8,560 of the 23,888 static loads.

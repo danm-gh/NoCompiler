@@ -33,6 +33,7 @@ namespace RelTests.PersonL4
 open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64
 open NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf
 open RelTests.Requant.R
+open NoCompiler.Rel.Replace.Safe (FaultFreeS TermS)
 
 /-! ## The files -/
 
@@ -234,24 +235,48 @@ theorem same_bytes (x : Word) (hx : ¬ Z x) : elfL.byte x = elfR.byte x := by
     person-B2 (person-orig with requant's 140 bytes replaced by B2) with the same auxiliary vector,
     the same floating-point registers and system calls answered by a fixed environment `E`: both
     code images are loaded, and every run of the original from its initial state `s0` is matched by
-    the candidate's from its own, the results equal but for memory in the 140 replaced bytes, under
-    H-total, H-cfi, H-entry, H-miss and H-sys on the original's run from `s0`. -/
+    the candidate's from its own, the results equal but for memory in the 140 replaced bytes.
+    Hypotheses on the original's run from `s0` (input contract, docs/rel/replacement.md §14):
+    H-safe, H-term, H-cfi, H-entry, H-miss and H-sys. The process domain is the whole address
+    space (`fullDom`: running means not exited, `inP_full`). -/
 theorem person_l4 (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}
     (h : Linux.Coupled inL inR chL chR) (aux : chL.auxiliary = chR.auxiliary)
     (fp : NoCompiler.Reg → Word) (T : Typed.TokEnv)
-    (htot : Core.Exec (stepM E imgL) live (fun _ => True) (initM elfL inL chL fp))
-    (hcfi : CfiHyp E imgL (initM elfL inL chL fp) (regionDL fnL []) fnL.entry)
-    (hentry : EntryHypM E imgL (initM elfL inL chL fp) fnL T)
-    (hmiss : MissHypM E imgL (initM elfL inL chL fp) (regionDL fnL []) Z)
-    (hsys : SysHypM E imgL imgR (initM elfL inL chL fp) Z) :
+    (hsafe : FaultFreeS (stepM E imgL) (inP fullDom) (initM elfL inL chL fp))
+    (hterm : TermS (stepM E imgL) (inP fullDom) (initM elfL inL chL fp))
+    (hcfi : CfiHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry)
+    (hentry : EntryHypM E imgL fullDom (initM elfL inL chL fp) fnL T)
+    (hmiss : MissHypM E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) Z)
+    (hsys : SysHypM E imgL imgR fullDom (initM elfL inL chL fp) Z) :
     Loaded imgL (initM elfL inL chL fp) ∧ Loaded imgR (initM elfR inR chR fp) ∧
-    Core.TotalRefine (stepM E imgL) (stepM E imgR) live live
-      (InvM E imgL (initM elfL inL chL fp) (regionDL fnL []) fnL.entry Z) (initM elfL inL chL fp) (initM elfR inR chR fp) :=
+    Core.TotalRefine (stepM E imgL) (stepM E imgR) (inP fullDom) (inP fullDom)
+      (InvM E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry Z)
+      (initM elfL inL chL fp) (initM elfR inR chR fp) :=
   ⟨loaded_of (img := imgL) fun i hi => byteL i (imgL_size ▸ hi),
     loaded_of (img := imgR) fun i hi => byteR i (imgR_size ▸ hi),
     refineM T RelTests.RequantRegion.region_ok tab_ok outs_ok zone_ok noFp_ok bindL bindR dom_ok
-      entry_ok hfetch (agm_initial h aux entry_eq same_bytes fp) htot hcfi hentry hmiss hsys⟩
+      entry_ok hfetch (fun _ _ => fullDom_mem _) (agm_initial h aux entry_eq same_bytes fp)
+      hsafe hterm hcfi hentry hmiss hsys⟩
 
+/-- **person, prefixes, candidate B2** (no termination): under the hypotheses of `person_l4`
+    without H-term, every running prefix of the candidate's run extends to a state equal but for
+    memory in the 140 replaced bytes (trace and exit included) to a state the original reaches. -/
+theorem person_prefix (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}
+    (h : Linux.Coupled inL inR chL chR) (aux : chL.auxiliary = chR.auxiliary)
+    (fp : NoCompiler.Reg → Word) (T : Typed.TokEnv)
+    (hsafe : FaultFreeS (stepM E imgL) (inP fullDom) (initM elfL inL chL fp))
+    (hcfi : CfiHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry)
+    (hentry : EntryHypM E imgL fullDom (initM elfL inL chL fp) fnL T)
+    (hmiss : MissHypM E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) Z)
+    (hsys : SysHypM E imgL imgR fullDom (initM elfL inL chL fp) Z)
+    {x : RV64Mixed.State} (hx : Core.Steps (stepM E imgR) (inP fullDom) (initM elfR inR chR fp) x) :
+    ∃ l r, ReachedM E imgL fullDom (initM elfL inL chL fp) l ∧
+      Core.Steps (stepM E imgR) (inP fullDom) x r ∧ AgM Z l r :=
+  prefixM T RelTests.RequantRegion.region_ok tab_ok outs_ok zone_ok noFp_ok bindL bindR dom_ok
+    entry_ok hfetch (fun _ _ => fullDom_mem _) (agm_initial h aux entry_eq same_bytes fp)
+    hsafe hcfi hentry hmiss hsys hx
+
+#print axioms person_prefix
 #print axioms person_l4
 
 /-! Negatives -/
