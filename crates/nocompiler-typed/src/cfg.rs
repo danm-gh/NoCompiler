@@ -425,3 +425,31 @@ pub(crate) fn crossing_loop(spans: &[LoopSpan]) -> Option<usize> {
     }
     None
 }
+
+/// Propagate requirements backwards. A typed point may cut off the propagation
+/// from its successors; the caller supplies point requirements and transfer.
+pub(crate) fn backward_requirements<T: Copy + Default + Eq>(
+    count: usize,
+    mut successors: impl FnMut(usize) -> Vec<usize>,
+    at_point: impl Fn(usize, &[T]) -> T,
+    union: impl Fn(T, T) -> T,
+    mut transfer: impl FnMut(usize, T) -> T,
+) -> Vec<T> {
+    let mut requirements = vec![T::default(); count];
+    loop {
+        let mut changed = false;
+        for point in (0..count).rev() {
+            let after = successors(point).into_iter().fold(T::default(), |out, target| {
+                union(out, at_point(target, &requirements))
+            });
+            let before = union(requirements[point], transfer(point, after));
+            if requirements[point] != before {
+                requirements[point] = before;
+                changed = true;
+            }
+        }
+        if !changed {
+            return requirements;
+        }
+    }
+}

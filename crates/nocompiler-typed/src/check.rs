@@ -1838,14 +1838,11 @@ impl<'a> FnCheck<'a> {
     fn divq(&mut self, st: &mut State, e: &Lin, d: i128) -> F<Lin> {
         let line = self.line;
         let q = Lin::var(self.fresh("q"));
-        let rest = e
-            .sub(&q.scale(d).ok_or_else(|| ovf(line))?)
+        let facts = crate::transfer::quotient_facts(e, &q, d, crate::transfer::QuotientProof::RemainderBounds)
             .ok_or_else(|| ovf(line))?;
-        self.add_fact(st, Formula::Ge(rest.clone()));
-        self.add_fact(
-            st,
-            Formula::lt(&rest, &Lin::konst(d)).ok_or_else(|| ovf(line))?,
-        );
+        for fact in facts {
+            self.add_fact(st, fact);
+        }
         Ok(q)
     }
 
@@ -1933,10 +1930,7 @@ impl<'a> FnCheck<'a> {
         let ge = Formula::le(b, a).ok_or_else(|| ovf(self.line))?;
         self.add_fact(
             st,
-            Formula::or(vec![
-                Formula::and(vec![one, lt]),
-                Formula::and(vec![zero, ge]),
-            ]),
+            crate::transfer::cases((one, lt), (zero, ge)),
         );
         Ok(x)
     }
@@ -2125,10 +2119,9 @@ impl<'a> FnCheck<'a> {
                         };
                         a.scale(k).and_then(|x| x.add(&b)).ok_or_else(ovf_)?
                     }
-                    ROp::Mul => match (a.as_const(), b.as_const()) {
-                        (Some(c), _) => b.scale(c).ok_or_else(ovf_)?,
-                        (_, Some(c)) => a.scale(c).ok_or_else(ovf_)?,
-                        _ => self.mul_bounded(&mut st, &a, &b)?,
+                    ROp::Mul => match crate::transfer::affine_product(&a, &b).map_err(|_| ovf_())? {
+                        Some(value) => value,
+                        None => self.mul_bounded(&mut st, &a, &b)?,
                     },
                     ROp::And => match (a.as_const(), b.as_const()) {
                         (Some(c), _) => self.and_const(&mut st, &b, signed64(c))?,
@@ -2217,15 +2210,10 @@ impl<'a> FnCheck<'a> {
                         let z = self.zext32(&mut st, &a)?;
                         self.divq(&mut st, &z, 1i128 << c)?
                     }
-                    RWOp::Mulw if a.is_const() || b.is_const() => {
-                        let s = match (a.as_const(), b.as_const()) {
-                            (Some(c), _) => b.scale(c),
-                            (_, Some(c)) => a.scale(c),
-                            _ => None,
-                        }
-                        .ok_or_else(ovf_)?;
-                        self.word32(&mut st, &s)?
-                    }
+                    RWOp::Mulw => match crate::transfer::affine_product(&a, &b).map_err(|_| ovf_())? {
+                        Some(value) => self.word32(&mut st, &value)?,
+                        None => self.unknown_word(&mut st, "x"),
+                    },
                     RWOp::AddUw | RWOp::Sh1addUw | RWOp::Sh2addUw | RWOp::Sh3addUw => {
                         let k = match op {
                             RWOp::AddUw => 1,
@@ -2492,10 +2480,10 @@ impl<'a> FnCheck<'a> {
                     let one = m.add_const(1).ok_or_else(ovf_)?;
                     self.add_fact(
                         st,
-                        Formula::or(vec![
-                            Formula::and(vec![Formula::Eq(m.clone()), Formula::Eq(x.clone())]),
-                            Formula::and(vec![Formula::Eq(one), Formula::Dvd(TWO64, diff)]),
-                        ]),
+                        crate::transfer::cases(
+                            (Formula::Eq(m.clone()), Formula::Eq(x.clone())),
+                            (Formula::Eq(one), Formula::Dvd(TWO64, diff)),
+                        ),
                     );
                     return Ok(x);
                 }
@@ -2509,13 +2497,7 @@ impl<'a> FnCheck<'a> {
             // a xor b = 0 ⇔ a ≡ b (mod 2^64)
             let d = a.sub(b).ok_or_else(|| ovf(self.line))?;
             let zero = Formula::Eq(x.clone());
-            let f = Formula::or(vec![
-                Formula::and(vec![zero.clone(), Formula::Dvd(TWO64, d.clone())]),
-                Formula::and(vec![
-                    Formula::negate(zero),
-                    Formula::negate(Formula::Dvd(TWO64, d.clone())),
-                ]),
-            ]);
+            let f = crate::transfer::iff(zero, Formula::Dvd(TWO64, d));
             self.add_fact(st, f);
             // 2^k ∣ x ⇔ 2^k ∣ a − b for the masks the function uses: written into the exported
             // record only (export.rs), not into this checker's queries, which they slow down
@@ -2537,32 +2519,23 @@ impl<'a> FnCheck<'a> {
     fn and_const(&mut self, st: &mut State, e: &Lin, c: i128) -> F<Lin> {
         let line_ = self.line;
         let ovf_ = move || ovf(line_);
-        if c >= 0 && (c + 1).count_ones() == 1 {
+        if let Some(width) = u128::try_from(c).ok().and_then(crate::transfer::low_mask_width) {
             // c = 2^k − 1: x = e mod 2^k
             let r = self.divr(st, e, c + 1)?;
             // (a or b) mod 2^k = 0 ⇔ 2^k ∣ a ∧ 2^k ∣ b
             if let Some((a, b)) = e.as_var().and_then(|v| self.or_defs.get(&v)).cloned() {
-                self.xor_bits.insert((c + 1).trailing_zeros());
+                self.xor_bits.insert(width);
                 let zero = Formula::Eq(r.clone());
                 let both = Formula::and(vec![Formula::Dvd(c + 1, a), Formula::Dvd(c + 1, b)]);
-                let f = Formula::or(vec![
-                    Formula::and(vec![zero.clone(), both.clone()]),
-                    Formula::and(vec![Formula::negate(zero), Formula::negate(both)]),
-                ]);
+                let f = crate::transfer::iff(zero, both);
                 self.add_fact(st, f);
             }
             // (a xor b) mod 2^k = 0 ⇔ a ≡ b (mod 2^k)
             if let Some((a, b)) = e.as_var().and_then(|v| self.xor_defs.get(&v)).cloned() {
-                self.xor_bits.insert((c + 1).trailing_zeros());
+                self.xor_bits.insert(width);
                 let d = a.sub(&b).ok_or_else(ovf_)?;
                 let zero = Formula::Eq(r.clone());
-                let f = Formula::or(vec![
-                    Formula::and(vec![zero.clone(), Formula::Dvd(c + 1, d.clone())]),
-                    Formula::and(vec![
-                        Formula::negate(zero),
-                        Formula::negate(Formula::Dvd(c + 1, d)),
-                    ]),
-                ]);
+                let f = crate::transfer::iff(zero, Formula::Dvd(c + 1, d));
                 self.add_fact(st, f);
             }
             return Ok(r);

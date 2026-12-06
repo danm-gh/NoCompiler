@@ -681,18 +681,12 @@ impl Ck<'_> {
                     let x = self.fresh_at(s);
                     let vx = Lin::var(x);
                     let m = 1i128 << (bit + 1);
-                    let ds = vec![
-                        Formula::Ge(vx.clone()),
-                        Formula::lt(&vx, &Lin::konst(m)).unwrap(),
-                        Formula::Dvd(m, e.sub(&vx).unwrap_or_default()),
-                    ];
+                    let facts = crate::transfer::representative_facts(
+                        &vx, m, false, e.sub(&vx).unwrap_or_default()
+                    ).unwrap();
                     let z = Formula::lt(&vx, &Lin::konst(1i128 << bit)).unwrap();
-                    let (pt, pf) = if *nz {
-                        (Formula::negate(z.clone()), z)
-                    } else {
-                        (z.clone(), Formula::negate(z))
-                    };
-                    (ds, pt, pf)
+                    let (pt, pf) = crate::transfer::branch_guards(z, !*nz);
+                    (facts.into(), pt, pf)
                 });
                 Self::conditional(s, j, next, conditions)
             }
@@ -1144,10 +1138,10 @@ impl Ck<'_> {
                         let (Some(da), Some(db)) = (vy.sub(&a), b2.and_then(|b| vy.sub(&b))) else {
                             return self.err(Rule::Syntax, line, "overflow in an index expression");
                         };
-                        let sel = Formula::or(vec![
-                            Formula::and(vec![p.clone(), Formula::Dvd(m, da)]),
-                            Formula::and(vec![Formula::negate(p), Formula::Dvd(m, db)]),
-                        ]);
+                        let (yes, no) = crate::transfer::branch_guards(p, true);
+                        let sel = crate::transfer::cases(
+                            (yes, Formula::Dvd(m, da)), (no, Formula::Dvd(m, db))
+                        );
                         let mut t = self.write(s, *rd, vy.clone(), line)?;
                         let mut fs = ds;
                         fs.push(Formula::Ge(vy.clone()));
@@ -1398,13 +1392,8 @@ impl Ck<'_> {
         let low =
             |v, len, e| crate::transfer::unsigned_representative(e, v, 1i128 << len).map(Vec::from);
         // `y` is `u` shifted right by `r` (Lean `shrFacts`)
-        let shr = |u: &Lin, y: &Lin, r: u32| -> Option<Vec<Formula>> {
-            let p = 1i128 << r;
-            let yp = y.scale(p)?;
-            Some(vec![
-                Formula::le(&yp, u)?,
-                Formula::lt(u, &yp.add_const(p)?)?,
-            ])
+        let shr = |u: &Lin, y: &Lin, r: u32| {
+            crate::transfer::quotient_facts(u, y, 1i128 << r, crate::transfer::QuotientProof::EndpointBounds)
         };
         let two = |v: &mut Self| {
             while v.names.len() as u32 <= y.0 {
@@ -1494,8 +1483,7 @@ impl Ck<'_> {
                 let e = self.read(s, rn)?;
                 let n: u32 = if w32 { 32 } else { 64 };
                 let m = if w32 { mask & 0xffff_ffff } else { mask } as u128;
-                if (m + 1).is_power_of_two() {
-                    let len = (m + 1).trailing_zeros();
+                if let Some(len) = crate::transfer::low_mask_width(m) {
                     return Some((low(&vx, len, &e)?, vx));
                 }
                 // a run of ones 2^j − 2^k: `e` modulo 2^j rounded down to a multiple of 2^k
@@ -1535,11 +1523,7 @@ impl Ck<'_> {
                 w32,
             } => {
                 let (a, b, c) = (self.read(s, rn)?, self.read(s, rm)?, self.read(s, ra)?);
-                let p = match (a.as_const(), b.as_const()) {
-                    (Some(k), _) => b.scale(k)?,
-                    (None, Some(k)) => a.scale(k)?,
-                    _ => return None,
-                };
+                let p = crate::transfer::affine_product(&a, &b).ok().flatten()?;
                 let r = if sub { c.sub(&p)? } else { c.add(&p)? };
                 if w32 {
                     Some((low(&vx, 32, &r)?, vx))
@@ -2862,7 +2846,6 @@ fn needs(
     callees: &BTreeMap<String, Sig>,
 ) -> Vec<Need> {
     let n = f.instrs.len();
-    let mut need = vec![Need::default(); n];
     let kept: u32 = KEPT.iter().map(|r| 1u32 << r).sum();
     let at_point = |k: usize, need: &[Need]| -> Need {
         match annotated.get(&k) {
@@ -2877,12 +2860,7 @@ fn needs(
             None => need.get(k).copied().unwrap_or_default(),
         }
     };
-    loop {
-        let mut changed = false;
-        for k in (0..n).rev() {
-            let mut nd = succ_ix(f, k)
-                .into_iter()
-                .fold(Need::default(), |a, j| a.union(at_point(j, &need)));
+    crate::cfg::backward_requirements(n, |k| succ_ix(f, k), at_point, Need::union, |k, mut nd| {
             let ins = &f.instrs[k].ins;
             // the register an instruction writes, whether its value was needed, and the
             // registers it reads to compute it
@@ -3080,50 +3058,8 @@ fn needs(
                     use_(&mut nd, XReg::X(2));
                 }
             }
-            if nd != need[k] {
-                need[k] = need[k].union(nd);
-                changed = true;
-            }
-        }
-        if !changed {
-            return need;
-        }
-    }
-}
-
-/// `a ∧ P(y) ∨ ¬a ∧ Q(y)`, with `a` free of `y` and `P`, `Q` on `y` alone: `cset`'s case split
-/// on its result `y`. With `y` dead it says nothing about the other values (`∃y` of it is `a ∨ ¬a`).
-fn split_on(ds: &[Formula], y: Var) -> bool {
-    let parts = |d: &Formula| -> Option<(Vec<Formula>, bool)> {
-        let cs: Vec<Formula> = match d {
-            Formula::And(cs) => cs.clone(),
-            c => vec![c.clone()],
-        };
-        let mut free = Vec::new();
-        let mut on_y = false;
-        for c in cs {
-            let mut vs = BTreeSet::new();
-            c.vars(&mut vs);
-            if !vs.contains(&y) {
-                free.push(c);
-            } else if vs.len() == 1 {
-                on_y = true;
-            } else {
-                return None;
-            }
-        }
-        Some((free, on_y))
-    };
-    let [d1, d2] = ds else {
-        return false;
-    };
-    match (parts(d1), parts(d2)) {
-        (Some((a, true)), Some((b, true))) => match (a.as_slice(), b.as_slice()) {
-            ([x], [Formula::Not(z)]) | ([Formula::Not(z)], [x]) => **z == *x,
-            _ => false,
-        },
-        _ => false,
-    }
+            nd
+    })
 }
 
 /// The type at a point without what the rest of the function does not use: registers it
@@ -3164,56 +3100,8 @@ fn forget(t: &Ty, nd: Need, base: &std::collections::BTreeSet<Var>) -> Ty {
         rel.extend(fl.a.vars().chain(fl.b.vars()));
         out.extra.flags = Some(fl.clone());
     }
-    // the facts connected to the relevant variables
-    let fv: Vec<std::collections::BTreeSet<Var>> = t
-        .facts
-        .iter()
-        .map(|p| {
-            let mut s = std::collections::BTreeSet::new();
-            p.vars(&mut s);
-            s
-        })
-        .collect();
-    // a case split on a value nothing uses any more (`cset`'s, after its register is
-    // overwritten): an `or` fact with a variable `y` outside the live ones that no other fact
-    // mentions but for bounds on `y` alone. Dropped with those bounds (a weakening; for
-    // `cset`'s split, `y ≡ 0 or y ≡ 1` under one condition or the other, nothing is lost). Left
-    // in, eight of them in a row cost 2^8 cases at the next entailment (musl memchr).
-    let mut dropped = vec![false; t.facts.len()];
-    // the values the type still holds (a register kept only to exist still holds its value)
-    let mut held = rel.clone();
-    for e in out.regs.values() {
-        held.extend(e.vars());
-    }
-    for (i, p) in t.facts.iter().enumerate() {
-        let Formula::Or(ds) = p else {
-            continue;
-        };
-        let dead = fv[i].iter().find(|y| {
-            !held.contains(y)
-                && fv
-                    .iter()
-                    .enumerate()
-                    .all(|(j, vs)| j == i || !vs.contains(y) || vs.len() == 1)
-                && split_on(ds, **y)
-        });
-        if let Some(y) = dead {
-            dropped[i] = true;
-            for (j, vs) in fv.iter().enumerate() {
-                if vs.len() == 1 && vs.contains(y) {
-                    dropped[j] = true;
-                }
-            }
-        }
-    }
-    let keep = crate::presburger::connected_facts(&fv, rel, |i| !dropped[i]);
-    out.facts = t
-        .facts
-        .iter()
-        .zip(&keep)
-        .filter(|(_, k)| **k)
-        .map(|(p, _)| p.clone())
-        .collect();
+    let present = out.regs.values().flat_map(Lin::vars);
+    out.facts = crate::presburger::project_live_facts(&t.facts, rel, present);
     out
 }
 

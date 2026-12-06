@@ -220,3 +220,53 @@ pub(crate) fn branch_guards(predicate: Formula, taken_on_true: bool) -> (Formula
         (complement, predicate)
     }
 }
+
+/// A product is affine if one operand is constant. Non-affine inputs let the
+/// target use its approximation; arithmetic overflow is reported separately.
+pub(crate) fn affine_product(a: &Lin, b: &Lin) -> Result<Option<Lin>, ArithmeticOverflow> {
+    let (factor, expression) = if let Some(factor) = a.as_const() {
+        (factor, b)
+    } else if let Some(factor) = b.as_const() {
+        (factor, a)
+    } else {
+        return Ok(None);
+    };
+    expression.scale(factor).map(Some).ok_or(ArithmeticOverflow)
+}
+
+pub(crate) fn low_mask_width(mask: u128) -> Option<u32> {
+    let modulus = mask.checked_add(1)?;
+    modulus.is_power_of_two().then(|| modulus.trailing_zeros())
+}
+
+pub(crate) enum QuotientProof {
+    RemainderBounds,
+    EndpointBounds,
+}
+
+/// Constrain `quotient` to floor division by a positive constant.
+pub(crate) fn quotient_facts(
+    input: &Lin,
+    quotient: &Lin,
+    divisor: i128,
+    policy: QuotientProof,
+) -> Option<[Formula; 2]> {
+    let scaled = quotient.scale(divisor)?;
+    match policy {
+        QuotientProof::RemainderBounds => Formula::unsigned_bounds(&input.sub(&scaled)?, divisor),
+        QuotientProof::EndpointBounds => Some([
+            Formula::le(&scaled, input)?,
+            Formula::lt(input, &scaled.add_const(divisor)?)?,
+        ]),
+    }
+}
+
+/// Make a pair of exhaustive cases part of a point's constraints. The
+/// caller supplies the guards so it can preserve the certificate's form.
+pub(crate) fn cases(a: (Formula, Formula), b: (Formula, Formula)) -> Formula {
+    Formula::or(vec![Formula::and(vec![a.0, a.1]), Formula::and(vec![b.0, b.1])])
+}
+
+pub(crate) fn iff(a: Formula, b: Formula) -> Formula {
+    cases((a.clone(), b.clone()), (Formula::negate(a), Formula::negate(b)))
+}

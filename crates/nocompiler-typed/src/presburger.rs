@@ -1019,14 +1019,7 @@ fn relevant_hyps(hyps: Vec<Formula>, goal: &Formula) -> Vec<Formula> {
     if vs.is_empty() {
         return hyps;
     }
-    let hv: Vec<BTreeSet<Var>> = hyps
-        .iter()
-        .map(|h| {
-            let mut s = BTreeSet::new();
-            h.vars(&mut s);
-            s
-        })
-        .collect();
+    let hv = fact_variables(&hyps);
     let keep = connected_facts(&hv, vs, |_| true);
     hyps.into_iter()
         .zip(keep)
@@ -1036,7 +1029,7 @@ fn relevant_hyps(hyps: Vec<Formula>, goal: &Formula) -> Vec<Formula> {
 
 /// Select facts connected to the live variables, closing over intermediate
 /// facts. The eligibility predicate omits facts already dropped by the caller.
-pub(crate) fn connected_facts(
+fn connected_facts(
     variables: &[BTreeSet<Var>],
     mut live: BTreeSet<Var>,
     eligible: impl Fn(usize) -> bool,
@@ -1119,4 +1112,86 @@ pub(crate) fn pinned(v: Var, precondition: &Formula) -> Option<i128> {
             _ => None,
         }
     })
+}
+
+fn fact_variables(facts: &[Formula]) -> Vec<BTreeSet<Var>> {
+    facts.iter().map(|fact| {
+        let mut variables = BTreeSet::new();
+        fact.vars(&mut variables);
+        variables
+    }).collect()
+}
+
+/// `a ∧ P(y) ∨ ¬a ∧ Q(y)`, with `a` free of `y` and `P`, `Q` on `y` alone: `cset`'s case split
+/// on its result `y`. With `y` dead it says nothing about the other values (`∃y` of it is `a ∨ ¬a`).
+fn split_on(ds: &[Formula], y: Var) -> bool {
+    let parts = |d: &Formula| -> Option<(Vec<Formula>, bool)> {
+        let cs: Vec<Formula> = match d {
+            Formula::And(cs) => cs.clone(),
+            c => vec![c.clone()],
+        };
+        let mut free = Vec::new();
+        let mut on_y = false;
+        for c in cs {
+            let mut vs = BTreeSet::new();
+            c.vars(&mut vs);
+            if !vs.contains(&y) {
+                free.push(c);
+            } else if vs.len() == 1 {
+                on_y = true;
+            } else {
+                return None;
+            }
+        }
+        Some((free, on_y))
+    };
+    let [d1, d2] = ds else {
+        return false;
+    };
+    match (parts(d1), parts(d2)) {
+        (Some((a, true)), Some((b, true))) => match (a.as_slice(), b.as_slice()) {
+            ([x], [Formula::Not(z)]) | ([Formula::Not(z)], [x]) => **z == *x,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+
+/// Keep constraints connected to live variables. Discard independent case
+/// splits on dead values before computing connectivity, since their branches
+/// can multiply the work of later solver queries.
+pub(crate) fn project_live_facts(
+    facts: &[Formula],
+    rel: BTreeSet<Var>,
+    present: impl Iterator<Item = Var>,
+) -> Vec<Formula> {
+    let fv = fact_variables(facts);
+    let mut dropped = vec![false; facts.len()];
+    // the values the type still holds (a register kept only to exist still holds its value)
+    let mut held = rel.clone();
+    held.extend(present);
+    for (i, p) in facts.iter().enumerate() {
+        let Formula::Or(ds) = p else {
+            continue;
+        };
+        let dead = fv[i].iter().find(|y| {
+            !held.contains(y)
+                && fv
+                    .iter()
+                    .enumerate()
+                    .all(|(j, vs)| j == i || !vs.contains(y) || vs.len() == 1)
+                && split_on(ds, **y)
+        });
+        if let Some(y) = dead {
+            dropped[i] = true;
+            for (j, vs) in fv.iter().enumerate() {
+                if vs.len() == 1 && vs.contains(y) {
+                    dropped[j] = true;
+                }
+            }
+        }
+    }
+    let keep = connected_facts(&fv, rel, |i| !dropped[i]);
+    facts.iter().zip(keep).filter_map(|(fact, keep)| keep.then(|| fact.clone())).collect()
 }
