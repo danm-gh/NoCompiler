@@ -268,6 +268,16 @@ example : testHandoff true = (some 0x2000#32, false, []) := by decide +kernel
 -- The untaken trap does not hand off, and the fault prevents the later store.
 example : testHandoff false = (none, false, []) := by decide +kernel
 
+-- A feasible taken edge must have an even Thumb target.
+example : Lower.checkConditional 0 3 2 0x1000 true (fun _ => true) = false := by decide +kernel
+
+-- The odd target is irrelevant on the not-taken path.
+example : Lower.checkConditional 0 3 2 0x1000 false
+    (fun q => q.pc == 0x1002 && q.it == 0) = true := by decide +kernel
+
+example : Lower.checkConditional 0 4 4 0x1000 true
+    (fun q => q.pc == 0x1008 && q.it == 0) = true := by decide +kernel
+
 private def flowEntry : Lower.BranchFlow := ⟨Lower.Flow.entry 0x1000#32 0#8, 0⟩
 
 /-- The abstract checker follows nested branches through to the joined continuation. -/

@@ -948,22 +948,25 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
       match f.indexOfPc q.pc with
       | some k' => f.edgeOk k k' { S with it := q.it }
       | none => false
-  | .bCond cond imm _ =>
+  | .bCond cond imm width =>
     if inIT then false
     else
-      let tgt := (f.pcOf k + 4#32) + BitVec.ofInt 32 imm
       let takenFact := S.flags.bind fun fl => condFact H fl cond true
       let fallFact := S.flags.bind fun fl => condFact H fl cond false
       let St := match takenFact with | some p => S.addFacts [p] | none => S
       let Sf := match fallFact with | some p => S.addFacts [p] | none => S
       let takenOk :=
         if ent (f.hypsOf St) .ff then true
-        else match f.indexOfPc tgt with
-          | some k' => f.edgeOk k k' St
-          | none => false
+        else
+          Lower.checkConditional cond imm width (f.pcOf k) true fun q =>
+            match f.indexOfPc q.pc with
+            | some k' => f.edgeOk k k' { St with it := q.it }
+            | none => false
       let fallOk :=
         if ent (f.hypsOf Sf) .ff then true
-        else f.edgeOk k (k + 1) Sf
+        else
+          Lower.checkConditional cond imm width (f.pcOf k) false fun q =>
+            q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { Sf with it := q.it }
       takenOk && fallOk
   | .cbz nz rn imm =>
     if inIT then false
