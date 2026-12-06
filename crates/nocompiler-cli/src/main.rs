@@ -63,10 +63,12 @@ pub(crate) mod exit {
                   never claims a proof, `infer` searches for certificates, and `prove` asks Lean \
                   for the theorem and exits 0 only when it is established.\n\n\
                   `safe` is memory safety of typed RV64, AArch64 and Thumb-2 assembly; `equiv` \
-                  is equivalence of two functions; `replace prove ORIG.elf:FUNC CANDIDATE` proves \
-                  a replacement inside a linked ELF and reports the level reached and the \
-                  remaining assumptions; `proof` exports, checks and inspects Lean proofs; \
-                  `typed` ties typed-assembly text to compiled objects (docs/guides/cli.md). \
+                  is equivalence or refinement of an original and a candidate at every scope: \
+                  two functions, functions replaced inside a linked ELF (`--function`), two \
+                  programs, launch to exit (`--scope deployment`), reporting the scope reached \
+                  and the remaining assumptions; `proof` exports, checks and inspects Lean \
+                  proofs; `typed` ties typed-assembly text to compiled objects \
+                  (docs/reference/cli.md). \
                   `compile` builds C, C++ or Rust source for RV64 and type-checks it.\n\n\
                   Use `analyze` to load a binary, recover functions, \
                   disassemble, decompile and diff, and report what was found and why. \
@@ -85,15 +87,10 @@ pub enum Command {
         #[command(subcommand)]
         command: SafeCommand,
     },
-    /// Equivalence of two functions: `check`, `infer`, `prove`.
+    /// Equivalence or refinement at every scope: `check`, `infer`, `prove`, `export`.
     Equiv {
         #[command(subcommand)]
         command: commands::equiv::EquivCommand,
-    },
-    /// Replacement of functions inside a linked ELF: `prove`, `export`.
-    Replace {
-        #[command(subcommand)]
-        command: commands::replace::ReplaceCommand,
     },
     /// Lean proofs on their own: `export`, `check`, `inspect`.
     Proof {
@@ -140,7 +137,6 @@ impl Command {
             | Command::Safe { .. }
             | Command::Compile { .. }
             | Command::Equiv { .. }
-            | Command::Replace { .. }
             | Command::Proof { .. }
             | Command::Typed { .. } => None,
             Command::Analyze {
@@ -171,7 +167,6 @@ fn main() -> ExitCode {
     match cli.command {
         Command::Safe { command } => return command.run(),
         Command::Equiv { command } => return command.run(),
-        Command::Replace { command } => return command.run(),
         Command::Proof { command } => return command.run(),
         Command::Typed { command } => return command.run(),
         Command::Compile { args } => return ExitCode::from(compile(&args)),
