@@ -196,7 +196,7 @@ theorem (`bv_equiv`). `--sext` and `--range` become part of the precondition. RV
 
 One command for every ISA: the ISA comes from the ORIG ELF header (RISC-V, AArch64, ARM/Thumb)
 and the command builds the strongest theorem it can. `CANDIDATE` is typed assembly
-(`CAND.s[:FN]`, RV64: the in-place L4 instance of [replacement.md §18](../rel/replacement.md))
+(`CAND.s[:FN]`, RV64: the in-place L4 instance of [replacement.md §6](../rel/replacement.md#6-cli))
 or a linked ELF (the L2 replacement theorem below); several functions give the multi-region
 instance ([multi-region.md](../rel/multi-region.md)), one candidate per function in the same
 order. `--region-proof FUNC=Module.theorem` uses a hand-written region equivalence for FUNC in

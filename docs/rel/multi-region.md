@@ -1,7 +1,7 @@
 # Replacing several regions of one program (`Rel/ReplaceMixedMulti`)
 
 This generalizes the table-free in-place replacement of `Rel/ReplaceMixed` (`refineM`,
-docs/rel/replacement.md §13–15) from one replaced region to several. The program and the theorem
+docs/rel/replacement-notes.md §13–15) from one replaced region to several. The program and the theorem
 shapes are the same; only the region becomes a list.
 
 ## Statement
@@ -95,7 +95,7 @@ Two obstacles beyond the certificate itself (2026-12-06):
   out and returns back in: the region run summarizes each call by the callee's contract (here,
   requant, itself replaced).
 - **The earlier candidate is not in place.** `person-pair-dot.elf` replaces ConvPerChannel's
-  1,948 B by 3,152 B plus a 188-B helper (docs/rel/replacement.md §12). That candidate needs the
+  1,948 B by 3,152 B plus a 188-B helper (docs/rel/replacement-notes.md §12). That candidate needs the
   layout of §12, not in-place patching. An in-place candidate must fit in 1,948 B.
 
 The certificate itself:
@@ -161,7 +161,7 @@ library form of a region is `START:END:CAND.s[:FN]` or `FUNC:CAND.s[:FN]`, optio
 `@Module.theorem`. The generator:
 
 1. Sorts the regions and rejects overlapping ones and regions outside the executable segment.
-2. Runs the single-region generation (`l4gen::L4Args::generate`, in process) once per region (docs/rel/replacement.md §18). Region `k` becomes
+2. Runs the single-region generation (`l4gen::L4Args::generate`, in process) once per region (docs/rel/replacement-notes.md §18). Region `k` becomes
    the single-region instance `L4Gen.<NAME>R<k>` over the same original file. It proves the
    region pair, the region checks, and the strict CFI scan, and supplies H-cfi and H-entry for
    that region. Both are statements about the original only, so they hold unchanged in the
