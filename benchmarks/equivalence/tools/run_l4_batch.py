@@ -10,6 +10,7 @@ import re
 import subprocess
 
 from build import CLANG, FLAGS, LLD
+from l4_loop_hints import loop_hint
 from typed_copy import labels
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -155,6 +156,24 @@ def expand_wide_li(source, directory):
                   expand, source, flags=re.MULTILINE)
 
 
+def link_in_context(directory, left, lf, right, rf, span, lsize, rsize):
+    """Link both regions against an identical, real helper/data translation unit."""
+    region = "l4_batch_region"
+    caller = (f"\n.text\n.p2align 2\n.globl l4_batch_entry\nl4_batch_entry:\n"
+              f"\tcall {region}\n\tli a7, 93\n\tecall\n")
+    for name, source, function, size_bytes in (
+        ("original", left, lf, lsize), ("candidate-context", right, rf, rsize),
+    ):
+        region_source = named_function(source, function, (span - size_bytes) // 4, extract=True)
+        region_source = re.sub(rf"\b{re.escape(function)}\b", region, region_source)
+        path = directory / f"{name}.s"
+        path.write_text(right + "\n" + region_source + caller)
+        elf(path, path.with_suffix(".elf"), "l4_batch_entry")
+        if size(path.with_suffix(".elf"), region) != span:
+            raise ValueError("linked context region has the wrong size")
+    return directory / "original.elf", region, directory / "candidate-context.elf"
+
+
 def prepare(pair, group, directory):
     sources = {}
     for side in ("left", "right"):
@@ -187,17 +206,36 @@ def prepare(pair, group, directory):
     candidate = directory / "candidate.s"
     labels(padded, candidate)
     frame = frame_annotation(left, lf, right, rf, pair["stack"])
-    candidate.write_text(signature(pair, rf) + frame + expand_wide_li(candidate.read_text(), directory))
+    header = signature(pair, rf) + frame
+    candidate_asm, right_hint = loop_hint(candidate.read_text(), pair)
+    candidate.write_text(header + expand_wide_li(candidate_asm, directory))
+    left_annotated = directory / "original-annotated.s"
+    left_normalized = directory / "original-normalized.s"
+    left_normalized.write_text(named_function(left, lf, pad, extract=True))
+    labels(left_normalized, left_annotated)
+    original_asm, left_hint = loop_hint(left_annotated.read_text(), pair)
+    if left_hint == "affine induction hint":
+        original_asm = re.sub(rf"\b{re.escape(lf)}\b", rf, original_asm)
+        left_annotated.write_text(header + expand_wide_li(original_asm, directory))
+    else:
+        left_annotated = None
+    (directory / "loop-hints.json").write_text(json.dumps({"left": left_hint, "right": right_hint}))
     for path in (padded, candidate):
         linked = path.with_suffix(".elf")
-        elf(path, linked, rf)
+        try:
+            elf(path, linked, rf)
+        except ValueError as error:
+            if path != padded or not external_reference(str(error)):
+                raise
+            image, lf, linked = link_in_context(directory, left, lf, right, rf, span, lsize, rsize)
+            return image, lf, candidate, rf, lsize, rsize, span, None, linked
         if size(linked, rf) != span:
             raise ValueError(f"{rf} does not occupy the padded region size")
         checked(["llvm-objcopy", "-O", "binary", "--only-section=.text",
                  str(linked), str(path.with_suffix(".text"))])
     if padded.with_suffix(".text").read_bytes() != candidate.with_suffix(".text").read_bytes():
         raise ValueError("candidate label normalization changed the assembly bytes")
-    return image, lf, candidate, rf, lsize, rsize, span
+    return image, lf, candidate, rf, lsize, rsize, span, left_annotated, None
 
 
 def external_reference(detail):
@@ -205,6 +243,8 @@ def external_reference(detail):
 
 
 def classify(log):
+    if "linked candidate requires external" in log:
+        return "linked region needs external context proof"
     if "static jump out of the region" in log:
         return "outside-region transfer"
     if "agreement table" in log:
@@ -232,8 +272,9 @@ def run_pair(pair, group, index, args):
     row = {"id": pair["id"], "label": pair["label"]}
     log_path = directory / "l4.log"
     try:
-        image, lf, candidate, rf, lsize, rsize, span = prepare(pair, group, directory)
-        row.update(left_bytes=lsize, right_bytes=rsize, region_bytes=span)
+        image, lf, candidate, rf, lsize, rsize, span, left_annotated, context = prepare(pair, group, directory)
+        row.update(left_bytes=lsize, right_bytes=rsize, region_bytes=span,
+                   loop_hints=json.loads((directory / "loop-hints.json").read_text()))
     except ValueError as error:
         log_path.write_text(str(error))
         detail = str(error).splitlines()[0]
@@ -255,6 +296,13 @@ def run_pair(pair, group, index, args):
     command_line = ["nc-lean", "-t", str(args.timeout + 30), "--", str(args.rel), "l4",
                     f"{image}:{lf}", f"{candidate}:{rf}", "--name", name, "--lean",
                     str(args.lean), "--keep", str(directory), "--infer", args.infer, "--overwrite"]
+    certificate = args.certs / f"{pair['id']}.rel"
+    if certificate.is_file():
+        command_line += ["--cert", str(certificate)]
+    if context:
+        command_line += ["--linked-candidate", str(context)]
+    if left_annotated:
+        command_line += ["--original-asm", str(left_annotated)]
     result = command(command_line, env={**os.environ, "REL_TIMEOUT": str(args.timeout)})
     log = result.stdout + result.stderr
     log_path.write_text(log)
@@ -310,11 +358,14 @@ def main():
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--lean", type=Path, default=ROOT / "lean")
     parser.add_argument("--prepare-only", action="store_true")
+    parser.add_argument("--certs", type=Path, default=ROOT / "examples/rel/l4-batch",
+                        help="directory of PAIR-ID.rel certificates")
     parser.add_argument("--infer", choices=("lean", "rust"), default="lean")
     parser.add_argument("--timeout", type=int, default=90)
     parser.add_argument("--only", action="append", default=[], help="pair ID (repeatable)")
     args = parser.parse_args()
     args.rel, args.work, args.lean = (path.resolve() for path in (args.rel, args.work, args.lean))
+    args.certs = args.certs.resolve()
     rows = []
     index = 0
     for file in sorted(CORPUS.glob("c1-*/pairs.json")):

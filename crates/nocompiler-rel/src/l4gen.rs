@@ -38,6 +38,13 @@ pub struct L4Args {
     /// The candidate: typed assembly with a `#:` signature header.
     #[arg(value_name = "CAND.s[:FUNCTION]")]
     cand: String,
+    /// Annotated assembly for the original region, with the same function name as the candidate.
+    /// Its linked words must match the original ELF region.
+    #[arg(long)]
+    original_asm: Option<PathBuf>,
+    /// Independently linked candidate at the original region address, with shared ELF context.
+    #[arg(long)]
+    linked_candidate: Option<PathBuf>,
     /// Module name: the modules are `L4Gen.<NAME>.*` (an identifier starting with a capital).
     #[arg(long)]
     name: String,
@@ -50,6 +57,9 @@ pub struct L4Args {
     /// Proposer for the region certificate. Lean always checks the resulting certificate.
     #[arg(long, default_value = "lean", value_parser = ["lean", "rust"])]
     infer: String,
+    /// Use a supplied region cut certificate instead of inferring one.
+    #[arg(long)]
+    cert: Option<PathBuf>,
     /// Build the generated modules (`lake build L4Gen.<NAME>.Main`, through `nc-lean` if found).
     #[arg(long)]
     build: bool,
@@ -61,6 +71,7 @@ pub struct L4Args {
     overwrite: bool,
 }
 
+#[derive(PartialEq, Eq)]
 struct Seg {
     vaddr: u64,
     off: u64,
@@ -439,6 +450,12 @@ impl L4Args {
             }
         }
 
+        let linked_words = self
+            .linked_candidate
+            .as_ref()
+            .map(|path| linked_candidate_words(path, &elf, ts, lo, hi))
+            .transpose()?;
+
         // The candidate: function name and signature header.
         let (cand_path, cand_fn) = match self.cand.rsplit_once(':') {
             Some((p, f)) if !p.is_empty() => (p.to_owned(), Some(f.to_owned())),
@@ -501,6 +518,9 @@ impl L4Args {
         fs::create_dir_all(&keep).map_err(|e| format!("{}: {e}", keep.display()))?;
         let keep = fs::canonicalize(&keep).map_err(|e| e.to_string())?;
         let orig_s = keep.join("orig.s");
+        if let Some(path) = &self.original_asm {
+            orig = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
         fs::write(&orig_s, &orig).map_err(|e| e.to_string())?;
         let ld = std::env::var("LD_LLD").unwrap_or_else(|_| "ld.lld".into());
         let wrapper = keep.join("ld-at.sh");
@@ -512,7 +532,8 @@ impl L4Args {
         set_exec(&wrapper)?;
         let pdir = keep.join("prove");
         eprintln!("l4: proving the region pair ({} bytes at {})", len, hex(lo));
-        let out = crate::prove::self_command("prove")?
+        let mut prove = crate::prove::self_command("prove")?;
+        prove
             .arg(format!("{}:{fname}", orig_s.display()))
             .arg(format!("{cand_path}:{fname}"))
             .args([
@@ -531,9 +552,11 @@ impl L4Args {
             ])
             .arg(&pdir)
             .env("NOCOMPILER_LEAN_DIR", &lean_dir)
-            .env("LD_LLD", &wrapper)
-            .output()
-            .map_err(|e| e.to_string())?;
+            .env("LD_LLD", &wrapper);
+        if let Some(cert) = &self.cert {
+            prove.arg("--cert").arg(cert);
+        }
+        let out = prove.output().map_err(|e| e.to_string())?;
         fs::write(keep.join("prove.stdout"), &out.stdout).map_err(|e| e.to_string())?;
         fs::write(keep.join("prove.stderr"), &out.stderr).map_err(|e| e.to_string())?;
         let stdout = String::from_utf8_lossy(&out.stdout);
@@ -573,27 +596,16 @@ impl L4Args {
             return Err("the region certificate has an agreement table: not supported".into());
         }
 
-        // The candidate's words (from the export of the linked candidate).
-        let code_r = stage1
-            .lines()
-            .find(|l| l.starts_with("def codeR : Code"))
-            .ok_or("Stage1.lean: no codeR")?;
-        let words: Vec<u32> = code_r
-            .split("#[")
-            .nth(1)
-            .unwrap_or("")
-            .split(',')
-            .filter_map(|w| {
-                let w = w.trim().trim_end_matches("]⟩").trim_end_matches("#32");
-                u32::from_str_radix(w.strip_prefix("0x")?, 16).ok()
-            })
-            .collect();
-        if words.len() as u64 * 4 != len || !code_r.contains(&format!("{}#64", hex(lo))) {
-            return Err(format!(
-                "the candidate is {} bytes at its link address; the region is {len} bytes at {}",
-                words.len() * 4,
-                hex(lo)
-            ));
+        let left = region_words(&stage1, "L", lo, len)?;
+        if left.iter().copied().ne((lo..hi)
+            .step_by(4)
+            .map(|pc| text.get(pc, 4).expect("validated original region")))
+        {
+            return Err("the original assembly's linked words differ from the ELF region".into());
+        }
+        let words = region_words(&stage1, "R", lo, len)?;
+        if linked_words.is_some_and(|linked| linked != words) {
+            return Err("linked candidate words differ from the checked assembly".into());
         }
         let mut cand_elf = elf.bytes.clone();
         for (k, w) in words.iter().enumerate() {
@@ -975,6 +987,117 @@ def cert : Cert := {cert}\ntheorem tab_ok : TableOk cert.table := trivial\nend {
             cert = cert.trim(),
         ))
     }
+}
+
+/// Read the candidate's actual relocations after linking, with the exact shared context.
+fn linked_candidate_words(
+    path: &Path,
+    original: &ElfFile,
+    text: &Seg,
+    lo: u64,
+    hi: u64,
+) -> Result<Vec<u32>, String> {
+    let candidate = parse_elf(fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?)?;
+    if candidate.segs != original.segs
+        || candidate.entry != original.entry
+        || candidate.phdr != original.phdr
+        || candidate.phnum != original.phnum
+    {
+        return Err("linked candidate changed the ELF load layout".into());
+    }
+    let from = text.off + lo - text.vaddr;
+    let to = from + hi - lo;
+    for seg in &original.segs {
+        let end = seg
+            .off
+            .checked_add(seg.filesz)
+            .ok_or("ELF segment size overflow")?;
+        if end > original.bytes.len() as u64 || end > candidate.bytes.len() as u64 {
+            return Err("linked context has a truncated load segment".into());
+        }
+        for offset in seg.off..end {
+            // The separately linked file can place its section headers differently. The output
+            // ELF is patched from the original and retains every original ELF metadata byte.
+            if !(from..to).contains(&offset)
+                && !(40..48).contains(&offset)
+                && original.bytes[offset as usize] != candidate.bytes[offset as usize]
+            {
+                return Err(format!(
+                    "linked candidate changed loaded bytes at {}",
+                    hex(offset)
+                ));
+            }
+        }
+    }
+    let image = Text {
+        bytes: &candidate.bytes,
+        base: text.vaddr,
+        off: text.off,
+        size: text.filesz,
+    };
+    let mut words = Vec::new();
+    for pc in (lo..hi).step_by(4) {
+        let word = image
+            .get(pc, 4)
+            .ok_or("linked candidate region is truncated")?;
+        let instr = decode(word)
+            .filter(|_| word & 3 == 3)
+            .ok_or_else(|| format!("{}: invalid linked candidate word", hex(pc)))?;
+        let dependency = match instr {
+            Instr::Jal(_, off) | Instr::Branch(_, _, _, off) => {
+                Some((pc.wrapping_add(off.signed() as u64), "control flow"))
+            }
+            Instr::Auipc(Reg(reg), imm) if pc + 4 < hi => low_of(&image, pc + 4)
+                .filter(|(base, ..)| *base == reg)
+                .map(|(_, low, _, jump)| {
+                    let address = pc
+                        .wrapping_add(upper(imm.value) as u64)
+                        .wrapping_add(low as u64);
+                    if jump {
+                        (address & !1, "call or tail transfer")
+                    } else {
+                        (address, "data")
+                    }
+                }),
+            _ => None,
+        };
+        if let Some((address, kind)) = dependency.filter(|(addr, _)| !(lo..hi).contains(addr)) {
+            return Err(format!(
+                "linked candidate requires external {kind} at {} (instruction {})",
+                hex(address),
+                hex(pc)
+            ));
+        }
+        words.push(word);
+    }
+    Ok(words)
+}
+
+/// Recover exactly the linked code region from the relational checker's Lean export.
+fn region_words(stage: &str, side: &str, lo: u64, len: u64) -> Result<Vec<u32>, String> {
+    let prefix = format!("def code{side} : Code := ⟨{}#64, #[", hex(lo));
+    let body = stage
+        .lines()
+        .find_map(|line| line.strip_prefix(&prefix))
+        .and_then(|line| line.strip_suffix("]⟩"))
+        .ok_or_else(|| format!("Stage1.lean: code{side} does not start at {}", hex(lo)))?;
+    let words = body
+        .split(',')
+        .map(|word| {
+            word.trim()
+                .strip_prefix("0x")
+                .and_then(|w| w.strip_suffix("#32"))
+                .and_then(|w| u32::from_str_radix(w, 16).ok())
+                .ok_or_else(|| format!("Stage1.lean: malformed code{side} word {word}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if words.len() as u64 * 4 != len {
+        return Err(format!(
+            "code{side} has {} bytes; expected {len}",
+            words.len() * 4
+        ));
+    }
+    Ok(words)
 }
 
 /// The ELF symbol `name` (`.symtab`, a function): its address and size.
