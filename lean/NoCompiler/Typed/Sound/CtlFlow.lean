@@ -42,136 +42,25 @@ def Holds (f : Fn) (T : TokEnv) (P : Perm) (s0 : State) (ι0 : Val) (F : TokFp) 
 
 /-! ### The lowering's temporary -/
 
-theorem vTmp_eval {e : VExp 64 LReg} (h : vTmp e = false) (m : MState 64 LReg RV64.Lower.Aux)
-    (v : Word) : e.eval (m.setReg none v) = e.eval m := by
-  induction e with
-  | reg r =>
-    cases r with
-    | none => simp [vTmp] at h
-    | some r => simp [VExp.eval, MState.setReg]
-  | bin op a b iha ihb =>
-    simp only [vTmp, Bool.or_eq_false_iff] at h
-    simp only [VExp.eval, iha h.1, ihb h.2]
-  | not a ih => simp only [vTmp] at h; simp only [VExp.eval, ih h]
-  | zext _ a ih => simp only [vTmp] at h; simp only [VExp.eval, ih h]
-  | sext _ a ih => simp only [vTmp] at h; simp only [VExp.eval, ih h]
-  | lit => rfl
-  | pc => rfl
-  | flag => rfl
-
-theorem cTmp_eval {c : CExp 64 LReg} (h : cTmp c = false) (m : MState 64 LReg RV64.Lower.Aux)
-    (v : Word) : c.eval (m.setReg none v) = c.eval m := by
-  induction c with
-  | eq a b | ult a b | slt a b =>
-    simp only [cTmp, Bool.or_eq_false_iff] at h
-    simp only [CExp.eval, vTmp_eval h.1, vTmp_eval h.2]
-  | not c ih => simp only [cTmp] at h; simp only [CExp.eval, ih h]
-  | and c d ihc ihd | or c d ihc ihd =>
-    simp only [cTmp, Bool.or_eq_false_iff] at h
-    simp only [CExp.eval, ihc h.1, ihd h.2]
-  | tt => rfl
-  | flag => rfl
-
-theorem tmp_tmp (m : MState 64 LReg RV64.Lower.Aux) (u v : Word) :
-    (m.setReg none u).setReg none v = m.setReg none v := by
-  simp only [MState.setReg]
-  congr 1
-  funext r
-  by_cases h : r = none <;> simp [h]
-
-theorem view_tmp_zero (s : State) : (RV64.Lower.view s).setReg none 0 = RV64.Lower.view s := by
-  simp only [MState.setReg, RV64.Lower.view]
-  congr 1
-  funext r
-  cases r <;> simp
-
-theorem setRegs_tmp (ds : List LReg) (hd : ds.contains none = false) :
-    ∀ (m : MState 64 LReg RV64.Lower.Aux) (vs : List Word) (v : Word),
-      (m.setReg none v).setRegs ds vs = (m.setRegs ds vs).setReg none v := by
-  induction ds with
-  | nil => intro m vs v; cases vs <;> rfl
-  | cons d ds ih =>
-    intro m vs v
-    have hd' : d ≠ none := by intro h; subst h; simp at hd
-    have hds : ds.contains none = false := by simp at hd ⊢; exact hd.2
-    cases vs with
-    | nil => rfl
-    | cons x vs =>
-      simp only [MState.setRegs]
-      rw [RV64.Lower.MState_setReg_comm _ none d v x (Ne.symm hd'), ih hds]
+/-- What the domain runs without the temporary does not touch it. -/
+theorem touches_tmp {op : RV64.Lower.Op} (h : readsTmp op = false) (hw1 : ∀ e, op ≠ .setReg none e)
+    (hw2 : ∀ acc a, op ≠ .load none acc a) : op.touches none = false := by
+  cases op with
+  | setReg d e => cases d with
+    | none => exact absurd rfl (hw1 e)
+    | some _ => simpa [MOp.touches, readsTmp, vTmp] using h
+  | load d acc a => cases d with
+    | none => exact absurd rfl (hw2 acc a)
+    | some _ => simpa [MOp.touches, readsTmp, vTmp] using h
+  | _ => simpa [MOp.touches, readsTmp, vTmp, cTmp] using h
 
 /-- A micro-operation that neither reads nor writes the temporary runs the same whatever it
-    holds. -/
+    holds (`MOp.step_setReg_frame`). -/
 theorem step_tmp {op : RV64.Lower.Op} (h : readsTmp op = false) (hw1 : ∀ e, op ≠ .setReg none e)
     (hw2 : ∀ acc a, op ≠ .load none acc a) {m m' : MState 64 LReg RV64.Lower.Aux} {es : List (Ev 64)}
     (hs : MOp.step RV64.Lower.sem m op = (.ok m', es)) (v : Word) :
-    MOp.step RV64.Lower.sem (m.setReg none v) op = (.ok (m'.setReg none v), es) := by
-  cases op with
-  | setReg d e =>
-    cases d with
-    | none => exact absurd rfl (hw1 e)
-    | some rd =>
-      simp only [readsTmp] at h
-      simp only [MOp.step, Prod.mk.injEq, Out.ok.injEq] at hs ⊢
-      obtain ⟨rfl, rfl⟩ := hs
-      rw [vTmp_eval h]
-      exact ⟨RV64.Lower.MState_setReg_comm _ _ _ _ _ (by simp), rfl⟩
-  | load d acc a =>
-    cases d with
-    | none => exact absurd rfl (hw2 acc a)
-    | some rd =>
-      simp only [readsTmp] at h
-      have ea := vTmp_eval h m v
-      simp only [MOp.step] at hs ⊢
-      rw [ea, show (m.setReg none v).aux = m.aux from rfl, show (m.setReg none v).mem = m.mem from rfl]
-      split at hs
-      · rename_i hc
-        simp only [Prod.mk.injEq, Out.ok.injEq] at hs
-        obtain ⟨rfl, rfl⟩ := hs
-        rw [if_pos hc]
-        simp only [Prod.mk.injEq, Out.ok.injEq, and_true]
-        exact RV64.Lower.MState_setReg_comm _ _ _ _ _ (by simp)
-      · simp at hs
-  | store acc a w =>
-    simp only [readsTmp, Bool.or_eq_false_iff] at h
-    simp only [MOp.step] at hs ⊢
-    rw [vTmp_eval h.1, vTmp_eval h.2, show (m.setReg none v).aux = m.aux from rfl]
-    split at hs
-    · rename_i hc
-      simp only [Prod.mk.injEq, Out.ok.injEq] at hs
-      obtain ⟨rfl, rfl⟩ := hs
-      rw [if_pos hc]
-      rfl
-    · simp at hs
-  | guard c =>
-    simp only [readsTmp] at h
-    simp only [MOp.step] at hs ⊢
-    rw [cTmp_eval h]
-    split at hs
-    · rename_i hc
-      simp only [Prod.mk.injEq, Out.ok.injEq] at hs
-      obtain ⟨rfl, rfl⟩ := hs
-      simp [hc]
-    · simp at hs
-  | setPc e =>
-    simp only [readsTmp] at h
-    simp only [MOp.step, Prod.mk.injEq, Out.ok.injEq] at hs ⊢
-    obtain ⟨rfl, rfl⟩ := hs
-    rw [vTmp_eval h]
-    exact ⟨rfl, rfl⟩
-  | «opaque» x ds srcs =>
-    simp only [readsTmp, Bool.or_eq_false_iff] at h
-    simp only [MOp.step, Prod.mk.injEq, Out.ok.injEq] at hs ⊢
-    obtain ⟨rfl, rfl⟩ := hs
-    have hsrc : srcs.map (m.setReg none v).reg = srcs.map m.reg := by
-      apply List.map_congr_left
-      intro r hr
-      have : r ≠ none := by intro e; subst e; simp [hr] at h
-      simp [MState.setReg, this]
-    refine ⟨?_, rfl⟩
-    rw [hsrc, setRegs_tmp ds h.1]
-    rfl
-  | _ => simp [readsTmp] at h
+    MOp.step RV64.Lower.sem (m.setReg none v) op = (.ok (m'.setReg none v), es) :=
+  MOp.step_setReg_frame (touches_tmp h hw1 hw2) hs v
 
 theorem brOf_tmp {c : CExp 64 LReg} {t : BrOp × Reg × Reg} (h : brOf c = some t)
     (m : MState 64 LReg RV64.Lower.Aux) (v : Word) : c.eval (m.setReg none v) = c.eval m := by
@@ -645,7 +534,7 @@ theorem loadTmp_sound (hst : f.StructSpec) (k : Nat) (ι : Val) {q q' : Q} {acc 
     ∃ m' es, MOp.step RV64.Lower.sem (m0.setReg none v) (.load none acc a) = (.ok m', es) ∧
       Holds f T P s0 ι0 F ι q' m' ∧ ∀ e ∈ es, e.allowedBy P := by
   obtain ⟨s, ι', rfl, hpc, hI, hag⟩ := h0
-  have hev := vTmp_eval ha (RV64.Lower.view s) v
+  have hev := VExp.eval_setReg ha (RV64.Lower.view s) v
   simp only [step0] at hs
   cases hop : ldOf acc with
   | none => simp [hop] at hs
@@ -664,7 +553,7 @@ theorem loadTmp_sound (hst : f.StructSpec) (k : Nat) (ι : Val) {q q' : Q} {acc 
     simp only [MOp.step, RV64.Lower.sem_accessOk, Bool.true_and, decide_eq_true_eq]
     rw [hev, hA]
     split
-    · rw [tmp_tmp]; rfl
+    · rw [MState.setReg_setReg_same]; rfl
     · rename_i h; exact absurd hal h
   split at hs
   · -- a doubleword frame slot
@@ -713,7 +602,7 @@ theorem sound (hst : f.StructSpec) (k : Nat) (ι : Val) :
     · obtain ⟨e, rfl⟩ := h1
       simp only [step0, Option.some.injEq] at hs
       subst hs
-      exact ⟨_, [], rfl, ⟨m0, _, h0, tmp_tmp _ _ _⟩, by simp⟩
+      exact ⟨_, [], rfl, ⟨m0, _, h0, MState.setReg_setReg_same _ _ _ _⟩, by simp⟩
     by_cases h2 : ∃ acc a, op = .load none acc a
     · obtain ⟨acc, a, rfl⟩ := h2
       exact loadTmp_sound hst k ι hs (by simpa [readsTmp] using hr') h0 v
@@ -743,7 +632,7 @@ theorem Fn.flow_step (hst : f.StructSpec) {c : Code} {D : Dom} {Qf : State → P
     Generic.Transfer.checkInstruction_sound RV64.Lower.isa (transfer f (f.rules k))
       (sound (T := T) (P := P) (s0 := s0) (ι0 := ι0) (F := F) hst k ι)
       (s := s) (q := ⟨S, f.pcOf k⟩)
-      ⟨_, 0, ⟨s, ι, rfl, hpc, hI, fun _ _ => rfl⟩, (view_tmp_zero s).symm⟩ hk
+      ⟨_, 0, ⟨s, ι, rfl, hpc, hI, fun _ _ => rfl⟩, (RV64.Lower.view_tmp_zero s).symm⟩ hk
   obtain ⟨m0, v, ⟨s'', ι', rfl, hpc', hI', hag⟩, hv⟩ := hq'
   have hv0 : v = 0 := by
     have := congrArg (fun m : MState 64 LReg RV64.Lower.Aux => m.reg none) hv
@@ -751,7 +640,7 @@ theorem Fn.flow_step (hst : f.StructSpec) {c : Code} {D : Dom} {Qf : State → P
     simp only [MState.setReg, if_true] at this
     rw [← this, e0]
   subst hv0
-  rw [view_tmp_zero] at hv
+  rw [RV64.Lower.view_tmp_zero] at hv
   have key : ∀ a b : State, RV64.Lower.view a = RV64.Lower.view b → a = b := fun a b h => by
     rw [← RV64.Lower.unview_view a, h, RV64.Lower.unview_view]
   have hs := key s' s'' hv

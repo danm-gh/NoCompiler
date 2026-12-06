@@ -1,5 +1,6 @@
 import NoCompiler.Typed.CheckBase
 import NoCompiler.RV64.Lower
+import NoCompiler.Shared.MOpFrame
 import NoCompiler.Generic.Transfer
 import NoCompiler.Generic.Affine
 
@@ -145,18 +146,11 @@ def slotPut (S : STy) (j : Nat) (v : Option IExpr) : STy :=
     | some e => [(j, e)]
     | none => []) ++ S.slots.filter (·.1 != j) }
 
-/-- An expression reads the lowering's temporary. -/
-def vTmp : VExp 64 LReg → Bool
-  | .reg none => true
-  | .bin _ a b => vTmp a || vTmp b
-  | .not a | .zext _ a | .sext _ a => vTmp a
-  | _ => false
+/-- `e` reads the lowering's temporary. -/
+def vTmp (e : VExp 64 LReg) : Bool := e.mentions none
 
-def cTmp : CExp 64 LReg → Bool
-  | .eq a b | .ult a b | .slt a b => vTmp a || vTmp b
-  | .not c => cTmp c
-  | .and c d | .or c d => cTmp c || cTmp d
-  | _ => false
+/-- `c` reads the lowering's temporary. -/
+def cTmp (c : CExp 64 LReg) : Bool := c.mentions none
 
 /-- A micro-operation the domain cannot run without knowing the temporary: it reads it, writes
     it by an opaque operation, or is not one the domain runs. -/
