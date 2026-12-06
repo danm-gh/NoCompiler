@@ -2394,10 +2394,12 @@ fn general(
             res.insert("why".into(), json!(why));
             return Ok(1);
         }
+        // the entry facts given (`--pre`, `--sext`, `--range`) and the signatures' bounds join
+        // each candidate's precondition and its cuts' facts, as in the Lean proposer
         if o.prove && !o.kernel {
             // one Lean run: the proof module picks the candidate (Houdini, check) and proves it
             let pick = format!(
-                "(pickCert codeL DL eL codeR DR eR {auto_pre} {uni} {} [{}] {base}).1",
+                "(pickCert codeL DL eL codeR DR eR {pre} {uni} {} [{}] {base}).1",
                 if sty { "true" } else { "false" },
                 cands.join(", ")
             );
@@ -2410,7 +2412,7 @@ fn general(
         // each candidate with the signatures' entry facts, the facts that are not inductive
         // dropped (Houdini), then the checker; then again with the types' unary facts
         format!(
-            "let A := {auto_pre}\n  let U := {uni}\n  let cands : List Cert := [{}]\n  let prep := fun (u : Bool) (X0 : Cert) => houdini {{ X0 with pre := X0.pre ++ A, cuts := X0.cuts.map fun (C : Cut) => {{ C with facts := A ++ C.facts, uniL := if u then U false C.pcL else [], uniR := if u then U true C.pcR else [] }} }} codeL DL eL codeR DR eR 8\n  let first := fun (u : Bool) => cands.foldl (fun (acc : Cert × Bool) (Y0 : Cert) => if acc.2 then acc else let Y := prep u Y0; (Y, check codeL DL eL codeR DR eR Y)) ({base}, false)\n  let r := first false\n  let (X, ok) := if r.2 || !{} then r else first true\n{}",
+            "let A := {pre}\n  let U := {uni}\n  let cands : List Cert := [{}]\n  let prep := fun (u : Bool) (X0 : Cert) => houdini {{ X0 with pre := X0.pre ++ A, cuts := X0.cuts.map fun (C : Cut) => {{ C with facts := A ++ C.facts, uniL := if u then U false C.pcL else [], uniR := if u then U true C.pcR else [] }} }} codeL DL eL codeR DR eR 8\n  let first := fun (u : Bool) => cands.foldl (fun (acc : Cert × Bool) (Y0 : Cert) => if acc.2 then acc else let Y := prep u Y0; (Y, check codeL DL eL codeR DR eR Y)) ({base}, false)\n  let r := first false\n  let (X, ok) := if r.2 || !{} then r else first true\n{}",
             cands.join(", "),
             if sty { "true" } else { "false" },
             if o.kernel {

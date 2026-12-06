@@ -141,6 +141,16 @@ pub(crate) fn loop_points(
             ls.dedup();
             let mut v = vec![h];
             v.extend(ls);
+            // the latches (sources of the back edges): the end of an iteration, where an unrolled
+            // loop and its original have done the same work (k:1 alignment)
+            let mut latches: Vec<u64> = targets
+                .iter()
+                .filter(|x| x.0 == h && !v.contains(&x.1))
+                .map(|x| x.1)
+                .collect();
+            latches.sort();
+            latches.dedup();
+            v.extend(latches);
             v
         })
         .collect()
@@ -560,6 +570,11 @@ struct Feats {
     names: Vec<String>,
     prefer_equal: bool,
     cols: Vec<Vec<u64>>, // per feature, its value in each sample
+    /// Each feature's tier: the solve tries the features up to tier 0 (the constant, the
+    /// variables), then 1 (the argument registers), 2 (stack and return registers), 3 (all).
+    /// With few runs (a large unrolling ratio) the entry registers are dependent over the
+    /// samples, and a solution over all of them can have huge coefficients.
+    major: Vec<u8>,
 }
 
 impl Feats {
@@ -575,15 +590,76 @@ impl Feats {
                 Affine(vec![(self.names[i].clone(), 1)], 0)
             });
         }
+        let top = self.major.iter().copied().max().unwrap_or(0);
+        let tier = |j: usize| self.major.get(j).copied().unwrap_or(0);
+        // tier 0, then tier 0 with one tier-1 feature (a single argument), then whole tiers
+        let mut subsets: Vec<Vec<usize>> = vec![];
+        if top > 0 {
+            let base: Vec<usize> = (0..self.cols.len()).filter(|&j| tier(j) == 0).collect();
+            subsets.push(base.clone());
+            for j in (0..self.cols.len()).filter(|&j| tier(j) == 1) {
+                let mut b = base.clone();
+                b.push(j);
+                b.sort();
+                subsets.push(b);
+            }
+        }
+        for t in 1..top {
+            subsets.push((0..self.cols.len()).filter(|&j| tier(j) <= t).collect());
+        }
+        for keep in subsets {
+            let small = Feats {
+                names: keep.iter().map(|&j| self.names[j].clone()).collect(),
+                prefer_equal: false,
+                cols: keep.iter().map(|&j| self.cols[j].clone()).collect(),
+                major: vec![],
+            };
+            if let Some(a) = small.express(y) {
+                return Some(a);
+            }
+        }
         let rows: Vec<Vec<u64>> = (0..y.len())
             .map(|i| self.cols.iter().map(|c| c[i]).collect())
             .collect();
         let x = solve(&rows, y)?;
+        let huge = |x: &[u64]| {
+            x.iter()
+                .skip(1)
+                .any(|&c| (c as i64).unsigned_abs() > 1 << 20)
+        };
+        // modulo 2^64 a solution is not unique when the samples satisfy a congruence (a
+        // remainder `v = a mod 4` makes `2^62·(a − v)` vanish): the coefficients cut to their
+        // low 32 or 48 bits (sign-extended), if that still fits every sample
+        let fits = |x: &[u64]| {
+            rows.iter().zip(y).all(|(r, b)| {
+                r.iter()
+                    .zip(x)
+                    .fold(0u64, |acc, (a, c)| acc.wrapping_add(a.wrapping_mul(*c)))
+                    == *b
+            })
+        };
+        let x = if huge(&x) {
+            [32u32, 48]
+                .iter()
+                .map(|&bits| {
+                    x.iter()
+                        .enumerate()
+                        .map(|(j, &c)| {
+                            if j == 0 {
+                                c
+                            } else {
+                                (((c << (64 - bits)) as i64) >> (64 - bits)) as u64
+                            }
+                        })
+                        .collect::<Vec<u64>>()
+                })
+                .find(|x| fits(x))
+                .unwrap_or(x)
+        } else {
+            x
+        };
         // a huge coefficient (e.g. an inverse modulo 2^64) is no useful relation: a variable then
-        if x.iter()
-            .skip(1)
-            .any(|&c| (c as i64).unsigned_abs() > 1 << 20)
-        {
+        if huge(&x) {
             return None;
         }
         let mut terms = Vec::new();
@@ -689,6 +765,11 @@ pub fn invariant(ss: &[Sample], pl: u64, pr: u64, kl: usize, kr: usize, prefix: 
     fit(ss, (pl, pr), (kl, kr), prefix, RV64)
 }
 
+/// The number of features before the variables: the constant and the entry registers.
+fn abi_feats(abi: Registers) -> usize {
+    1 + (32 - abi.first)
+}
+
 fn fit(
     ss: &[Sample],
     (pl, pr): (u64, u64),
@@ -700,10 +781,19 @@ fn fit(
         names: vec!["1".into()],
         prefer_equal: abi.prefer_equal,
         cols: vec![vec![1; ss.len()]],
+        major: vec![0],
     };
     for r in abi.first..32 {
         f.names.push(abi.names[r].into());
         f.cols.push(ss.iter().map(|s| s.e[r]).collect());
+        f.major
+            .push(if (abi.arg_start..abi.arg_start + 8).contains(&r) {
+                1
+            } else if ["ra", "sp", "x30"].contains(&abi.names[r]) {
+                2
+            } else {
+                3
+            });
     }
     let mut vars = Vec::new();
     let mut regs_l = Vec::new();
@@ -718,6 +808,7 @@ fn fit(
                 let v = format!("{prefix}{}", vars.len() + 1);
                 f.names.push(v.clone());
                 f.cols.push(y.clone());
+                f.major.push(0);
                 var_vals.push((v.clone(), y));
                 regs_l.push((r, Affine(vec![(v.clone(), 1)], 0)));
                 vars.push(v);
@@ -735,6 +826,7 @@ fn fit(
                 let v = format!("{prefix}{}", vars.len() + 1);
                 f.names.push(v.clone());
                 f.cols.push(y.clone());
+                f.major.push(0);
                 var_vals.push((v.clone(), y));
                 slots_l.push((d, w, Affine(vec![(v.clone(), 1)], 0)));
                 vars.push(v);
@@ -750,6 +842,7 @@ fn fit(
                 let v = format!("{prefix}{}", vars.len() + 1);
                 f.names.push(v.clone());
                 f.cols.push(y.clone());
+                f.major.push(0);
                 var_vals.push((v.clone(), y));
                 regs_r.push((r, Affine(vec![(v.clone(), 1)], 0)));
                 vars.push(v);
@@ -764,6 +857,7 @@ fn fit(
                 let v = format!("{prefix}{}", vars.len() + 1);
                 f.names.push(v.clone());
                 f.cols.push(y.clone());
+                f.major.push(0);
                 var_vals.push((v.clone(), y));
                 slots_r.push((d, w, Affine(vec![(v.clone(), 1)], 0)));
                 vars.push(v);
@@ -783,9 +877,62 @@ fn fit(
             )
         })
         .collect();
+    // relations and comparisons are about counters and pointers: variables whose change per
+    // visit is one constant (a value loaded or summed from memory is not compared)
+    let counter = |xs: &[u64]| -> bool {
+        let mut step = None;
+        for (w, x) in ss.windows(2).zip(xs.windows(2)) {
+            if w[0].run == w[1].run && w[1].visit == w[0].visit + 1 {
+                let d = x[1].wrapping_sub(x[0]);
+                if *step.get_or_insert(d) != d {
+                    return false;
+                }
+            }
+        }
+        true
+    };
+    let var_vals: Vec<(String, Vec<u64>)> =
+        var_vals.into_iter().filter(|(_, xs)| counter(xs)).collect();
+    // linear relations among the variables (an unrolled counter against the original one and a
+    // remainder): each variable as an affine term of the entry registers and the later
+    // variables, from the last one back; a variable so related is left out of the others' terms
+    let mut dependent: Vec<usize> = Vec::new();
+    for j in (0..var_vals.len()).rev() {
+        let others: Vec<usize> = (j + 1..var_vals.len())
+            .filter(|i| !dependent.contains(i))
+            .collect();
+        if others.is_empty() {
+            continue;
+        }
+        let later = Feats {
+            names: f.names[..abi_feats(abi)]
+                .iter()
+                .cloned()
+                .chain(others.iter().map(|&i| var_vals[i].0.clone()))
+                .collect(),
+            prefer_equal: false,
+            cols: f.cols[..abi_feats(abi)]
+                .iter()
+                .cloned()
+                .chain(others.iter().map(|&i| var_vals[i].1.clone()))
+                .collect(),
+            major: f.major[..abi_feats(abi)].to_vec(),
+        };
+        if let Some(a) = later.express(&var_vals[j].1)
+            && a.0.iter().any(|(n, _)| var_vals.iter().any(|x| &x.0 == n))
+        {
+            facts.push(format!("{} == {}", var_vals[j].0, a.text()));
+            dependent.push(j);
+        }
+    }
     for (v, xs) in &var_vals {
         if xs.iter().all(|&x| x != 0) {
             facts.push(format!("{v} != 0"));
+        }
+        // a small bound (a remainder count)
+        let most = xs.iter().copied().max().unwrap_or(0);
+        if most < 64 {
+            facts.push(format!("{v} <=u {most}"));
         }
         for (a, ys) in args.iter().chain(var_vals.iter()) {
             if a == v {
@@ -859,12 +1006,6 @@ pub fn infer(l: &Code, el: u64, r: &Code, er: u64, o: &Opts) -> (Vec<String>, Op
         o.outs.iter().map(|&q| ABI[q]).collect::<Vec<_>>().join(" "),
         o.zone
     );
-    if ll.len() != lr.len() {
-        if std::env::var("REL_DEBUG").is_ok() {
-            eprintln!("loops differ: {ll:x?} {lr:x?}");
-        }
-        return (vec![], None);
-    }
     let marks_l: Vec<u64> = ll.iter().flatten().copied().collect();
     let loop_free = ll.is_empty() && lr.is_empty();
     let marks_r: Vec<u64> = lr.iter().flatten().copied().collect();
@@ -935,6 +1076,74 @@ pub fn infer(l: &Code, el: u64, r: &Code, er: u64, o: &Opts) -> (Vec<String>, Op
     (loop_candidates(&rs, &ll, &lr, &head, RV64), note)
 }
 
+/// The most visits of a loop head in any run for the loop to be left without a cut: the checker
+/// then runs its iterations inside a segment (a remainder loop after an unrolled one).
+const BOUNDED: usize = 8;
+
+/// The largest unrolling factor tried (`k k 1` and `k 1 k`).
+const MAX_RATIO: usize = 16;
+
+/// The visits of `pc` in each run (left or right side).
+fn visits(rs: &[Run], pc: u64, right: bool) -> Vec<usize> {
+    rs.iter()
+        .map(|r| {
+            let ms = if right { &r.right } else { &r.left };
+            ms.iter().filter(|m| m.pc == pc).count()
+        })
+        .collect()
+}
+
+/// The loops of one side to cut, `n` of them: all if there are `n`, else the loops left out are
+/// ones whose head no run visits more than `BOUNDED` times (the least visited are left out
+/// first). None if that is not possible.
+fn select_loops(rs: &[Run], ls: &[Vec<u64>], n: usize, right: bool) -> Option<Vec<Vec<u64>>> {
+    if ls.len() == n {
+        return Some(ls.to_vec());
+    }
+    if ls.len() < n {
+        return None;
+    }
+    let most: Vec<usize> = ls
+        .iter()
+        .map(|l| visits(rs, l[0], right).into_iter().max().unwrap_or(0))
+        .collect();
+    let mut order: Vec<usize> = (0..ls.len()).collect();
+    order.sort_by_key(|&i| (most[i], i));
+    let drop: Vec<usize> = order[..ls.len() - n].to_vec();
+    if drop.iter().any(|&i| most[i] > BOUNDED) {
+        return None;
+    }
+    Some(
+        ls.iter()
+            .enumerate()
+            .filter(|(i, _)| !drop.contains(i))
+            .map(|(_, l)| l.clone())
+            .collect(),
+    )
+}
+
+/// The visit ratios at which every run reaches the points (pl, pr) equally often, from the
+/// samples: 1:1 first, then k:1 and 1:k by increasing k.
+fn ratios(rs: &[Run], pl: u64, pr: u64) -> Vec<(usize, usize)> {
+    let vl = visits(rs, pl, false);
+    let vr = visits(rs, pr, true);
+    let mut out = Vec::new();
+    for k in 1..=MAX_RATIO {
+        for (kl, kr) in [(k, 1), (1, k)] {
+            if out.contains(&(kl, kr)) {
+                continue;
+            }
+            // as `pair`: the same number of segments on both sides, at least 3 samples
+            let ok = vl.iter().zip(&vr).all(|(a, b)| a / kl == b / kr);
+            let n: usize = vl.iter().map(|a| a / kl).sum();
+            if ok && n >= 3 {
+                out.push((kl, kr));
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn loop_candidates(
     rs: &[Run],
     ll: &[Vec<u64>],
@@ -943,47 +1152,83 @@ pub(crate) fn loop_candidates(
     abi: Registers,
 ) -> Vec<String> {
     let mut out = Vec::new();
+    // the loops to cut: as many on each side; the others are bounded and run inside a segment
+    let n = ll.len().min(lr.len());
+    let (Some(ll), Some(lr)) = (
+        select_loops(rs, ll, n, false),
+        select_loops(rs, lr, n, true),
+    ) else {
+        if std::env::var("REL_DEBUG").is_ok() {
+            eprintln!("loops differ: {ll:x?} {lr:x?}");
+        }
+        return out;
+    };
+    if ll.is_empty() {
+        return out;
+    }
     // one cut per loop pair; choices: the heads first, then other points of the bodies
-    for (kl, kr) in [(1, 1), (2, 1), (1, 2)] {
-        let mut choices: Vec<Vec<(u64, u64)>> =
-            vec![ll.iter().zip(lr).map(|(a, b)| (a[0], b[0])).collect()];
-        for (i, (a, b)) in ll.iter().zip(lr).enumerate() {
-            for &x in a {
-                for &y in b {
-                    if (x, y) != (a[0], b[0]) {
-                        let mut c = choices[0].clone();
-                        c[i] = (x, y);
-                        choices.push(c);
-                    }
+    let mut choices: Vec<Vec<(u64, u64)>> =
+        vec![ll.iter().zip(&lr).map(|(a, b)| (a[0], b[0])).collect()];
+    for (i, (a, b)) in ll.iter().zip(&lr).enumerate() {
+        for &x in a {
+            for &y in b {
+                if (x, y) != (a[0], b[0]) {
+                    let mut c = choices[0].clone();
+                    c[i] = (x, y);
+                    choices.push(c);
                 }
             }
         }
-        for choice in choices {
-            let mut text = head.to_owned();
-            let mut ok = true;
-            for (i, &(pl, pr)) in choice.iter().enumerate() {
-                match pair(rs, pl, pr, kl, kr) {
-                    Some(ss) => {
-                        let prefix = if choice.len() > 1 {
-                            format!("v{}_", i + 1)
-                        } else {
-                            "v".into()
-                        };
-                        text += "\n";
-                        text += &fit(&ss, (pl, pr), (kl, kr), &prefix, abi).text_for(abi);
-                    }
-                    None => {
-                        ok = false;
-                        break;
-                    }
+    }
+    // each choice at its ratios: the first ratio of every pair, then (one pair at a time) the
+    // pair's further ratios
+    let mut tries: Vec<Vec<(u64, u64, usize, usize)>> = Vec::new();
+    for choice in &choices {
+        let rats: Vec<Vec<(usize, usize)>> =
+            choice.iter().map(|&(pl, pr)| ratios(rs, pl, pr)).collect();
+        if rats.iter().any(|r| r.is_empty()) {
+            continue;
+        }
+        let first: Vec<(u64, u64, usize, usize)> = choice
+            .iter()
+            .zip(&rats)
+            .map(|(&(pl, pr), r)| (pl, pr, r[0].0, r[0].1))
+            .collect();
+        tries.push(first.clone());
+        for (i, r) in rats.iter().enumerate() {
+            for &(kl, kr) in r.iter().skip(1).take(2) {
+                let mut t = first.clone();
+                t[i].2 = kl;
+                t[i].3 = kr;
+                tries.push(t);
+            }
+        }
+    }
+    for t in tries {
+        let mut text = head.to_owned();
+        let mut ok = true;
+        for (i, &(pl, pr, kl, kr)) in t.iter().enumerate() {
+            match pair(rs, pl, pr, kl, kr) {
+                Some(ss) => {
+                    let prefix = if t.len() > 1 {
+                        format!("v{}_", i + 1)
+                    } else {
+                        "v".into()
+                    };
+                    text += "\n";
+                    text += &fit(&ss, (pl, pr), (kl, kr), &prefix, abi).text_for(abi);
+                }
+                None => {
+                    ok = false;
+                    break;
                 }
             }
-            if ok {
-                out.push(text);
-            }
-            if out.len() >= 6 {
-                return out;
-            }
+        }
+        if ok && !out.contains(&text) {
+            out.push(text);
+        }
+        if out.len() >= 8 {
+            return out;
         }
     }
     out

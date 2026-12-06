@@ -51,11 +51,13 @@ def inferU (fL fR : Fn) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom
   let lR := loopCands cR DR
   if lL.isEmpty && lR.isEmpty then return (X, ok)
   let base : Rel.Cert := { outs := outs, zone := zone, pre := pre }
-  let ratios : List (Nat × Nat) := [(1, 1), (2, 1), (1, 2)]
-  let tries := (ratios.flatMap fun r => (cutChoices (lL.zip lR)).map fun c => (c, r)).take 24
-  for (choice, (kL, kR)) in tries do
+  let mut solved := 0
+  for (choice, (kL, kR)) in loopTries lL lR do
+    if solved ≥ 24 then break
     let cuts0 : List Cut := choice.zipIdx.map fun ((pL, pR), i) =>
       { pcL := pL, pcR := pR, kL := kL, kR := kR, mem := i + 1 }
+    if !endsAlign { base with cuts := cuts0 } cL DL eL cR DR eR then continue
+    solved := solved + 1
     let X2 := propose cL DL eL cR DR eR { base with cuts := cuts0 }
     let X3 := { X2 with cuts := X2.cuts.map fun C =>
       { C with uniL := uniForA fL fR false C.pcL, uniR := uniForA fL fR true C.pcR } }

@@ -389,10 +389,14 @@ mod tests {
         let memory = MemoryMap::new();
         let loops = cfg.loops();
         let p = Program::new(&cfg).unwrap();
-        assert_eq!(loops, vec![vec![0x1008]]);
+        assert_eq!(loops, vec![vec![0x1008, 0x1010]]);
         let (end, marks) = p.trace(&entry, &memory, &loops, 16).unwrap();
         assert_eq!(
-            marks.iter().map(|m| m.regs[1]).collect::<Vec<_>>(),
+            marks
+                .iter()
+                .filter(|m| m.pc == 0x1008)
+                .map(|m| m.regs[1])
+                .collect::<Vec<_>>(),
             [3, 2, 1]
         );
         assert_eq!(marks[0].regs[SP], 0x7ff0);

@@ -68,6 +68,31 @@ def reachesIn (c : Code) (D : Dom) (target : Word → Option Word) (src dst : Wo
       else go n (succs p ++ todo) (p :: seen)
   go (4 * (domPcs D).length + 4) [src] []
 
+/-- A loop's candidate points with its latches (the sources of its back edges) appended: the end
+    of an iteration, where an unrolled loop and its original have done the same work (k:1). -/
+def withLatches (backs : List (Word × Word)) (h : Word) (pts : List Word) : List Word :=
+  let ls : List Word := (backs.filter fun (b : Word × Word) => b.1 == h && !pts.contains b.2).map
+    (fun (b : Word × Word) => b.2)
+  pts ++ (ls.eraseDups.toArray.qsort (fun (a b : Word) => a.toNat < b.toNat)).toList
+
+/-- The ways to choose `n` elements of a list, in order (earlier elements first). -/
+def chooseN {α : Type} : Nat → List α → List (List α)
+  | 0, _ => [[]]
+  | _, [] => []
+  | n + 1, x :: xs => (chooseN n xs).map (x :: ·) ++ chooseN (n + 1) xs
+
+/-- The loop pairs to cut: as many loops on each side; when one side has more, the loops left
+    out run inside a segment (a remainder loop after an unrolled one: the check decides whether
+    its iterations are bounded there). -/
+def loopPairings (lL lR : List (List Word)) : List (List (List Word × List Word)) :=
+  let n := min lL.length lR.length
+  if n = 0 then [] else
+  ((chooseN n lL).flatMap fun a => (chooseN n lR).map fun b => a.zip b).take 4
+
+/-- Visit ratios tried: 1:1, then k:1 and 1:k (unrolled or vectorized loops). -/
+def loopRatios : List (Nat × Nat) :=
+  [(1, 1), (2, 1), (1, 2), (4, 1), (1, 4), (8, 1), (1, 8), (3, 1), (1, 3), (16, 1), (1, 16)]
+
 /-- Each loop (by back edge, innermost-first order of heads): the block leaders from its head to
     its back edge, the candidate cut points (head first). -/
 def loopCands (c : Code) (D : Dom) : List (List Word) :=
@@ -83,7 +108,7 @@ def loopCands (c : Code) (D : Dom) : List (List Word) :=
     | some t => if t.toNat ≤ pc.toNat ∧ D.mem t ∧ reachesIn c D target t pc then some (t, pc) else none
     | none => none
   let heads := (backs.map (·.1)).eraseDups.toArray.qsort (fun a b => a.toNat < b.toNat) |>.toList
-  heads.map fun h =>
+  heads.map fun h => withLatches backs h <|
     let last := (backs.filter (·.1 == h)).foldl (fun m b => if m.toNat < b.2.toNat then b.2 else m) h
     h :: ((leaders.filter fun l => h.toNat < l.toNat ∧ l.toNat ≤ last.toNat ∧ D.mem l).toArray.qsort
       (fun a b => a.toNat < b.toNat)).toList
@@ -95,6 +120,11 @@ def cutChoices (cs : List (List Word × List Word)) : List (List (Word × Word))
     let idx := fun (p : Word × Word) => a.idxOf p.1 + b.idxOf p.2
     (ps.toArray.qsort (fun p q => idx p < idx q)).toList
   (per.foldr (fun opts acc => (opts.flatMap fun o => acc.map (o :: ·)).take 32) [[]])
+
+/-- The attempts of the inference, in order: per pairing of the loops, per ratio, the cut choices
+    (the heads first). Each ISA's `infer` skips the ones whose path ends do not pair up. -/
+def loopTries (lL lR : List (List Word)) : List (List (Word × Word) × (Nat × Nat)) :=
+  (loopPairings lL lR).flatMap fun ps => loopRatios.flatMap fun r => (cutChoices ps).map fun c => (c, r)
 
 structure Sample where
   cut : Nat
@@ -131,6 +161,22 @@ def samples (X : Cert) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom)
     if all.length ≥ cap then break
   return all.take cap
 
+/-- The path ends from the entry, and from each first arrival one segment on, pair up as the
+    checker needs them (both return, or both reach the two points of one cut): a cheap test of
+    a choice of cuts and ratios before its invariants are solved. -/
+def endsAlign (X : Cert) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) :
+    Bool :=
+  let ok := fun (e : Side × Side × Path) => match e.1.pc, e.2.1.pc with
+    | none, none => true
+    | some _, some _ => (cutIdx X e.1 e.2.1).isSome
+    | _, _ => false
+  match segEnds X cL DL cR DR (entrySide eL) (X.rightEntryZ eR) (factsPath X.pre) with
+  | none => false
+  | some es => es.all ok && es.all fun e =>
+      match e.1.pc with
+      | none => true
+      | some _ => ((segEnds X cL DL cR DR e.1 e.2.1 e.2.2).map (·.all ok)).getD false
+
 /-! ## Invariants -/
 
 /-- Express `target k` as `D + Σ c_q · basis_q k` for every sample `k`, with a fixed linear
@@ -156,6 +202,16 @@ def rvar (r : Nat) : Nat := 64 + r
 def combo (vs : List Nat) (cs : List Word) (D : LinW) : Tm :=
   ((vs.zip cs).foldl (fun acc (v, c) => acc.add ((LinW.atom (.var v)).smul c)) D).toTm
 
+/-- A right observable that is no affine combination of the left variables may be one once
+    scaled (`4·a3 = 4·(n >> 2) − i` for the counter of a loop unrolled 4 times): the fact
+    `k·v = D + Σ c·x` for the least such `k` among 2, 4, 8, 16. Houdini drops it if it is not
+    inductive. -/
+def scaledFact (basis : List (List LinW)) (vs : List Nat) (target : List LinW) (v : Nat) :
+    Option Tm :=
+  [2, 4, 8, 16].findSome? fun (k : Nat) =>
+    (affine basis (target.map (LinW.smul (BitVec.ofNat 64 k)))).map fun (cs, D) =>
+      Tm.br .beq (.rop .mul (.lit (BitVec.ofNat 64 k)) (.var v)) (combo vs cs D)
+
 /-- What an invariant talks about on one side: a register, or a stack slot. -/
 inductive Obsv where
   | reg (r : Reg)
@@ -179,7 +235,7 @@ def slotsOf (zone : Nat) (ms : List Tm) : List (Tm × Nat) :=
     left variables, or its own variable. Registers and slots alike. -/
 def invOf (zone : Nat) (ss : List Sample) :
     List (Reg × Tm) × List (Reg × Tm) × List (Tm × Nat × Tm) × List (Tm × Nat × Tm) × List Nat × Bool ×
-      List Nat :=
+      List Nat × List Tm :=
   Id.run do
   let regs : List Reg := (List.finRange 32).filter (·.val ≠ 0)
   let stL := slotsOf zone (ss.map (·.L.mem))
@@ -221,6 +277,8 @@ def invOf (zone : Nat) (ss : List Sample) :
   let basis := indep.map (linsL ·.1)
   let mut vars := indep.map (·.2.1)
   let mut exprsR : List Tm := []
+  let mut rels : List Tm := []
+  let mut rints : List Nat := []
   for o in obs do
     let vs := valsR o.1
     match constant vs with
@@ -228,7 +286,12 @@ def invOf (zone : Nat) (ss : List Sample) :
     | none =>
       match affine basis (vs.map lin) with
       | some (cs, D) => exprsR := exprsR ++ [combo (indep.map (·.2.1)) cs D]
-      | none => exprsR := exprsR ++ [.var o.2.2]; vars := vars ++ [o.2.2]
+      | none =>
+        exprsR := exprsR ++ [.var o.2.2]; vars := vars ++ [o.2.2]
+        -- a scaled relation to the left variables (a counter of an unrolled loop)
+        match scaledFact basis (indep.map (·.2.1)) (vs.map lin) o.2.2 with
+        | some f => rels := rels ++ [f]; rints := rints ++ [o.2.2]
+        | none => pure ()
   let both := obs.zip exprsR
   let rL := both.filterMap fun (o, _) => match o.1 with | .reg r => some (r, exprL o) | _ => none
   let rR := both.filterMap fun (o, e) => match o.1 with | .reg r => some (r, e) | _ => none
@@ -241,7 +304,7 @@ def invOf (zone : Nat) (ss : List Sample) :
   let counter := fun (vs : List Tm) => vs.all fun v => (lin v).ts.all fun (_, a) =>
     match a with | .var i => i < 32 | _ => false
   let ints := (indep.filter fun o => counter (valsL o.1)).map (·.2.1)
-  return (rL, rR, sL, sR, vars, baseR, ints)
+  return (rL, rR, sL, sR, vars, baseR, ints ++ rints, rels)
 
 /-- The entry registers (`var r`, other than `ra`/`sp`) an invariant mentions. -/
 def entryVars (ts : List Tm) : List Tm :=
@@ -500,26 +563,30 @@ def infer (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) 
     if check cL DL eL cR DR eR base then
       return (withTable cL DL eL cR DR eR base, true)
     return (base, false)
-  let ratios : List (Nat × Nat) := [(1, 1), (2, 1), (1, 2)]
   -- the unary facts at each candidate point, once
   let memoL := lL.flatten.eraseDups.map fun p => (p, uni false p)
   let memoR := lR.flatten.eraseDups.map fun p => (p, uni true p)
   let mut last := base
-  -- at most 24 attempts: the heads first at every ratio, then the other cut points
-  let tries := (ratios.flatMap fun r => (cutChoices (lL.zip lR)).map fun c => (c, r)).take 24
+  -- the heads first at every ratio, then the other cut points; a choice whose path ends do not
+  -- pair up (`endsAlign`) is skipped before its invariants are solved; at most 24 solved
+  let tries := loopTries lL lR
+  let mut solved := 0
   for (choice, (kL, kR)) in tries do
+    if solved ≥ 24 then break
     let cuts0 : List Cut := choice.zipIdx.map fun ((pL, pR), i) =>
       { pcL := pL, pcR := pR, kL := kL, kR := kR, mem := i + 1,
         uniL := ((memoL.find? (·.1 == pL)).map (·.2)).getD [],
         uniR := ((memoR.find? (·.1 == pR)).map (·.2)).getD [] }
     let X0 := { base with cuts := cuts0 }
+    if !endsAlign X0 cL DL eL cR DR eR then continue
+    solved := solved + 1
     let ss := samples X0 cL DL eL cR DR eR 3 24
     let cuts1 := cuts0.zipIdx.map fun (C, i) =>
-      let (rL, rR, sL, sR, vars, bR, ints) := invOf zone (ss.filter (·.cut == i))
+      let (rL, rR, sL, sR, vars, bR, ints, rels) := invOf zone (ss.filter (·.cut == i))
       { C with vars := vars, regsL := rL, regsR := rR, slotsL := sL, slotsR := sR, baseR := bR,
                facts := candFacts ints pre
                  (((rL ++ rR).filter fun (q : Reg × Tm) => q.2 != .var q.1.val).map (·.2) ++
-                   (sL ++ sR).map (·.2.2)) }
+                   (sL ++ sR).map (·.2.2)) ++ rels }
     let X1 := { X0 with cuts := cuts1 }
     let X2 := houdini X1 cL DL eL cR DR eR 8
     last := X2
