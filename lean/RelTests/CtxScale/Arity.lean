@@ -86,8 +86,8 @@ theorem ctx_ok : Ctx.ctxOk C pcs code code regs = true := by decide +kernel
 theorem sim {P : Perm 32} {G : toy.State → Prop}
     (hG : ∀ l l', G l → C.cov (Ctx.pcOf toy l) = true → Ctx.step toy code P l l' → G l') :
     RelSim (Ctx.step toy code P) (Ctx.step toy code P) (Ctx.inX (L := toy) dom (fun _ => true))
-      (Ctx.inX (L := toy) dom (fun _ => true)) (Ctx.Inv C G (fun _ => False))
-      (Ctx.Inv C G (fun _ => False)) :=
+      (Ctx.inX (L := toy) dom (fun _ => true)) (Ctx.Inv C (fun _ => true) G (fun _ => False))
+      (Ctx.Inv C (fun _ => true) G (fun _ => False)) :=
   Ctx.relSim C (Ctx.rowsOk_of_ctxOk C ctx_ok fun q h => by simpa [C, C0] using h)
     (fun r => List.mem_finRange r)
     (fun _ _ _ _ _ _ _ e _ => by cases e <;> simp [MissesRd])
