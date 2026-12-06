@@ -988,67 +988,65 @@ theorem parallelAdd_run (prof : Profile) (signed : Bool) (sub : Bool) (rd rn rm 
   simp [moveResult, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, hr, hs, hp]
 
-private def wideResult (p : BitVec 64) : List Word32 :=
-  [p.extractLsb' 0 32, p.extractLsb' 32 32]
+private def wideMultiplyData (signed accumulate : Bool) (args : List Word32) (flags : Flags) :
+    List Word32 × Flags := (wideMultiplyWords signed accumulate args, flags)
 
 def multiplyWide (signed : Bool) (rdLo rdHi rn rm : Reg4) : List Op :=
-  dataWrite (rdLo == rdHi) [rdLo, rdHi] [rn, rm] (fun args flags =>
-    match args with
-    | [x, y] => (wideResult (mulWideWord signed x y), flags)
-    | _ => ([], flags)) 4
+  dataWriteWith (rdLo == rdHi) [rdLo, rdHi] [rn, rm] (.wideMultiply signed false) 4
 
 def multiplyWideAccumulate (signed : Bool) (rdLo rdHi rn rm : Reg4) : List Op :=
-  dataWrite (rdLo == rdHi) [rdLo, rdHi] [rn, rm, rdLo, rdHi] (fun args flags =>
-    match args with
-    | [x, y, lo, hi] => (wideResult (mulWideWord signed x y + (hi ++ lo)), flags)
-    | _ => ([], flags)) 4
+  dataWriteWith (rdLo == rdHi) [rdLo, rdHi] [rn, rm, rdLo, rdHi] (.wideMultiply signed true) 4
 
 theorem umull_run (prof : Profile) (rdLo rdHi rn rm : Reg4) (s : State) :
     MOp.run sem (multiplyWide false rdLo rdHi rn rm) (view s) =
       ((exec prof (.umull rdLo rdHi rn rm) s).elim .fault (fun t => .ok (view t)), []) := by
   unfold multiplyWide
-  rw [dataWrite_run]
+  rw [dataWriteWith_run (operation := wideMultiplyData false false)
+    (hsem := by intro args flags aux; cases flags; rfl)]
   by_cases hlo : rdLo = Reg4.pc <;>
   by_cases hhi : rdHi = Reg4.pc <;>
   by_cases heq : rdLo = rdHi <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideResult, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideMultiplyData, wideMultiplyWords, splitWideWord, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, eq_comm (a := Reg4.pc), hlo, hhi, heq, hs]
 
 theorem smull_run (prof : Profile) (rdLo rdHi rn rm : Reg4) (s : State) :
     MOp.run sem (multiplyWide true rdLo rdHi rn rm) (view s) =
       ((exec prof (.smull rdLo rdHi rn rm) s).elim .fault (fun t => .ok (view t)), []) := by
   unfold multiplyWide
-  rw [dataWrite_run]
+  rw [dataWriteWith_run (operation := wideMultiplyData true false)
+    (hsem := by intro args flags aux; cases flags; rfl)]
   by_cases hlo : rdLo = Reg4.pc <;>
   by_cases hhi : rdHi = Reg4.pc <;>
   by_cases heq : rdLo = rdHi <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideResult, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideMultiplyData, wideMultiplyWords, splitWideWord, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, eq_comm (a := Reg4.pc), hlo, hhi, heq, hs]
 
 theorem umlal_run (prof : Profile) (rdLo rdHi rn rm : Reg4) (s : State) :
     MOp.run sem (multiplyWideAccumulate false rdLo rdHi rn rm) (view s) =
       ((exec prof (.umlal rdLo rdHi rn rm) s).elim .fault (fun t => .ok (view t)), []) := by
   unfold multiplyWideAccumulate
-  rw [dataWrite_run]
+  rw [dataWriteWith_run (operation := wideMultiplyData false true)
+    (hsem := by intro args flags aux; cases flags; rfl)]
   by_cases hlo : rdLo = Reg4.pc <;>
   by_cases hhi : rdHi = Reg4.pc <;>
   by_cases heq : rdLo = rdHi <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideResult, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideMultiplyData, wideMultiplyWords, splitWideWord, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, eq_comm (a := Reg4.pc), hlo, hhi, heq, hs]
 
 theorem smlal_run (prof : Profile) (rdLo rdHi rn rm : Reg4) (s : State) :
     MOp.run sem (multiplyWideAccumulate true rdLo rdHi rn rm) (view s) =
       ((exec prof (.smlal rdLo rdHi rn rm) s).elim .fault (fun t => .ok (view t)), []) := by
   unfold multiplyWideAccumulate
-  rw [dataWrite_run]
+  rw [dataWriteWith_run (operation := wideMultiplyData true true)
+    (hsem := by intro args flags aux; cases flags; rfl)]
   by_cases hlo : rdLo = Reg4.pc <;>
   by_cases hhi : rdHi = Reg4.pc <;>
   by_cases heq : rdLo = rdHi <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideResult, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideMultiplyData, wideMultiplyWords, splitWideWord, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, eq_comm (a := Reg4.pc), hlo, hhi, heq, hs]
 
 end NoCompiler.Armv7em.Lower

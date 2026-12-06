@@ -56,7 +56,7 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
     (hstep : f.stepExecuted k S i = true) :
     Reach prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D (PointPost f E D (k, ι)) s := by
   have hH := baseFacts_hold sf he rfl hpre h
-  obtain ⟨hsg, hstep⟩ : f.spGuard S i = true ∧ f.stepBody k S i = true := by
+  obtain ⟨_, hstep⟩ : f.spGuard S i = true ∧ f.stepBody k S i = true := by
     unfold Fn.stepExecuted at hstep; simpa only [Bool.and_eq_true] using hstep
   have hinIT : s.inITBlock = ((S.it.toNat &&& 0xF) != 0) := by
     unfold State.inITBlock; rw [h.it]
@@ -120,34 +120,21 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
         rw [hpcNext] at hlink
         exact applyCall_sound sf he hpre hprot hcall hk (lookup_mem hfound) hd
           (.exec hd.2 hj hok hex) h htgt hlink hnext.it hnext.live hmem hregs happ hedge
-  -- Case split on instruction `i`
+  by_cases hlinear : Fn.linearTransfer i = true
+  · exact linearStep hi hprof (by simpa only [Fn.stepBody, hlinear, ↓reduceIte] using hstep)
+  simp only [Fn.stepBody, hlinear] at hstep
   cases i with
   | nop | it =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
+    simp only [Bool.false_eq_true, ↓reduceIte] at hstep
     obtain ⟨q, hok, hex, hpost⟩ := Lower.checkTaken_sound prof _ hpc h.it hitWf hcond hstep
     obtain ⟨hnext, hedge⟩ := Bool.and_eq_true_iff.mp hpost
     have hpc' : q.pc = f.pcOf (k + 1) := beq_iff_eq.mp hnext
     rw [hpc'] at hex
     exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) rfl
       (h.setPc_it hnoPc (f.pcOf (k + 1)) q.it) (fun _ _ => rfl) hedge
-  | clz | extend | sat
-  | movReg | movt | shiftReg | adcReg | sbcReg
-  | movImm | mvnImm | mvnReg | adr
-  | tstImm | tstReg | logImm | logReg | shiftImm
-  | bfx | bfc | bfi | rev | mul | mla | mls
-  | addImm | subImm | rsbImm | addReg | subReg | rsbReg
-  | cmpImm | cmnImm | cmpReg | cmnReg
-  | push | stm
-  | div | str | ldr | ldrLit | strd | ldrd
-  | umull | smull | umlal | smlal
-  | smlaxy | smulxy | smuad | smlad | qaddsub | padd16 =>
-    exact linearStep hi hprof hstep
-  | pop rl _ | ldm _ rl _ _ =>
-    by_cases hp : rl.getLsbD 15 = true
-    · exact returnStep hi hprof (by simpa [Fn.stepBody, hp] using hstep)
-    · exact linearStep hi hprof (by simpa only [Fn.stepBody, if_neg hp] using hstep)
+  | pop | ldm => exact returnStep hi hprof hstep
   | b =>
-    unfold Fn.stepBody at hstep
+    dsimp only at hstep
     obtain ⟨s', q, ι', hok, hex, hpc', hnext, hlow, hpost⟩ := loweredStep hprof hstep
     obtain ⟨hnotRet, hcheck⟩ := Bool.and_eq_true_iff.mp hpost
     cases hidx : f.indexOfPc q.pc with
@@ -163,7 +150,7 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
         simpa [hretFalse, htarget] using hpc'
       exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) hpcNext hnext hlow hedge
   | bCond cond imm wd =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
+    dsimp only at hstep
     by_cases hIn : ((S.it.toNat &&& 0xF) != 0) = true
     · simp [hIn] at hstep
     have hInF : ((S.it.toNat &&& 0xF) != 0) = false := Bool.eq_false_iff.2 hIn
@@ -230,7 +217,7 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
         exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) (eq_of_beq hnext)
           (hSf.setPc_it hnoPcSf q.pc q.it) (fun _ _ => rfl) hedge
   | cbz nz rn imm =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
+    dsimp only at hstep
     by_cases hIn : ((S.it.toNat &&& 0xF) != 0) = true
     · simp [hIn] at hstep
     have hInF : ((S.it.toNat &&& 0xF) != 0) = false := Bool.eq_false_iff.2 hIn
@@ -344,8 +331,7 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
   | bl imm => exact callStep hi hprof hill hw (.inl ⟨imm, rfl⟩) hstep
   | blx rm => exact callStep hi hprof hill hw (.inr ⟨rm, rfl⟩) hstep
   | bx => exact returnStep hi hprof hstep
-  | fpUnsupported _ | sysUnsupported _ _ =>
-    unfold Fn.stepBody at hstep; simp at hstep
+  | _ => cases hstep
 
 set_option maxHeartbeats 2000000 in
 /-- Point-level soundness for `Fn.instrOk`: handles both normal instructions and IT-block

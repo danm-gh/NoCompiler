@@ -247,7 +247,7 @@ theorem nop_verdict (f : Fn) (k width : Nat) (S : Ty)
     f.stepBody k S (.nop width) =
       f.edgeOk k (k + 1)
         { S with it := if (S.it.toNat &&& 0xF) != 0 then State.itAdvance S.it else 0#8 } := by
-  unfold Fn.stepBody; dsimp only
+  simp only [Fn.stepBody, Fn.linearTransfer, Bool.false_eq_true, ↓reduceIte]
   rw [Lower.Flow.checkNop_eq]
   have hp : f.pcOf k + BitVec.ofNat 32 width = f.pcOf (k + 1) := by
     simp [Fn.pcOf, hw, NoCompiler.Shared.add_ofNat_add]

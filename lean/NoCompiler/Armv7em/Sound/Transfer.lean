@@ -737,6 +737,17 @@ theorem sound {f : Fn} {E : Env32} {D : Dom32} {entryVal : Val}
         · rfl
         · rw [← haux, ← hflags]
           simpa [HoldsFrom, hactive] using hnext
+      case wideMultiply signed accumulate =>
+        cases hwrite : writeUnknowns f q.reserve q.ty ds <;> simp [transfer, step, stepLocal, hactive, hwrite] at hc
+        subst q'
+        let outputs := Lower.wideMultiplyWords signed accumulate (srcs.map m.reg)
+        have ht := writeUnknowns_sound sf outputs
+          (q := q) (entryVal := entryVal)
+          ⟨by simpa [MState.setReg, hactive] using hpc, hn, hsMax, ι, h, hs, hl⟩ hwrite
+        have ⟨haux, hflags⟩ := setRegsAuxFlags m ds outputs
+        refine ⟨m.setRegs ds outputs, [], ?_, by simpa [hactive] using ht, by simp⟩
+        change (Out.ok { m.setRegs ds outputs with flags := m.flags, aux := m.aux }, []) = _
+        rw [← haux, ← hflags]
       case itActive =>
         cases ds with
         | nil => simp [transfer, step] at hc
