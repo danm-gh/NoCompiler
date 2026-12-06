@@ -224,6 +224,10 @@ Implemented (shared `MOp` form, every ISA with an `IsaLowering`):
   passes when every listed target is a valid point whose agreeing set the post set covers;
   `relSim`'s `hjt` (from a left invariant, or later a value analysis) says the actual target is
   listed. Test: `RelTests/CtxScale/Jt`.
+  Opaque destinations (`Cert.ar`): `opaque x ds srcs` adds `ds` to the agreeing set when
+  `ds.length ≤ ar x`; `relSim`'s `har` (per ISA, once: `opSem x` gives at least `ar x` results)
+  makes it sound. Default `ar = 0` (destinations agree only if they did before). Needed for RV64's
+  opaque register writes (32-bit forms, rotates, Zbb). Test: `RelTests/CtxScale/Arity`.
 - `Rel/ReplaceCtxSeg.lean` (large programs): the table as a search tree of segments (`STree`),
   each a separate constant with its rows (`ITree`, O(log n) lookup) and its own code maps. One
   `decide` per segment (`segOk`, `codeOk`); `rowsOk_of_segsB` assembles `RowsOk` from the
