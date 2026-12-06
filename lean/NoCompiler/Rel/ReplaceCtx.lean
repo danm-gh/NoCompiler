@@ -204,6 +204,253 @@ end
 
 end
 
+/-! ## Known register values of the left program
+
+A table may record, at a pc, register values the left program is known to hold there (the
+return address at a region entry, set by the calling instruction). The row check proves them
+from the lowered instruction by a forward analysis of known values (`kvList`): a register write
+of a pc-relative constant while the pc is known, everything else kills what it writes. -/
+
+/-- The pc is `p` whenever `pk = some p`. -/
+def PcIs (pk : Option (BitVec w)) (s : MState w R A) : Prop := ∀ p, pk = some p → s.pc = p
+
+/-- The known values `K` hold in `s`. -/
+def KHolds (K : List (R × BitVec w)) (s : MState w R A) : Prop := ∀ rv ∈ K, s.reg rv.1 = rv.2
+
+def kill (ds : List R) (K : List (R × BitVec w)) : List (R × BitVec w) :=
+  K.filter fun rv => !decide (rv.1 ∈ ds)
+
+/-- A pc-relative constant, with the pc known. -/
+def cpcO (pk : Option (BitVec w)) (e : VExp w R) : Option (BitVec w) := pk.bind (cpc · e)
+
+mutual
+/-- Known pc and values after a micro-operation. -/
+def kvOp (pk : Option (BitVec w)) (K : List (R × BitVec w)) :
+    MOp w R X → Option (BitVec w) × List (R × BitVec w)
+  | .setReg d e =>
+    (pk, match cpcO pk e with
+      | some v => (d, v) :: kill [d] K
+      | none => kill [d] K)
+  | .load d _ _ => (pk, kill [d] K)
+  | .setPc t => (cpcO pk t, K)
+  | .branch _ _ => (none, K)
+  | .opaque _ ds _ => (pk, kill ds K)
+  | .ite _ t e =>
+    match kvList pk K t, kvList pk K e with
+    | (p1, K1), (p2, K2) => (if p1 = p2 then p1 else none, K1.filter fun rv => decide (rv ∈ K2))
+  | .store .. | .setFlags _ | .guard _ | .sys => (pk, K)
+
+/-- Known pc and values after a list of micro-operations. -/
+def kvList (pk : Option (BitVec w)) (K : List (R × BitVec w)) :
+    List (MOp w R X) → Option (BitVec w) × List (R × BitVec w)
+  | [] => (pk, K)
+  | op :: ops =>
+    match kvOp pk K op with
+    | (p1, K1) => kvList p1 K1 ops
+end
+
+omit [DecidableEq R] in
+theorem cpcO_eval {pk : Option (BitVec w)} {s : MState w R A} (hp : PcIs pk s) {e : VExp w R}
+    {v : BitVec w} (h : cpcO pk e = some v) : e.eval s = v := by
+  cases pk with
+  | none => cases h
+  | some p =>
+    have := hp p rfl
+    simp only [cpcO, Option.bind_some] at h
+    exact cpc_eval (s := s) e (this ▸ h)
+
+theorem kill_holds {K : List (R × BitVec w)} {ds : List R} {s t : MState w R A}
+    (hk : KHolds K s) (hr : ∀ r, r ∉ ds → t.reg r = s.reg r) : KHolds (kill ds K) t := by
+  intro rv hrv
+  simp only [kill, List.mem_filter, Bool.not_eq_true', decide_eq_false_iff_not] at hrv
+  rw [hr _ hrv.2]
+  exact hk rv hrv.1
+
+theorem MState.setReg_reg (s : MState w R A) (d r : R) (v : BitVec w) :
+    (s.setReg d v).reg r = if r = d then v else s.reg r := rfl
+
+theorem MState.setReg_reg_ne (s : MState w R A) {d r : R} (v : BitVec w) (h : r ≠ d) :
+    (s.setReg d v).reg r = s.reg r := by simp [MState.setReg, h]
+
+theorem MState.setRegs_reg : ∀ (ds : List R) (vs : List (BitVec w)) (s : MState w R A) (r : R),
+    r ∉ ds → (s.setRegs ds vs).reg r = s.reg r := by
+  intro ds
+  induction ds with
+  | nil => intro vs s r _; cases vs <;> rfl
+  | cons d ds ih =>
+    intro vs s r hr
+    cases vs with
+    | nil => rfl
+    | cons v vs =>
+      simp only [MState.setRegs]
+      rw [ih vs _ r (fun h => hr (List.mem_cons_of_mem _ h)),
+        MState.setReg_reg_ne _ _ (fun e => hr (by simp [e]))]
+
+section
+variable (I : OpSem w R X A)
+
+mutual
+theorem exec1_kv : ∀ (op : MOp w R X) {pk : Option (BitVec w)} {K : List (R × BitVec w)}
+    {s m : MState w R A}, PcIs pk s → KHolds K s → (MOp.exec1 I s op).1 = .ok m →
+      PcIs (kvOp pk K op).1 m ∧ KHolds (kvOp pk K op).2 m
+  | .setReg d e, pk, K, s, m, hp, hk, hm => by
+    simp only [MOp.exec1, MOp.step, Out.ok.injEq] at hm; subst hm
+    have hkill : KHolds (kill [d] K) (s.setReg d (e.eval s)) :=
+      kill_holds hk fun r hr => MState.setReg_reg_ne _ _ (fun e => hr (by simp [e]))
+    refine ⟨fun p hpk => hp p hpk, ?_⟩
+    simp only [kvOp]
+    split
+    · next v hv =>
+      intro rv hrv
+      rcases List.mem_cons.mp hrv with e' | hrv
+      · subst e'
+        simp only [MState.setReg_reg, if_true]
+        exact cpcO_eval hp hv
+      · exact hkill rv hrv
+    · exact hkill
+  | .load d acc ae, pk, K, s, m, hp, hk, hm => by
+    simp only [MOp.exec1, MOp.step] at hm
+    split at hm
+    · simp only [Out.ok.injEq] at hm; subst hm
+      exact ⟨fun p hpk => hp p hpk,
+        kill_holds hk fun r hr => MState.setReg_reg_ne _ _ (fun e => hr (by simp [e]))⟩
+    · cases hm
+  | .store acc ae ve, pk, K, s, m, hp, hk, hm => by
+    simp only [MOp.exec1, MOp.step] at hm
+    split at hm
+    · simp only [Out.ok.injEq] at hm; subst hm
+      exact ⟨fun p hpk => hp p hpk, fun rv hrv => hk rv hrv⟩
+    · cases hm
+  | .setFlags f, pk, K, s, m, hp, hk, hm => by
+    simp only [MOp.exec1, MOp.step, Out.ok.injEq] at hm; subst hm
+    exact ⟨fun p hpk => hp p hpk, fun rv hrv => hk rv hrv⟩
+  | .setPc t, pk, K, s, m, hp, hk, hm => by
+    simp only [MOp.exec1, MOp.step, Out.ok.injEq] at hm; subst hm
+    exact ⟨fun p hpk => cpcO_eval hp hpk, fun rv hrv => hk rv hrv⟩
+  | .branch c t, pk, K, s, m, hp, hk, hm => by
+    simp only [MOp.exec1, MOp.step, Out.ok.injEq] at hm; subst hm
+    simp only [kvOp]
+    refine ⟨fun p hpk => (by cases hpk), fun rv hrv => ?_⟩
+    split <;> exact hk rv hrv
+  | .guard c, pk, K, s, m, hp, hk, hm => by
+    simp only [MOp.exec1, MOp.step] at hm
+    split at hm
+    · simp only [Out.ok.injEq] at hm; subst hm
+      exact ⟨hp, hk⟩
+    · cases hm
+  | .opaque x ds srcs, pk, K, s, m, hp, hk, hm => by
+    simp only [MOp.exec1, MOp.step, Out.ok.injEq] at hm; subst hm
+    refine ⟨fun p hpk => ?_, kill_holds hk fun r hr => MState.setRegs_reg ds _ s r hr⟩
+    show (s.setRegs ds _).pc = p
+    rw [MState.setRegs_pc]; exact hp p hpk
+  | .sys, _, _, _, _, _, _, hm => by simp [MOp.exec1, MOp.step] at hm
+  | .ite c t e, pk, K, s, m, hp, hk, hm => by
+    simp only [kvOp]
+    rcases ht : kvList pk K t with ⟨p1, K1⟩
+    rcases he : kvList pk K e with ⟨p2, K2⟩
+    simp only [MOp.exec1] at hm
+    split at hm
+    · have ih := run_kv t hp hk hm
+      rw [ht] at ih
+      refine ⟨fun p hpk => ?_, fun rv hrv => ih.2 rv (List.mem_filter.mp hrv).1⟩
+      split at hpk
+      · exact ih.1 p hpk
+      · cases hpk
+    · have ih := run_kv e hp hk hm
+      rw [he] at ih
+      refine ⟨fun p hpk => ?_, fun rv hrv => ih.2 rv (by
+        simpa using (List.mem_filter.mp hrv).2)⟩
+      split at hpk
+      · next h12 => exact ih.1 p (h12 ▸ hpk)
+      · cases hpk
+
+theorem run_kv : ∀ (ops : List (MOp w R X)) {pk : Option (BitVec w)} {K : List (R × BitVec w)}
+    {s m : MState w R A}, PcIs pk s → KHolds K s → (MOp.run I ops s).1 = .ok m →
+      PcIs (kvList pk K ops).1 m ∧ KHolds (kvList pk K ops).2 m
+  | [], pk, K, s, m, hp, hk, hm => by
+    simp only [MOp.run_nil, Out.ok.injEq] at hm; subst hm
+    exact ⟨hp, hk⟩
+  | op :: ops, pk, K, s, m, hp, hk, hm => by
+    simp only [kvList]
+    rcases hk1 : kvOp pk K op with ⟨p1, K1⟩
+    rw [MOp.run_cons] at hm
+    rcases hx : MOp.exec1 I s op with ⟨o, es⟩
+    rw [hx] at hm
+    cases o with
+    | ok s1 =>
+      simp only [seqR] at hm
+      have h1 := exec1_kv op hp hk (by rw [hx])
+      rw [hk1] at h1
+      exact run_kv ops h1.1 h1.2 hm
+    | fault => simp [seqR] at hm
+    | trap _ => simp [seqR] at hm
+end
+
+end
+
+/-! ## The ISA-local state of a run
+
+When the opaque operations and stores leave the ISA-local state alone (RV64: the `x0` slot, the
+trace and the exit status), an ordinary run does too. -/
+
+section
+variable (I : OpSem w R X A) (hop : ∀ x vs f a, (I.opSem x vs f a).2.2 = a)
+  (hst : ∀ a addr n, I.storeAux a addr n = a)
+include hop hst
+
+mutual
+theorem exec1_aux : ∀ (op : MOp w R X) {s m : MState w R A},
+    (MOp.exec1 I s op).1 = .ok m → m.aux = s.aux
+  | .setReg _ _, s, m, hm => by
+    simp only [MOp.exec1, MOp.step, Out.ok.injEq] at hm; subst hm; rfl
+  | .load _ _ _, s, m, hm => by
+    simp only [MOp.exec1, MOp.step] at hm
+    split at hm
+    · simp only [Out.ok.injEq] at hm; subst hm; rfl
+    · cases hm
+  | .store _ _ _, s, m, hm => by
+    simp only [MOp.exec1, MOp.step] at hm
+    split at hm
+    · simp only [Out.ok.injEq] at hm; subst hm; exact hst _ _ _
+    · cases hm
+  | .setFlags _, s, m, hm => by
+    simp only [MOp.exec1, MOp.step, Out.ok.injEq] at hm; subst hm; rfl
+  | .setPc _, s, m, hm => by
+    simp only [MOp.exec1, MOp.step, Out.ok.injEq] at hm; subst hm; rfl
+  | .branch _ _, s, m, hm => by
+    simp only [MOp.exec1, MOp.step, Out.ok.injEq] at hm; subst hm; split <;> rfl
+  | .guard _, s, m, hm => by
+    simp only [MOp.exec1, MOp.step] at hm
+    split at hm
+    · simp only [Out.ok.injEq] at hm; subst hm; rfl
+    · cases hm
+  | .opaque _ _ _, s, m, hm => by
+    simp only [MOp.exec1, MOp.step, Out.ok.injEq] at hm; subst hm; exact hop _ _ _ _
+  | .sys, _, _, hm => by simp [MOp.exec1, MOp.step] at hm
+  | .ite c t e, s, m, hm => by
+    simp only [MOp.exec1] at hm
+    split at hm
+    · exact run_aux t hm
+    · exact run_aux e hm
+
+theorem run_aux : ∀ (ops : List (MOp w R X)) {s m : MState w R A},
+    (MOp.run I ops s).1 = .ok m → m.aux = s.aux
+  | [], s, m, hm => by
+    simp only [MOp.run_nil, Out.ok.injEq] at hm; subst hm; rfl
+  | op :: ops, s, m, hm => by
+    rw [MOp.run_cons] at hm
+    rcases hx : MOp.exec1 I s op with ⟨o, es⟩
+    rw [hx] at hm
+    cases o with
+    | ok s1 =>
+      simp only [seqR] at hm
+      rw [run_aux ops hm, exec1_aux op (by rw [hx])]
+    | fault => simp [seqR] at hm
+    | trap _ => simp [seqR] at hm
+end
+
+end
+
 /-! ## The machine and the certificate -/
 
 namespace Ctx
@@ -254,8 +501,14 @@ structure Cert (L : IsaLowering w) where
   /-- Results each opaque operation is guaranteed to give (`relSim`'s `har`, a per-ISA fact):
       with at least as many as destinations, the destinations agree after it. Default 0. -/
   ar : L.X → Nat := fun _ => 0
+  /-- Known values of the left program's registers at a pc (the return address at a region
+      entry), proved by the rows (`kvList`). Default: none. -/
+  kv : BitVec w → List (L.R × BitVec w) := fun _ => []
 
 variable (C : Cert L)
+
+/-- `K ⊆ K'`. -/
+def kvSub (K K' : List (L.R × BitVec w)) : Bool := K.all fun rv => decide (rv ∈ K')
 
 /-- `a ⊆ b`, over the register list `regs`. -/
 def subAb (regs : List L.R) (a b : Ab L.R) : Bool :=
@@ -287,11 +540,13 @@ def rowOk [DecidableEq L.Instr] (codeL codeR : BitVec w → Option L.Instr) (reg
     decide (i = j) &&
     match L.lower i with
     | some ops =>
+      let K := (kvList (some p) (C.kv p) ops).2
       match postList C.ar true (C.agr p).1 (C.agr p).2 ops, succList [p] ops with
-      | some a, some ss => ss.all fun q => okPt C q && subAb regs (C.agr q) a
+      | some a, some ss => ss.all fun q => okPt C q && subAb regs (C.agr q) a && kvSub (C.kv q) K
       | some a, none =>
         (C.ret p && subAb regs C.out a) ||
-          (!(C.jt p).isEmpty && (C.jt p).all fun q => okPt C q && subAb regs (C.agr q) a)
+          (!(C.jt p).isEmpty && (C.jt p).all fun q =>
+            okPt C q && subAb regs (C.agr q) a && kvSub (C.kv q) K)
       | _, _ => false
     | none => false
   | _, _ => false
@@ -305,16 +560,49 @@ def ctxOk [DecidableEq L.Instr] (ps : List (BitVec w)) (codeL codeR : BitVec w �
     (regs : List L.R) : Bool :=
   ps.all (rowOk C codeL codeR regs)
 
+/-- A passing row: both programs in their domains, the same instruction, which has a lowering. -/
+theorem rowOk_code [DecidableEq L.Instr] {codeL codeR : BitVec w → Option L.Instr} {regs : List L.R}
+    {p : BitVec w} (h : rowOk C codeL codeR regs p = true) :
+    C.domL p = true ∧ C.domR p = true ∧
+      ∃ i, codeL p = some i ∧ codeR p = some i ∧ ∃ ops, L.lower i = some ops := by
+  simp only [rowOk, Bool.and_eq_true] at h
+  obtain ⟨⟨h1, h2⟩, h⟩ := h
+  refine ⟨h1, h2, ?_⟩
+  split at h
+  · next i j hi hj =>
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨e, h⟩ := h
+    subst e
+    split at h
+    · next ops hl => exact ⟨i, hi, hj, ops, hl⟩
+    · cases h
+  · cases h
+
 theorem rowsOk_of_ctxOk [DecidableEq L.Instr] {ps : List (BitVec w)}
     {codeL codeR : BitVec w → Option L.Instr} {regs : List L.R}
     (h : ctxOk C ps codeL codeR regs = true) (hc : ∀ q, C.cov q = true → q ∈ ps) :
     RowsOk C codeL codeR regs :=
   fun p hp => List.all_eq_true.mp h p (hc p hp)
 
+/-- The facts of a compared point of a running left state: a valid point, and the known values
+    hold there inside the left program. (A stopped state, e.g. after an exit inside a region,
+    need not be a valid point.) -/
+def Pt (live : L.A → Bool) (l : L.State) : Prop :=
+  live (L.view l).aux = true → okPt C (pcOf L l) = true ∧
+    (C.domL (pcOf L l) = true → KHolds (C.kv (pcOf L l)) (L.view l))
+
 /-- The relation between the two runs at compared points. -/
-def Inv (G : L.State → Prop) (Z : BitVec w → Prop) (l r : L.State) : Prop :=
-  G l ∧ MAgree (C.agr (pcOf L l)).1 (C.agr (pcOf L l)).2 Z (L.view l) (L.view r) ∧
-    okPt C (pcOf L l) = true
+def Inv (live : L.A → Bool) (G : L.State → Prop) (Z : BitVec w → Prop) (l r : L.State) : Prop :=
+  G l ∧ MAgree (C.agr (pcOf L l)).1 (C.agr (pcOf L l)).2 Z (L.view l) (L.view r) ∧ Pt C live l
+
+theorem kvSub_sound {K K' : List (L.R × BitVec w)} (h : kvSub K K' = true) {s : MState w L.R L.A}
+    (hk : KHolds K' s) : KHolds K s :=
+  fun rv hrv => hk rv (by simpa using List.all_eq_true.mp h rv hrv)
+
+/-- `Pt` at a valid point with no known values declared. -/
+theorem pt_of {live : L.A → Bool} {l : L.State} (ok : okPt C (pcOf L l) = true)
+    (h : C.kv (pcOf L l) = []) : Pt C live l :=
+  fun _ => ⟨ok, fun _ rv hrv => by rw [h] at hrv; cases hrv⟩
 
 end Ctx
 
@@ -339,42 +627,60 @@ theorem run_ok_of_exec {i : L.Instr} {ops} {s t : L.State} (hl : L.lower i = som
 variable [DecidableEq L.Instr] (C : Cert L) {codeL codeR : BitVec w → Option L.Instr}
   {regs : List L.R} {P : Perm w} {live : L.A → Bool} {G : L.State → Prop} {Z : BitVec w → Prop}
 
-/-- **Soundness of the context check.** With `ctxOk`, the two programs' runs are a `RelSim`
-    for `Inv`: the shared pcs are matched instruction by instruction, region entries by `hreg`. -/
-theorem relSim (hok : RowsOk C codeL codeR regs) (hregs : ∀ r, r ∈ regs)
-    (hmiss : ∀ l i ops, G l → C.cov (pcOf L l) = true → codeL (pcOf L l) = some i → L.lower i = some ops →
+omit [DecidableEq L.Instr] in
+/-- Related states are both in their programs or both out. -/
+theorem inX_iff {V : L.R → Bool} {F : FlagBit → Bool} {l r : L.State}
+    (ag : MAgree V F Z (L.view l) (L.view r)) (ok : okPt C (pcOf L l) = true) :
+    inX C.domL live l ↔ inX C.domR live r := by
+  simp only [okPt, Bool.and_eq_true, beq_iff_eq] at ok
+  simp only [inX, pcOf] at ok ⊢
+  rw [← ag.pc, ← ag.aux, ok.2]
+
+/-- **Soundness of the context check**, for any pair of step relations that are the lowered
+    machine's (`step`) at covered pcs (`hsL`, `hsR`): e.g. an ISA machine that also steps through
+    system calls, which the covered code does not contain. With `RowsOk`, the two programs' runs
+    are a `RelSim` for `Inv`: the shared pcs are matched instruction by instruction, region
+    entries by `hreg`. -/
+theorem relSimOn {stepL stepR : L.State → L.State → Prop}
+    (hok : RowsOk C codeL codeR regs) (hregs : ∀ r, r ∈ regs)
+    (hsL : ∀ s t, C.cov (pcOf L s) = true → inX C.domL live s → (stepL s t ↔ step L codeL P s t))
+    (hsR : ∀ s t, C.cov (pcOf L s) = true → inX C.domR live s → (stepR s t ↔ step L codeR P s t))
+    (hmiss : ∀ l i ops, G l → C.cov (pcOf L l) = true → inX C.domL live l →
+      codeL (pcOf L l) = some i → L.lower i = some ops →
       ∀ e ∈ (MOp.run L.I ops (L.view l)).2, MissesRd Z e)
-    (hG : ∀ l l', G l → C.cov (pcOf L l) = true → step L codeL P l l' → G l')
-    (hret : ∀ l l', G l → C.cov (pcOf L l) = true → C.ret (pcOf L l) = true →
-      step L codeL P l l' → C.domL (pcOf L l') = false ∧ C.domR (pcOf L l') = false ∧
+    (hG : ∀ l l', G l → C.cov (pcOf L l) = true → inX C.domL live l → stepL l l' → G l')
+    (hret : ∀ l l', G l → C.cov (pcOf L l) = true → inX C.domL live l → C.ret (pcOf L l) = true →
+      stepL l l' → C.domL (pcOf L l') = false ∧ C.domR (pcOf L l') = false ∧
         (∀ r, (C.agr (pcOf L l')).1 r = true → C.out.1 r = true) ∧
         (∀ f, (C.agr (pcOf L l')).2 f = true → C.out.2 f = true))
-    (hjt : ∀ l l', G l → C.cov (pcOf L l) = true → (C.jt (pcOf L l)).isEmpty = false →
-      step L codeL P l l' → pcOf L l' ∈ C.jt (pcOf L l))
-    (hreg : ∀ l r, Inv C G Z l r → C.cov (pcOf L l) = false → C.entry (pcOf L l) = true →
+    (hjt : ∀ l l', G l → C.cov (pcOf L l) = true → inX C.domL live l →
+      (C.jt (pcOf L l)).isEmpty = false → stepL l l' → pcOf L l' ∈ C.jt (pcOf L l))
+    (hreg : ∀ l r, Inv C live G Z l r → C.cov (pcOf L l) = false → C.entry (pcOf L l) = true →
       inX C.domL live l → ∃ DL DR : L.State → Prop, DL l ∧ (∀ u, DL u → inX C.domL live u) ∧
         (∀ u, DR u → inX C.domR live u) ∧
-        ∀ l', Run (step L codeL P) DL l l' → ∃ r', Run (step L codeR P) DR r r' ∧ Inv C G Z l' r')
+        ∀ l', Run stepL DL l l' → ∃ r', Run stepR DR r r' ∧ Inv C live G Z l' r')
     (har : ∀ x vs f a, C.ar x ≤ (L.I.opSem x vs f a).1.length := by intros; exact Nat.zero_le _) :
-    RelSim (step L codeL P) (step L codeR P) (inX C.domL live) (inX C.domR live)
-      (Inv C G Z) (Inv C G Z) where
-  dom := by
-    rintro l r ⟨_, ag, ok⟩
-    simp only [okPt, Bool.and_eq_true, beq_iff_eq] at ok
-    simp only [inX, pcOf] at ok ⊢
-    rw [← ag.pc, ← ag.aux, ok.2]
+    RelSim stepL stepR (inX C.domL live) (inX C.domR live) (Inv C live G Z) (Inv C live G Z) where
+  dom := fun l r ⟨_, ag, pt⟩ => by
+    by_cases hl : live (L.view l).aux = true
+    · exact inX_iff C ag (pt hl).1
+    · have hr : ¬ live (L.view r).aux = true := by rw [← ag.aux]; exact hl
+      exact ⟨fun h => absurd h.2 hl, fun h => absurd h.2 hr⟩
   final := fun _ _ h _ => h
   seg := by
     intro l r inv hin
-    obtain ⟨g, ag, ok⟩ := inv
+    obtain ⟨g, ag, pt⟩ := inv
+    obtain ⟨ok, kv⟩ := pt hin.2
     cases hp : C.cov (pcOf L l)
     case true =>
       -- a shared instruction: one step on each side
       have row := hok _ hp
-      generalize hpp : pcOf L l = p at row hp ag ok
+      have hinR : inX C.domR live r := (inX_iff C ag ok).mp hin
+      have kv' := kv
+      generalize hpp : pcOf L l = p at row hp ag ok kv'
       have hpr : pcOf L r = p := by rw [← hpp]; exact ag.pc.symm
       simp only [rowOk, Bool.and_eq_true] at row
-      obtain ⟨⟨_, hdR⟩, row⟩ := row
+      obtain ⟨⟨hdL, _⟩, row⟩ := row
       split at row
       · next i j hci hcj =>
         simp only [Bool.and_eq_true, decide_eq_true_eq] at row
@@ -382,87 +688,93 @@ theorem relSim (hok : RowsOk C codeL codeR regs) (hregs : ∀ r, r ∈ regs)
         subst eij
         split at row
         · next ops hl =>
+          -- the right step and the agreement after it, common to every kind of row
+          have hkv : KHolds (C.kv p) (L.view l) := kv' hdL
+          have key : ∀ l', stepL l l' → step L codeL P l l' ∧ ∃ t', step L codeR P r t' ∧
+              (∀ a, postList C.ar true (C.agr p).1 (C.agr p).2 ops = some a →
+                MAgree a.1 a.2 Z (L.view l') (L.view t')) ∧
+              KHolds (kvList (some p) (C.kv p) ops).2 (L.view l') ∧
+              (MOp.run L.I ops (L.view l)).1 = .ok (L.view l') := by
+            intro l' hs
+            have hs' := (hsL l l' (hpp ▸ hp) hin).mp hs
+            refine ⟨hs', ?_⟩
+            obtain ⟨i', hci', hok', he⟩ := hs'
+            rw [hpp, hci] at hci'
+            cases hci'
+            have miss := hmiss l i ops g (hpp ▸ hp) hin (hpp ▸ hci) hl
+            have hrun := run_ok_of_exec hl he
+            have hk := (run_kv L.I ops (pk := some p) (fun q e => by
+              cases e; exact hpp) hkv hrun).2
+            cases hpost : postList C.ar true (C.agr p).1 (C.agr p).2 ops with
+            | none => simp [hpost] at row
+            | some a =>
+              obtain ⟨ev, res⟩ := Lowered.exec_congr L C.ar har hl hpost ag miss
+              rcases res with ⟨hn, _⟩ | ⟨s', t', hs', ht', ag'⟩
+              · rw [he] at hn; cases hn
+              rw [he] at hs'
+              cases hs'
+              refine ⟨t', ⟨i, by rw [hpr]; exact hcj,
+                (Lowered.instrOk_congr L P hl ev hrun (run_ok_of_exec hl ht')).mp hok', ht'⟩,
+                fun a' ha' => ?_, hk, hrun⟩
+              cases ha'
+              exact ag'
+          -- the one-step segment, given the relation after the step
+          have one : (∀ l', stepL l l' → ∀ t', step L codeR P r t' →
+              (∀ a, postList C.ar true (C.agr p).1 (C.agr p).2 ops = some a →
+                MAgree a.1 a.2 Z (L.view l') (L.view t')) →
+              KHolds (kvList (some p) (C.kv p) ops).2 (L.view l') →
+              (MOp.run L.I ops (L.view l)).1 = .ok (L.view l') → Inv C live G Z l' t') →
+              ∃ DL DR : L.State → Prop, DL l ∧ (∀ u, DL u → inX C.domL live u) ∧
+                (∀ u, DR u → inX C.domR live u) ∧
+                ∀ l', Run stepL DL l l' → ∃ r', Run stepR DR r r' ∧ Inv C live G Z l' r' := by
+            intro post
+            refine ⟨(· = l), fun u => u = r ∧ ¬ stepR r r, rfl,
+              fun u e => e ▸ hin, fun u ⟨e, _⟩ => e ▸ hinR, fun l' run => ?_⟩
+            have hs := (Core.Run.single run).1
+            obtain ⟨_, t', hst, ag', hk, hrun⟩ := key l' hs
+            have hcovR : C.cov (pcOf L r) = true := by rw [hpr]; exact hp
+            have hsR' := (hsR r t' hcovR hinR).mpr hst
+            refine ⟨t', ?_, post l' hs t' hst ag' hk hrun⟩
+            by_cases hself : stepR r r
+            · have : t' = r := step_det hst ((hsR r r hcovR hinR).mp hself)
+              subst this
+              exact .done (fun h => h.2 hself)
+            · refine .step ⟨rfl, hself⟩ hsR' (.done ?_)
+              rintro ⟨e, _⟩
+              subst e
+              exact hself hsR'
           split at row
           · next a ss hpost hsucc =>
-            refine ⟨(· = l), fun u => u = r ∧ ¬ step L codeR P r r, rfl,
-              fun u e => e ▸ hin, fun u ⟨e, _⟩ => ?_, fun l' run => ?_⟩
-            · subst e
-              exact ⟨by rw [hpr]; exact hdR, by rw [← ag.aux]; exact hin.2⟩
-            · obtain ⟨i', hci', hok', he⟩ := (Core.Run.single run).1
-              rw [hpp, hci] at hci'
-              cases hci'
-              have miss := hmiss l i ops g (hpp ▸ hp) (hpp ▸ hci) hl
-              obtain ⟨ev, res⟩ := Lowered.exec_congr L C.ar har hl hpost ag miss
-              rcases res with ⟨hn, _⟩ | ⟨s', t', hs', ht', ag'⟩
-              · rw [he] at hn; cases hn
-              rw [he] at hs'
-              cases hs'
-              have hsR : step L codeR P r t' :=
-                ⟨i, by rw [hpr]; exact hcj,
-                  (Lowered.instrOk_congr L P hl ev (run_ok_of_exec hl he)
-                    (run_ok_of_exec hl ht')).mp hok', ht'⟩
-              have hpc' : pcOf L l' ∈ ss :=
-                run_pc L.I ops hsucc (by
-                  show (L.view l).pc ∈ [p]
-                  rw [← hpp]; exact List.mem_singleton_self _) (run_ok_of_exec hl he)
-              have chk := List.all_eq_true.mp row _ hpc'
-              simp only [Bool.and_eq_true] at chk
-              obtain ⟨okq, subq⟩ := chk
-              obtain ⟨sr, sf⟩ := subAb_sound hregs subq
-              refine ⟨t', ?_, hG l l' g (hpp ▸ hp) ⟨i, hpp ▸ hci, hok', he⟩, ag'.mono sr sf, okq⟩
-              by_cases hself : step L codeR P r r
-              · have : t' = r := step_det hsR hself
-                subst this
-                exact .done (fun h => h.2 hself)
-              · refine .step ⟨rfl, hself⟩ hsR (.done ?_)
-                rintro ⟨e, _⟩
-                subst e
-                exact hself hsR
+            apply one
+            intro l' hs t' _ ag' hk hrun
+            have hpc' : pcOf L l' ∈ ss :=
+              run_pc L.I ops hsucc (by
+                show (L.view l).pc ∈ [p]
+                rw [← hpp]; exact List.mem_singleton_self _) hrun
+            have chk := List.all_eq_true.mp row _ hpc'
+            simp only [Bool.and_eq_true] at chk
+            obtain ⟨⟨okq, subq⟩, kvq⟩ := chk
+            obtain ⟨sr, sf⟩ := subAb_sound hregs subq
+            exact ⟨hG l l' g (hpp ▸ hp) hin hs, (ag' a hpost).mono sr sf,
+              fun _ => ⟨okq, fun _ => kvSub_sound kvq hk⟩⟩
           · next a hpost hsucc =>
-            -- a declared return: the target leaves both programs (`hret`)
+            -- a declared return (`hret`) or a declared target set (`hjt`)
             simp only [Bool.or_eq_true, Bool.and_eq_true] at row
-            refine ⟨(· = l), fun u => u = r ∧ ¬ step L codeR P r r, rfl,
-              fun u e => e ▸ hin, fun u ⟨e, _⟩ => ?_, fun l' run => ?_⟩
-            · subst e
-              exact ⟨by rw [hpr]; exact hdR, by rw [← ag.aux]; exact hin.2⟩
-            · obtain ⟨i', hci', hok', he⟩ := (Core.Run.single run).1
-              rw [hpp, hci] at hci'
-              cases hci'
-              have miss := hmiss l i ops g (hpp ▸ hp) (hpp ▸ hci) hl
-              obtain ⟨ev, res⟩ := Lowered.exec_congr L C.ar har hl hpost ag miss
-              rcases res with ⟨hn, _⟩ | ⟨s', t', hs', ht', ag'⟩
-              · rw [he] at hn; cases hn
-              rw [he] at hs'
-              cases hs'
-              have hsR : step L codeR P r t' :=
-                ⟨i, by rw [hpr]; exact hcj,
-                  (Lowered.instrOk_congr L P hl ev (run_ok_of_exec hl he)
-                      (run_ok_of_exec hl ht')).mp hok', ht'⟩
-              have hst : step L codeL P l l' := ⟨i, hpp ▸ hci, hok', he⟩
-              have hinv : MAgree (C.agr (pcOf L l')).1 (C.agr (pcOf L l')).2 Z (L.view l')
-                  (L.view t') ∧ okPt C (pcOf L l') = true := by
-                rcases row with ⟨hretp, subo⟩ | ⟨hne, hall⟩
-                · -- a declared return
-                  obtain ⟨hdl, hdr, hsr, hsf⟩ := hret l l' g (hpp ▸ hp) (hpp ▸ hretp) hst
-                  obtain ⟨sr, sf⟩ := subAb_sound hregs subo
-                  exact ⟨(ag'.mono sr sf).mono hsr hsf, by simp [okPt, hdl, hdr]⟩
-                · -- a declared target set
-                  have hmem := hjt l l' g (hpp ▸ hp) (by rw [hpp]; simpa using hne) hst
-                  rw [hpp] at hmem
-                  have chk := List.all_eq_true.mp hall _ hmem
-                  simp only [Bool.and_eq_true] at chk
-                  obtain ⟨okq, subq⟩ := chk
-                  obtain ⟨sr, sf⟩ := subAb_sound hregs subq
-                  exact ⟨ag'.mono sr sf, okq⟩
-              refine ⟨t', ?_, hG l l' g (hpp ▸ hp) hst, hinv.1, hinv.2⟩
-              by_cases hself : step L codeR P r r
-              · have : t' = r := step_det hsR hself
-                subst this
-                exact .done (fun h => h.2 hself)
-              · refine .step ⟨rfl, hself⟩ hsR (.done ?_)
-                rintro ⟨e, _⟩
-                subst e
-                exact hself hsR
+            apply one
+            intro l' hs t' _ ag' hk _
+            have g' := hG l l' g (hpp ▸ hp) hin hs
+            rcases row with ⟨hretp, subo⟩ | ⟨hne, hall⟩
+            · obtain ⟨hdl, hdr, hsr, hsf⟩ := hret l l' g (hpp ▸ hp) hin (hpp ▸ hretp) hs
+              obtain ⟨sr, sf⟩ := subAb_sound hregs subo
+              exact ⟨g', ((ag' a hpost).mono sr sf).mono hsr hsf,
+                fun _ => ⟨by simp [okPt, hdl, hdr], fun h => by rw [hdl] at h; cases h⟩⟩
+            · have hmem := hjt l l' g (hpp ▸ hp) hin (by rw [hpp]; simpa using hne) hs
+              rw [hpp] at hmem
+              have chk := List.all_eq_true.mp hall _ hmem
+              simp only [Bool.and_eq_true] at chk
+              obtain ⟨⟨okq, subq⟩, kvq⟩ := chk
+              obtain ⟨sr, sf⟩ := subAb_sound hregs subq
+              exact ⟨g', (ag' a hpost).mono sr sf, fun _ => ⟨okq, fun _ => kvSub_sound kvq hk⟩⟩
           · cases row
         · cases row
       · cases row
@@ -474,7 +786,29 @@ theorem relSim (hok : RowsOk C codeL codeR regs) (hregs : ∀ r, r ∈ regs)
         · rw [hp] at h; cases h
         · exact h
         · rw [hin.1] at h; cases h
-      exact hreg l r ⟨g, ag, ok⟩ hp hent hin
+      exact hreg l r ⟨g, ag, pt⟩ hp hent hin
+
+/-- **Soundness of the context check** on the lowered machines (`relSimOn` with `step`). -/
+theorem relSim (hok : RowsOk C codeL codeR regs) (hregs : ∀ r, r ∈ regs)
+    (hmiss : ∀ l i ops, G l → C.cov (pcOf L l) = true → codeL (pcOf L l) = some i → L.lower i = some ops →
+      ∀ e ∈ (MOp.run L.I ops (L.view l)).2, MissesRd Z e)
+    (hG : ∀ l l', G l → C.cov (pcOf L l) = true → step L codeL P l l' → G l')
+    (hret : ∀ l l', G l → C.cov (pcOf L l) = true → C.ret (pcOf L l) = true →
+      step L codeL P l l' → C.domL (pcOf L l') = false ∧ C.domR (pcOf L l') = false ∧
+        (∀ r, (C.agr (pcOf L l')).1 r = true → C.out.1 r = true) ∧
+        (∀ f, (C.agr (pcOf L l')).2 f = true → C.out.2 f = true))
+    (hjt : ∀ l l', G l → C.cov (pcOf L l) = true → (C.jt (pcOf L l)).isEmpty = false →
+      step L codeL P l l' → pcOf L l' ∈ C.jt (pcOf L l))
+    (hreg : ∀ l r, Inv C live G Z l r → C.cov (pcOf L l) = false → C.entry (pcOf L l) = true →
+      inX C.domL live l → ∃ DL DR : L.State → Prop, DL l ∧ (∀ u, DL u → inX C.domL live u) ∧
+        (∀ u, DR u → inX C.domR live u) ∧
+        ∀ l', Run (step L codeL P) DL l l' → ∃ r', Run (step L codeR P) DR r r' ∧ Inv C live G Z l' r')
+    (har : ∀ x vs f a, C.ar x ≤ (L.I.opSem x vs f a).1.length := by intros; exact Nat.zero_le _) :
+    RelSim (step L codeL P) (step L codeR P) (inX C.domL live) (inX C.domR live)
+      (Inv C live G Z) (Inv C live G Z) :=
+  relSimOn C hok hregs (fun _ _ _ _ => Iff.rfl) (fun _ _ _ _ => Iff.rfl)
+    (fun l i ops g c _ => hmiss l i ops g c) (fun l l' g c _ => hG l l' g c)
+    (fun l l' g c _ => hret l l' g c) (fun l l' g c _ => hjt l l' g c) hreg har
 
 /-- **The context theorem.** Every finished left run from related states is matched by a
     finished right run, the two final states related by `Inv` (agreeing on `C.agr` at the final
@@ -489,13 +823,13 @@ theorem match_run (hok : RowsOk C codeL codeR regs) (hregs : ∀ r, r ∈ regs)
         (∀ f, (C.agr (pcOf L l')).2 f = true → C.out.2 f = true))
     (hjt : ∀ l l', G l → C.cov (pcOf L l) = true → (C.jt (pcOf L l)).isEmpty = false →
       step L codeL P l l' → pcOf L l' ∈ C.jt (pcOf L l))
-    (hreg : ∀ l r, Inv C G Z l r → C.cov (pcOf L l) = false → C.entry (pcOf L l) = true →
+    (hreg : ∀ l r, Inv C live G Z l r → C.cov (pcOf L l) = false → C.entry (pcOf L l) = true →
       inX C.domL live l → ∃ DL DR : L.State → Prop, DL l ∧ (∀ u, DL u → inX C.domL live u) ∧
         (∀ u, DR u → inX C.domR live u) ∧
-        ∀ l', Run (step L codeL P) DL l l' → ∃ r', Run (step L codeR P) DR r r' ∧ Inv C G Z l' r')
-    {l r f : L.State} (inv : Inv C G Z l r) (run : Run (step L codeL P) (inX C.domL live) l f)
+        ∀ l', Run (step L codeL P) DL l l' → ∃ r', Run (step L codeR P) DR r r' ∧ Inv C live G Z l' r')
+    {l r f : L.State} (inv : Inv C live G Z l r) (run : Run (step L codeL P) (inX C.domL live) l f)
     (har : ∀ x vs f a, C.ar x ≤ (L.I.opSem x vs f a).1.length := by intros; exact Nat.zero_le _) :
-    ∃ g, Run (step L codeR P) (inX C.domR live) r g ∧ Inv C G Z f g :=
+    ∃ g, Run (step L codeR P) (inX C.domR live) r g ∧ Inv C live G Z f g :=
   (relSim C hok hregs hmiss hG hret hjt hreg har).match_finished_run inv run
 
 omit [DecidableEq L.Instr] in
@@ -505,21 +839,21 @@ omit [DecidableEq L.Instr] in
     whose precondition the context gives (`hRin`) and whose postcondition gives the context back
     (`hRout`); and the left region run total from the entry (`htot`, the original's typed
     totality). -/
-theorem hreg_of_regionRefines (DL DR : BitVec w → L.State → Prop) (c : BitVec w → RegionContract L.State)
+theorem hreg_of_regionRefines {stepL stepR : L.State → L.State → Prop} (DL DR : BitVec w → L.State → Prop) (c : BitVec w → RegionContract L.State)
     (href : ∀ e, C.entry e = true →
-      RegionRefines (step L codeL P) (step L codeR P) (DL e) (DR e) (c e))
+      RegionRefines stepL stepR (DL e) (DR e) (c e))
     (hDL : ∀ l, C.entry (pcOf L l) = true → inX C.domL live l → DL (pcOf L l) l)
     (subL : ∀ e u, C.entry e = true → DL e u → inX C.domL live u)
     (subR : ∀ e u, C.entry e = true → DR e u → inX C.domR live u)
-    (hRin : ∀ l r, Inv C G Z l r → C.entry (pcOf L l) = true → (c (pcOf L l)).Rin l r)
-    (hRout : ∀ l r l' r', Inv C G Z l r → C.entry (pcOf L l) = true → (c (pcOf L l)).Rout l r l' r' →
-      Inv C G Z l' r')
-    (htot : ∀ l r, Inv C G Z l r → C.entry (pcOf L l) = true →
-      Exec (step L codeL P) (DL (pcOf L l)) (fun _ => True) l) :
-    ∀ l r, Inv C G Z l r → C.cov (pcOf L l) = false → C.entry (pcOf L l) = true →
+    (hRin : ∀ l r, Inv C live G Z l r → C.entry (pcOf L l) = true → (c (pcOf L l)).Rin l r)
+    (hRout : ∀ l r l' r', Inv C live G Z l r → C.entry (pcOf L l) = true → (c (pcOf L l)).Rout l r l' r' →
+      Inv C live G Z l' r')
+    (htot : ∀ l r, Inv C live G Z l r → C.entry (pcOf L l) = true →
+      Exec stepL (DL (pcOf L l)) (fun _ => True) l) :
+    ∀ l r, Inv C live G Z l r → C.cov (pcOf L l) = false → C.entry (pcOf L l) = true →
       inX C.domL live l → ∃ DL' DR' : L.State → Prop, DL' l ∧ (∀ u, DL' u → inX C.domL live u) ∧
         (∀ u, DR' u → inX C.domR live u) ∧
-        ∀ l', Run (step L codeL P) DL' l l' → ∃ r', Run (step L codeR P) DR' r r' ∧ Inv C G Z l' r' := by
+        ∀ l', Run stepL DL' l l' → ∃ r', Run stepR DR' r r' ∧ Inv C live G Z l' r' := by
   intro l r inv _ hent hin
   refine ⟨DL (pcOf L l), DR (pcOf L l), hDL l hent hin, fun u hu => subL _ u hent hu, fun u hu => subR _ u hent hu,
     fun l' run => ?_⟩

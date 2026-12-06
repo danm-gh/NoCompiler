@@ -228,10 +228,25 @@ Implemented (shared `MOp` form, every ISA with an `IsaLowering`):
   `ds.length ≤ ar x`; `relSim`'s `har` (per ISA, once: `opSem x` gives at least `ar x` results)
   makes it sound. Default `ar = 0` (destinations agree only if they did before). Needed for RV64's
   opaque register writes (32-bit forms, rotates, Zbb). Test: `RelTests/CtxScale/Arity`.
-- First real-ISA instance: `RelTests/ReplaceCtxThumb` (Thumb-2, `Armv7em.Lower.isa`). The
-  table is checked by `decide` and `Ctx.relSim` gives the `RelSim`. On Thumb the flags and the
-  scratch register must agree (the IT decision). The IT-skip path makes a destination agree only
-  if it agreed before; a known `itState = 0` would sharpen this.
+  Known left values (`Cert.kv`): register values the left program holds at a pc, e.g. the return
+  address in `ra`/`lr` at a region entry. Each row proves the values of its successors from its
+  own by a forward analysis of the lowered instruction (`kvList`: a write of a pc-relative constant
+  while the pc is known adds a value, every other write removes it; `run_kv`). `Ctx.Inv` carries
+  them (`Pt`: valid point and known values, for a running left state; a state stopped inside a
+  region, e.g. by an exit, needs neither).
+  Any step relation (`Ctx.relSimOn`): the `RelSim` holds for step relations that are the lowered
+  machine's at covered pcs (`hsL`, `hsR`), e.g. RV64's `Step`, whose `ecall` steps through the
+  system-call model, which the covered code does not contain. `Ctx.relSim` is the instance with
+  the lowered machine itself.
+- Real-ISA instances, all through the same check and theorem:
+  - Thumb-2 (`Armv7em.Lower.isa`), `RelTests/ReplaceCtxThumb`. On Thumb the flags and the scratch
+    register must agree (the IT decision). The IT-skip path makes a destination agree only if it
+    agreed before; a known `itState = 0` would sharpen this.
+  - AArch64 (`A64.Lower.isa`), `RelTests/ReplaceCtxA64`: the shared code as a `RelSim` by
+    `decide`; a `bl` to a region entry with the return address in `lr` (`kv`); negatives.
+    AArch64's view keeps the vector registers, FPSR and the environment in the ISA-local state,
+    which therefore agrees in full.
+  - RV64 (`RV64.Lower.isa`), `Rel/ReplaceCtxRV64` (below).
 - `Rel/ReplaceCtxSeg.lean` (large programs): the table as a search tree of segments (`STree`),
   each a separate constant with its rows (`ITree`, O(log n) lookup) and its own code maps. One
   `decide` per segment (`segOk`, `codeOk`); `rowsOk_of_segsB` assembles `RowsOk` from the
@@ -252,28 +267,34 @@ Implemented (shared `MOp` form, every ISA with an `IsaLowering`):
     - 66 min in all; standard axioms.
   - Not yet done: sharing the lookups inside one row (a third of the time).
 
-Interim RV64 form (until RV64 has an `IsaLowering`; §11):
-- `Rel/ReplaceCtxRV64.lean`: `ctxOk` over the archived RV64 congruence (`Rel/ReplaceAgreeRV64`),
-  and `regionSeg` (a region from its typed and rel Bools: `regionChecks`, `regionFits`).
-- `Rel/ReplaceCtxTypedRV64.lean`: the same table with a left invariant `J`.
-  - `ctxOkT` adds `ret` rows and allows `sp` writes; `relSimT`.
-  - `J` comes from the original's typed certificate: `Typed.Fn.PtInv` (Rel/TypedInv.lean; derived
-    from `Fn.runStep`, no change to Typed/Sound), a pending call of a region, or finished.
+RV64 (`Rel/ReplaceCtxRV64.lean`, on `RV64.Lower.isa`; the interim RV64-only congruence and
+table of the archived walker are deleted):
+- Machine: RV64's `Step c Perm.top` is the lowered machine at every pc that is not `ecall`
+  (`step_iff`), so `Ctx.relSimOn` applies to `Step`; `inDom D` is `Ctx.inX (dom D) live`.
+- Table (`CtxCert`): covered pcs, agreeing registers per pc, the known `ra` at region entries
+  (the shared `kv`), entries, domains. `ctxOk` = the shared `Ctx.ctxOk` and two RV64 facts of the
+  covered code (`codeOk`: no `ecall`; every `jalr` is a declared `ret`, `jalr x0, 0(ra)`).
+- `J` comes from the original's typed certificate: `Typed.Fn.PtInv` (Rel/TypedInv.lean; derived
+  from `Fn.runStep`, no change to Typed/Sound), a pending call of a region, or finished.
   - `mainOk` (Bool) checks `main`'s typed record, its return points (`keepsAt`: `ra` holds the
-    entry `ra`), and its callees (exactly the regions).
-  - `wholeRefine`: `TotalRefine` from these Bools, the original's totality from `Fn.check_sound`.
-  - Test: `RelTests/ReplaceMainCtx` (`examples/rel/replace_main_{l,r}.s`). Negatives:
-    `RelTests/ReplaceMainCtxNegative`.
-  - Unchanged callees (`sameFits`): typed, no calls, the same code on both sides; one run gives
-    the other (`sameRun`). Test: `RelTests/ReplaceCalleeCtx`.
-  - Stack zones (`Rel/ReplaceZoneRV64`: `AgreeZ`, agreement outside a zone `W`; `step_agreeZ` for
-    loads missing `W`). `mainOk A N`: every call of `main` at typed depth `A`; with `N > 0`,
-    every load of `main` from `sp` with a nonnegative offset at depth ≤ `A` (`loadsB`), no
-    unchanged callee, region certificates with entry and result zone `N` (`regionFitsZ`), the
-    regions' stacks inside `main`'s. The dead zone is `deadZ A N s0`, the `N` bytes below
-    `main`'s frame; the final states agree outside it. Test: `RelTests/ReplaceZoneCtx` (a
-    candidate spilling below the caller's `sp`). Negatives: a load of `main` into the zone,
-    a region certificate without the zone, an undeclared zone.
+    entry `ra`), and its callees (exactly the regions and the unchanged callees).
+  - `wholeRefine`: `TotalRefine` from these Bools, the original's totality from `Fn.check_sound`;
+    the results related by the shared `Ctx.Inv`.
+  - Test: `RelTests/ReplaceMainCtx` (`examples/rel/replace_main_{l,r}.s`), the L4 example
+    `RelTests/L4Main` on it. Negatives (shared rows and `mainOk`): `RelTests/ReplaceMainCtxNegative`.
+- Regions (`regionSegZ`): a replaced leaf function's typed and rel certificates
+  (`regionRefines_of_typedZ`); the region's `ObsFrom` gives the agreement after it; the `x0`
+  slot of the view is kept by every step (`step_regs0`, from the lowering: `exec_aux`).
+- Unchanged callees (`sameFits`): typed, no calls, the same code on both sides; from equal states
+  (every register agreeing, no zone: `eq_of_agree`) one run is the other's (`sameRun`). Test:
+  `RelTests/ReplaceCalleeCtx`.
+- Stack zones: `mainOk A N`: every call of `main` at typed depth `A`; with `N > 0`, every load of
+  `main` from `sp` with a nonnegative offset at depth ≤ `A` (`loadsB`, giving `hmiss` on the
+  lowered run's events), no unchanged callee, region certificates with entry and result zone `N`
+  (`regionFitsZ`), the regions' stacks inside `main`'s. The dead zone is `deadZ A N s0`, the `N`
+  bytes below `main`'s frame; the final states agree outside it. Test: `RelTests/ReplaceZoneCtx`
+  (a candidate spilling below the caller's `sp`). Negatives: a load of `main` into the zone, a
+  region certificate without the zone, an undeclared zone.
 
 Caller-saved registers:
 - They need not be ABI-preserved. The context checker proves the caller does not read them
@@ -291,8 +312,8 @@ Relational call contracts (`Core/RelCall.lean`; one call model, agreed with D in
 - `RelSim.ofCalls`: the one composition theorem. Every related running pair either takes its own
   segment or is at a callee entry with a met contract (`AtCall`); then the two programs are a
   `RelSim`.
-- The RV64 interim regions and unchanged callees (`Rel/ReplaceCtxTypedRV64`: `regionSegZ`,
-  `sameRun`) become instances once RV64 has a `CallTarget` step matching its `IsaLowering` (C).
+- The RV64 regions and unchanged callees (`Rel/ReplaceCtxRV64`: `regionSegZ`, `sameRun`) become
+  instances once RV64 has a `CallTarget` step matching its `IsaLowering` (C).
 
 ## 6. Safety
 
@@ -416,7 +437,7 @@ Not required for the first L3, since person terminates.
 
 **Reused as ideas:**
 - `Agree`/`AgreeZ` → the concrete relation of §5;
-- `exec_agree` → the interim RV64 congruence;
+- `exec_agree` → the interim RV64 congruence (since replaced by the shared `MOp` congruence, `run_congr`);
 - `CtxOk`, `RowsOkL`, `rowsOk_of_left` → the one-time table certificate, with the chunked
   kernel `decide` of `WalkChunks`;
 - `ans_eq`, `step_stepE` → §7;
