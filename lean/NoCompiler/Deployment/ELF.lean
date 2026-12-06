@@ -10,18 +10,28 @@ structure PageRules where
 
 def linux4K : PageRules := ⟨4096, 2^47⟩
 
-def readBytesLE (bytes : ByteArray) (offset : Nat) : Nat → Nat
+/-- Little-endian range reads through a byte accessor, for example a file tree. -/
+def readBytesLEFrom (get : Nat → Option UInt8) (offset : Nat) : Nat → Nat
   | 0 => 0
-  | n + 1 => (bytes.data[offset]?.getD 0).toNat + 256 * readBytesLE bytes (offset + 1) n
+  | n+1 => ((get offset).getD 0).toNat + 256 * readBytesLEFrom get (offset+1) n
 
-theorem readBytesLE_congr {a b : ByteArray} {off count : Nat}
-    (agree : ∀ i, off ≤ i → i < off+count → a.data[i]? = b.data[i]?) :
-    readBytesLE a off count = readBytesLE b off count := by
+def readBytesLE (bytes : ByteArray) : Nat → Nat → Nat :=
+  readBytesLEFrom (fun i => bytes.data[i]?)
+
+theorem readBytesLE_eq_of_get {bytes : ByteArray} {get : Nat → Option UInt8} {off count : Nat}
+    (agree : ∀ i, off ≤ i → i < off+count → bytes.data[i]? = get i) :
+    readBytesLE bytes off count = readBytesLEFrom get off count := by
+  unfold readBytesLE
   induction count generalizing off with
   | zero => rfl
   | succ count ih =>
-    simp only [readBytesLE, agree off (Nat.le_refl _) (by omega),
+    simp only [readBytesLEFrom, agree off (Nat.le_refl _) (by omega),
       ih (off := off + 1) (fun i lo hi => agree i (by omega) (by omega))]
+
+theorem readBytesLE_congr {a b : ByteArray} {off count : Nat}
+    (agree : ∀ i, off ≤ i → i < off+count → a.data[i]? = b.data[i]?) :
+    readBytesLE a off count = readBytesLE b off count :=
+  readBytesLE_eq_of_get agree
 
 structure Segment where
   address : Nat
