@@ -1,5 +1,5 @@
 import NoCompiler.Rel.Composition.RegionSlice
-import NoCompiler.Rel.Spec
+import NoCompiler.Rel.Spec.Equiv
 import NoCompiler.ISA.AArch64.Rel.Spec
 
 /-!

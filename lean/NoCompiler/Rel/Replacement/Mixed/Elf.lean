@@ -1,5 +1,5 @@
 import Lean
-import NoCompiler.Replacement.Mixed
+import NoCompiler.Rel.Replacement.Mixed
 import NoCompiler.Deployment.Coupled
 import NoCompiler.Deployment.InPlace
 

@@ -1,4 +1,4 @@
-import NoCompiler.Replacement.Mixed.DeadX
+import NoCompiler.Rel.Replacement.Mixed.DeadX
 
 /-!
 # Dead stack after the replaced region

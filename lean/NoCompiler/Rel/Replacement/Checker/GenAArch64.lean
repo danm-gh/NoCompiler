@@ -1,4 +1,4 @@
-import NoCompiler.Replacement.Checker.Gen
+import NoCompiler.Rel.Replacement.Checker.Gen
 import NoCompiler.ISA.AArch64.Rel.Main
 import NoCompiler.ISA.AArch64.Typed.Sem
 

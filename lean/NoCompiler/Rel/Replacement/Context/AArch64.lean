@@ -1,7 +1,7 @@
 import NoCompiler.ISA.AArch64.Lower
-import NoCompiler.Replacement.Checker.GenAArch64
-import NoCompiler.Replacement.Context
-import NoCompiler.Replacement.Composition.Safe
+import NoCompiler.Rel.Replacement.Checker.GenAArch64
+import NoCompiler.Rel.Replacement.Context
+import NoCompiler.Rel.Replacement.Composition.Safe
 
 namespace NoCompiler.Rel.ReplaceCtxA64
 open NoCompiler Shared Core NoCompiler.Rel.Replace

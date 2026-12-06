@@ -1,5 +1,5 @@
-import NoCompiler.Replacement.Mixed.Sys
-import NoCompiler.Replacement.Mixed.Miss
+import NoCompiler.Rel.Replacement.Mixed.Sys
+import NoCompiler.Rel.Replacement.Mixed.Miss
 
 /-!
 Generic pieces for generated L4 instances (`nocompiler-rel l4`, docs/rel/replacement.md §17).

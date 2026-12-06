@@ -1,5 +1,5 @@
 import NoCompiler.Core.RelComposition
-import NoCompiler.Replacement.Composition.Congr
+import NoCompiler.Rel.Replacement.Composition.Congr
 
 /-!
 The context checker for whole-program replacement (docs/rel/replacement.md §5): a Bool check of a

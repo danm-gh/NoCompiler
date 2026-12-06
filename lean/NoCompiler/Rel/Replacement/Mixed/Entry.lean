@@ -1,4 +1,4 @@
-import NoCompiler.Replacement.Mixed.Cfi
+import NoCompiler.Rel.Replacement.Mixed.Cfi
 
 /-!
 Discharging **H-entry** of the table-free mixed replacement (docs/rel/replacement.md §13, §16) by

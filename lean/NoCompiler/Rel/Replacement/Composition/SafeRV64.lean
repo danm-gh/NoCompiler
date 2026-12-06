@@ -1,5 +1,5 @@
-import NoCompiler.Replacement.Composition.Safe
-import NoCompiler.Replacement.Context.RV64
+import NoCompiler.Rel.Replacement.Composition.Safe
+import NoCompiler.Rel.Replacement.Context.RV64
 import NoCompiler.Typed.Checker.Soundness.Prog
 
 /-!

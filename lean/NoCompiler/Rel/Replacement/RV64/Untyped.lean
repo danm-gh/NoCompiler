@@ -1,4 +1,4 @@
-import NoCompiler.Replacement.Composition.CongrRV64
+import NoCompiler.Rel.Replacement.Composition.CongrRV64
 
 /-!
 Whole-program replacement on RV64 with **untyped shared code** (docs/rel/replacement.md §5): the

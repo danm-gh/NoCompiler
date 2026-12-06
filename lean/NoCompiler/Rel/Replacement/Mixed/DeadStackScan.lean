@@ -1,4 +1,4 @@
-import NoCompiler.Replacement.Mixed.DeadStack
+import NoCompiler.Rel.Replacement.Mixed.DeadStack
 
 /-!
 # Dead stack after the region: the scan

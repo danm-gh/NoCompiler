@@ -1,4 +1,4 @@
-import NoCompiler.Replacement.RV64.Untyped
+import NoCompiler.Rel.Replacement.RV64.Untyped
 import NoCompiler.Deployment.InPlace
 
 /-!

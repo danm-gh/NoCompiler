@@ -1,4 +1,4 @@
-import NoCompiler.Replacement.Context
+import NoCompiler.Rel.Replacement.Context
 
 /-!
 Safety beside equivalence, with shared definitions (P1-E 1; v4/review-priorities.md decision 4;

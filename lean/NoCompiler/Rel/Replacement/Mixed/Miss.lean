@@ -1,4 +1,4 @@
-import NoCompiler.Replacement.Mixed
+import NoCompiler.Rel.Replacement.Mixed
 
 /-!
 H-miss of the table-free mixed replacement (docs/rel/replacement.md §15) split by the load's base

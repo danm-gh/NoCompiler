@@ -1,4 +1,4 @@
-import NoCompiler.Replacement.Checker.Gen
+import NoCompiler.Rel.Replacement.Checker.Gen
 
 /-! Represent related concrete entry states in the shared Gen checker. -/
 namespace NoCompiler.Generic.Rel
