@@ -3,6 +3,7 @@ import NoCompiler.A64.Lower.VectorFlow
 import NoCompiler.A64.Lower.BranchFlow
 import NoCompiler.A64.Lower.IndirectFlow
 import NoCompiler.A64.Lower.AccessFlow
+import NoCompiler.A64.Lower.HandoffFlow
 import NoCompiler.A64.Lower.Extension
 import NoCompiler.Typed.Check
 
@@ -1391,6 +1392,7 @@ def controlOk (k : Nat) : Arm64.Instr → Bool
   | .bCond c off =>
     (f.target k off).any fun j =>
       Lower.checkBranch (.bCond c off) (Lower.condition c) (f.pcOf k) (f.pcOf j) (f.pcOf (k + 1))
+  | .system false imm => Lower.checkHandoff (.system false imm) (f.pcOf k)
   | _ => true
 
 /-- Recheck the type transition of a PC-relative value through the shared transfer. -/

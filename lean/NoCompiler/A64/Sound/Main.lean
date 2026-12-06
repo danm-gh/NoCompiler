@@ -202,8 +202,8 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
       · exact hdef _ hi' hi0
     · -- a system call
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hi0
-      obtain ⟨rfl, hi0⟩ := hi0
-      obtain ⟨hex, hall⟩ := svc_sound C h hpc hi' hi0
+      obtain ⟨rfl, hsvc⟩ := hi0
+      obtain ⟨hex, hall⟩ := svc_sound C h hpc hi' hsvc
       refine Core.Reach.one hd hex (fun s' hs' => ?_)
       rcases hall s' hs' with ⟨hx, hm2⟩ | ⟨S', ι2, hedge, hpc2, h2, hlow⟩
       · exact .inl ⟨hx.not_inD, .inr hx, hm2.frame, hm2.mono.1, hm2.mono.2⟩
@@ -348,8 +348,8 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
       · exact hdef _ hi' hi0
     · -- a system call
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hi0
-      obtain ⟨rfl, hi0⟩ := hi0
-      obtain ⟨hex, hall⟩ := svc_sound C h hpc hi' hi0
+      obtain ⟨rfl, hsvc⟩ := hi0
+      obtain ⟨hex, hall⟩ := svc_sound C h hpc hi' hsvc
       refine ⟨hd, hex, fun s' hs' => ?_⟩
       rcases hall s' hs' with ⟨hx, hm2⟩ | ⟨S', ι2, hedge, hpc2, h2, -⟩
       · exact Core.ReachP.of_done (.inl ⟨hx.not_inD, .inr hx, hm2.frame, hm2.mono.1, hm2.mono.2⟩)
