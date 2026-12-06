@@ -282,7 +282,37 @@ Caller-saved registers:
 - Region preconditions are not determined by the ABI: stack arguments, globals, TLS, FP mode,
   footprint and struct returns are part of `Rin`.
 
-## 6. Safety (later milestone)
+Relational call contracts (`Core/RelCall.lean`; one call model, agreed with D in coord.md 04:54):
+- `RelContract T`: a `CallContract` shape per side (`Core.CallProof`; `Holds` from the ISA's ABI
+  facts, M7), `Rin` on the entries, `Rout` on entries and exits.
+- `RelContract.Refines`: `RegionRefines` of the two callees under their delegated permissions.
+- `RelContract.seg`: inside the callers (permissions ≥ loans), every finished left run through
+  the callee is matched with `Rout`, given the left callee's totality.
+- `RelSim.ofCalls`: the one composition theorem. Every related running pair either takes its own
+  segment or is at a callee entry with a met contract (`AtCall`); then the two programs are a
+  `RelSim`.
+- The RV64 interim regions and unchanged callees (`Rel/ReplaceCtxTypedRV64`: `regionSegZ`,
+  `sameRun`) become instances once RV64 has a `CallTarget` step matching its `IsaLowering` (C).
+
+## 6. Safety
+
+Implemented (`Rel/ReplaceSafe.lean`, generic over `IsaLowering`; P1-E 1):
+- `stepU code`: the unrestricted machine (the ISA's `exec`, no permission). Final statements
+  are about it.
+- `MemSafe code P inD s0`: every instruction that completes or hands off at a state reached by
+  `stepU` is allowed (`InstrOk`).
+- `MemSafeEv`: the same on the shared events, including events before a fault;
+  `memSafe_of_ev` (through `lower_access`).
+- `FaultFree code inD s0`: every reached state in the domain has an instruction that completes
+  or hands off. An illegal access followed by a fault is excluded here.
+- `run_of_safe`, `exec_U_of_P`/`exec_P_of_U`: from a memory-safe state the two machines have
+  the same runs and totality. `totalRefine_of_safe`: `TotalRefine` of the permission-checked
+  machines plus `MemSafe` of both sides gives `TotalRefine` of the unrestricted machines.
+- `faultFree_of_exec`: a total candidate is fault free.
+- `Replaces`: the joint L3 statement (unrestricted `TotalRefine`, candidate `MemSafe` and
+  `FaultFree`).
+
+Design notes (unchanged):
 
 `MemSafe` and `FaultFree` are defined only after the correspondence with the existing
 semantics is checked:
