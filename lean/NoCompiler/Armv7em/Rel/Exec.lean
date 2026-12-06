@@ -274,11 +274,7 @@ def stepExec (ld : LdOp → Tm → Tm → Tm) (p : Word) (inIT : Bool)
       let σ1 := wr32Raw σ rd v
       let σ2 := if effFlags sf sup then nzcFlags32 σ1 v (shiftCarryT amt) else σ1
       finish σ2
-  | .adr rd imm _ =>
-    if rd == Reg4.pc then .dead
-    else
-      let res := alignDown4 (p.truncate 32 + 4#32) + BitVec.ofInt 32 imm
-      finish (wr32Raw σ rd (lit32 res))
+  | .adr rd _ _ => if rd == Reg4.pc then .dead else .stuck
   | .addImm rd rn imm sf sup _ =>
     if rd == Reg4.pc then .dead
     else
@@ -327,21 +323,6 @@ def stepExec (ld : LdOp → Tm → Tm → Tm) (p : Word) (inIT : Bool)
       let σ1 := wr32 σ rd (nf (.rop .sub a b))
       let σ2 := if sf then subFlags32 σ1 a b else σ1
       finish σ2
-  | .cmpImm rn imm _ =>
-    finish (subFlags32 σ (rd32 p σ rn) (lit32 imm))
-  | .cmnImm rn imm =>
-    finish (addFlags32 σ (rd32 p σ rn) (lit32 imm))
-  | .cmpReg rn rm sh amt _ =>
-    finish (subFlags32 σ (rd32 p σ rn) (shiftValT (rd32 p σ rm) sh amt))
-  | .cmnReg rn rm sh amt _ =>
-    finish (addFlags32 σ (rd32 p σ rn) (shiftValT (rd32 p σ rm) sh amt))
-  | .tstImm rn imm c? =>
-    let res := zx32T (nf (.rop .and (rd32 p σ rn) (lit32 imm)))
-    finish (nzcFlags32 σ res (c?.map Tm.blit))
-  | .tstReg rn rm sh amt _ =>
-    let sv := shiftValT (rd32 p σ rm) sh amt
-    let res := zx32T (nf (.rop .and (rd32 p σ rn) sv))
-    finish (nzcFlags32 σ res (shiftCarryT amt))
   | .logImm op rd rn imm sf c? =>
     if rd == Reg4.pc then .dead
     else
@@ -492,9 +473,7 @@ def stepExec (ld : LdOp → Tm → Tm → Tm) (p : Word) (inIT : Bool)
       (setIT { σ with pc := some nextPc } nextIT)
   | .bx rm => bxRes σ nextIT (rd32 p σ rm)
   | .it firstCond mask =>
-    if firstCond == 0xF#4 || mask == 0#4 then .dead
-    else .next (setIT { σ with pc := some nextPc } (firstCond ++ mask))
-  | .nop _ => finish σ
+    if firstCond == 0xF#4 || mask == 0#4 then .dead else .stuck
   | .fpUnsupported _ | .sysUnsupported _ _ => .dead
   | _ => .stuck
 

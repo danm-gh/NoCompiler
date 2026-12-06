@@ -98,12 +98,6 @@ private theorem rep_mul32_trunc {ρ : Env} {a b : Tm} {x y : Word32}
   rw [nf_W, Tm.W_rop, ha, hb]
   exact mul_zeroExtend_trunc x y
 
-private theorem rep_and32_trunc {ρ : Env} {a b : Tm} {x y : Word32}
-    (ha : a.W ρ = x.zeroExtend 64) (hb : b.W ρ = y.zeroExtend 64) :
-    ((nf (.rop .and a b)).W ρ).truncate 32 = x &&& y := by
-  rw [nf_W, Tm.W_rop, ha, hb]
-  exact and_zeroExtend_trunc x y
-
 private theorem rep_add4_W {ρ : Env} {ea : Tm} {a : Addr32} (hea : ea.W ρ = a.zeroExtend 64) :
     (zx32T (nf (.rop .add ea (.lit 4#64)))).W ρ = (a + 4#32).zeroExtend 64 := by
   rw [zx32T_W, nf_W, Tm.W_rop, hea, Tm.W_lit]
@@ -281,13 +275,7 @@ theorem stepExec_sound {prof : Profile} {ld : LdOp → Tm → Tm → Tm} {ρ : E
     dsimp only [stepExec]
     by_cases hrd : (rd == Reg4.pc) = true
     · simp [hrd] at hex
-    · simp only [hrd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
-      subst hex
-      have h1 : Rep prof ρ
-          (wr32Raw σ rd (lit32 (alignDown4 (p.truncate 32 + 4#32) + BitVec.ofInt 32 imm)))
-          (s.setReg rd (alignDown4 (s.pc + 4#32) + BitVec.ofInt 32 imm)) := by
-        rw [hpc32]; exact rep_wr32Raw hrep rd rfl
-      exact rep_finish h1 (setReg_itState s rd _) hnextPc
+    · simpa [hrd, Cov, Rel.Gen.Covers]
   | addImm rd rn imm sf sup width =>
     dsimp only [stepExec]
     by_cases hrd : (rd == Reg4.pc) = true
@@ -392,46 +380,6 @@ theorem stepExec_sound {prof : Profile} {ld : LdOp → Tm → Tm → Tm} {ρ : E
         exact rep_finish h2 (setReg_itState s rd _) hnextPc
       · simp only [hsf, Bool.false_eq_true, ↓reduceIte]
         exact rep_finish h1 (setReg_itState s rd _) hnextPc
-  | cmpImm rn imm width =>
-    simp only [Option.some.injEq] at hex; subst hex
-    dsimp only [stepExec]
-    have h1 := rep_subFlags32 hrep (by rw [rd32_W hrep hp rn, truncate_zeroExtend_eq]) (lit32_trunc ρ imm)
-    exact rep_finish h1 rfl hnextPc
-  | cmnImm rn imm =>
-    simp only [Option.some.injEq] at hex; subst hex
-    dsimp only [stepExec]
-    have h1 := rep_addFlags32 hrep (by rw [rd32_W hrep hp rn, truncate_zeroExtend_eq]) (lit32_trunc ρ imm)
-    exact rep_finish h1 rfl hnextPc
-  | cmpReg rn rm sh amt width =>
-    simp only [Option.some.injEq] at hex; subst hex
-    dsimp only [stepExec]
-    have hsv := shiftValT_W ρ (rd32_W hrep hp rm) sh amt s.flagC
-    have h1 := rep_subFlags32 hrep (by rw [rd32_W hrep hp rn, truncate_zeroExtend_eq])
-      (by rw [hsv, truncate_zeroExtend_eq])
-    exact rep_finish h1 rfl hnextPc
-  | cmnReg rn rm sh amt width =>
-    simp only [Option.some.injEq] at hex; subst hex
-    dsimp only [stepExec]
-    have hsv := shiftValT_W ρ (rd32_W hrep hp rm) sh amt s.flagC
-    have h1 := rep_addFlags32 hrep (by rw [rd32_W hrep hp rn, truncate_zeroExtend_eq])
-      (by rw [hsv, truncate_zeroExtend_eq])
-    exact rep_finish h1 rfl hnextPc
-  | tstImm rn imm c? =>
-    simp only [Option.some.injEq] at hex; subst hex
-    dsimp only [stepExec]
-    have hr : ((zx32T (nf (.rop .and (rd32 p σ rn) (lit32 imm)))).W ρ).truncate 32 = s.reg rn &&& imm := by
-      rw [zx32T_W, rep_and32_trunc (rd32_W hrep hp rn) rfl, truncate_zeroExtend_eq]
-    have h1 := rep_nzcFlags32 hrep hr (optCarry_ok c? s.flagC)
-    exact rep_finish h1 rfl hnextPc
-  | tstReg rn rm sh amt width =>
-    simp only [Option.some.injEq] at hex; subst hex
-    dsimp only [stepExec]
-    have hsv := shiftValT_W ρ (rd32_W hrep hp rm) sh amt s.flagC
-    have hr : ((zx32T (nf (.rop .and (rd32 p σ rn) (shiftValT (rd32 p σ rm) sh amt)))).W ρ).truncate 32 =
-        s.reg rn &&& (shiftC (s.reg rm) sh amt s.flagC).1 := by
-      rw [zx32T_W, rep_and32_trunc (rd32_W hrep hp rn) hsv, truncate_zeroExtend_eq]
-    have h1 := rep_nzcFlags32 hrep hr (shiftCarryT_ok (s.reg rm) sh amt s.flagC)
-    exact rep_finish h1 rfl hnextPc
   | logImm op rd rn imm sf c? =>
     dsimp only [stepExec]
     by_cases hrd : (rd == Reg4.pc) = true
@@ -951,15 +899,8 @@ theorem stepExec_sound {prof : Profile} {ld : LdOp → Tm → Tm → Tm} {ρ : E
   | it firstCond mask =>
     dsimp only [stepExec]
     by_cases hbad : (firstCond == 0xF#4 || mask == 0#4) = true
-    · simp only [hbad, ↓reduceIte] at hex; cases hex
-    · simp only [hbad, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
-      subst hex
-      rw [← hnextPc]
-      exact rep_setPc_setIT hrep (p' := s.pc + BitVec.ofNat 32 _) (it' := firstCond ++ mask)
-  | nop width =>
-    simp only [Option.some.injEq] at hex; subst hex
-    dsimp only [stepExec]
-    exact rep_finish hrep rfl hnextPc
+    · simp [hbad] at hex
+    · simpa [hbad, Cov, Rel.Gen.Covers]
   | fpUnsupported _ => simp at hex
   | sysUnsupported _ _ => simp at hex
   | _ => exact trivial
