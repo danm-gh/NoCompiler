@@ -522,6 +522,9 @@ handled when an acceptance test needs it, not by a rule for one shape.
 
 Measure: F3 arithmetic classes on the kernel stage (`udiv7`, `sdiv4`, `mulh`, `addw`, `madd32`,
 `satadd` × 2 ISAs). Acceptance: person requant (`rq_{orig,cand}.s`, A's scratch) with `--kernel`.
+Status (2026-12-06): with `iteSimp` the 63-way split on `s` is gone, and the run rejects in 174 s
+(it used to take more than 30 min). Still undecided: the saturation corner (`x = m = INT_MIN`: the
+product of two values the path fixes) and the `s ≤ 0` paths (`sra` by the variable `1 − s`).
 `udiv7` needs `mulhu` facts (the high half of a 128-bit product); that is the next atom, with the
 same shape of fact as `mul`.
 
