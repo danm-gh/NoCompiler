@@ -293,9 +293,12 @@ def run_pair(pair, group, index, args):
         return row | {"result": "manifest alias contract", "detail": detail}
 
     name = f"C1Batch{index:03}"
-    command_line = ["nc-lean", "-t", str(args.timeout + 30), "--", str(args.rel), "l4",
+    # `l4 --build` builds the modules and runs the trusted proof audit (axioms in kernel mode,
+    # the generated statement, the input hashes): `verified` is the only success.
+    command_line = ["nc-lean", "-t", str(2 * args.timeout + 60), "--", str(args.rel), "l4",
                     f"{image}:{lf}", f"{candidate}:{rf}", "--name", name, "--lean",
-                    str(args.lean), "--keep", str(directory), "--infer", args.infer, "--overwrite"]
+                    str(args.lean), "--keep", str(directory), "--infer", args.infer, "--overwrite",
+                    "--build"]
     certificate = args.certs / f"{pair['id']}.rel"
     if certificate.is_file():
         command_line += ["--cert", str(certificate)]
@@ -308,28 +311,23 @@ def run_pair(pair, group, index, args):
     log_path.write_text(log)
     if result.returncode == 0:
         proof = json.loads(result.stdout)
-        build = command(["nc-lean", "-t", str(args.timeout), "--", "lake", "build",
-                         proof["modules"]], cwd=args.lean)
-        (directory / "build.log").write_text(build.stdout + build.stderr)
-        if build.returncode == 0:
-            report = re.search(
-                r"'" + re.escape(proof["theorem"]) + r"' depends on axioms: \[([^\]]*)\]",
-                build.stdout + build.stderr,
-            )
-            allowed = {"propext", "Classical.choice", "Quot.sound"}
-            if report and set(report[1].replace(",", " ").split()) <= allowed:
-                return row | {"result": "proved", "detail": proof["theorem"]}
-            return row | {"result": "axiom audit", "detail": report[0] if report else
-                          "missing axiom report for the generated theorem"}
-        lines = (build.stdout + build.stderr).splitlines()
+        if proof.get("verified") is True:
+            return row | {"result": "proved", "detail": proof["theorem"]}
+        return row | {"result": "axiom audit", "detail": "built without an accepted proof audit"}
+    build_log = directory / "build.log"
+    if "proof audit failed" in result.stderr:
+        detail = next(line for line in result.stderr.splitlines() if "proof audit failed" in line)
+        return row | {"result": "axiom audit", "detail": detail.removeprefix("nocompiler-rel l4: ")}
+    if "lake build" in result.stderr and build_log.exists():
+        lines = build_log.read_text().splitlines()
         failures = [line for line in lines
                     if line.startswith("error:") and "build failed" not in line]
         for statement, reason in (("freePre fnL.sig = true", "Lean entry precondition"),
                                   ("noFpR fnR = true", "Lean footprint restriction")):
             if any(line.strip() == statement for line in lines):
                 return row | {"result": reason, "detail": statement}
-        return row | {"result": "Lean build" if build.returncode == 1 else "resource limit",
-                      "detail": (failures or [f"lake exited {build.returncode}"])[0]}
+        return row | {"result": "Lean build",
+                      "detail": (failures or ["lake build failed"])[0]}
     if result.returncode in (124, 137, 143):
         return row | {"result": "resource limit", "detail": f"runner exited {result.returncode}"}
     details = [line.removeprefix("nocompiler-rel l4: ") for line in result.stderr.splitlines()

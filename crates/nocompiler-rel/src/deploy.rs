@@ -626,11 +626,58 @@ fn insert(module: &str, section: &str, thumb: bool) -> Option<String> {
     Some(format!("{imports}{head}{section}{}", &module[at..]))
 }
 
+/// The axioms `#print axioms RelCheck.THEOREM` reported, from exactly one report (none or
+/// several: `None`, which the callers treat as not established).
 fn axioms(out: &str, theorem: &str) -> Option<Vec<String>> {
     let tag = format!("'RelCheck.{theorem}' depends on axioms:");
-    let line = out.lines().find(|l| l.contains(&tag))?;
-    let list = line.split('[').nth(1)?.split(']').next()?;
-    Some(list.split(',').map(|a| a.trim().to_string()).collect())
+    let none = format!("'RelCheck.{theorem}' does not depend on any axioms");
+    let mut lines = out
+        .lines()
+        .filter(|l| l.contains(&tag) || l.contains(&none));
+    let line = lines.next()?;
+    if lines.next().is_some() {
+        return None;
+    }
+    if line.contains(&none) {
+        return Some(vec![]);
+    }
+    let list = line
+        .split_once(&tag)?
+        .1
+        .split('[')
+        .nth(1)?
+        .split(']')
+        .next()?;
+    Some(
+        list.split(',')
+            .map(|a| a.trim().to_string())
+            .filter(|a| !a.is_empty())
+            .collect(),
+    )
+}
+
+/// Kernel-mode evidence: a report, and only the standard axioms.
+fn kernel_axioms(axs: Option<&Vec<String>>) -> bool {
+    axs.is_some_and(|a| nocompiler_typed::prove::AxiomPolicy::Kernel.accepts(a))
+}
+
+/// A user-supplied certificate module may not change how the checking file elaborates (no
+/// syntax, macro, elaborator, instance, alias or initializer: `nocompiler_typed::audit`).
+fn lint_certificate(module: &str, trusted: &[&str]) -> Result<(), String> {
+    let spec = nocompiler_typed::audit::AuditSpec {
+        imports: vec![module.to_owned()],
+        trusted: trusted.iter().map(|m| (*m).to_owned()).collect(),
+        untrusted: vec![module.to_owned()],
+        theorem: None,
+    };
+    nocompiler_typed::audit::run_audit(
+        &prove::lean_dir(),
+        &spec,
+        nocompiler_typed::prove::AxiomPolicy::Kernel,
+    )
+    .verdict
+    .map(|_| ())
+    .map_err(|e| format!("proof audit failed: {e}"))
 }
 
 /// Check the certified Cortex-M firmware pair against the supplied raw ELF files.
@@ -703,6 +750,18 @@ pub(crate) fn verify_thumb_l4(
         return fail(result, "tool-error", err.to_string(), 6);
     }
     result.insert("module".into(), json!(proof));
+    if let Some(module) = module
+        && let Err(e) = lint_certificate(
+            module,
+            &[
+                "NoCompiler.Deployment.L2",
+                "NoCompiler.Deployment.ThumbReplacement",
+            ],
+        )
+    {
+        result.insert("reason".into(), json!("audit-failed"));
+        return fail(result, "not-established", e, 1);
+    }
     let run = lean_runtime::run(
         &prove::lean_dir(),
         &proof,
@@ -730,6 +789,10 @@ pub(crate) fn verify_thumb_l4(
         );
     };
     result.insert("axioms".into(), json!(used));
+    if !kernel_axioms(Some(&used)) {
+        result.insert("reason".into(), json!("audit-failed"));
+        return fail(result, "not-established", "nonstandard axioms".into(), 1);
+    }
     for (path, bytes) in [(left, &left_bytes), (right, &right_bytes)] {
         if !fs::read(path).is_ok_and(|current| &current == bytes) {
             return fail(
@@ -951,11 +1014,10 @@ pub fn verify(
             1,
         );
     }
-    let axs = axioms(&run.out, "deployed_equiv").unwrap_or_default();
-    let standard = ["propext", "Classical.choice", "Quot.sound"];
-    let bad =
-        |axs: &Vec<String>| axs.is_empty() || axs.iter().any(|a| !standard.contains(&a.as_str()));
-    if bad(&axs) || (region.is_some() && bad(&axioms(&run.out, "in_place").unwrap_or_default())) {
+    let axs = axioms(&run.out, "deployed_equiv");
+    if !kernel_axioms(axs.as_ref())
+        || (region.is_some() && !kernel_axioms(axioms(&run.out, "in_place").as_ref()))
+    {
         res.insert("axioms".into(), json!(axs));
         return fail(
             res,
@@ -980,7 +1042,7 @@ pub fn verify(
     }
     res.insert("status".into(), json!("verified-l2"));
     res.insert("theorem".into(), json!("RelCheck.deployed_equiv"));
-    res.insert("axioms".into(), json!(axs));
+    res.insert("axioms".into(), json!(axs.unwrap_or_default()));
     res.insert(
         "target".into(),
         json!(if l.machine == EM_AARCH64 {
@@ -1125,6 +1187,16 @@ end RelCheck
         return fail(result, "tool-error", err.to_string(), 6);
     }
     result.insert("module".into(), json!(proof));
+    if let Err(e) = lint_certificate(
+        module,
+        &[
+            "NoCompiler.Deployment.L2",
+            "NoCompiler.Deployment.LinuxReplacementA64",
+        ],
+    ) {
+        result.insert("reason".into(), json!("audit-failed"));
+        return fail(result, "not-established", e, 1);
+    }
     let run = lean_runtime::run(
         &prove::lean_dir(),
         &proof,
@@ -1159,11 +1231,7 @@ end RelCheck
             1,
         );
     };
-    if used
-        .iter()
-        .chain(&hardware_used)
-        .any(|a| !["propext", "Classical.choice", "Quot.sound"].contains(&a.as_str()))
-    {
+    if !kernel_axioms(Some(&used)) || !kernel_axioms(Some(&hardware_used)) {
         return fail(result, "not-established", "nonstandard axioms".into(), 1);
     }
     for (path, expected) in [(left, &left_bytes), (right, &right_bytes)] {
@@ -1231,6 +1299,20 @@ mod tests {
             vec!["propext", "Classical.choice", "Quot.sound"]
         );
         assert!(axioms("nothing", "deployed_equiv").is_none());
+        assert!(kernel_axioms(axioms(out, "deployed_equiv").as_ref()));
+        // missing report: not established
+        assert!(!kernel_axioms(None));
+        // two reports (one could be printed by an imported module): fail closed
+        assert!(axioms(&format!("{out}\n{out}"), "deployed_equiv").is_none());
+        // sorry, a custom axiom, a native axiom: rejected in kernel mode
+        for bad in ["sorryAx", "Cert.myAxiom", "Lean.ofReduceBool"] {
+            let o = format!("'RelCheck.deployed_l4' depends on axioms: [propext, {bad}]");
+            assert!(!kernel_axioms(axioms(&o, "deployed_l4").as_ref()), "{bad}");
+        }
+        let none = "'RelCheck.deployed_l4' does not depend on any axioms";
+        assert_eq!(axioms(none, "deployed_l4"), Some(vec![]));
+        // another theorem's report does not count
+        assert!(axioms(out, "deployed_l4").is_none());
     }
 
     #[test]
