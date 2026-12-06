@@ -153,6 +153,24 @@ pub fn formula(f: &SFormula, scope: &Scope) -> Result<Formula, String> {
     })
 }
 
+/// Resolve a point annotation in its program scope.
+pub(crate) fn point_constraints(
+    annotation: &crate::syntax::SInv,
+    scope: &Scope,
+) -> Result<(Vec<Formula>, Option<Lin>), String> {
+    let facts = annotation
+        .wher
+        .iter()
+        .map(|f| formula(f, scope))
+        .collect::<Result<_, _>>()?;
+    let measure = annotation
+        .decreases
+        .as_ref()
+        .map(|e| lin(e, scope))
+        .transpose()?;
+    Ok((facts, measure))
+}
+
 pub fn range_fact(k: RangeKind, e: &Lin) -> Formula {
     let (lo, hi) = match k {
         RangeKind::U64 => (0, TWO64),

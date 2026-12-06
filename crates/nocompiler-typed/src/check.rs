@@ -981,28 +981,16 @@ impl<'a> FnCheck<'a> {
             )
         })?;
         self.back.extend(layout.back);
-        let ivs: Vec<_> = layout
-            .bodies
-            .iter()
-            .map(|(h, b)| (*h, *b.last().unwrap()))
-            .collect();
-        for (i, a) in ivs.iter().enumerate() {
-            for b in &ivs[i + 1..] {
-                let disjoint = a.1 < b.0 || b.1 < a.0;
-                let nested = (a.0 <= b.0 && b.1 <= a.1) || (b.0 <= a.0 && a.1 <= b.1);
-                if !disjoint && !nested {
-                    self.line = self.f.instrs[b.0].line;
-                    return self.err(Rule::Cfg, "loops overlap without nesting (S2)");
-                }
-            }
+        let spans = crate::cfg::loop_spans(&layout.bodies, |i| i);
+        if let Some(head) = crate::cfg::crossing_loop(&spans) {
+            self.line = self.f.instrs[head].line;
+            return self.err(Rule::Cfg, "loops overlap without nesting (S2)");
         }
         for (ix, next) in layout.successors.iter().enumerate() {
             for &t in next {
-                for (h, e) in &ivs {
-                    if t > *h && t <= *e && (ix < *h || ix > *e) {
-                        self.line = self.f.instrs[ix].line;
-                        return self.err(Rule::Cfg, "jump into the middle of a loop (S2)");
-                    }
+                if spans.iter().any(|span| span.enters_middle(ix, t)) {
+                    self.line = self.f.instrs[ix].line;
+                    return self.err(Rule::Cfg, "jump into the middle of a loop (S2)");
                 }
             }
         }
@@ -1035,14 +1023,8 @@ impl<'a> FnCheck<'a> {
         self.back.extend(layout.back);
         let (tau, succ, bodies) = (layout.order, layout.successors, layout.bodies);
         // check the τ conditions themselves (what the Lean checker will check)
-        let mut pos = vec![usize::MAX; n];
-        for (i, u) in tau.iter().enumerate() {
-            pos[*u] = i;
-        }
-        let ivs: Vec<(usize, usize, usize)> = bodies
-            .iter()
-            .map(|(h, b)| (*h, pos[*h], b.iter().map(|x| pos[*x]).max().unwrap()))
-            .collect();
+        let pos = crate::cfg::order_positions(&tau, n);
+        let spans = crate::cfg::loop_spans(&bodies, |i| pos[i]);
         for &u in &tau {
             for &t in &succ[u] {
                 let ok = if self.back.contains(&(u, t)) {
@@ -1050,9 +1032,7 @@ impl<'a> FnCheck<'a> {
                 } else {
                     pos[t] > pos[u]
                 };
-                let entering = ivs.iter().any(|(h, lo, hi)| {
-                    t != *h && pos[t] > *lo && pos[t] <= *hi && (pos[u] < *lo || pos[u] > *hi)
-                });
+                let entering = spans.iter().any(|span| span.enters_middle(pos[u], pos[t]));
                 if !ok || entering {
                     self.line = self.f.instrs[u].line;
                     return self.err(
@@ -1062,11 +1042,9 @@ impl<'a> FnCheck<'a> {
                 }
             }
         }
-        for (h, lo, hi) in &ivs {
-            if bodies[h].len() != hi - lo + 1 {
-                self.line = self.f.instrs[*h].line;
-                return self.err(Rule::Cfg, "a natural loop is not contiguous in τ");
-            }
+        if let Some(span) = spans.iter().find(|span| !span.is_contiguous()) {
+            self.line = self.f.instrs[span.head].line;
+            return self.err(Rule::Cfg, "a natural loop is not contiguous in τ");
         }
         self.order = tau;
         self.loop_bodies = bodies.into_iter().collect();
@@ -1221,10 +1199,13 @@ impl<'a> FnCheck<'a> {
         }
         let mut out = edges[0].clone();
         for r in Reg::all().skip(1) {
-            let e0 = &edges[0].regs[r.0 as usize];
-            if edges.iter().any(|e| e.regs[r.0 as usize] != *e0) {
-                out.regs[r.0 as usize] = Lin::var(self.fresh(r.name()));
-            }
+            let index = r.0 as usize;
+            out.regs[index] = crate::point::join_register(
+                &edges[0].regs[index],
+                edges[1..].iter().map(|e| Some(&e.regs[index])),
+                || self.fresh(r.name()),
+            )
+            .expect("RV64 register bindings are dense");
         }
         out.facts = intersect_facts(
             &edges[0].facts,
@@ -1486,26 +1467,16 @@ impl<'a> FnCheck<'a> {
                 c.guard = Formula::and(gs);
             }
         }
-        for f in &inv.wher {
-            where_facts.push(sig::formula(f, &scope).map_err(|m| CheckError {
+        let (constraints, measure) =
+            sig::point_constraints(inv, &scope).map_err(|msg| CheckError {
                 callee: None,
                 rule: Rule::Syntax,
                 line,
-                msg: m,
-            })?);
-        }
-        for f in where_facts {
+                msg,
+            })?;
+        for f in where_facts.into_iter().chain(constraints) {
             self.add_fact(&mut st, f);
         }
-        let measure = match &inv.decreases {
-            Some(e) => Some(sig::lin(e, &scope).map_err(|m| CheckError {
-                callee: None,
-                rule: Rule::Syntax,
-                line,
-                msg: m,
-            })?),
-            None => None,
-        };
         // (an `inv` on a label that heads no loop is a `join` and needs no measure)
         let heads_loop = self.loops.iter().any(|l| l.head == ix);
         if inv.is_loop && heads_loop && measure.is_none() && !self.me.partial {
@@ -1942,12 +1913,11 @@ impl<'a> FnCheck<'a> {
     fn divr(&mut self, st: &mut State, e: &Lin, d: i128) -> F<Lin> {
         let line = self.line;
         let r = Lin::var(self.fresh("r"));
-        self.add_fact(st, Formula::Dvd(d, e.sub(&r).ok_or_else(|| ovf(line))?));
-        self.add_fact(st, Formula::Ge(r.clone()));
-        self.add_fact(
-            st,
-            Formula::lt(&r, &Lin::konst(d)).ok_or_else(|| ovf(line))?,
-        );
+        let [lo, hi, divides] =
+            crate::transfer::unsigned_representative(e, &r, d).ok_or_else(|| ovf(line))?;
+        for fact in [divides, lo, hi] {
+            self.add_fact(st, fact);
+        }
         Ok(r)
     }
 

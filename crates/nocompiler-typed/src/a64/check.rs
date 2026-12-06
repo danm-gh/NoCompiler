@@ -1427,14 +1427,8 @@ impl Ck<'_> {
         let vx = Lin::var(x);
         let vy = Lin::var(y);
         // `v` is `e` modulo 2^len, in [0, 2^len) (Lean `lowFacts`, `urepT`)
-        let low = |v: &Lin, len: u32, e: &Lin| -> Option<Vec<Formula>> {
-            let m = 1i128 << len;
-            Some(vec![
-                Formula::Ge(v.clone()),
-                Formula::lt(v, &Lin::konst(m))?,
-                Formula::Dvd(m, e.sub(v)?),
-            ])
-        };
+        let low =
+            |v, len, e| crate::transfer::unsigned_representative(e, v, 1i128 << len).map(Vec::from);
         // `y` is `u` shifted right by `r` (Lean `shrFacts`)
         let shr = |u: &Lin, y: &Lin, r: u32| -> Option<Vec<Formula>> {
             let p = 1i128 << r;
@@ -2431,10 +2425,12 @@ fn join(tys: &[Ty], names: &mut Names) -> Ty {
     let first = &tys[0];
     let mut regs = BTreeMap::new();
     for (r, e) in &first.regs {
-        if tys[1..].iter().all(|t| t.regs.get(r) == Some(e)) {
-            regs.insert(*r, e.clone());
-        } else if tys[1..].iter().all(|t| t.regs.contains_key(r)) {
-            regs.insert(*r, Lin::var(names.fresh(Target::Aarch64.reg_name(Reg(*r)))));
+        if let Some(joined) =
+            crate::point::join_register(e, tys[1..].iter().map(|t| t.regs.get(r)), || {
+                names.fresh(Target::Aarch64.reg_name(Reg(*r)))
+            })
+        {
+            regs.insert(*r, joined);
         }
     }
     let facts = intersect_facts(
@@ -2535,13 +2531,9 @@ fn annot_ty(
             t.facts.extend(fs);
         }
     }
-    for w in &inv.wher {
-        t.facts.extend(sig::formula(w, &sc)?.conjuncts());
-    }
-    let meas = match &inv.decreases {
-        Some(d) => Some(sig::lin(d, &sc)?),
-        None => None,
-    };
+    let (facts, meas) = sig::point_constraints(inv, &sc)?;
+    t.facts
+        .extend(facts.into_iter().flat_map(Formula::conjuncts));
     Ok((t, meas, slots))
 }
 
@@ -2611,20 +2603,12 @@ fn structure(f: &Func, natural: bool) -> F<Structure> {
                 ))
             }
         })?;
-        let ivs: Vec<_> = layout
-            .bodies
-            .iter()
-            .map(|(h, b)| (*h, *b.last().unwrap()))
-            .collect();
-        for (i, a) in ivs.iter().enumerate() {
-            for b in &ivs[i + 1..] {
-                if !(a.1 < b.0 || b.1 <= a.1) {
-                    return Err(err(
-                        f.instrs[b.0].line,
-                        "two loops overlap without one inside the other",
-                    ));
-                }
-            }
+        let spans = crate::cfg::loop_spans(&layout.bodies, |i| i);
+        if let Some(head) = crate::cfg::crossing_loop(&spans) {
+            return Err(err(
+                f.instrs[head].line,
+                "two loops overlap without one inside the other",
+            ));
         }
         return Ok(Structure {
             order: layout.order,
@@ -2655,28 +2639,19 @@ fn structure(f: &Func, natural: bool) -> F<Structure> {
     };
     let (mut order, back, bodies) = (layout.order, layout.back, layout.bodies);
     order.extend((0..n).filter(|k| !layout.reachable.contains(k)));
-    let mut pos = vec![0usize; n];
-    for (i, k) in order.iter().enumerate() {
-        pos[*k] = i;
-    }
-    // nested or apart in τ (true of natural loops; checked as Lean's `structOk` does)
-    let ivs: Vec<(usize, usize, usize)> = bodies
-        .iter()
-        .map(|(h, b)| (pos[*h], b.iter().map(|k| pos[*k]).max().unwrap(), *h))
-        .collect();
-    for a in &ivs {
-        for b in &ivs {
-            if a.0 < b.0 && !(a.1 < b.0 || b.1 <= a.1) {
-                return Err(err(
-                    f.instrs[b.2].line,
-                    "two loops overlap without one inside the other",
-                ));
-            }
-        }
-        // a loop is an interval of τ
-        if a.1 - a.0 + 1 != bodies[&a.2].len() {
+    let pos = crate::cfg::order_positions(&order, n);
+    // Nested or apart, and each body an interval of τ (Lean `structOk`).
+    let spans = crate::cfg::loop_spans(&bodies, |i| pos[i]);
+    for span in &spans {
+        if let Some(other) = spans.iter().find(|other| span.crosses(**other)) {
             return Err(err(
-                f.instrs[a.2].line,
+                f.instrs[other.head].line,
+                "two loops overlap without one inside the other",
+            ));
+        }
+        if !span.is_contiguous() {
+            return Err(err(
+                f.instrs[span.head].line,
                 "a loop is not an interval of the order (internal)",
             ));
         }

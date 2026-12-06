@@ -131,3 +131,13 @@ pub(crate) fn byte_range_facts(base: &Lin, len: &Lin, end_bound: Formula) -> Vec
 pub(crate) fn guarded_fact(guard: &Formula, fact: Formula) -> Formula {
     Formula::or(vec![Formula::negate(guard.clone()), fact])
 }
+
+/// Characterise the unsigned representative of a value modulo `modulus`.
+pub(crate) fn unsigned_representative(
+    value: &Lin,
+    representative: &Lin,
+    modulus: i128,
+) -> Option<[Formula; 3]> {
+    let [lo, hi] = Formula::unsigned_bounds(representative, modulus)?;
+    Some([lo, hi, Formula::Dvd(modulus, value.sub(representative)?)])
+}

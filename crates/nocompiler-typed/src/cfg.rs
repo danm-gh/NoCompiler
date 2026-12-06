@@ -371,3 +371,57 @@ pub(crate) fn natural_layout<E>(
         reachable: reached,
     }))
 }
+
+#[derive(Clone, Copy)]
+pub(crate) struct LoopSpan {
+    pub(crate) head: usize,
+    start: usize,
+    end: usize,
+    size: usize,
+}
+
+impl LoopSpan {
+    pub(crate) fn crosses(self, other: Self) -> bool {
+        self.start < other.start && other.start <= self.end && self.end < other.end
+    }
+
+    pub(crate) fn is_contiguous(self) -> bool {
+        self.end - self.start + 1 == self.size
+    }
+
+    pub(crate) fn enters_middle(self, from: usize, to: usize) -> bool {
+        self.start < to && to <= self.end && (from < self.start || self.end < from)
+    }
+}
+
+pub(crate) fn loop_spans(
+    bodies: &BTreeMap<usize, BTreeSet<usize>>,
+    position: impl Fn(usize) -> usize,
+) -> Vec<LoopSpan> {
+    bodies
+        .iter()
+        .map(|(&head, body)| LoopSpan {
+            head,
+            start: position(head),
+            end: body.iter().map(|&point| position(point)).max().unwrap(),
+            size: body.len(),
+        })
+        .collect()
+}
+
+pub(crate) fn order_positions(order: &[usize], count: usize) -> Vec<usize> {
+    let mut positions = vec![usize::MAX; count];
+    for (index, &point) in order.iter().enumerate() {
+        positions[point] = index;
+    }
+    positions
+}
+
+pub(crate) fn crossing_loop(spans: &[LoopSpan]) -> Option<usize> {
+    for (i, span) in spans.iter().enumerate() {
+        if let Some(other) = spans[i + 1..].iter().find(|other| span.crosses(**other)) {
+            return Some(other.head);
+        }
+    }
+    None
+}

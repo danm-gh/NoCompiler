@@ -63,3 +63,4 @@ modules. Shared-module counts below cover `point.rs`, `transfer.rs`,
 | Call inputs and preconditions | 4,104 | 4,253 | 8,357 | 833 |
 | Entry and capability facts | 4,063 | 4,243 | 8,306 | 865 |
 | Edge bindings and connected facts | 4,062 | 4,202 | 8,264 | 865 |
+| Register joins, loop spans and annotation constraints | 4,032 | 4,177 | 8,209 | 947 |

@@ -158,3 +158,21 @@ pub(crate) fn solve_binding(
     }
     Some(result)
 }
+
+/// Join one register. A sparse input can lose the binding entirely, while
+/// different known values require a fresh variable in the join.
+pub(crate) fn join_register<'a>(
+    first: &'a Lin,
+    incoming: impl IntoIterator<Item = Option<&'a Lin>>,
+    fresh: impl FnOnce() -> Var,
+) -> Option<Lin> {
+    let mut agrees = true;
+    for value in incoming {
+        agrees &= value? == first;
+    }
+    Some(if agrees {
+        first.clone()
+    } else {
+        Lin::var(fresh())
+    })
+}
