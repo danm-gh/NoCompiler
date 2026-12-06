@@ -375,21 +375,32 @@ theorem multiplyHalfAccumulate_run (prof : Profile) (rd rn rm ra : Reg4) (nTop m
   simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs, hp]
 
+private def signedHalf (r : Reg4) (top : Bool) : VExp 32 Reg :=
+  .sext 16 (.bin .lshr (readReg r) (.lit (if top then 16 else 0)))
+
+private theorem signedHalf_eval (s : State) (r : Reg4) (top : Bool) :
+    (signedHalf r top).eval (view s) = BitVec.ofInt 32 (signExtendHalf (s.reg r) top) := by
+  have ext (x : BitVec 16) : BitVec.ofInt 32 x.toInt = x.signExtend 32 := by
+    rw [← BitVec.toInt_signExtend_of_le (v := 32) (by decide : 16 ≤ 32), BitVec.ofInt_toInt]
+  have zero : (0 : Word32).toNat = 0 := rfl
+  have sixteen : (16 : Word32).toNat = 16 := rfl
+  cases top <;>
+    simp only [signedHalf, VExp.eval, BinOp.eval, evalReadReg, signExtendHalf,
+      Bool.false_eq_true, ite_false, ite_true, ext, zero, sixteen, BitVec.ushiftRight_zero,
+      ← BitVec.setWidth_ushiftRight_eq_extractLsb]
+
 def multiplyHalves (rd rn rm : Reg4) (nTop mTop : Bool) : List Op :=
-  dataWrite false [rd] [rn, rm] (fun args flags =>
-    match args with
-    | [x, y] => ([mulHalf x y nTop mTop], flags)
-    | _ => ([], flags)) 4
+  writeValue rd (.bin .mul (signedHalf rn nTop) (signedHalf rm mTop)) false false none 4
 
 theorem multiplyHalves_run (prof : Profile) (rd rn rm : Reg4) (nTop mTop : Bool) (s : State) (hp : prof.dsp = true) :
     MOp.run sem (multiplyHalves rd rn rm nTop mTop) (view s) =
       ((exec prof (.smulxy rd rn rm nTop mTop) s).elim .fault (fun t => .ok (view t)), []) := by
-  unfold multiplyHalves
-  rw [dataWrite_run]
+  rw [multiplyHalves, writeValue_run]
+  simp only [VExp.eval, BinOp.eval, signedHalf_eval, ← BitVec.ofInt_mul]
   by_cases hr : rd = Reg4.pc <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
-    itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs, hp]
+  simp [moveResult, mulHalf, exec, Instr.feature, Profile.allowsFeature,
+    itIllegal, Instr.isBranch, spWriteGuard, Instr.width, hr, hs, hp]
 
 def multiplyDual (rd rn rm : Reg4) (exchange : Bool) : List Op :=
   dataWrite false [rd] [rn, rm] (fun args flags =>
