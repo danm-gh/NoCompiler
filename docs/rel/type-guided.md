@@ -120,8 +120,18 @@ specification: the facts are a checked input of the standard pipeline.
 ### 3.1 P0 type-directed path pruning (milestone 2)
 
 At a symbolic branch whose condition the path does not decide, the facts of the type at that pc
-are added to the path (assume point), then `dec` is asked again. Typed facts that the symbolic
-state cannot derive on its own come from:
+are added to the path (assume point), then `dec` is asked again.
+
+What this can add, and what it cannot: inside a segment the symbolic state holds each register as
+an exact term over the segment's start, while the type at an inner point is derived by the typed
+checker from the type at the segment's start through the same instructions. So an inner-point fact
+about registers computed in the segment adds nothing that the start facts plus the terms do not
+already imply (it can only save `dec` work, e.g. a divisibility the type states directly). The
+information gain is in (i) the facts at segment starts (entry and cuts: the loop invariant), which
+the symbolic state cannot derive at all, and (ii) values the symbolic state treats as opaque.
+Hence milestone 2 first brings the cut facts to `Rel.Gen` (all ISAs) with richer candidates than
+today's fixed list, and uses inner assume points only for opaque values. Typed facts that the
+symbolic state cannot derive on its own come from:
 
 * the loop invariant at the cut (index ranges: `1 ≤ k ≤ n`), already present on RV64 cuts;
 * loaded values (a capability's element range, a pointer field: `int(e)` after a load), which the
@@ -251,8 +261,13 @@ target is `Rel.Gen` for all three ISAs.
 * **Report.** `benchmarks/equivalence/type-guided.md`: one table per milestone (pairs × metrics,
   before → after), the commands, the commits.
 
-## 7. Decisions needed
+## 7. Decisions
 
-1. Typed F3 mode: is adding `#:` annotations (checked inputs) to selected F3 pairs acceptable as an
-   evaluation mode ("typed", reported apart from automatic and assisted)?
-2. Placement of the assume hook in `Rel.Gen` (D).
+1. Typed F3 mode (user, 2026-12-06): allowed, with three conditions. (a) Only annotations the typed
+   checker checks (`#:` signatures and loop invariants); no unchecked hand-written specification.
+   (b) Reported as a separate `typed` mode; F3 tables say "with annotations supplied" and never mix
+   these numbers with automatic or assisted. (c) `benchmarks/equivalence/typed-annotations.md`
+   lists every annotated file and why it was annotated. The frozen F3 run (F's worktree,
+   `results/full-1*.jsonl`) is not touched.
+2. Open: placement of the per-pc assume hook in `Rel.Gen` (D keeps the driver; spec sent in
+   coord.md 14:05).
