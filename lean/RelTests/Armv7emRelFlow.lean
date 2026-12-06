@@ -234,6 +234,33 @@ private def negativeShift : NoCompiler.Rel.Res :=
 example : resultReg Reg4.r0 negativeShift = some 0xffffffff := by decide +kernel
 example : resultFlag slotC negativeShift = some true := by decide +kernel
 
+
+private def blockOperands : NoCompiler.Rel.Side :=
+  { symbolic 0x1000 with
+    regs := fun r => .lit (if r = 1 then 0xfffffffc else if r = 2 then 0x44332211 else if r = 3 then 0x88776655 else 0) }
+
+private def writeBlock : NoCompiler.Rel.Res :=
+  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1002 0 (.stm Reg4.r1 0x0c true 2) blockOperands
+
+private def blockByte (addr : Word) : Option NoCompiler.Byte :=
+  match writeBlock with
+  | .next σ => some (σ.mem.M NoCompiler.Rel.Env.zero addr)
+  | _ => none
+
+example : resultReg Reg4.r1 writeBlock = some 4 := by decide +kernel
+example : blockByte 0xfffffffc = some 0x11 := by decide +kernel
+example : blockByte 0xffffffff = some 0x44 := by decide +kernel
+example : blockByte 0 = some 0x55 := by decide +kernel
+example : blockByte 3 = some 0x88 := by decide +kernel
+
+private def readBlock : NoCompiler.Rel.Res :=
+  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1002 0 (.ldm Reg4.r1 0x0c true 2) blockOperands
+
+example : resultReg Reg4.r1 readBlock = some 4 := by decide +kernel
+example : (match readBlock with
+    | .next σ => some ((σ.regs 2).W lastHalfword)
+    | _ => none) = some 0x80340000 := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 

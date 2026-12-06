@@ -524,6 +524,17 @@ def loadAccess32 (acc : Shared.Access) : Shared.Access :=
 def smallAligned (acc : Shared.Access) : Bool :=
   (acc.align == acc.bytes) && [1, 2, 4].contains acc.bytes
 
+def accessAligned (σ : Side) (scratch : Option Tm) (known : List Tm)
+    (acc : Shared.Access) (ea : Shared.VExp 32 Lower.Reg) : Bool :=
+  smallAligned acc ||
+    (acc.bytes == 4 && (flowWord σ scratch ea).any fun a => known.any fun b =>
+      Generic.Rel.alignedOffset 4 b a)
+
+def guardAlignment (σ : Side) (scratch : Option Tm) : Shared.CExp 32 Lower.Reg → Option Tm
+  | .eq (.bin .and address (.lit mask)) (.lit zero) =>
+    if mask = 3#32 ∧ zero = 0#32 then flowWord σ scratch address else none
+  | _ => none
+
 /-- Recognize the 32-bit entry link with its Thumb bit cleared. -/
 def flowJump (σ : Side) : Tm → Option Side
   | .lit target => some { σ with pc := some ((target.truncate 32).zeroExtend 64) }
@@ -543,20 +554,20 @@ def flowCarry (σ : Side) (scratch : Option Tm) : Shared.CExp 32 Lower.Reg → O
   | c => some ((Generic.Rel.condition (flowReg σ scratch) (σ.pc.map Tm.lit) (flowFlag σ) c).getD unk)
 
 /-- Interpret the PC and ITSTATE effects shared by Thumb fallthrough paths. -/
-def flowStep (ld : LdOp → Tm → Tm → Tm) (σ : Side) (scratch : Option Tm) :
+def flowStep (ld : LdOp → Tm → Tm → Tm) (σ : Side) (scratch : Option Tm) (known : List Tm) :
     Lower.Op → Option Side
   | .setPc e => (flowWord σ scratch e).bind (flowJump σ)
   | .setReg (some r) e =>
     if r = Reg4.pc then none
     else (flowWord σ scratch e).map fun t => wr32Raw σ r (Generic.Rel.low 32 t)
   | .load (some d) acc ea =>
-    if d = Reg4.pc ∨ smallAligned acc = false then none
+    if d = Reg4.pc ∨ accessAligned σ scratch known acc ea = false then none
     else do
       let a ← flowWord σ scratch ea
       let value ← Generic.Rel.loadTerm ld (loadAccess32 acc) σ.mem (Generic.Rel.low 32 a)
       pure (wr32Raw σ d (if (loadAccess32 acc).signed then zx32T value else value))
   | .store acc ea e =>
-    if smallAligned acc then do
+    if accessAligned σ scratch known acc ea then do
       let a ← flowWord σ scratch ea
       let value ← flowWord σ scratch e
       pure { σ with mem :=
@@ -588,6 +599,7 @@ def flowCond (σ : Side) (scratch : Option Tm) (c : Shared.CExp 32 Lower.Reg) :
 structure FlowState where
   side : Side
   scratch : Option Tm := none
+  aligned : List Tm := []
 
 def flowITDecision (σ : Side) (branch : Bool) : Option Tm :=
   let it := itOf σ
@@ -605,7 +617,10 @@ def scratchStep (ld : LdOp → Tm → Tm → Tm) (q : FlowState) : Lower.Op → 
     (flowITDecision q.side branch).map fun t => { q with scratch := some t }
   | .opaque (.condValue cond) [none] [] =>
     (condT q.side cond).map fun t => { q with scratch := some (.b2w t) }
-  | op => (flowStep ld q.side q.scratch op).map fun side => { q with side }
+  | .guard c =>
+    (flowStep ld q.side q.scratch q.aligned (.guard c)).map fun side =>
+      { q with side, aligned := (guardAlignment q.side q.scratch c).toList ++ q.aligned }
+  | op => (flowStep ld q.side q.scratch q.aligned op).map fun side => { q with side }
 
 def symbolicFlow (ld : LdOp → Tm → Tm → Tm) :
     Generic.Rel.Symbolic 32 Lower.Reg Lower.Opaque Tm FlowState where
@@ -613,7 +628,7 @@ def symbolicFlow (ld : LdOp → Tm → Tm → Tm) :
   cond q := flowCond q.side q.scratch
 
 def nopViaLowering (prof : Profile) (width : Nat) (σ : Side) : Res :=
-  (Generic.Rel.sym (Lower.isa prof) (symbolicFlow Tm.ld) 2 (.nop width) ⟨σ, none⟩).finish fun q => some q.side
+  (Generic.Rel.sym (Lower.isa prof) (symbolicFlow Tm.ld) 2 (.nop width) { side := σ }).finish fun q => some q.side
 
 def takenViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
     (i : Instr) (allowBranch : Bool) (fuel : Nat)
@@ -622,7 +637,7 @@ def takenViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
   | none => .stuck
   | some lowered =>
     match Lower.takenBody i.width allowBranch lowered with
-    | some ops => ((symbolicFlow ld).run fuel true ops ⟨σ, none⟩).finish fun q => some q.side
+    | some ops => ((symbolicFlow ld).run fuel true ops { side := σ }).finish fun q => some q.side
     | none => .stuck
 
 /-- Register bodies supported by the shared transfer, with no dynamic SP guard. -/
@@ -648,8 +663,16 @@ def plainAddress (base : Reg4) : AddrMode → Bool
 
 def fullViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
     (i : Instr) (σ : Side) : Res :=
-  (Generic.Rel.sym (Lower.isa prof) (symbolicFlow ld) 16 i ⟨σ, none⟩).finish fun t =>
+  (Generic.Rel.sym (Lower.isa prof) (symbolicFlow ld) 64 i { side := σ }).finish fun t =>
     some (setIT t.side (itOf t.side))
+
+/-- The invalid block encodings and loads into PC keep their existing dispatcher. -/
+def plainBlock : Instr → Bool
+  | .push regs _ => !regs.getLsbD 13 && !regs.getLsbD 15
+  | .stm rn regs _ _ => rn != Reg4.pc && !regs.getLsbD 15
+  | .pop regs _ => !regs.getLsbD 13 && !regs.getLsbD 15
+  | .ldm rn regs _ _ => rn != Reg4.pc && !regs.getLsbD 15
+  | _ => false
 
 /-- Execute an instruction outside an IT block. -/
 def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Word)
@@ -696,6 +719,7 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
   | .tstReg .. | .cmpReg .. | .cmnReg .. => fullViaLowering prof ld i σ
   | i =>
     if plainData i then takenViaLowering prof ld i false 8 σ
+    else if plainBlock i then fullViaLowering prof ld i σ
     else stepExec ld p false nextPc it i σ
 
 /-- Bodies already using shared term transfer can keep their lowered IT split. -/
