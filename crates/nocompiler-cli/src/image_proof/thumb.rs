@@ -9,7 +9,7 @@
 use std::fmt::Write;
 
 use nocompiler_core::Arch;
-use nocompiler_format::LoadOptions;
+use nocompiler_format::{Binding, LoadOptions, SymbolKind};
 
 pub(super) fn generate(
     data: &[u8],
@@ -49,10 +49,59 @@ pub(super) fn generate(
     if end - section.range.start().get() > section.file_size {
         return Err("executable range exceeds the file-backed data".into());
     }
-    let offset = (section.file_offset + start - section.range.start().get()) as usize;
-    let bytes = data
-        .get(offset..offset + (end - start) as usize)
+    // ARM ELF mapping symbols mark transitions between Thumb code, ARM code and data.
+    // Start the width scan at the Thumb mapping symbol, so a wide instruction's
+    // second halfword cannot be reinterpreted as an instruction at the range start.
+    let mappings: Vec<_> = obj
+        .symbols
+        .iter()
+        .filter(|s| {
+            s.kind == SymbolKind::Other
+                && s.binding == Binding::Local
+                && !s.dynamic
+                && section.range.contains(s.addr)
+        })
+        .filter_map(|s| match s.name.split('.').next()? {
+            "$t" => Some((s.addr.get(), true)),
+            "$a" | "$d" => Some((s.addr.get(), false)),
+            _ => None,
+        })
+        .collect();
+    let anchor = mappings
+        .iter()
+        .map(|&(addr, _)| addr)
+        .filter(|&addr| addr <= start)
+        .max()
+        .ok_or("range has no preceding Thumb mapping symbol")?;
+    if anchor % 2 != 0
+        || mappings
+            .iter()
+            .any(|&(addr, thumb)| !thumb && anchor <= addr && addr < end)
+    {
+        return Err("range is not within one Thumb code span".into());
+    }
+    let offset = section
+        .file_offset
+        .checked_add(anchor - section.range.start().get())
+        .and_then(|offset| usize::try_from(offset).ok())
         .ok_or("executable range exceeds the file")?;
+    let file_end = usize::try_from(end - anchor)
+        .ok()
+        .and_then(|len| offset.checked_add(len))
+        .ok_or("executable range exceeds the file")?;
+    let span = data
+        .get(offset..file_end)
+        .ok_or("executable range exceeds the file")?;
+    let prefix_len = (start - anchor) as usize;
+    let mut prefix = 0;
+    while prefix < prefix_len {
+        let hw = u16::from_le_bytes([span[prefix], span[prefix + 1]]);
+        prefix += if hw >= 0xE800 { 4 } else { 2 };
+    }
+    if prefix != prefix_len {
+        return Err("range start is in the middle of a 32-bit Thumb instruction".into());
+    }
+    let bytes = &span[prefix_len..];
     let halfwords: Vec<u16> = bytes
         .chunks_exact(2)
         .map(|c| u16::from_le_bytes([c[0], c[1]]))
