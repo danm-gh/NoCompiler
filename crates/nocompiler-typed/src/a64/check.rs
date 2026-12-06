@@ -1791,15 +1791,15 @@ impl Ck<'_> {
             );
         };
         // the arguments and the entry constraint
-        use crate::program::{CallGoal, CallSite, check_call_contract};
-        check_call_contract(
-            &g,
+        use crate::program::{ContractGoal, CallSite, check_register_contract};
+        check_register_contract(
+            &g.ins,
             std::slice::from_ref(&pre),
             &th,
             |r| s.regs.get(&r.0),
             |goal| match goal {
-                CallGoal::Argument(have, want) => self.ent_eqmod(s, have, want),
-                CallGoal::Precondition(goal) => self.ent(s, goal),
+                ContractGoal::Register(have, want) => self.ent_eqmod(s, have, want),
+                ContractGoal::Condition(goal) => self.ent(s, goal),
             },
         )
         .map_err(|failure| {

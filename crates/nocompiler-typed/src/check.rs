@@ -3037,15 +3037,15 @@ impl<'a> FnCheck<'a> {
             }
         }
         // 2. arguments and constraints
-        use crate::program::{CallGoal, CallSite, check_call_contract};
-        check_call_contract(
-            sg,
+        use crate::program::{ContractGoal, CallSite, check_register_contract};
+        check_register_contract(
+            &sg.ins,
             &sg.pre,
             &th,
             |r| Some(&st.regs[r.0 as usize]),
             |goal| match goal {
-                CallGoal::Argument(have, want) => self.prove_eq64(&st, have, want, "argument"),
-                CallGoal::Precondition(goal) => self.prove(&st, goal, "callee precondition"),
+                ContractGoal::Register(have, want) => self.prove_eq64(&st, have, want, "argument"),
+                ContractGoal::Condition(goal) => self.prove(&st, goal, "callee precondition"),
             },
         )
         .map_err(|failure| {
@@ -3605,36 +3605,27 @@ impl<'a> FnCheck<'a> {
                 return self.err(Rule::RetOut, format!("cannot instantiate the result variable '{n}'; write '#: with {n} := …' before the return"));
             }
         }
-        crate::program::with_register_bindings(
-            &me.outs,
-            &th,
-            || ovf_().into(),
-            |r, want| {
-                let have = self.reg(st, r);
-                if self.prove_eq64(st, &have, &want, "result register") {
-                    return Ok(());
-                }
-                self.err(
-                    Rule::RetOut,
-                    format!(
-                        "{r} is {} but 'out' needs {}{}",
-                        self.show(&have),
-                        self.show(&want),
-                        self.fail_detail(st),
-                    ),
-                )
+        use crate::program::{ContractFailure, ContractGoal, check_register_contract};
+        if let Err(failure) = check_register_contract(
+            &me.outs, &me.post, &th, |r| Some(&st.regs[r.0 as usize]),
+            |goal| match goal {
+                ContractGoal::Register(have, want) => self.prove_eq64(st, have, want, "result register"),
+                ContractGoal::Condition(goal) => self.prove(st, goal, "postcondition"),
             },
-        )?;
-        if let Err(query) =
-            crate::point::check_facts(&me.post, &th, |g| self.prove(st, g, "postcondition"))
-        {
-            let g = query.ok_or_else(ovf_)?;
-            let msg = format!(
-                "the exit constraint {} does not follow{}",
-                self.showf(&g),
-                self.fail_detail(st)
-            );
-            return self.err(Rule::RetOut, msg);
+        ) {
+            let message = match failure {
+                ContractFailure::Register(BindingMismatch::Overflow) | ContractFailure::Condition(None) => {
+                    return Err(ovf_().into());
+                }
+                ContractFailure::Register(BindingMismatch::Value { key, actual, expected }) => {
+                    let have = actual.expect("RV64 register bindings are dense");
+                    format!("{key} is {} but 'out' needs {}{}", self.show(have), self.show(&expected), self.fail_detail(st))
+                }
+                ContractFailure::Condition(Some(goal)) => format!(
+                    "the exit constraint {} does not follow{}", self.showf(&goal), self.fail_detail(st),
+                ),
+            };
+            return self.err(Rule::RetOut, message);
         }
         // borrowed capabilities come back, by identity, with their exit fields
         let mut used: BTreeSet<u32> = BTreeSet::new();

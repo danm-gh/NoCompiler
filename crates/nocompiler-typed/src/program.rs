@@ -159,14 +159,14 @@ pub(crate) fn changed_preserved<'a, R: Copy>(
     None
 }
 
-pub(crate) enum CallGoal<'a> {
-    Argument(&'a Lin, &'a Lin),
-    Precondition(&'a Formula),
+pub(crate) enum ContractGoal<'a> {
+    Register(&'a Lin, &'a Lin),
+    Condition(&'a Formula),
 }
 
-pub(crate) enum CallFailure<'a> {
-    Argument(crate::point::BindingMismatch<'a, Reg>),
-    Precondition(Option<Formula>),
+pub(crate) enum ContractFailure<'a> {
+    Register(crate::point::BindingMismatch<'a, Reg>),
+    Condition(Option<Formula>),
 }
 
 pub(crate) struct CallSite<'a> {
@@ -177,7 +177,7 @@ pub(crate) struct CallSite<'a> {
     pub(crate) syscall: bool,
 }
 
-impl CallFailure<'_> {
+impl ContractFailure<'_> {
     pub(crate) fn diagnostic(
         self,
         site: CallSite<'_>,
@@ -194,8 +194,8 @@ impl CallFailure<'_> {
         } = site;
         let rule = |ordinary| if syscall { Rule::Syscall } else { ordinary };
         match self {
-            Self::Argument(BindingMismatch::Overflow) | Self::Precondition(None) => overflow(),
-            Self::Argument(BindingMismatch::Value {
+            Self::Register(BindingMismatch::Overflow) | Self::Condition(None) => overflow(),
+            Self::Register(BindingMismatch::Value {
                 key,
                 actual,
                 expected,
@@ -213,7 +213,7 @@ impl CallFailure<'_> {
                     ),
                 )
             }
-            Self::Precondition(Some(goal)) => CheckError::new(
+            Self::Condition(Some(goal)) => CheckError::new(
                 rule(Rule::CallPre),
                 line,
                 format!(
@@ -226,26 +226,23 @@ impl CallFailure<'_> {
     }
 }
 
-/// Check arguments in signature order, then the caller-selected form of the precondition.
-pub(crate) fn check_call_contract<'a>(
-    callee: &'a Sig,
-    preconditions: &[Formula],
+/// Check register bindings and then the corresponding signature conditions.
+pub(crate) fn check_register_contract<'a>(
+    registers: &'a [(Reg, Lin)],
+    conditions: &[Formula],
     substitution: &BTreeMap<Var, Lin>,
     read: impl Fn(Reg) -> Option<&'a Lin>,
-    mut prove: impl FnMut(CallGoal<'_>) -> bool,
-) -> Result<(), CallFailure<'a>> {
-    let bindings = callee
-        .ins
-        .iter()
-        .map(|(reg, value)| (*reg, read(*reg), value));
+    mut prove: impl FnMut(ContractGoal<'_>) -> bool,
+) -> Result<(), ContractFailure<'a>> {
+    let bindings = registers.iter().map(|(reg, value)| (*reg, read(*reg), value));
     crate::point::check_values(bindings, substitution, |_, actual, expected| {
-        prove(CallGoal::Argument(actual, expected))
+        prove(ContractGoal::Register(actual, expected))
     })
-    .map_err(CallFailure::Argument)?;
-    crate::point::check_facts(preconditions, substitution, |goal| {
-        prove(CallGoal::Precondition(goal))
+    .map_err(ContractFailure::Register)?;
+    crate::point::check_facts(conditions, substitution, |goal| {
+        prove(ContractGoal::Condition(goal))
     })
-    .map_err(CallFailure::Precondition)
+    .map_err(ContractFailure::Condition)
 }
 
 pub(crate) fn check_partial_call(

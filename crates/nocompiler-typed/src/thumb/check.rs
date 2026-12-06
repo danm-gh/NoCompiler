@@ -6,9 +6,9 @@ use crate::diagnostic::{CheckError, Rule};
 use crate::formula::Formula;
 use crate::isa::Reg;
 use crate::lin::{Lin, Names, Var};
-use crate::point::{Point, StackSlots, check_facts, check_values, slots_after_write};
+use crate::point::{Point, StackSlots, slots_after_write};
 use crate::presburger::{self, QueryPolicy};
-use crate::program::changed_preserved;
+use crate::program::{ContractFailure, ContractGoal, changed_preserved, check_register_contract};
 use crate::sig::{CapKind, Sig};
 use crate::syntax::Mode;
 use crate::target::Target;
@@ -560,22 +560,16 @@ pub(super) fn function(func: &Func, sig: &Sig, names: &mut Names) -> Result<Reco
                     state.regs.get(&r.0).map(|actual| (expected, actual))
                 }),
             );
-            let registers = sig
-                .outs
-                .iter()
-                .map(|(r, want)| (r.0, state.regs.get(&r.0), want));
-            check_values(registers, &output, |_, have, want| {
-                equivalent(&state, &base, have, want)
+            check_register_contract(&sig.outs, &sig.post, &output, |r| state.regs.get(&r.0), |goal| match goal {
+                ContractGoal::Register(have, want) => equivalent(&state, &base, have, want),
+                ContractGoal::Condition(goal) => entails(&state, &base, goal),
+            }).map_err(|failure| {
+                let message = match failure {
+                    ContractFailure::Register(_) => "return register does not satisfy its output binding",
+                    ContractFailure::Condition(_) => "return postcondition does not follow",
+                };
+                error(Rule::RetOut, line, message)
             })
-            .map_err(|_| {
-                error(
-                    Rule::RetOut,
-                    line,
-                    "return register does not satisfy its output binding",
-                )
-            })?;
-            check_facts(&sig.post, &output, |goal| entails(&state, &base, goal))
-                .map_err(|_| error(Rule::RetOut, line, "return postcondition does not follow"))
         },
         |_, index| {
             error(
