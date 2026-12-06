@@ -75,7 +75,7 @@ impl CheckArgs {
 }
 
 fn parse_target(value: &str) -> Result<crate::target::Target, &'static str> {
-    crate::target::Target::parse(value).ok_or("expected riscv64 or aarch64")
+    crate::target::Target::parse(value).ok_or("expected riscv64, aarch64, or thumb")
 }
 
 #[derive(Args)]
@@ -287,9 +287,10 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
         },
     };
     if let (Some(path), Some(bytes)) = (&image_file, &image_bytes)
-        && Target::of_elf(bytes) == Some(Target::Aarch64)
+        && let Some(got) = Target::of_elf(bytes)
+        && got != Target::Riscv64
     {
-        return input_error(format!("{path}: expected riscv64, found aarch64"));
+        return input_error(format!("{path}: expected riscv64, found {}", got.as_str()));
     }
     let prog = match asm::parse(&src) {
         Ok(p) => p,

@@ -446,7 +446,8 @@ fn proof_target(value: &str) -> Result<Target, &'static str> {
     match value {
         "riscv64-unknown-elf" => Ok(Target::Riscv64),
         "aarch64-unknown-elf" => Ok(Target::Aarch64),
-        _ => Target::parse(value).ok_or("expected riscv64 or aarch64"),
+        "thumbv7em-none-eabi" | "thumbv7m-none-eabi" => Ok(Target::Thumb),
+        _ => Target::parse(value).ok_or("expected riscv64, aarch64, or thumb"),
     }
 }
 

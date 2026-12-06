@@ -19,6 +19,8 @@ struct Sec {
 
 struct Elf<'a> {
     d: &'a [u8],
+    is64: bool,
+    machine: u16,
     secs: Vec<Sec>,
 }
 
@@ -46,26 +48,28 @@ impl<'a> Elf<'a> {
         Self::parse_mode(d, Some(linked))
     }
 
-    /// `linked`: `Some(true)` a linked image, `Some(false)` a RISC-V object, `None` any ELF64
-    /// of a known target, linked or not.
+    /// `linked`: `Some(true)` a linked image, `Some(false)` a RISC-V object, `None` any ELF
+    /// of a known target, linked or not. Supports little-endian ELF64 (RV64, AArch64) and ELF32
+    /// (`EM_ARM` / Thumb-2).
     fn parse_mode(d: &'a [u8], linked: Option<bool>) -> Result<Elf<'a>, String> {
-        if d.get(0..4) != Some(b"\x7fELF") || d.get(4) != Some(&2) || d.get(5) != Some(&1) {
-            return Err("not a little-endian ELF64 file".into());
-        }
+        let is64 = match (d.get(0..4), d.get(4), d.get(5)) {
+            (Some(b"\x7fELF"), Some(&2), Some(&1)) => true,
+            (Some(b"\x7fELF"), Some(&1), Some(&1)) => false,
+            _ => return Err("not a little-endian ELF file".into()),
+        };
         let any = linked.is_none();
         let linked = linked.unwrap_or(true);
-        // a linked image is read the same way for either target (its symbols and .text); the
-        // object comparison is RISC-V's
-        let machine = u16_at(d, 0x12);
-        let known = machine
-            .and_then(crate::target::Target::from_elf_machine)
-            .is_some();
-        if linked && !known {
-            return Err("not a RISC-V or AArch64 image".into());
+        let machine = u16_at(d, 0x12).ok_or("truncated ELF")?;
+        let target = crate::target::Target::from_elf_machine(machine);
+        if linked && target.is_none() {
+            return Err("not a RISC-V, AArch64, or ARM/Thumb image".into());
+        }
+        if !is64 && target != Some(crate::target::Target::Thumb) {
+            return Err("ELF32 is only supported for ARM/Thumb images".into());
         }
         if any {
             // only the section headers and symbols are read
-        } else if !linked && machine != Some(243) {
+        } else if !linked && machine != 243 {
             return Err("not a RISC-V object".into());
         }
         let ty = u16_at(d, 0x10);
@@ -76,22 +80,42 @@ impl<'a> Elf<'a> {
             return Err("not a linked executable (ET_EXEC or ET_DYN)".into());
         }
         let bad = || "truncated ELF".to_string();
-        let shoff = u64_at(d, 0x28).ok_or_else(bad)? as usize;
-        let shentsize = u16_at(d, 0x3a).ok_or_else(bad)? as usize;
-        let shnum = u16_at(d, 0x3c).ok_or_else(bad)? as usize;
-        let shstrndx = u16_at(d, 0x3e).ok_or_else(bad)? as usize;
         let mut raw = Vec::new();
-        for i in 0..shnum {
-            let h = shoff + i * shentsize;
-            raw.push((
-                u32_at(d, h).ok_or_else(bad)?,
-                u32_at(d, h + 4).ok_or_else(bad)?,
-                u64_at(d, h + 16).ok_or_else(bad)?,
-                u64_at(d, h + 24).ok_or_else(bad)? as usize,
-                u64_at(d, h + 32).ok_or_else(bad)? as usize,
-                u32_at(d, h + 40).ok_or_else(bad)?,
-                u32_at(d, h + 44).ok_or_else(bad)?,
-            ));
+        let shstrndx;
+        if is64 {
+            let shoff = u64_at(d, 0x28).ok_or_else(bad)? as usize;
+            let shentsize = u16_at(d, 0x3a).ok_or_else(bad)? as usize;
+            let shnum = u16_at(d, 0x3c).ok_or_else(bad)? as usize;
+            shstrndx = u16_at(d, 0x3e).ok_or_else(bad)? as usize;
+            for i in 0..shnum {
+                let h = shoff + i * shentsize;
+                raw.push((
+                    u32_at(d, h).ok_or_else(bad)?,
+                    u32_at(d, h + 4).ok_or_else(bad)?,
+                    u64_at(d, h + 16).ok_or_else(bad)?,
+                    u64_at(d, h + 24).ok_or_else(bad)? as usize,
+                    u64_at(d, h + 32).ok_or_else(bad)? as usize,
+                    u32_at(d, h + 40).ok_or_else(bad)?,
+                    u32_at(d, h + 44).ok_or_else(bad)?,
+                ));
+            }
+        } else {
+            let shoff = u32_at(d, 0x20).ok_or_else(bad)? as usize;
+            let shentsize = u16_at(d, 0x2e).ok_or_else(bad)? as usize;
+            let shnum = u16_at(d, 0x30).ok_or_else(bad)? as usize;
+            shstrndx = u16_at(d, 0x32).ok_or_else(bad)? as usize;
+            for i in 0..shnum {
+                let h = shoff + i * shentsize;
+                raw.push((
+                    u32_at(d, h).ok_or_else(bad)?,
+                    u32_at(d, h + 4).ok_or_else(bad)?,
+                    u64::from(u32_at(d, h + 12).ok_or_else(bad)?),
+                    u32_at(d, h + 16).ok_or_else(bad)? as usize,
+                    u32_at(d, h + 20).ok_or_else(bad)? as usize,
+                    u32_at(d, h + 24).ok_or_else(bad)?,
+                    u32_at(d, h + 28).ok_or_else(bad)?,
+                ));
+            }
         }
         let stro = raw.get(shstrndx).ok_or_else(bad)?.3;
         let secs = raw
@@ -106,28 +130,57 @@ impl<'a> Elf<'a> {
                 info,
             })
             .collect();
-        Ok(Elf { d, secs })
+        Ok(Elf {
+            d,
+            is64,
+            machine,
+            secs,
+        })
     }
 
-    /// (name, section index, value)
+    /// (name, section index, value). On ARM/Thumb (`EM_ARM`), clears the Thumb interworking
+    /// bit 0 on `STT_FUNC` symbols so addresses are instruction PCs.
     fn symbols(&self) -> Vec<(String, usize, u64)> {
         let mut out = Vec::new();
         for s in self.secs.iter().filter(|s| s.ty == 2) {
             let str_off = self.secs.get(s.link as usize).map(|t| t.off).unwrap_or(0);
-            for k in 0..s.size / 24 {
-                let e = s.off + k * 24;
-                let (Some(n), Some(sh), Some(v)) = (
-                    u32_at(self.d, e),
-                    u16_at(self.d, e + 6),
-                    u64_at(self.d, e + 8),
-                ) else {
-                    continue;
-                };
-                out.push((
-                    cstr(self.d, str_off + n as usize).unwrap_or_default(),
-                    sh as usize,
-                    v,
-                ));
+            if self.is64 {
+                for k in 0..s.size / 24 {
+                    let e = s.off + k * 24;
+                    let (Some(n), Some(sh), Some(v)) = (
+                        u32_at(self.d, e),
+                        u16_at(self.d, e + 6),
+                        u64_at(self.d, e + 8),
+                    ) else {
+                        continue;
+                    };
+                    out.push((
+                        cstr(self.d, str_off + n as usize).unwrap_or_default(),
+                        sh as usize,
+                        v,
+                    ));
+                }
+            } else {
+                for k in 0..s.size / 16 {
+                    let e = s.off + k * 16;
+                    let (Some(n), Some(v), Some(info), Some(sh)) = (
+                        u32_at(self.d, e),
+                        u32_at(self.d, e + 4),
+                        self.d.get(e + 12).copied(),
+                        u16_at(self.d, e + 14),
+                    ) else {
+                        continue;
+                    };
+                    let mut val = u64::from(v);
+                    if self.machine == 40 && (info & 0xf) == 2 {
+                        val &= !1;
+                    }
+                    out.push((
+                        cstr(self.d, str_off + n as usize).unwrap_or_default(),
+                        sh as usize,
+                        val,
+                    ));
+                }
             }
         }
         out
@@ -188,22 +241,61 @@ fn symbol_sizes_of(bytes: &[u8], elf: Elf) -> Result<BTreeMap<String, u64>, Stri
     let mut out = BTreeMap::new();
     for s in elf.secs.iter().filter(|s| s.ty == 2) {
         let str_off = elf.secs.get(s.link as usize).map(|t| t.off).unwrap_or(0);
-        for k in 0..s.size / 24 {
-            let e = s.off + k * 24;
-            let (Some(n), Some(sh), Some(sz)) = (
-                u32_at(bytes, e),
-                u16_at(bytes, e + 6),
-                u64_at(bytes, e + 16),
-            ) else {
-                continue;
-            };
-            let name = cstr(bytes, str_off + n as usize).unwrap_or_default();
-            if !name.is_empty() && sh != 0 {
-                out.insert(name, sz);
+        if elf.is64 {
+            for k in 0..s.size / 24 {
+                let e = s.off + k * 24;
+                let (Some(n), Some(sh), Some(sz)) = (
+                    u32_at(bytes, e),
+                    u16_at(bytes, e + 6),
+                    u64_at(bytes, e + 16),
+                ) else {
+                    continue;
+                };
+                let name = cstr(bytes, str_off + n as usize).unwrap_or_default();
+                if !name.is_empty() && sh != 0 {
+                    out.insert(name, sz);
+                }
+            }
+        } else {
+            for k in 0..s.size / 16 {
+                let e = s.off + k * 16;
+                let (Some(n), Some(sz), Some(sh)) = (
+                    u32_at(bytes, e),
+                    u32_at(bytes, e + 8),
+                    u16_at(bytes, e + 14),
+                ) else {
+                    continue;
+                };
+                let name = cstr(bytes, str_off + n as usize).unwrap_or_default();
+                if !name.is_empty() && sh != 0 {
+                    out.insert(name, u64::from(sz));
+                }
             }
         }
     }
     Ok(out)
+}
+
+/// The `.text` section of a linked ARM/Thumb ELF32: its base address and 16-bit halfwords.
+pub fn text_halfwords(bytes: &[u8]) -> Result<(u64, Vec<u16>), String> {
+    let elf = Elf::parse_kind(bytes, true)?;
+    let sec = elf
+        .secs
+        .iter()
+        .find(|s| s.name == ".text")
+        .ok_or("no .text section")?;
+    let data = bytes
+        .get(sec.off..sec.off + sec.size)
+        .ok_or("truncated .text")?;
+    if sec.addr % 2 != 0 || data.len() % 2 != 0 {
+        return Err(".text is not halfword-aligned".into());
+    }
+    Ok((
+        sec.addr,
+        data.chunks_exact(2)
+            .map(|h| u16::from_le_bytes([h[0], h[1]]))
+            .collect(),
+    ))
 }
 
 /// The `.text` section of a linked RISC-V or AArch64 ELF: its address and its 32-bit words (the code
@@ -357,4 +449,32 @@ pub fn compare(prog: &Program, bytes: &[u8]) -> Vec<CheckError> {
         }
     }
     errs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::target::Target;
+    use std::path::Path;
+
+    #[test]
+    fn thumb_elf32_symbols_and_halfwords() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/armv7em/kernels-cortex-m4.elf");
+        let bytes = std::fs::read(&path).expect("fixture ELF32 readable");
+        assert_eq!(Target::of_elf(&bytes), Some(Target::Thumb));
+        let addrs = symbol_addresses(&bytes).expect("symbol_addresses");
+        // Thumb FUNC symbols have bit 0 stripped; data symbols are untouched.
+        assert_eq!(addrs.get("sat_add"), Some(&0x0800_0000));
+        assert_eq!(addrs.get("init_pair"), Some(&0x0800_0016));
+        assert_eq!(addrs.get("sum_words"), Some(&0x0800_004c));
+        assert_eq!(addrs.get("buf_src"), Some(&0x2000_0000));
+        assert_eq!(addrs.get("buf_dst"), Some(&0x2000_0008));
+        let sizes = symbol_sizes(&bytes).expect("symbol_sizes");
+        assert_eq!(sizes.get("init_pair"), Some(&26));
+        assert_eq!(sizes.get("sum_words"), Some(&24));
+        let (base, hws) = text_halfwords(&bytes).expect("text_halfwords");
+        assert_eq!(base, 0x0800_0000);
+        assert_eq!(hws.len(), 0x76 / 2);
+    }
 }
