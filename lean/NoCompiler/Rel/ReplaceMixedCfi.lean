@@ -142,6 +142,122 @@ theorem step_succ {img : Image} {P : Perm} {s t : RV64Mixed.State} (st : RV64Mix
       simp only [RV64Mixed.exec] at run
       cases run; simp [NoCompiler.State.setPc]
 
+/-! ## The jump filter: only jump-like halfwords have a static successor other than the
+fall-through -/
+
+set_option maxHeartbeats 2000000 in
+/-- The base decoder gives a `jal` only for opcode 0x6f. -/
+theorem decode_jal {w : BitVec 32} {rd : Reg} {off : BitVec 21} (h : decode w = some (.jal rd off)) :
+    bits w 0 7 = 0x6f := by
+  unfold decode at h
+  generalize hop : bits w 0 7 = opc at h
+  dsimp only at h
+  split at h
+  all_goals first
+    | rfl
+    | (repeat' split at h) <;> simp at h
+
+set_option maxHeartbeats 2000000 in
+/-- The base decoder gives a branch only for opcode 0x63. -/
+theorem decode_branch {w : BitVec 32} {op : BrOp} {a b : Reg} {off : BitVec 13}
+    (h : decode w = some (.branch op a b off)) : bits w 0 7 = 0x63 := by
+  unfold decode at h
+  generalize hop : bits w 0 7 = opc at h
+  dsimp only at h
+  split at h
+  all_goals first
+    | rfl
+    | (repeat' split at h) <;> simp at h
+
+/-- `f` at `a, a + 1, …` (`n` of them). -/
+def allFrom (f : Nat → Bool) (a : Nat) : Nat → Bool
+  | 0 => true
+  | n + 1 => f a && allFrom f (a + 1) n
+
+theorem allFrom_sound {f : Nat → Bool} : ∀ {a n : Nat}, allFrom f a n = true →
+    ∀ x, a ≤ x → x < a + n → f x = true
+  | _, 0, _, _, h1, h2 => absurd h2 (by omega)
+  | a, n + 1, h, x, h1, h2 => by
+    simp only [allFrom, Bool.and_eq_true] at h
+    by_cases e : x = a
+    · exact e ▸ h.1
+    · exact allFrom_sound h.2 x (by omega) (by omega)
+
+/-- A compressed halfword that decodes to a `jal` or a branch is jump-like. -/
+def notJumpC (x : Nat) : Bool :=
+  match decodeFetched (.compressed, BitVec.ofNat 32 x) with
+  | some (.integer (.jal ..)) | some (.integer (.branch ..)) => jumpLike x
+  | _ => true
+
+section
+set_option maxRecDepth 100000
+theorem notJumpC_0 : allFrom notJumpC 0 8192 = true := by decide +kernel
+theorem notJumpC_1 : allFrom notJumpC 8192 8192 = true := by decide +kernel
+theorem notJumpC_2 : allFrom notJumpC 16384 8192 = true := by decide +kernel
+theorem notJumpC_3 : allFrom notJumpC 24576 8192 = true := by decide +kernel
+theorem notJumpC_4 : allFrom notJumpC 32768 8192 = true := by decide +kernel
+theorem notJumpC_5 : allFrom notJumpC 40960 8192 = true := by decide +kernel
+theorem notJumpC_6 : allFrom notJumpC 49152 8192 = true := by decide +kernel
+theorem notJumpC_7 : allFrom notJumpC 57344 8192 = true := by decide +kernel
+end
+
+/-- `notJumpC` on every halfword (the compressed decoder is checked on all 2^16 inputs). -/
+theorem notJumpC_all (x : Nat) (hx : x < 65536) : notJumpC x = true := by
+  have hs := fun k (h : allFrom notJumpC (k * 8192) 8192 = true) =>
+    allFrom_sound h x
+  by_cases h0 : x < 8192; · exact hs 0 notJumpC_0 (by omega) (by omega)
+  by_cases h1 : x < 16384; · exact hs 1 notJumpC_1 (by omega) (by omega)
+  by_cases h2 : x < 24576; · exact hs 2 notJumpC_2 (by omega) (by omega)
+  by_cases h3 : x < 32768; · exact hs 3 notJumpC_3 (by omega) (by omega)
+  by_cases h4 : x < 40960; · exact hs 4 notJumpC_4 (by omega) (by omega)
+  by_cases h5 : x < 49152; · exact hs 5 notJumpC_5 (by omega) (by omega)
+  by_cases h6 : x < 57344; · exact hs 6 notJumpC_6 (by omega) (by omega)
+  exact hs 7 notJumpC_7 (by omega) (by omega)
+
+/-- **The filter is sound**: an instruction whose low halfword is not jump-like has no static
+    successor but the fall-through (or none). -/
+theorem succs_fall {raw : Width × BitVec 32} {op : Operation} (pc : Word)
+    (hd : decodeFetched raw = some op) (hc : raw.1 = .compressed → raw.2.toNat < 65536)
+    (hj : jumpLike (raw.2.toNat % 65536) = false) :
+    staticSuccs pc raw.1 op = none ∨ staticSuccs pc raw.1 op = some [pc + raw.1.bytes] := by
+  obtain ⟨wd, x⟩ := raw
+  cases wd with
+  | compressed =>
+    have hx := hc rfl
+    have hn := notJumpC_all x.toNat hx
+    simp only [Nat.mod_eq_of_lt hx] at hj
+    unfold notJumpC at hn
+    rw [BitVec.ofNat_toNat, BitVec.setWidth_eq, hd] at hn
+    cases op with
+    | integer i =>
+      cases i <;> simp_all [staticSuccs, succI]
+    | _ => simp [staticSuccs]
+  | ordinary =>
+    have hjo : ∀ k, x.toNat % 128 = k → (k = 0x6f ∨ k = 0x63) → False := by
+      intro k hk hk'
+      have h4 : x.toNat % 65536 % 4 = 3 := by omega
+      have h128 : x.toNat % 65536 % 128 = k := by omega
+      simp only [jumpLike, h4, h128, Bool.or_eq_false_iff, Bool.and_eq_false_iff, beq_iff_eq,
+        bne_iff_ne, ne_eq] at hj
+      rcases hk' with rfl | rfl <;> simp_all
+    change RV64Mixed.decodeOrdinary x = some op at hd
+    unfold RV64Mixed.decodeOrdinary at hd
+    dsimp only at hd
+    split at hd
+    all_goals first
+      | (cases hd; simp [staticSuccs])
+      | skip
+    all_goals try (split at hd; · cases hd)
+    all_goals try (split at hd <;> cases hd <;> simp [staticSuccs])
+    all_goals try
+      (obtain ⟨i, hi, rfl⟩ := Option.map_eq_some_iff.mp hd
+       cases i with
+       | jal rd off =>
+         exact absurd (decode_jal hi) fun h => hjo _ (by simpa [bits] using h) (.inl rfl)
+       | branch o a b off =>
+         exact absurd (decode_branch hi) fun h => hjo _ (by simpa [bits] using h) (.inr rfl)
+       | _ => simp [staticSuccs, succI])
+
 section
 variable (E : SysEnv) (imgL : Image) (P : Dom) (s0 : RV64Mixed.State)
 
