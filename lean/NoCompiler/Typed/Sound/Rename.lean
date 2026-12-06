@@ -45,20 +45,6 @@ theorem lookup_rename {ys : List Var} (hnd : ys.Nodup) (x : Nat) : ∀ (n : Nat)
       simp only [List.getElem_cons_succ, hne]
       rw [ih hnd.2 (n + 1) (by simp at hi; omega), show n + 1 + i = n + (i + 1) by omega]
 
-theorem lookup_some_of_mem {α β : Type} [BEq α] [LawfulBEq α] {l : List (α × β)} {a : α} {b : β}
-    (h : (a, b) ∈ l) : ∃ b', l.lookup a = some b' := by
-  induction l with
-  | nil => simp at h
-  | cons p r ih =>
-    obtain ⟨x, y⟩ := p
-    simp only [List.lookup]
-    split
-    · exact ⟨_, rfl⟩
-    · rename_i hne
-      rcases List.mem_cons.1 h with e | h
-      · cases e; simp at hne
-      · exact ih h
-
 /-- A byte field `byteAt` finds is a held capability's field. -/
 theorem Fn.byteAt_maxVar {S : STy} {a t : IExpr} (h : Fn.byteAt S a = some t) :
     t.maxVar ≤ S.maxVar := by

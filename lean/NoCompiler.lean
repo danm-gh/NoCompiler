@@ -121,9 +121,6 @@ import NoCompiler.A64.Rel.DagRun
 import NoCompiler.A64.Rel.Infer
 import NoCompiler.Rel.TypeView
 import NoCompiler.Rel.TypeGuided
-import NoCompiler.A64.Rel.TypedView
-import NoCompiler.A64.Rel.TypedInv
-import NoCompiler.A64.Rel.InferTyped
 import NoCompiler.Armv7em.Isa
 import NoCompiler.Armv7em.Machine
 import NoCompiler.Armv7em.Spec
