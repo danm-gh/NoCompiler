@@ -1,12 +1,17 @@
 name: ci
 
-# Pull requests only (and by hand). A push, to `next` or anywhere, runs
+# Pull requests, pushes to main, and by hand. A push to any other branch runs
 # nothing here: before a change is proposed it is checked on the developer's
-# machine with scripts/ci/local.sh, which runs these same jobs. CI is for the
-# claim a pull request makes, not for every commit on the way to it.
+# machine with scripts/ci/local.sh, which runs these same jobs.
+# A push to main (a merge) checks the merged tree and is the only run that saves
+# caches: GitHub lets a pull request restore caches saved on its base branch but
+# not those of other pull requests, so caches saved on main are the ones every
+# pull request can start from (incremental Lean and Rust builds).
 on:
   # Any base branch, so a feature branch proposed against anything is checked.
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 env:
@@ -14,9 +19,11 @@ env:
   RUSTFLAGS: -D warnings
 
 # One in-flight run per pull request: a newer push to it replaces the older run.
+# On main a running check is not cancelled (it saves the caches); later merges
+# queue behind it and only the newest queued one runs.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # Keep package mirror/network stalls bounded, separately from analysis time.
 # apt options below retain retries and fail with the actual download error.
@@ -31,6 +38,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          # only main saves (see `on:`); pull requests restore main's cache
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Oracles (llvm-mc, clang, ld.lld, qemu-riscv64)
         run: |
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -q
@@ -59,19 +69,17 @@ jobs:
       # Saved as soon as `lake build` passes, before the tests below: a failing test
       # does not lose it.
       # Only this job saves the Lean caches; the other jobs build a subset of its
-      # targets. CI runs on pull requests and by hand, never on push, so a save is
-      # scoped to its pull request and speeds up that pull request's later pushes.
-      # A run started by hand on main (workflow_dispatch) saves to main, which every
-      # new pull request can restore: run it once after a toolchain or lakefile change.
-      # The toolchain (~750 MB) is saved only by such runs, to spare the 10 GB quota.
+      # targets. Only runs on main save (a push to main, or a run started by hand
+      # on main), so the 10 GB quota holds main's caches, which every pull request
+      # restores and builds on incrementally (lake rebuilds only what changed).
       - name: Save the Lean build
-        if: ${{ !cancelled() && steps.lake.outcome == 'success' && steps.lean.outputs.build-hit != 'true' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.lake.outcome == 'success' && steps.lean.outputs.build-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: lean/.lake/build
           key: ${{ steps.lean.outputs.build-key }}
       - name: Save the Lean toolchain
-        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && steps.lake.outcome == 'success' && steps.lean.outputs.elan-hit != 'true' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.lake.outcome == 'success' && steps.lean.outputs.elan-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: ~/.elan
@@ -134,6 +142,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          # only main saves (see `on:`); pull requests restore main's cache
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Thumb oracles
         run: |
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 update -q
@@ -165,6 +176,9 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          # only main saves (see `on:`); pull requests restore main's cache
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all --check
       - run: cargo clippy --release --workspace --all-targets -- -D warnings
 
@@ -181,6 +195,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          # only main saves (see `on:`); pull requests restore main's cache
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo build --release --workspace
       - run: cargo test --release --workspace --lib --bins --no-fail-fast
         env:
@@ -211,6 +228,9 @@ jobs:
         with:
           targets: aarch64-unknown-linux-gnu
       - uses: Swatinem/rust-cache@v2
+        with:
+          # only main saves (see `on:`); pull requests restore main's cache
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Every gate that has no tool skips silently, which is the worst
       # possible outcome: a green run that measured nothing. These are what
       # the oracle-backed gates need, named so a missing one is visible.
@@ -262,6 +282,9 @@ jobs:
         with:
           targets: aarch64-unknown-linux-gnu
       - uses: Swatinem/rust-cache@v2
+        with:
+          # only main saves (see `on:`); pull requests restore main's cache
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The cross gcc because this runner is x86-64 and a `.a64` fixture
       # has to be AArch64; qemu because several of them are executed.
       - run: |
@@ -295,6 +318,9 @@ jobs:
         with:
           targets: aarch64-unknown-linux-gnu
       - uses: Swatinem/rust-cache@v2
+        with:
+          # only main saves (see `on:`); pull requests restore main's cache
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # The cross gcc because this runner is x86-64 and a `.a64` fixture
       # has to be AArch64; qemu because several of them are executed.
       - run: |
@@ -389,6 +415,9 @@ jobs:
         with:
           targets: riscv64imac-unknown-none-elf
       - uses: Swatinem/rust-cache@v2
+        with:
+          # only main saves (see `on:`); pull requests restore main's cache
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Rust frontend and integration-test dependencies
         run: |
           sudo apt-get update -q
@@ -431,6 +460,9 @@ jobs:
         with:
           targets: riscv64imac-unknown-none-elf
       - uses: Swatinem/rust-cache@v2
+        with:
+          # only main saves (see `on:`); pull requests restore main's cache
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Rust frontend and integration-test dependencies
         run: |
           sudo apt-get update -q
