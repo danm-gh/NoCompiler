@@ -1,8 +1,9 @@
-//! `nocompiler-rel l4-multi`: the L4 theorem instance for replacing several functions of one
-//! static RV64 ELF in place (docs/rel/multi-region.md).
+//! The L4 theorem instance for replacing several functions of one static RV64 ELF in place
+//! (docs/rel/multi-region.md). No CLI of its own: the entry is `verify ORIG.elf:F1,F2 CANDIDATE`.
 //!
 //! From `ORIG.elf` and regions `START:END:CAND.s[:FUNCTION]` (or `FUNC:CAND.s[:FUNCTION]`), it
-//! 1. runs `nocompiler-rel l4` once per region (`L4Gen.<NAME>R<k>`, an unchanged single-region
+//! 1. runs the single-region generation once per region (for now the `l4` subcommand as a child
+//!    process; once it is folded into `verify`, its library entry) (`L4Gen.<NAME>R<k>`, an unchanged single-region
 //!    instance over the same original file). Each gives the region's checks, its scans, and its
 //!    H-cfi and H-entry, which are statements about the original only;
 //! 2. writes `L4Gen.<NAME>.{Elf, Main}`. The candidate file is the original patched once per
@@ -14,37 +15,36 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
-use std::process::{Command, ExitCode};
+use std::process::Command;
 
 use crate::l4gen::{diagnose, fill, find_symbol, hex, parse_elf, parse_hex, relative};
 
-#[derive(clap::Args)]
-pub struct L4MultiArgs {
+/// A multi-region L4 request. No CLI of its own: `verify ORIG.elf:F1,F2 CANDIDATE` (E) builds
+/// one and calls [`MultiSpec::generate`].
+pub struct MultiSpec {
     /// The original static RV64 ELF.
-    #[arg(value_name = "ORIG.elf")]
-    elf: String,
-    /// The replaced regions with their candidates: hex addresses (END exclusive) or a function
-    /// symbol of the ELF's `.symtab`, then typed assembly with a `#:` signature header.
-    #[arg(value_name = "START:END:CAND.s[:FN] | FUNC:CAND.s[:FN]", num_args = 2.., required = true)]
-    regions: Vec<String>,
+    pub elf: String,
+    /// The replaced regions with their candidates: `START:END:CAND.s[:FN]` (hex addresses, END
+    /// exclusive) or `FUNC:CAND.s[:FN]` (a function symbol of the ELF's `.symtab`). The candidate
+    /// is typed assembly with a `#:` signature header.
+    pub regions: Vec<String>,
     /// Module name: the modules are `L4Gen.<NAME>.*`, the regions `L4Gen.<NAME>R<k>.*`.
-    #[arg(long)]
-    name: String,
+    pub name: String,
     /// The Lean project directory.
-    #[arg(long, default_value = "lean")]
-    lean: PathBuf,
+    pub lean: PathBuf,
     /// Work directory (one subdirectory per region).
-    #[arg(long)]
-    keep: Option<PathBuf>,
+    pub keep: Option<PathBuf>,
     /// Build the generated modules (`lake build L4Gen.<NAME>.Main`, through `nc-lean` if found).
-    #[arg(long)]
-    build: bool,
-    /// Passed to each region's `l4`: write the modules even if a precheck of a kernel scan fails.
-    #[arg(long)]
-    force: bool,
+    pub build: bool,
+    /// Passed to each region's single-region generation: write the modules even if a precheck of
+    /// a kernel scan fails. The multi-region modules import each region's `Hyps`, not its `Addr`
+    /// (the address-taken scan that supports H-call), so a failing address-taken scan does not
+    /// block them; it is reported in the region's `prechecks`.
+    pub force: bool,
     /// Replace existing `L4Gen/<NAME>` and `L4Gen/<NAME>R<k>` directories.
-    #[arg(long)]
-    overwrite: bool,
+    pub overwrite: bool,
+    /// The `nocompiler-rel` executable for the single-region generation (default: this one).
+    pub exe: Option<PathBuf>,
 }
 
 struct Region {
@@ -53,17 +53,7 @@ struct Region {
     cand: String,
 }
 
-impl L4MultiArgs {
-    pub fn run(self) -> ExitCode {
-        match self.go() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("nocompiler-rel l4-multi: {e}");
-                ExitCode::from(3)
-            }
-        }
-    }
-
+impl MultiSpec {
     fn region(&self, bytes: &[u8], spec: &str) -> Result<Region, String> {
         let parts: Vec<&str> = spec.splitn(3, ':').collect();
         match parts[..] {
@@ -77,7 +67,7 @@ impl L4MultiArgs {
                     .split_once(':')
                     .ok_or_else(|| format!("{spec}: expected START:END:CAND.s or FUNC:CAND.s"))?;
                 let (v, n) = find_symbol(bytes, sym)?;
-                eprintln!("l4-multi: {sym} = [{}, {})", hex(v), hex(v + n));
+                eprintln!("multi-region: {sym} = [{}, {})", hex(v), hex(v + n));
                 Ok(Region {
                     lo: v,
                     hi: v + n,
@@ -87,7 +77,9 @@ impl L4MultiArgs {
         }
     }
 
-    fn go(&self) -> Result<(), String> {
+    /// Generate (and with `build`, build) the multi-region instance. Returns the report: the
+    /// modules, the theorem, and per region its module, range, call sites and prechecks.
+    pub fn generate(&self) -> Result<serde_json::Value, String> {
         if !self
             .name
             .chars()
@@ -138,12 +130,15 @@ impl L4MultiArgs {
         }
         let keep = match &self.keep {
             Some(k) => k.clone(),
-            None => std::env::temp_dir().join(format!("nocompiler-l4-multi-{}", self.name)),
+            None => std::env::temp_dir().join(format!("nocompiler-multi-{}", self.name)),
         };
         fs::create_dir_all(&keep).map_err(|e| format!("{}: {e}", keep.display()))?;
 
         // One single-region instance per region.
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let exe = match &self.exe {
+            Some(e) => e.clone(),
+            None => std::env::current_exe().map_err(|e| e.to_string())?,
+        };
         let mut sites = Vec::new();
         for (i, r) in rs.iter().enumerate() {
             let k = i + 1;
@@ -180,7 +175,7 @@ impl L4MultiArgs {
             }
             let report: serde_json::Value =
                 serde_json::from_str(stdout.trim()).map_err(|e| format!("region {k}: {e}"))?;
-            sites.push(report["call_sites"].clone());
+            sites.push((report["call_sites"].clone(), report["prechecks"].clone()));
         }
 
         // The multi-region modules.
@@ -323,7 +318,7 @@ impl L4MultiArgs {
             ("REGIONLIST", list),
             (
                 "IMPORTS",
-                join(&|k, _| format!("import {}.Main", pk(k)), "\n"),
+                join(&|k, _| format!("import {}.Hyps", pk(k)), "\n"),
             ),
             ("ELFS", elfs),
             ("SIZES", sizes),
@@ -414,23 +409,21 @@ impl L4MultiArgs {
             fs::write(dir.join(format!("{m}.lean")), fill(t, &vars))
                 .map_err(|e| format!("{m}.lean: {e}"))?;
         }
-        println!(
-            "{}",
-            serde_json::json!({
-                "modules": format!("{p}.Main"),
-                "dir": dir.display().to_string(),
-                "elf": relative(&elf_path, &std::env::current_dir().unwrap_or_default()),
-                "keep": keep.display().to_string(),
-                "regions": ks().map(|(k, r)| serde_json::json!({
-                    "module": pk(k),
-                    "start": hex(r.lo),
-                    "end": hex(r.hi),
-                    "candidate": r.cand,
-                    "call_sites": sites[k - 1],
-                })).collect::<Vec<_>>(),
-                "theorem": format!("{p}.Main.l4_contracts"),
-            })
-        );
+        let report = serde_json::json!({
+            "modules": format!("{p}.Main"),
+            "dir": dir.display().to_string(),
+            "elf": relative(&elf_path, &std::env::current_dir().unwrap_or_default()),
+            "keep": keep.display().to_string(),
+            "regions": ks().map(|(k, r)| serde_json::json!({
+                "module": pk(k),
+                "start": hex(r.lo),
+                "end": hex(r.hi),
+                "candidate": r.cand,
+                "call_sites": sites[k - 1].0,
+                "prechecks": sites[k - 1].1,
+            })).collect::<Vec<_>>(),
+            "theorem": format!("{p}.Main.l4_contracts"),
+        });
         if self.build {
             let target = format!("{p}.Main");
             let nc = Command::new("sh")
@@ -454,15 +447,76 @@ impl L4MultiArgs {
             fs::write(keep.join("build.log"), &log).map_err(|e| e.to_string())?;
             if !out.status.success() {
                 for d in diagnose(&dir, &log) {
-                    eprintln!("l4-multi: {d}");
+                    eprintln!("multi-region: {d}");
                 }
                 return Err(format!(
                     "lake build {target} failed (log: {})",
                     keep.join("build.log").display()
                 ));
             }
-            eprintln!("l4-multi: built {target}");
+            eprintln!("multi-region: built {target}");
         }
-        Ok(())
+        Ok(report)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn root() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    fn spec(regions: &[&str], name: &str) -> MultiSpec {
+        let r = root();
+        MultiSpec {
+            elf: r.join("examples/l4gen/caller2.elf").display().to_string(),
+            regions: regions.iter().map(|s| (*s).to_owned()).collect(),
+            name: name.into(),
+            lean: r.join("lean"),
+            keep: None,
+            build: false,
+            force: false,
+            overwrite: true,
+            exe: Some(r.join("target/release/nocompiler-rel")),
+        }
+    }
+
+    /// Overlapping regions are rejected before any generation (needs `examples/l4gen/build.sh`).
+    #[test]
+    fn overlapping_regions_rejected() {
+        if !root().join("examples/l4gen/caller2.elf").exists() {
+            return;
+        }
+        let e = spec(
+            &[
+                "0x10009c:0x1000ac:examples/l4gen/inc3_fast.s",
+                "mul5:examples/l4gen/mul5_fast.s",
+            ],
+            "Bad",
+        )
+        .generate()
+        .unwrap_err();
+        assert!(e.contains("overlap"), "{e}");
+    }
+
+    /// Regenerates the committed example `L4Gen.Caller2` (runs the region proofs; build the
+    /// release CLI first). `cargo test --release -p nocompiler-rel -- --ignored caller2`
+    #[test]
+    #[ignore]
+    fn caller2() {
+        std::env::set_current_dir(root()).unwrap();
+        let mut s = spec(
+            &[
+                "inc3:examples/l4gen/inc3_fast.s",
+                "mul5:examples/l4gen/mul5_fast.s",
+            ],
+            "Caller2",
+        );
+        s.elf = "examples/l4gen/caller2.elf".into();
+        s.lean = "lean".into();
+        let report = s.generate().unwrap();
+        assert_eq!(report["theorem"], "L4Gen.Caller2.Main.l4_contracts");
     }
 }

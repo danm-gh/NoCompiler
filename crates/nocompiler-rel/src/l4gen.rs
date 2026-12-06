@@ -547,9 +547,6 @@ impl L4Args {
         }
         let stage1 = fs::read_to_string(pdir.join("Stage1.lean")).map_err(|e| e.to_string())?;
         let cert = fs::read_to_string(pdir.join("cert.lean")).map_err(|e| e.to_string())?;
-        if !cert.contains("table := []") {
-            return Err("the region certificate has an agreement table: not supported".into());
-        }
 
         // The candidate's words (from the export of the linked candidate).
         let code_r = stage1
@@ -933,6 +930,27 @@ impl Gen {
         let exports = stage1[a..b + "end NoCompiler.Typed.Export.right".len()]
             .replace("NoCompiler.Typed.Export.left", &format!("{p}.Left"))
             .replace("NoCompiler.Typed.Export.right", &format!("{p}.Right"));
+        // The agreement table: one kernel-checked refutation per entry (as `prove --kernel`).
+        let (main, ents) = crate::prove::split_table(cert.trim())?;
+        let mut refs = String::new();
+        let mut tabs = String::new();
+        for (k, e) in ents.iter().enumerate() {
+            let _ = writeln!(
+                refs,
+                "def ref_{k} : List (Tm × Bool) × List Typed.Cert := {e}"
+            );
+            let _ = writeln!(
+                tabs,
+                "theorem tab_{k} : (refuteQuery ref_{k}.1).check ref_{k}.2 = true := by decide +kernel"
+            );
+        }
+        let tab = if ents.is_empty() {
+            "trivial".to_owned()
+        } else {
+            let mut v: Vec<String> = (0..ents.len()).map(|k| format!("tab_{k}")).collect();
+            v.push("trivial".into());
+            format!("⟨{}⟩", v.join(", "))
+        };
         let line = |pre: &str| {
             stage1
                 .lines()
@@ -946,10 +964,9 @@ impl Gen {
 both sides linked at the region's address (`orig.s`: the region of `{orig}`, disassembled).\nThe typed exports `Left` (the original's words)\n\
 and `Right` (the candidate), and the region certificate `R.cert`, which observes every register.\n-/\n\
 {exports}\n\nnamespace {p}.R\nopen NoCompiler NoCompiler.Rel\n{code_l}\n{code_r}\nopen {p}.Left in\ndef fnL : Typed.Fn := fn_{fname}\nopen {p}.Right in\ndef fnR : Typed.Fn := fn_{fname}\n\
-def cert : Cert := {cert}\ntheorem tab_ok : TableOk cert.table := trivial\nend {p}.R\n",
+{refs}def cert : Cert := {main}\n{tabs}theorem tab_ok : TableOk cert.table := {tab}\nend {p}.R\n",
             code_l = line("def codeL : Code")?,
             code_r = line("def codeR : Code")?,
-            cert = cert.trim(),
         ))
     }
 }

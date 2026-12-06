@@ -84,6 +84,20 @@ parameter `conv : Seg …` whose domain is `[(0x8d3e8, 1948)]`.
 
 **Open: no ConvPerChannel certificate exists yet.**
 
+Two obstacles beyond the certificate itself (2026-12-06):
+
+- **ConvPerChannel is not a leaf.** It calls requant at 6 sites (`jalr` at 0x8d628, 0x8d808,
+  0x8d8cc, 0x8d9b8, 0x8da60, 0x8db10). `regionChecks` requires a leaf region (`callees` empty).
+  The segment model also requires that a region is entered only at its entry, and every return
+  from requant re-enters ConvPerChannel partway. A certificate for it needs regions with calls
+  out and returns back in: the region run summarizes each call by the callee's contract (here,
+  requant, itself replaced).
+- **The earlier candidate is not in place.** `person-pair-dot.elf` replaces ConvPerChannel's
+  1,948 B by 3,152 B plus a 188-B helper (docs/rel/replacement.md §12). That candidate needs the
+  layout of §12, not in-place patching. An in-place candidate must fit in 1,948 B.
+
+The certificate itself:
+
 - The pair-dot candidate needs k:1 loop alignment with unroll-and-jam and packed arithmetic, which
   the rel inference does not do yet (docs/rel/type-guided.md §8.6).
 - A memory-reading candidate is covered by `typedSegRd`. `regionChecks`'s `memFree` only says
@@ -101,3 +115,82 @@ parameter `conv : Seg …` whose domain is `[(0x8d3e8, 1948)]`.
   every region `typedSeg` covers.
 
 Once such a certificate exists, it is passed as `conv`, with no change to the theorem.
+
+## Memory-reading candidates (`memFree`, `noFpR`)
+
+`regionChecks` needs `fnR.sig.memFree`. That only excludes entry capabilities that constrain
+memory contents, so a candidate that reads its borrowed tensors passes it. What excludes reading
+candidates is `noFpR` (no readable byte at all), which `typedSeg` and the generated single-region
+`Elf.l4` (`noFp_ok`) need.
+
+`typedSegRd` drops `noFpR`. Its entry condition `typedPreRd` is `typedPre` plus the read
+condition: for the signature witness `a`, every byte the candidate's permission can read misses
+`Z`. In a multi-region instance this splits as:
+
+- `typedPre` is the region's H-entry, from the single-region instance's checks (`Hyps.entry`);
+- the read condition is one more input contract per region (**H-rd**): at every reached entry,
+  for every `a` that satisfies the signature's precondition, the candidate's readable bytes miss
+  the replaced code bytes `Z`. It says that the region's pointer arguments never point into
+  replaced code. It is checkable on a run like H-miss.
+- `typedPreRd_of_noFp`: when `noFpR` holds, the read condition holds for every `Z`, so H-rd is not
+  needed.
+
+What the generator needs for it: the single-region instance must not require `noFp_ok` when the
+candidate reads memory (its `Elf.l4` is `refineM`, which needs `noFpR`). The multi-region generator only imports
+`Region`, `RegionOk`, `Elf` (the fetch and binding lemmas), `Cfi` and `Hyps`. Then `seg<k>` is
+`typedSegRd` and `Main` takes H-rd for that region.
+
+## Generating a multi-region L4 instance
+
+The entry is `verify ORIG.elf:F1,F2 CANDIDATE` (the CLI that folds `nocompiler-rel l4` in, E). No
+separate subcommand exists. For several functions it calls `l4multi::MultiSpec::generate`
+(crates/nocompiler-rel/src/l4multi.rs, templates `l4multi/*.lean.in`). A region is
+`START:END:CAND.s[:FN]` or `FUNC:CAND.s[:FN]`. The generator:
+
+1. Sorts the regions and rejects overlapping ones and regions outside the executable segment.
+2. Runs `nocompiler-rel l4` once per region (docs/rel/replacement.md §18). Region `k` becomes
+   the single-region instance `L4Gen.<NAME>R<k>` over the same original file. It proves the
+   region pair, the region checks, and the strict CFI scan, and supplies H-cfi and H-entry for
+   that region. Both are statements about the original only, so they hold unchanged in the
+   multi-region instance.
+3. Writes `L4Gen.<NAME>.Elf`:
+   - the candidate file is the original patched once per region (`elf<k> = patchElf elf<k-1> …`);
+   - each candidate's words are bound in the patched image;
+   - the images fetch the same outside the union of the regions. The fetch that straddles a
+     region's start is decided on concrete bytes, unless it lies in another region;
+   - the regions are disjoint;
+   - the processes start equal but for memory in the union `Z` (`byte_patch` once per patch).
+   `Elf.l4` is `refineMM` over `[seg1, …, segn]`, with `seg<k> = typedSeg` from region `k`'s
+   region checks.
+4. Writes `L4Gen.<NAME>.Main`. `l4_contracts` takes, per region, the input contracts H-dyn, H-call
+   and H-callsp. Once for the file, it takes H-safe, H-term, H-sp and H-miss-rest over the union
+   of the regions, H-sysmiss, and `EnvLocal`.
+
+The multi-region modules import each region's `Hyps`, not its `Addr`. The address-taken scan
+only supports H-call, which stays an input contract. A conservative address-taken precheck
+therefore does not block the multi-region theorem: with `force` it is passed through, and the
+report lists each region's prechecks. A failing CFI precheck still fails the build, because `Cfi`
+is imported.
+
+**Example.** `examples/l4gen/caller2.elf`: `_start` calls `inc3` and `mul5`, and both are
+replaced (`inc3_fast.s`, `mul5_fast.s`; adjacent regions). `L4Gen.Caller2.Main.l4_contracts`
+builds with the standard axioms only. The ignored test `l4multi::tests::caller2` regenerates it.
+
+**person: not yet.** Requant (B2) passes every check of the single-region instance. The second
+region must be a leaf function that passes the strict CFI scan (below). For one of them,
+`tflite::micro::AlignSizeUp` (20 B at 0x87db4, candidate `examples/rel/alignsizeup_reassoc.s`):
+- `prove` accepts the pair, typed;
+- the Lean typed check `fnL.check codeL` is false for both sides, which use `remu`;
+- so `RegionOk` fails. The Rust and Lean typed checkers disagree on `remu`.
+The other leaf candidates that pass the scan are trivial (two instructions) or
+`exp_on_negative_values` (868 B, fixed-point arithmetic).
+
+**Which person functions the strict CFI scan admits.** The scan quantifies over every 2-aligned pc
+of the text. The upper half of a 4-byte instruction, read as a compressed instruction, can be a
+`c.j`/`c.beqz`/`c.bnez` into the region:
+- `TfLiteIntArrayGetSizeInBytes` fails from 0x88016 (inside `addi a1, a1, -784`);
+- `RuntimePaddingType` and `MultiplyByQuantizedMultiplier(long, int, int)` (from 0x8dd8e) fail
+  the same way.
+Of 910 person functions of 8–4,000 B, 70 consist of 4-byte instructions and pass the scan.
+Admitting the others needs an instruction-boundary scan: static successors of boundaries are
+boundaries. It also needs an input contract that dynamic jumps land on boundaries.
