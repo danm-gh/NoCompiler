@@ -23,21 +23,25 @@ open NoCompiler
     `AT_ENTRY`. Only these may differ between coupled handoffs. -/
 def elfTags : List Word := [3, 5, 9]
 
-/-- Coupled inputs and layout choices of two RV64 handoffs. -/
-structure Coupled (inL inR : Input) (cL cR : LinuxRV64.Choice) : Prop where
+/-- Coupled inputs and layouts (ISA-free part of `Coupled`). -/
+structure LayoutCoupled (inL inR : Input) (lL lR : Layout) : Prop where
   input : inL = inR
+  stackLo : lL.stackLo = lR.stackLo
+  stackHi : lL.stackHi = lR.stackHi
+  sp : lL.sp = lR.sp
+  strings : lL.strings = lR.strings
+  random : lL.random = lR.random
+  slack : lL.slack = lR.slack
+  mappings : lL.mappings = lR.mappings
+  auxTags : lL.auxiliary.map Prod.fst = lR.auxiliary.map Prod.fst
+  auxValues : ∀ j, j < lL.auxiliary.length →
+    lL.auxiliary[j]?.map Prod.snd ≠ lR.auxiliary[j]?.map Prod.snd →
+      (lL.auxiliary[j]?.map Prod.fst).any (· ∈ elfTags)
+
+/-- Coupled inputs and layout choices of two RV64 handoffs: also the same register file. -/
+structure Coupled (inL inR : Input) (cL cR : LinuxRV64.Choice) : Prop
+    extends LayoutCoupled inL inR cL.toLayout cR.toLayout where
   registers : cL.registers = cR.registers
-  stackLo : cL.stackLo = cR.stackLo
-  stackHi : cL.stackHi = cR.stackHi
-  sp : cL.sp = cR.sp
-  strings : cL.strings = cR.strings
-  random : cL.random = cR.random
-  slack : cL.slack = cR.slack
-  mappings : cL.mappings = cR.mappings
-  auxTags : cL.auxiliary.map Prod.fst = cR.auxiliary.map Prod.fst
-  auxValues : ∀ j, j < cL.auxiliary.length →
-    cL.auxiliary[j]?.map Prod.snd ≠ cR.auxiliary[j]?.map Prod.snd →
-      (cL.auxiliary[j]?.map Prod.fst).any (· ∈ elfTags)
 
 /-- The words above `argc` before the auxiliary vector: argv, NULL, envp, NULL. -/
 def vecPrefix (input : Input) (layout : Layout) : List Byte :=
@@ -185,16 +189,16 @@ theorem stackMemory_coupled {input : Input} {lL lR : Layout}
 
 /-- **Coupled handoffs start in agreeing memories**: equal wherever the two ELF images give the
     same byte (outside both, or unchanged), except the value words of differing auxv entries. -/
-theorem memory_coupled {elfL elfR : Elf} {inL inR : Input} {cL cR : LinuxRV64.Choice}
-    (h : Coupled inL inR cL cR) {x : Word} (hb : elfL.byte x = elfR.byte x)
-    (hx : ¬ AuxValueWord inL cL.toLayout cR.toLayout x) :
-    memory elfL inL cL.toLayout x = memory elfR inR cR.toLayout x := by
+theorem memory_coupled {elfL elfR : Elf} {inL inR : Input} {lL lR : Layout}
+    (h : LayoutCoupled inL inR lL lR) {x : Word} (hb : elfL.byte x = elfR.byte x)
+    (hx : ¬ AuxValueWord inL lL lR x) :
+    memory elfL inL lL x = memory elfR inR lR x := by
   simp only [memory, Elf.overlay, hb]
   congr 1
   rw [← h.input]
   simp only [initialBacking, stackContains, Layout.backing, Layout.mappingAt, h.stackLo, h.stackHi,
     h.mappings, h.slack]
-  by_cases hc : decide (cR.stackLo ≤ x.toNat ∧ x.toNat < cR.stackHi) = true <;>
+  by_cases hc : decide (lR.stackLo ≤ x.toNat ∧ x.toNat < lR.stackHi) = true <;>
     simp only [hc, ↓reduceIte, Bool.false_eq_true]
   exact stackMemory_coupled h.sp h.strings h.random h.slack h.auxTags hx
 
@@ -208,23 +212,23 @@ theorem coupled_initial {elfL elfR : Elf} {inL inR : Input} {cL cR : LinuxRV64.C
     (LinuxRV64.initial elfR inR cR).pc = elfR.entry ∧
     ∀ x, elfL.byte x = elfR.byte x → ¬ AuxValueWord inL cL.toLayout cR.toLayout x →
       (LinuxRV64.initial elfL inL cL).mem x = (LinuxRV64.initial elfR inR cR).mem x := by
-  refine ⟨?_, rfl, rfl, fun x hb hx => memory_coupled h hb hx⟩
+  refine ⟨?_, rfl, rfl, fun x hb hx => memory_coupled h.toLayoutCoupled hb hx⟩
   simp only [LinuxRV64.initial, h.registers, h.sp]
 
 /-- An auxv value word that differs is one of the ELF-determined tags. -/
-theorem auxValueWord_tag {inL inR : Input} {cL cR : LinuxRV64.Choice} (h : Coupled inL inR cL cR)
-    {x : Word} (hx : AuxValueWord inL cL.toLayout cR.toLayout x) :
-    ∃ (j : Nat) (t : Word), (auxEntries cL.toLayout)[j]?.map Prod.fst = some t ∧ t ∈ elfTags := by
+theorem auxValueWord_tag {inL inR : Input} {lL lR : Layout} (h : LayoutCoupled inL inR lL lR)
+    {x : Word} (hx : AuxValueWord inL lL lR x) :
+    ∃ (j : Nat) (t : Word), (auxEntries lL)[j]?.map Prod.fst = some t ∧ t ∈ elfTags := by
   obtain ⟨j, r, _, hv, _⟩ := hx
-  have hl : cL.auxiliary.length = cR.auxiliary.length := by
+  have hl : lL.auxiliary.length = lR.auxiliary.length := by
     simpa using congrArg List.length h.auxTags
   simp only [auxEntries] at hv ⊢
-  by_cases hj : j < cL.auxiliary.length
-  · have hv' : cL.auxiliary[j]?.map Prod.snd ≠ cR.auxiliary[j]?.map Prod.snd := by
+  by_cases hj : j < lL.auxiliary.length
+  · have hv' : lL.auxiliary[j]?.map Prod.snd ≠ lR.auxiliary[j]?.map Prod.snd := by
       rwa [List.getElem?_append_left hj, List.getElem?_append_left (by omega)] at hv
     have t := h.auxValues j hj hv'
     rw [List.getElem?_eq_getElem hj] at t
-    refine ⟨j, cL.auxiliary[j].1, ?_, by simpa using t⟩
+    refine ⟨j, lL.auxiliary[j].1, ?_, by simpa using t⟩
     rw [List.getElem?_append_left hj, List.getElem?_eq_getElem hj]; rfl
   · exfalso; apply hv
     rw [List.getElem?_append_right (by omega), List.getElem?_append_right (by omega), hl]
