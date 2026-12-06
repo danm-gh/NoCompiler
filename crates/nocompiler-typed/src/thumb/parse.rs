@@ -894,8 +894,10 @@ pub fn parse(src: &str) -> Result<Program, ParseError> {
             msg: "instruction outside a function".into(),
         })?;
         let pc_idx = func.instrs.len();
-        for (lab, _) in pending_labels.drain(..) {
-            func.labels.insert(lab, pc_idx);
+        for (label, line) in pending_labels.drain(..) {
+            if func.labels.insert(label.clone(), pc_idx).is_some() {
+                return Err(ParseError { line, msg: format!("duplicate Thumb label '{label}'") });
+            }
         }
         let annots = std::mem::take(&mut pending_annots);
         func.instrs.push(PInstr {

@@ -6,7 +6,7 @@ use crate::diagnostic::{CheckError, Rule};
 use crate::formula::Formula;
 use crate::isa::Reg;
 use crate::lin::{Lin, Names, Var};
-use crate::point::{Point, check_facts, check_values};
+use crate::point::{Point, StackSlots, check_facts, check_values, slots_after_write};
 use crate::presburger::{self, QueryPolicy};
 use crate::program::changed_preserved;
 use crate::sig::{CapKind, Sig};
@@ -21,7 +21,7 @@ const LR: u8 = 14;
 const PC: u8 = 15;
 const KEPT: [u8; 10] = [LR, 4, 5, 6, 7, 8, 9, 10, 11, SP];
 
-pub(super) type Ty = Point<BTreeMap<u8, Lin>, Formula, (), (), ()>;
+pub(super) type Ty = Point<BTreeMap<u8, Lin>, Formula, StackSlots<i128, ()>, (), ()>;
 
 pub(super) struct Record {
     pub(super) kept: Vec<(u8, Var)>,
@@ -57,18 +57,33 @@ fn memory_address(state: &Ty, mode: &AddrMode) -> Option<Lin> {
     Some(address)
 }
 
-fn memory_allowed(
-    state: &Ty, base: &[Formula], sig: &Sig, address: &Lin, width: u8, align: u8, write: bool,
-) -> bool {
-    let access = Access { address, width: width as i128 };
-    (align <= 1 || entails(state, base, &Formula::Dvd(align as i128, address.clone())))
-        && sig.borrow.iter().any(|clause| {
-            let CapKind::Bytes { base: start, len, mode, .. } = &clause.kind else { return false };
-            (!write || *mode == Mode::Rw) && access.covered(
-                (start, len), &clause.guard, AccessProof::BoundsThenGuard,
-                |_, goal| entails(state, base, goal),
-            ).unwrap_or(false)
-        })
+#[derive(Clone, Copy)]
+enum Memory {
+    Borrowed,
+    Stack,
+}
+
+fn memory_region(
+    state: &Ty, base: &[Formula], sig: &Sig, stack_start: &Lin,
+    access: Access<'_>, align: u8, write: bool,
+) -> Option<Memory> {
+    let prove = |goal: &Formula| entails(state, base, goal);
+    if align > 1 && !prove(&Formula::Dvd(align as i128, access.address.clone())) {
+        return None;
+    }
+    let borrowed = sig.borrow.iter().any(|clause| {
+        let CapKind::Bytes { base: start, len, mode, .. } = &clause.kind else { return false };
+        (!write || *mode == Mode::Rw) && access.covered(
+            (start, len), &clause.guard, AccessProof::BoundsThenGuard, |_, goal| prove(goal),
+        ).unwrap_or(false)
+    });
+    if borrowed {
+        return Some(Memory::Borrowed);
+    }
+    access.covered(
+        (stack_start, &Lin::konst(sig.stack)), &Formula::True,
+        AccessProof::BoundsThenGuard, |_, goal| prove(goal),
+    ).is_some_and(|covered| covered).then_some(Memory::Stack)
 }
 
 fn effect(instr: &Instr) -> Option<(u8, AddSub<u8>)> {
@@ -90,7 +105,8 @@ fn effect(instr: &Instr) -> Option<(u8, AddSub<u8>)> {
         }
         _ => return None,
     };
-    (rd < SP || rd == LR).then_some((rd, AddSub { lhs, rhs, subtract }))
+    let stack_adjustment = matches!(instr, Instr::AddImm { rn: SP, .. } | Instr::SubImm { rn: SP, .. });
+    (rd < SP || rd == LR || rd == SP && stack_adjustment).then_some((rd, AddSub { lhs, rhs, subtract }))
 }
 
 pub(super) fn function(func: &Func, sig: &Sig, names: &mut Names) -> Result<Record, CheckError> {
@@ -125,10 +141,22 @@ pub(super) fn function(func: &Func, sig: &Sig, names: &mut Names) -> Result<Reco
             entry.regs.insert(r.0, value.clone());
         }
     }
-    let base: Vec<_> = sig.borrow.iter().map(|clause| {
+    let mut base: Vec<_> = sig.borrow.iter().map(|clause| {
         capability_facts(&clause.guard, &clause.kind, CapabilityValidity::RangeBounds, WORD)
             .ok_or_else(|| error(Rule::Sig, sig.line, "overflow in capability bounds"))
     }).collect::<Result<_, _>>()?;
+    let entry_sp = &entry.regs[&SP];
+    let stack_start = entry_sp.add_const(-sig.stack)
+        .ok_or_else(|| error(Rule::Sig, sig.line, "overflow in the stack range"))?;
+    base.extend([
+        Formula::le(&Lin::konst(sig.stack), entry_sp).unwrap(),
+        Formula::lt(entry_sp, &Lin::konst(WORD)).unwrap(),
+        Formula::Dvd(8, entry_sp.clone()),
+    ]);
+    let entry_lr = &entry.regs[&LR];
+    base.extend(Formula::unsigned_bounds(entry_lr, WORD).unwrap());
+    let entry_sp = entry_sp.clone();
+    let slot = |address: &Lin| address.sub(&entry_sp).and_then(|offset| offset.as_const());
     let mut points = vec![None; count];
     check_points(
         names,
@@ -139,15 +167,17 @@ pub(super) fn function(func: &Func, sig: &Sig, names: &mut Names) -> Result<Reco
             let state = match incoming.as_slice() {
                 [] => None,
                 [state] => Some(state.clone()),
-                [first, peers @ ..] => Some(Ty {
-                    regs: crate::point::join_sparse_registers(
-                        &first.regs, peers.iter().map(|p| &p.regs), |_| names.fresh("x"),
-                    ),
-                    facts: crate::point::intersect_facts(
-                        &first.facts, peers.iter().map(|p| p.facts.as_slice()), |fact| fact,
-                    ),
-                    ..Default::default()
-                }),
+                [first, peers @ ..] => {
+                    let (facts, wide) = first.join_facts_and_slots(peers, |fact| fact);
+                    Some(Ty {
+                        regs: crate::point::join_sparse_registers(
+                            &first.regs, peers.iter().map(|p| &p.regs), |_| names.fresh("x"),
+                        ),
+                        facts,
+                        slots: StackSlots { wide, narrow: () },
+                        ..Default::default()
+                    })
+                }
             };
             points[index] = state.clone();
             Ok(state)
@@ -186,8 +216,15 @@ pub(super) fn function(func: &Func, sig: &Sig, names: &mut Names) -> Result<Reco
                     let address = memory_address(&state, mode).ok_or_else(|| {
                         error(Rule::Profile, p.line, "unsupported or unknown Thumb load address")
                     })?;
-                    if *rt >= SP || !memory_allowed(&state, &base, sig, &address, *width, *align, false) {
-                        return Err(error(Rule::MemBounds, p.line, "load is not covered by an aligned byte capability"));
+                    let access = Access { address: &address, width: *width as i128 };
+                    if *rt >= SP || memory_region(&state, &base, sig, &stack_start, access, *align, false).is_none() {
+                        return Err(error(Rule::MemBounds, p.line, "load is not covered by an aligned byte range"));
+                    }
+                    if *width == 4
+                        && let Some(value) = slot(&address).and_then(|offset| state.slots.wide.get(&offset)).cloned()
+                    {
+                        state.regs.insert(*rt, value);
+                        return Ok(Step::Edges(vec![(index + 1, state)]));
                     }
                     let value = Lin::var(names.fresh("x"));
                     let extension = if *signed { crate::transfer::LoadExtension::Word }
@@ -200,8 +237,16 @@ pub(super) fn function(func: &Func, sig: &Sig, names: &mut Names) -> Result<Reco
                     let address = memory_address(&state, mode).ok_or_else(|| {
                         error(Rule::Profile, p.line, "unsupported or unknown Thumb store address")
                     })?;
-                    if !state.regs.contains_key(rt) || !memory_allowed(&state, &base, sig, &address, *width, *align, true) {
-                        return Err(error(Rule::MemWrite, p.line, "store is not covered by an aligned writable byte capability"));
+                    let access = Access { address: &address, width: *width as i128 };
+                    let region = memory_region(&state, &base, sig, &stack_start, access, *align, true)
+                        .ok_or_else(|| error(Rule::MemWrite, p.line, "store is not covered by an aligned writable range"))?;
+                    if matches!(region, Memory::Stack) {
+                        let offset = slot(&address);
+                        let value = offset.filter(|off| off % 4 == 0)
+                            .and_then(|_| state.regs.get(rt)).cloned();
+                        state.slots.wide = slots_after_write(
+                            &state.slots.wide, offset, *width as i128, 4, value,
+                        );
                     }
                 }
                 instr => {
@@ -211,6 +256,9 @@ pub(super) fn function(func: &Func, sig: &Sig, names: &mut Names) -> Result<Reco
                     let result = lowered.evaluate(|r| state.regs.get(&r).cloned())
                         .map_err(|_| error(Rule::Syntax, p.line, "overflow in an index expression"))?
                         .ok_or_else(|| error(Rule::Profile, p.line, "register operand has no known value"))?;
+                    if dest == SP && !entails(&state, &base, &Formula::Dvd(4, result.value.clone())) {
+                        return Err(error(Rule::StackShape, p.line, "stack adjustment is not aligned"));
+                    }
                     state.regs.insert(dest, result.value);
                 }
             }

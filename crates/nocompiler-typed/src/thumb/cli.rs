@@ -64,9 +64,13 @@ pub(crate) fn check_file(file: &str, source: &str, args: &CheckArgs) -> ExitCode
     let mut out = String::from("import NoCompiler.Armv7em.Sound.Main\n\nopen NoCompiler NoCompiler.Armv7em\n");
     let mut checked = Vec::new();
     for sig in signatures.values().filter(|s| s.kind == FnKind::Safe) {
-        let Some(func) = program.funcs.iter().find(|f| f.name == sig.name) else {
+        let mut bodies = program.funcs.iter().filter(|f| f.name == sig.name);
+        let Some(func) = bodies.next() else {
             return fail(format!("missing body for {}", sig.name));
         };
+        if bodies.next().is_some() {
+            return fail(format!("multiple bodies for {}", sig.name));
+        }
         if !sig.name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
             return fail(format!("unsupported function name {}", sig.name));
         }
@@ -96,7 +100,8 @@ pub(crate) fn check_file(file: &str, source: &str, args: &CheckArgs) -> ExitCode
             let points = point_table(&mut out, id, "Ty", record.points.iter().enumerate().filter_map(|(index, point)| point.as_ref().map(|point| (index, point))), |_, point| {
                 let registers = lean_bindings(&point.regs);
                 let facts = point.facts.iter().map(lean_formula).collect::<Vec<_>>().join(", ");
-                format!("{{ regs := {registers}, facts := [{facts}] }}")
+                let slots = lean_bindings(&point.slots.wide);
+                format!("{{ regs := {registers}, facts := [{facts}], slots4 := {slots} }}")
             });
             let kept = record.kept.iter().map(|(r, v)| format!("({r}, {})", v.0)).collect::<Vec<_>>();
             let _ = writeln!(out,
