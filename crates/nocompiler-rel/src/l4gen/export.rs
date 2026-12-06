@@ -15,7 +15,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::{ElfFile, Seg, find_symbol, hex, parse_elf, parse_hex, sha256_hex};
+use super::{ElfFile, Seg, find_symbol, hex, parse_elf, parse_hex, rd, sha256_hex};
 
 /// The library modules an export imports.
 pub(crate) const IMPORTS: [&str; 4] = [
@@ -85,12 +85,15 @@ pub(crate) fn check_namespace(ns: &str) -> Result<(), String> {
 
 /// `def codeL : Code := ⟨LO#64, #[w#32, …]⟩` from the ELF's words.
 fn code_of(b: &Bound) -> Result<String, String> {
-    let fo = b.ts.off + b.lo - b.ts.vaddr;
+    code_at(b.elf, b.ts, b.lo, b.hi)
+}
+
+fn code_at(elf: &ElfFile, ts: &Seg, lo: u64, hi: u64) -> Result<String, String> {
+    let fo = ts.off + lo - ts.vaddr;
     let mut ws = Vec::new();
-    for k in 0..(b.hi - b.lo) / 4 {
+    for k in 0..(hi - lo) / 4 {
         let at = (fo + 4 * k) as usize;
-        let w = b
-            .elf
+        let w = elf
             .bytes
             .get(at..at + 4)
             .ok_or("the region is outside the file")?;
@@ -101,23 +104,71 @@ fn code_of(b: &Bound) -> Result<String, String> {
     }
     Ok(format!(
         "def codeL : Code := ⟨{}#64, #[{}]⟩",
-        hex(b.lo),
+        hex(lo),
         ws.join(", ")
     ))
 }
 
+/// The path of the ELF, to embed in a Lean string.
+fn embeddable(elf_abs: &Path) -> Result<String, String> {
+    let p = elf_abs.display().to_string();
+    if p.contains('"') || p.contains('\\') {
+        return Err(format!("{p}: a path with `\"` or `\\` cannot be embedded"));
+    }
+    Ok(p)
+}
+
+/// The ELF's bytes and its text image (`elfTree` … `fetchL`), in the export's namespace.
+fn elf_block(elf_abs: &str, elf: &ElfFile, ts: &Seg) -> String {
+    let fsize = elf.bytes.len() as u64;
+    let d = (0..64).find(|d| 8u64 << d >= fsize).unwrap_or(63);
+    format!(
+        "/-! ## The binding to the ELF file -/
+
+/-- The ELF file's bytes, read when this file elaborates. -/
+noncomputable def elfTree : PTree {d} := file_tree \"{elf_abs}\" {d}
+
+def elfSize : Nat := file_size \"{elf_abs}\"
+
+/-- Fails to elaborate when the file no longer has the exported size. -/
+theorem elfSize_eq : elfSize = {fsize} := rfl
+
+noncomputable def elfBytes : ByteArray := treeBytes {d} elfSize elfTree
+
+/-- The ELF file's sha256 when exported (`proof check` compares it with the file). -/
+def elfSha256 : String := \"{sha}\"
+
+/-- The text segment (file offset {t0}, {tsz} bytes at {base}) as a code image. -/
+noncomputable def imgL : RV64Mixed.Image := textImage elfBytes {base} {t0} {tsz}
+
+noncomputable def getL (j : Nat) : Option Byte :=
+  if j < {tsz} then (if {t0} + j < {fsize} then getP {d} elfTree ({t0} + j) else none).map toByte
+  else none
+
+theorem imgL_get : (fun j => imgL.bytes[j]?) = getL := by
+  funext j
+  simp only [imgL, textImage_get, elfBytes, treeBytes_get, elfSize_eq, getL]
+
+theorem fetchL : imgL.fetch = fetchG getL {base} := by
+  rw [fetch_eq_fetchG, imgL_get]; rfl
+",
+        sha = sha256_hex(&elf.bytes),
+        t0 = hex(ts.off),
+        tsz = hex(ts.filesz),
+        base = hex(ts.vaddr),
+    )
+}
+
+/// `theorem binding`, after `codeL` and `elf_block`.
+const BINDING: &str = "/-- **The binding**: the ELF's text maps `codeL`'s words at `codeL.base` (decoded by the kernel). -/
+theorem binding : bindB imgL codeL = true := by
+  rw [bindB_eq, fetchL]; decide +kernel
+";
+
 /// The export's source.
 pub(crate) fn source(ns: &str, b: &Bound, typed: Option<&TypedPart>) -> Result<String, String> {
-    let fsize = b.elf.bytes.len() as u64;
-    let d = (0..64).find(|d| 8u64 << d >= fsize).unwrap_or(63);
-    let (t0, tsz, base) = (b.ts.off, b.ts.filesz, b.ts.vaddr);
     let len = b.hi - b.lo;
-    let elf_abs = b.elf_abs.display().to_string();
-    if elf_abs.contains('"') || elf_abs.contains('\\') {
-        return Err(format!(
-            "{elf_abs}: a path with `\"` or `\\` cannot be embedded"
-        ));
-    }
+    let elf_abs = embeddable(b.elf_abs)?;
     let header = json!({
         "version": 1,
         "func": b.func,
@@ -185,45 +236,8 @@ pub(crate) fn source(ns: &str, b: &Bound, typed: Option<&TypedPart>) -> Result<S
     }
     let _ = write!(
         s,
-        "/-! ## The binding to the ELF file -/
-
-/-- The ELF file's bytes, read when this file elaborates. -/
-noncomputable def elfTree : PTree {d} := file_tree \"{elf_abs}\" {d}
-
-def elfSize : Nat := file_size \"{elf_abs}\"
-
-/-- Fails to elaborate when the file no longer has the exported size. -/
-theorem elfSize_eq : elfSize = {fsize} := rfl
-
-noncomputable def elfBytes : ByteArray := treeBytes {d} elfSize elfTree
-
-/-- The ELF file's sha256 when exported (`proof check` compares it with the file). -/
-def elfSha256 : String := \"{sha}\"
-
-/-- The text segment (file offset {t0}, {tsz} bytes at {base}) as a code image. -/
-noncomputable def imgL : RV64Mixed.Image := textImage elfBytes {base} {t0} {tsz}
-
-noncomputable def getL (j : Nat) : Option Byte :=
-  if j < {tsz} then (if {t0} + j < {fsize} then getP {d} elfTree ({t0} + j) else none).map toByte
-  else none
-
-theorem imgL_get : (fun j => imgL.bytes[j]?) = getL := by
-  funext j
-  simp only [imgL, textImage_get, elfBytes, treeBytes_get, elfSize_eq, getL]
-
-theorem fetchL : imgL.fetch = fetchG getL {base} := by
-  rw [fetch_eq_fetchG, imgL_get]; rfl
-
-/-- **The binding**: the ELF's text maps `codeL`'s words at `codeL.base` (decoded by the kernel). -/
-theorem binding : bindB imgL codeL = true := by
-  rw [bindB_eq, fetchL]; decide +kernel
-
-end {ns}
-",
-        sha = sha256_hex(&b.elf.bytes),
-        t0 = hex(t0),
-        tsz = hex(tsz),
-        base = hex(base),
+        "{}\n{BINDING}\nend {ns}\n",
+        elf_block(&elf_abs, b.elf, b.ts)
     );
     Ok(s)
 }
@@ -252,8 +266,138 @@ pub(crate) fn report(ns: &str, out: &Path, b: &Bound, typed: Option<&TypedPart>)
     })
 }
 
-/// Export without a candidate: the region's code, domain and binding only.
+/// The function symbols of the ELF's `.symtab` (name, start, end), sorted by address; the first
+/// name at each address.
+fn function_symbols(b: &[u8]) -> Result<Vec<(String, u64, u64)>, String> {
+    let (shoff, shnum) = (rd(b, 40, 8)?, rd(b, 60, 2)?);
+    let mut out = Vec::new();
+    for i in 0..shnum {
+        let s = (shoff + 64 * i) as usize;
+        if rd(b, s + 4, 4)? != 2 {
+            continue;
+        }
+        let (off, size, link) = (rd(b, s + 24, 8)?, rd(b, s + 32, 8)?, rd(b, s + 40, 4)?);
+        let strs = rd(b, (shoff + 64 * link) as usize + 24, 8)? as usize;
+        for k in 0..size / 24 {
+            let e = (off + 24 * k) as usize;
+            let n = strs + rd(b, e, 4)? as usize;
+            let tail = b.get(n..).ok_or("symbol name outside the file")?;
+            let end = tail.iter().position(|&c| c == 0).unwrap_or(tail.len());
+            let (v, sz) = (rd(b, e + 8, 8)?, rd(b, e + 16, 8)?);
+            if b.get(e + 4).is_some_and(|t| t & 0xf == 2) && sz > 0 {
+                out.push((
+                    String::from_utf8_lossy(&tail[..end]).into_owned(),
+                    v,
+                    v + sz,
+                ));
+            }
+        }
+    }
+    out.sort_by_key(|f| f.1);
+    out.dedup_by_key(|f| f.1);
+    Ok(out)
+}
+
+/// A Lean name component for a symbol (`«…»` unless it is a plain identifier).
+fn lean_ident(name: &str) -> Option<String> {
+    let plain = name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if plain {
+        Some(name.to_owned())
+    } else if name.is_empty() || name.contains('»') || name.contains('«') {
+        None
+    } else {
+        Some(format!("«{name}»"))
+    }
+}
+
+/// Export of every function symbol (no `:FUNC`): `NS.<F>.codeL`, `NS.<F>.dom` and
+/// `NS.<F>.binding` per function whose bytes are whole words of the text, one ELF block.
+fn export_all(path: &str, out: &Path, ns: &str) -> Result<Value, String> {
+    let elf_abs = fs::canonicalize(path).map_err(|e| format!("{path}: {e}"))?;
+    let elf = parse_elf(fs::read(&elf_abs).map_err(|e| format!("{path}: {e}"))?)?;
+    let xs: Vec<&Seg> = elf.segs.iter().filter(|s| s.flags & 1 != 0).collect();
+    let [ts] = xs[..] else {
+        return Err("expected exactly one executable LOAD segment".into());
+    };
+    let elf_str = embeddable(&elf_abs)?;
+    let (mut done, mut skipped) = (Vec::new(), Vec::new());
+    let mut body = String::new();
+    for (name, lo, hi) in function_symbols(&elf.bytes)? {
+        let why = match (lean_ident(&name), text_segment(&elf, lo, hi)) {
+            (None, _) => Some("not a Lean name".to_owned()),
+            (_, Err(e)) => Some(e),
+            (Some(id), Ok(_)) => {
+                let _ = write!(
+                    body,
+                    "namespace {id}
+
+/-- `{name}`'s words. -/
+{}
+
+def dom : Dom := [({}, {})]
+
+{BINDING}
+end {id}
+
+",
+                    code_at(&elf, ts, lo, hi)?,
+                    hex(lo),
+                    hi - lo
+                );
+                done.push(json!({"name": name, "namespace": format!("{ns}.{id}"), "region": [hex(lo), hex(hi)]}));
+                None
+            }
+        };
+        if let Some(why) = why {
+            skipped.push(json!({"name": name, "region": [hex(lo), hex(hi)], "why": why}));
+        }
+    }
+    if done.is_empty() {
+        return Err("no function symbol whose bytes are whole words of the text".into());
+    }
+    let header = json!({
+        "version": 1,
+        "functions": done,
+        "elf": {"path": elf_str, "sha256": sha256_hex(&elf.bytes)},
+        "candidate": null,
+    });
+    let mut s = format!("-- nocompiler-export: {header}\n");
+    for m in IMPORTS {
+        let _ = writeln!(s, "import {m}");
+    }
+    let _ = write!(
+        s,
+        "set_option maxRecDepth 200000\nset_option maxHeartbeats 0\n\n/-!\nGenerated by `nocompiler export` (crates/nocompiler-rel/src/l4gen/export.rs) from `{elf_str}`:\nevery function symbol, as `{ns}.<F>.codeL` and `{ns}.<F>.dom`, with `{ns}.<F>.binding` (the\nkernel decodes the ELF's bytes). Definitions only.\n-/\n\nnamespace {ns}\n{OPENS}\n\n{}\n{body}end {ns}\n",
+        elf_block(&elf_str, &elf, ts)
+    );
+    fs::write(out, s).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(json!({
+        "status": "exported",
+        "file": out.display().to_string(),
+        "namespace": ns,
+        "functions": done,
+        "skipped": skipped,
+        "recheck": format!("nocompiler proof check {} --theorem {ns}.<F>.binding", out.display()),
+        "artifacts": {
+            "original_elf": {"path": elf_str, "sha256": sha256_hex(&elf.bytes)},
+        },
+    }))
+}
+
+/// Export without a candidate: the region's code, domain and binding only (every function's,
+/// without `:FUNC`).
 pub(crate) fn export_code(region: &str, out: &Path, ns: Option<&str>) -> Result<Value, String> {
+    let ns_or = |ns: Option<&str>| match ns {
+        Some(n) => check_namespace(n).map(|()| n.to_owned()),
+        None => default_namespace(out),
+    };
+    if !region.contains(':') {
+        return export_all(region, out, &ns_or(ns)?);
+    }
     let parts: Vec<&str> = region.rsplitn(3, ':').collect();
     let (path, range) = match parts[..] {
         [end, start, path] if parse_hex(start).is_ok() && parse_hex(end).is_ok() => {
@@ -275,13 +419,7 @@ pub(crate) fn export_code(region: &str, out: &Path, ns: Option<&str>) -> Result<
         }
     };
     let ts = text_segment(&elf, lo, hi)?;
-    let ns = match ns {
-        Some(n) => {
-            check_namespace(n)?;
-            n.to_owned()
-        }
-        None => default_namespace(out)?,
-    };
+    let ns = ns_or(ns)?;
     let b = Bound {
         elf_abs: &elf_abs,
         elf: &elf,
@@ -312,6 +450,13 @@ pub(crate) fn text_segment(elf: &ElfFile, lo: u64, hi: u64) -> Result<&Seg, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idents() {
+        assert_eq!(lean_ident("inc3").as_deref(), Some("inc3"));
+        assert_eq!(lean_ident("a.b").as_deref(), Some("«a.b»"));
+        assert_eq!(lean_ident("").as_deref(), None);
+    }
 
     #[test]
     fn namespaces() {
