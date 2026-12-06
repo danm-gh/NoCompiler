@@ -66,6 +66,13 @@ theorem thumbAbi_preserves (s t : State) :
 def abiThumbOk (callee : Dom32) (parent : Perm32) (stackBytes : Nat) (sp lr : Word32) : Bool :=
   thumbAbi.checkEntry callee parent stackBytes sp lr
 
+theorem abiThumbOk_eq (callee : Dom32) (parent : Perm32) (stackBytes : Nat) (sp lr : Word32) :
+    abiThumbOk callee parent stackBytes sp lr =
+      (decide (aligned32 sp 8) && lr.getLsbD 0 && decide (lr.toNat < 0xF0000000) &&
+        !decide (callee.mem (linkTarget lr)) && checkStack32 parent sp stackBytes) := by
+  simp only [abiThumbOk, thumbAbi, Core.Abi.checkEntry, checkStack32, aligned32,
+    Bool.and_assoc] <;> rfl
+
 /-- Propositional AAPCS call-entry obligations guaranteed by `abiThumbOk`. -/
 structure AbiThumbHolds (callee : Dom32) (parent : Perm32) (stackBytes : Nat)
     (sp lr : Word32) : Prop where
@@ -108,13 +115,13 @@ theorem AbiThumbHolds.bxReturn {callee : Dom32} {parent : Perm32} {stackBytes : 
   live := fun s => s.halted = false
   liveOk := fun s => !s.halted
   live_sound := fun h => by simpa using h
-  sp := fun s => s.reg thumbAbi.sp
-  link := fun s => linkTarget (s.reg thumbAbi.link)
+  sp := fun s => s.reg Reg4.sp
+  link := fun s => linkTarget (s.reg Reg4.lr)
   reg := State.reg
   abiOk := fun callee P stackBytes s =>
-    abiThumbOk callee P stackBytes (s.reg thumbAbi.sp) (s.reg thumbAbi.link)
+    abiThumbOk callee P stackBytes (s.reg Reg4.sp) (s.reg Reg4.lr)
   AbiHolds := fun callee P stackBytes s =>
-    AbiThumbHolds callee P stackBytes (s.reg thumbAbi.sp) (s.reg thumbAbi.link)
+    AbiThumbHolds callee P stackBytes (s.reg Reg4.sp) (s.reg Reg4.lr)
   abi_sound := abiThumb_sound
   loansOk := checkLoans32
   loans_sound := checkLoans32_sound

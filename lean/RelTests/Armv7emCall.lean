@@ -329,7 +329,7 @@ theorem entryChecked {prof : Profile} (P : Perm32) (s : State) (live : s.halted 
     (spAligned : aligned32 (s.reg Reg4.sp) 8) (delegated : checkLoans32 loans P = true) :
     (contract (prof := prof)).check P (atCallee s) = true := by
   have lr := atCallee_lr s
-  simp only [Core.CallContract.check, contract, thumbTarget, abiThumbOk, checkStack32,
+  simp only [Core.CallContract.check, contract, thumbTarget, abiThumbOk_eq, checkStack32, Core.Abi.checkStack,
     List.all_cons, List.all_nil, atCallee_reg0, atCallee_reg1, atCallee_sp, lr, atCallee_pc,
     atCallee_halted, live, spAligned, delegated, beq_self_eq_true, Bool.true_or, Bool.and_true]
   decide +kernel
@@ -409,14 +409,14 @@ include live spAligned
 
 /-- No loans delegated by the parent. -/
 example : (contract (prof := prof)).check ⟨[], []⟩ (atCallee s) = false := by
-  simp only [Core.CallContract.check, contract, thumbTarget, abiThumbOk, checkStack32,
+  simp only [Core.CallContract.check, contract, thumbTarget, abiThumbOk_eq, checkStack32, Core.Abi.checkStack,
     List.all_cons, List.all_nil, atCallee_reg0, atCallee_reg1, atCallee_sp, atCallee_lr,
     atCallee_pc, atCallee_halted, live, spAligned, beq_self_eq_true, Bool.true_or, Bool.and_true]
   decide +kernel
 
 /-- Destination only readable in the parent: the write loan is not covered. -/
 example : (contract (prof := prof)).check ⟨[⟨src, 8⟩, ⟨dst, 8⟩], []⟩ (atCallee s) = false := by
-  simp only [Core.CallContract.check, contract, thumbTarget, abiThumbOk, checkStack32,
+  simp only [Core.CallContract.check, contract, thumbTarget, abiThumbOk_eq, checkStack32, Core.Abi.checkStack,
     List.all_cons, List.all_nil, atCallee_reg0, atCallee_reg1, atCallee_sp, atCallee_lr,
     atCallee_pc, atCallee_halted, live, spAligned, beq_self_eq_true, Bool.true_or, Bool.and_true]
   decide +kernel
@@ -443,15 +443,15 @@ example : ({ contract (prof := prof) with arguments := [(0, src), (1, dst)] }).c
 
 /-- A 16-byte callee frame that the parent does not grant as writable. -/
 example : ({ contract (prof := prof) with stackBytes := 16 }).check loans (atCallee s) = false := by
-  simp only [Core.CallContract.check, contract, thumbTarget, abiThumbOk, checkStack32,
+  simp only [Core.CallContract.check, contract, thumbTarget, abiThumbOk_eq, checkStack32, Core.Abi.checkStack,
     List.all_cons, List.all_nil, atCallee_reg0, atCallee_reg1, atCallee_sp, atCallee_lr,
-    atCallee_pc, atCallee_halted, live, spAligned, coversRegion32, loans]
+    atCallee_pc, atCallee_halted, live, spAligned, Core.Abi.covers, loans]
   simp
 
 /-- A callee domain that contains the return address. -/
 example : ({ contract (prof := prof) with callee := [(0x800000c#32, 0x40)] }).check loans
     (atCallee s) = false := by
-  simp only [Core.CallContract.check, contract, thumbTarget, abiThumbOk, checkStack32,
+  simp only [Core.CallContract.check, contract, thumbTarget, abiThumbOk_eq, checkStack32, Core.Abi.checkStack,
     List.all_cons, List.all_nil, atCallee_reg0, atCallee_reg1, atCallee_sp, atCallee_lr,
     atCallee_pc, atCallee_halted, live, spAligned, beq_self_eq_true, Bool.true_or, Bool.and_true]
   decide +kernel
@@ -459,10 +459,10 @@ end
 
 /-- A link register without the Thumb bit fails the ABI check (`bx` to it would fault). -/
 example (P : Perm32) (sp : Word32) : abiThumbOk calleeDom P 0 sp 0x8000048#32 = false := by
-  simp [abiThumbOk]
+  simp [abiThumbOk_eq]
 /-- An `EXC_RETURN` value in `lr` is refused. -/
 example (P : Perm32) (sp : Word32) : abiThumbOk calleeDom P 0 sp 0xFFFFFFF9#32 = false := by
-  simp [abiThumbOk]
+  simp [abiThumbOk_eq]
 
 #print axioms m4Call
 #print axioms m7Call

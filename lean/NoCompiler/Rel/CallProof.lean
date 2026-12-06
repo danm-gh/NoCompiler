@@ -54,6 +54,13 @@ def abi64Ok (spAlign linkAlign : Nat) (callee : Dom) (parent : Perm) (stackBytes
     (sp link : Word) : Bool :=
   (rv64Abi spAlign linkAlign).checkEntry callee parent stackBytes sp link
 
+theorem abi64Ok_eq (spAlign linkAlign : Nat) (callee : Dom) (parent : Perm)
+    (stackBytes : Nat) (sp link : Word) :
+    abi64Ok spAlign linkAlign callee parent stackBytes sp link =
+      (decide (aligned sp spAlign) && decide (aligned link linkAlign) &&
+        !decide (callee.mem link) && checkStack parent sp stackBytes) :=
+  rfl
+
 /-- Propositional 64-bit call-entry ABI obligations guaranteed by `abi64Ok`. -/
 structure Abi64Holds (spAlign linkAlign : Nat) (callee : Dom) (parent : Perm) (stackBytes : Nat)
     (sp link : Word) : Prop where
@@ -132,13 +139,13 @@ theorem exec_iff_core_live {c : Code} {P : Perm} {D : Dom} {Q : State → Prop} 
   live := fun s => s.exit = none
   liveOk := fun s => s.exit.isNone
   live_sound := Option.isNone_iff_eq_none.mp
-  sp := fun s => s.reg (rv64Abi 16 4).sp
-  link := fun s => s.reg (rv64Abi 16 4).link
+  sp := fun s => s.reg Reg.sp
+  link := fun s => s.reg Reg.ra
   reg := State.reg
   abiOk := fun callee P stackBytes s =>
-    abi64Ok 16 4 callee P stackBytes (s.reg (rv64Abi 16 4).sp) (s.reg (rv64Abi 16 4).link)
+    abi64Ok 16 4 callee P stackBytes (s.reg Reg.sp) (s.reg Reg.ra)
   AbiHolds := fun callee P stackBytes s =>
-    Abi64Holds 16 4 callee P stackBytes (s.reg (rv64Abi 16 4).sp) (s.reg (rv64Abi 16 4).link)
+    Abi64Holds 16 4 callee P stackBytes (s.reg Reg.sp) (s.reg Reg.ra)
   abi_sound := abi64_sound
   loansOk := checkLoans
   loans_sound := checkLoans_sound
