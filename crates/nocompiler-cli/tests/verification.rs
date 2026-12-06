@@ -195,6 +195,23 @@ fn regrouped_commands_and_their_aliases() {
     assert_eq!(result["status"], "invalid-input");
 }
 
+/// A vacuous precondition is accepted, and said to be vacuous.
+#[test]
+fn safe_check_warns_about_an_unsatisfiable_precondition() {
+    let dir = Temp::new("vacuous");
+    let source = dir.path("vacuous.s");
+    std::fs::write(
+        &source,
+        "#: fn f [x] in a0: int(x) where x < 3, 5 < x out a0: int stack 0\n\
+         #: extern fn g [] stack 0\n\
+         \t.text\n\t.globl f\nf:\n\tret\n",
+    )
+    .unwrap();
+    let stderr = String::from_utf8(nc(&["safe", "check", &source], 0).stderr).unwrap();
+    assert!(stderr.contains("precondition of `f` is unsatisfiable"), "{stderr}");
+    assert!(stderr.contains("assumed, not checked: g"), "{stderr}");
+}
+
 #[test]
 fn thumb_safe_check_accept_reject_and_prove() {
     let dir = Temp::new("thumb-safe");

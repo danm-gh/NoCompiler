@@ -275,6 +275,11 @@ pub enum Route {
 
 impl SafeCommand {
     pub fn run(self) -> ExitCode {
+        let (files, checker) = match &self {
+            Self::Check(a) => (&a.files, &a.checker),
+            Self::Prove(a) => (&a.files, &a.checker),
+        };
+        crate::commands::precheck::warn(files, checker.target.as_deref(), checker.image.as_deref());
         match self {
             Self::Check(args) => args.run(),
             Self::Prove(args) => args.run(),
