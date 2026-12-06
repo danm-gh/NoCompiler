@@ -275,7 +275,8 @@ theorem bindB_eq (img : RV64Mixed.Image) (c : Code) : ReplaceMixed.bindB img c =
 
 /-! ## Mixed processes started by the Linux loader -/
 
-/-- The mixed-width process started by the Linux loader, the floating-point registers `fp`. -/
+/-- The mixed-width process started by the Linux loader, the floating-point registers `fp`;
+    `fcsr` is 0 and there is no reservation. -/
 def initM (elf : Elf) (input : Linux.Input) (choice : LinuxRV64.Choice) (fp : NoCompiler.Reg → Word) :
     RV64Mixed.State :=
   { integer := LinuxRV64.initial elf input choice, fp := fp }
