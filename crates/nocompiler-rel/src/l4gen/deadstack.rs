@@ -173,9 +173,9 @@ fn op16(h: u32) -> Option<Op> {
             }
         }
         // c.fld, c.lw, c.ld: through `rs1'` (never `sp`).
-        (0, 1 | 2 | 3) => next(Some(0), None),
+        (0, 1..=3) => next(Some(0), None),
         // c.fsd, c.sw, c.sd: through `rs1'`.
-        (0, 5 | 6 | 7) => next(Some(0), Some(vec![])),
+        (0, 5..=7) => next(Some(0), Some(vec![])),
         (1, 0) => next(if rd == 2 { Some(imm6) } else { Some(0) }, Some(vec![])),
         (1, 1) if rd == 0 => None,
         (1, 1 | 2) => next(keeps(rd), Some(vec![])),
@@ -354,7 +354,9 @@ pub(super) fn stack_map(
             Succ::Ret => {
                 let &(f, _) = funcs.iter().find(|(s, n)| *s <= pc && pc < s + n)?;
                 xj.insert(pc);
-                super::deadx::returns_to(text, a, b, f).into_iter().collect()
+                super::deadx::returns_to(text, a, b, f)
+                    .into_iter()
+                    .collect()
             }
             Succ::CallPair(off) => {
                 let w0 = text.get(pc.wrapping_sub(4), 4).filter(|w| w & 3 == 3)?;
@@ -415,7 +417,10 @@ mod tests {
     #[test]
     fn windows() {
         assert_eq!(join_w(&vec![(-16, -8)], &vec![(-8, 0)]), vec![(-16, 0)]);
-        assert_eq!(join_w(&vec![(-16, -12)], &vec![(-8, 0)]), vec![(-16, -12), (-8, 0)]);
+        assert_eq!(
+            join_w(&vec![(-16, -12)], &vec![(-8, 0)]),
+            vec![(-16, -12), (-8, 0)]
+        );
         assert_eq!(cut(&vec![(-16, 0)], -8, 8), vec![(-16, -8)]);
         assert_eq!(cut(&vec![(-16, 0)], -12, 4), vec![(-16, -12), (-8, 0)]);
         // Not inside one range: kept (as `cut1`).
@@ -453,5 +458,62 @@ mod tests {
         assert_eq!(op32(0x00813507).unwrap().unwrap().reads, Some(vec![(8, 8)]));
         // fadd.d: not followed
         assert!(op32(0x02b57553).is_none());
+    }
+
+    fn text(words: &[u32]) -> Vec<u8> {
+        words.iter().flat_map(|w| w.to_le_bytes()).collect()
+    }
+
+    const PROG: [u32; 6] = [
+        0xff010113, // addi sp, sp, -16
+        0x00113423, // sd ra, 8(sp)
+        0x00813023, // sd s0, 0(sp)
+        0x01010113, // addi sp, sp, 16
+        0x0005b503, // ld a0, 0(a1)
+        0x00000073, // ecall
+    ];
+
+    #[test]
+    fn walk_overwritten() {
+        let b = text(&PROG);
+        let t = Text {
+            bytes: &b,
+            base: 0x1000,
+            off: 0,
+            size: b.len() as u64,
+        };
+        let s = stack_map(&t, &[], &[0x1000], &[], 16, 0x8000, 0x8010).unwrap();
+        assert_eq!(
+            s.map,
+            vec![
+                (0x1000, vec![(-16, 0)]),
+                (0x1004, vec![(0, 16)]),
+                (0x1008, vec![(0, 8)])
+            ]
+        );
+        assert!(s.xr.is_empty() && s.xj.is_empty());
+    }
+
+    #[test]
+    fn walk_left_and_read() {
+        let b = text(&PROG);
+        let t = Text {
+            bytes: &b,
+            base: 0x1000,
+            off: 0,
+            size: b.len() as u64,
+        };
+        let s = stack_map(&t, &[], &[0x1000], &[], 32, 0x8000, 0x8010).unwrap();
+        assert_eq!(s.map[3], (0x100c, vec![(-16, 0)]));
+        assert_eq!(s.map[4], (0x1010, vec![(-32, -16)]));
+        // The ecall passes the window on.
+        assert_eq!(s.map.last(), Some(&(0x1018, vec![(-32, -16)])));
+        assert_eq!(s.xr, vec![0x1010]);
+        // A store of a dead register leaves its bytes in the window.
+        let s = stack_map(&t, &[], &[0x1000], &[(0x1004, vec![1])], 16, 0x8000, 0x8010).unwrap();
+        assert_eq!(s.map[2], (0x1008, vec![(0, 16)]));
+        assert_eq!(s.map[3], (0x100c, vec![(8, 16)]));
+        // Entering the region gives up.
+        assert!(stack_map(&t, &[], &[0x1000], &[], 32, 0x1008, 0x100c).is_none());
     }
 }
