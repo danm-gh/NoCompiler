@@ -10,7 +10,7 @@ use crate::formula::Formula;
 use crate::isa::*;
 use crate::lin::{Lin, Names, TWO64, Var};
 use crate::point::{
-    BindingMismatch, Point, check_bindings, intersect_facts, intersect_slots, solve_binding,
+    BindingMismatch, Point, check_bindings, intersect_facts, intersect_slots, solve_affine_bindings,
 };
 use crate::presburger::{self, Verdict};
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
@@ -1572,26 +1572,13 @@ impl<'a> FnCheck<'a> {
                 th.entry(v).or_insert_with(|| val.clone());
             }
         }
-        loop {
-            let mut progress = false;
-            for (pat, val) in eqs {
-                let unknown: Vec<Var> = pat
-                    .vars()
-                    .filter(|v| vars.contains(v) && !th.contains_key(v))
-                    .collect();
-                if unknown.len() != 1 {
-                    continue;
-                }
-                let x = unknown[0];
-                if let Some(value) = solve_binding(pat, val, x, th) {
-                    th.insert(x, value);
-                    progress = true;
-                }
-            }
-            if !progress {
-                break;
-            }
-        }
+        solve_affine_bindings(
+            th,
+            vars,
+            eqs.iter().map(|(pattern, value)| (pattern, value, None)),
+            vars.len(),
+            false,
+        );
         if !hints.is_empty() {
             // hint expressions may use the signature's names and enclosing loop variables
             let mut sc = self.scope_at(usize::MAX);
@@ -1851,43 +1838,43 @@ impl<'a> FnCheck<'a> {
         Ok(m)
     }
 
-    /// u(e): the unsigned representative.
     fn urep(&mut self, st: &mut State, e: &Lin) -> F<Lin> {
-        if let Some(c) = e.as_const() {
-            return Ok(Lin::konst(c.rem_euclid(TWO64)));
-        }
-        let rng = Formula::in_u64(e).ok_or_else(|| ovf(self.line))?;
-        if self.prove(st, &rng, "u(e) = e") {
-            return Ok(e.clone());
-        }
-        // witness-free (so the Lean checker can instantiate every variable of the record):
-        // 2^64 ∣ e − x rather than e = x + 2^64·k
-        let x = Lin::var(self.fresh("u"));
-        self.add_fact(
-            st,
-            Formula::Dvd(TWO64, e.sub(&x).ok_or_else(|| ovf(self.line))?),
-        );
-        self.add_fact(st, Formula::in_u64(&x).unwrap());
-        Ok(x)
+        self.representative(st, e, false)
     }
 
-    /// s(e): the signed representative.
     fn srep(&mut self, st: &mut State, e: &Lin) -> F<Lin> {
-        let h = TWO64 / 2;
-        if let Some(c) = e.as_const() {
-            let u = c.rem_euclid(TWO64);
-            return Ok(Lin::konst(if u >= h { u - TWO64 } else { u }));
+        self.representative(st, e, true)
+    }
+
+    /// Use a bounded congruent expression without introducing a quotient witness.
+    fn representative(&mut self, st: &mut State, e: &Lin, signed: bool) -> F<Lin> {
+        if let Some(value) = e.as_const() {
+            return Ok(Lin::konst(crate::transfer::constant_representative(
+                value, TWO64, signed,
+            )));
         }
-        let rng = sig::range_fact(crate::syntax::RangeKind::I64, e);
-        if self.prove(st, &rng, "s(e) = e") {
+        let (name, reason, range) = if signed {
+            (
+                "s",
+                "s(e) = e",
+                sig::range_fact(crate::syntax::RangeKind::I64, e),
+            )
+        } else {
+            (
+                "u",
+                "u(e) = e",
+                Formula::in_u64(e).ok_or_else(|| ovf(self.line))?,
+            )
+        };
+        if self.prove(st, &range, reason) {
             return Ok(e.clone());
         }
-        let x = Lin::var(self.fresh("s"));
-        self.add_fact(
-            st,
-            Formula::Dvd(TWO64, e.sub(&x).ok_or_else(|| ovf(self.line))?),
-        );
-        self.add_fact(st, sig::range_fact(crate::syntax::RangeKind::I64, &x));
+        let x = Lin::var(self.fresh(name));
+        let difference = e.sub(&x).ok_or_else(|| ovf(self.line))?;
+        let [lo, hi, congruence] =
+            crate::transfer::representative_facts(&x, TWO64, signed, difference).unwrap();
+        self.add_fact(st, congruence);
+        self.add_fact(st, Formula::and(vec![lo, hi]));
         Ok(x)
     }
 
@@ -3857,16 +3844,16 @@ impl<'a> FnCheck<'a> {
                 return self.err(Rule::RetOut, msg);
             }
         }
-        for p in &me.post {
-            let g = p.map_lin(&mut |x| x.subst_all(&th)).ok_or_else(ovf_)?;
-            if !self.prove(st, &g, "postcondition") {
-                let msg = format!(
-                    "the exit constraint {} does not follow{}",
-                    self.showf(&g),
-                    self.fail_detail(st)
-                );
-                return self.err(Rule::RetOut, msg);
-            }
+        if let Err(query) =
+            crate::point::check_facts(&me.post, &th, |g| self.prove(st, g, "postcondition"))
+        {
+            let g = query.ok_or_else(ovf_)?;
+            let msg = format!(
+                "the exit constraint {} does not follow{}",
+                self.showf(&g),
+                self.fail_detail(st)
+            );
+            return self.err(Rule::RetOut, msg);
         }
         // borrowed capabilities come back, by identity, with their exit fields
         let mut used: BTreeSet<u32> = BTreeSet::new();

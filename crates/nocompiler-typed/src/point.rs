@@ -134,7 +134,7 @@ pub(crate) fn check_facts(
 }
 
 /// Instantiate one affine variable from a register or slot equality.
-pub(crate) fn solve_binding(
+fn solve_binding(
     pattern: &Lin,
     value: &Lin,
     variable: Var,
@@ -175,4 +175,43 @@ pub(crate) fn join_register<'a>(
     } else {
         Lin::var(fresh())
     })
+}
+
+/// Solve equations in the supplied order, retaining the first binding found.
+/// A target may require a unit coefficient and prescribe the order of variables.
+pub(crate) fn solve_affine_bindings<'a>(
+    subst: &mut BTreeMap<Var, Lin>,
+    vars: &[Var],
+    equations: impl Iterator<Item = (&'a Lin, &'a Lin, Option<Var>)> + Clone,
+    rounds: usize,
+    unit_only: bool,
+) {
+    for _ in 0..rounds {
+        let start = subst.len();
+        for (pattern, value, preferred) in equations.clone() {
+            if preferred.is_some_and(|v| {
+                subst.contains_key(&v) || (unit_only && !matches!(pattern.coef(v), -1 | 1))
+            }) {
+                continue;
+            }
+            let mut unknown = pattern
+                .vars()
+                .filter(|v| vars.contains(v) && !subst.contains_key(v));
+            let Some(variable) = unknown.next() else {
+                continue;
+            };
+            if unknown.next().is_some()
+                || preferred.is_some_and(|v| v != variable)
+                || (unit_only && !matches!(pattern.coef(variable), -1 | 1))
+            {
+                continue;
+            }
+            if let Some(value) = solve_binding(pattern, value, variable, subst) {
+                subst.insert(variable, value);
+            }
+        }
+        if subst.len() == start {
+            break;
+        }
+    }
 }

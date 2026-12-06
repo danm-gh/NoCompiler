@@ -14,7 +14,7 @@ use crate::isa::Reg;
 use crate::lin::{Lin, Names, TWO64, Var};
 use crate::point::{
     BindingMismatch, Point, check_bindings, check_facts, intersect_facts, intersect_slots,
-    slots_after_write, solve_binding,
+    slots_after_write, solve_affine_bindings,
 };
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, SInv};
@@ -517,10 +517,14 @@ impl Ck<'_> {
         // as the Lean `write32`: the facts even when `rd` is the zero register (`cmp w…`)
         let value = Lin::var(x);
         let mut t = self.write(s, rd, value.clone(), line)?;
-        let w = 1i128 << 32;
-        let [lo, hi] = Formula::unsigned_bounds(&value, w).unwrap();
-        let congruent = Formula::Dvd(w, e.sub(&value).unwrap_or_default());
-        t.facts.splice(0..0, [lo, hi, congruent]);
+        let facts = crate::transfer::representative_facts(
+            &value,
+            1i128 << 32,
+            false,
+            e.sub(&value).unwrap_or_default(),
+        )
+        .unwrap();
+        t.facts.splice(0..0, facts);
         Ok(t)
     }
 
@@ -1590,20 +1594,16 @@ impl Ck<'_> {
             self.names.fresh("x");
         }
         let (vx, vy) = (Lin::var(x), Lin::var(y));
-        let rep = |v: &Lin, e: &Lin, signed: bool| -> Vec<Formula> {
-            let (lo, hi) = if signed { (-(m / 2), m / 2) } else { (0, m) };
-            vec![
-                Formula::le(&Lin::konst(lo), v).unwrap(),
-                Formula::lt(v, &Lin::konst(hi)).unwrap(),
-                Formula::Dvd(m, e.sub(v).unwrap_or_default()),
-            ]
+        let rep = |v: &Lin, e: &Lin, signed| {
+            crate::transfer::representative_facts(v, m, signed, e.sub(v).unwrap_or_default())
+                .unwrap()
         };
         let signed = matches!(cond, Cond::Ge | Cond::Lt | Cond::Gt | Cond::Le);
         let unsigned = matches!(cond, Cond::Cs | Cond::Cc | Cond::Hi | Cond::Ls);
         if !signed && !unsigned {
             return None;
         }
-        let mut ds = rep(&vx, &fl.a, signed);
+        let mut ds = Vec::from(rep(&vx, &fl.a, signed));
         ds.extend(rep(&vy, &fl.b, signed));
         let p = if fl.sub {
             match cond {
@@ -1946,34 +1946,7 @@ impl Ck<'_> {
                 let xb = base.subst_all(&th).ok_or_else(ovf)?;
                 let xl = len.subst_all(&th).ok_or_else(ovf)?;
                 let xe = xb.add(&xl).ok_or_else(ovf)?;
-                let mut from = None;
-                for (i, h) in caps.iter().enumerate() {
-                    if !is_static(h) {
-                        continue;
-                    }
-                    let CapKind::Bytes {
-                        base: hb,
-                        len: hl,
-                        mode: hm,
-                        ..
-                    } = &h.kind
-                    else {
-                        continue;
-                    };
-                    if !self.ent(s, &h.guard) {
-                        continue;
-                    }
-                    if *mode == crate::syntax::Mode::Rw && *hm != crate::syntax::Mode::Rw {
-                        continue;
-                    }
-                    let he = hb.add(hl).ok_or_else(ovf)?;
-                    let inside = crate::transfer::loan_bounds(&xb, &xl, &xe, hb, &he, true)
-                        .ok_or_else(ovf)?;
-                    if self.ent(s, &inside) {
-                        from = Some(i);
-                        break;
-                    }
-                }
+                let from = self.loan_source(s, &caps, (&xb, &xl, &xe, *mode), line)?;
                 let Some(i) = from else {
                     return self.err(
                         Rule::CallCap,
@@ -2094,6 +2067,45 @@ impl Ck<'_> {
     /// The own capability each clause of a callee on own capabilities is lent from (the Lean
     /// `tokLend`): a held unguarded token of the name, or a held writable heap unit whose range
     /// is the clause's; all distinct, a borrowed token the only own one of its name.
+    fn loan_source(
+        &mut self,
+        s: &Ty,
+        candidates: &[SigCap],
+        (base, len, end, mode): (&Lin, &Lin, &Lin, crate::syntax::Mode),
+        line: usize,
+    ) -> F<Option<usize>> {
+        let overflow = || CheckError {
+            rule: Rule::Syntax,
+            line,
+            msg: "overflow in an index expression".into(),
+            callee: None,
+        };
+        for (i, capability) in candidates.iter().enumerate() {
+            let CapKind::Bytes {
+                base: held_base,
+                len: held_len,
+                mode: held_mode,
+                heap: false,
+                ..
+            } = &capability.kind
+            else {
+                continue;
+            };
+            if !self.ent(s, &capability.guard)
+                || (mode == crate::syntax::Mode::Rw && *held_mode != crate::syntax::Mode::Rw)
+            {
+                continue;
+            }
+            let held_end = held_base.add(held_len).ok_or_else(overflow)?;
+            let inside = crate::transfer::loan_bounds(base, len, end, held_base, &held_end, true)
+                .ok_or_else(overflow)?;
+            if self.ent(s, &inside) {
+                return Ok(Some(i));
+            }
+        }
+        Ok(None)
+    }
+
     fn tok_lends(
         &mut self,
         s: &Ty,
@@ -2231,30 +2243,12 @@ impl Ck<'_> {
                 th.insert(*y, e.clone());
             }
         }
-        for _ in 0..3 {
-            for y in ys {
-                if th.contains_key(y) {
-                    continue;
-                }
-                for (r, e2) in &t.regs {
-                    let Some(e1) = s.regs.get(r) else { continue };
-                    let a = e2.coef(*y);
-                    if a != 1 && a != -1 {
-                        continue;
-                    }
-                    if e2
-                        .vars()
-                        .any(|v| v != *y && ys.contains(&v) && !th.contains_key(&v))
-                    {
-                        continue;
-                    }
-                    if let Some(v) = solve_binding(e2, e1, *y, &th) {
-                        th.insert(*y, v);
-                        break;
-                    }
-                }
-            }
-        }
+        let equations = ys.iter().flat_map(|y| {
+            t.regs.iter().filter_map(move |(r, pattern)| {
+                s.regs.get(r).map(|value| (pattern, value, Some(*y)))
+            })
+        });
+        solve_affine_bindings(&mut th, ys, equations, 3, true);
         th
     }
 
@@ -3860,37 +3854,7 @@ fn ret_out(ck: &mut Ck, s: &Ty, line: usize) -> F<()> {
         let b = base.subst_all(&th).ok_or_else(ovf)?;
         let l = len.subst_all(&th).ok_or_else(ovf)?;
         let e = b.add(&l).ok_or_else(ovf)?;
-        let mut from = None;
-        for (i, t) in sig.take.iter().enumerate() {
-            let CapKind::Bytes {
-                base: tb,
-                len: tl,
-                mode: tm,
-                ..
-            } = &t.kind
-            else {
-                continue;
-            };
-            if matches!(&t.kind, CapKind::Bytes { heap: true, .. }) {
-                continue;
-            }
-            if !ck.ent(s, &t.guard) {
-                continue;
-            }
-            if *mode == crate::syntax::Mode::Rw && *tm != crate::syntax::Mode::Rw {
-                continue;
-            }
-            let te = tb.add(tl).ok_or_else(ovf)?;
-            let inside = Formula::and(vec![
-                Formula::le(tb, &b).ok_or_else(ovf)?,
-                Formula::le(&e, &te).ok_or_else(ovf)?,
-                Formula::Ge(l.clone()),
-            ]);
-            if ck.ent(s, &inside) {
-                from = Some(i);
-                break;
-            }
-        }
+        let from = ck.loan_source(s, &sig.take, (&b, &l, &e, *mode), line)?;
         let Some(i) = from else {
             return ck.err(
                 Rule::RetOut,
@@ -3912,10 +3876,7 @@ fn ret_out(ck: &mut Ck, s: &Ty, line: usize) -> F<()> {
             }
             let pe = p.0.add(&p.1).ok_or_else(ovf)?;
             let qe = q.0.add(&q.1).ok_or_else(ovf)?;
-            let apart = Formula::or(vec![
-                Formula::le(&pe, &q.0).ok_or_else(ovf)?,
-                Formula::le(&qe, &p.0).ok_or_else(ovf)?,
-            ]);
+            let apart = crate::transfer::ranges_apart((&p.0, &pe), (&q.0, &qe)).ok_or_else(ovf)?;
             if !ck.ent(s, &apart) {
                 return ck.err(
                     Rule::RetOut,

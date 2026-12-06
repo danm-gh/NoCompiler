@@ -65,3 +65,4 @@ modules. Shared-module counts below cover `point.rs`, `transfer.rs`,
 | Edge bindings and connected facts | 4,062 | 4,202 | 8,264 | 865 |
 | Register joins, loop spans and annotation constraints | 4,032 | 4,177 | 8,209 | 947 |
 | Declared-function driver and loan checks | 4,023 | 4,149 | 8,172 | 986 |
+| Affine edge bindings and word representatives | 4,010 | 4,110 | 8,120 | 1,045 |

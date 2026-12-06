@@ -138,8 +138,7 @@ pub(crate) fn unsigned_representative(
     representative: &Lin,
     modulus: i128,
 ) -> Option<[Formula; 3]> {
-    let [lo, hi] = Formula::unsigned_bounds(representative, modulus)?;
-    Some([lo, hi, Formula::Dvd(modulus, value.sub(representative)?)])
+    representative_facts(representative, modulus, false, value.sub(representative)?)
 }
 
 /// Bounds for a borrowed range within its source capability. The caller may
@@ -157,4 +156,25 @@ pub(crate) fn loan_bounds(
         facts.push(Formula::Ge(len.clone()));
     }
     Some(Formula::and(facts))
+}
+
+/// Word range and congruence facts, ordered lower bound, upper bound, congruence.
+pub(crate) fn representative_facts(
+    value: &Lin,
+    modulus: i128,
+    signed: bool,
+    difference: Lin,
+) -> Option<[Formula; 3]> {
+    let lower = if signed { -(modulus / 2) } else { 0 };
+    let [lo, hi] = Formula::bounds(value, lower, lower + modulus)?;
+    Some([lo, hi, Formula::Dvd(modulus, difference)])
+}
+
+pub(crate) fn constant_representative(value: i128, modulus: i128, signed: bool) -> i128 {
+    let unsigned = value.rem_euclid(modulus);
+    if signed && unsigned >= modulus / 2 {
+        unsigned - modulus
+    } else {
+        unsigned
+    }
 }
