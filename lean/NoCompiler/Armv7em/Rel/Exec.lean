@@ -531,6 +531,17 @@ def flowJump (σ : Side) : Tm → Option Side
     if mask = 0xFFFFFFFE#64 then some { σ with pc := none } else none
   | _ => none
 
+def flowFlag (σ : Side) : Shared.FlagBit → Option Tm
+  | .n => flagT σ slotN
+  | .z => flagT σ slotZ
+  | .c => flagT σ slotC
+  | .v => flagT σ slotV
+  | .q => none
+
+def flowCarry (σ : Side) (scratch : Option Tm) : Shared.CExp 32 Lower.Reg → Option Tm
+  | .flag .c => none
+  | c => some ((Generic.Rel.condition (flowReg σ scratch) (σ.pc.map Tm.lit) (flowFlag σ) c).getD unk)
+
 /-- Interpret the PC and ITSTATE effects shared by Thumb fallthrough paths. -/
 def flowStep (ld : LdOp → Tm → Tm → Tm) (σ : Side) (scratch : Option Tm) :
     Lower.Op → Option Side
@@ -552,9 +563,11 @@ def flowStep (ld : LdOp → Tm → Tm → Tm) (σ : Side) (scratch : Option Tm) 
         Generic.Rel.storeTerm acc σ.mem (Generic.Rel.low 32 a) (Generic.Rel.low 32 value) }
     else none
   | .guard c =>
-    match Generic.Rel.condition (flowReg σ scratch) (σ.pc.map Tm.lit) (fun _ => none) c with
+    match Generic.Rel.condition (flowReg σ scratch) (σ.pc.map Tm.lit) (flowFlag σ) c with
     | none | some (.blit false) => none
     | some _ => some σ
+  | .setFlags (.nzc e carry) =>
+    (flowWord σ scratch e).map fun t => nzcFlags32 σ t (flowCarry σ scratch carry)
   | .opaque (.setIT bits) [] [] => some (setIT σ bits)
   | .opaque .advanceIT [] [] =>
     let it := itOf σ
@@ -563,7 +576,7 @@ def flowStep (ld : LdOp → Tm → Tm → Tm) (σ : Side) (scratch : Option Tm) 
 
 def flowCond (σ : Side) (scratch : Option Tm) (c : Shared.CExp 32 Lower.Reg) :
     Option (Generic.Rel.Cond Tm) :=
-  (Generic.Rel.condition (flowReg σ scratch) (σ.pc.map Tm.lit) (fun _ => none) c).map fun
+  (Generic.Rel.condition (flowReg σ scratch) (σ.pc.map Tm.lit) (flowFlag σ) c).map fun
     | .blit b => .known b
     | t => .term t
 
@@ -608,12 +621,12 @@ def takenViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
     | some ops => ((symbolicFlow ld).run fuel true ops ⟨σ, none⟩).finish fun q => some q.side
     | none => .stuck
 
-/-- Register-only bodies that do not require symbolic flag updates or an SP guard. -/
+/-- Register bodies supported by the shared transfer, with no dynamic SP guard. -/
 def plainDst : Instr → Option Reg4
-  | .movImm rd _ false _ _ _ | .movReg rd _ false _ | .movt rd _
-  | .mvnImm rd _ false _ => some rd
+  | .movImm rd _ _ _ _ _ | .movReg rd _ _ _ | .movt rd _
+  | .mvnImm rd _ _ _ => some rd
   | .addImm rd _ _ false _ _ | .subImm rd _ _ false _ _ | .rsbImm rd _ _ false _ _ => some rd
-  | .mul rd _ _ false _ _ | .mla rd _ _ _ | .mls rd _ _ _ => some rd
+  | .mul rd _ _ _ _ _ | .mla rd _ _ _ | .mls rd _ _ _ => some rd
   | _ => none
 
 def plainData (i : Instr) : Bool :=
@@ -627,7 +640,7 @@ def plainAddress (base : Reg4) : AddrMode → Bool
 
 def fullViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
     (i : Instr) (σ : Side) : Res :=
-  (Generic.Rel.sym (Lower.isa prof) (symbolicFlow ld) 8 i ⟨σ, none⟩).finish fun t =>
+  (Generic.Rel.sym (Lower.isa prof) (symbolicFlow ld) 16 i ⟨σ, none⟩).finish fun t =>
     some (setIT t.side (itOf t.side))
 
 /-- Execute an instruction outside an IT block. -/
@@ -671,14 +684,15 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
     if rt != Reg4.pc && plainAddress rn mode then
       takenViaLowering prof ld (.str mw rt rn mode width) false 5 σ
     else stepExec ld p false nextPc it (.str mw rt rn mode width) σ
+  | .tstImm .. => fullViaLowering prof ld i σ
   | i =>
-    if plainData i then takenViaLowering prof ld i false 4 σ
+    if plainData i then takenViaLowering prof ld i false 8 σ
     else stepExec ld p false nextPc it i σ
 
 /-- Bodies already using shared term transfer can keep their lowered IT split. -/
 def itLowered (i : Instr) : Bool :=
   match i with
-  | .nop .. | .adr .. => true
+  | .nop .. | .adr .. | .tstImm .. => true
   | _ => plainData i
 
 /-- Full ARMv7E-M symbolic step: mixed-width fetch/decode, profile check, IT placement check,

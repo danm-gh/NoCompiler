@@ -181,6 +181,25 @@ private def selectedReg (v : Word) : NoCompiler.Rel.Res → Option Word
 example : selectedReg 0 conditionalMove = some 7 := by decide +kernel
 example : selectedReg 3 conditionalMove = some 3 := by decide +kernel
 
+
+private def resultFlag (slot : Nat) : NoCompiler.Rel.Res → Option Bool
+  | .next σ => (flagT σ slot).map (·.B NoCompiler.Rel.Env.zero)
+  | _ => none
+
+private def testFlags : NoCompiler.Rel.Res :=
+  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1004 0
+    (.tstImm Reg4.r1 0 (some true)) operands
+
+example : resultFlag slotZ testFlags = some true := by decide +kernel
+example : resultFlag slotC testFlags = some true := by decide +kernel
+
+private def suppressedMove : NoCompiler.Rel.Res :=
+  fullViaLowering .base NoCompiler.Rel.Tm.ld (.movImm Reg4.r0 0 true true none 2)
+    (setIT (NoCompiler.Rel.Gen.set operands slotZ (.blit false)) 0x18)
+
+example : resultReg Reg4.r0 suppressedMove = some 0 := by decide +kernel
+example : resultFlag slotZ suppressedMove = some false := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 

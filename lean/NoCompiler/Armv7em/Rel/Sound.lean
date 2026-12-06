@@ -1056,6 +1056,45 @@ private theorem rep_writeIT {prof : Profile} {ρ : Env} {σ : Side} {s : State}
   · change itRep ρ (setIT σ it).regs { s with itState := it }
     simp [itRep, setIT, Gen.set]
 
+private theorem flowFlag_sound {prof : Profile} {ρ : Env} {σ : Side}
+    {s : Shared.MState 32 Lower.Reg Lower.Aux} (hrep : Rep prof ρ σ (Lower.unview s))
+    {f : Shared.FlagBit} {u : Tm} (hu : flowFlag σ f = some u) :
+    u.B ρ = s.flags.get f := by
+  have get {index : Nat} (hi : index < 7) (h : flagT σ (32 + index) = some u) :
+      u.B ρ = flagOf (Lower.unview s) index := by
+    dsimp only [flagT] at h
+    split at h
+    · rename_i hb
+      cases h
+      exact hrep.2.2.2.1 index hi hb
+    · cases h
+  cases f with
+  | n => exact get (index := 0) (by decide) hu
+  | z => exact get (index := 1) (by decide) hu
+  | c => exact get (index := 2) (by decide) hu
+  | v => exact get (index := 3) (by decide) hu
+  | q => cases hu
+
+private theorem flowCarry_sound {prof : Profile} {ρ : Env} {q : Side}
+    {s : Shared.MState 32 Lower.Reg Lower.Aux} {scratch : Option Tm}
+    (hq : Rep prof ρ q (Lower.unview s)) (hs : ScratchHolds ρ scratch s)
+    (c : Shared.CExp 32 Lower.Reg) :
+    match flowCarry q scratch c with
+    | some ct => ct.isB = true → ct.B ρ = c.eval s
+    | none => c.eval s = (Lower.unview s).flagC := by
+  have fallback (c : Shared.CExp 32 Lower.Reg) :
+      let term := (Generic.Rel.condition (flowReg q scratch) (q.pc.map Tm.lit) (flowFlag q) c).getD unk
+      term.isB = true → term.B ρ = c.eval s := by
+    intro term hb
+    cases hc : Generic.Rel.condition (flowReg q scratch) (q.pc.map Tm.lit) (flowFlag q) c with
+    | none => simp [term, hc, unk, Tm.isB] at hb
+    | some u =>
+      simpa [term, hc] using Generic.Rel.condition_sound (by decide : 32 ≤ 64)
+        (flowReg_sound hq hs) (flowPc_sound hq) (flowFlag_sound hq) hc
+  cases c
+  case flag f => cases f <;> first | exact rfl | exact fallback _
+  all_goals exact fallback _
+
 private theorem flowStep_sound {prof : Profile} {ρ : Env}
     {ld : LdOp → Tm → Tm → Tm}
     (hld : ∀ op m a, (ld op m a).eval ρ = (Tm.ld op m a).eval ρ)
@@ -1187,6 +1226,12 @@ private theorem flowStep_sound {prof : Profile} {ρ : Env}
       · cases hrun
         exact ⟨hq, rfl⟩
       · cases hrun
+  · rename_i value carry
+    obtain ⟨term, hterm, heq⟩ := Option.map_eq_some_iff.mp habs
+    subst q'
+    simp only [Shared.MOp.step, Shared.FlagExp.eval, Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
+    obtain ⟨rfl, _⟩ := hrun
+    exact ⟨rep_nzcFlags32 hq (flowWord_sound hq hs hterm) (flowCarry_sound hq hs carry), rfl⟩
   · rename_i it
     simp only [Option.some.injEq] at habs
     subst q'
@@ -1235,8 +1280,7 @@ private theorem symbolicFlow_sound (prof : Profile) (ρ : Env)
     obtain ⟨u, hu, h⟩ := Option.map_eq_some_iff.mp hc
     subst v
     have hcond := Generic.Rel.condition_sound (by decide : 32 ≤ 64)
-      (flowReg_sound hq.1 hq.2) (flowPc_sound hq.1)
-      (flags := fun _ => none) (fun h => by cases h) hu
+      (flowReg_sound hq.1 hq.2) (flowPc_sound hq.1) (flowFlag_sound hq.1) hu
     cases u <;> exact hcond
   step := by
     intro q q' op s t es hq habs hrun
@@ -1374,7 +1418,7 @@ private theorem fullViaLowering_sound {prof : Profile} {ρ : Env}
     change Rep prof ρ σ (Lower.unview (Lower.view s))
     simpa only [Lower.unview_view] using hrep
   have h := Generic.Rel.sym_sound (Lower.isa prof) (symbolicFlow ld)
-    (symbolicFlow_sound prof ρ ld hld) 8 (s := s) (t := t) (i := i) hr hex
+    (symbolicFlow_sound prof ρ ld hld) 16 (s := s) (t := t) (i := i) hr hex
   refine Generic.Rel.Result.covers_finish (mach prof) ?_ h
   intro q side hq hf
   cases hf
@@ -1493,8 +1537,9 @@ theorem sym_sound (prof : Profile) : Rel.Gen.Sym (mach prof) (isa prof) where
             · exact takenViaLowering_sound hld hrep hinF hex false 5
             · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
               simpa [hinF, Cov] using hcov
+          · exact fullViaLowering_sound hld hrep hex
           · split
-            · exact takenViaLowering_sound hld hrep hinF hex false 4
+            · exact takenViaLowering_sound hld hrep hinF hex false 8
             · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
               simpa [hinF, Cov] using hcov
     · unfold exec at hex
