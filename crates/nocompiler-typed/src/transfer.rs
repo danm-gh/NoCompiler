@@ -1,7 +1,8 @@
 //! ISA-independent transfer of lowered integer expressions.
 
 use crate::formula::Formula;
-use crate::lin::Lin;
+use crate::lin::{Lin, TWO64};
+use crate::sig::CapKind;
 
 pub(crate) enum Operand<R> {
     Register(R),
@@ -151,13 +152,32 @@ pub(crate) fn equal_modulo(
     a == b || a.sub(b).is_some_and(|d| entails(&Formula::Dvd(modulus, d)))
 }
 
-/// Validity supplies the lower bounds and end bound of a held byte range.
-pub(crate) fn byte_range_facts(base: &Lin, len: &Lin, end_bound: Formula) -> Vec<Formula> {
-    vec![
-        Formula::Ge(base.clone()),
-        Formula::Ge(len.clone()),
-        end_bound,
-    ]
+pub(crate) enum CapabilityValidity {
+    FieldBounds,
+    RangeBounds,
+}
+
+/// A held byte capability supplies its validity constraints under its guard.
+pub(crate) fn capability_facts(
+    guard: &Formula,
+    kind: &CapKind,
+    policy: CapabilityValidity,
+) -> Option<Formula> {
+    let CapKind::Bytes { base, len, fields, .. } = kind else { return None };
+    let limit = Lin::konst(TWO64);
+    let end_bound = match policy {
+        CapabilityValidity::FieldBounds => Formula::le(&base.add(len)?, &limit)?,
+        CapabilityValidity::RangeBounds => Formula::le(&base.add(len).unwrap_or_default(), &limit)
+            .unwrap_or(Formula::False),
+    };
+    let mut facts = vec![Formula::Ge(base.clone()), Formula::Ge(len.clone()), end_bound];
+    if matches!(policy, CapabilityValidity::FieldBounds) {
+        for offset in fields.keys() {
+            facts.push(Formula::le(&Lin::konst(offset + 8), len)?);
+            facts.push(Formula::Dvd(8, base.add_const(*offset)?));
+        }
+    }
+    Some(guarded_fact(guard, Formula::and(facts)))
 }
 
 pub(crate) fn guarded_fact(guard: &Formula, fact: Formula) -> Formula {

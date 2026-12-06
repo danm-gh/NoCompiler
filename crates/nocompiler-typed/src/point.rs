@@ -2,8 +2,29 @@
 
 use crate::formula::Formula;
 use crate::lin::{Lin, Var};
+use crate::sig::{CapKind, SigCap};
 use std::collections::BTreeMap;
 use std::ops::Add;
+
+/// A held capability has a stable identity and a guarded payload. Entry-clause
+/// provenance is available to profiles that carry it in the point type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldCapability<Id, Origin> {
+    pub id: Id,
+    pub guard: Formula,
+    pub kind: CapKind,
+    pub origin: Origin,
+}
+
+impl<Id, Origin> HeldCapability<Id, Origin> {
+    pub(crate) fn from_clause(id: Id, origin: Origin, cap: SigCap) -> Self {
+        Self { id, origin, guard: cap.guard, kind: cap.kind }
+    }
+
+    pub(crate) fn clause(&self) -> SigCap {
+        SigCap { guard: self.guard.clone(), kind: self.kind.clone(), out_fields: None }
+    }
+}
 
 /// Register bindings, ordered facts, stack slots, held capabilities and ISA state.
 ///

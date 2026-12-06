@@ -46,7 +46,7 @@ fn lean_ty(t: &Ty, facts: &str) -> String {
         let v: Vec<String> = t
             .caps
             .iter()
-            .map(|c| lean_held(c.id, &c.cap.guard, &c.cap.kind, c.origin))
+            .map(|c| lean_held(c.id, &c.guard, &c.kind, c.origin))
             .collect();
         format!(", own := [{}]", v.join(", "))
     };

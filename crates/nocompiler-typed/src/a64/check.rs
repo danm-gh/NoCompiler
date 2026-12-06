@@ -57,39 +57,13 @@ pub struct A64Point {
     pub vdirty: BTreeSet<u8>,
 }
 
-/// An own capability (the Lean `HCap`): its identity, the capability, the entry clause it came
-/// from (`None` for one a callee gave).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HCap {
-    pub id: usize,
-    pub cap: SigCap,
-    pub origin: Option<usize>,
-}
+/// Own capabilities record the originating entry clause, if any.
+pub type HCap = crate::point::HeldCapability<usize, Option<usize>>;
 
 /// A capability whose meaning depends on no token footprint: a byte range that is not a heap
 /// unit (the Lean `isStatic`).
 pub fn is_static(c: &SigCap) -> bool {
     matches!(&c.kind, CapKind::Bytes { heap, .. } if !heap)
-}
-
-/// The variables a capability mentions (the Lean `capVars`).
-fn cap_vars(c: &SigCap) -> BTreeSet<Var> {
-    let mut s = BTreeSet::new();
-    c.guard.vars(&mut s);
-    if let CapKind::Bytes {
-        base,
-        len,
-        fields,
-        u8s,
-        ..
-    } = &c.kind
-    {
-        s.extend(base.vars().chain(len.vars()));
-        for e in fields.values().chain(u8s.values()) {
-            s.extend(e.vars());
-        }
-    }
-    s
 }
 
 /// The registers whose entry values are kept: x30, then x19 to x29 and sp (the Lean
@@ -198,7 +172,7 @@ fn tok_callee_ok(g: &Sig) -> Result<(), String> {
         .iter()
         .any(|b| matches!(&b.kind, CapKind::Token(t) if t == "Heap"));
     for c in &g.give {
-        let scoped = cap_vars(c)
+        let scoped = sig::cap_vars(&c.guard, &c.kind)
             .iter()
             .all(|v| g.params.contains(v) || g.out_vars.contains(v));
         let heap = matches!(&c.kind, CapKind::Bytes { heap: true, .. });
@@ -234,7 +208,7 @@ fn call_inst(s: &Ty, g: &Sig) -> Result<BTreeMap<Var, Lin>, Var> {
                 ..
             } if len.as_var() == Some(y) => {
                 let b = base.subst_all(&th0)?;
-                s.caps.iter().find_map(|d| match &d.cap.kind {
+                s.caps.iter().find_map(|d| match &d.kind {
                     CapKind::Bytes {
                         base: ub,
                         len: ul,
@@ -359,7 +333,7 @@ impl Ty {
         let o = self
             .caps
             .iter()
-            .flat_map(|c| cap_vars(&c.cap))
+            .flat_map(|c| sig::cap_vars(&c.guard, &c.kind))
             .map(|v| v.0)
             .max()
             .unwrap_or(0);
@@ -429,22 +403,19 @@ impl Ck<'_> {
             .iter()
             .filter(|c| is_static(c))
             .cloned()
-            .chain(s.caps.iter().map(|c| c.cap.clone()))
+            .chain(s.caps.iter().map(|c| c.clause()))
             .collect()
     }
 
     /// The hypotheses of a query: the facts, and what each capability gives (as `STy.hyps`).
     fn hyps(&self, s: &Ty) -> Vec<Formula> {
-        let mut h = s.facts.clone();
-        for c in self.held(s) {
-            if let CapKind::Bytes { base, len, .. } = &c.kind {
-                let bound = Formula::le(&base.add(len).unwrap_or_default(), &Lin::konst(TWO64))
-                    .unwrap_or(Formula::False);
-                let facts = crate::transfer::byte_range_facts(base, len, bound);
-                h.push(crate::transfer::guarded_fact(&c.guard, Formula::and(facts)));
-            }
-        }
-        h
+        let static_caps = self.caps.iter().filter(|c| is_static(c)).map(|c| (&c.guard, &c.kind));
+        let own_caps = s.caps.iter().map(|c| (&c.guard, &c.kind));
+        let mut hyps = s.facts.clone();
+        hyps.extend(static_caps.chain(own_caps).filter_map(|(guard, kind)| {
+            crate::transfer::capability_facts(guard, kind, crate::transfer::CapabilityValidity::RangeBounds)
+        }));
+        hyps
     }
 
     fn ent(&mut self, s: &Ty, goal: &Formula) -> bool {
@@ -1961,11 +1932,8 @@ impl Ck<'_> {
                     .cloned()
                     .collect();
                 for (i, c) in g.give.iter().enumerate() {
-                    own.push(HCap {
-                        id: next + i,
-                        cap: c.instantiate_output(&rho).ok_or_else(ovf)?,
-                        origin: None,
-                    });
+                    let instantiated = c.instantiate_output(&rho).ok_or_else(ovf)?;
+                    own.push(HCap::from_clause(next + i, None, instantiated));
                 }
                 own
             }
@@ -2037,8 +2005,8 @@ impl Ck<'_> {
         for c in g.entry_caps() {
             let found = match &c.kind {
                 CapKind::Token(t) => s.caps.iter().position(|d| {
-                    d.cap.guard == Formula::True
-                        && matches!(&d.cap.kind, CapKind::Token(u) if u == t)
+                    d.guard == Formula::True
+                        && matches!(&d.kind, CapKind::Token(u) if u == t)
                 }),
                 CapKind::Bytes { base, len, .. } => {
                     let xb = base.subst_all(th).ok_or_else(ovf)?;
@@ -2051,12 +2019,12 @@ impl Ck<'_> {
                             mode,
                             heap: true,
                             ..
-                        } = &d.cap.kind
+                        } = &d.kind
                         else {
                             continue;
                         };
                         if *mode == crate::syntax::Mode::Rw
-                            && self.ent(s, &d.cap.guard)
+                            && self.ent(s, &d.guard)
                             && self.ent(s, &Formula::Eq(yb.sub(&xb).ok_or_else(ovf)?))
                             && self.ent(s, &Formula::Eq(yl.sub(&xl).ok_or_else(ovf)?))
                         {
@@ -2092,7 +2060,7 @@ impl Ck<'_> {
             let d = &s.caps[i];
             if s.caps
                 .iter()
-                .any(|e| e.id != d.id && e.cap.kind == d.cap.kind)
+                .any(|e| e.id != d.id && e.kind == d.kind)
             {
                 return self.err(
                     Rule::CallCap,
@@ -2170,19 +2138,18 @@ impl Ck<'_> {
         if c.id != c2.id || c.origin != c2.origin {
             return false;
         }
-        let guards = (c2.cap.guard == Formula::True && c.cap.guard == Formula::True)
+        let guards = (c2.guard == Formula::True && c.guard == Formula::True)
             || c2
-                .cap
                 .guard
                 .map_lin(&mut |e| e.subst_all(th))
                 .is_some_and(|g2| {
-                    let imp = Formula::or(vec![Formula::negate(g2), c.cap.guard.clone()]);
+                    let imp = Formula::or(vec![Formula::negate(g2), c.guard.clone()]);
                     self.ent(s, &imp)
                 });
         if !guards {
             return false;
         }
-        match (&c.cap.kind, &c2.cap.kind) {
+        match (&c.kind, &c2.kind) {
             (
                 CapKind::Bytes {
                     base,
@@ -2230,7 +2197,7 @@ impl Ck<'_> {
             }
             let ok = s.caps.iter().any(|c| self.cap_sub(s, th, c, c2));
             if !ok {
-                return Err(match &c2.cap.kind {
+                return Err(match &c2.kind {
                     CapKind::Token(t) => format!("the token {t} is not held here"),
                     CapKind::Bytes { base, len, .. } => format!(
                         "the heap unit [{}, {} + {}) is not held here",
@@ -2676,7 +2643,7 @@ fn inherit(f: &Func, t: &Ty, typed: u32, span: Option<&[usize]>, incoming: &[Ty]
         .filter(|c| incoming[1..].iter().all(|s| s.caps.contains(c)))
         .cloned()
         .collect();
-    let mut vars: BTreeSet<Var> = out.caps.iter().flat_map(|c| cap_vars(&c.cap)).collect();
+    let mut vars: BTreeSet<Var> = out.caps.iter().flat_map(|c| sig::cap_vars(&c.guard, &c.kind)).collect();
     for (r, e) in &first.regs {
         let b = 1u32 << r;
         if typed & b != 0 || wr & b != 0 {
@@ -2940,7 +2907,7 @@ fn forget(t: &Ty, nd: Need, base: &std::collections::BTreeSet<Var>) -> Ty {
     // the own capabilities stay, with what is known of their variables
     out.caps = t.caps.clone();
     for c in &t.caps {
-        rel.extend(cap_vars(&c.cap));
+        rel.extend(sig::cap_vars(&c.guard, &c.kind));
     }
     if nd.flags
         && let Some(fl) = &t.extra.flags
@@ -3234,14 +3201,7 @@ fn check_body(
         .entry_caps()
         .enumerate()
         .filter(|(_, c)| !is_static(c))
-        .map(|(i, c)| HCap {
-            id: i,
-            cap: SigCap {
-                out_fields: None,
-                ..c.clone()
-            },
-            origin: Some(i),
-        })
+        .map(|(i, c)| HCap::from_clause(i, Some(i), c.clone()))
         .collect();
     if n == 0 {
         return ck.err(Rule::Cfg, line0, "a function with no instructions");
@@ -3475,14 +3435,7 @@ fn ret_out(ck: &mut Ck, s: &Ty, line: usize) -> F<()> {
         if is_static(b) {
             continue;
         }
-        let c = HCap {
-            id: i,
-            cap: SigCap {
-                out_fields: None,
-                ..b.clone()
-            },
-            origin: Some(i),
-        };
+        let c = HCap::from_clause(i, Some(i), b.clone());
         if !s.caps.contains(&c) {
             return ck.err(
                 Rule::RetOut,

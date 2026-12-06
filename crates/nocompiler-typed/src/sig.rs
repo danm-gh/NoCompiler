@@ -7,7 +7,7 @@ use crate::lin::{Lin, Names, TWO64, Var};
 use crate::syntax::{
     FnKind, Mode, RangeKind, SCap, SCapKind, SField, SFormula, SLin, SRegTy, SSig,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CapKind {
@@ -22,6 +22,26 @@ pub enum CapKind {
         u8s: BTreeMap<i128, Lin>,
     },
     Token(String),
+}
+
+/// The variables a capability mentions (the Lean `capVars`).
+pub(crate) fn cap_vars(guard: &Formula, kind: &CapKind) -> BTreeSet<Var> {
+    let mut s = BTreeSet::new();
+    guard.vars(&mut s);
+    if let CapKind::Bytes {
+        base,
+        len,
+        fields,
+        u8s,
+        ..
+    } = kind
+    {
+        s.extend(base.vars().chain(len.vars()));
+        for e in fields.values().chain(u8s.values()) {
+            s.extend(e.vars());
+        }
+    }
+    s
 }
 
 impl CapKind {

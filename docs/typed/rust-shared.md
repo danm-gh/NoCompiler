@@ -71,3 +71,7 @@ modules. Shared-module counts below cover `point.rs`, `transfer.rs`,
 | Arithmetic transfers and backwards requirements | 3,881 | 3,942 | 7,823 | 1,232 |
 | Loan pairing and independent certificate rendering | 3,873 | 3,931 | 7,804 | 1,253 |
 | Register-demand lowering, address updates and loop measures | 3,869 | 3,769 | 7,638 | 1,388 |
+| Held capability representation and validity constraints | 3,840 | 3,722 | 7,562 | 1,429 |
+
+Shared certificate serialization is measured separately in `certificate.rs`
+(154 lines at the latest checkpoint).

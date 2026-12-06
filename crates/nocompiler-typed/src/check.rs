@@ -21,13 +21,7 @@ use std::fmt::Write as _;
 
 pub use crate::diagnostic::{CheckError, Query, Rule};
 
-/// A held capability: its identity, guard and kind (fields inside).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Cap {
-    pub id: u32,
-    pub guard: Formula,
-    pub kind: CapKind,
-}
+pub type Cap = crate::point::HeldCapability<u32, ()>;
 
 /// RV64 stores slots relative to lowered SP and facts with identities for joins.
 pub type State = Point<Vec<Lin>, (u32, Formula), BTreeMap<i128, Lin>, Cap, Rv64Point>;
@@ -618,6 +612,7 @@ impl<'a> FnCheck<'a> {
             id: self.next_cap,
             guard,
             kind,
+            origin: (),
         }
     }
 
@@ -628,35 +623,11 @@ impl<'a> FnCheck<'a> {
         f.display(&self.ck.names).to_string()
     }
 
-    /// The facts a capability's validity gives (note: 能力を持っていること自体が事実を生む;
-    /// the proof's D2).
-    fn cap_facts(c: &Cap) -> Option<Formula> {
-        let CapKind::Bytes {
-            base, len, fields, ..
-        } = &c.kind
-        else {
-            return None;
-        };
-        let mut v = crate::transfer::byte_range_facts(
-            base,
-            len,
-            Formula::le(&base.add(len)?, &Lin::konst(TWO64))?,
-        );
-        for k in fields.keys() {
-            v.push(Formula::le(&Lin::konst(k + 8), len)?);
-            v.push(Formula::Dvd(8, base.add_const(*k)?));
-        }
-        let body = Formula::and(v);
-        Some(if c.guard == Formula::True {
-            body
-        } else {
-            crate::transfer::guarded_fact(&c.guard, body)
-        })
-    }
-
     fn hyps(&self, st: &State) -> Vec<Formula> {
         let mut h: Vec<Formula> = st.facts.iter().map(|(_, f)| f.clone()).collect();
-        h.extend(st.caps.iter().filter_map(Self::cap_facts));
+        h.extend(st.caps.iter().filter_map(|cap| {
+            crate::transfer::capability_facts(&cap.guard, &cap.kind, crate::transfer::CapabilityValidity::FieldBounds)
+        }));
         h
     }
 
