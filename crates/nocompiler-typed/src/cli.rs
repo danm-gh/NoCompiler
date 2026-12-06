@@ -92,6 +92,9 @@ pub struct LinkArgs {
     export_lean: Option<String>,
     #[arg(long, requires = "prove")]
     lean_dir: Option<String>,
+    /// Verify recorded point certificates against the linked image.
+    #[arg(long, requires_all = ["prove", "export_lean"])]
+    certs: bool,
     #[arg(long, requires = "image")]
     prove: bool,
 }
@@ -168,7 +171,7 @@ pub fn link(args: LinkArgs) -> ExitCode {
             export_lean: args.export_lean,
             export_json: None,
             prove: args.prove,
-            certs: false,
+            certs: args.certs,
             lean_dir: args.lean_dir,
             loops: args.loops,
         };
@@ -176,6 +179,9 @@ pub fn link(args: LinkArgs) -> ExitCode {
             .iter()
             .map(|(path, source)| (path.as_str(), source.as_str()));
         return crate::thumb::cli::check_sources(&args.file, sources, &args);
+    }
+    if args.certs {
+        return input_error("safe link --certs is available for Thumb-2");
     }
     let r = crate::link::link(
         &files,
@@ -290,7 +296,7 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
     }
     if target == crate::target::Target::Thumb {
         return if file.ends_with(".lean") {
-            check_thumb_lean(file, &src, &args, false)
+            check_thumb_lean(file, &src, &args, false, None)
         } else {
             crate::thumb::cli::check_file(file, &src, &args)
         };
@@ -471,7 +477,7 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
                 record_proof("blocked", Some(reason.clone()));
             } else if let Ok(Some(leaves)) = partial {
                 let path = if certs {
-                    format!("{out}.certs.lean")
+                    crate::certificate::artifact_path(out)
                 } else {
                     out.clone()
                 };
@@ -552,7 +558,7 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
                 if certs && let Ok(t) = &proof_text {
                     // the module the proof is in, next to the export (written before the
                     // kernel check, so a killed check leaves it for diagnosis)
-                    if let Err(e) = std::fs::write(format!("{out}.certs.lean"), t) {
+                    if let Err(e) = std::fs::write(crate::certificate::artifact_path(out), t) {
                         return input_error(format!("{out}.certs.lean: {e}"));
                     }
                 }
@@ -568,7 +574,7 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
                         proof = Some(crate::ledger::Proof {
                             kind: ledger::ProofKind::Total,
                             module: if certs {
-                                format!("{out}.certs.lean")
+                                crate::certificate::artifact_path(out)
                             } else {
                                 out.clone()
                             },
@@ -641,10 +647,14 @@ pub(crate) fn check_thumb_lean(
     src: &str,
     args: &CheckArgs,
     linked_program: bool,
+    point_counts: Option<&std::collections::BTreeMap<String, usize>>,
 ) -> ExitCode {
     use crate::lean_runtime::{self, Limits, Mode};
     use std::fmt::Write as _;
 
+    if args.certs && (!args.prove || point_counts.is_none()) {
+        return input_error("Thumb --certs requires --prove and generated assembly points");
+    }
     if args.object.is_some() {
         return input_error("--object is not supported for Thumb-2");
     }
@@ -825,13 +835,14 @@ pub(crate) fn check_thumb_lean(
         None
     };
     if let Some(out) = &args.export_lean {
+        let cert_module = (args.certs && blocked.is_none()).then(|| base_module.clone());
         let mut proof_module = base_module;
-        if args.prove && blocked.is_none() && linked_program {
+        if args.prove && !args.certs && blocked.is_none() && linked_program {
             let _ = writeln!(
                 proof_module,
                 "theorem checked_program : Prog.check {prof} code [] program = true := by decide +kernel\n\n                 theorem program_ok (T : TokEnv32) : Lib.Ok {prof} code T (Prog.lib [] program) :=\n                   Prog.check_sound program (by intro _ _ _ h; cases h) checked_program"
             );
-        } else if args.prove && blocked.is_none() {
+        } else if args.prove && !args.certs && blocked.is_none() {
             for (name, id) in &fn_defs {
                 let tid = crate::export::lean_ident(name)
                     .trim_matches(['«', '»'])
@@ -849,6 +860,23 @@ pub(crate) fn check_thumb_lean(
         if let Err(e) = std::fs::write(out, &proof_module) {
             return input_error(format!("{out}: {e}"));
         }
+        let artifact = if let Some(mut cert_module) = cert_module {
+            crate::thumb::cli::write_link_certificates(
+                &mut cert_module,
+                &fn_defs,
+                point_counts.expect("checked Thumb point counts"),
+                prof,
+            );
+            let _ = writeln!(cert_module, "end {module}");
+            let path = crate::certificate::artifact_path(out);
+            if let Err(e) = std::fs::write(&path, &cert_module) {
+                return input_error(format!("{path}: {e}"));
+            }
+            proof_module = cert_module;
+            path
+        } else {
+            out.clone()
+        };
         if args.prove && blocked.is_none() {
             let linked_proof = linked_program.then(|| {
                 crate::prove::run_lean(&dir, &proof_module, &format!("{module}.program_ok"))
@@ -871,7 +899,7 @@ pub(crate) fn check_thumb_lean(
                         proved.insert(
                             name.clone(),
                             serde_json::json!({
-                                "lean_module": out,
+                                "lean_module": artifact,
                                 "theorem": thm,
                                 "axioms": ax,
                                 "kind": crate::ledger::ProofKind::Total.as_str(),

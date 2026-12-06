@@ -329,12 +329,13 @@ pub fn to_lean(
                 s,
                 "set_option maxRecDepth 100000 in\ntheorem chk_{id}_s : (fn_{id}.structOk && fn_{id}.edge none fn_{id}.initTy 0) = true := by\n  decide +kernel\n"
             );
-            for k in 0..size {
-                let _ = writeln!(
-                    s,
-                    "set_option maxRecDepth 100000 in\ntheorem chk_{id}_{k} : fn_{id}.instr code {k} = true := by decide +kernel\n"
-                );
-            }
+            let point_checks = crate::certificate::write_point_decisions(
+                &mut s,
+                "set_option maxRecDepth 100000 in\ntheorem",
+                &format!("chk_{id}"),
+                size,
+                |point| format!("fn_{id}.instr code {point}"),
+            );
             let mut body = format!(
                 "set_option maxRecDepth 100000 in\ntheorem chk_{id} : fn_{id}.check code = true :=\n  Fn.check_of_parts_n _ (n := {size}) rfl chk_{id}_s "
             );
@@ -342,8 +343,8 @@ pub fn to_lean(
                 body.push_str("(rangeAll_succ ");
             }
             let _ = write!(body, "(rangeAll_zero (fn_{id}.instr code))");
-            for k in 0..size {
-                let _ = write!(body, " chk_{id}_{k})");
+            for point_check in point_checks {
+                let _ = write!(body, " {point_check})");
             }
             let _ = writeln!(s, "{body}\n");
             let partial = f.sig.as_ref().is_some_and(|g| g.partial);

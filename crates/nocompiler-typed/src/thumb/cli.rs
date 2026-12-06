@@ -24,6 +24,9 @@ fn offsets(text: &[u16], start: u64, count: usize) -> Option<Vec<u64>> {
 }
 
 pub(crate) fn check_file(file: &str, source: &str, args: &CheckArgs) -> ExitCode {
+    if args.certs {
+        return crate::cli::input_error("Thumb --certs is available through safe link");
+    }
     check_sources(file, [(file, source)], args)
 }
 
@@ -36,27 +39,46 @@ pub(crate) fn check_sources<'a>(
         eprintln!("{file}: {message}");
         ExitCode::FAILURE
     };
-    if args.object.is_some() || args.states || args.certs {
-        return fail(
-            "Thumb assembly checking does not support --object, --states or --certs yet".into(),
-        );
+    if args.object.is_some() || args.states {
+        return fail("Thumb assembly checking does not support --object or --states yet".into());
     }
     if args.image.is_none()
         && (args.export_lean.is_some() || args.export_json.is_some() || args.ledger.is_some())
     {
         return fail("Thumb assembly export needs a linked --image".into());
     }
-    let mut declarations = Vec::new();
+    let mut declarations = BTreeMap::new();
     let mut functions = Vec::new();
     for (path, source) in sources {
         match parse::parse(source) {
             Ok(program) => {
-                declarations.extend(program.sigs);
+                for (signature, line) in program.sigs {
+                    use std::collections::btree_map::Entry;
+                    match declarations.entry(signature.name.clone()) {
+                        Entry::Vacant(entry) => {
+                            entry.insert((signature, line, path));
+                        }
+                        Entry::Occupied(entry) => {
+                            let (previous, _, previous_path) = entry.get();
+                            if *previous_path == path || *previous != signature {
+                                return fail(format!(
+                                    "{path}:{line}: multiple signatures for '{}' (previous declaration in {previous_path})",
+                                    signature.name
+                                ));
+                            }
+                        }
+                    }
+                }
                 functions.extend(program.funcs);
             }
             Err(error) => return fail(format!("{path}:{}: {}", error.line, error.msg)),
         }
     }
+    let mut declarations: Vec<_> = declarations
+        .into_values()
+        .map(|(signature, line, _)| (signature, line))
+        .collect();
+    declarations.sort_by_key(|(_, line)| *line);
     let mut names = Names::default();
     let (signatures, errors) = crate::program::resolve_signatures(
         &declarations,
@@ -134,6 +156,7 @@ pub(crate) fn check_sources<'a>(
         }
     }
     let mut checked = Vec::new();
+    let mut point_counts = BTreeMap::new();
     for sig in order.iter().map(|name| &signatures[*name]) {
         let mut bodies = functions.iter().filter(|f| f.name == sig.name);
         let Some(func) = bodies.next() else {
@@ -262,23 +285,104 @@ pub(crate) fn check_sources<'a>(
                 loops.join(", "),
             );
         }
+        point_counts.insert(sig.name.clone(), record.points.len());
         checked.push(&sig.name);
     }
     if checked.is_empty() {
         return fail("no safe Thumb functions have a signature".into());
     }
     if image.is_some() {
-        if has_calls {
+        let linked_program = has_calls || args.certs;
+        if linked_program {
             let functions = order
                 .iter()
                 .map(|name| format!("fn_{name}"))
                 .collect::<Vec<_>>();
             let _ = writeln!(out, "def program : List Fn := [{}]", functions.join(", "));
         }
-        return crate::cli::check_thumb_lean(file, &out, args, has_calls);
+        return crate::cli::check_thumb_lean(file, &out, args, linked_program, Some(&point_counts));
     }
     for name in checked {
         println!("{name}: checked (Thumb assembly)");
     }
     ExitCode::SUCCESS
+}
+
+/// Split closed-program verification into a kernel decision per point and
+/// one per structural, entry, and call-table obligation.
+pub(crate) fn write_link_certificates(
+    out: &mut String,
+    functions: &[(String, String)],
+    point_counts: &BTreeMap<String, usize>,
+    profile: &str,
+) {
+    for (name, id) in functions {
+        let count = point_counts[name];
+        let points = crate::certificate::write_point_decisions(
+            out,
+            "private theorem",
+            &format!("cert_{id}_point"),
+            count,
+            |index| format!("{id}.instrOk {profile} code {index}"),
+        );
+        let range = (0..count).collect::<Vec<_>>();
+        let _ = writeln!(out, "
+private theorem cert_{id}_struct : {id}.structOk = true := by decide +kernel
+private theorem cert_{id}_entry :
+    (match {id}.tyAt 0 with
+      | some s => {id}.sub {id}.entryTy s ({id}.inferSubst {id}.entryTy s)
+      | none => false) = true := by decide +kernel
+private theorem cert_{id}_points : (List.range {id}.size).all ({id}.instrOk {profile} code) = true := by
+  rw [show List.range {id}.size = {range:?} from rfl]
+  simp only [List.all_cons, List.all_nil, {}, Bool.true_and]
+private theorem cert_{id} : {id}.check {profile} code = true := by
+  unfold Fn.check
+  simp only [Bool.and_eq_true]
+  exact ⟨⟨cert_{id}_struct, cert_{id}_entry⟩, cert_{id}_points⟩
+", points.join(", "));
+    }
+    let _ = writeln!(out, "private def cert_lib_0 : Lib := []");
+    for (i, (_, id)) in functions.iter().enumerate() {
+        let next = i + 1;
+        let _ = writeln!(
+            out,
+            "
+private theorem cert_call_{i} : {id}.callsOk cert_lib_{i} = true := by decide +kernel
+private def cert_lib_{next} : Lib := ({id}.entry, {id}.sig, {id}.domIn cert_lib_{i}) :: cert_lib_{i}
+"
+        );
+    }
+    let size = functions.len();
+    let _ = writeln!(
+        out,
+        "private theorem cert_prog_{size} : Prog.check {profile} code cert_lib_{size} [] = true := rfl"
+    );
+    for (i, (_, id)) in functions.iter().enumerate().rev() {
+        let next = i + 1;
+        let remaining = functions[i..]
+            .iter()
+            .map(|(_, id)| id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let rest = functions[next..]
+            .iter()
+            .map(|(_, id)| id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(
+            out,
+            "
+private theorem cert_prog_{i} : Prog.check {profile} code cert_lib_{i} [{remaining}] = true := by
+  change ({id}.check {profile} code && {id}.callsOk cert_lib_{i} &&
+    Prog.check {profile} code cert_lib_{next} [{rest}]) = true
+  simp only [cert_{id}, cert_call_{i}, cert_prog_{next}, Bool.true_and]"
+        );
+    }
+    let _ = writeln!(
+        out,
+        "
+theorem checked_program : Prog.check {profile} code [] program = true := cert_prog_0
+theorem program_ok (T : TokEnv32) : Lib.Ok {profile} code T (Prog.lib [] program) :=
+  Prog.check_sound program (by intro _ _ _ h; cases h) checked_program"
+    );
 }
