@@ -20,6 +20,10 @@ inductive Opaque where
   | data (operation : List Word32 → Flags → List Word32 × Flags)
   /-- Multiply two registers into a pair, optionally adding the old pair. -/
   | wideMultiply (signed accumulate : Bool)
+  /-- DSP `SMLAL<x><y>`: multiply selected signed halfwords and add to `(rdHi ++ rdLo)`. -/
+  | wideHalfMultiply (nTop mTop : Bool)
+  /-- DSP `SMLALD{X}`: sum of two signed halfword products added to `(rdHi ++ rdLo)`. -/
+  | wideDualMultiply (swap : Bool)
   /-- One opaque result with a kernel-checked unsigned bound. -/
   | boundedData (bound : Nat) (operation : List Word32 → Flags → {x : Word32 // x.toNat < bound} × Bool)
 
@@ -30,6 +34,14 @@ def wideMultiplyWords (signed : Bool) : Bool → List Word32 → List Word32
   | false, [x, y] => splitWideWord (mulWideWord signed x y)
   | true, [x, y, lo, hi] => splitWideWord (mulWideWord signed x y + (hi ++ lo))
   | _, _ => []
+
+def wideHalfMultiplyWords (nTop mTop : Bool) : List Word32 → List Word32
+  | [x, y, lo, hi] => splitWideWord (mulHalfWide x y nTop mTop + (hi ++ lo))
+  | _ => []
+
+def wideDualMultiplyWords (swap : Bool) : List Word32 → List Word32
+  | [x, y, lo, hi] => splitWideWord (mulDualWide x y swap + (hi ++ lo))
+  | _ => []
 
 /-- Store the register file verbatim. Pipeline reads of PC can use the separate pc field. -/
 def view (s : State) : MState 32 Reg Aux :=
@@ -66,6 +78,10 @@ def sem : OpSem 32 Reg Opaque Aux where
       (results, { flags with q := flags'.q }, aux)
     | .wideMultiply signed accumulate =>
       (wideMultiplyWords signed accumulate operands, flags, aux)
+    | .wideHalfMultiply nTop mTop =>
+      (wideHalfMultiplyWords nTop mTop operands, flags, aux)
+    | .wideDualMultiply swap =>
+      (wideDualMultiplyWords swap operands, flags, aux)
     | .boundedData _ operation =>
       let (result, q) := operation operands flags
       ([result.val], { flags with q }, aux)

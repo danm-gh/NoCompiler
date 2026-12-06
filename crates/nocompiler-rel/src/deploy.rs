@@ -57,6 +57,10 @@ fn has_thumb_dsp(halfwords: &[u16], lo: usize, hi: usize) -> bool {
                 if (0xFB10..=0xFB4F).contains(&hw) {
                     return true;
                 }
+                // SMLALBB/BT/TB/TT, SMLALD{X} (0xFBC0..0xFBCF, hw2[7:6] == 0b10)
+                if (0xFBC0..=0xFBCF).contains(&hw) && (hw2 & 0x00C0) == 0x0080 {
+                    return true;
+                }
             }
             i += 2;
         } else {
