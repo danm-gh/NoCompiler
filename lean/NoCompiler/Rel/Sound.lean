@@ -119,16 +119,6 @@ theorem substUsing_eval (ρ : Env) {θ μ : Nat → Option Tm}
   | blit => rfl
   | _ => simp_all [substUsing, Tm.eval, ← Tm.eval_W, ← Tm.eval_B, ← Tm.eval_M] <;> rfl
 
-theorem subst_eval (ρ : Env) {θ : Nat → Option Tm} {mv : Nat} {Mt : Tm}
-    (hθ : ∀ i t, θ i = some t → t.isW = true) (hM : Mt.isM = true) :
-    ∀ e, (subst θ mv Mt e).eval ρ = e.eval (ρ.cut θ mv Mt) := by
-  apply substUsing_eval ρ hθ
-  intro j t h
-  split at h
-  · cases h
-    exact hM
-  · cases h
-
 theorem cutMemories_isM {C : Cut} {σL σR : Side}
     (base : (C.base σL σR).isM = true) (right : (C.memRight.isNone || (C.memRight != some C.mem && σR.mem.isM)) = true) :
     ∀ j t, C.memories σL σR j = some t → t.isM = true := by
