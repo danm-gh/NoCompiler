@@ -1576,6 +1576,11 @@ private theorem fullViaLowering_sound {prof : Profile} {ρ : Env}
   have eq : { t with itState := itOf q.side } = t := by rw [← hit]
   simpa only [eq] using h
 
+private theorem onStuck_sound {prof : Profile} {ρ : Env} {t : State}
+    {result : Res} {fallback : Unit → Res} (hresult : Cov prof ρ t result)
+    (hfallback : Cov prof ρ t (fallback ())) : Cov prof ρ t (onStuck result fallback) := by
+  cases result <;> assumption
+
 /-! ## `Rel.Gen.Sym` instance -/
 
 theorem sym_sound (prof : Profile) : Rel.Gen.Sym (mach prof) (isa prof) where
@@ -1647,8 +1652,7 @@ theorem sym_sound (prof : Profile) : Rel.Gen.Sym (mach prof) (isa prof) where
                     simpa [hin] using hfin
                 | _ => exact trivial
             split
-            · cases hflow : fullViaLowering prof ld i σ <;> simp only [hflow]
-              all_goals first | exact hflow ▸ fullViaLowering_sound hld hrep hex | exact legacy
+            · exact onStuck_sound (fullViaLowering_sound hld hrep hex) legacy
             · exact legacy
         · have hinF : ((s.itState.toNat &&& 0xF) != 0) = false := Bool.eq_false_iff.2 hin
           simp only [hinF, Bool.false_eq_true, ↓reduceIte]
@@ -1684,14 +1688,20 @@ theorem sym_sound (prof : Profile) : Rel.Gen.Sym (mach prof) (isa prof) where
             · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
               simpa [hinF, Cov] using hcov
             · exact takenViaLowering_sound hld hrep hinF hex false 3
-          · split
-            · exact takenViaLowering_sound hld hrep hinF hex false 4
-            · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
-              simpa [hinF, Cov] using hcov
-          · split
-            · exact takenViaLowering_sound hld hrep hinF hex false 5
-            · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
-              simpa [hinF, Cov] using hcov
+          · have hlegacy := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
+            simp only [hinF, ↓reduceIte] at hlegacy
+            split
+            · split
+              · exact takenViaLowering_sound hld hrep hinF hex false 4
+              · exact onStuck_sound (fullViaLowering_sound hld hrep hex) hlegacy
+            · exact hlegacy
+          · have hlegacy := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
+            simp only [hinF, ↓reduceIte] at hlegacy
+            split
+            · split
+              · exact takenViaLowering_sound hld hrep hinF hex false 5
+              · exact onStuck_sound (fullViaLowering_sound hld hrep hex) hlegacy
+            · exact hlegacy
           · exact fullViaLowering_sound hld hrep hex
           · exact fullViaLowering_sound hld hrep hex
           · exact fullViaLowering_sound hld hrep hex
@@ -1708,11 +1718,9 @@ theorem sym_sound (prof : Profile) : Rel.Gen.Sym (mach prof) (isa prof) where
             · split
               · exact fullViaLowering_sound hld hrep hex
               · split
-                · cases hflow : fullViaLowering prof ld _ σ <;> simp only [hflow]
-                  all_goals first
-                    | exact hflow ▸ fullViaLowering_sound hld hrep hex
-                    | have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
-                      simpa [hinF, Cov] using hcov
+                · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
+                  simp only [hinF, ↓reduceIte] at hcov
+                  exact onStuck_sound (fullViaLowering_sound hld hrep hex) hcov
                 · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
                   simpa [hinF, Cov] using hcov
     · unfold exec at hex

@@ -667,6 +667,9 @@ def plainDst : Instr → Option Reg4
 def plainData (i : Instr) : Bool :=
   (plainDst i).any fun d => d != Reg4.pc && d != Reg4.sp
 
+def stackData (i : Instr) : Bool :=
+  plainDst i == some Reg4.sp
+
 /-- Address forms whose writeback needs no symbolic SP alignment check. -/
 def plainAddress (base : Reg4) : AddrMode → Bool
   | .off _ => true
@@ -692,6 +695,12 @@ def loadsBlockPC : Instr → Bool
   | .pop regs _ => !regs.getLsbD 13 && regs.getLsbD 15
   | .ldm rn regs _ _ => rn != Reg4.pc && regs.getLsbD 15
   | _ => false
+
+/-- Keep the existing result for operand forms the lowered symbolic domain cannot represent. -/
+def onStuck (result : Res) (fallback : Unit → Res) : Res :=
+  match result with
+  | .stuck => fallback ()
+  | result => result
 
 /-- Execute an instruction outside an IT block. -/
 def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Word)
@@ -727,13 +736,17 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
       stepExec ld p false nextPc it (.ldrLit mw signed rd imm width) σ
     else takenViaLowering prof ld (.ldrLit mw signed rd imm width) false 3 σ
   | .ldr mw signed rt rn mode width =>
-    if (rt != Reg4.pc && rt != Reg4.sp) && plainAddress rn mode then
-      takenViaLowering prof ld (.ldr mw signed rt rn mode width) false 4 σ
-    else stepExec ld p false nextPc it (.ldr mw signed rt rn mode width) σ
+    let legacy := fun () => stepExec ld p false nextPc it (.ldr mw signed rt rn mode width) σ
+    if rt != Reg4.pc && rt != Reg4.sp then
+      if plainAddress rn mode then takenViaLowering prof ld (.ldr mw signed rt rn mode width) false 4 σ
+      else onStuck (fullViaLowering prof ld (.ldr mw signed rt rn mode width) σ) legacy
+    else legacy ()
   | .str mw rt rn mode width =>
-    if rt != Reg4.pc && plainAddress rn mode then
-      takenViaLowering prof ld (.str mw rt rn mode width) false 5 σ
-    else stepExec ld p false nextPc it (.str mw rt rn mode width) σ
+    let legacy := fun () => stepExec ld p false nextPc it (.str mw rt rn mode width) σ
+    if rt != Reg4.pc then
+      if plainAddress rn mode then takenViaLowering prof ld (.str mw rt rn mode width) false 5 σ
+      else onStuck (fullViaLowering prof ld (.str mw rt rn mode width) σ) legacy
+    else legacy ()
   | .tstImm .. | .cmpImm .. | .cmnImm ..
   | .tstReg .. | .cmpReg .. | .cmnReg ..
   | .bfc .. | .bfi .. | .bfx ..
@@ -741,10 +754,8 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
   | i =>
     if plainData i then takenViaLowering prof ld i false 8 σ
     else if plainBlock i then fullViaLowering prof ld i σ
-    else if loadsBlockPC i then
-      match fullViaLowering prof ld i σ with
-      | .stuck => stepExec ld p false nextPc it i σ
-      | result => result
+    else if loadsBlockPC i || stackData i then
+      onStuck (fullViaLowering prof ld i σ) (fun () => stepExec ld p false nextPc it i σ)
     else stepExec ld p false nextPc it i σ
 
 /-- Bodies already using shared term transfer can keep their lowered IT split. -/
@@ -756,12 +767,12 @@ def itLowered (i : Instr) : Bool :=
   | .adcReg .. | .sbcReg .. => true
   | _ => plainData i
 
-def itMemory (i : Instr) : Bool :=
+def itGuarded (i : Instr) : Bool :=
   match i with
-  | .ldr _ _ rt rn mode _ => rt != Reg4.pc && rt != Reg4.sp && plainAddress rn mode
-  | .str _ rt rn mode _ => rt != Reg4.pc && plainAddress rn mode
+  | .ldr _ _ rt _ _ _ => rt != Reg4.pc && rt != Reg4.sp
+  | .str _ rt _ _ _ => rt != Reg4.pc
   | .ldrLit _ _ rt _ _ => rt != Reg4.pc && rt != Reg4.sp
-  | _ => plainBlock i || loadsBlockPC i
+  | _ => plainBlock i || loadsBlockPC i || stackData i
 
 def itLegacy (ld : LdOp → Tm → Tm → Tm) (p nextPc : Word) (it nextIT : BitVec 8)
     (i : Instr) (σ : Side) : Res :=
@@ -790,12 +801,9 @@ def sym (prof : Profile) (c : Code) (ld : LdOp → Tm → Tm → Tm) (p : Word) 
         let nextIT : BitVec 8 := if inIT then State.itAdvance it else it
         if inIT then
           if itLowered i then fullViaLowering prof ld i σ else
-          let legacy := itLegacy ld p nextPc it nextIT i σ
-          if itMemory i then
-            match fullViaLowering prof ld i σ with
-            | .stuck => legacy
-            | result => result
-          else legacy
+          let legacy := fun () => itLegacy ld p nextPc it nextIT i σ
+          if itGuarded i then onStuck (fullViaLowering prof ld i σ) legacy
+          else legacy ()
         else
           outsideSym prof ld p nextPc nextIT i σ
 

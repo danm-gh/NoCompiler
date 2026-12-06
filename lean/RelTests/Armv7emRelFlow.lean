@@ -334,6 +334,23 @@ example : selectedReg 1 (carryTransfer adc) = some 10 := by decide +kernel
 example : selectedReg 0 (carryTransfer sbc) = some 4 := by decide +kernel
 example : selectedReg 1 (carryTransfer sbc) = some 3 := by decide +kernel
 
+private def writeStack : Armv7em.Instr :=
+  .addImm Reg4.sp Reg4.sp 4 false false 2
+
+private def storeStack : Armv7em.Instr :=
+  .str .w Reg4.r2 Reg4.sp (.post 4) 4
+
+example : resultReg Reg4.sp (fullViaLowering .base NoCompiler.Rel.Tm.ld writeStack returnStack) =
+    some 0 := by decide +kernel
+
+example : resultReg Reg4.sp (outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1004 0
+    storeStack returnStack) = some 0 := by decide +kernel
+
+example : (match outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1004 0
+    storeStack returnStack with
+    | .next σ => some (σ.mem.M NoCompiler.Rel.Env.zero 0xffffffff)
+    | _ => none) = some 0x44 := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 
