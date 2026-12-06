@@ -230,14 +230,16 @@ theorem ivLe_sound {a b : Word × Nat} (h : ivLe a b = true) {sp x : Word}
   have := Nat.mod_le ((x - (sp + a.1)).toNat + (a.1 - b.1).toNat) (2 ^ 64)
   omega
 
-/-- The window `W1` lies in `W2`: each range of `W1` in one of `W2`. -/
-def winLe (W1 W2 : Win) : Bool := W1.all fun a => W2.any fun b => ivLe a b
+/-- The window `W1` lies in `W2`: each nonempty range of `W1` in one of `W2`. -/
+def winLe (W1 W2 : Win) : Bool := W1.all fun a => a.2 == 0 || W2.any fun b => ivLe a b
 
 theorem winLe_sound {W1 W2 : Win} (h : winLe W1 W2 = true) {sp x : Word} (hx : inWin W1 sp x) :
     inWin W2 sp x := by
   obtain ⟨a, ha, hxa⟩ := hx
-  obtain ⟨b, hb, hab⟩ := List.any_eq_true.mp (List.all_eq_true.mp h a ha)
-  exact ⟨b, hb, ivLe_sound hab hxa⟩
+  rcases Bool.or_eq_true _ _ ▸ List.all_eq_true.mp h a ha with h0 | hany
+  · simp only [beq_iff_eq] at h0; omega
+  · obtain ⟨b, hb, hab⟩ := List.any_eq_true.mp hany
+    exact ⟨b, hb, ivLe_sound hab hxa⟩
 
 /-- The window at `sp`, relative to `sp + d`. -/
 def shiftW (d : Word) (W : Win) : Win := W.map fun p => (p.1 - d, p.2)
