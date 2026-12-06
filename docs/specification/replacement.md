@@ -132,9 +132,10 @@ obligations. The report lists each remaining hypothesis with its class and Lean 
 ## 6. CLI
 
     nocompiler equiv prove ORIG.elf CAND.s[:FN] --function FUNC [--name NAME] [--keep DIR]
-    nocompiler equiv prove ORIG.elf CAND.s[:FN] --function 0xSTART:0xEND …
+    nocompiler equiv prove ORIG.elf CAND.s[:FN] --function 0xSTART:0xEND
     nocompiler equiv prove ORIG.elf C1.s,C2.s --function F1,F2 [--region-proof F=Module.theorem]
-    nocompiler equiv prove ORIG.elf CAND.elf [--in-place | --certificate MODULE] [--scope deployment]
+    nocompiler equiv prove ORIG.elf CAND.elf --function FUNC [--in-place]
+    nocompiler equiv prove ORIG.elf CAND.elf --certificate MODULE
     nocompiler equiv export …        # the same modules, not built
 
 Options and the report are in [reference/cli.md](../reference/cli.md#equivalence-scopes).

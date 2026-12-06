@@ -90,8 +90,8 @@ halfwords of a 32-bit Thumb instruction, a halfword past the executable segment.
 ## `nocompiler equiv prove` on linked ELF files (function scope, bound to the files)
 
 ```
-nocompiler equiv prove LEFT.elf:FUNCTION RIGHT.elf:FUNCTION [--keep DIR]
-nocompiler equiv prove LEFT.elf:0xSTART:0xEND RIGHT.elf:0xSTART:0xEND        # stripped files
+nocompiler equiv prove LEFT.elf RIGHT.elf --function FUNCTION [--keep DIR]
+nocompiler equiv prove LEFT.elf RIGHT.elf --function FUNCTION=0xSTART:0xEND        # stripped right file        # stripped files
 ```
 
 When both sides are RV64 or AArch64 ELF files (`crates/nocompiler-rel/src/deploy.rs`), the
@@ -116,7 +116,7 @@ than 0 is not covered, because the code image and the proof use absolute address
 
 The JSON verdict has:
 
-- `status`: `proved`, `not-established` or `invalid-input`, with `scope: function`;
+- `status`: `proved`, `not-established` or `invalid-input`, with `scope: function`, `route: elf-binding`;
 - `theorem`, `hypotheses`, `axioms`;
 - `images`: path, SHA-256, type, `.text` address;
 - `linux_model`;

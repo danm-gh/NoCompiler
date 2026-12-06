@@ -276,25 +276,29 @@ Other subcommands: `nocompiler equiv cert to-text|to-lean|explain FILE` (notatio
 `equiv prove` relates an original and a candidate at one of three input scopes. L1–L4 are not
 commands: they are what the report's `scope` field says was proved.
 
-    nocompiler equiv prove ORIG.s[:FN] CAND.s[:FN]                       # function
-    nocompiler equiv prove ORIG.elf CAND.elf                             # program
-    nocompiler equiv prove ORIG.elf CAND.s|CAND.elf --function F[,G…]    # program, with F, G replaced
-    nocompiler equiv prove ORIG.elf CAND.elf --scope deployment          # launch/reset to exit
+    nocompiler equiv prove ORIG.s[:FN] CAND.s[:FN]                       # two functions
+    nocompiler equiv prove ORIG.elf CAND.s --function F[,G…]             # the program with F, G replaced
+    nocompiler equiv prove ORIG.elf CAND.elf --function F                # F bound to the two files
+    nocompiler equiv prove ORIG.elf CAND.elf --certificate MODULE        # two programs, launch/reset to exit
+    nocompiler equiv export ORIG.elf CAND.s --function F                 # the Lean modules, not built
 
 | option | meaning |
 | --- | --- |
-| `--scope function\|program\|deployment` | what the statement covers; by default inferred from the inputs (two functions: `function`; two ELF files: `program`) |
-| `--function F[,G…]` | the functions of ORIG the candidate replaces, by symbol or as `0xSTART:0xEND` (stripped files); one candidate per function, in the same order (`CAND1.s,CAND2.s`), or the same symbols in `CAND.elf` |
-| `--property equivalence\|refinement` | the relation to prove; default `equivalence` where it is defined. Deployment results are refinement (`TotalRefine`) and are reported as such |
+| `--scope function\|program\|deployment` | the least the statement must cover; by default whatever the inputs give. Inputs that cannot give it are `invalid-input` before any proof runs |
+| `--function F[,G…]` | the functions of ORIG the candidate replaces, by symbol or as `0xSTART:0xEND`; one candidate per function, in the same order (`CAND1.s,CAND2.s`). With a candidate ELF the same symbol is taken there, or the one after `=` (`F=G`, `F=0xSTART:0xEND` for a stripped file) |
+| `--property equivalence\|refinement` | the relation to prove; default `equivalence` where it is defined. Deployment results are refinement (`TotalRefine`) and are reported as such; `--property equivalence` refuses them |
 | `--region-proof F=Module.theorem` | use a hand-written region equivalence for F in place of the checker |
 | `--in-place` | two ELF files that differ only inside the replaced code (checked outside it) |
 | `--certificate MODULE` | a built Lean module with the replacement certificate (AArch64, Thumb-2) |
 | `--name NAME`, `--keep DIR` | name of the generated Lean modules; keep generated files |
 
-The ISA comes from the ORIG ELF header (RISC-V, AArch64, ARM/Thumb). The checker chooses the
-route: for a program-scope pair with replaced functions it composes region theorems with the
+`equiv prove` sends two functions (`FILE.s[:FN]`, `FILE.elf:FN`) to the relational checker,
+and anything else — `--scope program|deployment`, `--function`, a whole ELF file, or
+`--in-place`, `--certificate`, `--region-proof` — to the replacement route, with `--function`
+folded into the inputs. The ISA comes from the ORIG ELF header (RISC-V, AArch64, ARM/Thumb).
+The checker chooses the route: for replaced functions it composes region theorems with the
 unchanged context ([replacement](../specification/replacement.md) is this composition method,
-several functions give the [multi-region](../implementation/multi-region.md) instance); for
+several functions give the [multi-region](../implementation/multi-region.md) instance); for two
 functions it uses the path, DAG or bit-vector checker. `equiv export` writes the same generated
 modules without building them.
 
@@ -303,14 +307,16 @@ The JSON report has
   `region` (a replaced region in its unchanged context), `program` (the run of the whole linked
   program) or `deployment` (from launch or reset to exit, under the start-up model);
 - `property`: `equivalence` or `refinement`;
-- `route`: how the checker got there (for example `region-replacement`, `in-place`,
-  `certificate`, `path`, `dag`);
+- `route` (replacement route): `region-replacement` (one RV64 function, launch to exit),
+  `multi-region`, `certificate` (AArch64, Thumb-2), `elf-binding` (two functions bound to the
+  files), `in-place`, `typed-replacement` (two typed RV64 functions);
 - `assumptions`: what the theorem still assumes, each `{name, kind, statement}` with `kind`
   `input-contract` (H-safe, H-term, H-dyn, H-call, …; the caller's side) or `environment`
   (launch environment, coupling, loading, handoff); `statement` is the Lean hypothesis for
   generated instances;
 - `status`: `proved`, `generated` (`equiv export`), or a failure status (`invalid-input`,
-  `not-established`, `unsupported`, …).
+  `not-established`, `unsupported`, …). The former `level` (`L4`, `L2`, `region`) is still
+  reported.
 
 `nocompiler-rel verify` and `nocompiler-rel l4`, and the flags `--a64-l4`, `--thumb-l4`,
 `--thumb-l4-certificate`, remain as hidden aliases.

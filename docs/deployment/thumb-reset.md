@@ -68,7 +68,7 @@ From the repository root, build `RelTests.ThumbTypedReplacement` in the Lean
 project, then pass the original and candidate ELF files in that order.
 
 ```sh
-nocompiler equiv prove --scope deployment \
+nocompiler equiv prove \
   lean/RelTests/deployment-fixtures/thumb-init.elf \
   lean/RelTests/deployment-fixtures/thumb-replacement.elf
 ```
