@@ -435,6 +435,12 @@ example : (joinFlow (.blit true) { side := symbolic 0x1000 } { side := symbolic 
 example : (joinFlow (.blit true) { side := symbolic 0x1000 }
     { side := { symbolic 0x1000 with mem := .mvar 1 } }).isNone = true := by decide +kernel
 
+example : outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1002 0
+    (.cbz false Reg4.r0 1) conditionInputs = .stuck := rfl
+
+example : outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1002 0
+    (.bCond 0 1 2) conditionInputs = .stuck := rfl
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 

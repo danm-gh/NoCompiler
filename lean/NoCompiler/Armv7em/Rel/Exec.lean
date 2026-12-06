@@ -454,23 +454,6 @@ def stepExec (ld : LdOp → Tm → Tm → Tm) (p : Word) (inIT : Bool)
     let tgt := (p.truncate 32 + 4#32) + BitVec.ofInt 32 imm
     if tgt.getLsbD 0 then .dead
     else .next (setIT { σ with pc := some (tgt.zeroExtend 64) } nextIT)
-  | .bCond cond imm _ =>
-    if inIT then .dead
-    else
-      match condT σ cond with
-      | none => .stuck
-      | some cnd =>
-        let tgt := (p.truncate 32 + 4#32) + BitVec.ofInt 32 imm
-        if tgt.getLsbD 0 then .stuck
-        else .fork cnd (setIT { σ with pc := some (tgt.zeroExtend 64) } nextIT)
-          (setIT { σ with pc := some nextPc } nextIT)
-  | .cbz nz rn imm =>
-    let isZero := nfBr .beq (zx32T (rd32 p σ rn)) (.lit 0)
-    let taken := if nz then nfNot isZero else isZero
-    let tgt := (p.truncate 32 + 4#32) + BitVec.ofNat 32 imm
-    if tgt.getLsbD 0 then .stuck
-    else .fork taken (setIT { σ with pc := some (tgt.zeroExtend 64) } nextIT)
-      (setIT { σ with pc := some nextPc } nextIT)
   | .bx rm => bxRes σ nextIT (rd32 p σ rm)
   | .it firstCond mask =>
     if firstCond == 0xF#4 || mask == 0#4 then .dead else .stuck
@@ -708,11 +691,11 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
     else takenViaLowering prof ld (.b imm width) true 3 σ
   | .cbz nz rn imm =>
     if (p.truncate 32 + 4#32 + BitVec.ofNat 32 imm).getLsbD 0 then
-      stepExec ld p false nextPc it (.cbz nz rn imm) σ
+      .stuck
     else fullViaLowering prof ld (.cbz nz rn imm) σ
   | .bCond c imm width =>
     if (p.truncate 32 + 4#32 + BitVec.ofInt 32 imm).getLsbD 0 then
-      stepExec ld p false nextPc it (.bCond c imm width) σ
+      .stuck
     else fullViaLowering prof ld (.bCond c imm width) σ
   | .bx rm =>
     match bxRes σ it (rd32 p σ rm) with

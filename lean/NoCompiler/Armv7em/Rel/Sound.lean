@@ -822,72 +822,6 @@ theorem stepExec_sound {prof : Profile} {ld : LdOp → Tm → Tm → Tm} {ρ : E
     · simp only [hodd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
       subst hex
       exact rep_finish hrep rfl rfl
-  | bCond cond imm width =>
-    dsimp only [stepExec]
-    by_cases hin : inIT = true
-    · simp [hinIT_eq, hin] at hex
-    · simp only [hinIT_eq, hin, Bool.false_eq_true, ↓reduceIte] at hex ⊢
-      cases hc : condT σ cond with
-      | none => exact trivial
-      | some cnd =>
-        simp only
-        rw [← hpc32]
-        by_cases hodd : ((s.pc + 4#32) + BitVec.ofInt 32 imm).getLsbD 0 = true
-        · simp [hodd, Cov, Rel.Gen.Covers]
-        · simp only [hodd, Bool.false_eq_true, ↓reduceIte, Cov, Rel.Gen.Covers]
-          have hcB := condT_B hrep hc
-          have hnit : nextIT = s.itState := by simp [nextIT, hin, it]
-          by_cases hcond : condHolds cond s.flagN s.flagZ s.flagC s.flagV = true
-          · simp only [hcond, ↓reduceIte, hodd, Bool.false_eq_true, Option.some.injEq] at hex
-            subst hex
-            left
-            refine ⟨by rw [hcB, hcond], ?_⟩
-            rw [hnit]
-            exact rep_setPc_setIT hrep (p' := (s.pc + 4#32) + BitVec.ofInt 32 imm) (it' := s.itState)
-          · simp only [hcond, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex
-            subst hex
-            right
-            refine ⟨by rw [hcB]; exact Bool.eq_false_iff.2 hcond, ?_⟩
-            rw [hnit, ← hnextPc]
-            exact rep_setPc_setIT hrep (p' := s.pc + BitVec.ofNat 32 _) (it' := s.itState)
-  | cbz nz rn imm =>
-    dsimp only [stepExec]
-    rw [← hpc32]
-    have hin : inIT = false := by
-      have := hilleg
-      unfold itIllegal State.inITBlock at this
-      exact this
-    have hnit : nextIT = s.itState := by simp [nextIT, hin, it]
-    by_cases hodd : ((s.pc + 4#32) + BitVec.ofNat 32 imm).getLsbD 0 = true
-    · simp [hodd, Cov, Rel.Gen.Covers]
-    · simp only [hodd, Bool.false_eq_true, ↓reduceIte, Cov, Rel.Gen.Covers]
-      have hz : (nfBr .beq (zx32T (rd32 p σ rn)) (.lit 0)).B ρ = (s.reg rn == 0#32) := by
-        rw [nfBr_B, zx32T_W, rd32_W hrep hp rn, truncate_zeroExtend_eq, Tm.W_lit]
-        simp only [evalBr]
-        by_cases h0 : s.reg rn = 0#32
-        · rw [h0]; rfl
-        · have hne : (s.reg rn).zeroExtend 64 ≠ 0#64 := fun e => h0 (by
-            have := congrArg (BitVec.truncate 32) e; simpa [truncate_zeroExtend_eq] using this)
-          simp [beq_false_of_ne h0, beq_false_of_ne hne]
-      have htk : (if nz then nfNot (nfBr .beq (zx32T (rd32 p σ rn)) (.lit 0))
-          else nfBr .beq (zx32T (rd32 p σ rn)) (.lit 0)).B ρ =
-          (if nz then !(s.reg rn == 0#32) else (s.reg rn == 0#32)) := by
-        cases nz
-        · exact hz
-        · simp only [↓reduceIte, nfNot_B, hz]
-      by_cases hcond : (if nz then !(s.reg rn == 0#32) else (s.reg rn == 0#32)) = true
-      · simp only [hcond, ↓reduceIte, hodd, Bool.false_eq_true, Option.some.injEq] at hex
-        subst hex
-        left
-        refine ⟨by rw [htk, hcond], ?_⟩
-        rw [hnit]
-        exact rep_setPc_setIT hrep (p' := (s.pc + 4#32) + BitVec.ofNat 32 imm) (it' := s.itState)
-      · simp only [hcond, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex
-        subst hex
-        right
-        refine ⟨by rw [htk]; exact Bool.eq_false_iff.2 hcond, ?_⟩
-        rw [hnit, ← hnextPc]
-        exact rep_setPc_setIT hrep (p' := s.pc + BitVec.ofNat 32 _) (it' := s.itState)
   | bx rm =>
     dsimp only [stepExec]
     cases hbx : bxWritePC (s.reg rm) with
@@ -1666,12 +1600,10 @@ theorem sym_sound (prof : Profile) : Rel.Gen.Sym (mach prof) (isa prof) where
               simpa [hinF, Cov] using hcov
             · exact takenViaLowering_sound hld hrep hinF hex true 3
           · split
-            · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
-              simpa [hinF, Cov] using hcov
+            · exact trivial
             · exact fullViaLowering_sound hld hrep hex
           · split
-            · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
-              simpa [hinF, Cov] using hcov
+            · exact trivial
             · exact fullViaLowering_sound hld hrep hex
           · split
             · exact takenViaLowering_sound hld hrep hinF hex true 3
