@@ -421,6 +421,27 @@ No. From `pair-dot-scalar.s` and `integrate-pair-dot.py` (A's person recheck dir
 
 It is an acceptance test after 8.2–8.4, not a separate rule.
 
+**Run on the person binaries (2026-12-06, agent I).** The int8 `ConvPerChannel` of
+`person-orig.elf` (0x8d3e8, 0x79c bytes) against the same symbol in `person-pair-dot.elf`
+(0x8d4a4, 0xc50 bytes), A's recheck directory. The pipeline stops before any alignment is tried:
+
+1. `nocompiler equiv prove ELF:SYM ELF:SYM` fails in the CLI preflight
+   (`cli.rs`: it reads each side with `read_to_string` to detect the target, so a linked ELF is
+   "invalid-input: stream did not contain valid UTF-8"). `nocompiler-rel prove` has the same
+   preflight. The proposer itself (`nocompiler-rel infer --left ELF:ENTRY:SIZE`) reads ELFs.
+2. `nocompiler-rel infer` then rejects both sides: "built with the C extension (e_flags RVC)". The
+   RV64 relational step has no compressed instructions, so no person function reaches the
+   checker as linked.
+3. Past that (from the disassembly): the original has 30 backward-branch targets and 6 calls, the
+   candidate 39 and 12 (the pointwise path is a second loop nest that calls `nc_pair_dot`). The
+   Rust proposer stops at `ll.len() != lr.len()` ("loops differ", no candidate), and both
+   proposers pair loops in address order. The loop that would need 8:1 + fused runs is inside
+   the callee `nc_pair_dot`, so the alignment also crosses a call.
+
+So the existing 2:1 alignment is never reached. As an acceptance test this needs, besides 8.2–8.4:
+an RVC step (or a non-RVC build of both binaries), relational call handling for the inner call,
+and loop pairing that is not by count and address order (8.3).
+
 ### 8.7 Two inference implementations (Rust and Lean)
 
 Decision (user, 2026-12-06): both stay, selected with `--infer rust|lean` as for the typed
