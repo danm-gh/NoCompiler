@@ -196,6 +196,15 @@ def parseElfHeaders (page : PageRules) (machine fileSize : Nat)
 def parseElfWith (page : PageRules) (machine : Nat) (bytes : ByteArray) : Option Elf :=
   (parseElfHeaders page machine bytes.size (readBytesLE bytes)).map (·.toElf bytes page machine)
 
+/-- A successful parse retains the supplied page rules, without reducing its file. -/
+theorem parseElfWith_page {page : PageRules} {machine : Nat} {bytes : ByteArray} {elf : Elf}
+    (parsed : parseElfWith page machine bytes = some elf) : elf.page = page := by
+  unfold parseElfWith at parsed
+  cases h : parseElfHeaders page machine bytes.size (readBytesLE bytes) <;>
+    simp only [h, Option.map_none, Option.map_some, Option.some.injEq] at parsed
+  · cases parsed
+  · exact (congrArg Elf.page parsed).symm
+
 /-- Relates an image to its raw bytes and the selected machine. Public
 deployment adapters require this evidence before using a parsed image. -/
 def Elf.ParsedFor (elf : Elf) (page : PageRules) (machine : Nat) : Prop :=
