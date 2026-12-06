@@ -14,6 +14,15 @@ def readBytesLE (bytes : ByteArray) (offset : Nat) : Nat → Nat
   | 0 => 0
   | n + 1 => (bytes.data[offset]?.getD 0).toNat + 256 * readBytesLE bytes (offset + 1) n
 
+theorem readBytesLE_congr {a b : ByteArray} {off count : Nat}
+    (agree : ∀ i, off ≤ i → i < off+count → a.data[i]? = b.data[i]?) :
+    readBytesLE a off count = readBytesLE b off count := by
+  induction count generalizing off with
+  | zero => rfl
+  | succ count ih =>
+    simp only [readBytesLE, agree off (Nat.le_refl _) (by omega),
+      ih (off := off + 1) (fun i lo hi => agree i (by omega) (by omega))]
+
 structure Segment where
   address : Nat
   fileOffset : Nat
@@ -236,6 +245,19 @@ theorem parseElfHeaders_congr {page : PageRules} {machine size : Nat} {f g : Nat
     fixed 16 2 (by decide), fixed 18 2 (by decide), fixed 20 4 (by decide),
     fixed 52 2 (by decide), fixed 54 2 (by decide),
     programHeaders_congr f g page size _ _ table, phdrDeclarationOk_congr f g _ _ _ table]
+
+/-- Equal sizes and an equal header prefix give the same parse, with the original payload retained. -/
+theorem parseElfWith_congr {page : PageRules} {machine : Nat} {a b : ByteArray}
+    (size : a.size = b.size)
+    (agree : ∀ i, i < max 64 (readBytesLE b 32 8 + readBytesLE b 56 2 * 56) →
+      a.data[i]? = b.data[i]?) :
+    parseElfWith page machine a =
+      (parseElfWith page machine b).map (fun elf => { elf with bytes := a }) := by
+  have fields (i n : Nat) (hi : i+n ≤ max 64 (readBytesLE b 32 8 + readBytesLE b 56 2 * 56)) :
+      readBytesLE a i n = readBytesLE b i n :=
+    readBytesLE_congr fun j _ hj => agree j (by omega)
+  simp only [parseElfWith, size, parseElfHeaders_congr fields, Option.map_map]
+  rfl
 
 /-- Attach a large file to metadata checked from its numerical size and a small reader. -/
 theorem ElfHeaders.parsedFor {bytes : ByteArray} {page : PageRules} {machine size : Nat}
