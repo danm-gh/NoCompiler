@@ -465,14 +465,16 @@ example : (match divide false 39 0 with
 
 private def reverseBytes (kind : RevKind) : NoCompiler.Rel.Res :=
   let σ := NoCompiler.Rel.Gen.set operands 1 (.lit 0xabcdf688)
-  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1002 0 (.rev kind Reg4.r1 Reg4.r1 2) σ
+  let width := match kind with
+    | .rbit => 4
+    | _ => 2
+  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 ((0x1000 : Word) + BitVec.ofNat 64 width) 0
+    (.rev kind Reg4.r1 Reg4.r1 width) σ
 
 example : resultReg Reg4.r1 (reverseBytes .rev) = some 0x88f6cdab := by decide +kernel
 example : resultReg Reg4.r1 (reverseBytes .rev16) = some 0xcdab88f6 := by decide +kernel
 example : resultReg Reg4.r1 (reverseBytes .revsh) = some 0xffff88f6 := by decide +kernel
-example : (match reverseBytes .rbit with
-    | .stuck => true
-    | _ => false) = true := by decide +kernel
+example : resultReg Reg4.r1 (reverseBytes .rbit) = some 0x116fb3d5 := by decide +kernel
 
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
