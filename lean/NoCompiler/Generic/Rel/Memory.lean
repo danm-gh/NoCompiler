@@ -41,6 +41,14 @@ theorem loadTerm_sound {resolve : LdOp → Tm → Tm → Tm} {ρ : Env}
   exact (congrArg NoCompiler.Rel.V.W (hresolve op mem addr)).trans
     (loadOp_sound hop (mem.M ρ) (addr.W ρ))
 
+theorem loadTerm_unsigned_bound {resolve : LdOp → Tm → Tm → Tm} {ρ : Env}
+    (hresolve : ∀ op m a, (resolve op m a).eval ρ = (Tm.ld op m a).eval ρ)
+    {acc : Access} {mem addr value : Tm} (h : loadTerm resolve acc mem addr = some value)
+    (unsigned : acc.signed = false) : (value.W ρ).toNat < 2 ^ (8 * acc.bytes) := by
+  rw [loadTerm_sound hresolve h, Shared.loadVal, unsigned]
+  simp only [Bool.false_eq_true, ↓reduceIte, BitVec.toNat_ofNat]
+  exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) (by simpa [Nat.pow_mul] using Shared.readLE_lt (mem.M ρ) (addr.W ρ) acc.bytes)
+
 /-- A store of the low bytes of its source, with native 64-bit address wraparound. -/
 def storeTerm (acc : Access) (mem addr value : Tm) : Tm :=
   nf (.st acc.bytes mem addr value)
@@ -151,17 +159,23 @@ theorem storeTerm_lowWidth {w : Nat} (hw : w ≤ 64) {ρ : Env} (acc : Access)
 
 
 /-- Bytes outside the narrow address space retain their wide-memory value. -/
-theorem storeTerm_outsideWidth {w : Nat} (hw : w ≤ 64) {ρ : Env} (acc : Access)
-    {mem addr value : Tm} {a : BitVec w}
-    (ha : addr.W ρ = a.setWidth 64) (span : a.toNat + acc.bytes ≤ 2 ^ w)
-    {x : Word} (outside : 2 ^ w ≤ x.toNat) :
-    (storeTerm acc mem addr value).M ρ x = mem.M ρ x := by
-  rw [storeTerm_sound, ha]
+theorem writeLE_outsideWidth {w : Nat} (hw : w ≤ 64) (mem : Word → Byte)
+    {a : BitVec w} {bytes : Nat} (span : a.toNat + bytes ≤ 2 ^ w)
+    (value : Nat) {x : Word} (outside : 2 ^ w ≤ x.toNat) :
+    Shared.writeLE mem (a.setWidth 64) value bytes x = mem x := by
   apply Shared.writeLE_other
   have haNat : (a.setWidth 64).toNat = a.toNat := by
     rw [BitVec.toNat_setWidth,
       Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le a.isLt (Nat.pow_le_pow_right (by decide) hw))]
   rw [BitVec.toNat_sub_of_le (by rw [BitVec.le_def, haNat]; omega), haNat]
   omega
+
+theorem storeTerm_outsideWidth {w : Nat} (hw : w ≤ 64) {ρ : Env} (acc : Access)
+    {mem addr value : Tm} {a : BitVec w}
+    (ha : addr.W ρ = a.setWidth 64) (span : a.toNat + acc.bytes ≤ 2 ^ w)
+    {x : Word} (outside : 2 ^ w ≤ x.toNat) :
+    (storeTerm acc mem addr value).M ρ x = mem.M ρ x := by
+  rw [storeTerm_sound, ha]
+  exact writeLE_outsideWidth hw _ span _ outside
 
 end NoCompiler.Generic.Rel
