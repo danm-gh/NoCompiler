@@ -154,7 +154,7 @@ theorem loadField_sound {f : Fn} {E : Env32} {S : Ty} {ι : Val}
   simp only [Bool.and_eq_true, beq_iff_eq] at hgp
   obtain ⟨⟨hgc, hgo⟩, hgb⟩ := hgp
   obtain ⟨b0, bc0, hb0, hk0, _, hea⟩ := fieldAddr?_spec hfa
-  obtain ⟨b, bc, hb, hk, ho, hf⟩ := h.fld g hgm
+  obtain ⟨b, bc, hb, hk, _, ho, hf⟩ := h.fld g hgm
   rw [hgc, hb0] at hb; cases hb; rw [hk0] at hk; injection hk with hk; subst hk
   have hoff : ((g.off.toNat : Nat) : Int) = g.off := Int.toNat_of_nonneg ho
   have haddr : a = BitVec.ofInt 32 (bc0.base.eval ι + g.off) := by
