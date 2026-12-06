@@ -306,7 +306,7 @@ loop is in `nc_pair_dot`). The call becomes a *call cut*:
 **Level 2: different callees (`f_L ≠ f_R`), already proved equivalent.** These are the same as
 level 1, with the equivalence theorem of `(f_L, f_R)` in place of determinism. The equivalence
 must be relative to the inputs (precondition) that the call cut establishes. This is A's
-`R_in ⇒ R_out` contracts (replacement, §9 of replacement.md).
+`R_in ⇒ R_out` contracts (replacement, §9 of replacement-notes.md).
 
 ConvPerChannel: only the candidate calls `nc_pair_dot`, and the original's inner loop is inline.
 So it is level 0 (the callee's loop is in `DR`, and Lean `loopCands` sees it) plus the loop
@@ -699,7 +699,7 @@ captured goals went from 188 s to 34 s and from 56 s to 8.5 s with the same verd
 `udiv7` needs `mulhu` facts (the high half of a 128-bit product); that is the next atom, with the
 same shape of fact as `mul`.
 
-Stopped (user, 2026-12-06 21:2x; goal-level hand proofs instead, docs/typed/relational.md
+Stopped (user, 2026-12-06 21:2x; goal-level hand proofs instead, docs/specification/equivalence.md
 "Goals proved by hand"). Where it stands: with `--sext a0,a1,a2` and `--goal-rounds 6` the path
 checker collects 7 goals (6 open paths: M < 0 with s > 0 and s ≤ 0, s = 0, the saturation
 corner with s > 0, s < 0, s = 0; plus one goal undecided after 60 s) and accepts with them

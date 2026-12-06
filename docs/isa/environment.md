@@ -3,7 +3,7 @@
 What a system call does. The ISA does not say, so `lean/NoCompiler/Env.lean` (RISC-V) and
 `lean/NoCompiler/A64/Env.lean` (AArch64) state it as a relation: every choice the kernel may make
 is left open, and a proof must hold for all of them. Both are part of the trusted base
-([trust.md](trust.md)).
+([trust.md](../trust.md)).
 
 ## The calls
 

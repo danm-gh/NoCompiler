@@ -15,22 +15,22 @@ NoCompiler is a typed assembly framework for formally verifying memory safety an
 
 - **Typed assembly:** Assembly with function signatures, memory permissions, and loop invariants.
 - **Formally verified checker:** Soundness proved in Lean 4 against formal machine semantics.
-	- **Mmemory safety:** Verifies memory accesses using arithmetic constraints and memory capabilities.
+	- **Mmemory safety:** Verifies memory accesses using function's capabilities and fault freedom.
 	- **Functional equivalence:** Verifies machine-code transformations using type invariants and relational reasoning.
 - **Verifiable compilation target:** Auto-generates typed RV64 assembly from supported Rust and C/C++ functions.
 - **Binary analysis toolkit**: Supports binary analysis through disassembly, decompilation, and structural analysis.
 
-**Architecture Support**
+**Architecture Support** ([matrix](docs/specification/support-matrix.md))
 
-| Feature | RISC-V (RV64) | AArch64 |
-|---|:---:|:---:|
-| Typed assembly | ✅ | ✅ |
-| Memory safety verification | ✅ | ✅ |
-| Functional equivalence verification | ✅ | ✅ |
-| Compilation from C/C++ | ✅ | — |
-| Compilation from Rust | ✅ | — |
+| Feature | RISC-V (RV64) | AArch64 | Thumb-2 (ARMv7E-M, experimental) |
+|---|:---:|:---:|:---:|
+| Typed assembly | ✅ | ✅ | ✅ |
+| Memory safety verification | ✅ | ✅ | ✅ |
+| Functional equivalence verification | ✅ | ✅ | ✅ (partial: finished runs) |
+| Compilation from C/C++ | ✅ | — | — |
+| Compilation from Rust | ✅ | — | — |
 
-Below is an example of a typed RV64 function (see the grammar is in [docs/typed/syntax.md](docs/typed/syntax.md)):
+Below is an example of a typed RV64 function (grammar: [docs/specification/typed-assembly.md](docs/specification/typed-assembly.md)):
 
 ```asm
 #: fn sum [ρ, n]
@@ -83,18 +83,18 @@ export PATH="$PWD/target/release:$PATH"
 
 ```sh
 ########## From Source Code (RV64) ######################
-# Source → verified RV64 binary. Needs clang (C/C++) or nightly-2026-09-17 (Rust,
-# see examples/rust-typed/README.md). Writes out/current/linked.elf, out/current/annotated.s, out/current/report.json.
+# Source → checked RV64 binary (checker only); add --prove for a Lean proof. Needs clang (C/C++)
+# or nightly-2026-09-17 (Rust, see examples/rust-typed/README.md). Writes out/current/linked.elf, out/current/annotated.s, out/current/report.json.
 nocompiler compile examples/sum.c --function sum -o out/
 nocompiler compile --manifest-path examples/rust-typed/fixtures/word_ops/Cargo.toml \
     --bin word_ops --function word_ops::read_word -o out/ --prove
 
 ########## Memory Safety Verification ###################
-# Check contracts with Rust and request a separate kernel-checked result.
+# `check`: checker-accepted (Rust checker). `prove`: kernel-checked Lean theorem.
 nocompiler safe check examples/typed/sum.s
 nocompiler safe prove examples/typed/sum.s
 nocompiler safe link A.s B.s
-# A compiled function as checkable text, tied to the object's bytes (docs/typed/cli.md)
+# A compiled function as checkable text, tied to the object's bytes (docs/guides/cli.md)
 nocompiler safe skeleton foo.o --function foo -o foo.s    # then add #: lines (safe annotate)
 nocompiler safe verify-text foo.s foo.o
 
@@ -161,4 +161,4 @@ Our work-in-progress papers cover [memory safety](https://nocompiler.dev/paper/n
 
 ## 5. License
 
-NoCompiler is licensed under the Apache License 2.0. See [LICENSE](./LICENSE).
+NoCompiler is licensed under the Apache License 2.0. See [LICENSE](LICENSE).

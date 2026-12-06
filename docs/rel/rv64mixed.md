@@ -13,7 +13,7 @@ A replacement proof relates two runs of almost the same program:
 - one run executes the original code, the other the candidate;
 - the two images differ only in the replaced code (the zone `Z`);
 - outside the replaced ranges both sides execute the same shared code, from states the proof
-  relates. Registers are equal, and memories agree outside `Z` (`InvZ`, docs/rel/replacement.md).
+  relates. Registers are equal, and memories agree outside `Z` (`InvZ`, docs/specification/replacement.md).
 
 Take an instruction of the shared code that reads only registers and writes only registers.
 Run from related states, it gives related states for any deterministic function of the
@@ -118,7 +118,7 @@ that sets an invalid `frm` is outside the model, which is the H-safe input contr
 - The `IsaLowering` obligations hold for all of these: `lower_exact`, `lower_access` (events
   equal `Allowed`) and `lower_sys`.
 
-## Relation to the replacement hypotheses (docs/rel/replacement.md §13–14)
+## Relation to the replacement hypotheses (docs/rel/replacement-notes.md §13–14)
 
 - **H-miss**: `unmodeled` steps have no loads. `c.lw`/`c.lwsp`/`lr`/AMO loads are ordinary
   read events, so `MissHyp`/`loadMissB` apply to them unchanged.
