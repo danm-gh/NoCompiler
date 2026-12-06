@@ -173,6 +173,67 @@ private theorem assign_noPc {f : Fn} {S S' : Ty} {pc : Addr32} {dest : Reg4}
   · exact Ty.writeFresh_noPc hn hd
   · exact Ty.setReg_noPc hn hd
 
+private theorem assignFreshWord {f : Fn} {E : Env32} {entryVal : Val} {q : ValueFlow}
+    {m : MState 32 Lower.Reg Lower.Aux} (sf : StructFacts f)
+    (h : HoldsFrom f E entryVal q m) (r : Reg4) (v : Word32) (hr : r ≠ Reg4.pc) :
+    HoldsFrom f E entryVal { q with ty := Fn.writeFresh q.ty r (max f.fresh (q.ty.maxVar + 1)) (2 ^ 32) }
+      (m.setReg (some r) v) := by
+  obtain ⟨hpc, hs, hn, ι, h, hl⟩ := h
+  obtain ⟨hv, hlow⟩ := h.writeFresh_sound sf hr (Nat.le_refl _) v.isLt
+  let ι' : Val := fun y => if y == max f.fresh (q.ty.maxVar + 1) then Int.ofNat v.toNat else ι y
+  refine ⟨hpc, ?_, Ty.writeFresh_noPc hn hr, ι', ?_, ?_⟩
+  · simpa [MState.setReg] using hs
+  · simpa [Lower.unview, MState.setReg, State.setReg, hr, ι'] using hv
+  · intro x hx
+    exact (hlow x (Nat.lt_of_lt_of_le hx (Nat.le_max_left ..))).trans (hl x hx)
+
+private theorem writeUnknowns_sound {f : Fn} {E : Env32} {entryVal : Val}
+    {q : ValueFlow} {m : MState 32 Lower.Reg Lower.Aux} (sf : StructFacts f)
+    {ds : List Lower.Reg} {ty : Ty} (values : List Word32)
+    (h : HoldsFrom f E entryVal q m) (hc : writeUnknowns f q.ty ds = some ty) :
+    HoldsFrom f E entryVal { q with ty } (m.setRegs ds values) := by
+  induction ds generalizing q m values with
+  | nil =>
+    cases hc
+    exact h
+  | cons r ds ih =>
+    cases r with
+    | none => cases hc
+    | some rd =>
+      by_cases hr : rd = Reg4.pc
+      · simp [writeUnknowns, hr] at hc
+      have hc' : writeUnknowns f (Fn.writeFresh q.ty rd (max f.fresh (q.ty.maxVar + 1)) (2 ^ 32))
+          ds = some ty := by simpa [writeUnknowns, hr] using hc
+      let q' : ValueFlow := { q with ty := Fn.writeFresh q.ty rd (max f.fresh (q.ty.maxVar + 1)) (2 ^ 32) }
+      cases values with
+      | nil =>
+        have he : m.setReg (some rd) (m.reg (some rd)) = m := by
+          have he' : (fun r => if r = some rd then m.reg (some rd) else m.reg r) = m.reg := by
+            funext r'
+            by_cases hr' : r' = some rd <;> simp [hr']
+          simp only [MState.setReg, he']
+        have hnext := assignFreshWord sf h rd (m.reg (some rd)) hr
+        rw [he] at hnext
+        simpa [MState.setRegs] using ih (q := q') [] hnext hc'
+      | cons v vs =>
+        exact ih (q := q') vs (assignFreshWord sf h rd v hr) hc'
+
+private theorem setRegsAuxFlags (m : MState 32 Lower.Reg Lower.Aux) (ds : List Lower.Reg)
+    (vs : List Word32) :
+    (m.setRegs ds vs).aux = m.aux ∧ (m.setRegs ds vs).flags = m.flags := by
+  induction ds generalizing m vs with
+  | nil => cases vs <;> exact ⟨rfl, rfl⟩
+  | cons r ds ih =>
+    cases vs with
+    | nil => exact ⟨rfl, rfl⟩
+    | cons v vs => exact ih (m.setReg r v) vs
+
+private theorem setQFrom {f : Fn} {E : Env32} {entryVal : Val} {q : ValueFlow}
+    {m : MState 32 Lower.Reg Lower.Aux} (h : HoldsFrom f E entryVal q m) (Q : Bool) :
+    HoldsFrom f E entryVal q { m with flags := { m.flags with q := Q } } := by
+  obtain ⟨hp, hs, hn, ι, h, hl⟩ := h
+  exact ⟨hp, hs, hn, ι, ⟨h.live, h.it, h.prot, h.regs, h.facts, h.flags, h.slots4, h.frame⟩, hl⟩
+
 theorem sound {f : Fn} {E : Env32} {P : Perm32} {entryVal : Val} (sf : StructFacts f) :
     Generic.Transfer.Sound (transfer f) Lower.sem P (HoldsFrom f E entryVal) := by
   constructor
@@ -219,6 +280,19 @@ theorem sound {f : Fn} {E : Env32} {P : Perm32} {entryVal : Val} (sf : StructFac
       exact ⟨m, [], by simp [MOp.step, he], ⟨hpc, hs, hn, ι, h, hl⟩, by simp⟩
     case «opaque» op ds srcs =>
       cases op
+      case data operation =>
+        cases hwrite : writeUnknowns f q.ty ds <;> simp [transfer, step, hwrite] at hc
+        subst q'
+        let outputs := operation (srcs.map m.reg) m.flags
+        let t := m.setRegs ds outputs.1
+        have ht : HoldsFrom f E entryVal { q with ty := _ } t :=
+          writeUnknowns_sound sf outputs.1 ⟨hpc, hs, hn, ι, h, hl⟩ hwrite
+        have ⟨haux, hflags⟩ := setRegsAuxFlags m ds outputs.1
+        have hnext := setQFrom ht outputs.2.q
+        refine ⟨{ t with flags := { m.flags with q := outputs.2.q }, aux := m.aux }, [], ?_, ?_, by simp⟩
+        · rfl
+        · rw [← haux, ← hflags]
+          exact hnext
       case itActive =>
         cases ds with
         | nil => simp [transfer, step] at hc

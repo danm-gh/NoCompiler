@@ -51,7 +51,7 @@ def sem : OpSem 32 Reg Opaque Aux where
     | .setIT bits => ([], flags, (bits, aux.2))
     | .data operation =>
       let (results, flags') := operation operands flags
-      (results, flags', aux)
+      (results, { flags with q := flags'.q }, aux)
     | .condValue cond =>
       ([if condHolds cond flags.n flags.z flags.c flags.v then 1 else 0], flags, aux)
 

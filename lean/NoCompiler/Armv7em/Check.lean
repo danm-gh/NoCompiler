@@ -603,6 +603,13 @@ def flag : Shared.FlagBit → Option Bool := fun _ => none
 def test (q : ValueFlow) (c : Shared.CExp 32 Lower.Reg) : Option Bool :=
   Generic.Known.cond q.reg q.pc flag c
 
+def writeUnknowns (f : Fn) (S : Ty) : List Lower.Reg → Option Ty
+  | [] => some S
+  | some rd :: ds =>
+    if rd = Reg4.pc then none
+    else writeUnknowns f (Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32)) ds
+  | none :: _ => none
+
 def step (f : Fn) (q : ValueFlow) : Lower.Op → Option ValueFlow
   | .setReg (some dest) e =>
     (f.assignTransfer q.ty q.pc dest e).map fun ty => { q with ty }
@@ -616,6 +623,8 @@ def step (f : Fn) (q : ValueFlow) : Lower.Op → Option ValueFlow
     some { q with scratch := if q.ty.it.toNat &&& 15 = 0 then 0 else 1 }
   | .opaque .advanceIT [] [] =>
     some { q with ty := { q.ty with it := Lower.Flow.advance q.ty.it } }
+  | .opaque (.data _) dests _ =>
+    (writeUnknowns f q.ty dests).map fun ty => { q with ty }
   | _ => none
 
 def transfer (f : Fn) : Generic.Transfer 32 Lower.Reg Lower.Opaque ValueFlow where
@@ -627,10 +636,9 @@ def check (f : Fn) (S : Ty) (pc : Addr32) (ops : List Lower.Op) (post : ValueFlo
 
 end ValueFlow
 
-def checkWriteValue (f : Fn) (k : Nat) (S : Ty) (rd : Reg4) (value : Shared.VExp 32 Lower.Reg)
-    (sf sup : Bool) (carry : Option Bool) (width : Nat) : Bool :=
-  ValueFlow.check f S (f.pcOf k) (Lower.writeValueBody rd value sf sup carry width)
-    (fun q => q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) q.ty)
+def checkLinear (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
+  ((Lower.lower i).bind (Lower.linearBody i.width)).any fun body =>
+    ValueFlow.check f S (f.pcOf k) body (fun q => q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) q.ty)
 
 /-- Check that executing `i` (assumed NOT skipped by IT) from state `S` at index `k` satisfies all
     memory permissions, profile constraints, and target edge / return obligations. -/
@@ -650,8 +658,12 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
   | .it firstCond mask =>
     Lower.checkTaken (.it firstCond mask) (f.pcOf k) S.it fun q =>
       q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { S with it := q.it }
-  | .movImm rd imm sf sup carry width =>
-    f.checkWriteValue k S rd (.lit imm) sf sup carry width
+  | .movImm .. | .mvnImm .. | .mvnReg .. | .adr ..
+  | .tstImm .. | .tstReg .. | .logImm .. | .logReg .. | .shiftImm ..
+  | .bfx .. | .bfc .. | .bfi .. | .rev .. | .mul .. | .mla .. | .mls ..
+  | .umull .. | .smull .. | .umlal .. | .smlal ..
+  | .smlaxy .. | .smulxy .. | .smuad .. | .smlad .. | .qaddsub .. | .padd16 .. =>
+    f.checkLinear k S i
   | .movt rd imm16 =>
     if rd == Reg4.pc || rd == Reg4.sp then false
     else match S.reg rd with
@@ -670,13 +682,6 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
     | none =>
       let S1 := writeFresh S rd x0 (2 ^ 32)
       goNext (if sf then { S1 with flags := none } else S1)
-  | .mvnImm rd imm sf carry =>
-    f.checkWriteValue k S rd (.lit (~~~imm)) sf false carry 4
-  | .mvnReg rd _ _ _ sf sup _ =>
-    if rd == Reg4.pc then false
-    else goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .adr rd imm _ =>
-    (f.assignTransfer S (f.pcOf k) rd (Lower.literalAddress imm)).any goNext
   | .addImm rd rn imm sf sup _ =>
     if rd == Reg4.pc then false
     else
@@ -750,19 +755,6 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
       | some a, some b => some { sub := false, a := a, b := b }
       | _, _ => none
     goNext { S with flags := fl? }
-  | .tstImm .. | .tstReg .. =>
-    goNext { S with flags := none }
-  | .logImm _ rd _ _ sf _ =>
-    if rd == Reg4.pc then false
-    else goNext (if sf then { writeFresh S rd x0 (2 ^ 32) with flags := none } else writeFresh S rd x0 (2 ^ 32))
-  | .logReg _ rd _ _ _ _ sf sup _ =>
-    if rd == Reg4.pc then false
-    else goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .shiftImm sh rd rm amt sf sup _ =>
-    if rd == Reg4.pc then false
-    else match (S.reg rm).bind (fun e => evalShiftExpr e sh amt) with
-    | some e => goNext (setFlagsOpt (S.setReg rd e) sf sup none)
-    | none => goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
   | .shiftReg _ rd _ _ sf sup _ =>
     if rd == Reg4.pc then false
     else goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
@@ -771,12 +763,6 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
     else
       let bound := if signed then 2 ^ 32 else if half then 2 ^ 16 else 2 ^ 8
       goNext (writeFresh S rd x0 bound)
-  | .bfx _ rd _ lsb wm1 =>
-    if rd == Reg4.pc || lsb + wm1 + 1 > 32 then false
-    else goNext (writeFresh S rd x0 (2 ^ 32))
-  | .bfc rd lsb msb | .bfi rd _ lsb msb =>
-    if rd == Reg4.pc || msb < lsb || msb ≥ 32 then false
-    else goNext (writeFresh S rd x0 (2 ^ 32))
   | .sat signed rd _ satBits _ _ =>
     if rd == Reg4.pc then false
     else
@@ -785,20 +771,6 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
   | .clz rd _ =>
     if rd == Reg4.pc then false
     else goNext (writeFresh S rd x0 33)
-  | .rev _ rd _ _ =>
-    if rd == Reg4.pc then false
-    else goNext (writeFresh S rd x0 (2 ^ 32))
-  | .mul rd _ _ sf sup _ =>
-    if rd == Reg4.pc then false
-    else goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .mla rd _ _ _ | .mls rd _ _ _ =>
-    if rd == Reg4.pc then false
-    else goNext (writeFresh S rd x0 (2 ^ 32))
-  | .umull rdLo rdHi _ _ | .smull rdLo rdHi _ _ | .umlal rdLo rdHi _ _ | .smlal rdLo rdHi _ _ =>
-    if rdLo == Reg4.pc || rdHi == Reg4.pc || rdLo == rdHi then false
-    else
-      let S1 := writeFresh S rdLo x0 (2 ^ 32)
-      goNext (writeFresh S1 rdHi (x0 + 1) (2 ^ 32))
   | .div _ rd _ rm =>
     if rd == Reg4.pc then false
     else match S.reg rm with
@@ -806,12 +778,6 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
       if ent H (.not (eqMod32 d (.lit 0))) then goNext (writeFresh S rd x0 (2 ^ 32))
       else false
     | none => false
-  -- DSP instructions (profile-gated before reaching stepExecuted)
-  | .smlaxy rd .. | .smulxy rd .. | .smuad rd .. | .smlad rd ..
-  | .qaddsub _ _ rd .. | .padd16 _ _ rd .. =>
-    if rd == Reg4.pc then false
-    else goNext (writeFresh S rd x0 (2 ^ 32))
-  -- Single load
   | .ldr w signed rt rn mode _ =>
     if rt == Reg4.pc then false
     else

@@ -69,6 +69,9 @@ def dataWrite (bad : Bool) (dst src : List Reg4)
     ([.guard (if bad || dst.contains Reg4.pc then .not .tt else .tt),
       .setReg none (readReg Reg4.pc), .opaque (.data operation) (dst.map some) (src.map source)] ++ fallthrough width)
 
+private def preserveNZCV (before after : Flags) : Flags :=
+  { before with q := after.q }
+
 def dataResult (s : State) (bad : Bool) (dst src : List Reg4)
     (operation : List Word32 → Flags → List Word32 × Flags) (width : Nat) : Option State :=
   let nextPc := s.pc + BitVec.ofNat 32 width
@@ -77,7 +80,7 @@ def dataResult (s : State) (bad : Bool) (dst src : List Reg4)
   else if bad || dst.contains Reg4.pc then none
   else
     let (vs, flags) := operation (src.map s.reg) (view s).flags
-    let t := installFlags (assignWords s dst vs) flags
+    let t := installFlags (assignWords s dst vs) (preserveNZCV (view s).flags flags)
     some ((t.setPc nextPc).advanceIT)
 
 private theorem finishData (s : State) (temp : Word32) (width : Nat) :
@@ -111,17 +114,17 @@ theorem dataWrite_run (s : State) (bad : Bool) (dst src : List Reg4)
     rw [List.map_map]
     exact List.map_congr_left fun r _ => source_value s r
   let pair := operation (src.map s.reg) (view s).flags
-  let s' := installFlags (assignWords s dst pair.1) pair.2
+  let s' := installFlags (assignWords s dst pair.1) (preserveNZCV (view s).flags pair.2)
   have hop : MOp.exec1 sem t (.opaque (.data operation) (dst.map some) (src.map source)) =
       (.ok ((view s').setReg none (s.pc + 4#32)), []) := by
     simp only [MOp.exec1, MOp.step, sem, args]
-    change (Out.ok { t.setRegs (dst.map some) pair.1 with flags := pair.2, aux := t.aux }, []) = _
+    change (Out.ok { t.setRegs (dst.map some) pair.1 with flags := preserveNZCV (view s).flags pair.2, aux := t.aux }, []) = _
     have haux : (view (assignWords s dst pair.1)).aux = t.aux := assignWords_aux _ _ _ hn
     rw [← haux]
     unfold t
     rw [view_assignWords _ _ _ _ hn]
     cases hp : pair.2
-    simp [s', installFlags, view, MState.setReg, hp]
+    simp [s', installFlags, preserveNZCV, view, MState.setReg, hp]
   have hpc : s'.pc = s.pc := assignWords_pc _ _ _ hn
   have hguard : MOp.exec1 sem (view s) (.guard .tt) = (.ok (view s), []) := rfl
   have hread : MOp.exec1 sem (view s) (.setReg none (readReg Reg4.pc)) = (.ok t, []) := rfl
@@ -150,7 +153,7 @@ theorem countLeadingZeros_run (prof : Profile) (rd rm : Reg4) (s : State) :
   rw [dataWrite_run]
   by_cases hr : rd = Reg4.pc <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, view, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs]
 
 def reverse (kind : RevKind) (rd rm : Reg4) (width : Nat) : List Op :=
@@ -166,7 +169,7 @@ theorem reverse_run (prof : Profile) (kind : RevKind) (rd rm : Reg4) (width : Na
   rw [dataWrite_run]
   by_cases hr : rd = Reg4.pc <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, view, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs]
 
 def extendData (signed half : Bool) (rd rm : Reg4) (rot width : Nat) : List Op :=
@@ -182,7 +185,7 @@ theorem extendData_run (prof : Profile) (signed half : Bool) (rd rm : Reg4) (rot
   rw [dataWrite_run]
   by_cases hr : rd = Reg4.pc <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, view, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs]
 
 def saturating (signed : Bool) (rd rn : Reg4) (satBits : Nat) (sh : ShiftType) (amt : Nat) : List Op :=
@@ -199,7 +202,7 @@ theorem saturating_run (prof : Profile) (signed : Bool) (rd rn : Reg4) (satBits 
   rw [dataWrite_run]
   by_cases hr : rd = Reg4.pc <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, view, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs]
 
 def multiplyHalfAccumulate (rd rn rm ra : Reg4) (nTop mTop : Bool) : List Op :=
@@ -216,7 +219,7 @@ theorem multiplyHalfAccumulate_run (prof : Profile) (rd rn rm ra : Reg4) (nTop m
   rw [dataWrite_run]
   by_cases hr : rd = Reg4.pc <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, view, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs, hp]
 
 def multiplyHalves (rd rn rm : Reg4) (nTop mTop : Bool) : List Op :=
@@ -232,7 +235,7 @@ theorem multiplyHalves_run (prof : Profile) (rd rn rm : Reg4) (nTop mTop : Bool)
   rw [dataWrite_run]
   by_cases hr : rd = Reg4.pc <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, view, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs, hp]
 
 def multiplyDual (rd rn rm : Reg4) (exchange : Bool) : List Op :=
@@ -249,7 +252,7 @@ theorem multiplyDual_run (prof : Profile) (rd rn rm : Reg4) (exchange : Bool) (s
   rw [dataWrite_run]
   by_cases hr : rd = Reg4.pc <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, view, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs, hp]
 
 def multiplyDualAccumulate (rd rn rm ra : Reg4) (exchange : Bool) : List Op :=
@@ -266,7 +269,7 @@ theorem multiplyDualAccumulate_run (prof : Profile) (rd rn rm ra : Reg4) (exchan
   rw [dataWrite_run]
   by_cases hr : rd = Reg4.pc <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, view, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs, hp]
 
 def saturatingAddSub (sub dbl : Bool) (rd rm rn : Reg4) : List Op :=
@@ -283,7 +286,7 @@ theorem saturatingAddSub_run (prof : Profile) (sub dbl : Bool) (rd rm rn : Reg4)
   rw [dataWrite_run]
   by_cases hr : rd = Reg4.pc <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, view, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs, hp]
 
 def parallelAdd (sub : Bool) (rd rn rm : Reg4) : List Op :=
@@ -299,7 +302,7 @@ theorem parallelAdd_run (prof : Profile) (signed : Bool) (sub : Bool) (rd rn rm 
   rw [dataWrite_run]
   by_cases hr : rd = Reg4.pc <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, view, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs, hp]
 
 private def wideResult (p : BitVec 64) : List Word32 :=
@@ -326,7 +329,7 @@ theorem umull_run (prof : Profile) (rdLo rdHi rn rm : Reg4) (s : State) :
   by_cases hhi : rdHi = Reg4.pc <;>
   by_cases heq : rdLo = rdHi <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, view, wideResult, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideResult, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, eq_comm (a := Reg4.pc), hlo, hhi, heq, hs]
 
 theorem smull_run (prof : Profile) (rdLo rdHi rn rm : Reg4) (s : State) :
@@ -338,7 +341,7 @@ theorem smull_run (prof : Profile) (rdLo rdHi rn rm : Reg4) (s : State) :
   by_cases hhi : rdHi = Reg4.pc <;>
   by_cases heq : rdLo = rdHi <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, view, wideResult, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideResult, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, eq_comm (a := Reg4.pc), hlo, hhi, heq, hs]
 
 theorem umlal_run (prof : Profile) (rdLo rdHi rn rm : Reg4) (s : State) :
@@ -350,7 +353,7 @@ theorem umlal_run (prof : Profile) (rdLo rdHi rn rm : Reg4) (s : State) :
   by_cases hhi : rdHi = Reg4.pc <;>
   by_cases heq : rdLo = rdHi <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, view, wideResult, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideResult, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, eq_comm (a := Reg4.pc), hlo, hhi, heq, hs]
 
 theorem smlal_run (prof : Profile) (rdLo rdHi rn rm : Reg4) (s : State) :
@@ -362,7 +365,7 @@ theorem smlal_run (prof : Profile) (rdLo rdHi rn rm : Reg4) (s : State) :
   by_cases hhi : rdHi = Reg4.pc <;>
   by_cases heq : rdLo = rdHi <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, view, wideResult, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideResult, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, eq_comm (a := Reg4.pc), hlo, hhi, heq, hs]
 
 end NoCompiler.Armv7em.Lower

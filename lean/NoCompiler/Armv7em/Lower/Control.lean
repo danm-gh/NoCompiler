@@ -668,5 +668,30 @@ theorem multiplySub_run (prof : Profile) (rd rn rm ra : Reg4) (s : State) :
   simp [VExp.eval, BinOp.eval, evalReadReg, exec, moveResult, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width]
 
+/-- Recognize the unchecked body of the policy's nonbranching IT wrapper. -/
+def linearBody (width : Nat) : List Op → Option (List Op)
+  | [.opaque (.itDecision false) [none] [],
+     .guard (.not (.eq (.reg none) (.lit fault))),
+     .ite (.eq (.reg none) (.lit skip))
+       [.setPc (.bin .add .pc (.lit step)), .opaque .advanceIT [] []] body,
+     .setReg none (.lit reset)] =>
+    if fault == 2#32 && skip == 1#32 && step == BitVec.ofNat 32 width && reset == 0#32 then
+      some body else none
+  | _ => none
+
+theorem linearBody_sound {width : Nat} {ops body : List Op} (h : linearBody width ops = some body) :
+    ops = withIT false width body := by
+  unfold linearBody at h
+  split at h
+  next fault skip step body' reset =>
+    split at h
+    · rename_i ok
+      simp only [Bool.and_eq_true, beq_iff_eq] at ok
+      obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩ := ok
+      cases h
+      rfl
+    · cases h
+  next => cases h
+
 end Lower
 end NoCompiler.Armv7em

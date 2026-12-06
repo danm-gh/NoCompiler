@@ -903,22 +903,26 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
       unfold State.inITBlock; rw [hitM, hitS']; simpa [State.inITBlock] using hitEq
     exact finish_step_reach sf he hpre hk hd hi (hPureOk hacc) hpc hw hex hnoPc' hitWf'
       (htrans _ h1) hitEq' hlowF (by rw [hitS']; exact hedge)
-  have writeValueStep {j : Instr} {rd : Reg4} {value : Shared.VExp 32 Lower.Reg}
-      {flags suppress : Bool} {carry : Option Bool} {width : Nat}
-      (hj : c.instr s.pc = some j)
+  have linearStep {j : Instr} (hj : c.instr s.pc = some j)
       (hjProf : prof.allowsFeature j.feature = true)
-      (hl : Lower.lower j =
-        some (Lower.withIT false width (Lower.writeValueBody rd value flags suppress carry width)))
-      (hc : f.checkWriteValue k S rd value flags suppress carry width = true) :
+      (hc : f.checkLinear k S j = true) :
       Reach prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D (PointPost f E D (k, ι)) s := by
-    unfold Fn.checkWriteValue at hc
-    obtain ⟨s', q, ι', hok, hex, hpc', hnext, hlow, hpost⟩ :=
-      Fn.ValueFlow.checkExecuted_sound
-        (P := (Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) (prof := prof)
-        sf h hpc hnoPc hcond hjProf hl hc
-    obtain ⟨hnextPc, hedge⟩ := Bool.and_eq_true_iff.mp hpost
-    exact step_to_edge sf he hpre hk hd (.exec hd.2 hj hok hex) (hpc'.trans (eq_of_beq hnextPc))
-      hnext hlow hedge
+    unfold Fn.checkLinear at hc
+    cases hl : Lower.lower j with
+    | none => simp [hl] at hc
+    | some ops =>
+      cases hb : Lower.linearBody j.width ops with
+      | none => simp [hl, hb] at hc
+      | some body =>
+        simp [hl, hb] at hc
+        rw [Lower.linearBody_sound hb] at hl
+        obtain ⟨s', q, ι', hok, hex, hpc', hnext, hlow, hpost⟩ :=
+          Fn.ValueFlow.checkExecuted_sound
+            (P := (Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) (prof := prof)
+            sf h hpc hnoPc hcond hjProf hl hc
+        obtain ⟨hnextPc, hedge⟩ := Bool.and_eq_true_iff.mp hpost
+        exact step_to_edge sf he hpre hk hd (.exec hd.2 hj hok hex) (hpc'.trans (eq_of_beq hnextPc))
+          hnext hlow hedge
   -- Case split on instruction `i`
   cases i with
   | nop wd =>
@@ -937,8 +941,12 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
     rw [hpc'] at hex
     exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) rfl
       (h.setPc_it hnoPc (f.pcOf (k + 1)) q.it) (fun _ _ => rfl) hedge
-  | movImm rd imm sfF sup c? w =>
-    exact writeValueStep hi hprof rfl hstep
+  | movImm | mvnImm | mvnReg | adr
+  | tstImm | tstReg | logImm | logReg | shiftImm
+  | bfx | bfc | bfi | rev | mul | mla | mls
+  | umull | smull | umlal | smlal
+  | smlaxy | smulxy | smuad | smlad | qaddsub | padd16 =>
+    exact linearStep hi hprof hstep
   | movt rd imm16 =>
     unfold Fn.stepBody at hstep; dsimp only at hstep
     by_cases hbad : rd = Reg4.pc ∨ rd = Reg4.sp
@@ -1029,62 +1037,6 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
           have h2 := holds_setFlagsOpt_nzc h1 sfF false s.inITBlock (s.reg rm).msb (s.reg rm == 0#32) s.flagC
           simpa [Bool.false_and, Bool.not_false, Bool.and_true] using h2)
         hnoPc' hitM hitS' hstep
-  | mvnImm rd imm sfF c? =>
-    exact writeValueStep hi hprof rfl hstep
-  | mvnReg rd rm sh amt sfF sup wd =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hrd : rd = Reg4.pc
-    · simp [hrd] at hstep
-    have hrdB : (rd == Reg4.pc) = false := beq_false_of_ne hrd
-    simp only [hrdB, Bool.false_eq_true, ↓reduceIte] at hstep
-    let sv := (shiftC (s.reg rm) sh amt s.flagC).1
-    let cout := (shiftC (s.reg rm) sh amt s.flagC).2
-    have hex' : exec prof (.mvnReg rd rm sh amt sfF sup wd) s =
-        some ((((if sfF && !(sup && s.inITBlock) then (s.setReg rd (~~~sv)).setNZC (~~~sv).msb (~~~sv == 0#32) cout
-          else s.setReg rd (~~~sv)).setPc (s.pc + BitVec.ofNat 32 (Instr.mvnReg rd rm sh amt sfF sup wd).width))).advanceIT) := by
-      rw [hExec] <;> simp [hrdB, sv, cout]
-    have hnoPc' : ∀ p ∈ (if (sfF && !(sup && ((S.it.toNat &&& 0xF) != 0))) = true then
-        { Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32) with flags := none }
-        else Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32)).regs, p.1 ≠ Reg4.pc := by
-      split <;> exact Ty.writeFresh_noPc (b := 2 ^ 32) hnoPc hrd
-    have hitS' : (if (sfF && !(sup && ((S.it.toNat &&& 0xF) != 0))) = true then
-        { Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32) with flags := none }
-        else Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32)).it = S.it := by
-      split <;> rfl
-    have hitM : (if sfF && !(sup && s.inITBlock) then (s.setReg rd (~~~sv)).setNZC (~~~sv).msb (~~~sv == 0#32) cout
-        else s.setReg rd (~~~sv)).itState = s.itState := by
-      split <;> simp [State.setNZC, State.setReg, hrd]
-    exact hFreshFinish hrd (~~~sv).isLt (by simpa using hAccessExec) hex'
-      (fun _ h1 => by simpa [hinIT] using holds_setFlagsOpt_nzc h1 sfF sup s.inITBlock (~~~sv).msb (~~~sv == 0#32) cout)
-      hnoPc' hitM hitS' hstep
-  | adr rd imm wd =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hrd : rd = Reg4.pc
-    · simp [Fn.assignTransfer_literalAddress, hrd] at hstep
-    have hrdB : (rd == Reg4.pc) = false := beq_false_of_ne hrd
-    simp only [Fn.assignTransfer_literalAddress, hrd, ↓reduceIte, Option.any] at hstep
-    have hex' : exec prof (.adr rd imm wd) s =
-        some (((s.setReg rd (alignDown4 (f.pcOf k + 4#32) + BitVec.ofInt 32 imm)).setPc
-          (s.pc + BitVec.ofNat 32 (Instr.adr rd imm wd).width)).advanceIT) := by
-      rw [hExec] <;> simp [hrdB, hpc]
-    let word := alignDown4 (f.pcOf k + 4#32) + BitVec.ofInt 32 imm
-    have ha : (Lower.literalAddress imm).eval (Lower.view s) = word := by
-      change alignDown4 (s.pc + 4#32) + BitVec.ofInt 32 imm = word
-      rw [hpc]
-    have hc : f.assignTransfer S (f.pcOf k) rd (Lower.literalAddress imm) =
-        some (S.setReg rd (.lit (Int.ofNat word.toNat))) := by
-      simp [Fn.assignTransfer_literalAddress, hrd, word]
-    obtain ⟨m', ι', hrun, hnext, hlow⟩ := Lower.assignTransfer_sound sf
-      (m := Lower.view s) (Lower.unview_view s ▸ h) hpc hc
-    simp [Shared.MOp.step, ha] at hrun
-    subst m'
-    have h1 : Holds f E (S.setReg rd (.lit (Int.ofNat word.toNat))) (s.setReg rd word) ι' := by
-      simpa [Lower.unview, Lower.view, Shared.MState.setReg, State.setReg, hrd] using hnext
-    exact finish_step_reach sf he hpre hk hd hi (hPureOk (by simpa using hAccessExec)) hpc hw hex'
-      (Ty.setReg_noPc hnoPc hrd)
-      (by unfold State.inITBlock; simp [State.setReg, hrd]; simpa [State.inITBlock] using hitWf) h1
-      (by unfold State.inITBlock; simp [State.setReg, Ty.setReg, hrd]; simpa [State.inITBlock] using hitEq)
-      hlow hstep
   | addImm rd rn imm sfF sup wd =>
     unfold Fn.stepBody at hstep; dsimp only at hstep
     by_cases hrd : rd = Reg4.pc
@@ -1588,124 +1540,6 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
       rw [hsn] at hstep
       exact finish_step_reach sf he hpre hk hd hi (hPureOk (by simpa using hAccessExec)) hpc hw hex' (by exact hnoPc)
         hitWf (h.setFlags_none ..) hitEq (fun _ _ => rfl) hstep
-  | tstImm rn imm c? =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    let res := s.reg rn &&& imm
-    have hex' : exec prof (.tstImm rn imm c?) s =
-        some (((s.setNZC res.msb (res == 0#32) (c?.getD s.flagC)).setPc
-          (s.pc + BitVec.ofNat 32 (Instr.tstImm rn imm c?).width)).advanceIT) := by
-      rw [hExec]
-    exact finish_step_reach (S' := { S with flags := none })
-      sf he hpre hk hd hi (hPureOk (by simpa using hAccessExec)) hpc hw hex' (by exact hnoPc)
-      hitWf (h.setNZC_none ..) hitEq (fun _ _ => rfl) hstep
-  | tstReg rn rm sh amt wd =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    let sc := shiftC (s.reg rm) sh amt s.flagC
-    let res := s.reg rn &&& sc.1
-    have hex' : exec prof (.tstReg rn rm sh amt wd) s =
-        some (((s.setNZC res.msb (res == 0#32) sc.2).setPc
-          (s.pc + BitVec.ofNat 32 (Instr.tstReg rn rm sh amt wd).width)).advanceIT) := by
-      rw [hExec] <;> simp [sc, res]
-    exact finish_step_reach sf he hpre hk hd hi (hPureOk (by simpa using hAccessExec)) hpc hw hex' (by exact hnoPc)
-      hitWf (h.setNZC_none ..) hitEq (fun _ _ => rfl) hstep
-  | logImm op rd rn imm sfF c? =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hrd : rd = Reg4.pc
-    · simp [hrd] at hstep
-    have hrdB : (rd == Reg4.pc) = false := beq_false_of_ne hrd
-    simp only [hrdB, Bool.false_eq_true, ↓reduceIte] at hstep
-    let res := evalLog op (s.reg rn) imm
-    have hex' : exec prof (.logImm op rd rn imm sfF c?) s =
-        some ((((if sfF then (s.setReg rd res).setNZC res.msb (res == 0#32) (c?.getD s.flagC)
-          else s.setReg rd res).setPc (s.pc + BitVec.ofNat 32 (Instr.logImm op rd rn imm sfF c?).width))).advanceIT) := by
-      rw [hExec] <;> simp [hrdB, res]
-    have hnoPc' : ∀ p ∈ (if sfF then
-        { Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32) with flags := none }
-        else Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32)).regs, p.1 ≠ Reg4.pc := by
-      split <;> exact Ty.writeFresh_noPc (b := 2 ^ 32) hnoPc hrd
-    have hitS' : (if sfF then
-        { Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32) with flags := none }
-        else Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32)).it = S.it := by
-      split <;> rfl
-    have hitM : (if sfF then (s.setReg rd res).setNZC res.msb (res == 0#32) (c?.getD s.flagC)
-        else s.setReg rd res).itState = s.itState := by
-      split <;> simp [State.setNZC, State.setReg, hrd]
-    exact hFreshFinish hrd res.isLt (by simpa using hAccessExec) hex'
-      (fun _ h1 => by simpa using holds_setFlagsOpt_nzc h1 sfF false s.inITBlock res.msb (res == 0#32) (c?.getD s.flagC))
-      hnoPc' hitM hitS' hstep
-  | logReg op rd rn rm sh amt sfF sup wd =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hrd : rd = Reg4.pc
-    · simp [hrd] at hstep
-    have hrdB : (rd == Reg4.pc) = false := beq_false_of_ne hrd
-    simp only [hrdB, Bool.false_eq_true, ↓reduceIte] at hstep
-    let sc := shiftC (s.reg rm) sh amt s.flagC
-    let res := evalLog op (s.reg rn) sc.1
-    have hex' : exec prof (.logReg op rd rn rm sh amt sfF sup wd) s =
-        some ((((if sfF && !(sup && s.inITBlock) then (s.setReg rd res).setNZC res.msb (res == 0#32) sc.2
-          else s.setReg rd res).setPc (s.pc + BitVec.ofNat 32 (Instr.logReg op rd rn rm sh amt sfF sup wd).width))).advanceIT) := by
-      rw [hExec] <;> simp [hrdB, sc, res]
-    have hnoPc' : ∀ p ∈ (if (sfF && !(sup && ((S.it.toNat &&& 0xF) != 0))) = true then
-        { Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32) with flags := none }
-        else Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32)).regs, p.1 ≠ Reg4.pc := by
-      split <;> exact Ty.writeFresh_noPc (b := 2 ^ 32) hnoPc hrd
-    have hitS' : (if (sfF && !(sup && ((S.it.toNat &&& 0xF) != 0))) = true then
-        { Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32) with flags := none }
-        else Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32)).it = S.it := by
-      split <;> rfl
-    have hitM : (if sfF && !(sup && s.inITBlock) then (s.setReg rd res).setNZC res.msb (res == 0#32) sc.2
-        else s.setReg rd res).itState = s.itState := by
-      split <;> simp [State.setNZC, State.setReg, hrd]
-    exact hFreshFinish hrd res.isLt (by simpa using hAccessExec) hex'
-      (fun _ h1 => by simpa [hinIT] using holds_setFlagsOpt_nzc h1 sfF sup s.inITBlock res.msb (res == 0#32) sc.2)
-      hnoPc' hitM hitS' hstep
-  | shiftImm sh rd rm amt sfF sup wd =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hrd : rd = Reg4.pc
-    · simp [hrd] at hstep
-    have hrdB : (rd == Reg4.pc) = false := beq_false_of_ne hrd
-    simp only [hrdB, Bool.false_eq_true, ↓reduceIte] at hstep
-    let sc := shiftC (s.reg rm) sh amt s.flagC
-    have hex' : exec prof (.shiftImm sh rd rm amt sfF sup wd) s =
-        some ((((if sfF && !(sup && s.inITBlock) then (s.setReg rd sc.1).setNZC sc.1.msb (sc.1 == 0#32) sc.2
-          else s.setReg rd sc.1).setPc (s.pc + BitVec.ofNat 32 (Instr.shiftImm sh rd rm amt sfF sup wd).width))).advanceIT) := by
-      rw [hExec] <;> simp [hrdB, sc]
-    have hitM : (if sfF && !(sup && s.inITBlock) then (s.setReg rd sc.1).setNZC sc.1.msb (sc.1 == 0#32) sc.2
-        else s.setReg rd sc.1).itState = s.itState := by
-      split <;> simp [State.setNZC, State.setReg, hrd]
-    cases hse : (S.reg rm).bind (fun e => Fn.evalShiftExpr e sh amt) with
-    | some e =>
-      rw [hse] at hstep
-      have hres : HasInt32 ι sc.1 e := by
-        cases hsm : S.reg rm with
-        | none => rw [hsm] at hse; cases hse
-        | some em => rw [hsm] at hse; exact evalShiftExpr_sound (h.regs (rm, em) (lookup_mem hsm)) hse
-      have h1 := h.setReg_expr hrd hres
-      have h2 := holds_setFlagsOpt_nzc h1 sfF sup s.inITBlock sc.1.msb (sc.1 == 0#32) sc.2
-      have hnoPc' : ∀ p ∈ (if (sfF && !(sup && ((S.it.toNat &&& 0xF) != 0))) = true then
-          { S.setReg rd e with flags := none } else S.setReg rd e).regs, p.1 ≠ Reg4.pc := by
-        split <;> exact Ty.setReg_noPc hnoPc hrd
-      have hitS' : (if (sfF && !(sup && ((S.it.toNat &&& 0xF) != 0))) = true then
-          { S.setReg rd e with flags := none } else S.setReg rd e).it = S.it := by
-        split <;> rfl
-      exact finish_step_reach sf he hpre hk hd hi (hPureOk (by simpa using hAccessExec)) hpc hw hex' hnoPc'
-        (by simp only [State.inITBlock] at hitM ⊢; rw [hitM]; simpa [State.inITBlock] using hitWf)
-        (by rw [hinIT] at h2 ⊢; exact h2)
-        (by simp only [State.inITBlock] at hitM ⊢; simp only [hitM, hitS']; simpa [State.inITBlock] using hitEq)
-        (fun _ _ => rfl) (by rw [hitS']; exact hstep)
-    | none =>
-      rw [hse] at hstep
-      have hnoPc' : ∀ p ∈ (if (sfF && !(sup && ((S.it.toNat &&& 0xF) != 0))) = true then
-          { Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32) with flags := none }
-          else Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32)).regs, p.1 ≠ Reg4.pc := by
-        split <;> exact Ty.writeFresh_noPc (b := 2 ^ 32) hnoPc hrd
-      have hitS' : (if (sfF && !(sup && ((S.it.toNat &&& 0xF) != 0))) = true then
-          { Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32) with flags := none }
-          else Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32)).it = S.it := by
-        split <;> rfl
-      exact hFreshFinish hrd sc.1.isLt (by simpa using hAccessExec) hex'
-        (fun _ h1 => by simpa [hinIT] using holds_setFlagsOpt_nzc h1 sfF sup s.inITBlock sc.1.msb (sc.1 == 0#32) sc.2)
-        hnoPc' hitM hitS' hstep
   | shiftReg sh rd rn rm sfF sup w =>
     unfold Fn.stepBody at hstep; dsimp only at hstep
     by_cases hrd : rd = Reg4.pc
@@ -1753,60 +1587,6 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
     exact hFreshFinish hrd hlt (by simpa using hAccessExec)
       (by cases signed <;> cases half <;> (rw [hExec] <;> simp [hrdB, v, res]))
       (fun _ h1 => h1) (Ty.writeFresh_noPc hnoPc hrd) (by simp [State.setReg, hrd]) rfl hstep
-  | bfx signed rd rn lsb wm1 =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hbad : rd = Reg4.pc ∨ lsb + wm1 + 1 > 32
-    · rcases hbad with rfl | hgt
-      · simp at hstep
-      · simp [hgt] at hstep
-    have hbad := not_or.1 hbad
-    have hbadB : (rd == Reg4.pc || decide (lsb + wm1 + 1 > 32)) = false := by
-      simp [beq_false_of_ne hbad.1, show ¬ (lsb + wm1 + 1 > 32) by omega]
-    simp only [hbadB, Bool.false_eq_true, ↓reduceIte] at hstep
-    let w := wm1 + 1
-    let raw := (s.reg rn >>> lsb) &&& BitVec.ofNat 32 ((1 <<< w) - 1)
-    let res := if signed && raw.getLsbD (w - 1) then raw ||| (~~~BitVec.ofNat 32 ((1 <<< w) - 1)) else raw
-    exact hFreshFinish hbad.1 res.isLt (by simpa using hAccessExec)
-      (by rw [hExec] <;> simp [hbadB, w, raw, res]) (fun _ h1 => h1)
-      (Ty.writeFresh_noPc hnoPc hbad.1) (by simp [State.setReg, hbad.1]) rfl hstep
-  | bfc rd lsb msb =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hbad : rd = Reg4.pc ∨ msb < lsb ∨ msb ≥ 32
-    · rcases hbad with rfl | h1 | h2
-      · simp at hstep
-      · simp [h1] at hstep
-      · simp [h2] at hstep
-    have ⟨hbad1, hbad23⟩ := not_or.1 hbad
-    have ⟨hbad2, hbad3⟩ := not_or.1 hbad23
-    have hbadB : (rd == Reg4.pc || decide (msb < lsb) || decide (msb ≥ 32)) = false := by
-      simp [beq_false_of_ne hbad1, show ¬ (msb < lsb) by omega, show ¬ (msb ≥ 32) by omega]
-    simp only [hbadB, Bool.false_eq_true, ↓reduceIte] at hstep
-    let w := msb - lsb + 1
-    let mask := (BitVec.ofNat 32 ((1 <<< w) - 1)) <<< lsb
-    let res := s.reg rd &&& ~~~mask
-    exact hFreshFinish hbad1 res.isLt (by simpa using hAccessExec)
-      (by rw [hExec] <;> simp [hbadB, w, mask, res]) (fun _ h1 => h1)
-      (Ty.writeFresh_noPc hnoPc hbad1) (by simp [State.setReg, hbad1]) rfl hstep
-  | bfi rd rn lsb msb =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hbad : rd = Reg4.pc ∨ msb < lsb ∨ msb ≥ 32
-    · rcases hbad with rfl | h1 | h2
-      · simp at hstep
-      · simp [h1] at hstep
-      · simp [h2] at hstep
-    have ⟨hbad1, hbad23⟩ := not_or.1 hbad
-    have ⟨hbad2, hbad3⟩ := not_or.1 hbad23
-    have hbadB : (rd == Reg4.pc || decide (msb < lsb) || decide (msb ≥ 32)) = false := by
-      simp [beq_false_of_ne hbad1, show ¬ (msb < lsb) by omega, show ¬ (msb ≥ 32) by omega]
-    simp only [hbadB, Bool.false_eq_true, ↓reduceIte] at hstep
-    let w := msb - lsb + 1
-    let lowMask := BitVec.ofNat 32 ((1 <<< w) - 1)
-    let mask := lowMask <<< lsb
-    let ins := (s.reg rn &&& lowMask) <<< lsb
-    let res := (s.reg rd &&& ~~~mask) ||| ins
-    exact hFreshFinish hbad1 res.isLt (by simpa using hAccessExec)
-      (by rw [hExec] <;> simp [hbadB, w, lowMask, mask, ins, res]) (fun _ h1 => h1)
-      (Ty.writeFresh_noPc hnoPc hbad1) (by simp [State.setReg, hbad1]) rfl hstep
   | sat signed rd rn satBits sh amt =>
     unfold Fn.stepBody at hstep; dsimp only at hstep
     by_cases hrd : rd = Reg4.pc
@@ -1840,95 +1620,6 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
     exact hFreshFinish hrd (clz32_lt (s.reg rm)) (by simpa using hAccessExec)
       (by rw [hExec] <;> simp [hrdB]) (fun _ h1 => h1)
       (Ty.writeFresh_noPc hnoPc hrd) (by simp [State.setReg, hrd]) rfl hstep
-  | rev kind rd rm wd =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hrd : rd = Reg4.pc
-    · simp [hrd] at hstep
-    have hrdB : (rd == Reg4.pc) = false := beq_false_of_ne hrd
-    simp only [hrdB, Bool.false_eq_true, ↓reduceIte] at hstep
-    exact hFreshFinish hrd (rev32 kind (s.reg rm)).isLt (by simpa using hAccessExec)
-      (by rw [hExec] <;> simp [hrdB]) (fun _ h1 => h1)
-      (Ty.writeFresh_noPc hnoPc hrd) (by simp [State.setReg, hrd]) rfl hstep
-  | mul rd rn rm sfF sup wd =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hrd : rd = Reg4.pc
-    · simp [hrd] at hstep
-    have hrdB : (rd == Reg4.pc) = false := beq_false_of_ne hrd
-    simp only [hrdB, Bool.false_eq_true, ↓reduceIte] at hstep
-    let res := s.reg rn * s.reg rm
-    have hex' : exec prof (.mul rd rn rm sfF sup wd) s =
-        some ((((if sfF && !(sup && s.inITBlock) then (s.setReg rd res).setNZC res.msb (res == 0#32) s.flagC
-          else s.setReg rd res).setPc (s.pc + BitVec.ofNat 32 (Instr.mul rd rn rm sfF sup wd).width))).advanceIT) := by
-      rw [hExec] <;> simp [hrdB, res]
-    have hnoPc' : ∀ p ∈ (if (sfF && !(sup && ((S.it.toNat &&& 0xF) != 0))) = true then
-        { Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32) with flags := none }
-        else Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32)).regs, p.1 ≠ Reg4.pc := by
-      split <;> exact Ty.writeFresh_noPc (b := 2 ^ 32) hnoPc hrd
-    have hitS' : (if (sfF && !(sup && ((S.it.toNat &&& 0xF) != 0))) = true then
-        { Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32) with flags := none }
-        else Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32)).it = S.it := by
-      split <;> rfl
-    have hitM : (if sfF && !(sup && s.inITBlock) then (s.setReg rd res).setNZC res.msb (res == 0#32) s.flagC
-        else s.setReg rd res).itState = s.itState := by
-      split <;> simp [State.setNZC, State.setReg, hrd]
-    exact hFreshFinish hrd res.isLt (by simpa using hAccessExec) hex'
-      (fun _ h1 => by simpa [hinIT] using holds_setFlagsOpt_nzc h1 sfF sup s.inITBlock res.msb (res == 0#32) s.flagC)
-      hnoPc' hitM hitS' hstep
-  | mla rd rn rm ra =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hrd : rd = Reg4.pc
-    · simp [hrd] at hstep
-    have hrdB : (rd == Reg4.pc) = false := beq_false_of_ne hrd
-    simp only [hrdB, Bool.false_eq_true, ↓reduceIte] at hstep
-    exact hFreshFinish hrd (s.reg rn * s.reg rm + s.reg ra).isLt (by simpa using hAccessExec)
-      (by rw [hExec] <;> simp [hrdB]) (fun _ h1 => h1)
-      (Ty.writeFresh_noPc hnoPc hrd) (by simp [State.setReg, hrd]) rfl hstep
-  | mls rd rn rm ra =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hrd : rd = Reg4.pc
-    · simp [hrd] at hstep
-    have hrdB : (rd == Reg4.pc) = false := beq_false_of_ne hrd
-    simp only [hrdB, Bool.false_eq_true, ↓reduceIte] at hstep
-    exact hFreshFinish hrd (s.reg ra - s.reg rn * s.reg rm).isLt (by simpa using hAccessExec)
-      (by rw [hExec] <;> simp [hrdB]) (fun _ h1 => h1)
-      (Ty.writeFresh_noPc hnoPc hrd) (by simp [State.setReg, hrd]) rfl hstep
-  | umull rdLo rdHi rn rm | smull rdLo rdHi rn rm | umlal rdLo rdHi rn rm | smlal rdLo rdHi rn rm =>
-    all_goals
-      unfold Fn.stepBody at hstep; dsimp only at hstep
-      by_cases hbad : rdLo = Reg4.pc ∨ rdHi = Reg4.pc ∨ rdLo = rdHi
-      · rcases hbad with rfl | rfl | hEq
-        · simp at hstep
-        · simp at hstep
-        · simp [hEq] at hstep
-      have hbad : rdLo ≠ Reg4.pc ∧ rdHi ≠ Reg4.pc ∧ rdLo ≠ rdHi :=
-        ⟨(not_or.1 hbad).1, not_or.1 (not_or.1 hbad).2⟩
-      have hbadB : (rdLo == Reg4.pc || rdHi == Reg4.pc || rdLo == rdHi) = false := by
-        simp [beq_false_of_ne hbad.1, beq_false_of_ne hbad.2.1, beq_false_of_ne hbad.2.2]
-      simp only [hbadB, Bool.false_eq_true, ↓reduceIte] at hstep
-      have hpair : ∀ {I : Instr} (vLo vHi : Word32), c.instr s.pc = some I →
-          f.offOf (k + 1) = f.offOf k + I.width → access prof I s = .pure →
-          exec prof I s = some ((((s.setReg rdLo vLo).setReg rdHi vHi).setPc
-            (s.pc + BitVec.ofNat 32 I.width)).advanceIT) →
-          Reach prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D (PointPost f E D (k, ι)) s := by
-        intro I vLo vHi hI hwI hacc hex'
-        let x0 := max f.fresh (S.maxVar + 1)
-        obtain ⟨h1, hlow1⟩ := h.writeFresh_sound sf hbad.1 (Nat.le_refl _) vLo.isLt
-        have hx1 : max f.fresh ((Fn.writeFresh S rdLo x0 (2 ^ 32)).maxVar + 1) ≤ x0 + 1 := by
-          have hmv := Ty.writeFresh_maxVar (S := S) (rd := rdLo) (x := x0) (b := 2 ^ 32)
-          have hxf : f.fresh ≤ x0 := Nat.le_max_left ..
-          have hxs : S.maxVar + 1 ≤ x0 := Nat.le_max_right ..
-          exact Nat.max_le.2 ⟨by omega, by omega⟩
-        obtain ⟨h2, hlow2⟩ := h1.writeFresh_sound sf hbad.2.1 hx1 vHi.isLt
-        have hlowF : ∀ x < f.fresh, _ = ι x := fun x hx =>
-          (hlow2 x (Nat.lt_of_lt_of_le hx (Nat.le_trans (Nat.le_max_left ..) (Nat.le_succ _)))).trans
-            (hlow1 x (Nat.lt_of_lt_of_le hx (Nat.le_max_left ..)))
-        exact finish_step_reach sf he hpre hk hd hI (by unfold InstrOk; rw [hacc]; trivial) hpc hwI hex'
-          (Ty.writeFresh_noPc (Ty.writeFresh_noPc hnoPc hbad.1) hbad.2.1)
-          (by unfold State.inITBlock at hitWf ⊢; simp [State.setReg, hbad.1, hbad.2.1]; simpa using hitWf)
-          h2
-          (by unfold State.inITBlock; simp [State.setReg, Fn.writeFresh, Ty.addFacts, Ty.setReg, hbad.1, hbad.2.1]; simpa [State.inITBlock] using hitEq)
-          hlowF hstep
-      exact hpair _ _ hi hw (by simpa using hAccessExec) (by rw [hExec] <;> simp [hbadB] <;> rfl)
   | div signed rd rn rm =>
     unfold Fn.stepBody at hstep; dsimp only at hstep
     by_cases hrd : rd = Reg4.pc
@@ -1957,88 +1648,6 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
         exact hFreshFinish hrd res.isLt (by simpa using hAccessExec)
           (by rw [hExec] <;> simp [hnzB, res]) (fun _ h1 => h1)
           (Ty.writeFresh_noPc hnoPc hrd) (by simp [State.setReg, hrd]) rfl hstep
-  | smlaxy rd rn rm ra nTop mTop =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hrd : rd = Reg4.pc
-    · simp [hrd] at hstep
-    have hrdB : (rd == Reg4.pc) = false := beq_false_of_ne hrd
-    simp only [hrdB, Bool.false_eq_true, ↓reduceIte] at hstep
-    let exactV : Int := signExtendHalf (s.reg rn) nTop * signExtendHalf (s.reg rm) mTop + (s.reg ra).toInt
-    let res : Word32 := BitVec.ofInt 32 exactV
-    let ovf : Bool := decide (res.toInt ≠ exactV)
-    have hitM : ((s.setReg rd res).setQ ovf).itState = s.itState := by
-      unfold State.setQ; split <;> simp [State.setReg, hrd]
-    exact hFreshFinish hrd res.isLt (by simpa using hAccessExec)
-      (by rw [hExec] <;> simp [hrdB, exactV, res, ovf])
-      (fun _ h1 => h1.setQ_same ovf) (Ty.writeFresh_noPc hnoPc hrd) hitM rfl hstep
-  | smulxy rd rn rm nTop mTop =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hrd : rd = Reg4.pc
-    · simp [hrd] at hstep
-    have hrdB : (rd == Reg4.pc) = false := beq_false_of_ne hrd
-    simp only [hrdB, Bool.false_eq_true, ↓reduceIte] at hstep
-    let res : Word32 := BitVec.ofInt 32 (signExtendHalf (s.reg rn) nTop * signExtendHalf (s.reg rm) mTop)
-    exact hFreshFinish hrd res.isLt (by simpa using hAccessExec)
-      (by rw [hExec] <;> simp [hrdB, res]) (fun _ h1 => h1)
-      (Ty.writeFresh_noPc hnoPc hrd) (by simp [State.setReg, hrd]) rfl hstep
-  | smuad rd rn rm x =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hrd : rd = Reg4.pc
-    · simp [hrd] at hstep
-    have hrdB : (rd == Reg4.pc) = false := beq_false_of_ne hrd
-    simp only [hrdB, Bool.false_eq_true, ↓reduceIte] at hstep
-    let r2 := if x then (shiftC (s.reg rm) .ror 16 false).1 else s.reg rm
-    let exactV : Int := signExtendHalf (s.reg rn) false * signExtendHalf r2 false +
-      signExtendHalf (s.reg rn) true * signExtendHalf r2 true
-    let res : Word32 := BitVec.ofInt 32 exactV
-    let ovf : Bool := decide (res.toInt ≠ exactV)
-    have hitM : ((s.setReg rd res).setQ ovf).itState = s.itState := by
-      unfold State.setQ; split <;> simp [State.setReg, hrd]
-    exact hFreshFinish hrd res.isLt (by simpa using hAccessExec)
-      (by rw [hExec] <;> simp [hrdB, r2, exactV, res, ovf])
-      (fun _ h1 => h1.setQ_same ovf) (Ty.writeFresh_noPc hnoPc hrd) hitM rfl hstep
-  | smlad rd rn rm ra x =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hrd : rd = Reg4.pc
-    · simp [hrd] at hstep
-    have hrdB : (rd == Reg4.pc) = false := beq_false_of_ne hrd
-    simp only [hrdB, Bool.false_eq_true, ↓reduceIte] at hstep
-    let r2 := if x then (shiftC (s.reg rm) .ror 16 false).1 else s.reg rm
-    let exactV : Int := signExtendHalf (s.reg rn) false * signExtendHalf r2 false +
-      signExtendHalf (s.reg rn) true * signExtendHalf r2 true + (s.reg ra).toInt
-    let res : Word32 := BitVec.ofInt 32 exactV
-    let ovf : Bool := decide (res.toInt ≠ exactV)
-    have hitM : ((s.setReg rd res).setQ ovf).itState = s.itState := by
-      unfold State.setQ; split <;> simp [State.setReg, hrd]
-    exact hFreshFinish hrd res.isLt (by simpa using hAccessExec)
-      (by rw [hExec] <;> simp [hrdB, r2, exactV, res, ovf])
-      (fun _ h1 => h1.setQ_same ovf) (Ty.writeFresh_noPc hnoPc hrd) hitM rfl hstep
-  | qaddsub sub dbl rd rm rn =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hrd : rd = Reg4.pc
-    · simp [hrd] at hstep
-    have hrdB : (rd == Reg4.pc) = false := beq_false_of_ne hrd
-    simp only [hrdB, Bool.false_eq_true, ↓reduceIte] at hstep
-    let rnp := if dbl then signedSat (2 * (s.reg rn).toInt) 32 else (s.reg rn, false)
-    let exactV : Int := if sub then (s.reg rm).toInt - rnp.1.toInt else (s.reg rm).toInt + rnp.1.toInt
-    let sp := signedSat exactV 32
-    have hitM : ((s.setReg rd sp.1).setQ (rnp.2 || sp.2)).itState = s.itState := by
-      unfold State.setQ; split <;> simp [State.setReg, hrd]
-    exact hFreshFinish hrd sp.1.isLt (by simpa using hAccessExec)
-      (by rw [hExec] <;> simp [hrdB, rnp, exactV, sp])
-      (fun _ h1 => h1.setQ_same (rnp.2 || sp.2)) (Ty.writeFresh_noPc hnoPc hrd) hitM rfl hstep
-  | padd16 signed sub rd rn rm =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hrd : rd = Reg4.pc
-    · simp [hrd] at hstep
-    have hrdB : (rd == Reg4.pc) = false := beq_false_of_ne hrd
-    simp only [hrdB, Bool.false_eq_true, ↓reduceIte] at hstep
-    let lo1 := (s.reg rn).extractLsb' 0 16; let hi1 := (s.reg rn).extractLsb' 16 16
-    let lo2 := (s.reg rm).extractLsb' 0 16; let hi2 := (s.reg rm).extractLsb' 16 16
-    let res : Word32 := (if sub then hi1 - hi2 else hi1 + hi2) ++ (if sub then lo1 - lo2 else lo1 + lo2)
-    exact hFreshFinish hrd res.isLt (by simpa using hAccessExec)
-      (by rw [hExec] <;> simp [hrdB, lo1, hi1, lo2, hi2, res]) (fun _ h1 => h1)
-      (Ty.writeFresh_noPc hnoPc hrd) (by simp [State.setReg, hrd]) rfl hstep
   | ldr wid signed rt rn mode wd =>
     unfold Fn.stepBody at hstep; dsimp only at hstep
     by_cases hrt : rt = Reg4.pc
