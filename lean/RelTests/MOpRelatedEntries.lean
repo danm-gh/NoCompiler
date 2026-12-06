@@ -45,6 +45,37 @@ example :
       extendResult Armv7em.Rel.keepRegs preserve dom 0x1000 preserve dom 0x1000 cert shared =
       true := by decide +kernel
 
+private def loadCode : Armv7em.Code :=
+  ⟨0x1000, #[0x2100, 0x6808, 0x4770]⟩
+
+private def loadDom : Armv7em.Dom32 := [(0x1000, 6)]
+
+private def splitCert : Cert := { cert with entryMemR := 1 }
+
+private def readWord (memory : Nat) : Tm := .ld .lwu (.mvar memory) (.lit 0)
+
+private def extendMemory (_left _right : Side) (path : Path) : Path :=
+  (.br .beq (readWord 0) (readWord 1), true) :: path
+
+private theorem extendMemory_sound (ρ : Env) (left right : Side) (path : Path)
+    (hentry : (readWord 0).W ρ = (readWord 1).W ρ) (hp : path.Holds ρ) :
+    (extendMemory left right path).Holds ρ := by
+  intro fact hmem
+  rcases List.mem_cons.mp hmem with rfl | hmem
+  · change evalBr .beq ((readWord 0).W ρ) ((readWord 1).W ρ) = true
+    simp [evalBr, hentry]
+  · exact hp fact hmem
+
+example :
+    checkRelated (Armv7em.Rel.isa .base) (decArithWith (refutesT splitCert.table splitCert.search))
+      Armv7em.Rel.keepRegs loadCode loadDom 0x1000 loadCode loadDom 0x1000 splitCert shared =
+      false := by decide +kernel
+
+example :
+    checkRelatedUsing (Armv7em.Rel.isa .base) (decArithWith (refutesT splitCert.table splitCert.search))
+      extendMemory Armv7em.Rel.keepRegs loadCode loadDom 0x1000 loadCode loadDom 0x1000 splitCert shared =
+      true := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.checkRelatedUsing_sound
 #print axioms NoCompiler.Generic.Rel.checkRelated_sound
 #print axioms NoCompiler.Generic.Rel.regionRefines_of_checkRelated
