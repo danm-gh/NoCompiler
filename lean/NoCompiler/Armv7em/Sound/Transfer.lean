@@ -194,12 +194,12 @@ private theorem assign_noPc {f : Fn} {S S' : Ty} {pc : Addr32} {dest : Reg4}
   · exact Ty.setReg_noPc hn hd
 
 private theorem assignFreshWord {f : Fn} {E : Env32} {entryVal : Val} {q : ValueFlow}
-    {m : MState 32 Lower.Reg Lower.Aux} (sf : StructFacts f)
-    (h : HoldsFrom f E entryVal q m) (r : Reg4) (v : Word32) (hr : r ≠ Reg4.pc) :
-    HoldsFrom f E entryVal { q with ty := Fn.writeFresh q.ty r (max f.fresh (q.ty.maxVar + 1)) (2 ^ 32) }
+    {m : MState 32 Lower.Reg Lower.Aux} {bound : Nat} (sf : StructFacts f)
+    (h : HoldsFrom f E entryVal q m) (r : Reg4) (v : Word32) (hr : r ≠ Reg4.pc) (hv : v.toNat < bound) :
+    HoldsFrom f E entryVal { q with ty := Fn.writeFresh q.ty r (max f.fresh (q.ty.maxVar + 1)) bound }
       (m.setReg (some r) v) := by
   obtain ⟨hpc, hs, hn, ι, h, hl⟩ := h
-  obtain ⟨hv, hlow⟩ := h.writeFresh_sound sf hr (Nat.le_refl _) v.isLt
+  obtain ⟨hv, hlow⟩ := h.writeFresh_sound sf hr (Nat.le_refl _) hv
   let ι' : Val := fun y => if y == max f.fresh (q.ty.maxVar + 1) then Int.ofNat v.toNat else ι y
   refine ⟨hpc, ?_, Ty.writeFresh_noPc hn hr, ι', ?_, ?_⟩
   · simpa [MState.setReg] using hs
@@ -232,11 +232,11 @@ private theorem writeUnknowns_sound {f : Fn} {E : Env32} {entryVal : Val}
             funext r'
             by_cases hr' : r' = some rd <;> simp [hr']
           simp only [MState.setReg, he']
-        have hnext := assignFreshWord sf h rd (m.reg (some rd)) hr
+        have hnext := assignFreshWord sf h rd (m.reg (some rd)) hr (m.reg (some rd)).isLt
         rw [he] at hnext
         simpa [MState.setRegs] using ih (q := q') [] hnext hc'
       | cons v vs =>
-        exact ih (q := q') vs (assignFreshWord sf h rd v hr) hc'
+        exact ih (q := q') vs (assignFreshWord sf h rd v hr v.isLt) hc'
 
 private theorem setRegsAuxFlags (m : MState 32 Lower.Reg Lower.Aux) (ds : List Lower.Reg)
     (vs : List Word32) :
@@ -452,6 +452,24 @@ theorem sound {f : Fn} {E : Env32} {D : Dom32} {entryVal : Val}
       exact ⟨m, [], by simp [MOp.step, heval], ⟨hpc, hs, hn, ι, h, hl⟩, by simp⟩
     case «opaque» op ds srcs =>
       cases op
+      case boundedData bound operation =>
+        cases ds with
+        | nil => simp [transfer, step] at hc
+        | cons r rest =>
+          cases rest with
+          | cons _ _ => simp [transfer, step] at hc
+          | nil =>
+            cases r with
+            | none => simp [transfer, step] at hc
+            | some rd =>
+              by_cases hr : rd = Reg4.pc <;> simp [transfer, step, hr] at hc
+              subst q'
+              let output := operation (srcs.map m.reg) m.flags
+              let t := m.setReg (some rd) output.1.val
+              have ht := assignFreshWord sf
+                (q := q) (entryVal := entryVal) ⟨hpc, hs, hn, ι, h, hl⟩ rd output.1.val hr output.1.property
+              have hnext := setQFrom ht output.2
+              exact ⟨{ t with flags := { m.flags with q := output.2 } }, [], rfl, hnext, by simp⟩
       case data operation =>
         cases hwrite : writeUnknowns f q.ty ds <;> simp [transfer, step, hwrite] at hc
         subst q'

@@ -18,6 +18,8 @@ inductive Opaque where
   | condValue (cond : Cond)
   /-- An ISA-local value computation over explicit operands and the entry flags. -/
   | data (operation : List Word32 → Flags → List Word32 × Flags)
+  /-- One opaque result with a kernel-checked unsigned bound. -/
+  | boundedData (bound : Nat) (operation : List Word32 → Flags → {x : Word32 // x.toNat < bound} × Bool)
 
 /-- Store the register file verbatim. Pipeline reads of PC can use the separate pc field. -/
 def view (s : State) : MState 32 Reg Aux :=
@@ -52,6 +54,9 @@ def sem : OpSem 32 Reg Opaque Aux where
     | .data operation =>
       let (results, flags') := operation operands flags
       (results, { flags with q := flags'.q }, aux)
+    | .boundedData _ operation =>
+      let (result, q) := operation operands flags
+      ([result.val], { flags with q }, aux)
     | .condValue cond =>
       ([if condHolds cond flags.n flags.z flags.c flags.v then 1 else 0], flags, aux)
 

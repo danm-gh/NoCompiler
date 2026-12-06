@@ -63,11 +63,21 @@ private theorem source_value (s : State) (r : Reg4) :
     ((view s).setReg none (s.pc + 4#32)).reg (source r) = s.reg r := by
   by_cases h : r = Reg4.pc <;> simp [source, view, MState.setReg, State.reg, h]
 
-def dataWrite (bad : Bool) (dst src : List Reg4)
-    (operation : List Word32 → Flags → List Word32 × Flags) (width : Nat) : List Op :=
+private def dataWriteWith (bad : Bool) (dst src : List Reg4) (operation : Opaque)
+    (width : Nat) : List Op :=
   withIT false width
     ([.guard (if bad || dst.contains Reg4.pc then .not .tt else .tt),
-      .setReg none (readReg Reg4.pc), .opaque (.data operation) (dst.map some) (src.map source)] ++ fallthrough width)
+      .setReg none (readReg Reg4.pc), .opaque operation (dst.map some) (src.map source)] ++ fallthrough width)
+
+def dataWrite (bad : Bool) (dst src : List Reg4)
+    (operation : List Word32 → Flags → List Word32 × Flags) (width : Nat) : List Op :=
+  dataWriteWith bad dst src (.data operation) width
+
+private def boundEval {n : Nat}
+    (operation : List Word32 → Flags → {x : Word32 // x.toNat < n} × Bool)
+    (args : List Word32) (flags : Flags) : List Word32 × Flags :=
+  let (result, q) := operation args flags
+  ([result.val], { flags with q })
 
 private def preserveNZCV (before after : Flags) : Flags :=
   { before with q := after.q }
@@ -92,11 +102,13 @@ private theorem finishData (s : State) (temp : Word32) (width : Nat) :
       MState.setReg, MState.setRegs, seqR, State.advanceIT, State.inITBlock, State.setPc, h] <;>
     funext r <;> cases r <;> simp
 
-theorem dataWrite_run (s : State) (bad : Bool) (dst src : List Reg4)
-    (operation : List Word32 → Flags → List Word32 × Flags) (width : Nat) :
-    MOp.run sem (dataWrite bad dst src operation width) (view s) =
+private theorem dataWriteWith_run (s : State) (bad : Bool) (dst src : List Reg4) (op : Opaque)
+    (operation : List Word32 → Flags → List Word32 × Flags) (width : Nat)
+    (hsem : ∀ args flags aux, sem.opSem op args flags aux =
+      ((operation args flags).1, preserveNZCV flags (operation args flags).2, aux)) :
+    MOp.run sem (dataWriteWith bad dst src op width) (view s) =
       ((dataResult s bad dst src operation width).elim .fault (fun t => .ok (view t)), []) := by
-  unfold dataWrite dataResult
+  unfold dataWriteWith dataResult
   rw [withIT_linear_run]
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true
   · simp [hs]
@@ -115,9 +127,9 @@ theorem dataWrite_run (s : State) (bad : Bool) (dst src : List Reg4)
     exact List.map_congr_left fun r _ => source_value s r
   let pair := operation (src.map s.reg) (view s).flags
   let s' := installFlags (assignWords s dst pair.1) (preserveNZCV (view s).flags pair.2)
-  have hop : MOp.exec1 sem t (.opaque (.data operation) (dst.map some) (src.map source)) =
+  have hop : MOp.exec1 sem t (.opaque op (dst.map some) (src.map source)) =
       (.ok ((view s').setReg none (s.pc + 4#32)), []) := by
-    simp only [MOp.exec1, MOp.step, sem, args]
+    simp only [MOp.exec1, MOp.step, args, hsem]
     change (Out.ok { t.setRegs (dst.map some) pair.1 with flags := preserveNZCV (view s).flags pair.2, aux := t.aux }, []) = _
     have haux : (view (assignWords s dst pair.1)).aux = t.aux := assignWords_aux _ _ _ hn
     rw [← haux]
@@ -136,24 +148,85 @@ theorem dataWrite_run (s : State) (bad : Bool) (dst src : List Reg4)
   cases operation (src.map s.reg) (view s).flags
   rfl
 
+theorem dataWrite_run (s : State) (bad : Bool) (dst src : List Reg4)
+    (operation : List Word32 → Flags → List Word32 × Flags) (width : Nat) :
+    MOp.run sem (dataWrite bad dst src operation width) (view s) =
+      ((dataResult s bad dst src operation width).elim .fault (fun t => .ok (view t)), []) :=
+  dataWriteWith_run s bad dst src (.data operation) operation width (fun args flags aux => by
+    cases h : operation args flags <;> simp [sem, h, preserveNZCV])
+
+private theorem boundedDataWrite_run {n : Nat} (s : State) (dst src : Reg4)
+    (operation : List Word32 → Flags → {x : Word32 // x.toNat < n} × Bool) (width : Nat) :
+    MOp.run sem (dataWriteWith false [dst] [src] (.boundedData n operation) width) (view s) =
+      ((dataResult s false [dst] [src] (boundEval operation) width).elim .fault (fun t => .ok (view t)), []) :=
+  dataWriteWith_run s false [dst] [src] (.boundedData n operation) (boundEval operation) width
+    (fun args flags aux => by cases h : operation args flags <;> simp [sem, h, preserveNZCV, boundEval])
+
 private theorem setQ_eq (s : State) (q : Bool) :
     s.setQ q = { s with flagQ := s.flagQ || q } := by
   cases q <;> simp [State.setQ]
 
+private theorem clz32_lt (x : Word32) : (BitVec.ofNat 32 (clz32 x)).toNat < 33 := by
+  suffices h : clz32 x ≤ 32 by
+    simp only [BitVec.toNat_ofNat]
+    rw [Nat.mod_eq_of_lt (by omega)]; omega
+  unfold clz32
+  suffices ∀ k, clz32.go x k ≤ 32 from this 32
+  intro k
+  induction k with
+  | zero => simp [clz32.go]
+  | succ m ih =>
+    unfold clz32.go
+    split <;> omega
+
+private theorem unsignedSat_lt (x : Int) (n : Nat) (hn : n ≤ 31) :
+    (unsignedSat x n).1.toNat < 2 ^ n := by
+  unfold unsignedSat
+  have hnot : ¬ (n > 31) := by omega
+  simp only [hnot, ↓reduceIte]
+  have hpow : 2 ^ n ≤ 2 ^ 31 := Nat.pow_le_pow_right (by decide) hn
+  have hpowPos : 1 ≤ 2 ^ n := Nat.one_le_two_pow
+  split
+  · rw [BitVec.toNat_ofInt]
+    simp only [Int.ofNat_eq_natCast]
+    rw [Int.emod_eq_of_lt (by omega) (by omega)]
+    omega
+  · split
+    · simp; omega
+    · rename_i hle hge
+      rw [BitVec.toNat_ofInt]
+      simp only [Int.ofNat_eq_natCast] at hle
+      have hx0 : (0 : Int) ≤ x := by omega
+      have h2n : ((2 ^ n : Nat) : Int) ≤ (2 ^ 32 : Int) := by
+        exact_mod_cast Nat.le_trans hpow (by decide : 2 ^ 31 ≤ 2 ^ 32)
+      have hxlt : x < ((2 ^ n : Nat) : Int) := by omega
+      rw [Int.emod_eq_of_lt hx0 (by omega)]
+      omega
+
+private theorem extend_unsigned_lt (v : Word32) (half : Bool) :
+    (if half then (v.extractLsb' 0 16).zeroExtend 32 else (v.extractLsb' 0 8).zeroExtend 32).toNat <
+      (if half then 2 ^ 16 else 2 ^ 8) := by
+  cases half
+  · simp only [Bool.false_eq_true, ↓reduceIte, BitVec.zeroExtend_eq_setWidth, BitVec.toNat_setWidth]
+    have h1 : (v.extractLsb' 0 8).toNat < 2 ^ 8 := (v.extractLsb' 0 8).isLt
+    rw [Nat.mod_eq_of_lt (by omega)]; exact h1
+  · simp only [↓reduceIte, BitVec.zeroExtend_eq_setWidth, BitVec.toNat_setWidth]
+    have h1 : (v.extractLsb' 0 16).toNat < 2 ^ 16 := (v.extractLsb' 0 16).isLt
+    rw [Nat.mod_eq_of_lt (by omega)]; exact h1
+
 def countLeadingZeros (rd rm : Reg4) : List Op :=
-  dataWrite false [rd] [rm] (fun args flags =>
-    match args with
-    | [x] => ([BitVec.ofNat 32 (clz32 x)], flags)
-    | _ => ([], flags)) 4
+  dataWriteWith false [rd] [rm] (.boundedData 33 (fun args flags =>
+    let x := args.headD 0
+    (⟨BitVec.ofNat 32 (clz32 x), clz32_lt x⟩, flags.q))) 4
 
 theorem countLeadingZeros_run (prof : Profile) (rd rm : Reg4) (s : State) :
     MOp.run sem (countLeadingZeros rd rm) (view s) =
       ((exec prof (.clz rd rm) s).elim .fault (fun t => .ok (view t)), []) := by
   unfold countLeadingZeros
-  rw [dataWrite_run]
+  rw [boundedDataWrite_run]
   by_cases hr : rd = Reg4.pc <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, boundEval, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs]
 
 def reverse (kind : RevKind) (rd rm : Reg4) (width : Nat) : List Op :=
@@ -172,37 +245,61 @@ theorem reverse_run (prof : Profile) (kind : RevKind) (rd rm : Reg4) (width : Na
   simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs]
 
+private def extendBound (signed half : Bool) : Nat :=
+  if signed then 2 ^ 32 else if half then 2 ^ 16 else 2 ^ 8
+
+private theorem extendBound_sound (x : Word32) (signed half : Bool) (rot : Nat) (carry : Bool) :
+    (extendWord x signed half rot carry).toNat < extendBound signed half := by
+  cases signed
+  · cases half
+    · simpa [extendWord, extendBound, BitVec.zeroExtend_eq_setWidth] using
+        extend_unsigned_lt (shiftC x .ror rot carry).1 false
+    · simpa [extendWord, extendBound, BitVec.zeroExtend_eq_setWidth] using
+        extend_unsigned_lt (shiftC x .ror rot carry).1 true
+  · exact (extendWord x true half rot carry).isLt
+
 def extendData (signed half : Bool) (rd rm : Reg4) (rot width : Nat) : List Op :=
-  dataWrite false [rd] [rm] (fun args flags =>
-    match args with
-    | [x] => ([extendWord x signed half rot flags.c], flags)
-    | _ => ([], flags)) width
+  dataWriteWith false [rd] [rm] (.boundedData (extendBound signed half) (fun args flags =>
+    let x := args.headD 0
+    (⟨extendWord x signed half rot flags.c, extendBound_sound x signed half rot flags.c⟩, flags.q))) width
 
 theorem extendData_run (prof : Profile) (signed half : Bool) (rd rm : Reg4) (rot width : Nat) (s : State) :
     MOp.run sem (extendData signed half rd rm rot width) (view s) =
       ((exec prof (.extend signed half rd rm rot width) s).elim .fault (fun t => .ok (view t)), []) := by
   unfold extendData
-  rw [dataWrite_run]
+  rw [boundedDataWrite_run]
   by_cases hr : rd = Reg4.pc <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, boundEval, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs]
 
+private def saturateBound (signed : Bool) (bits : Nat) : Nat :=
+  if !signed && decide (bits ≤ 31) then 2 ^ bits else 2 ^ 32
+
+private theorem saturateBound_sound (x : Word32) (signed : Bool) (bits : Nat)
+    (sh : ShiftType) (amt : Nat) (carry : Bool) :
+    (saturateWord x signed bits sh amt carry).1.toNat < saturateBound signed bits := by
+  cases signed
+  · by_cases hb : bits ≤ 31
+    · simpa [saturateWord, saturateBound, hb] using
+        unsignedSat_lt (shiftC x sh amt carry).1.toInt bits hb
+    · simpa [saturateBound, hb] using (saturateWord x false bits sh amt carry).1.isLt
+  · exact (saturateWord x true bits sh amt carry).1.isLt
+
 def saturating (signed : Bool) (rd rn : Reg4) (satBits : Nat) (sh : ShiftType) (amt : Nat) : List Op :=
-  dataWrite false [rd] [rn] (fun args flags =>
-    match args with
-    | [x] => let (v, sat) := saturateWord x signed satBits sh amt flags.c
-        ([v], { flags with q := flags.q || sat })
-    | _ => ([], flags)) 4
+  dataWriteWith false [rd] [rn] (.boundedData (saturateBound signed satBits) (fun args flags =>
+    let x := args.headD 0
+    let result := saturateWord x signed satBits sh amt flags.c
+    (⟨result.1, saturateBound_sound x signed satBits sh amt flags.c⟩, flags.q || result.2))) 4
 
 theorem saturating_run (prof : Profile) (signed : Bool) (rd rn : Reg4) (satBits : Nat) (sh : ShiftType) (amt : Nat) (s : State) :
     MOp.run sem (saturating signed rd rn satBits sh amt) (view s) =
       ((exec prof (.sat signed rd rn satBits sh amt) s).elim .fault (fun t => .ok (view t)), []) := by
   unfold saturating
-  rw [dataWrite_run]
+  rw [boundedDataWrite_run]
   by_cases hr : rd = Reg4.pc <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
+  simp [dataResult, boundEval, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs]
 
 def multiplyHalfAccumulate (rd rn rm ra : Reg4) (nTop mTop : Bool) : List Op :=

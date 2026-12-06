@@ -668,6 +668,9 @@ def step (f : Fn) (q : ValueFlow) : Lower.Op → Option ValueFlow
     some { q with scratch := if q.ty.it.toNat &&& 15 = 0 then 0 else 1 }
   | .opaque .advanceIT [] [] =>
     some { q with ty := { q.ty with it := Lower.Flow.advance q.ty.it } }
+  | .opaque (.boundedData bound _) [some dest] _ =>
+    if dest = Reg4.pc then none
+    else some { q with ty := writeFresh q.ty dest (max f.fresh (q.ty.maxVar + 1)) bound }
   | .opaque (.data _) dests _ =>
     (writeUnknowns f q.ty dests).map fun ty => { q with ty }
   | _ => none
@@ -700,6 +703,7 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
   | .it firstCond mask =>
     Lower.checkTaken (.it firstCond mask) (f.pcOf k) S.it fun q =>
       q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { S with it := q.it }
+  | .clz .. | .extend .. | .sat ..
   | .movReg .. | .movt .. | .shiftReg .. | .adcReg .. | .sbcReg ..
   | .movImm .. | .mvnImm .. | .mvnReg .. | .adr ..
   | .tstImm .. | .tstReg .. | .logImm .. | .logReg .. | .shiftImm ..
@@ -711,19 +715,6 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
   | .umull .. | .smull .. | .umlal .. | .smlal ..
   | .smlaxy .. | .smulxy .. | .smuad .. | .smlad .. | .qaddsub .. | .padd16 .. =>
     f.checkLinear k S i
-  | .extend signed half rd _ _ _ =>
-    if rd == Reg4.pc then false
-    else
-      let bound := if signed then 2 ^ 32 else if half then 2 ^ 16 else 2 ^ 8
-      goNext (writeFresh S rd x0 bound)
-  | .sat signed rd _ satBits _ _ =>
-    if rd == Reg4.pc then false
-    else
-      let bound := if !signed && satBits ≤ 31 then 2 ^ satBits else 2 ^ 32
-      goNext (writeFresh S rd x0 bound)
-  | .clz rd _ =>
-    if rd == Reg4.pc then false
-    else goNext (writeFresh S rd x0 33)
   | .ldrd rt rt2 rn mode =>
     if rt == Reg4.pc || rt2 == Reg4.pc || rt == rt2 then false
     else
