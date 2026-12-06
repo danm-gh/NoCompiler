@@ -19,7 +19,7 @@ and interpret `Constr` under an existential valuation shared across the point.
 Their entry bindings and protected parameters relate this valuation to the
 original entry state. RV64 already packages a per-point theorem in
 `Rel/Point.lean`. AArch64's type-guided adapter establishes the corresponding
-leaf result from `point_step` in `A64/Rel/TypedInv.lean`. Thumb's
+leaf result from `point_step` in `A64/Sound/Point.lean`. Thumb's
 `point_sound` proves a ranked `Reach` result. That result alone gives no
 invariant for intermediate states of arbitrary finite prefixes.
 
@@ -254,12 +254,11 @@ from the actual return. `PointFrame.resumeAt` applies the checked caller
 edge to recover its point type. `reach_linked_points` then gives the active point on concrete
 machine prefixes, including prefixes ending before a call returns.
 
-The component still supplies the one-step dispatch certificate. It must
-resolve each call to a body checked against the same code, carry the
-continuation and permission evidence across every nested step, and match
-actual returns to the top frame. The existing program check proves
-entry/exit summaries. `points_of_linked_dispatch` discharges Gen's point premise from the dispatch
-certificate and an owner lookup that agrees with each reached active frame.
-Its first linked view omits entry-register bindings at all points. Deriving
-dispatch and owner agreement from the linked function table is the remaining
-checker proof obligation.
+The proof resolves each call to a body checked against the same code,
+retains continuation and permission evidence across nested steps, and
+matches actual returns to the top frame. `Prog.closed_frameTable_sound`
+retains each checked body with its library domain. `checkedStackStep` uses
+those links to push and pop and composes the exit evidence on tail
+replacement. `points_of_closed_program` combines these proofs with
+code-extent coverage and disjointness to discharge Gen's point premise.
+The linked view currently omits entry-register bindings at all points.
