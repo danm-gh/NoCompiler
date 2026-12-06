@@ -486,10 +486,10 @@ Measure: `c1-loops-{ivsr,licm,gauss}` × 2 ISAs (6 pairs).
 
 | pair | full-1 | now |
 |---|---|---|
-| rv64 ivsr | rejected-nocert | **proved** 3.7 s |
+| rv64 ivsr | rejected-nocert | **proved** 3.7 s (Lean proposer too, 5.7 s) |
 | rv64 licm | rejected-nocert | **proved** 3.0 s |
 | rv64 gauss | rejected-nocert | rejected (no alignment) |
-| a64 ivsr | rejected-differ | rejected (Lean proposer: degree-2 not ported, §8.7) |
+| a64 ivsr | rejected-differ | **proved** (Lean `prodFact` on the right variable) |
 | a64 licm | theorem-native | proved |
 
 ### 8.5 Non-linear arithmetic on the kernel route (built: `Rel/Arith.lean`)
@@ -612,9 +612,13 @@ failure, and a difference in certificates is reported.
 ### 8.8 Order
 
 1. 8.5: the kernel route for non-linear arithmetic (built; requant acceptance pending).
-2. 8.2 (ratios from samples, exit alignment). ConvPerChannel needs more than 2:1 (8.6).
-3. 8.4 (degree-2 candidates, distributing `norm`).
-4. 8.3 (phase cuts, range memory relations).
+2. 8.2 (ratios from samples, exit alignment): built (rel/loop-infer). ConvPerChannel needs more
+   than 2:1 (8.6), and its RVC sides wait for RV64Mixed in the relational step.
+3. 8.4 (degree-2 candidates, distributing `norm`): built (rel/loop-infer), both proposers; `gauss`
+   open (`ite` closed form).
+4. 8.3 (phase cuts, range memory relations): blocked on a checker extension (fold term or
+   self-composed product, G's decision). `loopspill` needed no phase cut and is proved on both
+   ISAs.
 
 Each step reports the F3 class counts before and after (native and kernel), `subset-small`
 unchanged, and the labelled negatives rejected.
