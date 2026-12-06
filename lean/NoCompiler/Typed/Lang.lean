@@ -1,4 +1,5 @@
 import NoCompiler.ISA.RV64.Spec
+import NoCompiler.Typed.ExitPolicy
 
 /-
 The type language of typed RISC-V assembly, v0.
@@ -156,6 +157,9 @@ structure Sig where
   stack : Nat := 0
   /-- `partial`: termination is not promised; the meaning is `MeetsP`. -/
   isPartial : Bool := false
+  /-- `exits`: a run may end the process (`exit`) instead of returning (`ExitPolicy.mayExit`).
+      Default: every run that stops has returned. -/
+  exits : ExitPolicy := .returns
   deriving DecidableEq, Repr
 
 /-- A callee that never returns: no exit state meets `false`, so a run that calls it

@@ -127,7 +127,7 @@ pub fn lean_sig(s: &Sig) -> String {
             .join(", ")
     };
     format!(
-        "{{ params := [{}], inRegs := {}, borrow := [{}], take := [{}], pre := {}, outVars := [{}], outRegs := {}, give := [{}], post := {}, stack := {}{} }}",
+        "{{ params := [{}], inRegs := {}, borrow := [{}], take := [{}], pre := {}, outVars := [{}], outRegs := {}, give := [{}], post := {}, stack := {}{}{} }}",
         vars(&s.params),
         lean_regs(&s.ins),
         borrow.join(", "),
@@ -139,7 +139,8 @@ pub fn lean_sig(s: &Sig) -> String {
         lean_formula(&conj(&s.post)),
         s.stack,
         // Printed only when set, so total signatures read as before
-        if s.partial { ", isPartial := true" } else { "" }
+        if s.partial { ", isPartial := true" } else { "" },
+        if s.exits { ", exits := .mayExit" } else { "" }
     )
 }
 

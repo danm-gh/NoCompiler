@@ -4,8 +4,8 @@ import NoCompiler.Typed.ExitPolicy
 /-!
 # How a typed AArch64 run ends, under an explicit exit policy
 
-The names of `NoCompiler/ISA/RV64/Typed/Exit.lean` on AArch64. `A64.Spec.Done` (`∨ Exited`) is
-`Ends .mayExit`: `MeetsTotal.ends`, `MeetsPartial.ends`. The meanings keep the memory frame,
+The names of `NoCompiler/ISA/RV64/Typed/Exit.lean` on AArch64. `A64.Spec.Done` (`∨ mayExit ∧ Exited`)
+is `Ends σ.exits`: `MeetsTotal.returnsOrExits`; every signature gives `.mayExit` (`MeetsTotal.ends`). The meanings keep the memory frame,
 as `MeetsTotal`/`MeetsPartial` do.
 -/
 namespace NoCompiler.ISA.AArch64.Typed
@@ -49,9 +49,9 @@ theorem Ends.mono {p q : ExitPolicy} (hpq : p ≤ q) {a s s'} (h : Ends T σ p a
     Ends T σ q a s s' :=
   h.imp_right fun ⟨hp, hx⟩ => ⟨hpq hp, hx⟩
 
-/-- `A64.Spec.Done` is `Ends .mayExit`. -/
-theorem done_iff_ends {a s s'} : (A64.Sig.spec σ T).Done a s s' ↔ Ends T σ .mayExit a s s' := by
-  simp only [A64.Spec.Done, Ends, Returned, Exited, ExitPolicy.allows_mayExit, true_and]
+/-- `A64.Spec.Done` is `Ends σ.exits`: the signature's own policy. -/
+theorem done_iff_ends {a s s'} : (A64.Sig.spec σ T).Done a s s' ↔ Ends T σ σ.exits a s s' := by
+  simp only [A64.Spec.Done, Ends, Returned, Exited, A64.Sig.spec]
 
 theorem MeetsTotalWith.mono {p q : ExitPolicy} (hpq : p ≤ q)
     (h : MeetsTotalWith c D entry T σ p) : MeetsTotalWith c D entry T σ q :=
@@ -63,18 +63,32 @@ theorem MeetsPartialWith.mono {p q : ExitPolicy} (hpq : p ≤ q)
   fun a s he hp hm hc n =>
     Core.ReachP.mono (fun _ hq => ⟨hq.1, Ends.mono hpq hq.2.1, hq.2.2⟩) (h a s he hp hm hc n)
 
-/-- What the checker proves, with the exit policy explicit: return, or end the process. -/
-theorem MeetsTotal.ends (h : MeetsTotal c D entry T σ) : MeetsTotalWith c D entry T σ .mayExit :=
+/-- What the checker proves, with the exit policy explicit: the signature's own (`σ.exits`). -/
+theorem MeetsTotal.returnsOrExits (h : MeetsTotal c D entry T σ) :
+    MeetsTotalWith c D entry T σ σ.exits :=
   fun a s he hp hm hc =>
     Core.Exec.mono (fun _ hq => ⟨done_iff_ends.mp hq.1, hq.2⟩) (h a s he hp hm hc)
 
-theorem MeetsPartial.ends (h : MeetsPartial c D entry T σ) :
-    MeetsPartialWith c D entry T σ .mayExit :=
+/-- The statement shared by every signature: return, or end the process. -/
+theorem MeetsTotal.ends (h : MeetsTotal c D entry T σ) : MeetsTotalWith c D entry T σ .mayExit :=
+  (MeetsTotal.returnsOrExits h).mono (ExitPolicy.le_mayExit _)
+
+/-- A signature without `exits`: every run returns. -/
+theorem MeetsTotal.returns (h : MeetsTotal c D entry T σ) (hr : σ.exits = .returns) :
+    MeetsTotalWith c D entry T σ .returns :=
+  hr ▸ MeetsTotal.returnsOrExits h
+
+theorem MeetsPartial.returnsOrExits (h : MeetsPartial c D entry T σ) :
+    MeetsPartialWith c D entry T σ σ.exits :=
   fun a s he hp hm hc n =>
     Core.ReachP.mono (fun _ hq => ⟨hq.1, done_iff_ends.mp hq.2.1, hq.2.2⟩) (h a s he hp hm hc n)
 
-/-- Conversely, `Ends .mayExit` is `MeetsTotal`. -/
-theorem MeetsTotalWith.meetsTotal (h : MeetsTotalWith c D entry T σ .mayExit) :
+theorem MeetsPartial.ends (h : MeetsPartial c D entry T σ) :
+    MeetsPartialWith c D entry T σ .mayExit :=
+  (MeetsPartial.returnsOrExits h).mono (ExitPolicy.le_mayExit _)
+
+/-- Conversely, `Ends σ.exits` is `MeetsTotal`. -/
+theorem MeetsTotalWith.meetsTotal (h : MeetsTotalWith c D entry T σ σ.exits) :
     MeetsTotal c D entry T σ :=
   fun a s he hp hm hc =>
     Core.Exec.mono (fun _ hq => ⟨done_iff_ends.mpr hq.1, hq.2⟩) (h a s he hp hm hc)

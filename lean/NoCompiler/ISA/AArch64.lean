@@ -107,10 +107,10 @@ import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Svc
 import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Val
 import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Values
 import NoCompiler.ISA.AArch64.Typed.Sem
+import NoCompiler.ISA.AArch64.Typed.Api
 
 /-!
 `NoCompiler.ISA.AArch64`: AArch64: the machine over the vendored Arm64 semantics, extensions, lowering, the typed
 checker with its soundness, and the relational checker.
 Entry module: imports every `NoCompiler/ISA/AArch64/` module.
 -/
-import NoCompiler.ISA.AArch64.Typed.Api

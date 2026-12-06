@@ -43,7 +43,7 @@ theorem Fn.callAt_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → 
       ∀ j < f.callSpan p.2, ¬ Dg.mem (f.pcOf j))
     {a : Val × TokFp} (hP : P = (f.sig.spec T).perm a s0) (hι0p : ∀ x ∈ f.sig.params, ι0 x = a.1 x)
     (hUF : f.UnitFrame T a s0 Ft)
-    (hexit : ∀ s', s'.exit ≠ none → rn.later s')
+    (hexit : f.sig.exits = .mayExit → ∀ s', s'.exit ≠ none → rn.later s')
     (cont : ∀ (F1 : TokFp) S1 s' ι1, s'.pc = f.pcOf (k + 1) → Inv f T P s0 ι0 S1 s' ι1 F1 →
       f.UnitFrame T a s0 F1 → (∀ y : Nat, y < f.fresh → ι1 y = ι y) → f.edge (some k) S1 (k + 1) = true →
       rn.later s') :
@@ -96,7 +96,7 @@ theorem Fn.callAt_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → 
     have := hI.spAl; have := hspn.2.2; have := hspn.2.1; have := hI.stackLe
     omega
   · intro s2 hdone hfr
-    rcases hdone with ⟨hlive, hpc2, hpres, hpost⟩ | ⟨hex, -⟩
+    rcases hdone with ⟨hlive, hpc2, hpres, hpost⟩ | ⟨hex, hgx⟩
     · cases hn : g.noReturn with
       | true =>
         -- No exit state meets `false`.
@@ -112,7 +112,7 @@ theorem Fn.callAt_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → 
         hlive hpost hfr
       refine cont F1 _ _ ι' ?_ hI' hUF1 g1 hedge
       rw [hpc2]; exact hra
-    · exact hexit s2 hex
+    · exact hexit (hst.exits_of hgm hgx) s2 hex
 
 theorem Fn.call_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → Prop} (rn : Runner c P D Q)
     {S : STy} {s : State} {ι : Val} {Ft : TokFp} {k : Nat} {off : BitVec 21}
@@ -123,7 +123,7 @@ theorem Fn.call_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → Pr
       ∀ j < f.callSpan p.2, ¬ Dg.mem (f.pcOf j))
     {a : Val × TokFp} (hP : P = (f.sig.spec T).perm a s0) (hι0p : ∀ x ∈ f.sig.params, ι0 x = a.1 x)
     (hUF : f.UnitFrame T a s0 Ft)
-    (hexit : ∀ s', s'.exit ≠ none → rn.later s')
+    (hexit : f.sig.exits = .mayExit → ∀ s', s'.exit ≠ none → rn.later s')
     (cont : ∀ (F1 : TokFp) S1 s' ι1, s'.pc = f.pcOf (k + 1) → Inv f T P s0 ι0 S1 s' ι1 F1 →
       f.UnitFrame T a s0 F1 → (∀ y : Nat, y < f.fresh → ι1 y = ι y) → f.edge (some k) S1 (k + 1) = true →
       rn.later s') :
@@ -216,7 +216,7 @@ theorem Fn.callReg_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State →
       ∀ j < f.callSpan p.2, ¬ Dg.mem (f.pcOf j))
     {a : Val × TokFp} (hP : P = (f.sig.spec T).perm a s0) (hι0p : ∀ x ∈ f.sig.params, ι0 x = a.1 x)
     (hUF : f.UnitFrame T a s0 Ft)
-    (hexit : ∀ s', s'.exit ≠ none → rn.later s')
+    (hexit : f.sig.exits = .mayExit → ∀ s', s'.exit ≠ none → rn.later s')
     (cont : ∀ (F1 : TokFp) S1 s' ι1, s'.pc = f.pcOf (k + 1) → Inv f T P s0 ι0 S1 s' ι1 F1 →
       f.UnitFrame T a s0 F1 → (∀ y : Nat, y < f.fresh → ι1 y = ι y) → f.edge (some k) S1 (k + 1) = true →
       rn.later s') :

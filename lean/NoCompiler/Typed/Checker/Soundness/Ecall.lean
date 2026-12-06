@@ -126,7 +126,7 @@ theorem Fn.ecall_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → P
     {S : STy} {s : State} {ι : Val} {Ft : TokFp} {k : Nat}
     (hI : Inv f T P s0 ι0 S s ι Ft) (hd : D.mem s.pc) (hpc : s.pc = f.pcOf k)
     (hi : c.instr s.pc = some .ecall) (hk : f.ecallOk k S = true)
-    (hexit : ∀ s', s'.exit ≠ none → rn.later s')
+    (hexit : f.sig.exits = .mayExit → ∀ s', s'.exit ≠ none → rn.later s')
     (cont : ∀ S1 s' ι1, s'.pc = f.pcOf (k + 1) → Inv f T P s0 ι0 S1 s' ι1 Ft →
       (∀ y : Nat, y < f.fresh → ι1 y = ι y) → f.edge (some k) S1 (k + 1) = true →
       rn.later s') :
@@ -149,7 +149,9 @@ theorem Fn.ecall_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → P
     rw [this] at hh; exact eq_ofInt_of_hasInt hh
   generalize hw : BitVec.ofInt 64 e.const = w at hk h7
   by_cases hx : w = sysExit ∨ w = sysExitGroup
-  · -- exit: every outcome ends the run
+  · -- exit: every outcome ends the run; the signature allows it
+    rw [if_pos hx] at hk
+    have hmay : f.sig.exits = .mayExit := by simpa using hk
     have hnw : w ≠ sysWrite ∧ w ≠ sysRead := by
       rcases hx with h | h <;> rw [h]
       · exact sysExit_ne
@@ -161,7 +163,7 @@ theorem Fn.ecall_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → P
     | writeErr _ h => exact absurd (h7 ▸ h) hnw.1
     | readOk _ h => exact absurd (h7 ▸ h) hnw.2
     | readErr _ h => exact absurd (h7 ▸ h) hnw.2
-    | exit _ => exact rn.later_next _ (hexit _ (by simp [State.emit, State.halt]))
+    | exit _ => exact rn.later_next _ (hexit hmay _ (by simp [State.emit, State.halt]))
   rw [if_neg hx] at hk
   by_cases hrw : w = sysWrite ∨ w = sysRead
   case neg => rw [if_neg hrw] at hk; cases hk

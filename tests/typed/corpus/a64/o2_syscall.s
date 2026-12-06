@@ -34,6 +34,7 @@
 #: fn _Exit [c]
 #:   in     x0: int(c)
 #:   stack  0
+#:   exits
 	.text
 	.globl	sys_write
 	.p2align	2

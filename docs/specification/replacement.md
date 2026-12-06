@@ -85,7 +85,9 @@ The RV64 process instance (`Rel/ReplaceMixed`, `Rel/ReplaceMixedDead`):
 - `step_congrM`: one step from equal fetches preserves equality outside `Z`.
 - `refineM` / `prefixM` (all registers observed), `refineMR` / `prefixMR` (memory-reading
   candidates), `refineVE` (registers outside `V` may differ while dead, checked by the dead map
-  `deadOk`).
+  `deadOk`), `refineWS` (`Replacement/Mixed/DeadStackScan`: in addition, the region's stack zone,
+  `N` bytes below the entry `sp`, may differ until the original overwrites it, checked by the
+  stack map `stackOk`).
 - Several regions of one program: `refineMM` / `prefixMM` (`Rel/ReplaceMixedMulti`,
   [multi-region.md](../implementation/multi-region.md)).
 - `prefix*` variants drop termination: every running prefix of the candidate is matched.
@@ -113,7 +115,7 @@ appear in the public theorem.
 | input-precondition | `PreHyp` (H-pre, only for signatures that are not free) | the region's precondition holds at each reached entry |
 | deployment | `Linux.Coupled`, equal `auxiliary` | both processes are launched from the same input with coupled layout choices |
 | environment | `EnvRegs E linuxFoot linuxRegs` (or `EnvLocal`) | the kernel's answer to a system call depends only on its registers, the trace and the memory it reads |
-| original-program-obligation | H-safe `FaultFreeS`, H-term `TermS`, H-miss-rest `MissRestM`, H-dyn `DynHyp`, `CallHyp`, `CallSpHyp`, `SysMissHyp`, H-sysdead `SysDeadHyp`, H-sp `SpHypM` | properties of the original program's own run |
+| original-program-obligation | H-safe `FaultFreeS`, H-term `TermS`, H-miss-rest `MissRestM`, H-dyn `DynHyp`, `CallHyp`, `CallSpHyp`, `SysMissHyp`, H-sysdead `SysDeadHyp`, H-sp `SpHypM`; with a stack zone, H-retsp `RetSpHyp` and H-deadstack (`SysStackHyp`, `DeadStackReadHyp`, `DeadStackJumpHyp`) | properties of the original program's own run |
 | candidate-obligation | `RdHyp` (H-rdz, memory-reading candidates) | the bytes the candidate may read miss `Z` |
 
 The original-program obligations, in words:
@@ -124,6 +126,12 @@ The original-program obligations, in words:
 - H-sp: the stack stays above the region's code. H-miss-rest: other loads never read the
   region's code as data. `SysMissHyp`: no system call reads the region's bytes.
   `SysDeadHyp`: no system call reads a register the dead map lets differ.
+- With a stack zone (`nocompiler-rel l4 … --stack-zone N`): H-retsp: the region returns to a
+  return site with `sp` restored. H-deadstack: no system call reads a byte of the zone the stack
+  map still lets differ (`SysStackHyp`); at the pcs the map lists as exceptions, a read not
+  through `sp` misses those bytes (`DeadStackReadHyp`, `Elf.stackXr`) and a `ret` or an
+  `auipc ra; jalr ra` call lands where the map's window covers them (`DeadStackJumpHyp`,
+  `Elf.stackXj`). Without exceptions the last two are discharged.
 
 For a typed original, H-safe and H-term follow from its typed certificate
 (`Rel/ReplaceSafe`); for an untyped original (e.g. one linked against glibc) they remain
@@ -177,6 +185,9 @@ Limits:
   is not covered.
 - F/D arithmetic, `fcsr` accesses and `fence` run as one deterministic but unspecified step
   (`unmodeledStep`), the same on both sides.
+- A stack zone (`--stack-zone`) is followed only while `sp` moves by `addi sp, sp, imm`; an
+  instruction writing `sp` otherwise, an unmodelled instruction, or a dynamic jump other than a
+  `ret` or an `auipc ra` call met with zone bytes still different makes the generator give up.
 
 **Person Detection** (`RelTests/PersonL4Full.person_l4_full`, requant candidate B2) is a
 whole-program refinement proved under explicit assumptions: the original-program obligations and

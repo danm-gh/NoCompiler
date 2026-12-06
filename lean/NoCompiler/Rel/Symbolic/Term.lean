@@ -1,4 +1,4 @@
-import NoCompiler.Rel.Spec
+import NoCompiler.Rel.Spec.Equiv
 
 /-
 Symbolic values for the relational checker: one term language for words, conditions and

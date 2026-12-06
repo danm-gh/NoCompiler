@@ -7,6 +7,7 @@
 #: fn _Exit [c]
 #:   in     a0: int(c)
 #:   stack  0
+#:   exits
 	.section .text._Exit,"ax",@progbits
 	.globl _Exit
 	.p2align 2

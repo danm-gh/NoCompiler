@@ -260,6 +260,15 @@ pub(crate) fn check_partial_call(
             format!("{description}: a function that is not 'partial' cannot call a 'partial' one"),
         ));
     }
+    if callee.exits && !caller.exits {
+        return Err(CheckError::new(
+            Rule::CallExits,
+            line,
+            format!(
+                "{description}: the callee may end the process ('exits'), so this function's signature needs 'exits'"
+            ),
+        ));
+    }
     Ok(())
 }
 
