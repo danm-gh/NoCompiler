@@ -633,7 +633,7 @@ Not required for the first L3, since person terminates.
 | Hypothesis | Category |
 |---|---|
 | entry relation, input, layout choice and its legality, region preconditions | public input |
-| properties of an untyped original: H-safe (`FaultFreeS`), H-term (`TermS`), H-cfi, H-miss, H-sys | input contract (asserted by the user; a typed original derives H-safe and H-term instead, §14) |
+| properties of an untyped original: H-safe (`FaultFreeS`), H-term (`TermS`), H-cfi, H-miss (H-miss-rest: the original never reads the replaced code as data), H-sys | input contract (asserted by the user; a typed original derives H-safe and H-term instead, §14) |
 | H-dyn (`DynHyp`, §15): the original never enters the replaced region partway, after an indirect jump or a system call | input contract (user decision 2026-12-06; deriving it from the typed check for a typed original is future work, as option (b) for H-safe) |
 | H-call (`CallHyp`, §16): a dynamic jump into the region comes from a listed call site; H-callsp (`CallSpHyp`): `sp` 16-aligned there; H-sysmiss (`SysMissHyp`): no reached system call reads the replaced bytes | input contract (user decision 2026-12-06); H-call is supported by the address-taken scan (§16) |
 | `∀ E`, environment model, equal-layout coupling, environment locality (`EnvLocal`, §16) | explicit environment assumption |
@@ -739,11 +739,15 @@ Test `RelTests/PersonL4` covers person `MultiplyByQuantizedMultiplier`, **candid
 - `person_l4` loads `examples/deploy/person-orig.elf` and its B2 patch.
 - It proves `TotalRefine` between the two processes, conditional on H-safe, H-term, H-cfi,
   H-entry, H-miss and H-sys. `person_prefix` drops H-term.
-- **Status: vacuous for now.** Person's real run executes 196 distinct instruction words that
-  RV64Mixed does not decode (coord 17:40), such as compressed `c.lui`/`c.lw`/`c.sw`/`c.addiw`,
-  `fence`, the A extension, F/D arithmetic and fcsr. In the model the original therefore gets
-  stuck early, during glibc start, and H-safe is false.
-  - The theorems become meaningful once C extends RV64Mixed.
+- **Status: the decode gap is closed** (C's `rv64mixed/decode-ext`, merged into this stack). Person's
+  real run executed 196 distinct instruction words that RV64Mixed did not decode (coord 17:40),
+  such as compressed `c.lui`/`c.lw`/`c.sw`/`c.addiw`, `fence`, the A extension, F/D arithmetic and
+  fcsr. All of them now decode:
+  - LR/SC/AMO are modelled.
+  - F/D arithmetic, fcsr accesses and `fence` run as one deterministic but unspecified step
+    (`unmodeledStep`). Both sides take the same step, so the theorems hold for every such step.
+  - H-safe for person's run in the model is no longer refuted by a missing decode. It is still a
+    hypothesis (input contract), not checked.
   - The syscall gap is closed by `stepM`.
 - `elfL`'s header fields were written from `readelf`; `RelTests.PersonParsed.elfL_parsed` checks in
   the kernel that the header-only parser (#154) reads exactly them from the file
@@ -827,8 +831,7 @@ H-safe and H-term are.
 
 Person keeps (a) for now. Its glibc is not typed, and person also executes instructions the
 mixed model does not decode yet (coord 17:40: compressed c.lui/c.lw/c.sw/c.addiw/c.addw/c.subw,
-fence, the A extension, F/D arithmetic, fcsr). Until C extends RV64Mixed, H-safe is false for
-person's real run, and so is H-total.
+fence, the A extension, F/D arithmetic, fcsr). C's `rv64mixed/decode-ext` closes that gap (§13).
 
 ## 15. Discharging H-cfi and H-miss by scans (Rel/ReplaceMixedCfi, Rel/ReplaceMixedMiss)
 
@@ -875,7 +878,9 @@ Person, `RelTests/PersonCfi`:
 **H-miss.** `missHypM_of_sp` splits it by the load's base register:
 - **H-sp** (`SpHypM`): at reached states outside the region, `sp ≥ zhi + 2048` and
   `sp + 2055 < 2^64`. The stack stays above the code, so every `sp`-based load misses the zone.
-- **H-miss-rest** (`MissRestM`): loads with another base miss the zone.
+- **H-miss-rest** (`MissRestM`): loads with another base miss the zone. **Input contract**
+  (user decision, 2026-12-06): the original program never reads the replaced function's code as
+  data. No discharge is planned for auipc-based loads.
 
 Only loads read memory (`evs_rd`). In person, sp-based loads are 8,560 of the 23,888 static loads.
 ## 16. H-entry and H-sys from checks (Rel/ReplaceMixedEntry, Rel/ReplaceMixedSys)
@@ -949,6 +954,58 @@ call sites, `freePre`, initial pc outside the region, the strict whole-image sca
 input contract H-sysmiss, environment locality). `RelTests/PersonL4Full.person_l4_full`
 is person L4 under input contracts and environment assumptions only (statement audit).
 `RelTests/PersonAddr` is the address-taken scan for person (`addr_scan`, `data_free`).
+
+## 17. person L4 with everything wired (RelTests/PersonL4Full)
+
+`person_l4_full` (total refinement) and `person_prefix_full` (prefixes, no H-term) are about person
+requant, **candidate B2**, on the parsed ELF (`PersonParsed.elfL_parsed`). They combine:
+- H-cfi: the strict image scan (`PersonCfi.scan_strict`) plus H-dyn;
+- H-entry: J's checks (`PersonHyps.person_entry`) plus H-call and H-callsp;
+- H-miss: `missHypM_of_sp` from H-sp plus H-miss-rest;
+- H-sys: `PersonHyps.person_sys` from `EnvLocal` plus H-sysmiss.
+
+The remaining hypotheses, by category (§10):
+
+| Hypothesis | Category |
+|---|---|
+| H-safe (`FaultFreeS`): the original never faults | input contract |
+| H-term (`TermS`): the original terminates (not in `person_prefix_full`) | input contract |
+| H-dyn (`DynHyp`): the original never enters requant partway, after a `jalr` or an `ecall` | input contract |
+| H-call (`CallHyp`): the original enters requant dynamically only from its 18 call sites | input contract |
+| H-callsp (`CallSpHyp`): `sp` is 16-aligned at those call sites | input contract |
+| H-sp (`SpHypM`): the original's stack stays above requant's code | input contract |
+| H-miss-rest (`MissRestM`): the original never reads requant's code as data | input contract |
+| H-sysmiss (`SysMissHyp`): no system call of the original reads requant's code | input contract |
+| `EnvLocal E linuxFoot`: the environment's answer depends only on the call's footprint | explicit environment assumption |
+
+Person's static loads (23,888): 8,560 are sp-based and covered by H-sp. 1,224 are auipc-based
+(their addresses do not reach requant). The other 14,103 take pointers from memory or arguments.
+H-miss-rest is the input contract for all non-sp loads (user decision); auipc-based loads are not
+discharged separately.
+
+**Non-vacuity, checked on the real run (2026-12-06).** person-orig ran under qemu-user 7.2 with
+`-singlestep -d exec,cpu` (215,669,191 steps). The pc and registers before every step were
+streamed into a checker, which tested each hypothesis of `person_l4_full` on that run:
+- every pc lies in the text segment, and none of the 46,089,145 memory accesses is misaligned (the
+  model faults on a misaligned access): H-safe, given the decode coverage of decode-ext;
+- the run exits: H-term;
+- every entry into requant is at its entry: H-dyn;
+- `sp` is 16-aligned at the call sites: H-callsp;
+- `sp` always lies far above requant's code: H-sp;
+- no load reads requant's bytes: H-miss, for sp-based loads and the rest;
+- all 24 system calls are in `linuxFoot`, and their footprints miss requant: H-sysmiss.
+
+**H-call fails as first stated.** requant has 18 auipc+jalr call sites. `PersonHyps.callSites`
+listed 12 of them, and 214,272 entries in the run come from the other six (0x8f468, 0x8f614,
+0x8f71c, 0x8f80c, 0x8f8e8, 0x931c0). With 12 sites, H-call is false and `person_l4_full` is
+vacuous. The list goes to 18 (J). The rerun with all 18 sites is clean: every one of the
+463,108 entries into requant comes from one of the 18, and `sp` is 16-aligned at all of them.
+With 18 sites, every hypothesis of `person_l4_full` holds on the real run. The kernel address-taken
+scan (`RelTests/PersonAddr`, §16) fails on the 12-site list at 0x931c0's `auipc ra` and passes
+with the 18.
+
+This is evidence for one run under one emulator, not a proof. The F/D results of `unmodeledStep`
+are qemu's.
 
 ## 18. Generating an L4 instance (`nocompiler-rel l4`)
 

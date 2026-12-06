@@ -71,14 +71,16 @@ theorem sp_miss {sp : Word} {off : BitVec 12} {zhi : Nat} (h1 : zhi + 2048 ≤ s
 section
 variable (E : SysEnv) (imgL : Image) (P : Dom) (s0 : RV64Mixed.State)
 
-/-- **H-sp**: at a reached running state outside the region `D`, `sp` lies at least 2048 above
-    `zhi` and 2055 below the top of the address space. -/
+/-- **H-sp** (input contract): at a reached running state outside the region `D`, `sp` lies at
+    least 2048 above `zhi` and 2055 below the top of the address space. **The original program's
+    stack stays above the replaced code.** -/
 def SpHypM (D : Dom) (zhi : Nat) : Prop :=
   ∀ l, ReachedM E imgL P s0 l → inP P l → ¬ D.mem l.integer.pc →
     zhi + 2048 ≤ (l.integer.reg Reg.sp).toNat ∧ (l.integer.reg Reg.sp).toNat + 2055 < 2 ^ 64
 
-/-- **H-miss-rest**: at a reached running state outside the region `D`, a load whose base is not
-    `sp` misses `Z`. -/
+/-- **H-miss-rest** (input contract): at a reached running state outside the region `D`, a load
+    whose base is not `sp` misses `Z`. For a replacement, `Z` is the replaced code: **the original
+    program never reads the replaced function's code as data.** -/
 def MissRestM (D : Dom) (Z : Word → Prop) : Prop :=
   ∀ l, ReachedM E imgL P s0 l → inP P l → ¬ D.mem l.integer.pc → ∀ raw op,
     imgL.fetch l.integer.pc = some raw → decodeFetched raw = some op →
