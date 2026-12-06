@@ -156,7 +156,7 @@ namespace Transfer
 
 variable {w : Nat} {R X A S : Type}
 
-private def checkAux (T : Transfer w R X S) (post : S → Bool) :
+private def checkAux (T : Transfer w R X S) (post : S → Bool) (handoff : Option (S → Bool)) :
     Nat → List (MOp w R X) → S → Bool
   | _, [], q => post q
   | 0, _ :: _, _ => false
@@ -164,10 +164,14 @@ private def checkAux (T : Transfer w R X S) (post : S → Bool) :
     let branch (taken : Bool) (body : List (MOp w R X)) :=
       match T.assume q c taken with
       | none => true
-      | some q' => checkAux T post fuel (body ++ rest) q'
+      | some q' => checkAux T post handoff fuel (body ++ rest) q'
     branch true yes && branch false no
+  | fuel + 1, .sys :: rest, q =>
+    match handoff with
+    | some accept => accept q
+    | none => (T.step q .sys).any (checkAux T post none fuel rest)
   | fuel + 1, op :: rest, q =>
-    (T.step q op).any (checkAux T post fuel rest)
+    (T.step q op).any (checkAux T post handoff fuel rest)
 
 mutual
 private def opCount : MOp w R X → Nat
@@ -181,7 +185,12 @@ end
 
 /-- Check every feasible path through a lowering and the exit abstract state. -/
 def check (T : Transfer w R X S) (ops : List (MOp w R X)) (q : S) (post : S → Bool) : Bool :=
-  T.checkAux post (count ops) ops q
+  T.checkAux post none (count ops) ops q
+
+/-- Check ordinary completions against `post` and system handoffs against `handoff`. -/
+def checkWithHandoff (T : Transfer w R X S) (ops : List (MOp w R X))
+    (q : S) (post handoff : S → Bool) : Bool :=
+  T.checkAux post (some handoff) (count ops) ops q
 
 @[simp] theorem check_nil (T : Transfer w R X S) (q : S) (post : S → Bool) :
     T.check [] q post = post q := rfl
@@ -206,38 +215,56 @@ structure Sound [DecidableEq R] (T : Transfer w R X S) (I : OpSem w R X A)
 variable [DecidableEq R] {T : Transfer w R X S} {I : OpSem w R X A}
 variable {P : Perm w} {holds : S → MState w R A → Prop}
 
+/-- The checked postcondition at the concrete endpoint of the instruction. -/
+def Endpoint (holds : S → MState w R A → Prop) (post : S → Bool)
+    (handoff : Option (S → Bool)) : Out w R A → Prop
+  | .ok m => ∃ q, holds q m ∧ post q = true
+  | .trap m => ∃ q, holds q m ∧ handoff.any (· q) = true
+  | .fault => False
+
 private theorem checkAux_sound (H : Sound T I P holds) (post : S → Bool)
+    (handoff : Option (S → Bool))
     (fuel : Nat) (ops : List (MOp w R X)) (q : S) (s : MState w R A)
-    (hq : holds q s) (hc : T.checkAux post fuel ops q = true) :
-    ∃ m es q', MOp.run I ops s = (.ok m, es) ∧ holds q' m ∧ post q' = true ∧
+    (hq : holds q s) (hc : T.checkAux post handoff fuel ops q = true) :
+    ∃ out es, MOp.run I ops s = (out, es) ∧ Endpoint holds post handoff out ∧
       ∀ e ∈ es, e.allowedBy P := by
-  induction fuel generalizing ops q s with
+  induction fuel generalizing handoff ops q s with
   | zero =>
     cases ops with
-    | nil => exact ⟨s, [], q, rfl, hq, hc, by simp⟩
+    | nil => exact ⟨.ok s, [], rfl, ⟨q, hq, hc⟩, by simp⟩
     | cons op rest => simp [checkAux] at hc
   | succ fuel ih =>
     cases ops with
-    | nil => exact ⟨s, [], q, rfl, hq, hc, by simp⟩
+    | nil => exact ⟨.ok s, [], rfl, ⟨q, hq, hc⟩, by simp⟩
     | cons op rest =>
       cases op
       case ite c yes no =>
         obtain ⟨q', href, hq'⟩ := H.assume (c := c) hq
         cases hb : c.eval s
-        · have hno : T.checkAux post fuel (no ++ rest) q' = true := by
+        · have hno : T.checkAux post handoff fuel (no ++ rest) q' = true := by
             rw [hb] at href
             exact (Bool.and_eq_true_iff.mp (by simpa only [checkAux, href] using hc)).2
-          simpa [MOp.run_cons, MOp.exec1, hb, MOp.run_append] using ih (no ++ rest) q' s hq' hno
-        · have hyes : T.checkAux post fuel (yes ++ rest) q' = true := by
+          simpa [MOp.run_cons, MOp.exec1, hb, MOp.run_append] using ih handoff (no ++ rest) q' s hq' hno
+        · have hyes : T.checkAux post handoff fuel (yes ++ rest) q' = true := by
             rw [hb] at href
             exact (Bool.and_eq_true_iff.mp (by simpa only [checkAux, href] using hc)).1
-          simpa [MOp.run_cons, MOp.exec1, hb, MOp.run_append] using ih (yes ++ rest) q' s hq' hyes
+          simpa [MOp.run_cons, MOp.exec1, hb, MOp.run_append] using ih handoff (yes ++ rest) q' s hq' hyes
+      case sys =>
+        cases handoff with
+        | none =>
+          simp only [checkAux, Option.any_eq_true] at hc
+          obtain ⟨q', hstep, _⟩ := hc
+          obtain ⟨m, es, hrun, _, _⟩ := H.step hstep hq
+          simp [MOp.step] at hrun
+        | some accept =>
+          exact ⟨.trap s, [], by simp [MOp.run_cons, MOp.exec1, MOp.step, seqR],
+            ⟨q, hq, hc⟩, by simp⟩
       all_goals
         simp only [checkAux, Option.any_eq_true] at hc
         obtain ⟨result, hstep, hc⟩ := hc
         obtain ⟨m, es, hr, hm, he⟩ := H.step hstep hq
-        obtain ⟨out, tail, q', hout, hq', hpost, ht⟩ := ih rest result m hm hc
-        refine ⟨out, es ++ tail, q', ?_, hq', hpost, ?_⟩
+        obtain ⟨out, tail, hout, endpoint, ht⟩ := ih handoff rest result m hm hc
+        refine ⟨out, es ++ tail, ?_, endpoint, ?_⟩
         · simp [MOp.run_cons, MOp.exec1, hr, seqR, hout]
         · intro e he'
           exact (List.mem_append.mp he').elim (he e) (ht e)
@@ -246,8 +273,23 @@ theorem check_sound (H : Sound T I P holds) {post : S → Bool}
     {ops : List (MOp w R X)} {q : S} {s : MState w R A}
     (hq : holds q s) (hc : T.check ops q post = true) :
     ∃ m es q', MOp.run I ops s = (.ok m, es) ∧ holds q' m ∧ post q' = true ∧
+      ∀ e ∈ es, e.allowedBy P := by
+  obtain ⟨out, es, hr, he, hp⟩ := checkAux_sound H post none _ ops q s hq hc
+  cases out with
+  | fault => exact False.elim he
+  | trap m =>
+    obtain ⟨q', _, hz⟩ := he
+    cases hz
+  | ok m =>
+    obtain ⟨q', h', hpost⟩ := he
+    exact ⟨m, es, q', hr, h', hpost, hp⟩
+
+theorem checkWithHandoff_sound (H : Sound T I P holds)
+    {post handoff : S → Bool} {ops : List (MOp w R X)} {q : S} {s : MState w R A}
+    (hq : holds q s) (hc : T.checkWithHandoff ops q post handoff = true) :
+    ∃ out es, MOp.run I ops s = (out, es) ∧ Endpoint holds post (some handoff) out ∧
       ∀ e ∈ es, e.allowedBy P :=
-  checkAux_sound H post _ ops q s hq hc
+  checkAux_sound H post (some handoff) _ ops q s hq hc
 
 end Transfer
 
@@ -272,6 +314,39 @@ theorem checkInstruction_sound {w : Nat} {D : Type} (L : IsaLowering w)
   refine ⟨L.unview m, q', ?_, hex, heq ▸ hm, hpost⟩
   apply (L.lower_access_ok P hl (congrArg Prod.fst hr)).mpr
   simpa [IsaLowering.runAt, hr] using he
+
+/-- A checked handoff proves permissions at the state actually passed to the environment. -/
+theorem checkInstructionWithHandoff_sound {w : Nat} {D : Type} (L : IsaLowering w)
+    (T : Transfer w L.R L.X D) {P : Perm w}
+    {holds : D → MState w L.R L.A → Prop}
+    (H : @Sound w L.R L.X L.A D L.decR T L.I P holds)
+    {s : L.State} {i : L.Instr} {q : D} {post handoff : D → Bool}
+    (hHandoff : ∀ q m, holds q m → handoff q = true → L.handoffOk P (L.unview m))
+    (hq : holds q (L.view s))
+    (hc : L.checkTransfer i (fun ops => T.checkWithHandoff ops q post handoff) = true) :
+    L.InstrOk P i s ∧
+      ((∃ s' q', L.exec i s = some s' ∧ holds q' (L.view s') ∧ post q' = true) ∨
+       (∃ s' q', L.handoff i s = some s' ∧ holds q' (L.view s') ∧ handoff q' = true)) := by
+  letI := L.decR
+  obtain ⟨ops, hl, hc'⟩ := L.checkTransfer_sound hc
+  obtain ⟨out, es, hr, endpoint, hp⟩ := checkWithHandoff_sound H hq hc'
+  cases out with
+  | fault => exact False.elim endpoint
+  | ok m =>
+    obtain ⟨q', hm, hpost⟩ := endpoint
+    have hrun := congrArg Prod.fst hr
+    have he := L.exec_of_run_ok hl hrun
+    have hv : m = L.view (L.unview m) := Out.ok.inj (hrun.symm.trans (L.run_ok_of_exec hl he))
+    have hperm := (L.lower_access_ok P hl hrun).mpr (by simpa [IsaLowering.runAt, hr] using hp)
+    exact ⟨hperm, Or.inl ⟨L.unview m, q', he, hv ▸ hm, hpost⟩⟩
+  | trap m =>
+    obtain ⟨q', hm, hpost⟩ := endpoint
+    have hrun := congrArg Prod.fst hr
+    have he := L.handoff_of_run_trap hl hrun
+    have hv : m = L.view (L.unview m) := Out.trap.inj (hrun.symm.trans (L.run_trap_of_handoff hl he))
+    have hperm := (L.lower_access_trap P hl hrun).mpr
+      ⟨by simpa [IsaLowering.runAt, hr] using hp, hHandoff q' m hm hpost⟩
+    exact ⟨hperm, Or.inr ⟨L.unview m, q', he, hv ▸ hm, hpost⟩⟩
 
 end Transfer
 end NoCompiler.Generic
