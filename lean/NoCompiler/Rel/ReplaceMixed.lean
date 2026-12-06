@@ -253,35 +253,49 @@ theorem agm_iff {Z : Word → Prop} {s t : RV64Mixed.State} :
 
 /-! ## The machine: a Linux process on a mixed image, system calls answered by a fixed environment
 
-`RV64Mixed.ProcessStep` (C's model: a hardware step, or at an `ecall` any answer of the `Sys`
-relation) with the answer chosen by a fixed environment `E` (docs/rel/replacement.md §7), so that
-the machine is deterministic (`stepM_det`), as `ReplaceCtxRV64.stepE` on the fixed-width
-machine. -/
+A hardware step of `RV64Mixed.Step`, or at an `ecall` the answer of a fixed environment `E`
+(docs/rel/replacement.md §7), so that the machine is deterministic (`stepM_det`), as
+`ReplaceCtxRV64.stepE` on the fixed-width machine. It contains C's `RV64Mixed.ProcessStep` with
+`E`'s answers (`stepM_of_process`) and adds the system calls `Sys` does not model. -/
 
 open NoCompiler.Rel.ReplaceCtxRV64 (SysEnv stepOf)
 
-/-- The person machine: a process step of the mixed image `img`, a system call answered by `E`. -/
+/-- The person machine: a hardware step of the mixed image `img`, or at a running `ecall` the
+    answer of the environment `E`. `E` agrees with the `Sys` relation where `Sys` has an answer
+    (read, write, exit: `SysEnv.valid`); the other Linux system calls (`brk`, `mprotect`, …,
+    which `Sys` does not model) are answered by `E` without constraint. A result for every `E`
+    therefore covers the real kernel's answers too. -/
 def stepM (E : SysEnv) (img : Image) (s t : RV64Mixed.State) : Prop :=
-  RV64Mixed.ProcessStep img Perm.top s t ∧
-    (img.fetch s.integer.pc = some (.ordinary, 0x00000073) → t = {s with integer := E.next s.integer})
+  RV64Mixed.Step img Perm.top s t ∨
+    (img.fetch s.integer.pc = some (.ordinary, 0x00000073) ∧ s.integer.exit = none ∧
+      t = {s with integer := E.next s.integer})
 
 /-- The process is running. -/
 def live (s : RV64Mixed.State) : Prop := s.integer.exit = none
 
 theorem stepM_det (E : SysEnv) (img : Image) (D : RV64Mixed.State → Prop) :
     Core.Det (stepM E img) D := by
-  intro s a b _ ⟨ha, ea⟩ ⟨hb, eb⟩
-  cases ha with
-  | machine sa =>
-    cases hb with
-    | machine sb => exact sa.deterministic sb
-    | syscall f _ _ _ => exact absurd f sa.notSyscall
-  | syscall f _ _ _ => exact (ea f).trans (eb f).symm
+  intro s a b _ ha hb
+  rcases ha with sa | ⟨fa, _, ea⟩ <;> rcases hb with sb | ⟨fb, _, eb⟩
+  · exact sa.deterministic sb
+  · exact absurd fb sa.notSyscall
+  · exact absurd fa sb.notSyscall
+  · exact ea.trans eb.symm
 
 /-- A machine step is a step of `stepM`. -/
 theorem stepM_of_step {E : SysEnv} {img : Image} {s t : RV64Mixed.State}
     (st : RV64Mixed.Step img Perm.top s t) : stepM E img s t :=
-  ⟨.machine st, fun f => absurd f st.notSyscall⟩
+  .inl st
+
+/-- Every step of C's process model whose system call is answered by `E` is a step of `stepM`
+    (`stepM` only adds the system calls `Sys` does not model). -/
+theorem stepM_of_process {E : SysEnv} {img : Image} {s t : RV64Mixed.State}
+    (st : RV64Mixed.ProcessStep img Perm.top s t)
+    (he : img.fetch s.integer.pc = some (.ordinary, 0x00000073) →
+      t = {s with integer := E.next s.integer}) : stepM E img s t := by
+  cases st with
+  | machine sm => exact .inl sm
+  | syscall f hl _ _ => exact .inr ⟨f, hl, he f⟩
 
 /-! ## Fixed-width regions in the mixed image -/
 
@@ -559,13 +573,11 @@ theorem simM {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} {Z : Word → Prop} (T
       have hr : ∃ r', stepM E imgR r r' ∧ AgM Z l' r' := by
         by_cases hs : imgL.fetch l.integer.pc = some (.ordinary, 0x00000073)
         · exact hsys l r l' reach hs ag st
-        · obtain ⟨ps, _⟩ := st
-          cases ps with
-          | machine sm =>
-            obtain ⟨r', sr, ag'⟩ := step_congrM sm (hfetch _ hD)
+        · rcases st with sm | ⟨f, _, _⟩
+          · obtain ⟨r', sr, ag'⟩ := step_congrM sm (hfetch _ hD)
               (hmiss l reach hl hD) ag
             exact ⟨r', stepM_of_step sr, ag'⟩
-          | syscall f _ _ _ => exact absurd f hs
+          · exact absurd f hs
       obtain ⟨r', sr, ag'⟩ := hr
       exact ⟨r', single_right (stepM_det E imgR _) sr, reach', ag', hcfi.2 l l' reach hl hD st⟩
 
