@@ -116,6 +116,23 @@ private def storeDual (rt rt2 rn : Reg4) (mode : DualMode) : List Op :=
       .store ⟨4, 4, false⟩ addr (readReg rt),
       .store ⟨4, 1, false⟩ second (readReg rt2)] ++ writeback ++ fallthrough 4)
 
+private def loadDual (rt rt2 rn : Reg4) (mode : DualMode) : List Op :=
+  let addr := (addresses rn (fromDual mode)).1
+  let ea : VExp 32 Reg := .reg none
+  let wb := match mode with
+    | .off _ => none
+    | .pre _ => some ea
+    | .post imm => some (.bin .add ea (.lit (BitVec.ofInt 32 imm)))
+  let writeback := match wb with
+    | some value =>
+      if rn = Reg4.pc ∨ rn = rt ∨ rn = rt2 then [] else [.setReg (some rn) value]
+    | none => []
+  withIT false 4
+    ([.guard (if rt = Reg4.pc ∨ rt2 = Reg4.pc ∨ rt = rt2 then .not .tt else .tt),
+      .setReg none addr,
+      .load (some rt) ⟨4, 4, false⟩ ea,
+      .load (some rt2) ⟨4, 1, false⟩ (.bin .add ea (.lit 4#32))] ++ writeback ++ fallthrough 4)
+
 def lower : Instr → Option (List Op)
   | .nop width => some (fallthrough width)
   | .b imm width => some (branch imm width)
@@ -124,6 +141,7 @@ def lower : Instr → Option (List Op)
     if rt = Reg4.pc ∨ rt = Reg4.sp then none else some (loadLiteral size signed rt imm width)
   | .str size rt rn mode width => some (store size rt rn mode width)
   | .strd rt rt2 rn mode => some (storeDual rt rt2 rn mode)
+  | .ldrd rt rt2 rn mode => some (loadDual rt rt2 rn mode)
   | _ => none
 
 private theorem nop_run (width : Nat) (s : State) :
@@ -315,6 +333,49 @@ private theorem storeDual_ok (prof : Profile) (P : Perm32) (rt rt2 rn : Reg4) (m
   · simpa [InstrOk, access, Instr.feature, Profile.allowsFeature, Instr.isBranch, dualTrace,
       hskip, Ev.allowedBy, a] using hsplit
 
+private def dualReadTrace (rn : Reg4) (mode : DualMode) (s : State) : List (Ev 32) :=
+  if s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV then []
+  else
+    let ea := (evalDualMode s rn mode).1
+    [.rd ea 4, .rd (ea + 4#32) 4]
+
+set_option maxHeartbeats 600000 in
+private theorem loadDual_run (prof : Profile) (rt rt2 rn : Reg4) (mode : DualMode) (s : State) :
+    MOp.run sem (loadDual rt rt2 rn mode) (view s) =
+      ((exec prof (.ldrd rt rt2 rn mode) s).elim .fault (fun s' => .ok (view s')),
+       if (exec prof (.ldrd rt rt2 rn mode) s).isSome then dualReadTrace rn mode s else []) := by
+  by_cases hzero : s.itState.toNat &&& 15 = 0 <;>
+  by_cases hcond : condHolds (BitVec.ofNat 4 (s.itState.toNat >>> 4))
+    s.flagN s.flagZ s.flagC s.flagV = true <;>
+  by_cases hrt : rt = Reg4.pc <;>
+  by_cases hrt2 : rt2 = Reg4.pc <;>
+  by_cases heq : rt = rt2 <;>
+  by_cases hrn : rn = Reg4.pc <;>
+  by_cases hal : (evalDualMode s rn mode).1.toNat % 4 = 0 <;>
+  cases mode <;>
+  simp [evalDualMode, State.reg, hrn] at hal <;>
+  simp [loadDual, fromDual, addresses, withIT, fallthrough, MOp.run_cons, MOp.exec1, MOp.step,
+    VExp.eval, CExp.eval, BinOp.eval, seqR, MState.setReg, MState.setRegs, sem, view, readReg,
+    dualReadTrace, exec, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, State.currentCond,
+    State.inITBlock, State.reg, State.setPc, State.setReg, State.advanceIT, spWriteGuard,
+    Instr.width, evalDualMode, aligned32, Nat.mod_one, loadVal, read32, hzero, hcond, hrt, hrt2, heq, hrn, hal] <;>
+  try (funext r; cases r <;> simp [Option.elim])
+  all_goals
+    by_cases ha : rn = rt <;> by_cases hb : rn = rt2 <;>
+    simp_all [MOp.run_cons, MOp.exec1, MOp.step, VExp.eval, BinOp.eval, seqR, MState.setReg,
+      MState.setRegs, Option.elim] <;>
+    funext r <;> cases r <;> simp_all <;> split <;> simp_all
+
+private theorem loadDual_ok (prof : Profile) (P : Perm32) (rt rt2 rn : Reg4) (mode : DualMode)
+    (s : State) : InstrOk prof P (.ldrd rt rt2 rn mode) s ↔
+      ∀ e ∈ dualReadTrace rn mode s, e.allowedBy P := by
+  let a := (evalDualMode s rn mode).1
+  have hsplit := Ev.read_append P a 4 4
+  by_cases hskip : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true
+  · simp [InstrOk, access, Instr.feature, Profile.allowsFeature, Instr.isBranch, dualReadTrace, hskip]
+  · simpa [InstrOk, access, Instr.feature, Profile.allowsFeature, Instr.isBranch, dualReadTrace,
+      hskip, Ev.allowedBy, a] using hsplit
+
 private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
     (hl : lower i = some ops) :
     (MOp.run sem ops (view s)).1 = (exec prof i s).elim .fault (fun s' => .ok (view s')) := by
@@ -327,6 +388,7 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
     rw [loadLiteral_run prof _ _ _ _ _ _ hpc hsp]
   case str size rt rn mode width => subst ops; rw [store_run prof]
   case strd rt rt2 rn mode => subst ops; rw [storeDual_run prof]
+  case ldrd rt rt2 rn mode => subst ops; rw [loadDual_run prof]
 
 /-- Shared lowering for the opcode classes with an established exact correspondence. -/
 def isa (prof : Profile) : IsaLowering 32 where
@@ -383,6 +445,12 @@ def isa (prof : Profile) : IsaLowering 32 where
       cases hex : exec prof (.strd rt rt2 rn mode) s with
       | none => simp [hex] at hnf
       | some _ => simpa [hex] using storeDual_ok prof P rt rt2 rn mode s
+    case ldrd rt rt2 rn mode =>
+      subst ops
+      rw [loadDual_run prof] at hnf ⊢
+      cases hex : exec prof (.ldrd rt rt2 rn mode) s with
+      | none => simp [hex] at hnf
+      | some _ => simpa [hex] using loadDual_ok prof P rt rt2 rn mode s
   lower_sys := by
     intro i ops s hl
     rw [outcome prof i ops s hl]
