@@ -180,8 +180,12 @@ builds with the standard axioms only. The ignored test `l4multi::tests::caller2`
 region must be a leaf function that passes the strict CFI scan (below). For one of them,
 `tflite::micro::AlignSizeUp` (20 B at 0x87db4, candidate `examples/rel/alignsizeup_reassoc.s`):
 - `prove` accepts the pair, typed;
-- the Lean typed check `fnL.check codeL` is false for both sides, which use `remu`;
-- so `RegionOk` fails. The Rust and Lean typed checkers disagree on `remu`.
+- the Lean typed check `fnL.check codeL` was false for both sides, which use `remu`;
+- the cause: with a divisor not provably positive, the Rust checker kept the representatives'
+  facts in its hint, while Lean's `Fn.arith2Div` falls through to a fresh word without them.
+  The Rust checker now drops them too (`check.rs`, `ROp::Remu | ROp::Divu`).
+- The person instance was not rebuilt after the fix: person-specific work is stopped. Multi-region
+  work continues on the small examples (`examples/l4gen`).
 The other leaf candidates that pass the scan are trivial (two instructions) or
 `exp_on_negative_values` (868 B, fixed-point arithmetic).
 
