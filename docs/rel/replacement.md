@@ -390,6 +390,32 @@ Relational call contracts (`Core/RelCall.lean`; one call model, agreed with D in
     loops the checker cannot align, would need a call summary in the checker (an unchanged callee
     run from agreeing states, except for the return address) instead.
 
+Untyped shared code (`Rel/ReplaceUntypedRV64`; M4 (c), the shape of person: a static binary
+whose code outside the region has no typed certificate):
+- Table `CtxCertU`: `CtxCert` plus `jt`, the declared targets of the shared code's dynamic jumps
+  (`Cert.jt`). There are no declared returns. `ctxOkU` is the shared `Ctx.ctxOk` plus the
+  `ecall` rule of `codeOk`.
+- `mainOkU`: no covered pc is a region entry; each region passes `regionChecks` and `regionFitsC`
+  with stack zone `0` and has no `ecall` in its right domain; the start pc is a valid point with
+  no known `ra`. The memories agree everywhere (`Z = ∅`).
+- The left invariant is reachability from `s0` (`Reached`: `Core.Steps` of the original inside
+  its domain). What the typed `main` gave in `wholeRefine` is now a hypothesis about the
+  original's reachable states:
+  - H-total (`htot`): the original's run terminates;
+  - H-entry (`EntryHyp`): at a reached region entry, `sp` is 16-aligned and the region's
+    signature precondition holds;
+  - H-jt (`JtHyp`): a reached dynamic jump lands in its declared targets.
+- `wholeRefineUM` (any `Mach M`) and `wholeRefineUE` (fixed environment `E`): `TotalRefine`
+  from `ctxOkU`, `mainOkU`, the region tables and these hypotheses.
+- These are program properties of the original, not derived from certificates. By §10 such a
+  statement is conditional and is not a public theorem until they are discharged.
+- Test: `RelTests/ReplaceUntypedCtx` (the binaries of `ReplaceTwoCtx`, with `main` treated as
+  untyped and its `ret` a declared jump to `0x10000`). Negatives:
+  - no target declared;
+  - a target inside the region;
+  - a missing call site in `ras`;
+  - a start pc that is not a valid point.
+
 ## 6. Safety
 
 Implemented (`Rel/ReplaceSafe.lean`, generic over `IsaLowering`; P1-E 1):

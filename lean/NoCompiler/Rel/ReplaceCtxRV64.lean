@@ -640,17 +640,22 @@ theorem pre_of_leafSigZ {σ : Typed.Sig} (T : Typed.TokEnv) (s : State) (h : lea
   · intro i j hi; rw [h3] at hi; cases hi
   · intro c hc; rw [h3] at hc; cases hc
 
-/-- A region in the context with the stack zone `N`: the certificate's entry and result zones
-    `N`, the same entry on both sides, the domains inside the programs', every register agreeing
-    at the entry, the return address known, outside the region and a valid point. -/
-def regionFitsZ (C : CtxCert) (N : Nat) (fL fR : Typed.Fn) (X : Cert) (add : List Typed.Fn := [])
+/-- `regionFitsZ` without the signature's shape (the precondition comes from elsewhere). -/
+def regionFitsC (C : CtxCert) (N : Nat) (fL fR : Typed.Fn) (X : Cert) (add : List Typed.Fn := [])
     (sh : List Typed.Fn := []) : Bool :=
-  leafSigZ fL.sig && outsAll X && X.zone == N && X.entryZone == N && fR.entry == fL.entry &&
+  outsAll X && X.zone == N && X.entryZone == N && fR.entry == fL.entry &&
   0 < fL.size && C.entry fL.entry && domSubAllB (regionDL fL sh) C.domL &&
   domSubAllB (regionDR fR add) C.domR && allAgr (C.agr fL.entry) &&
   !(C.raAt fL.entry).isEmpty &&
   (C.raAt fL.entry).all fun v => !decide ((regionDL fL sh).mem v) &&
       !decide ((regionDR fR add).mem v) && decide (aligned v 4) && C.okPt v && C.noRa v
+
+/-- A region in the context with the stack zone `N`: the certificate's entry and result zones
+    `N`, the same entry on both sides, the domains inside the programs', every register agreeing
+    at the entry, the return address known, outside the region and a valid point. -/
+def regionFitsZ (C : CtxCert) (N : Nat) (fL fR : Typed.Fn) (X : Cert) (add : List Typed.Fn := [])
+    (sh : List Typed.Fn := []) : Bool :=
+  leafSigZ fL.sig && regionFitsC C N fL fR X add sh
 
 /-! ## Regions as relational call contracts
 
@@ -688,16 +693,16 @@ theorem holds_entry {D : Dom} {e v : Word} {s : State} (hpc : s.pc = e) (hx : s.
 
 variable {C : CtxCert} {rets : List Word} {cL cR : Code}
 
-/-- **A region segment with a stack zone**: a replaced function whose typed and rel checks
+/-- **A region segment** (`regionSegZ` with the region's precondition given): a replaced function whose typed and rel checks
     are accepted and which fits the table gives, from related states at its entry, the matching
     right run, after which the states are related again (agreement outside the zone `W`, which is
     the stack zone of size `N` below the region's entry `sp`), at the known return address. The
     match is `RelContract.seg` of the region's contract `regionK`. -/
-theorem regionSegZ (T : Typed.TokEnv) {N : Nat} {fL fR : Typed.Fn} {X : Cert} {W : Word → Prop}
+theorem regionSegC (T : Typed.TokEnv) {N : Nat} {fL fR : Typed.Fn} {X : Cert} {W : Word → Prop}
     {add sh : List Typed.Fn}
     (hc : regionChecks cL cR fL fR X add sh = true) (ht : TableOk X.table)
-    (hf : regionFitsZ C N fL fR X add sh = true) {l r : State}
-    (hW : ∀ x, W x ↔ (Spec.stackRegion l N).mem x) (hstk : fL.sig.stack ≤ (l.reg 2).toNat)
+    (hf : regionFitsC C N fL fR X add sh = true) {l r : State}
+    (hW : ∀ x, W x ↔ (Spec.stackRegion l N).mem x) (hpa : ∃ a : Typed.Val × Typed.TokFp, fL.sig.Pre T a.1 a.2 l)
     (hsp : aligned (l.reg 2) 16)
     (ag : MAgree ((C.toCtx rets).agr l.pc).1 ((C.toCtx rets).agr l.pc).2 W (RV64.Lower.view l)
       (RV64.Lower.view r))
@@ -713,9 +718,8 @@ theorem regionSegZ (T : Typed.TokEnv) {N : Nat} {fL fR : Typed.Fn} {X : Cert} {W
             (RV64.Lower.view r') ∧
           (l'.exit = none → C.okPt l'.pc = true ∧ C.noRa l'.pc = true) := by
   have hML := (regionChecks_sound hc ht T).1
-  simp only [regionFitsZ, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hf
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hsig, ho⟩, hz⟩, hez⟩, heR⟩, hsize⟩, _⟩, hsubL⟩, hsubR⟩, hall⟩, hne⟩, hras⟩ :=
-    hf
+  simp only [regionFitsC, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hf
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨ho, hz⟩, hez⟩, heR⟩, hsize⟩, _⟩, hsubL⟩, hsubR⟩, hall⟩, hne⟩, hras⟩ := hf
   have hmem := C.ra_of_pt kv hpc (by simpa using hne)
   generalize hv : l.reg 1 = v at hmem
   have hra := List.all_eq_true.mp hras v hmem
@@ -729,7 +733,7 @@ theorem regionSegZ (T : Typed.TokEnv) {N : Nat} {fL fR : Typed.Fn} {X : Cert} {W
   have heL : Entry (regionDL fL sh) fL.entry l :=
     ⟨hpc, hex, by rw [show Reg.ra = 1 from rfl, hral]; exact hretL,
       by rw [show Reg.ra = 1 from rfl, hral]; exact hretA, hsp⟩
-  obtain ⟨a, hpa⟩ := pre_of_leafSigZ T l hsig hstk
+  obtain ⟨a, hpa⟩ := hpa
   have hrr : r.reg 1 = v := by rw [← agall, hral]
   have hpcR : r.pc = fR.entry := by rw [heR, ← hpcr, hpc]
   have heRe : Entry (regionDR fR add) fR.entry r :=
@@ -758,6 +762,33 @@ theorem regionSegZ (T : Typed.TokEnv) {N : Nat} {fL fR : Typed.Fn} {X : Cert} {W
     rw [hpc']
     exact ⟨hretOk, hrav⟩
   · exact absurd hx hne
+
+/-- **A region segment with a stack zone**: a replaced function whose typed and rel checks
+    are accepted and which fits the table gives, from related states at its entry, the matching
+    right run, after which the states are related again (agreement outside the zone `W`, which is
+    the stack zone of size `N` below the region's entry `sp`), at the known return address. The
+    match is `RelContract.seg` of the region's contract `regionK` (`regionSegC`). -/
+theorem regionSegZ (T : Typed.TokEnv) {N : Nat} {fL fR : Typed.Fn} {X : Cert} {W : Word → Prop}
+    {add sh : List Typed.Fn}
+    (hc : regionChecks cL cR fL fR X add sh = true) (ht : TableOk X.table)
+    (hf : regionFitsZ C N fL fR X add sh = true) {l r : State}
+    (hW : ∀ x, W x ↔ (Spec.stackRegion l N).mem x) (hstk : fL.sig.stack ≤ (l.reg 2).toNat)
+    (hsp : aligned (l.reg 2) 16)
+    (ag : MAgree ((C.toCtx rets).agr l.pc).1 ((C.toCtx rets).agr l.pc).2 W (RV64.Lower.view l)
+      (RV64.Lower.view r))
+    (kv : KHolds ((C.toCtx rets).kv l.pc) (RV64.Lower.view l) ∧
+      Replace.KIn ((C.toCtx rets).kvIn l.pc) (RV64.Lower.view l))
+    (hpc : l.pc = fL.entry) (hin : inDom C.domL l) :
+    inDom (regionDL fL sh) l ∧
+      (∀ u, inDom (regionDL fL sh) u → inDom C.domL u) ∧
+      (∀ u, inDom (regionDR fR add) u → inDom C.domR u) ∧
+      ∀ l', Core.Run (stepOf cL) (inDom (regionDL fL sh)) l l' →
+        ∃ r', Core.Run (stepOf cR) (inDom (regionDR fR add)) r r' ∧
+          MAgree ((C.toCtx rets).agr l'.pc).1 ((C.toCtx rets).agr l'.pc).2 W (RV64.Lower.view l')
+            (RV64.Lower.view r') ∧
+          (l'.exit = none → C.okPt l'.pc = true ∧ C.noRa l'.pc = true) := by
+  simp only [regionFitsZ, Bool.and_eq_true] at hf
+  exact regionSegC T hc ht hf.2 hW (pre_of_leafSigZ T l hf.1 hstk) hsp ag kv hpc hin
 
 /-! ## Zone arithmetic -/
 
@@ -1005,8 +1036,8 @@ theorem callsT {rets : List Word} {add : List Typed.Fn} (ht : ∀ x ∈ rs, Tabl
   rcases hx with ⟨x, hx, hxe, hxs, hsp⟩ | ⟨g, hg, hge, hgs, hsp⟩
   · obtain ⟨⟨hc, hf⟩, -⟩ := mf.regs x hx
     have hmeets := (regionChecks_sound hc (ht x hx) T).1
-    simp only [regionFitsZ, Bool.and_eq_true] at hf
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, hsubL⟩, -⟩, -⟩, -⟩, -⟩ := hf
+    simp only [regionFitsZ, regionFitsC, Bool.and_eq_true] at hf
+    obtain ⟨-, ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, -⟩, -⟩, -⟩, -⟩, hsubL⟩, -⟩, -⟩, -⟩, -⟩⟩ := hf
     refine ⟨hal, _, ⟨?_, .inl ⟨x, hx, hxe, rfl⟩, hent⟩, domSubAll_sub hsubL, awayD_sound hsp⟩
     rw [← hxe, ← hxs]
     exact hmeets

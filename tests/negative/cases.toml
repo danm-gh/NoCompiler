@@ -592,3 +592,10 @@ label = "semantic-negative"
 plan = "§4 composition: a call outside the replaced regions"
 what = "a region called from two sites (Rel/ReplaceCtx kvIn, Rel/ReplaceCtxRV64 ras, RelTests/ReplaceTwoCtx) fails the context check when its return-address set misses a call site or is a single known value, and fails mainOk when no return address is known or one lies inside the region"
 lean = "RelTests.ReplaceTwoCtx"
+
+[[case]]
+id = "lean-replace-untyped"
+label = "semantic-negative"
+plan = "§4 composition: a call outside the replaced regions; untyped shared code"
+what = "whole-program replacement with untyped shared code (Rel/ReplaceUntypedRV64 ctxOkU/mainOkU, RelTests/ReplaceUntypedCtx) fails the context check when a dynamic jump of the shared code has no declared target, when a declared target is inside the region, and when a call site's return address is missing from the region's set; mainOk fails when the start pc is not a valid point"
+lean = "RelTests.ReplaceUntypedCtx"
