@@ -1,3 +1,4 @@
+import NoCompiler.Generic.TypedMemory
 import NoCompiler.Generic.Typed
 import NoCompiler.A64.Lower.MixedFlow
 import NoCompiler.A64.Lower.VectorAccessFlow
@@ -56,10 +57,10 @@ structure Ty extends Generic.Typed.Ty Reg where
   flags : Option Flags := none
   certs : CertMode := .search
   /-- The stack: the 8-byte word at `sp₀ + c` (the entry sp) has type `e`, for each `(c, e)`. -/
-  slots : List (Int × IExpr) := []
+  slots : Generic.Typed.Slots Int := []
   /-- The 4-byte words: the one at `sp₀ + c` is `e` modulo 2^32, for each `(c, e)` (`int`
       locals of -O0 code). -/
-  slots4 : List (Int × IExpr) := []
+  slots4 : Generic.Typed.Slots Int := []
   /-- The vector registers among v8 to v15 whose low halves may differ from their entry values
       (AAPCS64 keeps them; the return needs none). An entry value saved in the stack is a slot
       holding the register's entry variable (`Fn.vVar`). -/
@@ -610,23 +611,11 @@ def spOk (S : Ty) (base : Arm64.Reg) : Bool :=
 /-- The slots after a store of `n` bytes of `v` at `e` in the stack: the overlapped ones go; an
     8-byte store at a known offset becomes a slot. An unknown offset forgets them all. -/
 def slotsAfter (S : Ty) (e : IExpr) (n : Nat) (v : Option IExpr) : List (Int × IExpr) :=
-  match f.offOf e with
-  | some c =>
-    let kept := S.slots.filter fun p => decide (p.1 + 8 ≤ c) || decide (c + n ≤ p.1)
-    match v with
-    | some v => if n = 8 then (c, v) :: kept else kept
-    | none => kept
-  | none => []
+  Generic.Typed.Slots.after S.slots 8 (f.offOf e) n v
 
 /-- The 4-byte slots after a store of `n` bytes of `v` at `e` in the stack, as `slotsAfter`. -/
 def slots4After (S : Ty) (e : IExpr) (n : Nat) (v : Option IExpr) : List (Int × IExpr) :=
-  match f.offOf e with
-  | some c =>
-    let kept := S.slots4.filter fun p => decide (p.1 + 4 ≤ c) || decide (c + n ≤ p.1)
-    match v with
-    | some v => if n = 4 then (c, v) :: kept else kept
-    | none => kept
-  | none => []
+  Generic.Typed.Slots.after S.slots4 4 (f.offOf e) n v
 
 /-- The capability a load of `n` bytes at `e` uses: held, guard entailed, range entailed. -/
 def capFor (S : Ty) (e : IExpr) (n : Nat) : Bool :=

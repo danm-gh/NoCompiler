@@ -464,7 +464,7 @@ theorem Holds.writeMem_killSlots {f : Fn} {E : Env32} {S : Ty} {s : State} {ι :
   facts := h.facts
   flags := h.flags
   slots4 := fun p hp => by
-    simp only [Ty.killSlots, List.mem_filter, Bool.or_eq_true, decide_eq_true_eq] at hp
+    simp only [Ty.killSlots, Generic.Typed.Slots.keep, List.mem_filter, Bool.or_eq_true, decide_eq_true_eq] at hp
     obtain ⟨hm, hsep⟩ := hp
     obtain ⟨hp1, hp2, hp4, hval⟩ := h.slots4 p hm
     refine ⟨hp1, hp2, hp4, ?_⟩
@@ -492,7 +492,8 @@ theorem Holds.writeMem_setSlot4 {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : 
   facts := h.facts
   flags := h.flags
   slots4 := fun p hp => by
-    simp only [Ty.setSlot4, Ty.killSlots, List.mem_cons, List.mem_filter,
+    change p ∈ (c, e) :: Generic.Typed.Slots.keep S.slots4 4 c (c + 4) at hp
+    simp only [Generic.Typed.Slots.keep, List.mem_cons, List.mem_filter,
       Bool.or_eq_true, decide_eq_true_eq] at hp
     rcases hp with rfl | ⟨hm, hsep⟩
     · refine ⟨hc1, hc2, hc4, ?_⟩

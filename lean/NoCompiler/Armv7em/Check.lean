@@ -1,3 +1,4 @@
+import NoCompiler.Generic.TypedMemory
 import NoCompiler.Generic.Typed
 import NoCompiler.Armv7em.Sem
 import NoCompiler.Armv7em.BranchTransfer
@@ -37,7 +38,7 @@ structure Ty extends Generic.Typed.Ty Reg4 where
   flags : Option Flags32 := none
   it : BitVec 8 := 0#8
   /-- 4-byte aligned stack slots at `sp₀ + c` (`-stack ≤ c < 0`, `4 ∣ c`) holding `int32(e)`. -/
-  slots4 : List (Int × IExpr) := []
+  slots4 : Generic.Typed.Slots Int := []
   deriving DecidableEq, Repr
 
 namespace Ty
@@ -54,10 +55,10 @@ def addFacts (S : Ty) (ps : List Constr) : Ty :=
 
 def setSlot4 (S : Ty) (off : Int) (e : IExpr) : Ty :=
   -- Drop any slot overlapping [off, off + 4)
-  { S with slots4 := (off, e) :: S.slots4.filter (fun p => p.1 + 4 ≤ off || off + 4 ≤ p.1) }
+  { S with slots4 := Generic.Typed.Slots.after S.slots4 4 (some off) 4 (some e) }
 
 def killSlots (S : Ty) (lo hi : Int) : Ty :=
-  { S with slots4 := S.slots4.filter (fun p => p.1 + 4 ≤ lo || hi ≤ p.1) }
+  { S with slots4 := Generic.Typed.Slots.keep S.slots4 4 lo hi }
 
 def clearSlots (S : Ty) : Ty := { S with slots4 := [] }
 

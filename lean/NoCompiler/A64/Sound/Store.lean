@@ -330,7 +330,7 @@ theorem strSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
     apply key
     rotate_left
     · -- the 4-byte slots
-      unfold Fn.slots4After
+      unfold Fn.slots4After Generic.Typed.Slots.after Generic.Typed.Slots.keep
       cases hoff : f.offOf e with
       | none => simp
       | some c =>
@@ -379,7 +379,7 @@ theorem strSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
               omega
             · exact hkept p hp
           · exact hkept
-    unfold Fn.slotsAfter
+    unfold Fn.slotsAfter Generic.Typed.Slots.after Generic.Typed.Slots.keep
     cases hoff : f.offOf e with
     | none => simp
     | some c =>
