@@ -1,0 +1,248 @@
+import NoCompiler.Shared.MOp
+
+namespace NoCompiler.Generic
+open Shared
+
+namespace Known
+
+/-- Evaluate an expression using the concrete values known by an abstract domain. -/
+def eval {w : Nat} {R : Type} (reg : R → Option (BitVec w)) (pc : BitVec w)
+    (flag : FlagBit → Option Bool) : VExp w R → Option (BitVec w)
+  | .lit x => some x
+  | .reg r => reg r
+  | .pc => some pc
+  | .bin op a b => do
+      let x ← eval reg pc flag a
+      let y ← eval reg pc flag b
+      some (op.eval x y)
+  | .not a => (eval reg pc flag a).map (~~~ ·)
+  | .flag f => (flag f).map (fun b => if b then 1 else 0)
+
+theorem eval_sound {w : Nat} {R A : Type} {s : MState w R A}
+    {reg : R → Option (BitVec w)} {pc : BitVec w} {flag : FlagBit → Option Bool}
+    (hr : ∀ r x, reg r = some x → s.reg r = x) (hp : s.pc = pc)
+    (hf : ∀ f b, flag f = some b → s.flags.get f = b)
+    {e : VExp w R} {v : BitVec w} (h : eval reg pc flag e = some v) : e.eval s = v := by
+  induction e generalizing v with
+  | lit x => simpa [eval, VExp.eval] using h
+  | reg r => exact hr r v h
+  | pc => simpa [eval, VExp.eval, hp] using h
+  | bin op a b ia ib =>
+    cases ha : eval reg pc flag a <;> cases hb : eval reg pc flag b <;>
+      simp [eval, ha, hb] at h
+    subst v
+    simp [VExp.eval, ia ha, ib hb]
+  | not a ih =>
+    cases ha : eval reg pc flag a <;> simp [eval, ha] at h
+    subst v
+    simp [VExp.eval, ih ha]
+  | flag f =>
+    cases hb : flag f <;> simp [eval, hb] at h
+    subst v
+    simp [VExp.eval, hf _ _ hb]
+
+/-- Evaluate a branch condition when its operands are known. -/
+def cond {w : Nat} {R : Type} (reg : R → Option (BitVec w)) (pc : BitVec w)
+    (flag : FlagBit → Option Bool) : CExp w R → Option Bool
+  | .tt => some true
+  | .eq a b => do
+      let x ← eval reg pc flag a
+      let y ← eval reg pc flag b
+      some (x == y)
+  | .ult a b => do
+      let x ← eval reg pc flag a
+      let y ← eval reg pc flag b
+      some (x.ult y)
+  | .slt a b => do
+      let x ← eval reg pc flag a
+      let y ← eval reg pc flag b
+      some (x.slt y)
+  | .flag f => flag f
+  | .not c => (cond reg pc flag c).map (! ·)
+  | .and c d => do
+      let x ← cond reg pc flag c
+      let y ← cond reg pc flag d
+      some (x && y)
+  | .or c d => do
+      let x ← cond reg pc flag c
+      let y ← cond reg pc flag d
+      some (x || y)
+
+theorem cond_sound {w : Nat} {R A : Type} {s : MState w R A}
+    {reg : R → Option (BitVec w)} {pc : BitVec w} {flag : FlagBit → Option Bool}
+    (hr : ∀ r x, reg r = some x → s.reg r = x) (hp : s.pc = pc)
+    (hf : ∀ f b, flag f = some b → s.flags.get f = b)
+    {c : CExp w R} {v : Bool} (h : cond reg pc flag c = some v) : c.eval s = v := by
+  induction c generalizing v
+  case tt => simpa [cond, CExp.eval] using h
+  case flag f => exact hf _ _ h
+  case not c ih =>
+    cases ha : cond reg pc flag c <;> simp [cond, ha] at h
+    simp [CExp.eval, ih ha, h]
+  case and c d ic id =>
+    cases ha : cond reg pc flag c <;> cases hb : cond reg pc flag d <;>
+      simp [cond, ha, hb] at h
+    subst v
+    simp [CExp.eval, ic ha, id hb]
+  case or c d ic id =>
+    cases ha : cond reg pc flag c <;> cases hb : cond reg pc flag d <;>
+      simp [cond, ha, hb] at h
+    subst v
+    simp [CExp.eval, ic ha, id hb]
+  all_goals
+    rename_i a b
+    cases ha : eval reg pc flag a <;> cases hb : eval reg pc flag b <;>
+      simp [cond, ha, hb] at h
+    subst v
+    simp [CExp.eval, eval_sound hr hp hf ha, eval_sound hr hp hf hb]
+
+/-- Resolve equality with zero when the abstract state knows only zero or nonzero. -/
+def zeroCond {w : Nat} {R : Type} (zero : R → Option Bool) : CExp w R → Option Bool
+  | .eq (.reg r) (.lit value) => if value = 0 then zero r else none
+  | .not c => (zeroCond zero c).map (! ·)
+  | _ => none
+
+theorem zeroCond_sound {w : Nat} {R A : Type} {s : MState w R A} {zero : R → Option Bool}
+    (hz : ∀ r b, zero r = some b → (s.reg r == 0) = b)
+    {c : CExp w R} {b : Bool} (h : zeroCond zero c = some b) : c.eval s = b := by
+  induction c generalizing b
+  case not c ih =>
+    cases hc : zeroCond zero c <;> simp [zeroCond, hc] at h
+    simp [CExp.eval, ih hc, h]
+  case eq a c =>
+    cases a <;> cases c <;> simp [zeroCond] at h
+    obtain ⟨rfl, h⟩ := h
+    exact hz _ _ h
+  all_goals simp [zeroCond] at h
+
+end Known
+
+/-- A zero-extending read is bounded by the bytes it reads. A signed read is
+    bounded by the destination width. -/
+theorem loadVal_bound {w : Nat} (m : BitVec w → Byte) (a : BitVec w) (acc : Access) :
+    (loadVal m acc a).toNat < (if acc.signed then 2 ^ w else 2 ^ (8 * acc.bytes)) := by
+  cases h : acc.signed
+  · simp [loadVal, h, Nat.pow_mul]
+    exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) (readLE_lt m a acc.bytes)
+  · simpa [h] using (loadVal m acc a).isLt
+
+/-- The abstract domain supplies primitive transfers and branch refinements. -/
+structure Transfer (w : Nat) (R X S : Type) where
+  step : S → MOp w R X → Option S
+  assume : S → CExp w R → Bool → Option S
+
+namespace Transfer
+
+variable {w : Nat} {R X A S : Type}
+
+private def checkAux (T : Transfer w R X S) (post : S → Bool) :
+    Nat → List (MOp w R X) → S → Bool
+  | _, [], q => post q
+  | 0, _ :: _, _ => false
+  | fuel + 1, .ite c yes no :: rest, q =>
+    let branch (taken : Bool) (body : List (MOp w R X)) :=
+      match T.assume q c taken with
+      | none => true
+      | some q' => checkAux T post fuel (body ++ rest) q'
+    branch true yes && branch false no
+  | fuel + 1, op :: rest, q =>
+    (T.step q op).any (checkAux T post fuel rest)
+
+mutual
+private def opCount : MOp w R X → Nat
+  | .ite _ yes no => 1 + count yes + count no
+  | _ => 1
+
+private def count : List (MOp w R X) → Nat
+  | [] => 0
+  | op :: rest => opCount op + count rest
+end
+
+/-- Check every feasible path through a lowering and the exit abstract state. -/
+def check (T : Transfer w R X S) (ops : List (MOp w R X)) (q : S) (post : S → Bool) : Bool :=
+  T.checkAux post (count ops) ops q
+
+/-- Soundness obligations for an abstract domain. A primitive transfer guarantees ordinary
+    progress and accounts for the permissions of every access it performs. -/
+structure Sound [DecidableEq R] (T : Transfer w R X S) (I : OpSem w R X A)
+    (P : Perm w) (holds : S → MState w R A → Prop) : Prop where
+  step : ∀ {q q' op s}, T.step q op = some q' → holds q s →
+    ∃ m es, MOp.step I s op = (.ok m, es) ∧ holds q' m ∧ ∀ e ∈ es, e.allowedBy P
+  assume : ∀ {q c s}, holds q s →
+    ∃ q', T.assume q c (c.eval s) = some q' ∧ holds q' s
+
+variable [DecidableEq R] {T : Transfer w R X S} {I : OpSem w R X A}
+variable {P : Perm w} {holds : S → MState w R A → Prop}
+
+private theorem checkAux_sound (H : Sound T I P holds) (post : S → Bool)
+    (fuel : Nat) (ops : List (MOp w R X)) (q : S) (s : MState w R A)
+    (hq : holds q s) (hc : T.checkAux post fuel ops q = true) :
+    ∃ m es q', MOp.run I ops s = (.ok m, es) ∧ holds q' m ∧ post q' = true ∧
+      ∀ e ∈ es, e.allowedBy P := by
+  induction fuel generalizing ops q s with
+  | zero =>
+    cases ops with
+    | nil => exact ⟨s, [], q, rfl, hq, hc, by simp⟩
+    | cons op rest => simp [checkAux] at hc
+  | succ fuel ih =>
+    cases ops with
+    | nil => exact ⟨s, [], q, rfl, hq, hc, by simp⟩
+    | cons op rest =>
+      cases op
+      case ite c yes no =>
+        obtain ⟨q', href, hq'⟩ := H.assume (c := c) hq
+        cases hb : c.eval s
+        · have hno : T.checkAux post fuel (no ++ rest) q' = true := by
+            rw [hb] at href
+            exact (Bool.and_eq_true_iff.mp (by simpa only [checkAux, href] using hc)).2
+          simpa [MOp.run_cons, MOp.exec1, hb, MOp.run_append] using ih (no ++ rest) q' s hq' hno
+        · have hyes : T.checkAux post fuel (yes ++ rest) q' = true := by
+            rw [hb] at href
+            exact (Bool.and_eq_true_iff.mp (by simpa only [checkAux, href] using hc)).1
+          simpa [MOp.run_cons, MOp.exec1, hb, MOp.run_append] using ih (yes ++ rest) q' s hq' hyes
+      all_goals
+        simp only [checkAux, Option.any_eq_true] at hc
+        obtain ⟨result, hstep, hc⟩ := hc
+        obtain ⟨m, es, hr, hm, he⟩ := H.step hstep hq
+        obtain ⟨out, tail, q', hout, hq', hpost, ht⟩ := ih rest result m hm hc
+        refine ⟨out, es ++ tail, q', ?_, hq', hpost, ?_⟩
+        · simp [MOp.run_cons, MOp.exec1, hr, seqR, hout]
+        · intro e he'
+          exact (List.mem_append.mp he').elim (he e) (ht e)
+
+theorem check_sound (H : Sound T I P holds) {post : S → Bool}
+    {ops : List (MOp w R X)} {q : S} {s : MState w R A}
+    (hq : holds q s) (hc : T.check ops q post = true) :
+    ∃ m es q', MOp.run I ops s = (.ok m, es) ∧ holds q' m ∧ post q' = true ∧
+      ∀ e ∈ es, e.allowedBy P :=
+  checkAux_sound H post _ ops q s hq hc
+
+end Transfer
+
+namespace Transfer
+
+theorem checkInstruction_sound {w : Nat} {D : Type} (L : IsaLowering w)
+    (T : Transfer w L.R L.X D) {P : Perm w}
+    {holds : D → MState w L.R L.A → Prop}
+    (H : @Sound w L.R L.X L.A D L.decR T L.I P holds)
+    {s : L.State} {i : L.Instr} {q : D} {post : D → Bool}
+    (hq : holds q (L.view s))
+    (hc : L.checkTransfer i (fun ops => T.check ops q post) = true) :
+    ∃ s' q', L.InstrOk P i s ∧ L.exec i s = some s' ∧ holds q' (L.view s') ∧ post q' = true := by
+  letI := L.decR
+  obtain ⟨ops, hl, hc'⟩ := L.checkTransfer_sound hc
+  obtain ⟨m, es, q', hr, hm, hpost, he⟩ := check_sound H hq hc'
+  have hex := L.exec_of_run_ok hl (congrArg Prod.fst hr)
+  have hv := L.exec_view hl hex
+  change (MOp.run L.I ops (L.view s)).1.toOption = _ at hv
+  rw [hr] at hv
+  have heq : m = L.view (L.unview m) := Option.some.inj hv
+  refine ⟨L.unview m, q', ?_, hex, heq ▸ hm, hpost⟩
+  apply (L.lower_access i ops s P hl ?_).mpr
+  · rw [hr]
+    exact he
+  · rw [hr]
+    simp
+
+end Transfer
+end NoCompiler.Generic
