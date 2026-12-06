@@ -933,3 +933,28 @@ Test `RelTests/PersonHyps`: `person_entry` (requant's 35 words, its 12 `auipc ra
 call sites, `freePre`, initial pc outside the region; residuals H-call and H-callsp; the strict scan
 as a hypothesis until the whole-image scan is in the kernel) and `person_sys` (residual
 H-sysmiss, environment locality).
+
+## 17. person L4 with everything wired (RelTests/PersonL4Full)
+
+`person_l4_full` (total refinement) and `person_prefix_full` (prefixes, no H-term) are about person
+requant, **candidate B2**, on the parsed ELF (`PersonParsed.elfL_parsed`). They combine:
+- H-cfi: the strict image scan (`PersonCfi.scan_strict`) plus H-dyn;
+- H-entry: J's checks (`PersonHyps.person_entry`) plus H-call and H-callsp;
+- H-miss: `missHypM_of_sp` from H-sp plus H-miss-rest;
+- H-sys: `PersonHyps.person_sys` from `EnvLocal` plus H-sysmiss.
+
+The remaining hypotheses, by category (§10):
+
+| Hypothesis | Category |
+|---|---|
+| H-safe, H-term (`FaultFreeS`, `TermS`) | input contract |
+| H-dyn (`DynHyp`) | input contract |
+| H-call, H-callsp (`CallHyp`, `CallSpHyp`: requant is entered dynamically only from its 12 call sites, with `sp` 16-aligned) | input contract |
+| H-sp (`SpHypM`: `sp` at least 2048 above requant's code) | input contract |
+| H-miss-rest (`MissRestM`: loads with a base other than `sp` miss requant's 140 bytes) | input contract |
+| H-sysmiss (`SysMissHyp`: no reached system call's kernel read footprint meets the 140 bytes) | input contract |
+| `EnvLocal E linuxFoot` | explicit environment assumption |
+
+Person's static loads (23,888): 8,560 are sp-based and covered by H-sp. 1,224 are auipc-based
+(their addresses do not reach requant). The other 14,103 take pointers from memory or arguments.
+H-miss-rest covers all non-sp loads.
