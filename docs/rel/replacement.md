@@ -433,7 +433,7 @@ whose code outside the region has no typed certificate):
     - `missHyp_of_known` leaves the hypothesis `MissHypRest` for the other loads only.
       `missHyp_of_all` covers the case where every covered load is discharged.
     - Frame loads (`sp`-relative): `missHyp_of_sp` reduces them to one hypothesis, H-sp
-      (`SpHyp`): at the reached shared states, `sp` lies in `[slo, shi)`. A Bool check per load
+      (`CallSpHyp`): at the reached shared states, `sp` lies in `[slo, shi)`. A Bool check per load
       (`spLoadB`, without wrap-around) shows that the bytes read miss the zone `[zlo, zhi)` for
       every such `sp`. `loadMissSB` combines it with `loadMissB`.
   - H-fp (`FpHyp`): at a reached region entry, the candidate's permission reads no byte of `Z`.
@@ -838,7 +838,7 @@ and outside `D`. By induction over the run (`entInv_reached`):
   - by a dynamic step (`jalr`, `ecall`) only from a listed call site — residual **H-call**
     (`CallHyp`). Each site is checked (`callOk`): a 4-byte `jalr ra, …` whose return address is
     4-aligned and outside `D`, so after the step `ra` is that address and `sp` is unchanged;
-  - `sp` 16-aligned at the call sites — residual **H-sp** (`SpHyp`). A scan cannot give it:
+  - `sp` 16-aligned at the call sites — residual **H-callsp** (`CallSpHyp`). A scan cannot give it:
     person writes `sp` by `alloca` (`sub sp, sp, a0`), frame-pointer restores (`addi sp, s0, k`)
     and loads (`ld sp, …`, setjmp/longjmp).
 - the precondition: `freePre` (no facts, capabilities or stack; inputs distinct plain variables)
@@ -858,6 +858,6 @@ and outside `D`. By induction over the run (`entInv_reached`):
   outside the region.
 
 Test `RelTests/PersonHyps`: `person_entry` (requant's 35 words, its 12 `auipc ra`+`jalr ra`
-call sites, `freePre`, initial pc outside the region; residuals H-call and H-sp; the strict scan
+call sites, `freePre`, initial pc outside the region; residuals H-call and H-callsp; the strict scan
 as a hypothesis until the whole-image scan is in the kernel) and `person_sys` (residual
 H-sysmiss, environment locality).

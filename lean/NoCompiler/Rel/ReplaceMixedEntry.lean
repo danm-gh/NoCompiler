@@ -18,7 +18,7 @@ induction over the run:
   - a dynamic step (`jalr`, `ecall`) into `e` comes from a listed call site (residual **H-call**,
     `CallHyp`), each checked to be a 4-byte `jalr ra, …` whose return address is 4-aligned and
     outside `D` (`callOk`), so `ra` is that return address and `sp` is unchanged;
-  - `sp` is 16-aligned at the call sites (residual **H-sp**, `SpHyp`: a scan cannot give it,
+  - `sp` is 16-aligned at the call sites (residual **H-callsp**, `CallSpHyp`: a scan cannot give it,
     since the program also writes `sp` by `alloca`, frame-pointer restores and loads).
 - the precondition: a signature without facts, capabilities or stack whose inputs are distinct
   plain variables (`freePre`) holds in every state (`pre_of_free`).
@@ -270,8 +270,8 @@ def CallHyp (D : Dom) (e : Word) (S : List Word) : Prop :=
       staticSuccs l.integer.pc raw.1 op = none) →
     l.integer.pc ∈ S
 
-/-- **H-sp** (residual): at a reached running state at a call site, `sp` is 16-aligned. -/
-def SpHyp (S : List Word) : Prop :=
+/-- **H-callsp** (residual): at a reached running state at a call site, `sp` is 16-aligned. -/
+def CallSpHyp (S : List Word) : Prop :=
   ∀ l, ReachedM E imgL P s0 l → inP P l → l.integer.pc ∈ S → aligned (l.integer.reg Reg.sp) 16
 
 variable {E imgL P s0}
@@ -279,14 +279,19 @@ variable {E imgL P s0}
 theorem ret_target {ra : Word} (h : aligned ra 4) :
     (ra + (0 : BitVec 12).signExtend 64) &&& ~~~1 = ra := by
   simp only [aligned] at h
-  have h3 : ra &&& 3 = 0 := by
-    apply BitVec.eq_of_toNat_eq
-    rw [BitVec.toNat_and]
-    show ra.toNat &&& (2 ^ 2 - 1) = 0
-    rw [Nat.and_two_pow_sub_one_eq_mod]; exact h
   have h0 : (0 : BitVec 12).signExtend 64 = 0 := by decide
-  rw [h0]
-  bv_decide
+  rw [h0, show ra + (0 : Word) = ra from by simp]
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  rw [BitVec.getLsbD_and, BitVec.getLsbD_not]
+  by_cases hi0 : i = 0
+  · subst hi0
+    have : ra.getLsbD 0 = false := by
+      simp only [BitVec.getLsbD, Nat.testBit, Nat.shiftRight_zero]
+      have : ra.toNat % 2 = 0 := by omega
+      simp [Nat.one_and_eq_mod_two, this]
+    rw [this, Bool.false_and]
+  · simp [hi, hi0]
 
 /-- A strict scan (with an `e'` outside `D`: no static successor in `D` at all) gives the scan at
     any entry `e` (`cfiHyp_of_scan`'s form). -/
@@ -322,7 +327,7 @@ theorem entInv_reached {D : Dom} {e e' : Word} {S : List Word}
     (hscan : ∀ pc, cfiOk imgL.fetch D e' pc = true) (he' : ¬ D.mem e')
     (hreg : ∀ pc, D.mem pc → (pc - e).toNat % 4 = 0 → regionOk imgL.fetch D e pc = true)
     (hcalls : ∀ pc ∈ S, callOk imgL.fetch D pc = true)
-    (h0 : EntInv D e s0) (hcall : CallHyp E imgL P s0 D e S) (hsp : SpHyp E imgL P s0 S)
+    (h0 : EntInv D e s0) (hcall : CallHyp E imgL P s0 D e S) (hsp : CallSpHyp E imgL P s0 S)
     {l : RV64Mixed.State} (reach : ReachedM E imgL P s0 l) : EntInv D e l := by
   refine steps_inv reach h0 fun l l' rl hl st J => ?_
   intro hl' hD'
@@ -437,7 +442,7 @@ theorem entInv_reached {D : Dom} {e e' : Word} {S : List Word}
         rw [decode_ecall] at hd; cases hd
         simp [staticSuccs, succI] at hL
 
-/-- **H-entry from the checks**, with the residuals H-call (`CallHyp`) and H-sp (`SpHyp`). -/
+/-- **H-entry from the checks**, with the residuals H-call (`CallHyp`) and H-callsp (`CallSpHyp`). -/
 theorem entryHyp_of_scan {fL : Typed.Fn} (T : Typed.TokEnv) {e' : Word} {S : List Word}
     (hcfi : CfiHyp E imgL P s0 (regionDL fL []) fL.entry)
     (hscan : ∀ pc, cfiOk imgL.fetch (regionDL fL []) e' pc = true)
@@ -447,7 +452,7 @@ theorem entryHyp_of_scan {fL : Typed.Fn} (T : Typed.TokEnv) {e' : Word} {S : Lis
     (hcalls : ∀ pc ∈ S, callOk imgL.fetch (regionDL fL []) pc = true)
     (hfree : freePre fL.sig = true) (hent : (regionDL fL []).mem fL.entry)
     (h0 : EntInv (regionDL fL []) fL.entry s0)
-    (hcall : CallHyp E imgL P s0 (regionDL fL []) fL.entry S) (hsp : SpHyp E imgL P s0 S) :
+    (hcall : CallHyp E imgL P s0 (regionDL fL []) fL.entry S) (hsp : CallSpHyp E imgL P s0 S) :
     EntryHypM E imgL P s0 fL T := by
   intro l reach hl hpc
   have hD : (regionDL fL []).mem l.integer.pc := hpc ▸ hent
