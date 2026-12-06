@@ -89,7 +89,8 @@ def fAll (F : FlagBit → Bool) : Bool := [FlagBit.n, .z, .c, .v, .q].all F
 
 /-- The dead-map entry `(pc, ks)`: the instruction at `pc` is not an `ecall`, its agreeing set
     from `vAt K pc` is computed (`postList`: it reads no register that may differ) and covers
-    the agreeing set of each static successor (it has only static successors). -/
+    the agreeing set of each static successor (it has only static successors). A pc that fetches
+    or decodes nothing has no step and needs nothing (e.g. after an `exit` call). -/
 def deadStepOk (fetch : Word → Option (Width × BitVec 32)) (K : DeadMap) (pc : Word) : Bool :=
   match fetch pc with
   | some raw =>
@@ -102,8 +103,8 @@ def deadStepOk (fetch : Word → Option (Width × BitVec 32)) (K : DeadMap) (pc 
         | some a => fAll a.2 && L.all fun q => vLe (vAt K q) a.1
         | none => false
       | _, _ => false
-    | none => false
-  | none => false
+    | none => true
+  | none => true
 
 /-- An `ecall` in the dead map: the registers agreeing at `pc + 4` agree at `pc`. -/
 def deadSysOk (K : DeadMap) (pc : Word) : Bool := vLe (vAt K (pc + 4)) (vAt K pc)
