@@ -368,6 +368,31 @@ example : stackReturn true = true := by decide +kernel
 -- Unsupported without a certificate that identifies the saved link word.
 example : stackReturn false = false := by decide +kernel
 
+private def checkedCall (target : Int) (indirect hasCallee : Bool) : Bool :=
+  let fn := literalFn 0
+  let start := (fn.tyAt 0).getD { regs := [] }
+  let S := if indirect then
+    (start.setReg Reg4.r0 (.var 10)).addFacts [eqMod32 (.var 10) (.lit target)]
+    else start
+  let next := start.dropReg Reg4.lr
+  let callee : NoCompiler.Typed.Sig := { params := [], inRegs := [] }
+  let offsets := if indirect then [0, 2, 4] else [0, 4, 6]
+  let callees := if hasCallee then [(0x1020#32, callee)] else []
+  let fn := { fn with offsets, callees, types := [(0, S), (1, next)] }
+  let words := if indirect then #[0x4780#16, 0xbf00#16] else #[0xf000#16, 0xf80e#16, 0xbf00#16]
+  fn.instrOk .base ⟨0x1000#32, words⟩ 0
+
+example : checkedCall 0 false true = true := by decide +kernel
+
+-- The target is symbolic. The checker resolves it from its modular equality fact.
+example : checkedCall 0x1021 true true = true := by decide +kernel
+
+-- Semantic negative: an even BLX pointer cannot enter Thumb code.
+example : checkedCall 0x1020 true true = false := by decide +kernel
+
+-- Unsupported: no callee contract is available for this call.
+example : checkedCall 0 false false = false := by decide +kernel
+
 example : run (.strd Reg4.r0 Reg4.r1 Reg4.r2 (.off 4)) { entry with itState := 0 } =
     some (some 0x1004#32, [.wr 4#32 4, .wr 8#32 4]) := by decide +kernel
 

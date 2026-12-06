@@ -681,6 +681,27 @@ def loadScratch (f : Fn) (q : ValueFlow) (acc : Shared.Access) (addr : Shared.VE
     if scratch.maxVar ≤ q.reserve then some { q with scratch } else none
   else none
 
+/-- Resolve an odd Thumb call pointer against declared callees. -/
+def calleePointer (f : Fn) (q : ValueFlow) (e : Shared.VExp 32 Lower.Reg) : Option Addr32 := do
+  let target ← Lower.affine q.ty q.pc e (some q.scratch)
+  (f.callees.find? fun p =>
+    ent (f.hypsOf q.ty) (eqMod32 target (.lit (Int.ofNat (p.1.toNat + 1))))).map Prod.fst
+
+def calleeGuard (f : Fn) (q : ValueFlow) : Shared.CExp 32 Lower.Reg → Bool
+  | .eq (.bin .and target (.lit mask)) (.lit bit) =>
+    mask == 1#32 && bit == 1#32 && (calleePointer f q target).isSome
+  | _ => false
+
+def calleeTarget (f : Fn) (q : ValueFlow) : Shared.VExp 32 Lower.Reg → Option Addr32
+  | .bin .and target (.lit mask) =>
+    if mask == 0xfffffffe#32 then calleePointer f q target else none
+  | _ => none
+
+def knownTarget (f : Fn) (q : ValueFlow) (e : Shared.VExp 32 Lower.Reg) : Option Addr32 :=
+  match Generic.Known.eval q.reg q.pc flag e with
+  | some pc => some pc
+  | none => calleeTarget f q e
+
 def stepLocal (f : Fn) (q : ValueFlow) : Lower.Op → Option ValueFlow
   | .setReg (some dest) e =>
     (f.assignTransfer q.ty q.pc dest e (some q.scratch) q.reserve).map fun ty => { q with ty }
@@ -689,9 +710,9 @@ def stepLocal (f : Fn) (q : ValueFlow) : Lower.Op → Option ValueFlow
       if scratch.maxVar ≤ q.reserve then some { q with scratch } else none
   | .setPc e =>
     if returnTarget f q e then some { q with returning := true }
-    else (Generic.Known.eval q.reg q.pc flag e).map fun pc => { q with pc }
+    else (knownTarget f q e).map fun pc => { q with pc }
   | .setFlags fe => some { q with ty := { q.ty with flags := q.flagsTransfer fe } }
-  | .guard c => if checkGuard f q c || returnGuard f q c then some q else none
+  | .guard c => if checkGuard f q c || returnGuard f q c || calleeGuard f q c then some q else none
   | .store acc addr value =>
     if 0 < acc.bytes && 0 < acc.align then
       (f.storeTransfer q.ty q.pc acc addr value (some q.scratch)).map fun ty => { q with ty }
@@ -738,14 +759,16 @@ def checkLinear (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
 def checkReturn (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
   f.checkLowered k S i fun q => q.returning && q.ty.it == 0#8 && f.retOk q.ty
 
+def checkCall (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
+  f.checkLowered k S i fun q =>
+    !q.returning && (f.callees.lookup q.pc).any (fun sig =>
+      (f.applyCall S sig q.ty.it).any (f.edgeOk k (k + 1)))
+
 /-- Check that executing `i` (assumed NOT skipped by IT) from state `S` at index `k` satisfies all
     memory permissions, profile constraints, and target edge / return obligations. -/
 def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
   let inIT := (S.it.toNat &&& 0xF) != 0
-  let nextIt := if inIT then State.itAdvance S.it else 0#8
   let H := f.hypsOf S
-  let x0 := max f.fresh (S.maxVar + 1)
-  let goNext (S' : Ty) : Bool := f.edgeOk k (k + 1) { S' with it := nextIt }
   match i with
   | .nop width =>
     Lower.Flow.checkNop width (f.pcOf k) S.it fun q =>
@@ -816,25 +839,7 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
           Lower.checkCompareBranch nz rn imm (f.pcOf k) false fun q =>
             q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { Sf with it := q.it }
       takenOk && fallOk
-  | .bl imm =>
-    let tgt := (f.pcOf k + 4#32) + BitVec.ofInt 32 imm
-    match f.callees.lookup tgt with
-    | none => false
-    | some σg =>
-      match f.applyCall S σg nextIt with
-      | some S' => f.edgeOk k (k + 1) S'
-      | none => false
-  | .blx rm =>
-    -- Indirect Thumb function-pointer call: `rm` must equal `tgt ||| 1` for a verified callee `tgt`
-    match S.reg rm with
-    | none => false
-    | some re =>
-      match f.callees.find? (fun p => ent H (eqMod32 re (.lit (Int.ofNat (p.1.toNat + 1))))) with
-      | none => false
-      | some (_, σg) =>
-        match f.applyCall S σg nextIt with
-        | some S' => f.edgeOk k (k + 1) S'
-        | none => false
+  | .bl .. | .blx .. => f.checkCall k S i
   | .bx _ =>
     f.checkReturn k S i
   | .fpUnsupported _ | .sysUnsupported _ _ => false

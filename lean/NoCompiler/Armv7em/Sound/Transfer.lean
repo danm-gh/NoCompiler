@@ -457,6 +457,121 @@ private theorem returnTarget_sound {f : Fn} {E : Env32} {D : Dom32} {q : ValueFl
     simp [VExp.eval, BinOp.eval, returnPc, returnsToLink_sound sf he hpre h hp hs ht]
   next => cases hc
 
+private theorem calleePointer_sound {f : Fn} {E : Env32} {D : Dom32} {q : ValueFlow}
+    {m : MState 32 Lower.Reg Lower.Aux} {ι : Val} {e : VExp 32 Lower.Reg} {tgt : Addr32}
+    (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
+    (h : Holds f E q.ty (Lower.unview m) ι) (hp : m.pc = q.pc)
+    (hs : HasInt32 ι (m.reg none) q.scratch) (hc : calleePointer f q e = some tgt) :
+    (e.eval m)[0] = true ∧ (Lower.maskThumb e).eval m = tgt := by
+  unfold calleePointer at hc
+  cases ha : Lower.affine q.ty q.pc e (some q.scratch) with
+  | none => simp [ha] at hc
+  | some a =>
+    rw [ha] at hc
+    change (f.callees.find? (fun p =>
+      ent (f.hypsOf q.ty) (eqMod32 a (.lit (Int.ofNat (p.1.toNat + 1)))))).map Prod.fst = some tgt at hc
+    cases hfind : f.callees.find? (fun p =>
+        ent (f.hypsOf q.ty) (eqMod32 a (.lit (Int.ofNat (p.1.toNat + 1))))) with
+    | none => rw [hfind] at hc; cases hc
+    | some p =>
+      rcases p with ⟨t, σ⟩
+      rw [hfind] at hc
+      simp at hc
+      subst tgt
+      have ⟨htEven, htLt, _⟩ := sf.calleesOk (t, σ) (List.mem_of_find?_eq_some hfind)
+      dsimp only at htEven htLt
+      have heq := List.find?_some hfind
+      have hv := Lower.affineWith_sound h hp ha (scratch_arg hs)
+      have hm := hasInt32_of_eqMod32 hv (ent_sound heq ι (baseFacts_hold sf he rfl hpre h))
+      have hptr : e.eval m = BitVec.ofNat 32 (t.toNat + 1) := by
+        rw [hasInt32_iff] at hm
+        simp only [IExpr.eval_lit, Int.ofNat_eq_natCast] at hm
+        have hrLt := (e.eval m).isLt
+        apply BitVec.eq_of_toNat_eq
+        simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : t.toNat + 1 < 2 ^ 32)]
+        omega
+      have htMod2 : t.toNat % 2 = 0 := by
+        rw [BitVec.getLsbD_eq_getElem (by omega), BitVec.getElem_eq_testBit_toNat, Nat.testBit_zero] at htEven
+        have : t.toNat % 2 ≠ 1 := by simpa using htEven
+        omega
+      constructor
+      · rw [hptr, BitVec.getElem_eq_testBit_toNat, Nat.testBit_zero, BitVec.toNat_ofNat,
+          Nat.mod_eq_of_lt (show t.toNat + 1 < 2 ^ 32 by omega)]
+        simp; omega
+      · change e.eval m &&& 0xfffffffe#32 = t
+        rw [hptr]
+        have hor : BitVec.ofNat 32 (t.toNat + 1) = t ||| 1#32 := by
+          have hnat : ∀ q : Nat, (2 * q) ||| 1 = 2 * q + 1 := fun q => by
+            apply Nat.eq_of_testBit_eq; intro j; rw [Nat.testBit_or]
+            cases j with
+            | zero => simp [Nat.testBit_zero]
+            | succ m =>
+              rw [Nat.testBit_succ, Nat.testBit_succ, Nat.testBit_succ]
+              rw [show (1 : Nat) / 2 = 0 from rfl, Nat.zero_testBit, Bool.or_false]
+              congr 1
+              omega
+          apply BitVec.eq_of_toNat_eq
+          have hq : t.toNat = 2 * (t.toNat / 2) := by omega
+          rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega), BitVec.toNat_or,
+            show (1#32 : Word32).toNat = 1 from rfl, hq, hnat, ← hq]
+        rw [hor]
+        apply BitVec.eq_of_getLsbD_eq
+        intro j hj
+        simp only [BitVec.getLsbD_and, BitVec.getLsbD_or]
+        cases j with
+        | zero => simp [BitVec.getElem_eq_testBit_toNat, Nat.testBit_zero, htMod2]
+        | succ m =>
+          have h1 : (1#32 : Word32).getLsbD (m + 1) = false := by
+            rw [BitVec.getLsbD_eq_getElem hj, BitVec.getElem_eq_testBit_toNat]; simp [Nat.testBit_succ]
+          have h2 : (0xFFFFFFFE#32 : Word32).getLsbD (m + 1) = true := by
+            have hdec : ∀ (n : Fin 31), (0xFFFFFFFE#32 : Word32).getLsbD (n.val + 1) = true := by decide
+            exact hdec ⟨m, by omega⟩
+          simp [h1, h2]
+
+private theorem calleeGuard_sound {f : Fn} {E : Env32} {D : Dom32} {q : ValueFlow}
+    {m : MState 32 Lower.Reg Lower.Aux} {ι : Val} {c : CExp 32 Lower.Reg}
+    (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
+    (h : Holds f E q.ty (Lower.unview m) ι) (hp : m.pc = q.pc)
+    (hs : HasInt32 ι (m.reg none) q.scratch) (hc : calleeGuard f q c = true) : c.eval m = true := by
+  unfold calleeGuard at hc
+  split at hc
+  next target mask bit =>
+    simp only [Bool.and_eq_true, beq_iff_eq] at hc
+    obtain ⟨⟨rfl, rfl⟩, hp'⟩ := hc
+    cases hc : calleePointer f q target with
+    | none => simp [hc] at hp'
+    | some tgt =>
+      have hbit := (calleePointer_sound sf he hpre h hp hs hc).1
+      simp [CExp.eval, VExp.eval, BinOp.eval, BitVec.and_one_eq_setWidth_ofBool_getLsbD, hbit]
+  next => cases hc
+
+private theorem calleeTarget_sound {f : Fn} {E : Env32} {D : Dom32} {q : ValueFlow}
+    {m : MState 32 Lower.Reg Lower.Aux} {ι : Val} {e : VExp 32 Lower.Reg} {tgt : Addr32}
+    (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
+    (h : Holds f E q.ty (Lower.unview m) ι) (hp : m.pc = q.pc)
+    (hs : HasInt32 ι (m.reg none) q.scratch) (hc : calleeTarget f q e = some tgt) : e.eval m = tgt := by
+  unfold calleeTarget at hc
+  split at hc
+  next target mask =>
+    by_cases hm : mask = 0xfffffffe#32 <;> simp [hm] at hc
+    subst mask
+    exact (calleePointer_sound sf he hpre h hp hs hc).2
+  next => cases hc
+
+private theorem knownTarget_sound {f : Fn} {E : Env32} {D : Dom32} {q : ValueFlow}
+    {m : MState 32 Lower.Reg Lower.Aux} {ι : Val} {e : VExp 32 Lower.Reg} {pc : Addr32}
+    (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
+    (h : Holds f E q.ty (Lower.unview m) ι) (hp : m.pc = q.pc)
+    (hs : HasInt32 ι (m.reg none) q.scratch) (hc : knownTarget f q e = some pc) : e.eval m = pc := by
+  cases hk : Generic.Known.eval q.reg q.pc flag e with
+  | none =>
+    simp [knownTarget, hk] at hc
+    exact calleeTarget_sound sf he hpre h hp hs hc
+  | some v =>
+    simp [knownTarget, hk] at hc
+    subst pc
+    exact Generic.Known.eval_sound (known_reg hs) hp (by simp [flag]) hk
+
 theorem sound {f : Fn} {E : Env32} {D : Dom32} {entryVal : Val}
     (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0) :
     Generic.Transfer.Sound (transfer f) Lower.sem ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0)
@@ -509,9 +624,9 @@ theorem sound {f : Fn} {E : Env32} {D : Dom32} {entryVal : Val}
         have hp := returnTarget_sound sf he hpre h hpc hs hrt
         refine ⟨{ m with pc := e.eval m }, [], rfl, ⟨by simpa using hp, hn, hsMax, ι, ?_, hs, hl⟩, by simp⟩
         exact hIt ▸ h.setPc_it hn (e.eval m) m.aux.1
-      · cases hv : Generic.Known.eval q.reg q.pc flag e <;> simp [stepLocal, hrt, hv] at hc
+      · cases hv : knownTarget f q e <;> simp [stepLocal, hrt, hv] at hc
         subst q'
-        have hp := Generic.Known.eval_sound (known_reg hs) hpc (by simp [flag]) hv
+        have hp := knownTarget_sound sf he hpre h hpc hs hv
         refine ⟨{ m with pc := e.eval m }, [], rfl, ⟨by simpa [hactive] using hp, hn, hsMax, ι, ?_, hs, hl⟩, by simp⟩
         exact hIt ▸ h.setPc_it hn (e.eval m) m.aux.1
     case setFlags fe =>
@@ -575,7 +690,7 @@ theorem sound {f : Fn} {E : Env32} {D : Dom32} {entryVal : Val}
     case guard c =>
       obtain ⟨hc, rfl⟩ := hc
       have heval : c.eval m = true := by
-        rcases hc with hc | hc
+        rcases hc with (hc | hc) | hc
         · unfold checkGuard at hc
           split at hc
           next ht => exact Generic.Known.cond_sound (known_reg hs) hpc (by simp [flag]) ht
@@ -586,6 +701,7 @@ theorem sound {f : Fn} {E : Env32} {D : Dom32} {entryVal : Val}
               have hent : ent (f.hypsOf q.ty) p = true := by simpa [hg] using hc
               exact guardGoal_eval h hpc hs hg (ent_sound hent ι (baseFacts_hold sf he rfl hpre h))
         · exact returnGuard_sound sf he hpre h hpc hs hc
+        · exact calleeGuard_sound sf he hpre h hpc hs hc
       exact ⟨m, [], by simp [MOp.step, heval], ⟨by simpa [MState.setReg, hactive] using hpc, hn, hsMax, ι, h, hs, hl⟩, by simp⟩
     case «opaque» op ds srcs =>
       cases op
