@@ -11,7 +11,7 @@ and every finished left segment run is matched by a finished right segment run, 
 invariant. Segments are where the left and right runs are compared; inside a segment nothing
 relates the two states (a replaced region may take any number of steps on either side).
 
-`RelSim.total`: every finished left run from a related pair is matched by a finished right run
+`RelSim.match_finished_run`: every finished left run from a related pair is matched by a finished right run
 with `obs`. With a deterministic right side this is `TotalRefine` (`RelSim.totalRefine`).
 
 `RegionRefines`: the interface through which a checker's theorem about one region pair enters
@@ -37,7 +37,7 @@ structure RelSim (stepL stepR : σ → σ → Prop) (inL inR : σ → Prop) (Inv
 namespace RelSim
 variable {stepL stepR : σ → σ → Prop} {inL inR : σ → Prop} {Inv obs : σ → σ → Prop}
 
-theorem total_N (h : RelSim stepL stepR inL inR Inv obs) :
+theorem match_finished_run_N (h : RelSim stepL stepR inL inR Inv obs) :
     ∀ n l f, Run.N stepL inL n l f → ∀ r, Inv l r → ∃ g, Run stepR inR r g ∧ obs f g := by
   intro n
   induction n using Nat.strongRecOn with
@@ -54,15 +54,15 @@ theorem total_N (h : RelSim stepL stepR inL inR Inv obs) :
 
 /-- **Relational composition**: every finished left run from a related pair is matched by a
     finished right run, observably equal. -/
-theorem total (h : RelSim stepL stepR inL inR Inv obs) {l r f : σ} (inv : Inv l r)
+theorem match_finished_run (h : RelSim stepL stepR inL inR Inv obs) {l r f : σ} (inv : Inv l r)
     (run : Run stepL inL l f) : ∃ g, Run stepR inR r g ∧ obs f g := by
   obtain ⟨n, hn⟩ := run.toN
-  exact h.total_N n l f hn r inv
+  exact h.match_finished_run_N n l f hn r inv
 
 /-- With a deterministic right side, `RelSim` gives total refinement. -/
 theorem totalRefine (h : RelSim stepL stepR inL inR Inv obs) (hdR : Det stepR inR) {l r : σ}
     (inv : Inv l r) : TotalRefine stepL stepR inL inR obs l r :=
-  TotalRefine.of_runs hdR (fun _ run => h.total inv run)
+  TotalRefine.of_runs hdR (fun _ run => h.match_finished_run inv run)
 
 end RelSim
 

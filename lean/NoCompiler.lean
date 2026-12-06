@@ -59,6 +59,7 @@ import NoCompiler.Rel.Infer
 import NoCompiler.Rel.Refine
 import NoCompiler.Rel.Point
 import NoCompiler.Rel.Replacement
+import NoCompiler.Rel.ReplaceAdapter
 import NoCompiler.Core.CallProof
 import NoCompiler.Rel.CallProof
 import NoCompiler.Rel.Compose
