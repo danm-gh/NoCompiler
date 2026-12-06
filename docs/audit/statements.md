@@ -74,6 +74,8 @@ that no checked-in instance witnesses. Not covered today:
   docs/rel/replacement.md §10, §14). `person_prefix` drops H-term. `elfL.ParsedFor` is kernel-checked
   (`RelTests.PersonParsed.elfL_parsed`). `RelTests.PersonL4Hyps.person_l4_hyps` discharges H-cfi
   but for H-dyn, and H-miss for `sp`-based loads but for H-sp and H-miss-rest (§15).
+  H-dyn (the original never enters the region partway, after an indirect jump or a system call)
+  is input contract, as H-safe and H-term are; deriving it from the typed check is future work.
   Both theorems are **vacuous today**: person executes instructions RV64Mixed does not decode, so
   H-safe is false in the model (replacement.md §13).
   `RelTests.ReplaceMixedSafe.safe_term` derives H-safe and H-term from the typed check for a typed
