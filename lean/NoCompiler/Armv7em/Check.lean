@@ -550,6 +550,23 @@ def evalShiftExpr (e : IExpr) (sh : ShiftType) (amt : Nat) : Option IExpr :=
   | .lsl => if amt < 32 then some (e.smul (Int.ofNat (2 ^ amt))) else some (.lit 0)
   | _ => if amt == 0 then some e else none
 
+/-- Transfer a register write using an affine value when available and a fresh word otherwise. -/
+def assignTransfer (f : Fn) (S : Ty) (pc : Addr32) (dest : Reg4)
+    (value : Shared.VExp 32 Lower.Reg) : Option Ty :=
+  if dest = Reg4.pc then none
+  else some (match Lower.affine S pc value with
+    | some x => S.setReg dest x
+    | none => Fn.writeFresh S dest (max f.fresh (S.maxVar + 1)) (2 ^ 32))
+
+theorem assignTransfer_lit (f : Fn) (S : Ty) (pc : Addr32) (dest : Reg4) (word : Word32) :
+    f.assignTransfer S pc dest (.lit word) =
+      if dest = Reg4.pc then none else some (S.setReg dest (.lit (Int.ofNat word.toNat))) := rfl
+
+theorem assignTransfer_literalAddress (f : Fn) (S : Ty) (pc : Addr32) (dest : Reg4) (imm : Int) :
+    f.assignTransfer S pc dest (Lower.literalAddress imm) =
+      if dest = Reg4.pc then none else some (S.setReg dest (.lit
+        (Int.ofNat ((alignDown4 (pc + 4#32) + BitVec.ofInt 32 imm).toNat)))) := rfl
+
 /-- A capability-covered load introduces a fresh symbolic value with its width bound. -/
 def loadTransfer (f : Fn) (S : Ty) (pc : Addr32) (dest : Reg4) (acc : Shared.Access)
     (addr : Shared.VExp 32 Lower.Reg) : Option Ty := do
@@ -620,10 +637,7 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
     if rd == Reg4.pc then false
     else goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
   | .adr rd imm _ =>
-    if rd == Reg4.pc then false
-    else
-      let res := alignDown4 (f.pcOf k + 4#32) + BitVec.ofInt 32 imm
-      goNext (S.setReg rd (.lit (Int.ofNat res.toNat)))
+    (f.assignTransfer S (f.pcOf k) rd (Lower.literalAddress imm)).any goNext
   | .addImm rd rn imm sf sup _ =>
     if rd == Reg4.pc then false
     else

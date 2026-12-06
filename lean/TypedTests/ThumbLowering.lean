@@ -215,6 +215,13 @@ private def literalFn (extent : Int) : Fn :=
     fresh := 10
     types := [(0, start), (1, start)] }
 
+example :
+    ((literalFn 4).assignTransfer {} 0x1002 Reg4.r0 (Lower.literalAddress 8)).bind
+      (fun S => S.reg Reg4.r0) = some (.lit 0x100c) := by decide +kernel
+
+example :
+    ((literalFn 4).assignTransfer {} 0x1002 Reg4.pc (.lit 0)).isNone = true := by decide +kernel
+
 example : (literalFn 4).check .base literalImage = true := by decide +kernel
 
 -- Semantic negative: the load would read beyond the capability.

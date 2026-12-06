@@ -1106,19 +1106,31 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
   | adr rd imm wd =>
     unfold Fn.stepBody at hstep; dsimp only at hstep
     by_cases hrd : rd = Reg4.pc
-    · simp [hrd] at hstep
+    · simp [Fn.assignTransfer_literalAddress, hrd] at hstep
     have hrdB : (rd == Reg4.pc) = false := beq_false_of_ne hrd
-    simp only [hrdB, Bool.false_eq_true, ↓reduceIte] at hstep
+    simp only [Fn.assignTransfer_literalAddress, hrd, ↓reduceIte, Option.any] at hstep
     have hex' : exec prof (.adr rd imm wd) s =
         some (((s.setReg rd (alignDown4 (f.pcOf k + 4#32) + BitVec.ofInt 32 imm)).setPc
           (s.pc + BitVec.ofNat 32 (Instr.adr rd imm wd).width)).advanceIT) := by
       rw [hExec] <;> simp [hrdB, hpc]
-    have h1 := h.setReg_expr hrd (hasInt32_lit ι (alignDown4 (f.pcOf k + 4#32) + BitVec.ofInt 32 imm))
+    let word := alignDown4 (f.pcOf k + 4#32) + BitVec.ofInt 32 imm
+    have ha : (Lower.literalAddress imm).eval (Lower.view s) = word := by
+      change alignDown4 (s.pc + 4#32) + BitVec.ofInt 32 imm = word
+      rw [hpc]
+    have hc : f.assignTransfer S (f.pcOf k) rd (Lower.literalAddress imm) =
+        some (S.setReg rd (.lit (Int.ofNat word.toNat))) := by
+      simp [Fn.assignTransfer_literalAddress, hrd, word]
+    obtain ⟨m', ι', hrun, hnext, hlow⟩ := Lower.assignTransfer_sound sf
+      (m := Lower.view s) (Lower.unview_view s ▸ h) hpc hc
+    simp [Shared.MOp.step, ha] at hrun
+    subst m'
+    have h1 : Holds f E (S.setReg rd (.lit (Int.ofNat word.toNat))) (s.setReg rd word) ι' := by
+      simpa [Lower.unview, Lower.view, Shared.MState.setReg, State.setReg, hrd] using hnext
     exact finish_step_reach sf he hpre hk hd hi (hPureOk (by simpa using hAccessExec)) hpc hw hex'
       (Ty.setReg_noPc hnoPc hrd)
       (by unfold State.inITBlock; simp [State.setReg, hrd]; simpa [State.inITBlock] using hitWf) h1
       (by unfold State.inITBlock; simp [State.setReg, Ty.setReg, hrd]; simpa [State.inITBlock] using hitEq)
-      (fun _ _ => rfl) hstep
+      hlow hstep
   | addImm rd rn imm sfF sup wd =>
     unfold Fn.stepBody at hstep; dsimp only at hstep
     by_cases hrd : rd = Reg4.pc

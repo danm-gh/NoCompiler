@@ -32,6 +32,30 @@ theorem affine_sound {f : Fn} {E : Env32} {S : Ty} {ι : Val} {pc : Addr32}
     · rw [hpc]
       exact HasIntW.lit_toNat pc
 
+theorem assignTransfer_sound {f : Fn} {E : Env32} {S S' : Ty} {ι : Val}
+    {m : MState 32 Reg Aux} {pc : Addr32} {dest : Reg4} {value : VExp 32 Reg}
+    (sf : StructFacts f) (h : Holds f E S (unview m) ι) (hpc : m.pc = pc)
+    (hc : f.assignTransfer S pc dest value = some S') :
+    ∃ m' ι', MOp.step sem m (.setReg (some dest) value) = (.ok m', []) ∧
+      Holds f E S' (unview m') ι' ∧ (∀ x < f.fresh, ι' x = ι x) := by
+  by_cases hd : dest = Reg4.pc
+  · simp [Fn.assignTransfer, hd] at hc
+  let word := value.eval m
+  let m' := m.setReg (some dest) word
+  have hm' : unview m' = (unview m).setReg dest word := by
+    simp [m', unview, MState.setReg, State.setReg, hd]
+  cases hv : affine S pc value with
+  | none =>
+    simp [Fn.assignTransfer, hd, hv] at hc
+    subst S'
+    obtain ⟨hnext, hlow⟩ := h.writeFresh_sound sf hd (Nat.le_refl _) word.isLt
+    exact ⟨m', _, rfl, hm'.symm ▸ hnext,
+      fun x hx => hlow x (Nat.lt_of_lt_of_le hx (Nat.le_max_left ..))⟩
+  | some x =>
+    simp [Fn.assignTransfer, hd, hv] at hc
+    subst S'
+    exact ⟨m', ι, rfl, hm'.symm ▸ h.setReg_expr hd (affine_sound h hpc hv), fun _ _ => rfl⟩
+
 theorem storeTransfer_sound {f : Fn} {E : Env32} {D : Dom32} {S S' : Ty} {ι : Val}
     {m : MState 32 Reg Aux} {pc : Addr32}
     {acc : Shared.Access} {addr value : VExp 32 Reg}
