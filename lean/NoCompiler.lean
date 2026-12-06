@@ -60,6 +60,8 @@ import NoCompiler.Rel.Refine
 import NoCompiler.Rel.Point
 import NoCompiler.Rel.Replacement
 import NoCompiler.Rel.ReplaceAdapter
+import NoCompiler.Rel.ReplaceCongr
+import NoCompiler.Rel.ReplaceCtx
 import NoCompiler.Core.CallProof
 import NoCompiler.Rel.CallProof
 import NoCompiler.Rel.Compose
