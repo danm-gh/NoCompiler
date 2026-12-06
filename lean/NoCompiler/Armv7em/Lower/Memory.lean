@@ -44,11 +44,11 @@ def loadReg (size : MemWidth) (signed : Bool) (rt rn : Reg4) (mode : AddrMode)
     | some e => if rn = Reg4.sp then [.guard (.eq (.bin .and e (.lit 3#32)) (.lit 0#32))] else []
     | none => []
   let writeback := match wb with
-    | some e => if rn = Reg4.pc then [] else [.setReg (some rn) e]
+    | some e => if rn = Reg4.pc ∨ rn = rt then [] else [.setReg (some rn) e]
     | none => []
   withIT false width
-    (wbGuard ++ [.load none ⟨size.bytes, size.bytes, signed⟩ addr] ++ writeback ++
-      [.setReg (some rt) (.reg none)] ++ fallthrough width)
+    (wbGuard ++ [.load (some rt) ⟨size.bytes, size.bytes, signed⟩ addr] ++ writeback ++
+      fallthrough width)
 
 def fromDual : DualMode → AddrMode
   | .off imm => .off imm
@@ -178,7 +178,12 @@ private def loadRegTrace (size : MemWidth) (rn : Reg4) (mode : AddrMode) (s : St
   if s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV then []
   else [.rd (evalAddrMode s rn mode).1 size.bytes]
 
-set_option maxHeartbeats 650000 in
+private theorem distinctWrites {a b r : Reg4} {x y z : Word32} (h : a ≠ b) :
+    (if r = a then x else if r = b then y else z) =
+      if r = b then y else if r = a then x else z := by
+  by_cases ha : r = a <;> by_cases hb : r = b <;> simp_all
+
+set_option maxHeartbeats 1600000 in
 theorem loadReg_run (prof : Profile) (size : MemWidth) (signed : Bool) (rt rn : Reg4)
     (mode : AddrMode) (width : Nat) (s : State) (hpc : rt ≠ Reg4.pc) (hsp : rt ≠ Reg4.sp) :
     MOp.run sem (loadReg size signed rt rn mode width) (view s) =
@@ -189,6 +194,7 @@ theorem loadReg_run (prof : Profile) (size : MemWidth) (signed : Bool) (rt rn : 
   by_cases hcond : condHolds (BitVec.ofNat 4 (s.itState.toNat >>> 4))
     s.flagN s.flagZ s.flagC s.flagV = true <;>
   by_cases hrn : rn = Reg4.pc <;>
+  by_cases hsame : rn = rt <;>
   by_cases hal : (evalAddrMode s rn mode).1.toNat % size.bytes = 0 <;>
   by_cases hwb : (evalAddrMode s rn mode).2.all (spWriteOk rn) = true <;>
   cases mode <;>
@@ -199,7 +205,7 @@ theorem loadReg_run (prof : Profile) (size : MemWidth) (signed : Bool) (rt rn : 
     VExp.eval, CExp.eval, BinOp.eval, seqR, MState.setReg, MState.setRegs, sem, view, readReg,
     loadRegTrace, exec, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, State.currentCond,
     State.inITBlock, State.reg, State.setPc, State.setReg, State.advanceIT, spWriteGuard,
-    spWriteOk, Instr.width, evalAddrMode, aligned32, hzero, hcond, hpc, hpcVal, hsp, hrn, hal, shift_clamped,
+    spWriteOk, Instr.width, evalAddrMode, aligned32, hzero, hcond, hpc, hpcVal, hsp, hrn, hsame, Ne.symm, hal, shift_clamped,
     loadVal_eq, -BitVec.toNat_shiftLeft, -BitVec.toNat_add, -BitVec.shiftLeft_add_distrib] <;>
   try (funext r; cases r <;> simp [Option.elim])
   all_goals
@@ -207,13 +213,14 @@ theorem loadReg_run (prof : Profile) (size : MemWidth) (signed : Bool) (rt rn : 
     <;> simp_all [MOp.run_cons, MOp.exec1, MOp.step, VExp.eval, CExp.eval, BinOp.eval,
       seqR, MState.setReg, MState.setRegs, Option.elim, loadVal_eq,
       -BitVec.toNat_shiftLeft, -BitVec.toNat_add, -BitVec.shiftLeft_add_distrib]
-    <;> try (funext r; cases r <;> simp_all)
+    <;> try (funext r; cases r <;> simp_all [eq_comm (a := rn) (b := rt)])
   all_goals
     rename_i rm shift
     by_cases hrm : rm = Reg4.pc <;>
       simp_all [VExp.eval, BinOp.eval, loadVal_eq, -BitVec.toNat_shiftLeft,
         -BitVec.toNat_add, -BitVec.shiftLeft_add_distrib] <;>
       try (funext r; cases r <;> simp_all)
+  all_goals exact distinctWrites (by first | exact hsame | exact Ne.symm hsame | exact Ne.symm hsp)
 
 theorem loadReg_ok (prof : Profile) (P : Perm32) (size : MemWidth) (signed : Bool)
     (rt rn : Reg4) (mode : AddrMode) (width : Nat) (s : State) (hpc : rt ≠ Reg4.pc) :

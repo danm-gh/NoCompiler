@@ -567,26 +567,26 @@ theorem assignTransfer_literalAddress (f : Fn) (S : Ty) (pc : Addr32) (dest : Re
       if dest = Reg4.pc then none else some (S.setReg dest (.lit
         (Int.ofNat ((alignDown4 (pc + 4#32) + BitVec.ofInt 32 imm).toNat)))) := rfl
 
-/-- A capability-covered load introduces a fresh symbolic value with its width bound. -/
+/-- A full-word load can recover a symbolic value from a tracked stack slot. -/
+def loadSlot (f : Fn) (S : Ty) (ea : IExpr) (bytes : Nat) : Option IExpr :=
+  if bytes = 4 then (f.stackOffset? S ea 4 4).bind S.getSlot4 else none
+
+/-- Check a typed read and recover a stack slot when one is tracked. -/
+def loadAt (f : Fn) (S : Ty) (dest : Reg4) (acc : Shared.Access) (ea : IExpr) : Option Ty :=
+  if dest = Reg4.pc ∨ dest = Reg4.sp then none
+  else if !f.memAccessOk S ea acc.bytes acc.align false then none
+  else match f.loadSlot S ea acc.bytes with
+    | some e => some (S.setReg dest e)
+    | none =>
+      let bound := if acc.signed then 2 ^ 32 else 2 ^ (8 * acc.bytes)
+      some (Fn.writeFresh S dest (max f.fresh (S.maxVar + 1)) bound)
+
+/-- Consume one lowered load micro-op. -/
 def loadTransfer (f : Fn) (S : Ty) (pc : Addr32) (dest : Reg4) (acc : Shared.Access)
     (addr : Shared.VExp 32 Lower.Reg) : Option Ty := do
   let ea ← Lower.affine S pc addr
-  if dest = Reg4.pc ∨ dest = Reg4.sp then none
-  else if !f.capCovers S ea acc.bytes acc.align false then none
-  else
-    let bound := if acc.signed then 2 ^ 32 else 2 ^ (8 * acc.bytes)
-    some (Fn.writeFresh S dest (max f.fresh (S.maxVar + 1)) bound)
+  f.loadAt S dest acc ea
 
-theorem loadTransfer_literal (f : Fn) (S : Ty) (pc : Addr32) (dest : Reg4)
-    (acc : Shared.Access) (imm : Int) :
-    f.loadTransfer S pc dest acc (Lower.literalAddress imm) =
-      if dest = Reg4.pc ∨ dest = Reg4.sp then none
-      else if !f.capCovers S (.lit (Int.ofNat
-        ((alignDown4 (pc + 4#32) + BitVec.ofInt 32 imm).toNat))) acc.bytes acc.align false then none
-      else some (Fn.writeFresh S dest (max f.fresh (S.maxVar + 1))
-        (if acc.signed then 2 ^ 32 else 2 ^ (8 * acc.bytes))) := rfl
-
-/-- Typed facts, the current program counter, and the one known lowering temporary. -/
 structure ValueFlow where
   ty : Ty
   pc : Addr32
@@ -682,7 +682,7 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
   | .movImm .. | .mvnImm .. | .mvnReg .. | .adr ..
   | .tstImm .. | .tstReg .. | .logImm .. | .logReg .. | .shiftImm ..
   | .bfx .. | .bfc .. | .bfi .. | .rev .. | .mul .. | .mla .. | .mls ..
-  | .div .. | .str .. | .ldrLit ..
+  | .div .. | .str .. | .ldr .. | .ldrLit .. | .strd ..
   | .umull .. | .smull .. | .umlal .. | .smlal ..
   | .smlaxy .. | .smulxy .. | .smuad .. | .smlad .. | .qaddsub .. | .padd16 .. =>
     f.checkLinear k S i
@@ -793,37 +793,6 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
   | .clz rd _ =>
     if rd == Reg4.pc then false
     else goNext (writeFresh S rd x0 33)
-  | .ldr w signed rt rn mode _ =>
-    if rt == Reg4.pc then false
-    else
-      let eaWb? : Option (IExpr × Option IExpr) :=
-        match S.reg rn, mode with
-        | some b, .off imm => some (b.add (.lit imm), none)
-        | some b, .pre imm => some (b.add (.lit imm), some (b.add (.lit imm)))
-        | some b, .post imm => some (b, some (b.add (.lit imm)))
-        | some b, .reg rm sh =>
-          (S.reg rm).map fun m => (b.add (m.smul (Int.ofNat (2 ^ sh))), none)
-        | none, _ => none
-      match eaWb? with
-      | none => false
-      | some (ea, wb) =>
-        if !f.memAccessOk S ea w.bytes w.bytes false then false
-        else
-          let S1 := match wb with
-            | some a => if rn == Reg4.pc then S else S.setReg rn a
-            | none => S
-          let S2 :=
-            if w == .w then
-              match f.stackOffset? S ea 4 4 with
-              | some c =>
-                match S.getSlot4 c with
-                | some ev => S1.setReg rt ev
-                | none => writeFresh S1 rt x0 (2 ^ 32)
-              | none => writeFresh S1 rt x0 (2 ^ 32)
-            else
-              let bound := if signed then 2 ^ 32 else 2 ^ (8 * w.bytes)
-              writeFresh S1 rt x0 bound
-          goNext S2
   | .ldrd rt rt2 rn mode =>
     if rt == Reg4.pc || rt2 == Reg4.pc || rt == rt2 then false
     else
@@ -850,36 +819,6 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
               | some e2 => sA.setReg rt2 e2
               | none => writeFresh sA rt2 (x0 + 1) (2 ^ 32)
             | none => writeFresh (writeFresh S1 rt x0 (2 ^ 32)) rt2 (x0 + 1) (2 ^ 32)
-          goNext S2
-  | .strd rt rt2 rn mode =>
-    if rt == Reg4.pc || rt2 == Reg4.pc then false
-    else
-      let eaWb? : Option (IExpr × Option IExpr) :=
-        match S.reg rn, mode with
-        | some b, .off imm => some (b.add (.lit imm), none)
-        | some b, .pre imm => some (b.add (.lit imm), some (b.add (.lit imm)))
-        | some b, .post imm => some (b, some (b.add (.lit imm)))
-        | none, _ => none
-      match eaWb? with
-      | none => false
-      | some (ea, wb) =>
-        if !f.memAccessOk S ea 8 4 true then false
-        else
-          let S1 :=
-            if f.capCovers S ea 8 4 true then S
-            else
-              match f.stackOffset? S ea 8 4 with
-              | some c =>
-                let sA := match S.reg rt with
-                  | some v1 => S.setSlot4 c v1
-                  | none => S.killSlots c (c + 4)
-                match S.reg rt2 with
-                | some v2 => sA.setSlot4 (c + 4) v2
-                | none => sA.killSlots (c + 4) (c + 8)
-              | none => S.clearSlots
-          let S2 := match wb with
-            | some a => if rn == Reg4.pc then S1 else S1.setReg rn a
-            | none => S1
           goNext S2
   | .push rl _ =>
     if rl.getLsbD 13 || rl.getLsbD 15 then false

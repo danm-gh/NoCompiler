@@ -85,6 +85,24 @@ theorem storeTransfer_sound {f : Fn} {E : Env32} {D : Dom32} {S S' : Ty} {ι : V
       · simpa [Ev.allowedBy] using hwritable
     · simp [Fn.storeTransfer, Fn.storeAt, hea, hck] at hc
 
+private theorem loadSlot_sound {f : Fn} {E : Env32} {S : Ty} {ι : Val}
+    {m : MState 32 Reg Aux} {ea : IExpr} {a : Addr32} {acc : Shared.Access} {e : IExpr}
+    (sf : StructFacts f) (h : Holds f E S (unview m) ι) (ha : HasInt32 ι a ea)
+    (hc : f.loadSlot S ea acc.bytes = some e) :
+    HasInt32 ι (Shared.loadVal m.mem acc a) e := by
+  by_cases hw : acc.bytes = 4
+  · cases hs : f.stackOffset? S ea 4 4 with
+    | none => simp [Fn.loadSlot, hw, hs] at hc
+    | some c =>
+      simp [Fn.loadSlot, hw, hs] at hc
+      have heq := (stackOffset_sound sf h ha hs).1
+      have hslot := h.slots4 (c, e) (lookup_mem hc)
+      obtain ⟨n, al, sign⟩ := acc
+      change n = 4 at hw
+      subst n
+      cases sign <;> simpa [heq, Shared.loadVal, read32, unview] using hslot.2.2.2
+  · simp [Fn.loadSlot, hw] at hc
+
 theorem loadTransfer_sound {f : Fn} {E : Env32} {D : Dom32} {S S' : Ty} {ι : Val}
     {m : MState 32 Reg Aux} {pc : Addr32} {dest : Reg4}
     {acc : Shared.Access} {addr : VExp 32 Reg}
@@ -99,53 +117,35 @@ theorem loadTransfer_sound {f : Fn} {E : Env32} {D : Dom32} {S S' : Ty} {ι : Va
   | none => simp [Fn.loadTransfer, hea] at hc
   | some ea =>
     by_cases hd : dest = Reg4.pc ∨ dest = Reg4.sp
-    · simp [Fn.loadTransfer, hea, hd] at hc
-    by_cases hck : f.capCovers S ea acc.bytes acc.align false = true
-    · simp [Fn.loadTransfer, hea, hd, hck] at hc
-      subst S'
-      have ha := affine_sound h hpc hea
-      have ⟨halign, _, hperm⟩ := capCovers_sound sf he hpre h ha hw hal hck
+    · simp [Fn.loadTransfer, Fn.loadAt, hea, hd] at hc
+    by_cases hck : f.memAccessOk S ea acc.bytes acc.align false = true
+    · have ha := affine_sound h hpc hea
+      have ⟨halign, hperm⟩ := memAccessOk_sound sf he hpre h ha hw hal hck
       let a := addr.eval m
       let v := Shared.loadVal m.mem acc a
       have hdest : dest ≠ Reg4.pc := fun e => hd (.inl e)
-      obtain ⟨hnext, hlow⟩ := h.writeFresh_sound sf hdest (Nat.le_refl _)
-        (Generic.loadVal_bound m.mem a acc)
-      refine ⟨m.setReg (some dest) v, [.rd a acc.bytes], _, ?_, ?_,
-        fun n hn => hlow n (Nat.lt_of_lt_of_le hn (Nat.le_max_left ..)), ?_⟩
-      · simp [MOp.step, a, v, show (addr.eval m).toNat % acc.align = 0 from halign]
-      · simpa [unview, MState.setReg, State.setReg, hdest] using hnext
-      · simpa [Ev.allowedBy] using hperm
-    · simp [Fn.loadTransfer, hea, hd, hck] at hc
-
-theorem literalTransfer_sound {f : Fn} {E : Env32} {D : Dom32} {S S' : Ty}
-    {ι : Val} {s : State} {pc : Addr32} {dest : Reg4}
-    (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
-    (h : Holds f E S s ι) (hpc : s.pc = pc) (size : MemWidth) (signed : Bool) (imm : Int)
-    (hc : f.loadTransfer S pc dest ⟨size.bytes, size.bytes, signed⟩ (literalAddress imm) = some S') :
-    let a := alignDown4 (pc + 4#32) + BitVec.ofInt 32 imm
-    let v := loadMemVal s.mem a size signed
-    aligned32 a size.bytes ∧ ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canRead a size.bytes ∧
-      ∃ ι', Holds f E S' (s.setReg dest v) ι' ∧ ∀ x < f.fresh, ι' x = ι x := by
-  have hU : unview (view s) = s := by cases s; rfl
-  have hwidth : 1 ≤ size.bytes := by cases size <;> decide
-  have hdest : dest ≠ Reg4.pc := by
-    intro eq
-    simp [Fn.loadTransfer_literal, eq] at hc
-  obtain ⟨m', trace, ι', hrun, hnext, hlow, hperm⟩ :=
-    loadTransfer_sound sf he hpre (m := view s) (hU ▸ h) hpc hwidth hwidth hc
-  dsimp only
-  let a := alignDown4 (pc + 4#32) + BitVec.ofInt 32 imm
-  have hea : (literalAddress imm).eval (view s) = a := by
-    change alignDown4 (s.pc + 4#32) + BitVec.ofInt 32 imm = a
-    rw [hpc]
-  have hal : aligned32 a size.bytes := by
-    by_cases hp : a.toNat % size.bytes = 0
-    · exact hp
-    · simp [MOp.step, hea, hp] at hrun
-  simp [MOp.step, hea, show a.toNat % size.bytes = 0 from hal, loadVal_eq] at hrun
-  obtain ⟨rfl, rfl⟩ := hrun
-  refine ⟨hal, hperm (.rd a size.bytes) (by simp), ι', ?_, hlow⟩
-  simpa [unview, view, MState.setReg, State.setReg, hdest] using hnext
+      have hs : unview (m.setReg (some dest) v) = (unview m).setReg dest v := by
+        simp [unview, MState.setReg, State.setReg, hdest]
+      have hrun : MOp.step sem m (.load (some dest) acc addr) =
+          (.ok (m.setReg (some dest) v), [.rd a acc.bytes]) := by
+        simp [MOp.step, a, v, show (addr.eval m).toNat % acc.align = 0 from halign]
+      have hp : ∀ e ∈ [.rd a acc.bytes],
+          Ev.allowedBy ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) e := by
+        simpa [Ev.allowedBy] using hperm
+      cases hslot : f.loadSlot S ea acc.bytes with
+      | none =>
+        simp [Fn.loadTransfer, Fn.loadAt, hea, hd, hck, hslot] at hc
+        subst S'
+        obtain ⟨hnext, hlow⟩ := h.writeFresh_sound sf hdest (Nat.le_refl _)
+          (Generic.loadVal_bound m.mem a acc)
+        exact ⟨_, _, _, hrun, hs.symm ▸ hnext,
+          fun n hn => hlow n (Nat.lt_of_lt_of_le hn (Nat.le_max_left ..)), hp⟩
+      | some e =>
+        simp [Fn.loadTransfer, Fn.loadAt, hea, hd, hck, hslot] at hc
+        subst S'
+        have hv : HasInt32 ι v e := loadSlot_sound sf h ha hslot
+        exact ⟨_, _, ι, hrun, hs.symm ▸ h.setReg_expr hdest hv, fun _ _ => rfl, hp⟩
+    · simp [Fn.loadTransfer, Fn.loadAt, hea, hd, hck] at hc
 
 end Lower
 namespace Fn.ValueFlow
@@ -260,11 +260,13 @@ private theorem load_noPc {f : Fn} {S S' : Ty} {pc : Addr32} {dest : Reg4}
   | none => simp [Fn.loadTransfer, he] at hc
   | some ea =>
     by_cases hd : dest = Reg4.pc ∨ dest = Reg4.sp
-    · simp [Fn.loadTransfer, he, hd] at hc
-    by_cases hk : f.capCovers S ea acc.bytes acc.align false = true <;>
-      simp [Fn.loadTransfer, he, hd, hk] at hc
-    subst S'
-    exact Ty.writeFresh_noPc hn (fun e => hd (.inl e))
+    · simp [Fn.loadTransfer, Fn.loadAt, he, hd] at hc
+    have hp : dest ≠ Reg4.pc := fun e => hd (.inl e)
+    by_cases hk : f.memAccessOk S ea acc.bytes acc.align false = true <;>
+      simp [Fn.loadTransfer, Fn.loadAt, he, hd, hk] at hc
+    cases hslot : f.loadSlot S ea acc.bytes <;> simp only [hslot, Option.some.injEq] at hc <;> subst S'
+    · exact Ty.writeFresh_noPc hn hp
+    · exact Ty.setReg_noPc hn hp
 
 private theorem guardGoal_eval {f : Fn} {E : Env32} {q : ValueFlow}
     {m : MState 32 Lower.Reg Lower.Aux} {ι : Val} {c : CExp 32 Lower.Reg} {p : Constr}

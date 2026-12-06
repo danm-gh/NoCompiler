@@ -339,6 +339,20 @@ example : checkStore 0x1004 3 true = false := by decide +kernel
 example : checkStore 0x1004 4 false = false := by decide +kernel
 example : checkStore 0x1005 8 true = false := by decide +kernel
 
+private def loadTrackedSlot (offset : Int) :=
+  let fn := literalFn 0
+  let fn := { fn with sig := { fn.sig with stack := 8 } }
+  let oldSp : NoCompiler.Typed.IExpr := .var 9
+  let ty : Ty := { regs := [(Reg4.sp, oldSp)], slots4 := [(-4, .lit 37)] }
+  (fn.loadTransfer ty 0x1000 Reg4.r0 ⟨4, 4, false⟩
+    (.bin .add (Lower.readReg Reg4.sp) (.lit (BitVec.ofInt 32 offset)))).bind fun next =>
+      next.reg Reg4.r0
+
+example : loadTrackedSlot (-4) = some (.lit 37) := by decide +kernel
+
+-- Semantic negative: the stack read would extend past the entry SP.
+example : loadTrackedSlot 0 = none := by decide +kernel
+
 example : run (.strd Reg4.r0 Reg4.r1 Reg4.r2 (.off 4)) { entry with itState := 0 } =
     some (some 0x1004#32, [.wr 4#32 4, .wr 8#32 4]) := by decide +kernel
 
