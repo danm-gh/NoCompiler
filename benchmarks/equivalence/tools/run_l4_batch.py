@@ -14,6 +14,7 @@ from typed_copy import labels
 
 ROOT = Path(__file__).resolve().parents[3]
 CORPUS = ROOT / "benchmarks/equivalence/corpus/rv64"
+ELF_LAYOUT = ROOT / "examples/deploy/layout.ld"
 BOUNDARY = re.compile(r"^\s*(?:\.(?:globl|global|section|text|data|rodata)\b|[A-Za-z_]\w*:)")
 
 
@@ -53,7 +54,7 @@ def named_function(source, name, pad, *, extract=False):
 def elf(source, output, entry):
     obj = output.with_suffix(".o")
     checked([CLANG, *FLAGS["rv64"], "-c", str(source), "-o", str(obj)])
-    checked([LLD, "--no-relax", "--no-rosegment", "-Ttext=0x100000",
+    checked([LLD, "--no-relax", "-z", "max-page-size=4096", "-T", str(ELF_LAYOUT),
              "-e", entry, "-o", str(output), str(obj)])
 
 
@@ -68,6 +69,23 @@ def size(path, name):
     raise ValueError(f"{name} has no nonempty word-aligned symbol")
 
 
+def frame_annotation(left, lf, right, rf, stack):
+    """Recognize the single fixed RV64 frame and its direct 8-byte slots."""
+    bodies = (named_function(left, lf, 0, extract=True),
+              named_function(right, rf, 0, extract=True))
+    instructions = "\n".join(line.split("#", 1)[0]
+                             for body in bodies for line in body.splitlines())
+    moves = {int(n) for n in re.findall(r"\baddi\s+sp,\s*sp,\s*(-?\d+)\b", instructions)}
+    if not moves:
+        return ""
+    frame = max(moves)
+    if moves != {-frame, frame} or not 0 < frame <= stack or frame % 16:
+        return ""
+    offsets = {int(n) for n in re.findall(r"\b(?:ld|sd)\s+\w+,\s*(\d+)\(sp\)", instructions)}
+    slots = sorted(n for n in offsets if n % 8 == 0 and n + 8 <= frame)
+    return f"#:   frame {frame}" + (" slots " + ", ".join(map(str, slots)) if slots else "") + "\n"
+
+
 def signature(pair, name):
     args = pair["args"]
     registers = {arg["reg"]: f"in_{arg['reg']}" for arg in args}
@@ -80,15 +98,20 @@ def signature(pair, name):
     bounds = []
     for arg in args:
         ty, value = arg["type"], registers[arg["reg"]]
+        if ty in ("u64", "i64") or ty.startswith("ptr:"):
+            continue  # plain word bindings already allow all 64-bit values
         if ty.startswith("count:"):
             lo, hi = 0, int(ty.split(":")[1])
         elif ty.startswith("range:"):
             lo, hi = (int(n, 0) for n in ty.split(":")[1:])
-        elif ty in ("i32", "i64"):
+        elif re.fullmatch(r"[iu](8|16|32)", ty):
             bits = int(ty[1:])
-            lo, hi = -(1 << (bits - 1)), (1 << (bits - 1)) - 1
+            lo, hi = (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if ty[0] == "i" else (
+                0, (1 << bits) - 1)
+        elif ty == "bool":
+            lo, hi = 0, 1
         else:
-            lo, hi = 0, (1 << 64) - 1
+            raise ValueError(f"unsupported argument type {ty}")
         bounds.extend([f"{lo} <= {value}", f"{value} <= {hi}"])
     for buf in pair["buffers"]:
         base = pointers[buf["name"]]
@@ -103,9 +126,33 @@ def signature(pair, name):
         if not m:
             raise ValueError(f"unsupported manifest constraint {guard}")
         bounds.append(f"{m[2]} | {registers[m[1]]}")
-    lines.append("#:   requires " + ", ".join(bounds))
+    if bounds:
+        lines.append("#:   requires " + ", ".join(bounds))
     lines.append(f"#:   stack {pair['stack']}")
     return "\n".join(lines) + "\n"
+
+
+def expand_wide_li(source, directory):
+    """Use the corpus assembler's expansion for literal pseudos rejected by the typed parser."""
+    def expand(match):
+        try:
+            value = int(match[2], 0)
+        except ValueError:
+            return match[0]
+        if -(1 << 31) <= value < (1 << 32):
+            return match[0]
+        asm, obj = directory / "literal.s", directory / "literal.o"
+        asm.write_text(f".text\nli {match[1]}, {match[2]}\n")
+        checked([CLANG, *FLAGS["rv64"], "-c", str(asm), "-o", str(obj)])
+        listing = checked(["llvm-objdump", "-d", "--no-show-raw-insn", "-M", "no-aliases",
+                           str(obj)])
+        instructions = re.findall(r"^\s*[0-9a-f]+:\s*(.+)$", listing, re.MULTILINE)
+        if not instructions or "<unknown>" in instructions:
+            raise ValueError(f"unable to expand RV64 li {match[2]}")
+        return "\n".join("\t" + instruction for instruction in instructions)
+
+    return re.sub(r"^[ \t]*li\s+(\w+),[ \t]*([^\s#]+)[ \t]*(?:#.*)?$",
+                  expand, source, flags=re.MULTILINE)
 
 
 def prepare(pair, group, directory):
@@ -122,16 +169,25 @@ def prepare(pair, group, directory):
     left, lf, lsize = sources["left"]
     right, rf, rsize = sources["right"]
     original = directory / "original.s"
-    original.write_text(named_function(left, lf, (span - lsize) // 4)
-                        + f"\n.text\n.p2align 2\n.globl l4_batch_entry\n"
-                        f"l4_batch_entry:\n\tcall {lf}\n\tli a7, 93\n\tecall\n")
+    wrapper = (f"\n.text\n.p2align 2\n.globl l4_batch_entry\n"
+               f"l4_batch_entry:\n\tcall {lf}\n\tli a7, 93\n\tecall\n")
     image = directory / "original.elf"
-    elf(original, image, "l4_batch_entry")
+    pad = (span - lsize) // 4
+    original.write_text(named_function(left, lf, pad, extract=True) + wrapper)
+    try:
+        elf(original, image, "l4_batch_entry")
+    except ValueError as error:
+        if not external_reference(str(error)):
+            raise
+        # Keep the full left translation unit if the region refers to a helper or table.
+        original.write_text(named_function(left, lf, pad) + wrapper)
+        elf(original, image, "l4_batch_entry")
     padded = directory / "candidate-numeric.s"
     padded.write_text(named_function(right, rf, (span - rsize) // 4, extract=True))
     candidate = directory / "candidate.s"
     labels(padded, candidate)
-    candidate.write_text(signature(pair, rf) + candidate.read_text())
+    frame = frame_annotation(left, lf, right, rf, pair["stack"])
+    candidate.write_text(signature(pair, rf) + frame + expand_wide_li(candidate.read_text(), directory))
     for path in (padded, candidate):
         linked = path.with_suffix(".elf")
         elf(path, linked, rf)
@@ -142,6 +198,10 @@ def prepare(pair, group, directory):
     if padded.with_suffix(".text").read_bytes() != candidate.with_suffix(".text").read_bytes():
         raise ValueError("candidate label normalization changed the assembly bytes")
     return image, lf, candidate, rf, lsize, rsize, span
+
+
+def external_reference(detail):
+    return "undefined symbol" in detail or "Undefined temporary symbol" in detail
 
 
 def classify(log):
@@ -155,8 +215,12 @@ def classify(log):
         return "resource limit"
     if "lake build" in log or "lean-error" in log:
         return "Lean build"
+    if "differs on " in log:
+        return "sampled divergence"
+    if "no certificate proposed" in log:
+        return "no certificate proposal"
     if "not accepted" in log:
-        return "relational proof"
+        return "relational checker rejection"
     if "address" in log or "call site" in log or "scan" in log:
         return "ELF scan / placement"
     return "generator input / tool failure"
@@ -172,7 +236,11 @@ def run_pair(pair, group, index, args):
         row.update(left_bytes=lsize, right_bytes=rsize, region_bytes=span)
     except ValueError as error:
         log_path.write_text(str(error))
-        return row | {"result": "ELF construction", "detail": str(error).splitlines()[0]}
+        detail = str(error).splitlines()[0]
+        result = ("candidate external reference" if (directory / "original.elf").exists()
+                  and external_reference(detail)
+                  else "ELF construction")
+        return row | {"result": result, "detail": detail}
 
     if args.prepare_only:
         return row | {"result": "linked", "detail": str(image)}
@@ -196,9 +264,17 @@ def run_pair(pair, group, index, args):
                          proof["modules"]], cwd=args.lean)
         (directory / "build.log").write_text(build.stdout + build.stderr)
         if build.returncode == 0:
-            return row | {"result": "proved", "detail": proof["theorem"]}
+            report = re.search(
+                r"'" + re.escape(proof["theorem"]) + r"' depends on axioms: \[([^\]]*)\]",
+                build.stdout + build.stderr,
+            )
+            allowed = {"propext", "Classical.choice", "Quot.sound"}
+            if report and set(report[1].replace(",", " ").split()) <= allowed:
+                return row | {"result": "proved", "detail": proof["theorem"]}
+            return row | {"result": "axiom audit", "detail": report[0] if report else
+                          "missing axiom report for the generated theorem"}
         failures = [line for line in (build.stdout + build.stderr).splitlines()
-                    if line.startswith("error:") or line.startswith("✖")]
+                    if line.startswith("error:") and "build failed" not in line]
         return row | {"result": "Lean build" if build.returncode == 1 else "resource limit",
                       "detail": (failures or [f"lake exited {build.returncode}"])[0]}
     if result.returncode in (124, 137, 143):
@@ -211,9 +287,16 @@ def run_pair(pair, group, index, args):
     if proof_log.exists():
         log += proof_log.read_text()
     diagnostics = [line.strip() for line in log.splitlines()
-                   if line.strip().startswith(("why:", "error:", "warning:"))]
-    return row | {"result": classify(log),
-                  "detail": (diagnostics or details or ["no diagnostic"])[0]}
+                   if line.strip().startswith(("typed left:", "typed right:", "why:", "error:", "warning:"))]
+    typed_errors = [line for line in diagnostics if line.startswith("typed ")]
+    detail = (typed_errors or diagnostics or details or ["no diagnostic"])[0]
+    if (sample := re.search(r": left \[([^\]]*)\] right \[([^\]]*)\]", detail)):
+        regs = [int(reg) for reg in
+                "10 11 12 13 14 15 16 17 1 2 3 4 5 6 7 8 9 18 19 20 21 22 23 24 25 26 27 28 29 30 31".split()]
+        differences = [f"x{reg}" for reg, l, r in
+                       zip(regs, sample[1].split(", "), sample[2].split(", ")) if l != r]
+        detail = "sample differs in " + ", ".join(differences)
+    return row | {"result": classify(log), "detail": detail}
 
 
 def main():

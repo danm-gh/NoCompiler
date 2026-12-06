@@ -655,7 +655,12 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
             } else {
                 local.clone()
             };
-            let _ = ck
+            match std::fs::remove_file(&exp) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(format!("{}: {e}", exp.display())),
+            }
+            let check = ck
                 .arg("check")
                 .arg(&checked)
                 .arg("--export-lean")
@@ -688,6 +693,15 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
                         .collect::<Vec<_>>()
                         .join("\n");
                     export = Some((t, ns, ident));
+                }
+            }
+            if export.is_none()
+                && let Ok(check) = check
+            {
+                for stream in [&check.stdout, &check.stderr] {
+                    for line in String::from_utf8_lossy(stream).lines() {
+                        eprintln!("typed {tag}: {line}");
+                    }
                 }
             }
         }
