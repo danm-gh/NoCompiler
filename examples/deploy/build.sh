@@ -34,6 +34,12 @@ for f in l r; do
     ld.lld --build-id=none -z max-page-size=4096 -T layout-main.ld -e main "$scratch/main_$f.o" \
         -o "rv64-main_$f.elf"
 done
+# The AArch64 L4 pair checks a typed replacement from separately loaded Linux ELFs.
+for f in l r; do
+    clang --target=aarch64-linux-gnu -c "../rel/a64/replace_main_$f.s" -o "$scratch/a64_main_$f.o"
+    ld.lld -m aarch64elf -z max-page-size=4096 --no-relax -T layout-main-a64.ld -e main \
+        "$scratch/a64_main_$f.o" -o "a64-main_$f.elf"
+done
 for f in sum sum_idx sum_wrong; do
     clang --target=aarch64-unknown-elf -march=armv8.2-a -c "../rel/a64/$f.s" -o "$scratch/$f.o"
     ld.lld --build-id=none -z max-page-size=4096 -pie --hash-style=gnu \

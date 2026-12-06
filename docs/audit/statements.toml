@@ -375,6 +375,52 @@ category = "environment"
 source = "the deployment: the same auxiliary vector"
 type = "cL.auxiliary = cR.auxiliary"
 
+[[theorem]]
+name = "RelTests.L4MainA64.l4"
+module = "RelTests.L4MainA64"
+about = "Static AArch64 L4 typed refinement with code binding, candidate safety and termination from two Linux initial states"
+
+[[theorem.hypothesis]]
+name = "coupled"
+category = "environment"
+source = "the paired execve inputs, layout and initial machine choices are coupled"
+type = "NoCompiler.Deployment.Linux.CoupledA64 inL inR l r"
+
+[[theorem.hypothesis]]
+name = "aux"
+category = "environment"
+source = "the chosen auxiliary vectors coincide"
+type = "l.auxiliary = r.auxiliary"
+
+[[theorem.hypothesis]]
+name = "legalL"
+category = "environment"
+source = "the original ELF and handoff fit the Linux target policy"
+type = "(NoCompiler.Deployment.LinuxA64.target policy (RelTests.L4MainA64.image Bool.false)).legal inL l"
+
+[[theorem.hypothesis]]
+name = "legalR"
+category = "environment"
+source = "the candidate ELF and handoff fit the Linux target policy"
+type = "(NoCompiler.Deployment.LinuxA64.target policy (RelTests.L4MainA64.image Bool.true)).legal inR r"
+
+[[theorem]]
+name = "RelTests.L4MainA64.candidateHw"
+module = "RelTests.L4MainA64"
+about = "AArch64 L4 candidate memory safety and termination on hardware steps under the explicit SVC contract"
+
+[[theorem.hypothesis]]
+name = "legal"
+category = "environment"
+source = "the candidate ELF and handoff fit the Linux target policy"
+type = "(NoCompiler.Deployment.LinuxA64.target policy (RelTests.L4MainA64.image Bool.true)).legal input choice"
+
+[[theorem.hypothesis]]
+name = "handler"
+category = "environment"
+source = "the native SVC handler implements the modeled supervisor-call contract"
+type = "NoCompiler.A64.Adequacy.HandlerOk svc"
+
 # ---------------------------------------------------------------------------------------------
 # L4, first example (RelTests/L4Main.lean): A's replace_main (L3) on ELF files, with the L2 binding,
 # the in-place check and the coupled handoffs. The right process still starts from the left's state
