@@ -1,3 +1,5 @@
+import NoCompiler.Armv7em.Lower.RegisterShift
+import NoCompiler.Armv7em.Lower.Data
 import NoCompiler.Armv7em.Lower.LoadBlock
 import NoCompiler.Armv7em.Lower.Move
 import NoCompiler.Armv7em.Lower.Fields
@@ -28,9 +30,25 @@ def lower : Instr → Option (List Op)
     some (arithmeticImmediate rd (readReg rn) (.lit (~~~imm)) true true sf sup width)
   | .rsbImm rd rn imm sf sup width =>
     some (arithmeticImmediate rd (.not (readReg rn)) (.lit imm) true false sf sup width)
+  | .shiftReg st rd rn rm sf sup width => some (registerShift st rd rn rm sf sup width)
   | .shiftImm st rd rm amt sf sup width => some (shiftedWrite st rd rm amt sf sup width)
   | .mvnReg rd rm st amt sf sup width => some (shiftedNot rd rm st amt sf sup width)
   | .logReg op rd rn rm st amt sf sup width => some (shiftedLog op rd rn rm st amt sf sup width)
+  | .div signed rd rn rm => some (divide signed rd rn rm)
+  | .clz rd rm => some (countLeadingZeros rd rm)
+  | .rev kind rd rm width => some (reverse kind rd rm width)
+  | .extend signed half rd rm rot width => some (extendData signed half rd rm rot width)
+  | .sat signed rd rn satBits sh amt => some (saturating signed rd rn satBits sh amt)
+  | .smlaxy rd rn rm ra nTop mTop => some (multiplyHalfAccumulate rd rn rm ra nTop mTop)
+  | .smulxy rd rn rm nTop mTop => some (multiplyHalves rd rn rm nTop mTop)
+  | .smuad rd rn rm exchange => some (multiplyDual rd rn rm exchange)
+  | .smlad rd rn rm ra exchange => some (multiplyDualAccumulate rd rn rm ra exchange)
+  | .qaddsub sub dbl rd rm rn => some (saturatingAddSub sub dbl rd rm rn)
+  | .padd16 signed sub rd rn rm => some (parallelAdd sub rd rn rm)
+  | .umull rdLo rdHi rn rm => some (multiplyWide false rdLo rdHi rn rm)
+  | .smull rdLo rdHi rn rm => some (multiplyWide true rdLo rdHi rn rm)
+  | .umlal rdLo rdHi rn rm => some (multiplyWideAccumulate false rdLo rdHi rn rm)
+  | .smlal rdLo rdHi rn rm => some (multiplyWideAccumulate true rdLo rdHi rn rm)
   | .bfc rd lsb msb => some (clearBits rd lsb msb)
   | .bfi rd rn lsb msb => some (insertBits rd rn lsb msb)
   | .bfx signed rd rn lsb wm1 => some (extractBits signed rd rn lsb wm1)
@@ -67,8 +85,18 @@ def lower : Instr → Option (List Op)
   | .ldrd rt rt2 rn mode => some (loadDual rt rt2 rn mode)
   | _ => none
 
+def lowerFor (prof : Profile) (i : Instr) : Option (List Op) :=
+  if prof.allowsFeature i.feature then lower i else none
+
+theorem lowerFor_some {prof : Profile} {i : Instr} {ops : List Op}
+    (h : lowerFor prof i = some ops) :
+    prof.allowsFeature i.feature = true ∧ lower i = some ops := by
+  by_cases hf : prof.allowsFeature i.feature = true
+  · exact ⟨hf, by simpa [lowerFor, hf] using h⟩
+  · simp [lowerFor, hf] at h
+
 private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
-    (hl : lower i = some ops) :
+    (hallow : prof.allowsFeature i.feature = true) (hl : lower i = some ops) :
     (MOp.run sem ops (view s)).1 = (exec prof i s).elim .fault (fun s' => .ok (view s')) := by
   cases i <;> simp [lower] at hl
   case nop width => subst ops; rw [nop_run, nop_exec]; rfl
@@ -99,9 +127,25 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
     exact congrArg Prod.fst (arithmetic_run rd rn true imm true false sf sup width s)
   case movReg rd rm sf width => subst ops; rw [registerMove_run prof]
   case movt rd imm => subst ops; rw [moveTop_run prof]
+  case shiftReg st rd rn rm sf sup width => subst ops; rw [registerShift_run prof]
   case shiftImm st rd rm amt sf sup width => subst ops; rw [shiftedWrite_run prof]
   case mvnReg rd rm st amt sf sup width => subst ops; rw [shiftedNot_run prof]
   case logReg op rd rn rm st amt sf sup width => subst ops; rw [shiftedLog_run prof]
+  case div signed rd rn rm => subst ops; rw [divide_run prof]
+  case clz rd rm => subst ops; rw [countLeadingZeros_run prof]
+  case rev kind rd rm width => subst ops; rw [reverse_run prof]
+  case extend signed half rd rm rot width => subst ops; rw [extendData_run prof]
+  case sat signed rd rn satBits sh amt => subst ops; rw [saturating_run prof]
+  case smlaxy rd rn rm ra nTop mTop => subst ops; rw [multiplyHalfAccumulate_run prof rd rn rm ra nTop mTop s (by simpa [Instr.feature, Profile.allowsFeature] using hallow)]
+  case smulxy rd rn rm nTop mTop => subst ops; rw [multiplyHalves_run prof rd rn rm nTop mTop s (by simpa [Instr.feature, Profile.allowsFeature] using hallow)]
+  case smuad rd rn rm exchange => subst ops; rw [multiplyDual_run prof rd rn rm exchange s (by simpa [Instr.feature, Profile.allowsFeature] using hallow)]
+  case smlad rd rn rm ra exchange => subst ops; rw [multiplyDualAccumulate_run prof rd rn rm ra exchange s (by simpa [Instr.feature, Profile.allowsFeature] using hallow)]
+  case qaddsub sub dbl rd rm rn => subst ops; rw [saturatingAddSub_run prof sub dbl rd rm rn s (by simpa [Instr.feature, Profile.allowsFeature] using hallow)]
+  case padd16 signed sub rd rn rm => subst ops; rw [parallelAdd_run prof signed sub rd rn rm s (by simpa [Instr.feature, Profile.allowsFeature] using hallow)]
+  case umull rdLo rdHi rn rm => subst ops; rw [umull_run prof]
+  case smull rdLo rdHi rn rm => subst ops; rw [smull_run prof]
+  case umlal rdLo rdHi rn rm => subst ops; rw [umlal_run prof]
+  case smlal rdLo rdHi rn rm => subst ops; rw [smlal_run prof]
   case bfc rd lsb msb => subst ops; rw [clearBits_run prof]
   case bfi rd rn lsb msb => subst ops; rw [insertBits_run prof]
   case bfx signed rd rn lsb wm1 => subst ops; rw [extractBits_run prof]
@@ -149,13 +193,15 @@ def isa (prof : Profile) : IsaLowering 32 where
   exec := exec prof
   InstrOk := InstrOk prof
   handoff := fun _ _ => none
-  lower := lower
+  lower := lowerFor prof
   lower_exact := by
-    intro i ops s hl
-    rw [outcome prof i ops s hl]
+    intro i ops s hc
+    obtain ⟨hallow, hl⟩ := lowerFor_some hc
+    rw [outcome prof i ops s hallow hl]
     cases exec prof i s <;> rfl
   lower_access := by
-    intro i ops s P hl hnf
+    intro i ops s P hc hnf
+    obtain ⟨hallow, hl⟩ := lowerFor_some hc
     cases i <;> simp [lower] at hl
     case nop width =>
       subst ops
@@ -244,6 +290,10 @@ def isa (prof : Profile) : IsaLowering 32 where
       subst ops
       rw [moveTop_run prof]
       simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case shiftReg st rd rn rm sf sup width =>
+      subst ops
+      rw [registerShift_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
     case shiftImm st rd rm amt sf sup width =>
       subst ops
       rw [shiftedWrite_run prof]
@@ -255,6 +305,66 @@ def isa (prof : Profile) : IsaLowering 32 where
     case logReg op rd rn rm st amt sf sup width =>
       subst ops
       rw [shiftedLog_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case div signed rd rn rm =>
+      subst ops
+      rw [divide_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case clz rd rm =>
+      subst ops
+      rw [countLeadingZeros_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case rev kind rd rm width =>
+      subst ops
+      rw [reverse_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case extend signed half rd rm rot width =>
+      subst ops
+      rw [extendData_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case sat signed rd rn satBits sh amt =>
+      subst ops
+      rw [saturating_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case smlaxy rd rn rm ra nTop mTop =>
+      subst ops
+      rw [multiplyHalfAccumulate_run prof rd rn rm ra nTop mTop s (by simpa [Instr.feature, Profile.allowsFeature] using hallow)]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature, show prof.dsp = true from hallow]
+    case smulxy rd rn rm nTop mTop =>
+      subst ops
+      rw [multiplyHalves_run prof rd rn rm nTop mTop s (by simpa [Instr.feature, Profile.allowsFeature] using hallow)]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature, show prof.dsp = true from hallow]
+    case smuad rd rn rm exchange =>
+      subst ops
+      rw [multiplyDual_run prof rd rn rm exchange s (by simpa [Instr.feature, Profile.allowsFeature] using hallow)]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature, show prof.dsp = true from hallow]
+    case smlad rd rn rm ra exchange =>
+      subst ops
+      rw [multiplyDualAccumulate_run prof rd rn rm ra exchange s (by simpa [Instr.feature, Profile.allowsFeature] using hallow)]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature, show prof.dsp = true from hallow]
+    case qaddsub sub dbl rd rm rn =>
+      subst ops
+      rw [saturatingAddSub_run prof sub dbl rd rm rn s (by simpa [Instr.feature, Profile.allowsFeature] using hallow)]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature, show prof.dsp = true from hallow]
+    case padd16 signed sub rd rn rm =>
+      subst ops
+      rw [parallelAdd_run prof signed sub rd rn rm s (by simpa [Instr.feature, Profile.allowsFeature] using hallow)]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature, show prof.dsp = true from hallow]
+    case umull rdLo rdHi rn rm =>
+      subst ops
+      rw [umull_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case smull rdLo rdHi rn rm =>
+      subst ops
+      rw [smull_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case umlal rdLo rdHi rn rm =>
+      subst ops
+      rw [umlal_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case smlal rdLo rdHi rn rm =>
+      subst ops
+      rw [smlal_run prof]
       simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
     case bfc rd lsb msb =>
       subst ops
@@ -391,8 +501,9 @@ def isa (prof : Profile) : IsaLowering 32 where
       | none => simp [hex] at hnf
       | some _ => simpa [hex] using loadDual_ok prof P rt rt2 rn mode s
   lower_sys := by
-    intro i ops s hl
-    rw [outcome prof i ops s hl]
+    intro i ops s hc
+    obtain ⟨hallow, hl⟩ := lowerFor_some hc
+    rw [outcome prof i ops s hallow hl]
     cases exec prof i s <;> rfl
 
 end Lower

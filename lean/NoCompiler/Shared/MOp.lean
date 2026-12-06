@@ -22,13 +22,15 @@ namespace NoCompiler.Shared
 /-! ### Expressions -/
 
 inductive BinOp
-  | add | sub | mul | and | or | xor | shl | lshr | ashr
+  | add | sub | mul | udiv | sdiv | and | or | xor | shl | lshr | ashr
   deriving DecidableEq, Repr
 
 def BinOp.eval {w : Nat} : BinOp → BitVec w → BitVec w → BitVec w
   | .add, a, b => a + b
   | .sub, a, b => a - b
   | .mul, a, b => a * b
+  | .udiv, a, b => a / b
+  | .sdiv, a, b => a.sdiv b
   | .and, a, b => a &&& b
   | .or, a, b => a ||| b
   | .xor, a, b => a ^^^ b

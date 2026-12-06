@@ -344,6 +344,64 @@ theorem InstrOk.mono {prof : Profile} {P Q : Perm32} (h : P.le Q) {i : Instr} {s
   | rd a n => rw [hacc] at hi; exact Shared.Perm.canRead_mono h hi
   | wr a n => rw [hacc] at hi; exact Shared.Perm.canWrite_mono h hi
 
+def extendWord (x : Word32) (signed half : Bool) (rot : Nat) (carry : Bool) : Word32 :=
+  let (rotated, _) := shiftC x .ror rot carry
+  let res : Word32 :=
+    match signed, half with
+    | false, false => (rotated.extractLsb' 0 8).setWidth 32
+    | true,  false => (rotated.extractLsb' 0 8).signExtend 32
+    | false, true  => (rotated.extractLsb' 0 16).setWidth 32
+    | true,  true  => (rotated.extractLsb' 0 16).signExtend 32
+  res
+
+def saturateWord (x : Word32) (signed : Bool) (satBits : Nat) (sh : ShiftType) (amt : Nat) (carry : Bool) : Word32 × Bool :=
+  let (sv, _) := shiftC x sh amt carry
+  if signed then signedSat sv.toInt satBits else unsignedSat sv.toInt satBits
+
+def mulHalfAdd (x y z : Word32) (nTop mTop : Bool) : Word32 × Bool :=
+  let op1 := signExtendHalf x nTop
+  let op2 := signExtendHalf y mTop
+  let exact : Int := op1 * op2 + z.toInt
+  let res : Word32 := BitVec.ofInt 32 exact
+  let ovf : Bool := decide (res.toInt ≠ exact)
+  (res, ovf)
+
+def mulHalf (x y : Word32) (nTop mTop : Bool) : Word32 :=
+  let op1 := signExtendHalf x nTop
+  let op2 := signExtendHalf y mTop
+  BitVec.ofInt 32 (op1 * op2)
+
+def mulDualAdd (a b : Word32) (acc : Option Int) (x : Bool) : Word32 × Bool :=
+  let r2 := if x then (shiftC b .ror 16 false).1 else b
+  let p1 := signExtendHalf a false * signExtendHalf r2 false
+  let p2 := signExtendHalf a true * signExtendHalf r2 true
+  let exact := match acc with
+    | none => p1 + p2
+    | some c => p1 + p2 + c
+  let res : Word32 := BitVec.ofInt 32 exact
+  let ovf : Bool := decide (res.toInt ≠ exact)
+  (res, ovf)
+
+def qAddSub (rm rn : Word32) (sub dbl : Bool) : Word32 × Bool :=
+  let (rnVal, q1) :=
+    if dbl then signedSat (2 * rn.toInt) 32
+    else (rn, false)
+  let exact := if sub then rm.toInt - rnVal.toInt else rm.toInt + rnVal.toInt
+  let (res, q2) := signedSat exact 32
+  (res, q1 || q2)
+
+def parallelAdd16 (rn rm : Word32) (sub : Bool) : Word32 :=
+  let lo1 := rn.extractLsb' 0 16
+  let hi1 := rn.extractLsb' 16 16
+  let lo2 := rm.extractLsb' 0 16
+  let hi2 := rm.extractLsb' 16 16
+  let rLo : BitVec 16 := if sub then lo1 - lo2 else lo1 + lo2
+  let rHi : BitVec 16 := if sub then hi1 - hi2 else hi1 + hi2
+  rHi ++ rLo
+
+def mulWideWord (signed : Bool) (x y : Word32) : BitVec 64 :=
+  if signed then x.signExtend 64 * y.signExtend 64 else x.setWidth 64 * y.setWidth 64
+
 /-! ## Deterministic instruction execution (`exec`) -/
 
 def storeRegs (m : Addr32 → Byte) (base : Addr32) (s : State) :
@@ -576,13 +634,7 @@ def exec (prof : Profile) (i : Instr) (s : State) : Option State :=
         | .extend signed half rd rm rot _ =>
           if rd == Reg4.pc then none
           else
-            let (rotated, _) := shiftC (s.reg rm) .ror rot s.flagC
-            let res : Word32 :=
-              match signed, half with
-              | false, false => (rotated.extractLsb' 0 8).setWidth 32
-              | true,  false => (rotated.extractLsb' 0 8).signExtend 32
-              | false, true  => (rotated.extractLsb' 0 16).setWidth 32
-              | true,  true  => (rotated.extractLsb' 0 16).signExtend 32
+            let res := extendWord (s.reg rm) signed half rot s.flagC
             some (finish (s.setReg rd res))
         | .bfx signed rd rn lsb wm1 =>
           if rd == Reg4.pc || lsb + wm1 + 1 > 32 then none
@@ -611,8 +663,7 @@ def exec (prof : Profile) (i : Instr) (s : State) : Option State :=
         | .sat signed rd rn satBits sh amt =>
           if rd == Reg4.pc then none
           else
-            let (sv, _) := shiftC (s.reg rn) sh amt s.flagC
-            let (res, q) := if signed then signedSat sv.toInt satBits else unsignedSat sv.toInt satBits
+            let (res, q) := saturateWord (s.reg rn) signed satBits sh amt s.flagC
             some (finish ((s.setReg rd res).setQ q))
         | .clz rd rm =>
           if rd == Reg4.pc then none
@@ -636,24 +687,24 @@ def exec (prof : Profile) (i : Instr) (s : State) : Option State :=
         | .umull rdLo rdHi rn rm =>
           if rdLo == Reg4.pc || rdHi == Reg4.pc || rdLo == rdHi then none
           else
-            let p : BitVec 64 := (s.reg rn).setWidth 64 * (s.reg rm).setWidth 64
+            let p : BitVec 64 := mulWideWord false (s.reg rn) (s.reg rm)
             some (finish ((s.setReg rdLo (p.extractLsb' 0 32)).setReg rdHi (p.extractLsb' 32 32)))
         | .smull rdLo rdHi rn rm =>
           if rdLo == Reg4.pc || rdHi == Reg4.pc || rdLo == rdHi then none
           else
-            let p : BitVec 64 := (s.reg rn).signExtend 64 * (s.reg rm).signExtend 64
+            let p : BitVec 64 := mulWideWord true (s.reg rn) (s.reg rm)
             some (finish ((s.setReg rdLo (p.extractLsb' 0 32)).setReg rdHi (p.extractLsb' 32 32)))
         | .umlal rdLo rdHi rn rm =>
           if rdLo == Reg4.pc || rdHi == Reg4.pc || rdLo == rdHi then none
           else
             let acc : BitVec 64 := (s.reg rdHi) ++ (s.reg rdLo)
-            let p : BitVec 64 := (s.reg rn).setWidth 64 * (s.reg rm).setWidth 64 + acc
+            let p : BitVec 64 := mulWideWord false (s.reg rn) (s.reg rm) + acc
             some (finish ((s.setReg rdLo (p.extractLsb' 0 32)).setReg rdHi (p.extractLsb' 32 32)))
         | .smlal rdLo rdHi rn rm =>
           if rdLo == Reg4.pc || rdHi == Reg4.pc || rdLo == rdHi then none
           else
             let acc : BitVec 64 := (s.reg rdHi) ++ (s.reg rdLo)
-            let p : BitVec 64 := (s.reg rn).signExtend 64 * (s.reg rm).signExtend 64 + acc
+            let p : BitVec 64 := mulWideWord true (s.reg rn) (s.reg rm) + acc
             some (finish ((s.setReg rdLo (p.extractLsb' 0 32)).setReg rdHi (p.extractLsb' 32 32)))
         | .div signed rd rn rm =>
           if rd == Reg4.pc || s.reg rm == 0#32 then none
@@ -799,59 +850,34 @@ def exec (prof : Profile) (i : Instr) (s : State) : Option State :=
         | .smlaxy rd rn rm ra nTop mTop =>
           if rd == Reg4.pc then none
           else
-            let op1 := signExtendHalf (s.reg rn) nTop
-            let op2 := signExtendHalf (s.reg rm) mTop
-            let exact : Int := op1 * op2 + (s.reg ra).toInt
-            let res : Word32 := BitVec.ofInt 32 exact
-            let ovf : Bool := decide (res.toInt ≠ exact)
+            let (res, ovf) := mulHalfAdd (s.reg rn) (s.reg rm) (s.reg ra) nTop mTop
             some (finish ((s.setReg rd res).setQ ovf))
         | .smulxy rd rn rm nTop mTop =>
           if rd == Reg4.pc then none
           else
-            let op1 := signExtendHalf (s.reg rn) nTop
-            let op2 := signExtendHalf (s.reg rm) mTop
-            let res : Word32 := BitVec.ofInt 32 (op1 * op2)
+            let res := mulHalf (s.reg rn) (s.reg rm) nTop mTop
             some (finish (s.setReg rd res))
         | .smuad rd rn rm x =>
           if rd == Reg4.pc then none
           else
-            let r2 := if x then (shiftC (s.reg rm) .ror 16 false).1 else s.reg rm
-            let p1 := signExtendHalf (s.reg rn) false * signExtendHalf r2 false
-            let p2 := signExtendHalf (s.reg rn) true * signExtendHalf r2 true
-            let exact : Int := p1 + p2
-            let res : Word32 := BitVec.ofInt 32 exact
-            let ovf : Bool := decide (res.toInt ≠ exact)
+            let (res, ovf) := mulDualAdd (s.reg rn) (s.reg rm) none x
             some (finish ((s.setReg rd res).setQ ovf))
         | .smlad rd rn rm ra x =>
           if rd == Reg4.pc then none
           else
-            let r2 := if x then (shiftC (s.reg rm) .ror 16 false).1 else s.reg rm
-            let p1 := signExtendHalf (s.reg rn) false * signExtendHalf r2 false
-            let p2 := signExtendHalf (s.reg rn) true * signExtendHalf r2 true
-            let exact : Int := p1 + p2 + (s.reg ra).toInt
-            let res : Word32 := BitVec.ofInt 32 exact
-            let ovf : Bool := decide (res.toInt ≠ exact)
+            let (res, ovf) := mulDualAdd (s.reg rn) (s.reg rm) (some (s.reg ra).toInt) x
             some (finish ((s.setReg rd res).setQ ovf))
         | .qaddsub sub dbl rd rm rn =>
           if rd == Reg4.pc then none
           else
-            let (rnVal, q1) :=
-              if dbl then signedSat (2 * (s.reg rn).toInt) 32
-              else (s.reg rn, false)
-            let exact := if sub then (s.reg rm).toInt - rnVal.toInt else (s.reg rm).toInt + rnVal.toInt
-            let (res, q2) := signedSat exact 32
-            some (finish ((s.setReg rd res).setQ (q1 || q2)))
+            let (res, saturated) := qAddSub (s.reg rm) (s.reg rn) sub dbl
+            some (finish ((s.setReg rd res).setQ saturated))
         | .padd16 signed sub rd rn rm =>
           if rd == Reg4.pc then none
           else
-            let lo1 := (s.reg rn).extractLsb' 0 16
-            let hi1 := (s.reg rn).extractLsb' 16 16
-            let lo2 := (s.reg rm).extractLsb' 0 16
-            let hi2 := (s.reg rm).extractLsb' 16 16
-            let rLo : BitVec 16 := if sub then lo1 - lo2 else lo1 + lo2
-            let rHi : BitVec 16 := if sub then hi1 - hi2 else hi1 + hi2
             let _ := signed -- GE flags omitted in Milestone 1 (SEL unsupported)
-            some (finish (s.setReg rd (rHi ++ rLo)))
+            let res := parallelAdd16 (s.reg rn) (s.reg rm) sub
+            some (finish (s.setReg rd res))
         | .fpUnsupported _ | .sysUnsupported _ _ => none
 
 /-! ## Step relations (`Step` and `HwStep`) -/

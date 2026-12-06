@@ -16,6 +16,8 @@ inductive Opaque where
   | itActive
   | setIT (bits : BitVec 8)
   | condValue (cond : Cond)
+  /-- An ISA-local value computation over explicit operands and the entry flags. -/
+  | data (operation : List Word32 → Flags → List Word32 × Flags)
 
 /-- Store the register file verbatim. Pipeline reads of PC can use the separate pc field. -/
 def view (s : State) : MState 32 Reg Aux :=
@@ -31,7 +33,7 @@ def unview (s : MState 32 Reg Aux) : State :=
 theorem unview_view (s : State) : unview (view s) = s := by cases s; rfl
 
 def sem : OpSem 32 Reg Opaque Aux where
-  opSem x _ flags aux := match x with
+  opSem x operands flags aux := match x with
     | .advanceIT =>
       let it := aux.1
       let next := if (it.toNat &&& 0xF) != 0 then State.itAdvance it else it
@@ -47,6 +49,9 @@ def sem : OpSem 32 Reg Opaque Aux where
     | .itActive =>
       ([if aux.1.toNat &&& 0xF = 0 then 0 else 1], flags, aux)
     | .setIT bits => ([], flags, (bits, aux.2))
+    | .data operation =>
+      let (results, flags') := operation operands flags
+      (results, flags', aux)
     | .condValue cond =>
       ([if condHolds cond flags.n flags.z flags.c flags.v then 1 else 0], flags, aux)
 

@@ -906,6 +906,7 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
   have writeValueStep {j : Instr} {rd : Reg4} {value : Shared.VExp 32 Lower.Reg}
       {flags suppress : Bool} {carry : Option Bool} {width : Nat}
       (hj : c.instr s.pc = some j)
+      (hjProf : prof.allowsFeature j.feature = true)
       (hl : Lower.lower j =
         some (Lower.withIT false width (Lower.writeValueBody rd value flags suppress carry width)))
       (hc : f.checkWriteValue k S rd value flags suppress carry width = true) :
@@ -914,7 +915,7 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
     obtain ⟨s', q, ι', hok, hex, hpc', hnext, hlow, hpost⟩ :=
       Fn.ValueFlow.checkExecuted_sound
         (P := (Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) (prof := prof)
-        sf h hpc hnoPc hcond hl hc
+        sf h hpc hnoPc hcond hjProf hl hc
     obtain ⟨hnextPc, hedge⟩ := Bool.and_eq_true_iff.mp hpost
     exact step_to_edge sf he hpre hk hd (.exec hd.2 hj hok hex) (hpc'.trans (eq_of_beq hnextPc))
       hnext hlow hedge
@@ -937,7 +938,7 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
     exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) rfl
       (h.setPc_it hnoPc (f.pcOf (k + 1)) q.it) (fun _ _ => rfl) hedge
   | movImm rd imm sfF sup c? w =>
-    exact writeValueStep hi rfl hstep
+    exact writeValueStep hi hprof rfl hstep
   | movt rd imm16 =>
     unfold Fn.stepBody at hstep; dsimp only at hstep
     by_cases hbad : rd = Reg4.pc ∨ rd = Reg4.sp
@@ -1029,7 +1030,7 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
           simpa [Bool.false_and, Bool.not_false, Bool.and_true] using h2)
         hnoPc' hitM hitS' hstep
   | mvnImm rd imm sfF c? =>
-    exact writeValueStep hi rfl hstep
+    exact writeValueStep hi hprof rfl hstep
   | mvnReg rd rm sh amt sfF sup wd =>
     unfold Fn.stepBody at hstep; dsimp only at hstep
     by_cases hrd : rd = Reg4.pc
@@ -3416,10 +3417,11 @@ theorem point_sound {prof : Profile} {c : Code} {f : Fn} {D : Dom32}
   | some i =>
     rw [hi] at hi0
     have hi' : c.instr s.pc = some i := by rw [hpc]; exact hi
-    cases hprof : prof.allowsFeature i.feature with
-    | false => simp [hprof] at hi0
-    | true =>
-      simp only [hprof, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hi0
+    cases hl : Lower.lowerFor prof i with
+    | none => simp [hl] at hi0
+    | some ops =>
+      have hprof := (Lower.lowerFor_some hl).1
+      simp only [hl, Option.isNone, Bool.false_eq_true, ↓reduceIte] at hi0
       by_cases hw : f.offOf (k + 1) = f.offOf k + i.width
       · simp only [hw, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hi0
         have hinIT : s.inITBlock = ((S.it.toNat &&& 0xF) != 0) := by

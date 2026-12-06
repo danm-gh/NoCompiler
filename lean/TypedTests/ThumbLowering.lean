@@ -94,6 +94,53 @@ example : moveFlags (.adcReg Reg4.r0 Reg4.r0 Reg4.r1 .lsl 0 true false 2)
 example : moveFlags (.sbcReg Reg4.r0 Reg4.r0 Reg4.r1 .lsl 0 true false 2) multiplyInput =
     some (some (0xfffffffe#32, true, false, false)) := by decide +kernel
 
+example : moveFlags (.div false Reg4.r0 Reg4.r1 Reg4.r2) multiplyInput =
+    some (some (0#32, false, false, false)) := by decide +kernel
+
+example : moveFlags (.div true Reg4.r0 Reg4.r1 Reg4.r2)
+    { multiplyInput with regs := fun _ => 0 } = some none := by decide +kernel
+
+private def saturatedAdd := Instr.qaddsub false false Reg4.r0 Reg4.r0 Reg4.r1
+
+example : (Lower.isa .base).checkTransfer saturatedAdd (fun _ => true) = false := by decide +kernel
+
+example : (Lower.isa .withDsp).checkTransfer saturatedAdd (fun _ => true) = true := by decide +kernel
+
+private def saturationQ :=
+  (Lower.lower saturatedAdd).map fun ops =>
+    let s : State :=
+      { entry with
+        itState := 0
+        regs := fun r => if r = Reg4.r0 then 0x7fffffff else 1 }
+    (MOp.run Lower.sem ops (Lower.view s)).1.toOption.map
+      (fun (m : MState 32 Lower.Reg Lower.Aux) => (m.reg (some Reg4.r0), m.flags.q))
+
+example : saturationQ = some (some (0x7fffffff#32, true)) := by decide +kernel
+
+private def signedProduct :=
+  (Lower.lower (.smull Reg4.r0 Reg4.r1 Reg4.r0 Reg4.r1)).map fun ops =>
+    let s : State :=
+      { entry with
+        itState := 0
+        regs := fun r => if r = Reg4.r0 then 0xfffffffe else 3 }
+    (MOp.run Lower.sem ops (Lower.view s)).1.toOption.map
+      (fun (m : MState 32 Lower.Reg Lower.Aux) => (m.reg (some Reg4.r0), m.reg (some Reg4.r1)))
+
+-- Both old operands are read before either aliased destination is written.
+example : signedProduct = some (some (0xfffffffa#32, 0xffffffff#32)) := by decide +kernel
+
+private def dynamicRorEntry : State :=
+  { entry with
+    itState := 0
+    regs := fun r => if r = Reg4.r0 then 0x80000001 else 32 }
+
+example : moveFlags (.shiftReg .ror Reg4.r0 Reg4.r0 Reg4.r1 true false 2) dynamicRorEntry =
+    some (some (0x80000001#32, true, false, true)) := by decide +kernel
+
+example : moveFlags (.shiftReg .lsl Reg4.r0 Reg4.r0 Reg4.r1 true false 2)
+    { dynamicRorEntry with regs := fun r => if r = Reg4.r0 then 1 else 0x120 } =
+      some (some (0#32, false, true, true)) := by decide +kernel
+
 private def setNegative := Instr.movImm Reg4.r0 0x80000000#32 true true (some true) 2
 
 example : moveFlags setNegative { entry with itState := 0 } =
@@ -302,6 +349,17 @@ private def loadOverBase :=
 
 -- A base on the list is loaded, keeps that value, and does not affect later addresses.
 example : loadOverBase = some (some (0x55#32, 0x66#32)) := by decide +kernel
+
+private def unsupportedSpImage : Code := ⟨0x1000#32, #[0xf8df#16, 0xd000#16]⟩
+
+example : unsupportedSpImage.instr unsupportedSpImage.base =
+    some (.ldrLit .w false Reg4.sp 0 4) := by decide +kernel
+
+-- Unsupported even when an inconsistent type makes both IT paths infeasible.
+example :
+    ({ literalFn 4 with
+      offsets := [0, 4]
+      types := [(0, { regs := [], it := 0x08, facts := [.ff] })] } : Fn).instrOk .base unsupportedSpImage 0 = false := by decide +kernel
 
 private def dualLoad (rt rt2 rn : Reg4) (mode : DualMode) :=
   (Lower.lower (.ldrd rt rt2 rn mode)).map fun ops =>

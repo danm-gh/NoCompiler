@@ -1106,7 +1106,7 @@ def stepExecuted (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
 def instrOk (prof : Profile) (f : Fn) (c : Code) (k : Nat) : Bool :=
   match f.tyAt k, c.instr (f.pcOf k) with
   | some S, some i =>
-    if !prof.allowsFeature i.feature then false
+    if (Lower.lowerFor prof i).isNone then false
     else if f.offOf (k + 1) != f.offOf k + i.width then false
     else
       let inIT := (S.it.toNat &&& 0xF) != 0

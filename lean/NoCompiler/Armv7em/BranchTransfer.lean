@@ -135,6 +135,7 @@ theorem sound (P : Perm32) (s : State) (entryIT : BitVec 8) (hit : s.itState = e
       exact ⟨image s q, [], by simp [MOp.step, test_sound s q (hz q) hb], rfl, by simp⟩
     case «opaque» x ds srcs =>
       cases x
+      case data operation => simp [transfer, step] at hc
       case condValue cond =>
         cases ds with
         | nil => simp [transfer, step] at hc
@@ -228,9 +229,17 @@ theorem checkFlow_sound (prof : Profile) (P : Perm32) {s : State} {pc : Addr32} 
     simp [view, MState.setReg]
     funext r
     cases r <;> simp
+  have hc' : (isa prof).checkTransfer i
+      (fun ops => (BranchFlow.transfer initial.it knownCond zero).check ops ⟨initial, 0⟩
+        (fun q => post q.toFlow)) = true := by
+    by_cases hbase : Profile.base.allowsFeature i.feature = true
+    · have hp : prof.allowsFeature i.feature = true := by
+        cases hf : i.feature <;> simp [hf, Profile.base, Profile.allowsFeature] at hbase ⊢
+      simpa [checkFlow, IsaLowering.checkTransfer, isa, lowerFor, initial, hbase, hp] using hc
+    · simp [checkFlow, IsaLowering.checkTransfer, isa, lowerFor, hbase] at hc
   obtain ⟨s', q, hp, he, hs', hpost⟩ := Transfer.checkInstruction_sound (isa prof)
     (BranchFlow.transfer initial.it knownCond zero)
-    (BranchFlow.sound P s initial.it hsi htaken knownCond hknown zero hz) hs hc
+    (BranchFlow.sound P s initial.it hsi htaken knownCond hknown zero hz) hs hc'
   have heq := congrArg unview hs'
   have heq' : s' = { s with pc := q.pc, itState := q.it } := heq
   exact ⟨q.toFlow, hp, heq' ▸ he, hpost⟩
