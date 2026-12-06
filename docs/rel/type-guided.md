@@ -521,6 +521,62 @@ variant (range memory relations above) needs (1) or region facts in addition. Th
 (1) versus (2) is with G (Rel/Gen, Term). Today the Rust proposer stops earlier, with "no alignment
 of the loops fits the sample runs" (2 loops against 1), and `fuse-bad` is refused by the samples.
 
+**Design: the self-composed product (option 2; agent I, started 2026-12-06).**
+
+*Reduction (ISA-independent, planned `Core/SelfCompose.lean`).* `Twice step inD` runs two copies of the right
+machine on a pair of states: copy 1 steps while it is inside its region, then copy 2. `InJoin`
+keeps the doubled machine inside, and stuck, at a pair whose copies finished in different states.
+So every finished run of the joined machine ends in an equal pair (`join_eq`), and two finished
+runs of the right function give one of the joined machine (`run_of_runs`, `run_join`).
+`partialEquiv_of_join`: partial equivalence of the left function against the joined machine,
+started at `(enterR s, enterR s)` with the result read from copy 2, is partial equivalence against
+the right function. Determinism is not needed, because the reduction only asks about the pair
+`(sR, sR)`.
+
+*Checker (a `Rel/Gen` instance, no new checker).* The doubled right machine is one more `Gen.Isa`
+over the right image, with:
+
+* pcs: copy 2's pc is the original pc with a tag bit (`pc ||| 2^63`, outside every real image).
+  `inDom` clears the tag. Cut points name copy-tagged pcs, so a cut pairs a left pc with copy 1
+  or copy 2.
+* registers: copy 1 uses the certificate numbering 0–31. Copy 2's registers sit in slots
+  `100 + r`, and copy 1's final registers are frozen in slots `200 + r`. `sym` on copy 2 renames
+  `100 + r ↔ r` around the base ISA's `sym`.
+* the switch: copy 1's return (pc = `var ra`) becomes a jump to the tagged entry. Copy 1's
+  registers move to the frozen slots, copy 2's registers are set to the entry variables `var r`,
+  and the memory becomes the entry memory `mvar 0`. Copy 1's memory is dropped, because the final
+  memory comparison reads copy 2's, which equals copy 1's at a join.
+* the join: copy 2's return branches on `∧ᵣ frozen r = copy2 r`. The true branch returns. The
+  false branch goes to a tagged sink pc with no successor (the stuck pair of `InJoin`), which the
+  explorer ends without a result.
+* soundness: `Gen` soundness is for one `Mach` on both sides. So the doubled machine is a `Mach`
+  on pairs `S × S` whose image carries a flag. With the flag false (the left side), only the first
+  component steps. With it true (the right side), the steps are `Twice` with the join. `reg` reads
+  the current copy (copy 1 until it finishes, then copy 2), and copy 1's frozen registers are `xw`
+  slots `200 + r` (the `xrep` mechanism that holds AArch64's vector registers today). Then
+  `Gen.Sym` for the doubled `Isa` follows from the base ISA's `Sym`, by cases on the tag. Its
+  `PartialEquiv` on pairs projects to the plain one: left runs from `(s, s)` are left runs from
+  `s`, and the right ones are covered by `partialEquiv_of_join`. So this needs no change to
+  `Gen.Check`/`Gen.Sound`. The slots `100 + r` above become the current copy's 0–31, and the
+  rename happens at the switch, not in every `sym`.
+
+*Certificate.* There is no new field. `fuse` is two cuts, `(loop1 latch, copy-1 latch)` and
+`(loop2 latch, copy-2 latch)`, plus a cut `(loop2 head, copy-2 entry)` with `stepR` as needed.
+The facts are the existing affine ones: in phase 2, `a3_L` equals copy 1's frozen `a3`, and
+`a4_L = a4` of copy 2. `fission` is the same with the sides swapped, which needs the doubled
+machine on the left: `Twice` and `InJoin` are symmetric, so the left case is the same reduction
+applied to the left run.
+
+*Proposer.* The Rust proposer, when the left side has two loops and the right side one, samples
+the doubled right side (one run per copy, same input) and pairs the loops in order. The rest is the
+existing `fit`.
+
+*Order.* (1) `Core/SelfCompose.lean` (drafted, not yet in the tree: v4/selfcompose-draft-I.lean). (2) The doubled
+`Gen.Isa` and its `Sym` for RV64, then A64. (3) A route in `prove` (`--self-compose right|left`,
+chosen automatically when the loop counts are 2:1). (4) `fuse`, `fission`, and `fuse-bad` as the
+negative. The checker part is in G's `Rel/Gen` area; the instance goes in a new file
+(`Rel/Gen/Twice.lean`), coordinated in coord.md.
+
 `regalloc-loopspill` (accumulator and pointer in stack slots, 1:1) needs no new kind of cut. The
 proposer's slots and the latch cut prove it on RV64 (rejected-nocert → **proved**, 4.7 s).
 On AArch64 the Lean proposer missed it for a different reason: its samples are symbolic, and

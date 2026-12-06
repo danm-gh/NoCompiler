@@ -121,7 +121,7 @@ pub enum Command {
         #[command(subcommand)]
         command: nocompiler_rel::cli::EquivCommand,
     },
-    /// Request a kernel proof of RV64 replacement under the original typed contract.
+    /// Check replacement proofs for typed programs or linked ELF files.
     Verify(nocompiler_rel::prove::VerifyArgs),
     /// Build and type-check C, C++ or Rust for RV64.
     #[command(disable_help_flag = true)]
@@ -704,7 +704,7 @@ impl AnalysisCommand {
 pub enum SafeCommand {
     /// Check the contracts of a typed assembly file.
     Check(nocompiler_typed::cli::CheckArgs),
-    /// Check the contracts of a group of RV64 typed assembly files.
+    /// Check a group of typed RV64 or Thumb-2 assembly files.
     Link(nocompiler_typed::cli::LinkArgs),
     /// Request kernel-checked safety theorems for selected functions.
     Prove(nocompiler_rel::kernel::Args),

@@ -495,27 +495,24 @@ theorem viewAt_some {f : Fn} {pc : Word} {V : TyView} (h : viewAt f pc = some V)
 
 /-- Find the linked function whose code extent contains the current PC. -/
 def linkedOwner (fs : List Fn) (pc : Word) : Option Fn :=
-  fs.find? fun f => Shared.Dom.mem [(f.entry, 4 * f.size)] pc
+  TyView.ownerAt (fun f p => Shared.Dom.mem [(f.entry, 4 * f.size)] p) fs pc
 
 theorem linkedOwner_spec {fs : List Fn} {pc : Word} {f : Fn}
     (lookup : linkedOwner fs pc = some f) :
     f ∈ fs ∧ Shared.Dom.mem [(f.entry, 4 * f.size)] pc :=
-  ⟨List.mem_of_find?_eq_some lookup, List.find?_some (p := fun g : Fn => Shared.Dom.mem [(g.entry, 4 * g.size)] pc) lookup⟩
+  TyView.ownerAt_some lookup
 
 theorem linkedOwner_agrees {fs : List Fn} {pc : Word} {f g : Fn}
     (lookup : linkedOwner fs pc = some g) (member : f ∈ fs)
     (inside : Shared.Dom.mem [(f.entry, 4 * f.size)] pc)
     (disjoint : ∀ a ∈ fs, ∀ b ∈ fs, a ≠ b → ∀ p,
       Shared.Dom.mem [(a.entry, 4 * a.size)] p →
-      ¬ Shared.Dom.mem [(b.entry, 4 * b.size)] p) : f = g := by
-  obtain ⟨found, covers⟩ := linkedOwner_spec lookup
-  by_cases equal : f = g
-  · exact equal
-  · exact False.elim (disjoint f member g found equal pc inside covers)
+      ¬ Shared.Dom.mem [(b.entry, 4 * b.size)] p) : f = g :=
+  TyView.ownerAt_agrees lookup member inside disjoint
 
 /-- Linked views keep point facts but omit bindings to the root entry registers. -/
 def linkedViewAt (owner : Word → Option Fn) (pc : Word) : Option TyView :=
-  (owner pc).bind fun f => (viewAt f pc).map fun V => { V with ent := [] }
+  TyView.linkedView owner viewAt pc
 
 /-- Project the active checked point to Gen. The owner table must agree with
     the active frame wherever it provides a view. -/
@@ -528,32 +525,25 @@ theorem points_of_linked {c : Code} {D : Dom} {T : TokEnv} {s0 : Arm64.State}
     Rel.Gen.PointsHold (M := mach) (linkedViewAt owner) c D s0 w := by
   intro u steps live V hv
   change linkedViewAt owner u.pc = some V at hv
-  cases ho : owner u.pc with
-  | none => simp [linkedViewAt, ho] at hv
-  | some f =>
-    simp only [linkedViewAt, ho, Option.bind] at hv
-    cases hview : viewAt f u.pc with
-    | none => simp [hview] at hv
-    | some V' =>
-      simp only [hview, Option.map_some, Option.some.injEq] at hv
-      subst V
-      obtain ⟨frame, hf, atPoint, checked, pre⟩ := active u steps live f ho
-      subst f
-      obtain ⟨k, S, hk, hpk, hS, rfl⟩ := viewAt_some hview
-      obtain ⟨⟨j, ι⟩, hj, hpj, S', hS', holds⟩ := atPoint
-      have heq : j = k := by
-        have eq := congrArg (fun pc => (pc - frame.fn.entry).toNat) (hpj.symm.trans hpk.symm)
-        simp only [pcOf_sub checked hj, pcOf_sub checked hk] at eq
-        omega
-      subst j
-      rw [hS] at hS'
-      cases hS'
-      obtain ⟨-, -, hn, -⟩ := structOk_spec checked
-      have h := tyView_holds (h' := Rel.Gen.regN (M := mach) u)
-        (fun r => regN_val frame.entryState r)
-        (fun r => by simp only [Rel.Gen.regN, mach, r.isLt, ite_true]; exact regN_val u r)
-        hn pre.2.1 holds
-      exact ⟨ι, h.facts, h.regs, (fun _ hp => nomatch hp), h.caps, h.sep⟩
+  obtain ⟨f, original, ho, hview, rfl⟩ := TyView.linkedView_some hv
+  obtain ⟨frame, hf, atPoint, checked, pre⟩ := active u steps live f ho
+  subst f
+  obtain ⟨k, S, hk, hpk, hS, rfl⟩ := viewAt_some hview
+  obtain ⟨⟨j, ι⟩, hj, hpj, S', hS', holds⟩ := atPoint
+  have heq : j = k := by
+    have eq := congrArg (fun pc => (pc - frame.fn.entry).toNat) (hpj.symm.trans hpk.symm)
+    simp only [pcOf_sub checked hj, pcOf_sub checked hk] at eq
+    omega
+  subst j
+  rw [hS] at hS'
+  cases hS'
+  obtain ⟨-, -, hn, -⟩ := structOk_spec checked
+  have h := tyView_holds (h' := Rel.Gen.regN (M := mach) u)
+    (fun r => regN_val frame.entryState r)
+    (fun r => by simp only [Rel.Gen.regN, mach, r.isLt, ite_true]; exact regN_val u r)
+    hn pre.2.1 holds
+  exact ⟨ι, h.withoutEntry⟩
+
 
 /-- The linked prefix and owner certificates discharge Gen's point premise. -/
 theorem points_of_linked_dispatch {f : Fn} {c : Code} {D : Dom} {T : TokEnv}

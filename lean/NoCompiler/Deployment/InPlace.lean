@@ -67,16 +67,25 @@ def Elf.sameOutside (L R : Elf) (lo hi : Nat) : Bool :=
       (R.bytes.data.toList.drop (s.fileBase L.page)) (s.pageStart L.page)
       (s.pageEnd L.page - s.pageStart L.page)
 
+/-- An in-place patch preserves the loader's page geometry and segment map. -/
+theorem Elf.sameOutside_layout {L R : Elf} {lo hi : Nat} (ok : L.sameOutside R lo hi = true) :
+    L.page = R.page ∧ L.segments = R.segments := by
+  simp only [Elf.sameOutside, Bool.and_eq_true, beq_iff_eq] at ok
+  obtain ⟨⟨⟨⟨⟨⟨⟨hs, hu⟩, hseg⟩, _⟩, _⟩, _⟩, _⟩, _⟩ := ok
+  refine ⟨?_, Segment.map_key_inj hseg⟩
+  cases hL : L.page
+  cases hR : R.page
+  rw [hL, hR] at hs hu
+  simp_all
+
 theorem Elf.sameOutside_sound {L R : Elf} {lo hi : Nat} (ok : L.sameOutside R lo hi = true) :
     L.entry = R.entry ∧ L.phdr = R.phdr ∧ L.phnum = R.phnum ∧
     ∀ x : Word, inRegion lo hi x.toNat = false →
       L.byte x = R.byte x ∧ L.readable x = R.readable x ∧ L.writable x = R.writable x ∧
         L.executable x = R.executable x := by
+  obtain ⟨hpage, hsegs⟩ := Elf.sameOutside_layout ok
   simp only [Elf.sameOutside, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at ok
-  obtain ⟨⟨⟨⟨⟨⟨⟨hs, hu⟩, hseg⟩, he⟩, hp⟩, hn⟩, -⟩, hall⟩ := ok
-  have hpage : L.page = R.page := by
-    cases hL : L.page; cases hR : R.page; rw [hL, hR] at hs hu; simp_all
-  have hsegs : L.segments = R.segments := Segment.map_key_inj hseg
+  obtain ⟨⟨⟨⟨⟨_, he⟩, hp⟩, hn⟩, -⟩, hall⟩ := ok
   have hat : ∀ x, L.segmentAt x = R.segmentAt x := by
     intro x; simp only [Elf.segmentAt, hpage, hsegs]
   refine ⟨he, hp, hn, fun x hx => ⟨?_, ?_, ?_, ?_⟩⟩

@@ -1,4 +1,5 @@
 import NoCompiler.Rel.NormSound
+import NoCompiler.Rel.Arith
 
 /-! The normaliser distributes a product of linear forms: a strength-reduced step `(i + 1)·k`
 meets `i·k + k`, and a hoisted `a·a + 1` times a load meets the product recomputed in the loop. -/
@@ -27,3 +28,7 @@ private def m32 : Tm := .lit 0xffffffff
 example : norm (.rop .and (.rop .add (.rop .and (.rop .add v (.lit (-4))) m32) (.lit 4)) m32)
     = norm (.rop .and v m32) := by
   decide +kernel
+
+/-! The shift-amount case split reduces in the kernel (it sorted with `List.mergeSort`, which
+    `decide +kernel` cannot unfold; RelTests.RequantRegion got stuck there). -/
+example : (NoCompiler.Rel.isort (fun a b => a ≤ b) [3, -1, 2]) = [-1, 2, 3] := by decide +kernel

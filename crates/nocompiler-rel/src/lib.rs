@@ -10,6 +10,7 @@ pub mod deploy;
 pub mod emu;
 pub mod infer;
 pub mod kernel;
+pub mod l4gen;
 pub mod linalg;
 mod linked_region;
 pub mod prove;

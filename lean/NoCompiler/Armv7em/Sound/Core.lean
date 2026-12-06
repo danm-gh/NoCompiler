@@ -252,6 +252,12 @@ def entryVal (f : Fn) (ιp : Val) (s0 : State) : Val := fun x =>
   | some p => Int.ofNat (s0.reg p.1).toNat
   | none => ιp x
 
+/-- A field fact holds: the field of the signature's borrow `g.cap` (`Shared.CapW.fieldHolds`,
+    4-byte words) in memory `m`. -/
+def FieldOk (σ : Typed.Sig) (ι : Val) (m : Addr32 → Byte) (g : FieldFact) : Prop :=
+  ∃ b bc, σ.borrow[g.cap]? = some b ∧ b.cap.kind = .bytes bc ∧ b.cap.guard = .tt ∧ 0 ≤ g.off ∧
+    Shared.CapW.fieldHolds 4 ι m bc ⟨g.off.toNat, g.val, g.byte⟩
+
 structure Holds (f : Fn) (E : Env32) (S : Ty) (s : State) (ι : Val) : Prop where
   live : s.halted = false
   it : s.itState = S.it
@@ -263,6 +269,7 @@ structure Holds (f : Fn) (E : Env32) (S : Ty) (s : State) (ι : Val) : Prop wher
     -(Int.ofNat f.sig.stack) ≤ p.1 ∧ p.1 + 4 ≤ 0 ∧ p.1 % 4 = 0 ∧
     HasInt32 ι (read32 s.mem (E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1)) p.2
   frame : Frame ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) E.s0.mem s.mem
+  fld : ∀ g ∈ S.fld, FieldOk f.sig ι s.mem g
 
 theorem lookup_mem {α β : Type} [BEq α] [LawfulBEq α] {l : List (α × β)} {k : α} {v : β}
     (h : l.lookup k = some v) : (k, v) ∈ l := by
@@ -347,6 +354,33 @@ theorem Constr.eval_congr_vars (p : Constr) {ι₁ ι₂ : Val} (h : ∀ x ∈ p
   | not p ih =>
     simp only [Constr.eval, ih h]
 
+/-- A field fact carries over to another valuation that agrees on the borrows' variables and
+    gives the (other) value the same meaning. -/
+theorem FieldOk.transfer {σ : Typed.Sig} {ι ι' : Val} {m : Addr32 → Byte} {g g' : FieldFact}
+    (hbase : ∀ b ∈ σ.borrow, ∀ x ∈ capVars b.cap, ι' x = ι x)
+    (hcap : g'.cap = g.cap) (hoff : g'.off = g.off) (hbyte : g'.byte = g.byte)
+    (hval : if g.byte = true then g'.val.eval ι' = g.val.eval ι
+      else g'.val.eval ι' % 2 ^ 32 = g.val.eval ι % 2 ^ 32)
+    (h : FieldOk σ ι m g) : FieldOk σ ι' m g' := by
+  obtain ⟨b, bc, hb, hk, hgd, ho, hf⟩ := h
+  have hbm : b ∈ σ.borrow := List.mem_of_getElem? hb
+  have hB : bc.base.eval ι' = bc.base.eval ι :=
+    IExpr.eval_congr_vars _ fun x hx => hbase b hbm x (by simp [capVars, hk, hx])
+  have hL : bc.len.eval ι' = bc.len.eval ι :=
+    IExpr.eval_congr_vars _ fun x hx => hbase b hbm x (by simp [capVars, hk, hx])
+  refine ⟨b, bc, hcap ▸ hb, hk, hgd, hoff ▸ ho, ?_⟩
+  unfold Shared.CapW.fieldHolds at hf ⊢
+  rw [hoff, hbyte]
+  cases hgb : g.byte
+  · simp only [hgb, Bool.false_eq_true, ↓reduceIte] at hf hval ⊢
+    obtain ⟨h1, h2, h3⟩ := hf
+    refine ⟨by rw [hL]; exact h1, by rw [hB]; exact h2, ?_⟩
+    unfold Shared.HasIntW at h3 ⊢
+    rw [hB, hval]; exact h3
+  · simp only [hgb, ↓reduceIte] at hf hval ⊢
+    obtain ⟨h1, h2⟩ := hf
+    exact ⟨by rw [hL]; exact h1, by rw [hB, hval]; exact h2⟩
+
 structure SigFacts (σ : Typed.Sig) : Prop where
   notPartial : σ.isPartial = false
   noTake : σ.take = []
@@ -361,11 +395,42 @@ structure SigFacts (σ : Typed.Sig) : Prop where
   preVars : ∀ v ∈ σ.pre.vars, v ∈ σ.params
   borrowVars : ∀ b ∈ σ.borrow, ∀ v ∈ capVars b.cap, v ∈ σ.params
 
-theorem sigOk_spec {σ : Typed.Sig} (h : Fn.sigOk σ = true) : SigFacts σ := by
-  unfold Fn.sigOk at h
+/-- The checked function's own signature (`sigOkWith true`): borrows may carry fields and
+    `outFields`. -/
+structure SigFactsF (σ : Typed.Sig) : Prop where
+  notPartial : σ.isPartial = false
+  noTake : σ.take = []
+  noGive : σ.give = []
+  borrowOk : ∀ b ∈ σ.borrow, ∃ bc, b.cap.kind = .bytes bc ∧ bc.heap = false
+  inRegsLt : ∀ p ∈ σ.inRegs, p.1.val < 14
+  outRegsLt : ∀ p ∈ σ.outRegs, p.1.val < 15
+  outRegsVars : ∀ p ∈ σ.outRegs, ∀ v ∈ p.2.vars, v ∈ σ.params ∨ v ∈ σ.outVars
+  postVars : ∀ v ∈ σ.post.vars, v ∈ σ.params ∨ v ∈ σ.outVars
+  inRegsVars : ∀ p ∈ σ.inRegs, ∀ v ∈ p.2.vars, v ∈ σ.params
+  preVars : ∀ v ∈ σ.pre.vars, v ∈ σ.params
+  borrowVars : ∀ b ∈ σ.borrow, ∀ v ∈ capVars b.cap, v ∈ σ.params
+  outFieldsVars : ∀ b ∈ σ.borrow, ∀ g ∈ b.outFields, ∀ v ∈ g.ty.vars, v ∈ σ.params ∨ v ∈ σ.outVars
+
+theorem sigOkF_spec {σ : Typed.Sig} (h : Fn.sigOkWith true σ = true) : SigFactsF σ := by
+  unfold Fn.sigOkWith at h
   simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff, List.all_eq_true,
-    Bool.or_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hnp, ht⟩, hg⟩, hb⟩, hir⟩, hor⟩, horv⟩, hpv⟩, hirv⟩, hprv⟩, hbv⟩ := h
+    Bool.or_eq_true, decide_eq_true_eq, Bool.true_or, true_and] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hnp, ht⟩, hg⟩, hb⟩, hir⟩, hor⟩, horv⟩, hpv⟩, hirv⟩, hprv⟩, hbv⟩, hofv⟩ := h
+  refine ⟨hnp, ht, hg, ?_, hir, hor, horv, hpv, hirv, hprv, hbv, hofv⟩
+  intro b hbm
+  have hkind := hb b hbm
+  cases hk : b.cap.kind with
+  | token _ => rw [hk] at hkind; cases hkind
+  | bytes bc =>
+    rw [hk] at hkind
+    simp only [Bool.and_eq_true, Bool.true_or, true_and, Bool.not_eq_true', beq_iff_eq] at hkind
+    exact ⟨bc, rfl, hkind.1⟩
+
+theorem sigOk_spec {σ : Typed.Sig} (h : Fn.sigOk σ = true) : SigFacts σ := by
+  unfold Fn.sigOk Fn.sigOkWith at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff, List.all_eq_true,
+    Bool.or_eq_true, decide_eq_true_eq, Bool.false_or, Bool.false_eq_true, false_or] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hnp, ht⟩, hg⟩, hb⟩, hir⟩, hor⟩, horv⟩, hpv⟩, hirv⟩, hprv⟩, hbv⟩, -⟩ := h
   refine ⟨hnp, ht, hg, ?_, hir, hor, horv, hpv, hirv, hprv, hbv⟩
   intro b hbm
   obtain ⟨hof, hkind⟩ := hb b hbm
@@ -373,11 +438,12 @@ theorem sigOk_spec {σ : Typed.Sig} (h : Fn.sigOk σ = true) : SigFacts σ := by
   | token _ => rw [hk] at hkind; cases hkind
   | bytes bc =>
     rw [hk] at hkind
-    simp only [Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true', beq_iff_eq] at hkind
+    simp only [Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true', beq_iff_eq, Bool.false_or]
+      at hkind
     exact ⟨hof, bc, rfl, hkind.1.1, hkind.1.2, hkind.2⟩
 
 structure StructFacts (f : Fn) : Prop where
-  sigF : SigFacts f.sig
+  sigF : SigFactsF f.sig
   entryEven : f.entry.getLsbD 0 = false
   offsetsLen : f.offsets.length ≥ 2
   offsetsHead : f.offsets.head? = some 0
@@ -405,7 +471,7 @@ theorem structOk_spec {f : Fn} (h : f.structOk = true) : StructFacts f := by
     bne_iff_ne, ne_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hs, he⟩, hlen⟩, hhd⟩, hoff⟩, hnw⟩, hregs⟩, hnpc⟩, htys⟩, hnd⟩, hpnd⟩, hrvd⟩,
     hpf⟩, hov⟩, hlok⟩, hlo⟩, hcok⟩, hitwf⟩ := h
-  refine ⟨sigOk_spec hs, he, hlen, eq_of_beq hhd, hoff, hnw, hregs, hnpc, htys, hnd, hpnd,
+  refine ⟨sigOkF_spec hs, he, hlen, eq_of_beq hhd, hoff, hnw, hregs, hnpc, htys, hnd, hpnd,
     fun v hv => ⟨(hrvd v hv).1, (hrvd v hv).2⟩, hpf,
     fun v hv => ⟨(hov v hv).1, (hov v hv).2⟩,
     fun L hL => ⟨(hlok L hL).1.1.1, (hlok L hL).1.1.2, (hlok L hL).1.2, (hlok L hL).2⟩,
@@ -499,8 +565,10 @@ theorem baseFacts_hold {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D :
             simp [Constr.holds, Constr.eval, Constr.lt, hv]; omega
     · unfold Fn.capFacts at hcap
       obtain ⟨b, hbm, hbp⟩ := List.mem_flatMap.1 hcap
-      obtain ⟨_, bc, hkind, _, _, hguard⟩ := sf.sigF.borrowOk b hbm
+      obtain ⟨bc, hkind, _⟩ := sf.sigF.borrowOk b hbm
       rw [hkind] at hbp
+      by_cases hguard : b.cap.guard = .tt
+      case neg => simp [hguard] at hbp
       simp only [hguard, beq_self_eq_true, ↓reduceIte, List.mem_cons, List.not_mem_nil, or_false] at hbp
       have hvalid := hpre.2.2.1 b.cap (List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩))
       unfold capValid32 at hvalid
@@ -528,7 +596,7 @@ theorem sub_sound {f : Fn} {E : Env32} {S S' : Ty} {θ : Subst} {s : State} {ι 
   have hH := baseFacts_hold sf he rfl hpre h
   unfold Fn.sub at hsub
   simp only [Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at hsub
-  obtain ⟨⟨⟨⟨⟨hprot, hit⟩, hregs⟩, hslots⟩, hfl⟩, hfacts⟩ := hsub
+  obtain ⟨⟨⟨⟨⟨⟨hprot, hit⟩, hregs⟩, hslots⟩, hfl⟩, hfacts⟩, hfld⟩ := hsub
   have hupd_prot : ∀ x ∈ f.protectedVars, IExpr.upd ι θ x = entryVal f E.ιp E.s0 x := by
     intro x hx
     unfold IExpr.upd
@@ -539,7 +607,7 @@ theorem sub_sound {f : Fn} {E : Env32} {S S' : Ty} {θ : Subst} {s : State} {ι 
       have hnp := hprot (x, e) hm
       simp only [decide_eq_true_eq] at hnp
       exact absurd hx hnp
-  refine ⟨h.live, h.it.trans hit, hupd_prot, ?_, ?_, ?_, ?_, h.frame⟩
+  refine ⟨h.live, h.it.trans hit, hupd_prot, ?_, ?_, ?_, ?_, h.frame, ?_⟩
   · intro ⟨r, e'⟩ hm
     have hr := hregs (r, e') hm
     cases hlook : S.reg r with
@@ -584,6 +652,22 @@ theorem sub_sound {f : Fn} {E : Env32} {S S' : Ty} {θ : Subst} {s : State} {ι 
       refine ⟨h1, h2, h3, ?_⟩
       unfold HasInt32 at h4' ⊢
       simpa [IExpr.eval_subst] using h4'
+  · intro g' hg'
+    obtain ⟨g, hg, hgm⟩ := List.any_eq_true.1 (hfld g' hg')
+    simp only [Bool.and_eq_true, beq_iff_eq] at hgm
+    obtain ⟨⟨⟨hc, ho⟩, hb⟩, hent⟩ := hgm
+    have hv := ent_sound hent ι hH
+    refine FieldOk.transfer (g := g) (fun b hb x hx => ?_) hc.symm ho.symm hb.symm ?_ (h.fld g hg)
+    · have hxp : x ∈ f.protectedVars := List.mem_append_left _ (sf.sigF.borrowVars b hb x hx)
+      rw [hupd_prot x hxp, h.prot x hxp]
+    · cases hgb : g.byte
+      · simp only [hgb, Bool.false_eq_true, ↓reduceIte] at hv ⊢
+        simp only [eqMod32, Constr.holds, Constr.eval, IExpr.eval_sub, IExpr.eval_subst,
+          decide_eq_true_eq] at hv
+        omega
+      · simp only [hgb, ↓reduceIte] at hv ⊢
+        simp only [Constr.holds, Constr.eval, IExpr.eval_subst, decide_eq_true_eq] at hv
+        omega
 
 theorem entryTy_holds {f : Fn} {T : TokEnv32} {ιp : Val} {F : TokFp32} {s0 : State} {D : Dom32}
     (sf : StructFacts f) (he : Entry D f.entry s0) (hpre : Sig32.Pre f.sig T ιp F s0) :
@@ -591,7 +675,7 @@ theorem entryTy_holds {f : Fn} {T : TokEnv32} {ιp : Val} {F : TokFp32} {s0 : St
   have hιp : ∀ x ∈ f.sig.params, entryVal f ιp s0 x = ιp x := fun x hx =>
     entryVal_param (fun v hv => (sf.regVarDisj v hv).1) ιp s0 hx
   refine ⟨he.live, he.itClear, (fun _ _ => rfl), ?_, ?_, (fun _ h => nomatch h), (fun _ h => nomatch h),
-    (fun _ _ => rfl)⟩
+    (fun _ _ => rfl), ?_⟩
   · intro ⟨r, e⟩ hm
     unfold Fn.entryTy at hm
     dsimp only at hm
@@ -627,6 +711,30 @@ theorem entryTy_holds {f : Fn} {T : TokEnv32} {ιp : Val} {F : TokFp32} {s0 : St
         unfold HasInt32 at hreg
         dsimp only at hreg
         omega
+  · intro g hg
+    have hg : g ∈ f.entryFields := hg
+    unfold Fn.entryFields at hg
+    obtain ⟨⟨b, i⟩, hbi, hg⟩ := List.mem_flatMap.1 hg
+    have hbget : f.sig.borrow[i]? = some b := List.mem_zipIdx_iff_getElem?.1 hbi
+    have hbm : b ∈ f.sig.borrow := List.mem_of_getElem? hbget
+    obtain ⟨bc, hk, _⟩ := sf.sigF.borrowOk b hbm
+    by_cases hguard : b.cap.guard = .tt
+    case neg => simp [hk, hguard] at hg
+    simp only [hk, hguard, beq_self_eq_true, ↓reduceIte, List.mem_map] at hg
+    obtain ⟨gf, hgf, rfl⟩ := hg
+    have hvalid := hpre.2.2.1 b.cap (List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩))
+    unfold capValid32 at hvalid
+    rw [hk, hguard] at hvalid
+    obtain ⟨_, _, _, hfs, _⟩ := hvalid rfl
+    have h0 : FieldOk f.sig ιp s0.mem ⟨i, Int.ofNat gf.off, gf.ty, gf.byte⟩ :=
+      ⟨b, bc, hbget, hk, hguard, Int.natCast_nonneg _, by simpa using hfs gf hgf⟩
+    refine FieldOk.transfer (fun b' hb' x hx => hιp x (sf.sigF.borrowVars b' hb' x hx)) rfl rfl rfl
+      ?_ h0
+    have hty : gf.ty.eval (entryVal f ιp s0) = gf.ty.eval ιp :=
+      IExpr.eval_congr_vars _ fun x hx => hιp x (sf.sigF.borrowVars b hbm x
+        (by simp only [capVars, hk, List.mem_append, List.mem_flatMap]; exact .inr (.inr ⟨gf, hgf, hx⟩)))
+    split <;> simp [hty]
+
 
 theorem retOk_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : Dom32}
     (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
@@ -693,7 +801,7 @@ theorem retOk_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : Do
     refine ⟨hPres, ι', E.F, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · intro x hx; simp [ι', hx]
     · intro ⟨r, e'⟩ hm
-      have hr := hret.1 (r, e') hm
+      have hr := hret.1.1 (r, e') hm
       cases hsr : S.reg (regOfTyped r) with
       | none => rw [hsr] at hr; cases hr
       | some e =>
@@ -703,7 +811,7 @@ theorem retOk_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : Do
         rw [IExpr.eval_congr_vars e' (fun x hx => hι'_eq x (sf.sigF.outRegsVars (r, e') hm x hx))]
         change ((s.reg (regOfTyped r)).toNat : Int) % 2 ^ 32 = (e'.subst θout).eval ι % 2 ^ 32 at he1
         simpa [IExpr.eval_subst] using he1
-    · have hp := ent_sound hret.2 ι hH
+    · have hp := ent_sound hret.1.2 ι hH
       unfold Constr.holds at hp ⊢
       rw [Constr.eval_congr_vars f.sig.post (fun x hx => hι'_eq x (sf.sigF.postVars x hx))]
       change (f.sig.post.subst θout).eval ι = true at hp
@@ -713,54 +821,88 @@ theorem retOk_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : Do
       unfold Typed.Sig.exitCaps at hc
       rw [sf.sigF.noGive, List.append_nil] at hc
       obtain ⟨b, hbm, rfl⟩ := List.mem_map.1 hc
-      obtain ⟨hof, bc, hkind, hbf, hbh, hbg⟩ := sf.sigF.borrowOk b hbm
+      obtain ⟨bc, hkind, hbh⟩ := sf.sigF.borrowOk b hbm
       have hvalid := hpre.2.2.1 b.cap (List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩))
       unfold capValid32 at hvalid ⊢
       unfold Borrow.exitCap
       rw [hkind] at hvalid ⊢
       dsimp only
-      intro _
-      obtain ⟨hb0, hl0, hsum, _, _⟩ := hvalid (by simp [hbg, Constr.holds, Constr.eval])
+      intro hgx
       have hιp : ∀ x ∈ f.sig.params, ι' x = E.ιp x := fun x hx => by
         have hno : x ∉ f.sig.outVars := fun ho =>
           (sf.outVarsOk x ho).1 (List.mem_append_left _ hx)
         simp [ι', hno]
       have hvars := sf.sigF.borrowVars b hbm
+      have hgE : b.cap.guard.holds E.ιp := by
+        unfold Constr.holds at hgx ⊢
+        rwa [Constr.eval_congr_vars b.cap.guard (ι₁ := E.ιp) (ι₂ := ι')
+          (fun x hx => (hιp x (hvars x (by simp [capVars, hx]))).symm)]
+      obtain ⟨hb0, hl0, hsum, _, _⟩ := hvalid hgE
       have hbe : bc.base.eval ι' = bc.base.eval E.ιp :=
         IExpr.eval_congr_vars bc.base fun x hx => hιp x (hvars x (by simp [capVars, hkind, hx]))
       have hle : bc.len.eval ι' = bc.len.eval E.ιp :=
         IExpr.eval_congr_vars bc.len fun x hx => hιp x (hvars x (by simp [capVars, hkind, hx]))
       refine ⟨hbe.symm ▸ hb0, hle.symm ▸ hl0, by omega, ?_, ?_⟩
-      · intro fl hfl; rw [hof] at hfl; cases hfl
+      · intro g hg
+        obtain ⟨i, hbi⟩ : ∃ i, f.sig.borrow[i]? = some b := List.mem_iff_getElem?.1 hbm
+        have hany := hret.2 (b, i) (List.mem_zipIdx_iff_getElem?.2 hbi) g hg
+        obtain ⟨h', hh', hm⟩ := List.any_eq_true.1 hany
+        simp only [Bool.and_eq_true, beq_iff_eq] at hm
+        obtain ⟨⟨⟨hc, ho⟩, hby⟩, hent⟩ := hm
+        have hv := ent_sound hent ι hH
+        have hιι : ∀ x ∈ f.sig.params, ι' x = ι x := fun x hx => by
+          rw [hιp x hx, h.prot x (List.mem_append_left _ hx)]
+          exact (entryVal_param (fun v hv => (sf.regVarDisj v hv).1) E.ιp E.s0 hx).symm
+        have hty : g.ty.eval ι' = (g.ty.subst θout).eval ι := by
+          rw [IExpr.eval_subst]
+          exact IExpr.eval_congr_vars _ fun x hx => hι'_eq x (sf.sigF.outFieldsVars b hbm g hg x hx)
+        have hfo := FieldOk.transfer (ι' := ι') (g' := ⟨i, Int.ofNat g.off, g.ty, g.byte⟩)
+          (fun b' hb' x hx => hιι x (sf.sigF.borrowVars b' hb' x hx)) hc.symm ho.symm hby.symm
+          (by
+            have hv0 : (if g.byte then Constr.eq h'.val (g.ty.subst θout)
+                else eqMod32 h'.val (g.ty.subst θout)).holds ι := hv
+            rw [hby]
+            cases hgb : g.byte
+            · simp only [hgb, Bool.false_eq_true, ↓reduceIte, eqMod32, Constr.holds, Constr.eval,
+                IExpr.eval_sub, decide_eq_true_eq] at hv0 ⊢
+              rw [hty]; omega
+            · simp only [hgb, ↓reduceIte, Constr.holds, Constr.eval, decide_eq_true_eq] at hv0 ⊢
+              rw [hty]; omega)
+          (h.fld h' hh')
+        obtain ⟨b', bc', hb', hk', _, _, hfh⟩ := hfo
+        rw [hbi] at hb'; cases hb'
+        rw [hkind] at hk'; cases hk'
+        unfold Shared.CapW.fieldHolds at hfh ⊢
+        simpa using hfh
       · intro hhp; rw [hbh] at hhp; cases hhp
-    · -- Shared.CapW.Separated exitCaps: borrows unchanged, params unchanged
+    · -- Shared.CapW.Separated exitCaps: same ranges and modes as the entry borrows
       have hsep := hpre.2.2.2.1
       unfold Typed.Sig.entryCaps at hsep
-      unfold Typed.Sig.exitCaps Borrow.exitCap
+      unfold Typed.Sig.exitCaps
       rw [sf.sigF.noTake, List.append_nil] at hsep
       rw [sf.sigF.noGive, List.append_nil]
       have hιp : ∀ x ∈ f.sig.params, ι' x = E.ιp x := fun x hx => by
         have hno : x ∉ f.sig.outVars := fun ho =>
           (sf.outVarsOk x ho).1 (List.mem_append_left _ hx)
         simp [ι', hno]
-      have hcapEq : ∀ b ∈ f.sig.borrow,
-          (match b.cap.kind with
-            | .bytes x => { guard := b.cap.guard, kind := .bytes { x with fields := b.outFields } }
-            | .token _ => b.cap) = b.cap := by
-        intro b hbm
-        obtain ⟨hof, bc, hkind, hbf, _, _⟩ := sf.sigF.borrowOk b hbm
-        cases hcap : b.cap with
-        | mk g k =>
-          simp only [hcap] at hkind ⊢
-          subst hkind
-          cases bc; simp only at hbf; subst hbf; simp [hof]
-      have hmapEq : (f.sig.borrow.map fun b =>
-          match b.cap.kind with
-          | .bytes x => { guard := b.cap.guard, kind := .bytes { x with fields := b.outFields } }
-          | .token _ => b.cap) = f.sig.borrow.map (·.cap) :=
-        List.map_congr_left hcapEq
+      have hex' : ∀ b : Borrow, (Borrow.exitCap b).exclusive = b.cap.exclusive ∧
+          ∀ x, Shared.CapW.fp ι' E.F (Borrow.exitCap b) x ↔ Shared.CapW.fp ι' E.F b.cap x := by
+        intro b
+        unfold Borrow.exitCap
+        cases hk : b.cap.kind with
+        | bytes x =>
+          simp [Cap.exclusive, hk, Shared.CapW.fp, Shared.CapW.regions,
+            Shared.CapW.bytesRegion]
+        | token _ => exact ⟨rfl, fun _ => Iff.rfl⟩
       suffices hsep' : Shared.CapW.Separated ι' E.F (f.sig.borrow.map (·.cap)) by
-        rw [← hmapEq] at hsep'; exact hsep'
+        intro i j hi hj hne hexc x hxi hxj
+        have hi' : i < (f.sig.borrow.map (·.cap)).length := by simpa using hi
+        have hj' : j < (f.sig.borrow.map (·.cap)).length := by simpa using hj
+        simp only [List.getElem_map] at hexc hxi hxj
+        refine hsep' i j hi' hj' hne ?_ x ?_ ?_
+        · simpa [(hex' _).1] using hexc
+        · simpa using ((hex' _).2 x).1 hxi
+        · simpa using ((hex' _).2 x).1 hxj
       intro i j hi hj hne hex x hxi hxj
       have hfpEq : ∀ (k : Nat) (hk : k < (f.sig.borrow.map (·.cap)).length),
           Shared.CapW.fp ι' E.F (f.sig.borrow.map (·.cap))[k] x ↔
@@ -768,8 +910,10 @@ theorem retOk_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : Do
         intro k hk
         have hkb : k < f.sig.borrow.length := by simpa using hk
         have hbm : f.sig.borrow[k] ∈ f.sig.borrow := List.getElem_mem hkb
-        obtain ⟨_, bc, hkind, _, _, hbg⟩ := sf.sigF.borrowOk f.sig.borrow[k] hbm
+        obtain ⟨bc, hkind, _⟩ := sf.sigF.borrowOk f.sig.borrow[k] hbm
         have hvars := sf.sigF.borrowVars f.sig.borrow[k] hbm
+        have hbg : f.sig.borrow[k].cap.guard.eval ι' = f.sig.borrow[k].cap.guard.eval E.ιp :=
+          Constr.eval_congr_vars _ fun y hy => hιp y (hvars y (by simp [capVars, hy]))
         have hbe : bc.base.eval ι' = bc.base.eval E.ιp :=
           IExpr.eval_congr_vars bc.base fun y hy => hιp y (hvars y (by simp [capVars, hkind, hy]))
         have hle : bc.len.eval ι' = bc.len.eval E.ιp :=
@@ -782,7 +926,7 @@ theorem retOk_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : Do
       rw [sf.sigF.noGive, List.append_nil] at hc
       have ⟨hm, htok⟩ := List.mem_filter.1 hc
       obtain ⟨b, hbm, rfl⟩ := List.mem_map.1 hm
-      obtain ⟨_, _, hkind, _, _, _⟩ := sf.sigF.borrowOk b hbm
+      obtain ⟨_, hkind, _⟩ := sf.sigF.borrowOk b hbm
       rw [hkind] at htok; cases htok
     · intro r hr _; exact hr
 
@@ -827,6 +971,27 @@ theorem stackCovers_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {
     · apply Shared.Region.covers_mem_add (n := width) _ i hi
       exact Shared.Region.below_covers (top := E.s0.reg Reg4.sp) hst (by omega) (by omega)
 
+/-- A usable borrow's guard holds, at entry and now. -/
+theorem guardOk_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : Dom32}
+    (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
+    (h : Holds f E S s ι) {b : Borrow} (hbm : b ∈ f.sig.borrow)
+    (hg : Fn.guardOk (f.hypsOf S) b = true) : b.cap.guard.holds E.ιp ∧ b.cap.guard.holds ι := by
+  have hH := baseFacts_hold sf he rfl hpre h
+  have hι : b.cap.guard.holds ι := by
+    unfold Fn.guardOk at hg
+    simp only [Bool.or_eq_true, beq_iff_eq] at hg
+    rcases hg with ht | he'
+    · rw [ht]; rfl
+    · exact ent_sound he' ι hH
+  refine ⟨?_, hι⟩
+  have hιp : ∀ x ∈ f.sig.params, ι x = E.ιp x := fun x hx => by
+    rw [h.prot x (List.mem_append_left _ hx)]
+    exact entryVal_param (fun v hv => (sf.regVarDisj v hv).1) E.ιp E.s0 hx
+  have hvars := sf.sigF.borrowVars b hbm
+  unfold Constr.holds at hι ⊢
+  rwa [Constr.eval_congr_vars b.cap.guard (ι₁ := E.ιp) (ι₂ := ι)
+    (fun x hx => (hιp x (hvars x (by simp [capVars, hx]))).symm)]
+
 theorem capCovers_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : Dom32}
     {ea : IExpr} {a : Addr32} {width align : Nat} {needWrite : Bool}
     (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
@@ -849,8 +1014,12 @@ theorem capCovers_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D 
       · rw [h1] at hnotNotAl; contradiction
       · rfl
     obtain ⟨b, hbm, hbc⟩ := List.any_eq_true.1 hc
-    obtain ⟨_, bc, hkind, _, _, hbg⟩ := sf.sigF.borrowOk b hbm
+    obtain ⟨bc, hkind, _⟩ := sf.sigF.borrowOk b hbm
     rw [hkind] at hbc
+    simp only [Bool.and_eq_true] at hbc
+    obtain ⟨hgok, hbc⟩ := hbc
+    have hgE := (guardOk_sound sf he hpre h hbm hgok).1
+    have hbg : b.cap.guard.eval E.ιp = true := hgE
     obtain ⟨⟨hmode, hlo⟩, hhi⟩ := Generic.Typed.byteAccessCheck_spec.mp hbc
     simp only [Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq] at hmode
     have hlo' := ent_sound hlo ι hH
@@ -866,8 +1035,8 @@ theorem capCovers_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D 
     have hle : bc.len.eval ι = bc.len.eval E.ιp :=
       IExpr.eval_congr_vars bc.len fun x hx => hιp x (hvars x (by simp [capVars, hkind, hx]))
     have hvalid := hpre.2.2.1 b.cap (List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩))
-    unfold capValid32 at hvalid; rw [hkind, hbg] at hvalid
-    obtain ⟨hb0, hl0, hsum, _, _⟩ := hvalid rfl
+    unfold capValid32 at hvalid; rw [hkind] at hvalid
+    obtain ⟨hb0, hl0, hsum, _, _⟩ := hvalid hgE
     have hea : (a.toNat : Int) = ea.eval ι := hasInt32_toNat_eq ha (by omega) (by omega)
     have hAlign : aligned32 a align := by
       simp only [Bool.or_eq_true, decide_eq_true_eq] at hal

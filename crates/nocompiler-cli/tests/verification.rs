@@ -1,6 +1,7 @@
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn nc(args: &[&str], code: i32) -> Output {
     let output = Command::new(env!("CARGO_BIN_EXE_nocompiler"))
@@ -27,10 +28,19 @@ struct Temp(PathBuf);
 
 impl Temp {
     fn new(name: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("nocompiler-cli-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
+        loop {
+            let sequence = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "nocompiler-cli-{name}-{}-{sequence}",
+                std::process::id()
+            ));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return Self(dir),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("create {}: {error}", dir.display()),
+            }
+        }
     }
 
     fn path(&self, name: &str) -> String {
@@ -182,6 +192,126 @@ fn thumb_safe_check_accept_reject_and_prove() {
     assert_eq!(proved["target"], "thumb");
     assert_eq!(proved["status"], "proved");
     assert_eq!(proved["functions"][0]["status"], "proved");
+}
+
+#[test]
+fn thumb_safe_link_exports_kernel_point_certificates() {
+    let dir = Temp::new("thumb-link");
+    let caller = dir.path("caller.s");
+    let callee = dir.path("callee.s");
+    let elf = dir.path("linked.elf");
+    let export = dir.path("Linked.lean");
+    let declaration = "#: fn inc [x] in r0: int(x) out r0: int(x + 1) stack 0";
+    std::fs::write(
+        &caller,
+        format!(
+            "{declaration}\n#: fn call_inc [x] in r0: int(x) out r0: int(x + 1) stack 8
+\
+         .syntax unified
+.thumb
+.globl call_inc
+.thumb_func
+.type call_inc,%function
+\
+         call_inc:
+push {{r4, lr}}
+bl inc
+pop {{r4, pc}}
+.size call_inc, .-call_inc
+"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        &callee,
+        format!(
+            "{declaration}
+.syntax unified
+.thumb
+.globl inc
+.thumb_func
+.type inc,%function
+inc:
+adds r0, #1
+bx lr
+.size inc, .-inc
+"
+        ),
+    )
+    .unwrap();
+
+    let mut objects = Vec::new();
+    for (source, name) in [(&caller, "caller"), (&callee, "callee")] {
+        let assembly = dir.path(&format!("{name}-untyped.s"));
+        let contents = std::fs::read_to_string(source).unwrap();
+        let assembly_text = contents
+            .lines()
+            .filter(|line| !line.starts_with("#:"))
+            .collect::<Vec<_>>()
+            .join(
+                "
+",
+            );
+        std::fs::write(&assembly, assembly_text).unwrap();
+        let object = dir.path(&format!("{name}.o"));
+        let output = Command::new("clang")
+            .args(["--target=armv7em-none-eabi", "-c", &assembly, "-o", &object])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        objects.push(object);
+    }
+    let output = Command::new("ld.lld")
+        .args(["--entry=call_inc", "-Ttext=0x10000", "-o", &elf])
+        .args(&objects)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let report = nc(
+        &[
+            "safe",
+            "link",
+            &caller,
+            &callee,
+            "--image",
+            &elf,
+            "--prove",
+            "--certs",
+            "--export-lean",
+            &export,
+        ],
+        0,
+    );
+    let stdout = String::from_utf8(report.stdout).unwrap();
+    assert!(stdout.contains(".program_ok (axioms:"));
+    let certificate = std::fs::read_to_string(format!("{export}.certs.lean")).unwrap();
+    assert!(certificate.contains("cert_fn_call_inc_point_1"));
+    assert!(certificate.contains("cert_call_1"));
+    assert!(certificate.contains("Prog.check_sound program"));
+    assert!(
+        !std::fs::read_to_string(&export)
+            .unwrap()
+            .contains("by decide +kernel")
+    );
+
+    let different = std::fs::read_to_string(&caller).unwrap().replacen(
+        "int(x + 1) stack 0",
+        "int(x + 2) stack 0",
+        1,
+    );
+    std::fs::write(&caller, different).unwrap();
+    let rejected = nc(&["safe", "link", "--target", "thumb", &caller, &callee], 1);
+    let diagnostic = String::from_utf8(rejected.stderr).unwrap();
+    assert!(diagnostic.contains("multiple signatures for 'inc'"));
 }
 
 #[test]

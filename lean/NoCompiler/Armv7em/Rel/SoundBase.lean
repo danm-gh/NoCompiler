@@ -1070,39 +1070,74 @@ theorem storeRegsT_ok {prof : Profile} {ρ : Env} {σ : Side} {s : State} {p : W
       simp [BitVec.toNat_add]; omega
     exact storeRegsT_ok hrep hp rs _ _ _ (base + 4#32) hst hbt' hal'
 
+theorem isEntryLink32_sound {ρ : Env} {t : Tm} (h : isEntryLink32 t = true) :
+    t.W ρ &&& 0xFFFFFFFE#64 = retPc32 (ρ.w 14) := by
+  have hmask : ∀ x : Word, (x &&& 0xFFFFFFFF#64) &&& 0xFFFFFFFE#64 = x &&& 0xFFFFFFFE#64 := by
+    intro x
+    apply BitVec.eq_of_getLsbD_eq
+    intro j hj
+    simp only [BitVec.getLsbD_and]
+    by_cases h32 : j < 32
+    · have h1 : (0xFFFFFFFF#64 : Word).getLsbD j = true := by
+        have := (by decide : ∀ k : Fin 32, (0xFFFFFFFF#64 : Word).getLsbD k.val = true) ⟨j, h32⟩
+        exact this
+      simp [h1]
+    · have h0 : (0xFFFFFFFE#64 : Word).getLsbD j = false := by
+        rw [BitVec.getLsbD_eq_getElem hj, BitVec.getElem_eq_testBit_toNat]
+        have : (0xFFFFFFFE#64 : Word).toNat < 2 ^ 32 := by decide
+        exact Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le this (Nat.pow_le_pow_right (by omega) (by omega)))
+      simp [h0]
+  unfold isEntryLink32 at h
+  split at h
+  · simp [Tm.W_var, retPc32]
+  · simp only [Tm.W_rop, Tm.W_var, Tm.W_lit, evalR, retPc32]
+    exact hmask (ρ.w 14)
+  · simp only [Tm.W_rop, Tm.W_var, Tm.W_lit, evalR, retPc32]
+    rw [BitVec.and_comm (x := 0xFFFFFFFF#64)]
+    exact hmask (ρ.w 14)
+  · cases h
+
+theorem isEntryRetPc32_sound {ρ : Env} {t : Tm} (h : isEntryRetPc32 t = true) :
+    t.W ρ = retPc32 (ρ.w 14) := by
+  unfold isEntryRetPc32 at h
+  split at h
+  · simp only [Tm.W_rop, Tm.W_lit, evalR]
+    exact isEntryLink32_sound h
+  · simp only [Tm.W_rop, Tm.W_lit, evalR]
+    rw [BitVec.and_comm]
+    exact isEntryLink32_sound h
+  · cases h
+
 theorem bxRes_sound {prof : Profile} {ρ : Env} {σ : Side} {s : State}
     (hrep : Rep prof ρ σ s)
     {t : Tm} {v : Word32} (ht : t.W ρ = v.zeroExtend 64)
     {tgt : Addr32} (hbx : bxWritePC v = some tgt) (nextIT : BitVec 8) :
     Cov prof ρ { s with pc := tgt, itState := nextIT } (bxRes σ nextIT t) := by
   unfold bxRes
-  cases t with
-  | var i =>
-    by_cases hi : i = 14
-    · subst hi
-      simp only [beq_self_eq_true, ↓reduceIte, Cov, Rel.Gen.Covers]
-      have hveq : v.zeroExtend 64 = ρ.w 14 := by simpa [Tm.W_var] using ht.symm
-      unfold bxWritePC at hbx
-      split at hbx; · cases hbx
-      split at hbx; · cases hbx
-      cases hbx
-      have hp' : (v &&& 0xFFFFFFFE#32).zeroExtend 64 = retPc32 (ρ.w 14) := by
-        rw [← hveq, retPc32]
-        have hm1 : (0xFFFFFFFE#32 : Word32) = ~~~(1#32) := by decide
-        have hm2 : (0xFFFFFFFE#64 : Word) = (~~~(1#32)).setWidth 64 := by decide
-        rw [hm1, hm2]
-        apply BitVec.eq_of_getLsbD_eq
-        intro j hj
-        by_cases h32 : j < 32 <;> simp [BitVec.getLsbD_setWidth, BitVec.getLsbD_and, h32, hj]
-      exact rep_ret_setIT hrep hp'
-    · simp [beq_false_of_ne hi, Cov, Rel.Gen.Covers]
-  | lit w =>
-    simp only
-    have hwv : w.truncate 32 = v := by
-      have : w = v.zeroExtend 64 := by simpa [Tm.W_lit] using ht
-      rw [this, truncate_zeroExtend_eq]
-    rw [hwv, hbx]
-    exact rep_setPc_setIT hrep
-  | _ => exact trivial
+  by_cases hlink : isEntryLink32 t = true
+  · simp only [hlink, ↓reduceIte, Cov, Rel.Gen.Covers]
+    unfold bxWritePC at hbx
+    split at hbx; · cases hbx
+    split at hbx; · cases hbx
+    cases hbx
+    have hp' : (v &&& 0xFFFFFFFE#32).zeroExtend 64 = retPc32 (ρ.w 14) := by
+      rw [← isEntryLink32_sound hlink, ht]
+      have hm1 : (0xFFFFFFFE#32 : Word32) = ~~~(1#32) := by decide
+      have hm2 : (0xFFFFFFFE#64 : Word) = (~~~(1#32)).setWidth 64 := by decide
+      rw [hm1, hm2]
+      apply BitVec.eq_of_getLsbD_eq
+      intro j hj
+      by_cases h32 : j < 32 <;> simp [h32, hj]
+    exact rep_ret_setIT hrep hp'
+  · simp only [hlink]
+    cases t with
+    | lit w =>
+      simp only
+      have hwv : w.truncate 32 = v := by
+        have : w = v.zeroExtend 64 := by simpa [Tm.W_lit] using ht
+        rw [this, truncate_zeroExtend_eq]
+      rw [hwv, hbx]
+      exact rep_setPc_setIT hrep
+    | _ => exact trivial
 
 end NoCompiler.Armv7em.Rel

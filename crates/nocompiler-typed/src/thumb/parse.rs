@@ -1,0 +1,926 @@
+//! Typed Thumb-2 assembly parser: labels, `#:` annotations (shared grammar with Thumb register
+//! names), directives, and ARMv7E-M / Thumb-2 instructions.
+
+use crate::syntax::{Annot, SInv, SSig, parse_annot_for};
+use crate::target::Target;
+use std::collections::BTreeMap;
+
+/// ARMv7E-M condition codes (matching `Armv7em.Cond`, 4-bit encoding).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cond {
+    Eq = 0,
+    Ne = 1,
+    Cs = 2,
+    Cc = 3,
+    Mi = 4,
+    Pl = 5,
+    Vs = 6,
+    Vc = 7,
+    Hi = 8,
+    Ls = 9,
+    Ge = 10,
+    Lt = 11,
+    Gt = 12,
+    Le = 13,
+    Al = 14,
+}
+
+impl Cond {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "eq" => Some(Self::Eq),
+            "ne" => Some(Self::Ne),
+            "cs" | "hs" => Some(Self::Cs),
+            "cc" | "lo" => Some(Self::Cc),
+            "mi" => Some(Self::Mi),
+            "pl" => Some(Self::Pl),
+            "vs" => Some(Self::Vs),
+            "vc" => Some(Self::Vc),
+            "hi" => Some(Self::Hi),
+            "ls" => Some(Self::Ls),
+            "ge" => Some(Self::Ge),
+            "lt" => Some(Self::Lt),
+            "gt" => Some(Self::Gt),
+            "le" => Some(Self::Le),
+            "al" => Some(Self::Al),
+            _ => None,
+        }
+    }
+
+    pub fn from_u8(c: u8) -> Option<Self> {
+        match c {
+            0 => Some(Self::Eq),
+            1 => Some(Self::Ne),
+            2 => Some(Self::Cs),
+            3 => Some(Self::Cc),
+            4 => Some(Self::Mi),
+            5 => Some(Self::Pl),
+            6 => Some(Self::Vs),
+            7 => Some(Self::Vc),
+            8 => Some(Self::Hi),
+            9 => Some(Self::Ls),
+            10 => Some(Self::Ge),
+            11 => Some(Self::Lt),
+            12 => Some(Self::Gt),
+            13 => Some(Self::Le),
+            14 => Some(Self::Al),
+            _ => None,
+        }
+    }
+
+    pub fn invert(self) -> Self {
+        Self::from_u8((self as u8) ^ 1).unwrap_or(Self::Al)
+    }
+}
+
+/// Addressing mode for single-register Thumb-2 loads and stores.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AddrMode {
+    /// `[rn, #imm]`
+    Offset { rn: u8, imm: i64 },
+    /// `[rn, #imm]!`
+    PreIndex { rn: u8, imm: i64 },
+    /// `[rn], #imm`
+    PostIndex { rn: u8, imm: i64 },
+    /// `[rn, rm{, lsl #shift}]`
+    RegOffset { rn: u8, rm: u8, shift: u8 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShiftKind {
+    Lsl,
+    Lsr,
+    Asr,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Instr {
+    Nop,
+    MovImm {
+        rd: u8,
+        imm: i64,
+        set_flags: bool,
+    },
+    MovReg {
+        rd: u8,
+        rm: u8,
+        set_flags: bool,
+    },
+    Movw {
+        rd: u8,
+        imm: u16,
+    },
+    Movt {
+        rd: u8,
+        imm: u16,
+    },
+    AddImm {
+        rd: u8,
+        rn: u8,
+        imm: i64,
+        set_flags: bool,
+    },
+    SubImm {
+        rd: u8,
+        rn: u8,
+        imm: i64,
+        set_flags: bool,
+    },
+    AddReg {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+        shift: Option<(ShiftKind, u8)>,
+        set_flags: bool,
+    },
+    SubReg {
+        rd: u8,
+        rn: u8,
+        rm: u8,
+        shift: Option<(ShiftKind, u8)>,
+        set_flags: bool,
+    },
+    RsbImm {
+        rd: u8,
+        rn: u8,
+        imm: i64,
+        set_flags: bool,
+    },
+    CmpImm {
+        rn: u8,
+        imm: i64,
+    },
+    CmpReg {
+        rn: u8,
+        rm: u8,
+    },
+    CmnImm {
+        rn: u8,
+        imm: i64,
+    },
+    CmnReg {
+        rn: u8,
+        rm: u8,
+    },
+    /// Bitwise / shift / mul / extend / DSP producing an opaque (or shifted) 32-bit value.
+    PureOp {
+        rd: u8,
+        set_flags: bool,
+        dsp: bool,
+        /// `Some((rn, shift))` for `lsl rd, rn, #shift` when `shift < 32`.
+        lsl_imm: Option<(u8, u8)>,
+        /// `Some((rn, mask_bits))` for `and rd, rn, #(2^k - 1)` / `uxtb` / `uxth`.
+        zero_mask: Option<(u8, u8)>,
+    },
+    /// Flag-setting test without writing a register (`tst`).
+    TestFlags,
+    Load {
+        rt: u8,
+        width: u8,
+        align: u8,
+        signed: bool,
+        mode: AddrMode,
+    },
+    Store {
+        rt: u8,
+        width: u8,
+        align: u8,
+        mode: AddrMode,
+    },
+    Ldrd {
+        rt: u8,
+        rt2: u8,
+        mode: AddrMode,
+    },
+    Strd {
+        rt: u8,
+        rt2: u8,
+        mode: AddrMode,
+    },
+    Push {
+        regs: Vec<u8>,
+    },
+    Pop {
+        regs: Vec<u8>,
+        pop_pc: bool,
+    },
+    B {
+        target: String,
+    },
+    BCond {
+        cond: Cond,
+        target: String,
+    },
+    Cbz {
+        nz: bool,
+        rn: u8,
+        target: String,
+    },
+    Bl {
+        target: String,
+    },
+    Bx {
+        rm: u8,
+        cond: Option<Cond>,
+    },
+    It {
+        first_cond: Cond,
+        /// Initial 8-bit `ITSTATE` value `(first_cond << 4) | mask`.
+        it_state: u8,
+    },
+}
+
+impl Instr {
+    pub fn is_dsp(&self) -> bool {
+        matches!(self, Instr::PureOp { dsp: true, .. })
+    }
+
+    /// Rough byte width when no linked ELF is supplied (2 or 4).
+    pub fn estimated_width(&self) -> u64 {
+        match self {
+            Instr::Movw { .. }
+            | Instr::Movt { .. }
+            | Instr::Ldrd { .. }
+            | Instr::Strd { .. }
+            | Instr::Bl { .. } => 4,
+            Instr::PureOp { dsp: true, .. } => 4,
+            Instr::Load {
+                mode: AddrMode::PreIndex { .. } | AddrMode::PostIndex { .. },
+                ..
+            }
+            | Instr::Store {
+                mode: AddrMode::PreIndex { .. } | AddrMode::PostIndex { .. },
+                ..
+            } => 4,
+            _ => 2,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PInstr {
+    pub line: usize,
+    pub instr: Instr,
+    pub annots: Vec<(usize, Annot)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Func {
+    pub name: String,
+    pub line: usize,
+    pub instrs: Vec<PInstr>,
+    pub labels: BTreeMap<String, usize>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Program {
+    pub sigs: Vec<(SSig, usize)>,
+    pub funcs: Vec<Func>,
+    pub invs: Vec<(usize, SInv)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ParseError {
+    pub line: usize,
+    pub msg: String,
+}
+
+fn parse_reg(s: &str) -> Option<u8> {
+    Target::Thumb.parse_reg(s.trim()).map(|r| r.0)
+}
+
+fn parse_reg_or_pc(s: &str) -> Option<u8> {
+    let t = s.trim();
+    if t == "pc" || t == "r15" {
+        return Some(15);
+    }
+    parse_reg(t)
+}
+
+fn parse_imm(s: &str) -> Option<i64> {
+    let t = s.trim().strip_prefix('#').unwrap_or(s.trim()).trim();
+    let (neg, rest) = match t.strip_prefix('-') {
+        Some(r) => (true, r.trim()),
+        None => (false, t.strip_prefix('+').unwrap_or(t).trim()),
+    };
+    let val = if let Some(h) = rest.strip_prefix("0x").or_else(|| rest.strip_prefix("0X")) {
+        i64::from_str_radix(h, 16).ok()?
+    } else {
+        rest.parse::<i64>().ok()?
+    };
+    Some(if neg { -val } else { val })
+}
+
+/// Split operand text on top-level commas (not inside `[...]` or `{...}`).
+fn split_ops(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '[' | '{' => depth += 1,
+            ']' | '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                out.push(s[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    let tail = s[start..].trim();
+    if !tail.is_empty() {
+        out.push(tail);
+    }
+    out
+}
+
+fn parse_addr_mode(ops: &[&str]) -> Result<AddrMode, String> {
+    if ops.is_empty() {
+        return Err("missing memory operand".into());
+    }
+    if ops.len() == 2 && ops[0].starts_with('[') && ops[0].ends_with(']') {
+        // Post-indexed `[rn], #imm`
+        let inner = &ops[0][1..ops[0].len() - 1];
+        let rn = parse_reg(inner).ok_or_else(|| format!("bad base register '{inner}'"))?;
+        let imm = parse_imm(ops[1]).ok_or_else(|| format!("bad post-index offset '{}'", ops[1]))?;
+        return Ok(AddrMode::PostIndex { rn, imm });
+    }
+    if ops.len() != 1 {
+        return Err(format!("unsupported memory operand '{}'", ops.join(", ")));
+    }
+    let raw = ops[0].trim();
+    let (pre_index, bracketed) = match raw.strip_suffix('!') {
+        Some(b) => (true, b.trim()),
+        None => (false, raw),
+    };
+    let inner = bracketed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .ok_or_else(|| format!("expected [...] memory operand, got '{raw}'"))?;
+    let parts = split_ops(inner);
+    match parts.as_slice() {
+        [r] => {
+            let rn = parse_reg(r).ok_or_else(|| format!("bad base register '{r}'"))?;
+            Ok(AddrMode::Offset { rn, imm: 0 })
+        }
+        [r, off] => {
+            let rn = parse_reg(r).ok_or_else(|| format!("bad base register '{r}'"))?;
+            if let Some(imm) = parse_imm(off) {
+                Ok(if pre_index {
+                    AddrMode::PreIndex { rn, imm }
+                } else {
+                    AddrMode::Offset { rn, imm }
+                })
+            } else if let Some(rm) = parse_reg(off) {
+                if pre_index {
+                    return Err("pre-indexed register offset not supported".into());
+                }
+                Ok(AddrMode::RegOffset { rn, rm, shift: 0 })
+            } else {
+                Err(format!("bad memory offset '{off}'"))
+            }
+        }
+        [r, m, sh] => {
+            let rn = parse_reg(r).ok_or_else(|| format!("bad base register '{r}'"))?;
+            let rm = parse_reg(m).ok_or_else(|| format!("bad index register '{m}'"))?;
+            let mut sh_parts = sh.split_whitespace();
+            let op = sh_parts.next().unwrap_or("");
+            let amt_s = sh_parts.next().unwrap_or("");
+            if !op.eq_ignore_ascii_case("lsl") {
+                return Err(format!("unsupported index shift '{sh}'"));
+            }
+            let shift = parse_imm(amt_s)
+                .and_then(|v| u8::try_from(v).ok())
+                .filter(|&v| v <= 3)
+                .ok_or_else(|| format!("bad lsl shift amount '{amt_s}'"))?;
+            Ok(AddrMode::RegOffset { rn, rm, shift })
+        }
+        _ => Err(format!("unsupported addressing mode '{raw}'")),
+    }
+}
+
+fn parse_reg_list(s: &str) -> Result<(Vec<u8>, bool), String> {
+    let inner = s
+        .trim()
+        .strip_prefix('{')
+        .and_then(|x| x.strip_suffix('}'))
+        .ok_or_else(|| format!("expected register list {{...}}, got '{s}'"))?;
+    let mut regs = Vec::new();
+    let mut pop_pc = false;
+    for part in inner.split(',') {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        if let Some((a, b)) = p.split_once('-') {
+            let lo = parse_reg_or_pc(a).ok_or_else(|| format!("bad register '{a}'"))?;
+            let hi = parse_reg_or_pc(b).ok_or_else(|| format!("bad register '{b}'"))?;
+            if lo > hi {
+                return Err(format!("invalid register range '{p}'"));
+            }
+            for r in lo..=hi {
+                if r == 15 {
+                    pop_pc = true;
+                } else {
+                    regs.push(r);
+                }
+            }
+        } else {
+            let r = parse_reg_or_pc(p).ok_or_else(|| format!("bad register '{p}'"))?;
+            if r == 15 {
+                pop_pc = true;
+            } else {
+                regs.push(r);
+            }
+        }
+    }
+    regs.sort_unstable();
+    regs.dedup();
+    Ok((regs, pop_pc))
+}
+
+fn parse_shift(s: &str) -> Result<(ShiftKind, u8), String> {
+    let mut it = s.split_whitespace();
+    let k = match it.next().unwrap_or("").to_ascii_lowercase().as_str() {
+        "lsl" => ShiftKind::Lsl,
+        "lsr" => ShiftKind::Lsr,
+        "asr" => ShiftKind::Asr,
+        other => return Err(format!("unsupported shift '{other}'")),
+    };
+    let amt = parse_imm(it.next().unwrap_or(""))
+        .and_then(|v| u8::try_from(v).ok())
+        .filter(|&v| v < 32)
+        .ok_or_else(|| format!("bad shift amount in '{s}'"))?;
+    Ok((k, amt))
+}
+
+fn encode_it_state(mn: &str, cond: Cond) -> Option<u8> {
+    let pat = mn.strip_prefix("it")?;
+    if pat.len() > 3 || !pat.chars().all(|c| c == 't' || c == 'e') {
+        return None;
+    }
+    let cond_bit0 = (cond as u8) & 1;
+    let mut mask: u8 = 0;
+    for (i, ch) in pat.chars().enumerate() {
+        let bit = if ch == 't' { cond_bit0 } else { cond_bit0 ^ 1 };
+        mask |= bit << (3 - i);
+    }
+    mask |= 1 << (3 - pat.len());
+    Some(((cond as u8) << 4) | mask)
+}
+
+fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
+    // Strip `.w` / `.n` Thumb width qualifier from mnemonic (e.g. `ldr.w`, `bne.w`, `adds.n`).
+    let mn = mn_raw
+        .strip_suffix(".w")
+        .or_else(|| mn_raw.strip_suffix(".n"))
+        .unwrap_or(mn_raw);
+    let ops = split_ops(rest);
+    if mn == "nop" {
+        return Ok(Instr::Nop);
+    }
+    if mn.starts_with("it")
+        && mn.len() <= 5
+        && mn[2..].chars().all(|c| c == 't' || c == 'e')
+        && ops.len() == 1
+        && let Some(cond) = Cond::parse(ops[0])
+        && let Some(it_state) = encode_it_state(mn, cond)
+    {
+        return Ok(Instr::It {
+            first_cond: cond,
+            it_state,
+        });
+    }
+    if mn == "bx" && ops.len() == 1 {
+        let rm = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
+        return Ok(Instr::Bx { rm, cond: None });
+    }
+    if let Some(c_str) = mn.strip_prefix("bx")
+        && let Some(cond) = Cond::parse(c_str)
+        && ops.len() == 1
+    {
+        let rm = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
+        return Ok(Instr::Bx {
+            rm,
+            cond: Some(cond),
+        });
+    }
+    if mn == "bl" && ops.len() == 1 {
+        return Ok(Instr::Bl {
+            target: ops[0].to_string(),
+        });
+    }
+    if mn == "b" && ops.len() == 1 {
+        return Ok(Instr::B {
+            target: ops[0].to_string(),
+        });
+    }
+    if let Some(c_str) = mn.strip_prefix('b')
+        && let Some(cond) = Cond::parse(c_str)
+        && ops.len() == 1
+    {
+        return Ok(Instr::BCond {
+            cond,
+            target: ops[0].to_string(),
+        });
+    }
+    if (mn == "cbz" || mn == "cbnz") && ops.len() == 2 {
+        let rn = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
+        return Ok(Instr::Cbz {
+            nz: mn == "cbnz",
+            rn,
+            target: ops[1].to_string(),
+        });
+    }
+    if mn == "push" && ops.len() == 1 {
+        let (regs, pop_pc) = parse_reg_list(ops[0])?;
+        if pop_pc {
+            return Err("push cannot include pc".into());
+        }
+        return Ok(Instr::Push { regs });
+    }
+    if mn == "pop" && ops.len() == 1 {
+        let (regs, pop_pc) = parse_reg_list(ops[0])?;
+        return Ok(Instr::Pop { regs, pop_pc });
+    }
+    if (mn == "mov" || mn == "movs") && ops.len() == 2 {
+        let rd = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
+        let set_flags = mn == "movs";
+        if let Some(imm) = parse_imm(ops[1]) {
+            return Ok(Instr::MovImm { rd, imm, set_flags });
+        }
+        if let Some(rm) = parse_reg(ops[1]) {
+            return Ok(Instr::MovReg { rd, rm, set_flags });
+        }
+        return Err(format!("bad mov operand '{}'", ops[1]));
+    }
+    if (mn == "movw" || mn == "movt") && ops.len() == 2 {
+        let rd = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
+        let imm = parse_imm(ops[1])
+            .and_then(|v| u16::try_from(v).ok())
+            .ok_or_else(|| format!("bad {mn} immediate '{}'", ops[1]))?;
+        return Ok(if mn == "movw" {
+            Instr::Movw { rd, imm }
+        } else {
+            Instr::Movt { rd, imm }
+        });
+    }
+    if matches!(mn, "add" | "adds" | "sub" | "subs")
+        && (ops.len() == 2 || ops.len() == 3 || ops.len() == 4)
+    {
+        let set_flags = mn.ends_with('s');
+        let is_sub = mn.starts_with("sub");
+        let rd = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
+        let (rn, rhs, shift_s) = match ops.len() {
+            2 => (rd, ops[1], None),
+            3 => (
+                parse_reg(ops[1]).ok_or_else(|| format!("bad register '{}'", ops[1]))?,
+                ops[2],
+                None,
+            ),
+            4 => (
+                parse_reg(ops[1]).ok_or_else(|| format!("bad register '{}'", ops[1]))?,
+                ops[2],
+                Some(ops[3]),
+            ),
+            _ => unreachable!(),
+        };
+        if let Some(imm) = parse_imm(rhs) {
+            return Ok(if is_sub {
+                Instr::SubImm {
+                    rd,
+                    rn,
+                    imm,
+                    set_flags,
+                }
+            } else {
+                Instr::AddImm {
+                    rd,
+                    rn,
+                    imm,
+                    set_flags,
+                }
+            });
+        }
+        let rm = parse_reg(rhs).ok_or_else(|| format!("bad operand '{rhs}'"))?;
+        let shift = shift_s.map(parse_shift).transpose()?;
+        return Ok(if is_sub {
+            Instr::SubReg {
+                rd,
+                rn,
+                rm,
+                shift,
+                set_flags,
+            }
+        } else {
+            Instr::AddReg {
+                rd,
+                rn,
+                rm,
+                shift,
+                set_flags,
+            }
+        });
+    }
+    if (mn == "rsb" || mn == "rsbs") && ops.len() == 3 {
+        let rd = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
+        let rn = parse_reg(ops[1]).ok_or_else(|| format!("bad register '{}'", ops[1]))?;
+        let imm = parse_imm(ops[2]).ok_or_else(|| format!("bad rsb immediate '{}'", ops[2]))?;
+        return Ok(Instr::RsbImm {
+            rd,
+            rn,
+            imm,
+            set_flags: mn == "rsbs",
+        });
+    }
+    if (mn == "cmp" || mn == "cmn") && ops.len() == 2 {
+        let rn = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
+        if let Some(imm) = parse_imm(ops[1]) {
+            return Ok(if mn == "cmp" {
+                Instr::CmpImm { rn, imm }
+            } else {
+                Instr::CmnImm { rn, imm }
+            });
+        }
+        let rm = parse_reg(ops[1]).ok_or_else(|| format!("bad register '{}'", ops[1]))?;
+        return Ok(if mn == "cmp" {
+            Instr::CmpReg { rn, rm }
+        } else {
+            Instr::CmnReg { rn, rm }
+        });
+    }
+    if mn == "tst" && ops.len() == 2 {
+        let _ = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
+        return Ok(Instr::TestFlags);
+    }
+    if matches!(
+        mn,
+        "ldr" | "ldrb" | "ldrh" | "ldrsb" | "ldrsh" | "str" | "strb" | "strh"
+    ) && ops.len() >= 2
+    {
+        let rt = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
+        let mode = parse_addr_mode(&ops[1..])?;
+        let (width, align, signed) = match mn {
+            "ldr" | "str" => (4, 1, false),
+            "ldrh" | "strh" => (2, 1, false),
+            "ldrsh" => (2, 1, true),
+            "ldrb" | "strb" => (1, 1, false),
+            "ldrsb" => (1, 1, true),
+            _ => unreachable!(),
+        };
+        return Ok(if mn.starts_with("ldr") {
+            Instr::Load {
+                rt,
+                width,
+                align,
+                signed,
+                mode,
+            }
+        } else {
+            Instr::Store {
+                rt,
+                width,
+                align,
+                mode,
+            }
+        });
+    }
+    if (mn == "ldrd" || mn == "strd") && ops.len() >= 3 {
+        let rt = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
+        let rt2 = parse_reg(ops[1]).ok_or_else(|| format!("bad register '{}'", ops[1]))?;
+        let mode = parse_addr_mode(&ops[2..])?;
+        return Ok(if mn == "ldrd" {
+            Instr::Ldrd { rt, rt2, mode }
+        } else {
+            Instr::Strd { rt, rt2, mode }
+        });
+    }
+    if matches!(
+        mn,
+        "lsl"
+            | "lsls"
+            | "lsr"
+            | "lsrs"
+            | "asr"
+            | "asrs"
+            | "and"
+            | "ands"
+            | "orr"
+            | "orrs"
+            | "eor"
+            | "eors"
+            | "bic"
+            | "bics"
+            | "mvn"
+            | "mvns"
+            | "mul"
+            | "muls"
+            | "uxtb"
+            | "uxth"
+            | "sxtb"
+            | "sxth"
+            | "ubfx"
+            | "sbfx"
+            | "udiv"
+            | "sdiv"
+            | "qadd"
+            | "qsub"
+            | "qdadd"
+            | "qdsub"
+            | "smlabb"
+            | "smlabt"
+            | "smlatb"
+            | "smlatt"
+    ) && !ops.is_empty()
+    {
+        let rd = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
+        let set_flags = matches!(
+            mn,
+            "lsls" | "lsrs" | "asrs" | "ands" | "orrs" | "eors" | "bics" | "mvns" | "muls"
+        );
+        let dsp = matches!(
+            mn,
+            "qadd" | "qsub" | "qdadd" | "qdsub" | "smlabb" | "smlabt" | "smlatb" | "smlatt"
+        );
+        let lsl_imm = if matches!(mn, "lsl" | "lsls") {
+            match ops.as_slice() {
+                [_, rn, imm] => parse_reg(rn).zip(
+                    parse_imm(imm)
+                        .and_then(|v| u8::try_from(v).ok())
+                        .filter(|&v| v < 32),
+                ),
+                [_, imm] => parse_imm(imm)
+                    .and_then(|v| u8::try_from(v).ok())
+                    .filter(|&v| v < 32)
+                    .map(|s| (rd, s)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let zero_mask = match mn {
+            "uxtb" if ops.len() == 2 => parse_reg(ops[1]).map(|rn| (rn, 8)),
+            "uxth" if ops.len() == 2 => parse_reg(ops[1]).map(|rn| (rn, 16)),
+            _ => None,
+        };
+        return Ok(Instr::PureOp {
+            rd,
+            set_flags,
+            dsp,
+            lsl_imm,
+            zero_mask,
+        });
+    }
+    Err(format!("unsupported Thumb-2 instruction '{mn_raw} {rest}'"))
+}
+
+/// Parse a typed Thumb-2 assembly file into signatures, functions, and annotations.
+pub fn parse(src: &str) -> Result<Program, ParseError> {
+    let mut sigs: Vec<(SSig, usize)> = Vec::new();
+    let mut funcs: Vec<Func> = Vec::new();
+    let mut pending_annots: Vec<(usize, Annot)> = Vec::new();
+    let mut pending_labels: Vec<(String, usize)> = Vec::new();
+    let mut cur: Option<Func> = None;
+    let mut cur_sig_lines: Vec<String> = Vec::new();
+    let mut cur_sig_start: usize = 0;
+
+    let flush_sig = |lines: &mut Vec<String>,
+                     start: usize,
+                     sigs: &mut Vec<(SSig, usize)>,
+                     pending: &mut Vec<(usize, Annot)>|
+     -> Result<(), ParseError> {
+        if lines.is_empty() {
+            return Ok(());
+        }
+        let joined = lines.join("\n");
+        lines.clear();
+        let annot = parse_annot_for(&joined, Target::Thumb)
+            .map_err(|msg| ParseError { line: start, msg })?;
+        match annot {
+            Annot::Sig(s) => sigs.push((s, start)),
+            other => pending.push((start, other)),
+        }
+        Ok(())
+    };
+
+    for (idx, raw) in src.lines().enumerate() {
+        let line_no = idx + 1;
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with("#!") {
+            flush_sig(
+                &mut cur_sig_lines,
+                cur_sig_start,
+                &mut sigs,
+                &mut pending_annots,
+            )?;
+            continue;
+        }
+        if let Some(after) = trimmed.strip_prefix("#:") {
+            let body = after.trim();
+            let starts_new = body.starts_with("fn ")
+                || body.starts_with("unsafe ")
+                || body.starts_with("extern ")
+                || body.starts_with("partial ")
+                || body.starts_with("inv ")
+                || body.starts_with("assert ")
+                || body.starts_with("assume ")
+                || body.starts_with("ghost ");
+            if starts_new && !cur_sig_lines.is_empty() {
+                flush_sig(
+                    &mut cur_sig_lines,
+                    cur_sig_start,
+                    &mut sigs,
+                    &mut pending_annots,
+                )?;
+            }
+            if cur_sig_lines.is_empty() {
+                cur_sig_start = line_no;
+            }
+            cur_sig_lines.push(body.to_string());
+            continue;
+        }
+        flush_sig(
+            &mut cur_sig_lines,
+            cur_sig_start,
+            &mut sigs,
+            &mut pending_annots,
+        )?;
+        if trimmed.starts_with('#') || trimmed.starts_with("//") || trimmed.starts_with('@') {
+            continue;
+        }
+        // Strip inline `//` or `@` comments (careful: `#` in Thumb is immediate prefix!)
+        let code = trimmed
+            .split("//")
+            .next()
+            .unwrap_or("")
+            .split('@')
+            .next()
+            .unwrap_or("")
+            .trim();
+        if code.is_empty() {
+            continue;
+        }
+        let mut rest = code;
+        while let Some(colon) = rest.find(':') {
+            let cand = rest[..colon].trim();
+            if !cand.is_empty() && !cand.contains(char::is_whitespace) {
+                if !cand.starts_with('.') {
+                    if let Some(f) = cur.take() {
+                        funcs.push(f);
+                    }
+                    cur = Some(Func {
+                        name: cand.to_string(),
+                        line: line_no,
+                        instrs: Vec::new(),
+                        labels: BTreeMap::new(),
+                    });
+                } else {
+                    pending_labels.push((cand.to_string(), line_no));
+                }
+                rest = rest[colon + 1..].trim();
+            } else {
+                break;
+            }
+        }
+        if rest.is_empty() || rest.starts_with('.') {
+            continue;
+        }
+        let mut parts = rest.splitn(2, char::is_whitespace);
+        let mn = parts.next().unwrap_or("");
+        let operands = parts.next().unwrap_or("").trim();
+        let instr = parse_instr(mn, operands).map_err(|msg| ParseError { line: line_no, msg })?;
+        let func = cur.as_mut().ok_or_else(|| ParseError {
+            line: line_no,
+            msg: "instruction outside a function".into(),
+        })?;
+        let pc_idx = func.instrs.len();
+        for (label, line) in pending_labels.drain(..) {
+            if func.labels.insert(label.clone(), pc_idx).is_some() {
+                return Err(ParseError {
+                    line,
+                    msg: format!("duplicate Thumb label '{label}'"),
+                });
+            }
+        }
+        let annots = std::mem::take(&mut pending_annots);
+        func.instrs.push(PInstr {
+            line: line_no,
+            instr,
+            annots,
+        });
+    }
+    flush_sig(
+        &mut cur_sig_lines,
+        cur_sig_start,
+        &mut sigs,
+        &mut pending_annots,
+    )?;
+    if let Some(f) = cur {
+        funcs.push(f);
+    }
+    Ok(Program {
+        sigs,
+        funcs,
+        invs: Vec::new(),
+    })
+}

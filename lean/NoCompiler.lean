@@ -64,7 +64,8 @@ import NoCompiler.Rel.ReplaceAdapter
 import NoCompiler.Rel.ReplaceGen
 import NoCompiler.Rel.ReplaceGenA64
 import NoCompiler.Rel.ReplaceCtxRV64
-import NoCompiler.Rel.TypedInv
+import NoCompiler.Typed.Sound.PointStep
+import NoCompiler.Typed.Sound.LinkedPoint
 import NoCompiler.Rel.ReplaceCongr
 import NoCompiler.Rel.ReplaceCtx
 import NoCompiler.Rel.ReplaceSafe
@@ -134,5 +135,7 @@ import NoCompiler.Armv7em.Sound.Main
 import NoCompiler.Armv7em.Sound.Point
 import NoCompiler.Armv7em.Rel.Main
 import NoCompiler.Armv7em.Rel.Infer
-import NoCompiler.Armv7em.Rel.TypedView
 import NoCompiler.Deployment.L2
+import NoCompiler.Deployment.ThumbStartup
+import NoCompiler.Deployment.ThumbFlash
+import NoCompiler.Deployment.ThumbBootPrefix

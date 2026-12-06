@@ -87,11 +87,18 @@ def obsValue (P : Path) (σ : Side) : Obsv → Tm
   | .reg r => norm (simpP decInfer P (Rel.Gen.get σ r.val))
   | .slot a w => norm (simpP decInfer P (nf (.ld (ldOfWidth w) σ.mem a)))
 
-/-- The stack slots one side stores to (in the zone below entry `sp`). -/
+/-- Strip an outer 32-bit zero-extension mask (`& 0xFFFFFFFF`) when matching stack-slot offsets. -/
+def stripMask32 : Tm → Tm
+  | .rop .and (.lit 0xFFFFFFFF#64) a => a
+  | .rop .and a (.lit 0xFFFFFFFF#64) => a
+  | a => a
+
+/-- The stack slots one side stores to (in the zone below entry `sp`), matching both unmasked
+    and 32-bit masked Thumb-2 stack addresses (`(sp - k) & 0xFFFFFFFF`). -/
 def slotsOf (prof : Profile) (zone : Nat) (ms : List Tm) : List (Tm × Nat) :=
   (ms.flatMap fun m => (stores m).filterMap fun (a, w) =>
     let a := norm a
-    if zone > 0 && Rel.Gen.inZone (isa prof) zone a w then some (a, w) else none).eraseDups
+    if zone > 0 && Rel.Gen.inZone (isa prof) zone (stripMask32 a) w then some (a, w) else none).eraseDups
 
 /-- All 15 Thumb-2 core registers (`r0..r14`) embedded in `NoCompiler.Reg`. -/
 def thumbRegs : List NoCompiler.Reg :=

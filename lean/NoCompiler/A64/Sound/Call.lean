@@ -397,21 +397,6 @@ theorem callee_pre {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s1 : Arm64.State} {
 
 /-! ### The type after the call -/
 
-theorem lookup_some_of_mem {α β : Type} [BEq α] [LawfulBEq α] {l : List (α × β)} {a : α} {b : β}
-    (h : (a, b) ∈ l) : ∃ b', l.lookup a = some b' := by
-  induction l with
-  | nil => cases h
-  | cons p r ih =>
-    obtain ⟨x, y⟩ := p
-    simp only [List.lookup]
-    by_cases e : a = x
-    · subst e; simp
-    · have : (a == x) = false := by simpa using e
-      rw [this]
-      rcases List.mem_cons.1 h with h | h
-      · cases h; exact absurd rfl e
-      · exact ih h
-
 theorem lookup_append_some {α β : Type} [BEq α] {l₁ l₂ : List (α × β)} {a : α} {b : β}
     (h : l₁.lookup a = some b) : (l₁ ++ l₂).lookup a = some b := by
   rw [List.lookup_append, h]; rfl
@@ -499,7 +484,7 @@ theorem callInst_spec {S : Ty} {g : Sig} {θ : Subst} (h : Fn.callInst S g = som
     have e1 := (hp i hi').1
     have hm : (θ[i].1, θ[i].2) ∈ θ := List.getElem_mem hi'
     rw [e1] at hm
-    exact lookup_some_of_mem hm
+    exact Typed.lookup_some_of_mem hm
 
 /-- The valuation after the call: the callee's `out` variables at `x, x + 1, …`. -/
 def outVal (ι ι' : Val) (outs : List Var) (x : Var) : Val := fun v =>

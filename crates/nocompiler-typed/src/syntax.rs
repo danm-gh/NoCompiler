@@ -234,6 +234,12 @@ pub enum Mode {
     Rw,
 }
 
+impl Mode {
+    pub(crate) fn permits(self, requested: Self) -> bool {
+        self == Self::Rw || requested == Self::Ro
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SField {
     pub off: i128,
@@ -305,6 +311,8 @@ pub struct SInv {
     pub slots: Vec<(i128, u8, SRegTy)>,
     pub wher: Vec<SFormula>,
     pub decreases: Option<SLin>,
+    /// Explicit owned capabilities at a Thumb loop head. Omission infers them.
+    pub owns: Option<Vec<SCap>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -328,6 +336,7 @@ const KEYWORDS: &[&str] = &[
     "frame",
     "partial",
     "decreases",
+    "owns",
     "fn",
     "unsafe",
     "extern",
@@ -768,7 +777,8 @@ impl<'a> P<'a> {
                 exit_side = true;
                 s.outs.extend(self.list(|p| p.regty())?);
             } else if self.eat_kw("borrow") {
-                s.borrow.extend(self.list(|p| p.cap(false))?);
+                s.borrow
+                    .extend(self.list(|p| p.cap(p.target == crate::target::Target::Thumb))?);
             } else if self.eat_kw("take") {
                 s.take.extend(self.list(|p| p.cap(false))?);
             } else if self.eat_kw("give") {
@@ -830,6 +840,7 @@ impl<'a> P<'a> {
             slots: vec![],
             wher: vec![],
             decreases: None,
+            owns: None,
         };
         let starts = |p: &Self| {
             matches!(p.peek(), Some(Tok::Ident(s)) if p.target.parse_reg(s).is_some())
@@ -891,6 +902,18 @@ impl<'a> P<'a> {
                 inv.wher.extend(self.list(|p| p.formula())?);
             } else if is_loop && self.eat_kw("decreases") {
                 inv.decreases = Some(self.expr()?);
+            } else if is_loop && self.target == crate::target::Target::Thumb && self.eat_kw("owns")
+            {
+                if inv.owns.is_some() {
+                    return Err("duplicate 'owns' in loop invariant".into());
+                }
+                self.expect_p("[")?;
+                let mut caps = Vec::new();
+                if !self.eat_p("]") {
+                    caps = self.list(|p| p.cap(true))?;
+                    self.expect_p("]")?;
+                }
+                inv.owns = Some(caps);
             } else {
                 return Err(format!(
                     "expected 'where' or 'decreases', found {}",

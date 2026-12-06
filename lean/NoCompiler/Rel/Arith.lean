@@ -614,14 +614,24 @@ def bndCands (P : Path) : List Int :=
 
 def smallInt (k : Int) : Bool := -66 ≤ k && k ≤ 66
 
+/-- Insertion sort, structural: the kernel reduces it (`List.mergeSort` is well-founded
+    recursion, on which `decide +kernel` gets stuck). The candidate lists are short. -/
+def isort (le : Int → Int → Bool) : List Int → List Int
+  | [] => []
+  | x :: xs =>
+    let rec ins : List Int → List Int
+      | [] => [x]
+      | y :: ys => if le x y then x :: y :: ys else y :: ins ys
+    ins (isort le xs)
+
 /-- The greatest candidate the variable is shown to be at least. -/
 def lowerOf (dec : Path → Tm → Option Bool) (P : Path) (v : Nat) : Option Int :=
-  ((bndCands P).mergeSort (fun a b => b ≤ a)).find? fun k =>
+  (isort (fun a b => b ≤ a) (bndCands P)).find? fun k =>
     smallInt k && dec P (.br .blt (.var v) (.lit (BitVec.ofInt 64 k))) == some false
 
 /-- The least candidate the variable is shown to be at most. -/
 def upperOf (dec : Path → Tm → Option Bool) (P : Path) (v : Nat) : Option Int :=
-  ((bndCands P).mergeSort (fun a b => a ≤ b)).find? fun k =>
+  (isort (fun a b => a ≤ b) (bndCands P)).find? fun k =>
     smallInt k && dec P (.br .blt (.lit (BitVec.ofInt 64 k)) (.var v)) == some false
 
 /-- A literal normalised to the constant it is not. -/

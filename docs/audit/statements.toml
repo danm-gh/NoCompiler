@@ -375,6 +375,52 @@ category = "environment"
 source = "the deployment: the same auxiliary vector"
 type = "cL.auxiliary = cR.auxiliary"
 
+[[theorem]]
+name = "RelTests.L4MainA64.l4"
+module = "RelTests.L4MainA64"
+about = "Static AArch64 L4 typed refinement with code binding, candidate safety and termination from two Linux initial states"
+
+[[theorem.hypothesis]]
+name = "coupled"
+category = "environment"
+source = "the paired execve inputs, layout and initial machine choices are coupled"
+type = "NoCompiler.Deployment.Linux.CoupledA64 inL inR l r"
+
+[[theorem.hypothesis]]
+name = "aux"
+category = "environment"
+source = "the chosen auxiliary vectors coincide"
+type = "l.auxiliary = r.auxiliary"
+
+[[theorem.hypothesis]]
+name = "legalL"
+category = "environment"
+source = "the original ELF and handoff fit the Linux target policy"
+type = "(NoCompiler.Deployment.LinuxA64.target policy (RelTests.L4MainA64.image Bool.false)).legal inL l"
+
+[[theorem.hypothesis]]
+name = "legalR"
+category = "environment"
+source = "the candidate ELF and handoff fit the Linux target policy"
+type = "(NoCompiler.Deployment.LinuxA64.target policy (RelTests.L4MainA64.image Bool.true)).legal inR r"
+
+[[theorem]]
+name = "RelTests.L4MainA64.candidateHw"
+module = "RelTests.L4MainA64"
+about = "AArch64 L4 candidate memory safety and termination on hardware steps under the explicit SVC contract"
+
+[[theorem.hypothesis]]
+name = "legal"
+category = "environment"
+source = "the candidate ELF and handoff fit the Linux target policy"
+type = "(NoCompiler.Deployment.LinuxA64.target policy (RelTests.L4MainA64.image Bool.true)).legal input choice"
+
+[[theorem.hypothesis]]
+name = "handler"
+category = "environment"
+source = "the native SVC handler implements the modeled supervisor-call contract"
+type = "NoCompiler.A64.Adequacy.HandlerOk svc"
+
 # ---------------------------------------------------------------------------------------------
 # L4, first example (RelTests/L4Main.lean): A's replace_main (L3) on ELF files, with the L2 binding,
 # the in-place check and the coupled handoffs. The right process still starts from the left's state
@@ -414,3 +460,113 @@ name = "hpre"
 category = "input-contract"
 source = "main's typed signature precondition, as in replace_main"
 type = "(RelTests.ReplaceMain.Left.fn_main.sig.spec T).pre a (NoCompiler.Deployment.LinuxRV64.initial RelTests.L4Main.elfL inL chL)"
+
+
+# ---------------------------------------------------------------------------------------------
+# L4, person (RelTests/PersonL4Full.lean): person_l4 with every check-discharged hypothesis removed;
+# input contracts and the environment assumption remain (replacement.md §17).
+
+[[theorem]]
+name = "RelTests.PersonL4Full.person_l4_full"
+module = "RelTests.PersonL4Full"
+about = "L4 person (TFLM person detection, static RV64GC, real 1 MB ELF): requant replaced in place by candidate B2; both images loaded and the candidate process refines the original"
+
+[[theorem.hypothesis]]
+name = "h"
+category = "environment"
+source = "the deployment: coupled execve inputs (Linux.Coupled)"
+type = "NoCompiler.Deployment.Linux.Coupled inL inR chL chR"
+
+[[theorem.hypothesis]]
+name = "aux"
+category = "environment"
+source = "the deployment: the same auxiliary vector"
+type = "chL.auxiliary = chR.auxiliary"
+
+[[theorem.hypothesis]]
+name = "hloc"
+category = "environment"
+source = "EnvLocal: the environment's answer depends only on the registers, the trace and the memory the call reads (linuxFoot; replacement.md §16; satisfiable: writeEnv_local)"
+type = "NoCompiler.Rel.ReplaceMixed.EnvLocal E NoCompiler.Rel.ReplaceMixed.linuxFoot"
+
+[[theorem.hypothesis]]
+name = "hsafe"
+category = "input-contract"
+source = "H-safe: the original never faults (replacement.md §10, §17)"
+type = "NoCompiler.Rel.Replace.Safe.FaultFreeS (NoCompiler.Rel.ReplaceMixed.stepM E RelTests.PersonL4.imgL) (NoCompiler.Rel.ReplaceMixed.inP NoCompiler.Rel.ReplaceMixed.fullDom) (NoCompiler.Rel.ReplaceMixedElf.initM RelTests.PersonL4.elfL inL chL fp)"
+
+[[theorem.hypothesis]]
+name = "hterm"
+category = "input-contract"
+source = "H-term: the original terminates (replacement.md §10, §17)"
+type = "NoCompiler.Rel.Replace.Safe.TermS (NoCompiler.Rel.ReplaceMixed.stepM E RelTests.PersonL4.imgL) (NoCompiler.Rel.ReplaceMixed.inP NoCompiler.Rel.ReplaceMixed.fullDom) (NoCompiler.Rel.ReplaceMixedElf.initM RelTests.PersonL4.elfL inL chL fp)"
+
+[[theorem.hypothesis]]
+name = "hdyn"
+category = "input-contract"
+source = "H-dyn: the original never enters requant partway, after a jalr or an ecall (user decision 2026-12-06, replacement.md §15)"
+type = "NoCompiler.Rel.ReplaceMixed.DynHyp E RelTests.PersonL4.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM RelTests.PersonL4.elfL inL chL fp) (NoCompiler.Rel.ReplaceCtxRV64.regionDL RelTests.Requant.R.fnL []) RelTests.Requant.R.fnL.entry"
+
+[[theorem.hypothesis]]
+name = "hcall"
+category = "input-contract"
+source = "H-call: the original enters requant dynamically only from its 18 call sites (user decision 2026-12-06, replacement.md §16); supported by the address-taken scan RelTests.PersonAddr"
+type = "NoCompiler.Rel.ReplaceMixed.CallHyp E RelTests.PersonL4.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM RelTests.PersonL4.elfL inL chL fp) (NoCompiler.Rel.ReplaceCtxRV64.regionDL RelTests.Requant.R.fnL []) RelTests.Requant.R.fnL.entry RelTests.PersonHyps.callSites"
+
+[[theorem.hypothesis]]
+name = "hcallsp"
+category = "input-contract"
+source = "H-callsp: sp is 16-aligned at requant's call sites (user decision 2026-12-06, replacement.md §16)"
+type = "NoCompiler.Rel.ReplaceMixed.CallSpHyp E RelTests.PersonL4.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM RelTests.PersonL4.elfL inL chL fp) RelTests.PersonHyps.callSites"
+
+[[theorem.hypothesis]]
+name = "hsp"
+category = "input-contract"
+source = "H-sp: the original's stack stays above requant's code (replacement.md §15)"
+type = "NoCompiler.Rel.ReplaceMixed.SpHypM E RelTests.PersonL4.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM RelTests.PersonL4.elfL inL chL fp) (NoCompiler.Rel.ReplaceCtxRV64.regionDL RelTests.Requant.R.fnL []) 580736"
+
+[[theorem.hypothesis]]
+name = "hrest"
+category = "input-contract"
+source = "H-miss-rest: the original never reads requant's code as data (user decision 2026-12-06, replacement.md §15)"
+type = "NoCompiler.Rel.ReplaceMixed.MissRestM E RelTests.PersonL4.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM RelTests.PersonL4.elfL inL chL fp) (NoCompiler.Rel.ReplaceCtxRV64.regionDL RelTests.Requant.R.fnL []) RelTests.PersonL4.Z"
+
+[[theorem.hypothesis]]
+name = "hsysmiss"
+category = "input-contract"
+source = "H-sysmiss: no system call of the original reads requant's code (user decision 2026-12-06, replacement.md §16)"
+type = "NoCompiler.Rel.ReplaceMixed.SysMissHyp E RelTests.PersonL4.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM RelTests.PersonL4.elfL inL chL fp) NoCompiler.Rel.ReplaceMixed.linuxFoot RelTests.PersonL4.Z"
+
+[[theorem]]
+name = "NoCompiler.Deployment.ThumbBootPrefix.Fixture.replacement_observations"
+module = "RelTests.ThumbBootPrefix"
+about = "Cold-reset firmware replacement: linked ELF32 images with the same Flash/SRAM board profile and seed observe the same return PC, r0 and initialized data"
+
+[[theorem.hypothesis]]
+name = "runL"
+category = "input-contract"
+source = "the original hardware execution from the modeled reset state; its existence is proved by complete_hardware"
+type = "NoCompiler.Armv7em.HwRun NoCompiler.Armv7em.Profile.base NoCompiler.Deployment.ThumbBootPrefix.Fixture.completeBody (NoCompiler.Deployment.ThumbBootPrefix.Fixture.completeBoot Bool.false) left"
+
+[[theorem.hypothesis]]
+name = "runR"
+category = "input-contract"
+source = "the candidate hardware execution from the modeled reset state; its existence is proved by complete_hardware"
+type = "NoCompiler.Armv7em.HwRun NoCompiler.Armv7em.Profile.base NoCompiler.Deployment.ThumbBootPrefix.Fixture.completeBody (NoCompiler.Deployment.ThumbBootPrefix.Fixture.completeBoot Bool.true) right"
+
+[[theorem.hypothesis]]
+name = "exitL"
+category = "input-contract"
+source = "the original outcome is outside the checked domain"
+type = "¬NoCompiler.Armv7em.InD NoCompiler.Deployment.ThumbBootPrefix.Fixture.completeBody left"
+
+[[theorem.hypothesis]]
+name = "exitR"
+category = "input-contract"
+source = "the candidate outcome is outside the checked domain"
+type = "¬NoCompiler.Armv7em.InD NoCompiler.Deployment.ThumbBootPrefix.Fixture.completeBody right"
+
+[[theorem]]
+name = "RelTests.ThumbTypedReplacement.typed_l4"
+module = "RelTests.ThumbTypedReplacement"
+about = "Typed Thumb firmware replacement from cold reset for the linked pair and fixed power-on seed. The kernel checks ELF binding, boot replay, closed-program typing and the related-entry certificate. The statement exhibits a finished candidate run and matches every finished candidate body run with a finished original run."
