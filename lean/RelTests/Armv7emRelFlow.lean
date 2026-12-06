@@ -451,6 +451,18 @@ example : extensionResult true false 0 = some 0xffffff89 := by decide +kernel
 example : extensionResult false true 16 = some 0xabcd := by decide +kernel
 example : extensionResult true true 16 = some 0xffffabcd := by decide +kernel
 
+private def divide (signed : Bool) (lhs rhs : Word) : NoCompiler.Rel.Res :=
+  let σ := NoCompiler.Rel.Gen.set (NoCompiler.Rel.Gen.set operands 1 (.lit lhs)) 2 (.lit rhs)
+  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1004 0 (.div signed Reg4.r0 Reg4.r1 Reg4.r2) σ
+
+example : resultReg Reg4.r0 (divide false 39 4) = some 9 := by decide +kernel
+example : resultReg Reg4.r0 (divide true 0xffffffec 3) = some 0xfffffffa := by decide +kernel
+example : resultReg Reg4.r0 (divide true 0x80000000 0xffffffff) = some 0x80000000 :=
+  by decide +kernel
+example : (match divide false 39 0 with
+    | .stuck => true
+    | _ => false) = true := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 

@@ -727,7 +727,7 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
     else legacy ()
   | .tstImm .. | .cmpImm .. | .cmnImm ..
   | .tstReg .. | .cmpReg .. | .cmnReg ..
-  | .bfc .. | .bfi .. | .extend .. | .bl .. | .blx .. => fullViaLowering prof ld i σ
+  | .bfc .. | .bfi .. | .extend .. | .div .. | .bl .. | .blx .. => fullViaLowering prof ld i σ
   | .shiftReg .. | .adcReg .. | .sbcReg .. | .bfx .. => nestedViaLowering prof ld i σ
   | i =>
     if plainData i then takenViaLowering prof ld i false 8 σ
@@ -741,7 +741,7 @@ def itLowered (i : Instr) : Bool :=
   match i with
   | .nop .. | .adr .. | .tstImm .. | .cmpImm .. | .cmnImm ..
   | .tstReg .. | .cmpReg .. | .cmnReg ..
-  | .bfc .. | .bfi .. | .extend .. | .bl .. | .blx .. => true
+  | .bfc .. | .bfi .. | .extend .. | .div .. | .bl .. | .blx .. => true
   | _ => plainData i
 
 def itNested : Instr → Bool

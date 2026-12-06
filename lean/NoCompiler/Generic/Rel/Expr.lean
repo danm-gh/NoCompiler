@@ -208,10 +208,84 @@ private theorem literalShift_sound {w : Nat} (hw : w ≤ 64) (ρ : Env)
       · cases h
   · cases h
 
+/-- Gen's division operations use RV64's zero-divisor convention. Use the shared
+    word operation's zero result in that case. -/
+private def divisionResult (w : Nat) (b result : Tm) : Tm :=
+  nf (.ite (.br .beq (low w b) (.lit 0)) (.lit 0) result)
+
+private theorem divisionResult_sound {w : Nat} (hw : w ≤ 64) (ρ : Env) (b result : Tm) :
+    ((divisionResult w b result).W ρ).setWidth w =
+      if (b.W ρ).setWidth w = 0 then 0 else (result.W ρ).setWidth w := by
+  have hz : ((low w b).W ρ = 0) ↔ (b.W ρ).setWidth w = 0 := by
+    rw [low_sound]
+    constructor
+    · intro h
+      simpa [BitVec.setWidth_setWidth_of_le _ hw] using congrArg (BitVec.setWidth w) h
+    · intro h
+      simp [h]
+  simp only [divisionResult, NoCompiler.Rel.nf_W, word_ite, Tm.B_br, Tm.W_lit, evalBr, beq_iff_eq]
+  simp only [hz]
+  split <;> simp
+
+private def divideWord (w : Nat) : Shared.BinOp → Tm → Tm → Option Tm
+  | .udiv, a, b => some (divisionResult w b (.rop .divu (low w a) (low w b)))
+  | .sdiv, a, b =>
+    if w = 32 then some (divisionResult w b (.rwop .divw a b))
+    else if w = 64 then some (divisionResult w b (.rop .div a b))
+    else none
+  | _, _, _ => none
+
+private theorem divideWord_sound {w : Nat} (hw : w ≤ 64) (ρ : Env)
+    {op : Shared.BinOp} {a b term : Tm} (h : divideWord w op a b = some term) :
+    (term.W ρ).setWidth w = op.eval ((a.W ρ).setWidth w) ((b.W ρ).setWidth w) := by
+  unfold divideWord at h
+  split at h
+  · cases h
+    rw [divisionResult_sound hw]
+    split
+    · rename_i hz
+      simp [Shared.BinOp.eval, hz]
+    · rename_i hn
+      have lowNat (u : Tm) : ((low w u).W ρ).toNat = ((u.W ρ).setWidth w).toNat := by
+        rw [low_sound, BitVec.toNat_setWidth, Nat.mod_eq_of_lt
+          (Nat.lt_of_lt_of_le (BitVec.isLt _) (Nat.pow_le_pow_right (by decide) hw))]
+      have hnonzero : (low w b).W ρ ≠ 0 := by
+        intro hz
+        exact hn (BitVec.eq_of_toNat_eq (by simpa [hz] using (lowNat b).symm))
+      apply BitVec.eq_of_toNat_eq
+      simp only [Tm.W_rop, evalR, rvDivu, hnonzero, ↓reduceIte, BitVec.toNat_setWidth,
+        BitVec.toNat_udiv, Shared.BinOp.eval]
+      rw [lowNat a, lowNat b, Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.div_le_self ..) (BitVec.isLt _))]
+      simp only [BitVec.toNat_setWidth]
+  · split at h
+    · rename_i hw32
+      subst w
+      cases h
+      rw [divisionResult_sound (by decide)]
+      split
+      · rename_i hz
+        simp [Shared.BinOp.eval, hz]
+      · rename_i hn
+        simp only [Tm.W_rwop, evalRW, w32, rvDiv, hn, ↓reduceIte, Shared.BinOp.eval]
+        apply BitVec.eq_of_getLsbD_eq
+        intro i hi
+        simp only [BitVec.getLsbD_setWidth, BitVec.getLsbD_signExtend,
+          decide_eq_true hi, decide_eq_true (show i < 64 by omega), Bool.true_and, ite_eq_left hi]
+    · split at h
+      · rename_i hw64
+        subst w
+        cases h
+        rw [divisionResult_sound (by decide)]
+        simp only [BitVec.setWidth_eq, Tm.W_rop, evalR, rvDiv, Shared.BinOp.eval]
+        split <;> simp_all
+      · cases h
+  · cases h
+
 private def wordBin (w : Nat) (op : Shared.BinOp) (a b : Tm) : Option Tm :=
   match ringOp op with
   | some bop => some (nf (.rop bop a b))
-  | none => (literalShift w op a b).orElse (fun () => registerShift w op a b)
+  | none => (divideWord w op a b).orElse fun () =>
+      (literalShift w op a b).orElse fun () => registerShift w op a b
 
 private theorem wordBin_sound {w : Nat} (hw : w ≤ 64) (ρ : Env)
     {op : Shared.BinOp} {a b term : Tm} (h : wordBin w op a b = some term) :
@@ -221,9 +295,12 @@ private theorem wordBin_sound {w : Nat} (hw : w ≤ 64) (ρ : Env)
   · rename_i bop hb
     cases h
     simpa only [NoCompiler.Rel.nf_W, Tm.W_rop] using ringOp_sound hw hb (a.W ρ) (b.W ρ)
-  · cases hshift : literalShift w op a b with
-    | none => exact registerShift_sound hw ρ (by simpa [hshift] using h)
-    | some t => exact literalShift_sound hw ρ (by simpa [hshift, eq_comm] using h)
+  · cases hdiv : divideWord w op a b with
+    | some q => exact divideWord_sound hw ρ (by simpa [hdiv, eq_comm] using h)
+    | none =>
+      cases hshift : literalShift w op a b with
+      | none => exact registerShift_sound hw ρ (by simpa [hdiv, hshift] using h)
+      | some t => exact literalShift_sound hw ρ (by simpa [hdiv, hshift, eq_comm] using h)
 
 /-- Word terms represent a machine value by their low machine-width bits. The supported
     operations commute with taking those bits, so intermediate terms can stay at width 64. -/
