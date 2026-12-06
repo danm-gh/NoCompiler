@@ -31,8 +31,9 @@ const DATA_CHUNK: u64 = 0x20000;
 
 #[derive(clap::Args)]
 pub struct L4Args {
-    /// The original static RV64 ELF and the replaced region (hex addresses, END exclusive).
-    #[arg(value_name = "ORIG.elf:START:END")]
+    /// The original static RV64 ELF and the replaced region: hex addresses (END exclusive), or a
+    /// function symbol of the ELF's `.symtab`.
+    #[arg(value_name = "ORIG.elf:START:END | ORIG.elf:FUNC")]
     region: String,
     /// The candidate: typed assembly with a `#:` signature header.
     #[arg(value_name = "CAND.s[:FUNCTION]")]
@@ -52,6 +53,9 @@ pub struct L4Args {
     /// Write the modules even if a precheck of a kernel scan fails.
     #[arg(long)]
     force: bool,
+    /// Replace an existing `L4Gen/<NAME>` directory.
+    #[arg(long)]
+    overwrite: bool,
 }
 
 struct Seg {
@@ -276,7 +280,8 @@ fn addr_ok(t: &Text, e: u64, sites: &BTreeSet<u64>, pc: u64) -> bool {
         Some((b, off, d, j)) => {
             b == r
                 && d == r
-                && (hi.wrapping_add(off as u64) & !1 != e || (j && r == 1 && sites.contains(&(pc + w))))
+                && (hi.wrapping_add(off as u64) & !1 != e
+                    || (j && r == 1 && sites.contains(&(pc + w))))
         }
         None => false,
     }
@@ -295,7 +300,6 @@ fn fill(template: &str, vars: &[(&str, String)]) -> String {
     for (k, v) in vars {
         out = out.replace(&format!("@{k}@"), v);
     }
-    debug_assert!(!out.contains("@P@"));
     out
 }
 
@@ -350,22 +354,57 @@ impl L4Args {
     }
 
     fn go(&self) -> Result<(), String> {
-        let mut it = self.region.rsplitn(3, ':');
-        let (Some(end), Some(start), Some(path)) = (it.next(), it.next(), it.next()) else {
-            return Err("expected ORIG.elf:START:END".into());
+        let parts: Vec<&str> = self.region.rsplitn(3, ':').collect();
+        let (path, range) = match parts[..] {
+            [end, start, path] if parse_hex(start).is_ok() && parse_hex(end).is_ok() => {
+                (path.to_owned(), Some((parse_hex(start)?, parse_hex(end)?)))
+            }
+            _ => match self.region.rsplit_once(':') {
+                Some((path, _)) => (path.to_owned(), None),
+                None => return Err("expected ORIG.elf:START:END or ORIG.elf:FUNC".into()),
+            },
         };
-        let (lo, hi) = (parse_hex(start)?, parse_hex(end)?);
-        if !self.name.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+        let path = path.as_str();
+        if !self
+            .name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_uppercase())
             || !self.name.chars().all(|c| c.is_ascii_alphanumeric())
         {
             return Err("--name must be an identifier starting with a capital letter".into());
         }
         let elf_path = fs::canonicalize(path).map_err(|e| format!("{path}: {e}"))?;
         let elf = parse_elf(fs::read(&elf_path).map_err(|e| format!("{path}: {e}"))?)?;
+        let (lo, hi) = match range {
+            Some(r) => r,
+            None => {
+                let sym = self.region.rsplit_once(':').map_or("", |x| x.1);
+                let (v, n) = find_symbol(&elf.bytes, sym)?;
+                eprintln!("l4: {sym} = [{}, {})", hex(v), hex(v + n));
+                (v, v + n)
+            }
+        };
+        let dir = self.lean.join("L4Gen").join(&self.name);
+        let lakefile = fs::read_to_string(self.lean.join("lakefile.toml"))
+            .map_err(|e| format!("{}: {e}", self.lean.join("lakefile.toml").display()))?;
+        if !lakefile.contains("name = \"L4Gen\"") {
+            return Err(format!(
+                "{}: no `L4Gen` lean_lib (add `[[lean_lib]] name = \"L4Gen\" globs = [\"L4Gen.+\"]`)",
+                self.lean.join("lakefile.toml").display()
+            ));
+        }
+        if dir.exists() && !self.overwrite {
+            return Err(format!(
+                "{} exists (--overwrite replaces it)",
+                dir.display()
+            ));
+        }
         let fsize = elf.bytes.len() as u64;
-        let len = hi.checked_sub(lo).filter(|l| *l > 0 && l % 4 == 0 && lo % 4 == 0).ok_or(
-            "the region must be non-empty, 4-aligned and a whole number of words",
-        )?;
+        let len = hi
+            .checked_sub(lo)
+            .filter(|l| *l > 0 && l % 4 == 0 && lo % 4 == 0)
+            .ok_or("the region must be non-empty, 4-aligned and a whole number of words")?;
         if hi >= 1 << 32 {
             return Err("the region must lie below 4 GiB (4-byte data scan)".into());
         }
@@ -389,7 +428,8 @@ impl L4Args {
         let page_end = |a: u64| a.div_ceil(4096) * 4096;
         for s in &elf.segs {
             if !std::ptr::eq(s, ts)
-                && !(page_end(s.vaddr + s.memsz) <= ts.vaddr || ts.vaddr + ts.filesz <= page(s.vaddr))
+                && !(page_end(s.vaddr + s.memsz) <= ts.vaddr
+                    || ts.vaddr + ts.filesz <= page(s.vaddr))
             {
                 return Err("another LOAD segment shares a page with the text".into());
             }
@@ -406,7 +446,10 @@ impl L4Args {
             Some(f) => f,
             None => header
                 .iter()
-                .find_map(|l| l.strip_prefix("#: fn ").and_then(|r| r.split_whitespace().next()))
+                .find_map(|l| {
+                    l.strip_prefix("#: fn ")
+                        .and_then(|r| r.split_whitespace().next())
+                })
                 .ok_or("the candidate has no `#: fn NAME` signature")?
                 .to_owned(),
         };
@@ -416,9 +459,9 @@ impl L4Args {
         let mut targets = BTreeSet::new();
         for pc in (lo..hi).step_by(4) {
             let w = text.get(pc, 4).ok_or("region outside the text")?;
-            let i = decode(w)
-                .filter(|_| w & 3 == 3)
-                .ok_or_else(|| format!("{}: not a 4-byte integer instruction ({w:#010x})", hex(pc)))?;
+            let i = decode(w).filter(|_| w & 3 == 3).ok_or_else(|| {
+                format!("{}: not a 4-byte integer instruction ({w:#010x})", hex(pc))
+            })?;
             if let Instr::Jal(_, off) | Instr::Branch(_, _, _, off) = i {
                 let t = pc.wrapping_add(off.signed() as u64);
                 if !in_region(t) {
@@ -457,8 +500,11 @@ impl L4Args {
         fs::write(&orig_s, &orig).map_err(|e| e.to_string())?;
         let ld = std::env::var("LD_LLD").unwrap_or_else(|_| "ld.lld".into());
         let wrapper = keep.join("ld-at.sh");
-        fs::write(&wrapper, format!("#!/bin/sh\nexec {ld} -Ttext={} \"$@\"\n", hex(lo)))
-            .map_err(|e| e.to_string())?;
+        fs::write(
+            &wrapper,
+            format!("#!/bin/sh\nexec {ld} -Ttext={} \"$@\"\n", hex(lo)),
+        )
+        .map_err(|e| e.to_string())?;
         set_exec(&wrapper)?;
         let pdir = keep.join("prove");
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -467,16 +513,37 @@ impl L4Args {
             .arg("prove")
             .arg(format!("{}:{fname}", orig_s.display()))
             .arg(format!("{cand_path}:{fname}"))
-            .args(["--outs", ALL_OUTS, "--zone", "0", "--infer", "lean", "--kernel", "--keep"])
+            .args([
+                "--outs", ALL_OUTS, "--zone", "0", "--infer", "lean", "--kernel", "--keep",
+            ])
             .arg(&pdir)
             .env("LD_LLD", &wrapper)
             .output()
             .map_err(|e| e.to_string())?;
         let stdout = String::from_utf8_lossy(&out.stdout);
-        let report: serde_json::Value = serde_json::from_str(stdout.trim())
-            .map_err(|_| format!("prove failed:\n{stdout}{}", String::from_utf8_lossy(&out.stderr)))?;
+        let report: serde_json::Value = serde_json::from_str(stdout.trim()).map_err(|_| {
+            format!(
+                "prove failed:\n{stdout}{}",
+                String::from_utf8_lossy(&out.stderr)
+            )
+        })?;
         if report["status"] != "checker-accepted" || report["typed"] != true {
-            return Err(format!("the region pair is not accepted (typed, kernel): {stdout}"));
+            let why: Vec<String> = report["why"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|w| w.as_str().map(|w| format!("  why: {w}")))
+                .collect();
+            return Err(format!(
+                "the region pair is not accepted: status {}, typed {} (the original disassembled is {}; \
+                 prove artifacts in {}){}{}",
+                report["status"],
+                report["typed"],
+                orig_s.display(),
+                pdir.display(),
+                if why.is_empty() { "" } else { "\n" },
+                why.join("\n")
+            ));
         }
         let stage1 = fs::read_to_string(pdir.join("Stage1.lean")).map_err(|e| e.to_string())?;
         let cert = fs::read_to_string(pdir.join("cert.lean")).map_err(|e| e.to_string())?;
@@ -518,9 +585,15 @@ impl L4Args {
         let mut problems = Vec::new();
         for pc in (ts.vaddr..ts.vaddr + ts.filesz).step_by(2) {
             if let (Some(w1), Some(w2)) = (text.get(pc, 4), text.get(pc + 4, 4))
-                && let (Some(Instr::Auipc(Reg(1), i)), Some(Instr::Jalr(Reg(1), Reg(1), o))) =
-                    (decode(w1).filter(|_| w1 & 3 == 3), decode(w2).filter(|_| w2 & 3 == 3))
-                && pc.wrapping_add(upper(i.value) as u64).wrapping_add(o.signed() as u64) & !1 == lo
+                && let (Some(Instr::Auipc(Reg(1), i)), Some(Instr::Jalr(Reg(1), Reg(1), o))) = (
+                    decode(w1).filter(|_| w1 & 3 == 3),
+                    decode(w2).filter(|_| w2 & 3 == 3),
+                )
+                && pc
+                    .wrapping_add(upper(i.value) as u64)
+                    .wrapping_add(o.signed() as u64)
+                    & !1
+                    == lo
             {
                 if (pc + 8) % 4 != 0 {
                     problems.push(format!(
@@ -543,6 +616,28 @@ impl L4Args {
                 Some((_, h)) => cjump(h, pc),
                 None => None,
             };
+            let falls = match text.fetch(pc) {
+                Some((4, w)) => {
+                    in_region(pc + 4)
+                        && !matches!(
+                            decode(w),
+                            None | Some(Instr::Jal(..) | Instr::Jalr(..) | Instr::Ecall)
+                        )
+                }
+                Some((_, h)) => {
+                    in_region(pc + 2)
+                        && h != 0
+                        && cjump(h, pc).is_none()
+                        && !(h & 3 == 2 && h >> 13 == 4 && (h >> 2) & 31 == 0)
+                }
+                None => false,
+            };
+            if falls {
+                problems.push(format!(
+                    "{}: falls through into the region (cfiOk)",
+                    hex(pc)
+                ));
+            }
             if succ.is_some_and(in_region) {
                 problems.push(format!("{}: static jump into the region (cfiOk)", hex(pc)));
             }
@@ -555,7 +650,8 @@ impl L4Args {
         }
         // Data: the file part of the LOAD segments, merged, without the region.
         let mut ranges: Vec<(u64, u64)> = Vec::new();
-        let mut parts: Vec<(u64, u64)> = elf.segs.iter().map(|s| (s.off, s.off + s.filesz)).collect();
+        let mut parts: Vec<(u64, u64)> =
+            elf.segs.iter().map(|s| (s.off, s.off + s.filesz)).collect();
         parts.sort();
         for (a, b) in parts {
             match ranges.last_mut() {
@@ -577,7 +673,10 @@ impl L4Args {
         for (a, b) in &ranges {
             for x in *a..b - 3 {
                 if rd(&elf.bytes, x as usize, 4)? == lo {
-                    problems.push(format!("file offset {}: the entry as data (data_free)", hex(x)));
+                    problems.push(format!(
+                        "file offset {}: the entry as data (data_free)",
+                        hex(x)
+                    ));
                 }
             }
         }
@@ -586,7 +685,9 @@ impl L4Args {
                 eprintln!("l4: precheck: {p}");
             }
             if !self.force {
-                return Err("a precheck of a kernel scan failed (--force writes the modules anyway)".into());
+                return Err(
+                    "a precheck of a kernel scan failed (--force writes the modules anyway)".into(),
+                );
             }
         }
 
@@ -603,8 +704,14 @@ impl L4Args {
                 s.flags
             )
         };
-        let segs = format!("[{}]", elf.segs.iter().map(seg).collect::<Vec<_>>().join(", "));
-        let sites_l = format!("[{}]", sites.iter().map(|s| hex(*s)).collect::<Vec<_>>().join(", "));
+        let segs = format!(
+            "[{}]",
+            elf.segs.iter().map(seg).collect::<Vec<_>>().join(", ")
+        );
+        let sites_l = format!(
+            "[{}]",
+            sites.iter().map(|s| hex(*s)).collect::<Vec<_>>().join(", ")
+        );
         let sha = sha256_hex(&elf.bytes);
         let (t0, tsz, base) = (ts.off, ts.filesz, ts.vaddr);
         let g = Gen {
@@ -637,19 +744,14 @@ impl L4Args {
                 ("SITES", sites_l),
             ],
         };
-        let dir = self.lean.join("L4Gen").join(&self.name);
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let lakefile = fs::read_to_string(self.lean.join("lakefile.toml")).unwrap_or_default();
-        if !lakefile.contains("name = \"L4Gen\"") {
-            return Err(format!(
-                "{}: no `L4Gen` lean_lib (add `[[lean_lib]] name = \"L4Gen\" globs = [\"L4Gen.+\"]`)",
-                self.lean.join("lakefile.toml").display()
-            ));
-        }
         let write = |m: &str, s: String| {
             fs::write(dir.join(format!("{m}.lean")), s).map_err(|e| format!("{m}.lean: {e}"))
         };
-        write("Region", g.region(&stage1, &cert, &fname, &orig_s, &cand_path)?)?;
+        write(
+            "Region",
+            g.region(&stage1, &cert, &fname, &orig_s, &cand_path)?,
+        )?;
         write("RegionOk", g.fill(include_str!("l4gen/RegionOk.lean.in")))?;
         write("Elf", g.fill(include_str!("l4gen/Elf.lean.in")))?;
         write("Parsed", g.fill(include_str!("l4gen/Parsed.lean.in")))?;
@@ -677,7 +779,10 @@ impl L4Args {
             hex(tsz)
         );
         pick_chain(&mut walks, &tcs, "walk");
-        write("Cfi", g.fill(&include_str!("l4gen/Cfi.lean.in").replace("@WALKS@", &walks)))?;
+        write(
+            "Cfi",
+            g.fill(&include_str!("l4gen/Cfi.lean.in").replace("@WALKS@", &walks)),
+        )?;
         write("Hyps", g.fill(include_str!("l4gen/Hyps.lean.in")))?;
         let mut tw = String::new();
         for (i, (a, b)) in tcs.iter().enumerate() {
@@ -762,7 +867,9 @@ impl L4Args {
         );
         if self.build {
             let target = format!("{p}.Main");
-            let nc = Command::new("sh").args(["-c", "command -v nc-lean"]).output();
+            let nc = Command::new("sh")
+                .args(["-c", "command -v nc-lean"])
+                .output();
             let mut cmd = if nc.is_ok_and(|o| o.status.success()) {
                 let mut c = Command::new("nc-lean");
                 c.args(["-t", "5400", "--", "lake", "build", &target]);
@@ -772,10 +879,23 @@ impl L4Args {
                 c.args(["build", &target]);
                 c
             };
-            let st = cmd.current_dir(&self.lean).status().map_err(|e| e.to_string())?;
-            if !st.success() {
-                return Err(format!("lake build {target} failed"));
+            let out = cmd
+                .current_dir(&self.lean)
+                .output()
+                .map_err(|e| e.to_string())?;
+            let log = String::from_utf8_lossy(&out.stdout).into_owned()
+                + &String::from_utf8_lossy(&out.stderr);
+            fs::write(keep.join("build.log"), &log).map_err(|e| e.to_string())?;
+            if !out.status.success() {
+                for d in diagnose(&dir, &log) {
+                    eprintln!("l4: {d}");
+                }
+                return Err(format!(
+                    "lake build {target} failed (log: {})",
+                    keep.join("build.log").display()
+                ));
             }
+            eprintln!("l4: built {target}");
         }
         Ok(())
     }
@@ -783,7 +903,15 @@ impl L4Args {
 
 impl Gen {
     fn fill(&self, t: &str) -> String {
-        fill(t, &self.vars)
+        let out = fill(t, &self.vars);
+        assert!(
+            !out.split('@')
+                .skip(1)
+                .step_by(2)
+                .any(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_uppercase())),
+            "l4gen: a template placeholder is left"
+        );
+        out
     }
 
     /// `Region.lean`: the typed exports of both sides and the region certificate.
@@ -827,6 +955,98 @@ def cert : Cert := {cert}\ntheorem tab_ok : TableOk cert.table := trivial\nend {
     }
 }
 
+/// The ELF symbol `name` (`.symtab`, a function): its address and size.
+fn find_symbol(b: &[u8], name: &str) -> Result<(u64, u64), String> {
+    let (shoff, shnum) = (rd(b, 40, 8)?, rd(b, 60, 2)?);
+    for i in 0..shnum {
+        let s = (shoff + 64 * i) as usize;
+        if rd(b, s + 4, 4)? != 2 {
+            continue;
+        }
+        let (off, size, link) = (rd(b, s + 24, 8)?, rd(b, s + 32, 8)?, rd(b, s + 40, 4)?);
+        let strs = rd(b, (shoff + 64 * link) as usize + 24, 8)? as usize;
+        for k in 0..size / 24 {
+            let e = (off + 24 * k) as usize;
+            let n = strs + rd(b, e, 4)? as usize;
+            let end = b[n..].iter().position(|&c| c == 0).map_or(n, |z| n + z);
+            if &b[n..end] == name.as_bytes() && b[e + 4] & 0xf == 2 {
+                let (v, sz) = (rd(b, e + 8, 8)?, rd(b, e + 16, 8)?);
+                if sz == 0 {
+                    return Err(format!("symbol {name} has size 0: give START:END"));
+                }
+                return Ok((v, sz));
+            }
+        }
+    }
+    Err(format!(
+        "no function symbol {name} in .symtab (give START:END)"
+    ))
+}
+
+/// What a failing generated theorem checks, for the build log's errors in `dir`.
+fn diagnose(dir: &Path, log: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for l in log.lines() {
+        let Some(rest) = l.strip_prefix("error: ") else {
+            continue;
+        };
+        let Some((file, pos)) = rest.split_once(".lean:") else {
+            continue;
+        };
+        let module = file.rsplit('/').next().unwrap_or(file);
+        let line: usize = pos
+            .split(':')
+            .next()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0);
+        let src = fs::read_to_string(dir.join(format!("{module}.lean"))).unwrap_or_default();
+        let thm = src
+            .lines()
+            .take(line)
+            .filter_map(|x| {
+                x.strip_prefix("theorem ")
+                    .and_then(|t| t.split_whitespace().next())
+            })
+            .last()
+            .unwrap_or("?");
+        let what = match (module, thm.trim_end_matches(|c: char| c.is_ascii_digit())) {
+            ("RegionOk", "left_ok" | "left_leaf") => "the original's typed check of the region",
+            ("RegionOk", "right_ok") => "the candidate's typed check",
+            ("RegionOk", "rel_ok") => "the region certificate (rel check)",
+            ("RegionOk", "sig_ok") => "the signatures: precondition, weaker, memory-free candidate",
+            ("Parsed", _) => "the ELF header parse differs from the generated `elfL`",
+            ("Elf", "bindL" | "bindR") => "the region words in the code images",
+            ("Elf", "noFp_ok") => "the candidate has an entry capability or a stack frame (noFpR)",
+            ("Elf", _) => "an image fact (generator bug: please report)",
+            ("Cfi", "walk_") => {
+                "a static successor (jump, branch, fall-through) of an instruction outside the region lies in it, in this chunk of file offsets"
+            }
+            ("Cfi", "atEntry") => "the ELF entry point lies in the region",
+            ("Hyps", "calls_all") => {
+                "a call site is not a 4-byte `jalr ra` with an aligned return address outside the region"
+            }
+            ("Hyps", "region_scan") => {
+                "a region instruction writes ra or sp, is a call, an ecall or a jump other than `ret`, or leaves word alignment"
+            }
+            ("Hyps", "free_ok") => "the signature has facts, capabilities or a stack (freePre)",
+            ("Hyps", "noEcall_scan") => "a halfword of the region fetches as ecall",
+            ("Addr", "text_") => {
+                "an auipc/lui pair in this chunk may materialize the entry (address taken)"
+            }
+            ("Addr", "data_") => {
+                "a 4-byte value equal to the entry in this chunk of file offsets (address taken)"
+            }
+            _ => "",
+        };
+        out.push(format!(
+            "{module}.{thm} (line {line}) failed{}{what}",
+            if what.is_empty() { "" } else { ": " }
+        ));
+    }
+    out.dedup();
+    out
+}
+
 fn set_exec(p: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(p, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())
@@ -834,5 +1054,8 @@ fn set_exec(p: &Path) -> Result<(), String> {
 
 fn sha256_hex(b: &[u8]) -> String {
     use sha2::Digest;
-    sha2::Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+    sha2::Sha256::digest(b)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
 }

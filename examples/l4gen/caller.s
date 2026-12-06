@@ -10,8 +10,10 @@ _start:
 	addi	a7, zero, 93
 	ecall
 	.globl	inc3
+	.type	inc3,@function
 	.p2align	2
 inc3:
 	addi	a0, a0, 1
 	addi	a0, a0, 2
 	ret
+	.size	inc3, .-inc3
