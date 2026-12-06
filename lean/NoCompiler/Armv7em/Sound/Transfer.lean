@@ -675,43 +675,14 @@ private theorem calleePointer_sound {f : Fn} {E : Env32} {D : Dom32} {q : ValueF
         apply BitVec.eq_of_toNat_eq
         simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : t.toNat + 1 < 2 ^ 32)]
         omega
-      have htMod2 : t.toNat % 2 = 0 := by
-        rw [BitVec.getLsbD_eq_getElem (by omega), BitVec.getElem_eq_testBit_toNat, Nat.testBit_zero] at htEven
-        have : t.toNat % 2 ≠ 1 := by simpa using htEven
-        omega
+      have hor : BitVec.ofNat 32 (t.toNat + 1) = t ||| 1#32 := by
+        apply BitVec.eq_of_toNat_eq
+        rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega), even_or_one_toNat htEven]
       constructor
-      · rw [hptr, BitVec.getElem_eq_testBit_toNat, Nat.testBit_zero, BitVec.toNat_ofNat,
-          Nat.mod_eq_of_lt (show t.toNat + 1 < 2 ^ 32 by omega)]
-        simp; omega
+      · rw [hptr, hor]; simp
       · change e.eval m &&& 0xfffffffe#32 = t
-        rw [hptr]
-        have hor : BitVec.ofNat 32 (t.toNat + 1) = t ||| 1#32 := by
-          have hnat : ∀ q : Nat, (2 * q) ||| 1 = 2 * q + 1 := fun q => by
-            apply Nat.eq_of_testBit_eq; intro j; rw [Nat.testBit_or]
-            cases j with
-            | zero => simp [Nat.testBit_zero]
-            | succ m =>
-              rw [Nat.testBit_succ, Nat.testBit_succ, Nat.testBit_succ]
-              rw [show (1 : Nat) / 2 = 0 from rfl, Nat.zero_testBit, Bool.or_false]
-              congr 1
-              omega
-          apply BitVec.eq_of_toNat_eq
-          have hq : t.toNat = 2 * (t.toNat / 2) := by omega
-          rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega), BitVec.toNat_or,
-            show (1#32 : Word32).toNat = 1 from rfl, hq, hnat, ← hq]
-        rw [hor]
-        apply BitVec.eq_of_getLsbD_eq
-        intro j hj
-        simp only [BitVec.getLsbD_and, BitVec.getLsbD_or]
-        cases j with
-        | zero => simp [BitVec.getElem_eq_testBit_toNat, Nat.testBit_zero, htMod2]
-        | succ m =>
-          have h1 : (1#32 : Word32).getLsbD (m + 1) = false := by
-            rw [BitVec.getLsbD_eq_getElem hj, BitVec.getElem_eq_testBit_toNat]; simp [Nat.testBit_succ]
-          have h2 : (0xFFFFFFFE#32 : Word32).getLsbD (m + 1) = true := by
-            have hdec : ∀ (n : Fin 31), (0xFFFFFFFE#32 : Word32).getLsbD (n.val + 1) = true := by decide
-            exact hdec ⟨m, by omega⟩
-          simp [h1, h2]
+        rw [hptr, hor]
+        exact even_or_one_and_mask htEven
 
 private theorem calleeGuard_sound {f : Fn} {E : Env32} {D : Dom32} {q : ValueFlow}
     {m : MState 32 Lower.Reg Lower.Aux} {ι : Val} {c : CExp 32 Lower.Reg}

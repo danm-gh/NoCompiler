@@ -76,6 +76,95 @@ theorem pcOf_step {f : Fn} {k : Nat} {w : Nat}
   simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
   omega
 
+theorem even_or_one_toNat {x : Word32} (hx : x.getLsbD 0 = false) :
+    (x ||| 1#32).toNat = x.toNat + 1 := by
+  have hmod2 : x.toNat % 2 = 0 := by
+    rw [BitVec.getLsbD_eq_getElem (by omega), BitVec.getElem_eq_testBit_toNat, Nat.testBit_zero] at hx
+    have : x.toNat % 2 ≠ 1 := by simpa using hx
+    omega
+  have hnat : ∀ q : Nat, (2 * q) ||| 1 = 2 * q + 1 := fun q => by
+    apply Nat.eq_of_testBit_eq; intro j; rw [Nat.testBit_or]
+    cases j with
+    | zero => simp [Nat.testBit_zero]
+    | succ m =>
+      rw [Nat.testBit_succ, Nat.testBit_succ, Nat.testBit_succ,
+        show (1 : Nat) / 2 = 0 from rfl, Nat.zero_testBit, Bool.or_false]
+      congr 1; omega
+  have hq : x.toNat = 2 * (x.toNat / 2) := by omega
+  rw [BitVec.toNat_or, show (1#32 : Word32).toNat = 1 from rfl, hq, hnat, ← hq]
+
+theorem even_or_one_and_mask {x : Word32} (hx : x.getLsbD 0 = false) :
+    (x ||| 1#32) &&& 0xFFFFFFFE#32 = x := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro j hj
+  simp only [BitVec.getLsbD_and, BitVec.getLsbD_or]
+  cases j with
+  | zero => simpa using hx.symm
+  | succ m =>
+    have h1 : (1#32 : Word32).getLsbD (m + 1) = false := by
+      rw [BitVec.getLsbD_eq_getElem hj, BitVec.getElem_eq_testBit_toNat]; simp [Nat.testBit_succ]
+    have h2 : (0xFFFFFFFE#32 : Word32).getLsbD (m + 1) = true :=
+      (by decide : ∀ n : Fin 31, (0xFFFFFFFE#32 : Word32).getLsbD (n.val + 1) = true) ⟨m, by omega⟩
+    simp [h1, h2]
+
+private theorem bytesCap_fp_bounds {ι : Val} {F : TokFp32} {cap : Typed.Cap} {bc : Typed.BytesCap}
+    {x : Addr32} (hkind : cap.kind = .bytes bc) (hgrd : cap.guard = .tt)
+    (hb0 : 0 ≤ bc.base.eval ι) (hsum : bc.base.eval ι + bc.len.eval ι ≤ 2 ^ 32)
+    (hfp : Shared.CapW.fp ι F cap x) :
+    bc.base.eval ι ≤ (x.toNat : Int) ∧ (x.toNat : Int) < bc.base.eval ι + bc.len.eval ι := by
+  unfold Shared.CapW.fp Shared.CapW.regions at hfp
+  rw [hkind] at hfp
+  simp only [hgrd, Constr.eval, ↓reduceIte, List.mem_singleton,
+    exists_eq_left, Shared.Region.mem, Shared.CapW.bytesRegion, Shared.Region.ofInt] at hfp
+  have hbn : (BitVec.ofInt 32 (bc.base.eval ι)).toNat = (bc.base.eval ι).toNat := by
+    rw [BitVec.toNat_ofInt]
+    by_cases htop : bc.base.eval ι = 2 ^ 32
+    · exfalso; omega
+    · rw [Int.emod_eq_of_lt hb0 (by omega)]
+  have hxt := x.isLt
+  rw [BitVec.toNat_sub, hbn] at hfp
+  omega
+
+private theorem bytesCap_fp_sub {ι1 ι2 : Val} {F : TokFp32} {cap1 cap2 : Typed.Cap}
+    {bc1 bc2 : Typed.BytesCap} {x : Addr32}
+    (hk1 : cap1.kind = .bytes bc1) (hg1 : cap1.guard = .tt)
+    (hb1 : 0 ≤ bc1.base.eval ι1) (hs1 : bc1.base.eval ι1 + bc1.len.eval ι1 ≤ 2 ^ 32)
+    (hk2 : cap2.kind = .bytes bc2) (hg2 : cap2.guard = .tt)
+    (hb2 : 0 ≤ bc2.base.eval ι2) (hs2 : bc2.base.eval ι2 + bc2.len.eval ι2 ≤ 2 ^ 32)
+    (hle1 : bc2.base.eval ι2 ≤ bc1.base.eval ι1)
+    (hle2 : bc1.base.eval ι1 + bc1.len.eval ι1 ≤ bc2.base.eval ι2 + bc2.len.eval ι2)
+    (hfp : Shared.CapW.fp ι1 F cap1 x) : Shared.CapW.fp ι2 F cap2 x := by
+  have ⟨hxlo, hxhi⟩ := bytesCap_fp_bounds hk1 hg1 hb1 hs1 hfp
+  unfold Shared.CapW.fp Shared.CapW.regions
+  rw [hk2]
+  simp only [hg2, Constr.eval, ↓reduceIte, List.mem_singleton,
+    exists_eq_left, Shared.Region.mem, Shared.CapW.bytesRegion, Shared.Region.ofInt]
+  have hbn2 : (BitVec.ofInt 32 (bc2.base.eval ι2)).toNat = (bc2.base.eval ι2).toNat := by
+    rw [BitVec.toNat_ofInt]
+    by_cases htop : bc2.base.eval ι2 = 2 ^ 32
+    · exfalso; omega
+    · rw [Int.emod_eq_of_lt hb2 (by omega)]
+  have hxt := x.isLt
+  rw [BitVec.toNat_sub, hbn2]
+  omega
+
+private theorem stackRegion_sub {s0 s1 : State} {n0 n1 : Nat} {x : Addr32}
+    (hsp0 : n0 ≤ (s0.reg Reg4.sp).toNat)
+    (hlo : ((s0.reg Reg4.sp).toNat : Int) - n0 ≤ ((s1.reg Reg4.sp).toNat : Int) - n1)
+    (hhi : (s1.reg Reg4.sp).toNat ≤ (s0.reg Reg4.sp).toNat)
+    (hst : (Spec.stackRegion s1 n1).mem x) :
+    (Spec.stackRegion s0 n0).mem x := by
+  unfold Spec.stackRegion Shared.Region.mem at hst ⊢
+  dsimp only at hst ⊢
+  have hxt := x.isLt
+  have hsp0Lt := (s0.reg Reg4.sp).isLt
+  have hsp1Lt := (s1.reg Reg4.sp).isLt
+  have hn1Lt : n1 < 2 ^ 32 := by omega
+  have hn0Lt : n0 < 2 ^ 32 := by omega
+  rw [BitVec.toNat_sub, BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hn1Lt] at hst
+  rw [BitVec.toNat_sub, BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hn0Lt]
+  omega
+
 /-! ## `Holds` update helpers -/
 
 theorem Holds.setPc_it {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
@@ -768,53 +857,18 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
   have hretPc : returnPc (s1.reg Reg4.lr) = f.pcOf (k + 1) := by
     unfold returnPc
     rw [hs1_lr]
-    have hev := pcOf_even sf (k + 1)
-    have hbit : ∀ (x : Word32), x.getLsbD 0 = false → (x ||| 1#32) &&& 0xFFFFFFFE#32 = x := by
-      intro x hx
-      apply BitVec.eq_of_getLsbD_eq
-      intro i hi
-      simp only [BitVec.getLsbD_and, BitVec.getLsbD_or]
-      cases i with
-      | zero => simpa using hx.symm
-      | succ j =>
-        have h1 : (1#32 : Word32).getLsbD (j + 1) = false := by
-          have : j + 1 < 32 := hi
-          rw [BitVec.getLsbD_eq_getElem this, BitVec.getElem_eq_testBit_toNat]
-          simp [Nat.testBit_succ]
-        have h2 : (0xFFFFFFFE#32 : Word32).getLsbD (j + 1) = true := by
-          have hlt : j + 1 < 32 := hi
-          revert hlt; generalize j = m
-          intro hlt
-          have : m < 31 := by omega
-          have hdec : ∀ (n : Fin 31), (0xFFFFFFFE#32 : Word32).getLsbD (n.val + 1) = true := by decide
-          exact hdec ⟨m, this⟩
-        simp [h1, h2]
-    exact hbit (f.pcOf (k + 1)) hev
+    exact even_or_one_and_mask (pcOf_even sf (k + 1))
   have hEntryG : Entry Dg tgt s1 := by
     refine ⟨hs1_pc, htgtEven, hs1_halted, by rw [hs1_it, hIt0], ?_, ?_, ?_, ?_⟩
     · rw [hs1_lr]; simp
-    · rw [hs1_lr]
+    · rw [hs1_lr, even_or_one_toNat (pcOf_even sf (k + 1))]
       have hlt : (f.pcOf (k + 1)).toNat < 0xF0000000 := pcOf_lt_exc sf (Nat.succ_le_of_lt hk)
       have hev := pcOf_even sf (k + 1)
       have hmod2 : (f.pcOf (k + 1)).toNat % 2 = 0 := by
         rw [BitVec.getLsbD_eq_getElem (by omega), BitVec.getElem_eq_testBit_toNat, Nat.testBit_zero] at hev
         have : (f.pcOf (k + 1)).toNat % 2 ≠ 1 := by simpa using hev
         omega
-      have hor : ((f.pcOf (k + 1)) ||| 1#32).toNat = (f.pcOf (k + 1)).toNat + 1 := by
-        have hnat : ∀ q : Nat, (2 * q) ||| 1 = 2 * q + 1 := fun q => by
-          apply Nat.eq_of_testBit_eq
-          intro i
-          rw [Nat.testBit_or]
-          cases i with
-          | zero => simp [Nat.testBit_zero]
-          | succ j =>
-            rw [Nat.testBit_succ, Nat.testBit_succ, Nat.testBit_succ]
-            have h10 : (1 : Nat) / 2 = 0 := rfl
-            rw [h10, Nat.zero_testBit, Bool.or_false]
-            congr 1; omega
-        have hq : (f.pcOf (k + 1)).toNat = 2 * ((f.pcOf (k + 1)).toNat / 2) := by omega
-        rw [BitVec.toNat_or, show (1#32 : Word32).toNat = 1 from rfl, hq, hnat, ← hq]
-      rw [hor]; omega
+      omega
     · rw [hretPc]
       by_cases hlt1 : k + 1 < f.size
       · exact hDgApart _ (pcOf_mem sf hlt1)
@@ -923,30 +977,8 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
       have hsep2 := hsep _ hbjMem
       have hneB : (i == j) = false := beq_false_of_ne hij
       simp only [hneB, Bool.false_eq_true, ↓reduceIte, hkj, Bool.or_eq_true] at hsep2
-      have hxi : bci.base.eval ιg ≤ (x.toNat : Int) ∧ (x.toNat : Int) < bci.base.eval ιg + bci.len.eval ιg := by
-        unfold Shared.CapW.fp Shared.CapW.regions at hfp1
-        rw [hki] at hfp1
-        simp only [hgi, Constr.holds, Constr.eval, ↓reduceIte, List.mem_singleton,
-          exists_eq_left, Shared.Region.mem, Shared.CapW.bytesRegion, Shared.Region.ofInt] at hfp1
-        have hbn : (BitVec.ofInt 32 (bci.base.eval ιg)).toNat = (bci.base.eval ιg).toNat := by
-          rw [BitVec.toNat_ofInt]; by_cases htop : bci.base.eval ιg = 2 ^ 32
-          · exfalso; omega
-          · rw [Int.emod_eq_of_lt hb0i (by omega)]
-        have hxt := x.isLt
-        rw [BitVec.toNat_sub, hbn] at hfp1
-        omega
-      have hxj : bcj.base.eval ιg ≤ (x.toNat : Int) ∧ (x.toNat : Int) < bcj.base.eval ιg + bcj.len.eval ιg := by
-        unfold Shared.CapW.fp Shared.CapW.regions at hfp2
-        rw [hkj] at hfp2
-        simp only [hgj, Constr.eval, ↓reduceIte, List.mem_singleton,
-          exists_eq_left, Shared.Region.mem, Shared.CapW.bytesRegion, Shared.Region.ofInt] at hfp2
-        have hbn : (BitVec.ofInt 32 (bcj.base.eval ιg)).toNat = (bcj.base.eval ιg).toNat := by
-          rw [BitVec.toNat_ofInt]; by_cases htop : bcj.base.eval ιg = 2 ^ 32
-          · exfalso; omega
-          · rw [Int.emod_eq_of_lt hb0j (by omega)]
-        have hxt := x.isLt
-        rw [BitVec.toNat_sub, hbn] at hfp2
-        omega
+      have hxi := bytesCap_fp_bounds hki hgi hb0i hsumi hfp1
+      have hxj := bytesCap_fp_bounds hkj hgj hb0j hsumj hfp2
       rcases hsep2 with hle1 | hle2
       · have he := ent_sound hle1 ι hH
         simp only [Constr.holds, Constr.eval, IExpr.eval_add, decide_eq_true_eq, hθ_eval] at he
@@ -960,79 +992,28 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
       obtain ⟨b, hbm, rfl⟩ := List.mem_map.1 hcap
       obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, bf, hbfm, bcf, hbfKind, _, _, hbfGrd, _, hle1, hle2⟩ :=
         hborrowCover b hbm
-      have hfpCaller : Shared.CapW.fp E.ιp E.F bf.cap x := by
-        unfold Shared.CapW.fp Shared.CapW.regions at hfp ⊢
-        rw [hkind] at hfp; rw [hbfKind]
-        simp only [hgrd, hbfGrd, Constr.eval, ↓reduceIte, List.mem_singleton,
-          exists_eq_left, Shared.Region.mem, Shared.CapW.bytesRegion, Shared.Region.ofInt] at hfp ⊢
-        have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
-        unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
-        obtain ⟨hbf0, hbl0, hbfSum, _⟩ := hbfValid (by simp [hbfGrd, Constr.holds, Constr.eval])
-        have hbn1 : (BitVec.ofInt 32 (bcg.base.eval ιg)).toNat = (bcg.base.eval ιg).toNat := by
-          rw [BitVec.toNat_ofInt]; by_cases htop : bcg.base.eval ιg = 2 ^ 32
-          · exfalso; omega
-          · rw [Int.emod_eq_of_lt hb0 (by omega)]
-        have hbn2 : (BitVec.ofInt 32 (bcf.base.eval E.ιp)).toNat = (bcf.base.eval E.ιp).toNat := by
-          rw [BitVec.toNat_ofInt]; by_cases htop : bcf.base.eval E.ιp = 2 ^ 32
-          · exfalso; omega
-          · rw [Int.emod_eq_of_lt hbf0 (by omega)]
-        have hxt := x.isLt
-        rw [BitVec.toNat_sub, hbn1] at hfp
-        rw [BitVec.toNat_sub, hbn2]
-        omega
-      have hstCaller : (Spec.stackRegion E.s0 f.sig.stack).mem x := by
-        unfold Spec.stackRegion Shared.Region.mem at hst ⊢
-        dsimp only at hst ⊢
-        rw [hs1_sp] at hst
-        have hxt := x.isLt
-        have hcsLt := (s.reg Reg4.sp).isLt
-        have hσgLt : σg.stack < 2 ^ 32 := by omega
-        have hfLt : f.sig.stack < 2 ^ 32 := by omega
-        rw [BitVec.toNat_sub, BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hσgLt] at hst
-        rw [BitVec.toNat_sub, BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hfLt]
-        omega
+      have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
+      unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
+      obtain ⟨hbf0, _, hbfSum, _⟩ := hbfValid (by simp [hbfGrd, Constr.holds, Constr.eval])
+      have hfpCaller := bytesCap_fp_sub hkind hgrd hb0 hsum hbfKind hbfGrd hbf0 hbfSum hle1 hle2 hfp
+      have hstCaller : (Spec.stackRegion E.s0 f.sig.stack).mem x :=
+        stackRegion_sub hsp0Bnd (by rw [hs1_sp]; omega) (by rw [hs1_sp]; omega) hst
       exact hpre.2.2.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩)) x hfpCaller hstCaller
     · rw [hs1_sp]; omega
   have hPermLe : ((Sig32.spec σg E.T).perm (ιg, E.F) s1).le
       ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) := by
-    have hStackSub : ∀ x, (Spec.stackRegion s1 σg.stack).mem x → (Spec.stackRegion E.s0 f.sig.stack).mem x := by
-      intro x hst
-      unfold Spec.stackRegion Shared.Region.mem at hst ⊢
-      dsimp only at hst ⊢
-      rw [hs1_sp] at hst
-      have hxt := x.isLt
-      have hcsLt := (s.reg Reg4.sp).isLt
-      have hσgLt : σg.stack < 2 ^ 32 := by omega
-      have hfLt : f.sig.stack < 2 ^ 32 := by omega
-      rw [BitVec.toNat_sub, BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hσgLt] at hst
-      rw [BitVec.toNat_sub, BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hfLt]
-      omega
+    have hStackSub : ∀ x, (Spec.stackRegion s1 σg.stack).mem x → (Spec.stackRegion E.s0 f.sig.stack).mem x :=
+      fun _ hst => stackRegion_sub hsp0Bnd (by rw [hs1_sp]; omega) (by rw [hs1_sp]; omega) hst
     have hCapInCaller : ∀ b ∈ σg.borrow, ∀ x, Shared.CapW.fp ιg E.F b.cap x →
         ∃ bf ∈ f.sig.borrow, Shared.CapW.fp E.ιp E.F bf.cap x ∧
           (Typed.Cap.exclusive b.cap = true → Typed.Cap.exclusive bf.cap = true) := by
       intro b hbm x hfp
       obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, bf, hbfm, bcf, hbfKind, _, _, hbfGrd, hmode, hle1, hle2⟩ :=
         hborrowCover b hbm
-      have hfpCaller : Shared.CapW.fp E.ιp E.F bf.cap x := by
-        unfold Shared.CapW.fp Shared.CapW.regions at hfp ⊢
-        rw [hkind] at hfp; rw [hbfKind]
-        simp only [hgrd, hbfGrd, Constr.eval, ↓reduceIte, List.mem_singleton,
-          exists_eq_left, Shared.Region.mem, Shared.CapW.bytesRegion, Shared.Region.ofInt] at hfp ⊢
-        have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
-        unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
-        obtain ⟨hbf0, hbl0, hbfSum, _⟩ := hbfValid (by simp [hbfGrd, Constr.holds, Constr.eval])
-        have hbn1 : (BitVec.ofInt 32 (bcg.base.eval ιg)).toNat = (bcg.base.eval ιg).toNat := by
-          rw [BitVec.toNat_ofInt]; by_cases htop : bcg.base.eval ιg = 2 ^ 32
-          · exfalso; omega
-          · rw [Int.emod_eq_of_lt hb0 (by omega)]
-        have hbn2 : (BitVec.ofInt 32 (bcf.base.eval E.ιp)).toNat = (bcf.base.eval E.ιp).toNat := by
-          rw [BitVec.toNat_ofInt]; by_cases htop : bcf.base.eval E.ιp = 2 ^ 32
-          · exfalso; omega
-          · rw [Int.emod_eq_of_lt hbf0 (by omega)]
-        have hxt := x.isLt
-        rw [BitVec.toNat_sub, hbn1] at hfp
-        rw [BitVec.toNat_sub, hbn2]
-        omega
+      have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
+      unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
+      obtain ⟨hbf0, _, hbfSum, _⟩ := hbfValid (by simp [hbfGrd, Constr.holds, Constr.eval])
+      have hfpCaller := bytesCap_fp_sub hkind hgrd hb0 hsum hbfKind hbfGrd hbf0 hbfSum hle1 hle2 hfp
       refine ⟨bf, hbfm, hfpCaller, fun hexcl => ?_⟩
       unfold Typed.Cap.exclusive at hexcl ⊢
       rw [hkind] at hexcl; rw [hbfKind]
@@ -1291,27 +1272,10 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
           obtain ⟨⟨b, hbm, rfl⟩, _⟩ := hcap
           obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, bf, hbfm, bcf, hbfKind, _, _, hbfGrd, _, hle1, hle2⟩ :=
             hborrowCover b hbm
-          have hfpC : Shared.CapW.fp E.ιp E.F bf.cap ((E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) + BitVec.ofNat 32 j) := by
-            have hfpG : Shared.CapW.fp ιg E.F b.cap ((E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) + BitVec.ofNat 32 j) := ⟨r, hrc, hxr⟩
-            unfold Shared.CapW.fp Shared.CapW.regions at hfpG ⊢
-            rw [hkind] at hfpG; rw [hbfKind]
-            simp only [hgrd, hbfGrd, Constr.eval, ↓reduceIte, List.mem_singleton,
-              exists_eq_left, Shared.Region.mem, Shared.CapW.bytesRegion, Shared.Region.ofInt] at hfpG ⊢
-            have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
-            unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
-            obtain ⟨hbf0, hbl0, hbfSum, _⟩ := hbfValid (by simp [hbfGrd, Constr.holds, Constr.eval])
-            have hbn1 : (BitVec.ofInt 32 (bcg.base.eval ιg)).toNat = (bcg.base.eval ιg).toNat := by
-              rw [BitVec.toNat_ofInt]; by_cases htop : bcg.base.eval ιg = 2 ^ 32
-              · exfalso; omega
-              · rw [Int.emod_eq_of_lt hb0 (by omega)]
-            have hbn2 : (BitVec.ofInt 32 (bcf.base.eval E.ιp)).toNat = (bcf.base.eval E.ιp).toNat := by
-              rw [BitVec.toNat_ofInt]; by_cases htop : bcf.base.eval E.ιp = 2 ^ 32
-              · exfalso; omega
-              · rw [Int.emod_eq_of_lt hbf0 (by omega)]
-            have hxt := ((E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) + BitVec.ofNat 32 j).isLt
-            rw [BitVec.toNat_sub, hbn1] at hfpG
-            rw [BitVec.toNat_sub, hbn2]
-            omega
+          have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
+          unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
+          obtain ⟨hbf0, _, hbfSum, _⟩ := hbfValid (by simp [hbfGrd, Constr.holds, Constr.eval])
+          have hfpC := bytesCap_fp_sub hkind hgrd hb0 hsum hbfKind hbfGrd hbf0 hbfSum hle1 hle2 ⟨r, hrc, hxr⟩
           exact cap_write_disj_slot
             (a := (E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) + BitVec.ofNat 32 j) (w := 1)
             hpre ⟨bf, hbfm, fun k hk => by
