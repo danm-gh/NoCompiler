@@ -52,6 +52,14 @@ example : arithmetic (.addSubImm .W64 .SUBS (.gpr 0) (.gpr 0) 1 false)
     { entry with regs := ⟨fun _ => 0x8000000000000000⟩ } =
       some (0x7fffffffffffffff, { c := true, v := true }) := by decide +kernel
 
+-- MOV W0, W30 is ORR with a zero source and an unshifted register.
+example : observe (.logicalShift .W32 .ORR (.gpr 0) .xzr (.gpr 30) .LSL 0) entry =
+    some (some (0x1004, 0x2000, 0x2000), []) := by decide +kernel
+
+example : arithmetic (.logicalShift .W32 .ANDS (.gpr 0) (.gpr 0) (.gpr 0) .ASR 31)
+    { entry with regs := ⟨fun _ => 0x80000000⟩, pstate := { c := true, v := true } } =
+      some (0x80000000, { n := true }) := by decide +kernel
+
 -- Semantic negative: a halted state cannot take an ordinary ISA step.
 example : observe .nop { entry with status := .Halted } = some (none, []) := by decide +kernel
 

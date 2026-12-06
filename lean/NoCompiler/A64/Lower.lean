@@ -1,4 +1,5 @@
 import NoCompiler.A64.Lower.Arithmetic
+import NoCompiler.A64.Lower.Logic
 
 namespace NoCompiler.A64.Lower
 
@@ -13,6 +14,8 @@ def body : Arm64.Instr → Option (List Op)
   | .bCond c off => some (jumpIf (condition c) off)
   | .cbz w nz r off => some (jumpIf (testZero w nz r) off)
   | .tbz _ nz r bit off => some (jumpIf (testBit nz r bit) off)
+  | .logicalImm w op rd rn mask => some (logical w op rd rn (.lit mask))
+  | .logicalShift w op rd rn rm kind n => some (logical w op rd rn (shift w (read rm) kind n))
   | .addSubImm w op rd rn imm sh => some (addSubImm w op rd rn imm sh)
   | .moveWide w op rd imm hw => some (moveWide w op rd imm hw)
   | _ => none
@@ -33,6 +36,8 @@ theorem body_run {i : Arm64.Instr} {ops : List Op} (h : body i = some ops) (s : 
     | exact run_blr ..
     | exact run_moveWide ..
     | exact run_addSubImm ..
+    | exact run_logicalImm ..
+    | exact run_logicalShift ..
     | simp [MOp.run_append, run_write, run_pc, run_jumpIf, eval_testZero, eval_testBit,
         A64.exec, Arm64.execInstWithSvc, seqR, nextPc, target, VExp.eval, BinOp.eval]
       <;> rfl
@@ -41,7 +46,7 @@ private theorem body_status {i : Arm64.Instr} {ops : List Op} (h : body i = some
     (s : Arm64.State) : (A64.exec i s).status = s.status := by
   cases i <;> simp only [body] at h <;> try contradiction
   all_goals simp only [A64.exec, Arm64.execInstWithSvc, Arm64.execMoveWide, Arm64.execAddSubImm,
-    Arm64.State.setPState, Arm64.State.writeReg,
+    Arm64.execLogicalImm, Arm64.execLogicalShift, Arm64.State.setPState, Arm64.State.writeReg,
     Arm64.State.writeReg64, Arm64.State.advancePC, Arm64.State.setPC]
   all_goals repeat' first | rfl | split
 
