@@ -114,6 +114,125 @@ theorem sameRun {cL cR : Code} {D : Dom} (hs : ∀ p, D.mem p → cL.instr p = c
     | exec hx hi hok he => exact .exec hx (e ▸ hi) hok he
     | sys hx hi hok hy => exact .sys hx (e ▸ hi) hok hy
 
+/-! ## Machines: the hardware step and a fixed environment
+
+The whole-program theorems hold for every machine family `M` that is the hardware step
+(`stepOf`) away from `ecall` and, at an `ecall`, a subset of it that depends only on the state
+(`sysc`: the same request in two programs gets the same answer) and loses no progress. Two
+instances: `stepOf` itself (any kernel answer; deterministic only without `ecall`), and `stepE E`
+for a **fixed environment** `E` (docs/rel/replacement.md §7): the kernel's answer as a function of
+the state, so the machine is deterministic. -/
+
+/-- A machine family over code images. -/
+structure Mach (M : Code → State → State → Prop) : Prop where
+  sub : ∀ {c s t}, M c s t → stepOf c s t
+  exact : ∀ {c s t}, c.instr s.pc ≠ some .ecall → stepOf c s t → M c s t
+  sysc : ∀ {c c' s t}, c.instr s.pc = some .ecall → c'.instr s.pc = some .ecall → M c s t → M c' s t
+  prog : ∀ {c s}, (∃ t, stepOf c s t) → ∃ t, M c s t
+
+theorem step_sys {c : Code} {s t : State} (hi : c.instr s.pc = some .ecall) (h : stepOf c s t) :
+    s.exit = none ∧ Sys s t := by
+  cases h with
+  | exec hx hi' _ he => rw [hi] at hi'; cases hi'; rw [exec_ecall] at he; cases he
+  | sys hx _ _ hy => exact ⟨hx, hy⟩
+
+theorem step_of_sys {c : Code} {s t : State} (hi : c.instr s.pc = some .ecall) (hx : s.exit = none)
+    (hy : Sys s t) : stepOf c s t :=
+  .sys hx hi ⟨fun _ => Shared.Perm.top_canRead _ _, fun _ => Shared.Perm.top_canWrite _ _⟩ hy
+
+/-- A system call changes the state (pc, trace or exit). -/
+theorem sys_ne {s t : State} (h : Sys s t) : t ≠ s := by
+  intro e
+  cases h with
+  | writeOk => have := congrArg (·.trace.length) e; simp [State.emit] at this
+  | writeErr => have := congrArg (·.pc) e; simp [State.sysRet, State.setPc, State.setReg] at this
+  | readOk => have := congrArg (·.trace.length) e; simp [State.emit] at this
+  | readErr => have := congrArg (·.pc) e; simp [State.sysRet, State.setPc, State.setReg] at this
+  | exit => have := congrArg (·.trace.length) e; simp [State.emit] at this
+
+/-- After a system call that does not end the process, the next instruction. -/
+theorem sys_pc {s t : State} (h : Sys s t) (hx : t.exit = none) : t.pc = s.pc + 4 := by
+  cases h <;> first
+    | (simp [State.emit, State.setMem, State.sysRet, State.setPc, State.setReg]; done)
+    | (simp [State.emit, State.halt] at hx)
+
+theorem machOf : Mach stepOf where
+  sub h := h
+  exact _ h := h
+  sysc hi hi' h := let ⟨hx, hy⟩ := step_sys hi h; step_of_sys hi' hx hy
+  prog h := h
+
+/-- A fixed environment: the kernel's answer to every state that makes a valid request. -/
+structure SysEnv where
+  next : State → State
+  valid : ∀ s, (∃ t, Sys s t) → Sys s (next s)
+
+/-- The machine in the environment `E`: the hardware step, a system call answered by `E`. -/
+def stepE (E : SysEnv) (c : Code) (s t : State) : Prop :=
+  stepOf c s t ∧ (c.instr s.pc = some .ecall → t = E.next s)
+
+theorem machE (E : SysEnv) : Mach (stepE E) where
+  sub h := h.1
+  exact hne h := ⟨h, fun hi => absurd hi hne⟩
+  sysc hi hi' h := ⟨let ⟨hx, hy⟩ := step_sys hi h.1; step_of_sys hi' hx hy, fun _ => h.2 hi⟩
+  prog := by
+    intro c s ⟨t, ht⟩
+    by_cases hi : c.instr s.pc = some .ecall
+    · obtain ⟨hx, hy⟩ := step_sys hi ht
+      exact ⟨_, step_of_sys hi hx (E.valid s ⟨t, hy⟩), fun _ => rfl⟩
+    · exact ⟨t, ht, fun h => absurd h hi⟩
+
+/-- **The machine in a fixed environment is deterministic.** -/
+theorem stepE_det (E : SysEnv) (c : Code) (D : State → Prop) : Core.Det (stepE E c) D := by
+  intro s a b _ ⟨ha, ea⟩ ⟨hb, eb⟩
+  cases ha with
+  | exec _ hi _ he =>
+    cases hb with
+    | exec _ hi' _ he' => rw [hi] at hi'; cases hi'; rw [he] at he'; cases he'; rfl
+    | sys _ hi' _ _ => rw [hi] at hi'; cases hi'; rw [exec_ecall] at he; cases he
+  | sys _ hi _ _ => rw [ea hi, eb hi]
+
+variable {M : Code → State → State → Prop}
+
+theorem Mach.run_sub (hM : Mach M) {c : Code} {D : State → Prop} {s t : State}
+    (h : Core.Run (M c) D s t) : Core.Run (stepOf c) D s t := by
+  induction h with
+  | done hn => exact .done hn
+  | step hin st _ ih => exact .step hin (hM.sub st) ih
+
+/-- A hardware run through code without `ecall` is a run of every machine. -/
+theorem Mach.run_of {c : Code} (hM : Mach M) {D : State → Prop}
+    (hne : ∀ s, D s → c.instr s.pc ≠ some .ecall) {s t : State}
+    (h : Core.Run (stepOf c) D s t) : Core.Run (M c) D s t := by
+  induction h with
+  | done hn => exact .done hn
+  | step hin st _ ih => exact .step hin (hM.exact (hne _ hin) st) ih
+
+/-- A total hardware run is a total run of every machine. -/
+theorem Mach.reach_of (hM : Mach M) {c : Code} {D Q : State → Prop} {s : State}
+    (h : Core.Reach (stepOf c) D Q s) : Core.Reach (M c) D Q s := by
+  induction h with
+  | done hq => exact .done hq
+  | step hd hex _ ih => exact .step hd (hM.prog hex) fun t ht => ih t (hM.sub ht)
+
+/-- `sameRun` for every machine. -/
+theorem Mach.sameRun (hM : Mach M) {cL cR : Code} {D : Dom}
+    (hs : ∀ p, D.mem p → cL.instr p = cR.instr p) :
+    ∀ {l l'}, Core.Run (M cL) (inDom D) l l' → Core.Run (M cR) (inDom D) l l' := by
+  intro l l' run
+  induction run with
+  | done hn => exact .done hn
+  | @step u _ _ hin st _ ih =>
+    refine .step hin ?_ ih
+    have e := hs _ hin.1
+    by_cases hi : cL.instr u.pc = some .ecall
+    · exact hM.sysc hi (e ▸ hi) st
+    · refine hM.exact (e ▸ hi) ?_
+      have st' := hM.sub st
+      cases st' with
+      | exec hx hi' hok he => exact .exec hx (e ▸ hi') hok he
+      | sys hx hi' hok hy => exact .sys hx (e ▸ hi') hok hy
+
 /-- States whose views agree everywhere are equal. -/
 theorem eq_of_agree {V : RV64.Lower.Reg → Bool} {F : Shared.FlagBit → Bool} {l r : State}
     (hV : ∀ x : Reg, V (some x) = true)
@@ -202,11 +321,18 @@ theorem pt_of_ra {rets : List Word} {l : State}
 
 end CtxCert
 
-/-- RV64 facts of the covered code: no `ecall`; a `jalr` is a declared `ret`, and every
-    declared `ret` is `jalr x0, 0(ra)`. -/
+/-- Every register agrees. -/
+def allAgr (V : Reg → Bool) : Bool := (List.finRange 32).all V
+
+theorem allAgr_sound {V : Reg → Bool} (h : allAgr V = true) (x : Reg) : V x = true :=
+  List.all_eq_true.mp h x (List.mem_finRange x)
+
+/-- RV64 facts of the covered code: an `ecall` (a system call of the shared code, handed to the
+    environment) where every register agrees, before a valid point with no known `ra`; a `jalr`
+    is a declared `ret`, and every declared `ret` is `jalr x0, 0(ra)`. -/
 def codeOk (C : CtxCert) (rets : List Word) (cL : Code) : Bool :=
   C.pcs.all (fun p => match cL.instr p with
-    | some .ecall => false
+    | some .ecall => allAgr (C.agr p) && C.okPt (p + 4) && C.ra (p + 4) == none
     | some (.jalr _ _ _) => rets.contains p
     | _ => true) &&
   rets.all (fun p => cL.instr p == some (.jalr 0 1 0))
@@ -226,7 +352,8 @@ variable {C : CtxCert} {rets : List Word} {cL cR : Code}
 
 structure CtxFacts (C : CtxCert) (rets : List Word) (cL cR : Code) : Prop where
   rows : Replace.Ctx.RowsOk (C.toCtx rets) cL.instr cR.instr regsAll
-  noEcall : ∀ p ∈ C.pcs, cL.instr p ≠ some .ecall
+  sys : ∀ p ∈ C.pcs, cL.instr p = some .ecall →
+    allAgr (C.agr p) = true ∧ C.okPt (p + 4) = true ∧ C.ra (p + 4) = none
   jalr : ∀ p ∈ C.pcs, ∀ rd rs1 off, cL.instr p = some (.jalr rd rs1 off) → p ∈ rets
   rets : ∀ p ∈ rets, cL.instr p = some (.jalr 0 1 0)
 
@@ -237,7 +364,7 @@ theorem ctxFacts (h : ctxOk C rets cL cR = true) : CtxFacts C rets cL cR := by
     fun p hp e => ?_, fun p hp rd rs1 off e => ?_, hr⟩
   · have := hc p hp
     rw [e] at this
-    cases this
+    simp only [Bool.and_eq_true, beq_iff_eq] at this; exact ⟨this.1.1, this.1.2, this.2⟩
   · have := hc p hp
     rw [e] at this
     simpa using this
@@ -273,12 +400,6 @@ theorem domSub_sound {e : Word} {n : Nat} {D : Dom} (h : domSubB e n D = true) :
 /-- Every register (but the hidden `x0`) is compared. -/
 def outsAll (X : Cert) : Bool := (List.finRange 32).all fun x => x == 0 || X.outs.contains x
 
-/-- Every register agrees. -/
-def allAgr (V : Reg → Bool) : Bool := (List.finRange 32).all V
-
-theorem allAgr_sound {V : Reg → Bool} (h : allAgr V = true) (x : Reg) : V x = true :=
-  List.all_eq_true.mp h x (List.mem_finRange x)
-
 /-- `D' ⊆ D`, range by range (`domSubB`). -/
 def domSubAllB (D' D : Dom) : Bool := D'.all fun r => domSubB r.1 r.2 D
 
@@ -288,6 +409,19 @@ theorem domSubAll_sound {D' D : Dom} (h : domSubAllB D' D = true) :
   obtain ⟨r, hr, hrx⟩ := List.any_eq_true.mp hm
   refine domSub_sound (List.all_eq_true.mp h r hr) u ⟨?_, hx⟩
   simpa [Shared.Dom.mem] using hrx
+
+/-- No `ecall` at any byte of `D` (a region's code runs the same on every machine). -/
+def noEcallDomB (c : Code) (D : Dom) : Bool :=
+  D.all fun r => (List.range r.2).all fun k => c.instr (r.1 + BitVec.ofNat 64 k) != some .ecall
+
+theorem noEcallDom_sound {c : Code} {D : Dom} (h : noEcallDomB c D = true) :
+    ∀ s, inDom D s → c.instr s.pc ≠ some .ecall := by
+  intro s ⟨hm, _⟩
+  obtain ⟨r, hr, hrx⟩ := List.any_eq_true.mp hm
+  have hk : (s.pc - r.1).toNat < r.2 := by simpa using hrx
+  have := List.all_eq_true.mp (List.all_eq_true.mp h r hr) _ (List.mem_range.mpr hk)
+  simp only [BitVec.ofNat_toNat, BitVec.setWidth_eq, bne_iff_ne, ne_eq] at this
+  rwa [show r.1 + (s.pc - r.1) = s.pc by bv_omega] at this
 
 /-- A region's right domain: the candidate function's code and the domains of the **added
     helpers** it calls (`add`: functions of the candidate only, in free space). With no calls,
@@ -477,10 +611,11 @@ theorem regionSegZ (T : Typed.TokEnv) {N : Nat} {fL fR : Typed.Fn} {X : Cert} {W
       (RV64.Lower.view r))
     (kv : KHolds ((C.toCtx rets).kv l.pc) (RV64.Lower.view l))
     (hpc : l.pc = fL.entry) (hin : inDom C.domL l) :
-    ∃ DR : State → Prop, inDom [(fL.entry, 4 * fL.size)] l ∧
-      (∀ u, inDom [(fL.entry, 4 * fL.size)] u → inDom C.domL u) ∧ (∀ u, DR u → inDom C.domR u) ∧
+    inDom [(fL.entry, 4 * fL.size)] l ∧
+      (∀ u, inDom [(fL.entry, 4 * fL.size)] u → inDom C.domL u) ∧
+      (∀ u, inDom (regionDR fR add) u → inDom C.domR u) ∧
       ∀ l', Core.Run (stepOf cL) (inDom [(fL.entry, 4 * fL.size)]) l l' →
-        ∃ r', Core.Run (stepOf cR) DR r r' ∧
+        ∃ r', Core.Run (stepOf cR) (inDom (regionDR fR add)) r r' ∧
           MAgree ((C.toCtx rets).agr l'.pc).1 ((C.toCtx rets).agr l'.pc).2 W (RV64.Lower.view l')
             (RV64.Lower.view r') ∧
           (l'.exit = none → C.okPt l'.pc = true ∧ C.ra l'.pc = none) := by
@@ -516,8 +651,7 @@ theorem regionSegZ (T : Typed.TokEnv) {N : Nat} {fL fR : Typed.Fn} {X : Cert} {W
   have totL := exec_top ((Typed.Fn.check_sound_leaf fL cL T hcL hnL hpL') a l heL hpa)
   have hin0 : Shared.Dom.mem [(fL.entry, 4 * fL.size)] fL.entry := by
     simp [Shared.Dom.mem]; omega
-  refine ⟨inDom (regionDR fR add),
-    ⟨by rw [hpc]; exact hin0, hex⟩, domSub_sound hsubL, domSubAll_sound hsubR, fun l' run => ?_⟩
+  refine ⟨⟨by rw [hpc]; exact hin0, hex⟩, domSub_sound hsubL, domSubAll_sound hsubR, fun l' run => ?_⟩
   obtain ⟨r', hr', hob⟩ := rr.matchRun ⟨heL, ⟨a, hpa⟩, heRe, zt⟩
     (totL.mono fun _ _ => trivial) l' run
   have done := Core.Exec.run_all (step' := stepOf cL) (fun _ _ _ _ h => h) totL l' run
@@ -667,11 +801,13 @@ def mainOk (A N : Nat) (fM : Typed.Fn) (rets : List Word) (add : List Typed.Fn :
     ((rs.any fun x => x.1.entry == p.1 && x.1.sig == p.2 &&
         awayB fM p.2 x.1.entry (4 * x.1.size)) ||
       (hs.any fun h => h.entry == p.1 && h.sig == p.2 && awayB fM p.2 h.entry (4 * h.size)))) &&
-  rs.all (fun x => regionChecks cL cR x.1 x.2.1 x.2.2 add && regionFitsZ C N x.1 x.2.1 x.2.2 add) &&
+  rs.all (fun x => regionChecks cL cR x.1 x.2.1 x.2.2 add && regionFitsZ C N x.1 x.2.1 x.2.2 add &&
+    noEcallDomB cR (regionDR x.2.1 add)) &&
   hs.all (sameFits C cL cR) &&
   C.okPt fM.entry && C.ra fM.entry == none &&
   (N == 0 || hs.isEmpty) && callDepthB cL fM A && (N == 0 || loadsB cL fM A) &&
-  decide (A + N < 2 ^ 40) && rs.all (fun x => decide (A + x.1.sig.stack ≤ fM.sig.stack))
+  decide (A + N < 2 ^ 40) && rs.all (fun x => decide (A + x.1.sig.stack ≤ fM.sig.stack)) &&
+  (N == 0 || C.pcs.all (fun p => cL.instr p != some .ecall))
 
 variable {C cL cR rs hs}
 variable {fM : Typed.Fn} {T : Typed.TokEnv} {A N : Nat}
@@ -688,8 +824,8 @@ structure MainFacts (C : CtxCert) (cL cR : Code) (rs : List (Typed.Fn × Typed.F
   calls : ∀ p ∈ fM.callees, aligned p.1 4 ∧ C.entry p.1 = true ∧
     ((∃ x ∈ rs, x.1.entry = p.1 ∧ x.1.sig = p.2 ∧ awayB fM p.2 x.1.entry (4 * x.1.size) = true) ∨
       (∃ h ∈ hs, h.entry = p.1 ∧ h.sig = p.2 ∧ awayB fM p.2 h.entry (4 * h.size) = true))
-  regs : ∀ x ∈ rs, regionChecks cL cR x.1 x.2.1 x.2.2 add = true ∧
-    regionFitsZ C N x.1 x.2.1 x.2.2 add = true
+  regs : ∀ x ∈ rs, (regionChecks cL cR x.1 x.2.1 x.2.2 add = true ∧
+    regionFitsZ C N x.1 x.2.1 x.2.2 add = true) ∧ noEcallDomB cR (regionDR x.2.1 add) = true
   sames : ∀ h ∈ hs, sameFits C cL cR h = true
   okE : C.okPt fM.entry = true
   raE : C.ra fM.entry = none
@@ -698,16 +834,17 @@ structure MainFacts (C : CtxCert) (cL cR : Code) (rs : List (Typed.Fn × Typed.F
   loads : N = 0 ∨ loadsB cL fM A = true
   small : A + N < 2 ^ 40
   stk : ∀ x ∈ rs, A + x.1.sig.stack ≤ fM.sig.stack
+  sysz : N = 0 ∨ ∀ p ∈ C.pcs, cL.instr p ≠ some .ecall
 
 theorem mainFacts {rets : List Word} {add : List Typed.Fn}
     (h : mainOk C cL cR rs hs A N fM rets add = true) : MainFacts C cL cR rs hs A N fM rets add := by
   simp only [mainOk, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq,
     List.all_eq_true, List.mem_range, List.contains_iff_mem, List.any_eq_true, beq_iff_eq,
     List.isEmpty_iff] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hc, hp⟩, hs⟩, hpts⟩, hne⟩, hrets⟩, hcalls⟩, hregs⟩, hsame⟩, hok⟩, hra⟩,
-    hzh⟩, hcd⟩, hld⟩, hsm⟩, hstk⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hc, hp⟩, hs⟩, hpts⟩, hne⟩, hrets⟩, hcalls⟩, hregs⟩, hsame⟩, hok⟩, hra⟩,
+    hzh⟩, hcd⟩, hld⟩, hsm⟩, hstk⟩, hsz⟩ := h
   refine ⟨hc, hp, hs, hpts, fun p hp => by simpa using hne p hp, ?_, ?_, hregs, hsame, hok, hra,
-    hzh, hcd, hld, hsm, hstk⟩
+    hzh, hcd, hld, hsm, hstk, ?_⟩
   · intro p hp
     obtain ⟨k, hk, e, hkk⟩ := hrets p hp
     exact ⟨k, hk, e, hkk⟩
@@ -717,6 +854,9 @@ theorem mainFacts {rets : List Word} {add : List Typed.Fn}
     rcases hx with ⟨x, hx, ⟨hxe, hxs⟩, hsp⟩ | ⟨g, hg, ⟨hge, hgs⟩, hsp⟩
     · exact .inl ⟨x, hx, hxe, hxs, hsp⟩
     · exact .inr ⟨g, hg, hge, hgs, hsp⟩
+  · rcases hsz with h0 | hall
+    · exact .inl h0
+    · exact .inr fun p hp => by simpa using hall p hp
 
 theorem callDepth_sound (h : callDepthB cL fM A = true) {k : Nat} (hk : k < fM.size) {off : BitVec 21}
     (hi : cL.instr (fM.pcOf k) = some (.jal 1 off)) : ∃ S, fM.tyAt k = some S ∧ S.depth = A := by
@@ -753,7 +893,7 @@ theorem callsT {rets : List Word} {add : List Typed.Fn}
   intro p hp
   obtain ⟨hal, hent, hx⟩ := mf.calls p hp
   rcases hx with ⟨x, hx, hxe, hxs, hsp⟩ | ⟨g, hg, hge, hgs, hsp⟩
-  · obtain ⟨hc, hf⟩ := mf.regs x hx
+  · obtain ⟨⟨hc, hf⟩, -⟩ := mf.regs x hx
     simp only [regionChecks, Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true'] at hc
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨hcL, hnL⟩, hpL⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := hc
     have hmeets := Typed.Fn.check_sound_leaf x.1 cL T hcL hnL hpL
@@ -770,32 +910,40 @@ theorem callsT {rets : List Word} {add : List Typed.Fn}
     rw [← hge, ← hgs]
     exact hmeets
 
-/-- The shared step relations at covered pcs (`Ctx.relSimOn`'s `hsL`, `hsR`). -/
-theorem stepsL (cf : CtxFacts C rets cL cR) :
-    ∀ s t, (C.toCtx rets).cov (Replace.Ctx.pcOf L s) = true →
-      Replace.Ctx.inX (C.toCtx rets).domL live s →
-      (stepOf cL s t ↔ Replace.Ctx.step L cL.instr Perm.top s t) := by
-  intro s t hc hin
-  have hp : s.pc ∈ C.pcs := (C.cov_iff rets s).mp hc
-  rw [show (C.toCtx rets).domL = dom C.domL from rfl, inX_eq] at hin
-  exact step_iff hin.2 (cf.noEcall _ hp)
+/-- The covered pcs handed to the environment: the shared `ecall`s. -/
+def handPc (cL : Code) (p : Word) : Bool := cL.instr p == some .ecall
 
-theorem stepsR (cf : CtxFacts C rets cL cR) :
+/-- The shared step relations at covered pcs (`Ctx.relSimOn`'s `hsL`, `hsR`). -/
+theorem stepsL {M : Code → State → State → Prop} (hM : Mach M) (cf : CtxFacts C rets cL cR) :
     ∀ s t, (C.toCtx rets).cov (Replace.Ctx.pcOf L s) = true →
-      Replace.Ctx.inX (C.toCtx rets).domR live s →
-      (stepOf cR s t ↔ Replace.Ctx.step L cR.instr Perm.top s t) := by
-  intro s t hc hin
+      Replace.Ctx.inX (C.toCtx rets).domL live s → handPc cL (Replace.Ctx.pcOf L s) = false →
+      (M cL s t ↔ Replace.Ctx.step L cL.instr Perm.top s t) := by
+  intro s t _ hin hh
+  have hne : cL.instr s.pc ≠ some .ecall := fun h => by simp [handPc] at hh; exact hh h
+  rw [show (C.toCtx rets).domL = dom C.domL from rfl, inX_eq] at hin
+  exact ⟨fun h => (step_iff hin.2 hne).mp (hM.sub h),
+    fun h => hM.exact hne ((step_iff hin.2 hne).mpr h)⟩
+
+theorem stepsR {M : Code → State → State → Prop} (hM : Mach M) (cf : CtxFacts C rets cL cR) :
+    ∀ s t, (C.toCtx rets).cov (Replace.Ctx.pcOf L s) = true →
+      Replace.Ctx.inX (C.toCtx rets).domR live s → handPc cL (Replace.Ctx.pcOf L s) = false →
+      (M cR s t ↔ Replace.Ctx.step L cR.instr Perm.top s t) := by
+  intro s t hc hin hh
   have hp : s.pc ∈ C.pcs := (C.cov_iff rets s).mp hc
+  have hne : cR.instr s.pc ≠ some .ecall := by
+    rw [(cf.row hp).2.2]; exact fun h => by simp [handPc] at hh; exact hh h
   rw [show (C.toCtx rets).domR = dom C.domR from rfl, inX_eq] at hin
-  exact step_iff hin.2 (by rw [(cf.row hp).2.2]; exact cf.noEcall _ hp)
+  exact ⟨fun h => (step_iff hin.2 hne).mp (hM.sub h),
+    fun h => hM.exact hne ((step_iff hin.2 hne).mpr h)⟩
 
 /-- **The shared code, regions and unchanged callees of a typed original, as a `Core.RelSim`**,
     memory agreeing outside the dead zone. -/
-theorem wholeSim {rets : List Word} (hok : ctxOk C rets cL cR = true)
+theorem wholeSim {M : Code → State → State → Prop} (hM : Mach M) {rets : List Word}
+    (hok : ctxOk C rets cL cR = true)
     {add : List Typed.Fn} (hm : mainOk C cL cR rs hs A N fM rets add = true) (ht : ∀ x ∈ rs, TableOk x.2.2.table)
     {a : Typed.Val × Typed.TokFp} {s0 : State} (he : Entry C.domL fM.entry s0)
     (hR0 : ¬ C.domR.mem (s0.reg 1)) (hpre : (fM.sig.spec T).pre a s0) :
-    Core.RelSim (stepOf cL) (stepOf cR) (inDom C.domL) (inDom C.domR)
+    Core.RelSim (M cL) (M cR) (inDom C.domL) (inDom C.domR)
       (InvT C rets (deadZ A N s0) (JT C cL rs hs A fM T a s0))
       (InvT C rets (deadZ A N s0) (JT C cL rs hs A fM T a s0)) := by
   have cf := ctxFacts hok
@@ -844,8 +992,8 @@ theorem wholeSim {rets : List Word} (hok : ctxOk C rets cL cR = true)
       exact absurd hdom he.ret
     | _ => simp [Instr.IsCall] at hc
   have sim := Replace.Ctx.relSimOn (C.toCtx rets) (live := live) (G := JT C cL rs hs A fM T a s0)
-    (Z := deadZ A N s0) (stepL := stepOf cL) (stepR := stepOf cR) cf.rows regsAll_mem
-    (stepsL cf) (stepsR cf) ?miss ?hG ?hret ?hjt ?hreg
+    (Z := deadZ A N s0) (stepL := M cL) (stepR := M cR) (hand := handPc cL) cf.rows regsAll_mem
+    (stepsL hM cf) (stepsR hM cf) ?miss ?hG ?hret ?hjt ?hreg ?hsys
   · rw [show (C.toCtx rets).domL = dom C.domL from rfl,
       show (C.toCtx rets).domR = dom C.domR from rfl, inX_eq, inX_eq] at sim
     exact sim
@@ -886,6 +1034,7 @@ theorem wholeSim {rets : List Word} (hok : ctxOk C rets cL cR = true)
   case hG =>
     -- `J` along shared steps: `main`'s typed invariant (`Fn.pt_sound`)
     intro (l : State) (l' : State) j hc hin st
+    replace st := hM.sub st
     have hp : l.pc ∈ C.pcs := (C.cov_iff rets l).mp hc
     have hd := (cf.row hp).1
     replace hin : inDom C.domL l := (inX_iff C.domL l).mp hin
@@ -914,6 +1063,7 @@ theorem wholeSim {rets : List Word} (hok : ctxOk C rets cL cR = true)
   case hret =>
     -- `ret` leaves both programs: `ra` holds the entry `ra` (`keepsAt`)
     intro (l : State) (l' : State) j hc hin hr st
+    replace st := hM.sub st
     have hp : l.pc ∈ C.pcs := (C.cov_iff rets l).mp hc
     have hd := (cf.row hp).1
     replace hin : inDom C.domL l := (inX_iff C.domL l).mp hin
@@ -936,8 +1086,8 @@ theorem wholeSim {rets : List Word} (hok : ctxOk C rets cL cR = true)
     rintro (l : State) (r : State) ⟨j, ag, ptl⟩ hc hent hin
     replace hin : inDom C.domL l := (inX_iff C.domL l).mp hin
     suffices h : ∃ DL DR : State → Prop, DL l ∧ (∀ u, DL u → inDom C.domL u) ∧
-        (∀ u, DR u → inDom C.domR u) ∧ ∀ l', Core.Run (stepOf cL) DL l l' →
-          ∃ r', Core.Run (stepOf cR) DR r r' ∧
+        (∀ u, DR u → inDom C.domR u) ∧ ∀ l', Core.Run (M cL) DL l l' →
+          ∃ r', Core.Run (M cR) DR r r' ∧
             InvT C rets (deadZ A N s0) (JT C cL rs hs A fM T a s0) l' r' by
       obtain ⟨DL, DR, h1, h2, h3, h4⟩ := h
       exact ⟨DL, DR, h1, fun u hu => (inX_iff C.domL u).mpr (h2 u hu),
@@ -949,9 +1099,10 @@ theorem wholeSim {rets : List Word} (hok : ctxOk C rets cL cR = true)
       ⟨⟨α, sp, a', Dg, e, ⟨hV, hwhich, _⟩, hE, hpre', hcont⟩, hspf⟩
     · exact absurd hfin (notFin l hin.1 hin.2)
     · exact absurd (hpc ▸ mf.pts k hk) hp
-    · have back : ∀ l', Core.Run (stepOf cL) (inDom Dg) l l' →
+    · have back : ∀ l', Core.Run (M cL) (inDom Dg) l l' →
           JT C cL rs hs A fM T a s0 l' ∧ (l'.exit = none → l'.pc = l.reg 1) := by
         intro l' run
+        replace run := hM.run_sub run
         have fr := Core.Exec.run_all (step' := stepOf cL) (fun _ _ _ _ h => h)
           (exec_top (hV.frame a' l hE hpre')) l' run
         refine ⟨.inl (hcont l' fr.1 fr.2), fun hx => ?_⟩
@@ -962,7 +1113,7 @@ theorem wholeSim {rets : List Word} (hok : ctxOk C rets cL cR = true)
       rcases hwhich with ⟨x, hx, hxe, hDg⟩ | ⟨h, hh, hhe, hDg⟩
       · subst hDg
         have hpc : l.pc = x.1.entry := hE.pc.trans hxe.symm
-        obtain ⟨hc, hf⟩ := mf.regs x hx
+        obtain ⟨⟨hc, hf⟩, hne⟩ := mf.regs x hx
         have hW : ∀ y, deadZ A N s0 y ↔ (Spec.stackRegion l N).mem y := by
           intro y
           simp only [deadZ, Spec.stackRegion, show Reg.sp = 2 from rfl, hsp]
@@ -970,11 +1121,11 @@ theorem wholeSim {rets : List Word} (hok : ctxOk C rets cL cR = true)
         have hstk : x.1.sig.stack ≤ (l.reg 2).toNat := by
           have := mf.stk x hx
           rw [hsp, sp_toNat (by omega)]; omega
-        obtain ⟨DR, hl, hsubL, hsubR, hrun⟩ :=
+        obtain ⟨hl, hsubL, hsubR, hrun⟩ :=
           regionSegZ (rets := rets) T hc (ht x hx) hf hW hstk hE.sp ag kv hpc hin
-        refine ⟨_, DR, hl, hsubL, hsubR, fun l' run => ?_⟩
-        obtain ⟨r', hr', ag', ok'⟩ := hrun l' run
-        exact ⟨r', hr', (back l' run).1, ag', C.pt_of_ra ok'⟩
+        refine ⟨_, _, hl, hsubL, hsubR, fun l' run => ?_⟩
+        obtain ⟨r', hr', ag', ok'⟩ := hrun l' (hM.run_sub run)
+        exact ⟨r', hM.run_of (noEcallDom_sound hne) hr', (back l' run).1, ag', C.pt_of_ra ok'⟩
       · subst hDg
         have hN : N = 0 := by
           rcases mf.zh with h0 | h0
@@ -1000,20 +1151,41 @@ theorem wholeSim {rets : List Word} (hok : ctxOk C rets cL cR = true)
           ⟨?_, hin.2⟩, domSub_sound hsubL, domSub_sound hsubR, fun l' run => ?_⟩
         · rw [hpc]; simp [Shared.Dom.mem]; omega
         obtain ⟨hJ', hpc'⟩ := back l' run
-        refine ⟨l', sameRun (sameCode_sound hsame) run, hJ', MAgree.rfl', C.pt_of_ra ?_⟩
+        refine ⟨l', hM.sameRun (sameCode_sound hsame) run, hJ', MAgree.rfl', C.pt_of_ra ?_⟩
         intro hx
         rw [hpc' hx, hral]
         exact ⟨hvok, hvra⟩
+  case hsys =>
+    -- a shared `ecall`: every register agrees and there is no zone, so the states are equal,
+    -- and the candidate takes the same step (`Mach.sysc`)
+    rintro (l : State) (r : State) (l' : State) ⟨_, ag, _⟩ hc hh _ st
+    have hp : l.pc ∈ C.pcs := (C.cov_iff rets l).mp hc
+    have hi : cL.instr l.pc = some .ecall := by simpa [handPc, pcOf_eq] using hh
+    obtain ⟨hall, hok4, hra4⟩ := cf.sys _ hp hi
+    have hN : N = 0 := mf.sysz.resolve_right fun h => h _ hp hi
+    subst hN
+    have hlr : l = r := eq_of_agree (V := ((C.toCtx rets).agr l.pc).1)
+      (fun x => by simp only [CtxCert.toCtx, Option.elim]; exact allAgr_sound hall x)
+      ⟨ag.reg, ag.flag, fun y _ => ag.mem y (by simp [deadZ, Shared.Region.mem]), ag.pc, ag.aux⟩
+    subst hlr
+    have hiR : cR.instr l.pc = some .ecall := by rw [(cf.row hp).2.2]; exact hi
+    refine ⟨l', hM.sysc hi hiR st, fun h => sys_ne (step_sys hiR (hM.sub h)).2 rfl, MAgree.rfl',
+      C.pt_of_ra fun hx => ?_⟩
+    have e : (l'.pc : Word) = l.pc + 4 := sys_pc (step_sys hi (hM.sub st)).2 hx
+    show C.okPt l'.pc = true ∧ C.ra l'.pc = none
+    rw [e]
+    exact ⟨hok4, hra4⟩
 
 /-- **Whole-program total refinement from certificates**, the original's totality from `main`'s
     typed certificate (`Fn.check_sound`, the callees' `Fn.check_sound_leaf`); memory agrees
     outside the dead zone below `main`'s frame. -/
-theorem wholeRefine {rets : List Word} (hok : ctxOk C rets cL cR = true)
+theorem wholeRefineM {M : Code → State → State → Prop} (hM : Mach M) {rets : List Word}
+    (hok : ctxOk C rets cL cR = true)
     {add : List Typed.Fn} (hm : mainOk C cL cR rs hs A N fM rets add = true) (ht : ∀ x ∈ rs, TableOk x.2.2.table)
-    (hdet : Core.Det (stepOf cR) (inDom C.domR))
+    (hdet : Core.Det (M cR) (inDom C.domR))
     {a : Typed.Val × Typed.TokFp} {s0 : State} (he : Entry C.domL fM.entry s0)
     (hR0 : ¬ C.domR.mem (s0.reg 1)) (hpre : (fM.sig.spec T).pre a s0) :
-    Core.TotalRefine (stepOf cL) (stepOf cR) (inDom C.domL) (inDom C.domR)
+    Core.TotalRefine (M cL) (M cR) (inDom C.domL) (inDom C.domR)
       (InvT C rets (deadZ A N s0) (JT C cL rs hs A fM T a s0)) s0 s0 := by
   have cf := ctxFacts hok
   have mf := mainFacts hm
@@ -1023,9 +1195,31 @@ theorem wholeRefine {rets : List Word} (hok : ctxOk C rets cL cR = true)
     fM.check_sound cL T mf.chk mf.np hDf fun p hp =>
       let ⟨hal, Dg, ⟨hV, _⟩, hs, hsp⟩ := callsT (T := T) mf p hp
       ⟨hal, Dg, hV, hs, hsp⟩
-  exact (wholeSim hok hm ht he hR0 hpre).totalRefine hdet
+  exact (wholeSim hM hok hm ht he hR0 hpre).totalRefine hdet
     ⟨.inl (.inr pt.1), MAgree.rfl', C.pt_of_ra fun _ => ⟨he.pc ▸ mf.okE, he.pc ▸ mf.raE⟩⟩
-    ((exec_top (hmeets a s0 he hpre)).mono fun _ _ => trivial)
+    (hM.reach_of ((exec_top (hmeets a s0 he hpre)).mono fun _ _ => trivial))
+
+/-- **Whole-program total refinement from certificates** on the hardware step (any kernel
+    answer), for a deterministic candidate (e.g. one without `ecall`). -/
+theorem wholeRefine {rets : List Word} (hok : ctxOk C rets cL cR = true)
+    {add : List Typed.Fn} (hm : mainOk C cL cR rs hs A N fM rets add = true)
+    (ht : ∀ x ∈ rs, TableOk x.2.2.table) (hdet : Core.Det (stepOf cR) (inDom C.domR))
+    {a : Typed.Val × Typed.TokFp} {s0 : State} (he : Entry C.domL fM.entry s0)
+    (hR0 : ¬ C.domR.mem (s0.reg 1)) (hpre : (fM.sig.spec T).pre a s0) :
+    Core.TotalRefine (stepOf cL) (stepOf cR) (inDom C.domL) (inDom C.domR)
+      (InvT C rets (deadZ A N s0) (JT C cL rs hs A fM T a s0)) s0 s0 :=
+  wholeRefineM machOf hok hm ht hdet he hR0 hpre
+
+/-- **Whole-program total refinement in every fixed environment**: both programs answered by the
+    same kernel `E` (system calls in the shared code included); no determinism hypothesis. -/
+theorem wholeRefineE (E : SysEnv) {rets : List Word} (hok : ctxOk C rets cL cR = true)
+    {add : List Typed.Fn} (hm : mainOk C cL cR rs hs A N fM rets add = true)
+    (ht : ∀ x ∈ rs, TableOk x.2.2.table)
+    {a : Typed.Val × Typed.TokFp} {s0 : State} (he : Entry C.domL fM.entry s0)
+    (hR0 : ¬ C.domR.mem (s0.reg 1)) (hpre : (fM.sig.spec T).pre a s0) :
+    Core.TotalRefine (stepE E cL) (stepE E cR) (inDom C.domL) (inDom C.domR)
+      (InvT C rets (deadZ A N s0) (JT C cL rs hs A fM T a s0)) s0 s0 :=
+  wholeRefineM (machE E) hok hm ht (stepE_det E cR _) he hR0 hpre
 
 end Typed
 

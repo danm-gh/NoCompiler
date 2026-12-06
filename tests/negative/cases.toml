@@ -571,3 +571,10 @@ label = "semantic-negative"
 plan = "§4 composition: opaque destinations (Cert.ar)"
 what = "Rel/ReplaceCtx without the opaque-arity fact (default ar = 0) does not claim an opaque operation's destination agrees, so an exit needing it is rejected (RelTests/CtxScale/Arity)"
 lean = "RelTests.CtxScale.Arity"
+
+[[case]]
+id = "lean-replace-sys"
+label = "semantic-negative"
+plan = "§4 composition: a syscall in unchanged code; a call outside the replaced regions"
+what = "an ecall in the shared code (Rel/ReplaceCtxRV64 codeOk, RelTests/ReplaceSysCtx) is rejected when a register is not known to agree there, when ra is known after it, when a stack zone is declared, and when the candidate's region contains an ecall"
+lean = "RelTests.ReplaceSysCtx"

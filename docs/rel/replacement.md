@@ -273,7 +273,8 @@ table of the archived walker are deleted):
   (`step_iff`), so `Ctx.relSimOn` applies to `Step`; `inDom D` is `Ctx.inX (dom D) live`.
 - Table (`CtxCert`): covered pcs, agreeing registers per pc, the known `ra` at region entries
   (the shared `kv`), entries, domains. `ctxOk` = the shared `Ctx.ctxOk` and two RV64 facts of the
-  covered code (`codeOk`: no `ecall`; every `jalr` is a declared `ret`, `jalr x0, 0(ra)`).
+  covered code (`codeOk`: every `ecall` meets the syscall rule below; every `jalr` is a declared
+  `ret`, `jalr x0, 0(ra)`).
 - `J` comes from the original's typed certificate: `Typed.Fn.PtInv` (Rel/TypedInv.lean; derived
   from `Fn.runStep`, no change to Typed/Sound), a pending call of a region, or finished.
   - `mainOk` (Bool) checks `main`'s typed record, its return points (`keepsAt`: `ra` holds the
@@ -307,6 +308,21 @@ table of the archived walker are deleted):
   - The certificate generator (`nocompiler-rel prove`) speaks of one function's range. The test's
     certificate comes from a copy where `h` is a local label inside `f`, which gives the same image
     and the same domain membership.
+- Syscalls in the shared code (`codeOk`, `Ctx.relSimOn`'s `hand`/`hsys`):
+  - `ecall` lowers to the `.sys` handoff, so `Ctx.relSimOn` takes the handoff pcs (`hand`)
+    apart: there the two programs take one kernel step each (`hsys`) instead of a lowered row.
+  - An `ecall` at a covered pc is admitted when every register agrees there, the next pc is a
+    valid point, and no `ra` is known at it. `mainOk` adds: no stack zone if the shared code has an
+    `ecall` (`N = 0`: the states are then equal, so the candidate can take the same kernel step),
+    and no `ecall` in a region's right domain (`noEcallDomB`).
+  - The machine is a parameter (`Mach`: a sub-relation of `stepOf` that is exact off `ecall`,
+    the same at equal `ecall` pcs, and total where `stepOf` is). `wholeRefine` keeps
+    `stepOf` (with its `Det` hypothesis, which fails once the candidate has an `ecall`);
+    `wholeRefineE E` is the statement on the fixed-environment machine `stepE E` (§7), with no
+    `Det` hypothesis.
+  - Test: `RelTests/ReplaceSysCtx` (`examples/rel/replace_sys_{l,r}.s`: `main` calls `f`, then
+    exits with its result). Negatives: a register not agreeing at the `ecall`, a known `ra` after
+    it, a stack zone, an `ecall` in the candidate's region.
 - Unchanged callees (`sameFits`): typed, no calls, the same code on both sides; from equal states
   (every register agreeing, no zone: `eq_of_agree`) one run is the other's (`sameRun`). Test:
   `RelTests/ReplaceCalleeCtx`.
@@ -415,6 +431,18 @@ Non-determinism comes from syscall answers and AArch64's `exclFails`. Per ISA:
     failures need their own component;
   - **environment congruence**: agreeing requests and history give equal answers.
 - Theorems quantify `∀ E` first, with the same `E` on both sides.
+
+RV64 (`Rel/ReplaceCtxRV64`, used by `wholeRefineE`):
+- `SysEnv`: `next : State → State`, the kernel's answer at each state, with `valid`: where some
+  `Sys` step exists, `next` is one.
+- `stepE E c s t := stepOf c s t ∧ (c.instr s.pc = some .ecall → t = E.next s)`: deterministic
+  (`stepE_det`), a sub-relation of `stepOf` (step soundness), and total where `stepOf` is.
+- Environment congruence holds by construction: the answer depends on the state only, and the
+  syscall rule makes the two states equal.
+- Run completeness is partial. `E` is keyed by the whole state, so a run that reaches the same
+  state twice and gets two different kernel answers is not a `stepE E` run. That needs a
+  syscall that leaves no trace event (a failing one) and a program that then comes back to the
+  same state. A history-keyed environment (answers indexed by the trace) closes this gap.
 
 ## 8. Trace refinement (separate milestone)
 
