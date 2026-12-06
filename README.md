@@ -29,6 +29,7 @@ NoCompiler is a typed assembly framework for formally verifying memory safety an
 | Functional equivalence verification | ✅ | ✅ | ✅ (partial: finished runs) |
 | Compilation from C/C++ | ✅ | — | — |
 | Compilation from Rust | ✅ | — | — |
+| Per-feature support, with tests | [matrix](docs/specification/support-matrix.md) | [matrix](docs/specification/support-matrix.md#aarch64) | [matrix](docs/specification/support-matrix.md#thumb-2-armv7e-m-experimental) |
 
 ✅ means both a fast Rust checker (`check`: *checker-accepted*, trusts the Rust implementation) and a Lean proof against the machine model (`prove`: *kernel-checked*, trusts the Lean kernel and the model). Results are about the bytes of the linked ELF image: compilers and assemblers are not trusted, and loading the ELF into memory is a stated assumption except for whole-program replacement, which proves it. Thumb-2 has no source compilation and no FPU ([docs/isa/armv7em.md](docs/isa/armv7em.md)).
 
