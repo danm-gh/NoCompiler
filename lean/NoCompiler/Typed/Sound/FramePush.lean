@@ -102,17 +102,16 @@ theorem Fn.framePush_sound (hst : f.StructSpec) {S : STy} {s : State} {ι : Val}
     by simpa using hI.live, .inr ⟨Fr, hfr, by simp [Fn.framePush], hF0⟩, by simp [Fn.framePush],
     hI.stackW, hI.spAl, hI.stackLe⟩
   · -- registers
-    intro p hp
-    simp only [Fn.framePush, List.mem_cons, List.mem_filter, bne_iff_ne, ne_eq] at hp
+    dsimp only [Fn.framePush]
+    refine Generic.Typed.RegsHold.set hI.regs
+      (fun x hx => by rw [State.setPc_reg, State.reg_setReg_other _ _ _ _ hx]) ?_
     simp only [State.setPc_reg]
-    rcases hp with rfl | ⟨hp, hp2⟩
     · rw [show (2 : Reg) = Reg.sp from rfl, State.reg_setReg_same _ _ _ (by decide)]
       refine hasInt_toNat' ?_
       have := below_sp_toNat (s0.reg Reg.sp) Fr.size 0 (by omega) (by omega)
       simp only [BitVec.ofNat_eq_ofNat, BitVec.add_zero, Nat.add_zero] at this
       simp only [IExpr.eval_add, IExpr.eval_lit, show (2 : Reg) = Reg.sp from rfl, hev, this]
       omega
-    · rw [State.reg_setReg_other _ _ _ _ hp2]; exact hI.regs p hp
   · intro c hc
     rcases hcaps c hc with h | h
     · simpa using hI.valid c h

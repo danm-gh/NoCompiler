@@ -29,29 +29,20 @@ theorem checkHandoff_sound {i : Arm64.Instr} {s : Arm64.State} (hs : s.status = 
     case sys =>
       have hshape : ops = rev.reverse ++ [.sys] := by
         rw [← List.reverse_reverse ops, hr, List.reverse_cons]
-      have hb : flowTransfer.check rev.reverse ⟨s.pc, 0⟩
-          (fun q => (q.pc == s.pc) && (q.scratch == 0)) = true := hc
-      obtain ⟨m, es, q, hrun, hv, hpost, hperm⟩ :=
-        Transfer.check_sound (flowTransfer_sound s hs P) (flowStart s).symm hb
+      rw [hshape] at hl
+      obtain ⟨t, q, hhand, hview, hpost, hallow⟩ :=
+        Transfer.checkTerminalHandoff_sound isaWithSvc flowTransfer (flowTransfer_sound s hs P)
+          hl (flowStart s).symm hc
       obtain ⟨hpc, ht⟩ := Bool.and_eq_true_iff.mp hpost
-      have hm : m = view s := by
-        rw [hv]
+      have hm : view t = view s := by
+        change view t = flowView s q at hview
+        rw [hview]
         cases q
         simp only at hpc ht
         rw [beq_iff_eq.mp hpc, beq_iff_eq.mp ht, flowStart]
-      have hall : MOp.run sem ops (view s) = (.trap (view s), es) := by
-        rw [hshape]
-        refine (MOp.run_append sem (rev.reverse : List Op) [.sys] (view s)).trans ?_
-        rw [hrun, hm]
-        simp only [seqR, MOp.run_cons, MOp.exec1, MOp.step, List.append_nil]
-      have htrap : (isaWithSvc.runAt i ops s).1 = .trap (view s) := congrArg Prod.fst hall
-      refine ⟨?_, fun henv => ?_⟩
-      · simpa [isaWithSvc, unview_view] using isaWithSvc.handoff_of_run_trap hl htrap
-      · apply (isaWithSvc.lower_access_trap P hl htrap).mpr
-        refine ⟨?_, by simpa [isaWithSvc, unview_view] using henv⟩
-        intro e he
-        change e ∈ (MOp.run sem (ops : List Op) (view s)).2 at he
-        rw [hall] at he
-        exact hperm e he
+      have hts : t = s := by
+        rw [← unview_view t, ← unview_view s, hm]
+      subst t
+      exact ⟨hhand, hallow⟩
 
 end NoCompiler.A64.Lower

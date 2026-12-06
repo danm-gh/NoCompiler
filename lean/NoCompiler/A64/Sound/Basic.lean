@@ -461,17 +461,6 @@ theorem Holds.fresh {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val} (h 
   · have : y ≠ x := Nat.ne_of_lt (Nat.lt_of_lt_of_le (hpf y hy) hxf)
     simp only [setVal, this, ↓reduceIte]; exact h.prot y hy
 
-theorem setVal_hasInt (ι : Val) (x : Var) (w : Word) : HasInt (setVal ι x w.toNat) w (.var x) := by
-  simp [HasInt, setVal]
-
-theorem setVal_word_facts (ι : Val) (x : Var) (w : Word) :
-    ∀ p ∈ [Constr.le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ 64))], p.holds (setVal ι x w.toNat) := by
-  have := w.isLt
-  intro p hp
-  simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
-  rcases hp with rfl | rfl <;>
-    simp [Constr.holds, Constr.eval, Constr.lt, setVal, IExpr.eval, IExpr.var, IExpr.lit, IExpr.add] <;> omega
-
 /-! ### Register writes -/
 
 theorem Holds.setReg {f : Fn} {E : Env} {S : Ty} {s s' : Arm64.State} {ι : Val}
@@ -751,13 +740,6 @@ theorem markV_ne {S : Ty} {j : BitVec 5} {i : Nat} (h1 : 8 ≤ i) (h2 : i < 16)
   unfold Ty.markV at hi
   rw [if_pos (by omega)] at hi
   exact hi (by simp [hj])
-
-theorem markV_vdirty {S : Ty} {j : BitVec 5} {i : Nat} (hi : i ∉ (S.markV j).vdirty) :
-    i ∉ S.vdirty := by
-  unfold Ty.markV at hi
-  split at hi
-  · exact fun hm => hi (List.mem_cons_of_mem _ hm)
-  · exact hi
 
 /-- A memory change that keeps the bytes of the own capabilities keeps `OwnOk`: their byte
     ranges have no fields, and a token's invariant reads only its footprint. -/
