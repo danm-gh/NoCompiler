@@ -817,4 +817,14 @@ theorem prefixM {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} {Z : Word → Prop}
 
 end
 
+/-! ### Descriptive names -/
+
+/-- **Whole-program refinement (L4, RV64 mixed machine)** = `refineMR`: every run of the
+    original program from `s0` is matched by the candidate's from `r0`. The generated ELF
+    theorems (`l4`, `l4_contracts`) are its instances at the Linux handoff. -/
+theorem wholeProgramRefinement : type_of% @refineMR := @refineMR
+
+/-- `wholeProgramRefinement` for a candidate that reads no memory = `refineM`. -/
+theorem wholeProgramRefinement_noFp : type_of% @refineM := @refineM
+
 end NoCompiler.Rel.ReplaceMixed
