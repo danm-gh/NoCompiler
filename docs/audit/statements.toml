@@ -1,0 +1,182 @@
+# Statement audit: every hypothesis of every public end-to-end theorem (docs/audit/statements.md).
+# Checked in CI by `cargo run --release -p nocompiler-audit -- statements`.
+#
+# Categories: input-contract, environment, l2-relocation, certificate-check (allowed);
+# forbidden-checker-internal, forbidden-restated-conclusion (never allowed).
+# `type` is Lean's pretty-printed type with full names; whitespace is not significant.
+
+[policy]
+# A hypothesis headed by one of these is a property a checker establishes: never allowed.
+checker_internal_heads = [
+  "NoCompiler.Exec",
+  "NoCompiler.A64.Exec",
+  "NoCompiler.Typed.ExecP",
+  "NoCompiler.Core.Exec",
+  "NoCompiler.Core.ExecP",
+  "NoCompiler.Core.Reach",
+  "NoCompiler.Core.ReachP",
+  "NoCompiler.Core.PartialEquiv",
+  "NoCompiler.Rel.PartialEquiv",
+  "NoCompiler.A64.Rel.PartialEquiv",
+  "NoCompiler.Armv7em.Rel.PartialEquiv",
+]
+
+# ---------------------------------------------------------------------------------------------
+# L1, emitted by `nocompiler verify` (crates/nocompiler-rel/src/prove.rs, `o.replacement`).
+
+[[theorem]]
+name = "RelTests.VerifyReplacement.verified_replacement"
+module = "RelTests.VerifyReplacement"
+about = "L1 RV64 replacement: `nocompiler verify ORIG NEW` (RelCheck.verified_replacement); instance on examples/rel/sum.s vs sum_endptr.s. The candidate is safe under the original's permissions, both runs finish, both meet the original's contract, the observations agree"
+template = "crates/nocompiler-rel/src/prove.rs"
+
+[[theorem.hypothesis]]
+name = "heL"
+category = "input-contract"
+source = "caller: the run starts at the original's entry (pc = eL, live, return address outside DL and 4-aligned, sp 16-aligned); the candidate's entry is derived (replacementEntry, replacement_domain)"
+type = "NoCompiler.Entry RelTests.VerifyReplacement.DL RelTests.VerifyReplacement.eL s"
+
+[[theorem.hypothesis]]
+name = "hpL"
+category = "input-contract"
+source = "caller: the original's typed signature precondition (fnL.sig, checked-in contract of the original); the candidate's is derived (sigWeaker_sound replacement_pre)"
+type = "RelTests.VerifyReplacement.fnL.sig.Pre T a.fst a.snd s"
+
+# ---------------------------------------------------------------------------------------------
+# L1, emitted by `nocompiler-rel prove` / `nocompiler equiv prove` (prove.rs, typed mode).
+
+[[theorem]]
+name = "RelTests.SumTotal.total_equiv"
+module = "RelTests.SumTotal"
+about = "L1 RV64 total equivalence of two typed functions (`total_equiv`); instance on examples/rel/sum.s vs sum_endptr.s"
+template = "crates/nocompiler-rel/src/prove.rs"
+
+[[theorem.hypothesis]]
+name = "heL"
+category = "input-contract"
+source = "caller: the left run starts at the left entry (NoCompiler.Entry)"
+type = "NoCompiler.Entry RelTests.SumTotal.DL RelTests.SumTotal.eL s"
+
+[[theorem.hypothesis]]
+name = "hpL"
+category = "input-contract"
+source = "caller: the left typed signature precondition, for arguments a"
+type = "RelTests.SumTotal.fnL.sig.Pre T a.fst a.snd s"
+
+[[theorem.hypothesis]]
+name = "heR"
+category = "input-contract"
+source = "caller: the same state entered at the right entry (return address outside DR)"
+type = "NoCompiler.Entry RelTests.SumTotal.DR RelTests.SumTotal.eR (s.setPc RelTests.SumTotal.eR)"
+
+[[theorem.hypothesis]]
+name = "hpR"
+category = "input-contract"
+source = "caller: the right typed signature precondition, for arguments b (total_equiv_left drops it when sigWeaker holds)"
+type = "RelTests.SumTotal.fnR.sig.Pre T b.fst b.snd (s.setPc RelTests.SumTotal.eR)"
+
+[[theorem]]
+name = "RelTests.SumTotal.total_equiv_left"
+module = "RelTests.SumTotal"
+about = "L1 RV64 total equivalence on every input of the left function (`total_equiv_left`, right precondition weaker); instance on examples/rel/sum.s vs sum_endptr.s"
+template = "crates/nocompiler-rel/src/prove.rs"
+
+[[theorem.hypothesis]]
+name = "heL"
+category = "input-contract"
+source = "caller: the left run starts at the left entry (NoCompiler.Entry)"
+type = "NoCompiler.Entry RelTests.SumTotal.DL RelTests.SumTotal.eL s"
+
+[[theorem.hypothesis]]
+name = "hpL"
+category = "input-contract"
+source = "caller: the left typed signature precondition; the right one follows (weaker_ok)"
+type = "RelTests.SumTotal.fnL.sig.Pre T a.fst a.snd s"
+
+[[theorem.hypothesis]]
+name = "heR"
+category = "input-contract"
+source = "caller: the same state entered at the right entry (return address outside DR); derived in verified_replacement from DR ⊆ DL"
+type = "NoCompiler.Entry RelTests.SumTotal.DR RelTests.SumTotal.eR (s.setPc RelTests.SumTotal.eR)"
+
+[[theorem]]
+name = "RelTests.EntryZone.total_equiv_left_zone"
+module = "RelTests.EntryZone"
+about = "L1 RV64 total equivalence from a right entry memory that may differ in cert.entryZone bytes below sp (`nocompiler-rel prove --entry-zone`); instance on examples/rel/zone_l.s vs zone_r.s"
+template = "crates/nocompiler-rel/src/prove.rs"
+
+[[theorem.hypothesis]]
+name = "heL"
+category = "input-contract"
+source = "caller: the left run starts at the left entry (NoCompiler.Entry)"
+type = "NoCompiler.Entry RelTests.EntryZone.DL RelTests.EntryZone.eL s"
+
+[[theorem.hypothesis]]
+name = "hpL"
+category = "input-contract"
+source = "caller: the left typed signature precondition; the right one follows (weaker_ok)"
+type = "RelTests.EntryZone.fnL.sig.Pre T a.fst a.snd s"
+
+[[theorem.hypothesis]]
+name = "heR"
+category = "input-contract"
+source = "caller: the right run starts at the right entry from state t"
+type = "NoCompiler.Entry RelTests.EntryZone.DR RelTests.EntryZone.eR t"
+
+[[theorem.hypothesis]]
+name = "zt"
+category = "environment"
+source = "coupled inputs: t is s at the right entry except for the entryZone bytes below sp (NoCompiler.Rel.ZoneEntry); the zone size comes from the certificate"
+type = "NoCompiler.Rel.ZoneEntry RelTests.EntryZone.cert.entryZone RelTests.EntryZone.eR s t"
+
+# ---------------------------------------------------------------------------------------------
+# Deployment (L4 building blocks): an ELF loaded by the Linux model is ready for the
+# machine adequacy theorems.
+
+[[theorem]]
+name = "NoCompiler.Deployment.LinuxRV64.ready"
+module = "NoCompiler.Deployment.LinuxRV64"
+about = "RV64 Linux deployment: the parsed ELF's code image is loaded and executable, writable pages are not executable, the grant fits the mapped pages"
+
+[[theorem.hypothesis]]
+name = "parsed"
+category = "input-contract"
+source = "the ELF bytes: elf is what parseElfWith returns on elf.bytes (decided on the bytes, e.g. `by rfl`); handed on to the caller unchanged"
+type = "elf.ParsedFor NoCompiler.Deployment.LinuxRV64.pageRules NoCompiler.Deployment.LinuxRV64.machine"
+passthrough = true
+
+[[theorem.hypothesis]]
+name = "ok"
+category = "certificate-check"
+source = "code-image binding: Deployment.codeCheck of the checked code against the ELF's executable bytes, by decide"
+type = "NoCompiler.Deployment.codeCheck elf c = Bool.true"
+
+[[theorem.hypothesis]]
+name = "fits"
+category = "input-contract"
+source = "caller's permission grant fits the pages Linux maps for every legal input (Linux.stackGrantFits / argcGrantFits for stack grants)"
+type = "∀ (a : NoCompiler.Deployment.Linux.Input) (w : NoCompiler.Deployment.LinuxRV64.Choice), NoCompiler.Deployment.Linux.Legal policy elf a w.toLayout → NoCompiler.Deployment.Linux.GrantFits elf w.toLayout (grant a (NoCompiler.Deployment.LinuxRV64.initial elf a w))"
+
+[[theorem]]
+name = "NoCompiler.Deployment.LinuxA64.ready"
+module = "NoCompiler.Deployment.LinuxA64"
+about = "AArch64 Linux deployment: the parsed ELF's code image is loaded, the grant fits the mapped pages, nothing granted writable is executable"
+
+[[theorem.hypothesis]]
+name = "parsed"
+category = "input-contract"
+source = "the ELF bytes: elf is what parseElfWith returns on elf.bytes (decided on the bytes, e.g. `by rfl`); handed on to the caller unchanged"
+type = "elf.ParsedFor NoCompiler.Deployment.LinuxA64.pageRules NoCompiler.Deployment.LinuxA64.machine"
+passthrough = true
+
+[[theorem.hypothesis]]
+name = "ok"
+category = "certificate-check"
+source = "code-image binding: Deployment.codeCheck of the checked code against the ELF's executable bytes, by decide"
+type = "NoCompiler.Deployment.codeCheck elf c = Bool.true"
+
+[[theorem.hypothesis]]
+name = "fits"
+category = "input-contract"
+source = "caller's permission grant fits the pages Linux maps for every legal input (Linux.stackGrantFits / argcGrantFits for stack grants)"
+type = "∀ (a : NoCompiler.Deployment.Linux.Input) (w : NoCompiler.Deployment.LinuxA64.Choice), NoCompiler.Deployment.Linux.Legal policy elf a w.toLayout → NoCompiler.Deployment.Linux.GrantFits elf w.toLayout (grant a (NoCompiler.Deployment.LinuxA64.initial elf a w))"

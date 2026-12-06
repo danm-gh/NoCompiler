@@ -76,6 +76,13 @@ jobs:
         with:
           path: ~/.elan
           key: elan-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain') }}
+      # Every hypothesis of a public end-to-end theorem is listed, with its category, in
+      # docs/audit/statements.toml; fails when a statement and the file disagree or a
+      # hypothesis is in a forbidden category (docs/audit/statements.md).
+      - name: Statement audit
+        run: |
+          cargo test --locked --release -p nocompiler-audit
+          cargo run --locked --release -p nocompiler-audit -- statements
       - name: RV64 and AArch64 safety proof oracles
         run: |
           cargo test --locked --release -p nocompiler-typed --lib partial_leaf_audit
