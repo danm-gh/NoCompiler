@@ -407,26 +407,11 @@ structure PointFrame.Ready (a : PointFrame) (T : TokEnv) (table : List (Fn × Do
   pre : Sig.Pre a.fn.sig T a.parameters a.loans a.entryState
   mapped : Mapped ((Sig.spec a.fn.sig T).perm (a.parameters, a.loans) a.entryState) a.entryState.mem
 
-/-- The top continuation consumes the active activation's exit evidence.
-    Lower continuations retain their own activation evidence. -/
-inductive PointStack (T : TokEnv) (table : List (Fn × Dom)) (component : Dom) :
-    PointFrame → List PointFrame → Prop where
-  | root {a} (exit : ∀ t, a.Returned T a.domain t → ¬ InD component t) :
-      PointStack T table component a []
-  | pending {a caller rest} (ready : caller.Ready T table)
-      (resume : ∀ t, a.Returned T a.domain t → t.status = .Running → caller.atPoint T t)
-      (below : PointStack T table component caller rest) :
-      PointStack T table component a (caller :: rest)
-
-theorem PointStack.replace {T : TokEnv} {table : List (Fn × Dom)} {D : Dom}
-    {a b : PointFrame} {stack : List PointFrame}
-    (pending : PointStack T table D a stack)
-    (exit : ∀ t, b.Returned T b.domain t → a.Returned T a.domain t) :
-    PointStack T table D b stack := by
-  cases pending with
-  | root finish => exact .root fun t actual => finish t (exit t actual)
-  | pending ready resume below =>
-    exact .pending ready (fun t actual => resume t (exit t actual)) below
+/-- The shared return stack specialized to AArch64 activation evidence. -/
+abbrev PointStack (T : TokEnv) (table : List (Fn × Dom)) (component : Dom) :=
+  Generic.ReturnStack (fun a : PointFrame => a.Ready T table)
+    (fun a => a.Returned T a.domain) (fun a => a.atPoint T)
+    (fun s => s.status = .Running) (InD component)
 
 /-- Derive stack preservation from the linked checker evidence for an actual step. -/
 theorem checkedStackStep {T : TokEnv} {table : List (Fn × Dom)} {D : Dom} {c : Code}

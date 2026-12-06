@@ -277,3 +277,78 @@ those links to push and pop and composes the exit evidence on tail
 replacement. `points_of_closed_program` combines these proofs with
 code-extent coverage and disjointness to discharge Gen's point premise.
 The linked view currently omits entry-register bindings at all points.
+
+### RV64 linked points
+
+The RV64 point runner exposes a concrete instruction or SVC step and a
+call's entry and resumption evidence. The closed program checker keeps
+the selected domain with the callee's body and signature in
+`Typed.Prog.frameTable`. Each active frame also tracks memory outside its
+permission from entry to the current state. On return, the proof uses
+loan containment and the actual call instruction's memory frame to
+recover the caller's memory frame. A tail-call resumption can establish
+another return at the same machine state. The stack proof consumes those
+continuations before choosing an active point, without inserting extra
+machine steps. SVC preservation quantifies over the actual environment
+result.
+
+`Typed.reach_closed_points` applies the shared `Generic.reach_inv` to
+machine prefixes. `Rel.points_of_closed_program` checks the supplied PC
+owner against the active frame and provides Gen's `PointsHold`. The
+linked view drops entry bindings and retains register facts and
+capability facts. Ordinary RV64 and Thumb point lookups use the common
+`TyView.atPc` and `TyView.atIndex` helpers with their respective
+fixed-width and mixed-width index rules.
+
+## 残り
+
+The inventory below is measured at `071b6383` using physical lines
+(`wc -l`, including comments and blanks). A count labels the containing
+files or file group. It includes the machine-specific obligations that share
+those files with reusable code, so it is an inspection budget rather than a
+count of removable lines. `Lower`, machine semantics, and ABI-only modules
+are outside the inventory except where a file also hosts a typed transfer.
+
+| Order | Remaining layer | RV64 | AArch64 | Thumb-2 |
+|---|---|---|---|---|
+| 1 | Program linking, point dispatch, and checked continuations | `Typed/Prog` (54), `Sound/{LinkedPoint,PointStep,Runner,Main,Prog,Rank,Edge}` (1,373). Prefix induction and return stack are shared; program table construction and checked edge evidence are local. | `Sound/{Main,Point,Prog,Rules,Succs}` (1,588). Prefix induction and return stack are shared; library construction, entry/edge proofs and instruction-rule dispatch are local. | Program checking in `Check` (936) and `Sound/Main` (730). H owns the prefix proof. Compare the checked table fold and domain evidence with RV64/AArch64 once the call-frame branch is available. |
+| 2 | Point record, bindings, facts, slots, and capability policy | `CheckBase` (995) and `Check` (792) plus the remaining `Sound` files. The scalar record, binding operations, and slot storage are shared. Depth-relative slot invalidation, ownership and the single-entailment access certificate are local. | `Check` (1,555), `Sound/{Basic,Entry,Ret,Stack}` (1,728). Scalar point storage, slots and byte checks share definitions. Stack writeback, register preservation and vector extensions are local. | `Check` (936), `Sound/Core` (1,166). Shared records, slots and byte checks already apply. IT/flag validity, low-register policy, stack-slot geometry and their proofs remain local. |
+| 3 | Abstract transfer and its soundness | `CtlFlow` (262), `Link` (103), and their proofs (899) use `Generic.Transfer` to interpret lowered operations and establish checked execution. `Sound/Arith*` and `Sound/Word*` (2,656) still implement local symbolic arithmetic facts, modular bounds, and consequent proofs. Other memory, frame and ecall procedures sit in `Check` and their matching soundness files. | `Lower/Flow` (132) instantiates the common driver. `Sound/{Cond,Load,Mem,Pair,PairMem,Sel,Simd,SimdMem,SimdStep,Step,Store,Svc,Val,Values}` (5,735) retains symbolic value, memory, condition, and permission obligations. | `Check` (936), `BranchTransfer` (323), `Sound/{Step,Transfer}` (2,308). The shared driver checks lowered operations. Transfer-domain operations, IT-conditioned branch facts and concrete register/slot preservation still live here. |
+| 4 | Calls, signature pre/post evidence, and loan restoration | `Sound/Call*` (1,654). Execution composition uses `Core.CallProof`. Callee substitution, token footprints, preservation and resumption proofs remain in the typed call files. | `Sound/Call*` (1,828). Execution composition uses the same shared boundary; scalar/owned-capability call cases still perform local checks and reconstruct the resumed point. | `CallProof` (159) contains the boundary adapter and ABI facts; `Sound/Step` (1,321) contains checked substitution, loan inclusion and caller resumption. H owns `Sound`. |
+| 5 | Relational typed view and inference | `Rel/Point` (535). Shared typed views and point lookup are in use; capability interpretation and Gen projection are local. | `Rel/SigPre` (731). Signature facts, active-frame projection, and checker integration remain. Cut-candidate search and pruning use the shared inference driver. | `Rel/Main` (506). Shared view and mixed-width point lookup are in use; the non-PC register proof and Gen integration remain. |
+
+The whole proof directories contain 11,743 RV64, 10,879 AArch64, and
+4,204 Thumb-2 lines. The RV64 directory also contains ISA-neutral solver
+and certificate infrastructure under the legacy `Typed` namespace. In
+particular the 2,720 lines in `Typed/{Bytes,BytesMul,Lin,Presburger,Search,
+ArithDefs,ArithExt,Lang,Sem,SemPartial,SigCompare,Track,TrackFill,TrackTwo,Ecall}`
+are mixed support, not a second implementation of `Generic.Transfer`.
+Reuse semantic lemmas when their premises coincide. Preserve ordered
+queries, modular widths, capability identity and the certificate layout
+when consolidating checkers. An apparent duplicate that differs in any
+of those properties needs a parameterized interface and a checker
+comparison before replacement.
+
+### Cleanup checkpoint
+
+1. RV64 and AArch64 share the callee-first checker traversal, the linked
+   frame-table fold, the library projection and lookup proof, and the
+   proof that a resolved callee domain lies inside its caller. The
+   target still supplies the code extent and its callee checks.
+2. AArch64 register writes and fact extension use the shared binding
+   and fact-preservation proofs. The local lookup and variable-bound
+   copies were removed. Subtyping still uses each ISA's slot and
+   capability invariants.
+3. AArch64 uses the shared known-or-affine operand evaluation proof.
+   The fallback literal policy remains an input so a signed offset
+   need not be treated as an unsigned value. RV64 retains the
+   instruction-family proofs that justify the transfer-domain
+   operations passed to the common driver.
+4. Thumb-2 now retains the checked call's selected domain, callee
+   entry environment and continuation. Its linked theorem applies
+   `Generic.reach_frames` and maintains point types through both
+   direct and register calls. The linked fixtures cover Cortex-M4
+   and Cortex-M7 call/resume boundaries.
+5. The three targets use the shared linked view projection, which
+   drops entry-register bindings and keeps facts witnessed by the
+   active point's local valuation.

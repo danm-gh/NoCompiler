@@ -51,6 +51,7 @@ structure Phdr where
   flags : Nat
   offset : Nat
   vaddr : Nat
+  paddr : Nat
   filesz : Nat
   memsz : Nat
   deriving DecidableEq, Repr
@@ -119,8 +120,8 @@ def Class.phentsize : Class → Nat
 def decodePhdr (bytes : ByteArray) (cls : Class) (at_ : Nat) : Phdr :=
   let f := fun o n => le bytes (at_ + o) n
   match cls with
-  | .elf64 => ⟨f 0 4, f 4 4, f 8 8, f 16 8, f 32 8, f 40 8⟩
-  | .elf32 => ⟨f 0 4, f 24 4, f 4 4, f 8 4, f 16 4, f 20 4⟩
+  | .elf64 => ⟨f 0 4, f 4 4, f 8 8, f 16 8, f 24 8, f 32 8, f 40 8⟩
+  | .elf32 => ⟨f 0 4, f 24 4, f 4 4, f 8 4, f 12 4, f 16 4, f 20 4⟩
 
 def headerClass (bytes : ByteArray) : Class := if le bytes 4 1 == 1 then .elf32 else .elf64
 

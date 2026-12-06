@@ -135,7 +135,7 @@ cut-facts premise from both sides' `PointsHold`), `Gen.checkWithU` and its sound
 * RV64's runtime path (`Rel.check`/`checkV` with `Cut.uniFacts`, `Cert.uniOkWith`) is unchanged;
   its entailment `styEntails` is now the shared query on `styView`, the same query as before.
 * Thumb-2: `checkU`/`checkUV` and their soundness under `PreU` (the certificate's entry facts and
-  `Gen.UniFromG`) are in `Armv7em/Rel/TypedView.lean`. Discharging `UniFromG` needs the per-pc
+  `Gen.UniFromG`) are in `Armv7em/Rel/Main.lean`. Discharging `UniFromG` needs the per-pc
   invariant at reachable states, which `point_sound` (stated with `Core.Reach`) does not expose;
   for leaf functions it is a one-step lemma from the same case split (open; coord.md).
 * The adapters are meant to disappear when the typed checkers share one point type and point

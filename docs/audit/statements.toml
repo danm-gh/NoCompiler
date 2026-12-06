@@ -375,6 +375,52 @@ category = "environment"
 source = "the deployment: the same auxiliary vector"
 type = "cL.auxiliary = cR.auxiliary"
 
+[[theorem]]
+name = "RelTests.L4MainA64.l4"
+module = "RelTests.L4MainA64"
+about = "Static AArch64 L4 typed refinement with code binding, candidate safety and termination from two Linux initial states"
+
+[[theorem.hypothesis]]
+name = "coupled"
+category = "environment"
+source = "the paired execve inputs, layout and initial machine choices are coupled"
+type = "NoCompiler.Deployment.Linux.CoupledA64 inL inR l r"
+
+[[theorem.hypothesis]]
+name = "aux"
+category = "environment"
+source = "the chosen auxiliary vectors coincide"
+type = "l.auxiliary = r.auxiliary"
+
+[[theorem.hypothesis]]
+name = "legalL"
+category = "environment"
+source = "the original ELF and handoff fit the Linux target policy"
+type = "(NoCompiler.Deployment.LinuxA64.target policy (RelTests.L4MainA64.image Bool.false)).legal inL l"
+
+[[theorem.hypothesis]]
+name = "legalR"
+category = "environment"
+source = "the candidate ELF and handoff fit the Linux target policy"
+type = "(NoCompiler.Deployment.LinuxA64.target policy (RelTests.L4MainA64.image Bool.true)).legal inR r"
+
+[[theorem]]
+name = "RelTests.L4MainA64.candidateHw"
+module = "RelTests.L4MainA64"
+about = "AArch64 L4 candidate memory safety and termination on hardware steps under the explicit SVC contract"
+
+[[theorem.hypothesis]]
+name = "legal"
+category = "environment"
+source = "the candidate ELF and handoff fit the Linux target policy"
+type = "(NoCompiler.Deployment.LinuxA64.target policy (RelTests.L4MainA64.image Bool.true)).legal input choice"
+
+[[theorem.hypothesis]]
+name = "handler"
+category = "environment"
+source = "the native SVC handler implements the modeled supervisor-call contract"
+type = "NoCompiler.A64.Adequacy.HandlerOk svc"
+
 # ---------------------------------------------------------------------------------------------
 # L4, first example (RelTests/L4Main.lean): A's replace_main (L3) on ELF files, with the L2 binding,
 # the in-place check and the coupled handoffs. The right process still starts from the left's state
@@ -490,3 +536,37 @@ name = "hsysmiss"
 category = "input-contract"
 source = "H-sysmiss: no system call of the original reads requant's code (user decision 2026-12-06, replacement.md §16)"
 type = "NoCompiler.Rel.ReplaceMixed.SysMissHyp E RelTests.PersonL4.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM RelTests.PersonL4.elfL inL chL fp) NoCompiler.Rel.ReplaceMixed.linuxFoot RelTests.PersonL4.Z"
+
+[[theorem]]
+name = "NoCompiler.Deployment.ThumbBootPrefix.Fixture.replacement_observations"
+module = "RelTests.ThumbBootPrefix"
+about = "Cold-reset firmware replacement: linked ELF32 images with the same Flash/SRAM board profile and seed observe the same return PC, r0 and initialized data"
+
+[[theorem.hypothesis]]
+name = "runL"
+category = "input-contract"
+source = "the original hardware execution from the modeled reset state; its existence is proved by complete_hardware"
+type = "NoCompiler.Armv7em.HwRun NoCompiler.Armv7em.Profile.base NoCompiler.Deployment.ThumbBootPrefix.Fixture.completeBody (NoCompiler.Deployment.ThumbBootPrefix.Fixture.completeBoot Bool.false) left"
+
+[[theorem.hypothesis]]
+name = "runR"
+category = "input-contract"
+source = "the candidate hardware execution from the modeled reset state; its existence is proved by complete_hardware"
+type = "NoCompiler.Armv7em.HwRun NoCompiler.Armv7em.Profile.base NoCompiler.Deployment.ThumbBootPrefix.Fixture.completeBody (NoCompiler.Deployment.ThumbBootPrefix.Fixture.completeBoot Bool.true) right"
+
+[[theorem.hypothesis]]
+name = "exitL"
+category = "input-contract"
+source = "the original outcome is outside the checked domain"
+type = "¬NoCompiler.Armv7em.InD NoCompiler.Deployment.ThumbBootPrefix.Fixture.completeBody left"
+
+[[theorem.hypothesis]]
+name = "exitR"
+category = "input-contract"
+source = "the candidate outcome is outside the checked domain"
+type = "¬NoCompiler.Armv7em.InD NoCompiler.Deployment.ThumbBootPrefix.Fixture.completeBody right"
+
+[[theorem]]
+name = "RelTests.ThumbTypedReplacement.typed_l4"
+module = "RelTests.ThumbTypedReplacement"
+about = "Typed Thumb firmware replacement from cold reset for the linked pair and fixed power-on seed. The kernel checks ELF binding, boot replay, closed-program typing and the related-entry certificate. The statement exhibits a finished candidate run and matches every finished candidate body run with a finished original run."
