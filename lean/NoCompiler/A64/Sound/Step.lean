@@ -326,13 +326,4 @@ theorem addSub32_lands {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
   exact lands_next hpc (addSubState32_pc _ _ _ _ _)
     (addSubState32_sound h' (ha _ h') (hb _ h') (by simp [setVal]) hw') (setVal_low ι _)
 
-theorem b_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k j : Nat}
-    (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {off : Word} (hj : f.target k off = some j) :
-    InstrOk P (.b off) s ∧ (exec (.b off) s).status = .Running ∧
-      Lands f E (exec (.b off) s) ι [(j, S)] := by
-  obtain ⟨htj, -⟩ := target_sound hj
-  rw [exec_b]
-  exact ⟨trivial, by simp [State.setPC, h.run], _, List.mem_singleton_self _,
-    by simp [State.setPC, hpc, htj], ι, h.setPC _, fun _ _ => rfl⟩
-
 end NoCompiler.A64

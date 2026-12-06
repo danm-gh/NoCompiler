@@ -685,12 +685,6 @@ theorem valInfo_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {
 
 /-! ### Test bit and branch -/
 
-theorem exec_tbz (w : RegWidth) (nz : Bool) (rt : Arm64.Reg) (bit : Nat) (off : BitVec 64)
-    (s : Arm64.State) :
-    exec (.tbz w nz rt bit off) s =
-      if ((s.readReg64 rt).getLsbD bit == nz) then s.setPC (s.pc + off) else s.advancePC := by
-  simp [A64.exec, execInstWithSvc]
-
 theorem bit_zero_iff (X : Word) (bit : Nat) :
     X.getLsbD bit = false ↔ X.toNat % 2 ^ (bit + 1) < 2 ^ bit := by
   rw [← BitVec.testBit_toNat, Nat.testBit_eq_decide_div_mod_eq, Nat.mod_pow_succ]
@@ -768,14 +762,5 @@ theorem tbz_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
     · simp only [hbt, beq_self_eq_true, ↓reduceIte]
       exact ⟨_, List.mem_cons_self .., by simp [State.setPC, hpc, htj], _,
         (land _ .tt hzn).setPC _, hlow⟩
-
-/-! ### `nop` -/
-
-theorem nop_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
-    (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) :
-    InstrOk P .nop s ∧ (exec .nop s).status = .Running ∧ Lands f E (exec .nop s) ι [(k + 1, S)] := by
-  have he : exec .nop s = s.advancePC := by simp [A64.exec, execInstWithSvc]
-  rw [he]
-  exact ⟨trivial, h.run, lands_next hpc rfl h.advancePC (fun _ _ => rfl)⟩
 
 end NoCompiler.A64
