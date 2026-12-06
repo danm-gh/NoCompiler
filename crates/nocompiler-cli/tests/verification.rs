@@ -195,6 +195,43 @@ fn regrouped_commands_and_their_aliases() {
     assert_eq!(result["status"], "invalid-input");
 }
 
+/// `proof check` reports `proved` only for a theorem Lean accepts with the standard axioms.
+#[test]
+fn proof_check_audits_axioms() {
+    let dir = Temp::new("proof-check");
+    let file = dir.path("P.lean");
+    std::fs::write(
+        &file,
+        "theorem good : 1 + 1 = 2 := rfl\n\
+         theorem holey : 1 = 1 := by sorry\n\
+         axiom cheat : False\n\
+         theorem bogus : 1 = 2 := cheat.elim\n\
+         def notThm : Nat := 0\n",
+    )
+    .unwrap();
+    let check =
+        |theorem: &str, code| report(&nc(&["proof", "check", &file, "--theorem", theorem], code));
+    let good = check("good", 0);
+    assert_eq!(good["status"], "proved");
+    assert_eq!(good["proof"]["axioms"], serde_json::json!([]));
+    for theorem in ["holey", "bogus", "notThm", "missing"] {
+        let r = check(theorem, 1);
+        assert_eq!(r["status"], "not-established", "{theorem}: {r}");
+    }
+    assert_eq!(check("holey", 1)["reason"], "audit-failed");
+    let inspected = report(&nc(&["proof", "inspect", &file, "--theorem", "bogus"], 0));
+    assert_eq!(inspected["standard_axioms_only"], false);
+    assert_eq!(
+        inspected["nonstandard_axioms"],
+        serde_json::json!(["cheat"])
+    );
+    // A file that could stop before the report is refused.
+    let exit = dir.path("E.lean");
+    std::fs::write(&exit, "theorem good : True := trivial\n#exit\n").unwrap();
+    let r = report(&nc(&["proof", "check", &exit, "--theorem", "good"], 1));
+    assert_eq!(r["reason"], "invalid-input");
+}
+
 /// A vacuous precondition is accepted, and said to be vacuous.
 #[test]
 fn safe_check_warns_about_an_unsatisfiable_precondition() {
