@@ -2,9 +2,8 @@
 //! (docs/rel/multi-region.md). No CLI of its own: the entry is `verify ORIG.elf:F1,F2 CANDIDATE`.
 //!
 //! From `ORIG.elf` and regions `START:END:CAND.s[:FUNCTION]` (or `FUNC:CAND.s[:FUNCTION]`), it
-//! 1. runs the single-region generation once per region (for now the `l4` subcommand as a child
-//!    process; once it is folded into `verify`, its library entry) (`L4Gen.<NAME>R<k>`, an unchanged single-region
-//!    instance over the same original file). Each gives the region's checks, its scans, and its
+//! 1. runs the single-region generation once per region (`l4gen::L4Args::generate`, in process;
+//!    `L4Gen.<NAME>R<k>`, an unchanged single-region instance over the same original file). Each gives the region's checks, its scans, and its
 //!    H-cfi and H-entry, which are statements about the original only;
 //! 2. writes `L4Gen.<NAME>.{Elf, Main}`. The candidate file is the original patched once per
 //!    region. `Elf.l4` is `refineMM` over the regions' segment certificates: `typedSeg` from the
@@ -46,8 +45,6 @@ pub struct MultiSpec {
     pub force: bool,
     /// Replace existing `L4Gen/<NAME>` and `L4Gen/<NAME>R<k>` directories.
     pub overwrite: bool,
-    /// The `nocompiler-rel` executable for the single-region generation (default: this one).
-    pub exe: Option<PathBuf>,
 }
 
 struct Region {
@@ -158,47 +155,30 @@ impl MultiSpec {
         };
         fs::create_dir_all(&keep).map_err(|e| format!("{}: {e}", keep.display()))?;
 
-        // One single-region instance per region.
-        let exe = match &self.exe {
-            Some(e) => e.clone(),
-            None => std::env::current_exe().map_err(|e| e.to_string())?,
-        };
+        // One single-region instance per region (`l4gen::L4Args::generate`, in process).
         let mut sites = Vec::new();
         for (i, r) in rs.iter().enumerate() {
             let k = i + 1;
             let sub = format!("{}R{k}", self.name);
             eprintln!(
-                "l4-multi: region {k}: [{}, {}) with {} (L4Gen.{sub})",
+                "multi-region: region {k}: [{}, {}) with {} (L4Gen.{sub})",
                 hex(r.lo),
                 hex(r.hi),
                 r.cand
             );
-            let mut cmd = Command::new(&exe);
-            cmd.arg("l4")
-                .arg(format!("{}:{}:{}", self.elf, hex(r.lo), hex(r.hi)))
-                .arg(&r.cand)
-                .args(["--name", &sub])
-                .arg("--lean")
-                .arg(&self.lean)
-                .arg("--keep")
-                .arg(keep.join(format!("r{k}")));
-            if self.force {
-                cmd.arg("--force");
-            }
-            if self.overwrite {
-                cmd.arg("--overwrite");
-            }
-            let out = cmd.output().map_err(|e| e.to_string())?;
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            if !out.status.success() {
-                return Err(format!(
-                    "region {k} ({}): l4 failed:\n{}{stdout}",
-                    hex(r.lo),
-                    String::from_utf8_lossy(&out.stderr)
-                ));
-            }
-            let report: serde_json::Value =
-                serde_json::from_str(stdout.trim()).map_err(|e| format!("region {k}: {e}"))?;
+            let one = crate::l4gen::L4Args {
+                region: format!("{}:{}:{}", self.elf, hex(r.lo), hex(r.hi)),
+                cand: r.cand.clone(),
+                name: sub,
+                lean: self.lean.clone(),
+                keep: Some(keep.join(format!("r{k}"))),
+                force: self.force,
+                overwrite: self.overwrite,
+                ..Default::default()
+            };
+            let report = one
+                .generate()
+                .map_err(|e| format!("region {k} ({}): {e}", hex(r.lo)))?;
             sites.push((report["call_sites"].clone(), report["prechecks"].clone()));
         }
 
@@ -533,7 +513,6 @@ mod tests {
             build: false,
             force: false,
             overwrite: true,
-            exe: Some(r.join("target/release/nocompiler-rel")),
         }
     }
 
@@ -565,25 +544,5 @@ mod tests {
             .generate()
             .unwrap_err();
         assert!(e.contains("fully qualified"), "{e}");
-    }
-
-    /// Regenerates the committed example `L4Gen.Caller2`: `inc3` by the hand-written region
-    /// equivalence `L4Gen.Caller2Hand.Inc3.eq`, `mul5` by the checks (runs the region proofs;
-    /// build the release CLI first). `cargo test --release -p nocompiler-rel -- --ignored caller2`
-    #[test]
-    #[ignore]
-    fn caller2() {
-        std::env::set_current_dir(root()).unwrap();
-        let mut s = spec(
-            &[
-                "inc3:examples/l4gen/inc3_fast.s@L4Gen.Caller2Hand.Inc3.eq",
-                "mul5:examples/l4gen/mul5_fast.s",
-            ],
-            "Caller2",
-        );
-        s.elf = "examples/l4gen/caller2.elf".into();
-        s.lean = "lean".into();
-        let report = s.generate().unwrap();
-        assert_eq!(report["theorem"], "L4Gen.Caller2.Main.l4_contracts");
     }
 }

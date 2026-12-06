@@ -3232,7 +3232,6 @@ impl VerifyArgs {
             build: !self.no_build,
             force: false,
             overwrite: self.overwrite,
-            exe: None,
         };
         match spec.generate() {
             Ok(v) => {
