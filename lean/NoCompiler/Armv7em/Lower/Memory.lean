@@ -95,7 +95,7 @@ theorem loadLiteral_run (prof : Profile) (size : MemWidth) (signed : Bool)
     (rt : Reg4) (imm : Int) (width : Nat) (s : State) (hpc : rt ≠ Reg4.pc) (hsp : rt ≠ Reg4.sp) :
     MOp.run sem (loadLiteral size signed rt imm width) (view s) =
       ((exec prof (.ldrLit size signed rt imm width) s).elim .fault (fun s' => .ok (view s')),
-       if (exec prof (.ldrLit size signed rt imm width) s).isSome then literalTrace size imm s else []) := by
+       literalTrace size imm s) := by
   have hpcVal : rt.val ≠ 15 := fun h => hpc (Fin.ext h)
   by_cases hzero : s.itState.toNat &&& 15 = 0 <;>
   by_cases hcond : condHolds (BitVec.ofNat 4 (s.itState.toNat >>> 4))
@@ -134,7 +134,9 @@ theorem store_run (prof : Profile) (size : MemWidth) (rt rn : Reg4)
     (mode : AddrMode) (width : Nat) (s : State) :
     MOp.run sem (store size rt rn mode width) (view s) =
       ((exec prof (.str size rt rn mode width) s).elim .fault (fun s' => .ok (view s')),
-       if (exec prof (.str size rt rn mode width) s).isSome then storeTrace size rn mode s else []) := by
+       if (exec prof (.str size rt rn mode width) s).isSome then storeTrace size rn mode s
+       else if rt = Reg4.pc ∨ ¬ (evalAddrMode s rn mode).2.all (spWriteOk rn) = true then []
+       else storeTrace size rn mode s) := by
   by_cases hzero : s.itState.toNat &&& 15 = 0 <;>
   by_cases hcond : condHolds (BitVec.ofNat 4 (s.itState.toNat >>> 4))
     s.flagN s.flagZ s.flagC s.flagV = true <;>
@@ -188,7 +190,8 @@ theorem loadReg_run (prof : Profile) (size : MemWidth) (signed : Bool) (rt rn : 
     (mode : AddrMode) (width : Nat) (s : State) (hpc : rt ≠ Reg4.pc) (hsp : rt ≠ Reg4.sp) :
     MOp.run sem (loadReg size signed rt rn mode width) (view s) =
       ((exec prof (.ldr size signed rt rn mode width) s).elim .fault (fun s' => .ok (view s')),
-       if (exec prof (.ldr size signed rt rn mode width) s).isSome then loadRegTrace size rn mode s else []) := by
+       if (exec prof (.ldr size signed rt rn mode width) s).isSome then loadRegTrace size rn mode s
+       else if (evalAddrMode s rn mode).2.all (spWriteOk rn) then loadRegTrace size rn mode s else []) := by
   have hpcVal : rt.val ≠ 15 := fun he => hpc (Fin.ext he)
   by_cases hzero : s.itState.toNat &&& 15 = 0 <;>
   by_cases hcond : condHolds (BitVec.ofNat 4 (s.itState.toNat >>> 4))
@@ -241,7 +244,8 @@ set_option maxHeartbeats 500000 in
 theorem storeDual_run (prof : Profile) (rt rt2 rn : Reg4) (mode : DualMode) (s : State) :
     MOp.run sem (storeDual rt rt2 rn mode) (view s) =
       ((exec prof (.strd rt rt2 rn mode) s).elim .fault (fun s' => .ok (view s')),
-       if (exec prof (.strd rt rt2 rn mode) s).isSome then dualTrace rn mode s else []) := by
+       if (exec prof (.strd rt rt2 rn mode) s).isSome then dualTrace rn mode s
+       else if rt = Reg4.pc ∨ rt2 = Reg4.pc then [] else (dualTrace rn mode s).take 1) := by
   by_cases hzero : s.itState.toNat &&& 15 = 0 <;>
   by_cases hcond : condHolds (BitVec.ofNat 4 (s.itState.toNat >>> 4))
     s.flagN s.flagZ s.flagC s.flagV = true <;>
@@ -278,7 +282,9 @@ set_option maxHeartbeats 600000 in
 theorem loadDual_run (prof : Profile) (rt rt2 rn : Reg4) (mode : DualMode) (s : State) :
     MOp.run sem (loadDual rt rt2 rn mode) (view s) =
       ((exec prof (.ldrd rt rt2 rn mode) s).elim .fault (fun s' => .ok (view s')),
-       if (exec prof (.ldrd rt rt2 rn mode) s).isSome then dualReadTrace rn mode s else []) := by
+       if (exec prof (.ldrd rt rt2 rn mode) s).isSome then dualReadTrace rn mode s
+       else if rt = Reg4.pc ∨ rt2 = Reg4.pc ∨ rt = rt2 then []
+       else (dualReadTrace rn mode s).take 1) := by
   by_cases hzero : s.itState.toNat &&& 15 = 0 <;>
   by_cases hcond : condHolds (BitVec.ofNat 4 (s.itState.toNat >>> 4))
     s.flagN s.flagZ s.flagC s.flagV = true <;>

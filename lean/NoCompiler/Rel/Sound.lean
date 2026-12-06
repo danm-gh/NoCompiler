@@ -213,6 +213,70 @@ def CutHolds (C : Cut) (ρ : Env) (ra : Word) (tr : List Event) (uL uR : State) 
 def Env.start (ρ : Env) (uL uR : State) : Env :=
   { ρ with h := fun side r => if side then regN uR r else regN uL r }
 
+/-- Storing the bytes read from `t` puts `t`'s bytes back. -/
+theorem writeLE_readLE (m t : Word → Byte) :
+    ∀ (n : Nat) (a x : Word), n < 2 ^ 64 → (x - a).toNat < n → writeLE m a (readLE t a n) n x = t x
+  | 0, _, _, _, h => by simp at h
+  | n + 1, a, x, hn, h => by
+    simp only [writeLE]
+    by_cases e : x = a
+    · subst e
+      simp only [if_true, readLE]
+      apply BitVec.eq_of_toNat_eq
+      rw [BitVec.toNat_ofNat]
+      have := (t x).isLt
+      have : ((t x).toNat + 256 * readLE t (x + 1) n) % 2 ^ 8 = (t x).toNat := by omega
+      exact this
+    · simp only [e, if_false]
+      have hd : readLE t a (n + 1) / 256 = readLE t (a + 1) n := by
+        show ((t a).toNat + 256 * readLE t (a + 1) n) / 256 = _; have := (t a).isLt
+        have : (t a).toNat < 256 := this
+        omega
+      rw [hd]
+      exact writeLE_readLE m t n (a + 1) x (by omega) (by
+        have : (x - a).toNat ≠ 0 := fun h0 => e (by bv_omega)
+        rw [sub_succ_toNat x a e]; omega)
+
+theorem zoneMemN_M {z : Nat} {base : Tm} {ρ : Env} {tm : Word → Byte} (hz : z < 2 ^ 64)
+    (hw : ∀ i, ρ.w (zoneVar + i) =
+      BitVec.ofNat 64 (readLE tm (ρ.w 2 - BitVec.ofNat 64 z + BitVec.ofNat 64 (8 * i)) 8)) :
+    ∀ n, 8 * n ≤ z → ∀ x, (zoneMemN z base n).M ρ x =
+      if (x - (ρ.w 2 - BitVec.ofNat 64 z)).toNat < 8 * n then tm x else base.M ρ x
+  | 0, _, x => by simp [zoneMemN]
+  | n + 1, hn, x => by
+    have ih := zoneMemN_M (base := base) hz hw n (by omega) x
+    have ha : (zoneAddr z n).W ρ = ρ.w 2 - BitVec.ofNat 64 z + BitVec.ofNat 64 (8 * n) := by
+      unfold zoneAddr; rw [Tm.W, nf_eval]; simp only [Tm.eval_W, Tm.W_rop, evalR, Tm.W_var, Tm.W_lit]
+      bv_omega
+    have hv : ((Tm.var (zoneVar + n)).W ρ).toNat =
+        readLE tm (ρ.w 2 - BitVec.ofNat 64 z + BitVec.ofNat 64 (8 * n)) 8 := by
+      rw [Tm.W_var, hw, BitVec.toNat_ofNat]
+      exact Nat.mod_eq_of_lt (Shared.readLE_lt _ _ 8)
+    simp only [zoneMemN, Tm.M_st, ha, hv]
+    generalize hlo : ρ.w 2 - BitVec.ofNat 64 z = lo at *
+    by_cases hx : (x - (lo + BitVec.ofNat 64 (8 * n))).toNat < 8
+    · rw [writeLE_readLE _ _ 8 _ _ (by omega) hx]
+      have : (x - lo).toNat < 8 * (n + 1) := by bv_omega
+      rw [if_pos this]
+    · rw [writeLE_other _ _ _ _ _ (by omega), ih]
+      have e : (x - lo).toNat < 8 * (n + 1) ↔ (x - lo).toNat < 8 * n := by bv_omega
+      simp only [e]
+
+/-- Reconstruct the right memory from its zone words and the common bytes outside the zone. -/
+theorem zoneMem_eq {z : Nat} {base : Tm} {ρ : Env} {rightMem : Mem}
+    (hz : z < 2 ^ 64) (h8 : z % 8 = 0)
+    (hw : ∀ i, ρ.w (zoneVar + i) =
+      BitVec.ofNat 64 (readLE rightMem (ρ.w 2 - BitVec.ofNat 64 z + BitVec.ofNat 64 (8 * i)) 8))
+    (outside : ∀ x, ¬ (x - (ρ.w 2 - BitVec.ofNat 64 z)).toNat < z → rightMem x = base.M ρ x) :
+    (zoneMem z base).M ρ = rightMem := by
+  funext x
+  unfold zoneMem
+  rw [zoneMemN_M hz hw (z / 8) (by omega) x]
+  split
+  · rfl
+  · rename_i hx
+    exact (outside x (by omega)).symm
+
 theorem factsPath_holds {ρ : Env} {fs : List Tm} (h : ∀ f ∈ fs, f.B ρ = true) :
     (factsPath fs).Holds ρ := by
   intro q hq

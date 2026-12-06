@@ -360,7 +360,7 @@ Implemented (`Rel/ReplaceSafe.lean`, generic over `IsaLowering`; P1-E 1):
   are about it.
 - `MemSafe code P inD s0`: every instruction that completes or hands off at a state reached by
   `stepU` is allowed (`InstrOk`).
-- `MemSafeEv`: the same on the shared events, including events before a fault;
+- `MemSafeEv`: the same on the shared events, including attempted accesses that fault;
   `memSafe_of_ev` (through `lower_access`).
 - `FaultFree code inD s0`: every reached state in the domain has an instruction that completes
   or hands off. An illegal access followed by a fault is excluded here.

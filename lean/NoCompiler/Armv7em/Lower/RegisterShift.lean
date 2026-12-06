@@ -59,9 +59,6 @@ private theorem largeShift_stable (st : ShiftType) (s : State) (x : VExp 32 Reg)
   cases st <;> first | exact StableOperand.lit _ _ | exact hx.bin (StableOperand.lit _ _) _ |
     exact smallShift_stable _ _ _ _ hx (StableOperand.lit _ _)
 
-private theorem moveScratch_flagC (s : State) (k : Word32) :
-    (CExp.flag .c : CExp 32 Reg).eval ((view s).setReg none k) = s.flagC := rfl
-
 private theorem bitSet_stableCarry (s : State) (x : VExp 32 Reg) (i : Nat)
     (hx : StableOperand s x) (hi : i < 2 ^ 32) (k : Word32) :
     (bitSet x i).eval ((view s).setReg none k) = (bitSet x i).eval (view s) := by

@@ -122,30 +122,6 @@ theorem Tm.eval_varsBelow {k : Nat} {ρ ρ' : Env} (hw : ∀ i, i < k → ρ.w i
 
 /-! ## The right entry with a zone (`Cert.entryZone`) -/
 
-/-- Storing the bytes read from `t` puts `t`'s bytes back. -/
-theorem writeLE_readLE (m t : Word → Byte) :
-    ∀ (n : Nat) (a x : Word), n < 2 ^ 64 → (x - a).toNat < n → writeLE m a (readLE t a n) n x = t x
-  | 0, _, _, _, h => by simp at h
-  | n + 1, a, x, hn, h => by
-    simp only [writeLE]
-    by_cases e : x = a
-    · subst e
-      simp only [if_true, readLE]
-      apply BitVec.eq_of_toNat_eq
-      rw [BitVec.toNat_ofNat]
-      have := (t x).isLt
-      have : ((t x).toNat + 256 * readLE t (x + 1) n) % 2 ^ 8 = (t x).toNat := by omega
-      exact this
-    · simp only [e, if_false]
-      have hd : readLE t a (n + 1) / 256 = readLE t (a + 1) n := by
-        show ((t a).toNat + 256 * readLE t (a + 1) n) / 256 = _; have := (t a).isLt
-        have : (t a).toNat < 256 := this
-        omega
-      rw [hd]
-      exact writeLE_readLE m t n (a + 1) x (by omega) (by
-        have : (x - a).toNat ≠ 0 := fun h0 => e (by bv_omega)
-        rw [sub_succ_toNat x a e]; omega)
-
 /-- The right state of a zone check: the left entry state at `eR`, with any memory in the `z`
     bytes below `sp`. -/
 structure ZoneEntry (z : Nat) (eR : Word) (s t : State) : Prop where
@@ -165,46 +141,13 @@ def zoneEnv (z : Nat) (s t : State) : Env :=
       BitVec.ofNat 64 (readLE t.mem (s.reg Reg.sp - BitVec.ofNat 64 z + BitVec.ofNat 64 (8 * (i - zoneVar))) 8),
    fun _ _ => 0, fun _ => s.mem, fun _ _ _ _ => 0⟩
 
-theorem zoneMemN_M {z : Nat} {base : Tm} {ρ : Env} {tm : Word → Byte} (hz : z < 2 ^ 64)
-    (hw : ∀ i, ρ.w (zoneVar + i) =
-      BitVec.ofNat 64 (readLE tm (ρ.w 2 - BitVec.ofNat 64 z + BitVec.ofNat 64 (8 * i)) 8)) :
-    ∀ n, 8 * n ≤ z → ∀ x, (zoneMemN z base n).M ρ x =
-      if (x - (ρ.w 2 - BitVec.ofNat 64 z)).toNat < 8 * n then tm x else base.M ρ x
-  | 0, _, x => by simp [zoneMemN]
-  | n + 1, hn, x => by
-    have ih := zoneMemN_M (base := base) hz hw n (by omega) x
-    have ha : (zoneAddr z n).W ρ = ρ.w 2 - BitVec.ofNat 64 z + BitVec.ofNat 64 (8 * n) := by
-      unfold zoneAddr; rw [Tm.W, nf_eval]; simp only [Tm.eval_W, Tm.W_rop, evalR, Tm.W_var, Tm.W_lit]
-      bv_omega
-    have hv : ((Tm.var (zoneVar + n)).W ρ).toNat =
-        readLE tm (ρ.w 2 - BitVec.ofNat 64 z + BitVec.ofNat 64 (8 * n)) 8 := by
-      rw [Tm.W_var, hw, BitVec.toNat_ofNat]
-      exact Nat.mod_eq_of_lt (Shared.readLE_lt _ _ 8)
-    simp only [zoneMemN, Tm.M_st, ha, hv]
-    generalize hlo : ρ.w 2 - BitVec.ofNat 64 z = lo at *
-    by_cases hx : (x - (lo + BitVec.ofNat 64 (8 * n))).toNat < 8
-    · rw [writeLE_readLE _ _ 8 _ _ (by omega) hx]
-      have : (x - lo).toNat < 8 * (n + 1) := by bv_omega
-      rw [if_pos this]
-    · rw [writeLE_other _ _ _ _ _ (by omega), ih]
-      have e : (x - lo).toNat < 8 * (n + 1) ↔ (x - lo).toNat < 8 * n := by bv_omega
-      simp only [e]
-
 theorem zoneMem_M {z : Nat} {ρ : Env} {s t : State} (hz : z < 2 ^ 64) (h8 : z % 8 = 0)
     (hsp : ρ.w 2 = s.reg Reg.sp) (hm : ρ.m 0 = s.mem)
     (hw : ∀ i, ρ.w (zoneVar + i) =
       BitVec.ofNat 64 (readLE t.mem (ρ.w 2 - BitVec.ofNat 64 z + BitVec.ofNat 64 (8 * i)) 8))
     (ht : ∀ x, ¬ (Spec.stackRegion s z).mem x → t.mem x = s.mem x) :
-    (zoneMem z (.mvar 0)).M ρ = t.mem := by
-  funext x
-  unfold zoneMem
-  rw [zoneMemN_M hz hw (z / 8) (by omega) x, Tm.M_mvar, hm]
-  split
-  · rfl
-  · rename_i hx
-    refine (ht x ?_).symm
-    simp only [Spec.stackRegion, Shared.Region.mem, ← hsp]
-    omega
+    (zoneMem z (.mvar 0)).M ρ = t.mem :=
+  zoneMem_eq hz h8 hw (by simpa only [Tm.M_mvar, hm, hsp, Spec.stackRegion, Shared.Region.mem] using ht)
 
 theorem entrySide_get_W {ρ : Env} {s : State} (e : Word) (hw : ∀ i, i < 32 → ρ.w i = regN s i)
     (r : Reg) : ((entrySide e).get r).W ρ = s.reg r := by
