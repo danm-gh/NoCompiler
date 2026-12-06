@@ -74,12 +74,6 @@ def dataWrite (bad : Bool) (dst src : List Reg4)
     (operation : List Word32 → Flags → List Word32 × Flags) (width : Nat) : List Op :=
   dataWriteWith bad dst src (.data operation) width
 
-private def boundEval {n : Nat}
-    (operation : List Word32 → Flags → {x : Word32 // x.toNat < n} × Bool)
-    (args : List Word32) (flags : Flags) : List Word32 × Flags :=
-  let (result, q) := operation args flags
-  ([result.val], { flags with q })
-
 private def preserveNZCV (before after : Flags) : Flags :=
   { before with q := after.q }
 
@@ -156,40 +150,9 @@ theorem dataWrite_run (s : State) (bad : Bool) (dst src : List Reg4)
   dataWriteWith_run s bad dst src (.data operation) operation width (fun args flags aux => by
     cases h : operation args flags <;> simp [sem, h, preserveNZCV])
 
-private theorem boundedDataWrite_run {n : Nat} (s : State) (dst src : Reg4)
-    (operation : List Word32 → Flags → {x : Word32 // x.toNat < n} × Bool) (width : Nat) :
-    MOp.run sem (dataWriteWith false [dst] [src] (.boundedData n operation) width) (view s) =
-      ((dataResult s false [dst] [src] (boundEval operation) width).elim .fault (fun t => .ok (view t)), []) :=
-  dataWriteWith_run s false [dst] [src] (.boundedData n operation) (boundEval operation) width
-    (fun args flags aux => by cases h : operation args flags <;> simp [sem, h, preserveNZCV, boundEval])
-
 private theorem setQ_eq (s : State) (q : Bool) :
     s.setQ q = { s with flagQ := s.flagQ || q } := by
   cases q <;> simp [State.setQ]
-
-private theorem unsignedSat_lt (x : Int) (n : Nat) (hn : n ≤ 31) :
-    (unsignedSat x n).1.toNat < 2 ^ n := by
-  unfold unsignedSat
-  have hnot : ¬ (n > 31) := by omega
-  simp only [hnot, ↓reduceIte]
-  have hpow : 2 ^ n ≤ 2 ^ 31 := Nat.pow_le_pow_right (by decide) hn
-  have hpowPos : 1 ≤ 2 ^ n := Nat.one_le_two_pow
-  split
-  · rw [BitVec.toNat_ofInt]
-    simp only [Int.ofNat_eq_natCast]
-    rw [Int.emod_eq_of_lt (by omega) (by omega)]
-    omega
-  · split
-    · simp; omega
-    · rename_i hle hge
-      rw [BitVec.toNat_ofInt]
-      simp only [Int.ofNat_eq_natCast] at hle
-      have hx0 : (0 : Int) ≤ x := by omega
-      have h2n : ((2 ^ n : Nat) : Int) ≤ (2 ^ 32 : Int) := by
-        exact_mod_cast Nat.le_trans hpow (by decide : 2 ^ 31 ≤ 2 ^ 32)
-      have hxlt : x < ((2 ^ n : Nat) : Int) := by omega
-      rw [Int.emod_eq_of_lt hx0 (by omega)]
-      omega
 
 private theorem extend_unsigned_lt (v : Word32) (half : Bool) :
     (if half then (v.extractLsb' 0 16).zeroExtend 32 else (v.extractLsb' 0 8).zeroExtend 32).toNat <
@@ -369,34 +332,146 @@ theorem extendData_run (prof : Profile) (signed half : Bool) (rd rm : Reg4) (rot
   simp [moveResult, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, eq_comm (a := Reg4.pc), hr, hs]
 
-private def saturateBound (signed : Bool) (bits : Nat) : Nat :=
-  if !signed && decide (bits ≤ 31) then 2 ^ bits else 2 ^ 32
+private def satClamp (rd : Reg4) (value : VExp 32 Reg) (lo hi : Int) (bits : Option Nat) : List Op :=
+  let lower := VExp.lit (BitVec.ofInt 32 lo)
+  let upper := VExp.lit (BitVec.ofInt 32 hi)
+  let markQ := MOp.opaque (.data fun _ flags => ([], { flags with q := true })) [] []
+  let unchanged := bits.elim value fun n => .zext n value
+  [.ite (.slt upper value) [markQ, .setReg (some rd) upper]
+    [.ite (.slt value lower) [markQ, .setReg (some rd) lower]
+      [.setReg (some rd) unchanged]]]
 
-private theorem saturateBound_sound (x : Word32) (signed : Bool) (bits : Nat)
-    (sh : ShiftType) (amt : Nat) (carry : Bool) :
-    (saturateWord x signed bits sh amt carry).1.toNat < saturateBound signed bits := by
+private theorem satClamp_run (s : State) (rd : Reg4) (value : VExp 32 Reg)
+    (lo hi : Int) (bits : Option Nat) (word : Word32)
+    (hr : rd ≠ Reg4.pc) (hv : value.eval (view s) = word)
+    (hl : (BitVec.ofInt 32 lo).toInt = lo) (hh : (BitVec.ofInt 32 hi).toInt = hi)
+    (hpass : lo ≤ word.toInt → word.toInt ≤ hi →
+      bits.elim word (fun n => (word.setWidth n).setWidth 32) = word) :
+    MOp.run sem (satClamp rd value lo hi bits) (view s) =
+      (.ok (view (if hi < word.toInt then (s.setReg rd (BitVec.ofInt 32 hi)).setQ true
+        else if word.toInt < lo then (s.setReg rd (BitVec.ofInt 32 lo)).setQ true
+        else s.setReg rd word)), []) := by
+  by_cases hhi : hi < word.toInt
+  · simp only [satClamp, MOp.run_cons, MOp.exec1, MOp.step, CExp.eval, VExp.eval,
+      BitVec.slt_eq_decide, hv, hh, hhi, decide_true, ↓reduceIte]
+    simp [MOp.run_cons, MOp.exec1, MOp.step, VExp.eval, seqR, sem, view, MState.setRegs,
+      MState.setReg, State.setReg, setQ_eq, hr]
+    funext r
+    cases r <;> simp
+  by_cases hlo : word.toInt < lo
+  · simp only [satClamp, MOp.run_cons, MOp.exec1, MOp.step, CExp.eval, VExp.eval,
+      BitVec.slt_eq_decide, hv, hl, hh, hlo, hhi, decide_false, decide_true,
+      Bool.false_eq_true, ↓reduceIte]
+    simp [MOp.run_cons, MOp.exec1, MOp.step, VExp.eval, seqR, sem, view, MState.setRegs,
+      MState.setReg, State.setReg, setQ_eq, hr]
+    funext r
+    cases r <;> simp
+  · have hval : (bits.elim value fun n => VExp.zext n value).eval (view s) = word := by
+      cases bits <;> simpa [hv, VExp.eval] using hpass (by omega) (by omega)
+    simp only [satClamp, MOp.run_cons, MOp.exec1, MOp.step, CExp.eval, VExp.eval,
+      BitVec.slt_eq_decide, hv, hl, hh, hlo, hhi, decide_false, Bool.false_eq_true,
+      ↓reduceIte, hval]
+    simp [seqR, view, MState.setReg, State.setReg, hr]
+    funext r
+    cases r <;> simp
+
+private def satBody (signed : Bool) (rd rn : Reg4) (bits : Nat) (sh : ShiftType) (amt : Nat) : List Op :=
+  let value := (shiftImmediate (readReg rn) sh amt).1
+  if signed then
+    if bits = 0 ∨ 32 < bits then [.setReg (some rd) (.lit 0)]
+    else
+      let bound : Nat := 2 ^ (bits - 1)
+      satClamp rd value (-(Int.ofNat bound)) (Int.ofNat (bound - 1)) none
+  else
+    if 31 < bits then [.setReg (some rd) (.lit 0)]
+    else satClamp rd value 0 (Int.ofNat (2 ^ bits - 1)) (some bits)
+
+private theorem satBody_run (s : State) (signed : Bool) (rd rn : Reg4)
+    (bits : Nat) (sh : ShiftType) (amt : Nat) (hr : rd ≠ Reg4.pc) :
+    MOp.run sem (satBody signed rd rn bits sh amt) (view s) =
+      (.ok (view ((s.setReg rd (saturateWord (s.reg rn) signed bits sh amt s.flagC).1).setQ
+        (saturateWord (s.reg rn) signed bits sh amt s.flagC).2)), []) := by
+  have hv := congrArg Prod.fst (shiftImmediate_sound (view s) (readReg rn) sh amt)
+  change ((shiftImmediate (readReg rn) sh amt).1.eval (view s)) =
+    (shiftC ((readReg rn).eval (view s)) sh amt s.flagC).1 at hv
+  rw [evalReadReg] at hv
+  let word := (shiftC (s.reg rn) sh amt s.flagC).1
+  have invalid :
+      MOp.run sem [MOp.setReg (some rd) (VExp.lit 0)] (view s) =
+        (.ok (view (s.setReg rd 0)), []) := by
+    simp [MOp.run_cons, MOp.exec1, MOp.step, VExp.eval, seqR, view, MState.setReg,
+      State.setReg, hr]
+    funext r
+    cases r <;> simp
+  have zeroInt : (BitVec.ofInt 32 0).toInt = 0 := rfl
   cases signed
-  · by_cases hb : bits ≤ 31
-    · simpa [saturateWord, saturateBound, hb] using
-        unsignedSat_lt (shiftC x sh amt carry).1.toInt bits hb
-    · simpa [saturateBound, hb] using (saturateWord x false bits sh amt carry).1.isLt
-  · exact (saturateWord x true bits sh amt carry).1.isLt
+  · by_cases hbits : 31 < bits
+    · simpa [satBody, saturateWord, unsignedSat, hbits, State.setQ] using invalid
+    simp only [satBody, Bool.false_eq_true, ↓reduceIte, hbits]
+    have hpow := Nat.pow_le_pow_right (by decide : 0 < 2) (show bits ≤ 31 by omega)
+    have hpos := Nat.one_le_two_pow (n := bits)
+    have hh : (BitVec.ofInt 32 (Int.ofNat (2 ^ bits - 1))).toInt = Int.ofNat (2 ^ bits - 1) :=
+      BitVec.toInt_ofInt_eq_self (by decide) (by simp only [Int.ofNat_eq_coe]; omega) (by simp only [Int.ofNat_eq_coe]; omega)
+    have hbare : ∀ l : Int, 0 ≤ l → l ≤ Int.ofNat (2 ^ bits - 1) →
+        word.toInt = l → (word.setWidth bits).setWidth 32 = word := by
+      intro l hlo hhi hw
+      apply BitVec.setWidth_setWidth_eq_self
+      rw [BitVec.lt_def, BitVec.toNat_twoPow_of_lt (by omega)]
+      have hn : word.toInt.toNat = word.toNat :=
+        BitVec.toNat_toInt_of_sle (BitVec.sle_iff_toInt_le.mpr (by simpa using (show 0 ≤ word.toInt by omega)))
+      simp only [Int.ofNat_eq_coe] at hhi
+      omega
+    rw [satClamp_run s rd _ 0 _ (some bits) word hr hv zeroInt hh (fun h₁ h₂ => hbare _ h₁ h₂ rfl)]
+    unfold saturateWord unsignedSat
+    simp only [hbits, ↓reduceIte]
+    by_cases h₁ : (Int.ofNat (2 ^ bits - 1)) < word.toInt <;>
+      by_cases h₂ : word.toInt < 0 <;>
+      simp only [word, Int.ofNat_eq_coe, Int.natCast_pow, Int.cast_ofNat_Int] at h₁ h₂ ⊢ <;> simp [h₁, h₂, State.setQ]
+  · by_cases hbits : bits = 0 ∨ 32 < bits
+    · simpa [satBody, saturateWord, signedSat, hbits, State.setQ] using invalid
+    simp only [satBody, ↓reduceIte, hbits]
+    have hpow := Nat.pow_le_pow_right (by decide : 0 < 2) (show bits - 1 ≤ 31 by omega)
+    have hpos := Nat.one_le_two_pow (n := bits - 1)
+    have hl : (BitVec.ofInt 32 (-(Int.ofNat (2 ^ (bits - 1))))).toInt =
+        -(Int.ofNat (2 ^ (bits - 1))) :=
+      BitVec.toInt_ofInt_eq_self (by decide) (by simp only [Int.ofNat_eq_coe]; omega) (by simp only [Int.ofNat_eq_coe]; omega)
+    have hh : (BitVec.ofInt 32 (Int.ofNat (2 ^ (bits - 1) - 1))).toInt =
+        Int.ofNat (2 ^ (bits - 1) - 1) :=
+      BitVec.toInt_ofInt_eq_self (by decide) (by simp only [Int.ofNat_eq_coe]; omega) (by simp only [Int.ofNat_eq_coe]; omega)
+    rw [satClamp_run s rd _ _ _ none word hr hv hl hh (fun _ _ => rfl)]
+    unfold saturateWord signedSat
+    simp only [beq_iff_eq, Bool.or_eq_true, decide_eq_true_eq, hbits, ↓reduceIte]
+    by_cases h₁ : (Int.ofNat (2 ^ (bits - 1) - 1)) < word.toInt <;>
+      by_cases h₂ : word.toInt < -(Int.ofNat (2 ^ (bits - 1))) <;>
+      simp only [word, Int.ofNat_eq_coe, Int.natCast_pow, Int.cast_ofNat_Int] at h₁ h₂ ⊢ <;> simp [h₁, h₂, State.setQ]
 
 def saturating (signed : Bool) (rd rn : Reg4) (satBits : Nat) (sh : ShiftType) (amt : Nat) : List Op :=
-  dataWriteWith false [rd] [rn] (.boundedData (saturateBound signed satBits) (fun args flags =>
-    let x := args.headD 0
-    let result := saturateWord x signed satBits sh amt flags.c
-    (⟨result.1, saturateBound_sound x signed satBits sh amt flags.c⟩, flags.q || result.2))) 4
+  withIT false 4
+    ([.guard (if rd = Reg4.pc then .not .tt else .tt)] ++
+      satBody signed rd rn satBits sh amt ++ fallthrough 4)
 
-theorem saturating_run (prof : Profile) (signed : Bool) (rd rn : Reg4) (satBits : Nat) (sh : ShiftType) (amt : Nat) (s : State) :
+theorem saturating_run (prof : Profile) (signed : Bool) (rd rn : Reg4) (satBits : Nat)
+    (sh : ShiftType) (amt : Nat) (s : State) :
     MOp.run sem (saturating signed rd rn satBits sh amt) (view s) =
       ((exec prof (.sat signed rd rn satBits sh amt) s).elim .fault (fun t => .ok (view t)), []) := by
-  unfold saturating
-  rw [boundedDataWrite_run]
-  by_cases hr : rd = Reg4.pc <;>
-  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, boundEval, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
-    itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs]
+  rw [saturating, withIT_linear_run]
+  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true
+  · simp [hs, exec, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, Instr.width]
+  by_cases hr : rd = Reg4.pc
+  · simp [hs, hr, MOp.run_cons, MOp.exec1, MOp.step, CExp.eval, seqR, exec,
+      Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, spWriteGuard]
+  have hguard : MOp.exec1 sem (view s) (.guard .tt) = (.ok (view s), []) := rfl
+  have hseq (m : MState 32 Reg Aux) (k : MState 32 Reg Aux → Out 32 Reg Aux × List (Ev 32)) :
+      seqR (.ok m, []) k = k m := by simp [seqR]
+  have hscratch (t : State) : (view t).setReg none 0 = view t := by
+    simp [MState.setReg, view]
+    funext r
+    cases r <;> simp
+  simp only [hs, hr, ↓reduceIte, Bool.false_eq_true, List.cons_append, List.nil_append,
+    MOp.run_cons, hguard, hseq]
+  rw [MOp.run_append, satBody_run s signed rd rn satBits sh amt hr, hseq, ← hscratch, finishData]
+  simp [exec, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch,
+    spWriteGuard, Instr.width, hs, hr, State.setReg, setQ_eq]
 
 private def signedHalf (r : Reg4) (top : Bool) : VExp 32 Reg :=
   .sext 16 (.bin .lshr (readReg r) (.lit (if top then 16 else 0)))

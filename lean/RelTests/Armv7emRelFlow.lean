@@ -540,6 +540,20 @@ example : resultReg Reg4.r0 (dualHalfwords false true) = some 0xfffffffe := by d
 example : resultReg Reg4.r0 (dualHalfwords true false) = some 16 := by decide +kernel
 example : resultReg Reg4.r0 (dualHalfwords true true) = some 7 := by decide +kernel
 
+private def saturated (signed : Bool) (bits : Nat) (word : NoCompiler.Rel.Tm) : NoCompiler.Rel.Res :=
+  let σ := NoCompiler.Rel.Gen.set operands 1 word
+  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1004 0
+    (.sat signed Reg4.r1 Reg4.r1 bits .lsl 0) σ
+
+example : resultReg Reg4.r1 (saturated true 8 (.lit 0x7fffffff)) = some 127 := by decide +kernel
+example : resultReg Reg4.r1 (saturated true 8 (.lit 0xffffff00)) =
+    some 0xffffff80 := by decide +kernel
+example : resultReg Reg4.r1 (saturated false 3 (.lit 0xffffffff)) = some 0 := by decide +kernel
+example : resultReg Reg4.r1 (saturated false 3 (.lit 7)) = some 7 := by decide +kernel
+example : (match saturated false 3 (.var 1) with
+    | .fork _ yes _ => resultReg Reg4.r1 (.next yes) == some 7
+    | _ => false) = true := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 

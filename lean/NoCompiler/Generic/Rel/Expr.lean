@@ -49,7 +49,7 @@ private def signedLow (bits : Nat) (t : Tm) : Tm :=
   if bits = 0 then .lit 0
   else
     let shift := 64 - bits
-    nf (.sh .srai (.sh .slli t shift) shift)
+    nf (.sh .srai (nf (.sh .slli t shift)) shift)
 
 private theorem signedLow_sound (ρ : Env) (u : Tm) {bits w : Nat}
     (hb : bits ≤ w) (hw : w ≤ 64) :
