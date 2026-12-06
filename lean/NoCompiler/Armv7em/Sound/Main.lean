@@ -20,10 +20,11 @@ private theorem ite_true_elim {b m : Bool} (h : (if b = true then true else m) =
 set_option maxHeartbeats 4000000 in
 /-- Soundness of executing instruction `i` (not skipped by IT) checked by `Fn.stepExecuted`. -/
 private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32}
+    {resolved : Addr32 → Typed.Sig → Dom32 → Prop}
     {S : Ty} {s : State} {ι : Val} {k : Nat} {i : Instr}
     (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
     (hprot : Protected c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0))
-    (hcall : f.CalleesOk prof c D E.T)
+    (hcall : f.CalleesWith prof c D E.T resolved)
     (hk : k < f.size) (hpc : s.pc = f.pcOf k) (hd : InD D s)
     (hi : c.instr s.pc = some i)
     (hprof : prof.allowsFeature i.feature = true)
@@ -34,7 +35,7 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
     (hitWf : !s.inITBlock → s.itState = 0#8)
     (h : Holds f E S s ι)
     (hstep : f.stepExecuted k S i = true) :
-    PointProgress prof c f E D (k, ι) s := by
+    PointProgressWith prof c f E D resolved (k, ι) s := by
   have hH := baseFacts_hold sf he rfl hpre h
   obtain ⟨_, hstep⟩ : f.spGuard S i = true ∧ f.stepBody k S i = true := by
     unfold Fn.stepExecuted at hstep; simpa only [Bool.and_eq_true] using hstep
@@ -58,7 +59,7 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
   have linearStep {j : Instr} (hj : c.instr s.pc = some j)
       (hjProf : prof.allowsFeature j.feature = true)
       (hc : f.checkLinear k S j = true) :
-      PointProgress prof c f E D (k, ι) s := by
+      PointProgressWith prof c f E D resolved (k, ι) s := by
     obtain ⟨s', q, ι', hok, hex, hpc', hnext, hlow, hpost⟩ := loweredStep hjProf hc
     obtain ⟨hleft, hedge⟩ := Bool.and_eq_true_iff.mp hpost
     obtain ⟨hnotRet, hnextPc⟩ := Bool.and_eq_true_iff.mp hleft
@@ -69,7 +70,7 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
   have returnStep {j : Instr} (hj : c.instr s.pc = some j)
       (hjProf : prof.allowsFeature j.feature = true)
       (hc : f.checkReturn k S j = true) :
-      PointProgress prof c f E D (k, ι) s := by
+      PointProgressWith prof c f E D resolved (k, ι) s := by
     obtain ⟨s', q, ι', hok, hex, hpc', hnext, _, hpost⟩ := loweredStep hjProf hc
     obtain ⟨hleft, hretOk⟩ := Bool.and_eq_true_iff.mp hpost
     obtain ⟨hret, hit⟩ := Bool.and_eq_true_iff.mp hleft
@@ -81,7 +82,7 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
       (hjWidth : f.offOf (k + 1) = f.offOf k + j.width)
       (hjLink : (∃ imm, j = .bl imm) ∨ (∃ rm, j = .blx rm))
       (hc : f.checkCall k S j = true) :
-      PointProgress prof c f E D (k, ι) s := by
+      PointProgressWith prof c f E D resolved (k, ι) s := by
     obtain ⟨t, q, ι', hok, hex, hpc', hnext, _, hpost⟩ := loweredStep hjProf hc
     obtain ⟨hnotRet, hcheck⟩ := Bool.and_eq_true_iff.mp hpost
     have hretFalse : q.returning = false := by simpa only [Bool.not_eq_true'] using hnotRet
@@ -99,9 +100,8 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
           exact pcOf_step hjWidth
         rw [hpcNext] at hlink
         have hm := lookup_mem hfound
-        refine .call (fun hn => by simpa [hn] using hm) ?_
-        exact applyCall_sound sf he hpre hprot hcall hk hm hd
-          (.exec hd.2 hj hok hex) h htgt hlink hnext.it hnext.live hmem hregs happ hedge
+        exact .call (applyCall_parts sf he hpre hprot hcall hk hm hd
+          (.exec hd.2 hj hok hex) h htgt hlink hnext.it hnext.live hmem hregs happ hedge)
   by_cases hlinear : Fn.linearTransfer i = true
   · exact linearStep hi hprof (by simpa only [Fn.stepBody, hlinear, ↓reduceIte] using hstep)
   simp only [Fn.stepBody, hlinear] at hstep
@@ -316,18 +316,19 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
   | _ => cases hstep
 
 set_option maxHeartbeats 2000000 in
-/-- Point-level soundness for `Fn.instrOk`: handles both normal instructions and IT-block
-    taken / skipped execution paths. -/
-private theorem point_progress {prof : Profile} {c : Code} {f : Fn} {D : Dom32}
+/-- Point-level soundness for `Fn.instrOk`: handles normal instructions, IT-block taken/skipped
+    paths, returns, and resolved single-step calls. -/
+theorem point_progress_with {prof : Profile} {c : Code} {f : Fn} {D : Dom32}
+    {resolved : Addr32 → Typed.Sig → Dom32 → Prop}
     (sf : StructFacts f) (hD : Shared.Dom.sub [(f.entry, f.byteSize)] D)
     (hck : ∀ k < f.size, f.instrOk prof c k = true)
     {T : TokEnv32} {ιp : Val} {F : TokFp32} {s0 : State}
-    (he : Entry D f.entry s0) (hcall : f.CalleesOk prof c D T)
+    (he : Entry D f.entry s0) (hcall : f.CalleesWith prof c D T resolved)
     (hpre : Sig32.Pre f.sig T ιp F s0)
     (hprot : Protected c ((Sig32.spec f.sig T).perm (ιp, F) s0))
     (hitTypes : ∀ p ∈ f.types, (p.2.it.toNat &&& 0xF) = 0 → p.2.it = 0#8)
     (a : Nat × Val) (s : State) (hat : At f ⟨T, ιp, F, s0⟩ a s) :
-    PointProgress prof c f ⟨T, ιp, F, s0⟩ D a s := by
+    PointProgressWith prof c f ⟨T, ιp, F, s0⟩ D resolved a s := by
   obtain ⟨k, ι⟩ := a
   obtain ⟨hk, hpc, S, hS, h⟩ := hat
   dsimp only at hk hpc hS h
@@ -452,11 +453,11 @@ theorem point_sound {prof : Profile} {c : Code} {f : Fn} {D : Dom32}
     (a : Nat × Val) (s : State) (hat : At f ⟨T, ιp, F, s0⟩ a s) :
     Reach prof c ((Sig32.spec f.sig T).perm (ιp, F) s0) D
       (PointPost f ⟨T, ιp, F, s0⟩ D a) s :=
-  (point_progress sf hD hck he hcall hpre hprot hitTypes a s hat).toReach
+  (point_progress_with sf hD hck he hcall.withTrivial hpre hprot hitTypes a s hat).toReach
 
 /-! ## Top-level soundness theorems (`Fn.check_sound*` and `Prog.check_sound`) -/
 
-private theorem itTypesWf_spec {f : Fn} (h : f.itTypesWf = true) :
+theorem itTypesWf_spec {f : Fn} (h : f.itTypesWf = true) :
     ∀ p ∈ f.types, (p.2.it.toNat &&& 0xF) = 0 → p.2.it = 0#8 := by
   unfold Fn.itTypesWf at h
   rw [List.all_eq_true] at h
@@ -465,7 +466,7 @@ private theorem itTypesWf_spec {f : Fn} (h : f.itTypesWf = true) :
   simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at h1
   exact h1.resolve_left (fun hc => hc h0)
 
-private theorem at_entry {f : Fn} {D : Dom32} {T : TokEnv32} {ιp : Val}
+theorem at_entry {f : Fn} {D : Dom32} {T : TokEnv32} {ιp : Val}
     {F : TokFp32} {s0 : State} {S0 : Ty} (sf : StructFacts f)
     (he : Entry D f.entry s0) (hpre : Sig32.Pre f.sig T ιp F s0)
     (hty0 : f.tyAt 0 = some S0) (hentry : f.sub f.entryTy S0 (f.inferSubst f.entryTy S0) = true) :
@@ -494,8 +495,10 @@ theorem point_step {prof : Profile} {f : Fn} {c : Code} {D : Dom32}
     (hstep : Step prof c Perm32.top s t) :
     PointPost f ⟨T, ιp, F, s0⟩ D a t := by
   have hcall : f.CalleesOk prof c D T := fun _ hm => by rw [hleaf] at hm; cases hm
-  cases point_progress sf hD hck he hcall hpre hprot (itTypesWf_spec sf.itWf) a s hat with
-  | call hc _ => exact absurd hleaf hc
+  cases point_progress_with sf hD hck he hcall.withTrivial hpre hprot (itTypesWf_spec sf.itWf) a s hat with
+  | call tr =>
+    obtain ⟨_, _, _, _, _, tr⟩ := tr
+    exact absurd hleaf tr.hasCallee
   | one _ hs hp =>
     have eq := Step.det hs (Step.restrict hs hstep)
     subst t
@@ -632,7 +635,7 @@ theorem Fn.check_sound_hw {prof : Profile} (f : Fn) (c : Code) (T : TokEnv32) {D
 def Lib.Ok (prof : Profile) (c : Code) (T : TokEnv32) (L : Lib) : Prop :=
   ∀ e σ Dg, L.lookup e = some (σ, Dg) → MeetsF prof c Dg e T σ
 
-private theorem apartFrom_spec {f : Fn} {Dg : Dom32} (h : f.apartFrom Dg = true) :
+theorem apartFrom_spec {f : Fn} {Dg : Dom32} (h : f.apartFrom Dg = true) :
     ∀ a, Shared.Dom.mem [(f.entry, f.byteSize)] a → ¬ Dg.mem a := by
   unfold Fn.apartFrom at h
   rw [List.all_eq_true] at h
@@ -659,7 +662,7 @@ private theorem apartFrom_spec {f : Fn} {Dg : Dom32} (h : f.apartFrom Dg = true)
   · omega
   · rw [heq] at hap; simp at hap; omega
 
-private theorem domIn_sub_self (f : Fn) (L : Lib) :
+theorem domIn_sub_self (f : Fn) (L : Lib) :
     Shared.Dom.sub [(f.entry, f.byteSize)] (f.domIn L) := by
   intro a ha
   unfold Fn.domIn
@@ -667,7 +670,7 @@ private theorem domIn_sub_self (f : Fn) (L : Lib) :
   simp only [List.any_cons, List.any_nil, Bool.or_false] at ha ⊢
   rw [Bool.or_eq_true]; exact .inl ha
 
-private theorem domIn_sub_callee {f : Fn} {L : Lib} {p : Addr32 × Typed.Sig} {σ : Typed.Sig} {Dg : Dom32}
+theorem domIn_sub_callee {f : Fn} {L : Lib} {p : Addr32 × Typed.Sig} {σ : Typed.Sig} {Dg : Dom32}
     (hp : p ∈ f.callees) (hlu : L.lookup p.1 = some (σ, Dg)) :
     Shared.Dom.sub Dg (f.domIn L) := by
   intro a ha
