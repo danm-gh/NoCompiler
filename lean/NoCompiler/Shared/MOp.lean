@@ -9,8 +9,8 @@ deterministic `MOp.run`, which also returns the access trace. `IsaLowering` is t
 obligation: an injective view of the ISA state, and for every lowered instruction
 
 1. `lower_exact`: the ISA step *is* the lowered run (success and failure, both directions);
-2. `lower_access`: on a nonfaulting run, the ISA's permission judgement is "every access of
-   the run is allowed";
+2. `lower_access`: the ISA permission judgement for a nonfaulting run accounts for the trace
+   and the environment permission at any handoff;
 3. `lower_sys`: a trap reached by the run hands exactly the ISA's state to the environment.
 
 The checkers' transfer functions are proved against `MOp.run` once; the consequences of
@@ -148,6 +148,12 @@ inductive Ev (w : Nat)
 def Ev.allowedBy {w : Nat} (P : Perm w) : Ev w → Prop
   | .rd a n => P.canRead a n
   | .wr a n => P.canWrite a n
+
+theorem Ev.allowedBy_mono {P Q : Perm w} (h : P.le Q) {e : Ev w}
+    (he : e.allowedBy P) : e.allowedBy Q := by
+  cases e with
+  | rd => exact Perm.canRead_mono h he
+  | wr => exact Perm.canWrite_mono h he
 
 /-- ISA-local opaque operations and physical memory effects. -/
 structure OpSem (w : Nat) (R X A : Type) where
@@ -396,6 +402,16 @@ theorem lower_access_ok {i : L.Instr} {ops} {s : L.State} {m : MState w L.R L.A}
   have hnf : (L.runAt i ops s).1 ≠ .fault := by simp [hr]
   rw [L.lower_access i ops s P hl hnf, hnone]
   simp [runAt]
+
+/-- An ordinary lowered step remains permitted under a larger permission. -/
+theorem instrOk_mono_of_exec {i : L.Instr} {ops} {s t : L.State} {P Q : Perm w}
+    (hl : L.lower i = some ops) (he : L.exec i s = some t) (hPQ : P.le Q)
+    (hp : L.InstrOk P i s) : L.InstrOk Q i s := by
+  have hview := L.exec_view hl he
+  have hr : (L.runAt i ops s).1 = .ok (L.view t) := by
+    cases ho : (L.runAt i ops s).1 <;> simp_all [Out.toOption]
+  exact (L.lower_access_ok Q hl hr).mpr fun e hex =>
+    Ev.allowedBy_mono hPQ ((L.lower_access_ok P hl hr).mp hp e hex)
 
 /-- A trap requires permissions for the trace and for the state given to the environment. -/
 theorem lower_access_trap {i : L.Instr} {ops} {s : L.State} {m : MState w L.R L.A}
