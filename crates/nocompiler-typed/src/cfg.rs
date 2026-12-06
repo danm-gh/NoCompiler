@@ -236,6 +236,23 @@ pub(crate) enum Step<Edge, State> {
     Return(State),
 }
 
+type PointInput<'a, C, E, State, Error> =
+    dyn FnMut(&mut C, usize, Vec<E>) -> Result<Option<State>, Error> + 'a;
+type PointTransfer<'a, C, E, State, Error> =
+    dyn FnMut(&mut C, usize, State) -> Result<Step<E, State>, Error> + 'a;
+
+type PointBackEdge<'a, C, E, Error> = dyn FnMut(&mut C, usize, usize, E) -> Result<(), Error> + 'a;
+
+/// Operations supplied by an ISA's checker at each point and edge.
+pub(crate) struct PointPolicy<'a, C, E, State, Error> {
+    pub(crate) point: &'a mut PointInput<'a, C, E, State, Error>,
+    pub(crate) transfer: &'a mut PointTransfer<'a, C, E, State, Error>,
+    pub(crate) check_return: &'a mut dyn FnMut(&mut C, usize, State) -> Result<(), Error>,
+    pub(crate) falls_off: &'a mut dyn FnMut(&mut C, usize) -> Error,
+    pub(crate) backward: &'a mut dyn FnMut(&C, usize, usize) -> bool,
+    pub(crate) back_edge: &'a mut PointBackEdge<'a, C, E, Error>,
+}
+
 /// Visit typed points in the chosen order, collecting their incoming edges.
 /// The worklist checks exits and routes back edges without adding them to
 /// the forward worklist. The point policy joins inputs and interprets the
@@ -245,13 +262,16 @@ pub(crate) fn check_points<C, E, State, Error>(
     order: impl IntoIterator<Item = usize>,
     count: usize,
     entry: E,
-    mut point: impl FnMut(&mut C, usize, Vec<E>) -> Result<Option<State>, Error>,
-    mut transfer: impl FnMut(&mut C, usize, State) -> Result<Step<E, State>, Error>,
-    mut check_return: impl FnMut(&mut C, usize, State) -> Result<(), Error>,
-    mut falls_off: impl FnMut(&mut C, usize) -> Error,
-    mut backward: impl FnMut(&C, usize, usize) -> bool,
-    mut back_edge: impl FnMut(&mut C, usize, usize, E) -> Result<(), Error>,
+    policy: PointPolicy<'_, C, E, State, Error>,
 ) -> Result<(), Error> {
+    let PointPolicy {
+        point,
+        transfer,
+        check_return,
+        falls_off,
+        backward,
+        back_edge,
+    } = policy;
     let mut incoming: Vec<Vec<E>> = (0..count).map(|_| Vec::new()).collect();
     incoming[0].push(entry);
     for source in order {

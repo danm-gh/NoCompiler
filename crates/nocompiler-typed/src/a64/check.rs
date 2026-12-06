@@ -3262,93 +3262,95 @@ fn check_body(
         order.iter().copied(),
         n,
         init,
-        |ck, k, mut incoming| {
-            // an incoming type that is contradictory comes from a path never taken: the join does
-            // not follow it (the Lean `edgeOk` accepts an edge whose type entails false), so a dead
-            // path does not weaken the type here. All of them contradictory: kept as they are.
-            if incoming.len() > 1 {
-                let live: Vec<Ty> = incoming
-                    .iter()
-                    .filter(|t| !ck.ent(t, &Formula::False))
-                    .cloned()
-                    .collect();
-                if !live.is_empty() && live.len() < incoming.len() {
-                    incoming = live;
-                }
-            }
-            if ann.contains_key(&k) && inherited.insert(k) {
-                let typed: u32 = f.invs[&k].0.regs.iter().map(|r| 1u32 << r.reg.0).sum();
-                let a = ann.get_mut(&k).unwrap();
-                // kept registers the annotation does not type default to their entry values;
-                // inheriting replaces the default when the incoming types agree
-                let mut base = a.state.clone();
-                for (r, _) in reg_var.iter() {
-                    if typed & (1 << r) == 0 {
-                        base.regs.remove(r);
+        crate::cfg::PointPolicy {
+            point: &mut |ck, k, mut incoming| {
+                // an incoming type that is contradictory comes from a path never taken: the join does
+                // not follow it (the Lean `edgeOk` accepts an edge whose type entails false), so a dead
+                // path does not weaken the type here. All of them contradictory: kept as they are.
+                if incoming.len() > 1 {
+                    let live: Vec<Ty> = incoming
+                        .iter()
+                        .filter(|t| !ck.ent(t, &Formula::False))
+                        .cloned()
+                        .collect();
+                    if !live.is_empty() && live.len() < incoming.len() {
+                        incoming = live;
                     }
                 }
-                a.state = inherit(f, &base, typed, span_of(k), &incoming);
-                // the annotation's slots, at the point's sp (`sp₀ + d`)
-                if let Some(sl) = ann_slots.get(&k) {
-                    let d = a
-                        .state
-                        .regs
-                        .get(&31)
-                        .and_then(|e| e.sub(&Lin::var(ck.sp0))?.as_const());
-                    let Some(d) = d.and_then(|d| i64::try_from(d).ok()) else {
-                        return ck.err(
-                            Rule::StackShape,
-                            a.line,
-                            "a slot type needs sp at a known offset from the entry sp here",
-                        );
-                    };
-                    for (c, w, e) in sl {
-                        if *w == 4 {
-                            a.state.slots.narrow.insert(d + c, e.clone());
-                        } else {
-                            a.state.slots.wide.insert(d + c, e.clone());
+                if ann.contains_key(&k) && inherited.insert(k) {
+                    let typed: u32 = f.invs[&k].0.regs.iter().map(|r| 1u32 << r.reg.0).sum();
+                    let a = ann.get_mut(&k).unwrap();
+                    // kept registers the annotation does not type default to their entry values;
+                    // inheriting replaces the default when the incoming types agree
+                    let mut base = a.state.clone();
+                    for (r, _) in reg_var.iter() {
+                        if typed & (1 << r) == 0 {
+                            base.regs.remove(r);
+                        }
+                    }
+                    a.state = inherit(f, &base, typed, span_of(k), &incoming);
+                    // the annotation's slots, at the point's sp (`sp₀ + d`)
+                    if let Some(sl) = ann_slots.get(&k) {
+                        let d = a
+                            .state
+                            .regs
+                            .get(&31)
+                            .and_then(|e| e.sub(&Lin::var(ck.sp0))?.as_const());
+                        let Some(d) = d.and_then(|d| i64::try_from(d).ok()) else {
+                            return ck.err(
+                                Rule::StackShape,
+                                a.line,
+                                "a slot type needs sp at a known offset from the entry sp here",
+                            );
+                        };
+                        for (c, w, e) in sl {
+                            if *w == 4 {
+                                a.state.slots.narrow.insert(d + c, e.clone());
+                            } else {
+                                a.state.slots.wide.insert(d + c, e.clone());
+                            }
                         }
                     }
                 }
-            }
-            let ty = if let Some(annotation) = ann.get(&k) {
-                for s in &incoming {
-                    check_invariant_edge(ck, annotation, s, "on entry")?;
-                }
-                Some(annotation.state.clone())
-            } else if incoming.is_empty() {
-                None
-            } else if incoming.len() == 1 {
-                Some(incoming[0].clone())
-            } else {
-                Some(join(&incoming, ck.names))
-            };
-            let ty = match ty {
-                Some(t) if !ann.contains_key(&k) => Some(forget(&t, need[k], &base_vars)),
-                t => t,
-            };
-            res.types[k] = ty.clone();
-            Ok(ty)
-        },
-        |ck, k, state| {
-            use crate::cfg::Step;
-            Ok(match ck.step(k, &state)? {
-                Some(edges) => Step::Edges(edges),
-                None => Step::Return(state),
-            })
-        },
-        |ck, k, state| ret_check(ck, &state, &reg_var, f.instrs[k].line),
-        |_, k| {
-            CheckError::new(
-                Rule::Cfg,
-                f.instrs[k].line,
-                "control falls off the end of the function",
-            )
-        },
-        |_, k, j| pos[j] <= pos[k],
-        |_, k, j, t| {
-            back.push((k, j, t));
-            Ok(())
+                let ty = if let Some(annotation) = ann.get(&k) {
+                    for s in &incoming {
+                        check_invariant_edge(ck, annotation, s, "on entry")?;
+                    }
+                    Some(annotation.state.clone())
+                } else if incoming.is_empty() {
+                    None
+                } else if incoming.len() == 1 {
+                    Some(incoming[0].clone())
+                } else {
+                    Some(join(&incoming, ck.names))
+                };
+                let ty = match ty {
+                    Some(t) if !ann.contains_key(&k) => Some(forget(&t, need[k], &base_vars)),
+                    t => t,
+                };
+                res.types[k] = ty.clone();
+                Ok(ty)
+            },
+            transfer: &mut |ck, k, state| {
+                use crate::cfg::Step;
+                Ok(match ck.step(k, &state)? {
+                    Some(edges) => Step::Edges(edges),
+                    None => Step::Return(state),
+                })
+            },
+            check_return: &mut |ck, k, state| ret_check(ck, &state, &reg_var, f.instrs[k].line),
+            falls_off: &mut |_, k| {
+                CheckError::new(
+                    Rule::Cfg,
+                    f.instrs[k].line,
+                    "control falls off the end of the function",
+                )
+            },
+            backward: &mut |_, k, j| pos[j] <= pos[k],
+            back_edge: &mut |_, k, j, t| {
+                back.push((k, j, t));
+                Ok(())
+            },
         },
     )?;
     // backward edges: the invariant again, and the measure (not along a dead path)
