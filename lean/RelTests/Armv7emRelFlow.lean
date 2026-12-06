@@ -527,6 +527,19 @@ example : resultReg Reg4.r0 (halfwordMultiplyAccumulate 4) = some 25 := by decid
 example : resultReg Reg4.r0 (halfwordMultiplyAccumulate 0x7fffffff) =
     some 0x80000014 := by decide +kernel
 
+private def dualHalfwords (accumulate exchange : Bool) : NoCompiler.Rel.Res :=
+  let σ := NoCompiler.Rel.Gen.set (NoCompiler.Rel.Gen.set operands 1 (.lit 0x00020003))
+    2 (.lit 0xfffc0005)
+  let σ := NoCompiler.Rel.Gen.set σ 0 (.lit 9)
+  let i := if accumulate then .smlad Reg4.r0 Reg4.r1 Reg4.r2 Reg4.r0 exchange
+    else .smuad Reg4.r0 Reg4.r1 Reg4.r2 exchange
+  outsideSym .withDsp NoCompiler.Rel.Tm.ld 0x1000 0x1004 0 i σ
+
+example : resultReg Reg4.r0 (dualHalfwords false false) = some 7 := by decide +kernel
+example : resultReg Reg4.r0 (dualHalfwords false true) = some 0xfffffffe := by decide +kernel
+example : resultReg Reg4.r0 (dualHalfwords true false) = some 16 := by decide +kernel
+example : resultReg Reg4.r0 (dualHalfwords true true) = some 7 := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 

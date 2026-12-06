@@ -82,6 +82,13 @@ example : halfAccumulate 4 false = some (some (10#32, false)) := by decide +kern
 example : halfAccumulate 4 true = some (some (10#32, true)) := by decide +kernel
 example : halfAccumulate 0x7fffffff false = some (some (0x80000005#32, true)) := by decide +kernel
 
+private def dualOverflow : Option (Option (Word32 × Bool)) :=
+  let s := { lowHalf with regs := fun _ => 0x80008000 }
+  (Lower.lower (.smuad Reg4.r0 Reg4.r0 Reg4.r0 false)).map fun ops =>
+    (MOp.run Lower.sem ops (Lower.view s)).1.toOption.map fun t => (t.reg (some Reg4.r0), t.flags.q)
+
+example : dualOverflow = some (some (0x80000000#32, true)) := by decide +kernel
+
 example : moveFlags (.cmpImm Reg4.r0 0xabcd5678 2) lowHalf =
     some (some (0xabcd5678#32, false, true, true)) := by decide +kernel
 

@@ -426,54 +426,46 @@ theorem multiplyHalves_run (prof : Profile) (rd rn rm : Reg4) (nTop mTop : Bool)
   simp [moveResult, mulHalf, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, hr, hs, hp]
 
-private def halfAccFlags (nTop mTop : Bool) (args : List Word32) (flags : Flags) :
-    List Word32 × Flags :=
-  match args with
-  | [x, y, z] => ([], { flags with q := flags.q || (mulHalfAdd x y z nTop mTop).2 })
-  | _ => ([], flags)
-
-private def halfAccValue (rn rm ra : Reg4) (nTop mTop : Bool) : VExp 32 Reg :=
-  .bin .add (.bin .mul (signedHalf rn nTop) (signedHalf rm mTop)) (readReg ra)
-
-def multiplyHalfAccumulate (rd rn rm ra : Reg4) (nTop mTop : Bool) : List Op :=
+private def writeWithQ (rd : Reg4) (src : List Reg4) (value : VExp 32 Reg)
+    (operation : List Word32 → Flags → List Word32 × Flags) : List Op :=
   withIT false 4
     ([.guard (if rd = Reg4.pc then .not .tt else .tt),
       .setReg none (readReg Reg4.pc),
-      .opaque (.data (halfAccFlags nTop mTop)) [] ([rn, rm, ra].map source),
-      .setReg (some rd) (halfAccValue rn rm ra nTop mTop)] ++ fallthrough 4)
+      .opaque (.data fun args flags => ([], (operation args flags).2)) [] (src.map source),
+      .setReg (some rd) value] ++ fallthrough 4)
 
-theorem multiplyHalfAccumulate_run (prof : Profile) (rd rn rm ra : Reg4) (nTop mTop : Bool)
-    (s : State) (hp : prof.dsp = true) :
-    MOp.run sem (multiplyHalfAccumulate rd rn rm ra nTop mTop) (view s) =
-      ((exec prof (.smlaxy rd rn rm ra nTop mTop) s).elim .fault (fun t => .ok (view t)), []) := by
-  rw [multiplyHalfAccumulate, withIT_linear_run]
+private theorem readReg_afterQ (s : State) (r : Reg4) (q : Bool) :
+    (readReg r).eval ((view { s with flagQ := q }).setReg none (s.pc + 4#32)) = s.reg r := by
+  by_cases hr : r = Reg4.pc <;>
+    simp [readReg, VExp.eval, BinOp.eval, view, MState.setReg, State.reg, hr]
+
+private theorem writeWithQ_run (s : State) (rd : Reg4) (src : List Reg4) (value : VExp 32 Reg)
+    (operation : List Word32 → Flags → List Word32 × Flags) (word : Word32)
+    (hresult : (operation (src.map s.reg) (view s).flags).1 = [word])
+    (hvalue : ∀ q, value.eval ((view { s with flagQ := q }).setReg none (s.pc + 4#32)) = word) :
+    MOp.run sem (writeWithQ rd src value operation) (view s) =
+      MOp.run sem (dataWrite false [rd] src operation 4) (view s) := by
+  rw [dataWrite_run, writeWithQ, withIT_linear_run]
   let temp := s.pc + 4#32
-  let result := mulHalfAdd (s.reg rn) (s.reg rm) (s.reg ra) nTop mTop
-  let flagged := s.setQ result.2
-  have hread (r : Reg4) :
-      (readReg r).eval ((view flagged).setReg none temp) = s.reg r := by
-    by_cases hr : r = Reg4.pc <;>
-      simp [flagged, setQ_eq, readReg, VExp.eval, BinOp.eval, view, MState.setReg, State.reg, hr]
-  have hvalue : (halfAccValue rn rm ra nTop mTop).eval ((view flagged).setReg none temp) =
-      result.1 := by
-    simp only [halfAccValue, VExp.eval, BinOp.eval, signedHalf_eval s _ _ _ (hread _),
-      hread, ← BitVec.ofInt_mul, result, mulHalfAdd]
-    rw [BitVec.ofInt_add, BitVec.ofInt_toInt]
+  let results := operation (src.map s.reg) (view s).flags
+  let flagged := { s with flagQ := results.2.q }
+  have hargs : (src.map source).map ((view s).setReg none temp).reg = src.map s.reg := by
+    rw [List.map_map]
+    exact List.map_congr_left fun r _ => source_value s r
   have hq : MOp.exec1 sem ((view s).setReg none temp)
-      (.opaque (.data (halfAccFlags nTop mTop)) [] ([rn, rm, ra].map source)) =
+      (.opaque (.data fun args flags => ([], (operation args flags).2)) [] (src.map source)) =
         (.ok ((view flagged).setReg none temp), []) := by
-    simp only [temp, MOp.exec1, MOp.step, List.map_cons, List.map_nil, source_value]
-    simp [sem, halfAccFlags, MState.setRegs, MState.setReg, flagged, setQ_eq, result, view]
+    simp only [MOp.exec1, MOp.step, hargs]
+    rfl
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true
-  · simp [hs, exec, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, Instr.width, hp]
+  · simp [hs, dataResult]
   by_cases hr : rd = Reg4.pc
-  · simp [hs, hr, MOp.run_cons, MOp.exec1, MOp.step, CExp.eval, seqR, exec,
-      Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, spWriteGuard, hp]
-  let written := (flagged.setReg rd result.1)
-  have hw : MOp.exec1 sem ((view flagged).setReg none temp)
-      (.setReg (some rd) (halfAccValue rn rm ra nTop mTop)) =
-        (.ok ((view written).setReg none temp), []) := by
-    simp only [MOp.exec1, MOp.step, hvalue]
+  · simp [hs, hr, MOp.run_cons, MOp.exec1, MOp.step, CExp.eval, seqR, dataResult]
+  let written := flagged.setReg rd word
+  have hw : MOp.exec1 sem ((view flagged).setReg none temp) (.setReg (some rd) value) =
+      (.ok ((view written).setReg none temp), []) := by
+    have hv : value.eval ((view flagged).setReg none temp) = word := hvalue results.2.q
+    simp only [MOp.exec1, MOp.step, hv]
     simp [written, view, MState.setReg, State.setReg, hr]
     funext r
     cases r <;> simp
@@ -485,42 +477,111 @@ theorem multiplyHalfAccumulate_run (prof : Profile) (rd rn rm ra : Reg4) (nTop m
   simp only [hs, hr, ↓reduceIte, Bool.false_eq_true, List.cons_append, List.nil_append,
     MOp.run_cons, hguard, hpc, hq, hw, hseq]
   rw [finishData]
-  simp [written, flagged, result, exec, Instr.feature, Profile.allowsFeature, itIllegal,
-    Instr.isBranch, spWriteGuard, Instr.width, hp, hs, hr, State.setReg, setQ_eq]
+  simp only [dataResult, hs, Bool.not_eq_true, ↓reduceIte, Bool.false_or, List.contains_cons,
+    List.contains_nil, Bool.or_false, beq_iff_eq, eq_comm (a := Reg4.pc), hr]
+  simp [written, flagged, results, hresult, hr, assignWords, installFlags,
+    preserveNZCV, State.setReg]
+  rfl
+
+private def halfAcc (nTop mTop : Bool) (args : List Word32) (flags : Flags) :
+    List Word32 × Flags :=
+  match args with
+  | [x, y, z] => let (v, sat) := mulHalfAdd x y z nTop mTop
+      ([v], { flags with q := flags.q || sat })
+  | _ => ([], flags)
+
+private def halfAccValue (rn rm ra : Reg4) (nTop mTop : Bool) : VExp 32 Reg :=
+  .bin .add (.bin .mul (signedHalf rn nTop) (signedHalf rm mTop)) (readReg ra)
+
+def multiplyHalfAccumulate (rd rn rm ra : Reg4) (nTop mTop : Bool) : List Op :=
+  writeWithQ rd [rn, rm, ra] (halfAccValue rn rm ra nTop mTop) (halfAcc nTop mTop)
+
+theorem multiplyHalfAccumulate_run (prof : Profile) (rd rn rm ra : Reg4) (nTop mTop : Bool)
+    (s : State) (hp : prof.dsp = true) :
+    MOp.run sem (multiplyHalfAccumulate rd rn rm ra nTop mTop) (view s) =
+      ((exec prof (.smlaxy rd rn rm ra nTop mTop) s).elim .fault (fun t => .ok (view t)), []) := by
+  unfold multiplyHalfAccumulate
+  rw [writeWithQ_run s rd [rn, rm, ra] _ _ (mulHalfAdd (s.reg rn) (s.reg rm) (s.reg ra) nTop mTop).1,
+    dataWrite_run]
+  · by_cases hr : rd = Reg4.pc <;>
+    by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
+    simp [dataResult, halfAcc, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature,
+      Profile.allowsFeature, itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg,
+      setQ_eq, eq_comm (a := Reg4.pc), hr, hs, hp]
+  · rfl
+  · intro q
+    simp only [halfAccValue, VExp.eval, BinOp.eval, signedHalf_eval s _ _ _ (readReg_afterQ s _ q),
+      readReg_afterQ, ← BitVec.ofInt_mul, mulHalfAdd]
+    rw [BitVec.ofInt_add, BitVec.ofInt_toInt]
+
+private theorem signExtendHalf_swap (x : Word32) (top : Bool) :
+    signExtendHalf (shiftC x .ror 16 false).1 top = signExtendHalf x (!top) := by
+  cases top <;>
+    simp only [signExtendHalf, shiftC, Nat.reduceBEq, Nat.reduceMod, Nat.reduceSub, ↓reduceIte,
+      Bool.false_eq_true, Bool.not_true, Bool.not_false] <;>
+    apply congrArg BitVec.toInt <;> apply BitVec.eq_of_getLsbD_eq <;> intro i hi <;>
+    simp only [BitVec.getLsbD_extractLsb', BitVec.getLsbD_or, BitVec.getLsbD_shiftLeft,
+      BitVec.getLsbD_ushiftRight] <;>
+    simp (disch := omega) [hi, BitVec.getLsbD_of_ge] <;> omega
+
+private def dualValue (rn rm : Reg4) (acc : Option Reg4) (exchange : Bool) : VExp 32 Reg :=
+  let product := .bin .add (.bin .mul (signedHalf rn false) (signedHalf rm exchange))
+    (.bin .mul (signedHalf rn true) (signedHalf rm (!exchange)))
+  match acc with
+  | none => product
+  | some r => .bin .add product (readReg r)
+
+private theorem dualValue_eval (s : State) (rn rm : Reg4) (acc : Option Reg4) (exchange q : Bool) :
+    (dualValue rn rm acc exchange).eval ((view { s with flagQ := q }).setReg none (s.pc + 4#32)) =
+      (mulDualAdd (s.reg rn) (s.reg rm) (acc.map fun r => (s.reg r).toInt) exchange).1 := by
+  cases acc <;> cases exchange <;>
+    simp only [dualValue, mulDualAdd, VExp.eval, BinOp.eval,
+      signedHalf_eval s _ _ _ (readReg_afterQ s _ q), readReg_afterQ,
+      signExtendHalf_swap, Bool.false_eq_true, ↓reduceIte, Bool.not_true, Bool.not_false,
+      Option.map_none, Option.map_some, ← BitVec.ofInt_mul, ← BitVec.ofInt_add]
+  all_goals simp only [BitVec.ofInt_add, BitVec.ofInt_toInt]
+
+private def dualOperation (exchange : Bool) (args : List Word32) (flags : Flags) :
+    List Word32 × Flags :=
+  match args with
+  | x :: y :: rest =>
+    let (v, sat) := mulDualAdd x y (rest.head?.map BitVec.toInt) exchange
+    ([v], { flags with q := flags.q || sat })
+  | _ => ([], flags)
 
 def multiplyDual (rd rn rm : Reg4) (exchange : Bool) : List Op :=
-  dataWrite false [rd] [rn, rm] (fun args flags =>
-    match args with
-    | [x, y] => let (v, sat) := mulDualAdd x y none exchange
-        ([v], { flags with q := flags.q || sat })
-    | _ => ([], flags)) 4
+  writeWithQ rd [rn, rm] (dualValue rn rm none exchange) (dualOperation exchange)
 
 theorem multiplyDual_run (prof : Profile) (rd rn rm : Reg4) (exchange : Bool) (s : State) (hp : prof.dsp = true) :
     MOp.run sem (multiplyDual rd rn rm exchange) (view s) =
       ((exec prof (.smuad rd rn rm exchange) s).elim .fault (fun t => .ok (view t)), []) := by
   unfold multiplyDual
-  rw [dataWrite_run]
-  by_cases hr : rd = Reg4.pc <;>
-  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
-    itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs, hp]
+  rw [writeWithQ_run s rd [rn, rm] _ _ (mulDualAdd (s.reg rn) (s.reg rm) none exchange).1,
+    dataWrite_run]
+  · by_cases hr : rd = Reg4.pc <;>
+    by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
+    simp [dataResult, dualOperation, assignWords, installFlags, preserveNZCV, view, exec,
+      Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, spWriteGuard,
+      Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs, hp]
+  · rfl
+  · exact dualValue_eval s rn rm none exchange
 
 def multiplyDualAccumulate (rd rn rm ra : Reg4) (exchange : Bool) : List Op :=
-  dataWrite false [rd] [rn, rm, ra] (fun args flags =>
-    match args with
-    | [x, y, z] => let (v, sat) := mulDualAdd x y (some z.toInt) exchange
-        ([v], { flags with q := flags.q || sat })
-    | _ => ([], flags)) 4
+  writeWithQ rd [rn, rm, ra] (dualValue rn rm (some ra) exchange) (dualOperation exchange)
 
 theorem multiplyDualAccumulate_run (prof : Profile) (rd rn rm ra : Reg4) (exchange : Bool) (s : State) (hp : prof.dsp = true) :
     MOp.run sem (multiplyDualAccumulate rd rn rm ra exchange) (view s) =
       ((exec prof (.smlad rd rn rm ra exchange) s).elim .fault (fun t => .ok (view t)), []) := by
   unfold multiplyDualAccumulate
-  rw [dataWrite_run]
-  by_cases hr : rd = Reg4.pc <;>
-  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
-    itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs, hp]
+  rw [writeWithQ_run s rd [rn, rm, ra] _ _ (mulDualAdd (s.reg rn) (s.reg rm) (some (s.reg ra).toInt) exchange).1,
+    dataWrite_run]
+  · by_cases hr : rd = Reg4.pc <;>
+    by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
+    simp [dataResult, dualOperation, assignWords, installFlags, preserveNZCV, view, exec,
+      Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, spWriteGuard,
+      Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs, hp]
+  · rfl
+  · exact dualValue_eval s rn rm (some ra) exchange
 
 def saturatingAddSub (sub dbl : Bool) (rd rm rn : Reg4) : List Op :=
   dataWrite false [rd] [rm, rn] (fun args flags =>
