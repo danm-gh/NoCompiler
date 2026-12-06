@@ -216,34 +216,7 @@ theorem Sig.Post_setPc {σ : Sig} {ι : Val} {F : TokFp} {s0 s : State} (pc : Wo
   obtain ⟨ι', F', h1, h2, h3, h4, h5, h6⟩ := h
   exact ⟨ι', F', h1, by simpa [Sig.RegsHave] using h2, h3, by simpa using h4, h5, h6⟩
 
-theorem writesReg_step {P : Perm} {i : Instr} {rd : Reg} (hw : writesReg i = some rd) (s : State) :
-    InstrOk P i s ∧ ∃ s', exec i s = some s' := by
-  cases i <;> simp_all [writesReg, InstrOk, exec]
-
-/-- A register-writing instruction, then the edge to the next one. -/
-theorem Fn.arith_step (hst : f.StructSpec) {c : Code} {P : Perm} {D : Dom} {Q : State → Prop} (rn : Runner c P D Q)
-    {s0 : State} {ι0 : Val} {F : TokFp} {k : Nat} {S : STy} {s : State} {ι : Val} {i : Instr}
-    (cont : ∀ (S1 : STy) (s' : State) (ι1 : Val) (k' : Nat), s'.pc = f.pcOf k' →
-      Inv f T P s0 ι0 S1 s' ι1 F → (∀ y : Nat, y < f.fresh → ι1 y = ι y) →
-      f.edge (some k) S1 k' = true → rn.later s')
-    (hd : D.mem s.pc) (hI : Inv f T P s0 ι0 S s ι F) (hi : c.instr s.pc = some i)
-    (hpc : s.pc = f.pcOf k) (hk : f.arithOk k S i = true) : rn.R s := by
-  unfold Fn.arithOk at hk
-  cases hw : writesReg i with
-  | none => rw [hw] at hk; cases hk
-  | some rd =>
-    rw [hw] at hk
-    simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hk
-    obtain ⟨hrd, hk⟩ := hk
-    split at hk
-    · rename_i S' ha
-      obtain ⟨hok, s', hx⟩ := writesReg_step (P := P) hw s
-      obtain ⟨ι', g1, hI', hpc'⟩ := f.arith_sound hst.protFresh hI hw hrd ha hx
-      exact rn.exec hd hI.live hi hok hx (rn.later_next _ (cont _ _ ι' (k + 1)
-        (by rw [hpc', hpc, f.pcOf_succ]) hI' g1 hk))
-    · cases hk
-
-/-- A register write: through the lowering when affine (`Fn.affineAlu`), else by `arith`. -/
+/-- A register write: through the lowering (`CtlFlow.Fn.flow_step`). -/
 theorem Fn.alu_step (hst : f.StructSpec) {c : Code} {P : Perm} {D : Dom} {Q : State → Prop} (rn : Runner c P D Q)
     {s0 : State} {ι0 : Val} {F : TokFp} {k : Nat} {S : STy} {s : State} {ι : Val} {i : Instr}
     (cont : ∀ (S1 : STy) (s' : State) (ι1 : Val) (k' : Nat), s'.pc = f.pcOf k' →
@@ -251,10 +224,7 @@ theorem Fn.alu_step (hst : f.StructSpec) {c : Code} {P : Perm} {D : Dom} {Q : St
       f.edge (some k) S1 k' = true → rn.later s')
     (hd : D.mem s.pc) (hI : Inv f T P s0 ι0 S s ι F) (hi : c.instr s.pc = some i)
     (hpc : s.pc = f.pcOf k) (hk : f.aluOk k S i = true) : rn.R s := by
-  unfold Fn.aluOk at hk
-  split at hk
-  · exact CtlFlow.Fn.flow_step hst rn cont hd hI hi hpc hk
-  · exact f.arith_step hst rn cont hd hI hi hpc hk
+  exact CtlFlow.Fn.flow_step hst rn cont hd hI hi hpc hk
 
 /-- A tail call (`tail`): the callee returns to this function's caller. -/
 theorem Fn.tail_step (hst : f.StructSpec) {c : Code} {D : Dom}

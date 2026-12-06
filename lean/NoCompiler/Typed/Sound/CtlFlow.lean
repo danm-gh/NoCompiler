@@ -114,6 +114,58 @@ theorem instrOf_exec {x : RV64.Lower.Opaque} {rd : Reg} {srcs : List LReg} {i : 
       simp [exec, this, RV64.Lower.Opaque.eval, RV64.Lower.view_reg]
     · cases h
 
+theorem vbeq_eq : ∀ {a b : VExp 64 LReg}, vbeq a b = true → a = b
+  | .lit a, .lit b, h => by simp [vbeq] at h; rw [h]
+  | .reg a, .reg b, h => by simp [vbeq] at h; rw [h]
+  | .pc, .pc, _ => rfl
+  | .bin o a b, .bin o' a' b', h => by
+    simp only [vbeq, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨rfl, h1⟩, h2⟩ := h
+    rw [vbeq_eq h1, vbeq_eq h2]
+  | .not a, .not b, h => by simp only [vbeq] at h; rw [vbeq_eq h]
+  | .flag x, .flag y, h => by simp [vbeq] at h; rw [h]
+  | .lit _, .reg _, h | .lit _, .pc, h | .lit _, .bin .., h | .lit _, .not _, h | .lit _, .flag _, h
+  | .reg _, .lit _, h | .reg _, .pc, h | .reg _, .bin .., h | .reg _, .not _, h | .reg _, .flag _, h
+  | .pc, .lit _, h | .pc, .reg _, h | .pc, .bin .., h | .pc, .not _, h | .pc, .flag _, h
+  | .bin .., .lit _, h | .bin .., .reg _, h | .bin .., .pc, h | .bin .., .not _, h | .bin .., .flag _, h
+  | .not _, .lit _, h | .not _, .reg _, h | .not _, .pc, h | .not _, .bin .., h | .not _, .flag _, h
+  | .flag _, .lit _, h | .flag _, .reg _, h | .flag _, .pc, h | .flag _, .bin .., h | .flag _, .not _, h => by
+    simp [vbeq] at h
+
+theorem any_vbeq {o : Option (VExp 64 LReg)} {e : VExp 64 LReg} (h : o.any (vbeq · e) = true) :
+    o = some e := by
+  cases o with
+  | none => simp at h
+  | some e' => simp only [Option.any_some] at h; rw [vbeq_eq h]
+
+/-- The instruction `instrOfExp` names writes the expression's value. -/
+theorem instrOfExp_exec {rd : Reg} {e : VExp 64 LReg} {i : Instr} (h : instrOfExp rd e = some i)
+    (s : State) :
+    writesReg i = some rd ∧
+      exec i s = some ((s.setReg rd (e.eval (RV64.Lower.view s))).setPc (s.pc + 4)) := by
+  unfold instrOfExp at h
+  split at h
+  · rename_i a b _
+    obtain ⟨op, hop, rfl⟩ := Option.map_eq_some_iff.1 h
+    have hp := List.find?_some hop; have he := any_vbeq hp
+    refine ⟨rfl, ?_⟩
+    rw [RV64.Lower.rExp_eval s a b he]; simp [exec]
+  · rename_i a _
+    split at h
+    · rename_i c _
+      split at h
+      · rename_i op hop
+        cases h
+        have hp := List.find?_some hop; have he := any_vbeq hp
+        refine ⟨rfl, ?_⟩
+        rw [RV64.Lower.iExp_eval s a _ he]; simp [exec]
+      · obtain ⟨op, hop, rfl⟩ := Option.map_eq_some_iff.1 h
+        have hp := List.find?_some hop; have he := any_vbeq hp
+        refine ⟨rfl, ?_⟩
+        rw [RV64.Lower.shExp_eval s a _ he]; simp [exec]
+    · cases h
+  · cases h
+
 theorem sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) (ι : Val) :
     Generic.Transfer.Sound (transfer f f.rules) RV64.Lower.sem P (Holds f T P s0 ι0 F ι) where
   step := by
@@ -130,21 +182,34 @@ theorem sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) (ι : Val) :
         rename_i hrd
         have h0 : rd ≠ 0 := fun h => hrd (Or.inl h)
         have h2 : rd ≠ 2 := fun h => hrd (Or.inr h)
-        cases hs
         have hm : MOp.step RV64.Lower.sem (RV64.Lower.view s) (.setReg (some rd) e) =
             (.ok (RV64.Lower.view (s.setReg rd (e.eval (RV64.Lower.view s)))), []) := by
           simp only [MOp.step]; rw [RV64.Lower.view_setReg s rd _ h0]
         have hpc0 : (s.setReg rd (e.eval (RV64.Lower.view s))).setPc s.pc =
             s.setReg rd (e.eval (RV64.Lower.view s)) := by
           rw [← RV64.Lower.State.setReg_pc s rd (e.eval (RV64.Lower.view s))]; rfl
-        refine ⟨_, [], hm, ?_, by simp⟩
-        split
+        split at hs
         · rename_i ie hie
+          cases hs
+          refine ⟨_, [], hm, ?_, by simp⟩
           have hv : HasInt ι' (e.eval (RV64.Lower.view s)) ie := affine_sound rfl hI.regs hpc hie
           have hI' := hI.exact h2 hv s.pc
           rw [hpc0] at hI'
           exact ⟨_, ι', rfl, by simp [hpc], hI', hag⟩
-        · obtain ⟨ι'', g, hI'⟩ := hI.any hprot h2 (e.eval (RV64.Lower.view s)) s.pc
+        split at hs
+        · rename_i i hi
+          simp only [Option.map_eq_some_iff] at hs
+          obtain ⟨S', ha, rfl⟩ := hs
+          obtain ⟨hw, hx⟩ := instrOfExp_exec hi s
+          obtain ⟨ι'', g, hI', -⟩ := f.arith_sound hprot hI hw h2 (ha : f.arith q.S i = some S') hx
+          have hI2 := hI'.setPc s.pc
+          have e2 : ((s.setReg rd (e.eval (RV64.Lower.view s))).setPc (s.pc + 4)).setPc s.pc =
+              s.setReg rd (e.eval (RV64.Lower.view s)) := hpc0
+          rw [e2] at hI2
+          exact ⟨_, [], hm, ⟨_, ι'', rfl, by simp [hpc], hI2, fun y hy => (g y hy).trans (hag y hy)⟩, by simp⟩
+        · cases hs
+          refine ⟨_, [], hm, ?_, by simp⟩
+          obtain ⟨ι'', g, hI'⟩ := hI.any hprot h2 (e.eval (RV64.Lower.view s)) s.pc
           rw [hpc0] at hI'
           exact ⟨_, ι'', rfl, by simp [hpc], hI', fun y hy => (g y hy).trans (hag y hy)⟩
     case «opaque» x ds srcs =>

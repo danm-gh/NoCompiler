@@ -79,6 +79,54 @@ def instrOf (x : RV64.Lower.Opaque) (rd : Reg) : List LReg → Option Instr
     | _ => none
   | _ => none
 
+/-- Structural equality of lowered expressions. -/
+def vbeq : VExp 64 LReg → VExp 64 LReg → Bool
+  | .lit a, .lit b => a == b
+  | .reg a, .reg b => a == b
+  | .pc, .pc => true
+  | .bin o a b, .bin o' a' b' => o == o' && vbeq a a' && vbeq b b'
+  | .not a, .not b => vbeq a b
+  | .flag x, .flag y => x == y
+  | _, _ => false
+
+/-- The registers of an expression, in order. -/
+def regsOf : VExp 64 LReg → List Reg
+  | .reg (some r) => [r]
+  | .bin _ a b => regsOf a ++ regsOf b
+  | .not a => regsOf a
+  | _ => []
+
+/-- The literals of an expression, in order. -/
+def litsOf : VExp 64 LReg → List Word
+  | .lit c => [c]
+  | .bin _ a b => litsOf a ++ litsOf b
+  | .not a => litsOf a
+  | _ => []
+
+def ropsDirect : List ROp :=
+  [.add, .sub, .sll, .srl, .sra, .xor, .or, .and, .mul, .sh1add, .sh2add, .sh3add, .andn, .orn, .xnor]
+def iopsDirect : List IOp := [.addi, .xori, .ori, .andi]
+def shopsDirect : List ShOp := [.slli, .srli, .srai]
+
+/-- The RV64 instruction a register write `rd := e` of the lowering performs, when `e` is the
+    expression of a register operation (`Lower.rExp`, `iExp`, `shExp`). -/
+def instrOfExp (rd : Reg) (e : VExp 64 LReg) : Option Instr :=
+  match regsOf e with
+  | [a, b] =>
+    (ropsDirect.find? fun op => (RV64.Lower.rExp op (RV64.Lower.readReg a) (RV64.Lower.readReg b)).any (vbeq · e)).map
+      fun op => .rop op rd a b
+  | [a] =>
+    match litsOf e with
+    | [c] =>
+      match iopsDirect.find? (fun op =>
+          (RV64.Lower.iExp op (RV64.Lower.readReg a) (RV64.Lower.imm64 (c.setWidth 12))).any (vbeq · e)) with
+      | some op => some (.iop op rd a (c.setWidth 12))
+      | none =>
+        (shopsDirect.find? fun op => (RV64.Lower.shExp op (RV64.Lower.readReg a) (c.setWidth 6)).any (vbeq · e)).map
+          fun op => .shift op rd a (c.setWidth 6)
+    | _ => none
+  | _ => none
+
 def step (f : Fn) (R : Rules) (q : Q) : RV64.Lower.Op → Option Q
   | .guard c => if known q c = some true then some q else none
   | .setPc e => (Generic.Known.eval (fun _ => none) q.pc (fun _ => none) e).map fun pc => { q with pc }
@@ -86,9 +134,13 @@ def step (f : Fn) (R : Rules) (q : Q) : RV64.Lower.Op → Option Q
   -- here: the frame rules own `sp`, and a lowering never writes `x0`)
   | .setReg (some rd) e =>
     if rd = 0 ∨ rd = 2 then none else
-    some { q with S := match affine q e with
-      | some ie => q.S.setReg rd (some ie)
-      | none => Fn.anyWord q.S rd (f.freshAt q.S) }
+    match affine q e with
+    | some ie => some { q with S := q.S.setReg rd (some ie) }
+    | none =>
+      -- a register operation the lowering states directly: the instruction's arithmetic rule
+      match instrOfExp rd e with
+      | some i => (R.arith q.S i).map fun S => { q with S }
+      | none => some { q with S := Fn.anyWord q.S rd (f.freshAt q.S) }
   -- a load into a register other than `x0`/`sp`, at an affine address (`Fn.loadE`)
   | .load (some rd) acc a =>
     if rd = 0 ∨ rd = 2 then none else

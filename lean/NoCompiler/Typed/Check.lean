@@ -25,7 +25,7 @@ def arith (S : STy) (i : Instr) : Option STy :=
   let x := f.freshAt S
   let r := S.reg
   match i with
-  -- lui, auipc, addi, add, sub, slli, shNadd: through the lowering (`Fn.aluOk`, CtlFlow.lean)
+  -- the register writes go through the lowering (`Fn.aluOk`, CtlFlow.lean), which applies these rules
   | .rop .mul rd a b =>
     match r a, r b with
     | some e1, some ⟨c, []⟩ => some (S.setReg rd (some (e1.smul c)))
@@ -353,14 +353,6 @@ def frameOk (k : Nat) (S : STy) (op : IOp) (rs : Reg) (imm : BitVec 12) : Bool :
     else false
   | _, _ => false
 
-/-- A register write; `sp` is written only by the frame rules (not yet supported). -/
-def arithOk (k : Nat) (S : STy) (i : Instr) : Bool :=
-  match writesReg i with
-  | some rd => rd != 2 && match f.arith S i with
-    | some S' => f.edge (some k) S' (k + 1)
-    | none => false
-  | none => false
-
 /-! ### Calls (the note's 呼出し rule, Lemma 8) -/
 
 /-- A constant the entry constraint fixes `y` to (a conjunct `y = c`), e.g. a static data
@@ -638,23 +630,8 @@ def tailRegOk (S : STy) (rs : Reg) (off : BitVec 12) : Bool :=
   | some e => e.terms.isEmpty && f.tailAt S ((BitVec.ofInt 64 e.const + off.signExtend 64) &&& ~~~1)
   | none => false
 
-/-- Register writes the shared affine evaluator states exactly: checked through the lowering
-    (CtlFlow.lean); every other register write by the rules of `arith`. -/
-def affineAlu : Instr → Bool
-  | .lui .. | .auipc .. | .iop .addi .. | .rop .add .. | .rop .sub .. | .rop .sh1add ..
-  | .rop .sh2add .. | .rop .sh3add .. | .shift .slli .. => true
-  | _ => false
-
-/-- The register writes the lowering leaves opaque (`RV64.Lower.alu`). -/
-def opaqueAlu : Instr → Bool
-  | .addiw .. | .shiftw .. | .rwop .. | .uop .. => true
-  | .iop op .. => (RV64.Lower.iExp op (.lit 0) (.lit 0)).isNone
-  | .shift op .. => (RV64.Lower.shExp op (.lit 0) 0).isNone
-  | .rop op .. => (RV64.Lower.rExp op (.lit 0) (.lit 0)).isNone
-  | _ => false
-
-def aluOk (k : Nat) (S : STy) (i : Instr) : Bool :=
-  if affineAlu i || opaqueAlu i then CtlFlow.Fn.flowOk f f.rules k S i else f.arithOk k S i
+/-- A register write: through the lowering (CtlFlow.lean); `sp` only by the frame rules. -/
+def aluOk (k : Nat) (S : STy) (i : Instr) : Bool := CtlFlow.Fn.flowOk f f.rules k S i
 
 /-- Check instruction `k`, decoded as `i`, at a point of type `S`. -/
 def instrAt (k : Nat) (S : STy) : Instr → Bool
