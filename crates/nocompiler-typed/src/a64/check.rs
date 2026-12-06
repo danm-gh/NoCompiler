@@ -19,7 +19,7 @@ use crate::point::{
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, SInv};
 use crate::target::Target;
-use crate::transfer::{Access, AccessProof, AddSub, Arithmetic, Operand, branch};
+use crate::transfer::{Access, AccessProof, AddSub, Arithmetic, Demand as Need, Indexing, Operand, RegisterEffect, branch, register_mask};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The flags as the rules know them: those of `a − b` (`sub`) or `a + b`.
@@ -403,6 +403,12 @@ pub struct Statics {
     pub fn_addr: BTreeMap<String, Lin>,
 }
 
+fn immediate_address(base: Lin, offset: i64, indexing: Indexing) -> (Lin, Option<Lin>) {
+    crate::transfer::address::<std::convert::Infallible>(
+        base, &Lin::konst(offset as i128), indexing, || Ok(Lin::default())
+    ).expect("AArch64 addresses fall back on overflow")
+}
+
 fn index_overflow(line: usize) -> CheckError {
     CheckError::new(Rule::Syntax, line, "overflow in an index expression")
 }
@@ -489,14 +495,28 @@ impl Ck<'_> {
         }
     }
 
-    fn write_any(&mut self, s: &Ty, rd: XReg, x: Var, line: usize) -> F<Ty> {
+    fn write_any(&self, s: &Ty, rd: XReg, x: Var, line: usize) -> F<Ty> {
+        if rd == XReg::Zr {
+            return self.write(s, rd, Lin::var(x), line);
+        }
+        self.write_below(s, rd, x, TWO64, line)
+    }
+
+    fn write_below(&self, s: &Ty, rd: XReg, x: Var, bound: i128, line: usize) -> F<Ty> {
         let value = Lin::var(x);
         let mut t = self.write(s, rd, value.clone(), line)?;
-        if rd != XReg::Zr {
-            t.facts
-                .splice(0..0, Formula::unsigned_bounds(&value, TWO64).unwrap());
-        }
+        t.facts.splice(0..0, Formula::unsigned_bounds(&value, bound).unwrap());
         Ok(t)
+    }
+
+    fn aligned_stack_access(&mut self, s: &Ty, base: XReg, line: usize) -> F<()> {
+        if base == XReg::Sp {
+            let sp = s.regs.get(&31).cloned().unwrap_or_default();
+            if !self.ent(s, &Formula::Dvd(16, sp)) {
+                return self.err(Rule::StackShape, line, "an access through sp needs sp 16-byte aligned");
+            }
+        }
+        Ok(())
     }
 
     /// The type after writing to `rd` a value below 2^32 congruent to `e` modulo 2^32 (the Lean
@@ -734,14 +754,9 @@ impl Ck<'_> {
                 // (address, written-back base)
                 let mut idx_facts = Vec::new();
                 let (ea, wb) = match addr.clone() {
-                    Addr::Offset(_, o) => (b.add_const(o as i128).unwrap_or_default(), None),
-                    Addr::Pre(_, o) => {
-                        let m = b.add_const(o as i128).unwrap_or_default();
-                        (m.clone(), Some(m))
-                    }
-                    Addr::Post(_, o) => {
-                        (b.clone(), Some(b.add_const(o as i128).unwrap_or_default()))
-                    }
+                    Addr::Offset(_, o) => immediate_address(b, o, Indexing::Offset),
+                    Addr::Pre(_, o) => immediate_address(b, o, Indexing::Before),
+                    Addr::Post(_, o) => immediate_address(b, o, Indexing::After),
                     Addr::Reg(_, ix, k) => match self.read(s, ix) {
                         Some(i) => (
                             b.add(&i.scale(1i128 << k).unwrap_or_default())
@@ -803,16 +818,7 @@ impl Ck<'_> {
                 }
                 let s = &s_idx;
                 let in_stack = self.stack_for(s, &ea, *bytes as i128);
-                if base == XReg::Sp {
-                    let spe = s.regs.get(&31).cloned().unwrap_or_default();
-                    if !self.ent(s, &Formula::Dvd(16, spe)) {
-                        return self.err(
-                            Rule::StackShape,
-                            line,
-                            "an access through sp needs sp 16-byte aligned",
-                        );
-                    }
-                }
+                self.aligned_stack_access(s, base, line)?;
                 if store {
                     if !self.fieldless() {
                         return self.err(
@@ -900,10 +906,7 @@ impl Ck<'_> {
                 } else {
                     1i128 << (8 * *bytes as u32)
                 };
-                let mut t = self.write(&s1, *rt, Lin::var(x), line)?;
-                t.facts
-                    .splice(0..0, Formula::unsigned_bounds(&Lin::var(x), bound).unwrap());
-                vec![(next, t)]
+                vec![(next, self.write_below(&s1, *rt, x, bound, line)?)]
             }
             Ins::Ret { rn } => {
                 if *rn != XReg::X(30) {
@@ -961,10 +964,10 @@ impl Ck<'_> {
             } => {
                 // the Lean `pairMemSuccs` (through a held capability), else `pairSuccs` (a pair
                 // of x registers through the stack, each word a slot)
-                let (base, off, pre, post) = match *addr {
-                    Addr::Offset(b, o) => (b, o, false, false),
-                    Addr::Pre(b, o) => (b, o, true, false),
-                    Addr::Post(b, o) => (b, o, false, true),
+                let (base, off, indexing) = match *addr {
+                    Addr::Offset(b, o) => (b, o, Indexing::Offset),
+                    Addr::Pre(b, o) => (b, o, Indexing::Before),
+                    Addr::Post(b, o) => (b, o, Indexing::After),
                     _ => unreachable!("the parser makes only these"),
                 };
                 if base == XReg::Zr {
@@ -977,24 +980,8 @@ impl Ck<'_> {
                         format!("the base register {} has no known value", base.name()),
                     );
                 };
-                let m = b.add_const(off as i128).unwrap_or_default();
-                let (ea, wb) = if pre {
-                    (m.clone(), Some(m))
-                } else if post {
-                    (b.clone(), Some(m))
-                } else {
-                    (m, None)
-                };
-                if base == XReg::Sp {
-                    let spe = s.regs.get(&31).cloned().unwrap_or_default();
-                    if !self.ent(s, &Formula::Dvd(16, spe)) {
-                        return self.err(
-                            Rule::StackShape,
-                            line,
-                            "an access through sp needs sp 16-byte aligned",
-                        );
-                    }
-                }
+                let (ea, wb) = immediate_address(b, off, indexing);
+                self.aligned_stack_access(s, base, line)?;
                 if wb.is_some() && (*rt1 == base || *rt2 == base) {
                     return self.err(
                         Rule::Profile,
@@ -1033,15 +1020,9 @@ impl Ck<'_> {
                     // each word a fresh value below 2^(8·bytes) (Lean `writeBelow`)
                     let bound = 1i128 << (8 * nb);
                     let x1 = self.fresh_at(s);
-                    let mut t1 = self.write(&t0, *rt1, Lin::var(x1), line)?;
-                    t1.facts
-                        .insert(0, Formula::lt(&Lin::var(x1), &Lin::konst(bound)).unwrap());
-                    t1.facts.insert(0, Formula::Ge(Lin::var(x1)));
+                    let t1 = self.write_below(&t0, *rt1, x1, bound, line)?;
                     let x2 = self.fresh_at(&t1);
-                    let mut t2 = self.write(&t1, *rt2, Lin::var(x2), line)?;
-                    t2.facts
-                        .insert(0, Formula::lt(&Lin::var(x2), &Lin::konst(bound)).unwrap());
-                    t2.facts.insert(0, Formula::Ge(Lin::var(x2)));
+                    let t2 = self.write_below(&t1, *rt2, x2, bound, line)?;
                     return Ok(Some(vec![(next, t2)]));
                 }
                 if *w32 && self.stack_for(s, &ea, 8) {
@@ -1276,12 +1257,13 @@ impl Ck<'_> {
                                 format!("the base register {} has no known value", b.name()),
                             );
                         };
-                        let m = bv.add_const(*o as i128).unwrap_or_default();
-                        match addr {
-                            Addr::Offset(..) => (*b, m, None),
-                            Addr::Pre(..) => (*b, m.clone(), Some(m)),
-                            _ => (*b, bv, Some(m)),
-                        }
+                        let indexing = match addr {
+                            Addr::Offset(..) => Indexing::Offset,
+                            Addr::Pre(..) => Indexing::Before,
+                            _ => Indexing::After,
+                        };
+                        let (address, update) = immediate_address(bv, *o, indexing);
+                        (*b, address, update)
                     }
                     Addr::Reg(b, ix, k) => match (self.read(s, *b), self.read(s, *ix)) {
                         (Some(bv), Some(iv)) => (
@@ -1309,16 +1291,7 @@ impl Ck<'_> {
                 if base == XReg::Zr {
                     return self.err(Rule::MemBounds, line, "an access through the zero register");
                 }
-                if base == XReg::Sp {
-                    let spe = s.regs.get(&31).cloned().unwrap_or_default();
-                    if !self.ent(s, &Formula::Dvd(16, spe)) {
-                        return self.err(
-                            Rule::StackShape,
-                            line,
-                            "an access through sp needs sp 16-byte aligned",
-                        );
-                    }
-                }
+                self.aligned_stack_access(s, base, line)?;
                 let mut t = s.clone();
                 if *load {
                     if !self.cap_for(s, &ea, n) && !self.stack_for(s, &ea, n) {
@@ -1934,14 +1907,13 @@ impl Ck<'_> {
         }
         // the type after the call (the Lean `afterCallAt`)
         let x = self.fresh_at(s);
-        let mut rho = th.clone();
-        for (i, y) in g.out_vars.iter().enumerate() {
+        let rho = crate::program::call_outputs(&g, th, |i, _| {
             let v = Var(x.0 + i as u32);
             while self.names.len() as u32 <= v.0 {
                 self.names.fresh("x");
             }
-            rho.insert(*y, Lin::var(v));
-        }
+            v
+        });
         let mut t = Ty::default();
         for (r, e) in &s.regs {
             if PRESERVED.contains(r) {
@@ -2447,26 +2419,6 @@ fn annot_ty(
     Ok((t, meas, slots))
 }
 
-/// What the rest of the function needs at a point: the registers whose values it reads
-/// (`val`), the registers that must exist (`pres`, the return's `out` registers), and
-/// whether it reads the flags. A backward analysis over the successors.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Need {
-    val: u32,
-    pres: u32,
-    flags: bool,
-}
-
-impl Need {
-    fn union(self, o: Need) -> Need {
-        Need {
-            val: self.val | o.val,
-            pres: self.pres | o.pres,
-            flags: self.flags || o.flags,
-        }
-    }
-}
-
 fn bit(r: XReg) -> u32 {
     match r.num() {
         Some(n) => 1 << n,
@@ -2801,28 +2753,21 @@ fn inherit(f: &Func, t: &Ty, typed: u32, span: Option<&[usize]>, incoming: &[Ty]
         _ => None,
     };
     if let Some(stored) = stored {
-        for (c, e) in &first.slots.wide {
-            let hit = stored
-                .iter()
-                .any(|(o, n)| (*c as i128) < o + n && *o < (*c as i128) + 8);
-            if !hit && incoming[1..].iter().all(|s| s.slots.wide.get(c) == Some(e)) {
-                out.slots.wide.insert(*c, e.clone());
-                vars.extend(e.vars());
-            }
-        }
-        for (c, e) in &first.slots.narrow {
-            let hit = stored
-                .iter()
-                .any(|(o, n)| (*c as i128) < o + n && *o < (*c as i128) + 4);
-            if !hit
-                && incoming[1..]
-                    .iter()
-                    .all(|s| s.slots.narrow.get(c) == Some(e))
-            {
-                out.slots.narrow.insert(*c, e.clone());
-                vars.extend(e.vars());
-            }
-        }
+        let inherits_slot = |slot: i64, width: i128| {
+            let slot = slot as i128;
+            !stored.iter().any(|(offset, size)| slot < offset + size && *offset < slot + width)
+        };
+        let wide = crate::point::stable_slots(
+            &first.slots.wide, incoming[1..].iter().map(|s| &s.slots.wide),
+            |slot| inherits_slot(slot, 8),
+        );
+        let narrow = crate::point::stable_slots(
+            &first.slots.narrow, incoming[1..].iter().map(|s| &s.slots.narrow),
+            |slot| inherits_slot(slot, 4),
+        );
+        vars.extend(wide.values().chain(narrow.values()).flat_map(Lin::vars));
+        out.slots.wide.extend(wide);
+        out.slots.narrow.extend(narrow);
     }
     for p in &first.facts {
         let mut vs = std::collections::BTreeSet::new();
@@ -2847,7 +2792,6 @@ fn needs(
     callees: &BTreeMap<String, Sig>,
 ) -> Vec<Need> {
     let n = f.instrs.len();
-    let kept: u32 = KEPT.iter().map(|r| 1u32 << r).sum();
     let at_point = |k: usize, need: &[Need]| -> Need {
         match annotated.get(&k) {
             Some(t) => {
@@ -2861,205 +2805,108 @@ fn needs(
             None => need.get(k).copied().unwrap_or_default(),
         }
     };
-    crate::cfg::backward_requirements(n, |k| succ_ix(f, k), at_point, Need::union, |k, mut nd| {
-            let ins = &f.instrs[k].ins;
-            // the register an instruction writes, whether its value was needed, and the
-            // registers it reads to compute it
-            let def = |nd: &mut Need, rd: XReg| -> bool {
-                let b = bit(rd);
-                let v = nd.val & b != 0;
-                nd.val &= !b;
-                nd.pres &= !b;
-                v
-            };
-            let use_ = |nd: &mut Need, r: XReg| nd.val |= bit(r);
-            match ins {
-                Ins::Mov { rd, rm, .. } => {
-                    if def(&mut nd, *rd) {
-                        use_(&mut nd, *rm);
-                    }
-                }
-                Ins::AddSubReg { op, rd, rn, rm, .. } => {
-                    let fl = op.sets_flags() && std::mem::take(&mut nd.flags);
-                    if def(&mut nd, *rd) || fl {
-                        use_(&mut nd, *rn);
-                        use_(&mut nd, *rm);
-                    }
-                }
-                Ins::AddSubImm { op, rd, rn, .. } => {
-                    let fl = op.sets_flags() && std::mem::take(&mut nd.flags);
-                    if def(&mut nd, *rd) || fl {
-                        use_(&mut nd, *rn);
-                    }
-                }
-                Ins::Val { rd, op } => {
-                    if def(&mut nd, *rd) {
-                        match op {
-                            ValOp::Const(_) => {}
-                            ValOp::Movk { .. } => use_(&mut nd, *rd),
-                            ValOp::Bitfield { rn, .. }
-                            | ValOp::AndImm { rn, .. }
-                            | ValOp::Not { rm: rn } => use_(&mut nd, *rn),
-                            ValOp::Madd { rn, rm, ra, .. } => {
-                                use_(&mut nd, *rn);
-                                use_(&mut nd, *rm);
-                                use_(&mut nd, *ra);
-                            }
-                        }
-                    }
-                }
-                Ins::Adr { rd, .. } => {
-                    def(&mut nd, *rd);
-                }
-                Ins::AddLo12 { rd, rn, .. } => {
-                    if def(&mut nd, *rd) {
-                        use_(&mut nd, *rn);
-                    }
-                }
-                Ins::Dp { rd, flags } => {
-                    def(&mut nd, *rd);
-                    if *flags {
-                        nd.flags = false;
-                    }
-                }
-                Ins::CondCmp => nd.flags = false,
-                Ins::Sel { rd, rn, rm, .. } => {
-                    if def(&mut nd, *rd) {
-                        use_(&mut nd, *rn);
-                        use_(&mut nd, *rm);
-                        nd.flags = true;
-                    }
-                }
-                Ins::Ldr { rt, addr, .. } => {
-                    def(&mut nd, *rt);
-                    match addr {
-                        Addr::Offset(b, _)
-                        | Addr::Pre(b, _)
-                        | Addr::Post(b, _)
-                        | Addr::Lo12(b, _) => use_(&mut nd, *b),
-                        Addr::Reg(b, i, _) | Addr::RegW(b, i, _, _) => {
-                            use_(&mut nd, *b);
-                            use_(&mut nd, *i);
-                        }
-                        Addr::RegExt => {}
-                    }
-                }
-                Ins::Str { addr, rt, .. } => {
-                    // the stored value may become a stack slot
-                    use_(&mut nd, *rt);
-                    match addr {
-                        Addr::Offset(b, _)
-                        | Addr::Pre(b, _)
-                        | Addr::Post(b, _)
-                        | Addr::Lo12(b, _) => use_(&mut nd, *b),
-                        Addr::Reg(b, i, _) | Addr::RegW(b, i, _, _) => {
-                            use_(&mut nd, *b);
-                            use_(&mut nd, *i);
-                        }
-                        Addr::RegExt => {}
-                    }
-                }
-                Ins::Pair {
-                    load,
-                    rt1,
-                    rt2,
-                    addr,
-                    ..
-                } => {
-                    let b = match addr {
-                        Addr::Offset(b, _) | Addr::Pre(b, _) | Addr::Post(b, _) => *b,
-                        _ => XReg::Zr,
-                    };
-                    if *load {
-                        def(&mut nd, *rt1);
-                        def(&mut nd, *rt2);
-                    } else {
-                        use_(&mut nd, *rt1);
-                        use_(&mut nd, *rt2);
-                    }
-                    use_(&mut nd, b);
-                }
-                Ins::Cbz { rt, .. } | Ins::Tbz { rt, .. } => use_(&mut nd, *rt),
-                Ins::BCond { .. } => nd.flags = true,
-                Ins::Ret { rn } => {
-                    nd.val |= kept | bit(*rn);
-                    nd.pres |= kept;
-                    for (r, e) in &sig.outs {
-                        nd.pres |= 1 << r.0;
-                        // a bare `out` variable is any value, unless the exit constraint
-                        // speaks of it
-                        let constrained = e.as_var().is_some_and(|v| {
-                            let mut vs = std::collections::BTreeSet::new();
-                            Formula::and(sig.post.clone()).vars(&mut vs);
-                            vs.contains(&v)
-                        });
-                        if constrained || e.as_var().is_none_or(|v| !sig.out_vars.contains(&v)) {
-                            nd.val |= 1 << r.0;
-                        }
-                    }
-                }
-                Ins::TailCall { callee } => {
-                    nd.val |= kept;
-                    nd.pres |= kept;
-                    if let Some(g) = callees.get(callee) {
-                        for (r, _) in &g.ins {
-                            nd.val |= 1 << r.0;
-                        }
-                    }
-                }
-                Ins::Blr { rn } => {
-                    for r in 0..31u8 {
-                        if !PRESERVED.contains(&r) {
-                            def(&mut nd, XReg::X(r));
-                        }
-                    }
-                    nd.flags = false;
-                    nd.val |= (1 << 31) | bit(*rn);
-                    // the arguments of any callee it may be
-                    nd.val |= 0xff;
-                }
-                Ins::Bl { callee } => {
-                    // the callee keeps x19 to x29 and sp; the rest is its (or unknown)
-                    for r in 0..31u8 {
-                        if !PRESERVED.contains(&r) {
-                            def(&mut nd, XReg::X(r));
-                        }
-                    }
-                    nd.flags = false;
-                    nd.val |= 1 << 31;
-                    if let Some(g) = callees.get(callee) {
-                        for (r, _) in &g.ins {
-                            nd.val |= 1 << r.0;
-                        }
-                    }
-                }
-                Ins::Simd { gpr, flags, .. } => {
-                    if let Some(r) = gpr {
-                        def(&mut nd, *r);
-                    }
-                    if *flags {
-                        nd.flags = false;
-                    }
-                }
-                Ins::SimdMem { addr, .. } => match addr {
-                    Addr::Offset(b, _) | Addr::Pre(b, _) | Addr::Post(b, _) | Addr::Lo12(b, _) => {
-                        use_(&mut nd, *b)
-                    }
-                    Addr::Reg(b, i, _) | Addr::RegW(b, i, _, _) => {
-                        use_(&mut nd, *b);
-                        use_(&mut nd, *i);
-                    }
-                    Addr::RegExt => {}
-                },
-                Ins::B { .. } | Ins::Nop | Ins::Other { .. } => {}
-                Ins::Svc { .. } => {
-                    def(&mut nd, XReg::X(0));
-                    use_(&mut nd, XReg::X(8));
-                    use_(&mut nd, XReg::X(1));
-                    use_(&mut nd, XReg::X(2));
+    let keep = register_mask(KEPT);
+    let clobbered = !register_mask(PRESERVED);
+    let address_uses = |address: &Addr| match address {
+        Addr::Offset(base, _) | Addr::Pre(base, _) | Addr::Post(base, _) | Addr::Lo12(base, _) => bit(*base),
+        Addr::Reg(base, index, _) | Addr::RegW(base, index, _, _) => bit(*base) | bit(*index),
+        Addr::RegExt => 0,
+    };
+    let inputs = |callee: &str| {
+        callees.get(callee).map_or(0, |g| register_mask(g.ins.iter().map(|(r, _)| r.0)))
+    };
+    let mut post_vars = BTreeSet::new();
+    Formula::and(sig.post.clone()).vars(&mut post_vars);
+    let present = register_mask(sig.outs.iter().map(|(r, _)| r.0));
+    let values = register_mask(sig.outs.iter().filter_map(|(r, e)| {
+        let unconstrained = e.as_var().is_some_and(|v| sig.out_vars.contains(&v) && !post_vars.contains(&v));
+        (!unconstrained).then_some(r.0)
+    }));
+    let effects: Vec<_> = f.instrs.iter().map(|point| {
+        let mut effect = RegisterEffect::default();
+        match &point.ins {
+            Ins::Mov { rd, rm, .. } => { effect.writes = bit(*rd); effect.operands = bit(*rm); }
+            Ins::AddSubReg { op, rd, rn, rm, .. } => {
+                effect.writes = bit(*rd);
+                effect.operands = bit(*rn) | bit(*rm);
+                effect.writes_flags = op.sets_flags();
+            }
+            Ins::AddSubImm { op, rd, rn, .. } => {
+                effect.writes = bit(*rd);
+                effect.operands = bit(*rn);
+                effect.writes_flags = op.sets_flags();
+            }
+            Ins::Val { rd, op } => {
+                effect.writes = bit(*rd);
+                effect.operands = match op {
+                    ValOp::Const(_) => 0,
+                    ValOp::Movk { .. } => bit(*rd),
+                    ValOp::Bitfield { rn, .. } | ValOp::AndImm { rn, .. } | ValOp::Not { rm: rn } => bit(*rn),
+                    ValOp::Madd { rn, rm, ra, .. } => bit(*rn) | bit(*rm) | bit(*ra),
+                };
+            }
+            Ins::Adr { rd, .. } => effect.writes = bit(*rd),
+            Ins::AddLo12 { rd, rn, .. } => { effect.writes = bit(*rd); effect.operands = bit(*rn); }
+            Ins::Dp { rd, flags } => { effect.writes = bit(*rd); effect.writes_flags = *flags; }
+            Ins::CondCmp => effect.writes_flags = true,
+            Ins::Sel { rd, rn, rm, .. } => {
+                effect.writes = bit(*rd);
+                effect.operands = bit(*rn) | bit(*rm);
+                effect.reads_flags_for_result = true;
+            }
+            Ins::Ldr { rt, addr, .. } => {
+                effect.writes = bit(*rt);
+                effect.required.val = address_uses(addr);
+            }
+            Ins::Str { addr, rt, .. } => effect.required.val = bit(*rt) | address_uses(addr),
+            Ins::Pair { load, rt1, rt2, addr, .. } => {
+                let base = match addr {
+                    Addr::Offset(b, _) | Addr::Pre(b, _) | Addr::Post(b, _) => bit(*b),
+                    _ => 0,
+                };
+                let regs = bit(*rt1) | bit(*rt2);
+                effect.required.val = base;
+                if *load {
+                    effect.writes = regs;
+                } else {
+                    effect.required.val |= regs;
                 }
             }
-            nd
+            Ins::Cbz { rt, .. } | Ins::Tbz { rt, .. } => effect.required.val = bit(*rt),
+            Ins::BCond { .. } => effect.required.flags = true,
+            Ins::Ret { rn } => {
+                effect.required.val = keep | bit(*rn) | values;
+                effect.required.pres = keep | present;
+            }
+            Ins::TailCall { callee } => {
+                effect.required.val = keep | inputs(callee);
+                effect.required.pres = keep;
+            }
+            Ins::Blr { rn } => {
+                effect.writes = clobbered;
+                effect.writes_flags = true;
+                effect.required.val = (1 << 31) | bit(*rn) | 0xff;
+            }
+            Ins::Bl { callee } => {
+                effect.writes = clobbered;
+                effect.writes_flags = true;
+                effect.required.val = (1 << 31) | inputs(callee);
+            }
+            Ins::Simd { gpr, flags, .. } => {
+                effect.writes = gpr.map_or(0, bit);
+                effect.writes_flags = *flags;
+            }
+            Ins::SimdMem { addr, .. } => effect.required.val = address_uses(addr),
+            Ins::B { .. } | Ins::Nop | Ins::Other { .. } => {}
+            Ins::Svc { .. } => {
+                effect.writes = 1;
+                effect.required.val = register_mask([8, 1, 2]);
+            }
+        }
+        effect
+    }).collect();
+    crate::cfg::backward_requirements(n, |k| succ_ix(f, k), at_point, Need::union, |k, after| {
+        effects[k].backwards(after)
     })
 }
 
@@ -3564,25 +3411,16 @@ fn check_body(
             continue;
         }
         let Some(m) = meas else { continue };
-        let mt = m.subst_all(&th).unwrap_or_default();
-        if !ck.ent(&s, &Formula::Ge(m.clone())) {
-            return ck.err(
-                Rule::LoopDecreases,
-                line,
-                format!("the measure {} may be negative", ck.show(&m)),
-            );
-        }
-        if !ck.ent(&s, &Formula::lt(&mt, &m).unwrap_or(Formula::False)) {
-            return ck.err(
-                Rule::LoopDecreases,
-                line,
-                format!(
-                    "the measure {} does not decrease (next: {})",
-                    ck.show(&m),
-                    ck.show(&mt)
-                ),
-            );
-        }
+        use crate::transfer::{DecreaseFailure, DecreaseProof, check_decrease};
+        let msg = match check_decrease(&m, &th, DecreaseProof::SeparateGoals, |goal| ck.ent(&s, goal)) {
+            Ok(()) => continue,
+            Err(DecreaseFailure::Overflow) => unreachable!("separate decrease queries use fallback goals"),
+            Err(DecreaseFailure::Nonnegative) => format!("the measure {} may be negative", ck.show(&m)),
+            Err(DecreaseFailure::Strict(next)) => format!(
+                "the measure {} does not decrease (next: {})", ck.show(&m), ck.show(&next)
+            ),
+        };
+        return ck.err(Rule::LoopDecreases, line, msg);
     }
     res.nqueries = ck.nqueries;
     for (k, g) in &ck.blr_targets {

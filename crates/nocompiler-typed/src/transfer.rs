@@ -291,3 +291,117 @@ pub(crate) fn loans_apart(
 ) -> Option<Formula> {
     ranges_apart((base, &base.add(len)?), (other_base, &other_base.add(other_len)?))
 }
+
+pub(crate) enum DecreaseProof {
+    Conjunction,
+    SeparateGoals,
+}
+
+pub(crate) enum DecreaseFailure {
+    Overflow,
+    Nonnegative,
+    Strict(Lin),
+}
+
+/// Check that a loop's current measure is nonnegative and that the
+/// instantiated measure at the next iteration strictly decreases.
+pub(crate) fn check_decrease(
+    measure: &Lin,
+    subst: &std::collections::BTreeMap<crate::lin::Var, Lin>,
+    proof: DecreaseProof,
+    mut entails: impl FnMut(&Formula) -> bool,
+) -> Result<(), DecreaseFailure> {
+    let next = match proof {
+        DecreaseProof::Conjunction => measure.subst_all(subst).ok_or(DecreaseFailure::Overflow)?,
+        DecreaseProof::SeparateGoals => measure.subst_all(subst).unwrap_or_default(),
+    };
+    let nonnegative = Formula::Ge(measure.clone());
+    let decreases = match proof {
+        DecreaseProof::Conjunction => {
+            let strict = Formula::lt(&next, measure).ok_or(DecreaseFailure::Overflow)?;
+            entails(&Formula::and(vec![nonnegative, strict]))
+        }
+        DecreaseProof::SeparateGoals => {
+            if !entails(&nonnegative) {
+                return Err(DecreaseFailure::Nonnegative);
+            }
+            entails(&Formula::lt(&next, measure).unwrap_or(Formula::False))
+        }
+    };
+    if decreases {
+        Ok(())
+    } else {
+        Err(DecreaseFailure::Strict(next))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Indexing {
+    Offset,
+    Before,
+    After,
+}
+
+/// Effective address and optional writeback. The profile supplies its policy
+/// for an overflowing address expression.
+pub(crate) fn address<E>(
+    base: Lin,
+    offset: &Lin,
+    indexing: Indexing,
+    overflow: impl FnOnce() -> Result<Lin, E>,
+) -> Result<(Lin, Option<Lin>), E> {
+    let adjusted = match base.add(offset) {
+        Some(value) => value,
+        None => overflow()?,
+    };
+    Ok(match indexing {
+        Indexing::Offset => (adjusted, None),
+        Indexing::Before => (adjusted.clone(), Some(adjusted)),
+        Indexing::After => (base, Some(adjusted)),
+    })
+}
+
+/// Register values or bindings required by the continuation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Demand {
+    pub(crate) val: u32,
+    pub(crate) pres: u32,
+    pub(crate) flags: bool,
+}
+
+impl Demand {
+    pub(crate) fn union(self, other: Self) -> Self {
+        Self {
+            val: self.val | other.val,
+            pres: self.pres | other.pres,
+            flags: self.flags || other.flags,
+        }
+    }
+}
+
+/// Register requirements of a lowered instruction, independent of encoding.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct RegisterEffect {
+    pub(crate) writes: u32,
+    pub(crate) operands: u32,
+    pub(crate) required: Demand,
+    pub(crate) writes_flags: bool,
+    pub(crate) reads_flags_for_result: bool,
+}
+
+impl RegisterEffect {
+    pub(crate) fn backwards(self, after: Demand) -> Demand {
+        let value_used = after.val & self.writes != 0;
+        let inputs_used = value_used || (self.writes_flags && after.flags);
+        let operands = if inputs_used { self.operands } else { 0 };
+        Demand {
+            val: (after.val & !self.writes) | operands,
+            pres: after.pres & !self.writes,
+            flags: (after.flags && !self.writes_flags) || (value_used && self.reads_flags_for_result),
+        }.union(self.required)
+    }
+}
+
+pub(crate) fn register_mask(registers: impl IntoIterator<Item = u8>) -> u32 {
+    registers.into_iter().fold(0, |mask, reg| mask | (1u32 << reg))
+}

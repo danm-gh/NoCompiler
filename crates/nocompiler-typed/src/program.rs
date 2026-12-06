@@ -110,3 +110,16 @@ pub(crate) fn check_declared<C, Body, Summary>(
         })
         .collect()
 }
+
+/// Extend the call's parameter instantiation with the callee result witnesses.
+/// The ISA supplies their numbering and human-readable names.
+pub(crate) fn call_outputs(
+    callee: &Sig,
+    mut input: BTreeMap<Var, Lin>,
+    mut fresh: impl FnMut(usize, Var) -> Var,
+) -> BTreeMap<Var, Lin> {
+    for (index, &variable) in callee.out_vars.iter().enumerate() {
+        input.insert(variable, Lin::var(fresh(index, variable)));
+    }
+    input
+}

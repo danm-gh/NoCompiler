@@ -54,9 +54,17 @@ pub(crate) fn intersect_slots<'a, K: Ord + Copy + 'a>(
     first: &BTreeMap<K, Lin>,
     incoming: impl Iterator<Item = &'a BTreeMap<K, Lin>> + Clone,
 ) -> BTreeMap<K, Lin> {
+    stable_slots(first, incoming, |_| true)
+}
+
+pub(crate) fn stable_slots<'a, K: Ord + Copy + 'a>(
+    first: &BTreeMap<K, Lin>,
+    incoming: impl Iterator<Item = &'a BTreeMap<K, Lin>> + Clone,
+    eligible: impl Fn(K) -> bool,
+) -> BTreeMap<K, Lin> {
     first
         .iter()
-        .filter(|(offset, value)| incoming.clone().all(|s| s.get(offset) == Some(value)))
+        .filter(|(offset, value)| eligible(**offset) && incoming.clone().all(|s| s.get(offset) == Some(value)))
         .map(|(offset, value)| (*offset, value.clone()))
         .collect()
 }

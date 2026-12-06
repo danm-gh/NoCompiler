@@ -371,7 +371,7 @@ struct Loop {
     head: usize,
 
     body: BTreeSet<usize>,
-    written: BTreeSet<Reg>,
+    written: u32,
 }
 
 struct FnCheck<'a> {
@@ -876,19 +876,15 @@ impl<'a> FnCheck<'a> {
         } else {
             self.structure_s2()?;
         }
+        let clobbered = crate::transfer::register_mask(Reg::all().filter(|r| caller_saved(*r)).map(|r| r.0));
         for (h, body) in self.loop_bodies.clone() {
-            let mut written = BTreeSet::new();
-            for &k in &body {
-                let pi = &self.f.instrs[k];
-                if let Some(r) = pi.instr.rd() {
-                    written.insert(r);
-                }
-                let is_call = matches!(&pi.instr, Instr::Jal { rd, target: Target::Symbol(_) } if *rd == RA)
-                    || matches!(&pi.instr, Instr::CallPair { rd, .. } if *rd == RA);
-                if is_call {
-                    written.extend(Reg::all().filter(|r| caller_saved(*r)));
-                }
-            }
+            let written = body.iter().fold(0, |written, &k| {
+                let instr = &self.f.instrs[k].instr;
+                let call = matches!(instr, Instr::Jal { rd, target: Target::Symbol(_) } if *rd == RA)
+                    || matches!(instr, Instr::CallPair { rd, .. } if *rd == RA);
+                let defs = crate::transfer::register_mask(instr.rd().map(|r| r.0));
+                written | defs | if call { clobbered } else { 0 }
+            });
             self.loops.push(Loop {
                 head: h,
                 body,
@@ -1339,14 +1335,14 @@ impl<'a> FnCheck<'a> {
             .cloned()
             .zip(bound.iter().copied())
             .collect();
-        let written: BTreeSet<Reg> = if inv.is_loop {
+        let written = if inv.is_loop {
             self.loops
                 .iter()
                 .find(|l| l.head == ix)
-                .map(|l| l.written.clone())
+                .map(|l| l.written)
                 .unwrap_or_default()
         } else {
-            BTreeSet::new()
+            0
         };
         let mut st = edges[0].1.clone();
         let mut annotated = BTreeSet::new();
@@ -1379,7 +1375,7 @@ impl<'a> FnCheck<'a> {
                 continue;
             }
             let e0 = &edges[0].1.regs[r.0 as usize];
-            if written.contains(&r) || edges.iter().any(|e| e.1.regs[r.0 as usize] != *e0) {
+            if (written & (1 << r.0)) != 0 || edges.iter().any(|e| e.1.regs[r.0 as usize] != *e0) {
                 let v = self.fresh(r.name());
                 bound.push(v);
                 st.regs[r.0 as usize] = Lin::var(v);
@@ -1387,10 +1383,11 @@ impl<'a> FnCheck<'a> {
         }
         st.facts
             .retain(|(id, _)| edges.iter().all(|e| e.1.facts.iter().any(|(j, _)| j == id)));
-        st.slots.retain(|k, v| {
-            edges.iter().all(|e| e.1.slots.get(k) == Some(v))
-                && !self.drops.slots.contains(&(ix, *k))
-        });
+        st.slots = crate::point::stable_slots(
+            &st.slots,
+            edges[1..].iter().map(|(_, state)| &state.slots),
+            |key| !self.drops.slots.contains(&(ix, key)),
+        );
         st.caps
             .retain(|c| edges.iter().all(|e| e.1.caps.iter().any(|d| d.id == c.id)));
         for c in st.caps.iter_mut() {
@@ -1721,21 +1718,19 @@ impl<'a> FnCheck<'a> {
             }
             self.subtype(&e, &h, &th, Rule::LoopInv, Some(t))?;
             if let Some(m) = &h.measure {
-                let Some(next) = m.subst_all(&th) else {
-                    return Err(ovf(self.line).into());
-                };
-                let g = Formula::and(vec![
-                    Formula::Ge(m.clone()),
-                    Formula::lt(&next, m).ok_or_else(|| ovf(self.line))?,
-                ]);
-                if !self.prove(&e, &g, "decreases") {
-                    let msg = format!(
-                        "the measure {} does not decrease to {} while staying ≥ 0 on this back edge{}",
-                        self.show(m),
-                        self.show(&next),
-                        self.fail_detail(&e)
-                    );
-                    return self.err(Rule::LoopDecreases, msg);
+                use crate::transfer::{DecreaseFailure, DecreaseProof, check_decrease};
+                match check_decrease(m, &th, DecreaseProof::Conjunction, |goal| {
+                    self.prove(&e, goal, "decreases")
+                }) {
+                    Ok(()) => {}
+                    Err(DecreaseFailure::Overflow) => return Err(ovf(self.line).into()),
+                    Err(DecreaseFailure::Nonnegative) => unreachable!("conjunctive decrease query"),
+                    Err(DecreaseFailure::Strict(next)) => {
+                        return self.err(Rule::LoopDecreases, format!(
+                            "the measure {} does not decrease to {} while staying ≥ 0 on this back edge{}",
+                            self.show(m), self.show(&next), self.fail_detail(&e)
+                        ));
+                    }
                 }
             }
             Ok(())
@@ -2722,7 +2717,9 @@ impl<'a> FnCheck<'a> {
             return self.set(st, rd, v);
         }
         let w = op.width() as i128;
-        let a = self.reg(st, rs1).add(&off).ok_or_else(|| ovf(self.line))?;
+        let (a, _) = crate::transfer::address(
+            self.reg(st, rs1), &off, crate::transfer::Indexing::Offset, || Err(ovf(self.line))
+        )?;
         let (i, a) = self.find_cap(st, &a, w, false)?;
         if op == LdOp::Lbu
             && let Some(e) = Self::byte_field(st, &a)
@@ -2848,7 +2845,9 @@ impl<'a> FnCheck<'a> {
             return Ok(());
         }
         let w = op.width() as i128;
-        let a = self.reg(st, rs1).add(&off).ok_or_else(|| ovf(self.line))?;
+        let (a, _) = crate::transfer::address(
+            self.reg(st, rs1), &off, crate::transfer::Indexing::Offset, || Err(ovf(self.line))
+        )?;
         let (i, a) = self.find_cap(st, &a, w, true)?;
         // A store goes through a writable capability, which has no byte fields.
         let CapKind::Bytes {
@@ -3158,12 +3157,7 @@ impl<'a> FnCheck<'a> {
         }
 
         // 5. the state after the call
-        let mut th2 = th.clone();
-        for v in &sg.out_vars {
-            let n = sg.src_names[v].clone();
-            let w = self.fresh(&n);
-            th2.insert(*v, Lin::var(w));
-        }
+        let th2 = crate::program::call_outputs(sg, th, |_, v| self.fresh(&sg.src_names[&v]));
         for r in Reg::all().skip(1) {
             let keep = r.is_preserved() || (sg.syscall && r != A0);
             if !keep {
@@ -3694,19 +3688,21 @@ impl<'a> FnCheck<'a> {
                 return self.err(Rule::RetOut, format!("cannot instantiate the result variable '{n}'; write '#: with {n} := …' before the return"));
             }
         }
-        for (r, e) in &me.outs {
-            let want = e.subst_all(&th).ok_or_else(ovf_)?;
-            let have = self.reg(st, *r);
-            if !self.prove_eq64(st, &have, &want, "result register") {
-                let msg = format!(
+        crate::program::with_register_bindings(
+            &me.outs,
+            &th,
+            || ovf_().into(),
+            |r, want| {
+                let have = self.reg(st, r);
+                if self.prove_eq64(st, &have, &want, "result register") {
+                    return Ok(());
+                }
+                self.err(Rule::RetOut, format!(
                     "{r} is {} but 'out' needs {}{}",
-                    self.show(&have),
-                    self.show(&want),
-                    self.fail_detail(st)
-                );
-                return self.err(Rule::RetOut, msg);
-            }
-        }
+                    self.show(&have), self.show(&want), self.fail_detail(st),
+                ))
+            },
+        )?;
         if let Err(query) =
             crate::point::check_facts(&me.post, &th, |g| self.prove(st, g, "postcondition"))
         {
