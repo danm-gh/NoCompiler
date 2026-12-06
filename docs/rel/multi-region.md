@@ -86,8 +86,15 @@ parameter `conv : Seg …` whose domain is `[(0x8d3e8, 1948)]`.
 
 - The pair-dot candidate needs k:1 loop alignment with unroll-and-jam and packed arithmetic, which
   the rel inference does not do yet (docs/rel/type-guided.md §8.6).
-- `regionChecks` requires a memory-free candidate. ConvPerChannel reads its tensors, so a typed
-  region of that kind needs a variant of `regionSeg` whose candidate permission reads only bytes
-  outside `Z`. `run_congrZ` already takes that hypothesis.
+- A memory-reading candidate is covered by `typedSegRd`. `regionChecks`'s `memFree` only says
+  that no entry capability constrains memory contents. Byte capabilities, which let the candidate
+  read its tensors, are allowed. What `typedSeg` excludes is any readable byte at all (`noFpR`).
+  It needs that only to move the candidate's run from the left entry state to the related one,
+  whose memory differs in `Z` (`run_congrZ`).
+- `regionSegRd`/`typedSegRd` replace `noFpR` by a read condition: every byte the candidate's typed
+  permission at the entry can read lies outside `Z`. The condition depends on the entry registers,
+  so it is part of the entry condition `typedPreRd`, and hence of the region's H-entry.
+- `typedPreRd_of_noFp`: a memory-free candidate meets it for every `Z`, so `typedSegRd` covers
+  every region `typedSeg` covers.
 
 Once such a certificate exists, it is passed as `conv`, with no change to the theorem.
