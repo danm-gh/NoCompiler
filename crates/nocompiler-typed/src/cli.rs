@@ -253,6 +253,9 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
     if target == crate::target::Target::Aarch64 {
         return crate::a64::cli::check_file(file, &src, &args);
     }
+    if target == crate::target::Target::Thumb {
+        return crate::thumb::cli::check_file(file, &src, &args);
+    }
     let natural = args.natural_loops();
     let CheckArgs {
         ledger: ledger_out,
