@@ -137,17 +137,20 @@ structure IsaLowering (w : Nat) where
   view   : State → MState w R A
   unview : MState w R A → State
   unview_view : ∀ s, unview (view s) = s          -- view injective (decision 5, §7)
-  exec   : Instr → State → Option State          -- the ISA's own (trusted) semantics
+  exec   : Instr → State → Option State          -- ordinary completion in the ISA semantics
+  handoff : Instr → State → Option State         -- state passed to the environment, if reached
   lower  : Instr → Option (List (MOp w R X))
   /-- (1) exact, both directions, success and failure: the ISA step *is* the lowered run. -/
   lower_exact : ∀ i ops s, lower i = some ops →
     (exec i s).map view = (MOp.run I ops (view s)).1.toOption
-  /-- (2) the accesses: the ISA's permission judgement for `i` at `s` is exactly "every access of
-      the lowered run is allowed". -/
+  /-- (2) on completion or handoff, the permission judgement is exactly "every access of
+      the lowered run is allowed". A fault can stop before a required access. -/
   lower_access : ∀ i ops s P, lower i = some ops →
+    (MOp.run I ops (view s)).1 ≠ .fault →
     (InstrOk P i s ↔ ∀ e ∈ (MOp.run I ops (view s)).2, e.allowedBy P)
-  /-- (3) the environment: a lowered `sys` is exactly the ISA's system-call step. -/
-  lower_sys : ∀ i ops s, lower i = some ops → (sys ∈ ops ↔ isSys i)
+  /-- (3) the state at the system operation reached on the executed path. -/
+  lower_sys : ∀ i ops s, lower i = some ops →
+    (handoff i s).map view = (MOp.run I ops (view s)).1.handoff
 ```
 
 `(Out.ok m).toOption = some m`, `fault.toOption = none`; `trap` is handled by (3). From
@@ -155,10 +158,11 @@ structure IsaLowering (w : Nat) where
 
 * shared run succeeds with `m` ⇒ `exec i s = some (unview m)` (the ISA step exists, so a checker
   that proves "the lowered run does not fault" proves the ISA does not get stuck);
-* shared run faults ⇔ `exec i s = none` (a model-undefined step is visible to the checker);
-* an ISA step that is always `none` satisfies (1) only with a lowering that always faults, so the
-  checker rejects it (fixing the defect of the former `lower_sound`/`lower_fault` pair, where
-  `lower_fault` was the contrapositive of `lower_sound` and neither gave the first item).
+* shared run faults ⇔ both `exec i s` and `handoff i s` are `none`;
+* shared run traps ⇔ the ISA hands the corresponding state to the environment. This also covers
+  a system operation inside a taken conditional branch, wherever that branch is nested;
+* checking a lowered transfer requires `lower i = some ops`. The checker must discharge
+  ordinary completion or a supported environment handoff before applying the access guarantee.
 
 `lower_exact` and `lower_access` are proved **per opcode class by unfolding both sides**
 (`simp [exec, MOp.run, lower]`): they state what the instruction does (addresses, widths,
