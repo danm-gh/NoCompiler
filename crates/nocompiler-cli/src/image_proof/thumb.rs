@@ -1,4 +1,4 @@
-//! ARMv7E-M (Cortex-M4/M7) Thumb-2 ranges for `safe image-proof`.
+//! ARMv7E-M (Cortex-M4/M7) Thumb-2 ranges for `typed image-proof`.
 //!
 //! The ELF loader decides that an `EM_ARM` image holds T32 (M profile or Thumb
 //! symbols) and records the `.ARM.attributes` architecture. The range is split

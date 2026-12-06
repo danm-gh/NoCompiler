@@ -58,12 +58,16 @@ pub(crate) mod exit {
 #[command(
     name = "nocompiler",
     version,
-    about = "Check typed assembly and equivalence, request Lean proofs, and analyze binaries",
-    long_about = "Verification: `safe` checks typed RV64 and AArch64 assembly, `equiv` checks \
-                  equivalence and can request a Lean proof, and `verify ORIG.elf:FUNC CANDIDATE` \
-                  proves a replacement in an RV64, AArch64 or Thumb ELF, reporting the level \
-                  reached and the remaining assumptions (docs/typed/cli.md). `compile` builds C, C++ or Rust source \
-                  for RV64 and type-checks it (docs/typed/frontend.md).\n\n\
+    about = "Check and prove memory safety and equivalence of machine code, and analyze binaries",
+    long_about = "Verification commands share three verbs: `check` runs the fast Rust checkers and \
+                  never claims a proof, `infer` searches for certificates, and `prove` asks Lean \
+                  for the theorem and exits 0 only when it is established.\n\n\
+                  `safe` is memory safety of typed RV64, AArch64 and Thumb-2 assembly; `equiv` \
+                  is equivalence of two functions; `replace prove ORIG.elf:FUNC CANDIDATE` proves \
+                  a replacement inside a linked ELF and reports the level reached and the \
+                  remaining assumptions; `proof` exports, checks and inspects Lean proofs; \
+                  `typed` ties typed-assembly text to compiled objects (docs/guides/cli.md). \
+                  `compile` builds C, C++ or Rust source for RV64 and type-checks it.\n\n\
                   Use `analyze` to load a binary, recover functions, \
                   disassemble, decompile and diff, and report what was found and why. \
                   Nothing the toolkit computes is an input to a proof.\n\n\
@@ -76,19 +80,31 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Check typed assembly and request Lean safety proofs.
+    /// Memory safety of typed assembly: `check` (Rust checker), `prove` (Lean).
     Safe {
         #[command(subcommand)]
         command: SafeCommand,
     },
-    /// Check equivalence and request Lean proofs for pairs of functions.
+    /// Equivalence of two functions: `check`, `infer`, `prove`.
     Equiv {
         #[command(subcommand)]
-        command: nocompiler_rel::cli::EquivCommand,
+        command: commands::equiv::EquivCommand,
     },
-    /// Prove that CANDIDATE may replace FUNC in ORIG.elf (`verify ORIG.elf:FUNC[,FUNC] CANDIDATE`);
-    /// the ISA comes from the ELF, the JSON report gives the level and remaining assumptions.
-    Verify(nocompiler_rel::prove::VerifyArgs),
+    /// Replacement of functions inside a linked ELF: `prove`, `export`.
+    Replace {
+        #[command(subcommand)]
+        command: commands::replace::ReplaceCommand,
+    },
+    /// Lean proofs on their own: `export`, `check`, `inspect`.
+    Proof {
+        #[command(subcommand)]
+        command: commands::proof::ProofCommand,
+    },
+    /// Tie typed-assembly text to compiled code: `skeleton`, `annotate`, `verify-text`.
+    Typed {
+        #[command(subcommand)]
+        command: commands::typed::TypedCommand,
+    },
     /// Build and type-check C, C++ or Rust for RV64.
     #[command(disable_help_flag = true)]
     Compile {
@@ -124,7 +140,9 @@ impl Command {
             | Command::Safe { .. }
             | Command::Compile { .. }
             | Command::Equiv { .. }
-            | Command::Verify(_) => None,
+            | Command::Replace { .. }
+            | Command::Proof { .. }
+            | Command::Typed { .. } => None,
             Command::Analyze {
                 command: AnalysisCommand::Project { .. },
             } => Some((out::When::Auto, false)),
@@ -149,12 +167,14 @@ pub(crate) fn parse_u64(s: &str) -> Result<u64, String> {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(commands::aliases::normalize(std::env::args_os().collect()));
     match cli.command {
         Command::Safe { command } => return command.run(),
         Command::Equiv { command } => return command.run(),
+        Command::Replace { command } => return command.run(),
+        Command::Proof { command } => return command.run(),
+        Command::Typed { command } => return command.run(),
         Command::Compile { args } => return ExitCode::from(compile(&args)),
-        Command::Verify(args) => return args.run(),
         _ => {}
     }
     let mut w = out::Out::new();

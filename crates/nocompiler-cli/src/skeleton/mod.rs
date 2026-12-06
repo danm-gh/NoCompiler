@@ -1,4 +1,4 @@
-//! `nocompiler safe skeleton | annotate | verify-text`: compiled code as assembly text that
+//! `nocompiler typed skeleton | annotate | verify-text`: compiled code as assembly text that
 //! re-assembles to the same bytes, `#:` annotations added to it from a spec file, and the
 //! check that an annotated file is still exactly that code (docs/typed/cli.md).
 //!

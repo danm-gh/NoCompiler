@@ -66,7 +66,27 @@ fn verification_usage_is_checked_before_inputs_are_opened() {
                 .contains("--mem")
         );
     }
-    nc(&["safe", "check", "missing.s", "--prove"], 2);
+    // `safe check --prove` is `safe prove`; a linked proof needs both --image and --export-lean.
+    nc(
+        &["safe", "check", "missing.s", "--prove", "--image", "a.elf"],
+        2,
+    );
+    nc(&["safe", "prove", "missing.s", "--image", "a.elf"], 2);
+    nc(
+        &[
+            "safe",
+            "prove",
+            "missing.s",
+            "--image",
+            "a.elf",
+            "--export-lean",
+            "A.lean",
+            "--mem",
+            "4G",
+        ],
+        2,
+    );
+    nc(&["safe", "prove", "missing.s", "--certs"], 2);
     nc(
         &["safe", "prove", "missing.s", "--ledger-from", "rows.jsonl"],
         2,
@@ -114,6 +134,64 @@ fn verification_usage_is_checked_before_inputs_are_opened() {
         &["equiv", "prove", "missing.s:f", "other.s", "--target=rv64"],
         3,
     ));
+    assert_eq!(result["status"], "invalid-input");
+}
+
+/// The command groups, their verbs, and the old spellings that still run.
+#[test]
+fn regrouped_commands_and_their_aliases() {
+    let help = |args: &[&str]| String::from_utf8(nc(args, 0).stdout).unwrap();
+    for (group, verbs) in [
+        ("safe", &["check", "prove"][..]),
+        ("equiv", &["check", "infer", "prove"]),
+        ("replace", &["prove", "export"]),
+        ("proof", &["export", "check", "inspect"]),
+        (
+            "typed",
+            &["skeleton", "annotate", "verify-text", "image-proof"],
+        ),
+    ] {
+        let text = help(&[group, "--help"]);
+        for verb in verbs {
+            assert!(text.contains(verb), "{group}: {verb}\n{text}");
+        }
+    }
+    // Hidden aliases are not listed but still parse.
+    let top = help(&["--help"]);
+    assert!(!top.contains("verify "), "{top}");
+    assert!(!help(&["safe", "--help"]).contains("link"));
+    help(&["verify", "--help"]);
+    help(&["safe", "link", "--help"]);
+    help(&["safe", "skeleton", "--help"]);
+    help(&["safe", "annotate", "--help"]);
+    help(&["safe", "verify-text", "--help"]);
+    help(&["safe", "image-proof", "--help"]);
+    help(&["equiv", "verify", "--help"]);
+    help(&["equiv", "l4", "--help"]);
+    // `safe link` is `safe check` over a group; single-file options are refused there.
+    nc(&["safe", "link", "a.s", "b.s", "--ledger", "l.json"], 2);
+    // A proof command never succeeds without a checked proof.
+    for args in [
+        &["proof", "export", "a.elf:f"][..],
+        &[
+            "proof",
+            "check",
+            "P.lean",
+            "--theorem",
+            "T",
+            "--for",
+            "a.elf:f",
+        ],
+        &["proof", "inspect", "P.lean"],
+    ] {
+        let result = report(&nc(args, 1));
+        assert_eq!(result["status"], "not-established", "{args:?}");
+    }
+    // `equiv prove` requires the theorem, `equiv check` never asks for one; with a missing
+    // input both stop before any checker runs.
+    let result = report(&nc(&["equiv", "check", "missing.s:f", "other.s"], 3));
+    assert_eq!(result["status"], "invalid-input");
+    let result = report(&nc(&["equiv", "prove", "missing.s:f", "other.s"], 3));
     assert_eq!(result["status"], "invalid-input");
 }
 

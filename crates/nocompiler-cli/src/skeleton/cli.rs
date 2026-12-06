@@ -1,4 +1,4 @@
-//! The command lines of `nocompiler safe skeleton | annotate | verify-text`.
+//! The command lines of `nocompiler typed skeleton | annotate | verify-text`.
 //!
 //! Exit codes as for `safe check`: 0 ok; 1 `verify-text` found a difference; 2 bad usage;
 //! 3 bad input (an unreadable or malformed file, a symbol the object lacks, an instruction
@@ -21,7 +21,7 @@ address formation are written with their symbols (RISC-V CALL, BRANCH, JAL, PCRE
 AArch64 CALL26, JUMP26, ADR_PREL_PG_HI21, *_ABS_LO12_NC); the local data sections the function \
 refers to are copied after it. Every instruction line ends in `# <offset>: <word>` (RISC-V) or \
 `// <offset>: <word>` (AArch64), so the text is tied to the binary. Add annotations with \
-`nocompiler safe annotate`, check the result with `nocompiler safe verify-text`.\n\n\
+`nocompiler typed annotate`, check the result with `nocompiler typed verify-text`.\n\n\
 Exit codes: 0 ok; 2 bad usage; 3 bad input (no such symbol, an instruction or relocation the \
 skeleton cannot write)."
 )]
@@ -49,7 +49,7 @@ indented by a tab. Blank lines are dropped; the skeleton's lines are copied unch
 Exit codes: 0 ok; 2 bad usage; 3 bad input (a label the skeleton lacks, two blocks for a label)."
 )]
 pub struct AnnotateArgs {
-    /// The skeleton (`nocompiler safe skeleton`).
+    /// The skeleton (`nocompiler typed skeleton`).
     skeleton: PathBuf,
     /// The spec file (`.ann`).
     spec: PathBuf,
