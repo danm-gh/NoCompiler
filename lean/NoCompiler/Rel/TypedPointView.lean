@@ -99,4 +99,20 @@ theorem atIndex_some {S : Type} {index : Word → Option Nat} {typeAt : Nat → 
       simp [atIndex, hi, ht] at found
       exact ⟨k, s, rfl, ht, found.symm⟩
 
+/-- Resolve a PC against the extents of linked definitions. -/
+def ownerAt {F : Type} (covers : F → Word → Bool) (fs : List F) (pc : Word) : Option F :=
+  fs.find? fun f => covers f pc
+
+theorem ownerAt_some {F : Type} {covers : F → Word → Bool} {fs : List F} {pc : Word} {f : F}
+    (lookup : ownerAt covers fs pc = some f) : f ∈ fs ∧ covers f pc :=
+  ⟨List.mem_of_find?_eq_some lookup, List.find?_some (p := fun f => covers f pc) lookup⟩
+
+theorem ownerAt_agrees {F : Type} {covers : F → Word → Bool} {fs : List F} {pc : Word} {f g : F}
+    (lookup : ownerAt covers fs pc = some g) (member : f ∈ fs) (inside : covers f pc)
+    (unique : ∀ a ∈ fs, ∀ b ∈ fs, a ≠ b → ∀ p, covers a p → ¬ covers b p) : f = g := by
+  obtain ⟨found, hpc⟩ := ownerAt_some lookup
+  by_cases equal : f = g
+  · exact equal
+  · exact False.elim (unique f member g found equal pc inside hpc)
+
 end NoCompiler.Rel.TyView

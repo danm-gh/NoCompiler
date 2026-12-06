@@ -31,13 +31,10 @@ structure PointFrame.Ready (a : PointFrame) (T : TokEnv) (table : List (Fn × Do
 
 /-- A tail-call continuation can return again at the same machine state.
     The pending stack records that case without adding a machine step. -/
-inductive PointStack (T : TokEnv) (table : List (Fn × Dom)) (D : Dom) :
-    PointFrame → List PointFrame → Prop where
-  | root {a} (exit : ∀ s, a.returned T s → Final D s) : PointStack T table D a []
-  | pending {a caller rest} (ready : caller.Ready T table)
-      (resume : ∀ s, a.returned T s → caller.returned T s ∨ caller.atPoint T s)
-      (below : PointStack T table D caller rest) :
-      PointStack T table D a (caller :: rest)
+abbrev PointStack (T : TokEnv) (table : List (Fn × Dom)) (D : Dom) :=
+  Generic.ReturnStack (fun a : PointFrame => a.Ready T table)
+    (fun a => a.returned T) (fun a s => a.returned T s ∨ a.atPoint T s)
+    (fun _ => True) (fun s => D.mem s.pc ∧ s.exit = none)
 
 theorem PointStack.unwind {T : TokEnv} {table : List (Fn × Dom)} {D : Dom}
     {a : PointFrame} {stack : List PointFrame} {s : State}
@@ -45,12 +42,9 @@ theorem PointStack.unwind {T : TokEnv} {table : List (Fn × Dom)} {D : Dom}
     (inD : D.mem s.pc ∧ s.exit = none) :
     ∃ b next, b.atPoint T s ∧ b.Ready T table ∧ PointStack T table D b next := by
   induction pending with
-  | root finish =>
-    rcases finish s returned with outside | halted
-    · exact False.elim (outside inD.1)
-    · exact False.elim (halted inD.2)
+  | root finish => exact False.elim (finish s returned inD)
   | pending ready resume below ih =>
-    rcases resume s returned with finished | point
+    rcases resume s returned trivial with finished | point
     · exact ih finished
     · exact ⟨_, _, point, ready, below⟩
 
@@ -109,7 +103,7 @@ theorem checkedStackStep {c : Code} {T : TokEnv} {table : List (Fn × Dom)} {D :
         have bp := (f.pt_sound c T (bodies _ _ member) (covers _ _ member)
           (LinkedCallee T table) (links _ _ member) entry pre).1
         refine ⟨b, a :: stack, ⟨bp, fun _ _ => rfl⟩, bReady, .pending ready ?_ stackOk⟩
-        intro v returned
+        intro v returned _
         have framed : a.framed T v := fun x hx =>
           (returned.2 x (fun hw => hx (loans.2 x hw))).trans
             (((Step.exec live decode allowed executed).frame x hx).trans (point.2 x hx))
@@ -132,7 +126,9 @@ theorem reach_linked_points {c : Code} {D : Dom} {T : TokEnv}
   have point := (root.fn.pt_sound c T (bodies _ _ ready.member) (covers _ _ ready.member)
     (LinkedCallee T table) (links _ _ ready.member) ready.entry ready.pre).1
   refine Generic.reach_inv (fun _ _ => ⟨root, [], ⟨point, fun _ _ => rfl⟩, ready,
-    .root fun _ returned => rootDomain ▸ returned.1.1⟩) ?_ steps
+    .root (fun _ returned inside => by
+      have final : Final D _ := rootDomain ▸ returned.1.1
+      exact final.elim (fun outside => outside inside.1) (fun exited => exited inside.2))⟩) ?_ steps
   intro s t _ step before inside live
   obtain ⟨_, _, _, liveFrom⟩ := step.instrOk
   obtain ⟨a, stack, point, ready, pending⟩ := before liveFrom

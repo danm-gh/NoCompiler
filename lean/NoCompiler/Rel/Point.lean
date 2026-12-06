@@ -312,6 +312,29 @@ theorem points_of_closed_program {c : Code} {T : TokEnv} {fs : List Fn}
       rw [current]
       exact ⟨ι, view.withoutEntry⟩
 
+/-- Instruction extents are the RV64 owner test for the shared linked lookup. -/
+def linkedOwner (fs : List Fn) : Word → Option Fn :=
+  TyView.ownerAt (fun f p => Shared.Dom.mem [(f.entry, 4 * f.size)] p) fs
+
+theorem points_of_closed_table {c : Code} {T : TokEnv} {fs : List Fn}
+    {root : Typed.PointFrame} {w : Nat → Word}
+    (checked : Typed.Prog.check c [] fs = true)
+    (ready : root.Ready T (Typed.Prog.frameTable [] fs))
+    (covers : ∀ f ∈ (Typed.Prog.frameTable [] fs).map Prod.fst,
+      Shared.Dom.sub [(f.entry, 4 * f.size)] root.domain)
+    (disjoint : ∀ a ∈ (Typed.Prog.frameTable [] fs).map Prod.fst,
+      ∀ b ∈ (Typed.Prog.frameTable [] fs).map Prod.fst, a ≠ b → ∀ pc,
+        Shared.Dom.mem [(a.entry, 4 * a.size)] pc → ¬ Shared.Dom.mem [(b.entry, 4 * b.size)] pc) :
+    Gen.PointsHold (M := Lowered.mach)
+      (fun pc => (linkedOwner ((Typed.Prog.frameTable [] fs).map Prod.fst) pc).bind fun f =>
+        (typedViewAt f pc).map TyView.withoutEntry) c root.domain root.entry w := by
+  apply points_of_closed_program checked ready
+  · intro pc g lookup
+    have ⟨member, inside⟩ := TyView.ownerAt_some lookup
+    exact covers g member pc inside
+  · intro pc f g d member inside lookup
+    exact TyView.ownerAt_agrees lookup (List.mem_map.2 ⟨_, member, rfl⟩) inside disjoint
+
 /-- The type at `pc` entails each fact. -/
 def uniCheck (side : Bool) (f : Fn) (pc : Word) (fs : List Tm) : Bool :=
   Gen.viewCheck (typedViewAt f) side pc fs

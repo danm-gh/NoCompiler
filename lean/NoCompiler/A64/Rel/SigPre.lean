@@ -478,27 +478,24 @@ theorem viewAt_some {f : Fn} {pc : Word} {V : TyView} (h : viewAt f pc = some V)
 
 /-- Find the linked function whose code extent contains the current PC. -/
 def linkedOwner (fs : List Fn) (pc : Word) : Option Fn :=
-  fs.find? fun f => Shared.Dom.mem [(f.entry, 4 * f.size)] pc
+  TyView.ownerAt (fun f p => Shared.Dom.mem [(f.entry, 4 * f.size)] p) fs pc
 
 theorem linkedOwner_spec {fs : List Fn} {pc : Word} {f : Fn}
     (lookup : linkedOwner fs pc = some f) :
     f ∈ fs ∧ Shared.Dom.mem [(f.entry, 4 * f.size)] pc :=
-  ⟨List.mem_of_find?_eq_some lookup, List.find?_some (p := fun g : Fn => Shared.Dom.mem [(g.entry, 4 * g.size)] pc) lookup⟩
+  TyView.ownerAt_some lookup
 
 theorem linkedOwner_agrees {fs : List Fn} {pc : Word} {f g : Fn}
     (lookup : linkedOwner fs pc = some g) (member : f ∈ fs)
     (inside : Shared.Dom.mem [(f.entry, 4 * f.size)] pc)
     (disjoint : ∀ a ∈ fs, ∀ b ∈ fs, a ≠ b → ∀ p,
       Shared.Dom.mem [(a.entry, 4 * a.size)] p →
-      ¬ Shared.Dom.mem [(b.entry, 4 * b.size)] p) : f = g := by
-  obtain ⟨found, covers⟩ := linkedOwner_spec lookup
-  by_cases equal : f = g
-  · exact equal
-  · exact False.elim (disjoint f member g found equal pc inside covers)
+      ¬ Shared.Dom.mem [(b.entry, 4 * b.size)] p) : f = g :=
+  TyView.ownerAt_agrees lookup member inside disjoint
 
 /-- Linked views keep point facts but omit bindings to the root entry registers. -/
 def linkedViewAt (owner : Word → Option Fn) (pc : Word) : Option TyView :=
-  (owner pc).bind fun f => (viewAt f pc).map fun V => { V with ent := [] }
+  (owner pc).bind fun f => (viewAt f pc).map TyView.withoutEntry
 
 /-- Project the active checked point to Gen. The owner table must agree with
     the active frame wherever it provides a view. -/
@@ -536,7 +533,7 @@ theorem points_of_linked {c : Code} {D : Dom} {T : TokEnv} {s0 : Arm64.State}
         (fun r => regN_val frame.entryState r)
         (fun r => by simp only [Rel.Gen.regN, mach, r.isLt, ite_true]; exact regN_val u r)
         hn pre.2.1 holds
-      exact ⟨ι, h.facts, h.regs, (fun _ hp => nomatch hp), h.caps, h.sep⟩
+      exact ⟨ι, h.withoutEntry⟩
 
 /-- The linked prefix and owner certificates discharge Gen's point premise. -/
 theorem points_of_linked_dispatch {f : Fn} {c : Code} {D : Dom} {T : TokEnv}
