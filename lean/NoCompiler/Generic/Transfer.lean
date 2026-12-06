@@ -119,6 +119,25 @@ theorem zeroCond_sound {w : Nat} {R A : Type} {s : MState w R A} {zero : R → O
 
 end Known
 
+/-- An unsigned bound for a computed word when only its expression shape is known. -/
+def wordBound {w : Nat} {R : Type} : VExp w R → Nat
+  | .zext bits _ => 2 ^ min bits w
+  | _ => 2 ^ w
+
+theorem eval_lt_wordBound {w : Nat} {R A : Type} (s : MState w R A) (e : VExp w R) :
+    (e.eval s).toNat < wordBound e := by
+  cases e
+  case zext bits a =>
+    simp only [wordBound, VExp.eval]
+    by_cases h : bits ≤ w
+    · rw [Nat.min_eq_left h, BitVec.toNat_setWidth]
+      have ha := ((a.eval s).setWidth bits).isLt
+      rw [Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le ha (Nat.pow_le_pow_right (by decide) h))]
+      exact ha
+    · rw [Nat.min_eq_right (by omega)]
+      exact BitVec.isLt _
+  all_goals exact BitVec.isLt _
+
 /-- A zero-extending read is bounded by the bytes it reads. A signed read is
     bounded by the destination width. -/
 theorem loadVal_bound {w : Nat} (m : BitVec w → Byte) (a : BitVec w) (acc : Access) :
