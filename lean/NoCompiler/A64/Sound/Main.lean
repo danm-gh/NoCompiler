@@ -127,12 +127,13 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
             ∃ a', At f (f.env T ιp F s0) a' s' ∧ Core.RankLt (f.rk a') (f.rk (k, ι))) s := by
       intro i hi' hi0
       unfold Fn.succsOk at hi0
+      obtain ⟨hscalar, hi0⟩ := Bool.and_eq_true_iff.mp hi0
       cases hsu : f.succs k S i with
       | none => rw [hsu] at hi0; cases hi0
       | some outs =>
         rw [hsu] at hi0
         simp only [List.all_eq_true] at hi0
-        obtain ⟨hok, hrun, p, hp, hpc', ι', h', hlow⟩ := succs_sound C h hpc hsu
+        obtain ⟨hok, hrun, p, hp, hpc', ι', h', hlow⟩ := checkedSuccs_sound C h hpc hsu hscalar
         refine Core.Reach.one hd ⟨_, .exec h.run hi' hok hrun⟩ ?_
         intro s' hst'
         rw [step_det hi' hok hst']
@@ -291,12 +292,13 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
                 ∃ a', At f (f.env T ιp F s0) a' s') m s' := by
       intro i hi' hi0
       unfold Fn.succsOk at hi0
+      obtain ⟨hscalar, hi0⟩ := Bool.and_eq_true_iff.mp hi0
       cases hsu : f.succs k S i with
       | none => rw [hsu] at hi0; cases hi0
       | some outs =>
         rw [hsu] at hi0
         simp only [List.all_eq_true] at hi0
-        obtain ⟨hok, hrun, p, hp, hpc', ι', h', hlow⟩ := succs_sound C h hpc hsu
+        obtain ⟨hok, hrun, p, hp, hpc', ι', h', hlow⟩ := checkedSuccs_sound C h hpc hsu hscalar
         refine ⟨hd, ⟨_, .exec h.run hi' hok hrun⟩, fun s' hst' => ?_⟩
         rw [step_det hi' hok hst']
         obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h' (hi0 p hp)

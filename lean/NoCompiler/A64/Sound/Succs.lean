@@ -193,4 +193,19 @@ theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
       exact valInfo_sound C h hpc hvi hs
 
 
+/-- The shared scalar transfer establishes non-faulting execution. The precise typed
+successor facts still come from the instruction's value and control rules. -/
+theorem checkedSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State}
+    {ι : Val} {k : Nat} (C : RuleCtx f E P s ι) (h : Holds f E S s ι)
+    (hpc : s.pc = f.pcOf k) {i : Arm64.Instr} {outs : List (Nat × Ty)}
+    (hs : f.succs k S i = some outs) (hc : Lower.checkScalarBody i = true) :
+    InstrOk P i s ∧ (exec i s).status = .Running ∧ Lands f E (exec i s) ι outs := by
+  have hsucc := succs_sound C h hpc hs
+  cases hb : Lower.body i with
+  | none => exact hsucc
+  | some ops =>
+    have hc' : Lower.checkScalar i = true := by simpa [Lower.checkScalarBody, hb] using hc
+    obtain ⟨hok, hrun⟩ := Lower.checkScalar_sound h.run P hc'
+    exact ⟨hok, hrun, hsucc.2.2⟩
+
 end NoCompiler.A64

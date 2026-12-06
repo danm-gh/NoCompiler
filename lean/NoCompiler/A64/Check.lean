@@ -1,3 +1,4 @@
+import NoCompiler.A64.Lower.ScalarFlow
 import NoCompiler.A64.Sem
 import NoCompiler.A64.Lower.VectorFlow
 import NoCompiler.A64.Lower.BranchFlow
@@ -1329,9 +1330,10 @@ def tailOk (k : Nat) (S : Ty) (off : Word) : Bool :=
 
 /-- The instruction's successors, each edge checked. -/
 def succsOk (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
-  match f.succs k S i with
-  | some outs => outs.all fun (k', S') => f.edge (some k) S' k'
-  | none => false
+  Lower.checkScalarBody i &&
+    (match f.succs k S i with
+    | some outs => outs.all fun (k', S') => f.edge (some k) S' k'
+    | none => false)
 /-! ### System calls (`svc #0`) -/
 
 /-- The bytes `[b, b + n)` lie in a held capability, writable when `w`: guard and range entailed. -/
