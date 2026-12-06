@@ -59,8 +59,10 @@ impl ImageProofArgs {
         if !matches!(u16::from_le_bytes(bytes[16..18].try_into().unwrap()), 2 | 3) {
             return Err("expected a linked executable or shared ELF".into());
         }
-        let target =
-            Target::from_elf_machine(elf.machine).ok_or("expected an RV64 or AArch64 ELF")?;
+        let target = match Target::from_elf_machine(elf.machine) {
+            Some(t @ (Target::Riscv64 | Target::Aarch64)) => t,
+            _ => return Err("expected an RV64 or AArch64 ELF".into()),
+        };
         let bytes = executable_bytes(
             &elf,
             self.start,
@@ -173,6 +175,7 @@ fn render(target: Target, elf: &Elf<'_>, start: u64, words: &[u32], namespace: &
             "import NoCompiler.Rel.LinkedBranch\nimport NoCompiler.Rel.LinkedRegion\nimport NoCompiler.Rel.LinkedData\nimport NoCompiler.Rel.Runtime.Memcpy"
         }
         Target::Aarch64 => "import NoCompiler.Rel.LinkedBranch\nimport NoCompiler.Rel.LinkedRegion",
+        Target::Thumb => unreachable!("Thumb ELF32 is handled by thumb::generate"),
     };
     let mut module = format!(
         "import NoCompiler.Rel.RegionSlice\n{imports}\n\nnamespace «{namespace}»\nopen NoCompiler\n"
@@ -183,6 +186,7 @@ fn render(target: Target, elf: &Elf<'_>, start: u64, words: &[u32], namespace: &
             module.push_str("open NoCompiler.A64\n");
             ("Arm64.Instr ⊕ Ext.Instr", "decodeAll")
         }
+        Target::Thumb => unreachable!("Thumb ELF32 is handled by thumb::generate"),
     };
     for (i, word) in words.iter().enumerate() {
         let _ = writeln!(module, "def word_{i} : BitVec 32 := {word:#x}#32");
@@ -228,6 +232,7 @@ theorem slice {{c : Code}} {{D : Dom}} (h : binds c) (inside : dom.sub D) : Slic
             "A64.Exec",
             "NoCompiler.A64.Rel.reuseLinkedEntries",
         ),
+        Target::Thumb => unreachable!("Thumb ELF32 is handled by thumb::generate"),
     };
     let _ = write!(
         module,
@@ -330,6 +335,7 @@ theorem linked_branch_{i} {{maps : Word → Word → Prop}} {{L R : Code}}
                     );
                 }
             }
+            Target::Thumb => unreachable!("Thumb ELF32 is handled by thumb::generate"),
         }
     }
     if target == Target::Riscv64 {
@@ -344,6 +350,7 @@ theorem linked_branch_{i} {{maps : Word → Word → Prop}} {{L R : Code}}
         match target {
             Target::Riscv64 => PathModel::Rv64,
             Target::Aarch64 => PathModel::A64,
+            Target::Thumb => unreachable!("Thumb ELF32 is handled by thumb::generate"),
         },
     );
     let _ = writeln!(module, "\nend «{namespace}»");
