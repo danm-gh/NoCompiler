@@ -224,6 +224,10 @@ Implemented (shared `MOp` form, every ISA with an `IsaLowering`):
   passes when every listed target is a valid point whose agreeing set the post set covers;
   `relSim`'s `hjt` (from a left invariant, or later a value analysis) says the actual target is
   listed. Test: `RelTests/CtxScale/Jt`.
+  Opaque destinations (`Cert.ar`): `opaque x ds srcs` adds `ds` to the agreeing set when
+  `ds.length ≤ ar x`; `relSim`'s `har` (per ISA, once: `opSem x` gives at least `ar x` results)
+  makes it sound. Default `ar = 0` (destinations agree only if they did before). Needed for RV64's
+  opaque register writes (32-bit forms, rotates, Zbb). Test: `RelTests/CtxScale/Arity`.
 - First real-ISA instance: `RelTests/ReplaceCtxThumb` (Thumb-2, `Armv7em.Lower.isa`). The
   table is checked by `decide` and `Ctx.relSim` gives the `RelSim`. On Thumb the flags and the
   scratch register must agree (the IT decision). The IT-skip path makes a destination agree only

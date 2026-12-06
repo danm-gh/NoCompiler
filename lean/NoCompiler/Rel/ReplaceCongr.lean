@@ -132,12 +132,15 @@ def isSys : MOp w R X → Bool
 
 abbrev Ab (R : Type) := (R → Bool) × (FlagBit → Bool)
 
+/-- `V` with the registers `ds` added. -/
+def addRs (V : R → Bool) (ds : List R) : R → Bool := fun r => V r || decide (r ∈ ds)
+
 def meet (a b : Ab R) : Ab R := (fun r => a.1 r && b.1 r, fun f => a.2 f && b.2 f)
 
 mutual
 /-- The agreeing set after one micro-operation (`sys` only at the end of an instruction:
     `postList`). -/
-def postOp (V : R → Bool) (F : FlagBit → Bool) : MOp w R X → Option (Ab R)
+def postOp (ar : X → Nat) (V : R → Bool) (F : FlagBit → Bool) : MOp w R X → Option (Ab R)
   | .setReg d e => some (if vok V F e then addR V d else delR V d, F)
   | .load d _ a => if vok V F a then some (addR V d, F) else none
   | .store _ a v => if vok V F a && vok V F v then some (V, F) else none
@@ -145,22 +148,24 @@ def postOp (V : R → Bool) (F : FlagBit → Bool) : MOp w R X → Option (Ab R)
   | .setPc t => if vok V F t then some (V, F) else none
   | .branch c t => if cok V F c && vok V F t then some (V, F) else none
   | .guard c => if cok V F c then some (V, F) else none
-  | .opaque _ _ srcs => if srcs.all V && allFlags F then some (V, F) else none
+  | .opaque x ds srcs =>
+    if srcs.all V && allFlags F then some (if ds.length ≤ ar x then addRs V ds else V, F) else none
   | .sys => none
   | .ite c t e =>
     if cok V F c then
-      match postList false V F t, postList false V F e with
+      match postList ar false V F t, postList ar false V F e with
       | some a, some b => some (meet a b)
       | _, _ => none
     else none
 
 /-- The agreeing set after a list; `top`: a final `sys` is admitted. -/
-def postList (top : Bool) (V : R → Bool) (F : FlagBit → Bool) : List (MOp w R X) → Option (Ab R)
+def postList (ar : X → Nat) (top : Bool) (V : R → Bool) (F : FlagBit → Bool) :
+    List (MOp w R X) → Option (Ab R)
   | [] => some (V, F)
   | op :: ops =>
     if isSys op && ops.isEmpty then (if top then some (V, F) else none) else
-    match postOp V F op with
-    | some a => postList top a.1 a.2 ops
+    match postOp ar V F op with
+    | some a => postList ar top a.1 a.2 ops
     | none => none
 end
 
@@ -259,11 +264,28 @@ theorem outRel_mono {P Q : MState w R A → MState w R A → Prop} (hpq : ∀ s 
   | _, _, .fault => .fault
   | _, _, .trap h => .trap (hpq _ _ h)
 
-variable (I : OpSem w R X A)
+/-- All destinations written (at least as many results as destinations): they agree. -/
+theorem MAgree.setRegs_add {V : R → Bool} {F : FlagBit → Bool} :
+    ∀ (ds : List R) (vs : List (BitVec w)) {s t : MState w R A}, ds.length ≤ vs.length →
+      MAgree V F Z s t → MAgree (addRs V ds) F Z (s.setRegs ds vs) (t.setRegs ds vs)
+  | d :: ds, v :: vs, _, _, hl, h => by
+    simp only [MState.setRegs]
+    exact (MAgree.setRegs_add ds vs (by simpa using hl) (h.setReg_add d v)).mono
+      (fun r hr => by
+        simp only [addRs, addR, Bool.or_eq_true, decide_eq_true_eq, List.mem_cons] at hr ⊢
+        by_cases h1 : r = d <;> by_cases h2 : V r = true <;> simp_all)
+      (fun _ h => h)
+  | [], _, _, _, _, h => by
+    simpa [MState.setRegs] using h.mono (fun r hr => by simpa [addRs] using hr) (fun _ h => h)
+  | _ :: _, [], _, _, hl, _ => by simp at hl
+
+variable (I : OpSem w R X A) (ar : X → Nat)
+  (har : ∀ x vs f a, ar x ≤ (I.opSem x vs f a).1.length)
+include har
 
 mutual
 theorem exec1_congr : ∀ (op : MOp w R X) {V : R → Bool} {F : FlagBit → Bool} {a : Ab R}
-    {s t : MState w R A}, postOp V F op = some a → MAgree V F Z s t →
+    {s t : MState w R A}, postOp ar V F op = some a → MAgree V F Z s t →
     (∀ e ∈ (MOp.exec1 I s op).2, MissesRd Z e) →
     (MOp.exec1 I t op).2 = (MOp.exec1 I s op).2 ∧
       OutRel (MAgree a.1 a.2 Z) (MOp.exec1 I s op).1 (MOp.exec1 I t op).1 ∧
@@ -362,9 +384,14 @@ theorem exec1_congr : ∀ (op : MOp w R X) {V : R → Bool} {F : FlagBit → Boo
       simp only [MOp.exec1, MOp.step]
       rw [esrc, efl, h.aux]
       refine ⟨by simp, .ok ?_, trivial⟩
-      have hr := MAgree.setRegs (Z := Z) (V := V) (F := F) ds
-        (I.opSem x (srcs.map t.reg) t.flags t.aux).1 h
-      exact ⟨hr.reg, fun _ _ => rfl, hr.mem, hr.pc, rfl⟩
+      split
+      · next hle =>
+        have hr := MAgree.setRegs_add (Z := Z) (V := V) (F := F) ds
+          (I.opSem x (srcs.map t.reg) t.flags t.aux).1 (Nat.le_trans hle (har _ _ _ _)) h
+        exact ⟨hr.reg, fun _ _ => rfl, hr.mem, hr.pc, rfl⟩
+      · have hr := MAgree.setRegs (Z := Z) (V := V) (F := F) ds
+          (I.opSem x (srcs.map t.reg) t.flags t.aux).1 h
+        exact ⟨hr.reg, fun _ _ => rfl, hr.mem, hr.pc, rfl⟩
     · cases hp
   | .sys, _, _, _, _, _, hp, _, _ => by simp [postOp] at hp
   | .ite c te ee, V, F, a, s, t, hp, h, miss => by
@@ -394,7 +421,7 @@ theorem exec1_congr : ∀ (op : MOp w R X) {V : R → Bool} {F : FlagBit → Boo
     · cases hp
 
 theorem run_congr : ∀ (top : Bool) (ops : List (MOp w R X)) {V : R → Bool} {F : FlagBit → Bool}
-    {a : Ab R} {s t : MState w R A}, postList top V F ops = some a → MAgree V F Z s t →
+    {a : Ab R} {s t : MState w R A}, postList ar top V F ops = some a → MAgree V F Z s t →
     (∀ e ∈ (MOp.run I ops s).2, MissesRd Z e) →
     (MOp.run I ops t).2 = (MOp.run I ops s).2 ∧
       OutRel (MAgree a.1 a.2 Z) (MOp.run I ops s).1 (MOp.run I ops t).1 ∧
@@ -462,9 +489,10 @@ variable {w : Nat} (L : IsaLowering w)
     accesses (so one is allowed by a permission exactly when the other is: `lower_access`), and
     either both steps fail or both succeed with views that agree on the computed set. -/
 theorem exec_congr {i : L.Instr} {ops : List (MOp w L.R L.X)} {V : L.R → Bool} {F : FlagBit → Bool}
-    {a : @Ab L.R} {Z : BitVec w → Prop} {s t : L.State}
+    {a : @Ab L.R} {Z : BitVec w → Prop} {s t : L.State} (ar : L.X → Nat)
+    (har : ∀ x vs f a, ar x ≤ (L.I.opSem x vs f a).1.length)
     (hl : L.lower i = some ops)
-    (hp : @postList w L.R L.X L.decR true V F ops = some a)
+    (hp : @postList w L.R L.X L.decR ar true V F ops = some a)
     (h : MAgree V F Z (L.view s) (L.view t))
     (miss : ∀ e ∈ (L.runAt i ops s).2, MissesRd Z e) :
     (L.runAt i ops t).2 = (L.runAt i ops s).2 ∧
@@ -472,7 +500,7 @@ theorem exec_congr {i : L.Instr} {ops : List (MOp w L.R L.X)} {V : L.R → Bool}
       ∃ s' t', L.exec i s = some s' ∧ L.exec i t = some t' ∧
         MAgree a.1 a.2 Z (L.view s') (L.view t')) := by
   letI := L.decR
-  obtain ⟨ev, rel, _⟩ := run_congr (Z := Z) L.I true ops hp h miss
+  obtain ⟨ev, rel, _⟩ := run_congr (Z := Z) L.I ar har true ops hp h miss
   refine ⟨ev, ?_⟩
   have es := L.lower_exact i ops s hl
   have et := L.lower_exact i ops t hl

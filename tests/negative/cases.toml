@@ -521,3 +521,10 @@ label = "semantic-negative"
 plan = "§4 composition: indirect jumps (declared target sets)"
 what = "Rel/ReplaceCtx rejects a dynamic jump with no declared target set, and a declared target that is not a valid point (RelTests/CtxScale/Jt)"
 lean = "RelTests.CtxScale.Jt"
+
+[[case]]
+id = "lean-ctx-arity"
+label = "semantic-negative"
+plan = "§4 composition: opaque destinations (Cert.ar)"
+what = "Rel/ReplaceCtx without the opaque-arity fact (default ar = 0) does not claim an opaque operation's destination agrees, so an exit needing it is rejected (RelTests/CtxScale/Arity)"
+lean = "RelTests.CtxScale.Arity"
