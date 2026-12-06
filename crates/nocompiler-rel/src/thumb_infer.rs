@@ -5,7 +5,7 @@
 //! state, and `infer::loop_candidates` for the cuts.
 
 use nocompiler_arch::{Flow, Insn};
-use nocompiler_core::{Addr, AddrRange, Arch, MemoryMap, Perms, Segment};
+use nocompiler_core::{Addr, AddrRange, MemoryMap, Perms, Segment};
 use nocompiler_ir::{
     interp::{Machine, Step, step},
     lift::arm::{gpr_offset, lift_mode, vec_offset},
@@ -62,13 +62,16 @@ impl Cfg {
             }
             let end = start + size;
             let mut pc = start;
+            // the IT state across the straight-line decode (a branch target is never in a block)
+            let mut cursor = nocompiler_arch::arm::Thumb::new();
             while pc < end {
                 let h0 = half(pc).ok_or("function is outside the code image")?;
                 let mut bytes = h0.to_le_bytes().to_vec();
                 if let Some(h1) = half(pc + 2) {
                     bytes.extend(h1.to_le_bytes());
                 }
-                let insn = nocompiler_arch::decode(&Arch::Thumb, &bytes, Addr(pc))
+                let insn = cursor
+                    .decode(&bytes, Addr(pc))
                     .ok_or_else(|| format!("decode failed at {pc:#x}"))?;
                 let target = match insn.flow {
                     Flow::Branch(t) | Flow::CondBranch(t) if inside(t.get()) => Some(t.get()),
@@ -76,6 +79,11 @@ impl Cfg {
                     Flow::Call(t) if inside(t.get()) => None,
                     Flow::Next | Flow::Return => None,
                     _ => return Err(format!("unsupported control flow at {pc:#x}")),
+                };
+                // a conditional return (in an IT block) falls through when the condition fails
+                let target = match (target, insn.flow) {
+                    (None, Flow::Return) if conditional(&insn) => Some(insn.next().get()),
+                    (t, _) => t,
                 };
                 let next = insn.next().get();
                 if next <= pc {
@@ -104,6 +112,16 @@ impl Cfg {
             |pc| !at(pc).is_some_and(|x| matches!(x.0.flow, Flow::Branch(_) | Flow::Return)),
         )
     }
+}
+
+/// Whether an instruction carries a condition (its mnemonic's suffix, set inside an IT block).
+fn conditional(insn: &Insn) -> bool {
+    const CONDS: [&str; 16] = [
+        "eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt",
+        "le",
+    ];
+    let m = insn.mnemonic.split('.').next().unwrap_or("");
+    CONDS.iter().any(|c| m.len() > c.len() && m.ends_with(c))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -358,6 +376,12 @@ pub(crate) fn propose(
                 runs.len()
             ),
         ));
+    }
+    if std::env::var("REL_DEBUG").is_ok() {
+        eprintln!(
+            "thumb loops {ll:x?} {lr:x?}; {} runs, {attempts} attempts",
+            runs.len()
+        );
     }
     let candidates = loop_candidates(&runs, &ll, &lr, &head, ABI);
     if candidates.is_empty() {

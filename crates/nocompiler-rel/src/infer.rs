@@ -571,6 +571,34 @@ struct Feats {
 }
 
 impl Feats {
+    /// `y = (±column + k) mod 2^32` in every sample, as a masked term.
+    fn offset32(&self, y: &[u64]) -> Option<Affine> {
+        const M: u64 = 0xffff_ffff;
+        let y0 = *y.first()?;
+        for neg in [false, true] {
+            for i in 1..self.cols.len() {
+                let c = &self.cols[i];
+                let s = |x: u64| if neg { x.wrapping_neg() } else { x };
+                let k = y0.wrapping_sub(s(c[0])) & M;
+                if c.iter()
+                    .zip(y)
+                    .all(|(&x, &v)| v == s(x).wrapping_add(k) & M)
+                {
+                    let ks = k as u32 as i32;
+                    let name = &self.names[i];
+                    let t = match (neg, ks) {
+                        (false, 0) => return Some(Affine(vec![(name.clone(), 1)], 0)),
+                        (false, _) if ks < 0 => format!("({name} - {}) & 0xffffffff", -(ks as i64)),
+                        (false, _) => format!("({name} + {ks}) & 0xffffffff"),
+                        (true, _) => format!("({k} - {name}) & 0xffffffff"),
+                    };
+                    return Some(Affine(vec![(t, 1)], 0));
+                }
+            }
+        }
+        None
+    }
+
     fn express(&self, y: &[u64]) -> Option<Affine> {
         // With aligned SP/LR and partitioned input samples, elimination can
         // select a large coefficient even for a column already in the basis.
@@ -585,7 +613,12 @@ impl Feats {
         }
         if !self.affine {
             // a constant is exact at any width
-            return (!y.is_empty() && y.iter().all(|&v| v == y[0])).then(|| Affine(vec![], y[0]));
+            if !y.is_empty() && y.iter().all(|&v| v == y[0]) {
+                return Some(Affine(vec![], y[0]));
+            }
+            // 32-bit registers: a column plus a constant, or a constant minus a column, modulo
+            // 2^32 (offset pointers, negated counters), written with the mask
+            return self.offset32(y);
         }
         // a column plus a constant (a frame pointer `sp - 16`): the elimination may pick another
         // basis with large coefficients for it
@@ -1023,4 +1056,38 @@ pub(crate) fn loop_candidates(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod offset32_tests {
+    use super::Feats;
+
+    fn feats(col: Vec<u64>) -> Feats {
+        Feats {
+            names: vec!["1".into(), "r0".into()],
+            prefer_equal: true,
+            affine: false,
+            cols: vec![vec![1; col.len()], col],
+        }
+    }
+
+    #[test]
+    fn offset_wraps_at_32_bits() {
+        let f = feats(vec![0, 8, 0x1000]);
+        let y = vec![0xffff_fffc, 4, 0xffc];
+        assert_eq!(f.express(&y).unwrap().text(), "(r0 - 4) & 0xffffffff");
+    }
+
+    #[test]
+    fn negated_counter() {
+        let f = feats(vec![1, 2, 7]);
+        let y = vec![0xffff_ffff, 0xffff_fffe, 0xffff_fff9];
+        assert_eq!(f.express(&y).unwrap().text(), "(0 - r0) & 0xffffffff");
+    }
+
+    #[test]
+    fn unrelated_column_is_none() {
+        let f = feats(vec![1, 2, 7]);
+        assert!(f.express(&[3, 9, 1]).is_none());
+    }
 }
