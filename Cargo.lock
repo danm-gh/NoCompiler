@@ -463,6 +463,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nocompiler-proof"
+version = "0.1.3"
+dependencies = [
+ "libc",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "nocompiler-rel"
 version = "0.1.3"
 dependencies = [
@@ -470,6 +480,7 @@ dependencies = [
  "nocompiler-arch",
  "nocompiler-core",
  "nocompiler-ir",
+ "nocompiler-proof",
  "nocompiler-rv",
  "nocompiler-typed",
  "serde_json",
@@ -516,6 +527,7 @@ dependencies = [
  "libc",
  "nocompiler-arch",
  "nocompiler-core",
+ "nocompiler-proof",
  "serde_json",
  "tempfile",
 ]

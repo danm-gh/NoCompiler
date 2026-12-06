@@ -430,9 +430,9 @@ mod tests {
         .unwrap();
         assert_eq!(run(&tool, None).completion, Completion::Failed);
 
-        let claim = crate::prove::Evidence {
+        let claim = crate::axioms::Evidence {
             theorem: "checked",
-            policy: crate::prove::AxiomPolicy::Kernel,
+            policy: crate::axioms::AxiomPolicy::Kernel,
         };
         let report = r#"NOCOMPILER_AXIOMS {"theorem":"checked","axioms":["propext"]}"#;
         fs::write(

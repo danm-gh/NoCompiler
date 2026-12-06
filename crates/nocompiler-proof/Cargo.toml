@@ -1,0 +1,17 @@
+[package]
+name = "nocompiler-proof"
+description = "Lean proof infrastructure shared by the checkers: the Lean process runner (time and memory limits), the axiom audit, the trusted artifact audit, hash binding and the unified proof report."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+sha2 = "0.10"
+tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -4,7 +4,7 @@
 
 pub mod a64;
 pub mod asm;
-pub mod audit;
+pub use nocompiler_proof::audit;
 mod certgen;
 mod certificate;
 pub mod cfg;
@@ -15,7 +15,7 @@ pub mod export;
 pub mod formula;
 pub mod indirect;
 pub mod isa;
-pub mod lean_runtime;
+pub use nocompiler_proof::lean_runtime;
 pub mod ledger;
 pub mod lin;
 pub mod link;
