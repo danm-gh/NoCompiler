@@ -78,3 +78,31 @@ f:
             .any(|(_, e)| e.rule == Rule::CallSig && e.callee.as_deref() == Some("missing"))
     );
 }
+
+#[test]
+fn thumb_direct_call_across_files() {
+    let directory = tempfile::tempdir().unwrap();
+    let caller = directory.path().join("caller.s");
+    let callee = directory.path().join("callee.s");
+    let source = include_str!("../../../tests/typed/corpus/thumb/direct_call.s");
+    let (declarations, code) = source.split_once(".syntax unified").unwrap();
+    let (caller_sig, callee_sig) = declarations.split_once("#: fn inc [x]").unwrap();
+    let (caller_code, callee_code) = code.split_once(".globl inc").unwrap();
+    std::fs::write(&caller, format!("{caller_sig}.syntax unified{caller_code}")).unwrap();
+    std::fs::write(
+        &callee,
+        format!("#: fn inc [x]{callee_sig}.syntax unified\n.thumb\n.text\n.globl inc{callee_code}"),
+    )
+    .unwrap();
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_nocompiler-typed"))
+        .args(["link", "--target", "thumb"])
+        .arg(&caller)
+        .arg(&callee)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(report.contains("inc: checked"));
+    assert!(report.contains("call_inc: checked"));
+}

@@ -162,6 +162,14 @@ impl Names {
         self.names.push(name);
         Var(self.names.len() as u32 - 1)
     }
+    /// Give deterministic names to indices allocated by a certificate rule.
+    pub(crate) fn ensure(&mut self, variable: Var) -> Var {
+        while self.names.len() <= variable.0 as usize {
+            self.fresh("x");
+        }
+        variable
+    }
+
     pub fn name(&self, v: Var) -> &str {
         self.names
             .get(v.0 as usize)
