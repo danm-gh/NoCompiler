@@ -45,12 +45,9 @@ theorem addr32_eq (base : Nat) (i j : Nat) :
       BitVec.ofNat 32 (base + (2 * i + j)) := by
   rw [BitVec.ofNat_add, BitVec.ofNat_add, BitVec.add_assoc]
 
-/-- **Thumb-2 code-image binding.** -/
-theorem thumbBind_loaded {img : Image} {L lb : Nat} {c : Code} {m : Addr32 → Byte}
-    (ok : thumbBind img L c = true) (h : Holds img lb m) (hb : c.base = BitVec.ofNat 32 (lb + L)) :
-    c.Loaded m ∧ c.base.getLsbD 0 = false := by
-  simp only [thumbBind, Bool.and_eq_true, Bool.not_eq_true'] at ok
-  refine ⟨?_, ok.1⟩
+/-- The halfwords of `c` are in memory when its bytes are. -/
+theorem thumbBytes_loaded {L lb : Nat} {c : Code} {m : Addr32 → Byte}
+    (hin : InMem (thumbBytes L c) lb m) (hb : c.base = BitVec.ofNat 32 (lb + L)) : c.Loaded m := by
   intro pc hw fetch
   obtain ⟨i, hi, rfl, hw'⟩ := fetch16_index fetch
   have hv : (c.halfwords[i]?.getD 0).toNat < 256 ^ 2 := (c.halfwords[i]?.getD 0).isLt
@@ -59,7 +56,7 @@ theorem thumbBind_loaded {img : Image} {L lb : Nat} {c : Code} {m : Addr32 → B
     apply readLE_unitBytes hv
     intro j hj
     have hk : 2 * i + j < (thumbBytes L c).bytes.size := by simp [thumbBytes]; omega
-    have := bindCheck_sound ok.2 h hk
+    have := hin _ hk
     simp only [thumbBytes, Array.getElem_ofFn] at this
     rw [hb, addr32_eq]
     rw [show (2 * i + j) / 2 = i by omega, show (2 * i + j) % 2 = j by omega] at this
@@ -67,5 +64,12 @@ theorem thumbBind_loaded {img : Image} {L lb : Nat} {c : Code} {m : Addr32 → B
   unfold readHalf
   rw [read, ← hw']
   rw [BitVec.ofNat_toNat, BitVec.setWidth_eq]
+
+/-- **Thumb-2 code-image binding.** -/
+theorem thumbBind_loaded {img : Image} {L lb : Nat} {c : Code} {m : Addr32 → Byte}
+    (ok : thumbBind img L c = true) (h : Holds img lb m) (hb : c.base = BitVec.ofNat 32 (lb + L)) :
+    c.Loaded m ∧ c.base.getLsbD 0 = false := by
+  simp only [thumbBind, Bool.and_eq_true, Bool.not_eq_true'] at ok
+  exact ⟨thumbBytes_loaded (bindCheck_sound ok.2 h) hb, ok.1⟩
 
 end NoCompiler.Deployment.Image

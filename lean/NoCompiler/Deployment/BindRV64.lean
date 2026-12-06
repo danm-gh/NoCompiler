@@ -26,12 +26,9 @@ theorem addr_eq (base : Nat) (i j : Nat) :
       BitVec.ofNat 64 (base + (4 * i + j)) := by
   rw [BitVec.ofNat_add, BitVec.ofNat_add, BitVec.add_assoc]
 
-/-- **RV64 code-image binding.** -/
-theorem rvBind_loaded {img : Image} {L lb : Nat} {c : Code} {m : Word → Byte}
-    (ok : rvBind img L c = true) (h : Holds img lb m) (hb : c.base = BitVec.ofNat 64 (lb + L)) :
-    c.Loaded m ∧ aligned c.base 4 := by
-  simp only [rvBind, Bool.and_eq_true, decide_eq_true_eq] at ok
-  refine ⟨?_, ok.1⟩
+/-- The words of `c` are in memory when its bytes are. -/
+theorem rvBytes_loaded {L lb : Nat} {c : Code} {m : Word → Byte} (hin : InMem (rvBytes L c) lb m)
+    (hb : c.base = BitVec.ofNat 64 (lb + L)) : c.Loaded m := by
   intro pc w fetch
   obtain ⟨i, hi, rfl, hw⟩ := fetch_index fetch
   have hv : (c.words[i]?.getD 0).toNat < 256 ^ 4 := (c.words[i]?.getD 0).isLt
@@ -39,12 +36,10 @@ theorem rvBind_loaded {img : Image} {L lb : Nat} {c : Code} {m : Word → Byte}
     apply readLE_unitBytes hv
     intro j hj
     have hk : 4 * i + j < (rvBytes L c).bytes.size := by simp [rvBytes]; omega
-    have := bindCheck_sound ok.2 h hk
+    have := hin _ hk
     simp only [rvBytes, Array.getElem_ofFn] at this
     rw [hb, addr_eq]
-    rw [show lb + L + (4 * i + j) = lb + (L + (4 * i + j)) by omega] at this
     rw [show (4 * i + j) / 4 = i by omega, show (4 * i + j) % 4 = j by omega] at this
-    rw [show lb + L + (4 * i + j) = lb + (L + (4 * i + j)) by omega]
     exact this
   unfold read32
   rw [read, ← hw]
@@ -52,5 +47,12 @@ theorem rvBind_loaded {img : Image} {L lb : Nat} {c : Code} {m : Word → Byte}
   simp only [BitVec.toNat_setWidth, BitVec.toNat_ofNat]
   have := (c.words[i]?.getD 0).isLt
   omega
+
+/-- **RV64 code-image binding.** -/
+theorem rvBind_loaded {img : Image} {L lb : Nat} {c : Code} {m : Word → Byte}
+    (ok : rvBind img L c = true) (h : Holds img lb m) (hb : c.base = BitVec.ofNat 64 (lb + L)) :
+    c.Loaded m ∧ aligned c.base 4 := by
+  simp only [rvBind, Bool.and_eq_true, decide_eq_true_eq] at ok
+  exact ⟨rvBytes_loaded (bindCheck_sound ok.2 h) hb, ok.1⟩
 
 end NoCompiler.Deployment.Image

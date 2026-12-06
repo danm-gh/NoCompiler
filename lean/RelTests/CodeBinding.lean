@@ -1,6 +1,4 @@
-import NoCompiler.Deployment.BindA64
-import NoCompiler.Deployment.BindThumb
-import NoCompiler.Deployment.BindRV64C
+import NoCompiler.Deployment.BindLinux
 import NoCompiler.Deployment.Slice
 import RelTests.ElfImage
 
@@ -95,6 +93,22 @@ example {m : Word → Byte} (h : Holds rvImg 0 m) {i : Nat} (hi : i < rvcImage.b
   (rvcBind_loaded rvc_ok h rfl hi).1
 example : rvcBind rvImg 0x10007a ⟨0x10007a, rvcImage.bytes⟩ = false := by decide +kernel
 
+/-! ## The same code bytes under the Linux loader model (`codeCheck` for any width) -/
+
+example : linuxCheck rvLeft (rvBytes 0x100078 rvLeftCode) = true := by decide +kernel
+example : linuxCheck armLeft (rvBytes 0x100078 armLeftCode) = true := by decide +kernel
+example (input : Linux.Input) (layout : Linux.Layout) :
+    rvLeftCode.Loaded (Linux.memory rvLeft input layout) :=
+  rvLinux_loaded (by decide +kernel) input layout
+example (input : Linux.Input) (layout : Linux.Layout) :
+    armLeftCode.LoadedA (LinuxA64.memory armLeft input layout) :=
+  a64Linux_loaded (by decide +kernel) (by decide) input layout
+-- The other binary's code, and the code one word higher, are rejected as `codeCheck` rejects them.
+example : linuxCheck rvLeft (rvBytes 0x100078 ⟨rvLeftCode.base, rvRightCode.words⟩) = false := by
+  decide +kernel
+example : linuxCheck armLeft (rvBytes 0x10007c ⟨0x10007c, armLeftCode.words⟩) = false := by
+  decide +kernel
+
 /-! ## Slice transport: a one-word slice of the bound RV64 code, and the domain it covers -/
 
 def rvSlice : Code := ⟨0x10007c, #[0x05d00893]⟩
@@ -112,5 +126,7 @@ example : ¬ rvLeftCode.Binds (⟨0x10007c, #[0x00000013]⟩ : Code).entries := 
 #print axioms NoCompiler.Deployment.Image.a64Bind_loaded
 #print axioms NoCompiler.Deployment.Image.thumbBind_loaded
 #print axioms NoCompiler.Deployment.Image.rvcBind_loaded
+#print axioms NoCompiler.Deployment.Image.rvLinux_loaded
+#print axioms NoCompiler.Deployment.Image.a64Linux_loaded
 
 end RelTests.CodeBinding

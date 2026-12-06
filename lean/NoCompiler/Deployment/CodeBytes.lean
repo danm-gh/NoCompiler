@@ -39,10 +39,16 @@ theorem bindCheck_byte {img : Image} {cb : CodeBytes} (ok : bindCheck img cb = t
   simp only [Bool.and_eq_true, beq_iff_eq] at this
   exact ⟨this.1, by rw [this.2, Array.getElem?_eq_getElem hi]⟩
 
+/-- The code bytes are in memory `m` at run-time address `lb + base + i`: what each ISA turns
+into its `Loaded` predicate, whichever loader description it comes from (`Holds` of an ELF image
+here, the Linux loader model in `BindLinux`). -/
+def InMem (cb : CodeBytes) (lb : Nat) (m : BitVec w → Byte) : Prop :=
+  ∀ i (hi : i < cb.bytes.size), m (BitVec.ofNat w (lb + cb.base + i)) = cb.bytes[i].toBitVec
+
 /-- **The code bytes are in memory**, at run-time address `lb + base + i`. -/
 theorem bindCheck_sound {img : Image} {cb : CodeBytes} {lb : Nat} {m : BitVec w → Byte}
-    (ok : bindCheck img cb = true) (h : Holds img lb m) {i : Nat} (hi : i < cb.bytes.size) :
-    m (BitVec.ofNat w (lb + cb.base + i)) = cb.bytes[i].toBitVec := by
+    (ok : bindCheck img cb = true) (h : Holds img lb m) : InMem cb lb m := by
+  intro i hi
   have ⟨ex, by_⟩ := bindCheck_byte ok hi
   rw [Nat.add_assoc]
   exact h _ _ ex by_
