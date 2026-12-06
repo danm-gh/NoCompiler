@@ -306,6 +306,8 @@ def run_stage(p, mode, stage, variant, extra, timeout, keep):
         if "--bv" in extra:
             timeout = min(timeout, 120)
         code, wall, peak, out, err = run_cmd(cmd, timeout, heavy)
+        # a timeout kills the checker, not the Lean processes it started: end them here
+        subprocess.run(["pkill", "-f", tmp + "/"], capture_output=True)
         j = parse_json(out)
         rec = {
             "exit": code, "wall_s": round(wall, 2), "peak_kb": peak,
