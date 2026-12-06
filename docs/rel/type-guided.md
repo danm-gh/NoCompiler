@@ -407,6 +407,35 @@ sequence. Two things are needed:
 Measure: `c1-loops-{fuse,fission}` and `regalloc-loopspill` × 2 ISAs (6 pairs), with
 `fuse-bad` kept as the negative.
 
+**First step done (agent I, 2026-12-06): per-cut visit counts do not suffice for `fuse`/`fission`.**
+`fuse_l` sums `p` in one loop and `q` in a second loop; `fuse_r` sums both in one loop; nothing
+is stored. The right head runs one visit sequence per call, so "the same right head on a second
+visit sequence" does not exist in one run. With the cut features that exist (`stepL`/`stepR`
+for one waiting side, `carry`, `retL`), every phase order loses one of the sums:
+
+* left loop 1 ∥ right loop (1:1): `a3_L = a3_R` holds, but when left loop 2 starts the right side
+  has finished, and its `a4_R = Σq` is a cut variable that no fact relates to left's partial
+  `a4_L`. "One side returns while the other reaches a cut".
+* left loop 1 alone (right waits at entry), then left loop 2 ∥ right loop: `a4_L = a4_R` holds, but
+  left's `a3_L = Σp` was carried as a free variable and right's `a3_R` is a partial sum.
+
+An affine or degree-2 fact cannot state "`Σ_{j<i} ld(M, p+8j)`", so the invariant needs one of two
+checker extensions (both are checker work, not proposer work):
+
+1. a fold term in the term language (`sum i lo hi body`) with step rules `sum(i+1) = sum(i) +
+   body(i)`; or
+2. a self-composed product that runs the right side twice on the same input (determinism gives
+   equal final states), pairing copy 1 with left loop 1 and copy 2 with left loop 2. Each pair
+   is then an ordinary 1:1 cut, with facts like the ones that exist today.
+
+(2) also covers `fission` (swap the sides) and needs no new reasoning in `Arith`. The stored-array
+variant (range memory relations above) needs (1) or region facts in addition. The decision on
+(1) versus (2) is with G (Rel/Gen, Term). Today the Rust proposer stops earlier, with "no alignment
+of the loops fits the sample runs" (2 loops against 1), and `fuse-bad` is refused by the samples.
+
+`regalloc-loopspill` (accumulator and pointer in stack slots, 1:1) needs no new kind of cut. The
+proposer's slots and the latch cut prove it on RV64 (rejected-nocert → **proved**, 4.7 s).
+
 ### 8.4 Non-affine invariants
 
 `ivsr` and `licm` need invariants that multiply a cut variable by an invariant value
@@ -423,6 +452,31 @@ Measure: `c1-loops-{fuse,fission}` and `regalloc-loopspill` × 2 ISAs (6 pairs),
   the same check with `kR = 0`.
 
 Measure: `c1-loops-{ivsr,licm,gauss}` × 2 ISAs (6 pairs).
+
+**Built (rel/loop-infer, agent I, 2026-12-06).**
+
+* `norm`: `nfRop .mul` of two non-constant operands is `LinW.mulL` of their linear forms when the
+  forms have at most 16 atom pairs. Each product of atoms is an atom with ordered operands
+  (`pmul`), so `(i + 1)·k` and `i·k + k` have one normal form. The soundness proof is the ring
+  identity `eval_mulL` in `NormSound` (standard axioms, `grind`). A product of two atoms keeps
+  its old form. Test: `RelTests/NormProduct.lean`.
+* Rust proposer (`fit`): every cut variable is tried as an affine term of two factors and their
+  product, over a basis `[1, p, q, p·q]` with `p`, `q` each a counter or an argument register (no
+  counter × counter). Each basis is small, and it needs `|basis| + 4` samples, so a spurious fit
+  is unlikely. If the term mentions no cut variable (a hoisted `a2·a2 + 1`), it replaces the
+  variable in the registers and slots. That is needed because a fact is not a substitution, and
+  `ld·v` would not meet `ld·(a2·a2) + ld`. Otherwise it becomes a fact (`v203 == v202 * a1`).
+* `gauss` is not covered. `2·s = i·(i − 1)` holds mod 2^64 but does not determine `s` (it fixes
+  `s` only up to `2^63`), so the closed form needs the right side's parity split as an `ite`
+  invariant, and the proposer still stops at "no alignment" (one loop against none).
+
+| pair | full-1 | now |
+|---|---|---|
+| rv64 ivsr | rejected-nocert | **proved** 3.7 s |
+| rv64 licm | rejected-nocert | **proved** 3.0 s |
+| rv64 gauss | rejected-nocert | rejected (no alignment) |
+| a64 ivsr | rejected-differ | rejected (Lean proposer: degree-2 not ported, §8.7) |
+| a64 licm | theorem-native | proved |
 
 ### 8.5 Non-linear arithmetic on the kernel route (built: `Rel/Arith.lean`)
 
@@ -529,9 +583,9 @@ Status of the §8 items:
 |---|---|---|
 | acyclic backward branch is not a loop | RV64 `infer.rs`, A64 `a64_infer.rs` | RV64 `Rel/Infer.lean`, A64 `A64/Rel/Infer.lean` |
 | 8.5 extended query, shift split | shared checker; the certificate tables built by `proveRef` (Lean); the Rust `tab_k` template uses `refCheck` | shared |
-| 8.2 ratios from samples, exit alignment | to do | to do |
-| 8.3 phase cuts, range memory relations | to do | to do |
-| 8.4 degree-2 candidates (`invOf`), distributing `norm` (shared) | to do | to do |
+| 8.2 ratios from samples, exit alignment | built: latch cuts, `ratios` from visit counts, counter relations (RV64 `infer.rs`; A64 `a64_infer.rs` latch before `b.cond`) | built: `withLatches`, `loopRatios` + `endsAlign`, `scaledFact` (RV64 `Rel/Infer.lean`, A64 `A64/Rel/Infer.lean`) |
+| 8.3 phase cuts, range memory relations | not buildable as proposer work: needs a checker extension (fold term or self-composed product, see §8.3) | same |
+| 8.4 degree-2 candidates (`invOf`), distributing `norm` (shared) | built: `fit` degree-2 relations, hoisted argument polynomials in registers | to do: the same bases in `invOf` (counter × argument, argument × argument; substitution when the term has only arguments). `norm` is shared and built |
 
 **Parity test.** As with the typed checker's corpus, there should be a test that runs both
 inferences on the same pairs. It compares the outcome (proved / rejected, and the check's

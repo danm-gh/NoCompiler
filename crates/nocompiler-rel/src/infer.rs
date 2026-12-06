@@ -897,8 +897,51 @@ fn fit(
         }
         true
     };
-    let var_vals: Vec<(String, Vec<u64>)> =
-        var_vals.into_iter().filter(|(_, xs)| counter(xs)).collect();
+    type Vals = Vec<(String, Vec<u64>)>;
+    let (var_vals, others): (Vals, Vals) = var_vals.into_iter().partition(|(_, xs)| counter(xs));
+    // degree-2 relations (strength reduction: `t = (i − 1)·k` against `t += k`; a hoisted
+    // `a·a + 1`): a variable as an affine term of two factors and their product, each factor a
+    // counter or an argument, over a basis small enough that the samples determine it
+    let factors: Vec<&(String, Vec<u64>)> = var_vals.iter().chain(args.iter()).collect();
+    let mut deg2: Vec<(String, Affine)> = Vec::new();
+    for (v, ys) in var_vals.iter().chain(others.iter()) {
+        'found: for (i, (p, ps)) in factors.iter().map(|x| (&x.0, &x.1)).enumerate() {
+            for (q, qs) in factors[i..].iter().map(|x| (&x.0, &x.1)) {
+                // a product of two counters is not tried, nor a variable as its own factor
+                if p == v || q == v || (i < var_vals.len() && var_vals.iter().any(|x| &x.0 == q)) {
+                    continue;
+                }
+                let prod: Vec<u64> = ps.iter().zip(qs).map(|(a, b)| a.wrapping_mul(*b)).collect();
+                let pname = format!("({p} * {q})");
+                let (names, cols) = if p == q {
+                    (
+                        vec!["1".into(), p.clone(), pname.clone()],
+                        vec![vec![1; ss.len()], ps.clone(), prod],
+                    )
+                } else {
+                    (
+                        vec!["1".into(), p.clone(), q.clone(), pname.clone()],
+                        vec![vec![1; ss.len()], ps.clone(), qs.clone(), prod],
+                    )
+                };
+                let small = Feats {
+                    names,
+                    prefer_equal: false,
+                    cols,
+                    major: vec![],
+                };
+                if ss.len() < small.cols.len() + 4 {
+                    continue;
+                }
+                if let Some(e) = small.express(ys)
+                    && e.0.iter().any(|(n, _)| *n == pname)
+                {
+                    deg2.push((v.clone(), e));
+                    break 'found;
+                }
+            }
+        }
+    }
     // linear relations among the variables (an unrolled counter against the original one and a
     // remainder): each variable as an affine term of the entry registers and the later
     // variables, from the last one back; a variable so related is left out of the others' terms
@@ -931,6 +974,20 @@ fn fit(
             dependent.push(j);
         }
     }
+    // a variable that is a polynomial of the arguments alone (a hoisted value) is that term in the
+    // registers, so both sides' products meet syntactically; others are facts
+    let token = |text: &str, v: &str| {
+        text.split(|ch: char| !ch.is_alphanumeric() && ch != '_')
+            .any(|w| w == v)
+    };
+    let mut hoisted: Vec<(String, Affine)> = Vec::new();
+    for (v, e) in deg2 {
+        if vars.iter().any(|w| token(&e.text(), w)) {
+            facts.push(format!("{v} == {}", e.text()));
+        } else {
+            hoisted.push((v, e));
+        }
+    }
     for (v, xs) in &var_vals {
         if xs.iter().all(|&x| x != 0) {
             facts.push(format!("{v} != 0"));
@@ -951,6 +1008,28 @@ fn fit(
                 facts.push(format!("{v} <u {a}"));
             }
         }
+    }
+    for (v, e) in &hoisted {
+        let put = |a: &mut Affine| {
+            if let Some(i) = a.0.iter().position(|(n, _)| n == v) {
+                let (_, k) = a.0.remove(i);
+                for (n, c) in &e.0 {
+                    let c = k.wrapping_mul(*c);
+                    match a.0.iter().position(|(m, _)| m == n) {
+                        Some(j) => a.0[j].1 = a.0[j].1.wrapping_add(c),
+                        None => a.0.push((n.clone(), c)),
+                    }
+                }
+                a.0.retain(|(_, c)| *c != 0);
+                a.1 = a.1.wrapping_add(k.wrapping_mul(e.1));
+            }
+        };
+        regs_l.iter_mut().for_each(|r| put(&mut r.1));
+        regs_r.iter_mut().for_each(|r| put(&mut r.1));
+        slots_l.iter_mut().for_each(|r| put(&mut r.2));
+        slots_r.iter_mut().for_each(|r| put(&mut r.2));
+        vars.retain(|w| w != v);
+        facts.retain(|f| !token(f, v));
     }
     CutInv {
         pl,

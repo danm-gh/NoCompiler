@@ -96,6 +96,21 @@ def nfLin (t : Tm) : Tm := (lin t).toTm
 /-- Sort two operands. -/
 def order (a b : Tm) : Tm × Tm := if Tm.cmp b a == .lt then (b, a) else (a, b)
 
+/-- The product of two atoms, its operands in order. -/
+def pmul (a b : Tm) : Tm := .rop .mul (order a b).1 (order a b).2
+
+namespace LinW
+
+/-- `k·a · y`: each summand of `y` times the atom `a` is a product atom. -/
+def mulT (k : Word) (a : Tm) (y : LinW) : LinW :=
+  ⟨0, y.ts.foldr (fun u acc => ins (k * u.1) (pmul a u.2) acc) (ins (k * y.c) a [])⟩
+
+/-- `x · y`, distributed: a polynomial of degree two whose monomials are product atoms. -/
+def mulL (x y : LinW) : LinW :=
+  (y.smul x.c).add (x.ts.foldr (fun t acc => (mulT t.1 t.2 y).add acc) (lit 0))
+
+end LinW
+
 /-- The negation of a condition. -/
 def nfNot : Tm → Tm
   | .blit b => .blit (!b)
@@ -279,7 +294,10 @@ def nfRop (op : ROp) (a b : Tm) : Tm :=
     | .mul =>
       match a, b with
       | .lit _, _ | _, .lit _ => nfLin (.rop .mul a b)
-      | a, b => .rop .mul (order a b).1 (order a b).2
+      | a, b =>
+        -- a product of sums is the sum of the products (`(i + 1)·s` meets `i·s + s`), when small
+        if (lin a).ts.length * (lin b).ts.length ≤ 16 then (LinW.mulL (lin a) (lin b)).toTm
+        else pmul a b
     | .slt => .b2w (nfBr .blt a b)
     | .sltu => .b2w (nfBr .bltu a b)
     | .sll =>
