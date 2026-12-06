@@ -99,6 +99,10 @@ fn run_with_tools(
         Ok(file) => file,
         Err(error) => return failure(started, error.to_string()),
     };
+    let threads = lean_threads(
+        std::env::var_os("LEAN_NUM_THREADS").as_deref(),
+        limits.memory.is_some(),
+    );
     let invoke = |scope: Option<&str>, lean_memory: Option<u64>, timeout| {
         let mut args = Vec::<OsString>::new();
         if limits.peak_memory && cfg!(target_os = "linux") && Path::new("/usr/bin/time").is_file() {
@@ -110,12 +114,17 @@ fn run_with_tools(
         }
         args.push("lean".into());
         args.push(file.as_os_str().to_owned());
+        let mut lean_args = Vec::<OsString>::new();
         if let Some(mb) = lean_memory {
-            if matches!(mode, Mode::Build) {
-                args.push("--".into());
-            }
-            args.push(format!("-M{mb}").into());
+            lean_args.push(format!("-M{mb}").into());
         }
+        if let Some(n) = threads {
+            lean_args.push(format!("-j{n}").into());
+        }
+        if !lean_args.is_empty() && matches!(mode, Mode::Build) {
+            args.push("--".into());
+        }
+        args.extend(lean_args);
         if let (Some(scope), Some(memory)) = (scope, limits.memory) {
             let mut cmd = Command::new(systemd);
             cmd.args([
@@ -176,6 +185,24 @@ fn run_with_tools(
         return finish(invoke(None, Some(mb), timeout), started);
     }
     finish(invoke(None, None, limits.wall_secs), started)
+}
+
+/// Lean's default thread count under a memory cap. Lean elaborates independent declarations in
+/// parallel on every core; a generated proof with many `decide +kernel` obligations then runs them
+/// all at once and passes an 8 GiB cap (docs/typed/thumb-eval.md §4, F2).
+const CAPPED_THREADS: u32 = 2;
+
+/// The `-j` thread count passed to Lean: `LEAN_NUM_THREADS` when set to a positive number, else
+/// `CAPPED_THREADS` under a memory cap, else Lean's own default. Passed on the command line so the
+/// choice does not depend on how the scope propagates the environment.
+fn lean_threads(env: Option<&OsStr>, capped: bool) -> Option<u32> {
+    match env
+        .and_then(|v| v.to_str())
+        .and_then(|v| v.trim().parse::<u32>().ok())
+    {
+        Some(n) if n > 0 => Some(n),
+        _ => capped.then_some(CAPPED_THREADS),
+    }
 }
 
 fn scope_unavailable(out: &str) -> bool {
@@ -424,6 +451,16 @@ mod tests {
     }
 
     #[test]
+    fn lean_threads_default_and_override() {
+        assert_eq!(lean_threads(None, false), None);
+        assert_eq!(lean_threads(None, true), Some(CAPPED_THREADS));
+        assert_eq!(lean_threads(Some("4".as_ref()), false), Some(4));
+        assert_eq!(lean_threads(Some("4".as_ref()), true), Some(4));
+        assert_eq!(lean_threads(Some("0".as_ref()), true), Some(CAPPED_THREADS));
+        assert_eq!(lean_threads(Some("x".as_ref()), false), None);
+    }
+
+    #[test]
     fn unavailable_scope_uses_lean_memory_budget_and_project_directory() {
         let _script_job = SCRIPT_JOBS.lock().unwrap();
         let dir = workspace("lean-runtime-test-", None).unwrap();
@@ -459,8 +496,12 @@ mod tests {
         };
         let file = std::path::absolute("Input.lean").unwrap();
         let file = file.to_str().unwrap();
-        check(request(Mode::Env), &["env", "lean", file, "-M4096"]);
-        check(request(Mode::Build), &["lean", file, "--", "-M4096"]);
+        let j = format!(
+            "-j{}",
+            lean_threads(std::env::var_os("LEAN_NUM_THREADS").as_deref(), true).unwrap()
+        );
+        check(request(Mode::Env), &["env", "lean", file, "-M4096", &j]);
+        check(request(Mode::Build), &["lean", file, "--", "-M4096", &j]);
 
         // A failed Lean job in an established scope must not be retried.
         if cfg!(target_os = "linux") {

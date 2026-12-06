@@ -2133,6 +2133,10 @@ impl<'a> FnCheck<'a> {
                         x
                     }
                     ROp::Remu | ROp::Divu => {
+                        // Without a provably positive divisor the result is a fresh word and the
+                        // representatives' facts are dropped, as in the Lean checker
+                        // (`Fn.arith2Div` falls through to `anyWord`).
+                        let before = st.clone();
                         let ua = self.urep(&mut st, &a)?;
                         match b.as_const().map(|c| c.rem_euclid(TWO64)) {
                             Some(c) if c > 0 => {
@@ -2145,15 +2149,24 @@ impl<'a> FnCheck<'a> {
                             _ => {
                                 let ub = self.urep(&mut st, &b)?;
                                 let pos = Formula::lt(&Lin::konst(0), &ub).ok_or_else(ovf_)?;
-                                let x = self.unknown_word(&mut st, "x");
-                                if op == ROp::Remu && self.prove(&st, &pos, "remu divisor > 0") {
-                                    self.add_fact(&mut st, Formula::lt(&x, &ub).ok_or_else(ovf_)?);
-                                    self.add_fact(&mut st, Formula::le(&x, &ua).ok_or_else(ovf_)?);
-                                } else if op == ROp::Divu
-                                    && self.prove(&st, &pos, "divu divisor > 0")
-                                {
-                                    self.add_fact(&mut st, Formula::le(&x, &ua).ok_or_else(ovf_)?);
+                                let what = if op == ROp::Remu {
+                                    "remu divisor > 0"
+                                } else {
+                                    "divu divisor > 0"
+                                };
+                                if !self.prove(&st, &pos, what) {
+                                    st = before;
+                                    return {
+                                        let x = self.unknown_word(&mut st, "x");
+                                        self.set(&mut st, rd, x)?;
+                                        Ok(vec![(next, st)])
+                                    };
                                 }
+                                let x = self.unknown_word(&mut st, "x");
+                                if op == ROp::Remu {
+                                    self.add_fact(&mut st, Formula::lt(&x, &ub).ok_or_else(ovf_)?);
+                                }
+                                self.add_fact(&mut st, Formula::le(&x, &ua).ok_or_else(ovf_)?);
                                 x
                             }
                         }
