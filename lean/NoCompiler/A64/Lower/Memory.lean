@@ -45,13 +45,13 @@ theorem run_load_one (s : Arm64.State) (d : Slot) (size : Arm64.MemWidth)
     MOp.exec1 sem (view s) (.load d (accessSize size signed) a) =
       if s.mem.canRead ea size.bytes then
         (.ok ((view s).setReg d (s.mem.readSized size signed ea)), [.rd ea size.bytes])
-      else (.fault, []) := by
+      else (.fault, [.rd ea size.bytes]) := by
   have h (a : Word) (n : Nat) : sem.accessOk (view s).aux false a n = s.mem.canRead a n :=
     erase_canRead _ _ _
   simp only [MOp.exec1, MOp.step, h, accessSize, Nat.mod_one, decide_true, Bool.and_true]
   change (if s.mem.canRead _ _ then
     (Out.ok ((view s).setReg d (Shared.loadVal (A64.Rel.view s.mem) (accessSize size signed) _)), _)
-      else (Out.fault, [])) = _
+      else (Out.fault, [_])) = _
   rw [loadVal_readSized]
 
 theorem run_store_one (s : Arm64.State) (size : Arm64.MemWidth) (a data : Exp) :
@@ -60,7 +60,7 @@ theorem run_store_one (s : Arm64.State) (size : Arm64.MemWidth) (a data : Exp) :
     MOp.exec1 sem (view s) (.store (accessSize size) a data) =
       if s.mem.canWrite ea size.bytes then
         (.ok (view (s.setMem (s.mem.writeSized size ea val))), [.wr ea size.bytes])
-      else (.fault, []) := by
+      else (.fault, [.wr ea size.bytes]) := by
   have h (a : Word) (n : Nat) : sem.accessOk (view s).aux true a n = s.mem.canWrite a n :=
     erase_canWrite _ _ _
   simp only [MOp.exec1, MOp.step, h, accessSize, Nat.mod_one, decide_true, Bool.and_true]
@@ -94,7 +94,7 @@ theorem run_load (s : Arm64.State) (w : Arm64.RegWidth) (size : Arm64.MemWidth) 
     MOp.run sem (load w size signed rt addr) (view s) =
       if Arm64.checkAddrSPAligned s addr && s.mem.canRead ea size.bytes then
         (.ok (view (A64.exec (.ldr w size signed rt addr) s)), [.rd ea size.bytes])
-      else (.fault, []) := by
+      else (.fault, if Arm64.checkAddrSPAligned s addr then [.rd ea size.bytes] else []) := by
   have hea : (address addr).1.eval (view s) = A64.ea s addr :=
     congrArg Prod.fst (eval_address s addr)
   simp only [load, List.cons_append, List.nil_append, MOp.run_cons _ (.guard _), MOp.exec1,
@@ -123,7 +123,7 @@ theorem run_store (s : Arm64.State) (size : Arm64.MemWidth) (rt : Arm64.Reg)
     MOp.run sem (store size rt addr) (view s) =
       if Arm64.checkAddrSPAligned s addr && s.mem.canWrite ea size.bytes then
         (.ok (view (A64.exec (.str size rt addr) s)), [.wr ea size.bytes])
-      else (.fault, []) := by
+      else (.fault, if Arm64.checkAddrSPAligned s addr then [.wr ea size.bytes] else []) := by
   have hea : (address addr).1.eval (view s) = A64.ea s addr :=
     congrArg Prod.fst (eval_address s addr)
   simp only [store, List.cons_append, List.nil_append, MOp.run_cons _ (.guard _), MOp.exec1,

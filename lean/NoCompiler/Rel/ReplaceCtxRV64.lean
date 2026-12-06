@@ -1118,25 +1118,21 @@ theorem wholeSim {M : Code → State → State → Prop} (hM : Mach M) {rets : L
     · exact absurd hfin (notFin l hd hin.2)
     · cases i with
       | load op rd rs1 off =>
-        simp only [RV64.Lower.evs] at hev
-        split at hev
-        · simp only [List.mem_singleton] at hev
-          subst hev
-          intro jj hjj
-          rcases mf.loads with hN | hLd
-          · subst hN; simp [deadZ, Shared.Region.mem]
-          · obtain ⟨e1, hmsb, S', hS', hdep⟩ := loads_sound hLd hk (hpc ▸ hi)
-            rw [hS] at hS'; cases hS'
-            subst e1
-            simp only [deadZ, Shared.Region.mem, ea]
-            rw [show (2 : Reg) = Reg.sp from rfl, hI.sp, se_pos hmsb]
-            exact miss_dead hdep (BitVec.isLt off) (by have := LdOp.width_le op; omega) mf.small
-        · cases hev
+        simp only [RV64.Lower.evs, List.mem_singleton] at hev
+        subst hev
+        intro jj hjj
+        rcases mf.loads with hN | hLd
+        · subst hN; simp [deadZ, Shared.Region.mem]
+        · obtain ⟨e1, hmsb, S', hS', hdep⟩ := loads_sound hLd hk (hpc ▸ hi)
+          rw [hS] at hS'; cases hS'
+          subst e1
+          simp only [deadZ, Shared.Region.mem, ea]
+          rw [show (2 : Reg) = Reg.sp from rfl, hI.sp, se_pos hmsb]
+          exact miss_dead hdep (BitVec.isLt off) (by have := LdOp.width_le op; omega) mf.small
       | store op rs1 rs2 off =>
-        simp only [RV64.Lower.evs] at hev
-        split at hev
-        · simp only [List.mem_singleton] at hev; subst hev; trivial
-        · cases hev
+        simp only [RV64.Lower.evs, List.mem_singleton] at hev
+        subst hev
+        trivial
       | _ => simp [RV64.Lower.evs] at hev
     · exact absurd hpe (notPend l hp)
   case hG =>

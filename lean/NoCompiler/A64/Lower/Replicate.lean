@@ -51,7 +51,7 @@ theorem run_replicateLoad (s : Arm64.State) (q : Bool) (size : BitVec 2) (rn : A
     MOp.run sem (replicateLoad q size rn post rm vt) (view s) =
       if Arm64.checkRegSPAligned s rn && s.mem.canRead ea sz.bytes then
         (.ok (view (A64.exec (.simdLd1r q size rn post rm vt) s)), [.rd ea sz.bytes])
-      else (.fault, []) := by
+      else (.fault, if Arm64.checkRegSPAligned s rn then [.rd ea sz.bytes] else []) := by
   simp only [replicateLoad, List.cons_append, List.nil_append, MOp.run_cons _ (.guard _),
     MOp.exec1, MOp.step, eval_spAligned]
   by_cases hs : Arm64.checkRegSPAligned s rn = true

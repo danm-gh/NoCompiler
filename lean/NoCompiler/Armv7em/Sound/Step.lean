@@ -1517,12 +1517,8 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
       have hreg : Shared.HasIntW 32 ιg (s1.reg (regOfTyped p.1)) p.2 := hPreG.1 p hp
       exact hreg.word_eq ((Shared.HasIntW.ofInt (n := 32) (ι := ιg) (p.2.eval ιg)).of_eq
         (IExpr.eval_lit _ _))
-    · refine ⟨hEntryG.spAligned, hEntryG.lrThumb, hEntryG.lrNotExc, hEntryG.retOutside, ?_⟩
-      apply Shared.Perm.canWrite_mono hPermLe
-      apply Shared.Perm.canWrite_of_covers (r := Spec.stackRegion s1 σg.stack)
-      · exact List.mem_append_right _ (List.mem_singleton_self _)
-      · change (Spec.stackRegion s1 σg.stack).within (Spec.stackRegion s1 σg.stack)
-        exact Shared.Region.within_refl _
+    · exact hEntryG.abiThumbHolds
+        (List.mem_append_right _ (List.mem_singleton_self _)) hPermLe
   refine (thumbTarget prof).callReturnOfHolds (c := contract) (extra := fun u => u = s1)
     (returned := fun u v => (Sig32.spec σg E.T).Done (ιg, E.F) u v ∧
       Frame ((Sig32.spec σg E.T).perm (ιg, E.F) u) u.mem v.mem)

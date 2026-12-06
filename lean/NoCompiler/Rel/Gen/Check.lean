@@ -205,14 +205,22 @@ def checkSegWith (checks : SegmentChecks) (extend : Side → Side → Path → P
 
 /-- Verify the entry segment from two supplied symbolic states, then every cut. -/
 def checkWithChecks (checks : SegmentChecks) (extend : Side → Side → Path → Path) (cL : Img) (DL : DomT) (cR : Img) (DR : DomT)
-    (X : Cert) (left right : Side) : Bool :=
+    (X : Cert) (left right : Side) (cutFacts : Cut → List Tm := fun _ => []) : Bool :=
   X.cuts.all (fun C => C.wf && C.keepsEntryMemories X) &&
     checkSegWith I dec checks extend X cL DL cR DR true true [] left right
       (factsPath X.pre) &&
     X.cuts.all fun C =>
       checkSegWith I dec checks extend X cL DL cR DR C.stepL C.stepR C.carry
         (cutSide false C.pcLo C.regsL C.slotsL C.mem)
-        (cutSide true (some C.pcR) C.regsR C.slotsR C.rightMemory) (factsPath C.facts)
+        (cutSide true (some C.pcR) C.regsR C.slotsR C.rightMemory) (factsPath (C.facts ++ cutFacts C))
+
+/-- Check from the certificate's right entry, with its permitted stack zone. The legacy
+zone encoding uses register slot 2; a zero-sized zone needs no slot convention. -/
+def checkWithZoneChecks (checks : SegmentChecks) (extend : Side → Side → Path → Path)
+    (cL : Img) (DL : DomT) (cR : Img) (DR : DomT) (X : Cert) (left : Side) (eR : Word)
+    (cutFacts : Cut → List Tm := fun _ => []) : Bool :=
+  X.zoneOk && (X.entryZone == 0 || I.sp == 2) &&
+    checkWithChecks I dec checks extend cL DL cR DR X left (X.rightEntryZ eR) cutFacts
 
 def checkSegUsing (extend : Side → Side → Path → Path) (keep : List Reg) (X : Cert)
     (cL : Img) (DL : DomT) (cR : Img) (DR : DomT) (stL stR : Bool)

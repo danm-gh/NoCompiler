@@ -116,35 +116,6 @@ private theorem setReg_flagC (s : State) (r : Reg4) (v : Word32) :
     (s.setReg r v).flagC = s.flagC := by
   unfold State.setReg; split <;> rfl
 
-private theorem wb_rep {prof : Profile} {ρ : Env} {σ : Side} {s : State}
-    (hrep : Rep prof ρ σ s) (rn : Reg4) {wbT : Option Tm} {wbV : Option Addr32}
-    (hwb : match wbT, wbV with
-      | some t, some a => t.W ρ = a.zeroExtend 64
-      | none, none => True
-      | _, _ => False) :
-    Rep prof ρ
-      (match wbT with | some a => if rn == Reg4.pc then σ else wr32Raw σ rn a | none => σ)
-      (match wbV with | some a => if rn == Reg4.pc then s else s.setReg rn a | none => s) := by
-  cases wbT <;> cases wbV
-  · exact hrep
-  · cases hwb
-  · cases hwb
-  · dsimp only at hwb ⊢
-    split
-    · exact hrep
-    · exact rep_wr32Raw hrep rn hwb
-
-private theorem wb_itState (s : State) (rn : Reg4) (wbV : Option Addr32) :
-    (match wbV with | some a => if rn == Reg4.pc then s else s.setReg rn a | none => s).itState =
-      s.itState := by
-  cases wbV with
-  | none => rfl
-  | some a =>
-    dsimp only
-    split
-    · rfl
-    · exact setReg_itState s rn a
-
 private theorem loadRegs_itState : ∀ (rs : List Reg4) (s : State) (m : Addr32 → Byte) (base : Addr32),
     (loadRegs s m base rs).1.itState = s.itState
   | [], _, _, _ => rfl

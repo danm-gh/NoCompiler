@@ -143,7 +143,7 @@ def Out.handoff {w : Nat} {R A : Type} : Out w R A → Option (MState w R A)
   | .trap s => some s
   | .ok _ | .fault => none
 
-/-- An access of the run: `n` bytes read or written from `a`. -/
+/-- An attempted access of the run: `n` bytes read or written from `a`. -/
 inductive Ev (w : Nat)
   | rd (a : BitVec w) (n : Nat)
   | wr (a : BitVec w) (n : Nat)
@@ -222,20 +222,20 @@ def loadVal (m : BitVec w → Byte) (acc : Access) (a : BitVec w) : BitVec w :=
   let v := readLE m a acc.bytes
   if acc.signed then (BitVec.ofNat (8 * acc.bytes) v).signExtend w else BitVec.ofNat w v
 
-/-- One micro-operation: the outcome and the accesses it performed. -/
+/-- One micro-operation: the outcome and the accesses it attempted. -/
 def MOp.step (I : OpSem w R X A) (s : MState w R A) : MOp w R X → Out w R A × List (Ev w)
   | .setReg d e => (.ok (s.setReg d (e.eval s)), [])
   | .load d acc a =>
     let addr := a.eval s
     if I.accessOk s.aux false addr acc.bytes && decide (addr.toNat % acc.align = 0) then
       (.ok (s.setReg d (loadVal s.mem acc addr)), [.rd addr acc.bytes])
-    else (.fault, [])
+    else (.fault, [.rd addr acc.bytes])
   | .store acc a v =>
     let addr := a.eval s
     if I.accessOk s.aux true addr acc.bytes && decide (addr.toNat % acc.align = 0) then
       (.ok { s with mem := writeLE s.mem addr (v.eval s).toNat acc.bytes
                     aux := I.storeAux s.aux addr acc.bytes }, [.wr addr acc.bytes])
-    else (.fault, [])
+    else (.fault, [.wr addr acc.bytes])
   | .setFlags f => (.ok { s with flags := f.eval s }, [])
   | .setPc t => (.ok { s with pc := t.eval s }, [])
   | .branch c t => (.ok (if c.eval s then { s with pc := t.eval s } else s), [])

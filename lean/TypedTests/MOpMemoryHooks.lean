@@ -24,13 +24,13 @@ private def store (writable : Bool) (alignment : Nat) :=
 -- A permitted store updates both modular addresses and their metadata.
 example : store true 1 = (some (3#8, 0#8, [15#4, 0#4]), [.wr 15#4 2]) := by decide +kernel
 
--- Physical rejection and misalignment stop before emitting a write.
-example : store false 1 = (none, []) := by decide +kernel
-example : store true 2 = (none, []) := by decide +kernel
+-- Physical rejection and misalignment record the attempted span without committing a write.
+example : store false 1 = (none, [.wr 15#4 2]) := by decide +kernel
+example : store true 2 = (none, [.wr 15#4 2]) := by decide +kernel
 
 -- Physical read permission uses the evaluated address.
 example :
     let (result, trace) := MOp.step sem (start true) (.load () ⟨1, 1, false⟩ (.lit 0#4))
-    (result.toOption.isSome, trace) = (false, []) := by decide +kernel
+    (result.toOption.isSome, trace) = (false, [.rd 0#4 1]) := by decide +kernel
 
 end TypedTests.MOpMemoryHooks
