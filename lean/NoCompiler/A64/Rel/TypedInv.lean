@@ -1,5 +1,5 @@
 import NoCompiler.Generic.Point
-import NoCompiler.A64.Sound.Main
+import NoCompiler.A64.Sound.Prog
 import NoCompiler.A64.Rel.TypedView
 
 /-!
@@ -149,10 +149,6 @@ structure PointFrame where
   parameters : Val
   loans : TokFp
   domain : Dom
-
-/-- Resolve the same domain selected by the checked call rule. -/
-def linkedTarget (table : List (Fn × Dom)) (target : Word) (sig : Sig) (D : Dom) : Prop :=
-  ∃ f, (f, D) ∈ table ∧ f.entry = target ∧ f.sig = sig
 
 def PointFrame.atPoint (T : TokEnv) (frame : PointFrame) (s : Arm64.State) : Prop :=
   ∃ a, At frame.fn (frame.fn.env T frame.parameters frame.loans frame.entryState) a s
@@ -680,6 +676,23 @@ theorem points_of_checked_table {f : Fn} {c : Code} {D : Dom} {T : TokEnv}
     unfold Fn.check at checked
     simp only [Bool.and_eq_true] at checked
     exact ⟨List.mem_map.2 ⟨_, pending.1.member, rfl⟩, checked.1.1, pending.1.pre⟩
+
+/-- The closed program checker supplies the bodies and linked call domains. -/
+theorem points_of_closed_program {f : Fn} {c : Code} {D : Dom} {T : TokEnv}
+    {ιp : Val} {F : TokFp} {s0 : Arm64.State} {fs : List Fn} {w : Nat → Word}
+    (checked : Prog.check c [] fs = true)
+    (member : (f, D) ∈ Prog.frameTable [] fs) (entry : Entry D f.entry s0)
+    (pre : Sig.Pre f.sig T ιp F s0)
+    (mapped : Mapped ((Sig.spec f.sig T).perm (ιp, F) s0) s0.mem)
+    (covers : ∀ g ∈ (Prog.frameTable [] fs).map Prod.fst, Shared.Dom.sub [(g.entry, 4 * g.size)] D)
+    (disjoint : ∀ a ∈ (Prog.frameTable [] fs).map Prod.fst,
+      ∀ b ∈ (Prog.frameTable [] fs).map Prod.fst, a ≠ b → ∀ pc,
+      Shared.Dom.mem [(a.entry, 4 * a.size)] pc →
+      ¬ Shared.Dom.mem [(b.entry, 4 * b.size)] pc) :
+    Rel.Gen.PointsHold (M := mach)
+      (linkedViewAt (linkedOwner ((Prog.frameTable [] fs).map Prod.fst))) c D s0 w := by
+  obtain ⟨bodies, links⟩ := Prog.closed_frameTable_sound (T := T) checked
+  exact points_of_checked_table member entry pre mapped bodies links covers disjoint
 
 /-- The views of a typed leaf function hold on its runs (`Gen.PointsHold`, the AArch64 adapter's
     soundness). -/
