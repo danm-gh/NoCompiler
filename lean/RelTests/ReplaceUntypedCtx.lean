@@ -49,11 +49,11 @@ theorem tables : ∀ x ∈ rs, TableOk x.2.2.table := by
   subst hx
   exact F.tab_ok
 
-theorem entries : ∀ q, C.entry q = true → ∃ x ∈ rs, x.1.entry = q := by
+theorem entries : ∀ q, C.entry q = true → (∃ x ∈ rs, x.1.entry = q) ∨ q ∈ C.dyns := by
   intro q hq
   simp only [C, beq_iff_eq] at hq
   subst hq
-  exact ⟨_, List.mem_cons_self, rfl⟩
+  exact .inl ⟨_, List.mem_cons_self, rfl⟩
 
 theorem det_R : Core.Det (stepOf cR) (inDom C.domR) :=
   RelTests.ReplaceRV64Facts.det_of (RelTests.ReplaceRV64Facts.noEcallB_sound (by decide +kernel))
@@ -65,7 +65,7 @@ theorem replace_untyped (T : Typed.TokEnv) {s0 : State} (hs0 : s0.pc = 0x11120)
     (hentry : EntryHyp stepOf C cL rs T s0) (hjt : JtHyp stepOf C cL s0) :
     Core.TotalRefine (stepOf cL) (stepOf cR) (inDom C.domL) (inDom C.domR)
       (InvU C (Reached stepOf C cL s0)) s0 s0 :=
-  wholeRefineUM machOf ctx_ok main_ok tables entries det_R T hs0 htot hentry hjt
+  wholeRefineUM machOf ctx_ok main_ok tables entries det_R T hs0 htot hentry hjt (dynHyp_nil rfl)
 
 #print axioms replace_untyped
 
@@ -86,11 +86,66 @@ theorem replace_inplace (T : Typed.TokEnv) {s0 r0 : State} (hs0 : s0.pc = 0x1112
     Core.TotalRefine (stepOf cL) (stepOf cR) (inDom C.domL) (inDom C.domR)
       (InvZ C codeZ (Reached stepOf C cL s0)) s0 r0 :=
   wholeRefineZM machOf ctx_ok main_ok tables entries det_R T hs0 ag0 htot hentry hjt hmiss
-    (fpHyp_of_noFp no_fp) (sysHyp_of_noEcall (by decide +kernel))
+    (fpHyp_of_noFp no_fp) (sysHyp_of_noEcall (by decide +kernel)) (dynHyp_nil rfl)
 
 #print axioms replace_inplace
 
+/-! `main`'s `ret` as a declared dynamic jump (`dyns`): not covered, a table entry, no target set;
+where it lands is H-dyn. -/
+
+/-- `main`'s first six pcs covered; its `ret` (0x11138) a dynamic jump. -/
+def CD : CtxCertU where
+  pcs := (List.range 6).map fun k => 0x11120 + BitVec.ofNat 64 (4 * k)
+  agr := fun _ _ => true
+  ra := fun _ => none
+  ras := fun q => if q == eF then [0x1112c, 0x11130] else []
+  entry := fun q => q == eF || q == 0x11138
+  domL := [(0x11120, 28), (0x1113c, 8)]
+  domR := [(0x11120, 28), (0x1113c, 8)]
+  dyns := [0x11138]
+
+theorem ctx_okD : ctxOkU CD cL cR = true := by decide +kernel
+
+theorem main_okD : mainOkU CD cL cR rs [] [] 0x11120 = true := by decide +kernel
+
+theorem entriesD : ∀ q, CD.entry q = true → (∃ x ∈ rs, x.1.entry = q) ∨ q ∈ CD.dyns := by
+  intro q hq
+  simp only [CD, Bool.or_eq_true, beq_iff_eq] at hq
+  rcases hq with h | h <;> subst h
+  · exact .inl ⟨_, List.mem_cons_self, rfl⟩
+  · exact .inr List.mem_cons_self
+
+theorem det_RD : Core.Det (stepOf cR) (inDom CD.domR) :=
+  RelTests.ReplaceRV64Facts.det_of (RelTests.ReplaceRV64Facts.noEcallB_sound (by decide +kernel))
+
+/-- **Whole-program total refinement with a dynamic jump taken one step at a time**: no target
+    set declared; H-dyn says where it lands. -/
+theorem replace_dyn (T : Typed.TokEnv) {s0 : State} (hs0 : s0.pc = 0x11120)
+    (htot : Core.Exec (stepOf cL) (inDom CD.domL) (fun _ => True) s0)
+    (hentry : EntryHyp stepOf CD cL rs T s0) (hdyn : DynHyp stepOf CD cL s0) :
+    Core.TotalRefine (stepOf cL) (stepOf cR) (inDom CD.domL) (inDom CD.domR)
+      (InvU CD (Reached stepOf CD cL s0)) s0 s0 :=
+  wholeRefineUM machOf ctx_okD main_okD tables entriesD det_RD T hs0 htot hentry
+    (fun _ _ _ _ _ h _ => absurd rfl h) hdyn
+
+#print axioms replace_dyn
+
 /-! Negatives -/
+
+/-- A declared dynamic jump that is not a `jalr` (`addi sp, sp, 16` at 0x11134). -/
+def CD1 : CtxCertU :=
+  { CD with pcs := (List.range 5).map (fun k => 0x11120 + BitVec.ofNat 64 (4 * k)),
+            dyns := [0x11134, 0x11138] }
+
+example : mainOkU CD1 cL cR rs [] [] 0x11120 = false := by
+  decide +kernel
+
+/-- The dynamic jump also covered: a covered pc may not be a table entry. -/
+def CD2 : CtxCertU := { CD with pcs := (List.range 7).map (fun k => 0x11120 + BitVec.ofNat 64 (4 * k)) }
+
+example : mainOkU CD2 cL cR rs [] [] 0x11120 = false := by
+  decide +kernel
+
 
 /-- No target declared for `main`'s `ret`: a dynamic jump of the shared code is rejected. -/
 example : ctxOkU { C with jt := fun _ => [] } cL cR = false := by

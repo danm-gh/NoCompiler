@@ -409,6 +409,12 @@ whose code outside the region has no typed certificate):
   from `ctxOkU`, `mainOkU`, the region tables and these hypotheses.
 - These are program properties of the original, not derived from certificates. By §10 such a
   statement is conditional and is not a public theorem until they are discharged.
+- Dynamic jumps without target sets (`CtxCertU.dyns`): a `jalr` pc that is not covered but is a
+  table entry where every register agrees (`dynOkB`), taken one step at a time. The two sides
+  take the same instruction on states equal outside `Z`. Where it lands is the hypothesis H-dyn
+  (`DynHyp`): a valid point with no claimed `ra`, i.e. control-flow integrity of the shared
+  code's returns and indirect jumps. This avoids enumerating `jt` sets (person: about 2600
+  `jalr`).
 - In-place replacement (`wholeSimZ`, `wholeRefineZM`/`ZE`): the two images differ in the
   replaced code bytes (`Deployment/InPlace`: `coupled_inplace`), so the memories agree outside a
   zone `Z` (`InvZ`). Three more hypotheses, each trivial for `Z = ∅` (`wholeRefineUM` is the
@@ -425,11 +431,13 @@ whose code outside the region has no typed certificate):
     register agreeing (`post_all`), along the candidate's typed `Exec`.
 - Test: `RelTests/ReplaceUntypedCtx` (the binaries of `ReplaceTwoCtx`, with `main` treated as
   untyped and its `ret` a declared jump to `0x10000`; `replace_inplace`: `Z` is `f`'s code
-  bytes). Negatives:
+  bytes; `replace_dyn`: the `ret` in `dyns`). Negatives:
   - no target declared;
   - a target inside the region;
   - a missing call site in `ras`;
-  - a start pc that is not a valid point.
+  - a start pc that is not a valid point;
+  - a declared dynamic jump that is not a `jalr`;
+  - a dynamic jump that is also covered.
 
 ## 6. Safety
 

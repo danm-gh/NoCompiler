@@ -30,6 +30,9 @@ open NoCompiler NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64 NoCompiler.Rel.Repl
 structure CtxCertU extends CtxCert where
   /-- The targets of a dynamic jump (`jalr`) at a covered pc. Empty: none declared. -/
   jt : Word → List Word := fun _ => []
+  /-- Dynamic jumps taken one step at a time instead (`jalr` pcs, not covered, table entries,
+      every register agreeing): where they land is H-dyn, no target set is declared. -/
+  dyns : List Word := []
 
 namespace CtxCertU
 variable (C : CtxCertU)
@@ -102,9 +105,19 @@ variable {C : CtxCertU} {cL cR : Code} {rs : List (Typed.Fn × Typed.Fn × Cert)
 /-- **The Bool check of the regions in untyped shared code**: no covered pc a region entry; each
     region's checks and fit with stack zone `0` (`regionChecks`, `regionFitsC`), no `ecall` in
     its right domain; the start pc `e0` a valid point with no known `ra`. -/
+def isJalr : Option Instr → Bool
+  | some (.jalr _ _ _) => true
+  | _ => false
+
+/-- The declared dynamic jumps: a `jalr`, the same on both sides, in both domains, every
+    register agreeing. -/
+def dynOkB (C : CtxCertU) (cL cR : Code) : Bool :=
+  C.dyns.all fun p => isJalr (cL.instr p) && cR.instr p == cL.instr p && decide (C.domL.mem p) &&
+    decide (C.domR.mem p) && allAgr (C.agr p)
+
 def mainOkU (C : CtxCertU) (cL cR : Code) (rs : List (Typed.Fn × Typed.Fn × Cert))
     (sh add : List Typed.Fn) (e0 : Word) : Bool :=
-  C.pcs.all (fun p => !C.entry p) &&
+  C.pcs.all (fun p => !C.entry p) && dynOkB C cL cR &&
   rs.all (fun x => regionChecks cL cR x.1 x.2.1 x.2.2 add sh &&
     regionFitsC C.toCtxCert 0 x.1 x.2.1 x.2.2 add sh && noEcallDomB cR (regionDR x.2.1 add)) &&
   C.toCtxCert.okPt e0 && C.toCtxCert.noRa e0
@@ -112,6 +125,8 @@ def mainOkU (C : CtxCertU) (cL cR : Code) (rs : List (Typed.Fn × Typed.Fn × Ce
 structure MainFactsU (C : CtxCertU) (cL cR : Code) (rs : List (Typed.Fn × Typed.Fn × Cert))
     (sh add : List Typed.Fn) (e0 : Word) : Prop where
   noEnt : ∀ p ∈ C.pcs, C.entry p = false
+  dyn : ∀ p ∈ C.dyns, (∃ rd rs1 off, cL.instr p = some (.jalr rd rs1 off)) ∧
+    cR.instr p = cL.instr p ∧ C.domL.mem p ∧ C.domR.mem p ∧ allAgr (C.agr p) = true
   regs : ∀ x ∈ rs, (regionChecks cL cR x.1 x.2.1 x.2.2 add sh = true ∧
     regionFitsC C.toCtxCert 0 x.1 x.2.1 x.2.2 add sh = true) ∧
     noEcallDomB cR (regionDR x.2.1 add) = true
@@ -120,9 +135,16 @@ structure MainFactsU (C : CtxCertU) (cL cR : Code) (rs : List (Typed.Fn × Typed
 
 theorem mainFactsU {e0 : Word} (h : mainOkU C cL cR rs sh add e0 = true) :
     MainFactsU C cL cR rs sh add e0 := by
-  simp only [mainOkU, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true] at h
-  obtain ⟨⟨⟨hne, hregs⟩, hok⟩, hra⟩ := h
-  exact ⟨hne, hregs, hok, hra⟩
+  simp only [mainOkU, dynOkB, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true,
+    beq_iff_eq, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨hne, hdyn⟩, hregs⟩, hok⟩, hra⟩ := h
+  refine ⟨hne, fun p hp => ?_, hregs, hok, hra⟩
+  obtain ⟨⟨⟨⟨hj, hR⟩, hdL⟩, hdR⟩, hall⟩ := hdyn p hp
+  refine ⟨?_, hR, hdL, hdR, hall⟩
+  revert hj
+  cases cL.instr p with
+  | none => intro h; cases h
+  | some i => cases i <;> intro h <;> first | exact ⟨_, _, _, rfl⟩ | cases h
 
 variable {M : Code → State → State → Prop}
 
@@ -165,6 +187,40 @@ def EntryHyp (M : Code → State → State → Prop) (C : CtxCertU) (cL : Code)
 def JtHyp (M : Code → State → State → Prop) (C : CtxCertU) (cL : Code) (s0 : State) : Prop :=
   ∀ l l', Reached M C cL s0 l → l.pc ∈ C.pcs → inDom C.domL l → C.jt l.pc ≠ [] →
     M cL l l' → l'.pc ∈ C.jt l.pc
+
+/-- **H-dyn**: a step of the original from a reached declared dynamic jump (`dyns`) that does not
+    end the process lands on a valid point where no `ra` value is claimed (control-flow
+    integrity of the shared code's indirect jumps and returns). -/
+def DynHyp (M : Code → State → State → Prop) (C : CtxCertU) (cL : Code) (s0 : State) : Prop :=
+  ∀ l l', Reached M C cL s0 l → l.pc ∈ C.dyns → inDom C.domL l → M cL l l' → l'.exit = none →
+    C.toCtxCert.okPt l'.pc = true ∧ C.toCtxCert.noRa l'.pc = true
+
+/-- No declared dynamic jumps: H-dyn holds. -/
+theorem dynHyp_nil {M : Code → State → State → Prop} {s0 : State} (h : C.dyns = []) :
+    DynHyp M C cL s0 := by
+  intro _ _ _ hp; rw [h] at hp; cases hp
+
+/-- A finished run inside `{s}` from `s` is one step out of it. -/
+theorem run_eq_single {σ : Type} {R : σ → σ → Prop} {s : σ} :
+    ∀ {a b : σ}, Core.Run R (· = s) a b → a = s → R s b ∧ b ≠ s := by
+  intro a b h
+  induction h with
+  | done hn => intro e; exact absurd e hn
+  | @step u u1 b' hu st rest ih =>
+    intro _
+    cases hu
+    by_cases e : u1 = s
+    · exact ih e
+    · cases rest with
+      | done _ => exact ⟨st, e⟩
+      | step hd _ _ => exact absurd hd e
+
+theorem exec_jalr_mem {rd rs1 : Reg} {off : BitVec 12} {l l' : State}
+    (h : exec (.jalr rd rs1 off) l = some l') : l'.mem = l.mem := by
+  simp only [exec, jumpTo] at h
+  split at h
+  · cases h; simp only [State.setPc, State.setReg]; split <;> rfl
+  · cases h
 
 /-- The relation at compared points with the zone `Z`: the shared `Ctx.Inv`, memories agreeing
     outside `Z`. -/
@@ -251,10 +307,10 @@ theorem agz_of_all {Z : Word → Prop} {l r : State} (hall : allAgr (C.agr l.pc)
     agree outside `Z` (for in-place replacement: the replaced code bytes). -/
 theorem wholeSimZ (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
     (hm : mainOkU C cL cR rs sh add e0 = true) (ht : ∀ x ∈ rs, TableOk x.2.2.table)
-    (hent : ∀ q, C.entry q = true → ∃ x ∈ rs, x.1.entry = q)
+    (hent : ∀ q, C.entry q = true → (∃ x ∈ rs, x.1.entry = q) ∨ q ∈ C.dyns)
     (T : Typed.TokEnv) {Z : Word → Prop} {s0 : State} (hentry : EntryHyp M C cL rs T s0)
     (hjt : JtHyp M C cL s0) (hmiss : MissHyp M C cL Z s0) (hfp : FpHyp M C cL rs T Z s0)
-    (hsys : SysHyp M C cL cR Z s0) :
+    (hsys : SysHyp M C cL cR Z s0) (hdyn : DynHyp M C cL s0) :
     Core.RelSim (M cL) (M cR) (inDom C.domL) (inDom C.domR)
       (InvZ C Z (Reached M C cL s0)) (InvZ C Z (Reached M C cL s0)) := by
   have cf := ctxFactsU hok
@@ -309,7 +365,43 @@ theorem wholeSimZ (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
     replace hin : inDom C.domL l := (inX_iff C.domL l).mp hin
     have kv := (ptl ((live_iff l).mpr hin.2)).2
       (by simpa [CtxCertU.toCtxU, CtxCert.toCtx, dom, pcOf_eq] using hin.1)
-    obtain ⟨x, hx, hxe⟩ := hent l.pc (by simpa [CtxCertU.toCtxU, CtxCert.toCtx] using hen)
+    rcases hent l.pc (by simpa [CtxCertU.toCtxU, CtxCert.toCtx] using hen) with
+      ⟨x, hx, hxe⟩ | hdp
+    rotate_left
+    · -- a declared dynamic jump: one step on each side, the same instruction on states equal but
+      -- for memory in `Z`; it lands where H-dyn says
+      obtain ⟨⟨rd, rs1, off, hiL⟩, hiR, _, hdR, hall⟩ := mf.dyn _ hdp
+      have agZ : AgZ Z l r := agz_of_all hall ag
+      have hrin : inDom C.domR r := ⟨(agz_pc agZ) ▸ hdR, (agz_exit agZ) ▸ hin.2⟩
+      refine ⟨(· = l), (· = r), rfl, fun u hu => hu ▸ (inX_iff C.domL l).mpr hin,
+        fun u hu => hu ▸ (inX_iff C.domR r).mpr hrin, fun l' run => ?_⟩
+      obtain ⟨st, hne'⟩ := run_eq_single run rfl
+      have hexe : exec (.jalr rd rs1 off) l = some l' :=
+        exec_of_step hiL (by simp) (hM.sub st)
+      have stN : Step cL ⟨[], []⟩ l l' := .exec hin.2 hiL trivial hexe
+      obtain ⟨r', stR, ag'⟩ :=
+        step_congrZ (fun _ h => by obtain ⟨_, h1, _⟩ := h; simp at h1) stN
+          (by rw [hiL]; simp) agZ
+      have hiR' : cR.instr r.pc = cL.instr r.pc := by rw [← agz_pc agZ]; exact hiR
+      have stR' : stepOf cR r r' := by
+        cases stR.mono (Shared.Perm.le_top _) with
+        | exec hx hi hok he => exact .exec hx (hiR'.trans hi) hok he
+        | sys hx hi hok hy => exact .sys hx (hiR'.trans hi) hok hy
+      have hneR : cR.instr r.pc ≠ some .ecall := by
+        rw [hiR', ← agz_pc agZ, hiL]; simp
+      have hrr : r' ≠ r := by
+        intro e
+        rw [e] at ag'
+        apply hne'
+        have hm := exec_jalr_mem hexe
+        exact eq_of_agree (V := fun _ => true) (F := fun _ => true) (fun _ => rfl)
+          ⟨fun q _ => (ag'.reg q rfl).trans (agZ.reg q rfl).symm,
+            fun f _ => (ag'.flag f rfl).trans (agZ.flag f rfl).symm,
+            fun y _ => by show l'.mem y = l.mem y; rw [hm],
+            ag'.pc.trans agZ.pc.symm, ag'.aux.trans agZ.aux.symm⟩
+      exact ⟨r', .step rfl (hM.exact hneR stR') (.done hrr), j.trans (.step hin st (.refl _)),
+        ag'.mono (fun _ _ => rfl) (fun _ _ => rfl),
+        C.toCtxCert.pt_of_ra (rets := []) fun hx => hdyn l l' j hdp hin st hx⟩
     have hpc : l.pc = x.1.entry := hxe.symm
     obtain ⟨⟨hc', hf⟩, hne⟩ := mf.regs x hx
     obtain ⟨hsp, a, hpa⟩ := hentry l j hin.2 x hx hpc
@@ -352,11 +444,12 @@ theorem wholeSimZ (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
 /-- **Untyped shared code and replaced regions, as a `Core.RelSim`**: memories agree everywhere. -/
 theorem wholeSimU (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
     (hm : mainOkU C cL cR rs sh add e0 = true) (ht : ∀ x ∈ rs, TableOk x.2.2.table)
-    (hent : ∀ q, C.entry q = true → ∃ x ∈ rs, x.1.entry = q)
-    (T : Typed.TokEnv) {s0 : State} (hentry : EntryHyp M C cL rs T s0) (hjt : JtHyp M C cL s0) :
+    (hent : ∀ q, C.entry q = true → (∃ x ∈ rs, x.1.entry = q) ∨ q ∈ C.dyns)
+    (T : Typed.TokEnv) {s0 : State} (hentry : EntryHyp M C cL rs T s0) (hjt : JtHyp M C cL s0)
+    (hdyn : DynHyp M C cL s0) :
     Core.RelSim (M cL) (M cR) (inDom C.domL) (inDom C.domR)
       (InvU C (Reached M C cL s0)) (InvU C (Reached M C cL s0)) :=
-  wholeSimZ hM hok hm ht hent T hentry hjt missHyp_empty fpHyp_empty (sysHyp_empty hM hok)
+  wholeSimZ hM hok hm ht hent T hentry hjt missHyp_empty fpHyp_empty (sysHyp_empty hM hok) hdyn
 
 /-- **Whole-program total refinement with untyped shared code and a zone `Z`**: from two states
     equal but for memory in `Z` (in-place replacement: the replaced code bytes), from the Bool
@@ -365,16 +458,16 @@ theorem wholeSimU (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
     equal but for memory in `Z`. -/
 theorem wholeRefineZM (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
     (hm : mainOkU C cL cR rs sh add e0 = true) (ht : ∀ x ∈ rs, TableOk x.2.2.table)
-    (hent : ∀ q, C.entry q = true → ∃ x ∈ rs, x.1.entry = q)
+    (hent : ∀ q, C.entry q = true → (∃ x ∈ rs, x.1.entry = q) ∨ q ∈ C.dyns)
     (hdet : Core.Det (M cR) (inDom C.domR))
     (T : Typed.TokEnv) {Z : Word → Prop} {s0 r0 : State} (hs0 : s0.pc = e0) (ag0 : AgZ Z s0 r0)
     (htot : Core.Exec (M cL) (inDom C.domL) (fun _ => True) s0)
     (hentry : EntryHyp M C cL rs T s0) (hjt : JtHyp M C cL s0) (hmiss : MissHyp M C cL Z s0)
-    (hfp : FpHyp M C cL rs T Z s0) (hsys : SysHyp M C cL cR Z s0) :
+    (hfp : FpHyp M C cL rs T Z s0) (hsys : SysHyp M C cL cR Z s0) (hdyn : DynHyp M C cL s0) :
     Core.TotalRefine (M cL) (M cR) (inDom C.domL) (inDom C.domR)
       (InvZ C Z (Reached M C cL s0)) s0 r0 := by
   have mf := mainFactsU hm
-  exact (wholeSimZ hM hok hm ht hent T hentry hjt hmiss hfp hsys).totalRefine hdet
+  exact (wholeSimZ hM hok hm ht hent T hentry hjt hmiss hfp hsys hdyn).totalRefine hdet
     ⟨.refl _, ag0.mono (fun _ _ => rfl) (fun _ _ => rfl),
       C.toCtxCert.pt_of_ra (rets := []) fun _ => hs0 ▸ ⟨mf.okE, mf.raE⟩⟩
     htot
@@ -383,16 +476,16 @@ theorem wholeRefineZM (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
     environment** `E` (H-sys: `E` answers alike two requests that differ only in `Z`). -/
 theorem wholeRefineZE (E : SysEnv) (hok : ctxOkU C cL cR = true) {e0 : Word}
     (hm : mainOkU C cL cR rs sh add e0 = true) (ht : ∀ x ∈ rs, TableOk x.2.2.table)
-    (hent : ∀ q, C.entry q = true → ∃ x ∈ rs, x.1.entry = q)
+    (hent : ∀ q, C.entry q = true → (∃ x ∈ rs, x.1.entry = q) ∨ q ∈ C.dyns)
     (T : Typed.TokEnv) {Z : Word → Prop} {s0 r0 : State} (hs0 : s0.pc = e0) (ag0 : AgZ Z s0 r0)
     (htot : Core.Exec (stepE E cL) (inDom C.domL) (fun _ => True) s0)
     (hentry : EntryHyp (stepE E) C cL rs T s0) (hjt : JtHyp (stepE E) C cL s0)
     (hmiss : MissHyp (stepE E) C cL Z s0) (hfp : FpHyp (stepE E) C cL rs T Z s0)
-    (hsys : SysHyp (stepE E) C cL cR Z s0) :
+    (hsys : SysHyp (stepE E) C cL cR Z s0) (hdyn : DynHyp (stepE E) C cL s0) :
     Core.TotalRefine (stepE E cL) (stepE E cR) (inDom C.domL) (inDom C.domR)
       (InvZ C Z (Reached (stepE E) C cL s0)) s0 r0 :=
   wholeRefineZM (machE E) hok hm ht hent (stepE_det E cR _) T hs0 ag0 htot hentry hjt hmiss hfp
-    hsys
+    hsys hdyn
 
 /-- **Whole-program total refinement with untyped shared code**: from the Bool checks
     (`ctxOkU`, `mainOkU`) and the hypotheses H-total, H-entry, H-jt about the original's
@@ -400,28 +493,29 @@ theorem wholeRefineZE (E : SysEnv) (hok : ctxOkU C cL cR = true) {e0 : Word}
     `s0`, the results agreeing everywhere (registers, memory, pc). -/
 theorem wholeRefineUM (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
     (hm : mainOkU C cL cR rs sh add e0 = true) (ht : ∀ x ∈ rs, TableOk x.2.2.table)
-    (hent : ∀ q, C.entry q = true → ∃ x ∈ rs, x.1.entry = q)
+    (hent : ∀ q, C.entry q = true → (∃ x ∈ rs, x.1.entry = q) ∨ q ∈ C.dyns)
     (hdet : Core.Det (M cR) (inDom C.domR))
     (T : Typed.TokEnv) {s0 : State} (hs0 : s0.pc = e0)
     (htot : Core.Exec (M cL) (inDom C.domL) (fun _ => True) s0)
-    (hentry : EntryHyp M C cL rs T s0) (hjt : JtHyp M C cL s0) :
+    (hentry : EntryHyp M C cL rs T s0) (hjt : JtHyp M C cL s0) (hdyn : DynHyp M C cL s0) :
     Core.TotalRefine (M cL) (M cR) (inDom C.domL) (inDom C.domR)
       (InvU C (Reached M C cL s0)) s0 s0 :=
   wholeRefineZM hM hok hm ht hent hdet T hs0 MAgree.rfl' htot hentry hjt missHyp_empty fpHyp_empty
-    (sysHyp_empty hM hok)
+    (sysHyp_empty hM hok) hdyn
 
 /-- **Whole-program total refinement with untyped shared code in every fixed environment**:
     both programs answered by the same kernel `E`; the hypotheses are about the original's runs
     in `E`. -/
 theorem wholeRefineUE (E : SysEnv) (hok : ctxOkU C cL cR = true) {e0 : Word}
     (hm : mainOkU C cL cR rs sh add e0 = true) (ht : ∀ x ∈ rs, TableOk x.2.2.table)
-    (hent : ∀ q, C.entry q = true → ∃ x ∈ rs, x.1.entry = q)
+    (hent : ∀ q, C.entry q = true → (∃ x ∈ rs, x.1.entry = q) ∨ q ∈ C.dyns)
     (T : Typed.TokEnv) {s0 : State} (hs0 : s0.pc = e0)
     (htot : Core.Exec (stepE E cL) (inDom C.domL) (fun _ => True) s0)
-    (hentry : EntryHyp (stepE E) C cL rs T s0) (hjt : JtHyp (stepE E) C cL s0) :
+    (hentry : EntryHyp (stepE E) C cL rs T s0) (hjt : JtHyp (stepE E) C cL s0)
+    (hdyn : DynHyp (stepE E) C cL s0) :
     Core.TotalRefine (stepE E cL) (stepE E cR) (inDom C.domL) (inDom C.domR)
       (InvU C (Reached (stepE E) C cL s0)) s0 s0 :=
-  wholeRefineUM (machE E) hok hm ht hent (stepE_det E cR _) T hs0 htot hentry hjt
+  wholeRefineUM (machE E) hok hm ht hent (stepE_det E cR _) T hs0 htot hentry hjt hdyn
 
 end Untyped
 
