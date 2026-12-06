@@ -17,7 +17,7 @@ use crate::presburger::{Verdict, prove};
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, SInv};
 use crate::target::Target;
-use crate::transfer::{AddSub, Arithmetic, Operand, branch};
+use crate::transfer::{Access, AddSub, Arithmetic, Operand, branch};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The flags as the rules know them: those of `a − b` (`sub`) or `a + b`.
@@ -2197,32 +2197,26 @@ impl Ck<'_> {
 
     /// A writable (exclusive) capability holds the `n` bytes at `e` (the Lean `capForW`).
     fn cap_for_w(&mut self, s: &Ty, e: &Lin, n: i128) -> bool {
-        let caps = self.held(s);
-        caps.iter().any(|c| match &c.kind {
-            CapKind::Bytes {
-                base, len, mode, ..
-            } if *mode == crate::syntax::Mode::Rw => {
-                let end = base.add(len).unwrap_or_default();
-                let hi = e.add_const(n).unwrap_or_default();
-                self.ent(s, &c.guard)
-                    && self.ent(s, &Formula::le(base, e).unwrap_or(Formula::False))
-                    && self.ent(s, &Formula::le(&hi, &end).unwrap_or(Formula::False))
-            }
-            _ => false,
-        })
+        self.cap_for_mode(s, e, n, true)
     }
 
     fn cap_for(&mut self, s: &Ty, e: &Lin, n: i128) -> bool {
-        let caps = self.held(s);
-        caps.iter().any(|c| match &c.kind {
-            CapKind::Bytes { base, len, .. } => {
-                let end = base.add(len).unwrap_or_default();
-                let hi = e.add_const(n).unwrap_or_default();
-                self.ent(s, &c.guard)
-                    && self.ent(s, &Formula::le(base, e).unwrap_or(Formula::False))
-                    && self.ent(s, &Formula::le(&hi, &end).unwrap_or(Formula::False))
+        self.cap_for_mode(s, e, n, false)
+    }
+
+    fn cap_for_mode(&mut self, s: &Ty, e: &Lin, n: i128, write: bool) -> bool {
+        let access = Access {
+            address: e,
+            width: n,
+        };
+        self.held(s).iter().any(|c| match &c.kind {
+            CapKind::Bytes {
+                base, len, mode, ..
+            } if !write || *mode == crate::syntax::Mode::Rw => {
+                let [lo, hi] = access.bounds(base, len);
+                self.ent(s, &c.guard) && self.ent(s, &lo) && self.ent(s, &hi)
             }
-            CapKind::Token(_) => false,
+            _ => false,
         })
     }
 

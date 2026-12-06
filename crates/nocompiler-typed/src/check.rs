@@ -13,7 +13,7 @@ use crate::point::{Point, intersect_facts, intersect_slots};
 use crate::presburger::{self, Verdict};
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, Mode, SInv, SLin};
-use crate::transfer::{AddSub, Operand, branch};
+use crate::transfer::{Access, AddSub, Operand, branch};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -2998,14 +2998,11 @@ impl<'a> FnCheck<'a> {
             else {
                 continue;
             };
-            let inb = Formula::and(vec![
-                Formula::le(base, a).ok_or_else(ovf_)?,
-                Formula::le(
-                    &a.add_const(w).ok_or_else(ovf_)?,
-                    &base.add(len).ok_or_else(ovf_)?,
-                )
-                .ok_or_else(ovf_)?,
-            ]);
+            let access = Access {
+                address: a,
+                width: w,
+            };
+            let inb = access.within(base, len).ok_or_else(ovf_)?;
             if !self.prove(st, &inb, "access within capability") {
                 continue;
             }

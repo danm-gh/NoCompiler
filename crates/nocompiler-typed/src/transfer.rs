@@ -73,3 +73,30 @@ pub(crate) fn branch<S>(
         })
         .collect()
 }
+
+/// The lowered address and width of an access, in bytes.
+pub(crate) struct Access<'a> {
+    pub(crate) address: &'a Lin,
+    pub(crate) width: i128,
+}
+
+impl Access<'_> {
+    /// Bounds as a single query, with checked linear arithmetic.
+    pub(crate) fn within(&self, base: &Lin, len: &Lin) -> Option<Formula> {
+        Some(Formula::and(vec![
+            Formula::le(base, self.address)?,
+            Formula::le(&self.address.add_const(self.width)?, &base.add(len)?)?,
+        ]))
+    }
+
+    /// Bounds as two separate queries, matching Lean's default endpoint
+    /// arithmetic for the AArch64 profile.
+    pub(crate) fn bounds(&self, base: &Lin, len: &Lin) -> [Formula; 2] {
+        let end = base.add(len).unwrap_or_default();
+        let high = self.address.add_const(self.width).unwrap_or_default();
+        [
+            Formula::le(base, self.address).unwrap_or(Formula::False),
+            Formula::le(&high, &end).unwrap_or(Formula::False),
+        ]
+    }
+}
