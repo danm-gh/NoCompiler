@@ -449,7 +449,9 @@ fn partial_statement(module: &str) -> Option<String> {
 /// The level-2 section, inserted before the module's last `end RelCheck`.
 fn section(l: &Image, r: &Image, equiv: &str, linux: bool, region: Option<(u64, u64)>) -> String {
     let a64 = l.machine == EM_AARCH64;
+    let thumb = l.machine == EM_ARM;
     let d = "NoCompiler.Deployment";
+    let bind_fn = if thumb { "thumbBind" } else { "rvBind" };
     let mut s = String::from("\n-- Level 2: the code images are what the ELF files deliver.\n");
     for (x, img) in [("L", l), ("R", r)] {
         s += &format!(
@@ -457,12 +459,14 @@ fn section(l: &Image, r: &Image, equiv: &str, linux: bool, region: Option<(u64, 
              def bytes{x} : ByteArray := elf_file \"{}\"\n\
              def img{x} : {d}.Image.Image := ({d}.Image.parse bytes{x}).getD ({d}.Image.decode ByteArray.empty)\n\
              theorem parsed{x} : {d}.Image.parse bytes{x} = some img{x} := {d}.Image.parse_getD (by decide +kernel)\n\
-             theorem bound{x} : {d}.Image.rvBind img{x} {:#x} code{x} = true := by decide +kernel\n",
+             theorem bound{x} : {d}.Image.{bind_fn} img{x} {:#x} code{x} = true := by decide +kernel\n",
             img.path, img.sha256, img.path, img.base
         );
     }
     let (mem, view, loaded) = if a64 {
         ("Arm64.Memory", "(A64.Rel.view m{x})", "LoadedA")
+    } else if thumb {
+        ("Armv7em.Addr32 → Shared.Byte", "m{x}", "Loaded")
     } else {
         ("Word → Shared.Byte", "m{x}", "Loaded")
     };
@@ -475,6 +479,10 @@ fn section(l: &Image, r: &Image, equiv: &str, linux: bool, region: Option<(u64, 
             hyps += &format!(" (x{x} : {d}.Image.HoldsExec img{x} 0 m{x})");
             proofs.push(format!(
                 "{d}.Image.a64Bind_loaded bound{x} h{x} x{x} (by decide)"
+            ));
+        } else if thumb {
+            proofs.push(format!(
+                "({d}.Image.thumbBind_loaded bound{x} h{x} (by decide)).1"
             ));
         } else {
             proofs.push(format!(
@@ -531,10 +539,14 @@ fn section(l: &Image, r: &Image, equiv: &str, linux: bool, region: Option<(u64, 
     s
 }
 
-fn insert(module: &str, section: &str) -> Option<String> {
+fn insert(module: &str, section: &str, thumb: bool) -> Option<String> {
     let at = module.rfind("end RelCheck")?;
     let head = &module[..at];
-    let imports = "import NoCompiler.Deployment.L2\n";
+    let imports = if thumb {
+        "import NoCompiler.Deployment.L2\nimport NoCompiler.Deployment.BindThumb\n"
+    } else {
+        "import NoCompiler.Deployment.L2\n"
+    };
     Some(format!("{imports}{head}{section}{}", &module[at..]))
 }
 
@@ -575,6 +587,14 @@ pub fn verify(
         );
     }
     let region = if in_place {
+        if l.machine == EM_ARM {
+            return fail(
+                res,
+                "invalid-input",
+                "--in-place is currently supported for Linux ELF64 (RV64 and AArch64)".into(),
+                3,
+            );
+        }
         if !(l.exec && r.exec) {
             return fail(
                 res,
@@ -615,6 +635,8 @@ pub fn verify(
     args.extend(["--keep".into(), dir.to_string_lossy().into_owned()]);
     if l.machine == EM_AARCH64 {
         args.extend(["--outs".into(), "x0".into()]);
+    } else if l.machine == EM_ARM {
+        args.extend(["--outs".into(), "r0".into()]);
     }
     let o = match prove::parse_args(&args) {
         Ok(o) => o,
@@ -653,10 +675,12 @@ pub fn verify(
             6,
         );
     };
-    let linux = l.exec && r.exec;
+    let thumb = l.machine == EM_ARM;
+    let linux = l.exec && r.exec && !thumb;
     let out = dir.join("Deployed.lean");
     let run_with = |linux: bool| {
-        let text = insert(&module, &section(&l, &r, &equiv, linux, region)).unwrap_or_default();
+        let text =
+            insert(&module, &section(&l, &r, &equiv, linux, region), thumb).unwrap_or_default();
         std::fs::write(&out, text).map_err(|e| e.to_string())?;
         let run = lean_runtime::run(
             &prove::lean_dir(),
@@ -756,6 +780,8 @@ pub fn verify(
         "target".into(),
         json!(if l.machine == EM_AARCH64 {
             "aarch64"
+        } else if l.machine == EM_ARM {
+            "thumb"
         } else {
             "riscv64"
         }),
@@ -818,7 +844,7 @@ mod tests {
         let m =
             "import X\nnamespace RelCheck\ntheorem partial_equiv : A\n    B := foo\nend RelCheck\n";
         assert_eq!(partial_statement(m).unwrap(), "A\n    B");
-        let out = insert(m, "SECTION\n").unwrap();
+        let out = insert(m, "SECTION\n", false).unwrap();
         assert!(out.starts_with("import NoCompiler.Deployment.L2\nimport X"));
         assert!(out.ends_with("SECTION\nend RelCheck\n"));
     }
