@@ -8,15 +8,35 @@ open NoCompiler.Shared NoCompiler.Typed
 
 namespace Lower
 
+private theorem knownTypedReg_sound {f : Fn} {E : Env32} {S : Ty} {ι : Val}
+    {m : MState 32 Reg Aux} (h : Holds f E S (unview m) ι) :
+    ∀ r v, knownTypedReg S r = some v → m.reg r = v := by
+  intro r v hv
+  cases r with
+  | none => simp [knownTypedReg, typedReg] at hv
+  | some r =>
+    by_cases hr : r = Reg4.pc
+    · simp [knownTypedReg, typedReg, hr] at hv
+    cases he : S.reg r with
+    | none => simp [knownTypedReg, typedReg, hr, he] at hv
+    | some e =>
+      rcases e with ⟨c, terms⟩
+      cases terms <;> simp [knownTypedReg, typedReg, hr, he] at hv
+      subst v
+      have htyped : HasIntW 32 ι (m.reg (some r)) (.lit c) := by
+        simpa [unview, State.reg, hr, HasInt32, HasIntW, IExpr.lit] using
+          h.regs (r, ⟨c, []⟩) (lookup_mem he)
+      exact htyped.word_eq (HasIntW.ofInt c)
+
 theorem affine_sound {f : Fn} {E : Env32} {S : Ty} {ι : Val} {pc : Addr32}
     {m : MState 32 Reg Aux} {e : VExp 32 Reg} {v : IExpr}
     (h : Holds f E S (unview m) ι) (hpc : m.pc = pc) (hev : affine S pc e = some v) :
     HasInt32 ι (e.eval m) v := by
-  cases hknown : Generic.Known.eval (fun _ => none) pc (fun _ => none) e with
+  cases hknown : Generic.Known.eval (knownTypedReg S) pc (fun _ => none) e with
   | some word =>
     simp [affine, hknown] at hev
     subst v
-    rw [Generic.Known.eval_sound (s := m) (by simp) hpc (by simp) hknown]
+    rw [Generic.Known.eval_sound (s := m) (knownTypedReg_sound h) hpc (by simp) hknown]
     exact HasIntW.lit_toNat word
   | none =>
     simp [affine, hknown] at hev

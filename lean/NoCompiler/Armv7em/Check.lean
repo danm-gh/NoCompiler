@@ -81,8 +81,14 @@ def typedReg (S : Ty) : Reg → Option IExpr
   | some r => if r = Reg4.pc then none else S.reg r
   | none => none
 
+def knownTypedReg (S : Ty) (r : Reg) : Option Word32 :=
+  (typedReg S r).bind fun e =>
+    match e with
+    | ⟨c, []⟩ => some (BitVec.ofInt 32 c)
+    | _ => none
+
 def affine (S : Ty) (pc : Addr32) (e : Shared.VExp 32 Reg) : Option IExpr :=
-  match Generic.Known.eval (fun _ => none) pc (fun _ => none) e with
+  match Generic.Known.eval (knownTypedReg S) pc (fun _ => none) e with
   | some x => some (.lit (Int.ofNat x.toNat))
   | none => Generic.Affine.eval (fun x => .lit x.toInt) (typedReg S) (.lit (Int.ofNat pc.toNat)) e
 
@@ -694,25 +700,17 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
   | .it firstCond mask =>
     Lower.checkTaken (.it firstCond mask) (f.pcOf k) S.it fun q =>
       q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { S with it := q.it }
-  | .movReg .. | .shiftReg .. | .adcReg .. | .sbcReg ..
+  | .movReg .. | .movt .. | .shiftReg .. | .adcReg .. | .sbcReg ..
   | .movImm .. | .mvnImm .. | .mvnReg .. | .adr ..
   | .tstImm .. | .tstReg .. | .logImm .. | .logReg .. | .shiftImm ..
   | .bfx .. | .bfc .. | .bfi .. | .rev .. | .mul .. | .mla .. | .mls ..
   | .addImm .. | .subImm .. | .rsbImm .. | .addReg .. | .subReg .. | .rsbReg ..
   | .cmpImm .. | .cmnImm .. | .cmpReg .. | .cmnReg ..
+  | .push .. | .stm ..
   | .div .. | .str .. | .ldr .. | .ldrLit .. | .strd ..
   | .umull .. | .smull .. | .umlal .. | .smlal ..
   | .smlaxy .. | .smulxy .. | .smuad .. | .smlad .. | .qaddsub .. | .padd16 .. =>
     f.checkLinear k S i
-  | .movt rd imm16 =>
-    if rd == Reg4.pc || rd == Reg4.sp then false
-    else match S.reg rd with
-      | some ⟨c, []⟩ =>
-        if 0 ≤ c ∧ c < 2 ^ 32 then
-          let res : Word32 := imm16 ++ (BitVec.ofNat 32 c.toNat).extractLsb' 0 16
-          goNext (S.setReg rd (.lit (Int.ofNat res.toNat)))
-        else goNext (writeFresh S rd x0 (2 ^ 32))
-      | _ => goNext (writeFresh S rd x0 (2 ^ 32))
   | .extend signed half rd _ _ _ =>
     if rd == Reg4.pc then false
     else
@@ -753,26 +751,6 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
               | none => writeFresh sA rt2 (x0 + 1) (2 ^ 32)
             | none => writeFresh (writeFresh S1 rt x0 (2 ^ 32)) rt2 (x0 + 1) (2 ^ 32)
           goNext S2
-  | .push rl _ =>
-    if rl.getLsbD 13 || rl.getLsbD 15 then false
-    else
-      let regs := regListIndices rl
-      let n := 4 * regs.length
-      match S.reg Reg4.sp with
-      | none => false
-      | some spCur =>
-        let newSp := spCur.sub (.lit (Int.ofNat n))
-        if !f.stackCovers S newSp n 4 then false
-        else
-          let S1 := match f.stackOffset? S newSp n 4 with
-            | some c0 =>
-              regs.zipIdx.foldl (fun (st : Ty) (r, j) =>
-                let off := c0 + Int.ofNat (4 * j)
-                match S.reg r with
-                | some v => st.setSlot4 off v
-                | none => st.killSlots off (off + 4)) S
-            | none => S.clearSlots
-          goNext (S1.setReg Reg4.sp newSp)
   | .pop rl _ =>
     if rl.getLsbD 13 then false
     else
@@ -811,19 +789,6 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
         else
           let S1 := regs.zipIdx.foldl (fun st (r, j) => writeFresh st r (x0 + j) (2 ^ 32)) S
           let S2 := if wb && !rl.getLsbD rn.val then S1.setReg rn (base.add (.lit (Int.ofNat n))) else S1
-          goNext S2
-  | .stm rn rl wb _ =>
-    if rn == Reg4.pc || rl.getLsbD 15 then false
-    else
-      let regs := regListIndices rl
-      let n := 4 * regs.length
-      match S.reg rn with
-      | none => false
-      | some base =>
-        if !f.memAccessOk S base n 4 true then false
-        else
-          let S1 := if f.capCovers S base n 4 true then S else S.clearSlots
-          let S2 := if wb then S1.setReg rn (base.add (.lit (Int.ofNat n))) else S1
           goNext S2
   | .b imm width =>
     Lower.checkBranch imm width (f.pcOf k) S.it fun q =>
