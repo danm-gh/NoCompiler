@@ -76,6 +76,37 @@ example :
       extendMemory Armv7em.Rel.keepRegs loadCode loadDom 0x1000 loadCode loadDom 0x1000 splitCert shared =
       true := by decide +kernel
 
+private def cutEntryCert : Cert :=
+  { cert with
+    cuts := [{ pcL := 0x1002, pcR := 0x1002
+               regsL := [(14, .var 14)], regsR := [(14, .var 14)] }] }
+
+private def checkCutEntry (extra : Cut → List Tm) : Bool :=
+  let model := Armv7em.Rel.isa .base
+  let dec := decArithWith (refutesT cutEntryCert.table cutEntryCert.search)
+  Gen.checkWithChecks model dec (Gen.defaultChecks model dec [] cutEntryCert)
+    (fun _ _ path => path) overwrite dom overwrite dom cutEntryCert
+    (entrySide 0x1000) (entrySide 0x1000) extra
+
+-- Unsupported: the cut has no relation on the two result registers without additional facts.
+example : checkCutEntry (fun _ => []) = false := by decide +kernel
+
+example : checkCutEntry (fun _ =>
+    [.br .beq (.hv false 0) (.lit 7), .br .beq (.hv true 0) (.lit 7)]) = true :=
+  by decide +kernel
+
+private def checkEntryZone (c : Cert) : Bool :=
+  let model := Armv7em.Rel.isa .base
+  let dec := decArithWith (refutesT c.table c.search)
+  Gen.checkWithZoneChecks model dec (Gen.defaultChecks model dec [] c)
+    (fun _ _ path => path) overwrite dom overwrite dom c (entrySide 0x1000) 0x1000
+
+example : checkEntryZone cert = true := by decide +kernel
+
+-- Unsupported: Thumb uses stack-pointer slot 13, so the RV64 slot-2 entry-zone encoding is rejected.
+example : checkEntryZone { cert with entryZone := 8, zone := 8 } = false :=
+  by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.checkRelatedUsing_sound
 #print axioms NoCompiler.Generic.Rel.checkRelated_sound
 #print axioms NoCompiler.Generic.Rel.regionRefines_of_checkRelated
