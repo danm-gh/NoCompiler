@@ -704,7 +704,7 @@ impl AnalysisCommand {
 pub enum SafeCommand {
     /// Check the contracts of a typed assembly file.
     Check(nocompiler_typed::cli::CheckArgs),
-    /// Check the contracts of a group of RV64 typed assembly files.
+    /// Check a group of typed RV64 or Thumb-2 assembly files.
     Link(nocompiler_typed::cli::LinkArgs),
     /// Request kernel-checked safety theorems for selected functions.
     Prove(nocompiler_rel::kernel::Args),
