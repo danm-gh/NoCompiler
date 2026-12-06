@@ -75,7 +75,7 @@ theorem sim {P : Perm 32} {live : Lower.Aux → Bool} :
   Ctx.relSim C (Ctx.rowsOk_of_ctxOk C ctx_ok fun q h => by simpa [C] using h) regs_all
     (fun _ _ _ _ _ _ _ e _ => by cases e <;> simp [MissesRd])
     (fun _ _ _ _ _ => trivial)
-    (fun _ _ _ _ h _ => by simp [C] at h)
+    (fun _ _ _ _ h _ => by simp [C] at h) (fun _ _ _ _ h _ => by simp [C] at h)
     (fun _ _ _ _ hent _ => by simp [C] at hent)
 
 /-! A declared return: the shared code ends with `bx lr` (dynamic target). -/
@@ -111,7 +111,7 @@ theorem sim_ret {P : Perm 32} {live : Lower.Aux → Bool} {G : L.State → Prop}
       (Ctx.Inv CR G (fun _ => False)) :=
   Ctx.relSim CR (Ctx.rowsOk_of_ctxOk CR ctx_ok_ret fun q h => by simpa [CR, C] using h) regs_all
     (fun _ _ _ _ _ _ _ e _ => by cases e <;> simp [MissesRd])
-    hG hret
+    hG hret (fun _ _ _ _ h _ => by simp [CR, C] at h)
     (fun _ _ _ _ hent _ => by simp [CR, C] at hent)
 
 /-- Not a declared return: the dynamic target is rejected. -/

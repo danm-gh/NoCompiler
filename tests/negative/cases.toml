@@ -514,3 +514,10 @@ label = "semantic-negative"
 plan = "§4 composition: the shared context checker on a real ISA (Thumb-2)"
 what = "Rel/ReplaceCtx over Armv7em.Lower.isa rejects a covered pc where the programs differ, an entry table that does not make the read register agree, and an exit claim the shared code does not establish"
 lean = "RelTests.ReplaceCtxThumb"
+
+[[case]]
+id = "lean-ctx-jt"
+label = "semantic-negative"
+plan = "§4 composition: indirect jumps (declared target sets)"
+what = "Rel/ReplaceCtx rejects a dynamic jump with no declared target set, and a declared target that is not a valid point (RelTests/CtxScale/Jt)"
+lean = "RelTests.CtxScale.Jt"

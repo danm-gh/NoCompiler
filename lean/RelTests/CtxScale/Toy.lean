@@ -14,6 +14,7 @@ def I : OpSem 32 R Empty Unit := ⟨fun x => x.elim⟩
 inductive TI
   | addi (rd rs : R) (k : BitVec 32)
   | jmp (k : BitVec 32)
+  | jr (rs : R)
   deriving DecidableEq
 
 def nextPc : MOp 32 R Empty := .setPc (.bin .add .pc (.lit 4))
@@ -21,6 +22,7 @@ def nextPc : MOp 32 R Empty := .setPc (.bin .add .pc (.lit 4))
 def lowerT : TI → List (MOp 32 R Empty)
   | .addi rd rs k => [.setReg rd (.bin .add (.reg rs) (.lit k)), nextPc]
   | .jmp k => [.setPc (.lit k)]
+  | .jr rs => [.setPc (.reg rs)]
 
 def toy : IsaLowering 32 where
   State := St
