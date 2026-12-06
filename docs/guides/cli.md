@@ -1,6 +1,36 @@
-# Verification commands
+# Command line
 
-`nocompiler safe --help` and `nocompiler equiv --help` list the commands. The standalone `nocompiler-typed check|link` and `nocompiler-rel` take the same arguments as the unified commands.
+`nocompiler COMMAND --help` lists the options of each command. The standalone `nocompiler-typed`
+and `nocompiler-rel` binaries take the same arguments as the unified commands.
+
+## Layout
+
+| Group | Commands | What it does |
+| --- | --- | --- |
+| `safe` | `check`, `prove` | memory safety of typed assembly (one file, or several linked together) |
+| `equiv` | `check`, `infer`, `prove` | equivalence of two functions |
+| `replace` | `prove` | a candidate replaces functions of a linked ELF ([replacement](../specification/replacement.md)) |
+| `typed` | `skeleton`, `annotate`, `verify-text` | turn a compiled function into checkable typed assembly tied to the object's bytes |
+| `proof` | `export`, `check`, `inspect` | Lean artifacts: export definitions and open obligations, check a hand proof, show a theorem's statement and axioms |
+| `compile` | | C, C++ or Rust source → checked RV64 code ([frontend](../typed/frontend.md)) |
+| `analyze` | `info`, `funcs`, `disasm`, `decompile`, `diff`, … | the binary analysis toolkit; nothing it computes is an input to a proof |
+
+The verbs mean the same thing in every group:
+
+- **`check`**: the fast Rust checker. Its success is *checker-accepted*: it trusts the checker's
+  implementation and never claims a proof.
+- **`infer`**: a search (certificates, invariants). Its output is a candidate, checked later.
+- **`prove`**: a Lean proof. It exits 0 only when the theorem is established (built, kernel-checked
+  in kernel mode, axiom report clean); everything else is a non-zero exit with the reason.
+- **`export`**: the Lean definitions and the obligations still open, without proving them.
+
+Shared option names: `--target`, `--image`, `--partial`/`--total`, `--kernel`, `--certificate`,
+`--proof`, `--timeout`, `--mem`, `--json`. Strategy flags (`--no-dag`, `--infer`, `--bv`, …) choose
+how a proof is searched for; they do not change the proposition proved.
+
+Old spellings stay as hidden aliases: `verify` (= `replace prove`), `safe skeleton|annotate|verify-text`
+(= `typed …`), `safe link` (= `safe check` with several files), `equiv l4`, and `--thumb-l4`,
+`--a64-l4` (the ISA comes from the ELF; use `--certificate`).
 
 ## Inputs
 
@@ -36,12 +66,13 @@ Add `--certs` to check recorded point certificates and write `OUT.lean.certs.lea
 
 | Command | 0 | 1 | 3 | Other |
 | --- | --- | --- | --- | --- |
-| `safe check` | accepted, or the requested proof succeeded | rejected, or the requested proof was not established | invalid input, artifact I/O error | |
+| `safe check` | checker-accepted | rejected | invalid input, artifact I/O error | |
 | `safe prove` | the selected proofs succeeded | a proof was not established | unreadable source, unknown function, result-file error | |
-| `safe verify-text` | `matches` | `differs` | invalid input | |
-| `equiv check` | `checker-accepted` | `unknown` | linked-range load error | |
+| `typed verify-text` | `matches` | `differs` | invalid input | |
+| `equiv check` | `checker-accepted` | `unknown` | unreadable sources, linked-range load error | |
 | `equiv infer` | candidates found | no candidates | linked-range load error | |
-| `equiv prove` | `proved`, `checker-accepted` (without `--prove`), `sides` | `unknown`, `proof-mode-mismatch` | unreadable or mismatched sources, bad output registers, unsupported AArch64/Thumb options | **5** `resource-limit`, **6** `tool-error` |
+| `replace prove` | `verified-*` | `not-established` | `invalid-input` | **4** `unsupported`, **5** `resource-limit`, **6** `tool-error` |
+| `equiv prove` | `proved` | `unknown`, `proof-mode-mismatch` | unreadable or mismatched sources, bad output registers, unsupported AArch64/Thumb options | **5** `resource-limit`, **6** `tool-error` |
 
 Usage errors exit **2**; `--help` exits **0**.
 
@@ -75,7 +106,7 @@ See [the model and its assumptions](../trust.md#rv64-partial-correctness).
 - `--ledger-from` rebuilds a report from existing JSON Lines without re-checking them against
   the source.
 
-**`safe verify-text --json`**
+**`typed verify-text --json`**
 - `matches` or `differs`, with rules and line numbers. It only ties the text to the object; it
   proves nothing about the contract.
 
@@ -88,9 +119,9 @@ See [the model and its assumptions](../trust.md#rv64-partial-correctness).
 **`equiv prove`**
 - One versioned JSON object. Read `status` first: `proved` means a Lean theorem;
   `checker-accepted` means checker evidence only.
-- `--prove` requires a Lean proof for exit 0. `--kernel` additionally requires kernel mode;
-  otherwise the result is `proof-mode-mismatch`. `--no-dag` selects the path checker in that
-  case.
+- `equiv prove` requires a Lean proof for exit 0 (the former `--prove` is implied; `equiv check`
+  is the checker-only form). `--kernel` additionally requires kernel mode; otherwise the result is
+  `proof-mode-mismatch`.
 - Fields include the proof class (`partial`, `total`, `total-left`) and the mode. Default mode
   may use compiled Lean evaluation; check the theorem and its axioms for the trust basis.
 - `--sides` reports the linked images and labels only.
@@ -99,9 +130,9 @@ See [the model and its assumptions](../trust.md#rv64-partial-correctness).
   `checker_verdict: accept` and `verdict: not-proved` distinguish the two stages.
   `proof_failure` identifies the theorem stage and its failure reason.
 
-**`verify`**
+**`replace prove`** (`verify`)
 - Its own versioned JSON. It succeeds only when the kernel proves the replacement theorem; see
-  [replacement proofs](../specification/equivalence.md#replacement-proofs-verify).
+  [replacement proofs](#replacement-replace-prove-verify).
 
 ### What `unknown` means
 
@@ -110,7 +141,7 @@ random sample with differing results is only a candidate counterexample: the inp
 the precondition and both runs must be reproducible. There is no replay-validated
 counterexample format yet. See [trust.md](../trust.md) for the trust base.
 
-## Compiled objects: `safe skeleton`, `annotate`, `verify-text`
+## Compiled objects: `typed skeleton`, `annotate`, `verify-text`
 
 These take a function from a relocatable object (`.o`) into the checkers and keep the text tied
 to the bytes. `nocompiler compile` runs the whole pipeline for supported C, C++ and Rust.
@@ -118,13 +149,13 @@ to the bytes. `nocompiler compile` runs the whole pipeline for supported C, C++ 
 ```sh
 clang --target=riscv64-linux-musl -march=rv64im_zba_zbb -mabi=lp64 -mno-relax -O2 \
       -ffunction-sections -fdata-sections -c memchr.c -o memchr.o
-nocompiler safe skeleton memchr.o --function memchr -o memchr.skel.s
-nocompiler safe annotate memchr.skel.s memchr.ann -o memchr.s     # add the #: lines
-nocompiler safe verify-text memchr.s memchr.o --ann memchr.ann    # still the compiled code?
+nocompiler typed skeleton memchr.o --function memchr -o memchr.skel.s
+nocompiler typed annotate memchr.skel.s memchr.ann -o memchr.s     # add the #: lines
+nocompiler typed verify-text memchr.s memchr.o --ann memchr.ann    # still the compiled code?
 nocompiler safe check memchr.s --object memchr.o
 ```
 
-**`safe skeleton OBJ.o --function SYM [--target riscv64|aarch64] [-o OUT.s]`** writes the
+**`typed skeleton OBJ.o --function SYM [--target riscv64|aarch64] [-o OUT.s]`** writes the
 function as assembly that clang re-assembles to the same bytes and relocations (target from
 `e_machine` by default).
 
@@ -138,7 +169,7 @@ function as assembly that clang re-assembles to the same bytes and relocations (
 - Every instruction line ends in `# <offset>: <word>` (RISC-V) or `// <offset>: <word>`
   (AArch64), in llvm-objdump's spelling.
 
-**`safe annotate SKELETON.s SPEC [-o OUT.s]`** inserts annotation lines from a `.ann` file:
+**`typed annotate SKELETON.s SPEC [-o OUT.s]`** inserts annotation lines from a `.ann` file:
 
 ```text
 # lines before the first block are the header
@@ -151,7 +182,7 @@ function as assembly that clang re-assembles to the same bytes and relocations (
 `[header]` may start the header explicitly; `[at LABEL]` lines go after that label. A block for
 a missing label, or a second block for a label, is an error (exit 3).
 
-**`safe verify-text FILE.s OBJ.o [--function SYM] [--ann SPEC]`** checks that the file is
+**`typed verify-text FILE.s OBJ.o [--function SYM] [--ann SPEC]`** checks that the file is
 exactly the object's function. Each difference is printed as `FILE:LINE: [rule] message` (exit
 1); a match exits 0.
 
@@ -180,3 +211,80 @@ owned capabilities. Omit `owns` to infer the owned set at the loop
 entry. Borrowed regions continue to follow the function's borrow
 contract. Explicit loop ownership and partial contracts use the
 source-only Thumb checker.
+
+## Equivalence: `equiv prove` options
+
+
+```sh
+nocompiler equiv check examples/rel/sum.s examples/rel/sum_endptr.s            # verdict
+nocompiler equiv prove examples/rel/sum.s examples/rel/sum_endptr.s            # theorems
+nocompiler equiv prove examples/rel/copysum_l.s examples/rel/copysum_r.s \
+    --cert examples/rel/copysum.rel                                           # given certificate
+nocompiler equiv check examples/rel/sum.s examples/rel/sum_wrong.s             # why not equal
+```
+
+`equiv prove` writes a module stating `partial_equiv`. If both files carry signatures the type
+checker accepts, it also states `total_equiv`, and `total_equiv_left` when `sigWeaker` holds.
+
+| option | meaning |
+|---|---|
+| `LEFT.s[:fn] RIGHT.s[:fn]` | the two functions |
+| `--outs a0,a1` | result registers (default `a0`; `''` for `void`) |
+| `--zone N` | dead stack bytes (default: the larger signature `stack`) |
+| `--entry-zone N` | the right entry memory may differ from the left one in the N bytes below sp (`checkV_soundZ`; with `--kernel`, `total_equiv_left_zone`; example `examples/rel/zone_{l,r}.s`, `lean/RelTests/EntryZone.lean`) |
+| `--pre TERM` | extra entry facts |
+| `--cert FILE` | use this certificate |
+| `--infer rust\|lean` | select the path certificate proposer (RV64 defaults to Rust, AArch64 to Lean) |
+| `--kernel` | kernel-only proofs |
+| `--dag`, `--no-dag`, `--region REG:OFF:LEN[:ro]`, `--lemmas FILE.lem` | shared-graph checkers: legacy flag / skip; regions; rewrite lemmas |
+| `--bv`, `--sext REGS`, `--range r:lo:hi` | loop-free branch checker; C `int` arguments; signed ranges |
+| `--target aarch64` | force the target (otherwise from the ELF) |
+| `--keep DIR`, `--mem`, `--timeout`, … | keep generated files; limits (`REL_MEM` 4G, …) |
+
+Other subcommands: `nocompiler equiv cert to-text|to-lean|explain FILE` (notation documented in
+`crates/nocompiler-rel/src/relcert.rs`) and `nocompiler equiv link FILE.s[:fn] DIR`. Output
+
+
+
+## Replacement: `replace prove` (`verify`)
+
+
+    nocompiler replace prove ORIG.elf:FUNC[,FUNC…] CANDIDATE[,CANDIDATE…] [--region-proof FUNC=THM]…
+                             [--certificate MODULE] [--name NAME] [--keep DIR] [--no-build]
+
+One command for every ISA: the ISA comes from the ORIG ELF header (RISC-V, AArch64, ARM/Thumb)
+and the command builds the strongest theorem it can. `CANDIDATE` is typed assembly
+(`CAND.s[:FN]`, RV64: the in-place L4 instance of [replacement.md §6](../specification/replacement.md#6-cli))
+or a linked ELF (the L2 replacement theorem below); several functions give the multi-region
+instance ([multi-region.md](../rel/multi-region.md)), one candidate per function in the same
+order. `--region-proof FUNC=Module.theorem` uses a hand-written region equivalence for FUNC in
+place of the checker (one function or several). On AArch64 and Thumb, `--certificate
+MODULE` names a built Lean module with the replacement certificate. The JSON report has
+- `level`: `L4` (the whole ELF, from reset/launch to exit), `L2` (the replaced functions in the
+  linked ELFs) or `region`;
+- `assumptions`: what the theorem still assumes, each `{name, kind, statement}` with `kind`
+  `input-contract` (H-safe, H-term, H-dyn, H-call, …; the caller's side) or `environment`
+  (launch environment, coupling, loading, handoff); `statement` is the Lean hypothesis for
+  generated instances;
+- `status`: `verified-l4`, `verified-l2`, `verified-replacement`, `generated` (`--no-build`),
+  or a failure status (`invalid-input`, `not-established`, …).
+
+`nocompiler-rel verify` is the same command; `nocompiler-rel l4` and `--a64-l4`, `--thumb-l4`,
+`--thumb-l4-certificate` remain as hidden aliases.
+
+`nocompiler verify` asks for a kernel-mode RV64 replacement proof and succeeds only with a
+theorem, `RelCheck.verified_replacement`. Assuming only the original's entry condition and
+signature, it gives:
+- the candidate's precondition holds (via `sigWeaker_sound`);
+- both runs finish and all finished runs agree (via `equiv_of_typed_left`);
+- the candidate runs under the original's permissions and meets the original's postcondition.
+
+The proof is about the decoded words of the selected symbols in the linked ELFs. The CLI hashes
+those bytes and re-checks them before reporting success; an ELF changed later must be compared by
+digest. Relinking, deployment and the loader are out of scope.
+
+Requirements: two typed RV64 leaf functions with total signatures, and a certificate that
+inference finds. The candidate may change input bindings and pure constraints if `sigWeaker`
+holds; capabilities, outputs and stack size must match. A larger replacement can fail the
+code-range check. `not-established` means either a real difference or a search limit.
+
