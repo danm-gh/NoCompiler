@@ -135,3 +135,4 @@ import NoCompiler.Armv7em.Rel.Infer
 import NoCompiler.Armv7em.Rel.TypedView
 import NoCompiler.Deployment.L2
 import NoCompiler.Deployment.ThumbStartup
+import NoCompiler.Deployment.ThumbFlash
