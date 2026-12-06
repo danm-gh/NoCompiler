@@ -27,7 +27,7 @@ private def rvSumExtend (left right : Rel.Side) (p : Rel.Path) : Rel.Path :=
   rvSumRead.extend rvSumDec left right [10,12] [10,12] p
 
 private def rvSumCheckIndependent : Bool :=
-  Rel.checkWithUsing rvSumDec rvSumExtend rvSumL (body rvSumL) rvSumR (body rvSumR)
+  Rel.Gen.checkWithUsing Rel.Lowered.isa rvSumDec rvSumExtend [] rvSumL (body rvSumL) rvSumR (body rvSumR)
     rvSumIndependentCert (Rel.entrySide leftBase) rvSumRightStart
 
 set_option maxHeartbeats 0 in

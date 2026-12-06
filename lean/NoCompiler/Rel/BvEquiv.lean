@@ -16,9 +16,10 @@ namespace NoCompiler.Rel.Bv
 open NoCompiler NoCompiler.Rel
 
 /-- The explorer's configuration for one side: no cut points, conditions decided syntactically. -/
-def cfgOf (c : Code) (D : Dom) : Cfg where
+def cfgOf (c : Code) (D : Dom) : Gen.Cfg Code Dom where
   c := c
   D := D
+  inDom := Lowered.isa.inDom
   cuts := []
   dec := Path.lookup
 
@@ -26,7 +27,7 @@ def cfgOf (c : Code) (D : Dom) : Cfg where
     condition. `none` unless every path returns (to the entry `ra`) with the entry memory. -/
 def exploreOut (c : Code) (D : Dom) (e : Word) (fuel : Nat) (outs : List Reg) :
     Option (List (List Tm × Path)) :=
-  match explore (cfgOf c D) fuel [] (entrySide e) [] with
+  match Gen.explore Lowered.isa (cfgOf c D) fuel [] (entrySide e) [] with
   | some l =>
     if l.all (fun o => o.1.pc == none && o.1.mem == .mvar 0) then
       some (l.map fun o => (outs.map o.1.get, o.2))
@@ -35,7 +36,7 @@ def exploreOut (c : Code) (D : Dom) (e : Word) (fuel : Nat) (outs : List Reg) :
 
 theorem exploreOut_spec {c : Code} {D : Dom} {e : Word} {fuel : Nat} {outs : List Reg}
     {S : List (List Tm × Path)} (h : exploreOut c D e fuel outs = some S) :
-    ∃ l, explore (cfgOf c D) fuel [] (entrySide e) [] = some l ∧
+    ∃ l, Gen.explore Lowered.isa (cfgOf c D) fuel [] (entrySide e) [] = some l ∧
       (∀ o ∈ l, o.1.pc = none ∧ o.1.mem = .mvar 0) ∧ S = l.map fun o => (outs.map o.1.get, o.2) := by
   unfold exploreOut at h
   split at h
@@ -68,21 +69,24 @@ theorem reached {c : Code} {D : Dom} {e : Word} {fuel : Nat} {outs : List Reg}
       (∀ r ∈ outs, ∀ t, (outs.zip o.1).lookup r = some t → sf.reg r = t.W (entryEnv s)) ∧
       sf.mem = s.mem := by
   obtain ⟨l, hl, hall, hS⟩ := exploreOut_spec h
-  obtain ⟨n, hn⟩ := hrun.toN
+  obtain ⟨n, hn⟩ := (run_gen (tr := s.trace) hrun).toN
   have hLoad : LdSound (cfgOf c D).ldf := by
     intro ρ _ op m a _
     exact nf_eval ρ (.ld op m a)
-  have r := explore_sound (cfgOf c D) lookup_sound hLoad
-    (show aligned ((entryEnv s).w 1) 4 from hal)
-    _ _ _ _ _ hl s n (entrySide_rep s e hpc hlive) (by simp [Path.Holds]) rfl hn
-  obtain ⟨o, ho, hP, u, m, hRep, hRest, _, _⟩ := r
+  have hrep : Gen.Rep (traceMach s.trace) Lowered.isa.ra (entryEnv s) (entrySide e) s :=
+    ⟨hpc, hlive, fun _ _ => rfl, fun _ hk => absurd hk (Nat.not_lt_zero _), rfl, trivial, rfl⟩
+  have r := Gen.explore_sound (traceSym s.trace) (cfgOf c D) rfl lookup_sound hLoad
+    (show aligned ((entryEnv s).w 1) 4 from hal) rfl
+    _ _ _ _ _ hl s n hrep (by simp [Path.Holds]) rfl hn
+  obtain ⟨o, ho, hP, u, m, hRep', hRest, _, _⟩ := r
+  have hRep := sideRep_of_rep hRep'
   obtain ⟨hret, hmem⟩ := hall o ho
   have hpcu : u.pc = s.reg Reg.ra := by
     have hp := hRep.1
     rw [hret] at hp
     exact hp
-  have hfin : Final D u := .inl (hpcu ▸ hout)
-  rw [hRest.final hfin] at *
+  have hfin : ¬ (traceMach s.trace).inD D u := fun h => hout (hpcu ▸ h.1)
+  rw [Core.Run.N.final hRest hfin] at *
   refine ⟨(outs.map o.1.get, o.2), hS ▸ List.mem_map_of_mem ho, hP, hpcu, hRep.2.1, hRep.2.2.1, ?_, ?_⟩
   · intro r _ t ht
     have : t = o.1.get r := lookup_zip_get ht

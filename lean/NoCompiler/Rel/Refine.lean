@@ -163,7 +163,7 @@ def mkNode (key : Option Word × Word) (pcLdefault : Word) (mv : Nat) (items : L
 /-- One block of a side from a node (`explore` stopping at the leaders). -/
 def stepBlock (c : Code) (D : Dom) (ls : List Word) (σ : Side) (P : Path) :
     Option (List (Side × Path)) :=
-  explore ⟨c, D, ls.map (·, 1), decInfer, resolveP decInfer⟩ 4096 [] σ P
+  Gen.explore Lowered.isa ⟨c, D, Lowered.isa.inDom, ls.map (·, 1), decInfer, resolveP decInfer⟩ 4096 [] σ P
 
 /-- The start state of a node, as the kernel will take it. -/
 def nodeStart (C : Cut) : Item :=
