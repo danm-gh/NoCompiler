@@ -79,8 +79,6 @@ def arith (S : STy) (i : Instr) : Option STy :=
   -- every other instruction: the rules of ArithExt.lean (by default a fresh word)
   | _ => f.arithExt S i
 
-def ldWidth : LdOp → Nat := LdOp.width
-
 /-- The range of a loaded value (sign or zero extension). -/
 def ldRange (x : Var) : LdOp → List Constr
   | .lbu => [.le (.lit 0) (.var x), .lt (.var x) (.lit 256)]
@@ -194,9 +192,6 @@ def loadE (S : STy) (op : LdOp) (rd : Reg) (a0 : IExpr) : Option STy := do
   match fieldTy with
   | some t => pure (S1.setReg rd (some t))
   | none => pure (addByte ((S1.setReg rd (some (.var x))).addFacts (ldRange x op)) op c a x)
-
-def load (S : STy) (op : LdOp) (rd rs : Reg) (off : BitVec 12) : Option STy :=
-  (S.reg rs).bind fun e => f.loadE S op rd (e.add (.lit off.toInt))
 
 /-- Fields of `b` that the store to `[a, a + w)` may change are dropped; an 8-byte store at
     a constant offset replaces the field there. -/
@@ -320,7 +315,6 @@ def framePop (S : STy) (F : Frame) (e : IExpr) (cs : List HCap) : STy :=
     slots := []
     caps := S.caps.filter fun c => !cs.any (·.id == c.id) }
 
-
 /-- The prologue or the epilogue, `addi sp, sp, imm` (Lemma 7): the type after it. -/
 def frameStep (k : Nat) (S : STy) (imm : BitVec 12) : Option STy :=
   match f.frame, S.reg 2 with
@@ -339,15 +333,10 @@ def frameStep (k : Nat) (S : STy) (imm : BitVec 12) : Option STy :=
 def rules (k : Nat) : CtlFlow.Rules :=
   ⟨f.branchFacts, f.loadE, f.storeE, f.arith, f.slotAt, f.frameStep k⟩
 
-/-- A load: into `x0` by the rules themselves; every other one through the lowering (a frame
-    slot, else `Fn.loadE`). -/
+/-- A load (into `x0` too): through the lowering (a frame slot, else `Fn.loadE`); never into
+    `sp`. -/
 def loadOk (k : Nat) (S : STy) (op : LdOp) (rd rs : Reg) (off : BitVec 12) : Bool :=
-  rd != 2 && if rd == 0 then (match op, f.slotAt S rs off with
-    | .ld, some j => f.edge (some k) (S.setReg rd (S.slots.lookup j)) (k + 1)
-    | _, _ => match f.load S op rd rs off with
-      | some S' => f.edge (some k) S' (k + 1)
-      | none => false)
-  else CtlFlow.Fn.flowOk f (f.rules k) k S (.load op rd rs off)
+  rd != 2 && CtlFlow.Fn.flowOk f (f.rules k) k S (.load op rd rs off)
 
 /-! ### Calls (the note's 呼出し rule, Lemma 8) -/
 

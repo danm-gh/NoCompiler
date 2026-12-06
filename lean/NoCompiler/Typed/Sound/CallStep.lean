@@ -16,21 +16,6 @@ theorem Fn.pcOf_succ (f : Fn) (k : Nat) : f.pcOf k + 4 = f.pcOf (k + 1) := by
   unfold Fn.pcOf; apply BitVec.eq_of_toNat_eq
   simp only [BitVec.toNat_add, BitVec.toNat_ofNat, show (4 : Word).toNat = 4 from rfl]; omega
 
-theorem Fn.pcOf_target (f : Fn) {n : Nat} (hn : n ≤ 64) {k k' : Nat} {off : BitVec n}
-    (h : Fn.target k off.toInt = some k') : f.pcOf k + off.signExtend 64 = f.pcOf k' := by
-  unfold Fn.target at h
-  split at h
-  · rename_i hc
-    simp only [Option.some.injEq] at h; subst h
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-    unfold Fn.pcOf; apply BitVec.eq_of_toNat_eq
-    have hs := hasInt_signExtend hn (fun _ => 0) off
-    unfold HasInt at hs; simp only [IExpr.eval_lit] at hs
-    simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
-    have := (off.signExtend 64).isLt
-    omega
-  · cases h
-
 theorem Fn.pcOf_aligned (hst : f.StructSpec) (k : Nat) : aligned (f.pcOf k) 4 := by
   unfold aligned Fn.pcOf
   have := hst.entryAligned

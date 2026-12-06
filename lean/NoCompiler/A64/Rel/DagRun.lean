@@ -434,37 +434,6 @@ def atomAgrees (T : Array Atom) (scalarRegs : List Nat) (windows : Rel.RegionPai
       | some (base, offset) => Rel.RegionPair.windowFits windows base offset op
     | some a => a.refs.all (atomAgrees T scalarRegs windows fuel)
 
-theorem atomAgrees_sound {T : Array Atom} {B : Array Nat} (hw : wfTab T B = true)
-    {scalarRegs : List Nat} {windows : Rel.RegionPair.ReadWindows} {s t : Arm64.State}
-    (registers : ∀ reg ∈ scalarRegs, eOf s reg = eOf t reg)
-    (memory : ∀ w ∈ windows, BytesAgree (mOf s) (mOf t) (eOf s w.1) (eOf t w.1) w.2) :
-    ∀ fuel i, atomAgrees T scalarRegs windows fuel i = true →
-      avals (eOf s) (mOf s) T i = avals (eOf t) (mOf t) T i := by
-  intro fuel
-  induction fuel with
-  | zero => intro i h; simp [atomAgrees] at h
-  | succ fuel ih =>
-    intro i h
-    unfold atomAgrees at h
-    split at h
-    · cases h
-    · rename_i reg found
-      rw [avals_spec _ _ hw found, avals_spec _ _ hw found]
-      exact registers reg (List.contains_iff_mem.mp h)
-    · rename_i op addr found
-      split at h
-      · cases h
-      · rename_i base offset relative
-        rw [avals_spec _ _ hw found, avals_spec _ _ hw found]
-        simp only [aeval, baseOf_eval (eOf s) (mOf s) hw (Prefix.refl T) relative,
-          baseOf_eval (eOf t) (mOf t) hw (Prefix.refl T) relative]
-        exact Rel.RegionPair.windowFits_sound memory h
-    · rename_i atom _ _ found
-      rw [avals_spec _ _ hw found, avals_spec _ _ hw found]
-      have refs := List.all_eq_true.mp h
-      rw [Atom.aeval_congr _ _ atom (fun j hj => ih j (refs j hj))]
-      cases atom <;> simp_all [aeval]
-
 /-- Reuse the AArch64 DAG checker for region-relative reads. Writes to
 each side's private stack may differ. Other writes are rejected. -/
 def dagCheckARegions (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom)
@@ -475,38 +444,5 @@ def dagCheckARegions (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom)
     | some (ds, σL, σR) =>
       ((outside ds.tab C.zone σL.stores).isEmpty && (outside ds.tab C.zone σR.stores).isEmpty) &&
         C.outs.all fun r => (σL.regs r.val).refs.all (atomAgrees ds.tab scalarRegs windows ds.tab.size)
-
-theorem dagCheckARegions_sound {cL cR : Code} {DL DR : Dom} {eL eR : Word} {C : DAGCert}
-    {scalarRegs : List Nat} {windows : Rel.RegionPair.ReadWindows}
-    (checked : dagCheckARegions cL DL eL cR DR eR C scalarRegs windows = true)
-    {s t l r : Arm64.State} (pcL : s.pc = eL) (pcR : t.pc = eR)
-    (entryL : Rel.RelEntry DL DR s) (entryR : Rel.RelEntry DL DR t)
-    (preL : RegionsOk C.regions s) (preR : RegionsOk C.regions t)
-    (registers : ∀ reg ∈ scalarRegs, eOf s reg = eOf t reg)
-    (memory : ∀ w ∈ windows, BytesAgree (mOf s) (mOf t) (eOf s w.1) (eOf t w.1) w.2)
-    (runL : Rel.Run cL DL s l) (runR : Rel.Run cR DR t r) :
-    (l.pc = regN s 30 ∧ l.status = .Running) ∧
-    (r.pc = regN t 30 ∧ r.status = .Running) ∧
-    (∀ reg ∈ C.outs, A64.reg l reg = A64.reg r reg) ∧
-    (∀ x, ¬ (Spec.stackRegion s C.zone).mem x → A64.mem l x = A64.mem s x) ∧
-    (∀ x, ¬ (Spec.stackRegion t C.zone).mem x → A64.mem r x = A64.mem t x) := by
-  obtain ⟨original, regionCheck⟩ := Bool.and_eq_true_iff.mp checked
-  obtain ⟨ds, σL, σR, runs, wf, outs, _, fL, fR⟩ :=
-    dagA_sound_effects original pcL pcR entryL entryR preL preR runL runR
-  simp only [runs, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true] at regionCheck
-  obtain ⟨⟨frameL, frameR⟩, values⟩ := regionCheck
-  refine ⟨⟨fL.1, fL.2.1⟩, ⟨fR.1, fR.2.1⟩, ?_, ?_, ?_⟩
-  · intro reg member
-    rw [← regN_reg, ← regN_reg, fL.2.2.1 reg.val reg.isLt, fR.2.2.1 reg.val reg.isLt,
-      ← outs reg (List.mem_append_left _ member)]
-    apply NoCompiler.Rel.Dag.Lin.eval_congr
-    intro atom listed
-    exact atomAgrees_sound wf registers memory _ _ (values reg member atom listed)
-  · intro x hx
-    rw [fL.2.2.2, memOf_outside s wf preL C.zone (mOf s) hx, frameL]
-    rfl
-  · intro x hx
-    rw [fR.2.2.2, memOf_outside t wf preR C.zone (mOf t) hx, frameR]
-    rfl
 
 end NoCompiler.A64.Rel.Dag

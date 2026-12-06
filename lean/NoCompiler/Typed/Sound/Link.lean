@@ -80,8 +80,6 @@ theorem setReg_ra_tmp (s : State) (v w : Word) :
 
 theorem setPc_self (s : State) : s.setPc s.pc = s := rfl
 
-theorem after_pc {s : State} {b : Bool} {t : Word} : (after s b t).pc = t := rfl
-
 theorem after_still (s : State) (b : Bool) : after s b s.pc = if b then s.setReg 1 (s.pc + 4) else s := by
   cases b
   · rfl
@@ -92,9 +90,6 @@ theorem after_still (s : State) (b : Bool) : after s b s.pc = if b then s.setReg
 theorem view_setReg_tmp_reg (s : State) (v : Word) (r : Reg) :
     ((RV64.Lower.view s).setReg none v).reg (some r) = s.reg r := by
   simp [MState.setReg]
-
-theorem view_setReg_tmp_pc (s : State) (v : Word) :
-    ((RV64.Lower.view s).setReg none v).pc = s.pc := rfl
 
 /-! ### The transfers -/
 

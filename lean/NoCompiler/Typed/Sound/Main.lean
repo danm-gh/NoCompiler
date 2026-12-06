@@ -400,25 +400,8 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
     · intro r hr; simpa using hkept r (List.mem_cons_of_mem _ hr)
     · exact Sig.Post_setPc _ hpost
   | load op rd rs off =>
-    simp only [Fn.instrAt, Fn.loadOk, Bool.and_eq_true, bne_iff_ne, ne_eq] at hk1
-    obtain ⟨hrd, hk1⟩ := hk1
-    split at hk1
-    · -- a load into `x0`: by the rules themselves
-      split at hk1
-      · -- a frame slot
-        rename_i j hj
-        obtain ⟨hok, s', hx, hI', hpc'⟩ := f.slotLoad_sound hst hI hrd hj
-        refine rn.exec' hd hI.live hi hok ?_
-        rw [hx, Runner.optR_some]
-        exact rn.later_next _ <| cont _ _ ι (k + 1) (by rw [hpc', hpc, f.pcOf_succ]) hI' (fun _ _ => rfl) hk1
-      · split at hk1
-        · rename_i S' hl
-          obtain ⟨hok, s', hx, ι', g1, hI', hpc'⟩ := f.load_sound hprot hI hl hrd
-          refine rn.exec' hd hI.live hi hok ?_
-          rw [hx, Runner.optR_some]
-          exact rn.later_next _ <| cont _ _ ι' (k + 1) (by rw [hpc', hpc, f.pcOf_succ]) hI' g1 hk1
-        · cases hk1
-    · exact CtlFlow.Fn.flow_step hst rn cont hd hI hi hpc hk1
+    simp only [Fn.instrAt, Fn.loadOk, Bool.and_eq_true] at hk1
+    exact CtlFlow.Fn.flow_step hst rn cont hd hI hi hpc hk1.2
   | store op rs1 rs2 off =>
     simp only [Fn.instrAt] at hk1
     exact CtlFlow.Fn.flow_step hst rn cont hd hI hi hpc hk1
