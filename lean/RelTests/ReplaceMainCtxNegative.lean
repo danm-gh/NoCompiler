@@ -12,10 +12,10 @@ open RelTests.ReplaceMain
 example : ctxOkT C (fun _ => true) [] cL cR = false := by decide +kernel
 
 /-- A declared return where `ra` is not the entry `ra` (the loop head, after the calls). -/
-example : mainOk C cL cR rs [] Left.fn_main [0x11130] = false := by decide +kernel
+example : mainOk C cL cR rs [] 16 0 Left.fn_main [0x11130] = false := by decide +kernel
 
 /-- A region missing: `main`'s call of `g` is not to a replaced region. -/
-example : mainOk C cL cR [(F.fnL, F.fnR, F.cert)] [] Left.fn_main rets = false := by decide +kernel
+example : mainOk C cL cR [(F.fnL, F.fnR, F.cert)] [] 16 0 Left.fn_main rets = false := by decide +kernel
 
 /-- A region certificate with an unobserved stack zone (the generator's default from `main`'s
     frame): its fit in the context requires `zone = 0`. -/
