@@ -198,6 +198,37 @@ theorem checkedCallReturn {c : Code} {P : Perm} {caller : Dom}
       (fun u hc hex => exec_iff_core_live.mp (body u hc hex))
       (fun u v hc hex hl hpc hret => reach_iff_core_live.mp (resume u v hc hex hl hpc hret))
 
+/-- A call of a verified function as one step of the caller (`VerifiedImg`'s call rule), through
+    the shared interface: the boundary is a `Core.CallContract.Holds` (target, liveness, return
+    link, ABI frame, delegated permission) and the callee's run is composed by
+    `Core.CallTarget.call`. The callee may also end the process (`Spec.onExit`), so the exit is
+    not required to be at the return link. -/
+theorem verifiedCall {α : Type} {c : Code} {Dg D : Dom} {entry : Word} {sp : Spec α} {P : Perm}
+    {Q : State → Prop} {s : State} (hg : VerifiedImg c Dg entry sp) (a : α)
+    (he : Entry Dg entry s) (hpre : sp.pre a s) (hD : Dg.sub D) (hP : (sp.perm a s).le P)
+    (k : ∀ s', sp.Done a s s' → (∀ x, ¬ (sp.perm a s).writable x → s'.mem x = s.mem x) →
+      Reach c P D Q s') : Reach c P D Q s := by
+  let contract : Core.CallContract rv64Target :=
+    { target := entry, returnAddr := some (s.reg Reg.ra), callee := Dg, arguments := [],
+      stackBytes := sp.stack, loans := sp.perm a s }
+  have hstack : (sp.perm a s).canWrite (s.reg Reg.sp - BitVec.ofNat 64 sp.stack) sp.stack :=
+    Shared.Perm.canWrite_of_covers (r := Spec.stackRegion s sp.stack)
+      (List.mem_append_right _ (List.mem_singleton_self _)) (Shared.Region.within_refl _)
+  have habi : Abi64Holds 16 4 Dg P sp.stack (s.reg Reg.sp) (s.reg Reg.ra) :=
+    { stackAligned := he.sp, linkAligned := he.retAligned, linkOutside := he.ret
+      stack := Shared.Perm.canWrite_mono hP hstack }
+  have holds : contract.Holds P s :=
+    { target := he.pc, live := he.live
+      link := fun _ h => Option.some.inj h
+      arguments := fun _ _ h => by cases h
+      abi := habi, loans := hP }
+  have body : ∀ u, u = s → Core.Exec (rv64Target.step c contract.loans) (rv64Target.inD Dg)
+      (fun s' => sp.Done a s s' ∧ ∀ x, ¬ (sp.perm a s).writable x → s'.mem x = s.mem x) u := by
+    intro u hu; subst hu; exact exec_iff_core_live.mp (hg.frame a u he hpre)
+  exact reach_iff_core_live.mpr <|
+    rv64Target.call (entry := fun u => u = s) (.done rfl) hD holds.loans body
+      (fun u _ hret => reach_iff_core_live.mp (k u hret.1 hret.2))
+
 /-- Lift an RV64 `Reach` proof from a slice image into a linked image matching fetch on `subDom`. -/
 theorem liftImage {subImg fullImg : Code} {P : Perm} {subDom fullDom : Dom}
     {Q : State → Prop} {s : State}

@@ -237,19 +237,37 @@ theorem Fn.tail_step (hst : f.StructSpec) {c : Code} {D : Dom}
     {S : STy} {s : State} {ι : Val} {rs : Reg} {off : BitVec 12}
     {F : TokFp} (hI : Inv f T ((f.sig.spec T).perm a s0) s0 (f.entryVal a.1 s0) S s ι F)
     (hUF : f.UnitFrame T a s0 F)
-    (hd : D.mem s.pc) (hi : c.instr s.pc = some (.jalr 0 rs off)) (hk : f.tailRegOk S rs off = true) :
+    {k : Nat} (hpc : s.pc = f.pcOf k)
+    (hd : D.mem s.pc) (hi : c.instr s.pc = some (.jalr 0 rs off)) (hk : f.tailRegOk k S rs off = true) :
     rn.R s := by
-  unfold Fn.tailRegOk at hk
-  cases hr : S.reg rs with
-  | none => rw [hr] at hk; cases hk
-  | some e =>
-  rw [hr] at hk
-  simp only [Bool.and_eq_true] at hk
-  obtain ⟨hnil, hk⟩ := hk
-  have hv : BitVec.ofInt 64 e.const = s.reg rs :=
-    ofInt_const_eq (STy.reg_hasInt hI.regs hr) hnil
-  rw [hv] at hk
-  generalize ht : (s.reg rs + off.signExtend 64) &&& ~~~1 = t at hk
+  have htgt : ∀ rs' off' t, Fn.constTgt S rs' off' = some t →
+      Link.TgtHas s0 t ((s.reg rs' + off'.signExtend 64) &&& ~~~1) := by
+    intro rs' off' t h
+    unfold Fn.constTgt at h
+    cases hr : S.reg rs' with
+    | none => rw [hr] at h; cases h
+    | some e =>
+      rw [hr] at h
+      simp only at h
+      by_cases hn : e.terms.isEmpty = true
+      · rw [if_pos hn] at h; cases h
+        simp [Link.TgtHas, Fn.regCallTarget, ofInt_const_eq (STy.reg_hasInt hI.regs hr) hn]
+      · rw [if_neg hn] at h; cases h
+  obtain ⟨q, t, hq, ht, hiok, hx⟩ := Link.flow_sound (s0 := s0) (s := s) (P := (f.sig.spec T).perm a s0)
+    htgt (by rw [hpc]; exact hk)
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at hq
+  obtain ⟨hl, hq⟩ := hq
+  have hk : f.tailAt S t = true := by
+    cases hj : q.jump with
+    | none => rw [hj] at hq; simp [Fn.jumpsAll] at hq
+    | some tg =>
+      rw [hj] at hq ht
+      cases tg with
+      | entryRa => simp [Fn.jumpsAll] at hq
+      | words ws =>
+        simp only [Fn.jumpsAll, List.all_eq_true] at hq
+        exact hq t ht
+  have hx : exec (.jalr 0 rs off) s = some (s.setPc t) := by rw [hx, hl]; rfl
   unfold Fn.tailAt at hk
   cases hg : f.callees.lookup t with
   | none => rw [hg] at hk; cases hk
@@ -273,9 +291,6 @@ theorem Fn.tail_step (hst : f.StructSpec) {c : Code} {D : Dom}
   have hok := Fn.calleeOk_spec (hst.callees _ hgm)
   have hra0 : s.reg 1 = s0.reg 1 := f.kept_reg_sound hI hι0r hra
   have hstk : S.depth + g.stack ≤ f.sig.stack := by omega
-  have hs0 : s.setReg 0 (s.pc + 4) = s := by simp [State.setReg]
-  have hx : exec (.jalr 0 rs off) s = some (s.setPc t) := by
-    simp only [exec, hs0, ht, jumpTo, hal, if_true]
   have hregs1 : ∀ r : Reg, r ≠ 1 → (s.setPc t).reg r = s.reg r := fun r _ => by simp
   have hmem1 : (s.setPc t).mem = s.mem := by simp
   obtain ⟨hpre', hle⟩ := f.callee_pre hst hI hok
@@ -283,7 +298,7 @@ theorem Fn.tail_step (hst : f.StructSpec) {c : Code} {D : Dom}
     hregs1 hmem1
   have hspn := hI.sp_toNat hst
   have hra1 : (s.setPc t).reg 1 = s0.reg 1 := by simp [hra0]
-  refine rn.call hd hI.live hi trivial trivial hx hmeets (IExpr.upd ι θ, F) ⟨by simp, by simp [hI.live], ?_, ?_, ?_⟩
+  refine rn.call hd hI.live hi trivial hiok hx hmeets (IExpr.upd ι θ, F) ⟨by simp, by simp [hI.live], ?_, ?_, ?_⟩
     hpre' hDg hle ?_
   · rw [hra1]; exact fun hm => he.ret (hDg _ hm)
   · rw [hra1]; exact he.retAligned
@@ -334,8 +349,8 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
     simp only [Fn.instrAt] at hk1
     by_cases hr1 : rd = 1
     · subst hr1
-      simp only [beq_self_eq_true, if_true] at hk1
-      exact f.call_step hst rn hI hd hpc hk hi hk1 hcall rfl hι0p hUF
+      simp only [beq_self_eq_true, if_true, Bool.and_eq_true] at hk1
+      exact f.call_step hst rn hI hd hpc hk hi hk1.1 hk1.2 hcall rfl hι0p hUF
         (fun s' hx => rn.done_later _ ⟨Or.inr hx, Or.inr ⟨hx, trivial⟩⟩)
         (fun F1 S1 s' ι1 hpc' hI1 hUF1 hag he' => contF F1 S1 s' ι1 (k + 1) hpc' hI1 hUF1 hag he')
     rw [if_neg (by simpa using hr1)] at hk1
@@ -353,23 +368,34 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
     rw [if_neg (by simpa using hr1)] at hk1
     simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hk1
     obtain ⟨rfl, hk1⟩ := hk1
-    by_cases htl : f.tailRegOk S rs1 off = true
-    · exact f.tail_step hst he rn hcall hι0r hι0p hI hUF hd hi htl
+    by_cases htl : f.tailRegOk k S rs1 off = true
+    · exact f.tail_step hst he rn hcall hι0r hι0p hI hUF hpc hd hi htl
     have hk2 := hk1.resolve_right htl
     clear hk1
-    obtain ⟨⟨rfl, rfl⟩, hk1⟩ := hk2
+    obtain ⟨⟨⟨rfl, rfl⟩, hk1⟩, hrf⟩ := hk2
     unfold Fn.ret at hk1
     obtain ⟨hkept, hpost⟩ := f.retOk_sound (Fα := a.2) hst hI hk1 hι0r hι0p rfl hUF
-    refine rn.exec' hd hI.live hi trivial ?_
-    have hs0 : s.setReg 0 (s.pc + 4) = s := by simp [State.setReg]
     have hra : s.reg 1 = s0.reg 1 := hkept 1 (by simp [keptRegs])
     have hal := he.retAligned
-    unfold aligned at hal
-    have ht : (s0.reg 1 + BitVec.signExtend 64 (0 : BitVec 12)) &&& ~~~1 = s0.reg 1 := by
-      have hz : s0.reg 1 + BitVec.signExtend 64 (0 : BitVec 12) = s0.reg 1 := by
-        apply BitVec.eq_of_toNat_eq; simp
-      rw [hz]; exact and_not_one_of_aligned _ hal
-    simp only [exec, hs0, hra, ht, jumpTo, if_pos he.retAligned, Runner.optR_some]
+    obtain ⟨q, t, hq, ht, hok, hx⟩ := Link.flow_sound (s0 := s0) (s := s)
+      (P := (f.sig.spec T).perm a s0) (tgt := Link.retTgt) (fun rs off t h => by
+        unfold Link.retTgt at h
+        split at h
+        · rename_i hc
+          obtain ⟨rfl, rfl⟩ := hc
+          cases h
+          have hz : s.reg 1 + BitVec.signExtend 64 (0 : BitVec 12) = s0.reg 1 := by
+            rw [hra]; apply BitVec.eq_of_toNat_eq; simp
+          have hv : (s.reg 1 + BitVec.signExtend 64 (0 : BitVec 12)) &&& ~~~1 = s0.reg 1 := by
+            rw [hz]; exact and_not_one_of_aligned _ (by unfold aligned at hal; exact hal)
+          exact ⟨hv, hv ▸ hal⟩
+        · cases h) (by rw [hpc]; exact hrf)
+    simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hq
+    obtain ⟨hl, hj⟩ := hq
+    rw [hj] at ht
+    obtain ⟨rfl, -⟩ := ht
+    have hx' : exec (.jalr 0 1 0) s = some (s.setPc (s0.reg 1)) := by rw [hx, hl]; rfl
+    refine rn.exec hd hI.live hi hok hx' ?_
     refine rn.later_next _ (rn.done_later _ ⟨.inl (by simpa using he.ret), .inl ⟨by simpa using hI.live, by simp, ?_, ?_⟩⟩)
     · intro r hr; simpa using hkept r (List.mem_cons_of_mem _ hr)
     · exact Sig.Post_setPc _ hpost

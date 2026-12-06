@@ -1,4 +1,5 @@
 import NoCompiler.Typed.SemPartial
+import NoCompiler.Rel.CallProof
 
 /-
 What a run of a checked function has to establish, abstracted over total and partial
@@ -9,7 +10,8 @@ instruction later, and `later` for a state after a callee returned (or a final o
 `Runner.total` is `Reach` (all three the same, Theorems A-C). `Runner.fuel n` is `ReachP` with
 `n + 1` steps of fuel: one step leaves `n`; a call (its instruction, then the callee's run)
 leaves at most `n`. The callee judgment is `VerifiedImg` for total runs and `VerifiedImgP` for
-partial ones.
+partial ones; a total run's call is composed by the shared `Core.CallTarget.call`
+(`Rel.verifiedCall`).
 
 No checker definitions here.
 -/
@@ -80,7 +82,7 @@ def Runner.total (c : Code) (P : Perm) (D : Dom) (Q : State → Prop) : Runner c
   exec := fun hd hx hi hok hs h => Reach.exec_step hd hx hi hok (by rw [hs, Reach.opt_some]; exact h)
   sys := fun hd hx hi hok hex h => Reach.sys_step hd hx hi hok hex h
   call := fun hd hx hi _ hok hs hg a he hpre hD hP k =>
-    Reach.exec_step hd hx hi hok (by rw [hs, Reach.opt_some]; exact VerifiedImg.call hg a he hpre hD hP k)
+    Reach.exec_step hd hx hi hok (by rw [hs, Reach.opt_some]; exact Rel.verifiedCall hg a he hpre hD hP k)
 
 /-- Total runs toward the next program point: `Reach` of the goal `Q` or of `G` (the program-point
     driver `Core.Reach.points` takes `G` to be "a point of smaller rank"). -/
@@ -95,7 +97,7 @@ def Runner.toward (c : Code) (P : Perm) (D : Dom) (Q G : State → Prop) : Runne
   exec := fun hd hx hi hok hs h => Reach.exec_step hd hx hi hok (by rw [hs, Reach.opt_some]; exact h)
   sys := fun hd hx hi hok hex h => Reach.sys_step hd hx hi hok hex h
   call := fun hd hx hi _ hok hs hg a he hpre hD hP k =>
-    Reach.exec_step hd hx hi hok (by rw [hs, Reach.opt_some]; exact VerifiedImg.call hg a he hpre hD hP k)
+    Reach.exec_step hd hx hi hok (by rw [hs, Reach.opt_some]; exact Rel.verifiedCall hg a he hpre hD hP k)
 
 namespace ReachP
 
