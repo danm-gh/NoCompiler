@@ -7,7 +7,9 @@
 //!    instance over the same original file). Each gives the region's checks, its scans, and its
 //!    H-cfi and H-entry, which are statements about the original only;
 //! 2. writes `L4Gen.<NAME>.{Elf, Main}`. The candidate file is the original patched once per
-//!    region. `Elf.l4` is `refineMM` over the regions' `typedSeg` certificates;
+//!    region. `Elf.l4` is `refineMM` over the regions' segment certificates: `typedSeg` from the
+//!    region's checks, or `Seg.ofEq` of a hand-written region equivalence (`…@Module.theorem`,
+//!    of type `∀ T, RegionEq codeL codeR (regionDL fnL []) fnL.entry (sigPre fnL T)`);
 //!    `Main.l4_contracts` is the theorem under the input contracts and the environment assumption
 //!    only;
 //! 3. with `--build`, builds them (through `nc-lean` when it is on `PATH`).
@@ -25,8 +27,9 @@ pub struct MultiSpec {
     /// The original static RV64 ELF.
     pub elf: String,
     /// The replaced regions with their candidates: `START:END:CAND.s[:FN]` (hex addresses, END
-    /// exclusive) or `FUNC:CAND.s[:FN]` (a function symbol of the ELF's `.symtab`). The candidate
-    /// is typed assembly with a `#:` signature header.
+    /// exclusive) or `FUNC:CAND.s[:FN]` (a function symbol of the ELF's `.symtab`), optionally
+    /// followed by `@Module.theorem`, a hand-written region equivalence used in place of the
+    /// region's checks. The candidate is typed assembly with a `#:` signature header.
     pub regions: Vec<String>,
     /// Module name: the modules are `L4Gen.<NAME>.*`, the regions `L4Gen.<NAME>R<k>.*`.
     pub name: String,
@@ -51,16 +54,36 @@ struct Region {
     lo: u64,
     hi: u64,
     cand: String,
+    /// A hand-written region equivalence (`…@Module.theorem`), used in place of the checks.
+    proof: Option<String>,
 }
 
 impl MultiSpec {
     fn region(&self, bytes: &[u8], spec: &str) -> Result<Region, String> {
+        let (spec, proof) = match spec.rsplit_once('@') {
+            Some((s, t)) => {
+                if !t.contains('.') || t.split('.').any(|c| c.is_empty()) {
+                    return Err(format!(
+                        "{t}: expected a fully qualified theorem name (Module.theorem)"
+                    ));
+                }
+                (s, Some(t.to_owned()))
+            }
+            None => (spec, None),
+        };
+        let mut r = self.region_range(bytes, spec)?;
+        r.proof = proof;
+        Ok(r)
+    }
+
+    fn region_range(&self, bytes: &[u8], spec: &str) -> Result<Region, String> {
         let parts: Vec<&str> = spec.splitn(3, ':').collect();
         match parts[..] {
             [a, b, cand] if parse_hex(a).is_ok() && parse_hex(b).is_ok() => Ok(Region {
                 lo: parse_hex(a)?,
                 hi: parse_hex(b)?,
                 cand: cand.to_owned(),
+                proof: None,
             }),
             _ => {
                 let (sym, cand) = spec
@@ -72,6 +95,7 @@ impl MultiSpec {
                     lo: v,
                     hi: v + n,
                     cand: cand.to_owned(),
+                    proof: None,
                 })
             }
         }
@@ -228,14 +252,23 @@ impl MultiSpec {
                 binds,
                 "theorem bindR{k} : bindB imgR {q}.R.codeR = true := by\n  rw [bindB_eq, fetchR]; decide +kernel"
             );
-            let _ = writeln!(
-                segdefs,
-                "/-- Region {k}'s segment certificate (`typedSeg` from its kernel-checked region checks). -/\n\
-                 noncomputable def seg{k} (E : SysEnv) (T : Typed.TokEnv) : Seg E imgL imgR Z :=\n  \
-                 typedSeg T {q}.RegionOk.region_ok {q}.R.tab_ok {q}.Elf.outs_ok\n    \
-                 {q}.Elf.zone_ok {q}.Elf.noFp_ok {q}.Elf.bindL bindR{k}\n    \
-                 {q}.Elf.dom_ok {q}.Elf.entry_ok\n"
-            );
+            let _ = match &r.proof {
+                None => writeln!(
+                    segdefs,
+                    "/-- Region {k}'s segment certificate (`typedSeg` from its kernel-checked region checks). -/\n\
+                     noncomputable def seg{k} (E : SysEnv) (T : Typed.TokEnv) : Seg E imgL imgR Z :=\n  \
+                     typedSeg T {q}.RegionOk.region_ok {q}.R.tab_ok {q}.Elf.outs_ok\n    \
+                     {q}.Elf.zone_ok {q}.Elf.noFp_ok {q}.Elf.bindL bindR{k}\n    \
+                     {q}.Elf.dom_ok {q}.Elf.entry_ok\n"
+                ),
+                Some(t) => writeln!(
+                    segdefs,
+                    "/-- Region {k}'s segment certificate from the hand-written region equivalence\n    \
+                     `{t}` (`Seg.ofEq`). -/\n\
+                     noncomputable def seg{k} (E : SysEnv) (T : Typed.TokEnv) : Seg E imgL imgR Z :=\n  \
+                     Seg.ofEq ({t} T) {q}.Elf.bindL bindR{k}\n"
+                ),
+            };
             let _ = writeln!(
                 patchoks,
                 "theorem patch_ok{k} : patchOkB elf{} {f} {q}.Elf.candBytes.length {} = true := by\n  \
@@ -318,7 +351,17 @@ impl MultiSpec {
             ("REGIONLIST", list),
             (
                 "IMPORTS",
-                join(&|k, _| format!("import {}.Hyps", pk(k)), "\n"),
+                join(
+                    &|k, r| {
+                        let mut s = format!("import {}.Hyps", pk(k));
+                        if let Some(t) = &r.proof {
+                            let m = t.rsplit_once('.').map_or(t.as_str(), |x| x.0);
+                            let _ = write!(s, "\nimport {m}");
+                        }
+                        s
+                    },
+                    "\n",
+                ),
             ),
             ("ELFS", elfs),
             ("SIZES", sizes),
@@ -340,6 +383,16 @@ impl MultiSpec {
                 ),
             ),
             ("SEGDEFS", segdefs),
+            ("SEGUNF", {
+                let mut u = Vec::new();
+                if rs.iter().any(|r| r.proof.is_none()) {
+                    u.push("typedSeg");
+                }
+                if rs.iter().any(|r| r.proof.is_some()) {
+                    u.push("Seg.ofEq");
+                }
+                u.join(", ")
+            }),
             (
                 "GS",
                 format!("[{}]", join(&|k, _| format!("seg{k} E T"), ", ")),
@@ -418,6 +471,7 @@ impl MultiSpec {
                 "module": pk(k),
                 "start": hex(r.lo),
                 "end": hex(r.hi),
+                "proof": r.proof.clone().unwrap_or_else(|| "checker".into()),
                 "candidate": r.cand,
                 "call_sites": sites[k - 1].0,
                 "prechecks": sites[k - 1].1,
@@ -501,15 +555,28 @@ mod tests {
         assert!(e.contains("overlap"), "{e}");
     }
 
-    /// Regenerates the committed example `L4Gen.Caller2` (runs the region proofs; build the
-    /// release CLI first). `cargo test --release -p nocompiler-rel -- --ignored caller2`
+    /// A hand-written region equivalence must be named by its fully qualified theorem.
+    #[test]
+    fn region_proof_needs_qualified_name() {
+        if !root().join("examples/l4gen/caller2.elf").exists() {
+            return;
+        }
+        let e = spec(&["inc3:examples/l4gen/inc3_fast.s@eq"], "Bad")
+            .generate()
+            .unwrap_err();
+        assert!(e.contains("fully qualified"), "{e}");
+    }
+
+    /// Regenerates the committed example `L4Gen.Caller2`: `inc3` by the hand-written region
+    /// equivalence `L4Gen.Caller2Hand.Inc3.eq`, `mul5` by the checks (runs the region proofs;
+    /// build the release CLI first). `cargo test --release -p nocompiler-rel -- --ignored caller2`
     #[test]
     #[ignore]
     fn caller2() {
         std::env::set_current_dir(root()).unwrap();
         let mut s = spec(
             &[
-                "inc3:examples/l4gen/inc3_fast.s",
+                "inc3:examples/l4gen/inc3_fast.s@L4Gen.Caller2Hand.Inc3.eq",
                 "mul5:examples/l4gen/mul5_fast.s",
             ],
             "Caller2",

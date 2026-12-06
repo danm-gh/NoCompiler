@@ -62,7 +62,7 @@ noncomputable def gs (E : SysEnv) (T : Typed.TokEnv) : List (Seg E imgL imgR Z) 
 abbrev D : Dom := @DDEF@
 
 theorem unionD_eq (E : SysEnv) (T : Typed.TokEnv) : unionD (gs E T) = D := by
-  simp only [unionD, gs, @SEGNAMES@, typedSeg, List.flatMap_cons, List.flatMap_nil,
+  simp only [unionD, gs, @SEGNAMES@, @SEGUNF@, List.flatMap_cons, List.flatMap_nil,
     List.append_nil, @REGEQS@]
   rfl
 
@@ -76,7 +76,7 @@ theorem disjoint (E : SysEnv) (T : Typed.TokEnv) : Disjoint E imgL imgR Z (gs E 
   all_goals first
     | exact .inl rfl
     | refine .inr fun pc h1 h2 => ?_
-      simp only [@SEGNAMES@, typedSeg, @REGMEMS@] at h1 h2
+      simp only [@SEGNAMES@, @SEGUNF@, @REGMEMS@] at h1 h2
       bv_omega
 
 /-! ## Equal fetches outside the regions -/

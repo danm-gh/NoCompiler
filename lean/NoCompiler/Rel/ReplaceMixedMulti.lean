@@ -235,6 +235,122 @@ theorem typedPreRd_of_noFp {fL fR : Typed.Fn} {T : Typed.TokEnv} (hfp : noFpR fR
 
 end
 
+/-! ## Region certificates from a region equivalence (checker or hand proof)
+
+`RegionEq cL cR D e P` is the region's equivalence on the fixed-width machine, the statement
+`regionSeg` proves from the checks: from an entry state satisfying `P Z`, the original's run in
+`D` exists, and each of its finished runs is matched by the candidate's from a state equal but for
+memory in `Z`. It mentions only the two codes, not the images, so a region can supply it from the
+checker (`regionEq_typed`, `regionEq_typedRd`) or from a hand-written Lean proof; `Seg.ofEq` makes
+the segment certificate in any pair of images that bind the two codes. `P` may depend on `Z` (a
+candidate that reads memory needs its readable bytes outside `Z`). -/
+
+/-- **The region equivalence** of codes `cL`, `cR` on domain `D` with entry `e` and entry
+    condition `P`, for every zone `Z`. -/
+def RegionEq (cL cR : Code) (D : Dom) (e : Word)
+    (P : (Word → Prop) → NoCompiler.State → Prop) : Prop :=
+  ∀ (Z : Word → Prop) (l r : NoCompiler.State), Entry D e l → P Z l → ReplaceCongrRV64.AgZ Z l r →
+    Core.Exec (stepOf cL) (inDom D) (fun _ => True) l ∧
+      ∀ l', Core.Run (stepOf cL) (inDom D) l l' →
+        ∃ r', Core.Run (stepOf cR) (inDom D) r r' ∧ ReplaceCongrRV64.AgZ Z l' r'
+
+/-- The typed signature precondition as an entry condition (independent of `Z`). -/
+def sigPre (fL : Typed.Fn) (T : Typed.TokEnv) (_ : Word → Prop) (s : NoCompiler.State) : Prop :=
+  ∃ a : Typed.Val × Typed.TokFp, fL.sig.Pre T a.1 a.2 s
+
+/-- The typed precondition with the candidate's readable bytes outside `Z`. -/
+def sigPreRd (fL fR : Typed.Fn) (T : Typed.TokEnv) (Z : Word → Prop) (s : NoCompiler.State) :
+    Prop :=
+  ∃ a : Typed.Val × Typed.TokFp, fL.sig.Pre T a.1 a.2 s ∧
+    ∀ y, ((fR.sig.spec T).perm a s).readable y → ¬ Z y
+
+/-- A typed region's checks give its region equivalence (memory-free candidate). -/
+theorem regionEq_typed {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} (T : Typed.TokEnv)
+    (hc : regionChecks cL cR fL fR X [] [] = true) (ht : TableOk X.table)
+    (ho : outsAll X = true) (hz : X.zone = 0) (hfp : noFpR fR = true)
+    (hne : ∀ u, inDom (regionDR fR []) u → cR.instr u.pc ≠ some .ecall)
+    (hdom : regionDR fR [] = regionDL fL []) (hent : fR.entry = fL.entry) :
+    RegionEq cL cR (regionDL fL []) fL.entry (sigPre fL T) := by
+  intro Z l r heL hpa ag
+  have heR : Entry (regionDR fR []) fR.entry l := hdom ▸ hent ▸ heL
+  have := regionSeg T hc ht ho hz hfp hne heL heR hpa ag
+  rw [hdom] at this
+  exact this
+
+/-- A typed region's checks give its region equivalence (candidate reading outside `Z`). -/
+theorem regionEq_typedRd {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} (T : Typed.TokEnv)
+    (hc : regionChecks cL cR fL fR X [] [] = true) (ht : TableOk X.table)
+    (ho : outsAll X = true) (hz : X.zone = 0)
+    (hne : ∀ u, inDom (regionDR fR []) u → cR.instr u.pc ≠ some .ecall)
+    (hdom : regionDR fR [] = regionDL fL []) (hent : fR.entry = fL.entry) :
+    RegionEq cL cR (regionDL fL []) fL.entry (sigPreRd fL fR T) := by
+  intro Z l r heL ⟨a, hpa, hrd⟩ ag
+  have heR : Entry (regionDR fR []) fR.entry l := hdom ▸ hent ▸ heL
+  have := regionSegRd T hc ht ho hz hne heL heR hpa hrd ag
+  rw [hdom] at this
+  exact this
+
+/-- No `ecall` in a bound candidate's region (from the binding). -/
+theorem noEcall_of_bind {img : Image} {cR : Code} (hb : bindB img cR = true) (D : Dom) :
+    ∀ u, inDom D u → cR.instr u.pc ≠ some .ecall := by
+  intro u _ hi
+  obtain ⟨_, _, _, h⟩ := bind_sound hb hi
+  exact h rfl
+
+section
+variable {E : SysEnv} {imgL imgR : Image} {Z : Word → Prop}
+
+/-- The entry condition of a region certificate on the mixed machine: `sp` 16-aligned, `ra`
+    4-aligned and outside the region, and `P Z` of the integer state. -/
+def eqPre (D : Dom) (P : (Word → Prop) → NoCompiler.State → Prop) (Z : Word → Prop)
+    (l : RV64Mixed.State) : Prop :=
+  aligned (l.integer.reg Reg.sp) 16 ∧ aligned (l.integer.reg Reg.ra) 4 ∧
+    ¬ D.mem (l.integer.reg Reg.ra) ∧ P Z l.integer
+
+/-- **The segment certificate of a region equivalence** in images binding the two codes. -/
+def Seg.ofEq {cL cR : Code} {D : Dom} {e : Word} {P : (Word → Prop) → NoCompiler.State → Prop}
+    (h : RegionEq cL cR D e P) (hbL : bindB imgL cL = true) (hbR : bindB imgR cR = true) :
+    Seg E imgL imgR Z where
+  D := D
+  e := e
+  Pre := eqPre D P Z
+  matchR l r hl hpc hpre ag l' run := by
+    obtain ⟨hsp, hral, hrout, hp⟩ := hpre
+    obtain ⟨agz, hfr⟩ := agm_iff.mp ag
+    obtain ⟨totL, seg⟩ := h Z l.integer r.integer ⟨hpc, hl, hrout, hral, hsp⟩ hp agz
+    obtain ⟨frun, hfl⟩ := run_lower hbL run totL
+    obtain ⟨r2, hr2, ag2⟩ := seg _ frun
+    exact ⟨{ r with integer := r2 }, run_lift hbR r hr2, agm_iff.mpr ⟨ag2, hfl.trans hfr⟩⟩
+
+/-- A region certificate's original run exists. -/
+theorem Seg.ofEq_total {cL cR : Code} {D : Dom} {e : Word}
+    {P : (Word → Prop) → NoCompiler.State → Prop}
+    (h : RegionEq cL cR D e P) (hbL : bindB imgL cL = true) (hbR : bindB imgR cR = true) :
+    (Seg.ofEq (E := E) (Z := Z) h hbL hbR).Total := by
+  unfold Seg.Total
+  intro l hl hpc hpre
+  obtain ⟨hsp, hral, hrout, hp⟩ := hpre
+  obtain ⟨totL, _⟩ := h Z l.integer l.integer ⟨hpc, hl, hrout, hral, hsp⟩ hp
+    (agm_iff.mp (agm_refl Z l)).1
+  obtain ⟨a', runF, _⟩ := totL.run
+  exact ⟨_, run_lift (E := E) hbL l runF⟩
+
+@[simp] theorem Seg.ofEq_D {cL cR : Code} {D : Dom} {e : Word}
+    {P : (Word → Prop) → NoCompiler.State → Prop}
+    (h : RegionEq cL cR D e P) (hbL : bindB imgL cL = true) (hbR : bindB imgR cR = true) :
+    (Seg.ofEq (E := E) (Z := Z) h hbL hbR).D = D := rfl
+
+@[simp] theorem Seg.ofEq_e {cL cR : Code} {D : Dom} {e : Word}
+    {P : (Word → Prop) → NoCompiler.State → Prop}
+    (h : RegionEq cL cR D e P) (hbL : bindB imgL cL = true) (hbR : bindB imgR cR = true) :
+    (Seg.ofEq (E := E) (Z := Z) h hbL hbR).e = e := rfl
+
+/-- `typedPre` is `eqPre` of the signature precondition. -/
+theorem eqPre_sigPre {fL : Typed.Fn} {T : Typed.TokEnv} {l : RV64Mixed.State} :
+    eqPre (regionDL fL []) (sigPre fL T) Z l ↔ typedPre fL T l := Iff.rfl
+
+end
+
 /-! ## The union of the regions -/
 
 /-- The union of the regions' domains. -/

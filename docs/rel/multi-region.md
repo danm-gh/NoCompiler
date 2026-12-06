@@ -17,10 +17,12 @@ A segment certificate `Seg` has four parts:
 - the region's domain `D`, the same on both sides;
 - its entry `e`;
 - an entry condition `Pre`;
-- the segment property, from a running state at `e` satisfying `Pre`:
-  - `total`: the original's run inside `D` exists;
-  - `matchR`: each finished run of the original inside `D` is matched by the candidate's run from
-    any state equal but for memory in `Z`, and the ends are again equal but for memory in `Z`.
+- the segment property `matchR`, from a running state at `e` satisfying `Pre`: each finished run
+  of the original inside `D` is matched by the candidate's run from any state equal but for memory
+  in `Z`, and the ends are again equal but for memory in `Z`.
+
+`refineMM` gets the original's runs from H-safe and H-term. `prefixMM` has no H-term and takes,
+per region, `Seg.Total`: the original's run inside `D` exists (`typedSeg_total`, `Seg.ofEq_total`).
 
 The hypotheses are A's single-region hypotheses, per region where they name a region:
 
@@ -142,10 +144,19 @@ candidate reads memory (its `Elf.l4` is `refineM`, which needs `noFpR`). The mul
 
 ## Generating a multi-region L4 instance
 
-The entry is `verify ORIG.elf:F1,F2 CANDIDATE` (the CLI that folds `nocompiler-rel l4` in, E). No
-separate subcommand exists. For several functions it calls `l4multi::MultiSpec::generate`
-(crates/nocompiler-rel/src/l4multi.rs, templates `l4multi/*.lean.in`). A region is
-`START:END:CAND.s[:FN]` or `FUNC:CAND.s[:FN]`. The generator:
+The entry is `verify`:
+
+```
+nocompiler-rel verify ORIG.elf:F1,F2 C1.s,C2.s [--region-proof F1=Module.theorem]
+    [--name NAME] [--lean DIR] [--keep DIR] [--build] [--overwrite]
+```
+
+The candidates are given in the order of the functions. No separate subcommand exists. With more
+than one function, `verify` calls `l4multi::MultiSpec::generate` (crates/nocompiler-rel/src/l4multi.rs,
+templates `l4multi/*.lean.in`) and prints its report: the theorem `L4Gen.<NAME>.Main.l4_contracts`,
+and per region its module, range, call sites, prechecks and proof (`checker` or the theorem). The
+library form of a region is `START:END:CAND.s[:FN]` or `FUNC:CAND.s[:FN]`, optionally followed by
+`@Module.theorem`. The generator:
 
 1. Sorts the regions and rejects overlapping ones and regions outside the executable segment.
 2. Runs `nocompiler-rel l4` once per region (docs/rel/replacement.md §18). Region `k` becomes
@@ -160,8 +171,8 @@ separate subcommand exists. For several functions it calls `l4multi::MultiSpec::
      region's start is decided on concrete bytes, unless it lies in another region;
    - the regions are disjoint;
    - the processes start equal but for memory in the union `Z` (`byte_patch` once per patch).
-   `Elf.l4` is `refineMM` over `[seg1, …, segn]`, with `seg<k> = typedSeg` from region `k`'s
-   region checks.
+   `Elf.l4` is `refineMM` over `[seg1, …, segn]`. `seg<k>` is `typedSeg` from region `k`'s checks,
+   or `Seg.ofEq` of the region's hand-written equivalence (below).
 4. Writes `L4Gen.<NAME>.Main`. `l4_contracts` takes, per region, the input contracts H-dyn, H-call
    and H-callsp. Once for the file, it takes H-safe, H-term, H-sp and H-miss-rest over the union
    of the regions, H-sysmiss, and `EnvLocal`.
@@ -173,8 +184,51 @@ report lists each region's prechecks. A failing CFI precheck still fails the bui
 is imported.
 
 **Example.** `examples/l4gen/caller2.elf`: `_start` calls `inc3` and `mul5`, and both are
-replaced (`inc3_fast.s`, `mul5_fast.s`; adjacent regions). `L4Gen.Caller2.Main.l4_contracts`
-builds with the standard axioms only. The ignored test `l4multi::tests::caller2` regenerates it.
+replaced (`inc3_fast.s`, `mul5_fast.s`; adjacent regions). `inc3` uses the hand-written
+equivalence `L4Gen.Caller2Hand.Inc3.eq`, `mul5` the checks:
+
+```
+nocompiler-rel verify examples/l4gen/caller2.elf:inc3,mul5 \
+    examples/l4gen/inc3_fast.s,examples/l4gen/mul5_fast.s \
+    --name Caller2 --region-proof inc3=L4Gen.Caller2Hand.Inc3.eq --overwrite
+```
+
+`L4Gen.Caller2.Main.l4_contracts` builds with the standard axioms only. The ignored test
+`l4multi::tests::caller2` regenerates it. Without `--region-proof`, both regions use the checks.
+
+## Hand-proved regions (`RegionEq`, `Rel/RegionHand`)
+
+The simulation needs from a region only its segment certificate `Seg`: domain, entry, entry
+condition and `matchR`. The original's run in the region need not exist in the certificate: the
+total refinement gets it from H-safe and H-term. Only the prefix refinement needs it (`Seg.Total`).
+A region can therefore come from any proof of its equivalence.
+
+`RegionEq cL cR D e P` is that equivalence on the fixed-width machine, the statement `regionSeg`
+proves from the checks. From an entry state satisfying `P Z`:
+- the original's run in `D` exists;
+- each of its finished runs is matched by the candidate's run from a state equal but for memory
+  in `Z`.
+It mentions only the two codes, not the images or the ELF files. `Seg.ofEq` makes the segment
+certificate in any images that bind the two codes (`bindB`). Its entry condition is `eqPre D P Z`.
+For `P = sigPre fnL T`, this is `typedPre`, the conclusion of the region's H-entry. The sources of
+`RegionEq`:
+- the checks: `regionEq_typed` (memory-free candidate), `regionEq_typedRd` (`P = sigPreRd`, the
+  candidate's readable bytes outside `Z`);
+- a hand-written Lean proof. For straight-line regions, `RegionHand.regionEq_straight` reduces it
+  to computing both runs symbolically to the same end state (`straight`, rewritten one step at a
+  time by `straight_bind`). `L4Gen.Caller2Hand.Inc3.eq` proves `inc3`
+  (`addi a0,a0,1; addi a0,a0,2; ret` against `addi a0,a0,3; nop; ret`) this way, without the
+  checkers.
+
+The generator takes the hand theorem as `--region-proof FUNC=Module.theorem`. Its type is
+`∀ T, RegionEq codeL codeR (regionDL fnL []) fnL.entry (sigPre fnL T)`, over the region instance's
+`L4Gen.<NAME>R<k>.R`. The proof is written against the modules of a first generation.
+
+**Limit.** The region instance `L4Gen.<NAME>R<k>` still runs the region's checks: its `Elf`
+imports `RegionOk`. A region whose checks fail therefore needs the single-region generator to emit
+`Region`, `Elf`, `Cfi` and `Hyps` without `RegionOk` when a region proof is given (A,
+`--region-proof` of `nocompiler-rel l4`). The multi-region side uses only `R.codeL`, `R.codeR`,
+`R.fnL`, the `Elf` fetch and bind lemmas, `Cfi` and `Hyps` of a hand region.
 
 **person: not yet.** Requant (B2) passes every check of the single-region instance. The second
 region must be a leaf function that passes the strict CFI scan (below). For one of them,

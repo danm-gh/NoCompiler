@@ -1,4 +1,5 @@
 import L4Gen.Caller2R1.Hyps
+import L4Gen.Caller2Hand.Inc3
 import L4Gen.Caller2R2.Hyps
 import NoCompiler.Rel.ReplaceMixedMultiElf
 
@@ -81,11 +82,10 @@ abbrev Z (x : Word) : Prop :=
   inRegion 0x10009c 0x1000a8 x.toNat = true ∨
     inRegion 0x1000a8 0x1000b4 x.toNat = true
 
-/-- Region 1's segment certificate (`typedSeg` from its kernel-checked region checks). -/
+/-- Region 1's segment certificate from the hand-written region equivalence
+    `L4Gen.Caller2Hand.Inc3.eq` (`Seg.ofEq`). -/
 noncomputable def seg1 (E : SysEnv) (T : Typed.TokEnv) : Seg E imgL imgR Z :=
-  typedSeg T L4Gen.Caller2R1.RegionOk.region_ok L4Gen.Caller2R1.R.tab_ok L4Gen.Caller2R1.Elf.outs_ok
-    L4Gen.Caller2R1.Elf.zone_ok L4Gen.Caller2R1.Elf.noFp_ok L4Gen.Caller2R1.Elf.bindL bindR1
-    L4Gen.Caller2R1.Elf.dom_ok L4Gen.Caller2R1.Elf.entry_ok
+  Seg.ofEq (L4Gen.Caller2Hand.Inc3.eq T) L4Gen.Caller2R1.Elf.bindL bindR1
 
 /-- Region 2's segment certificate (`typedSeg` from its kernel-checked region checks). -/
 noncomputable def seg2 (E : SysEnv) (T : Typed.TokEnv) : Seg E imgL imgR Z :=
@@ -100,7 +100,7 @@ noncomputable def gs (E : SysEnv) (T : Typed.TokEnv) : List (Seg E imgL imgR Z) 
 abbrev D : Dom := [(0x10009c, 12), (0x1000a8, 12)]
 
 theorem unionD_eq (E : SysEnv) (T : Typed.TokEnv) : unionD (gs E T) = D := by
-  simp only [unionD, gs, seg1, seg2, typedSeg, List.flatMap_cons, List.flatMap_nil,
+  simp only [unionD, gs, seg1, seg2, typedSeg, Seg.ofEq, List.flatMap_cons, List.flatMap_nil,
     List.append_nil, L4Gen.Caller2R1.Elf.region_eq, L4Gen.Caller2R2.Elf.region_eq]
   rfl
 
@@ -115,7 +115,7 @@ theorem disjoint (E : SysEnv) (T : Typed.TokEnv) : Disjoint E imgL imgR Z (gs E 
   all_goals first
     | exact .inl rfl
     | refine .inr fun pc h1 h2 => ?_
-      simp only [seg1, seg2, typedSeg, L4Gen.Caller2R1.Elf.region_mem, L4Gen.Caller2R2.Elf.region_mem] at h1 h2
+      simp only [seg1, seg2, typedSeg, Seg.ofEq, L4Gen.Caller2R1.Elf.region_mem, L4Gen.Caller2R2.Elf.region_mem] at h1 h2
       bv_omega
 
 /-! ## Equal fetches outside the regions -/

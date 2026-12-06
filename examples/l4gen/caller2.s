@@ -1,4 +1,4 @@
-# Multi-region L4 example (nocompiler-rel l4-multi, docs/rel/multi-region.md): `_start` calls
+# Multi-region L4 example (`verify caller2.elf:inc3,mul5 …`, docs/rel/multi-region.md): `_start` calls
 # `inc3` and `mul5` and exits with the result; both functions are replaced in one file.
 	.text
 	.globl	_start
