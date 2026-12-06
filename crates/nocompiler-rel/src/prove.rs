@@ -3000,6 +3000,10 @@ pub struct VerifyArgs {
     /// (both ET_EXEC, the functions at the same address).
     #[arg(long)]
     in_place: bool,
+    /// Check an AArch64 L4 certificate from a built Lean module against two raw ELF paths.
+    /// The module must export MODULE.certificate.
+    #[arg(long, value_name = "MODULE", conflicts_with = "in_place")]
+    a64_l4: Option<String>,
 }
 
 #[derive(clap::Parser)]
@@ -3025,10 +3029,24 @@ pub fn verify_main(args: &[String]) -> std::process::ExitCode {
 
 impl VerifyArgs {
     pub fn run(&self) -> std::process::ExitCode {
-        if crate::deploy::is_elf_pair(&self.left, &self.right) {
-            // level 2: two linked ELF files (crate::deploy)
-            let (mut res, code) =
-                crate::deploy::verify(&self.left, &self.right, self.keep.as_deref(), self.in_place);
+        let deployed = if let Some(module) = self.a64_l4.as_deref() {
+            Some(crate::deploy::verify_a64_l4(
+                &self.left,
+                &self.right,
+                module,
+                self.keep.as_deref(),
+            ))
+        } else if crate::deploy::is_elf_pair(&self.left, &self.right) {
+            Some(crate::deploy::verify(
+                &self.left,
+                &self.right,
+                self.keep.as_deref(),
+                self.in_place,
+            ))
+        } else {
+            None
+        };
+        if let Some((mut res, code)) = deployed {
             res.insert("schema_version".into(), json!(1));
             eprintln!("{}", res["status"].as_str().unwrap_or_default());
             println!("{}", Value::Object(res));
