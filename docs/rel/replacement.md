@@ -143,7 +143,7 @@ Tests:
     candidate, and a clobbered register read later. Each is proved to violate `TotalRefine`;
     by `no_sim`, no `RelSim` relates its entries.
 
-## 5. State relations for the context checker (next milestone, not Core)
+## 5. State relations for the context checker (Rel/ReplaceCongr.lean, Rel/ReplaceCtx.lean)
 
 The first context checker (CtxOk, from the archived walker) uses agreement on locations plus
 per-side invariants:
@@ -168,6 +168,16 @@ Instruction congruence:
 - RV64 and AArch64 get no large separate congruence proofs before the shared `MOp` form. Any
   interim adapter is minimal.
 - Coordinated with D (coord.md).
+
+Implemented (shared `MOp` form, every ISA with an `IsaLowering`):
+- `Rel/ReplaceCongr.lean`: `MAgree V F Z` (registers, flags, pc, ISA-local state, memory outside
+  `Z`); `postList` computes the agreeing set after an instruction (Bool); `run_congr`: same
+  access trace and related outcomes, given the run loads no byte of `Z` (`MissesRd`, a run-time
+  premise discharged from a static bound).
+- `Rel/ReplaceCtx.lean`: `Ctx.Cert` (covered pcs, agreeing set per pc, region entries, domains);
+  `Ctx.ctxOk` (Bool: same instruction on both sides, `postList`, static successors `succList`
+  valid and `agr q ⊆ a`); `Ctx.relSim`: a `RelSim` for `Ctx.Inv`, hypotheses `hmiss`, `hG`
+  (left invariant) and `hreg` (region segments, from `RegionRefines` later).
 
 Caller-saved registers:
 - They need not be ABI-preserved. The context checker proves the caller does not read them
