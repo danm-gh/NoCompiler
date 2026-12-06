@@ -85,6 +85,7 @@ def certificate : LinuxA64.ReplacementCertificate (bytes false) (bytes true) whe
   lo := 0x210130
   hi := 0x210134
   sig := (main true).sig
+  total := by decide
   programL := program false
   programR := program true
   checkedL := prog false
@@ -133,8 +134,7 @@ theorem candidateHw (T : Typed.TokEnv) (input : Linux.Input) (choice : LinuxA64.
     ¬ ∃ f : Nat → Arm64.State, f 0 = s ∧ ∀ n, A64.InD D (f n) ∧ A64.HwStep svc (f n) (f (n + 1)) := by
   let s := LinuxA64.initial (image true) input choice
   have limits := noFootprint (σ := (main true).sig) rfl rfl T mainArgs s (code true)
-  exact LinuxA64.checkedHardware legal (entryAddress true) zeroOutside (binding true)
-    (mainMeets true T) handler (mainPre true T s) limits.1 limits.2
+  exact certificate.hardware T input choice legal handler (mainPre true T s) limits.1 limits.2
 
 #print axioms l4
 #print axioms candidateHw

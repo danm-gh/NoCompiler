@@ -1,4 +1,5 @@
 import NoCompiler.Deployment.LinuxTypedA64
+import NoCompiler.A64.Sound.Prog
 import NoCompiler.Rel.ReplaceCtxA64
 
 namespace NoCompiler.Deployment.LinuxA64
@@ -18,6 +19,7 @@ structure ReplacementCertificate (left right : ByteArray) where
   lo : Nat
   hi : Nat
   sig : Typed.Sig
+  total : sig.isPartial = false
   programL : List A64.Fn
   programR : List A64.Fn
   checkedL : A64.Prog.check codeL [] programL = true
@@ -64,5 +66,34 @@ theorem ReplacementCertificate.sound {left right : ByteArray}
   intro T inL inR l r policy coupled aux legalL legalR
   exact composeInPlace legalL legalR coupled aux cert.same cert.entryAddress cert.zeroOutsideL cert.zeroOutsideR
     cert.bindingL cert.bindingR (cert.replace T)
+
+/-- The candidate hardware statement keeps its SVC and application contracts explicit. -/
+def ReplacementCertificate.HardwareResult {left right : ByteArray}
+    (cert : ReplacementCertificate left right) : Prop :=
+  ∀ (T : Typed.TokEnv) (input : Linux.Input) (choice : Choice) {policy : Linux.Policy}
+    (_legal : (target policy cert.imageR).legal input choice)
+    {svc : Arm64.State → Arm64.State} (_handler : A64.Adequacy.HandlerOk svc),
+    let s := initial cert.imageR input choice
+    let spec := A64.Sig.spec cert.sig T
+    spec.pre cert.args s →
+    A64.Mapped (spec.perm cert.args s) s.mem →
+    A64.Protected cert.codeR (spec.perm cert.args s) →
+    (∀ t, A64.HwRun svc cert.domR s t → A64.InD cert.domR t →
+      (∃ t', A64.HwStep svc t t') ∧
+      ∀ t', A64.HwStep svc t t' → A64.Step cert.codeR (spec.perm cert.args s) t t') ∧
+    (∀ t, A64.HwRun svc cert.domR s t → ¬ A64.InD cert.domR t → spec.Done cert.args s t) ∧
+    ¬ ∃ seq : Nat → Arm64.State, seq 0 = s ∧
+      ∀ n, A64.InD cert.domR (seq n) ∧ A64.HwStep svc (seq n) (seq (n + 1))
+
+theorem ReplacementCertificate.hardware {left right : ByteArray}
+    (cert : ReplacementCertificate left right) : cert.HardwareResult := by
+  intro T input choice policy legal svc handler
+  dsimp only
+  intro pre mapped protect
+  have typed := (A64.Prog.check_sound cert.codeR T [] cert.programR cert.checkedR
+    (A64.Lib.ok_nil cert.codeR T) _ cert.registeredR).total cert.total
+  have address := (Elf.sameOutside_sound cert.same).1.symm.trans cert.entryAddress
+  exact checkedHardware legal address cert.zeroOutsideR cert.bindingR typed.meets
+    handler pre mapped protect
 
 end NoCompiler.Deployment.LinuxA64

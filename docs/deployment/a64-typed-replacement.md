@@ -47,5 +47,6 @@ The command checks that the certificate's indices are the exact ELF bytes
 provided on the command line. It writes the Lean theorem and its input snapshots
 to the reported artifact directory. A successful result has status
 `verified-l4` and lists the coupled launch, auxiliary-vector equality and
-legal handoff premises. The separate `candidateHw` theorem requires the SVC
-handler contract for modeled hardware execution.
+legal handoff premises. Its `hardware` entry names the candidate execution
+theorem and lists the SVC contract, mapped application permissions and
+protection of the loaded code as premises.

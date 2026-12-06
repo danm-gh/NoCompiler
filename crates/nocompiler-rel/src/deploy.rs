@@ -899,12 +899,15 @@ namespace RelCheck
 def certificate : NoCompiler.Deployment.LinuxA64.ReplacementCertificate
     (elf_file "left.elf") (elf_file "right.elf") := {module}.certificate
 theorem deployed_l4 : certificate.Result := certificate.sound
+theorem deployed_candidate_hw : certificate.HardwareResult := certificate.hardware
 run_cmd do
   let allowed := [`propext, `Classical.choice, `Quot.sound]
-  for axiomName in ← Lean.collectAxioms `RelCheck.deployed_l4 do
-    unless allowed.contains axiomName do
-      throwError "nonstandard axiom in deployment proof: {{axiomName}}"
+  for theoremName in [`RelCheck.deployed_l4, `RelCheck.deployed_candidate_hw] do
+    for axiomName in ← Lean.collectAxioms theoremName do
+      unless allowed.contains axiomName do
+        throwError "nonstandard axiom in deployment proof: {{axiomName}}"
 #print axioms deployed_l4
+#print axioms deployed_candidate_hw
 end RelCheck
 "#
     );
@@ -936,10 +939,24 @@ end RelCheck
         return fail(result, status, run.diagnostic().into(), code);
     }
     let Some(used) = axioms(&run.out, "deployed_l4") else {
-        return fail(result, "not-established", "missing axiom report".into(), 1);
+        return fail(
+            result,
+            "not-established",
+            "missing L4 axiom report".into(),
+            1,
+        );
+    };
+    let Some(hardware_used) = axioms(&run.out, "deployed_candidate_hw") else {
+        return fail(
+            result,
+            "not-established",
+            "missing hardware axiom report".into(),
+            1,
+        );
     };
     if used
         .iter()
+        .chain(&hardware_used)
         .any(|a| !["propext", "Classical.choice", "Quot.sound"].contains(&a.as_str()))
     {
         return fail(result, "not-established", "nonstandard axioms".into(), 1);
@@ -963,6 +980,20 @@ end RelCheck
         json!({
             "left": {"path": left, "sha256": format!("{:x}", Sha256::digest(&left_bytes))},
             "right": {"path": right, "sha256": format!("{:x}", Sha256::digest(&right_bytes))},
+        }),
+    );
+    result.insert(
+        "hardware".into(),
+        json!({
+            "theorem": "RelCheck.deployed_candidate_hw",
+            "axioms": hardware_used,
+            "hypotheses": [
+                {"name": "legal", "category": "environment"},
+                {"name": "handler", "category": "environment"},
+                {"name": "pre", "category": "input-contract"},
+                {"name": "mapped", "category": "input-contract"},
+                {"name": "protectCode", "category": "input-contract"}
+            ]
         }),
     );
     let hypotheses: Vec<_> = ["coupled", "aux", "legalL", "legalR"]
