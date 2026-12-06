@@ -1,0 +1,27 @@
+/-- **L4, in place**: for coupled Linux handoffs of the original and the candidate file with the
+    same auxiliary vector, the same floating-point registers and system calls answered by a fixed
+    environment `E`, both code images are loaded and every run of the original is matched by the
+    candidate's, the results equal but for memory in the replaced bytes. Hypotheses on the
+    original's run (docs/rel/replacement.md §10, §14): H-safe, H-term, H-cfi, H-entry, H-miss and
+    H-sys; `Main.l4_contracts` discharges the checkable ones. -/
+theorem l4 (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}
+    (h : Linux.Coupled inL inR chL chR) (aux : chL.auxiliary = chR.auxiliary)
+    (fp : NoCompiler.Reg → Word) (T : Typed.TokEnv)
+    (hsafe : FaultFreeS (stepM E imgL) (inP fullDom) (initM elfL inL chL fp))
+    (hterm : TermS (stepM E imgL) (inP fullDom) (initM elfL inL chL fp))
+    (hcfi : CfiHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry)
+    (hentry : EntryHypM E imgL fullDom (initM elfL inL chL fp) fnL T)@RDPARAM@
+    (hmiss : MissHypM E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) Z)
+    (hsys : SysHypM E imgL imgR fullDom (initM elfL inL chL fp) Z) :
+    Loaded imgL (initM elfL inL chL fp) ∧ Loaded imgR (initM elfR inR chR fp) ∧
+    Core.TotalRefine (stepM E imgL) (stepM E imgR) (inP fullDom) (inP fullDom)
+      (InvM E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry Z)
+      (initM elfL inL chL fp) (initM elfR inR chR fp) :=
+  ⟨loaded_of (img := imgL) fun i hi => byteL i (imgL_size ▸ hi),
+    loaded_of (img := imgR) fun i hi => byteR i (imgR_size ▸ hi),
+    refineMR T @P@.RegionOk.region_ok tab_ok outs_ok zone_ok bindL bindR dom_ok
+      entry_ok hfetch (fun _ _ => fullDom_mem _) (agm_initial h aux entry_eq same_bytes fp)
+      hsafe hterm hcfi hentry @RDARG@ hmiss hsys⟩
+
+#print axioms l4
+

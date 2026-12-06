@@ -3674,6 +3674,7 @@ impl VerifyArgs {
             build: !self.no_build,
             force: false,
             overwrite: self.overwrite,
+            region_proof: None,
         };
         match args.generate() {
             Ok(Value::Object(m)) => {
