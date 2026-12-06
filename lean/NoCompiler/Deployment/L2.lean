@@ -1,5 +1,6 @@
 import Lean
 import NoCompiler.Deployment.BindLinux
+import NoCompiler.Deployment.InPlace
 
 /-!
 # Level-2 (deployed ELF) statements for `nocompiler verify`

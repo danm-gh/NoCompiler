@@ -8,6 +8,12 @@
 //! theorem `RelCheck.deployed_equiv`, whose only hypotheses are the loader assumptions
 //! `Holds img 0 m` (category `l2-relocation`), and, for `ET_EXEC`, `RelCheck.linux_loaded{L,R}`:
 //! the same binding under the Linux loader model with no hypothesis.
+//!
+//! With `--in-place` (both files `ET_EXEC`, the two functions at the same address), the module also
+//! proves `RelCheck.in_place`: the two files deliver the same bytes and page permissions at every
+//! address outside the region `[start, max end)`, and the same entry and program headers
+//! (`Deployment.Elf.sameOutside`, checked by the kernel). A change elsewhere in the file (data,
+//! other code, the entry, a segment) is rejected.
 
 use crate::prove::{self, Side};
 use nocompiler_typed::lean_runtime::{self, Limits, Mode};
@@ -182,7 +188,7 @@ fn partial_statement(module: &str) -> Option<String> {
 }
 
 /// The level-2 section, inserted before the module's last `end RelCheck`.
-fn section(l: &Image, r: &Image, equiv: &str, linux: bool) -> String {
+fn section(l: &Image, r: &Image, equiv: &str, linux: bool, region: Option<(u64, u64)>) -> String {
     let a64 = l.machine == EM_AARCH64;
     let d = "NoCompiler.Deployment";
     let mut s = String::from("\n-- Level 2: the code images are what the ELF files deliver.\n");
@@ -250,6 +256,18 @@ fn section(l: &Image, r: &Image, equiv: &str, linux: bool) -> String {
             }
         }
     }
+    if let (true, Some((lo, hi))) = (linux, region) {
+        s += &format!(
+            "\n/-- In place: outside [{lo:#x}, {hi:#x}) the two files deliver the same bytes and page\n    \
+             permissions, and they have the same entry and program header table. -/\n\
+             theorem in_place : elfL.entry = elfR.entry ∧ elfL.phdr = elfR.phdr ∧ elfL.phnum = elfR.phnum ∧\n    \
+             ∀ x : BitVec 64, {d}.inRegion {lo:#x} {hi:#x} x.toNat = false →\n      \
+             elfL.byte x = elfR.byte x ∧ elfL.readable x = elfR.readable x ∧\n        \
+             elfL.writable x = elfR.writable x ∧ elfL.executable x = elfR.executable x :=\n  \
+             {d}.Elf.sameOutside_sound (by decide +kernel)\n\
+             #print axioms in_place\n"
+        );
+    }
     s += "\n#print axioms deployed_equiv\n";
     s
 }
@@ -261,16 +279,20 @@ fn insert(module: &str, section: &str) -> Option<String> {
     Some(format!("{imports}{head}{section}{}", &module[at..]))
 }
 
-fn axioms(out: &str) -> Option<Vec<String>> {
-    let line = out
-        .lines()
-        .find(|l| l.contains("'RelCheck.deployed_equiv' depends on axioms:"))?;
+fn axioms(out: &str, theorem: &str) -> Option<Vec<String>> {
+    let tag = format!("'RelCheck.{theorem}' depends on axioms:");
+    let line = out.lines().find(|l| l.contains(&tag))?;
     let list = line.split('[').nth(1)?.split(']').next()?;
     Some(list.split(',').map(|a| a.trim().to_string()).collect())
 }
 
 /// `nocompiler verify LEFT.elf:… RIGHT.elf:…`: the JSON verdict and the exit code.
-pub fn verify(left: &str, right: &str, keep: Option<&str>) -> (Map<String, Value>, u8) {
+pub fn verify(
+    left: &str,
+    right: &str,
+    keep: Option<&str>,
+    in_place: bool,
+) -> (Map<String, Value>, u8) {
     let mut res = Map::new();
     let fail = |mut res: Map<String, Value>, status: &str, error: String, code: u8| {
         res.insert("status".into(), json!(status));
@@ -293,6 +315,31 @@ pub fn verify(left: &str, right: &str, keep: Option<&str>) -> (Map<String, Value
             3,
         );
     }
+    let region = if in_place {
+        if !(l.exec && r.exec) {
+            return fail(
+                res,
+                "invalid-input",
+                "--in-place needs two ET_EXEC files (the Linux loader model)".into(),
+                3,
+            );
+        }
+        if sides.0.entry != sides.1.entry {
+            return fail(
+                res,
+                "invalid-input",
+                format!(
+                    "--in-place: the functions start at different addresses ({:#x}, {:#x})",
+                    sides.0.entry, sides.1.entry
+                ),
+                3,
+            );
+        }
+        let hi = (sides.0.entry + sides.0.size).max(sides.1.entry + sides.1.size);
+        Some((sides.0.entry, hi))
+    } else {
+        None
+    };
     let dir = match keep {
         Some(k) => std::path::PathBuf::from(k),
         None => match lean_runtime::workspace("verify-elf-", None) {
@@ -350,7 +397,7 @@ pub fn verify(left: &str, right: &str, keep: Option<&str>) -> (Map<String, Value
     let linux = l.exec && r.exec;
     let out = dir.join("Deployed.lean");
     let run_with = |linux: bool| {
-        let text = insert(&module, &section(&l, &r, &equiv, linux)).unwrap_or_default();
+        let text = insert(&module, &section(&l, &r, &equiv, linux, region)).unwrap_or_default();
         std::fs::write(&out, text).map_err(|e| e.to_string())?;
         let run = lean_runtime::run(
             &prove::lean_dir(),
@@ -369,7 +416,7 @@ pub fn verify(left: &str, right: &str, keep: Option<&str>) -> (Map<String, Value
         Err(e) => return fail(res, "tool-error", e, 6),
     };
     let mut linux_model = linux;
-    if linux && !(run.success() && prove::errors(&run.out).is_empty()) {
+    if linux && region.is_none() && !(run.success() && prove::errors(&run.out).is_empty()) {
         // the Linux model's parser rejects the file: state the binding under `Holds` only (the
         // attempt is kept next to the module, its first error in the verdict)
         linux_model = false;
@@ -395,6 +442,20 @@ pub fn verify(left: &str, right: &str, keep: Option<&str>) -> (Map<String, Value
             .first()
             .cloned()
             .unwrap_or_else(|| prove::lean_diagnostic(&run.out).to_string());
+        if let Some((lo, hi)) = region
+            && run.out.contains(".sameOutside")
+            && run.out.contains("is false")
+        {
+            return fail(
+                res,
+                "not-established",
+                format!(
+                    "not in place: the files differ outside [{lo:#x}, {hi:#x}) (bytes, page \
+                     permissions, entry, program headers or segments; Elf.sameOutside is false)"
+                ),
+                1,
+            );
+        }
         return fail(
             res,
             "not-established",
@@ -402,9 +463,11 @@ pub fn verify(left: &str, right: &str, keep: Option<&str>) -> (Map<String, Value
             1,
         );
     }
-    let axs = axioms(&run.out).unwrap_or_default();
+    let axs = axioms(&run.out, "deployed_equiv").unwrap_or_default();
     let standard = ["propext", "Classical.choice", "Quot.sound"];
-    if axs.is_empty() || axs.iter().any(|a| !standard.contains(&a.as_str())) {
+    let bad =
+        |axs: &Vec<String>| axs.is_empty() || axs.iter().any(|a| !standard.contains(&a.as_str()));
+    if bad(&axs) || (region.is_some() && bad(&axioms(&run.out, "in_place").unwrap_or_default())) {
         res.insert("axioms".into(), json!(axs));
         return fail(
             res,
@@ -455,6 +518,16 @@ pub fn verify(left: &str, right: &str, keep: Option<&str>) -> (Map<String, Value
         hyps.push(json!({"name": "xR", "category": "l2-relocation", "what": "… and executable"}));
     }
     res.insert("hypotheses".into(), Value::Array(hyps));
+    if let Some((lo, hi)) = region {
+        res.insert(
+            "in_place".into(),
+            json!({
+                "theorem": "RelCheck.in_place",
+                "region": [format!("{lo:#x}"), format!("{hi:#x}")],
+                "what": "outside the region the two files deliver the same bytes and page permissions, entry and program headers",
+            }),
+        );
+    }
     res.insert(
         "linux_model".into(),
         json!(if linux_model {
@@ -495,10 +568,10 @@ mod tests {
     fn axiom_line() {
         let out = "info: x.lean:1:0: 'RelCheck.deployed_equiv' depends on axioms: [propext, Classical.choice, Quot.sound]";
         assert_eq!(
-            axioms(out).unwrap(),
+            axioms(out, "deployed_equiv").unwrap(),
             vec!["propext", "Classical.choice", "Quot.sound"]
         );
-        assert!(axioms("nothing").is_none());
+        assert!(axioms("nothing", "deployed_equiv").is_none());
     }
 
     #[test]

@@ -72,4 +72,6 @@ linked AArch64 PIE). These are instances of `nocompiler verify` on `examples/dep
 `crates/nocompiler-rel/src/deploy.rs`. That file assembles the statement per ISA from format
 strings, so they carry no `template` drift check: regenerate them when `deploy.rs` changes.
 
-The first L3 theorem, the toy `RelTests.ReplaceRV64.replace_loop`, is listed.
+The first L3 theorem, the toy `RelTests.ReplaceRV64.replace_loop`, is listed. `verify --in-place`
+is covered by `RelTests.VerifyInPlace` (`in_place`, no hypothesis), and `Elf.sameOutside_sound` and
+`Linux.coupled_inplace` are listed.
