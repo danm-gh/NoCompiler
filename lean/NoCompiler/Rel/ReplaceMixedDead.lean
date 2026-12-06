@@ -478,4 +478,89 @@ theorem refineV {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} {Z : Word → Prop}
 
 end
 
+/-! ## H-sys with dead registers from the environment -/
+
+/-- The registers the Linux kernel may read for the system call at `u` (RV64, number in `a7`):
+    `a0` and `a7` for `exit` (93) and `exit_group` (94), `a0`–`a5` and `a7` otherwise. -/
+def linuxRegs (u : NoCompiler.State) : List NoCompiler.Reg :=
+  match (u.reg 17).toNat with
+  | 93 | 94 => [10, 17]
+  | _ => [10, 11, 12, 13, 14, 15, 17]
+
+/-- **Register locality of the environment** (environment assumption, extends `EnvLocal`): for
+    a footprint `foot` and the registers `regs` a call reads, states agreeing on the registers `V`
+    (containing those the call reads) and outside any `S` the footprint misses are answered with
+    states agreeing on `V` and outside `S`; a call the process survives resumes at `pc + 4`.
+    **The kernel's answer depends only on the call's registers, the trace and the memory it
+    reads, and it writes no register it does not read but `a0`.** -/
+def EnvRegs (E : SysEnv) (foot : NoCompiler.State → Word → Prop)
+    (regs : NoCompiler.State → List NoCompiler.Reg) : Prop :=
+  (∀ (S : Word → Prop) (V : RV64.Lower.Reg → Bool) (u v : NoCompiler.State),
+    MAgree V (fun _ => true) S (RV64.Lower.view u) (RV64.Lower.view v) →
+    (∀ x, foot u x → ¬ S x) → (∀ r ∈ regs u, V (some r) = true) →
+    MAgree V (fun _ => true) S (RV64.Lower.view (E.next u)) (RV64.Lower.view (E.next v))) ∧
+  ∀ u, (E.next u).exit = none → (E.next u).pc = u.pc + 4
+
+theorem envLocal_of_regs {E : SysEnv} {foot : NoCompiler.State → Word → Prop}
+    {regs : NoCompiler.State → List NoCompiler.Reg} (h : EnvRegs E foot regs) : EnvLocal E foot :=
+  fun S u v ag hf => h.1 S (fun _ => true) u v ag hf (fun _ _ => rfl)
+
+theorem agV_int {V : RV64MixedLower.Reg → Bool} {Z : Word → Prop} {s t : RV64Mixed.State}
+    (ag : AgV V Z s t) :
+    MAgree V (fun _ => true) Z (RV64.Lower.view s.integer) (RV64.Lower.view t.integer) := by
+  have ha := MAgree.aux ag
+  have hp : s.integer.pc = t.integer.pc := agV_pc ag
+  simp only [RV64MixedLower.view, RV64MixedLower.liftM, Prod.mk.injEq] at ha
+  exact ⟨fun r h => MAgree.reg ag r h, fun f h => MAgree.flag ag f h, fun x h => MAgree.mem ag x h,
+    hp, ha.1⟩
+
+section
+variable (E : SysEnv) (imgL imgR : Image) (P : Dom) (s0 : RV64Mixed.State)
+
+/-- **H-sysdead** (input contract): at a reached running `ecall`, the call reads no register
+    that may differ there by the dead map. **No system call of the original program reads a
+    caller-saved register the replaced function left dead.** Trivial at an `ecall` outside the
+    dead map. -/
+def SysDeadHyp (regs : NoCompiler.State → List NoCompiler.Reg) (K : DeadMap) : Prop :=
+  ∀ l, ReachedM E imgL P s0 l → live l → imgL.fetch l.integer.pc = some (.ordinary, 0x00000073) →
+    ∀ r ∈ regs l.integer, vAt K l.integer.pc (some r) = true
+
+variable {E imgL imgR P s0}
+
+/-- **H-sys with dead registers** from register locality (environment assumption), H-sysmiss
+    and H-sysdead, the dead map checked, no `ecall` in the region and the images fetching the
+    same outside it. -/
+theorem sysHypV_of_regs {foot : NoCompiler.State → Word → Prop}
+    {regs : NoCompiler.State → List NoCompiler.Reg} {Z : Word → Prop} {D : Dom} {K : DeadMap}
+    (hloc : EnvRegs E foot regs) (hmiss : SysMissHyp E imgL P s0 foot Z)
+    (hsd : SysDeadHyp E imgL P s0 regs K) (hdead : deadOk imgL.fetch D K = true)
+    (hno : ∀ pc, D.mem pc → noEcall imgL.fetch pc = true)
+    (hfetch : ∀ pc, ¬ D.mem pc → imgL.fetch pc = imgR.fetch pc) :
+    SysHypV E imgL imgR P s0 Z K := by
+  intro l r l' reach _ hf ag st
+  rcases st with sm | ⟨_, hl, rfl⟩
+  · exact absurd hf sm.notSyscall
+  · have hD : ¬ D.mem l.integer.pc := fun hD => by
+      have := hno _ hD
+      simp [noEcall, hf] at this
+    have hfp := (agV_parts ag).2.2.2
+    refine ⟨{r with integer := E.next r.integer}, .inr ⟨?_, ?_, rfl⟩, ?_⟩
+    · rw [← agV_pc ag, ← hfetch _ hD]; exact hf
+    · rw [← (agV_parts ag).2.2.1]; exact hl
+    · have h1 := hloc.1 Z _ _ _ (agV_int ag) (hmiss l reach hf hl) (hsd l reach hl hf)
+      refine agV_mono ?_ (agV_of h1 hfp)
+      intro x hx
+      unfold vSt at hx
+      split at hx
+      · next hlv =>
+        have hpc : (E.next l.integer).pc = l.integer.pc + 4 := hloc.2 _ hlv
+        change vAt K (E.next l.integer).pc x = true at hx
+        rw [hpc] at hx
+        cases hk : K.lookup l.integer.pc with
+        | none => rw [vAt_none hk]
+        | some ks => exact vLe_sound ((deadOk_mem hdead hk).2.1 hf) x hx
+      · cases hx
+
+end
+
 end NoCompiler.Rel.ReplaceMixed
