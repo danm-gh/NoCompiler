@@ -1007,11 +1007,12 @@ with the 18.
 This is evidence for one run under one emulator, not a proof. The F/D results of `unmodeledStep`
 are qemu's.
 
-## 18. Generating an L4 instance (`nocompiler-rel l4`)
+## 18. Generating an L4 instance (`verify ORIG.elf:FUNC CAND.s`)
 
-    nocompiler-rel l4 ORIG.elf:START:END CAND.s[:FN] --name NAME [--keep DIR] [--build]
+    nocompiler verify ORIG.elf:FUNC CAND.s[:FN] [--name NAME] [--keep DIR] [--no-build]
+    nocompiler verify ORIG.elf:START:END CAND.s[:FN] …
 
-replaces the function at `[START, END)` of a static RV64 `ET_EXEC` by a typed candidate of the
+(`nocompiler-rel l4 … --build` is the deprecated spelling.) It replaces the function at `[START, END)` of a static RV64 `ET_EXEC` by a typed candidate of the
 same size and writes the L4 theorem for it (crates/nocompiler-rel/src/l4gen.rs, templates in
 `l4gen/*.lean.in`). It
 - checks the file: ELF64 little-endian RISC-V `ET_EXEC`, no `PT_DYNAMIC`/`PT_INTERP`, no

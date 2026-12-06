@@ -324,9 +324,36 @@ def eqGoal (L : List (Tm × Bool)) : Bool :=
   | (.br .beq _ _, _) :: _ => true
   | _ => false
 
+/-- The atoms under an atom of the extended kinds (its operands' atoms). -/
+def xSub : Tm → List Tm
+  | .sh _ u _ | .shw _ u _ => atomsOf u
+  | .rop _ u v | .rwop _ u v => atomsOf u ++ atomsOf v
+  | _ => []
+
+/-- A comparison of a variable with a constant. -/
+def varBound : Tm → Bool
+  | .br _ (.var _) (.lit _) | .br _ (.lit _) (.var _) => true
+  | _ => false
+
+/-- The goal (first literal) mentions an atom of the extended kinds, or an atom under one, or a
+    mask: a branch condition the extended facts can decide (e.g. the parity of a count halved by
+    `srli` at a k:1 loop exit). -/
+def xGoal (L : List (Tm × Bool)) : Bool :=
+  match L with
+  | q :: _ =>
+    -- a bound on a variable (a shift amount the case split probes, an `ite` condition) is linear:
+    -- the extended query is not tried for it
+    !varBound q.1 &&
+    let X := (tables L).A.filter xKind
+    let S := X.flatMap xSub
+    (opsOf q).flatMap atomsOf |>.any fun a =>
+      xKind a || S.contains a || (inner a).length > 0
+  | [] => false
+
 /-- The literals are contradictory (checked by the Presburger procedure). -/
 def refutes (L : List (Tm × Bool)) : Bool :=
-  Query.decide (refuteQuery L) || (eqGoal L && needX L && Query.decide (refuteQueryX L))
+  Query.decide (refuteQuery L) ||
+    ((eqGoal L || xGoal L) && needX L && Query.decide (refuteQueryX L))
 
 /-- A table entry's marker for a refutation by the extended query (a literal that always
     holds). -/
@@ -645,11 +672,108 @@ def splitOn (dec : Path → Tm → Option Bool) (P : Path) (c : Tm) (v : Nat) : 
 def decSplit (dec : Path → Tm → Option Bool) (P : Path) (c : Tm) : Option Bool :=
   (amtVars c).eraseDups.findSome? (splitOn dec P c)
 
-/-- Arithmetic decision, with the case split on shift amounts when it fails. -/
+/-- Replace `ite c a b` by `a` (`v` true) or `b` (`v` false) for the condition `c`. -/
+def iteFix (c : Tm) (v : Bool) : Tm → Tm
+  | .ite d a b =>
+    if d == c then (if v then iteFix c v a else iteFix c v b)
+    else .ite (iteFix c v d) (iteFix c v a) (iteFix c v b)
+  | .rop op a b => .rop op (iteFix c v a) (iteFix c v b)
+  | .rwop op a b => .rwop op (iteFix c v a) (iteFix c v b)
+  | .uop op a => .uop op (iteFix c v a)
+  | .sh op a n => .sh op (iteFix c v a) n
+  | .shw op a n => .shw op (iteFix c v a) n
+  | .ld op m a => .ld op (iteFix c v m) (iteFix c v a)
+  | .b2w d => if d == c then .lit (bool64 v) else .b2w (iteFix c v d)
+  | .br op a b => .br op (iteFix c v a) (iteFix c v b)
+  | .bnot d => .bnot (iteFix c v d)
+  | .st w m a x => .st w (iteFix c v m) (iteFix c v a) (iteFix c v x)
+  | .uf f a b d => .uf f (iteFix c v a) (iteFix c v b) (iteFix c v d)
+  | t => t
+
+/-- The conditions of the `ite`s and `b2w`s in a term. -/
+def itesOf : Tm → List Tm
+  | .ite d a b => d :: (itesOf d ++ itesOf a ++ itesOf b)
+  | .b2w d => d :: itesOf d
+  | .rop _ a b | .rwop _ a b | .br _ a b | .ld _ a b => itesOf a ++ itesOf b
+  | .uop _ a | .sh _ a _ | .shw _ a _ | .bnot a => itesOf a
+  | .st _ m a x | .uf _ m a x => itesOf m ++ itesOf a ++ itesOf x
+  | _ => []
+
+/-- Fix the `ite`s whose conditions the path decides (so that a term the path has simplified, say
+    `sllw x s` under `0 < s`, and its unsimplified copy `sllw x (max s 0)` become one atom). -/
+def iteSimp (dec : Path → Tm → Option Bool) (P : Path) (c : Tm) : Option (Path × Tm) :=
+  let ds := ((c :: P.map (·.1)).flatMap itesOf).eraseDups
+  let fx := ds.filterMap fun d => (dec P d).map (d, ·)
+  if fx.isEmpty then none else
+  let f := fun t => norm (fx.foldl (fun t dv => iteFix dv.1 dv.2 t) t)
+  some (P.map fun q => (f q.1, q.2), f c)
+
+/-- Replace the term `t0` (an `ite`) by `r` wherever it occurs. -/
+def iteTo (t0 r : Tm) (t : Tm) : Tm :=
+  if t = t0 then r else
+  match t with
+  | .ite d a b => .ite (iteTo t0 r d) (iteTo t0 r a) (iteTo t0 r b)
+  | .rop op a b => .rop op (iteTo t0 r a) (iteTo t0 r b)
+  | .rwop op a b => .rwop op (iteTo t0 r a) (iteTo t0 r b)
+  | .uop op a => .uop op (iteTo t0 r a)
+  | .sh op a n => .sh op (iteTo t0 r a) n
+  | .shw op a n => .shw op (iteTo t0 r a) n
+  | .ld op m a => .ld op (iteTo t0 r m) (iteTo t0 r a)
+  | .b2w d => .b2w (iteTo t0 r d)
+  | .br op a b => .br op (iteTo t0 r a) (iteTo t0 r b)
+  | .bnot d => .bnot (iteTo t0 r d)
+  | .st w m a x => .st w (iteTo t0 r m) (iteTo t0 r a) (iteTo t0 r x)
+  | .uf f a b d => .uf f (iteTo t0 r a) (iteTo t0 r b) (iteTo t0 r d)
+  | t => t
+
+/-- The `ite` terms in a term. -/
+def itesT : Tm → List Tm
+  | .ite d a b => .ite d a b :: (itesT d ++ itesT a ++ itesT b)
+  | .rop _ a b | .rwop _ a b | .br _ a b | .ld _ a b => itesT a ++ itesT b
+  | .uop _ a | .sh _ a _ | .shw _ a _ | .b2w a | .bnot a => itesT a
+  | .st _ m a x | .uf _ m a x => itesT m ++ itesT a ++ itesT x
+  | _ => []
+
+/-- An `ite` of two words that the path shows equal where the condition does not pick the first
+    (then the `ite` is the first), or where it does (then the second): `max s 0` under `s ≤ 0`. -/
+def collOf (dec : Path → Tm → Option Bool) (P : Path) : Tm → Option (Tm × Tm)
+  | .ite d a b =>
+    if a.isW && b.isW then
+      if dec (P ++ [(d, false)]) (.br .beq a b) == some true then some (.ite d a b, a)
+      else if dec (P ++ [(d, true)]) (.br .beq a b) == some true then some (.ite d a b, b)
+      else none
+    else none
+  | _ => none
+
+/-- Collapse the `ite`s whose branches the path shows equal where it matters. -/
+def iteColl (dec : Path → Tm → Option Bool) (P : Path) (c : Tm) : Option (Path × Tm) :=
+  let rs := ((c :: P.map (·.1)).flatMap itesT).eraseDups.filterMap (collOf dec P)
+  if rs.isEmpty then none else
+  let f := fun t => norm (rs.foldl (fun t tr => iteTo tr.1 tr.2 t) t)
+  some (P.map fun q => (f q.1, q.2), f c)
+
+/-- `iteSimp`, then `iteColl`. -/
+def itePrep (dec : Path → Tm → Option Bool) (P : Path) (c : Tm) : Option (Path × Tm) :=
+  match iteSimp dec P c with
+  | some (P1, c1) =>
+    match iteColl dec P1 c1 with
+    | some r => some r
+    | none => some (P1, c1)
+  | none => iteColl dec P c
+
+/-- Arithmetic decision: the `ite`s the path decides fixed and those it collapses replaced
+    first, then with the case split on shift amounts. -/
 def decArithWith (ref : List (Tm × Bool) → Bool) (P : Path) (c : Tm) : Option Bool :=
-  match decArith1 ref P c with
-  | some b => some b
-  | none => decSplit (decArith1 ref) P c
+  let plain := fun (P : Path) (c : Tm) =>
+    match decArith1 ref P c with
+    | some b => some b
+    | none => decSplit (decArith1 ref) P c
+  -- with `ite`s, the simplified goal first (the unsimplified one is weaker and, when the extended
+  -- query fails on it, costly)
+  if ((c :: P.map (·.1)).flatMap itesOf).isEmpty then plain P c else
+  match itePrep (decArith1 ref) P c with
+  | some (P', c') => plain P' c'
+  | none => plain P c
 
 def decArith : Path → Tm → Option Bool := decArithWith refutes
 
@@ -1578,6 +1702,40 @@ theorem refutesV_sound {tbl : RefTable} (ht : TableOk tbl) : RefSound (refutesV 
   obtain ⟨e, he, hsub⟩ := List.any_eq_true.1 h
   exact refCheck_sound (ht.mem e he) ρ (entryIn_holds hsub ρ hL)
 
+/-! ## Refutations proved by hand
+
+A goal the search cannot decide, or decides too slowly, can be refuted by a Lean proof: a list of
+literals no environment satisfies (`HandOk`). The checker then looks it up like a table entry. -/
+
+/-- Literal lists proved contradictory, each by its own theorem. -/
+abbrev HandRefs := List (List (Tm × Bool))
+
+/-- Every listed literal list is contradictory. -/
+def HandOk (hs : HandRefs) : Prop :=
+  ∀ e ∈ hs, ∀ ρ : Env, (∀ q ∈ e, q.1.B ρ = q.2) → False
+
+theorem HandOk.nil : HandOk [] := by
+  intro e he; cases he
+
+theorem HandOk.cons {e : List (Tm × Bool)} {hs : HandRefs}
+    (h : ∀ ρ : Env, (∀ q ∈ e, q.1.B ρ = q.2) → False) (t : HandOk hs) : HandOk (e :: hs) := by
+  intro e' he'
+  rcases List.mem_cons.1 he' with rfl | he'
+  · exact h
+  · exact t e' he'
+
+/-- The table, then the hand-proved refutations (an entry refutes any superset of it). -/
+def refutesVH (tbl : RefTable) (hs : HandRefs) (L : List (Tm × Bool)) : Bool :=
+  refutesV tbl L || hs.any fun e => entryIn e L
+
+theorem refutesVH_sound {tbl : RefTable} {hs : HandRefs} (ht : TableOk tbl) (hh : HandOk hs) :
+    RefSound (refutesVH tbl hs) := by
+  intro L h ρ hL
+  rcases Bool.or_eq_true_iff.1 h with h | h
+  · exact refutesV_sound ht L h ρ hL
+  · obtain ⟨e, he, hsub⟩ := List.any_eq_true.1 h
+    exact hh e he ρ (entryIn_holds hsub ρ hL)
+
 theorem refutes_sound {L : List (Tm × Bool)} (h : refutes L = true) (ρ : Env)
     (hL : ∀ q ∈ L, q.1.B ρ = q.2) : False := refutes_sound' L h ρ hL
 
@@ -1874,14 +2032,289 @@ theorem decSplit_sound {dec : Path → Tm → Option Bool} (hd : DecSound dec) :
   obtain ⟨v, _, hv⟩ := List.exists_of_findSome?_eq_some h
   exact splitOn_sound hd hv hP
 
+theorem iteFix_eval (ρ : Env) (c : Tm) (v : Bool) (hc : c.B ρ = v) :
+    ∀ t, (iteFix c v t).eval ρ = t.eval ρ := by
+  intro t
+  induction t with
+  | ite d a b ihd iha ihb =>
+    unfold iteFix
+    split
+    · rename_i hd
+      have hd : d = c := by simpa using hd
+      subst hd
+      have e : (Tm.ite d a b).eval ρ = if d.B ρ = true then a.eval ρ else b.eval ρ := rfl
+      rw [e, hc]; cases v <;> simp [iha, ihb]
+    · show (if (Tm.eval ρ (iteFix c v d)).B then _ else _) = (if (Tm.eval ρ d).B then _ else _)
+      rw [ihd, iha, ihb]
+  | b2w d ihd =>
+    unfold iteFix
+    split
+    · rename_i hd
+      have hd : d = c := by simpa using hd
+      subst hd
+      show V.w (bool64 v) = V.w (bool64 (d.B ρ))
+      rw [hc]
+    · show V.w (bool64 (Tm.eval ρ (iteFix c v d)).B) = V.w (bool64 (Tm.eval ρ d).B)
+      rw [ihd]
+  | hv => rfl
+  | lit => rfl
+  | blit => rfl
+  | mvar => rfl
+  | var => rfl
+  | _ => simp_all [iteFix, Tm.eval, ← Tm.eval_W, ← Tm.eval_B, ← Tm.eval_M] <;> rfl
+
+theorem iteSimp_sound {dec : Path → Tm → Option Bool} (hd : DecSound dec) {P P' : Path} {c c' : Tm}
+    (h : iteSimp dec P c = some (P', c')) {ρ : Env} (hP : P.Holds ρ) :
+    P'.Holds ρ ∧ c'.B ρ = c.B ρ := by
+  unfold iteSimp at h
+  simp only at h
+  split at h
+  · cases h
+  · simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    have hfx : ∀ dv ∈ (((c :: P.map (·.1)).flatMap itesOf).eraseDups.filterMap
+        fun d => (dec P d).map (d, ·)), dv.1.B ρ = dv.2 := by
+      intro dv hdv
+      obtain ⟨d, _, hdv⟩ := List.mem_filterMap.1 hdv
+      cases hdd : dec P d <;> rw [hdd] at hdv <;> simp only [Option.map_none, Option.map_some,
+        reduceCtorEq, Option.some.injEq] at hdv
+      subst hdv
+      exact hd ρ P d _ hdd hP
+    have hf : ∀ (L : List (Tm × Bool)), (∀ dv ∈ L, dv.1.B ρ = dv.2) →
+        ∀ t, (L.foldl (fun t dv => iteFix dv.1 dv.2 t) t).eval ρ = t.eval ρ := by
+      intro L
+      induction L with
+      | nil => intro _ t; rfl
+      | cons dv L ih =>
+        intro hL t
+        simp only [List.foldl_cons]
+        rw [ih (fun e he => hL e (List.mem_cons_of_mem _ he)),
+          iteFix_eval ρ dv.1 dv.2 (hL dv List.mem_cons_self)]
+    have hB : ∀ t, (norm ((((c :: P.map (·.1)).flatMap itesOf).eraseDups.filterMap
+        fun d => (dec P d).map (d, ·)).foldl (fun t dv => iteFix dv.1 dv.2 t) t)).B ρ = t.B ρ := by
+      intro t; rw [norm_B]; unfold Tm.B; rw [hf _ hfx]
+    refine ⟨?_, hB c⟩
+    intro q hq
+    obtain ⟨q0, hq0, rfl⟩ := List.mem_map.1 hq
+    simp only; rw [hB]; exact hP q0 hq0
+
+theorem iteTo_eval (ρ : Env) (t0 r : Tm) (h : t0.eval ρ = r.eval ρ) :
+    ∀ t, (iteTo t0 r t).eval ρ = t.eval ρ := by
+  intro t
+  induction t with
+  | ite d a b ihd iha ihb =>
+    unfold iteTo
+    split
+    · rename_i he; subst he; exact h.symm
+    · show (if (Tm.eval ρ (iteTo t0 r d)).B then _ else _) = (if (Tm.eval ρ d).B then _ else _)
+      rw [ihd, iha, ihb]
+  | _ =>
+    unfold iteTo
+    split
+    · rename_i he; subst he; exact h.symm
+    · simp_all [Tm.eval, ← Tm.eval_W, ← Tm.eval_B, ← Tm.eval_M] <;> rfl
+
+theorem collOf_sound {dec : Path → Tm → Option Bool} (hd : DecSound dec) {P : Path} {t : Tm}
+    {tr : Tm × Tm} (h : collOf dec P t = some tr) {ρ : Env} (hP : P.Holds ρ) :
+    tr.1.eval ρ = tr.2.eval ρ := by
+  cases t with
+  | ite d a b =>
+    have hext : ∀ v : Bool, d.B ρ = v → (P ++ [(d, v)]).Holds ρ := by
+      intro v hv q hq
+      rcases List.mem_append.1 hq with hq | hq
+      · exact hP q hq
+      · simp only [List.mem_singleton] at hq; subst hq; exact hv
+    have e : (Tm.ite d a b).eval ρ = if d.B ρ = true then a.eval ρ else b.eval ρ := rfl
+    by_cases hw : (a.isW && b.isW) = true
+    · have ha : a.isW = true := (Bool.and_eq_true_iff.1 hw).1
+      have hb : b.isW = true := (Bool.and_eq_true_iff.1 hw).2
+      have hab : ∀ v : Bool, d.B ρ = v → dec (P ++ [(d, v)]) (.br .beq a b) = some true →
+          a.eval ρ = b.eval ρ := by
+        intro v hv hq
+        have := hd ρ _ _ _ hq (hext v hv)
+        simp only [Tm.B_br, evalBr] at this
+        exact Tm.eval_eq_of_W ha hb ρ (by simpa using this)
+      by_cases h1 : dec (P ++ [(d, false)]) (.br .beq a b) = some true
+      · have : collOf dec P (.ite d a b) = some (.ite d a b, a) := by
+          simp [collOf, hw, h1]
+        rw [this] at h; cases h
+        show (Tm.ite d a b).eval ρ = a.eval ρ
+        rw [e]
+        cases hdv : d.B ρ
+        · exact (hab false hdv h1).symm
+        · rfl
+      · by_cases h2 : dec (P ++ [(d, true)]) (.br .beq a b) = some true
+        · have : collOf dec P (.ite d a b) = some (.ite d a b, b) := by
+            simp [collOf, hw, h1, h2]
+          rw [this] at h; cases h
+          show (Tm.ite d a b).eval ρ = b.eval ρ
+          rw [e]
+          cases hdv : d.B ρ
+          · rfl
+          · exact hab true hdv h2
+        · have : collOf dec P (.ite d a b) = none := by simp [collOf, hw, h1, h2]
+          rw [this] at h; cases h
+    · have : collOf dec P (.ite d a b) = none := by simp [collOf, hw]
+      rw [this] at h; cases h
+  | _ => simp [collOf] at h
+
+theorem iteColl_sound {dec : Path → Tm → Option Bool} (hd : DecSound dec) {P P' : Path} {c c' : Tm}
+    (h : iteColl dec P c = some (P', c')) {ρ : Env} (hP : P.Holds ρ) :
+    P'.Holds ρ ∧ c'.B ρ = c.B ρ := by
+  unfold iteColl at h
+  simp only at h
+  split at h
+  · cases h
+  · simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    have hrs : ∀ tr ∈ (((c :: P.map (·.1)).flatMap itesT).eraseDups.filterMap (collOf dec P)),
+        tr.1.eval ρ = tr.2.eval ρ := by
+      intro tr htr
+      obtain ⟨t, _, ht⟩ := List.mem_filterMap.1 htr
+      exact collOf_sound hd ht hP
+    have hf : ∀ (L : List (Tm × Tm)), (∀ tr ∈ L, tr.1.eval ρ = tr.2.eval ρ) →
+        ∀ t, (L.foldl (fun t tr => iteTo tr.1 tr.2 t) t).eval ρ = t.eval ρ := by
+      intro L
+      induction L with
+      | nil => intro _ t; rfl
+      | cons tr L ih =>
+        intro hL t
+        simp only [List.foldl_cons]
+        rw [ih (fun e he => hL e (List.mem_cons_of_mem _ he)),
+          iteTo_eval ρ tr.1 tr.2 (hL tr List.mem_cons_self)]
+    have hB : ∀ t, (norm ((((c :: P.map (·.1)).flatMap itesT).eraseDups.filterMap
+        (collOf dec P)).foldl (fun t tr => iteTo tr.1 tr.2 t) t)).B ρ = t.B ρ := by
+      intro t; rw [norm_B]; unfold Tm.B; rw [hf _ hrs]
+    refine ⟨?_, hB c⟩
+    intro q hq
+    obtain ⟨q0, hq0, rfl⟩ := List.mem_map.1 hq
+    simp only; rw [hB]; exact hP q0 hq0
+
+theorem itePrep_sound {dec : Path → Tm → Option Bool} (hd : DecSound dec) {P P' : Path} {c c' : Tm}
+    (h : itePrep dec P c = some (P', c')) {ρ : Env} (hP : P.Holds ρ) :
+    P'.Holds ρ ∧ c'.B ρ = c.B ρ := by
+  unfold itePrep at h
+  split at h
+  · rename_i P1 c1 h1
+    obtain ⟨hP1, hc1⟩ := iteSimp_sound hd h1 hP
+    split at h
+    · rename_i r h2
+      cases h
+      obtain ⟨hP2, hc2⟩ := iteColl_sound hd h2 hP1
+      exact ⟨hP2, hc2.trans hc1⟩
+    · cases h; exact ⟨hP1, hc1⟩
+  · exact iteColl_sound hd h hP
+
 theorem decArithWith_sound {ref : List (Tm × Bool) → Bool} (href : RefSound ref) :
     DecSound (decArithWith ref) := by
+  have hplain : ∀ ρ P c b, (match decArith1 ref P c with
+      | some b => some b
+      | none => decSplit (decArith1 ref) P c) = some b → P.Holds ρ → c.B ρ = b := by
+    intro ρ P c b h hP
+    split at h
+    · rename_i b0 h0; cases h; exact decArith1_sound href ρ P c _ h0 hP
+    · exact decSplit_sound (decArith1_sound href) ρ P c b h hP
   intro ρ P c b h hP
   unfold decArithWith at h
+  simp only at h
   split at h
-  · rename_i b0 h0; cases h; exact decArith1_sound href ρ P c _ h0 hP
-  · exact decSplit_sound (decArith1_sound href) ρ P c b h hP
+  · exact hplain ρ P c b h hP
+  · split at h
+    · rename_i P' c' hs
+      obtain ⟨hP', hc⟩ := itePrep_sound (decArith1_sound href) hs hP
+      rw [← hc]
+      exact hplain ρ P' c' b h hP'
+    · exact hplain ρ P c b h hP
 
 theorem decArith_sound : DecSound decArith := decArithWith_sound refutes_sound'
+
+/-! ## Goals proved by hand
+
+A goal the checker cannot decide, or decides too slowly, is a list of literals: the path and the
+condition, with the polarity the check needs (`(c, false) :: P` when it needs `c` true). A Lean
+proof that no environment satisfies them (`HandGoal`) settles the condition before the search is
+asked; an entry also settles any path that contains its literals, and each query of the search
+(`ref`) that contains them. `prove` writes the goals it could not decide as such statements, with
+`sorry` slots (docs/typed/relational.md, "Goals proved by hand"). -/
+
+/-- No environment satisfies the literals. -/
+abbrev HandGoal (e : List (Tm × Bool)) : Prop := ∀ ρ : Env, (∀ q ∈ e, q.1.B ρ = q.2) → False
+
+/-- The facts the hand-proved goals give on a path: a goal `q :: W` whose other literals `W` are
+    all on the path says that `q` does not hold, so `(q.1, !q.2)` does. -/
+def handFacts (hs : HandRefs) (P : Path) : Path :=
+  hs.filterMap fun e => match e with
+    | q :: W => if W.all (P.contains ·) then some (q.1, !q.2) else none
+    | [] => none
+
+theorem handFacts_holds {hs : HandRefs} (hh : HandOk hs) {ρ : Env} {P : Path} (hP : P.Holds ρ) :
+    (handFacts hs P).Holds ρ := by
+  intro q hq
+  obtain ⟨e, he, hq⟩ := List.mem_filterMap.1 hq
+  match e, he, hq with
+  | q' :: W, he, hq =>
+    simp only at hq
+    split at hq
+    · rename_i hW
+      cases hq
+      cases hc : q'.1.B ρ <;> cases hb : q'.2 <;> simp only [Bool.not_true, Bool.not_false]
+      all_goals first
+        | rfl
+        | (exfalso
+           refine hh _ he ρ ?_
+           intro r hr
+           rcases List.mem_cons.1 hr with rfl | hr
+           · rw [hc, hb]
+           · exact hP r (List.contains_iff_mem.1 (List.all_eq_true.1 hW r hr)))
+    · cases hq
+
+/-- A condition settled by a hand-proved goal (either polarity), else by `dec` on the path with
+    the goals' facts (`handFacts`). -/
+def decHand (hs : HandRefs) (dec : Path → Tm → Option Bool) (P : Path) (c : Tm) : Option Bool :=
+  if hs.any (fun e => entryIn e ((c, false) :: P)) then some true
+  else if hs.any (fun e => entryIn e ((c, true) :: P)) then some false
+  else match handFacts hs P with
+    | [] => dec P c
+    | F => dec (P ++ F) c
+
+theorem decHand_sound {hs : HandRefs} {dec : Path → Tm → Option Bool} (hh : HandOk hs)
+    (hd : DecSound dec) : DecSound (decHand hs dec) := by
+  intro ρ P c b h hP
+  have hlit : ∀ v : Bool, hs.any (fun e => entryIn e ((c, v) :: P)) = true → c.B ρ = !v := by
+    intro v hv
+    obtain ⟨e, he, hsub⟩ := List.any_eq_true.1 hv
+    cases hc : c.B ρ <;> cases v <;> try rfl
+    all_goals
+      exfalso
+      refine hh e he ρ (entryIn_holds hsub ρ ?_)
+      intro q hq
+      rcases List.mem_cons.1 hq with rfl | hq
+      · exact hc
+      · exact hP q hq
+  unfold decHand at h
+  split at h
+  · rename_i h1; cases h; exact hlit false h1
+  · split at h
+    · rename_i _ h2; cases h; exact hlit true h2
+    · split at h
+      · exact hd ρ P c b h hP
+      · refine hd ρ _ c b h ?_
+        intro q hq
+        rcases List.mem_append.1 hq with hq | hq
+        · exact hP q hq
+        · exact handFacts_holds hh hP q hq
+
+/-- The decision with hand-proved goals: first as whole conditions, then inside each query. -/
+def decH (hs : HandRefs) (ref : List (Tm × Bool) → Bool) : Path → Tm → Option Bool :=
+  decHand hs (decArithWith fun L => ref L || hs.any fun e => entryIn e L)
+
+theorem decH_sound {hs : HandRefs} {ref : List (Tm × Bool) → Bool} (hh : HandOk hs)
+    (hr : RefSound ref) : DecSound (decH hs ref) := by
+  refine decHand_sound hh (decArithWith_sound ?_)
+  intro L h ρ hL
+  rcases Bool.or_eq_true_iff.1 h with h | h
+  · exact hr L h ρ hL
+  · obtain ⟨e, he, hsub⟩ := List.any_eq_true.1 h
+    exact hh e he ρ (entryIn_holds hsub ρ hL)
 
 end NoCompiler.Rel

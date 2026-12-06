@@ -93,14 +93,18 @@ fn code_def(name: &str, s: &Side) -> String {
         .iter()
         .map(|h| format!("0x{h:04x}#16"))
         .collect();
+    // the function and the functions it calls (run as part of it)
+    let dom: Vec<String> = std::iter::once((s.entry, s.size))
+        .chain(s.callees.iter().map(|c| (c.0, c.1)))
+        .map(|(a, n)| format!("(0x{a:x}#32, {n})"))
+        .collect();
     format!(
         "def code{name} : Armv7em.Code := ⟨0x{:x}#32, #[{}]⟩\n\
-         def D{name} : Armv7em.Dom32 := [(0x{:x}#32, {})]\n\
+         def D{name} : Armv7em.Dom32 := [{}]\n\
          def e{name} : Armv7em.Addr32 := 0x{:x}#32\n",
         s.base,
         hws.join(", "),
-        s.entry,
-        s.size,
+        dom.join(", "),
         s.entry
     )
 }
@@ -138,7 +142,7 @@ fn prove_cert(
         thms += &format!("\ndef cert : Cert := {main}\n\n");
         for k in 0..ents.len() {
             thms += &format!(
-                "theorem tab_{k} : (refuteQuery ref_{k}.1).check ref_{k}.2 = true := by decide +kernel\n"
+                "theorem tab_{k} : refCheck ref_{k}.1 ref_{k}.2 = true := by decide +kernel\n"
             );
         }
         let tab = if ents.is_empty() {
@@ -243,7 +247,14 @@ pub fn general(
     let pre = format!("([{}] : List Tm)", given_pre.join(", "));
     let outs64: Vec<u64> = outs.iter().map(|&x| u64::from(x)).collect();
     let prepare = format!(
-        "fun (X : Cert) => {{ X with outs := (X.outs ++ ({outs_lean} : List Reg)).eraseDups, pre := X.pre ++ {pre} }}"
+        "fun (X : Cert) => {{ X with outs := (X.outs ++ ({outs_lean} : List Reg)).eraseDups, pre := X.pre ++ {pre}{cut_pre} }}",
+        // the given entry facts at every cut too (entry values are fixed; the checker
+        // re-establishes them at each cut from the entry's)
+        cut_pre = if given_pre.is_empty() {
+            String::new()
+        } else {
+            format!(", cuts := X.cuts.map fun (C : Cut) => {{ C with facts := {pre} ++ C.facts }}")
+        }
     );
     let make = if let Some(cf) = &o.cert {
         let text = std::fs::read_to_string(cf)
@@ -274,6 +285,56 @@ pub fn general(
              let X := if ok0 && {k} then Armv7em.Rel.withTable prof codeL DL eL codeR DR eR X0 else X0\n  \
              let ok := ok0",
             k = o.kernel
+        )
+    } else if o.infer == "rust" {
+        // the Rust proposer (samples of the lifted code); the Lean check decides
+        res.insert("inference".into(), json!("rust"));
+        let start = std::time::Instant::now();
+        let proposed = crate::thumb_infer::propose(l, r, outs, zone);
+        res.insert(
+            "propose_seconds".into(),
+            json!(start.elapsed().as_secs_f64()),
+        );
+        let candidates = match proposed {
+            Ok(candidates) => candidates,
+            Err(reason) => {
+                res.insert("candidates".into(), json!(0));
+                res.insert("verdict".into(), json!("reject"));
+                res.insert(
+                    "why".into(),
+                    json!([format!("no Rust certificate proposed: {}", reason.message)]),
+                );
+                res.insert(
+                    "inference_failure".into(),
+                    json!({"code": reason.code, "message": reason.message}),
+                );
+                return Ok(1);
+            }
+        };
+        let candidates = candidates
+            .iter()
+            .map(|text| {
+                crate::relcert::text_to_cert(
+                    text,
+                    Some(outs64.clone()),
+                    Some(zone),
+                    Some(&l.labels),
+                    Some(&r.labels),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        res.insert("candidates".into(), json!(candidates.len()));
+        format!(
+            "let candidates : List Cert := [{}]
+  let prepare : Cert → Cert := {prepare}
+  let (X0, ok) := candidates.foldl (fun acc cand =>
+    if acc.2 then acc else
+    let Y := Armv7em.Rel.houdini prof (prepare cand) codeL DL eL codeR DR eR 8
+    (Y, Armv7em.Rel.check prof codeL DL eL codeR DR eR Y))
+    (prepare {{ outs := [], zone := {zone} }}, false)
+  let X := if ok && {} then Armv7em.Rel.withTable prof codeL DL eL codeR DR eR X0 else X0",
+            candidates.join(", "),
+            o.kernel,
         )
     } else {
         res.insert("inference".into(), json!("lean"));

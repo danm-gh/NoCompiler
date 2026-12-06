@@ -128,6 +128,62 @@ what = "main's second call passes a pointer off the borrowed region"
 run = ["{bin}/nocompiler-typed", "check", "tests/negative/zone-toy/pre.s"]
 
 [[case]]
+id = "rv64-prove-call-loop"
+label = "positive"
+what = "a call to a summing loop ~ the loop inline (the callee runs as part of the caller)"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/calls_loop.s:call_l", "examples/rel/calls_loop.s:call_r", "--zone", "16", "--range", "a1:0:64", "--prove"]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "rv64-prove-call-loop-bad"
+label = "semantic-negative"
+what = "a call to a summing loop ~ the loop inline adding 1 twice"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/calls_loop.s:call_l", "examples/rel/calls_loop.s:call_bad", "--zone", "16", "--range", "a1:0:64", "--prove"]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "a64-prove-call-loop"
+label = "positive"
+what = "AArch64: a call to a summing loop ~ the loop inline (Rust proposer)"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/a64/calls_loop.s:call_l", "examples/rel/a64/calls_loop.s:call_r", "--outs", "x0", "--zone", "16", "--infer", "rust", "--pre", "16 <=u sp", "--pre", "x1 <=u 64", "--pre", "x0 <u x0 + 512", "--pre", "x0 + 512 <=u sp - 16", "--prove"]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "a64-prove-call-loop-bad"
+label = "semantic-negative"
+what = "AArch64: a call to a summing loop ~ the loop inline adding 1 twice (Lean proposer)"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/a64/calls_loop.s:call_l", "examples/rel/a64/calls_loop.s:call_bad", "--outs", "x0", "--zone", "16", "--infer", "lean", "--pre", "16 <=u sp", "--pre", "x1 <=u 64", "--pre", "x0 <u x0 + 512", "--pre", "x0 + 512 <=u sp - 16", "--prove"]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "thumb-prove-sum-words-rust"
+label = "positive"
+what = "Thumb-2: sum_words Cortex-M4 ~ Cortex-M7 build, Rust proposer, kernel"
+run = ["{bin}/nocompiler-rel", "prove", "fixtures/armv7em/kernels-cortex-m4.elf:sum_words", "fixtures/armv7em/kernels-cortex-m7.elf:sum_words", "--outs", "r0", "--zone", "0", "--infer", "rust", "--prove", "--kernel"]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "thumb-prove-sat-add-mac16-rust"
+label = "semantic-negative"
+what = "Thumb-2: sat_add ~ mac16 (different functions), Rust proposer"
+run = ["{bin}/nocompiler-rel", "prove", "fixtures/armv7em/kernels-cortex-m4.elf:sat_add", "fixtures/armv7em/kernels-cortex-m7.elf:mac16", "--outs", "r0", "--zone", "0", "--infer", "rust", "--prove"]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "thumb-prove-tail-loop-rust"
+label = "positive"
+what = "Thumb-2: a b.w tail call to a summing loop ~ the loop inline (Rust proposer over the callee)"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/thumb/tail_loop.s:tail_l", "examples/rel/thumb/tail_loop.s:tail_r", "--outs", "r0", "--zone", "0", "--infer", "rust", "--prove"]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "thumb-prove-tail-loop-bad-rust"
+label = "semantic-negative"
+what = "Thumb-2: a b.w tail call to a summing loop ~ the loop inline starting at 1"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/thumb/tail_loop.s:tail_l", "examples/rel/thumb/tail_loop.s:tail_bad", "--outs", "r0", "--zone", "0", "--infer", "rust", "--prove"]
+accept_json = { verdict = "accept" }
+
+[[case]]
 id = "zone-prove-candidate"
 label = "positive"
 what = "f ~ f′: equivalent and both typed"
@@ -651,3 +707,24 @@ label = "semantic-negative"
 plan = "§14 H-safe/H-term derived from the typed check (option b)"
 what = "typed original of ReplaceMain in a mixed image (RelTests/ReplaceMixedSafe): the candidate's image does not bind the original's code, so the typed glue does not apply"
 lean = "RelTests.ReplaceMixedSafe"
+
+[[case]]
+id = "rv64-prove-goal-parity-kernel"
+label = "positive"
+what = "RV64: low bit of x*x ~ low bit of x, the nonlinear goal proved by hand (examples/rel/goals/parity.lem), kernel"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/goals/parity_l.s:parity_l", "examples/rel/goals/parity_r.s:parity_r", "--outs", "a0", "--no-dag", "--kernel", "--prove", "--lemmas", "examples/rel/goals/parity.lem"]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "rv64-prove-goal-parity-open"
+label = "semantic-negative"
+what = "RV64: the same pair without the goal's proof: the checker cannot decide it (the goal is written to goals.lem)"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/goals/parity_l.s:parity_l", "examples/rel/goals/parity_r.s:parity_r", "--outs", "a0", "--no-dag", "--kernel", "--prove"]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "rv64-prove-goal-wrong-statement"
+label = "semantic-negative"
+what = "RV64: a goal whose named proof states another goal (a0*a1 for a0*a0): Lean rejects the proof"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/goals/parity_l.s:parity_l", "examples/rel/goals/parity_r.s:parity_r", "--outs", "a0", "--no-dag", "--kernel", "--prove", "--lemmas", "examples/rel/goals/parity_wrong.lem"]
+accept_json = { verdict = "accept" }
