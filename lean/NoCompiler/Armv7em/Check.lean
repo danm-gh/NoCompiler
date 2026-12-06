@@ -581,8 +581,8 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
     Lower.Flow.checkNop width (f.pcOf k) S.it fun q =>
       q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { S with it := q.it }
   | .it firstCond mask =>
-    if inIT || firstCond == 0xF#4 || mask == 0#4 then false
-    else f.edgeOk k (k + 1) { S with it := firstCond ++ mask }
+    Lower.checkTaken (.it firstCond mask) (f.pcOf k) S.it fun q =>
+      q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { S with it := q.it }
   | .movImm rd imm sf sup _ _ =>
     if rd == Reg4.pc then false
     else

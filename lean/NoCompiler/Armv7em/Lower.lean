@@ -15,6 +15,7 @@ inductive Opaque where
   | advanceIT
   | itDecision (branch : Bool)
   | itActive
+  | setIT (bits : BitVec 8)
 
 /-- Store the register file verbatim. Pipeline reads of PC can use the separate pc field. -/
 def view (s : State) : MState 32 Reg Aux :=
@@ -45,11 +46,20 @@ def sem : OpSem 32 Reg Opaque Aux where
       ([decision], flags, aux)
     | .itActive =>
       ([if aux.1.toNat &&& 0xF = 0 then 0 else 1], flags, aux)
+    | .setIT bits => ([], flags, (bits, aux.2))
 
 abbrev Op := MOp 32 Reg Opaque
 
 private def fallthrough (width : Nat) : List Op :=
   [.setPc (.bin .add .pc (.lit (BitVec.ofNat 32 width))), .opaque .advanceIT [] []]
+
+private def enterIT (firstCond : Cond) (mask : BitVec 4) : List Op :=
+  [.opaque .itActive [none] [],
+   .guard (.eq (.reg none) (.lit 0#32)),
+   .guard (if firstCond = 0xF#4 ∨ mask = 0#4 then .not .tt else .tt),
+   .setPc (.bin .add .pc (.lit 2#32)),
+   .opaque (.setIT (firstCond ++ mask)) [] [],
+   .setReg none (.lit 0#32)]
 
 private def withIT (isBranch : Bool) (width : Nat) (body : List Op) : List Op :=
   let scratch : VExp 32 Reg := .reg none
@@ -153,6 +163,7 @@ private def loadDual (rt rt2 rn : Reg4) (mode : DualMode) : List Op :=
 
 def lower : Instr → Option (List Op)
   | .nop width => some (fallthrough width)
+  | .it firstCond mask => some (enterIT firstCond mask)
   | .b imm width => some (branch imm width)
   | .movImm rd value sf sup carry width => some (moveImmediate rd value sf sup carry width)
   | .mvnImm rd value sf carry => some (moveImmediate rd (~~~value) sf false carry 4)
@@ -179,6 +190,24 @@ private theorem nop_exec (prof : Profile) (width : Nat) (s : State) :
 private theorem nop_ok (prof : Profile) (P : Perm32) (width : Nat) (s : State) :
     InstrOk prof P (.nop width) s := by
   simp [InstrOk, access, Instr.feature, Profile.allowsFeature, Instr.isBranch]
+
+private theorem enterIT_run (prof : Profile) (firstCond : Cond) (mask : BitVec 4) (s : State) :
+    MOp.run sem (enterIT firstCond mask) (view s) =
+      ((exec prof (.it firstCond mask) s).elim .fault (fun s' => .ok (view s')), []) := by
+  by_cases hzero : s.itState.toNat &&& 15 = 0 <;>
+  by_cases hfc : firstCond = 0xF#4 <;>
+  by_cases hmask : mask = 0#4 <;>
+  simp [enterIT, MOp.run_cons, MOp.exec1, MOp.step, VExp.eval, CExp.eval, BinOp.eval,
+    seqR, MState.setReg, MState.setRegs, sem, view, exec, Instr.feature, Profile.allowsFeature,
+    itIllegal, State.inITBlock, spWriteGuard, Instr.width, hzero, hfc, hmask] <;>
+  funext r <;> cases r <;> simp
+
+private theorem enterIT_ok (prof : Profile) (P : Perm32) (firstCond : Cond) (mask : BitVec 4)
+    (s : State) (hex : exec prof (.it firstCond mask) s ≠ none) :
+    InstrOk prof P (.it firstCond mask) s := by
+  cases hi : s.inITBlock
+  · simp [InstrOk, access, Instr.feature, Profile.allowsFeature, hi]
+  · simp [exec, Instr.feature, Profile.allowsFeature, itIllegal, hi] at hex
 
 private theorem lowBit_clear (a : Addr32) : ((a &&& 1#32) == 0#32) = !a.getLsbD 0 := by
   rw [BitVec.and_one_eq_setWidth_ofBool_getLsbD]
@@ -442,6 +471,7 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
     (MOp.run sem ops (view s)).1 = (exec prof i s).elim .fault (fun s' => .ok (view s')) := by
   cases i <;> simp [lower] at hl
   case nop width => subst ops; rw [nop_run, nop_exec]; rfl
+  case it firstCond mask => subst ops; rw [enterIT_run prof]
   case b imm width => subst ops; rw [branch_run prof]
   case movImm rd value sf sup carry width =>
     subst ops
@@ -490,6 +520,13 @@ def isa (prof : Profile) : IsaLowering 32 where
         intro he
         exact hnf (by rw [he]; rfl)
       simp [branch_ok prof P imm width s hex]
+    case it firstCond mask =>
+      subst ops
+      rw [enterIT_run prof] at hnf ⊢
+      have hex : exec prof (.it firstCond mask) s ≠ none := by
+        intro he
+        exact hnf (by rw [he]; rfl)
+      simp [enterIT_ok prof P firstCond mask s hex]
     case movImm rd value sf sup carry width =>
       subst ops
       rw [moveImmediate_run]

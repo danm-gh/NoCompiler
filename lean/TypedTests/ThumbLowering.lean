@@ -61,6 +61,14 @@ example : Lower.checkBranch 6 2 0x1000#32 0x08#8 branchTarget = true := by decid
 example : Lower.checkBranch 6 2 0x1000#32 0x0c#8 (fun _ => true) = false := by decide +kernel
 example : Lower.checkBranch 1 2 0x1000#32 0#8 (fun _ => true) = false := by decide +kernel
 
+private def itTarget (q : Lower.Flow) : Bool := q.pc == 0x1002#32 && q.it == 0x08#8
+
+example : Lower.checkTaken (.it 0#4 8#4) 0x1000#32 0#8 itTarget = true := by decide +kernel
+example : Lower.checkTaken (.it 0#4 8#4) 0x1000#32 0x08#8 (fun _ => true) = false := by
+  decide +kernel
+example : Lower.checkTaken (.it 0#4 0#4) 0x1000#32 0#8 (fun _ => true) = false := by
+  decide +kernel
+
 private def adrResult :=
   (Lower.lower (.adr Reg4.r0 (-8) 2)).map fun ops =>
     (MOp.run Lower.sem ops (Lower.view { entry with pc := 2#32, itState := 0 })).1.toOption.map
@@ -171,11 +179,11 @@ example : testHandoff true = (some 0x2000#32, false, []) := by decide +kernel
 -- The untaken trap does not hand off, and the fault prevents the later store.
 example : testHandoff false = (none, false, []) := by decide +kernel
 
-private def flowEntry := Lower.Flow.entry 0x1000#32 0#8
+private def flowEntry : Lower.BranchFlow := ⟨Lower.Flow.entry 0x1000#32 0#8, 0⟩
 
 /-- The abstract checker follows nested branches through to the joined continuation. -/
 example :
-    Lower.Flow.transfer.check
+    (Lower.BranchFlow.transfer 0).check
       [.ite .tt [.ite .tt [.setPc (.lit 0x2000#32)] []] [],
        .setPc (.bin .add .pc (.lit 2#32))]
       flowEntry (fun q => q.pc == 0x1002#32 || q.pc == 0x2002#32) = true := by
@@ -183,8 +191,14 @@ example :
 
 /-- A possible syscall handoff must be discharged explicitly. -/
 example :
-    Lower.Flow.transfer.check [.ite .tt [.ite .tt [.sys] []] []]
+    (Lower.BranchFlow.transfer 0).check [.ite .tt [.ite .tt [.sys] []] []]
       flowEntry (fun _ => true) = false := by
+  decide +kernel
+
+/-- With Z unknown, checking only the taken path would miss the other exit. -/
+example :
+    (Lower.BranchFlow.transfer 0).check [.ite (.flag .z) [.setPc (.lit 0x2000#32)] []]
+      flowEntry (fun q => q.pc == 0x2000#32) = false := by
   decide +kernel
 
 end TypedTests.ThumbLowering

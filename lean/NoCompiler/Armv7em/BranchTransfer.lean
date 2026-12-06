@@ -1,9 +1,25 @@
-import NoCompiler.Armv7em.Transfer
+import NoCompiler.Armv7em.Lower
+import NoCompiler.Generic.Transfer
 
 namespace NoCompiler.Armv7em
 open Shared Generic
 
 namespace Lower
+
+structure Flow where
+  pc : Addr32
+  it : BitVec 8
+
+namespace Flow
+
+def advance (it : BitVec 8) : BitVec 8 :=
+  if (it.toNat &&& 0xF) != 0 then State.itAdvance it else it
+
+/-- The typed policy treats an inactive IT block as canonical zero. -/
+def entry (pc : Addr32) (it : BitVec 8) : Flow :=
+  ⟨pc, if (it.toNat &&& 0xF) != 0 then it else 0#8⟩
+
+end Flow
 
 structure BranchFlow extends Flow where
   scratch : Word32 := 0
@@ -47,6 +63,9 @@ private def step (entryIT : BitVec 8) (q : BranchFlow) : Op → Option BranchFlo
     (Known.eval (knownReg q) q.pc knownFlag e).map fun scratch => { q with scratch }
   | .guard c => if test q c = some true then some q else none
   | .opaque .advanceIT [] [] => some { q with it := Flow.advance q.it }
+  | .opaque (.setIT bits) [] [] => some { q with it := bits }
+  | .opaque .itActive [none] [] =>
+    some { q with scratch := if q.it.toNat &&& 0xF = 0 then 0 else 1 }
   | .opaque (.itDecision branch) [none] [] =>
     (decideIT entryIT branch q.it).map fun scratch => { q with scratch }
   | _ => none
@@ -101,7 +120,20 @@ theorem sound (P : Perm32) (s : State) (entryIT : BitVec 8) (hit : s.itState = e
       exact ⟨image s q, [], by simp [MOp.step, test_sound s q hb], rfl, by simp⟩
     case «opaque» x ds srcs =>
       cases x
-      case itActive => simp [transfer, step] at hc
+      case itActive =>
+        cases ds with
+        | nil => simp [transfer, step] at hc
+        | cons r rest =>
+          cases r <;> cases rest <;> cases srcs <;> simp [transfer, step] at hc
+          subst q'
+          refine ⟨_, [], ?_, rfl, by simp⟩
+          simp [MOp.step, sem, image, view, MState.setRegs, MState.setReg]
+          funext r
+          cases r <;> simp
+      case setIT bits =>
+        cases ds <;> cases srcs <;> simp [transfer, step] at hc
+        subst q'
+        exact ⟨_, [], rfl, rfl, by simp⟩
       case advanceIT =>
         cases ds <;> cases srcs <;> simp [transfer, step] at hc
         subst q'
@@ -137,19 +169,19 @@ theorem sound (P : Perm32) (s : State) (entryIT : BitVec 8) (hit : s.itState = e
 
 end BranchFlow
 
-def checkBranch (imm : Int) (width : Nat) (pc : Addr32) (it : BitVec 8)
+def checkTaken (i : Instr) (pc : Addr32) (it : BitVec 8)
     (post : Flow → Bool) : Bool :=
   let initial := Flow.entry pc it
-  (isa .base).checkTransfer (.b imm width) fun ops =>
+  (isa .base).checkTransfer i fun ops =>
     (BranchFlow.transfer initial.it).check ops ⟨initial, 0⟩ (fun q => post q.toFlow)
 
-theorem checkBranch_sound (prof : Profile) (P : Perm32) {s : State} {pc : Addr32} {it : BitVec 8}
-    {imm : Int} {width : Nat} {post : Flow → Bool} (hpc : s.pc = pc) (hit : s.itState = it)
+theorem checkTaken_sound (prof : Profile) (P : Perm32) {s : State} {pc : Addr32} {it : BitVec 8}
+    {i : Instr} {post : Flow → Bool} (hpc : s.pc = pc) (hit : s.itState = it)
     (hwf : !s.inITBlock → s.itState = 0#8)
     (htaken : s.inITBlock = true → condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true)
-    (hc : checkBranch imm width pc it post = true) :
-    ∃ q, InstrOk prof P (.b imm width) s ∧
-      exec prof (.b imm width) s = some { s with pc := q.pc, itState := q.it } ∧ post q = true := by
+    (hc : checkTaken i pc it post = true) :
+    ∃ q, InstrOk prof P i s ∧
+      exec prof i s = some { s with pc := q.pc, itState := q.it } ∧ post q = true := by
   let initial := Flow.entry pc it
   have hsi : s.itState = initial.it := by
     simp only [initial, Flow.entry]
@@ -173,5 +205,20 @@ theorem checkBranch_sound (prof : Profile) (P : Perm32) {s : State} {pc : Addr32
   have heq' : s' = { s with pc := q.pc, itState := q.it } := heq
   exact ⟨q.toFlow, hp, heq' ▸ he, hpost⟩
 
+abbrev checkBranch (imm : Int) (width : Nat) :=
+  checkTaken (.b imm width)
+
+namespace Flow
+
+abbrev checkNop (width : Nat) := checkTaken (.nop width)
+
+theorem checkNop_eq (width : Nat) (pc : Addr32) (it : BitVec 8) (post : Flow → Bool) :
+    checkNop width pc it post =
+      post ⟨pc + BitVec.ofNat 32 width, if (it.toNat &&& 0xF) != 0 then State.itAdvance it else 0#8⟩ := by
+  change post ⟨pc + BitVec.ofNat 32 width, advance (entry pc it).it⟩ = _
+  simp [entry, advance]
+  split <;> simp_all
+
+end Flow
 end Lower
 end NoCompiler.Armv7em
