@@ -349,8 +349,11 @@ encodings automatically use the mixed-width export. The generated lemmas use the
 uses PC+2 for compressed links, and treats double-register transfers as exact
 64-bit moves. `ordinaryStep` transports ordinary integer step proofs into that
 model. The typed checker and its original RV64 semantics still use the
-fixed-width profile. The mixed model covers a subset of RV64C and double-register
-transfers. Floating-point arithmetic and environment steps are outside this model.
+fixed-width profile. The mixed model covers the RV64C integer subset used by compiled code,
+FP loads/stores and register transfers, and LR/SC/AMO. F/D arithmetic, FP CSR accesses and
+`fence` run as one deterministic step whose meaning is left unspecified (`Operation.unmodeled`).
+Environment steps are outside this model. The choices and their reasons are in
+docs/rel/rv64mixed.md.
 
 `NoCompiler.Rel.reach_of_call` and `NoCompiler.A64.Rel.reach_of_call` join
 the actual control transfer, a callee checked under a delegated subset of the
