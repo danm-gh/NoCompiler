@@ -1,0 +1,147 @@
+import NoCompiler.Shared.MOp
+import NoCompiler.Rel.NormSound
+
+/-! Translate width-polymorphic integer micro-expressions to Gen word terms. -/
+namespace NoCompiler.Generic.Rel
+
+open Shared
+open NoCompiler.Rel (Tm Env nf)
+
+private def ringOp : Shared.BinOp → Option ROp
+  | .add => some .add
+  | .sub => some .sub
+  | .mul => some .mul
+  | .and => some .and
+  | .or => some .or
+  | .xor => some .xor
+  | _ => none
+
+private theorem setWidth_sub {n w : Nat} (h : n ≤ w) (a b : BitVec w) :
+    (a - b).setWidth n = a.setWidth n - b.setWidth n := by
+  have eq : (a - b).setWidth n + b.setWidth n = a.setWidth n := by
+    rw [← BitVec.setWidth_add _ b h, BitVec.sub_add_cancel]
+  simpa only [BitVec.add_sub_cancel] using congrArg (· - b.setWidth n) eq
+
+private theorem ringOp_sound {w : Nat} (hw : w ≤ 64) {op : Shared.BinOp} {rop : ROp}
+    (h : ringOp op = some rop) (a b : Word) :
+    (evalR rop a b).setWidth w = op.eval (a.setWidth w) (b.setWidth w) := by
+  cases op <;> simp [ringOp] at h
+  all_goals
+    subst rop
+    simp [evalR, Shared.BinOp.eval, BitVec.setWidth_add _ _ hw,
+      BitVec.setWidth_mul _ _ hw, setWidth_sub hw]
+
+/-- Word terms represent a machine value by their low machine-width bits. The supported
+    operations commute with taking those bits, so intermediate terms can stay at width 64. -/
+def word {w : Nat} {R : Type} (reg : R → Option Tm) (pc : Option Tm) :
+    VExp w R → Option Tm
+  | .lit v => some (.lit (v.zeroExtend 64))
+  | .reg r => reg r
+  | .pc => pc
+  | .bin op a b => do
+    let bop ← ringOp op
+    let ta ← word reg pc a
+    let tb ← word reg pc b
+    pure (nf (.rop bop ta tb))
+  | .not a => (word reg pc a).map fun t => nf (.rop .xor t (.lit (BitVec.allOnes 64)))
+  | _ => none
+
+theorem word_sound {w : Nat} {R A : Type} (hw : w ≤ 64) {ρ : Env}
+    {reg : R → Option Tm} {pc : Option Tm} {s : MState w R A}
+    (hreg : ∀ {r u}, reg r = some u → (u.W ρ).setWidth w = s.reg r)
+    (hpc : ∀ {u}, pc = some u → (u.W ρ).setWidth w = s.pc)
+    {e : VExp w R} {term : Tm} (h : word reg pc e = some term) :
+    (term.W ρ).setWidth w = e.eval s := by
+  induction e generalizing term with
+  | lit v =>
+    simp only [word, Option.some.injEq] at h
+    subst term
+    simp [VExp.eval, Tm.W_lit, BitVec.setWidth_setWidth_of_le _ hw]
+  | reg r => exact hreg h
+  | pc => exact hpc h
+  | bin op a b ha hb =>
+    cases hrop : ringOp op with
+    | none => simp [word, hrop] at h
+    | some rop =>
+      cases hta : word reg pc a with
+      | none => simp [word, hrop, hta] at h
+      | some ta =>
+        cases htb : word reg pc b with
+        | none => simp [word, hrop, hta, htb] at h
+        | some tb =>
+          simp only [word, hrop, hta, htb] at h
+          change some (nf (.rop rop ta tb)) = some term at h
+          cases h
+          simp only [NoCompiler.Rel.nf_W, Tm.W_rop, VExp.eval]
+          rw [ringOp_sound hw hrop, ha hta, hb htb]
+  | not a ih =>
+    obtain ⟨u, hu, h⟩ := Option.map_eq_some_iff.mp h
+    subst term
+    simp only [NoCompiler.Rel.nf_W, Tm.W_rop, Tm.W_lit, evalR, BitVec.xor_allOnes,
+      BitVec.setWidth_not hw, ih hu, VExp.eval]
+  | zext | sext | flag => cases h
+
+
+/-- Zero-extend the low machine-width bits of a Gen word term. -/
+def low (w : Nat) (t : Tm) : Tm :=
+  nf (.rop .and t (.lit ((BitVec.allOnes w).setWidth 64)))
+
+theorem low_sound (w : Nat) (ρ : Env) (t : Tm) :
+    (low w t).W ρ = ((t.W ρ).setWidth w).setWidth 64 := by
+  rw [low, NoCompiler.Rel.nf_W, Tm.W_rop, Tm.W_lit]
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp only [evalR, BitVec.getLsbD_and, BitVec.getLsbD_setWidth, BitVec.getLsbD_allOnes,
+    decide_eq_true (show i < 64 from hi), Bool.true_and, Bool.and_comm]
+
+
+/-- Translate conditions whose word operands use the same low-width interpretation. -/
+def condition {w : Nat} {R : Type} (reg : R → Option Tm) (pc : Option Tm)
+    (flags : FlagBit → Option Tm) : CExp w R → Option Tm
+  | .tt => some (.blit true)
+  | .flag f => flags f
+  | .eq a b => (word reg pc a).bind fun x =>
+    (word reg pc b).map fun y => nf (.br .beq (low w x) (low w y))
+  | .ult a b => (word reg pc a).bind fun x =>
+    (word reg pc b).map fun y => nf (.br .bltu (low w x) (low w y))
+  | .not c => (condition reg pc flags c).map fun t => nf (.bnot t)
+  | _ => none
+
+theorem condition_sound {w : Nat} {R A : Type} (hw : w ≤ 64) {ρ : Env}
+    {reg : R → Option Tm} {pc : Option Tm} {flags : FlagBit → Option Tm} {s : MState w R A}
+    (hreg : ∀ {r u}, reg r = some u → (u.W ρ).setWidth w = s.reg r)
+    (hpc : ∀ {u}, pc = some u → (u.W ρ).setWidth w = s.pc)
+    (hflag : ∀ {f u}, flags f = some u → u.B ρ = s.flags.get f)
+    {c : CExp w R} {term : Tm} (h : condition reg pc flags c = some term) :
+    term.B ρ = c.eval s := by
+  induction c generalizing term with
+  | tt => cases h; rfl
+  | flag f => exact hflag h
+  | not c ih =>
+    obtain ⟨u, hu, h⟩ := Option.map_eq_some_iff.mp h
+    subst term
+    simp only [NoCompiler.Rel.nf_B, Tm.B_bnot, CExp.eval, ih hu]
+  | eq a b =>
+    obtain ⟨x, hx, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨y, hy, h⟩ := Option.map_eq_some_iff.mp h
+    subst term
+    simp only [NoCompiler.Rel.nf_B, Tm.B_br, evalBr, low_sound, CExp.eval,
+      word_sound hw hreg hpc hx, word_sound hw hreg hpc hy]
+    rw [Bool.eq_iff_iff]
+    simp only [beq_iff_eq]
+    constructor
+    · intro h
+      simpa [BitVec.setWidth_setWidth_of_le _ hw] using congrArg (BitVec.setWidth w) h
+    · intro h
+      rw [h]
+  | ult a b =>
+    obtain ⟨x, hx, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨y, hy, h⟩ := Option.map_eq_some_iff.mp h
+    subst term
+    simp only [NoCompiler.Rel.nf_B, Tm.B_br, evalBr, low_sound, CExp.eval,
+      word_sound hw hreg hpc hx, word_sound hw hreg hpc hy,
+      BitVec.ult, BitVec.toNat_setWidth, Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le
+        (BitVec.isLt _) (Nat.pow_le_pow_right (by decide) hw))]
+  | slt | and | or => cases h
+
+end NoCompiler.Generic.Rel

@@ -18,11 +18,44 @@ example (prof : Profile) (σ : NoCompiler.Rel.Side) (pc : Word) (width : Nat)
     nopViaLowering prof width σ =
       .next (setIT { σ with pc := some ((pc.truncate 32 + BitVec.ofNat 32 width).zeroExtend 64) }
         (if ((itOf σ).toNat &&& 0xF) != 0 then State.itAdvance (itOf σ) else itOf σ)) := by
+  have hword :
+      Generic.Rel.word (fun _ : Lower.Reg => none) (σ.pc.map NoCompiler.Rel.Tm.lit)
+        (.bin .add .pc (.lit (BitVec.ofNat 32 width))) =
+      some (.lit (pc + (BitVec.ofNat 32 width).zeroExtend 64)) := by
+    rw [hp]
+    rfl
+  have hlow : (pc + (BitVec.ofNat 32 width).zeroExtend 64).truncate 32 =
+      pc.truncate 32 + BitVec.ofNat 32 width := by
+    rw [BitVec.truncate_eq_setWidth, BitVec.setWidth_add _ _ (by decide),
+      BitVec.truncate_eq_setWidth]
+    simp
   cases prof <;>
     simp only [nopViaLowering, Generic.Rel.sym, Lower.isa, Lower.lowerFor, Instr.feature,
       Profile.allowsFeature, ↓reduceIte, Lower.lower, Lower.fallthrough,
-      Generic.Rel.Symbolic.run, symbolicFlow, flowStep, hp, Option.map_some, itOf,
+      Generic.Rel.Symbolic.run, symbolicFlow, flowStep, hword, hlow, itOf,
       Generic.Rel.Result.finish] <;> rfl
+
+
+private def resultPc : NoCompiler.Rel.Res → Option Word
+  | .next σ => σ.pc
+  | _ => none
+
+example : resultPc (branchViaLowering 2 2 (symbolic 0xfffffffc)) = some 2 :=
+  by decide +kernel
+
+example : resultPc (branchViaLowering (-4) 4 (symbolic 0x1000)) = some 0x1000 :=
+  by decide +kernel
+
+example : (match branchViaLowering 1 2 (symbolic 0x1000) with
+    | .stuck => true | _ => false) = true :=
+  by decide +kernel
+
+-- The dispatcher preserves the legacy dead outcome for an odd branch target.
+example : outsideSym .base (fun op m a => .ld op m a) 0x1000 0x1002 0
+    (.b 1 2) (symbolic 0x1000) = .dead := rfl
+
+#print axioms NoCompiler.Generic.Rel.word_sound
+#print axioms NoCompiler.Generic.Rel.condition_sound
 
 #print axioms NoCompiler.Armv7em.Rel.check_sound
 #print axioms NoCompiler.Armv7em.Rel.sym_sound
