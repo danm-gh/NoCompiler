@@ -2,6 +2,7 @@ import NoCompiler.A64.Lower.Data
 import NoCompiler.A64.Lower.Logic
 import NoCompiler.A64.Lower.Pair
 import NoCompiler.A64.Lower.Vector
+import NoCompiler.A64.Lower.Replicate
 
 namespace NoCompiler.A64.Lower
 
@@ -42,6 +43,7 @@ def memoryBody : Arm64.Instr → Option (List Op)
   | .str size rt addr => some (store size rt addr)
   | .ldp w signed rt1 rt2 addr => some (loadPair w signed rt1 rt2 addr)
   | .stp w rt1 rt2 addr => some (storePair w rt1 rt2 addr)
+  | .simdLd1r q size rn post rm vt => some (replicateLoad q size rn post rm vt)
   | _ => none
 
 private def memoryEffects (i : Arm64.Instr) (s : Arm64.State) : Bool × List (Ev 64) :=
@@ -60,6 +62,10 @@ private def memoryEffects (i : Arm64.Instr) (s : Arm64.State) : Bool × List (Ev
     let size := intPairSize w
     let ea := A64.ea s addr
     (pairOk s true size addr, [.wr ea size.bytes, .wr (ea + BitVec.ofNat 64 size.bytes) size.bytes])
+  | .simdLd1r _ size rn _ _ _ =>
+    let sz := Arm64.MemWidth.ofBits size
+    let ea := s.readReg64 rn
+    (Arm64.checkRegSPAligned s rn && s.mem.canRead ea sz.bytes, [.rd ea sz.bytes])
   | _ => (false, [])
 
 def lower (i : Arm64.Instr) : Option (List Op) :=
@@ -166,6 +172,15 @@ private theorem stp_status (s : Arm64.State) (w rt1 rt2 addr) :
       simp [hp, Arm64.State.advancePC, Arm64.State.writeReg64, Arm64.State.setMem]
       split <;> rfl
 
+private theorem ld1r_status (s : Arm64.State) (q size rn post rm vt) :
+    (A64.exec (.simdLd1r q size rn post rm vt) s).status = .Running ↔
+      s.status = .Running ∧ (memoryEffects (.simdLd1r q size rn post rm vt) s).1 = true := by
+  simp only [memoryEffects, A64.exec, Arm64.execInstWithSvc, Bool.and_eq_true]
+  by_cases hsp : Arm64.checkRegSPAligned s rn = true <;> simp [hsp, Arm64.State.setStatus]
+  by_cases hp : s.mem.canRead (s.readReg64 rn) (Arm64.MemWidth.ofBits size).bytes = true <;>
+    simp [hp, Arm64.State.setStatus]
+  cases post <;> rfl
+
 private theorem memory_status {i : Arm64.Instr} {ops : List Op}
     (hi : memoryBody i = some ops) (s : Arm64.State) :
     (A64.exec i s).status = .Running ↔ s.status = .Running ∧ (memoryEffects i s).1 = true := by
@@ -174,6 +189,7 @@ private theorem memory_status {i : Arm64.Instr} {ops : List Op}
   · exact str_status ..
   · exact ldp_status ..
   · exact stp_status ..
+  · exact ld1r_status ..
 
 private theorem memory_run {i : Arm64.Instr} {ops : List Op} (hi : memoryBody i = some ops)
     (s : Arm64.State) :
@@ -185,6 +201,7 @@ private theorem memory_run {i : Arm64.Instr} {ops : List Op} (hi : memoryBody i 
   · exact run_store ..
   · exact run_loadPair ..
   · exact run_storePair ..
+  · exact run_replicateLoad ..
 
 private theorem memory_perm {i : Arm64.Instr} {ops : List Op} (hi : memoryBody i = some ops)
     (s : Arm64.State) (P : Perm) :

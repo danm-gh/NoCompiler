@@ -206,6 +206,11 @@ private def dotResult :=
 
 example : dotResult = some (0x1004, 0x400000005) := by decide +kernel
 
+example : vectorResult (.simdLd1r false 0 .sp false 31 0)
+    { memEntry with sp := 0x2010 } =
+      some (some (0x1004, 0x1010101010101010, { z := true }, 0), [.rd 0x2010 1]) :=
+  by decide +kernel
+
 #print axioms Lower.isaAll
 #print axioms Lower.isa
 #print axioms Lower.run_lower

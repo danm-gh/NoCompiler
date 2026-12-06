@@ -21,6 +21,7 @@ inductive Opaque where
   | value (op : ValueOp)
   | vector (op : VectorOp)
   | dot (d : Ext.Dot.Instr)
+  | replicate (q : Bool) (size : Arm64.MemWidth) (vt : BitVec 5)
 
 /-- Keep the native memory representation and the state fields outside the
 integer datapath in the auxiliary state. -/
@@ -53,6 +54,9 @@ theorem unview_view (s : Arm64.State) : unview (view s) = s := by
 def physicalPerm (m : Arm64.Memory) (write : Bool) (a : Word) (n : Nat) : Bool :=
   if write then m.canWrite a n else m.canRead a n
 
+def replicated (q : Bool) (size : Arm64.MemWidth) (v : Word) : BitVec 128 :=
+  Arm64.mapSimdLanes q (size.bytes * 8) 0 (fun _ => v.zeroExtend 128)
+
 def sem : OpSem 64 Slot Opaque Arm64.State where
   accessOk s write a n := physicalPerm s.mem write a n
   storeAux s a n := s.setMem (storeMetadata s.mem a n)
@@ -70,6 +74,8 @@ def sem : OpSem 64 Slot Opaque Arm64.State where
     | .dot d, _, f, s =>
       let out := Ext.Dot.exec d s
       ([], f, { s with vregs := out.vregs })
+    | .replicate q size vt, xs, f, s =>
+      ([], f, s.writeVReg128 vt (replicated q size (xs.headD 0)))
 
 @[simp] theorem sem_running (xs : List Word) (f : Flags) (s : Arm64.State) :
     sem.opSem .running xs f s = ([if s.status = .Running then 1 else 0], f, s) := rfl

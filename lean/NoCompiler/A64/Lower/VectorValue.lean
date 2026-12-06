@@ -6,6 +6,8 @@ namespace NoCompiler.A64.Lower
 def vectorOnly : Arm64.Instr → Bool
   | .fpDataProc1 .. | .fpDataProc2 .. | .fpDataProc3 .. | .fpImm ..
   | .fpCompare .. | .fpCondCompare .. | .fpCondSelect ..
+  | .simdTwoRegMisc .. => true
+  | .simdPermute .. | .simdExt .. | .simdTbl .. => true
   | .simdAddpScalar .. | .simdDupScalar .. | .simdPmull .. | .simdThreeDiff .. => true
   | _ => false
 
@@ -56,5 +58,9 @@ theorem vector_result (op : VectorOp) (s : Arm64.State) (hs : s.status = .Runnin
     all_goals repeat' (first | rfl | (split <;> try simp_all only
       [vectorResult, Arm64.State.advancePC, ↓reduceIte, Arm64.ExecStatus.noConfusion]))
 
-
+  case simdTwoRegMisc q u size opc rn rd _ =>
+    cases u <;> cases q <;> simp only [Bool.not_false, Bool.not_true, Bool.false_and,
+      Bool.true_and, Bool.and_false, Bool.and_true, Bool.false_eq_true, ↓reduceIte]
+    all_goals repeat' (first | rfl | (split <;> try simp_all only
+      [vectorResult, Arm64.State.advancePC, ↓reduceIte, Arm64.ExecStatus.noConfusion]))
 end NoCompiler.A64.Lower
