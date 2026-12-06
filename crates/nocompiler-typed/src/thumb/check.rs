@@ -1402,7 +1402,12 @@ pub fn check_program(program: &Program) -> Report {
     for (annot, line) in &program.sigs {
         match sig::resolve_for(annot, *line, &mut names, &BTreeMap::new(), Target::Thumb) {
             Ok(sig) => {
-                signatures.insert(sig.name.clone(), sig);
+                let name = sig.name.clone();
+                if signatures.insert(name.clone(), sig).is_some() {
+                    report
+                        .errors
+                        .push((name, error(*line, Rule::Sig, "duplicate signature")));
+                }
             }
             Err(msg) => report
                 .errors

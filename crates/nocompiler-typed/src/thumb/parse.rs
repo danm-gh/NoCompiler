@@ -779,6 +779,7 @@ pub fn parse(src: &str) -> Result<Program, ParseError> {
     let mut sigs: Vec<(SSig, usize)> = Vec::new();
     let mut funcs: Vec<Func> = Vec::new();
     let mut pending_annots: Vec<(usize, Annot)> = Vec::new();
+    let mut function_labels = std::collections::BTreeSet::new();
     let mut pending_labels: Vec<(String, usize)> = Vec::new();
     let mut cur: Option<Func> = None;
     let mut cur_sig_lines: Vec<String> = Vec::new();
@@ -865,6 +866,12 @@ pub fn parse(src: &str) -> Result<Program, ParseError> {
             let cand = rest[..colon].trim();
             if !cand.is_empty() && !cand.contains(char::is_whitespace) {
                 if !cand.starts_with('.') {
+                    if !function_labels.insert(cand.to_string()) {
+                        return Err(ParseError {
+                            line: line_no,
+                            msg: format!("duplicate function label {cand}"),
+                        });
+                    }
                     if let Some(f) = cur.take() {
                         funcs.push(f);
                     }
@@ -894,8 +901,13 @@ pub fn parse(src: &str) -> Result<Program, ParseError> {
             msg: "instruction outside a function".into(),
         })?;
         let pc_idx = func.instrs.len();
-        for (lab, _) in pending_labels.drain(..) {
-            func.labels.insert(lab, pc_idx);
+        for (label, line) in pending_labels.drain(..) {
+            if func.labels.insert(label.clone(), pc_idx).is_some() {
+                return Err(ParseError {
+                    line,
+                    msg: format!("duplicate label {label}"),
+                });
+            }
         }
         let annots = std::mem::take(&mut pending_annots);
         func.instrs.push(PInstr {
