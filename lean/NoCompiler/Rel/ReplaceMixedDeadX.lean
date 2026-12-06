@@ -6,12 +6,13 @@ import NoCompiler.Rel.ReplaceMixedDead
 `ReplaceMixedDead.simV` keeps two processes related after the replaced region while the
 caller-saved registers that the region's certificate does not observe are *dead*: at each pc of
 the dead map `K` the original reads none of the registers that may differ before writing them.
-What the simulation uses is one fact per step, `DeadStepHyp`: at a reached running state whose pc
-is in `K` (not an `ecall`), a state agreeing with it on the registers that agree there steps, in
-the original, to a state agreeing on the registers that agree at the new pc.
+What the simulation (`simVS`/`refineVS`) uses is one fact per step, `DeadStepHyp`
+(`ReplaceMixedDead`): at a reached running state whose pc is in `K` (not an `ecall`), a state
+agreeing with it on the registers that agree there steps, in the original, to a state agreeing on
+the registers that agree at the new pc.
 
-- `deadStepHyp_of_deadOk`: the return-site scan (`deadOk`, a kernel `decide` over the original's
-  image) gives it.
+- `deadStepHyp_of_deadOk` (`ReplaceMixedDead`): the return-site scan (`deadOk`, a kernel `decide`
+  over the original's image) gives it.
 - When the scan cannot follow the continuation, which happens at a dynamic jump reached with dead
   registers left (the `ret` of a function the continuation calls, an indirect call), those pcs are
   exceptions `Xs` (`deadOkX`). Each is checked statically for what it reads (`deadJumpOk`).
@@ -26,23 +27,6 @@ open NoCompiler NoCompiler.Shared NoCompiler.Rel NoCompiler.Rel.Replace
 open NoCompiler.Rel.RV64Mixed (Image Width Operation decodeFetched)
 open NoCompiler.Rel.RV64MixedLower (isa)
 open NoCompiler.Rel.ReplaceCtxRV64 (SysEnv)
-
-/-! ## The per-step fact -/
-
-section
-variable (E : SysEnv) (imgL : Image) (P : Dom) (s0 : RV64Mixed.State)
-
-/-- **The dead-register step fact**: at a reached running state whose pc is in the dead map `K`
-    and is not an `ecall`, every state agreeing with it as `K` allows there (memory but `Z`)
-    steps in the original to a state agreeing with the successor as `K` allows at the successor's
-    pc. (`simV` uses this, from `deadOk`.) -/
-def DeadStepHyp (Z : Word → Prop) (K : DeadMap) : Prop :=
-  ∀ l t l', ReachedM E imgL P s0 l → inP P l → (K.lookup l.integer.pc).isSome = true →
-    imgL.fetch l.integer.pc ≠ some (.ordinary, 0x00000073) →
-    AgV (vAt K l.integer.pc) Z l t → RV64Mixed.Step imgL Perm.top l l' →
-    ∃ t', RV64Mixed.Step imgL Perm.top t t' ∧ AgV (vAt K l'.integer.pc) Z l' t'
-
-end
 
 /-- A step depends on the image only through the fetch at the pc. -/
 theorem step_transfer {imgL imgR : Image} {t t' : RV64Mixed.State}
@@ -123,19 +107,6 @@ theorem step_congr_post {img : Image} {Z : Word → Prop} {K : DeadMap}
       exact ⟨fun r hr => ag1.reg r (hcov r hr), fun g _ => ag1.flag g (hF g), ag1.mem,
         ag1.pc, ag1.aux⟩
 
-/-! ## From the scan -/
-
-/-- **The scan gives the step fact** (`deadOk`, with H-miss for the reads). -/
-theorem deadStepHyp_of_deadOk {E : SysEnv} {imgL : Image} {P : Dom} {s0 : RV64Mixed.State}
-    {D : Dom} {Z : Word → Prop} {K : DeadMap} (hdead : deadOk imgL.fetch D K = true)
-    (hmiss : MissHypM E imgL P s0 D Z) : DeadStepHyp E imgL P s0 Z K := by
-  intro l t l' reach hl hk hs ag st
-  cases hks : K.lookup l.integer.pc with
-  | none => rw [hks] at hk; cases hk
-  | some ks =>
-    have ⟨hD, _, hstep⟩ := deadOk_mem hdead hks
-    exact step_congrV (imgR := imgL) st (hstep hs) rfl (hmiss l reach hl hD) ag
-
 /-! ## The scan with exceptions and the jump contract -/
 
 /-- At an exception pc: the instruction reads no register that may differ there and leaves the
@@ -193,9 +164,9 @@ theorem deadOkX_nil {fetch : Word → Option (Width × BitVec 32)} {D : Dom} {K 
   unfold deadOk at h; unfold deadOkX
   simpa using h
 
-/-- In the region every register agrees (`deadOkX`). -/
-theorem vAt_inX {fetch : Word → Option (Width × BitVec 32)} {D : Dom} {K : DeadMap}
-    {Xs : List Word} (h : deadOkX fetch D K Xs = true) {pc : Word} (hD : D.mem pc) :
+/-- The dead map has no pc of the region (`deadOkX`; `hKD` of `refineVS`). -/
+theorem lookup_none_of_deadOkX {fetch : Word → Option (Width × BitVec 32)} {D : Dom}
+    {K : DeadMap} {Xs : List Word} (h : deadOkX fetch D K Xs = true) (pc : Word) (hD : D.mem pc) :
     K.lookup pc = none := by
   cases hk : K.lookup pc with
   | none => rfl
