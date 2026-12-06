@@ -165,6 +165,36 @@ private theorem findPayload {ps : List Phdr} {p : Phdr} {a : Nat}
           omega
       simp [excludes, ih tailApart tail]
 
+private theorem executable_payload {board : Board} {img : Image.Image} {a : Nat} {p : Phdr}
+    (layout : layoutOk board img = true) (executable : img.executable a = true)
+    (found : img.segmentAt a = some p) :
+    p ∈ payloads img ∧ lmaContains p a = true ∧ p.paddr = p.vaddr ∧ a < p.vaddr + p.filesz := by
+  have member : p ∈ img.loads := List.mem_of_find?_eq_some found
+  have atAddr := List.find?_some (p := fun q : Phdr => q.contains a) found
+  have exec : p.executable = true := by simpa [Image.Image.executable, found] using executable
+  have segments := (Bool.and_eq_true_iff.mp layout).2
+  have hseg := (Bool.and_eq_true_iff.mp (List.all_eq_true.mp segments p member)).1
+  have hx : xip p = true := by simpa [exec] using hseg
+  obtain ⟨eqAddr, eqSize⟩ := of_decide_eq_true (Bool.and_eq_true_iff.mp hx).1
+  simp only [Phdr.contains, decide_eq_true_eq] at atAddr
+  have inFile : a < p.vaddr + p.filesz := by omega
+  exact ⟨by simp [payloads, member, show p.filesz > 0 by omega],
+    by simp [lmaContains, eqAddr, atAddr.1, inFile], eqAddr, inFile⟩
+
+/-- Every executable virtual address lies in the checked XIP Flash window. -/
+theorem executable_in_flash {board : Board} {img : Image.Image}
+    (layout : layoutOk board img = true) {a : Nat} (executable : img.executable a = true) :
+    board.flashLo ≤ a ∧ a < board.flashHi := by
+  cases found : img.segmentAt a with
+  | none => simp [Image.Image.executable, found] at executable
+  | some p =>
+    obtain ⟨payload, contains, _, _⟩ := executable_payload layout executable found
+    have bounds := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp
+      (Bool.and_eq_true_iff.mp layout).1).1).2
+    obtain ⟨lo, hi⟩ := of_decide_eq_true (List.all_eq_true.mp bounds p payload)
+    simp only [lmaContains, decide_eq_true_eq] at contains
+    omega
+
 theorem holds_executable {board : Board} {img : Image.Image}
     (layout : layoutOk board img = true) (outside : Addr32 → Byte) :
     Image.Holds img 0 (memory img outside) := by
@@ -172,30 +202,43 @@ theorem holds_executable {board : Board} {img : Image.Image}
   cases found : img.segmentAt a with
   | none => simp [Image.Image.executable, found] at executable
   | some p =>
-    have member : p ∈ img.loads := List.mem_of_find?_eq_some found
-    have atAddr := List.find?_some (p := fun q : Phdr => q.contains a) found
-    have exec : p.executable = true := by simpa [Image.Image.executable, found] using executable
-    obtain ⟨layoutPrefix, segments⟩ := Bool.and_eq_true_iff.mp layout
-    obtain ⟨flashBounds, apart⟩ := Bool.and_eq_true_iff.mp layoutPrefix
-    have hseg := (Bool.and_eq_true_iff.mp (List.all_eq_true.mp segments p member)).1
-    have hx : xip p = true := by simpa [exec] using hseg
-    obtain ⟨eqAddr, eqSize⟩ := of_decide_eq_true (Bool.and_eq_true_iff.mp hx).1
-    simp only [Phdr.contains, decide_eq_true_eq] at atAddr
-    have inFile : a < p.vaddr + p.filesz := by omega
-    have payload : p ∈ payloads img := by
-      simp [payloads, member, show p.filesz > 0 by omega]
-    have inFlash : lmaContains p a = true := by
-      simp [lmaContains, eqAddr, atAddr.1, inFile]
-    have fits := List.all_eq_true.mp (Bool.and_eq_true_iff.mp flashBounds).2 p payload
+    obtain ⟨payload, inFlash, eqAddr, inFile⟩ := executable_payload layout executable found
+    obtain ⟨flashBounds, apart⟩ := Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp layout).1
     have hi := (of_decide_eq_true (Bool.and_eq_true_iff.mp flashBounds).1).2.1
-    have nowrap : a < 2 ^ 32 := by
-      have := of_decide_eq_true fits
-      omega
+    have nowrap := Nat.lt_of_lt_of_le (executable_in_flash layout executable).2 hi
     have result : flashByte img a = some b := by
       simpa [flashByte, findPayload apart payload inFlash, eqAddr] using
         (show (some (img.bytes.data[p.offset + (a - p.vaddr)]?.getD 0)) = some b by
           simpa [Image.Image.byte, found, inFile] using value)
     simp [memory, result, Nat.mod_eq_of_lt nowrap]
+
+/-- SRAM-only permissions cannot modify the XIP code bound to the ELF. -/
+theorem protected_of_sram_writes {board : Board} {img : Image.Image} {code : Code} {L : Nat}
+    {P : Perm32} (layout : layoutOk board img = true)
+    (bound : Image.thumbBind img L code = true) (base : code.base = BitVec.ofNat 32 L)
+    (writes : ∀ x, P.writable x → board.sramLo ≤ x.toNat ∧ x.toNat < board.sramHi) :
+    Protected code P := by
+  intro x writable inCode
+  let i := (x - code.base).toNat
+  have index : i < (Image.thumbBytes L code).bytes.size := by
+    simpa [Image.thumbBytes, Code.mem, i] using inCode
+  have bind : Image.bindCheck img (Image.thumbBytes L code) = true :=
+    (Bool.and_eq_true_iff.mp bound).2
+  have ⟨inFlashLo, inFlashHi⟩ := executable_in_flash layout (Image.bindCheck_byte bind index).1
+  have windows := (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp
+    (Bool.and_eq_true_iff.mp layout).1).1).1
+  obtain ⟨_, flashHi, _, _, apart⟩ := of_decide_eq_true windows
+  have location : x = BitVec.ofNat 32 (L + i) := by
+    rw [BitVec.ofNat_add, ← base]
+    change x = code.base + BitVec.ofNat 32 (x - code.base).toNat
+    rw [BitVec.ofNat_toNat, BitVec.setWidth_eq, BitVec.add_comm, BitVec.sub_add_cancel]
+  change L + i < board.flashHi at inFlashHi
+  have noWrap : L + i < 2 ^ 32 := by omega
+  have address : x.toNat = L + i := by
+    rw [location, BitVec.toNat_ofNat, Nat.mod_eq_of_lt noWrap]
+  obtain ⟨sramLo, sramHi⟩ := writes x writable
+  change board.flashLo ≤ L + i at inFlashLo
+  rcases apart with h | h <;> omega
 
 theorem loaded {board : Board} {img : Image.Image} {seed : State} {code : Code} {L : Nat}
     (layout : layoutOk board img = true)

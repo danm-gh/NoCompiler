@@ -41,6 +41,15 @@ theorem proofRun_toHw {prof : Profile} {c : Code} {P : Perm32} {D : Dom32}
       obtain ⟨hardwareTail, outside⟩ := ih (tail _ checked) (Loaded.of_step load protect checked)
       exact ⟨.step inside (checked.toHw load) hardwareTail, outside⟩
 
+/-- A checked typed execution has a finished hardware run from its loaded image. -/
+theorem Exec.finishesHardware {prof : Profile} {c : Code} {P : Perm32} {D : Dom32}
+    {Q : State → Prop} {s : State} (typed : Exec prof c P D Q s)
+    (loaded : c.Loaded s.mem) (protect : Protected c P) :
+    ∃ t, HwRun prof D s t ∧ ¬ InD D t ∧ Q t := by
+  obtain ⟨t, run, post⟩ := Core.Exec.run_exists (fun _ _ h => Step.mono (le_top P) h) typed
+  obtain ⟨hardware, outside⟩ := proofRun_toHw run typed loaded protect
+  exact ⟨t, hardware, outside, post⟩
+
 /-- Refinement between two separately loaded programs on their finished
 hardware executions. The left witness comes from the checked replacement
 result, and both directions preserve the actual exit states. -/

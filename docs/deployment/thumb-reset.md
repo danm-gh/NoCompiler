@@ -38,3 +38,18 @@ The linked replacement pair changes one byte in the leaf. Under the fixture's
 board and power-on seed, both checked hardware traces return with the same PC,
 r0, and initialized words. An application with other startup code, memory
 ranges or inputs needs its own prefix evidence.
+
+## Typed firmware replacement certificates
+
+A `ThumbFlash.LaunchCertificate` binds a static ELF to a board, code image,
+checked closed Thumb program and startup prefix. For a particular power-on
+state, `Ready` supplies the successful prefix replay, the reached ABI entry,
+the application precondition and protection of the loaded code. The two
+sides can have distinct Flash memories.
+
+`ThumbFlash.ReplacementCertificate` checks a common board and that the flashed bytes agree
+outside the physical replacement slot and uses the shared related-entry
+checker on the two closed program bodies. Its soundness theorem supplies
+both hardware startup prefixes and matches each finished candidate body
+run with a finished original body run. The observation compares memory
+effects against each side's own loaded entry memory.
