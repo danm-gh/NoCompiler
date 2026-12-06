@@ -689,13 +689,66 @@ def iteSimp (dec : Path → Tm → Option Bool) (P : Path) (c : Tm) : Option (Pa
   let f := fun t => norm (fx.foldl (fun t dv => iteFix dv.1 dv.2 t) t)
   some (P.map fun q => (f q.1, q.2), f c)
 
+/-- Replace the term `t0` (an `ite`) by `r` wherever it occurs. -/
+def iteTo (t0 r : Tm) (t : Tm) : Tm :=
+  if t = t0 then r else
+  match t with
+  | .ite d a b => .ite (iteTo t0 r d) (iteTo t0 r a) (iteTo t0 r b)
+  | .rop op a b => .rop op (iteTo t0 r a) (iteTo t0 r b)
+  | .rwop op a b => .rwop op (iteTo t0 r a) (iteTo t0 r b)
+  | .uop op a => .uop op (iteTo t0 r a)
+  | .sh op a n => .sh op (iteTo t0 r a) n
+  | .shw op a n => .shw op (iteTo t0 r a) n
+  | .ld op m a => .ld op (iteTo t0 r m) (iteTo t0 r a)
+  | .b2w d => .b2w (iteTo t0 r d)
+  | .br op a b => .br op (iteTo t0 r a) (iteTo t0 r b)
+  | .bnot d => .bnot (iteTo t0 r d)
+  | .st w m a x => .st w (iteTo t0 r m) (iteTo t0 r a) (iteTo t0 r x)
+  | .uf f a b d => .uf f (iteTo t0 r a) (iteTo t0 r b) (iteTo t0 r d)
+  | t => t
+
+/-- The `ite` terms in a term. -/
+def itesT : Tm → List Tm
+  | .ite d a b => .ite d a b :: (itesT d ++ itesT a ++ itesT b)
+  | .rop _ a b | .rwop _ a b | .br _ a b | .ld _ a b => itesT a ++ itesT b
+  | .uop _ a | .sh _ a _ | .shw _ a _ | .b2w a | .bnot a => itesT a
+  | .st _ m a x | .uf _ m a x => itesT m ++ itesT a ++ itesT x
+  | _ => []
+
+/-- An `ite` of two words that the path shows equal where the condition does not pick the first
+    (then the `ite` is the first), or where it does (then the second): `max s 0` under `s ≤ 0`. -/
+def collOf (dec : Path → Tm → Option Bool) (P : Path) : Tm → Option (Tm × Tm)
+  | .ite d a b =>
+    if a.isW && b.isW then
+      if dec (P ++ [(d, false)]) (.br .beq a b) == some true then some (.ite d a b, a)
+      else if dec (P ++ [(d, true)]) (.br .beq a b) == some true then some (.ite d a b, b)
+      else none
+    else none
+  | _ => none
+
+/-- Collapse the `ite`s whose branches the path shows equal where it matters. -/
+def iteColl (dec : Path → Tm → Option Bool) (P : Path) (c : Tm) : Option (Path × Tm) :=
+  let rs := ((c :: P.map (·.1)).flatMap itesT).eraseDups.filterMap (collOf dec P)
+  if rs.isEmpty then none else
+  let f := fun t => norm (rs.foldl (fun t tr => iteTo tr.1 tr.2 t) t)
+  some (P.map fun q => (f q.1, q.2), f c)
+
+/-- `iteSimp`, then `iteColl`. -/
+def itePrep (dec : Path → Tm → Option Bool) (P : Path) (c : Tm) : Option (Path × Tm) :=
+  match iteSimp dec P c with
+  | some (P1, c1) =>
+    match iteColl dec P1 c1 with
+    | some r => some r
+    | none => some (P1, c1)
+  | none => iteColl dec P c
+
 /-- Arithmetic decision; when it fails, after fixing the decided `ite`s, then with the case split
     on shift amounts. -/
 def decArithWith (ref : List (Tm × Bool) → Bool) (P : Path) (c : Tm) : Option Bool :=
   match decArith1 ref P c with
   | some b => some b
   | none =>
-    match iteSimp (decArith1 ref) P c with
+    match itePrep (decArith1 ref) P c with
     | some (P', c') =>
       match decArith1 ref P' c' with
       | some b => some b
@@ -1981,6 +2034,113 @@ theorem iteSimp_sound {dec : Path → Tm → Option Bool} (hd : DecSound dec) {P
     obtain ⟨q0, hq0, rfl⟩ := List.mem_map.1 hq
     simp only; rw [hB]; exact hP q0 hq0
 
+theorem iteTo_eval (ρ : Env) (t0 r : Tm) (h : t0.eval ρ = r.eval ρ) :
+    ∀ t, (iteTo t0 r t).eval ρ = t.eval ρ := by
+  intro t
+  induction t with
+  | ite d a b ihd iha ihb =>
+    unfold iteTo
+    split
+    · rename_i he; subst he; exact h.symm
+    · show (if (Tm.eval ρ (iteTo t0 r d)).B then _ else _) = (if (Tm.eval ρ d).B then _ else _)
+      rw [ihd, iha, ihb]
+  | _ =>
+    unfold iteTo
+    split
+    · rename_i he; subst he; exact h.symm
+    · simp_all [Tm.eval, ← Tm.eval_W, ← Tm.eval_B, ← Tm.eval_M] <;> rfl
+
+theorem collOf_sound {dec : Path → Tm → Option Bool} (hd : DecSound dec) {P : Path} {t : Tm}
+    {tr : Tm × Tm} (h : collOf dec P t = some tr) {ρ : Env} (hP : P.Holds ρ) :
+    tr.1.eval ρ = tr.2.eval ρ := by
+  cases t with
+  | ite d a b =>
+    have hext : ∀ v : Bool, d.B ρ = v → (P ++ [(d, v)]).Holds ρ := by
+      intro v hv q hq
+      rcases List.mem_append.1 hq with hq | hq
+      · exact hP q hq
+      · simp only [List.mem_singleton] at hq; subst hq; exact hv
+    have e : (Tm.ite d a b).eval ρ = if d.B ρ = true then a.eval ρ else b.eval ρ := rfl
+    by_cases hw : (a.isW && b.isW) = true
+    · have ha : a.isW = true := (Bool.and_eq_true_iff.1 hw).1
+      have hb : b.isW = true := (Bool.and_eq_true_iff.1 hw).2
+      have hab : ∀ v : Bool, d.B ρ = v → dec (P ++ [(d, v)]) (.br .beq a b) = some true →
+          a.eval ρ = b.eval ρ := by
+        intro v hv hq
+        have := hd ρ _ _ _ hq (hext v hv)
+        simp only [Tm.B_br, evalBr] at this
+        exact Tm.eval_eq_of_W ha hb ρ (by simpa using this)
+      by_cases h1 : dec (P ++ [(d, false)]) (.br .beq a b) = some true
+      · have : collOf dec P (.ite d a b) = some (.ite d a b, a) := by
+          simp [collOf, hw, h1]
+        rw [this] at h; cases h
+        show (Tm.ite d a b).eval ρ = a.eval ρ
+        rw [e]
+        cases hdv : d.B ρ
+        · exact (hab false hdv h1).symm
+        · rfl
+      · by_cases h2 : dec (P ++ [(d, true)]) (.br .beq a b) = some true
+        · have : collOf dec P (.ite d a b) = some (.ite d a b, b) := by
+            simp [collOf, hw, h1, h2]
+          rw [this] at h; cases h
+          show (Tm.ite d a b).eval ρ = b.eval ρ
+          rw [e]
+          cases hdv : d.B ρ
+          · rfl
+          · exact hab true hdv h2
+        · have : collOf dec P (.ite d a b) = none := by simp [collOf, hw, h1, h2]
+          rw [this] at h; cases h
+    · have : collOf dec P (.ite d a b) = none := by simp [collOf, hw]
+      rw [this] at h; cases h
+  | _ => simp [collOf] at h
+
+theorem iteColl_sound {dec : Path → Tm → Option Bool} (hd : DecSound dec) {P P' : Path} {c c' : Tm}
+    (h : iteColl dec P c = some (P', c')) {ρ : Env} (hP : P.Holds ρ) :
+    P'.Holds ρ ∧ c'.B ρ = c.B ρ := by
+  unfold iteColl at h
+  simp only at h
+  split at h
+  · cases h
+  · simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    have hrs : ∀ tr ∈ (((c :: P.map (·.1)).flatMap itesT).eraseDups.filterMap (collOf dec P)),
+        tr.1.eval ρ = tr.2.eval ρ := by
+      intro tr htr
+      obtain ⟨t, _, ht⟩ := List.mem_filterMap.1 htr
+      exact collOf_sound hd ht hP
+    have hf : ∀ (L : List (Tm × Tm)), (∀ tr ∈ L, tr.1.eval ρ = tr.2.eval ρ) →
+        ∀ t, (L.foldl (fun t tr => iteTo tr.1 tr.2 t) t).eval ρ = t.eval ρ := by
+      intro L
+      induction L with
+      | nil => intro _ t; rfl
+      | cons tr L ih =>
+        intro hL t
+        simp only [List.foldl_cons]
+        rw [ih (fun e he => hL e (List.mem_cons_of_mem _ he)),
+          iteTo_eval ρ tr.1 tr.2 (hL tr List.mem_cons_self)]
+    have hB : ∀ t, (norm ((((c :: P.map (·.1)).flatMap itesT).eraseDups.filterMap
+        (collOf dec P)).foldl (fun t tr => iteTo tr.1 tr.2 t) t)).B ρ = t.B ρ := by
+      intro t; rw [norm_B]; unfold Tm.B; rw [hf _ hrs]
+    refine ⟨?_, hB c⟩
+    intro q hq
+    obtain ⟨q0, hq0, rfl⟩ := List.mem_map.1 hq
+    simp only; rw [hB]; exact hP q0 hq0
+
+theorem itePrep_sound {dec : Path → Tm → Option Bool} (hd : DecSound dec) {P P' : Path} {c c' : Tm}
+    (h : itePrep dec P c = some (P', c')) {ρ : Env} (hP : P.Holds ρ) :
+    P'.Holds ρ ∧ c'.B ρ = c.B ρ := by
+  unfold itePrep at h
+  split at h
+  · rename_i P1 c1 h1
+    obtain ⟨hP1, hc1⟩ := iteSimp_sound hd h1 hP
+    split at h
+    · rename_i r h2
+      cases h
+      obtain ⟨hP2, hc2⟩ := iteColl_sound hd h2 hP1
+      exact ⟨hP2, hc2.trans hc1⟩
+    · cases h; exact ⟨hP1, hc1⟩
+  · exact iteColl_sound hd h hP
+
 theorem decArithWith_sound {ref : List (Tm × Bool) → Bool} (href : RefSound ref) :
     DecSound (decArithWith ref) := by
   intro ρ P c b h hP
@@ -1989,7 +2149,7 @@ theorem decArithWith_sound {ref : List (Tm × Bool) → Bool} (href : RefSound r
   · rename_i b0 h0; cases h; exact decArith1_sound href ρ P c _ h0 hP
   · split at h
     · rename_i P' c' hs
-      obtain ⟨hP', hc⟩ := iteSimp_sound (decArith1_sound href) hs hP
+      obtain ⟨hP', hc⟩ := itePrep_sound (decArith1_sound href) hs hP
       rw [← hc]
       split at h
       · rename_i b0 h0; cases h; exact decArith1_sound href ρ P' c' _ h0 hP'
