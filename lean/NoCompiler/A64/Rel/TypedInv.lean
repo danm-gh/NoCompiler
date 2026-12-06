@@ -354,6 +354,71 @@ theorem viewAt_some {f : Fn} {pc : Word} {V : TyView} (h : viewAt f pc = some V)
     | some S => rw [hS] at h; cases h; exact ⟨_, S, hc.1, hc.2, hS, rfl⟩
   · cases h
 
+/-- Linked views keep point facts but omit bindings to the root entry registers. -/
+def linkedViewAt (owner : Word → Option Fn) (pc : Word) : Option TyView :=
+  (owner pc).bind fun f => (viewAt f pc).map fun V => { V with ent := [] }
+
+/-- Project the active checked point to Gen. The owner table must agree with
+    the active frame wherever it provides a view. -/
+theorem points_of_linked {c : Code} {D : Dom} {T : TokEnv} {s0 : Arm64.State}
+    {owner : Word → Option Fn} {w : Nat → Word}
+    (active : ∀ u, Core.Steps (A64.Step c Perm.top) (InD D) s0 u →
+      u.status = .Running → ∀ f, owner u.pc = some f →
+        ∃ frame : PointFrame, frame.fn = f ∧ frame.atPoint T u ∧
+          f.structOk = true ∧ Sig.Pre f.sig T frame.parameters frame.loans frame.entryState) :
+    Rel.Gen.PointsHold (M := mach) (linkedViewAt owner) c D s0 w := by
+  intro u steps live V hv
+  change linkedViewAt owner u.pc = some V at hv
+  cases ho : owner u.pc with
+  | none => simp [linkedViewAt, ho] at hv
+  | some f =>
+    simp only [linkedViewAt, ho, Option.bind] at hv
+    cases hview : viewAt f u.pc with
+    | none => simp [hview] at hv
+    | some V' =>
+      simp only [hview, Option.map_some, Option.some.injEq] at hv
+      subst V
+      obtain ⟨frame, hf, atPoint, checked, pre⟩ := active u steps live f ho
+      subst f
+      obtain ⟨k, S, hk, hpk, hS, rfl⟩ := viewAt_some hview
+      obtain ⟨⟨j, ι⟩, hj, hpj, S', hS', holds⟩ := atPoint
+      have heq : j = k := by
+        have eq := congrArg (fun pc => (pc - frame.fn.entry).toNat) (hpj.symm.trans hpk.symm)
+        simp only [pcOf_sub checked hj, pcOf_sub checked hk] at eq
+        omega
+      subst j
+      rw [hS] at hS'
+      cases hS'
+      obtain ⟨-, -, hn, -⟩ := structOk_spec checked
+      have h := tyView_holds (h' := Rel.Gen.regN (M := mach) u)
+        (fun r => regN_val frame.entryState r)
+        (fun r => by simp only [Rel.Gen.regN, mach, r.isLt, ite_true]; exact regN_val u r)
+        hn pre.2.1 holds
+      exact ⟨ι, h.facts, h.regs, (fun _ hp => nomatch hp), h.caps, h.sep⟩
+
+/-- The linked prefix and owner certificates discharge Gen's point premise. -/
+theorem points_of_linked_dispatch {f : Fn} {c : Code} {D : Dom} {T : TokEnv}
+    {ιp : Val} {F : TokFp} {s0 : Arm64.State}
+    {owner : Word → Option Fn} {w : Nat → Word}
+    {suspended : PointFrame → List PointFrame → Prop}
+    {resume : PointFrame → PointFrame → Arm64.State → Prop}
+    (checked : f.check c = true) (entry : Entry D f.entry s0)
+    (pre : Sig.Pre f.sig T ιp F s0)
+    (initial : suspended ⟨f, s0, ιp, F⟩ [])
+    (dispatch : ∀ {a stack s t}, InD D s → A64.Step c Perm.top s t →
+      a.atPoint T s → suspended a stack → InD D t →
+      ∃ b next, Generic.FrameMove resume a t stack b next ∧ b.atPoint T t ∧ suspended b next)
+    (inDomain : ∀ {pc g}, owner pc = some g → D.mem pc)
+    (agrees : ∀ {a stack u g}, a.atPoint T u → suspended a stack → owner u.pc = some g →
+      a.fn = g ∧ g.structOk = true ∧ Sig.Pre g.sig T a.parameters a.loans a.entryState) :
+    Rel.Gen.PointsHold (M := mach) (linkedViewAt owner) c D s0 w := by
+  apply points_of_linked (T := T)
+  intro u steps live g lookup
+  obtain ⟨frame, stack, point, pending⟩ :=
+    reach_linked_points checked entry pre initial dispatch steps ⟨inDomain lookup, live⟩
+  obtain ⟨hf, hc, hp⟩ := agrees point pending lookup
+  exact ⟨frame, hf, point, hc, hp⟩
+
 /-- The views of a typed leaf function hold on its runs (`Gen.PointsHold`, the AArch64 adapter's
     soundness). -/
 theorem points_of_typed {f : Fn} {c : Code} (hok : typedLeafOk f c = true) {T : TokEnv} {ιp : Val}

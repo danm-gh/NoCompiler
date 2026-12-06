@@ -246,7 +246,8 @@ and loans. `local_point_step` handles ordinary instructions in a function
 that can also contain calls. `CalleeRun.pointFrame` opens the shared ABI
 contract and initializes a resolved callee at its checked entry. It exposes
 the continuation under the callee's actual exit, postcondition and frame
-evidence. For a resolved direct call, `PointFrame.directCall` matches the
+evidence. For a resolved ordinary call, `PointFrame.directCall` or
+`PointFrame.registerCall` matches the
 actual instruction successor and constructs the callee point and suspended
 continuation. `PointFrame.returnStep` produces the exit and frame evidence
 from the actual return. `PointFrame.resumeAt` applies the checked caller
@@ -257,6 +258,8 @@ The component still supplies the one-step dispatch certificate. It must
 resolve each call to a body checked against the same code, carry the
 continuation and permission evidence across every nested step, and match
 actual returns to the top frame. The existing program check proves
-entry/exit summaries. Deriving dispatch from its linked function table
-and connecting the result to Gen's non-leaf point view remain separate
-proof obligations.
+entry/exit summaries. `points_of_linked_dispatch` discharges Gen's point premise from the dispatch
+certificate and an owner lookup that agrees with each reached active frame.
+Its first linked view omits entry-register bindings at all points. Deriving
+dispatch and owner agreement from the linked function table is the remaining
+checker proof obligation.
