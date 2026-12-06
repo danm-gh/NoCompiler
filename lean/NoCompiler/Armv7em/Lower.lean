@@ -149,6 +149,7 @@ def isa (prof : Profile) : IsaLowering 32 where
   exec := exec prof
   InstrOk := InstrOk prof
   handoff := fun _ _ => none
+  handoffOk := fun _ _ => True
   lower := lower
   lower_exact := by
     intro i ops s hl
@@ -156,6 +157,7 @@ def isa (prof : Profile) : IsaLowering 32 where
     cases exec prof i s <;> rfl
   lower_access := by
     intro i ops s P hl hnf
+    simp only [implies_true, and_true]
     cases i <;> simp [lower] at hl
     case nop width =>
       subst ops

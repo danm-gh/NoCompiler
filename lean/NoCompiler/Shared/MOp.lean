@@ -305,16 +305,18 @@ structure IsaLowering (w : Nat) where
   InstrOk : Perm w → Instr → State → Prop
   /-- The ISA state passed to the environment before an external step, if reached. -/
   handoff : Instr → State → Option State
+  /-- Permission required by the environment at the state passed to it. -/
+  handoffOk : Perm w → State → Prop := fun _ _ => True
   lower : Instr → Option (List (MOp w R X))
   /-- (1) exact, both directions, success and failure. -/
   lower_exact : ∀ i ops s, lower i = some ops →
     (exec i s).map view = (@MOp.run w R X A decR I ops (view s)).1.toOption
-  /-- (2) a nonfaulting run observes exactly the ISA's access permissions. A fault may
-      stop before a required access, so permission equivalence only applies on completion
-      or at a handoff. -/
+  /-- (2) On completion or handoff, the ISA's permission judgement covers the observed
+      micro-op trace and any permissions required at the handoff. -/
   lower_access : ∀ i ops s P, lower i = some ops →
     (@MOp.run w R X A decR I ops (view s)).1 ≠ .fault →
-    (InstrOk P i s ↔ ∀ e ∈ (@MOp.run w R X A decR I ops (view s)).2, e.allowedBy P)
+    (InstrOk P i s ↔ (∀ e ∈ (@MOp.run w R X A decR I ops (view s)).2, e.allowedBy P) ∧
+      ∀ t, handoff i s = some t → handoffOk P t)
   /-- (3) exact correspondence of the state handed to the environment. The run follows
       the chosen branches of nested conditionals and stops at the first trap or fault. -/
   lower_sys : ∀ i ops s, lower i = some ops →
@@ -382,6 +384,28 @@ theorem handoff_of_run_trap {i : L.Instr} {ops} {s : L.State} {m : MState w L.R 
     simp only [hh, Option.map_some, Out.handoff, Option.some.injEq] at h
     rw [← h, L.unview_view]
 
+/-- Ordinary completion has no environment permission obligation. -/
+theorem lower_access_ok {i : L.Instr} {ops} {s : L.State} {m : MState w L.R L.A}
+    (P : Perm w) (hl : L.lower i = some ops) (hr : (L.runAt i ops s).1 = .ok m) :
+    L.InstrOk P i s ↔ ∀ e ∈ (L.runAt i ops s).2, e.allowedBy P := by
+  have hnone : L.handoff i s = none := by
+    have hs := L.lower_sys i ops s hl
+    unfold runAt at hr
+    rw [hr] at hs
+    cases ho : L.handoff i s <;> simp [ho, Out.handoff] at hs ⊢
+  have hnf : (L.runAt i ops s).1 ≠ .fault := by simp [hr]
+  rw [L.lower_access i ops s P hl hnf, hnone]
+  simp [runAt]
+
+/-- A trap requires permissions for the trace and for the state given to the environment. -/
+theorem lower_access_trap {i : L.Instr} {ops} {s : L.State} {m : MState w L.R L.A}
+    (P : Perm w) (hl : L.lower i = some ops) (hr : (L.runAt i ops s).1 = .trap m) :
+    L.InstrOk P i s ↔ (∀ e ∈ (L.runAt i ops s).2, e.allowedBy P) ∧
+      L.handoffOk P (L.unview m) := by
+  have hnf : (L.runAt i ops s).1 ≠ .fault := by simp [hr]
+  rw [L.lower_access i ops s P hl hnf, L.handoff_of_run_trap hl hr]
+  simp [runAt]
+
 /-- A fault has neither an ordinary successor nor an environment handoff. -/
 theorem run_fault_iff {i : L.Instr} {ops} {s : L.State} (hl : L.lower i = some ops) :
     (L.runAt i ops s).1 = .fault ↔ L.exec i s = none ∧ L.handoff i s = none := by
@@ -400,11 +424,9 @@ theorem safe_iff {i : L.Instr} {ops} {s : L.State} (P : Perm w) (hl : L.lower i 
     (L.InstrOk P i s ∧ L.exec i s ≠ none) ↔
       ((∀ e ∈ (L.runAt i ops s).2, e.allowedBy P) ∧ (L.runAt i ops s).1.toOption ≠ none) := by
   rw [Ne, L.exec_none_iff hl]
-  by_cases hn : (L.runAt i ops s).1.toOption = none
-  · simp [hn]
-  · have hnf : (L.runAt i ops s).1 ≠ .fault := fun hf => hn (hf ▸ rfl)
-    unfold runAt at hnf ⊢
-    rw [L.lower_access i ops s P hl hnf]
+  cases hr : (L.runAt i ops s).1 with
+  | ok m => simp [hr, Out.toOption, L.lower_access_ok P hl hr]
+  | fault | trap => simp [hr, Out.toOption]
 
 end IsaLowering
 

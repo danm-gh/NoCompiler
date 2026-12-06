@@ -240,11 +240,8 @@ theorem checkInstruction_sound {w : Nat} {D : Type} (L : IsaLowering w)
   rw [hr] at hv
   have heq : m = L.view (L.unview m) := Option.some.inj hv
   refine ⟨L.unview m, q', ?_, hex, heq ▸ hm, hpost⟩
-  apply (L.lower_access i ops s P hl ?_).mpr
-  · rw [hr]
-    exact he
-  · rw [hr]
-    simp
+  apply (L.lower_access_ok P hl (congrArg Prod.fst hr)).mpr
+  simpa [IsaLowering.runAt, hr] using he
 
 end Transfer
 end NoCompiler.Generic
