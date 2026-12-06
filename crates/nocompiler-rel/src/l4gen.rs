@@ -22,6 +22,8 @@ use std::process::{Command, ExitCode};
 
 use nocompiler_rv::isa::{IOp, Instr, Reg, decode};
 
+mod deadx;
+
 /// All 31 registers, in the order the region certificate lists them.
 /// The registers a caller sees after the call besides the results (RISC-V psABI): the
 /// callee-saved `s0`–`s11`, and `ra`, `sp`, `gp`, `tp`.
@@ -537,6 +539,25 @@ impl L4Args {
             }
             None => ALL_OUTS.into(),
         };
+        // Where the plain scan gives up: the dead map with exceptions (`deadx`), whose jumps
+        // the input contract H-deadjump covers (reported only; `Rel/ReplaceMixedDeadX`).
+        let dead_x = match (&dead, &outs_r) {
+            (None, Some(o)) => {
+                let k0: BTreeSet<u8> = CALLER_SAVED
+                    .into_iter()
+                    .filter(|r| !o.contains(r))
+                    .collect();
+                deadx::dead_map_x(&text, &deadx::functions(&elf.bytes), &rets, &k0, lo, hi)
+                    .map(|(_, xs)| xs.iter().map(|x| hex(*x)).collect::<Vec<_>>())
+            }
+            _ => None,
+        };
+        if let Some(xs) = &dead_x {
+            eprintln!(
+                "l4: dead map with the jump contract H-deadjump at {}",
+                xs.join(", ")
+            );
+        }
         eprintln!(
             "l4: observed registers: {}",
             if dead.is_some() {
@@ -1032,6 +1053,7 @@ impl L4Args {
                 "candidate_elf": keep.join("cand.elf").display().to_string(),
                 "call_sites": sites.iter().map(|s| hex(*s)).collect::<Vec<_>>(),
                 "prechecks": problems,
+                "dead_jump_contract": dead_x,
                 "theorem": format!("{p}.Main.l4_contracts"),
             })
         );
