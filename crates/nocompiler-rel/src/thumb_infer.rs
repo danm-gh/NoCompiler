@@ -110,6 +110,17 @@ impl Cfg {
             |pc| at(pc).map_or(pc + 2, |x| x.0.next().get()),
             |pc| at(pc).and_then(|x| x.1),
             |pc| !at(pc).is_some_and(|x| matches!(x.0.flow, Flow::Branch(_) | Flow::Return)),
+            // a conditional branch on the flags (not `cbz`/`cbnz`): the instruction before it
+            |pc| match (at(pc), self.index(pc)) {
+                (Some(x), Some(i))
+                    if i > 0
+                        && matches!(x.0.flow, Flow::CondBranch(_))
+                        && !x.0.mnemonic.starts_with("cb") =>
+                {
+                    self.pcs[i - 1]
+                }
+                _ => pc,
+            },
         )
     }
 }

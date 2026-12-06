@@ -44,6 +44,9 @@ def reachesIn (c : Code) (D : Dom) (src dst : Word) : Bool :=
       else go n (succs p ++ todo) (p :: seen)
   go (4 * (domPcs D).length + 4) [src] []
 
+/-- `h ≤ p` as addresses. -/
+def h0le (h p : Word) : Bool := decide (h.toNat ≤ p.toNat)
+
 /-- Each loop (by back edge): the head, then the block leaders up to its last back edge. A
     backward branch counts only if its target reaches it (otherwise it closes no loop). -/
 def loopCands (c : Code) (D : Dom) : List (List Word) :=
@@ -55,7 +58,12 @@ def loopCands (c : Code) (D : Dom) : List (List Word) :=
     | some t => if t.toNat ≤ pc.toNat ∧ D.mem t ∧ reachesIn c D t pc then some (t, pc) else none
     | none => none
   let heads := (backs.map (·.1)).eraseDups.toArray.qsort (fun a b => a.toNat < b.toNat) |>.toList
-  heads.map fun h =>
+  -- a `b.cond` reads the flags, which a cut does not relate: its latch point is the
+  -- instruction before it (the comparison)
+  let latchPt := fun (b : Word × Word) => match instrAt c b.2 with
+    | some (.bCond _ _) => if h0le b.1 (b.2 - 4) then (b.1, b.2 - 4) else b
+    | _ => b
+  heads.map fun h => withLatches (backs.map latchPt) h <|
     let last := (backs.filter (·.1 == h)).foldl (fun m b => if m.toNat < b.2.toNat then b.2 else m) h
     h :: ((leaders.filter fun l => h.toNat < l.toNat ∧ l.toNat ≤ last.toNat ∧ D.mem l).toArray.qsort
       (fun a b => a.toNat < b.toNat)).toList
@@ -68,6 +76,20 @@ def segEnds (X : Cert) (cL : Code) (DL : Dom) (cR : Code) (DR : Dom) (σL σR : 
     let outsR ← Rel.Gen.sideRun isa (Rel.Gen.cfgR isa decInfer X cR DR) X.fuel stR σR oL.2
     pure (outsR.map fun oR => (oL.1, oR.1, oR.2))
   pure ps.flatten
+
+/-- Rel/Infer.lean's `endsAlign` with the AArch64 step. -/
+def endsAlign (X : Cert) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) :
+    Bool :=
+  let ok := fun (e : Side × Side × Path) => match e.1.pc, e.2.1.pc with
+    | none, none => true
+    | some _, some _ => (cutIdx X e.1 e.2.1).isSome
+    | _, _ => false
+  match segEnds X cL DL cR DR (entrySide eL) (X.rightEntry eR) (factsPath X.pre) with
+  | none => false
+  | some es => es.all ok && es.all fun e =>
+      match e.1.pc with
+      | none => true
+      | some _ => ((segEnds X cL DL cR DR e.1 e.2.1 e.2.2).map (·.all ok)).getD false
 
 def samples (X : Cert) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word)
     (rounds cap : Nat) : List Sample := Id.run do
@@ -97,7 +119,7 @@ def slotsOf (zone : Nat) (ms : List Tm) : List (Tm × Nat) :=
 /-- The invariant at a cut from its samples (Rel/Infer.lean's `invOf`, AArch64 registers). -/
 def invOf (zone : Nat) (ss : List Sample) :
     List (Reg × Tm) × List (Reg × Tm) × List (Tm × Nat × Tm) × List (Tm × Nat × Tm) × List Nat × Bool ×
-      List Nat :=
+      List Nat × List Tm :=
   Id.run do
   let regs : List Reg := List.finRange 32
   let stL := slotsOf zone (ss.map (·.L.mem))
@@ -139,6 +161,8 @@ def invOf (zone : Nat) (ss : List Sample) :
   let basis := indep.map (linsL ·.1)
   let mut vars := indep.map (·.2.1)
   let mut exprsR : List Tm := []
+  let mut rels : List Tm := []
+  let mut rints : List Nat := []
   for o in obs do
     let vs := valsR o.1
     match constant vs with
@@ -146,7 +170,17 @@ def invOf (zone : Nat) (ss : List Sample) :
     | none =>
       match affine basis (vs.map lin) with
       | some (cs, D) => exprsR := exprsR ++ [combo (indep.map (·.2.1)) cs D]
-      | none => exprsR := exprsR ++ [.var o.2.2]; vars := vars ++ [o.2.2]
+      | none =>
+        exprsR := exprsR ++ [.var o.2.2]; vars := vars ++ [o.2.2]
+        -- a scaled relation to the left variables (a counter of an unrolled loop)
+        match scaledFact basis (indep.map (·.2.1)) (vs.map lin) o.2.2 with
+        | some f => rels := rels ++ [f]; rints := rints ++ [o.2.2]
+        | none =>
+          -- a degree-2 relation to a left counter (a strength-reduced `t += k` on the right)
+          let ctrs := indep.map fun o => (o.2.1, linsL o.1)
+          match prodFact ctrs (List.range 8) (vs.map lin) o.2.2 with
+          | some f => rels := rels ++ [f]
+          | none => pure ()
   let both := obs.zip exprsR
   let rL := both.filterMap fun (o, _) => match o.1 with | .reg r => some (r, exprL o) | _ => none
   let rR := both.filterMap fun (o, e) => match o.1 with | .reg r => some (r, e) | _ => none
@@ -157,7 +191,13 @@ def invOf (zone : Nat) (ss : List Sample) :
   let counter := fun (vs : List Tm) => vs.all fun v => (lin v).ts.all fun (_, a) =>
     match a with | .var i => i < 32 | _ => false
   let ints := (indep.filter fun o => counter (valsL o.1)).map (·.2.1)
-  return (rL, rR, sL, sR, vars, baseR, ints)
+  -- degree-2 relations of the other variables (x0–x7 as the argument factor)
+  let ctrs := (indep.filter fun o => counter (valsL o.1)).map fun o => (o.2.1, linsL o.1)
+  -- (a strength-reduced `t = (i − 1)·k` is linear in the entry registers per sample, so it is a
+  -- counter too: every variable is tried, against the other counters)
+  let prods := indep.filterMap fun o =>
+    prodFact ctrs (List.range 8) (linsL o.1) o.2.1
+  return (rL, rR, sL, sR, vars, baseR, ints ++ rints, rels ++ prods)
 
 /-- The entry registers (other than x30 and sp) a list of terms mentions. -/
 def entryVars (ts : List Tm) : List Tm :=
@@ -269,11 +309,11 @@ def withTable (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Wo
 def propose (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X0 : Cert) : Cert :=
   let ss := samples X0 cL DL eL cR DR eR 3 24
   let cuts1 := X0.cuts.zipIdx.map fun (C, i) =>
-    let (rL, rR, sL, sR, vars, bR, ints) := invOf X0.zone (ss.filter (·.cut == i))
+    let (rL, rR, sL, sR, vars, bR, ints, rels) := invOf X0.zone (ss.filter (·.cut == i))
     { C with vars := vars, regsL := rL, regsR := rR, slotsL := sL, slotsR := sR, baseR := bR,
              facts := candFacts ints X0.pre
                (((rL ++ rR).filter fun (q : Reg × Tm) => q.2 != .var q.1.val).map (·.2) ++
-                 (sL ++ sR).map (·.2.2)) }
+                 (sL ++ sR).map (·.2.2)) ++ rels }
   houdini { X0 with cuts := cuts1 } cL DL eL cR DR eR 8
 
 /-- Propose a certificate; `pre` is kept as given. -/
@@ -289,12 +329,16 @@ def infer (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) 
     if checkI cL DL eL cR DR eR base then
       return (withTable cL DL eL cR DR eR base, true)
     return (base, false)
-  let ratios : List (Nat × Nat) := [(1, 1), (2, 1), (1, 2)]
   let mut last := base
-  let tries := (ratios.flatMap fun r => (cutChoices (lL.zip lR)).map fun c => (c, r)).take 24
+  -- as Rel/Infer.lean's `infer`: loop pairings, ratios, choices; unaligned ones skipped
+  let tries := loopTries lL lR
+  let mut solved := 0
   for (choice, (kL, kR)) in tries do
+    if solved ≥ 24 then break
     let cuts0 : List Cut := choice.zipIdx.map fun ((pL, pR), i) =>
       { pcL := pL, pcR := pR, kL := kL, kR := kR, mem := i + 1 }
+    if !endsAlign { base with cuts := cuts0 } cL DL eL cR DR eR then continue
+    solved := solved + 1
     let X2 := propose cL DL eL cR DR eR { base with cuts := cuts0 }
     last := X2
     if checkI cL DL eL cR DR eR X2 then
@@ -375,8 +419,10 @@ def inferU (fL fR : Fn) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom
   let lR := loopCands cR DR
   if lL.isEmpty && lR.isEmpty then return (X, ok)
   let base : Rel.Cert := { outs := outs, zone := zone, pre := pre }
-  let ratios : List (Nat × Nat) := [(1, 1), (2, 1), (1, 2)]
-  let tries := (ratios.flatMap fun r => (cutChoices (lL.zip lR)).map fun c => (c, r)).take 24
+  -- the alignments `infer` tries (k:1 ratios, latches), those whose segment ends can align
+  let tries := ((loopTries lL lR).filter fun (choice, (kL, kR)) =>
+    endsAlign { base with cuts := choice.zipIdx.map fun ((pL, pR), i) =>
+      { pcL := pL, pcR := pR, kL := kL, kR := kR, mem := i + 1 } } cL DL eL cR DR eR).take 24
   return Rel.Gen.inferPoints base tries (propose cL DL eL cR DR eR) (uniForA fL fR)
     (checkIU cL DL eL cR DR eR)
     (fun Y => checkU cL DL eL cR DR eR Y && uniOkWith fL fR Y) (X, false)

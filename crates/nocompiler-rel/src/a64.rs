@@ -542,6 +542,15 @@ pub fn general(
             given_pre.push(crate::relcert::lean(&t));
         }
     }
+    // the Lean proposer: the buffers' entry facts from sample runs (no wrap, no overlap with the
+    // stack zone or a written buffer), as the Rust proposers put in their certificates
+    if !rust && o.cert.is_none() {
+        for f in crate::a64_infer::buffer_pre(l, r, outs, zone) {
+            let t = crate::relcert::parse_expr(&f, &std::collections::BTreeMap::new())
+                .map_err(|e| format!("buffer fact {f}: {e}"))?;
+            given_pre.push(crate::relcert::lean(&t));
+        }
+    }
     let pre = format!("(([{}] : List Tm) ++ {auto})", given_pre.join(", "));
     // the facts every cut gets: the signatures' (typed), else the given entry facts (entry values
     // are fixed, so the checker re-establishes them at each cut from the entry's)

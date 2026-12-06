@@ -440,6 +440,40 @@ the branch inside the function (`infer.rs` `reaches`). Lean `loopCands` applies 
 
 Measure: `c1-loops-{unroll2,unroll2-nopre,unroll4,endptr}` × 2 ISAs (7 pairs today).
 
+**Built (rel/loop-infer, agent I, 2026-12-06).** What was built differs from the plan above in two places:
+
+* Cut points are the loop latches (back-edge sources), not the heads: at a latch both loops
+  have done whole iterations, so a k:1 cut needs no peeled remainder in the invariant. A remainder
+  loop gets no cut of its own; it is explored inside the segment that leaves the unrolled loop,
+  and the facts that bound it (`n & 3`) come from the precondition. Two cuts on one left pc with
+  different `kL` would conflict, as cut lookup is by pc.
+* Exit alignment needs no new kind of fact. The counter relation (`i = n - 2·r`), found by
+  solving among the visit counters, plus the precondition's parity fact refutes "left returns
+  while right reaches the cut".
+  An AArch64 `b.cond` latch reads flags, which a cut cannot hold, so the instruction before it
+  stands for the latch.
+
+Ratios come from per-run visit counts (Rust, `infer::ratios`, up to 16:1) or from a fixed list
+filtered by segment ends (Lean, `loopRatios`/`endsAlign`).
+
+F3 `c1-loops` pairs, automatic native stage, run alone (full-1 outcome → now):
+
+| pair | full-1 | after k:1 (before the rq-kernel merge) | now (with 03fe1c28) |
+|---|---|---|---|
+| rv64 unroll4 | rejected-nocert | **proved** 12.8 s | unknown |
+| rv64 unroll2 | rejected-differ | **proved** 4.0 s | unknown |
+| rv64 endptr | rejected-differ | **proved** 3.3 s | **proved** 3.3 s |
+| rv64 unroll2-nopre (negative) | rejected | rejected | rejected |
+| a64 endptr | proved | proved | proved |
+| a64 unroll4, unroll2 | rejected | rejected | rejected |
+| a64 unroll2-nopre (negative) | rejected | rejected | rejected |
+
+So the gain was +3 Proved on RV64 and is +1 now. 03fe1c28 (`Arith.refutes` uses the extended
+query only when the goal is an equality) removes the parity reasoning that the exit refutation
+needs on a branch-condition literal, so unroll2/unroll4 go back to "one side returns while the
+other reaches a cut". The request to G is in coord.md (18:1x). The A64 unroll pairs fail the same
+way, at cut `0x21013c~0x2101d8`.
+
 ### 8.3 Loop fusion and fission (different numbers of loops)
 
 One loop on one side covers two loops on the other side. The cut relates the left head of loop 1
@@ -461,6 +495,43 @@ sequence. Two things are needed:
 Measure: `c1-loops-{fuse,fission}` and `regalloc-loopspill` × 2 ISAs (6 pairs), with
 `fuse-bad` kept as the negative.
 
+**First step done (agent I, 2026-12-06): per-cut visit counts do not suffice for `fuse`/`fission`.**
+`fuse_l` sums `p` in one loop and `q` in a second loop; `fuse_r` sums both in one loop; nothing
+is stored. The right head runs one visit sequence per call, so "the same right head on a second
+visit sequence" does not exist in one run. With the cut features that exist (`stepL`/`stepR`
+for one waiting side, `carry`, `retL`), every phase order loses one of the sums:
+
+* left loop 1 ∥ right loop (1:1): `a3_L = a3_R` holds, but when left loop 2 starts the right side
+  has finished, and its `a4_R = Σq` is a cut variable that no fact relates to left's partial
+  `a4_L`. "One side returns while the other reaches a cut".
+* left loop 1 alone (right waits at entry), then left loop 2 ∥ right loop: `a4_L = a4_R` holds, but
+  left's `a3_L = Σp` was carried as a free variable and right's `a3_R` is a partial sum.
+
+An affine or degree-2 fact cannot state "`Σ_{j<i} ld(M, p+8j)`", so the invariant needs one of two
+checker extensions (both are checker work, not proposer work):
+
+1. a fold term in the term language (`sum i lo hi body`) with step rules `sum(i+1) = sum(i) +
+   body(i)`; or
+2. a self-composed product that runs the right side twice on the same input (determinism gives
+   equal final states), pairing copy 1 with left loop 1 and copy 2 with left loop 2. Each pair
+   is then an ordinary 1:1 cut, with facts like the ones that exist today.
+
+(2) also covers `fission` (swap the sides) and needs no new reasoning in `Arith`. The stored-array
+variant (range memory relations above) needs (1) or region facts in addition. The decision on
+(1) versus (2) is with G (Rel/Gen, Term). Today the Rust proposer stops earlier, with "no alignment
+of the loops fits the sample runs" (2 loops against 1), and `fuse-bad` is refused by the samples.
+
+`regalloc-loopspill` (accumulator and pointer in stack slots, 1:1) needs no new kind of cut. The
+proposer's slots and the latch cut prove it on RV64 (rejected-nocert → **proved**, 4.7 s).
+On AArch64 the Lean proposer missed it for a different reason: its samples are symbolic, and
+the right side's array load `ld(st(st(M, sp−24, …), sp−16, …), x9)` cannot move past the stack spills
+without a separation fact. The Rust proposers add buffer facts from the runs' accesses
+(`a + len <=u sp − zone || sp <=u a`, no wrap, written buffers disjoint), but the Lean route had
+no runs. Now the A64 sampler logs accesses (`Machine.log` in `nocompiler-ir`, off by default),
+`infer::buffers_of`/`buffer_facts_for` take the register file, and the Lean route
+(`a64_infer::buffer_pre`) passes the same facts as `pre`. They are entry assumptions of the
+theorem, like the RV64 ones (the caller passes separate buffers).
+
 ### 8.4 Non-affine invariants
 
 `ivsr` and `licm` need invariants that multiply a cut variable by an invariant value
@@ -477,6 +548,37 @@ Measure: `c1-loops-{fuse,fission}` and `regalloc-loopspill` × 2 ISAs (6 pairs),
   the same check with `kR = 0`.
 
 Measure: `c1-loops-{ivsr,licm,gauss}` × 2 ISAs (6 pairs).
+
+**Built (rel/loop-infer, agent I, 2026-12-06).**
+
+* `norm`: `nfRop .mul` of two non-constant operands is `LinW.mulL` of their linear forms when the
+  forms have at most 16 atom pairs. Each product of atoms is an atom with ordered operands
+  (`pmul`), so `(i + 1)·k` and `i·k + k` have one normal form. The soundness proof is the ring
+  identity `eval_mulL` in `NormSound` (standard axioms, `grind`). A product of two atoms keeps
+  its old form. Test: `RelTests/NormProduct.lean`.
+* Rust proposer (`fit`): every cut variable is tried as an affine term of two factors and their
+  product, over a basis `[1, p, q, p·q]` with `p`, `q` each a counter or an argument register (no
+  counter × counter). Each basis is small, and it needs `|basis| + 4` samples, so a spurious fit
+  is unlikely. If the term mentions no cut variable (a hoisted `a2·a2 + 1`), it replaces the
+  variable in the registers and slots. That is needed because a fact is not a substitution, and
+  `ld·v` would not meet `ld·(a2·a2) + ld`. Otherwise it becomes a fact (`v203 == v202 * a1`).
+* `norm`, for Thumb (H's CMSIS pairs): an `and` with a mask within the low word strips its other
+  operand's 32-bit masks and extensions (`maskLow`, via `strip32`), so
+  `((v − 4) & 0xffffffff) + 4` under the mask meets `v` under the mask. Proof: `maskLow_W`
+  (`strip32_eval` and a `bv_decide` lemma).
+* Lean proposer: `prodFact` also gives a right variable a degree-2 relation to a left counter
+  (A64 `ivsr`: the right `t += k` against the left `madd`).
+* `gauss` is not covered. `2·s = i·(i − 1)` holds mod 2^64 but does not determine `s` (it fixes
+  `s` only up to `2^63`), so the closed form needs the right side's parity split as an `ite`
+  invariant, and the proposer still stops at "no alignment" (one loop against none).
+
+| pair | full-1 | now |
+|---|---|---|
+| rv64 ivsr | rejected-nocert | **proved** 3.7 s (Lean proposer too, 5.7 s) |
+| rv64 licm | rejected-nocert | **proved** 3.0 s |
+| rv64 gauss | rejected-nocert | rejected (no alignment) |
+| a64 ivsr | rejected-differ | **proved** (Lean `prodFact` on the right variable) |
+| a64 licm | theorem-native | proved |
 
 ### 8.5 Non-linear arithmetic on the kernel route (built: `Rel/Arith.lean`)
 
@@ -549,6 +651,33 @@ No. From `pair-dot-scalar.s` and `integrate-pair-dot.py` (A's person recheck dir
 
 It is an acceptance test after 8.2–8.4, not a separate rule.
 
+**Run on the person binaries (2026-12-06, agent I).** The int8 `ConvPerChannel` of
+`person-orig.elf` (0x8d3e8, 0x79c bytes) against the same symbol in `person-pair-dot.elf`
+(0x8d4a4, 0xc50 bytes), A's recheck directory. The pipeline stops before any alignment is tried:
+
+1. `nocompiler equiv prove ELF:SYM ELF:SYM` fails in the CLI preflight
+   (`cli.rs`: it reads each side with `read_to_string` to detect the target, so a linked ELF is
+   "invalid-input: stream did not contain valid UTF-8"). `nocompiler-rel prove` has the same
+   preflight. The proposer itself (`nocompiler-rel infer --left ELF:ENTRY:SIZE`) reads ELFs.
+2. `nocompiler-rel infer` then rejects both sides: "built with the C extension (e_flags RVC)". The
+   RV64 relational step has no compressed instructions, so no person function reaches the
+   checker as linked.
+
+   Fixed on rel/loop-infer: the preflight takes the target from the ELF's `e_machine` (1), and the
+   `FILE.elf:SYMBOL` route of `equiv prove`, which had no RVC check and read compressed code as
+   32-bit words, now refuses RVC with the same reason as the proposer (2). (2) stays a refusal
+   until the relational step runs RV64Mixed with compressed decoding (C, rv64mixed/decode-ext);
+   person cannot reach the alignment before that.
+3. Past that (from the disassembly): the original has 30 backward-branch targets and 6 calls, the
+   candidate 39 and 12 (the pointwise path is a second loop nest that calls `nc_pair_dot`). The
+   Rust proposer stops at `ll.len() != lr.len()` ("loops differ", no candidate), and both
+   proposers pair loops in address order. The loop that would need 8:1 + fused runs is inside
+   the callee `nc_pair_dot`, so the alignment also crosses a call.
+
+So the existing 2:1 alignment is never reached. As an acceptance test this needs, besides 8.2–8.4:
+an RVC step (or a non-RVC build of both binaries), relational call handling for the inner call,
+and loop pairing that is not by count and address order (8.3).
+
 ### 8.7 Two inference implementations (Rust and Lean)
 
 Decision (user, 2026-12-06): both stay, selected with `--infer rust|lean` as for the typed
@@ -570,9 +699,9 @@ Status of the §8 items:
 | user entry facts (`--pre`, `--range`) at every cut (untyped pairs) | RV64, A64 | RV64 (`inferBlocks` `pre`), A64 (`infer` `pre`) |
 | acyclic backward branch is not a loop | RV64 `infer.rs`, A64 `a64_infer.rs` | RV64 `Rel/Infer.lean`, A64 `A64/Rel/Infer.lean` |
 | 8.5 extended query, shift split | shared checker; the certificate tables built by `proveRef` (Lean); the Rust `tab_k` template uses `refCheck` | shared |
-| 8.2 ratios from samples, exit alignment | to do | to do |
-| 8.3 phase cuts, range memory relations | to do | to do |
-| 8.4 degree-2 candidates (`invOf`), distributing `norm` (shared) | to do | to do |
+| 8.2 ratios from samples, exit alignment | built: latch cuts, `ratios` from visit counts, counter relations (RV64 `infer.rs`; A64 `a64_infer.rs` latch before `b.cond`) | built: `withLatches`, `loopRatios` + `endsAlign`, `scaledFact` (RV64 `Rel/Infer.lean`, A64 `A64/Rel/Infer.lean`) |
+| 8.3 phase cuts, range memory relations | not buildable as proposer work: needs a checker extension (fold term or self-composed product, see §8.3) | same |
+| 8.4 degree-2 candidates (`invOf`), distributing `norm` (shared) | built: `fit` degree-2 relations, hoisted argument polynomials in registers | built: `prodFact` (counter × argument register) in RV64 and A64 `invOf`; argument × argument needs nothing, as a hoisted `a·a + 1` is the same term in every symbolic sample. `norm` is shared |
 
 Division of the remaining work (coord.md, 2026-12-06): I takes 8.2–8.4 in both proposers and the
 parity test. G takes the A64 Rust proposer with callees (done) and the Thumb Rust proposer (done; the Lean
@@ -589,9 +718,13 @@ failure, and a difference in certificates is reported.
 ### 8.8 Order
 
 1. 8.5: the kernel route for non-linear arithmetic (built; requant acceptance pending).
-2. 8.2 (ratios from samples, exit alignment). ConvPerChannel needs more than 2:1 (8.6).
-3. 8.4 (degree-2 candidates, distributing `norm`).
-4. 8.3 (phase cuts, range memory relations).
+2. 8.2 (ratios from samples, exit alignment): built (rel/loop-infer). ConvPerChannel needs more
+   than 2:1 (8.6), and its RVC sides wait for RV64Mixed in the relational step.
+3. 8.4 (degree-2 candidates, distributing `norm`): built (rel/loop-infer), both proposers; `gauss`
+   open (`ite` closed form).
+4. 8.3 (phase cuts, range memory relations): blocked on a checker extension (fold term or
+   self-composed product, G's decision). `loopspill` needed no phase cut and is proved on both
+   ISAs.
 
 Each step reports the F3 class counts before and after (native and kernel), `subset-small`
 unchanged, and the labelled negatives rejected.
