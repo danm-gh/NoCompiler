@@ -16,6 +16,7 @@ inductive Opaque where
   | itDecision (branch : Bool)
   | itActive
   | setIT (bits : BitVec 8)
+  | condValue (cond : Cond)
 
 /-- Store the register file verbatim. Pipeline reads of PC can use the separate pc field. -/
 def view (s : State) : MState 32 Reg Aux :=
@@ -47,6 +48,8 @@ def sem : OpSem 32 Reg Opaque Aux where
     | .itActive =>
       ([if aux.1.toNat &&& 0xF = 0 then 0 else 1], flags, aux)
     | .setIT bits => ([], flags, (bits, aux.2))
+    | .condValue cond =>
+      ([if condHolds cond flags.n flags.z flags.c flags.v then 1 else 0], flags, aux)
 
 abbrev Op := MOp 32 Reg Opaque
 
@@ -75,6 +78,23 @@ private def branch (imm : Int) (width : Nat) : List Op :=
 
 private def readReg (r : Reg4) : VExp 32 Reg :=
   if r = Reg4.pc then .bin .add .pc (.lit 4#32) else .reg (some r)
+
+private def outsideIT : List Op :=
+  [.opaque .itActive [none] [], .guard (.eq (.reg none) (.lit 0#32))]
+
+private def conditionalJump (cond : CExp 32 Reg) (offset : Word32) (width : Nat) : Op :=
+  let target := VExp.bin .add (.bin .add .pc (.lit 4#32)) (.lit offset)
+  .ite cond [.guard (.eq (.bin .and target (.lit 1#32)) (.lit 0#32)), .setPc target]
+    [.setPc (.bin .add .pc (.lit (BitVec.ofNat 32 width)))]
+
+private def conditionalBranch (cond : Cond) (imm : Int) (width : Nat) : List Op :=
+  outsideIT ++ [.opaque (.condValue cond) [none] [],
+    conditionalJump (.eq (.reg none) (.lit 1#32)) (BitVec.ofInt 32 imm) width, .setReg none (.lit 0#32)]
+
+private def compareBranch (nz : Bool) (rn : Reg4) (imm : Nat) : List Op :=
+  let zero := CExp.eq (readReg rn) (.lit 0#32)
+  outsideIT ++ [conditionalJump (if nz then .not zero else zero) (BitVec.ofNat 32 imm) 2,
+    .setReg none (.lit 0#32)]
 
 private def moveImmediate (rd : Reg4) (value : Word32) (setFlags suppress : Bool)
     (carry : Option Bool) (width : Nat) : List Op :=
@@ -165,6 +185,8 @@ def lower : Instr → Option (List Op)
   | .nop width => some (fallthrough width)
   | .it firstCond mask => some (enterIT firstCond mask)
   | .b imm width => some (branch imm width)
+  | .bCond cond imm width => some (conditionalBranch cond imm width)
+  | .cbz nz rn imm => some (compareBranch nz rn imm)
   | .movImm rd value sf sup carry width => some (moveImmediate rd value sf sup carry width)
   | .mvnImm rd value sf carry => some (moveImmediate rd (~~~value) sf false carry 4)
   | .adr rd imm width => some (adr rd imm width)
@@ -235,6 +257,50 @@ private theorem branch_ok (prof : Profile) (P : Perm32) (imm : Int) (width : Nat
   by_cases hc : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true <;>
   simp [InstrOk, access, Instr.feature, Profile.allowsFeature, Instr.isBranch, hi, hl, hc] <;>
   simp [exec, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, hi, hl] at hex
+
+private theorem conditionalBranch_run (prof : Profile) (cond : Cond) (imm : Int)
+    (width : Nat) (s : State) :
+    MOp.run sem (conditionalBranch cond imm width) (view s) =
+      ((exec prof (.bCond cond imm width) s).elim .fault (fun s' => .ok (view s')), []) := by
+  by_cases hzero : s.itState.toNat &&& 15 = 0 <;>
+  by_cases hcond : condHolds cond s.flagN s.flagZ s.flagC s.flagV = true <;>
+  by_cases hodd : ((s.pc + 4#32) + BitVec.ofInt 32 imm)[0] = true <;>
+  simp [conditionalBranch, conditionalJump, outsideIT, MOp.run_cons, MOp.exec1, MOp.step,
+    VExp.eval, CExp.eval, BinOp.eval, seqR, MState.setReg, MState.setRegs, sem, view, lowBit_clear,
+    exec, Instr.feature, Profile.allowsFeature, itIllegal, State.inITBlock, State.setPc,
+    spWriteGuard, Instr.width, hzero, hcond, hodd] <;>
+  funext r <;> cases r <;> simp
+
+private theorem compareBranch_run (prof : Profile) (nz : Bool) (rn : Reg4)
+    (imm : Nat) (s : State) :
+    MOp.run sem (compareBranch nz rn imm) (view s) =
+      ((exec prof (.cbz nz rn imm) s).elim .fault (fun s' => .ok (view s')), []) := by
+  by_cases hzero : s.itState.toNat &&& 15 = 0 <;>
+  by_cases hpc : rn = Reg4.pc <;>
+  by_cases hreg : s.reg rn = 0#32 <;>
+  cases nz <;>
+  by_cases hodd : ((s.pc + 4#32) + BitVec.ofNat 32 imm)[0] = true <;>
+  simp [State.reg, hpc] at hreg <;>
+  (try simp [hreg] at hodd) <;>
+  simp [compareBranch, conditionalJump, outsideIT, MOp.run_cons, MOp.exec1, MOp.step,
+    VExp.eval, CExp.eval, BinOp.eval, seqR, MState.setReg, MState.setRegs, sem, view, readReg,
+    lowBit_clear, exec, Instr.feature, Profile.allowsFeature, itIllegal, State.inITBlock, State.reg,
+    State.setPc, spWriteGuard, Instr.width, hzero, hpc, hreg, hodd] <;>
+  funext r <;> cases r <;> simp [Option.elim]
+
+private theorem conditionalBranch_ok (prof : Profile) (P : Perm32) (cond : Cond) (imm : Int)
+    (width : Nat) (s : State) (hex : exec prof (.bCond cond imm width) s ≠ none) :
+    InstrOk prof P (.bCond cond imm width) s := by
+  cases hi : s.inITBlock
+  · simp [InstrOk, access, Instr.feature, Profile.allowsFeature, hi]
+  · simp [exec, Instr.feature, Profile.allowsFeature, itIllegal, hi] at hex
+
+private theorem compareBranch_ok (prof : Profile) (P : Perm32) (nz : Bool) (rn : Reg4)
+    (imm : Nat) (s : State) (hex : exec prof (.cbz nz rn imm) s ≠ none) :
+    InstrOk prof P (.cbz nz rn imm) s := by
+  cases hi : s.inITBlock
+  · simp [InstrOk, access, Instr.feature, Profile.allowsFeature, hi]
+  · simp [exec, Instr.feature, Profile.allowsFeature, itIllegal, hi] at hex
 
 private def moveResult (rd : Reg4) (value : Word32) (setFlags suppress : Bool)
     (carry : Option Bool) (width : Nat) (s : State) : Option State :=
@@ -473,6 +539,8 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
   case nop width => subst ops; rw [nop_run, nop_exec]; rfl
   case it firstCond mask => subst ops; rw [enterIT_run prof]
   case b imm width => subst ops; rw [branch_run prof]
+  case bCond cond imm width => subst ops; rw [conditionalBranch_run prof]
+  case cbz nz rn imm => subst ops; rw [compareBranch_run prof]
   case movImm rd value sf sup carry width =>
     subst ops
     rw [moveImmediate_run, movImm_exec]
@@ -520,6 +588,20 @@ def isa (prof : Profile) : IsaLowering 32 where
         intro he
         exact hnf (by rw [he]; rfl)
       simp [branch_ok prof P imm width s hex]
+    case bCond cond imm width =>
+      subst ops
+      rw [conditionalBranch_run prof] at hnf ⊢
+      have hex : exec prof (.bCond cond imm width) s ≠ none := by
+        intro he
+        exact hnf (by rw [he]; rfl)
+      simp [conditionalBranch_ok prof P cond imm width s hex]
+    case cbz nz rn imm =>
+      subst ops
+      rw [compareBranch_run prof] at hnf ⊢
+      have hex : exec prof (.cbz nz rn imm) s ≠ none := by
+        intro he
+        exact hnf (by rw [he]; rfl)
+      simp [compareBranch_ok prof P nz rn imm s hex]
     case it firstCond mask =>
       subst ops
       rw [enterIT_run prof] at hnf ⊢

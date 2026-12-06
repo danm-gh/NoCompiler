@@ -54,6 +54,19 @@ example : run (.b 6 2) entry = some (some 0x1002#32, []) := by decide +kernel
 
 example : run (.b 1 2) { entry with itState := 0 } = some (none, []) := by decide +kernel
 
+example : run (.bCond 0#4 6 2) { entry with itState := 0, flagZ := true } =
+    some (some 0x100a#32, []) := by decide +kernel
+
+-- An untaken branch does not evaluate its odd target's fault guard.
+example : run (.bCond 0#4 1 2) { entry with itState := 0 } = some (some 0x1002#32, []) := by
+  decide +kernel
+
+example : run (.cbz false Reg4.r0 6) { entry with itState := 0 } =
+    some (some 0x100a#32, []) := by decide +kernel
+
+example : run (.cbz true Reg4.r0 6) { entry with itState := 0 } =
+    some (some 0x1002#32, []) := by decide +kernel
+
 private def branchTarget (q : Lower.Flow) : Bool := q.pc == 0x100a#32 && q.it == 0#8
 
 example : Lower.checkBranch 6 2 0x1000#32 0#8 branchTarget = true := by decide +kernel
