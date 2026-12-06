@@ -1073,3 +1073,13 @@ table or a certificate observing all 31 registers.
   results, dropping each written register. It uses this route when the walk closes, and observes
   all 31 registers otherwise. E's C1 arith-mul10, rejected under all 31 for `x11`, builds L4 this
   way.
+- **Region statement and hand proofs** (`RegionEqV cL cR D e P V`, Rel/ReplaceMixedDead). This is
+  the region equivalence the whole-program theorem consumes: from an entry satisfying `P Z` with
+  the two states agreeing (memory but `Z`), the original's region run terminates, and every run of
+  it is matched by a run of the candidate agreeing on `V`. The checker gives it
+  (`regionEqV_typed`, with `P = sigPreRdV` and `V = outsV X`). A hand Lean theorem of the same
+  type can stand in: the generator's `region_proof` (module, theorem) makes `RegionOk` import it
+  instead of the certificate. `refineVE` builds the refinement from it with the dead-map scan.
+  `refineVS` takes the per-step fact `DeadStepHyp` instead of `deadOk`, with `hKD`: the region is
+  outside the dead map. `deadStepHyp_of_deadOk` gives that fact from the scan, and C's
+  Rel/ReplaceMixedDeadX gives it from a scan with exceptions plus an input contract.
