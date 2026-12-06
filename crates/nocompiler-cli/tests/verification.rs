@@ -208,7 +208,10 @@ fn safe_check_warns_about_an_unsatisfiable_precondition() {
     )
     .unwrap();
     let stderr = String::from_utf8(nc(&["safe", "check", &source], 0).stderr).unwrap();
-    assert!(stderr.contains("precondition of `f` is unsatisfiable"), "{stderr}");
+    assert!(
+        stderr.contains("precondition of `f` is unsatisfiable"),
+        "{stderr}"
+    );
     assert!(stderr.contains("assumed, not checked: g"), "{stderr}");
 }
 
