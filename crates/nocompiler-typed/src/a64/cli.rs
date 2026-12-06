@@ -250,7 +250,7 @@ fn check_program(
                         .iter()
                         .map(|p| p.display(&rep.names).to_string())
                         .collect();
-                    let flags = match &t.flags {
+                    let flags = match &t.extra.flags {
                         Some(fl) => format!(
                             " | flags of {} {} {}",
                             fl.a.display(&rep.names),
@@ -260,10 +260,10 @@ fn check_program(
                         None => String::new(),
                     };
                     let mut regs = regs;
-                    for (c, e) in &t.slots {
+                    for (c, e) in &t.slots.wide {
                         regs.push(format!("[sp₀{c:+}]: {}", e.display(&rep.names)));
                     }
-                    for (c, e) in &t.slots4 {
+                    for (c, e) in &t.slots.narrow {
                         regs.push(format!("[sp₀{c:+}, 4]: {}", e.display(&rep.names)));
                     }
                     println!("  @{k}: {} | {}{flags}", regs.join(", "), facts.join(", "));

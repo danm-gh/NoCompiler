@@ -147,19 +147,29 @@ pub fn link(args: LinkArgs) -> ExitCode {
             }
         }
     }
+    let detected = files
+        .iter()
+        .filter_map(|(_, source)| Target::detect(source));
     let target = args
         .target
         .or_else(|| {
             let bytes = std::fs::read(args.image.as_ref()?).ok()?;
             Target::of_elf(&bytes)
         })
-        .or_else(|| files.iter().find_map(|(_, src)| Target::detect(src)))
+        .or_else(|| detected.clone().find(|&target| target == Target::Thumb))
+        .or_else(|| detected.clone().next())
         .unwrap_or(Target::Riscv64);
-    if target == Target::Aarch64 {
-        if args.prove && args.export_lean.is_none() {
+    if args.certs && target != Target::Aarch64 {
+        return input_error("safe link --certs is available for AArch64");
+    }
+    if target != Target::Riscv64 {
+        if target == Target::Thumb && detected.into_iter().any(|target| target != Target::Thumb) {
+            return input_error("Thumb link inputs must all target Thumb");
+        }
+        if target == Target::Aarch64 && args.prove && args.export_lean.is_none() {
             return input_error("AArch64 safe link --prove requires --export-lean");
         }
-        let check = CheckArgs {
+        let args = CheckArgs {
             file: files[0].0.clone(),
             target: Some(target),
             ledger: None,
@@ -173,13 +183,13 @@ pub fn link(args: LinkArgs) -> ExitCode {
             lean_dir: args.lean_dir,
             loops: args.loops,
         };
-        return crate::a64::cli::link_files(&files, &check);
-    }
-    if target == Target::Thumb {
-        return input_error("safe link supports RV64 and AArch64");
-    }
-    if args.certs {
-        return input_error("safe link --certs is available for AArch64");
+        if target == Target::Aarch64 {
+            return crate::a64::cli::link_files(&files, &args);
+        }
+        let sources = files
+            .iter()
+            .map(|(path, source)| (path.as_str(), source.as_str()));
+        return crate::thumb::cli::check_sources(&args.file, sources, &args);
     }
     let r = crate::link::link(
         &files,
@@ -293,7 +303,11 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
         return crate::a64::cli::check_file(file, &src, &args);
     }
     if target == crate::target::Target::Thumb {
-        return check_thumb_lean(file, &src, &args);
+        return if file.ends_with(".lean") {
+            check_thumb_lean(file, &src, &args, false)
+        } else {
+            crate::thumb::cli::check_file(file, &src, &args)
+        };
     }
     let natural = args.natural_loops();
     let CheckArgs {
@@ -634,17 +648,17 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
 
 /// Thin Lean-checker driver for Thumb-2 (`Armv7em.Fn.check` / `Fn.check_sound`).
 ///
-/// Accepts a `.lean` file declaring one or more `def <id> : Fn` values (optionally bound to an
-/// ELF32 `EM_ARM` `--image`) and runs the Lean checker directly—no per-ISA Rust typed checker.
-fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs) -> ExitCode {
+/// Runs the Lean checker on hand-supplied or assembly-generated `Fn` records,
+/// optionally bound to an ELF32 `EM_ARM` image.
+pub(crate) fn check_thumb_lean(
+    file: &str,
+    src: &str,
+    args: &CheckArgs,
+    linked_program: bool,
+) -> ExitCode {
     use crate::lean_runtime::{self, Limits, Mode};
     use std::fmt::Write as _;
 
-    if !file.ends_with(".lean") {
-        return input_error(format!(
-            "{file}: Thumb-2 typed checks use the Lean checker; pass a .lean file defining `Armv7em.Fn` (with --image FILE.elf)"
-        ));
-    }
     if args.object.is_some() {
         return input_error("--object is not supported for Thumb-2");
     }
@@ -758,6 +772,12 @@ fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs) -> ExitCode {
             "  IO.println s!\"THUMB_CHK {name} {{{id}.check {prof} code}}\""
         );
     }
+    if linked_program {
+        let _ = writeln!(
+            eval_module,
+            "  IO.println s!\"THUMB_PROGRAM {{Prog.check {prof} code [] program}}\""
+        );
+    }
     let _ = writeln!(eval_module, "end {module}");
     let ws = match lean_runtime::workspace("thumb-safe-", None) {
         Ok(w) => w,
@@ -785,6 +805,7 @@ fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs) -> ExitCode {
             verdicts.insert(name.to_string(), val.trim() == "true");
         }
     }
+    let program_ok = !linked_program || run.out.lines().any(|line| line == "THUMB_PROGRAM true");
     if verdicts.len() != fn_defs.len() {
         let msg = run
             .out
@@ -794,7 +815,10 @@ fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs) -> ExitCode {
         return input_error(format!("{file}: {msg}"));
     }
 
-    let mut all_accepted = true;
+    let mut all_accepted = program_ok;
+    if !program_ok {
+        println!("{file}: REJECTED [lean] Armv7em.Prog.check returned false");
+    }
     for (name, _) in &fn_defs {
         let ok = verdicts.get(name).copied().unwrap_or(false);
         if ok {
@@ -816,7 +840,12 @@ fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs) -> ExitCode {
     };
     if let Some(out) = &args.export_lean {
         let mut proof_module = base_module;
-        if args.prove && blocked.is_none() {
+        if args.prove && blocked.is_none() && linked_program {
+            let _ = writeln!(
+                proof_module,
+                "theorem checked_program : Prog.check {prof} code [] program = true := by decide +kernel\n\n                 theorem program_ok (T : TokEnv32) : Lib.Ok {prof} code T (Prog.lib [] program) :=\n                   Prog.check_sound program (by intro _ _ _ h; cases h) checked_program"
+            );
+        } else if args.prove && blocked.is_none() {
             for (name, id) in &fn_defs {
                 let tid = crate::export::lean_ident(name)
                     .trim_matches(['«', '»'])
@@ -835,12 +864,22 @@ fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs) -> ExitCode {
             return input_error(format!("{out}: {e}"));
         }
         if args.prove && blocked.is_none() {
+            let linked_proof = linked_program.then(|| {
+                crate::prove::run_lean(&dir, &proof_module, &format!("{module}.program_ok"))
+            });
             for (name, _) in &fn_defs {
                 let tid = crate::export::lean_ident(name)
                     .trim_matches(['«', '»'])
                     .to_string();
-                let thm = format!("{module}.meets_{tid}");
-                match crate::prove::run_lean(&dir, &proof_module, &thm) {
+                let thm = if linked_program {
+                    format!("{module}.program_ok")
+                } else {
+                    format!("{module}.meets_{tid}")
+                };
+                let proof = linked_proof
+                    .clone()
+                    .unwrap_or_else(|| crate::prove::run_lean(&dir, &proof_module, &thm));
+                match proof {
                     Ok(ax) if crate::prove::standard(&ax) => {
                         println!("prove: {thm} (axioms: {})", ax.join(", "));
                         proved.insert(
@@ -881,7 +920,7 @@ fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs) -> ExitCode {
         let funcs: Vec<serde_json::Value> = fn_defs
             .iter()
             .map(|(name, _)| {
-                let ok = verdicts.get(name).copied().unwrap_or(false);
+                let ok = program_ok && verdicts.get(name).copied().unwrap_or(false);
                 let status = if !ok {
                     "rejected"
                 } else if proved.contains_key(name) {

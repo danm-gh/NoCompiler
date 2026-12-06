@@ -1,6 +1,7 @@
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn nc(args: &[&str], code: i32) -> Output {
     let output = Command::new(env!("CARGO_BIN_EXE_nocompiler"))
@@ -27,10 +28,19 @@ struct Temp(PathBuf);
 
 impl Temp {
     fn new(name: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("nocompiler-cli-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
+        loop {
+            let sequence = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "nocompiler-cli-{name}-{}-{sequence}",
+                std::process::id()
+            ));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return Self(dir),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("create {}: {error}", dir.display()),
+            }
+        }
     }
 
     fn path(&self, name: &str) -> String {
