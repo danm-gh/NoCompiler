@@ -32,13 +32,13 @@ def Fn.leafAt (f : Fn) (c : Code) (k : Nat) : Bool :=
 /-- Every point is `leafAt`. -/
 def Fn.leaf (f : Fn) (c : Code) : Bool := (List.range f.size).all (f.leafAt c)
 
-/-- One step from a point of a leaf function: out of the domain, or to a point. -/
-theorem point_step {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
-    (hck : ∀ k < f.size, f.instr c k = true) (hleaf : f.leaf c = true) {T : TokEnv} {ιp : Val}
+/-- A local instruction preserves its activation, or returns out of the domain. -/
+theorem local_point_step {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
+    (hck : ∀ k < f.size, f.instr c k = true) {T : TokEnv} {ιp : Val}
     {F : TokFp} {s0 : Arm64.State} (he : Entry D f.entry s0)
     (hpre : Sig.Pre f.sig T ιp F s0)
     (hmap : Mapped ((Sig.spec f.sig T).perm (ιp, F) s0) s0.mem)
-    (a : Nat × Val) (s s' : Arm64.State)
+    (a : Nat × Val) (hlk : f.leafAt c a.1 = true) (s s' : Arm64.State)
     (hat : At f (f.env T ιp F s0) a s) (hstep : A64.Step c Perm.top s s') :
     ¬ InD D s' ∨ ∃ a', At f (f.env T ιp F s0) a' s' := by
   obtain ⟨k, ι⟩ := a
@@ -48,7 +48,7 @@ theorem point_step {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
   have C := ruleCtx_of_entry hst hpre hmap h
   have hE := C.caps
   have hi0 := hck k hk
-  have hlk := List.all_eq_true.1 hleaf k (List.mem_range.2 hk)
+  dsimp only at hlk
   unfold Fn.instr at hi0
   rw [hS] at hi0
   cases hi : instrAt c (f.pcOf k) with
@@ -100,6 +100,18 @@ theorem point_step {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
     · simp at hlk
     · exact hdef hi0
 
+/-- One step from a point of a leaf function. -/
+theorem point_step {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
+    (hck : ∀ k < f.size, f.instr c k = true) (hleaf : f.leaf c = true) {T : TokEnv} {ιp : Val}
+    {F : TokFp} {s0 : Arm64.State} (he : Entry D f.entry s0)
+    (hpre : Sig.Pre f.sig T ιp F s0)
+    (hmap : Mapped ((Sig.spec f.sig T).perm (ιp, F) s0) s0.mem)
+    (a : Nat × Val) (s s' : Arm64.State)
+    (hat : At f (f.env T ιp F s0) a s) (hstep : A64.Step c Perm.top s s') :
+    ¬ InD D s' ∨ ∃ a', At f (f.env T ιp F s0) a' s' :=
+  local_point_step hst hck he hpre hmap a
+    (List.all_eq_true.1 hleaf a.1 (List.mem_range.2 hat.1)) s s' hat hstep
+
 /-- The entry point's type holds at a typed entry state. -/
 theorem at_entry {f : Fn} {c : Code} {D : Dom} (h : f.check c = true) {T : TokEnv} {ιp : Val}
     {F : TokFp} {s0 : Arm64.State} (he : Entry D f.entry s0) (hpre : Sig.Pre f.sig T ιp F s0) :
@@ -123,12 +135,51 @@ theorem steps_at {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
     (atPoint := fun v => ∃ a, At f (f.env T ιp F s0) a v)
     (s := s) (t := u) (step := A64.Step c Perm.top)
     (fun hd => h0.resolve_left (fun hn => hn hd))
-    (fun hd hstep ⟨a, ha⟩ hnext =>
+    (fun _ hstep ⟨a, ha⟩ hnext =>
       (point_step hst hck hleaf he hpre hmap a _ _ ha hstep).resolve_left (fun hn => hn hnext))
     hs
   by_cases hd : InD D u
   · exact .inr (h hd)
   · exact .inl hd
+
+/-- A dynamic activation with its own entry state, valuation, and loans. -/
+structure PointFrame where
+  fn : Fn
+  entryState : Arm64.State
+  parameters : Val
+  loans : TokFp
+
+def PointFrame.atPoint (T : TokEnv) (frame : PointFrame) (s : Arm64.State) : Prop :=
+  ∃ a, At frame.fn (frame.fn.env T frame.parameters frame.loans frame.entryState) a s
+
+/-- Reopen the entry and continuation of a checked call for a linked body.
+    The continuation is saved in the proof until the callee actually returns. -/
+theorem CalleeRun.pointFrame {f : Fn} {c : Code} {P : Perm} {D Dg : Dom}
+    {T : TokEnv} {a : Val × TokFp} {s : Arm64.State} {R : Arm64.State → Prop}
+    (run : CalleeRun c P D Dg f.entry T f.sig a s R) (checked : f.check c = true) :
+    let frame : PointFrame := ⟨f, s, a.1, a.2⟩
+    frame.atPoint T s ∧ ((Sig.spec f.sig T).callContract a Dg f.entry s).Holds P s ∧
+    ∀ t, ¬ InD Dg t → (Sig.spec f.sig T).Done a s t →
+      Frame ((Sig.spec f.sig T).perm a s) s.mem t.mem → R t := by
+  obtain ⟨_, _, entry, pre, _, loans, finish⟩ := run
+  exact ⟨at_entry checked entry pre, (Sig.spec f.sig T).callContract_holds a entry loans,
+    fun t outside done frame => finish t ⟨outside, done, frame⟩⟩
+
+/-- Machine-prefix soundness for a linked component with certified frame transitions. -/
+theorem reach_linked_points {f : Fn} {c : Code} {D : Dom} {T : TokEnv}
+    {ιp : Val} {F : TokFp} {s0 u : Arm64.State}
+    {suspended : PointFrame → List PointFrame → Prop}
+    {resume : PointFrame → PointFrame → Arm64.State → Prop}
+    (checked : f.check c = true) (entry : Entry D f.entry s0)
+    (pre : Sig.Pre f.sig T ιp F s0)
+    (initial : suspended ⟨f, s0, ιp, F⟩ [])
+    (dispatch : ∀ {a stack s t}, InD D s → A64.Step c Perm.top s t →
+      a.atPoint T s → suspended a stack → InD D t →
+      ∃ b next, Generic.FrameMove resume a t stack b next ∧ b.atPoint T t ∧ suspended b next)
+    (steps : Core.Steps (A64.Step c Perm.top) (InD D) s0 u) (inside : InD D u) :
+    ∃ frame stack, frame.atPoint T u ∧ suspended frame stack := by
+  have start : (PointFrame.mk f s0 ιp F).atPoint T s0 := at_entry checked entry pre
+  exact Generic.reach_frames start initial dispatch steps inside
 
 theorem pcOf_sub {f : Fn} (hst : f.structOk = true) {k : Nat} (hk : k < f.size) :
     (f.pcOf k - f.entry).toNat = 4 * k := by

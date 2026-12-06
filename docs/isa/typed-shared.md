@@ -231,3 +231,28 @@ Include two call sites to the same callee with different argument values
 to catch accidental reuse of an entry environment. Include a delegated
 write and a return that clobbers caller-saved registers. Preserve the
 caller and callee checker booleans and replay each checked certificate.
+
+### AArch64 proof interface
+
+`Generic.reach_frames` applies the existing `reach_inv` to an active point and
+suspended stack. Each concrete transition carries a `FrameMove` witness.
+A return consumes exactly the top frame and supplies its continuation
+relation at the actual destination. A tail call replaces the activation and
+keeps the suspended stack.
+
+AArch64's `PointFrame` selects the point table through its checked function
+and interprets that table with the activation's own entry state, parameters
+and loans. `local_point_step` handles ordinary instructions in a function
+that can also contain calls. `CalleeRun.pointFrame` opens the shared ABI
+contract and initializes a resolved callee at its checked entry. It exposes
+the continuation under the callee's actual exit, postcondition and frame
+evidence. `reach_linked_points` then gives the active point on concrete
+machine prefixes, including prefixes ending before a call returns.
+
+The component still supplies the one-step dispatch certificate. It must
+resolve each call to a body checked against the same code, carry the
+continuation and permission evidence across every nested step, and match
+actual returns to the top frame. The existing program check proves
+entry/exit summaries. Deriving dispatch from its linked function table
+and connecting the result to Gen's non-leaf point view remain separate
+proof obligations.
