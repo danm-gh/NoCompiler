@@ -23,7 +23,12 @@ def loadBase : Operation → Option (Reg × BitVec 12 × Nat)
   | .integer (.load op _ rs1 off) => some (rs1, off, op.width)
   | .flw _ rs1 off => some (rs1, off, 4)
   | .fld _ rs1 off => some (rs1, off, 8)
+  | .lr d _ rs1 => some (rs1, 0, RV64Mixed.amoBytes d)
+  | .amo _ d _ rs1 _ => some (rs1, 0, RV64Mixed.amoBytes d)
   | _ => none
+
+theorem ea_zero (s : NoCompiler.State) (r : Reg) : ea s r 0 = s.reg r := by
+  simp [ea]
 
 /-- Every read event of an operation is its load's access. -/
 theorem evs_rd {w : Width} {op : Operation} {s : RV64Mixed.State} {a : Word} {n : Nat}
@@ -43,6 +48,13 @@ theorem evs_rd {w : Width} {op : Operation} {s : RV64Mixed.State} {a : Word} {n 
     simp [RV64MixedLower.evs] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨rs1, off, rfl, rfl⟩
+  | lr d _ rs1 =>
+    simp [RV64MixedLower.evs] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨rs1, 0, rfl, (ea_zero _ _).symm⟩
+  | amo _ d _ rs1 _ =>
+    simp only [RV64MixedLower.evs] at h
+    split at h <;> simp at h <;> obtain ⟨rfl, rfl⟩ := h <;> exact ⟨rs1, 0, rfl, (ea_zero _ _).symm⟩
   | _ => simp [RV64MixedLower.evs] at h
 
 /-- A read of at most 8 bytes at `sp` plus a 12-bit offset misses everything below `zhi` when
@@ -83,6 +95,7 @@ theorem loadBase_width {op : Operation} {rs1 : Reg} {off : BitVec 12} {n : Nat}
       obtain ⟨_, _, rfl⟩ := h
       cases lop <;> decide
   | flw | fld => simp [loadBase] at h; omega
+  | lr d | amo _ d => simp [loadBase] at h; obtain ⟨_, _, rfl⟩ := h; cases d <;> decide
   | _ => simp [loadBase] at h
 
 /-- **H-miss from H-sp and H-miss-rest**, for a zone below `zhi`. -/
