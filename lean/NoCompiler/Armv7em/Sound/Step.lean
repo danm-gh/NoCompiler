@@ -900,8 +900,24 @@ theorem rank_congr {f : Fn} (sf : StructFacts f) {k : Nat} {ι ι' : Val}
       rw [hls K (List.mem_cons_self ..)]
   exact go f.spans (spans_meas sf h)
 
+/-- A local checked transition or a summarized call. A leaf can only take the first case. -/
+inductive PointProgress (prof : Profile) (c : Code) (f : Fn) (E : Env32) (D : Dom32)
+    (a : Nat × Val) (s : State) : Prop where
+  | one (inside : InD D s) {t : State}
+      (step : Step prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) s t)
+      (post : PointPost f E D a t)
+  | call (hasCallee : f.callees ≠ [])
+      (reach : Reach prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D
+        (PointPost f E D a) s)
+
+theorem PointProgress.toReach {prof c f E D a s} (h : PointProgress prof c f E D a s) :
+    Reach prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D (PointPost f E D a) s := by
+  cases h with
+  | one hd hs hp => exact Core.Reach.one hd ⟨_, hs⟩ (fun _ ht => Step.det hs ht ▸ hp)
+  | call _ hr => exact hr
+
 /-- Lift a single non-call instruction step landing at `k'` with checked edge `f.edgeOk k k' S'`
-    into `Reach ... (PointPost f E D (k, ι)) s`. -/
+    into a local checked transition. -/
 theorem step_to_edge {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32}
     {S' : Ty} {s s' : State} {ι ι' : Val} {k k' : Nat}
     (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
@@ -910,15 +926,13 @@ theorem step_to_edge {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32
     (hpc' : s'.pc = f.pcOf k') (hholds' : Holds f E S' s' ι')
     (hlow : ∀ x < f.fresh, ι' x = ι x)
     (hedge : f.edgeOk k k' S' = true) :
-    Reach prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D (PointPost f E D (k, ι)) s := by
-  refine Core.Reach.one hd ⟨s', hstep⟩ ?_
-  intro t ht
-  rw [← Step.det hstep ht]
+    PointProgress prof c f E D (k, ι) s := by
+  refine .one hd hstep ?_
   obtain ⟨hk', S'', ι'', hS'', hholds'', hrk⟩ := edgeOk_sound sf he hpre hk hholds' hedge
   rw [rank_congr sf hlow] at hrk
   exact .inr ⟨(k', ι''), ⟨hk', hpc', S'', hS'', hholds''⟩, hrk⟩
 
-/-- Lift a single return instruction step (`bx lr` or `pop {..., pc}`) into `Reach`. -/
+/-- Lift a single return instruction step (`bx lr` or `pop {..., pc}`) into a local checked transition. -/
 theorem step_to_ret {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32}
     {S : Ty} {s s' : State} {ι : Val} {ι' : Val} {k : Nat}
     (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
@@ -927,10 +941,8 @@ theorem step_to_ret {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32}
     (hpc' : s'.pc = returnPc (E.s0.reg Reg4.lr)) (hit' : s'.itState = 0#8)
     (hholds' : Holds f E S s' ι')
     (hret : f.retOk S = true) :
-    Reach prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D (PointPost f E D (k, ι)) s := by
-  refine Core.Reach.one hd ⟨s', hstep⟩ ?_
-  intro t ht
-  rw [← Step.det hstep ht]
+    PointProgress prof c f E D (k, ι) s := by
+  refine .one hd hstep ?_
   obtain ⟨hpres, hpost⟩ := retOk_sound sf he hpre hholds' hret
   refine .inl ⟨?_, ⟨hholds'.live, hpc', hit', hpres, hpost⟩, hholds'.frame⟩
   intro ⟨hmem, _⟩
