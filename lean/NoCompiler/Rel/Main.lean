@@ -83,13 +83,6 @@ theorem zoneMem_M {z : Nat} {ρ : Env} {s t : State} (hz : z < 2 ^ 64) (h8 : z %
     (zoneMem z (.mvar 0)).M ρ = t.mem :=
   zoneMem_eq hz h8 hw (by simpa only [Tm.M_mvar, hm, hsp, Spec.stackRegion, Shared.Region.mem] using ht)
 
-theorem entrySide_get_W {ρ : Env} {s : State} (e : Word) (hw : ∀ i, i < 32 → ρ.w i = regN s i)
-    (r : Reg) : ((entrySide e).get r).W ρ = s.reg r := by
-  simp only [Side.get, entrySide]
-  split
-  · rename_i h0; have : r = 0 := Fin.ext h0; subst this; simp [State.reg]
-  · simp [hw r.val r.isLt, regN, r.isLt]
-
 /-- The RV64 checker on Gen: entry sides `entrySide eL` and `X.rightEntryZ eR`, the return
     observations of the certificate, no further kept registers. -/
 def checkWith (dec : Path → Tm → Option Bool) (cL : Code) (DL : Dom) (eL : Word) (cR : Code)

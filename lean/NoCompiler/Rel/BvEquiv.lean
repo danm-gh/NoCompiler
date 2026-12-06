@@ -246,62 +246,10 @@ theorem W_uop (op : UOp) (a : Tm) : (Tm.uop op a).W ρ = evalU op (a.W ρ) := rf
 theorem W_sh (op : ShOp) (a : Tm) (n : Nat) : (Tm.sh op a n).W ρ = evalSh op (a.W ρ) n := rfl
 theorem W_shw (op : ShWOp) (a : Tm) (n : Nat) : (Tm.shw op a n).W ρ = evalShW op (a.W ρ) n := rfl
 theorem W_b2w (c : Tm) : (Tm.b2w c).W ρ = bool64 (c.B ρ) := rfl
-theorem W_ite (c a b : Tm) : (Tm.ite c a b).W ρ = bif c.B ρ then a.W ρ else b.W ρ := by
-  show V.W (if (Tm.eval ρ c).B = true then Tm.eval ρ a else Tm.eval ρ b) = _
-  unfold Tm.B Tm.W
-  cases (Tm.eval ρ c).B <;> rfl
 theorem B_blit (b : Bool) : (Tm.blit b).B ρ = b := rfl
 theorem B_br (op : BrOp) (a b : Tm) : (Tm.br op a b).B ρ = evalBr op (a.W ρ) (b.W ρ) := rfl
 theorem B_bnot (c : Tm) : (Tm.bnot c).B ρ = !(c.B ρ) := rfl
-theorem B_ite (c a b : Tm) : (Tm.ite c a b).B ρ = bif c.B ρ then a.B ρ else b.B ρ := by
-  show V.B (if (Tm.eval ρ c).B = true then Tm.eval ρ a else Tm.eval ρ b) = _
-  unfold Tm.B
-  cases (Tm.eval ρ c).B <;> rfl
 end
-
-theorem W_if (c : Bool) (x y : Word) : V.W (if c = true then V.w x else V.w y) = bif c then x else y := by
-  cases c <;> rfl
-theorem B_if (c : Bool) (x y : Bool) : V.B (if c = true then V.b x else V.b y) = bif c then x else y := by
-  cases c <;> rfl
-
-/-! ## `Tm.eval` with `cond` (no `Decidable` instance)
-
-`Tm.eval` writes a conditional term as `if c = true then …`, whose instance repeats the condition;
-nested conditionals then blow up when unfolded. `ev` is the same evaluation with `bif`. -/
-
-def ev (ρ : Env) : Tm → V
-  | .var i => .w (ρ.w i)
-  | .hv s r => .w (ρ.h s r)
-  | .lit x => .w x
-  | .rop op a b => .w (evalR op (ev ρ a).W (ev ρ b).W)
-  | .rwop op a b => .w (evalRW op (ev ρ a).W (ev ρ b).W)
-  | .uop op a => .w (evalU op (ev ρ a).W)
-  | .sh op a n => .w (evalSh op (ev ρ a).W n)
-  | .shw op a n => .w (evalShW op (ev ρ a).W n)
-  | .ld op m a => .w (loadVal op (ev ρ m).M (ev ρ a).W)
-  | .b2w c => .w (bool64 (ev ρ c).B)
-  | .blit b => .b b
-  | .br op a b => .b (evalBr op (ev ρ a).W (ev ρ b).W)
-  | .bnot c => .b (!(ev ρ c).B)
-  | .ite c a b => bif (ev ρ c).B then ev ρ a else ev ρ b
-  | .mvar j => .m (ρ.m j)
-  | .st w m a v => .m (writeLE (ev ρ m).M (ev ρ a).W (ev ρ v).W.toNat w)
-  | .uf k a b c => .w (ρ.u k (ev ρ a).W (ev ρ b).W (ev ρ c).W)
-
-theorem eval_ev (ρ : Env) (t : Tm) : t.eval ρ = ev ρ t := by
-  induction t with
-  | ite c a b ihc iha ihb =>
-    simp only [Tm.eval, ev, ihc, iha, ihb]
-    cases (ev ρ c).B <;> rfl
-  | _ => simp only [Tm.eval, ev, *]
-
-theorem W_ev (ρ : Env) (t : Tm) : t.W ρ = (ev ρ t).W := by rw [Tm.W, eval_ev]
-theorem B_ev (ρ : Env) (t : Tm) : t.B ρ = (ev ρ t).B := by rw [Tm.B, eval_ev]
-
-theorem W_cond (c : Bool) (x y : V) : (bif c then x else y).W = bif c then x.W else y.W := by
-  cases c <;> rfl
-theorem B_cond (c : Bool) (x y : V) : (bif c then x else y).B = bif c then x.B else y.B := by
-  cases c <;> rfl
 
 /-! ## `Tm.eval` by the primitive recursor
 

@@ -340,6 +340,25 @@ Rough effort: M0–M4 a few sessions each; M5–M8 the bulk.
 | Duplicated theorems | ≈7.8k lines | ISA-specific value semantics only |
 | Proof for a 4th ISA | ≈10k (Armv7em-like) | ≈2–3.5k: lowering per opcode class (≈1.5–3k), ABI (≈0.3k), flags if any |
 
+### M8 RV64 proof cleanup
+
+On the RV64 Gen migration (`2e879f60`) integrated with main (`e4fb4de6`),
+`scripts/toolkit/soundness-metrics.sh` counts 18,650 → 18,581 RV64 relational lines
+and 812 → 801 theorem declarations. Shared code and proofs count 5,825 lines
+and 288 declarations in both runs. The cleanup removes the obsolete conditional
+evaluator and unused lemmas in `BvEquiv`, `Main`, and `Sound`. The `Refine`
+proofs still serve the Gen-based path.
+
+The table records one elaboration per module before and after, with cached
+imports, `LEAN_NUM_THREADS=2`, and the 8 GiB `nc-lean` cap. RSS is the maximum
+resident set reported by `/usr/bin/time`.
+
+| Module | Wall time before → after | Peak RSS before → after |
+|---|---:|---:|
+| `Rel/Sound.lean` | 1.93 → 2.00 s | 679,784 → 665,872 KiB |
+| `Rel/Main.lean` | 0.83 → 0.86 s | 594,224 → 581,148 KiB |
+| `Rel/BvEquiv.lean` | 1.08 → 1.16 s | 788,992 → 780,572 KiB |
+
 ## 6. Guarantees kept
 
 No new axioms, `sorry`, unproved hypotheses or trusted code; the trusted machine models
