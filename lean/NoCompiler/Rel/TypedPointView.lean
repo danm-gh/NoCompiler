@@ -55,4 +55,24 @@ theorem ofTyped_holds {R : Type} {width : Nat} {number : R → Nat} {S : Generic
   caps c hc := by cases hc
   sep c hc := by cases hc
 
+/-- Look up a point type only when its index and encoded PC both match. -/
+def atPc {S : Type} (size : Nat) (index : Word → Nat) (pcOf : Nat → Word)
+    (typeAt : Nat → Option S) (view : S → TyView) (pc : Word) : Option TyView :=
+  let k := index pc
+  if k < size && pcOf k == pc then (typeAt k).map view else none
+
+theorem atPc_some {S : Type} {size : Nat} {index : Word → Nat} {pcOf : Nat → Word}
+    {typeAt : Nat → Option S} {view : S → TyView} {pc : Word} {V : TyView}
+    (found : atPc size index pcOf typeAt view pc = some V) :
+    ∃ k s, k < size ∧ pcOf k = pc ∧ typeAt k = some s ∧ V = view s := by
+  unfold atPc at found
+  simp only at found
+  split at found
+  · rename_i valid
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at valid
+    cases ht : typeAt (index pc) with
+    | none => rw [ht] at found; cases found
+    | some s => rw [ht] at found; cases found; exact ⟨_, s, valid.1, valid.2, ht, rfl⟩
+  · cases found
+
 end NoCompiler.Rel.TyView

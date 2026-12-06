@@ -47,8 +47,7 @@ theorem tyView_holds {f : Fn} {T : TokEnv} {ιp : Val} {F : TokFp} {s0 s : Arm64
 
 /-- The view of the type at `pc`, if `pc` is a point of `f`. -/
 def viewAt (f : Fn) (pc : Word) : Option TyView :=
-  let k := (pc - f.entry).toNat / 4
-  if k < f.size && f.pcOf k == pc then (f.tyAt k).map (tyView f) else none
+  TyView.atPc f.size (fun p => (p - f.entry).toNat / 4) f.pcOf f.tyAt (tyView f) pc
 
 /-- Every cut's unary facts follow from the types at its points (`Gen.uniOkG`). -/
 def uniOkWith (fL fR : Fn) (X : Rel.Cert) : Bool :=

@@ -472,16 +472,8 @@ def typedLeafOk (f : Fn) (c : Code) : Bool :=
   f.check c && f.leaf c && !f.sig.isPartial
 
 theorem viewAt_some {f : Fn} {pc : Word} {V : TyView} (h : viewAt f pc = some V) :
-    ∃ k S, k < f.size ∧ f.pcOf k = pc ∧ f.tyAt k = some S ∧ V = tyView f S := by
-  unfold viewAt at h
-  simp only at h
-  split at h
-  · rename_i hc
-    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hc
-    cases hS : f.tyAt ((pc - f.entry).toNat / 4) with
-    | none => rw [hS] at h; cases h
-    | some S => rw [hS] at h; cases h; exact ⟨_, S, hc.1, hc.2, hS, rfl⟩
-  · cases h
+    ∃ k S, k < f.size ∧ f.pcOf k = pc ∧ f.tyAt k = some S ∧ V = tyView f S :=
+  TyView.atPc_some h
 
 /-- Find the linked function whose code extent contains the current PC. -/
 def linkedOwner (fs : List Fn) (pc : Word) : Option Fn :=
