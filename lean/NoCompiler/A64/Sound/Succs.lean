@@ -87,28 +87,34 @@ theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
   · rename_i w nz rt off
     cases he : readTy S rt <;> cases hj : f.target k off <;> simp only [he, hj] at hs
     all_goals try cases hs
-    · rw [exec_cbz]
-      exact ⟨trivial, by split <;> split <;> exact h.run, either_lands h hpc hj _⟩
+    · obtain ⟨hok, hbranch⟩ := Lower.checked_cbz s h.run P w nz rt off
+      rw [hbranch]
+      exact ⟨hok, by split <;> split <;> exact h.run, either_lands h hpc hj _⟩
     · exact cbz_sound h hpc he hj
   · rename_i w nz rt bit off
     cases he : readTy S rt <;> cases hj : f.target k off <;> simp only [he, hj] at hs
     all_goals try cases hs
-    · rw [exec_tbz]
-      exact ⟨trivial, by split <;> exact h.run, either_lands h hpc hj _⟩
+    · obtain ⟨hok, hbranch⟩ := Lower.checked_tbz s h.run P w nz rt bit off
+      rw [hbranch]
+      exact ⟨hok, by split <;> exact h.run, either_lands h hpc hj _⟩
     · split at hs
       · cases hs; exact tbz_sound C h hpc he hj ‹_›
-      · cases hs; rw [exec_tbz]
-        exact ⟨trivial, by split <;> exact h.run, either_lands h hpc hj _⟩
+      · cases hs
+        obtain ⟨hok, hbranch⟩ := Lower.checked_tbz s h.run P w nz rt bit off
+        rw [hbranch]
+        exact ⟨hok, by split <;> exact h.run, either_lands h hpc hj _⟩
   · rename_i cond off
     cases hfl : S.flags <;> cases hj : f.target k off <;> simp only [hfl, hj] at hs
     all_goals try cases hs
-    · rw [exec_bCond]
-      exact ⟨trivial, by split <;> exact h.run, either_lands h hpc hj _⟩
+    · obtain ⟨hok, hbranch⟩ := Lower.checked_bCond s h.run P cond off
+      rw [hbranch]
+      exact ⟨hok, by split <;> exact h.run, either_lands h hpc hj _⟩
     rename_i fl j
     cases hp : Fn.condInfo (f.freshAt S) fl cond <;> rw [hp] at hs <;>
       simp only [Option.some.injEq] at hs <;> subst hs
-    · rw [exec_bCond]
-      exact ⟨trivial, by split <;> exact h.run, either_lands h hpc hj _⟩
+    · obtain ⟨hok, hbranch⟩ := Lower.checked_bCond s h.run P cond off
+      rw [hbranch]
+      exact ⟨hok, by split <;> exact h.run, either_lands h hpc hj _⟩
     · exact bCond_sound C h hpc hfl hj hp
   · rename_i off
     obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.1 hs

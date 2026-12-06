@@ -1,5 +1,6 @@
 import NoCompiler.A64.Sem
 import NoCompiler.A64.Lower.ValueFlow
+import NoCompiler.A64.Lower.BranchFlow
 import NoCompiler.A64.Lower.Extension
 import NoCompiler.Typed.Check
 
@@ -1360,12 +1361,21 @@ def svcOk (K : SysContract) (k : Nat) (S : Ty) : Bool :=
           | _, _ => false)
 
 
-/-- Check the concrete PC transition for the initial control-transfer profile. -/
+/-- Check the lowered PC transitions of ordinary direct branches and NOP. -/
 def controlOk (k : Nat) : Arm64.Instr → Bool
   | .nop => Lower.checkFlow .nop (f.pcOf k) (f.pcOf (k + 1))
   | .b off =>
     (f.callees.lookup (f.pcOf k + off)).isSome ||
       (f.target k off).any (fun j => Lower.checkFlow (.b off) (f.pcOf k) (f.pcOf j))
+  | .cbz w nz r off =>
+    (f.target k off).any fun j =>
+      Lower.checkBranch (.cbz w nz r off) (Lower.testZero w nz r) (f.pcOf k) (f.pcOf j) (f.pcOf (k + 1))
+  | .tbz w nz r bit off =>
+    (f.target k off).any fun j =>
+      Lower.checkBranch (.tbz w nz r bit off) (Lower.testBit nz r bit) (f.pcOf k) (f.pcOf j) (f.pcOf (k + 1))
+  | .bCond c off =>
+    (f.target k off).any fun j =>
+      Lower.checkBranch (.bCond c off) (Lower.condition c) (f.pcOf k) (f.pcOf j) (f.pcOf (k + 1))
   | _ => true
 
 /-- Recheck the type transition of a PC-relative value through the shared transfer. -/

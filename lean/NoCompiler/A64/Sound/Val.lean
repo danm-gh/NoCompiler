@@ -716,8 +716,9 @@ theorem tbz_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
          [(j, S.addFacts (lowFacts (f.freshAt S) (bit + 1) e ++ [taken])),
           (k + 1, S.addFacts (lowFacts (f.freshAt S) (bit + 1) e ++ [fall]))]) := by
   obtain ⟨htj, -⟩ := target_sound hj
-  rw [exec_tbz]
-  refine ⟨trivial, by split <;> exact h.run, ?_⟩
+  obtain ⟨hok, hbranch⟩ := Lower.checked_tbz s h.run P w nz rt bit off
+  rw [hbranch]
+  refine ⟨hok, by split <;> exact h.run, ?_⟩
   have h1 := C.fresh h (((s.readReg64 rt).toNat % 2 ^ (bit + 1) : Nat) : Int)
   have hx : setVal ι (f.freshAt S) (((s.readReg64 rt).toNat % 2 ^ (bit + 1) : Nat) : Int) (f.freshAt S) =
       (((s.readReg64 rt).toNat % 2 ^ (bit + 1) : Nat) : Int) := by simp [setVal]

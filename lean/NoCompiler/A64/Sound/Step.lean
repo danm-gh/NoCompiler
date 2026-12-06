@@ -189,8 +189,9 @@ theorem cbz_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
   have hv := readTy_sound h he
   have hz := zeroW_iff (w := w) hv
   obtain ⟨htj, -⟩ := target_sound hj
-  rw [exec_cbz]
-  refine ⟨trivial, by split <;> split <;> exact h.run, ?_⟩
+  obtain ⟨hok, hbranch⟩ := Lower.checked_cbz s h.run P w nz rt off
+  rw [hbranch]
+  refine ⟨hok, by split <;> split <;> exact h.run, ?_⟩
   by_cases h0 : s.readReg w rt = 0#64
   · have hzh := hz.1 h0
     cases nz
