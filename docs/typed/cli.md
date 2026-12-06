@@ -10,7 +10,8 @@ The Thumb assembly route supports affine scalar arithmetic, scalar loads
 and stores, aligned immediate SP adjustments, direct `bl` calls to safe
 functions in the checked file group, and loops with an `inv` and a `decreases`
 measure. Save and restore LR explicitly around calls, for example using
-a 4-byte stack slot in an 8-byte aligned frame. Use a linked `--image`
+a 4-byte stack slot in an 8-byte aligned frame, or save it with
+`push {r4, lr}` and return with `pop {r4, pc}`. Use a linked `--image`
 for export or proof. Lean rechecks the assembly-derived point table
 against the linked machine code and checks callees in dependency order.
 

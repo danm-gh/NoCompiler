@@ -199,6 +199,47 @@ fn memory_region(
         .then_some(Memory::Stack)
 }
 
+fn stack_block(
+    state: &mut Ty,
+    base: &[Formula],
+    entry_sp: &Lin,
+    budget: i128,
+    regs: &[u8],
+    pop: bool,
+) -> Option<Option<Lin>> {
+    if regs.is_empty() || regs.iter().any(|&reg| reg == SP)
+        || regs.windows(2).any(|pair| pair[0] >= pair[1])
+    {
+        return None;
+    }
+    let sp = state.regs.get(&SP)?;
+    let size = 4 * regs.len() as i128;
+    let position = sp.sub(entry_sp)?.as_const()?;
+    let low = if pop { position } else { position.checked_sub(size)? };
+    if low < -budget || low.checked_add(size)? > 0
+        || !entails(state, base, &Formula::Dvd(4, sp.clone()))
+    {
+        return None;
+    }
+    let mut target = None;
+    for (index, &reg) in regs.iter().enumerate() {
+        let offset = low + 4 * index as i128;
+        if pop {
+            let value = state.slots.wide.get(&offset)?.clone();
+            if reg == PC {
+                target = Some(value);
+            } else {
+                state.regs.insert(reg, value);
+            }
+        } else {
+            let value = state.regs.get(&reg).cloned();
+            state.slots.wide = slots_after_write(&state.slots.wide, Some(offset), 4, 4, value);
+        }
+    }
+    state.regs.insert(SP, entry_sp.add_const(if pop { low + size } else { low })?);
+    Some(target)
+}
+
 fn effect(instr: &Instr) -> Option<(u8, AddSub<u8>)> {
     use Operand::{Immediate, Register, ScaledRegister};
     let (rd, lhs, rhs, subtract) = match *instr {
@@ -413,8 +454,8 @@ pub(super) fn function(
         Formula::lt(entry_sp, &Lin::konst(WORD)).unwrap(),
         Formula::Dvd(8, entry_sp.clone()),
     ]);
-    let entry_lr = &entry.regs[&LR];
-    base.extend(Formula::unsigned_bounds(entry_lr, WORD).unwrap());
+    let entry_lr = entry.regs[&LR].clone();
+    base.extend(Formula::unsigned_bounds(&entry_lr, WORD).unwrap());
     let entry_sp = entry_sp.clone();
     let slot = |address: &Lin| address.sub(&entry_sp).and_then(|offset| offset.as_const());
     let target_index = |index: usize, label: &str| {
@@ -429,7 +470,7 @@ pub(super) fn function(
                 next.push(target_index(index, target)?);
                 next.extend((index + 1 < count).then_some(index + 1));
             }
-            Instr::Bx { .. } => {}
+            Instr::Bx { .. } | Instr::Pop { pop_pc: true, .. } => {}
             _ => next.extend((index + 1 < count).then_some(index + 1)),
         }
         Ok(next)
@@ -561,7 +602,35 @@ pub(super) fn function(
         |names, index, mut state| {
             let p = &func.instrs[index];
             match &p.instr {
-                Instr::Bx { rm: LR, cond: None } => return Ok(Step::Return(state)),
+                Instr::Bx { rm: LR, cond: None } => {
+                    if !state.regs.get(&LR).is_some_and(|value| {
+                        equivalent(&state, &base, value, &entry_lr)
+                    }) {
+                        return Err(error(Rule::RetPreserved, p.line, "lr does not hold the return address"));
+                    }
+                    return Ok(Step::Return(state));
+                }
+                Instr::Push { regs } => {
+                    stack_block(&mut state, &base, &entry_sp, sig.stack, regs, false)
+                        .ok_or_else(|| error(Rule::StackShape, p.line, "push exceeds the aligned stack frame"))?;
+                }
+                Instr::Pop { regs, pop_pc } => {
+                    let mut regs = regs.clone();
+                    if *pop_pc {
+                        if regs.contains(&LR) {
+                            return Err(error(Rule::Profile, p.line, "pop cannot restore both lr and pc"));
+                        }
+                        regs.push(PC);
+                    }
+                    let target = stack_block(&mut state, &base, &entry_sp, sig.stack, &regs, true)
+                        .ok_or_else(|| error(Rule::StackShape, p.line, "pop requires known aligned stack slots"))?;
+                    if let Some(target) = target {
+                        if !equivalent(&state, &base, &target, &entry_lr) {
+                            return Err(error(Rule::RetPreserved, p.line, "popped pc does not hold the return address"));
+                        }
+                        return Ok(Step::Return(state));
+                    }
+                }
                 Instr::B { target } => {
                     return Ok(Step::Edges(vec![(target_index(index, target)?, state)]));
                 }
@@ -766,7 +835,7 @@ pub(super) fn function(
         |_, index, state| {
             let line = func.instrs[index].line;
             if let Some((reg, _)) = changed_preserved(
-                kept.iter().copied(),
+                kept.iter().copied().filter(|&(reg, _)| reg != LR),
                 |r| state.regs.get(&r),
                 |a, b| equivalent(&state, &base, a, b),
             ) {
