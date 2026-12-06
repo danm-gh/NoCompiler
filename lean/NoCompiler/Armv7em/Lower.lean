@@ -16,6 +16,7 @@ def lower : Instr → Option (List Op)
   | .bl imm => some (branchLink imm)
   | .bx rm => some (branchExchange rm)
   | .blx rm => some (branchLinkExchange rm)
+  | .movt rd imm => some (moveTop rd imm)
   | .movImm rd value sf sup carry width => some (moveImmediate rd value sf sup carry width)
   | .mvnImm rd value sf carry => some (moveImmediate rd (~~~value) sf false carry 4)
   | .addImm rd rn imm sf sup width =>
@@ -24,6 +25,9 @@ def lower : Instr → Option (List Op)
     some (arithmeticImmediate rd (readReg rn) (.lit (~~~imm)) true true sf sup width)
   | .rsbImm rd rn imm sf sup width =>
     some (arithmeticImmediate rd (.not (readReg rn)) (.lit imm) true false sf sup width)
+  | .cmpImm rn imm width => some (compareImmediate rn (~~~imm) true width)
+  | .cmnImm rn imm => some (compareImmediate rn imm false 4)
+  | .tstImm rn imm carry => some (testImmediate rn imm carry)
   | .adr rd imm width => some (adr rd imm width)
   | .ldrLit size signed rt imm width =>
     if rt = Reg4.pc ∨ rt = Reg4.sp then none else some (loadLiteral size signed rt imm width)
@@ -64,6 +68,10 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
     subst ops
     rw [rsbImm_exec]
     exact congrArg Prod.fst (arithmetic_run rd rn true imm true false sf sup width s)
+  case movt rd imm => subst ops; rw [moveTop_run prof]
+  case cmpImm rn imm width => subst ops; rw [cmpImmediate_run prof]
+  case cmnImm rn imm => subst ops; rw [cmnImmediate_run prof]
+  case tstImm rn imm carry => subst ops; rw [tstImmediate_run prof]
   case adr rd imm width => subst ops; rw [adr_run prof]
   case ldrLit size signed rt imm width =>
     obtain ⟨⟨hpc, hsp⟩, rfl⟩ := hl
@@ -172,6 +180,22 @@ def isa (prof : Profile) : IsaLowering 32 where
       subst ops
       rw [show MOp.run sem (arithmeticImmediate rd (.not (readReg rn)) (.lit imm) true false sf sup width) (view s) =
         _ from arithmetic_run rd rn true imm true false sf sup width s]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case movt rd imm =>
+      subst ops
+      rw [moveTop_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case cmpImm rn imm width =>
+      subst ops
+      rw [cmpImmediate_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case cmnImm rn imm =>
+      subst ops
+      rw [cmnImmediate_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case tstImm rn imm carry =>
+      subst ops
+      rw [tstImmediate_run prof]
       simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
     case adr rd imm width =>
       subst ops

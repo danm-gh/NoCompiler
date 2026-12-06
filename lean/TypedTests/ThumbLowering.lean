@@ -19,6 +19,26 @@ private def moveFlags (i : Instr) (s : State) :=
       fun (m : MState 32 Lower.Reg Lower.Aux) =>
         (m.reg (some Reg4.r0), m.flags.n, m.flags.z, m.flags.c)
 
+private def lowHalf : State :=
+  { entry with
+    itState := 0
+    regs := fun _ => 0xabcd5678#32
+    flagC := true }
+
+example : moveFlags (.movt Reg4.r0 0x1234) lowHalf =
+    some (some (0x12345678#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.movt Reg4.sp 0x1234) lowHalf = some none := by decide +kernel
+
+example : moveFlags (.cmpImm Reg4.r0 0xabcd5678 2) lowHalf =
+    some (some (0xabcd5678#32, false, true, true)) := by decide +kernel
+
+example : moveFlags (.cmnImm Reg4.r0 0x5432a988) lowHalf =
+    some (some (0xabcd5678#32, false, true, true)) := by decide +kernel
+
+example : moveFlags (.tstImm Reg4.r0 0x80000000 (some false)) lowHalf =
+    some (some (0xabcd5678#32, true, false, false)) := by decide +kernel
+
 private def setNegative := Instr.movImm Reg4.r0 0x80000000#32 true true (some true) 2
 
 example : moveFlags setNegative { entry with itState := 0 } =

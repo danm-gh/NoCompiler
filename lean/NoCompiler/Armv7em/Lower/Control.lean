@@ -434,5 +434,99 @@ theorem adr_ok (prof : Profile) (P : Perm32) (rd : Reg4) (imm : Int)
     (width : Nat) (s : State) : InstrOk prof P (.adr rd imm width) s := by
   simp [InstrOk, access, Instr.feature, Profile.allowsFeature, Instr.isBranch]
 
+def moveTop (rd : Reg4) (imm : BitVec 16) : List Op :=
+  let lo := VExp.bin .and (readReg rd) (.lit 0xffff#32)
+  withIT false 4
+    ([.guard (if rd = Reg4.pc ∨ rd = Reg4.sp then .not .tt else .tt),
+      .setReg (some rd) (.bin .or (.lit (imm ++ 0#16)) lo)] ++ fallthrough 4)
+
+private theorem topMask (imm : BitVec 16) (v : Word32) :
+    (imm ++ 0#16) ||| (v &&& 0xffff#32) = (imm ++ v.extractLsb' 0 16) := by
+  have hv := BitVec.extractLsb'_append_extractLsb' (w := 16) (len := 16) (x := v)
+  calc
+    ((imm ++ 0#16) ||| (v &&& 0xffff#32)) =
+      ((imm ++ 0#16) ||| ((v.extractLsb' 16 16 ++ v.extractLsb' 0 16) &&&
+        (0#16 ++ BitVec.allOnes 16))) := by rw [hv]; rfl
+    _ = (imm ++ v.extractLsb' 0 16) := by
+      simp only [BitVec.and_append, BitVec.or_append, BitVec.and_zero, BitVec.and_allOnes,
+        BitVec.or_zero, BitVec.zero_or]
+
+theorem moveTop_run (prof : Profile) (rd : Reg4) (imm : BitVec 16) (s : State) :
+    MOp.run sem (moveTop rd imm) (view s) =
+      ((exec prof (.movt rd imm) s).elim .fault (fun s' => .ok (view s')), []) := by
+  by_cases hz : s.itState.toNat &&& 15 = 0 <;>
+  by_cases hc : condHolds (BitVec.ofNat 4 (s.itState.toNat >>> 4))
+    s.flagN s.flagZ s.flagC s.flagV = true <;>
+  by_cases hpc : rd = Reg4.pc <;>
+  by_cases hsp : rd = Reg4.sp <;>
+  simp [moveTop, readReg, withIT, fallthrough, MOp.run_cons, MOp.exec1, MOp.step, VExp.eval,
+    CExp.eval, BinOp.eval, seqR, MState.setReg, MState.setRegs, sem, view, topMask, exec,
+    Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, State.currentCond, State.inITBlock,
+    State.reg, State.setPc, State.setReg, State.advanceIT, spWriteGuard, Instr.width, hz, hc, hpc, hsp] <;>
+  funext r <;> cases r <;> simp [Option.elim]
+
+def compareImmediate (rn : Reg4) (rhs : Word32) (carry : Bool) (width : Nat) : List Op :=
+  withIT false width
+    ([.setFlags (.awc (readReg rn) (.lit rhs) (if carry then .tt else .not .tt))] ++ fallthrough width)
+
+def testImmediate (rn : Reg4) (rhs : Word32) (carry : Option Bool) : List Op :=
+  let cin := match carry with
+    | none => CExp.flag .c
+    | some b => if b then .tt else .not .tt
+  let value := VExp.bin .and (readReg rn) (.lit rhs)
+  withIT false 4 ([.setFlags (.nzc value cin)] ++ fallthrough 4)
+
+private def compareResult (rn : Reg4) (rhs : Word32) (carry : Bool) (width : Nat)
+    (s : State) : State :=
+  let next := s.pc + BitVec.ofNat 32 width
+  let (res, cout, ovf) := addWithCarry (s.reg rn) rhs carry
+  let flagged := if s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV then s
+    else s.setNZCV res.msb (res == 0#32) cout ovf
+  (flagged.setPc next).advanceIT
+
+theorem compareImmediate_run (rn : Reg4) (rhs : Word32) (carry : Bool) (width : Nat) (s : State) :
+    MOp.run sem (compareImmediate rn rhs carry width) (view s) =
+      (.ok (view (compareResult rn rhs carry width s)), []) := by
+  by_cases hz : s.itState.toNat &&& 15 = 0 <;>
+  by_cases hc : condHolds (BitVec.ofNat 4 (s.itState.toNat >>> 4))
+    s.flagN s.flagZ s.flagC s.flagV = true <;>
+  by_cases hpc : rn = Reg4.pc <;>
+  cases carry <;>
+  simp [compareImmediate, compareResult, readReg, withIT, fallthrough, MOp.run_cons, MOp.exec1,
+    MOp.step, VExp.eval, CExp.eval, FlagExp.eval, BinOp.eval, seqR, MState.setReg, MState.setRegs,
+    sem, view, addWithCarry_flags, State.currentCond, State.inITBlock, State.reg, State.setPc,
+    State.setNZCV, State.advanceIT, hz, hc, hpc] <;>
+  funext r <;> cases r <;> simp
+
+theorem cmpImmediate_run (prof : Profile) (rn : Reg4) (imm : Word32) (width : Nat) (s : State) :
+    MOp.run sem (compareImmediate rn (~~~imm) true width) (view s) =
+      ((exec prof (.cmpImm rn imm width) s).elim .fault (fun s' => .ok (view s')), []) := by
+  rw [compareImmediate_run]
+  by_cases h : s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV <;>
+    simp [compareResult, exec, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch,
+      spWriteGuard, Instr.width, h]
+
+theorem cmnImmediate_run (prof : Profile) (rn : Reg4) (imm : Word32) (s : State) :
+    MOp.run sem (compareImmediate rn imm false 4) (view s) =
+      ((exec prof (.cmnImm rn imm) s).elim .fault (fun s' => .ok (view s')), []) := by
+  rw [compareImmediate_run]
+  by_cases h : s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV <;>
+    simp [compareResult, exec, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch,
+      spWriteGuard, Instr.width, h]
+
+theorem tstImmediate_run (prof : Profile) (rn : Reg4) (imm : Word32) (carry : Option Bool) (s : State) :
+    MOp.run sem (testImmediate rn imm carry) (view s) =
+      ((exec prof (.tstImm rn imm carry) s).elim .fault (fun s' => .ok (view s')), []) := by
+  by_cases hz : s.itState.toNat &&& 15 = 0 <;>
+  by_cases hc : condHolds (BitVec.ofNat 4 (s.itState.toNat >>> 4))
+    s.flagN s.flagZ s.flagC s.flagV = true <;>
+  by_cases hpc : rn = Reg4.pc <;>
+  cases carry <;> (try cases ‹Bool›) <;>
+      simp [testImmediate, readReg, withIT, fallthrough, MOp.run_cons, MOp.exec1, MOp.step, VExp.eval,
+        CExp.eval, Flags.get, FlagExp.eval, BinOp.eval, seqR, MState.setReg, MState.setRegs, sem, view, exec,
+        Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, State.currentCond, State.inITBlock,
+        State.reg, State.setPc, State.setNZC, State.advanceIT, spWriteGuard, Instr.width, hz, hc, hpc] <;>
+      funext r <;> cases r <;> simp
+
 end Lower
 end NoCompiler.Armv7em
