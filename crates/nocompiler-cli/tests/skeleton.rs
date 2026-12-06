@@ -611,6 +611,32 @@ fn image_proof_exports_armv7em_thumb_ranges() {
         );
         assert!(module.contains("theorem step_2 "), "{module}");
         assert!(!module.contains("step_3"), "{module}");
+        let suffix = nc(&[
+            "safe",
+            "image-proof",
+            elf,
+            "--start",
+            "0x8000010",
+            "--end",
+            "0x8000016",
+        ]);
+        assert!(suffix.status.success(), "{}", text(&suffix));
+        // Semantic negative: starting at the second halfword of ldrd.
+        let middle = nc(&[
+            "safe",
+            "image-proof",
+            elf,
+            "--start",
+            "0x800000e",
+            "--end",
+            "0x8000016",
+        ]);
+        assert_eq!(middle.status.code(), Some(3), "{}", text(&middle));
+        assert!(
+            text(&middle).contains("range start is in the middle of a 32-bit Thumb instruction"),
+            "{}",
+            text(&middle)
+        );
         for (start, end, why) in [
             ("0x800000d", "0x8000016", "odd start (Thumb bit set)"),
             ("0x800000c", "0x800000e", "32-bit ldrd cut by the range end"),
