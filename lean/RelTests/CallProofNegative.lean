@@ -55,7 +55,7 @@ private def rv64Halfword : Core.CallContract rv64Target :=
   { contract with returnAddr := some 0x1002 }
 
 -- A compressed call links PC+2: the mixed profile accepts a halfword link, fixed RV64 does not.
-example : mixedContract.check parent ⟨entry 0x2000 0x1002 0x8000, fun _ => 0⟩ = true := by
+example : mixedContract.check parent { integer := entry 0x2000 0x1002 0x8000, fp := fun _ => 0 } = true := by
   decide +kernel
 example : rv64Halfword.check parent (entry 0x2000 0x1002 0x8000) = false := by decide +kernel
 
