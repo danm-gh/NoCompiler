@@ -88,24 +88,8 @@ private theorem storeRegs_frame {P : Perm32} :
     exact (f2 x hnw).trans (f1 x hnw)
 
 private theorem regListIndices_length (mask : BitVec 16) :
-    (regListIndices mask).length = popcount16 mask := by
-  -- Both fold over List.range 16 counting set bits
-  have go : ∀ (k : Nat) (hk : k ≤ 16) (acc : Nat),
-      ((List.range k).filterMap fun i =>
-        if h : i < 16 then if mask.getLsbD i then some (⟨i, h⟩ : Reg4) else none else none).length + acc =
-      (List.range k).foldl (fun a i => if mask.getLsbD i then a + 1 else a) acc := by
-    intro k
-    induction k with
-    | zero => intro _ acc; simp
-    | succ k ih =>
-      intro hk acc
-      rw [List.range_succ, List.filterMap_append, List.length_append, List.foldl_append]
-      simp only [List.foldl_cons, List.foldl_nil, List.filterMap_cons, List.filterMap_nil]
-      have hk16 : k < 16 := by omega
-      simp only [hk16, ↓reduceDIte]
-      have hih := ih (by omega) acc
-      cases mask.getLsbD k <;> simp <;> omega
-  simpa [regListIndices, popcount16] using go 16 (Nat.le_refl _) 0
+    (regListIndices mask).length = popcount16 mask :=
+  (popcount16_eq_length mask).symm
 
 private theorem loadRegs_mem (s : State) (m : Addr32 → Byte) (base : Addr32) :
     ∀ rs, (loadRegs s m base rs).1.mem = s.mem

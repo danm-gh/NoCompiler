@@ -253,6 +253,15 @@ example : (literalFn 3).check .base literalImage = false := by decide +kernel
 example : run (.strd Reg4.r0 Reg4.r1 Reg4.r2 (.off 4)) { entry with itState := 0 } =
     some (some 0x1004#32, [.wr 4#32 4, .wr 8#32 4]) := by decide +kernel
 
+example : run (.push 3 2) { entry with itState := 0 } =
+    some (some 0x1002#32, [.wr 0xfffffff8#32 4, .wr 0xfffffffc#32 4]) := by decide +kernel
+
+example : run (.push 0x2000 2) { entry with itState := 0 } =
+    some (none, []) := by decide +kernel
+
+example : run (.stm Reg4.r2 3 true 2) { entry with itState := 0, regs := fun _ => 0xfffffffc } =
+    some (some 0x1002#32, [.wr 0xfffffffc#32 4, .wr 0#32 4]) := by decide +kernel
+
 private def dualLoad (rt rt2 rn : Reg4) (mode : DualMode) :=
   (Lower.lower (.ldrd rt rt2 rn mode)).map fun ops =>
     let s : State :=

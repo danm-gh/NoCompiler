@@ -1,3 +1,4 @@
+import NoCompiler.Armv7em.Lower.Block
 import NoCompiler.Armv7em.Lower.Move
 import NoCompiler.Armv7em.Lower.Shift
 import NoCompiler.Armv7em.Lower.Memory
@@ -47,6 +48,8 @@ def lower : Instr → Option (List Op)
   | .ldr size signed rt rn mode width =>
     if rt = Reg4.pc ∨ rt = Reg4.sp then none else some (loadReg size signed rt rn mode width)
   | .str size rt rn mode width => some (store size rt rn mode width)
+  | .push rl width => some (push rl width)
+  | .stm rn rl wb width => some (stm rn rl wb width)
   | .strd rt rt2 rn mode => some (storeDual rt rt2 rn mode)
   | .ldrd rt rt2 rn mode => some (loadDual rt rt2 rn mode)
   | _ => none
@@ -101,6 +104,8 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
     obtain ⟨⟨hpc, hsp⟩, rfl⟩ := hl
     rw [loadReg_run prof _ _ _ _ _ _ _ hpc hsp]
   case str size rt rn mode width => subst ops; rw [store_run prof]
+  case push rl width => subst ops; rw [push_run prof]
+  case stm rn rl wb width => subst ops; rw [stm_run prof]
   case strd rt rt2 rn mode => subst ops; rw [storeDual_run prof]
   case ldrd rt rt2 rn mode => subst ops; rw [loadDual_run prof]
 
@@ -275,6 +280,20 @@ def isa (prof : Profile) : IsaLowering 32 where
       cases hex : exec prof (.str size rt rn mode width) s with
       | none => simp [hex] at hnf
       | some _ => simpa [hex] using store_ok prof P size rt rn mode width s
+    case push rl width =>
+      subst ops
+      rw [push_run prof] at hnf ⊢
+      have hex : exec prof (.push rl width) s ≠ none := by
+        intro he
+        exact hnf (by rw [he]; rfl)
+      exact push_access prof P rl width s hex
+    case stm rn rl wb width =>
+      subst ops
+      rw [stm_run prof] at hnf ⊢
+      have hex : exec prof (.stm rn rl wb width) s ≠ none := by
+        intro he
+        exact hnf (by rw [he]; rfl)
+      exact stm_access prof P rn rl wb width s hex
     case strd rt rt2 rn mode =>
       subst ops
       rw [storeDual_run prof] at hnf ⊢
