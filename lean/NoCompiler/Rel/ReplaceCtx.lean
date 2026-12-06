@@ -424,6 +424,35 @@ theorem match_run (hok : ctxOk C codeL codeR regs = true) (hregs : ∀ r, r ∈ 
     ∃ g, Run (step L codeR P) (inX C.domR live) r g ∧ Inv C G Z f g :=
   (relSim C hok hregs hmiss hG hreg).match_finished_run inv run
 
+/-- **Regions through `RegionRefines`.** The region-entry hypothesis `hreg` of `relSim` from a
+    region checker's theorem for each entry pc `e`: the region domains `DL e`, `DR e` inside the
+    two programs' domains, holding the left state at `e`; `RegionRefines` for a contract `c e`
+    whose precondition the context gives (`hRin`) and whose postcondition gives the context back
+    (`hRout`); and the left region run total from the entry (`htot`, the original's typed
+    totality). -/
+omit [DecidableEq L.Instr] in
+theorem hreg_of_regionRefines (DL DR : BitVec w → L.State → Prop) (c : BitVec w → RegionContract L.State)
+    (href : ∀ e, C.entry e = true →
+      RegionRefines (step L codeL P) (step L codeR P) (DL e) (DR e) (c e))
+    (hDL : ∀ l, C.entry (pcOf L l) = true → inX C.domL live l → DL (pcOf L l) l)
+    (subL : ∀ e u, C.entry e = true → DL e u → inX C.domL live u)
+    (subR : ∀ e u, C.entry e = true → DR e u → inX C.domR live u)
+    (hRin : ∀ l r, Inv C G Z l r → C.entry (pcOf L l) = true → (c (pcOf L l)).Rin l r)
+    (hRout : ∀ l r l' r', Inv C G Z l r → C.entry (pcOf L l) = true → (c (pcOf L l)).Rout l r l' r' →
+      Inv C G Z l' r')
+    (htot : ∀ l r, Inv C G Z l r → C.entry (pcOf L l) = true →
+      Exec (step L codeL P) (DL (pcOf L l)) (fun _ => True) l) :
+    ∀ l r, Inv C G Z l r → pcOf L l ∉ C.pcs → C.entry (pcOf L l) = true →
+      inX C.domL live l → ∃ DL' DR' : L.State → Prop, DL' l ∧ (∀ u, DL' u → inX C.domL live u) ∧
+        (∀ u, DR' u → inX C.domR live u) ∧
+        ∀ l', Run (step L codeL P) DL' l l' → ∃ r', Run (step L codeR P) DR' r r' ∧ Inv C G Z l' r' := by
+  intro l r inv _ hent hin
+  refine ⟨DL (pcOf L l), DR (pcOf L l), hDL l hent hin, fun u hu => subL _ u hent hu, fun u hu => subR _ u hent hu,
+    fun l' run => ?_⟩
+  obtain ⟨r', hr', hout⟩ :=
+    (href _ hent).matchRun (hRin l r inv hent) (htot l r inv hent) l' run
+  exact ⟨r', hr', hRout l r l' r' inv hent hout⟩
+
 end Ctx
 
 end NoCompiler.Rel.Replace
