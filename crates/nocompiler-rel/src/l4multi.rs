@@ -477,7 +477,9 @@ impl MultiSpec {
             for (k, r) in ks() {
                 let path = r.cand.rsplit_once(':').map_or(r.cand.as_str(), |x| x.0);
                 let path = fs::canonicalize(path).map_err(|e| format!("{path}: {e}"))?;
-                let h = fs::read(&path).map(|b| sha256_hex(&b)).map_err(|e| e.to_string())?;
+                let h = fs::read(&path)
+                    .map(|b| sha256_hex(&b))
+                    .map_err(|e| e.to_string())?;
                 artifacts.push((format!("candidate_{k}"), path, h));
             }
             let lean_dir = fs::canonicalize(&self.lean).map_err(|e| e.to_string())?;

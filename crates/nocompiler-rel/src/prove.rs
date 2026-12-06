@@ -3722,7 +3722,10 @@ impl VerifyArgs {
                 } else {
                     res.insert("status".into(), json!("not-established"));
                     res.insert("reason".into(), json!("audit-failed"));
-                    res.insert("error".into(), json!("built without an accepted proof audit"));
+                    res.insert(
+                        "error".into(),
+                        json!("built without an accepted proof audit"),
+                    );
                     (res, 1)
                 }
             }

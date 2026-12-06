@@ -149,7 +149,11 @@ pub fn parse_audit(stdout: &str) -> Option<AuditReport> {
 impl AuditReport {
     /// The verdict under `policy` for the audited `spec`: `Ok(axioms)` only when every check
     /// passes.
-    pub fn verdict(&self, spec: &AuditSpec, policy: AxiomPolicy<'_>) -> Result<Vec<String>, String> {
+    pub fn verdict(
+        &self,
+        spec: &AuditSpec,
+        policy: AxiomPolicy<'_>,
+    ) -> Result<Vec<String>, String> {
         if !self.violations.is_empty() {
             return Err(format!(
                 "untrusted module changes elaboration (syntax/macro/elaborator/instance/alias/initializer): {}",
@@ -185,7 +189,10 @@ impl AuditReport {
         };
         let bad = policy.unexpected(axioms);
         if !bad.is_empty() {
-            return Err(format!("{thm} depends on nonstandard axioms: {}", bad.join(", ")));
+            return Err(format!(
+                "{thm} depends on nonstandard axioms: {}",
+                bad.join(", ")
+            ));
         }
         Ok(axioms.clone())
     }
@@ -266,11 +273,13 @@ mod tests {
         let s = audit_source(&spec()).unwrap();
         assert!(!s.contains("@TRUSTED@") && !s.contains("@THEOREM@") && !s.contains("@IMPORTS@"));
         assert!(s.contains("some `L4Gen.X.Main.l4_contracts"));
-        assert!(audit_source(&AuditSpec {
-            imports: vec!["Bad Name".into()],
-            ..spec()
-        })
-        .is_err());
+        assert!(
+            audit_source(&AuditSpec {
+                imports: vec!["Bad Name".into()],
+                ..spec()
+            })
+            .is_err()
+        );
     }
 
     #[test]
@@ -279,7 +288,11 @@ mod tests {
         let ok = parse_audit(&line(STD, "", "")).unwrap();
         assert!(ok.verdict(&s, AxiomPolicy::Kernel).is_ok());
         // sorry, a custom axiom, a native axiom in kernel mode
-        for ax in [r#""sorryAx""#, r#""Hand.Proof.myAx""#, r#""Lean.ofReduceBool""#] {
+        for ax in [
+            r#""sorryAx""#,
+            r#""Hand.Proof.myAx""#,
+            r#""Lean.ofReduceBool""#,
+        ] {
             let r = parse_audit(&line(&format!("{STD},{ax}"), "", "")).unwrap();
             assert!(r.verdict(&s, AxiomPolicy::Kernel).is_err(), "{ax}");
         }
@@ -314,10 +327,28 @@ mod tests {
             r#""theorem":"L4Gen.X.Main.l4_contracts""#,
             r#""theorem":"Hand.Proof.l4_contracts""#,
         );
-        assert!(parse_audit(&other).unwrap().verdict(&s, AxiomPolicy::Kernel).is_err());
-        let moved = l.replace(r#""module":"L4Gen.X.Main","expected"#, r#""module":"Hand.Proof","expected"#);
-        assert!(parse_audit(&moved).unwrap().verdict(&s, AxiomPolicy::Kernel).is_err());
+        assert!(
+            parse_audit(&other)
+                .unwrap()
+                .verdict(&s, AxiomPolicy::Kernel)
+                .is_err()
+        );
+        let moved = l.replace(
+            r#""module":"L4Gen.X.Main","expected"#,
+            r#""module":"Hand.Proof","expected"#,
+        );
+        assert!(
+            parse_audit(&moved)
+                .unwrap()
+                .verdict(&s, AxiomPolicy::Kernel)
+                .is_err()
+        );
         let missing = l.replace(r#""found":true"#, r#""found":false"#);
-        assert!(parse_audit(&missing).unwrap().verdict(&s, AxiomPolicy::Kernel).is_err());
+        assert!(
+            parse_audit(&missing)
+                .unwrap()
+                .verdict(&s, AxiomPolicy::Kernel)
+                .is_err()
+        );
     }
 }

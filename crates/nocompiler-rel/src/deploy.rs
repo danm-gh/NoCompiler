@@ -641,7 +641,13 @@ fn axioms(out: &str, theorem: &str) -> Option<Vec<String>> {
     if line.contains(&none) {
         return Some(vec![]);
     }
-    let list = line.split_once(&tag)?.1.split('[').nth(1)?.split(']').next()?;
+    let list = line
+        .split_once(&tag)?
+        .1
+        .split('[')
+        .nth(1)?
+        .split(']')
+        .next()?;
     Some(
         list.split(',')
             .map(|a| a.trim().to_string())

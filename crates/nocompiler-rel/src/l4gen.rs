@@ -213,9 +213,7 @@ impl ProofBuild<'_> {
                 "violations": r.violations,
             });
         }
-        let axioms = audit
-            .verdict
-            .map_err(|e| format!("{AUDIT_FAILED}: {e}"))?;
+        let axioms = audit.verdict.map_err(|e| format!("{AUDIT_FAILED}: {e}"))?;
         // The generated modules and the inputs are the ones the theorem was built from.
         for (p, h) in &generated {
             if fs::read(p).map(|b| sha256_hex(&b)).ok().as_ref() != Some(h) {
