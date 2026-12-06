@@ -11,6 +11,13 @@ ones below, proved once for every width.
 namespace NoCompiler.Shared
 open NoCompiler.Typed
 
+/-- Truncation commutes with modular subtraction. -/
+theorem setWidth_sub {n w : Nat} (h : n ≤ w) (a b : BitVec w) :
+    (a - b).setWidth n = a.setWidth n - b.setWidth n := by
+  have eq : (a - b).setWidth n + b.setWidth n = a.setWidth n := by
+    rw [← BitVec.setWidth_add _ b h, BitVec.sub_add_cancel]
+  simpa only [BitVec.add_sub_cancel] using congrArg (· - b.setWidth n) eq
+
 /-- The word `x` is `e` modulo `2^n`. -/
 def HasIntW (n : Nat) (ι : Val) (x : BitVec n) (e : IExpr) : Prop :=
   (x.toNat : Int) % 2 ^ n = e.eval ι % 2 ^ n
