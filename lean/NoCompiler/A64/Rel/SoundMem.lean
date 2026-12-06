@@ -48,23 +48,7 @@ theorem rep_wb {ρ : Env} {σ : Side} {s : Arm64.State} (h : Rep ρ σ s) {p : T
       obtain ⟨rfl, ht⟩ := hw
       exact rep_wr64 h b ht
 
-theorem wb_mem (σ : Side) (nb : Option (Arm64.Reg × Tm)) : (wb σ nb).mem = σ.mem := by
-  cases nb with
-  | none => rfl
-  | some bt => obtain ⟨b, t⟩ := bt; cases b <;> simp only [wb, wr64] <;> (try split) <;> rfl
-
-theorem wbS_mem (s : Arm64.State) (nb : Option (Arm64.Reg × Word)) : (wbS s nb).mem = s.mem := by
-  cases nb with
-  | none => rfl
-  | some bt => obtain ⟨b, v⟩ := bt; cases b <;> rfl
-
 theorem wbS_pc (s : Arm64.State) (nb : Option (Arm64.Reg × Word)) : (wbS s nb).pc = s.pc := by
-  cases nb with
-  | none => rfl
-  | some bt => obtain ⟨b, v⟩ := bt; cases b <;> rfl
-
-theorem wbS_status (s : Arm64.State) (nb : Option (Arm64.Reg × Word)) :
-    (wbS s nb).status = s.status := by
   cases nb with
   | none => rfl
   | some bt => obtain ⟨b, v⟩ := bt; cases b <;> rfl

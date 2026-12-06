@@ -29,12 +29,6 @@ theorem exec_addSubShift (w : Width) (op : AddSubOp) (rd rn rm : Arm64.Reg) (st 
       asState w op rd (s.readReg w rn) (shiftVal w (s.readReg w rm) st amt) s := by
   simp only [A64.exec, execInstWithSvc, execAddSubShift, asState]; rfl
 
-theorem exec_addSubExt (w : Width) (op : AddSubOp) (rd rn rm : Arm64.Reg) (ext : ExtendType)
-    (amt : Nat) (s : Arm64.State) :
-    exec (.addSubExt w op rd rn rm ext amt) s =
-      asState w op rd (s.readReg w rn) (extendVal w (s.readReg64 rm) ext amt) s := by
-  simp only [A64.exec, execInstWithSvc, execAddSubExt, asState]; rfl
-
 theorem evalAddSub_fst (ρ : Env) (w : Width) (op : AddSubOp) {a b : Tm} {x y : Word}
     (ha : WEq w (a.W ρ) x) (hb : WEq w (b.W ρ) y) :
     WEq w ((addSubT op a b).W ρ) (evalAddSub w op x y none).1 := by
@@ -141,9 +135,6 @@ theorem logicT_weq (ρ : Env) (w : Width) (op : LogicalOp) {a b : Tm} {x y : Wor
   · exact weq_xor ha (weq_not hb)
   · exact weq_and ha hb
   · exact weq_and ha (weq_not hb)
-
-theorem msb_setWidth32 (x : Word) : (x.setWidth 32).msb = ((x.setWidth 32).signExtend 64).msb := by
-  rw [BitVec.msb_signExtend]; simp
 
 theorem rep_logicFlags {ρ : Env} {σ : Side} {s : Arm64.State} (h : Rep ρ σ s) (w : Width)
     {r : Tm} {raw : Word} (hr : WEq w (r.W ρ) raw) :
@@ -298,11 +289,6 @@ def dp2res (w : Width) (op : DataProc2Op) (x y : Word) : Word :=
   | .W64, .ASRV => shift64 x .ASR y.toNat
   | .W32, .RORV => (shift32 (x.truncate 32) .ROR (y.truncate 32).toNat).zeroExtend 64
   | .W64, .RORV => shift64 x .ROR y.toNat
-
-theorem exec_dataProc2 (w : Width) (op : DataProc2Op) (rd rn rm : Arm64.Reg) (s : Arm64.State) :
-    exec (.dataProc2 w op rd rn rm) s =
-      (s.writeReg w rd (dp2res w op (s.readReg w rn) (s.readReg w rm))).advancePC := by
-  cases w <;> cases op <;> rfl
 
 theorem dp2T_weq (ρ : Env) (w : Width) (op : DataProc2Op) {a b : Tm} {x y : Word}
     (ha : WEq w (a.W ρ) x) (hb : WEq w (b.W ρ) y) :
