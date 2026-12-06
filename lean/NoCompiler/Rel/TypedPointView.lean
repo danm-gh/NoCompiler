@@ -75,4 +75,28 @@ theorem atPc_some {S : Type} {size : Nat} {index : Word → Nat} {pcOf : Nat →
     | some s => rw [ht] at found; cases found; exact ⟨_, s, valid.1, valid.2, ht, rfl⟩
   · cases found
 
+/-- A linked activation's signature variables are local to that activation. -/
+def withoutEntry (V : TyView) : TyView := { V with ent := [] }
+
+theorem Holds.withoutEntry {V : TyView} {entry current root : Nat → Word} {ι : Val}
+    (holds : V.Holds entry current ι) : V.withoutEntry.Holds root current ι :=
+  ⟨holds.facts, holds.regs, (fun _ h => nomatch h), holds.caps, holds.sep⟩
+
+/-- Lookup for a point table whose ISA supplies a partial index (e.g. Thumb mixed-width PCs). -/
+def atIndex {S : Type} (index : Word → Option Nat) (typeAt : Nat → Option S)
+    (view : S → TyView) (pc : Word) : Option TyView :=
+  (index pc).bind fun k => (typeAt k).map view
+
+theorem atIndex_some {S : Type} {index : Word → Option Nat} {typeAt : Nat → Option S}
+    {view : S → TyView} {pc : Word} {V : TyView} (found : atIndex index typeAt view pc = some V) :
+    ∃ k s, index pc = some k ∧ typeAt k = some s ∧ V = view s := by
+  cases hi : index pc with
+  | none => simp [atIndex, hi] at found
+  | some k =>
+    cases ht : typeAt k with
+    | none => simp [atIndex, hi, ht] at found
+    | some s =>
+      simp [atIndex, hi, ht] at found
+      exact ⟨k, s, rfl, ht, found.symm⟩
+
 end NoCompiler.Rel.TyView
