@@ -23,7 +23,7 @@ def condition : Arm64.CondCode → Cond
 
 @[simp] theorem eval_condition (s : Arm64.State) (c : Arm64.CondCode) :
     (condition c).eval (view s) = Arm64.ConditionHolds c s.pstate := by
-  cases c <;> simp [condition, CExp.eval, VExp.eval, view, Flags.get, Arm64.ConditionHolds] <;>
+  cases c <;> simp [condition, CExp.eval, VExp.eval, view, nzcv, Flags.get, Arm64.ConditionHolds] <;>
     cases s.pstate.n <;> cases s.pstate.v <;> simp
 
 def jumpIf (c : Cond) (off : Word) : List Op :=

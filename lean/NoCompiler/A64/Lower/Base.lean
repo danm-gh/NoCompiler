@@ -15,16 +15,20 @@ inductive Slot where
 
 inductive Opaque where
   | running
+  | addSubImm32Flags (op : Arm64.AddSubOp) (imm : Word)
 
 /-- Keep the native memory representation and the state fields outside the
 integer datapath in the auxiliary state. -/
+def nzcv (ps : Arm64.PState) : Flags :=
+  ⟨ps.n, ps.z, ps.c, ps.v, false⟩
+
 def view (s : Arm64.State) : MState 64 Slot Arm64.State :=
   { reg := fun
       | .gpr i => s.regs.read i
       | .sp => s.sp
       | .scratch => 0
     mem := A64.mem s
-    flags := ⟨s.pstate.n, s.pstate.z, s.pstate.c, s.pstate.v, false⟩
+    flags := nzcv s.pstate
     pc := s.pc
     aux := { s with regs := Arm64.RegFile.empty, sp := 0, pstate := {}, pc := 0 } }
 
@@ -41,6 +45,12 @@ theorem unview_view (s : Arm64.State) : unview (view s) = s := by
 def sem : OpSem 64 Slot Opaque Arm64.State where
   opSem
     | .running, _, f, s => ([if s.status = .Running then 1 else 0], f, s)
+    | .addSubImm32Flags op y, xs, f, s =>
+      let ps := (Arm64.evalAddSub .W32 op (xs.headD 0) y).2
+      ([], ps.elim f nzcv, s)
+
+@[simp] theorem sem_running (xs : List Word) (f : Flags) (s : Arm64.State) :
+    sem.opSem .running xs f s = ([if s.status = .Running then 1 else 0], f, s) := rfl
 
 abbrev Op := MOp 64 Slot Opaque
 abbrev Exp := VExp 64 Slot
@@ -61,7 +71,7 @@ theorem running_run (ops : List Op) (s : Arm64.State) :
       funext r
       cases r <;> rfl
     simp [running, MOp.run_cons, MOp.exec1, MOp.step, VExp.eval, CExp.eval,
-      seqR, sem, MState.setRegs, h, show (view s).aux.status = s.status from rfl,
+      seqR, MState.setRegs, h, show (view s).aux.status = s.status from rfl,
       show ∀ m : MState 64 Slot Arm64.State, ∀ v, (m.setReg .scratch v).reg .scratch = v from
         fun m v => by simp [MState.setReg]]
     change ((MOp.run sem ops _).1, (MOp.run sem ops _).2) = MOp.run sem ops (view s)
@@ -69,7 +79,7 @@ theorem running_run (ops : List Op) (s : Arm64.State) :
       (MOp.run sem ops (((view s).setReg .scratch 1).setReg .scratch 0)).2) = _
     rw [hclear]
   · simp [running, MOp.run_cons, MOp.exec1, MOp.step, VExp.eval, CExp.eval,
-      seqR, sem, MState.setRegs, MState.setReg, view, h]
+      seqR, MState.setRegs, MState.setReg, view, h]
 
 def read : Arm64.Reg → Exp
   | .gpr i => if i = 31#5 then .lit 0 else .reg (.gpr i)
@@ -80,6 +90,18 @@ def read : Arm64.Reg → Exp
     (read r).eval (view s) = s.readReg64 r := by
   cases r <;> simp [read, view, VExp.eval, Arm64.State.readReg64, beq_iff_eq]
   split <;> simp_all [VExp.eval]
+
+def readSlot : Arm64.Reg → Slot
+  | .gpr i => if i = 31#5 then .scratch else .gpr i
+  | .sp => .sp
+  | .xzr => .scratch
+
+@[simp] theorem view_readSlot (s : Arm64.State) (r : Arm64.Reg) :
+    (view s).reg (readSlot r) = s.readReg64 r := by
+  cases r with
+  | gpr i => by_cases h : i = 31#5 <;> simp [readSlot, view, Arm64.State.readReg64, h]
+  | sp => rfl
+  | xzr => rfl
 
 def write (r : Arm64.Reg) (e : Exp) : List Op :=
   match r with
