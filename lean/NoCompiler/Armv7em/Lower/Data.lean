@@ -232,54 +232,76 @@ theorem countLeadingZeros_run (prof : Profile) (rd rm : Reg4) (s : State) :
 private def byteAt (x : VExp 32 Reg) (source target : Word32) : VExp 32 Reg :=
   .bin .shl (.zext 8 (.bin .lshr x (.lit source))) (.lit target)
 
-private def reverseExpr (x : VExp 32 Reg) : RevKind → Option (VExp 32 Reg)
-  | .rev => some (.bin .or (.bin .or (byteAt x 0 24) (byteAt x 8 16))
-                           (.bin .or (byteAt x 16 8) (byteAt x 24 0)))
-  | .rev16 => some (.bin .or (.bin .or (byteAt x 16 24) (byteAt x 24 16))
-                             (.bin .or (byteAt x 0 8) (byteAt x 8 0)))
-  | .revsh => some (.sext 16 (.bin .or (byteAt x 0 8) (byteAt x 8 0)))
-  | .rbit => none
+private def reverseBit (x : VExp 32 Reg) (i : Nat) : VExp 32 Reg :=
+  .bin .shl (.zext 1 (.bin .lshr x (.lit (BitVec.ofNat 32 i))))
+    (.lit (BitVec.ofNat 32 (31 - i)))
 
-private theorem reverseExpr_eval (kind : RevKind) (x value : VExp 32 Reg) (m : MState 32 Reg Aux)
-    (h : reverseExpr x kind = some value) : value.eval m = rev32 kind (x.eval m) := by
+private theorem reverseBit_eval (m : MState 32 Reg Aux) (x : VExp 32 Reg)
+    (i : Nat) (hi : i < 32) :
+    (reverseBit x i).eval m =
+      (if (x.eval m).getLsbD i then 1#32 <<< (31 - i) else 0#32) := by
+  have h₁ : i % 2 ^ 32 = i := Nat.mod_eq_of_lt (by omega)
+  have h₂ : (31 - i) % 2 ^ 32 = 31 - i := Nat.mod_eq_of_lt (by omega)
+  simp only [reverseBit, VExp.eval, BinOp.eval, BitVec.toNat_ofNat, h₁, h₂]
+  suffices h : ((x.eval m >>> i).setWidth 1).setWidth 32 =
+      if (x.eval m).getLsbD i then 1#32 else 0#32 by
+    rw [h]
+    split <;> simp
+  apply BitVec.eq_of_getLsbD_eq
+  intro j hj
+  cases j <;> cases hb : (x.eval m).getLsbD i <;>
+    simp [BitVec.getLsbD_setWidth, hb]
+
+private theorem reverseBits_eval (m : MState 32 Reg Aux) (x : VExp 32 Reg)
+    (indices : List Nat) (hindices : ∀ i ∈ indices, i < 32) (acc : VExp 32 Reg) :
+    (indices.foldl (fun acc i => .bin .or acc (reverseBit x i)) acc).eval m =
+      indices.foldl (fun acc i =>
+        if (x.eval m).getLsbD i then acc ||| (1#32 <<< (31 - i)) else acc) (acc.eval m) := by
+  induction indices generalizing acc with
+  | nil => rfl
+  | cons i rest ih =>
+    simp only [List.foldl_cons]
+    rw [ih (fun j hj => hindices j (List.mem_cons_of_mem i hj))]
+    simp only [VExp.eval, BinOp.eval, reverseBit_eval m x i (hindices i (by simp))]
+    split <;> simp
+
+private def reverseExpr (x : VExp 32 Reg) : RevKind → VExp 32 Reg
+  | .rev => .bin .or (.bin .or (byteAt x 0 24) (byteAt x 8 16))
+                    (.bin .or (byteAt x 16 8) (byteAt x 24 0))
+  | .rev16 => .bin .or (.bin .or (byteAt x 16 24) (byteAt x 24 16))
+                      (.bin .or (byteAt x 0 8) (byteAt x 8 0))
+  | .revsh => .sext 16 (.bin .or (byteAt x 0 8) (byteAt x 8 0))
+  | .rbit => (List.range 32).foldl (fun acc i => .bin .or acc (reverseBit x i)) (.lit 0)
+
+private theorem reverseExpr_eval (kind : RevKind) (x : VExp 32 Reg) (m : MState 32 Reg Aux) :
+    (reverseExpr x kind).eval m = rev32 kind (x.eval m) := by
   cases kind
-  case rbit => cases h
-  all_goals simp only [reverseExpr, Option.some.injEq] at h
-  all_goals subst value
+  case rbit =>
+    simp only [reverseExpr]
+    rw [reverseBits_eval m x _ (fun _ hi => List.mem_range.mp hi)]
+    rfl
   all_goals
     apply BitVec.eq_of_getLsbD_eq
     intro i hi
-    simp only [rev32, byteAt, VExp.eval, BinOp.eval, BitVec.getLsbD_or, BitVec.getLsbD_shiftLeft,
-      BitVec.getLsbD_ushiftRight, BitVec.getLsbD_setWidth, BitVec.getLsbD_append,
-      BitVec.getLsbD_extractLsb', BitVec.getLsbD_signExtend, BitVec.msb_eq_getLsbD_last]
+    simp only [reverseExpr, rev32, byteAt, VExp.eval, BinOp.eval, BitVec.getLsbD_or,
+      BitVec.getLsbD_shiftLeft, BitVec.getLsbD_ushiftRight, BitVec.getLsbD_setWidth,
+      BitVec.getLsbD_append, BitVec.getLsbD_extractLsb', BitVec.getLsbD_signExtend,
+      BitVec.msb_eq_getLsbD_last]
     by_cases h8 : i < 8 <;> by_cases h16 : i < 16 <;> by_cases h24 : i < 24 <;>
       simp (disch := omega) [hi, h8, h16, h24, decide_eq_true, decide_eq_false,
         ite_eq_left, ite_eq_right, Nat.sub_sub] <;> try omega
 
 def reverse (kind : RevKind) (rd rm : Reg4) (width : Nat) : List Op :=
-  match reverseExpr (readReg rm) kind with
-  | some value => writeValue rd value false false none width
-  | none => dataWrite false [rd] [rm] (fun args flags =>
-      match args with
-      | [x] => ([rev32 kind x], flags)
-      | _ => ([], flags)) width
+  writeValue rd (reverseExpr (readReg rm) kind) false false none width
 
 theorem reverse_run (prof : Profile) (kind : RevKind) (rd rm : Reg4) (width : Nat) (s : State) :
     MOp.run sem (reverse kind rd rm width) (view s) =
       ((exec prof (.rev kind rd rm width) s).elim .fault (fun t => .ok (view t)), []) := by
-  unfold reverse
-  split
-  · rename_i value hv
-    rw [writeValue_run, reverseExpr_eval kind (readReg rm) value (view s) hv, evalReadReg]
-    by_cases hr : rd = Reg4.pc <;>
-    by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-    simp [moveResult, exec, Instr.feature, Profile.allowsFeature,
-      itIllegal, Instr.isBranch, spWriteGuard, Instr.width, hr, hs]
-  · rw [dataWrite_run]
-    by_cases hr : rd = Reg4.pc <;>
-    by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-    simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
-      itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, eq_comm (a := Reg4.pc), hr, hs]
+  rw [reverse, writeValue_run, reverseExpr_eval, evalReadReg]
+  by_cases hr : rd = Reg4.pc <;>
+  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
+  simp [moveResult, exec, Instr.feature, Profile.allowsFeature,
+    itIllegal, Instr.isBranch, spWriteGuard, Instr.width, hr, hs]
 
 private def extendExpr (signed half : Bool) (rm : Reg4) (rot : Nat) : VExp 32 Reg :=
   let bits := if half then 16 else 8
