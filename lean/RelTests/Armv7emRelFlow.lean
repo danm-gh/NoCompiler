@@ -121,6 +121,22 @@ example : (match outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1004 0
     | .next σ => some ((σ.regs 1).W lastHalfword)
     | _ => none) = some 0xffff8034 := by decide +kernel
 
+
+private def compareResult (nz : Bool) : NoCompiler.Rel.Res :=
+  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1002 0
+    (.cbz nz Reg4.r1 6) (symbolic 0x1000)
+
+private def selectedPc (v : Word) : NoCompiler.Rel.Res → Option Word
+  | .fork test taken skipped =>
+    let ρ := { NoCompiler.Rel.Env.zero with w := fun _ => v }
+    if test.B ρ then taken.pc else skipped.pc
+  | result => resultPc result
+
+example : selectedPc 0 (compareResult false) = some 0x100a := by decide +kernel
+example : selectedPc 3 (compareResult false) = some 0x1002 := by decide +kernel
+example : selectedPc 0 (compareResult true) = some 0x1002 := by decide +kernel
+example : selectedPc 3 (compareResult true) = some 0x100a := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 

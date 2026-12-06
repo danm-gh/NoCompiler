@@ -555,9 +555,14 @@ def flowStep (ld : LdOp → Tm → Tm → Tm) (σ : Side) : Lower.Op → Option 
     some (setIT σ (if (it.toNat &&& 0xF) != 0 then State.itAdvance it else it))
   | _ => none
 
+def flowCond (σ : Side) (c : Shared.CExp 32 Lower.Reg) : Option (Generic.Rel.Cond Tm) :=
+  (Generic.Rel.condition (flowReg σ) (σ.pc.map Tm.lit) (fun _ => none) c).map fun
+    | .blit b => .known b
+    | t => .term t
+
 def symbolicFlow (ld : LdOp → Tm → Tm → Tm) : Generic.Rel.Symbolic 32 Lower.Reg Lower.Opaque Tm Side where
   step := flowStep ld
-  cond _ _ := none
+  cond := flowCond
 
 def nopViaLowering (prof : Profile) (width : Nat) (σ : Side) : Res :=
   (Generic.Rel.sym (Lower.isa prof) (symbolicFlow Tm.ld) 2 (.nop width) σ).finish some
@@ -589,6 +594,15 @@ def plainAddress (base : Reg4) : AddrMode → Bool
   | .pre _ | .post _ => base != Reg4.sp
   | .reg .. => false
 
+/-- The only observable operation in a CBZ/CBNZ lowering after the outside-IT check. -/
+def compareBody (nz : Bool) (rn : Reg4) (imm : Nat) : List Lower.Op :=
+  ((Lower.compareBranch nz rn imm).drop 2).take 1
+
+def compareViaLowering (ld : LdOp → Tm → Tm → Tm) (nz : Bool) (rn : Reg4) (imm : Nat)
+    (σ : Side) : Res :=
+  ((symbolicFlow ld).run 3 true (compareBody nz rn imm) σ).finish fun t =>
+    some (setIT t (itOf t))
+
 /-- Execute an instruction outside an IT block. -/
 def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Word)
     (it : BitVec 8) (i : Instr) (σ : Side) : Res :=
@@ -598,6 +612,10 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
     if (p.truncate 32 + 4#32 + BitVec.ofInt 32 imm).getLsbD 0 then
       stepExec ld p false nextPc it (.b imm width) σ
     else takenViaLowering prof ld (.b imm width) true 3 σ
+  | .cbz nz rn imm =>
+    if (p.truncate 32 + 4#32 + BitVec.ofNat 32 imm).getLsbD 0 then
+      stepExec ld p false nextPc it (.cbz nz rn imm) σ
+    else compareViaLowering ld nz rn imm σ
   | .adr rd imm width =>
     if rd = Reg4.pc then stepExec ld p false nextPc it (.adr rd imm width) σ
     else takenViaLowering prof ld (.adr rd imm width) false 4 σ
