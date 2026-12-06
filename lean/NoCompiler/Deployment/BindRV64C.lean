@@ -1,5 +1,5 @@
 import NoCompiler.Deployment.CodeBytes
-import NoCompiler.Rel.RV64Mixed
+import NoCompiler.ISA.RV64.Mixed
 
 /-!
 # RV64 with compressed instructions: code-image binding to an ELF image

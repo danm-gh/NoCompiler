@@ -1,6 +1,6 @@
-import NoCompiler.Deployment.Linux
+import NoCompiler.Deployment.Linux.Handoff
 import NoCompiler.Deployment.AArch64
-import NoCompiler.A64.Rel.Lemmas
+import NoCompiler.ISA.AArch64.Rel.Lemmas
 
 /-! AArch64 adapter for the common Linux/ELF layout. This entry constructor initializes integer registers, NZCV and the user TLS
 register as in the native Linux exec handoff, along with PC, SP and mapped

@@ -1,5 +1,5 @@
 import NoCompiler.Deployment.CodeBytes
-import NoCompiler.Armv7em.Machine
+import NoCompiler.ISA.Armv7EM.Machine
 
 /-!
 # Thumb-2 code-image binding (16-bit halfwords, 32-bit addresses) to an ELF image

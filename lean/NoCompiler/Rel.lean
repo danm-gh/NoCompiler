@@ -1,0 +1,77 @@
+import NoCompiler.Rel.Certificate
+import NoCompiler.Rel.Certificate.Infer
+import NoCompiler.Rel.Certificate.InferTyped
+import NoCompiler.Rel.Certificate.Refine
+import NoCompiler.Rel.Checker.Gen.Check
+import NoCompiler.Rel.Checker.Gen.InferPoints
+import NoCompiler.Rel.Checker.Gen.Sound
+import NoCompiler.Rel.Checker.SigPre
+import NoCompiler.Rel.Checker.Smt
+import NoCompiler.Rel.Checker.SoundExplore
+import NoCompiler.Rel.Checker.Soundness
+import NoCompiler.Rel.Checker.TypeGuided
+import NoCompiler.Rel.Checker.TypeView
+import NoCompiler.Rel.Checker.TypedPointView
+import NoCompiler.Rel.Composition
+import NoCompiler.Rel.Composition.CallObs
+import NoCompiler.Rel.Composition.CallProof
+import NoCompiler.Rel.Composition.ImageStep
+import NoCompiler.Rel.Composition.LinkedBranch
+import NoCompiler.Rel.Composition.LinkedData
+import NoCompiler.Rel.Composition.LinkedRegion
+import NoCompiler.Rel.Composition.Point
+import NoCompiler.Rel.Composition.RegionHand
+import NoCompiler.Rel.Composition.RegionPair
+import NoCompiler.Rel.Composition.RegionSlice
+import NoCompiler.Rel.Spec
+import NoCompiler.Rel.Symbolic.Arith
+import NoCompiler.Rel.Symbolic.BvEquiv
+import NoCompiler.Rel.Symbolic.Dag
+import NoCompiler.Rel.Symbolic.DagN
+import NoCompiler.Rel.Symbolic.DagNMath
+import NoCompiler.Rel.Symbolic.DagNNorm
+import NoCompiler.Rel.Symbolic.DagNRun
+import NoCompiler.Rel.Symbolic.DagNSound
+import NoCompiler.Rel.Symbolic.DagSig
+import NoCompiler.Rel.Symbolic.DagSound
+import NoCompiler.Rel.Symbolic.Exec
+import NoCompiler.Rel.Symbolic.HandGoal
+import NoCompiler.Rel.Symbolic.Norm
+import NoCompiler.Rel.Symbolic.NormSound
+import NoCompiler.Rel.Symbolic.Sound
+import NoCompiler.Rel.Symbolic.Term
+import NoCompiler.Replacement.Checker.Adapter
+import NoCompiler.Replacement.Checker.Gen
+import NoCompiler.Replacement.Checker.GenAArch64
+import NoCompiler.Replacement.Composition.Congr
+import NoCompiler.Replacement.Composition.CongrRV64
+import NoCompiler.Replacement.Composition.L3
+import NoCompiler.Replacement.Composition.Safe
+import NoCompiler.Replacement.Composition.SafeRV64
+import NoCompiler.Replacement.Context
+import NoCompiler.Replacement.Context.AArch64
+import NoCompiler.Replacement.Context.RV64
+import NoCompiler.Replacement.Context.Seg
+import NoCompiler.Replacement.Mixed
+import NoCompiler.Replacement.Mixed.Addr
+import NoCompiler.Replacement.Mixed.Cfi
+import NoCompiler.Replacement.Mixed.Dead
+import NoCompiler.Replacement.Mixed.DeadX
+import NoCompiler.Replacement.Mixed.Elf
+import NoCompiler.Replacement.Mixed.Entry
+import NoCompiler.Replacement.Mixed.L4
+import NoCompiler.Replacement.Mixed.Miss
+import NoCompiler.Replacement.Mixed.Multi
+import NoCompiler.Replacement.Mixed.MultiElf
+import NoCompiler.Replacement.Mixed.Safe
+import NoCompiler.Replacement.Mixed.Sites
+import NoCompiler.Replacement.Mixed.Sys
+import NoCompiler.Replacement.RV64.InPlace
+import NoCompiler.Replacement.RV64.Untyped
+import NoCompiler.Replacement.Spec
+
+/-!
+`NoCompiler.Rel`: the relational (equivalence) checker — specification, symbolic terms,
+certificates, checker soundness, composition — and region replacement (`NoCompiler/Replacement`).
+Entry module: imports every `NoCompiler/Rel/` and `NoCompiler/Replacement/` module.
+-/

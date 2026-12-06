@@ -303,6 +303,9 @@ pub fn check_program_opts(p: &Program, opts: Options) -> (Checker, Report) {
                                 line: f.line,
                                 msg: "loop head fields did not stabilise".into(),
                             });
+                            // as for any rejection: the definitions, for `--export-rejected`
+                            // (hand-written region proofs) only
+                            fr.rejected_export = Some(exp);
                             break;
                         }
                         Err(Fail::Err(e)) => {

@@ -1,5 +1,5 @@
 import NoCompiler.Deployment.Target
-import NoCompiler.A64.Adequacy
+import NoCompiler.ISA.AArch64.Adequacy
 
 namespace NoCompiler.Deployment.AArch64
 open NoCompiler.A64
