@@ -227,8 +227,13 @@ Implemented (shared `MOp` form, every ISA with an `IsaLowering`):
     - 1 × 1024 rows: 7.9 s, 1.8 GB;
     - 4 × 1024: 33 s, 2.0 GB;
     - 16 × 1024 with code agreement and `RelSim`: 186 s, 2.56 GB.
-  - Linear in time, memory bounded per module. 300k instructions are about 19 modules of
-    16k rows, about 1 h CPU in all, buildable in parallel.
+  - Linear in time, memory bounded per module.
+  - 300k rows, run (293 × 1024 = 300,032 rows, 19 check modules of 16 segments,
+    scripts/ctx-scale/genmod.py and runmod.sh, one lean process at a time):
+    - segment definitions: 12 s / 1.16 GB per module;
+    - each check module: about 205 s / 2.27 GB, flat from the first to the last;
+    - the assembly into `RowsOk` and `RelSim`: 0.5 s / 0.57 GB;
+    - 66 min in all; standard axioms.
   - Not yet done: sharing the lookups inside one row (a third of the time).
 
 Interim RV64 form (until RV64 has an `IsaLowering`; §11):
