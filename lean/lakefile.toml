@@ -1,6 +1,6 @@
 name = "nocompiler"
 version = "0.1.0"
-defaultTargets = ["NoCompiler", "TypedTests", "RelTests"]
+defaultTargets = ["NoCompiler", "NoCompilerCompat", "TypedTests", "RelTests"]
 
 # No dependencies on purpose: the trusted base of a nocompiler proof is the Lean
 # kernel plus the definitions docs/isa/trust.md lists.
@@ -9,7 +9,7 @@ defaultTargets = ["NoCompiler", "TypedTests", "RelTests"]
 # google-deepmind/code-verification's arm64-semantics, vendored unmodified (Apache-2.0,
 # isa/aarch64/Arm64/LICENSE; scripts/arm64/check-vendor.sh checks the pinned commit).
 # Part of the trusted base of an AArch64 result. Upstream's Linux syscall model is not
-# vendored: the local step relation (NoCompiler/A64/Machine.lean) does not use it.
+# vendored: the local step relation (NoCompiler/ISA/AArch64/Machine.lean) does not use it.
 [[lean_lib]]
 name = "Arm64"
 srcDir = "isa/aarch64"
@@ -35,20 +35,28 @@ precompileModules = true
 [[lean_lib]]
 name = "RV64Model"
 srcDir = "isa/rv64"
-roots = ["NoCompiler.Isa", "NoCompiler.Machine"]
+roots = ["NoCompiler.ISA.RV64.Isa", "NoCompiler.ISA.RV64.Machine"]
 precompileModules = true
 
 [[lean_lib]]
 name = "Armv7emModel"
 srcDir = "isa/armv7em"
-roots = ["NoCompiler.Armv7em.Isa"]
+roots = ["NoCompiler.ISA.Armv7EM.Isa"]
 precompileModules = true
 
 [[lean_lib]]
 name = "AArch64Extensions"
 srcDir = "isa/aarch64"
-roots = ["NoCompiler.A64.Ext.Dot", "NoCompiler.A64.Ext.Instr"]
+roots = ["NoCompiler.ISA.AArch64.Ext.Dot", "NoCompiler.ISA.AArch64.Ext.Instr"]
 precompileModules = true
+
+# The old module names of the Lean layout before the move to NoCompiler/ISA/<target>,
+# Rel/{Symbolic,Certificate,Checker,Composition}, Typed/Checker and Replacement: one-line
+# shims (lean/NoCompiler/...) that import the moved modules. Built by default so generated
+# proofs and tests that still import the old names find them.
+[[lean_lib]]
+name = "NoCompilerCompat"
+roots = ["NoCompilerCompat"]
 
 # Tests of the core library; not part of it.
 [[lean_lib]]

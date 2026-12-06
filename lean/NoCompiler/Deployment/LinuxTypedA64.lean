@@ -1,7 +1,7 @@
 import NoCompiler.Deployment.InPlace
-import NoCompiler.A64.Lower.Base
-import NoCompiler.A64.Adequacy
-import NoCompiler.Rel.ReplaceCongr
+import NoCompiler.ISA.AArch64.Lower.Base
+import NoCompiler.ISA.AArch64.Adequacy
+import NoCompiler.Replacement.Composition.Congr
 
 /-! Bring checked AArch64 typed replacement evidence to the separate entry states
 constructed by the Linux loader. The replacement theorem supplies the

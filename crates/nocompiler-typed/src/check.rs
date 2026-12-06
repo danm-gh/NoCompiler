@@ -83,6 +83,10 @@ pub struct FnReport {
     pub retries: usize,
     pub micros: u128,
     pub export: Option<FnExport>,
+    /// The export of a rejected function as far as the check got (sig, entry, size and the
+    /// states reached): never an acceptance; only `--export-rejected` writes it, for a
+    /// hand-written proof that needs the function's definitions (`Fn.check` is false for it).
+    pub rejected_export: Option<FnExport>,
     /// Solver queries made (all of them; `queries` keeps them only when recording).
     pub nqueries: usize,
 }
@@ -303,6 +307,7 @@ pub fn check_program_opts(p: &Program, opts: Options) -> (Checker, Report) {
                         }
                         Err(Fail::Err(e)) => {
                             fr.error = Some(e);
+                            fr.rejected_export = Some(exp);
                             fr.states = states;
                             fr.insts = insts;
                             fr.queries = queries;

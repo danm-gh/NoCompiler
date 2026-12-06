@@ -29,28 +29,10 @@ use std::time::Instant;
 
 use crate::{rules, sigpre};
 
-/// The repository root (this crate is crates/nocompiler-rel).
-/// The memory-safety checker's command line: `nocompiler safe` when this is the unified
-/// `nocompiler` (no other binary needed), else the `nocompiler-typed` binary
-/// (`NOCOMPILER_TYPED`, or next to this one). The error names what is missing.
-pub(crate) fn typed_command() -> Result<Command, String> {
-    let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    let name = me
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    if !name.starts_with("nocompiler-rel") {
-        let mut c = Command::new(&me);
-        c.arg("safe");
-        return Ok(c);
-    }
-    let ck = checker();
-    if ck.exists() {
-        Ok(Command::new(ck))
-    } else {
-        Err(ck.display().to_string())
-    }
-}
+// Moved to `nocompiler_typed::toolchain` (the toolchain the safe and equivalence drivers share).
+pub(crate) use nocompiler_typed::toolchain::{
+    cflags_for, clang, env_or, lean_dir, link, run, set_setting, target_of, typed_command,
+};
 
 /// This program, for one of its own subcommands: `nocompiler-rel SUB` when run as that binary,
 /// `nocompiler equiv SUB` when run as the unified `nocompiler`.
@@ -68,41 +50,6 @@ pub fn self_command(sub: &str) -> Result<Command, String> {
     Ok(cmd)
 }
 
-/// The source tree: `NOCOMPILER_ROOT`, else the checkout this binary was built from. A released
-/// or `cargo install`ed binary was built somewhere that does not exist here, so a path that does
-/// not canonicalize is returned as it is rather than unwrapped; its callers only join onto it
-/// and strip it as a prefix.
-pub(crate) fn root() -> PathBuf {
-    if let Some(r) = std::env::var_os("NOCOMPILER_ROOT") {
-        return r.into();
-    }
-    let built_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    built_in.canonicalize().unwrap_or(built_in)
-}
-
-pub(crate) fn lean_dir() -> PathBuf {
-    nocompiler_typed::prove::default_lean_dir()
-}
-
-/// Settings given as flags (`--mem 8G` sets `REL_MEM`); they take precedence over the
-/// environment.
-pub(crate) static SETTINGS: std::sync::Mutex<BTreeMap<String, String>> =
-    std::sync::Mutex::new(BTreeMap::new());
-
-/// The setting `k`: a flag's value, else the environment variable `k`, else `d`.
-pub(crate) fn env_or(k: &str, d: &str) -> String {
-    if let Some(v) = SETTINGS.lock().ok().and_then(|s| s.get(k).cloned()) {
-        return v;
-    }
-    std::env::var(k).unwrap_or_else(|_| d.to_string())
-}
-
-pub(crate) fn set_setting(k: &str, v: String) {
-    if let Ok(mut s) = SETTINGS.lock() {
-        s.insert(k.to_string(), v);
-    }
-}
-
 /// The flags for settings, and the variables they set.
 pub(crate) const SETTING_FLAGS: [(&str, &str); 6] = [
     ("--mem", "REL_MEM"),
@@ -112,14 +59,6 @@ pub(crate) const SETTING_FLAGS: [(&str, &str); 6] = [
     ("--bv-secs", "REL_BV_SECS"),
     ("--lemma-secs", "REL_LEMMA_SECS"),
 ];
-
-pub(crate) fn which(p: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|ps| {
-        std::env::split_paths(&ps)
-            .map(|d| d.join(p))
-            .find(|f| f.is_file())
-    })
-}
 
 // The sections moved to their modules (P10); every old path still resolves here.
 #[allow(unused_imports)]

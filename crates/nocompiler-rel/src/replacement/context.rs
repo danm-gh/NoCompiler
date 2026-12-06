@@ -104,7 +104,8 @@ pub(crate) const EM_AARCH64: u16 = 183;
 pub(crate) const EM_RISCV: u16 = 243;
 
 /// The hypotheses of the generated L4 theorem (`l4_contracts` in `DIR/Main.lean`): each binder
-/// `(hX : …)`, as an input contract of the original program or an environment assumption.
+/// `(hX : …)` with its kind (`l4gen::l4_hypothesis_kind`: deployment, environment, an obligation
+/// of the original program or of the candidate).
 pub(crate) fn l4_assumptions(dir: &str) -> Vec<Value> {
     let Ok(text) = std::fs::read_to_string(std::path::Path::new(dir).join("Main.lean")) else {
         return vec![];
@@ -134,13 +135,9 @@ pub(crate) fn l4_assumptions(dir: &str) -> Vec<Value> {
                         let name = name.trim();
                         if name.starts_with('h') || name == "aux" {
                             let ty = ty.split_whitespace().collect::<Vec<_>>().join(" ");
-                            let head = ty.split_whitespace().next().unwrap_or("");
-                            let kind =
-                                if matches!(head, "EnvLocal" | "Linux.Coupled") || name == "aux" {
-                                    "environment"
-                                } else {
-                                    "input-contract"
-                                };
+                            // the kind from the binder's name (the templates' table), the
+                            // statement for reading only
+                            let kind = crate::l4gen::l4_hypothesis_kind(name).as_str();
                             out.push(json!({"name": name, "kind": kind, "statement": ty}));
                         }
                     }
@@ -189,19 +186,30 @@ impl VerifyArgs {
         };
         match args.generate() {
             Ok(Value::Object(m)) => {
-                let built = m.get("built").and_then(Value::as_bool) == Some(true);
+                // Verified only through the audit (`l4gen::ProofBuild`): built is not enough.
+                let verified = m.get("verified").and_then(Value::as_bool) == Some(true);
                 let dir = m
                     .get("dir")
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_owned();
                 res.extend(m);
-                res.insert(
-                    "status".into(),
-                    json!(if built { "verified-l4" } else { "generated" }),
-                );
                 res.insert("assumptions".into(), json!(l4_assumptions(&dir)));
-                (res, 0)
+                if verified {
+                    res.insert("status".into(), json!("verified-l4"));
+                    (res, 0)
+                } else if self.no_build {
+                    res.insert("status".into(), json!("generated"));
+                    (res, 0)
+                } else {
+                    res.insert("status".into(), json!("not-established"));
+                    res.insert("reason".into(), json!("audit-failed"));
+                    res.insert(
+                        "error".into(),
+                        json!("built without an accepted proof audit"),
+                    );
+                    (res, 1)
+                }
             }
             Ok(v) => {
                 res.insert("status".into(), json!("tool-error"));
@@ -210,6 +218,7 @@ impl VerifyArgs {
             }
             Err(e) => {
                 res.insert("status".into(), json!("not-established"));
+                res.insert("reason".into(), json!(l4_failure_reason(&e)));
                 res.insert("error".into(), json!(e));
                 (res, 1)
             }
@@ -267,14 +276,20 @@ impl VerifyArgs {
         };
         match spec.generate() {
             Ok(v) => {
+                let verified = v.get("verified").and_then(Value::as_bool) == Some(true);
                 res.insert(
                     "status".into(),
-                    json!(if !self.no_build {
+                    json!(if verified {
                         "verified-l4"
-                    } else {
+                    } else if self.no_build {
                         "generated"
+                    } else {
+                        "not-established"
                     }),
                 );
+                if !verified && !self.no_build {
+                    res.insert("reason".into(), json!("audit-failed"));
+                }
                 if let Value::Object(m) = v {
                     let dir = m
                         .get("dir")
@@ -284,14 +299,29 @@ impl VerifyArgs {
                     res.extend(m);
                     res.insert("assumptions".into(), json!(l4_assumptions(&dir)));
                 }
-                (res, 0)
+                let code = if verified || self.no_build { 0 } else { 1 };
+                (res, code)
             }
             Err(e) => {
-                res.insert("status".into(), json!("failed"));
+                res.insert("status".into(), json!("not-established"));
+                res.insert("reason".into(), json!(l4_failure_reason(&e)));
                 res.insert("error".into(), json!(e));
                 (res, 1)
             }
         }
+    }
+}
+
+/// Why a generated L4 instance is not established, from its generation error.
+pub(crate) fn l4_failure_reason(e: &str) -> &'static str {
+    if e.starts_with(crate::l4gen::AUDIT_FAILED) {
+        "audit-failed"
+    } else if e.starts_with(crate::l4gen::BUILD_FAILED) {
+        "build-failed"
+    } else if e.contains("not accepted") {
+        "checker-incomplete"
+    } else {
+        "generation-failed"
     }
 }
 
@@ -320,18 +350,19 @@ pub(crate) fn report_level(res: &mut serde_json::Map<String, Value>) {
 }
 
 /// One entry of a result's `hypotheses` as an assumption `{name, kind, statement?}`: `kind` is
-/// `environment` (loading, launch, handoff) or `input-contract` (what the caller guarantees).
+/// `input-precondition` (what the caller of the function guarantees: entry states, return
+/// address, precondition), `deployment` (how the code is loaded and protected) or `environment`
+/// (the machine and the system around it).
 pub(crate) fn assumption(h: &Value) -> Value {
     let name = h
         .get("name")
         .or(Some(h))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let kind = match h.get("category").and_then(Value::as_str) {
-        Some("input-contract") => "input-contract",
-        Some(_) => "environment",
-        None if matches!(name, "entries" | "retR" | "pre") => "input-contract",
-        None => "environment",
+    let kind = match (name, h.get("category").and_then(Value::as_str)) {
+        ("leftReady" | "rightReady" | "mapped" | "protectCode", _) => "deployment",
+        ("entries" | "retR" | "pre", _) | (_, Some("input-contract")) => "input-precondition",
+        _ => "environment",
     };
     let mut a = json!({"name": name, "kind": kind});
     if let Some(w) = h.get("what") {

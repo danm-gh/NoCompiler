@@ -1,10 +1,10 @@
-import NoCompiler.A64.Adequacy
+import NoCompiler.ISA.AArch64.Adequacy
 import NoCompiler.Deployment.Target
-import NoCompiler.Rel.DagSig
-import NoCompiler.Rel.Main
-import NoCompiler.A64.Rel.SigPre
-import NoCompiler.A64.Rel.Main
-import NoCompiler.Typed.Sound.Prog
+import NoCompiler.Rel.Symbolic.DagSig
+import NoCompiler.Rel.Checker.Soundness
+import NoCompiler.ISA.AArch64.Rel.SigPre
+import NoCompiler.ISA.AArch64.Rel.Main
+import NoCompiler.Typed.Checker.Soundness.Prog
 
 /-! Deployment coverage is distinct from checker acceptance. Signatures
 must hold at the actual entry in every permitted placement. Facts that the

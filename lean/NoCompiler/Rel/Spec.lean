@@ -1,5 +1,5 @@
 import NoCompiler.Core.Equiv
-import NoCompiler.Spec
+import NoCompiler.ISA.RV64.Spec
 
 /-
 Functional equivalence of two machine-code functions (docs/typed/relational.md).
