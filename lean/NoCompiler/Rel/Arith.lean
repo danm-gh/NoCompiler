@@ -352,7 +352,11 @@ def refutesT (tbl : RefTable) (search : Bool) (L : List (Tm × Bool)) : Bool :=
   | some e => refCheck e.1 e.2
   | none => search && refutes L
 
-def litAtoms (q : Tm × Bool) : List Tm := (opsOf q).flatMap atomsOf
+/-- The atoms of a literal's operands, and the atoms inside their masks and sign extensions (so
+    `a1 = 0` is relevant to `a1 & 3 = 0`). -/
+def litAtoms (q : Tm × Bool) : List Tm :=
+  let as := (opsOf q).flatMap atomsOf
+  as ++ as.flatMap inner
 
 /-- The atoms connected to `as` through the literals of `P` (`n` rounds). -/
 def closeAtoms (P : Path) : Nat → List Tm → List Tm
