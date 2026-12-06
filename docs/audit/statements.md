@@ -64,4 +64,5 @@ that no checked-in instance witnesses. Not covered today:
   `total_equiv_left`, with `A64.Mapped` and `A64.Protected` hypotheses to be categorized);
 * typed safety theorems emitted by `nocompiler safe … --export-lean` (`Fn.check_sound`
   instances) and the ARMv7E-M rel theorems;
-* L2 / L3 / L4 theorems: added with the ELF binding (P1-B) and composition (P1-A) milestones.
+* L2 / L3 theorems: added with the ELF binding (P1-B) and composition (P1-A) milestones. The L4
+  entry `Linux.coupled_initial` (coupled execve handoffs) is listed; the full L4 theorem needs L3.

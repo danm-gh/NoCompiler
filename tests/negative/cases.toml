@@ -354,3 +354,10 @@ label = "pending"
 plan = "P0 review 4: MemSafe vacuous on a fault"
 what = "an out-of-bounds access that faults must not count as memory safe"
 blocked_on = "P0 definitions (A) and Shared MOp access events (D)"
+
+[[case]]
+id = "lean-coupled-handoffs"
+label = "semantic-negative"
+plan = "P0-8 Coupled (L4): inputs that are not coupled"
+what = "Linux.Coupled rejects another argv, other AT_RANDOM bytes, another sp, an AT_PAGESZ value that differs; the AT_ENTRY value word of the two initial memories really differs"
+lean = "RelTests.Coupled"

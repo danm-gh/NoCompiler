@@ -180,3 +180,17 @@ name = "fits"
 category = "input-contract"
 source = "caller's permission grant fits the pages Linux maps for every legal input (Linux.stackGrantFits / argcGrantFits for stack grants)"
 type = "∀ (a : NoCompiler.Deployment.Linux.Input) (w : NoCompiler.Deployment.LinuxA64.Choice), NoCompiler.Deployment.Linux.Legal policy elf a w.toLayout → NoCompiler.Deployment.Linux.GrantFits elf w.toLayout (grant a (NoCompiler.Deployment.LinuxA64.initial elf a w))"
+
+# ---------------------------------------------------------------------------------------------
+# L4 entry (P1-B 3): two Linux execve handoffs from coupled inputs (Deployment/Coupled.lean).
+
+[[theorem]]
+name = "NoCompiler.Deployment.Linux.coupled_initial"
+module = "NoCompiler.Deployment.Coupled"
+about = "L4 entry (RV64): coupled execve handoffs start with equal registers, at each ELF's entry, with memories agreeing wherever the ELF images agree except differing AT_PHDR/AT_PHNUM/AT_ENTRY value words"
+
+[[theorem.hypothesis]]
+name = "h"
+category = "environment"
+source = "the deployment: both processes get the same argv, envp, AT_RANDOM bytes, registers and layout (equal-layout scope), auxv tags in the same order, values differing only at ELF-determined tags"
+type = "NoCompiler.Deployment.Linux.Coupled inL inR cL cR"
