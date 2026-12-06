@@ -1,0 +1,2734 @@
+{
+ "a64-c0-ident-absdiff": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-ident-axpy32": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-ident-bytesum": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD pairwise (addp)",
+   "right side: not in the step: SIMD pairwise (addp)"
+  ]
+ },
+ "a64-c0-ident-clamp": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-ident-copy": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-ident-crc32": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD permute / table (ext)",
+   "right side: not in the step: SIMD permute / table (ext)"
+  ]
+ },
+ "a64-c0-ident-dot": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-ident-fill": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-ident-maxv": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD permute / table (ext)",
+   "right side: not in the step: SIMD permute / table (ext)"
+  ]
+ },
+ "a64-c0-ident-memcmp": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-ident-mulhi": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-ident-nibsq": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-ident-popcount": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD two-register misc (cnt)",
+   "right side: not in the step: SIMD two-register misc (cnt)"
+  ]
+ },
+ "a64-c0-ident-satadd": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-ident-strnlen": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-ident-sum": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD pairwise (addp)",
+   "right side: not in the step: SIMD pairwise (addp)"
+  ]
+ },
+ "a64-c0-moved-absdiff": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-moved-axpy32": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-moved-bytesum": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD pairwise (addp)",
+   "right side: not in the step: SIMD pairwise (addp)"
+  ]
+ },
+ "a64-c0-moved-clamp": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-moved-copy": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-moved-crc32": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD permute / table (ext)",
+   "right side: not in the step: SIMD permute / table (ext)"
+  ]
+ },
+ "a64-c0-moved-dot": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-moved-fill": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-moved-maxv": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD permute / table (ext)",
+   "right side: not in the step: SIMD permute / table (ext)"
+  ]
+ },
+ "a64-c0-moved-memcmp": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-moved-mulhi": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-moved-nibsq": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-moved-popcount": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD two-register misc (cnt)",
+   "right side: not in the step: SIMD two-register misc (cnt)"
+  ]
+ },
+ "a64-c0-moved-satadd": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-moved-strnlen": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-moved-sum": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD pairwise (addp)",
+   "right side: not in the step: SIMD pairwise (addp)"
+  ]
+ },
+ "a64-c0-mutant-absdiff": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-mutant-clamp": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c0-mutant-crc32": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD permute / table (ext)",
+   "right side: not in the step: SIMD permute / table (ext)"
+  ]
+ },
+ "a64-c0-mutant-satadd": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-arith-abs": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-arith-abs-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-arith-abs-cneg": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-arith-addw": {
+  "expressible": false,
+  "reasons": [
+   "needs a 32-bit observation: full registers differ on x0 with {'x0': 3, 'x1': 65535}"
+  ]
+ },
+ "a64-c1-arith-andnot": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-arith-constfold": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-arith-madd32": {
+  "expressible": false,
+  "reasons": [
+   "needs a 32-bit observation: full registers differ on x0 with {'x0': 158966957, 'x1': 0, 'x2': -1614752836}"
+  ]
+ },
+ "a64-c1-arith-mul10": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-arith-mul10-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-arith-mulh": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-arith-mulh-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-arith-reassoc": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-arith-sdiv4": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-arith-sdiv4-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-arith-udiv7": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-arith-udiv7-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-arith-widen-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-calls-frame": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-calls-inline": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-calls-inline-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-calls-outline": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-calls-tail": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-calls-twice": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-control-ifconv": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-control-ifconv-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-control-reorder": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-control-sign": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-control-sign-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-control-switch-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-control-switch-jt": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: indirect branch (br x9)"
+  ]
+ },
+ "a64-c1-control-switch-lut": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-control-taildup": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-isel-bswap": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: one-operand data processing (clz/cls/rbit/rev) (rev)"
+  ]
+ },
+ "a64-c1-isel-clz": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: one-operand data processing (clz/cls/rbit/rev) (clz)"
+  ]
+ },
+ "a64-c1-isel-crc-insn": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: crc32* (crc32b)"
+  ]
+ },
+ "a64-c1-isel-crc-tab": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-isel-crc-tabbad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-isel-dot16": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-isel-popcnt": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD two-register misc (cnt)"
+  ]
+ },
+ "a64-c1-isel-popcnt-tab": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-isel-popcnt-tabbad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-isel-rot": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-isel-rot-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-isel-satadd": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-isel-satadd-simd": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: saturating (sqadd)"
+  ]
+ },
+ "a64-c1-isel-shadd": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-isel-vadd4": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-isel-vsum": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-isel-vsum-nopre": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-isel-zext": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-loops-bound-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-loops-endptr": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-loops-fission": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-loops-fuse": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-loops-fuse-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-loops-gauss": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-loops-ivsr": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-loops-licm": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-loops-rotate": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-loops-unroll2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-loops-unroll2-nopre": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-loops-unroll4": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-memory-copy8": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-memory-copy8-nopre": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-memory-forward": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-memory-frame": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-memory-loadwiden": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-memory-loadwiden-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-memory-reuse": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-memory-reuse-alias": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-memory-rle": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-memory-storemerge": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-memory-storemerge-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-memory-storeptr": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-memory-storeptr-alias": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-memory-storeswap": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-regalloc-calleesaved": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-regalloc-calleesaved-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-regalloc-loopregs": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-regalloc-loopspill": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-regalloc-loopspill-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-regalloc-rename": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-regalloc-rename-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c1-regalloc-spill": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-absdiff-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-absdiff-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-absdiff-clang-O0-vs-clang-O2-a53": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-absdiff-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-absdiff-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-absdiff-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-absdiff-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-absdiff-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-absdiff-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-absdiff-clang-O0-vs-gcc-O3-n1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-absdiff-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-absdiff-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-axpy32-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-axpy32-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-axpy32-clang-O0-vs-clang-O2-a53": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-axpy32-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-axpy32-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-axpy32-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-axpy32-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-axpy32-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-axpy32-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-axpy32-clang-O0-vs-gcc-O3-n1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-axpy32-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-axpy32-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-bytesum-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-bytesum-clang-O0-vs-clang-O2": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD pairwise (addp)"
+  ]
+ },
+ "a64-c2-bytesum-clang-O0-vs-clang-O2-a53": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD pairwise (addp)"
+  ]
+ },
+ "a64-c2-bytesum-clang-O0-vs-clang-O3": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD pairwise (addp)"
+  ]
+ },
+ "a64-c2-bytesum-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-bytesum-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-bytesum-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-bytesum-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-bytesum-clang-O0-vs-gcc-O3": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD pairwise (addp)"
+  ]
+ },
+ "a64-c2-bytesum-clang-O0-vs-gcc-O3-n1": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD pairwise (addp)"
+  ]
+ },
+ "a64-c2-bytesum-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-bytesum-clang-O2-vs-gcc-O2": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD pairwise (addp)"
+  ]
+ },
+ "a64-c2-clamp-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-clamp-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-clamp-clang-O0-vs-clang-O2-a53": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-clamp-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-clamp-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-clamp-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-clamp-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-clamp-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-clamp-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-clamp-clang-O0-vs-gcc-O3-n1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-clamp-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-clamp-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-copy-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-copy-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-copy-clang-O0-vs-clang-O2-a53": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-copy-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-copy-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-copy-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-copy-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-copy-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-copy-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-copy-clang-O0-vs-gcc-O3-n1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-copy-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-copy-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-crc32-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-crc32-clang-O0-vs-clang-O2": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD permute / table (ext)"
+  ]
+ },
+ "a64-c2-crc32-clang-O0-vs-clang-O2-a53": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD permute / table (ext)"
+  ]
+ },
+ "a64-c2-crc32-clang-O0-vs-clang-O3": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD permute / table (ext)"
+  ]
+ },
+ "a64-c2-crc32-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-crc32-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-crc32-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-crc32-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-crc32-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-crc32-clang-O0-vs-gcc-O3-n1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-crc32-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-crc32-clang-O2-vs-gcc-O2": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD permute / table (ext)"
+  ]
+ },
+ "a64-c2-dot-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-dot-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-dot-clang-O0-vs-clang-O2-a53": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-dot-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-dot-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-dot-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-dot-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-dot-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-dot-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-dot-clang-O0-vs-gcc-O3-n1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-dot-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-dot-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-fill-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-fill-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-fill-clang-O0-vs-clang-O2-a53": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-fill-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-fill-clang-O0-vs-clang-Os": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD two-register misc (xtn)"
+  ]
+ },
+ "a64-c2-fill-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-fill-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-fill-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-fill-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-fill-clang-O0-vs-gcc-O3-n1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-fill-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-fill-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-maxv-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-maxv-clang-O0-vs-clang-O2": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD permute / table (ext)"
+  ]
+ },
+ "a64-c2-maxv-clang-O0-vs-clang-O2-a53": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD permute / table (ext)"
+  ]
+ },
+ "a64-c2-maxv-clang-O0-vs-clang-O3": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD permute / table (ext)"
+  ]
+ },
+ "a64-c2-maxv-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-maxv-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-maxv-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-maxv-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-maxv-clang-O0-vs-gcc-O3": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD permute / table (ext)"
+  ]
+ },
+ "a64-c2-maxv-clang-O0-vs-gcc-O3-n1": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD permute / table (ext)"
+  ]
+ },
+ "a64-c2-maxv-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-maxv-clang-O2-vs-gcc-O2": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD permute / table (ext)"
+  ]
+ },
+ "a64-c2-memcmp-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-memcmp-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-memcmp-clang-O0-vs-clang-O2-a53": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-memcmp-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-memcmp-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-memcmp-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-memcmp-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-memcmp-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-memcmp-clang-O0-vs-gcc-O3": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD pairwise (umaxp)"
+  ]
+ },
+ "a64-c2-memcmp-clang-O0-vs-gcc-O3-n1": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD pairwise (umaxp)"
+  ]
+ },
+ "a64-c2-memcmp-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-memcmp-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-mulhi-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-mulhi-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-mulhi-clang-O0-vs-clang-O2-a53": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-mulhi-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-mulhi-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-mulhi-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-mulhi-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-mulhi-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-mulhi-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-mulhi-clang-O0-vs-gcc-O3-n1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-mulhi-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-mulhi-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-nibsq-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-nibsq-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-nibsq-clang-O0-vs-clang-O2-a53": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-nibsq-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-nibsq-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-nibsq-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-nibsq-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-nibsq-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-nibsq-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-nibsq-clang-O0-vs-gcc-O3-n1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-nibsq-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-nibsq-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-popcount-clang-O0-vs-clang-O1": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD two-register misc (cnt)"
+  ]
+ },
+ "a64-c2-popcount-clang-O0-vs-clang-O2": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD two-register misc (cnt)"
+  ]
+ },
+ "a64-c2-popcount-clang-O0-vs-clang-O2-a53": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD two-register misc (cnt)"
+  ]
+ },
+ "a64-c2-popcount-clang-O0-vs-clang-O3": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD two-register misc (cnt)"
+  ]
+ },
+ "a64-c2-popcount-clang-O0-vs-clang-Os": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD two-register misc (cnt)"
+  ]
+ },
+ "a64-c2-popcount-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-popcount-clang-O0-vs-gcc-O1": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD two-register misc (cnt)"
+  ]
+ },
+ "a64-c2-popcount-clang-O0-vs-gcc-O2": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD two-register misc (cnt)"
+  ]
+ },
+ "a64-c2-popcount-clang-O0-vs-gcc-O3": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD two-register misc (cnt)"
+  ]
+ },
+ "a64-c2-popcount-clang-O0-vs-gcc-O3-n1": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD two-register misc (cnt)"
+  ]
+ },
+ "a64-c2-popcount-clang-O0-vs-gcc-Os": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD two-register misc (cnt)"
+  ]
+ },
+ "a64-c2-popcount-clang-O2-vs-gcc-O2": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD two-register misc (cnt)",
+   "right side: not in the step: SIMD two-register misc (cnt)"
+  ]
+ },
+ "a64-c2-satadd-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-satadd-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-satadd-clang-O0-vs-clang-O2-a53": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-satadd-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-satadd-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-satadd-clang-O0-vs-gcc-O0": {
+  "expressible": false,
+  "reasons": [
+   "needs a 32-bit observation: full registers differ on x0 with {'x0': 10569680, 'x1': -1843261568}"
+  ]
+ },
+ "a64-c2-satadd-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-satadd-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-satadd-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-satadd-clang-O0-vs-gcc-O3-n1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-satadd-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-satadd-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-strnlen-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-strnlen-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-strnlen-clang-O0-vs-clang-O2-a53": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-strnlen-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-strnlen-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-strnlen-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-strnlen-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-strnlen-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-strnlen-clang-O0-vs-gcc-O3": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD pairwise (umaxp)"
+  ]
+ },
+ "a64-c2-strnlen-clang-O0-vs-gcc-O3-n1": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD pairwise (umaxp)"
+  ]
+ },
+ "a64-c2-strnlen-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-strnlen-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-sum-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-sum-clang-O0-vs-clang-O2": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD pairwise (addp)"
+  ]
+ },
+ "a64-c2-sum-clang-O0-vs-clang-O2-a53": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD pairwise (addp)"
+  ]
+ },
+ "a64-c2-sum-clang-O0-vs-clang-O3": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD pairwise (addp)"
+  ]
+ },
+ "a64-c2-sum-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-sum-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-sum-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-sum-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-sum-clang-O0-vs-gcc-O3": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD pairwise (addp)"
+  ]
+ },
+ "a64-c2-sum-clang-O0-vs-gcc-O3-n1": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: SIMD pairwise (addp)"
+  ]
+ },
+ "a64-c2-sum-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c2-sum-clang-O2-vs-gcc-O2": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD pairwise (addp)"
+  ]
+ },
+ "a64-c3-ai-absdiff": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c3-ai-absdiff-abs": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c3-ai-clamp": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c3-ai-crc32": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD permute / table (ext)",
+   "right side: not in the step: crc32* (crc32b)"
+  ]
+ },
+ "a64-c3-ai-crc32-c": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD permute / table (ext)",
+   "right side: not in the step: crc32* (crc32cb)"
+  ]
+ },
+ "a64-c3-ai-maxv": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD permute / table (ext)"
+  ]
+ },
+ "a64-c3-ai-maxv-u": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD permute / table (ext)"
+  ]
+ },
+ "a64-c3-ai-memcmp": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c3-ai-memcmp-diff": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c3-ai-mulhi": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c3-ai-popcount": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD two-register misc (cnt)"
+  ]
+ },
+ "a64-c3-ai-satadd": {
+  "expressible": false,
+  "reasons": [
+   "needs a 32-bit observation: full registers differ on x0 with {'x0': 17, 'x1': -2067662375}"
+  ]
+ },
+ "a64-c3-ai-satadd-w": {
+  "expressible": true,
+  "reasons": []
+ },
+ "a64-c3-ai-sum": {
+  "expressible": false,
+  "reasons": [
+   "left side: not in the step: SIMD pairwise (addp)"
+  ]
+ },
+ "rv64-c0-ident-absdiff": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-ident-axpy32": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-ident-bytesum": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-ident-clamp": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-ident-copy": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-ident-crc32": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-ident-dot": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-ident-fill": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-ident-maxv": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-ident-memcmp": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-ident-mulhi": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-ident-nibsq": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-ident-popcount": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-ident-satadd": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-ident-strnlen": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-ident-sum": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-moved-absdiff": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-moved-axpy32": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-moved-bytesum": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-moved-clamp": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-moved-copy": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-moved-crc32": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-moved-dot": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-moved-fill": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-moved-maxv": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-moved-memcmp": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-moved-mulhi": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-moved-nibsq": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-moved-popcount": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-moved-satadd": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-moved-strnlen": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-moved-sum": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-mutant-absdiff": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-mutant-clamp": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-mutant-crc32": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c0-mutant-satadd": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-arith-abs": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-arith-abs-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-arith-abs-max": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-arith-addw": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-arith-andnot": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-arith-constfold": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-arith-madd32": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-arith-madd32-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-arith-mul10": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-arith-mul10-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-arith-mulh": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-arith-mulh-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-arith-reassoc": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-arith-sdiv4": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-arith-sdiv4-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-arith-udiv7": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-arith-udiv7-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-calls-frame": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-calls-inline": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-calls-inline-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-calls-outline": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-calls-tail": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-calls-twice": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-control-ifconv": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-control-ifconv-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-control-reorder": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-control-sign": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-control-sign-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-control-switch-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-control-switch-jt": {
+  "expressible": false,
+  "reasons": [
+   "right side: not in the step: indirect jump (jr t0)"
+  ]
+ },
+ "rv64-c1-control-switch-lut": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-control-taildup": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-isel-bswap": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-isel-clz": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-isel-crc-tab": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-isel-crc-tabbad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-isel-popcnt": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-isel-popcnt-tab": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-isel-popcnt-tabbad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-isel-rot": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-isel-rot-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-isel-satadd": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-isel-shadd": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-isel-zext": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-loops-bound-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-loops-endptr": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-loops-fission": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-loops-fuse": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-loops-fuse-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-loops-gauss": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-loops-ivsr": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-loops-licm": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-loops-rotate": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-loops-unroll2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-loops-unroll2-nopre": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-loops-unroll4": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-memory-copy8": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-memory-copy8-nopre": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-memory-forward": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-memory-frame": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-memory-loadwiden": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-memory-loadwiden-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-memory-reuse": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-memory-reuse-alias": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-memory-rle": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-memory-storemerge": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-memory-storemerge-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-memory-storeptr": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-memory-storeptr-alias": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-memory-storeswap": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-regalloc-calleesaved": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-regalloc-calleesaved-bad": {
+  "expressible": false,
+  "reasons": [
+   "difference not observable by the checker: differs only on s1, which the RV64 checker does not observe"
+  ]
+ },
+ "rv64-c1-regalloc-loopregs": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-regalloc-loopspill": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-regalloc-loopspill-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-regalloc-rename": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-regalloc-rename-bad": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c1-regalloc-spill": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-absdiff-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-absdiff-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-absdiff-clang-O0-vs-clang-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-absdiff-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-absdiff-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-absdiff-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-absdiff-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-absdiff-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-absdiff-clang-O0-vs-gcc-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-absdiff-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-absdiff-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-absdiff-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-axpy32-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-axpy32-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-axpy32-clang-O0-vs-clang-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-axpy32-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-axpy32-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-axpy32-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-axpy32-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-axpy32-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-axpy32-clang-O0-vs-gcc-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-axpy32-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-axpy32-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-axpy32-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-bytesum-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-bytesum-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-bytesum-clang-O0-vs-clang-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-bytesum-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-bytesum-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-bytesum-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-bytesum-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-bytesum-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-bytesum-clang-O0-vs-gcc-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-bytesum-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-bytesum-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-bytesum-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-clamp-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-clamp-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-clamp-clang-O0-vs-clang-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-clamp-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-clamp-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-clamp-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-clamp-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-clamp-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-clamp-clang-O0-vs-gcc-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-clamp-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-clamp-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-clamp-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-copy-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-copy-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-copy-clang-O0-vs-clang-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-copy-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-copy-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-copy-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-copy-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-copy-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-copy-clang-O0-vs-gcc-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-copy-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-copy-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-copy-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-crc32-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-crc32-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-crc32-clang-O0-vs-clang-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-crc32-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-crc32-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-crc32-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-crc32-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-crc32-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-crc32-clang-O0-vs-gcc-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-crc32-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-crc32-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-crc32-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-dot-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-dot-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-dot-clang-O0-vs-clang-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-dot-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-dot-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-dot-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-dot-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-dot-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-dot-clang-O0-vs-gcc-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-dot-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-dot-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-dot-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-fill-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-fill-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-fill-clang-O0-vs-clang-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-fill-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-fill-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-fill-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-fill-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-fill-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-fill-clang-O0-vs-gcc-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-fill-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-fill-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-fill-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-maxv-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-maxv-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-maxv-clang-O0-vs-clang-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-maxv-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-maxv-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-maxv-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-maxv-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-maxv-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-maxv-clang-O0-vs-gcc-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-maxv-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-maxv-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-maxv-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-memcmp-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-memcmp-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-memcmp-clang-O0-vs-clang-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-memcmp-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-memcmp-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-memcmp-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-memcmp-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-memcmp-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-memcmp-clang-O0-vs-gcc-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-memcmp-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-memcmp-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-memcmp-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-mulhi-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-mulhi-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-mulhi-clang-O0-vs-clang-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-mulhi-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-mulhi-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-mulhi-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-mulhi-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-mulhi-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-mulhi-clang-O0-vs-gcc-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-mulhi-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-mulhi-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-mulhi-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-nibsq-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-nibsq-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-nibsq-clang-O0-vs-clang-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-nibsq-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-nibsq-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-nibsq-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-nibsq-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-nibsq-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-nibsq-clang-O0-vs-gcc-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-nibsq-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-nibsq-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-nibsq-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-popcount-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-popcount-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-popcount-clang-O0-vs-clang-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-popcount-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-popcount-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-popcount-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-popcount-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-popcount-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-popcount-clang-O0-vs-gcc-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-popcount-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-popcount-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-popcount-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-satadd-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-satadd-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-satadd-clang-O0-vs-clang-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-satadd-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-satadd-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-satadd-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-satadd-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-satadd-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-satadd-clang-O0-vs-gcc-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-satadd-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-satadd-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-satadd-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-strnlen-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-strnlen-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-strnlen-clang-O0-vs-clang-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-strnlen-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-strnlen-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-strnlen-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-strnlen-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-strnlen-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-strnlen-clang-O0-vs-gcc-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-strnlen-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-strnlen-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-strnlen-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-sum-clang-O0-vs-clang-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-sum-clang-O0-vs-clang-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-sum-clang-O0-vs-clang-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-sum-clang-O0-vs-clang-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-sum-clang-O0-vs-clang-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-sum-clang-O0-vs-gcc-O0": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-sum-clang-O0-vs-gcc-O1": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-sum-clang-O0-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-sum-clang-O0-vs-gcc-O2-rv64im": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-sum-clang-O0-vs-gcc-O3": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-sum-clang-O0-vs-gcc-Os": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c2-sum-clang-O2-vs-gcc-O2": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c3-ai-absdiff": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c3-ai-absdiff-abs": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c3-ai-clamp": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c3-ai-crc32": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c3-ai-crc32-nosext": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c3-ai-maxv": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c3-ai-maxv-u": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c3-ai-memcmp": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c3-ai-memcmp-diff": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c3-ai-mulhi": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c3-ai-popcount": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c3-ai-satadd": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c3-ai-satadd-w": {
+  "expressible": true,
+  "reasons": []
+ },
+ "rv64-c3-ai-sum": {
+  "expressible": true,
+  "reasons": []
+ }
+}

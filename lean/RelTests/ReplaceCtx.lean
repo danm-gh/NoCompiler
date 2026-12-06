@@ -43,11 +43,14 @@ def toy : IsaLowering 8 where
   unview_view := fun _ => rfl
   exec i s := (MOp.run I (lowerT i) s).1.toOption
   InstrOk P i s := ∀ e ∈ (MOp.run I (lowerT i) s).2, e.allowedBy P
-  isSys _ := false
+  handoff _ _ := none
   lower i := some (lowerT i)
   lower_exact i ops s h := by cases h; simp
-  lower_access i ops s P h := by cases h; rfl
-  lower_sys i ops h := by cases h; cases i <;> simp [lowerT, nextPc]
+  lower_access i ops s P h _ := by cases h; rfl
+  lower_sys i ops s h := by
+    cases h
+    cases i <;> simp only [lowerT, nextPc, MOp.run_cons, MOp.run_nil, MOp.exec1, MOp.step, seqR, Nat.mod_one, ↓reduceIte] <;>
+      (try split) <;> simp [Out.handoff]
 
 instance : DecidableEq toy.Instr := inferInstanceAs (DecidableEq TI)
 

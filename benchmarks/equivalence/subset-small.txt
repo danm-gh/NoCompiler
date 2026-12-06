@@ -1,0 +1,23 @@
+# F3 small subset: fixes the record format; candidate CI subset (one pair per kind of outcome)
+rv64-c0-ident-sum
+rv64-c0-mutant-clamp
+rv64-c1-arith-mul10
+rv64-c1-arith-mul10-bad
+rv64-c1-memory-reuse
+rv64-c1-memory-reuse-alias
+rv64-c1-regalloc-calleesaved-bad
+rv64-c1-loops-rotate
+rv64-c1-loops-unroll2
+rv64-c1-isel-crc-tab
+rv64-c2-sum-clang-O0-vs-gcc-O2
+rv64-c3-ai-popcount
+a64-c0-ident-sum
+a64-c0-mutant-clamp
+a64-c1-arith-mul10
+a64-c1-memory-storeptr-alias
+a64-c1-loops-rotate
+a64-c1-isel-crc-insn
+a64-c1-isel-dot16
+a64-c2-satadd-clang-O0-vs-gcc-O2
+a64-c3-ai-crc32
+a64-c3-ai-crc32-c
