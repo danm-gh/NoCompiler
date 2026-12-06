@@ -410,7 +410,7 @@ pub struct ProveArgs {
     /// Use individual paths in the RV64 path checker.
     #[arg(long)]
     paths: bool,
-    /// Omit unary type facts at RV64 cuts.
+    /// Omit the typed checker's unary facts at cuts (RV64 STy, AArch64 point types).
     #[arg(long)]
     no_sty: bool,
     /// Omit RV64 capability separation facts.
@@ -812,7 +812,6 @@ fn validate_prove_inputs(o: &prove::Opts, target: Target) -> Result<(), String> 
             (!o.range.is_empty(), "--range"),
             (o.lemmas.is_some(), "--lemmas"),
             (o.paths, "--paths"),
-            (o.no_sty, "--no-sty"),
             (o.no_cap, "--no-cap"),
         ];
         if let Some((_, flag)) = unsupported.into_iter().find(|(specified, _)| *specified) {

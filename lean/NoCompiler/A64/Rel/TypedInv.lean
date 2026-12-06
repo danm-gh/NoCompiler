@@ -285,4 +285,31 @@ theorem equiv_of_sigU {cL cR : Code} {fL fR : Fn} {T : TokEnv} {X : Rel.Cert}
     (Fn.check_sound fR cR T okR.1.1 hnR okR.2) hpe s a b heL hpL hmL heR hpR hmR hkL hkR
     ⟨sigPre2_sound hpre hpL hpR, uniFrom_of_typed hL hR huni heL hpL hmL heR hpR hmR⟩
 
+/-- `equiv_of_sigU` on every input of the left function, when the right signature asks no more
+    (`sigWeaker`, as `equiv_of_sig_left`). -/
+theorem equiv_of_sigU_left {cL cR : Code} {fL fR : Fn} {T : TokEnv} {X : Rel.Cert}
+    (hL : typedLeafOk fL cL = true) (hR : typedLeafOk fR cR = true)
+    (hnL : fL.callees = []) (hnR : fR.callees = [])
+    (hpe : PartialEquiv cL [(fL.entry, 4 * fL.size)] fL.entry cR [(fR.entry, 4 * fR.size)] fR.entry
+      (PreU cL [(fL.entry, 4 * fL.size)] cR [(fR.entry, 4 * fR.size)] fR.entry X) (obsOf X))
+    (huni : uniOkWith fL fR X = true)
+    (hpre : sigPreOk2 fL.sig fR.sig X.pre = true) (hout : outsOk fL.sig fR.sig X = true)
+    (hw : sigWeaker fL.sig fR.sig = true)
+    (s : Arm64.State) (a : Val × TokFp)
+    (heL : Entry [(fL.entry, 4 * fL.size)] fL.entry s) (hpL : (Sig.spec fL.sig T).pre a s)
+    (hmL : Mapped ((Sig.spec fL.sig T).perm a s) s.mem)
+    (heR : Entry [(fR.entry, 4 * fR.size)] fR.entry (s.setPC fR.entry))
+    (hkL : Protected cL ((Sig.spec fL.sig T).perm a s))
+    (hkR : Protected cR ((Sig.spec fL.sig T).perm a s)) :
+    (∃ sL sR, Run cL [(fL.entry, 4 * fL.size)] s sL ∧
+      Run cR [(fR.entry, 4 * fR.size)] (s.setPC fR.entry) sR) ∧
+    (∀ sL, Run cL [(fL.entry, 4 * fL.size)] s sL → (Sig.spec fL.sig T).Done a s sL) ∧
+    (∀ sR, Run cR [(fR.entry, 4 * fR.size)] (s.setPC fR.entry) sR →
+      (Sig.spec fR.sig T).Done a (s.setPC fR.entry) sR) ∧
+    (∀ sL sR, Run cL [(fL.entry, 4 * fL.size)] s sL →
+      Run cR [(fR.entry, 4 * fR.size)] (s.setPC fR.entry) sR → (obsOf X).Eq s sL sR) :=
+  equiv_of_sigU hL hR hnL hnR hpe huni hpre hout s a a heL hpL hmL heR
+    (sigWeaker_sound hw hpL fR.entry) (mapped_weaker hw hpL fR.entry hmL) hkL
+    (protected_weaker hw hpL fR.entry hkR)
+
 end NoCompiler.A64.Rel
