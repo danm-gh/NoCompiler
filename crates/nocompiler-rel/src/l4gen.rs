@@ -94,6 +94,47 @@ pub struct L4Args {
     /// `L4Gen.<NAME>.Region`). Wired to a CLI flag by the caller.
     #[arg(skip)]
     pub region_proof: Option<(String, String)>,
+    /// Export only (`proof export ORIG.elf:FUNC CAND.s`): write the region's definitions
+    /// (`Region`) and the region equivalence a hand-written proof must give (`Obligation`),
+    /// whatever the checkers say; no other module, no build.
+    #[arg(skip)]
+    pub export_only: bool,
+}
+
+/// The kind of a hypothesis the generated L4 theorem keeps, by its binder name in the templates
+/// (`Main.lean.in`, `MainDead.lean.in`, `l4multi/Main.lean.in`; a multi-region binder carries the
+/// region's number). The L4 theorem starts from the ELF entry with arbitrary input, so nothing
+/// is an input precondition: what the original program's runs must satisfy is an obligation of
+/// the original program, not a contract of its inputs.
+pub(crate) fn l4_hypothesis_kind(name: &str) -> nocompiler_proof::report::AssumptionKind {
+    use nocompiler_proof::report::AssumptionKind as K;
+    match name.trim_end_matches(|c: char| c.is_ascii_digit()) {
+        // both processes start from the same input, choices and auxiliary vector
+        "h" | "aux" => K::Deployment,
+        // the kernel's answers depend only on what the call reads
+        "hloc" => K::Environment,
+        // the candidate's readable footprint misses the replaced bytes
+        "hrd" => K::CandidateObligation,
+        // H-safe, H-term, H-dyn, H-call, H-callsp, H-pre, H-sp, H-miss-rest, H-sysmiss,
+        // H-sysdead, and any binder a template adds later: about the original's runs
+        _ => K::OriginalProgramObligation,
+    }
+}
+
+/// The statement a hand-written region proof gives (`--region-proof`), over `L4Gen.<NAME>.R`
+/// (`open NoCompiler NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64 NoCompiler.Rel.ReplaceMixed`
+/// and the instance's `R`). `Elf.region_equiv` takes it with `obsV` unfolded.
+pub(crate) fn region_obligation(obs: &str) -> String {
+    format!(
+        "∀ T : Typed.TokEnv,\n    RegionEqV codeL codeR (regionDL fnL []) fnL.entry (sigPreRdV fnL fnR T)\n      (obsOf [{obs}])"
+    )
+}
+
+/// The opens `region_obligation` needs, for instance `p`.
+pub(crate) fn obligation_opens(p: &str) -> String {
+    format!(
+        "open NoCompiler NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64 NoCompiler.Rel.ReplaceMixed\nopen {p}.R"
+    )
 }
 
 /// The library modules (`NoCompiler.*`) the generated modules in `dir` import: the audit's
@@ -183,15 +224,16 @@ impl ProofBuild<'_> {
         }
         eprintln!("{}: built {target}", self.tag);
         report["built"] = serde_json::json!(true);
-        let spec = nocompiler_typed::audit::AuditSpec {
+        let spec = nocompiler_proof::audit::AuditSpec {
             imports: std::iter::once(target.clone())
                 .chain(self.untrusted.iter().cloned())
                 .collect(),
             trusted: self.trusted.clone(),
             untrusted: self.untrusted.clone(),
             theorem: Some((self.theorem.clone(), target.clone())),
+            expected: None,
         };
-        let audit = nocompiler_typed::audit::run_audit(
+        let audit = nocompiler_proof::audit::run_audit(
             self.lean_dir,
             &spec,
             nocompiler_typed::prove::AxiomPolicy::Kernel,
@@ -706,7 +748,8 @@ impl L4Args {
         // A hand-written region proof always takes the dead-register route (an empty dead map
         // and all registers observed when the walk does not close).
         let dead_closed = dead.is_some();
-        let dead = if self.region_proof.is_some() {
+        let hand_route = self.region_proof.is_some() || self.export_only;
+        let dead = if hand_route {
             Some(dead.unwrap_or_default())
         } else {
             dead
@@ -794,10 +837,10 @@ impl L4Args {
         if let Some(cert) = &self.cert {
             prove.arg("--cert").arg(cert);
         }
-        // A hand-written region proof needs the region's definitions, not the checkers'
-        // verdicts: export the functions even when the typed checker rejects them (the
-        // statement `Elf.region_equiv` carries the signatures' pre and the observation).
-        if self.region_proof.is_some() {
+        // A hand-written region proof (or an export for one) needs the region's definitions, not
+        // the checkers' verdicts: export the functions even when the typed checker rejects them
+        // (the statement `Elf.region_equiv` carries the signatures' pre and the observation).
+        if hand_route {
             prove.env("REL_EXPORT_REJECTED", "1");
         }
         let out = prove.output().map_err(|e| e.to_string())?;
@@ -812,7 +855,7 @@ impl L4Args {
         })?;
         let hand = self.region_proof.clone();
         let accepted = report["status"] == "checker-accepted" && report["typed"] == true;
-        if !accepted && !(hand.is_some() && report["typed"] == true) {
+        if !accepted && !(hand_route && report["typed"] == true) {
             let why: Vec<String> = report["error"]
                 .as_str()
                 .into_iter()
@@ -838,7 +881,7 @@ impl L4Args {
         }
         let stage1 = fs::read_to_string(pdir.join("Stage1.lean")).map_err(|e| e.to_string())?;
         // The certificate, unless a hand-written region proof replaces it.
-        let cert = if hand.is_none() {
+        let cert = if !hand_route {
             Some(fs::read_to_string(pdir.join("cert.lean")).map_err(|e| e.to_string())?)
         } else {
             None
@@ -861,6 +904,46 @@ impl L4Args {
             cand_elf[at..at + 4].copy_from_slice(&w.to_le_bytes());
         }
         fs::write(keep.join("cand.elf"), &cand_elf).map_err(|e| e.to_string())?;
+
+        if self.export_only {
+            let p = format!("L4Gen.{}", self.name);
+            let g = Gen {
+                p: p.clone(),
+                vars: vec![],
+            };
+            fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            let region = g.region(&stage1, None, &fname, path, &cand_path, self.infer())?;
+            fs::write(dir.join("Region.lean"), region).map_err(|e| format!("Region.lean: {e}"))?;
+            let obs = obs_list(dead_closed, outs_r.as_deref());
+            let statement = region_obligation(&obs);
+            fs::write(
+                dir.join("Obligation.lean"),
+                format!(
+                    "import {p}.Region\nimport NoCompiler.Rel.ReplaceMixedDead\n\n/-!\nGenerated by `proof export` (crates/nocompiler-rel/src/l4gen.rs): the region equivalence a\nhand-written proof must give for `--region-proof` (`Elf.region_equiv` uses it).\n-/\nnamespace {p}.Obligation\n{}\n\ndef region_obligation : Prop :=\n  {statement}\n\nend {p}.Obligation\n",
+                    obligation_opens(&p)
+                ),
+            )
+            .map_err(|e| format!("Obligation.lean: {e}"))?;
+            let sha = sha256_hex(&elf.bytes);
+            return Ok(serde_json::json!({
+                "modules": [format!("{p}.Region"), format!("{p}.Obligation")],
+                "dir": dir.display().to_string(),
+                "keep": keep.display().to_string(),
+                "checker": {"status": report["status"], "typed": report["typed"]},
+                "obligation": format!("{p}.Obligation.region_obligation"),
+                "statement": statement,
+                "opens": obligation_opens(&p),
+                "remaining_obligations": [{
+                    "name": "region_equiv",
+                    "kind": "candidate-obligation",
+                    "statement": statement,
+                }],
+                "artifacts": {
+                    "original_elf": {"path": elf_path.display().to_string(), "sha256": sha},
+                    "candidate": {"path": cand_path, "sha256": sha256_hex(cand_src.as_bytes())},
+                },
+            }));
+        }
 
         // Call sites, and the prechecks of the kernel scans.
         let mut sites = BTreeSet::new();

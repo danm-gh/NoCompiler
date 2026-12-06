@@ -27,28 +27,10 @@ use std::time::Instant;
 
 use crate::{rules, sigpre};
 
-/// The repository root (this crate is crates/nocompiler-rel).
-/// The memory-safety checker's command line: `nocompiler safe` when this is the unified
-/// `nocompiler` (no other binary needed), else the `nocompiler-typed` binary
-/// (`NOCOMPILER_TYPED`, or next to this one). The error names what is missing.
-pub(crate) fn typed_command() -> Result<Command, String> {
-    let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    let name = me
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    if !name.starts_with("nocompiler-rel") {
-        let mut c = Command::new(&me);
-        c.arg("safe");
-        return Ok(c);
-    }
-    let ck = checker();
-    if ck.exists() {
-        Ok(Command::new(ck))
-    } else {
-        Err(ck.display().to_string())
-    }
-}
+// Moved to `nocompiler_typed::toolchain` (the toolchain the safe and equivalence drivers share).
+pub(crate) use nocompiler_typed::toolchain::{
+    cflags_for, clang, env_or, lean_dir, link, run, set_setting, target_of, typed_command,
+};
 
 /// This program, for one of its own subcommands: `nocompiler-rel SUB` when run as that binary,
 /// `nocompiler equiv SUB` when run as the unified `nocompiler`.
@@ -66,41 +48,6 @@ pub fn self_command(sub: &str) -> Result<Command, String> {
     Ok(cmd)
 }
 
-/// The source tree: `NOCOMPILER_ROOT`, else the checkout this binary was built from. A released
-/// or `cargo install`ed binary was built somewhere that does not exist here, so a path that does
-/// not canonicalize is returned as it is rather than unwrapped; its callers only join onto it
-/// and strip it as a prefix.
-pub(crate) fn root() -> PathBuf {
-    if let Some(r) = std::env::var_os("NOCOMPILER_ROOT") {
-        return r.into();
-    }
-    let built_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    built_in.canonicalize().unwrap_or(built_in)
-}
-
-pub(crate) fn lean_dir() -> PathBuf {
-    nocompiler_typed::prove::default_lean_dir()
-}
-
-/// Settings given as flags (`--mem 8G` sets `REL_MEM`); they take precedence over the
-/// environment.
-static SETTINGS: std::sync::Mutex<BTreeMap<String, String>> =
-    std::sync::Mutex::new(BTreeMap::new());
-
-/// The setting `k`: a flag's value, else the environment variable `k`, else `d`.
-pub(crate) fn env_or(k: &str, d: &str) -> String {
-    if let Some(v) = SETTINGS.lock().ok().and_then(|s| s.get(k).cloned()) {
-        return v;
-    }
-    std::env::var(k).unwrap_or_else(|_| d.to_string())
-}
-
-pub(crate) fn set_setting(k: &str, v: String) {
-    if let Ok(mut s) = SETTINGS.lock() {
-        s.insert(k.to_string(), v);
-    }
-}
-
 /// The flags for settings, and the variables they set.
 const SETTING_FLAGS: [(&str, &str); 6] = [
     ("--mem", "REL_MEM"),
@@ -110,14 +57,6 @@ const SETTING_FLAGS: [(&str, &str); 6] = [
     ("--bv-secs", "REL_BV_SECS"),
     ("--lemma-secs", "REL_LEMMA_SECS"),
 ];
-
-pub(crate) fn which(p: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|ps| {
-        std::env::split_paths(&ps)
-            .map(|d| d.join(p))
-            .find(|f| f.is_file())
-    })
-}
 
 // ---------------------------------------------------------------------------------------------
 // Options
@@ -343,92 +282,6 @@ pub struct Side {
     /// The typed export: module text (imports dropped), namespace, identifier.
     pub export: Option<(String, String, String)>,
     pub signed: bool,
-}
-
-pub(crate) const CFLAGS: [&str; 5] = [
-    "--target=riscv64-unknown-elf",
-    "-march=rv64im_zba_zbb",
-    "-mabi=lp64",
-    "-mno-relax",
-    "-c",
-];
-
-/// The flags for an AArch64 file (`nocompiler_typed::target`): the same pipeline, the other
-/// target, with the assembler accepting the instructions of nocompiler's extension layer (dot
-/// product, FEAT_DotProd: clang's assembler takes it only from `-march`, not from a directive).
-/// Every other instruction assembles to the same word.
-pub(crate) const A64_CFLAGS: [&str; 3] = [
-    "--target=aarch64-unknown-elf",
-    "-march=armv8.2-a+dotprod",
-    "-c",
-];
-
-pub(crate) const THUMB_CFLAGS: [&str; 5] = [
-    "--target=thumbv7em-none-eabi",
-    "-mcpu=cortex-m4",
-    "-mthumb",
-    "-mfloat-abi=soft",
-    "-c",
-];
-
-/// The target of an assembly file: `--target` (REL_TARGET), else recognised from its text.
-fn target_of(text: &str) -> Option<nocompiler_typed::target::Target> {
-    let env = env_or("REL_TARGET", "");
-    if !env.is_empty()
-        && let Some(t) = nocompiler_typed::target::Target::parse(&env)
-    {
-        return Some(t);
-    }
-    nocompiler_typed::target::Target::detect(text)
-}
-
-/// The assembler flags for a typed assembly file's target, recognised from its text.
-pub(crate) fn cflags_for(text: &str) -> &'static [&'static str] {
-    match target_of(text) {
-        Some(nocompiler_typed::target::Target::Aarch64) => &A64_CFLAGS,
-        Some(nocompiler_typed::target::Target::Thumb) => &THUMB_CFLAGS,
-        _ => &CFLAGS,
-    }
-}
-
-/// The linker flags for a file's target: AArch64 links with `--no-relax`, so that ld.lld
-/// keeps `adrp` + `add :lo12:` as written instead of rewriting the pair to `nop` + `adr`
-/// (the checker reads the source's instructions; the Lean checker reads the image's).
-pub(crate) fn ldflags_for(text: &str) -> &'static [&'static str] {
-    match target_of(text) {
-        Some(nocompiler_typed::target::Target::Aarch64) => &["--no-relax"],
-        _ => &[],
-    }
-}
-
-pub(crate) fn clang() -> String {
-    env_or("CLANG", "clang")
-}
-
-pub(crate) fn ld_lld() -> String {
-    std::env::var("LD_LLD").unwrap_or_else(|_| {
-        if which("ld.lld-20").is_some() {
-            "ld.lld-20".into()
-        } else {
-            "ld.lld".into()
-        }
-    })
-}
-
-fn checker() -> PathBuf {
-    if let Ok(p) = std::env::var("NOCOMPILER_TYPED") {
-        return p.into();
-    }
-    // next to this binary, else in the source tree's release directory
-    let sibling = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|d| d.join("nocompiler-typed")))
-        .filter(|p| p.exists());
-    sibling.unwrap_or_else(|| root().join("target/release/nocompiler-typed"))
-}
-
-pub(crate) fn run(cmd: &mut Command) -> Result<std::process::Output, String> {
-    cmd.output().map_err(|e| format!("{cmd:?}: {e}"))
 }
 
 /// The first function a file names: its signature's, else its first label.
@@ -767,84 +620,6 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
         export,
         signed: is_signed,
     })
-}
-
-/// Link the object (entry `_start` if the file defines it) with a stub `ret` for every symbol it
-/// leaves undefined.
-pub(crate) fn link(
-    text: &str,
-    obj: &Path,
-    elf: &Path,
-    tmp: &Path,
-    stem: &str,
-) -> Result<(), String> {
-    let entry: Vec<&str> = if text.lines().any(|l| l.starts_with("_start:")) {
-        vec!["-e", "_start"]
-    } else {
-        vec!["--entry=0"]
-    };
-    let ob = std::fs::read(obj).map_err(|e| e.to_string())?;
-    let is_thumb_obj = ob.get(4) == Some(&1) && ob.get(18..20) == Some(&[40, 0]);
-    let undef: Vec<String> = if is_thumb_obj {
-        crate::deploy::elf32_undef_symbols(&ob)?
-    } else {
-        let o = nocompiler_rv::elf::Elf::parse(&ob).map_err(|e| e.to_string())?;
-        let mut u: Vec<String> = o
-            .symbols
-            .iter()
-            .filter(|s| s.shndx == 0 && !s.name.is_empty() && !s.name.starts_with('.'))
-            .map(|s| s.name.clone())
-            .collect();
-        u.sort();
-        u.dedup();
-        u
-    };
-    let mut objs = vec![obj.to_path_buf()];
-    if !undef.is_empty() {
-        let stub_s = tmp.join(format!("{stem}.stubs.s"));
-        let mut s = if is_thumb_obj {
-            String::from("    .syntax unified\n    .thumb\n    .text\n")
-        } else {
-            String::from("    .text\n")
-        };
-        for u in &undef {
-            if is_thumb_obj {
-                s.push_str(&format!(
-                    "    .p2align 1\n    .globl {u}\n    .thumb_func\n    .type {u},%function\n{u}:\n    bx lr\n"
-                ));
-            } else {
-                s.push_str(&format!(
-                    "    .p2align 2\n    .globl {u}\n    .type {u},@function\n{u}:\n    ret\n"
-                ));
-            }
-        }
-        std::fs::write(&stub_s, s).map_err(|e| e.to_string())?;
-        let stub_o = tmp.join(format!("{stem}.stubs.o"));
-        if run(Command::new(clang())
-            .args(cflags_for(text))
-            .arg(&stub_s)
-            .arg("-o")
-            .arg(&stub_o))?
-        .status
-        .success()
-        {
-            objs.push(stub_o);
-        }
-    }
-    let r = run(Command::new(ld_lld())
-        .args(&entry)
-        .args(ldflags_for(text))
-        .arg("--unresolved-symbols=ignore-all")
-        .arg("-o")
-        .arg(elf)
-        .args(&objs))?;
-    if !r.status.success() || !elf.exists() {
-        return Err(format!(
-            "link failed\n{}",
-            String::from_utf8_lossy(&r.stderr)
-        ));
-    }
-    Ok(())
 }
 
 const RET: u32 = 0x0000_8067; // jalr x0, 0(ra)
@@ -3590,7 +3365,7 @@ pub struct VerifyArgs {
 
 /// The Lean name of a generated instance: the ELF's stem (and the function), alphanumeric,
 /// starting with a capital.
-fn l4_name(elf: &str, func: Option<&str>) -> String {
+pub(crate) fn l4_name(elf: &str, func: Option<&str>) -> String {
     let stem = std::path::Path::new(elf)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -3623,7 +3398,8 @@ const EM_AARCH64: u16 = 183;
 const EM_RISCV: u16 = 243;
 
 /// The hypotheses of the generated L4 theorem (`l4_contracts` in `DIR/Main.lean`): each binder
-/// `(hX : …)`, as an input contract of the original program or an environment assumption.
+/// `(hX : …)` with its kind (`l4gen::l4_hypothesis_kind`: deployment, environment, an obligation
+/// of the original program or of the candidate).
 fn l4_assumptions(dir: &str) -> Vec<Value> {
     let Ok(text) = std::fs::read_to_string(std::path::Path::new(dir).join("Main.lean")) else {
         return vec![];
@@ -3653,13 +3429,9 @@ fn l4_assumptions(dir: &str) -> Vec<Value> {
                         let name = name.trim();
                         if name.starts_with('h') || name == "aux" {
                             let ty = ty.split_whitespace().collect::<Vec<_>>().join(" ");
-                            let head = ty.split_whitespace().next().unwrap_or("");
-                            let kind =
-                                if matches!(head, "EnvLocal" | "Linux.Coupled") || name == "aux" {
-                                    "environment"
-                                } else {
-                                    "input-contract"
-                                };
+                            // the kind from the binder's name (the templates' table), the
+                            // statement for reading only
+                            let kind = crate::l4gen::l4_hypothesis_kind(name).as_str();
                             out.push(json!({"name": name, "kind": kind, "statement": ty}));
                         }
                     }
@@ -3872,18 +3644,19 @@ fn report_level(res: &mut serde_json::Map<String, Value>) {
 }
 
 /// One entry of a result's `hypotheses` as an assumption `{name, kind, statement?}`: `kind` is
-/// `environment` (loading, launch, handoff) or `input-contract` (what the caller guarantees).
+/// `input-precondition` (what the caller of the function guarantees: entry states, return
+/// address, precondition), `deployment` (how the code is loaded and protected) or `environment`
+/// (the machine and the system around it).
 fn assumption(h: &Value) -> Value {
     let name = h
         .get("name")
         .or(Some(h))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let kind = match h.get("category").and_then(Value::as_str) {
-        Some("input-contract") => "input-contract",
-        Some(_) => "environment",
-        None if matches!(name, "entries" | "retR" | "pre") => "input-contract",
-        None => "environment",
+    let kind = match (name, h.get("category").and_then(Value::as_str)) {
+        ("leftReady" | "rightReady" | "mapped" | "protectCode", _) => "deployment",
+        ("entries" | "retR" | "pre", _) | (_, Some("input-contract")) => "input-precondition",
+        _ => "environment",
     };
     let mut a = json!({"name": name, "kind": kind});
     if let Some(w) = h.get("what") {

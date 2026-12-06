@@ -21,23 +21,12 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
+// Moved to `nocompiler_typed::toolchain`.
+use nocompiler_typed::toolchain::{cstr, u16_le, u32_le};
+
 const EM_RISCV: u16 = 243;
 const EM_AARCH64: u16 = 183;
 const EM_ARM: u16 = 40;
-
-fn u16_le(b: &[u8], off: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(b.get(off..off + 2)?.try_into().ok()?))
-}
-
-fn u32_le(b: &[u8], off: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(b.get(off..off + 4)?.try_into().ok()?))
-}
-
-fn cstr(b: &[u8], off: usize) -> Option<String> {
-    let s = b.get(off..)?;
-    let e = s.iter().position(|x| *x == 0)?;
-    Some(String::from_utf8_lossy(&s[..e]).into_owned())
-}
 
 /// Detect whether any Thumb-2 wide instruction in `halfwords[lo..hi]` uses ARMv7E-M DSP encodings
 /// (`qadd`/`qsub`/`qdadd`/`qdsub` or `smla*`/`smul*`/`smlad*`/`smlsd*` / `ssat`/`usat` etc.).
@@ -68,49 +57,6 @@ fn has_thumb_dsp(halfwords: &[u16], lo: usize, hi: usize) -> bool {
         }
     }
     false
-}
-
-/// Parse undefined symbol names from an ELF32 relocatable object (for Thumb stub generation).
-pub(crate) fn elf32_undef_symbols(bytes: &[u8]) -> Result<Vec<String>, String> {
-    if bytes.get(0..4) != Some(b"\x7fELF") || bytes.get(4) != Some(&1) || bytes.get(5) != Some(&1) {
-        return Err("not a little-endian ELF32 file".into());
-    }
-    let bad = || "truncated ELF32".to_string();
-    let shoff = u32_le(bytes, 0x20).ok_or_else(bad)? as usize;
-    let shentsize = u16_le(bytes, 0x2e).ok_or_else(bad)? as usize;
-    let shnum = u16_le(bytes, 0x30).ok_or_else(bad)? as usize;
-    let mut secs = Vec::with_capacity(shnum);
-    for i in 0..shnum {
-        let h = shoff + i * shentsize;
-        secs.push((
-            u32_le(bytes, h + 4).ok_or_else(bad)?,
-            u32_le(bytes, h + 16).ok_or_else(bad)? as usize,
-            u32_le(bytes, h + 20).ok_or_else(bad)? as usize,
-            u32_le(bytes, h + 24).ok_or_else(bad)? as usize,
-        ));
-    }
-    let mut undef = Vec::new();
-    for &(ty, off, size, link) in &secs {
-        if ty != 2 {
-            continue;
-        }
-        let str_off = secs.get(link).map(|s| s.1).unwrap_or(0);
-        for k in 0..size / 16 {
-            let e = off + k * 16;
-            let (Some(n), Some(sh)) = (u32_le(bytes, e), u16_le(bytes, e + 14)) else {
-                continue;
-            };
-            if sh == 0 {
-                let name = cstr(bytes, str_off + n as usize).unwrap_or_default();
-                if !name.is_empty() && !name.starts_with('.') {
-                    undef.push(name);
-                }
-            }
-        }
-    }
-    undef.sort();
-    undef.dedup();
-    Ok(undef)
 }
 
 /// Read a Thumb-2 (`EM_ARM` ELF32 `ET_EXEC`) side by symbol name or explicit `START:END` range.
@@ -664,13 +610,14 @@ fn kernel_axioms(axs: Option<&Vec<String>>) -> bool {
 /// A user-supplied certificate module may not change how the checking file elaborates (no
 /// syntax, macro, elaborator, instance, alias or initializer: `nocompiler_typed::audit`).
 fn lint_certificate(module: &str, trusted: &[&str]) -> Result<(), String> {
-    let spec = nocompiler_typed::audit::AuditSpec {
+    let spec = nocompiler_proof::audit::AuditSpec {
         imports: vec![module.to_owned()],
         trusted: trusted.iter().map(|m| (*m).to_owned()).collect(),
         untrusted: vec![module.to_owned()],
         theorem: None,
+        expected: None,
     };
-    nocompiler_typed::audit::run_audit(
+    nocompiler_proof::audit::run_audit(
         &prove::lean_dir(),
         &spec,
         nocompiler_typed::prove::AxiomPolicy::Kernel,
@@ -1263,9 +1210,9 @@ end RelCheck
             "hypotheses": [
                 {"name": "legal", "category": "environment"},
                 {"name": "handler", "category": "environment"},
-                {"name": "pre", "category": "input-contract"},
-                {"name": "mapped", "category": "input-contract"},
-                {"name": "protectCode", "category": "input-contract"}
+                {"name": "pre", "category": "input-precondition"},
+                {"name": "mapped", "category": "deployment"},
+                {"name": "protectCode", "category": "deployment"}
             ]
         }),
     );

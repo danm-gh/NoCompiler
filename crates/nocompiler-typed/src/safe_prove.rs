@@ -27,8 +27,8 @@
 //! without running Lean. The limits default to `KERNEL_MEM` (4G), `KERNEL_TIMEOUT` (3600 s) and
 //! `KERNEL_LOGDIR`.
 
-use crate::prove::{cflags_for, clang, env_or, lean_dir, link, root, run, typed_command};
-use nocompiler_typed::{
+use crate::toolchain::{cflags_for, clang, env_or, lean_dir, link, root, run, typed_command};
+use crate::{
     lean_runtime::{self, Completion, Limits, Mode},
     prove::{AxiomPolicy, Evidence},
 };
@@ -51,7 +51,7 @@ pub struct Args {
     #[arg(long, requires = "ledger")]
     ledger_from: Option<String>,
     /// Memory limit per Lean job, e.g. 4G (KERNEL_MEM).
-    #[arg(long, value_parser = crate::cli::memory_limit)]
+    #[arg(long, value_parser = crate::toolchain::memory_limit)]
     mem: Option<String>,
     /// Time limit per Lean job in seconds (KERNEL_TIMEOUT).
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=i64::MAX as u64))]
@@ -72,7 +72,7 @@ struct Opts {
 }
 
 fn mem_bytes(s: &str) -> u64 {
-    crate::cli::memory_bytes(s).unwrap_or(4 << 30)
+    crate::toolchain::memory_bytes(s).unwrap_or(4 << 30)
 }
 
 /// A `/proc/meminfo` field in bytes; `None` where there is no such file (macOS, Windows).
@@ -158,8 +158,7 @@ fn module(src: &str, tmp: &Path) -> Result<(String, Vec<String>), String> {
             .unwrap_or_default(),
     );
     let obj = tmp.join(format!("{stem}.o"));
-    let a64 = nocompiler_typed::target::Target::detect(&text)
-        == Some(nocompiler_typed::target::Target::Aarch64);
+    let a64 = crate::target::Target::detect(&text) == Some(crate::target::Target::Aarch64);
     if !run(Command::new(clang())
         .args(cflags_for(&text))
         .arg(src)
@@ -427,6 +426,50 @@ fn write_ledger(
     std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))
 }
 
+/// The rows of one `FILE.s[:fn1,fn2]`: one per function proved (or one `*` row for an error).
+fn rows_for(o: &Opts, src: &str, only: &[String]) -> Vec<Map<String, Value>> {
+    let src = src.to_owned();
+    match lean_runtime::workspace("kernelcheck-", None) {
+        Err(e) => vec![{
+            let mut m = Map::new();
+            m.insert("function".into(), json!("*"));
+            m.insert("result".into(), json!(e.to_string()));
+            m
+        }],
+        Ok(_) if let Err(e) = std::fs::read_to_string(&src) => vec![Map::from_iter([
+            ("function".into(), json!("*")),
+            ("result".into(), json!("invalid-input")),
+            ("error".into(), json!(format!("{src}: {e}"))),
+        ])],
+        Ok(tmp) => match module(&src, tmp.path()) {
+            Err(why) => vec![{
+                let mut m = Map::new();
+                m.insert("function".into(), json!("*"));
+                m.insert("result".into(), json!(why));
+                m
+            }],
+            Ok((_, names)) if names.is_empty() || only.iter().any(|f| !names.contains(f)) => {
+                let missing: Vec<_> = only.iter().filter(|f| !names.contains(f)).collect();
+                vec![Map::from_iter([
+                    ("function".into(), json!("*")),
+                    ("result".into(), json!("invalid-input")),
+                    (
+                        "error".into(),
+                        json!(format!(
+                            "no eligible proof functions or unknown selection: {missing:?}"
+                        )),
+                    ),
+                ])]
+            }
+            Ok((head, names)) => names
+                .iter()
+                .filter(|n| only.is_empty() || only.contains(n))
+                .map(|n| prove(o, &head, n, tmp.path()))
+                .collect(),
+        },
+    }
+}
+
 impl Args {
     pub fn run(self) -> ExitCode {
         let o = Opts {
@@ -525,48 +568,7 @@ impl Args {
                 ),
                 None => (spec.clone(), vec![]),
             };
-            let rows: Vec<Map<String, Value>> = match lean_runtime::workspace("kernelcheck-", None)
-            {
-                Err(e) => vec![{
-                    let mut m = Map::new();
-                    m.insert("function".into(), json!("*"));
-                    m.insert("result".into(), json!(e.to_string()));
-                    m
-                }],
-                Ok(_) if let Err(e) = std::fs::read_to_string(&src) => vec![Map::from_iter([
-                    ("function".into(), json!("*")),
-                    ("result".into(), json!("invalid-input")),
-                    ("error".into(), json!(format!("{src}: {e}"))),
-                ])],
-                Ok(tmp) => match module(&src, tmp.path()) {
-                    Err(why) => vec![{
-                        let mut m = Map::new();
-                        m.insert("function".into(), json!("*"));
-                        m.insert("result".into(), json!(why));
-                        m
-                    }],
-                    Ok((_, names))
-                        if names.is_empty() || only.iter().any(|f| !names.contains(f)) =>
-                    {
-                        let missing: Vec<_> = only.iter().filter(|f| !names.contains(f)).collect();
-                        vec![Map::from_iter([
-                            ("function".into(), json!("*")),
-                            ("result".into(), json!("invalid-input")),
-                            (
-                                "error".into(),
-                                json!(format!(
-                                    "no eligible proof functions or unknown selection: {missing:?}"
-                                )),
-                            ),
-                        ])]
-                    }
-                    Ok((head, names)) => names
-                        .iter()
-                        .filter(|n| only.is_empty() || only.contains(n))
-                        .map(|n| prove(&o, &head, n, tmp.path()))
-                        .collect(),
-                },
-            };
+            let rows = rows_for(&o, &src, &only);
             for r in rows {
                 let mut row = Map::new();
                 row.insert("file".into(), json!(rel(&src)));
@@ -623,5 +625,166 @@ mod memory_tests {
         assert!(waits_for(mem_bytes("8G"), Some(8 * gib)));
         // no /proc/meminfo: mem_available is unbounded, so the loop does not run either
         assert!(waits_for(mem_bytes("8G"), None));
+    }
+}
+
+/// Options of [`prove_file`]; unset fields take `KERNEL_MEM` (4G), `KERNEL_TIMEOUT` (3600 s) and
+/// `KERNEL_LOGDIR`.
+#[derive(Clone, Debug, Default)]
+pub struct SafeProveOptions {
+    pub mem: Option<String>,
+    pub timeout: Option<u64>,
+    pub log_dir: Option<String>,
+}
+
+/// `safe prove FILE.s[:fn1,fn2]` as a library call: one unified report per function (an error
+/// before any function: one report for `*`).
+pub fn prove_file(
+    spec: &str,
+    opts: &SafeProveOptions,
+) -> Vec<nocompiler_proof::report::ProofReport> {
+    let o = Opts {
+        mem: opts
+            .mem
+            .clone()
+            .unwrap_or_else(|| env_or("KERNEL_MEM", "4G")),
+        timeout: opts
+            .timeout
+            .unwrap_or_else(|| env_or("KERNEL_TIMEOUT", "3600").parse().unwrap_or(3600)),
+        log_dir: opts
+            .log_dir
+            .clone()
+            .or_else(|| std::env::var("KERNEL_LOGDIR").ok()),
+    };
+    let (src, only) = match spec.split_once(':') {
+        Some((s, fs)) => (s.to_owned(), fs.split(',').map(String::from).collect()),
+        None => (spec.to_owned(), vec![]),
+    };
+    rows_for(&o, &src, &only)
+        .into_iter()
+        .map(|r| row_report(&src, r))
+        .collect()
+}
+
+/// One `safe prove` row as a unified report: proved only for `result: proved` (the kernel proof
+/// with its axiom audit), memory safety of that function under its callees' signatures.
+pub fn row_report(src: &str, row: Map<String, Value>) -> nocompiler_proof::report::ProofReport {
+    use nocompiler_proof::artifact::Artifact;
+    use nocompiler_proof::report::{
+        Assumption, AssumptionKind, Guarantees, ProofInfo, ProofReport, Property, Reason, Scope,
+        Trust,
+    };
+    let mut r = ProofReport::new(Property::MemorySafety, Scope::Function);
+    let function = row
+        .get("function")
+        .and_then(Value::as_str)
+        .unwrap_or("*")
+        .to_owned();
+    let result = row
+        .get("result")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let axioms: Option<Vec<String>> = row.get("axioms").and_then(Value::as_array).map(|a| {
+        a.iter()
+            .filter_map(|x| x.as_str().map(str::to_owned))
+            .collect()
+    });
+    r.target = std::fs::read_to_string(src)
+        .ok()
+        .and_then(|t| crate::target::Target::detect(&t))
+        .map(|t| format!("{t:?}").to_lowercase());
+    if let Ok(a) = Artifact::read("source", Path::new(src)) {
+        r.artifacts.push(a);
+    }
+    r.details = row;
+    let accepted = axioms
+        .as_ref()
+        .is_some_and(|a| AxiomPolicy::Kernel.accepts(a));
+    if result == "proved" && accepted && function != "*" {
+        r.assumptions.push(Assumption {
+            name: "callees".into(),
+            kind: AssumptionKind::InputPrecondition,
+            statement: Some("each callee meets its declared signature".into()),
+        });
+        r.prove(
+            ProofInfo {
+                theorem: format!("chk_{}", ident(&function)),
+                module: None,
+                trust: Trust::Kernel,
+                axioms: axioms.unwrap_or_default(),
+            },
+            Guarantees {
+                memory_safety: true,
+                termination: false,
+                functional_refinement: false,
+            },
+        );
+    } else {
+        let reason = match result.as_str() {
+            "proved" => Reason::AuditFailed,
+            "timeout" => Reason::Timeout,
+            "out-of-memory" | "heartbeats" => Reason::MemoryLimit,
+            "not-proved" => Reason::CheckerIncomplete,
+            "lean-error" => Reason::BuildFailed,
+            "invalid-input" => Reason::InvalidInput,
+            _ => Reason::ToolError,
+        };
+        let error = r
+            .details
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or(&result)
+            .to_owned();
+        r.fail(reason, error);
+    }
+    r
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    fn row(v: Value) -> Map<String, Value> {
+        v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn row_report_is_proved_only_with_an_accepted_audit() {
+        let ok = row_report(
+            "missing.s",
+            row(json!({"function": "f", "result": "proved", "axioms": ["propext"]})),
+        );
+        assert!(ok.is_proved());
+        let j = ok.to_json();
+        assert_eq!(j["proof"]["theorem"], "chk_f");
+        assert_eq!(j["guarantees"]["memory_safety"], true);
+        for (bad, reason) in [
+            (
+                json!({"function": "f", "result": "proved", "axioms": ["sorryAx"]}),
+                "audit-failed",
+            ),
+            (
+                json!({"function": "f", "result": "proved", "axioms": null}),
+                "audit-failed",
+            ),
+            (
+                json!({"function": "f", "result": "proved", "axioms": ["Lean.ofReduceBool"]}),
+                "audit-failed",
+            ),
+            (json!({"function": "f", "result": "timeout"}), "timeout"),
+            (
+                json!({"function": "f", "result": "not-proved"}),
+                "checker-incomplete",
+            ),
+            (
+                json!({"function": "*", "result": "invalid-input"}),
+                "invalid-input",
+            ),
+        ] {
+            let r = row_report("missing.s", row(bad.clone()));
+            assert!(!r.is_proved(), "{bad}");
+            assert_eq!(r.to_json()["reason"], reason, "{bad}");
+        }
     }
 }
