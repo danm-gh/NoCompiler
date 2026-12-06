@@ -283,6 +283,27 @@ example : Lower.isaAll.checkTransfer (.inl (.simdImmShift false false 0 0 1 0 0)
 example : Lower.isaAll.checkTransfer (.inl (.simdImmShift false false 1 0 0b11101 0 0))
     (fun _ => true) = false := by decide +kernel
 
+
+-- FMOV in both directions, including a high-lane write that preserves the old low half.
+example : observe (.fmovGprVec true 1 0 6 1 0) vectorEntry =
+    some (some (0x1004, 0x400000003f800000, 0x2000), []) := by decide +kernel
+example : vectorResult (.fmovGprVec true 2 1 7 0 0) vectorEntry =
+    some (some (0x1004, 0x100000000000000003f800000, { z := true }, 0), []) :=
+  by decide +kernel
+
+-- FCVTZS of 1.0 with one fractional bit produces the fixed-point encoding 2.
+example : observe (.fpFixedConv false 0 3 0 63 1 0) vectorEntry =
+    some (some (0x1004, 2, 0x2000), []) := by decide +kernel
+example : observe (.simdInsDup false false 1 7 1 0) laneEntry =
+    some (some (0x1004, 1, 0x2000), []) := by decide +kernel
+
+example : observe (.fmovGprVec false 3 0 6 1 0) vectorEntry =
+    some (none, []) := by decide +kernel
+example : observe (.fpFixedConv false 0 3 0 31 1 0) vectorEntry =
+    some (none, []) := by decide +kernel
+example : vectorResult (.simdInsDup false false 0 1 0 0) vectorEntry =
+    some (none, []) := by decide +kernel
+
 #print axioms Lower.isaWithSvc
 #print axioms Lower.isaAll
 #print axioms Lower.isa

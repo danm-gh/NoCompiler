@@ -1,7 +1,7 @@
 import NoCompiler.A64.Lower.Data
 import NoCompiler.A64.Lower.Logic
 import NoCompiler.A64.Lower.Pair
-import NoCompiler.A64.Lower.Vector
+import NoCompiler.A64.Lower.Mixed
 import NoCompiler.A64.Lower.VectorStructure
 
 namespace NoCompiler.A64.Lower
@@ -86,7 +86,7 @@ private def memoryEffects (i : Arm64.Instr) (s : Arm64.State) : Bool × List (Ev
   | _ => (false, [])
 
 def lower (i : Arm64.Instr) : Option (List Op) :=
-  (memoryBody i <|> ((vectorOp? i).map vector <|> body i)).map (running ++ ·)
+  ((mixedOp? i).map mixed <|> (memoryBody i <|> ((vectorOp? i).map vector <|> body i))).map (running ++ ·)
 
 /-- Match the running-state premises of the ordinary A64 step. -/
 def execute (i : Arm64.Instr) (s : Arm64.State) : Option Arm64.State :=
@@ -253,47 +253,66 @@ theorem run_lower {i : Arm64.Instr} {ops : List Op} (h : lower i = some ops) (s 
         (if (execute i s).isSome then .ok (view (A64.exec i s)) else .fault, trace) ∧
       ((execute i s).isSome = true →
         ∀ P : Perm, InstrOk P i s ↔ ∀ e ∈ trace, e.allowedBy P) := by
-  cases hm : memoryBody i with
-  | none =>
-    cases hv : vectorOp? i with
-    | none =>
-      cases hb : body i with
-      | none => simp [lower, hm, hv, hb] at h
-      | some code =>
-        simp [lower, hm, hv, hb] at h
-        subst ops
-        refine ⟨[], ?_, ?_⟩
-        · rw [running_run, body_run hb]
-          by_cases hs : s.status = .Running <;> simp [execute, body_status hb s, hs]
-        · intro _ P
-          simpa using body_perm hb P s
-    | some op =>
-      simp [lower, hm, hv] at h
-      subst ops
-      have hi : op.val = i := by
-        unfold vectorOp? at hv
-        split at hv
-        · exact congrArg Subtype.val (Option.some.inj hv).symm
-        · contradiction
-      rw [running_run]
-      by_cases hs : s.status = .Running
-      · rw [ite_eq_left hs, run_vector op s hs, hi]
-        refine ⟨[], ?_, fun _ P => ?_⟩
-        · by_cases ht : (A64.exec i s).status = .Running <;> simp [execute, hs, ht]
-        · have hp := vector_perm op s P
-          rw [hi] at hp
-          simpa using hp
-      · exact ⟨[], by simp [execute, hs], by simp [execute, hs]⟩
-  | some code =>
-    simp [lower, hm] at h
+  cases hmix : mixedOp? i with
+  | some op =>
+    simp [lower, hmix] at h
     subst ops
+    have hi : op.val = i := by
+      unfold mixedOp? at hmix
+      split at hmix
+      · exact congrArg Subtype.val (Option.some.inj hmix).symm
+      · contradiction
     rw [running_run]
     by_cases hs : s.status = .Running
-    · simp only [hs, ↓reduceIte, memory_run hm, execute, memory_status hm, true_and]
-      by_cases ha : (memoryEffects i s).1 = true
-      · exact ⟨(memoryEffects i s).2, by simp [ha], fun _ P => memory_perm hm s P⟩
-      · exact ⟨[], by simp [ha], by simp [ha]⟩
-    · exact ⟨[], by simp [hs, execute], by simp [hs, execute]⟩
+    · rw [ite_eq_left hs, run_mixed op s hs, hi]
+      refine ⟨[], ?_, fun _ P => ?_⟩
+      · by_cases ht : (A64.exec i s).status = .Running <;> simp [execute, hs, ht]
+      · have hp := mixed_perm op s P
+        rw [hi] at hp
+        simpa using hp
+    · exact ⟨[], by simp [execute, hs], by simp [execute, hs]⟩
+  | none =>
+    cases hm : memoryBody i with
+    | none =>
+      cases hv : vectorOp? i with
+      | none =>
+        cases hb : body i with
+        | none => simp [lower, hmix, hm, hv, hb] at h
+        | some code =>
+          simp [lower, hmix, hm, hv, hb] at h
+          subst ops
+          refine ⟨[], ?_, ?_⟩
+          · rw [running_run, body_run hb]
+            by_cases hs : s.status = .Running <;> simp [execute, body_status hb s, hs]
+          · intro _ P
+            simpa using body_perm hb P s
+      | some op =>
+        simp [lower, hmix, hm, hv] at h
+        subst ops
+        have hi : op.val = i := by
+          unfold vectorOp? at hv
+          split at hv
+          · exact congrArg Subtype.val (Option.some.inj hv).symm
+          · contradiction
+        rw [running_run]
+        by_cases hs : s.status = .Running
+        · rw [ite_eq_left hs, run_vector op s hs, hi]
+          refine ⟨[], ?_, fun _ P => ?_⟩
+          · by_cases ht : (A64.exec i s).status = .Running <;> simp [execute, hs, ht]
+          · have hp := vector_perm op s P
+            rw [hi] at hp
+            simpa using hp
+        · exact ⟨[], by simp [execute, hs], by simp [execute, hs]⟩
+    | some code =>
+      simp [lower, hmix, hm] at h
+      subst ops
+      rw [running_run]
+      by_cases hs : s.status = .Running
+      · simp only [hs, ↓reduceIte, memory_run hm, execute, memory_status hm, true_and]
+        by_cases ha : (memoryEffects i s).1 = true
+        · exact ⟨(memoryEffects i s).2, by simp [ha], fun _ P => memory_perm hm s P⟩
+        · exact ⟨[], by simp [ha], by simp [ha]⟩
+      · exact ⟨[], by simp [hs, execute], by simp [hs, execute]⟩
 
 def isa : IsaLowering 64 where
   State := Arm64.State

@@ -21,7 +21,7 @@ private theorem run_vector_eval (op : VectorOp) (s : Arm64.State) :
   simp only [MOp.exec1, MOp.step, List.map_nil, sem, he, MState.setRegs]
   rfl
 
-private theorem run_vector_done (s : Arm64.State) (ok : Bool) :
+theorem run_vector_done (s : Arm64.State) (ok : Bool) :
     MOp.run sem [.guard (.eq (.reg .scratch) (.lit 1#64)),
       .setReg .scratch (.lit 0), .setPc nextPc]
       ((view s).setReg .scratch (if ok then 1 else 0)) =

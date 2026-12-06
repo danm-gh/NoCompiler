@@ -1,6 +1,7 @@
 import NoCompiler.A64.Lower.MemoryValue
 import NoCompiler.A64.Lower.Value
 import NoCompiler.A64.Lower.VectorValue
+import NoCompiler.A64.Lower.MixedValue
 
 namespace NoCompiler.A64.Lower
 
@@ -21,6 +22,7 @@ inductive Opaque where
   | pairPerm (write : Bool) (bytes : Nat)
   | value (op : ValueOp)
   | vector (op : VectorOp)
+  | mixed (op : MixedOp)
   | dot (d : Ext.Dot.Instr)
   | replicate (q : Bool) (size : Arm64.MemWidth) (vt : BitVec 5)
   | packVector (wide : Bool) (vt : BitVec 5)
@@ -75,6 +77,10 @@ def sem : OpSem 64 Slot Opaque Arm64.State where
       let out := op.eval { s with pstate := ⟨f.n, f.z, f.c, f.v⟩ }
       let a := { s with vregs := out.vregs, fpsr := out.fpsr, status := out.status }
       ([if out.status = .Running then 1 else 0], nzcv out.pstate, a)
+    | .mixed op, xs, f, s =>
+      let out := op.eval { s with pstate := ⟨f.n, f.z, f.c, f.v⟩ } (xs.headD 0)
+      let a := { s with vregs := out.vregs, fpsr := out.fpsr, status := out.status }
+      ([if out.status = .Running then 1 else 0, out.readReg64 op.destination], nzcv out.pstate, a)
     | .dot d, _, f, s =>
       let out := Ext.Dot.exec d s
       ([], f, { s with vregs := out.vregs })
