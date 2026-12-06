@@ -303,6 +303,49 @@ private theorem guardGoal_eval {f : Fn} {E : Env32} {q : ValueFlow}
   next => cases hc
 
 
+private theorem addWithCarry_comm (x y : Word32) (c : Bool) :
+    addWithCarry x y c = addWithCarry y x c := by
+  unfold addWithCarry
+  have h1 : x.toNat + y.toNat + (if c then 1 else 0) = y.toNat + x.toNat + (if c then 1 else 0) := by omega
+  have h2 : x.toInt + y.toInt + Int.ofNat (if c then 1 else 0) = y.toInt + x.toInt + Int.ofNat (if c then 1 else 0) := by omega
+  dsimp only
+  rw [h1, h2]
+
+private theorem flagsTransfer_sound {f : Fn} {E : Env32} {q : ValueFlow}
+    {m : MState 32 Lower.Reg Lower.Aux} {ι : Val} {fe : FlagExp 32 Lower.Reg} {fl : Flags32}
+    (h : Holds f E q.ty (Lower.unview m) ι) (hp : m.pc = q.pc)
+    (hf : q.flagsTransfer fe = some fl) :
+    FlagsHold fl (Lower.unview { m with flags := fe.eval m }) ι := by
+  unfold flagsTransfer at hf
+  split at hf
+  next a b =>
+    cases ha : Lower.affine q.ty q.pc a <;> cases hb : Lower.affine q.ty q.pc b <;>
+      simp [ha, hb] at hf
+    subst fl
+    exact ⟨_, _, Lower.affine_sound h hp ha, Lower.affine_sound h hp hb,
+      by simp [Lower.unview, FlagExp.eval, CExp.eval, VExp.eval, Lower.addWithCarry_flags]⟩
+  next b a _ =>
+    cases ha : Lower.affine q.ty q.pc a <;> cases hb : Lower.affine q.ty q.pc b <;>
+      simp [ha, hb] at hf
+    subst fl
+    refine ⟨_, _, Lower.affine_sound h hp ha, Lower.affine_sound h hp hb, ?_⟩
+    simp only [Lower.unview, FlagExp.eval, CExp.eval, VExp.eval,
+      Lower.addWithCarry_flags]
+    rw [addWithCarry_comm (~~~(b.eval m)) (a.eval m) true]
+    simp
+  next a b _ =>
+    cases ha : Lower.affine q.ty q.pc a <;> simp [ha] at hf
+    subst fl
+    exact ⟨_, ~~~b, Lower.affine_sound h hp ha, (by simp [HasInt32, BitVec.toNat_not]),
+      by simp [Lower.unview, FlagExp.eval, CExp.eval, VExp.eval, Lower.addWithCarry_flags]⟩
+  next a b =>
+    cases ha : Lower.affine q.ty q.pc a <;> cases hb : Lower.affine q.ty q.pc b <;>
+      simp [ha, hb] at hf
+    subst fl
+    exact ⟨_, _, Lower.affine_sound h hp ha, Lower.affine_sound h hp hb,
+      by simp [Lower.unview, FlagExp.eval, CExp.eval, VExp.eval, Lower.addWithCarry_flags]⟩
+  next => cases hf
+
 theorem sound {f : Fn} {E : Env32} {D : Dom32} {entryVal : Val}
     (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0) :
     Generic.Transfer.Sound (transfer f) Lower.sem ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0)
@@ -344,7 +387,8 @@ theorem sound {f : Fn} {E : Env32} {D : Dom32} {entryVal : Val}
     case setFlags fe =>
       subst q'
       refine ⟨{ m with flags := fe.eval m }, [], rfl, ⟨hpc, hs, hn, ι, ?_, hl⟩, by simp⟩
-      exact ⟨h.live, h.it, h.prot, h.regs, h.facts, by simp, h.slots4, h.frame⟩
+      exact ⟨h.live, h.it, h.prot, h.regs, h.facts, fun fl hf => flagsTransfer_sound h hpc hf,
+        h.slots4, h.frame⟩
     case store acc addr value =>
       by_cases hw : 0 < acc.bytes <;> by_cases ha : 0 < acc.align <;>
         simp [transfer, step, hw, ha] at hc

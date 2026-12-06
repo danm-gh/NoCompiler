@@ -623,6 +623,24 @@ def checkGuard (f : Fn) (q : ValueFlow) (c : Shared.CExp 32 Lower.Reg) : Bool :=
   else (q.guardGoal c).any (fun p => ent (f.hypsOf q.ty) p)
 
 
+def flagsTransfer (q : ValueFlow) : Shared.FlagExp 32 Lower.Reg → Option Flags32
+  | .awc a (.not b) .tt => do
+    let x ← Lower.affine q.ty q.pc a
+    let y ← Lower.affine q.ty q.pc b
+    some ⟨true, x, y⟩
+  | .awc (.not b) a .tt => do
+    let x ← Lower.affine q.ty q.pc a
+    let y ← Lower.affine q.ty q.pc b
+    some ⟨true, x, y⟩
+  | .awc a (.lit b) .tt => do
+    let x ← Lower.affine q.ty q.pc a
+    some ⟨true, x, .lit (Int.ofNat (~~~b).toNat)⟩
+  | .awc a b (.not .tt) => do
+    let x ← Lower.affine q.ty q.pc a
+    let y ← Lower.affine q.ty q.pc b
+    some ⟨false, x, y⟩
+  | _ => none
+
 def step (f : Fn) (q : ValueFlow) : Lower.Op → Option ValueFlow
   | .setReg (some dest) e =>
     (f.assignTransfer q.ty q.pc dest e).map fun ty => { q with ty }
@@ -630,7 +648,7 @@ def step (f : Fn) (q : ValueFlow) : Lower.Op → Option ValueFlow
     (Generic.Known.eval q.reg q.pc flag e).map fun scratch => { q with scratch }
   | .setPc e =>
     (Generic.Known.eval q.reg q.pc flag e).map fun pc => { q with pc }
-  | .setFlags _ => some { q with ty := { q.ty with flags := none } }
+  | .setFlags fe => some { q with ty := { q.ty with flags := q.flagsTransfer fe } }
   | .guard c => if checkGuard f q c then some q else none
   | .store acc addr value =>
     if 0 < acc.bytes && 0 < acc.align then
@@ -682,6 +700,8 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
   | .movImm .. | .mvnImm .. | .mvnReg .. | .adr ..
   | .tstImm .. | .tstReg .. | .logImm .. | .logReg .. | .shiftImm ..
   | .bfx .. | .bfc .. | .bfi .. | .rev .. | .mul .. | .mla .. | .mls ..
+  | .addImm .. | .subImm .. | .rsbImm .. | .addReg .. | .subReg .. | .rsbReg ..
+  | .cmpImm .. | .cmnImm .. | .cmpReg .. | .cmnReg ..
   | .div .. | .str .. | .ldr .. | .ldrLit .. | .strd ..
   | .umull .. | .smull .. | .umlal .. | .smlal ..
   | .smlaxy .. | .smulxy .. | .smuad .. | .smlad .. | .qaddsub .. | .padd16 .. =>
@@ -704,79 +724,9 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
     | none =>
       let S1 := writeFresh S rd x0 (2 ^ 32)
       goNext (if sf then { S1 with flags := none } else S1)
-  | .addImm rd rn imm sf sup _ =>
-    if rd == Reg4.pc then false
-    else
-      let immE := IExpr.lit (Int.ofNat imm.toNat)
-      match S.reg rn with
-      | some a =>
-        let S1 := S.setReg rd (a.add immE)
-        goNext (setFlagsOpt S1 sf sup (some { sub := false, a := a, b := immE }))
-      | none =>
-        goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .subImm rd rn imm sf sup _ =>
-    if rd == Reg4.pc then false
-    else
-      let immE := IExpr.lit (Int.ofNat imm.toNat)
-      match S.reg rn with
-      | some a =>
-        let S1 := S.setReg rd (a.sub immE)
-        goNext (setFlagsOpt S1 sf sup (some { sub := true, a := a, b := immE }))
-      | none =>
-        goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .rsbImm rd rn imm sf sup _ =>
-    if rd == Reg4.pc then false
-    else
-      let immE := IExpr.lit (Int.ofNat imm.toNat)
-      match S.reg rn with
-      | some a =>
-        let S1 := S.setReg rd (immE.sub a)
-        goNext (setFlagsOpt S1 sf sup (some { sub := true, a := immE, b := a }))
-      | none =>
-        goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .addReg rd rn rm sh amt sf sup _ =>
-    if rd == Reg4.pc then false
-    else match S.reg rn, (S.reg rm).bind (fun e => evalShiftExpr e sh amt) with
-    | some a, some b =>
-      let S1 := S.setReg rd (a.add b)
-      goNext (setFlagsOpt S1 sf sup (some { sub := false, a := a, b := b }))
-    | _, _ =>
-      goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .subReg rd rn rm sh amt sf sup _ =>
-    if rd == Reg4.pc then false
-    else match S.reg rn, (S.reg rm).bind (fun e => evalShiftExpr e sh amt) with
-    | some a, some b =>
-      let S1 := S.setReg rd (a.sub b)
-      goNext (setFlagsOpt S1 sf sup (some { sub := true, a := a, b := b }))
-    | _, _ =>
-      goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .rsbReg rd rn rm sh amt sf =>
-    if rd == Reg4.pc then false
-    else match S.reg rn, (S.reg rm).bind (fun e => evalShiftExpr e sh amt) with
-    | some a, some b =>
-      let S1 := S.setReg rd (b.sub a)
-      goNext (if sf then { S1 with flags := some { sub := true, a := b, b := a } } else S1)
-    | _, _ =>
-      goNext (if sf then { writeFresh S rd x0 (2 ^ 32) with flags := none } else writeFresh S rd x0 (2 ^ 32))
   | .adcReg rd _ _ _ _ sf sup _ | .sbcReg rd _ _ _ _ sf sup _ =>
     if rd == Reg4.pc then false
     else goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .cmpImm rn imm _ =>
-    let fl? := (S.reg rn).map fun a => { sub := true, a := a, b := .lit (Int.ofNat imm.toNat) }
-    goNext { S with flags := fl? }
-  | .cmnImm rn imm =>
-    let fl? := (S.reg rn).map fun a => { sub := false, a := a, b := .lit (Int.ofNat imm.toNat) }
-    goNext { S with flags := fl? }
-  | .cmpReg rn rm sh amt _ =>
-    let fl? := match S.reg rn, (S.reg rm).bind (fun e => evalShiftExpr e sh amt) with
-      | some a, some b => some { sub := true, a := a, b := b }
-      | _, _ => none
-    goNext { S with flags := fl? }
-  | .cmnReg rn rm sh amt _ =>
-    let fl? := match S.reg rn, (S.reg rm).bind (fun e => evalShiftExpr e sh amt) with
-      | some a, some b => some { sub := false, a := a, b := b }
-      | _, _ => none
-    goNext { S with flags := fl? }
   | .shiftReg _ rd _ _ sf sup _ =>
     if rd == Reg4.pc then false
     else goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
