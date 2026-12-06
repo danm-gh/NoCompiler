@@ -8,7 +8,7 @@ set -euo pipefail
 cd -- "$(dirname -- "$0")"
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
-for f in add3_l add3_r add3_wrong; do
+for f in add3_l add3_r add3_wrong add3_shift; do
     clang --target=riscv64-unknown-elf -march=rv64im_zba_zbb -mabi=lp64 -mno-relax \
         -c "$f.s" -o "$scratch/$f.o"
     ld.lld --build-id=none -z max-page-size=4096 -T layout.ld -e add3 "$scratch/$f.o" -o "rv64-$f.elf"

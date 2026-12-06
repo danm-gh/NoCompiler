@@ -53,6 +53,11 @@ fn read_side(spec: &str, path: &str) -> Result<Side, String> {
         .collect();
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
     let e = nocompiler_rv::elf::Elf::parse(&bytes).map_err(|e| format!("{path}: {e}"))?;
+    let kind = u16::from_le_bytes([bytes[16], bytes[17]]);
+    if kind != 2 && kind != 3 {
+        // ET_REL (an object: addresses not final), ET_CORE, …: no image to bind
+        return Err(format!("{path}: not an executable (ELF type {kind}; ET_EXEC or ET_DYN)"));
+    }
     if e.machine != EM_RISCV && e.machine != EM_AARCH64 {
         return Err(format!("{path}: not an RV64 or AArch64 ELF"));
     }
