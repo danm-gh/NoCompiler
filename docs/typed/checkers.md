@@ -48,13 +48,18 @@ nocompiler-typed link A.s B.s … [--image L.elf --prove [--export-lean X.lean] 
 | --- | --- |
 | arithmetic, `urep`/`srep`, bit operations | `Fn.arith_sound`, `Sound/ArithExt.lean` |
 | branches, contradictory edges dropped | `Fn.branch_sound` |
-| `find_cap`, `load`, `store`, fields | `Fn.load_sound`, `Fn.store_sound` |
+| `find_cap`, `load`, `store`, fields | `Fn.loadE_sound`, `Fn.storeE_sound` |
 | `frame_move`, slots | `Sound/Frame.lean` |
 | `apply_call`, `match_caps`, `check_rw_disjoint`, exit fields, give/take | `Sound/Call.lean` |
 | `ecall` with `syscall_sig` | `Sound/Ecall.lean` |
 | `ret`, `tail_call` | `Fn.retOk_sound`, `Fn.tail_step` |
 | `subtype` (D7), `build_point`, `back_edge`, measures | `Inv.sub`, `Sound/Rank.lean` |
 | static data: implicit `ro` capabilities, `auipc`/`%pcrel_lo` | linked image, `Fn.pinned` |
+
+In the Lean checker, every instruction except calls, returns, tail calls, `ecall` and loads
+into `x0` is checked by interpreting its shared lowering (`RV64.Lower.isa`, `Typed/CtlFlow.lean`)
+with `Generic.Transfer`. The step's execution, access permissions and successor come from the
+lowering's correspondence (`Typed/Sound/CtlFlow.lean`); the rules above give each transfer's type.
 
 After a call both checkers keep a held field proved disjoint from every write loan, and
 install the field maps of unconditional borrow postconditions at a constant nonnegative
