@@ -72,52 +72,55 @@ pub fn loops(code: &Code) -> Vec<Vec<u64>> {
     out
 }
 
-/// `to` is reachable from `from` inside `[lo, hi)` by fall-through and branch edges.
-fn reaches(
-    lo: u64,
-    hi: u64,
-    from: u64,
-    to: u64,
-    target: &impl Fn(u64) -> Option<u64>,
-    falls: &impl Fn(u64) -> bool,
-) -> bool {
-    let contains = |p: u64| (lo..hi).contains(&p) && (p - lo) % 4 == 0;
-    let mut seen = std::collections::HashSet::new();
-    let mut todo = vec![from];
-    while let Some(p) = todo.pop() {
-        if p == to {
-            return true;
-        }
-        if !contains(p) || !seen.insert(p) {
-            continue;
-        }
-        if falls(p) {
-            todo.push(p + 4);
-        }
-        if let Some(t) = target(p) {
-            todo.push(t);
-        }
-    }
-    false
-}
-
 /// Loop heads (targets of backward edges that close a cycle: an acyclic backward branch is not a
-/// loop) and the block leaders of each loop body after its head. `falls pc`: the instruction at
-/// `pc` can continue at `pc + 4`.
+/// loop) and the block leaders of each loop body after its head, for 4-byte instructions in
+/// `[lo, hi)`. `falls pc`: the instruction at `pc` can continue at `pc + 4`.
 pub(crate) fn loop_points(
     lo: u64,
     hi: u64,
     target: impl Fn(u64) -> Option<u64>,
     falls: impl Fn(u64) -> bool,
 ) -> Vec<Vec<u64>> {
+    let pcs: Vec<u64> = (lo..hi).step_by(4).collect();
+    loop_points_at(&pcs, |p| p + 4, target, falls)
+}
+
+/// `loop_points` over the instruction addresses `pcs` (sorted), `next pc` the address after
+/// the instruction at `pc` (mixed-width encodings).
+pub(crate) fn loop_points_at(
+    pcs: &[u64],
+    next: impl Fn(u64) -> u64,
+    target: impl Fn(u64) -> Option<u64>,
+    falls: impl Fn(u64) -> bool,
+) -> Vec<Vec<u64>> {
+    let contains = |p: u64| pcs.binary_search(&p).is_ok();
+    // `to` is reachable from `from` among `pcs` by fall-through and branch edges
+    let reaches = |from: u64, to: u64| {
+        let mut seen = std::collections::HashSet::new();
+        let mut todo = vec![from];
+        while let Some(p) = todo.pop() {
+            if p == to {
+                return true;
+            }
+            if !contains(p) || !seen.insert(p) {
+                continue;
+            }
+            if falls(p) {
+                todo.push(next(p));
+            }
+            if let Some(t) = target(p) {
+                todo.push(t);
+            }
+        }
+        false
+    };
     let mut targets = Vec::new();
     let mut leaders = Vec::new();
-    let contains = |p| (lo..hi).contains(&p);
-    for pc in (lo..hi).step_by(4) {
+    for &pc in pcs {
         if let Some(t) = target(pc) {
             leaders.push(t);
-            leaders.push(pc + 4);
-            if t <= pc && contains(t) && reaches(lo, hi, t, pc, &target, &falls) {
+            leaders.push(next(pc));
+            if t <= pc && contains(t) && reaches(t, pc) {
                 targets.push((t, pc));
             }
         }
@@ -561,6 +564,9 @@ impl Affine {
 struct Feats {
     names: Vec<String>,
     prefer_equal: bool,
+    /// Affine combinations (64-bit registers); else only equal columns (32-bit registers held
+    /// as 64-bit terms, where an affine form would miss the wrap-around at 2^32).
+    affine: bool,
     cols: Vec<Vec<u64>>, // per feature, its value in each sample
 }
 
@@ -576,6 +582,10 @@ impl Feats {
             } else {
                 Affine(vec![(self.names[i].clone(), 1)], 0)
             });
+        }
+        if !self.affine {
+            // a constant is exact at any width
+            return (!y.is_empty() && y.iter().all(|&v| v == y[0])).then(|| Affine(vec![], y[0]));
         }
         // a column plus a constant (a frame pointer `sp - 16`): the elimination may pick another
         // basis with large coefficients for it
@@ -693,15 +703,21 @@ fn stride_rank(ss: &[Sample], col: &dyn Fn(&Sample) -> u64) -> u32 {
 pub(crate) struct Registers {
     pub names: &'static [&'static str; 32],
     pub first: usize,
+    /// One past the last register the cuts relate (32, or 15 for Thumb's r0..lr).
+    pub end: usize,
     pub arg_start: usize,
     pub prefer_equal: bool,
+    /// Affine invariants over the registers (false: equalities only, 32-bit registers).
+    pub affine: bool,
 }
 
 const RV64: Registers = Registers {
     names: &ABI,
     first: 1,
+    end: 32,
     arg_start: 10,
     prefer_equal: false,
+    affine: true,
 };
 
 pub fn invariant(ss: &[Sample], pl: u64, pr: u64, kl: usize, kr: usize, prefix: &str) -> CutInv {
@@ -718,15 +734,16 @@ fn fit(
     let mut f = Feats {
         names: vec!["1".into()],
         prefer_equal: abi.prefer_equal,
+        affine: abi.affine,
         cols: vec![vec![1; ss.len()]],
     };
-    for r in abi.first..32 {
+    for r in abi.first..abi.end {
         f.names.push(abi.names[r].into());
         f.cols.push(ss.iter().map(|s| s.e[r]).collect());
     }
     let mut vars = Vec::new();
     let mut regs_l = Vec::new();
-    let mut order: Vec<usize> = (abi.first..32).collect();
+    let mut order: Vec<usize> = (abi.first..abi.end).collect();
     order.sort_by_key(|&r| stride_rank(ss, &|s: &Sample| s.l[r]));
     let mut var_vals: Vec<(String, Vec<u64>)> = Vec::new();
     for &r in &order {
@@ -761,7 +778,7 @@ fn fit(
         }
     }
     let mut regs_r = Vec::new();
-    for r in abi.first..32 {
+    for r in abi.first..abi.end {
         let y: Vec<u64> = ss.iter().map(|s| s.r[r]).collect();
         match f.express(&y) {
             Some(a) => regs_r.push((r, a)),

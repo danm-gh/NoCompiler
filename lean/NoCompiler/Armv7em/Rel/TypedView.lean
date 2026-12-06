@@ -1,3 +1,4 @@
+import NoCompiler.Rel.TypedPointView
 import NoCompiler.Rel.TypeGuided
 import NoCompiler.Armv7em.Rel.Main
 import NoCompiler.Armv7em.Sound.Main
@@ -6,17 +7,18 @@ import NoCompiler.Armv7em.Sound.Main
 # Thumb-2 typed facts at cuts: the adapter to the shared view
 
 docs/rel/type-guided.md. The Thumb-2 instance of the shared type-guided layer
-(`Rel/TypeView.lean`, `Rel/TypeGuided.lean`). The adapter is thin:
+(`Rel/TypeView.lean`, `Rel/TypedPointView.lean`, `Rel/TypeGuided.lean`). The adapter is thin:
 
-* `tyView`: a Thumb-2 point type (`Armv7em.Ty`) as a `TyView` of width 32 (`int32(e)` is `e`
-  modulo `2^32`; the relational checker holds the registers zero-extended). The signature's
-  constraint over its parameters is added, as for AArch64.
-* `tyView_holds`: the typed invariant `Holds` at a state gives the view's content.
+* `tyView`: a Thumb-2 point type (`Armv7em.Ty`) via `TyView.ofTyped` at width 32 (`int32(e)` is
+  `e` modulo `2^32`; the relational checker holds the registers zero-extended). The signature's
+  constraint over its parameters is added via `TyView.parameterFacts`, as for AArch64.
+* `tyView_holds_of` / `tyView_holds`: the typed invariant `Holds` at a state gives the view's
+  content via `TyView.ofTyped_holds`.
 * `viewAt`: the view at a pc (points are found by their mixed-width offsets).
-
-The rest is shared: `checkU` is `Gen.checkWithU` on the Thumb-2 instance, `checkWithU_sound'`
-proves it under `PreU` (the certificate's entry facts and `Gen.UniFromG`), and the facts are
-checked against the views by `Gen.uniOkG`.
+* `reach_at` / `points_of_typed` / `uniFrom_of_typed` / `equiv_of_sigU`: discharge
+  `Rel.Gen.PointsHold` and `Rel.Gen.UniFromG` from `Armv7em.Fn.reach_inv` and
+  `Armv7em.Fn.indexOfPc_pcOf` for checked leaf functions, turning `checkU_sound` / `checkUV_sound`
+  into total equivalence with no `UniFromG` assumption.
 -/
 namespace NoCompiler.Armv7em.Rel
 open NoCompiler
@@ -24,20 +26,18 @@ open NoCompiler.Rel
 open NoCompiler.Typed (Constr Val)
 
 /-- The view of a point type of `f`. -/
-def tyView (f : Fn) (S : Ty) : TyView where
-  width := 32
-  regs := S.regs.map fun p => (p.1.val, p.2)
-  -- the signature's constraint over its parameters holds throughout (they are never rebound)
-  facts := S.facts ++ (if f.sig.pre.vars.all (f.sig.params.contains ·) then [f.sig.pre] else [])
-  ent := f.regVar.map fun p => (p.1.val, p.2)
+def tyView (f : Fn) (S : Ty) : TyView :=
+  TyView.ofTyped 32 (·.val) S.toTy f.regVar (TyView.parameterFacts f.sig.params f.sig.pre)
+
+private theorem reg4_lt15 {r : Reg4} (hr : r ≠ Reg4.pc) : r.val < 15 := by
+  have := r.isLt
+  rcases Nat.lt_or_ge r.val 15 with h | h
+  · exact h
+  · exact absurd (Fin.ext (by simp; omega)) hr
 
 theorem genRegN_reg4 (prof : Profile) (s : State) (r : Reg4) (hr : r ≠ Reg4.pc) :
     Rel.Gen.regN (M := mach prof) s r.val = (s.reg r).zeroExtend 64 := by
-  have h15 : r.val < 15 := by
-    have := r.isLt
-    rcases Nat.lt_or_ge r.val 15 with h | h
-    · exact h
-    · exact absurd (Fin.ext (by simp [Reg4.pc]; omega)) hr
+  have h15 : r.val < 15 := reg4_lt15 hr
   have h32 : r.val < 32 := by omega
   simp only [Rel.Gen.regN, h32, ↓reduceIte]
   exact regN_reg4 s r h15
@@ -45,44 +45,35 @@ theorem genRegN_reg4 (prof : Profile) (s : State) (r : Reg4) (hr : r ≠ Reg4.pc
 theorem toNat_zeroExtend32 (x : Word32) : (x.zeroExtend 64).toNat = x.toNat := by
   simp [BitVec.toNat_setWidth, Nat.mod_eq_of_lt (Nat.lt_trans x.isLt (by decide : 2 ^ 32 < 2 ^ 64))]
 
+/-- The typed invariant at a state gives the view's content over any entry register map `w`
+    agreeing with `E.s0` on non-PC registers and the registers of the state. -/
+theorem tyView_holds_of {prof : Profile} {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
+    {w : Nat → Word}
+    (hw : ∀ r : Reg4, r ≠ Reg4.pc → (w r.val).toNat = (E.s0.reg r).toNat)
+    (sf : StructFacts f) (hnoPc : ∀ p ∈ S.regs, p.1 ≠ Reg4.pc) (hpre : f.sig.pre.holds E.ιp)
+    (h : Holds f E S s ι) :
+    (tyView f S).Holds w (Rel.Gen.regN (M := mach prof) s) ι := by
+  apply TyView.ofTyped_holds (read := s.reg) h.regs
+    (fun p hp => by rw [genRegN_reg4 prof s p.1 (hnoPc p hp), toNat_zeroExtend32])
+    h.facts
+  · apply TyView.parameterFacts_hold hpre
+    intro x hx
+    rw [h.prot x (List.mem_append_left _ hx)]
+    exact entryVal_param (fun v hv => (sf.regVarDisj v hv).1) E.ιp E.s0 hx
+  · intro p hp
+    have hprot : p.2 ∈ f.protectedVars := List.mem_append_right _ (List.mem_map.2 ⟨p, hp, rfl⟩)
+    rw [h.prot p.2 hprot, entryVal_reg sf.regVarNodup E.ιp E.s0 hp, hw p.1 (sf.noPc p hp)]
+    rfl
+
 /-- The typed invariant at a state gives the view's content over the entry registers (`E.s0`)
     and the registers of the state. -/
 theorem tyView_holds {prof : Profile} {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
     (sf : StructFacts f) (hnoPc : ∀ p ∈ S.regs, p.1 ≠ Reg4.pc) (hpre : f.sig.pre.holds E.ιp)
     (h : Holds f E S s ι) :
-    (tyView f S).Holds (Rel.Gen.regN (M := mach prof) E.s0) (Rel.Gen.regN (M := mach prof) s) ι where
-  facts c hc := by
-    rcases List.mem_append.1 hc with hc | hc
-    · exact h.facts c hc
-    · split at hc
-      · rename_i hv
-        simp only [List.mem_singleton] at hc
-        subst hc
-        unfold Constr.holds at hpre ⊢
-        rw [Armv7em.Constr.eval_congr_vars _ (fun x hx => ?_)]
-        · exact hpre
-        · have hx' : x ∈ f.sig.params := by
-            have := List.all_eq_true.1 hv x hx
-            simpa using this
-          rw [h.prot x (List.mem_append_left _ hx')]
-          exact entryVal_param (fun v hv => (sf.regVarDisj v hv).1) E.ιp E.s0 hx'
-      · cases hc
-  regs p hp := by
-    obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp
-    have := h.regs q hq
-    unfold HasInt32 at this
-    unfold HasIntW
-    dsimp only [tyView]
-    rw [genRegN_reg4 prof s q.1 (hnoPc q hq), toNat_zeroExtend32]
-    exact this
-  ent p hp := by
-    obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp
-    have hprot : q.2 ∈ f.protectedVars := List.mem_append_right _ (List.mem_map.2 ⟨q, hq, rfl⟩)
-    rw [h.prot q.2 hprot, entryVal_reg sf.regVarNodup E.ιp E.s0 hq,
-      genRegN_reg4 prof E.s0 q.1 (sf.noPc q hq), toNat_zeroExtend32]
-    rfl
-  caps c hc := by simp [tyView] at hc
-  sep c hc := by simp [tyView] at hc
+    (tyView f S).Holds (Rel.Gen.regN (M := mach prof) E.s0) (Rel.Gen.regN (M := mach prof) s) ι :=
+  tyView_holds_of
+    (fun r hr => by rw [genRegN_reg4 prof E.s0 r hr, toNat_zeroExtend32])
+    sf hnoPc hpre h
 
 /-- The index of the point of `f` at `pc`. -/
 def pointAt (f : Fn) (pc : Word) : Option Nat :=
@@ -182,5 +173,112 @@ theorem checkUV_sound {prof : Profile} {cL cR : Code} {DL DR : Dom32} {eL eR : A
     (h : checkUV prof cL DL eL cR DR eR X = true) (ht : TableOk X.table) :
     PartialEquiv prof cL DL eL cR DR eR (PreU prof cL DL cR DR eR X) (obsOf X) :=
   checkWithU_sound' (decArithWith_sound (refutesV_sound ht)) h
+
+/-! ## Discharging `PointsHold` and `UniFromG` from `Armv7em.Fn.reach_inv` -/
+
+/-- **The point types hold on the runs (leaf functions).** Every live state a run from a typed
+    entry reaches at point `k` satisfies the type at `k`. -/
+theorem reach_at {prof : Profile} {f : Fn} {c : Code} {D : Dom32}
+    (h : f.check prof c = true) (hleaf : f.callees = [])
+    (hD : Shared.Dom.sub [(f.entry, f.byteSize)] D)
+    {T : TokEnv32} {ιp : Val} {F : TokFp32} {s0 u : State}
+    (he : Entry D f.entry s0) (hpre : Sig32.Pre f.sig T ιp F s0)
+    (hprot : Protected c ((Sig32.spec f.sig T).perm (ιp, F) s0))
+    (hs : Core.Steps (Step prof c Perm32.top) (InD D) s0 u)
+    (hlive : u.halted = false) {k : Nat} (hk : k < f.size) (hpc : u.pc = f.pcOf k) :
+    ∃ S ι, f.tyAt k = some S ∧ Holds f ⟨T, ιp, F, s0⟩ S u ι := by
+  have hst : f.structOk = true := by
+    unfold Fn.check at h; simp only [Bool.and_eq_true] at h; exact h.1.1
+  have sf := structOk_spec hst
+  have hin : InD D u := ⟨hD _ (hpc ▸ pcOf_mem sf hk), hlive⟩
+  obtain ⟨⟨k', ι⟩, hk', hpc', S, hS, hH⟩ := Fn.reach_inv h hleaf hD he hpre hprot hs hin
+  have hkEq : k' = k := by
+    have hidx : f.indexOfPc (f.pcOf k') = f.indexOfPc (f.pcOf k) := by
+      rw [← hpc', hpc]
+    rw [Fn.indexOfPc_pcOf sf hk', Fn.indexOfPc_pcOf sf hk] at hidx
+    exact Option.some.inj hidx
+  subst hkEq
+  exact ⟨S, ι, hS, hH⟩
+
+/-- The views of a checked leaf function hold on its runs (`Rel.Gen.PointsHold`). -/
+theorem points_of_typed {prof : Profile} {f : Fn} {c : Code} {D : Dom32}
+    (h : f.check prof c = true) (hleaf : f.callees = [])
+    (hD : Shared.Dom.sub [(f.entry, f.byteSize)] D)
+    {T : TokEnv32} {ιp : Val} {F : TokFp32} {s0 : State}
+    (he : Entry D f.entry s0) (hpre : Sig32.Pre f.sig T ιp F s0)
+    (hprot : Protected c ((Sig32.spec f.sig T).perm (ιp, F) s0))
+    {w : Nat → Word}
+    (hw : ∀ r : Reg4, r ≠ Reg4.pc → (w r.val).toNat = (s0.reg r).toNat) :
+    Rel.Gen.PointsHold (M := mach prof) (viewAt f) c D s0 w := by
+  have hst : f.structOk = true := by
+    unfold Fn.check at h; simp only [Bool.and_eq_true] at h; exact h.1.1
+  have sf := structOk_spec hst
+  intro u hs hlive V hv
+  obtain ⟨k, S, hk, hpk, hS, rfl⟩ := viewAt_some hv
+  have hs' : Core.Steps (Step prof c Perm32.top) (InD D) s0 u := by
+    rw [inD_eq_mach prof D]; exact hs
+  have hpc : u.pc = f.pcOf k := (zeroExtend_inj32 hpk).symm
+  obtain ⟨S', ι, hS', hH⟩ := reach_at h hleaf hD he hpre hprot hs' hlive hk hpc
+  rw [hS] at hS'; cases hS'
+  have hnoPc : ∀ p ∈ S.regs, p.1 ≠ Reg4.pc := sf.tysNoPc (k, S) (lookup_mem hS)
+  exact ⟨ι, tyView_holds_of hw sf hnoPc hpre.2.1 hH⟩
+
+/-- **The cuts' unary facts from two checked leaf functions** (`Rel.Gen.UniFromG`),
+    discharging the cut-fact premise of `checkU_sound` / `checkUV_sound`. -/
+theorem uniFrom_of_typed {prof : Profile} {fL fR : Fn} {cL cR : Code} {DL DR : Dom32} {X : Cert}
+    (hL : fL.check prof cL = true) (hR : fR.check prof cR = true)
+    (hnL : fL.callees = []) (hnR : fR.callees = [])
+    (hDL : Shared.Dom.sub [(fL.entry, fL.byteSize)] DL)
+    (hDR : Shared.Dom.sub [(fR.entry, fR.byteSize)] DR)
+    (hu : uniOkWith fL fR X = true)
+    {TL TR : TokEnv32} {s : State} {a b : Val × TokFp32}
+    (heL : Entry DL fL.entry s) (hpL : (Sig32.spec fL.sig TL).pre a s)
+    (hkL : Protected cL ((Sig32.spec fL.sig TL).perm a s))
+    (heR : Entry DR fR.entry (s.setPc fR.entry))
+    (hpR : (Sig32.spec fR.sig TR).pre b (s.setPc fR.entry))
+    (hkR : Protected cR ((Sig32.spec fR.sig TR).perm b (s.setPc fR.entry))) :
+    Rel.Gen.UniFromG (M := mach prof) X cL DL cR DR s (s.setPc fR.entry) :=
+  Rel.Gen.uniFromG_of_points
+    (points_of_typed hL hnL hDL heL hpL hkL
+      (fun r hr => by
+        rw [show (mach prof).reg s r.val = (s.reg r).zeroExtend 64 from regN_reg4 s r (reg4_lt15 hr),
+          toNat_zeroExtend32]))
+    (points_of_typed hR hnR hDR heR hpR hkR
+      (fun r hr => by
+        rw [show (mach prof).reg s r.val = (s.reg r).zeroExtend 64 from regN_reg4 s r (reg4_lt15 hr),
+          toNat_zeroExtend32]
+        simp [State.setPc, State.reg, hr]))
+    hu
+
+/-- **Total equivalence with the cuts' unary facts discharged from the typed leaf functions.**
+    Combines `Fn.check_sound` on both sides with `checkU_sound` / `checkUV_sound` via
+    `equiv_of_meets` and `uniFrom_of_typed`, eliminating the `Rel.Gen.UniFromG` assumption from
+    `PreU`. -/
+theorem equiv_of_sigU {prof : Profile} {cL cR : Code} {fL fR : Fn} {TL TR : TokEnv32} {X : Cert}
+    (hL : fL.check prof cL = true) (hR : fR.check prof cR = true)
+    (hnL : fL.callees = []) (hnR : fR.callees = [])
+    (hpe : PartialEquiv prof cL [(fL.entry, fL.byteSize)] fL.entry
+      cR [(fR.entry, fR.byteSize)] fR.entry
+      (PreU prof cL [(fL.entry, fL.byteSize)] cR [(fR.entry, fR.byteSize)] fR.entry X) (obsOf X))
+    (huni : uniOkWith fL fR X = true)
+    (s : State) (a b : Val × TokFp32)
+    (heL : Entry [(fL.entry, fL.byteSize)] fL.entry s) (hpL : (Sig32.spec fL.sig TL).pre a s)
+    (hkL : Protected cL ((Sig32.spec fL.sig TL).perm a s))
+    (heR : Entry [(fR.entry, fR.byteSize)] fR.entry (s.setPc fR.entry))
+    (hpR : (Sig32.spec fR.sig TR).pre b (s.setPc fR.entry))
+    (hkR : Protected cR ((Sig32.spec fR.sig TR).perm b (s.setPc fR.entry)))
+    (hsp : (obsOf X).zone ≤ (s.reg Reg4.sp).toNat)
+    (hpre : Pre prof X s) :
+    (∃ sL sR, Run prof cL [(fL.entry, fL.byteSize)] s sL ∧
+      Run prof cR [(fR.entry, fR.byteSize)] (s.setPc fR.entry) sR) ∧
+    (∀ sL, Run prof cL [(fL.entry, fL.byteSize)] s sL → (Sig32.spec fL.sig TL).Done a s sL) ∧
+    (∀ sR, Run prof cR [(fR.entry, fR.byteSize)] (s.setPc fR.entry) sR →
+      (Sig32.spec fR.sig TR).Done b (s.setPc fR.entry) sR) ∧
+    (∀ sL sR, Run prof cL [(fL.entry, fL.byteSize)] s sL →
+      Run prof cR [(fR.entry, fR.byteSize)] (s.setPc fR.entry) sR → (obsOf X).Eq s sL sR) :=
+  equiv_of_meets (Fn.check_sound fL cL TL hL hnL) (Fn.check_sound fR cR TR hR hnR) hpe s a b
+    heL hpL hkL heR hpR hkR hsp
+    ⟨hpre, uniFrom_of_typed hL hR hnL hnR (fun _ hm => hm) (fun _ hm => hm) huni
+      heL hpL hkL heR hpR hkR⟩
 
 end NoCompiler.Armv7em.Rel

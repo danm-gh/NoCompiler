@@ -453,7 +453,8 @@ fn proof_target(value: &str) -> Result<Target, &'static str> {
     match value {
         "riscv64-unknown-elf" => Ok(Target::Riscv64),
         "aarch64-unknown-elf" => Ok(Target::Aarch64),
-        _ => Target::parse(value).ok_or("expected riscv64 or aarch64"),
+        "thumbv7em-none-eabi" | "thumbv7m-none-eabi" => Ok(Target::Thumb),
+        _ => Target::parse(value).ok_or("expected riscv64, aarch64, or thumb"),
     }
 }
 
@@ -776,6 +777,25 @@ impl ProveArgs {
             prove::set_setting("REL_TARGET", target.as_str().into());
         }
         let preflight = [(&o.left, "left"), (&o.right, "right")].map(|(spec, side)| {
+            if let Some(elf_path) = crate::deploy::elf_path(spec) {
+                return std::fs::read(elf_path)
+                    .map_err(|e| format!("{side}: {elf_path}: {e}"))
+                    .and_then(|bytes| {
+                        let detected = Target::of_elf(&bytes).ok_or_else(|| {
+                            format!("{side}: {elf_path}: unsupported ELF machine")
+                        })?;
+                        if let Some(req) = requested_target
+                            && req != detected
+                        {
+                            return Err(format!(
+                                "{side}: --target {}, but {elf_path} is {}",
+                                req.as_str(),
+                                detected.as_str()
+                            ));
+                        }
+                        Ok(detected)
+                    });
+            }
             let path = match spec.rsplit_once(':') {
                 Some((path, name)) if !name.is_empty() && !name.contains('/') => path,
                 _ => spec,
@@ -840,6 +860,21 @@ fn validate_prove_inputs(o: &prove::Opts, target: Target) -> Result<(), String> 
         }
         relcert::set_a64(true);
         crate::a64::outs(o)?;
+    } else if target == Target::Thumb {
+        let unsupported = [
+            (o.bv, "--bv"),
+            (!o.sext.is_empty(), "--sext"),
+            (!o.range.is_empty(), "--range"),
+            (o.lemmas.is_some(), "--lemmas"),
+            (o.paths, "--paths"),
+            (o.no_cap, "--no-cap"),
+            (o.entry_zone != 0, "--entry-zone"),
+        ];
+        if let Some((_, flag)) = unsupported.into_iter().find(|(specified, _)| *specified) {
+            return Err(format!("{flag} is unavailable for Thumb"));
+        }
+        relcert::set_thumb(true);
+        crate::thumb::outs(o)?;
     } else {
         relcert::set_a64(false);
         for (flag, regs) in [("--outs", &o.outs), ("--sext", &o.sext)] {

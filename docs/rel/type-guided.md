@@ -345,7 +345,7 @@ pairs.
 |---|---|---|---|---|
 | 1 | this document | — | — | — |
 | 2a | P0 assume points on `Rel.Gen` | `explore`/`explore_sound` hook (D's file) | — | D (request sent) |
-| 2b | typed connection RV64 (table form of `uni_sound`); A64 `PtInv` + `styEntails` for `A64.Ty` (new file `A64/Rel/TypedInv.lean`, read-only use of `A64/Sound/*`) | new files | — | G; E informed |
+| 2b | typed connection RV64 (table form of `uni_sound`); A64 `PtInv` + `styEntails` for `A64.Ty` (new file `A64/Rel/SigPre.lean`, read-only use of `A64/Sound/*`) | new files | — | G; E informed |
 | 2c | inference of assume facts at undecided forks; JSON counters | — | `prove.rs`/`a64.rs` + Lean `InferTyped` | G |
 | 3 | P0 memory: in-capability and separation facts at load pcs | `styHyps` extension if needed | candidates | G |
 | 4 | P1 typed cut candidates | — | inference | G |

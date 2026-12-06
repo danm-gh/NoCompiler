@@ -124,16 +124,16 @@ def ref_9 : List (Tm × Bool) × List Typed.Cert := ([((.br NoCompiler.BrOp.bltu
 
     def cert : Cert := { outs := [10], zone := 16, fuel := 4096, search := false, table := [ref_0, ref_1, ref_2, ref_3, ref_4, ref_5, ref_6, ref_7, ref_8, ref_9],   pre := [(.ite (.br NoCompiler.BrOp.beq (.lit 0x8#64) (.lit 0x0#64)) (.blit true) (.bnot (.br NoCompiler.BrOp.bltu (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.add (.lit 0x0#64) (.rop NoCompiler.ROp.mul (.lit 0x1#64) (.var 10))) (.lit 0x8#64)) (.lit 0xffffffffffffffff#64)) (.rop NoCompiler.ROp.add (.lit 0x0#64) (.rop NoCompiler.ROp.mul (.lit 0x1#64) (.var 10)))))), (.ite (.br NoCompiler.BrOp.beq (.lit 0x8#64) (.lit 0x0#64)) (.blit true) (.ite (.br NoCompiler.BrOp.bltu (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.add (.lit 0x0#64) (.rop NoCompiler.ROp.mul (.lit 0x1#64) (.var 10))) (.lit 0x8#64)) (.lit 0xffffffffffffffff#64)) (.rop NoCompiler.ROp.add (.var 2) (.lit 0xfffffffffffffff0#64))) (.blit true) (.bnot (.br NoCompiler.BrOp.bltu (.rop NoCompiler.ROp.add (.lit 0x0#64) (.rop NoCompiler.ROp.mul (.lit 0x1#64) (.var 10))) (.var 2))))), (.bnot (.br NoCompiler.BrOp.bltu (.var 2) (.lit 0x10#64))), (.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.and (.var 10) (.lit 0x7#64)) (.lit 0x0#64))], entryZone := 16,   cuts := [] }
 
-    theorem tab_0 : (refuteQuery ref_0.1).check ref_0.2 = true := by decide +kernel
-theorem tab_1 : (refuteQuery ref_1.1).check ref_1.2 = true := by decide +kernel
-theorem tab_2 : (refuteQuery ref_2.1).check ref_2.2 = true := by decide +kernel
-theorem tab_3 : (refuteQuery ref_3.1).check ref_3.2 = true := by decide +kernel
-theorem tab_4 : (refuteQuery ref_4.1).check ref_4.2 = true := by decide +kernel
-theorem tab_5 : (refuteQuery ref_5.1).check ref_5.2 = true := by decide +kernel
-theorem tab_6 : (refuteQuery ref_6.1).check ref_6.2 = true := by decide +kernel
-theorem tab_7 : (refuteQuery ref_7.1).check ref_7.2 = true := by decide +kernel
-theorem tab_8 : (refuteQuery ref_8.1).check ref_8.2 = true := by decide +kernel
-theorem tab_9 : (refuteQuery ref_9.1).check ref_9.2 = true := by decide +kernel
+    theorem tab_0 : refCheck ref_0.1 ref_0.2 = true := by decide +kernel
+theorem tab_1 : refCheck ref_1.1 ref_1.2 = true := by decide +kernel
+theorem tab_2 : refCheck ref_2.1 ref_2.2 = true := by decide +kernel
+theorem tab_3 : refCheck ref_3.1 ref_3.2 = true := by decide +kernel
+theorem tab_4 : refCheck ref_4.1 ref_4.2 = true := by decide +kernel
+theorem tab_5 : refCheck ref_5.1 ref_5.2 = true := by decide +kernel
+theorem tab_6 : refCheck ref_6.1 ref_6.2 = true := by decide +kernel
+theorem tab_7 : refCheck ref_7.1 ref_7.2 = true := by decide +kernel
+theorem tab_8 : refCheck ref_8.1 ref_8.2 = true := by decide +kernel
+theorem tab_9 : refCheck ref_9.1 ref_9.2 = true := by decide +kernel
 theorem tab_ok : TableOk cert.table := ⟨tab_0, tab_1, tab_2, tab_3, tab_4, tab_5, tab_6, tab_7, tab_8, tab_9, trivial⟩
     theorem rel_ok : checkV codeL DL eL codeR DR eR cert = true := by decide +kernel
     theorem rel_equiv : PartialEquiv codeL DL eL codeR DR eR

@@ -12,7 +12,7 @@ registers. Facts that the check does not need are dropped. The checker is `Gen.c
 is `checkWithChecks` with D's cut-facts hook. The theorem is `A64.Rel.equiv_of_sigU[_left]`. Its
 hypotheses are the same as `equiv_of_sig`: the facts are discharged by `uniFrom_of_typed`, using
 the typed checker's per-point invariant at every reachable state of a leaf function
-(`A64/Rel/TypedInv.lean`). Untyped pairs and RV64 are unchanged. `--no-sty` turns the new
+(`A64/Rel/SigPre.lean`). Untyped pairs and RV64 are unchanged. `--no-sty` turns the new
 behaviour off.
 
 ### Repository pairs (check mode, no `--prove`)

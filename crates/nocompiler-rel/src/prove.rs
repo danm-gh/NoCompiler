@@ -313,6 +313,10 @@ pub struct Side {
     pub func: String,
     pub base: u64,
     pub words: Vec<u32>,
+    /// ARMv7E-M / Thumb-2 `.text` halfwords (empty for RV64 and AArch64).
+    pub halfwords: Vec<u16>,
+    /// Whether the Thumb-2 function uses ARMv7E-M DSP instructions (`Profile.withDsp`).
+    pub thumb_dsp: bool,
     pub entry: u64,
     pub size: u64,
     pub elf: String,
@@ -344,19 +348,30 @@ pub(crate) const A64_CFLAGS: [&str; 3] = [
     "-c",
 ];
 
+pub(crate) const THUMB_CFLAGS: [&str; 5] = [
+    "--target=thumbv7em-none-eabi",
+    "-mcpu=cortex-m4",
+    "-mthumb",
+    "-mfloat-abi=soft",
+    "-c",
+];
+
 /// The target of an assembly file: `--target` (REL_TARGET), else recognised from its text.
 fn target_of(text: &str) -> Option<nocompiler_typed::target::Target> {
-    match env_or("REL_TARGET", "").as_str() {
-        "aarch64" => Some(nocompiler_typed::target::Target::Aarch64),
-        "riscv64" => Some(nocompiler_typed::target::Target::Riscv64),
-        _ => nocompiler_typed::target::Target::detect(text),
+    let env = env_or("REL_TARGET", "");
+    if !env.is_empty()
+        && let Some(t) = nocompiler_typed::target::Target::parse(&env)
+    {
+        return Some(t);
     }
+    nocompiler_typed::target::Target::detect(text)
 }
 
 /// The assembler flags for a typed assembly file's target, recognised from its text.
 pub(crate) fn cflags_for(text: &str) -> &'static [&'static str] {
     match target_of(text) {
         Some(nocompiler_typed::target::Target::Aarch64) => &A64_CFLAGS,
+        Some(nocompiler_typed::target::Target::Thumb) => &THUMB_CFLAGS,
         _ => &CFLAGS,
     }
 }
@@ -494,6 +509,15 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
     let elf = tmp.join(format!("{tag}.elf"));
     link(&local_text, &obj, &elf, tmp, tag)?;
     let bytes = std::fs::read(&elf).map_err(|e| e.to_string())?;
+    if bytes.get(4) == Some(&1) && bytes.get(18..20) == Some(&[40, 0]) {
+        return crate::deploy::read_thumb_side(
+            spec,
+            &elf.to_string_lossy(),
+            &src,
+            &bytes,
+            &[f.as_str()],
+        );
+    }
     let e = nocompiler_rv::elf::Elf::parse(&bytes).map_err(|e| e.to_string())?;
     let text_sec = e
         .sections
@@ -699,6 +723,8 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
         func: f,
         base: text_sec.addr,
         words,
+        halfwords: Vec::new(),
+        thumb_dsp: false,
         entry: addr,
         size,
         elf: elf.to_string_lossy().into_owned(),
@@ -725,23 +751,39 @@ pub(crate) fn link(
         vec!["--entry=0"]
     };
     let ob = std::fs::read(obj).map_err(|e| e.to_string())?;
-    let o = nocompiler_rv::elf::Elf::parse(&ob).map_err(|e| e.to_string())?;
-    let mut undef: Vec<String> = o
-        .symbols
-        .iter()
-        .filter(|s| s.shndx == 0 && !s.name.is_empty() && !s.name.starts_with('.'))
-        .map(|s| s.name.clone())
-        .collect();
-    undef.sort();
-    undef.dedup();
+    let is_thumb_obj = ob.get(4) == Some(&1) && ob.get(18..20) == Some(&[40, 0]);
+    let undef: Vec<String> = if is_thumb_obj {
+        crate::deploy::elf32_undef_symbols(&ob)?
+    } else {
+        let o = nocompiler_rv::elf::Elf::parse(&ob).map_err(|e| e.to_string())?;
+        let mut u: Vec<String> = o
+            .symbols
+            .iter()
+            .filter(|s| s.shndx == 0 && !s.name.is_empty() && !s.name.starts_with('.'))
+            .map(|s| s.name.clone())
+            .collect();
+        u.sort();
+        u.dedup();
+        u
+    };
     let mut objs = vec![obj.to_path_buf()];
     if !undef.is_empty() {
         let stub_s = tmp.join(format!("{stem}.stubs.s"));
-        let mut s = String::from("    .text\n");
+        let mut s = if is_thumb_obj {
+            String::from("    .syntax unified\n    .thumb\n    .text\n")
+        } else {
+            String::from("    .text\n")
+        };
         for u in &undef {
-            s.push_str(&format!(
-                "    .p2align 2\n    .globl {u}\n    .type {u},@function\n{u}:\n    ret\n"
-            ));
+            if is_thumb_obj {
+                s.push_str(&format!(
+                    "    .p2align 1\n    .globl {u}\n    .thumb_func\n    .type {u},%function\n{u}:\n    bx lr\n"
+                ));
+            } else {
+                s.push_str(&format!(
+                    "    .p2align 2\n    .globl {u}\n    .type {u},@function\n{u}:\n    ret\n"
+                ));
+            }
         }
         std::fs::write(&stub_s, s).map_err(|e| e.to_string())?;
         let stub_o = tmp.join(format!("{stem}.stubs.o"));
@@ -2665,6 +2707,7 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
     let l = side(&o.left, "left", &tmp)?;
     let r = side(&o.right, "right", &tmp)?;
     let a64 = crate::a64::is_a64(&l) || crate::a64::is_a64(&r);
+    let thumb = crate::thumb::is_thumb(&l) || crate::thumb::is_thumb(&r);
     match o.target.as_deref() {
         Some("aarch64") if !a64 => {
             return Err(format!(
@@ -2672,8 +2715,14 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
                 l.elf
             ));
         }
-        Some("riscv64") if a64 => {
-            return Err("--target riscv64, but the sides are AArch64".into());
+        Some("thumb") if !thumb => {
+            return Err(format!(
+                "--target thumb, but {} is not an ARM/Thumb ELF",
+                l.elf
+            ));
+        }
+        Some("riscv64") if a64 || thumb => {
+            return Err("--target riscv64, but the sides are not RISC-V".into());
         }
         _ => {}
     }
@@ -2794,6 +2843,31 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
             return Ok((res, 3));
         }
         let code = crate::a64::general(o, &l, &r, &outs_v, zone, &tmp, &mut res)?;
+        return Ok((res, code));
+    }
+    if thumb {
+        if o.entry_zone != 0 {
+            return Err("--entry-zone: RISC-V only".into());
+        }
+        if !(crate::thumb::is_thumb(&l) && crate::thumb::is_thumb(&r)) {
+            return Err("the two sides are for different targets (one is Thumb)".into());
+        }
+        crate::relcert::set_thumb(true);
+        let outs_v = crate::thumb::outs(o)?;
+        let zone = zone_of(o, &l, &r);
+        let mut res = Map::new();
+        res.insert("left".into(), json!(format!("{}:{}", l.src, l.func)));
+        res.insert("right".into(), json!(format!("{}:{}", r.src, r.func)));
+        res.insert("dir".into(), json!(tmp.to_string_lossy()));
+        if o.sides {
+            res.insert("verdict".into(), json!("sides"));
+            res.insert(
+                "sides".into(),
+                json!({"L": side_json(&l), "R": side_json(&r)}),
+            );
+            return Ok((res, 3));
+        }
+        let code = crate::thumb::general(o, &l, &r, &outs_v, zone, &tmp, &mut res)?;
         return Ok((res, code));
     }
     let typed = l.export.is_some() && r.export.is_some();
@@ -3199,6 +3273,8 @@ mod tests {
             base: 0x1000,
             size: 4 * words.len() as u64,
             words,
+            halfwords: Vec::new(),
+            thumb_dsp: false,
             entry: 0x1000,
             elf: String::new(),
             elf_sha256: String::new(),

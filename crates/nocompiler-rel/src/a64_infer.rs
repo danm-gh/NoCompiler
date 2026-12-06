@@ -19,8 +19,10 @@ use crate::{
 const ABI: Registers = Registers {
     names: &REGS_A64,
     first: 0,
+    end: 32,
     arg_start: 0,
     prefer_equal: true,
+    affine: true,
 };
 const SP: usize = 31;
 const LINK: usize = 30;
@@ -298,7 +300,7 @@ pub(crate) struct InferenceFailure {
 }
 
 impl InferenceFailure {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
