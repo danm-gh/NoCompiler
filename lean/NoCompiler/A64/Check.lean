@@ -1,5 +1,5 @@
 import NoCompiler.A64.Sem
-import NoCompiler.A64.Lower.Flow
+import NoCompiler.A64.Lower.ValueFlow
 import NoCompiler.A64.Lower.Extension
 import NoCompiler.Typed.Check
 
@@ -124,6 +124,8 @@ def write (S : Ty) (rd : Arm64.Reg) (e : IExpr) : Option Ty :=
   | .xzr => some S
   | .sp => some (S.setReg Reg.sp e)
   | r => (gpr? r).map fun q => S.setReg q e
+
+def valueDomain : Lower.ValueDomain Ty := ⟨readTy, write⟩
 
 /-- The type after writing a value below `b` to `rd`: a fresh `x`, `0 ≤ x < b`. -/
 def writeBelow (S : Ty) (rd : Arm64.Reg) (x : Var) (b : Nat) : Option Ty :=
@@ -1366,9 +1368,17 @@ def controlOk (k : Nat) : Arm64.Instr → Bool
       (f.target k off).any (fun j => Lower.checkFlow (.b off) (f.pcOf k) (f.pcOf j))
   | _ => true
 
+/-- Recheck the type transition of a PC-relative value through the shared transfer. -/
+def valueOk (k : Nat) (S : Ty) : Arm64.Instr → Bool
+  | .adr page rd off =>
+    (write S rd (.lit (adrVal (f.pcOf k) page off))).any fun S' =>
+      Lower.checkValue valueDomain (.adr page rd off) (f.pcOf k) S (fun q =>
+        decide (q.ty = S' ∧ q.flow.pc = f.pcOf (k + 1)))
+  | _ => true
+
 /-- Check instruction `k`, decoded as `i`, at a point of type `S`. -/
 def ruleAt (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
-  (Lower.isaAll.checkTransfer (.inl i) (fun _ => true) && f.controlOk k i) &&
+  (Lower.isaAll.checkTransfer (.inl i) (fun _ => true) && f.controlOk k i && f.valueOk k S i) &&
   match i with
   | .ret (.gpr 30) => f.retOk S
   | .bl off => f.callOk k S off

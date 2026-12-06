@@ -30,11 +30,15 @@ def flowTransfer : Transfer 64 Slot Opaque Flow where
 def flowView (s : Arm64.State) (q : Flow) : MState 64 Slot Arm64.State :=
   ({ view s with pc := q.pc } : MState 64 Slot Arm64.State).setReg .scratch q.scratch
 
-private theorem flowStart (s : Arm64.State) : flowView s ⟨s.pc, 0⟩ = view s := by
+theorem flowStart (s : Arm64.State) : flowView s ⟨s.pc, 0⟩ = view s := by
   change ((view s).setReg .scratch 0) = view s
   simp only [view, MState.setReg, MState.mk.injEq, and_true]
   funext r
   cases r <;> rfl
+
+theorem unview_flowView (s : Arm64.State) (q : Flow) : unview (flowView s q) = s.setPC q.pc := by
+  rw [← unview_view (s.setPC q.pc)]
+  rfl
 
 private theorem flowEval (s : Arm64.State) (q : Flow) (e : Exp) (v : Word)
     (h : Known.eval q.known q.pc (fun _ => none) e = some v) : e.eval (flowView s q) = v :=
@@ -116,12 +120,9 @@ theorem checkFlow_sound {s : Arm64.State} (hs : s.status = .Running)
     (flowTransfer_sound s hs P) (flowStart s).symm h
   change (q.pc == target) = true at htarget
   have hpc := beq_iff_eq.mp htarget
-  have hu (q : Flow) : unview (flowView s q) = s.setPC q.pc := by
-    rw [← unview_view (s.setPC q.pc)]
-    rfl
   have ht : t = s.setPC target := by
     change view t = flowView s q at hview
-    rw [← unview_view t, hview, hu, hpc]
+    rw [← unview_view t, hview, unview_flowView, hpc]
   change execute i s = some t at hr
   unfold execute at hr
   split at hr
