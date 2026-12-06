@@ -22,6 +22,7 @@ use std::process::{Command, ExitCode};
 
 use nocompiler_rv::isa::{IOp, Instr, Reg, decode};
 
+mod deadstack;
 mod deadx;
 
 /// All 31 registers, in the order the region certificate lists them.
@@ -99,6 +100,12 @@ pub struct L4Args {
     /// whatever the checkers say; no other module, no build.
     #[arg(skip)]
     pub export_only: bool,
+    /// The region's stack zone: the bytes below the entry `sp` the candidate may leave different
+    /// (`prove --zone N`). With `N > 0` they are followed after the region by the stack map
+    /// (`Replacement/Mixed/DeadStackScan`, `stackOk`) until the original program overwrites
+    /// them, under the obligations H-retsp and H-deadstack.
+    #[arg(long, default_value_t = 0)]
+    pub(crate) stack_zone: u64,
 }
 
 /// The kind of a hypothesis the generated L4 theorem keeps, by its binder name in the templates
@@ -754,6 +761,32 @@ impl L4Args {
         } else {
             dead
         };
+        // The region's stack zone, followed after the region by the stack map.
+        let stack = if self.stack_zone > 0 {
+            if hand_route {
+                return Err("--stack-zone with a hand-written region proof or export".into());
+            }
+            let k = dead.clone().unwrap_or_default();
+            let s = deadstack::stack_map(
+                &text,
+                &deadx::functions(&elf.bytes),
+                &rets,
+                &k,
+                self.stack_zone,
+                lo,
+                hi,
+            )
+            .ok_or("the stack map (--stack-zone) gave up: an instruction writes sp other than by `addi sp, sp, imm`, an unmodelled instruction, a dynamic jump other than a `ret` or an `auipc ra` call, or the region, is met with the window nonempty")?;
+            eprintln!(
+                "l4: stack map: {} pcs; H-deadstack reads at {} pcs, jumps at {} pcs",
+                s.map.len(),
+                s.xr.len(),
+                s.xj.len()
+            );
+            Some(s)
+        } else {
+            None
+        };
         let abi_outs = match &outs_r {
             Some(o) => {
                 o.iter()
@@ -823,7 +856,7 @@ impl L4Args {
                 "--outs",
                 if dead.is_some() { &abi_outs } else { ALL_OUTS },
                 "--zone",
-                "0",
+                &self.stack_zone.to_string(),
                 "--infer",
                 self.infer(),
                 "--kernel",
@@ -1101,6 +1134,15 @@ impl L4Args {
             nofp,
             "\n    (hrd : RdHyp E imgL fullDom (initM elfL inL chL fp) fnL fnR T Z)",
         );
+        let (xr, xj) = stack
+            .as_ref()
+            .map_or((vec![], vec![]), |s| (s.xr.clone(), s.xj.clone()));
+        let hexs = |v: &[u64]| {
+            format!(
+                "[{}]",
+                v.iter().map(|x| hex(*x)).collect::<Vec<_>>().join(", ")
+            )
+        };
         let g = Gen {
             p: p.clone(),
             vars: vec![
@@ -1140,6 +1182,7 @@ impl L4Args {
                 (
                     "DEADK",
                     match &dead {
+                        None if stack.is_some() => "[]".into(),
                         Some(k) => format!(
                             "[{}]",
                             k.iter()
@@ -1182,7 +1225,10 @@ impl L4Args {
                 (
                     "ZONEOK",
                     if cert.is_some() {
-                        "theorem zone_ok : cert.zone = 0 := by decide +kernel\n".into()
+                        format!(
+                            "theorem zone_ok : cert.zone = {} := by decide +kernel\n",
+                            self.stack_zone
+                        )
                     } else {
                         String::new()
                     },
@@ -1234,6 +1280,58 @@ impl L4Args {
                         (false, false) => " H-pre (`PreHyp`), H-rdz (`RdHyp`),".into(),
                     },
                 ),
+                ("ZONE", self.stack_zone.to_string()),
+                (
+                    "STACKS",
+                    stack.as_ref().map_or("[]".into(), deadstack::lean_map),
+                ),
+                ("STACKXR", hexs(&xr)),
+                ("STACKXJ", hexs(&xj)),
+                ("RETS", hexs(&rets)),
+                (
+                    "STACKRDPARAM",
+                    contract(
+                        xr.is_empty(),
+                        "\n    (hrds : DeadStackReadHyp E imgL fullDom (initM elfL inL chL fp) stackS stackXr)",
+                    ),
+                ),
+                (
+                    "STACKRDARG",
+                    if xr.is_empty() {
+                        "deadStackReadHyp_nil"
+                    } else {
+                        "hrds"
+                    }
+                    .into(),
+                ),
+                ("STACKRDUSE", contract(xr.is_empty(), " hrds")),
+                (
+                    "STACKJPARAM",
+                    contract(
+                        xj.is_empty(),
+                        "\n    (hjs : DeadStackJumpHyp E imgL fullDom (initM elfL inL chL fp) stackS stackXj)",
+                    ),
+                ),
+                (
+                    "STACKJARG",
+                    if xj.is_empty() {
+                        "deadStackJumpHyp_nil"
+                    } else {
+                        "hjs"
+                    }
+                    .into(),
+                ),
+                ("STACKJUSE", contract(xj.is_empty(), " hjs")),
+                (
+                    "STACKCONTRACTS",
+                    contract(
+                        xr.is_empty(),
+                        "; at the reads of `Elf.stackXr`, the read misses the zone's bytes still different (`DeadStackReadHyp`)",
+                    ) + &contract(
+                        xj.is_empty(),
+                        "; at the dynamic jumps of `Elf.stackXj`, the window where the jump lands covers the one before it (`DeadStackJumpHyp`)",
+                    ),
+                ),
             ],
         };
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -1260,15 +1358,22 @@ impl L4Args {
             )?,
             None => write("RegionOk", g.fill(include_str!("l4gen/RegionOk.lean.in")))?,
         }
-        let l4thm = if dead.is_some() {
+        let l4thm = if stack.is_some() {
+            include_str!("l4gen/ElfL4Stack.lean.in")
+        } else if dead.is_some() {
             include_str!("l4gen/ElfL4Dead.lean.in")
         } else {
             include_str!("l4gen/ElfL4.lean.in")
         };
-        write(
-            "Elf",
-            g.fill(&include_str!("l4gen/Elf.lean.in").replace("@L4THM@", l4thm)),
-        )?;
+        let mut elf_in = include_str!("l4gen/Elf.lean.in").replace("@L4THM@", l4thm);
+        if stack.is_some() {
+            elf_in = elf_in.replacen(
+                "import NoCompiler.Rel.ReplaceMixedDead\n",
+                "import NoCompiler.Rel.ReplaceMixedDead\nimport NoCompiler.Replacement.Mixed.DeadStackScan\n",
+                1,
+            );
+        }
+        write("Elf", g.fill(&elf_in))?;
         write("Parsed", g.fill(include_str!("l4gen/Parsed.lean.in")))?;
         let tcs = chunks(t0, t0 + tsz, TEXT_CHUNK);
         let mut walks = String::new();
@@ -1298,7 +1403,7 @@ impl L4Args {
             "Cfi",
             g.fill(&include_str!("l4gen/Cfi.lean.in").replace("@WALKS@", &walks)),
         )?;
-        let hyps_dead = if dead.is_some() {
+        let hyps_dead = if dead.is_some() || stack.is_some() {
             include_str!("l4gen/HypsDead.lean.in")
         } else {
             ""
@@ -1377,7 +1482,9 @@ impl L4Args {
         )?;
         write(
             "Main",
-            g.fill(if dead.is_some() {
+            g.fill(if stack.is_some() {
+                include_str!("l4gen/MainStack.lean.in")
+            } else if dead.is_some() {
                 include_str!("l4gen/MainDead.lean.in")
             } else {
                 include_str!("l4gen/Main.lean.in")
@@ -1391,6 +1498,12 @@ impl L4Args {
             "call_sites": sites.iter().map(|s| hex(*s)).collect::<Vec<_>>(),
             "prechecks": problems,
             "dead_jump_contract": dead_x,
+            "dead_stack": stack.as_ref().map(|s| serde_json::json!({
+                "zone": self.stack_zone,
+                "pcs": s.map.len(),
+                "read_contract": s.xr.iter().map(|x| hex(*x)).collect::<Vec<_>>(),
+                "jump_contract": s.xj.iter().map(|x| hex(*x)).collect::<Vec<_>>(),
+            })),
             "theorem": format!("{p}.Main.l4_contracts"),
             "built": false,
             "verified": false,
