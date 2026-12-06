@@ -4,6 +4,7 @@
 
 pub mod a64;
 mod a64_infer;
+pub mod api;
 pub mod check;
 pub mod cli;
 pub mod deploy;

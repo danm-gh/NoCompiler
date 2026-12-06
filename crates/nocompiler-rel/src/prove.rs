@@ -3361,7 +3361,7 @@ pub struct VerifyArgs {
 
 /// The Lean name of a generated instance: the ELF's stem (and the function), alphanumeric,
 /// starting with a capital.
-fn l4_name(elf: &str, func: Option<&str>) -> String {
+pub(crate) fn l4_name(elf: &str, func: Option<&str>) -> String {
     let stem = std::path::Path::new(elf)
         .file_stem()
         .and_then(|s| s.to_str())

@@ -99,10 +99,11 @@ fn compile(
         std::fs::create_dir_all(d).map_err(|e| (Reason::ToolError, e.to_string()))?;
     }
     std::fs::write(&src, source).map_err(|e| (Reason::ToolError, e.to_string()))?;
+    // `lake lean`: the imports (generated `L4Gen` modules among them) are built first.
     let run = lean_runtime::run_with(
         &req.lean_dir,
         &src,
-        Mode::Env,
+        Mode::Build,
         Limits {
             wall_secs: req.timeout_secs.or(Some(3600)),
             memory: Some(req.memory.as_deref().unwrap_or("8G")),
