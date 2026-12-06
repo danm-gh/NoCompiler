@@ -30,3 +30,22 @@ predicate on the two actual Linux initial states. For the native execution
 statement, `LinuxA64.checkedHardware` accepts verified typed evidence,
 its precondition and memory obligations, and the SVC contract. The
 existing `nocompiler verify` ELF command emits an L2 certificate.
+
+## Check a certificate against two input files
+
+Use the L4 mode with raw ELF paths and the name of a built Lean module:
+
+```sh
+nocompiler verify examples/deploy/a64-main_l.elf examples/deploy/a64-main_r.elf \
+  --a64-l4 RelTests.L4MainA64
+```
+
+The module exports `MODULE.certificate` using
+`LinuxA64.ReplacementCertificate`. The certificate contains the parsed images,
+typed program checks for both images, and the checked L3 replacement result.
+The command checks that the certificate's indices are the exact ELF bytes
+provided on the command line. It writes the Lean theorem and its input snapshots
+to the reported artifact directory. A successful result has status
+`verified-l4` and lists the coupled launch, auxiliary-vector equality and
+legal handoff premises. The separate `candidateHw` theorem requires the SVC
+handler contract for modeled hardware execution.

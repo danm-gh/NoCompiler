@@ -1,4 +1,4 @@
-import NoCompiler.Deployment.LinuxTypedA64
+import NoCompiler.Deployment.LinuxReplacementA64
 import NoCompiler.Deployment.L2
 import RelTests.ReplaceMainA64
 
@@ -37,6 +37,35 @@ private theorem entryAddress (b : Bool) : (image b).entry = 0x210120 := by
 
 private theorem zeroOutside : ¬ D.mem 0 := by decide +kernel
 
+def certificate : LinuxA64.ReplacementCertificate (bytes false) (bytes true) where
+  imageL := image false
+  imageR := image true
+  parsesL := parses false
+  parsesR := parses true
+  codeL := code false
+  codeR := code true
+  domL := D
+  domR := D
+  entry := 0x210120
+  lo := 0x210130
+  hi := 0x210134
+  sig := (main true).sig
+  programL := program false
+  programR := program true
+  checkedL := prog false
+  checkedR := prog true
+  registeredL := by decide +kernel
+  registeredR := by decide +kernel
+  args := mainArgs
+  observes := Obs
+  bindingL := binding false
+  bindingR := binding true
+  same := same
+  entryAddress := entryAddress false
+  zeroOutsideL := zeroOutside
+  zeroOutsideR := zeroOutside
+  replace := replaceSafe
+
 /-- From their distinct checked Linux handoffs, the ELF candidate is safe, fault free and total
     and every final outcome is matched by the original. -/
 theorem l4 (T : Typed.TokEnv) {inL inR : Linux.Input} {l r : LinuxA64.Choice} {policy : Linux.Policy}
@@ -53,8 +82,7 @@ theorem l4 (T : Typed.TokEnv) {inL inR : Linux.Input} {l r : LinuxA64.Choice} {p
     Safe.FaultFreeS (A64.Step (code true) top) (A64.InD D) t ∧
     Core.Exec (A64.Step (code true) top) (A64.InD D)
       ((A64.Sig.spec (main true).sig T).Done mainArgs t) t :=
-  LinuxA64.composeInPlace legalL legalR coupled aux same (entryAddress false)
-    zeroOutside zeroOutside (binding false) (binding true) (replaceSafe T)
+  certificate.sound T coupled aux legalL legalR
 
 /-- With a contract-respecting syscall handler, the candidate ELF is memory-safe and
     every hardware execution terminates with the checked postcondition. -/
