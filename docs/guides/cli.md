@@ -8,9 +8,9 @@ and `nocompiler-rel` binaries take the same arguments as the unified commands.
 | Group | Commands | What it does |
 | --- | --- | --- |
 | `safe` | `check`, `prove` | memory safety of typed assembly (one file, or several linked together) |
-| `equiv` | `check`, `infer`, `prove` | equivalence of two functions |
-| `replace` | `prove` | a candidate replaces functions of a linked ELF ([replacement](../specification/replacement.md)) |
-| `typed` | `skeleton`, `annotate`, `verify-text` | turn a compiled function into checkable typed assembly tied to the object's bytes |
+| `equiv` | `check`, `infer`, `prove` | equivalence of two functions (`equiv check LEFT RIGHT`: the checker on two functions; `equiv check --left FILE:ENTRY:SIZE --right …`: the straight-line checker on linked RV64 ranges) |
+| `replace` | `prove`, `export` | a candidate replaces functions of a linked ELF ([replacement](../specification/replacement.md)); `export` writes the generated Lean modules without building them (no theorem) |
+| `typed` | `skeleton`, `annotate`, `verify-text`, `image-proof` | turn a compiled function into checkable typed assembly tied to the object's bytes; `image-proof` exports a linked address range as a Lean module ([details](../implementation/relational-checker.md#linked-code-ranges-typed-image-proof)) |
 | `proof` | `export`, `check`, `inspect` | Lean artifacts: export definitions and open obligations, check a hand proof, show a theorem's statement and axioms |
 | `compile` | | C, C++ or Rust source → checked RV64 code ([frontend](../typed/frontend.md)) |
 | `analyze` | `info`, `funcs`, `disasm`, `decompile`, `diff`, … | the binary analysis toolkit; nothing it computes is an input to a proof |
@@ -28,7 +28,7 @@ Shared option names: `--target`, `--image`, `--partial`/`--total`, `--kernel`, `
 `--proof`, `--timeout`, `--mem`, `--json`. Strategy flags (`--no-dag`, `--infer`, `--bv`, …) choose
 how a proof is searched for; they do not change the proposition proved.
 
-Old spellings stay as hidden aliases: `verify` (= `replace prove`), `safe skeleton|annotate|verify-text`
+Old spellings stay as hidden aliases: `verify` (= `replace prove`; `verify --no-build` = `replace export`), `safe image-proof` (= `typed image-proof`), `safe skeleton|annotate|verify-text`
 (= `typed …`), `safe link` (= `safe check` with several files), `equiv l4`, and `--thumb-l4`,
 `--a64-l4` (the ISA comes from the ELF; use `--certificate`).
 

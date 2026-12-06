@@ -179,13 +179,13 @@ diagnostics and report these timings.
 `A64Basic.lean`).
 
 
-## Linked code ranges (`safe image-proof`)
+## Linked code ranges (`typed image-proof`)
 
-Use `safe image-proof` to extract a half-open virtual address range from a
+Use `typed image-proof` (formerly `safe image-proof`) to extract a half-open virtual address range from a
 file-backed executable section of an RV64 or AArch64 ELF.
 
 ```sh
-nocompiler safe image-proof program.elf --start 0x1000 --end 0x1020 \
+nocompiler typed image-proof program.elf --start 0x1000 --end 0x1020 \
   --namespace ProgramRange -o ProgramRange.lean
 cd lean
 lake build NoCompiler
