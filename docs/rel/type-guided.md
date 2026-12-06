@@ -259,10 +259,59 @@ pairs that fail today (F3 `rv64-c2-sum-*`, `*-maxv`).
 
 ### 3.4 P1 function summaries
 
-Calls through `Core.CallProof` contracts (`CallContract.Holds`, `CallTarget.call`,
-`callOfHolds`, owned by D and A): a call step whose callee is typed contributes its signature's
-`out` facts to the assume table at the return pc. Relational summaries (`f(x) = F(x)`) are A's
-`R_in ⇒ R_out` contracts; not started here before those land.
+Calls are handled in three levels. A pair uses the first level that applies; nothing is keyed
+to a program.
+
+**Level 0: the callee runs as part of the caller (done, 1809ec47).** The linker side collects
+the functions a function reaches by direct calls and tail calls, transitively. These are AArch64
+`bl`/`b`, RV64 `jal` (any link register) and `auipc`+`jalr` (`call`/`tail`), each to a symbol the
+source defines. Their ranges are added to the domain (`DL`/`DR`) and to the Rust sampler's code
+(`emu::Code.extra`, `infer --left-extra/--right-extra`). The checkers already follow a `jal`/`bl`
+and the return through the link register: Lean `Lowered.okJump` and A64 take a constant target,
+and the saved link register comes back from the stack slot by load-through-store. The theorem is
+unchanged: it speaks of the runs inside the domain, which now include the callees' code.
+F3: `c1-calls-{inline,tail,outline,twice}` × {rv64, a64}: 0/8 before, 8/8 now (native and
+kernel, Rust and Lean inference on RV64). `inline-bad` is rejected (both ISAs).
+
+**Level 1: paired calls to the same callee (design).** Both sides call the same code `f` (same
+bytes, or a pair already proved equivalent) at points the alignment pairs. Level 0 would explore
+`f` again in every context, and `f`'s loops would need cuts in each one (ConvPerChannel: the inner
+loop is in `nc_pair_dot`). The call becomes a *call cut*:
+
+* At the call pair `(pcL, pcR)` the cut requires the callee's inputs to be equal on both sides.
+  These are the argument registers of `f`'s signature (typed side: `sig.inRegs`; untyped: `a0–a7`
+  / `x0–x7`), and the memory `f` may read (typed: the borrow/take regions of the signature;
+  untyped: all memory outside the two stacks).
+* After the call both sides continue at their return addresses. Caller-saved registers get fresh
+  variables shared by both sides (`r_L = r_R = v_k`). Callee-saved registers and `sp` keep their
+  values (typed: the call rule's frame facts; untyped: checked by running `f` once on its own,
+  level 0). The memory `f` may write is a fresh memory variable shared by both sides; the rest of
+  memory and the stack below the caller frame are unchanged.
+* Soundness: determinism. One step function on equal inputs gives equal outputs, so the same `f`
+  from two states equal on `f`'s inputs ends in states equal on `f`'s outputs. The lemma needed
+  is `run_congr`: runs of one code region from states that agree on a read set `R` (registers,
+  memory footprint) agree on the write set and on everything outside it. The read and write sets
+  come from the typed signature (`Core.CallProof` `CallContract.Holds`, D/A), or for an untyped
+  callee from the symbolic summary of level 0 (the registers and addresses its terms mention).
+* Stack position: `sp` differs between the sides (different frames). `f`'s results must not
+  depend on `sp`. For a typed callee this follows from the frame rule (its stack slots are its
+  own, and it never returns a stack address). For an untyped one it holds if `sp` occurs in no
+  output term and in no store address outside `f`'s own frame. This is checked on level 0's
+  symbolic run of `f`.
+* Inference: a call pair is proposed when both sides have one call to the same symbol on the
+  sampled runs, in the same order (the sample runs give the order), as an extra cut pair. Both
+  proposers get the same rule (Rust `infer.rs` `loop_candidates` gets call cuts next to loop
+  heads; Lean `loopCands` gets call sites as candidate cuts).
+
+**Level 2: different callees (`f_L ≠ f_R`), already proved equivalent.** These are the same as
+level 1, with the equivalence theorem of `(f_L, f_R)` in place of determinism. The equivalence
+must be relative to the inputs (precondition) that the call cut establishes. This is A's
+`R_in ⇒ R_out` contracts (replacement, §9 of replacement.md).
+
+Order: level 1 for typed callees first (read/write sets from the signature), with
+ConvPerChannel (`nc_pair_dot` in both versions) as the acceptance test; then untyped level 1;
+then level 2 when A's contracts land. Typed call facts (`out` of the callee signature at the
+return pc) also go into the assume table (unchanged plan).
 
 ### 3.5 Not planned now
 
