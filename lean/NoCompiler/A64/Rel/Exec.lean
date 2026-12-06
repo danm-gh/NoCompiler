@@ -1,8 +1,9 @@
 import NoCompiler.A64.Rel.VecExec
 
 /-
-Symbolic execution of one AArch64 instruction (docs/typed/relational.md, "AArch64"): the instruction-set
-part of the relational checker (NoCompiler/Rel/Gen/Check.lean). Terms are Rel/Term.lean's.
+AArch64 symbolic term constructors and the instruction formulas used by the shared-graph
+checker. The opaque ISA operations in Rel/Lowered.lean also reuse the vector and FP formulas.
+Terms are defined in Rel/Term.lean.
 
 A symbolic state's slots: 0 to 30 are x0 to x30, 31 is sp (the certificate's numbering, as the
 signatures'), 32 to 38 are conditions on the flags: N, Z, C, V and three derived ones, LT
@@ -166,24 +167,6 @@ def condT (σ : Side) : CondCode → Option Tm
   | .AL => some (.blit true)
   | .NV => some (.blit true)
 
-/-- The flags of a compare (`isSub`) or compare-negative. -/
-def cmpFlags (σ : Side) (w : Width) (isSub : Bool) (a b : Tm) : Side :=
-  if isSub then subFlags σ w a b else addFlags σ w a b
-
-/-- A flag after a conditional compare: the compare's when the condition `c` holds, else the
-    immediate's `b`; unknown if the compare's is. -/
-def pick (σt : Side) (c : Tm) (k : Nat) (b : Bool) : Tm :=
-  match flagT σt k with
-  | some t => asB (nfIte c t (.blit b))
-  | none => unk
-
-/-- The flags after `ccmp`/`ccmn` with condition `c`, compare flags `σt` and immediate `nzcv`. -/
-def ccFlags (σ σt : Side) (c : Tm) (nzcv : BitVec 4) : Side :=
-  let ps := PState.ofBits4 nzcv
-  setFl σ (pick σt c slotN ps.n) (pick σt c slotZ ps.z) (pick σt c slotC ps.c) (pick σt c slotV ps.v)
-    (pick σt c slotLT (ps.n != ps.v)) (pick σt c slotHI (ps.c && !ps.z))
-    (pick σt c slotGT (!ps.z && ps.n == ps.v))
-
 /-- A shifted register operand (`shiftVal`). At 32 bits only the low word counts, so the 32-bit
     shifts of RISC-V (whose low word is the 32-bit shift) stand for upstream's `shift32`. -/
 def shiftT (w : Width) (t : Tm) (op : ShiftType) (amt : Nat) : Tm :=
@@ -254,10 +237,9 @@ def moveT (σ : Side) (w : Width) (op : MoveWideOp) (rd : Arm64.Reg) (imm : BitV
   | .MOVK => nf (.rop .or (nf (.rop .and (rdW σ w rd) (.lit (~~~(0xffff#64 <<< hw))))) (.lit sh))
 
 /-- `UBFM`, `SBFM`, `BFM` (`evalBitfield`), the terms of its formula. -/
-def bitfieldT (σ : Side) (w : Width) (op : BitfieldOp) (rd rn : Arm64.Reg) (immr imms : Nat) :
+def bitfieldTerm (w : Arm64.RegWidth) (op : Arm64.BitfieldOp) (dst src : Tm) (immr imms : Nat) :
     Option Tm :=
   let N : Nat := match w with | .W32 => 32 | .W64 => 64
-  let src := rdW σ w rn
   let r := immr % N
   let s := imms % N
   if op == .UBFM && s + 1 == N then some (nfSh .srli src r)
@@ -272,7 +254,7 @@ def bitfieldT (σ : Side) (w : Width) (op : BitfieldOp) (rd rn : Arm64.Reg) (imm
     let extracted := nf (.rop .and (nfSh .srli src r) (.lit fieldMask))
     match op with
     | .UBFM => some extracted
-    | .BFM => some (nf (.rop .or (nf (.rop .and (rdW σ w rd) (.lit (~~~fieldMask)))) extracted))
+    | .BFM => some (nf (.rop .or (nf (.rop .and (dst) (.lit (~~~fieldMask)))) extracted))
     | .SBFM =>
       if w == .W64 && r == 0 && s == 7 then some (nf (.uop .sextb src))
       else if w == .W64 && r == 0 && s == 15 then some (nf (.uop .sexth src))
@@ -286,8 +268,12 @@ def bitfieldT (σ : Side) (w : Width) (op : BitfieldOp) (rd rn : Arm64.Reg) (imm
     match op with
     | .UBFM => some positioned
     | .BFM =>
-      some (nf (.rop .or (nf (.rop .and (rdW σ w rd) (.lit (~~~(lowMask <<< pos))))) positioned))
+      some (nf (.rop .or (nf (.rop .and (dst) (.lit (~~~(lowMask <<< pos))))) positioned))
     | .SBFM => none
+
+def bitfieldT (σ : Side) (w : Width) (op : BitfieldOp) (rd rn : Arm64.Reg) (immr imms : Nat) :
+    Option Tm :=
+  bitfieldTerm w op (rdW σ w rd) (rdW σ w rn) immr imms
 
 /-- A select; between 0 and 1 it is the condition as a word (`cset`), as RISC-V's `slt` is. -/
 def nfSel (c a b : Tm) : Tm :=
@@ -423,42 +409,6 @@ def jumpT (σ : Side) (t : Tm) : Res :=
   | .lit p => .next { σ with pc := some p }
   | _ => .stuck
 
-/-- Bit `b` of `t` is set. -/
-def bitT (t : Tm) (b : Nat) : Tm :=
-  match t, b with
-  | .b2w c, 0 => c
-  | t, b =>
-  if b < 64 then nfNot (nfBr .beq (nf (.rop .and t (.lit (1#64 <<< b)))) (.lit 0)) else .blit false
-
-/-! ## Vector loads and stores -/
-
-/-- The bytes of a d or q register's load or store (others: not covered). -/
-def simdBytes : SimdMemSize → Nat
-  | .D64 => 8 | .Q128 => 16 | _ => 0
-
-/-- `ea + k`, normalised. -/
-def addK (ea : Tm) (k : Nat) : Tm := nf (.rop .add ea (.lit (BitVec.ofNat 64 k)))
-
-/-- Lanes of size `e` of the `nb` bytes at `ea`, zero past them. -/
-def vLoad (ld : LdOp → Tm → Tm → Tm) (M ea : Tm) (nb e : Nat) : Nat → Tm := fun i =>
-  if i * (e / 8) < nb then ld (ldOfWidth (e / 8)) M (addK ea (i * (e / 8))) else .lit 0
-
-/-- Memory `M` with lanes `0 … k-1` of size `e` stored from `ea` on. -/
-def vStore (M ea : Tm) (e : Nat) (f : Nat → Tm) : Nat → Tm
-  | 0 => M
-  | k + 1 => .st (e / 8) (vStore M ea e f k) (addK ea (k * (e / 8))) (f k)
-
-/-- `ld1` of `k` registers from `vt` on, `nb` bytes each from `ea` on. -/
-def vLoadRegs (ld : LdOp → Tm → Tm → Tm) (M : Tm) (nb e : Nat) : Nat → BitVec 5 → Tm → Side → Side
-  | 0, _, _, σ => σ
-  | k + 1, vt, ea, σ => vLoadRegs ld M nb e k (vt + 1#5) (addK ea nb) (wrV σ vt.toNat e (vLoad ld M ea nb e))
-
-/-- `st1` of `k` registers of `σ` from `vt` on: the memory. -/
-def vStoreRegs (σ : Side) (nb e : Nat) : Nat → BitVec 5 → Tm → Tm → Tm
-  | 0, _, _, M => M
-  | k + 1, vt, ea, M =>
-    vStoreRegs σ nb e k (vt + 1#5) (addK ea nb) (vStore M ea e (rdL σ vt.toNat e) (nb * 8 / e))
-
 /-! ## Lane moves (`dup`, `ins`, `umov`, `smov`) -/
 
 /-- The lane size of `simdInsDup`'s `imm5`, as upstream computes it. -/
@@ -591,7 +541,8 @@ def fpStep (σ : Side) : Arm64.Instr → Option Side
     | none => none
   | _ => none
 
-/-- One instruction at `pc` on `σ`. `ld` simplifies a load (its value must be the load's). -/
+/-- An instruction formula used by the shared-graph checker or by an opaque operation.
+    `ld` simplifies a load while preserving its value. -/
 def step1 (ld : LdOp → Tm → Tm → Tm) (pc : Word) (i : Arm64.Instr) (σ : Side) : Res :=
   let nx := pc + 4
   let go := fun (σ' : Side) => Res.next { σ' with pc := some nx }
@@ -603,8 +554,6 @@ def step1 (ld : LdOp → Tm → Tm → Tm) (pc : Word) (i : Arm64.Instr) (σ : S
     go (addSubRes σ w op rd (rd64 σ rn) (.lit (if sh then (imm.zeroExtend 64) <<< 12 else imm.zeroExtend 64)))
   | .addSubShift w op rd rn rm st amt =>
     go (addSubRes σ w op rd (rd64 σ rn) (shiftT w (rd64 σ rm) st amt))
-  | .addSubExt w op rd rn rm ext amt =>
-    go (addSubRes σ w op rd (rd64 σ rn) (extendT (rd64 σ rm) ext amt))
   | .logicalImm w op rd rn mask => go (logicRes σ w op rd (rd64 σ rn) (.lit mask))
   | .logicalShift w op rd rn rm st amt =>
     go (logicRes σ w op rd (rd64 σ rn) (shiftT w (rd64 σ rm) st amt))
@@ -617,14 +566,6 @@ def step1 (ld : LdOp → Tm → Tm → Tm) (pc : Word) (i : Arm64.Instr) (σ : S
     match condT σ cond with
     | some c => go (wrW σ w rd (condSelT op c (rdW σ w rn) (rdW σ w rm)))
     | none => .stuck
-  | .condCompareReg w isSub rn rm nzcv cond =>
-    match condT σ cond with
-    | some c => go (ccFlags σ (cmpFlags σ w isSub (rd64 σ rn) (rd64 σ rm)) c nzcv)
-    | none => .stuck
-  | .condCompareImm w isSub rn imm nzcv cond =>
-    match condT σ cond with
-    | some c => go (ccFlags σ (cmpFlags σ w isSub (rd64 σ rn) (.lit (imm.zeroExtend 64))) c nzcv)
-    | none => .stuck
   | .addSubCarry w op rd rn rm =>
     match flagT σ slotC with
     | some c => go (carryRes σ w op rd (rd64 σ rn) (rd64 σ rm) c)
@@ -633,7 +574,6 @@ def step1 (ld : LdOp → Tm → Tm → Tm) (pc : Word) (i : Arm64.Instr) (σ : S
     match extrT σ w rn rm lsb with
     | some t => go (wrW σ w rd t)
     | none => .stuck
-  | .dataProc2 w op rd rn rm => go (wrW σ w rd (dp2T w op (rd64 σ rn) (rd64 σ rm)))
   | .dataProc3 w op rd rn rm ra => go (wrW σ w rd (dp3T σ op rn rm ra))
   | .ldr w sz signed rt addr =>
     let (ea, nb) := addrT σ addr
@@ -656,53 +596,9 @@ def step1 (ld : LdOp → Tm → Tm → Tm) (pc : Word) (i : Arm64.Instr) (σ : S
     let m1 := Tm.st sz.bytes σ.mem ea (rd64 σ rt1)
     go (wb { σ with mem := .st sz.bytes m1 ea2 (rd64 σ rt2) } nb)
   | .b off => .next { σ with pc := some (pc + off) }
-  | .bCond cond off =>
-    match condT σ cond with
-    | some c => .fork c { σ with pc := some (pc + off) } { σ with pc := some nx }
-    | none => .stuck
-  | .cbz w nz rt off =>
-    let z := nfBr .beq (rdW σ w rt) (.lit 0)
-    .fork (if nz then nfNot z else z) { σ with pc := some (pc + off) } { σ with pc := some nx }
-  | .tbz _ nz rt bit off =>
-    let b := bitT (rd64 σ rt) bit
-    .fork (if nz then b else nfNot b) { σ with pc := some (pc + off) } { σ with pc := some nx }
-  -- a call into the image: the link register gets the return address, the callee's code is
-  -- run as part of the function (its region must be in the domain; its `ret` jumps back to
-  -- the constant return address)
   | .bl off => .next { wr64 σ Arm64.Reg.lr (.lit nx) with pc := some (pc + off) }
-  | .blr rn =>
-    match rd64 σ rn with
-    | .lit t => .next { wr64 σ Arm64.Reg.lr (.lit nx) with pc := some t }
-    | _ => .stuck
   | .ret rn => jumpT σ (rd64 σ rn)
   | .br rn => jumpT σ (rd64 σ rn)
-  | .ldrSimd sz vt addr =>
-    if simdBytes sz = 0 then .stuck else
-    let (ea, nb) := addrT σ addr
-    go (wrV (wb σ nb) vt.toNat 64 (vLoad ld σ.mem ea (simdBytes sz) 64))
-  | .strSimd sz vt addr =>
-    if sz = .S32 then
-      let (ea, nb) := addrT σ addr
-      go (wb { σ with mem := .st 4 σ.mem ea (rdL σ vt.toNat 32 0) } nb)
-    else if simdBytes sz = 0 then .stuck else
-    let (ea, nb) := addrT σ addr
-    let e := esOf (σ.regs (vL vt.toNat))
-    go (wb { σ with mem := vStore σ.mem ea e (rdL σ vt.toNat e) (simdBytes sz * 8 / e) } nb)
-  | .ldpSimd sz vt1 vt2 addr =>
-    if simdBytes sz = 0 then .stuck else
-    let (ea, nb) := addrT σ addr
-    let k := simdBytes sz
-    go (wrV (wrV (wb σ nb) vt1.toNat 64 (vLoad ld σ.mem ea k 64)) vt2.toNat 64
-      (vLoad ld σ.mem (addK ea k) k 64))
-  | .stpSimd sz vt1 vt2 addr =>
-    if simdBytes sz = 0 then .stuck else
-    let (ea, nb) := addrT σ addr
-    let k := simdBytes sz
-    let e1 := esOf (σ.regs (vL vt1.toNat))
-    let e2 := esOf (σ.regs (vL vt2.toNat))
-    let M2 := vStore (vStore σ.mem ea e1 (rdL σ vt1.toNat e1) (k * 8 / e1)) (addK ea k) e2
-      (rdL σ vt2.toNat e2) (k * 8 / e2)
-    go (wb { σ with mem := M2 } nb)
   | .fpDataProc1 ftype opc rn rd =>
     match fpStep σ (.fpDataProc1 ftype opc rn rd) with | some σ' => go σ' | none => .stuck
   | .fpDataProc2 ftype rm opc rn rd =>
@@ -732,27 +628,6 @@ def step1 (ld : LdOp → Tm → Tm → Tm) (pc : Word) (i : Arm64.Instr) (σ : S
         go (wrV σ rd.toNat 64 fun i => if i = 0 then rdL σ rd.toNat 64 0 else if i = 1 then src else .lit 0)
       else .stuck
     else match fpStep σ (.fmovGprVec sf ftype rmode opc rn rd) with | some σ' => go σ' | none => .stuck
-  | .simdLd1r q size rn postIdx rm vt =>
-    let sz := MemWidth.ofBits size
-    let e := sz.bytes * 8
-    let ea := rd64 σ rn
-    let elem := mskT e (ld (ldOp sz false) σ.mem ea)
-    let σ' := wrV σ vt.toNat e (lowQ q e fun _ => elem)
-    if postIdx then
-      let inc := if rm = 31#5 then .lit (BitVec.ofNat 64 sz.bytes) else rd64 σ (Arm64.Reg.fromZRBits rm)
-      go (wr64 σ' rn (nf (.rop .add ea inc)))
-    else go σ'
-  | .simdLdSt1Multi isLoad q size nregs rn postIdx rm vt =>
-    let nb := if q then 16 else 8
-    let e := 8 <<< size.toNat
-    let ea := rd64 σ rn
-    let fin := fun (σ' : Side) =>
-      if postIdx then
-        go (wr64 σ' rn (nf (.rop .add ea
-          (if rm = 31#5 then .lit (BitVec.ofNat 64 (nregs * nb)) else rd64 σ (Arm64.Reg.fromZRBits rm)))))
-      else go σ'
-    if isLoad then fin (vLoadRegs ld σ.mem nb e nregs vt ea σ)
-    else fin { σ with mem := vStoreRegs σ nb e nregs vt ea σ.mem }
   | .simdThreeDiff q u size rm opc rn rd =>
     match vThreeDiff σ q u size rm opc rn rd with | some σ' => go σ' | none => .stuck
   | .simdAcrossLanes q u size opc rn rd =>
@@ -764,17 +639,5 @@ def step1 (ld : LdOp → Tm → Tm → Tm) (pc : Word) (i : Arm64.Instr) (σ : S
   | .simdThreeSame q u size rm opc rn rd =>
     match vThreeSame σ q u size rm opc rn rd with | some σ' => go σ' | none => .stuck
   | _ => .stuck
-
-/-- The symbolic step of the image. -/
-def sym (c : Code) (ld : LdOp → Tm → Tm → Tm) (pc : Word) (σ : Side) : Res :=
-  match instrAt c pc with
-  | some i => step1 ld pc i σ
-  | none =>
-    match extAt c pc with
-    | some (.dot d) => .next { vDot σ d with pc := some (pc + 4) }
-    | none => .dead
-
-/-- AArch64 for the generic checker: x30 holds the return address, sp is register 31. -/
-def isa : Rel.Gen.Isa := { inDom := fun D p => decide (D.mem p), sym, ra := 30, sp := 31 }
 
 end NoCompiler.A64.Rel

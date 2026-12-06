@@ -1,12 +1,12 @@
 import NoCompiler.A64.Rel.DagSound
 
 /-!
-# The AArch64 shared-graph step against the general checker's step
+# The AArch64 shared-graph step against the instruction formulas
 
 `Agree V ρ σ σt`: the side here (linear forms over the table, values `V`) and the general
 checker's side `σt` (tree terms, environment `ρ`) have the same register values, carry flag and
-memory. `dStep_agree`: from agreeing sides, an instruction gives agreeing sides; the general
-checker's step is the one `sym_sound` proves sound.
+memory. `dStep_agree` preserves agreement between the graph step and the instruction formula.
+DagRun.lean connects the formula to the machine step.
 -/
 namespace NoCompiler.A64.Rel.Dag
 open NoCompiler NoCompiler.Rel Arm64
@@ -521,7 +521,7 @@ theorem dStep_bitfield {ds ds' : DS} {pc : Word} {σ σ' : ASide} {w op rd rn im
     generalize hs : dSh ds .srli (σ.get rn) (immr % 64) = q at h hp hv
     obtain ⟨d, x⟩ := q; simp only [Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
     refine ⟨hp, fun hF => fin (fun σt => nfSh .srli (rd64 σt rn) (immr % 64)) x
-      (fun σt => by simp only [bitfieldT, rdW, c1, if_true]) (fun σt ha => by
+      (fun σt => by simp only [bitfieldT, bitfieldTerm, rdW, c1, if_true]) (fun σt ha => by
         rw [hv hF, W_nfSh, ha.get rn])⟩
   rename_i c1
   split at h
@@ -531,7 +531,7 @@ theorem dStep_bitfield {ds ds' : DS} {pc : Word} {σ σ' : ASide} {w op rd rn im
     generalize hs : dSh ds .srai (σ.get rn) (immr % 64) = q at h hp hv
     obtain ⟨d, x⟩ := q; simp only [Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
     refine ⟨hp, fun hF => fin (fun σt => nfSh .srai (rd64 σt rn) (immr % 64)) x
-      (fun σt => by simp only [bitfieldT, rdW, c1, c2, if_true, if_false, Bool.false_eq_true])
+      (fun σt => by simp only [bitfieldT, bitfieldTerm, rdW, c1, c2, if_true, if_false, Bool.false_eq_true])
       (fun σt ha => by rw [hv hF, W_nfSh, ha.get rn])⟩
   rename_i c2
   split at h
@@ -541,7 +541,7 @@ theorem dStep_bitfield {ds ds' : DS} {pc : Word} {σ σ' : ASide} {w op rd rn im
     generalize hs : dSh ds .slli (σ.get rn) (64 - immr % 64) = q at h hp hv
     obtain ⟨d, x⟩ := q; simp only [Prod.mk.injEq] at h; obtain ⟨rfl, rfl⟩ := h
     refine ⟨hp, fun hF => fin (fun σt => nfSh .slli (rd64 σt rn) (64 - immr % 64)) x
-      (fun σt => by simp only [bitfieldT, rdW, c1, c2, c3, if_true, if_false, Bool.false_eq_true])
+      (fun σt => by simp only [bitfieldT, bitfieldTerm, rdW, c1, c2, c3, if_true, if_false, Bool.false_eq_true])
       (fun σt ha => by rw [hv hF, W_nfSh, ha.get rn])⟩
   rename_i c3
   split at h
@@ -562,7 +562,7 @@ theorem dStep_bitfield {ds ds' : DS} {pc : Word} {σ σ' : ASide} {w op rd rn im
     refine ⟨hp1.trans hp2, fun hF => fin (fun σt => nf (.rop .and (nfSh .srli (rd64 σt rn) (immr % 64))
       (.lit (BitVec.ofNat 64 (Nat.shiftLeft 1 (imms % 64 - immr % 64 + 1) - 1))))) x2
       (fun σt => by
-        simp only [bitfieldT, rdW, c1, c2, c3, if_false, Bool.false_eq_true]
+        simp only [bitfieldT, bitfieldTerm, rdW, c1, c2, c3, if_false, Bool.false_eq_true]
         rw [if_pos c4b])
       (fun σt ha => by
         rw [hv2 hF, hv1 (Within.of_le hp2 hF), eval_const, nf_W, Tm.W_rop, W_nfSh, Tm.W_lit, ha.get rn])⟩
@@ -584,7 +584,7 @@ theorem dStep_bitfield {ds ds' : DS} {pc : Word} {σ σ' : ASide} {w op rd rn im
     refine ⟨hp1.trans hp2, fun hF => fin (fun σt => nfSh .slli (nf (.rop .and (rd64 σt rn)
       (.lit (BitVec.ofNat 64 (Nat.shiftLeft 1 (imms % 64 + 1) - 1))))) (64 - immr % 64)) x2
       (fun σt => by
-        simp only [bitfieldT, rdW, c1, c2, c3, if_false, Bool.false_eq_true]
+        simp only [bitfieldT, bitfieldTerm, rdW, c1, c2, c3, if_false, Bool.false_eq_true]
         rw [if_neg c4'])
       (fun σt ha => by
         rw [hv2 hF, hv1 (Within.of_le hp2 hF), eval_const, W_nfSh, nf_W, Tm.W_rop, Tm.W_lit, ha.get rn])⟩

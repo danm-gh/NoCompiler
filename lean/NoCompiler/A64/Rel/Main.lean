@@ -1,6 +1,5 @@
-import NoCompiler.A64.Rel.SoundVecMem
-import NoCompiler.A64.Rel.SoundVecDot
-import NoCompiler.A64.Rel.SoundFp
+import NoCompiler.A64.Rel.Lowered
+import NoCompiler.Generic.Rel.Entries
 import NoCompiler.A64.Rel.Spec
 import NoCompiler.A64.Sem
 import NoCompiler.A64.Ext.Lemmas
@@ -16,88 +15,42 @@ import NoCompiler.Rel.Main
 namespace NoCompiler.A64.Rel
 open NoCompiler.Rel Arm64
 
-/-! ## The symbolic step -/
+/-- Fetch the AArch64 instruction and run its shared symbolic lowering. -/
+def sym (c : Code) (ld : LdOp → Tm → Tm → Tm) (pc : Word) (σ : Side) : Res :=
+  match instrAt c pc with
+  | some i => symViaLowering ld (.inl i) σ
+  | none =>
+    match extAt c pc with
+    | some i => symViaLowering ld (.inr i) σ
+    | none => .dead
 
-section
-variable {ld : LdOp → Tm → Tm → Tm} {ρ : Env} {σ : Side} {s : Arm64.State} {p : Word}
+def isa : Rel.Gen.Isa := { inDom := fun D p => decide (D.mem p), sym, ra := 30, sp := 31 }
 
-theorem cov_all (C : Ctx ld ρ σ s p) (i : Arm64.Instr) (hs : (exec i s).status = .Running) :
-    Cov ρ (exec i s) (step1 ld p i σ) := by
-  cases i
-  case adr => exact cov_adr C _ _ _
-  case addSubImm => exact cov_addSubImm C _ _ _ _ _ _
-  case logicalImm => exact cov_logicalImm C _ _ _ _ _
-  case moveWide => exact cov_moveWide C _ _ _ _ _
-  case bitfield => exact cov_bitfield C _ _ _ _ _ _
-  case b => exact cov_b C _
-  case bCond => exact cov_bCond C _ _
-  case cbz => exact cov_cbz C _ _ _ _
-  case tbz => exact cov_tbz C _ _ _ _ _
-  case br => exact cov_br C _
-  case ret => exact cov_ret C _
-  case bl => exact cov_bl C _
-  case blr => exact cov_blr C _
-  case nop => exact cov_nop C
-  case logicalShift => exact cov_logicalShift C _ _ _ _ _ _ _
-  case addSubShift => exact cov_addSubShift C _ _ _ _ _ _ _
-  case addSubExt => exact cov_addSubExt C _ _ _ _ _ _ _
-  case addSubCarry => exact cov_addSubCarry C _ _ _ _ _
-  case extr => exact cov_extr C _ _ _ _ _
-  case condCompareReg => exact cov_condCompareReg C _ _ _ _ _ _
-  case condCompareImm => exact cov_condCompareImm C _ _ _ _ _ _
-  case condSelect => exact cov_condSelect C _ _ _ _ _ _
-  case dataProc2 => exact cov_dataProc2 C _ _ _ _ _
-  case dataProc3 => exact cov_dataProc3 C _ _ _ _ _ _
-  case ldr => exact cov_ldr C _ _ _ _ _ hs
-  case str => exact cov_str C _ _ _ hs
-  case ldp => exact cov_ldp C _ _ _ _ _ hs
-  case stp => exact cov_stp C _ _ _ _ hs
-  case simdThreeSame => exact cov_simdThreeSame C _ _ _ _ _ _ _
-  case simdThreeDiff => exact cov_simdThreeDiff C _ _ _ _ _ _ _
-  case simdAcrossLanes => exact cov_simdAcrossLanes C _ _ _ _ _ _
-  case ldpSimd => exact cov_ldpSimd C _ _ _ _ hs
-  case stpSimd => exact cov_stpSimd C _ _ _ _ hs
-  case fmovGprVec => exact cov_fmovGprVec C _ _ _ _ _ _
-  case fpDataProc1 => exact cov_fpMatch C _ (fun _ h => cov_fp1 C _ _ _ _ h)
-  case fpDataProc2 => exact cov_fpMatch C _ (fun _ h => cov_fp2 C _ _ _ _ _ h)
-  case fpDataProc3 => exact cov_fpMatch C _ (fun _ h => cov_fp3 C _ _ _ _ _ _ _ h)
-  case fpImm => exact cov_fpMatch C _ (fun _ h => cov_fpImm C _ _ _ h)
-  case fpCompare => exact cov_fpMatch C _ (fun _ h => cov_fpCompare C _ _ _ _ _ h)
-  case fpCondSelect => exact cov_fpMatch C _ (fun _ h => cov_fpCondSelect C _ _ _ _ _ h)
-  case simdInsDup => exact cov_simdInsDup C _ _ _ _ _ _ hs
-  case simdImmShift => exact cov_simdImmShift C _ _ _ _ _ _ _
-  case ldrSimd => exact cov_ldrSimd C _ _ _ hs
-  case strSimd => exact cov_strSimd C _ _ _ hs
-  case simdLd1r => exact cov_simdLd1r C _ _ _ _ _ _ hs
-  case simdLdSt1Multi => exact cov_simdLdSt1Multi C _ _ _ _ _ _ _ _ hs
-  all_goals exact trivial
-
-end
-
-/-- AArch64's symbolic step is sound for the generic checker. -/
+/-- Ordinary AArch64 execution is represented by the exact shared lowering. -/
 theorem sym_sound : Rel.Gen.Sym mach isa where
   ra_lt := by decide
   sp_lt := by decide
   inDom_iff := fun _ _ => decide_eq_true_iff
   cutOk_sound := fun _ _ _ _ _ _ _ _ => ⟨trivial, trivial⟩
   sound := by
-    intro c ld ρ σ s s' p hld hr hp _ hu hst
-    cases hst with
+    intro c ld ρ σ s s' p hld hr hp _ hu step
+    have hpc : s.pc = p := Rep.pcEq hr hp
+    cases step with
     | @exec i hrun hi _ hrun' =>
-      have hpc : s.pc = p := Rep.pcEq hr hp
       show Cov ρ (exec i s) (sym c ld p σ)
       unfold sym
       rw [← hpc, hi]
-      exact cov_all ⟨hld, hr, rfl, hu⟩ i hrun'
+      exact symViaLowering_sound hld hu hr (by
+        change Lower.execute i s = some (exec i s)
+        simp [Lower.execute, hrun, hrun'])
     | @ext i hrun hi _ _ =>
-      have hpc : s.pc = p := Rep.pcEq hr hp
       show Cov ρ (Ext.exec i s) (sym c ld p σ)
       unfold sym
       rw [← hpc, instrAt_none_of_extAt hi, hi]
-      cases i with
-      | dot d => exact cov_dot ⟨hld, hr, rfl, hu⟩ d
-    | @svc _ hrun hi _ _ =>
-      have hpc : s.pc = p := Rep.pcEq hr hp
+      exact symViaLowering_sound hld hu hr (by
+        change Lower.executeExt i s = some (Ext.exec i s)
+        simp [Lower.executeExt, hrun])
+    | @svc _ _ hi _ _ =>
       show Cov ρ _ (sym c ld p σ)
       unfold sym
       rw [← hpc, hi]
@@ -169,6 +122,25 @@ theorem checkV_sound {cL cR : Code} {DL DR : Dom} {eL eR : Word} {X : Cert}
     (h : checkV cL DL eL cR DR eR X = true) (ht : TableOk X.table) :
     PartialEquiv cL DL eL cR DR eR (Pre X) (obsOf X) :=
   checkWith_sound (decArithWith_sound (refutesV_sound ht)) h
+
+/-- Check independent entries that agree on the specified registers. -/
+def checkRelatedV (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word)
+    (X : Cert) (shared : List Nat) : Bool :=
+  Generic.Rel.checkRelated isa (decArithWith (refutesV X.table)) preservedRegs
+    cL DL eL cR DR eR X shared
+
+theorem checkRelatedV_sound {cL cR : Code} {DL DR : Dom} {eL eR : Word} {X : Cert}
+    {shared : List Nat} {s t l r : Arm64.State}
+    (checked : checkRelatedV cL DL eL cR DR eR X shared = true) (table : TableOk X.table)
+    (pc : s.pc = eL) (live : s.status = .Running)
+    (entry : Generic.Rel.RelatedEntry (M := mach) X shared eR s t)
+    (retL : ¬ DL.mem (regN s 30)) (retR : ¬ DR.mem (regN s 30))
+    (retAligned : aligned (regN s 30) 4)
+    (pre : ∀ fact ∈ X.pre, fact.B (Generic.Rel.relatedEnv (M := mach) X s t) = true)
+    (runL : Run cL DL s l) (runR : Run cR DR t r) :
+    Rel.Gen.FinalFrom (M := mach) preservedRegs isa X.outs X.zone s l r (A64.mem t) :=
+  Generic.Rel.checkRelated_sound sym_sound (decArithWith_sound (refutesV_sound table)) checked
+    pc live trivial entry retL retR retAligned pre runL runR
 
 /-! ## With the unary guarantees -/
 

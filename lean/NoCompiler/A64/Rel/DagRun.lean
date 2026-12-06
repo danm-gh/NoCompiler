@@ -5,8 +5,8 @@ import NoCompiler.Rel.RegionPair
 # Runs and the theorem of the AArch64 shared-graph checker (`dagA_sound`)
 
 A run of the machine from a state the general checker's side represents, agreeing with the side
-here, follows the instructions `dRun` follows: each step is the general checker's symbolic
-step (`sym_sound`), or a jump, or the return. At the return the registers and memory are the
+here, follows the instructions `dRun` follows: each step follows its symbolic
+formula (`cov_dagFormula`), or a jump, or the return. At the return the registers and memory are the
 side's values (`dRun_spec`). Both sides' final memories agree outside the stack zone wherever a
 store went (`memAgree_sound`).
 -/
@@ -19,6 +19,46 @@ open NoCompiler.Rel.Dag (Lin insT sumT carryW wrOf memOf eval_const eval_atom ev
 def FinalOk (V : Nat → Word) (s0 : Arm64.State) (σ : ASide) (sf : Arm64.State) : Prop :=
   sf.pc = regN s0 30 ∧ sf.status = .Running ∧ (∀ r < 32, regN sf r = (σ.regs r).eval V) ∧
     A64.mem sf = memOf V σ.stores (mOf s0)
+
+/-- The native symbolic formulas used by the graph checker. -/
+private def dagFormula : Arm64.Instr → Bool
+  | .adr .. | .addSubImm .. | .logicalImm .. | .moveWide .. | .bitfield ..
+  | .b .. | .br .. | .ret .. | .bl .. | .nop
+  | .logicalShift .. | .addSubShift .. | .addSubCarry .. | .extr .. | .condSelect ..
+  | .dataProc3 .. | .ldr .. | .str .. | .ldp .. | .stp .. => true
+  | _ => false
+
+private theorem dagFormula_of_dStep {ds ds' : DS} {R : List DRegion} {pc : Word}
+    {σ σ' : ASide} {i : Arm64.Instr} (h : dStep ds R pc σ i = some (ds', σ')) :
+    dagFormula i = true := by
+  cases i <;> first | rfl | simp only [dStep, reduceCtorEq] at h
+
+private theorem cov_dagFormula {ld : LdOp → Tm → Tm → Tm} {ρ : Env} {σ : Side}
+    {s : Arm64.State} {p : Word} (C : Ctx ld ρ σ s p) (i : Arm64.Instr) (hs : (exec i s).status = .Running)
+    (used : dagFormula i = true) :
+    Cov ρ (exec i s) (step1 ld p i σ) := by
+  cases i
+  case adr => exact cov_adr C _ _ _
+  case addSubImm => exact cov_addSubImm C _ _ _ _ _ _
+  case logicalImm => exact cov_logicalImm C _ _ _ _ _
+  case moveWide => exact cov_moveWide C _ _ _ _ _
+  case bitfield => exact cov_bitfield C _ _ _ _ _ _
+  case b => exact cov_b C _
+  case br => exact cov_br C _
+  case ret => exact cov_ret C _
+  case bl => exact cov_bl C _
+  case nop => exact cov_nop C
+  case logicalShift => exact cov_logicalShift C _ _ _ _ _ _ _
+  case addSubShift => exact cov_addSubShift C _ _ _ _ _ _ _
+  case addSubCarry => exact cov_addSubCarry C _ _ _ _ _
+  case extr => exact cov_extr C _ _ _ _ _
+  case condSelect => exact cov_condSelect C _ _ _ _ _ _
+  case dataProc3 => exact cov_dataProc3 C _ _ _ _ _ _
+  case ldr => exact cov_ldr C _ _ _ _ _ hs
+  case str => exact cov_str C _ _ _ hs
+  case ldp => exact cov_ldp C _ _ _ _ _ hs
+  case stp => exact cov_stp C _ _ _ _ hs
+  all_goals exact False.elim (Bool.noConfusion used)
 
 section
 variable (s0 : Arm64.State) {F : Array Atom} {B : Array Nat} (hw : wfTab F B = true)
@@ -103,22 +143,20 @@ theorem dRun_spec (c : Code) (D : Dom) :
             rename_i σ' pc' hj
             obtain ⟨hp', hrest⟩ := ih ds σ' pc' dsF σF h
             refine ⟨hp', fun hF hent hal hout n s sf σt hr ha hpc hrun => ?_⟩
-            obtain ⟨m, hst, hx, hrun'⟩ := hstep (by rintro rfl; simp [dJump] at hj) n s sf σt hr hpc hrun
+            obtain ⟨m, _, hx, hrun'⟩ := hstep (by rintro rfl; simp [dJump] at hj) n s sf σt hr hpc hrun
             have hspc : s.pc = pc := hr.pcEq hpc
             cases i with
             | b off =>
               simp only [dJump, Option.some.injEq, Prod.mk.injEq] at hj
               obtain ⟨rfl, rfl⟩ := hj
-              have hcov := sym_sound.sound c tld ρ0 σt s _ pc (fun _ _ _ => rfl) hr hpc
-                (hra.symm ▸ hal) rfl hst
-              simp only [isa, sym, hi, step1, Rel.Gen.Covers] at hcov
+              have hcov := cov_dagFormula (ld := tld) ⟨fun _ _ _ => rfl, hr, hspc, rfl⟩ _ hx rfl
+              simp only [step1, Cov, Rel.Gen.Covers] at hcov
               exact hrest hF hent hal hout m _ sf _ hcov (ha.pc _) rfl hrun'
             | bl off =>
               simp only [dJump, Option.some.injEq, Prod.mk.injEq] at hj
               obtain ⟨rfl, rfl⟩ := hj
-              have hcov := sym_sound.sound c tld ρ0 σt s _ pc (fun _ _ _ => rfl) hr hpc
-                (hra.symm ▸ hal) rfl hst
-              simp only [isa, sym, hi, step1, Rel.Gen.Covers] at hcov
+              have hcov := cov_dagFormula (ld := tld) ⟨fun _ _ _ => rfl, hr, hspc, rfl⟩ _ hx rfl
+              simp only [step1, Cov, Rel.Gen.Covers] at hcov
               exact hrest hF hent hal hout m _ sf _ hcov ((ha.set (by simp) _).pc _) rfl hrun'
             | ret rn =>
               simp only [dJump] at hj
@@ -151,11 +189,11 @@ theorem dRun_spec (c : Code) (D : Dom) :
               obtain ⟨hp, hag⟩ := dStep_agree s0 hw hR hs
               obtain ⟨hp', hrest⟩ := ih ds' σ' (pc + 4) dsF σF h
               refine ⟨hp.trans hp', fun hF hent hal hout n s sf σt hr ha hpc hrun => ?_⟩
-              obtain ⟨m, hst, _, hrun'⟩ := hstep (by rintro rfl; simp [dStep] at hs) n s sf σt hr hpc hrun
+              obtain ⟨m, _, hx, hrun'⟩ := hstep (by rintro rfl; simp [dStep] at hs) n s sf σt hr hpc hrun
               obtain ⟨σt', hs1, hpc1, ha1⟩ := hag (Within.of_le hp' hF) σt ha
-              have hcov := sym_sound.sound c tld ρ0 σt s _ pc (fun _ _ _ => rfl) hr hpc
-                (hra.symm ▸ hal) rfl hst
-              simp only [isa, sym, hi, hs1, Rel.Gen.Covers] at hcov
+              have hcov := cov_dagFormula (ld := tld) ⟨fun _ _ _ => rfl, hr, hr.pcEq hpc, rfl⟩ i hx
+                (dagFormula_of_dStep hs)
+              simp only [hs1, Cov, Rel.Gen.Covers] at hcov
               exact hrest hF hent hal hout m _ sf σt' hcov ha1 hpc1 hrun'
             · cases h
     · cases h
