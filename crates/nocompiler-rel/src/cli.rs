@@ -726,6 +726,8 @@ impl InferArgs {
 }
 
 impl ProveArgs {
+    // `Opts` fields are reachable here since the split (P10); the assignments stay as they were.
+    #[allow(clippy::field_reassign_with_default)]
     fn run(self) -> ExitCode {
         let mut o = prove::Opts::default();
         o.left = self.left;
