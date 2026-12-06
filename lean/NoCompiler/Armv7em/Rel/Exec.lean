@@ -539,6 +539,13 @@ def flowStep (ld : LdOp → Tm → Tm → Tm) (σ : Side) : Lower.Op → Option 
       let a ← flowWord σ ea
       let value ← Generic.Rel.loadTerm ld (loadAccess32 acc) σ.mem (Generic.Rel.low 32 a)
       pure (wr32Raw σ d (if (loadAccess32 acc).signed then zx32T value else value))
+  | .store acc ea e =>
+    if smallAligned acc then do
+      let a ← flowWord σ ea
+      let value ← flowWord σ e
+      pure { σ with mem :=
+        Generic.Rel.storeTerm acc σ.mem (Generic.Rel.low 32 a) (Generic.Rel.low 32 value) }
+    else none
   | .guard c =>
     match Generic.Rel.condition (fun _ => none) (σ.pc.map Tm.lit) (fun _ => none) c with
     | some (.blit true) => some σ
@@ -576,6 +583,12 @@ def plainDst : Instr → Option Reg4
 def plainData (i : Instr) : Bool :=
   (plainDst i).any fun d => d != Reg4.pc && d != Reg4.sp
 
+/-- Immediate address forms whose writeback needs no symbolic SP alignment check. -/
+def plainAddress (base : Reg4) : AddrMode → Bool
+  | .off _ => true
+  | .pre _ | .post _ => base != Reg4.sp
+  | .reg .. => false
+
 /-- Execute an instruction outside an IT block. -/
 def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Word)
     (it : BitVec 8) (i : Instr) (σ : Side) : Res :=
@@ -593,6 +606,14 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
     if rd = Reg4.pc ∨ rd = Reg4.sp ∨ ¬ aligned32 ea mw.bytes then
       stepExec ld p false nextPc it (.ldrLit mw signed rd imm width) σ
     else takenViaLowering prof ld (.ldrLit mw signed rd imm width) false 3 σ
+  | .ldr mw signed rt rn mode width =>
+    if (rt != Reg4.pc && rt != Reg4.sp) && plainAddress rn mode then
+      takenViaLowering prof ld (.ldr mw signed rt rn mode width) false 4 σ
+    else stepExec ld p false nextPc it (.ldr mw signed rt rn mode width) σ
+  | .str mw rt rn mode width =>
+    if rt != Reg4.pc && plainAddress rn mode then
+      takenViaLowering prof ld (.str mw rt rn mode width) false 5 σ
+    else stepExec ld p false nextPc it (.str mw rt rn mode width) σ
   | i =>
     if plainData i then takenViaLowering prof ld i false 4 σ
     else stepExec ld p false nextPc it i σ

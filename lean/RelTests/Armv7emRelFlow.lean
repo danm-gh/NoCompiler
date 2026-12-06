@@ -101,6 +101,26 @@ example : dataResult (.mul Reg4.r0 Reg4.r1 Reg4.r2 false false 4) = some 21 := b
 example : dataResult (.mla Reg4.r0 Reg4.r1 Reg4.r2 Reg4.r2) = some 24 := by decide +kernel
 example : dataResult (.mls Reg4.r0 Reg4.r1 Reg4.r2 Reg4.r2) = some 0xffffffee := by decide +kernel
 
+
+private def memoryOperands : NoCompiler.Rel.Side :=
+  { symbolic 0x1000 with
+    regs := fun r => .lit (if r = 1 then 0xfffffffc else if r = 2 then 0x12345678 else 0) }
+
+private def storedByte (addr : Word) : Option NoCompiler.Byte :=
+  match outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1002 0
+      (.str .w Reg4.r2 Reg4.r1 (.off 4) 2) memoryOperands with
+  | .next σ => some (σ.mem.M NoCompiler.Rel.Env.zero addr)
+  | _ => none
+
+example : storedByte 0 = some 0x78 := by decide +kernel
+example : storedByte 3 = some 0x12 := by decide +kernel
+example : storedByte 0xfffffffc = some 0 := by decide +kernel
+
+example : (match outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1004 0
+    (.ldr .h true Reg4.r1 Reg4.r1 (.pre 2) 4) memoryOperands with
+    | .next σ => some ((σ.regs 1).W lastHalfword)
+    | _ => none) = some 0xffff8034 := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 
