@@ -269,6 +269,13 @@ what = "the RV64 context certificate (Rel/ReplaceCtxRV64) fails for a changed sh
 lean = "RelTests.ReplaceCtxRV64Negative"
 
 [[case]]
+id = "lean-replace-callee"
+label = "semantic-negative"
+plan = "§4 composition: a changed instruction in unchanged code"
+what = "an unchanged typed callee (Rel/ReplaceCtxTypedRV64 sameFits) fails when the candidate changes one of its instructions; mainOk fails when the callee is not declared"
+lean = "RelTests.ReplaceCalleeCtx"
+
+[[case]]
 id = "lean-replace-main-typed"
 label = "semantic-negative"
 plan = "§4 composition: an unjustified return; a call outside the replaced regions"
