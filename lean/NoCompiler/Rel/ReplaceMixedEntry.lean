@@ -15,10 +15,10 @@ induction over the run:
 - **entering `D`** from outside, by H-cfi (`CfiHyp`) at `e`:
   - no static step enters `D` (`cfiOk` scan with an `e'` outside `D`; for person no instruction
     outside the region has a static successor in it — requant is called by `auipc`+`jalr`);
-  - a dynamic step (`jalr`, `ecall`) into `e` comes from a listed call site (residual **H-call**,
-    `CallHyp`), each checked to be a 4-byte `jalr ra, …` whose return address is 4-aligned and
+  - a dynamic step (`jalr`, `ecall`) into `e` comes from a listed call site (**H-call**, input contract,
+    `CallHyp`; supported by the address-taken scan `ReplaceMixedAddr`), each checked to be a 4-byte `jalr ra, …` whose return address is 4-aligned and
     outside `D` (`callOk`), so `ra` is that return address and `sp` is unchanged;
-  - `sp` is 16-aligned at the call sites (residual **H-callsp**, `CallSpHyp`: a scan cannot give it,
+  - `sp` is 16-aligned at the call sites (**H-callsp**, input contract, `CallSpHyp`: a scan cannot give it,
     since the program also writes `sp` by `alloca`, frame-pointer restores and loads).
 - the precondition: a signature without facts, capabilities or stack whose inputs are distinct
   plain variables (`freePre`) holds in every state (`pre_of_free`).
@@ -260,9 +260,11 @@ def EntInv (D : Dom) (e : Word) (l : RV64Mixed.State) : Prop :=
     aligned (l.integer.reg Reg.sp) 16 ∧ aligned (l.integer.reg Reg.ra) 4 ∧
     ¬ D.mem (l.integer.reg Reg.ra)
 
-/-- **H-call** (residual): a step of a reached running state outside `D` with a dynamic
+/-- **H-call** (input contract): a step of a reached running state outside `D` with a dynamic
     instruction (`jalr`, or `ecall`, answered by the environment) that lands at the entry `e`
-    comes from one of the call sites `S`. -/
+    comes from one of the call sites `S`. **The original program enters the replaced function
+    dynamically only from its listed call sites.** Supported by the address-taken scan
+    (`Rel/ReplaceMixedAddr`). -/
 def CallHyp (D : Dom) (e : Word) (S : List Word) : Prop :=
   ∀ l l', ReachedM E imgL P s0 l → inP P l → ¬ D.mem l.integer.pc → stepM E imgL l l' →
     live l' → l'.integer.pc = e →
@@ -270,7 +272,9 @@ def CallHyp (D : Dom) (e : Word) (S : List Word) : Prop :=
       staticSuccs l.integer.pc raw.1 op = none) →
     l.integer.pc ∈ S
 
-/-- **H-callsp** (residual): at a reached running state at a call site, `sp` is 16-aligned. -/
+/-- **H-callsp** (input contract): at a reached running state at a call site, `sp` is
+    16-aligned. **The original program keeps the stack pointer 16-aligned at its calls of the
+    replaced function.** -/
 def CallSpHyp (S : List Word) : Prop :=
   ∀ l, ReachedM E imgL P s0 l → inP P l → l.integer.pc ∈ S → aligned (l.integer.reg Reg.sp) 16
 
@@ -414,7 +418,7 @@ theorem entInv_reached {D : Dom} {e e' : Word} {S : List Word}
         rw [decode_ecall] at hd; cases hd
         simp [staticSuccs, succI] at hL
 
-/-- **H-entry from the checks**, with the residuals H-call (`CallHyp`) and H-callsp (`CallSpHyp`). -/
+/-- **H-entry from the checks**, with the input contracts H-call (`CallHyp`) and H-callsp (`CallSpHyp`). -/
 theorem entryHyp_of_scan {fL : Typed.Fn} (T : Typed.TokEnv) {e' : Word} {S : List Word}
     (hcfi : CfiHyp E imgL P s0 (regionDL fL []) fL.entry)
     (hscan : ∀ pc, cfiOk imgL.fetch (regionDL fL []) e' pc = true)
