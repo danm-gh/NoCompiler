@@ -120,3 +120,61 @@ theorem cutFactsSound_of_uniFrom {I : Isa Img DomT} {X : Cert} {cL : Img} {DL : 
 
 end
 end NoCompiler.Rel.Gen
+
+/-! ## The checker with typed cut facts -/
+
+namespace NoCompiler.Rel.Gen
+open NoCompiler.Rel
+
+section
+variable {Img DomT : Type} (I : Isa Img DomT) (dec : Path → Tm → Option Bool)
+
+/-- `checkWith`, with each cut's unary facts (`Cut.uniFactsG`) assumed at the start of its
+    segment. With no unary facts it checks exactly what `checkWith` checks. -/
+def checkWithU (keep : List Reg) (cL : Img) (DL : DomT) (eL : Word) (cR : Img) (DR : DomT)
+    (eR : Word) (X : Cert) : Bool :=
+  checkWithChecks I dec (defaultChecks I dec keep X) (fun _ _ path => path) cL DL cR DR X
+    (entrySide eL) (X.rightEntry eR) Cut.uniFactsG
+end
+
+section
+variable {Img DomT : Type} {M : Mach Img DomT} {I : Isa Img DomT} {keep : List Reg}
+  {dec : Path → Tm → Option Bool} {cL cR : Img} {DL DR : DomT} {eL eR : Word} {X : Cert}
+
+/-- **Soundness with typed cut facts.** As `checkWith_sound`, with the cuts' unary facts holding
+    on the runs (`UniFromG`, given by the typed checkers). -/
+theorem checkWithU_sound (hI : Sym M I) (hdec : DecSound dec)
+    (hck : checkWithU I dec keep cL DL eL cR DR eR X = true) (s sL sR : M.S)
+    (hpc : M.pc s = eL) (hlive : M.live s) (hretL : ¬ M.inDom DL (M.retPc (M.reg s I.ra)))
+    (hretR : ¬ M.inDom DR (M.retPc (M.reg s I.ra))) (hretOk : M.retOk (M.reg s I.ra))
+    (hpre : Pre X s) (huni : UniFromG (M := M) X cL DL cR DR s (M.setPc s eR))
+    (hrL : Core.Run (M.step cL) (M.inD DL) s sL)
+    (hrR : Core.Run (M.step cR) (M.inD DR) (M.setPc s eR) sR)
+    (hxinit : M.xinit s) (heR : M.pcValid eR) :
+    Final keep I X.outs X.zone s sL sR := by
+  have era : (entryEnv s).w I.ra = M.reg s I.ra := by simp [entryEnv, regN, hI.ra_lt]
+  have hctx : Ctx I (entryEnv s) s DL DR X.entryMemR (M.mem (M.setPc s eR)) :=
+    ⟨by rw [era]; exact hretL, by rw [era]; exact hretR, by rw [era]; exact hretOk,
+      fun i hi => by simp [entryEnv, regN, hi], rfl, fun _ => ⟨rfl, (M.setPc_mem s eR).symm⟩⟩
+  have hR : Rep M I.ra (entryEnv s) (X.rightEntry eR) (M.setPc s eR) := by
+    have e : entryEnv (M := M) (M.setPc s eR) = entryEnv s := by
+      have : regN (M := M) (M.setPc s eR) = regN s := by funext r; simp [regN, M.setPc_reg, M.setPc_xw]
+      simp only [entryEnv, this, M.setPc_mem]
+    have := entrySide_rep I.ra (M.setPc s eR) eR (M.setPc_pc s eR heR) ((M.setPc_live s eR).2 hlive)
+      ((M.setPc_xinit s eR).2 hxinit)
+    rw [e] at this
+    exact ⟨this.1, this.2.1, this.2.2.1, this.2.2.2.1,
+      M.setPc_mem s eR, this.2.2.2.2.2⟩
+  obtain ⟨pc, liveL, liveR, regs, mem, xiL, xiR⟩ :=
+    checkWith_sound_withCutFacts (Inv := fun _ => True) (checks := defaultChecks I dec keep X)
+      hI hdec hck (fun _ _ _ _ _ h => h) (fun _ _ _ _ _ _ _ _ _ _ _ _ _ => trivial) hctx
+      (entrySide_rep I.ra s eL hpc hlive hxinit) hR rfl rfl (factsPath_holds hpre) trivial
+      (fun _ _ _ _ _ _ _ path checked ctx left right pcL pcR => by
+        obtain ⟨cutOk, rest⟩ := Bool.and_eq_true_iff.mp checked
+        obtain ⟨regs, memory⟩ := Bool.and_eq_true_iff.mp rest
+        exact final_obs hI hdec path cutOk regs memory ctx left right pcL pcR)
+      (cutFactsSound_of_uniFrom huni) hrL hrR
+  exact ⟨pc, liveL, liveR, regs, fun x hx => mem x hx (congrFun (M.setPc_mem s eR).symm x), xiL, xiR⟩
+
+end
+end NoCompiler.Rel.Gen
