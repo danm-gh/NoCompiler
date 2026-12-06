@@ -24,8 +24,8 @@ and around the region (`Rel/ReplaceMixedElf`). Composed, checked by the kernel:
 
 The statement is conditional (docs/rel/replacement.md §10): H-total, H-cfi, H-entry, H-miss and
 H-sys are hypotheses about the original's run. `elfL` is written from the file's program headers
-(readelf); `Elf.ParsedFor elfL` is not kernel-checked (parsing needs the file size as a list length,
-over 8 GB in the kernel).
+(readelf); `RelTests.PersonParsed.elfL_parsed` kernel-checks `elfL.ParsedFor linux4K 243` through
+the header-only parser (#154).
 -/
 set_option maxRecDepth 100000
 

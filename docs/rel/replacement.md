@@ -730,7 +730,7 @@ Test `RelTests/PersonL4` covers person `MultiplyByQuantizedMultiplier`, **candid
 - `person_l4` loads `examples/deploy/person-orig.elf` and its B2 patch.
 - It proves `TotalRefine` between the two processes, conditional on H-total, H-cfi, H-entry,
   H-miss and H-sys.
-- `elfL`'s header fields are taken from `readelf`; `Elf.ParsedFor` is not checked in the kernel.
+- `elfL`'s header fields were written from `readelf`; `RelTests.PersonParsed.elfL_parsed` checks in the kernel that the header-only parser (#154) reads exactly them from the file (`ElfHeaders.parsedFor`, about 1 s).
 - Negatives:
   - B2's code does not bind the original image;
   - the images differ inside the region;
