@@ -13,6 +13,9 @@ def lower : Instr → Option (List Op)
   | .b imm width => some (branch imm width)
   | .bCond cond imm width => some (conditionalBranch cond imm width)
   | .cbz nz rn imm => some (compareBranch nz rn imm)
+  | .bl imm => some (branchLink imm)
+  | .bx rm => some (branchExchange rm)
+  | .blx rm => some (branchLinkExchange rm)
   | .movImm rd value sf sup carry width => some (moveImmediate rd value sf sup carry width)
   | .mvnImm rd value sf carry => some (moveImmediate rd (~~~value) sf false carry 4)
   | .addImm rd rn imm sf sup width =>
@@ -40,6 +43,9 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
   case b imm width => subst ops; rw [branch_run prof]
   case bCond cond imm width => subst ops; rw [conditionalBranch_run prof]
   case cbz nz rn imm => subst ops; rw [compareBranch_run prof]
+  case bl imm => subst ops; rw [branchLink_run prof]
+  case bx rm => subst ops; rw [branchExchange_run prof]
+  case blx rm => subst ops; rw [branchLinkExchange_run prof]
   case movImm rd value sf sup carry width =>
     subst ops
     rw [moveImmediate_run, movImm_exec]
@@ -116,6 +122,27 @@ def isa (prof : Profile) : IsaLowering 32 where
         intro he
         exact hnf (by rw [he]; rfl)
       simp [compareBranch_ok prof P nz rn imm s hex]
+    case bl imm =>
+      subst ops
+      rw [branchLink_run prof] at hnf ⊢
+      have hex : exec prof (.bl imm) s ≠ none := by
+        intro he
+        exact hnf (by rw [he]; rfl)
+      simp [linkBranches_ok prof P (.bl imm) s rfl hex]
+    case bx rm =>
+      subst ops
+      rw [branchExchange_run prof] at hnf ⊢
+      have hex : exec prof (.bx rm) s ≠ none := by
+        intro he
+        exact hnf (by rw [he]; rfl)
+      simp [linkBranches_ok prof P (.bx rm) s rfl hex]
+    case blx rm =>
+      subst ops
+      rw [branchLinkExchange_run prof] at hnf ⊢
+      have hex : exec prof (.blx rm) s ≠ none := by
+        intro he
+        exact hnf (by rw [he]; rfl)
+      simp [linkBranches_ok prof P (.blx rm) s rfl hex]
     case it firstCond mask =>
       subst ops
       rw [enterIT_run prof] at hnf ⊢

@@ -19,6 +19,32 @@ def branch (imm : Int) (width : Nat) : List Op :=
   withIT true width [.guard (.eq (.bin .and target (.lit 1#32)) (.lit 0#32)), .setPc target,
     .opaque .advanceIT [] []]
 
+def thumbBit (target : VExp 32 Reg) : CExp 32 Reg :=
+  .eq (.bin .and target (.lit 1#32)) (.lit 1#32)
+
+def maskThumb (target : VExp 32 Reg) : VExp 32 Reg :=
+  .bin .and target (.lit 0xfffffffe#32)
+
+def branchLink (imm : Int) : List Op :=
+  let target := VExp.bin .add (.bin .add .pc (.lit 4#32)) (.lit (BitVec.ofInt 32 imm))
+  let link := VExp.bin .or (.bin .add .pc (.lit 4#32)) (.lit 1#32)
+  withIT true 4
+    [.guard (.not (thumbBit target)), .setReg (some Reg4.lr) link, .setPc target,
+     .opaque .advanceIT [] []]
+
+def branchExchange (rm : Reg4) : List Op :=
+  let target := readReg rm
+  withIT true 2
+    [.guard (.and (.ult target (.lit 0xf0000000#32)) (thumbBit target)),
+     .setPc (maskThumb target), .opaque .advanceIT [] []]
+
+def branchLinkExchange (rm : Reg4) : List Op :=
+  let target : VExp 32 Reg := .reg none
+  let link := VExp.bin .or (.bin .add .pc (.lit 2#32)) (.lit 1#32)
+  withIT true 2
+    [.setReg none (readReg rm), .guard (thumbBit target),
+     .setReg (some Reg4.lr) link, .setPc (maskThumb target), .opaque .advanceIT [] []]
+
 def outsideIT : List Op :=
   [.opaque .itActive [none] [], .guard (.eq (.reg none) (.lit 0#32))]
 
@@ -108,6 +134,10 @@ private theorem lowBit_clear (a : Addr32) : ((a &&& 1#32) == 0#32) = !a.getLsbD 
   rw [BitVec.and_one_eq_setWidth_ofBool_getLsbD]
   cases a.getLsbD 0 <;> rfl
 
+private theorem lowBit_set (a : Addr32) : ((a &&& 1#32) == 1#32) = a.getLsbD 0 := by
+  rw [BitVec.and_one_eq_setWidth_ofBool_getLsbD]
+  cases a.getLsbD 0 <;> rfl
+
 theorem branch_run (prof : Profile) (imm : Int) (width : Nat) (s : State) :
     MOp.run sem (branch imm width) (view s) =
       ((exec prof (.b imm width) s).elim .fault (fun s' => .ok (view s')), []) := by
@@ -174,6 +204,71 @@ theorem compareBranch_ok (prof : Profile) (P : Perm32) (nz : Bool) (rn : Reg4)
   cases hi : s.inITBlock
   · simp [InstrOk, access, Instr.feature, Profile.allowsFeature, hi]
   · simp [exec, Instr.feature, Profile.allowsFeature, itIllegal, hi] at hex
+
+theorem branchLink_run (prof : Profile) (imm : Int) (s : State) :
+    MOp.run sem (branchLink imm) (view s) =
+      ((exec prof (.bl imm) s).elim .fault (fun s' => .ok (view s')), []) := by
+  by_cases hz : s.itState.toNat &&& 15 = 0 <;>
+  by_cases hlast : s.itState.toNat &&& 15 = 8 <;>
+  by_cases hc : condHolds (BitVec.ofNat 4 (s.itState.toNat >>> 4))
+    s.flagN s.flagZ s.flagC s.flagV = true <;>
+  by_cases hodd : ((s.pc + 4#32) + BitVec.ofInt 32 imm)[0] = true <;>
+  simp [branchLink, thumbBit, withIT, fallthrough, MOp.run_cons, MOp.exec1, MOp.step, VExp.eval,
+    CExp.eval, BinOp.eval, seqR, MState.setReg, MState.setRegs, sem, view, lowBit_set, exec,
+    Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, State.currentCond, State.inITBlock,
+    State.lastInITBlock, State.setPc, State.setReg, State.advanceIT, spWriteGuard, Instr.width,
+    hz, hlast, hc, hodd] <;>
+  funext r <;> cases r <;> simp [Option.elim]
+
+theorem branchExchange_run (prof : Profile) (rm : Reg4) (s : State) :
+    MOp.run sem (branchExchange rm) (view s) =
+      ((exec prof (.bx rm) s).elim .fault (fun s' => .ok (view s')), []) := by
+  by_cases hz : s.itState.toNat &&& 15 = 0 <;>
+  by_cases hlast : s.itState.toNat &&& 15 = 8 <;>
+  by_cases hc : condHolds (BitVec.ofNat 4 (s.itState.toNat >>> 4))
+    s.flagN s.flagZ s.flagC s.flagV = true <;>
+  by_cases hpc : rm = Reg4.pc <;>
+  by_cases hodd : (s.reg rm)[0] = true <;>
+  by_cases hhigh : (s.reg rm).toNat ≥ 0xf0000000 <;>
+  simp [State.reg, hpc] at hodd hhigh <;>
+  (first | have hother := Nat.not_lt.mpr hhigh | have hother := Nat.not_le.mpr hhigh) <;>
+  simp [branchExchange, thumbBit, maskThumb, readReg, withIT, fallthrough, MOp.run_cons,
+    MOp.exec1, MOp.step, VExp.eval, CExp.eval, BinOp.eval, BitVec.ult, seqR, MState.setReg,
+    MState.setRegs, sem, view, lowBit_set, exec, bxWritePC, Instr.feature, Profile.allowsFeature,
+    itIllegal, Instr.isBranch, State.currentCond, State.inITBlock, State.lastInITBlock, State.reg,
+    State.setPc, State.advanceIT, spWriteGuard, Instr.width, hz, hlast, hc, hpc, hodd, hhigh,
+    hother, Function.comp_def] <;>
+  have hnotHigh := Nat.not_le.mpr hhigh <;>
+  simp [hnotHigh, Option.elim] <;>
+  funext r <;> cases r <;> simp
+
+theorem branchLinkExchange_run (prof : Profile) (rm : Reg4) (s : State) :
+    MOp.run sem (branchLinkExchange rm) (view s) =
+      ((exec prof (.blx rm) s).elim .fault (fun s' => .ok (view s')), []) := by
+  by_cases hz : s.itState.toNat &&& 15 = 0 <;>
+  by_cases hlast : s.itState.toNat &&& 15 = 8 <;>
+  by_cases hc : condHolds (BitVec.ofNat 4 (s.itState.toNat >>> 4))
+    s.flagN s.flagZ s.flagC s.flagV = true <;>
+  by_cases hpc : rm = Reg4.pc <;>
+  by_cases hodd : (s.reg rm)[0] = true <;>
+  simp [State.reg, hpc] at hodd <;>
+  simp [branchLinkExchange, thumbBit, maskThumb, readReg, withIT, fallthrough, MOp.run_cons,
+    MOp.exec1, MOp.step, VExp.eval, CExp.eval, BinOp.eval, seqR, MState.setReg, MState.setRegs,
+    sem, view, lowBit_set, exec, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch,
+    State.currentCond, State.inITBlock, State.lastInITBlock, State.reg, State.setPc,
+    State.setReg, State.advanceIT, spWriteGuard, Instr.width, hz, hlast, hc, hpc, hodd] <;>
+  funext r <;> cases r <;> simp [Option.elim]
+
+theorem linkBranches_ok (prof : Profile) (P : Perm32) (i : Instr) (s : State)
+    (hi : (match i with | .bl _ | .bx _ | .blx _ => true | _ => false) = true)
+    (hex : exec prof i s ≠ none) : InstrOk prof P i s := by
+  cases i <;> simp at hi
+  all_goals
+    by_cases hactive : s.inITBlock = true <;>
+    by_cases hlast : s.lastInITBlock = true <;>
+    by_cases hcond : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true <;>
+    simp [InstrOk, access, Instr.feature, Profile.allowsFeature, Instr.isBranch, hactive, hlast, hcond] <;>
+    simp [exec, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, hactive, hlast] at hex
 
 private def moveResult (rd : Reg4) (value : Word32) (setFlags suppress : Bool)
     (carry : Option Bool) (width : Nat) (s : State) : Option State :=

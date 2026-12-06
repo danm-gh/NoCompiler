@@ -212,6 +212,26 @@ example : dualLoad Reg4.r2 Reg4.r1 Reg4.r2 (.post 8) =
 example : (Lower.isa .base).checkTransfer (.sysUnsupported "svc" 2) (fun _ => true) = false := by
   decide +kernel
 
+private def linkResult (i : Instr) (lr : Addr32) :=
+  (Lower.lower i).map fun ops =>
+    let s : State :=
+      { entry with
+        itState := 0
+        regs := fun r => if r = Reg4.lr then lr else 0 }
+    let (out, trace) := MOp.run Lower.sem ops (Lower.view s)
+    (out.toOption.map (fun (m : MState 32 Lower.Reg Lower.Aux) => (m.pc, m.reg (some Reg4.lr))), trace)
+
+example : linkResult (.bl 8) 0 = some (some (0x100c#32, 0x1005#32), []) := by decide +kernel
+
+example : linkResult (.bx Reg4.lr) 0xfffffff9 = some (none, []) := by decide +kernel
+
+example : linkResult (.bx Reg4.lr) 0x2001 = some (some (0x2000#32, 0x2001#32), []) := by
+  decide +kernel
+
+-- BLX reads the old LR before writing the return address.
+example : linkResult (.blx Reg4.lr) 0x2001 = some (some (0x2000#32, 0x1003#32), []) := by
+  decide +kernel
+
 private def testOps (take : Bool) : List Lower.Op :=
   [.ite (if take then .tt else .not .tt)
     [.ite .tt [.setPc (.lit 0x2000#32), .sys] []]
