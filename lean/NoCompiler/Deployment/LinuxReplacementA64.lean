@@ -1,6 +1,6 @@
 import NoCompiler.Deployment.LinuxTypedA64
 import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Prog
-import NoCompiler.Replacement.Context.AArch64
+import NoCompiler.Rel.Replacement.Context.AArch64
 
 namespace NoCompiler.Deployment.LinuxA64
 open NoCompiler Core Shared Rel Replace
