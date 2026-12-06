@@ -178,3 +178,29 @@ theorem entailsAll_sound {V : TyView} {side : Bool} {fs : List Tm}
 
 end TyView
 end NoCompiler.Rel
+
+/-! ## Candidate facts (inference, untrusted) -/
+
+namespace NoCompiler.Rel.TyView
+open NoCompiler.Typed
+
+/-- The candidate unary facts at a point whose type has view `V` (Rel/InferTyped.lean's
+    `uniCands`, for any typed checker): for each typed register the least power-of-two bound and
+    the alignment the type entails, and its order against the other typed registers and the
+    entry registers, each kept when `V` entails it. -/
+def cands (side : Bool) (V : TyView) : List Tm :=
+  let cur := (V.regs.map (·.1)).eraseDups.map (Tm.hv side)
+  let ent := (V.ent.map (·.1)).eraseDups.map Tm.var
+  let atoms := cur ++ ent
+  let bounds := cur.flatMap fun x =>
+    let le := fun (j : Nat) => Tm.bnot (.br .bltu (.lit (BitVec.ofNat 64 (2 ^ j))) x)
+    (((List.range 64).find? fun j => V.entails side (le j)).map le).toList
+  let rels := cur.flatMap fun x => atoms.flatMap fun y =>
+    if x == y then [] else [Tm.br .bltu x y, .bnot (.br .bltu y x)]
+  let align := cur.filterMap fun x =>
+    [3, 2, 1].findSome? fun j =>
+      let t := Tm.br .beq (.rop .and x (.lit (BitVec.ofNat 64 (2 ^ j - 1)))) (.lit 0)
+      if V.entails side t then some t else none
+  bounds ++ align ++ rels.filter (V.entails side)
+
+end NoCompiler.Rel.TyView

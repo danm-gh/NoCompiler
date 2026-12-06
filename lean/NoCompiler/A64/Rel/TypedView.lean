@@ -19,7 +19,9 @@ open NoCompiler.Rel NoCompiler.Typed Arm64
 /-- What the relational checker reads from the point type `S` of `f`. -/
 def tyView (f : Fn) (S : Ty) : TyView where
   regs := S.regs.map fun p => (p.1.val, p.2)
-  facts := S.facts
+  -- the signature's constraint over its parameters holds throughout (they are never rebound);
+  -- the point types do not repeat it
+  facts := S.facts ++ (if f.sig.pre.vars.all (f.sig.params.contains ·) then [f.sig.pre] else [])
   ent := f.regVar.map fun p => (p.1.val, p.2)
 
 theorem regN_val (s : Arm64.State) (r : Reg) : regN s r.val = A64.reg s r := by
@@ -28,9 +30,25 @@ theorem regN_val (s : Arm64.State) (r : Reg) : regN s r.val = A64.reg s r := by
 /-- The typed invariant at a state gives the view's content over the entry registers (`s0`) and
     the registers of the state. -/
 theorem tyView_holds {f : Fn} {T : TokEnv} {ιp : Val} {F : TokFp} {s0 s : Arm64.State} {S : Ty}
-    {ι : Val} (hn : f.protectedVars.Nodup) (h : Holds f (f.env T ιp F s0) S s ι) :
+    {ι : Val} (hn : f.protectedVars.Nodup) (hpre : f.sig.pre.holds ιp)
+    (h : Holds f (f.env T ιp F s0) S s ι) :
     (tyView f S).Holds (regN s0) (regN s) ι where
-  facts c hc := h.facts c hc
+  facts c hc := by
+    rcases List.mem_append.1 hc with hc | hc
+    · exact h.facts c hc
+    · split at hc
+      · rename_i hv
+        simp only [List.mem_singleton] at hc
+        subst hc
+        unfold Constr.holds at hpre ⊢
+        rw [Constr.eval_congr _ (fun x hx => ?_)]
+        · exact hpre
+        · have hx' : x ∈ f.sig.params := by
+            have := List.all_eq_true.1 hv x hx
+            simpa using this
+          rw [h.prot x (param_protected hx')]
+          exact entryVal_param hn ιp s0 hx'
+      · cases hc
   regs p hp := by
     obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp
     rw [regN_val]; exact h.regs q hq
