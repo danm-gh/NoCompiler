@@ -43,9 +43,11 @@ def sampleLayout : Linux.Layout :=
 theorem sampleLegal (b : Bool) (machineState : Arm64.State) :
     (LinuxA64.target samplePolicy (image b)).legal sampleInput ⟨sampleLayout, machineState⟩ := by
   refine ⟨parsedOnTarget b, ?_⟩
+  change Linux.Legal samplePolicy (image b) sampleInput sampleLayout
+  clear machineState
   constructor
   all_goals first
-    | cases b <;> decide +kernel
+    | (solve | decide +kernel | cases b <;> decide +kernel)
     | intro seg member
       have checked : (image b).segments.all (fun s =>
           decide (s.pageEnd (image b).page ≤ sampleLayout.stackLo ∨
