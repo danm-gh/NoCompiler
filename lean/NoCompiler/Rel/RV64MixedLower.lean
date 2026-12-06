@@ -867,7 +867,7 @@ theorem unmodeled_run (w : RV64Mixed.Width) (raw : RV64Mixed.Width × BitVec 32)
       intro g; simp [List.map_map, Function.comp_def]
     rw [hv (RV64Mixed.unmodeledStep raw s.integer.reg (view s).aux.snd.fp (view s).aux.snd.fcsr).1,
       setRegs_map]
-    simp only [view, liftM, RV64.Lower.view, extOf, t0, if_true]
+    simp only [view, liftM, RV64.Lower.view, extOf, t0, ite_true]
     congr 2
     simp only [MState.mk.injEq, true_and]
     refine ⟨?_, rfl⟩

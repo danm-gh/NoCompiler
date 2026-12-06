@@ -72,15 +72,15 @@ def atCallee (s : NoCompiler.State) : NoCompiler.State :=
 
 theorem transfer (image : Image) (P : Perm) (s : NoCompiler.State) (fp : Reg → Word)
     (site : image.Binds siteEntries) (pc : s.pc = 0x78978) (live : s.exit = none) :
-    Reach image P callerDom (· = ⟨atCallee s, fp⟩) ⟨s, fp⟩ := by
+    Reach image P callerDom (· = { integer := atCallee s, fp := fp }) { integer := s, fp := fp } := by
   let a := (s.setReg Reg.ra 0xbc978).setPc 0x7897c
   have e0 : NoCompiler.exec (.auipc Reg.ra 68) s = some a := by
     simp [NoCompiler.exec, pc, a]
   have e1 : NoCompiler.exec (.jalr Reg.ra Reg.ra 0xd10) a = some (atCallee s) := by
     simp [NoCompiler.exec, jumpTo, aligned, a, atCallee]
-  have h0 := ordinaryStep (D := callerDom) (P := P) (fp := fp)
+  have h0 := ordinaryStep (D := callerDom) (P := P) (v := { integer := s, fp := fp })
     (by rw [pc]; exact f0 site) d0 (by rw [pc]; decide) live trivial e0
-  have h1 := ordinaryStep (D := callerDom) (P := P) (fp := fp) (s := a)
+  have h1 := ordinaryStep (D := callerDom) (P := P) (v := { integer := a, fp := fp })
     (f1 site) d1 (show callerDom.mem 0x7897c by decide) live trivial e1
   exact h0.trans fun _ h => h ▸ h1
 
@@ -92,14 +92,14 @@ theorem continuation (image : Image) (P : Perm) (v : RV64Mixed.State)
   have run : NoCompiler.exec (.iop .addi 10 9 0) v.integer =
       some ((v.integer.setReg 10 (v.integer.reg 9)).setPc 0x78984) := by
     simp [NoCompiler.exec, evalI, pc]
-  exact (ordinaryStep (D := callerDom) (P := P) (fp := v.fp) (by rw [pc]; exact f2 site) d2
+  exact (ordinaryStep (D := callerDom) (P := P) (v := v) (by rw [pc]; exact f2 site) d2
     (by rw [pc]; decide) live trivial run).mono fun _ h => h ▸ ⟨rfl, by simp, rfl⟩
 
 theorem entryChecked (P : Perm) (s : NoCompiler.State) (fp : Reg → Word) (dst src n : Word)
     (live : s.exit = none) (a0 : s.reg 10 = dst) (a1 : s.reg 11 = src) (a2 : s.reg 12 = n)
     (spAligned : aligned (s.reg Reg.sp) 16) (frame : checkStack P (s.reg Reg.sp) 48 = true)
     (delegated : checkLoans (loans dst src n) P = true) :
-    (contract dst src n).check P ⟨atCallee s, fp⟩ = true := by
+    (contract dst src n).check P { integer := atCallee s, fp := fp } = true := by
   have u0 : (atCallee s).reg 10 = dst := by simp +decide [atCallee, a0]
   have u1 : (atCallee s).reg 11 = src := by simp +decide [atCallee, a1]
   have u2 : (atCallee s).reg 12 = n := by simp +decide [atCallee, a2]
@@ -124,7 +124,7 @@ theorem reshapeCall (image : Image) (P : Perm) (s : NoCompiler.State) (fp : Reg 
         (fun v => v.integer.pc = 0x78980 ∧ v.integer.exit = none ∧ returned u v) u) :
     Reach image P callerDom (fun w => w.integer.pc = 0x78984 ∧
       ∃ u v, (contract dst src n).Holds P u ∧ returned u v ∧
-        w.integer.reg 10 = v.integer.reg 9 ∧ w.integer.mem = v.integer.mem) ⟨s, fp⟩ :=
+        w.integer.reg 10 = v.integer.reg 9 ∧ w.integer.mem = v.integer.mem) { integer := s, fp := fp } :=
   checkedCallReturn (ra := 0x78980) (extra := fun _ => True)
     (returned := fun u v => v.integer.exit = none ∧ returned u v) rfl
     ((transfer image P s fp site pc live).mono fun _ h =>

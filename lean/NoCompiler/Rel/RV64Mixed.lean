@@ -535,15 +535,16 @@ theorem liftExec {subImg fullImg : Image} {P : Perm} {dom : Dom}
 
 /-- Lift an existing ordinary-instruction proof into a mixed-width range.
 The caller supplies the actual ELF fetch and excludes instructions whose decode
-changes in the mixed profile. The floating registers are preserved. -/
+changes in the mixed profile. The floating-point registers, `fcsr` and the reservation are
+preserved. -/
 theorem ordinaryStep {image : Image} {P : Perm} {D : Dom}
-    {s t : NoCompiler.State} {fp : Reg → Word} {word : BitVec 32} {i : Instr}
-    (fetch : image.fetch s.pc = some (.ordinary, word))
-    (decode : decodeOrdinary word = some (.integer i)) (inside : D.mem s.pc)
-    (live : s.exit = none) (allowed : InstrOk P i s) (run : NoCompiler.exec i s = some t) :
-    Reach image P D (· = { integer := t, fp := fp }) { integer := s, fp := fp } := by
-  refine step (s := { integer := s, fp := fp }) (t := { integer := t, fp := fp }) (raw := (.ordinary, word))
-    (op := .integer i) fetch decode inside live allowed ?_
+    {v : State} {t : NoCompiler.State} {word : BitVec 32} {i : Instr}
+    (fetch : image.fetch v.integer.pc = some (.ordinary, word))
+    (decode : decodeOrdinary word = some (.integer i)) (inside : D.mem v.integer.pc)
+    (live : v.integer.exit = none) (allowed : InstrOk P i v.integer)
+    (run : NoCompiler.exec i v.integer = some t) :
+    Reach image P D (· = { v with integer := t }) v := by
+  refine step (raw := (.ordinary, word)) (op := .integer i) fetch decode inside live allowed ?_
   simp [exec, ordinaryAgrees run]
 
 end NoCompiler.Rel.RV64Mixed
