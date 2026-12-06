@@ -276,7 +276,7 @@ def ret (S : STy) : Bool :=
   f.retOk S (f.retWitness S)
 
 /-- The rules the lowering's transfers use (CtlFlow.lean). -/
-def rules : CtlFlow.Rules := ⟨f.branchFacts, f.loadE, f.storeE⟩
+def rules : CtlFlow.Rules := ⟨f.branchFacts, f.loadE, f.storeE, f.arith⟩
 
 /-- The frame slot of an access `off(sp)` inside the frame, if it is one. -/
 def slotAt (S : STy) (rs : Reg) (off : BitVec 12) : Option Nat :=
@@ -645,8 +645,16 @@ def affineAlu : Instr → Bool
   | .rop .sh2add .. | .rop .sh3add .. | .shift .slli .. => true
   | _ => false
 
+/-- The register writes the lowering leaves opaque (`RV64.Lower.alu`). -/
+def opaqueAlu : Instr → Bool
+  | .addiw .. | .shiftw .. | .rwop .. | .uop .. => true
+  | .iop op .. => (RV64.Lower.iExp op (.lit 0) (.lit 0)).isNone
+  | .shift op .. => (RV64.Lower.shExp op (.lit 0) 0).isNone
+  | .rop op .. => (RV64.Lower.rExp op (.lit 0) (.lit 0)).isNone
+  | _ => false
+
 def aluOk (k : Nat) (S : STy) (i : Instr) : Bool :=
-  if affineAlu i then CtlFlow.Fn.flowOk f f.rules k S i else f.arithOk k S i
+  if affineAlu i || opaqueAlu i then CtlFlow.Fn.flowOk f f.rules k S i else f.arithOk k S i
 
 /-- Check instruction `k`, decoded as `i`, at a point of type `S`. -/
 def instrAt (k : Nat) (S : STy) : Instr → Bool
@@ -664,12 +672,12 @@ def instrAt (k : Nat) (S : STy) : Instr → Bool
   | .lui rd imm => f.aluOk k S (.lui rd imm)
   | .auipc rd imm => f.aluOk k S (.auipc rd imm)
   | .iop op rd rs imm => if rd == 2 then f.frameOk k S op rs imm else f.aluOk k S (.iop op rd rs imm)
-  | .addiw rd rs imm => f.arithOk k S (.addiw rd rs imm)
+  | .addiw rd rs imm => f.aluOk k S (.addiw rd rs imm)
   | .shift op rd rs sh => f.aluOk k S (.shift op rd rs sh)
-  | .shiftw op rd rs sh => f.arithOk k S (.shiftw op rd rs sh)
+  | .shiftw op rd rs sh => f.aluOk k S (.shiftw op rd rs sh)
   | .rop op rd a b => f.aluOk k S (.rop op rd a b)
-  | .rwop op rd a b => f.arithOk k S (.rwop op rd a b)
-  | .uop op rd a => f.arithOk k S (.uop op rd a)
+  | .rwop op rd a b => f.aluOk k S (.rwop op rd a b)
+  | .uop op rd a => f.aluOk k S (.uop op rd a)
 
 /-- Check instruction `k` of the image. -/
 def instr (c : Code) (k : Nat) : Bool :=

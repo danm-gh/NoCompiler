@@ -80,6 +80,40 @@ theorem setPc_self_setReg (s : State) (rd : Reg) (v : Word) :
     (s.setReg rd v).setPc s.pc = s.setReg rd v := by
   rw [← RV64.Lower.State.setReg_pc s rd v]; rfl
 
+/-- The instruction `instrOf` names performs the opaque write. -/
+theorem instrOf_exec {x : RV64.Lower.Opaque} {rd : Reg} {srcs : List LReg} {i : Instr}
+    (h : instrOf x rd srcs = some i) (s : State) :
+    writesReg i = some rd ∧
+      exec i s = some ((s.setReg rd (x.eval (srcs.map (RV64.Lower.view s).reg))).setPc (s.pc + 4)) := by
+  match srcs, x, h with
+  | [some a, some b], .r op, h => cases h; exact ⟨rfl, by simp [exec, RV64.Lower.Opaque.eval, RV64.Lower.view_reg]⟩
+  | [some a, some b], .rw op, h => cases h; exact ⟨rfl, by simp [exec, RV64.Lower.Opaque.eval, RV64.Lower.view_reg]⟩
+  | [some a], .u op, h => cases h; exact ⟨rfl, by simp [exec, RV64.Lower.Opaque.eval, RV64.Lower.view_reg]⟩
+  | [some a], .i op imm, h =>
+    simp only [instrOf] at h
+    split at h
+    · rename_i hi; cases h; refine ⟨rfl, ?_⟩; simp [exec, hi, RV64.Lower.Opaque.eval, RV64.Lower.view_reg]
+    · cases h
+  | [some a], .addiw imm, h =>
+    simp only [instrOf] at h
+    split at h
+    · rename_i hi; cases h; refine ⟨rfl, ?_⟩; simp [exec, hi, RV64.Lower.Opaque.eval, RV64.Lower.view_reg]
+    · cases h
+  | [some a], .sh op n, h =>
+    simp only [instrOf] at h
+    split at h
+    · rename_i hn; cases h; refine ⟨rfl, ?_⟩
+      have : (BitVec.ofNat 6 n).toNat = n := by simp [BitVec.toNat_ofNat]; omega
+      simp [exec, this, RV64.Lower.Opaque.eval, RV64.Lower.view_reg]
+    · cases h
+  | [some a], .shw op n, h =>
+    simp only [instrOf] at h
+    split at h
+    · rename_i hn; cases h; refine ⟨rfl, ?_⟩
+      have : (BitVec.ofNat 5 n).toNat = n := by simp [BitVec.toNat_ofNat]; omega
+      simp [exec, this, RV64.Lower.Opaque.eval, RV64.Lower.view_reg]
+    · cases h
+
 theorem sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) (ι : Val) :
     Generic.Transfer.Sound (transfer f f.rules) RV64.Lower.sem P (Holds f T P s0 ι0 F ι) where
   step := by
@@ -113,6 +147,31 @@ theorem sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) (ι : Val) :
         · obtain ⟨ι'', g, hI'⟩ := hI.any hprot h2 (e.eval (RV64.Lower.view s)) s.pc
           rw [hpc0] at hI'
           exact ⟨_, ι'', rfl, by simp [hpc], hI', fun y hy => (g y hy).trans (hag y hy)⟩
+    case «opaque» x ds srcs =>
+      obtain ⟨rd, rfl⟩ : ∃ rd, ds = [some rd] := by
+        rcases ds with _ | ⟨_ | rd, _ | ⟨_, _⟩⟩ <;> first | exact ⟨rd, rfl⟩ | simp at hs
+      simp only at hs
+      split at hs
+      · cases hs
+      rename_i hrd
+      have h0 : rd ≠ 0 := fun h => hrd (Or.inl h)
+      have h2 : rd ≠ 2 := fun h => hrd (Or.inr h)
+      cases hi : instrOf x rd srcs with
+      | none => simp [hi] at hs
+      | some i =>
+      simp only [hi, Option.map_eq_some_iff] at hs
+      obtain ⟨S', ha, rfl⟩ := hs
+      obtain ⟨hw, hx⟩ := instrOf_exec hi s
+      obtain ⟨ι'', g, hI', -⟩ := f.arith_sound hprot hI hw h2 (ha : f.arith q.S i = some S') hx
+      have hI2 := hI'.setPc s.pc
+      have e : ((s.setReg rd (x.eval (srcs.map (RV64.Lower.view s).reg))).setPc (s.pc + 4)).setPc s.pc =
+          s.setReg rd (x.eval (srcs.map (RV64.Lower.view s).reg)) := setPc_self_setReg s rd _
+      rw [e] at hI2
+      refine ⟨RV64.Lower.view (s.setReg rd (x.eval (srcs.map (RV64.Lower.view s).reg))), [], ?_,
+        ⟨_, ι'', rfl, by simp [hpc], hI2, fun y hy => (g y hy).trans (hag y hy)⟩, by simp⟩
+      simp only [MOp.step, RV64.Lower.sem, MState.setRegs]
+      rw [RV64.Lower.view_setReg s rd _ h0]
+      first | rfl | simp [RV64.Lower.view, State.setReg, State.upd, h0, Ne.symm h0]
     case load d acc a =>
       cases d with
       | none => simp at hs

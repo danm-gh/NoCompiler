@@ -6,7 +6,8 @@ import NoCompiler.Generic.Affine
 /-!
 Control transfers and affine register writes of the RV64 typed checker through the shared
 lowering (M6d): branches, `jal zero`, the affine register writes (`lui`, `auipc`, `addi`,
-`add`, `sub`, `slli`, `shNadd`), and loads and stores outside frame slots are checked by interpreting their lowered micro-operations
+`add`, `sub`, `slli`, `shNadd`), the register writes the lowering leaves opaque (by `Fn.arith`),
+and loads and stores outside frame slots are checked by interpreting their lowered micro-operations
 (`NoCompiler/RV64/Lower.lean`) with `Generic.Transfer`, on an abstract state of the type at the
 point and the concrete program counter. The soundness of the step (execution, access
 permissions, the successor's pc) comes from the lowering's correspondence
@@ -52,11 +53,31 @@ structure Rules where
   facts : STy → BrOp → IExpr → IExpr → List Constr × List Constr
   load : STy → LdOp → Reg → IExpr → Option STy
   store : STy → Nat → Option IExpr → IExpr → Option STy
+  /-- The instruction-level arithmetic rules (`Fn.arith`), for the operations the lowering
+      leaves opaque (`Machine.lean`'s evaluation). -/
+  arith : STy → Instr → Option STy
 
 /-- The RV64 load a lowered access stands for. -/
 def ldOf (acc : Access) : Option LdOp :=
   [LdOp.lb, .lh, .lw, .ld, .lbu, .lhu, .lwu].find? fun op =>
     acc == RV64.Lower.acc op.width (RV64.Lower.ldSigned op)
+
+/-- The RV64 instruction an opaque register write of the lowering performs (`Lower.writeOp`). -/
+def instrOf (x : RV64.Lower.Opaque) (rd : Reg) : List LReg → Option Instr
+  | [some a, some b] =>
+    match x with
+    | .r op => some (.rop op rd a b)
+    | .rw op => some (.rwop op rd a b)
+    | _ => none
+  | [some a] =>
+    match x with
+    | .u op => some (.uop op rd a)
+    | .i op imm => if (imm.setWidth 12).signExtend 64 = imm then some (.iop op rd a (imm.setWidth 12)) else none
+    | .sh op n => if n < 64 then some (.shift op rd a (BitVec.ofNat 6 n)) else none
+    | .shw op n => if n < 32 then some (.shiftw op rd a (BitVec.ofNat 5 n)) else none
+    | .addiw imm => if (imm.setWidth 12).signExtend 64 = imm then some (.addiw rd a (imm.setWidth 12)) else none
+    | _ => none
+  | _ => none
 
 def step (f : Fn) (R : Rules) (q : Q) : RV64.Lower.Op → Option Q
   | .guard c => if known q c = some true then some q else none
@@ -81,6 +102,12 @@ def step (f : Fn) (R : Rules) (q : Q) : RV64.Lower.Op → Option Q
       if acc = RV64.Lower.acc acc.bytes false ∧ 0 < acc.bytes then
         (R.store q.S acc.bytes (q.S.reg r) a0).map fun S => { q with S }
       else none
+    | none => none
+  -- an opaque register write: the instruction's own arithmetic rule
+  | .opaque x [some rd] srcs =>
+    if rd = 0 ∨ rd = 2 then none else
+    match instrOf x rd srcs with
+    | some i => (R.arith q.S i).map fun S => { q with S }
     | none => none
   | _ => none
 

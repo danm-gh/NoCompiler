@@ -482,16 +482,16 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
   | unimp => simp [Fn.instrAt] at hk1
   | addiw rd rs imm =>
     simp only [Fn.instrAt] at hk1
-    exact f.arith_step hst rn cont hd hI hi hpc hk1
+    exact f.alu_step hst rn cont hd hI hi hpc hk1
   | shiftw op rd rs sh =>
     simp only [Fn.instrAt] at hk1
-    exact f.arith_step hst rn cont hd hI hi hpc hk1
+    exact f.alu_step hst rn cont hd hI hi hpc hk1
   | rwop op rd a b =>
     simp only [Fn.instrAt] at hk1
-    exact f.arith_step hst rn cont hd hI hi hpc hk1
+    exact f.alu_step hst rn cont hd hI hi hpc hk1
   | uop op rd a =>
     simp only [Fn.instrAt] at hk1
-    exact f.arith_step hst rn cont hd hI hi hpc hk1
+    exact f.alu_step hst rn cont hd hI hi hpc hk1
   | lui rd imm =>
     simp only [Fn.instrAt] at hk1
     exact f.alu_step hst rn cont hd hI hi hpc hk1
