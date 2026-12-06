@@ -324,9 +324,28 @@ def eqGoal (L : List (Tm × Bool)) : Bool :=
   | (.br .beq _ _, _) :: _ => true
   | _ => false
 
+/-- The atoms under an atom of the extended kinds (its operands' atoms). -/
+def xSub : Tm → List Tm
+  | .sh _ u _ | .shw _ u _ => atomsOf u
+  | .rop _ u v | .rwop _ u v => atomsOf u ++ atomsOf v
+  | _ => []
+
+/-- The goal (first literal) mentions an atom of the extended kinds, or an atom under one, or a
+    mask: a branch condition the extended facts can decide (e.g. the parity of a count halved by
+    `srli` at a k:1 loop exit). -/
+def xGoal (L : List (Tm × Bool)) : Bool :=
+  match L with
+  | q :: _ =>
+    let X := (tables L).A.filter xKind
+    let S := X.flatMap xSub
+    (opsOf q).flatMap atomsOf |>.any fun a =>
+      xKind a || S.contains a || (inner a).length > 0
+  | [] => false
+
 /-- The literals are contradictory (checked by the Presburger procedure). -/
 def refutes (L : List (Tm × Bool)) : Bool :=
-  Query.decide (refuteQuery L) || (eqGoal L && needX L && Query.decide (refuteQueryX L))
+  Query.decide (refuteQuery L) ||
+    ((eqGoal L || xGoal L) && needX L && Query.decide (refuteQueryX L))
 
 /-- A table entry's marker for a refutation by the extended query (a literal that always
     holds). -/
