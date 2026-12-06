@@ -1,4 +1,4 @@
-//! Lower the acyclic Thumb leaf profile and check it with the shared point walker.
+//! Lower the Thumb profile and check it with the shared point walker.
 
 use super::parse::{AddrMode, Cond, Func, Instr};
 use crate::cfg::{Step, check_points};
@@ -33,7 +33,15 @@ pub(super) struct Compare {
     pub(super) right: Lin,
 }
 
+pub(super) struct Loop {
+    pub(super) head: usize,
+    pub(super) last: usize,
+    pub(super) vars: Vec<Var>,
+    pub(super) measure: Lin,
+}
+
 pub(super) struct Record {
+    pub(super) loops: Vec<Loop>,
     pub(super) kept: Vec<(u8, Var)>,
     pub(super) points: Vec<Option<Ty>>,
     pub(super) fresh: usize,
@@ -226,16 +234,8 @@ fn effect(instr: &Instr) -> Option<(u8, AddSub<u8>)> {
         .then_some((rd, AddSub { lhs, rhs, subtract }))
 }
 
-pub(super) fn function(func: &Func, sig: &Sig, names: &mut Names) -> Result<Record, CheckError> {
-    let error = |rule, line, message: &str| CheckError::new(rule, line, message);
-    let unsupported = || {
-        error(
-            Rule::Profile,
-            sig.line,
-            "signature outside the Thumb leaf profile",
-        )
-    };
-    if sig.partial
+fn supported_signature(sig: &Sig) -> bool {
+    !(sig.partial
         || sig.syscall
         || sig.frame.is_some()
         || !sig.take.is_empty()
@@ -246,9 +246,110 @@ pub(super) fn function(func: &Func, sig: &Sig, names: &mut Names) -> Result<Reco
                 || !matches!(&clause.kind, CapKind::Bytes { heap: false, fields, u8s, .. }
                     if fields.is_empty() && u8s.is_empty())
         })
-        || sig.ins.iter().chain(&sig.outs).any(|(reg, _)| reg.0 >= PC)
-    {
-        return Err(unsupported());
+        || sig.ins.iter().any(|(reg, _)| reg.0 >= LR)
+        || sig.outs.iter().any(|(reg, _)| reg.0 >= PC))
+}
+
+fn call(
+    state: &mut Ty,
+    names: &mut Names,
+    callee: &Sig,
+    caller: &Sig,
+    base: &[Formula],
+    entry_sp: &Lin,
+    stack_start: &Lin,
+    line: usize,
+) -> Result<(), CheckError> {
+    let error = |rule, message| CheckError::new(rule, line, message);
+    let prove = |goal: &Formula| entails(state, base, goal);
+    let le = |a: &Lin, b: &Lin| Formula::le(a, b).is_some_and(|g| prove(&g));
+    let sp = state.regs.get(&SP).filter(|sp| {
+        prove(&Formula::Dvd(8, (*sp).clone()))
+            && le(sp, entry_sp)
+            && sp.add_const(-callee.stack).is_some_and(|low| le(stack_start, &low))
+    }).ok_or_else(|| error(Rule::CallStack, "callee stack must fit and be 8-byte aligned"))?;
+    let mut input = BTreeMap::new();
+    crate::point::seed_bindings(
+        &mut input,
+        &callee.params,
+        callee.ins.iter().filter_map(|(r, expected)| {
+            state.regs.get(&r.0).map(|actual| (expected, actual))
+        }),
+    );
+    if callee.params.iter().any(|param| !input.contains_key(param)) {
+        return Err(error(Rule::CallInst, "cannot infer callee parameters"));
+    }
+    check_register_contract(&callee.ins, &callee.pre, &input, |r| state.regs.get(&r.0), |goal| {
+        match goal {
+            ContractGoal::Register(have, want) => equivalent(state, base, have, want),
+            ContractGoal::Condition(goal) => prove(goal),
+        }
+    }).map_err(|failure| match failure {
+        ContractFailure::Register(_) => error(Rule::CallArg, "callee input binding does not follow"),
+        ContractFailure::Condition(_) => error(Rule::CallPre, "callee precondition does not follow"),
+    })?;
+    let mut loans = Vec::new();
+    for clause in &callee.borrow {
+        let CapKind::Bytes { base: address, len, mode, .. } = &clause.kind else {
+            return Err(error(Rule::CallCap, "expected a byte borrow"));
+        };
+        let (address, length, end) = crate::transfer::instantiated_range(address, len, &input)
+            .ok_or_else(|| error(Rule::CallCap, "overflow in callee borrow"))?;
+        let zero = Lin::konst(0);
+        if !le(&zero, &address) || !le(&zero, &length) || !le(&end, &Lin::konst(WORD))
+            || !caller.borrow.iter().any(|clause| match &clause.kind {
+                CapKind::Bytes {base, len, mode: caller_mode, ..} => {
+                    (*mode == Mode::Ro || *caller_mode == Mode::Rw)
+                        && le(base, &address)
+                        && base.add(len).is_some_and(|limit| le(&end, &limit))
+                }
+                _ => false,
+            })
+        {
+            return Err(error(Rule::CallCap, "callee borrow is outside caller permissions"));
+        }
+        for (other_start, other_end, other_mode) in &loans {
+            if (*mode == Mode::Rw || *other_mode == Mode::Rw)
+                && !le(&end, other_start) && !le(other_end, &address)
+            {
+                return Err(error(Rule::CallCap, "callee mutable borrows may overlap"));
+            }
+        }
+        loans.push((address, end, *mode));
+    }
+
+    let slots = state.slots.wide.iter().filter(|(offset, _)| {
+        entry_sp.add_const(**offset).is_some_and(|address| le(sp, &address))
+    }).map(|(&offset, value)| (offset, value.clone())).collect();
+    let overflow = || error(Rule::Syntax, "overflow in call result");
+    let (regs, output) = crate::program::call_registers(
+        names,
+        callee,
+        input,
+        |names, _, _| names.fresh("x"),
+        |_| state.regs.iter().filter(|(r, _)| **r != LR && KEPT.contains(r))
+            .map(|(&r, value)| (r, value.clone())).collect::<BTreeMap<_, _>>(),
+        |regs, r, value| { regs.insert(r.0, value); },
+        overflow,
+    )?;
+    for fact in &callee.post {
+        state.facts.push(fact.map_lin(&mut |e| e.subst_all(&output)).ok_or_else(overflow)?);
+    }
+    state.regs = regs;
+    state.slots.wide = slots;
+    state.extra = None;
+    Ok(())
+}
+
+pub(super) fn function(
+    func: &Func,
+    sig: &Sig,
+    signatures: &BTreeMap<String, Sig>,
+    names: &mut Names,
+) -> Result<Record, CheckError> {
+    let error = |rule, line, message: &str| CheckError::new(rule, line, message);
+    if !supported_signature(sig) {
+        return Err(error(Rule::Profile, sig.line, "signature outside the Thumb profile"));
     }
     let count = func.instrs.len();
     if count == 0 {
@@ -301,15 +402,127 @@ pub(super) fn function(func: &Func, sig: &Sig, names: &mut Names) -> Result<Reco
     base.extend(Formula::unsigned_bounds(entry_lr, WORD).unwrap());
     let entry_sp = entry_sp.clone();
     let slot = |address: &Lin| address.sub(&entry_sp).and_then(|offset| offset.as_const());
+    let target_index = |index: usize, label: &str| {
+        func.labels.get(label).copied().filter(|&target| target < count)
+            .ok_or_else(|| error(Rule::Cfg, func.instrs[index].line, "branch target outside function"))
+    };
+    let successors = func.instrs.iter().enumerate().map(|(index, p)| {
+        let mut next = Vec::new();
+        match &p.instr {
+            Instr::B { target } => next.push(target_index(index, target)?),
+            Instr::BCond { target, .. } | Instr::Cbz { target, .. } => {
+                next.push(target_index(index, target)?);
+                next.extend((index + 1 < count).then_some(index + 1));
+            }
+            Instr::Bx { .. } => {}
+            _ => next.extend((index + 1 < count).then_some(index + 1)),
+        }
+        Ok(next)
+    }).collect::<Result<_, CheckError>>()?;
+    let layout = crate::cfg::interval_layout(successors, |_, _| Ok::<_, CheckError>(()))?;
+    let spans = crate::cfg::loop_spans(&layout.bodies, |index| index);
+    if let Some(head) = crate::cfg::crossing_loop(&spans) {
+        return Err(error(Rule::Cfg, func.instrs[head].line, "crossing loop intervals"));
+    }
+    for (from, next) in layout.successors.iter().enumerate() {
+        if next.iter().any(|&to| spans.iter().any(|span| span.enters_middle(from, to))) {
+            return Err(error(Rule::Cfg, func.instrs[from].line, "edge enters the middle of a loop"));
+        }
+    }
+    let mut invariants = BTreeMap::new();
+    let mut loops = Vec::new();
+    for (index, p) in func.instrs.iter().enumerate() {
+        let annotation = match (layout.bodies.get(&index), p.annots.as_slice()) {
+            (None, []) => continue,
+            (Some(_), [(_, crate::syntax::Annot::Inv(inv))]) if inv.is_loop => inv,
+            _ => return Err(error(Rule::LoopInv, p.line, "expected one invariant per Thumb loop head")),
+        };
+        let mut scope = sig.src_names.iter().filter(|(var, _)| sig.params.contains(var))
+            .map(|(&var, name)| (name.clone(), var))
+            .collect::<crate::sig::Scope>();
+        let vars = crate::sig::bind_point_variables(&annotation.vars, &mut scope, names);
+        let (mut facts, measure) = crate::sig::point_constraints(annotation, &scope)
+            .map_err(|msg| CheckError::new(Rule::LoopInv, p.line, msg))?;
+        let measure = measure.ok_or_else(|| error(Rule::LoopDecreases, p.line, "missing decreases measure"))?;
+        let binding = |binding: &crate::syntax::SRegTy, facts: &mut Vec<Formula>| {
+            let expr = binding.expr.as_ref().ok_or_else(|| error(
+                Rule::LoopInv, p.line, "an invariant binding needs an affine expression",
+            ))?;
+            let value = crate::sig::lin(expr, &scope)
+                .map_err(|msg| CheckError::new(Rule::LoopInv, p.line, msg))?;
+            if let Some(range) = binding.range {
+                facts.push(crate::sig::range_fact(range, &value));
+            }
+            Ok(value)
+        };
+        let mut regs: BTreeMap<_, _> = kept.iter().map(|&(reg, var)| (reg, Lin::var(var))).collect();
+        for reg in &annotation.regs {
+            if reg.reg.0 >= PC {
+                return Err(error(Rule::LoopInv, p.line, "invariants cannot bind PC"));
+            }
+            regs.insert(reg.reg.0, binding(reg, &mut facts)?);
+        }
+        let mut wide = BTreeMap::new();
+        for (offset, width, slot_binding) in &annotation.slots {
+            let offset = regs.get(&SP).and_then(|sp| sp.sub(&entry_sp))
+                .and_then(|sp| sp.add_const(*offset)).and_then(|address| address.as_const())
+                .filter(|_| *width == 4)
+                .ok_or_else(|| error(Rule::LoopInv, p.line, "expected a 4-byte slot at a fixed stack offset"))?;
+            wide.insert(offset, binding(slot_binding, &mut facts)?);
+        }
+        loops.push(Loop {
+            head: index,
+            last: *layout.bodies[&index].last().unwrap(),
+            vars: vars.clone(),
+            measure: measure.clone(),
+        });
+        invariants.insert(index, crate::point::Annotation {
+            state: Ty { regs, facts, slots: StackSlots { wide, narrow: () }, ..Default::default() },
+            bound: vars,
+            measure: Some(measure),
+            line: p.line,
+            extra: (),
+        });
+    }
+    let check_invariant = |names: &mut Names, target: usize, incoming: &Ty| {
+        let invariant = &invariants[&target];
+        let fail = || error(Rule::LoopInv, invariant.line, "incoming edge does not establish the invariant");
+        invariant.check_edge(names, incoming, |_, ann, source| {
+            let mut subst = BTreeMap::new();
+            crate::point::seed_bindings(&mut subst, &ann.bound, ann.state.regs.iter()
+                .filter_map(|(reg, expected)| source.regs.get(reg).map(|actual| (expected, actual))));
+            crate::point::seed_bindings(&mut subst, &ann.bound, ann.state.slots.wide.iter()
+                .filter_map(|(slot, expected)| source.slots.wide.get(slot).map(|actual| (expected, actual))));
+            if ann.bound.iter().any(|v| !subst.contains_key(v)) {
+                return Err(fail());
+            }
+            Ok(subst)
+        }, |_, ann, source, subst| {
+            crate::point::check_bindings(&source.regs, &ann.state.regs, subst, |a, b| {
+                equivalent(source, &base, a, b)
+            }).map_err(|_| fail())?;
+            crate::point::check_bindings(&source.slots.wide, &ann.state.slots.wide, subst, |a, b| {
+                equivalent(source, &base, a, b)
+            }).map_err(|_| fail())?;
+            crate::point::check_facts(&ann.state.facts, subst, |fact| entails(source, &base, fact))
+                .map_err(|_| fail())
+        })
+    };
     let mut points = vec![None; count];
     check_points(
         names,
-        0..count,
+        layout.order,
         count,
         entry,
         |names, index, incoming| {
             let state = match incoming.as_slice() {
                 [] => None,
+                edges if invariants.contains_key(&index) => {
+                    for edge in edges {
+                        check_invariant(names, index, edge)?;
+                    }
+                    Some(invariants[&index].state.clone())
+                }
                 [state] => Some(state.clone()),
                 [first, peers @ ..] => {
                     let (facts, wide) = first.join_facts_and_slots(peers, |fact| fact);
@@ -332,26 +545,13 @@ pub(super) fn function(func: &Func, sig: &Sig, names: &mut Names) -> Result<Reco
         },
         |names, index, mut state| {
             let p = &func.instrs[index];
-            let target_index = |label: &str| {
-                func.labels
-                    .get(label)
-                    .copied()
-                    .filter(|&target| target > index && target < count)
-                    .ok_or_else(|| {
-                        error(
-                            Rule::Cfg,
-                            p.line,
-                            "expected a forward branch within the function",
-                        )
-                    })
-            };
             match &p.instr {
                 Instr::Bx { rm: LR, cond: None } => return Ok(Step::Return(state)),
                 Instr::B { target } => {
-                    return Ok(Step::Edges(vec![(target_index(target)?, state)]));
+                    return Ok(Step::Edges(vec![(target_index(index, target)?, state)]));
                 }
                 Instr::Cbz { nz, rn, target } => {
-                    let target = target_index(target)?;
+                    let target = target_index(index, target)?;
                     let guards = state.regs.get(rn).map(|value| {
                         let bounded = in_word(&state, &base, value);
                         let zero = if bounded {
@@ -366,10 +566,16 @@ pub(super) fn function(func: &Func, sig: &Sig, names: &mut Names) -> Result<Reco
                 Instr::BCond { cond, target } => {
                     return Ok(conditional_edges(
                         &state,
-                        target_index(target)?,
+                        target_index(index, target)?,
                         index + 1,
                         condition(&state, &base, *cond),
                     ));
+                }
+                Instr::Bl { target } => {
+                    let callee = signatures.get(target)
+                        .filter(|sig| sig.kind == crate::syntax::FnKind::Safe && supported_signature(sig))
+                        .ok_or_else(|| error(Rule::CallSig, p.line, "expected a safe Thumb callee signature"))?;
+                    call(&mut state, names, callee, sig, &base, &entry_sp, &stack_start, p.line)?;
                 }
                 Instr::Movt { rd, imm } if *rd < SP || *rd == LR => {
                     let old = state.regs.get(rd).and_then(Lin::as_const).ok_or_else(|| {
@@ -418,7 +624,7 @@ pub(super) fn function(func: &Func, sig: &Sig, names: &mut Names) -> Result<Reco
                         address: &address,
                         width: *width as i128,
                     };
-                    if *rt >= SP
+                    if *rt == SP || *rt >= PC
                         || memory_region(&state, &base, sig, &stack_start, access, *align, false)
                             .is_none()
                     {
@@ -489,7 +695,7 @@ pub(super) fn function(func: &Func, sig: &Sig, names: &mut Names) -> Result<Reco
                         error(
                             Rule::Profile,
                             p.line,
-                            "instruction outside the Thumb leaf profile",
+                            "instruction outside the Thumb profile",
                         )
                     })?;
                     let result = lowered
@@ -578,10 +784,18 @@ pub(super) fn function(func: &Func, sig: &Sig, names: &mut Names) -> Result<Reco
                 "control falls off the end of the function",
             )
         },
-        |_, _, _| false,
-        |_, _, _, _| unreachable!("the leaf profile only lowers forward branches"),
+        |_, from, to| to <= from,
+        |names, from, to, state| {
+            let substitution = check_invariant(names, to, &state)?;
+            let measure = invariants[&to].measure.as_ref().unwrap();
+            crate::transfer::check_decrease(
+                measure, &substitution, crate::transfer::DecreaseProof::SeparateGoals,
+                |fact| entails(&state, &base, fact),
+            ).map_err(|_| error(Rule::LoopDecreases, func.instrs[from].line, "loop measure must be nonnegative and decrease"))
+        },
     )?;
     Ok(Record {
+        loops,
         kept,
         points,
         fresh: names.len(),

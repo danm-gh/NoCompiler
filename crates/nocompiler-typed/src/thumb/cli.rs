@@ -79,8 +79,29 @@ pub(crate) fn check_file(file: &str, source: &str, args: &CheckArgs) -> ExitCode
     let mut out = String::from(
         "import NoCompiler.Armv7em.Sound.Main\n\nopen NoCompiler NoCompiler.Armv7em\n",
     );
+    let safe: Vec<_> = signatures.values().filter(|s| s.kind == FnKind::Safe)
+        .map(|s| s.name.as_str()).collect();
+    let dependencies = |name: &str| -> Vec<String> {
+        program.funcs.iter().filter(|f| f.name == name).flat_map(|f| &f.instrs)
+            .filter_map(|p| match &p.instr {
+                parse::Instr::Bl { target } => Some(target.clone()),
+                _ => None,
+            }).collect()
+    };
+    let (order, blocked) = crate::cfg::callee_order(
+        &safe, dependencies, |_| false, crate::cfg::CalleeOrder::FirstReady,
+    );
+    if !blocked.is_empty() {
+        return fail(format!("missing safe callee or recursive call among {}", blocked.join(", ")));
+    }
+    let has_calls = safe.iter().any(|name| !dependencies(name).is_empty());
+    if image.is_some() {
+        for sig in safe.iter().map(|name| &signatures[*name]) {
+            let _ = writeln!(out, "def sig_{} : NoCompiler.Typed.Sig := {}", sig.name, lean_sig(sig));
+        }
+    }
     let mut checked = Vec::new();
-    for sig in signatures.values().filter(|s| s.kind == FnKind::Safe) {
+    for sig in order.iter().map(|name| &signatures[*name]) {
         let mut bodies = program.funcs.iter().filter(|f| f.name == sig.name);
         let Some(func) = bodies.next() else {
             return fail(format!("missing body for {}", sig.name));
@@ -95,13 +116,7 @@ pub(crate) fn check_file(file: &str, source: &str, args: &CheckArgs) -> ExitCode
         {
             return fail(format!("unsupported function name {}", sig.name));
         }
-        if let Some(p) = func.instrs.iter().find(|p| !p.annots.is_empty()) {
-            return fail(format!(
-                "{}: point annotations are outside the Thumb leaf profile",
-                p.line
-            ));
-        }
-        let record = match check::function(func, sig, &mut names) {
+        let record = match check::function(func, sig, &signatures, &mut names) {
             Ok(record) => record,
             Err(error) => {
                 eprintln!(
@@ -135,11 +150,13 @@ pub(crate) fn check_file(file: &str, source: &str, args: &CheckArgs) -> ExitCode
                 ));
             }
             let id = &sig.name;
-            let _ = writeln!(
-                out,
-                "def sig_{id} : NoCompiler.Typed.Sig := {}",
-                lean_sig(sig)
-            );
+            let mut callees = Vec::new();
+            for target in dependencies(id).into_iter().collect::<std::collections::BTreeSet<_>>() {
+                let Some(address) = symbols.get(&target) else {
+                    return fail(format!("{target} is missing from the linked image"));
+                };
+                callees.push(format!("(0x{address:x}#32, sig_{target})"));
+            }
             let points = point_table(
                 &mut out,
                 id,
@@ -173,6 +190,11 @@ pub(crate) fn check_file(file: &str, source: &str, args: &CheckArgs) -> ExitCode
                     )
                 },
             );
+            let loops = record.loops.iter().map(|lp| {
+                let vars: Vec<_> = lp.vars.iter().map(|v| v.0).collect();
+                format!("{{ head := {}, last := {}, vars := {vars:?}, meas := {} }}",
+                    lp.head, lp.last, lean_lin(&lp.measure))
+            }).collect::<Vec<_>>();
             let kept = record
                 .kept
                 .iter()
@@ -180,10 +202,12 @@ pub(crate) fn check_file(file: &str, source: &str, args: &CheckArgs) -> ExitCode
                 .collect::<Vec<_>>();
             let _ = writeln!(
                 out,
-                "def fn_{id} : Fn where\n  sig := sig_{id}\n  entry := 0x{entry:x}#32\n  offsets := {size_offsets:?}\n  regVar := [{}]\n  fresh := {}\n  types := [{}]",
+                "def fn_{id} : Fn where\n  sig := sig_{id}\n  entry := 0x{entry:x}#32\n  offsets := {size_offsets:?}\n  regVar := [{}]\n  fresh := {}\n  types := [{}]\n  callees := [{}]\n  loops := [{}]",
                 kept.join(", "),
                 record.fresh,
                 points.join(", "),
+                callees.join(", "),
+                loops.join(", "),
             );
         }
         checked.push(&sig.name);
@@ -192,7 +216,11 @@ pub(crate) fn check_file(file: &str, source: &str, args: &CheckArgs) -> ExitCode
         return fail("no safe Thumb functions have a signature".into());
     }
     if image.is_some() {
-        return crate::cli::check_thumb_lean(file, &out, args);
+        if has_calls {
+            let functions = order.iter().map(|name| format!("fn_{name}")).collect::<Vec<_>>();
+            let _ = writeln!(out, "def program : List Fn := [{}]", functions.join(", "));
+        }
+        return crate::cli::check_thumb_lean(file, &out, args, has_calls);
     }
     for name in checked {
         println!("{name}: checked (Thumb assembly)");

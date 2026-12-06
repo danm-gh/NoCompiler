@@ -113,3 +113,11 @@ The Thumb adapter is 595 lines, plus 201 lines for CLI and certificate
 integration and 926 lines for the reused parser. The adapter also
 supports aligned stack slots and conditional forward edges following
 a comparison. This checkpoint has passed the targeted release compile.
+
+Thumb direct calls use the shared callee ordering, signature instantiation,
+register obligations, and result-register transfer. Annotated Thumb loops
+use the common interval layout, edge substitutions, and decrease checks.
+The linked export uses the existing Lean program checker for call graphs.
+At this checkpoint, the RV64 and AArch64 checkers total 7,533 lines.
+Thumb adds corpus fixtures for a direct call, a countdown, and a loop
+whose measure fails to decrease.

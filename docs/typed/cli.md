@@ -4,13 +4,15 @@
 
 ## Inputs
 
-`safe check` reads typed assembly for RV64 (`riscv64`) or AArch64 (`aarch64`), and typed leaf assembly or Lean `Armv7em.Fn` modules (`.lean`) for ARMv7E-M / Thumb-2 (`thumb`, aliases `thumbv7em`, `armv7em`, `armv7m`, `cortex-m`). It selects the target from `--target`, a recognizable linked image (ELF64 `EM_RISCV` / `EM_AARCH64` or ELF32 `EM_ARM` with Thumb interworking bit handling), or source detection, with RV64 as the fallback. `--prove` requires both `--image FILE.elf` and `--export-lean OUT.lean` (for Thumb-2, `--image` is an `ET_EXEC` ELF32 and the Lean checker verifies `Armv7em.Fn.check` and proves `Armv7em.Fn.check_sound`). `safe link` checks groups of RV64 files.
+`safe check` reads typed assembly for RV64 (`riscv64`) or AArch64 (`aarch64`), and typed assembly or Lean `Armv7em.Fn` modules (`.lean`) for ARMv7E-M / Thumb-2 (`thumb`, aliases `thumbv7em`, `armv7em`, `armv7m`, `cortex-m`). It selects the target from `--target`, a recognizable linked image (ELF64 `EM_RISCV` / `EM_AARCH64` or ELF32 `EM_ARM` with Thumb interworking bit handling), or source detection, with RV64 as the fallback. `--prove` requires both `--image FILE.elf` and `--export-lean OUT.lean` (for Thumb-2, `--image` is an `ET_EXEC` ELF32 and the Lean checker uses `Armv7em.Fn.check_sound` for leaf certificates and `Armv7em.Prog.check_sound` for linked call graphs). `safe link` checks groups of RV64 files.
 
-The Thumb assembly route supports a leaf profile with affine scalar
-arithmetic, scalar loads and stores, aligned immediate SP adjustments,
-forward `b`/`cbz`/`cbnz`, and `bx lr`. Use a linked `--image` for
-export or proof. The checker builds the point table from the assembly
-and rechecks it against the linked machine code in Lean.
+The Thumb assembly route supports affine scalar arithmetic, scalar loads
+and stores, aligned immediate SP adjustments, direct `bl` calls to safe
+functions in the same file, and loops with an `inv` and a `decreases`
+measure. Save and restore LR explicitly around calls, for example using
+a 4-byte stack slot in an 8-byte aligned frame. Use a linked `--image`
+for export or proof. Lean rechecks the assembly-derived point table
+against the linked machine code and checks callees in dependency order.
 
 `equiv check` and `equiv infer` accept RV64 linked `FILE:ENTRY:SIZE` ranges, with decimal or `0x` numbers. `equiv prove` takes two `FILE.s[:FUNCTION]` or linked `FILE.elf:FUNCTION` / `FILE.elf:START:END` inputs (ELF64 RV64/AArch64 or ELF32 `EM_ARM` Thumb-2, stripping the Thumb bit from `STT_FUNC` addresses) and accepts `--target riscv64|aarch64|thumb` for ambiguous assembly. Thumb-2 pairs use `--infer lean` (`Armv7em.Rel.infer`) and prove `Armv7em.Rel.PartialEquiv` in `--kernel` (`decide +kernel`) or native mode.
 

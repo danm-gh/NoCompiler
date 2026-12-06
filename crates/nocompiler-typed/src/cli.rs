@@ -255,7 +255,7 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
     }
     if target == crate::target::Target::Thumb {
         return if file.ends_with(".lean") {
-            check_thumb_lean(file, &src, &args)
+            check_thumb_lean(file, &src, &args, false)
         } else {
             crate::thumb::cli::check_file(file, &src, &args)
         };
@@ -601,7 +601,7 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
 ///
 /// Runs the Lean checker on hand-supplied or assembly-generated `Fn` records,
 /// optionally bound to an ELF32 `EM_ARM` image.
-pub(crate) fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs) -> ExitCode {
+pub(crate) fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs, linked_program: bool) -> ExitCode {
     use crate::lean_runtime::{self, Limits, Mode};
     use std::fmt::Write as _;
 
@@ -718,6 +718,9 @@ pub(crate) fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs) -> ExitC
             "  IO.println s!\"THUMB_CHK {name} {{{id}.check {prof} code}}\""
         );
     }
+    if linked_program {
+        let _ = writeln!(eval_module, "  IO.println s!\"THUMB_PROGRAM {{Prog.check {prof} code [] program}}\"");
+    }
     let _ = writeln!(eval_module, "end {module}");
     let ws = match lean_runtime::workspace("thumb-safe-", None) {
         Ok(w) => w,
@@ -745,6 +748,7 @@ pub(crate) fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs) -> ExitC
             verdicts.insert(name.to_string(), val.trim() == "true");
         }
     }
+    let program_ok = !linked_program || run.out.lines().any(|line| line == "THUMB_PROGRAM true");
     if verdicts.len() != fn_defs.len() {
         let msg = run
             .out
@@ -754,7 +758,10 @@ pub(crate) fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs) -> ExitC
         return input_error(format!("{file}: {msg}"));
     }
 
-    let mut all_accepted = true;
+    let mut all_accepted = program_ok;
+    if !program_ok {
+        println!("{file}: REJECTED [lean] Armv7em.Prog.check returned false");
+    }
     for (name, _) in &fn_defs {
         let ok = verdicts.get(name).copied().unwrap_or(false);
         if ok {
@@ -776,7 +783,12 @@ pub(crate) fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs) -> ExitC
     };
     if let Some(out) = &args.export_lean {
         let mut proof_module = base_module;
-        if args.prove && blocked.is_none() {
+        if args.prove && blocked.is_none() && linked_program {
+            let _ = writeln!(
+                proof_module,
+                "theorem checked_program : Prog.check {prof} code [] program = true := by decide +kernel\n\n                 theorem program_ok (T : TokEnv32) : Lib.Ok {prof} code T (Prog.lib [] program) :=\n                   Prog.check_sound program (by intro _ _ _ h; cases h) checked_program"
+            );
+        } else if args.prove && blocked.is_none() {
             for (name, id) in &fn_defs {
                 let tid = crate::export::lean_ident(name)
                     .trim_matches(['«', '»'])
@@ -795,12 +807,21 @@ pub(crate) fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs) -> ExitC
             return input_error(format!("{out}: {e}"));
         }
         if args.prove && blocked.is_none() {
+            let linked_proof = linked_program.then(|| {
+                crate::prove::run_lean(&dir, &proof_module, &format!("{module}.program_ok"))
+            });
             for (name, _) in &fn_defs {
                 let tid = crate::export::lean_ident(name)
                     .trim_matches(['«', '»'])
                     .to_string();
-                let thm = format!("{module}.meets_{tid}");
-                match crate::prove::run_lean(&dir, &proof_module, &thm) {
+                let thm = if linked_program {
+                    format!("{module}.program_ok")
+                } else {
+                    format!("{module}.meets_{tid}")
+                };
+                let proof = linked_proof.clone()
+                    .unwrap_or_else(|| crate::prove::run_lean(&dir, &proof_module, &thm));
+                match proof {
                     Ok(ax) if crate::prove::standard(&ax) => {
                         println!("prove: {thm} (axioms: {})", ax.join(", "));
                         proved.insert(
@@ -841,7 +862,7 @@ pub(crate) fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs) -> ExitC
         let funcs: Vec<serde_json::Value> = fn_defs
             .iter()
             .map(|(name, _)| {
-                let ok = verdicts.get(name).copied().unwrap_or(false);
+                let ok = program_ok && verdicts.get(name).copied().unwrap_or(false);
                 let status = if !ok {
                     "rejected"
                 } else if proved.contains_key(name) {
