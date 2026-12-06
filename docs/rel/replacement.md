@@ -246,6 +246,18 @@ Caller-saved registers:
 - Region preconditions are not determined by the ABI: stack arguments, globals, TLS, FP mode,
   footprint and struct returns are part of `Rin`.
 
+Relational call contracts (`Core/RelCall.lean`; one call model, agreed with D in coord.md 04:54):
+- `RelContract T`: a `CallContract` shape per side (`Core.CallProof`; `Holds` from the ISA's ABI
+  facts, M7), `Rin` on the entries, `Rout` on entries and exits.
+- `RelContract.Refines`: `RegionRefines` of the two callees under their delegated permissions.
+- `RelContract.seg`: inside the callers (permissions ≥ loans), every finished left run through
+  the callee is matched with `Rout`, given the left callee's totality.
+- `RelSim.ofCalls`: the one composition theorem. Every related running pair either takes its own
+  segment or is at a callee entry with a met contract (`AtCall`); then the two programs are a
+  `RelSim`.
+- The RV64 interim regions and unchanged callees (`Rel/ReplaceCtxTypedRV64`: `regionSegZ`,
+  `sameRun`) become instances once RV64 has a `CallTarget` step matching its `IsaLowering` (C).
+
 ## 6. Safety (later milestone)
 
 `MemSafe` and `FaultFree` are defined only after the correspondence with the existing
