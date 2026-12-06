@@ -43,7 +43,7 @@ theorem eG_in : C.domL.mem eG := by decide +kernel
 
 theorem hout : ∀ q, ¬ C.domL.mem q → AgreeRV64.sub (C.agr q) (fun _ => true) = true ∧ C.ra q = none := by
   intro q hq
-  refine ⟨by decide +kernel, ?_⟩
+  refine ⟨(by decide +kernel : AgreeRV64.sub (fun _ => true) (fun _ => true) = true), ?_⟩
   simp only [C, beq_iff_eq]
   have h1 : q ≠ eF := fun e => hq (e ▸ eF_in)
   have h2 : q ≠ eG := fun e => hq (e ▸ eG_in)
