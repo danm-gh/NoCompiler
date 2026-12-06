@@ -1,6 +1,7 @@
 import NoCompiler.A64.Sem
 import NoCompiler.A64.Lower.VectorFlow
 import NoCompiler.A64.Lower.BranchFlow
+import NoCompiler.A64.Lower.IndirectFlow
 import NoCompiler.A64.Lower.Extension
 import NoCompiler.Typed.Check
 
@@ -1374,6 +1375,7 @@ def svcOk (K : SysContract) (k : Nat) (S : Ty) : Bool :=
 /-- Check the lowered PC transitions of ordinary direct branches and NOP. -/
 def controlOk (k : Nat) : Arm64.Instr → Bool
   | .nop => Lower.checkFlow .nop (f.pcOf k) (f.pcOf (k + 1))
+  | .ret r => Lower.checkIndirect (.ret r) r (f.pcOf k)
   | .b off =>
     (f.callees.lookup (f.pcOf k + off)).isSome ||
       (f.target k off).any (fun j => Lower.checkFlow (.b off) (f.pcOf k) (f.pcOf j))

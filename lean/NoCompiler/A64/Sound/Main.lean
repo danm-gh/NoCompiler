@@ -151,9 +151,11 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
     split at hi0
     · -- the return
       have hr := ret_sound hst he hpre h hi0
-      refine Core.Reach.one hd ⟨_, .exec h.run hi' trivial (by rw [exec_ret]; exact h.run)⟩ ?_
+      obtain ⟨hret, hretExec⟩ := Lower.checkIndirect_sound h.run ((Sig.spec f.sig T).perm (ιp, F) s0)
+        (Lower.checkIndirect_ret (.gpr 30#5) s.pc)
+      refine Core.Reach.one hd ⟨_, .exec h.run hi' hret (by rw [hretExec]; exact h.run)⟩ ?_
       intro s' hst'
-      rw [step_det hi' trivial hst']
+      rw [step_det hi' hret hst']
       exact .inl ⟨hr.1, hr.2, ret_frame h⟩
     · -- a call
       rename_i off
@@ -305,8 +307,10 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
     split at hi0
     · -- the return
       have hr := ret_sound hst he hpre h hi0
-      refine ⟨hd, ⟨_, .exec h.run hi' trivial (by rw [exec_ret]; exact h.run)⟩, fun s' hst' => ?_⟩
-      rw [step_det hi' trivial hst']
+      obtain ⟨hret, hretExec⟩ := Lower.checkIndirect_sound h.run ((Sig.spec f.sig T).perm (ιp, F) s0)
+        (Lower.checkIndirect_ret (.gpr 30#5) s.pc)
+      refine ⟨hd, ⟨_, .exec h.run hi' hret (by rw [hretExec]; exact h.run)⟩, fun s' hst' => ?_⟩
+      rw [step_det hi' hret hst']
       exact Core.ReachP.of_done (.inl ⟨hr.1, hr.2, ret_frame h⟩)
     · -- a call
       rename_i off
