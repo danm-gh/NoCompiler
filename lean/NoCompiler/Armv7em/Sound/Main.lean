@@ -919,8 +919,12 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
   cases i with
   | nop wd =>
     unfold Fn.stepBody at hstep; dsimp only at hstep
-    exact finish_step_reach sf he hpre hk hd hi (hPureOk (by simpa using hAccessExec)) hpc hw
-      (by simpa using hExec) hnoPc hitWf h hitEq (fun _ _ => rfl) hstep
+    obtain ⟨q, hok, hex, hpost⟩ := Lower.Flow.checkNop_sound prof _ hpc h.it hitWf hstep
+    obtain ⟨hnext, hedge⟩ := Bool.and_eq_true_iff.mp hpost
+    have hpc' : q.pc = f.pcOf (k + 1) := beq_iff_eq.mp hnext
+    rw [hpc'] at hex
+    exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) rfl
+      (h.setPc_it hnoPc (f.pcOf (k + 1)) q.it) (fun _ _ => rfl) hedge
   | it firstCond mask =>
     unfold Fn.stepBody at hstep; dsimp only at hstep
     split at hstep

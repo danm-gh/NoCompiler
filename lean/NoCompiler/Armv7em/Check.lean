@@ -1,4 +1,5 @@
 import NoCompiler.Armv7em.Sem
+import NoCompiler.Armv7em.Transfer
 import NoCompiler.Typed.CheckBase
 import NoCompiler.Core.Rank
 
@@ -522,7 +523,9 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
   let setFlagsOpt (S' : Ty) (sf sup : Bool) (fl? : Option Flags32) : Ty :=
     if effFlags sf sup then { S' with flags := fl? } else S'
   match i with
-  | .nop _ => goNext S
+  | .nop width =>
+    Lower.Flow.checkNop width (f.pcOf k) S.it fun q =>
+      q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { S with it := q.it }
   | .it firstCond mask =>
     if inIT || firstCond == 0xF#4 || mask == 0#4 then false
     else f.edgeOk k (k + 1) { S with it := firstCond ++ mask }

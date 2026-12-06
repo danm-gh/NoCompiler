@@ -1,8 +1,8 @@
-import NoCompiler.Armv7em.Lower
+import NoCompiler.Armv7em.Check
 
 namespace TypedTests.ThumbLowering
 
-open NoCompiler NoCompiler.Armv7em NoCompiler.Shared
+open NoCompiler.Armv7em NoCompiler.Shared
 
 private def entry : State :=
   { regs := fun _ => 0, pc := 0x1000#32, flagN := false, flagZ := false,
@@ -12,6 +12,18 @@ private def nopRun := (Lower.lower (.nop 2)).map fun ops =>
   (MOp.run Lower.sem ops (Lower.view entry)).1.toOption.map fun s => (s.pc, s.aux.1)
 
 example : nopRun = some (some (0x1002#32, 0#8)) := by decide +kernel
+
+/-- On the layout already checked by `instrOk`, the lowered NOP has the previous edge verdict. -/
+theorem nop_verdict (f : Fn) (k width : Nat) (S : Ty)
+    (hw : f.offOf (k + 1) = f.offOf k + width) :
+    f.stepBody k S (.nop width) =
+      f.edgeOk k (k + 1)
+        { S with it := if (S.it.toNat &&& 0xF) != 0 then State.itAdvance S.it else 0#8 } := by
+  unfold Fn.stepBody; dsimp only
+  rw [Lower.Flow.checkNop_eq]
+  have hp : f.pcOf k + BitVec.ofNat 32 width = f.pcOf (k + 1) := by
+    simp [Fn.pcOf, hw, NoCompiler.Shared.add_ofNat_add]
+  simp [hp]
 
 private def run (i : Instr) (s : State) :=
   (Lower.lower i).map fun ops =>
@@ -61,5 +73,21 @@ example : testHandoff true = (some 0x2000#32, false, []) := by decide +kernel
 
 -- The untaken trap does not hand off, and the fault prevents the later store.
 example : testHandoff false = (none, false, []) := by decide +kernel
+
+private def flowEntry := Lower.Flow.entry 0x1000#32 0#8
+
+/-- The abstract checker follows nested branches through to the joined continuation. -/
+example :
+    Lower.Flow.transfer.check
+      [.ite .tt [.ite .tt [.setPc (.lit 0x2000#32)] []] [],
+       .setPc (.bin .add .pc (.lit 2#32))]
+      flowEntry (fun q => q.pc == 0x1002#32 || q.pc == 0x2002#32) = true := by
+  decide +kernel
+
+/-- A possible syscall handoff must be discharged explicitly. -/
+example :
+    Lower.Flow.transfer.check [.ite .tt [.ite .tt [.sys] []] []]
+      flowEntry (fun _ => true) = false := by
+  decide +kernel
 
 end TypedTests.ThumbLowering
