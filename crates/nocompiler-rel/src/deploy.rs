@@ -964,6 +964,175 @@ pub fn is_elf_pair(left: &str, right: &str) -> bool {
     elf_path(left).is_some() && elf_path(right).is_some()
 }
 
+/// Bind a compiled AArch64 replacement certificate to the two exact input files.
+pub(crate) fn verify_a64_l4(
+    left: &str,
+    right: &str,
+    module: &str,
+    keep: Option<&str>,
+) -> (Map<String, Value>, u8) {
+    use std::{fs, path::Path};
+
+    let mut result = Map::new();
+    let fail = |mut result: Map<String, Value>, status: &str, error: String, code| {
+        result.insert("status".into(), json!(status));
+        result.insert("error".into(), json!(error));
+        (result, code)
+    };
+    if !module.split('.').all(|part| {
+        let mut chars = part.chars();
+        chars
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    }) {
+        return fail(
+            result,
+            "invalid-input",
+            "invalid Lean module name".into(),
+            3,
+        );
+    }
+    let read_elf = |path: &str| {
+        let bytes = fs::read(path).map_err(|err| format!("{path}: {err}"))?;
+        if !bytes.starts_with(b"\x7fELF\x02\x01")
+            || u16_le(&bytes, 16) != Some(2)
+            || u16_le(&bytes, 18) != Some(EM_AARCH64)
+        {
+            return Err(format!("{path}: expected a little-endian AArch64 ET_EXEC"));
+        }
+        Ok(bytes)
+    };
+    let (left_bytes, right_bytes) = match (read_elf(left), read_elf(right)) {
+        (Ok(l), Ok(r)) => (l, r),
+        (Err(err), _) | (_, Err(err)) => return fail(result, "invalid-input", err, 3),
+    };
+    let parent = keep.map(Path::new);
+    if let Some(parent) = parent {
+        if let Err(err) = fs::create_dir_all(parent) {
+            return fail(result, "tool-error", err.to_string(), 6);
+        }
+    }
+    let dir = match lean_runtime::workspace("verify-a64-l4-", parent) {
+        Ok(dir) => dir.keep(),
+        Err(err) => return fail(result, "tool-error", err.to_string(), 6),
+    };
+    let proof = dir.join("Deployed.lean");
+    let source = format!(
+        r#"import NoCompiler.Deployment.L2
+import NoCompiler.Deployment.LinuxReplacementA64
+import {module}
+
+set_option maxRecDepth 100000
+namespace RelCheck
+def certificate : NoCompiler.Deployment.LinuxA64.ReplacementCertificate
+    (elf_file "left.elf") (elf_file "right.elf") := {module}.certificate
+theorem deployed_l4 : certificate.Result := certificate.sound
+theorem deployed_candidate_hw : certificate.HardwareResult := certificate.hardware
+run_cmd do
+  let allowed := [`propext, `Classical.choice, `Quot.sound]
+  for theoremName in [`RelCheck.deployed_l4, `RelCheck.deployed_candidate_hw] do
+    for axiomName in ← Lean.collectAxioms theoremName do
+      unless allowed.contains axiomName do
+        throwError "nonstandard axiom in deployment proof: {{axiomName}}"
+#print axioms deployed_l4
+#print axioms deployed_candidate_hw
+end RelCheck
+"#
+    );
+    let write = || -> std::io::Result<()> {
+        fs::write(dir.join("left.elf"), &left_bytes)?;
+        fs::write(dir.join("right.elf"), &right_bytes)?;
+        fs::write(&proof, source)
+    };
+    if let Err(err) = write() {
+        return fail(result, "tool-error", err.to_string(), 6);
+    }
+    result.insert("module".into(), json!(proof));
+    let run = lean_runtime::run(
+        &prove::lean_dir(),
+        &proof,
+        Mode::Env,
+        Limits {
+            wall_secs: Some(3600),
+            memory: Some("8G"),
+            ..Limits::default()
+        },
+    );
+    if !run.success() {
+        let (status, code) = if run.completion == lean_runtime::Completion::Failed {
+            ("not-established", 1)
+        } else {
+            ("tool-error", 6)
+        };
+        return fail(result, status, run.diagnostic().into(), code);
+    }
+    let Some(used) = axioms(&run.out, "deployed_l4") else {
+        return fail(
+            result,
+            "not-established",
+            "missing L4 axiom report".into(),
+            1,
+        );
+    };
+    let Some(hardware_used) = axioms(&run.out, "deployed_candidate_hw") else {
+        return fail(
+            result,
+            "not-established",
+            "missing hardware axiom report".into(),
+            1,
+        );
+    };
+    if used
+        .iter()
+        .chain(&hardware_used)
+        .any(|a| !["propext", "Classical.choice", "Quot.sound"].contains(&a.as_str()))
+    {
+        return fail(result, "not-established", "nonstandard axioms".into(), 1);
+    }
+    for (path, expected) in [(left, &left_bytes), (right, &right_bytes)] {
+        if !fs::read(path).is_ok_and(|now| &now == expected) {
+            return fail(
+                result,
+                "tool-error",
+                format!("{path} changed during verification"),
+                6,
+            );
+        }
+    }
+    result.insert("status".into(), json!("verified-l4"));
+    result.insert("target".into(), json!("aarch64"));
+    result.insert("theorem".into(), json!("RelCheck.deployed_l4"));
+    result.insert("axioms".into(), json!(used));
+    result.insert(
+        "images".into(),
+        json!({
+            "left": {"path": left, "sha256": format!("{:x}", Sha256::digest(&left_bytes))},
+            "right": {"path": right, "sha256": format!("{:x}", Sha256::digest(&right_bytes))},
+        }),
+    );
+    result.insert(
+        "hardware".into(),
+        json!({
+            "theorem": "RelCheck.deployed_candidate_hw",
+            "axioms": hardware_used,
+            "hypotheses": [
+                {"name": "legal", "category": "environment"},
+                {"name": "handler", "category": "environment"},
+                {"name": "pre", "category": "input-contract"},
+                {"name": "mapped", "category": "input-contract"},
+                {"name": "protectCode", "category": "input-contract"}
+            ]
+        }),
+    );
+    let hypotheses: Vec<_> = ["coupled", "aux", "legalL", "legalR"]
+        .into_iter()
+        .map(|name| json!({"name": name, "category": "environment"}))
+        .collect();
+    result.insert("hypotheses".into(), json!(hypotheses));
+    (result, 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

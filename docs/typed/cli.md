@@ -4,7 +4,7 @@
 
 ## Inputs
 
-`safe check` reads typed assembly for RV64 (`riscv64`) or AArch64 (`aarch64`), and typed assembly or Lean `Armv7em.Fn` modules (`.lean`) for ARMv7E-M / Thumb-2 (`thumb`, aliases `thumbv7em`, `armv7em`, `armv7m`, `cortex-m`). It selects the target from `--target`, a recognizable linked image (ELF64 `EM_RISCV` / `EM_AARCH64` or ELF32 `EM_ARM` with Thumb interworking bit handling), or source detection, with RV64 as the fallback. `--prove` requires both `--image FILE.elf` and `--export-lean OUT.lean` (for Thumb-2, `--image` is an `ET_EXEC` ELF32 and the Lean checker uses `Armv7em.Fn.check_sound` for leaf certificates and `Armv7em.Prog.check_sound` for linked call graphs). `safe link` checks groups of RV64 files or Thumb assembly files. Use `safe link --target thumb caller.s callee.s` to check cross-file direct calls.
+`safe check` reads typed assembly for RV64 (`riscv64`) or AArch64 (`aarch64`), and typed assembly or Lean `Armv7em.Fn` modules (`.lean`) for ARMv7E-M / Thumb-2 (`thumb`, aliases `thumbv7em`, `armv7em`, `armv7m`, `cortex-m`). It selects the target from `--target`, a recognizable linked image (ELF64 `EM_RISCV` / `EM_AARCH64` or ELF32 `EM_ARM` with Thumb interworking bit handling), or source detection, with RV64 as the fallback. `--prove` requires both `--image FILE.elf` and `--export-lean OUT.lean` (for Thumb-2, `--image` is an `ET_EXEC` ELF32 and the Lean checker uses `Armv7em.Fn.check_sound` for leaf certificates and `Armv7em.Prog.check_sound` for linked call graphs). `safe link` checks groups of RV64, AArch64, or Thumb assembly files. Use `safe link --target thumb caller.s callee.s` to check cross-file direct calls.
 
 Use `safe link --target thumb caller.s callee.s --image linked.elf
 --prove --certs --export-lean Linked.lean` to check a closed group of Thumb
@@ -21,6 +21,14 @@ a 4-byte stack slot in an 8-byte aligned frame, or save it with
 `push {r4, lr}` and return with `pop {r4, pc}`. Use a linked `--image`
 for export or proof. Lean rechecks the assembly-derived point table
 against the linked machine code and checks callees in dependency order.
+
+For AArch64, use `safe link --target aarch64 FILE.s OTHER.s`. Each file is
+parsed separately, so function-local branch labels retain their scope.
+Repeated declarations must agree, each safe declaration needs a definition
+in the group, and duplicate function or data definitions and cycles through
+safe functions are rejected. Add `--prove --image FILE.elf --export-lean
+OUT.lean` to check and export proofs against the linked executable.
+Add `--certs` to check recorded point certificates and write `OUT.lean.certs.lean`.
 
 `equiv check` and `equiv infer` accept RV64 linked `FILE:ENTRY:SIZE` ranges, with decimal or `0x` numbers. `equiv prove` takes two `FILE.s[:FUNCTION]` or linked `FILE.elf:FUNCTION` / `FILE.elf:START:END` inputs (ELF64 RV64/AArch64 or ELF32 `EM_ARM` Thumb-2, stripping the Thumb bit from `STT_FUNC` addresses) and accepts `--target riscv64|aarch64|thumb` for ambiguous assembly. Thumb-2 pairs use `--infer lean` (`Armv7em.Rel.infer`) and prove `Armv7em.Rel.PartialEquiv` in `--kernel` (`decide +kernel`) or native mode.
 

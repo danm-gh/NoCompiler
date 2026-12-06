@@ -121,7 +121,7 @@ pub enum Command {
         #[command(subcommand)]
         command: nocompiler_rel::cli::EquivCommand,
     },
-    /// Request a kernel proof of RV64 replacement under the original typed contract.
+    /// Check replacement proofs for typed programs or linked ELF files.
     Verify(nocompiler_rel::prove::VerifyArgs),
     /// Build and type-check C, C++ or Rust for RV64.
     #[command(disable_help_flag = true)]

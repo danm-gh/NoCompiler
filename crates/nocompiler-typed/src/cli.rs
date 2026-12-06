@@ -43,7 +43,7 @@ enum LoopMode {
 
 #[derive(Args)]
 pub struct CheckArgs {
-    file: String,
+    pub(crate) file: String,
     #[arg(long, value_parser = parse_target)]
     target: Option<crate::target::Target>,
     #[arg(long)]
@@ -156,14 +156,19 @@ pub fn link(args: LinkArgs) -> ExitCode {
             let bytes = std::fs::read(args.image.as_ref()?).ok()?;
             Target::of_elf(&bytes)
         })
-        .or_else(|| detected.clone().find(|&target| target == Target::Thumb));
-    if target == Some(Target::Thumb) {
-        if detected.into_iter().any(|target| target != Target::Thumb) {
+        .or_else(|| detected.clone().find(|&target| target == Target::Thumb))
+        .or_else(|| detected.clone().next())
+        .unwrap_or(Target::Riscv64);
+    if target != Target::Riscv64 {
+        if target == Target::Thumb && detected.into_iter().any(|target| target != Target::Thumb) {
             return input_error("Thumb link inputs must all target Thumb");
+        }
+        if target == Target::Aarch64 && args.prove && args.export_lean.is_none() {
+            return input_error("AArch64 safe link --prove requires --export-lean");
         }
         let args = CheckArgs {
             file: files[0].0.clone(),
-            target,
+            target: Some(target),
             ledger: None,
             states: false,
             object: None,
@@ -175,13 +180,16 @@ pub fn link(args: LinkArgs) -> ExitCode {
             lean_dir: args.lean_dir,
             loops: args.loops,
         };
+        if target == Target::Aarch64 {
+            return crate::a64::cli::link_files(&files, &args);
+        }
         let sources = files
             .iter()
             .map(|(path, source)| (path.as_str(), source.as_str()));
         return crate::thumb::cli::check_sources(&args.file, sources, &args);
     }
     if args.certs {
-        return input_error("safe link --certs is available for Thumb-2");
+        return input_error("safe link --certs is available for AArch64 and Thumb-2");
     }
     let r = crate::link::link(
         &files,

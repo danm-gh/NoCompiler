@@ -153,25 +153,39 @@ pub fn link(files: &[(String, String)], opts: check::Options) -> LinkReport {
         .filter(|(_, (_, s))| s.kind == FnKind::Safe)
         .map(|(n, _)| n.as_str())
         .collect();
-    for &f in &safe {
-        let mut stack: Vec<String> = calls
-            .get(f)
-            .map(|c| c.iter().cloned().collect())
-            .unwrap_or_default();
+    for f in recursive_functions(&safe, &calls) {
+        rep.errors.push((
+            defined[f].0.clone(),
+            CheckError {
+                callee: None,
+                rule: Rule::Recursion,
+                line: 0,
+                msg: format!(
+                    "'{f}' is on a cycle of calls between safe functions across the files (S5)"
+                ),
+            },
+        ));
+    }
+    rep
+}
+
+pub(crate) fn recursive_functions<'a>(
+    safe: &BTreeSet<&'a str>,
+    calls: &BTreeMap<String, BTreeSet<String>>,
+) -> Vec<&'a str> {
+    let mut recursive = Vec::new();
+    for &f in safe {
+        let mut stack: Vec<&String> = calls.get(f).into_iter().flatten().collect();
         let mut seen = BTreeSet::new();
         while let Some(g) = stack.pop() {
             if g == f {
-                let file = defined[f].0.clone();
-                rep.errors.push((
-                    file,
-                    CheckError { callee: None, rule: Rule::Recursion, line: 0, msg: format!("'{f}' is on a cycle of calls between safe functions across the files (S5)") },
-                ));
+                recursive.push(f);
                 break;
             }
-            if safe.contains(g.as_str()) && seen.insert(g.clone()) {
-                stack.extend(calls.get(&g).into_iter().flatten().cloned());
+            if safe.contains(g.as_str()) && seen.insert(g) {
+                stack.extend(calls.get(g).into_iter().flatten());
             }
         }
     }
-    rep
+    recursive
 }
