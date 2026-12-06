@@ -204,11 +204,7 @@ fn a64_verdicts(name: &str, src: &str, expects: &[(String, String)]) -> Vec<Stri
 
 /// Run the Thumb assembly route without an image so this part of the corpus
 /// checks Rust verdicts without launching Lean.
-fn thumb_verdicts(
-    name: &str,
-    path: &std::path::Path,
-    expects: &[(String, String)],
-) -> Vec<String> {
+fn thumb_verdicts(name: &str, path: &std::path::Path, expects: &[(String, String)]) -> Vec<String> {
     let run = std::process::Command::new(env!("CARGO_BIN_EXE_nocompiler-typed"))
         .arg("check")
         .arg(path)
@@ -216,17 +212,25 @@ fn thumb_verdicts(
         .expect("run the typed checker");
     let stdout = String::from_utf8_lossy(&run.stdout);
     let stderr = String::from_utf8_lossy(&run.stderr);
-    expects.iter().filter_map(|(function, want)| {
-        let rejected = format!("{function}: rejected [");
-        let accepted = format!("{function}: checked ");
-        let got = if run.status.success() && stdout.lines().any(|line| line.starts_with(&accepted)) {
-            "accept".into()
-        } else {
-            stderr.lines().find_map(|line| {
-                let (rule, _) = line.strip_prefix(&rejected)?.split_once(']')?;
-                Some(format!("reject {rule}"))
-            }).unwrap_or_else(|| "missing".into())
-        };
-        (got != *want).then(|| format!("{name}: {function}: expected {want}, got {got} ({stderr})"))
-    }).collect()
+    expects
+        .iter()
+        .filter_map(|(function, want)| {
+            let rejected = format!("{function}: rejected [");
+            let accepted = format!("{function}: checked ");
+            let got =
+                if run.status.success() && stdout.lines().any(|line| line.starts_with(&accepted)) {
+                    "accept".into()
+                } else {
+                    stderr
+                        .lines()
+                        .find_map(|line| {
+                            let (rule, _) = line.strip_prefix(&rejected)?.split_once(']')?;
+                            Some(format!("reject {rule}"))
+                        })
+                        .unwrap_or_else(|| "missing".into())
+                };
+            (got != *want)
+                .then(|| format!("{name}: {function}: expected {want}, got {got} ({stderr})"))
+        })
+        .collect()
 }

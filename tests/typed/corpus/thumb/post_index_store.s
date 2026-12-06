@@ -4,7 +4,7 @@
 #:   in r0: int(p)
 #:   out r0: int(p + 4)
 #:   borrow p ↦ bytes[4] rw
-#:   where 4 ∣ p
+#:   requires 4 ∣ p
 #:   stack 0
 .syntax unified
 .thumb

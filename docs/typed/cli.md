@@ -150,3 +150,7 @@ exactly the object's function. Each difference is printed as `FILE:LINE: [rule] 
 | `text-encoding` | every `<offset>: <word>` comment matches the object |
 
 `safe check FILE.s --object OBJ.o` compares only the checked instructions.
+
+Thumb source-only checking also accepts guarded byte borrows, `int` fields with checked exit values, read-only `u8` fields, and transfers of whole fieldless writable heap
+ranges and tokens. These contracts currently require source-only mode
+because the Thumb Lean certificate checker uses a smaller signature profile.

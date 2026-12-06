@@ -144,11 +144,16 @@ pub fn link(args: LinkArgs) -> ExitCode {
             }
         }
     }
-    let detected = files.iter().filter_map(|(_, source)| Target::detect(source));
-    let target = args.target.or_else(|| {
-        let bytes = std::fs::read(args.image.as_ref()?).ok()?;
-        Target::of_elf(&bytes)
-    }).or_else(|| detected.clone().find(|&target| target == Target::Thumb));
+    let detected = files
+        .iter()
+        .filter_map(|(_, source)| Target::detect(source));
+    let target = args
+        .target
+        .or_else(|| {
+            let bytes = std::fs::read(args.image.as_ref()?).ok()?;
+            Target::of_elf(&bytes)
+        })
+        .or_else(|| detected.clone().find(|&target| target == Target::Thumb));
     if target == Some(Target::Thumb) {
         if detected.into_iter().any(|target| target != Target::Thumb) {
             return input_error("Thumb link inputs must all target Thumb");
@@ -167,7 +172,9 @@ pub fn link(args: LinkArgs) -> ExitCode {
             lean_dir: args.lean_dir,
             loops: args.loops,
         };
-        let sources = files.iter().map(|(path, source)| (path.as_str(), source.as_str()));
+        let sources = files
+            .iter()
+            .map(|(path, source)| (path.as_str(), source.as_str()));
         return crate::thumb::cli::check_sources(&args.file, sources, &args);
     }
     let r = crate::link::link(
@@ -629,7 +636,12 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
 ///
 /// Runs the Lean checker on hand-supplied or assembly-generated `Fn` records,
 /// optionally bound to an ELF32 `EM_ARM` image.
-pub(crate) fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs, linked_program: bool) -> ExitCode {
+pub(crate) fn check_thumb_lean(
+    file: &str,
+    src: &str,
+    args: &CheckArgs,
+    linked_program: bool,
+) -> ExitCode {
     use crate::lean_runtime::{self, Limits, Mode};
     use std::fmt::Write as _;
 
@@ -747,7 +759,10 @@ pub(crate) fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs, linked_p
         );
     }
     if linked_program {
-        let _ = writeln!(eval_module, "  IO.println s!\"THUMB_PROGRAM {{Prog.check {prof} code [] program}}\"");
+        let _ = writeln!(
+            eval_module,
+            "  IO.println s!\"THUMB_PROGRAM {{Prog.check {prof} code [] program}}\""
+        );
     }
     let _ = writeln!(eval_module, "end {module}");
     let ws = match lean_runtime::workspace("thumb-safe-", None) {
@@ -847,7 +862,8 @@ pub(crate) fn check_thumb_lean(file: &str, src: &str, args: &CheckArgs, linked_p
                 } else {
                     format!("{module}.meets_{tid}")
                 };
-                let proof = linked_proof.clone()
+                let proof = linked_proof
+                    .clone()
                     .unwrap_or_else(|| crate::prove::run_lean(&dir, &proof_module, &thm));
                 match proof {
                     Ok(ax) if crate::prove::standard(&ax) => {

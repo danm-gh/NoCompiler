@@ -9,7 +9,7 @@ use crate::lin::{Lin, Names, Var};
 use crate::point::{Point, StackSlots, slots_after_write};
 use crate::presburger::{self, QueryPolicy};
 use crate::program::{ContractFailure, ContractGoal, changed_preserved, check_register_contract};
-use crate::sig::{CapKind, Sig};
+use crate::sig::{CapKind, Sig, SigCap};
 use crate::syntax::Mode;
 use crate::target::Target;
 use crate::transfer::{
@@ -24,7 +24,9 @@ const LR: u8 = 14;
 const PC: u8 = 15;
 const KEPT: [u8; 10] = [LR, 4, 5, 6, 7, 8, 9, 10, 11, SP];
 
-pub(super) type Ty = Point<BTreeMap<u8, Lin>, Formula, StackSlots<i128, ()>, (), Option<Compare>>;
+type Owned = crate::point::HeldCapability<Var, Option<usize>>;
+pub(super) type Ty =
+    Point<BTreeMap<u8, Lin>, Formula, StackSlots<i128, ()>, Owned, Option<Compare>>;
 
 /// The operands of the last comparison, at their 32-bit width.
 #[derive(Clone, PartialEq, Eq)]
@@ -123,9 +125,11 @@ fn memory_address(
         AddrMode::Offset { rn, imm } => (rn, Lin::konst(imm as i128), Indexing::Offset),
         AddrMode::PreIndex { rn, imm } => (rn, Lin::konst(imm as i128), Indexing::Before),
         AddrMode::PostIndex { rn, imm } => (rn, Lin::konst(imm as i128), Indexing::After),
-        AddrMode::RegOffset { rn, rm, shift } if shift < 32 => {
-            (rn, state.regs.get(&rm)?.scale(1i128 << shift)?, Indexing::Offset)
-        }
+        AddrMode::RegOffset { rn, rm, shift } if shift < 32 => (
+            rn,
+            state.regs.get(&rm)?.scale(1i128 << shift)?,
+            Indexing::Offset,
+        ),
         _ => return None,
     };
     let (address, writeback) = crate::transfer::address(
@@ -144,6 +148,70 @@ fn memory_address(
         }
     }
     Some((address, writeback.map(|value| (base, value))))
+}
+
+fn preserves_readonly_fields(
+    sig: &Sig,
+    start: &Lin,
+    end: &Lin,
+    prove: impl Fn(Formula) -> bool,
+) -> bool {
+    sig.borrow.iter().all(|clause| {
+        let CapKind::Bytes {
+            base,
+            fields,
+            u8s,
+            mode: Mode::Ro,
+            ..
+        } = &clause.kind
+        else {
+            return true;
+        };
+        let writes = std::iter::once((start, end));
+        let apart =
+            |goal: &Formula| prove(crate::transfer::guarded_fact(&clause.guard, goal.clone()));
+        crate::transfer::fields_unaffected(base, fields, writes, apart)
+            .is_some_and(|kept| kept.len() == fields.len())
+            && u8s.keys().all(|&offset| {
+                base.add_const(offset)
+                    .and_then(|byte| {
+                        crate::transfer::ranges_apart((start, end), (&byte, &byte.add_const(1)?))
+                    })
+                    .is_some_and(|goal| apart(&goal))
+            })
+    })
+}
+
+fn read_field(
+    state: &Ty,
+    facts: &[Formula],
+    address: &Lin,
+    width: u8,
+    signed: bool,
+) -> Option<Lin> {
+    state.caps.iter().find_map(|clause| {
+        if !entails(state, facts, &clause.guard) {
+            return None;
+        }
+        let CapKind::Bytes {
+            base, fields, u8s, ..
+        } = &clause.kind
+        else {
+            return None;
+        };
+        let offset = address.sub(base)?.as_const()?;
+        match (width, signed) {
+            (1, false) => u8s.get(&offset).cloned(),
+            (4, _) => fields.get(&offset).cloned().or_else(|| {
+                let whole = fields.get(&offset.checked_sub(4)?)?;
+                whole
+                    .as_const()
+                    .map(|value| Lin::konst(value.div_euclid(WORD).rem_euclid(WORD)))
+                    .or_else(|| in_word(state, facts, whole).then(|| Lin::konst(0)))
+            }),
+            _ => None,
+        }
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -165,26 +233,30 @@ fn memory_region(
     if align > 1 && !prove(&Formula::Dvd(align as i128, access.address.clone())) {
         return None;
     }
-    let borrowed = sig.borrow.iter().any(|clause| {
-        let CapKind::Bytes {
-            base: start,
-            len,
-            mode,
-            ..
-        } = &clause.kind
-        else {
-            return false;
-        };
-        (!write || *mode == Mode::Rw)
-            && access
-                .covered(
-                    (start, len),
-                    &clause.guard,
-                    AccessProof::BoundsThenGuard,
-                    |_, goal| prove(goal),
-                )
-                .unwrap_or(false)
-    });
+    let borrowed = state
+        .caps
+        .iter()
+        .map(|cap| (&cap.guard, &cap.kind))
+        .any(|(guard, kind)| {
+            let CapKind::Bytes {
+                base: start,
+                len,
+                mode,
+                ..
+            } = kind
+            else {
+                return false;
+            };
+            (!write || *mode == Mode::Rw)
+                && access
+                    .covered(
+                        (start, len),
+                        guard,
+                        AccessProof::BoundsThenGuard,
+                        |_, goal| prove(goal),
+                    )
+                    .unwrap_or(false)
+        });
     if borrowed {
         return Some(Memory::Borrowed);
     }
@@ -199,6 +271,89 @@ fn memory_region(
         .then_some(Memory::Stack)
 }
 
+fn retained_fields<'a>(
+    state: &Ty,
+    facts: &[Formula],
+    writes: impl Iterator<Item = (&'a Lin, &'a Lin)> + Clone,
+) -> Option<BTreeMap<Var, BTreeMap<i128, Lin>>> {
+    state
+        .caps
+        .iter()
+        .filter_map(|cap| {
+            let CapKind::Bytes {
+                base,
+                fields,
+                mode: Mode::Rw,
+                ..
+            } = &cap.kind
+            else {
+                return None;
+            };
+            Some(
+                crate::transfer::fields_unaffected(base, fields, writes.clone(), |goal| {
+                    entails(state, facts, goal)
+                })
+                .map(|fields| (cap.id, fields)),
+            )
+        })
+        .collect()
+}
+
+fn write_fields(
+    state: &mut Ty,
+    facts: &[Formula],
+    start: &Lin,
+    width: u8,
+    value: Option<&Lin>,
+) -> Option<()> {
+    let end = start.add_const(width as i128)?;
+    let mut retained = retained_fields(state, facts, std::iter::once((start, &end)))?;
+    for cap in &state.caps {
+        let CapKind::Bytes {
+            base,
+            fields,
+            mode: Mode::Rw,
+            ..
+        } = &cap.kind
+        else {
+            continue;
+        };
+        let Some((offset, value)) = start.sub(base)?.as_const().zip(value) else {
+            continue;
+        };
+        if width != 4 || !in_word(state, facts, value) {
+            continue;
+        }
+        let updated = if let Some(old) = fields.get(&offset) {
+            let high = old
+                .as_const()
+                .map(|old| Lin::konst(old.div_euclid(WORD) * WORD))
+                .or_else(|| in_word(state, facts, old).then(|| Lin::konst(0)));
+            high.and_then(|high| high.add(value))
+                .map(|new| (offset, new))
+        } else {
+            let low_offset = offset.checked_sub(4)?;
+            fields.get(&low_offset).and_then(|old| {
+                let low = old
+                    .as_const()
+                    .map(|old| Lin::konst(old.rem_euclid(WORD)))
+                    .or_else(|| in_word(state, facts, old).then(|| old.clone()))?;
+                low.add(&value.scale(WORD)?).map(|new| (low_offset, new))
+            })
+        };
+        if let Some((offset, value)) = updated {
+            retained.get_mut(&cap.id)?.insert(offset, value);
+        }
+    }
+    for cap in &mut state.caps {
+        if let (CapKind::Bytes { fields, .. }, Some(known)) =
+            (&mut cap.kind, retained.remove(&cap.id))
+        {
+            *fields = known;
+        }
+    }
+    Some(())
+}
 fn stack_block(
     state: &mut Ty,
     base: &[Formula],
@@ -207,16 +362,19 @@ fn stack_block(
     regs: &[u8],
     pop: bool,
 ) -> Option<Option<Lin>> {
-    if regs.is_empty() || regs.iter().any(|&reg| reg == SP)
-        || regs.windows(2).any(|pair| pair[0] >= pair[1])
-    {
+    if regs.is_empty() || regs.contains(&SP) || regs.windows(2).any(|pair| pair[0] >= pair[1]) {
         return None;
     }
     let sp = state.regs.get(&SP)?;
     let size = 4 * regs.len() as i128;
     let position = sp.sub(entry_sp)?.as_const()?;
-    let low = if pop { position } else { position.checked_sub(size)? };
-    if low < -budget || low.checked_add(size)? > 0
+    let low = if pop {
+        position
+    } else {
+        position.checked_sub(size)?
+    };
+    if low < -budget
+        || low.checked_add(size)? > 0
         || !entails(state, base, &Formula::Dvd(4, sp.clone()))
     {
         return None;
@@ -236,7 +394,9 @@ fn stack_block(
             state.slots.wide = slots_after_write(&state.slots.wide, Some(offset), 4, 4, value);
         }
     }
-    state.regs.insert(SP, entry_sp.add_const(if pop { low + size } else { low })?);
+    state
+        .regs
+        .insert(SP, entry_sp.add_const(if pop { low + size } else { low })?);
     Some(target)
 }
 
@@ -294,16 +454,96 @@ fn supported_signature(sig: &Sig) -> bool {
     !(sig.partial
         || sig.syscall
         || sig.frame.is_some()
-        || !sig.take.is_empty()
-        || !sig.give.is_empty()
-        || sig.borrow.iter().any(|clause| {
-            clause.guard != Formula::True
-                || !clause.exit_fields().is_empty()
-                || !matches!(&clause.kind, CapKind::Bytes { heap: false, fields, u8s, .. }
-                    if fields.is_empty() && u8s.is_empty())
-        })
+        || sig
+            .take
+            .iter()
+            .chain(&sig.give)
+            .any(|clause| match &clause.kind {
+                CapKind::Token(_) => false,
+                CapKind::Bytes {
+                    heap,
+                    mode,
+                    fields,
+                    u8s,
+                    ..
+                } => !heap || *mode != Mode::Rw || !fields.is_empty() || !u8s.is_empty(),
+            })
+        || sig
+            .borrow
+            .iter()
+            .any(|clause| !matches!(&clause.kind, CapKind::Bytes { heap: false, .. }))
         || sig.ins.iter().any(|(reg, _)| reg.0 >= LR)
         || sig.outs.iter().any(|(reg, _)| reg.0 >= PC))
+}
+
+pub(super) fn supports_lean(sig: &Sig) -> bool {
+    supported_signature(sig)
+        && sig.take.is_empty()
+        && sig.give.is_empty()
+        && sig.borrow.iter().all(|clause| {
+            clause.guard == Formula::True
+                && clause.exit_fields().is_empty()
+                && matches!(
+                    &clause.kind, CapKind::Bytes {fields, u8s, ..}
+                        if fields.is_empty() && u8s.is_empty(),
+                )
+        })
+}
+
+fn match_owned(
+    state: &Ty,
+    base: &[Formula],
+    clauses: impl IntoIterator<Item = Option<SigCap>>,
+) -> Option<Vec<Var>> {
+    let mut used = Vec::new();
+    for clause in clauses {
+        let clause = clause?;
+        if entails(state, base, &Formula::negate(clause.guard.clone())) {
+            continue;
+        }
+        let under_guard = |goal| {
+            entails(
+                state,
+                base,
+                &crate::transfer::guarded_fact(&clause.guard, goal),
+            )
+        };
+        let cap = state.caps.iter().find(|cap| {
+            cap.origin.is_none()
+                && !used.contains(&cap.id)
+                && under_guard(cap.guard.clone())
+                && entails(
+                    state,
+                    base,
+                    &crate::transfer::guarded_fact(&cap.guard, clause.guard.clone()),
+                )
+                && match (&cap.kind, &clause.kind) {
+                    (CapKind::Token(a), CapKind::Token(b)) => a == b,
+                    (
+                        CapKind::Bytes {
+                            base: a,
+                            len: l,
+                            heap: true,
+                            mode: Mode::Rw,
+                            ..
+                        },
+                        CapKind::Bytes {
+                            base: b,
+                            len: m,
+                            heap: true,
+                            mode: Mode::Rw,
+                            ..
+                        },
+                    ) => {
+                        Formula::eq(a, b).is_some_and(under_guard)
+                            && Formula::eq(l, m).is_some_and(under_guard)
+                    }
+                    _ => false,
+                }
+        })?;
+        used.push(cap.id);
+    }
+    Some(used)
 }
 
 fn call(
@@ -313,69 +553,197 @@ fn call(
     caller: &Sig,
     base: &[Formula],
     entry_sp: &Lin,
-    stack_start: &Lin,
     line: usize,
 ) -> Result<(), CheckError> {
     let error = |rule, message| CheckError::new(rule, line, message);
     let prove = |goal: &Formula| entails(state, base, goal);
     let le = |a: &Lin, b: &Lin| Formula::le(a, b).is_some_and(|g| prove(&g));
-    let sp = state.regs.get(&SP).filter(|sp| {
-        prove(&Formula::Dvd(8, (*sp).clone()))
-            && le(sp, entry_sp)
-            && sp.add_const(-callee.stack).is_some_and(|low| le(stack_start, &low))
-    }).ok_or_else(|| error(Rule::CallStack, "callee stack must fit and be 8-byte aligned"))?;
+    let stack_start = entry_sp
+        .add_const(-caller.stack)
+        .ok_or_else(|| error(Rule::CallStack, "caller stack range overflows"))?;
+    let sp = state
+        .regs
+        .get(&SP)
+        .filter(|sp| {
+            prove(&Formula::Dvd(8, (*sp).clone()))
+                && le(sp, entry_sp)
+                && sp
+                    .add_const(-callee.stack)
+                    .is_some_and(|low| le(&stack_start, &low))
+        })
+        .ok_or_else(|| {
+            error(
+                Rule::CallStack,
+                "callee stack must fit and be 8-byte aligned",
+            )
+        })?;
     let mut input = BTreeMap::new();
     crate::point::seed_bindings(
         &mut input,
         &callee.params,
-        callee.ins.iter().filter_map(|(r, expected)| {
-            state.regs.get(&r.0).map(|actual| (expected, actual))
-        }),
+        callee
+            .ins
+            .iter()
+            .filter_map(|(r, expected)| state.regs.get(&r.0).map(|actual| (expected, actual))),
     );
     if callee.params.iter().any(|param| !input.contains_key(param)) {
         return Err(error(Rule::CallInst, "cannot infer callee parameters"));
     }
-    check_register_contract(&callee.ins, &callee.pre, &input, |r| state.regs.get(&r.0), |goal| {
-        match goal {
+    check_register_contract(
+        &callee.ins,
+        &callee.pre,
+        &input,
+        |r| state.regs.get(&r.0),
+        |goal| match goal {
             ContractGoal::Register(have, want) => equivalent(state, base, have, want),
             ContractGoal::Condition(goal) => prove(goal),
+        },
+    )
+    .map_err(|failure| match failure {
+        ContractFailure::Register(_) => {
+            error(Rule::CallArg, "callee input binding does not follow")
         }
-    }).map_err(|failure| match failure {
-        ContractFailure::Register(_) => error(Rule::CallArg, "callee input binding does not follow"),
-        ContractFailure::Condition(_) => error(Rule::CallPre, "callee precondition does not follow"),
+        ContractFailure::Condition(_) => {
+            error(Rule::CallPre, "callee precondition does not follow")
+        }
     })?;
-    let mut loans = Vec::new();
-    for clause in &callee.borrow {
-        let CapKind::Bytes { base: address, len, mode, .. } = &clause.kind else {
-            return Err(error(Rule::CallCap, "expected a byte borrow"));
-        };
-        let (address, length, end) = crate::transfer::instantiated_range(address, len, &input)
-            .ok_or_else(|| error(Rule::CallCap, "overflow in callee borrow"))?;
-        let zero = Lin::konst(0);
-        if !le(&zero, &address) || !le(&zero, &length) || !le(&end, &Lin::konst(WORD))
-            || !caller.borrow.iter().any(|clause| match &clause.kind {
-                CapKind::Bytes {base, len, mode: caller_mode, ..} => {
-                    caller_mode.permits(*mode)
-                        && le(base, &address)
-                        && base.add(len).is_some_and(|limit| le(&end, &limit))
-                }
-                _ => false,
-            })
+    let taken = match_owned(
+        state,
+        base,
+        callee
+            .take
+            .iter()
+            .map(|clause| clause.instantiate_output(&input)),
+    )
+    .ok_or_else(|| {
+        error(
+            Rule::CallCap,
+            "callee takes a capability the caller does not own",
+        )
+    })?;
+    for cap in state.caps.iter().filter(|cap| taken.contains(&cap.id)) {
+        if let CapKind::Bytes {
+            base: start, len, ..
+        } = &cap.kind
         {
-            return Err(error(Rule::CallCap, "callee borrow is outside caller permissions"));
-        }
-        for (other_start, other_end, other_mode) in &loans {
-            if (*mode == Mode::Rw || *other_mode == Mode::Rw)
-                && !le(&end, other_start) && !le(other_end, &address)
-            {
-                return Err(error(Rule::CallCap, "callee mutable borrows may overlap"));
+            if !start.add(len).is_some_and(|end| {
+                preserves_readonly_fields(caller, start, &end, |goal| prove(&goal))
+            }) {
+                return Err(error(
+                    Rule::CallCap,
+                    "callee takes storage that may contain a read-only field",
+                ));
             }
         }
-        loans.push((address, end, *mode));
+    }
+    let mut loans = Vec::new();
+    for clause in &callee.borrow {
+        let CapKind::Bytes {
+            base: address,
+            len,
+            mode,
+            fields,
+            u8s,
+            ..
+        } = &clause.kind
+        else {
+            return Err(error(Rule::CallCap, "expected a byte borrow"));
+        };
+        let invalid = || error(Rule::CallCap, "overflow in callee borrow");
+        let guard = clause
+            .guard
+            .map_lin(&mut |e| e.subst_all(&input))
+            .ok_or_else(invalid)?;
+        let under_guard = |goal| prove(&crate::transfer::guarded_fact(&guard, goal));
+        if under_guard(Formula::False) {
+            continue;
+        }
+        let (address, length, end) =
+            crate::transfer::instantiated_range(address, len, &input).ok_or_else(invalid)?;
+        let valid = Formula::and(vec![
+            Formula::Ge(address.clone()),
+            Formula::Ge(length.clone()),
+            Formula::le(&end, &Lin::konst(WORD)).ok_or_else(invalid)?,
+        ]);
+        let mut sources = Vec::new();
+        let held = state
+            .caps
+            .iter()
+            .filter(|cap| !taken.contains(&cap.id))
+            .map(|cap| (&cap.guard, &cap.kind));
+        for (held_guard, kind) in held {
+            let CapKind::Bytes {
+                base,
+                len,
+                mode: held_mode,
+                fields: held_fields,
+                u8s: held_u8s,
+                ..
+            } = kind
+            else {
+                continue;
+            };
+            if held_mode.permits(*mode) {
+                let limit = base.add(len).ok_or_else(invalid)?;
+                let bounds =
+                    crate::transfer::loan_bounds(&address, &length, &end, base, &limit, false)
+                        .ok_or_else(invalid)?;
+                let mut requirements = vec![held_guard.clone(), bounds];
+                let shift = address.sub(base).and_then(|diff| diff.as_const());
+                if !fields.is_empty() || !u8s.is_empty() {
+                    let Some(shift) = shift else { continue };
+                    for (required, known, modulus) in [
+                        (fields, held_fields, Some(1_i128 << 64)),
+                        (u8s, held_u8s, None),
+                    ] {
+                        for (&offset, expected) in required {
+                            let Some(value) = shift.checked_add(offset).and_then(|k| known.get(&k))
+                            else {
+                                requirements.push(Formula::False);
+                                break;
+                            };
+                            let expected = expected.subst_all(&input).ok_or_else(invalid)?;
+                            let difference = value.sub(&expected).ok_or_else(invalid)?;
+                            requirements.push(match modulus {
+                                Some(modulus) => Formula::Dvd(modulus, difference),
+                                None => Formula::Eq(difference),
+                            });
+                        }
+                    }
+                }
+                sources.push(Formula::and(requirements));
+            }
+        }
+        if !under_guard(valid) || !under_guard(Formula::or(sources)) {
+            return Err(error(
+                Rule::CallCap,
+                "callee borrow is outside caller permissions",
+            ));
+        }
+        for (other_start, other_end, other_mode, other_guard) in &loans {
+            if *mode == Mode::Rw || *other_mode == Mode::Rw {
+                let apart = Formula::or(vec![
+                    Formula::le(&end, other_start).ok_or_else(invalid)?,
+                    Formula::le(other_end, &address).ok_or_else(invalid)?,
+                ]);
+                if !under_guard(crate::transfer::guarded_fact(other_guard, apart)) {
+                    return Err(error(Rule::CallCap, "callee mutable borrows may overlap"));
+                }
+            }
+        }
+        if *mode == Mode::Rw && !preserves_readonly_fields(caller, &address, &end, under_guard) {
+            return Err(error(
+                Rule::CallCap,
+                "callee may overwrite a read-only field",
+            ));
+        }
+        loans.push((address, end, *mode, guard));
     }
 
     let slots = crate::point::stable_slots(&state.slots.wide, std::iter::empty(), |offset| {
-        entry_sp.add_const(offset).is_some_and(|address| le(sp, &address))
+        entry_sp
+            .add_const(offset)
+            .is_some_and(|address| le(sp, &address))
     });
     let overflow = || error(Rule::Syntax, "overflow in call result");
     let (regs, output) = crate::program::call_registers(
@@ -383,13 +751,59 @@ fn call(
         callee,
         input,
         |names, _, _| names.fresh("x"),
-        |_| state.regs.iter().filter(|(r, _)| **r != LR && KEPT.contains(r))
-            .map(|(&r, value)| (r, value.clone())).collect::<BTreeMap<_, _>>(),
-        |regs, r, value| { regs.insert(r.0, value); },
+        |_| {
+            state
+                .regs
+                .iter()
+                .filter(|(r, _)| **r != LR && KEPT.contains(r))
+                .map(|(&r, value)| (r, value.clone()))
+                .collect::<BTreeMap<_, _>>()
+        },
+        |regs, r, value| {
+            regs.insert(r.0, value);
+        },
         overflow,
     )?;
     for fact in &callee.post {
-        state.facts.push(fact.map_lin(&mut |e| e.subst_all(&output)).ok_or_else(overflow)?);
+        state.facts.push(
+            fact.map_lin(&mut |e| e.subst_all(&output))
+                .ok_or_else(overflow)?,
+        );
+    }
+    let taken_ranges = state
+        .caps
+        .iter()
+        .filter(|cap| taken.contains(&cap.id))
+        .filter_map(|cap| match &cap.kind {
+            CapKind::Bytes { base, len, .. } => Some(base.add(len).map(|end| (base, end))),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(overflow)?;
+    let writes = loans
+        .iter()
+        .filter(|(_, _, mode, guard)| {
+            *mode == Mode::Rw && !entails(state, base, &Formula::negate(guard.clone()))
+        })
+        .map(|(start, end, _, _)| (start, end))
+        .chain(taken_ranges.iter().map(|(start, end)| (*start, end)));
+    let retained = retained_fields(state, base, writes).ok_or_else(overflow)?;
+    crate::program::restore_borrowed_fields(&mut state.caps, callee, &output, retained)
+        .ok_or_else(overflow)?;
+    crate::program::remove_taken(&mut state.caps, taken);
+    for clause in crate::program::given_capabilities(callee, &output) {
+        let clause = clause.ok_or_else(overflow)?;
+        if let Some(fact) = capability_facts(
+            &clause.guard,
+            &clause.kind,
+            CapabilityValidity::RangeBounds,
+            WORD,
+        ) {
+            state.facts.push(fact);
+        }
+        state
+            .caps
+            .push(Owned::from_clause(names.fresh("cap"), None, clause));
     }
     state.regs = regs;
     state.slots.wide = slots;
@@ -405,7 +819,11 @@ pub(super) fn function(
 ) -> Result<Record, CheckError> {
     let error = |rule, line, message: &str| CheckError::new(rule, line, message);
     if !supported_signature(sig) {
-        return Err(error(Rule::Profile, sig.line, "signature outside the Thumb profile"));
+        return Err(error(
+            Rule::Profile,
+            sig.line,
+            "signature outside the Thumb profile",
+        ));
     }
     let count = func.instrs.len();
     if count == 0 {
@@ -419,6 +837,15 @@ pub(super) fn function(
     let mut entry = Ty {
         regs: kept.iter().map(|&(r, v)| (r, Lin::var(v))).collect(),
         facts: sig.pre.clone(),
+        caps: sig
+            .borrow
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(index, clause)| (Some(index), clause))
+            .chain(sig.take.iter().cloned().map(|clause| (None, clause)))
+            .map(|(origin, clause)| Owned::from_clause(names.fresh("cap"), origin, clause))
+            .collect(),
         ..Default::default()
     };
     for (r, value) in &sig.ins {
@@ -433,18 +860,33 @@ pub(super) fn function(
         }
     }
     let mut base: Vec<_> = sig
-        .borrow
-        .iter()
+        .entry_caps()
+        .filter(|clause| matches!(clause.kind, CapKind::Bytes { .. }))
         .map(|clause| {
             capability_facts(
                 &clause.guard,
                 &clause.kind,
-                CapabilityValidity::RangeBounds,
+                CapabilityValidity::FieldBounds,
                 WORD,
             )
             .ok_or_else(|| error(Rule::Sig, sig.line, "overflow in capability bounds"))
         })
         .collect::<Result<_, _>>()?;
+    for clause in &sig.borrow {
+        if let CapKind::Bytes { u8s, len, .. } = &clause.kind {
+            for (&offset, value) in u8s {
+                let invalid = || error(Rule::Sig, sig.line, "overflow in byte field");
+                let mut facts = Formula::unsigned_bounds(value, 256)
+                    .ok_or_else(invalid)?
+                    .to_vec();
+                facts.push(Formula::le(&Lin::konst(offset + 1), len).ok_or_else(invalid)?);
+                base.push(crate::transfer::guarded_fact(
+                    &clause.guard,
+                    Formula::and(facts),
+                ));
+            }
+        }
+    }
     let entry_sp = &entry.regs[&SP];
     let stack_start = entry_sp
         .add_const(-sig.stack)
@@ -459,30 +901,55 @@ pub(super) fn function(
     let entry_sp = entry_sp.clone();
     let slot = |address: &Lin| address.sub(&entry_sp).and_then(|offset| offset.as_const());
     let target_index = |index: usize, label: &str| {
-        func.labels.get(label).copied().filter(|&target| target < count)
-            .ok_or_else(|| error(Rule::Cfg, func.instrs[index].line, "branch target outside function"))
+        func.labels
+            .get(label)
+            .copied()
+            .filter(|&target| target < count)
+            .ok_or_else(|| {
+                error(
+                    Rule::Cfg,
+                    func.instrs[index].line,
+                    "branch target outside function",
+                )
+            })
     };
-    let successors = func.instrs.iter().enumerate().map(|(index, p)| {
-        let mut next = Vec::new();
-        match &p.instr {
-            Instr::B { target } => next.push(target_index(index, target)?),
-            Instr::BCond { target, .. } | Instr::Cbz { target, .. } => {
-                next.push(target_index(index, target)?);
-                next.extend((index + 1 < count).then_some(index + 1));
+    let successors = func
+        .instrs
+        .iter()
+        .enumerate()
+        .map(|(index, p)| {
+            let mut next = Vec::new();
+            match &p.instr {
+                Instr::B { target } => next.push(target_index(index, target)?),
+                Instr::BCond { target, .. } | Instr::Cbz { target, .. } => {
+                    next.push(target_index(index, target)?);
+                    next.extend((index + 1 < count).then_some(index + 1));
+                }
+                Instr::Bx { .. } | Instr::Pop { pop_pc: true, .. } => {}
+                _ => next.extend((index + 1 < count).then_some(index + 1)),
             }
-            Instr::Bx { .. } | Instr::Pop { pop_pc: true, .. } => {}
-            _ => next.extend((index + 1 < count).then_some(index + 1)),
-        }
-        Ok(next)
-    }).collect::<Result<_, CheckError>>()?;
+            Ok(next)
+        })
+        .collect::<Result<_, CheckError>>()?;
     let layout = crate::cfg::interval_layout(successors, |_, _| Ok::<_, CheckError>(()))?;
     let spans = crate::cfg::loop_spans(&layout.bodies, |index| index);
     if let Some(head) = crate::cfg::crossing_loop(&spans) {
-        return Err(error(Rule::Cfg, func.instrs[head].line, "crossing loop intervals"));
+        return Err(error(
+            Rule::Cfg,
+            func.instrs[head].line,
+            "crossing loop intervals",
+        ));
     }
     for (from, next) in layout.successors.iter().enumerate() {
-        if next.iter().any(|&to| spans.iter().any(|span| span.enters_middle(from, to))) {
-            return Err(error(Rule::Cfg, func.instrs[from].line, "edge enters the middle of a loop"));
+        if next
+            .iter()
+            .any(|&to| spans.iter().any(|span| span.enters_middle(from, to)))
+        {
+            return Err(error(
+                Rule::Cfg,
+                func.instrs[from].line,
+                "edge enters the middle of a loop",
+            ));
         }
     }
     let mut invariants = BTreeMap::new();
@@ -491,19 +958,33 @@ pub(super) fn function(
         let annotation = match (layout.bodies.get(&index), p.annots.as_slice()) {
             (None, []) => continue,
             (Some(_), [(_, crate::syntax::Annot::Inv(inv))]) if inv.is_loop => inv,
-            _ => return Err(error(Rule::LoopInv, p.line, "expected one invariant per Thumb loop head")),
+            _ => {
+                return Err(error(
+                    Rule::LoopInv,
+                    p.line,
+                    "expected one invariant per Thumb loop head",
+                ));
+            }
         };
-        let mut scope = sig.src_names.iter().filter(|(var, _)| sig.params.contains(var))
+        let mut scope = sig
+            .src_names
+            .iter()
+            .filter(|(var, _)| sig.params.contains(var))
             .map(|(&var, name)| (name.clone(), var))
             .collect::<crate::sig::Scope>();
         let vars = crate::sig::bind_point_variables(&annotation.vars, &mut scope, names);
         let (mut facts, measure) = crate::sig::point_constraints(annotation, &scope)
             .map_err(|msg| CheckError::new(Rule::LoopInv, p.line, msg))?;
-        let measure = measure.ok_or_else(|| error(Rule::LoopDecreases, p.line, "missing decreases measure"))?;
+        let measure = measure
+            .ok_or_else(|| error(Rule::LoopDecreases, p.line, "missing decreases measure"))?;
         let binding = |binding: &crate::syntax::SRegTy, facts: &mut Vec<Formula>| {
-            let expr = binding.expr.as_ref().ok_or_else(|| error(
-                Rule::LoopInv, p.line, "an invariant binding needs an affine expression",
-            ))?;
+            let expr = binding.expr.as_ref().ok_or_else(|| {
+                error(
+                    Rule::LoopInv,
+                    p.line,
+                    "an invariant binding needs an affine expression",
+                )
+            })?;
             let value = crate::sig::lin(expr, &scope)
                 .map_err(|msg| CheckError::new(Rule::LoopInv, p.line, msg))?;
             if let Some(range) = binding.range {
@@ -511,7 +992,10 @@ pub(super) fn function(
             }
             Ok(value)
         };
-        let mut regs: BTreeMap<_, _> = kept.iter().map(|&(reg, var)| (reg, Lin::var(var))).collect();
+        let mut regs: BTreeMap<_, _> = kept
+            .iter()
+            .map(|&(reg, var)| (reg, Lin::var(var)))
+            .collect();
         for reg in &annotation.regs {
             if reg.reg.0 >= PC {
                 return Err(error(Rule::LoopInv, p.line, "invariants cannot bind PC"));
@@ -520,10 +1004,19 @@ pub(super) fn function(
         }
         let mut wide = BTreeMap::new();
         for (offset, width, slot_binding) in &annotation.slots {
-            let offset = regs.get(&SP).and_then(|sp| sp.sub(&entry_sp))
-                .and_then(|sp| sp.add_const(*offset)).and_then(|address| address.as_const())
+            let offset = regs
+                .get(&SP)
+                .and_then(|sp| sp.sub(&entry_sp))
+                .and_then(|sp| sp.add_const(*offset))
+                .and_then(|address| address.as_const())
                 .filter(|_| *width == 4)
-                .ok_or_else(|| error(Rule::LoopInv, p.line, "expected a 4-byte slot at a fixed stack offset"))?;
+                .ok_or_else(|| {
+                    error(
+                        Rule::LoopInv,
+                        p.line,
+                        "expected a 4-byte slot at a fixed stack offset",
+                    )
+                })?;
             wide.insert(offset, binding(slot_binding, &mut facts)?);
         }
         loops.push(Loop {
@@ -532,37 +1025,77 @@ pub(super) fn function(
             vars: vars.clone(),
             measure: measure.clone(),
         });
-        invariants.insert(index, crate::point::Annotation {
-            state: Ty { regs, facts, slots: StackSlots { wide, narrow: () }, ..Default::default() },
-            bound: vars,
-            measure: Some(measure),
-            line: p.line,
-            extra: (),
-        });
+        invariants.insert(
+            index,
+            crate::point::Annotation {
+                state: Ty {
+                    regs,
+                    facts,
+                    slots: StackSlots { wide, narrow: () },
+                    caps: entry.caps.clone(),
+                    ..Default::default()
+                },
+                bound: vars,
+                measure: Some(measure),
+                line: p.line,
+                extra: (),
+            },
+        );
     }
     let check_invariant = |names: &mut Names, target: usize, incoming: &Ty| {
         let invariant = &invariants[&target];
-        let fail = || error(Rule::LoopInv, invariant.line, "incoming edge does not establish the invariant");
-        invariant.check_edge(names, incoming, |_, ann, source| {
-            let mut subst = BTreeMap::new();
-            crate::point::seed_bindings(&mut subst, &ann.bound, ann.state.regs.iter()
-                .filter_map(|(reg, expected)| source.regs.get(reg).map(|actual| (expected, actual))));
-            crate::point::seed_bindings(&mut subst, &ann.bound, ann.state.slots.wide.iter()
-                .filter_map(|(slot, expected)| source.slots.wide.get(slot).map(|actual| (expected, actual))));
-            if ann.bound.iter().any(|v| !subst.contains_key(v)) {
-                return Err(fail());
-            }
-            Ok(subst)
-        }, |_, ann, source, subst| {
-            crate::point::check_bindings(&source.regs, &ann.state.regs, subst, |a, b| {
-                equivalent(source, &base, a, b)
-            }).map_err(|_| fail())?;
-            crate::point::check_bindings(&source.slots.wide, &ann.state.slots.wide, subst, |a, b| {
-                equivalent(source, &base, a, b)
-            }).map_err(|_| fail())?;
-            crate::point::check_facts(&ann.state.facts, subst, |fact| entails(source, &base, fact))
+        let fail = || {
+            error(
+                Rule::LoopInv,
+                invariant.line,
+                "incoming edge does not establish the invariant",
+            )
+        };
+        if incoming.caps != invariant.state.caps {
+            return Err(fail());
+        }
+        invariant.check_edge(
+            names,
+            incoming,
+            |_, ann, source| {
+                let mut subst = BTreeMap::new();
+                crate::point::seed_bindings(
+                    &mut subst,
+                    &ann.bound,
+                    ann.state.regs.iter().filter_map(|(reg, expected)| {
+                        source.regs.get(reg).map(|actual| (expected, actual))
+                    }),
+                );
+                crate::point::seed_bindings(
+                    &mut subst,
+                    &ann.bound,
+                    ann.state.slots.wide.iter().filter_map(|(slot, expected)| {
+                        source.slots.wide.get(slot).map(|actual| (expected, actual))
+                    }),
+                );
+                if ann.bound.iter().any(|v| !subst.contains_key(v)) {
+                    return Err(fail());
+                }
+                Ok(subst)
+            },
+            |_, ann, source, subst| {
+                crate::point::check_bindings(&source.regs, &ann.state.regs, subst, |a, b| {
+                    equivalent(source, &base, a, b)
+                })
+                .map_err(|_| fail())?;
+                crate::point::check_bindings(
+                    &source.slots.wide,
+                    &ann.state.slots.wide,
+                    subst,
+                    |a, b| equivalent(source, &base, a, b),
+                )
+                .map_err(|_| fail())?;
+                crate::point::check_facts(&ann.state.facts, subst, |fact| {
+                    entails(source, &base, fact)
+                })
                 .map_err(|_| fail())
-        })
+            },
+        )
     };
     let mut points = vec![None; count];
     check_points(
@@ -581,6 +1114,21 @@ pub(super) fn function(
                 }
                 [state] => Some(state.clone()),
                 [first, peers @ ..] => {
+                    let caps = crate::point::join_capabilities(
+                        &first.caps,
+                        peers.iter().map(|point| point.caps.as_slice()),
+                        |a, b| a.id == b.id,
+                        crate::point::merge_capability,
+                    );
+                    if caps.len() != first.caps.len()
+                        || peers.iter().any(|point| point.caps.len() != caps.len())
+                    {
+                        return Err(error(
+                            Rule::Join,
+                            func.instrs[index].line,
+                            "incoming ownership differs",
+                        ));
+                    }
                     let (facts, wide) = first.join_facts_and_slots(peers, |fact| fact);
                     Some(Ty {
                         regs: crate::point::join_sparse_registers(
@@ -589,10 +1137,10 @@ pub(super) fn function(
                             |_| names.fresh("x"),
                         ),
                         facts,
+                        caps,
                         slots: StackSlots { wide, narrow: () },
                         extra: crate::point::agreed(&first.extra, peers.iter().map(|p| &p.extra))
                             .flatten(),
-                        ..Default::default()
                     })
                 }
             };
@@ -603,30 +1151,74 @@ pub(super) fn function(
             let p = &func.instrs[index];
             match &p.instr {
                 Instr::Bx { rm: LR, cond: None } => {
-                    if !state.regs.get(&LR).is_some_and(|value| {
-                        equivalent(&state, &base, value, &entry_lr)
-                    }) {
-                        return Err(error(Rule::RetPreserved, p.line, "lr does not hold the return address"));
+                    if !state
+                        .regs
+                        .get(&LR)
+                        .is_some_and(|value| equivalent(&state, &base, value, &entry_lr))
+                    {
+                        return Err(error(
+                            Rule::RetPreserved,
+                            p.line,
+                            "lr does not hold the return address",
+                        ));
                     }
                     return Ok(Step::Return(state));
                 }
                 Instr::Push { regs } => {
-                    stack_block(&mut state, &base, &entry_sp, sig.stack, regs, false)
-                        .ok_or_else(|| error(Rule::StackShape, p.line, "push exceeds the aligned stack frame"))?;
+                    stack_block(&mut state, &base, &entry_sp, sig.stack, regs, false).ok_or_else(
+                        || {
+                            error(
+                                Rule::StackShape,
+                                p.line,
+                                "push exceeds the aligned stack frame",
+                            )
+                        },
+                    )?;
+                    let start = state.regs[&SP].clone();
+                    let width = (4 * regs.len()) as u8;
+                    let end = start
+                        .add_const(width as i128)
+                        .ok_or_else(|| error(Rule::StackShape, p.line, "overflow in push range"))?;
+                    if !preserves_readonly_fields(sig, &start, &end, |goal| {
+                        entails(&state, &base, &goal)
+                    }) {
+                        return Err(error(
+                            Rule::MemWrite,
+                            p.line,
+                            "push may overwrite a read-only field",
+                        ));
+                    }
+                    write_fields(&mut state, &base, &start, width, None).ok_or_else(|| {
+                        error(Rule::MemWrite, p.line, "overflow in push field update")
+                    })?;
                 }
                 Instr::Pop { regs, pop_pc } => {
                     let mut regs = regs.clone();
                     if *pop_pc {
                         if regs.contains(&LR) {
-                            return Err(error(Rule::Profile, p.line, "pop cannot restore both lr and pc"));
+                            return Err(error(
+                                Rule::Profile,
+                                p.line,
+                                "pop cannot restore both lr and pc",
+                            ));
                         }
                         regs.push(PC);
                     }
                     let target = stack_block(&mut state, &base, &entry_sp, sig.stack, &regs, true)
-                        .ok_or_else(|| error(Rule::StackShape, p.line, "pop requires known aligned stack slots"))?;
+                        .ok_or_else(|| {
+                            error(
+                                Rule::StackShape,
+                                p.line,
+                                "pop requires known aligned stack slots",
+                            )
+                        })?;
                     if let Some(target) = target {
                         if !equivalent(&state, &base, &target, &entry_lr) {
-                            return Err(error(Rule::RetPreserved, p.line, "popped pc does not hold the return address"));
+                            return Err(error(
+                                Rule::RetPreserved,
+                                p.line,
+                                "popped pc does not hold the return address",
+                            ));
                         }
                         return Ok(Step::Return(state));
                     }
@@ -656,10 +1248,19 @@ pub(super) fn function(
                     ));
                 }
                 Instr::Bl { target } => {
-                    let callee = signatures.get(target)
-                        .filter(|sig| sig.kind == crate::syntax::FnKind::Safe && supported_signature(sig))
-                        .ok_or_else(|| error(Rule::CallSig, p.line, "expected a safe Thumb callee signature"))?;
-                    call(&mut state, names, callee, sig, &base, &entry_sp, &stack_start, p.line)?;
+                    let callee = signatures
+                        .get(target)
+                        .filter(|sig| {
+                            sig.kind == crate::syntax::FnKind::Safe && supported_signature(sig)
+                        })
+                        .ok_or_else(|| {
+                            error(
+                                Rule::CallSig,
+                                p.line,
+                                "expected a safe Thumb callee signature",
+                            )
+                        })?;
+                    call(&mut state, names, callee, sig, &base, &entry_sp, p.line)?;
                 }
                 Instr::Movt { rd, imm } if *rd < SP || *rd == LR => {
                     let old = state.regs.get(rd).and_then(Lin::as_const).ok_or_else(|| {
@@ -697,18 +1298,20 @@ pub(super) fn function(
                     signed,
                     mode,
                 } => {
-                    let (address, writeback) = memory_address(&state, &base, mode, *rt).ok_or_else(|| {
-                        error(
-                            Rule::Profile,
-                            p.line,
-                            "unsupported or unknown Thumb load address",
-                        )
-                    })?;
+                    let (address, writeback) = memory_address(&state, &base, mode, *rt)
+                        .ok_or_else(|| {
+                            error(
+                                Rule::Profile,
+                                p.line,
+                                "unsupported or unknown Thumb load address",
+                            )
+                        })?;
                     let access = Access {
                         address: &address,
                         width: *width as i128,
                     };
-                    if *rt == SP || *rt >= PC
+                    if *rt == SP
+                        || *rt >= PC
                         || memory_region(&state, &base, sig, &stack_start, access, *align, false)
                             .is_none()
                     {
@@ -718,8 +1321,13 @@ pub(super) fn function(
                             "load is not covered by an aligned byte range",
                         ));
                     }
+                    let field = read_field(&state, &base, &address, *width, *signed);
                     if let Some((reg, value)) = writeback {
                         state.regs.insert(reg, value);
+                    }
+                    if let Some(value) = field {
+                        state.regs.insert(*rt, value);
+                        return Ok(Step::Edges(vec![(index + 1, state)]));
                     }
                     if *width == 4
                         && let Some(value) = slot(&address)
@@ -747,13 +1355,14 @@ pub(super) fn function(
                     align,
                     mode,
                 } => {
-                    let (address, writeback) = memory_address(&state, &base, mode, *rt).ok_or_else(|| {
-                        error(
-                            Rule::Profile,
-                            p.line,
-                            "unsupported or unknown Thumb store address",
-                        )
-                    })?;
+                    let (address, writeback) = memory_address(&state, &base, mode, *rt)
+                        .ok_or_else(|| {
+                            error(
+                                Rule::Profile,
+                                p.line,
+                                "unsupported or unknown Thumb store address",
+                            )
+                        })?;
                     let access = Access {
                         address: &address,
                         width: *width as i128,
@@ -767,6 +1376,20 @@ pub(super) fn function(
                                     "store is not covered by an aligned writable range",
                                 )
                             })?;
+                    if !address.add_const(*width as i128).is_some_and(|end| {
+                        preserves_readonly_fields(sig, &address, &end, |goal| {
+                            entails(&state, &base, &goal)
+                        })
+                    }) {
+                        return Err(error(
+                            Rule::MemWrite,
+                            p.line,
+                            "store may overwrite a read-only field",
+                        ));
+                    }
+                    let stored = state.regs.get(rt).cloned();
+                    write_fields(&mut state, &base, &address, *width, stored.as_ref())
+                        .ok_or_else(|| error(Rule::MemWrite, p.line, "overflow in field update"))?;
                     if matches!(region, Memory::Stack) {
                         let offset = slot(&address);
                         let value = offset
@@ -856,16 +1479,98 @@ pub(super) fn function(
                     state.regs.get(&r.0).map(|actual| (expected, actual))
                 }),
             );
-            check_register_contract(&sig.outs, &sig.post, &output, |r| state.regs.get(&r.0), |goal| match goal {
-                ContractGoal::Register(have, want) => equivalent(&state, &base, have, want),
-                ContractGoal::Condition(goal) => entails(&state, &base, goal),
-            }).map_err(|failure| {
+            let mut fields = Vec::new();
+            for (index, clause) in sig.borrow.iter().enumerate() {
+                if entails(&state, &base, &Formula::negate(clause.guard.clone())) {
+                    continue;
+                }
+                let cap = state
+                    .caps
+                    .iter()
+                    .find(|cap| cap.origin == Some(index))
+                    .unwrap();
+                if let CapKind::Bytes { fields: known, .. } = &cap.kind {
+                    for (offset, expected) in clause.exit_fields() {
+                        let actual = known.get(&offset).ok_or_else(|| {
+                            error(
+                                Rule::RetBorrow,
+                                line,
+                                "borrowed field value is unknown at return",
+                            )
+                        })?;
+                        fields.push((&clause.guard, expected, actual));
+                    }
+                }
+            }
+            crate::point::seed_bindings(
+                &mut output,
+                &sig.out_vars,
+                fields
+                    .iter()
+                    .filter(|(guard, _, _)| entails(&state, &base, guard))
+                    .map(|(_, expected, actual)| (expected, *actual)),
+            );
+            for (guard, expected, actual) in fields {
+                if !expected
+                    .subst_all(&output)
+                    .and_then(|value| actual.sub(&value))
+                    .is_some_and(|diff| {
+                        entails(
+                            &state,
+                            &base,
+                            &crate::transfer::guarded_fact(guard, Formula::Dvd(1_i128 << 64, diff)),
+                        )
+                    })
+                {
+                    return Err(error(
+                        Rule::RetBorrow,
+                        line,
+                        "borrowed field does not satisfy its exit binding",
+                    ));
+                }
+            }
+            check_register_contract(
+                &sig.outs,
+                &sig.post,
+                &output,
+                |r| state.regs.get(&r.0),
+                |goal| match goal {
+                    ContractGoal::Register(have, want) => equivalent(&state, &base, have, want),
+                    ContractGoal::Condition(goal) => entails(&state, &base, goal),
+                },
+            )
+            .map_err(|failure| {
                 let message = match failure {
-                    ContractFailure::Register(_) => "return register does not satisfy its output binding",
+                    ContractFailure::Register(_) => {
+                        "return register does not satisfy its output binding"
+                    }
                     ContractFailure::Condition(_) => "return postcondition does not follow",
                 };
                 error(Rule::RetOut, line, message)
-            })
+            })?;
+            if match_owned(
+                &state,
+                &base,
+                crate::program::given_capabilities(sig, &output),
+            )
+            .is_none_or(|given| {
+                given.len()
+                    != state
+                        .caps
+                        .iter()
+                        .filter(|cap| {
+                            cap.origin.is_none()
+                                && !entails(&state, &base, &Formula::negate(cap.guard.clone()))
+                        })
+                        .count()
+            }) {
+                return Err(error(
+                    Rule::RetGive,
+                    line,
+                    "return must transfer the declared capabilities",
+                ));
+            }
+            Ok(())
         },
         |_, index| {
             error(
@@ -879,9 +1584,18 @@ pub(super) fn function(
             let substitution = check_invariant(names, to, &state)?;
             let measure = invariants[&to].measure.as_ref().unwrap();
             crate::transfer::check_decrease(
-                measure, &substitution, crate::transfer::DecreaseProof::SeparateGoals,
+                measure,
+                &substitution,
+                crate::transfer::DecreaseProof::SeparateGoals,
                 |fact| entails(&state, &base, fact),
-            ).map_err(|_| error(Rule::LoopDecreases, func.instrs[from].line, "loop measure must be nonnegative and decrease"))
+            )
+            .map_err(|_| {
+                error(
+                    Rule::LoopDecreases,
+                    func.instrs[from].line,
+                    "loop measure must be nonnegative and decrease",
+                )
+            })
         },
     )?;
     Ok(Record {

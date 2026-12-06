@@ -240,7 +240,6 @@ impl Mode {
     }
 }
 
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct SField {
     pub off: i128,
@@ -775,7 +774,8 @@ impl<'a> P<'a> {
                 exit_side = true;
                 s.outs.extend(self.list(|p| p.regty())?);
             } else if self.eat_kw("borrow") {
-                s.borrow.extend(self.list(|p| p.cap(false))?);
+                s.borrow
+                    .extend(self.list(|p| p.cap(p.target == crate::target::Target::Thumb))?);
             } else if self.eat_kw("take") {
                 s.take.extend(self.list(|p| p.cap(false))?);
             } else if self.eat_kw("give") {

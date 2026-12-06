@@ -3,7 +3,7 @@
 #: fn spin [n]
 #:   in r0: int(n)
 #:   out r0: int(0)
-#:   where 0 ≤ n, n < 4294967296
+#:   requires 0 ≤ n, n < 4294967296
 #:   stack 0
 .syntax unified
 .thumb

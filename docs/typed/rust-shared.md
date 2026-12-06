@@ -121,3 +121,19 @@ The linked export uses the existing Lean program checker for call graphs.
 At this checkpoint, the RV64 and AArch64 checkers total 7,533 lines.
 Thumb adds corpus fixtures for a direct call, a countdown, and a loop
 whose measure fails to decrease.
+
+Thumb source checking now reuses the shared capability representation and
+join, permission comparison, range and field invalidation checks, and
+call ownership transfer. Its linked certificate path uses the existing
+Thumb Lean signature profile. The Rust extensions use an explicit
+source-only profile while the Lean checker is extended.
+
+| Formatted checkpoint | RV64 checker | AArch64 checker | Combined | Thumb checker | Shared core | Certificate helpers |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Thumb capability checking | 3,798 | 3,750 | 7,548 | 1,607 | 1,820 | 175 |
+
+The common-core count here covers `cfg.rs`, `point.rs`, `transfer.rs` and
+`program.rs`. Thumb's checker count includes its ARM-specific address,
+stack and subword field transfers. Current restrictions include
+fieldless heap ownership and field updates that can be represented as
+a known low or high 32-bit word of an existing 64-bit field.

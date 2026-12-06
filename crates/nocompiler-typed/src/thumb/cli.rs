@@ -94,25 +94,43 @@ pub(crate) fn check_sources<'a>(
     let mut out = String::from(
         "import NoCompiler.Armv7em.Sound.Main\n\nopen NoCompiler NoCompiler.Armv7em\n",
     );
-    let safe: Vec<_> = signatures.values().filter(|s| s.kind == FnKind::Safe)
-        .map(|s| s.name.as_str()).collect();
+    let safe: Vec<_> = signatures
+        .values()
+        .filter(|s| s.kind == FnKind::Safe)
+        .map(|s| s.name.as_str())
+        .collect();
     let dependencies = |name: &str| -> Vec<String> {
-        functions.iter().filter(|f| f.name == name).flat_map(|f| &f.instrs)
+        functions
+            .iter()
+            .filter(|f| f.name == name)
+            .flat_map(|f| &f.instrs)
             .filter_map(|p| match &p.instr {
                 parse::Instr::Bl { target } => Some(target.clone()),
                 _ => None,
-            }).collect()
+            })
+            .collect()
     };
     let (order, blocked) = crate::cfg::callee_order(
-        &safe, dependencies, |_| false, crate::cfg::CalleeOrder::FirstReady,
+        &safe,
+        dependencies,
+        |_| false,
+        crate::cfg::CalleeOrder::FirstReady,
     );
     if !blocked.is_empty() {
-        return fail(format!("missing safe callee or recursive call among {}", blocked.join(", ")));
+        return fail(format!(
+            "missing safe callee or recursive call among {}",
+            blocked.join(", ")
+        ));
     }
     let has_calls = safe.iter().any(|name| !dependencies(name).is_empty());
     if image.is_some() {
         for sig in safe.iter().map(|name| &signatures[*name]) {
-            let _ = writeln!(out, "def sig_{} : NoCompiler.Typed.Sig := {}", sig.name, lean_sig(sig));
+            let _ = writeln!(
+                out,
+                "def sig_{} : NoCompiler.Typed.Sig := {}",
+                sig.name,
+                lean_sig(sig)
+            );
         }
     }
     let mut checked = Vec::new();
@@ -145,6 +163,12 @@ pub(crate) fn check_sources<'a>(
             }
         };
         if let Some(((base, text), symbols, sizes)) = &image {
+            if !check::supports_lean(sig) {
+                return fail(format!(
+                    "{}: signature requires a Thumb Lean certificate extension",
+                    sig.name
+                ));
+            }
             let Some(&entry) = symbols.get(&sig.name) else {
                 return fail(format!("{} is missing from the linked image", sig.name));
             };
@@ -166,7 +190,10 @@ pub(crate) fn check_sources<'a>(
             }
             let id = &sig.name;
             let mut callees = Vec::new();
-            for target in dependencies(id).into_iter().collect::<std::collections::BTreeSet<_>>() {
+            for target in dependencies(id)
+                .into_iter()
+                .collect::<std::collections::BTreeSet<_>>()
+            {
                 let Some(address) = symbols.get(&target) else {
                     return fail(format!("{target} is missing from the linked image"));
                 };
@@ -205,11 +232,19 @@ pub(crate) fn check_sources<'a>(
                     )
                 },
             );
-            let loops = record.loops.iter().map(|lp| {
-                let vars: Vec<_> = lp.vars.iter().map(|v| v.0).collect();
-                format!("{{ head := {}, last := {}, vars := {vars:?}, meas := {} }}",
-                    lp.head, lp.last, lean_lin(&lp.measure))
-            }).collect::<Vec<_>>();
+            let loops = record
+                .loops
+                .iter()
+                .map(|lp| {
+                    let vars: Vec<_> = lp.vars.iter().map(|v| v.0).collect();
+                    format!(
+                        "{{ head := {}, last := {}, vars := {vars:?}, meas := {} }}",
+                        lp.head,
+                        lp.last,
+                        lean_lin(&lp.measure)
+                    )
+                })
+                .collect::<Vec<_>>();
             let kept = record
                 .kept
                 .iter()
@@ -232,7 +267,10 @@ pub(crate) fn check_sources<'a>(
     }
     if image.is_some() {
         if has_calls {
-            let functions = order.iter().map(|name| format!("fn_{name}")).collect::<Vec<_>>();
+            let functions = order
+                .iter()
+                .map(|name| format!("fn_{name}"))
+                .collect::<Vec<_>>();
             let _ = writeln!(out, "def program : List Fn := [{}]", functions.join(", "));
         }
         return crate::cli::check_thumb_lean(file, &out, args, has_calls);

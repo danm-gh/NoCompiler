@@ -234,7 +234,9 @@ pub(crate) fn check_register_contract<'a>(
     read: impl Fn(Reg) -> Option<&'a Lin>,
     mut prove: impl FnMut(ContractGoal<'_>) -> bool,
 ) -> Result<(), ContractFailure<'a>> {
-    let bindings = registers.iter().map(|(reg, value)| (*reg, read(*reg), value));
+    let bindings = registers
+        .iter()
+        .map(|(reg, value)| (*reg, read(*reg), value));
     crate::point::check_values(bindings, substitution, |_, actual, expected| {
         prove(ContractGoal::Register(actual, expected))
     })

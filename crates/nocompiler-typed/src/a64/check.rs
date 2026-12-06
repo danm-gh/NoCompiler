@@ -1791,7 +1791,7 @@ impl Ck<'_> {
             );
         };
         // the arguments and the entry constraint
-        use crate::program::{ContractGoal, CallSite, check_register_contract};
+        use crate::program::{CallSite, ContractGoal, check_register_contract};
         check_register_contract(
             &g.ins,
             std::slice::from_ref(&pre),
@@ -1959,9 +1959,7 @@ impl Ck<'_> {
             else {
                 continue;
             };
-            if !self.ent(s, &capability.guard)
-                || !held_mode.permits(mode)
-            {
+            if !self.ent(s, &capability.guard) || !held_mode.permits(mode) {
                 continue;
             }
             let held_end = held_base.add(held_len).ok_or_else(overflow)?;

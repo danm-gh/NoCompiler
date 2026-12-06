@@ -3037,7 +3037,7 @@ impl<'a> FnCheck<'a> {
             }
         }
         // 2. arguments and constraints
-        use crate::program::{ContractGoal, CallSite, check_register_contract};
+        use crate::program::{CallSite, ContractGoal, check_register_contract};
         check_register_contract(
             &sg.ins,
             &sg.pre,
@@ -3607,22 +3607,39 @@ impl<'a> FnCheck<'a> {
         }
         use crate::program::{ContractFailure, ContractGoal, check_register_contract};
         if let Err(failure) = check_register_contract(
-            &me.outs, &me.post, &th, |r| Some(&st.regs[r.0 as usize]),
+            &me.outs,
+            &me.post,
+            &th,
+            |r| Some(&st.regs[r.0 as usize]),
             |goal| match goal {
-                ContractGoal::Register(have, want) => self.prove_eq64(st, have, want, "result register"),
+                ContractGoal::Register(have, want) => {
+                    self.prove_eq64(st, have, want, "result register")
+                }
                 ContractGoal::Condition(goal) => self.prove(st, goal, "postcondition"),
             },
         ) {
             let message = match failure {
-                ContractFailure::Register(BindingMismatch::Overflow) | ContractFailure::Condition(None) => {
+                ContractFailure::Register(BindingMismatch::Overflow)
+                | ContractFailure::Condition(None) => {
                     return Err(ovf_().into());
                 }
-                ContractFailure::Register(BindingMismatch::Value { key, actual, expected }) => {
+                ContractFailure::Register(BindingMismatch::Value {
+                    key,
+                    actual,
+                    expected,
+                }) => {
                     let have = actual.expect("RV64 register bindings are dense");
-                    format!("{key} is {} but 'out' needs {}{}", self.show(have), self.show(&expected), self.fail_detail(st))
+                    format!(
+                        "{key} is {} but 'out' needs {}{}",
+                        self.show(have),
+                        self.show(&expected),
+                        self.fail_detail(st)
+                    )
                 }
                 ContractFailure::Condition(Some(goal)) => format!(
-                    "the exit constraint {} does not follow{}", self.showf(&goal), self.fail_detail(st),
+                    "the exit constraint {} does not follow{}",
+                    self.showf(&goal),
+                    self.fail_detail(st),
                 ),
             };
             return self.err(Rule::RetOut, message);
