@@ -24,6 +24,35 @@ pub enum CapKind {
     Token(String),
 }
 
+impl CapKind {
+    pub(crate) fn subst(&self, th: &BTreeMap<Var, Lin>) -> Option<Self> {
+        Some(match self {
+            CapKind::Token(t) => CapKind::Token(t.clone()),
+            CapKind::Bytes {
+                base,
+                len,
+                mode,
+                heap,
+                fields,
+                u8s,
+            } => CapKind::Bytes {
+                base: base.subst_all(th)?,
+                len: len.subst_all(th)?,
+                mode: *mode,
+                heap: *heap,
+                fields: fields
+                    .iter()
+                    .map(|(k, e)| Some((*k, e.subst_all(th)?)))
+                    .collect::<Option<_>>()?,
+                u8s: u8s
+                    .iter()
+                    .map(|(k, e)| Some((*k, e.subst_all(th)?)))
+                    .collect::<Option<_>>()?,
+            },
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SigCap {
     pub guard: Formula,

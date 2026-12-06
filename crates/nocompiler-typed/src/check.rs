@@ -9,7 +9,7 @@ use crate::asm::{Func, PInstr, Program, Reloc};
 use crate::formula::Formula;
 use crate::isa::*;
 use crate::lin::{Lin, Names, TWO64, Var};
-use crate::point::Point;
+use crate::point::{Point, intersect_facts, intersect_slots};
 use crate::presburger::{self, Verdict};
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, Mode, SInv, SLin};
@@ -1449,10 +1449,12 @@ impl<'a> FnCheck<'a> {
                 out.regs[r.0 as usize] = Lin::var(self.fresh(r.name()));
             }
         }
-        out.facts
-            .retain(|(id, _)| edges.iter().all(|e| e.facts.iter().any(|(j, _)| j == id)));
-        out.slots
-            .retain(|k, v| edges.iter().all(|e| e.slots.get(k) == Some(v)));
+        out.facts = intersect_facts(
+            &edges[0].facts,
+            edges[1..].iter().map(|e| e.facts.as_slice()),
+            |(id, _)| id,
+        );
+        out.slots = intersect_slots(&edges[0].slots, edges[1..].iter().map(|e| &e.slots));
         let mut caps = Vec::new();
         for c in &edges[0].caps {
             let others: Vec<&Cap> = edges[1..]
@@ -3606,7 +3608,7 @@ impl<'a> FnCheck<'a> {
                 .guard
                 .map_lin(&mut |x| x.subst_all(&th2))
                 .ok_or_else(ovf_)?;
-            let kind = subst_kind(&g.kind, &th2).ok_or_else(ovf_)?;
+            let kind = g.kind.subst(&th2).ok_or_else(ovf_)?;
             let c = self.new_cap(guard, kind);
             st.caps.push(c);
         }
@@ -4167,7 +4169,7 @@ impl<'a> FnCheck<'a> {
             {
                 continue;
             }
-            let kind = subst_kind(&g.kind, &th).ok_or_else(ovf_)?;
+            let kind = g.kind.subst(&th).ok_or_else(ovf_)?;
             let mut found = None;
             for c in st.caps.clone() {
                 if used.contains(&c.id) {
@@ -4249,33 +4251,6 @@ struct Match {
     take: bool,
     token: bool,
     cap_id: u32,
-}
-
-fn subst_kind(k: &CapKind, th: &BTreeMap<Var, Lin>) -> Option<CapKind> {
-    Some(match k {
-        CapKind::Token(t) => CapKind::Token(t.clone()),
-        CapKind::Bytes {
-            base,
-            len,
-            mode,
-            heap,
-            fields,
-            u8s,
-        } => CapKind::Bytes {
-            base: base.subst_all(th)?,
-            len: len.subst_all(th)?,
-            mode: *mode,
-            heap: *heap,
-            fields: fields
-                .iter()
-                .map(|(k, e)| Some((*k, e.subst_all(th)?)))
-                .collect::<Option<_>>()?,
-            u8s: u8s
-                .iter()
-                .map(|(k, e)| Some((*k, e.subst_all(th)?)))
-                .collect::<Option<_>>()?,
-        },
-    })
 }
 
 fn signed64(c: i128) -> i128 {

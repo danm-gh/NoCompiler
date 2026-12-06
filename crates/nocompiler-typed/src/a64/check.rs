@@ -12,7 +12,7 @@ use crate::check::{CheckError, Rule};
 use crate::formula::Formula;
 use crate::isa::Reg;
 use crate::lin::{Lin, Names, TWO64, Var};
-use crate::point::Point;
+use crate::point::{Point, intersect_facts, intersect_slots, slots_after_write};
 use crate::presburger::{Verdict, prove};
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, SInv};
@@ -281,30 +281,7 @@ fn next_id(n_entry: usize, s: &Ty) -> usize {
 /// A callee's capability renamed by `rho` (the Lean `Cap.subst`).
 fn subst_cap(c: &SigCap, rho: &BTreeMap<Var, Lin>) -> Option<SigCap> {
     let guard = c.guard.map_lin(&mut |e| e.subst_all(rho))?;
-    let kind = match &c.kind {
-        CapKind::Token(t) => CapKind::Token(t.clone()),
-        CapKind::Bytes {
-            base,
-            len,
-            mode,
-            heap,
-            fields,
-            u8s,
-        } => CapKind::Bytes {
-            base: base.subst_all(rho)?,
-            len: len.subst_all(rho)?,
-            mode: *mode,
-            heap: *heap,
-            fields: fields
-                .iter()
-                .map(|(o, e)| Some((*o, e.subst_all(rho)?)))
-                .collect::<Option<_>>()?,
-            u8s: u8s
-                .iter()
-                .map(|(o, e)| Some((*o, e.subst_all(rho)?)))
-                .collect::<Option<_>>()?,
-        },
-    };
+    let kind = c.kind.subst(rho)?;
     Some(SigCap {
         guard,
         kind,
@@ -1694,42 +1671,12 @@ impl Ck<'_> {
 
     /// The 4-byte slots after a store of `n` bytes of `v` at `e` (the Lean `slots4After`).
     fn slots4_after(&self, s: &Ty, e: &Lin, n: i64, v: Option<Lin>) -> BTreeMap<i64, Lin> {
-        let Some(c) = self.off_of(e) else {
-            return BTreeMap::new();
-        };
-        let mut kept: BTreeMap<i64, Lin> = s
-            .slots
-            .narrow
-            .iter()
-            .filter(|(p, _)| **p + 4 <= c || c + n <= **p)
-            .map(|(p, e)| (*p, e.clone()))
-            .collect();
-        if let Some(v) = v
-            && n == 4
-        {
-            kept.insert(c, v);
-        }
-        kept
+        slots_after_write(&s.slots.narrow, self.off_of(e), n, 4, v)
     }
 
     /// The slots after a store of `n` bytes of `v` at `e` (the Lean `slotsAfter`).
     fn slots_after(&self, s: &Ty, e: &Lin, n: i64, v: Option<Lin>) -> BTreeMap<i64, Lin> {
-        let Some(c) = self.off_of(e) else {
-            return BTreeMap::new();
-        };
-        let mut kept: BTreeMap<i64, Lin> = s
-            .slots
-            .wide
-            .iter()
-            .filter(|(p, _)| **p + 8 <= c || c + n <= **p)
-            .map(|(p, e)| (*p, e.clone()))
-            .collect();
-        if let Some(v) = v
-            && n == 8
-        {
-            kept.insert(c, v);
-        }
-        kept
+        slots_after_write(&s.slots.wide, self.off_of(e), n, 8, v)
     }
 
     /// The capabilities' validity reads no memory (bytes without fields, no tokens): stores
@@ -2502,31 +2449,21 @@ fn join(tys: &[Ty], names: &mut Names) -> Ty {
             regs.insert(*r, Lin::var(names.fresh(Target::Aarch64.reg_name(Reg(*r)))));
         }
     }
-    let facts = first
-        .facts
-        .iter()
-        .filter(|p| tys[1..].iter().all(|t| t.facts.contains(p)))
-        .cloned()
-        .collect();
+    let facts = intersect_facts(
+        &first.facts,
+        tys[1..].iter().map(|t| t.facts.as_slice()),
+        |f| f,
+    );
     let flags = if tys[1..].iter().all(|t| t.extra.flags == first.extra.flags) {
         first.extra.flags.clone()
     } else {
         None
     };
-    let slots = first
-        .slots
-        .wide
-        .iter()
-        .filter(|(c, e)| tys[1..].iter().all(|t| t.slots.wide.get(c) == Some(e)))
-        .map(|(c, e)| (*c, e.clone()))
-        .collect();
-    let slots4 = first
-        .slots
-        .narrow
-        .iter()
-        .filter(|(c, e)| tys[1..].iter().all(|t| t.slots.narrow.get(c) == Some(e)))
-        .map(|(c, e)| (*c, e.clone()))
-        .collect();
+    let slots = intersect_slots(&first.slots.wide, tys[1..].iter().map(|t| &t.slots.wide));
+    let slots4 = intersect_slots(
+        &first.slots.narrow,
+        tys[1..].iter().map(|t| &t.slots.narrow),
+    );
     Ty {
         regs,
         facts,
