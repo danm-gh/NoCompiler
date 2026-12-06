@@ -267,6 +267,27 @@ theorem PointFrame.registerCall {caller : PointFrame} {T : TokEnv} {c : Code} {D
   obtain ⟨f, target, sig, hf⟩ := resolve dst g lookup
   exact caller.callContinuation structureOk pre edge target sig hf run
 
+/-- The result of a concrete return from an activation. -/
+def PointFrame.Returned (a : PointFrame) (T : TokEnv) (D : Dom) (t : Arm64.State) : Prop :=
+  ¬ InD D t ∧
+    (Sig.spec a.fn.sig T).Done (a.parameters, a.loans) a.entryState t ∧
+    Frame ((Sig.spec a.fn.sig T).perm (a.parameters, a.loans) a.entryState) a.entryState.mem t.mem
+
+/-- Evidence used to replace the current activation without pushing a return. -/
+def PointFrame.TailContinuation (caller : PointFrame) (T : TokEnv) (c : Code) (D : Dom)
+    (t : Arm64.State) : Prop :=
+  ∃ (callee : PointFrame) (Dg : Dom), callee.entryState = t ∧ callee.atPoint T t ∧
+      callee.fn.check c = true ∧ Entry Dg callee.fn.entry t ∧
+      Sig.Pre callee.fn.sig T callee.parameters callee.loans t ∧
+      Mapped ((Sig.spec callee.fn.sig T).perm (callee.parameters, callee.loans) t) t.mem ∧
+      (∀ u, ¬ InD Dg u →
+        (Sig.spec callee.fn.sig T).Done (callee.parameters, callee.loans) t u →
+        Frame ((Sig.spec callee.fn.sig T).perm (callee.parameters, callee.loans) t)
+          t.mem u.mem → ¬ InD D u ∧
+        (Sig.spec caller.fn.sig T).Done (caller.parameters, caller.loans) caller.entryState u ∧
+        Frame ((Sig.spec caller.fn.sig T).perm (caller.parameters, caller.loans)
+          caller.entryState) caller.entryState.mem u.mem)
+
 /-- A tail call replaces its activation and converts the delegated exit evidence. -/
 theorem PointFrame.tailCall {caller : PointFrame} {T : TokEnv} {c : Code} {D : Dom}
     {s t : Arm64.State} {k : Nat} {ι : Val} {S : Ty} {off : Word}
@@ -282,17 +303,7 @@ theorem PointFrame.tailCall {caller : PointFrame} {T : TokEnv} {c : Code} {D : D
     (resolve : ∀ g, caller.fn.callees.lookup (caller.fn.pcOf k + off) = some g →
       ∃ f : Fn, f.entry = caller.fn.pcOf k + off ∧
       f.sig = g ∧ f.check c = true) :
-    ∃ (callee : PointFrame) (Dg : Dom), callee.entryState = t ∧ callee.atPoint T t ∧
-      callee.fn.check c = true ∧ Entry Dg callee.fn.entry t ∧
-      Sig.Pre callee.fn.sig T callee.parameters callee.loans t ∧
-      Mapped ((Sig.spec callee.fn.sig T).perm (callee.parameters, callee.loans) t) t.mem ∧
-      (∀ u, ¬ InD Dg u →
-        (Sig.spec callee.fn.sig T).Done (callee.parameters, callee.loans) t u →
-        Frame ((Sig.spec callee.fn.sig T).perm (callee.parameters, callee.loans) t)
-          t.mem u.mem → ¬ InD D u ∧
-        (Sig.spec caller.fn.sig T).Done (caller.parameters, caller.loans) caller.entryState u ∧
-        Frame ((Sig.spec caller.fn.sig T).perm (caller.parameters, caller.loans)
-          caller.entryState) caller.entryState.mem u.mem) := by
+    caller.TailContinuation T c D t := by
   have ctx := ruleCtx_of_entry structureOk pre mapped holds
   obtain ⟨g, Dg, a, lookup, _, _, run⟩ := tail_parts structureOk entry pre ctx holds pc
     (caps_sep structureOk pre (params_eq_of_holds structureOk holds)) calls decode checked
@@ -344,6 +355,67 @@ theorem PointFrame.returnStep {callee : PointFrame} {T : TokEnv} {c : Code} {D :
   rw [step_det decode allowed step]
   obtain ⟨outside, done⟩ := ret_sound structureOk entry pre holds checked
   exact ⟨outside, done, ret_frame holds⟩
+
+/-- Classify the actual machine successor using the checked instruction rule. -/
+theorem PointFrame.checkedStep {a : PointFrame} {T : TokEnv} {c : Code} {D : Dom}
+    {s t : Arm64.State} (checked : a.fn.check c = true)
+    (entry : Entry D a.fn.entry a.entryState)
+    (pre : Sig.Pre a.fn.sig T a.parameters a.loans a.entryState)
+    (mapped : Mapped ((Sig.spec a.fn.sig T).perm
+      (a.parameters, a.loans) a.entryState) a.entryState.mem)
+    (calls : a.fn.CalleesOk c D T)
+    (resolve : ∀ target g, a.fn.callees.lookup target = some g →
+      ∃ f : Fn, f.entry = target ∧ f.sig = g ∧ f.check c = true)
+    (point : a.atPoint T s) (step : A64.Step c Perm.top s t) (live : t.status = .Running) :
+    a.atPoint T t ∨ a.Returned T D t ∨ a.CallContinuation T c t ∨ a.TailContinuation T c D t := by
+  unfold Fn.check at checked
+  simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at checked
+  obtain ⟨⟨hst, _⟩, hck⟩ := checked
+  obtain ⟨⟨k, ι⟩, hk, hpc, S, hS, holds⟩ := point
+  dsimp only at hk hpc hS holds
+  have hcheck := hck k hk
+  unfold Fn.instr at hcheck
+  rw [hS] at hcheck
+  have ctx := ruleCtx_of_entry hst pre mapped holds
+  have hs := (structOk_spec hst).1
+  cases hi : instrAt c (a.fn.pcOf k) with
+  | none =>
+    rw [hi] at hcheck
+    simp only at hcheck
+    cases hx : extAt c (a.fn.pcOf k) with
+    | none => rw [hx] at hcheck; cases hcheck
+    | some e =>
+      rw [hx] at hcheck
+      unfold Fn.extRule at hcheck
+      obtain ⟨_, edges⟩ := Bool.and_eq_true_iff.mp hcheck
+      have hex : extAt c s.pc = some e := hpc ▸ hx
+      obtain ⟨p, hp, hnext, hholds⟩ := ext_sound holds hpc e
+      rw [(Step.extension hex step).1]
+      obtain ⟨S', θ, hS', hok⟩ := edge_sound hs ctx.caps hholds (List.all_eq_true.1 edges p hp)
+      obtain ⟨hj, hout, _, _⟩ := edgeOk_sound hs ctx.caps hholds hok
+      exact .inl ⟨(p.1, IExpr.upd ι θ), hj, hnext, S', hS', hout⟩
+  | some i =>
+    rw [hi] at hcheck
+    simp only at hcheck
+    have decode : instrAt c s.pc = some i := hpc ▸ hi
+    have localStep : a.fn.succsOk k S i = true → a.atPoint T t := by
+      intro hok
+      obtain ⟨p, allowed, _, next, _⟩ := checked_point_succ ctx holds hk hpc hok
+      rw [step_det decode (Rel.instrOk_mono (Shared.Perm.le_top _) allowed) step]
+      exact ⟨p, next⟩
+    unfold Fn.ruleAt at hcheck
+    have rule := (Bool.and_eq_true_iff.mp hcheck).2
+    split at rule
+    · exact .inr (.inl (a.returnStep hst entry pre holds decode rule step))
+    · exact .inr (.inr (.inl (a.directCall hst entry pre mapped holds hpc calls decode rule step (resolve _))))
+    · exact .inr (.inr (.inl (a.registerCall hst entry pre mapped holds hpc calls decode rule step resolve)))
+    · split at rule
+      · exact .inr (.inr (.inr (a.tailCall hst entry pre mapped holds hpc calls decode rule step (resolve _))))
+      · exact .inl (localStep rule)
+    · simp only [Bool.and_eq_true, decide_eq_true_eq] at rule
+      obtain ⟨rfl, hsvc⟩ := rule
+      exact .inl (a.svcStep hst pre mapped holds hpc decode hsvc step live)
+    · exact .inl (localStep rule)
 
 /-- Machine-prefix soundness for a linked component with certified frame transitions. -/
 theorem reach_linked_points {f : Fn} {c : Code} {D : Dom} {T : TokEnv}
