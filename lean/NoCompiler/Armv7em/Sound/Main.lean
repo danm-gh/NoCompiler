@@ -2202,6 +2202,7 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
     split at hstep
     · cases hstep
     rename_i eaE wbE hmode
+    unfold Fn.storeAt at hstep
     cases hmemOk : f.memAccessOk S eaE wid.bytes wid.bytes true with
     | false => simp [hmemOk] at hstep
     | true =>

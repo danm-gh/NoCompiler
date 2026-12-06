@@ -119,6 +119,22 @@ example : storeWriteback (.reg Reg4.r0 2) =
 example : run (.str .b Reg4.r0 Reg4.sp (.post 1) 4) { entry with itState := 0 } =
     some (none, []) := by decide +kernel
 
+private def loadWriteback (mode : AddrMode) :=
+  (Lower.lower (.ldr .h false Reg4.r1 Reg4.r1 mode 4)).map fun ops =>
+    let s : State :=
+      { entry with
+        itState := 0
+        regs := fun r => if r = Reg4.r1 then 0x2000#32 else 2#32
+        mem := fun a => if a = 0x2004#32 then 0x80#8 else 0#8 }
+    let (out, trace) := MOp.run Lower.sem ops (Lower.view s)
+    (out.toOption.map (fun (m : MState 32 Lower.Reg Lower.Aux) => m.reg (some Reg4.r1)), trace)
+
+example : loadWriteback (.pre 4) = some (some 0x80#32, [.rd 0x2004#32 2]) := by decide +kernel
+example : loadWriteback (.post 4) = some (some 0#32, [.rd 0x2000#32 2]) := by decide +kernel
+example : loadWriteback (.reg Reg4.r0 1) = some (some 0x80#32, [.rd 0x2004#32 2]) := by decide +kernel
+example : run (.ldr .b false Reg4.r0 Reg4.sp (.post 1) 4) { entry with itState := 0 } =
+    some (none, []) := by decide +kernel
+
 private def signedLiteral :=
   (Lower.lower (.ldrLit .b true Reg4.r0 0 4)).map fun ops =>
     let s := { entry with itState := 0, mem := fun a => if a = 0x1004#32 then 0x80#8 else 0#8 }

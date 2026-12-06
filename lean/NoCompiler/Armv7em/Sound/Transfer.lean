@@ -46,7 +46,7 @@ theorem storeTransfer_sound {f : Fn} {E : Env32} {D : Dom32} {S S' : Ty} {ι : V
   | none => simp [Fn.storeTransfer, hea] at hc
   | some ea =>
     by_cases hck : f.memAccessOk S ea acc.bytes acc.align true = true
-    · simp [Fn.storeTransfer, hea, hck] at hc
+    · simp [Fn.storeTransfer, Fn.storeAt, hea, hck] at hc
       subst S'
       have ha := affine_sound h hpc hea
       have ⟨halign, hwritable⟩ := memAccessOk_sound sf he hpre h ha hw hal hck
@@ -59,7 +59,7 @@ theorem storeTransfer_sound {f : Fn} {E : Env32} {D : Dom32} {S S' : Ty} {ι : V
         ?_, hnext, ?_⟩
       · simp [MOp.step, a, v, show (addr.eval m).toNat % acc.align = 0 from halign]
       · simpa [Ev.allowedBy] using hwritable
-    · simp [Fn.storeTransfer, hea, hck] at hc
+    · simp [Fn.storeTransfer, Fn.storeAt, hea, hck] at hc
 
 theorem loadTransfer_sound {f : Fn} {E : Env32} {D : Dom32} {S S' : Ty} {ι : Val}
     {m : MState 32 Reg Aux} {pc : Addr32} {dest : Reg4}

@@ -392,12 +392,16 @@ def storeUpdate (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (value : Opti
       else S.killSlots c (c + Int.ofNat width)
     | none => S.clearSlots
 
+/-- Check a symbolic store address and update the affected slot facts. -/
+def storeAt (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (value : Option IExpr) : Option Ty :=
+  if !f.memAccessOk S ea width align true then none
+  else some (f.storeUpdate S ea width align value)
+
 /-- The typed store primitive consumes one access, then updates slot facts for that access. -/
 def storeTransfer (f : Fn) (S : Ty) (pc : Addr32) (acc : Shared.Access)
     (addr value : Shared.VExp 32 Lower.Reg) : Option Ty := do
   let ea ← Lower.affine S pc addr
-  if !f.memAccessOk S ea acc.bytes acc.align true then none
-  else some (f.storeUpdate S ea acc.bytes acc.align (Lower.affine S pc value))
+  f.storeAt S ea acc.bytes acc.align (Lower.affine S pc value)
 
 /-! ## Condition facts from `Flags32` -/
 
@@ -801,9 +805,9 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
       match eaWb? with
       | none => false
       | some (ea, wb) =>
-        if !f.memAccessOk S ea w.bytes w.bytes true then false
-        else
-          let S1 := f.storeUpdate S ea w.bytes w.bytes (S.reg rt)
+        match f.storeAt S ea w.bytes w.bytes (S.reg rt) with
+        | none => false
+        | some S1 =>
           let S2 := match wb with
             | some a => if rn == Reg4.pc then S1 else S1.setReg rn a
             | none => S1
