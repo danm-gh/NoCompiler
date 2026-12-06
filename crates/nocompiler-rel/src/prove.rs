@@ -3532,6 +3532,119 @@ pub struct VerifyArgs {
     /// The module must export MODULE.certificate.
     #[arg(long, value_name = "MODULE", conflicts_with = "in_place")]
     a64_l4: Option<String>,
+    /// Several functions of one RV64 ELF (`ORIG.elf:F1,F2 C1.s,C2.s`): a hand-written region
+    /// equivalence `FUNC=Module.theorem` used for FUNC in place of the checks (repeatable;
+    /// docs/rel/multi-region.md).
+    #[arg(long, value_name = "FUNC=THEOREM")]
+    region_proof: Vec<String>,
+    /// Several functions: the Lean module name of the generated instance (`L4Gen.<NAME>`).
+    #[arg(long, value_name = "NAME")]
+    name: Option<String>,
+    /// Several functions: the Lean project directory.
+    #[arg(long, default_value = "lean")]
+    lean: String,
+    /// Several functions: build the generated modules.
+    #[arg(long)]
+    build: bool,
+    /// Several functions: replace existing generated modules.
+    #[arg(long)]
+    overwrite: bool,
+}
+
+/// `ORIG.elf:F1,F2,…`: the ELF and the function names, when more than one.
+fn multi_functions(left: &str) -> Option<(&str, Vec<&str>)> {
+    let (elf, fs) = left.rsplit_once(':')?;
+    if !fs.contains(',') {
+        return None;
+    }
+    Some((elf, fs.split(',').collect()))
+}
+
+impl VerifyArgs {
+    /// `verify ORIG.elf:F1,F2 C1.s,C2.s`: the multi-region L4 instance (`l4multi`).
+    fn run_multi(&self, elf: &str, fs: &[&str]) -> (serde_json::Map<String, Value>, u8) {
+        let mut res = serde_json::Map::new();
+        let cands: Vec<&str> = self.right.split(',').collect();
+        let err = |m: String| {
+            let mut r = serde_json::Map::new();
+            r.insert("status".into(), json!("invalid-input"));
+            r.insert("error".into(), json!(m));
+            (r, 3u8)
+        };
+        if cands.len() != fs.len() {
+            return err(format!(
+                "{} functions but {} candidates (CANDIDATE is C1.s,C2.s,… in the same order)",
+                fs.len(),
+                cands.len()
+            ));
+        }
+        let mut proofs = std::collections::BTreeMap::new();
+        for p in &self.region_proof {
+            match p.split_once('=') {
+                Some((f, t)) if fs.contains(&f) => {
+                    proofs.insert(f, t);
+                }
+                _ => {
+                    return err(format!(
+                        "--region-proof {p}: expected FUNC=THEOREM, FUNC one of {fs:?}"
+                    ));
+                }
+            }
+        }
+        let regions = fs
+            .iter()
+            .zip(&cands)
+            .map(|(f, c)| match proofs.get(f) {
+                Some(t) => format!("{f}:{c}@{t}"),
+                None => format!("{f}:{c}"),
+            })
+            .collect();
+        let name = self.name.clone().unwrap_or_else(|| {
+            let stem = std::path::Path::new(elf)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Multi");
+            let mut cs: Vec<char> = stem.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+            if let Some(c) = cs.first_mut() {
+                *c = c.to_ascii_uppercase();
+            }
+            let s: String = cs.into_iter().collect();
+            if s.starts_with(|c: char| c.is_ascii_uppercase()) {
+                s
+            } else {
+                format!("M{s}")
+            }
+        });
+        let spec = crate::l4multi::MultiSpec {
+            elf: elf.to_owned(),
+            regions,
+            name,
+            lean: self.lean.clone().into(),
+            keep: self.keep.clone().map(Into::into),
+            build: self.build,
+            force: false,
+            overwrite: self.overwrite,
+            exe: None,
+        };
+        match spec.generate() {
+            Ok(v) => {
+                res.insert(
+                    "status".into(),
+                    json!(if self.build { "proved" } else { "generated" }),
+                );
+                res.insert("level".into(), json!("L4"));
+                if let Value::Object(m) = v {
+                    res.extend(m);
+                }
+                (res, 0)
+            }
+            Err(e) => {
+                res.insert("status".into(), json!("failed"));
+                res.insert("error".into(), json!(e));
+                (res, 1)
+            }
+        }
+    }
 }
 
 #[derive(clap::Parser)]
@@ -3557,7 +3670,9 @@ pub fn verify_main(args: &[String]) -> std::process::ExitCode {
 
 impl VerifyArgs {
     pub fn run(&self) -> std::process::ExitCode {
-        let deployed = if self.thumb_l4 {
+        let deployed = if let Some((elf, fs)) = multi_functions(&self.left) {
+            Some(self.run_multi(elf, &fs))
+        } else if self.thumb_l4 {
             Some(crate::deploy::verify_thumb_l4(
                 &self.left,
                 &self.right,
