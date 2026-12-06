@@ -286,7 +286,7 @@ def isa : IsaLowering 64 where
     obtain ⟨_, hr, hp⟩ := run_lower h s
     rw [hr] at hnf ⊢
     by_cases hx : (execute i s).isSome = true
-    · exact hp hx P
+    · simpa using hp hx P
     · simp [hx] at hnf
   lower_sys _ _ s h := by
     obtain ⟨_, hr, _⟩ := run_lower h s

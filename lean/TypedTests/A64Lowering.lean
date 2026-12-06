@@ -211,6 +211,38 @@ example : vectorResult (.simdLd1r false 0 .sp false 31 0)
       some (some (0x1004, 0x1010101010101010, { z := true }, 0), [.rd 0x2010 1]) :=
   by decide +kernel
 
+private def svcHandoff (s : Arm64.State) :=
+  (Lower.lowerWithSvc (.system false 0)).map fun ops =>
+    let (out, trace) := MOp.run Lower.sem ops (Lower.view s)
+    (out.handoff.map (fun m : MState 64 Lower.Slot Arm64.State => m.pc), trace)
+
+example : svcHandoff entry = some (some 0x1000, []) := by decide +kernel
+example : svcHandoff { entry with status := .Halted } = some (none, []) := by decide +kernel
+
+-- Other immediate values and BRK are unsupported.
+example : Lower.isaAll.checkTransfer (.inl (.system false 1)) (fun _ => true) = false :=
+  by decide +kernel
+example : Lower.isaAll.checkTransfer (.inl (.system true 0)) (fun _ => true) = false :=
+  by decide +kernel
+
+private def svcWrite : Arm64.State :=
+  { memEntry with regs := ⟨fun i => if i = 8 then 64 else if i = 1 then 0x2000 else if i = 2 then 1 else 0⟩ }
+
+-- Semantic negative: an empty micro-op trace does not authorize the syscall buffer.
+example : ¬ Lower.isaWithSvc.InstrOk ⟨[], []⟩ (.system false 0) svcWrite := by
+  change ¬ sysEnv.Ok _ _
+  rintro ⟨c, hc, hn, hp⟩
+  simp only [sysEnv, linux, linuxCalls, List.mem_cons, List.not_mem_nil, or_false] at hc
+  rcases hc with rfl | rfl | rfl | rfl
+  · contradiction
+  · have hin : (linuxCalls[1]'(by decide)).inBuf svcWrite 0x2000 := by
+      change (0x2000#64 - 0x2000#64).toNat < (1#64).toNat
+      decide +kernel
+    simpa [NoCompiler.Shared.Perm.readable, SysCall.writes] using hp 0x2000 hin
+  · contradiction
+  · contradiction
+
+#print axioms Lower.isaWithSvc
 #print axioms Lower.isaAll
 #print axioms Lower.isa
 #print axioms Lower.run_lower

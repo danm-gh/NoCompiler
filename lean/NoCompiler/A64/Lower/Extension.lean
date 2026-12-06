@@ -1,4 +1,4 @@
-import NoCompiler.A64.Lower
+import NoCompiler.A64.Lower.Svc
 
 namespace NoCompiler.A64.Lower
 
@@ -44,28 +44,31 @@ def isaAll : IsaLowering 64 where
     | .inl i => execute i
     | .inr i => executeExt i
   InstrOk P
-    | .inl i => InstrOk P i
+    | .inl i => instrOkWithSvc P i
     | .inr i => ExtOk P i
-  handoff := fun _ _ => none
+  handoff
+    | .inl i => handoff i
+    | .inr _ => fun _ => none
+  handoffOk := sysEnv.Ok
   lower
-    | .inl i => lower i
+    | .inl i => lowerWithSvc i
     | .inr i => lowerExt i
   lower_exact i _ s h := by
     cases i with
-    | inl i => exact isa.lower_exact i _ s h
+    | inl i => exact isaWithSvc.lower_exact i _ s h
     | inr i =>
       rw [run_ext h]
       by_cases hs : s.status = .Running <;> simp [executeExt, hs, Out.toOption]
   lower_access i _ s P h hn := by
     cases i with
-    | inl i => exact isa.lower_access i _ s P h hn
+    | inl i => exact isaWithSvc.lower_access i _ s P h hn
     | inr i =>
       rw [run_ext h]
       cases i
       by_cases hs : s.status = .Running <;> simp [hs, ExtOk, extAccess]
   lower_sys i _ s h := by
     cases i with
-    | inl i => exact isa.lower_sys i _ s h
+    | inl i => exact isaWithSvc.lower_sys i _ s h
     | inr i =>
       rw [run_ext h]
       by_cases hs : s.status = .Running <;> simp [hs, Out.handoff]
