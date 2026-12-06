@@ -908,8 +908,6 @@ theorem call_sound {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
         ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨ (Exited s2 ∧ MemOk f E s2.mem)) s := by
   obtain ⟨g, S', Dg, a, hgp, hedge, hstep, hrun⟩ := call_parts C h hpc hsep hsp0 hcall hi hok
   have hg : g.isPartial = false := by rw [hp] at hgp; simpa using hgp
-  refine ⟨S', hedge, .step hd ⟨_, hstep⟩ (fun s' hs' => ?_)⟩
-  rw [step_det hi trivial hs']
-  exact hrun.reach hpr hg
+  exact ⟨S', hedge, hrun.afterStep hpr hg hd hstep (fun _ hs' => step_det hi trivial hs')⟩
 
 end NoCompiler.A64
