@@ -571,7 +571,7 @@ def assignTransfer (f : Fn) (S : Ty) (pc : Addr32) (dest : Reg4)
   if dest = Reg4.pc then none
   else some (match Lower.affine S pc value scratch with
     | some x => S.setReg dest x
-    | none => Fn.writeFresh S dest (f.transferFresh S reserve) (2 ^ 32))
+    | none => Fn.writeFresh S dest (f.transferFresh S reserve) (Generic.wordBound value))
 
 theorem assignTransfer_lit (f : Fn) (S : Ty) (pc : Addr32) (dest : Reg4) (word : Word32) :
     f.assignTransfer S pc dest (.lit word) =

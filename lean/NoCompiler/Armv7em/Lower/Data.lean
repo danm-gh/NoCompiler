@@ -1,4 +1,4 @@
-import NoCompiler.Armv7em.Lower.Control
+import NoCompiler.Armv7em.Lower.Shift
 
 namespace NoCompiler.Armv7em.Lower
 open NoCompiler.Shared
@@ -245,33 +245,31 @@ theorem reverse_run (prof : Profile) (kind : RevKind) (rd rm : Reg4) (width : Na
   simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs]
 
-private def extendBound (signed half : Bool) : Nat :=
-  if signed then 2 ^ 32 else if half then 2 ^ 16 else 2 ^ 8
+private def extendExpr (signed half : Bool) (rm : Reg4) (rot : Nat) : VExp 32 Reg :=
+  let bits := if half then 16 else 8
+  let value := (shiftImmediate (readReg rm) .ror rot).1
+  if signed then .sext bits value else .zext bits value
 
-private theorem extendBound_sound (x : Word32) (signed half : Bool) (rot : Nat) (carry : Bool) :
-    (extendWord x signed half rot carry).toNat < extendBound signed half := by
-  cases signed
-  · cases half
-    · simpa [extendWord, extendBound, BitVec.zeroExtend_eq_setWidth] using
-        extend_unsigned_lt (shiftC x .ror rot carry).1 false
-    · simpa [extendWord, extendBound, BitVec.zeroExtend_eq_setWidth] using
-        extend_unsigned_lt (shiftC x .ror rot carry).1 true
-  · exact (extendWord x true half rot carry).isLt
+private theorem extendExpr_eval (signed half : Bool) (rm : Reg4) (rot : Nat) (s : State) :
+    (extendExpr signed half rm rot).eval (view s) = extendWord (s.reg rm) signed half rot s.flagC := by
+  have hrot := congrArg Prod.fst (shiftImmediate_sound (view s) (readReg rm) .ror rot)
+  change (shiftImmediate (readReg rm) .ror rot).1.eval (view s) =
+    (shiftC ((readReg rm).eval (view s)) .ror rot s.flagC).1 at hrot
+  rw [evalReadReg] at hrot
+  cases signed <;> cases half <;>
+    simp [extendExpr, VExp.eval, hrot, extendWord, ← BitVec.setWidth_ushiftRight_eq_extractLsb]
 
 def extendData (signed half : Bool) (rd rm : Reg4) (rot width : Nat) : List Op :=
-  dataWriteWith false [rd] [rm] (.boundedData (extendBound signed half) (fun args flags =>
-    let x := args.headD 0
-    (⟨extendWord x signed half rot flags.c, extendBound_sound x signed half rot flags.c⟩, flags.q))) width
+  writeValue rd (extendExpr signed half rm rot) false false none width
 
 theorem extendData_run (prof : Profile) (signed half : Bool) (rd rm : Reg4) (rot width : Nat) (s : State) :
     MOp.run sem (extendData signed half rd rm rot width) (view s) =
       ((exec prof (.extend signed half rd rm rot width) s).elim .fault (fun t => .ok (view t)), []) := by
-  unfold extendData
-  rw [boundedDataWrite_run]
+  rw [extendData, writeValue_run, extendExpr_eval]
   by_cases hr : rd = Reg4.pc <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, boundEval, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
-    itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs]
+  simp [moveResult, exec, Instr.feature, Profile.allowsFeature,
+    itIllegal, Instr.isBranch, spWriteGuard, Instr.width, eq_comm (a := Reg4.pc), hr, hs]
 
 private def saturateBound (signed : Bool) (bits : Nat) : Nat :=
   if !signed && decide (bits ≤ 31) then 2 ^ bits else 2 ^ 32
