@@ -367,7 +367,7 @@ theorem sound (hst : f.StructSpec) (k : Nat) (ι : Val) :
               s.setReg rd (loadVal .ld s.mem (ea s rs off)) from setPc_self_setReg s rd _] at hI2
             refine ⟨RV64.Lower.view (s.setReg rd (loadVal .ld s.mem (ea s rs off))),
               [.rd (ea s rs off) LdOp.ld.width], ?_, ⟨_, ι', rfl, by simp [hpc], hI2, hag⟩, ?_⟩
-            · simp only [MOp.step]
+            · simp only [MOp.step, RV64.Lower.sem_accessOk, Bool.true_and, decide_eq_true_eq]
               split
               · rw [RV64.Lower.loadVal_acc, RV64.Lower.view_setReg s rd _ h0]
                 rfl
@@ -393,7 +393,7 @@ theorem sound (hst : f.StructSpec) (k : Nat) (ι : Val) :
         refine ⟨RV64.Lower.view (s.setReg rd (loadVal op s.mem (a.eval (RV64.Lower.view s)))),
           [.rd (a.eval (RV64.Lower.view s)) op.width], ?_,
           ⟨_, ι'', rfl, by simp [hpc], hI', fun y hy => (g y hy).trans (hag y hy)⟩, ?_⟩
-        · simp only [MOp.step]
+        · simp only [MOp.step, RV64.Lower.sem_accessOk, Bool.true_and, decide_eq_true_eq]
           split
           · rw [RV64.Lower.loadVal_acc, RV64.Lower.view_setReg s rd _ h0]
             rfl
@@ -426,7 +426,7 @@ theorem sound (hst : f.StructSpec) (k : Nat) (ι : Val) :
             s.setMem (writeLE s.mem (ea s rs off) (s.reg r).toNat StOp.sd.width) from rfl] at hI2
           refine ⟨RV64.Lower.view (s.setMem (writeLE s.mem (ea s rs off) (s.reg r).toNat 8)),
             [.wr (ea s rs off) 8], ?_, ⟨_, ι', rfl, by simp [hpc, State.setMem], hI2, hag⟩, ?_⟩
-          · simp only [MOp.step]
+          · simp only [MOp.step, RV64.Lower.sem_accessOk, Bool.true_and, decide_eq_true_eq]
             split
             · rfl
             · rename_i h; exact absurd hal h
@@ -451,7 +451,7 @@ theorem sound (hst : f.StructSpec) (k : Nat) (ι : Val) :
         refine ⟨RV64.Lower.view (s.setMem (writeLE s.mem (a.eval (RV64.Lower.view s)) (s.reg r).toNat w)),
           [.wr (a.eval (RV64.Lower.view s)) w], ?_,
           ⟨_, ι'', rfl, by simp [hpc, State.setMem], hI', fun y hy => (g y hy).trans (hag y hy)⟩, ?_⟩
-        · simp only [MOp.step]
+        · simp only [MOp.step, RV64.Lower.sem_accessOk, Bool.true_and, decide_eq_true_eq]
           split
           · rfl
           · rename_i h; exact absurd hal h
