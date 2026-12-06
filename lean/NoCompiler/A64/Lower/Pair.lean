@@ -165,7 +165,7 @@ theorem run_load_second (s : Arm64.State) (size : Arm64.MemWidth)
     MOp.exec1 sem ((view s).setReg .scratch v) (.load .pairSecond (accessSize size signed) (pairNext size addr)) =
       if s.mem.canRead ea size.bytes then
         (.ok (savedPair s v (s.mem.readSized size signed ea)), [.rd ea size.bytes])
-      else (.fault, []) := by
+      else (.fault, [.rd ea size.bytes]) := by
   have h (a : Word) (n : Nat) :
       sem.accessOk (((view s).setReg .scratch v).aux) false a n = s.mem.canRead a n :=
     erase_canRead _ _ _
@@ -173,7 +173,7 @@ theorem run_load_second (s : Arm64.State) (size : Arm64.MemWidth)
     eval_pairNext_scratch]
   change (if s.mem.canRead _ _ then
     (Out.ok (savedPair s v (Shared.loadVal (A64.Rel.view s.mem) (accessSize size signed) _)), _)
-      else (Out.fault, [])) = _
+      else (Out.fault, [_])) = _
   rw [loadVal_readSized]
 
 private def commitPair (w : Arm64.RegWidth) (rt1 rt2 : Arm64.Reg) : List Op :=
