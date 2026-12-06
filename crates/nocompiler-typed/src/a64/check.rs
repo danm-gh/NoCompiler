@@ -13,8 +13,8 @@ use crate::formula::Formula;
 use crate::isa::Reg;
 use crate::lin::{Lin, Names, TWO64, Var};
 use crate::point::{
-    BindingMismatch, Point, check_bindings, check_facts, intersect_slots,
-    slots_after_write, solve_affine_bindings,
+    BindingMismatch, Point, check_bindings, check_facts, intersect_slots, slots_after_write,
+    solve_affine_bindings,
 };
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, SInv};
@@ -1792,13 +1792,29 @@ impl Ck<'_> {
         };
         // the arguments and the entry constraint
         use crate::program::{CallGoal, CallSite, check_call_contract};
-        check_call_contract(&g, std::slice::from_ref(&pre), &th, |r| s.regs.get(&r.0), |goal| match goal {
-            CallGoal::Argument(have, want) => self.ent_eqmod(s, have, want),
-            CallGoal::Precondition(goal) => self.ent(s, goal),
-        }).map_err(|failure| failure.diagnostic(
-            CallSite { target: Target::Aarch64, names: self.names, description: &what, line, syscall: false },
-            String::new, ovf,
-        ))?;
+        check_call_contract(
+            &g,
+            std::slice::from_ref(&pre),
+            &th,
+            |r| s.regs.get(&r.0),
+            |goal| match goal {
+                CallGoal::Argument(have, want) => self.ent_eqmod(s, have, want),
+                CallGoal::Precondition(goal) => self.ent(s, goal),
+            },
+        )
+        .map_err(|failure| {
+            failure.diagnostic(
+                CallSite {
+                    target: Target::Aarch64,
+                    names: self.names,
+                    description: &what,
+                    line,
+                    syscall: false,
+                },
+                String::new,
+                ovf,
+            )
+        })?;
         // on own capabilities: each clause lent from one (the Lean `tokLend`)
         let srcs = if tok {
             Some(self.tok_lends(s, &g, &th, &what, line)?)
@@ -1857,23 +1873,34 @@ impl Ck<'_> {
         // the type after the call (the Lean `afterCallAt`)
         let x = self.fresh_at(s);
         let (regs, rho) = crate::program::call_registers(
-            self, &g, th,
-            |ck, i, _| {
-                ck.names.ensure(Var(x.0 + i as u32))
+            self,
+            &g,
+            th,
+            |ck, i, _| ck.names.ensure(Var(x.0 + i as u32)),
+            |_| {
+                s.regs
+                    .iter()
+                    .filter(|(r, _)| PRESERVED.contains(r))
+                    .map(|(r, value)| (*r, value.clone()))
+                    .collect::<BTreeMap<_, _>>()
             },
-            |_| s.regs.iter().filter(|(r, _)| PRESERVED.contains(r))
-                .map(|(r, value)| (*r, value.clone())).collect::<BTreeMap<_, _>>(),
-            |regs, r, value| { regs.entry(r.0).or_insert(value); },
+            |regs, r, value| {
+                regs.entry(r.0).or_insert(value);
+            },
             ovf,
         )?;
-        let mut t = Ty { regs, ..Default::default() };
+        let mut t = Ty {
+            regs,
+            ..Default::default()
+        };
         let post = Formula::and(g.post.clone())
             .map_lin(&mut |e| e.subst_all(&rho))
             .ok_or_else(ovf)?;
         t.facts = post.conjuncts();
         t.facts.extend(s.facts.iter().cloned());
         t.slots.wide = crate::point::stable_slots(&s.slots.wide, std::iter::empty(), |p| c <= p);
-        t.slots.narrow = crate::point::stable_slots(&s.slots.narrow, std::iter::empty(), |p| c <= p);
+        t.slots.narrow =
+            crate::point::stable_slots(&s.slots.narrow, std::iter::empty(), |p| c <= p);
         t.extra.vdirty = s.extra.vdirty.clone();
         // the own capabilities: as they were, or without the taken units and with the given
         // ranges, renamed, under new identities (the Lean `afterTokCall`)
@@ -1900,9 +1927,13 @@ impl Ck<'_> {
     /// is the clause's; all distinct, a borrowed token the only own one of its name.
     fn loans_separate(&mut self, s: &Ty, loans: &[Loan], line: usize) -> F<bool> {
         for (a, b) in crate::transfer::same_origin_pairs(loans, true, |loan| loan.3) {
-            if !crate::transfer::prove_loan_separation((&a.0, &a.1, a.2), (&b.0, &b.1, b.2), |goal| {
-                self.ent(s, goal)
-            }).ok_or_else(|| index_overflow(line))? {
+            if !crate::transfer::prove_loan_separation(
+                (&a.0, &a.1, a.2),
+                (&b.0, &b.1, b.2),
+                |goal| self.ent(s, goal),
+            )
+            .ok_or_else(|| index_overflow(line))?
+            {
                 return Ok(false);
             }
         }
@@ -2233,12 +2264,13 @@ impl Ck<'_> {
 /// edges instantiate it).
 fn join(tys: &[Ty], names: &mut Names) -> Ty {
     let first = &tys[0];
-    let regs = crate::point::join_sparse_registers(
-        &first.regs, tys[1..].iter().map(|t| &t.regs),
-        |r| names.fresh(Target::Aarch64.reg_name(Reg(r))),
-    );
+    let regs =
+        crate::point::join_sparse_registers(&first.regs, tys[1..].iter().map(|t| &t.regs), |r| {
+            names.fresh(Target::Aarch64.reg_name(Reg(r)))
+        });
     let (facts, slots) = first.join_facts_and_slots(&tys[1..], |fact| fact);
-    let flags = crate::point::agreed(&first.extra.flags, tys[1..].iter().map(|t| &t.extra.flags)).flatten();
+    let flags =
+        crate::point::agreed(&first.extra.flags, tys[1..].iter().map(|t| &t.extra.flags)).flatten();
     let slots4 = intersect_slots(
         &first.slots.narrow,
         tys[1..].iter().map(|t| &t.slots.narrow),
@@ -2257,7 +2289,10 @@ fn join(tys: &[Ty], names: &mut Names) -> Ty {
                 .flat_map(|t| t.extra.vdirty.iter().copied())
                 .collect(),
         },
-        caps: crate::point::equal_capabilities(&first.caps, tys[1..].iter().map(|t| t.caps.as_slice())),
+        caps: crate::point::equal_capabilities(
+            &first.caps,
+            tys[1..].iter().map(|t| t.caps.as_slice()),
+        ),
     }
 }
 
@@ -2569,7 +2604,8 @@ fn inherit(f: &Func, t: &Ty, typed: u32, span: Option<&[usize]>, incoming: &[Ty]
         .extend((8..16u8).filter(|v| wv & (1u32 << v) != 0));
     // the own capabilities every incoming path holds, their variables kept
     out.caps = crate::point::equal_capabilities(
-        &first.caps, incoming[1..].iter().map(|s| s.caps.as_slice()),
+        &first.caps,
+        incoming[1..].iter().map(|s| s.caps.as_slice()),
     );
     let mut vars: BTreeSet<Var> = out
         .caps

@@ -105,3 +105,11 @@ Thumb Lean input continues to go through the Lean checker. For assembly
 with a linked `--image`, the generated point table also goes through that
 checker before acceptance or proof. The Rust adapter is 247 lines at this
 checkpoint, plus 119 lines for the CLI and the reused 921-line parser.
+
+After formatting the follow-up, the checkers total 7,542 lines
+(3,790 RV64 and 3,752 AArch64), down 161 from the 7,703-line
+formatted baseline. The shared checker modules total 1,991 lines.
+The Thumb adapter is 595 lines, plus 201 lines for CLI and certificate
+integration and 926 lines for the reused parser. The adapter also
+supports aligned stack slots and conditional forward edges following
+a comparison. This checkpoint has passed the targeted release compile.

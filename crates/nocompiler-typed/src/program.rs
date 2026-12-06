@@ -185,21 +185,43 @@ impl CallFailure<'_> {
         overflow: impl FnOnce() -> CheckError,
     ) -> CheckError {
         use crate::point::BindingMismatch;
-        let CallSite { target, names, description, line, syscall } = site;
+        let CallSite {
+            target,
+            names,
+            description,
+            line,
+            syscall,
+        } = site;
         let rule = |ordinary| if syscall { Rule::Syscall } else { ordinary };
         match self {
             Self::Argument(BindingMismatch::Overflow) | Self::Precondition(None) => overflow(),
-            Self::Argument(BindingMismatch::Value { key, actual, expected }) => {
-                let have = actual.map_or_else(|| "unknown".into(), |v| v.display(names).to_string());
+            Self::Argument(BindingMismatch::Value {
+                key,
+                actual,
+                expected,
+            }) => {
+                let have =
+                    actual.map_or_else(|| "unknown".into(), |v| v.display(names).to_string());
                 let register = target.reg_name(key);
                 let want = expected.display(names);
-                CheckError::new(rule(Rule::CallArg), line, format!(
-                    "{description}: {register} is {have} but the signature needs {want}{}", detail()
-                ))
+                CheckError::new(
+                    rule(Rule::CallArg),
+                    line,
+                    format!(
+                        "{description}: {register} is {have} but the signature needs {want}{}",
+                        detail()
+                    ),
+                )
             }
-            Self::Precondition(Some(goal)) => CheckError::new(rule(Rule::CallPre), line, format!(
-                "{description}: the precondition {} does not follow{}", goal.display(names), detail()
-            )),
+            Self::Precondition(Some(goal)) => CheckError::new(
+                rule(Rule::CallPre),
+                line,
+                format!(
+                    "{description}: the precondition {} does not follow{}",
+                    goal.display(names),
+                    detail()
+                ),
+            ),
         }
     }
 }
@@ -212,13 +234,18 @@ pub(crate) fn check_call_contract<'a>(
     read: impl Fn(Reg) -> Option<&'a Lin>,
     mut prove: impl FnMut(CallGoal<'_>) -> bool,
 ) -> Result<(), CallFailure<'a>> {
-    let bindings = callee.ins.iter().map(|(reg, value)| (*reg, read(*reg), value));
+    let bindings = callee
+        .ins
+        .iter()
+        .map(|(reg, value)| (*reg, read(*reg), value));
     crate::point::check_values(bindings, substitution, |_, actual, expected| {
         prove(CallGoal::Argument(actual, expected))
-    }).map_err(CallFailure::Argument)?;
+    })
+    .map_err(CallFailure::Argument)?;
     crate::point::check_facts(preconditions, substitution, |goal| {
         prove(CallGoal::Precondition(goal))
-    }).map_err(CallFailure::Precondition)
+    })
+    .map_err(CallFailure::Precondition)
 }
 
 pub(crate) fn check_partial_call(
@@ -251,7 +278,10 @@ pub(crate) fn given_capabilities<'a>(
     signature: &'a Sig,
     substitution: &'a BTreeMap<Var, Lin>,
 ) -> impl Iterator<Item = Option<SigCap>> + 'a {
-    signature.give.iter().map(|clause| clause.instantiate_output(substitution))
+    signature
+        .give
+        .iter()
+        .map(|clause| clause.instantiate_output(substitution))
 }
 
 /// Update known fields after call writes, then apply unconditional borrow
@@ -264,7 +294,9 @@ pub(crate) fn restore_borrowed_fields<Id: Ord, Origin>(
 ) -> Option<()> {
     let mut returned = Vec::new();
     for clause in &signature.borrow {
-        let CapKind::Bytes { base, len, .. } = &clause.kind else { continue };
+        let CapKind::Bytes { base, len, .. } = &clause.kind else {
+            continue;
+        };
         if clause.guard != Formula::True {
             continue;
         }
@@ -273,21 +305,31 @@ pub(crate) fn restore_borrowed_fields<Id: Ord, Origin>(
             returned.push((
                 base.subst_all(substitution)?,
                 len.subst_all(substitution)?,
-                fields.into_iter().map(|(offset, value)| {
-                    Some((offset, value.subst_all(substitution)?))
-                }).collect::<Option<BTreeMap<_, _>>>()?,
+                fields
+                    .into_iter()
+                    .map(|(offset, value)| Some((offset, value.subst_all(substitution)?)))
+                    .collect::<Option<BTreeMap<_, _>>>()?,
             ));
         }
     }
     for cap in held {
-        let CapKind::Bytes { base, len, fields, .. } = &mut cap.kind else { continue };
+        let CapKind::Bytes {
+            base, len, fields, ..
+        } = &mut cap.kind
+        else {
+            continue;
+        };
         if let Some(kept) = retained.remove(&cap.id) {
             *fields = kept;
         }
         for (borrow_base, borrow_len, restored) in returned.iter().rev() {
-            let Some(offset) = borrow_base.sub(base).and_then(|d| d.as_const()) else { continue };
-            let slack = borrow_len.add_const(offset)
-                .and_then(|end| len.sub(&end)).and_then(|d| d.as_const());
+            let Some(offset) = borrow_base.sub(base).and_then(|d| d.as_const()) else {
+                continue;
+            };
+            let slack = borrow_len
+                .add_const(offset)
+                .and_then(|end| len.sub(&end))
+                .and_then(|d| d.as_const());
             if offset >= 0 && slack.is_some_and(|bytes| bytes >= 0) {
                 for (&off, value) in restored {
                     fields.insert(off.checked_add(offset)?, value.clone());

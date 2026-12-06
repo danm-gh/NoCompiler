@@ -528,5 +528,9 @@ pub(crate) fn replace_halfword(value: i128, halfword: u16, shift: u32, word32: b
     let mask = 0xffffu64.checked_shl(shift).unwrap_or(0);
     let bits = u64::from(halfword).checked_shl(shift).unwrap_or(0);
     let value = ((value as u64) & !mask) | bits;
-    Lin::konst(if word32 { value as u32 as i128 } else { value as i128 })
+    Lin::konst(if word32 {
+        value as u32 as i128
+    } else {
+        value as i128
+    })
 }

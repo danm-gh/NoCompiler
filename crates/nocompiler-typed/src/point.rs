@@ -43,11 +43,16 @@ pub(crate) fn join_capabilities<'a, C: Clone + 'a>(
     same: impl Fn(&C, &C) -> bool,
     merge: impl Fn(&C, Vec<&C>) -> C,
 ) -> Vec<C> {
-    first.iter().filter_map(|c| {
-        let peers = incoming.clone().map(|caps| caps.iter().find(|d| same(c, d)))
-            .collect::<Option<Vec<_>>>()?;
-        Some(merge(c, peers))
-    }).collect()
+    first
+        .iter()
+        .filter_map(|c| {
+            let peers = incoming
+                .clone()
+                .map(|caps| caps.iter().find(|d| same(c, d)))
+                .collect::<Option<Vec<_>>>()?;
+            Some(merge(c, peers))
+        })
+        .collect()
 }
 
 pub(crate) fn equal_capabilities<'a, C: Clone + PartialEq + 'a>(
@@ -70,7 +75,11 @@ pub(crate) fn merge_capability<Id: Clone, Origin: Clone>(
         }
         if let (
             CapKind::Bytes { fields, u8s, .. },
-            CapKind::Bytes { fields: known, u8s: known_bytes, .. },
+            CapKind::Bytes {
+                fields: known,
+                u8s: known_bytes,
+                ..
+            },
         ) = (&mut cap.kind, &peer.kind)
         {
             fields.retain(|offset, value| known.get(offset) == Some(value));
@@ -124,7 +133,11 @@ impl<R, F: Clone, K: Ord + Copy, N, C, E> Point<R, F, StackSlots<K, N>, C, E> {
         peers: &[Self],
         fact_key: impl Fn(&F) -> &Q,
     ) -> (Vec<F>, BTreeMap<K, Lin>) {
-        let facts = intersect_facts(&self.facts, peers.iter().map(|p| p.facts.as_slice()), fact_key);
+        let facts = intersect_facts(
+            &self.facts,
+            peers.iter().map(|p| p.facts.as_slice()),
+            fact_key,
+        );
         let slots = intersect_slots(&self.slots.wide, peers.iter().map(|p| &p.slots.wide));
         (facts, slots)
     }
@@ -322,7 +335,10 @@ pub(crate) fn agreed<'a, T: 'a + Clone + PartialEq>(
     first: &T,
     incoming: impl IntoIterator<Item = &'a T>,
 ) -> Option<T> {
-    incoming.into_iter().all(|value| value == first).then(|| first.clone())
+    incoming
+        .into_iter()
+        .all(|value| value == first)
+        .then(|| first.clone())
 }
 
 pub(crate) fn join_sparse_registers<'a, R: Copy + Ord + 'a>(
@@ -330,10 +346,15 @@ pub(crate) fn join_sparse_registers<'a, R: Copy + Ord + 'a>(
     incoming: impl Iterator<Item = &'a BTreeMap<R, Lin>> + Clone,
     mut fresh: impl FnMut(R) -> Var,
 ) -> BTreeMap<R, Lin> {
-    first.iter().filter_map(|(&reg, value)| {
-        join_register(value, incoming.clone().map(|regs| regs.get(&reg)), || fresh(reg))
+    first
+        .iter()
+        .filter_map(|(&reg, value)| {
+            join_register(value, incoming.clone().map(|regs| regs.get(&reg)), || {
+                fresh(reg)
+            })
             .map(|joined| (reg, joined))
-    }).collect()
+        })
+        .collect()
 }
 
 /// Join one register. A sparse input can lose the binding entirely, while

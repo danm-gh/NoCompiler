@@ -896,7 +896,10 @@ pub fn parse(src: &str) -> Result<Program, ParseError> {
         let pc_idx = func.instrs.len();
         for (label, line) in pending_labels.drain(..) {
             if func.labels.insert(label.clone(), pc_idx).is_some() {
-                return Err(ParseError { line, msg: format!("duplicate Thumb label '{label}'") });
+                return Err(ParseError {
+                    line,
+                    msg: format!("duplicate Thumb label '{label}'"),
+                });
             }
         }
         let annots = std::mem::take(&mut pending_annots);

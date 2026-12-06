@@ -9,9 +9,7 @@ use crate::asm::{Func, PInstr, Program, Reloc};
 use crate::formula::Formula;
 use crate::isa::*;
 use crate::lin::{Lin, Names, TWO64, Var};
-use crate::point::{
-    BindingMismatch, Point, check_bindings, solve_affine_bindings,
-};
+use crate::point::{BindingMismatch, Point, check_bindings, solve_affine_bindings};
 use crate::presburger::{self, Verdict};
 use crate::sig::{self, CapKind, Scope, Sig};
 use crate::syntax::{FnKind, Mode, SInv, SLin};
@@ -1485,7 +1483,11 @@ impl<'a> FnCheck<'a> {
         hint_scope: &Scope,
         st: &State,
     ) -> F<()> {
-        crate::point::seed_bindings(th, vars, eqs.iter().map(|(pattern, value)| (pattern, value)));
+        crate::point::seed_bindings(
+            th,
+            vars,
+            eqs.iter().map(|(pattern, value)| (pattern, value)),
+        );
         solve_affine_bindings(
             th,
             vars,
@@ -3036,14 +3038,29 @@ impl<'a> FnCheck<'a> {
         }
         // 2. arguments and constraints
         use crate::program::{CallGoal, CallSite, check_call_contract};
-        check_call_contract(sg, &sg.pre, &th, |r| Some(&st.regs[r.0 as usize]), |goal| match goal {
-            CallGoal::Argument(have, want) => self.prove_eq64(&st, have, want, "argument"),
-            CallGoal::Precondition(goal) => self.prove(&st, goal, "callee precondition"),
-        }).map_err(|failure| failure.diagnostic(
-            CallSite { target: crate::target::Target::Riscv64, names: &self.ck.names,
-                description: &what, line: self.line, syscall: sg.syscall },
-            || self.fail_detail(&st), ovf_,
-        ))?;
+        check_call_contract(
+            sg,
+            &sg.pre,
+            &th,
+            |r| Some(&st.regs[r.0 as usize]),
+            |goal| match goal {
+                CallGoal::Argument(have, want) => self.prove_eq64(&st, have, want, "argument"),
+                CallGoal::Precondition(goal) => self.prove(&st, goal, "callee precondition"),
+            },
+        )
+        .map_err(|failure| {
+            failure.diagnostic(
+                CallSite {
+                    target: crate::target::Target::Riscv64,
+                    names: &self.ck.names,
+                    description: &what,
+                    line: self.line,
+                    syscall: sg.syscall,
+                },
+                || self.fail_detail(&st),
+                ovf_,
+            )
+        })?;
         // the borrowed ranges' checks need θ complete: redo the range part now
         for m in &matched {
             self.check_match_range(&st, sg, m, &th, &what)?;
@@ -3094,7 +3111,9 @@ impl<'a> FnCheck<'a> {
         // 5. the state after the call
         let mut regs = st.regs;
         let (regs, th2) = crate::program::call_registers(
-            self, sg, th,
+            self,
+            sg,
+            th,
             |ck, _, v| ck.fresh(&sg.src_names[&v]),
             |ck| {
                 for r in Reg::all().skip(1) {
@@ -3463,7 +3482,9 @@ impl<'a> FnCheck<'a> {
             };
             if !crate::transfer::prove_loan_separation((&b1, &n1, m1), (&b2, &n2, m2), |goal| {
                 self.prove(st, goal, "rw loans disjoint")
-            }).ok_or_else(ovf_)? {
+            })
+            .ok_or_else(ovf_)?
+            {
                 let msg = format!(
                     "{what}: a rw loan overlaps another loan from the same capability{}",
                     self.fail_detail(st)
@@ -3638,10 +3659,14 @@ impl<'a> FnCheck<'a> {
                     Ok(()) => {}
                     Err(BindingMismatch::Overflow) => return Err(ovf_().into()),
                     Err(BindingMismatch::Value { key, expected, .. }) => {
-                        return self.err(Rule::RetBorrow, format!(
-                            "borrow clause {}: field {key} is not int({}) at the return",
-                            ci + 1, self.show(&expected),
-                        ));
+                        return self.err(
+                            Rule::RetBorrow,
+                            format!(
+                                "borrow clause {}: field {key} is not int({}) at the return",
+                                ci + 1,
+                                self.show(&expected),
+                            ),
+                        );
                     }
                 }
             }
