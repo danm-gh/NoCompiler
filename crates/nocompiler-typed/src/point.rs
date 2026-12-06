@@ -18,11 +18,20 @@ pub struct HeldCapability<Id, Origin> {
 
 impl<Id, Origin> HeldCapability<Id, Origin> {
     pub(crate) fn from_clause(id: Id, origin: Origin, cap: SigCap) -> Self {
-        Self { id, origin, guard: cap.guard, kind: cap.kind }
+        Self {
+            id,
+            origin,
+            guard: cap.guard,
+            kind: cap.kind,
+        }
     }
 
     pub(crate) fn clause(&self) -> SigCap {
-        SigCap { guard: self.guard.clone(), kind: self.kind.clone(), out_fields: None }
+        SigCap {
+            guard: self.guard.clone(),
+            kind: self.kind.clone(),
+            out_fields: None,
+        }
     }
 }
 
@@ -102,7 +111,9 @@ pub(crate) fn stable_slots<'a, K: Ord + Copy + 'a>(
 ) -> BTreeMap<K, Lin> {
     first
         .iter()
-        .filter(|(offset, value)| eligible(**offset) && incoming.clone().all(|s| s.get(offset) == Some(value)))
+        .filter(|(offset, value)| {
+            eligible(**offset) && incoming.clone().all(|s| s.get(offset) == Some(value))
+        })
         .map(|(offset, value)| (*offset, value.clone()))
         .collect()
 }
@@ -150,8 +161,11 @@ pub(crate) fn check_bindings<'a, K: Ord + Copy>(
     mut equal: impl FnMut(&Lin, &Lin) -> bool,
 ) -> Result<(), BindingMismatch<'a, K>> {
     check_values(
-        target.iter().map(|(key, expected)| (*key, source.get(key), expected)),
-        subst, |_, actual, expected| equal(actual, expected)
+        target
+            .iter()
+            .map(|(key, expected)| (*key, source.get(key), expected)),
+        subst,
+        |_, actual, expected| equal(actual, expected),
     )
 }
 
@@ -163,7 +177,11 @@ pub(crate) fn check_values<'a, K: Copy>(
     for (key, actual, need) in bindings {
         let expected = need.subst_all(subst).ok_or(BindingMismatch::Overflow)?;
         if !actual.is_some_and(|actual| equal(key, actual, &expected)) {
-            return Err(BindingMismatch::Value { key, actual, expected });
+            return Err(BindingMismatch::Value {
+                key,
+                actual,
+                expected,
+            });
         }
     }
     Ok(())

@@ -211,11 +211,16 @@ fn program_order<'a>(
         .collect();
     let known: Vec<_> = ok.keys().copied().collect();
     let external = |c: &str| {
-        let safe = rep.funcs.iter().any(|g| g.name == c && g.kind == FnKind::Safe);
+        let safe = rep
+            .funcs
+            .iter()
+            .any(|g| g.name == c && g.kind == FnKind::Safe);
         !safe && rep.callees.contains_key(c) && image.contains_key(c) && sized(c)
     };
     let (order, _) = crate::cfg::callee_order(
-        &known, |name| ok[name].callees.iter().map(String::as_str).collect(), external,
+        &known,
+        |name| ok[name].callees.iter().map(String::as_str).collect(),
+        external,
         crate::cfg::CalleeOrder::Passes,
     );
     let order: Vec<_> = order.into_iter().map(|name| ok[name]).collect();

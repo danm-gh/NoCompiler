@@ -278,7 +278,11 @@ pub(crate) fn callee_order<'a, Callee: AsRef<str>>(
             }
             let ready = dependencies(name).iter().all(|callee| {
                 let callee = callee.as_ref();
-                if functions.contains(&callee) { order.contains(&callee) } else { external(callee) }
+                if functions.contains(&callee) {
+                    order.contains(&callee)
+                } else {
+                    external(callee)
+                }
             });
             if ready {
                 order.push(name);
@@ -291,7 +295,11 @@ pub(crate) fn callee_order<'a, Callee: AsRef<str>>(
             break;
         }
     }
-    let remaining = functions.iter().copied().filter(|name| !order.contains(name)).collect();
+    let remaining = functions
+        .iter()
+        .copied()
+        .filter(|name| !order.contains(name))
+        .collect();
     (order, remaining)
 }
 
@@ -456,9 +464,11 @@ pub(crate) fn backward_requirements<T: Copy + Default + Eq>(
     loop {
         let mut changed = false;
         for point in (0..count).rev() {
-            let after = successors(point).into_iter().fold(T::default(), |out, target| {
-                union(out, at_point(target, &requirements))
-            });
+            let after = successors(point)
+                .into_iter()
+                .fold(T::default(), |out, target| {
+                    union(out, at_point(target, &requirements))
+                });
             let before = union(requirements[point], transfer(point, after));
             if requirements[point] != before {
                 requirements[point] = before;

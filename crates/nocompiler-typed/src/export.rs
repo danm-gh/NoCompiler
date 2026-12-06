@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::certificate::{conj, lean_bindings, lean_formula, lean_held, lean_lin};
 pub use crate::certificate::lean_sig;
+use crate::certificate::{conj, lean_bindings, lean_formula, lean_held, lean_lin};
 
 fn lean_hcap(c: &Cap, borrow_ids: &[u32]) -> String {
     let origin = borrow_ids.iter().position(|id| *id == c.id);
@@ -444,10 +444,12 @@ pub fn callee_first(prog: &Program, rep: &Report) -> Vec<String> {
         .filter(|f| f.export.is_some())
         .map(|f| f.name.as_str())
         .collect();
-    let (mut order, cyclic) =
-        crate::cfg::callee_order(
-            &exported, |n| checked_callees_in(prog, rep, n), |_| true, crate::cfg::CalleeOrder::FirstReady,
-        );
+    let (mut order, cyclic) = crate::cfg::callee_order(
+        &exported,
+        |n| checked_callees_in(prog, rep, n),
+        |_| true,
+        crate::cfg::CalleeOrder::FirstReady,
+    );
     // S5 rejects cycles; keep any remaining records in source order.
     order.extend(cyclic);
     order.into_iter().map(String::from).collect()

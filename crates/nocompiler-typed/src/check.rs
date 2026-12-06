@@ -24,7 +24,8 @@ pub use crate::diagnostic::{CheckError, Query, Rule};
 pub type Cap = crate::point::HeldCapability<u32, ()>;
 
 /// RV64 stores slots relative to lowered SP and facts with identities for joins.
-pub type State = Point<Vec<Lin>, (u32, Formula), crate::point::StackSlots<i128, ()>, Cap, Rv64Point>;
+pub type State =
+    Point<Vec<Lin>, (u32, Formula), crate::point::StackSlots<i128, ()>, Cap, Rv64Point>;
 
 #[derive(Clone, Debug, Default)]
 pub struct Rv64Point {
@@ -619,7 +620,11 @@ impl<'a> FnCheck<'a> {
     fn hyps(&self, st: &State) -> Vec<Formula> {
         let mut h: Vec<Formula> = st.facts.iter().map(|(_, f)| f.clone()).collect();
         h.extend(st.caps.iter().filter_map(|cap| {
-            crate::transfer::capability_facts(&cap.guard, &cap.kind, crate::transfer::CapabilityValidity::FieldBounds)
+            crate::transfer::capability_facts(
+                &cap.guard,
+                &cap.kind,
+                crate::transfer::CapabilityValidity::FieldBounds,
+            )
         }));
         h
     }
@@ -840,7 +845,8 @@ impl<'a> FnCheck<'a> {
         } else {
             self.structure_s2()?;
         }
-        let clobbered = crate::transfer::register_mask(Reg::all().filter(|r| caller_saved(*r)).map(|r| r.0));
+        let clobbered =
+            crate::transfer::register_mask(Reg::all().filter(|r| caller_saved(*r)).map(|r| r.0));
         for (h, body) in self.loop_bodies.clone() {
             let written = body.iter().fold(0, |written, &k| {
                 let instr = &self.f.instrs[k].instr;
@@ -1129,7 +1135,10 @@ impl<'a> FnCheck<'a> {
             edges[1..].iter().map(|e| e.facts.as_slice()),
             |(id, _)| id,
         );
-        out.slots.wide = intersect_slots(&edges[0].slots.wide, edges[1..].iter().map(|e| &e.slots.wide));
+        out.slots.wide = intersect_slots(
+            &edges[0].slots.wide,
+            edges[1..].iter().map(|e| &e.slots.wide),
+        );
         let mut caps = Vec::new();
         for c in &edges[0].caps {
             let others: Vec<&Cap> = edges[1..]
@@ -1551,12 +1560,21 @@ impl<'a> FnCheck<'a> {
         }) {
             Ok(()) => {}
             Err(BindingMismatch::Overflow) => return Err(ovf(self.line).into()),
-            Err(BindingMismatch::Value { key, actual, expected }) => {
-                return self.err(rule, format!(
-                    "{key} is {} here but the annotation at line {} needs {}{}",
-                    self.show(actual.expect("RV64 register bindings are dense")),
-                    h.line, self.show(&expected), self.fail_detail(e)
-                ));
+            Err(BindingMismatch::Value {
+                key,
+                actual,
+                expected,
+            }) => {
+                return self.err(
+                    rule,
+                    format!(
+                        "{key} is {} here but the annotation at line {} needs {}{}",
+                        self.show(actual.expect("RV64 register bindings are dense")),
+                        h.line,
+                        self.show(&expected),
+                        self.fail_detail(e)
+                    ),
+                );
             }
         }
         match check_bindings(&e.slots.wide, &t.slots.wide, th, |have, want| {
@@ -1618,14 +1636,19 @@ impl<'a> FnCheck<'a> {
                 && !variables.iter().any(|v| th.contains_key(v));
             (!inherited).then_some(fact)
         });
-        if let Err(query) = crate::point::check_facts(required, th, |g| {
-            self.prove(e, g, "annotation constraint")
-        }) {
+        if let Err(query) =
+            crate::point::check_facts(required, th, |g| self.prove(e, g, "annotation constraint"))
+        {
             let g = query.ok_or_else(|| ovf(self.line))?;
-            return self.err(rule, format!(
-                "the constraint {} of the annotation at line {} does not follow here{}",
-                self.showf(&g), h.line, self.fail_detail(e)
-            ));
+            return self.err(
+                rule,
+                format!(
+                    "the constraint {} of the annotation at line {} does not follow here{}",
+                    self.showf(&g),
+                    h.line,
+                    self.fail_detail(e)
+                ),
+            );
         }
         Ok(())
     }
@@ -1796,8 +1819,13 @@ impl<'a> FnCheck<'a> {
     fn divq(&mut self, st: &mut State, e: &Lin, d: i128) -> F<Lin> {
         let line = self.line;
         let q = Lin::var(self.fresh("q"));
-        let facts = crate::transfer::quotient_facts(e, &q, d, crate::transfer::QuotientProof::RemainderBounds)
-            .ok_or_else(|| ovf(line))?;
+        let facts = crate::transfer::quotient_facts(
+            e,
+            &q,
+            d,
+            crate::transfer::QuotientProof::RemainderBounds,
+        )
+        .ok_or_else(|| ovf(line))?;
         for fact in facts {
             self.add_fact(st, fact);
         }
@@ -1886,10 +1914,7 @@ impl<'a> FnCheck<'a> {
         let zero = Formula::eq(&x, &Lin::konst(0)).unwrap();
         let lt = Formula::lt(a, b).ok_or_else(|| ovf(self.line))?;
         let ge = Formula::le(b, a).ok_or_else(|| ovf(self.line))?;
-        self.add_fact(
-            st,
-            crate::transfer::cases((one, lt), (zero, ge)),
-        );
+        self.add_fact(st, crate::transfer::cases((one, lt), (zero, ge)));
         Ok(x)
     }
 
@@ -2077,10 +2102,12 @@ impl<'a> FnCheck<'a> {
                         };
                         a.scale(k).and_then(|x| x.add(&b)).ok_or_else(ovf_)?
                     }
-                    ROp::Mul => match crate::transfer::affine_product(&a, &b).map_err(|_| ovf_())? {
-                        Some(value) => value,
-                        None => self.mul_bounded(&mut st, &a, &b)?,
-                    },
+                    ROp::Mul => {
+                        match crate::transfer::affine_product(&a, &b).map_err(|_| ovf_())? {
+                            Some(value) => value,
+                            None => self.mul_bounded(&mut st, &a, &b)?,
+                        }
+                    }
                     ROp::And => match (a.as_const(), b.as_const()) {
                         (Some(c), _) => self.and_const(&mut st, &b, signed64(c))?,
                         (_, Some(c)) => self.and_const(&mut st, &a, signed64(c))?,
@@ -2168,10 +2195,12 @@ impl<'a> FnCheck<'a> {
                         let z = self.zext32(&mut st, &a)?;
                         self.divq(&mut st, &z, 1i128 << c)?
                     }
-                    RWOp::Mulw => match crate::transfer::affine_product(&a, &b).map_err(|_| ovf_())? {
-                        Some(value) => self.word32(&mut st, &value)?,
-                        None => self.unknown_word(&mut st, "x"),
-                    },
+                    RWOp::Mulw => {
+                        match crate::transfer::affine_product(&a, &b).map_err(|_| ovf_())? {
+                            Some(value) => self.word32(&mut st, &value)?,
+                            None => self.unknown_word(&mut st, "x"),
+                        }
+                    }
                     RWOp::AddUw | RWOp::Sh1addUw | RWOp::Sh2addUw | RWOp::Sh3addUw => {
                         let k = match op {
                             RWOp::AddUw => 1,
@@ -2477,7 +2506,10 @@ impl<'a> FnCheck<'a> {
     fn and_const(&mut self, st: &mut State, e: &Lin, c: i128) -> F<Lin> {
         let line_ = self.line;
         let ovf_ = move || ovf(line_);
-        if let Some(width) = u128::try_from(c).ok().and_then(crate::transfer::low_mask_width) {
+        if let Some(width) = u128::try_from(c)
+            .ok()
+            .and_then(crate::transfer::low_mask_width)
+        {
             // c = 2^k − 1: x = e mod 2^k
             let r = self.divr(st, e, c + 1)?;
             // (a or b) mod 2^k = 0 ⇔ 2^k ∣ a ∧ 2^k ∣ b
@@ -2608,7 +2640,10 @@ impl<'a> FnCheck<'a> {
             CapKind::Bytes { base, .. } => !base.vars().any(|v| av.contains(&v)),
             _ => true,
         });
-        let access = Access { address: a, width: w };
+        let access = Access {
+            address: a,
+            width: w,
+        };
         let mut ro_hit = false;
         for i in order {
             let c = st.caps[i].clone();
@@ -2618,16 +2653,20 @@ impl<'a> FnCheck<'a> {
             else {
                 continue;
             };
-            let covered = access.covered(
-                (base, len), &c.guard, AccessProof::BoundsThenGuard,
-                |condition, goal| {
-                    let why = match condition {
-                        AccessRequirement::Bounds => "access within capability",
-                        AccessRequirement::Guard => "capability guard",
-                    };
-                    self.prove(st, goal, why)
-                },
-            ).ok_or_else(ovf_)?;
+            let covered = access
+                .covered(
+                    (base, len),
+                    &c.guard,
+                    AccessProof::BoundsThenGuard,
+                    |condition, goal| {
+                        let why = match condition {
+                            AccessRequirement::Bounds => "access within capability",
+                            AccessRequirement::Guard => "capability guard",
+                        };
+                        self.prove(st, goal, why)
+                    },
+                )
+                .ok_or_else(ovf_)?;
             if !covered {
                 continue;
             }
@@ -2681,7 +2720,10 @@ impl<'a> FnCheck<'a> {
         }
         let w = op.width() as i128;
         let (a, _) = crate::transfer::address(
-            self.reg(st, rs1), &off, crate::transfer::Indexing::Offset, || Err(ovf(self.line))
+            self.reg(st, rs1),
+            &off,
+            crate::transfer::Indexing::Offset,
+            || Err(ovf(self.line)),
         )?;
         let (i, a) = self.find_cap(st, &a, w, false)?;
         if op == LdOp::Lbu
@@ -2809,7 +2851,10 @@ impl<'a> FnCheck<'a> {
         }
         let w = op.width() as i128;
         let (a, _) = crate::transfer::address(
-            self.reg(st, rs1), &off, crate::transfer::Indexing::Offset, || Err(ovf(self.line))
+            self.reg(st, rs1),
+            &off,
+            crate::transfer::Indexing::Offset,
+            || Err(ovf(self.line)),
         )?;
         let (i, a) = self.find_cap(st, &a, w, true)?;
         // A store goes through a writable capability, which has no byte fields.
@@ -3521,17 +3566,20 @@ impl<'a> FnCheck<'a> {
         };
         for (first, second) in crate::transfer::same_origin_pairs(ms, false, |m| m.cap_id) {
             if first.token || second.token || first.take || second.take {
-                return self.err(Rule::CallCap, format!("{what}: one capability matched to two clauses, one of them take or a token"));
+                return self.err(
+                    Rule::CallCap,
+                    format!(
+                        "{what}: one capability matched to two clauses, one of them take or a token"
+                    ),
+                );
             }
-            let (Some((b1, n1, m1)), Some((b2, n2, m2))) = (range(first), range(second))
-            else {
+            let (Some((b1, n1, m1)), Some((b2, n2, m2))) = (range(first), range(second)) else {
                 return Err(ovf(self.line).into());
             };
             if m1 == Mode::Ro && m2 == Mode::Ro {
                 continue;
             }
-            let disj = crate::transfer::loans_apart((&b1, &n1), (&b2, &n2))
-                .ok_or_else(ovf_)?;
+            let disj = crate::transfer::loans_apart((&b1, &n1), (&b2, &n2)).ok_or_else(ovf_)?;
             if !self.prove(st, &disj, "rw loans disjoint") {
                 let msg = format!(
                     "{what}: a rw loan overlaps another loan from the same capability{}",
@@ -3660,10 +3708,15 @@ impl<'a> FnCheck<'a> {
                 if self.prove_eq64(st, &have, &want, "result register") {
                     return Ok(());
                 }
-                self.err(Rule::RetOut, format!(
-                    "{r} is {} but 'out' needs {}{}",
-                    self.show(&have), self.show(&want), self.fail_detail(st),
-                ))
+                self.err(
+                    Rule::RetOut,
+                    format!(
+                        "{r} is {} but 'out' needs {}{}",
+                        self.show(&have),
+                        self.show(&want),
+                        self.fail_detail(st),
+                    ),
+                )
             },
         )?;
         if let Err(query) =

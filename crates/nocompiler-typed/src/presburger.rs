@@ -1115,11 +1115,14 @@ pub(crate) fn pinned(v: Var, precondition: &Formula) -> Option<i128> {
 }
 
 fn fact_variables(facts: &[Formula]) -> Vec<BTreeSet<Var>> {
-    facts.iter().map(|fact| {
-        let mut variables = BTreeSet::new();
-        fact.vars(&mut variables);
-        variables
-    }).collect()
+    facts
+        .iter()
+        .map(|fact| {
+            let mut variables = BTreeSet::new();
+            fact.vars(&mut variables);
+            variables
+        })
+        .collect()
 }
 
 /// `a ∧ P(y) ∨ ¬a ∧ Q(y)`, with `a` free of `y` and `P`, `Q` on `y` alone: `cset`'s case split
@@ -1157,7 +1160,6 @@ fn split_on(ds: &[Formula], y: Var) -> bool {
     }
 }
 
-
 /// Keep constraints connected to live variables. Discard independent case
 /// splits on dead values before computing connectivity, since their branches
 /// can multiply the work of later solver queries.
@@ -1193,5 +1195,9 @@ pub(crate) fn project_live_facts(
         }
     }
     let keep = connected_facts(&fv, rel, |i| !dropped[i]);
-    facts.iter().zip(keep).filter_map(|(fact, keep)| keep.then(|| fact.clone())).collect()
+    facts
+        .iter()
+        .zip(keep)
+        .filter_map(|(fact, keep)| keep.then(|| fact.clone()))
+        .collect()
 }

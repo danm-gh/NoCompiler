@@ -104,8 +104,7 @@ impl Access<'_> {
         match policy {
             AccessProof::BoundsThenGuard => {
                 let bounds = self.within(base, len)?;
-                Some(entails(Bounds, &bounds)
-                    && (*guard == Formula::True || entails(Guard, guard)))
+                Some(entails(Bounds, &bounds) && (*guard == Formula::True || entails(Guard, guard)))
             }
             AccessProof::GuardThenBounds => {
                 let [lo, hi] = self.bounds(base, len);
@@ -163,14 +162,24 @@ pub(crate) fn capability_facts(
     kind: &CapKind,
     policy: CapabilityValidity,
 ) -> Option<Formula> {
-    let CapKind::Bytes { base, len, fields, .. } = kind else { return None };
+    let CapKind::Bytes {
+        base, len, fields, ..
+    } = kind
+    else {
+        return None;
+    };
     let limit = Lin::konst(TWO64);
     let end_bound = match policy {
         CapabilityValidity::FieldBounds => Formula::le(&base.add(len)?, &limit)?,
-        CapabilityValidity::RangeBounds => Formula::le(&base.add(len).unwrap_or_default(), &limit)
-            .unwrap_or(Formula::False),
+        CapabilityValidity::RangeBounds => {
+            Formula::le(&base.add(len).unwrap_or_default(), &limit).unwrap_or(Formula::False)
+        }
     };
-    let mut facts = vec![Formula::Ge(base.clone()), Formula::Ge(len.clone()), end_bound];
+    let mut facts = vec![
+        Formula::Ge(base.clone()),
+        Formula::Ge(len.clone()),
+        end_bound,
+    ];
     if matches!(policy, CapabilityValidity::FieldBounds) {
         for offset in fields.keys() {
             facts.push(Formula::le(&Lin::konst(offset + 8), len)?);
@@ -284,11 +293,17 @@ pub(crate) fn quotient_facts(
 /// Make a pair of exhaustive cases part of a point's constraints. The
 /// caller supplies the guards so it can preserve the certificate's form.
 pub(crate) fn cases(a: (Formula, Formula), b: (Formula, Formula)) -> Formula {
-    Formula::or(vec![Formula::and(vec![a.0, a.1]), Formula::and(vec![b.0, b.1])])
+    Formula::or(vec![
+        Formula::and(vec![a.0, a.1]),
+        Formula::and(vec![b.0, b.1]),
+    ])
 }
 
 pub(crate) fn iff(a: Formula, b: Formula) -> Formula {
-    cases((a.clone(), b.clone()), (Formula::negate(a), Formula::negate(b)))
+    cases(
+        (a.clone(), b.clone()),
+        (Formula::negate(a), Formula::negate(b)),
+    )
 }
 
 /// Pairs of claims on the same source capability, in certificate order.
@@ -299,9 +314,13 @@ pub(crate) fn same_origin_pairs<T, Id: Eq>(
 ) -> impl Iterator<Item = (&T, &T)> {
     claims.iter().enumerate().flat_map(move |(i, claim)| {
         let start = if symmetric { 0 } else { i + 1 };
-        claims.iter().enumerate().skip(start).filter_map(move |(j, other)| {
-            (i != j && origin(claim) == origin(other)).then_some((claim, other))
-        })
+        claims
+            .iter()
+            .enumerate()
+            .skip(start)
+            .filter_map(move |(j, other)| {
+                (i != j && origin(claim) == origin(other)).then_some((claim, other))
+            })
     })
 }
 
@@ -309,7 +328,10 @@ pub(crate) fn loans_apart(
     (base, len): (&Lin, &Lin),
     (other_base, other_len): (&Lin, &Lin),
 ) -> Option<Formula> {
-    ranges_apart((base, &base.add(len)?), (other_base, &other_base.add(other_len)?))
+    ranges_apart(
+        (base, &base.add(len)?),
+        (other_base, &other_base.add(other_len)?),
+    )
 }
 
 pub(crate) enum DecreaseProof {
@@ -417,11 +439,15 @@ impl RegisterEffect {
         Demand {
             val: (after.val & !self.writes) | operands,
             pres: after.pres & !self.writes,
-            flags: (after.flags && !self.writes_flags) || (value_used && self.reads_flags_for_result),
-        }.union(self.required)
+            flags: (after.flags && !self.writes_flags)
+                || (value_used && self.reads_flags_for_result),
+        }
+        .union(self.required)
     }
 }
 
 pub(crate) fn register_mask(registers: impl IntoIterator<Item = u8>) -> u32 {
-    registers.into_iter().fold(0, |mask, reg| mask | (1u32 << reg))
+    registers
+        .into_iter()
+        .fold(0, |mask, reg| mask | (1u32 << reg))
 }

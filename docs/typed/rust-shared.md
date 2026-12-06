@@ -75,3 +75,8 @@ modules. Shared-module counts below cover `point.rs`, `transfer.rs`,
 
 Shared certificate serialization is measured separately in `certificate.rs`
 (154 lines at the latest checkpoint).
+| Point annotations and certificate ordering after formatting | 3,885 | 3,824 | 7,709 | 1,517 |
+
+The intermediate counts reflect each checkpoint's source. The final row
+uses the formatted tree. The existing signature, formula and Presburger
+modules total 1,990 lines there.
