@@ -28,6 +28,13 @@ Flash/SRAM windows, nonoverlapping file-backed physical load ranges, XIP
 executable segments, and the SRAM stack budget. It reads the vectors from the
 Flash bytes and keeps SRAM at its power-on values. The reset LR is
 `0xffffffff`. The fixture also exercises separate `.data` load and virtual
-addresses and uninitialized `.bss`. Running the copy and zero routines and
-proving their effects are separate obligations before an application entry
-that depends on them.
+addresses and uninitialized `.bss`.
+
+`Deployment.ThumbBootPrefix` checks a finite startup prefix with the regular
+Thumb instruction access predicate and lifts acceptance to hardware runs for
+loaded, protected code. `RelTests.ThumbBootPrefix` checks real code that copies
+one initialized word from Flash and clears one BSS word before calling a leaf.
+The linked replacement pair changes one byte in the leaf. Under the fixture's
+board and power-on seed, both checked hardware traces return with the same PC,
+r0, and initialized words. An application with other startup code, memory
+ranges or inputs needs its own prefix evidence.

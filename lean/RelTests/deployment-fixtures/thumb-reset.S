@@ -20,6 +20,13 @@ reset:
     .global leaf
     .thumb_func
 leaf:
+#ifdef INITIALIZE
+#ifdef REPLACEMENT
+    mov r0, r0
+#else
+    nop
+#endif
+#endif
     bx lr
 
     .data
