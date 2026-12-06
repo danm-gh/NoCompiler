@@ -306,7 +306,7 @@ private theorem addWithCarry_bits (x y : Word32) (cin : Bool) :
     x + y + (if cin then 1#32 else 0#32) = (addWithCarry x y cin).1 := by
   cases cin <;> apply BitVec.eq_of_toNat_eq <;> simp [addWithCarry, Nat.mod_add_mod]
 
-private theorem addWithCarry_flags (x y : Word32) (cin : Bool) (f : Flags) :
+theorem addWithCarry_flags (x y : Word32) (cin : Bool) (f : Flags) :
     Shared.awcFlags x y cin f =
       let (v, c, o) := addWithCarry x y cin
       { f with n := v.msb, z := v == 0#32, c := c, v := o } := rfl
@@ -401,10 +401,12 @@ theorem moveImmediate_run (rd : Reg4) (value : Word32) (sf sup : Bool)
       ((moveResult rd value sf sup carry width s).elim .fault (fun s' => .ok (view s')), []) :=
   writeValue_run rd (.lit value) sf sup carry width s
 
-def arithmeticResult (rd rn : Reg4) (invert : Bool) (y : Word32)
+theorem evalReadReg (s : State) (r : Reg4) : (readReg r).eval (view s) = s.reg r := by
+  by_cases h : r = Reg4.pc <;> simp [readReg, VExp.eval, BinOp.eval, view, State.reg, h]
+
+def arithmeticValuesResult (rd : Reg4) (x y : Word32)
     (carry checkSp flags suppress : Bool) (width : Nat) (s : State) : Option State :=
   let next := s.pc + BitVec.ofNat 32 width
-  let x := if invert then ~~~(s.reg rn) else s.reg rn
   let (res, cout, ovf) := addWithCarry x y carry
   if s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV then
     some ((s.setPc next).advanceIT)
@@ -415,7 +417,61 @@ def arithmeticResult (rd rn : Reg4) (invert : Bool) (y : Word32)
       moved.setNZCV res.msb (res == 0#32) cout ovf else moved
     some ((flagged.setPc next).advanceIT)
 
-set_option maxHeartbeats 700000 in
+def StableOperand (s : State) (op : VExp 32 Reg) : Prop :=
+  ∀ scratch flags, op.eval { (view s).setReg none scratch with flags } = op.eval (view s)
+
+private theorem StableOperand.flags {s : State} {op : VExp 32 Reg} (h : StableOperand s op) (flags : Flags) :
+    op.eval { view s with flags } = op.eval (view s) := by
+  have hz : (view s).setReg none 0 = view s := by
+    simp [MState.setReg, view]
+    funext r
+    cases r <;> simp
+  simpa only [hz] using h 0 flags
+
+set_option maxHeartbeats 900000 in
+theorem arithmeticValues_run (rd : Reg4) (x y : VExp 32 Reg)
+    (carry checkSp flags suppress : Bool) (width : Nat) (s : State)
+    (hx : StableOperand s x) (hy : StableOperand s y) :
+    MOp.run sem (arithmeticImmediate rd x y carry checkSp flags suppress width) (view s) =
+      ((arithmeticValuesResult rd (x.eval (view s)) (y.eval (view s)) carry checkSp flags suppress width s).elim
+        .fault (fun t => .ok (view t)), []) := by
+  unfold arithmeticImmediate
+  rw [withIT_linear_run]
+  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true
+  · simp [arithmeticValuesResult, hs]
+  unfold arithmeticValuesResult
+  simp only [hs, ↓reduceIte]
+  by_cases hr : rd = Reg4.pc
+  · subst rd
+    have hd : (Reg4.pc == Reg4.sp) = false := by decide
+    simp [hd, MOp.run_cons, MOp.exec1, MOp.step, CExp.eval, seqR]
+  have hxf := hx.flags
+  have hyf := hy.flags
+  unfold StableOperand at hx hy
+  by_cases hp : rd = Reg4.sp <;>
+  by_cases hz : s.itState.toNat &&& 15 = 0 <;>
+  by_cases hn : (addWithCarry (x.eval (view s)) (y.eval (view s)) carry).1 &&& 3#32 = 0#32 <;>
+  cases flags <;> cases suppress <;> cases carry <;> cases checkSp <;>
+  simp [view, MState.setReg, ← addWithCarry_bits] at hx hy hxf hyf hn <;>
+  simp [flagUpdates, fallthrough, MOp.run_cons, MOp.exec1, MOp.step, VExp.eval, CExp.eval,
+    BinOp.eval, seqR, MState.setReg, MState.setRegs, sem, view, State.inITBlock, State.setReg,
+    State.setNZCV, State.setPc, State.advanceIT, FlagExp.eval, ← addWithCarry_bits, addWithCarry_flags,
+    hz, hr, hp, hn] <;>
+  (try simp [hx, hy, hxf, hyf]) <;> funext r <;> cases r <;> simp
+
+theorem stableReadReg (s : State) (r : Reg4) : StableOperand s (readReg r) := by
+  intro scratch flags
+  by_cases h : r = Reg4.pc <;> simp [readReg, VExp.eval, BinOp.eval, view, MState.setReg, h]
+
+theorem StableOperand.not {s : State} {op : VExp 32 Reg} (h : StableOperand s op) :
+    StableOperand s (.not op) := by
+  intro scratch flags
+  exact congrArg (fun v : Word32 => ~~~v) (h scratch flags)
+
+abbrev arithmeticResult (rd rn : Reg4) (invert : Bool) (y : Word32)
+    (carry checkSp flags suppress : Bool) (width : Nat) (s : State) : Option State :=
+  arithmeticValuesResult rd (if invert then ~~~(s.reg rn) else s.reg rn) y carry checkSp flags suppress width s
+
 theorem arithmetic_run (rd rn : Reg4) (invert : Bool) (y : Word32)
     (carry checkSp flags suppress : Bool) (width : Nat) (s : State) :
     MOp.run sem (arithmeticImmediate rd
@@ -423,35 +479,24 @@ theorem arithmetic_run (rd rn : Reg4) (invert : Bool) (y : Word32)
       (view s) =
       ((arithmeticResult rd rn invert y carry checkSp flags suppress width s).elim
         .fault (fun s' => .ok (view s')), []) := by
-  unfold arithmeticImmediate
-  rw [withIT_linear_run]
-  by_cases hskip : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true
-  · simp [arithmeticResult, hskip]
-  unfold arithmeticResult
-  simp only [hskip, ↓reduceIte]
-  by_cases hrd : rd = Reg4.pc
-  · subst rd
-    have hsp : (Reg4.pc == Reg4.sp) = false := by decide
-    simp [arithmeticResult, hskip, hsp, MOp.run_cons, MOp.exec1, MOp.step, CExp.eval, seqR]
-  by_cases hrn : rn = Reg4.pc
-  <;> by_cases hsp : rd = Reg4.sp
-  <;> by_cases hz : s.itState.toNat &&& 15 = 0
-  <;> by_cases hmask : (addWithCarry (if invert then ~~~(s.reg rn) else s.reg rn) y carry).1 &&& 3#32 = 0#32
-  <;> cases invert <;> cases flags <;> cases suppress <;> cases carry <;> cases checkSp
-  <;> (try simp [State.reg, hrn, ← addWithCarry_bits] at hmask)
-  <;> simp [arithmeticResult, hskip, flagUpdates, fallthrough, MOp.run_cons,
-    MOp.exec1, MOp.step, VExp.eval, CExp.eval, BinOp.eval, seqR, MState.setReg, MState.setRegs,
-    sem, view, readReg, State.inITBlock, State.reg, State.setReg, State.setNZCV,
-    State.setPc, State.advanceIT, FlagExp.eval, ← addWithCarry_bits, addWithCarry_flags,
-    hz, hrd, hrn, hsp, hmask]
-  <;> try (funext r; cases r <;> simp [Option.elim])
+  have hx : StableOperand s (if invert then .not (readReg rn) else readReg rn) := by
+    cases invert
+    · exact stableReadReg s rn
+    · exact (stableReadReg s rn).not
+  have hy : StableOperand s (.lit y) := fun _ _ => rfl
+  rw [arithmeticValues_run _ _ _ _ _ _ _ _ _ hx hy]
+  have hv : (if invert then VExp.not (readReg rn) else readReg rn).eval (view s) =
+      if invert then ~~~(s.reg rn) else s.reg rn := by
+    cases invert <;> simp [VExp.eval, evalReadReg]
+  rw [hv]
+  rfl
 
 theorem addImm_exec (prof : Profile) (rd rn : Reg4) (imm : Word32) (sf sup : Bool)
     (width : Nat) (s : State) :
     exec prof (.addImm rd rn imm sf sup width) s =
       arithmeticResult rd rn false imm false true sf sup width s := by
   by_cases hrd : rd = Reg4.pc <;> by_cases hsp : rd = Reg4.sp <;>
-  simp [exec, arithmeticResult, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch,
+  simp [exec, arithmeticResult, arithmeticValuesResult, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch,
     spWriteGuard, spWriteOk, Instr.width, hrd, hsp]
 
 theorem subImm_exec (prof : Profile) (rd rn : Reg4) (imm : Word32) (sf sup : Bool)
@@ -459,14 +504,14 @@ theorem subImm_exec (prof : Profile) (rd rn : Reg4) (imm : Word32) (sf sup : Boo
     exec prof (.subImm rd rn imm sf sup width) s =
       arithmeticResult rd rn false (~~~imm) true true sf sup width s := by
   by_cases hrd : rd = Reg4.pc <;> by_cases hsp : rd = Reg4.sp <;>
-  simp [exec, arithmeticResult, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch,
+  simp [exec, arithmeticResult, arithmeticValuesResult, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch,
     spWriteGuard, spWriteOk, Instr.width, hrd, hsp]
 
 theorem rsbImm_exec (prof : Profile) (rd rn : Reg4) (imm : Word32) (sf sup : Bool)
     (width : Nat) (s : State) :
     exec prof (.rsbImm rd rn imm sf sup width) s =
       arithmeticResult rd rn true imm true false sf sup width s := by
-  simp [exec, arithmeticResult, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch,
+  simp [exec, arithmeticResult, arithmeticValuesResult, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch,
     spWriteGuard, Instr.width]
 
 theorem adr_run (prof : Profile) (rd : Reg4) (imm : Int) (width : Nat) (s : State) :
@@ -588,9 +633,6 @@ def logExpression (op : LogOp) (a b : VExp 32 Reg) : VExp 32 Reg :=
   | .orr => .bin .or a b
   | .orn => .bin .or a (.not b)
   | .eor => .bin .xor a b
-
-theorem evalReadReg (s : State) (r : Reg4) : (readReg r).eval (view s) = s.reg r := by
-  by_cases h : r = Reg4.pc <;> simp [readReg, VExp.eval, BinOp.eval, view, State.reg, h]
 
 theorem logImmediate_run (prof : Profile) (op : LogOp) (rd rn : Reg4) (imm : Word32)
     (sf : Bool) (carry : Option Bool) (s : State) :

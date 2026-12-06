@@ -1,6 +1,6 @@
 import NoCompiler.Armv7em.Lower.LoadBlock
 import NoCompiler.Armv7em.Lower.Move
-import NoCompiler.Armv7em.Lower.Shift
+import NoCompiler.Armv7em.Lower.Fields
 import NoCompiler.Armv7em.Lower.Memory
 
 namespace NoCompiler.Armv7em
@@ -31,6 +31,17 @@ def lower : Instr → Option (List Op)
   | .shiftImm st rd rm amt sf sup width => some (shiftedWrite st rd rm amt sf sup width)
   | .mvnReg rd rm st amt sf sup width => some (shiftedNot rd rm st amt sf sup width)
   | .logReg op rd rn rm st amt sf sup width => some (shiftedLog op rd rn rm st amt sf sup width)
+  | .bfc rd lsb msb => some (clearBits rd lsb msb)
+  | .bfi rd rn lsb msb => some (insertBits rd rn lsb msb)
+  | .bfx signed rd rn lsb wm1 => some (extractBits signed rd rn lsb wm1)
+  | .adcReg rd rn rm st amt sf sup width => some (shiftedCarry false rd rn rm st amt sf sup width)
+  | .sbcReg rd rn rm st amt sf sup width => some (shiftedCarry true rd rn rm st amt sf sup width)
+  | .addReg rd rn rm st amt sf sup width => some (shiftedAdd rd rn rm st amt sf sup width)
+  | .subReg rd rn rm st amt sf sup width => some (shiftedSub rd rn rm st amt sf sup width)
+  | .rsbReg rd rn rm st amt sf => some (shiftedRsb rd rn rm st amt sf)
+  | .cmpReg rn rm st amt width => some (compareShifted true rn rm st amt width)
+  | .cmnReg rn rm st amt width => some (compareShifted false rn rm st amt width)
+  | .tstReg rn rm st amt width => some (testShifted rn rm st amt width)
   | .logImm op rd rn imm sf carry =>
     some (writeValue rd (logExpression op (readReg rn) (.lit imm)) sf false carry 4)
   | .mul rd rn rm sf sup width =>
@@ -91,6 +102,17 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
   case shiftImm st rd rm amt sf sup width => subst ops; rw [shiftedWrite_run prof]
   case mvnReg rd rm st amt sf sup width => subst ops; rw [shiftedNot_run prof]
   case logReg op rd rn rm st amt sf sup width => subst ops; rw [shiftedLog_run prof]
+  case bfc rd lsb msb => subst ops; rw [clearBits_run prof]
+  case bfi rd rn lsb msb => subst ops; rw [insertBits_run prof]
+  case bfx signed rd rn lsb wm1 => subst ops; rw [extractBits_run prof]
+  case adcReg rd rn rm st amt sf sup width => subst ops; rw [shiftedAdc_run prof]
+  case sbcReg rd rn rm st amt sf sup width => subst ops; rw [shiftedSbc_run prof]
+  case addReg rd rn rm st amt sf sup width => subst ops; rw [shiftedAdd_run prof]
+  case subReg rd rn rm st amt sf sup width => subst ops; rw [shiftedSub_run prof]
+  case rsbReg rd rn rm st amt sf => subst ops; rw [shiftedRsb_run prof]
+  case cmpReg rn rm st amt width => subst ops; rw [cmpShifted_run prof]
+  case cmnReg rn rm st amt width => subst ops; rw [cmnShifted_run prof]
+  case tstReg rn rm st amt width => subst ops; rw [tstShifted_run prof]
   case logImm op rd rn imm sf carry => subst ops; rw [logImmediate_run prof]
   case mul rd rn rm sf sup width => subst ops; rw [multiply_run prof]
   case mla rd rn rm ra => subst ops; rw [multiplyAdd_run prof]
@@ -233,6 +255,50 @@ def isa (prof : Profile) : IsaLowering 32 where
     case logReg op rd rn rm st amt sf sup width =>
       subst ops
       rw [shiftedLog_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case bfc rd lsb msb =>
+      subst ops
+      rw [clearBits_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case bfi rd rn lsb msb =>
+      subst ops
+      rw [insertBits_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case bfx signed rd rn lsb wm1 =>
+      subst ops
+      rw [extractBits_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case adcReg rd rn rm st amt sf sup width =>
+      subst ops
+      rw [shiftedAdc_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case sbcReg rd rn rm st amt sf sup width =>
+      subst ops
+      rw [shiftedSbc_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case addReg rd rn rm st amt sf sup width =>
+      subst ops
+      rw [shiftedAdd_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case subReg rd rn rm st amt sf sup width =>
+      subst ops
+      rw [shiftedSub_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case rsbReg rd rn rm st amt sf =>
+      subst ops
+      rw [shiftedRsb_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case cmpReg rn rm st amt width =>
+      subst ops
+      rw [cmpShifted_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case cmnReg rn rm st amt width =>
+      subst ops
+      rw [cmnShifted_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case tstReg rn rm st amt width =>
+      subst ops
+      rw [tstShifted_run prof]
       simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
     case logImm op rd rn imm sf carry =>
       subst ops

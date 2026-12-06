@@ -26,7 +26,7 @@ def shiftImmediate (x : VExp 32 Reg) (st : ShiftType) (amt : Nat) :
       .bin .or (.bin .lshr x (.lit (BitVec.ofNat 32 m))) (.bin .shl x (.lit (BitVec.ofNat 32 (32 - m))))
     (r, bitSet r 31)
 
-private theorem bitSet_sound (s : MState 32 Reg Aux) (x : VExp 32 Reg) (i : Nat)
+theorem bitSet_sound (s : MState 32 Reg Aux) (x : VExp 32 Reg) (i : Nat)
     (hi : i < 2 ^ 32) : (bitSet x i).eval s = (x.eval s).getLsbD i := by
   simp only [bitSet, CExp.eval, VExp.eval, BinOp.eval, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hi]
   rw [BitVec.and_one_eq_setWidth_ofBool_getLsbD, BitVec.getLsbD_ushiftRight]
@@ -149,5 +149,174 @@ theorem shiftedLog_run (prof : Profile) (op : LogOp) (rd rn rm : Reg4) (st : Shi
   rw [heval, evalReadReg, h.1, h.2]
   simp [moveResult, exec, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch,
     spWriteGuard, Instr.width, view]
+
+def shiftedAdd (rd rn rm : Reg4) (st : ShiftType) (amt : Nat) (sf sup : Bool)
+    (width : Nat) : List Op :=
+  arithmeticImmediate rd (readReg rn) (shiftImmediate (readReg rm) st amt).1 false true sf sup width
+
+def shiftedSub (rd rn rm : Reg4) (st : ShiftType) (amt : Nat) (sf sup : Bool)
+    (width : Nat) : List Op :=
+  arithmeticImmediate rd (readReg rn) (.not (shiftImmediate (readReg rm) st amt).1) true false sf sup width
+
+def shiftedRsb (rd rn rm : Reg4) (st : ShiftType) (amt : Nat) (sf : Bool) : List Op :=
+  arithmeticImmediate rd (.not (readReg rn)) (shiftImmediate (readReg rm) st amt).1 true false sf false 4
+
+theorem shiftedAdd_run (prof : Profile) (rd rn rm : Reg4) (st : ShiftType) (amt : Nat)
+    (sf sup : Bool) (width : Nat) (s : State) :
+    MOp.run sem (shiftedAdd rd rn rm st amt sf sup width) (view s) =
+      ((exec prof (.addReg rd rn rm st amt sf sup width) s).elim .fault (fun t => .ok (view t)), []) := by
+  unfold shiftedAdd
+  rw [arithmeticValues_run _ _ _ _ _ _ _ _ _ (stableReadReg s rn) (shiftValue_modified s rm st amt)]
+  have hs := (shiftParts (view s) rm st amt s (evalReadReg s rm)).1
+  rw [evalReadReg, hs]
+  by_cases hpc : rd = Reg4.pc <;> by_cases hsp : rd = Reg4.sp <;>
+  simp [arithmeticValuesResult, view, exec, Instr.feature, Profile.allowsFeature, itIllegal,
+    Instr.isBranch, spWriteGuard, spWriteOk, Instr.width, hpc, hsp]
+
+theorem shiftedSub_run (prof : Profile) (rd rn rm : Reg4) (st : ShiftType) (amt : Nat)
+    (sf sup : Bool) (width : Nat) (s : State) :
+    MOp.run sem (shiftedSub rd rn rm st amt sf sup width) (view s) =
+      ((exec prof (.subReg rd rn rm st amt sf sup width) s).elim .fault (fun t => .ok (view t)), []) := by
+  unfold shiftedSub
+  have hy : StableOperand s (shiftImmediate (readReg rm) st amt).1 := shiftValue_modified s rm st amt
+  rw [arithmeticValues_run _ _ _ _ _ _ _ _ _ (stableReadReg s rn) hy.not]
+  have hs := (shiftParts (view s) rm st amt s (evalReadReg s rm)).1
+  simp only [VExp.eval]
+  rw [evalReadReg, hs]
+  simp [arithmeticValuesResult, view, exec, Instr.feature, Profile.allowsFeature, itIllegal,
+    Instr.isBranch, spWriteGuard, Instr.width]
+
+theorem shiftedRsb_run (prof : Profile) (rd rn rm : Reg4) (st : ShiftType) (amt : Nat)
+    (sf : Bool) (s : State) :
+    MOp.run sem (shiftedRsb rd rn rm st amt sf) (view s) =
+      ((exec prof (.rsbReg rd rn rm st amt sf) s).elim .fault (fun t => .ok (view t)), []) := by
+  unfold shiftedRsb
+  rw [arithmeticValues_run _ _ _ _ _ _ _ _ _ (stableReadReg s rn).not (shiftValue_modified s rm st amt)]
+  have hs := (shiftParts (view s) rm st amt s (evalReadReg s rm)).1
+  simp only [VExp.eval]
+  rw [evalReadReg, hs]
+  simp [arithmeticValuesResult, view, exec, Instr.feature, Profile.allowsFeature, itIllegal,
+    Instr.isBranch, spWriteGuard, Instr.width]
+
+def flagsOnly (flags : FlagExp 32 Reg) (width : Nat) : List Op :=
+  withIT false width (.setFlags flags :: fallthrough width)
+
+private def applyFlags (s : State) (f : Flags) : State :=
+  { s with flagN := f.n, flagZ := f.z, flagC := f.c, flagV := f.v, flagQ := f.q }
+
+def flagsOnlyResult (flags : Flags) (width : Nat) (s : State) : State :=
+  let t := if s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV then s else applyFlags s flags
+  (t.setPc (s.pc + BitVec.ofNat 32 width)).advanceIT
+
+theorem flagsOnly_run (flags : FlagExp 32 Reg) (width : Nat) (s : State) :
+    MOp.run sem (flagsOnly flags width) (view s) =
+      (.ok (view (flagsOnlyResult (flags.eval (view s)) width s)), []) := by
+  unfold flagsOnly
+  rw [withIT_linear_run]
+  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true
+  · simp [flagsOnlyResult, hs]
+  rw [if_neg hs]
+  unfold flagsOnlyResult
+  simp only [hs, ↓reduceIte]
+  by_cases hn : s.itState.toNat &&& 15 = 0 <;>
+    simp [applyFlags, fallthrough, MOp.run_cons, MOp.exec1, MOp.step, VExp.eval, CExp.eval,
+      BinOp.eval, seqR, MState.setReg, MState.setRegs, sem, view, State.inITBlock,
+      State.setPc, State.advanceIT, hn] <;>
+    funext r <;> cases r <;> simp
+
+def compareShifted (subtract : Bool) (rn rm : Reg4) (st : ShiftType) (amt width : Nat) : List Op :=
+  let rhs := (shiftImmediate (readReg rm) st amt).1
+  flagsOnly (.awc (readReg rn) (if subtract then .not rhs else rhs) (if subtract then .tt else .not .tt)) width
+
+def testShifted (rn rm : Reg4) (st : ShiftType) (amt width : Nat) : List Op :=
+  let rhs := shiftImmediate (readReg rm) st amt
+  flagsOnly (.nzc (.bin .and (readReg rn) rhs.1) rhs.2) width
+
+theorem cmpShifted_run (prof : Profile) (rn rm : Reg4) (st : ShiftType) (amt width : Nat) (s : State) :
+    MOp.run sem (compareShifted true rn rm st amt width) (view s) =
+      ((exec prof (.cmpReg rn rm st amt width) s).elim .fault (fun t => .ok (view t)), []) := by
+  unfold compareShifted
+  rw [flagsOnly_run]
+  have hv := (shiftParts (view s) rm st amt s (evalReadReg s rm)).1
+  simp only [↓reduceIte, FlagExp.eval, CExp.eval, VExp.eval, evalReadReg, hv, addWithCarry_flags]
+  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
+  simp [hs, flagsOnlyResult, applyFlags, view, exec, Instr.feature, Profile.allowsFeature, itIllegal,
+    Instr.isBranch, spWriteGuard, Instr.width, State.setNZCV]
+
+theorem cmnShifted_run (prof : Profile) (rn rm : Reg4) (st : ShiftType) (amt width : Nat) (s : State) :
+    MOp.run sem (compareShifted false rn rm st amt width) (view s) =
+      ((exec prof (.cmnReg rn rm st amt width) s).elim .fault (fun t => .ok (view t)), []) := by
+  unfold compareShifted
+  rw [flagsOnly_run]
+  have hv := (shiftParts (view s) rm st amt s (evalReadReg s rm)).1
+  simp only [Bool.false_eq_true, ↓reduceIte, FlagExp.eval, CExp.eval, VExp.eval, evalReadReg, hv,
+    Bool.not_true, addWithCarry_flags]
+  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
+  simp [hs, flagsOnlyResult, applyFlags, view, exec, Instr.feature, Profile.allowsFeature, itIllegal,
+    Instr.isBranch, spWriteGuard, Instr.width, State.setNZCV]
+
+theorem tstShifted_run (prof : Profile) (rn rm : Reg4) (st : ShiftType) (amt width : Nat) (s : State) :
+    MOp.run sem (testShifted rn rm st amt width) (view s) =
+      ((exec prof (.tstReg rn rm st amt width) s).elim .fault (fun t => .ok (view t)), []) := by
+  unfold testShifted
+  rw [flagsOnly_run]
+  have hv := shiftParts (view s) rm st amt s (evalReadReg s rm)
+  simp only [FlagExp.eval, VExp.eval, BinOp.eval, evalReadReg, hv.1, hv.2]
+  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
+  simp [hs, flagsOnlyResult, applyFlags, view, exec, Instr.feature, Profile.allowsFeature, itIllegal,
+    Instr.isBranch, spWriteGuard, Instr.width, State.setNZC]
+
+def shiftedCarry (subtract : Bool) (rd rn rm : Reg4) (st : ShiftType) (amt : Nat)
+    (sf sup : Bool) (width : Nat) : List Op :=
+  let arg := (shiftImmediate (readReg rm) st amt).1
+  let rhs := if subtract then VExp.not arg else arg
+  [.ite (.flag .c) (arithmeticImmediate rd (readReg rn) rhs true false sf sup width)
+    (arithmeticImmediate rd (readReg rn) rhs false false sf sup width)]
+
+private theorem runSingleCond (s : MState 32 Reg Aux) (c : CExp 32 Reg) (yes no : List Op) :
+    MOp.run sem [.ite c yes no] s = if c.eval s then MOp.run sem yes s else MOp.run sem no s := by
+  simp only [MOp.run_cons, MOp.exec1]
+  have hid (r : Out 32 Reg Aux × List (Ev 32)) : seqR r (MOp.run sem []) = r := by
+    rcases r with ⟨o, es⟩
+    cases o <;> simp [MOp.run, seqR]
+  exact hid _
+
+theorem shiftedCarry_run (subtract : Bool) (rd rn rm : Reg4) (st : ShiftType) (amt : Nat)
+    (sf sup : Bool) (width : Nat) (s : State) :
+    MOp.run sem (shiftedCarry subtract rd rn rm st amt sf sup width) (view s) =
+      ((arithmeticValuesResult rd (s.reg rn)
+        (if subtract then ~~~(shiftC (s.reg rm) st amt s.flagC).1 else (shiftC (s.reg rm) st amt s.flagC).1)
+        s.flagC false sf sup width s).elim .fault (fun t => .ok (view t)), []) := by
+  unfold shiftedCarry
+  rw [runSingleCond]
+  have hy : StableOperand s (shiftImmediate (readReg rm) st amt).1 := shiftValue_modified s rm st amt
+  have hys : StableOperand s
+      (if subtract then VExp.not (shiftImmediate (readReg rm) st amt).1 else
+        (shiftImmediate (readReg rm) st amt).1) := by cases subtract <;> first | exact hy | exact hy.not
+  have hv : (shiftImmediate (readReg rm) st amt).1.eval (view s) =
+      (shiftC (s.reg rm) st amt s.flagC).1 :=
+    (shiftParts (view s) rm st amt s (evalReadReg s rm)).1
+  rw [show (CExp.flag .c : CExp 32 Reg).eval (view s) = s.flagC from rfl]
+  cases hc : s.flagC <;>
+  simp only [Bool.false_eq_true, ↓reduceIte] <;>
+  rw [arithmeticValues_run _ _ _ _ _ _ _ _ _ (stableReadReg s rn) hys] <;>
+  cases subtract <;>
+  simp [VExp.eval, evalReadReg, hv, hc]
+
+theorem shiftedAdc_run (prof : Profile) (rd rn rm : Reg4) (st : ShiftType) (amt : Nat)
+    (sf sup : Bool) (width : Nat) (s : State) :
+    MOp.run sem (shiftedCarry false rd rn rm st amt sf sup width) (view s) =
+      ((exec prof (.adcReg rd rn rm st amt sf sup width) s).elim .fault (fun t => .ok (view t)), []) := by
+  rw [shiftedCarry_run]
+  simp [arithmeticValuesResult, exec, Instr.feature, Profile.allowsFeature, itIllegal,
+    Instr.isBranch, spWriteGuard, Instr.width]
+
+theorem shiftedSbc_run (prof : Profile) (rd rn rm : Reg4) (st : ShiftType) (amt : Nat)
+    (sf sup : Bool) (width : Nat) (s : State) :
+    MOp.run sem (shiftedCarry true rd rn rm st amt sf sup width) (view s) =
+      ((exec prof (.sbcReg rd rn rm st amt sf sup width) s).elim .fault (fun t => .ok (view t)), []) := by
+  rw [shiftedCarry_run]
+  simp [arithmeticValuesResult, exec, Instr.feature, Profile.allowsFeature, itIllegal,
+    Instr.isBranch, spWriteGuard, Instr.width]
 
 end NoCompiler.Armv7em.Lower

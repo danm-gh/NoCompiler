@@ -77,6 +77,23 @@ example : moveFlags (.movReg Reg4.sp Reg4.r1 false 2)
 example : moveFlags (.movReg Reg4.r0 Reg4.pc false 2) lowHalf =
     some (some (0x1004#32, false, false, true)) := by decide +kernel
 
+example : moveFlags (.bfx true Reg4.r0 Reg4.r0 16 7) lowHalf =
+    some (some (0xffffffcd#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.bfi Reg4.r0 Reg4.r0 8 15) lowHalf =
+    some (some (0xabcd7878#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.bfc Reg4.r0 10 7) lowHalf = some none := by decide +kernel
+
+example : moveFlags (.addReg Reg4.sp Reg4.r0 Reg4.r1 .lsl 0 false false 2) multiplyInput =
+    some none := by decide +kernel
+
+example : moveFlags (.adcReg Reg4.r0 Reg4.r0 Reg4.r1 .lsl 0 true false 2)
+    { multiplyInput with flagC := true } = some (some (6#32, false, false, false)) := by decide +kernel
+
+example : moveFlags (.sbcReg Reg4.r0 Reg4.r0 Reg4.r1 .lsl 0 true false 2) multiplyInput =
+    some (some (0xfffffffe#32, true, false, false)) := by decide +kernel
+
 private def setNegative := Instr.movImm Reg4.r0 0x80000000#32 true true (some true) 2
 
 example : moveFlags setNegative { entry with itState := 0 } =
