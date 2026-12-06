@@ -1,5 +1,3 @@
-/-! Every old module name of the Lean layout (shims that import the moved modules), so a
-    default `lake build` builds them for generated proofs and tests that still use the old names. -/
 import NoCompiler.Isa
 import NoCompiler.Machine
 import NoCompiler.Env
@@ -298,3 +296,37 @@ import NoCompiler.Rel.ReplaceMixedMultiElf
 import NoCompiler.Rel.ReplaceMixedSafe
 import NoCompiler.Rel.ReplaceMixedSites
 import NoCompiler.Rel.ReplaceMixedSys
+import NoCompiler.Replacement.Checker.Adapter
+import NoCompiler.Replacement.Checker.Gen
+import NoCompiler.Replacement.Checker.GenAArch64
+import NoCompiler.Replacement.Composition.Congr
+import NoCompiler.Replacement.Composition.CongrRV64
+import NoCompiler.Replacement.Composition.L3
+import NoCompiler.Replacement.Composition.Safe
+import NoCompiler.Replacement.Composition.SafeRV64
+import NoCompiler.Replacement.Context
+import NoCompiler.Replacement.Context.AArch64
+import NoCompiler.Replacement.Context.RV64
+import NoCompiler.Replacement.Context.Seg
+import NoCompiler.Replacement.Mixed
+import NoCompiler.Replacement.Mixed.Addr
+import NoCompiler.Replacement.Mixed.Cfi
+import NoCompiler.Replacement.Mixed.Dead
+import NoCompiler.Replacement.Mixed.DeadStack
+import NoCompiler.Replacement.Mixed.DeadStackScan
+import NoCompiler.Replacement.Mixed.DeadX
+import NoCompiler.Replacement.Mixed.Elf
+import NoCompiler.Replacement.Mixed.Entry
+import NoCompiler.Replacement.Mixed.L4
+import NoCompiler.Replacement.Mixed.Miss
+import NoCompiler.Replacement.Mixed.Multi
+import NoCompiler.Replacement.Mixed.MultiElf
+import NoCompiler.Replacement.Mixed.Safe
+import NoCompiler.Replacement.Mixed.Sites
+import NoCompiler.Replacement.Mixed.Sys
+import NoCompiler.Replacement.RV64.InPlace
+import NoCompiler.Replacement.RV64.Untyped
+import NoCompiler.Replacement.Spec
+
+/-! Every old module name of the Lean layout (shims that import the moved modules), so a
+    default `lake build` builds them for generated proofs and tests that still use the old names. -/

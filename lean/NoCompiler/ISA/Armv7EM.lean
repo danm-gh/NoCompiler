@@ -29,10 +29,10 @@ import NoCompiler.ISA.Armv7EM.Typed.Checker.Soundness.Point
 import NoCompiler.ISA.Armv7EM.Typed.Checker.Soundness.Step
 import NoCompiler.ISA.Armv7EM.Typed.Checker.Soundness.Transfer
 import NoCompiler.ISA.Armv7EM.Typed.Sem
+import NoCompiler.ISA.Armv7EM.Typed.Api
 
 /-!
 `NoCompiler.ISA.Armv7EM`: ARMv7E-M (Thumb-2): the trusted model (`isa/armv7em`), machine, lowering, the typed
 checker with its soundness, and the relational checker.
 Entry module: imports every `NoCompiler/ISA/Armv7EM/` module.
 -/
-import NoCompiler.ISA.Armv7EM.Typed.Api

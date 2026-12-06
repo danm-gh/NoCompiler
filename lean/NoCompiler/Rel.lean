@@ -70,6 +70,8 @@ import NoCompiler.Rel.Replacement.Mixed.Sys
 import NoCompiler.Rel.Replacement.RV64.InPlace
 import NoCompiler.Rel.Replacement.RV64.Untyped
 import NoCompiler.Rel.Replacement.Spec
+import NoCompiler.Rel.Spec
+import NoCompiler.Rel.Replacement
 
 /-!
 `NoCompiler.Rel`: the relational (equivalence) checker — specification, symbolic terms,
