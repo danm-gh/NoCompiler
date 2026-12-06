@@ -975,8 +975,19 @@ private theorem flowWord_sound {prof : Profile} {ρ : Env} {σ : Side} {s : Shar
       simp only [hp, Option.map_some, Option.some.injEq] at hu
       subst u
       exact (Rep.pc32 hrep hp).symm
-  exact Generic.Rel.word_sound (by decide : 32 ≤ 64)
-    (reg := fun _ => none) (fun h => by cases h) hpc hword
+  have hreg : ∀ {r u}, flowReg σ r = some u → (u.W ρ).setWidth 32 = s.reg r := by
+    intro r u hu
+    cases r with
+    | none => cases hu
+    | some r =>
+      by_cases hlt : r.val < 15
+      · simp only [flowReg, hlt, ↓reduceIte, Option.some.injEq] at hu
+        subst u
+        have hr : r.val < 32 := by omega
+        rw [Rep.regEq hrep hr]
+        simp [regN, hlt, Lower.unview]
+      · simp [flowReg, hlt] at hu
+  exact Generic.Rel.word_sound (by decide : 32 ≤ 64) hreg hpc hword
 
 private theorem loadAccess32_value (acc : Shared.Access) (mem : Addr32 → Byte) (addr : Addr32) :
     Shared.loadVal mem (loadAccess32 acc) addr = Shared.loadVal mem acc addr := by
@@ -1067,7 +1078,7 @@ private theorem symbolicFlow_sound (prof : Profile) (ρ : Env)
               simp only [Bool.false_eq_true, ↓reduceIte]
               rw [← hv]
               exact (zeroExtend_truncate_eq hb).symm
-            · simp only [hs, ↓reduceIte, zx32T_W]
+            · simp only [↓reduceIte, zx32T_W]
               exact congrArg (BitVec.zeroExtend 64) hv
           have hout := rep_wr32Raw hq d hword
           simpa [Lower.unview, Shared.MState.setReg, State.setReg, hne] using hout
@@ -1242,8 +1253,10 @@ theorem sym_sound (prof : Profile) : Rel.Gen.Sym (mach prof) (isa prof) where
             · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
               simpa [hinF, Cov] using hcov
             · exact takenViaLowering_sound hld hrep hinF hex false 3
-          · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
-            simpa [hinF, Cov] using hcov
+          · split
+            · exact takenViaLowering_sound hld hrep hinF hex false 4
+            · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
+              simpa [hinF, Cov] using hcov
     · unfold exec at hex
       simp [hfeat] at hex
 

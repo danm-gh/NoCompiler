@@ -19,7 +19,7 @@ example (prof : Profile) (σ : NoCompiler.Rel.Side) (pc : Word) (width : Nat)
       .next (setIT { σ with pc := some ((pc.truncate 32 + BitVec.ofNat 32 width).zeroExtend 64) }
         (if ((itOf σ).toNat &&& 0xF) != 0 then State.itAdvance (itOf σ) else itOf σ)) := by
   have hword :
-      Generic.Rel.word (fun _ : Lower.Reg => none) (σ.pc.map NoCompiler.Rel.Tm.lit)
+      Generic.Rel.word (flowReg σ) (σ.pc.map NoCompiler.Rel.Tm.lit)
         (.bin .add .pc (.lit (BitVec.ofNat 32 width))) =
       some (.lit (pc + (BitVec.ofNat 32 width).zeroExtend 64)) := by
     rw [hp]
@@ -79,6 +79,27 @@ example : (match outsideSym .base NoCompiler.Rel.Tm.ld 0xfffffff8 0xfffffffc 0
 example : (match outsideSym .base NoCompiler.Rel.Tm.ld 0xfffffff8 0xfffffffc 0
     (.ldrLit .h false Reg4.r1 1 4) (symbolic 0xfffffff8) with
     | .dead => true | _ => false) = true := by decide +kernel
+
+
+private def operands : NoCompiler.Rel.Side :=
+  { symbolic 0x1000 with
+    regs := fun r => .lit (if r = 1 then 7 else if r = 2 then 3 else 0) }
+
+private def dataResult (i : Armv7em.Instr) : Option Word :=
+  resultReg Reg4.r0 (outsideSym .base NoCompiler.Rel.Tm.ld 0x1000
+    (0x1000 + BitVec.ofNat 64 i.width) 0 i operands)
+
+example : dataResult (.movImm Reg4.r0 99 false false none 4) = some 99 := by decide +kernel
+example : dataResult (.movReg Reg4.r0 Reg4.r1 false 4) = some 7 := by decide +kernel
+example : dataResult (.movReg Reg4.r0 Reg4.pc false 4) = some 0x1004 := by decide +kernel
+example : dataResult (.movt Reg4.r0 0xabcd) = some 0xabcd0000 := by decide +kernel
+example : dataResult (.mvnImm Reg4.r0 0 false none) = some 0xffffffff := by decide +kernel
+example : dataResult (.addImm Reg4.r0 Reg4.r1 1 false false 4) = some 8 := by decide +kernel
+example : dataResult (.subImm Reg4.r0 Reg4.r1 9 false false 4) = some 0xfffffffe := by decide +kernel
+example : dataResult (.rsbImm Reg4.r0 Reg4.r1 3 false false 4) = some 0xfffffffc := by decide +kernel
+example : dataResult (.mul Reg4.r0 Reg4.r1 Reg4.r2 false false 4) = some 21 := by decide +kernel
+example : dataResult (.mla Reg4.r0 Reg4.r1 Reg4.r2 Reg4.r2) = some 24 := by decide +kernel
+example : dataResult (.mls Reg4.r0 Reg4.r1 Reg4.r2 Reg4.r2) = some 0xffffffee := by decide +kernel
 
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound

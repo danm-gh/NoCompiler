@@ -509,8 +509,12 @@ def itIllegalT (i : Instr) (it : BitVec 8) : Bool :=
   | .bCond .. => inIT
   | _ => inIT && i.isBranch && !lastInIT
 
+def flowReg (σ : Side) : Lower.Reg → Option Tm
+  | none => none
+  | some r => if r.val < 15 then some (σ.regs r.val) else none
+
 def flowWord (σ : Side) (e : Shared.VExp 32 Lower.Reg) : Option Tm :=
-  Generic.Rel.word (fun _ => none) (σ.pc.map Tm.lit) e
+  Generic.Rel.word (flowReg σ) (σ.pc.map Tm.lit) e
 
 /-- A word load already fills the Thumb destination, so the wide term can stay unsigned. -/
 def loadAccess32 (acc : Shared.Access) : Shared.Access :=
@@ -561,6 +565,17 @@ def takenViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
     | some ops => ((symbolicFlow ld).run fuel true ops σ).finish some
     | none => .stuck
 
+/-- Register-only bodies that do not require symbolic flag updates or an SP guard. -/
+def plainDst : Instr → Option Reg4
+  | .movImm rd _ false _ _ _ | .movReg rd _ false _ | .movt rd _
+  | .mvnImm rd _ false _ => some rd
+  | .addImm rd _ _ false _ _ | .subImm rd _ _ false _ _ | .rsbImm rd _ _ false _ _ => some rd
+  | .mul rd _ _ false _ _ | .mla rd _ _ _ | .mls rd _ _ _ => some rd
+  | _ => none
+
+def plainData (i : Instr) : Bool :=
+  (plainDst i).any fun d => d != Reg4.pc && d != Reg4.sp
+
 /-- Execute an instruction outside an IT block. -/
 def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Word)
     (it : BitVec 8) (i : Instr) (σ : Side) : Res :=
@@ -578,7 +593,9 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
     if rd = Reg4.pc ∨ rd = Reg4.sp ∨ ¬ aligned32 ea mw.bytes then
       stepExec ld p false nextPc it (.ldrLit mw signed rd imm width) σ
     else takenViaLowering prof ld (.ldrLit mw signed rd imm width) false 3 σ
-  | i => stepExec ld p false nextPc it i σ
+  | i =>
+    if plainData i then takenViaLowering prof ld i false 4 σ
+    else stepExec ld p false nextPc it i σ
 
 /-- Full ARMv7E-M symbolic step: mixed-width fetch/decode, profile check, IT placement check,
     IT condition fork/skip/advance, and instruction execution. -/
