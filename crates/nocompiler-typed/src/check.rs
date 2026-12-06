@@ -3110,12 +3110,10 @@ impl<'a> FnCheck<'a> {
             Ok(())
         })?;
         // Apply field invalidation before installing the callee's postconditions.
-        let taken: BTreeSet<u32> = matched
-            .iter()
-            .filter(|m| m.take)
-            .map(|m| m.cap_id)
-            .collect();
-        st.caps.retain(|c| !taken.contains(&c.id));
+        crate::program::remove_taken(
+            &mut st.caps,
+            matched.iter().filter(|m| m.take).map(|m| m.cap_id),
+        );
         let mut returned = Vec::new();
         for clause in &sg.borrow {
             if clause.guard != Formula::True {
@@ -3162,8 +3160,8 @@ impl<'a> FnCheck<'a> {
                 }
             }
         }
-        for g in &sg.give {
-            let cap = g.instantiate_output(&th2).ok_or_else(ovf_)?;
+        for cap in crate::program::given_capabilities(sg, &th2) {
+            let cap = cap.ok_or_else(ovf_)?;
             let c = self.new_cap(cap.guard, cap.kind);
             st.caps.push(c);
         }
@@ -3508,11 +3506,9 @@ impl<'a> FnCheck<'a> {
             let (Some((b1, n1, m1)), Some((b2, n2, m2))) = (range(first), range(second)) else {
                 return Err(ovf(self.line).into());
             };
-            if m1 == Mode::Ro && m2 == Mode::Ro {
-                continue;
-            }
-            let disj = crate::transfer::loans_apart((&b1, &n1), (&b2, &n2)).ok_or_else(ovf_)?;
-            if !self.prove(st, &disj, "rw loans disjoint") {
+            if !crate::transfer::prove_loan_separation((&b1, &n1, m1), (&b2, &n2, m2), |goal| {
+                self.prove(st, goal, "rw loans disjoint")
+            }).ok_or_else(ovf_)? {
                 let msg = format!(
                     "{what}: a rw loan overlaps another loan from the same capability{}",
                     self.fail_detail(st)

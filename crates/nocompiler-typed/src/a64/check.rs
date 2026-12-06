@@ -1900,20 +1900,14 @@ impl Ck<'_> {
         t.caps = match &srcs {
             None => s.caps.clone(),
             Some(srcs) => {
-                let taken: Vec<usize> = srcs[g.borrow.len()..]
-                    .iter()
-                    .map(|i| s.caps[*i].id)
-                    .collect();
                 let next = next_id(self.caps.len(), s);
-                let mut own: Vec<HCap> = s
-                    .caps
-                    .iter()
-                    .filter(|d| !taken.contains(&d.id))
-                    .cloned()
-                    .collect();
-                for (i, c) in g.give.iter().enumerate() {
-                    let instantiated = c.instantiate_output(&rho).ok_or_else(ovf)?;
-                    own.push(HCap::from_clause(next + i, None, instantiated));
+                let mut own = s.caps.clone();
+                crate::program::remove_taken(
+                    &mut own,
+                    srcs[g.borrow.len()..].iter().map(|i| s.caps[*i].id),
+                );
+                for (i, cap) in crate::program::given_capabilities(&g, &rho).enumerate() {
+                    own.push(HCap::from_clause(next + i, None, cap.ok_or_else(ovf)?));
                 }
                 own
             }
@@ -1926,12 +1920,9 @@ impl Ck<'_> {
     /// is the clause's; all distinct, a borrowed token the only own one of its name.
     fn loans_separate(&mut self, s: &Ty, loans: &[Loan], line: usize) -> F<bool> {
         for (a, b) in crate::transfer::same_origin_pairs(loans, true, |loan| loan.3) {
-            if a.2 == crate::syntax::Mode::Ro && b.2 == crate::syntax::Mode::Ro {
-                continue;
-            }
-            let apart = crate::transfer::loans_apart((&a.0, &a.1), (&b.0, &b.1))
-                .ok_or_else(|| index_overflow(line))?;
-            if !self.ent(s, &apart) {
+            if !crate::transfer::prove_loan_separation((&a.0, &a.1, a.2), (&b.0, &b.1, b.2), |goal| {
+                self.ent(s, goal)
+            }).ok_or_else(|| index_overflow(line))? {
                 return Ok(false);
             }
         }

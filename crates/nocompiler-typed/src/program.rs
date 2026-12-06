@@ -4,10 +4,10 @@ use crate::diagnostic::{CheckError, Rule};
 use crate::formula::Formula;
 use crate::isa::Reg;
 use crate::lin::{Lin, Names, TWO64, Var};
-use crate::sig::{self, Scope, Sig};
+use crate::sig::{self, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, SSig};
 use crate::target::Target;
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 pub(crate) fn data_symbol(names: &mut Names, name: &str) -> Var {
     let clean: String = name
@@ -215,4 +215,21 @@ pub(crate) fn check_partial_call(
         ));
     }
     Ok(())
+}
+
+/// Remove transferred capabilities while keeping surviving identities in order.
+pub(crate) fn remove_taken<Id: Copy + Ord, Origin>(
+    held: &mut Vec<crate::point::HeldCapability<Id, Origin>>,
+    taken: impl IntoIterator<Item = Id>,
+) {
+    let taken: BTreeSet<_> = taken.into_iter().collect();
+    held.retain(|cap| !taken.contains(&cap.id));
+}
+
+/// Instantiate capabilities given by a callee in signature order.
+pub(crate) fn given_capabilities<'a>(
+    signature: &'a Sig,
+    substitution: &'a BTreeMap<Var, Lin>,
+) -> impl Iterator<Item = Option<SigCap>> + 'a {
+    signature.give.iter().map(|clause| clause.instantiate_output(substitution))
 }

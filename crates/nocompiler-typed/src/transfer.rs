@@ -3,6 +3,7 @@
 use crate::formula::Formula;
 use crate::lin::{Lin, TWO64};
 use crate::sig::CapKind;
+use crate::syntax::Mode;
 
 pub(crate) enum Operand<R> {
     Register(R),
@@ -506,4 +507,17 @@ pub(crate) fn fields_unaffected<'a>(
         }
     }
     Some(retained)
+}
+
+/// Read-only loans may overlap; any pair with a writer must be disjoint.
+pub(crate) fn prove_loan_separation(
+    (left_base, left_len, left_mode): (&Lin, &Lin, Mode),
+    (right_base, right_len, right_mode): (&Lin, &Lin, Mode),
+    prove: impl FnOnce(&Formula) -> bool,
+) -> Option<bool> {
+    if left_mode == Mode::Ro && right_mode == Mode::Ro {
+        return Some(true);
+    }
+    let goal = loans_apart((left_base, left_len), (right_base, right_len))?;
+    Some(prove(&goal))
 }
