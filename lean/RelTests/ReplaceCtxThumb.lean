@@ -22,17 +22,17 @@ open NoCompiler NoCompiler.Shared NoCompiler.Core NoCompiler.Rel.Replace NoCompi
 
 abbrev L : IsaLowering 32 := Lower.isa Profile.base
 
-instance : DecidableEq L.Instr := inferInstanceAs (DecidableEq Instr)
+instance : DecidableEq L.Instr := inferInstanceAs (DecidableEq Armv7em.Instr)
 
-def shared : BitVec 32 → Option Instr := fun p =>
+def shared : BitVec 32 → Option Armv7em.Instr := fun p =>
   if p = 0x1000 then some (.addImm 1 0 1 false false 4)
   else if p = 0x1004 then some (.addImm 2 1 2 false false 4)
   else if p = 0x1008 then some (.b 0xff4 4)
   else none
 
-def codeL : BitVec 32 → Option Instr := fun p =>
+def codeL : BitVec 32 → Option Armv7em.Instr := fun p =>
   if p = 0x1010 then some (.movImm 3 7 false false none 4) else shared p
-def codeR : BitVec 32 → Option Instr := fun p =>
+def codeR : BitVec 32 → Option Armv7em.Instr := fun p =>
   if p = 0x1010 then some (.movImm 4 9 false false none 4) else shared p
 
 /-- The shared code and the dead code; 0x100c (the fall-through of `b` when an IT block
@@ -80,7 +80,7 @@ theorem sim {P : Perm 32} {live : Lower.Aux → Bool} :
 
 /-! A declared return: the shared code ends with `bx lr` (dynamic target). -/
 
-def sharedRet : BitVec 32 → Option Instr := fun p =>
+def sharedRet : BitVec 32 → Option Armv7em.Instr := fun p =>
   if p = 0x1008 then some (.bx 14) else shared p
 
 /-- The agreeing sets with `lr` (read by `bx lr`). -/
@@ -123,7 +123,7 @@ example : Ctx.ctxOk ({ CR with out := (regsOf [1, 2], allFlags) } : Ctx.Cert L)
 
 /-! Negatives -/
 
-def codeR' : BitVec 32 → Option Instr := fun p =>
+def codeR' : BitVec 32 → Option Armv7em.Instr := fun p =>
   if p = 0x1004 then some (.addImm 2 1 3 false false 4) else codeR p
 example : Ctx.ctxOk C [0x1000, 0x1004, 0x1008] codeL codeR' regs = false := by decide +kernel
 

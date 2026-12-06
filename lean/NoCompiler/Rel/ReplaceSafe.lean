@@ -47,11 +47,13 @@ def FaultFree (code : BitVec w → Option L.Instr) (inD : L.State → Prop) (s0 
     ((L.exec i s).isSome ∨ (L.handoff i s).isSome)
 
 /-- **Memory safety on the shared events**: at every reached state, the instruction has a
-    lowering and every access event of its lowered run (up to a fault, if any) is allowed. -/
+    lowering, every access event of its lowered run (up to a fault, if any) is allowed, and a
+    state it hands to the environment is allowed by the environment permission. -/
 def MemSafeEv (code : BitVec w → Option L.Instr) (P : Perm w) (inD : L.State → Prop)
     (s0 : L.State) : Prop :=
   ∀ s, Steps (stepU L code) inD s0 s → inD s → ∀ i, code (pcOf L s) = some i →
-    ∃ ops, L.lower i = some ops ∧ ∀ e ∈ (L.runAt i ops s).2, e.allowedBy P
+    ∃ ops, L.lower i = some ops ∧ (∀ e ∈ (L.runAt i ops s).2, e.allowedBy P) ∧
+      ∀ t, L.handoff i s = some t → L.handoffOk P t
 
 /-- **The joint statement of a replacement** (L3): the candidate `codeR` from `r0` totally
     refines the original `codeL` from `l0` (unrestricted machines, observation `obs`), and is
@@ -64,7 +66,7 @@ def Replaces (codeL codeR : BitVec w → Option L.Instr) (P : Perm w) (inL inR :
 variable {L} {code : BitVec w → Option L.Instr} {P : Perm w} {inD : L.State → Prop}
 
 /-- The event form gives the ISA's permission judgement (`lower_access`: on a run that does not
-    fault, `InstrOk` is exactly "every event allowed"). -/
+    fault, `InstrOk` is exactly "every event allowed and every handoff allowed"). -/
 theorem memSafe_of_ev {s0 : L.State} (h : MemSafeEv L code P inD s0) : MemSafe L code P inD s0 := by
   intro s hr hin i hc hdone
   obtain ⟨ops, hl, hev⟩ := h s hr hin i hc
