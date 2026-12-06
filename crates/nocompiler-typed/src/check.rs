@@ -13,6 +13,7 @@ use crate::point::{Point, intersect_facts, intersect_slots};
 use crate::presburger::{self, Verdict};
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, Mode, SInv, SLin};
+use crate::transfer::{AddSub, Operand};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -2023,6 +2024,15 @@ impl<'a> FnCheck<'a> {
         Ok(())
     }
 
+    fn add_sub(&self, st: &State, lhs: Operand<Reg>, rhs: Operand<Reg>, subtract: bool) -> F<Lin> {
+        AddSub { lhs, rhs, subtract }
+            .evaluate(|r| Some(self.reg(st, r)))
+            .ok()
+            .flatten()
+            .map(|result| result.value)
+            .ok_or_else(|| ovf(self.line).into())
+    }
+
     /// A fresh variable for an unknown 64-bit word: `0 ≤ x < 2^64`.
     fn unknown_word(&mut self, st: &mut State, base: &str) -> Lin {
         let x = Lin::var(self.fresh(base));
@@ -2323,7 +2333,12 @@ impl<'a> FnCheck<'a> {
             Instr::IOp { op, rd, rs1, imm } => {
                 let e = self.reg(&st, rs1);
                 let v = match op {
-                    IOp::Addi => e.add_const(imm as i128).ok_or_else(ovf_)?,
+                    IOp::Addi => self.add_sub(
+                        &st,
+                        Operand::Register(rs1),
+                        Operand::Immediate(imm as i128),
+                        false,
+                    )?,
                     IOp::Xori if imm == -1 => Lin::konst(-1).sub(&e).ok_or_else(ovf_)?,
                     IOp::Andi => self.and_const(&mut st, &e, imm as i128)?,
                     IOp::Ori => self.bitop(&mut st, BitOp::Or, &e, &Lin::konst(imm as i128))?,
@@ -2403,8 +2418,12 @@ impl<'a> FnCheck<'a> {
             Instr::ROp { op, rd, rs1, rs2 } => {
                 let (a, b) = (self.reg(&st, rs1), self.reg(&st, rs2));
                 let v = match op {
-                    ROp::Add => a.add(&b).ok_or_else(ovf_)?,
-                    ROp::Sub => a.sub(&b).ok_or_else(ovf_)?,
+                    ROp::Add | ROp::Sub => self.add_sub(
+                        &st,
+                        Operand::Register(rs1),
+                        Operand::Register(rs2),
+                        op == ROp::Sub,
+                    )?,
                     ROp::Sh1add | ROp::Sh2add | ROp::Sh3add => {
                         let k = match op {
                             ROp::Sh1add => 2,
@@ -2490,12 +2509,13 @@ impl<'a> FnCheck<'a> {
             Instr::RWOp { op, rd, rs1, rs2 } => {
                 let (a, b) = (self.reg(&st, rs1), self.reg(&st, rs2));
                 let v = match op {
-                    RWOp::Addw => {
-                        let s = a.add(&b).ok_or_else(ovf_)?;
-                        self.word32(&mut st, &s)?
-                    }
-                    RWOp::Subw => {
-                        let s = a.sub(&b).ok_or_else(ovf_)?;
+                    RWOp::Addw | RWOp::Subw => {
+                        let s = self.add_sub(
+                            &st,
+                            Operand::Register(rs1),
+                            Operand::Register(rs2),
+                            op == RWOp::Subw,
+                        )?;
                         self.word32(&mut st, &s)?
                     }
                     // srlw by a constant amount c (mod 32) ≥ 1: as srliw

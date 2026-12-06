@@ -17,6 +17,7 @@ use crate::presburger::{Verdict, prove};
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, SInv};
 use crate::target::Target;
+use crate::transfer::{AddSub, Arithmetic, Operand};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The flags as the rules know them: those of `a − b` (`sub`) or `a + b`.
@@ -522,26 +523,34 @@ impl Ck<'_> {
         Ok(t)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn add_sub(
         &mut self,
         s: &Ty,
         op: AddSubOp,
         rd: XReg,
-        a: Option<Lin>,
-        b: Option<Lin>,
+        operands: (Operand<XReg>, Operand<XReg>),
         w32: bool,
         line: usize,
     ) -> F<Ty> {
-        match (a, b) {
-            (Some(a), Some(b)) => {
-                let ovf = || CheckError {
-                    rule: Rule::Syntax,
-                    line,
-                    msg: "overflow in an index expression".into(),
-                    callee: None,
-                };
-                let res = if op.is_sub() { a.sub(&b) } else { a.add(&b) }.ok_or_else(ovf)?;
+        let op_value = AddSub {
+            lhs: operands.0,
+            rhs: operands.1,
+            subtract: op.is_sub(),
+        };
+        let value = op_value
+            .evaluate(|r| self.read(s, r))
+            .map_err(|_| CheckError {
+                rule: Rule::Syntax,
+                line,
+                msg: "overflow in an index expression".into(),
+                callee: None,
+            })?;
+        match value {
+            Some(Arithmetic {
+                lhs: a,
+                rhs: b,
+                value: res,
+            }) => {
                 let mut t = if w32 {
                     let x = self.fresh_at(s);
                     self.write32(s, rd, x, &res, line)?
@@ -558,7 +567,7 @@ impl Ck<'_> {
                 }
                 Ok(t)
             }
-            _ => {
+            None => {
                 let x = self.fresh_at(s);
                 let mut t = self.write_any(s, rd, x, line)?;
                 if op.sets_flags() {
@@ -601,9 +610,11 @@ impl Ck<'_> {
                 lsl,
                 w32,
             } => {
-                let a = self.read(s, *rn);
-                let b = self.read(s, *rm).and_then(|b| b.scale(1i128 << lsl));
-                vec![(next, self.add_sub(s, *op, *rd, a, b, *w32, line)?)]
+                let operands = (
+                    Operand::Register(*rn),
+                    Operand::ScaledRegister(*rm, 1i128 << lsl),
+                );
+                vec![(next, self.add_sub(s, *op, *rd, operands, *w32, line)?)]
             }
             Ins::AddSubImm {
                 op,
@@ -620,13 +631,13 @@ impl Ck<'_> {
                         "sp is written only by add/sub of an immediate",
                     );
                 }
-                let a = self.read(s, *rn);
-                let b = Some(Lin::konst(if *sh {
+                let imm = if *sh {
                     *imm as i128 * 4096
                 } else {
                     *imm as i128
-                }));
-                vec![(next, self.add_sub(s, *op, *rd, a, b, *w32, line)?)]
+                };
+                let operands = (Operand::Register(*rn), Operand::Immediate(imm));
+                vec![(next, self.add_sub(s, *op, *rd, operands, *w32, line)?)]
             }
             Ins::Cbz {
                 nz,
