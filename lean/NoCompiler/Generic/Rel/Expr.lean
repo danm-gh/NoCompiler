@@ -82,45 +82,47 @@ private theorem signedLow_sound (ρ : Env) (u : Tm) {bits w : Nat}
 
 /-- Word terms represent a machine value by their low machine-width bits. The supported
     operations commute with taking those bits, so intermediate terms can stay at width 64. -/
-def word {w : Nat} {R : Type} (reg : R → Option Tm) (pc : Option Tm) :
+def wordUsing {w : Nat} {R : Type} (reg : R → Option Tm) (pc : Option Tm)
+    (flag : FlagBit → Option Tm) :
     VExp w R → Option Tm
   | .lit v => some (.lit (v.zeroExtend 64))
   | .reg r => reg r
   | .pc => pc
   | .bin op a b => do
     let bop ← ringOp op
-    let ta ← word reg pc a
-    let tb ← word reg pc b
+    let ta ← wordUsing reg pc flag a
+    let tb ← wordUsing reg pc flag b
     pure (nf (.rop bop ta tb))
-  | .not a => (word reg pc a).map fun t => nf (.rop .xor t (.lit (BitVec.allOnes 64)))
-  | .zext bits a => (word reg pc a).map (low (min bits w))
-  | .sext bits a => (word reg pc a).map (signedLow (min bits w))
-  | .flag _ => none
+  | .not a => (wordUsing reg pc flag a).map fun t => nf (.rop .xor t (.lit (BitVec.allOnes 64)))
+  | .zext bits a => (wordUsing reg pc flag a).map (low (min bits w))
+  | .sext bits a => (wordUsing reg pc flag a).map (signedLow (min bits w))
+  | .flag f => (flag f).map Tm.b2w
 
-theorem word_sound {w : Nat} {R A : Type} (hw : w ≤ 64) {ρ : Env}
-    {reg : R → Option Tm} {pc : Option Tm} {s : MState w R A}
+theorem wordUsing_sound {w : Nat} {R A : Type} (hw : w ≤ 64) {ρ : Env}
+    {reg : R → Option Tm} {pc : Option Tm} {flag : FlagBit → Option Tm} {s : MState w R A}
     (hreg : ∀ {r u}, reg r = some u → (u.W ρ).setWidth w = s.reg r)
     (hpc : ∀ {u}, pc = some u → (u.W ρ).setWidth w = s.pc)
-    {e : VExp w R} {term : Tm} (h : word reg pc e = some term) :
+    (hflag : ∀ {f u}, flag f = some u → u.B ρ = s.flags.get f)
+    {e : VExp w R} {term : Tm} (h : wordUsing reg pc flag e = some term) :
     (term.W ρ).setWidth w = e.eval s := by
   induction e generalizing term with
   | lit v =>
-    simp only [word, Option.some.injEq] at h
+    simp only [wordUsing, Option.some.injEq] at h
     subst term
     simp [VExp.eval, Tm.W_lit, BitVec.setWidth_setWidth_of_le _ hw]
   | reg r => exact hreg h
   | pc => exact hpc h
   | bin op a b ha hb =>
     cases hrop : ringOp op with
-    | none => simp [word, hrop] at h
+    | none => simp [wordUsing, hrop] at h
     | some rop =>
-      cases hta : word reg pc a with
-      | none => simp [word, hrop, hta] at h
+      cases hta : wordUsing reg pc flag a with
+      | none => simp [wordUsing, hrop, hta] at h
       | some ta =>
-        cases htb : word reg pc b with
-        | none => simp [word, hrop, hta, htb] at h
+        cases htb : wordUsing reg pc flag b with
+        | none => simp [wordUsing, hrop, hta, htb] at h
         | some tb =>
-          simp only [word, hrop, hta, htb] at h
+          simp only [wordUsing, hrop, hta, htb] at h
           change some (nf (.rop rop ta tb)) = some term at h
           cases h
           simp only [NoCompiler.Rel.nf_W, Tm.W_rop, VExp.eval]
@@ -147,20 +149,37 @@ theorem word_sound {w : Nat} {R A : Type} (hw : w ≤ 64) {ρ : Env}
       rw [Nat.min_eq_right hwb, BitVec.signExtend_eq_setWidth_of_le _ (Nat.le_refl _),
         BitVec.signExtend_eq_setWidth_of_le _ hwb, BitVec.setWidth_setWidth_of_le _ hwb,
         BitVec.setWidth_eq]
-  | flag => cases h
+  | flag f =>
+    obtain ⟨u, hu, h⟩ := Option.map_eq_some_iff.mp h
+    subst term
+    rw [Tm.W_b2w, hflag hu, VExp.eval]
+    cases s.flags.get f <;> simp [bool64, BitVec.setWidth_ofNat_of_le hw]
 
+
+/-- Evaluate word expressions in a domain that has no symbolic flag values. -/
+def word {w : Nat} {R : Type} (reg : R → Option Tm) (pc : Option Tm)
+    (e : VExp w R) : Option Tm :=
+  wordUsing reg pc (fun _ => none) e
+
+theorem word_sound {w : Nat} {R A : Type} (hw : w ≤ 64) {ρ : Env}
+    {reg : R → Option Tm} {pc : Option Tm} {s : MState w R A}
+    (hreg : ∀ {r u}, reg r = some u → (u.W ρ).setWidth w = s.reg r)
+    (hpc : ∀ {u}, pc = some u → (u.W ρ).setWidth w = s.pc)
+    {e : VExp w R} {term : Tm} (h : word reg pc e = some term) :
+    (term.W ρ).setWidth w = e.eval s :=
+  wordUsing_sound hw hreg hpc (fun hnone => by cases hnone) h
 
 /-- Translate conditions whose word operands use the same low-width interpretation. -/
 def condition {w : Nat} {R : Type} (reg : R → Option Tm) (pc : Option Tm)
     (flags : FlagBit → Option Tm) : CExp w R → Option Tm
   | .tt => some (.blit true)
   | .flag f => flags f
-  | .eq a b => (word reg pc a).bind fun x =>
-    (word reg pc b).map fun y => nf (.br .beq (low w x) (low w y))
-  | .ult a b => (word reg pc a).bind fun x =>
-    (word reg pc b).map fun y => nf (.br .bltu (low w x) (low w y))
-  | .slt a b => (word reg pc a).bind fun x =>
-    (word reg pc b).map fun y => nf (.br .blt (signedLow (min w 64) x) (signedLow (min w 64) y))
+  | .eq a b => (wordUsing reg pc flags a).bind fun x =>
+    (wordUsing reg pc flags b).map fun y => nf (.br .beq (low w x) (low w y))
+  | .ult a b => (wordUsing reg pc flags a).bind fun x =>
+    (wordUsing reg pc flags b).map fun y => nf (.br .bltu (low w x) (low w y))
+  | .slt a b => (wordUsing reg pc flags a).bind fun x =>
+    (wordUsing reg pc flags b).map fun y => nf (.br .blt (signedLow (min w 64) x) (signedLow (min w 64) y))
   | .not c => (condition reg pc flags c).map fun t => nf (.bnot t)
   | .and a b => (condition reg pc flags a).bind fun x =>
     (condition reg pc flags b).map fun y => nf (.ite x y (.blit false))
@@ -186,7 +205,7 @@ theorem condition_sound {w : Nat} {R A : Type} (hw : w ≤ 64) {ρ : Env}
     obtain ⟨y, hy, h⟩ := Option.map_eq_some_iff.mp h
     subst term
     simp only [NoCompiler.Rel.nf_B, Tm.B_br, evalBr, low_sound, CExp.eval,
-      word_sound hw hreg hpc hx, word_sound hw hreg hpc hy]
+      wordUsing_sound hw hreg hpc hflag hx, wordUsing_sound hw hreg hpc hflag hy]
     rw [Bool.eq_iff_iff]
     simp only [beq_iff_eq]
     constructor
@@ -199,7 +218,7 @@ theorem condition_sound {w : Nat} {R A : Type} (hw : w ≤ 64) {ρ : Env}
     obtain ⟨y, hy, h⟩ := Option.map_eq_some_iff.mp h
     subst term
     simp only [NoCompiler.Rel.nf_B, Tm.B_br, evalBr, low_sound, CExp.eval,
-      word_sound hw hreg hpc hx, word_sound hw hreg hpc hy,
+      wordUsing_sound hw hreg hpc hflag hx, wordUsing_sound hw hreg hpc hflag hy,
       BitVec.ult, BitVec.toNat_setWidth, Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le
         (BitVec.isLt _) (Nat.pow_le_pow_right (by decide) hw))]
   | slt a b =>
@@ -210,7 +229,7 @@ theorem condition_sound {w : Nat} {R A : Type} (hw : w ≤ 64) {ρ : Env}
     have hy' := signedLow_sound ρ y hw (Nat.le_refl 64)
     simp only [BitVec.setWidth_eq] at hx' hy'
     simp only [NoCompiler.Rel.nf_B, Tm.B_br, evalBr, CExp.eval, Nat.min_eq_left hw, hx', hy',
-      word_sound hw hreg hpc hx, word_sound hw hreg hpc hy, BitVec.slt,
+      wordUsing_sound hw hreg hpc hflag hx, wordUsing_sound hw hreg hpc hflag hy, BitVec.slt,
       BitVec.toInt_signExtend_of_le hw]
   | and a b ha hb =>
     obtain ⟨x, hx, h⟩ := Option.bind_eq_some_iff.mp h
