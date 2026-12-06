@@ -59,72 +59,19 @@ theorem hasInt32_toNat_eq {ι : Val} {w : Word32} {e : IExpr}
     (w.toNat : Int) = e.eval ι :=
   Shared.HasIntW.toNat_eq h hlo hhi
 
-theorem hasInt32_lit (ι : Val) (w : Word32) :
-    HasInt32 ι w (.lit (Int.ofNat w.toNat)) := by
-  simp [HasInt32]
-
 theorem hasInt32_add {ι : Val} {w₁ w₂ : Word32} {e₁ e₂ : IExpr}
     (h1 : HasInt32 ι w₁ e₁) (h2 : HasInt32 ι w₂ e₂) :
     HasInt32 ι (w₁ + w₂) (e₁.add e₂) :=
   Shared.HasIntW.add h1 h2
-
-theorem hasInt32_sub {ι : Val} {w₁ w₂ : Word32} {e₁ e₂ : IExpr}
-    (h1 : HasInt32 ι w₁ e₁) (h2 : HasInt32 ι w₂ e₂) :
-    HasInt32 ι (w₁ - w₂) (e₁.sub e₂) :=
-  Shared.HasIntW.sub h1 h2
 
 theorem hasInt32_add_int {ι : Val} {w : Word32} {e : IExpr} (k : Int)
     (h : HasInt32 ι w e) : HasInt32 ι (w + BitVec.ofInt 32 k) (e.add (.lit k)) := by
   have hk : HasInt32 ι (BitVec.ofInt 32 k) (.lit k) := Shared.HasIntW.ofInt k
   exact hasInt32_add h hk
 
-theorem hasInt32_lsl {ι : Val} {w : Word32} {e : IExpr} (amt : Nat) (hlt : amt < 32)
-    (h : HasInt32 ι w e) :
-    HasInt32 ι (w <<< amt) (e.smul (Int.ofNat (2 ^ amt))) := by
-  unfold HasInt32 at h ⊢
-  have hmul : ((w.toNat : Int) * (2 ^ amt : Int)) % 2 ^ 32 = (e.eval ι * (2 ^ amt : Int)) % 2 ^ 32 := by
-    rw [Int.mul_emod, h, ← Int.mul_emod]
-  have hcast : ((w.toNat * 2 ^ amt % 2 ^ 32 : Nat) : Int) % 2 ^ 32 =
-      ((w.toNat : Int) * (2 ^ amt : Int)) % 2 ^ 32 := by
-    rw [Int.natCast_emod, Int.natCast_mul, Int.natCast_pow, Int.natCast_pow]
-    exact Int.emod_emod _ _
-  have hmul_comm : ((2 ^ amt : Int) * e.eval ι) = e.eval ι * (2 ^ amt : Int) := Int.mul_comm _ _
-  simp only [BitVec.toNat_shiftLeft, Nat.shiftLeft_eq, IExpr.eval_smul]
-  rw [show (Int.ofNat (2 ^ amt)) = (2 ^ amt : Int) from rfl, hmul_comm, ← hmul]
-  exact hcast
-
 theorem hasInt32_of_toNat {ι : Val} {w : Word32} {x : Var} (h : ι x = Int.ofNat w.toNat) :
     HasInt32 ι w (.var x) :=
   Shared.HasIntW.of_var h
-
-theorem evalShiftExpr_sound {ι : Val} {w : Word32} {e e' : IExpr} {sh : ShiftType} {amt : Nat}
-    {cin : Bool} (hw : HasInt32 ι w e) (h : Fn.evalShiftExpr e sh amt = some e') :
-    HasInt32 ι (shiftC w sh amt cin).1 e' := by
-  unfold Fn.evalShiftExpr at h
-  cases sh with
-  | lsl =>
-    dsimp only at h
-    split at h
-    · rename_i hlt; cases h
-      by_cases hz : amt = 0
-      · subst hz; simpa [shiftC, HasInt32] using hw
-      · have hne : (amt == 0) = false := beq_false_of_ne hz
-        simp only [shiftC, hne, Bool.false_eq_true, ↓reduceIte, hlt]
-        exact hasInt32_lsl amt hlt hw
-    · rename_i hge; cases h
-      have hne : (amt == 0) = false := by
-        have : amt ≠ 0 := by omega
-        exact beq_false_of_ne this
-      have hnotlt : ¬ (amt < 32) := hge
-      simp only [shiftC, hne, Bool.false_eq_true, ↓reduceIte, hnotlt]
-      split <;> simp [HasInt32]
-  | lsr | asr | ror =>
-    dsimp only at h
-    split at h
-    · rename_i hz; cases h
-      simp only [shiftC, hz, ↓reduceIte]
-      exact hw
-    · cases h
 
 /-! ## Flags soundness -/
 
@@ -892,7 +839,7 @@ theorem capCovers_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D 
     (if needWrite then ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canWrite a width
      else ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canRead a width) := by
   have hH := baseFacts_hold sf he rfl hpre h
-  unfold Fn.capCovers Generic.Typed.byteAccessCheck at hc
+  unfold Fn.capCovers at hc
   dsimp only at hc
   split at hc
   · cases hc
@@ -904,8 +851,8 @@ theorem capCovers_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D 
     obtain ⟨b, hbm, hbc⟩ := List.any_eq_true.1 hc
     obtain ⟨_, bc, hkind, _, _, hbg⟩ := sf.sigF.borrowOk b hbm
     rw [hkind] at hbc
-    simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq] at hbc
-    obtain ⟨⟨hmode, hlo⟩, hhi⟩ := hbc
+    obtain ⟨⟨hmode, hlo⟩, hhi⟩ := Generic.Typed.byteAccessCheck_spec.mp hbc
+    simp only [Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq] at hmode
     have hlo' := ent_sound hlo ι hH
     have hhi' := ent_sound hhi ι hH
     simp only [Constr.holds, Constr.eval, IExpr.eval_add, IExpr.eval_lit, decide_eq_true_eq,

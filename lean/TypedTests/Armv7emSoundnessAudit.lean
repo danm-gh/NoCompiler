@@ -1,5 +1,6 @@
 import NoCompiler.Armv7em.Sound.Main
 import NoCompiler.Armv7em.Rel.Main
+import NoCompiler.Armv7em.Rel.TypedView
 import NoCompiler.Armv7em.CallProof
 import NoCompiler.A64.Rel.Main
 import NoCompiler.Rel.Main
@@ -46,6 +47,22 @@ relational theorems are listed too: they share `Rel.Gen` with the Thumb-2 one.
 /-- info: 'NoCompiler.Armv7em.Rel.equiv_of_meets' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms NoCompiler.Armv7em.Rel.equiv_of_meets
+
+/-- info: 'NoCompiler.Armv7em.Fn.reach_inv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms NoCompiler.Armv7em.Fn.reach_inv
+
+/-- info: 'NoCompiler.Armv7em.Rel.points_of_typed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms NoCompiler.Armv7em.Rel.points_of_typed
+
+/-- info: 'NoCompiler.Armv7em.Rel.uniFrom_of_typed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms NoCompiler.Armv7em.Rel.uniFrom_of_typed
+
+/-- info: 'NoCompiler.Armv7em.Rel.equiv_of_sigU' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms NoCompiler.Armv7em.Rel.equiv_of_sigU
 
 /-- info: 'NoCompiler.Rel.Gen.checkWith_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

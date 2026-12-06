@@ -12,27 +12,6 @@ open NoCompiler.Typed
 
 /-! ## Typed control-flow soundness -/
 
-/-- A taken link instruction sets LR and preserves memory and the other non-PC registers. -/
-private theorem link_effects {prof : Profile} {i : Instr} {s t : State}
-    (hi : (∃ imm, i = .bl imm) ∨ (∃ rm, i = .blx rm))
-    (hill : itIllegal i s = false)
-    (htake : s.inITBlock = true → condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true)
-    (hex : exec prof i s = some t) :
-    t.reg Reg4.lr = ((s.pc + BitVec.ofNat 32 i.width) ||| 1#32) ∧
-      t.mem = s.mem ∧ ∀ r, r ≠ Reg4.lr → r ≠ Reg4.pc → t.reg r = s.reg r := by
-  have hskip : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = false := by
-    cases hs : s.inITBlock
-    · rfl
-    · simp [htake hs]
-  rcases hi with ⟨imm, rfl⟩ | ⟨rm, rfl⟩ <;>
-    simp only [exec, Instr.feature, Profile.allowsFeature, hill, hskip, spWriteGuard,
-      Bool.not_true, Bool.false_eq_true, ↓reduceIte, Instr.width] at hex
-  all_goals
-    split at hex <;> cases hex
-    by_cases hz : s.itState.toNat &&& 15 = 0 <;>
-      simp [State.reg, State.setReg, State.setPc, State.advanceIT, State.inITBlock, hz, Instr.width] <;>
-      intro r hl hp <;> simp [hl, hp]
-
 /-- Eliminate a checker `if ent … .ff then true else m` whose condition is known false. -/
 private theorem ite_true_elim {b m : Bool} (h : (if b = true then true else m) = true)
     (hb : b = false) : m = true := by
@@ -114,7 +93,7 @@ private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32}
       | none => simp [hfound, happ] at hcheck
       | some TyRet =>
         have hedge : f.edgeOk k (k + 1) TyRet = true := by simpa [hfound, happ] using hcheck
-        have ⟨hlink, hmem, hregs⟩ := link_effects hjLink hjLegal hcond hex
+        have ⟨hlink, hmem, hregs⟩ := Lower.link_effects_lowered hjLink hjLegal hcond hex
         have hpcNext : s.pc + BitVec.ofNat 32 j.width = f.pcOf (k + 1) := by
           rw [hpc]
           exact pcOf_step hjWidth
@@ -442,22 +421,11 @@ private theorem point_progress {prof : Profile} {c : Code} {f : Fn} {D : Dom32}
             · exfalso
               have hHSs := baseFacts_hold sf he rfl hpre hSs
               have := ent_sound hbot ι hHSs; simp [Constr.holds, Constr.eval] at this
-            · have hokSkip : InstrOk prof ((Sig32.spec f.sig T).perm (ιp, F) s0) i s := by
-                unfold InstrOk access
-                simp [hprof, hsIn, hch]
-                cases i <;> try simp_all [itIllegal, State.lastInITBlock, Instr.isBranch]
-                case movReg =>
-                  split at hill <;> simp_all [itIllegal, State.lastInITBlock, Instr.isBranch]
-                  rw [if_neg (fun hc => hc.2 (hill hc.1))]; trivial
-                all_goals (rw [if_neg (fun hc => hc.2 (hill hc.1))]; trivial)
+            · obtain ⟨hokSkip, hexSkip⟩ :=
+                Lower.skipped_sound (P := (Sig32.spec f.sig T).perm (ιp, F) s0) hl hsIn hch hill
               have hpcNext : s.pc + BitVec.ofNat 32 i.width = f.pcOf (k + 1) := by
                 rw [hpc]; exact pcOf_step hw
-              have hexSkip : exec prof i s = some { s with pc := f.pcOf (k + 1), itState := State.itAdvance S.it } := by
-                unfold exec
-                simp only [hprof, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hill, hsIn, hch,
-                  Bool.not_false, Bool.and_self]
-                unfold State.advanceIT State.setPc State.inITBlock
-                rw [hpcNext, h.it]; simp [hIn]
+              rw [hpcNext, h.it] at hexSkip
               have hst : Step prof c ((Sig32.spec f.sig T).perm (ιp, F) s0) s
                   { s with pc := f.pcOf (k + 1), itState := State.itAdvance S.it } :=
                 .exec hd.2 hi' hokSkip hexSkip
