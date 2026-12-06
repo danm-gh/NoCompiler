@@ -109,11 +109,25 @@ pub fn to_lean(
             .iter()
             .map(|(r, v)| format!("({r}, {})", v.0))
             .collect();
+        let loops: Vec<_> = f
+            .loops
+            .iter()
+            .map(|l| {
+                let vars: Vec<_> = l.variables.iter().map(|v| v.0).collect();
+                format!(
+                    "{{ head := {}, last := {}, vars := {vars:?}, meas := {} }}",
+                    l.head,
+                    l.last,
+                    lean_lin(&l.measure)
+                )
+            })
+            .collect();
         let _ = writeln!(
             out,
-            "\ndef fn_{id} : Fn where\n  sig := sig_{id}\n  entry := 0x{entry:x}#32\n  offsets := {offsets:?}\n  regVar := [{}]\n  fresh := {}\n  types := [{}]\n",
+            "\ndef fn_{id} : Fn where\n  sig := sig_{id}\n  entry := 0x{entry:x}#32\n  offsets := {offsets:?}\n  regVar := [{}]\n  fresh := {}\n  loops := [{}]\n  types := [{}]\n",
             regvars.join(", "),
             f.fresh,
+            loops.join(", "),
             points.join(", ")
         );
         if prove && image.is_some() {

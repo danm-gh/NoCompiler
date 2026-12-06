@@ -7,8 +7,8 @@ use crate::formula::Formula;
 use crate::lin::{Lin, Names, Var};
 use crate::point::{Point, intersect_facts, intersect_slots, slots_after_write};
 use crate::presburger::{Verdict, prove};
-use crate::sig::{self, CapKind, Sig};
-use crate::syntax::{Annot, FnKind, Mode};
+use crate::sig::{self, CapKind, Scope, Sig};
+use crate::syntax::{Annot, FnKind, Mode, SInv};
 use crate::target::Target;
 use crate::transfer::{Access, AddSub, Operand, branch};
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,12 +33,33 @@ pub struct Flags {
     pub b: Lin,
 }
 
+pub struct Loop {
+    pub head: usize,
+    pub last: usize,
+    pub variables: Vec<Var>,
+    pub measure: Lin,
+}
+
+impl Loop {
+    fn contains(&self, point: usize) -> bool {
+        self.head <= point && point <= self.last
+    }
+}
+
+struct Invariant {
+    point: Ty,
+    variables: Vec<Var>,
+    measure: Option<Lin>,
+    slots: Vec<(i128, Lin)>,
+}
+
 pub struct Function {
     pub name: String,
     pub sig: Sig,
     pub reg_var: Vec<(u8, Var)>,
     pub fresh: u32,
     pub types: Vec<Option<Ty>>,
+    pub loops: Vec<Loop>,
     pub widths: Vec<u64>,
     pub uses_dsp: bool,
 }
@@ -111,6 +132,117 @@ impl Thumb<'_> {
         let mut facts = state.facts.clone();
         facts.extend_from_slice(&self.base_facts);
         prove(&facts, &goal) == Verdict::Proved
+    }
+
+    fn edge(
+        &self,
+        source: &Ty,
+        target: &Ty,
+        from: usize,
+        to: usize,
+        loops: &[Loop],
+    ) -> Result<(), CheckError> {
+        let line = self.func.instrs[to].line;
+        if source.extra.it != target.extra.it {
+            return Err(error(line, Rule::Cfg, "IT state differs at the successor"));
+        }
+        let mut theta = BTreeMap::new();
+        let mut infer = |need: &Lin, got: Option<&Lin>| {
+            if let Some(v) = need.as_var()
+                && !self.sig.params.contains(&v)
+                && !self.reg_var.iter().any(|(_, kept)| *kept == v)
+                && let Some(got) = got
+            {
+                theta.entry(v).or_insert_with(|| got.clone());
+            }
+        };
+        for (r, value) in &target.regs {
+            infer(value, source.regs.get(r));
+        }
+        for (slot, value) in &target.slots {
+            infer(value, source.slots.get(slot));
+        }
+        if let (Some(got), Some(need)) = (&source.extra.flags, &target.extra.flags)
+            && got.sub == need.sub
+        {
+            infer(&need.a, Some(&got.a));
+            infer(&need.b, Some(&got.b));
+        }
+        let matches = |got: Option<&Lin>, need: &Lin| {
+            got.zip(need.subst_all(&theta))
+                .is_some_and(|(got, need)| self.entails(source, &eq32(got, &need)))
+        };
+        let regs_ok = target
+            .regs
+            .iter()
+            .all(|(r, e)| matches(source.regs.get(r), e));
+        let slots_ok = target
+            .slots
+            .iter()
+            .all(|(k, e)| matches(source.slots.get(k), e));
+        let flags_ok = target.extra.flags.as_ref().is_none_or(|need| {
+            source.extra.flags.as_ref().is_some_and(|got| {
+                got.sub == need.sub
+                    && matches(Some(&got.a), &need.a)
+                    && matches(Some(&got.b), &need.b)
+            })
+        });
+        let facts_ok = target.facts.iter().all(|fact| {
+            fact.map_lin(&mut |e| e.subst_all(&theta))
+                .is_some_and(|f| self.entails(source, &f))
+        });
+        if !(regs_ok && slots_ok && flags_ok && facts_ok) {
+            return Err(error(
+                line,
+                Rule::LoopInv,
+                "incoming state does not imply the successor type",
+            ));
+        }
+        if from == usize::MAX {
+            return Ok(());
+        }
+        if loops
+            .iter()
+            .any(|l| !l.contains(from) && l.contains(to) && to != l.head)
+        {
+            return Err(error(line, Rule::Cfg, "edge enters the middle of a loop"));
+        }
+        if from >= to {
+            let header = loops
+                .iter()
+                .find(|l| l.head == to && l.contains(from))
+                .ok_or_else(|| error(line, Rule::LoopInv, "back edge has no invariant"))?;
+            let ok = header
+                .measure
+                .subst_all(&theta)
+                .and_then(|after| Formula::lt(&after, &header.measure))
+                .is_some_and(|f| self.entails(source, &f));
+            if !ok || !self.entails(source, &Formula::Ge(header.measure.clone())) {
+                return Err(error(
+                    line,
+                    Rule::LoopDecreases,
+                    "loop measure must be nonnegative and decrease",
+                ));
+            }
+        }
+        for l in loops
+            .iter()
+            .filter(|l| l.contains(from) && l.contains(to) && (from < to || l.head < to))
+        {
+            let unchanged = l
+                .measure
+                .subst_all(&theta)
+                .and_then(|after| Formula::eq(&after, &l.measure))
+                .is_some_and(|f| self.entails(source, &f));
+            if !unchanged {
+                return Err(error(
+                    line,
+                    Rule::LoopDecreases,
+                    "edge changes an enclosing loop measure",
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn return_to_caller(
@@ -801,6 +933,121 @@ fn join(mut states: Vec<Ty>, line: usize) -> Result<Option<Ty>, CheckError> {
     Ok(Some(out))
 }
 
+fn resolve_invariant(
+    annotation: &SInv,
+    sig: &Sig,
+    reg_var: &[(u8, Var)],
+    names: &mut Names,
+    line: usize,
+) -> Result<Invariant, CheckError> {
+    let err = |message: String| error(line, Rule::LoopInv, message);
+    let mut scope: Scope = sig
+        .src_names
+        .iter()
+        .map(|(v, name)| (name.clone(), *v))
+        .collect();
+    let mut variables = Vec::new();
+    for name in &annotation.vars {
+        let var = names.fresh(name);
+        variables.push(var);
+        scope.insert(name.clone(), var);
+    }
+    let mut point = Ty::default();
+    point
+        .regs
+        .extend(reg_var.iter().map(|(r, v)| (*r, Lin::var(*v))));
+    let mut value = |reg: &crate::syntax::SRegTy| -> Result<Lin, CheckError> {
+        if let Some(expr) = &reg.expr {
+            sig::lin(expr, &scope).map_err(&err)
+        } else {
+            let var = names.fresh(Target::Thumb.reg_name(reg.reg));
+            variables.push(var);
+            Ok(Lin::var(var))
+        }
+    };
+    for reg in &annotation.regs {
+        let expr = value(reg)?;
+        if let Some(kind) = reg.range {
+            point.facts.push(sig::range_fact(kind, &expr));
+        }
+        point.regs.insert(reg.reg.0, expr);
+    }
+    let mut slots = Vec::new();
+    for (offset, width, reg) in &annotation.slots {
+        if *width != 4 || offset % 4 != 0 {
+            return Err(err("Thumb annotations require aligned 4-byte slots".into()));
+        }
+        let expr = value(reg)?;
+        if let Some(kind) = reg.range {
+            point.facts.push(sig::range_fact(kind, &expr));
+        }
+        slots.push((*offset, expr));
+    }
+    for fact in &annotation.wher {
+        point.facts.push(sig::formula(fact, &scope).map_err(&err)?);
+    }
+    let measure = annotation
+        .decreases
+        .as_ref()
+        .map(|m| sig::lin(m, &scope).map_err(&err))
+        .transpose()?;
+    Ok(Invariant {
+        point,
+        variables,
+        measure,
+        slots,
+    })
+}
+
+fn loops(func: &Func, invariants: &BTreeMap<usize, Invariant>) -> Result<Vec<Loop>, CheckError> {
+    let mut ends: BTreeMap<usize, usize> = BTreeMap::new();
+    for (k, p) in func.instrs.iter().enumerate() {
+        let target = match &p.instr {
+            Instr::B { target } | Instr::BCond { target, .. } | Instr::Cbz { target, .. } => target,
+            _ => continue,
+        };
+        if let Some(&to) = func.labels.get(target)
+            && to <= k
+        {
+            ends.insert(to, k);
+        }
+    }
+    let loops: Vec<_> = ends
+        .into_iter()
+        .map(|(head, last)| {
+            let inv = invariants
+                .get(&head)
+                .filter(|inv| inv.measure.is_some())
+                .ok_or_else(|| {
+                    error(
+                        func.instrs[head].line,
+                        Rule::LoopInv,
+                        "loop requires an invariant and decreases clause",
+                    )
+                })?;
+            Ok(Loop {
+                head,
+                last,
+                variables: inv.variables.clone(),
+                measure: inv.measure.clone().unwrap(),
+            })
+        })
+        .collect::<Result<_, CheckError>>()?;
+    for (i, l) in loops.iter().enumerate() {
+        if loops[i + 1..]
+            .iter()
+            .any(|inner| l.contains(inner.head) && !l.contains(inner.last))
+        {
+            return Err(error(
+                func.instrs[l.head].line,
+                Rule::Cfg,
+                "loop spans overlap",
+            ));
+        }
+    }
+    Ok(loops)
+}
+
 fn function(func: &Func, sig: Sig, names: &mut Names) -> Result<Function, CheckError> {
     if func.instrs.is_empty() {
         return Err(error(func.line, Rule::Cfg, "empty Thumb function"));
@@ -848,6 +1095,18 @@ fn function(func: &Func, sig: Sig, names: &mut Names) -> Result<Function, CheckE
             entry.regs.insert(r.0, value.clone());
         }
     }
+    let mut invariants = BTreeMap::new();
+    for (k, p) in func.instrs.iter().enumerate() {
+        for (line, ann) in &p.annots {
+            if let Annot::Inv(ann) = ann {
+                if invariants.contains_key(&k) {
+                    return Err(error(*line, Rule::LoopInv, "duplicate invariant at point"));
+                }
+                invariants.insert(k, resolve_invariant(ann, &sig, &reg_var, names, *line)?);
+            }
+        }
+    }
+    let loops = loops(func, &invariants)?;
     let mut ctx = Thumb {
         fresh: names.len() as u32,
         func,
@@ -858,53 +1117,86 @@ fn function(func: &Func, sig: Sig, names: &mut Names) -> Result<Function, CheckE
     };
     let n = func.instrs.len();
     let mut types = vec![None; n];
+    let mut backwards = Vec::new();
     check_points(
         &mut ctx,
         0..n,
         n,
-        entry,
+        (usize::MAX, entry),
         |ck, k, incoming| {
-            if func.instrs[k]
-                .annots
-                .iter()
-                .any(|(_, a)| matches!(a, Annot::Inv(_)))
-            {
-                return Err(error(
-                    func.instrs[k].line,
-                    Rule::LoopInv,
-                    "Thumb loop invariants require a loop certificate",
-                ));
-            }
-            let Some(ty) = join(incoming, func.instrs[k].line)? else {
+            let line = func.instrs[k].line;
+            let Some(mut ty) = join(
+                incoming.iter().map(|(_, state)| state.clone()).collect(),
+                line,
+            )?
+            else {
                 return Ok(Vec::new());
             };
+            if let Some(inv) = invariants.get(&k) {
+                ty = inv.point.clone();
+                if !inv.slots.is_empty() {
+                    let delta = ty
+                        .regs
+                        .get(&SP)
+                        .and_then(|sp| sp.sub(&ck.sp)?.as_const())
+                        .ok_or_else(|| {
+                            error(
+                                line,
+                                Rule::LoopInv,
+                                "invariant stack slots require a known sp offset",
+                            )
+                        })?;
+                    for (off, value) in &inv.slots {
+                        let entry_rel = delta.checked_add(*off).ok_or_else(|| {
+                            error(line, Rule::LoopInv, "invariant slot offset overflow")
+                        })?;
+                        ty.slots.insert(entry_rel, value.clone());
+                    }
+                }
+            }
+            for (from, point) in &incoming {
+                ck.edge(point, &ty, *from, k, &loops)?;
+            }
             types[k] = Some(ty.clone());
-            ck.step(k, ty)
+            Ok(ck
+                .step(k, ty)?
+                .into_iter()
+                .map(|(to, ty)| (to, (k, ty)))
+                .collect())
         },
-        |_, k, to, state| {
+        |_, k, to, edge| {
             if to >= n {
-                Err(error(
+                return Err(error(
                     func.instrs[k].line,
                     Rule::Cfg,
                     "control falls off the end of the function",
-                ))
-            } else if to <= k {
-                Err(error(
-                    func.instrs[k].line,
-                    Rule::LoopInv,
-                    "back edge needs a checked invariant",
-                ))
+                ));
+            }
+            if to <= k {
+                backwards.push((k, to, edge.1));
+                Ok(None)
             } else {
-                Ok(Some(state))
+                Ok(Some(edge))
             }
         },
     )?;
+    for (from, to, source) in backwards {
+        let target = types[to].as_ref().ok_or_else(|| {
+            error(
+                func.instrs[to].line,
+                Rule::LoopInv,
+                "back edge has no checked target",
+            )
+        })?;
+        ctx.edge(&source, target, from, to, &loops)?;
+    }
     Ok(Function {
         name: func.name.clone(),
         sig,
         reg_var,
         fresh: names.len() as u32,
         types,
+        loops,
         widths: func
             .instrs
             .iter()
