@@ -23,9 +23,9 @@ theorem safe_term_of_meets {img : Image} {c : Code} (hb : bindB img c = true) {D
     {entry : Word} {T : Typed.TokEnv} {σ : Typed.Sig} (hM : Typed.Meets c D entry T σ)
     {a : Typed.Val × Typed.TokFp} {s0 : State} (he : Entry D entry s0)
     (hpre : (σ.spec T).pre a s0) (E : SysEnv) (fp : NoCompiler.Reg → Word) :
-    FaultFreeS (stepM E img) (inP D) ⟨s0, fp⟩ ∧ TermS (stepM E img) (inP D) ⟨s0, fp⟩ :=
+    FaultFreeS (stepM E img) (inP D) { integer := s0, fp := fp } ∧ TermS (stepM E img) (inP D) { integer := s0, fp := fp } :=
   exec_iff_safe_term.mp
-    (Core.Reach.mono (fun _ h => ⟨h.1, trivial⟩) (exec_lift (E := E) hb fp (safe_of_meets hM he hpre).2.2))
+    (Core.Reach.mono (fun _ h => ⟨h.1, trivial⟩) (exec_lift (E := E) hb { integer := s0, fp := fp } (safe_of_meets hM he hpre).2.2))
 
 /-- **H-safe and H-term from a closed typed program** whose `main` record has domain `D`. -/
 theorem safe_term_of_prog {img : Image} {c : Code} (hb : bindB img c = true) {fs : List Typed.Fn}
@@ -33,7 +33,7 @@ theorem safe_term_of_prog {img : Image} {c : Code} (hb : bindB img c = true) {fs
     (hmain : (fM.entry, fM.sig, D) ∈ Typed.Prog.env [] fs) {T : Typed.TokEnv}
     {a : Typed.Val × Typed.TokFp} {s0 : State} (he : Entry D fM.entry s0)
     (hpre : (fM.sig.spec T).pre a s0) (E : SysEnv) (fp : NoCompiler.Reg → Word) :
-    FaultFreeS (stepM E img) (inP D) ⟨s0, fp⟩ ∧ TermS (stepM E img) (inP D) ⟨s0, fp⟩ :=
+    FaultFreeS (stepM E img) (inP D) { integer := s0, fp := fp } ∧ TermS (stepM E img) (inP D) { integer := s0, fp := fp } :=
   safe_term_of_meets hb (Typed.Prog.check_sound_closed hP _ hmain) he hpre E fp
 
 end NoCompiler.Rel.ReplaceMixed
