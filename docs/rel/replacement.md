@@ -943,8 +943,35 @@ pointers at system calls); deriving them needs data flow along the original's pa
 which again needs control-flow integrity of the whole program (no jump into the middle of
 `li a7, N; ecall` or of a caller's prologue-to-call path).
 
-Test `RelTests/PersonHyps`: `person_entry` (requant's 35 words, its 12 `auipc ra`+`jalr ra`
+Test `RelTests/PersonHyps`: `person_entry` (requant's 35 words, its 18 `auipc ra`+`jalr ra`
 call sites, `freePre`, initial pc outside the region, the strict whole-image scan
 `PersonCfi.scan_strict`; H-dyn and the input contracts H-call and H-callsp) and `person_sys` (the
-input contract H-sysmiss, environment locality). `RelTests/PersonL4Contracts.person_l4_contracts`
+input contract H-sysmiss, environment locality). `RelTests/PersonL4Full.person_l4_full`
 is person L4 under input contracts and environment assumptions only (statement audit).
+`RelTests/PersonAddr` is the address-taken scan for person (`addr_scan`, `data_free`).
+
+## 18. Generating an L4 instance (`nocompiler-rel l4`)
+
+    nocompiler-rel l4 ORIG.elf:START:END CAND.s[:FN] --name NAME [--keep DIR] [--build]
+
+replaces the function at `[START, END)` of a static RV64 `ET_EXEC` by a typed candidate of the
+same size and writes the L4 theorem for it (crates/nocompiler-rel/src/l4gen.rs, templates in
+`l4gen/*.lean.in`). It
+- checks the file: ELF64 little-endian RISC-V `ET_EXEC`, no `PT_DYNAMIC`/`PT_INTERP`, no
+  `.rela`/`.rel` section (the relocation part of the address-taken scan), one executable LOAD
+  segment holding the region and sharing no page with another segment;
+- disassembles the region's words into typed assembly (the candidate's `#:` signature, labels
+  for in-region targets; a static jump out of the region is rejected) and proves the pair with
+  `prove --outs <all 31> --zone 0 --infer lean --kernel`, both sides linked at `START`;
+- finds the call sites (`auipc ra` + `jalr ra` targeting `START`) and prechecks the kernel scans
+  (static jumps into the region, the address-taken scan over data and immediate pairs), so a
+  failing scan is reported before Lean runs (`--force` writes the modules anyway);
+- writes `lean/L4Gen/NAME/{Region, RegionOk, Elf, Parsed, Cfi, Hyps, Addr, Main}.lean`, a linear
+  import chain (lean_lib `L4Gen`, not a default target), and the patched candidate ELF in the work
+  directory.
+
+`L4Gen.NAME.Main.l4_contracts` is the L4 theorem under the input contracts (H-safe, H-term,
+H-dyn, H-call, H-callsp, H-sp, H-miss-rest, H-sysmiss) and the environment assumption
+(`EnvLocal`, coupling) only; `Elf.l4` is the form with the original hypotheses, `Addr` the
+address-taken scan supporting H-call. The person instance (`--name Person`, region
+`0x8dbf4:0x8dc80`, `examples/rel/requant_b2.s`) reproduces `RelTests/PersonL4Full`.

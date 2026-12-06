@@ -79,8 +79,8 @@ that no checked-in instance witnesses. Not covered today:
   `RelTests.PersonHyps.person_entry` and `person_sys` derive H-entry and H-sys from checks
   (replacement.md §16), with the input contracts H-call (`CallHyp`, supported by the address-taken
   scan `RelTests.PersonAddr`), H-callsp (`CallSpHyp`) and H-sysmiss (`SysMissHyp`), the environment
-  assumption `EnvLocal E linuxFoot`, and H-dyn. `RelTests.PersonL4Contracts.person_l4_contracts`
-  (listed) composes them: only input contracts and environment assumptions remain.
+  assumption `EnvLocal E linuxFoot`, and H-dyn. `RelTests.PersonL4Full.person_l4_full`
+  composes them: only input contracts and environment assumptions remain.
   Both theorems are **vacuous today**: person executes instructions RV64Mixed does not decode, so
   H-safe is false in the model (replacement.md §13).
   `RelTests.ReplaceMixedSafe.safe_term` derives H-safe and H-term from the typed check for a typed

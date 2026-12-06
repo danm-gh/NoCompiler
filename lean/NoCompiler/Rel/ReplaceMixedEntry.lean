@@ -260,9 +260,11 @@ def EntInv (D : Dom) (e : Word) (l : RV64Mixed.State) : Prop :=
     aligned (l.integer.reg Reg.sp) 16 ∧ aligned (l.integer.reg Reg.ra) 4 ∧
     ¬ D.mem (l.integer.reg Reg.ra)
 
-/-- **H-call** (input contract of the caller of the replaced function): a step of a reached running state outside `D` with a dynamic
+/-- **H-call** (input contract): a step of a reached running state outside `D` with a dynamic
     instruction (`jalr`, or `ecall`, answered by the environment) that lands at the entry `e`
-    comes from one of the call sites `S`. -/
+    comes from one of the call sites `S`. **The original program enters the replaced function
+    dynamically only from its listed call sites.** Supported by the address-taken scan
+    (`Rel/ReplaceMixedAddr`). -/
 def CallHyp (D : Dom) (e : Word) (S : List Word) : Prop :=
   ∀ l l', ReachedM E imgL P s0 l → inP P l → ¬ D.mem l.integer.pc → stepM E imgL l l' →
     live l' → l'.integer.pc = e →
@@ -270,7 +272,9 @@ def CallHyp (D : Dom) (e : Word) (S : List Word) : Prop :=
       staticSuccs l.integer.pc raw.1 op = none) →
     l.integer.pc ∈ S
 
-/-- **H-callsp** (input contract, the calling convention at the call sites): at a reached running state at a call site, `sp` is 16-aligned. -/
+/-- **H-callsp** (input contract): at a reached running state at a call site, `sp` is
+    16-aligned. **The original program keeps the stack pointer 16-aligned at its calls of the
+    replaced function.** -/
 def CallSpHyp (S : List Word) : Prop :=
   ∀ l, ReachedM E imgL P s0 l → inP P l → l.integer.pc ∈ S → aligned (l.integer.reg Reg.sp) 16
 
