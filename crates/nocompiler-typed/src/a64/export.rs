@@ -6,18 +6,15 @@
 //! Not trusted: the Lean checker re-checks the record against the decoded image.
 
 use super::check::{FnResult, Report, Ty};
-use crate::export::{lean_formula, lean_ident, lean_lin, lean_sig, lean_sigcap};
+use crate::certificate::{lean_bindings, lean_formula, lean_held, lean_lin, lean_sig};
+use crate::export::lean_ident;
 use crate::syntax::FnKind;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 fn lean_ty(t: &Ty, facts: &str) -> String {
-    let regs: Vec<String> = t
-        .regs
-        .iter()
-        .map(|(r, e)| format!("({r}, {})", lean_lin(e)))
-        .collect();
-    let flags = match &t.flags {
+    let regs = lean_bindings(&t.regs);
+    let flags = match &t.extra.flags {
         None => String::new(),
         Some(fl) => format!(
             ", flags := some {{ sub := {}, a := {}, b := {}, w32 := {} }}",
@@ -27,65 +24,45 @@ fn lean_ty(t: &Ty, facts: &str) -> String {
             fl.w32
         ),
     };
-    let slots = if t.slots.is_empty() {
+    let slots = if t.slots.wide.is_empty() {
         String::new()
     } else {
-        let v: Vec<String> = t
-            .slots
-            .iter()
-            .map(|(c, e)| format!("({c}, {})", lean_lin(e)))
-            .collect();
-        format!(", slots := [{}]", v.join(", "))
+        format!(", slots := {}", lean_bindings(&t.slots.wide))
     };
-    let slots4 = if t.slots4.is_empty() {
+    let slots4 = if t.slots.narrow.is_empty() {
         String::new()
     } else {
-        let v: Vec<String> = t
-            .slots4
-            .iter()
-            .map(|(c, e)| format!("({c}, {})", lean_lin(e)))
-            .collect();
-        format!(", slots4 := [{}]", v.join(", "))
+        format!(", slots4 := {}", lean_bindings(&t.slots.narrow))
     };
-    let vdirty = if t.vdirty.is_empty() {
+    let vdirty = if t.extra.vdirty.is_empty() {
         String::new()
     } else {
-        let v: Vec<String> = t.vdirty.iter().map(|i| i.to_string()).collect();
+        let v: Vec<String> = t.extra.vdirty.iter().map(|i| i.to_string()).collect();
         format!(", vdirty := [{}]", v.join(", "))
     };
-    let own = if t.own.is_empty() {
+    let own = if t.caps.is_empty() {
         String::new()
     } else {
         let v: Vec<String> = t
-            .own
+            .caps
             .iter()
-            .map(|c| {
-                let origin = match c.origin {
-                    Some(i) => format!("some {i}"),
-                    None => "none".into(),
-                };
-                format!(
-                    "{{ id := {}, cap := {}, origin := {origin} }}",
-                    c.id,
-                    lean_sigcap(&c.cap)
-                )
-            })
+            .map(|c| lean_held(c.id, &c.guard, &c.kind, c.origin))
             .collect();
         format!(", own := [{}]", v.join(", "))
     };
-    format!(
-        "{{ regs := [{}], facts := {facts}{flags}{slots}{slots4}{vdirty}{own} }}",
-        regs.join(", ")
-    )
+    format!("{{ regs := {regs}, facts := {facts}{flags}{slots}{slots4}{vdirty}{own} }}")
 }
 
 /// Share equal suffixes of program-point facts as ordinary Lean definitions.
-fn lean_types(f: &FnResult, id: &str, out: &mut String) -> Vec<usize> {
+fn lean_types(f: &FnResult, id: &str, out: &mut String) -> Vec<String> {
     const BLOCK: usize = 32;
     let mut blocks = BTreeMap::new();
-    let mut points = Vec::new();
-    for (point, ty) in f.types.iter().enumerate() {
-        let Some(ty) = ty else { continue };
+    let points = f
+        .types
+        .iter()
+        .enumerate()
+        .filter_map(|(i, ty)| ty.as_ref().map(|ty| (i, ty)));
+    crate::certificate::point_table(out, id, "Ty", points, |out, ty| {
         let facts: Vec<_> = ty.facts.iter().map(lean_formula).collect();
         let mut tail = None;
         for block in facts.rchunks(BLOCK) {
@@ -108,10 +85,8 @@ fn lean_types(f: &FnResult, id: &str, out: &mut String) -> Vec<usize> {
             tail = Some(index);
         }
         let facts = tail.map_or("[]".into(), |n| format!("facts_{id}_{n}"));
-        let _ = writeln!(out, "def ty_{id}_{point} : Ty := {}\n", lean_ty(ty, &facts));
-        points.push(point);
-    }
-    points
+        lean_ty(ty, &facts)
+    })
 }
 
 fn ident(name: &str) -> String {
@@ -193,7 +168,7 @@ fn lean_fn(f: &FnResult, entry: u64, image: Option<&BTreeMap<String, u64>>) -> S
     let _ = writeln!(s, "def sig_{id} : Sig := {}\n", lean_sig(sig));
     let refs = lean_types(f, &id, &mut s)
         .into_iter()
-        .map(|point| format!("    ({point}, ty_{id}_{point})"))
+        .map(|entry| format!("    {entry}"))
         .collect::<Vec<_>>();
     // only the record's definition gets larger elaboration limits: its literal (one type per
     // point, each with its facts) grows with the function, and at 96 loads (195 points) it hit
@@ -235,39 +210,28 @@ fn program_order<'a>(
         .filter(|f| f.kind == FnKind::Safe && f.error.is_none())
         .map(|f| (f.name.as_str(), f))
         .collect();
-    let mut order: Vec<&FnResult> = Vec::new();
-    let mut ext: Vec<String> = Vec::new();
-    loop {
-        let mut grew = false;
-        for (n, f) in &ok {
-            if order.iter().any(|g| g.name == *n) {
-                continue;
-            }
-            let ready = f.callees.iter().all(|c| {
-                if ok.contains_key(c.as_str()) {
-                    order.iter().any(|g| &g.name == c)
-                } else {
-                    let safe = rep
-                        .funcs
-                        .iter()
-                        .any(|g| &g.name == c && g.kind == FnKind::Safe);
-                    !safe && rep.callees.contains_key(c) && image.contains_key(c) && sized(c)
-                }
-            });
-            if ready {
-                for c in &f.callees {
-                    if !ok.contains_key(c.as_str()) && !ext.contains(c) {
-                        ext.push(c.clone());
-                    }
-                }
-                order.push(f);
-                grew = true;
-            }
-        }
-        if !grew {
-            return (order, ext);
+    let known: Vec<_> = ok.keys().copied().collect();
+    let external = |c: &str| {
+        let safe = rep
+            .funcs
+            .iter()
+            .any(|g| g.name == c && g.kind == FnKind::Safe);
+        !safe && rep.callees.contains_key(c) && image.contains_key(c) && sized(c)
+    };
+    let (order, _) = crate::cfg::callee_order(
+        &known,
+        |name| ok[name].callees.iter().map(String::as_str).collect(),
+        external,
+        crate::cfg::CalleeOrder::Passes,
+    );
+    let order: Vec<_> = order.into_iter().map(|name| ok[name]).collect();
+    let mut ext = Vec::new();
+    for name in order.iter().flat_map(|f| &f.callees) {
+        if !ok.contains_key(name.as_str()) && !ext.contains(name) {
+            ext.push(name.clone());
         }
     }
+    (order, ext)
 }
 
 /// The module: records of every checked safe function; with `image` (symbol addresses) and
@@ -446,7 +410,7 @@ pub fn to_json(rep: &Report) -> serde_json::Value {
                         .collect();
                     let facts: Vec<String> =
                         t.facts.iter().map(|p| p.display(names).to_string()).collect();
-                    let flags = t.flags.as_ref().map(|fl| {
+                    let flags = t.extra.flags.as_ref().map(|fl| {
                         serde_json::json!({"sub": fl.sub, "a": lin(&fl.a), "b": lin(&fl.b), "w32": fl.w32})
                     });
                     Some(serde_json::json!({"point": k, "regs": regs, "facts": facts, "flags": flags}))
