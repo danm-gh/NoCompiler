@@ -1,0 +1,255 @@
+{
+ "isa": "rv64",
+ "group": "c1-calls",
+ "pairs": [
+  {
+   "id": "rv64-c1-calls-inline",
+   "class": "C1",
+   "transformation": "calls/inlining",
+   "level": "basic",
+   "left": "calls.s:inline_l",
+   "right": "calls.s:inline_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 32,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "a call to a leaf helper in the same image against its body"
+  },
+  {
+   "id": "rv64-c1-calls-inline-bad",
+   "class": "C1",
+   "transformation": "calls/inlining",
+   "level": "basic",
+   "left": "calls.s:inline_r",
+   "right": "calls.s:inline_bad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 32,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "the helper's arguments swapped",
+   "witness": {
+    "args": {
+     "a0": "0x10",
+     "a1": "0x7fffffffffffffff",
+     "a2": "0xf"
+    },
+    "regs": {
+     "a0": "0x10",
+     "a1": "0x7fffffffffffffff",
+     "a2": "0xf",
+     "a3": "0x62e843dc70bf395b",
+     "a4": "0xc0410d2ca11036a6",
+     "a5": "0x6e0fae97ea31b56b",
+     "a6": "0x28c49c3f2f7b9e02",
+     "a7": "0x81de306e42d7dc1e",
+     "gp": "0x1bb2fbf60ce8b664",
+     "s0": "0xfb175f0ee4872e7c",
+     "s1": "0xb2b1d2fc5fe6498b",
+     "s10": "0x5126d8e468a69bf8",
+     "s11": "0xc23a74c05a9f31a9",
+     "s2": "0xdc3d942253b8c914",
+     "s3": "0x632d6d7b18c314f6",
+     "s4": "0xffac50e2db8f9cf6",
+     "s5": "0x7d83bebab0b19fd0",
+     "s6": "0x163c922767509c37",
+     "s7": "0xc7114ac7240097a4",
+     "s8": "0x4c69ecd0855f9519",
+     "s9": "0x8c60e6a85b54438d",
+     "t0": "0x51316a3dddd4257",
+     "t1": "0x96728aae3d0eaf77",
+     "t2": "0xe14414339057d170",
+     "t3": "0x42adad54c3827880",
+     "t4": "0x9aebbd3b073cc6ca",
+     "t5": "0x32992eeb1aeb920e",
+     "t6": "0x4032ad8dba93af36",
+     "tp": "0x3f7b392297c9929a"
+    },
+    "buffers": []
+   }
+  },
+  {
+   "id": "rv64-c1-calls-tail",
+   "class": "C1",
+   "transformation": "calls/tail-call",
+   "level": "medium",
+   "left": "calls.s:tail_l",
+   "right": "calls.s:tail_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 16,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "call and return against a jump to the helper"
+  },
+  {
+   "id": "rv64-c1-calls-outline",
+   "class": "C1",
+   "transformation": "calls/outlining",
+   "level": "basic",
+   "left": "calls.s:outline_l",
+   "right": "calls.s:inline_l",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 32,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "the inlined body against a call to the helper"
+  },
+  {
+   "id": "rv64-c1-calls-twice",
+   "class": "C1",
+   "transformation": "calls/inlining",
+   "level": "medium",
+   "left": "calls.s:twice_l",
+   "right": "calls.s:twice_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 32,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "two calls to the helper against the inlined arithmetic"
+  },
+  {
+   "id": "rv64-c1-calls-frame",
+   "class": "C1",
+   "transformation": "calls/frame-setup",
+   "level": "basic",
+   "left": "calls.s:frame_l",
+   "right": "calls.s:frame_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 16,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "a frame record with the frame pointer against none"
+  }
+ ]
+}
