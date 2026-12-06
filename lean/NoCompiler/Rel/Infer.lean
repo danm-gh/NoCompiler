@@ -592,6 +592,25 @@ def withTable (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Wo
   { X with table := orderByUse tbl (fun ref => checkWith (decArithWith ref) cL DL eL cR DR eR X),
            search := false }
 
+/-- `refutations` with refutations proved by hand taken as they are (not searched, not recorded). -/
+unsafe def refutationsHImpl (hs : HandRefs) (cL : Code) (DL : Dom) (eL : Word) (cR : Code)
+    (DR : Dom) (eR : Word) (X : Cert) : Bool × List (List (Tm × Bool)) := unsafeBaseIO do
+  let r ← IO.mkRef ([] : List (List (Tm × Bool)))
+  let ok := checkWith (decH hs (recordRefutation r)) cL DL eL cR DR eR X
+  pure (ok, ← r.get)
+
+@[implemented_by refutationsHImpl]
+opaque refutationsH (hs : HandRefs) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom)
+    (eR : Word) (X : Cert) : Bool × List (List (Tm × Bool))
+
+/-- `withTable` beside refutations proved by hand (`checkVH`). -/
+def withTableH (hs : HandRefs) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom)
+    (eR : Word) (X : Cert) : Cert :=
+  let ls := subsumeRefs ((refutationsH hs cL DL eL cR DR eR X).2.map shrinkRef)
+  let tbl := ls.filterMap proveRef
+  { X with table := orderByUse tbl (fun ref => checkWith (decH hs ref) cL DL eL cR DR eR X),
+           search := false }
+
 /-- Propose a certificate; `pre` is kept as given. -/
 def infer (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (outs : List Reg)
     (zone : Nat) (pre : List Tm) (uni : Bool → Word → List Tm := fun _ _ => [])
@@ -698,6 +717,58 @@ def Cert.toLean (X : Cert) : String :=
   (if X.entryMemR = 0 then "" else s!"entryMemR := {X.entryMemR}, ") ++
   (if X.entryZone = 0 then "" else s!"entryZone := {X.entryZone}, ") ++
   s!"  cuts := {listLean cutLean X.cuts} }"
+
+/-! ### The goals of a check, for `prove`'s goal export
+
+Untrusted and for reporting only: the last condition the decision left open (the goal a rejected
+check needs), and a watchdog thread that prints each condition still undecided after some
+seconds. Either is written as a goal (`HandGoal`) to prove by hand. -/
+
+/-- The last open goal; the goal being decided and when it started (ms, 0: none). -/
+structure GoalLog where
+  last : IO.Ref (Option (List (Tm × Bool)))
+  cur : IO.Ref (Nat × List (Tm × Bool))
+
+def GoalLog.new : IO GoalLog := do
+  pure { last := ← IO.mkRef none, cur := ← IO.mkRef (0, []) }
+
+def litsLean (e : List (Tm × Bool)) : String :=
+  listLean (fun (q : Tm × Bool) => s!"({tmLean q.1}, {q.2})") e
+
+/-- `dec P c`, with an argument from the log so that the call stays after the log's update. -/
+@[noinline] def callDec (dec : Path → Tm → Option Bool) (P : Path) (c : Tm) (_ : Nat) :
+    Option Bool := dec P c
+
+@[noinline] unsafe def logDecImpl (g : GoalLog) (dec : Path → Tm → Option Bool) (P : Path)
+    (c : Tm) : Option Bool := unsafeBaseIO do
+  let t ← IO.monoMsNow
+  g.cur.set (t + 1, (c, false) :: P)
+  let s ← g.cur.get
+  match callDec dec P c s.1 with
+  | some b => g.cur.set (0, []); pure (some b)
+  | none => g.cur.set (0, []); g.last.set (some ((c, false) :: P)); pure none
+
+@[implemented_by logDecImpl]
+opaque logDec (g : GoalLog) (dec : Path → Tm → Option Bool) (P : Path) (c : Tm) : Option Bool
+
+/-- `checkH`, logged. -/
+def checkG (hs : HandRefs) (g : GoalLog) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom)
+    (eR : Word) (X : Cert) : Bool :=
+  checkWith (logDec g (decH hs (refutesT X.table X.search))) cL DL eL cR DR eR X
+
+/-- Print (`REL slow SECS LITS`) each goal still undecided after `secs` seconds, until `stop`. -/
+partial def watchGoals (g : GoalLog) (secs : Nat) (stop : IO.Ref Bool) (seen : Nat := 0) :
+    IO Unit := do
+  if (← stop.get) then return
+  IO.sleep 500
+  let (t, e) ← g.cur.get
+  let now ← IO.monoMsNow
+  if t != 0 && t != seen && now + 1 - t > secs * 1000 then
+    IO.println s!"REL slow {secs} {litsLean e}"
+    (← IO.getStdout).flush
+    watchGoals g secs stop t
+  else
+    watchGoals g secs stop seen
 
 /-! ## Explaining a rejection -/
 

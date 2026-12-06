@@ -552,9 +552,16 @@ pub fn general(
         }
     }
     let pre = format!("(([{}] : List Tm) ++ {auto})", given_pre.join(", "));
+    // the facts every cut gets: the signatures' (typed), else the given entry facts (entry values
+    // are fixed, so the checker re-establishes them at each cut from the entry's)
+    let cut_facts = if typed(l, r) || given_pre.is_empty() {
+        auto.to_string()
+    } else {
+        pre.clone()
+    };
     let outs64: Vec<u64> = outs.iter().map(|&x| x as u64).collect();
     let prepare = format!(
-        "fun (X : Cert) => {{ X with outs := (X.outs ++ {outs_lean}).eraseDups, pre := X.pre ++ {pre}, cuts := X.cuts.map fun (C : Cut) => {{ C with facts := {auto} ++ C.facts }} }}"
+        "fun (X : Cert) => {{ X with outs := (X.outs ++ {outs_lean}).eraseDups, pre := X.pre ++ {pre}, cuts := X.cuts.map fun (C : Cut) => {{ C with facts := {cut_facts} ++ C.facts }} }}"
     );
     let make = if let Some(cf) = &o.cert {
         let text = std::fs::read_to_string(cf)

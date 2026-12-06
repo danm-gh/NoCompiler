@@ -313,6 +313,28 @@ theorem checkV_soundU {cL cR : Code} {DL DR : Dom} {eL eR : Word} {X : Cert}
     PartialEquiv cL DL eL cR DR eR (fun s => X.Pre s ∧ X.Uni cL DL cR DR eR s) X.obs :=
   checkWith_sound (decArithWith_sound (refutesV_sound ht)) h
 
+/-- `checkV` with goals proved by hand (`HandOk`, docs/typed/relational.md "Goals proved by
+    hand") besides the table: a condition the search cannot decide, or decides too slowly, is
+    settled by a Lean proof that its path and negation are contradictory. -/
+def checkVH (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Cert)
+    (hs : HandRefs) : Bool :=
+  checkWith (decH hs (refutesV X.table)) cL DL eL cR DR eR X
+
+theorem checkVH_soundU {cL cR : Code} {DL DR : Dom} {eL eR : Word} {X : Cert} {hs : HandRefs}
+    (h : checkVH cL DL eL cR DR eR X hs = true) (ht : TableOk X.table) (hh : HandOk hs) :
+    PartialEquiv cL DL eL cR DR eR (fun s => X.Pre s ∧ X.Uni cL DL cR DR eR s) X.obs :=
+  checkWith_sound (decH_sound hh (refutesV_sound ht)) h
+
+/-- The search checker with goals proved by hand. -/
+def checkH (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Cert)
+    (hs : HandRefs) : Bool :=
+  checkWith (decH hs (refutesT X.table X.search)) cL DL eL cR DR eR X
+
+theorem checkH_soundU {cL cR : Code} {DL DR : Dom} {eL eR : Word} {X : Cert} {hs : HandRefs}
+    (h : checkH cL DL eL cR DR eR X hs = true) (hh : HandOk hs) :
+    PartialEquiv cL DL eL cR DR eR (fun s => X.Pre s ∧ X.Uni cL DL cR DR eR s) X.obs :=
+  checkWith_sound (decH_sound hh (refutesT_sound X.table X.search)) h
+
 /-- `checkV_soundU` from a right entry state that differs in the certificate's entry zone. -/
 theorem checkV_soundZ {cL cR : Code} {DL DR : Dom} {eL eR : Word} {X : Cert}
     (h : checkV cL DL eL cR DR eR X = true) (ht : TableOk X.table) {s t l r : State}
