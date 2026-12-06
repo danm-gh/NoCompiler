@@ -352,6 +352,40 @@ the branch inside the function (`infer.rs` `reaches`). Lean `loopCands` applies 
 
 Measure: `c1-loops-{unroll2,unroll2-nopre,unroll4,endptr}` × 2 ISAs (7 pairs today).
 
+**Built (rel/loop-infer, agent I, 2026-12-06).** What was built differs from the plan above in two places:
+
+* Cut points are the loop latches (back-edge sources), not the heads: at a latch both loops
+  have done whole iterations, so a k:1 cut needs no peeled remainder in the invariant. A remainder
+  loop gets no cut of its own; it is explored inside the segment that leaves the unrolled loop,
+  and the facts that bound it (`n & 3`) come from the precondition. Two cuts on one left pc with
+  different `kL` would conflict, as cut lookup is by pc.
+* Exit alignment needs no new kind of fact. The counter relation (`i = n - 2·r`), found by
+  solving among the visit counters, plus the precondition's parity fact refutes "left returns
+  while right reaches the cut".
+  An AArch64 `b.cond` latch reads flags, which a cut cannot hold, so the instruction before it
+  stands for the latch.
+
+Ratios come from per-run visit counts (Rust, `infer::ratios`, up to 16:1) or from a fixed list
+filtered by segment ends (Lean, `loopRatios`/`endsAlign`).
+
+F3 `c1-loops` pairs, automatic native stage, run alone (full-1 outcome → now):
+
+| pair | full-1 | after k:1 (before the rq-kernel merge) | now (with 03fe1c28) |
+|---|---|---|---|
+| rv64 unroll4 | rejected-nocert | **proved** 12.8 s | unknown |
+| rv64 unroll2 | rejected-differ | **proved** 4.0 s | unknown |
+| rv64 endptr | rejected-differ | **proved** 3.3 s | **proved** 3.3 s |
+| rv64 unroll2-nopre (negative) | rejected | rejected | rejected |
+| a64 endptr | proved | proved | proved |
+| a64 unroll4, unroll2 | rejected | rejected | rejected |
+| a64 unroll2-nopre (negative) | rejected | rejected | rejected |
+
+So the gain was +3 Proved on RV64 and is +1 now. 03fe1c28 (`Arith.refutes` uses the extended
+query only when the goal is an equality) removes the parity reasoning that the exit refutation
+needs on a branch-condition literal, so unroll2/unroll4 go back to "one side returns while the
+other reaches a cut". The request to G is in coord.md (18:1x). The A64 unroll pairs fail the same
+way, at cut `0x21013c~0x2101d8`.
+
 ### 8.3 Loop fusion and fission (different numbers of loops)
 
 One loop on one side covers two loops on the other side. The cut relates the left head of loop 1
