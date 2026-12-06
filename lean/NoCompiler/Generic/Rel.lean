@@ -1,0 +1,211 @@
+import NoCompiler.Shared.MOp
+import NoCompiler.Rel.Gen.Sound
+
+/-!
+Symbolic execution of lowered instructions for relational checking. The symbolic domain
+supplies the representation and primitive operations. The common runner handles sequencing
+and conditionals. It exposes at most one unresolved branch per instruction to Rel.Gen.
+-/
+namespace NoCompiler.Generic.Rel
+
+open Shared
+
+/-- A condition the symbolic domain has already decided, or a term it can expose to the path
+    checker. -/
+inductive Cond (B : Type)
+  | known (value : Bool)
+  | term (test : B)
+
+/-- The outcomes expected by single-instruction path exploration. -/
+inductive Result (B S : Type)
+  | next (state : S)
+  | fork (test : B) (yes no : S)
+  | stuck
+
+def Result.covers (eval : B → Bool) (post : S → Prop) : Result B S → Prop
+  | .next q => post q
+  | .fork test yes no => if eval test then post yes else post no
+  | .stuck => True
+
+/-- Representation-specific operations on symbolic states. -/
+structure Symbolic (w : Nat) (R X B S : Type) where
+  step : S → MOp w R X → Option S
+  cond : S → CExp w R → Option (Cond B)
+
+namespace Symbolic
+
+variable {w : Nat} {R X A B S : Type}
+
+/-- Run with a bound on micro-operation visits. The branch budget is consumed when a condition
+    is exposed to the path checker. Conditions already decided by the domain do not consume it. -/
+def run (T : Symbolic w R X B S) : Nat → Bool → List (MOp w R X) → S → Result B S
+  | _, _, [], q => .next q
+  | 0, _, _ :: _, _ => .stuck
+  | fuel + 1, fork, .ite c yes no :: rest, q =>
+    match T.cond q c with
+    | none => .stuck
+    | some (.known b) => T.run fuel fork ((if b then yes else no) ++ rest) q
+    | some (.term test) =>
+      if fork then
+        match T.run fuel false (yes ++ rest) q, T.run fuel false (no ++ rest) q with
+        | .next t, .next f => .fork test t f
+        | _, _ => .stuck
+      else .stuck
+  | fuel + 1, fork, op :: rest, q =>
+    match T.step q op with
+    | none => .stuck
+    | some q' => T.run fuel fork rest q'
+
+/-- A domain represents the successful primitive steps and the truth of branch conditions.
+    Concrete faults and traps do not have a normal successor to cover. -/
+structure Sound [DecidableEq R] (T : Symbolic w R X B S) (I : OpSem w R X A)
+    (eval : B → Bool) (holds : S → MState w R A → Prop) : Prop where
+  step : ∀ {q q' op s t es}, holds q s → T.step q op = some q' →
+    MOp.step I s op = (.ok t, es) → holds q' t
+  cond : ∀ {q c v s}, holds q s → T.cond q c = some v →
+    (match v with | .known b => b | .term test => eval test) = c.eval s
+
+variable [DecidableEq R] {T : Symbolic w R X B S} {I : OpSem w R X A}
+variable {eval : B → Bool} {holds : S → MState w R A → Prop}
+
+private theorem run_tail {op : MOp w R X} {rest : List (MOp w R X)}
+    {s t : MState w R A} {es : List (Ev w)}
+    (ordinary : MOp.exec1 I s op = MOp.step I s op)
+    (hex : MOp.run I (op :: rest) s = (.ok t, es)) :
+    ∃ u head tail, MOp.step I s op = (.ok u, head) ∧ MOp.run I rest u = (.ok t, tail) := by
+  rw [MOp.run_cons, ordinary] at hex
+  cases hstep : MOp.step I s op with
+  | mk out first =>
+    cases out with
+    | fault => simp [hstep, seqR] at hex
+    | trap => simp [hstep, seqR] at hex
+    | ok u =>
+      cases hrun : MOp.run I rest u with
+      | mk out tail =>
+        simp only [hstep, seqR, hrun, Prod.mk.injEq] at hex
+        exact ⟨u, first, tail, rfl, by rw [hrun, hex.1]⟩
+
+theorem run_sound (H : Sound T I eval holds) (fuel : Nat) (fork : Bool)
+    {ops : List (MOp w R X)} {q : S} {s t : MState w R A} {es : List (Ev w)}
+    (hq : holds q s) (hex : MOp.run I ops s = (.ok t, es)) :
+    (T.run fuel fork ops q).covers eval (fun q' => holds q' t) := by
+  induction fuel generalizing fork ops q s t es with
+  | zero =>
+    cases ops with
+    | nil =>
+      cases hex
+      exact hq
+    | cons => exact True.intro
+  | succ fuel ih =>
+    cases ops with
+    | nil =>
+      cases hex
+      exact hq
+    | cons op rest =>
+      cases op
+      case ite c yes no =>
+        simp only [run]
+        cases hc : T.cond q c with
+        | none => exact True.intro
+        | some cond =>
+          have hcond := H.cond hq hc
+          cases cond with
+          | known b =>
+            change b = c.eval s at hcond
+            apply ih fork hq
+            cases b <;> simpa [MOp.run_append, MOp.run_cons, MOp.exec1, ← hcond] using hex
+          | term test =>
+            change eval test = c.eval s at hcond
+            cases fork
+            · exact True.intro
+            simp only [↓reduceIte]
+            cases ht : T.run fuel false (yes ++ rest) q <;>
+              cases hf : T.run fuel false (no ++ rest) q <;> try exact True.intro
+            simp only [Result.covers]
+            cases hb : eval test
+            · simp only [Bool.false_eq_true, ↓reduceIte]
+              have hrun : MOp.run I (no ++ rest) s = (.ok t, es) := by
+                simpa [MOp.run_append, MOp.run_cons, MOp.exec1, ← hcond, hb] using hex
+              simpa only [hf, Result.covers] using ih false hq hrun
+            · simp only [↓reduceIte]
+              have hrun : MOp.run I (yes ++ rest) s = (.ok t, es) := by
+                simpa [MOp.run_append, MOp.run_cons, MOp.exec1, ← hcond, hb] using hex
+              simpa only [ht, Result.covers] using ih false hq hrun
+      all_goals
+        simp only [run]
+        split
+        next => exact True.intro
+        next q' hq' =>
+          obtain ⟨u, head, tail, hstep, hrun⟩ := run_tail (I := I) rfl hex
+          exact ih fork (H.step hq hq' hstep) hrun
+
+end Symbolic
+
+
+/-- Symbolically execute only instructions for which the ISA supplies a lowering. -/
+def sym {w : Nat} (L : IsaLowering w) {B S : Type}
+    (T : Symbolic w L.R L.X B S) (fuel : Nat) (i : L.Instr) (q : S) : Result B S :=
+  match L.lower i with
+  | none => .stuck
+  | some ops => T.run fuel true ops q
+
+/-- The coverage needed for an ordinary, executable ISA instruction. -/
+theorem sym_sound {w : Nat} (L : IsaLowering w) {B S : Type}
+    (T : Symbolic w L.R L.X B S) {eval : B → Bool}
+    {holds : S → MState w L.R L.A → Prop}
+    (H : @Symbolic.Sound w L.R L.X L.A B S L.decR T L.I eval holds)
+    (fuel : Nat) {q : S} {s t : L.State} {i : L.Instr}
+    (hq : holds q (L.view s)) (hex : L.exec i s = some t) :
+    (sym L T fuel i q).covers eval (fun q' => holds q' (L.view t)) := by
+  letI := L.decR
+  unfold sym
+  split
+  next => exact True.intro
+  next ops hl =>
+    have hv := L.exec_view hl hex
+    change (MOp.run L.I ops (L.view s)).1.toOption = some (L.view t) at hv
+    cases hr : MOp.run L.I ops (L.view s) with
+    | mk out es =>
+      cases out with
+      | fault => simp [hr, Out.toOption] at hv
+      | trap => simp [hr, Out.toOption] at hv
+      | ok u =>
+        have eq : u = L.view t := by
+          simpa only [hr, Out.toOption, Option.some.injEq] using hv
+        subst u
+        exact Symbolic.run_sound H fuel true hq hr
+
+
+/-- Expose a completed lowered run to Gen. If the finalizer cannot describe a successor (for
+    example, an unresolved jump), the whole instruction is unsupported by this path. -/
+def Result.finish {S : Type} (result : Result NoCompiler.Rel.Tm S)
+    (finish : S → Option NoCompiler.Rel.Side) : NoCompiler.Rel.Res :=
+  match result with
+  | .stuck => .stuck
+  | .next q => match finish q with
+    | some s => .next s
+    | none => .stuck
+  | .fork c t f => match finish t, finish f with
+    | some t', some f' => .fork c t' f'
+    | _, _ => .stuck
+
+theorem Result.covers_finish {Img DomT S : Type} (M : NoCompiler.Rel.Gen.Mach Img DomT)
+    {ρ : NoCompiler.Rel.Env} {ra : Nat} {t : M.S} {post : S → Prop}
+    {result : Result NoCompiler.Rel.Tm S} {finish : S → Option NoCompiler.Rel.Side}
+    (hfinish : ∀ {q side}, post q → finish q = some side → NoCompiler.Rel.Gen.Rep M ra ρ side t)
+    (hresult : result.covers (fun c => c.B ρ) post) :
+    NoCompiler.Rel.Gen.Covers M ra ρ t (result.finish finish) := by
+  cases result with
+  | stuck => exact True.intro
+  | next q =>
+    cases hq : finish q with
+    | none => simp [Result.finish, hq, NoCompiler.Rel.Gen.Covers]
+    | some side => simpa [Result.finish, hq, NoCompiler.Rel.Gen.Covers] using hfinish hresult hq
+  | fork c q r =>
+    cases hq : finish q <;> cases hr : finish r <;>
+      simp only [Result.finish, hq, hr, NoCompiler.Rel.Gen.Covers] <;> try trivial
+    cases hcond : c.B ρ with
+    | false => exact Or.inr ⟨rfl, hfinish (by simpa [Result.covers, hcond] using hresult) hr⟩
+    | true => exact Or.inl ⟨rfl, hfinish (by simpa [Result.covers, hcond] using hresult) hq⟩
+
+end NoCompiler.Generic.Rel
