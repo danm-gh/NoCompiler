@@ -354,6 +354,26 @@ theorem viewAt_some {f : Fn} {pc : Word} {V : TyView} (h : viewAt f pc = some V)
     | some S => rw [hS] at h; cases h; exact ⟨_, S, hc.1, hc.2, hS, rfl⟩
   · cases h
 
+/-- Find the linked function whose code extent contains the current PC. -/
+def linkedOwner (fs : List Fn) (pc : Word) : Option Fn :=
+  fs.find? fun f => Shared.Dom.mem [(f.entry, 4 * f.size)] pc
+
+theorem linkedOwner_spec {fs : List Fn} {pc : Word} {f : Fn}
+    (lookup : linkedOwner fs pc = some f) :
+    f ∈ fs ∧ Shared.Dom.mem [(f.entry, 4 * f.size)] pc :=
+  ⟨List.mem_of_find?_eq_some lookup, List.find?_some (p := fun g : Fn => Shared.Dom.mem [(g.entry, 4 * g.size)] pc) lookup⟩
+
+theorem linkedOwner_agrees {fs : List Fn} {pc : Word} {f g : Fn}
+    (lookup : linkedOwner fs pc = some g) (member : f ∈ fs)
+    (inside : Shared.Dom.mem [(f.entry, 4 * f.size)] pc)
+    (disjoint : ∀ a ∈ fs, ∀ b ∈ fs, a ≠ b → ∀ p,
+      Shared.Dom.mem [(a.entry, 4 * a.size)] p →
+      ¬ Shared.Dom.mem [(b.entry, 4 * b.size)] p) : f = g := by
+  obtain ⟨found, covers⟩ := linkedOwner_spec lookup
+  by_cases equal : f = g
+  · exact equal
+  · exact False.elim (disjoint f member g found equal pc inside covers)
+
 /-- Linked views keep point facts but omit bindings to the root entry registers. -/
 def linkedViewAt (owner : Word → Option Fn) (pc : Word) : Option TyView :=
   (owner pc).bind fun f => (viewAt f pc).map fun V => { V with ent := [] }
@@ -418,6 +438,38 @@ theorem points_of_linked_dispatch {f : Fn} {c : Code} {D : Dom} {T : TokEnv}
     reach_linked_points checked entry pre initial dispatch steps ⟨inDomain lookup, live⟩
   obtain ⟨hf, hc, hp⟩ := agrees point pending lookup
   exact ⟨frame, hf, point, hc, hp⟩
+
+/-- A disjoint linked function table supplies Gen's owner agreement. -/
+theorem points_of_linked_table {f : Fn} {c : Code} {D : Dom} {T : TokEnv}
+    {ιp : Val} {F : TokFp} {s0 : Arm64.State} {fs : List Fn} {w : Nat → Word}
+    {suspended : PointFrame → List PointFrame → Prop}
+    {resume : PointFrame → PointFrame → Arm64.State → Prop}
+    (checked : f.check c = true) (entry : Entry D f.entry s0)
+    (pre : Sig.Pre f.sig T ιp F s0)
+    (initial : suspended ⟨f, s0, ιp, F⟩ [])
+    (dispatch : ∀ {a stack s t}, InD D s → A64.Step c Perm.top s t →
+      a.atPoint T s → suspended a stack → InD D t →
+      ∃ b next, Generic.FrameMove resume a t stack b next ∧ b.atPoint T t ∧ suspended b next)
+    (covers : ∀ g ∈ fs, Shared.Dom.sub [(g.entry, 4 * g.size)] D)
+    (disjoint : ∀ a ∈ fs, ∀ b ∈ fs, a ≠ b → ∀ p,
+      Shared.Dom.mem [(a.entry, 4 * a.size)] p →
+      ¬ Shared.Dom.mem [(b.entry, 4 * b.size)] p)
+    (valid : ∀ {a stack}, suspended a stack → a.fn ∈ fs ∧ a.fn.structOk = true ∧
+      Sig.Pre a.fn.sig T a.parameters a.loans a.entryState) :
+    Rel.Gen.PointsHold (M := mach) (linkedViewAt (linkedOwner fs)) c D s0 w := by
+  apply points_of_linked_dispatch checked entry pre initial dispatch
+  · intro pc g lookup
+    obtain ⟨member, inside⟩ := linkedOwner_spec lookup
+    exact covers g member pc inside
+  · intro a stack u g point pending lookup
+    obtain ⟨member, structureOk, pre⟩ := valid pending
+    obtain ⟨_, hk, hpc, _⟩ := point
+    have inside : Shared.Dom.mem [(a.fn.entry, 4 * a.fn.size)] u.pc := by
+      rw [hpc]
+      exact pcOf_mem structureOk hk
+    have h := linkedOwner_agrees lookup member inside disjoint
+    subst g
+    exact ⟨rfl, structureOk, pre⟩
 
 /-- The views of a typed leaf function hold on its runs (`Gen.PointsHold`, the AArch64 adapter's
     soundness). -/
