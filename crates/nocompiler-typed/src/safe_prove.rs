@@ -464,7 +464,7 @@ fn rows_for(o: &Opts, src: &str, only: &[String]) -> Vec<Map<String, Value>> {
             Ok((head, names)) => names
                 .iter()
                 .filter(|n| only.is_empty() || only.contains(n))
-                .map(|n| prove(&o, &head, n, tmp.path()))
+                .map(|n| prove(o, &head, n, tmp.path()))
                 .collect(),
         },
     }

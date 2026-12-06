@@ -72,7 +72,7 @@ mod tests {
         let a = Artifact::read("original_elf", &p).unwrap();
         assert!(verify_unchanged(std::slice::from_ref(&a)).is_ok());
         std::fs::write(&p, b"two").unwrap();
-        assert!(verify_unchanged(&[a.clone()]).is_err());
+        assert!(verify_unchanged(std::slice::from_ref(&a)).is_err());
         std::fs::remove_file(&p).unwrap();
         assert!(!a.unchanged());
         assert_eq!(
