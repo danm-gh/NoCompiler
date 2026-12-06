@@ -71,7 +71,11 @@ that no checked-in instance witnesses. Not covered today:
   It is conditional: H-total, H-entry, H-sp and H-dyn are program properties of the original.
   `RelTests.PersonL4.person_l4` (person requant, candidate B2, mixed-width RV64, real 1 MB ELF)
   is conditional on H-safe, H-term, H-cfi, H-entry, H-miss and H-sys (input contract,
-  docs/rel/replacement.md §10, §14). `person_prefix` drops H-term. `Elf.ParsedFor` is not checked.
+  docs/rel/replacement.md §10, §14). `person_prefix` drops H-term. `elfL.ParsedFor` is kernel-checked
+  (`RelTests.PersonParsed.elfL_parsed`). `RelTests.PersonL4Hyps.person_l4_hyps` discharges H-cfi
+  but for H-dyn, and H-miss for `sp`-based loads but for H-sp and H-miss-rest (§15).
+  H-dyn (the original never enters the region partway, after an indirect jump or a system call)
+  is input contract, as H-safe and H-term are; deriving it from the typed check is future work.
   Both theorems are **vacuous today**: person executes instructions RV64Mixed does not decode, so
   H-safe is false in the model (replacement.md §13).
   `RelTests.ReplaceMixedSafe.safe_term` derives H-safe and H-term from the typed check for a typed

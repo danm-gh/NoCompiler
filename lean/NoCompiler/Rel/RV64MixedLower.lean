@@ -210,8 +210,25 @@ open NoCompiler.RV64.Lower (eaExp acc)
 open NoCompiler.RV64.Lower.Mixed (lowerInt outM)
 
 abbrev Reg := RV64.Lower.Reg
-/-- The fixed-width `aux` and the floating-point registers. -/
-abbrev Aux := RV64.Lower.Aux × (NoCompiler.Reg → Word)
+
+/-- The mixed state outside the fixed-width view: the floating-point registers, `fcsr` and the
+    LR reservation. -/
+structure Ext where
+  fp : NoCompiler.Reg → Word
+  fcsr : Word
+  resv : Option Word
+
+/-- The fixed-width `aux` and `Ext`. -/
+abbrev Aux := RV64.Lower.Aux × Ext
+
+/-- The integer registers as `State.reg` reads them, from the values of `allRegs`. -/
+def regsOf (vs : List Word) (r : NoCompiler.Reg) : Word := vs.getD r.val 0
+
+/-- All integer registers, in order (the sources of an `unmodeled` step). -/
+def allRegs : List NoCompiler.Reg := List.finRange 32
+
+/-- The registers an `unmodeled` step writes. -/
+def outRegs : List NoCompiler.Reg := allRegs.filter (· ≠ 0)
 
 /-- Operations run by this file's own functions: the fixed-width RV64 opaque operations, and
     the transfers between a value and a floating-point register. -/
@@ -221,6 +238,13 @@ inductive Opaque where
   | toFp (fd : NoCompiler.Reg) (boxed : Bool)
   /-- The value of `fs`, or the sign extension of its low word unless `double`. -/
   | fromFp (fs : NoCompiler.Reg) (double : Bool)
+  /-- `RV64Mixed.unmodeledStep` on the integer registers (the sources, `allRegs`), the
+      floating-point registers and `fcsr`; writes `outRegs`. -/
+  | unmodeled (raw : RV64Mixed.Width × BitVec 32)
+  /-- Set the reservation to the source value. -/
+  | setResv
+  /-- `1` if the reservation is the source value, else `0`; clears the reservation. -/
+  | scCheck
 
 def boxIf (boxed : Bool) (v : Word) : Word :=
   if boxed then RV64Mixed.nanBox32 (v.setWidth 32) else v
@@ -231,8 +255,15 @@ def sem : OpSem 64 Reg Opaque Aux where
   opSem x vs flags aux :=
     match x with
     | .int x => ([x.eval vs], flags, aux)
-    | .toFp fd boxed => ([], flags, (aux.1, NoCompiler.State.upd aux.2 fd (boxIf boxed (vs.headD 0))))
-    | .fromFp fs double => ([unboxIf double (aux.2 fs)], flags, aux)
+    | .toFp fd boxed =>
+      ([], flags, (aux.1, { aux.2 with fp := NoCompiler.State.upd aux.2.fp fd (boxIf boxed (vs.headD 0)) }))
+    | .fromFp fs double => ([unboxIf double (aux.2.fp fs)], flags, aux)
+    | .unmodeled raw =>
+      let r := RV64Mixed.unmodeledStep raw (regsOf vs) aux.2.fp aux.2.fcsr
+      (outRegs.map r.1, flags, (aux.1, { aux.2 with fp := r.2.1, fcsr := r.2.2 }))
+    | .setResv => ([], flags, (aux.1, { aux.2 with resv := some (vs.headD 0) }))
+    | .scCheck =>
+      ([if aux.2.resv = some (vs.headD 0) then 1 else 0], flags, (aux.1, { aux.2 with resv := none }))
 
 abbrev Op := MOp 64 Reg Opaque
 abbrev MS := MState 64 Reg Aux
@@ -240,20 +271,25 @@ abbrev FS := MState 64 Reg RV64.Lower.Aux
 
 /-! ### The view -/
 
-def liftM (m : FS) (fp : NoCompiler.Reg → Word) : MS :=
+def liftM (m : FS) (fp : Ext) : MS :=
   { reg := m.reg, mem := m.mem, flags := m.flags, pc := m.pc, aux := (m.aux, fp) }
 
 def unliftM (m : MS) : FS :=
   { reg := m.reg, mem := m.mem, flags := m.flags, pc := m.pc, aux := m.aux.1 }
 
-def view (s : RV64Mixed.State) : MS := liftM (RV64.Lower.view s.integer) s.fp
+def extOf (s : RV64Mixed.State) : Ext := ⟨s.fp, s.fcsr, s.resv⟩
 
-def unview (m : MS) : RV64Mixed.State := ⟨RV64.Lower.unview (unliftM m), m.aux.2⟩
+def view (s : RV64Mixed.State) : MS := liftM (RV64.Lower.view s.integer) (extOf s)
+
+def unview (m : MS) : RV64Mixed.State :=
+  { integer := RV64.Lower.unview (unliftM m), fp := m.aux.2.fp, fcsr := m.aux.2.fcsr,
+    resv := m.aux.2.resv }
 
 theorem unview_view (s : RV64Mixed.State) : unview (view s) = s := by
   cases s with
-  | mk integer fp =>
-    show (⟨RV64.Lower.unview (RV64.Lower.view integer), fp⟩ : RV64Mixed.State) = ⟨integer, fp⟩
+  | mk integer fp fcsr resv =>
+    show ({ integer := RV64.Lower.unview (RV64.Lower.view integer), fp := fp,
+              fcsr := fcsr, resv := resv } : RV64Mixed.State) = ⟨integer, fp, fcsr, resv⟩
     rw [RV64.Lower.unview_view]
 
 /-! ### Lifting fixed-width micro-operations -/
@@ -276,17 +312,17 @@ def liftOps : List RV64.Lower.Op → List Op
   | o :: os => liftOp o :: liftOps os
 end
 
-def liftOut (fp : NoCompiler.Reg → Word) : Out 64 Reg RV64.Lower.Aux → Out 64 Reg Aux
+def liftOut (fp : Ext) : Out 64 Reg RV64.Lower.Aux → Out 64 Reg Aux
   | .ok m => .ok (liftM m fp)
   | .fault => .fault
   | .trap m => .trap (liftM m fp)
 
-def liftR (fp : NoCompiler.Reg → Word) (r : Out 64 Reg RV64.Lower.Aux × List (Ev 64)) :
+def liftR (fp : Ext) (r : Out 64 Reg RV64.Lower.Aux × List (Ev 64)) :
     Out 64 Reg Aux × List (Ev 64) :=
   (liftOut fp r.1, r.2)
 
 section lift
-variable (m : FS) (fp : NoCompiler.Reg → Word)
+variable (m : FS) (fp : Ext)
 
 @[simp] theorem liftM_reg : (liftM m fp).reg = m.reg := rfl
 @[simp] theorem liftM_pc : (liftM m fp).pc = m.pc := rfl
@@ -317,7 +353,7 @@ theorem setRegs_lift (ds : List Reg) (vs : List Word) :
 end lift
 
 mutual
-theorem exec1_lift (fp : NoCompiler.Reg → Word) (op : RV64.Lower.Op) (m : FS) :
+theorem exec1_lift (fp : Ext) (op : RV64.Lower.Op) (m : FS) :
     MOp.exec1 sem (liftM m fp) (liftOp op) = liftR fp (MOp.exec1 RV64.Lower.sem m op) := by
   cases op with
   | ite c t e =>
@@ -346,7 +382,7 @@ theorem exec1_lift (fp : NoCompiler.Reg → Word) (op : RV64.Lower.Op) (m : FS) 
     rfl
   | sys => simp [liftOp, MOp.exec1, MOp.step, liftR, liftOut]
 
-theorem run_lift (fp : NoCompiler.Reg → Word) (ops : List RV64.Lower.Op) (m : FS) :
+theorem run_lift (fp : Ext) (ops : List RV64.Lower.Op) (m : FS) :
     MOp.run sem (liftOps ops) (liftM m fp) = liftR fp (MOp.run RV64.Lower.sem ops m) := by
   cases ops with
   | nil => simp [liftOps, liftR, liftOut]
@@ -376,6 +412,64 @@ def fpStore (w : RV64Mixed.Width) (n : Nat) (rs1 fs : NoCompiler.Reg) (off : Bit
   [.opaque (.fromFp fs true) [none] [], .store (acc n false) (eaExp rs1 off) (.reg none),
     .setReg none (.lit 0), nextL w]
 
+/-- Write `e` to `rd` (nothing for `x0`). -/
+def writeM (rd : NoCompiler.Reg) (e : VExp 64 Reg) : List Op :=
+  if rd = 0 then [] else [.setReg (some rd) e]
+
+/-- `t` is a multiple of `n` (a power of two). -/
+def alignedN (n : Nat) (t : VExp 64 Reg) : CExp 64 Reg :=
+  .eq (.bin .and t (.lit (BitVec.ofNat 64 (n - 1)))) (.lit 0)
+
+/-- The access of an LR/AMO load (`lw` sign-extends, `ld`). -/
+def amoAcc (d : Bool) : Access :=
+  acc (RV64Mixed.amoLoad d).width (RV64.Lower.ldSigned (RV64Mixed.amoLoad d))
+
+/-- `lr`: load into the temporary, set the reservation, then write `rd`. -/
+def lrOps (w : RV64Mixed.Width) (d : Bool) (rd rs1 : NoCompiler.Reg) : List Op :=
+  [.load none (amoAcc d) (.reg (some rs1)), .opaque .setResv [] [some rs1]] ++
+    writeM rd (.reg none) ++ [.setReg none (.lit 0), nextL w]
+
+/-- `sc`: check alignment and the reservation (into the temporary), then store or not. -/
+def scOps (w : RV64Mixed.Width) (d : Bool) (rd rs1 rs2 : NoCompiler.Reg) : List Op :=
+  [.guard (alignedN (RV64Mixed.amoBytes d) (.reg (some rs1))), .opaque .scCheck [none] [some rs1],
+    .ite (.eq (.reg none) (.lit 1))
+      (.store (acc (RV64Mixed.amoBytes d) false) (.reg (some rs1)) (.reg (some rs2)) ::
+        writeM rd (.lit 0))
+      (writeM rd (.lit 1)),
+    .setReg none (.lit 0), nextL w]
+
+/-- The comparison operand of a signed AMO: the value or its low word, sign-extended. -/
+def amoSE (d : Bool) (e : VExp 64 Reg) : VExp 64 Reg := if d then e else .sext 32 e
+
+/-- The comparison operand of an unsigned AMO: the value or its low word, zero-extended. -/
+def amoUE (d : Bool) (e : VExp 64 Reg) : VExp 64 Reg := if d then e else .zext 32 e
+
+/-- The store of an AMO, with the loaded value in the temporary. -/
+def amoStore (op : RV64Mixed.AmoOp) (d : Bool) (rs1 rs2 : NoCompiler.Reg) : List Op :=
+  let st (v : VExp 64 Reg) : Op := .store (acc (RV64Mixed.amoBytes d) false) (.reg (some rs1)) v
+  let old : VExp 64 Reg := .reg none
+  let v : VExp 64 Reg := .reg (some rs2)
+  match op with
+  | .swap => [st v]
+  | .add => [st (.bin .add old v)]
+  | .xor => [st (.bin .xor old v)]
+  | .and => [st (.bin .and old v)]
+  | .or => [st (.bin .or old v)]
+  | .min => [.ite (.slt (amoSE d old) (amoSE d v)) [st old] [st v]]
+  | .max => [.ite (.slt (amoSE d old) (amoSE d v)) [st v] [st old]]
+  | .minu => [.ite (.ult (amoUE d old) (amoUE d v)) [st old] [st v]]
+  | .maxu => [.ite (.ult (amoUE d old) (amoUE d v)) [st v] [st old]]
+
+/-- `amo`: load into the temporary, store the new value, then write `rd`. -/
+def amoOps (w : RV64Mixed.Width) (op : RV64Mixed.AmoOp) (d : Bool) (rd rs1 rs2 : NoCompiler.Reg) :
+    List Op :=
+  [.load none (amoAcc d) (.reg (some rs1))] ++ amoStore op d rs1 rs2 ++ writeM rd (.reg none) ++
+    [.setReg none (.lit 0), nextL w]
+
+/-- An `unmodeled` instruction: one opaque operation over all integer registers. -/
+def unmodeledOps (w : RV64Mixed.Width) (raw : RV64Mixed.Width × BitVec 32) : List Op :=
+  [.opaque (.unmodeled raw) (outRegs.map some) (allRegs.map some), nextL w]
+
 def lower : RV64Mixed.Width × RV64Mixed.Operation → Option (List Op)
   | (w, .integer i) => some (liftOps (lowerInt w i))
   | (w, .flw fd rs1 off) => some (fpLoad w 4 true fd rs1 off)
@@ -385,6 +479,10 @@ def lower : RV64Mixed.Width × RV64Mixed.Operation → Option (List Op)
   | (w, .fmvToFp d fd rs1) => some [.opaque (.toFp fd !d) [] [some rs1], nextL w]
   | (w, .fmvFromFp d rd fs) =>
     some (if rd = 0 then [nextL w] else [.opaque (.fromFp fs d) [some rd] [], nextL w])
+  | (w, .lr d rd rs1) => some (lrOps w d rd rs1)
+  | (w, .sc d rd rs1 rs2) => some (scOps w d rd rs1 rs2)
+  | (w, .amo op d rd rs1 rs2) => some (amoOps w op d rd rs1 rs2)
+  | (w, .unmodeled raw) => some (unmodeledOps w raw)
 
 
 /-! ### Floating-point runs -/
@@ -396,8 +494,10 @@ theorem fpLoad_run (w : RV64Mixed.Width) (n : Nat) (boxed : Bool) (fd rs1 : NoCo
     (off : BitVec 12) (s : RV64Mixed.State) :
     MOp.run sem (fpLoad w n boxed fd rs1 off) (view s) =
       if aligned (ea s.integer rs1 off) n then
-        (.ok (view ⟨s.integer.setPc (s.integer.pc + w.bytes),
-          NoCompiler.State.upd s.fp fd (boxIf boxed (BitVec.ofNat 64 (readLE s.integer.mem (ea s.integer rs1 off) n)))⟩),
+        (.ok (view { s with
+          integer := s.integer.setPc (s.integer.pc + w.bytes)
+          fp := NoCompiler.State.upd s.fp fd
+            (boxIf boxed (BitVec.ofNat 64 (readLE s.integer.mem (ea s.integer rs1 off) n))) }),
           [.rd (ea s.integer rs1 off) n])
       else (.fault, [.rd (ea s.integer rs1 off) n]) := by
   simp only [fpLoad, MOp.run_cons, MOp.exec1, MOp.step, view_eaExp]
@@ -441,18 +541,21 @@ def handoff : RV64Mixed.Width × RV64Mixed.Operation → RV64Mixed.State → Opt
   | _, _ => none
 
 theorem nextL_run (w : RV64Mixed.Width) (t : RV64Mixed.State) :
-    MOp.run sem [nextL w] (view t) = (.ok (view ⟨t.integer.setPc (t.integer.pc + w.bytes), t.fp⟩), []) :=
+    MOp.run sem [nextL w] (view t) = (.ok (view { t with integer := t.integer.setPc (t.integer.pc + w.bytes) }), []) :=
   rfl
 
 theorem fmvToFp_run (w : RV64Mixed.Width) (d : Bool) (fd rs1 : NoCompiler.Reg) (s : RV64Mixed.State) :
     MOp.run sem [.opaque (.toFp fd !d) [] [some rs1], nextL w] (view s) =
-      (.ok (view ⟨s.integer.setPc (s.integer.pc + w.bytes), NoCompiler.State.upd s.fp fd
-        (if d then s.integer.reg rs1 else RV64Mixed.nanBox32 ((s.integer.reg rs1).setWidth 32))⟩), []) := by
+      (.ok (view { s with
+        integer := s.integer.setPc (s.integer.pc + w.bytes)
+        fp := NoCompiler.State.upd s.fp fd
+          (if d then s.integer.reg rs1 else RV64Mixed.nanBox32 ((s.integer.reg rs1).setWidth 32)) }),
+        []) := by
   cases d <;> rfl
 
 theorem fmvFromFp_run (w : RV64Mixed.Width) (d : Bool) (rd fs : NoCompiler.Reg) (s : RV64Mixed.State) :
     MOp.run sem (if rd = 0 then [nextL w] else [.opaque (.fromFp fs d) [some rd] [], nextL w]) (view s) =
-      (.ok (view ⟨(s.integer.setReg rd (unboxIf d (s.fp fs))).setPc (s.integer.pc + w.bytes), s.fp⟩),
+      (.ok (view { s with integer := (s.integer.setReg rd (unboxIf d (s.fp fs))).setPc (s.integer.pc + w.bytes) }),
         []) := by
   by_cases h0 : rd = 0
   · subst h0
@@ -460,8 +563,8 @@ theorem fmvFromFp_run (w : RV64Mixed.Width) (d : Bool) (rd fs : NoCompiler.Reg) 
     rfl
   · simp only [h0, ite_false]
     have h1 : MOp.exec1 sem (view s) (MOp.opaque (.fromFp fs d) [some rd] []) =
-        (.ok (view ⟨s.integer.setReg rd (unboxIf d (s.fp fs)), s.fp⟩), []) := by
-      show (Out.ok (liftM ((RV64.Lower.view s.integer).setReg (some rd) (unboxIf d (s.fp fs))) s.fp), []) = _
+        (.ok (view { s with integer := s.integer.setReg rd (unboxIf d (s.fp fs)) }), []) := by
+      show (Out.ok (liftM ((RV64.Lower.view s.integer).setReg (some rd) (unboxIf d (s.fp fs))) (extOf s)), []) = _
       rw [RV64.Lower.view_setReg s.integer rd _ h0]
       rfl
     rw [MOp.run_cons, h1]
@@ -476,6 +579,15 @@ def evs : RV64Mixed.Width × RV64Mixed.Operation → RV64Mixed.State → List (E
   | (_, .fld _ rs1 off), s => [.rd (ea s.integer rs1 off) 8]
   | (_, .fsw rs1 _ off), s => [.wr (ea s.integer rs1 off) 4]
   | (_, .fsd rs1 _ off), s => [.wr (ea s.integer rs1 off) 8]
+  | (_, .lr d _ rs1), s => [.rd (s.integer.reg rs1) (RV64Mixed.amoBytes d)]
+  | (_, .sc d _ rs1 _), s =>
+    if aligned (s.integer.reg rs1) (RV64Mixed.amoBytes d) ∧ s.resv = some (s.integer.reg rs1) then
+      [.wr (s.integer.reg rs1) (RV64Mixed.amoBytes d)]
+    else []
+  | (_, .amo _ d _ rs1 _), s =>
+    if aligned (s.integer.reg rs1) (RV64Mixed.amoBytes d) then
+      [.rd (s.integer.reg rs1) (RV64Mixed.amoBytes d), .wr (s.integer.reg rs1) (RV64Mixed.amoBytes d)]
+    else [.rd (s.integer.reg rs1) (RV64Mixed.amoBytes d)]
   | _, _ => []
 
 /-- The outcome a lowered run must have: the mixed step, viewed. -/
@@ -485,7 +597,7 @@ def outcome (i : RV64Mixed.Width × RV64Mixed.Operation) (s : RV64Mixed.State) :
   | (w, op) => (RV64Mixed.exec w op s).elim .fault (fun t => .ok (view t))
 
 theorem outM_lift (w : RV64Mixed.Width) (i : Instr) (s : RV64Mixed.State) :
-    liftOut s.fp (outM w i s.integer) = outcome (w, .integer i) s := by
+    liftOut (extOf s) (outM w i s.integer) = outcome (w, .integer i) s := by
   by_cases he : i = .ecall
   · subst he; rfl
   · have h1 : outM w i s.integer =
@@ -498,6 +610,278 @@ theorem outM_lift (w : RV64Mixed.Width) (i : Instr) (s : RV64Mixed.State) :
     simp only [RV64Mixed.exec]
     cases RV64Mixed.execInteger w i s.integer <;> rfl
 
+/-! ### LR/SC/AMO and unmodeled runs -/
+
+theorem amoAcc_bytes (d : Bool) : (amoAcc d).bytes = RV64Mixed.amoBytes d := by cases d <;> rfl
+theorem amoAcc_align (d : Bool) : (amoAcc d).align = RV64Mixed.amoBytes d := by cases d <;> rfl
+
+theorem view_reg_some (s : RV64Mixed.State) (r : NoCompiler.Reg) : (view s).reg (some r) = s.integer.reg r := rfl
+
+theorem run_ok {op : Op} {ops : List Op} {m m' : MS} {es : List (Ev 64)}
+    (h : MOp.exec1 sem m op = (.ok m', es)) :
+    MOp.run sem (op :: ops) m = ((MOp.run sem ops m').1, es ++ (MOp.run sem ops m').2) := by
+  rw [MOp.run_cons, h]; rfl
+
+theorem run_fault' {op : Op} {ops : List Op} {m : MS} {es : List (Ev 64)}
+    (h : MOp.exec1 sem m op = (.fault, es)) : MOp.run sem (op :: ops) m = (.fault, es) := by
+  rw [MOp.run_cons, h]; rfl
+
+/-- The view of `s` with the temporary holding `v`. -/
+def viewT (s : RV64Mixed.State) (v : Word) : MS := (view s).setReg none v
+
+@[simp] theorem viewT_reg_none (s : RV64Mixed.State) (v : Word) : (viewT s v).reg none = v := by
+  simp [viewT, MState.setReg]
+@[simp] theorem viewT_reg_some (s : RV64Mixed.State) (v : Word) (r : NoCompiler.Reg) :
+    (viewT s v).reg (some r) = s.integer.reg r := by
+  simp [viewT, MState.setReg]; rfl
+
+theorem viewT_zero (s : RV64Mixed.State) : viewT s 0 = view s := by
+  simp only [viewT, MState.setReg, view, liftM, RV64.Lower.view]
+  congr 1
+  funext x; cases x <;> simp
+
+theorem view_setReg (s : RV64Mixed.State) {rd : NoCompiler.Reg} (h : rd ≠ 0) (x : Word) :
+    (view s).setReg (some rd) x = view { s with integer := s.integer.setReg rd x } := by
+  simp only [view, setReg_lift, RV64.Lower.view_setReg _ _ _ h]; rfl
+
+theorem viewT_setReg (s : RV64Mixed.State) (v : Word) {rd : NoCompiler.Reg} (h : rd ≠ 0) (x : Word) :
+    (viewT s v).setReg (some rd) x = viewT { s with integer := s.integer.setReg rd x } v := by
+  simp only [viewT]
+  rw [← view_setReg s h x]
+  simp only [MState.setReg]
+  congr 1
+  funext y
+  by_cases h1 : y = some rd <;> by_cases h2 : y = none <;> simp_all
+
+theorem viewT_setTemp (s : RV64Mixed.State) (v x : Word) : (viewT s v).setReg none x = viewT s x := by
+  simp only [viewT, MState.setReg]
+  congr 1
+  funext y
+  by_cases h : y = none <;> simp [h]
+
+theorem writeM_run (rd : NoCompiler.Reg) (e : VExp 64 Reg) (s : RV64Mixed.State) (v : Word)
+    (ops : List Op) :
+    MOp.run sem (writeM rd e ++ ops) (viewT s v) =
+      MOp.run sem ops (viewT { s with integer := s.integer.setReg rd (e.eval (viewT s v)) } v) := by
+  unfold writeM
+  by_cases h0 : rd = 0
+  · subst h0; simp [RV64.Lower.setReg_zero]
+  · simp only [h0, ite_false, List.singleton_append]
+    rw [run_ok (m' := viewT { s with integer := s.integer.setReg rd (e.eval (viewT s v)) } v) (es := [])]
+    · simp
+    · simp only [MOp.exec1, MOp.step]
+      rw [viewT_setReg s v h0]
+
+/-- Clear the temporary and fall through. -/
+theorem tail_run (w : RV64Mixed.Width) (s : RV64Mixed.State) (v : Word) :
+    MOp.run sem [.setReg none (.lit 0), nextL w] (viewT s v) =
+      (.ok (view { s with integer := s.integer.setPc (s.integer.pc + w.bytes) }), []) := by
+  rw [run_ok (m' := view s) (es := [])]
+  · rw [nextL_run]; rfl
+  · simp only [MOp.exec1, MOp.step, VExp.eval]
+    rw [viewT_setTemp, viewT_zero]
+
+theorem load_ok (s : RV64Mixed.State) (d : Bool) (rs1 : NoCompiler.Reg)
+    (h : aligned (s.integer.reg rs1) (RV64Mixed.amoBytes d)) :
+    MOp.exec1 sem (view s) (.load none (amoAcc d) (.reg (some rs1))) =
+      (.ok (viewT s (NoCompiler.loadVal (RV64Mixed.amoLoad d) s.integer.mem (s.integer.reg rs1))),
+        [.rd (s.integer.reg rs1) (RV64Mixed.amoBytes d)]) := by
+  have h' : (s.integer.reg rs1).toNat % (amoAcc d).align = 0 := by rw [amoAcc_align]; exact h
+  simp only [MOp.exec1, MOp.step, VExp.eval, view_reg_some, sem, Bool.true_and, amoAcc_bytes]
+  simp only [h', decide_true, ite_true]
+  unfold amoAcc
+  rw [RV64.Lower.loadVal_acc]
+  rfl
+
+theorem load_fault (s : RV64Mixed.State) (d : Bool) (rs1 : NoCompiler.Reg)
+    (h : ¬ aligned (s.integer.reg rs1) (RV64Mixed.amoBytes d)) :
+    MOp.exec1 sem (view s) (.load none (amoAcc d) (.reg (some rs1))) =
+      (.fault, [.rd (s.integer.reg rs1) (RV64Mixed.amoBytes d)]) := by
+  have h' : ¬ (s.integer.reg rs1).toNat % (amoAcc d).align = 0 := by rw [amoAcc_align]; exact h
+  simp only [MOp.exec1, MOp.step, VExp.eval, view_reg_some, sem, Bool.true_and, amoAcc_bytes]
+  simp only [h', decide_false, Bool.false_eq_true, ite_false]
+
+theorem lr_run (w : RV64Mixed.Width) (d : Bool) (rd rs1 : NoCompiler.Reg) (s : RV64Mixed.State) :
+    MOp.run sem (lrOps w d rd rs1) (view s) = (outcome (w, .lr d rd rs1) s, evs (w, .lr d rd rs1) s) := by
+  simp only [lrOps, outcome, evs, RV64Mixed.exec, List.cons_append, List.nil_append]
+  by_cases ha : aligned (s.integer.reg rs1) (RV64Mixed.amoBytes d)
+  · simp only [ha, ite_true]
+    rw [run_ok (load_ok s d rs1 ha)]
+    rw [run_ok (m' := viewT { s with resv := some (s.integer.reg rs1) }
+      (NoCompiler.loadVal (RV64Mixed.amoLoad d) s.integer.mem (s.integer.reg rs1))) (es := [])]
+    · rw [writeM_run, tail_run]
+      simp only [List.append_nil, Option.elim, VExp.eval, viewT_reg_none,
+        RV64.Lower.State.setReg_pc]
+    · rfl
+  · simp only [ha, ite_false]
+    rw [run_fault' (load_fault s d rs1 ha)]
+    rfl
+
+theorem writeM_run' (rd : NoCompiler.Reg) (e : VExp 64 Reg) (s : RV64Mixed.State) (v : Word) :
+    MOp.run sem (writeM rd e) (viewT s v) =
+      (.ok (viewT { s with integer := s.integer.setReg rd (e.eval (viewT s v)) } v), []) := by
+  simpa using writeM_run rd e s v []
+
+theorem run_ite (c : CExp 64 Reg) (t e ops : List Op) (m : MS) :
+    MOp.run sem (.ite c t e :: ops) m =
+      seqR (if c.eval m then MOp.run sem t m else MOp.run sem e m) (MOp.run sem ops) := by
+  rw [MOp.run_cons]; rfl
+
+theorem seqR_ok (m : MS) (es : List (Ev 64)) (k : MS → Out 64 Reg Aux × List (Ev 64)) :
+    seqR (.ok m, es) k = ((k m).1, es ++ (k m).2) := rfl
+
+theorem mask_eq_zero (x : Word) (k : Nat) (hk : k ≤ 3) :
+    (x &&& BitVec.ofNat 64 (2 ^ k - 1) = 0#64) ↔ aligned x (2 ^ k) := by
+  have hm : (2 ^ k - 1) % 2 ^ 64 = 2 ^ k - 1 :=
+    Nat.mod_eq_of_lt (by have : 2 ^ k ≤ 2 ^ 3 := Nat.pow_le_pow_right (by decide) hk; omega)
+  constructor
+  · intro h
+    have := congrArg BitVec.toNat h
+    simp only [BitVec.toNat_and, BitVec.toNat_ofNat, hm, Nat.and_two_pow_sub_one_eq_mod] at this
+    exact this
+  · intro h
+    apply BitVec.eq_of_toNat_eq
+    simp only [BitVec.toNat_and, BitVec.toNat_ofNat, hm, Nat.and_two_pow_sub_one_eq_mod]
+    exact h
+
+theorem alignedN_eval (d : Bool) (e : VExp 64 Reg) (m : MS) :
+    (alignedN (RV64Mixed.amoBytes d) e).eval m = decide (aligned (e.eval m) (RV64Mixed.amoBytes d)) := by
+  have key : ∀ k, k ≤ 3 → (alignedN (2 ^ k) e).eval m = decide (aligned (e.eval m) (2 ^ k)) := by
+    intro k hk
+    simp only [alignedN, CExp.eval, VExp.eval, BinOp.eval]
+    by_cases h : aligned (e.eval m) (2 ^ k)
+    · rw [decide_eq_true h]; exact beq_iff_eq.mpr ((mask_eq_zero _ k hk).mpr h)
+    · rw [decide_eq_false h]
+      exact beq_eq_false_iff_ne.mpr fun h' => h ((mask_eq_zero _ k hk).mp h')
+  cases d
+  · exact key 2 (by decide)
+  · exact key 3 (by decide)
+
+theorem store_ok (s : RV64Mixed.State) (v : Word) (d : Bool) (rs1 : NoCompiler.Reg) (e : VExp 64 Reg)
+    (h : aligned (s.integer.reg rs1) (RV64Mixed.amoBytes d)) :
+    MOp.exec1 sem (viewT s v) (.store (acc (RV64Mixed.amoBytes d) false) (.reg (some rs1)) e) =
+      (.ok (viewT { s with integer := s.integer.setMem (writeLE s.integer.mem (s.integer.reg rs1)
+          (e.eval (viewT s v)).toNat (RV64Mixed.amoBytes d)) } v),
+        [.wr (s.integer.reg rs1) (RV64Mixed.amoBytes d)]) := by
+  have h' : (s.integer.reg rs1).toNat % (acc (RV64Mixed.amoBytes d) false).align = 0 := h
+  simp only [MOp.exec1, MOp.step, VExp.eval, viewT_reg_some, sem, Bool.true_and, h', decide_true,
+    ite_true]
+  rfl
+
+theorem scCheck_ok (s : RV64Mixed.State) (rs1 : NoCompiler.Reg) :
+    MOp.exec1 sem (view s) (.opaque .scCheck [none] [some rs1]) =
+      (.ok (viewT { s with resv := none }
+        (if s.resv = some (s.integer.reg rs1) then 1 else 0)), []) := rfl
+
+theorem sc_run (w : RV64Mixed.Width) (d : Bool) (rd rs1 rs2 : NoCompiler.Reg) (s : RV64Mixed.State) :
+    MOp.run sem (scOps w d rd rs1 rs2) (view s) =
+      (outcome (w, .sc d rd rs1 rs2) s, evs (w, .sc d rd rs1 rs2) s) := by
+  simp only [scOps, outcome, evs, RV64Mixed.exec]
+  by_cases ha : aligned (s.integer.reg rs1) (RV64Mixed.amoBytes d)
+  · rw [run_ok (m' := view s) (es := [])
+      (by simp only [MOp.exec1, MOp.step, alignedN_eval]; rw [decide_eq_true (by exact ha)]; rfl)]
+    rw [run_ok (scCheck_ok s rs1), run_ite]
+    by_cases hr : s.resv = some (s.integer.reg rs1)
+    · simp only [hr, ite_true, CExp.eval, VExp.eval, viewT_reg_none, beq_self_eq_true, ha, and_self]
+      rw [run_ok (store_ok { s with resv := none } 1 d rs1 _ ha), writeM_run', seqR_ok, tail_run]
+      simp only [List.nil_append, List.append_nil, Option.elim, VExp.eval, viewT_reg_some,
+        RV64.Lower.State.setReg_pc]
+      rfl
+    · have h10 : ((0 : Word) == 1) = false := by decide
+      simp only [hr, ite_false, CExp.eval, VExp.eval, viewT_reg_none, h10, and_false,
+        Bool.false_eq_true, ha, ite_true]
+      rw [writeM_run', seqR_ok, tail_run]
+      simp only [List.append_nil, Option.elim, VExp.eval, RV64.Lower.State.setReg_pc]
+  · rw [run_fault' (by simp only [MOp.exec1, MOp.step, alignedN_eval]; rw [decide_eq_false (by exact ha)]; rfl)]
+    simp [ha]
+
+theorem amoSE_eval (d : Bool) (e : VExp 64 Reg) (m : MS) :
+    (amoSE d e).eval m = RV64Mixed.amoS d (e.eval m) := by cases d <;> rfl
+
+theorem amoUE_eval (d : Bool) (e : VExp 64 Reg) (m : MS) :
+    (amoUE d e).eval m = RV64Mixed.amoU d (e.eval m) := by cases d <;> rfl
+
+theorem amoStore_run (op : RV64Mixed.AmoOp) (d : Bool) (rs1 rs2 : NoCompiler.Reg) (s : RV64Mixed.State)
+    (old : Word) (rest : List Op) (h : aligned (s.integer.reg rs1) (RV64Mixed.amoBytes d)) :
+    MOp.run sem (amoStore op d rs1 rs2 ++ rest) (viewT s old) =
+      let m' := viewT { s with integer := s.integer.setMem (writeLE s.integer.mem (s.integer.reg rs1)
+        (RV64Mixed.amoVal op d old (s.integer.reg rs2)).toNat (RV64Mixed.amoBytes d)) } old
+      ((MOp.run sem rest m').1, [.wr (s.integer.reg rs1) (RV64Mixed.amoBytes d)] ++ (MOp.run sem rest m').2) := by
+  cases op <;> simp only [amoStore, List.cons_append, List.nil_append]
+  case swap | add | xor | and | or => rw [run_ok (store_ok _ _ d rs1 _ h)]; rfl
+  all_goals
+    rw [run_ite]
+    simp only [CExp.eval, amoSE_eval, amoUE_eval, VExp.eval, viewT_reg_none, viewT_reg_some,
+      RV64Mixed.amoVal]
+    split <;> (rw [run_ok (store_ok _ _ d rs1 _ h), MOp.run_nil, seqR_ok]; rfl)
+
+theorem amo_run (w : RV64Mixed.Width) (op : RV64Mixed.AmoOp) (d : Bool) (rd rs1 rs2 : NoCompiler.Reg)
+    (s : RV64Mixed.State) :
+    MOp.run sem (amoOps w op d rd rs1 rs2) (view s) =
+      (outcome (w, .amo op d rd rs1 rs2) s, evs (w, .amo op d rd rs1 rs2) s) := by
+  simp only [amoOps, outcome, evs, RV64Mixed.exec, List.singleton_append, List.append_assoc,
+    List.cons_append]
+  by_cases ha : aligned (s.integer.reg rs1) (RV64Mixed.amoBytes d)
+  · simp only [ha, ite_true]
+    rw [MOp.run_cons, load_ok s d rs1 ha, seqR_ok]
+    simp only [List.nil_append]
+    rw [amoStore_run _ _ _ _ _ _ _ ha]
+    simp only
+    rw [writeM_run, tail_run]
+    simp only [List.append_nil, Option.elim, VExp.eval, viewT_reg_none, RV64.Lower.State.setReg_pc]
+    rfl
+  · simp only [ha, ite_false]
+    rw [MOp.run_cons, load_fault s d rs1 ha]
+    rfl
+
+theorem setRegs_map {A : Type} (g : Reg → Word) :
+    ∀ (ds : List Reg) (m : MState 64 Reg A),
+      m.setRegs ds (ds.map g) = { m with reg := fun y => if y ∈ ds then g y else m.reg y }
+  | [], m => by simp [MState.setRegs]
+  | d :: ds, m => by
+    simp only [List.map_cons, MState.setRegs, setRegs_map g ds, MState.setReg]
+    congr 1
+    funext y
+    by_cases h1 : y ∈ ds <;> by_cases h2 : y = d <;> simp_all
+
+theorem regsOf_view (s : RV64Mixed.State) :
+    regsOf ((allRegs.map some).map (view s).reg) = s.integer.reg := by
+  funext r
+  simp [regsOf, allRegs, view_reg_some]
+
+theorem mem_outRegs (x : NoCompiler.Reg) : some x ∈ outRegs.map some ↔ x ≠ 0 := by
+  simp [outRegs, allRegs]
+
+theorem unmodeled_run (w : RV64Mixed.Width) (raw : RV64Mixed.Width × BitVec 32) (s : RV64Mixed.State) :
+    MOp.run sem (unmodeledOps w raw) (view s) =
+      (outcome (w, .unmodeled raw) s, evs (w, .unmodeled raw) s) := by
+  let r := RV64Mixed.unmodeledStep raw s.integer.reg s.fp s.fcsr
+  let t0 : RV64Mixed.State :=
+    { integer := { s.integer with regs := fun x => if x = 0 then s.integer.regs 0 else r.1 x },
+      fp := r.2.1, fcsr := r.2.2, resv := s.resv }
+  have h1 : MOp.exec1 sem (view s) (.opaque (.unmodeled raw) (outRegs.map some) (allRegs.map some)) =
+      (.ok (view t0), []) := by
+    simp only [MOp.exec1, MOp.step, sem, regsOf_view]
+    have hv : ∀ g : NoCompiler.Reg → Word,
+        outRegs.map g = (outRegs.map some).map (fun o => Option.elim o 0 g) := by
+      intro g; simp [List.map_map, Function.comp_def]
+    rw [hv (RV64Mixed.unmodeledStep raw s.integer.reg (view s).aux.snd.fp (view s).aux.snd.fcsr).1,
+      setRegs_map]
+    simp only [view, liftM, RV64.Lower.view, extOf, t0, ite_true]
+    congr 2
+    simp only [MState.mk.injEq, true_and]
+    refine ⟨?_, rfl⟩
+    funext y
+    cases y with
+    | none => simp [outRegs]
+    | some x =>
+      by_cases hx : x = 0
+      · subst hx; simp [mem_outRegs, NoCompiler.State.reg]
+      · simp [mem_outRegs, hx, NoCompiler.State.reg]; rfl
+  simp only [unmodeledOps]
+  rw [run_ok h1, nextL_run]
+  rfl
+
 theorem ite_aligned {α : Type} (a : Word) (n : Nat) (x y : α) :
     (if aligned a n then x else y) = if a.toNat % n = 0 then x else y := rfl
 
@@ -507,7 +891,7 @@ theorem lower_run (i : RV64Mixed.Width × RV64Mixed.Operation) (ops : List Op) (
   obtain ⟨w, op⟩ := i
   cases op <;> simp only [lower, Option.some.injEq] at hl <;> subst hl
   case integer i =>
-    show MOp.run sem (liftOps (lowerInt w i)) (liftM (RV64.Lower.view s.integer) s.fp) = _
+    show MOp.run sem (liftOps (lowerInt w i)) (liftM (RV64.Lower.view s.integer) (extOf s)) = _
     rw [run_lift, RV64.Lower.Mixed.lowerInt_run, liftR, outM_lift]
     rfl
   case flw fd rs1 off =>
@@ -526,6 +910,10 @@ theorem lower_run (i : RV64Mixed.Width × RV64Mixed.Operation) (ops : List Op) (
     rw [fmvToFp_run]; simp [outcome, evs, RV64Mixed.exec]
   case fmvFromFp d rd fs =>
     rw [fmvFromFp_run]; cases d <;> simp [outcome, evs, RV64Mixed.exec, unboxIf]
+  case lr d rd rs1 => exact lr_run w d rd rs1 s
+  case sc d rd rs1 rs2 => exact sc_run w d rd rs1 rs2 s
+  case amo op d rd rs1 rs2 => exact amo_run w op d rd rs1 rs2 s
+  case unmodeled raw => exact unmodeled_run w raw s
 
 theorem outcome_toOption (i : RV64Mixed.Width × RV64Mixed.Operation) (s : RV64Mixed.State) :
     (outcome i s).toOption = (RV64Mixed.exec i.1 i.2 s).map view := by
@@ -554,6 +942,13 @@ theorem allowed_iff (i : RV64Mixed.Width × RV64Mixed.Operation) (s : RV64Mixed.
   cases op
   case integer i =>
     cases i <;> simp [RV64Mixed.Allowed, InstrOk, evs, RV64.Lower.evs, handoff, Ev.allowedBy]
+  case sc d rd rs1 rs2 =>
+    by_cases ha : aligned (s.integer.reg rs1) (RV64Mixed.amoBytes d) <;>
+    by_cases hr : s.resv = some (s.integer.reg rs1) <;>
+    simp [RV64Mixed.Allowed, evs, handoff, Ev.allowedBy, ha, hr]
+  case amo op d rd rs1 rs2 =>
+    by_cases ha : aligned (s.integer.reg rs1) (RV64Mixed.amoBytes d) <;>
+    simp [RV64Mixed.Allowed, evs, handoff, Ev.allowedBy, ha]
   all_goals simp [RV64Mixed.Allowed, evs, handoff, Ev.allowedBy]
 
 def isa : IsaLowering 64 where

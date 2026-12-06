@@ -57,6 +57,20 @@ def Operation.relocatesPc : Operation → Bool
   | .integer i => Instr.relocatesPc i
   | _ => true
 
+theorem shiftPc_setReg (d : Word) (s : NoCompiler.State) (r : Reg) (v : Word) :
+    (shiftPc d s).setReg r v = shiftPc d (s.setReg r v) := by
+  unfold shiftPc NoCompiler.State.setReg NoCompiler.State.setPc
+  by_cases h : r = 0 <;> simp [h]
+
+theorem shiftPc_setMem (d : Word) (s : NoCompiler.State) (m : Word → Byte) :
+    (shiftPc d s).setMem m = shiftPc d (s.setMem m) := rfl
+
+theorem shiftPc_setPc (d : Word) (s : NoCompiler.State) (p : Word) :
+    (shiftPc d s).setPc (p + d) = shiftPc d (s.setPc p) := rfl
+
+theorem setReg_pc' (s : NoCompiler.State) (r : Reg) (v : Word) : (s.setReg r v).pc = s.pc := by
+  unfold NoCompiler.State.setReg; split <;> rfl
+
 theorem exec_shiftMixedPc (op : Operation) (w : Width) (d : Word)
     (s : State) (half : aligned d 2) (ok : op.relocatesPc = true) :
     exec w op (shiftMixedPc d s) = (exec w op s).map (shiftMixedPc d) := by
@@ -66,6 +80,45 @@ theorem exec_shiftMixedPc (op : Operation) (w : Width) (d : Word)
   | integer i =>
     simp [exec, shiftMixedPc, execInteger_shiftPc i w d s.integer half ok, Option.map_map,
       Function.comp_def]
+  | lr dbl rd rs1 =>
+    have hreg : (shiftPc d s.integer).reg rs1 = s.integer.reg rs1 := rfl
+    simp only [exec, shiftMixedPc, hreg]
+    by_cases ha : aligned (s.integer.reg rs1) (amoBytes dbl)
+    · simp only [ha, ite_true, Option.map_some]
+      have hm : (shiftPc d s.integer).mem = s.integer.mem := rfl
+      have hp : (shiftPc d s.integer).pc + w.bytes = s.integer.pc + w.bytes + d := swap _ _
+      rw [hm, hp, shiftPc_setReg, shiftPc_setPc]
+      rfl
+    · simp [ha]
+  | sc dbl rd rs1 rs2 =>
+    have hreg : ∀ r, (shiftPc d s.integer).reg r = s.integer.reg r := fun _ => rfl
+    simp only [exec, shiftMixedPc, hreg]
+    have hm : (shiftPc d s.integer).mem = s.integer.mem := rfl
+    have hp : (shiftPc d s.integer).pc + w.bytes = s.integer.pc + w.bytes + d := swap _ _
+    by_cases ha : aligned (s.integer.reg rs1) (amoBytes dbl)
+    · by_cases hr : s.resv = some (s.integer.reg rs1)
+      · simp only [ha, hr, ite_true, Option.map_some]
+        rw [hm, hp, shiftPc_setMem, shiftPc_setReg, shiftPc_setPc]
+        rfl
+      · simp only [ha, hr, ite_true, ite_false, Option.map_some]
+        rw [hp, shiftPc_setReg, shiftPc_setPc]
+        rfl
+    · simp [ha]
+  | amo op dbl rd rs1 rs2 =>
+    have hreg : ∀ r, (shiftPc d s.integer).reg r = s.integer.reg r := fun _ => rfl
+    simp only [exec, shiftMixedPc, hreg]
+    have hm : (shiftPc d s.integer).mem = s.integer.mem := rfl
+    have hp : (shiftPc d s.integer).pc + w.bytes = s.integer.pc + w.bytes + d := swap _ _
+    by_cases ha : aligned (s.integer.reg rs1) (amoBytes dbl)
+    · simp only [ha, ite_true, Option.map_some]
+      rw [hm, hp, shiftPc_setMem, shiftPc_setReg, shiftPc_setPc]
+      rfl
+    · simp [ha]
+  | unmodeled raw =>
+    have hreg : (shiftPc d s.integer).reg = s.integer.reg := rfl
+    simp only [exec, shiftMixedPc, hreg, Option.map_some]
+    congr 2
+    simp only [shiftPc, NoCompiler.State.setPc, swap]
   | _ =>
     simp [exec, shiftMixedPc, shiftPc, NoCompiler.State.setPc, NoCompiler.State.setMem,
       NoCompiler.State.reg, NoCompiler.State.setReg, ea, swap]

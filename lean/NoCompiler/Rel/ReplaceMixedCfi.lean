@@ -421,6 +421,29 @@ theorem cfiOk_congr {f g : Word → Option (Width × BitVec 32)} {D : Dom} {e pc
     (h : f pc = g pc) : cfiOk f D e pc = cfiOk g D e pc := by
   simp only [cfiOk, h]
 
+/-- **The strict scan** (`e = 0`, outside `D`: no static successor in `D` at all) gives the scan
+    at any entry. -/
+theorem cfiOk_strict {f : Word → Option (Width × BitVec 32)} {D : Dom} {pc : Word} (e : Word)
+    (h0 : ¬ D.mem 0) (h : cfiOk f D 0 pc = true) : cfiOk f D e pc = true := by
+  unfold cfiOk at h ⊢
+  cases hf : f pc with
+  | none => simp [hf]
+  | some raw =>
+    cases hd : decodeFetched raw with
+    | none => simp [hf, hd]
+    | some op =>
+      cases hs : staticSuccs pc raw.1 op with
+      | none => simp [hf, hd, hs]
+      | some L =>
+        simp only [hf, hd, hs, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true',
+          decide_eq_false_iff_not, beq_iff_eq] at h ⊢
+        rcases h with h | h
+        · exact Or.inl h
+        · refine Or.inr fun t ht => ?_
+          rcases h t ht with h1 | h1
+          · exact Or.inl h1
+          · subst h1; exact Or.inl h0
+
 theorem cfiOk_none {f : Word → Option (Width × BitVec 32)} {D : Dom} {e pc : Word}
     (h : f pc = none) : cfiOk f D e pc = true := by
   simp [cfiOk, h]
