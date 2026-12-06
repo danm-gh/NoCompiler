@@ -197,7 +197,7 @@ fn lean_semantics_agree_with_qemu() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `unimp` (0xc0001073) is a trap (docs/isa/profile.md, lead and user
+/// `unimp` (0xc0001073) is a trap (the RV64 instruction set, lean/isa/rv64/; lead and user
 /// 2026-11-22): qemu kills the process with SIGILL, and the Lean semantics has
 /// no step from it (a fault, as LPS's `EDefinedIllegal` is a `MachineFault`).
 /// The decoder agrees with the Rust one on the word.

@@ -1,6 +1,6 @@
 # musl 1.2.5 src/stdio/fwrite.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/memory-safety/musl-a64/build.sh.
 # Instructions as compiled, unchanged (benchmarks/memory-safety/musl-a64/verify.sh checks the bytes).
-# Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
+# Annotations are the lines that start with hash-colon (docs/reference/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): reject (the length is size*nmemb, not a linear index: the call to __fwritex cannot lend b; as on RISC-V)
 # Expected now (after running the checker): reject call-sig at 0x78: clang inlined __fwritex, and blr x8 calls f->write, a pointer loaded from the FILE (no candidate list). With interval loops S2 came first (7 non-nested pairs); with natural loops the only loop is 0x98. RISC-V: call-cap first (size*nmemb is not linear), which here is not reached.
 #! expect fwrite: reject call-sig

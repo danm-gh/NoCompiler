@@ -126,7 +126,7 @@ separate Lean process, `proved` only with the standard axioms (`propext`, `Class
     nocompiler proof check lean/Examples/SumCorrect.lean --theorem Examples.SumCorrect.sum_correct
 
 The report lists the axioms the theorem uses; `sorry`, a user `axiom` or `native_decide` give
-`not-established` with `reason: audit-failed` ([CLI](cli.md#lean-proofs-proof-export-proof-check-proof-inspect)).
+`not-established` with `reason: audit-failed` ([CLI](../reference/cli.md#lean-proofs-proof-export-proof-check-proof-inspect)).
 
 ## Writing your own
 

@@ -42,7 +42,7 @@ code the processor runs):
 - M3: `SDIV`/`UDIV` by zero has no step (the processor returns 0 when `CCR.DIV_0_TRP` is clear).
 - M4: the encodings listed under M4 below are not in the model and fail closed.
 
-The full list of what the model leaves out is in [`docs/isa/armv7em.md`](../isa/armv7em.md).
+The full list of what the model leaves out is in [`docs/implementation/isa/armv7em.md`](../implementation/isa/armv7em.md).
 
 ---
 
@@ -300,6 +300,6 @@ On a fixed model, the C1–C5 reproducers are expected to show up as agreements 
 "Lean refuses" (C2–C5), and M1–M3 as before.
 
 The routine check is the qemu differential test
-`crates/nocompiler-typed/tests/armv7em_semantics.rs` (see `docs/isa/armv7em.md`). It skips,
+`crates/nocompiler-typed/tests/armv7em_semantics.rs` (see `docs/implementation/isa/armv7em.md`). It skips,
 with a message, when clang, ld.lld, lake or a qemu-arm ≥ 8 is missing; a CI job that fails
 instead of skipping is a follow-up.

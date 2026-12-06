@@ -27,9 +27,9 @@ by the Lean kernel).
    [implementation/](implementation/).
 4. **Composition and deployment** (Lean). Calls, linked programs, region replacement, and the
    ELF loading / process-start models that turn a function theorem into a whole-program one.
-   [specification/replacement.md](specification/replacement.md), [guides/deployment.md](guides/deployment.md).
+   [specification/replacement.md](specification/replacement.md), [guides/deployment.md](deployment/README.md).
 5. **CLI** (`crates/nocompiler-cli`): `safe`, `equiv`, `replace`, `typed`, `proof`, `compile`,
-   `analyze`. [guides/cli.md](guides/cli.md).
+   `analyze`. [guides/cli.md](reference/cli.md).
 
 The binary analysis toolkit (`analyze`, [toolkit/](toolkit/README.md)) shares the CLI but
 nothing it computes is an input to a proof.
@@ -38,9 +38,9 @@ nothing it computes is an input to a proof.
 
 | | |
 | --- | --- |
-| Specification | [execution](specification/execution.md), [memory safety](specification/memory-safety.md), [typed assembly](specification/typed-assembly.md), [equivalence](specification/equivalence.md), [replacement](specification/replacement.md), [support matrix](specification/support-matrix.md) |
-| Guides | [CLI](guides/cli.md), [typed assembly](guides/typed-assembly.md), [hand-written proofs](guides/handwritten-proofs.md), [deployment](guides/deployment.md), [compiling source](typed/frontend.md) |
-| Implementation | [type checkers](implementation/checker.md), [relational checker](implementation/relational-checker.md), [ISA adapters](implementation/isa-adapters.md), [layered soundness](isa/layered-soundness.md) |
-| Trust | [trust.md](trust.md): what a result depends on; [isa/environment.md](isa/environment.md): the system-call model |
-| ISAs | [ARMv7E-M / Thumb-2](isa/armv7em.md), [AArch64 extensions](isa/a64-extensions.md) |
+| Specification | [execution](specification/execution.md), [memory safety](specification/memory-safety.md), [typed assembly](reference/syntax.md), [equivalence](specification/equivalence.md), [replacement](specification/replacement.md), [support matrix](reference/support-matrix.md) |
+| Guides | [CLI](reference/cli.md), [typed assembly](guides/typed-assembly.md), [hand-written proofs](guides/handwritten-proofs.md), [deployment](deployment/README.md), [compiling source](guides/compile.md) |
+| Implementation | [type checkers](implementation/checker.md), [relational checker](implementation/relational-checker.md), [ISA adapters](implementation/isa-adapters.md), [layered soundness](implementation/layered-soundness.md) |
+| Trust | [trust.md](trust.md): what a result depends on; [isa/environment.md](specification/environment.md): the system-call model |
+| ISAs | [ARMv7E-M / Thumb-2](implementation/isa/armv7em.md), [AArch64 extensions](implementation/isa/aarch64.md) |
 | Design notes | [rel/](rel/): replacement notes, multi-region, type-guided equivalence, RV64 mixed-width |

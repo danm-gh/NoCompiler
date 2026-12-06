@@ -99,7 +99,7 @@ There are two ways to handle `.data` / `.bss` initialization:
    - A standard Cortex-M `Reset_Handler` executes two simple loops before `bl main`:
      - Copy `N_data` bytes (or 4-byte-aligned words) from Flash LMA `_sidata` (`p.paddr`) to SRAM VMA `_sdata` (`p.vaddr`).
      - Zero `N_bss` bytes (or 4-byte-aligned words) from `_sbss` to `_ebss`.
-   - As demonstrated in `docs/typed/thumb-eval.md` (`arm_copy_q31` and `arm_fill_q31`), `Armv7em.Fn.check` and `Armv7em.Fn.check_sound` already verify the memory safety and termination of compiled Thumb-2 copy and fill loops under `Profile.base`.
+   - As demonstrated in `docs/results/armv7em-cmsis.md` (`arm_copy_q31` and `arm_fill_q31`), `Armv7em.Fn.check` and `Armv7em.Fn.check_sound` already verify the memory safety and termination of compiled Thumb-2 copy and fill loops under `Profile.base`.
    - For functional initialization (proving that after the loops, SRAM `[p.vaddr, p.vaddr + p.filesz)` equals Flash `[p.paddr, p.paddr + p.filesz)` and `[p.vaddr + p.filesz, p.vaddr + p.memsz)` is zero), a small reusable Lean lemma over `HwRun` (or a checked startup template) establishes the post-init memory predicate `SramInitialized img m` before `bl main`.
    - `c.Loaded` is preserved across the entire `Reset_Handler` execution by `Armv7em.Loaded.of_frame` because all writes stay inside SRAM while `c` lies in Flash.
 2. **Alternative (bounded-TCB abstraction for `.data`/`.bss`-free or pre-init proofs)**:

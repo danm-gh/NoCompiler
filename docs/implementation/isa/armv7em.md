@@ -38,7 +38,7 @@ It found one disagreement, fixed with regression theorems in
 flags on the processor, and the model (and, copying it, the typed checker's and the
 relational checker's symbolic steps) left them unchanged.
 
-An independent audit of the model ([`docs/audit/thumb2-isa.md`](../audit/thumb2-isa.md),
+An independent audit of the model ([`docs/audit/thumb2-isa.md`](../../audit/thumb2-isa.md),
 with a status table mapping each finding to its fix; the harness stays on the
 `audit/thumb2-isa` branch: a spec review, an exhaustive 16-bit and sampled 32-bit decoder comparison with
 `llvm-objdump`, and 1,041 qemu tests) found the same bug (C1) and four more, fixed with
@@ -146,7 +146,7 @@ It is not enough, and a result from this checker must not be used, when:
 - memory the function touches is device memory, is shared with an interrupt handler or
   another core, or is read by DMA during the call: then the access trace is observable.
 
-Examples on linked Cortex-M4/M7 images: [`docs/specification/equivalence.md`](../specification/equivalence.md)
+Examples on linked Cortex-M4/M7 images: [`docs/specification/equivalence.md`](../../specification/equivalence.md)
 (ARMv7E-M Thumb-2 section).
 
 ## Open follow-ups

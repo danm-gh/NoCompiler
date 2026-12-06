@@ -8,7 +8,7 @@ description: Write, check, and prove NoCompiler Typed Assembly for RV64 and AArc
 NoCompiler checks RV64 and AArch64 machine code with one command, `nocompiler`.
 The commands, flags, annotation grammar and messages are the same for both; the
 target comes from `--target riscv64|aarch64`, the ELF header of `--image`, or the
-file's instructions (AArch64 profile and register names: docs/typed/syntax.md,
+file's instructions (AArch64 profile and register names: docs/reference/syntax.md,
 "Targets"). For AArch64, `nocompiler safe check|prove` are available; `equiv`,
 `verify`, `link`, `--certs` and `--object` are RISC-V only for now.
 
@@ -32,7 +32,7 @@ cargo build --locked --release -p nocompiler-cli   # target/release/nocompiler
 nocompiler safe check examples/typed/sum.s
 ```
 
-Read the [annotation grammar](../../docs/specification/typed-assembly.md) before writing or
+Read the [annotation grammar](../../docs/reference/syntax.md) before writing or
 changing contracts. Describe the function's entry registers, accessible regions
 and permissions, and stack use. Add invariants at loop entries and a decreases
 measure when the proof requires termination. Check call-site obligations

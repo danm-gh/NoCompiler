@@ -1,7 +1,7 @@
 # Whole-program replacement
 
 Design notes, derivations of the discharged hypotheses and the scans are in
-[replacement-notes.md](../rel/replacement-notes.md) (section numbers cited from code comments refer to it).
+[replacement-notes.md](../implementation/replacement-notes.md) (section numbers cited from code comments refer to it).
 
 This page specifies what `nocompiler verify ORIG.elf:FUNC CANDIDATE` proves: a function of a
 linked program is replaced by new code, and the whole program with the replacement refines the
@@ -84,7 +84,7 @@ The RV64 process instance (`Rel/ReplaceMixed`, `Rel/ReplaceMixedDead`):
   candidates), `refineVE` (registers outside `V` may differ while dead, checked by the dead map
   `deadOk`).
 - Several regions of one program: `refineMM` / `prefixMM` (`Rel/ReplaceMixedMulti`,
-  [multi-region.md](../rel/multi-region.md)).
+  [multi-region.md](../implementation/multi-region.md)).
 - `prefix*` variants drop termination: every running prefix of the candidate is matched.
 
 The generated **whole-program theorem** is `L4Gen.<NAME>.Main.l4_contracts`. Both processes start

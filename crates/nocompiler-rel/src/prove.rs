@@ -1,5 +1,5 @@
 //! `nocompiler-rel prove LEFT.s[:fn] RIGHT.s[:fn] [flags]`: prove two RISC-V functions
-//! equivalent in Lean (`nocompiler equiv prove`; docs/typed/relational.md). One line of JSON:
+//! equivalent in Lean (`nocompiler equiv prove`; docs/specification/equivalence.md). One line of JSON:
 //! the verdict, the proof status, and how it was reached.
 //!
 //! * `--bv`: loop-free functions with branches, by symbolic execution and `bv_decide`

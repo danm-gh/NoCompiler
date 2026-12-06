@@ -1,6 +1,6 @@
 //! `nocompiler compile`: C, C++ and Rust source in, type-checked (or proved) RV64 code out.
 //!
-//! The command line is defined here, next to the implementation (docs/typed/frontend.md,
+//! The command line is defined here, next to the implementation (docs/guides/compile.md,
 //! "One command for source code"); `nocompiler compile ARGS` calls `main` with ARGS.
 use crate::{Args, Frontend, Mode, RustArgs, clang::ClangArgs};
 use clap::{CommandFactory, FromArgMatches, parser::ValueSource};

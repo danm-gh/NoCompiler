@@ -1,7 +1,7 @@
 import NoCompiler.Core.Reach
 
 /-
-Functional equivalence over an arbitrary step relation (docs/typed/relational.md, "AArch64"): the
+Functional equivalence over an arbitrary step relation (docs/specification/equivalence.md, "AArch64"): the
 ISA-independent form of NoCompiler/Rel/Spec.lean. A machine gives a state type, a step relation
 and its code region; nothing here mentions registers or instructions.
 

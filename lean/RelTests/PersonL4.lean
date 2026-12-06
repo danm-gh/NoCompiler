@@ -22,7 +22,7 @@ and around the region (`Rel/ReplaceMixedElf`). Composed, checked by the kernel:
   `agm_initial`);
 - both code images are what the ELF maps (`textImage_byte`, L2 of the mixed images).
 
-The statement is conditional (docs/rel/replacement.md §10): H-total, H-cfi, H-entry, H-miss and
+The statement is conditional (docs/implementation/replacement-notes.md §10): H-total, H-cfi, H-entry, H-miss and
 H-sys are hypotheses about the original's run. `elfL` is written from the file's program headers
 (readelf); `RelTests.PersonParsed.elfL_parsed` kernel-checks `elfL.ParsedFor linux4K 243` through
 the header-only parser (#154).
@@ -236,7 +236,7 @@ theorem same_bytes (x : Word) (hx : ¬ Z x) : elfL.byte x = elfR.byte x := by
     the same floating-point registers and system calls answered by a fixed environment `E`: both
     code images are loaded, and every run of the original from its initial state `s0` is matched by
     the candidate's from its own, the results equal but for memory in the 140 replaced bytes.
-    Hypotheses on the original's run from `s0` (input contract, docs/rel/replacement.md §14):
+    Hypotheses on the original's run from `s0` (input contract, docs/implementation/replacement-notes.md §14):
     H-safe, H-term, H-cfi, H-entry, H-miss and H-sys. The process domain is the whole address
     space (`fullDom`: running means not exited, `inP_full`). -/
 theorem person_l4 (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}

@@ -1,4 +1,4 @@
-//! The source frontend of `nocompiler compile` (docs/typed/frontend.md): builds C, C++ or Rust
+//! The source frontend of `nocompiler compile` (docs/guides/compile.md): builds C, C++ or Rust
 //! for RV64, generates the annotations and contracts, and runs the typed checker (and, with
 //! `--prove`, the Lean kernel proof) on the linked code. `compile` is the whole command.
 

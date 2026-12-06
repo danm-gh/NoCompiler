@@ -3,7 +3,7 @@ import NoCompiler.Rel.ReplaceMixedCfi
 
 /-!
 H-cfi's static part for person (candidate B2) **discharged by a scan of the original's image**
-(docs/rel/replacement.md §15). The text segment (0x5974c bytes at file offset 0x7241c, vaddr
+(docs/implementation/replacement-notes.md §15). The text segment (0x5974c bytes at file offset 0x7241c, vaddr
 0x8341c) is walked leaf by leaf through the tree embedding of person-orig.elf (`walkT`,
 `chkLeaf`), in eight chunks: every 2-aligned pc of the text has no static successor (fall-through,
 `jal` or branch target) in requant's region `[0x8dbf4, 0x8dc80)` (`scan_strict`, entry 0). With

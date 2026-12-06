@@ -15,7 +15,7 @@ The type language of typed RISC-V assembly, v0.
 
 This file is syntax and evaluation only; the meaning of a signature is in
 NoCompiler/Typed/Sem.lean. Both are part of what one reads to trust a result
-(docs/isa/trust.md).
+(docs/trust.md).
 -/
 namespace NoCompiler.Typed
 

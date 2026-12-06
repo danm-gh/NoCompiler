@@ -33,7 +33,7 @@ RISC-V, and nothing else:
   same conditions, with their accesses given by `extAccess`: dot product is `pure` (it touches
   no memory; the checker marks the vector register it writes, as for upstream's SIMD).
 
-Part of the trusted base of an AArch64 result (docs/isa/trust.md).
+Part of the trusted base of an AArch64 result (docs/trust.md).
 -/
 namespace NoCompiler.A64
 

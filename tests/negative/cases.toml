@@ -236,7 +236,7 @@ accept_json = { verdict = "accept" }
 [[case]]
 id = "a64-prove-sumalign-typed"
 label = "positive"
-what = "sumalign_l ~ sumalign_r: the odd-pointer exit is infeasible only by the loop-head type (typed cut facts, docs/rel/type-guided.md)"
+what = "sumalign_l ~ sumalign_r: the odd-pointer exit is infeasible only by the loop-head type (typed cut facts, docs/implementation/type-guided.md)"
 cwd = "examples/rel/a64"
 run = ["{bin}/nocompiler-rel", "prove", "sumalign_l.s:sumalign_l", "sumalign_r.s:sumalign_r", "--prove"]
 accept_json = { verdict = "accept", proof = "total-left" }

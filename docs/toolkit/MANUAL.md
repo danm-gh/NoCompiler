@@ -1,7 +1,7 @@
 # nocompiler toolkit manual
 
 Command reference for the binary analysis commands. The verification commands (`safe`, `equiv`,
-`verify`, `compile`) are documented in [docs/typed/](../typed).
+`verify`, `compile`) are documented in [docs/reference/cli.md](../reference/cli.md).
 
 Use `nocompiler analyze` to inspect a binary, recover functions, and read their code.
 `nocompiler analyze --help` lists the commands. Most accept `--json`.

@@ -1,5 +1,5 @@
 # examples/typed/src/hello.c (bcb19fed), compiled by benchmarks/memory-safety/c-toy/build.sh, unchanged;
-# annotations are the '#:' lines (docs/typed/syntax.md).
+# annotations are the '#:' lines (docs/reference/syntax.md).
 #! expect write_all: accept
 #! expect hello: accept
 #: fn write_all [fd, b, n]

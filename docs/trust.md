@@ -6,7 +6,7 @@ An RV64 function guarantee uses `VerifiedImg` (total) or `VerifiedImgP` (partial
 | Source | Trusts |
 | --- | --- |
 | **Checked** by the Rust checker | the checker's implementation and rules, plus any assumed contracts or lemmas |
-| **Proved** with Lean | the trusted base below; inspect the theorem, its hypotheses and its axioms. Relational results may cover only finished runs; native proof paths also trust Lean's compiled evaluation ([cli.md](guides/cli.md)) |
+| **Proved** with Lean | the trusted base below; inspect the theorem, its hypotheses and its axioms. Relational results may cover only finished runs; native proof paths also trust Lean's compiled evaluation ([cli.md](reference/cli.md)) |
 | **Proved by hand** in Lean | the trusted base below |
 | **Assumed** (unsafe contract) | nothing is checked; every caller's guarantee is conditional on it |
 
@@ -37,7 +37,7 @@ An RV64 function guarantee uses `VerifiedImg` (total) or `VerifiedImgP` (partial
 | Shared memory definitions | `lean/isa/shared/NoCompiler/Shared/Mem.lean` (`readLE`, `writeLE`, `Region`, `Perm`, `Dom`; also used by ARMv7E-M) | By reading: little-endian bytes, wrapping at 2^w; regions and permissions byte by byte. |
 | Shared capability meaning | `lean/NoCompiler/Shared/Cap.lean` (`TokDefW`, `CapW.regions/fp/fieldHolds/valid/Separated`, `SigW.pool/readRegions/writeRegions`, and `Typed.Cap.exclusive`, `Borrow.exitCap`, `Sig.entryCaps/exitCaps/fresh`), at `w = 64, k = 8` for RV64/AArch64 (`Typed/Sem`) and `w = 32, k = 4` for ARMv7E-M (`Armv7em/Sem`) | By reading, as part of ⟦σ⟧: the same D1–D5 text as before, with the address width and field word size as parameters. |
 | The machine step `HwStep` | `lean/NoCompiler/Step.lean` | By reading: fetch, decode, execute, or hand `ecall` to the environment. |
-| The environment model | `lean/NoCompiler/Env.lean` | By reading; assumptions in [environment.md](isa/environment.md). |
+| The environment model | `lean/NoCompiler/Env.lean` | By reading; assumptions in [environment.md](specification/environment.md). |
 | Result definitions | `Reach`, `Exec`, `ReachP`, `ExecP`, `Perm`, `Spec`, `Entry`, `VerifiedImg`, `VerifiedImgP`, `Preserved` | By reading [spec.md](specification/memory-safety.md). |
 | The meaning of a signature | `lean/NoCompiler/Typed/Lang.lean`, `Typed/Sem.lean` (`Meets`), `Typed/SemPartial.lean` (`MeetsP`) | By reading against the design note and D1–D5 of the soundness proof. |
 | Token definitions | `TokDef` values of an unsafe module | By reading: each is a claim about what the token's memory holds. |
@@ -57,7 +57,7 @@ signatures.
 | --- | --- | --- |
 | Lean 4 kernel | as above | as above |
 | Decoding and semantics | `lean/isa/aarch64/Arm64/Trusted/ISA/*.lean`: six files of google-deepmind/code-verification, vendored unmodified (`scripts/arm64/check-vendor.sh`) | Upstream's decode/encode proof and differential tests against LLVM, Unicorn and Sail (not re-run here). |
-| The extension layer (dot product) | `lean/isa/aarch64/NoCompiler/A64/Ext/` | By reading against the Arm ARM; tested against QEMU and LLVM ([a64-extensions.md](isa/a64-extensions.md)). |
+| The extension layer (dot product) | `lean/isa/aarch64/NoCompiler/A64/Ext/` | By reading against the Arm ARM; tested against QEMU and LLVM ([a64-extensions.md](implementation/isa/aarch64.md)). |
 | The step relation | `lean/NoCompiler/A64/Machine.lean` (`Step`, `InstrOk`, `access`, `Step.ext`) | By reading: the instruction comes from the image, its accesses lie in the permission, only listed instructions step, a faulting step is not a step. SIMD/FP data processing is `pure` (lemmas `*_mem` in `Sound/SimdStep.lean`). |
 | The machine of the adequacy theorems | `lean/NoCompiler/A64/Adequacy.lean` (`HwStepUp`, `HwStep`, `Code.LoadedA`) | `HwStepUp` is upstream's `Arm64.Step` without hooks; `scripts/arm64/upstream-step/check.sh` proves them equal against a pinned upstream. |
 | Result definitions | `Core/Reach.lean`, `A64/Spec.lean`, `A64/Sem.lean`, `Lib.Ok` | By reading. |
@@ -65,7 +65,7 @@ signatures.
 | The meaning of a signature | `A64/Sem.lean` with `Typed/Lang.lean`, `Typed/Sem.lean` | By reading. |
 | Memory is mapped with the needed permission | `Mapped` | Assumption about the loader and caller. |
 | Nothing writable lies in the code image (W^X) | `Protected` | Assumption about the loader and caller. |
-| The system-call model | `A64/Env.lean`, `Step.svc` | By reading against the Linux AArch64 ABI ([environment.md](isa/environment.md)); the adequacy theorems assume the kernel keeps to it (`HandlerOk`). |
+| The system-call model | `A64/Env.lean`, `Step.svc` | By reading against the Linux AArch64 ABI ([environment.md](specification/environment.md)); the adequacy theorems assume the kernel keeps to it (`HandlerOk`). |
 | The environment | assumed | One thread, no signal handlers, no other writer of held memory, no MMIO. Linux AAPCS64: x16, x17, x18, x30 and the flags are not preserved, so results say nothing about x18 as a platform register. |
 
 The soundness of the AArch64 checker (`A64.Fn.check_sound`) and the adequacy theorems
@@ -106,5 +106,5 @@ behavior and fidelity to physical hardware remain outside the theorem.
 - The RISC-V semantics are tested against Sail, not proved equal to it.
 - RV64 partial proofs are exported for leaf functions. The Lean theorem `Fn.check_soundP` also supports calls when their required `MeetsP` hypotheses hold.
 - AArch64: no exceptions, interrupts or MMIO. The checker does not check natural alignment of
-  `ldr`/`str` (see [environment.md](isa/environment.md)).
+  `ldr`/`str` (see [environment.md](specification/environment.md)).
 - There is no automated axiom audit over every declaration.

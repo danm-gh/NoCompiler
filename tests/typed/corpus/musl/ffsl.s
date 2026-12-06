@@ -1,6 +1,6 @@
 # musl 1.2.5 src/misc/ffsl.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/memory-safety/musl-rv64/build.sh.
 # Instructions as compiled, unchanged (benchmarks/memory-safety/musl-rv64/verify.sh checks the bytes).
-# Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
+# Annotations are the lines that start with hash-colon (docs/reference/syntax.md).
 # Predicted (batch 3, fixed before compiling): accept
 # Expected now (after reading the compiled code): accept, with a twist: musl's a_ctz_64 is a De Bruijn multiply and a lookup in a 64-byte read-only table, not Zbb ctz. The index comes from srli 58, so it is in [0, 64) without a comparison: the note's 'no extra check' case.
 #! expect ffsl: accept

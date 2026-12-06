@@ -16,5 +16,5 @@ negative inputs on the specified Clang/RV64 toolchain.
 
 For RV64 LP64 calls, both arguments arrive sign-extended to XLEN in `a0`
 and `a1`. The result is sign-extended to XLEN in `a0`. The source contract
-and the equivalence checker’s actual assumptions are recorded separately in
-[RESULTS.md](RESULTS.md).
+and the equivalence checker’s actual assumptions are recorded separately (see
+[README.md](README.md)).

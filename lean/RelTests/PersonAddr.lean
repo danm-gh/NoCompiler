@@ -2,7 +2,7 @@ import RelTests.PersonHyps
 import NoCompiler.Rel.ReplaceMixedAddr
 
 /-!
-# The address-taken scan for person (supporting H-call, docs/rel/replacement.md §16)
+# The address-taken scan for person (supporting H-call, docs/implementation/replacement-notes.md §16)
 
 requant's entry `0x8dbf4` is not materialized anywhere in person-orig but at its 18 call sites:
 - `data_free`: no 4-byte little-endian value in the file part of the LOAD segments outside

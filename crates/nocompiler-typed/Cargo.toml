@@ -1,6 +1,6 @@
 [package]
 name = "nocompiler-typed"
-description = "Checker for typed RISC-V assembly (safe/unsafe, docs/typed/): parser, typing rules, a quantifier-free Presburger procedure, ledger."
+description = "Checker for typed RISC-V assembly (safe/unsafe, docs/reference/syntax.md): parser, typing rules, a quantifier-free Presburger procedure, ledger."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,7 +1,7 @@
 import NoCompiler.ISA.AArch64.Rel.VecDefs
 
 /-
-Symbolic execution of the integer AdvSIMD instructions (docs/typed/relational.md, "AArch64",
+Symbolic execution of the integer AdvSIMD instructions (docs/specification/equivalence.md, "AArch64",
 "Vector registers"): lanes as word terms (VecDefs.lean), each instruction's lanes built as
 upstream's evaluator builds them (`Arm64.execInstWithSvc`), the lanes at the instruction's
 arrangement. A register held at another lane size is read through a change of layout: smaller

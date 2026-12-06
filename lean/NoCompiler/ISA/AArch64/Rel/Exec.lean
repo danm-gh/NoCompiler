@@ -451,7 +451,7 @@ operation (`fpK`), and the machine interprets it as upstream's (`fpU`, SoundStep
 in upstream's model, so the result is a function of the operands). The checker knows nothing
 about it but that equal operations of equal operands are equal: a pair that keeps its
 floating-point operations and rewrites the integer code around them is checked bit for bit;
-one that reorders or contracts them is not (docs/typed/relational.md, "Floating point"). -/
+one that reorders or contracts them is not (docs/specification/equivalence.md, "Floating point"). -/
 
 /-- The uninterpreted function of an operation: a tag (`fpU`'s cases), double precision, fields. -/
 def fpK (tag : Nat) (dbl : Bool) (f : Nat) : Nat := tag + 16 * ((if dbl then 1 else 0) + 2 * f)

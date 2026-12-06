@@ -26,7 +26,7 @@ The type checker, not the relational checker, supplies termination and safety. `
 Each generated module ends with `#print axioms`, and the JSON verdict lists them.
 
 How the checker establishes it: [implementation/relational-checker.md](../implementation/relational-checker.md).
-Commands and options: [guides/cli.md](../guides/cli.md#equivalence-equiv-prove-options). Whole-program replacement:
+Commands and options: [guides/cli.md](../reference/cli.md#equivalence-equiv-prove-options). Whole-program replacement:
 [replacement.md](replacement.md).
 
 ## Limits
@@ -136,6 +136,6 @@ producing an unknown word, so `reset`, which builds the global buffer addresses 
 through the shared relational checker (`Armv7em.Rel.check`, `check_sound`), loops included
 (`sum_words` and `fill_words` in `Armv7emEquiv`); `lean/RelTests/Armv7emWrap/` tests the 32-bit
 wraparound. The equivalence is ABI-level function equivalence: APSR (N, Z, C, V, Q) and the
-access trace are not observed ([what is compared](../isa/armv7em.md#what-relational-equivalence-means-abi-level-function-equivalence)).
+access trace are not observed ([what is compared](../implementation/isa/armv7em.md#what-relational-equivalence-means-abi-level-function-equivalence)).
 The back end is experimental (Lean only; no `safe prove`/`safe verify`, Rust checker or FPU):
-see [docs/isa/armv7em.md](../isa/armv7em.md).
+see [docs/implementation/isa/armv7em.md](../implementation/isa/armv7em.md).

@@ -1,7 +1,7 @@
 # musl 1.2.5 src/string/strncmp.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/memory-safety/musl-rv64/build.sh
 # with -mllvm -riscv-disable-using-constant-pool-for-large-ints -mllvm -jump-is-expensive=false
 # (constants inline; && kept as branches). Instructions as compiled, unchanged (verify.sh).
-# Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
+# Annotations are the lines that start with hash-colon (docs/reference/syntax.md).
 # Predicted (fixed before building this variant): accept
 # Expected now (after reading the compiled code): accept: each condition of the loop test is its own branch (0x18 beq r[i]=0, 0x1c beq m=0, 0x24 bne), so the load at 0x28 has m >= 1.
 #! expect strncmp: accept

@@ -2,7 +2,7 @@ import NoCompiler.Replacement.Mixed.Sys
 import NoCompiler.Replacement.Mixed.Miss
 
 /-!
-Generic pieces for generated L4 instances (`nocompiler-rel l4`, docs/rel/replacement.md §17).
+Generic pieces for generated L4 instances (`nocompiler-rel l4`, docs/implementation/replacement-notes.md §17).
 
 `segCovers`: a Bool check that the segment `s` of a segment list is the one `Elf.segmentAt` finds
 for every address of `[lo, hi)`: `s` is in the list, its pages contain the range, and every

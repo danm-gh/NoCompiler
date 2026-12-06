@@ -1,6 +1,6 @@
 # musl 1.2.5 src/misc/a64l.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/memory-safety/musl-a64/build.sh.
 # Instructions as compiled, unchanged (benchmarks/memory-safety/musl-a64/verify.sh checks the bytes).
-# Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
+# Annotations are the lines that start with hash-colon (docs/reference/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): not expressible (strchr has no v0 contract; as on RISC-V)
 # Expected now (after running the checker): reject, as predicted: strchr has no v0 contract ("reads up to its NUL"); the loop is unrolled (at most 6 characters), as on RISC-V.
 #! expect a64l: reject call-sig

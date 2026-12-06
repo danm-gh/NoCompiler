@@ -758,7 +758,7 @@ def structOk : Bool :=
 def check (c : Code) : Bool :=
   f.structOk && f.edge none f.initTy 0 && (List.range f.size).all (f.instr c)
 
-/-- `check` from its parts, each its own (smaller) kernel computation (docs/typed/checkers.md
+/-- `check` from its parts, each its own (smaller) kernel computation (docs/implementation/checker.md
     "Certificates"): the structure and the entry edge, and every point. -/
 theorem check_of_parts {c : Code} (hs : (f.structOk && f.edge none f.initTy 0) = true)
     (hi : (List.range f.size).all (f.instr c) = true) : f.check c = true := by

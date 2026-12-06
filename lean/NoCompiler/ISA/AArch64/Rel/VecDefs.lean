@@ -2,7 +2,7 @@ import NoCompiler.ISA.AArch64.Machine
 import NoCompiler.Rel.Checker.Gen.Check
 
 /-
-The vector registers in the AArch64 symbolic state (docs/typed/relational.md, "AArch64", "Vector
+The vector registers in the AArch64 symbolic state (docs/specification/equivalence.md, "AArch64", "Vector
 registers").
 
 Register `vj` (j < 32) takes 17 slots from 64 on: its layout at `vL j`, then its lanes at

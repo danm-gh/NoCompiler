@@ -66,7 +66,7 @@ pub(crate) mod exit {
                   is equivalence of two functions; `replace prove ORIG.elf:FUNC CANDIDATE` proves \
                   a replacement inside a linked ELF and reports the level reached and the \
                   remaining assumptions; `proof` exports, checks and inspects Lean proofs; \
-                  `typed` ties typed-assembly text to compiled objects (docs/guides/cli.md). \
+                  `typed` ties typed-assembly text to compiled objects (docs/reference/cli.md). \
                   `compile` builds C, C++ or Rust source for RV64 and type-checks it.\n\n\
                   Use `analyze` to load a binary, recover functions, \
                   disassemble, decompile and diff, and report what was found and why. \

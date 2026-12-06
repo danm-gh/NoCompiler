@@ -2,7 +2,7 @@ import RelTests.PersonCfi
 import NoCompiler.Rel.ReplaceMixedMiss
 
 /-!
-person L4 (candidate B2) with the hypotheses discharged so far (docs/rel/replacement.md §14–15):
+person L4 (candidate B2) with the hypotheses discharged so far (docs/implementation/replacement-notes.md §14–15):
 - H-cfi, by the image scan of `RelTests/PersonCfi`; H-dyn remains;
 - H-miss, for `sp`-based loads, by H-sp: the stack stays at least 2048 bytes above requant's code,
   which ends at 0x8dc80. H-miss-rest remains, for loads with another base.

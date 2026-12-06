@@ -1,6 +1,6 @@
 # musl 1.2.5 src/string/swab.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/memory-safety/musl-rv64/build.sh.
 # Instructions as compiled, unchanged (benchmarks/memory-safety/musl-rv64/verify.sh checks the bytes).
-# Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
+# Annotations are the lines that start with hash-colon (docs/reference/syntax.md).
 # Predicted (fixed before compiling): accept
 # Expected now (after reading the compiled code): accept. Signature narrower than C: 0 <= n (C allows n < 0, then nothing is touched; a capability of length max(n,0) is not a v0 index expression).
 #! expect swab: accept

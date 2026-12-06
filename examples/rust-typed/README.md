@@ -56,9 +56,9 @@ frames are handled automatically.
 ## More
 
 - [fixtures/borrowck_uaf](fixtures/borrowck_uaf/README.md): a use after free that rustc accepts ([rust-lang/rust#160525](https://github.com/rust-lang/rust/issues/160525)) and NoCompiler rejects.
-- [docs/typed/frontend.md](../../docs/typed/frontend.md): every flag, the output directory,
+- [docs/guides/compile.md](../../docs/guides/compile.md): every flag, the output directory,
   exit codes.
-- [docs/typed/frontend.md#rust](../../docs/typed/frontend.md#rust): how the build is set up,
+- [docs/guides/compile.md#rust](../../docs/guides/compile.md#rust): how the build is set up,
   where the contracts come from (MIR, LLVM, dataflow), loops, raw pointers, collections and
   allocation, and the regression scripts in `benchmarks/memory-safety/rust-toy/`.
 - [benchmarks/memory-safety/rust-crates/README.md](../../benchmarks/memory-safety/rust-crates/README.md): coverage on 40 functions from 14 open-source crates.

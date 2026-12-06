@@ -1,7 +1,7 @@
 import NoCompiler.Rel.Certificate
 
 /-
-The relational checker over an arbitrary instruction set (docs/typed/relational.md, "AArch64").
+The relational checker over an arbitrary instruction set (docs/specification/equivalence.md, "AArch64").
 
 Rel/Check.lean's checker with the one instruction-set-dependent part, the symbolic execution of
 one instruction, taken as a parameter (`Isa.sym`). Terms, normal forms, the decision of

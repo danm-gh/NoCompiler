@@ -1,6 +1,6 @@
 //! The annotation language (signatures, loop invariants, join annotations, hints): a
 //! lexer and a recursive-descent parser producing a syntax tree whose variables are still
-//! names. The grammar is in docs/typed/syntax.md.
+//! names. The grammar is in docs/reference/syntax.md.
 
 use crate::isa::Reg;
 use std::collections::BTreeMap;

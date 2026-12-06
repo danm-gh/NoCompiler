@@ -5,8 +5,8 @@ implementation pages.
 
 ## Typed RISC-V
 
-- [guides/cli.md](guides/cli.md): the commands; [specification/](specification/): what is proved;
-  [implementation/](implementation/): how the checkers work; [typed/frontend.md](typed/frontend.md): compiling source.
+- [guides/cli.md](reference/cli.md): the commands; [specification/](specification/): what is proved;
+  [implementation/](implementation/): how the checkers work; [typed/frontend.md](guides/compile.md): compiling source.
 - [tests/typed/corpus/](../tests/typed/corpus/README.md): the shared corpus, including musl as
   compiled.
 - [ROADMAP.md](ROADMAP.md): the order of work.
@@ -17,7 +17,7 @@ implementation pages.
   [specification/memory-safety.md](specification/memory-safety.md): `Spec`, `VerifiedImg`, adequacy to the
   hardware step, and ⟦σ⟧ as a `Spec`.
 - [trust.md](trust.md): what a result depends on.
-- [isa/environment.md](isa/environment.md): the Linux syscall model.
+- [isa/environment.md](specification/environment.md): the Linux syscall model.
 
 ## Repository layout
 

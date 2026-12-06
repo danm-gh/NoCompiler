@@ -1,7 +1,7 @@
 import NoCompiler.Core.Equiv
 
 /-!
-One-way behavioural relations between two machines (docs/rel/replacement.md §2), built from the
+One-way behavioural relations between two machines (docs/implementation/replacement-notes.md §2), built from the
 existing `Run`, `Steps` and `Exec`.
 
 * `PartialRefine`: every finished candidate run is matched by a finished original run (∀∃).

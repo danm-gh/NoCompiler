@@ -179,7 +179,7 @@ alignment, register/flag/pc update, faults), not why the checker is right. This 
 * **Intermediate states.** The micro-operations of one instruction run in order on `MState`; the
   states between them are proof artefacts, not machine states: the ISA step is atomic (one
   thread, no interrupts, no other writer — the environment assumptions of
-  [environment.md](environment.md)). Each access is checked in the intermediate state in which
+  [environment.md](../specification/environment.md)). Each access is checked in the intermediate state in which
   the lowered run performs it, which is the state the ISA uses for that access because (1) fixes
   the final state *and* (2) fixes the list of accesses.
 * **Multi-access instructions** (LDM/STM/PUSH/POP, LDP/STP, LDRD/STRD): lowered to one `load` /

@@ -23,8 +23,8 @@ Linux fixtures use static images. `verify --in-place` on supported ELF64
 pairs checks agreement outside the replacement as part of the ELF proof.
 The CLI does not select a whole-program L3 or startup-to-outcome L4 proof.
 
-Implementation references: [ISA layers](layered-soundness.md),
-[Thumb model](armv7em.md), [typed CLI](../guides/cli.md),
+Implementation references: [ISA layers](../implementation/layered-soundness.md),
+[Thumb model](../implementation/isa/armv7em.md), [typed CLI](cli.md),
 [relational CLI and proposers](../specification/equivalence.md),
 [ELF binding](../deployment/elf-image.md),
 [entry models](../deployment/elf-entry.md),

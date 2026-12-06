@@ -11,7 +11,7 @@ pub use nocompiler_proof::axioms::{
 };
 pub use nocompiler_proof::lean_dir::default_lean_dir;
 
-/// The certificate path (docs/typed/checkers.md "Certificates"): the exported module's record and
+/// The certificate path (docs/implementation/checker.md "Certificates"): the exported module's record and
 /// `def code` (cut before its search-mode theorems) go through compiled Lean evaluation.
 /// This records the search's certificates and writes the
 /// program's theorem D with one kernel theorem per point (`prog_meets`, in the root namespace).

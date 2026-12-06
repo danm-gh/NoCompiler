@@ -3,7 +3,7 @@
 The Lean checkers should store one parameterized point type and establish one
 interpretation of it over the ISA lowering view. The relational checker should
 consume the same checked facts through a common interface. See
-[Type-guided relational checking](../rel/type-guided.md) for how those facts
+[Type-guided relational checking](type-guided.md) for how those facts
 enter Gen cuts and assume points.
 
 ## Existing representations

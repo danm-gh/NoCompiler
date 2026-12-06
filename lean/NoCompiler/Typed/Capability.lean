@@ -9,7 +9,7 @@ It speaks of bytes and regions, not of a machine: RV64 (`ISA/RV64/Typed/Sem`) an
 (`ISA/AArch64/Typed/Sem`) read a signature through it. ARMv7E-M uses the same definitions at
 32 bits (`Shared.CapW` at `w = 32`, `k = 4`).
 
-Part of the trusted base (docs/isa/trust.md), with `Typed/Signature` and the per-ISA `Sem`.
+Part of the trusted base (docs/trust.md), with `Typed/Signature` and the per-ISA `Sem`.
 -/
 namespace NoCompiler.Typed
 

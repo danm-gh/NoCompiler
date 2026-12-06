@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Regenerates the clang 15 AArch64 assembly of examples/rel/a64/{fiat,tflm} (the trial of
-# docs/typed/relational.md and tests a64-fiat.sh / a64-tflm.sh):
+# docs/specification/equivalence.md and tests a64-fiat.sh / a64-tflm.sh):
 #
 #   examples/rel/a64/gen.sh FIAT_DIR
 #

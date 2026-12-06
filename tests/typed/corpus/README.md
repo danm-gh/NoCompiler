@@ -2,12 +2,12 @@
 
 Shared by both checkers: the Rust checker (`crates/nocompiler-typed`, test `tests/corpus.rs`)
 runs every `*.s` file here, recursively, and the Lean checker runs the same files through the
-export (`lean/scripts/corpus.py`, docs/typed/checkers.md). Both must agree with the expected
+export (`lean/scripts/corpus.py`, docs/implementation/checker.md). Both must agree with the expected
 verdicts.
 
 ## Format
 
-A corpus file is a typed assembly file (syntax: docs/typed/syntax.md) with one or more
+A corpus file is a typed assembly file (syntax: docs/reference/syntax.md) with one or more
 expectation lines, anywhere in the file:
 
 ```
@@ -81,4 +81,4 @@ Open rejections are listed in docs/ROADMAP.md.
 
 The build scripts pin the musl source (`musl-tree.sha256`) and the compiler flags. Annotated
 sources are `examples/musl/ann/*.ann`, `musl-a64/ann/*.ann` and `examples/typed/ann/*.ann`,
-merged into the compiled skeletons with `nocompiler safe annotate` (docs/typed/cli.md).
+merged into the compiled skeletons with `nocompiler safe annotate` (docs/reference/cli.md).

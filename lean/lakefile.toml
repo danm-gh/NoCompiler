@@ -3,7 +3,7 @@ version = "0.1.0"
 defaultTargets = ["NoCompiler", "NoCompilerCompat", "TypedTests", "RelTests", "GuideExamples"]
 
 # No dependencies on purpose: the trusted base of a nocompiler proof is the Lean
-# kernel plus the definitions docs/isa/trust.md lists.
+# kernel plus the definitions docs/trust.md lists.
 
 # The AArch64 instruction set (syntax, decoder, state, memory, evaluator): six files of
 # google-deepmind/code-verification's arm64-semantics, vendored unmodified (Apache-2.0,
@@ -22,7 +22,7 @@ name = "NoCompiler"
 # never runs it, so the trusted base is unchanged (no native_decide anywhere).
 precompileModules = true
 
-# Layer 1 of docs/isa/layered-soundness.md: definitions and lemmas shared by every ISA
+# Layer 1 of docs/implementation/layered-soundness.md: definitions and lemmas shared by every ISA
 # (memory, permissions, code domains). The ISA models import it, so it is a library of its own.
 [[lean_lib]]
 name = "SharedModel"

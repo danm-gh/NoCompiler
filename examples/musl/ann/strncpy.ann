@@ -1,6 +1,6 @@
 # musl 1.2.5 src/string/strncpy.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/memory-safety/musl-rv64/build.sh.
 # Instructions as compiled, unchanged (benchmarks/memory-safety/musl-rv64/verify.sh checks the bytes).
-# Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
+# Annotations are the lines that start with hash-colon (docs/reference/syntax.md).
 # Predicted (batch 2, fixed before compiling): accept (signature stronger than C)
 # Expected now (after reading the compiled code): accept, if call pairs are typed as calls; uses __stpncpy's signature (which itself is expected to be rejected).
 #! expect strncpy: accept

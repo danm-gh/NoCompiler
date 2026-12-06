@@ -12,7 +12,7 @@ and `nocompiler-rel` binaries take the same arguments as the unified commands.
 | `replace` | `prove`, `export` | a candidate replaces functions of a linked ELF ([replacement](../specification/replacement.md)); `export` writes the generated Lean modules without building them (no theorem) |
 | `typed` | `skeleton`, `annotate`, `verify-text`, `image-proof` | turn a compiled function into checkable typed assembly tied to the object's bytes; `image-proof` exports a linked address range as a Lean module ([details](../implementation/relational-checker.md#linked-code-ranges-typed-image-proof)) |
 | `proof` | `export`, `check`, `inspect` | Lean artifacts: export definitions and open obligations, check a hand proof, show a theorem's statement and axioms |
-| `compile` | | C, C++ or Rust source → checked RV64 code ([frontend](../typed/frontend.md)) |
+| `compile` | | C, C++ or Rust source → checked RV64 code ([frontend](../guides/compile.md)) |
 | `analyze` | `info`, `funcs`, `disasm`, `decompile`, `diff`, … | the binary analysis toolkit; nothing it computes is an input to a proof |
 
 The verbs mean the same thing in every group:
@@ -283,7 +283,7 @@ One command for every ISA: the ISA comes from the ORIG ELF header (RISC-V, AArch
 and the command builds the strongest theorem it can. `CANDIDATE` is typed assembly
 (`CAND.s[:FN]`, RV64: the in-place L4 instance of [replacement.md §6](../specification/replacement.md#6-cli))
 or a linked ELF (the L2 replacement theorem below); several functions give the multi-region
-instance ([multi-region.md](../rel/multi-region.md)), one candidate per function in the same
+instance ([multi-region.md](../implementation/multi-region.md)), one candidate per function in the same
 order. `--region-proof FUNC=Module.theorem` uses a hand-written region equivalence for FUNC in
 place of the checker (one function or several). On AArch64 and Thumb, `--certificate
 MODULE` names a built Lean module with the replacement certificate. The JSON report has

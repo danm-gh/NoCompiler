@@ -1,6 +1,6 @@
 [package]
 name = "nocompiler-rel"
-description = "Equivalence of two RISC-V functions (docs/typed/relational.md): the fast Rust checker, certificate inference, and the driver that proves the equivalence (and memory safety) in Lean 4."
+description = "Equivalence of two RISC-V functions (docs/specification/equivalence.md): the fast Rust checker, certificate inference, and the driver that proves the equivalence (and memory safety) in Lean 4."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

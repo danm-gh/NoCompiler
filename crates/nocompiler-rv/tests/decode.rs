@@ -14,7 +14,7 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-/// What llvm-mc decodes that the profile leaves out (docs/isa/profile.md, section 2).
+/// What llvm-mc decodes that the profile leaves out (the RV64 instruction set, lean/isa/rv64/).
 const EXCLUDED: &[&str] = &[
     "fence",
     "fence.i",
