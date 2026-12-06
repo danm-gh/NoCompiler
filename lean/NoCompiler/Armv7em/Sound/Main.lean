@@ -775,167 +775,16 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
   | addImm | subImm | rsbImm | addReg | subReg | rsbReg
   | cmpImm | cmnImm | cmpReg | cmnReg
   | push | stm
-  | div | str | ldr | ldrLit | strd
+  | div | str | ldr | ldrLit | strd | ldrd
   | umull | smull | umlal | smlal
   | smlaxy | smulxy | smuad | smlad | qaddsub | padd16 =>
     exact linearStep hi hprof hstep
-  | ldrd rt rt2 rn mode =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hbad : rt = Reg4.pc ∨ rt2 = Reg4.pc ∨ rt = rt2
-    · rcases hbad with rfl | rfl | hEq
-      · simp at hstep
-      · simp at hstep
-      · simp [hEq] at hstep
-    have hbad : rt ≠ Reg4.pc ∧ rt2 ≠ Reg4.pc ∧ rt ≠ rt2 :=
-      ⟨(not_or.1 hbad).1, not_or.1 (not_or.1 hbad).2⟩
-    have hbadB : (rt == Reg4.pc || rt2 == Reg4.pc || rt == rt2) = false := by
-      simp [beq_false_of_ne hbad.1, beq_false_of_ne hbad.2.1, beq_false_of_ne hbad.2.2]
-    simp only [hbadB, Bool.false_eq_true, ↓reduceIte] at hstep
-    split at hstep
-    · cases hstep
-    rename_i eaE wbE hmode
-    cases hmemOk : f.memAccessOk S eaE 8 4 false with
-    | false => simp [hmemOk] at hstep
-    | true =>
-      simp only [hmemOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hstep
-      have ⟨hea, hwb⟩ := evalDualMode_sound h hmode
-      have ⟨halign, hcanRd⟩ := memAccessOk_sound sf he hpre h hea (by omega) (by omega) hmemOk
-      have hok : InstrOk prof ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) (.ldrd rt rt2 rn mode) s := by
-        unfold InstrOk; rw [hAccessExec]; exact hcanRd
-      let ea := (evalDualMode s rn mode).1
-      let wb := (evalDualMode s rn mode).2
-      let v1 := read32 s.mem ea
-      let v2 := read32 s.mem (ea + 4#32)
-      let s1 := match (generalizing := false) wb with | some a => if rn == Reg4.pc then s else s.setReg rn a | none => s
-      let S1 := match (generalizing := false) wbE with | some a => if rn == Reg4.pc then S else S.setReg rn a | none => S
-      have hwbMax : ∀ e, wbE = some e → e.maxVar ≤ S.maxVar := by
-        intro e heq
-        cases hsn : S.reg rn with
-        | none => rw [hsn] at hmode; cases hmode
-        | some b =>
-          have hbMax : b.maxVar ≤ S.maxVar := by
-            unfold Ty.maxVar
-            exact Nat.le_trans (foldr_max_ge (fun p : Reg4 × IExpr => p.2.maxVar) S.regs (rn, b) (lookup_mem hsn))
-              (Nat.le_max_left ..)
-          rw [hsn] at hmode
-          cases mode with
-          | off _ => cases hmode; cases heq
-          | pre imm | post imm =>
-            cases hmode; cases heq
-            simp only [IExpr.maxVar, IExpr.add, IExpr.lit, List.append_nil]; exact hbMax
-      have hS1 : Holds f E S1 s1 ι ∧ (∀ p ∈ S1.regs, p.1 ≠ Reg4.pc) ∧ s1.itState = s.itState ∧
-          S1.it = S.it ∧ S1.maxVar ≤ S.maxVar := by
-        rcases hwb with ⟨hwbC, hwbE⟩ | ⟨a, aE, hwbC, hwbE, hwb⟩
-        · dsimp only [S1, s1, wb]; rw [hwbC, hwbE]; exact ⟨h, hnoPc, rfl, rfl, Nat.le_refl _⟩
-        · dsimp only [S1, s1, wb]; rw [hwbC, hwbE]
-          by_cases hrn : rn = Reg4.pc
-          · have hrnT : (rn == Reg4.pc) = true := by simp [hrn]
-            rw [hrnT]; dsimp only
-            exact ⟨h, hnoPc, rfl, rfl, Nat.le_refl _⟩
-          · have hrnB : (rn == Reg4.pc) = false := beq_false_of_ne hrn
-            rw [hrnB]; dsimp only
-            exact ⟨h.setReg_expr hrn hwb, Ty.setReg_noPc hnoPc hrn,
-              by simp [State.setReg, hrn], rfl,
-              Nat.le_trans Ty.setReg_maxVar (Nat.max_le.2 ⟨Nat.le_refl _, hwbMax aE hwbE⟩)⟩
-      have hex' : exec prof (.ldrd rt rt2 rn mode) s =
-          some ((((s1.setReg rt v1).setReg rt2 v2).setPc
-            (s.pc + BitVec.ofNat 32 (Instr.ldrd rt rt2 rn mode).width)).advanceIT) := by
-        rw [hExec] <;> simp [ea, wb, v1, v2, s1, halign, beq_false_of_ne hbad.1,
-          beq_false_of_ne hbad.2.1, beq_false_of_ne hbad.2.2]
-      let x0 := max f.fresh (S.maxVar + 1)
-      have hx0S1 : max f.fresh (S1.maxVar + 1) ≤ x0 :=
-        Nat.max_le.2 ⟨Nat.le_max_left .., Nat.le_trans (Nat.succ_le_succ hS1.2.2.2.2) (Nat.le_max_right ..)⟩
-      have hitM2 : ((s1.setReg rt v1).setReg rt2 v2).itState = s.itState := by
-        simp [State.setReg, hbad.1, hbad.2.1, hS1.2.2.1]
-      cases hstOff : f.stackOffset? S eaE 8 4 with
-      | none =>
-        rw [hstOff] at hstep
-        obtain ⟨hA, hlowA⟩ := hS1.1.writeFresh_sound sf hbad.1 hx0S1 v1.isLt
-        have hx1 : max f.fresh ((Fn.writeFresh S1 rt x0 (2 ^ 32)).maxVar + 1) ≤ x0 + 1 := by
-          have hmv := Ty.writeFresh_maxVar (S := S1) (rd := rt) (x := x0) (b := 2 ^ 32)
-          have hxf : f.fresh ≤ x0 := Nat.le_max_left ..
-          have hxs : S1.maxVar + 1 ≤ x0 := (Nat.max_le.1 hx0S1).2
-          exact Nat.max_le.2 ⟨by omega, by omega⟩
-        obtain ⟨hB, hlowB⟩ := hA.writeFresh_sound sf hbad.2.1 hx1 v2.isLt
-        exact finish_step_reach sf he hpre hk hd hi hok hpc hw hex'
-          (Ty.writeFresh_noPc (Ty.writeFresh_noPc hS1.2.1 hbad.1) hbad.2.1)
-          (by unfold State.inITBlock; rw [hitM2]; exact hitWf) hB
-          (by unfold State.inITBlock; rw [hitM2]; simp only [Fn.writeFresh, Ty.addFacts, Ty.setReg, hS1.2.2.2.1]; simpa [State.inITBlock] using hitEq)
-          (fun x hx => (hlowB x (Nat.lt_of_lt_of_le hx (Nat.le_trans (Nat.le_max_left ..) (Nat.le_succ _)))).trans
-            (hlowA x (Nat.lt_of_lt_of_le hx (Nat.le_max_left ..))))
-          (by simp only [Fn.writeFresh, Ty.addFacts, Ty.setReg, hS1.2.2.2.1] at hstep ⊢; exact hstep)
-      | some c =>
-        rw [hstOff] at hstep; dsimp only at hstep
-        obtain ⟨heaEq, _, _, _⟩ := stackOffset_sound sf h hea hstOff
-        have heaEq' : ea = E.s0.reg Reg4.sp + BitVec.ofInt 32 c := heaEq
-        have hea4 : ea + 4#32 = E.s0.reg Reg4.sp + BitVec.ofInt 32 (c + 4) := by
-          rw [heaEq']; exact bv_add_ofInt_ofNat (E.s0.reg Reg4.sp) c 4
-        -- Step 1: rt (either from slot c or fresh x0)
-        have hStep1 : ∃ ιA,
-            Holds f E (match S.getSlot4 c with | some e1 => S1.setReg rt e1 | none => Fn.writeFresh S1 rt x0 (2 ^ 32))
-              (s1.setReg rt v1) ιA ∧
-            (∀ y < x0, ιA y = ι y) ∧
-            (∀ p ∈ (match S.getSlot4 c with | some e1 => S1.setReg rt e1 | none => Fn.writeFresh S1 rt x0 (2 ^ 32)).regs, p.1 ≠ Reg4.pc) ∧
-            (match S.getSlot4 c with | some e1 => S1.setReg rt e1 | none => Fn.writeFresh S1 rt x0 (2 ^ 32)).maxVar ≤ x0 := by
-          cases hsl1 : S.getSlot4 c with
-          | some e1 =>
-            have hv1 : HasInt32 ι v1 e1 := by
-              have hsl := h.slots4 (c, e1) (lookup_mem hsl1)
-              simpa [v1, heaEq'] using hsl.2.2.2
-            have he1M : e1.maxVar ≤ S.maxVar := by
-              unfold Ty.maxVar
-              exact Nat.le_trans (foldr_max_ge (fun p : Int × IExpr => p.2.maxVar) S.slots4 (c, e1) (lookup_mem hsl1))
-                (Nat.le_trans (Nat.le_max_right ..) (Nat.le_trans (Nat.le_max_right ..) (Nat.le_max_right ..)))
-            have hmv : (S1.setReg rt e1).maxVar ≤ x0 := by
-              have := Ty.setReg_maxVar (S := S1) (rd := rt) (e := e1)
-              have hxs : S.maxVar + 1 ≤ x0 := Nat.le_max_right ..
-              have hs1 : S1.maxVar ≤ S.maxVar := hS1.2.2.2.2
-              omega
-            exact ⟨ι, hS1.1.setReg_expr hbad.1 hv1, fun _ _ => rfl, Ty.setReg_noPc hS1.2.1 hbad.1, hmv⟩
-          | none =>
-            obtain ⟨hA, hlowA⟩ := hS1.1.writeFresh_sound sf hbad.1 hx0S1 v1.isLt
-            have hmv : (Fn.writeFresh S1 rt x0 (2 ^ 32)).maxVar ≤ x0 := by
-              have := Ty.writeFresh_maxVar (S := S1) (rd := rt) (x := x0) (b := 2 ^ 32)
-              have hxs : S1.maxVar + 1 ≤ x0 := (Nat.max_le.1 hx0S1).2
-              omega
-            exact ⟨_, hA, hlowA, Ty.writeFresh_noPc hS1.2.1 hbad.1, hmv⟩
-        obtain ⟨ιA, hA, hlowA, hnoPcA, hmaxA⟩ := hStep1
-        let sA := match S.getSlot4 c with | some e1 => S1.setReg rt e1 | none => Fn.writeFresh S1 rt x0 (2 ^ 32)
-        have hsetIt : ∀ (T : Ty) r e, (T.setReg r e).it = T.it := fun _ _ _ => rfl
-        have hwfIt : ∀ (T : Ty) r x b, (Fn.writeFresh T r x b).it = T.it := fun _ _ _ _ => rfl
-        have hsAit : (match S.getSlot4 c with | some e1 => S1.setReg rt e1 | none => Fn.writeFresh S1 rt x0 (2 ^ 32)).it = S.it := by
-          cases S.getSlot4 c <;> exact hS1.2.2.2.1
-        cases hsl2 : S.getSlot4 (c + 4) with
-        | some e2 =>
-          rw [hsl2] at hstep; dsimp only at hstep
-          have hv2 : HasInt32 ιA v2 e2 := by
-            have hsl := h.slots4 (c + 4, e2) (lookup_mem hsl2)
-            have h0 : HasInt32 ι v2 e2 := by simpa [v2, hea4] using hsl.2.2.2
-            have heq := IExpr.eval_congr_vars e2 (fun v hv =>
-              hlowA v (Nat.lt_of_lt_of_le (Nat.lt_succ_of_le (S.maxVar_bound.2.2.2 _ (lookup_mem hsl2) v hv))
-                (Nat.le_max_right ..)))
-            unfold HasInt32 at h0 ⊢; rwa [heq]
-          have hB := hA.setReg_expr hbad.2.1 hv2
-          exact finish_step_reach sf he hpre hk hd hi hok hpc hw hex'
-            (Ty.setReg_noPc hnoPcA hbad.2.1)
-            (by unfold State.inITBlock; rw [hitM2]; exact hitWf) hB
-            (by unfold State.inITBlock; rw [hitM2, hsetIt, hsAit]; simpa [State.inITBlock] using hitEq)
-            (fun x hx => hlowA x (Nat.lt_of_lt_of_le hx (Nat.le_max_left ..)))
-            (by rw [hsetIt, hsAit]; exact hstep)
-        | none =>
-          rw [hsl2] at hstep; dsimp only at hstep
-          have hx1 : max f.fresh (sA.maxVar + 1) ≤ x0 + 1 :=
-            Nat.max_le.2 ⟨Nat.le_trans (Nat.le_max_left ..) (Nat.le_succ _), Nat.succ_le_succ hmaxA⟩
-          obtain ⟨hB, hlowB⟩ := hA.writeFresh_sound sf hbad.2.1 hx1 v2.isLt
-          exact finish_step_reach sf he hpre hk hd hi hok hpc hw hex'
-            (Ty.writeFresh_noPc hnoPcA hbad.2.1)
-            (by unfold State.inITBlock; rw [hitM2]; exact hitWf) hB
-            (by unfold State.inITBlock; rw [hitM2, hwfIt, hsAit]; simpa [State.inITBlock] using hitEq)
-            (fun x hx => (hlowB x (Nat.lt_of_lt_of_le hx (Nat.le_trans (Nat.le_max_left ..) (Nat.le_succ _)))).trans
-              (hlowA x (Nat.lt_of_lt_of_le hx (Nat.le_max_left ..))))
-            (by rw [hwfIt, hsAit]; exact hstep)
   | pop rl wd =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
+    by_cases hpcBit : rl.getLsbD 15 = true
+    case neg => exact linearStep hi hprof (by
+      simpa only [Fn.stepBody, hpcBit, Bool.not_eq_true', if_pos] using hstep)
+    unfold Fn.stepBody at hstep
+    simp only [hpcBit, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hstep
     by_cases h13 : rl.getLsbD 13 = true
     · simp [h13] at hstep
     have h13F : rl.getLsbD 13 = false := Bool.eq_false_iff.2 h13
@@ -1024,7 +873,6 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
               rw [h15] at this; cases this
         by_cases h15 : rl.getLsbD 15 = true
         · -- Interworking return via `pop {..., pc}`!
-          simp only [h15, ↓reduceIte] at hstep
           have hpcvSome : ∃ pcv, pcv? = some pcv := by
             rw [hcont15, h15] at hisSome
             cases hp : pcv? with
@@ -1085,155 +933,12 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
             simp [hne] at hstep
             obtain ⟨hc, -⟩ := hstep
             exact (hnextIt (by rcases hc with hc | hc <;> simp [hc])).elim
-        · have h15F : rl.getLsbD 15 = false := Bool.eq_false_iff.2 h15
-          simp only [h15F, Bool.false_eq_true, ↓reduceIte] at hstep
-          have hpcvNone : pcv? = none := by
-            rw [hcont15, h15F] at hisSome
-            cases hp : pcv? with
-            | none => rfl
-            | some _ => rw [hp] at hisSome; cases hisSome
-          have hex' : exec prof (.pop rl wd) s =
-              some ((((s1.setReg Reg4.sp newSp).setPc (s.pc + BitVec.ofNat 32 (Instr.pop rl wd).width)).advanceIT)) := by
-            have h13' : rl[13] = false := by simpa using h13F
-            rw [hExec] <;> simp [h13', halign, hpop, regs, n, newSp, s1, pcv?, hpcvNone]
-          exact finish_step_reach sf he hpre hk hd hi hok hpc hw hex'
-            (Ty.setReg_noPc hnoPc1 (by decide))
-            (by unfold State.inITBlock; simp [State.setReg, hit1]; simpa [State.inITBlock] using hitWf) h2
-            (by unfold State.inITBlock; simp [State.setReg, Ty.setReg, hit1, hS1it]; simpa [State.inITBlock] using hitEq)
-            (fun x hx => hlow1 x (Nat.lt_of_lt_of_le hx (Nat.le_max_left ..)))
-            (by rw [show (S1.setReg Reg4.sp newSpE).it = S.it from hS1it]; exact hstep)
+        · exact (h15 hpcBit).elim
   | ldm rn rl wb wd =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    by_cases hbad : rn = Reg4.pc ∨ rl.getLsbD 15 = true
-    · rcases hbad with rfl | h15
-      · simp at hstep
-      · simp [h15] at hstep
-    have hbad := not_or.1 hbad
-    have h15F : rl.getLsbD 15 = false := Bool.eq_false_iff.2 hbad.2
-    have hbadB : (rn == Reg4.pc || rl.getLsbD 15) = false := by
-      rw [beq_false_of_ne hbad.1, h15F]; rfl
-    simp only [hbadB, Bool.false_eq_true, ↓reduceIte] at hstep
-    cases hsn : S.reg rn with
-    | none => rw [hsn] at hstep; cases hstep
-    | some baseE =>
-      rw [hsn] at hstep
-      let regs := regListIndices rl
-      let n := 4 * regs.length
-      cases hmemOk : f.memAccessOk S baseE n 4 false with
-      | false => simp [regs, n, hmemOk] at hstep
-      | true =>
-        simp only [regs, n, hmemOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hstep
-        have hpop : popcount16 rl = regs.length := popcount16_eq_length rl
-        have hbaseHas : HasInt32 ι (s.reg rn) baseE := h.regs (rn, baseE) (lookup_mem hsn)
-        -- Note: if n = 0, aligned32 is still checked by memAccessOk via align = 4 ≥ 1!
-        -- Wait: memAccessOk_sound takes `hwidth : 1 ≤ width`; what if `rl = 0` (`n = 0`)?
-        -- For `n = 0`, `canRead a 0` is vacuously true and `stackCovers`/`capCovers` still checks `ent H (.dvd 4 baseE)`!
-        have ⟨halign, hcanRd⟩ : aligned32 (s.reg rn) 4 ∧ ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canRead (s.reg rn) n := by
-          by_cases hn0 : n = 0
-          · rw [hn0] at hmemOk ⊢
-            refine ⟨?_, fun j hj => nomatch hj⟩
-            -- Both stackCovers and capCovers check `ent H (.dvd 4 baseE)`!
-            unfold Fn.memAccessOk at hmemOk
-            rw [Bool.or_eq_true] at hmemOk
-            rcases hmemOk with hst | hcap
-            · unfold Fn.stackCovers at hst
-              cases hsp0 : f.spExpr with
-              | none => rw [hsp0] at hst; cases hst
-              | some sp0 =>
-                rw [hsp0] at hst; simp only [Bool.and_eq_true] at hst
-                have hdvd := ent_sound (show ent (f.hypsOf S) (.dvd 4 baseE) = true by simpa using hst.1.1) ι hH
-                have hlo := ent_sound hst.1.2 ι hH
-                have hhi := ent_sound hst.2 ι hH
-                simp only [Constr.holds, Constr.eval, IExpr.eval_sub, IExpr.eval_add, IExpr.eval_lit,
-                  decide_eq_true_eq] at hdvd hlo hhi
-                obtain ⟨vsp, hvsp, rfl⟩ : ∃ vsp, f.spVar = some vsp ∧ sp0 = .var vsp := by
-                  unfold Fn.spExpr at hsp0
-                  cases hv : f.spVar with | none => rw [hv] at hsp0; cases hsp0 | some v => rw [hv] at hsp0; cases hsp0; exact ⟨v, rfl, rfl⟩
-                have hvspVal : ι vsp = Int.ofNat (E.s0.reg Reg4.sp).toNat := by
-                  rw [h.prot vsp (List.mem_append_right _ (List.mem_map.2 ⟨_, lookup_mem hvsp, rfl⟩))]
-                  exact entryVal_reg sf.regVarNodup E.ιp E.s0 (lookup_mem hvsp)
-                simp only [IExpr.eval_var, hvspVal, Int.ofNat_eq_natCast] at hlo hhi
-                have hspB := hpre.2.2.2.2.2; have hspL := (E.s0.reg Reg4.sp).isLt
-                have heq := hasInt32_toNat_eq hbaseHas (by omega) (by omega)
-                unfold aligned32; omega
-            · unfold Fn.capCovers at hcap
-              dsimp only at hcap
-              have hal : ent (f.hypsOf S) (.dvd 4 baseE) = true := by
-                revert hcap; cases ent (f.hypsOf S) (.dvd 4 baseE) <;> simp
-              have hdvd := ent_sound hal ι hH
-              simp only [Constr.holds, Constr.eval, decide_eq_true_eq] at hdvd
-              simp only [hal, Bool.or_true, Bool.not_true, Bool.false_eq_true, ↓reduceIte, List.any_eq_true] at hcap
-              obtain ⟨b, hbm, hbok⟩ := hcap
-              obtain ⟨_, bc, hkind, _, _, hgrd⟩ := sf.sigF.borrowOk b hbm
-              rw [hkind] at hbok; simp only [Bool.and_eq_true] at hbok
-              have h1 := ent_sound hbok.1.2 ι hH; have h2 := ent_sound hbok.2 ι hH
-              simp only [Constr.holds, Constr.eval, IExpr.eval_add, IExpr.eval_lit, decide_eq_true_eq] at h1 h2
-              have hbv := hpre.2.2.1 b.cap (List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩))
-              unfold capValid32 at hbv; rw [hkind] at hbv
-              obtain ⟨hb0, hl0, hsum, _⟩ := hbv (by simp [hgrd, Constr.holds, Constr.eval])
-              have hιpB : bc.base.eval ι = bc.base.eval E.ιp := IExpr.eval_congr_vars bc.base (fun v hv => by
-                have hvm := sf.sigF.borrowVars b hbm v (by unfold capVars; rw [hkind]; simp [hv])
-                rw [h.prot v (List.mem_append_left _ hvm)]; exact entryVal_param (fun u hu => (sf.regVarDisj u hu).1) E.ιp E.s0 hvm)
-              have hιpL : bc.len.eval ι = bc.len.eval E.ιp := IExpr.eval_congr_vars bc.len (fun v hv => by
-                have hvm := sf.sigF.borrowVars b hbm v (by unfold capVars; rw [hkind]; simp [hv])
-                rw [h.prot v (List.mem_append_left _ hvm)]; exact entryVal_param (fun u hu => (sf.regVarDisj u hu).1) E.ιp E.s0 hvm)
-              rw [hιpB] at h1 h2; rw [hιpL] at h2
-              simp only [Int.ofNat_eq_natCast] at h1 h2
-              by_cases htop : baseE.eval ι = 2 ^ 32
-              · have := hasInt32_iff.1 hbaseHas
-                unfold aligned32; omega
-              · have heq := hasInt32_toNat_eq hbaseHas (by omega) (by omega)
-                unfold aligned32; omega
-          · exact memAccessOk_sound sf he hpre h hbaseHas (by omega) (by omega) hmemOk
-        have hok : InstrOk prof ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) (.ldm rn rl wb wd) s := by
-          unfold InstrOk; rw [hAccessExec]; simp only [hpop]; exact hcanRd
-        have hnoPcList : ∀ r ∈ regs, r ≠ Reg4.pc := fun r hr heq => by
-          subst heq
-          have := regListIndices_mem_getLsbD.1 hr
-          exact hbad.2 this
-        let x0 := max f.fresh (S.maxVar + 1)
-        obtain ⟨hpcvNone, hmem1, hpc1, hit1, hnoPc1, ι1, h1, hlow1⟩ :=
-          loadRegs_fresh_sound sf s.mem regs hnoPcList (s.reg rn) x0 0 S s ι h hnoPc (Nat.le_refl _)
-        let s1 := (loadRegs s s.mem (s.reg rn) regs).1
-        let S1 := (regs.zipIdx 0).foldl (fun st (r, j) => Fn.writeFresh st r (x0 + j) (2 ^ 32)) S
-        replace hit1 : s1.itState = s.itState := hit1
-        replace hmem1 : s1.mem = s.mem := hmem1
-        replace hnoPc1 : ∀ p ∈ S1.regs, p.1 ≠ Reg4.pc := hnoPc1
-        replace h1 : Holds f E S1 s1 ι1 := h1
-        have hS1it : S1.it = S.it := by
-          have go : ∀ (l : List (Reg4 × Nat)) (st : Ty),
-              (l.foldl (fun st (r, j) => Fn.writeFresh st r (x0 + j) (2 ^ 32)) st).it = st.it := by
-            intro l; induction l with | nil => intro _; rfl | cons p ps ih => intro st; rw [List.foldl_cons, ih]; simp [Fn.writeFresh, Ty.addFacts, Ty.setReg]
-          exact go (regs.zipIdx 0) S
-        have hnLt : n < 2 ^ 32 := by
-          have : regs.length ≤ 16 := Nat.le_trans (List.length_filterMap_le _ _) (by simp)
-          omega
-        let s2 := if wb && !rl.getLsbD rn.val then s1.setReg rn (s.reg rn + BitVec.ofNat 32 n) else s1
-        let S2 := if wb && !rl.getLsbD rn.val then S1.setReg rn (baseE.add (.lit (Int.ofNat n))) else S1
-        have hex' : exec prof (.ldm rn rl wb wd) s =
-            some ((s2.setPc (s.pc + BitVec.ofNat 32 (Instr.ldm rn rl wb wd).width)).advanceIT) := by
-          rw [hExec] <;> simp [beq_false_of_ne hbad.1, halign, hpop, regs, n, s1, s2, hpcvNone]
-        have h2 : Holds f E S2 s2 ι1 ∧ (∀ p ∈ S2.regs, p.1 ≠ Reg4.pc) ∧ s2.itState = s.itState ∧ S2.it = S.it := by
-          by_cases hwb : (wb && !rl.getLsbD rn.val) = true
-          · simp only [S2, s2, hwb, ↓reduceIte]
-            have hnewBase : HasInt32 ι1 (s.reg rn + BitVec.ofNat 32 n) (baseE.add (.lit (Int.ofNat n))) := by
-              have hbase1 : HasInt32 ι1 (s.reg rn) baseE := by
-                have heq := IExpr.eval_congr_vars baseE (fun v hv =>
-                  hlow1 v (Nat.lt_of_lt_of_le (Nat.lt_succ_of_le (S.maxVar_bound.1 (rn, baseE) (lookup_mem hsn) v hv))
-                    (Nat.le_max_right ..)))
-                unfold HasInt32 at hbaseHas ⊢; rwa [heq]
-              have hlit : HasInt32 ι1 (BitVec.ofNat 32 n) (.lit (Int.ofNat n)) := by
-                unfold HasInt32; simp [IExpr.eval_lit, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hnLt]
-              exact hasInt32_add hbase1 hlit
-            exact ⟨h1.setReg_expr hbad.1 hnewBase, Ty.setReg_noPc hnoPc1 hbad.1,
-              by simp [State.setReg, hbad.1, hit1], hS1it⟩
-          · simp only [S2, s2, hwb, Bool.false_eq_true, ↓reduceIte]
-            exact ⟨h1, hnoPc1, hit1, hS1it⟩
-        exact finish_step_reach sf he hpre hk hd hi hok hpc hw hex' h2.2.1
-          (by unfold State.inITBlock; rw [h2.2.2.1]; exact hitWf) h2.1
-          (by unfold State.inITBlock; rw [h2.2.2.1, h2.2.2.2]; simpa [State.inITBlock] using hitEq)
-          (fun x hx => hlow1 x (Nat.lt_of_lt_of_le hx (Nat.le_max_left ..)))
-          (by rw [h2.2.2.2]; exact hstep)
+    by_cases hpcBit : rl.getLsbD 15 = true
+    · simp only [Fn.stepBody, hpcBit, Bool.not_true, Bool.or_true, Bool.false_eq_true, ↓reduceIte] at hstep
+    · exact linearStep hi hprof (by
+        simpa only [Fn.stepBody, hpcBit, Bool.not_eq_true', if_pos] using hstep)
   | b imm wd =>
     unfold Fn.stepBody at hstep; dsimp only at hstep
     obtain ⟨q, hok, hex, hedge⟩ :=
