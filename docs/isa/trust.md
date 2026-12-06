@@ -10,6 +10,23 @@ An RV64 function guarantee uses `VerifiedImg` (total) or `VerifiedImgP` (partial
 | **Proved by hand** in Lean | the trusted base below |
 | **Assumed** (unsafe contract) | nothing is checked; every caller's guarantee is conditional on it |
 
+## What a safety result claims
+
+"Memory safety" is three separate claims. A result states which it gives; none of them alone is
+"the program is safe on the processor".
+
+- **Permission safety.** Every load, store and system-call buffer of every reached step lies in
+  the permission of the signature's meaning ⟦σ⟧ (`Step c P`; for the machine, the second half of
+  `Exec.hw_safe`). Memory the function may not write is unchanged (`VerifiedImg.frame`).
+- **Fault freedom.** While inside the function, every reached state has a successor: no misaligned
+  access, undecodable word, unaligned jump or unmodelled system call (`Reach`/`Exec` never get
+  stuck; the first half of `Exec.hw_safe`). Partial results (`VerifiedImgP`, `MeetsFP`) give it
+  for every finite prefix; total results (`VerifiedImg`, `Meets`) add termination.
+- **Hardware-model adequacy.** Both claims are theorems about the Lean machine model (`HwStep`
+  on RV64, `HwStepUp` on AArch64, `Armv7em.Step` on Thumb-2). That the model matches the
+  processor is tested (QEMU, Sail, LLVM, upstream differential tests), not proved. Loading the
+  image (`Code.Loaded`) and W^X (`Protected`) are hypotheses.
+
 ## Trusted (RISC-V)
 
 | What | Where | How it is checked |
