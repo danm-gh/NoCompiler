@@ -8,6 +8,15 @@ import NoCompiler.A64.Sound.Sel
 namespace NoCompiler.A64
 open NoCompiler.Typed Arm64
 
+private theorem flow_lands {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State}
+    {ι : Val} {k j : Nat} {i : Arm64.Instr} (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)
+    (hc : Lower.checkFlow i (f.pcOf k) (f.pcOf j) = true) :
+    InstrOk P i s ∧ (exec i s).status = .Running ∧ Lands f E (exec i s) ι [(j, S)] := by
+  have hcheck : Lower.checkFlow i s.pc (f.pcOf j) = true := hpc ▸ hc
+  obtain ⟨hok, he⟩ := Lower.checkFlow_sound h.run P hcheck
+  rw [he]
+  exact ⟨hok, h.run, _, List.mem_singleton_self _, rfl, ι, h.setPC _, fun _ _ => rfl⟩
+
 theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {i : Arm64.Instr}
     {outs : List (Nat × Ty)} (hs : f.succs k S i = some outs) :
@@ -103,7 +112,8 @@ theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
     · exact bCond_sound C h hpc hfl hj hp
   · rename_i off
     obtain ⟨j, hj, rfl⟩ := Option.map_eq_some_iff.1 hs
-    exact b_sound h hpc hj
+    apply flow_lands (i := .b off) (j := j) h hpc
+    rw [Lower.checkFlow_b, (target_sound hj).1, beq_self_eq_true]
   · exact ldrSuccs_sound C h hpc hs
   · cases hs
     exact ccmp_sound h hpc (.inl ⟨_, _, _, _, _, _, rfl⟩)
@@ -155,7 +165,8 @@ theorem succs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
           subst this
           simp only [isNop, ↓reduceIte, Option.some.injEq] at hs
           subst hs
-          exact nop_sound h hpc
+          apply flow_lands (i := .nop) (j := k + 1) h hpc
+          rw [Lower.checkFlow_nop, pcOf_succ, beq_self_eq_true]
         simp only [hn, Bool.false_eq_true, ↓reduceIte] at hs
         cases hd : dpDest i <;> rw [hd] at hs
         · cases hs

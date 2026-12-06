@@ -96,7 +96,9 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
     | none => rw [hx] at hi0; cases hi0
     | some e =>
     rw [hx] at hi0
-    simp only [Fn.extRule, List.all_eq_true] at hi0
+    unfold Fn.extRule at hi0
+    have hi0 := (Bool.and_eq_true_iff.mp hi0).2
+    simp only [List.all_eq_true] at hi0
     have hx' : extAt c s.pc = some e := by rw [hpc]; exact hx
     obtain ⟨p, hp, hpc', h'⟩ := ext_sound h hpc e
     have hrun' : (Ext.exec e s).status = .Running := (Ext.exec_fields e s).2.2.2.2.1.trans h.run
@@ -145,6 +147,7 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
           obtain ⟨K, hK, hh, hin, h0, hlt⟩ := hback hnp k rfl hle
           exact ⟨K, hK, hh, hin, by rw [← hm K hK]; exact h0, by rw [← hm K hK]; exact hlt⟩
     unfold Fn.ruleAt at hi0
+    have hi0 := (Bool.and_eq_true_iff.mp hi0).2
     split at hi0
     · -- the return
       have hr := ret_sound hst he hpre h hi0
@@ -260,7 +263,9 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
     | none => rw [hx] at hi0; cases hi0
     | some e =>
     rw [hx] at hi0
-    simp only [Fn.extRule, List.all_eq_true] at hi0
+    unfold Fn.extRule at hi0
+    have hi0 := (Bool.and_eq_true_iff.mp hi0).2
+    simp only [List.all_eq_true] at hi0
     have hx' : extAt c s.pc = some e := by rw [hpc]; exact hx
     obtain ⟨p, hp, hpc', h'⟩ := ext_sound h hpc e
     have hrun' : (Ext.exec e s).status = .Running := (Ext.exec_fields e s).2.2.2.2.1.trans h.run
@@ -296,6 +301,7 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
         obtain ⟨hk', h'', -, -⟩ := edgeOk_sound hs hE h' hok'
         exact Core.ReachP.of_done (.inr ⟨(p.1, IExpr.upd ι' θ), ⟨hk', hpc', S'', hS'', h''⟩⟩)
     unfold Fn.ruleAt at hi0
+    have hi0 := (Bool.and_eq_true_iff.mp hi0).2
     split at hi0
     · -- the return
       have hr := ret_sound hst he hpre h hi0

@@ -1,4 +1,6 @@
 import NoCompiler.A64.Sem
+import NoCompiler.A64.Lower.Flow
+import NoCompiler.A64.Lower.Extension
 import NoCompiler.Typed.Check
 
 /-
@@ -1356,8 +1358,17 @@ def svcOk (K : SysContract) (k : Nat) (S : Ty) : Bool :=
           | _, _ => false)
 
 
+/-- Check the concrete PC transition for the initial control-transfer profile. -/
+def controlOk (k : Nat) : Arm64.Instr → Bool
+  | .nop => Lower.checkFlow .nop (f.pcOf k) (f.pcOf (k + 1))
+  | .b off =>
+    (f.callees.lookup (f.pcOf k + off)).isSome ||
+      (f.target k off).any (fun j => Lower.checkFlow (.b off) (f.pcOf k) (f.pcOf j))
+  | _ => true
+
 /-- Check instruction `k`, decoded as `i`, at a point of type `S`. -/
 def ruleAt (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
+  (Lower.isaAll.checkTransfer (.inl i) (fun _ => true) && f.controlOk k i) &&
   match i with
   | .ret (.gpr 30) => f.retOk S
   | .bl off => f.callOk k S off
@@ -1374,6 +1385,7 @@ def extSuccs (k : Nat) (S : Ty) : Ext.Instr → List (Nat × Ty)
 
 /-- Check an extension instruction at point `k`. -/
 def extRule (k : Nat) (S : Ty) (e : Ext.Instr) : Bool :=
+  Lower.isaAll.checkTransfer (.inr e) (fun _ => true) &&
   (Fn.extSuccs k S e).all fun (k', S') => f.edge (some k) S' k'
 
 /-- Check instruction `k` of the image: upstream's decoding, else the extension layer's. -/
