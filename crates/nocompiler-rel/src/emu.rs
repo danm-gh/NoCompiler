@@ -73,6 +73,8 @@ pub struct Code {
     pub words: Vec<u32>,
     pub lo: u64,
     pub hi: u64,
+    /// The functions it calls (`[addr, addr + size)`), run as part of it.
+    pub extra: Vec<(u64, u64)>,
 }
 
 impl Code {
@@ -87,7 +89,7 @@ impl Code {
         self.word(pc).and_then(nocompiler_rv::isa::decode)
     }
     pub fn contains(&self, pc: u64) -> bool {
-        self.lo <= pc && pc < self.hi
+        (self.lo <= pc && pc < self.hi) || self.extra.iter().any(|&(a, n)| a <= pc && pc < a + n)
     }
 }
 

@@ -196,10 +196,45 @@ case split is made. Typed facts that decide `disjP`:
   handles constant offsets.
 
 No new separation logic: the facts are the existing capability semantics (`Typed/Sem.lean`),
-entailed by the type and checked by `styEntails`. Milestone 3 adds candidate generation at load
-pcs and, if `styHyps` lacks it, the in-capability fact of the access (it is part of what the
-typed checker proved at that pc; `styHyps` currently encodes separation and bounds of held
-capabilities, not the access's own containment).
+entailed by the type and checked by `TyView.entails` (`styEntails` for RV64).
+
+**As built (rel/rq-kernel).** The candidates are in the shared view, so A64, RV64 and Thumb get
+them, and they are proposed in Lean (`uniFor`/`uniForA`) for both `--infer rust` and
+`--infer lean`. `TyView.addrCands` produces three kinds:
+
+* **Address links:** each typed register equals its expression over the registers holding the
+  expression's variables, else over the entry registers bound to them (`x0 = δ + 8n − 8·x2` at a
+  loop head). This is what connects an address register to its capability. The capabilities are
+  stated over the type's variables, which the checker does not see.
+* **No wrap:** a capability's bytes do not wrap.
+* **Separation:** an exclusive capability misses each other one (`disjRangeT`).
+
+Each candidate is kept when the view entails it, which the kernel repeats in `uniOkG`. The
+existing disjointness test (`disjLits` under the path, which includes the cut's unary facts) then
+resolves a load through a store whose addresses lie in different capabilities. Containment
+needs no extra fact: it follows from the link, the index bounds (`1 ≤ k ≤ n`) and the
+capability's length, by the same Presburger query.
+
+**Width 32 (Thumb).** A link is an equality modulo `2^32`, so as a 64-bit equality the view does
+not entail it and it is dropped. Thumb needs the link stated on the low 32 bits (`addw` form);
+open.
+
+**F3 targets** (§8.1):
+
+* `regalloc-loopspill` (rv64, a64): `ld(st8(st8(M1, sp−24, ·), sp−16, ·), v206+8)`. This needs the
+  input array to be disjoint from the stack frame. Typed caps are disjoint from the frame, but
+  the view does not carry the frame yet (`TyView.caps` has only byte capabilities). The next step
+  is a frame entry in the view, `[sp_entry − stack, sp_entry)`, entailed by the signature's
+  `sigSeps` at entry.
+* `memory/copy8` (rv64, a64): the source and destination are disjoint by the precondition. The
+  remaining failure is the loop alignment, which is I's (§8.2).
+
+The acceptance example is `examples/rel/a64/reload_{l,r}.s`: a store to `d[i]` followed by a
+re-read of `s[i]`, equal to the stored value only because the buffers are disjoint. It is proved
+(native, 4 min), but with no unary facts in the certificate. The entry separation
+(`sigCapSeps` in `pre`) and the sampled affine invariants already decide it. So the new
+candidates matter only where sampling does not relate a pointer to an entry register, and for
+the stack frame, which needs a frame entry in `TyView` (shared `Holds`, coordinated with D).
 
 ### 3.3 P1 unary loop-invariant reuse (milestone 4)
 
@@ -224,10 +259,63 @@ pairs that fail today (F3 `rv64-c2-sum-*`, `*-maxv`).
 
 ### 3.4 P1 function summaries
 
-Calls through `Core.CallProof` contracts (`CallContract.Holds`, `CallTarget.call`,
-`callOfHolds`, owned by D and A): a call step whose callee is typed contributes its signature's
-`out` facts to the assume table at the return pc. Relational summaries (`f(x) = F(x)`) are A's
-`R_in ⇒ R_out` contracts; not started here before those land.
+Calls are handled in three levels. A pair uses the first level that applies; nothing is keyed
+to a program.
+
+**Level 0: the callee runs as part of the caller (done, 1809ec47).** The linker side collects
+the functions a function reaches by direct calls and tail calls, transitively. These are AArch64
+`bl`/`b`, RV64 `jal` (any link register) and `auipc`+`jalr` (`call`/`tail`), each to a symbol the
+source defines. Their ranges are added to the domain (`DL`/`DR`) and to the Rust sampler's code
+(`emu::Code.extra`, `infer --left-extra/--right-extra`). The checkers already follow a `jal`/`bl`
+and the return through the link register: Lean `Lowered.okJump` and A64 take a constant target,
+and the saved link register comes back from the stack slot by load-through-store. The theorem is
+unchanged: it speaks of the runs inside the domain, which now include the callees' code.
+F3: `c1-calls-{inline,tail,outline,twice}` × {rv64, a64}: 0/8 before, 8/8 now (native and
+kernel, Rust and Lean inference on RV64). `inline-bad` is rejected (both ISAs).
+
+**Level 1: paired calls to the same callee (design).** Both sides call the same code `f` (same
+bytes, or a pair already proved equivalent) at points the alignment pairs. Level 0 would explore
+`f` again in every context, and `f`'s loops would need cuts in each one (ConvPerChannel: the inner
+loop is in `nc_pair_dot`). The call becomes a *call cut*:
+
+* At the call pair `(pcL, pcR)` the cut requires the callee's inputs to be equal on both sides.
+  These are the argument registers of `f`'s signature (typed side: `sig.inRegs`; untyped: `a0–a7`
+  / `x0–x7`), and the memory `f` may read (typed: the borrow/take regions of the signature;
+  untyped: all memory outside the two stacks).
+* After the call both sides continue at their return addresses. Caller-saved registers get fresh
+  variables shared by both sides (`r_L = r_R = v_k`). Callee-saved registers and `sp` keep their
+  values (typed: the call rule's frame facts; untyped: checked by running `f` once on its own,
+  level 0). The memory `f` may write is a fresh memory variable shared by both sides; the rest of
+  memory and the stack below the caller frame are unchanged.
+* Soundness: determinism. One step function on equal inputs gives equal outputs, so the same `f`
+  from two states equal on `f`'s inputs ends in states equal on `f`'s outputs. The lemma needed
+  is `run_congr`: runs of one code region from states that agree on a read set `R` (registers,
+  memory footprint) agree on the write set and on everything outside it. The read and write sets
+  come from the typed signature (`Core.CallProof` `CallContract.Holds`, D/A), or for an untyped
+  callee from the symbolic summary of level 0 (the registers and addresses its terms mention).
+* Stack position: `sp` differs between the sides (different frames). `f`'s results must not
+  depend on `sp`. For a typed callee this follows from the frame rule (its stack slots are its
+  own, and it never returns a stack address). For an untyped one it holds if `sp` occurs in no
+  output term and in no store address outside `f`'s own frame. This is checked on level 0's
+  symbolic run of `f`.
+* Inference: a call pair is proposed when both sides have one call to the same symbol on the
+  sampled runs, in the same order (the sample runs give the order), as an extra cut pair. Both
+  proposers get the same rule (Rust `infer.rs` `loop_candidates` gets call cuts next to loop
+  heads; Lean `loopCands` gets call sites as candidate cuts).
+
+**Level 2: different callees (`f_L ≠ f_R`), already proved equivalent.** These are the same as
+level 1, with the equivalence theorem of `(f_L, f_R)` in place of determinism. The equivalence
+must be relative to the inputs (precondition) that the call cut establishes. This is A's
+`R_in ⇒ R_out` contracts (replacement, §9 of replacement.md).
+
+ConvPerChannel: only the candidate calls `nc_pair_dot`, and the original's inner loop is inline.
+So it is level 0 (the callee's loop is in `DR`, and Lean `loopCands` sees it) plus the loop
+alignment of §8.6. Level 1 applies to a changed caller around an unchanged callee, e.g. a
+rescheduled outer loop that calls the same `nc_pair_dot` on both sides.
+
+Order: level 1 for typed callees first (read/write sets from the signature); then untyped level 1;
+then level 2 when A's contracts land. Typed call facts (`out` of the callee signature at the
+return pc) also go into the assume table (unchanged plan).
 
 ### 3.5 Not planned now
 
@@ -575,6 +663,24 @@ the terms are normalised, so the shifts become shifts by constants. Every possib
 give the same answer; a case whose path normalises to a false literal is impossible. The
 soundness proofs are `decSplit_sound` (`substVar_eval`, `norm_B`) and `decArithWith_sound`.
 
+**Decided `ite`s** (`iteSimp`). Before the split, every `ite` condition the path decides is fixed
+in all literals and the goal (`iteFix`, then `norm`). A path that has simplified `max(s,0)` to `s`
+under `0 < s` and a copy that still holds `ite(s<0,0,s)` then share one atom (`sllw x s`), and
+no split is needed. Soundness `iteSimp_sound` (`iteFix_eval`).
+
+**Collapsed `ite`s** (`iteColl`). An `ite c a b` of two words whose branches the path shows
+equal where `c` does not pick `a` (then it is `a`), or where it does (then it is `b`), is
+replaced by that branch: `max(s,0)` under `s ≤ 0` is `0` (so `sllw x (max s 0)` is the sign
+extension of `x`), and `min(q, INT_MAX)` where `q ≤ INT_MAX` is `q`. The two queries are
+ordinary goals of the same decision. Soundness `iteColl_sound` (`iteTo_eval`, `collOf_sound`).
+With `ite`s in the goal or the path, the simplified goal is decided first (`itePrep`): the
+unsimplified one is weaker, and a failed extended query on it costs most of the time.
+
+**Gate.** The extended query runs when the linear one fails and the goal is an equality, or a
+branch condition over an extended-kind atom, an operand of one, or a mask (`xGoal`; the parity
+of a count halved by `srli` at a k:1 loop exit). A goal comparing a variable with a constant (a
+shift-amount bound the split probes, an `ite` condition) is linear and does not run it.
+
 **Packed values** (two 16-bit lanes in one register, as in a pair dot product) use the same
 facts: a lane is `and`/`srli`/`srai` of the register. These are the mask and quotient facts
 above, so `(x >> 16) & 0xffff` and `x & 0xffff` are integers with `x = 2^16·hi + lo`. The open
@@ -583,8 +689,29 @@ handled when an acceptance test needs it, not by a rule for one shape.
 
 Measure: F3 arithmetic classes on the kernel stage (`udiv7`, `sdiv4`, `mulh`, `addw`, `madd32`,
 `satadd` × 2 ISAs). Acceptance: person requant (`rq_{orig,cand}.s`, A's scratch) with `--kernel`.
+Status (2026-12-06): with `iteSimp` the 63-way split on `s` is gone. The saturation corner and
+the `s ≤ 0` paths were one problem: the path's `sllw x (max s 0)` and the goal's product did not
+share atoms, so `mulC` (which excludes `x = m = INT_MIN`) did not meet the path's literal.
+`iteColl` makes them one atom. The rounding identity on the `p ≥ 0` path (the
+original's truncating division of `p + 2^30` by `2^31` against the candidate's floor, its
+`min` with `INT_MAX`, and the sign extension) is now decided (`some true`); the slowest
+captured goals went from 188 s to 34 s and from 56 s to 8.5 s with the same verdicts.
 `udiv7` needs `mulhu` facts (the high half of a 128-bit product); that is the next atom, with the
 same shape of fact as `mul`.
+
+Stopped (user, 2026-12-06 21:2x; goal-level hand proofs instead, docs/typed/relational.md
+"Goals proved by hand"). Where it stands: with `--sext a0,a1,a2` and `--goal-rounds 6` the path
+checker collects 7 goals (6 open paths: M < 0 with s > 0 and s ≤ 0, s = 0, the saturation
+corner with s > 0, s < 0, s = 0; plus one goal undecided after 60 s) and accepts with them
+assumed (`accept (checker)`). Each goal is proved by `goal_unfold; bv_decide` (53 s for all, the
+product left to `bv_decide`), which serves native proofs only. For `--kernel` (and L4, which is
+kernel-only), three standard-axiom facts on the product M of two sign-extended words were
+proved (M ≥ −2^62 + 2^31; M ≤ 2^62 − 2^31 unless saturated; M = 2^62 when saturated), but with
+these bounds the checker still leaves the simplest path open (s > 0, M < 0:
+`srli(srai(M − c, 63), 33)` against the candidate's floor), so the rest needs either kernel
+proofs of the 6 goals (case split on s, then `toInt` and `omega`) or extended-query facts for a
+sign mask shifted right. L4 also needs the generator to pass `--lemmas` and to compare the ABI's
+outputs, not all 31 registers (the two sides clobber different scratch registers).
 
 ### 8.6 ConvPerChannel against pair-dot: is 2:1 enough?
 
@@ -643,19 +770,25 @@ is shared: whichever inference proposes the certificate, the same Lean check dec
 
 | ISA | Rust inference | Lean inference | Remaining |
 |---|---|---|---|
-| RV64 | `infer.rs` (loop heads, samples, affine solve, alignments) | `Rel/Infer.lean` (`infer`, `withTable`) | Lean side: match the Rust proposer's features (typed cut facts are on the Rust side only: `inferT` exists for A64, not for RV64 Lean) |
-| AArch64 | `a64_infer.rs` | `A64/Rel/Infer.lean`, `InferTyped.lean` | — |
-| Thumb (Armv7-M) | none (`nocompiler-rel prove` has no Thumb route) | none (Lean `check`/`checkU` only) | both: a proposer for loop cuts and the `prove` route |
+| RV64 | `infer.rs` (loop heads, samples, affine solve, alignments) | `Rel/Infer.lean` (`infer`, `withTable`; typed cut facts through `inferBlocks … uni`, `uniFor fnL fnR`) | — |
+| AArch64 | `a64_infer.rs` (callees run as part of the function since §3.4 level 0) | `A64/Rel/Infer.lean`, `InferTyped.lean` | — |
+| Thumb (Armv7-M) | `thumb_infer.rs` (`--infer rust`: mixed-width loop scan over the function and its callees, lifted samples, equalities only for 32-bit registers) | `Armv7em/Rel/Infer.lean` (H, the default) | typed cut facts in both (Thumb `checkU`/`equiv_of_sigU` are on main in `Armv7em/Rel/TypedView.lean`; the proposers do not use them yet); callees: collected (`bl`/`b.w`, `deploy.rs`) and in `DL`/`DR`, tail calls proved; `bl` + `pop {.., pc}` need the Thumb symbolic step (`Armv7em/Rel/Exec.lean`: a `push {.., lr}`/`pop {.., pc}` frame is not explored today, with or without a call) |
 
 Status of the §8 items:
 
 | Item | Rust | Lean |
 |---|---|---|
+| §3.4 level 0: callees run as part of the function (domain, sampler, loop scan) | RV64 `infer.rs`/`emu.rs`, A64 `a64_infer.rs`, Thumb `thumb_infer.rs` (example `examples/rel/thumb/tail_loop.s`) | RV64, A64 (`loopCands` over the whole domain), Thumb (H's `Infer.lean` over `DL`/`DR`) |
+| user entry facts (`--pre`, `--range`) at every cut (untyped pairs) | RV64, A64 | RV64 (`inferBlocks` `pre`), A64 (`infer` `pre`) |
 | acyclic backward branch is not a loop | RV64 `infer.rs`, A64 `a64_infer.rs` | RV64 `Rel/Infer.lean`, A64 `A64/Rel/Infer.lean` |
 | 8.5 extended query, shift split | shared checker; the certificate tables built by `proveRef` (Lean); the Rust `tab_k` template uses `refCheck` | shared |
 | 8.2 ratios from samples, exit alignment | built: latch cuts, `ratios` from visit counts, counter relations (RV64 `infer.rs`; A64 `a64_infer.rs` latch before `b.cond`) | built: `withLatches`, `loopRatios` + `endsAlign`, `scaledFact` (RV64 `Rel/Infer.lean`, A64 `A64/Rel/Infer.lean`) |
 | 8.3 phase cuts, range memory relations | not buildable as proposer work: needs a checker extension (fold term or self-composed product, see §8.3) | same |
 | 8.4 degree-2 candidates (`invOf`), distributing `norm` (shared) | built: `fit` degree-2 relations, hoisted argument polynomials in registers | built: `prodFact` (counter × argument register) in RV64 and A64 `invOf`; argument × argument needs nothing, as a hoisted `a·a + 1` is the same term in every symbolic sample. `norm` is shared |
+
+Division of the remaining work (coord.md, 2026-12-06): I takes 8.2–8.4 in both proposers and the
+parity test. G takes the A64 Rust proposer with callees (done) and the Thumb Rust proposer (done; the Lean
+one is H's, on main).
 
 **Parity test.** As with the typed checker's corpus, there should be a test that runs both
 inferences on the same pairs. It compares the outcome (proved / rejected, and the check's

@@ -127,6 +127,62 @@ open, the verdict is `"accept (checker)"` (no theorem) and `NAME.slots.lean` hol
 slots to fill. `nocompiler-rel check` is an untrusted Rust version of this checker (with SMT
 sweeping via z3 and Bitwuzla) for millisecond verdicts while rewriting.
 
+### Goals proved by hand (`(goal …)` in `--lemmas`)
+
+One lemma file holds both kinds of hand-supplied facts: the rewrite lemmas of the shared graph
+(`(lemma …)`, above) and the **goals** of the path checker (`(goal …)`); `--hand FILE` is an
+older name for `--lemmas FILE`. Both are proved the same way: by the Lean theorem the file names
+(`(proof lean FILE THEOREM)`), else by `bv_decide` (native proofs only), else by `omega`, else
+not at all; the JSON reports each under `lemma_proofs` (`"named Lean proof"`, the tactic, or
+`"open"`), an open one gets a `sorry` slot (`lemma_slots`), and the verdict is then
+`"accept (checker)"`: the checker accepts assuming it, and there is no theorem.
+
+The path checker (RV64, every pair the shared graph does not settle, with or without `--kernel`)
+decides each condition it meets (a branch, an output equality, a cut fact, a memory
+disjointness) from the path: Presburger arithmetic, the extended query, the case splits. A goal
+is a condition it cannot decide, or decides too slowly, as literals that no environment
+satisfies: the path, and the condition with the polarity the check needs (`P → c` is
+`(c, false) :: P`):
+
+```lean
+abbrev HandGoal (e : List (Tm × Bool)) : Prop := ∀ ρ : Env, (∀ q ∈ e, q.1.B ρ = q.2) → False
+```
+
+`prove` writes the goals it meets, each with a name:
+
+- on a rejection, the last condition the check left open (`goal_K`);
+- each condition still undecided after `--goal-secs N` seconds (default 60, 0 off; `slow_K`),
+  printed while the run goes on, so it is reported even if the run is stopped.
+
+It tries the tactics on each; when they prove the rejection's goal it checks again with it (a
+few times), and `--goal-rounds N` checks again with an open goal assumed (up to `N` times), so
+one run collects the goals. They go to `goals.lem` (the given lemma file, then the new goals,
+each with a readable comment and how it was proved) and `goals.slots.lean`, in the run's
+directory (`--keep DIR`); the JSON lists them under `open_goals` and `goals_file`. A proof names
+its theorem as for rewrite lemmas:
+
+```
+(goal goal_2
+  (lits [(.br .beq (.rop .add …) (.lit 0#64), false), …])
+  (proof lean requant.lean rq_round))
+```
+
+`Rel/HandGoal.lean` has `goal_unfold` (introduce `ρ` and the literals `h`, unfold the terms to
+words, shifts by a register amount in the form `bv_decide` takes) for such proofs.
+
+With `--lemmas goals.lem` each goal is used before the search, for the whole condition (either
+polarity) and inside every query: a goal settles any path or query that contains its literals,
+so it may drop literals it does not need. A goal `q :: W` is also a fact: on a path that has
+every literal of `W`, `q`'s negation joins the path (`handFacts`), so a hand-proved bound (e.g.
+on a product) feeds the checker's own arithmetic. Example: `examples/rel/goals/parity.lem`
+(the low bit of `x·x`; `parity.lean` is a standard-axiom proof, so it serves `--kernel`). A named proof is checked against the goal's
+statement, `theorem hg_NAME_ok : HandGoal hg_NAME := @PROOF`, which Lean (and the kernel in
+`--kernel` runs) accepts only when the theorem states the goal. When every goal is proved the
+theorem goes through `checkVH_soundU` (`--kernel`: standard axioms only, so no `bv_decide`) or
+`checkH_soundU` (native), with `hand_ok : HandOk hand`. Proofs may be partial or hand-written
+for any goal; they may not replace the comparison of the two functions with a specification of
+one.
+
 ### Loop-free code with branches (`--bv`, `Rel/BvEquiv.lean`)
 
 Example flags: `--outs a0 --bv --sext a0,a1,a2 --range a2:-31:31`. Each side's paths are enumerated symbolically; paths may not store or loop. Every pair of paths
