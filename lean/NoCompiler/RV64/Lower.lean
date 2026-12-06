@@ -146,11 +146,11 @@ theorem brCond_eval (op : BrOp) (s : State) (rs1 rs2 : NoCompiler.Reg) :
 
 /-! ### Runs -/
 
-/-- What a lowered run reads and writes, by instruction (on completion). -/
+/-- What a lowered run attempts to read and write, by instruction. -/
 def evs (i : Instr) (s : State) : List (Ev 64) :=
   match i with
-  | .load op _ rs1 off => if aligned (ea s rs1 off) op.width then [.rd (ea s rs1 off) op.width] else []
-  | .store op rs1 _ off => if aligned (ea s rs1 off) op.width then [.wr (ea s rs1 off) op.width] else []
+  | .load op _ rs1 off => [.rd (ea s rs1 off) op.width]
+  | .store op rs1 _ off => [.wr (ea s rs1 off) op.width]
   | _ => []
 
 /-- The outcome a lowered run must have: the RV64 step, viewed. -/
@@ -297,7 +297,7 @@ theorem step_load (s : State) (d : Reg) (w : Nat) (sg : Bool) (a : VExp 64 Reg)
 
 theorem step_load_fault (s : State) (d : Reg) (w : Nat) (sg : Bool) (a : VExp 64 Reg)
     (ha : ¬ aligned (a.eval (view s)) w) :
-    MOp.exec1 sem (view s) (.load d (acc w sg) a) = (.fault, []) := by
+    MOp.exec1 sem (view s) (.load d (acc w sg) a) = (.fault, [.rd (a.eval (view s)) w]) := by
   simp only [MOp.exec1, MOp.step, sem_accessOk, Bool.true_and, decide_eq_true_eq]
   split
   · rename_i h; exact absurd h ha
@@ -314,7 +314,7 @@ theorem step_store (s : State) (w : Nat) (a v : VExp 64 Reg) (ha : aligned (a.ev
 
 theorem step_store_fault (s : State) (w : Nat) (a v : VExp 64 Reg)
     (ha : ¬ aligned (a.eval (view s)) w) :
-    MOp.exec1 sem (view s) (.store (acc w false) a v) = (.fault, []) := by
+    MOp.exec1 sem (view s) (.store (acc w false) a v) = (.fault, [.wr (a.eval (view s)) w]) := by
   simp only [MOp.exec1, MOp.step, sem_accessOk, Bool.true_and, decide_eq_true_eq]
   split
   · rename_i h; exact absurd h ha
@@ -371,17 +371,17 @@ theorem lower_run (i : Instr) (ops : List Op) (s : State) (hl : lower i = some o
           some ((s.setMem (writeLE s.mem (ea s rs1 off) (s.reg rs2).toNat op.width)).setPc (s.pc + 4)) := by
         unfold exec; exact ite_pos ha
       rw [run_ok (step_store s op.width (eaExp rs1 off) (readReg rs2) ha), next_run, outcome_some hx,
-        show evs (.store op rs1 rs2 off) s = [.wr (ea s rs1 off) op.width] from ite_pos ha]
+        evs]
       rfl
     · have hx : exec (.store op rs1 rs2 off) s = none := by unfold exec; exact ite_neg ha
       rw [run_fault (step_store_fault s op.width (eaExp rs1 off) (readReg rs2) ha), outcome_none hx,
-        show evs (.store op rs1 rs2 off) s = [] from ite_neg ha]
+        evs, eaExp_eval]
   case load op rd rs1 off =>
     by_cases ha : aligned (ea s rs1 off) op.width
     · have hx : exec (.load op rd rs1 off) s =
           some ((s.setReg rd (NoCompiler.loadVal op s.mem (ea s rs1 off))).setPc (s.pc + 4)) := by
         unfold exec; exact ite_pos ha
-      rw [outcome_some hx, show evs (.load op rd rs1 off) s = [.rd (ea s rs1 off) op.width] from ite_pos ha]
+      rw [outcome_some hx, evs]
       by_cases h0 : rd = 0
       · have hl := step_load s none op.width (ldSigned op) (eaExp rs1 off) ha
         rw [eaExp_eval, loadVal_acc] at hl
@@ -397,9 +397,9 @@ theorem lower_run (i : Instr) (ops : List Op) (s : State) (hl : lower i = some o
         rw [run_ok hl, next_run]
         simp only [State.setReg_pc, List.append_nil]
     · have hx : exec (.load op rd rs1 off) s = none := by unfold exec; exact ite_neg ha
-      rw [outcome_none hx, show evs (.load op rd rs1 off) s = [] from ite_neg ha]
+      rw [outcome_none hx, evs]
       by_cases h0 : rd = 0 <;> simp only [h0, ite_true, ite_false] <;>
-        exact run_fault (step_load_fault s _ op.width (ldSigned op) (eaExp rs1 off) ha)
+        rw [run_fault (step_load_fault s _ op.width (ldSigned op) (eaExp rs1 off) ha), eaExp_eval]
   case branch op rs1 rs2 off =>
     have hc := brCond_eval op s rs1 rs2
     by_cases hb : evalBr op (s.reg rs1) (s.reg rs2) = true

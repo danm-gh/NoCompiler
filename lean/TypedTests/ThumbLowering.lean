@@ -308,7 +308,7 @@ example : run store { entry with itState := 0 } =
 example : run store entry = some (some 0x1002#32, []) := by decide +kernel
 
 example : run (Instr.str .w Reg4.r0 Reg4.r1 (.off 1) 2) { entry with itState := 0 } =
-    some (none, []) := by decide +kernel
+    some (none, [.wr 1#32 4]) := by decide +kernel
 
 private def storeWriteback (mode : AddrMode) :=
   (Lower.lower (.str .w Reg4.r0 Reg4.r1 mode 4)).map fun ops =>
