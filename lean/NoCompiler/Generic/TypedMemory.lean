@@ -12,6 +12,12 @@ namespace Slots
 def keep (slots : Slots Int) (slotBytes : Nat) (lo hi : Int) : Slots Int :=
   slots.filter fun p => decide (p.1 + slotBytes ≤ lo) || decide (hi ≤ p.1)
 
+/-- Membership in the surviving table is exactly membership with byte-range separation. -/
+theorem mem_keep {slots : Slots Int} {slotBytes : Nat} {lo hi : Int} {slot : Int × IExpr} :
+    slot ∈ keep slots slotBytes lo hi ↔
+      slot ∈ slots ∧ (slot.1 + slotBytes ≤ lo ∨ hi ≤ slot.1) := by
+  simp [keep]
+
 /-- Record a full-width store of a known value and forget overlapping slots.
     An unknown offset invalidates the entire slot table. -/
 def after (slots : Slots Int) (slotBytes : Nat) (offset : Option Int)
@@ -32,5 +38,13 @@ def byteAccessCheck (entails : Constr → Bool) (enabled : Bool) (cap : BytesCap
     (address length : IExpr) : Bool :=
   enabled && entails (.le cap.base address) &&
     entails (.le (address.add length) (cap.base.add cap.len))
+
+/-- Extract the policy check and the two entailments from an accepted byte access. -/
+theorem byteAccessCheck_spec {entails : Constr → Bool} {enabled : Bool}
+    {cap : BytesCap} {address length : IExpr} :
+    byteAccessCheck entails enabled cap address length = true ↔
+      (enabled = true ∧ entails (.le cap.base address) = true) ∧
+        entails (.le (address.add length) (cap.base.add cap.len)) = true := by
+  simp only [byteAccessCheck, Bool.and_eq_true]
 
 end NoCompiler.Generic.Typed

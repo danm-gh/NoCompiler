@@ -129,12 +129,12 @@ theorem store8_slots4 {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
       (((m.writeSized .X64 w val).read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)).toNat : Int) %
         2 ^ 32 = p.2.eval ι % 2 ^ 32 := by
   intro p hp
-  unfold Fn.slots4After Generic.Typed.Slots.after Generic.Typed.Slots.keep at hp
+  unfold Fn.slots4After Generic.Typed.Slots.after at hp
   cases hoff : f.offOf e with
   | none => rw [hoff] at hp; cases hp
   | some c =>
     rw [hoff] at hp
-    simp only [List.mem_filter, Bool.or_eq_true, decide_eq_true_eq] at hp
+    simp only [Generic.Typed.Slots.mem_keep] at hp
     obtain ⟨hp, hd⟩ := hp
     obtain ⟨a1, a2, a3⟩ := hsl p hp
     refine ⟨a1, a2, ?_⟩

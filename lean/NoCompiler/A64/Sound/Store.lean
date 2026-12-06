@@ -96,14 +96,13 @@ theorem capForW_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {
     (hn : 0 < n) (hw : HasInt ι w e) (hc : f.capForW S e n = true) :
     P.canWrite w n ∧ s.mem.canWrite w n = true ∧
       ∀ i < n, ¬ (Spec.stackRegion E.s0 f.sig.stack).mem (w + BitVec.ofNat 64 i) := by
-  unfold Fn.capForW Generic.Typed.byteAccessCheck at hc
+  unfold Fn.capForW at hc
   obtain ⟨c, hcm, hc⟩ := List.any_eq_true.1 hc
   simp only [Bool.and_eq_true] at hc
   obtain ⟨hex, hc⟩ := hc
   split at hc
   · rename_i b hk
-    simp only [Bool.and_eq_true] at hc
-    obtain ⟨⟨hg, hlo⟩, hhi⟩ := hc
+    obtain ⟨⟨hg, hlo⟩, hhi⟩ := Generic.Typed.byteAccessCheck_spec.mp hc
     obtain ⟨-, hbyte, hst, -⟩ := held_range C h hcm hk hn hw hg hlo hhi
     exact ⟨hbyte hex, canWrite_of_bytes _ n w (fun i hi => C.mappedW _ (hbyte hex i hi)), hst⟩
   · cases hc
@@ -115,14 +114,13 @@ theorem capForW_caps {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {�
     (hn : 0 < n) (hw : HasInt ι w e) (hc : f.capForW S e n = true) :
     ∀ i < n, (∃ d ∈ f.caps, d.cap.exclusive = true ∧ d.cap.fp E.ι0 E.F (w + BitVec.ofNat 64 i)) ∨
       (∃ d ∈ S.own, (∃ b, d.cap.kind = .bytes b) ∧ d.cap.fp ι E.F (w + BitVec.ofNat 64 i)) := by
-  unfold Fn.capForW Generic.Typed.byteAccessCheck at hc
+  unfold Fn.capForW at hc
   obtain ⟨c, hcm, hc⟩ := List.any_eq_true.1 hc
   simp only [Bool.and_eq_true] at hc
   obtain ⟨hex, hc⟩ := hc
   split at hc
   · rename_i b hk
-    simp only [Bool.and_eq_true] at hc
-    obtain ⟨⟨hg, hlo⟩, hhi⟩ := hc
+    obtain ⟨⟨hg, hlo⟩, hhi⟩ := Generic.Typed.byteAccessCheck_spec.mp hc
     obtain ⟨-, -, -, hloc⟩ := held_range C h hcm hk hn hw hg hlo hhi
     intro i hi
     rcases hloc i hi with ⟨hcm, hx⟩ | ⟨hcm, hx⟩
