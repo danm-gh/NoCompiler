@@ -638,8 +638,13 @@ theorem pcOf_aligned {f : Fn} (h : f.entry.toNat % 4 = 0) (k : Nat) : aligned (f
 
 /-- What `f` assumes of its callees: each meets its signature with the memory frame on a
     domain inside `D` that misses `f`'s code. -/
-def Fn.CalleesOk (f : Fn) (c : Code) (D : Dom) (T : TokEnv) : Prop :=
-  ∀ p ∈ f.callees, ∃ Dg, MeetsFA c Dg p.1 T p.2 ∧ Dg.sub D ∧ ∀ j < f.size, ¬ Dg.mem (f.pcOf j)
+def Fn.CalleesWith (f : Fn) (c : Code) (D : Dom) (T : TokEnv)
+    (resolved : Word → Sig → Dom → Prop) : Prop :=
+  ∀ p ∈ f.callees, ∃ Dg, MeetsFA c Dg p.1 T p.2 ∧ Dg.sub D ∧
+    (∀ j < f.size, ¬ Dg.mem (f.pcOf j)) ∧ resolved p.1 p.2 Dg
+
+abbrev Fn.CalleesOk (f : Fn) (c : Code) (D : Dom) (T : TokEnv) : Prop :=
+  f.CalleesWith c D T (fun _ _ _ => True)
 
 /-- The process ended (an `exit` system call, in the callee or here). -/
 def Exited (s : Arm64.State) : Prop := ∃ code, s.status = .Exited code
@@ -829,14 +834,14 @@ theorem CalleeRun.reachP {c : Code} {P : Perm} {D Dg : Dom} {t : Word} {T : TokE
 theorem tail_parts {f : Fn} {c : Code} {D : Dom} {T : TokEnv} {ιp : Val} {F : TokFp}
     {s0 : Arm64.State} (hst : f.structOk = true) (he : Entry D f.entry s0)
     (hpre0 : Sig.Pre f.sig T ιp F s0) {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
-    {off : Word}
+    {off : Word} {resolved : Word → Sig → Dom → Prop}
     (C : RuleCtx f (f.env T ιp F s0) ((Sig.spec f.sig T).perm (ιp, F) s0) s ι)
     (h : Holds f (f.env T ιp F s0) S s ι) (hpc : s.pc = f.pcOf k)
     (hsep : ∀ c ∈ f.caps, ∀ d ∈ f.caps, c.id ≠ d.id → c.cap.exclusive = true →
       ∀ x, c.cap.fp ι F x → ¬ d.cap.fp ι F x)
-    (hcall : f.CalleesOk c D T)
+    (hcall : f.CalleesWith c D T resolved)
     (hi : instrAt c s.pc = some (.b off)) (hok : f.tailOk k S off = true) :
-    ∃ g Dg a, f.callees.lookup (f.pcOf k + off) = some g ∧
+    ∃ g Dg a, f.callees.lookup (f.pcOf k + off) = some g ∧ resolved (f.pcOf k + off) g Dg ∧
       (!g.isPartial || f.sig.isPartial) = true ∧
       Step c ((Sig.spec f.sig T).perm (ιp, F) s0) s (exec (.b off) s) ∧
       CalleeRun c ((Sig.spec f.sig T).perm (ιp, F) s0) D Dg (f.pcOf k + off) T g a
@@ -867,7 +872,7 @@ theorem tail_parts {f : Fn} {c : Code} {D : Dom} {T : TokEnv} {ιp : Val} {F : T
   replace hlsok := hlsok.1
   have hE := env_caps hst hpre0
   have hk := kept_eq hst h hE hkept
-  obtain ⟨Dg, hmeets, hDg, -⟩ := hcall _ (lookup_mem hgl)
+  obtain ⟨Dg, hmeets, hDg, _, linked⟩ := hcall _ (lookup_mem hgl)
   have hx30 : reg (exec (.b off) s) Reg.x30 = reg s0 Reg.x30 := by
     rw [exec_b]; exact hk _ (List.mem_cons_self ..)
   obtain ⟨hentry, hPre, hmap, hle, hpost⟩ := callee_setup (s1 := exec (.b off) s) C h hsep he.sp
@@ -875,7 +880,7 @@ theorem tail_parts {f : Fn} {c : Code} {D : Dom} {T : TokEnv} {ιp : Val} {F : T
     (by rw [exec_b]; rfl) (by rw [exec_b, hpc]; try rfl) (fun r _ => by rw [exec_b]; rfl)
     (by rw [hx30]; exact fun hm => he.ret (hDg _ hm)) (by rw [hx30]; exact he.retAligned)
   obtain ⟨hallow, hrun'⟩ := Lower.checkScalar_sound h.run ((Sig.spec f.sig T).perm (ιp, F) s0) (Lower.checkScalar_b off)
-  refine ⟨g, Dg, _, rfl, hgp, .exec h.run hi hallow hrun', hmeets, hDg,
+  refine ⟨g, Dg, _, rfl, linked, hgp, .exec h.run hi hallow hrun', hmeets, hDg,
     hentry, hPre, hmap, hle, fun s2 hq => ?_⟩
   rcases hpost s2 hq with ⟨hpc2, hrun2, hpr, hvr, hmem, ι2, hH, _⟩ | ⟨hex, hmem⟩
   rotate_left
@@ -901,7 +906,7 @@ theorem tail_sound {f : Fn} {c : Code} {D : Dom} {T : TokEnv} {ιp : Val} {F : T
     Reach c ((Sig.spec f.sig T).perm (ιp, F) s0) D (fun s' => ¬ InD D s' ∧
       ((Sig.spec f.sig T).Done (ιp, F) s0 s' ∧
         Frame ((Sig.spec f.sig T).perm (ιp, F) s0) s0.mem s'.mem)) s := by
-  obtain ⟨g, Dg, a, _, hgp, hstep, hrun⟩ := tail_parts hst he hpre0 C h hpc hsep hcall hi hok
+  obtain ⟨g, Dg, a, _, _, hgp, hstep, hrun⟩ := tail_parts hst he hpre0 C h hpc hsep hcall hi hok
   have hg : g.isPartial = false := by rw [hp] at hgp; simpa using hgp
   exact hrun.afterStep hpr hg hd hstep (fun _ hs' => step_det hi trivial hs')
 

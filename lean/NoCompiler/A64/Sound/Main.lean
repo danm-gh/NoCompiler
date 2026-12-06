@@ -205,7 +205,7 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
         exact ⟨K, hK, hh, hin, by rw [← hm K hK]; exact h0, by rw [← hm K hK]; exact hlt⟩
     · -- a register call
       rename_i rn
-      obtain ⟨g, S', Dg, a, t, _, hgp, hedge, hstep, hrun⟩ :=
+      obtain ⟨g, S', Dg, a, t, _, _, hgp, hedge, hstep, hrun⟩ :=
         blr_parts C h hpc (caps_sep hst hpre hι) he.sp hcall hi' hi0
       have hg : g.isPartial = false := by rw [hnp] at hgp; simpa using hgp
       refine Core.Reach.mono (fun s2 hs2 => ?_)
@@ -323,7 +323,7 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
       exact Core.ReachP.of_done (.inl ⟨hr.1, hr.2, ret_frame h⟩)
     · -- a call
       rename_i off
-      obtain ⟨g, S', Dg, a, -, -, hedge, hstep, hrun⟩ :=
+      obtain ⟨g, S', Dg, a, -, -, -, hedge, hstep, hrun⟩ :=
         call_parts C h hpc (caps_sep hst hpre hι) he.sp hcall hi' hi0
       refine ⟨hd, ⟨_, hstep⟩, fun s' hs' m => ?_⟩
       rw [step_det hi' trivial hs']
@@ -336,7 +336,7 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
       exact .inr ⟨(k + 1, IExpr.upd ι2 θ), ⟨hk', hpc2, S'', hS'', h''⟩⟩
     · -- a register call
       rename_i rn
-      obtain ⟨g, S', Dg, a, t, -, -, hedge, hstep, hrun⟩ :=
+      obtain ⟨g, S', Dg, a, t, -, -, -, hedge, hstep, hrun⟩ :=
         blr_parts C h hpc (caps_sep hst hpre hι) he.sp hcall hi' hi0
       refine ⟨hd, ⟨_, hstep⟩, fun s' hs' m => ?_⟩
       rw [step_det hi' trivial hs']
@@ -349,7 +349,7 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
       exact .inr ⟨(k + 1, IExpr.upd ι2 θ), ⟨hk', hpc2, S'', hS'', h''⟩⟩
     · split at hi0
       · -- a tail call
-        obtain ⟨g, Dg, a, -, -, hstep, hrun⟩ :=
+        obtain ⟨g, Dg, a, -, -, -, hstep, hrun⟩ :=
           tail_parts hst he hpre C h hpc (caps_sep hst hpre hι) hcall hi' hi0
         refine ⟨hd, ⟨_, hstep⟩, fun s' hs' m => ?_⟩
         rw [step_det hi' trivial hs']

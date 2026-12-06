@@ -38,7 +38,7 @@ theorem callsOk_sound {f : Fn} {c : Code} {T : TokEnv} {L : Lib} (hL : L.Ok c T)
     rw [hl] at this
     simp only [Bool.and_eq_true, decide_eq_true_eq] at this
     obtain ⟨rfl, hap⟩ := this
-    refine ⟨Dg, hL _ (lookup_mem hl), fun x hx => ?_, apartFrom_sound hap⟩
+    refine ⟨Dg, hL _ (lookup_mem hl), fun x hx => ?_, apartFrom_sound hap, trivial⟩
     unfold Shared.Dom.mem at hx ⊢
     obtain ⟨r, hr, hlt⟩ := List.any_eq_true.1 hx
     refine List.any_eq_true.2 ⟨r, ?_, hlt⟩

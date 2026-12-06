@@ -148,6 +148,11 @@ structure PointFrame where
   entryState : Arm64.State
   parameters : Val
   loans : TokFp
+  domain : Dom
+
+/-- Resolve the same domain selected by the checked call rule. -/
+def linkedTarget (table : List (Fn × Dom)) (target : Word) (sig : Sig) (D : Dom) : Prop :=
+  ∃ f, (f, D) ∈ table ∧ f.entry = target ∧ f.sig = sig
 
 def PointFrame.atPoint (T : TokEnv) (frame : PointFrame) (s : Arm64.State) : Prop :=
   ∃ a, At frame.fn (frame.fn.env T frame.parameters frame.loans frame.entryState) a s
@@ -157,7 +162,7 @@ def PointFrame.atPoint (T : TokEnv) (frame : PointFrame) (s : Arm64.State) : Pro
 theorem CalleeRun.pointFrame {f : Fn} {c : Code} {P : Perm} {D Dg : Dom}
     {T : TokEnv} {a : Val × TokFp} {s : Arm64.State} {R : Arm64.State → Prop}
     (run : CalleeRun c P D Dg f.entry T f.sig a s R) (checked : f.check c = true) :
-    let frame : PointFrame := ⟨f, s, a.1, a.2⟩
+    let frame : PointFrame := ⟨f, s, a.1, a.2, Dg⟩
     frame.atPoint T s ∧ ((Sig.spec f.sig T).callContract a Dg f.entry s).Holds P s ∧
     ∀ t, ¬ InD Dg t → (Sig.spec f.sig T).Done a s t →
       Frame ((Sig.spec f.sig T).perm a s) s.mem t.mem → R t := by
@@ -183,35 +188,36 @@ theorem PointFrame.resumeAt {caller : PointFrame} {T : TokEnv} {k : Nat} {S : Ty
   exact ⟨(k + 1, IExpr.upd ι θ), hk, pc, S', hS', ht⟩
 
 /-- Entry and return evidence retained for a resolved ordinary call. -/
-def PointFrame.CallContinuation (caller : PointFrame) (T : TokEnv) (c : Code)
+def PointFrame.CallContinuation (caller : PointFrame) (T : TokEnv) (c : Code) (table : List (Fn × Dom))
     (t : Arm64.State) : Prop :=
-  ∃ (callee : PointFrame) (Dg : Dom), callee.entryState = t ∧ callee.atPoint T t ∧
-      callee.fn.check c = true ∧ Entry Dg callee.fn.entry t ∧
+  ∃ callee : PointFrame, (callee.fn, callee.domain) ∈ table ∧
+      callee.entryState = t ∧ callee.atPoint T t ∧
+      callee.fn.check c = true ∧ Entry callee.domain callee.fn.entry t ∧
       Sig.Pre callee.fn.sig T callee.parameters callee.loans t ∧
       Mapped ((Sig.spec callee.fn.sig T).perm (callee.parameters, callee.loans) t) t.mem ∧
-      (∀ u, ¬ InD Dg u →
+      (∀ u, ¬ InD callee.domain u →
         (Sig.spec callee.fn.sig T).Done (callee.parameters, callee.loans) t u →
         Frame ((Sig.spec callee.fn.sig T).perm (callee.parameters, callee.loans) t)
           t.mem u.mem → u.status = .Running → caller.atPoint T u)
 
 theorem PointFrame.callContinuation {caller : PointFrame} {T : TokEnv}
-    {c : Code} {D Dg : Dom} {P : Perm} {t : Arm64.State} {target : Word}
+    {c : Code} {table : List (Fn × Dom)} {D Dg : Dom} {P : Perm} {t : Arm64.State} {target : Word}
     {f : Fn} {g : Sig} {a : Val × TokFp} {k : Nat} {S : Ty} {old : Val}
     (structureOk : caller.fn.structOk = true)
     (pre : Sig.Pre caller.fn.sig T caller.parameters caller.loans caller.entryState)
     (edge : caller.fn.edge (some k) S (k + 1) = true)
-    (targetEq : f.entry = target) (sig : f.sig = g) (hf : f.check c = true)
+    (member : (f, Dg) ∈ table) (targetEq : f.entry = target) (sig : f.sig = g) (hf : f.check c = true)
     (run : CalleeRun c P D Dg target T g a t (fun u =>
       (u.pc = caller.fn.pcOf (k + 1) ∧ ∃ ι, Holds caller.fn
         (caller.fn.env T caller.parameters caller.loans caller.entryState) S u ι ∧
         ∀ v < caller.fn.fresh, ι v = old v) ∨
       (Exited u ∧ MemOk caller.fn
         (caller.fn.env T caller.parameters caller.loans caller.entryState) u.mem))) :
-    caller.CallContinuation T c t := by
+    caller.CallContinuation T c table t := by
   rw [← targetEq, ← sig] at run
   obtain ⟨atCallee, _, finish⟩ := run.pointFrame hf
   obtain ⟨_, _, calleeEntry, calleePre, calleeMapped, _, _⟩ := run
-  refine ⟨⟨f, _, a.1, a.2⟩, Dg, rfl, atCallee, hf, calleeEntry, calleePre, calleeMapped, ?_⟩
+  refine ⟨⟨f, _, a.1, a.2, Dg⟩, member, rfl, atCallee, hf, calleeEntry, calleePre, calleeMapped, ?_⟩
   intro u hu done frame running
   rcases finish u hu done frame with ⟨hpc, ι', hhold, _⟩ | ⟨exited, _⟩
   · exact caller.resumeAt structureOk pre edge hpc ⟨ι', hhold⟩
@@ -219,7 +225,7 @@ theorem PointFrame.callContinuation {caller : PointFrame} {T : TokEnv}
 
 /-- The concrete direct-call step enters its resolved point table and saves a
     continuation which reconstructs the caller point on an ordinary return. -/
-theorem PointFrame.directCall {caller : PointFrame} {T : TokEnv} {c : Code} {D : Dom}
+theorem PointFrame.directCall {caller : PointFrame} {T : TokEnv} {c : Code} {table : List (Fn × Dom)} {D : Dom}
     {s t : Arm64.State} {k : Nat} {ι : Val} {S : Ty} {off : Word}
     (structureOk : caller.fn.structOk = true) (entry : Entry D caller.fn.entry caller.entryState)
     (pre : Sig.Pre caller.fn.sig T caller.parameters caller.loans caller.entryState)
@@ -228,23 +234,22 @@ theorem PointFrame.directCall {caller : PointFrame} {T : TokEnv} {c : Code} {D :
     (holds : Holds caller.fn
       (caller.fn.env T caller.parameters caller.loans caller.entryState) S s ι)
     (pc : s.pc = caller.fn.pcOf k)
-    (calls : caller.fn.CalleesOk c D T) (decode : instrAt c s.pc = some (.bl off))
+    (calls : caller.fn.CalleesWith c D T (linkedTarget table)) (decode : instrAt c s.pc = some (.bl off))
     (checked : caller.fn.callOk k S off = true) (step : A64.Step c Perm.top s t)
-    (resolve : ∀ g, caller.fn.callees.lookup (caller.fn.pcOf k + off) = some g →
-      ∃ f : Fn, f.entry = caller.fn.pcOf k + off ∧
-      f.sig = g ∧ f.check c = true) :
-    caller.CallContinuation T c t := by
+    (bodyChecked : ∀ f d, (f, d) ∈ table → f.check c = true) :
+    caller.CallContinuation T c table t := by
   have ctx := ruleCtx_of_entry structureOk pre mapped holds
-  obtain ⟨g, _, Dg, a, lookup, _, edge, _, run⟩ := call_parts ctx holds pc
+  obtain ⟨g, _, Dg, a, _, linked, _, edge, _, run⟩ := call_parts ctx holds pc
     (caps_sep structureOk pre (params_eq_of_holds structureOk holds)) entry.sp calls decode checked
   have ht := step_det decode trivial step
   subst t
-  obtain ⟨f, target, sig, hf⟩ := resolve g lookup
-  exact caller.callContinuation structureOk pre edge target sig hf run
+  obtain ⟨f, member, target, sig⟩ := linked
+  have hf := bodyChecked f Dg member
+  exact caller.callContinuation structureOk pre edge member target sig hf run
 
 /-- The concrete register-call step enters its resolved point table and saves a
     continuation which reconstructs the caller point on an ordinary return. -/
-theorem PointFrame.registerCall {caller : PointFrame} {T : TokEnv} {c : Code} {D : Dom}
+theorem PointFrame.registerCall {caller : PointFrame} {T : TokEnv} {c : Code} {table : List (Fn × Dom)} {D : Dom}
     {s t : Arm64.State} {k : Nat} {ι : Val} {S : Ty} {rn : Arm64.Reg}
     (structureOk : caller.fn.structOk = true) (entry : Entry D caller.fn.entry caller.entryState)
     (pre : Sig.Pre caller.fn.sig T caller.parameters caller.loans caller.entryState)
@@ -253,19 +258,18 @@ theorem PointFrame.registerCall {caller : PointFrame} {T : TokEnv} {c : Code} {D
     (holds : Holds caller.fn
       (caller.fn.env T caller.parameters caller.loans caller.entryState) S s ι)
     (pc : s.pc = caller.fn.pcOf k)
-    (calls : caller.fn.CalleesOk c D T) (decode : instrAt c s.pc = some (.blr rn))
+    (calls : caller.fn.CalleesWith c D T (linkedTarget table)) (decode : instrAt c s.pc = some (.blr rn))
     (checked : caller.fn.blrOk k S rn = true) (step : A64.Step c Perm.top s t)
-    (resolve : ∀ target g, caller.fn.callees.lookup target = some g →
-      ∃ f : Fn, f.entry = target ∧
-      f.sig = g ∧ f.check c = true) :
-    caller.CallContinuation T c t := by
+    (bodyChecked : ∀ f d, (f, d) ∈ table → f.check c = true) :
+    caller.CallContinuation T c table t := by
   have ctx := ruleCtx_of_entry structureOk pre mapped holds
-  obtain ⟨g, _, Dg, a, dst, lookup, _, edge, _, run⟩ := blr_parts ctx holds pc
+  obtain ⟨g, _, Dg, a, dst, _, linked, _, edge, _, run⟩ := blr_parts ctx holds pc
     (caps_sep structureOk pre (params_eq_of_holds structureOk holds)) entry.sp calls decode checked
   have ht := step_det decode trivial step
   subst t
-  obtain ⟨f, target, sig, hf⟩ := resolve dst g lookup
-  exact caller.callContinuation structureOk pre edge target sig hf run
+  obtain ⟨f, member, target, sig⟩ := linked
+  have hf := bodyChecked f Dg member
+  exact caller.callContinuation structureOk pre edge member target sig hf run
 
 /-- The result of a concrete return from an activation. -/
 def PointFrame.Returned (a : PointFrame) (T : TokEnv) (D : Dom) (t : Arm64.State) : Prop :=
@@ -274,13 +278,14 @@ def PointFrame.Returned (a : PointFrame) (T : TokEnv) (D : Dom) (t : Arm64.State
     Frame ((Sig.spec a.fn.sig T).perm (a.parameters, a.loans) a.entryState) a.entryState.mem t.mem
 
 /-- Evidence used to replace the current activation without pushing a return. -/
-def PointFrame.TailContinuation (caller : PointFrame) (T : TokEnv) (c : Code) (D : Dom)
+def PointFrame.TailContinuation (caller : PointFrame) (T : TokEnv) (c : Code) (table : List (Fn × Dom)) (D : Dom)
     (t : Arm64.State) : Prop :=
-  ∃ (callee : PointFrame) (Dg : Dom), callee.entryState = t ∧ callee.atPoint T t ∧
-      callee.fn.check c = true ∧ Entry Dg callee.fn.entry t ∧
+  ∃ callee : PointFrame, (callee.fn, callee.domain) ∈ table ∧
+      callee.entryState = t ∧ callee.atPoint T t ∧
+      callee.fn.check c = true ∧ Entry callee.domain callee.fn.entry t ∧
       Sig.Pre callee.fn.sig T callee.parameters callee.loans t ∧
       Mapped ((Sig.spec callee.fn.sig T).perm (callee.parameters, callee.loans) t) t.mem ∧
-      (∀ u, ¬ InD Dg u →
+      (∀ u, ¬ InD callee.domain u →
         (Sig.spec callee.fn.sig T).Done (callee.parameters, callee.loans) t u →
         Frame ((Sig.spec callee.fn.sig T).perm (callee.parameters, callee.loans) t)
           t.mem u.mem → ¬ InD D u ∧
@@ -289,7 +294,7 @@ def PointFrame.TailContinuation (caller : PointFrame) (T : TokEnv) (c : Code) (D
           caller.entryState) caller.entryState.mem u.mem)
 
 /-- A tail call replaces its activation and converts the delegated exit evidence. -/
-theorem PointFrame.tailCall {caller : PointFrame} {T : TokEnv} {c : Code} {D : Dom}
+theorem PointFrame.tailCall {caller : PointFrame} {T : TokEnv} {c : Code} {table : List (Fn × Dom)} {D : Dom}
     {s t : Arm64.State} {k : Nat} {ι : Val} {S : Ty} {off : Word}
     (structureOk : caller.fn.structOk = true) (entry : Entry D caller.fn.entry caller.entryState)
     (pre : Sig.Pre caller.fn.sig T caller.parameters caller.loans caller.entryState)
@@ -298,22 +303,21 @@ theorem PointFrame.tailCall {caller : PointFrame} {T : TokEnv} {c : Code} {D : D
     (holds : Holds caller.fn
       (caller.fn.env T caller.parameters caller.loans caller.entryState) S s ι)
     (pc : s.pc = caller.fn.pcOf k)
-    (calls : caller.fn.CalleesOk c D T) (decode : instrAt c s.pc = some (.b off))
+    (calls : caller.fn.CalleesWith c D T (linkedTarget table)) (decode : instrAt c s.pc = some (.b off))
     (checked : caller.fn.tailOk k S off = true) (step : A64.Step c Perm.top s t)
-    (resolve : ∀ g, caller.fn.callees.lookup (caller.fn.pcOf k + off) = some g →
-      ∃ f : Fn, f.entry = caller.fn.pcOf k + off ∧
-      f.sig = g ∧ f.check c = true) :
-    caller.TailContinuation T c D t := by
+    (bodyChecked : ∀ f d, (f, d) ∈ table → f.check c = true) :
+    caller.TailContinuation T c table D t := by
   have ctx := ruleCtx_of_entry structureOk pre mapped holds
-  obtain ⟨g, Dg, a, lookup, _, _, run⟩ := tail_parts structureOk entry pre ctx holds pc
+  obtain ⟨g, Dg, a, _, linked, _, _, run⟩ := tail_parts structureOk entry pre ctx holds pc
     (caps_sep structureOk pre (params_eq_of_holds structureOk holds)) calls decode checked
   have ht := step_det decode trivial step
   subst t
-  obtain ⟨f, target, sig, hf⟩ := resolve g lookup
+  obtain ⟨f, member, target, sig⟩ := linked
+  have hf := bodyChecked f Dg member
   rw [← target, ← sig] at run
   obtain ⟨atCallee, _, finish⟩ := run.pointFrame hf
   obtain ⟨_, _, calleeEntry, calleePre, calleeMapped, _, _⟩ := run
-  exact ⟨⟨f, _, a.1, a.2⟩, Dg, rfl, atCallee, hf, calleeEntry, calleePre, calleeMapped, finish⟩
+  exact ⟨⟨f, _, a.1, a.2, Dg⟩, member, rfl, atCallee, hf, calleeEntry, calleePre, calleeMapped, finish⟩
 
 /-- An SVC may return or exit. Restriction validates the actual successor under
     the activation's permissions, including when the environment is nondeterministic. -/
@@ -357,17 +361,16 @@ theorem PointFrame.returnStep {callee : PointFrame} {T : TokEnv} {c : Code} {D :
   exact ⟨outside, done, ret_frame holds⟩
 
 /-- Classify the actual machine successor using the checked instruction rule. -/
-theorem PointFrame.checkedStep {a : PointFrame} {T : TokEnv} {c : Code} {D : Dom}
+theorem PointFrame.checkedStep {a : PointFrame} {T : TokEnv} {c : Code} {table : List (Fn × Dom)} {D : Dom}
     {s t : Arm64.State} (checked : a.fn.check c = true)
     (entry : Entry D a.fn.entry a.entryState)
     (pre : Sig.Pre a.fn.sig T a.parameters a.loans a.entryState)
     (mapped : Mapped ((Sig.spec a.fn.sig T).perm
       (a.parameters, a.loans) a.entryState) a.entryState.mem)
-    (calls : a.fn.CalleesOk c D T)
-    (resolve : ∀ target g, a.fn.callees.lookup target = some g →
-      ∃ f : Fn, f.entry = target ∧ f.sig = g ∧ f.check c = true)
+    (calls : a.fn.CalleesWith c D T (linkedTarget table))
+    (bodyChecked : ∀ f d, (f, d) ∈ table → f.check c = true)
     (point : a.atPoint T s) (step : A64.Step c Perm.top s t) (live : t.status = .Running) :
-    a.atPoint T t ∨ a.Returned T D t ∨ a.CallContinuation T c t ∨ a.TailContinuation T c D t := by
+    a.atPoint T t ∨ a.Returned T D t ∨ a.CallContinuation T c table t ∨ a.TailContinuation T c table D t := by
   unfold Fn.check at checked
   simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at checked
   obtain ⟨⟨hst, _⟩, hck⟩ := checked
@@ -407,10 +410,10 @@ theorem PointFrame.checkedStep {a : PointFrame} {T : TokEnv} {c : Code} {D : Dom
     have rule := (Bool.and_eq_true_iff.mp hcheck).2
     split at rule
     · exact .inr (.inl (a.returnStep hst entry pre holds decode rule step))
-    · exact .inr (.inr (.inl (a.directCall hst entry pre mapped holds hpc calls decode rule step (resolve _))))
-    · exact .inr (.inr (.inl (a.registerCall hst entry pre mapped holds hpc calls decode rule step resolve)))
+    · exact .inr (.inr (.inl (a.directCall hst entry pre mapped holds hpc calls decode rule step bodyChecked)))
+    · exact .inr (.inr (.inl (a.registerCall hst entry pre mapped holds hpc calls decode rule step bodyChecked)))
     · split at rule
-      · exact .inr (.inr (.inr (a.tailCall hst entry pre mapped holds hpc calls decode rule step (resolve _))))
+      · exact .inr (.inr (.inr (a.tailCall hst entry pre mapped holds hpc calls decode rule step bodyChecked)))
       · exact .inl (localStep rule)
     · simp only [Bool.and_eq_true, decide_eq_true_eq] at rule
       obtain ⟨rfl, hsvc⟩ := rule
@@ -424,13 +427,13 @@ theorem reach_linked_points {f : Fn} {c : Code} {D : Dom} {T : TokEnv}
     {resume : PointFrame → PointFrame → Arm64.State → Prop}
     (checked : f.check c = true) (entry : Entry D f.entry s0)
     (pre : Sig.Pre f.sig T ιp F s0)
-    (initial : suspended ⟨f, s0, ιp, F⟩ [])
+    (initial : suspended ⟨f, s0, ιp, F, D⟩ [])
     (dispatch : ∀ {a stack s t}, InD D s → A64.Step c Perm.top s t →
       a.atPoint T s → suspended a stack → InD D t →
       ∃ b next, Generic.FrameMove resume a t stack b next ∧ b.atPoint T t ∧ suspended b next)
     (steps : Core.Steps (A64.Step c Perm.top) (InD D) s0 u) (inside : InD D u) :
     ∃ frame stack, frame.atPoint T u ∧ suspended frame stack := by
-  have start : (PointFrame.mk f s0 ιp F).atPoint T s0 := at_entry checked entry pre
+  have start : (PointFrame.mk f s0 ιp F D).atPoint T s0 := at_entry checked entry pre
   exact Generic.reach_frames start initial dispatch steps inside
 
 theorem pcOf_sub {f : Fn} (hst : f.structOk = true) {k : Nat} (hk : k < f.size) :
@@ -545,7 +548,7 @@ theorem points_of_linked_dispatch {f : Fn} {c : Code} {D : Dom} {T : TokEnv}
     {resume : PointFrame → PointFrame → Arm64.State → Prop}
     (checked : f.check c = true) (entry : Entry D f.entry s0)
     (pre : Sig.Pre f.sig T ιp F s0)
-    (initial : suspended ⟨f, s0, ιp, F⟩ [])
+    (initial : suspended ⟨f, s0, ιp, F, D⟩ [])
     (dispatch : ∀ {a stack s t}, InD D s → A64.Step c Perm.top s t →
       a.atPoint T s → suspended a stack → InD D t →
       ∃ b next, Generic.FrameMove resume a t stack b next ∧ b.atPoint T t ∧ suspended b next)
@@ -567,7 +570,7 @@ theorem points_of_linked_table {f : Fn} {c : Code} {D : Dom} {T : TokEnv}
     {resume : PointFrame → PointFrame → Arm64.State → Prop}
     (checked : f.check c = true) (entry : Entry D f.entry s0)
     (pre : Sig.Pre f.sig T ιp F s0)
-    (initial : suspended ⟨f, s0, ιp, F⟩ [])
+    (initial : suspended ⟨f, s0, ιp, F, D⟩ [])
     (dispatch : ∀ {a stack s t}, InD D s → A64.Step c Perm.top s t →
       a.atPoint T s → suspended a stack → InD D t →
       ∃ b next, Generic.FrameMove resume a t stack b next ∧ b.atPoint T t ∧ suspended b next)
