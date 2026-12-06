@@ -2005,7 +2005,7 @@ impl Gen<'_> {
             thms += &format!("\n    def cert : Cert := {main}\n\n    ");
             for k in 0..ents.len() {
                 thms += &format!(
-                    "theorem tab_{k} : (refuteQuery ref_{k}.1).check ref_{k}.2 = true := by decide +kernel\n"
+                    "theorem tab_{k} : refCheck ref_{k}.1 ref_{k}.2 = true := by decide +kernel\n"
                 );
             }
             let tab = if ents.is_empty() {
@@ -2293,7 +2293,7 @@ fn general(
             int0(p[2])?
         ));
     }
-    let mut pre = format!("[{}]", facts.join(", "));
+    let mut pre = format!("([{}] : List Tm)", facts.join(", "));
     let mut auto_pre = "[]".to_string();
     if typed {
         let caps = if o.no_cap {
@@ -2452,10 +2452,12 @@ fn general(
             res.insert("why".into(), json!(why));
             return Ok(1);
         }
+        // the entry facts given (`--pre`, `--sext`, `--range`) and the signatures' bounds join
+        // each candidate's precondition and its cuts' facts, as in the Lean proposer
         if o.prove && !o.kernel {
             // one Lean run: the proof module picks the candidate (Houdini, check) and proves it
             let pick = format!(
-                "(pickCert codeL DL eL codeR DR eR {auto_pre} {uni} {} [{}] {base}).1",
+                "(pickCert codeL DL eL codeR DR eR {pre} {uni} {} [{}] {base}).1",
                 if sty { "true" } else { "false" },
                 cands.join(", ")
             );
@@ -2468,7 +2470,7 @@ fn general(
         // each candidate with the signatures' entry facts, the facts that are not inductive
         // dropped (Houdini), then the checker; then again with the types' unary facts
         format!(
-            "let A := {auto_pre}\n  let U := {uni}\n  let cands : List Cert := [{}]\n  let prep := fun (u : Bool) (X0 : Cert) => houdini {{ X0 with pre := X0.pre ++ A, cuts := X0.cuts.map fun (C : Cut) => {{ C with facts := A ++ C.facts, uniL := if u then U false C.pcL else [], uniR := if u then U true C.pcR else [] }} }} codeL DL eL codeR DR eR 8\n  let first := fun (u : Bool) => cands.foldl (fun (acc : Cert × Bool) (Y0 : Cert) => if acc.2 then acc else let Y := prep u Y0; (Y, check codeL DL eL codeR DR eR Y)) ({base}, false)\n  let r := first false\n  let (X, ok) := if r.2 || !{} then r else first true\n{}",
+            "let A := {pre}\n  let U := {uni}\n  let cands : List Cert := [{}]\n  let prep := fun (u : Bool) (X0 : Cert) => houdini {{ X0 with pre := X0.pre ++ A, cuts := X0.cuts.map fun (C : Cut) => {{ C with facts := A ++ C.facts, uniL := if u then U false C.pcL else [], uniR := if u then U true C.pcR else [] }} }} codeL DL eL codeR DR eR 8\n  let first := fun (u : Bool) => cands.foldl (fun (acc : Cert × Bool) (Y0 : Cert) => if acc.2 then acc else let Y := prep u Y0; (Y, check codeL DL eL codeR DR eR Y)) ({base}, false)\n  let r := first false\n  let (X, ok) := if r.2 || !{} then r else first true\n{}",
             cands.join(", "),
             if sty { "true" } else { "false" },
             if o.kernel {
@@ -3035,6 +3037,119 @@ pub struct VerifyArgs {
     /// The module must export MODULE.certificate.
     #[arg(long, value_name = "MODULE", conflicts_with = "in_place")]
     a64_l4: Option<String>,
+    /// Several functions of one RV64 ELF (`ORIG.elf:F1,F2 C1.s,C2.s`): a hand-written region
+    /// equivalence `FUNC=Module.theorem` used for FUNC in place of the checks (repeatable;
+    /// docs/rel/multi-region.md).
+    #[arg(long, value_name = "FUNC=THEOREM")]
+    region_proof: Vec<String>,
+    /// Several functions: the Lean module name of the generated instance (`L4Gen.<NAME>`).
+    #[arg(long, value_name = "NAME")]
+    name: Option<String>,
+    /// Several functions: the Lean project directory.
+    #[arg(long, default_value = "lean")]
+    lean: String,
+    /// Several functions: build the generated modules.
+    #[arg(long)]
+    build: bool,
+    /// Several functions: replace existing generated modules.
+    #[arg(long)]
+    overwrite: bool,
+}
+
+/// `ORIG.elf:F1,F2,…`: the ELF and the function names, when more than one.
+fn multi_functions(left: &str) -> Option<(&str, Vec<&str>)> {
+    let (elf, fs) = left.rsplit_once(':')?;
+    if !fs.contains(',') {
+        return None;
+    }
+    Some((elf, fs.split(',').collect()))
+}
+
+impl VerifyArgs {
+    /// `verify ORIG.elf:F1,F2 C1.s,C2.s`: the multi-region L4 instance (`l4multi`).
+    fn run_multi(&self, elf: &str, fs: &[&str]) -> (serde_json::Map<String, Value>, u8) {
+        let mut res = serde_json::Map::new();
+        let cands: Vec<&str> = self.right.split(',').collect();
+        let err = |m: String| {
+            let mut r = serde_json::Map::new();
+            r.insert("status".into(), json!("invalid-input"));
+            r.insert("error".into(), json!(m));
+            (r, 3u8)
+        };
+        if cands.len() != fs.len() {
+            return err(format!(
+                "{} functions but {} candidates (CANDIDATE is C1.s,C2.s,… in the same order)",
+                fs.len(),
+                cands.len()
+            ));
+        }
+        let mut proofs = std::collections::BTreeMap::new();
+        for p in &self.region_proof {
+            match p.split_once('=') {
+                Some((f, t)) if fs.contains(&f) => {
+                    proofs.insert(f, t);
+                }
+                _ => {
+                    return err(format!(
+                        "--region-proof {p}: expected FUNC=THEOREM, FUNC one of {fs:?}"
+                    ));
+                }
+            }
+        }
+        let regions = fs
+            .iter()
+            .zip(&cands)
+            .map(|(f, c)| match proofs.get(f) {
+                Some(t) => format!("{f}:{c}@{t}"),
+                None => format!("{f}:{c}"),
+            })
+            .collect();
+        let name = self.name.clone().unwrap_or_else(|| {
+            let stem = std::path::Path::new(elf)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Multi");
+            let mut cs: Vec<char> = stem.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+            if let Some(c) = cs.first_mut() {
+                *c = c.to_ascii_uppercase();
+            }
+            let s: String = cs.into_iter().collect();
+            if s.starts_with(|c: char| c.is_ascii_uppercase()) {
+                s
+            } else {
+                format!("M{s}")
+            }
+        });
+        let spec = crate::l4multi::MultiSpec {
+            elf: elf.to_owned(),
+            regions,
+            name,
+            lean: self.lean.clone().into(),
+            keep: self.keep.clone().map(Into::into),
+            build: self.build,
+            force: false,
+            overwrite: self.overwrite,
+            exe: None,
+        };
+        match spec.generate() {
+            Ok(v) => {
+                res.insert(
+                    "status".into(),
+                    json!(if self.build { "proved" } else { "generated" }),
+                );
+                res.insert("level".into(), json!("L4"));
+                if let Value::Object(m) = v {
+                    res.extend(m);
+                }
+                (res, 0)
+            }
+            Err(e) => {
+                res.insert("status".into(), json!("failed"));
+                res.insert("error".into(), json!(e));
+                (res, 1)
+            }
+        }
+    }
 }
 
 #[derive(clap::Parser)]
@@ -3060,7 +3175,9 @@ pub fn verify_main(args: &[String]) -> std::process::ExitCode {
 
 impl VerifyArgs {
     pub fn run(&self) -> std::process::ExitCode {
-        let deployed = if self.thumb_l4 {
+        let deployed = if let Some((elf, fs)) = multi_functions(&self.left) {
+            Some(self.run_multi(elf, &fs))
+        } else if self.thumb_l4 {
             Some(crate::deploy::verify_thumb_l4(
                 &self.left,
                 &self.right,

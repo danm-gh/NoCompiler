@@ -11,7 +11,7 @@ use nocompiler_ir::{
 
 use crate::{
     emu::Mark,
-    infer::{Registers, Rng, Run, loop_candidates, loop_points},
+    infer::{Registers, Rng, Run, buffer_facts_for, buffers_of, loop_candidates, loop_points},
     prove::Side,
     relcert::REGS_A64,
 };
@@ -83,9 +83,26 @@ impl Cfg {
     }
 
     fn loops(&self) -> Vec<Vec<u64>> {
-        loop_points(self.entry, self.entry + 4 * self.insns.len() as u64, |pc| {
-            self.insns[((pc - self.entry) / 4) as usize].1
-        })
+        loop_points(
+            self.entry,
+            self.entry + 4 * self.insns.len() as u64,
+            |pc| self.insns[((pc - self.entry) / 4) as usize].1,
+            |pc| {
+                !matches!(
+                    self.insns[((pc - self.entry) / 4) as usize].0.flow,
+                    Flow::Branch(_) | Flow::Return
+                )
+            },
+            // `b.cond` reads the flags, which a cut does not relate: the instruction before it
+            |pc| {
+                let i = &self.insns[((pc - self.entry) / 4) as usize].0;
+                if matches!(i.flow, Flow::CondBranch(_)) && i.mnemonic.starts_with("b.") {
+                    pc - 4
+                } else {
+                    pc
+                }
+            },
+        )
     }
 }
 
@@ -146,6 +163,7 @@ impl Program {
         zone: u64,
     ) -> Result<(Machine<'a>, Vec<Mark>), TraceFailure> {
         let mut m = Machine::over(memory);
+        m.log = Some(Vec::new());
         for (r, &value) in entry.iter().enumerate() {
             m.set_reg(offset(r), 8, value);
         }
@@ -211,7 +229,8 @@ fn sample_input(rng: &mut Rng) -> ([u64; 32], MemoryMap) {
     // the seeded range so that the affine solver sees more than page-aligned pointers.
     for (r, value) in entry.iter_mut().enumerate().skip(ABI.arg_start).take(8) {
         if *value & 1 == 0 {
-            *value = (*value >> 32) % 17;
+            // short counts, and some up to 64 (the buffer facts' extents come from these runs)
+            *value = (*value >> 32) % if *value & 2 == 0 { 17 } else { 65 };
         } else {
             let base = 0x1000_0000 + (r as u64) * 0x0100_0000 + ((*value >> 32) % 1024) * 4096;
             *value = base + 8 + (*value >> 16) % 64;
@@ -293,9 +312,36 @@ pub(crate) fn propose(
             format!("sampling supports a stack zone of at most {STACK} bytes"),
         ));
     }
+    let runs = sample_runs(&l, &r, &ll, &lr, outs, zone)?;
+    // the buffers the samples access: entry facts (no wrap, no overlap with each other or the
+    // stack), as on RV64 (`infer::buffer_facts`)
+    let mut head = head;
+    for f in buffer_facts_for(&a64_buffers(&runs, zone), zone, ABI.names) {
+        head += &format!("pre {f}\n");
+    }
+    let candidates = loop_candidates(&runs, &ll, &lr, &head, ABI);
+    if candidates.is_empty() {
+        return Err(InferenceFailure::new(
+            "no_loop_cut_alignment",
+            "no loop cut alignment found in the clean samples",
+        ));
+    }
+    Ok(candidates)
+}
+
+/// Paired sample runs of both sides (the loop points marked), at least 3.
+fn sample_runs(
+    l: &Cfg,
+    r: &Cfg,
+    ll: &[Vec<u64>],
+    lr: &[Vec<u64>],
+    outs: &[u8],
+    zone: u64,
+) -> Result<Vec<Run>, InferenceFailure> {
+    let (ll, lr) = (ll.to_vec(), lr.to_vec());
     let lift =
         |cfg| Program::new(cfg).map_err(|err| InferenceFailure::new("unsupported_sampling", err));
-    let (l, r) = (lift(&l)?, lift(&r)?);
+    let (l, r) = (lift(l)?, lift(r)?);
     let mut rng = Rng(1);
     let mut runs = Vec::new();
     // Sampling only filters the data used to suggest invariants. In particular
@@ -310,13 +356,15 @@ pub(crate) fn propose(
             l.trace(&entry, &memory, &ll, zone),
             r.trace(&entry, &memory, &lr, zone),
         ) {
-            (Ok((ml, left)), Ok((mr, right)))
+            (Ok((mut ml, left)), Ok((mut mr, right)))
                 if same_observation(&ml, &mr, outs, entry[SP], zone, &memory) =>
             {
                 marks += left.len() + right.len();
+                let mut log = ml.log.take().unwrap_or_default();
+                log.extend(mr.log.take().unwrap_or_default());
                 runs.push(Run {
                     entry,
-                    log: vec![],
+                    log,
                     left,
                     right,
                 });
@@ -344,14 +392,33 @@ pub(crate) fn propose(
             ),
         ));
     }
-    let candidates = loop_candidates(&runs, &ll, &lr, &head, ABI);
-    if candidates.is_empty() {
-        return Err(InferenceFailure::new(
-            "no_loop_cut_alignment",
-            "no loop cut alignment found in the clean samples",
-        ));
+    Ok(runs)
+}
+
+/// The buffers of the runs, each extent rounded up to twice a power of two: a sampled maximum
+/// count is below the precondition's bound (`x1 <=u 64`), and a larger extent only strengthens
+/// the entry fact (the caller's buffers are further from the stack).
+fn a64_buffers(runs: &[Run], zone: u64) -> Vec<(usize, u64, bool)> {
+    buffers_of(runs, zone, SP, ABI.arg_start)
+        .into_iter()
+        .map(|(q, l, w)| (q, 2 * l.next_power_of_two(), w))
+        .collect()
+}
+
+/// The buffer entry facts of a pair (certificate notation), from sample runs; none when the
+/// pair has no loops or cannot be sampled. For the Lean proposer, which takes them as `pre`.
+pub(crate) fn buffer_pre(l: &Side, r: &Side, outs: &[u8], zone: u64) -> Vec<String> {
+    let (Ok(l), Ok(r)) = (Cfg::new(l), Cfg::new(r)) else {
+        return vec![];
+    };
+    let (ll, lr) = (l.loops(), r.loops());
+    if ll.is_empty() && lr.is_empty() || zone > STACK {
+        return vec![];
     }
-    Ok(candidates)
+    match sample_runs(&l, &r, &ll, &lr, outs, zone) {
+        Ok(runs) => buffer_facts_for(&a64_buffers(&runs, zone), zone, ABI.names),
+        Err(_) => vec![],
+    }
 }
 
 #[cfg(test)]
@@ -381,10 +448,14 @@ mod tests {
         let memory = MemoryMap::new();
         let loops = cfg.loops();
         let p = Program::new(&cfg).unwrap();
-        assert_eq!(loops, vec![vec![0x1008]]);
+        assert_eq!(loops, vec![vec![0x1008, 0x100c]]);
         let (end, marks) = p.trace(&entry, &memory, &loops, 16).unwrap();
         assert_eq!(
-            marks.iter().map(|m| m.regs[1]).collect::<Vec<_>>(),
+            marks
+                .iter()
+                .filter(|m| m.pc == 0x1008)
+                .map(|m| m.regs[1])
+                .collect::<Vec<_>>(),
             [3, 2, 1]
         );
         assert_eq!(marks[0].regs[SP], 0x7ff0);

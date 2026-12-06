@@ -49,6 +49,8 @@ def lower : Instr → Option (List Op)
   | .smull rdLo rdHi rn rm => some (multiplyWide true rdLo rdHi rn rm)
   | .umlal rdLo rdHi rn rm => some (multiplyWideAccumulate false rdLo rdHi rn rm)
   | .smlal rdLo rdHi rn rm => some (multiplyWideAccumulate true rdLo rdHi rn rm)
+  | .smlalxy rdLo rdHi rn rm nTop mTop => some (multiplyHalfWideAccumulate rdLo rdHi rn rm nTop mTop)
+  | .smlald rdLo rdHi rn rm swap => some (multiplyDualWideAccumulate rdLo rdHi rn rm swap)
   | .bfc rd lsb msb => some (clearBits rd lsb msb)
   | .bfi rd rn lsb msb => some (insertBits rd rn lsb msb)
   | .bfx signed rd rn lsb wm1 => some (extractBits signed rd rn lsb wm1)
@@ -146,6 +148,8 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
   case smull rdLo rdHi rn rm => subst ops; rw [smull_run prof]
   case umlal rdLo rdHi rn rm => subst ops; rw [umlal_run prof]
   case smlal rdLo rdHi rn rm => subst ops; rw [smlal_run prof]
+  case smlalxy rdLo rdHi rn rm nTop mTop => subst ops; rw [smlalxy_run prof rdLo rdHi rn rm nTop mTop s (by simpa [Instr.feature, Profile.allowsFeature] using hallow)]
+  case smlald rdLo rdHi rn rm swap => subst ops; rw [smlald_run prof rdLo rdHi rn rm swap s (by simpa [Instr.feature, Profile.allowsFeature] using hallow)]
   case bfc rd lsb msb => subst ops; rw [clearBits_run prof]
   case bfi rd rn lsb msb => subst ops; rw [insertBits_run prof]
   case bfx signed rd rn lsb wm1 => subst ops; rw [extractBits_run prof]
@@ -368,6 +372,14 @@ def isa (prof : Profile) : IsaLowering 32 where
       subst ops
       rw [smlal_run prof]
       simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case smlalxy rdLo rdHi rn rm nTop mTop =>
+      subst ops
+      rw [smlalxy_run prof rdLo rdHi rn rm nTop mTop s (by simpa [Instr.feature, Profile.allowsFeature] using hallow)]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature, show prof.dsp = true from hallow]
+    case smlald rdLo rdHi rn rm swap =>
+      subst ops
+      rw [smlald_run prof rdLo rdHi rn rm swap s (by simpa [Instr.feature, Profile.allowsFeature] using hallow)]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature, show prof.dsp = true from hallow]
     case bfc rd lsb msb =>
       subst ops
       rw [clearBits_run prof]

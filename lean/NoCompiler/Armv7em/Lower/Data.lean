@@ -1038,4 +1038,46 @@ theorem smlal_run (prof : Profile) (rdLo rdHi rn rm : Reg4) (s : State) :
   simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideMultiplyData, wideMultiplyWords, splitWideWord, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, eq_comm (a := Reg4.pc), hlo, hhi, heq, hs]
 
+private def wideHalfMultiplyData (nTop mTop : Bool) (args : List Word32) (flags : Flags) :
+    List Word32 × Flags := (wideHalfMultiplyWords nTop mTop args, flags)
+
+private def wideDualMultiplyData (swap : Bool) (args : List Word32) (flags : Flags) :
+    List Word32 × Flags := (wideDualMultiplyWords swap args, flags)
+
+def multiplyHalfWideAccumulate (rdLo rdHi rn rm : Reg4) (nTop mTop : Bool) : List Op :=
+  dataWriteWith (rdLo == rdHi) [rdLo, rdHi] [rn, rm, rdLo, rdHi] (.wideHalfMultiply nTop mTop) 4
+
+def multiplyDualWideAccumulate (rdLo rdHi rn rm : Reg4) (swap : Bool) : List Op :=
+  dataWriteWith (rdLo == rdHi) [rdLo, rdHi] [rn, rm, rdLo, rdHi] (.wideDualMultiply swap) 4
+
+theorem smlalxy_run (prof : Profile) (rdLo rdHi rn rm : Reg4) (nTop mTop : Bool) (s : State)
+    (hp : prof.dsp = true) :
+    MOp.run sem (multiplyHalfWideAccumulate rdLo rdHi rn rm nTop mTop) (view s) =
+      ((exec prof (.smlalxy rdLo rdHi rn rm nTop mTop) s).elim .fault (fun t => .ok (view t)), []) := by
+  unfold multiplyHalfWideAccumulate
+  rw [dataWriteWith_run (operation := wideHalfMultiplyData nTop mTop)
+    (hsem := by intro args flags aux; cases flags; rfl)]
+  by_cases hlo : rdLo = Reg4.pc <;>
+  by_cases hhi : rdHi = Reg4.pc <;>
+  by_cases heq : rdLo = rdHi <;>
+  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideHalfMultiplyData,
+    wideHalfMultiplyWords, splitWideWord, exec, Instr.feature, Profile.allowsFeature, hp,
+    itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, eq_comm (a := Reg4.pc), hlo, hhi, heq, hs]
+
+theorem smlald_run (prof : Profile) (rdLo rdHi rn rm : Reg4) (swap : Bool) (s : State)
+    (hp : prof.dsp = true) :
+    MOp.run sem (multiplyDualWideAccumulate rdLo rdHi rn rm swap) (view s) =
+      ((exec prof (.smlald rdLo rdHi rn rm swap) s).elim .fault (fun t => .ok (view t)), []) := by
+  unfold multiplyDualWideAccumulate
+  rw [dataWriteWith_run (operation := wideDualMultiplyData swap)
+    (hsem := by intro args flags aux; cases flags; rfl)]
+  by_cases hlo : rdLo = Reg4.pc <;>
+  by_cases hhi : rdHi = Reg4.pc <;>
+  by_cases heq : rdLo = rdHi <;>
+  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
+  simp [dataResult, assignWords, installFlags, preserveNZCV, view, wideDualMultiplyData,
+    wideDualMultiplyWords, splitWideWord, exec, Instr.feature, Profile.allowsFeature, hp,
+    itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, eq_comm (a := Reg4.pc), hlo, hhi, heq, hs]
+
 end NoCompiler.Armv7em.Lower

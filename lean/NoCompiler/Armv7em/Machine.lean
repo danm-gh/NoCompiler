@@ -204,6 +204,19 @@ def signExtendHalf (x : Word32) (top : Bool) : Int :=
   let h : BitVec 16 := if top then x.extractLsb' 16 16 else x.extractLsb' 0 16
   h.toInt
 
+/-- Sign-extend the low or high 16-bit halfword of `x` to 64 bits. -/
+def signExtendHalf64 (x : Word32) (top : Bool) : BitVec 64 :=
+  (if top then x.extractLsb' 16 16 else x.extractLsb' 0 16).signExtend 64
+
+/-- Signed 16x16 -> 64 product for `SMLAL<x><y>`. -/
+def mulHalfWide (x y : Word32) (nTop mTop : Bool) : BitVec 64 :=
+  signExtendHalf64 x nTop * signExtendHalf64 y mTop
+
+/-- Signed dual 16x16 -> 64 sum of products for `SMLALD{X}`. -/
+def mulDualWide (x y : Word32) (swap : Bool) : BitVec 64 :=
+  signExtendHalf64 x false * signExtendHalf64 y swap +
+  signExtendHalf64 x true * signExtendHalf64 y (!swap)
+
 def popcount16 (mask : BitVec 16) : Nat :=
   (List.range 16).foldl (fun acc i => if mask.getLsbD i then acc + 1 else acc) 0
 
@@ -852,6 +865,18 @@ def exec (prof : Profile) (i : Instr) (s : State) : Option State :=
           else
             let (res, ovf) := mulHalfAdd (s.reg rn) (s.reg rm) (s.reg ra) nTop mTop
             some (finish ((s.setReg rd res).setQ ovf))
+        | .smlalxy rdLo rdHi rn rm nTop mTop =>
+          if rdLo == Reg4.pc || rdHi == Reg4.pc || rdLo == rdHi then none
+          else
+            let acc : BitVec 64 := (s.reg rdHi) ++ (s.reg rdLo)
+            let p : BitVec 64 := mulHalfWide (s.reg rn) (s.reg rm) nTop mTop + acc
+            some (finish ((s.setReg rdLo (p.extractLsb' 0 32)).setReg rdHi (p.extractLsb' 32 32)))
+        | .smlald rdLo rdHi rn rm swap =>
+          if rdLo == Reg4.pc || rdHi == Reg4.pc || rdLo == rdHi then none
+          else
+            let acc : BitVec 64 := (s.reg rdHi) ++ (s.reg rdLo)
+            let p : BitVec 64 := mulDualWide (s.reg rn) (s.reg rm) swap + acc
+            some (finish ((s.setReg rdLo (p.extractLsb' 0 32)).setReg rdHi (p.extractLsb' 32 32)))
         | .smulxy rd rn rm nTop mTop =>
           if rd == Reg4.pc then none
           else

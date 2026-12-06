@@ -72,20 +72,20 @@ pub struct L4Args {
 }
 
 #[derive(PartialEq, Eq)]
-struct Seg {
-    vaddr: u64,
-    off: u64,
-    filesz: u64,
-    memsz: u64,
-    flags: u32,
+pub(crate) struct Seg {
+    pub(crate) vaddr: u64,
+    pub(crate) off: u64,
+    pub(crate) filesz: u64,
+    pub(crate) memsz: u64,
+    pub(crate) flags: u32,
 }
 
-struct ElfFile {
-    bytes: Vec<u8>,
-    entry: u64,
-    phdr: u64,
-    phnum: u64,
-    segs: Vec<Seg>,
+pub(crate) struct ElfFile {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) entry: u64,
+    pub(crate) phdr: u64,
+    pub(crate) phnum: u64,
+    pub(crate) segs: Vec<Seg>,
 }
 
 fn rd(b: &[u8], at: usize, n: usize) -> Result<u64, String> {
@@ -93,7 +93,7 @@ fn rd(b: &[u8], at: usize, n: usize) -> Result<u64, String> {
     Ok(s.iter().rev().fold(0u64, |a, &x| (a << 8) | x as u64))
 }
 
-fn parse_elf(bytes: Vec<u8>) -> Result<ElfFile, String> {
+pub(crate) fn parse_elf(bytes: Vec<u8>) -> Result<ElfFile, String> {
     let b = &bytes[..];
     if b.len() < 64 || &b[0..4] != b"\x7fELF" {
         return Err("not an ELF file".into());
@@ -301,15 +301,15 @@ fn addr_ok(t: &Text, e: u64, sites: &BTreeSet<u64>, pc: u64) -> bool {
     }
 }
 
-fn hex(v: u64) -> String {
+pub(crate) fn hex(v: u64) -> String {
     format!("0x{v:x}")
 }
 
-fn parse_hex(s: &str) -> Result<u64, String> {
+pub(crate) fn parse_hex(s: &str) -> Result<u64, String> {
     u64::from_str_radix(s.trim_start_matches("0x"), 16).map_err(|_| format!("bad hex address {s}"))
 }
 
-fn fill(template: &str, vars: &[(&str, String)]) -> String {
+pub(crate) fn fill(template: &str, vars: &[(&str, String)]) -> String {
     let mut out = template.to_owned();
     for (k, v) in vars {
         out = out.replace(&format!("@{k}@"), v);
@@ -592,9 +592,6 @@ impl L4Args {
         }
         let stage1 = fs::read_to_string(pdir.join("Stage1.lean")).map_err(|e| e.to_string())?;
         let cert = fs::read_to_string(pdir.join("cert.lean")).map_err(|e| e.to_string())?;
-        if !cert.contains("table := []") {
-            return Err("the region certificate has an agreement table: not supported".into());
-        }
 
         let left = region_words(&stage1, "L", lo, len)?;
         if left.iter().copied().ne((lo..hi)
@@ -968,6 +965,27 @@ impl Gen {
         let exports = stage1[a..b + "end NoCompiler.Typed.Export.right".len()]
             .replace("NoCompiler.Typed.Export.left", &format!("{p}.Left"))
             .replace("NoCompiler.Typed.Export.right", &format!("{p}.Right"));
+        // The agreement table: one kernel-checked refutation per entry (as `prove --kernel`).
+        let (main, ents) = crate::prove::split_table(cert.trim())?;
+        let mut refs = String::new();
+        let mut tabs = String::new();
+        for (k, e) in ents.iter().enumerate() {
+            let _ = writeln!(
+                refs,
+                "def ref_{k} : List (Tm × Bool) × List Typed.Cert := {e}"
+            );
+            let _ = writeln!(
+                tabs,
+                "theorem tab_{k} : (refuteQuery ref_{k}.1).check ref_{k}.2 = true := by decide +kernel"
+            );
+        }
+        let tab = if ents.is_empty() {
+            "trivial".to_owned()
+        } else {
+            let mut v: Vec<String> = (0..ents.len()).map(|k| format!("tab_{k}")).collect();
+            v.push("trivial".into());
+            format!("⟨{}⟩", v.join(", "))
+        };
         let line = |pre: &str| {
             stage1
                 .lines()
@@ -981,10 +999,9 @@ impl Gen {
 both sides linked at the region's address (`orig.s`: the region of `{orig}`, disassembled).\nThe typed exports `Left` (the original's words)\n\
 and `Right` (the candidate), and the region certificate `R.cert`, which observes every register.\n-/\n\
 {exports}\n\nnamespace {p}.R\nopen NoCompiler NoCompiler.Rel\n{code_l}\n{code_r}\nopen {p}.Left in\ndef fnL : Typed.Fn := fn_{fname}\nopen {p}.Right in\ndef fnR : Typed.Fn := fn_{fname}\n\
-def cert : Cert := {cert}\ntheorem tab_ok : TableOk cert.table := trivial\nend {p}.R\n",
+{refs}def cert : Cert := {main}\n{tabs}theorem tab_ok : TableOk cert.table := {tab}\nend {p}.R\n",
             code_l = line("def codeL : Code")?,
             code_r = line("def codeR : Code")?,
-            cert = cert.trim(),
         ))
     }
 }
@@ -1101,7 +1118,7 @@ fn region_words(stage: &str, side: &str, lo: u64, len: u64) -> Result<Vec<u32>, 
 }
 
 /// The ELF symbol `name` (`.symtab`, a function): its address and size.
-fn find_symbol(b: &[u8], name: &str) -> Result<(u64, u64), String> {
+pub(crate) fn find_symbol(b: &[u8], name: &str) -> Result<(u64, u64), String> {
     let (shoff, shnum) = (rd(b, 40, 8)?, rd(b, 60, 2)?);
     for i in 0..shnum {
         let s = (shoff + 64 * i) as usize;
@@ -1129,7 +1146,7 @@ fn find_symbol(b: &[u8], name: &str) -> Result<(u64, u64), String> {
 }
 
 /// What a failing generated theorem checks, for the build log's errors in `dir`.
-fn diagnose(dir: &Path, log: &str) -> Vec<String> {
+pub(crate) fn diagnose(dir: &Path, log: &str) -> Vec<String> {
     let mut out = Vec::new();
     for l in log.lines() {
         let Some(rest) = l.strip_prefix("error: ") else {
@@ -1194,7 +1211,7 @@ fn diagnose(dir: &Path, log: &str) -> Vec<String> {
 
 /// `target` relative to the directory `from`, for `file_tree`, which reads a relative path from the
 /// module's directory: the generated modules move with the checkout.
-fn relative(target: &Path, from: &Path) -> String {
+pub(crate) fn relative(target: &Path, from: &Path) -> String {
     let from = std::env::current_dir().map_or(from.to_path_buf(), |c| c.join(from));
     let from: Vec<_> = from
         .components()
