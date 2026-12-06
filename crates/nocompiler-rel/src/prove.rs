@@ -2268,15 +2268,23 @@ fn general(
         ));
     }
     let mut pre = format!("([{}] : List Tm)", facts.join(", "));
-    let mut auto_pre = "[]".to_string();
+    // the facts added to a proposed certificate's entry and to every cut (entry values are fixed,
+    // so the checker re-establishes them at each cut from the entry's)
+    let mut auto_pre = if facts.is_empty() {
+        "[]".to_string()
+    } else {
+        pre.clone()
+    };
     if typed {
         let caps = if o.no_cap {
             ""
         } else {
             " ++ sigCapSeps sigL ++ sigCapSeps sigR"
         };
-        auto_pre = format!("(sigBounds sigL ++ sigBounds sigR{caps}).eraseDups");
-        pre = format!("({pre} ++ {auto_pre})");
+        let sig = format!("(sigBounds sigL ++ sigBounds sigR{caps}).eraseDups");
+        pre = format!("({pre} ++ {sig})");
+        // (a typed pair's certificate precondition must follow from the signatures: sigPreOk2)
+        auto_pre = sig;
     }
     let g = Gen {
         o,

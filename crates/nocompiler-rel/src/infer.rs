@@ -53,21 +53,23 @@ impl Rng {
 /// Targets of backward branches and jumps inside the function that close a cycle (loop heads),
 /// and the block leaders of each loop body after its head.
 pub fn loops(code: &Code) -> Vec<Vec<u64>> {
-    loop_points(
-        code.lo,
-        code.hi,
-        |pc| match code.instr(pc) {
-            Some(Instr::Branch(_, _, _, imm)) | Some(Instr::Jal(_, imm)) => {
-                Some(pc.wrapping_add(imm.signed() as u64))
-            }
-            _ => None,
-        },
-        // a plain jump and a return do not fall through; a call returns to the next instruction
-        |pc| match code.instr(pc) {
-            Some(Instr::Jal(rd, _)) | Some(Instr::Jalr(rd, _, _)) => rd.0 != 0,
-            _ => true,
-        },
-    )
+    let target = |pc: u64| match code.instr(pc) {
+        Some(Instr::Branch(_, _, _, imm)) | Some(Instr::Jal(_, imm)) => {
+            Some(pc.wrapping_add(imm.signed() as u64))
+        }
+        _ => None,
+    };
+    // a plain jump and a return do not fall through; a call returns to the next instruction
+    let falls = |pc: u64| match code.instr(pc) {
+        Some(Instr::Jal(rd, _)) | Some(Instr::Jalr(rd, _, _)) => rd.0 != 0,
+        _ => true,
+    };
+    // the function's loops, then those of the functions it calls (run as part of it)
+    let mut out = loop_points(code.lo, code.hi, target, falls);
+    for &(a, n) in &code.extra {
+        out.extend(loop_points(a, a + n, target, falls));
+    }
+    out
 }
 
 /// `to` is reachable from `from` inside `[lo, hi)` by fall-through and branch edges.

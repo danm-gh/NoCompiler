@@ -128,6 +128,20 @@ what = "main's second call passes a pointer off the borrowed region"
 run = ["{bin}/nocompiler-typed", "check", "tests/negative/zone-toy/pre.s"]
 
 [[case]]
+id = "rv64-prove-call-loop"
+label = "positive"
+what = "a call to a summing loop ~ the loop inline (the callee runs as part of the caller)"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/calls_loop.s:call_l", "examples/rel/calls_loop.s:call_r", "--zone", "16", "--range", "a1:0:64", "--prove"]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "rv64-prove-call-loop-bad"
+label = "semantic-negative"
+what = "a call to a summing loop ~ the loop inline adding 1 twice"
+run = ["{bin}/nocompiler-rel", "prove", "examples/rel/calls_loop.s:call_l", "examples/rel/calls_loop.s:call_bad", "--zone", "16", "--range", "a1:0:64", "--prove"]
+accept_json = { verdict = "accept" }
+
+[[case]]
 id = "zone-prove-candidate"
 label = "positive"
 what = "f ~ f′: equivalent and both typed"
