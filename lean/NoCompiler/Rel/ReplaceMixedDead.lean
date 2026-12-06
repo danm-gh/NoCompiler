@@ -563,4 +563,176 @@ theorem sysHypV_of_regs {foot : NoCompiler.State → Word → Prop}
 
 end
 
+/-! ## H-exit from checks -/
+
+/-- A step of the region at `pc` (`regionOk`, `ra` 4-aligned) keeps `ra` and goes to `ra` or to
+    a static successor. -/
+theorem region_step {E : SysEnv} {imgL : Image} {D : Dom} {e : Word} {l l' : RV64Mixed.State}
+    (hr : regionOk imgL.fetch D e l.integer.pc = true) (hra4 : aligned (l.integer.reg Reg.ra) 4)
+    (st : stepM E imgL l l') :
+    l'.integer.reg Reg.ra = l.integer.reg Reg.ra ∧
+      (l'.integer.pc = l.integer.reg Reg.ra ∨ ∃ raw op L, imgL.fetch l.integer.pc = some raw ∧
+        decodeFetched raw = some op ∧ staticSuccs l.integer.pc raw.1 op = some L ∧
+        l'.integer.pc ∈ L) := by
+  unfold regionOk at hr
+  rcases st with sm | ⟨f, _, _⟩
+  · have hmem := fun {raw op L} f d hL => step_succ (raw := raw) (op := op) (L := L) sm f d hL
+    obtain ⟨raw, op, f, d, _, run⟩ := step_inv sm
+    rw [f] at hr
+    obtain ⟨wd, w⟩ := raw
+    cases wd with
+    | compressed => simp at hr
+    | ordinary =>
+      simp only at hr
+      rw [d] at hr
+      cases op with
+      | integer i =>
+        simp only [Bool.and_eq_true] at hr
+        obtain ⟨hk, _⟩ := hr
+        have hm := fun {L} (hL : staticSuccs l.integer.pc _ _ = some L) => hmem (L := L) f d hL
+        simp only [RV64Mixed.exec] at run
+        obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp run
+        have hkr : u.reg Reg.ra = l.integer.reg Reg.ra := execInteger_reg hu (keepsRS_rd hk).1
+        refine ⟨hkr, ?_⟩
+        cases hsc : staticSuccs l.integer.pc .ordinary (.integer i) with
+        | some L => exact .inr ⟨_, _, L, f, d, hsc, hm hsc⟩
+        | none =>
+          cases i with
+          | jalr rd rs off =>
+            simp only [keepsRS, Bool.and_eq_true, beq_iff_eq] at hk
+            obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hk
+            refine .inl ?_
+            show u.pc = _
+            rw [(execInteger_jalr hu).1, ret_target hra4]
+          | ecall => simp [keepsRS] at hk
+          | _ => simp [staticSuccs, succI] at hsc
+      | _ => simp at hr
+  · rw [f] at hr; dsimp only at hr; rw [decode_ecall] at hr; simp [keepsRS] at hr
+
+/-- The region word at `pc`: its static successors outside `D` are where the registers that agree
+    are among `V0`. -/
+def exitOk (fetch : Word → Option (Width × BitVec 32)) (D : Dom) (K : DeadMap)
+    (V0 : RV64MixedLower.Reg → Bool) (pc : Word) : Bool :=
+  match fetch pc with
+  | some raw =>
+    match decodeFetched raw with
+    | some op =>
+      match staticSuccs pc raw.1 op with
+      | some L => L.all fun t => decide (D.mem t) || vLe (vAt K t) V0
+      | none => true
+    | none => true
+  | none => true
+
+/-- The return sites `pc + 4` of the call sites `S`: the registers that agree there are among
+    `V0`. -/
+def retOk (K : DeadMap) (V0 : RV64MixedLower.Reg → Bool) (S : List Word) : Bool :=
+  S.all fun pc => vLe (vAt K (pc + 4)) V0
+
+section
+variable (E : SysEnv) (imgL : Image) (P : Dom) (s0 : RV64Mixed.State)
+
+/-- A running state in `D` has `ra` at a return site of `S`. -/
+def RaInv (D : Dom) (S : List Word) (l : RV64Mixed.State) : Prop :=
+  live l → D.mem l.integer.pc → l.integer.reg Reg.ra ∈ S.map (· + 4)
+
+variable {E imgL P s0}
+
+/-- **`ra` is a return site in the region**, by the invariant's induction (`entInv_reached`). -/
+theorem raInv_reached {D : Dom} {e e' : Word} {S : List Word}
+    (hcfi : CfiHyp E imgL P s0 D e)
+    (hscan : ∀ pc, cfiOk imgL.fetch D e' pc = true) (he' : ¬ D.mem e')
+    (hreg : ∀ pc, D.mem pc → (pc - e).toNat % 4 = 0 → regionOk imgL.fetch D e pc = true)
+    (hcalls : ∀ pc ∈ S, callOk imgL.fetch D pc = true)
+    (h0 : EntInv D e s0) (h0r : RaInv D S s0)
+    (hcall : CallHyp E imgL P s0 D e S) (hsp : CallSpHyp E imgL P s0 S)
+    {l : RV64Mixed.State} (reach : ReachedM E imgL P s0 l) : RaInv D S l := by
+  refine steps_inv reach h0r fun l l' rl hl st J => ?_
+  intro hl' hD'
+  by_cases hD : D.mem l.integer.pc
+  · obtain ⟨hal, _, hra4, _⟩ :=
+      entInv_reached hcfi hscan he' hreg hcalls h0 hcall hsp rl hl.2 hD
+    obtain ⟨hra', _⟩ := region_step (hreg _ hD hal) hra4 st
+    rw [hra']; exact J hl.2 hD
+  · have hpc : l'.integer.pc = e := hcfi.2 l l' rl hl hD st hl' hD'
+    by_cases hdy : ∀ raw op, imgL.fetch l.integer.pc = some raw → decodeFetched raw = some op →
+        staticSuccs l.integer.pc raw.1 op = none
+    · have hS := hcall l l' rl hl hD st hl' hpc hdy
+      have hc := hcalls _ hS
+      unfold callOk at hc
+      rcases st with sm | ⟨f, _, _⟩
+      · obtain ⟨raw, op, f, d, _, run⟩ := step_inv sm
+        rw [f] at hc
+        obtain ⟨wd, w⟩ := raw
+        cases wd with
+        | compressed => simp at hc
+        | ordinary =>
+          simp only at hc
+          rw [d] at hc
+          cases op with
+          | integer i =>
+            cases i with
+            | jalr rd rs off =>
+              simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true',
+                decide_eq_false_iff_not] at hc
+              obtain ⟨⟨rfl, _⟩, _⟩ := hc
+              simp only [RV64Mixed.exec] at run
+              obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp run
+              have hra := (execInteger_jalr hu).2 (by decide)
+              show u.reg Reg.ra ∈ S.map (· + 4)
+              rw [hra]
+              exact List.mem_map.mpr ⟨_, hS, rfl⟩
+            | _ => simp at hc
+          | _ => simp at hc
+      · rw [f] at hc; dsimp only at hc; rw [decode_ecall] at hc; simp at hc
+    · exfalso
+      have hex : ∃ raw op, imgL.fetch l.integer.pc = some raw ∧ decodeFetched raw = some op ∧
+          staticSuccs l.integer.pc raw.1 op ≠ none := by
+        apply Classical.byContradiction; intro hn; apply hdy; intro raw op hf hd
+        apply Classical.byContradiction; intro hne; exact hn ⟨raw, op, hf, hd, hne⟩
+      obtain ⟨raw, op, hf, hd, hL⟩ := hex
+      obtain ⟨L, hL⟩ := Option.ne_none_iff_exists'.mp hL
+      rcases st with sm | ⟨f, _, _⟩
+      · have hmem := step_succ sm hf hd hL
+        have hc := hscan l.integer.pc
+        simp only [cfiOk, hD, decide_false, Bool.false_or, hf, hd, hL, List.all_eq_true] at hc
+        have := hc _ hmem
+        simp only [Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not, beq_iff_eq] at this
+        rcases this with h | h
+        · exact h hD'
+        · exact he' (h ▸ hD')
+      · rw [f] at hf; cases hf
+        rw [decode_ecall] at hd; cases hd
+        simp [staticSuccs, succI] at hL
+
+/-- **H-exit from the checks**: the region's exits are its `ret` (to a return site of the call
+    sites, `RaInv`) and its static successors outside it, both checked against `V0` (`retOk`,
+    `exitOk` over the region's words). -/
+theorem exitHyp_of_scan {D : Dom} {e e' : Word} {S : List Word} {K : DeadMap}
+    {V0 : RV64MixedLower.Reg → Bool}
+    (hcfi : CfiHyp E imgL P s0 D e)
+    (hscan : ∀ pc, cfiOk imgL.fetch D e' pc = true) (he' : ¬ D.mem e')
+    (hreg : ∀ pc, D.mem pc → (pc - e).toNat % 4 = 0 → regionOk imgL.fetch D e pc = true)
+    (hcalls : ∀ pc ∈ S, callOk imgL.fetch D pc = true)
+    (h0 : EntInv D e s0) (h0r : RaInv D S s0)
+    (hcall : CallHyp E imgL P s0 D e S) (hsp : CallSpHyp E imgL P s0 S)
+    (hexits : ∀ pc, D.mem pc → (pc - e).toNat % 4 = 0 → exitOk imgL.fetch D K V0 pc = true)
+    (hret : retOk K V0 S = true) :
+    ExitHyp E imgL P s0 D K V0 := by
+  intro u l' ru hu hD st _ hnD
+  obtain ⟨hal, _, hra4, _⟩ := entInv_reached hcfi hscan he' hreg hcalls h0 hcall hsp ru hu hD
+  obtain ⟨_, hcase⟩ := region_step (hreg _ hD hal) hra4 st
+  rcases hcase with hpc | ⟨raw, op, L, f, d, hL, hm⟩
+  · rw [hpc]
+    obtain ⟨pc, hs, hpe⟩ :=
+      List.mem_map.mp (raInv_reached hcfi hscan he' hreg hcalls h0 h0r hcall hsp ru hu hD)
+    rw [← hpe]
+    exact List.all_eq_true.mp hret pc hs
+  · have hx := hexits _ hD hal
+    simp only [exitOk, f, d, hL, List.all_eq_true] at hx
+    have := hx _ hm
+    simp only [Bool.or_eq_true, decide_eq_true_eq] at this
+    exact this.resolve_left hnD
+
+end
+
 end NoCompiler.Rel.ReplaceMixed
