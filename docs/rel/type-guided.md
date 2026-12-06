@@ -106,7 +106,7 @@ with `Good s := Core.Steps … s0 s` (closed under `M.step` by definition; `expl
 along `RunN`). For the instance above, `hassume` is `UniHolds` plus `Rep` (the substituted fact
 evaluates under `ρ` to the fact under `uniEnv side s0 s`). Cut-entry facts are the special case
 `pc = cut pc`, so one premise serves both. Whether this lands as D's `cutFacts` hook extended to
-`explore`, or as a separate `assume` field, is D's decision (request in coord.md 13:45).
+`explore`, or as a separate `assume` field, is D's decision (request in coord.md, G 13:2x).
 
 ### 2.3 What Lean checks, per certificate
 
@@ -270,4 +270,4 @@ target is `Rel.Gen` for all three ISAs.
    lists every annotated file and why it was annotated. The frozen F3 run (F's worktree,
    `results/full-1*.jsonl`) is not touched.
 2. Open: placement of the per-pc assume hook in `Rel.Gen` (D keeps the driver; spec sent in
-   coord.md 14:05).
+   coord.md, G 13:3x).
