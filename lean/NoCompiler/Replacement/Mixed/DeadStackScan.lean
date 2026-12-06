@@ -224,7 +224,7 @@ def ivLe (a b : Word × Nat) : Bool := decide ((a.1 - b.1).toNat + a.2 ≤ b.2)
 theorem ivLe_sound {a b : Word × Nat} (h : ivLe a b = true) {sp x : Word}
     (hx : (x - (sp + a.1)).toNat < a.2) : (x - (sp + b.1)).toNat < b.2 := by
   simp only [ivLe, decide_eq_true_eq] at h
-  have e : x - (sp + b.1) = (x - (sp + a.1)) + (a.1 - b.1) := by bv_omega
+  have e : x - (sp + b.1) = (x - (sp + a.1)) + (a.1 - b.1) := by grind
   rw [e, BitVec.toNat_add]
   have := Nat.mod_le ((x - (sp + a.1)).toNat + (a.1 - b.1).toNat) (2 ^ 64)
   omega
@@ -245,7 +245,7 @@ theorem inWin_shift {W : Win} {sp x : Word} (d : Word) (h : inWin W sp x) :
     inWin (shiftW d W) (sp + d) x := by
   obtain ⟨p, hp, hx⟩ := h
   refine ⟨(p.1 - d, p.2), List.mem_map.mpr ⟨p, hp, rfl⟩, ?_⟩
-  have e : sp + d + (p.1 - d) = sp + p.1 := by bv_omega
+  have e : sp + d + (p.1 - d) = sp + p.1 := by grind
   simpa only [e] using hx
 
 /-- The range `p` without the `m` bytes at `c`, when they lie in it (else `p`). -/
@@ -269,15 +269,15 @@ theorem cut_sound {W : Win} {c : Word} {m : Nat} {sp x : Word} (h : inWin W sp x
   have mem : ∀ q ∈ cut1 c m p, q ∈ cut c m W := fun q hq =>
     List.mem_flatMap.mpr ⟨p, hp, hq⟩
   by_cases hc : (c - p.1).toNat + m ≤ p.2
-  · have e1 : x - (sp + c) = (x - (sp + p.1)) - (c - p.1) := by bv_omega
+  · have e1 : x - (sp + c) = (x - (sp + p.1)) - (c - p.1) := by grind
     rw [e1, BitVec.toNat_sub] at hx
     have hlt : (c - p.1).toNat < 2 ^ 64 := (c - p.1).isLt
     have hult : (x - (sp + p.1)).toNat < 2 ^ 64 := (x - (sp + p.1)).isLt
     by_cases hua : (x - (sp + p.1)).toNat < (c - p.1).toNat
-    · exact ⟨_, mem _ (by unfold cut1; rw [if_pos hc]; exact List.mem_cons_self), hua⟩
-    · refine ⟨_, mem _ (by unfold cut1; rw [if_pos hc]; exact List.mem_cons_of_mem _ List.mem_cons_self), ?_⟩
+    · exact ⟨_, mem _ (by unfold cut1; simp only [hc, ↓reduceIte]; exact List.mem_cons_self), hua⟩
+    · refine ⟨_, mem _ (by unfold cut1; simp only [hc, ↓reduceIte]; exact List.mem_cons_of_mem _ List.mem_cons_self), ?_⟩
       have e2 : x - (sp + (p.1 + BitVec.ofNat 64 ((c - p.1).toNat + m))) =
-          (x - (sp + p.1)) - BitVec.ofNat 64 ((c - p.1).toNat + m) := by bv_omega
+          (x - (sp + p.1)) - BitVec.ofNat 64 ((c - p.1).toNat + m) := by grind
       show (x - (sp + (p.1 + BitVec.ofNat 64 ((c - p.1).toNat + m)))).toNat < p.2 - ((c - p.1).toNat + m)
       rw [e2, BitVec.toNat_sub, BitVec.toNat_ofNat]
       generalize (x - (sp + p.1)).toNat = u at hx hu hult hua ⊢
@@ -286,7 +286,7 @@ theorem cut_sound {W : Win} {c : Word} {m : Nat} {sp x : Word} (h : inWin W sp x
       have ham : a + m ≤ u := by omega
       rw [Nat.mod_eq_of_lt (show a + m < 2 ^ 64 by omega), sub_mod_of_le ham hult]
       omega
-  · exact ⟨p, mem p (by unfold cut1; rw [if_neg hc]; exact List.mem_cons_self), hu⟩
+  · exact ⟨p, mem p (by unfold cut1; simp only [hc, ↓reduceIte]; exact List.mem_cons_self), hu⟩
 
 /-- The `m` bytes at `sp + o` miss the range `p`. -/
 def rdOk1 (o : Word) (m : Nat) (p : Word × Nat) : Bool :=
@@ -300,7 +300,7 @@ theorem rdOk_sound {W : Win} {o : Word} {m : Nat} (h : rdOk W o m = true) {sp : 
   rintro ⟨p, hp, hx⟩
   have h1 := List.all_eq_true.mp h p hp
   simp only [rdOk1, decide_eq_true_eq] at h1
-  have e : sp + o + BitVec.ofNat 64 j - (sp + p.1) = (o - p.1) + BitVec.ofNat 64 j := by bv_omega
+  have e : sp + o + BitVec.ofNat 64 j - (sp + p.1) = (o - p.1) + BitVec.ofNat 64 j := by grind
   rw [e, BitVec.toNat_add, BitVec.toNat_ofNat] at hx
   have hj' : j % 2 ^ 64 = j := Nat.mod_eq_of_lt (by omega)
   rw [hj'] at hx
@@ -368,7 +368,7 @@ theorem rdSp_miss {w : Width} {op : Operation} {L : List (Word × Nat)} {Z : Wor
       cases h; subst hr
       simp only [RV64MixedLower.evs] at he
       split at he
-      · simp only [List.mem_cons, List.mem_singleton, List.not_mem_nil, or_false] at he
+      · simp only [List.mem_cons, List.not_mem_nil, or_false] at he
         rcases he with rfl | rfl
         · intro i hi; simpa using hm _ List.mem_cons_self i hi
         · trivial
@@ -422,8 +422,9 @@ theorem wrSp_agree {w : Width} {op : Operation} {s s' t t' : RV64Mixed.State}
             rw [NoCompiler.Typed.Bytes.writeLE_apply _ _ _ (stOp_width_lt sop),
               NoCompiler.Typed.Bytes.writeLE_apply _ _ _ (stOp_width_lt sop)]
             simp only [NoCompiler.ea] at hx ⊢
-            rw [← hsp, ← hr]
-            simp [hx]
+            have hx' : (x - (t.integer.reg Reg.sp + BitVec.signExtend 64 off)).toNat < sop.width :=
+              hsp ▸ hx
+            simp only [hx', ↓reduceIte, hr, hsp]
           · cases hv1
         · cases hu1
       · cases h
