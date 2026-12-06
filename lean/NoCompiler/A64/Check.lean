@@ -2,6 +2,7 @@ import NoCompiler.A64.Sem
 import NoCompiler.A64.Lower.VectorFlow
 import NoCompiler.A64.Lower.BranchFlow
 import NoCompiler.A64.Lower.IndirectFlow
+import NoCompiler.A64.Lower.AccessFlow
 import NoCompiler.A64.Lower.Extension
 import NoCompiler.Typed.Check
 
@@ -658,7 +659,8 @@ def strSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (Option (List (Nat × T
     | some (base, e, wb, ds) =>
       let S1 := S.addFacts ds
       if (f.capForW S1 e sz.bytes || f.stackFor S1 e sz.bytes) && f.fieldless && f.spOk S1 base &&
-          (wb.isNone || rt != base) then
+          (wb.isNone || rt != base) &&
+          Lower.checkAccess (.str sz rt addr) (f.pcOf k) true (Lower.accessSize sz) addr then
         let S2 := wbTy S1 base wb
         some [(k + 1, if f.stackFor S1 e sz.bytes then
           { S2 with slots := f.slotsAfter S1 e sz.bytes (readTy S rt),
@@ -882,7 +884,8 @@ def ldrSuccs (k : Nat) (S : Ty) (w : Arm64.RegWidth) (sz : Arm64.MemWidth) (sign
     -- the index's facts first, then the loaded value as the next fresh variable
     let S1 := S.addFacts ds
     if (f.capFor S1 e sz.bytes || f.stackFor S1 e sz.bytes) && f.spOk S1 base &&
-        (wb.isNone || rt != base) then
+        (wb.isNone || rt != base) &&
+        Lower.checkAccess (.ldr w sz signed rt addr) (f.pcOf k) false (Lower.accessSize sz signed) addr then
       let hit := if f.stackFor S1 e sz.bytes && sz == .X64 && w == .W64 && !signed then
         (f.offOf e).bind fun c => S1.slots.lookup c else none
       let hit4 := if f.stackFor S1 e sz.bytes && sz == .W32 && (!signed || w == .W64) then
