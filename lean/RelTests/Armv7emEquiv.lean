@@ -1,7 +1,6 @@
 import RelTests.Armv7emCall
 import RelTests.Armv7emLoop
 import NoCompiler.Armv7em.Rel.Main
-import NoCompiler.Armv7em.Rel.TypedView
 import NoCompiler.Armv7em.Sound.Main
 
 /-!

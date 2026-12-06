@@ -441,7 +441,7 @@ theorem Prog.check_soundO {c : Code} {T : TokEnv} {A : Word → State → Prop} 
     ∀ x ∈ NoCompiler.Typed.Prog.env E fs, MeetsO c A J x.2.2 x.1 T x.2.1
   | [], _, _, _, _, hE, _ => hE
   | f :: fs, E, hni, hG, hR, hE, h => by
-    simp only [NoCompiler.Typed.Prog.check, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp only [NoCompiler.Typed.Prog.check, Generic.Typed.checkProgram, Bool.and_eq_true, Bool.not_eq_true'] at h
     obtain ⟨⟨⟨hc, hnp⟩, hcalls⟩, hrest⟩ := h
     refine Prog.check_soundO fs _ (fun g hg => hni g (List.mem_cons_of_mem _ hg))
       (fun g hg => hG g (List.mem_cons_of_mem _ hg)) (fun g hg => hR g (List.mem_cons_of_mem _ hg))
@@ -463,13 +463,9 @@ theorem Prog.check_soundO {c : Code} {T : TokEnv} {A : Word → State → Prop} 
       rw [hl] at hq
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hq
       obtain ⟨⟨rfl, hap⟩, hal⟩ := hq
-      refine ⟨hal, Dg, hE _ (lookup_mem hl), ?_, fun j hj => Fn.apart_sound hap hj⟩
-      intro y hy
-      unfold Shared.Dom.mem at hy ⊢
-      obtain ⟨r, hr, hry⟩ := List.any_eq_true.1 hy
-      refine List.any_eq_true.2 ⟨r, ?_, hry⟩
-      refine List.mem_cons_of_mem _ (List.mem_flatMap.2 ⟨p, hp, ?_⟩)
-      rw [hl]; exact hr
+      exact ⟨hal, Dg, hE _ (lookup_mem hl), Generic.Typed.callee_sub_program
+        (extent := (f.entry, 4 * f.size)) (lookup := fun pc => E.lookup pc) hp hl,
+        fun j hj => Fn.apart_sound hap hj⟩
     · exact hE x hx
 
 /-! ## `A` and `J` from a table of return rows

@@ -1,4 +1,4 @@
-import NoCompiler.Shared.MOp
+import NoCompiler.Generic.Transfer
 import NoCompiler.Shared.BV
 
 namespace NoCompiler.Generic.Affine
@@ -66,5 +66,34 @@ theorem signedLiteral_sound {w : Nat} {ι : Val} (x : BitVec w) :
     HasIntW w ι x (.lit x.toInt) := by
   have h : HasIntW w ι (BitVec.ofInt w x.toInt) (.lit x.toInt) := HasIntW.ofInt x.toInt
   simpa only [BitVec.ofInt_toInt] using h
+
+/-- Prefer a known concrete value, then preserve the symbolic affine expression. -/
+def evalKnown {w : Nat} {R : Type} (literal : BitVec w → IExpr)
+    (reg : R → Option IExpr) (known : R → Option (BitVec w)) (pc : BitVec w)
+    (e : VExp w R) : Option IExpr :=
+  (Known.eval known pc (fun _ => none) e).map (fun v => .lit v.toNat) <|>
+    eval literal reg (.lit pc.toNat) e
+
+theorem evalKnown_sound {w : Nat} {R A : Type} {s : MState w R A} {ι : Val}
+    {literal : BitVec w → IExpr} {reg : R → Option IExpr} {known : R → Option (BitVec w)}
+    {pc : BitVec w} (hl : ∀ v, HasIntW w ι v (literal v))
+    (hr : ∀ r x, reg r = some x → HasIntW w ι (s.reg r) x)
+    (hk : ∀ r v, known r = some v → s.reg r = v) (hp : s.pc = pc)
+    {e : VExp w R} {v : IExpr} (h : evalKnown literal reg known pc e = some v) :
+    HasIntW w ι (e.eval s) v := by
+  have unsigned (v : BitVec w) : HasIntW w ι v (.lit v.toNat) := by
+    simpa only [BitVec.ofInt_natCast, BitVec.ofNat_toNat, BitVec.setWidth_eq] using
+      (HasIntW.ofInt (n := w) (ι := ι) (v.toNat : Int))
+  unfold evalKnown at h
+  cases computed : Known.eval known pc (fun _ => none) e with
+  | none =>
+    rw [computed] at h
+    exact eval_sound hl hr (hp.symm ▸ unsigned pc) h
+  | some word =>
+    rw [computed] at h
+    change some (.lit (word.toNat : Int)) = some v at h
+    cases h
+    rw [Known.eval_sound hk hp (by simp) computed]
+    exact unsigned word
 
 end NoCompiler.Generic.Affine

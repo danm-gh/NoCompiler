@@ -354,26 +354,23 @@ end Holds
 
 /-! ### Fresh variables -/
 
-theorem foldr_max_le' {α : Type} (g : α → Nat) {l : List α} {a : α} (h : a ∈ l) :
-    g a ≤ l.foldr (fun p m => max (g p) m) 0 := foldr_max_le g l a h
-
 theorem Ty.le_maxVar_reg {S : Ty} {p : Reg × IExpr} (hp : p ∈ S.regs) : p.2.maxVar ≤ S.maxVar := by
-  unfold Ty.maxVar; have := foldr_max_le' (fun p : Reg × IExpr => p.2.maxVar) hp; omega
+  unfold Ty.maxVar; have := Typed.foldr_max_le (fun p : Reg × IExpr => p.2.maxVar) _ _ hp; omega
 
 theorem Ty.le_maxVar_fact {S : Ty} {p : Constr} (hp : p ∈ S.facts) : p.maxVar ≤ S.maxVar := by
-  unfold Ty.maxVar; have := foldr_max_le' Constr.maxVar hp; omega
+  unfold Ty.maxVar; have := Typed.foldr_max_le Constr.maxVar _ _ hp; omega
 
 theorem Ty.le_maxVar_slot {S : Ty} {p : Int × IExpr} (hp : p ∈ S.slots) :
     p.2.maxVar ≤ S.maxVar := by
-  unfold Ty.maxVar; have := foldr_max_le' (fun p : Int × IExpr => p.2.maxVar) hp; omega
+  unfold Ty.maxVar; have := Typed.foldr_max_le (fun p : Int × IExpr => p.2.maxVar) _ _ hp; omega
 
 theorem Ty.le_maxVar_slot4 {S : Ty} {p : Int × IExpr} (hp : p ∈ S.slots4) :
     p.2.maxVar ≤ S.maxVar := by
-  unfold Ty.maxVar; have := foldr_max_le' (fun p : Int × IExpr => p.2.maxVar) hp; omega
+  unfold Ty.maxVar; have := Typed.foldr_max_le (fun p : Int × IExpr => p.2.maxVar) _ _ hp; omega
 
 
 theorem Ty.le_maxVar_own {S : Ty} {c : HCap} (hc : c ∈ S.own) : STy.capMaxVar c ≤ S.maxVar := by
-  unfold Ty.maxVar; have := foldr_max_le' (fun c : HCap => STy.capMaxVar c) hc; omega
+  unfold Ty.maxVar; have := Typed.foldr_max_le (fun c : HCap => STy.capMaxVar c) _ _ hc; omega
 
 theorem capVars_le {c : HCap} {x : Var} (hx : x ∈ capVars c.cap) : x ≤ STy.capMaxVar c := by
   have hg : c.cap.guard.maxVar ≤ STy.capMaxVar c := by
@@ -392,7 +389,7 @@ theorem capVars_le {c : HCap} {x : Var} (hx : x ∈ capVars c.cap) : x ≤ STy.c
         exact Nat.le_trans this (Nat.le_trans (Nat.le_trans (Nat.le_max_left _ _)
           (Nat.le_max_right _ _)) (Nat.le_max_right _ _))
       · have h1 := IExpr.le_maxVar hx
-        have h2 := foldr_max_le' (fun fd : Field => fd.ty.maxVar) hfd
+        have h2 := Typed.foldr_max_le (fun fd : Field => fd.ty.maxVar) _ _ hfd
         exact Nat.le_trans h1 (Nat.le_trans h2 (Nat.le_trans (Nat.le_trans (Nat.le_max_right _ _)
           (Nat.le_max_right _ _)) (Nat.le_max_right _ _)))
     · cases hx
@@ -468,20 +465,15 @@ theorem Holds.setReg {f : Fn} {E : Env} {S : Ty} {s s' : Arm64.State} {ι : Val}
     (ho : ∀ r, r ≠ q → reg s' r = reg s r) (hfl : FlagsOk ι S.flags s')
     (hm : s'.mem = s.mem) (hvr : s'.vregs = s.vregs)
     (hrun : s'.status = .Running) : Holds f E (S.setReg q e) s' ι := by
-  refine ⟨fun p hp => ?_, h.facts, hfl, h.prot, hm ▸ h.mem, by rw [hvr]; exact h.vregs, by rw [hm]; exact h.slots,
+  exact ⟨Generic.Typed.RegsHold.set h.regs ho hv, h.facts, hfl, h.prot, hm ▸ h.mem,
+    by rw [hvr]; exact h.vregs, by rw [hm]; exact h.slots,
     by rw [hm]; exact h.slots4, hrun, hm ▸ h.own⟩
-  simp only [Ty.setReg, List.mem_cons, List.mem_filter, bne_iff_ne, ne_eq] at hp
-  rcases hp with rfl | ⟨hp, hne⟩
-  · exact hv
-  · rw [ho _ hne]; exact h.regs p hp
 
 theorem Holds.addFacts {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     (h : Holds f E S s ι) {ps : List Constr} (hp : ∀ p ∈ ps, p.holds ι) :
     Holds f E (S.addFacts ps) s ι :=
-  ⟨h.regs, fun p hm => by
-    rcases List.mem_append.1 hm with hm | hm
-    · exact hp p hm
-    · exact h.facts p hm, h.flags, h.prot, h.mem, h.vregs, h.slots, h.slots4, h.run, h.own⟩
+  ⟨h.regs, Generic.Typed.FactsHold.append hp h.facts, h.flags, h.prot, h.mem,
+    h.vregs, h.slots, h.slots4, h.run, h.own⟩
 
 theorem Holds.setFlags {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     (h : Holds f E S s ι) {fl : Option Flags} (hf : FlagsOk ι fl s) :
