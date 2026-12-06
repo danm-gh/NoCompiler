@@ -984,6 +984,12 @@ pub fn cert_to_text(
             out.push(format!("entry-mem-r {id}"));
         }
     }
+    if let Some(z) = c.get("entryZone") {
+        let z = z.int()?;
+        if z != 0 {
+            out.push(format!("entry-zone {z}"));
+        }
+    }
     let outs: Vec<String> = c
         .get("outs")
         .map(|o| {
@@ -1182,6 +1188,7 @@ pub fn text_to_cert(
     let mut c_outs = outs;
     let mut c_zone = zone;
     let mut entry_mem_r = 0u64;
+    let mut entry_zone = 0u64;
     let mut pre: Vec<T> = Vec::new();
     let mut cuts: Vec<Cut> = Vec::new();
     let mut names: BTreeMap<String, u64> = BTreeMap::new();
@@ -1212,6 +1219,10 @@ pub fn text_to_cert(
                 }
                 "entry-mem-r" => {
                     entry_mem_r = rest.parse().map_err(|e| format!("{e}"))?;
+                    return Ok(());
+                }
+                "entry-zone" => {
+                    entry_zone = rest.parse().map_err(|e| format!("{e}"))?;
                     return Ok(());
                 }
                 "pre" => {
@@ -1424,6 +1435,11 @@ pub fn text_to_cert(
         String::new()
     } else {
         format!("entryMemR := {entry_mem_r}, ")
+    };
+    let entry = if entry_zone == 0 {
+        entry
+    } else {
+        format!("{entry}entryZone := {entry_zone}, ")
     };
     Ok(format!(
         "{{ outs := {}, zone := {zone}, {entry}pre := {}, cuts := {} }}",

@@ -128,6 +128,9 @@ pub struct Opts {
     pub right: String,
     pub outs: String,
     pub zone: Option<u64>,
+    /// `--entry-zone N`: the right function may start with different memory in the `N` bytes below
+    /// `sp` (`Cert.entryZone`; typed pairs, `--kernel`: also `total_equiv_left_zone`).
+    pub entry_zone: u64,
     pub pre: Vec<String>,
     pub sext: String,
     pub range: Vec<String>,
@@ -152,7 +155,7 @@ pub struct Opts {
     replacement: bool,
 }
 
-const USAGE: &str = "usage: nocompiler-rel prove LEFT.s[:fn] RIGHT.s[:fn] [--outs a0,a1] [--zone N] \
+const USAGE: &str = "usage: nocompiler-rel prove LEFT.s[:fn] RIGHT.s[:fn] [--outs a0,a1] [--zone N] [--entry-zone N] \
 [--pre TM] [--sext a0,a1] [--range REG:LO:HI] [--region REG:OFF:LEN] [--lemmas FILE.lem] [--bv] [--dag] \
 [--no-dag] [--infer rust|lean] [--kernel] [--keep DIR] [--cert FILE] [--prove] [--sides] [--target riscv64|aarch64]\n  limits (default: the environment variable, else the default): --mem 8G (REL_MEM), --timeout S (REL_TIMEOUT, 3600),\n  --safe-secs S (REL_SAFE_SECS, 180), --sat-secs S (REL_SAT_SECS, 300), --bv-secs S (REL_BV_SECS, 1200), --lemma-secs S (REL_LEMMA_SECS, 300)";
 
@@ -180,6 +183,9 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
         match flag {
             "--outs" => o.outs = val()?,
             "--zone" => o.zone = Some(val()?.parse().map_err(|e| format!("--zone: {e}"))?),
+            "--entry-zone" => {
+                o.entry_zone = val()?.parse().map_err(|e| format!("--entry-zone: {e}"))?
+            }
             "--pre" => o.pre.push(val()?),
             "--sext" => o.sext = val()?,
             "--range" => o.range.push(val()?),
@@ -2026,6 +2032,25 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
         heL hpL heR
     "
                 );
+                if o.entry_zone != 0 && o.kernel {
+                    thms += &format!(
+                        "
+    theorem memfree_ok : fnR.sig.memFree = true := by {dec}
+
+    /-- The same from a right entry `t` that differs from `s` in the `cert.entryZone` bytes below
+        `sp`: equal wherever the two entry memories agree, outside the compared zone. -/
+    theorem total_equiv_left_zone (T : Typed.TokEnv) (s t : State) (a : Typed.Val × Typed.TokFp)
+        (heL : Entry DL eL s) (hpL : fnL.sig.Pre T a.1 a.2 s) (heR : Entry DR eR t)
+        (zt : ZoneEntry cert.entryZone eR s t) :
+        (∃ sL sR, Run codeL DL s sL ∧ Run codeR DR t sR) ∧
+        (∀ sL, Run codeL DL s sL → (fnL.sig.spec T).Done a s sL) ∧
+        (∀ sR, Run codeR DR t sR → (fnR.sig.spec T).Done a t sR) ∧
+        (∀ sL sR, Run codeL DL s sL → Run codeR DR t sR → ObsFrom cert.obs s sL sR t.mem) :=
+      equiv_of_typed_leftZ chkL chkR rfl rfl (by decide) (by decide) rel_ok tab_ok pre_ok uni_ok
+        weaker_ok memfree_ok s t a heL hpL heR zt
+    "
+                    );
+                }
             }
         }
         const REPLACEMENT: &str = "RelCheck.verified_replacement";
@@ -2234,7 +2259,16 @@ fn general(
     } else {
         "(fun _ _ => [])".into()
     };
-    let base = format!("{{ outs := {outs_lean}, zone := {zone} }}");
+    // the entry zone (`Cert.entryZone`), in every certificate built or read here
+    let ez = o.entry_zone;
+    let with_ez = |c: String| -> String {
+        if ez == 0 || c.contains("entryZone :=") {
+            c
+        } else {
+            c.replacen('{', &format!("{{ entryZone := {ez},"), 1)
+        }
+    };
+    let base = with_ez(format!("{{ outs := {outs_lean}, zone := {zone} }}"));
     let outs64: Vec<u64> = outs.iter().map(|&x| x as u64).collect();
 
     let mut given: Option<String> = None;
@@ -2244,7 +2278,7 @@ fn general(
             .trim()
             .to_string();
         if text.starts_with('{') {
-            given = Some(text);
+            given = Some(with_ez(text));
         } else {
             match crate::relcert::text_to_cert(
                 &text,
@@ -2253,7 +2287,7 @@ fn general(
                 Some(&l.labels),
                 Some(&r.labels),
             ) {
-                Ok(c) => given = Some(c),
+                Ok(c) => given = Some(with_ez(c)),
                 Err(e) => {
                     res.insert("verdict".into(), json!("cert-error"));
                     res.insert("error".into(), json!(e));
@@ -2338,6 +2372,7 @@ fn general(
                     Some(&r.labels),
                 )
                 .ok()
+                .map(&with_ez)
             })
             .collect();
         res.insert("candidates".into(), json!(cands.len()));
@@ -2381,6 +2416,9 @@ fn general(
             }
         )
     } else {
+        if ez != 0 {
+            return Err("--entry-zone needs --infer rust or --cert".into());
+        }
         let blocks = if o.paths { "false" } else { "true" };
         let table = if o.kernel { "true" } else { "false" };
         format!(
@@ -2682,6 +2720,9 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
     }
     if a64 {
         // AArch64 (the linked ELF's machine): the AArch64 relational checker
+        if o.entry_zone != 0 {
+            return Err("--entry-zone: RISC-V only".into());
+        }
         if !(crate::a64::is_a64(&l) && crate::a64::is_a64(&r)) {
             return Err("the two sides are for different targets (one is AArch64)".into());
         }
@@ -2724,6 +2765,9 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
     res.insert("right".into(), json!(format!("{}:{}", r.src, r.func)));
     res.insert("typed".into(), json!(typed));
     res.insert("dir".into(), json!(tmp.to_string_lossy()));
+    if o.bv && o.entry_zone != 0 {
+        return Err("--entry-zone does not apply to --bv".into());
+    }
     if o.bv {
         let ok = prove_bv(o, &l, &r, &outs_v, &tmp, &mut res)?;
         res.insert(
@@ -2735,7 +2779,7 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
     // straight-line pairs: the shared-graph checkers first, typed or not (for a typed pair with
     // the regions from the signature they prove total equivalence under the signatures, both
     // functions memory safe); the path checker handles the rest
-    if !o.no_dag && o.cert.is_none() && straight(&l) && straight(&r) {
+    if !o.no_dag && o.entry_zone == 0 && o.cert.is_none() && straight(&l) && straight(&r) {
         if prove_dag(o, &l, &r, &outs, zone, &tmp, &mut res)? {
             res.insert("verdict".into(), json!("accept"));
             return Ok((res, 0));

@@ -364,6 +364,10 @@ pub struct ProveArgs {
     /// Unobserved stack bytes below the entry stack pointer.
     #[arg(long)]
     zone: Option<u64>,
+    /// Bytes below the entry stack pointer where the right function's entry memory may differ
+    /// (RV64 general checker; emits `total_equiv_left_zone` with --kernel).
+    #[arg(long, default_value_t = 0)]
+    entry_zone: u64,
     /// Additional entry fact in the selected proof route’s term syntax (repeatable).
     #[arg(long)]
     pre: Vec<String>,
@@ -701,6 +705,7 @@ impl ProveArgs {
         o.right = self.right;
         o.outs = self.outs;
         o.zone = self.zone;
+        o.entry_zone = self.entry_zone;
         o.pre = self.pre;
         o.sext = self.sext;
         o.range = self.range;

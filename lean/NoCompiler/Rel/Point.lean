@@ -427,3 +427,94 @@ theorem and5 {a b c d e : Bool} (h : ((((a && b) && c) && d) && e) = true) :
   exact ⟨h.1.1.1.1, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
 
 end NoCompiler.Rel
+
+/-! ## A right entry that differs in the certificate's zone (`Cert.entryZone`) -/
+
+namespace NoCompiler.Rel
+open NoCompiler.Typed
+
+/-- No entry capability of the signature says anything about memory contents (byte ranges
+    without fields): its entry conditions do not read memory. -/
+def _root_.NoCompiler.Typed.Sig.memFree (σ : Sig) : Bool :=
+  σ.entryCaps.all fun c => match c.kind with
+    | .bytes b => b.fields.isEmpty
+    | .token _ => false
+
+theorem _root_.NoCompiler.Typed.Sig.pre_of_regs {σ : Sig} (h : σ.memFree = true) {T : TokEnv} {ι : Val} {F : TokFp}
+    {s t : State} (hp : σ.Pre T ι F s) (hr : ∀ r, t.reg r = s.reg r) : σ.Pre T ι F t := by
+  obtain ⟨p1, p2, p3, p4, p5, p6⟩ := hp
+  have sp : Spec.stackRegion t σ.stack = Spec.stackRegion s σ.stack := by
+    simp [Spec.stackRegion, hr]
+  refine ⟨fun p hp => by rw [hr]; exact p1 p hp, p2, fun c hc => ?_, p4, ?_, by rw [hr]; exact p6⟩
+  · have hf := List.all_eq_true.1 h c hc
+    have v := p3 c hc
+    intro g
+    revert hf
+    unfold Cap.valid at v
+    cases hk : c.kind with
+    | token _ => simp
+    | bytes b =>
+      intro hf
+      simp only [List.isEmpty_iff] at hf
+      rw [hk] at v
+      obtain ⟨a1, a2, a3, -, a5⟩ := v g
+      exact ⟨a1, a2, a3, by simp [hf], a5⟩
+  · rw [sp]; exact p5
+
+/-- `uni_sound` with the right run entered in `t` (the left entry's registers, any memory). -/
+theorem uni_soundZ {cL cR : Code} {fL fR : Fn} {X : Cert} {T : TokEnv}
+    (hcL : fL.check cL = true) (hcR : fR.check cR = true) (hnL : fL.callees = [])
+    (hnR : fR.callees = []) (hpL' : fL.sig.isPartial = false) (hpR' : fR.sig.isPartial = false)
+    (hu : X.uniOkWith fL fR = true) {s t : State} {a b : Val × TokFp}
+    (heL : Entry [(fL.entry, 4 * fL.size)] fL.entry s) (hpL : fL.sig.Pre T a.1 a.2 s)
+    (heR : Entry [(fR.entry, 4 * fR.size)] fR.entry t) (hpR : fR.sig.Pre T b.1 b.2 t)
+    (hr : ∀ r, t.reg r = s.reg r) :
+    X.UniFrom cL [(fL.entry, 4 * fL.size)] cR [(fR.entry, 4 * fR.size)] s t := by
+  have hsL := check_struct hcL
+  have hsR := check_struct hcR
+  intro C hC
+  have h := List.all_eq_true.1 hu C hC
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨h1, h2⟩ := h
+  refine ⟨fun hret u hs hpc hx f hf _ => ?_, fun u hs hpc hx f hf hok => ?_⟩
+  · rw [hret] at h1
+    exact uniCheck_sound (by simpa using h1) hsL
+      (reach_inv hcL hpL' hnL (fun k hk => fL.pcOf_mem hsL hk) heL hpL u hs) hpc hx f hf
+  · have := uniCheck_sound h2 hsR
+      (reach_inv hcR hpR' hnR (fun k hk => fR.pcOf_mem hsR hk) heR hpR u hs) hpc hx f hf
+    rw [Tm.B, uni_eval (ρ := uniEnv true s u) (ρ' := uniEnv true t u) (fun i hi => by
+      simp [uniEnv, regN, hi, hr]) (fun _ => rfl) f hok]
+    exact this
+
+/-- **Total equivalence from entries that differ in a zone.** `equiv_of_typed_left` for a
+    certificate with an entry zone: the right function entered in `t`, which is the left entry
+    `s` (at the right entry) except in the `X.entryZone` bytes below `sp`. Its signature reads no
+    memory contents (`memFree`), so it admits `t`. -/
+theorem equiv_of_typed_leftZ {cL cR : Code} {fL fR : Fn} {X : Cert} {T : TokEnv}
+    (hcL : fL.check cL = true) (hcR : fR.check cR = true) (hnL : fL.callees = [])
+    (hnR : fR.callees = []) (hpL' : fL.sig.isPartial = false) (hpR' : fR.sig.isPartial = false)
+    (hck : checkV cL [(fL.entry, 4 * fL.size)] fL.entry cR [(fR.entry, 4 * fR.size)] fR.entry X = true)
+    (ht : TableOk X.table)
+    (hpre : sigPreOk2 fL.sig fR.sig X.pre = true) (hu : X.uniOkWith fL fR = true)
+    (hw : sigWeaker fL.sig fR.sig = true) (hmf : fR.sig.memFree = true)
+    (s t : State) (a : Val × TokFp) (heL : Entry [(fL.entry, 4 * fL.size)] fL.entry s)
+    (hpL : fL.sig.Pre T a.1 a.2 s) (heR : Entry [(fR.entry, 4 * fR.size)] fR.entry t)
+    (zt : ZoneEntry X.entryZone fR.entry s t) :
+    (∃ sL sR, Run cL [(fL.entry, 4 * fL.size)] s sL ∧ Run cR [(fR.entry, 4 * fR.size)] t sR) ∧
+    (∀ sL, Run cL [(fL.entry, 4 * fL.size)] s sL → (fL.sig.spec T).Done a s sL) ∧
+    (∀ sR, Run cR [(fR.entry, 4 * fR.size)] t sR → (fR.sig.spec T).Done a t sR) ∧
+    (∀ sL sR, Run cL [(fL.entry, 4 * fL.size)] s sL → Run cR [(fR.entry, 4 * fR.size)] t sR →
+      ObsFrom X.obs s sL sR t.mem) := by
+  have hpR0 := sigWeaker_sound hw hpL fR.entry
+  have hpR : fR.sig.Pre T a.1 a.2 t := Typed.Sig.pre_of_regs hmf hpR0 (fun r => zt.regs r)
+  have eL := Fn.check_sound_leaf fL cL T hcL hnL hpL' a s heL hpL
+  have eR := Fn.check_sound_leaf fR cR T hcR hnR hpR' a t heR hpR
+  obtain ⟨sL, hsL, _⟩ := Exec.run_exists eL
+  obtain ⟨sR, hsR, _⟩ := Exec.run_exists eR
+  have hent : RelEntry [(fL.entry, 4 * fL.size)] [(fR.entry, 4 * fR.size)] s :=
+    ⟨heL.live, heL.ret, by rw [← zt.regs]; exact heR.ret, heL.retAligned⟩
+  refine ⟨⟨sL, sR, hsL, hsR⟩, Exec.run_all eL, Exec.run_all eR, fun l r rl rr => ?_⟩
+  exact checkV_soundZ hck ht heL.pc hent (sigPre2_sound hpre hpL hpR0)
+    (uni_soundZ hcL hcR hnL hnR hpL' hpR' hu heL hpL heR hpR zt.regs) zt rl rr
+
+end NoCompiler.Rel

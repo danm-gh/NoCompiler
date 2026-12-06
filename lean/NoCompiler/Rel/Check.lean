@@ -73,6 +73,9 @@ structure Cert where
   pre : List Tm := []
   /-- Right entry memory name. Zero uses the shared entry memory name. -/
   entryMemR : Nat := 0
+  /-- Bytes below the entry `sp` where the right entry memory may differ from the left one
+      (`rightEntryZ`: there the right side reads its own unknown words). Zero: the same memory. -/
+  entryZone : Nat := 0
   cuts : List Cut := []
   fuel : Nat := 4096
   /-- Refutation certificates found beforehand (Rel/Arith.lean `RefTable`): the kernel checks
@@ -88,6 +91,57 @@ def entrySide (e : Word) : Side := ⟨some e, fun r => .var r, .mvar 0⟩
 /-- The right entry uses its declared memory slot throughout exploration. -/
 def Cert.rightEntry (X : Cert) (e : Word) : Side :=
   { entrySide e with mem := .mvar X.entryMemR }
+
+/-! ## A right entry memory that differs in a zone
+
+`Cert.entryZone = z`: the right function starts with the left one's memory except in the `z`
+bytes below the entry `sp` (dead stack of an earlier call, `Walk`'s `AgreeZ`). The right entry
+memory is the shared one with each 8-byte word of the zone overwritten by its own variable
+`var (zoneVar + i)`; the soundness theorem (`checkWith_soundZ`) binds these to the right
+state's words. -/
+
+/-- The first index of the zone's word variables (far above the registers and cut variables). -/
+def zoneVar : Nat := 1048576
+
+/-- The address of the `i`-th word of the `z`-byte zone below the entry `sp` (`var 2`). -/
+def zoneAddr (z i : Nat) : Tm :=
+  nf (.rop .add (.var 2) (.lit (BitVec.ofNat 64 (8 * i) - BitVec.ofNat 64 z)))
+
+/-- `base` with the first `n` words of the `z`-byte zone stored from their variables. -/
+def zoneMemN (z : Nat) (base : Tm) : Nat → Tm
+  | 0 => base
+  | n + 1 => .st 8 (zoneMemN z base n) (zoneAddr z n) (.var (zoneVar + n))
+
+/-- The memory `base` with the whole zone unknown. -/
+def zoneMem (z : Nat) (base : Tm) : Tm := zoneMemN z base (z / 8)
+
+/-- Word variables only below `k`. -/
+def Tm.varsBelow (k : Nat) : Tm → Bool
+  | .var i => decide (i < k)
+  | .rop _ a b => a.varsBelow k && b.varsBelow k
+  | .rwop _ a b => a.varsBelow k && b.varsBelow k
+  | .br _ a b => a.varsBelow k && b.varsBelow k
+  | .uop _ a => a.varsBelow k
+  | .sh _ a _ => a.varsBelow k
+  | .shw _ a _ => a.varsBelow k
+  | .b2w a => a.varsBelow k
+  | .bnot a => a.varsBelow k
+  | .ld _ m a => m.varsBelow k && a.varsBelow k
+  | .uf _ a b c => a.varsBelow k && b.varsBelow k && c.varsBelow k
+  | .ite c a b => c.varsBelow k && a.varsBelow k && b.varsBelow k
+  | .st _ m a v => m.varsBelow k && a.varsBelow k && v.varsBelow k
+  | _ => true
+
+/-- The right entry of a check: `rightEntry` with the zone's words unknown. -/
+def Cert.rightEntryZ (X : Cert) (e : Word) : Side :=
+  { X.rightEntry e with mem := zoneMem X.entryZone (.mvar X.entryMemR) }
+
+/-- A zone is whole words, below an unsplit entry memory, and the entry facts do not mention its
+    variables. -/
+def Cert.zoneOk (X : Cert) : Bool :=
+  X.entryZone == 0 ||
+    (X.entryMemR == 0 && X.entryZone % 8 == 0 && decide (X.entryZone < 2 ^ 64) &&
+      X.pre.all (Tm.varsBelow zoneVar))
 
 /-- A side's memory at a cut: the common memory with its slots stored. -/
 def cutMem (slots : List (Tm × Nat × Tm)) (mv : Nat) : Tm :=
@@ -484,10 +538,10 @@ def checkWithFrom (cL : Code) (DL : Dom) (cR : Code) (DR : Dom)
     (X : Cert) (left right : Side) : Bool :=
   checkWithUsing dec (fun _ _ path => path) cL DL cR DR X left right
 
-/-- Verify the certificate with its standard entry sides. -/
+/-- Verify the certificate with its standard entry sides (the right one with its zone, if any). -/
 def checkWith (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Cert) :
     Bool :=
-  checkWithFrom dec cL DL cR DR X (entrySide eL) (X.rightEntry eR)
+  X.zoneOk && checkWithFrom dec cL DL cR DR X (entrySide eL) (X.rightEntryZ eR)
 end
 
 end NoCompiler.Rel

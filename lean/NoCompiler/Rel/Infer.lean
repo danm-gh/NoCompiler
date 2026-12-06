@@ -101,7 +101,7 @@ def cutIdx (X : Cert) (σL σR : Side) : Option Nat :=
 def samples (X : Cert) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word)
     (rounds cap : Nat) : List Sample := Id.run do
   let toS := fun (e : Side × Side × Path) => (cutIdx X e.1 e.2.1).map fun i => Sample.mk i e.1 e.2.1 e.2.2
-  let first := ((segEnds X cL DL cR DR (entrySide eL) (X.rightEntry eR) (factsPath X.pre)).getD []).filterMap toS
+  let first := ((segEnds X cL DL cR DR (entrySide eL) (X.rightEntryZ eR) (factsPath X.pre)).getD []).filterMap toS
   let mut all := first
   let mut front := first
   for _ in [0:rounds] do
@@ -242,7 +242,7 @@ def candFacts (vars : List Nat) (pre : List Tm) (inv : List Tm) : List Tm :=
 /-- Every arrival at a cut, with the cut's valuation of the variables. -/
 def arrivals (X : Cert) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) :
     List (Nat × Side × Side × Path × List (Nat × Tm)) :=
-  let starts := (entrySide eL, X.rightEntry eR, factsPath X.pre, true, true, ([] : List (Nat × Tm))) ::
+  let starts := (entrySide eL, X.rightEntryZ eR, factsPath X.pre, true, true, ([] : List (Nat × Tm))) ::
     X.cuts.map fun C => (cutSide false C.pcLo C.regsL C.slotsL C.mem,
       cutSide true (some C.pcR) C.regsR C.slotsR C.rightMemory, factsPath (C.facts ++ C.uniFacts), C.stepL,
       C.stepR, C.carry)
@@ -254,7 +254,7 @@ def arrivals (X : Cert) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom
     the total). -/
 def pathCount (X : Cert) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) :
     Nat × Nat :=
-  let starts := (entrySide eL, X.rightEntry eR, factsPath X.pre, true, true) ::
+  let starts := (entrySide eL, X.rightEntryZ eR, factsPath X.pre, true, true) ::
     X.cuts.map fun C => (cutSide false C.pcLo C.regsL C.slotsL C.mem,
       cutSide true (some C.pcR) C.regsR C.slotsR C.rightMemory, factsPath (C.facts ++ C.uniFacts), C.stepL,
       C.stepR)
@@ -556,6 +556,7 @@ def Cert.toLean (X : Cert) : String :=
   s!"search := {X.search}, table := {tableLean X.table}, " ++
   s!"  pre := {listLean tmLean X.pre}, " ++
   (if X.entryMemR = 0 then "" else s!"entryMemR := {X.entryMemR}, ") ++
+  (if X.entryZone = 0 then "" else s!"entryZone := {X.entryZone}, ") ++
   s!"  cuts := {listLean cutLean X.cuts} }"
 
 /-! ## Explaining a rejection -/
@@ -570,7 +571,7 @@ def explain (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word
   let mut out : List String := []
   for C in X.cuts do
     if !C.wf then out := out ++ [s!"cut {showPc (some C.pcL)}~{showPc (some C.pcR)}: ill-formed (variables below 32 or hv terms)"]
-  let starts := ("entry", entrySide eL, X.rightEntry eR, factsPath X.pre, true, true,
+  let starts := ("entry", entrySide eL, X.rightEntryZ eR, factsPath X.pre, true, true,
       ([] : List (Nat × Tm))) ::
     X.cuts.map fun C => (s!"cut {showPc (some C.pcL)}~{showPc (some C.pcR)}",
       cutSide false C.pcLo C.regsL C.slotsL C.mem, cutSide true (some C.pcR) C.regsR C.slotsR C.rightMemory,

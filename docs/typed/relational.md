@@ -43,6 +43,7 @@ checker accepts, it also states `total_equiv`, and `total_equiv_left` when `sigW
 | `LEFT.s[:fn] RIGHT.s[:fn]` | the two functions |
 | `--outs a0,a1` | result registers (default `a0`; `''` for `void`) |
 | `--zone N` | dead stack bytes (default: the larger signature `stack`) |
+| `--entry-zone N` | the right entry memory may differ from the left one in the N bytes below sp (`checkV_soundZ`; with `--kernel`, `total_equiv_left_zone`; example `examples/rel/zone_{l,r}.s`, `lean/RelTests/EntryZone.lean`) |
 | `--pre TERM` | extra entry facts |
 | `--cert FILE` | use this certificate |
 | `--infer rust\|lean` | select the path certificate proposer (RV64 defaults to Rust, AArch64 to Lean) |
