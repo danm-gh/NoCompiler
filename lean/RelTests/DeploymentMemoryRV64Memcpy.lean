@@ -62,9 +62,9 @@ theorem rvMemcpyIndependent (inputL inputR : Linux.Input) (left right : LinuxRV6
     Linux.GrantFits (rvMemcpyElf true) right.toLayout PR →
     Entry (body rvMemcpyL) leftBase sL → rvMemcpyLeftTyped.sig.Pre T argsL.1 argsL.2 sL →
     Entry (body rvMemcpyR) rightBase sR → rvMemcpyRightTyped.sig.Pre T argsR.1 argsR.2 sR →
-    Rel.Ctx ρ sL (body rvMemcpyL) (body rvMemcpyR) 9 sR.mem →
-    (Rel.entrySide leftBase).Rep ρ sL.trace sL →
-    (splitMemcpyEntry rvMemcpySplit 10 11 12 1).Rep ρ sL.trace sR →
+    Rel.Gen.Ctx (M := Rel.traceMach sL.trace) Rel.Lowered.isa ρ sL (body rvMemcpyL) (body rvMemcpyR) 9 sR.mem →
+    Rel.Gen.Rep (Rel.traceMach sL.trace) 1 ρ (Rel.entrySide leftBase) sL →
+    Rel.Gen.Rep (Rel.traceMach sL.trace) 1 ρ (splitMemcpyEntry rvMemcpySplit 10 11 12 1) sR →
     (Rel.factsPath rvMemcpySplit.pre).Holds ρ →
     rvCopyLoop.Stable W ρ → W.source sL.mem sR.mem →
     ρ.m 1 = sL.mem → ρ.m 2 = sR.mem → ρ.w 32 = ρ.w 12 →

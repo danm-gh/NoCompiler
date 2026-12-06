@@ -1,6 +1,8 @@
 import NoCompiler.Rel.SigPre
 import NoCompiler.Rel.Smt
 import NoCompiler.Typed.CheckBase
+import NoCompiler.Rel.Lowered
+import NoCompiler.Rel.Gen.Check
 
 /-
 Certificate inference (untrusted: everything here only proposes a certificate, which
@@ -86,9 +88,9 @@ structure Sample where
 /-- The pairs of path ends of one segment (as `checkSeg` explores them). -/
 def segEnds (X : Cert) (cL : Code) (DL : Dom) (cR : Code) (DR : Dom) (σL σR : Side) (P : Path)
     (stL stR : Bool := true) : Option (List (Side × Side × Path)) := do
-  let outsL ← sideRun (cfgL decInfer X cL DL) X.fuel stL σL P
+  let outsL ← Gen.sideRun Lowered.isa (Gen.cfgL Lowered.isa decInfer X cL DL) X.fuel stL σL P
   let ps ← outsL.mapM fun oL => do
-    let outsR ← sideRun (cfgR decInfer X cR DR) X.fuel stR σR oL.2
+    let outsR ← Gen.sideRun Lowered.isa (Gen.cfgR Lowered.isa decInfer X cR DR) X.fuel stR σR oL.2
     pure (outsR.map fun oR => (oL.1, oR.1, oR.2))
   pure ps.flatten
 
@@ -577,15 +579,15 @@ def explain (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word
       cutSide false C.pcLo C.regsL C.slotsL C.mem, cutSide true (some C.pcR) C.regsR C.slotsR C.rightMemory,
       factsPath (C.facts ++ C.uniFacts), C.stepL, C.stepR, C.carry)
   for (nm, σL, σR, P, sl, sr, cr) in starts do
-    match sideRun (cfgL decArith X cL DL) X.fuel sl σL P with
+    match Gen.sideRun Lowered.isa (Gen.cfgL Lowered.isa decArith X cL DL) X.fuel sl σL P with
     | none => out := out ++ [s!"{nm}: left exploration failed (unsupported instruction, jump out of the function, or fuel)"]
     | some outsL =>
       for oL in outsL do
-        match sideRun (cfgR decArith X cR DR) X.fuel sr σR oL.2 with
+        match Gen.sideRun Lowered.isa (Gen.cfgR Lowered.isa decArith X cR DR) X.fuel sr σR oL.2 with
         | none => out := out ++ [s!"{nm}: right exploration failed after left end {showPc oL.1.pc}"]
         | some outsR =>
           for oR in outsR do
-            if !checkPair decArith X cr oL.1 oR.1 oR.2 then
+            if !Gen.checkPair Lowered.isa decArith [] X cr oL.1 oR.1 oR.2 then
               let what := match oL.1.pc, oR.1.pc with
                 | none, none =>
                   let bad := X.outs.filter fun (r : Reg) =>
