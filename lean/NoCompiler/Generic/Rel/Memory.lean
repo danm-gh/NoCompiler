@@ -178,4 +178,28 @@ theorem storeTerm_outsideWidth {w : Nat} (hw : w ≤ 64) {ρ : Env} (acc : Acces
   rw [storeTerm_sound, ha]
   exact writeLE_outsideWidth hw _ span _ outside
 
+
+/-- Check whether a symbolic address differs from a known aligned address by a
+    constant multiple of the alignment. -/
+def alignedOffset (align : Nat) (base addr : Tm) : Bool :=
+  ((NoCompiler.Rel.lin addr).sub (NoCompiler.Rel.lin base)).const?.any fun off =>
+    off.toNat % align == 0
+
+theorem alignedOffset_mod {w align : Nat} {base addr : Tm}
+    (narrow : align ∣ 2 ^ w) (wide : align ∣ 2 ^ 64)
+    (h : alignedOffset align base addr = true) (ρ : Env) :
+    ((addr.W ρ).setWidth w).toNat % align = ((base.W ρ).setWidth w).toNat % align := by
+  unfold alignedOffset at h
+  cases hoff : ((NoCompiler.Rel.lin addr).sub (NoCompiler.Rel.lin base)).const? with
+  | none => simp [hoff] at h
+  | some off =>
+  have hmod : off.toNat % align == 0 := by simpa [hoff] using h
+  have hd := NoCompiler.Rel.LinW.const?_eval ρ hoff
+  rw [NoCompiler.Rel.LinW.eval_sub, NoCompiler.Rel.lin_eval, NoCompiler.Rel.lin_eval] at hd
+  have haddr : addr.W ρ = off + base.W ρ := by
+    simpa only [BitVec.sub_add_cancel] using congrArg (· + base.W ρ) hd
+  simp only [BitVec.toNat_setWidth, Nat.mod_mod_of_dvd _ narrow]
+  rw [haddr, BitVec.toNat_add, Nat.mod_mod_of_dvd _ wide, Nat.add_mod,
+    eq_of_beq hmod, Nat.zero_add, Nat.mod_mod]
+
 end NoCompiler.Generic.Rel
