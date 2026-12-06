@@ -135,6 +135,21 @@ theorem call (T : CallTarget) {img : T.Image} {P PC : T.Perm}
   transfer.trans fun u hu => (T.enter inside permissions (body u hu)).trans
     fun v ⟨outside, result⟩ => resume v outside result
 
+/-- Compose a statically checked call with the exit relation supplied by the callee. -/
+theorem callOfHolds (T : CallTarget) {img : T.Image} {P : T.Perm}
+    {caller : T.Dom} {c : CallContract T} {extra post : T.State → Prop}
+    {returned : T.State → T.State → Prop} {s : T.State}
+    (transfer : Reach (T.step img P) (T.inD caller) (fun u => c.Holds P u ∧ extra u) s)
+    (inside : T.domSub c.callee caller)
+    (body : ∀ u, c.Holds P u → extra u →
+      Exec (T.step img c.loans) (T.inD c.callee) (returned u) u)
+    (resume : ∀ u v, c.Holds P u → extra u → ¬ T.inD c.callee v → returned u v →
+      Reach (T.step img P) (T.inD caller) post v) :
+    Reach (T.step img P) (T.inD caller) post s :=
+  transfer.trans fun u ⟨holds, hex⟩ =>
+    (T.enterContract inside holds (body u holds hex)).trans
+      fun v ⟨outside, result⟩ => resume u v holds hex outside result
+
 /-- Compose a call whose boundary contract is established by static reasoning. -/
 theorem callReturnOfHolds (T : CallTarget) {img : T.Image} {P : T.Perm}
     {caller : T.Dom} {c : CallContract T} {ra : T.Word}
@@ -148,9 +163,8 @@ theorem callReturnOfHolds (T : CallTarget) {img : T.Image} {P : T.Perm}
     (resume : ∀ u v, c.Holds P u → extra u → T.link u = ra → T.pc v = ra → returned u v →
       Reach (T.step img P) (T.inD caller) post v) :
     Reach (T.step img P) (T.inD caller) post s :=
-  transfer.trans fun u ⟨holds, hex⟩ =>
-    (T.enterContract inside holds (body u holds hex)).trans
-      fun v ⟨_, hpc, hret⟩ => resume u v holds hex (holds.link ra ret) hpc hret
+  T.callOfHolds transfer inside body
+    (fun u v holds hex _ ⟨hpc, hret⟩ => resume u v holds hex (holds.link ra ret) hpc hret)
 
 /-- Checked call with an explicit return contract. The actual transfer must reach a state that
     passes `c.check` (target, liveness, link, arguments, target-side ABI, delegated loans). The
@@ -181,10 +195,9 @@ theorem checkedCallWith (T : CallTarget) {img : T.Image} {P : T.Perm}
     (body : ∀ u, c.Holds P u → extra u → Exec (T.step img c.loans) (T.inD c.callee) returned u)
     (resume : ∀ u, ¬ T.inD c.callee u → returned u → Reach (T.step img P) (T.inD caller) post u) :
     Reach (T.step img P) (T.inD caller) post s :=
-  transfer.trans fun u ⟨hck, hex⟩ =>
-    let holds := CallContract.sound hck
-    (T.enterContract inside holds (body u holds hex)).trans
-      fun v ⟨outside, result⟩ => resume v outside result
+  T.callOfHolds
+    (transfer.mono fun _ ⟨hck, hex⟩ => ⟨CallContract.sound hck, hex⟩) inside body
+    (fun _ v _ _ => resume v)
 
 /-- Checked call-boundary composition when `c.Holds P` alone suffices for the callee proof. -/
 theorem checkedCall (T : CallTarget) {img : T.Image} {P : T.Perm}
