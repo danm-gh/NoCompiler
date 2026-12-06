@@ -25,6 +25,12 @@ line searches (Rust checkers, certificate inference, solvers), writes the progra
 certificates as Lean definitions, and asks the library's checkers to decide them. Its fast
 checks alone give *checker-accepted* verdicts, which are not proofs.
 
+The main workflow, for people and AI agents alike: a Rust checker or inference writes a
+certificate → a Lean proof uses it with `nocompiler_safe` / `nocompiler_equiv` → the goals left
+over are closed by hand-written Lean or other tactics → `proof check` audits the axioms.
+Certificates are untrusted; only the Lean theorem counts
+([guides/lean-library.md](guides/lean-library.md#the-workflow)).
+
 ```
  source ──compile──▶ typed assembly ──safe check──▶ checker-accepted
  (C, C++, Rust)        (#: lines)    ──safe prove──▶ Lean: VerifiedImg / Meets

@@ -10,6 +10,30 @@ front end to it. Everything the command line proves can be proved directly in Le
 This page shows the library route. It starts with RV64; AArch64 and Armv7E-M expose the same
 shape under `NoCompiler.ISA.AArch64` and `NoCompiler.ISA.Armv7EM`.
 
+## The workflow
+
+This is the main workflow, for AI agents as well as people. Each step's output feeds the next,
+and only the last one decides:
+
+1. **Certificate.** The Rust checker or inference (`nocompiler safe check`, `equiv infer`,
+   `equiv prove`, a solver, an AI agent) proposes a certificate: the types at each instruction
+   (`Fn`) or a relational certificate (`Cert`). It is written out as Lean definitions next to the
+   program (`nocompiler export`, §2).
+2. **Lean proof.** A Lean file states the theorem (`Meets …`, `PartialEquiv …`,
+   `TotalRefine …`) and proves it with `nocompiler_safe` / `nocompiler_equiv`, given that
+   certificate (§3). The library's checker decides the certificate in the kernel.
+3. **Remaining goals.** Whatever the checker could not decide is left as ordinary Lean goals
+   (§4). Close them with hand-written Lean or other tactics (`omega`, `bv_decide`, lemmas). An
+   agent may write these proofs too.
+4. **Audit.** `nocompiler proof check FILE --theorem NAME` compiles the file on its own and
+   accepts the theorem only with the standard axioms: no `sorry`, no new `axiom`, no
+   `native_decide` unless asked for (§6).
+
+Certificates are untrusted. A wrong certificate makes step 2 fail; it cannot make a false
+theorem. The same holds for anything an agent writes in step 3. Only the Lean theorem that passes
+step 4 counts, together with its stated assumptions and the trusted base in
+[trust.md](../trust.md). A *checker-accepted* verdict from step 1 alone is not a proof.
+
 ## 1. Set-up
 
 The Lean project is `lean/` (`lakefile.toml`, package `nocompiler`, no dependencies besides Lean
