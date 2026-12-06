@@ -400,6 +400,28 @@ theorem run_lower {E : SysEnv} {img : Image} {c : Code} (hb : bindB img c = true
       obtain ⟨r, hf⟩ := ih (hall v sv)
       exact ⟨.step hin sv r, hf⟩
 
+/-- A total fixed-width run of code bound in the image (every reached word bound by `bindB`, so
+    no `ecall`) is a total run of the mixed process, floating-point registers unchanged. -/
+theorem exec_lift {E : SysEnv} {img : Image} {c : Code} (hb : bindB img c = true) {D : Dom}
+    {Q : NoCompiler.State → Prop} (fp : NoCompiler.Reg → Word) {s : NoCompiler.State}
+    (h : Core.Exec (stepOf c) (inDom D) Q s) :
+    Core.Exec (stepM E img) (fun u => inDom D u.integer) (fun u => Q u.integer) ⟨s, fp⟩ := by
+  unfold Core.Exec at *
+  induction h with
+  | done hq => exact .done hq
+  | @step u hin hex _ ih =>
+    obtain ⟨v, sv⟩ := hex
+    refine .step hin ⟨⟨v, fp⟩, stepM_of_step (step_lift hb sv fp)⟩ fun t ht => ?_
+    have e : t = ⟨v, fp⟩ :=
+      stepM_det E img (fun _ => True) _ t _ trivial ht (stepM_of_step (step_lift hb sv fp))
+    subst e
+    exact ih v sv
+
+/-- The mixed image of a fixed-width code: its words, little-endian, at its base. -/
+def codeImage (c : Code) : Image :=
+  ⟨c.base, (c.words.toList.flatMap fun w =>
+    [w.extractLsb' 0 8, w.extractLsb' 8 8, w.extractLsb' 16 8, w.extractLsb' 24 8]).toArray⟩
+
 /-- A run inside a running domain is a sequence of steps of the running process. -/
 theorem run_steps {σ : Type} {step : σ → σ → Prop} {D L : σ → Prop} (hD : ∀ u, D u → L u)
     {a b : σ} (run : Core.Run step D a b) : Core.Steps step L a b := by

@@ -701,13 +701,19 @@ instructions) without an agreement table. The certificate observes all 31 regist
 - `step_congrM`: one step from equal fetches, modulo `Z` (`AgM`: `AgZ` plus equal `fp`). It is
   built from `Lowered.exec_congr` through `RV64MixedLower.isa`, with `postList_all` for
   op lists that have no system op.
-- `stepM E img`: a `ProcessStep` where a fixed `SysEnv` answers each `ecall`.
+- `stepM E img`: a hardware step (`RV64Mixed.Step`), or at an `ecall` the answer of a fixed
+  `SysEnv` `E`.
+  - `E` agrees with `Sys` where `Sys` answers (read, write, exit).
+  - The other Linux system calls (`brk`, `mprotect`, …) are answered by `E` without
+    constraint; person makes seven of them.
+  - `stepM_of_process` embeds C's `ProcessStep`.
 - `bindB img c`: every region word is fetched as an ordinary instruction that decodes to `c`.
   `run_lower`/`run_lift` move a typed region run between the fixed-width code and the image.
-- `refineM`: `TotalRefine (stepM E imgL) (stepM E imgR)` under `regionChecks`.
+- `refineM`: `TotalRefine (stepM E imgL) (stepM E imgR)` under `regionChecks`, in a process
+  domain `P` (`inP P`; `fullDom` for a whole process, where `inP_full` makes it `live`).
 
-  Its hypotheses are program properties of the original:
-  - H-total;
+  Its hypotheses are program properties of the original (§14):
+  - H-safe (`FaultFreeS`) and H-term (`TermS`); `prefixM` drops H-term;
   - H-cfi (`CfiHyp`): a step from a reached state outside the region enters it only at its
     entry. The original's own states inside the region are not constrained; the relation
     `InvM` carries `AtEntry` at segment boundaries;
@@ -729,8 +735,14 @@ instructions) without an agreement table. The certificate observes all 31 regist
 Test `RelTests/PersonL4` covers person `MultiplyByQuantizedMultiplier`, **candidate B2**: 140 B at
 0x8dbf4, layout only.
 - `person_l4` loads `examples/deploy/person-orig.elf` and its B2 patch.
-- It proves `TotalRefine` between the two processes, conditional on H-total, H-cfi, H-entry,
-  H-miss and H-sys.
+- It proves `TotalRefine` between the two processes, conditional on H-safe, H-term, H-cfi,
+  H-entry, H-miss and H-sys. `person_prefix` drops H-term.
+- **Status: vacuous for now.** Person's real run executes 196 distinct instruction words that
+  RV64Mixed does not decode (coord 17:40), such as compressed `c.lui`/`c.lw`/`c.sw`/`c.addiw`,
+  `fence`, the A extension, F/D arithmetic and fcsr. In the model the original therefore gets
+  stuck early, during glibc start, and H-safe is false.
+  - The theorems become meaningful once C extends RV64Mixed.
+  - The syscall gap is closed by `stepM`.
 - `elfL`'s header fields are taken from `readelf`; `Elf.ParsedFor` is not checked in the kernel.
 - Negatives:
   - B2's code does not bind the original image;
@@ -751,6 +763,17 @@ They are split into:
   relation restricted to reached states in `inD`, as an inductive like `Core.Reach` without the
   progress clause.
 - `exec_iff_safe_term`: `Exec step inD (fun _ => True) s0 ↔ FaultFreeS step inD s0 ∧ TermS step inD s0`.
+
+Implemented:
+- `Rel/ReplaceSafe`: `TermS`, `FaultFreeS.next`, `exec_iff_safe_term`.
+- `Core/RelComposition`: `prefix_of_segs`.
+- `Rel/ReplaceMixed`: `inP`, `fullDom`, `segM`, `prefixM`, `refineM`, `exec_lift`, `codeImage`.
+- `Rel/ReplaceMixedSafe`: `safe_term_of_meets`, `safe_term_of_prog`.
+- Tests: `RelTests/PersonL4` (`person_l4`, `person_prefix`) and `RelTests/ReplaceMixedSafe`
+  (option (b) on the typed original of `ReplaceMain`).
+- Glue restriction: `bindB` binds no `ecall`, so (b) applies today to typed programs without
+  system calls. Programs with system calls need `bindB` to admit `ecall` words, with `E` answering
+  them as `Sys` does.
 
 **Two theorems on the mixed machine** (`Rel/ReplaceMixed`):
 - `refineM` (total): `TotalRefine` under H-safe and H-term (they give H-total by the lemma

@@ -644,3 +644,10 @@ label = "semantic-negative"
 plan = "§5 table-free in place; person L4 (candidate B2)"
 what = "person L4 (RelTests/PersonL4, person-orig with requant replaced by B2): the original's image does not bind B2's words; inside the region the two images fetch differently; a patch placed one byte off fails patchOkB"
 lean = "RelTests.PersonL4"
+
+[[case]]
+id = "lean-replace-mixed-safe-typed"
+label = "semantic-negative"
+plan = "§14 H-safe/H-term derived from the typed check (option b)"
+what = "typed original of ReplaceMain in a mixed image (RelTests/ReplaceMixedSafe): the candidate's image does not bind the original's code, so the typed glue does not apply"
+lean = "RelTests.ReplaceMixedSafe"
