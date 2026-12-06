@@ -61,3 +61,22 @@ computed from the old literal and the stored byte.
     - rejected: the exit field is claimed at the wrong offset;
     - rejected: the source has no field.
     - The `Meets` axioms are standard.
+- **M2 (done, thumb/typed-guards, stacked on M1).**
+  - **Own signature.** It may borrow guarded byte capabilities. A guard's variables are parameters,
+    as with all capability variables.
+  - **Using a guarded borrow.** It covers an access only where `ent H guard` holds
+    (`Fn.guardOk`, in `capCovers`). The same holds when it covers a callee's borrow at a call
+    (`capsOk`).
+  - **Fields.** They are tracked only for unguarded borrows: `entryFields` and
+    `fieldAddr?` skip guarded ones, and `FieldOk` records `guard = tt`. So a guarded borrow
+    with `outFields` is rejected for now.
+  - **Callee signatures.** They still need unguarded borrows; that comes in M3, with the
+    callee capability transfer.
+  - **Soundness.**
+    - `guardOk_sound`: the guard holds at entry and now.
+    - `capCovers_sound`, `applyCall_sound` (caller borrow covering a callee borrow) and
+      `retOk_sound` now use the guard's value instead of `guard = tt`.
+    - At exit, a guarded capability is valid when its guard holds. Its footprint is the
+      entry one, because guard variables are parameters.
+  - **Tests.** `RelTests/Armv7emFields` has two cases: `copy_guarded_meets` (pre gives
+    `n ≥ 1`) and `guard_not_entailed` (rejected).

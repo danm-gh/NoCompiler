@@ -129,7 +129,7 @@ private theorem bytesCap_fp_sub {ι1 ι2 : Val} {F : TokFp32} {cap1 cap2 : Typed
     {bc1 bc2 : Typed.BytesCap} {x : Addr32}
     (hk1 : cap1.kind = .bytes bc1) (hg1 : cap1.guard = .tt)
     (hb1 : 0 ≤ bc1.base.eval ι1) (hs1 : bc1.base.eval ι1 + bc1.len.eval ι1 ≤ 2 ^ 32)
-    (hk2 : cap2.kind = .bytes bc2) (hg2 : cap2.guard = .tt)
+    (hk2 : cap2.kind = .bytes bc2) (hg2 : cap2.guard.eval ι2 = true)
     (hb2 : 0 ≤ bc2.base.eval ι2) (hs2 : bc2.base.eval ι2 + bc2.len.eval ι2 ≤ 2 ^ 32)
     (hle1 : bc2.base.eval ι2 ≤ bc1.base.eval ι1)
     (hle2 : bc1.base.eval ι1 + bc1.len.eval ι1 ≤ bc2.base.eval ι2 + bc2.len.eval ι2)
@@ -397,13 +397,12 @@ theorem Holds.params_eq {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
 /-- An entry borrow's range at the current valuation, and its footprint by numbers. -/
 theorem borrow_range {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
     (sf : StructFacts f) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0) (h : Holds f E S s ι)
-    {b : Borrow} {bc : BytesCap} (hbm : b ∈ f.sig.borrow) (hk : b.cap.kind = .bytes bc) :
+    {b : Borrow} {bc : BytesCap} (hbm : b ∈ f.sig.borrow) (hk : b.cap.kind = .bytes bc)
+    (hbg : b.cap.guard = .tt) :
     b.cap.guard = .tt ∧ 0 ≤ bc.base.eval ι ∧ 0 ≤ bc.len.eval ι ∧
     bc.base.eval ι + bc.len.eval ι ≤ 2 ^ 32 ∧
     ∀ x : Addr32, Shared.CapW.fp E.ιp E.F b.cap x ↔
       bc.base.eval ι ≤ x.toNat ∧ (x.toNat : Int) < bc.base.eval ι + bc.len.eval ι := by
-  obtain ⟨bc', hk', _, hbg⟩ := sf.sigF.borrowOk b hbm
-  rw [hk] at hk'; cases hk'
   have hιp := h.params_eq sf
   have hvars := sf.sigF.borrowVars b hbm
   have hbe : bc.base.eval ι = bc.base.eval E.ιp :=
@@ -437,9 +436,9 @@ theorem FieldOk.bytes {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {m : 
       g.off + g.width ≤ bc.len.eval ι ∧
       ∀ k < g.width, Shared.CapW.fp E.ιp E.F b.cap (fieldByte bc ι g k) ∧
         ((fieldByte bc ι g k).toNat : Int) = bc.base.eval ι + g.off + k := by
-  obtain ⟨b, bc, hb, hk, ho, hf⟩ := hg
+  obtain ⟨b, bc, hb, hk, hgd, ho, hf⟩ := hg
   have hbm : b ∈ f.sig.borrow := List.mem_of_getElem? hb
-  obtain ⟨_, hb0, hl0, hsum, hfp⟩ := borrow_range sf hpre h hbm hk
+  obtain ⟨_, hb0, hl0, hsum, hfp⟩ := borrow_range sf hpre h hbm hk hgd
   have hoff : ((g.off.toNat : Nat) : Int) = g.off := Int.toNat_of_nonneg ho
   have hw : g.off + g.width ≤ bc.len.eval ι := by
     unfold Shared.CapW.fieldHolds at hf
@@ -458,8 +457,8 @@ theorem FieldOk.mem_congr {σ : Typed.Sig} {ι : Val} {m m' : Addr32 → Byte} {
     (hag : ∀ b bc, σ.borrow[g.cap]? = some b → b.cap.kind = .bytes bc →
       ∀ k < g.width, m' (fieldByte bc ι g k) = m (fieldByte bc ι g k)) :
     FieldOk σ ι m' g := by
-  obtain ⟨b, bc, hb, hk, ho, hf⟩ := h
-  refine ⟨b, bc, hb, hk, ho, ?_⟩
+  obtain ⟨b, bc, hb, hk, hgd, ho, hf⟩ := h
+  refine ⟨b, bc, hb, hk, hgd, ho, ?_⟩
   have hag' := hag b bc hb hk
   have hoff : ((g.off.toNat : Nat) : Int) = g.off := Int.toNat_of_nonneg ho
   unfold Shared.CapW.fieldHolds at hf ⊢
@@ -594,7 +593,7 @@ theorem Holds.fld_capWrite {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} 
   simp only [Constr.holds, Constr.eval, IExpr.eval_add, IExpr.eval_lit, decide_eq_true_eq,
     Int.ofNat_eq_natCast] at hlo' hhi'
   have hbm : b ∈ f.sig.borrow := List.mem_of_getElem? hb
-  obtain ⟨_, hb0, hl0, hsum, hfp⟩ := borrow_range sf hpre h hbm hk
+  obtain ⟨_, hb0, hl0, hsum, hfp⟩ := borrow_range sf hpre h hbm hk hgd
   have he' := hea ι
   have hatn : (a.toNat : Int) = ea.eval ι := hasInt32_toNat_eq ha (by omega) (by omega)
   -- written bytes, by numbers
@@ -622,7 +621,7 @@ theorem Holds.fld_capWrite {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} 
       simp only [List.mem_singleton] at hnew; subst hnew
       have hal' := ent_sound hal ι hH
       simp only [Constr.holds, Constr.eval, decide_eq_true_eq] at hal'
-      refine ⟨b, bc, hb, hk, show 0 ≤ c by omega, ?_⟩
+      refine ⟨b, bc, hb, hk, hgd, show 0 ≤ c by omega, ?_⟩
       unfold Shared.CapW.fieldHolds
       simp only [Bool.false_eq_true, ↓reduceIte]
       have hoff : ((c.toNat : Nat) : Int) = c := Int.toNat_of_nonneg (by omega)
@@ -638,7 +637,7 @@ theorem Holds.fld_capWrite {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} 
       split at hnew
       · rename_i bv hbv
         simp only [List.mem_singleton] at hnew; subst hnew
-        refine ⟨b, bc, hb, hk, show 0 ≤ c by omega, ?_⟩
+        refine ⟨b, bc, hb, hk, hgd, show 0 ≤ c by omega, ?_⟩
         unfold Shared.CapW.fieldHolds
         simp only [↓reduceIte]
         have hoff : ((c.toNat : Nat) : Int) = c := Int.toNat_of_nonneg (by omega)
@@ -1228,6 +1227,7 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         f.sig.borrow.any (fun bf =>
           match bf.cap.kind with
           | .bytes bcf =>
+            Fn.guardOk (f.hypsOf S) bf &&
             Generic.Typed.byteAccessCheck (ent (f.hypsOf S)) (bcg.mode == .ro || bcf.mode == .rw) bcf baseG lenG
           | .token _ => false)
       | .token _ => false) &&
@@ -1298,7 +1298,7 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
   have hborrowCover : ∀ b ∈ σg.borrow,
       ∃ bcg, b.cap.kind = .bytes bcg ∧ bcg.fields = [] ∧ bcg.heap = false ∧ b.cap.guard = .tt ∧
       0 ≤ bcg.base.eval ιg ∧ 0 ≤ bcg.len.eval ιg ∧ bcg.base.eval ιg + bcg.len.eval ιg ≤ 2 ^ 32 ∧
-      ∃ bf ∈ f.sig.borrow, ∃ bcf, bf.cap.kind = .bytes bcf ∧ bcf.heap = false ∧ bf.cap.guard = .tt ∧
+      ∃ bf ∈ f.sig.borrow, ∃ bcf, bf.cap.kind = .bytes bcf ∧ bcf.heap = false ∧ bf.cap.guard.holds E.ιp ∧
         (bcg.mode = .ro ∨ bcf.mode = .rw) ∧
         bcf.base.eval E.ιp ≤ bcg.base.eval ιg ∧
         bcg.base.eval ιg + bcg.len.eval ιg ≤ bcf.base.eval E.ιp + bcf.len.eval E.ιp := by
@@ -1308,8 +1308,11 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
     rw [hkind] at hcb
     simp only [Bool.and_eq_true, List.any_eq_true] at hcb
     obtain ⟨⟨⟨hb0, hl0⟩, hsum⟩, bf, hbfm, hbfOk⟩ := hcb
-    obtain ⟨bcf, hbfKind, hbfHp, hbfGrd⟩ := sf.sigF.borrowOk bf hbfm
+    obtain ⟨bcf, hbfKind, hbfHp⟩ := sf.sigF.borrowOk bf hbfm
     rw [hbfKind] at hbfOk
+    simp only [Bool.and_eq_true] at hbfOk
+    obtain ⟨hgok, hbfOk⟩ := hbfOk
+    have hbfGrd := (guardOk_sound sf he hpre h hbfm hgok).1
     obtain ⟨⟨hmode, hloB⟩, hhiB⟩ := Generic.Typed.byteAccessCheck_spec.mp hbfOk
     simp only [Bool.or_eq_true, beq_iff_eq] at hmode
     have e1 := ent_sound hb0 ι hH
@@ -1407,7 +1410,7 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         hborrowCover b hbm
       have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
       unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
-      obtain ⟨hbf0, _, hbfSum, _⟩ := hbfValid (by simp [hbfGrd, Constr.holds, Constr.eval])
+      obtain ⟨hbf0, _, hbfSum, _⟩ := hbfValid hbfGrd
       have hfpCaller := bytesCap_fp_sub hkind hgrd hb0 hsum hbfKind hbfGrd hbf0 hbfSum hle1 hle2 hfp
       have hstCaller : (Spec.stackRegion E.s0 f.sig.stack).mem x :=
         stackRegion_sub hsp0Bnd (by rw [hs1_sp]; omega) (by rw [hs1_sp]; omega) hst
@@ -1425,7 +1428,7 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         hborrowCover b hbm
       have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
       unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
-      obtain ⟨hbf0, _, hbfSum, _⟩ := hbfValid (by simp [hbfGrd, Constr.holds, Constr.eval])
+      obtain ⟨hbf0, _, hbfSum, _⟩ := hbfValid hbfGrd
       have hfpCaller := bytesCap_fp_sub hkind hgrd hb0 hsum hbfKind hbfGrd hbf0 hbfSum hle1 hle2 hfp
       refine ⟨bf, hbfm, hfpCaller, fun hexcl => ?_⟩
       unfold Typed.Cap.exclusive at hexcl ⊢
@@ -1659,7 +1662,7 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
             hborrowCover b hbm
           have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
           unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
-          obtain ⟨hbf0, _, hbfSum, _⟩ := hbfValid (by simp [hbfGrd, Constr.holds, Constr.eval])
+          obtain ⟨hbf0, _, hbfSum, _⟩ := hbfValid hbfGrd
           have hfpC := bytesCap_fp_sub hkind hgrd hb0 hsum hbfKind hbfGrd hbf0 hbfSum hle1 hle2 ⟨r, hrc, hxr⟩
           exact cap_write_disj_slot
             (a := (E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) + BitVec.ofNat 32 j) (w := 1)

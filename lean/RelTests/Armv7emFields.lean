@@ -64,6 +64,41 @@ theorem no_source_field :
     (fnCopy (sigCopy 0 0 false)).check Profile.base CortexM4Kernels.image = false := by
   decide +kernel
 
+/-! ### Guarded borrows (M2)
+
+`dst` is borrowed only when `n ≥ 1` (var 13). The copy is accepted when the precondition gives
+`n ≥ 1`, and rejected without it (the store's borrow is not usable). -/
+
+def sigGuard (preN : Bool) : Sig :=
+  { params := [0, 1, 13], inRegs := [(0, v 0), (1, v 1)],
+    borrow :=
+      [⟨⟨.le (.lit 1) (v 13), .bytes ⟨v 0, ⟨8, []⟩, .rw, false, []⟩⟩, []⟩,
+       ⟨⟨.tt, .bytes ⟨v 1, ⟨8, []⟩, .ro, false, []⟩⟩, []⟩],
+    pre := if preN then .and aligned2 (.le (.lit 1) (v 13)) else aligned2 }
+
+def fnGuard (σ : Sig) : Fn where
+  sig := σ
+  entry := 0x800000c#32
+  offsets := [0, 4, 8, 10]
+  regVar := regVar
+  fresh := 14
+  types :=
+    [(0, { regs := kept ++ [(0, v 0), (1, v 1)], facts := [σ.pre] }),
+     (1, { regs := kept ++ [(0, v 0)], facts := [σ.pre] }),
+     (2, { regs := kept ++ [(0, v 0)], facts := [σ.pre] })]
+
+theorem copy_guarded :
+    (fnGuard (sigGuard true)).check Profile.base CortexM4Kernels.image = true := by decide +kernel
+
+theorem copy_guarded_meets (T : TokEnv32) :
+    Meets Profile.base CortexM4Kernels.image [(0x800000c#32, (fnGuard (sigGuard true)).byteSize)]
+      0x800000c#32 T (sigGuard true) :=
+  Fn.check_sound (fnGuard (sigGuard true)) _ T copy_guarded
+
+theorem guard_not_entailed :
+    (fnGuard (sigGuard false)).check Profile.base CortexM4Kernels.image = false := by decide +kernel
+
 #print axioms copy_field_meets
+#print axioms copy_guarded_meets
 
 end RelTests.Armv7emFields

@@ -210,7 +210,7 @@ def sigOkWith (fields : Bool) (σ : Typed.Sig) : Bool :=
   σ.borrow.all (fun b =>
     (fields || b.outFields.isEmpty) &&
     match b.cap.kind with
-    | .bytes bc => (fields || bc.fields.isEmpty) && !bc.heap && b.cap.guard == .tt
+    | .bytes bc => (fields || bc.fields.isEmpty) && !bc.heap && (fields || b.cap.guard == .tt)
     | .token _ => false) &&
   σ.inRegs.all (fun p => p.1.val < 14) &&
   σ.outRegs.all (fun p => p.1.val < 15) &&
@@ -277,7 +277,8 @@ def spans (f : Fn) : List (Core.Span Val) :=
 def entryFields (f : Fn) : List FieldFact :=
   f.sig.borrow.zipIdx.flatMap fun (b, i) =>
     match b.cap.kind with
-    | .bytes bc => bc.fields.map fun g => ⟨i, Int.ofNat g.off, g.ty, g.byte⟩
+    | .bytes bc =>
+      if b.cap.guard == .tt then bc.fields.map fun g => ⟨i, Int.ofNat g.off, g.ty, g.byte⟩ else []
     | .token _ => []
 
 /-- Entry abstract state built directly from `f.sig`. -/
@@ -394,6 +395,10 @@ def stackOffset? (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) : Option Int
       else none
     else none
 
+/-- A borrow is usable here: unguarded, or its guard is entailed. -/
+def guardOk (H : List Constr) (b : Typed.Borrow) : Bool :=
+  b.cap.guard == .tt || ent H b.cap.guard
+
 /-- Check if `[ea, ea + width)` is covered by some borrowed capability (writable if `needWrite`),
     and naturally aligned to `align`. -/
 def capCovers (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (needWrite : Bool) : Bool :=
@@ -403,7 +408,7 @@ def capCovers (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (needWrite : Bo
   else f.sig.borrow.any fun b =>
     match b.cap.kind with
     | .bytes bc =>
-      Generic.Typed.byteAccessCheck (ent H) (!needWrite || bc.mode == .rw) bc ea (.lit (Int.ofNat width))
+      guardOk H b && Generic.Typed.byteAccessCheck (ent H) (!needWrite || bc.mode == .rw) bc ea (.lit (Int.ofNat width))
     | .token _ => false
 
 /-- Check if `[ea, ea + width)` lies within the stack region `[sp₀ - stack, sp₀)` and is aligned. -/
@@ -586,6 +591,7 @@ def applyCall (f : Fn) (S : Ty) (σg : Typed.Sig) (nextIt : BitVec 8) : Option T
         f.sig.borrow.any fun bf =>
           match bf.cap.kind with
           | .bytes bcf =>
+            guardOk H bf &&
             Generic.Typed.byteAccessCheck (ent H) (bcg.mode == .ro || bcf.mode == .rw) bcf baseG lenG
           | .token _ => false
       | .token _ => false
