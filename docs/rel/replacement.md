@@ -423,7 +423,15 @@ whose code outside the region has no typed certificate):
   replaced code bytes (`Deployment/InPlace`: `coupled_inplace`), so the memories agree outside a
   zone `Z` (`InvZ`). Three more hypotheses, each trivial for `Z = ∅` (`wholeRefineUM` is the
   case `Z = ∅`):
-  - H-miss (`MissHyp`): no load of the shared code at a reached state reads `Z`.
+  - H-miss (`MissHyp`): no load of the shared code at a reached state, where the rows' known
+    values hold, reads `Z`.
+    - `CtxCert.kvx` lists further registers with a known left value at a pc. One example is the
+      base of a PC-relative load after its `auipc`. The rows check these values like `ra`, and
+      `noRa` (nothing claimed at a landing point) covers them too.
+    - `loadMissB zb` discharges a load whose base register is known (`knownReg`), when every byte
+      it reads is outside the Bool zone `zb`.
+    - `missHyp_of_known` leaves the hypothesis `MissHypRest` for the other loads only.
+      `missHyp_of_all` covers the case where every covered load is discharged.
   - H-fp (`FpHyp`): at a reached region entry, the candidate's permission reads no byte of `Z`.
     It is discharged by `noFpB` when the candidate has no entry capability and no stack frame
     (`fpHyp_of_noFp`).
@@ -440,7 +448,8 @@ whose code outside the region has no typed certificate):
 - Test: `RelTests/ReplaceUntypedCtx` (the binaries of `ReplaceTwoCtx`, with `main` treated as
   untyped and its `ret` a declared jump to `0x10000`; `replace_inplace`: `Z` is `f`'s code
   bytes; `replace_dyn`: the `ret` in `dyns`; `replace_known_call`: a call through
-  `auipc ra, 0; jalr ra, 20(ra)`, H-jt discharged by `jtKnownB`). Negatives:
+  `auipc ra, 0; jalr ra, 20(ra)`, H-jt discharged by `jtKnownB`; `replace_known_load`: `auipc a5, 0; ld a4, 4(a5)`, H-miss
+  discharged by `loadMissB`). Negatives:
   - no target declared;
   - a target inside the region;
   - a missing call site in `ras`;
@@ -449,7 +458,11 @@ whose code outside the region has no typed certificate):
   - a dynamic jump that is also covered;
   - a wrong known `ra` at the call's `jalr`;
   - a target set other than the computed target;
-  - no known `ra`.
+  - no known `ra`;
+  - a known-base load that meets the zone;
+  - a load with no known base;
+  - a wrong known base;
+  - a value claimed at a region's return site.
 
 ## 6. Safety
 

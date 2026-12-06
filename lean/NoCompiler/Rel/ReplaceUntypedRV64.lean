@@ -234,7 +234,8 @@ theorem jtHyp_of_known {M : Code → State → State → Prop} (hM : Mach M) {s0
   | some t =>
     obtain ⟨rd, off, v, hi, hv, rfl⟩ := knownTarget_some ht
     have hjt : C.jt l.pc = [(v + off.signExtend 64) &&& ~~~1] := by simpa using hc
-    have hr : l.reg 1 = v := hk (some 1, v) (by simp [CtxCertU.toCtxU, CtxCert.toCtx, hv])
+    have hr : l.reg 1 = v := hk (some 1, v)
+      (by simp [CtxCertU.toCtxU, CtxCert.toCtx, hv] <;> exact List.mem_cons_self)
     have hx := exec_of_step hi (by simp) (hM.sub st)
     simp only [exec, jumpTo] at hx
     split at hx
@@ -282,10 +283,12 @@ theorem exec_jalr_mem {rd rs1 : Reg} {off : BitVec 12} {l l' : State}
 abbrev InvZ (C : CtxCertU) (Z : Word → Prop) (G : State → Prop) : State → State → Prop :=
   Replace.Ctx.Inv C.toCtxU live G Z
 
-/-- **H-miss**: no load of the shared code at a reached state reads a byte of `Z`. -/
+/-- **H-miss**: no load of the shared code at a reached state, where the row's known register
+    values hold, reads a byte of `Z`. -/
 def MissHyp (M : Code → State → State → Prop) (C : CtxCertU) (cL : Code) (Z : Word → Prop)
     (s0 : State) : Prop :=
-  ∀ l, Reached M C cL s0 l → l.pc ∈ C.pcs → inDom C.domL l → ∀ op rd rs1 off,
+  ∀ l, Reached M C cL s0 l → l.pc ∈ C.pcs → inDom C.domL l →
+    Replace.KHolds (C.toCtxU.kv l.pc) (RV64.Lower.view l) → ∀ op rd rs1 off,
     cL.instr l.pc = some (.load op rd rs1 off) → ∀ j < op.width, ¬ Z (ea l rs1 off + BitVec.ofNat 64 j)
 
 /-- **H-fp**: at each reached region entry, the candidate's permission reads no byte of `Z`. -/
@@ -306,7 +309,77 @@ def SysHyp (M : Code → State → State → Prop) (C : CtxCertU) (cL cR : Code)
 /-- With no zone, H-miss holds. -/
 theorem missHyp_empty {M : Code → State → State → Prop} {s0 : State} :
     MissHyp M C cL (fun _ => False) s0 :=
-  fun _ _ _ _ _ _ _ _ _ _ _ h => h
+  fun _ _ _ _ _ _ _ _ _ _ _ _ h => h
+
+/-- The first listed value of register `r`. -/
+def lookupK : List (Option Reg × Word) → Reg → Option Word
+  | [], _ => none
+  | (k, v) :: t, r => if k = some r then some v else lookupK t r
+
+theorem lookupK_sound {K : List (Option Reg × Word)} {r : Reg} {v : Word} {l : State}
+    (hk : Replace.KHolds K (RV64.Lower.view l)) (h : lookupK K r = some v) : l.reg r = v := by
+  induction K with
+  | nil => cases h
+  | cons kv t ih =>
+    obtain ⟨k, w⟩ := kv
+    simp only [lookupK] at h
+    split at h
+    next hkr =>
+      cases h
+      have := hk _ List.mem_cons_self
+      subst hkr
+      exact this
+    · exact ih (fun rv hm => hk rv (List.mem_cons_of_mem _ hm)) h
+
+/-- The known left value of register `r` at pc `p` (`CtxCert.ra`, `kvx`). -/
+def knownReg (C : CtxCertU) (p : Word) (r : Reg) : Option Word := lookupK (C.toCtxU.kv p) r
+
+theorem knownReg_sound {p : Word} {r : Reg} {v : Word} {l : State}
+    (hk : Replace.KHolds (C.toCtxU.kv p) (RV64.Lower.view l)) (h : knownReg C p r = some v) :
+    l.reg r = v :=
+  lookupK_sound hk h
+
+/-- **H-miss discharged at a load whose base register is known**: every byte it reads, at the
+    known base plus the offset, is outside the zone `zb`. Other instructions: nothing to show;
+    a load with an unknown base: not discharged (`false`). -/
+def loadMissB (zb : Word → Bool) (C : CtxCertU) (cL : Code) (p : Word) : Bool :=
+  match cL.instr p with
+  | some (.load op _ rs1 off) =>
+    match knownReg C p rs1 with
+    | some v => (List.range op.width).all fun j => !zb (v + off.signExtend 64 + BitVec.ofNat 64 j)
+    | none => false
+  | _ => true
+
+/-- H-miss for the loads `loadMissB` does not discharge. -/
+def MissHypRest (zb : Word → Bool) (M : Code → State → State → Prop) (C : CtxCertU) (cL : Code)
+    (s0 : State) : Prop :=
+  ∀ l, Reached M C cL s0 l → l.pc ∈ C.pcs → inDom C.domL l →
+    Replace.KHolds (C.toCtxU.kv l.pc) (RV64.Lower.view l) → loadMissB zb C cL l.pc = false →
+    ∀ op rd rs1 off, cL.instr l.pc = some (.load op rd rs1 off) →
+      ∀ j < op.width, zb (ea l rs1 off + BitVec.ofNat 64 j) = false
+
+/-- H-miss from the loads with a known base (`loadMissB`) and the rest. -/
+theorem missHyp_of_known {M : Code → State → State → Prop} {s0 : State} {zb : Word → Bool}
+    (hres : MissHypRest zb M C cL s0) : MissHyp M C cL (fun x => zb x = true) s0 := by
+  intro l j hp hin hk op rd rs1 off hi jj hjj
+  by_cases hb : loadMissB zb C cL l.pc = true
+  · unfold loadMissB at hb
+    simp only [hi] at hb
+    split at hb
+    next v hkr =>
+      have hr := knownReg_sound hk hkr
+      have := List.all_eq_true.mp hb jj (List.mem_range.mpr hjj)
+      simp only [Bool.not_eq_true'] at this
+      simp [ea, hr, this]
+    · cases hb
+  · have := hres l j hp hin hk (by simpa using hb) op rd rs1 off hi jj hjj
+    simp [this]
+
+/-- H-miss when every covered load has a known base outside the zone. -/
+theorem missHyp_of_all {M : Code → State → State → Prop} {s0 : State} {zb : Word → Bool}
+    (h : C.pcs.all (loadMissB zb C cL) = true) : MissHyp M C cL (fun x => zb x = true) s0 :=
+  missHyp_of_known fun l _ hp _ _ hb => by
+    rw [List.all_eq_true.mp h _ hp] at hb; cases hb
 
 /-- With no zone, H-fp holds. -/
 theorem fpHyp_empty {M : Code → State → State → Prop} {T : Typed.TokEnv} {s0 : State} :
@@ -361,9 +434,9 @@ theorem agz_of_all {Z : Word → Prop} {l r : State} (hall : allAgr (C.agr l.pc)
 /-- No `ra` claimed at a pc: no known register value there. -/
 theorem kv_of_noRa {p : Word} (h : C.toCtxCert.noRa p = true) (v : Shared.MState 64 L.R L.A) :
     Replace.KHolds (C.toCtxU.kv p) v := by
-  simp only [CtxCert.noRa, Bool.and_eq_true, beq_iff_eq] at h
+  simp only [CtxCert.noRa, Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff] at h
   intro rv hrv
-  simp [CtxCertU.toCtxU, CtxCert.toCtx, h.1] at hrv
+  simp [CtxCertU.toCtxU, CtxCert.toCtx, h.1.1, h.2] at hrv <;> cases hrv
 
 /-- The point facts give the known values at a pc of the left domain. -/
 theorem kv_of_pt {l : State} (pt : Replace.Ctx.Pt C.toCtxU live l) (hin : inDom C.domL l) :
@@ -402,7 +475,7 @@ theorem wholeSimZ (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
       simp only [RV64.Lower.evs, List.mem_singleton] at hev
       subst hev
       intro jj hjj
-      exact hmiss l j.1 hp hin op rd rs1 off hi jj hjj
+      exact hmiss l j.1 hp hin (j.2 hp hin) op rd rs1 off hi jj hjj
     | store op rs1 rs2 off =>
       simp only [RV64.Lower.evs, List.mem_singleton] at hev
       subst hev

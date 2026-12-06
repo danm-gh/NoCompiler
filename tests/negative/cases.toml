@@ -597,7 +597,7 @@ lean = "RelTests.ReplaceTwoCtx"
 id = "lean-replace-untyped"
 label = "semantic-negative"
 plan = "§4 composition: a call outside the replaced regions; untyped shared code"
-what = "whole-program replacement with untyped shared code (Rel/ReplaceUntypedRV64 ctxOkU/mainOkU, RelTests/ReplaceUntypedCtx) fails the context check when a dynamic jump of the shared code has no declared target, when a declared target is inside the region, and when a call site's return address is missing from the region's set; mainOkU fails when the start pc is not a valid point, when a declared dynamic jump (dyns) is not a jalr, and when it is also covered; for a call through `auipc ra` + `jalr ra`, the context check fails when the row's known `ra` is wrong, and jtKnownB fails when the target set is not the computed target or `ra` is not known"
+what = "whole-program replacement with untyped shared code (Rel/ReplaceUntypedRV64 ctxOkU/mainOkU, RelTests/ReplaceUntypedCtx) fails the context check when a dynamic jump of the shared code has no declared target, when a declared target is inside the region, and when a call site's return address is missing from the region's set; mainOkU fails when the start pc is not a valid point, when a declared dynamic jump (dyns) is not a jalr, and when it is also covered; for a call through `auipc ra` + `jalr ra`, the context check fails when the row's known `ra` is wrong, and jtKnownB fails when the target set is not the computed target or `ra` is not known; for a load with a known base (CtxCert.kvx), loadMissB fails when the bytes read meet the zone or the base is not known, the context check fails when the known base is wrong, and mainOkU fails when a value is claimed at a region's return site"
 lean = "RelTests.ReplaceUntypedCtx"
 
 [[case]]
