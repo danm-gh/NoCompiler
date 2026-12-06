@@ -58,6 +58,10 @@ inductive VExp (w : Nat) (R : Type) where
   | pc
   | bin (op : BinOp) (a b : VExp w R)
   | not (a : VExp w R)
+  /-- Interpret the low `bits` as an unsigned value in the machine width. -/
+  | zext (bits : Nat) (a : VExp w R)
+  /-- Interpret the low `bits` as a signed value in the machine width. -/
+  | sext (bits : Nat) (a : VExp w R)
   /-- `1` if the flag is set, else `0` (carry-in, `cset`). -/
   | flag (f : FlagBit)
 
@@ -76,6 +80,8 @@ inductive CExp (w : Nat) (R : Type) where
 inductive FlagExp (w : Nat) (R : Type) where
   /-- NZCV of `AddWithCarry a b cin` (`Shared.awc`); `q` unchanged. -/
   | awc (a b : VExp w R) (cin : CExp w R)
+  /-- AddWithCarry at the operand width, retaining the existing Q flag. -/
+  | awcN (bits : Nat) (a b : VExp w R) (cin : CExp w R)
   /-- N, Z of the value; C from the condition; V, Q unchanged (logical ops, shifts). -/
   | nzc (v : VExp w R) (c : CExp w R)
   /-- Explicit flags (`msr`, `ccmp` defaults). -/
@@ -171,6 +177,8 @@ def VExp.eval (s : MState w R A) : VExp w R → BitVec w
   | .pc => s.pc
   | .bin op a b => op.eval (a.eval s) (b.eval s)
   | .not a => ~~~(a.eval s)
+  | .zext bits a => ((a.eval s).setWidth bits).setWidth w
+  | .sext bits a => ((a.eval s).setWidth bits).signExtend w
   | .flag f => if s.flags.get f then 1 else 0
 
 def CExp.eval (s : MState w R A) : CExp w R → Bool
@@ -194,6 +202,8 @@ def awcFlags (x y : BitVec w) (cin : Bool) : Flags → Flags := fun f =>
 
 def FlagExp.eval (s : MState w R A) : FlagExp w R → Flags
   | .awc a b cin => awcFlags (a.eval s) (b.eval s) (cin.eval s) s.flags
+  | .awcN bits a b cin =>
+    awcFlags ((a.eval s).setWidth bits) ((b.eval s).setWidth bits) (cin.eval s) s.flags
   | .nzc v c => { s.flags with n := (v.eval s).msb, z := v.eval s == 0#w, c := c.eval s }
   | .set n z c v => { s.flags with n := n.eval s, z := z.eval s, c := c.eval s, v := v.eval s }
 

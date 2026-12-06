@@ -56,7 +56,7 @@ def vok (V : R → Bool) (F : FlagBit → Bool) : VExp w R → Bool
   | .reg r => V r
   | .pc => true
   | .bin _ a b => vok V F a && vok V F b
-  | .not a => vok V F a
+  | .not a | .zext _ a | .sext _ a => vok V F a
   | .flag f => F f
 
 def cok (V : R → Bool) (F : FlagBit → Bool) : CExp w R → Bool
@@ -78,7 +78,7 @@ theorem VExp.eval_congr (h : MAgree V F Z s t) :
   | .bin _ a b, ok => by
     simp only [vok, Bool.and_eq_true] at ok
     simp only [VExp.eval, VExp.eval_congr h a ok.1, VExp.eval_congr h b ok.2]
-  | .not a, ok => by simp only [VExp.eval, VExp.eval_congr h a ok]
+  | .not a, ok | .zext _ a, ok | .sext _ a, ok => by simp only [VExp.eval, VExp.eval_congr h a ok]
   | .flag f, ok => by simp only [VExp.eval, h.flag f ok]
 
 omit [DecidableEq R] in
@@ -109,7 +109,7 @@ def delR (V : R → Bool) (d : R) : R → Bool := fun r => !decide (r = d) && V 
 
 /-- The flags that agree after `setFlags f`. -/
 def fpost (V : R → Bool) (F : FlagBit → Bool) : FlagExp w R → FlagBit → Bool
-  | .awc a b cin => fun
+  | .awc a b cin | .awcN _ a b cin => fun
     | .q => F .q
     | _ => vok V F a && vok V F b && cok V F cin
   | .nzc v c => fun
@@ -205,7 +205,7 @@ theorem fpost_congr (h : MAgree V F Z s t) (fe : FlagExp w R) :
     ∀ f, fpost V F fe f = true → (fe.eval s).get f = (fe.eval t).get f := by
   intro f hf
   cases fe with
-  | awc a b cin =>
+  | awc a b cin | awcN _ a b cin =>
     cases f <;> simp only [fpost, Bool.and_eq_true] at hf <;>
       first
       | exact h.flag _ hf
