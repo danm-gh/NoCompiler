@@ -69,6 +69,27 @@ theorem replace_untyped (T : Typed.TokEnv) {s0 : State} (hs0 : s0.pc = 0x11120)
 
 #print axioms replace_untyped
 
+/-- The replaced code bytes (`f`'s 8 bytes), where the two in-place memories differ. -/
+def codeZ (x : Word) : Prop := (⟨0x1113c, 8⟩ : Shared.Region 64).mem x
+
+theorem no_fp : noFpB rs = true := by decide +kernel
+
+/-- **In-place replacement with untyped shared code**: the two initial states differ in the
+    replaced code bytes; the results agree outside them. The candidate's `f` reads no memory
+    (`noFpB`, H-fp discharged); `main` makes no system call (H-sys discharged); H-miss remains a
+    hypothesis (`main`'s `ld` from its frame). -/
+theorem replace_inplace (T : Typed.TokEnv) {s0 r0 : State} (hs0 : s0.pc = 0x11120)
+    (ag0 : ReplaceCongrRV64.AgZ codeZ s0 r0)
+    (htot : Core.Exec (stepOf cL) (inDom C.domL) (fun _ => True) s0)
+    (hentry : EntryHyp stepOf C cL rs T s0) (hjt : JtHyp stepOf C cL s0)
+    (hmiss : MissHyp stepOf C cL codeZ s0) :
+    Core.TotalRefine (stepOf cL) (stepOf cR) (inDom C.domL) (inDom C.domR)
+      (InvZ C codeZ (Reached stepOf C cL s0)) s0 r0 :=
+  wholeRefineZM machOf ctx_ok main_ok tables entries det_R T hs0 ag0 htot hentry hjt hmiss
+    (fpHyp_of_noFp no_fp) (sysHyp_of_noEcall (by decide +kernel))
+
+#print axioms replace_inplace
+
 /-! Negatives -/
 
 /-- No target declared for `main`'s `ret`: a dynamic jump of the shared code is rejected. -/

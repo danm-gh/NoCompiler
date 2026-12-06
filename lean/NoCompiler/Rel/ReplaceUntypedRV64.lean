@@ -1,4 +1,4 @@
-import NoCompiler.Rel.ReplaceCtxRV64
+import NoCompiler.Rel.ReplaceCongrRV64
 
 /-!
 Whole-program replacement on RV64 with **untyped shared code** (docs/rel/replacement.md §5): the
@@ -23,7 +23,7 @@ or a fixed environment `stepE E`) from the Bool checks `ctxOkU`, `mainOkU` and t
 hypotheses.
 -/
 namespace NoCompiler.Rel.ReplaceUntypedRV64
-open NoCompiler NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64
+open NoCompiler NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64 NoCompiler.Rel.ReplaceCongrRV64
 
 /-- The RV64 context table for untyped shared code: `CtxCert` with the declared targets of the
     shared code's dynamic jumps. -/
@@ -126,7 +126,7 @@ theorem mainFactsU {e0 : Word} (h : mainOkU C cL cR rs sh add e0 = true) :
 
 variable {M : Code → State → State → Prop}
 
-theorem stepsLU (hM : Mach M) (cf : CtxFactsU C cL cR) :
+theorem stepsLU (hM : Mach M) (_cf : CtxFactsU C cL cR) :
     ∀ s t, C.toCtxU.cov (Replace.Ctx.pcOf L s) = true →
       Replace.Ctx.inX C.toCtxU.domL live s → handPc cL (Replace.Ctx.pcOf L s) = false →
       (M cL s t ↔ Replace.Ctx.step L cL.instr Perm.top s t) := by
@@ -166,24 +166,128 @@ def JtHyp (M : Code → State → State → Prop) (C : CtxCertU) (cL : Code) (s0
   ∀ l l', Reached M C cL s0 l → l.pc ∈ C.pcs → inDom C.domL l → C.jt l.pc ≠ [] →
     M cL l l' → l'.pc ∈ C.jt l.pc
 
-/-- **Untyped shared code and replaced regions, as a `Core.RelSim`**: memories agree everywhere. -/
-theorem wholeSimU (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
+/-- The relation at compared points with the zone `Z`: the shared `Ctx.Inv`, memories agreeing
+    outside `Z`. -/
+abbrev InvZ (C : CtxCertU) (Z : Word → Prop) (G : State → Prop) : State → State → Prop :=
+  Replace.Ctx.Inv C.toCtxU live G Z
+
+/-- **H-miss**: no load of the shared code at a reached state reads a byte of `Z`. -/
+def MissHyp (M : Code → State → State → Prop) (C : CtxCertU) (cL : Code) (Z : Word → Prop)
+    (s0 : State) : Prop :=
+  ∀ l, Reached M C cL s0 l → l.pc ∈ C.pcs → inDom C.domL l → ∀ op rd rs1 off,
+    cL.instr l.pc = some (.load op rd rs1 off) → ∀ j < op.width, ¬ Z (ea l rs1 off + BitVec.ofNat 64 j)
+
+/-- **H-fp**: at each reached region entry, the candidate's permission reads no byte of `Z`. -/
+def FpHyp (M : Code → State → State → Prop) (C : CtxCertU) (cL : Code)
+    (rs : List (Typed.Fn × Typed.Fn × Cert)) (T : Typed.TokEnv) (Z : Word → Prop) (s0 : State) :
+    Prop :=
+  ∀ l, Reached M C cL s0 l → l.exit = none → ∀ x ∈ rs, l.pc = x.1.entry →
+    ∀ a : Typed.Val × Typed.TokFp, x.2.1.sig.Pre T a.1 a.2 l →
+      ∀ y, ((x.2.1.sig.spec T).perm a l).readable y → ¬ Z y
+
+/-- **H-sys**: at a reached `ecall` of the shared code, the environment answers two states equal but
+    for memory in `Z` with states equal but for memory in `Z`. -/
+def SysHyp (M : Code → State → State → Prop) (C : CtxCertU) (cL cR : Code) (Z : Word → Prop)
+    (s0 : State) : Prop :=
+  ∀ l r l', Reached M C cL s0 l → l.pc ∈ C.pcs → cL.instr l.pc = some .ecall → AgZ Z l r →
+    M cL l l' → ∃ r', M cR r r' ∧ AgZ Z l' r'
+
+/-- With no zone, H-miss holds. -/
+theorem missHyp_empty {M : Code → State → State → Prop} {s0 : State} :
+    MissHyp M C cL (fun _ => False) s0 :=
+  fun _ _ _ _ _ _ _ _ _ _ _ h => h
+
+/-- With no zone, H-fp holds. -/
+theorem fpHyp_empty {M : Code → State → State → Prop} {T : Typed.TokEnv} {s0 : State} :
+    FpHyp M C cL rs T (fun _ => False) s0 :=
+  fun _ _ _ _ _ _ _ _ _ _ h => h
+
+/-- No region of the candidate reads memory: no entry capability and no stack frame. -/
+def noFpB (rs : List (Typed.Fn × Typed.Fn × Cert)) : Bool :=
+  rs.all fun x => x.2.1.sig.entryCaps.isEmpty && x.2.1.sig.stack == 0
+
+/-- Candidate regions that read no memory satisfy H-fp for every zone. -/
+theorem fpHyp_of_noFp {M : Code → State → State → Prop} {T : Typed.TokEnv} {Z : Word → Prop}
+    {s0 : State} (h : noFpB rs = true) : FpHyp M C cL rs T Z s0 := by
+  intro l _ _ x hx _ a _ y ⟨rg, hrg, hm⟩
+  have hx' := List.all_eq_true.mp h x hx
+  simp only [Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at hx'
+  simp [Spec.perm, Typed.Sig.spec, Typed.Sig.readRegions, Typed.Sig.writeRegions, hx'.1,
+    hx'.2] at hrg
+  subst hrg
+  simp [Spec.stackRegion, Shared.Region.mem] at hm
+
+/-- With no zone, H-sys holds: the two states are equal, the candidate's `ecall` the same. -/
+theorem sysHyp_empty (hM : Mach M) (hok : ctxOkU C cL cR = true) {s0 : State} :
+    SysHyp M C cL cR (fun _ => False) s0 := by
+  intro l r l' _ hp hi ag st
+  have cf := ctxFactsU hok
+  have hlr : l = r := eq_of_agree (V := fun _ => true) (fun _ => rfl) ag
+  subst hlr
+  have hiR : cR.instr l.pc = some .ecall := by rw [(cf.row hp).2.2]; exact hi
+  exact ⟨l', hM.sysc hi hiR st, MAgree.rfl'⟩
+
+/-- Shared code without `ecall` satisfies H-sys for every zone. -/
+theorem sysHyp_of_noEcall {M : Code → State → State → Prop} {Z : Word → Prop} {s0 : State}
+    (h : C.pcs.all (fun p => cL.instr p != some .ecall) = true) : SysHyp M C cL cR Z s0 := by
+  intro l _ _ _ hp hi
+  have := List.all_eq_true.mp h _ hp
+  rw [hi] at this
+  simp at this
+
+/-- At a pc where every register agrees, `Ctx.Inv`'s agreement is equality but for memory in
+    `Z`. -/
+theorem agz_of_all {Z : Word → Prop} {l r : State} (hall : allAgr (C.agr l.pc) = true)
+    (ag : Replace.MAgree (C.toCtxU.agr l.pc).1 (C.toCtxU.agr l.pc).2 Z (RV64.Lower.view l)
+      (RV64.Lower.view r)) : AgZ Z l r :=
+  ag.mono (fun q _ => by
+    cases q with
+    | none => rfl
+    | some x =>
+      simp only [CtxCertU.toCtxU, CtxCert.toCtx, Option.elim]; exact allAgr_sound hall x)
+    (fun _ _ => rfl)
+
+/-- **Untyped shared code and replaced regions with a zone `Z`, as a `Core.RelSim`**: memories
+    agree outside `Z` (for in-place replacement: the replaced code bytes). -/
+theorem wholeSimZ (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
     (hm : mainOkU C cL cR rs sh add e0 = true) (ht : ∀ x ∈ rs, TableOk x.2.2.table)
     (hent : ∀ q, C.entry q = true → ∃ x ∈ rs, x.1.entry = q)
-    (T : Typed.TokEnv) {s0 : State} (hentry : EntryHyp M C cL rs T s0) (hjt : JtHyp M C cL s0) :
+    (T : Typed.TokEnv) {Z : Word → Prop} {s0 : State} (hentry : EntryHyp M C cL rs T s0)
+    (hjt : JtHyp M C cL s0) (hmiss : MissHyp M C cL Z s0) (hfp : FpHyp M C cL rs T Z s0)
+    (hsys : SysHyp M C cL cR Z s0) :
     Core.RelSim (M cL) (M cR) (inDom C.domL) (inDom C.domR)
-      (InvU C (Reached M C cL s0)) (InvU C (Reached M C cL s0)) := by
+      (InvZ C Z (Reached M C cL s0)) (InvZ C Z (Reached M C cL s0)) := by
   have cf := ctxFactsU hok
   have mf := mainFactsU hm
   have sim := Replace.Ctx.relSimOn C.toCtxU (live := live) (G := Reached M C cL s0)
-    (Z := fun _ => False) (stepL := M cL) (stepR := M cR) (hand := handPc cL) cf.rows regsAll_mem
+    (Z := Z) (stepL := M cL) (stepR := M cR) (hand := handPc cL) cf.rows regsAll_mem
     (stepsLU hM cf) (stepsRU hM cf) ?miss ?hG ?hret ?hjt ?hreg ?hsys
   · rw [show C.toCtxU.domL = dom C.domL from rfl,
       show C.toCtxU.domR = dom C.domR from rfl, inX_eq, inX_eq] at sim
     exact sim
   case miss =>
-    intro _ _ _ _ _ _ _ _ e _
-    cases e <;> simp [Replace.MissesRd]
+    -- loads of the shared code miss `Z` (H-miss)
+    intro (l : State) i ops j hc hin hi hl e hev
+    have hp : l.pc ∈ C.pcs := (C.cov_iff l).mp hc
+    replace hin : inDom C.domL l := (inX_iff C.domL l).mp hin
+    change e ∈ (Shared.MOp.run RV64.Lower.sem ops (RV64.Lower.view l)).2 at hev
+    rw [RV64.Lower.lower_run i ops l hl] at hev
+    change cL.instr l.pc = some i at hi
+    cases i with
+    | load op rd rs1 off =>
+      simp only [RV64.Lower.evs] at hev
+      split at hev
+      · simp only [List.mem_singleton] at hev
+        subst hev
+        intro jj hjj
+        exact hmiss l j hp hin op rd rs1 off hi jj hjj
+      · cases hev
+    | store op rs1 rs2 off =>
+      simp only [RV64.Lower.evs] at hev
+      split at hev
+      · simp only [List.mem_singleton] at hev; subst hev; trivial
+      · cases hev
+    | _ => simp [RV64.Lower.evs] at hev
   case hG =>
     intro (l : State) (l' : State) j _ hin st
     exact j.trans (.step ((inX_iff C.domL l).mp hin) st (.refl _))
@@ -198,7 +302,9 @@ theorem wholeSimU (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
       simpa [CtxCertU.toCtxU, List.isEmpty_iff] using hne
     simpa [CtxCertU.toCtxU] using hjt l l' j hp hin hne' st
   case hreg =>
-    -- a region entry: `regionSegC`, its precondition from H-entry; the left run is reached
+    -- a region entry: the region's segment from the left state itself (`regionSegC`, its
+    -- precondition from H-entry), then the candidate's run moved to the right state, which
+    -- differs only in `Z`, a zone its permission does not read (`run_congrZ`, H-fp)
     rintro (l : State) (r : State) ⟨j, ag, ptl⟩ hc hen hin
     replace hin : inDom C.domL l := (inX_iff C.domL l).mp hin
     have kv := (ptl ((live_iff l).mpr hin.2)).2
@@ -206,34 +312,87 @@ theorem wholeSimU (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
     obtain ⟨x, hx, hxe⟩ := hent l.pc (by simpa [CtxCertU.toCtxU, CtxCert.toCtx] using hen)
     have hpc : l.pc = x.1.entry := hxe.symm
     obtain ⟨⟨hc', hf⟩, hne⟩ := mf.regs x hx
-    obtain ⟨hsp, hpa⟩ := hentry l j hin.2 x hx hpc
+    obtain ⟨hsp, a, hpa⟩ := hentry l j hin.2 x hx hpc
+    have hall : allAgr (C.agr l.pc) = true := by
+      rw [hpc]; simp only [regionFitsC, Bool.and_eq_true] at hf; exact hf.1.1.2
+    have agZ : AgZ Z l r := agz_of_all hall ag
     have hW : ∀ y, (fun _ : Word => False) y ↔ (Spec.stackRegion l 0).mem y := by
       intro y
       simp [Spec.stackRegion, Shared.Region.mem]
     obtain ⟨hl, hsubL, hsubR, hrun⟩ :=
-      regionSegC (C := C.toCtxCert) (rets := []) T hc' (ht x hx) hf hW hpa hsp ag kv hpc hin
+      regionSegC (C := C.toCtxCert) (rets := []) (W := fun _ => False) (r := l) T hc' (ht x hx) hf
+        hW ⟨a, hpa⟩ hsp MAgree.rfl' kv hpc hin
+    have heR := entryR_of_fits (rets := []) hf kv hpc hin.2 hsp
+    have hpR := regionChecks_preR hc' hpa
+    have hex := exec_iff_core_live.mp (regionChecks_meetsR hc' T a l heR hpR)
     refine ⟨_, _, hl, fun u hu => (inX_iff C.domL u).mpr (hsubL u hu),
       fun u hu => (inX_iff C.domR u).mpr (hsubR u hu), fun l' run => ?_⟩
-    obtain ⟨r', hr', ag', ok'⟩ := hrun l' (hM.run_sub run)
-    exact ⟨r', hM.run_of (noEcallDom_sound hne) hr', j.trans (steps_of_run hsubL run), ag',
-      C.toCtxCert.pt_of_ra (rets := []) ok'⟩
+    obtain ⟨r1, hr1, ag1, ok'⟩ := hrun l' (hM.run_sub run)
+    obtain ⟨r', hr', ag'⟩ :=
+      run_congrZ (hfp l j hin.2 x hx hpc a hpR) (noEcallDom_sound hne) hr1 hex agZ
+    exact ⟨r', hM.run_of (noEcallDom_sound hne) hr', j.trans (steps_of_run hsubL run),
+      MAgree.trans_agz ag1 ag', C.toCtxCert.pt_of_ra (rets := []) ok'⟩
   case hsys =>
-    -- a shared `ecall`: every register agrees and there is no zone, so the states are equal
-    rintro (l : State) (r : State) (l' : State) ⟨_, ag, _⟩ hc hh _ st
+    -- a shared `ecall`: every register agrees, the environment answers alike (H-sys)
+    rintro (l : State) (r : State) (l' : State) ⟨j, ag, _⟩ hc hh _ st
     have hp : l.pc ∈ C.pcs := (C.cov_iff l).mp hc
     have hi : cL.instr l.pc = some .ecall := by simpa [handPc, pcOf_eq] using hh
     obtain ⟨hall, hok4, hra4⟩ := cf.sys _ hp hi
-    have hlr : l = r := eq_of_agree (V := (C.toCtxU.agr l.pc).1)
-      (fun x => by
-        simp only [CtxCertU.toCtxU, CtxCert.toCtx, Option.elim]; exact allAgr_sound hall x) ag
-    subst hlr
-    have hiR : cR.instr l.pc = some .ecall := by rw [(cf.row hp).2.2]; exact hi
-    refine ⟨l', hM.sysc hi hiR st, fun h => sys_ne (step_sys hiR (hM.sub h)).2 rfl, MAgree.rfl',
-      C.toCtxCert.pt_of_ra (rets := []) fun hx => ?_⟩
+    have agZ : AgZ Z l r := agz_of_all hall ag
+    obtain ⟨r', st', ag'⟩ := hsys l r l' j hp hi agZ st
+    have hiR : cR.instr r.pc = some .ecall := by
+      rw [← agz_pc agZ, (cf.row hp).2.2]; exact hi
+    refine ⟨r', st', fun h => sys_ne (step_sys hiR (hM.sub h)).2 rfl,
+      ag'.mono (fun _ _ => rfl) (fun _ _ => rfl), C.toCtxCert.pt_of_ra (rets := []) fun hx => ?_⟩
     have e : (l'.pc : Word) = l.pc + 4 := sys_pc (step_sys hi (hM.sub st)).2 hx
     show C.toCtxCert.okPt l'.pc = true ∧ C.toCtxCert.noRa l'.pc = true
     rw [e]
     exact ⟨hok4, hra4⟩
+
+/-- **Untyped shared code and replaced regions, as a `Core.RelSim`**: memories agree everywhere. -/
+theorem wholeSimU (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
+    (hm : mainOkU C cL cR rs sh add e0 = true) (ht : ∀ x ∈ rs, TableOk x.2.2.table)
+    (hent : ∀ q, C.entry q = true → ∃ x ∈ rs, x.1.entry = q)
+    (T : Typed.TokEnv) {s0 : State} (hentry : EntryHyp M C cL rs T s0) (hjt : JtHyp M C cL s0) :
+    Core.RelSim (M cL) (M cR) (inDom C.domL) (inDom C.domR)
+      (InvU C (Reached M C cL s0)) (InvU C (Reached M C cL s0)) :=
+  wholeSimZ hM hok hm ht hent T hentry hjt missHyp_empty fpHyp_empty (sysHyp_empty hM hok)
+
+/-- **Whole-program total refinement with untyped shared code and a zone `Z`**: from two states
+    equal but for memory in `Z` (in-place replacement: the replaced code bytes), from the Bool
+    checks and the hypotheses H-total, H-entry, H-jt, H-miss, H-fp, H-sys about the original's
+    reachable states, every run of the original is matched by the candidate's, the results
+    equal but for memory in `Z`. -/
+theorem wholeRefineZM (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
+    (hm : mainOkU C cL cR rs sh add e0 = true) (ht : ∀ x ∈ rs, TableOk x.2.2.table)
+    (hent : ∀ q, C.entry q = true → ∃ x ∈ rs, x.1.entry = q)
+    (hdet : Core.Det (M cR) (inDom C.domR))
+    (T : Typed.TokEnv) {Z : Word → Prop} {s0 r0 : State} (hs0 : s0.pc = e0) (ag0 : AgZ Z s0 r0)
+    (htot : Core.Exec (M cL) (inDom C.domL) (fun _ => True) s0)
+    (hentry : EntryHyp M C cL rs T s0) (hjt : JtHyp M C cL s0) (hmiss : MissHyp M C cL Z s0)
+    (hfp : FpHyp M C cL rs T Z s0) (hsys : SysHyp M C cL cR Z s0) :
+    Core.TotalRefine (M cL) (M cR) (inDom C.domL) (inDom C.domR)
+      (InvZ C Z (Reached M C cL s0)) s0 r0 := by
+  have mf := mainFactsU hm
+  exact (wholeSimZ hM hok hm ht hent T hentry hjt hmiss hfp hsys).totalRefine hdet
+    ⟨.refl _, ag0.mono (fun _ _ => rfl) (fun _ _ => rfl),
+      C.toCtxCert.pt_of_ra (rets := []) fun _ => hs0 ▸ ⟨mf.okE, mf.raE⟩⟩
+    htot
+
+/-- **Whole-program total refinement with untyped shared code and a zone `Z` in every fixed
+    environment** `E` (H-sys: `E` answers alike two requests that differ only in `Z`). -/
+theorem wholeRefineZE (E : SysEnv) (hok : ctxOkU C cL cR = true) {e0 : Word}
+    (hm : mainOkU C cL cR rs sh add e0 = true) (ht : ∀ x ∈ rs, TableOk x.2.2.table)
+    (hent : ∀ q, C.entry q = true → ∃ x ∈ rs, x.1.entry = q)
+    (T : Typed.TokEnv) {Z : Word → Prop} {s0 r0 : State} (hs0 : s0.pc = e0) (ag0 : AgZ Z s0 r0)
+    (htot : Core.Exec (stepE E cL) (inDom C.domL) (fun _ => True) s0)
+    (hentry : EntryHyp (stepE E) C cL rs T s0) (hjt : JtHyp (stepE E) C cL s0)
+    (hmiss : MissHyp (stepE E) C cL Z s0) (hfp : FpHyp (stepE E) C cL rs T Z s0)
+    (hsys : SysHyp (stepE E) C cL cR Z s0) :
+    Core.TotalRefine (stepE E cL) (stepE E cR) (inDom C.domL) (inDom C.domR)
+      (InvZ C Z (Reached (stepE E) C cL s0)) s0 r0 :=
+  wholeRefineZM (machE E) hok hm ht hent (stepE_det E cR _) T hs0 ag0 htot hentry hjt hmiss hfp
+    hsys
 
 /-- **Whole-program total refinement with untyped shared code**: from the Bool checks
     (`ctxOkU`, `mainOkU`) and the hypotheses H-total, H-entry, H-jt about the original's
@@ -247,11 +406,9 @@ theorem wholeRefineUM (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
     (htot : Core.Exec (M cL) (inDom C.domL) (fun _ => True) s0)
     (hentry : EntryHyp M C cL rs T s0) (hjt : JtHyp M C cL s0) :
     Core.TotalRefine (M cL) (M cR) (inDom C.domL) (inDom C.domR)
-      (InvU C (Reached M C cL s0)) s0 s0 := by
-  have mf := mainFactsU hm
-  exact (wholeSimU hM hok hm ht hent T hentry hjt).totalRefine hdet
-    ⟨.refl _, MAgree.rfl', C.toCtxCert.pt_of_ra (rets := []) fun _ => hs0 ▸ ⟨mf.okE, mf.raE⟩⟩
-    htot
+      (InvU C (Reached M C cL s0)) s0 s0 :=
+  wholeRefineZM hM hok hm ht hent hdet T hs0 MAgree.rfl' htot hentry hjt missHyp_empty fpHyp_empty
+    (sysHyp_empty hM hok)
 
 /-- **Whole-program total refinement with untyped shared code in every fixed environment**:
     both programs answered by the same kernel `E`; the hypotheses are about the original's runs

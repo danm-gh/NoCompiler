@@ -409,8 +409,23 @@ whose code outside the region has no typed certificate):
   from `ctxOkU`, `mainOkU`, the region tables and these hypotheses.
 - These are program properties of the original, not derived from certificates. By §10 such a
   statement is conditional and is not a public theorem until they are discharged.
+- In-place replacement (`wholeSimZ`, `wholeRefineZM`/`ZE`): the two images differ in the
+  replaced code bytes (`Deployment/InPlace`: `coupled_inplace`), so the memories agree outside a
+  zone `Z` (`InvZ`). Three more hypotheses, each trivial for `Z = ∅` (`wholeRefineUM` is the
+  case `Z = ∅`):
+  - H-miss (`MissHyp`): no load of the shared code at a reached state reads `Z`.
+  - H-fp (`FpHyp`): at a reached region entry, the candidate's permission reads no byte of `Z`.
+    It is discharged by `noFpB` when the candidate has no entry capability and no stack frame
+    (`fpHyp_of_noFp`).
+  - H-sys (`SysHyp`): the environment answers alike two requests that differ only in `Z`. It is
+    discharged by `sysHyp_of_noEcall` when the shared code has no `ecall`.
+  - A region runs its certificate from the left state itself, and the candidate's run moves to
+    the right state by a step congruence modulo `Z` (`Rel/ReplaceCongrRV64`: `step_congrZ`,
+    `run_congrZ`). The congruence comes from the lowering's `Lowered.exec_congr` with every
+    register agreeing (`post_all`), along the candidate's typed `Exec`.
 - Test: `RelTests/ReplaceUntypedCtx` (the binaries of `ReplaceTwoCtx`, with `main` treated as
-  untyped and its `ret` a declared jump to `0x10000`). Negatives:
+  untyped and its `ret` a declared jump to `0x10000`; `replace_inplace`: `Z` is `f`'s code
+  bytes). Negatives:
   - no target declared;
   - a target inside the region;
   - a missing call site in `ras`;
