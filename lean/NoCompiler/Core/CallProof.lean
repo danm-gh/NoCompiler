@@ -1,8 +1,7 @@
 import NoCompiler.Core.Composition
 
 /-!
-Shared internal call-proof interface across ISAs (`RV64`, `RV64Mixed`, `AArch64`, and future
-targets such as `ARMv7E-M`).
+Shared internal call-proof interface across ISAs (`RV64`, `RV64Mixed`, `AArch64`, and `ARMv7E-M`).
 
 An ISA provides a thin `CallTarget` adapter supplying its state/image/permission/domain/word/reg
 types, its step relation (`mono`, `restrict`), and its decidable ABI + loan checkers with soundness
@@ -95,6 +94,15 @@ end CallContract
 
 namespace CallTarget
 
+/-- Lift a finite callee prefix under its delegated permission and code domain. -/
+theorem liftPrefix (T : CallTarget) {img : T.Image} {P PC : T.Perm}
+    {caller callee : T.Dom} {Q : T.State → Prop} {u : T.State} {n : Nat}
+    (inside : T.domSub callee caller) (permissions : T.permLe PC P)
+    (run : ReachP (T.step img PC) (T.inD callee) Q n u) :
+    ReachP (T.step img P) (T.inD caller) Q n u :=
+  run.lift (fun _ hv => T.inD_mono inside hv) (fun _ _ h => T.step_mono permissions h)
+    (fun _ _ _ ⟨_, h⟩ h' => T.step_restrict permissions h h')
+
 /-- The one lifting step every composition below uses: a callee run under delegated permission
     `PC ≤ P` in `callee ⊆ caller` is a caller run that stops where the callee's `Exec` stops. -/
 theorem enter (T : CallTarget) {img : T.Image} {P PC : T.Perm} {caller callee : T.Dom}
@@ -104,6 +112,14 @@ theorem enter (T : CallTarget) {img : T.Image} {P PC : T.Perm} {caller callee : 
     Reach (T.step img P) (T.inD caller) (fun v => ¬ T.inD callee v ∧ Q v) u :=
   run.lift (fun _ hv => T.inD_mono inside hv) (fun _ _ h => T.step_mono permissions h)
     (fun _ _ _ ⟨_, h⟩ h' => T.step_restrict permissions h h')
+
+/-- Enter a verified callee at a statically proved call boundary. -/
+theorem enterContract (T : CallTarget) {img : T.Image} {P : T.Perm}
+    {caller : T.Dom} {c : CallContract T} {Q : T.State → Prop} {u : T.State}
+    (inside : T.domSub c.callee caller) (entry : c.Holds P u)
+    (run : Exec (T.step img c.loans) (T.inD c.callee) Q u) :
+    Reach (T.step img P) (T.inD caller) (fun v => ¬ T.inD c.callee v ∧ Q v) u :=
+  T.enter inside entry.loans run
 
 /-- Shared permission-delegating call composition: run `transfer` in the caller domain under `P`,
     execute `body` in `callee ⊆ caller` under delegated permission `PC ≤ P`, and resume the caller
@@ -133,7 +149,7 @@ theorem callReturnOfHolds (T : CallTarget) {img : T.Image} {P : T.Perm}
       Reach (T.step img P) (T.inD caller) post v) :
     Reach (T.step img P) (T.inD caller) post s :=
   transfer.trans fun u ⟨holds, hex⟩ =>
-    (T.enter inside holds.loans (body u holds hex)).trans
+    (T.enterContract inside holds (body u holds hex)).trans
       fun v ⟨_, hpc, hret⟩ => resume u v holds hex (holds.link ra ret) hpc hret
 
 /-- Checked call with an explicit return contract. The actual transfer must reach a state that
@@ -167,7 +183,7 @@ theorem checkedCallWith (T : CallTarget) {img : T.Image} {P : T.Perm}
     Reach (T.step img P) (T.inD caller) post s :=
   transfer.trans fun u ⟨hck, hex⟩ =>
     let holds := CallContract.sound hck
-    (T.enter inside holds.loans (body u holds hex)).trans
+    (T.enterContract inside holds (body u holds hex)).trans
       fun v ⟨outside, result⟩ => resume v outside result
 
 /-- Checked call-boundary composition when `c.Holds P` alone suffices for the callee proof. -/

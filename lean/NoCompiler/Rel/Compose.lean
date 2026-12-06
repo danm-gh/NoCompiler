@@ -53,56 +53,6 @@ end NoCompiler.Rel
 
 namespace NoCompiler.A64.Rel
 
-/-- AAPCS64 integer register and return-link conventions. -/
-def a64Abi : Core.Abi 64 NoCompiler.Reg where
-  sp := 31
-  link := 30
-  preserved := A64.preservedRegs
-  stackAlignment := 16
-  linkTarget := id
-  linkOk := fun link => decide (NoCompiler.aligned link 4)
-
-theorem a64Abi_preserves (s t : Arm64.State) :
-    a64Abi.preserves A64.reg s t ↔
-      ∀ r ∈ A64.preservedRegs, A64.reg t r = A64.reg s r :=
-  Iff.rfl
-
-theorem a64Abi_checkEntry_eq (callee : Dom) (parent : Perm) (stackBytes : Nat) (sp link : Word) :
-    a64Abi.checkEntry callee parent stackBytes sp link =
-      NoCompiler.Rel.abi64Ok 16 4 callee parent stackBytes sp link :=
-  rfl
-
-/-- Thin `Core.CallTarget` adapter for AArch64 (`sp` 16-byte aligned, `x30` 4-byte aligned). -/
-@[reducible] def a64Target : Core.CallTarget where
-  State := Arm64.State
-  Image := Code
-  Perm := Perm
-  Dom := Dom
-  Word := Word
-  Reg := BitVec 5
-  decWord := inferInstance
-  step := Step
-  inD := InD
-  domSub := Shared.Dom.sub
-  permLe := Shared.Perm.le
-  pc := Arm64.State.pc
-  live := fun s => s.status = .Running
-  liveOk := fun s => decide (s.status = .Running)
-  live_sound := of_decide_eq_true
-  sp := Arm64.State.sp
-  link := fun s => s.readReg64 (.gpr 30#5)
-  reg := fun s r => s.readReg64 (.gpr r)
-  abiOk := fun callee P stackBytes s =>
-    a64Abi.checkEntry callee P stackBytes s.sp (s.readReg64 (.gpr 30#5))
-  AbiHolds := fun callee P stackBytes s =>
-    NoCompiler.Rel.Abi64Holds 16 4 callee P stackBytes s.sp (s.readReg64 (.gpr 30#5))
-  abi_sound := NoCompiler.Rel.abi64_sound
-  loansOk := NoCompiler.Rel.checkLoans
-  loans_sound := NoCompiler.Rel.checkLoans_sound
-  inD_mono := fun sub h => ⟨sub _ h.1, h.2⟩
-  step_mono := fun le h => h.mono le
-  step_restrict := fun _ h h' => h.of_le h'
-
 /-- Compose the actual transfer, a callee using a delegated permission, and
     the caller continuation without unfolding the callee's proof. -/
 theorem reach_of_call {c : Code} {P PC : Perm} {caller callee : Dom}

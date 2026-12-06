@@ -97,22 +97,6 @@ def Runner.toward (c : Code) (P : Perm) (D : Dom) (Q G : State → Prop) : Runne
   call := fun hd hx hi _ hok hs hg a he hpre hD hP k =>
     Reach.exec_step hd hx hi hok (by rw [hs, Reach.opt_some]; exact VerifiedImg.call hg a he hpre hD hP k)
 
-namespace ReachP
-
-/-- Composition needing the continuation only up to the fuel the first part had. -/
-theorem bind_le {P₁ P₂ : Perm} {D₁ D₂ : Dom} {Q₁ Q₂ : State → Prop} {N s}
-    (h : ReachP c P₁ D₁ Q₁ N s) (hP : P₁.le P₂) (hD : D₁.sub D₂)
-    (k : ∀ m ≤ N, ∀ s', Q₁ s' → ReachP c P₂ D₂ Q₂ m s') : ReachP c P₂ D₂ Q₂ N s := by
-  induction h with
-  | zero => exact .zero
-  | done hq => exact k _ (Nat.le_refl _) _ hq
-  | step hd hex _ ih =>
-    obtain ⟨s₁, h₁⟩ := hex
-    exact .step (hD _ hd) ⟨s₁, h₁.mono hP⟩
-      (fun s' h' => ih s' (h₁.restrict h') (fun m hm => k m (Nat.le_succ_of_le hm)))
-
-end ReachP
-
 /-- Partial runs with `n + 1` steps of fuel. -/
 def Runner.fuel (c : Code) (P : Perm) (D : Dom) (Q : State → Prop) (n : Nat) : Runner c P D Q where
   R := ReachP c P D Q (n + 1)
@@ -129,7 +113,7 @@ def Runner.fuel (c : Code) (P : Perm) (D : Dom) (Q : State → Prop) (n : Nat) :
   sys := fun hd hx hi hok hex h => ReachP.sys_step hd hx hi hok hex h
   call := fun hd hx hi _ hok hs hg a he hpre hD hP k =>
     ReachP.exec_step hd hx hi hok hs
-      (ReachP.bind_le (hg.frame a _ he hpre n) hP hD
+      (ReachP.bind_le (hg.frame a _ he hpre n) (Spec.callContract_holds _ a he hP).loans hD
         (fun m hm s' ⟨⟨_, hdn⟩, hfr⟩ => k s' hdn hfr m hm))
 
 end NoCompiler

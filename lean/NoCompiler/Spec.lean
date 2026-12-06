@@ -1,4 +1,5 @@
 import NoCompiler.Adequacy
+import NoCompiler.Rel.CallProof
 
 /-
 Function specifications (docs/isa/spec.md).
@@ -22,11 +23,6 @@ definition; `VerifiedImg.frame` derives it, and `VerifiedImg.call` hands it to
 the caller.
 -/
 namespace NoCompiler
-
-/-- Registers a callee must give back unchanged: sp, gp, tp, s0 to s11. -/
-def preservedRegs : List Reg := [2, 3, 4, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
-
-def Preserved (s s' : State) : Prop := ∀ r ∈ preservedRegs, s'.reg r = s.reg r
 
 /-- Registers outside `rs` hold what they held in `s0`: the frame of a
     straight-line or loop invariant. -/
@@ -97,6 +93,27 @@ structure Entry (D : Dom) (entry : Word) (s : State) : Prop where
   retAligned : aligned (s.reg Reg.ra) 4
   sp : aligned (s.reg Reg.sp) 16
 
+namespace Spec
+
+/-- Machine boundary of a typed call. The signature precondition supplies the logical arguments. -/
+def callContract {α : Type} (sp : Spec α) (a : α) (D : Dom) (entry : Word) (s : State) :
+    Core.CallContract Rel.rv64Target where
+  target := entry
+  returnAddr := some (s.reg Reg.ra)
+  callee := D
+  arguments := []
+  stackBytes := sp.stack
+  loans := sp.perm a s
+
+theorem callContract_holds {α : Type} (sp : Spec α) {D : Dom} {entry : Word} {s : State}
+    {P : Perm} (a : α) (he : Entry D entry s) (hP : (sp.perm a s).le P) :
+    (sp.callContract a D entry s).Holds P s := by
+  refine ⟨he.pc, he.live, fun _ h => Option.some.inj h, ?_, ?_, hP⟩
+  · simp [callContract]
+  · exact Rel.abi64_of_frame he.sp he.retAligned he.ret (by simp [callContract, perm, stackRegion]) hP
+
+end Spec
+
 def VerifiedImg {α : Type} (c : Code) (D : Dom) (entry : Word) (sp : Spec α) : Prop :=
   ∀ a s, Entry D entry s → sp.pre a s → Exec c (sp.perm a s) D (sp.Done a s) s
 
@@ -118,7 +135,10 @@ theorem VerifiedImg.call {Dg D : Dom} {entry : Word} {sp : Spec α} {P : Perm}
     (he : Entry Dg entry s) (hpre : sp.pre a s) (hD : Dg.sub D) (hP : (sp.perm a s).le P)
     (k : ∀ s', sp.Done a s s' → (∀ x, ¬ (sp.perm a s).writable x → s'.mem x = s.mem x) →
       Reach c P D Q s') : Reach c P D Q s :=
-  Reach.bind (hg.frame a s he hpre) hP hD (fun s' ⟨_, hd, hm⟩ => k s' hd hm)
+  Rel.reach_iff_core_live.mpr <|
+    (Rel.rv64Target.enterContract hD (sp.callContract_holds a he hP)
+      (Rel.exec_iff_core_live.mp (hg.frame a s he hpre))).trans
+      fun t ⟨_, hd, hm⟩ => Rel.reach_iff_core_live.mp (k t hd hm)
 
 /-- What a verified function guarantees on the machine, from a loaded image:
     the three theorems of NoCompiler/Adequacy.lean, specialised. -/
