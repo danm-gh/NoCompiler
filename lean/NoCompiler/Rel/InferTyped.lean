@@ -26,17 +26,6 @@ def iexprAt (side : Bool) (f : Fn) (S : STy) (e : IExpr) : Option Tm := do
     pure (Tm.rop .mul (.lit (BitVec.ofInt 64 k)) a)
   pure (ts.foldl (fun acc t => .rop .add acc t) (.lit (BitVec.ofInt 64 e.const)))
 
-/-- The bytes `[base, base + len)` do not wrap. -/
-def nowrapT (base len : Tm) : Tm :=
-  .ite (.br .beq len (.lit 0)) (.blit true)
-    (.bnot (.br .bltu (.rop .add (.rop .add base len) (.lit (-1))) base))
-
-/-- Two byte ranges are disjoint. -/
-def disjRangeT (b l b' l' : Tm) : Tm :=
-  .ite (.br .beq l (.lit 0)) (.blit true) (.ite (.br .beq l' (.lit 0)) (.blit true)
-    (.ite (.br .bltu (.rop .add (.rop .add b l) (.lit (-1))) b') (.blit true)
-      (.br .bltu (.rop .add (.rop .add b' l') (.lit (-1))) b)))
-
 /-- Byte capabilities as terms. -/
 def capTms (tm : IExpr → Option Tm) (cs : List Cap) : List (Bool × Tm × Tm) :=
   cs.filterMap fun c => match bytesOf c with
@@ -62,12 +51,15 @@ def uniCands (side : Bool) (f : Fn) (S : STy) (cap : Bool) : List Tm :=
   let rels := cur.flatMap fun x => atoms.flatMap fun y =>
     if x == y then [] else [Tm.br .bltu x y, .bnot (.br .bltu y x)]
   let caps := if cap then capCands (iexprAt side f S) (S.caps.map (·.cap)) else []
+  -- the address links of the shared view (milestone 3)
+  let links := (TyView.addrCands side (styView f S)).filter fun t =>
+    match t with | .br .beq (.hv ..) _ => true | _ => false
   -- alignment: the largest power of two up to 8 dividing each typed register
   let align := cur.filterMap fun x =>
     [3, 2, 1].findSome? fun j =>
       let t := Tm.br .beq (.rop .and x (.lit (BitVec.ofNat 64 (2 ^ j - 1)))) (.lit 0)
       if styEntails side f S t then some t else none
-  bounds ++ align ++ (rels ++ caps).filter (styEntails side f S)
+  bounds ++ align ++ (rels ++ caps ++ links).filter (styEntails side f S)
 
 /-- The unary facts at the cut `(pL, pR)`. -/
 def uniAt (side : Bool) (f : Fn) (pc : Word) (cap : Bool) : List Tm :=

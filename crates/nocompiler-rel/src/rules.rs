@@ -192,8 +192,12 @@ pub fn parse(src: &str, dir: &std::path::Path) -> Result<Vec<Lemma>, String> {
         let (Some(Sx::A(kw)), Some(Sx::A(name))) = (items.first(), items.get(1)) else {
             return Err("(lemma NAME …) expected".into());
         };
+        if kw == "goal" {
+            // goals proved by hand: for the path checker (`parse_goals`)
+            continue;
+        }
         if kw != "lemma" {
-            return Err(format!("(lemma …) expected, got ({kw} …)"));
+            return Err(format!("(lemma …) or (goal …) expected, got ({kw} …)"));
         }
         let mut vars: Vec<String> = Vec::new();
         let (mut hyps, mut lhs, mut rhs, mut proof) = (Vec::new(), None, None, None);
@@ -255,6 +259,74 @@ pub fn parse(src: &str, dir: &std::path::Path) -> Result<Vec<Lemma>, String> {
             smt: None,
             proof,
             lean_ok: false,
+        });
+    }
+    Ok(out)
+}
+
+/// A goal of the path checker proved by hand (docs/typed/relational.md, "Goals proved by
+/// hand"): literals no environment satisfies, as a Lean term of type `List (Tm × Bool)`.
+///
+/// ```text
+/// (goal rq_sat
+///   (lits [(.br .beq (.var 10) (.lit 0x0#64), false), …])
+///   (proof lean requant.lean rq_sat))
+/// ```
+#[derive(Clone, Debug)]
+pub struct Goal {
+    pub name: String,
+    pub lits: String,
+    /// `(proof lean FILE THEOREM)`, the file resolved against the lemma file's directory.
+    pub proof: Option<(String, String)>,
+}
+
+fn sx_text(x: &Sx) -> String {
+    match x {
+        Sx::A(a) => a.clone(),
+        Sx::L(l) => format!("({})", l.iter().map(sx_text).collect::<Vec<_>>().join(" ")),
+    }
+}
+
+/// The `(goal …)` items of a lemma file (its `(lemma …)` items are `parse`'s).
+pub fn parse_goals(src: &str, dir: &std::path::Path) -> Result<Vec<Goal>, String> {
+    let mut out = Vec::new();
+    for s in sexps(src)? {
+        let Sx::L(items) = s else {
+            return Err("a lemma is a list".into());
+        };
+        let (Some(Sx::A(kw)), Some(Sx::A(name))) = (items.first(), items.get(1)) else {
+            return Err("(goal NAME …) expected".into());
+        };
+        if kw != "goal" {
+            continue;
+        }
+        let (mut lits, mut proof) = (None, None);
+        for it in &items[2..] {
+            let Sx::L(f) = it else {
+                return Err(format!("{name}: a clause is a list"));
+            };
+            match f.first() {
+                Some(Sx::A(h)) if h == "lits" => {
+                    lits = Some(f[1..].iter().map(sx_text).collect::<Vec<_>>().join(" "));
+                }
+                Some(Sx::A(h)) if h == "proof" => match &f[1..] {
+                    [Sx::A(how), Sx::A(file), Sx::A(thm)] if how == "lean" => {
+                        proof = Some((dir.join(file).to_string_lossy().into_owned(), thm.clone()));
+                    }
+                    _ => return Err(format!("{name}: (proof lean FILE THEOREM) expected")),
+                },
+                _ => {
+                    return Err(format!(
+                        "{name}: (lits …) or (proof lean FILE THEOREM) expected"
+                    ));
+                }
+            }
+        }
+        let lits = lits.ok_or(format!("{name}: (lits …) needed"))?;
+        out.push(Goal {
+            name: name.clone(),
+            lits,
+            proof,
         });
     }
     Ok(out)
