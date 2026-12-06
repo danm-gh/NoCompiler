@@ -167,19 +167,6 @@ private theorem setQ_eq (s : State) (q : Bool) :
     s.setQ q = { s with flagQ := s.flagQ || q } := by
   cases q <;> simp [State.setQ]
 
-private theorem clz32_lt (x : Word32) : (BitVec.ofNat 32 (clz32 x)).toNat < 33 := by
-  suffices h : clz32 x ≤ 32 by
-    simp only [BitVec.toNat_ofNat]
-    rw [Nat.mod_eq_of_lt (by omega)]; omega
-  unfold clz32
-  suffices ∀ k, clz32.go x k ≤ 32 from this 32
-  intro k
-  induction k with
-  | zero => simp [clz32.go]
-  | succ m ih =>
-    unfold clz32.go
-    split <;> omega
-
 private theorem unsignedSat_lt (x : Int) (n : Nat) (hn : n ≤ 31) :
     (unsignedSat x n).1.toNat < 2 ^ n := by
   unfold unsignedSat
@@ -215,43 +202,95 @@ private theorem extend_unsigned_lt (v : Word32) (half : Bool) :
     have h1 : (v.extractLsb' 0 16).toNat < 2 ^ 16 := (v.extractLsb' 0 16).isLt
     rw [Nat.mod_eq_of_lt (by omega)]; exact h1
 
+private def bitAt (x : VExp 32 Reg) (i : Nat) : VExp 32 Reg :=
+  .zext 1 (.bin .lshr x (.lit (BitVec.ofNat 32 i)))
+
+private theorem bitAt_eval (m : MState 32 Reg Aux) (x : VExp 32 Reg)
+    (i : Nat) (hi : i < 32) :
+    (bitAt x i).eval m = (if (x.eval m).getLsbD i then 1#32 else 0#32) := by
+  have h : i % 2 ^ 32 = i := Nat.mod_eq_of_lt (by omega)
+  simp only [bitAt, VExp.eval, BinOp.eval, BitVec.toNat_ofNat, h]
+  apply BitVec.eq_of_getLsbD_eq
+  intro j hj
+  cases j <;> cases hb : (x.eval m).getLsbD i <;>
+    simp [BitVec.getLsbD_setWidth, hb]
+
+/-- Select the index of the highest set bit, expressed as a distance from bit 31.
+The one-bit coefficient selects the new distance or the previous result. -/
+private def leadingZerosExpr (x : VExp 32 Reg) : Nat → VExp 32 Reg
+  | 0 => .lit 32
+  | i + 1 =>
+    let bit := bitAt x i
+    .bin .add (.bin .mul bit (.lit (BitVec.ofNat 32 (31 - i))))
+      (.bin .mul (.bin .sub (.lit 1) bit) (leadingZerosExpr x i))
+
+private theorem leadingZerosExpr_eval (m : MState 32 Reg Aux) (x : VExp 32 Reg)
+    (n : Nat) (hn : n ≤ 32) :
+    (leadingZerosExpr x n).eval m = BitVec.ofNat 32 (clz32.go (x.eval m) n) := by
+  induction n with
+  | zero => rfl
+  | succ i ih =>
+    simp only [leadingZerosExpr, VExp.eval, BinOp.eval, clz32.go,
+      bitAt_eval m x i (by omega), ih (by omega)]
+    split <;> simp
+
+private theorem clz32_as_bitvec (x : Word32) : BitVec.ofNat 32 (clz32 x) = x.clz := by
+  suffices h : ∀ n, BitVec.ofNat 32 (clz32.go x (n + 1)) = x.clzAuxRec n from h 31
+  intro n
+  induction n with
+  | zero =>
+    simp only [clz32.go, BitVec.clzAuxRec]
+    split <;> rfl
+  | succ n ih =>
+    rw [clz32.go, BitVec.clzAuxRec]
+    split <;> simp only [↓reduceIte, *]
+
+private theorem clz32_nonzero (x : Word32) (h : x ≠ 0) :
+    (x.clz.setWidth 5).setWidth 32 = x.clz := by
+  apply BitVec.setWidth_setWidth_eq_self
+  have hx := BitVec.clz_lt_iff_ne_zero.mpr h
+  exact hx
+
 def countLeadingZeros (rd rm : Reg4) : List Op :=
-  dataWriteWith false [rd] [rm] (.boundedData 33 (fun args flags =>
-    let x := args.headD 0
-    (⟨BitVec.ofNat 32 (clz32 x), clz32_lt x⟩, flags.q))) 4
+  let input := readReg rm
+  withIT false 4
+    ([.guard (if rd = Reg4.pc then .not .tt else .tt),
+      .ite (.eq input (.lit 0))
+        [.setReg (some rd) (.lit 32)]
+        [.setReg (some rd) (.zext 5 (leadingZerosExpr input 32))]] ++ fallthrough 4)
 
 theorem countLeadingZeros_run (prof : Profile) (rd rm : Reg4) (s : State) :
     MOp.run sem (countLeadingZeros rd rm) (view s) =
       ((exec prof (.clz rd rm) s).elim .fault (fun t => .ok (view t)), []) := by
-  unfold countLeadingZeros
-  rw [boundedDataWrite_run]
+  rw [countLeadingZeros, withIT_linear_run]
+  have hn := leadingZerosExpr_eval (view s) (readReg rm) 32 (by decide)
+  rw [evalReadReg] at hn
+  change (leadingZerosExpr (readReg rm) 32).eval (view s) =
+    BitVec.ofNat 32 (clz32 (s.reg rm)) at hn
+  by_cases hin : s.itState.toNat &&& 15 = 0 <;>
+  by_cases hc : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true <;>
   by_cases hr : rd = Reg4.pc <;>
-  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, boundEval, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
-    itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs]
+  by_cases hz : s.reg rm = 0#32 <;>
+  simp [hin, hc, hr, hz, exec, Instr.feature, Instr.isBranch, Profile.allowsFeature, itIllegal,
+    MOp.run_cons, MOp.exec1, MOp.step, fallthrough, CExp.eval, VExp.eval, seqR, evalReadReg,
+    hn, clz32_nonzero, clz32_as_bitvec, spWriteGuard, Instr.width, State.inITBlock] <;>
+    simp [hz, MState.setReg, MState.setRegs, sem, view, State.setReg, State.setPc,
+      State.inITBlock, State.advanceIT, BinOp.eval, hin, hc, hr] <;>
+    try (funext r; cases r <;> simp)
 
 private def byteAt (x : VExp 32 Reg) (source target : Word32) : VExp 32 Reg :=
   .bin .shl (.zext 8 (.bin .lshr x (.lit source))) (.lit target)
 
 private def reverseBit (x : VExp 32 Reg) (i : Nat) : VExp 32 Reg :=
-  .bin .shl (.zext 1 (.bin .lshr x (.lit (BitVec.ofNat 32 i))))
-    (.lit (BitVec.ofNat 32 (31 - i)))
+  .bin .shl (bitAt x i) (.lit (BitVec.ofNat 32 (31 - i)))
 
 private theorem reverseBit_eval (m : MState 32 Reg Aux) (x : VExp 32 Reg)
     (i : Nat) (hi : i < 32) :
     (reverseBit x i).eval m =
       (if (x.eval m).getLsbD i then 1#32 <<< (31 - i) else 0#32) := by
-  have h₁ : i % 2 ^ 32 = i := Nat.mod_eq_of_lt (by omega)
-  have h₂ : (31 - i) % 2 ^ 32 = 31 - i := Nat.mod_eq_of_lt (by omega)
-  simp only [reverseBit, VExp.eval, BinOp.eval, BitVec.toNat_ofNat, h₁, h₂]
-  suffices h : ((x.eval m >>> i).setWidth 1).setWidth 32 =
-      if (x.eval m).getLsbD i then 1#32 else 0#32 by
-    rw [h]
-    split <;> simp
-  apply BitVec.eq_of_getLsbD_eq
-  intro j hj
-  cases j <;> cases hb : (x.eval m).getLsbD i <;>
-    simp [BitVec.getLsbD_setWidth, hb]
+  have h : (31 - i) % 2 ^ 32 = 31 - i := Nat.mod_eq_of_lt (by omega)
+  simp only [reverseBit, VExp.eval, BinOp.eval, BitVec.toNat_ofNat, h, bitAt_eval m x i hi]
+  split <;> simp
 
 private theorem reverseBits_eval (m : MState 32 Reg Aux) (x : VExp 32 Reg)
     (indices : List Nat) (hindices : ∀ i ∈ indices, i < 32) (acc : VExp 32 Reg) :

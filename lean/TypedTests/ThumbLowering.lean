@@ -62,6 +62,15 @@ example : moveFlags (.padd16 false false Reg4.r0 Reg4.r0 Reg4.r0)
 example : moveFlags (.padd16 true false Reg4.r0 Reg4.r0 Reg4.r0) lowHalf =
     some (some (0x579aacf0#32, false, false, true)) := by decide +kernel
 
+example : moveFlags (.clz Reg4.r0 Reg4.r0) { entry with itState := 0 } =
+    some (some (32#32, false, false, false)) := by decide +kernel
+
+example : moveFlags (.clz Reg4.r0 Reg4.r0) { lowHalf with regs := fun _ => 1 } =
+    some (some (31#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.clz Reg4.r0 Reg4.r0) lowHalf =
+    some (some (0#32, false, false, true)) := by decide +kernel
+
 example : moveFlags (.cmpImm Reg4.r0 0xabcd5678 2) lowHalf =
     some (some (0xabcd5678#32, false, true, true)) := by decide +kernel
 
@@ -333,6 +342,13 @@ private def literalFn (extent : Int) : Fn :=
     regVar := regs
     fresh := 10
     types := [(0, start), (1, start)] }
+
+private def clzImage : Code := ⟨0x1000#32, #[0xfab0#16, 0xf080#16, 0x4770#16]⟩
+
+example : clzImage.instr clzImage.base = some (.clz Reg4.r0 Reg4.r0) := by decide +kernel
+
+example : ({ literalFn 0 with offsets := [0, 4, 6] } : Fn).instrOk .base clzImage 0 =
+    true := by decide +kernel
 
 example :
     ((literalFn 4).assignTransfer { regs := [] } 0x1002 Reg4.r0 (Lower.literalAddress 8)).bind

@@ -497,6 +497,27 @@ example : resultReg Reg4.r1 (parallelHalfwords false false 0x0000ffff 0x00010001
 example : resultReg Reg4.r1 (parallelHalfwords true true 0x00010000 0x00000001) =
     some 0x0001ffff := by decide +kernel
 
+private def leadingZeros (value : NoCompiler.Rel.Tm) : NoCompiler.Rel.Res :=
+  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1004 0
+    (.clz Reg4.r1 Reg4.r1) (NoCompiler.Rel.Gen.set operands 1 value)
+
+example : resultReg Reg4.r1 (leadingZeros (.lit 0)) = some 32 := by decide +kernel
+example : resultReg Reg4.r1 (leadingZeros (.lit 1)) = some 31 := by decide +kernel
+example : resultReg Reg4.r1 (leadingZeros (.lit 0x08000000)) = some 4 := by decide +kernel
+example : (match leadingZeros (.var 1) with
+    | .fork _ zero _ => resultReg Reg4.r1 (.next zero) == some 32
+    | _ => false) = true := by decide +kernel
+
+private def conditionalLeadingZeros : NoCompiler.Rel.Res :=
+  let σ := setIT conditionInputs 0x08
+  let code : Armv7em.Code := ⟨0x1000, #[0xfab0, 0xf080]⟩
+  sym .base code NoCompiler.Rel.Tm.ld 0x1000 σ
+
+-- The outer IT branch remains exposed, with the CLZ zero split joined in its taken arm.
+example : (match conditionalLeadingZeros with
+    | .fork _ yes no => yes.pc == some 0x1004 && no.pc == some 0x1004
+    | _ => false) = true := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 
