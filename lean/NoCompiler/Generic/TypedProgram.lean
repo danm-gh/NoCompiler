@@ -31,4 +31,19 @@ theorem callee_sub_program {w : Nat} {Sig : Type} {extent : BitVec w × Nat}
   rw [found]
   exact mem
 
+/-- Project a linked table to the signature-and-domain library used by the checker. -/
+def frameLibrary {Fn Sig : Type} {w : Nat} (entry : Fn → BitVec w) (sig : Fn → Sig)
+    (table : List (Fn × Dom w)) : List (BitVec w × Sig × Dom w) :=
+  table.map fun (f, domain) => (entry f, sig f, domain)
+
+theorem frameLibrary_member {Fn Sig : Type} {w : Nat} {entry : Fn → BitVec w}
+    {sig : Fn → Sig} {table : List (Fn × Dom w)} {pc : BitVec w} {σ : Sig} {domain : Dom w}
+    (member : (pc, σ, domain) ∈ frameLibrary entry sig table) :
+    ∃ f, (f, domain) ∈ table ∧ entry f = pc ∧ sig f = σ := by
+  obtain ⟨⟨f, d⟩, hf, eq⟩ := List.mem_map.1 member
+  have ⟨pcEq, rest⟩ := Prod.mk.inj eq
+  have ⟨sigEq, domainEq⟩ := Prod.mk.inj rest
+  subst d
+  exact ⟨f, hf, pcEq, sigEq⟩
+
 end NoCompiler.Generic.Typed

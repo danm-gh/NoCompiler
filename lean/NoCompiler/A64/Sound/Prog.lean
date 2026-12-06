@@ -92,7 +92,7 @@ theorem Lib.ok_nil (c : Code) (T : TokEnv) : Lib.Ok c T [] := fun _ h => nomatch
 
 /-- Preserve checked bodies together with their exact library domains. -/
 def frameLib (table : List (Fn × Dom)) : Lib :=
-  table.map fun (f, d) => (f.entry, f.sig, d)
+  Generic.Typed.frameLibrary Fn.entry Fn.sig table
 
 abbrev Prog.frameTable : List (Fn × Dom) → List Fn → List (Fn × Dom) :=
   Generic.frameTable (fun f table => f.domIn (frameLib table))
@@ -116,8 +116,7 @@ theorem Prog.frameTable_sound (c : Code) (T : TokEnv) :
     have meets := f.check_soundA c T inside (callsOk_sound libOk calls) body
     have resolved := callsOk_soundWith (resolved := linkedTarget table) libOk calls (by
       intro q hq
-      obtain ⟨⟨g, d⟩, hgd, rfl⟩ := List.mem_map.1 hq
-      exact ⟨g, hgd, rfl, rfl⟩)
+      exact Generic.Typed.frameLibrary_member hq)
     let next := (f, D) :: table
     exact Prog.frameTable_sound c T next fs rest
       (fun q hq => by

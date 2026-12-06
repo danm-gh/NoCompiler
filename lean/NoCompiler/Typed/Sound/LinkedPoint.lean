@@ -136,7 +136,7 @@ theorem reach_linked_points {c : Code} {D : Dom} {T : TokEnv}
 
 /-- The linker remembers the checker environment at each definition. -/
 def frameEnv (table : List (Fn × Dom)) : Env :=
-  table.map fun (f, d) => (f.entry, f.sig, d)
+  Generic.Typed.frameLibrary Fn.entry Fn.sig table
 
 abbrev Prog.frameTable : List (Fn × Dom) → List Fn → List (Fn × Dom) :=
   Generic.frameTable (fun f table => f.domIn (frameEnv table))
@@ -190,16 +190,13 @@ theorem Prog.frameTable_sound {c : Code} {T : TokEnv} :
           rw [lookup] at call
           simp only [Bool.and_eq_true, decide_eq_true_eq] at call
           obtain ⟨⟨rfl, apart⟩, align⟩ := call
-          have found := lookup_mem lookup
-          obtain ⟨⟨callee, cd⟩, linked, identifiers⟩ := List.mem_map.1 found
-          change (callee.entry, callee.sig, cd) = (p.1, p.2, dg) at identifiers
-          have ⟨pcEq, remaining⟩ := Prod.mk.inj identifiers
-          have ⟨sigEq, domainEq⟩ := Prod.mk.inj remaining
-          subst dg
-          have witness : LinkedCallee T table cd p.1 (p.2.spec T) := by
+          obtain ⟨callee, linked, pcEq, sigEq⟩ :=
+            Generic.Typed.frameLibrary_member (entry := Fn.entry) (sig := Fn.sig) (lookup_mem lookup)
+          have witness : LinkedCallee T table dg p.1 (p.2.spec T) := by
             rw [← pcEq, ← sigEq]
             exact .body linked
-          exact ⟨align, cd, witness.cons, Generic.Typed.callee_sub_program (extent := (f.entry, 4 * f.size)) (lookup := fun pc => env.lookup pc) hp lookup,
+          exact ⟨align, dg, witness.cons, Generic.Typed.callee_sub_program
+            (extent := (f.entry, 4 * f.size)) (lookup := fun pc => env.lookup pc) hp lookup,
             fun j hj => Fn.apart_sound apart hj⟩
       · obtain ⟨align, dg, callee, sub, apart⟩ := prior.links g d old p hp
         exact ⟨align, dg, callee.cons, sub, apart⟩
