@@ -55,6 +55,13 @@ example : moveFlags (.rev .revsh Reg4.r0 Reg4.r0 2) { lowHalf with regs := fun _
 example : moveFlags (.rev .rbit Reg4.r0 Reg4.r0 4) { lowHalf with regs := fun _ => 1 } =
     some (some (0x80000000#32, false, false, true)) := by decide +kernel
 
+example : moveFlags (.padd16 false false Reg4.r0 Reg4.r0 Reg4.r0)
+    { lowHalf with itState := entry.itState } =
+    some (some (0xabcd5678#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.padd16 true false Reg4.r0 Reg4.r0 Reg4.r0) lowHalf =
+    some (some (0x579aacf0#32, false, false, true)) := by decide +kernel
+
 example : moveFlags (.cmpImm Reg4.r0 0xabcd5678 2) lowHalf =
     some (some (0xabcd5678#32, false, true, true)) := by decide +kernel
 
