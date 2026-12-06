@@ -175,6 +175,14 @@ abbrev Reached (M : Code → State → State → Prop) (C : CtxCertU) (cL : Code
     State → Prop :=
   Core.Steps (M cL) (inDom C.domL) s0
 
+/-- The left invariant with the rows' known values: reached, and at a covered pc of the domain
+    the known register values (`CtxCert.ra`) hold. The relation's point facts carry them too; here
+    they are in the left invariant so that H-jt may assume them (`jtHyp_of_known`). -/
+abbrev ReachedK (M : Code → State → State → Prop) (C : CtxCertU) (cL : Code) (s0 : State)
+    (l : State) : Prop :=
+  Reached M C cL s0 l ∧
+    (l.pc ∈ C.pcs → inDom C.domL l → Replace.KHolds (C.toCtxU.kv l.pc) (RV64.Lower.view l))
+
 /-- **H-entry**: at each region entry the original reaches, `sp` is 16-aligned and the region's
     signature precondition holds. -/
 def EntryHyp (M : Code → State → State → Prop) (C : CtxCertU) (cL : Code)
@@ -182,11 +190,58 @@ def EntryHyp (M : Code → State → State → Prop) (C : CtxCertU) (cL : Code)
   ∀ l, Reached M C cL s0 l → l.exit = none → ∀ x ∈ rs, l.pc = x.1.entry →
     aligned (l.reg 2) 16 ∧ ∃ a : Typed.Val × Typed.TokFp, x.1.sig.Pre T a.1 a.2 l
 
-/-- **H-jt**: each step the original takes from a reached covered pc with declared targets lands
-    on one of them. -/
+/-- **H-jt**: each step the original takes from a reached covered pc with declared targets, where
+    the row's known register values hold, lands on one of them. -/
 def JtHyp (M : Code → State → State → Prop) (C : CtxCertU) (cL : Code) (s0 : State) : Prop :=
-  ∀ l l', Reached M C cL s0 l → l.pc ∈ C.pcs → inDom C.domL l → C.jt l.pc ≠ [] →
+  ∀ l l', Reached M C cL s0 l → l.pc ∈ C.pcs → inDom C.domL l →
+    Replace.KHolds (C.toCtxU.kv l.pc) (RV64.Lower.view l) → C.jt l.pc ≠ [] →
     M cL l l' → l'.pc ∈ C.jt l.pc
+
+/-- The target of `jalr rd, off(ra)` when `ra` has the known value `v`. -/
+def knownTarget : Option Instr → Option Word → Option Word
+  | some (.jalr _ rs1 off), some v => if rs1 = 1 then some ((v + off.signExtend 64) &&& ~~~1) else none
+  | _, _ => none
+
+theorem knownTarget_some {i : Option Instr} {v : Option Word} {t : Word}
+    (h : knownTarget i v = some t) :
+    ∃ rd off v', i = some (.jalr rd 1 off) ∧ v = some v' ∧ t = (v' + off.signExtend 64) &&& ~~~1 := by
+  unfold knownTarget at h
+  split at h
+  · split at h
+    · cases h; subst_vars; exact ⟨_, _, _, rfl, rfl, rfl⟩
+    · cases h
+  · cases h
+
+/-- **H-jt discharged statically**: every covered pc with declared targets is `jalr rd, off(ra)`
+    whose row knows `ra` (`CtxCert.ra`, e.g. after `auipc ra` of a call pair), its one target
+    the computed one. -/
+def jtKnownB (C : CtxCertU) (cL : Code) : Bool :=
+  C.pcs.all fun p => (C.jt p).isEmpty ||
+    match knownTarget (cL.instr p) (C.ra p) with
+    | some t => C.jt p == [t]
+    | none => false
+
+theorem jtHyp_of_known {M : Code → State → State → Prop} (hM : Mach M) {s0 : State}
+    (h : jtKnownB C cL = true) : JtHyp M C cL s0 := by
+  intro l l' _ hp _ hk hne st
+  have hc := List.all_eq_true.mp h _ hp
+  simp only [Bool.or_eq_true] at hc
+  rcases hc with he | hc
+  · exact absurd (List.isEmpty_iff.mp he) hne
+  generalize ht : knownTarget (cL.instr l.pc) (C.ra l.pc) = ot at hc
+  cases ot with
+  | none => cases hc
+  | some t =>
+    obtain ⟨rd, off, v, hi, hv, rfl⟩ := knownTarget_some ht
+    have hjt : C.jt l.pc = [(v + off.signExtend 64) &&& ~~~1] := by simpa using hc
+    have hr : l.reg 1 = v := hk (some 1, v) (by simp [CtxCertU.toCtxU, CtxCert.toCtx, hv])
+    have hx := exec_of_step hi (by simp) (hM.sub st)
+    simp only [exec, jumpTo] at hx
+    split at hx
+    · cases hx
+      rw [hjt, hr]
+      exact List.mem_singleton.mpr rfl
+    · cases hx
 
 /-- **H-dyn**: a step of the original from a reached declared dynamic jump (`dyns`) that does not
     end the process lands on a valid point where no `ra` value is claimed (control-flow
@@ -303,6 +358,19 @@ theorem agz_of_all {Z : Word → Prop} {l r : State} (hall : allAgr (C.agr l.pc)
       simp only [CtxCertU.toCtxU, CtxCert.toCtx, Option.elim]; exact allAgr_sound hall x)
     (fun _ _ => rfl)
 
+/-- No `ra` claimed at a pc: no known register value there. -/
+theorem kv_of_noRa {p : Word} (h : C.toCtxCert.noRa p = true) (v : Shared.MState 64 L.R L.A) :
+    Replace.KHolds (C.toCtxU.kv p) v := by
+  simp only [CtxCert.noRa, Bool.and_eq_true, beq_iff_eq] at h
+  intro rv hrv
+  simp [CtxCertU.toCtxU, CtxCert.toCtx, h.1] at hrv
+
+/-- The point facts give the known values at a pc of the left domain. -/
+theorem kv_of_pt {l : State} (pt : Replace.Ctx.Pt C.toCtxU live l) (hin : inDom C.domL l) :
+    Replace.KHolds (C.toCtxU.kv l.pc) (RV64.Lower.view l) :=
+  ((pt ((live_iff l).mpr hin.2)).2
+    (by simpa [CtxCertU.toCtxU, CtxCert.toCtx, dom, pcOf_eq] using hin.1)).1
+
 /-- **Untyped shared code and replaced regions with a zone `Z`, as a `Core.RelSim`**: memories
     agree outside `Z` (for in-place replacement: the replaced code bytes). -/
 theorem wholeSimZ (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
@@ -312,10 +380,10 @@ theorem wholeSimZ (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
     (hjt : JtHyp M C cL s0) (hmiss : MissHyp M C cL Z s0) (hfp : FpHyp M C cL rs T Z s0)
     (hsys : SysHyp M C cL cR Z s0) (hdyn : DynHyp M C cL s0) :
     Core.RelSim (M cL) (M cR) (inDom C.domL) (inDom C.domR)
-      (InvZ C Z (Reached M C cL s0)) (InvZ C Z (Reached M C cL s0)) := by
+      (InvZ C Z (ReachedK M C cL s0)) (InvZ C Z (ReachedK M C cL s0)) := by
   have cf := ctxFactsU hok
   have mf := mainFactsU hm
-  have sim := Replace.Ctx.relSimOn C.toCtxU (live := live) (G := Reached M C cL s0)
+  have sim := Replace.Ctx.relSimOn C.toCtxU (live := live) (G := ReachedK M C cL s0)
     (Z := Z) (stepL := M cL) (stepR := M cR) (hand := handPc cL) cf.rows regsAll_mem
     (stepsLU hM cf) (stepsRU hM cf) ?miss ?hG ?hret ?hjt ?hreg ?hsys
   · rw [show C.toCtxU.domL = dom C.domL from rfl,
@@ -334,15 +402,31 @@ theorem wholeSimZ (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
       simp only [RV64.Lower.evs, List.mem_singleton] at hev
       subst hev
       intro jj hjj
-      exact hmiss l j hp hin op rd rs1 off hi jj hjj
+      exact hmiss l j.1 hp hin op rd rs1 off hi jj hjj
     | store op rs1 rs2 off =>
       simp only [RV64.Lower.evs, List.mem_singleton] at hev
       subst hev
       trivial
     | _ => simp [RV64.Lower.evs] at hev
   case hG =>
-    intro (l : State) (l' : State) j _ hin st
-    exact j.trans (.step ((inX_iff C.domL l).mp hin) st (.refl _))
+    -- reached; the known values at the next covered pc from the row (`Ctx.kv_step`), or none
+    -- after a system call (`ecall`'s successor has no claimed `ra`)
+    intro (l : State) (l' : State) j hc hin st
+    have hp : l.pc ∈ C.pcs := (C.cov_iff l).mp hc
+    have hinD : inDom C.domL l := (inX_iff C.domL l).mp hin
+    refine ⟨j.1.trans (.step hinD st (.refl _)), fun _ hin' => ?_⟩
+    by_cases hi : cL.instr l.pc = some .ecall
+    · obtain ⟨_, _, hra4⟩ := cf.sys _ hp hi
+      have e : (l'.pc : Word) = l.pc + 4 := sys_pc (step_sys hi (hM.sub st)).2 hin'.2
+      rw [e]
+      exact kv_of_noRa hra4 _
+    · have hh : handPc cL (Replace.Ctx.pcOf L l) = false := by simpa [handPc] using hi
+      have stS := (stepsLU hM cf l l' hc hin hh).mp st
+      have hk := j.2 hp hinD
+      refine (Replace.Ctx.kv_step C.toCtxU cf.rows hc hk stS
+        (by simp [CtxCertU.toCtxU, CtxCert.toCtx]) fun hne => ?_).1
+      have hne' : C.jt l.pc ≠ [] := by simpa [CtxCertU.toCtxU, List.isEmpty_iff] using hne
+      simpa [CtxCertU.toCtxU] using hjt l l' j.1 hp hinD hk hne' st
   case hret =>
     intro _ _ _ _ _ h _
     simp [CtxCertU.toCtxU, CtxCert.toCtx] at h
@@ -352,7 +436,7 @@ theorem wholeSimZ (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
     replace hin : inDom C.domL l := (inX_iff C.domL l).mp hin
     have hne' : C.jt l.pc ≠ [] := by
       simpa [CtxCertU.toCtxU, List.isEmpty_iff] using hne
-    simpa [CtxCertU.toCtxU] using hjt l l' j hp hin hne' st
+    simpa [CtxCertU.toCtxU] using hjt l l' j.1 hp hin (j.2 hp hin) hne' st
   case hreg =>
     -- a region entry: the region's segment from the left state itself (`regionSegC`, its
     -- precondition from H-entry), then the candidate's run moved to the right state, which
@@ -395,12 +479,14 @@ theorem wholeSimZ (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
             fun f _ => (ag'.flag f rfl).trans (agZ.flag f rfl).symm,
             fun y _ => by show l'.mem y = l.mem y; rw [hm],
             ag'.pc.trans agZ.pc.symm, ag'.aux.trans agZ.aux.symm⟩
-      exact ⟨r', .step rfl (hM.exact hneR stR') (.done hrr), j.trans (.step hin st (.refl _)),
-        ag'.mono (fun _ _ => rfl) (fun _ _ => rfl),
-        C.toCtxCert.pt_of_ra (rets := []) fun hx => hdyn l l' j hdp hin st hx⟩
+      have pt' : Replace.Ctx.Pt C.toCtxU live l' :=
+        C.toCtxCert.pt_of_ra (rets := []) fun hx => hdyn l l' j.1 hdp hin st hx
+      exact ⟨r', .step rfl (hM.exact hneR stR') (.done hrr),
+        ⟨j.1.trans (.step hin st (.refl _)), fun _ h => kv_of_pt pt' h⟩,
+        ag'.mono (fun _ _ => rfl) (fun _ _ => rfl), pt'⟩
     have hpc : l.pc = x.1.entry := hxe.symm
     obtain ⟨⟨hc', hf⟩, hne⟩ := mf.regs x hx
-    obtain ⟨hsp, a, hpa⟩ := hentry l j hin.2 x hx hpc
+    obtain ⟨hsp, a, hpa⟩ := hentry l j.1 hin.2 x hx hpc
     have hall : allAgr (C.agr l.pc) = true := by
       rw [hpc]; simp only [regionFitsC, Bool.and_eq_true] at hf; exact hf.1.1.2
     have agZ : AgZ Z l r := agz_of_all hall ag
@@ -417,9 +503,11 @@ theorem wholeSimZ (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
       fun u hu => (inX_iff C.domR u).mpr (hsubR u hu), fun l' run => ?_⟩
     obtain ⟨r1, hr1, ag1, ok'⟩ := hrun l' (hM.run_sub run)
     obtain ⟨r', hr', ag'⟩ :=
-      run_congrZ (hfp l j hin.2 x hx hpc a hpR) (noEcallDom_sound hne) hr1 hex agZ
-    exact ⟨r', hM.run_of (noEcallDom_sound hne) hr', j.trans (steps_of_run hsubL run),
-      MAgree.trans_agz ag1 ag', C.toCtxCert.pt_of_ra (rets := []) ok'⟩
+      run_congrZ (hfp l j.1 hin.2 x hx hpc a hpR) (noEcallDom_sound hne) hr1 hex agZ
+    have pt' : Replace.Ctx.Pt C.toCtxU live l' := C.toCtxCert.pt_of_ra (rets := []) ok'
+    exact ⟨r', hM.run_of (noEcallDom_sound hne) hr',
+      ⟨j.1.trans (steps_of_run hsubL run), fun _ h => kv_of_pt pt' h⟩,
+      MAgree.trans_agz ag1 ag', pt'⟩
   case hsys =>
     -- a shared `ecall`: every register agrees, the environment answers alike (H-sys)
     rintro (l : State) (r : State) (l' : State) ⟨j, ag, _⟩ hc hh _ st
@@ -427,7 +515,7 @@ theorem wholeSimZ (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
     have hi : cL.instr l.pc = some .ecall := by simpa [handPc, pcOf_eq] using hh
     obtain ⟨hall, hok4, hra4⟩ := cf.sys _ hp hi
     have agZ : AgZ Z l r := agz_of_all hall ag
-    obtain ⟨r', st', ag'⟩ := hsys l r l' j hp hi agZ st
+    obtain ⟨r', st', ag'⟩ := hsys l r l' j.1 hp hi agZ st
     have hiR : cR.instr r.pc = some .ecall := by
       rw [← agz_pc agZ, (cf.row hp).2.2]; exact hi
     refine ⟨r', st', fun h => sys_ne (step_sys hiR (hM.sub h)).2 rfl,
@@ -444,7 +532,7 @@ theorem wholeSimU (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
     (T : Typed.TokEnv) {s0 : State} (hentry : EntryHyp M C cL rs T s0) (hjt : JtHyp M C cL s0)
     (hdyn : DynHyp M C cL s0) :
     Core.RelSim (M cL) (M cR) (inDom C.domL) (inDom C.domR)
-      (InvU C (Reached M C cL s0)) (InvU C (Reached M C cL s0)) :=
+      (InvU C (ReachedK M C cL s0)) (InvU C (ReachedK M C cL s0)) :=
   wholeSimZ hM hok hm ht hent T hentry hjt missHyp_empty fpHyp_empty (sysHyp_empty hM hok) hdyn
 
 /-- **Whole-program total refinement with untyped shared code and a zone `Z`**: from two states
@@ -461,10 +549,10 @@ theorem wholeRefineZM (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
     (hentry : EntryHyp M C cL rs T s0) (hjt : JtHyp M C cL s0) (hmiss : MissHyp M C cL Z s0)
     (hfp : FpHyp M C cL rs T Z s0) (hsys : SysHyp M C cL cR Z s0) (hdyn : DynHyp M C cL s0) :
     Core.TotalRefine (M cL) (M cR) (inDom C.domL) (inDom C.domR)
-      (InvZ C Z (Reached M C cL s0)) s0 r0 := by
+      (InvZ C Z (ReachedK M C cL s0)) s0 r0 := by
   have mf := mainFactsU hm
   exact (wholeSimZ hM hok hm ht hent T hentry hjt hmiss hfp hsys hdyn).totalRefine hdet
-    ⟨.refl _, ag0.mono (fun _ _ => rfl) (fun _ _ => rfl),
+    ⟨⟨.refl _, fun _ _ => hs0 ▸ kv_of_noRa mf.raE _⟩, ag0.mono (fun _ _ => rfl) (fun _ _ => rfl),
       C.toCtxCert.pt_of_ra (rets := []) fun _ => hs0 ▸ ⟨mf.okE, mf.raE⟩⟩
     htot
 
@@ -479,7 +567,7 @@ theorem wholeRefineZE (E : SysEnv) (hok : ctxOkU C cL cR = true) {e0 : Word}
     (hmiss : MissHyp (stepE E) C cL Z s0) (hfp : FpHyp (stepE E) C cL rs T Z s0)
     (hsys : SysHyp (stepE E) C cL cR Z s0) (hdyn : DynHyp (stepE E) C cL s0) :
     Core.TotalRefine (stepE E cL) (stepE E cR) (inDom C.domL) (inDom C.domR)
-      (InvZ C Z (Reached (stepE E) C cL s0)) s0 r0 :=
+      (InvZ C Z (ReachedK (stepE E) C cL s0)) s0 r0 :=
   wholeRefineZM (machE E) hok hm ht hent (stepE_det E cR _) T hs0 ag0 htot hentry hjt hmiss hfp
     hsys hdyn
 
@@ -495,7 +583,7 @@ theorem wholeRefineUM (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
     (htot : Core.Exec (M cL) (inDom C.domL) (fun _ => True) s0)
     (hentry : EntryHyp M C cL rs T s0) (hjt : JtHyp M C cL s0) (hdyn : DynHyp M C cL s0) :
     Core.TotalRefine (M cL) (M cR) (inDom C.domL) (inDom C.domR)
-      (InvU C (Reached M C cL s0)) s0 s0 :=
+      (InvU C (ReachedK M C cL s0)) s0 s0 :=
   wholeRefineZM hM hok hm ht hent hdet T hs0 MAgree.rfl' htot hentry hjt missHyp_empty fpHyp_empty
     (sysHyp_empty hM hok) hdyn
 
@@ -510,7 +598,7 @@ theorem wholeRefineUE (E : SysEnv) (hok : ctxOkU C cL cR = true) {e0 : Word}
     (hentry : EntryHyp (stepE E) C cL rs T s0) (hjt : JtHyp (stepE E) C cL s0)
     (hdyn : DynHyp (stepE E) C cL s0) :
     Core.TotalRefine (stepE E cL) (stepE E cR) (inDom C.domL) (inDom C.domR)
-      (InvU C (Reached (stepE E) C cL s0)) s0 s0 :=
+      (InvU C (ReachedK (stepE E) C cL s0)) s0 s0 :=
   wholeRefineUM (machE E) hok hm ht hent (stepE_det E cR _) T hs0 htot hentry hjt hdyn
 
 end Untyped

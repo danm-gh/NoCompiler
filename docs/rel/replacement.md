@@ -404,7 +404,11 @@ whose code outside the region has no typed certificate):
   - H-total (`htot`): the original's run terminates;
   - H-entry (`EntryHyp`): at a reached region entry, `sp` is 16-aligned and the region's
     signature precondition holds;
-  - H-jt (`JtHyp`): a reached dynamic jump lands in its declared targets.
+  - H-jt (`JtHyp`): a reached dynamic jump, where the row's known register values hold, lands
+    in its declared targets. The left invariant `ReachedK` carries those values (shown by the
+    rows with `Ctx.kv_step`). `jtHyp_of_known` discharges H-jt by the Bool check `jtKnownB`: each
+    `jt` pc is `jalr rd, off(ra)` with a known `ra` (e.g. after `auipc ra` of a call pair) and its
+    target set is the computed one.
 - `wholeRefineUM` (any `Mach M`) and `wholeRefineUE` (fixed environment `E`): `TotalRefine`
   from `ctxOkU`, `mainOkU`, the region tables and these hypotheses.
 - These are program properties of the original, not derived from certificates. By §10 such a
@@ -431,13 +435,17 @@ whose code outside the region has no typed certificate):
     register agreeing (`post_all`), along the candidate's typed `Exec`.
 - Test: `RelTests/ReplaceUntypedCtx` (the binaries of `ReplaceTwoCtx`, with `main` treated as
   untyped and its `ret` a declared jump to `0x10000`; `replace_inplace`: `Z` is `f`'s code
-  bytes; `replace_dyn`: the `ret` in `dyns`). Negatives:
+  bytes; `replace_dyn`: the `ret` in `dyns`; `replace_known_call`: a call through
+  `auipc ra, 0; jalr ra, 20(ra)`, H-jt discharged by `jtKnownB`). Negatives:
   - no target declared;
   - a target inside the region;
   - a missing call site in `ras`;
   - a start pc that is not a valid point;
   - a declared dynamic jump that is not a `jalr`;
-  - a dynamic jump that is also covered.
+  - a dynamic jump that is also covered;
+  - a wrong known `ra` at the call's `jalr`;
+  - a target set other than the computed target;
+  - no known `ra`.
 
 ## 6. Safety
 
