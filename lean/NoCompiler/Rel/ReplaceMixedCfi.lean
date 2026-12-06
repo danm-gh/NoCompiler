@@ -52,38 +52,6 @@ def jumpLike (low : Nat) : Bool :=
   (low % 4 == 3 && (low % 128 == 0x6f || low % 128 == 0x63)) ||
     (low % 4 == 1 && 5 ≤ (low >>> 13) % 8)
 
-/-- The cheap check: decode fully (`cfiOk`) only where the halfword may be a static jump, or where
-    the fall-through (`pc + 2`, `pc + 4`) meets `D`; elsewhere the only static successor is the
-    fall-through, outside `D`. -/
-def cheapOk (get : Nat → Option Byte) (base : Word) (D : Dom) (e pc : Word) : Bool :=
-  match get (pc - base).toNat, get ((pc - base).toNat + 1) with
-  | some a, some b =>
-    if jumpLike (a.toNat + 256 * b.toNat) || decide (D.mem (pc + 2)) || decide (D.mem (pc + 4)) then
-      cfiOk (fetchG get base) D e pc
-    else true
-  | _, _ => true
-
-/-- The cheap check in natural numbers, at image offset `j` (pc `base + j`), for the region
-    `[lo, lo + n)`: `cheapOk` without word arithmetic outside the jump-like halfwords. -/
-def cheapN (get : Nat → Option Byte) (base lo n : Nat) (e : Word) (j : Nat) : Bool :=
-  match get j, get (j + 1) with
-  | some a, some b =>
-    if jumpLike (a.toNat + 256 * b.toNat) ||
-        (lo ≤ base + j + 2 && base + j + 2 < lo + n) || (lo ≤ base + j + 4 && base + j + 4 < lo + n) then
-      cfiOk (fetchG get (BitVec.ofNat 64 base)) [(BitVec.ofNat 64 lo, n)] e (BitVec.ofNat 64 (base + j))
-    else true
-  | _, _ => true
-
-/-- `f` at the offsets `j, j + 2, …` (`k` of them). -/
-def scanN (f : Nat → Bool) (j : Nat) : Nat → Bool
-  | 0 => true
-  | k + 1 => f j && scanN f (j + 2) k
-
-/-- `f` at the `n` pcs `pc, pc + 2, …`. -/
-def scanB (f : Word → Bool) (pc : Word) : Nat → Bool
-  | 0 => true
-  | k + 1 => f pc && scanB f (pc + 2) k
-
 /-- An integer instruction's next pc is one of its static successors. -/
 theorem execInteger_pc {w : Width} {i : Instr} {s u : NoCompiler.State}
     (h : RV64Mixed.execInteger w i s = some u) {L : List Word}
