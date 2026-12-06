@@ -13,7 +13,8 @@ def certificate : ReplacementCertificate CERTIFICATE_MODULE.profile
 
 /-- The kernel infers the statement, retaining every handoff premise of the
 shared deployment theorem for this exact pair. -/
-def deployed_l4 := @ReplacementCertificate.sound _ _ _ certificate
+theorem deployed_l4 : type_of% (@ReplacementCertificate.sound _ _ _ certificate) :=
+  @ReplacementCertificate.sound _ _ _ certificate
 
 run_cmd do
   let allowed := [`propext, `Classical.choice, `Quot.sound]
