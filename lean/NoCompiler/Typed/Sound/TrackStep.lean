@@ -456,13 +456,6 @@ def tswitch (S : STy) (A : AState) : Option (Reg × Nat) → Option AState
 theorem LdOp.width_le (op : LdOp) : op.width ≤ 8 := by cases op <;> decide
 theorem StOp.width_le (op : StOp) : op.width ≤ 8 := by cases op <;> decide
 
-theorem signExtend_of_small {imm : BitVec 12} (h : imm.toNat < 2 ^ 11) :
-    imm.signExtend 64 = BitVec.ofNat 64 imm.toNat := by
-  have hm : imm.msb = false := by rw [BitVec.msb_eq_false_iff_two_mul_lt]; omega
-  rw [BitVec.signExtend_eq_setWidth_of_msb_false hm]
-  apply BitVec.eq_of_toNat_eq
-  simp [BitVec.toNat_setWidth]
-
 /-- **Soundness of the abstract step.** -/
 theorem tstep_ok {m0 : Word → Byte} {d srcB : Word} {n : Nat} {S : STy} {P : Params} {o : Nat} {A A' : AState} {s s' : State}
     {ι : Val} {i : Instr} (hregs : ∀ p ∈ S.regs, HasInt ι (s.reg p.1) p.2)

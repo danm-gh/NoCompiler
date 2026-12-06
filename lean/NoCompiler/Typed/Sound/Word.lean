@@ -10,10 +10,6 @@ namespace NoCompiler.Typed
 
 theorem c64 : ((2 ^ 64 : Nat) : Int) = 2 ^ 64 := rfl
 
-theorem hasInt_iff {ι : Val} {w : Word} {e : IExpr} :
-    HasInt ι w e ↔ ((w.toNat : Int) - e.eval ι) % 2 ^ 64 = 0 :=
-  Int.emod_eq_emod_iff_emod_sub_eq_zero
-
 /-- Two expressions congruent modulo 2^64 type the same words. -/
 theorem HasInt.congr {ι : Val} {w : Word} {e e' : IExpr} (h : HasInt ι w e)
     (he : (e.eval ι - e'.eval ι) % 2 ^ 64 = 0) : HasInt ι w e' :=
