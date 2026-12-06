@@ -30,6 +30,26 @@ example : moveFlags setNegative { entry with flagZ := true } =
 example : moveFlags (.mvnImm Reg4.r0 0xffffffff#32 true (some true)) { entry with itState := 0 } =
     some (some (0#32, false, true, true)) := by decide +kernel
 
+private def arithmeticFlags (i : Instr) (x : Word32) :=
+  (Lower.lower i).map fun ops =>
+    let s : State := { entry with itState := 0, regs := fun _ => x }
+    (MOp.run Lower.sem ops (Lower.view s)).1.toOption.map
+      fun (m : MState 32 Lower.Reg Lower.Aux) =>
+        (m.reg (some Reg4.r0), m.flags.n, m.flags.z, m.flags.c, m.flags.v)
+
+example : arithmeticFlags (.addImm Reg4.r0 Reg4.r0 1#32 true false 2) 0x7fffffff#32 =
+    some (some (0x80000000#32, true, false, false, true)) := by decide +kernel
+
+example : arithmeticFlags (.subImm Reg4.r0 Reg4.r0 1#32 true false 2) 0#32 =
+    some (some (0xffffffff#32, true, false, false, false)) := by decide +kernel
+
+example : arithmeticFlags (.rsbImm Reg4.r0 Reg4.r0 6#32 true false 2) 4#32 =
+    some (some (2#32, false, false, true, false)) := by decide +kernel
+
+-- An ADD to SP faults when its computed value is unaligned.
+example : arithmeticFlags (.addImm Reg4.sp Reg4.sp 1#32 false false 2) 0#32 =
+    some none := by decide +kernel
+
 /-- On the layout already checked by `instrOk`, the lowered NOP has the previous edge verdict. -/
 theorem nop_verdict (f : Fn) (k width : Nat) (S : Ty)
     (hw : f.offOf (k + 1) = f.offOf k + width) :

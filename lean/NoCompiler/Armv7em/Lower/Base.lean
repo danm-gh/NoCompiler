@@ -95,20 +95,32 @@ def compareBranch (nz : Bool) (rn : Reg4) (imm : Nat) : List Op :=
   outsideIT ++ [conditionalJump (if nz then .not zero else zero) (BitVec.ofNat 32 imm) 2,
     .setReg none (.lit 0#32)]
 
+def flagUpdates (flags : FlagExp 32 Reg) (update suppress : Bool) : List Op :=
+  if !update then []
+  else if !suppress then [.setFlags flags]
+  else [.opaque .itActive [none] [],
+    .ite (.eq (.reg none) (.lit 0#32)) [.setFlags flags] []]
+
 def moveImmediate (rd : Reg4) (value : Word32) (setFlags suppress : Bool)
     (carry : Option Bool) (width : Nat) : List Op :=
   let cin := match carry with
     | none => CExp.flag .c
     | some b => if b then .tt else .not .tt
-  let flags : Op := .setFlags (.nzc (.lit value) cin)
-  let flagOps :=
-    if !setFlags then []
-    else if !suppress then [flags]
-    else [.opaque .itActive [none] [],
-      .ite (.eq (.reg none) (.lit 0#32)) [flags] []]
+  let flagOps := flagUpdates (.nzc (.lit value) cin) setFlags suppress
   withIT false width
     ([.guard (if rd = Reg4.pc then .not .tt else .tt), .setReg (some rd) (.lit value)] ++
       flagOps ++ fallthrough width)
+
+def arithmeticImmediate (rd : Reg4) (x y : VExp 32 Reg) (carry checkSp flags suppress : Bool)
+    (width : Nat) : List Op :=
+  let sum := VExp.bin .add (VExp.bin .add x y) (.lit (if carry then 1#32 else 0#32))
+  let cin : CExp 32 Reg := if carry then .tt else .not .tt
+  let guardSp : List Op :=
+    if checkSp && rd == Reg4.sp then [.guard (.eq (.bin .and sum (.lit 3#32)) (.lit 0#32))] else []
+  withIT false width
+    (guardSp ++ [.guard (if rd = Reg4.pc then .not .tt else .tt)] ++
+      flagUpdates (.awc x y cin) flags suppress ++
+      [.setReg (some rd) sum] ++ fallthrough width)
 
 def adr (rd : Reg4) (imm : Int) (width : Nat) : List Op :=
   let base := VExp.bin .and (readReg Reg4.pc) (.lit 0xfffffffc#32)
@@ -201,6 +213,12 @@ def lower : Instr → Option (List Op)
   | .cbz nz rn imm => some (compareBranch nz rn imm)
   | .movImm rd value sf sup carry width => some (moveImmediate rd value sf sup carry width)
   | .mvnImm rd value sf carry => some (moveImmediate rd (~~~value) sf false carry 4)
+  | .addImm rd rn imm sf sup width =>
+    some (arithmeticImmediate rd (readReg rn) (.lit imm) false true sf sup width)
+  | .subImm rd rn imm sf sup width =>
+    some (arithmeticImmediate rd (readReg rn) (.lit (~~~imm)) true true sf sup width)
+  | .rsbImm rd rn imm sf sup width =>
+    some (arithmeticImmediate rd (.not (readReg rn)) (.lit imm) true false sf sup width)
   | .adr rd imm width => some (adr rd imm width)
   | .ldrLit size signed rt imm width =>
     if rt = Reg4.pc ∨ rt = Reg4.sp then none else some (loadLiteral size signed rt imm width)

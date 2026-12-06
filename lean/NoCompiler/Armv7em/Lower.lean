@@ -22,6 +22,18 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
   case mvnImm rd value sf carry =>
     subst ops
     rw [moveImmediate_run, mvnImm_exec]
+  case addImm rd rn imm sf sup width =>
+    subst ops
+    rw [addImm_exec]
+    exact congrArg Prod.fst (arithmetic_run rd rn false imm false true sf sup width s)
+  case subImm rd rn imm sf sup width =>
+    subst ops
+    rw [subImm_exec]
+    exact congrArg Prod.fst (arithmetic_run rd rn false (~~~imm) true true sf sup width s)
+  case rsbImm rd rn imm sf sup width =>
+    subst ops
+    rw [rsbImm_exec]
+    exact congrArg Prod.fst (arithmetic_run rd rn true imm true false sf sup width s)
   case adr rd imm width => subst ops; rw [adr_run prof]
   case ldrLit size signed rt imm width =>
     obtain ⟨⟨hpc, hsp⟩, rfl⟩ := hl
@@ -94,6 +106,21 @@ def isa (prof : Profile) : IsaLowering 32 where
     case mvnImm rd value sf carry =>
       subst ops
       rw [moveImmediate_run]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case addImm rd rn imm sf sup width =>
+      subst ops
+      rw [show MOp.run sem (arithmeticImmediate rd (readReg rn) (.lit imm) false true sf sup width) (view s) =
+        _ from arithmetic_run rd rn false imm false true sf sup width s]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case subImm rd rn imm sf sup width =>
+      subst ops
+      rw [show MOp.run sem (arithmeticImmediate rd (readReg rn) (.lit (~~~imm)) true true sf sup width) (view s) =
+        _ from arithmetic_run rd rn false (~~~imm) true true sf sup width s]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case rsbImm rd rn imm sf sup width =>
+      subst ops
+      rw [show MOp.run sem (arithmeticImmediate rd (.not (readReg rn)) (.lit imm) true false sf sup width) (view s) =
+        _ from arithmetic_run rd rn true imm true false sf sup width s]
       simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
     case adr rd imm width =>
       subst ops
