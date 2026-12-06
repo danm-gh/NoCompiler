@@ -59,7 +59,7 @@ theorem representsHandoffs (policy : Linux.Policy) (elf : Elf) :
   cases s
   simp_all [target, initial]
 
-private theorem canExecByte {elf : Elf} {input : Linux.Input} {layout : Linux.Layout} {a : Word}
+theorem canExecByte {elf : Elf} {input : Linux.Input} {layout : Linux.Layout} {a : Word}
     (h : elf.executable a = true) : ((memory elf input layout).perm a).x = true := by
   simp [memory, bytePerm, Arm64.Memory.ofFn, Arm64.Memory.perm, Arm64.Perm.rwx, Linux.pageExec, h, Option.x]
 
