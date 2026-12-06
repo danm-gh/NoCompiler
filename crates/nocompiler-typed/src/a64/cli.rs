@@ -2,10 +2,110 @@
 //! RISC-V (`crate::cli`). A flag the AArch64 profile does not have yet is refused by name.
 
 use super::{check, export, parse};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 
 pub(crate) fn check_file(file: &str, src: &str, args: &crate::cli::CheckArgs) -> ExitCode {
+    let prog = match parse::parse(src) {
+        Ok(p) => p,
+        Err(e) => return crate::cli::input_error(format!("{file}:{}: [syntax] {}", e.line, e.msg)),
+    };
+    check_program(file, prog, args, false, |line| format!("{file}:{line}"))
+}
+
+/// Assemble one checker program from individually parsed translation units.
+/// Branch labels stay inside their original function.
+pub(crate) fn link_files(files: &[(String, String)], args: &crate::cli::CheckArgs) -> ExitCode {
+    let mut prog = parse::Program::default();
+    let mut source_starts = Vec::new();
+    let mut bodies = BTreeSet::new();
+    let mut signatures = BTreeMap::new();
+    let mut offset = 0;
+    for (file, src) in files {
+        let part = match parse::parse(src) {
+            Ok(part) => part,
+            Err(err) => {
+                return crate::cli::input_error(format!(
+                    "{file}:{}: [syntax] {}",
+                    err.line, err.msg
+                ));
+            }
+        };
+        source_starts.push((offset, file));
+        for (sig, line) in part.sigs {
+            if let Some((previous, _)) = signatures.get(&sig.name) {
+                if previous != &sig {
+                    return crate::cli::input_error(format!(
+                        "{file}:{line}: conflicting signature for '{}'",
+                        sig.name
+                    ));
+                }
+            } else {
+                signatures.insert(sig.name.clone(), (sig, offset + line));
+            }
+        }
+        for mut f in part.funcs {
+            if !bodies.insert(f.name.clone()) {
+                return crate::cli::input_error(format!(
+                    "{file}:{}: duplicate definition of '{}'",
+                    f.line, f.name
+                ));
+            }
+            f.line += offset;
+            for instruction in &mut f.instrs {
+                instruction.line += offset;
+            }
+            for (_, line) in f.invs.values_mut() {
+                *line += offset;
+            }
+            prog.funcs.push(f);
+        }
+        for (name, mut data) in part.data {
+            if prog.data.contains_key(&name) {
+                return crate::cli::input_error(format!(
+                    "{file}:{}: duplicate data symbol '{name}'",
+                    data.line
+                ));
+            }
+            data.line += offset;
+            prog.data.insert(name, data);
+        }
+        offset += src.lines().count();
+    }
+    let location = |line| {
+        source_starts
+            .iter()
+            .rev()
+            .find(|(start, _)| *start < line)
+            .map_or_else(
+                || format!("{}:{line}", args.file),
+                |(start, file)| format!("{file}:{}", line - start),
+            )
+    };
+    for (name, (sig, line)) in signatures {
+        if sig.kind == crate::syntax::FnKind::Safe && !bodies.contains(&name) {
+            return crate::cli::input_error(format!(
+                "{}: safe function '{name}' is declared but not defined",
+                location(line)
+            ));
+        }
+        prog.sigs.push((sig, line));
+    }
+    for name in &bodies {
+        if prog.data.contains_key(name) {
+            return crate::cli::input_error(format!("'{name}' is defined as both code and data"));
+        }
+    }
+    check_program(&args.file, prog, args, true, location)
+}
+
+fn check_program(
+    file: &str,
+    prog: parse::Program,
+    args: &crate::cli::CheckArgs,
+    linked_sources: bool,
+    location: impl Fn(usize) -> String,
+) -> ExitCode {
     let natural = args.natural_loops();
     let crate::cli::CheckArgs {
         ledger: ledger_out,
@@ -40,13 +140,6 @@ pub(crate) fn check_file(file: &str, src: &str, args: &crate::cli::CheckArgs) ->
         );
         return ExitCode::from(3);
     }
-    let prog = match parse::parse(src) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("{file}:{}: [syntax] {}", e.line, e.msg);
-            return ExitCode::from(3);
-        }
-    };
     let image: Option<BTreeMap<String, u64>> = match &image_bytes {
         None => None,
         Some(b) => match crate::object::symbol_addresses(b) {
@@ -83,6 +176,32 @@ pub(crate) fn check_file(file: &str, src: &str, args: &crate::cli::CheckArgs) ->
         _ => None,
     };
     let mut rep = check::check_program_loops(&prog, sym_addr.as_ref(), natural);
+    if linked_sources {
+        let safe = rep
+            .funcs
+            .iter()
+            .filter(|f| f.kind == crate::syntax::FnKind::Safe)
+            .map(|f| f.name.as_str())
+            .collect();
+        let calls = rep
+            .funcs
+            .iter()
+            .map(|f| (f.name.clone(), f.callees.iter().cloned().collect()))
+            .collect();
+        for name in crate::link::recursive_functions(&safe, &calls) {
+            let line = prog
+                .funcs
+                .iter()
+                .find(|f| f.name == name)
+                .map_or(0, |f| f.line);
+            rep.global.push(crate::check::CheckError {
+                callee: None,
+                rule: crate::check::Rule::Recursion,
+                line,
+                msg: format!("'{name}' is on a cycle of calls between safe functions (S5)"),
+            });
+        }
+    }
     // --object: the assembled object has the instructions the checker read (one word each)
     if let Some(o) = &object {
         match std::fs::read(o) {
@@ -94,7 +213,7 @@ pub(crate) fn check_file(file: &str, src: &str, args: &crate::cli::CheckArgs) ->
         }
     }
     for e in &rep.global {
-        println!("{file}:{}: [{}] {}", e.line, e.rule.as_str(), e.msg);
+        println!("{}: [{}] {}", location(e.line), e.rule.as_str(), e.msg);
     }
     for f in &rep.funcs {
         let kind = match f.kind {
@@ -109,9 +228,9 @@ pub(crate) fn check_file(file: &str, src: &str, args: &crate::cli::CheckArgs) ->
             ),
             None => println!("{}: {kind} (contract assumed, body not checked)", f.name),
             Some(e) => println!(
-                "{}: REJECTED {file}:{}: [{}] {}",
+                "{}: REJECTED {}: [{}] {}",
                 f.name,
-                e.line,
+                location(e.line),
                 e.rule.as_str(),
                 e.msg
             ),
