@@ -1,4 +1,6 @@
-import NoCompiler.Armv7em.Machine
+import NoCompiler.Armv7em.Lower
+import NoCompiler.Generic.Rel
+import NoCompiler.Generic.Rel.Expr
 import NoCompiler.Rel.Gen.Check
 
 /-!
@@ -506,6 +508,44 @@ def itIllegalT (i : Instr) (it : BitVec 8) : Bool :=
   | .bCond .. => inIT
   | _ => inIT && i.isBranch && !lastInIT
 
+/-- Interpret the PC and ITSTATE effects shared by Thumb fallthrough paths. -/
+def flowStep (σ : Side) : Lower.Op → Option Side
+  | .setPc e =>
+    match Generic.Rel.word (fun _ => none) (σ.pc.map Tm.lit) e with
+    | some (.lit target) => some { σ with pc := some ((target.truncate 32).zeroExtend 64) }
+    | _ => none
+  | .guard c =>
+    match Generic.Rel.condition (fun _ => none) (σ.pc.map Tm.lit) (fun _ => none) c with
+    | some (.blit true) => some σ
+    | _ => none
+  | .opaque .advanceIT [] [] =>
+    let it := itOf σ
+    some (setIT σ (if (it.toNat &&& 0xF) != 0 then State.itAdvance it else it))
+  | _ => none
+
+def symbolicFlow : Generic.Rel.Symbolic 32 Lower.Reg Lower.Opaque Tm Side where
+  step := flowStep
+  cond _ _ := none
+
+def nopViaLowering (prof : Profile) (width : Nat) (σ : Side) : Res :=
+  (Generic.Rel.sym (Lower.isa prof) symbolicFlow 2 (.nop width) σ).finish some
+
+def branchViaLowering (imm : Int) (width : Nat) (σ : Side) : Res :=
+  match Lower.takenBody width true (Lower.branch imm width) with
+  | some ops => (symbolicFlow.run 3 true ops σ).finish some
+  | none => .stuck
+
+/-- Execute an instruction outside an IT block. -/
+def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Word)
+    (it : BitVec 8) (i : Instr) (σ : Side) : Res :=
+  match i with
+  | .nop width => nopViaLowering prof width σ
+  | .b imm width =>
+    if (p.truncate 32 + 4#32 + BitVec.ofInt 32 imm).getLsbD 0 then
+      stepExec ld p false nextPc it (.b imm width) σ
+    else branchViaLowering imm width σ
+  | i => stepExec ld p false nextPc it i σ
+
 /-- Full ARMv7E-M symbolic step: mixed-width fetch/decode, profile check, IT placement check,
     IT condition fork/skip/advance, and instruction execution. -/
 def sym (prof : Profile) (c : Code) (ld : LdOp → Tm → Tm → Tm) (p : Word) (σ : Side) : Res :=
@@ -530,7 +570,7 @@ def sym (prof : Profile) (c : Code) (ld : LdOp → Tm → Tm → Tm) (p : Word) 
             | .next σT => .fork cnd σT skipped
             | _ => .stuck
         else
-          stepExec ld p false nextPc nextIT i σ
+          outsideSym prof ld p nextPc nextIT i σ
 
 /-- Both sides must be outside an IT block at cuts and returns (`itState = 0#8`). -/
 def cutOk (σL σR : Side) : Bool :=

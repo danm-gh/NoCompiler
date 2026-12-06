@@ -81,10 +81,21 @@ def typedReg (S : Ty) : Reg → Option IExpr
   | some r => if r = Reg4.pc then none else S.reg r
   | none => none
 
-def affine (S : Ty) (pc : Addr32) (e : Shared.VExp 32 Reg) : Option IExpr :=
-  match Generic.Known.eval (fun _ => none) pc (fun _ => none) e with
+def typedOperand (S : Ty) (scratch : Option IExpr) : Reg → Option IExpr
+  | none => scratch
+  | some r => typedReg S (some r)
+
+def constantWord : IExpr → Option Word32
+  | ⟨c, []⟩ => some (BitVec.ofInt 32 c)
+  | _ => none
+
+def knownTypedReg (S : Ty) (scratch : Option IExpr) (r : Reg) : Option Word32 :=
+  (typedOperand S scratch r).bind constantWord
+
+def affine (S : Ty) (pc : Addr32) (e : Shared.VExp 32 Reg) (scratch : Option IExpr := none) : Option IExpr :=
+  match Generic.Known.eval (knownTypedReg S scratch) pc (fun _ => none) e with
   | some x => some (.lit (Int.ofNat x.toNat))
-  | none => Generic.Affine.eval (fun x => .lit x.toInt) (typedReg S) (.lit (Int.ofNat pc.toNat)) e
+  | none => Generic.Affine.eval (fun x => .lit x.toInt) (typedOperand S scratch) (.lit (Int.ofNat pc.toNat)) e
 
 end Lower
 
@@ -399,9 +410,9 @@ def storeAt (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (value : Option I
 
 /-- The typed store primitive consumes one access, then updates slot facts for that access. -/
 def storeTransfer (f : Fn) (S : Ty) (pc : Addr32) (acc : Shared.Access)
-    (addr value : Shared.VExp 32 Lower.Reg) : Option Ty := do
-  let ea ← Lower.affine S pc addr
-  f.storeAt S ea acc.bytes acc.align (Lower.affine S pc value)
+    (addr value : Shared.VExp 32 Lower.Reg) (scratch : Option IExpr := none) : Option Ty := do
+  let ea ← Lower.affine S pc addr scratch
+  f.storeAt S ea acc.bytes acc.align (Lower.affine S pc value scratch)
 
 /-! ## Condition facts from `Flags32` -/
 
@@ -550,13 +561,17 @@ def evalShiftExpr (e : IExpr) (sh : ShiftType) (amt : Nat) : Option IExpr :=
   | .lsl => if amt < 32 then some (e.smul (Int.ofNat (2 ^ amt))) else some (.lit 0)
   | _ => if amt == 0 then some e else none
 
+/-- Fresh values preserve the variables reserved by the active micro-op sequence. -/
+def transferFresh (f : Fn) (S : Ty) (reserve : Nat) : Var :=
+  max (max f.fresh (S.maxVar + 1)) (reserve + 1)
+
 /-- Transfer a register write using an affine value when available and a fresh word otherwise. -/
 def assignTransfer (f : Fn) (S : Ty) (pc : Addr32) (dest : Reg4)
-    (value : Shared.VExp 32 Lower.Reg) : Option Ty :=
+    (value : Shared.VExp 32 Lower.Reg) (scratch : Option IExpr := none) (reserve : Nat := 0) : Option Ty :=
   if dest = Reg4.pc then none
-  else some (match Lower.affine S pc value with
+  else some (match Lower.affine S pc value scratch with
     | some x => S.setReg dest x
-    | none => Fn.writeFresh S dest (max f.fresh (S.maxVar + 1)) (2 ^ 32))
+    | none => Fn.writeFresh S dest (f.transferFresh S reserve) (2 ^ 32))
 
 theorem assignTransfer_lit (f : Fn) (S : Ty) (pc : Addr32) (dest : Reg4) (word : Word32) :
     f.assignTransfer S pc dest (.lit word) =
@@ -567,35 +582,37 @@ theorem assignTransfer_literalAddress (f : Fn) (S : Ty) (pc : Addr32) (dest : Re
       if dest = Reg4.pc then none else some (S.setReg dest (.lit
         (Int.ofNat ((alignDown4 (pc + 4#32) + BitVec.ofInt 32 imm).toNat)))) := rfl
 
-/-- A capability-covered load introduces a fresh symbolic value with its width bound. -/
-def loadTransfer (f : Fn) (S : Ty) (pc : Addr32) (dest : Reg4) (acc : Shared.Access)
-    (addr : Shared.VExp 32 Lower.Reg) : Option Ty := do
-  let ea ← Lower.affine S pc addr
+/-- A full-word load can recover a symbolic value from a tracked stack slot. -/
+def loadSlot (f : Fn) (S : Ty) (ea : IExpr) (bytes : Nat) : Option IExpr :=
+  if bytes = 4 then (f.stackOffset? S ea 4 4).bind S.getSlot4 else none
+
+/-- Check a typed read and recover a stack slot when one is tracked. -/
+def loadAt (f : Fn) (S : Ty) (dest : Reg4) (acc : Shared.Access) (ea : IExpr) (reserve : Nat := 0) : Option Ty :=
   if dest = Reg4.pc ∨ dest = Reg4.sp then none
-  else if !f.capCovers S ea acc.bytes acc.align false then none
-  else
-    let bound := if acc.signed then 2 ^ 32 else 2 ^ (8 * acc.bytes)
-    some (Fn.writeFresh S dest (max f.fresh (S.maxVar + 1)) bound)
+  else if !f.memAccessOk S ea acc.bytes acc.align false then none
+  else match f.loadSlot S ea acc.bytes with
+    | some e => some (S.setReg dest e)
+    | none =>
+      let bound := if acc.signed then 2 ^ 32 else 2 ^ (8 * acc.bytes)
+      some (Fn.writeFresh S dest (f.transferFresh S reserve) bound)
 
-theorem loadTransfer_literal (f : Fn) (S : Ty) (pc : Addr32) (dest : Reg4)
-    (acc : Shared.Access) (imm : Int) :
-    f.loadTransfer S pc dest acc (Lower.literalAddress imm) =
-      if dest = Reg4.pc ∨ dest = Reg4.sp then none
-      else if !f.capCovers S (.lit (Int.ofNat
-        ((alignDown4 (pc + 4#32) + BitVec.ofInt 32 imm).toNat))) acc.bytes acc.align false then none
-      else some (Fn.writeFresh S dest (max f.fresh (S.maxVar + 1))
-        (if acc.signed then 2 ^ 32 else 2 ^ (8 * acc.bytes))) := rfl
+/-- Consume one lowered load micro-op. -/
+def loadTransfer (f : Fn) (S : Ty) (pc : Addr32) (dest : Reg4) (acc : Shared.Access)
+    (addr : Shared.VExp 32 Lower.Reg) (scratch : Option IExpr := none) (reserve : Nat := 0) : Option Ty := do
+  let ea ← Lower.affine S pc addr scratch
+  f.loadAt S dest acc ea reserve
 
-/-- Typed facts, the current program counter, and the one known lowering temporary. -/
 structure ValueFlow where
   ty : Ty
   pc : Addr32
-  scratch : Word32 := 0
+  scratch : IExpr := .lit 0
+  reserve : Nat := 0
+  returning : Bool := false
 
 namespace ValueFlow
 
 def reg (q : ValueFlow) : Lower.Reg → Option Word32
-  | none => some q.scratch
+  | none => Lower.constantWord q.scratch
   | some _ => none
 
 def flag : Shared.FlagBit → Option Bool := fun _ => none
@@ -603,46 +620,155 @@ def flag : Shared.FlagBit → Option Bool := fun _ => none
 def test (q : ValueFlow) (c : Shared.CExp 32 Lower.Reg) : Option Bool :=
   Generic.Known.cond q.reg q.pc flag c
 
-def step (f : Fn) (q : ValueFlow) : Lower.Op → Option ValueFlow
+def writeUnknowns (f : Fn) (reserve : Nat) (S : Ty) : List Lower.Reg → Option Ty
+  | [] => some S
+  | some rd :: ds =>
+    if rd = Reg4.pc then none
+    else writeUnknowns f reserve (Fn.writeFresh S rd (f.transferFresh S reserve) (2 ^ 32)) ds
+  | none :: _ => none
+
+def guardGoal (q : ValueFlow) : Shared.CExp 32 Lower.Reg → Option Constr
+  | .eq (.bin .and e (.lit mask)) (.lit zero) =>
+    if mask = 3#32 ∧ zero = 0#32 then (Lower.affine q.ty q.pc e (some q.scratch)).map (.dvd 4) else none
+  | .not (.eq e (.lit zero)) =>
+    if zero = 0#32 then (Lower.affine q.ty q.pc e (some q.scratch)).map fun x => .not (eqMod32 x (.lit 0))
+    else none
+  | _ => none
+
+def checkGuard (f : Fn) (q : ValueFlow) (c : Shared.CExp 32 Lower.Reg) : Bool :=
+  if q.test c = some true then true
+  else (q.guardGoal c).any (fun p => ent (f.hypsOf q.ty) p)
+
+
+def flagsTransfer (q : ValueFlow) : Shared.FlagExp 32 Lower.Reg → Option Flags32
+  | .awc a (.not b) .tt => do
+    let x ← Lower.affine q.ty q.pc a (some q.scratch)
+    let y ← Lower.affine q.ty q.pc b (some q.scratch)
+    some ⟨true, x, y⟩
+  | .awc (.not b) a .tt => do
+    let x ← Lower.affine q.ty q.pc a (some q.scratch)
+    let y ← Lower.affine q.ty q.pc b (some q.scratch)
+    some ⟨true, x, y⟩
+  | .awc a (.lit b) .tt => do
+    let x ← Lower.affine q.ty q.pc a (some q.scratch)
+    some ⟨true, x, .lit (Int.ofNat (~~~b).toNat)⟩
+  | .awc a b (.not .tt) => do
+    let x ← Lower.affine q.ty q.pc a (some q.scratch)
+    let y ← Lower.affine q.ty q.pc b (some q.scratch)
+    some ⟨false, x, y⟩
+  | _ => none
+
+def returnsToLink (f : Fn) (q : ValueFlow) (target : Shared.VExp 32 Lower.Reg) : Bool :=
+  (f.lrExpr.bind fun lr =>
+    (Lower.affine q.ty q.pc target (some q.scratch)).map (fun a => eqMod32 a lr)).any fun eq =>
+    ent (f.hypsOf q.ty) eq
+
+def returnGuard (f : Fn) (q : ValueFlow) : Shared.CExp 32 Lower.Reg → Bool
+  | .and (.ult a (.lit limit)) (.eq (.bin .and b (.lit mask)) (.lit bit)) =>
+    limit == 0xf0000000#32 && mask == 1#32 && bit == 1#32 &&
+      returnsToLink f q a && returnsToLink f q b
+  | _ => false
+
+def returnTarget (f : Fn) (q : ValueFlow) : Shared.VExp 32 Lower.Reg → Bool
+  | .bin .and target (.lit mask) => mask == 0xfffffffe#32 && returnsToLink f q target
+  | _ => false
+
+def loadScratch (f : Fn) (q : ValueFlow) (acc : Shared.Access) (addr : Shared.VExp 32 Lower.Reg) :
+    Option ValueFlow := do
+  let ea ← Lower.affine q.ty q.pc addr (some q.scratch)
+  if 0 < acc.bytes && 0 < acc.align && f.memAccessOk q.ty ea acc.bytes acc.align false then
+    let scratch ← f.loadSlot q.ty ea acc.bytes
+    if scratch.maxVar ≤ q.reserve then some { q with scratch } else none
+  else none
+
+/-- Resolve an odd Thumb call pointer against declared callees. -/
+def calleePointer (f : Fn) (q : ValueFlow) (e : Shared.VExp 32 Lower.Reg) : Option Addr32 := do
+  let target ← Lower.affine q.ty q.pc e (some q.scratch)
+  (f.callees.find? fun p =>
+    ent (f.hypsOf q.ty) (eqMod32 target (.lit (Int.ofNat (p.1.toNat + 1))))).map Prod.fst
+
+def calleeGuard (f : Fn) (q : ValueFlow) : Shared.CExp 32 Lower.Reg → Bool
+  | .eq (.bin .and target (.lit mask)) (.lit bit) =>
+    mask == 1#32 && bit == 1#32 && (calleePointer f q target).isSome
+  | _ => false
+
+def calleeTarget (f : Fn) (q : ValueFlow) : Shared.VExp 32 Lower.Reg → Option Addr32
+  | .bin .and target (.lit mask) =>
+    if mask == 0xfffffffe#32 then calleePointer f q target else none
+  | _ => none
+
+def knownTarget (f : Fn) (q : ValueFlow) (e : Shared.VExp 32 Lower.Reg) : Option Addr32 :=
+  match Generic.Known.eval q.reg q.pc flag e with
+  | some pc => some pc
+  | none => calleeTarget f q e
+
+def stepLocal (f : Fn) (q : ValueFlow) : Lower.Op → Option ValueFlow
   | .setReg (some dest) e =>
-    (f.assignTransfer q.ty q.pc dest e).map fun ty => { q with ty }
+    (f.assignTransfer q.ty q.pc dest e (some q.scratch) q.reserve).map fun ty => { q with ty }
   | .setReg none e =>
-    (Generic.Known.eval q.reg q.pc flag e).map fun scratch => { q with scratch }
+    (Lower.affine q.ty q.pc e (some q.scratch)).bind fun scratch =>
+      if scratch.maxVar ≤ q.reserve then some { q with scratch } else none
   | .setPc e =>
-    (Generic.Known.eval q.reg q.pc flag e).map fun pc => { q with pc }
-  | .setFlags _ => some { q with ty := { q.ty with flags := none } }
-  | .guard c => if q.test c = some true then some q else none
+    if returnTarget f q e then some { q with returning := true }
+    else (knownTarget f q e).map fun pc => { q with pc }
+  | .setFlags fe => some { q with ty := { q.ty with flags := q.flagsTransfer fe } }
+  | .guard c => if checkGuard f q c || returnGuard f q c || calleeGuard f q c then some q else none
+  | .store acc addr value =>
+    if 0 < acc.bytes && 0 < acc.align then
+      (f.storeTransfer q.ty q.pc acc addr value (some q.scratch)).map fun ty => { q with ty }
+    else none
+  | .load none acc addr => loadScratch f q acc addr
+  | .load (some dest) acc addr =>
+    if 0 < acc.bytes && 0 < acc.align then
+      (f.loadTransfer q.ty q.pc dest acc addr (some q.scratch) q.reserve).map fun ty => { q with ty }
+    else none
   | .opaque .itActive [none] [] =>
-    some { q with scratch := if q.ty.it.toNat &&& 15 = 0 then 0 else 1 }
+    some { q with scratch := .lit (if q.ty.it.toNat &&& 15 = 0 then 0 else 1) }
+  | .opaque (.boundedData bound _) [some dest] _ =>
+    if dest = Reg4.pc then none
+    else some { q with ty := writeFresh q.ty dest (f.transferFresh q.ty q.reserve) bound }
+  | .opaque (.data _) dests _ =>
+    (writeUnknowns f q.reserve q.ty dests).map fun ty => { q with ty }
+  | _ => none
+
+def step (f : Fn) (q : ValueFlow) : Lower.Op → Option ValueFlow
   | .opaque .advanceIT [] [] =>
     some { q with ty := { q.ty with it := Lower.Flow.advance q.ty.it } }
-  | _ => none
+  | op => if q.returning then none else stepLocal f q op
 
 def transfer (f : Fn) : Generic.Transfer 32 Lower.Reg Lower.Opaque ValueFlow where
   step := step f
-  assume q c taken := if q.test c = some (!taken) then none else some q
+  assume q c taken := if !q.returning && (q.test c == some (!taken)) then none else some q
 
 def check (f : Fn) (S : Ty) (pc : Addr32) (ops : List Lower.Op) (post : ValueFlow → Bool) : Bool :=
-  (transfer f).check ops ⟨S, pc, 0⟩ post
+  (transfer f).check ops ⟨S, pc, .lit 0, S.maxVar, false⟩ post
 
 end ValueFlow
 
-def checkWriteValue (f : Fn) (k : Nat) (S : Ty) (rd : Reg4) (value : Shared.VExp 32 Lower.Reg)
-    (sf sup : Bool) (carry : Option Bool) (width : Nat) : Bool :=
-  ValueFlow.check f S (f.pcOf k) (Lower.writeValueBody rd value sf sup carry width)
-    (fun q => q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) q.ty)
+def branchAllowed (S : Ty) : Bool :=
+  let mask := S.it.toNat &&& 15
+  mask == 0 || mask == 8
+
+def checkLowered (f : Fn) (k : Nat) (S : Ty) (i : Instr) (post : ValueFlow → Bool) : Bool :=
+  ((Lower.lower i).bind (Lower.takenBody i.width (branchAllowed S))).any fun body =>
+    ValueFlow.check f S (f.pcOf k) body post
+
+def checkLinear (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
+  f.checkLowered k S i fun q => !q.returning && q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) q.ty
+
+def checkReturn (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
+  f.checkLowered k S i fun q => q.returning && q.ty.it == 0#8 && f.retOk q.ty
+
+def checkCall (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
+  f.checkLowered k S i fun q =>
+    !q.returning && (f.callees.lookup q.pc).any (fun sig =>
+      (f.applyCall S sig q.ty.it).any (f.edgeOk k (k + 1)))
 
 /-- Check that executing `i` (assumed NOT skipped by IT) from state `S` at index `k` satisfies all
     memory permissions, profile constraints, and target edge / return obligations. -/
 def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
   let inIT := (S.it.toNat &&& 0xF) != 0
-  let nextIt := if inIT then State.itAdvance S.it else 0#8
-  let effFlags (sf sup : Bool) : Bool := sf && !(sup && inIT)
   let H := f.hypsOf S
-  let x0 := max f.fresh (S.maxVar + 1)
-  let goNext (S' : Ty) : Bool := f.edgeOk k (k + 1) { S' with it := nextIt }
-  let setFlagsOpt (S' : Ty) (sf sup : Bool) (fl? : Option Flags32) : Ty :=
-    if effFlags sf sup then { S' with flags := fl? } else S'
   match i with
   | .nop width =>
     Lower.Flow.checkNop width (f.pcOf k) S.it fun q =>
@@ -650,357 +776,25 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
   | .it firstCond mask =>
     Lower.checkTaken (.it firstCond mask) (f.pcOf k) S.it fun q =>
       q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { S with it := q.it }
-  | .movImm rd imm sf sup carry width =>
-    f.checkWriteValue k S rd (.lit imm) sf sup carry width
-  | .movt rd imm16 =>
-    if rd == Reg4.pc || rd == Reg4.sp then false
-    else match S.reg rd with
-      | some ⟨c, []⟩ =>
-        if 0 ≤ c ∧ c < 2 ^ 32 then
-          let res : Word32 := imm16 ++ (BitVec.ofNat 32 c.toNat).extractLsb' 0 16
-          goNext (S.setReg rd (.lit (Int.ofNat res.toNat)))
-        else goNext (writeFresh S rd x0 (2 ^ 32))
-      | _ => goNext (writeFresh S rd x0 (2 ^ 32))
-  | .movReg rd rm sf _ =>
-    if rd == Reg4.pc then false
-    else match S.reg rm with
-    | some e =>
-      let S1 := S.setReg rd e
-      goNext (if sf then { S1 with flags := none } else S1)
-    | none =>
-      let S1 := writeFresh S rd x0 (2 ^ 32)
-      goNext (if sf then { S1 with flags := none } else S1)
-  | .mvnImm rd imm sf carry =>
-    f.checkWriteValue k S rd (.lit (~~~imm)) sf false carry 4
-  | .mvnReg rd _ _ _ sf sup _ =>
-    if rd == Reg4.pc then false
-    else goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .adr rd imm _ =>
-    (f.assignTransfer S (f.pcOf k) rd (Lower.literalAddress imm)).any goNext
-  | .addImm rd rn imm sf sup _ =>
-    if rd == Reg4.pc then false
-    else
-      let immE := IExpr.lit (Int.ofNat imm.toNat)
-      match S.reg rn with
-      | some a =>
-        let S1 := S.setReg rd (a.add immE)
-        goNext (setFlagsOpt S1 sf sup (some { sub := false, a := a, b := immE }))
-      | none =>
-        goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .subImm rd rn imm sf sup _ =>
-    if rd == Reg4.pc then false
-    else
-      let immE := IExpr.lit (Int.ofNat imm.toNat)
-      match S.reg rn with
-      | some a =>
-        let S1 := S.setReg rd (a.sub immE)
-        goNext (setFlagsOpt S1 sf sup (some { sub := true, a := a, b := immE }))
-      | none =>
-        goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .rsbImm rd rn imm sf sup _ =>
-    if rd == Reg4.pc then false
-    else
-      let immE := IExpr.lit (Int.ofNat imm.toNat)
-      match S.reg rn with
-      | some a =>
-        let S1 := S.setReg rd (immE.sub a)
-        goNext (setFlagsOpt S1 sf sup (some { sub := true, a := immE, b := a }))
-      | none =>
-        goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .addReg rd rn rm sh amt sf sup _ =>
-    if rd == Reg4.pc then false
-    else match S.reg rn, (S.reg rm).bind (fun e => evalShiftExpr e sh amt) with
-    | some a, some b =>
-      let S1 := S.setReg rd (a.add b)
-      goNext (setFlagsOpt S1 sf sup (some { sub := false, a := a, b := b }))
-    | _, _ =>
-      goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .subReg rd rn rm sh amt sf sup _ =>
-    if rd == Reg4.pc then false
-    else match S.reg rn, (S.reg rm).bind (fun e => evalShiftExpr e sh amt) with
-    | some a, some b =>
-      let S1 := S.setReg rd (a.sub b)
-      goNext (setFlagsOpt S1 sf sup (some { sub := true, a := a, b := b }))
-    | _, _ =>
-      goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .rsbReg rd rn rm sh amt sf =>
-    if rd == Reg4.pc then false
-    else match S.reg rn, (S.reg rm).bind (fun e => evalShiftExpr e sh amt) with
-    | some a, some b =>
-      let S1 := S.setReg rd (b.sub a)
-      goNext (if sf then { S1 with flags := some { sub := true, a := b, b := a } } else S1)
-    | _, _ =>
-      goNext (if sf then { writeFresh S rd x0 (2 ^ 32) with flags := none } else writeFresh S rd x0 (2 ^ 32))
-  | .adcReg rd _ _ _ _ sf sup _ | .sbcReg rd _ _ _ _ sf sup _ =>
-    if rd == Reg4.pc then false
-    else goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .cmpImm rn imm _ =>
-    let fl? := (S.reg rn).map fun a => { sub := true, a := a, b := .lit (Int.ofNat imm.toNat) }
-    goNext { S with flags := fl? }
-  | .cmnImm rn imm =>
-    let fl? := (S.reg rn).map fun a => { sub := false, a := a, b := .lit (Int.ofNat imm.toNat) }
-    goNext { S with flags := fl? }
-  | .cmpReg rn rm sh amt _ =>
-    let fl? := match S.reg rn, (S.reg rm).bind (fun e => evalShiftExpr e sh amt) with
-      | some a, some b => some { sub := true, a := a, b := b }
-      | _, _ => none
-    goNext { S with flags := fl? }
-  | .cmnReg rn rm sh amt _ =>
-    let fl? := match S.reg rn, (S.reg rm).bind (fun e => evalShiftExpr e sh amt) with
-      | some a, some b => some { sub := false, a := a, b := b }
-      | _, _ => none
-    goNext { S with flags := fl? }
-  | .tstImm .. | .tstReg .. =>
-    goNext { S with flags := none }
-  | .logImm _ rd _ _ sf _ =>
-    if rd == Reg4.pc then false
-    else goNext (if sf then { writeFresh S rd x0 (2 ^ 32) with flags := none } else writeFresh S rd x0 (2 ^ 32))
-  | .logReg _ rd _ _ _ _ sf sup _ =>
-    if rd == Reg4.pc then false
-    else goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .shiftImm sh rd rm amt sf sup _ =>
-    if rd == Reg4.pc then false
-    else match (S.reg rm).bind (fun e => evalShiftExpr e sh amt) with
-    | some e => goNext (setFlagsOpt (S.setReg rd e) sf sup none)
-    | none => goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .shiftReg _ rd _ _ sf sup _ =>
-    if rd == Reg4.pc then false
-    else goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .extend signed half rd _ _ _ =>
-    if rd == Reg4.pc then false
-    else
-      let bound := if signed then 2 ^ 32 else if half then 2 ^ 16 else 2 ^ 8
-      goNext (writeFresh S rd x0 bound)
-  | .bfx _ rd _ lsb wm1 =>
-    if rd == Reg4.pc || lsb + wm1 + 1 > 32 then false
-    else goNext (writeFresh S rd x0 (2 ^ 32))
-  | .bfc rd lsb msb | .bfi rd _ lsb msb =>
-    if rd == Reg4.pc || msb < lsb || msb ≥ 32 then false
-    else goNext (writeFresh S rd x0 (2 ^ 32))
-  | .sat signed rd _ satBits _ _ =>
-    if rd == Reg4.pc then false
-    else
-      let bound := if !signed && satBits ≤ 31 then 2 ^ satBits else 2 ^ 32
-      goNext (writeFresh S rd x0 bound)
-  | .clz rd _ =>
-    if rd == Reg4.pc then false
-    else goNext (writeFresh S rd x0 33)
-  | .rev _ rd _ _ =>
-    if rd == Reg4.pc then false
-    else goNext (writeFresh S rd x0 (2 ^ 32))
-  | .mul rd _ _ sf sup _ =>
-    if rd == Reg4.pc then false
-    else goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .mla rd _ _ _ | .mls rd _ _ _ =>
-    if rd == Reg4.pc then false
-    else goNext (writeFresh S rd x0 (2 ^ 32))
-  | .umull rdLo rdHi _ _ | .smull rdLo rdHi _ _ | .umlal rdLo rdHi _ _ | .smlal rdLo rdHi _ _ =>
-    if rdLo == Reg4.pc || rdHi == Reg4.pc || rdLo == rdHi then false
-    else
-      let S1 := writeFresh S rdLo x0 (2 ^ 32)
-      goNext (writeFresh S1 rdHi (x0 + 1) (2 ^ 32))
-  | .div _ rd _ rm =>
-    if rd == Reg4.pc then false
-    else match S.reg rm with
-    | some d =>
-      if ent H (.not (eqMod32 d (.lit 0))) then goNext (writeFresh S rd x0 (2 ^ 32))
-      else false
-    | none => false
-  -- DSP instructions (profile-gated before reaching stepExecuted)
-  | .smlaxy rd .. | .smulxy rd .. | .smuad rd .. | .smlad rd ..
-  | .qaddsub _ _ rd .. | .padd16 _ _ rd .. =>
-    if rd == Reg4.pc then false
-    else goNext (writeFresh S rd x0 (2 ^ 32))
-  -- Single load
-  | .ldr w signed rt rn mode _ =>
-    if rt == Reg4.pc then false
-    else
-      let eaWb? : Option (IExpr × Option IExpr) :=
-        match S.reg rn, mode with
-        | some b, .off imm => some (b.add (.lit imm), none)
-        | some b, .pre imm => some (b.add (.lit imm), some (b.add (.lit imm)))
-        | some b, .post imm => some (b, some (b.add (.lit imm)))
-        | some b, .reg rm sh =>
-          (S.reg rm).map fun m => (b.add (m.smul (Int.ofNat (2 ^ sh))), none)
-        | none, _ => none
-      match eaWb? with
-      | none => false
-      | some (ea, wb) =>
-        if !f.memAccessOk S ea w.bytes w.bytes false then false
-        else
-          let S1 := match wb with
-            | some a => if rn == Reg4.pc then S else S.setReg rn a
-            | none => S
-          let S2 :=
-            if w == .w then
-              match f.stackOffset? S ea 4 4 with
-              | some c =>
-                match S.getSlot4 c with
-                | some ev => S1.setReg rt ev
-                | none => writeFresh S1 rt x0 (2 ^ 32)
-              | none => writeFresh S1 rt x0 (2 ^ 32)
-            else
-              let bound := if signed then 2 ^ 32 else 2 ^ (8 * w.bytes)
-              writeFresh S1 rt x0 bound
-          goNext S2
-  -- Single store
-  | .str w rt rn mode _ =>
-    if rt == Reg4.pc then false
-    else
-      let eaWb? : Option (IExpr × Option IExpr) :=
-        match S.reg rn, mode with
-        | some b, .off imm => some (b.add (.lit imm), none)
-        | some b, .pre imm => some (b.add (.lit imm), some (b.add (.lit imm)))
-        | some b, .post imm => some (b, some (b.add (.lit imm)))
-        | some b, .reg rm sh =>
-          (S.reg rm).map fun m => (b.add (m.smul (Int.ofNat (2 ^ sh))), none)
-        | none, _ => none
-      match eaWb? with
-      | none => false
-      | some (ea, wb) =>
-        match f.storeAt S ea w.bytes w.bytes (S.reg rt) with
-        | none => false
-        | some S1 =>
-          let S2 := match wb with
-            | some a => if rn == Reg4.pc then S1 else S1.setReg rn a
-            | none => S1
-          goNext S2
-  | .ldrLit w signed rt imm _ =>
-    (f.loadTransfer S (f.pcOf k) rt ⟨w.bytes, w.bytes, signed⟩ (Lower.literalAddress imm)).any goNext
-  | .ldrd rt rt2 rn mode =>
-    if rt == Reg4.pc || rt2 == Reg4.pc || rt == rt2 then false
-    else
-      let eaWb? : Option (IExpr × Option IExpr) :=
-        match S.reg rn, mode with
-        | some b, .off imm => some (b.add (.lit imm), none)
-        | some b, .pre imm => some (b.add (.lit imm), some (b.add (.lit imm)))
-        | some b, .post imm => some (b, some (b.add (.lit imm)))
-        | none, _ => none
-      match eaWb? with
-      | none => false
-      | some (ea, wb) =>
-        if !f.memAccessOk S ea 8 4 false then false
-        else
-          let S1 := match wb with
-            | some a => if rn == Reg4.pc then S else S.setReg rn a
-            | none => S
-          let S2 := match f.stackOffset? S ea 8 4 with
-            | some c =>
-              let sA := match S.getSlot4 c with
-                | some e1 => S1.setReg rt e1
-                | none => writeFresh S1 rt x0 (2 ^ 32)
-              match S.getSlot4 (c + 4) with
-              | some e2 => sA.setReg rt2 e2
-              | none => writeFresh sA rt2 (x0 + 1) (2 ^ 32)
-            | none => writeFresh (writeFresh S1 rt x0 (2 ^ 32)) rt2 (x0 + 1) (2 ^ 32)
-          goNext S2
-  | .strd rt rt2 rn mode =>
-    if rt == Reg4.pc || rt2 == Reg4.pc then false
-    else
-      let eaWb? : Option (IExpr × Option IExpr) :=
-        match S.reg rn, mode with
-        | some b, .off imm => some (b.add (.lit imm), none)
-        | some b, .pre imm => some (b.add (.lit imm), some (b.add (.lit imm)))
-        | some b, .post imm => some (b, some (b.add (.lit imm)))
-        | none, _ => none
-      match eaWb? with
-      | none => false
-      | some (ea, wb) =>
-        if !f.memAccessOk S ea 8 4 true then false
-        else
-          let S1 :=
-            if f.capCovers S ea 8 4 true then S
-            else
-              match f.stackOffset? S ea 8 4 with
-              | some c =>
-                let sA := match S.reg rt with
-                  | some v1 => S.setSlot4 c v1
-                  | none => S.killSlots c (c + 4)
-                match S.reg rt2 with
-                | some v2 => sA.setSlot4 (c + 4) v2
-                | none => sA.killSlots (c + 4) (c + 8)
-              | none => S.clearSlots
-          let S2 := match wb with
-            | some a => if rn == Reg4.pc then S1 else S1.setReg rn a
-            | none => S1
-          goNext S2
-  | .push rl _ =>
-    if rl.getLsbD 13 || rl.getLsbD 15 then false
-    else
-      let regs := regListIndices rl
-      let n := 4 * regs.length
-      match S.reg Reg4.sp with
-      | none => false
-      | some spCur =>
-        let newSp := spCur.sub (.lit (Int.ofNat n))
-        if !f.stackCovers S newSp n 4 then false
-        else
-          let S1 := match f.stackOffset? S newSp n 4 with
-            | some c0 =>
-              regs.zipIdx.foldl (fun (st : Ty) (r, j) =>
-                let off := c0 + Int.ofNat (4 * j)
-                match S.reg r with
-                | some v => st.setSlot4 off v
-                | none => st.killSlots off (off + 4)) S
-            | none => S.clearSlots
-          goNext (S1.setReg Reg4.sp newSp)
+  | .clz .. | .extend .. | .sat ..
+  | .movReg .. | .movt .. | .shiftReg .. | .adcReg .. | .sbcReg ..
+  | .movImm .. | .mvnImm .. | .mvnReg .. | .adr ..
+  | .tstImm .. | .tstReg .. | .logImm .. | .logReg .. | .shiftImm ..
+  | .bfx .. | .bfc .. | .bfi .. | .rev .. | .mul .. | .mla .. | .mls ..
+  | .addImm .. | .subImm .. | .rsbImm .. | .addReg .. | .subReg .. | .rsbReg ..
+  | .cmpImm .. | .cmnImm .. | .cmpReg .. | .cmnReg ..
+  | .push .. | .stm ..
+  | .div .. | .str .. | .ldr .. | .ldrLit .. | .strd .. | .ldrd ..
+  | .umull .. | .smull .. | .umlal .. | .smlal ..
+  | .smlaxy .. | .smulxy .. | .smuad .. | .smlad .. | .qaddsub .. | .padd16 .. =>
+    f.checkLinear k S i
   | .pop rl _ =>
-    if rl.getLsbD 13 then false
-    else
-      let regs := regListIndices rl
-      let n := 4 * regs.length
-      match S.reg Reg4.sp with
-      | none => false
-      | some spCur =>
-        if !f.stackCovers S spCur n 4 then false
-        else
-          let newSp := spCur.add (.lit (Int.ofNat n))
-          let c0? := f.stackOffset? S spCur n 4
-          let (S1, pcSlot?) := regs.zipIdx.foldl (fun (st, pcE) (r, j) =>
-            let val? := c0?.bind (fun c0 => S.getSlot4 (c0 + Int.ofNat (4 * j)))
-            if r == Reg4.pc then (st, val?)
-            else match val? with
-              | some ev => (st.setReg r ev, pcE)
-              | none => (writeFresh st r (x0 + j) (2 ^ 32), pcE)) (S, none)
-          let S2 := S1.setReg Reg4.sp newSp
-          if rl.getLsbD 15 then
-            -- Interworking return via `pop {..., pc}`: must match `lr₀` and clear IT state
-            if nextIt != 0#8 then false
-            else match pcSlot?, f.lrExpr with
-            | some pcE, some lr0 => ent H (eqMod32 pcE lr0) && f.retOk S2
-            | _, _ => false
-          else goNext S2
-  | .ldm rn rl wb _ =>
-    if rn == Reg4.pc || rl.getLsbD 15 then false
-    else
-      let regs := regListIndices rl
-      let n := 4 * regs.length
-      match S.reg rn with
-      | none => false
-      | some base =>
-        if !f.memAccessOk S base n 4 false then false
-        else
-          let S1 := regs.zipIdx.foldl (fun st (r, j) => writeFresh st r (x0 + j) (2 ^ 32)) S
-          let S2 := if wb && !rl.getLsbD rn.val then S1.setReg rn (base.add (.lit (Int.ofNat n))) else S1
-          goNext S2
-  | .stm rn rl wb _ =>
-    if rn == Reg4.pc || rl.getLsbD 15 then false
-    else
-      let regs := regListIndices rl
-      let n := 4 * regs.length
-      match S.reg rn with
-      | none => false
-      | some base =>
-        if !f.memAccessOk S base n 4 true then false
-        else
-          let S1 := if f.capCovers S base n 4 true then S else S.clearSlots
-          let S2 := if wb then S1.setReg rn (base.add (.lit (Int.ofNat n))) else S1
-          goNext S2
-  | .b imm width =>
-    Lower.checkBranch imm width (f.pcOf k) S.it fun q =>
-      match f.indexOfPc q.pc with
-      | some k' => f.edgeOk k k' { S with it := q.it }
-      | none => false
+    if rl.getLsbD 15 then f.checkReturn k S i else f.checkLinear k S i
+  | .ldm _ rl _ _ =>
+    if rl.getLsbD 15 then f.checkReturn k S i else f.checkLinear k S i
+  | .b .. =>
+    f.checkLowered k S i fun q =>
+      !q.returning && (f.indexOfPc q.pc).any (fun j => f.edgeOk k j q.ty)
   | .bCond cond imm width =>
     if inIT then false
     else
@@ -1045,30 +839,9 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
           Lower.checkCompareBranch nz rn imm (f.pcOf k) false fun q =>
             q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { Sf with it := q.it }
       takenOk && fallOk
-  | .bl imm =>
-    let tgt := (f.pcOf k + 4#32) + BitVec.ofInt 32 imm
-    match f.callees.lookup tgt with
-    | none => false
-    | some σg =>
-      match f.applyCall S σg nextIt with
-      | some S' => f.edgeOk k (k + 1) S'
-      | none => false
-  | .blx rm =>
-    -- Indirect Thumb function-pointer call: `rm` must equal `tgt ||| 1` for a verified callee `tgt`
-    match S.reg rm with
-    | none => false
-    | some re =>
-      match f.callees.find? (fun p => ent H (eqMod32 re (.lit (Int.ofNat (p.1.toNat + 1))))) with
-      | none => false
-      | some (_, σg) =>
-        match f.applyCall S σg nextIt with
-        | some S' => f.edgeOk k (k + 1) S'
-        | none => false
-  | .bx rm =>
-    if nextIt != 0#8 then false
-    else match S.reg rm, f.lrExpr with
-    | some re, some lr0 => ent H (eqMod32 re lr0) && f.retOk S
-    | _, _ => false
+  | .bl .. | .blx .. => f.checkCall k S i
+  | .bx _ =>
+    f.checkReturn k S i
   | .fpUnsupported _ | .sysUnsupported _ _ => false
 
 /-- The checker side of `spWriteGuard`: an instruction that writes SP must write a value the
@@ -1106,7 +879,7 @@ def stepExecuted (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
 def instrOk (prof : Profile) (f : Fn) (c : Code) (k : Nat) : Bool :=
   match f.tyAt k, c.instr (f.pcOf k) with
   | some S, some i =>
-    if !prof.allowsFeature i.feature then false
+    if (Lower.lowerFor prof i).isNone then false
     else if f.offOf (k + 1) != f.offOf k + i.width then false
     else
       let inIT := (S.it.toNat &&& 0xF) != 0

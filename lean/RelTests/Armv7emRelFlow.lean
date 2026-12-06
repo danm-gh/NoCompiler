@@ -1,0 +1,62 @@
+import NoCompiler.Armv7em.Rel.Main
+
+namespace RelTests.Armv7emRelFlow
+open NoCompiler NoCompiler.Armv7em
+open NoCompiler.Armv7em.Rel
+
+private def symbolic (p : Word) : NoCompiler.Rel.Side :=
+  { pc := some p, regs := fun r => .var r, mem := .mvar 0 }
+
+example : nopViaLowering .base 2 (symbolic 0xfffffffe) =
+    .next (setIT { symbolic 0xfffffffe with pc := some 0 } 0) := rfl
+
+example : nopViaLowering .withDsp 4 (symbolic 0xfffffffe) =
+    .next (setIT { symbolic 0xfffffffe with pc := some 2 } 0) := rfl
+
+example (prof : Profile) (σ : NoCompiler.Rel.Side) (pc : Word) (width : Nat)
+    (hp : σ.pc = some pc) :
+    nopViaLowering prof width σ =
+      .next (setIT { σ with pc := some ((pc.truncate 32 + BitVec.ofNat 32 width).zeroExtend 64) }
+        (if ((itOf σ).toNat &&& 0xF) != 0 then State.itAdvance (itOf σ) else itOf σ)) := by
+  have hword :
+      Generic.Rel.word (fun _ : Lower.Reg => none) (σ.pc.map NoCompiler.Rel.Tm.lit)
+        (.bin .add .pc (.lit (BitVec.ofNat 32 width))) =
+      some (.lit (pc + (BitVec.ofNat 32 width).zeroExtend 64)) := by
+    rw [hp]
+    rfl
+  have hlow : (pc + (BitVec.ofNat 32 width).zeroExtend 64).truncate 32 =
+      pc.truncate 32 + BitVec.ofNat 32 width := by
+    rw [BitVec.truncate_eq_setWidth, BitVec.setWidth_add _ _ (by decide),
+      BitVec.truncate_eq_setWidth]
+    simp
+  cases prof <;>
+    simp only [nopViaLowering, Generic.Rel.sym, Lower.isa, Lower.lowerFor, Instr.feature,
+      Profile.allowsFeature, ↓reduceIte, Lower.lower, Lower.fallthrough,
+      Generic.Rel.Symbolic.run, symbolicFlow, flowStep, hword, hlow, itOf,
+      Generic.Rel.Result.finish] <;> rfl
+
+
+private def resultPc : NoCompiler.Rel.Res → Option Word
+  | .next σ => σ.pc
+  | _ => none
+
+example : resultPc (branchViaLowering 2 2 (symbolic 0xfffffffc)) = some 2 :=
+  by decide +kernel
+
+example : resultPc (branchViaLowering (-4) 4 (symbolic 0x1000)) = some 0x1000 :=
+  by decide +kernel
+
+example : (match branchViaLowering 1 2 (symbolic 0x1000) with
+    | .stuck => true | _ => false) = true :=
+  by decide +kernel
+
+-- The dispatcher preserves the legacy dead outcome for an odd branch target.
+example : outsideSym .base (fun op m a => .ld op m a) 0x1000 0x1002 0
+    (.b 1 2) (symbolic 0x1000) = .dead := rfl
+
+#print axioms NoCompiler.Generic.Rel.word_sound
+#print axioms NoCompiler.Generic.Rel.condition_sound
+
+#print axioms NoCompiler.Armv7em.Rel.check_sound
+#print axioms NoCompiler.Armv7em.Rel.sym_sound
+end RelTests.Armv7emRelFlow

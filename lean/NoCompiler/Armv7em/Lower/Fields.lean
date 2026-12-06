@@ -115,4 +115,22 @@ theorem extractBits_run (prof : Profile) (signed : Bool) (rd rn : Reg4) (lsb wm1
     exec, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, spWriteGuard, Instr.width,
     hs, hr, hw, Nat.mod_eq_of_lt, bitSet_sound, evalChoice]
 
+def divide (signed : Bool) (rd rn rm : Reg4) : List Op :=
+  let dividend := readReg rn
+  let divisor := readReg rm
+  writeChecked rd (.not (.eq divisor (.lit 0#32))) .tt
+    (.bin (if signed then .sdiv else .udiv) dividend divisor) (.lit 0#32) 4
+
+theorem divide_run (prof : Profile) (signed : Bool) (rd rn rm : Reg4) (s : State) :
+    MOp.run sem (divide signed rd rn rm) (view s) =
+      ((exec prof (.div signed rd rn rm) s).elim .fault (fun t => .ok (view t)), []) := by
+  unfold divide
+  rw [writeChecked_run]
+  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
+  by_cases hr : rd = Reg4.pc <;>
+  by_cases hz : s.reg rm = 0#32 <;>
+  cases signed <;>
+  simp [moveResult, CExp.eval, VExp.eval, BinOp.eval, evalReadReg, exec, Instr.feature,
+    Profile.allowsFeature, itIllegal, Instr.isBranch, spWriteGuard, Instr.width, hs, hr, hz]
+
 end NoCompiler.Armv7em.Lower

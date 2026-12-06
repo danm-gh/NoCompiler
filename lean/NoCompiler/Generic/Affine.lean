@@ -12,6 +12,7 @@ def eval {w : Nat} {R : Type} (literal : BitVec w → IExpr)
   | .lit x => some (literal x)
   | .reg r => reg r
   | .pc => some pc
+  | .not a => (eval literal reg pc a).map fun x => (.lit (-1) : IExpr).sub x
   | .bin .add a b => do
       let x ← eval literal reg pc a
       let y ← eval literal reg pc b
@@ -37,6 +38,10 @@ theorem eval_sound {w : Nat} {R A : Type} {s : MState w R A} {ι : Val}
   case pc =>
     have hv : pc = v := Option.some.inj h
     exact hv ▸ hp
+  case not a ih =>
+    cases ha : eval literal reg pc a <;> simp [eval, ha] at h
+    subst v
+    exact (ih ha).bitnot
   case bin op a b ia ib =>
     cases op
     case add =>

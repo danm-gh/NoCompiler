@@ -32,7 +32,7 @@ theorem bitSet_sound (s : MState 32 Reg Aux) (x : VExp 32 Reg) (i : Nat)
   rw [BitVec.and_one_eq_setWidth_ofBool_getLsbD, BitVec.getLsbD_ushiftRight]
   cases (x.eval s).getLsbD i <;> rfl
 
-private theorem asr31 (x : Word32) :
+theorem asr31 (x : Word32) :
     x.sshiftRight 31 = (if x.msb then BitVec.allOnes 32 else 0#32) := by
   apply BitVec.eq_of_getLsbD_eq_iff.mpr
   intro i hi
@@ -273,7 +273,7 @@ def shiftedCarry (subtract : Bool) (rd rn rm : Reg4) (st : ShiftType) (amt : Nat
   [.ite (.flag .c) (arithmeticImmediate rd (readReg rn) rhs true false sf sup width)
     (arithmeticImmediate rd (readReg rn) rhs false false sf sup width)]
 
-private theorem runSingleCond (s : MState 32 Reg Aux) (c : CExp 32 Reg) (yes no : List Op) :
+theorem runSingleCond (s : MState 32 Reg Aux) (c : CExp 32 Reg) (yes no : List Op) :
     MOp.run sem [.ite c yes no] s = if c.eval s then MOp.run sem yes s else MOp.run sem no s := by
   simp only [MOp.run_cons, MOp.exec1]
   have hid (r : Out 32 Reg Aux × List (Ev 32)) : seqR r (MOp.run sem []) = r := by

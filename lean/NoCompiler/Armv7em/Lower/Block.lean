@@ -6,11 +6,12 @@ open NoCompiler.Shared
 
 def scratchAddress : VExp 32 Reg := .reg none
 
-def storeMany : List Reg4 → List Op
+/-- Stores do not change the address input registers before writeback. -/
+def storeMany (a : VExp 32 Reg) : List Reg4 → List Op
   | [] => []
   | r :: rs =>
-    .store ⟨4, 1, false⟩ scratchAddress (readReg r) ::
-    .setReg none (.bin .add scratchAddress (.lit 4#32)) :: storeMany rs
+    .store ⟨4, 1, false⟩ a (readReg r) ::
+    storeMany (.bin .add a (.lit 4#32)) rs
 
 def writeWords (a : Addr32) : Nat → List (Ev 32)
   | 0 => []
@@ -35,34 +36,32 @@ private theorem storeRegs_congr (s t : State) (h : ∀ r, s.reg r = t.reg r)
   | nil => rfl
   | cons r rs ih => simp only [storeRegs, h, ih]
 
-theorem storeMany_run (s : State) (a : Addr32) (rs : List Reg4) :
-    MOp.run sem (storeMany rs) ((view s).setReg none a) =
-      (.ok ((view {s with mem := storeRegs s.mem a s rs}).setReg none
-        (a + BitVec.ofNat 32 (4 * rs.length))), writeWords a rs.length) := by
-  induction rs generalizing s a with
-  | nil => simp [storeMany, writeWords, storeRegs]
+private theorem eval_mem_update (a : VExp 32 Reg) (m : MState 32 Reg Aux) (mem : Addr32 → Byte) :
+    a.eval { m with mem } = a.eval m := by
+  induction a <;> simp_all [VExp.eval]
+
+theorem storeMany_run (s : State) (addr : VExp 32 Reg) (rs : List Reg4) :
+    let a := addr.eval (view s)
+    MOp.run sem (storeMany addr rs) (view s) =
+      (.ok (view {s with mem := storeRegs s.mem a s rs}), writeWords a rs.length) := by
+  induction rs generalizing s addr with
+  | nil => rfl
   | cons r rs ih =>
+    let a := addr.eval (view s)
     let m' := writeLE s.mem a (s.reg r).toNat 4
     let s' : State := { s with mem := m' }
-    have hstore : MOp.exec1 sem ((view s).setReg none a) (.store ⟨4, 1, false⟩ scratchAddress (readReg r)) =
-        (.ok ((view s').setReg none a), [.wr a 4]) := by
-      by_cases hr : r = Reg4.pc <;>
-      simp [MOp.exec1, MOp.step, scratchAddress, readReg, State.reg, BinOp.eval, VExp.eval, m', s',
-        MState.setReg, view, Nat.mod_one, hr]
-    have hnext : MOp.exec1 sem ((view s').setReg none a)
-        (.setReg none (.bin .add scratchAddress (.lit 4#32))) = (.ok ((view s').setReg none (a + 4#32)), []) := by
-      simp [MOp.exec1, MOp.step, scratchAddress, VExp.eval, BinOp.eval, MState.setReg]
-      funext r
-      by_cases hr : r = none <;> simp [hr]
-    simp only [storeMany, MOp.run_cons, hstore, hnext, seqR, ih, List.nil_append, List.cons_append,
-      List.length_cons, writeWords, storeRegs]
+    have hstore : MOp.exec1 sem (view s) (.store ⟨4, 1, false⟩ addr (readReg r)) =
+        (.ok (view s'), [.wr a 4]) := by
+      simp [MOp.exec1, MOp.step, Nat.mod_one, evalReadReg, a]
+      rfl
+    have haddr : (VExp.bin .add addr (.lit 4#32)).eval (view s') = a + 4#32 := by
+      have hview : view s' = { view s with mem := m' } := rfl
+      simp [hview, eval_mem_update, VExp.eval, BinOp.eval, a]
+    simp only [storeMany, MOp.run_cons, hstore, seqR, ih, haddr,
+      List.length_cons, writeWords, storeRegs, List.cons_append, List.nil_append]
     have hreg : ∀ r, s'.reg r = s.reg r := fun r => by simp [s', State.reg]
-    have hm : storeRegs s'.mem (a + 4#32) s' rs = storeRegs m' (a + 4#32) s rs :=
-      storeRegs_congr _ _ hreg _ _ _
-    rw [hm]
-    congr 3
-    rw [show 4 * (rs.length + 1) = 4 + 4 * rs.length from by omega,
-      ← Shared.add_ofNat_add a 4 (4 * rs.length)]
+    rw [show storeRegs s'.mem (a + 4#32) s' rs = storeRegs m' (a + 4#32) s rs from
+      storeRegs_congr _ _ hreg _ _ _]
 
 def alignedWord (addr : VExp 32 Reg) : CExp 32 Reg :=
   .eq (.bin .and addr (.lit 3#32)) (.lit 0#32)
@@ -78,8 +77,7 @@ theorem alignedWord_sound (m : MState 32 Reg Aux) (addr : VExp 32 Reg) :
   exact ⟨fun h => congrArg BitVec.toNat h, fun h => BitVec.eq_of_toNat_eq h⟩
 
 def storeBlock (bad : Bool) (base : VExp 32 Reg) (rs : List Reg4) : List Op :=
-  [.guard (if bad then .not .tt else .tt), .setReg none base, .guard (alignedWord scratchAddress)] ++
-    storeMany rs
+  [.guard (if bad then .not .tt else .tt), .guard (alignedWord base)] ++ storeMany base rs
 
 private theorem storeBlock_run (s : State) (bad : Bool) (base : VExp 32 Reg)
     (rs : List Reg4) (tail : List Op) :
@@ -87,14 +85,11 @@ private theorem storeBlock_run (s : State) (bad : Bool) (base : VExp 32 Reg)
     MOp.run sem (storeBlock bad base rs ++ tail) (view s) =
       if bad ∨ ¬aligned32 a 4 then (.fault, [])
       else
-        let m := (view {s with mem := storeRegs s.mem a s rs}).setReg none
-          (a + BitVec.ofNat 32 (4 * rs.length))
+        let m := view {s with mem := storeRegs s.mem a s rs}
         seqR (.ok m, writeWords a rs.length) (MOp.run sem tail) := by
-  have hbase : scratchAddress.eval ((view s).setReg none (base.eval (view s))) = base.eval (view s) := by
-    simp [scratchAddress, VExp.eval, MState.setReg]
   cases bad <;> by_cases ha : aligned32 (base.eval (view s)) 4 <;>
     simp [storeBlock, MOp.run_cons, MOp.exec1, MOp.step, CExp.eval, seqR, alignedWord_sound,
-      MOp.run_append, hbase, ha, storeMany_run]
+      MOp.run_append, ha, storeMany_run]
 
 private def pushBase (rl : BitVec 16) : VExp 32 Reg :=
   .bin .sub (readReg Reg4.sp) (.lit (BitVec.ofNat 32 (4 * popcount16 rl)))
@@ -115,9 +110,9 @@ theorem push_run (prof : Profile) (rl : BitVec 16) (width : Nat) (s : State) :
       ((exec prof (.push rl width) s).elim .fault (fun s' => .ok (view s')), pushTrace rl s) := by
   let a := s.reg Reg4.sp - BitVec.ofNat 32 (4 * popcount16 rl)
   have hbase : (pushBase rl).eval (view s) = a := rfl
-  have hbase' (mem : Addr32 → Byte) (x : Addr32) :
-      (pushBase rl).eval ((view {s with mem := mem}).setReg none x) = a := by
-    simp [pushBase, VExp.eval, BinOp.eval, effectiveRead, a, State.reg]
+  have hbase' (mem : Addr32 → Byte) :
+      (pushBase rl).eval (view {s with mem := mem}) = a :=
+    (eval_mem_update (pushBase rl) (view s) mem).trans hbase
   rw [push, withIT_linear_run]
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true
   · simp [exec, Instr.feature, Profile.allowsFeature, Instr.isBranch, itIllegal, spWriteGuard,
@@ -129,7 +124,7 @@ theorem push_run (prof : Profile) (rl : BitVec 16) (width : Nat) (s : State) :
     rintro ⟨hn, hc⟩
     have h := hs hn
     simp [hc] at h
-  simp [view, MState.setReg, a] at hbase'
+  simp [view, a] at hbase'
   rw [List.append_assoc, storeBlock_run]
   simp only [hbase]
   by_cases hi : rl.getLsbD 13 = true <;>
@@ -176,10 +171,9 @@ theorem stm_run (prof : Profile) (rn : Reg4) (rl : BitVec 16) (wb : Bool)
     (width : Nat) (s : State) :
     MOp.run sem (stm rn rl wb width) (view s) =
       ((exec prof (.stm rn rl wb width) s).elim .fault (fun s' => .ok (view s')), stmTrace rn rl s) := by
-  have hbase (mem : Addr32 → Byte) (x : Addr32) :
-      (readReg rn).eval ((view {s with mem := mem}).setReg none x) = s.reg rn := by
-    rw [effectiveRead]
-    rfl
+  have hbase (mem : Addr32 → Byte) :
+      (readReg rn).eval (view {s with mem := mem}) = s.reg rn :=
+    (eval_mem_update (readReg rn) (view s) mem).trans (evalReadReg s rn)
   rw [stm, withIT_linear_run]
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true
   · simp [exec, Instr.feature, Profile.allowsFeature, Instr.isBranch, itIllegal, spWriteGuard,
@@ -191,7 +185,7 @@ theorem stm_run (prof : Profile) (rn : Reg4) (rl : BitVec 16) (wb : Bool)
     rintro ⟨hn, hc⟩
     have h := hs hn
     simp [hc] at h
-  simp [view, MState.setReg] at hbase
+  simp [view] at hbase
   rw [List.append_assoc, storeBlock_run]
   simp only [evalReadReg]
   by_cases hn : rn = Reg4.pc <;>
