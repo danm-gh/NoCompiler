@@ -68,7 +68,7 @@ def noIndirect (f : Fn) (c : Code) : Bool :=
   (List.range f.size).all fun k => match c.instr (f.pcOf k) with
     | some (.jalr rd rs off) => rd == 0 && rs == 1 && off == 0 &&
         (match f.tyAt k with
-          | some S => !f.tailRegOk S 1 0
+          | some S => !f.tailRegOk k S 1 0
           | none => false)
     | _ => true
 
@@ -255,7 +255,7 @@ theorem Fn.ret_of_inv (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, 
     rd = 0 ∧ rs = 1 ∧ off = 0 ∧ s.reg 1 = s0.reg 1 := by
   have hn := List.all_eq_true.1 hni k (List.mem_range.2 hk)
   rw [hpc] at hi
-  have hn' : rd = 0 ∧ rs = 1 ∧ off = 0 ∧ f.tailRegOk S 1 0 = false := by
+  have hn' : rd = 0 ∧ rs = 1 ∧ off = 0 ∧ f.tailRegOk k S 1 0 = false := by
     simp only [hi, hS, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hn
     exact ⟨hn.1.1.1, hn.1.1.2, hn.1.2, hn.2⟩
   obtain ⟨rfl, rfl, rfl, htl⟩ := hn'
@@ -264,7 +264,8 @@ theorem Fn.ret_of_inv (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, 
   rw [hi] at hci; cases hci
   have h01 : ((0 : Reg) == 1) = false := by decide
   simp only [Fn.instrAt, h01, Bool.false_eq_true, if_false, beq_self_eq_true, Bool.true_and, htl,
-    Bool.or_false] at hk1
+    Bool.or_false, Bool.and_eq_true] at hk1
+  have hk1 := hk1.1
   unfold Fn.ret at hk1
   obtain ⟨hkept, -⟩ := f.retOk_sound (Fα := a.2) hst hI hk1 hι0r hι0p rfl hUF
   exact ⟨rfl, rfl, rfl, hkept 1 (by simp [keptRegs])⟩
@@ -308,8 +309,8 @@ theorem Fn.obsAt_of_inv (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size
     obtain ⟨S', i, hS', hci, hk1⟩ := Fn.instr_spec hS (hinstr k hk)
     rw [hS] at hS'; cases hS'
     rw [hpc] at hi; rw [hi] at hci; cases hci
-    simp only [Fn.instrAt, beq_self_eq_true, if_true] at hk1
-    obtain ⟨g, hgm, a', hpre, hsp⟩ := Fn.callOk_pre hst hI hk1
+    simp only [Fn.instrAt, beq_self_eq_true, if_true, Bool.and_eq_true] at hk1
+    obtain ⟨g, hgm, a', hpre, hsp⟩ := Fn.callOk_pre hst hI hk1.1
     have hal' := hal _ hgm
     have hx' : NoCompiler.exec (.jal 1 off) s =
         some ((s.setReg 1 (s.pc + 4)).setPc (f.pcOf k + off.signExtend 64)) := by

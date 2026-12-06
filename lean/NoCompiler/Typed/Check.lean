@@ -1,4 +1,5 @@
 import NoCompiler.Typed.Ecall
+import NoCompiler.Typed.Link
 import NoCompiler.Typed.CtlFlow
 
 /-
@@ -583,14 +584,38 @@ def regCallBases (f : Fn) (off : BitVec 12) : List Word :=
 def regCallCases (e : IExpr) (xs : List Word) : Constr :=
   xs.foldr (fun base rest => .or (Constr.eqMod e (.lit base.toNat)) rest) (.le (.lit 1) (.lit 0))
 
-/-- Check the constant fast path or a finite set of possible register calls. -/
-def callRegOk (k : Nat) (S : STy) (rs : Reg) (off : BitVec 12) : Bool :=
+/-- The words a register jump `(rs + off) & ~1` may go to, with `rs` a known constant. -/
+def constTgt (S : STy) (rs : Reg) (off : BitVec 12) : Option Link.Tgt :=
+  match S.reg rs with
+  | some e => if e.terms.isEmpty then some (.words [regCallTarget (BitVec.ofInt 64 e.const) off]) else none
+  | none => none
+
+/-- The words a register call may go to: a known constant, or the callees (`callAt`) the
+    register is proved to be one of. -/
+def regTgt (k : Nat) (S : STy) (rs : Reg) (off : BitVec 12) : Option Link.Tgt :=
   match S.reg rs with
   | some e =>
-    if e.terms.isEmpty then f.callAt k S (regCallTarget (BitVec.ofInt 64 e.const) off)
-    else S.ent (regCallCases e ((f.regCallBases off).filter fun base =>
-      f.callAt k S (regCallTarget base off)))
-  | none => false
+    if e.terms.isEmpty then some (.words [regCallTarget (BitVec.ofInt 64 e.const) off])
+    else
+      let bs := (f.regCallBases off).filter fun base => f.callAt k S (regCallTarget base off)
+      if S.ent (regCallCases e bs) then some (.words (bs.map (regCallTarget · off))) else none
+  | none => none
+
+/-- Every word a jump may go to passes `ok`. -/
+def jumpsAll (ok : Word → Bool) : Option Link.Tgt → Bool
+  | some (.words ws) => ws.all ok
+  | _ => false
+
+/-- `jal ra, off` through the lowering: it links `ra` and jumps to `pc + off`. -/
+def callFlow (k : Nat) (off : BitVec 21) : Bool :=
+  Link.flow Link.noTgt (.jal 1 off) (f.pcOf k) fun q =>
+    q.linked && q.jump == some (.words [f.pcOf k + off.signExtend 64])
+
+/-- `jalr ra, off(rs)` through the lowering: every target the register may give is a callee
+    the call rule accepts (`callAt`). -/
+def callRegOk (k : Nat) (S : STy) (rs : Reg) (off : BitVec 12) : Bool :=
+  Link.flow (f.regTgt k S) (.jalr 1 rs off) (f.pcOf k) fun q =>
+    q.linked && jumpsAll (f.callAt k S) q.jump
 
 /-- A tail call of the callee at `t` (`tail`, 健全性の証明 末尾呼出し): the call's check, at
     depth 0 with `ra` still the entry's, and the type after the callee returns passes this
@@ -619,11 +644,15 @@ def tailAt (S : STy) (t : Word) : Bool :=
         decide ((S'.caps.map (·.id)).Nodup) &&
         f.retOkOn preservedRegs S' (f.retWitness S')
 
-/-- `jalr zero, off(rs)` with `rs` a known constant: clang's `tail f`. -/
-def tailRegOk (S : STy) (rs : Reg) (off : BitVec 12) : Bool :=
-  match S.reg rs with
-  | some e => e.terms.isEmpty && f.tailAt S ((BitVec.ofInt 64 e.const + off.signExtend 64) &&& ~~~1)
-  | none => false
+/-- `jalr zero, off(rs)` with `rs` a known constant (clang's `tail f`), through the lowering:
+    a jump to a callee the tail call rule accepts (`tailAt`). -/
+def tailRegOk (k : Nat) (S : STy) (rs : Reg) (off : BitVec 12) : Bool :=
+  Link.flow (constTgt S) (.jalr 0 rs off) (f.pcOf k) fun q =>
+    !q.linked && jumpsAll (f.tailAt S) q.jump
+
+/-- `ret` (`jalr zero, 0(ra)`) through the lowering: a jump to the entry's return address. -/
+def retFlow (k : Nat) : Bool :=
+  Link.flow Link.retTgt (.jalr 0 1 0) (f.pcOf k) fun q => !q.linked && q.jump == some .entryRa
 
 /-- A register write: through the lowering (CtlFlow.lean); `sp` only by the frame rules. -/
 def aluOk (k : Nat) (S : STy) (i : Instr) : Bool := CtlFlow.Fn.flowOk f (f.rules k) k S i
@@ -633,10 +662,11 @@ def instrAt (k : Nat) (S : STy) : Instr → Bool
   -- control transfers: interpreted through the shared lowering (CtlFlow.lean)
   | .branch op rs1 rs2 off => CtlFlow.Fn.flowOk f (f.rules k) k S (.branch op rs1 rs2 off)
   | .jal rd off =>
-    if rd == 1 then f.callOk k S off else rd == 0 && CtlFlow.Fn.flowOk f (f.rules k) k S (.jal rd off)
+    if rd == 1 then f.callOk k S off && f.callFlow k off
+    else rd == 0 && CtlFlow.Fn.flowOk f (f.rules k) k S (.jal rd off)
   | .jalr rd rs1 off =>
     if rd == 1 then f.callRegOk k S rs1 off
-    else rd == 0 && ((rs1 == 1 && off == 0 && f.ret S) || f.tailRegOk S rs1 off)
+    else rd == 0 && ((rs1 == 1 && off == 0 && f.ret S && f.retFlow k) || f.tailRegOk k S rs1 off)
   | .load op rd rs off => f.loadOk k S op rd rs off
   | .store op rs1 rs2 off => CtlFlow.Fn.flowOk f (f.rules k) k S (.store op rs1 rs2 off)
   | .ecall => f.ecallOk k S

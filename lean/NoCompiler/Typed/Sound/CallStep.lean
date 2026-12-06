@@ -1,9 +1,12 @@
 import NoCompiler.Typed.Sound.Runner
 import NoCompiler.Typed.Sound.CallPre
 import NoCompiler.Typed.Sound.CallPost
+import NoCompiler.Typed.Sound.Link
 
 /-
-Lemma 8: a call as one step (`VerifiedImg.call`), by `jal ra` and by `jalr ra` through a known constant.
+Lemma 8: a call as one step (`VerifiedImg.call`, through `Spec.callContract` and `Core.CallTarget.enterContract`), by `jal ra` and
+by `jalr ra`. The call
+instruction's execution and permission come from the shared lowering (`Typed/Sound/Link.lean`).
 -/
 namespace NoCompiler.Typed
 
@@ -44,7 +47,7 @@ theorem Fn.edge_lt {k : Option Nat} {S : STy} {k' : Nat} (h : f.edge k S k' = tr
     exact h.1.1.1
 
 /-- Lemma 8: a call of the callee at `t` (by `jal ra` or `jalr ra`), its whole run as one
-    step (`VerifiedImg.call`), and the continuation after it returns. -/
+    step (`Runner.call`), and the continuation after it returns. -/
 theorem Fn.callAt_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → Prop} (rn : Runner c P D Q)
     {S : STy} {s : State} {ι : Val} {Ft : TokFp} {k : Nat} {i : Instr} {t : Word}
     (hI : Inv f T P s0 ι0 S s ι Ft) (hd : D.mem s.pc) (hpc : s.pc = f.pcOf k) (hks : k < f.size)
@@ -130,6 +133,7 @@ theorem Fn.call_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → Pr
     {S : STy} {s : State} {ι : Val} {Ft : TokFp} {k : Nat} {off : BitVec 21}
     (hI : Inv f T P s0 ι0 S s ι Ft) (hd : D.mem s.pc) (hpc : s.pc = f.pcOf k)
     (hks : k < f.size) (hi : c.instr s.pc = some (.jal 1 off)) (hk : f.callOk k S off = true)
+    (hf : f.callFlow k off = true)
     (hcall : ∀ p ∈ f.callees, aligned p.1 4 ∧ ∃ Dg, rn.callee Dg p.1 (p.2.spec T) ∧ Dg.sub D ∧
       ∀ j < f.callSpan p.2, ¬ Dg.mem (f.pcOf j))
     {a : Val × TokFp} (hP : P = (f.sig.spec T).perm a s0) (hι0p : ∀ x ∈ f.sig.params, ι0 x = a.1 x)
@@ -138,9 +142,16 @@ theorem Fn.call_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → Pr
     (cont : ∀ (F1 : TokFp) S1 s' ι1, s'.pc = f.pcOf (k + 1) → Inv f T P s0 ι0 S1 s' ι1 F1 →
       f.UnitFrame T a s0 F1 → (∀ y : Nat, y < f.fresh → ι1 y = ι y) → f.edge (some k) S1 (k + 1) = true →
       rn.later s') :
-    rn.R s :=
-  f.callAt_step hst rn hI hd hpc hks hi rfl trivial
-    (fun hal => by simp only [exec, jumpTo, hpc, hal, if_true]) hk hcall hP hι0p hUF hexit cont
+    rn.R s := by
+  obtain ⟨q, t, hq, ht, hok, hx⟩ := Link.flow_sound (s0 := s0) (s := s) (P := P) (tgt := Link.noTgt)
+    (fun _ _ _ h => by cases h) (by rw [hpc]; exact hf)
+  simp only [Bool.and_eq_true, beq_iff_eq] at hq
+  obtain ⟨hl, hj⟩ := hq
+  rw [hj] at ht
+  have ht' : t = f.pcOf k + off.signExtend 64 := by simpa [Link.OptHas, Link.TgtHas] using ht
+  subst ht'
+  exact f.callAt_step hst rn hI hd hpc hks hi rfl hok (fun _ => by rw [hx, hl]; rfl) hk hcall hP hι0p
+    hUF hexit cont
 
 theorem IExpr.eval_of_terms_nil {e : IExpr} (h : e.terms.isEmpty = true) (ι : Val) :
     e.eval ι = e.const := by
@@ -184,6 +195,33 @@ theorem regCallCases_mem {ι : Val} {w : Word} {e : IExpr} {xs : List Word}
       exact heq.symm ▸ List.Mem.head _
     · exact .tail _ (ih he)
 
+/-- The register call targets `regTgt` gives are the values of `(rs + off) & ~1`. -/
+theorem Fn.regTgt_sound {S : STy} {s : State} {ι : Val} {Ft : TokFp} {k : Nat}
+    (hI : Inv f T P s0 ι0 S s ι Ft) {rs : Reg} {off : BitVec 12} {t : Link.Tgt}
+    (h : f.regTgt k S rs off = some t) :
+    Link.TgtHas s0 t ((s.reg rs + off.signExtend 64) &&& ~~~1) ∧
+      ∀ w, Link.TgtHas s0 t w → ∃ ws, t = .words ws ∧ w ∈ ws := by
+  unfold Fn.regTgt at h
+  cases hr : S.reg rs with
+  | none => rw [hr] at h; cases h
+  | some e =>
+  rw [hr] at h
+  simp only at h
+  have hte := STy.reg_hasInt hI.regs hr
+  by_cases hn : e.terms.isEmpty = true
+  · rw [if_pos hn] at h
+    cases h
+    refine ⟨?_, fun w hw => ⟨_, rfl, hw⟩⟩
+    simp [Link.TgtHas, Fn.regCallTarget, ofInt_const_eq hte hn]
+  · rw [if_neg hn] at h
+    split at h
+    · rename_i hent
+      cases h
+      refine ⟨?_, fun w hw => ⟨_, rfl, hw⟩⟩
+      have hw := regCallCases_mem hte (STy.ent_sound hent hI.hyps)
+      exact List.mem_map.2 ⟨_, hw, rfl⟩
+    · cases h
+
 /-- `jalr ra, off(rs)` with a proved set of possible targets. -/
 theorem Fn.callReg_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State → Prop} (rn : Runner c P D Q)
     {S : STy} {s : State} {ι : Val} {Ft : TokFp} {k : Nat} {rs : Reg} {off : BitVec 12}
@@ -198,23 +236,21 @@ theorem Fn.callReg_step (hst : f.StructSpec) {c : Code} {D : Dom} {Q : State →
       f.UnitFrame T a s0 F1 → (∀ y : Nat, y < f.fresh → ι1 y = ι y) → f.edge (some k) S1 (k + 1) = true →
       rn.later s') :
     rn.R s := by
-  unfold Fn.callRegOk at hk
-  cases hr : S.reg rs with
-  | none => rw [hr] at hk; cases hk
-  | some e =>
-  simp only [hr] at hk
-  have ht := STy.reg_hasInt hI.regs hr
-  have htarget : f.callAt k S (Fn.regCallTarget (s.reg rs) off) = true := by
-    by_cases hn : e.terms.isEmpty = true
-    · simp only [hn, if_true] at hk
-      rwa [ofInt_const_eq ht hn] at hk
-    · simp only [hn] at hk
-      have hcases := STy.ent_sound hk hI.hyps
-      have hw := regCallCases_mem ht hcases
-      exact (List.mem_filter.1 hw).2
-  exact f.callAt_step hst rn hI hd hpc hks hi trivial trivial
-    (fun hal => by
-      unfold Fn.regCallTarget at hal
-      simp only [Fn.regCallTarget, exec, jumpTo, hal, if_true]) htarget hcall hP hι0p hUF hexit cont
+  obtain ⟨q, t, hq, ht, hok, hx⟩ := Link.flow_sound (s0 := s0) (s := s) (P := P) (tgt := f.regTgt k S)
+    (fun _ _ _ h => (f.regTgt_sound hI h).1) (by rw [hpc]; exact hk)
+  simp only [Bool.and_eq_true] at hq
+  obtain ⟨hl, hq⟩ := hq
+  have htarget : f.callAt k S t = true := by
+    cases hj : q.jump with
+    | none => rw [hj] at hq; simp [Fn.jumpsAll] at hq
+    | some tg =>
+      rw [hj] at hq ht
+      cases tg with
+      | entryRa => simp [Fn.jumpsAll] at hq
+      | words ws =>
+        simp only [Fn.jumpsAll, List.all_eq_true] at hq
+        exact hq t ht
+  exact f.callAt_step hst rn hI hd hpc hks hi trivial hok (fun _ => by rw [hx, hl]; rfl) htarget hcall
+    hP hι0p hUF hexit cont
 
 end NoCompiler.Typed
