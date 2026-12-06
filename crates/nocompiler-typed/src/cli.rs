@@ -43,7 +43,7 @@ enum LoopMode {
 
 #[derive(Args)]
 pub struct CheckArgs {
-    file: String,
+    pub(crate) file: String,
     #[arg(long, value_parser = parse_target)]
     target: Option<crate::target::Target>,
     #[arg(long)]
@@ -80,6 +80,8 @@ fn parse_target(value: &str) -> Result<crate::target::Target, &'static str> {
 
 #[derive(Args)]
 pub struct LinkArgs {
+    #[arg(long, value_parser = parse_target)]
+    target: Option<Target>,
     #[arg(required = true)]
     files: Vec<String>,
     #[arg(long, default_value = "natural")]
@@ -141,6 +143,37 @@ pub fn link(args: LinkArgs) -> ExitCode {
                 return ExitCode::from(3);
             }
         }
+    }
+    let target = args
+        .target
+        .or_else(|| {
+            let bytes = std::fs::read(args.image.as_ref()?).ok()?;
+            Target::of_elf(&bytes)
+        })
+        .or_else(|| files.iter().find_map(|(_, src)| Target::detect(src)))
+        .unwrap_or(Target::Riscv64);
+    if target == Target::Aarch64 {
+        if args.prove && args.export_lean.is_none() {
+            return input_error("AArch64 safe link --prove requires --export-lean");
+        }
+        let check = CheckArgs {
+            file: files[0].0.clone(),
+            target: Some(target),
+            ledger: None,
+            states: false,
+            object: None,
+            image: args.image,
+            export_lean: args.export_lean,
+            export_json: None,
+            prove: args.prove,
+            certs: false,
+            lean_dir: args.lean_dir,
+            loops: args.loops,
+        };
+        return crate::a64::cli::link_files(&files, &check);
+    }
+    if target == Target::Thumb {
+        return input_error("safe link supports RV64 and AArch64");
     }
     let r = crate::link::link(
         &files,
