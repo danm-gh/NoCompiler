@@ -321,10 +321,10 @@ timeout = 300
 
 [[case]]
 id = "walk-read-in-zone"
-label = "pending"
+label = "semantic-negative"
 plan = "§4 composition: a later read of a stack-zone value"
-what = "the caller reads the stack zone the candidate changed (walk-neg-zread-*.elf)"
-blocked_on = "P1-A: stack zones in the RV64 context certificate (Rel/ReplaceCtxRV64; A); archive walk-neg.sh"
+what = "the caller reads the stack zone the candidate changed: with a dead zone (Rel/ReplaceCtxTypedRV64 mainOk A N, N > 0) every load of main must be from sp upward at depth ≤ A (loadsB); ld s1, -8(sp) fails, as do a region certificate without the zone and an undeclared zone (RelTests/ReplaceZoneCtx; the ELF walk-neg-zread-*.elf pairs need the ELF binding, B)"
+lean = "RelTests.ReplaceZoneCtx"
 
 [[case]]
 id = "elf-changed-rodata"

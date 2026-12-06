@@ -228,6 +228,16 @@ Interim RV64 form (until RV64 has an `IsaLowering`; §11):
   - `wholeRefine`: `TotalRefine` from these Bools, the original's totality from `Fn.check_sound`.
   - Test: `RelTests/ReplaceMainCtx` (`examples/rel/replace_main_{l,r}.s`). Negatives:
     `RelTests/ReplaceMainCtxNegative`.
+  - Unchanged callees (`sameFits`): typed, no calls, the same code on both sides; one run gives
+    the other (`sameRun`). Test: `RelTests/ReplaceCalleeCtx`.
+  - Stack zones (`Rel/ReplaceZoneRV64`: `AgreeZ`, agreement outside a zone `W`; `step_agreeZ` for
+    loads missing `W`). `mainOk A N`: every call of `main` at typed depth `A`; with `N > 0`,
+    every load of `main` from `sp` with a nonnegative offset at depth ≤ `A` (`loadsB`), no
+    unchanged callee, region certificates with entry and result zone `N` (`regionFitsZ`), the
+    regions' stacks inside `main`'s. The dead zone is `deadZ A N s0`, the `N` bytes below
+    `main`'s frame; the final states agree outside it. Test: `RelTests/ReplaceZoneCtx` (a
+    candidate spilling below the caller's `sp`). Negatives: a load of `main` into the zone,
+    a region certificate without the zone, an undeclared zone.
 
 Caller-saved registers:
 - They need not be ABI-preserved. The context checker proves the caller does not read them
