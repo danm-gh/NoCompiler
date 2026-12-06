@@ -32,7 +32,7 @@ example (prof : Profile) (σ : NoCompiler.Rel.Side) (pc : Word) (width : Nat)
   cases prof <;>
     simp only [nopViaLowering, Generic.Rel.sym, Lower.isa, Lower.lowerFor, Instr.feature,
       Profile.allowsFeature, ↓reduceIte, Lower.lower, Lower.fallthrough,
-      Generic.Rel.Symbolic.run, symbolicFlow, flowStep, hword, hlow, itOf,
+      Generic.Rel.Symbolic.run, symbolicFlow, flowStep, flowWord, hword, hlow, itOf,
       Generic.Rel.Result.finish] <;> rfl
 
 
@@ -40,19 +40,30 @@ private def resultPc : NoCompiler.Rel.Res → Option Word
   | .next σ => σ.pc
   | _ => none
 
-example : resultPc (branchViaLowering 2 2 (symbolic 0xfffffffc)) = some 2 :=
+example : resultPc (takenViaLowering .base (.b 2 2) true 3 (symbolic 0xfffffffc)) = some 2 :=
   by decide +kernel
 
-example : resultPc (branchViaLowering (-4) 4 (symbolic 0x1000)) = some 0x1000 :=
+example : resultPc (takenViaLowering .base (.b (-4) 4) true 3 (symbolic 0x1000)) = some 0x1000 :=
   by decide +kernel
 
-example : (match branchViaLowering 1 2 (symbolic 0x1000) with
+example : (match takenViaLowering .base (.b 1 2) true 3 (symbolic 0x1000) with
     | .stuck => true | _ => false) = true :=
   by decide +kernel
 
 -- The dispatcher preserves the legacy dead outcome for an odd branch target.
 example : outsideSym .base (fun op m a => .ld op m a) 0x1000 0x1002 0
     (.b 1 2) (symbolic 0x1000) = .dead := rfl
+
+
+private def resultReg (r : Reg4) : NoCompiler.Rel.Res → Option Word
+  | .next σ => some ((σ.regs r.val).W NoCompiler.Rel.Env.zero)
+  | _ => none
+
+example : resultReg Reg4.r1 (takenViaLowering .base (.adr Reg4.r1 (-4) 4) false 4
+    (symbolic 0xfffffffc)) = some 0xfffffffc := by decide +kernel
+
+example : resultPc (takenViaLowering .base (.adr Reg4.r1 1 2) false 4
+    (symbolic 0x1002)) = some 0x1004 := by decide +kernel
 
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound

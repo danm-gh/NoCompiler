@@ -964,6 +964,20 @@ theorem stepExec_sound {prof : Profile} {ld : LdOp → Tm → Tm → Tm} {ρ : E
   | sysUnsupported _ _ => simp at hex
   | _ => exact trivial
 
+private theorem flowWord_sound {prof : Profile} {ρ : Env} {σ : Side} {s : Shared.MState 32 Lower.Reg Lower.Aux}
+    {e : Shared.VExp 32 Lower.Reg} {t : Tm} (hrep : Rep prof ρ σ (Lower.unview s))
+    (hword : flowWord σ e = some t) : (t.W ρ).truncate 32 = e.eval s := by
+  have hpc : ∀ {u}, σ.pc.map Tm.lit = some u → (u.W ρ).setWidth 32 = s.pc := by
+    intro u hu
+    cases hp : σ.pc with
+    | none => simp [hp] at hu
+    | some p =>
+      simp only [hp, Option.map_some, Option.some.injEq] at hu
+      subst u
+      exact (Rep.pc32 hrep hp).symm
+  exact Generic.Rel.word_sound (by decide : 32 ≤ 64)
+    (reg := fun _ => none) (fun h => by cases h) hpc hword
+
 private theorem symbolicFlow_sound (prof : Profile) (ρ : Env) :
     Generic.Rel.Symbolic.Sound symbolicFlow Lower.sem (fun t => t.B ρ)
       (fun σ s => Rep prof ρ σ (Lower.unview s)) where
@@ -978,22 +992,27 @@ private theorem symbolicFlow_sound (prof : Profile) (ρ : Env) :
       · rename_i target hword
         simp only [Option.some.injEq] at habs
         subst q'
-        have hpc : ∀ {u}, q.pc.map Tm.lit = some u → (u.W ρ).setWidth 32 = s.pc := by
-          intro u hu
-          cases hp : q.pc with
-          | none => simp [hp] at hu
-          | some p =>
-            simp only [hp, Option.map_some, Option.some.injEq] at hu
-            subst u
-            exact (Rep.pc32 hq hp).symm
-        have htarget := Generic.Rel.word_sound (by decide : 32 ≤ 64)
-          (reg := fun _ => none) (fun h => by cases h) hpc hword
+        have htarget := flowWord_sound hq hword
         simp only [Shared.MOp.step, Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
         obtain ⟨rfl, _⟩ := hrun
         refine ⟨?_, hq.2⟩
         change (e.eval s).zeroExtend 64 = (target.truncate 32).zeroExtend 64
         exact congrArg (BitVec.zeroExtend 64) htarget.symm
       · cases habs
+    · rename_i r e
+      split at habs
+      · cases habs
+      · rename_i hpc
+        obtain ⟨word, hw, heq⟩ := Option.map_eq_some_iff.mp habs
+        subst q'
+        have hv := flowWord_sound hq hw
+        have hw' : (Generic.Rel.low 32 word).W ρ = (e.eval s).zeroExtend 64 := by
+          change (word.W ρ).setWidth 32 = e.eval s at hv
+          rw [Generic.Rel.low_sound, hv]
+        simp only [Shared.MOp.step, Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
+        obtain ⟨rfl, _⟩ := hrun
+        have hout := rep_wr32Raw hq r hw'
+        simpa [Lower.unview, Shared.MState.setReg, State.setReg, hpc] using hout
     · rename_i c
       split at habs
       · cases habs
@@ -1047,40 +1066,39 @@ private theorem nopViaLowering_sound {prof : Profile} {ρ : Env} {σ : Side} {s 
   change Rep prof ρ q (Lower.unview (Lower.view t)) at hq
   simpa only [Lower.unview_view] using hq
 
-private theorem branchViaLowering_sound {prof : Profile} {ρ : Env} {σ : Side} {s t : State}
-    {imm : Int} {width : Nat} (hrep : Rep prof ρ σ s) (hout : s.inITBlock = false)
-    (hfeat : prof.allowsFeature (.b imm width : Instr).feature = true)
-    (hex : exec prof (.b imm width) s = some t) :
-    Cov prof ρ t (branchViaLowering imm width σ) := by
-  unfold branchViaLowering
+private theorem takenViaLowering_sound {prof : Profile} {ρ : Env} {σ : Side} {s t : State}
+    {i : Instr} (hrep : Rep prof ρ σ s) (hout : s.inITBlock = false)
+    (hex : exec prof i s = some t) (allowBranch : Bool) (fuel : Nat) :
+    Cov prof ρ t (takenViaLowering prof i allowBranch fuel σ) := by
+  unfold takenViaLowering
   split
-  · rename_i body hbody
-    have hl : (Lower.isa prof).lower (.b imm width) = some (Lower.branch imm width) := by
-      change Lower.lowerFor prof (.b imm width) = _
-      simp [Lower.lowerFor, Lower.lower, hfeat]
-    have hr := (Lower.isa prof).exec_view (s := s) (s' := t) hl hex
-    change (Shared.MOp.run Lower.sem (Lower.branch imm width) (Lower.view s)).1.toOption =
-      some (Lower.view t) at hr
-    rw [Lower.takenBody_run hbody (by simp [hout]) (by simp [hout])] at hr
-    cases hrun : Shared.MOp.run Lower.sem body (Lower.view s) with
-    | mk out events =>
-      cases out with
-      | fault => simp [hrun, Shared.seqR, Shared.Out.toOption] at hr
-      | trap => simp [hrun, Shared.seqR, Shared.Out.toOption] at hr
-      | ok m =>
-        have hView : m.setReg none 0 = Lower.view t := by
-          simpa only [hrun, Shared.seqR, Shared.Out.toOption, Option.some.injEq] using hr
-        have hunview : Lower.unview m = t := by
-          rw [← Lower.unview_view t, ← hView]
-          rfl
-        have hrep' : Rep prof ρ σ (Lower.unview (Lower.view s)) := by
-          simpa only [Lower.unview_view] using hrep
-        have h := Generic.Rel.Symbolic.run_sound (symbolicFlow_sound prof ρ) 3 true hrep' hrun
-        refine Generic.Rel.Result.covers_finish (mach prof) (finish := some) ?_ h
-        intro q side hq hf
-        cases hf
-        simpa only [hunview] using hq
   · exact True.intro
+  · rename_i lowered hl
+    split
+    · rename_i body hbody
+      have hr := (Lower.isa prof).exec_view (s := s) (s' := t) hl hex
+      change (Shared.MOp.run Lower.sem lowered (Lower.view s)).1.toOption =
+        some (Lower.view t) at hr
+      rw [Lower.takenBody_run hbody (by simp [hout]) (by simp [hout])] at hr
+      cases hrun : Shared.MOp.run Lower.sem body (Lower.view s) with
+      | mk out events =>
+        cases out with
+        | fault => simp [hrun, Shared.seqR, Shared.Out.toOption] at hr
+        | trap => simp [hrun, Shared.seqR, Shared.Out.toOption] at hr
+        | ok m =>
+          have hView : m.setReg none 0 = Lower.view t := by
+            simpa only [hrun, Shared.seqR, Shared.Out.toOption, Option.some.injEq] using hr
+          have hunview : Lower.unview m = t := by
+            rw [← Lower.unview_view t, ← hView]
+            rfl
+          have hrep' : Rep prof ρ σ (Lower.unview (Lower.view s)) := by
+            simpa only [Lower.unview_view] using hrep
+          have h := Generic.Rel.Symbolic.run_sound (symbolicFlow_sound prof ρ) fuel true hrep' hrun
+          refine Generic.Rel.Result.covers_finish (mach prof) (finish := some) ?_ h
+          intro q side hq hf
+          cases hf
+          simpa only [hunview] using hq
+    · exact True.intro
 
 /-! ## `Rel.Gen.Sym` instance -/
 
@@ -1153,7 +1171,11 @@ theorem sym_sound (prof : Profile) : Rel.Gen.Sym (mach prof) (isa prof) where
           · split
             · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
               simpa [hinF, Cov] using hcov
-            · exact branchViaLowering_sound hrep hinF hfeat hex
+            · exact takenViaLowering_sound hrep hinF hex true 3
+          · split
+            · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
+              simpa [hinF, Cov] using hcov
+            · exact takenViaLowering_sound hrep hinF hex false 4
           · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
             simpa [hinF, Cov] using hcov
     · unfold exec at hex
