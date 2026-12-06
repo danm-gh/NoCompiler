@@ -45,6 +45,14 @@ example : lastStore.M env32 0xffffffff = 0x61 := by decide +kernel
 example : lastStore.M env32 0 = 0 := by decide +kernel
 example : lastStore.M env32 0x100000000 = 0 := by decide +kernel
 
+
+example : alignedOffset 4 (.var 3) (.rop .add (.var 3) (.lit 0xfffffffffffffffc)) = true :=
+  by decide +kernel
+example : alignedOffset 4 (.var 3) (.rop .add (.var 3) (.lit 2)) = false :=
+  by decide +kernel
+example : alignedOffset 4 (.var 3) (.rop .add (.var 2) (.lit 4)) = false :=
+  by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.loadTerm_sound
 #print axioms NoCompiler.Generic.Rel.storeTerm_sound
 #print axioms NoCompiler.Generic.Rel.readLE_lowWidth
@@ -52,3 +60,4 @@ example : lastStore.M env32 0x100000000 = 0 := by decide +kernel
 #print axioms NoCompiler.Generic.Rel.writeLE_lowWidth
 #print axioms NoCompiler.Generic.Rel.storeTerm_lowWidth
 #print axioms NoCompiler.Generic.Rel.storeTerm_outsideWidth
+#print axioms NoCompiler.Generic.Rel.alignedOffset_mod
