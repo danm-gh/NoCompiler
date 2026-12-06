@@ -284,6 +284,12 @@ theorem svc_sound {f : Fn} {c : Code} {E : Env} {P : Perm} {S : Ty} {s : Arm64.S
   rw [hfc] at hok
   simp only at hok
   obtain ⟨hcm, hn8⟩ := svc_call h he8 ht hfc
+  obtain ⟨hhandoff, hauthorize⟩ :=
+    Lower.checkHandoff_sound h.run P (Lower.checkHandoff_svc s.pc)
+  have hrunning : s.status = .Running := by
+    by_cases hr : s.status = .Running
+    · exact hr
+    · simp [Lower.handoff, Lower.isSvc, Lower.svc, hr] at hhandoff
   -- every step is the call's
   have hsteps : ∀ s', Step c P s s' → sysEnv.step s s' := by
     intro s' hs'
@@ -296,8 +302,11 @@ theorem svc_sound {f : Fn} {c : Code} {E : Env} {P : Perm} {S : Ty} {s : Arm64.S
   have hal : ∀ s', Step c P s s' → sc.Allowed s s' := fun s' hs' =>
     svc_allowed hcm hn8 (hsteps s' hs')
   have hex : ∀ (hOk : sysEnv.Ok P s), ∃ s', Step c P s s' := fun hOk => by
-    obtain ⟨s', hst⟩ := sysEnv.total s h.run ⟨sc, hcm, hn8⟩
-    exact ⟨s', .svc h.run hi hOk hst⟩
+    have hSys : sysEnv.Ok P s := by
+      have ho := hauthorize hOk
+      simpa [Lower.instrOkWithSvc, Lower.isSvc, Lower.svc] using ho
+    obtain ⟨s', hst⟩ := sysEnv.total s hrunning ⟨sc, hcm, hn8⟩
+    exact ⟨s', .svc hrunning hi hSys hst⟩
   have hnob : sc.buf = none → sc.Ok P s := fun hb x hx => by
     unfold SysCall.inBuf at hx; rw [hb] at hx; exact hx.elim
   have hexit : ∀ s', sc.Allowed s s' → sc.exits = true → Exited s' ∧ MemOk f E s'.mem := by

@@ -1,4 +1,14 @@
+import NoCompiler.A64.Lower.MixedFlow
+import NoCompiler.A64.Lower.VectorAccessFlow
+import NoCompiler.A64.Lower.ScalarFlow
 import NoCompiler.A64.Sem
+import NoCompiler.A64.Lower.VectorFlow
+import NoCompiler.A64.Lower.BranchFlow
+import NoCompiler.A64.Lower.IndirectFlow
+import NoCompiler.A64.Lower.AccessFlow
+import NoCompiler.A64.Lower.PairFlow
+import NoCompiler.A64.Lower.HandoffFlow
+import NoCompiler.A64.Lower.Extension
 import NoCompiler.Typed.Check
 
 /-
@@ -122,6 +132,8 @@ def write (S : Ty) (rd : Arm64.Reg) (e : IExpr) : Option Ty :=
   | .xzr => some S
   | .sp => some (S.setReg Reg.sp e)
   | r => (gpr? r).map fun q => S.setReg q e
+
+def valueDomain : Lower.ValueDomain Ty := ⟨readTy, write⟩
 
 /-- The type after writing a value below `b` to `rd`: a fresh `x`, `0 ≤ x < b`. -/
 def writeBelow (S : Ty) (rd : Arm64.Reg) (x : Var) (b : Nat) : Option Ty :=
@@ -652,7 +664,8 @@ def strSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (Option (List (Nat × T
     | some (base, e, wb, ds) =>
       let S1 := S.addFacts ds
       if (f.capForW S1 e sz.bytes || f.stackFor S1 e sz.bytes) && f.fieldless && f.spOk S1 base &&
-          (wb.isNone || rt != base) then
+          (wb.isNone || rt != base) &&
+          Lower.checkAccess (.str sz rt addr) (f.pcOf k) true (Lower.accessSize sz) addr then
         let S2 := wbTy S1 base wb
         some [(k + 1, if f.stackFor S1 e sz.bytes then
           { S2 with slots := f.slotsAfter S1 e sz.bytes (readTy S rt),
@@ -699,13 +712,23 @@ def simdKeepsFlags : Arm64.Instr → Bool
     (`Sound/Simd.lean`: a SIMD/FP step faults for every state or for none). -/
 def simdRuns (i : Arm64.Instr) : Bool := decide ((A64.exec i {}).status = .Running)
 
+/-- The scalar register file is unchanged by a vector-only value operation. -/
+def simdPureTy (S : Ty) (op : Lower.VectorOp) : Option Ty :=
+  match simdDst op.val with
+  | some (none, v) =>
+    if simdRuns op.val then
+      let S0 := v.elim S S.markV
+      some { S0 with flags := if simdKeepsFlags op.val then S0.flags else none }
+    else none
+  | _ => none
+
 /-- A SIMD/FP data-processing step (audit A-11): the general register it may write becomes an
     unknown word, the flags unknown after a compare (kept otherwise); no vector register is
     typed, and one of v8 to v15 it writes is marked (`Ty.markV`: its entry low half is gone). -/
 def simdSuccs (k : Nat) (S : Ty) (i : Arm64.Instr) : Option (List (Nat × Ty)) :=
   match simdDst i with
   | some (g, v) =>
-    if simdRuns i then
+    if simdRuns i && Lower.checkSimdShape i then
       let S0 := match v with | some j => S.markV j | none => S
       (match g with
        | some r => writeAny S0 r (f.freshAt S0)
@@ -742,7 +765,7 @@ def dStore (S : Ty) (e : IExpr) (v : Option IExpr) : Ty :=
     a held writable capability (which keeps the stack's slots) or, for d registers, the stack
     (8-byte slots: how v8 to v15 are saved). A load writes no general register but the base's
     write-back. `none`: not one. -/
-def simdMemSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
+def simdMemCoreSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
   | .ldrSimd sz vt addr =>
     (ldrAddr S (f.freshAt S) addr).bind fun (base, e, wb, ds) =>
       let S1 := S.addFacts ds
@@ -801,6 +824,9 @@ def simdMemSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
     | none => none
   | _ => none
 
+def simdMemSuccs (k : Nat) (S : Ty) (i : Arm64.Instr) : Option (List (Nat × Ty)) :=
+  if Lower.checkVectorMemory (f.pcOf k) i then f.simdMemCoreSuccs k S i else none
+
 /-- A register pair through a held capability (`stp`/`ldp` of x or w registers, not `ldpsw`):
     both words inside one capability (writable and exclusive for `stp`, which keeps the stack's
     slots: a capability is apart from the stack); `ldp` gives each register a fresh value below
@@ -811,7 +837,7 @@ def pairMemSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
     | some (base, e, wb, ds) =>
       let S1 := S.addFacts ds
       if f.capForW S1 e (2 * pairBytes w) && f.fieldless && f.spOk S1 base &&
-          (wb.isNone || (rt1 != base && rt2 != base)) then
+          (wb.isNone || (rt1 != base && rt2 != base)) && Lower.checkStorePair w rt1 rt2 addr then
         some [(k + 1, wbTy S1 base wb)]
       else none
     | none => none
@@ -820,7 +846,7 @@ def pairMemSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
     | some (base, e, wb, ds), some _, some _ =>
       let S1 := S.addFacts ds
       if f.capFor S1 e (2 * pairBytes w) && f.spOk S1 base && rt1 != rt2 &&
-          (wb.isNone || (rt1 != base && rt2 != base)) then
+          (wb.isNone || (rt1 != base && rt2 != base)) && Lower.checkLoadPair w false rt1 rt2 addr then
         ((writeBelow (wbTy S1 base wb) rt1 (f.freshAt S1) (2 ^ (8 * pairBytes w))).bind
           fun S2 => writeBelow S2 rt2 (f.freshAt S2) (2 ^ (8 * pairBytes w))).map
           fun S' => [(k + 1, S')]
@@ -836,7 +862,7 @@ def pairSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (Option (List (Nat × 
     | some (base, e, wb, ds) =>
       let S1 := S.addFacts ds
       if f.stackFor S1 e 16 && f.fieldless && f.spOk S1 base &&
-          (wb.isNone || (rt1 != base && rt2 != base)) then
+          (wb.isNone || (rt1 != base && rt2 != base)) && Lower.checkStorePair .W64 rt1 rt2 addr then
         let sl1 := f.slotsAfter S1 e 8 (readTy S rt1)
         let sl2 := f.slotsAfter { S1 with slots := sl1 } (e.add (.lit 8)) 8 (readTy S rt2)
         some [(k + 1, { wbTy S1 base wb with slots := sl2, slots4 := f.slots4After S1 e 16 none })]
@@ -847,7 +873,7 @@ def pairSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (Option (List (Nat × 
     | some (base, e, wb, ds) =>
       let S1 := S.addFacts ds
       if f.stackFor S1 e 16 && f.spOk S1 base && rt1 != rt2 &&
-          (wb.isNone || (rt1 != base && rt2 != base)) then
+          (wb.isNone || (rt1 != base && rt2 != base)) && Lower.checkLoadPair .W64 false rt1 rt2 addr then
         match (f.offOf e).bind fun c => S1.slots.lookup c,
             (f.offOf (e.add (.lit 8))).bind fun c => S1.slots.lookup c with
         | some a, some b =>
@@ -866,7 +892,8 @@ def ldrSuccs (k : Nat) (S : Ty) (w : Arm64.RegWidth) (sz : Arm64.MemWidth) (sign
     -- the index's facts first, then the loaded value as the next fresh variable
     let S1 := S.addFacts ds
     if (f.capFor S1 e sz.bytes || f.stackFor S1 e sz.bytes) && f.spOk S1 base &&
-        (wb.isNone || rt != base) then
+        (wb.isNone || rt != base) &&
+        Lower.checkAccess (.ldr w sz signed rt addr) (f.pcOf k) false (Lower.accessSize sz signed) addr then
       let hit := if f.stackFor S1 e sz.bytes && sz == .X64 && w == .W64 && !signed then
         (f.offOf e).bind fun c => S1.slots.lookup c else none
       let hit4 := if f.stackFor S1 e sz.bytes && sz == .W32 && (!signed || w == .W64) then
@@ -1308,9 +1335,10 @@ def tailOk (k : Nat) (S : Ty) (off : Word) : Bool :=
 
 /-- The instruction's successors, each edge checked. -/
 def succsOk (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
-  match f.succs k S i with
-  | some outs => outs.all fun (k', S') => f.edge (some k) S' k'
-  | none => false
+  Lower.checkScalarBody i &&
+    (match f.succs k S i with
+    | some outs => outs.all fun (k', S') => f.edge (some k) S' k'
+    | none => false)
 /-! ### System calls (`svc #0`) -/
 
 /-- The bytes `[b, b + n)` lie in a held capability, writable when `w`: guard and range entailed. -/
@@ -1356,8 +1384,44 @@ def svcOk (K : SysContract) (k : Nat) (S : Ty) : Bool :=
           | _, _ => false)
 
 
+/-- Check the lowered PC transitions of ordinary direct branches and NOP. -/
+def controlOk (k : Nat) : Arm64.Instr → Bool
+  | .nop => Lower.checkFlow .nop (f.pcOf k) (f.pcOf (k + 1))
+  | .ret r => Lower.checkIndirect (.ret r) r (f.pcOf k)
+  | .bl off => Lower.checkScalar (.bl off)
+  | .blr r => Lower.checkScalar (.blr r)
+  | .b off =>
+    if (f.callees.lookup (f.pcOf k + off)).isSome then Lower.checkScalar (.b off)
+    else (f.target k off).any (fun j => Lower.checkFlow (.b off) (f.pcOf k) (f.pcOf j))
+  | .cbz w nz r off =>
+    (f.target k off).any fun j =>
+      Lower.checkBranch (.cbz w nz r off) (Lower.testZero w nz r) (f.pcOf k) (f.pcOf j) (f.pcOf (k + 1))
+  | .tbz w nz r bit off =>
+    (f.target k off).any fun j =>
+      Lower.checkBranch (.tbz w nz r bit off) (Lower.testBit nz r bit) (f.pcOf k) (f.pcOf j) (f.pcOf (k + 1))
+  | .bCond c off =>
+    (f.target k off).any fun j =>
+      Lower.checkBranch (.bCond c off) (Lower.condition c) (f.pcOf k) (f.pcOf j) (f.pcOf (k + 1))
+  | .system false imm => Lower.checkHandoff (.system false imm) (f.pcOf k)
+  | _ => true
+
+/-- Recheck the type transition of a PC-relative value through the shared transfer. -/
+def valueOk (k : Nat) (S : Ty) : Arm64.Instr → Bool
+  | .adr page rd off =>
+    (write S rd (.lit (adrVal (f.pcOf k) page off))).any fun S' =>
+      Lower.checkValue valueDomain (.adr page rd off) (f.pcOf k) S (fun q =>
+        decide (q.ty = S' ∧ q.flow.pc = f.pcOf (k + 1)))
+  | i =>
+    match Lower.vectorOp? i with
+    | none => true
+    | some op =>
+      (simdPureTy S op).any fun S' =>
+        Lower.checkVector simdPureTy i (f.pcOf k) S (fun q =>
+          decide (q.ty = S' ∧ q.flow.pc = f.pcOf (k + 1)))
+
 /-- Check instruction `k`, decoded as `i`, at a point of type `S`. -/
 def ruleAt (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
+  (Lower.isaAll.checkTransfer (.inl i) (fun _ => true) && f.controlOk k i && f.valueOk k S i) &&
   match i with
   | .ret (.gpr 30) => f.retOk S
   | .bl off => f.callOk k S off
@@ -1374,6 +1438,7 @@ def extSuccs (k : Nat) (S : Ty) : Ext.Instr → List (Nat × Ty)
 
 /-- Check an extension instruction at point `k`. -/
 def extRule (k : Nat) (S : Ty) (e : Ext.Instr) : Bool :=
+  Lower.checkExtTransfer e &&
   (Fn.extSuccs k S e).all fun (k', S') => f.edge (some k) S' k'
 
 /-- Check instruction `k` of the image: upstream's decoding, else the extension layer's. -/

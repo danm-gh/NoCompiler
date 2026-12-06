@@ -129,8 +129,9 @@ theorem bCond_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
         [(j, S.addFacts (ds ++ [p])), (k + 1, S.addFacts (ds ++ [.not p]))] := by
   obtain ⟨htj, -⟩ := target_sound hj
   obtain ⟨ι', hlow, -, h', hds, hcp⟩ := condInfo_sound C.struct h hfl hp
-  rw [exec_bCond]
-  refine ⟨trivial, by split <;> exact h.run, ?_⟩
+  obtain ⟨hok, hbranch⟩ := Lower.checked_bCond s h.run P cond off
+  rw [hbranch]
+  refine ⟨hok, by split <;> exact h.run, ?_⟩
   by_cases hc : ConditionHolds cond s.pstate = true
   · simp only [hc, ↓reduceIte]
     refine ⟨_, List.mem_cons_self .., by simp [State.setPC, hpc, htj], ι',

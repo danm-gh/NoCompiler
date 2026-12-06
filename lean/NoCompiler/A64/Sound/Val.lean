@@ -481,6 +481,47 @@ theorem and_run_toNat (w : RegWidth) (X mask : Word) {j k : Nat}
 
 theorem wBits_le (w : RegWidth) : wBits w ≤ 64 := by cases w <;> decide
 
+private theorem valueDomain_sound (f : Fn) (E : Env) (ι : Val) :
+    Lower.ValueDomain.Sound valueDomain ι (fun ty s => Holds f E ty s ι) where
+  running h := h.run
+  pc h a := h.setPC a
+  read h he := readTy_sound h he
+  write h he hv := h.write he hv
+
+private theorem adr_lands {f : Fn} {E : Env} {P : Perm} {S S' : Ty} {s : Arm64.State}
+    {ι : Val} {k : Nat} (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)
+    (page : Bool) (rd : Arm64.Reg) (off : Word)
+    (hw : write S rd (.lit (adrVal (f.pcOf k) page off)) = some S') :
+    InstrOk P (.adr page rd off) s ∧ (exec (.adr page rd off) s).status = .Running ∧
+      Lands f E (exec (.adr page rd off) s) ι [(k + 1, S')] := by
+  let post : Lower.ValueFlow Ty → Bool := fun q =>
+    decide (q.ty = S' ∧ q.flow.pc = f.pcOf (k + 1))
+  have hcheck : Lower.checkValue valueDomain (.adr page rd off) s.pc S post = true := by
+    rw [hpc, Lower.checkValue_adr]
+    have hpost : post ⟨S', ⟨f.pcOf k + 4#64, 0⟩⟩ = true := by
+      exact decide_eq_true ⟨rfl, pcOf_succ f k⟩
+    have hw' : valueDomain.write S rd (Lower.wordLiteral
+        ((if page then f.pcOf k &&& 0xfffffffffffff000#64 else f.pcOf k) + off)) = some S' := hw
+    cases rd with
+    | xzr =>
+      have he : S = S' := Option.some.inj hw
+      exact he ▸ hpost
+    | sp =>
+      dsimp only [Lower.writeSlot]
+      rw [hw']
+      exact hpost
+    | gpr r =>
+      by_cases hr : r = 31#5
+      · simp [write, gpr?, hr] at hw
+      · simp only [Lower.writeSlot, hr, ↓reduceIte, hw', Option.any_some]
+        exact hpost
+  obtain ⟨t, q, hp, hex, hq, hty, hpost⟩ :=
+    Lower.checkValue_sound valueDomain (valueDomain_sound f E ι) P h hcheck
+  obtain ⟨ht, hqpc⟩ := of_decide_eq_true hpost
+  rw [hex]
+  refine ⟨hp, hty.run, _, List.mem_singleton_self _, hq.trans hqpc, ι, ?_, fun _ _ => rfl⟩
+  exact ht ▸ hty
+
 theorem valInfo_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {i : Arm64.Instr}
     {rd : Arm64.Reg} {ds : List Constr} {e : IExpr} {outs : List (Nat × Ty)}
@@ -597,11 +638,8 @@ theorem valInfo_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {
   case adr page rd0 off =>
     simp only [valInfo, Option.some.injEq, Prod.mk.injEq] at hv
     obtain ⟨rfl, rfl, rfl⟩ := hv
-    have he : exec (.adr page rd0 off) s = (s.writeReg64 rd0
-        ((if page then f.pcOf k &&& 0xfffffffffffff000#64 else f.pcOf k) + off)).advancePC := by
-      rw [← hpc]; cases page <;> simp [A64.exec, execInstWithSvc]
-    exact val_lands' C h hpc (by trivial) he 0 0
-      (fun _ => ⟨by simp, by unfold adrVal; exact lit_hasInt _ _⟩) hs
+    obtain ⟨S', hw, rfl⟩ := Option.map_eq_some_iff.mp hs
+    exact adr_lands h hpc page rd0 off hw
   case dataProc3 w op rd0 rn rm ra =>
     have hop : op = .MADD ∨ op = .MSUB := by
       cases op <;> first | exact .inl rfl | exact .inr rfl | simp [valInfo] at hv
@@ -647,12 +685,6 @@ theorem valInfo_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {
 
 /-! ### Test bit and branch -/
 
-theorem exec_tbz (w : RegWidth) (nz : Bool) (rt : Arm64.Reg) (bit : Nat) (off : BitVec 64)
-    (s : Arm64.State) :
-    exec (.tbz w nz rt bit off) s =
-      if ((s.readReg64 rt).getLsbD bit == nz) then s.setPC (s.pc + off) else s.advancePC := by
-  simp [A64.exec, execInstWithSvc]
-
 theorem bit_zero_iff (X : Word) (bit : Nat) :
     X.getLsbD bit = false ↔ X.toNat % 2 ^ (bit + 1) < 2 ^ bit := by
   rw [← BitVec.testBit_toNat, Nat.testBit_eq_decide_div_mod_eq, Nat.mod_pow_succ]
@@ -678,8 +710,9 @@ theorem tbz_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
          [(j, S.addFacts (lowFacts (f.freshAt S) (bit + 1) e ++ [taken])),
           (k + 1, S.addFacts (lowFacts (f.freshAt S) (bit + 1) e ++ [fall]))]) := by
   obtain ⟨htj, -⟩ := target_sound hj
-  rw [exec_tbz]
-  refine ⟨trivial, by split <;> exact h.run, ?_⟩
+  obtain ⟨hok, hbranch⟩ := Lower.checked_tbz s h.run P w nz rt bit off
+  rw [hbranch]
+  refine ⟨hok, by split <;> exact h.run, ?_⟩
   have h1 := C.fresh h (((s.readReg64 rt).toNat % 2 ^ (bit + 1) : Nat) : Int)
   have hx : setVal ι (f.freshAt S) (((s.readReg64 rt).toNat % 2 ^ (bit + 1) : Nat) : Int) (f.freshAt S) =
       (((s.readReg64 rt).toNat % 2 ^ (bit + 1) : Nat) : Int) := by simp [setVal]
@@ -729,14 +762,5 @@ theorem tbz_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
     · simp only [hbt, beq_self_eq_true, ↓reduceIte]
       exact ⟨_, List.mem_cons_self .., by simp [State.setPC, hpc, htj], _,
         (land _ .tt hzn).setPC _, hlow⟩
-
-/-! ### `nop` -/
-
-theorem nop_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
-    (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) :
-    InstrOk P .nop s ∧ (exec .nop s).status = .Running ∧ Lands f E (exec .nop s) ι [(k + 1, S)] := by
-  have he : exec .nop s = s.advancePC := by simp [A64.exec, execInstWithSvc]
-  rw [he]
-  exact ⟨trivial, h.run, lands_next hpc rfl h.advancePC (fun _ _ => rfl)⟩
 
 end NoCompiler.A64

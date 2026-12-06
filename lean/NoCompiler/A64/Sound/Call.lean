@@ -790,7 +790,8 @@ theorem tail_parts {f : Fn} {c : Code} {D : Dom} {T : TokEnv} {ιp : Val} {F : T
     hgok hf hθ hcs hin hpre hls hlsok (by rw [exec_b]; rfl) (by rw [exec_b]; rfl)
     (by rw [exec_b]; rfl) (by rw [exec_b, hpc]; try rfl) (fun r _ => by rw [exec_b]; rfl)
     (by rw [hx30]; exact fun hm => he.ret (hDg _ hm)) (by rw [hx30]; exact he.retAligned)
-  refine ⟨g, Dg, _, hgp, .exec h.run hi trivial (by rw [exec_b]; exact h.run), hmeets, hDg,
+  obtain ⟨hallow, hrun'⟩ := Lower.checkScalar_sound h.run ((Sig.spec f.sig T).perm (ιp, F) s0) (Lower.checkScalar_b off)
+  refine ⟨g, Dg, _, hgp, .exec h.run hi hallow hrun', hmeets, hDg,
     hentry, hPre, hmap, hle, fun s2 hq => ?_⟩
   rcases hpost s2 hq with ⟨hpc2, hrun2, hpr, hvr, hmem, ι2, hH, _⟩ | ⟨hex, hmem⟩
   rotate_left

@@ -350,7 +350,7 @@ theorem ldrSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
   · cases hs
   rename_i hc
   simp only [Bool.and_eq_true, Bool.or_eq_true] at hc
-  obtain ⟨⟨hcap, hok⟩, hwr⟩ := hc
+  obtain ⟨⟨⟨hcap, hok⟩, hwr⟩, hcheck⟩ := hc
   -- the index's variable first
   have h0 := C.fresh h (idxVal s addr)
   have C0 := C.congr (setVal_low (S := S) ι (idxVal s addr))
@@ -364,9 +364,13 @@ theorem ldrSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
     · obtain ⟨a, b, -, -⟩ := stack_access C0 h1 hn hea hcap; exact ⟨a, b⟩
   obtain ⟨hP, hM⟩ := hacc
   have hsp := spOk_aligned C0.sigOk C0.caps h1 hq hbase hok
+  have hc' : Lower.checkAccess (.ldr w sz signed rt addr) s.pc false (Lower.accessSize sz signed) addr = true := by
+    rw [hpc]
+    exact hcheck
+  obtain ⟨hallow, hrun⟩ := Lower.checkAccess_sound h.run P hc' hsp hM
+    (Nat.mod_one _) hP
+  refine ⟨hallow, hrun, ?_⟩
   rw [exec_ldr_eq hsp hM]
-  refine ⟨hP, ?_, ?_⟩
-  · simp only [State.advancePC, writeReg64_status, wbState_status]; exact h.run
   have hwbh := h1.wb hq (ldrAddr_wb h1.dropFacts ha) (ev := (evalAddrMode s addr).2)
   have hpc' : ((wbState s (evalAddrMode s addr).2).writeReg64 rt
           (loadVal w (s.mem.readSized sz signed (evalAddrMode s addr).1))).advancePC.pc =

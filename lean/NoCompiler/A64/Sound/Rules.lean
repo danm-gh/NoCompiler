@@ -75,12 +75,6 @@ theorem exec_addSubImm (op : AddSubOp) (rd rn : Arm64.Reg) (imm : BitVec 12) (sh
   simp only [A64.exec, execInstWithSvc, execAddSubImm, State.writeReg, State.readReg, addSubState]
   rfl
 
-theorem exec_cbz (w : RegWidth) (nz : Bool) (rt : Arm64.Reg) (off : BitVec 64) (s : Arm64.State) :
-    exec (.cbz w nz rt off) s =
-      if (if nz then (s.readReg w rt == 0#64) != true else s.readReg w rt == 0#64) then
-        s.setPC (s.pc + off) else s.advancePC := by
-  simp [A64.exec, execInstWithSvc]
-
 theorem exec_bCond (c : CondCode) (off : BitVec 64) (s : Arm64.State) :
     exec (.bCond c off) s = if ConditionHolds c s.pstate then s.setPC (s.pc + off) else s.advancePC := by
   simp [A64.exec, execInstWithSvc]
@@ -89,10 +83,6 @@ theorem exec_b (off : BitVec 64) (s : Arm64.State) : exec (.b off) s = s.setPC (
   simp [A64.exec, execInstWithSvc]
 
 theorem exec_ret (rn : Arm64.Reg) (s : Arm64.State) : exec (.ret rn) s = s.setPC (s.readReg64 rn) := by
-  simp [A64.exec, execInstWithSvc]
-
-theorem exec_ldr (rt : Arm64.Reg) (addr : AddrMode) (s : Arm64.State) :
-    exec (.ldr .W64 .X64 false rt addr) s = execLdr .W64 .X64 false rt addr s := by
   simp [A64.exec, execInstWithSvc]
 
 /-! ### Landing at a successor -/

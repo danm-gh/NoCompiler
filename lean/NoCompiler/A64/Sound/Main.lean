@@ -96,11 +96,12 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
     | none => rw [hx] at hi0; cases hi0
     | some e =>
     rw [hx] at hi0
-    simp only [Fn.extRule, List.all_eq_true] at hi0
+    unfold Fn.extRule at hi0
+    obtain ⟨hcheck, hi0⟩ := Bool.and_eq_true_iff.mp hi0
+    simp only [List.all_eq_true] at hi0
     have hx' : extAt c s.pc = some e := by rw [hpc]; exact hx
     obtain ⟨p, hp, hpc', h'⟩ := ext_sound h hpc e
-    have hrun' : (Ext.exec e s).status = .Running := (Ext.exec_fields e s).2.2.2.2.1.trans h.run
-    have hok : ExtOk ((Sig.spec f.sig T).perm (ιp, F) s0) e s := by cases e; exact extOk_dot _ _ _
+    obtain ⟨hok, hrun'⟩ := Lower.checkExtTransfer_sound h.run ((Sig.spec f.sig T).perm (ιp, F) s0) hcheck
     refine Core.Reach.one hd ⟨_, .ext h.run hx' hok hrun'⟩ ?_
     intro s' hst'
     rw [(Step.extension hx' hst').1]
@@ -125,12 +126,13 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
             ∃ a', At f (f.env T ιp F s0) a' s' ∧ Core.RankLt (f.rk a') (f.rk (k, ι))) s := by
       intro i hi' hi0
       unfold Fn.succsOk at hi0
+      obtain ⟨hscalar, hi0⟩ := Bool.and_eq_true_iff.mp hi0
       cases hsu : f.succs k S i with
       | none => rw [hsu] at hi0; cases hi0
       | some outs =>
         rw [hsu] at hi0
         simp only [List.all_eq_true] at hi0
-        obtain ⟨hok, hrun, p, hp, hpc', ι', h', hlow⟩ := succs_sound C h hpc hsu
+        obtain ⟨hok, hrun, p, hp, hpc', ι', h', hlow⟩ := checkedSuccs_sound C h hpc hsu hscalar
         refine Core.Reach.one hd ⟨_, .exec h.run hi' hok hrun⟩ ?_
         intro s' hst'
         rw [step_det hi' hok hst']
@@ -145,12 +147,15 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
           obtain ⟨K, hK, hh, hin, h0, hlt⟩ := hback hnp k rfl hle
           exact ⟨K, hK, hh, hin, by rw [← hm K hK]; exact h0, by rw [← hm K hK]; exact hlt⟩
     unfold Fn.ruleAt at hi0
+    have hi0 := (Bool.and_eq_true_iff.mp hi0).2
     split at hi0
     · -- the return
       have hr := ret_sound hst he hpre h hi0
-      refine Core.Reach.one hd ⟨_, .exec h.run hi' trivial (by rw [exec_ret]; exact h.run)⟩ ?_
+      obtain ⟨hret, hretExec⟩ := Lower.checkIndirect_sound h.run ((Sig.spec f.sig T).perm (ιp, F) s0)
+        (Lower.checkIndirect_ret (.gpr 30#5) s.pc)
+      refine Core.Reach.one hd ⟨_, .exec h.run hi' hret (by rw [hretExec]; exact h.run)⟩ ?_
       intro s' hst'
-      rw [step_det hi' trivial hst']
+      rw [step_det hi' hret hst']
       exact .inl ⟨hr.1, hr.2, ret_frame h⟩
     · -- a call
       rename_i off
@@ -197,8 +202,8 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
       · exact hdef _ hi' hi0
     · -- a system call
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hi0
-      obtain ⟨rfl, hi0⟩ := hi0
-      obtain ⟨hex, hall⟩ := svc_sound C h hpc hi' hi0
+      obtain ⟨rfl, hsvc⟩ := hi0
+      obtain ⟨hex, hall⟩ := svc_sound C h hpc hi' hsvc
       refine Core.Reach.one hd hex (fun s' hs' => ?_)
       rcases hall s' hs' with ⟨hx, hm2⟩ | ⟨S', ι2, hedge, hpc2, h2, hlow⟩
       · exact .inl ⟨hx.not_inD, .inr hx, hm2.frame, hm2.mono.1, hm2.mono.2⟩
@@ -260,11 +265,12 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
     | none => rw [hx] at hi0; cases hi0
     | some e =>
     rw [hx] at hi0
-    simp only [Fn.extRule, List.all_eq_true] at hi0
+    unfold Fn.extRule at hi0
+    obtain ⟨hcheck, hi0⟩ := Bool.and_eq_true_iff.mp hi0
+    simp only [List.all_eq_true] at hi0
     have hx' : extAt c s.pc = some e := by rw [hpc]; exact hx
     obtain ⟨p, hp, hpc', h'⟩ := ext_sound h hpc e
-    have hrun' : (Ext.exec e s).status = .Running := (Ext.exec_fields e s).2.2.2.2.1.trans h.run
-    have hok : ExtOk ((Sig.spec f.sig T).perm (ιp, F) s0) e s := by cases e; exact extOk_dot _ _ _
+    obtain ⟨hok, hrun'⟩ := Lower.checkExtTransfer_sound h.run ((Sig.spec f.sig T).perm (ιp, F) s0) hcheck
     refine ⟨hd, ⟨_, .ext h.run hx' hok hrun'⟩, fun s' hst' => ?_⟩
     rw [(Step.extension hx' hst').1]
     obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h' (hi0 p hp)
@@ -284,23 +290,27 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
                 ∃ a', At f (f.env T ιp F s0) a' s') m s' := by
       intro i hi' hi0
       unfold Fn.succsOk at hi0
+      obtain ⟨hscalar, hi0⟩ := Bool.and_eq_true_iff.mp hi0
       cases hsu : f.succs k S i with
       | none => rw [hsu] at hi0; cases hi0
       | some outs =>
         rw [hsu] at hi0
         simp only [List.all_eq_true] at hi0
-        obtain ⟨hok, hrun, p, hp, hpc', ι', h', hlow⟩ := succs_sound C h hpc hsu
+        obtain ⟨hok, hrun, p, hp, hpc', ι', h', hlow⟩ := checkedSuccs_sound C h hpc hsu hscalar
         refine ⟨hd, ⟨_, .exec h.run hi' hok hrun⟩, fun s' hst' => ?_⟩
         rw [step_det hi' hok hst']
         obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h' (hi0 p hp)
         obtain ⟨hk', h'', -, -⟩ := edgeOk_sound hs hE h' hok'
         exact Core.ReachP.of_done (.inr ⟨(p.1, IExpr.upd ι' θ), ⟨hk', hpc', S'', hS'', h''⟩⟩)
     unfold Fn.ruleAt at hi0
+    have hi0 := (Bool.and_eq_true_iff.mp hi0).2
     split at hi0
     · -- the return
       have hr := ret_sound hst he hpre h hi0
-      refine ⟨hd, ⟨_, .exec h.run hi' trivial (by rw [exec_ret]; exact h.run)⟩, fun s' hst' => ?_⟩
-      rw [step_det hi' trivial hst']
+      obtain ⟨hret, hretExec⟩ := Lower.checkIndirect_sound h.run ((Sig.spec f.sig T).perm (ιp, F) s0)
+        (Lower.checkIndirect_ret (.gpr 30#5) s.pc)
+      refine ⟨hd, ⟨_, .exec h.run hi' hret (by rw [hretExec]; exact h.run)⟩, fun s' hst' => ?_⟩
+      rw [step_det hi' hret hst']
       exact Core.ReachP.of_done (.inl ⟨hr.1, hr.2, ret_frame h⟩)
     · -- a call
       rename_i off
@@ -338,8 +348,8 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
       · exact hdef _ hi' hi0
     · -- a system call
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hi0
-      obtain ⟨rfl, hi0⟩ := hi0
-      obtain ⟨hex, hall⟩ := svc_sound C h hpc hi' hi0
+      obtain ⟨rfl, hsvc⟩ := hi0
+      obtain ⟨hex, hall⟩ := svc_sound C h hpc hi' hsvc
       refine ⟨hd, hex, fun s' hs' => ?_⟩
       rcases hall s' hs' with ⟨hx, hm2⟩ | ⟨S', ι2, hedge, hpc2, h2, -⟩
       · exact Core.ReachP.of_done (.inl ⟨hx.not_inD, .inr hx, hm2.frame, hm2.mono.1, hm2.mono.2⟩)

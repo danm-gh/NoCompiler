@@ -248,7 +248,7 @@ theorem strSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
   simp only [Option.some.injEq] at hs
   subst hs
   simp only [Bool.and_eq_true, Bool.or_eq_true] at hc
-  obtain ⟨⟨⟨hcap, hf⟩, hok⟩, -⟩ := hc
+  obtain ⟨⟨⟨⟨hcap, hf⟩, hok⟩, -⟩, hcheck⟩ := hc
   have h0 := C.fresh h (idxVal s addr)
   have C0 := C.congr (setVal_low (S := S) ι (idxVal s addr))
   have hy : setVal ι (f.freshAt S) (idxVal s addr) (f.freshAt S) = idxVal s addr := by simp [setVal]
@@ -261,8 +261,13 @@ theorem strSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
     · obtain ⟨-, -, a, b⟩ := stack_access C0 h1 hn hea hcap; exact ⟨a, b⟩
   obtain ⟨hP, hM⟩ := hacc
   have hsp := spOk_aligned C0.sigOk C0.caps h1 hq hbase hok
+  have hc' : Lower.checkAccess (.str sz rt addr) s.pc true (Lower.accessSize sz) addr = true := by
+    rw [hpc]
+    exact hcheck
+  obtain ⟨hallow, hrun⟩ := Lower.checkAccess_sound h.run P hc' hsp hM
+    (Nat.mod_one _) hP
+  refine ⟨hallow, hrun, ?_⟩
   rw [exec_str_eq hsp hM]
-  refine ⟨hP, by simp only [State.advancePC, wbState_status]; exact h.run, ?_⟩
   have hpc' : (wbState (s.setMem (s.mem.writeSized sz (evalAddrMode s addr).1 (s.readReg64 rt)))
       (evalAddrMode s addr).2).advancePC.pc = s.pc + 4#64 := by
     simp only [State.advancePC]; rw [wbState_pc]; rfl
