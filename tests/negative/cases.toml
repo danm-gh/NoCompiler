@@ -178,6 +178,30 @@ run = ["{bin}/nocompiler-rel", "prove", "sum.s:sum", "sum_wrong.s:sum"]
 accept_json = { verdict = "accept" }
 
 [[case]]
+id = "a64-prove-sumalign-typed"
+label = "positive"
+what = "sumalign_l ~ sumalign_r: the odd-pointer exit is infeasible only by the loop-head type (typed cut facts, docs/rel/type-guided.md)"
+cwd = "examples/rel/a64"
+run = ["{bin}/nocompiler-rel", "prove", "sumalign_l.s:sumalign_l", "sumalign_r.s:sumalign_r", "--prove"]
+accept_json = { verdict = "accept", proof = "total-left" }
+
+[[case]]
+id = "a64-prove-sumalign-noalign"
+label = "semantic-negative"
+what = "sumalign, neither signature with `8 ∣ ρ`: an unaligned pointer returns 0 on the left, the sum on the right"
+cwd = "examples/rel/a64"
+run = ["{bin}/nocompiler-rel", "prove", "sumalign_noalign_l.s:sumalign_noalign_l", "sumalign_noalign_r.s:sumalign_noalign_r"]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "a64-prove-sumalign-noalign-left"
+label = "semantic-negative"
+what = "sumalign_noalign_l ~ sumalign_r: equivalent only on the right's (aligned) inputs, so never on every input of the left"
+cwd = "examples/rel/a64"
+run = ["{bin}/nocompiler-rel", "prove", "sumalign_noalign_l.s:sumalign_noalign_l", "sumalign_r.s:sumalign_r", "--prove"]
+accept_json = { proof = "total-left" }
+
+[[case]]
 id = "a64-prove-const-outs-empty"
 label = "semantic-negative"
 what = "x0 = 1 against x0 = 2 with --outs '' (review-a64-trusted-base M1: outputs must not be hidden)"

@@ -135,9 +135,13 @@ fn code_def(name: &str, s: &Side) -> String {
 
 fn header(l: &Side, r: &Side) -> String {
     let mut h = String::from(
-        "import NoCompiler.A64.Rel.Infer\nimport NoCompiler.A64.Rel.SigPre\nimport NoCompiler.A64.Rel.DagRun\nimport NoCompiler.A64.Sound.Main\n\
-         set_option maxRecDepth 200000\nset_option maxHeartbeats 0\n",
+        "import NoCompiler.A64.Rel.Infer\nimport NoCompiler.A64.Rel.SigPre\nimport NoCompiler.A64.Rel.DagRun\nimport NoCompiler.A64.Sound.Main\n",
     );
+    if typed(l, r) {
+        // the typed cut facts (`inferT`, `equiv_of_sigU`)
+        h += "import NoCompiler.A64.Rel.InferTyped\n";
+    }
+    h += "set_option maxRecDepth 200000\nset_option maxHeartbeats 0\n";
     if typed(l, r) {
         for s in [l, r] {
             if let Some((t, ns, _)) = &s.export {
@@ -155,16 +159,37 @@ fn header(l: &Side, r: &Side) -> String {
 }
 
 /// Stage 2: the theorem. `Ok(true)` when proved with acceptable axioms.
+#[allow(clippy::too_many_arguments)]
 fn prove_cert(
     o: &Opts,
     l: &Side,
     r: &Side,
     cert: &str,
     weaker: bool,
+    uni: bool,
     tmp: &Path,
     res: &mut Map<String, Value>,
 ) -> Result<u8, String> {
     let mut thms = String::new();
+    // with unary facts at the cuts (typed leaf pairs): `checkU`, whose entry condition `PreU`
+    // the typed checkers discharge (`equiv_of_sigU`)
+    let (chk, chk_v, pre_t, snd, snd_v) = if uni {
+        (
+            "A64.Rel.checkU",
+            "A64.Rel.checkUV",
+            "(A64.Rel.PreU codeL DL codeR DR eR cert)",
+            "A64.Rel.checkU_sound",
+            "A64.Rel.checkUV_sound",
+        )
+    } else {
+        (
+            "A64.Rel.check",
+            "A64.Rel.checkV",
+            "(A64.Rel.Pre cert)",
+            "A64.Rel.check_sound",
+            "A64.Rel.checkV_sound",
+        )
+    };
     if o.kernel {
         let (main, ents) = crate::prove::split_table(cert)?;
         for (k, e) in ents.iter().enumerate() {
@@ -185,16 +210,16 @@ fn prove_cert(
         };
         thms += &format!(
             "theorem tab_ok : TableOk cert.table := {tab}\n\
-             theorem rel_ok : A64.Rel.checkV codeL DL eL codeR DR eR cert = true := by decide +kernel\n\
-             theorem partial_equiv : A64.Rel.PartialEquiv codeL DL eL codeR DR eR (A64.Rel.Pre cert)\n    \
-             (A64.Rel.obsOf cert) := A64.Rel.checkV_sound rel_ok tab_ok\n"
+             theorem rel_ok : {chk_v} codeL DL eL codeR DR eR cert = true := by decide +kernel\n\
+             theorem partial_equiv : A64.Rel.PartialEquiv codeL DL eL codeR DR eR {pre_t}\n    \
+             (A64.Rel.obsOf cert) := {snd_v} rel_ok tab_ok\n"
         );
     } else {
         thms += &format!(
             "@[irreducible] def cert : Cert := {cert}\n\n\
-             theorem rel_ok : A64.Rel.check codeL DL eL codeR DR eR cert = true := by native_decide\n\
-             theorem partial_equiv : A64.Rel.PartialEquiv codeL DL eL codeR DR eR (A64.Rel.Pre cert)\n    \
-             (A64.Rel.obsOf cert) := A64.Rel.check_sound rel_ok\n"
+             theorem rel_ok : {chk} codeL DL eL codeR DR eR cert = true := by native_decide\n\
+             theorem partial_equiv : A64.Rel.PartialEquiv codeL DL eL codeR DR eR {pre_t}\n    \
+             (A64.Rel.obsOf cert) := {snd} rel_ok\n"
         );
     }
     if typed(l, r) {
@@ -203,13 +228,35 @@ fn prove_cert(
         } else {
             "native_decide"
         };
+        let (uni_thms, total, total_left) = if uni {
+            (
+                format!(
+                    "theorem uni_ok : A64.Rel.uniOkWith fnL fnR cert = true := by {dec}
+theorem leafL : A64.Rel.typedLeafOk fnL codeL = true := by {dec}
+theorem leafR : A64.Rel.typedLeafOk fnR codeR = true := by {dec}
+"
+                ),
+                "A64.Rel.equiv_of_sigU leafL leafR rfl rfl partial_equiv uni_ok pre_ok outs_ok s a b heL hpL
+    hmL heR hpR hmR hkL hkR",
+                "A64.Rel.equiv_of_sigU_left leafL leafR rfl rfl partial_equiv uni_ok pre_ok outs_ok weaker_ok
+    s a heL hpL hmL heR hkL hkR",
+            )
+        } else {
+            (
+                String::new(),
+                "A64.Rel.equiv_of_sig (A64.Fn.check_sound fnL codeL T chkL) (A64.Fn.check_sound fnR codeR T chkR)
+    partial_equiv pre_ok outs_ok s a b heL hpL hmL heR hpR hmR hkL hkR",
+                "A64.Rel.equiv_of_sig_left (A64.Fn.check_sound fnL codeL T chkL) (A64.Fn.check_sound fnR codeR T chkR)
+    partial_equiv pre_ok outs_ok weaker_ok s a heL hpL hmL heR hkL hkR",
+            )
+        };
         thms += &format!(
             "
 theorem chkL : fnL.check codeL = true := by {dec}
 theorem chkR : fnR.check codeR = true := by {dec}
 theorem pre_ok : A64.Rel.sigPreOk2 sigL sigR cert.pre = true := by {dec}
 theorem outs_ok : A64.Rel.outsOk sigL sigR cert = true := by {dec}
-
+{uni_thms}
 /-- Both functions finish, meet their signatures, and agree on what the caller observes. -/
 theorem total_equiv (T : Typed.TokEnv) (s : Arm64.State) (a b : Typed.Val × Typed.TokFp)
     (heL : A64.Entry DL eL s) (hpL : (A64.Sig.spec sigL T).pre a s)
@@ -223,8 +270,7 @@ theorem total_equiv (T : Typed.TokEnv) (s : Arm64.State) (a b : Typed.Val × Typ
     (∀ sR, A64.Rel.Run codeR DR (s.setPC eR) sR → (A64.Sig.spec sigR T).Done b (s.setPC eR) sR) ∧
     (∀ sL sR, A64.Rel.Run codeL DL s sL → A64.Rel.Run codeR DR (s.setPC eR) sR →
       (A64.Rel.obsOf cert).Eq s sL sR) :=
-  A64.Rel.equiv_of_sig (A64.Fn.check_sound fnL codeL T chkL) (A64.Fn.check_sound fnR codeR T chkR)
-    partial_equiv pre_ok outs_ok s a b heL hpL hmL heR hpR hmR hkL hkR
+  {total}
 "
         );
         if weaker {
@@ -243,8 +289,7 @@ theorem total_equiv_left (T : Typed.TokEnv) (s : Arm64.State) (a : Typed.Val × 
     (∀ sR, A64.Rel.Run codeR DR (s.setPC eR) sR → (A64.Sig.spec sigR T).Done a (s.setPC eR) sR) ∧
     (∀ sL sR, A64.Rel.Run codeL DL s sL → A64.Rel.Run codeR DR (s.setPC eR) sR →
       (A64.Rel.obsOf cert).Eq s sL sR) :=
-  A64.Rel.equiv_of_sig_left (A64.Fn.check_sound fnL codeL T chkL) (A64.Fn.check_sound fnR codeR T chkR)
-    partial_equiv pre_ok outs_ok weaker_ok s a heL hpL hmL heR hkL hkR
+  {total_left}
 "
             );
         }
@@ -587,8 +632,14 @@ pub fn general(
         )
     } else {
         res.insert("inference".into(), json!("lean"));
+        // a typed pair: the types' unary facts at the cuts when `infer` finds no certificate
+        let f = if typed(l, r) && !o.no_sty {
+            "A64.Rel.inferT fnL fnR"
+        } else {
+            "A64.Rel.infer"
+        };
         format!(
-            "let (X, ok) := A64.Rel.infer codeL DL eL codeR DR eR {outs_lean} {zone} {pre} {}",
+            "let (X, ok) := {f} codeL DL eL codeR DR eR {outs_lean} {zone} {pre} {}",
             o.kernel
         )
     };
@@ -600,7 +651,7 @@ pub fn general(
   let elapsed := (← IO.monoNanosNow) - start
   IO.println s!\"REL search_ns {{elapsed}}\"
   IO.println s!\"REL verdict {{ok && {}}}\"
-  IO.println s!\"REL paths {{A64.Rel.pathCount X codeL DL eL codeR DR eR}}\"
+  {paths}
   {weaker}
   IO.println s!\"REL cert {{X.toLean}}\"
   IO.println \"REL end\"
@@ -609,10 +660,18 @@ pub fn general(
 end RelCheck
 ",
         header(l, r),
-        if o.kernel {
+        if o.kernel && typed(l, r) {
+            "(if A64.Rel.uniCount X > 0 then A64.Rel.checkUV codeL DL eL codeR DR eR X else A64.Rel.checkV codeL DL eL codeR DR eR X)"
+        } else if o.kernel {
             "A64.Rel.checkV codeL DL eL codeR DR eR X"
         } else {
             "true"
+        },
+        paths = if typed(l, r) {
+            "IO.println s!\"REL paths {A64.Rel.pathCountU X codeL DL eL codeR DR eR}\"\n  \
+             IO.println s!\"REL uni {A64.Rel.uniCount X}\""
+        } else {
+            "IO.println s!\"REL paths {A64.Rel.pathCount X codeL DL eL codeR DR eR}\""
         },
         weaker = if typed(l, r) {
             "IO.println s!\"REL weaker {A64.Rel.sigWeaker sigL sigR}\""
@@ -653,6 +712,12 @@ end RelCheck
         }
     }
     res.insert("nodes".into(), json!(cert.matches("pcL :=").count()));
+    let uni = crate::prove::rel_line(&lr.out, "uni")
+        .and_then(|u| u.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    if typed(l, r) {
+        res.insert("uni_facts".into(), json!(uni));
+    }
     let why: Vec<String> = lr
         .out
         .lines()
@@ -682,5 +747,5 @@ end RelCheck
     if typed(l, r) {
         res.insert("pre_weaker".into(), json!(weaker));
     }
-    prove_cert(o, l, r, &cert, weaker, tmp, res)
+    prove_cert(o, l, r, &cert, weaker, uni > 0, tmp, res)
 }
