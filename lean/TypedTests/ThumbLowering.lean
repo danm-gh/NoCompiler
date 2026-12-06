@@ -37,6 +37,13 @@ example : run (.b 6 2) entry = some (some 0x1002#32, []) := by decide +kernel
 
 example : run (.b 1 2) { entry with itState := 0 } = some (none, []) := by decide +kernel
 
+private def branchTarget (q : Lower.Flow) : Bool := q.pc == 0x100a#32 && q.it == 0#8
+
+example : Lower.checkBranch 6 2 0x1000#32 0#8 branchTarget = true := by decide +kernel
+example : Lower.checkBranch 6 2 0x1000#32 0x08#8 branchTarget = true := by decide +kernel
+example : Lower.checkBranch 6 2 0x1000#32 0x0c#8 (fun _ => true) = false := by decide +kernel
+example : Lower.checkBranch 1 2 0x1000#32 0#8 (fun _ => true) = false := by decide +kernel
+
 private def adrResult :=
   (Lower.lower (.adr Reg4.r0 (-8) 2)).map fun ops =>
     (MOp.run Lower.sem ops (Lower.view { entry with pc := 2#32, itState := 0 })).1.toOption.map
@@ -73,6 +80,17 @@ example : storeWriteback (.reg Reg4.r0 2) =
 /-- With byte alignment satisfied, the invalid SP writeback still faults before any store. -/
 example : run (.str .b Reg4.r0 Reg4.sp (.post 1) 4) { entry with itState := 0 } =
     some (none, []) := by decide +kernel
+
+private def signedLiteral :=
+  (Lower.lower (.ldrLit .b true Reg4.r0 0 4)).map fun ops =>
+    let s := { entry with itState := 0, mem := fun a => if a = 0x1004#32 then 0x80#8 else 0#8 }
+    let (out, trace) := MOp.run Lower.sem ops (Lower.view s)
+    (out.toOption.map (fun (m : MState 32 Lower.Reg Lower.Aux) => m.reg (some Reg4.r0)), trace)
+
+example : signedLiteral = some (some 0xffffff80#32, [.rd 0x1004#32 1]) := by decide +kernel
+
+example : run (.strd Reg4.r0 Reg4.r1 Reg4.r2 (.off 4)) { entry with itState := 0 } =
+    some (some 0x1004#32, [.wr 4#32 4, .wr 8#32 4]) := by decide +kernel
 
 /-- Unsupported: the Thumb model has no SVC environment handoff. -/
 example : (Lower.isa .base).checkTransfer (.sysUnsupported "svc" 2) (fun _ => true) = false := by

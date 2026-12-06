@@ -1,5 +1,5 @@
 import NoCompiler.Armv7em.Sem
-import NoCompiler.Armv7em.Transfer
+import NoCompiler.Armv7em.BranchTransfer
 import NoCompiler.Typed.CheckBase
 import NoCompiler.Core.Rank
 
@@ -901,11 +901,11 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
           let S1 := if f.capCovers S base n 4 true then S else S.clearSlots
           let S2 := if wb then S1.setReg rn (base.add (.lit (Int.ofNat n))) else S1
           goNext S2
-  | .b imm _ =>
-    let tgt := (f.pcOf k + 4#32) + BitVec.ofInt 32 imm
-    match f.indexOfPc tgt with
-    | some k' => f.edgeOk k k' { S with it := nextIt }
-    | none => false
+  | .b imm width =>
+    Lower.checkBranch imm width (f.pcOf k) S.it fun q =>
+      match f.indexOfPc q.pc with
+      | some k' => f.edgeOk k k' { S with it := q.it }
+      | none => false
   | .bCond cond imm _ =>
     if inIT then false
     else

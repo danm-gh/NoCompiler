@@ -41,6 +41,61 @@ theorem eval_sound {w : Nat} {R A : Type} {s : MState w R A}
     subst v
     simp [VExp.eval, hf _ _ hb]
 
+/-- Evaluate a branch condition when its operands are known. -/
+def cond {w : Nat} {R : Type} (reg : R → Option (BitVec w)) (pc : BitVec w)
+    (flag : FlagBit → Option Bool) : CExp w R → Option Bool
+  | .tt => some true
+  | .eq a b => do
+      let x ← eval reg pc flag a
+      let y ← eval reg pc flag b
+      some (x == y)
+  | .ult a b => do
+      let x ← eval reg pc flag a
+      let y ← eval reg pc flag b
+      some (x.ult y)
+  | .slt a b => do
+      let x ← eval reg pc flag a
+      let y ← eval reg pc flag b
+      some (x.slt y)
+  | .flag f => flag f
+  | .not c => (cond reg pc flag c).map (! ·)
+  | .and c d => do
+      let x ← cond reg pc flag c
+      let y ← cond reg pc flag d
+      some (x && y)
+  | .or c d => do
+      let x ← cond reg pc flag c
+      let y ← cond reg pc flag d
+      some (x || y)
+
+theorem cond_sound {w : Nat} {R A : Type} {s : MState w R A}
+    {reg : R → Option (BitVec w)} {pc : BitVec w} {flag : FlagBit → Option Bool}
+    (hr : ∀ r x, reg r = some x → s.reg r = x) (hp : s.pc = pc)
+    (hf : ∀ f b, flag f = some b → s.flags.get f = b)
+    {c : CExp w R} {v : Bool} (h : cond reg pc flag c = some v) : c.eval s = v := by
+  induction c generalizing v
+  case tt => simpa [cond, CExp.eval] using h
+  case flag f => exact hf _ _ h
+  case not c ih =>
+    cases ha : cond reg pc flag c <;> simp [cond, ha] at h
+    simp [CExp.eval, ih ha, h]
+  case and c d ic id =>
+    cases ha : cond reg pc flag c <;> cases hb : cond reg pc flag d <;>
+      simp [cond, ha, hb] at h
+    subst v
+    simp [CExp.eval, ic ha, id hb]
+  case or c d ic id =>
+    cases ha : cond reg pc flag c <;> cases hb : cond reg pc flag d <;>
+      simp [cond, ha, hb] at h
+    subst v
+    simp [CExp.eval, ic ha, id hb]
+  all_goals
+    rename_i a b
+    cases ha : eval reg pc flag a <;> cases hb : eval reg pc flag b <;>
+      simp [cond, ha, hb] at h
+    subst v
+    simp [CExp.eval, eval_sound hr hp hf ha, eval_sound hr hp hf hb]
+
 end Known
 
 /-- The abstract domain supplies primitive transfers and branch refinements. -/

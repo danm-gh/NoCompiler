@@ -3099,26 +3099,19 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
           (fun _ _ => rfl) (by rw [hS2.2.2.2]; exact hstep)
   | b imm wd =>
     unfold Fn.stepBody at hstep; dsimp only at hstep
-    let tgt := (f.pcOf k + 4#32) + BitVec.ofInt 32 imm
-    cases hidx : f.indexOfPc tgt with
-    | none => rw [hidx] at hstep; cases hstep
+    obtain ⟨q, hok, hex, hedge⟩ :=
+      Lower.checkBranch_sound prof _ hpc h.it hitWf hcond hstep
+    cases hidx : f.indexOfPc q.pc with
+    | none => simp [hidx] at hedge
     | some k' =>
-      rw [hidx] at hstep
-      have htgtEq : f.pcOf k' = tgt := by
+      rw [hidx] at hedge
+      have htarget : q.pc = f.pcOf k' := by
         unfold Fn.indexOfPc at hidx
-        have h1 := List.find?_some hidx
-        exact eq_of_beq h1
-      have hev : tgt.getLsbD 0 = false := by rw [← htgtEq]; exact pcOf_even sf k'
-      have hex' : exec prof (.b imm wd) s = some ((s.setPc tgt).advanceIT) := by
-        have hev' : ((f.pcOf k + 4#32) + BitVec.ofInt 32 imm)[0] = false := by simpa [tgt] using hev
-        rw [hExec] <;> simp [hpc, tgt, hev']
-      rw [advanceIT_state s hitWf] at hex'
-      have hst : Step prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) s
-          { s with pc := tgt, itState := if s.inITBlock then State.itAdvance s.itState else 0#8 } :=
-        .exec hd.2 hi (hPureOk (by simpa using hAccessExec)) hex'
-      rw [hitEq] at hst
-      have h1 := h.setPc_it hnoPc tgt (if (S.it.toNat &&& 0xF) != 0 then State.itAdvance S.it else 0#8)
-      exact step_to_edge sf he hpre hk hd hst htgtEq.symm h1 (fun _ _ => rfl) hstep
+        have hb := List.find?_some hidx
+        exact (eq_of_beq hb).symm
+      rw [htarget] at hex
+      exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) rfl
+        (h.setPc_it hnoPc (f.pcOf k') q.it) (fun _ _ => rfl) hedge
   | bCond cond imm wd =>
     unfold Fn.stepBody at hstep; dsimp only at hstep
     by_cases hIn : ((S.it.toNat &&& 0xF) != 0) = true
