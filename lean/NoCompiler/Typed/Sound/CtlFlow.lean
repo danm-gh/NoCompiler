@@ -142,7 +142,7 @@ theorem sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) (ι : Val) :
         refine ⟨RV64.Lower.view (s.setReg rd (loadVal op s.mem (a.eval (RV64.Lower.view s)))),
           [.rd (a.eval (RV64.Lower.view s)) op.width], ?_,
           ⟨_, ι'', rfl, by simp [hpc], hI', fun y hy => (g y hy).trans (hag y hy)⟩, ?_⟩
-        · simp only [MOp.step]
+        · simp only [MOp.step, RV64.Lower.sem_accessOk, Bool.true_and, decide_eq_true_eq]
           split
           · rw [RV64.Lower.loadVal_acc, RV64.Lower.view_setReg s rd _ h0]
             rfl
@@ -176,7 +176,7 @@ theorem sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) (ι : Val) :
         refine ⟨RV64.Lower.view (s.setMem (writeLE s.mem (a.eval (RV64.Lower.view s)) (s.reg r).toNat w)),
           [.wr (a.eval (RV64.Lower.view s)) w], ?_,
           ⟨_, ι'', rfl, by simp [hpc, State.setMem], hI', fun y hy => (g y hy).trans (hag y hy)⟩, ?_⟩
-        · simp only [MOp.step]
+        · simp only [MOp.step, RV64.Lower.sem_accessOk, Bool.true_and, decide_eq_true_eq]
           split
           · rfl
           · rename_i h; exact absurd hal h

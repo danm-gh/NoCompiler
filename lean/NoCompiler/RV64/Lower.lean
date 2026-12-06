@@ -109,7 +109,7 @@ def lower : Instr → Option (List Op)
   | .rwop op rd rs1 rs2 => some (alu rd none (.rw op) [rs1, rs2])
   | .uop op rd rs1 => some (alu rd none (.u op) [rs1])
   | .unimp => some [.guard (.not .tt)]
-  | .ecall => none
+  | .ecall => some [.sys]
 
 /-! ### Values -/
 
@@ -154,7 +154,15 @@ def evs (i : Instr) (s : State) : List (Ev 64) :=
   | _ => []
 
 /-- The outcome a lowered run must have: the RV64 step, viewed. -/
-def outcome (i : Instr) (s : State) : Out 64 Reg Aux := (exec i s).elim .fault (fun s' => .ok (view s'))
+def outcome (i : Instr) (s : State) : Out 64 Reg Aux :=
+  match i with
+  | .ecall => .trap (view s)
+  | i => (exec i s).elim .fault (fun s' => .ok (view s'))
+
+/-- The state `ecall` hands to the environment (the system-call model, `Sys`). -/
+def handoff : Instr → State → Option State
+  | .ecall, s => some s
+  | _, _ => none
 
 theorem write_run (rd : NoCompiler.Reg) (e : VExp 64 Reg) (s : State) :
     MOp.run sem (write rd e) (view s) = (.ok (view (s.setReg rd (e.eval (view s)))), []) := by
@@ -274,12 +282,15 @@ theorem setReg_zero (s : State) (v : Word) : s.setReg 0 v = s := ite_pos rfl
 theorem eaExp_eval (s : State) (rs1 : NoCompiler.Reg) (off : BitVec 12) :
     (eaExp rs1 off).eval (view s) = ea s rs1 off := rfl
 
+/-- RV64 has no physical access check beyond alignment (the default `accessOk`). -/
+@[simp] theorem sem_accessOk (a : Aux) (st : Bool) (x : Word) (n : Nat) : sem.accessOk a st x n = true := rfl
+
 theorem step_load (s : State) (d : Reg) (w : Nat) (sg : Bool) (a : VExp 64 Reg)
     (ha : aligned (a.eval (view s)) w) :
     MOp.exec1 sem (view s) (.load d (acc w sg) a) =
       (.ok ((view s).setReg d (Shared.loadVal s.mem (acc w sg) (a.eval (view s)))),
         [.rd (a.eval (view s)) w]) := by
-  simp only [MOp.exec1, MOp.step]
+  simp only [MOp.exec1, MOp.step, sem_accessOk, Bool.true_and, decide_eq_true_eq]
   split
   · rfl
   · rename_i h; exact absurd ha h
@@ -287,7 +298,7 @@ theorem step_load (s : State) (d : Reg) (w : Nat) (sg : Bool) (a : VExp 64 Reg)
 theorem step_load_fault (s : State) (d : Reg) (w : Nat) (sg : Bool) (a : VExp 64 Reg)
     (ha : ¬ aligned (a.eval (view s)) w) :
     MOp.exec1 sem (view s) (.load d (acc w sg) a) = (.fault, []) := by
-  simp only [MOp.exec1, MOp.step]
+  simp only [MOp.exec1, MOp.step, sem_accessOk, Bool.true_and, decide_eq_true_eq]
   split
   · rename_i h; exact absurd h ha
   · rfl
@@ -296,7 +307,7 @@ theorem step_store (s : State) (w : Nat) (a v : VExp 64 Reg) (ha : aligned (a.ev
     MOp.exec1 sem (view s) (.store (acc w false) a v) =
       (.ok (view (s.setMem (writeLE s.mem (a.eval (view s)) (v.eval (view s)).toNat w))),
         [.wr (a.eval (view s)) w]) := by
-  simp only [MOp.exec1, MOp.step]
+  simp only [MOp.exec1, MOp.step, sem_accessOk, Bool.true_and, decide_eq_true_eq]
   split
   · rfl
   · rename_i h; exact absurd ha h
@@ -304,22 +315,26 @@ theorem step_store (s : State) (w : Nat) (a v : VExp 64 Reg) (ha : aligned (a.ev
 theorem step_store_fault (s : State) (w : Nat) (a v : VExp 64 Reg)
     (ha : ¬ aligned (a.eval (view s)) w) :
     MOp.exec1 sem (view s) (.store (acc w false) a v) = (.fault, []) := by
-  simp only [MOp.exec1, MOp.step]
+  simp only [MOp.exec1, MOp.step, sem_accessOk, Bool.true_and, decide_eq_true_eq]
   split
   · rename_i h; exact absurd h ha
   · rfl
 
 theorem outcome_some {i : Instr} {s s' : State} (h : exec i s = some s') : outcome i s = .ok (view s') := by
-  simp [outcome, h]
+  cases i <;> simp [outcome, h]
+  case ecall => simp [exec_ecall] at h
 
-theorem outcome_none {i : Instr} {s : State} (h : exec i s = none) : outcome i s = .fault := by
-  simp [outcome, h]
+theorem outcome_none {i : Instr} {s : State} (h : exec i s = none) (hi : i ≠ .ecall := by simp) :
+    outcome i s = .fault := by
+  cases i <;> simp [outcome, h]
+  case ecall => exact hi rfl
 
 set_option maxHeartbeats 1000000 in
 /-- Every lowered run: the RV64 step's outcome, and the accesses `evs`. -/
 theorem lower_run (i : Instr) (ops : List Op) (s : State) (hl : lower i = some ops) :
     MOp.run sem ops (view s) = (outcome i s, evs i s) := by
   cases i <;> simp only [lower, Option.some.injEq, reduceCtorEq] at hl <;> subst hl
+  case ecall => simp [MOp.run_cons, MOp.exec1, MOp.step, seqR, outcome, evs]
   case lui rd imm =>
     rw [write_next_run]; simp [outcome, evs, exec, VExp.eval]
   case auipc rd imm =>
@@ -457,17 +472,28 @@ theorem lower_run (i : Instr) (ops : List Op) (s : State) (hl : lower i = some o
 
 theorem instrOk_iff (i : Instr) (ops : List Op) (s : State) (P : Perm) (hl : lower i = some ops)
     (hnf : (outcome i s) ≠ .fault) :
-    InstrOk P i s ↔ ∀ e ∈ evs i s, e.allowedBy P := by
+    InstrOk P i s ↔ (∀ e ∈ evs i s, e.allowedBy P) ∧ ∀ t, handoff i s = some t → SysOk P t := by
   cases i <;> simp only [lower, reduceCtorEq] at hl
+  case ecall => simp [InstrOk, evs, handoff]
   case load op rd rs1 off =>
     by_cases ha : aligned (ea s rs1 off) op.width
-    · simp [InstrOk, evs, ha, Ev.allowedBy]
+    · simp [InstrOk, evs, ha, Ev.allowedBy, handoff]
     · exfalso; apply hnf; simp [outcome, exec, ea] at ha ⊢; simp [ha]
   case store op rs1 rs2 off =>
     by_cases ha : aligned (ea s rs1 off) op.width
-    · simp [InstrOk, evs, ha, Ev.allowedBy]
+    · simp [InstrOk, evs, ha, Ev.allowedBy, handoff]
     · exfalso; apply hnf; simp [outcome, exec, ea] at ha ⊢; simp [ha]
-  all_goals simp [InstrOk, evs]
+  all_goals simp [InstrOk, evs, handoff]
+
+theorem outcome_toOption (i : Instr) (s : State) : (outcome i s).toOption = (exec i s).map view := by
+  cases i
+  case ecall => simp [outcome, exec_ecall, Out.toOption]
+  all_goals (simp only [outcome]; cases exec _ s <;> rfl)
+
+theorem outcome_handoff (i : Instr) (s : State) : (outcome i s).handoff = (handoff i s).map view := by
+  cases i
+  case ecall => simp [outcome, handoff, Out.handoff]
+  all_goals (simp only [outcome, handoff]; cases exec _ s <;> rfl)
 
 def isa : IsaLowering 64 where
   State := State
@@ -481,21 +507,18 @@ def isa : IsaLowering 64 where
   unview_view := unview_view
   exec := exec
   InstrOk := InstrOk
-  handoff := fun _ _ => none
+  handoff := handoff
+  handoffOk := SysOk
   lower := lower
   lower_exact := by
     intro i ops s hl
-    rw [lower_run i ops s hl]
-    simp only [outcome]
-    cases exec i s <;> rfl
+    rw [lower_run i ops s hl, outcome_toOption]
   lower_access := by
     intro i ops s P hl hnf
     rw [lower_run i ops s hl] at hnf ⊢
     exact instrOk_iff i ops s P hl hnf
   lower_sys := by
     intro i ops s hl
-    rw [lower_run i ops s hl]
-    simp only [outcome]
-    cases exec i s <;> rfl
+    rw [lower_run i ops s hl, outcome_handoff]
 
 end NoCompiler.RV64.Lower

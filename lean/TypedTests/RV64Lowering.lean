@@ -82,8 +82,19 @@ example : run (.branch .blt 2 3 0x40) = some (some (0x1040, regs 0)) := by decid
 example : run (.branch .bltu 2 3 0x40) = some (some (0x1004, regs 0)) := by decide +kernel
 example : run (.branch .beq 0 0 0x6) = some none := by decide +kernel
 
--- unimp faults; ecall is not lowered.
+-- unimp faults; ecall hands the state to the environment unchanged (a trap, no accesses).
 example : run .unimp = some none := by decide +kernel
-example : run .ecall = none := by decide +kernel
+example : run .ecall = some none := by decide +kernel
+
+/-- The state handed over by the lowered run, projected like `run`. -/
+private def trapAt (i : Instr) (s : State := entry) : Option (Option (Word × List Word)) :=
+  (RV64.Lower.lower i).map fun ops =>
+    (MOp.run RV64.Lower.sem ops (RV64.Lower.view s)).1.handoff.map fun m =>
+      (m.pc, (List.range 6).map fun n => m.reg (some (Fin.ofNat 32 n)))
+
+example : trapAt .ecall = some (some (0x1000, regs 0)) := by decide +kernel
+example : (RV64.Lower.lower .ecall).map (fun ops => (MOp.run RV64.Lower.sem ops (RV64.Lower.view entry)).2.length)
+    = some 0 := by decide +kernel
+example : trapAt (.iop .addi 4 3 1) = some none := by decide +kernel
 
 end TypedTests.RV64Lowering
