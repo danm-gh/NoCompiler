@@ -159,7 +159,7 @@ library form of a region is `START:END:CAND.s[:FN]` or `FUNC:CAND.s[:FN]`, optio
 `@Module.theorem`. The generator:
 
 1. Sorts the regions and rejects overlapping ones and regions outside the executable segment.
-2. Runs `nocompiler-rel l4` once per region (docs/rel/replacement.md §18). Region `k` becomes
+2. Runs the single-region generation (`l4gen::L4Args::generate`, in process) once per region (docs/rel/replacement.md §18). Region `k` becomes
    the single-region instance `L4Gen.<NAME>R<k>` over the same original file. It proves the
    region pair, the region checks, and the strict CFI scan, and supplies H-cfi and H-entry for
    that region. Both are statements about the original only, so they hold unchanged in the
@@ -193,8 +193,8 @@ nocompiler-rel verify examples/l4gen/caller2.elf:inc3,mul5 \
     --name Caller2 --region-proof inc3=L4Gen.Caller2Hand.Inc3.eq --overwrite
 ```
 
-`L4Gen.Caller2.Main.l4_contracts` builds with the standard axioms only. The ignored test
-`l4multi::tests::caller2` regenerates it. Without `--region-proof`, both regions use the checks.
+`L4Gen.Caller2.Main.l4_contracts` builds with the standard axioms only. The command above
+regenerates it. Without `--region-proof`, both regions use the checks.
 
 ## Hand-proved regions (`RegionEq`, `Rel/RegionHand`)
 
