@@ -5,7 +5,8 @@
 # examples in examples/rel. Symbols are kept (FILE.elf:FUNCTION); the *-stripped.elf copy needs
 # FILE.elf:START:END. The rv64-inplace_* files (inplace_*.s) are in-place replacements for
 # `verify --in-place`: add3 in a 16-byte slot, followed by unchanged code and data; _rodata, _code
-# and _entry change the data, the other code, or the entry outside the slot. Hashes in SHA256SUMS.
+# and _entry change the data, the other code, or the entry outside the slot; a64-inplace_* (a64_inplace_*.s) are the AArch64 ET_EXEC versions. Hashes in
+# SHA256SUMS.
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
 scratch=$(mktemp -d)
@@ -22,6 +23,17 @@ for f in inplace_l inplace_r inplace_rodata inplace_code; do
 done
 ld.lld --build-id=none -z max-page-size=4096 -T layout.ld -e twice "$scratch/inplace_r.o" \
     -o rv64-inplace_entry.elf
+for f in inplace_l inplace_r inplace_rodata; do
+    clang --target=aarch64-unknown-elf -march=armv8.2-a -c "a64_$f.s" -o "$scratch/a64_$f.o"
+    ld.lld --build-id=none -z max-page-size=4096 -T layout.ld -e add3 "$scratch/a64_$f.o" -o "a64-$f.elf"
+done
+# the L4 example (lean/RelTests/L4Main.lean): examples/rel/replace_main_{l,r}.s at the L3 addresses
+for f in l r; do
+    clang --target=riscv64-unknown-elf -march=rv64im_zba_zbb -mabi=lp64 -mno-relax \
+        -c "../rel/replace_main_$f.s" -o "$scratch/main_$f.o"
+    ld.lld --build-id=none -z max-page-size=4096 -T layout-main.ld -e main "$scratch/main_$f.o" \
+        -o "rv64-main_$f.elf"
+done
 for f in sum sum_idx sum_wrong; do
     clang --target=aarch64-unknown-elf -march=armv8.2-a -c "../rel/a64/$f.s" -o "$scratch/$f.o"
     ld.lld --build-id=none -z max-page-size=4096 -pie --hash-style=gnu \

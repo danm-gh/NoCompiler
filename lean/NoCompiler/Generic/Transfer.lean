@@ -16,6 +16,8 @@ def eval {w : Nat} {R : Type} (reg : R → Option (BitVec w)) (pc : BitVec w)
       let y ← eval reg pc flag b
       some (op.eval x y)
   | .not a => (eval reg pc flag a).map (~~~ ·)
+  | .zext bits a => (eval reg pc flag a).map fun v => (v.setWidth bits).setWidth w
+  | .sext bits a => (eval reg pc flag a).map fun v => (v.setWidth bits).signExtend w
   | .flag f => (flag f).map (fun b => if b then 1 else 0)
 
 theorem eval_sound {w : Nat} {R A : Type} {s : MState w R A}
@@ -32,7 +34,7 @@ theorem eval_sound {w : Nat} {R A : Type} {s : MState w R A}
       simp [eval, ha, hb] at h
     subst v
     simp [VExp.eval, ia ha, ib hb]
-  | not a ih =>
+  | not a ih | zext _ a ih | sext _ a ih =>
     cases ha : eval reg pc flag a <;> simp [eval, ha] at h
     subst v
     simp [VExp.eval, ih ha]
@@ -238,11 +240,8 @@ theorem checkInstruction_sound {w : Nat} {D : Type} (L : IsaLowering w)
   rw [hr] at hv
   have heq : m = L.view (L.unview m) := Option.some.inj hv
   refine ⟨L.unview m, q', ?_, hex, heq ▸ hm, hpost⟩
-  apply (L.lower_access i ops s P hl ?_).mpr
-  · rw [hr]
-    exact he
-  · rw [hr]
-    simp
+  apply (L.lower_access_ok P hl (congrArg Prod.fst hr)).mpr
+  simpa [IsaLowering.runAt, hr] using he
 
 end Transfer
 end NoCompiler.Generic

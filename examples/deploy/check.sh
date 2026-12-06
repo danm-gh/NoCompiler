@@ -28,6 +28,8 @@ for v in r rodata code entry; do
     want=not-established; [[ $v == r ]] && want=verified-l2
     expect $want in-place-$v "$dir/rv64-inplace_l.elf:add3" "$dir/rv64-inplace_$v.elf:add3" --in-place
 done
+expect verified-l2 a64-in-place-r "$dir/a64-inplace_l.elf:add3" "$dir/a64-inplace_r.elf:add3" --in-place
+expect not-established a64-in-place-rodata "$dir/a64-inplace_l.elf:add3" "$dir/a64-inplace_rodata.elf:add3" --in-place
 # the proof for one file must fail on another: a module with its left file replaced must fail at
 # the binding (`boundL`: `decide` proves `rvBind imgL … codeL = true` false)
 swap() { # NAME FROM TO

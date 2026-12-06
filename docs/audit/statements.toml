@@ -351,3 +351,66 @@ name = "hR"
 category = "l2-relocation"
 source = "the loader: the right file's executable bytes at their link-time addresses (proved for the Linux model by linux_loadedR)"
 type = "NoCompiler.Deployment.Image.Holds RelTests.VerifyInPlace.imgR 0 mR"
+
+[[theorem]]
+name = "NoCompiler.Deployment.Linux.coupled_inplace_a64"
+module = "NoCompiler.Deployment.InPlace"
+about = "In-place L4 entry (AArch64): coupled handoffs of two images equal outside [lo, hi), with the same auxv, start in states equal except memory, with the same bytes and permissions outside [lo, hi)"
+
+[[theorem.hypothesis]]
+name = "h"
+category = "environment"
+source = "the deployment: coupled execve inputs and machine state (as for coupled_initial_a64)"
+type = "NoCompiler.Deployment.Linux.CoupledA64 inL inR cL cR"
+
+[[theorem.hypothesis]]
+name = "same"
+category = "certificate-check"
+source = "Elf.sameOutside on the two files' bytes (verify --in-place, decide +kernel)"
+type = "elfL.sameOutside elfR lo hi = Bool.true"
+
+[[theorem.hypothesis]]
+name = "aux"
+category = "environment"
+source = "the deployment: the same auxiliary vector"
+type = "cL.auxiliary = cR.auxiliary"
+
+# ---------------------------------------------------------------------------------------------
+# L4, first example (RelTests/L4Main.lean): A's replace_main (L3) on ELF files, with the L2 binding,
+# the in-place check and the coupled handoffs. The right process still starts from the left's state
+# in the L3 part (docs/deployment/coupled.md, "First L4 example").
+
+[[theorem]]
+name = "RelTests.L4Main.l4_main"
+module = "RelTests.L4Main"
+about = "L4 first example (RV64 ET_EXEC): both code images loaded by the Linux model, the right process equal to the left outside f and g, and replace_main's TotalRefine from the left process's initial state"
+
+[[theorem.hypothesis]]
+name = "h"
+category = "environment"
+source = "the deployment: coupled execve inputs (Linux.Coupled)"
+type = "NoCompiler.Deployment.Linux.Coupled inL inR chL chR"
+
+[[theorem.hypothesis]]
+name = "aux"
+category = "environment"
+source = "the deployment: the same auxiliary vector"
+type = "chL.auxiliary = chR.auxiliary"
+
+[[theorem.hypothesis]]
+name = "he"
+category = "input-contract"
+source = "main's entry contract (pc at main, live, ra outside and aligned, sp 16-aligned) at the left process's initial state"
+type = "NoCompiler.Entry RelTests.ReplaceMainCtx.C.domL RelTests.ReplaceMain.Left.fn_main.entry (NoCompiler.Deployment.LinuxRV64.initial RelTests.L4Main.elfL inL chL)"
+
+[[theorem.hypothesis]]
+name = "hR0"
+category = "input-contract"
+source = "main returns outside the candidate program (ra), as in replace_main"
+type = "¬NoCompiler.Shared.Dom.mem RelTests.ReplaceMainCtx.C.domR ((NoCompiler.Deployment.LinuxRV64.initial RelTests.L4Main.elfL inL chL).reg 1)"
+
+[[theorem.hypothesis]]
+name = "hpre"
+category = "input-contract"
+source = "main's typed signature precondition, as in replace_main"
+type = "(RelTests.ReplaceMain.Left.fn_main.sig.spec T).pre a (NoCompiler.Deployment.LinuxRV64.initial RelTests.L4Main.elfL inL chL)"
