@@ -151,7 +151,100 @@ theorem Holds.simdKeep {f : Fn} {E : Env} {S : Ty} {s s' : Arm64.State} {ι : Va
     fun i h1 h2 hi => by rw [hv i h1 h2 hi]; exact h.vregs i h1 h2 hi,
     fun p hp => by rw [hm]; exact h.slots p hp, fun p hp => by rw [hm]; exact h.slots4 p hp, hrun, hm ▸ h.own⟩
 
-theorem simdSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
+private theorem simdPure_sound (f : Fn) (E : Env) (ι : Val) :
+    Lower.VectorDomainSound Fn.simdPureTy (fun ty s => Holds f E ty s ι) where
+  running h := h.run
+  pc h a := h.setPC a
+  vector {S T s op} h hs := by
+    unfold Fn.simdPureTy at hs
+    cases hd : Fn.simdDst op.val with
+    | none => rw [hd] at hs; contradiction
+    | some dst =>
+      obtain ⟨g, v⟩ := dst
+      cases g with
+      | some r => rw [hd] at hs; contradiction
+      | none =>
+        simp only [hd] at hs
+        split at hs
+        · rename_i hruns
+          cases hs
+          obtain ⟨heff, hunif, _⟩ := simd_step hd
+          have hnative : (exec op.val s).status = .Running := by
+            rcases hunif with hu | hu
+            · exact (hu s).2 h.run
+            · exact absurd (of_decide_eq_true hruns) (hu _)
+          have hx := Lower.vector_result op s h.run
+          have hstatus : (op.eval s).status = .Running := by
+            by_cases hn : (op.eval s).status = .Running
+            · exact hn
+            · simp only [hn, ↓reduceIte, Lower.vectorResult] at hx
+              rw [hx] at hnative
+              exact False.elim (hn hnative)
+          simp only [hstatus, ↓reduceIte] at hx
+          refine ⟨hstatus, ?_⟩
+          obtain ⟨hm, _, hsp, hregs, hvr⟩ := heff s hnative
+          let S0 := v.elim S S.markV
+          have h0 : Holds f E S0 s ι := by
+            cases v
+            · exact h
+            · exact h.markV _
+          have ht : Holds f E { S0 with flags := if Fn.simdKeepsFlags op.val then S0.flags else none }
+              (exec op.val s) ι :=
+            h0.simdKeep (fun p _ => by
+              unfold reg
+              split
+              · exact hregs _ (fun r hr => by cases hr)
+              · exact hsp) hm (fun j h1 h2 hj => by
+              cases v
+              · exact hvr _ (by simp)
+              · exact hvr _ (fun he => markV_ne h1 h2 hj (Option.some.inj he).symm))
+              hnative (fun hk => simd_flk hd hk s hnative)
+          have tf := ht.setPC s.pc
+          rw [hx] at tf
+          exact tf
+        · contradiction
+
+private theorem vector_dst (op : Lower.VectorOp) :
+    ∃ d, Fn.simdDst op.val = some (none, d) := by
+  rcases op with ⟨i, hi⟩
+  cases i <;> simp only [Lower.vectorOnly] at hi <;> try contradiction
+  case simdImmShift q op immh immb opc rn rd =>
+    let bad := (immh = 0 ∧ opc.getLsbD 0 = true) ∨ (immh ≠ 0 ∧ opc = 0b11101)
+    have hbad : ¬bad := by
+      change (!decide bad) = true at hi
+      intro hb
+      rw [decide_eq_true hb] at hi
+      contradiction
+    change ∃ d, (if bad then none else some (none, some rd)) = some (none, d)
+    rw [if_neg hbad]
+    exact ⟨some rd, rfl⟩
+  all_goals exact ⟨_, rfl⟩
+
+private theorem simdPure_lands {f : Fn} {E : Env} {P : Perm} {S : Ty}
+    {s : Arm64.State} {ι : Val} {k : Nat} (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)
+    (op : Lower.VectorOp) {outs : List (Nat × Ty)}
+    (hs : f.simdSuccs k S op.val = some outs) :
+    InstrOk P op.val s ∧ (exec op.val s).status = .Running ∧ Lands f E (exec op.val s) ι outs := by
+  obtain ⟨d, hd⟩ := vector_dst op
+  have ht : (Fn.simdPureTy S op).map (fun ty => [(k + 1, ty)]) = some outs := by
+    unfold Fn.simdSuccs at hs
+    simp only [Fn.simdPureTy, hd] at hs ⊢
+    split at hs <;> rename_i hr
+    · simp only [hr, ↓reduceIte]
+      cases d <;> exact hs
+    · contradiction
+  obtain ⟨T, hT, rfl⟩ := Option.map_eq_some_iff.mp ht
+  let post : Lower.ValueFlow Ty → Bool := fun q => decide (q.ty = T ∧ q.flow.pc = f.pcOf (k + 1))
+  have hc : Lower.checkVector Fn.simdPureTy op.val s.pc S post = true := by
+    rw [hpc, Lower.checkVector_lower, hT]
+    exact decide_eq_true ⟨rfl, pcOf_succ f k⟩
+  obtain ⟨t, q, hp, hex, hq, ht, hpost⟩ :=
+    Lower.checkVector_sound Fn.simdPureTy (simdPure_sound f E ι) P h hc
+  obtain ⟨hT, hqpc⟩ := of_decide_eq_true hpost
+  rw [hex]
+  exact ⟨hp, ht.run, _, List.mem_singleton_self _, hq.trans hqpc, ι, hT ▸ ht, fun _ _ => rfl⟩
+
+private theorem simdSuccs_fallback {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {i : Arm64.Instr}
     {outs : List (Nat × Ty)} (hs : f.simdSuccs k S i = some outs) :
     InstrOk P i s ∧ (exec i s).status = .Running ∧ Lands f E (exec i s) ι outs := by
@@ -208,4 +301,19 @@ theorem simdSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State}
       (fun j h1 h2 hj => by rw [writeReg64_vregs]; exact hv8 j h1 h2 (writeAny_vdirty hS1 ▸ hj)) hrun
       (fun hk => simd_flk hd hk s hrun)) (setVal_low ι _)
     exact reg_simd_write hregs hsp p.1
+theorem simdSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
+    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {i : Arm64.Instr}
+    {outs : List (Nat × Ty)} (hs : f.simdSuccs k S i = some outs) :
+    InstrOk P i s ∧ (exec i s).status = .Running ∧ Lands f E (exec i s) ι outs := by
+  cases hv : Lower.vectorOp? i with
+  | none => exact simdSuccs_fallback C h hpc hs
+  | some op =>
+    have hi : op.val = i := by
+      unfold Lower.vectorOp? at hv
+      split at hv
+      · exact congrArg Subtype.val (Option.some.inj hv).symm
+      · contradiction
+    subst i
+    exact simdPure_lands h hpc op hs
+
 end NoCompiler.A64

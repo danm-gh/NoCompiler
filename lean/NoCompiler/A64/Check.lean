@@ -1,5 +1,5 @@
 import NoCompiler.A64.Sem
-import NoCompiler.A64.Lower.ValueFlow
+import NoCompiler.A64.Lower.VectorFlow
 import NoCompiler.A64.Lower.BranchFlow
 import NoCompiler.A64.Lower.Extension
 import NoCompiler.Typed.Check
@@ -704,6 +704,16 @@ def simdKeepsFlags : Arm64.Instr → Bool
     (`Sound/Simd.lean`: a SIMD/FP step faults for every state or for none). -/
 def simdRuns (i : Arm64.Instr) : Bool := decide ((A64.exec i {}).status = .Running)
 
+/-- The scalar register file is unchanged by a vector-only value operation. -/
+def simdPureTy (S : Ty) (op : Lower.VectorOp) : Option Ty :=
+  match simdDst op.val with
+  | some (none, v) =>
+    if simdRuns op.val then
+      let S0 := v.elim S S.markV
+      some { S0 with flags := if simdKeepsFlags op.val then S0.flags else none }
+    else none
+  | _ => none
+
 /-- A SIMD/FP data-processing step (audit A-11): the general register it may write becomes an
     unknown word, the flags unknown after a compare (kept otherwise); no vector register is
     typed, and one of v8 to v15 it writes is marked (`Ty.markV`: its entry low half is gone). -/
@@ -1384,7 +1394,13 @@ def valueOk (k : Nat) (S : Ty) : Arm64.Instr → Bool
     (write S rd (.lit (adrVal (f.pcOf k) page off))).any fun S' =>
       Lower.checkValue valueDomain (.adr page rd off) (f.pcOf k) S (fun q =>
         decide (q.ty = S' ∧ q.flow.pc = f.pcOf (k + 1)))
-  | _ => true
+  | i =>
+    match Lower.vectorOp? i with
+    | none => true
+    | some op =>
+      (simdPureTy S op).any fun S' =>
+        Lower.checkVector simdPureTy i (f.pcOf k) S (fun q =>
+          decide (q.ty = S' ∧ q.flow.pc = f.pcOf (k + 1)))
 
 /-- Check instruction `k`, decoded as `i`, at a point of type `S`. -/
 def ruleAt (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
