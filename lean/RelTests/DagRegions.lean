@@ -236,9 +236,9 @@ private def splitCut : Rel.Cut := { pcL := 0x1000, pcR := 0x2000, mem := 4, memR
 private def cutL := Rel.cutSide false splitCut.pcLo [] [] 6
 private def cutR := Rel.cutSide true (some splitCut.pcR) [] [] 7
 
-#guard Rel.checkCut Rel.decArith splitCut [] cutL cutR [] = true
-#guard Rel.checkCut Rel.decArith { splitCut with memRight := none } [] cutL cutR [] = false
-#guard Rel.checkCut Rel.decArith { splitCut with memRight := some 4 } [] cutL cutR [] = false
+#guard Rel.Gen.checkCut Rel.Lowered.isa Rel.decArith splitCut [] cutL cutR [] = true
+#guard Rel.Gen.checkCut Rel.Lowered.isa Rel.decArith { splitCut with memRight := none } [] cutL cutR [] = false
+#guard Rel.Gen.checkCut Rel.Lowered.isa Rel.decArith { splitCut with memRight := some 4 } [] cutL cutR [] = false
 #guard Rel.Gen.checkCut A64.Rel.isa Rel.decArith splitCut [] cutL cutR [] = true
 #guard Rel.Gen.checkCut A64.Rel.isa Rel.decArith { splitCut with memRight := none } [] cutL cutR [] = false
 
