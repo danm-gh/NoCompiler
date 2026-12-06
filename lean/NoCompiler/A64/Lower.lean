@@ -1,6 +1,6 @@
 import NoCompiler.A64.Lower.Arithmetic
 import NoCompiler.A64.Lower.Logic
-import NoCompiler.A64.Lower.Memory
+import NoCompiler.A64.Lower.Pair
 
 namespace NoCompiler.A64.Lower
 
@@ -26,7 +26,27 @@ def body : Arm64.Instr → Option (List Op)
 def memoryBody : Arm64.Instr → Option (List Op)
   | .ldr w size signed rt addr => some (load w size signed rt addr)
   | .str size rt addr => some (store size rt addr)
+  | .ldp w signed rt1 rt2 addr => some (loadPair w signed rt1 rt2 addr)
+  | .stp w rt1 rt2 addr => some (storePair w rt1 rt2 addr)
   | _ => none
+
+private def memoryEffects (i : Arm64.Instr) (s : Arm64.State) : Bool × List (Ev 64) :=
+  match i with
+  | .ldr _ size _ _ addr =>
+    let ea := A64.ea s addr
+    (Arm64.checkAddrSPAligned s addr && s.mem.canRead ea size.bytes, [.rd ea size.bytes])
+  | .str size _ addr =>
+    let ea := A64.ea s addr
+    (Arm64.checkAddrSPAligned s addr && s.mem.canWrite ea size.bytes, [.wr ea size.bytes])
+  | .ldp w signed _ _ addr =>
+    let size := loadPairSize w signed
+    let ea := A64.ea s addr
+    (pairOk s false size addr, [.rd ea size.bytes, .rd (ea + BitVec.ofNat 64 size.bytes) size.bytes])
+  | .stp w _ _ addr =>
+    let size := intPairSize w
+    let ea := A64.ea s addr
+    (pairOk s true size addr, [.wr ea size.bytes, .wr (ea + BitVec.ofNat 64 size.bytes) size.bytes])
+  | _ => (false, [])
 
 def lower (i : Arm64.Instr) : Option (List Op) :=
   (memoryBody i <|> body i).map (running ++ ·)
@@ -73,7 +93,7 @@ private theorem ldr_status (s : Arm64.State) (w size signed rt addr) :
   simp only [A64.exec, Arm64.execInstWithSvc, Arm64.execLdr, A64.ea, Bool.and_eq_true]
   by_cases hsp : Arm64.checkAddrSPAligned s addr = true <;> simp [hsp, Arm64.State.setStatus]
   by_cases hp : s.mem.canRead (Arm64.evalAddrMode s addr).1 size.bytes = true <;>
-    simp [hp, Arm64.State.setStatus, Arm64.State.advancePC, Arm64.State.writeReg,
+    simp [hp, Arm64.State.advancePC, Arm64.State.writeReg,
       Arm64.State.writeReg64]
   split <;> rfl
 
@@ -84,9 +104,71 @@ private theorem str_status (s : Arm64.State) (size rt addr) :
   simp only [A64.exec, Arm64.execInstWithSvc, Arm64.execStr, A64.ea, Bool.and_eq_true]
   by_cases hsp : Arm64.checkAddrSPAligned s addr = true <;> simp [hsp, Arm64.State.setStatus]
   by_cases hp : s.mem.canWrite (Arm64.evalAddrMode s addr).1 size.bytes = true <;>
-    simp [hp, Arm64.State.setStatus, Arm64.State.setMem, Arm64.State.advancePC,
+    simp [hp, Arm64.State.setMem, Arm64.State.advancePC,
       Arm64.State.writeReg64]
   split <;> rfl
+
+private theorem ldp_status (s : Arm64.State) (w signed rt1 rt2 addr) :
+    (A64.exec (.ldp w signed rt1 rt2 addr) s).status = .Running ↔
+      s.status = .Running ∧ pairOk s false (loadPairSize w signed) addr = true := by
+  cases w <;> cases signed <;> simp only [A64.exec, Arm64.execInstWithSvc, Arm64.execLdp,
+    pairOk, loadPairSize, intPairSize, physicalPerm, Bool.false_eq_true, ↓reduceIte,
+    A64.ea, Arm64.MemWidth.bytes, Bool.and_eq_true]
+  all_goals
+    by_cases hsp : Arm64.checkAddrSPAligned s addr = true <;> simp [hsp, Arm64.State.setStatus]
+    split
+    · rename_i hp
+      rcases hp with h | h <;> simp [h]
+    · rename_i hp
+      simp at hp
+      simp [hp, Arm64.State.advancePC, Arm64.State.writeReg, Arm64.State.writeReg64]
+      split <;> rfl
+
+private theorem stp_status (s : Arm64.State) (w rt1 rt2 addr) :
+    (A64.exec (.stp w rt1 rt2 addr) s).status = .Running ↔
+      s.status = .Running ∧ pairOk s true (intPairSize w) addr = true := by
+  cases w <;> simp only [A64.exec, Arm64.execInstWithSvc, Arm64.execStp,
+    pairOk, intPairSize, physicalPerm, ↓reduceIte, A64.ea, Arm64.MemWidth.bytes,
+    Bool.and_eq_true]
+  all_goals
+    by_cases hsp : Arm64.checkAddrSPAligned s addr = true <;> simp [hsp, Arm64.State.setStatus]
+    split
+    · rename_i hp
+      rcases hp with h | h <;> simp [h]
+    · rename_i hp
+      simp at hp
+      simp [hp, Arm64.State.advancePC, Arm64.State.writeReg64, Arm64.State.setMem]
+      split <;> rfl
+
+private theorem memory_status {i : Arm64.Instr} {ops : List Op}
+    (hi : memoryBody i = some ops) (s : Arm64.State) :
+    (A64.exec i s).status = .Running ↔ s.status = .Running ∧ (memoryEffects i s).1 = true := by
+  cases i <;> simp only [memoryBody] at hi <;> try contradiction
+  · exact ldr_status ..
+  · exact str_status ..
+  · exact ldp_status ..
+  · exact stp_status ..
+
+private theorem memory_run {i : Arm64.Instr} {ops : List Op} (hi : memoryBody i = some ops)
+    (s : Arm64.State) :
+    MOp.run sem ops (view s) = if (memoryEffects i s).1 then
+      (.ok (view (A64.exec i s)), (memoryEffects i s).2) else (.fault, []) := by
+  cases i <;> simp only [memoryBody, Option.some.injEq] at hi <;> try contradiction
+  all_goals subst ops
+  · exact run_load ..
+  · exact run_store ..
+  · exact run_loadPair ..
+  · exact run_storePair ..
+
+private theorem memory_perm {i : Arm64.Instr} {ops : List Op} (hi : memoryBody i = some ops)
+    (s : Arm64.State) (P : Perm) :
+    InstrOk P i s ↔ ∀ e ∈ (memoryEffects i s).2, e.allowedBy P := by
+  cases i <;> simp only [memoryBody] at hi <;> try contradiction
+  case ldp => exact loadPair_perm ..
+  case stp => exact storePair_perm ..
+  all_goals
+    simp only [memoryEffects, List.mem_singleton]
+    exact ⟨fun hp _ he => he ▸ hp, fun hp => hp _ rfl⟩
 
 /-- The exact result of an available lowering. On success the trace carries all
 ordinary accesses. The scalar memory operations fail before any access. -/
@@ -113,32 +195,10 @@ theorem run_lower {i : Arm64.Instr} {ops : List Op} (h : lower i = some ops) (s 
     subst ops
     rw [running_run]
     by_cases hs : s.status = .Running
-    · simp only [hs, ↓reduceIte]
-      cases i <;> simp only [memoryBody, Option.some.injEq] at hm <;> try contradiction
-      case ldr w size signed rt addr =>
-        subst code
-        rw [run_load]
-        simp only [execute, ldr_status, hs, true_and]
-        by_cases ha : (Arm64.checkAddrSPAligned s addr &&
-            s.mem.canRead (A64.ea s addr) size.bytes) = true
-        · refine ⟨[.rd (A64.ea s addr) size.bytes], ?_, ?_⟩
-          · simp [ha]
-          · intro _ P
-            simp only [List.mem_singleton]
-            exact ⟨fun hp _ he => he ▸ hp, fun hp => hp _ rfl⟩
-        · exact ⟨[], by simp [ha], by simp [ha]⟩
-      case str size rt addr =>
-        subst code
-        rw [run_store]
-        simp only [execute, str_status, hs, true_and]
-        by_cases ha : (Arm64.checkAddrSPAligned s addr &&
-            s.mem.canWrite (A64.ea s addr) size.bytes) = true
-        · refine ⟨[.wr (A64.ea s addr) size.bytes], ?_, ?_⟩
-          · simp [ha]
-          · intro _ P
-            simp only [List.mem_singleton]
-            exact ⟨fun hp _ he => he ▸ hp, fun hp => hp _ rfl⟩
-        · exact ⟨[], by simp [ha], by simp [ha]⟩
+    · simp only [hs, ↓reduceIte, memory_run hm, execute, memory_status hm, true_and]
+      by_cases ha : (memoryEffects i s).1 = true
+      · exact ⟨(memoryEffects i s).2, by simp [ha], fun _ P => memory_perm hm s P⟩
+      · exact ⟨[], by simp [ha], by simp [ha]⟩
     · exact ⟨[], by simp [hs, execute], by simp [hs, execute]⟩
 
 def isa : IsaLowering 64 where

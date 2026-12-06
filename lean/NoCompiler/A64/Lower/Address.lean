@@ -17,8 +17,8 @@ def extendShift (w : Arm64.RegWidth) (r : Arm64.Reg) (ext : Arm64.ExtendType) (a
     Exp :=
   width w (shl (extend (read r) ext) amount)
 
-@[simp] theorem eval_extendShift (s : Arm64.State) (w r ext amount) :
-    (extendShift w r ext amount).eval (view s) = Arm64.extendVal w (s.readReg64 r) ext amount := by
+theorem eval_extendShift_raw (m : MState 64 Slot Arm64.State) (w r ext amount) :
+    (extendShift w r ext amount).eval m = Arm64.extendVal w ((read r).eval m) ext amount := by
   have hshift (x : Word) : x <<< min amount 64 = x <<< amount := by
     by_cases h : amount ≤ 64
     · rw [Nat.min_eq_left h]
@@ -27,6 +27,10 @@ def extendShift (w : Arm64.RegWidth) (r : Arm64.Reg) (ext : Arm64.ExtendType) (a
   cases w <;> cases ext <;>
     simp [extendShift, extend, Arm64.extendVal, eval_width, hshift,
       VExp.eval, BitVec.truncate_eq_setWidth, BitVec.zeroExtend]
+
+@[simp] theorem eval_extendShift (s : Arm64.State) (w r ext amount) :
+    (extendShift w r ext amount).eval (view s) = Arm64.extendVal w (s.readReg64 r) ext amount := by
+  rw [eval_extendShift_raw, eval_read]
 
 def baseOffset (r : Arm64.Reg) (off : Word) : Exp :=
   .bin .add (read r) (.lit off)

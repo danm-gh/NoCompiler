@@ -10,10 +10,12 @@ inductive Slot where
   | gpr (index : BitVec 5)
   | sp
   | scratch
+  | pairSecond
   deriving DecidableEq
 
 inductive Opaque where
   | running
+  | pairPerm (write : Bool) (bytes : Nat)
 
 /-- Keep the native memory representation and the state fields outside the
 integer datapath in the auxiliary state. -/
@@ -24,7 +26,7 @@ def view (s : Arm64.State) : MState 64 Slot Arm64.State :=
   { reg := fun
       | .gpr i => s.regs.read i
       | .sp => s.sp
-      | .scratch => 0
+      | .scratch | .pairSecond => 0
     mem := A64.mem s
     flags := nzcv s.pstate
     pc := s.pc
@@ -43,11 +45,18 @@ theorem unview_view (s : Arm64.State) : unview (view s) = s := by
   cases s
   simp [unview, view, nzcv, Arm64.RegFile.read, h]
 
+def physicalPerm (m : Arm64.Memory) (write : Bool) (a : Word) (n : Nat) : Bool :=
+  if write then m.canWrite a n else m.canRead a n
+
 def sem : OpSem 64 Slot Opaque Arm64.State where
-  accessOk s write a n := if write then s.mem.canWrite a n else s.mem.canRead a n
+  accessOk s write a n := physicalPerm s.mem write a n
   storeAux s a n := s.setMem (storeMetadata s.mem a n)
   opSem
     | .running, _, f, s => ([if s.status = .Running then 1 else 0], f, s)
+    | .pairPerm wr n, xs, f, s =>
+      let a := xs.headD 0
+      let b := a + BitVec.ofNat 64 n
+      ([if physicalPerm s.mem wr a n && physicalPerm s.mem wr b n then 1 else 0], f, s)
 
 @[simp] theorem sem_running (xs : List Word) (f : Flags) (s : Arm64.State) :
     sem.opSem .running xs f s = ([if s.status = .Running then 1 else 0], f, s) := rfl
@@ -140,20 +149,29 @@ theorem run_write (s : Arm64.State) (r : Arm64.Reg) (e : Exp) :
     MOp.run sem (write r e) (view s) = (.ok (view (s.writeReg64 r (e.eval (view s)))), []) := by
   rw [run_write_raw, put_view]
 
-theorem put_scratch (m : MState 64 Slot Arm64.State) (r : Arm64.Reg) (saved v : Word) :
-    put (m.setReg .scratch saved) r v = (put m r v).setReg .scratch saved := by
-  have comm (d : Slot) (h : d ≠ .scratch) :
-      (m.setReg .scratch saved).setReg d v = (m.setReg d v).setReg .scratch saved := by
+theorem put_temp (m : MState 64 Slot Arm64.State) (r : Arm64.Reg)
+    (temp : Slot) (h : temp = .scratch ∨ temp = .pairSecond) (saved v : Word) :
+    put (m.setReg temp saved) r v = (put m r v).setReg temp saved := by
+  have comm (d : Slot) (hne : d ≠ temp) :
+      (m.setReg temp saved).setReg d v = (m.setReg d v).setReg temp saved := by
     simp only [MState.setReg, MState.mk.injEq, and_true]
     funext slot
-    by_cases hs : slot = .scratch
+    by_cases hs : slot = temp
     · subst slot
-      simp [Ne.symm h]
+      simp [Ne.symm hne]
     · simp [hs]
   cases r with
-  | gpr i => by_cases h : i = 31#5 <;> simp [put, writeSlot, h, comm]
-  | sp => exact comm .sp (by decide)
+  | gpr i =>
+    have hne : Slot.gpr i ≠ temp := by rcases h with rfl | rfl <;> simp
+    by_cases hi : i = 31#5 <;> simp [put, writeSlot, hi, comm, hne]
+  | sp =>
+    apply comm
+    rcases h with rfl | rfl <;> simp
   | xzr => rfl
+
+theorem put_scratch (m : MState 64 Slot Arm64.State) (r : Arm64.Reg) (saved v : Word) :
+    put (m.setReg .scratch saved) r v = (put m r v).setReg .scratch saved :=
+  put_temp m r .scratch (.inl rfl) saved v
 
 theorem eval_read_scratch (s : Arm64.State) (r : Arm64.Reg) (v : Word) :
     (read r).eval ((view s).setReg .scratch v) = s.readReg64 r := by

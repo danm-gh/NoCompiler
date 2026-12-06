@@ -22,24 +22,24 @@ def applyWriteback (s : Arm64.State) (wb : Option (Arm64.Reg × Word)) : Arm64.S
   | none => s
   | some (r, val) => s.writeReg64 r val
 
-private theorem run_writeback (s : Arm64.State) (addr : Arm64.AddrMode) :
+theorem run_writeback (s : Arm64.State) (addr : Arm64.AddrMode) :
     MOp.run sem (writeback addr) (view s) =
       (.ok (view (applyWriteback s (Arm64.evalAddrMode s addr).2)), []) := by
   cases addr <;> simp [writeback, address, applyWriteback, Arm64.evalAddrMode, run_write,
     baseOffset, VExp.eval, BinOp.eval]
 
-private theorem run_writeback_scratch (s : Arm64.State) (addr : Arm64.AddrMode) (v : Word) :
+theorem run_writeback_scratch (s : Arm64.State) (addr : Arm64.AddrMode) (v : Word) :
     MOp.run sem (writeback addr) ((view s).setReg .scratch v) =
       (.ok ((view (applyWriteback s (Arm64.evalAddrMode s addr).2)).setReg .scratch v), []) := by
   cases addr <;> simp [writeback, address, applyWriteback, Arm64.evalAddrMode,
     run_write_raw, put_scratch, put_view, baseOffset, VExp.eval, BinOp.eval, eval_read_scratch]
 
-private theorem evalAddrMode_setMem (s : Arm64.State) (m : Arm64.Memory) (addr : Arm64.AddrMode) :
+theorem evalAddrMode_setMem (s : Arm64.State) (m : Arm64.Memory) (addr : Arm64.AddrMode) :
     Arm64.evalAddrMode (s.setMem m) addr = Arm64.evalAddrMode s addr := by
   have hr (r : Arm64.Reg) : (s.setMem m).readReg64 r = s.readReg64 r := by cases r <;> rfl
   cases addr <;> simp [Arm64.evalAddrMode, hr]
 
-private theorem run_load_one (s : Arm64.State) (d : Slot) (size : Arm64.MemWidth)
+theorem run_load_one (s : Arm64.State) (d : Slot) (size : Arm64.MemWidth)
     (signed : Bool) (a : Exp) :
     let ea := a.eval (view s)
     MOp.exec1 sem (view s) (.load d (accessSize size signed) a) =
@@ -54,7 +54,7 @@ private theorem run_load_one (s : Arm64.State) (d : Slot) (size : Arm64.MemWidth
       else (Out.fault, [])) = _
   rw [loadVal_readSized]
 
-private theorem run_store_one (s : Arm64.State) (size : Arm64.MemWidth) (a data : Exp) :
+theorem run_store_one (s : Arm64.State) (size : Arm64.MemWidth) (a data : Exp) :
     let ea := a.eval (view s)
     let val := data.eval (view s)
     MOp.exec1 sem (view s) (.store (accessSize size) a data) =
@@ -67,7 +67,7 @@ private theorem run_store_one (s : Arm64.State) (size : Arm64.MemWidth) (a data 
   rw [view_setMem, erase_writeSized, A64.Rel.view_writeSized]
   rfl
 
-private theorem run_load_commit (s : Arm64.State) (w : Arm64.RegWidth) (rt : Arm64.Reg)
+theorem run_load_commit (s : Arm64.State) (w : Arm64.RegWidth) (rt : Arm64.Reg)
     (v : Word) :
     MOp.run sem (write rt (width w (.reg .scratch)) ++ [.setReg .scratch (.lit 0), .setPc nextPc])
         ((view s).setReg .scratch v) =

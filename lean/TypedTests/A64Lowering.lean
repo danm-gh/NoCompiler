@@ -124,6 +124,33 @@ example : memory (.str .B8 (.gpr 2) (.Offset .sp 1)) lazyEntry =
 example : memory (.ldr .W64 .B8 false (.gpr 0) (.Offset .sp 1)) lazyEntry =
     some (none, []) := by decide +kernel
 
+-- For a post-index pair with aliased destinations, the second load wins.
+example : memory (.ldp .W32 false (.gpr 0) (.gpr 0) (.PostIndex (.gpr 0) 8)) memEntry =
+    some (some (0x07060504, 0x2000, 1, false), [.rd 0x2000 4, .rd 0x2004 4]) :=
+  by decide +kernel
+
+-- LDPSW sign-extends each word. The second address wraps to zero.
+example : memory (.ldp .W64 true (.gpr 0) (.gpr 2) (.Offset (.gpr 0) 0))
+    { memEntry with regs := ⟨fun _ => -4⟩ } =
+      some (some (0xfffffffffffefdfc, 0x2000, 1, false), [.rd (-4) 4, .rd 0 4]) :=
+  by decide +kernel
+
+example : memory (.stp .W32 (.gpr 2) (.gpr 2) (.PreIndex .sp 1)) memEntry =
+    some (some (0x2000, 0x2001, 0x34, false), [.wr 0x2001 4, .wr 0x2005 4]) :=
+  by decide +kernel
+
+private def halfPair : Arm64.State :=
+  { memEntry with
+    mem := Arm64.Memory.ofFn (fun _ => 0)
+      (fun a => if a.toNat ≥ 0x2000 && a.toNat < 0x2004 then some Arm64.Perm.rw else none) }
+
+-- Semantic negatives: failing the second range prevents either access.
+example : memory (.ldp .W32 false (.gpr 0) (.gpr 2) (.Offset .sp 0)) halfPair =
+    some (none, []) := by decide +kernel
+
+example : memory (.stp .W32 (.gpr 0) (.gpr 2) (.Offset .sp 0)) halfPair =
+    some (none, []) := by decide +kernel
+
 #print axioms Lower.isa
 #print axioms Lower.run_lower
 
