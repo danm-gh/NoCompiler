@@ -289,6 +289,13 @@ plan = "§4 composition: a call outside the replaced regions; a changed instruct
 what = "a region whose candidate calls an added helper (Rel/ReplaceCtxRV64 regionDR, RelTests/ReplaceHelperCtx) fails mainOk for an undeclared helper, a candidate domain without the helper's code, a different helper, and an undeclared stack zone"
 lean = "RelTests.ReplaceHelperCtx"
 
+[[case]]
+id = "lean-replace-main-safe"
+label = "semantic-negative"
+plan = "§4 composition: a changed instruction in unchanged code; an observably equal but out-of-bounds candidate"
+what = "the candidate's typed program (Rel/ReplaceSafeRV64, RelTests/ReplaceMainSafe) does not reuse the original's typing of main when the candidate changes one of main's instructions (Fn.sameAt), main's domain is not the candidate's with the original's smaller g record, and the original's g record does not type the candidate's g"
+lean = "RelTests.ReplaceMainSafe"
+
 # ---------------------------------------------------------------------------------------------
 # Whole-program replacement (A): regions of examples/rel/replace_loop_{l,r}.s (RelTests/ReplaceRV64).
 

@@ -67,6 +67,7 @@ import NoCompiler.Rel.TypedInv
 import NoCompiler.Rel.ReplaceCongr
 import NoCompiler.Rel.ReplaceCtx
 import NoCompiler.Rel.ReplaceSafe
+import NoCompiler.Rel.ReplaceSafeRV64
 import NoCompiler.Rel.ReplaceL3
 import NoCompiler.Rel.ReplaceCtxSeg
 import NoCompiler.Core.CallProof
