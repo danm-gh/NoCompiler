@@ -98,9 +98,10 @@ capabilities. This is agreed with A in coord.md. Once it is in, `l4_main` conclu
 (`l4_inplace`). The L3 part is `ReplaceInPlaceRV64.refine_inplace`: `wholeRefineZM` with the zone
 `[lo, hi)` of the replaced code bytes, its start agreement from `coupled_inplace`
 (`agz_inplace`). The results are equal except for memory in `[0x11150, 0x11164)`.
-- Discharged by Bool checks: H-jt (no declared targets), H-fp (`noFpB`), H-sys (no `ecall`).
+- Discharged by Bool checks: H-jt (no declared targets), H-fp (`noFpB`), H-sys (no `ecall`), and
+  H-miss (`main`'s frame loads, from H-sp by `spLoadB`).
 - Remaining hypotheses about the original's run from `sL` (category `program-property`):
   - H-total;
   - H-entry: `f`'s and `g`'s preconditions and `sp` alignment;
-  - H-miss: `main`'s loads miss the replaced bytes;
+  - H-sp: `sp` stays in `[0x20000, 2^64 - 4096)`, above the code, at the shared states;
   - H-dyn: `main`'s `ret` lands on a valid point.
