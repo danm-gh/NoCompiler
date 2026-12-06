@@ -188,7 +188,9 @@ def invOf (zone : Nat) (ss : List Sample) :
   let ints := (indep.filter fun o => counter (valsL o.1)).map (·.2.1)
   -- degree-2 relations of the other variables (x0–x7 as the argument factor)
   let ctrs := (indep.filter fun o => counter (valsL o.1)).map fun o => (o.2.1, linsL o.1)
-  let prods := (indep.filter fun o => !counter (valsL o.1)).filterMap fun o =>
+  -- (a strength-reduced `t = (i − 1)·k` is linear in the entry registers per sample, so it is a
+  -- counter too: every variable is tried, against the other counters)
+  let prods := indep.filterMap fun o =>
     prodFact ctrs (List.range 8) (linsL o.1) o.2.1
   return (rL, rR, sL, sR, vars, baseR, ints ++ rints, rels ++ prods)
 
