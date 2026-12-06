@@ -122,25 +122,26 @@ What each instruction set's typed checker contributes is two things; everything 
 
 | | AArch64 | RV64 | Thumb-2 |
 |---|---|---|---|
-| view of a point type (`TyView`, width) | `A64.Rel.tyView`, 64 | `Rel.styView`, 64 | `Armv7em.Rel.tyView`, 32 |
-| view at a pc | `A64.Rel.viewAt` | (`Rel.uniCheck`, cut pcs) | `Armv7em.Rel.viewAt` |
-| the view holds at reachable states (`Gen.PointsHold`) | `A64.Rel.points_of_typed` (from `reach_at`) | `Rel.reach_inv` + `styView_holds` | open (see below) |
+| view of a point type (`TyView`, width) | shared point view (D: `A64/Sound/Point`), 64 | `Rel.styView`, 64 | `Armv7em.Rel.tyView` = `TyView.ofTyped 32`, 32 |
+| view at a pc | shared point view | (`Rel.uniCheck`, cut pcs) | `Armv7em.Rel.viewAt` |
+| the view holds at reachable states (`Gen.PointsHold`) | from `Prog.check` (D, closed table) | `Rel.reach_inv` + `styView_holds` | `Armv7em.Rel.points_of_typed` (H, from `Armv7em.Fn.reach_inv`) |
+| total equivalence from the cut facts | `A64.Rel.equiv_of_sigU` | `Rel` typed route | `Armv7em.Rel.equiv_of_sigU` (H) |
 
-Shared: `TyView.entails` and its soundness (one Presburger query), `Gen.viewCheck`/`Gen.uniOkG`
-(each cut's unary facts against the views at its two pcs), `Gen.uniFromG_of_points` (the
-cut-facts premise from both sides' `PointsHold`), `Gen.checkWithU` and its soundness.
+Shared: `TyView.entails` and its soundness (one Presburger query), `TyView.ofTyped` and
+`ofTyped_holds` (`Rel/TypedPointView.lean`: a shared `Generic.Typed.Ty` as a view, with the ISA's
+register numbering and entry bindings), `Gen.viewCheck`/`Gen.uniOkG` (each cut's unary facts
+against the views at its two pcs), `Gen.uniFromG_of_points` (the cut-facts premise from both
+sides' `PointsHold`), and `Gen.checkWithU` with its soundness.
 
 * `TyView.width`: `int(e)` is `e` modulo `2^width`. Thumb-2 registers are 32-bit and held
   zero-extended by the relational checker, so the Thumb view has width 32.
-* RV64's runtime path (`Rel.check`/`checkV` with `Cut.uniFacts`, `Cert.uniOkWith`) is unchanged;
-  its entailment `styEntails` is now the shared query on `styView`, the same query as before.
-* Thumb-2: `checkU`/`checkUV` and their soundness under `PreU` (the certificate's entry facts and
-  `Gen.UniFromG`) are in `Armv7em/Rel/TypedView.lean`. Discharging `UniFromG` needs the per-pc
-  invariant at reachable states, which `point_sound` (stated with `Core.Reach`) does not expose;
-  for leaf functions it is a one-step lemma from the same case split (open; coord.md).
-* The adapters are meant to disappear when the typed checkers share one point type and point
-  invariant (D, docs/isa/typed-shared.md): `view` becomes that type's view and `PointsHold` its
-  invariant; nothing downstream changes.
+* RV64's runtime path (`Rel.check`/`checkV` with `Cut.uniFacts`, `Cert.uniOkWith`) is unchanged.
+  Its entailment `styEntails` is the shared query on `styView`. C is moving RV64 onto the shared
+  `Generic.Typed.Ty` (`refactor/rv64-typed-shared-ty`); then `styView` becomes `ofTyped 64`.
+* Thumb-2 (H, `refactor/thumb-generic-transfer`): `checkU`/`checkUV` are sound under `PreU`, and
+  `UniFromG` is discharged for checked leaf functions. What remains is the proposer side: no
+  inference proposes Thumb cut facts yet (no `inferT` for Thumb, and no Thumb `prove` route in
+  `nocompiler-rel`; §8.7).
 
 ## 3. Strategies
 
