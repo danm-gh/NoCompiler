@@ -1229,519 +1229,541 @@ pub(super) fn function(
         layout.order,
         count,
         entry,
-        |(names, loop_caps), index, incoming| {
-            let state = match incoming.as_slice() {
-                [] => None,
-                edges if invariants.contains_key(&index) => {
-                    let invariant = &invariants[&index];
-                    let mut head = invariant.state.clone();
-                    head.caps = edges[0].caps.clone();
-                    if let Some(explicit) = &invariant.extra {
-                        head.caps.retain(|cap| cap.origin.is_some());
-                        head.caps.extend(explicit.iter().cloned());
-                    }
-                    for edge in edges {
-                        check_invariant(names, index, edge, &head.caps)?;
-                    }
-                    loop_caps.insert(index, head.caps.clone());
-                    for cap in head.caps.iter().filter(|cap| cap.origin.is_none()) {
-                        if let Some(fact) = capability_facts(
-                            &cap.guard,
-                            &cap.kind,
-                            CapabilityValidity::FieldBounds,
-                            WORD,
-                        ) {
-                            head.facts.push(fact);
+        crate::cfg::PointPolicy {
+            point: &mut |(names, loop_caps), index, incoming| {
+                let state = match incoming.as_slice() {
+                    [] => None,
+                    edges if invariants.contains_key(&index) => {
+                        let invariant = &invariants[&index];
+                        let mut head = invariant.state.clone();
+                        head.caps = edges[0].caps.clone();
+                        if let Some(explicit) = &invariant.extra {
+                            head.caps.retain(|cap| cap.origin.is_some());
+                            head.caps.extend(explicit.iter().cloned());
                         }
+                        for edge in edges {
+                            check_invariant(names, index, edge, &head.caps)?;
+                        }
+                        loop_caps.insert(index, head.caps.clone());
+                        for cap in head.caps.iter().filter(|cap| cap.origin.is_none()) {
+                            if let Some(fact) = capability_facts(
+                                &cap.guard,
+                                &cap.kind,
+                                CapabilityValidity::FieldBounds,
+                                WORD,
+                            ) {
+                                head.facts.push(fact);
+                            }
+                        }
+                        Some(head)
                     }
-                    Some(head)
-                }
-                [state] => Some(state.clone()),
-                [first, peers @ ..] => {
-                    let caps = crate::point::join_capabilities(
-                        &first.caps,
-                        peers.iter().map(|point| point.caps.as_slice()),
-                        |a, b| a.id == b.id,
-                        crate::point::merge_capability,
-                    );
-                    if caps.len() != first.caps.len()
-                        || peers.iter().any(|point| point.caps.len() != caps.len())
-                    {
-                        return Err(error(
-                            Rule::Join,
-                            func.instrs[index].line,
-                            "incoming ownership differs",
-                        ));
-                    }
-                    let (facts, wide) = first.join_facts_and_slots(peers, |fact| fact);
-                    Some(Ty {
-                        regs: crate::point::join_sparse_registers(
-                            &first.regs,
-                            peers.iter().map(|p| &p.regs),
-                            |_| names.fresh("x"),
-                        ),
-                        facts,
-                        caps,
-                        slots: StackSlots { wide, narrow: () },
-                        extra: crate::point::agreed(&first.extra, peers.iter().map(|p| &p.extra))
-                            .flatten(),
-                    })
-                }
-            };
-            points[index] = state.clone();
-            Ok(state)
-        },
-        |(names, _), index, mut state| {
-            let p = &func.instrs[index];
-            match &p.instr {
-                Instr::Bx { rm: LR, cond: None } => {
-                    if !state
-                        .regs
-                        .get(&LR)
-                        .is_some_and(|value| equivalent(&state, &base, value, &entry_lr))
-                    {
-                        return Err(error(
-                            Rule::RetPreserved,
-                            p.line,
-                            "lr does not hold the return address",
-                        ));
-                    }
-                    return Ok(Step::Return(state));
-                }
-                Instr::Push { regs } => {
-                    stack_block(&mut state, &base, &entry_sp, sig.stack, regs, false).ok_or_else(
-                        || {
-                            error(
-                                Rule::StackShape,
-                                p.line,
-                                "push exceeds the aligned stack frame",
-                            )
-                        },
-                    )?;
-                    let start = state.regs[&SP].clone();
-                    let width = (4 * regs.len()) as u8;
-                    let end = start
-                        .add_const(width as i128)
-                        .ok_or_else(|| error(Rule::StackShape, p.line, "overflow in push range"))?;
-                    if !preserves_readonly_fields(sig, &start, &end, |goal| {
-                        entails(&state, &base, &goal)
-                    }) {
-                        return Err(error(
-                            Rule::MemWrite,
-                            p.line,
-                            "push may overwrite a read-only field",
-                        ));
-                    }
-                    write_fields(&mut state, &base, names, &start, width, None).ok_or_else(
-                        || error(Rule::MemWrite, p.line, "overflow in push field update"),
-                    )?;
-                }
-                Instr::Pop { regs, pop_pc } => {
-                    let mut regs = regs.clone();
-                    if *pop_pc {
-                        if regs.contains(&LR) {
+                    [state] => Some(state.clone()),
+                    [first, peers @ ..] => {
+                        let caps = crate::point::join_capabilities(
+                            &first.caps,
+                            peers.iter().map(|point| point.caps.as_slice()),
+                            |a, b| a.id == b.id,
+                            crate::point::merge_capability,
+                        );
+                        if caps.len() != first.caps.len()
+                            || peers.iter().any(|point| point.caps.len() != caps.len())
+                        {
                             return Err(error(
-                                Rule::Profile,
-                                p.line,
-                                "pop cannot restore both lr and pc",
+                                Rule::Join,
+                                func.instrs[index].line,
+                                "incoming ownership differs",
                             ));
                         }
-                        regs.push(PC);
-                    }
-                    let target = stack_block(&mut state, &base, &entry_sp, sig.stack, &regs, true)
-                        .ok_or_else(|| {
-                            error(
-                                Rule::StackShape,
-                                p.line,
-                                "pop requires known aligned stack slots",
+                        let (facts, wide) = first.join_facts_and_slots(peers, |fact| fact);
+                        Some(Ty {
+                            regs: crate::point::join_sparse_registers(
+                                &first.regs,
+                                peers.iter().map(|p| &p.regs),
+                                |_| names.fresh("x"),
+                            ),
+                            facts,
+                            caps,
+                            slots: StackSlots { wide, narrow: () },
+                            extra: crate::point::agreed(
+                                &first.extra,
+                                peers.iter().map(|p| &p.extra),
                             )
-                        })?;
-                    if let Some(target) = target {
-                        if !equivalent(&state, &base, &target, &entry_lr) {
+                            .flatten(),
+                        })
+                    }
+                };
+                points[index] = state.clone();
+                Ok(state)
+            },
+            transfer: &mut |(names, _), index, mut state| {
+                let p = &func.instrs[index];
+                match &p.instr {
+                    Instr::Bx { rm: LR, cond: None } => {
+                        if !state
+                            .regs
+                            .get(&LR)
+                            .is_some_and(|value| equivalent(&state, &base, value, &entry_lr))
+                        {
                             return Err(error(
                                 Rule::RetPreserved,
                                 p.line,
-                                "popped pc does not hold the return address",
+                                "lr does not hold the return address",
                             ));
                         }
                         return Ok(Step::Return(state));
                     }
-                }
-                Instr::B { target } => {
-                    return Ok(Step::Edges(vec![(target_index(index, target)?, state)]));
-                }
-                Instr::Cbz { nz, rn, target } => {
-                    let target = target_index(index, target)?;
-                    let guards = state.regs.get(rn).map(|value| {
-                        let bounded = in_word(&state, &base, value);
-                        let zero = if bounded {
-                            Formula::Eq(value.clone())
-                        } else {
-                            Formula::Dvd(WORD, value.clone())
-                        };
-                        crate::transfer::branch_guards(zero, !nz)
-                    });
-                    return Ok(conditional_edges(&state, target, index + 1, guards));
-                }
-                Instr::BCond { cond, target } => {
-                    return Ok(conditional_edges(
-                        &state,
-                        target_index(index, target)?,
-                        index + 1,
-                        condition(&state, &base, *cond),
-                    ));
-                }
-                Instr::Bl { target } => {
-                    let callee = signatures
-                        .get(target)
-                        .filter(|sig| {
-                            sig.kind == crate::syntax::FnKind::Safe && supported_signature(sig)
-                        })
-                        .ok_or_else(|| {
-                            error(
-                                Rule::CallSig,
-                                p.line,
-                                "expected a safe Thumb callee signature",
-                            )
+                    Instr::Push { regs } => {
+                        stack_block(&mut state, &base, &entry_sp, sig.stack, regs, false)
+                            .ok_or_else(|| {
+                                error(
+                                    Rule::StackShape,
+                                    p.line,
+                                    "push exceeds the aligned stack frame",
+                                )
+                            })?;
+                        let start = state.regs[&SP].clone();
+                        let width = (4 * regs.len()) as u8;
+                        let end = start.add_const(width as i128).ok_or_else(|| {
+                            error(Rule::StackShape, p.line, "overflow in push range")
                         })?;
-                    call(&mut state, names, callee, sig, &base, &entry_sp, p.line)?;
-                }
-                Instr::Movt { rd, imm } if *rd < SP || *rd == LR => {
-                    let old = state.regs.get(rd).and_then(Lin::as_const).ok_or_else(|| {
-                        error(
-                            Rule::Profile,
-                            p.line,
-                            "movt requires a constant prior register value",
-                        )
-                    })?;
-                    state
-                        .regs
-                        .insert(*rd, crate::transfer::replace_halfword(old, *imm, 16, true));
-                }
-                Instr::CmpImm { rn, imm } => {
-                    state.extra = state.regs.get(rn).map(|left| Compare {
-                        left: left.clone(),
-                        right: Lin::konst((*imm as i128).rem_euclid(WORD)),
-                    });
-                }
-                Instr::CmpReg { rn, rm } => {
-                    state.extra =
-                        state
-                            .regs
-                            .get(rn)
-                            .zip(state.regs.get(rm))
-                            .map(|(left, right)| Compare {
-                                left: left.clone(),
-                                right: right.clone(),
-                            });
-                }
-                Instr::Load {
-                    rt,
-                    width,
-                    align,
-                    signed,
-                    mode,
-                } => {
-                    let (address, writeback) = memory_address(&state, &base, mode, *rt)
-                        .ok_or_else(|| {
-                            error(
-                                Rule::Profile,
+                        if !preserves_readonly_fields(sig, &start, &end, |goal| {
+                            entails(&state, &base, &goal)
+                        }) {
+                            return Err(error(
+                                Rule::MemWrite,
                                 p.line,
-                                "unsupported or unknown Thumb load address",
-                            )
-                        })?;
-                    let access = Access {
-                        address: &address,
-                        width: *width as i128,
-                    };
-                    if *rt == SP
-                        || *rt >= PC
-                        || memory_region(&state, &base, sig, &stack_start, access, *align, false)
-                            .is_none()
-                    {
-                        return Err(error(
-                            Rule::MemBounds,
-                            p.line,
-                            "load is not covered by an aligned byte range",
+                                "push may overwrite a read-only field",
+                            ));
+                        }
+                        write_fields(&mut state, &base, names, &start, width, None).ok_or_else(
+                            || error(Rule::MemWrite, p.line, "overflow in push field update"),
+                        )?;
+                    }
+                    Instr::Pop { regs, pop_pc } => {
+                        let mut regs = regs.clone();
+                        if *pop_pc {
+                            if regs.contains(&LR) {
+                                return Err(error(
+                                    Rule::Profile,
+                                    p.line,
+                                    "pop cannot restore both lr and pc",
+                                ));
+                            }
+                            regs.push(PC);
+                        }
+                        let target =
+                            stack_block(&mut state, &base, &entry_sp, sig.stack, &regs, true)
+                                .ok_or_else(|| {
+                                    error(
+                                        Rule::StackShape,
+                                        p.line,
+                                        "pop requires known aligned stack slots",
+                                    )
+                                })?;
+                        if let Some(target) = target {
+                            if !equivalent(&state, &base, &target, &entry_lr) {
+                                return Err(error(
+                                    Rule::RetPreserved,
+                                    p.line,
+                                    "popped pc does not hold the return address",
+                                ));
+                            }
+                            return Ok(Step::Return(state));
+                        }
+                    }
+                    Instr::B { target } => {
+                        return Ok(Step::Edges(vec![(target_index(index, target)?, state)]));
+                    }
+                    Instr::Cbz { nz, rn, target } => {
+                        let target = target_index(index, target)?;
+                        let guards = state.regs.get(rn).map(|value| {
+                            let bounded = in_word(&state, &base, value);
+                            let zero = if bounded {
+                                Formula::Eq(value.clone())
+                            } else {
+                                Formula::Dvd(WORD, value.clone())
+                            };
+                            crate::transfer::branch_guards(zero, !nz)
+                        });
+                        return Ok(conditional_edges(&state, target, index + 1, guards));
+                    }
+                    Instr::BCond { cond, target } => {
+                        return Ok(conditional_edges(
+                            &state,
+                            target_index(index, target)?,
+                            index + 1,
+                            condition(&state, &base, *cond),
                         ));
                     }
-                    let field = read_field(&state, &base, &address, *width, *signed);
-                    if let Some((reg, value)) = writeback {
-                        state.regs.insert(reg, value);
+                    Instr::Bl { target } => {
+                        let callee = signatures
+                            .get(target)
+                            .filter(|sig| {
+                                sig.kind == crate::syntax::FnKind::Safe && supported_signature(sig)
+                            })
+                            .ok_or_else(|| {
+                                error(
+                                    Rule::CallSig,
+                                    p.line,
+                                    "expected a safe Thumb callee signature",
+                                )
+                            })?;
+                        call(&mut state, names, callee, sig, &base, &entry_sp, p.line)?;
                     }
-                    if let Some(value) = field {
-                        state.regs.insert(*rt, value);
-                        return Ok(Step::Edges(vec![(index + 1, state)]));
-                    }
-                    if *width == 4
-                        && let Some(value) = slot(&address)
-                            .and_then(|offset| state.slots.wide.get(&offset))
-                            .cloned()
-                    {
-                        state.regs.insert(*rt, value);
-                        return Ok(Step::Edges(vec![(index + 1, state)]));
-                    }
-                    let value = Lin::var(names.fresh("x"));
-                    let extension = if *signed {
-                        crate::transfer::LoadExtension::Word
-                    } else {
-                        crate::transfer::LoadExtension::Zero
-                    };
-                    let (_, bound) = crate::transfer::load_limits(4, *width as i128, extension);
-                    state
-                        .facts
-                        .splice(0..0, Formula::unsigned_bounds(&value, bound).unwrap());
-                    state.regs.insert(*rt, value);
-                }
-                Instr::Store {
-                    rt,
-                    width,
-                    align,
-                    mode,
-                } => {
-                    let (address, writeback) = memory_address(&state, &base, mode, *rt)
-                        .ok_or_else(|| {
+                    Instr::Movt { rd, imm } if *rd < SP || *rd == LR => {
+                        let old = state.regs.get(rd).and_then(Lin::as_const).ok_or_else(|| {
                             error(
                                 Rule::Profile,
                                 p.line,
-                                "unsupported or unknown Thumb store address",
+                                "movt requires a constant prior register value",
                             )
                         })?;
-                    let access = Access {
-                        address: &address,
-                        width: *width as i128,
-                    };
-                    let region =
-                        memory_region(&state, &base, sig, &stack_start, access, *align, true)
+                        state
+                            .regs
+                            .insert(*rd, crate::transfer::replace_halfword(old, *imm, 16, true));
+                    }
+                    Instr::CmpImm { rn, imm } => {
+                        state.extra = state.regs.get(rn).map(|left| Compare {
+                            left: left.clone(),
+                            right: Lin::konst((*imm as i128).rem_euclid(WORD)),
+                        });
+                    }
+                    Instr::CmpReg { rn, rm } => {
+                        state.extra =
+                            state
+                                .regs
+                                .get(rn)
+                                .zip(state.regs.get(rm))
+                                .map(|(left, right)| Compare {
+                                    left: left.clone(),
+                                    right: right.clone(),
+                                });
+                    }
+                    Instr::Load {
+                        rt,
+                        width,
+                        align,
+                        signed,
+                        mode,
+                    } => {
+                        let (address, writeback) = memory_address(&state, &base, mode, *rt)
                             .ok_or_else(|| {
+                                error(
+                                    Rule::Profile,
+                                    p.line,
+                                    "unsupported or unknown Thumb load address",
+                                )
+                            })?;
+                        let access = Access {
+                            address: &address,
+                            width: *width as i128,
+                        };
+                        if *rt == SP
+                            || *rt >= PC
+                            || memory_region(
+                                &state,
+                                &base,
+                                sig,
+                                &stack_start,
+                                access,
+                                *align,
+                                false,
+                            )
+                            .is_none()
+                        {
+                            return Err(error(
+                                Rule::MemBounds,
+                                p.line,
+                                "load is not covered by an aligned byte range",
+                            ));
+                        }
+                        let field = read_field(&state, &base, &address, *width, *signed);
+                        if let Some((reg, value)) = writeback {
+                            state.regs.insert(reg, value);
+                        }
+                        if let Some(value) = field {
+                            state.regs.insert(*rt, value);
+                            return Ok(Step::Edges(vec![(index + 1, state)]));
+                        }
+                        if *width == 4
+                            && let Some(value) = slot(&address)
+                                .and_then(|offset| state.slots.wide.get(&offset))
+                                .cloned()
+                        {
+                            state.regs.insert(*rt, value);
+                            return Ok(Step::Edges(vec![(index + 1, state)]));
+                        }
+                        let value = Lin::var(names.fresh("x"));
+                        let extension = if *signed {
+                            crate::transfer::LoadExtension::Word
+                        } else {
+                            crate::transfer::LoadExtension::Zero
+                        };
+                        let (_, bound) = crate::transfer::load_limits(4, *width as i128, extension);
+                        state
+                            .facts
+                            .splice(0..0, Formula::unsigned_bounds(&value, bound).unwrap());
+                        state.regs.insert(*rt, value);
+                    }
+                    Instr::Store {
+                        rt,
+                        width,
+                        align,
+                        mode,
+                    } => {
+                        let (address, writeback) = memory_address(&state, &base, mode, *rt)
+                            .ok_or_else(|| {
+                                error(
+                                    Rule::Profile,
+                                    p.line,
+                                    "unsupported or unknown Thumb store address",
+                                )
+                            })?;
+                        let access = Access {
+                            address: &address,
+                            width: *width as i128,
+                        };
+                        let region =
+                            memory_region(&state, &base, sig, &stack_start, access, *align, true)
+                                .ok_or_else(|| {
                                 error(
                                     Rule::MemWrite,
                                     p.line,
                                     "store is not covered by an aligned writable range",
                                 )
                             })?;
-                    if !address.add_const(*width as i128).is_some_and(|end| {
-                        preserves_readonly_fields(sig, &address, &end, |goal| {
-                            entails(&state, &base, &goal)
-                        })
-                    }) {
-                        return Err(error(
-                            Rule::MemWrite,
-                            p.line,
-                            "store may overwrite a read-only field",
-                        ));
-                    }
-                    let stored = state.regs.get(rt).cloned();
-                    write_fields(&mut state, &base, names, &address, *width, stored.as_ref())
+                        if !address.add_const(*width as i128).is_some_and(|end| {
+                            preserves_readonly_fields(sig, &address, &end, |goal| {
+                                entails(&state, &base, &goal)
+                            })
+                        }) {
+                            return Err(error(
+                                Rule::MemWrite,
+                                p.line,
+                                "store may overwrite a read-only field",
+                            ));
+                        }
+                        let stored = state.regs.get(rt).cloned();
+                        write_fields(&mut state, &base, names, &address, *width, stored.as_ref())
                         .ok_or_else(|| error(Rule::MemWrite, p.line, "overflow in field update"))?;
-                    if matches!(region, Memory::Stack) {
-                        let offset = slot(&address);
-                        let value = offset
-                            .filter(|off| off % 4 == 0)
-                            .and_then(|_| state.regs.get(rt))
-                            .cloned();
-                        state.slots.wide =
-                            slots_after_write(&state.slots.wide, offset, *width as i128, 4, value);
+                        if matches!(region, Memory::Stack) {
+                            let offset = slot(&address);
+                            let value = offset
+                                .filter(|off| off % 4 == 0)
+                                .and_then(|_| state.regs.get(rt))
+                                .cloned();
+                            state.slots.wide = slots_after_write(
+                                &state.slots.wide,
+                                offset,
+                                *width as i128,
+                                4,
+                                value,
+                            );
+                        }
+                        if let Some((reg, value)) = writeback {
+                            state.regs.insert(reg, value);
+                        }
                     }
-                    if let Some((reg, value)) = writeback {
-                        state.regs.insert(reg, value);
-                    }
-                }
-                instr => {
-                    let (dest, lowered) = effect(instr).ok_or_else(|| {
-                        error(
-                            Rule::Profile,
-                            p.line,
-                            "instruction outside the Thumb profile",
-                        )
-                    })?;
-                    let result = lowered
-                        .evaluate(|r| state.regs.get(&r).cloned())
-                        .map_err(|_| {
-                            error(Rule::Syntax, p.line, "overflow in an index expression")
-                        })?
-                        .ok_or_else(|| {
-                            error(Rule::Profile, p.line, "register operand has no known value")
-                        })?;
-                    if dest == SP && !entails(&state, &base, &Formula::Dvd(4, result.value.clone()))
-                    {
-                        return Err(error(
-                            Rule::StackShape,
-                            p.line,
-                            "stack adjustment is not aligned",
-                        ));
-                    }
-                    match instr {
-                        Instr::MovImm {
-                            set_flags: true, ..
-                        }
-                        | Instr::MovReg {
-                            set_flags: true, ..
-                        }
-                        | Instr::AddImm {
-                            set_flags: true, ..
-                        }
-                        | Instr::SubImm {
-                            set_flags: true, ..
-                        }
-                        | Instr::AddReg {
-                            set_flags: true, ..
-                        }
-                        | Instr::SubReg {
-                            set_flags: true, ..
-                        } => {
-                            state.extra = None;
-                        }
-                        _ => {}
-                    }
-                    state.regs.insert(dest, result.value);
-                }
-            }
-            Ok(Step::Edges(vec![(index + 1, state)]))
-        },
-        |_, index, state| {
-            let line = func.instrs[index].line;
-            if let Some((reg, _)) = changed_preserved(
-                kept.iter().copied().filter(|&(reg, _)| reg != LR),
-                |r| state.regs.get(&r),
-                |a, b| equivalent(&state, &base, a, b),
-            ) {
-                return Err(CheckError::new(
-                    Rule::RetPreserved,
-                    line,
-                    format!(
-                        "{} does not hold its entry value",
-                        Target::Thumb.reg_name(Reg(reg)),
-                    ),
-                ));
-            }
-            let mut output = BTreeMap::new();
-            crate::point::seed_bindings(
-                &mut output,
-                &sig.out_vars,
-                sig.outs.iter().filter_map(|(r, expected)| {
-                    state.regs.get(&r.0).map(|actual| (expected, actual))
-                }),
-            );
-            let mut fields = Vec::new();
-            for (index, clause) in sig.borrow.iter().enumerate() {
-                if entails(&state, &base, &Formula::negate(clause.guard.clone())) {
-                    continue;
-                }
-                let cap = state
-                    .caps
-                    .iter()
-                    .find(|cap| cap.origin == Some(index))
-                    .unwrap();
-                if let CapKind::Bytes { fields: known, .. } = &cap.kind {
-                    for (offset, expected) in clause.exit_fields() {
-                        let actual = known.get(&offset).ok_or_else(|| {
+                    instr => {
+                        let (dest, lowered) = effect(instr).ok_or_else(|| {
                             error(
-                                Rule::RetBorrow,
-                                line,
-                                "borrowed field value is unknown at return",
+                                Rule::Profile,
+                                p.line,
+                                "instruction outside the Thumb profile",
                             )
                         })?;
-                        fields.push((&clause.guard, expected, actual));
+                        let result = lowered
+                            .evaluate(|r| state.regs.get(&r).cloned())
+                            .map_err(|_| {
+                                error(Rule::Syntax, p.line, "overflow in an index expression")
+                            })?
+                            .ok_or_else(|| {
+                                error(Rule::Profile, p.line, "register operand has no known value")
+                            })?;
+                        if dest == SP
+                            && !entails(&state, &base, &Formula::Dvd(4, result.value.clone()))
+                        {
+                            return Err(error(
+                                Rule::StackShape,
+                                p.line,
+                                "stack adjustment is not aligned",
+                            ));
+                        }
+                        match instr {
+                            Instr::MovImm {
+                                set_flags: true, ..
+                            }
+                            | Instr::MovReg {
+                                set_flags: true, ..
+                            }
+                            | Instr::AddImm {
+                                set_flags: true, ..
+                            }
+                            | Instr::SubImm {
+                                set_flags: true, ..
+                            }
+                            | Instr::AddReg {
+                                set_flags: true, ..
+                            }
+                            | Instr::SubReg {
+                                set_flags: true, ..
+                            } => {
+                                state.extra = None;
+                            }
+                            _ => {}
+                        }
+                        state.regs.insert(dest, result.value);
                     }
                 }
-            }
-            crate::point::seed_bindings(
-                &mut output,
-                &sig.out_vars,
-                fields
-                    .iter()
-                    .filter(|(guard, _, _)| entails(&state, &base, guard))
-                    .map(|(_, expected, actual)| (expected, *actual)),
-            );
-            for (guard, expected, actual) in fields {
-                if !expected
-                    .subst_all(&output)
-                    .and_then(|value| actual.sub(&value))
-                    .is_some_and(|diff| {
-                        entails(
-                            &state,
-                            &base,
-                            &crate::transfer::guarded_fact(guard, Formula::Dvd(1_i128 << 64, diff)),
-                        )
-                    })
-                {
-                    return Err(error(
-                        Rule::RetBorrow,
+                Ok(Step::Edges(vec![(index + 1, state)]))
+            },
+            check_return: &mut |_, index, state| {
+                let line = func.instrs[index].line;
+                if let Some((reg, _)) = changed_preserved(
+                    kept.iter().copied().filter(|&(reg, _)| reg != LR),
+                    |r| state.regs.get(&r),
+                    |a, b| equivalent(&state, &base, a, b),
+                ) {
+                    return Err(CheckError::new(
+                        Rule::RetPreserved,
                         line,
-                        "borrowed field does not satisfy its exit binding",
+                        format!(
+                            "{} does not hold its entry value",
+                            Target::Thumb.reg_name(Reg(reg)),
+                        ),
                     ));
                 }
-            }
-            check_register_contract(
-                &sig.outs,
-                &sig.post,
-                &output,
-                |r| state.regs.get(&r.0),
-                |goal| match goal {
-                    ContractGoal::Register(have, want) => equivalent(&state, &base, have, want),
-                    ContractGoal::Condition(goal) => entails(&state, &base, goal),
-                },
-            )
-            .map_err(|failure| {
-                let message = match failure {
-                    ContractFailure::Register(_) => {
-                        "return register does not satisfy its output binding"
+                let mut output = BTreeMap::new();
+                crate::point::seed_bindings(
+                    &mut output,
+                    &sig.out_vars,
+                    sig.outs.iter().filter_map(|(r, expected)| {
+                        state.regs.get(&r.0).map(|actual| (expected, actual))
+                    }),
+                );
+                let mut fields = Vec::new();
+                for (index, clause) in sig.borrow.iter().enumerate() {
+                    if entails(&state, &base, &Formula::negate(clause.guard.clone())) {
+                        continue;
                     }
-                    ContractFailure::Condition(_) => "return postcondition does not follow",
-                };
-                error(Rule::RetOut, line, message)
-            })?;
-            if match_owned(
-                &state,
-                &base,
-                crate::program::given_capabilities(sig, &output),
-            )
-            .is_none_or(|given| {
-                given.len()
-                    != state
+                    let cap = state
                         .caps
                         .iter()
-                        .filter(|cap| {
-                            cap.origin.is_none()
-                                && !entails(&state, &base, &Formula::negate(cap.guard.clone()))
+                        .find(|cap| cap.origin == Some(index))
+                        .unwrap();
+                    if let CapKind::Bytes { fields: known, .. } = &cap.kind {
+                        for (offset, expected) in clause.exit_fields() {
+                            let actual = known.get(&offset).ok_or_else(|| {
+                                error(
+                                    Rule::RetBorrow,
+                                    line,
+                                    "borrowed field value is unknown at return",
+                                )
+                            })?;
+                            fields.push((&clause.guard, expected, actual));
+                        }
+                    }
+                }
+                crate::point::seed_bindings(
+                    &mut output,
+                    &sig.out_vars,
+                    fields
+                        .iter()
+                        .filter(|(guard, _, _)| entails(&state, &base, guard))
+                        .map(|(_, expected, actual)| (expected, *actual)),
+                );
+                for (guard, expected, actual) in fields {
+                    if !expected
+                        .subst_all(&output)
+                        .and_then(|value| actual.sub(&value))
+                        .is_some_and(|diff| {
+                            entails(
+                                &state,
+                                &base,
+                                &crate::transfer::guarded_fact(
+                                    guard,
+                                    Formula::Dvd(1_i128 << 64, diff),
+                                ),
+                            )
                         })
-                        .count()
-            }) {
-                return Err(error(
-                    Rule::RetGive,
-                    line,
-                    "return must transfer the declared capabilities",
-                ));
-            }
-            Ok(())
-        },
-        |_, index| {
-            error(
-                Rule::Cfg,
-                func.instrs[index].line,
-                "control falls off the end of the function",
-            )
-        },
-        |_, from, to| to <= from,
-        |(names, loop_caps), from, to, state| {
-            let substitution = check_invariant(names, to, &state, &loop_caps[&to])?;
-            let Some(measure) = &invariants[&to].measure else {
-                return Ok(());
-            };
-            crate::transfer::check_decrease(
-                measure,
-                &substitution,
-                crate::transfer::DecreaseProof::SeparateGoals,
-                |fact| entails(&state, &base, fact),
-            )
-            .map_err(|_| {
-                error(
-                    Rule::LoopDecreases,
-                    func.instrs[from].line,
-                    "loop measure must be nonnegative and decrease",
+                    {
+                        return Err(error(
+                            Rule::RetBorrow,
+                            line,
+                            "borrowed field does not satisfy its exit binding",
+                        ));
+                    }
+                }
+                check_register_contract(
+                    &sig.outs,
+                    &sig.post,
+                    &output,
+                    |r| state.regs.get(&r.0),
+                    |goal| match goal {
+                        ContractGoal::Register(have, want) => equivalent(&state, &base, have, want),
+                        ContractGoal::Condition(goal) => entails(&state, &base, goal),
+                    },
                 )
-            })
+                .map_err(|failure| {
+                    let message = match failure {
+                        ContractFailure::Register(_) => {
+                            "return register does not satisfy its output binding"
+                        }
+                        ContractFailure::Condition(_) => "return postcondition does not follow",
+                    };
+                    error(Rule::RetOut, line, message)
+                })?;
+                if match_owned(
+                    &state,
+                    &base,
+                    crate::program::given_capabilities(sig, &output),
+                )
+                .is_none_or(|given| {
+                    given.len()
+                        != state
+                            .caps
+                            .iter()
+                            .filter(|cap| {
+                                cap.origin.is_none()
+                                    && !entails(&state, &base, &Formula::negate(cap.guard.clone()))
+                            })
+                            .count()
+                }) {
+                    return Err(error(
+                        Rule::RetGive,
+                        line,
+                        "return must transfer the declared capabilities",
+                    ));
+                }
+                Ok(())
+            },
+            falls_off: &mut |_, index| {
+                error(
+                    Rule::Cfg,
+                    func.instrs[index].line,
+                    "control falls off the end of the function",
+                )
+            },
+            backward: &mut |_, from, to| to <= from,
+            back_edge: &mut |(names, loop_caps), from, to, state| {
+                let substitution = check_invariant(names, to, &state, &loop_caps[&to])?;
+                let Some(measure) = &invariants[&to].measure else {
+                    return Ok(());
+                };
+                crate::transfer::check_decrease(
+                    measure,
+                    &substitution,
+                    crate::transfer::DecreaseProof::SeparateGoals,
+                    |fact| entails(&state, &base, fact),
+                )
+                .map_err(|_| {
+                    error(
+                        Rule::LoopDecreases,
+                        func.instrs[from].line,
+                        "loop measure must be nonnegative and decrease",
+                    )
+                })
+            },
         },
     )?;
     Ok(Record {

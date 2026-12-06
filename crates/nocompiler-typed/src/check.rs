@@ -1069,48 +1069,50 @@ impl<'a> FnCheck<'a> {
             order,
             n,
             (usize::MAX, entry),
-            |ck, ix, edges| {
-                ck.line = ck.f.instrs[ix].line;
-                if edges.is_empty() {
-                    return Ok(None);
-                }
-                let st = if let Some((inv, line)) = ck.f.invs.get(&ix).cloned() {
-                    ck.build_point(ix, &inv, line, edges)?
-                } else {
-                    ck.join(edges.into_iter().map(|e| e.1).collect())?
-                };
-                if ck.ck.record {
-                    let state = ck.fstate(&st);
-                    ck.states.push((ix, ck.f.instrs[ix].line, state));
-                    ck.snapshots.push((ix, st.clone()));
-                }
-                Ok(Some(st))
-            },
-            |ck, ix, st| {
-                use crate::cfg::Step;
-                if matches!(&ck.f.instrs[ix].instr, Instr::Jalr { .. }) {
-                    return Ok(Step::Return(st));
-                }
-                Ok(Step::Edges(
-                    ck.step(ix, st)?
-                        .into_iter()
-                        .map(|(to, st)| (to, (ix, st)))
-                        .collect(),
-                ))
-            },
-            |ck, ix, state| ck.ret(&state, None, ix),
-            |ck, ix| {
-                CheckError::new(
-                    Rule::Cfg,
-                    ck.f.instrs[ix].line,
-                    "control falls off the end of the function",
-                )
-                .into()
-            },
-            |ck, ix, to| ck.back.contains(&(ix, to)),
-            |ck, ix, to, edge| {
-                ck.line = ck.f.instrs[ix].line;
-                ck.back_edge(ix, to, edge.1)
+            crate::cfg::PointPolicy {
+                point: &mut |ck, ix, edges| {
+                    ck.line = ck.f.instrs[ix].line;
+                    if edges.is_empty() {
+                        return Ok(None);
+                    }
+                    let st = if let Some((inv, line)) = ck.f.invs.get(&ix).cloned() {
+                        ck.build_point(ix, &inv, line, edges)?
+                    } else {
+                        ck.join(edges.into_iter().map(|e| e.1).collect())?
+                    };
+                    if ck.ck.record {
+                        let state = ck.fstate(&st);
+                        ck.states.push((ix, ck.f.instrs[ix].line, state));
+                        ck.snapshots.push((ix, st.clone()));
+                    }
+                    Ok(Some(st))
+                },
+                transfer: &mut |ck, ix, st| {
+                    use crate::cfg::Step;
+                    if matches!(&ck.f.instrs[ix].instr, Instr::Jalr { .. }) {
+                        return Ok(Step::Return(st));
+                    }
+                    Ok(Step::Edges(
+                        ck.step(ix, st)?
+                            .into_iter()
+                            .map(|(to, st)| (to, (ix, st)))
+                            .collect(),
+                    ))
+                },
+                check_return: &mut |ck, ix, state| ck.ret(&state, None, ix),
+                falls_off: &mut |ck, ix| {
+                    CheckError::new(
+                        Rule::Cfg,
+                        ck.f.instrs[ix].line,
+                        "control falls off the end of the function",
+                    )
+                    .into()
+                },
+                backward: &mut |ck, ix, to| ck.back.contains(&(ix, to)),
+                back_edge: &mut |ck, ix, to, edge| {
+                    ck.line = ck.f.instrs[ix].line;
+                    ck.back_edge(ix, to, edge.1)
+                },
             },
         )
     }
