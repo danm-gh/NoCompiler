@@ -1,0 +1,40 @@
+theorem exit_scan :
+    scan4 (exitOk (fetchG getL @BASE@) [(@LO@, @LEN@)] deadK (outsV cert)) @LO@ @NW@ = true := by
+  decide +kernel
+
+theorem exits_ok : ∀ pc, (regionDL fnL []).mem pc → (pc - fnL.entry).toNat % 4 = 0 →
+    exitOk imgL.fetch (regionDL fnL []) deadK (outsV cert) pc = true := by
+  intro pc hD ha
+  have hm := (region_mem pc).mp hD
+  rw [region_eq, fetchL, fnL_entry] at *
+  exact scan4_sound exit_scan pc (by omega) ha
+
+theorem ret_ok : retOk deadK (outsV cert) callSites = true := by decide +kernel
+
+theorem ra_init {inL : Linux.Input} {chL : LinuxRV64.Choice} {fp : NoCompiler.Reg → Word} :
+    RaInv (regionDL fnL []) callSites (initM elfL inL chL fp) := by
+  intro _ hD
+  have : (initM elfL inL chL fp).integer.pc = @ENTRY@ := rfl
+  rw [this, region_eq] at hD
+  exact absurd hD (by decide)
+
+/-- **H-exit**, from the checks (the region's exits land where the dead map allows only the
+    observed registers to agree), H-dyn and the input contracts H-call and H-callsp. -/
+theorem exit (E : SysEnv) {inL : Linux.Input} {chL : LinuxRV64.Choice}
+    (fp : NoCompiler.Reg → Word)
+    (hdyn : DynHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry)
+    (hcall : CallHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry callSites)
+    (hsp : CallSpHyp E imgL fullDom (initM elfL inL chL fp) callSites) :
+    ExitHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) deadK (outsV cert) :=
+  exitHyp_of_scan (cfiHyp_of_scan @P@.Cfi.scan (@P@.Cfi.atEntry0 inL chL fp) hdyn)
+    @P@.Cfi.scan_strict zero_out region_ok' calls_ok init_out ra_init hcall hsp exits_ok ret_ok
+
+/-- **H-sys with dead registers**, from register locality (environment assumption) and the input
+    contracts H-sysmiss and H-sysdead. -/
+theorem sysV (E : SysEnv) {inL : Linux.Input} {chL : LinuxRV64.Choice}
+    (fp : NoCompiler.Reg → Word) (hloc : EnvRegs E linuxFoot linuxRegs)
+    (hmiss : SysMissHyp E imgL fullDom (initM elfL inL chL fp) linuxFoot Z)
+    (hsd : SysDeadHyp E imgL fullDom (initM elfL inL chL fp) linuxRegs deadK) :
+    SysHypV E imgL imgR fullDom (initM elfL inL chL fp) Z deadK :=
+  sysHypV_of_regs hloc hmiss hsd dead_ok noEcall_ok hfetch
+

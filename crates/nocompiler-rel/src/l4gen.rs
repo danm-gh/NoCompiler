@@ -23,6 +23,31 @@ use std::process::{Command, ExitCode};
 use nocompiler_rv::isa::{IOp, Instr, Reg, decode};
 
 /// All 31 registers, in the order the region certificate lists them.
+/// The registers a caller sees after the call besides the results (RISC-V psABI): the
+/// callee-saved `s0`–`s11`, and `ra`, `sp`, `gp`, `tp`.
+const ABI_KEPT: &str = "ra,sp,gp,tp,s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11";
+/// The caller-saved registers (`t0`–`t6`, `a0`–`a7`).
+const CALLER_SAVED: [u8; 15] = [5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 28, 29, 30, 31];
+
+/// The result registers of the candidate's signature (`#:   out a0: …, a1: …`), as numbers;
+/// `None` for a register other than `a0`–`a7`.
+fn header_outs(header: &[&str]) -> Option<Vec<u8>> {
+    let mut v = Vec::new();
+    for l in header {
+        let Some(r) = l.trim_start_matches("#:").trim().strip_prefix("out ") else {
+            continue;
+        };
+        for item in r.split(',') {
+            let name = item.split(':').next()?.trim();
+            let n = name.strip_prefix('a').and_then(|k| k.parse::<u8>().ok())?;
+            if n > 7 {
+                return None;
+            }
+            v.push(10 + n);
+        }
+    }
+    Some(v)
+}
 const ALL_OUTS: &str = "a0,a1,a2,a3,a4,a5,a6,a7,ra,sp,gp,tp,t0,t1,t2,s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,t3,t4,t5,t6";
 /// Text bytes per kernel walk (`walkT`) of the control-flow and immediate-pair scans.
 const TEXT_CHUNK: u64 = 0xc000;
@@ -489,6 +514,38 @@ impl L4Args {
             let _ = writeln!(orig, "\t{s}");
         }
 
+        // The observed registers: the ABI outputs when the registers they leave out are dead
+        // after every return site (`dead_map`), else all.
+        let rets: Vec<u64> = call_sites(&text, ts.vaddr, ts.vaddr + ts.filesz, lo)
+            .into_iter()
+            .map(|s| s + 4)
+            .collect();
+        let outs_r = header_outs(&header);
+        let dead = outs_r.as_ref().and_then(|o| {
+            let k0: BTreeSet<u8> = CALLER_SAVED
+                .into_iter()
+                .filter(|r| !o.contains(r))
+                .collect();
+            dead_map(&text, &rets, &k0, lo, hi)
+        });
+        let abi_outs = match &outs_r {
+            Some(o) => {
+                o.iter()
+                    .map(|r| format!("a{},", r - 10))
+                    .collect::<String>()
+                    + ABI_KEPT
+            }
+            None => ALL_OUTS.into(),
+        };
+        eprintln!(
+            "l4: observed registers: {}",
+            if dead.is_some() {
+                "ABI outputs and callee-saved (dead map)"
+            } else {
+                "all"
+            }
+        );
+
         // The region proof.
         let keep = match &self.keep {
             Some(k) => k.clone(),
@@ -514,7 +571,14 @@ impl L4Args {
             .arg(format!("{}:{fname}", orig_s.display()))
             .arg(format!("{cand_path}:{fname}"))
             .args([
-                "--outs", ALL_OUTS, "--zone", "0", "--infer", "lean", "--kernel", "--keep",
+                "--outs",
+                if dead.is_some() { &abi_outs } else { ALL_OUTS },
+                "--zone",
+                "0",
+                "--infer",
+                "lean",
+                "--kernel",
+                "--keep",
             ])
             .arg(&pdir)
             .env("LD_LLD", &wrapper)
@@ -752,6 +816,31 @@ impl L4Args {
                 ("NW", (len / 4).to_string()),
                 ("NH", (len / 2).to_string()),
                 ("SITES", sites_l),
+                (
+                    "OUTSOK",
+                    if dead.is_some() {
+                        String::new()
+                    } else {
+                        "theorem outs_ok : outsAll cert = true := by decide +kernel\n".into()
+                    },
+                ),
+                (
+                    "DEADK",
+                    match &dead {
+                        Some(k) => format!(
+                            "[{}]",
+                            k.iter()
+                                .map(|(pc, rs)| format!(
+                                    "({}, [{}])",
+                                    hex(*pc),
+                                    rs.iter().map(u8::to_string).collect::<Vec<_>>().join(", ")
+                                ))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                        None => String::new(),
+                    },
+                ),
                 ("SIGPRE", sig_pre_thms(&cert)?),
                 (
                     "FREE",
@@ -811,7 +900,15 @@ impl L4Args {
             g.region(&stage1, &cert, &fname, path, &cand_path)?,
         )?;
         write("RegionOk", g.fill(include_str!("l4gen/RegionOk.lean.in")))?;
-        write("Elf", g.fill(include_str!("l4gen/Elf.lean.in")))?;
+        let l4thm = if dead.is_some() {
+            include_str!("l4gen/ElfL4Dead.lean.in")
+        } else {
+            include_str!("l4gen/ElfL4.lean.in")
+        };
+        write(
+            "Elf",
+            g.fill(&include_str!("l4gen/Elf.lean.in").replace("@L4THM@", l4thm)),
+        )?;
         write("Parsed", g.fill(include_str!("l4gen/Parsed.lean.in")))?;
         let tcs = chunks(t0, t0 + tsz, TEXT_CHUNK);
         let mut walks = String::new();
@@ -841,7 +938,15 @@ impl L4Args {
             "Cfi",
             g.fill(&include_str!("l4gen/Cfi.lean.in").replace("@WALKS@", &walks)),
         )?;
-        write("Hyps", g.fill(include_str!("l4gen/Hyps.lean.in")))?;
+        let hyps_dead = if dead.is_some() {
+            include_str!("l4gen/HypsDead.lean.in")
+        } else {
+            ""
+        };
+        write(
+            "Hyps",
+            g.fill(&include_str!("l4gen/Hyps.lean.in").replace("@HYPSDEAD@", hyps_dead)),
+        )?;
         let mut tw = String::new();
         for (i, (a, b)) in tcs.iter().enumerate() {
             let _ = writeln!(
@@ -910,7 +1015,14 @@ impl L4Args {
                     .replace("@DATAWALKS@", &dw),
             ),
         )?;
-        write("Main", g.fill(include_str!("l4gen/Main.lean.in")))?;
+        write(
+            "Main",
+            g.fill(if dead.is_some() {
+                include_str!("l4gen/MainDead.lean.in")
+            } else {
+                include_str!("l4gen/Main.lean.in")
+            }),
+        )?;
         println!(
             "{}",
             serde_json::json!({
@@ -1118,6 +1230,98 @@ fn free_pre(sig: &str) -> bool {
         }
     }
     no_fp(sig) && sig.contains("take := [], pre := .tt,")
+}
+
+/// The `jalr ra` of each `auipc ra; jalr ra` pair in `[a, b)` targeting `lo`.
+fn call_sites(text: &Text, a: u64, b: u64, lo: u64) -> BTreeSet<u64> {
+    let mut sites = BTreeSet::new();
+    for pc in (a..b).step_by(2) {
+        if let (Some(w1), Some(w2)) = (text.get(pc, 4), text.get(pc + 4, 4))
+            && let (Some(Instr::Auipc(Reg(1), i)), Some(Instr::Jalr(Reg(1), Reg(1), o))) = (
+                decode(w1).filter(|_| w1 & 3 == 3),
+                decode(w2).filter(|_| w2 & 3 == 3),
+            )
+            && pc
+                .wrapping_add(upper(i.value) as u64)
+                .wrapping_add(o.signed() as u64)
+                & !1
+                == lo
+        {
+            sites.insert(pc + 4);
+        }
+    }
+    sites
+}
+
+/// The dead map (`Rel/ReplaceMixedDead`, `deadOk`): forward from each return site with the
+/// registers `k0` (caller-saved, not results), each instruction dropping the register it writes, until none is left.
+/// `None` when an instruction reads one of them, a dynamic jump or a compressed or undecoded
+/// instruction is met with one left, or the walk enters the region `[lo, hi)`. An `ecall` keeps
+/// them (`SysDeadHyp` asks that the call reads none); a pc fetching nothing ends the walk.
+fn dead_map(
+    text: &Text,
+    rets: &[u64],
+    k0: &BTreeSet<u8>,
+    lo: u64,
+    hi: u64,
+) -> Option<Vec<(u64, Vec<u8>)>> {
+    use std::collections::BTreeMap;
+    let mut map: BTreeMap<u64, BTreeSet<u8>> = BTreeMap::new();
+    let mut work: Vec<u64> = Vec::new();
+    let join =
+        |map: &mut BTreeMap<u64, BTreeSet<u8>>, work: &mut Vec<u64>, q: u64, k: &BTreeSet<u8>| {
+            let e = map.entry(q).or_default();
+            if !k.is_subset(e) {
+                e.extend(k.iter().copied());
+                work.push(q);
+            }
+        };
+    for &q in rets {
+        join(&mut map, &mut work, q, k0);
+    }
+    let mut fuel = 100_000;
+    while let Some(pc) = work.pop() {
+        fuel -= 1;
+        if fuel == 0 || (lo <= pc && pc < hi) {
+            return None;
+        }
+        let k = map[&pc].clone();
+        let w = match text.fetch(pc) {
+            None => continue,
+            Some((4, w)) => w,
+            Some(_) => return None,
+        };
+        let i = decode(w)?;
+        if let Instr::Ecall = i {
+            join(&mut map, &mut work, pc + 4, &k);
+            continue;
+        }
+        if i.srcs().iter().any(|r| k.contains(&r.0)) {
+            return None;
+        }
+        let mut k2 = k.clone();
+        if let Some(rd) = i.dest() {
+            k2.remove(&rd.0);
+        }
+        if k2.is_empty() {
+            continue;
+        }
+        let succs = match i {
+            Instr::Jal(_, o) => vec![pc.wrapping_add(o.signed() as u64)],
+            Instr::Branch(_, _, _, o) => vec![pc + 4, pc.wrapping_add(o.signed() as u64)],
+            Instr::Jalr(..) | Instr::Unimp | Instr::Ecall => return None,
+            _ => vec![pc + 4],
+        };
+        for q in succs {
+            join(&mut map, &mut work, q, &k2);
+        }
+    }
+    Some(
+        map.into_iter()
+            .filter(|(_, k)| !k.is_empty())
+            .map(|(pc, k)| (pc, k.into_iter().collect()))
+            .collect(),
+    )
 }
 
 /// The certificate with its agreement table's entries split out (`ref_k`), each entry checked by
