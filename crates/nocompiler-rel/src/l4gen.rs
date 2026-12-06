@@ -31,24 +31,16 @@ const ABI_KEPT: &str = "ra,sp,gp,tp,s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11";
 /// The caller-saved registers (`t0`–`t6`, `a0`–`a7`).
 const CALLER_SAVED: [u8; 15] = [5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 28, 29, 30, 31];
 
-/// The result registers of the candidate's signature (`#:   out a0: …, a1: …`), as numbers;
-/// `None` for a register other than `a0`–`a7`.
-fn header_outs(header: &[&str]) -> Option<Vec<u8>> {
-    let mut v = Vec::new();
-    for l in header {
-        let Some(r) = l.trim_start_matches("#:").trim().strip_prefix("out ") else {
-            continue;
-        };
-        for item in r.split(',') {
-            let name = item.split(':').next()?.trim();
-            let n = name.strip_prefix('a').and_then(|k| k.parse::<u8>().ok())?;
-            if n > 7 {
-                return None;
-            }
-            v.push(10 + n);
-        }
-    }
-    Some(v)
+/// The result registers of the candidate function's signature (its `out` list, from the typed
+/// parser's structured signature), as numbers; `None` for a register other than `a0`–`a7`, or
+/// when the file does not parse or has no signature for `fname` (then every register is observed).
+fn sig_outs(src: &str, fname: &str) -> Option<Vec<u8>> {
+    let prog = nocompiler_typed::asm::parse(src).ok()?;
+    let (sig, _) = prog.sigs.iter().find(|(s, _)| s.name == fname)?;
+    sig.outs
+        .iter()
+        .map(|o| (10..=17).contains(&o.reg.0).then_some(o.reg.0))
+        .collect()
 }
 const ALL_OUTS: &str = "a0,a1,a2,a3,a4,a5,a6,a7,ra,sp,gp,tp,t0,t1,t2,s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,t3,t4,t5,t6";
 /// Text bytes per kernel walk (`walkT`) of the control-flow and immediate-pair scans.
@@ -104,12 +96,144 @@ pub struct L4Args {
     pub region_proof: Option<(String, String)>,
 }
 
-/// The axioms `#print axioms THEOREM` reported in a build log.
-fn lean_axioms(log: &str, theorem: &str) -> Option<Vec<String>> {
-    let tag = format!("'{theorem}' depends on axioms:");
-    let line = log.lines().find(|l| l.contains(&tag))?;
-    let list = line.split('[').nth(1)?.split(']').next()?;
-    Some(list.split(',').map(|a| a.trim().to_string()).collect())
+/// The library modules (`NoCompiler.*`) the generated modules in `dir` import: the audit's
+/// trusted roots (the caller adds the generated modules elaborated before any hand-written one).
+pub(crate) fn generated_imports(dir: &Path) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let Ok(text) = fs::read_to_string(e.path()) else {
+                continue;
+            };
+            for l in text.lines() {
+                if let Some(m) = l.strip_prefix("import ").map(str::trim)
+                    && m.starts_with("NoCompiler.")
+                {
+                    out.insert(m.to_owned());
+                }
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Build a generated L4 instance and audit its theorem (`nocompiler_typed::audit`): the proof
+/// counts only when the build succeeds, the audit accepts the theorem in kernel mode (standard
+/// axioms only, the generated statement, no elaboration-changing hand-written module), and the
+/// input files are unchanged. Fail-closed: every other outcome is an error.
+pub(crate) struct ProofBuild<'a> {
+    pub(crate) lean: &'a Path,
+    pub(crate) lean_dir: &'a Path,
+    pub(crate) dir: &'a Path,
+    pub(crate) keep: &'a Path,
+    pub(crate) module: String,
+    pub(crate) theorem: String,
+    pub(crate) trusted: Vec<String>,
+    pub(crate) untrusted: Vec<String>,
+    /// `(role, path, sha256)` of each input the theorem is about; re-hashed after the build.
+    pub(crate) artifacts: Vec<(String, PathBuf, String)>,
+    pub(crate) tag: &'a str,
+}
+
+/// The prefix of an error from a failed build (`reason: build-failed`).
+pub(crate) const BUILD_FAILED: &str = "lake build";
+/// The prefix of an error from a failed proof audit (`reason: audit-failed`).
+pub(crate) const AUDIT_FAILED: &str = "proof audit failed";
+
+impl ProofBuild<'_> {
+    pub(crate) fn build_and_audit(&self, report: &mut serde_json::Value) -> Result<(), String> {
+        let target = &self.module;
+        let generated: Vec<(PathBuf, String)> = fs::read_dir(self.dir)
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "lean"))
+            .map(|e| {
+                let p = e.path();
+                let h = fs::read(&p).map(|b| sha256_hex(&b)).unwrap_or_default();
+                (p, h)
+            })
+            .collect();
+        let nc = Command::new("sh")
+            .args(["-c", "command -v nc-lean"])
+            .output();
+        let mut cmd = if nc.is_ok_and(|o| o.status.success()) {
+            let mut c = Command::new("nc-lean");
+            c.args(["-t", "5400", "--", "lake", "build", target]);
+            c
+        } else {
+            let mut c = Command::new("lake");
+            c.args(["build", target]);
+            c
+        };
+        let out = cmd
+            .current_dir(self.lean)
+            .output()
+            .map_err(|e| e.to_string())?;
+        let log = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
+        fs::write(self.keep.join("build.log"), &log).map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            for d in diagnose(self.dir, &log) {
+                eprintln!("{}: {d}", self.tag);
+            }
+            return Err(format!(
+                "{BUILD_FAILED} {target} failed (log: {})",
+                self.keep.join("build.log").display()
+            ));
+        }
+        eprintln!("{}: built {target}", self.tag);
+        report["built"] = serde_json::json!(true);
+        let spec = nocompiler_typed::audit::AuditSpec {
+            imports: std::iter::once(target.clone())
+                .chain(self.untrusted.iter().cloned())
+                .collect(),
+            trusted: self.trusted.clone(),
+            untrusted: self.untrusted.clone(),
+            theorem: Some((self.theorem.clone(), target.clone())),
+        };
+        let audit = nocompiler_typed::audit::run_audit(
+            self.lean_dir,
+            &spec,
+            nocompiler_typed::prove::AxiomPolicy::Kernel,
+        );
+        if let Some(r) = &audit.report {
+            report["audit"] = serde_json::json!({
+                "theorem": r.theorem,
+                "axioms": r.axioms,
+                "untrusted_modules": r.untrusted_modules,
+                "statement_deps": r.statement_deps,
+                "violations": r.violations,
+            });
+        }
+        let axioms = audit.verdict.map_err(|e| format!("{AUDIT_FAILED}: {e}"))?;
+        // The generated modules and the inputs are the ones the theorem was built from.
+        for (p, h) in &generated {
+            if fs::read(p).map(|b| sha256_hex(&b)).ok().as_ref() != Some(h) {
+                return Err(format!(
+                    "{AUDIT_FAILED}: {} changed during the build",
+                    p.display()
+                ));
+            }
+        }
+        let mut artifacts = serde_json::Map::new();
+        for (role, path, h) in &self.artifacts {
+            if fs::read(path).map(|b| sha256_hex(&b)).ok().as_ref() != Some(h) {
+                return Err(format!(
+                    "{AUDIT_FAILED}: {} changed during verification",
+                    path.display()
+                ));
+            }
+            artifacts.insert(
+                role.clone(),
+                serde_json::json!({"path": path.display().to_string(), "sha256": h}),
+            );
+        }
+        report["axioms"] = serde_json::json!(axioms);
+        report["artifacts"] = serde_json::Value::Object(artifacts);
+        report["trust"] = serde_json::json!("kernel");
+        report["verified"] = serde_json::json!(true);
+        Ok(())
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -571,7 +695,7 @@ impl L4Args {
             .into_iter()
             .map(|s| s + 4)
             .collect();
-        let outs_r = header_outs(&header);
+        let outs_r = sig_outs(&cand_src, &fname);
         let dead = outs_r.as_ref().and_then(|o| {
             let k0: BTreeSet<u8> = CALLER_SAVED
                 .into_iter()
@@ -669,6 +793,12 @@ impl L4Args {
             .env("LD_LLD", &wrapper);
         if let Some(cert) = &self.cert {
             prove.arg("--cert").arg(cert);
+        }
+        // A hand-written region proof needs the region's definitions, not the checkers'
+        // verdicts: export the functions even when the typed checker rejects them (the
+        // statement `Elf.region_equiv` carries the signatures' pre and the observation).
+        if self.region_proof.is_some() {
+            prove.env("REL_EXPORT_REJECTED", "1");
         }
         let out = prove.output().map_err(|e| e.to_string())?;
         fs::write(keep.join("prove.stdout"), &out.stdout).map_err(|e| e.to_string())?;
@@ -886,7 +1016,7 @@ impl L4Args {
                 ("ELFPATH", relative(&elf_path, &dir)),
                 ("ELFNAME", path.to_owned()),
                 ("CAND", cand_path.clone()),
-                ("SHA", sha[..8].to_owned() + "…"),
+                ("SHA", sha.clone()),
                 ("D", d.to_string()),
                 ("FS", fsize.to_string()),
                 ("SEGS", segs),
@@ -1171,42 +1301,37 @@ impl L4Args {
             "dead_jump_contract": dead_x,
             "theorem": format!("{p}.Main.l4_contracts"),
             "built": false,
+            "verified": false,
         });
         if self.build {
-            let target = format!("{p}.Main");
-            let nc = Command::new("sh")
-                .args(["-c", "command -v nc-lean"])
-                .output();
-            let mut cmd = if nc.is_ok_and(|o| o.status.success()) {
-                let mut c = Command::new("nc-lean");
-                c.args(["-t", "5400", "--", "lake", "build", &target]);
-                c
-            } else {
-                let mut c = Command::new("lake");
-                c.args(["build", &target]);
-                c
+            let module = format!("{p}.Main");
+            let mut trusted = generated_imports(&dir);
+            trusted.push(format!("{p}.Region"));
+            let proof = ProofBuild {
+                lean: &self.lean,
+                lean_dir: &lean_dir,
+                dir: &dir,
+                keep: &keep,
+                module: module.clone(),
+                theorem: format!("{module}.l4_contracts"),
+                trusted,
+                untrusted: hand.iter().map(|(m, _)| m.clone()).collect(),
+                artifacts: vec![
+                    ("original_elf".into(), elf_path.clone(), sha.clone()),
+                    (
+                        "candidate".into(),
+                        fs::canonicalize(&cand_path).map_err(|e| e.to_string())?,
+                        sha256_hex(cand_src.as_bytes()),
+                    ),
+                    (
+                        "candidate_elf".into(),
+                        keep.join("cand.elf"),
+                        sha256_hex(&cand_elf),
+                    ),
+                ],
+                tag: "l4",
             };
-            let out = cmd
-                .current_dir(&self.lean)
-                .output()
-                .map_err(|e| e.to_string())?;
-            let log = String::from_utf8_lossy(&out.stdout).into_owned()
-                + &String::from_utf8_lossy(&out.stderr);
-            fs::write(keep.join("build.log"), &log).map_err(|e| e.to_string())?;
-            if !out.status.success() {
-                for d in diagnose(&dir, &log) {
-                    eprintln!("l4: {d}");
-                }
-                return Err(format!(
-                    "lake build {target} failed (log: {})",
-                    keep.join("build.log").display()
-                ));
-            }
-            eprintln!("l4: built {target}");
-            report["built"] = serde_json::json!(true);
-            if let Some(axs) = lean_axioms(&log, &format!("{p}.Main.l4_contracts")) {
-                report["axioms"] = serde_json::json!(axs);
-            }
+            proof.build_and_audit(&mut report)?;
         }
         Ok(report)
     }
@@ -1745,10 +1870,41 @@ fn set_exec(p: &Path) -> Result<(), String> {
     fs::set_permissions(p, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())
 }
 
-fn sha256_hex(b: &[u8]) -> String {
+pub(crate) fn sha256_hex(b: &[u8]) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(b)
         .iter()
         .map(|x| format!("{x:02x}"))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CAND: &str = "#: fn identity [n]
+#:   in a0: int(n)
+#:   where 0 ≤ n
+#:   out a1: int
+#:   stack 0
+    .text
+    .globl identity
+identity:
+    mv a1, a0
+    ret
+";
+
+    /// The result registers come from the parsed signature of the named function.
+    #[test]
+    fn sig_outs_from_the_structured_signature() {
+        assert_eq!(sig_outs(CAND, "identity"), Some(vec![11]));
+        // another function: no signature, every register observed
+        assert_eq!(sig_outs(CAND, "other"), None);
+        // a result outside a0–a7
+        let s0 = CAND.replace("out a1: int", "out s0: int");
+        assert_eq!(sig_outs(&s0, "identity"), None);
+        // a commented-out `out` line is not a result (the old text scan read any `#: … out`)
+        let two = CAND.replace("#:   stack 0", "#:   stack 0\n# out a2: int");
+        assert_eq!(sig_outs(&two, "identity"), Some(vec![11]));
+    }
 }

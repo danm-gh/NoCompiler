@@ -701,14 +701,18 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(format!("{}: {e}", exp.display())),
             }
-            let check = ck
-                .arg("check")
+            ck.arg("check")
                 .arg(&checked)
                 .arg("--export-lean")
                 .arg(&exp)
                 .arg("--image")
-                .arg(&elf)
-                .output();
+                .arg(&elf);
+            // `REL_EXPORT_REJECTED=1` (l4 with a hand-written region proof): the definitions of
+            // a function the typed checker rejects too; its `Fn.check` stays false.
+            if env_or("REL_EXPORT_REJECTED", "") == "1" {
+                ck.arg("--export-rejected");
+            }
+            let check = ck.output();
             if let Ok(body) = std::fs::read_to_string(&exp) {
                 let ident: String = f
                     .chars()
@@ -3704,19 +3708,30 @@ impl VerifyArgs {
         };
         match args.generate() {
             Ok(Value::Object(m)) => {
-                let built = m.get("built").and_then(Value::as_bool) == Some(true);
+                // Verified only through the audit (`l4gen::ProofBuild`): built is not enough.
+                let verified = m.get("verified").and_then(Value::as_bool) == Some(true);
                 let dir = m
                     .get("dir")
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_owned();
                 res.extend(m);
-                res.insert(
-                    "status".into(),
-                    json!(if built { "verified-l4" } else { "generated" }),
-                );
                 res.insert("assumptions".into(), json!(l4_assumptions(&dir)));
-                (res, 0)
+                if verified {
+                    res.insert("status".into(), json!("verified-l4"));
+                    (res, 0)
+                } else if self.no_build {
+                    res.insert("status".into(), json!("generated"));
+                    (res, 0)
+                } else {
+                    res.insert("status".into(), json!("not-established"));
+                    res.insert("reason".into(), json!("audit-failed"));
+                    res.insert(
+                        "error".into(),
+                        json!("built without an accepted proof audit"),
+                    );
+                    (res, 1)
+                }
             }
             Ok(v) => {
                 res.insert("status".into(), json!("tool-error"));
@@ -3725,6 +3740,7 @@ impl VerifyArgs {
             }
             Err(e) => {
                 res.insert("status".into(), json!("not-established"));
+                res.insert("reason".into(), json!(l4_failure_reason(&e)));
                 res.insert("error".into(), json!(e));
                 (res, 1)
             }
@@ -3782,14 +3798,20 @@ impl VerifyArgs {
         };
         match spec.generate() {
             Ok(v) => {
+                let verified = v.get("verified").and_then(Value::as_bool) == Some(true);
                 res.insert(
                     "status".into(),
-                    json!(if !self.no_build {
+                    json!(if verified {
                         "verified-l4"
-                    } else {
+                    } else if self.no_build {
                         "generated"
+                    } else {
+                        "not-established"
                     }),
                 );
+                if !verified && !self.no_build {
+                    res.insert("reason".into(), json!("audit-failed"));
+                }
                 if let Value::Object(m) = v {
                     let dir = m
                         .get("dir")
@@ -3799,14 +3821,29 @@ impl VerifyArgs {
                     res.extend(m);
                     res.insert("assumptions".into(), json!(l4_assumptions(&dir)));
                 }
-                (res, 0)
+                let code = if verified || self.no_build { 0 } else { 1 };
+                (res, code)
             }
             Err(e) => {
-                res.insert("status".into(), json!("failed"));
+                res.insert("status".into(), json!("not-established"));
+                res.insert("reason".into(), json!(l4_failure_reason(&e)));
                 res.insert("error".into(), json!(e));
                 (res, 1)
             }
         }
+    }
+}
+
+/// Why a generated L4 instance is not established, from its generation error.
+fn l4_failure_reason(e: &str) -> &'static str {
+    if e.starts_with(crate::l4gen::AUDIT_FAILED) {
+        "audit-failed"
+    } else if e.starts_with(crate::l4gen::BUILD_FAILED) {
+        "build-failed"
+    } else if e.contains("not accepted") {
+        "checker-incomplete"
+    } else {
+        "generation-failed"
     }
 }
 

@@ -24,3 +24,4 @@ import NoCompiler.ISA.RV64.Step
 the mixed-width machine, the typed semantics and the relational adapters.
 Entry module: imports every `NoCompiler/ISA/RV64/` module.
 -/
+import NoCompiler.ISA.RV64.Typed.Api

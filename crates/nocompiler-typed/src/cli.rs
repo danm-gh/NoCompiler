@@ -66,6 +66,10 @@ pub struct CheckArgs {
     pub(crate) lean_dir: Option<String>,
     #[arg(long, default_value = "natural")]
     loops: LoopMode,
+    /// Also export the functions the checker rejected (their definitions only: `Fn.check` is
+    /// false for them), for hand-written proofs. The exit status and the ledger are unchanged.
+    #[arg(long, hide = true, requires = "export_lean")]
+    pub(crate) export_rejected: bool,
 }
 
 impl CheckArgs {
@@ -179,6 +183,7 @@ pub fn link(args: LinkArgs) -> ExitCode {
             certs: args.certs,
             lean_dir: args.lean_dir,
             loops: args.loops,
+            export_rejected: false,
         };
         if target == Target::Aarch64 {
             return crate::a64::cli::link_files(&files, &args);
@@ -320,6 +325,7 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
         states,
         export_lean,
         export_json,
+        export_rejected,
         ..
     } = args;
     let image_bytes = match &image_file {
@@ -445,10 +451,24 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
         proof_attempt = Some(serde_json::json!({"status": status, "reason": reason}));
     };
     if let Some(out) = &export_lean {
+        // `--export-rejected`: the rejected functions' definitions too, in the export only.
+        let export_rep;
+        let rep_for_export = if export_rejected {
+            let mut r = rep.clone();
+            for f in &mut r.funcs {
+                if f.export.is_none() {
+                    f.export = f.rejected_export.clone();
+                }
+            }
+            export_rep = r;
+            &export_rep
+        } else {
+            &rep
+        };
         let text = crate::export::to_lean_text(
             proof_program,
             &ck,
-            &rep,
+            rep_for_export,
             &module,
             image.as_ref(),
             code.as_ref(),

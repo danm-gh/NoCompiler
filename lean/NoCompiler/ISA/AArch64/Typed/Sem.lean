@@ -1,11 +1,12 @@
 import NoCompiler.ISA.AArch64.Spec
-import NoCompiler.Typed.Sem
+import NoCompiler.Typed.Signature
 
 /-
-The meaning ⟦σ⟧ of a signature on AArch64: NoCompiler/Typed/Sem.lean's `Sig.Pre` and
-`Sig.Post` read through `A64.reg` and `A64.mem` (registers x0 to x30 and sp as 0 to 31).
-Capabilities, their validity, separation, the pool and the token meanings are Typed/Sem.lean's,
-unchanged: they speak of bytes, not of a machine.
+The meaning ⟦σ⟧ of a signature on AArch64: RV64's `Sig.Pre` and `Sig.Post`
+(ISA/RV64/Typed/Sem.lean) read through `A64.reg` and `A64.mem` (registers x0 to x30 and sp as
+0 to 31). Capabilities, their validity, separation, the pool and the token meanings are
+Typed/Capability.lean's and Typed/Signature.lean's, unchanged: they speak of bytes, not of a
+machine.
 
 Part of the trusted base of an AArch64 result.
 -/

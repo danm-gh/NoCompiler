@@ -113,3 +113,4 @@ import NoCompiler.ISA.AArch64.Typed.Sem
 checker with its soundness, and the relational checker.
 Entry module: imports every `NoCompiler/ISA/AArch64/` module.
 -/
+import NoCompiler.ISA.AArch64.Typed.Api

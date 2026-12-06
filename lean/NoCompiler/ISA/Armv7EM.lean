@@ -35,3 +35,4 @@ import NoCompiler.ISA.Armv7EM.Typed.Sem
 checker with its soundness, and the relational checker.
 Entry module: imports every `NoCompiler/ISA/Armv7EM/` module.
 -/
+import NoCompiler.ISA.Armv7EM.Typed.Api
