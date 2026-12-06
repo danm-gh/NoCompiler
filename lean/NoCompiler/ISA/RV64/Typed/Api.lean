@@ -1,4 +1,5 @@
 import NoCompiler.ISA.RV64.Typed.Guarantees
+import NoCompiler.ISA.RV64.Typed.Interface
 import NoCompiler.Typed.Checker.Soundness
 
 /-!
