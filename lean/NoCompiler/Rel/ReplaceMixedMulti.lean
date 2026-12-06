@@ -80,7 +80,7 @@ def typedSeg {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} (T : Typed.TokEnv)
     obtain ⟨totL, _⟩ := regionSeg (Z := Z) T hc ht ho hz hfp hne heL heR hpa
       (agm_iff.mp (agm_refl Z l)).1
     obtain ⟨a', runF, _⟩ := totL.run
-    exact ⟨_, run_lift (E := E) hbL l.fp runF⟩
+    exact ⟨_, run_lift (E := E) hbL l runF⟩
   matchR l r hl hpc hpre ag l' run := by
     obtain ⟨hsp, hral, hrout, hpa⟩ := hpre
     have heL : Entry (regionDL fL []) fL.entry l.integer := ⟨hpc, hl, hrout, hral, hsp⟩
@@ -185,7 +185,7 @@ def typedSegRd {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} (T : Typed.TokEnv)
     obtain ⟨totL, _⟩ := regionSegRd (Z := Z) T hc ht ho hz hne heL heR hpa hrd
       (agm_iff.mp (agm_refl Z l)).1
     obtain ⟨a', runF, _⟩ := totL.run
-    exact ⟨_, run_lift (E := E) hbL l.fp runF⟩
+    exact ⟨_, run_lift (E := E) hbL l runF⟩
   matchR l r hl hpc hpre ag l' run := by
     obtain ⟨hsp, hral, hrout, a, hpa, hrd⟩ := hpre
     have heL : Entry (regionDL fL []) fL.entry l.integer := ⟨hpc, hl, hrout, hral, hsp⟩
@@ -200,7 +200,7 @@ def typedSegRd {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} (T : Typed.TokEnv)
     obtain ⟨frun, hfl⟩ := run_lower hbL run totL
     obtain ⟨r2, hr2, ag2⟩ := seg _ frun
     rw [hdom] at hr2
-    exact ⟨⟨r2, r.fp⟩, run_lift hbR r.fp hr2, agm_iff.mpr ⟨ag2, hfl.trans hfr⟩⟩
+    exact ⟨{ r with integer := r2 }, run_lift hbR r hr2, agm_iff.mpr ⟨ag2, hfl.trans hfr⟩⟩
 
 /-- A memory-free candidate (`noFpR`) satisfies the read condition for every `Z`: `typedPre`
     gives `typedPreRd`, so `typedSegRd` covers every region `typedSeg` covers. -/
