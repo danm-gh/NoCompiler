@@ -7,9 +7,8 @@ existing `Run`, `Steps` and `Exec`.
 * `PartialRefine`: every finished candidate run is matched by a finished original run (∀∃).
 * `TermPres`: if the original is total, the candidate is total.
 * `TotalRefine`: the original total ⇒ the candidate total and each candidate result an original
-  result. The correctness notion of a replacement.
-* `TotalEquiv`: total refinement both ways.
-* `TraceRefine` / `TraceEquiv`: observable traces of finite prefixes (stuttering allowed).
+  result. A guarantee conditional on the original's termination: from a diverging original it
+  says nothing (docs/rel/replacement.md §2).
 * `Det`: determinism inside the domain; under it the ∀∀ and ∀∃ forms coincide.
 
 Part of the trusted base of a result stated with them: the definitions are read by a reviewer;
@@ -36,18 +35,6 @@ def TermPres (l0 r0 : σ) : Prop :=
 def TotalRefine (obs : σ → σ → Prop) (l0 r0 : σ) : Prop :=
   Exec stepL inL (fun _ => True) l0 →
     Exec stepR inR (fun r => ∃ l, Run stepL inL l0 l ∧ obs l r) r0
-
-/-- Total equivalence (two-way). -/
-def TotalEquiv (obs : σ → σ → Prop) (l0 r0 : σ) : Prop :=
-  TotalRefine stepL stepR inL inR obs l0 r0 ∧
-    TotalRefine stepR stepL inR inL (fun r l => obs l r) r0 l0
-
-/-- Trace refinement: every trace a candidate prefix shows is shown by some original prefix. -/
-def TraceRefine {Ev : Type} (tr : σ → List Ev) (l0 r0 : σ) : Prop :=
-  ∀ r, Steps stepR inR r0 r → ∃ l, Steps stepL inL l0 l ∧ tr l = tr r
-
-def TraceEquiv {Ev : Type} (tr : σ → List Ev) (l0 r0 : σ) : Prop :=
-  TraceRefine stepL stepR inL inR tr l0 r0 ∧ TraceRefine stepR stepL inR inL tr r0 l0
 
 end
 
