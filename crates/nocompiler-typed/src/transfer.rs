@@ -100,3 +100,21 @@ impl Access<'_> {
         ]
     }
 }
+
+/// Two half-open byte ranges do not overlap.
+pub(crate) fn ranges_apart(a: (&Lin, &Lin), b: (&Lin, &Lin)) -> Option<Formula> {
+    Some(Formula::or(vec![
+        Formula::le(a.1, b.0)?,
+        Formula::le(b.1, a.0)?,
+    ]))
+}
+
+/// Equal affine expressions need no solver call, even for modular equality.
+pub(crate) fn equal_modulo(
+    a: &Lin,
+    b: &Lin,
+    modulus: i128,
+    mut entails: impl FnMut(&Formula) -> bool,
+) -> bool {
+    a == b || a.sub(b).is_some_and(|d| entails(&Formula::Dvd(modulus, d)))
+}

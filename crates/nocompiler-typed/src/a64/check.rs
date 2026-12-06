@@ -409,10 +409,6 @@ pub struct Statics {
     pub fn_addr: BTreeMap<String, Lin>,
 }
 
-fn eqmod0(e: &Lin) -> Formula {
-    Formula::Dvd(TWO64, e.clone())
-}
-
 impl Ck<'_> {
     fn err<T>(&self, rule: Rule, line: usize, msg: impl Into<String>) -> F<T> {
         Err(CheckError {
@@ -461,7 +457,7 @@ impl Ck<'_> {
     }
 
     fn ent_eqmod(&mut self, s: &Ty, a: &Lin, b: &Lin) -> bool {
-        a == b || a.sub(b).is_some_and(|d| self.ent(s, &eqmod0(&d)))
+        crate::transfer::equal_modulo(a, b, TWO64, |g| self.ent(s, g))
     }
 
     /// As the Lean `freshAt`.
@@ -1900,31 +1896,26 @@ impl Ck<'_> {
             );
         };
         // the arguments and the entry constraint
-        for (r, e) in &g.ins {
-            let want = e.subst_all(&th).ok_or_else(ovf)?;
-            let ok = match s.regs.get(&r.0) {
-                Some(v) => self.ent_eqmod(s, v, &want),
-                None => false,
-            };
-            if !ok {
-                let have = s
-                    .regs
-                    .get(&r.0)
-                    .map(|v| self.show(v))
-                    .unwrap_or("unknown".into());
-                return self.err(
-                    Rule::CallArg,
-                    line,
-                    format!(
-                        "{what}: {} is {have} but the signature needs {}",
-                        Target::Aarch64.reg_name(*r),
-                        self.show(&want)
-                    ),
-                );
+        crate::program::check_arguments(&g, &th, ovf, |r, want| {
+            let actual = s.regs.get(&r.0);
+            if actual.is_some_and(|v| self.ent_eqmod(s, v, want)) {
+                return Ok(());
             }
-        }
-        let pre_th = pre.map_lin(&mut |e| e.subst_all(&th)).ok_or_else(ovf)?;
-        if !self.ent(s, &pre_th) {
+            let have = actual.map(|v| self.show(v)).unwrap_or("unknown".into());
+            self.err(
+                Rule::CallArg,
+                line,
+                format!(
+                    "{what}: {} is {have} but the signature needs {}",
+                    Target::Aarch64.reg_name(r),
+                    self.show(want)
+                ),
+            )
+        })?;
+        if let Err(query) =
+            crate::point::check_facts(std::slice::from_ref(&pre), &th, |g| self.ent(s, g))
+        {
+            let pre_th = query.ok_or_else(ovf)?;
             return self.err(
                 Rule::CallPre,
                 line,
@@ -2022,10 +2013,8 @@ impl Ck<'_> {
                     }
                     let pe = p.0.add(&p.1).ok_or_else(ovf)?;
                     let qe = q.0.add(&q.1).ok_or_else(ovf)?;
-                    let apart = Formula::or(vec![
-                        Formula::le(&pe, &q.0).ok_or_else(ovf)?,
-                        Formula::le(&qe, &p.0).ok_or_else(ovf)?,
-                    ]);
+                    let apart =
+                        crate::transfer::ranges_apart((&p.0, &pe), (&q.0, &qe)).ok_or_else(ovf)?;
                     if !self.ent(s, &apart) {
                         return self.err(
                             Rule::CallCap,

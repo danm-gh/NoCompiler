@@ -732,13 +732,7 @@ impl<'a> FnCheck<'a> {
 
     /// `a ≡ b (mod 2^64)`.
     fn prove_eq64(&mut self, st: &State, a: &Lin, b: &Lin, why: &str) -> bool {
-        if a == b {
-            return true;
-        }
-        match a.sub(b) {
-            Some(d) => self.prove(st, &Formula::Dvd(TWO64, d), why),
-            None => false,
-        }
+        crate::transfer::equal_modulo(a, b, TWO64, |g| self.prove(st, g, why))
     }
 
     fn prove_eq(&mut self, st: &State, a: &Lin, b: &Lin, why: &str) -> bool {
@@ -3238,36 +3232,42 @@ impl<'a> FnCheck<'a> {
             }
         }
         // 2. arguments and constraints
-        for (r, e) in &sg.ins {
-            let want = e.subst_all(&th).ok_or_else(ovf_)?;
-            let have = self.reg(&st, *r);
-            if !self.prove_eq64(&st, &have, &want, "argument") {
-                let msg = format!(
-                    "{what}: {r} is {} but the signature needs {}{}",
-                    self.show(&have),
-                    self.show(&want),
-                    self.fail_detail(&st)
-                );
-                return self.err(crule, msg);
-            }
-        }
-        for p in &sg.pre {
-            let g = p.map_lin(&mut |x| x.subst_all(&th)).ok_or_else(ovf_)?;
-            if !self.prove(&st, &g, "callee precondition") {
-                let msg = format!(
+        crate::program::check_arguments(
+            sg,
+            &th,
+            || ovf_().into(),
+            |r, want| {
+                let have = self.reg(&st, r);
+                if self.prove_eq64(&st, &have, want, "argument") {
+                    return Ok(());
+                }
+                self.err(
+                    crule,
+                    format!(
+                        "{what}: {r} is {} but the signature needs {}{}",
+                        self.show(&have),
+                        self.show(want),
+                        self.fail_detail(&st)
+                    ),
+                )
+            },
+        )?;
+        if let Err(query) =
+            crate::point::check_facts(&sg.pre, &th, |g| self.prove(&st, g, "callee precondition"))
+        {
+            let g = query.ok_or_else(ovf_)?;
+            return self.err(
+                if sg.syscall {
+                    Rule::Syscall
+                } else {
+                    Rule::CallPre
+                },
+                format!(
                     "{what}: the precondition {} does not follow{}",
                     self.showf(&g),
                     self.fail_detail(&st)
-                );
-                return self.err(
-                    if sg.syscall {
-                        Rule::Syscall
-                    } else {
-                        Rule::CallPre
-                    },
-                    msg,
-                );
-            }
+                ),
+            );
         }
         // the borrowed ranges' checks need θ complete: redo the range part now
         for m in &matched {
@@ -3313,10 +3313,9 @@ impl<'a> FnCheck<'a> {
                 let end = start.add_const(8).ok_or_else(ovf_)?;
                 let mut outside = true;
                 for (loan_start, loan_end) in loans {
-                    let disjoint = Formula::or(vec![
-                        Formula::le(loan_end, &start).ok_or_else(ovf_)?,
-                        Formula::le(&end, loan_start).ok_or_else(ovf_)?,
-                    ]);
+                    let disjoint =
+                        crate::transfer::ranges_apart((loan_start, loan_end), (&start, &end))
+                            .ok_or_else(ovf_)?;
                     if !self.prove(&st, &disjoint, "write loan misses field") {
                         outside = false;
                         break;
@@ -3765,10 +3764,11 @@ impl<'a> FnCheck<'a> {
                 if m1 == Mode::Ro && m2 == Mode::Ro {
                     continue;
                 }
-                let disj = Formula::or(vec![
-                    Formula::le(&b1.add(&n1).ok_or_else(ovf_)?, &b2).ok_or_else(ovf_)?,
-                    Formula::le(&b2.add(&n2).ok_or_else(ovf_)?, &b1).ok_or_else(ovf_)?,
-                ]);
+                let disj = crate::transfer::ranges_apart(
+                    (&b1, &b1.add(&n1).ok_or_else(ovf_)?),
+                    (&b2, &b2.add(&n2).ok_or_else(ovf_)?),
+                )
+                .ok_or_else(ovf_)?;
                 if !self.prove(st, &disj, "rw loans disjoint") {
                     let msg = format!(
                         "{what}: a rw loan overlaps another loan from the same capability{}",

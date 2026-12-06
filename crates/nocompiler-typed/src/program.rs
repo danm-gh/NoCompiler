@@ -1,7 +1,8 @@
 //! Signature preparation for both typed program checkers.
 
 use crate::diagnostic::{CheckError, Rule};
-use crate::lin::{Names, Var};
+use crate::isa::Reg;
+use crate::lin::{Lin, Names, Var};
 use crate::sig::{self, Scope, Sig};
 use crate::syntax::SSig;
 use crate::target::Target;
@@ -42,7 +43,7 @@ pub(crate) fn resolve_signatures(
         };
         match result {
             Ok(sig) => {
-                entry.insert_entry(sig);
+                signatures.insert(declaration.name.clone(), sig);
             }
             Err(msg) => errors.push(CheckError {
                 rule: Rule::Sig,
@@ -53,4 +54,18 @@ pub(crate) fn resolve_signatures(
         }
     }
     (signatures, errors)
+}
+
+/// Instantiate each input in signature order before checking the caller's value.
+pub(crate) fn check_arguments<E>(
+    signature: &Sig,
+    subst: &BTreeMap<Var, Lin>,
+    overflow: impl Fn() -> E,
+    mut check: impl FnMut(Reg, &Lin) -> Result<(), E>,
+) -> Result<(), E> {
+    for (reg, value) in &signature.ins {
+        let expected = value.subst_all(subst).ok_or_else(&overflow)?;
+        check(*reg, &expected)?;
+    }
+    Ok(())
 }
