@@ -516,3 +516,9 @@ label = "semantic-negative"
 plan = "§4 binding: changed .rodata / other code / entry; a region that misses a changed byte"
 what = "Elf.sameOutside is false for the files changing k, twice or the entry, and for a slot that leaves out a changed byte; the coupled handoffs differ inside the slot"
 lean = "RelTests.InPlace"
+
+[[case]]
+id = "lean-a64-lowering-halted"
+label = "semantic-negative"
+what = "the ordinary AArch64 lowering faults when started from a halted state"
+lean = "TypedTests.A64Lowering"
