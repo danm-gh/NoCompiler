@@ -16,9 +16,8 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 
-use crate::l4gen::{diagnose, fill, find_symbol, hex, parse_elf, parse_hex, relative};
+use crate::l4gen::{fill, find_symbol, hex, parse_elf, parse_hex, relative, sha256_hex};
 
 /// A multi-region L4 request. No CLI of its own: `verify ORIG.elf:F1,F2 CANDIDATE` (E) builds
 /// one and calls [`MultiSpec::generate`].
@@ -457,38 +456,44 @@ impl MultiSpec {
                 "prechecks": sites[k - 1].1,
             })).collect::<Vec<_>>(),
             "theorem": format!("{p}.Main.l4_contracts"),
+            "built": false,
+            "verified": false,
         });
+        let mut report = report;
         if self.build {
-            let target = format!("{p}.Main");
-            let nc = Command::new("sh")
-                .args(["-c", "command -v nc-lean"])
-                .output();
-            let mut cmd = if nc.is_ok_and(|o| o.status.success()) {
-                let mut c = Command::new("nc-lean");
-                c.args(["-t", "5400", "--", "lake", "build", &target]);
-                c
-            } else {
-                let mut c = Command::new("lake");
-                c.args(["build", &target]);
-                c
-            };
-            let out = cmd
-                .current_dir(&self.lean)
-                .output()
-                .map_err(|e| e.to_string())?;
-            let log = String::from_utf8_lossy(&out.stdout).into_owned()
-                + &String::from_utf8_lossy(&out.stderr);
-            fs::write(keep.join("build.log"), &log).map_err(|e| e.to_string())?;
-            if !out.status.success() {
-                for d in diagnose(&dir, &log) {
-                    eprintln!("multi-region: {d}");
-                }
-                return Err(format!(
-                    "lake build {target} failed (log: {})",
-                    keep.join("build.log").display()
-                ));
+            let module = format!("{p}.Main");
+            let mut trusted = crate::l4gen::generated_imports(&dir);
+            trusted.extend((1..=n).map(|k| format!("{}.Hyps", pk(k))));
+            let untrusted: Vec<String> = rs
+                .iter()
+                .filter_map(|r| r.proof.as_ref())
+                .map(|t| t.rsplit_once('.').map_or(t.as_str(), |x| x.0).to_owned())
+                .collect();
+            let mut artifacts = vec![(
+                "original_elf".to_owned(),
+                elf_path.clone(),
+                sha256_hex(&elf.bytes),
+            )];
+            for (k, r) in ks() {
+                let path = r.cand.rsplit_once(':').map_or(r.cand.as_str(), |x| x.0);
+                let path = fs::canonicalize(path).map_err(|e| format!("{path}: {e}"))?;
+                let h = fs::read(&path).map(|b| sha256_hex(&b)).map_err(|e| e.to_string())?;
+                artifacts.push((format!("candidate_{k}"), path, h));
             }
-            eprintln!("multi-region: built {target}");
+            let lean_dir = fs::canonicalize(&self.lean).map_err(|e| e.to_string())?;
+            crate::l4gen::ProofBuild {
+                lean: &self.lean,
+                lean_dir: &lean_dir,
+                dir: &dir,
+                keep: &keep,
+                theorem: format!("{module}.l4_contracts"),
+                module,
+                trusted,
+                untrusted,
+                artifacts,
+                tag: "multi-region",
+            }
+            .build_and_audit(&mut report)?;
         }
         Ok(report)
     }
