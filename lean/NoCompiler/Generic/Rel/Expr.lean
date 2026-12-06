@@ -31,6 +31,55 @@ private theorem ringOp_sound {w : Nat} (hw : w ≤ 64) {op : Shared.BinOp} {rop 
     simp [evalR, Shared.BinOp.eval, BitVec.setWidth_add _ _ hw,
       BitVec.setWidth_mul _ _ hw, setWidth_sub hw]
 
+/-- Zero-extend the low machine-width bits of a Gen word term. -/
+def low (w : Nat) (t : Tm) : Tm :=
+  nf (.rop .and t (.lit ((BitVec.allOnes w).setWidth 64)))
+
+theorem low_sound (w : Nat) (ρ : Env) (t : Tm) :
+    (low w t).W ρ = ((t.W ρ).setWidth w).setWidth 64 := by
+  rw [low, NoCompiler.Rel.nf_W, Tm.W_rop, Tm.W_lit]
+  apply BitVec.eq_of_getLsbD_eq
+  intro i hi
+  simp only [evalR, BitVec.getLsbD_and, BitVec.getLsbD_setWidth, BitVec.getLsbD_allOnes,
+    decide_eq_true (show i < 64 from hi), Bool.true_and, Bool.and_comm]
+
+
+/-- Extend a signed field in the 64-bit Gen word domain. -/
+private def signedLow (bits : Nat) (t : Tm) : Tm :=
+  if bits = 0 then .lit 0
+  else
+    let shift := 64 - bits
+    nf (.sh .srai (.sh .slli t shift) shift)
+
+private theorem signedLow_sound (ρ : Env) (u : Tm) {bits w : Nat}
+    (hb : bits ≤ w) (hw : w ≤ 64) :
+    ((signedLow bits u).W ρ).setWidth w = ((u.W ρ).setWidth bits).signExtend w := by
+  by_cases hz : bits = 0
+  · subst bits
+    have hzero : (u.W ρ).setWidth 0 = 0 := Subsingleton.elim _ _
+    simp only [signedLow, ↓reduceIte, Tm.W_lit, hzero]
+    rw [BitVec.signExtend_eq_setWidth_of_msb_false (by decide)]
+    simp
+  · simp only [signedLow, hz, ↓reduceIte, NoCompiler.Rel.nf_W, Tm.W_sh, evalSh]
+    apply BitVec.eq_of_getLsbD_eq
+    intro i hi
+    simp only [BitVec.getLsbD_setWidth, BitVec.getLsbD_sshiftRight,
+      BitVec.getLsbD_signExtend, decide_eq_true hi, Bool.true_and,
+      decide_eq_false (show ¬64 ≤ i by omega), Bool.not_false]
+    rw [BitVec.msb_eq_getLsbD_last]
+    by_cases h : i < bits
+    · have hshift : 64 - bits + i < 64 := by omega
+      simp only [h, hshift, ↓reduceIte, BitVec.getLsbD_shiftLeft,
+        Nat.add_sub_cancel_left, decide_eq_false (show ¬64 - bits + i < 64 - bits by omega),
+        Bool.not_false, decide_true, Bool.true_and]
+    · have hshift : ¬64 - bits + i < 64 := by omega
+      have hlast : 63 - (64 - bits) = bits - 1 := by omega
+      have hbound : bits - 1 < bits := by omega
+      simp only [h, hshift, ↓reduceIte, BitVec.msb_eq_getLsbD_last, BitVec.getLsbD_shiftLeft,
+        hlast, decide_eq_false (show ¬63 < 64 - bits by omega), Bool.not_false, Bool.true_and,
+        BitVec.getLsbD_setWidth, decide_eq_true hbound,
+        decide_eq_true (show 64 - 1 < 64 by decide)]
+
 /-- Word terms represent a machine value by their low machine-width bits. The supported
     operations commute with taking those bits, so intermediate terms can stay at width 64. -/
 def word {w : Nat} {R : Type} (reg : R → Option Tm) (pc : Option Tm) :
@@ -44,7 +93,9 @@ def word {w : Nat} {R : Type} (reg : R → Option Tm) (pc : Option Tm) :
     let tb ← word reg pc b
     pure (nf (.rop bop ta tb))
   | .not a => (word reg pc a).map fun t => nf (.rop .xor t (.lit (BitVec.allOnes 64)))
-  | _ => none
+  | .zext bits a => (word reg pc a).map (low (min bits w))
+  | .sext bits a => (word reg pc a).map (signedLow (min bits w))
+  | .flag _ => none
 
 theorem word_sound {w : Nat} {R A : Type} (hw : w ≤ 64) {ρ : Env}
     {reg : R → Option Tm} {pc : Option Tm} {s : MState w R A}
@@ -79,20 +130,24 @@ theorem word_sound {w : Nat} {R A : Type} (hw : w ≤ 64) {ρ : Env}
     subst term
     simp only [NoCompiler.Rel.nf_W, Tm.W_rop, Tm.W_lit, evalR, BitVec.xor_allOnes,
       BitVec.setWidth_not hw, ih hu, VExp.eval]
-  | zext | sext | flag => cases h
-
-
-/-- Zero-extend the low machine-width bits of a Gen word term. -/
-def low (w : Nat) (t : Tm) : Tm :=
-  nf (.rop .and t (.lit ((BitVec.allOnes w).setWidth 64)))
-
-theorem low_sound (w : Nat) (ρ : Env) (t : Tm) :
-    (low w t).W ρ = ((t.W ρ).setWidth w).setWidth 64 := by
-  rw [low, NoCompiler.Rel.nf_W, Tm.W_rop, Tm.W_lit]
-  apply BitVec.eq_of_getLsbD_eq
-  intro i hi
-  simp only [evalR, BitVec.getLsbD_and, BitVec.getLsbD_setWidth, BitVec.getLsbD_allOnes,
-    decide_eq_true (show i < 64 from hi), Bool.true_and, Bool.and_comm]
+  | zext bits a ih =>
+    obtain ⟨u, hu, h⟩ := Option.map_eq_some_iff.mp h
+    subst term
+    rw [low_sound, VExp.eval, ← ih hu]
+    apply BitVec.eq_of_getLsbD_eq
+    intro i hi
+    simp [BitVec.getLsbD_setWidth, hi, show i < 64 by omega, Nat.lt_min]
+  | sext bits a ih =>
+    obtain ⟨u, hu, h⟩ := Option.map_eq_some_iff.mp h
+    subst term
+    rw [signedLow_sound ρ u (Nat.min_le_right _ _) hw, VExp.eval, ← ih hu]
+    by_cases hb : bits ≤ w
+    · rw [Nat.min_eq_left hb, BitVec.setWidth_setWidth_of_le _ hb]
+    · have hwb : w ≤ bits := by omega
+      rw [Nat.min_eq_right hwb, BitVec.signExtend_eq_setWidth_of_le _ (Nat.le_refl _),
+        BitVec.signExtend_eq_setWidth_of_le _ hwb, BitVec.setWidth_setWidth_of_le _ hwb,
+        BitVec.setWidth_eq]
+  | flag => cases h
 
 
 /-- Translate conditions whose word operands use the same low-width interpretation. -/
