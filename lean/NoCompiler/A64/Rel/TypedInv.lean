@@ -107,12 +107,7 @@ theorem at_entry {f : Fn} {c : Code} {D : Dom} (h : f.check c = true) {T : TokEn
   unfold Fn.check at h
   simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
   obtain ⟨⟨hst, hentry⟩, -⟩ := h
-  obtain ⟨hs, -⟩ := structOk_spec hst
-  have hE := env_caps hst hpre
-  have h0 := init_holds hst he hpre
-  obtain ⟨S0, θ, hS0, hok⟩ := edge_sound hs hE h0 hentry
-  obtain ⟨hk0, h1, -, -⟩ := edgeOk_sound hs hE h0 hok
-  exact ⟨(0, IExpr.upd (f.entryVal ιp s0) θ), hk0, by simp [Fn.pcOf, he.pc], S0, hS0, h1⟩
+  exact at_entry_of_edge hst hentry he hpre
 
 /-- Along any run inside the domain from a point (or from outside the domain), every state is
     outside the domain or at a point. -/

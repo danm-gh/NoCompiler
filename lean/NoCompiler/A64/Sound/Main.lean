@@ -368,6 +368,18 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
       exact Core.ReachP.of_done (.inr ⟨(k + 1, IExpr.upd ι2 θ), ⟨hk', hpc2, S'', hS'', h''⟩⟩)
     · exact hdef _ hi' hi0
 
+/-- The checked entry edge establishes the initial point witness. -/
+theorem at_entry_of_edge {f : Fn} {D : Dom} {T : TokEnv} {ιp : Val} {F : TokFp}
+    {s0 : Arm64.State} (hst : f.structOk = true) (hentry : f.edge none f.initTy 0 = true)
+    (he : Entry D f.entry s0) (hpre : Sig.Pre f.sig T ιp F s0) :
+    ∃ a, At f (f.env T ιp F s0) a s0 := by
+  obtain ⟨hs, -⟩ := structOk_spec hst
+  have hE := env_caps hst hpre
+  have h0 := init_holds hst he hpre
+  obtain ⟨S0, θ, hS0, hok⟩ := edge_sound hs hE h0 hentry
+  obtain ⟨hk0, h1, -, -⟩ := edgeOk_sound hs hE h0 hok
+  exact ⟨(0, IExpr.upd (f.entryVal ιp s0) θ), hk0, by simp [Fn.pcOf, he.pc], S0, hS0, h1⟩
+
 /-- **Soundness of the AArch64 checker**, with calls: an accepted function meets its signature
     with the memory frame (`MeetsF`, what its callers assume of it), for every meaning of
     tokens, on any domain `D` that holds its code, given its callees meet theirs on domains
@@ -379,16 +391,10 @@ theorem Fn.check_soundIn (f : Fn) (c : Code) (T : TokEnv) {D : Dom}
   unfold Fn.check at h
   simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
   obtain ⟨⟨hst, hentry⟩, hinstr⟩ := h
-  obtain ⟨hs, -⟩ := structOk_spec hst
   intro ⟨ιp, F⟩ s0 he hpre hmap hprot
-  have hE := env_caps hst hpre
-  have h0 := init_holds hst he hpre
-  obtain ⟨S0, θ, hS0, hok⟩ := edge_sound hs hE h0 hentry
-  obtain ⟨hk0, h1, -, -⟩ := edgeOk_sound hs hE h0 hok
-  have hat : At f (f.env T ιp F s0) (0, IExpr.upd (f.entryVal ιp s0) θ) s0 :=
-    ⟨hk0, by simp [Fn.pcOf, he.pc], S0, hS0, h1⟩
+  obtain ⟨a, hat⟩ := at_entry_of_edge hst hentry he hpre
   exact Core.Reach.points f.rk (fun a s => At f (f.env T ιp F s0) a s)
-    (point_sound hp hst hD hinstr he hcall hpre hmap hprot) _ s0 hat
+    (point_sound hp hst hD hinstr he hcall hpre hmap hprot) a s0 hat
 
 /-- **Soundness of the AArch64 checker** for a function checked as `partial` (its loops need no
     measure): it meets its signature with the frame, without termination (`MeetsFP`). -/
@@ -398,17 +404,11 @@ theorem Fn.check_soundP (f : Fn) (c : Code) (T : TokEnv) {D : Dom}
   unfold Fn.check at h
   simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
   obtain ⟨⟨hst, hentry⟩, hinstr⟩ := h
-  obtain ⟨hs, -⟩ := structOk_spec hst
   intro ⟨ιp, F⟩ s0 he hpre hmap hprot
-  have hE := env_caps hst hpre
-  have h0 := init_holds hst he hpre
-  obtain ⟨S0, θ, hS0, hok⟩ := edge_sound hs hE h0 hentry
-  obtain ⟨hk0, h1, -, -⟩ := edgeOk_sound hs hE h0 hok
-  have hat : At f (f.env T ιp F s0) (0, IExpr.upd (f.entryVal ιp s0) θ) s0 :=
-    ⟨hk0, by simp [Fn.pcOf, he.pc], S0, hS0, h1⟩
+  obtain ⟨a, hat⟩ := at_entry_of_edge hst hentry he hpre
   intro n
   exact Core.ReachP.points (fun a s => At f (f.env T ιp F s0) a s)
-    (pointP_sound hst hD hinstr he hcall hpre hmap hprot) n _ s0 hat
+    (pointP_sound hst hD hinstr he hcall hpre hmap hprot) n a s0 hat
 
 /-- **Soundness of the AArch64 checker**: an accepted function meets what its signature
     promises (`MeetsFA`: `MeetsFP` for a `partial` one, `MeetsF` otherwise). -/
