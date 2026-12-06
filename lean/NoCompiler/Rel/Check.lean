@@ -538,10 +538,6 @@ def checkWithFrom (cL : Code) (DL : Dom) (cR : Code) (DR : Dom)
     (X : Cert) (left right : Side) : Bool :=
   checkWithUsing dec (fun _ _ path => path) cL DL cR DR X left right
 
-/-- Verify the certificate with its standard entry sides (the right one with its zone, if any). -/
-def checkWith (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Cert) :
-    Bool :=
-  X.zoneOk && checkWithFrom dec cL DL cR DR X (entrySide eL) (X.rightEntryZ eR)
 end
 
 end NoCompiler.Rel
