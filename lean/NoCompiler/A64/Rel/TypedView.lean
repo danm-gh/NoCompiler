@@ -30,9 +30,10 @@ theorem regN_val (s : Arm64.State) (r : Reg) : regN s r.val = A64.reg s r := by
 /-- The typed invariant at a state gives the view's content over the entry registers (`s0`) and
     the registers of the state. -/
 theorem tyView_holds {f : Fn} {T : TokEnv} {ιp : Val} {F : TokFp} {s0 s : Arm64.State} {S : Ty}
-    {ι : Val} (hn : f.protectedVars.Nodup) (hpre : f.sig.pre.holds ιp)
-    (h : Holds f (f.env T ιp F s0) S s ι) :
-    (tyView f S).Holds (regN s0) (regN s) ι where
+    {ι : Val} {w h' : Nat → Word} (hw : ∀ r : NoCompiler.Reg, w r.val = A64.reg s0 r)
+    (hh : ∀ r : NoCompiler.Reg, h' r.val = A64.reg s r) (hn : f.protectedVars.Nodup)
+    (hpre : f.sig.pre.holds ιp) (h : Holds f (f.env T ιp F s0) S s ι) :
+    (tyView f S).Holds w h' ι where
   facts c hc := by
     rcases List.mem_append.1 hc with hc | hc
     · exact h.facts c hc
@@ -51,13 +52,13 @@ theorem tyView_holds {f : Fn} {T : TokEnv} {ιp : Val} {F : TokFp} {s0 s : Arm64
       · cases hc
   regs p hp := by
     obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp
-    rw [regN_val]; exact h.regs q hq
+    rw [hh]; exact h.regs q hq
   ent p hp := by
     obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp
     have hprot : q.2 ∈ f.protectedVars := by
       unfold Fn.protectedVars
       exact List.mem_append_left _ (List.mem_append_right _ (List.mem_map.2 ⟨q, hq, rfl⟩))
-    rw [h.prot q.2 hprot, regN_val]
+    rw [h.prot q.2 hprot, hw]
     exact entryVal_reg hn ιp s0 hq
   caps c hc := by simp [tyView] at hc
   sep c hc := by simp [tyView] at hc
