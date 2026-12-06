@@ -35,7 +35,7 @@ theorem main_env : (Left.fn_main.entry, Left.fn_main.sig, D) ∈ Typed.Prog.env 
 theorem safe_term (E : SysEnv) (fp : NoCompiler.Reg → Word) {T : Typed.TokEnv}
     {a : Typed.Val × Typed.TokFp} {s0 : State} (he : Entry D Left.fn_main.entry s0)
     (hpre : (Left.fn_main.sig.spec T).pre a s0) :
-    FaultFreeS (stepM E img) (inP D) ⟨s0, fp⟩ ∧ TermS (stepM E img) (inP D) ⟨s0, fp⟩ :=
+    FaultFreeS (stepM E img) (inP D) { integer := s0, fp := fp } ∧ TermS (stepM E img) (inP D) { integer := s0, fp := fp } :=
   safe_term_of_prog bind_ok prog_ok main_env he hpre E fp
 
 #print axioms safe_term
