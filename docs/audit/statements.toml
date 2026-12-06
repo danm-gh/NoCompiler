@@ -194,3 +194,14 @@ name = "h"
 category = "environment"
 source = "the deployment: both processes get the same argv, envp, AT_RANDOM bytes, registers and layout (equal-layout scope), auxv tags in the same order, values differing only at ELF-determined tags"
 type = "NoCompiler.Deployment.Linux.Coupled inL inR cL cR"
+
+[[theorem]]
+name = "NoCompiler.Deployment.Linux.coupled_initial_a64"
+module = "NoCompiler.Deployment.CoupledA64"
+about = "L4 entry (AArch64): coupled execve handoffs start in states equal except pc (each ELF's entry) and memory; bytes agree wherever the ELF images agree except differing auxv value words; permissions agree wherever the ELFs' page permissions agree"
+
+[[theorem.hypothesis]]
+name = "h"
+category = "environment"
+source = "the deployment: the same argv, envp, AT_RANDOM bytes, layout (equal-layout scope) and machine state outside the loader's slice; auxv values differing only at ELF-determined tags"
+type = "NoCompiler.Deployment.Linux.CoupledA64 inL inR cL cR"

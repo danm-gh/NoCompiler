@@ -1,4 +1,4 @@
-# Coupled `execve` handoffs (L4 entry, RV64 static `ET_EXEC`)
+# Coupled `execve` handoffs (L4 entry: RV64 and AArch64 static `ET_EXEC`)
 
 `lean/NoCompiler/Deployment/Coupled.lean`. Plan v4 P0-8: `Legal_L ∧ Legal_R ∧ Coupled ∧ Run_L ⇒ …`.
 
@@ -47,3 +47,24 @@ Tests: `lean/RelTests/Coupled.lean` uses the RV64 deployment fixtures (code at `
   value that differs.
 
 Negative harness: `lean-coupled-handoffs`.
+
+## AArch64 (`Deployment/CoupledA64.lean`)
+
+`LinuxA64.initial` sets the integer registers, NZCV, `TPIDR_EL0`, the status, `sp`, `pc` and memory, and takes the rest of the machine state from the choice. Each byte of memory carries the page permissions of the ELF, the stack and the mappings (`bytePerm`).
+
+The coupling has two parts:
+- `LayoutCoupled` is the ISA-free part of `Coupled`. RV64's `Coupled` extends it with equal registers.
+- `CoupledA64` extends it with an equal machine state.
+
+`coupled_initial_a64` concludes that the two initial states:
+- are equal except `pc` and memory;
+- have `pc` = each ELF's entry;
+- have equal bytes under the same condition as on RV64;
+- have equal permissions (`rawPerm`) wherever the two ELFs give the same page permissions (`bytePerm_coupled`).
+
+The tests are `lean/RelTests/CoupledA64.lean`, on the AArch64 fixtures:
+- the choices are coupled;
+- the AT_ENTRY value word differs;
+- argv and the stack permissions agree;
+- 0x180078 is executable only on the right;
+- a different machine state is not coupled.

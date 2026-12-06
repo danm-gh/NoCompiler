@@ -361,3 +361,10 @@ label = "semantic-negative"
 plan = "P0-8 Coupled (L4): inputs that are not coupled"
 what = "Linux.Coupled rejects another argv, other AT_RANDOM bytes, another sp, an AT_PAGESZ value that differs; the AT_ENTRY value word of the two initial memories really differs"
 lean = "RelTests.Coupled"
+
+[[case]]
+id = "lean-coupled-handoffs-a64"
+label = "semantic-negative"
+plan = "P0-8 Coupled (L4): inputs that are not coupled"
+what = "Linux.CoupledA64 rejects a different machine state; the AT_ENTRY value word and the code page's permission of the two initial AArch64 memories really differ"
+lean = "RelTests.CoupledA64"
