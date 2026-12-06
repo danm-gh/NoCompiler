@@ -216,6 +216,24 @@ example : resultFlag slotZ (compareSeven 7) = some true := by decide +kernel
 example : resultFlag slotC (compareSeven 8) = some false := by decide +kernel
 example : resultFlag slotN (compareSeven 8) = some true := by decide +kernel
 
+
+example : dataResult (.shiftImm .lsl Reg4.r0 Reg4.r1 3 true false 2) = some 56 :=
+  by decide +kernel
+example : dataResult (.shiftImm .lsr Reg4.r0 Reg4.r1 32 true false 2) = some 0 :=
+  by decide +kernel
+example : dataResult (.shiftImm .ror Reg4.r0 Reg4.r2 1 true false 4) = some 0x80000001 :=
+  by decide +kernel
+example : dataResult (.addReg Reg4.r0 Reg4.r1 Reg4.r2 .lsl 2 true false 4) = some 19 :=
+  by decide +kernel
+
+private def negativeShift : NoCompiler.Rel.Res :=
+  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1002 0
+    (.shiftImm .asr Reg4.r0 Reg4.r1 32 true false 2)
+    (NoCompiler.Rel.Gen.set operands 1 (.lit 0x80000000))
+
+example : resultReg Reg4.r0 negativeShift = some 0xffffffff := by decide +kernel
+example : resultFlag slotC negativeShift = some true := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 

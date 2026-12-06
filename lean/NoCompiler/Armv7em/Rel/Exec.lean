@@ -628,19 +628,23 @@ def takenViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
 /-- Register bodies supported by the shared transfer, with no dynamic SP guard. -/
 def plainDst : Instr → Option Reg4
   | .movImm rd _ _ _ _ _ | .movReg rd _ _ _ | .movt rd _
-  | .mvnImm rd _ _ _ => some rd
+  | .mvnImm rd _ _ _ | .mvnReg rd _ _ _ _ _ _
+  | .logImm _ rd _ _ _ _ | .logReg _ rd _ _ _ _ _ _ _
+  | .shiftImm _ rd _ _ _ _ _ => some rd
   | .addImm rd _ _ _ _ _ | .subImm rd _ _ _ _ _ | .rsbImm rd _ _ _ _ _ => some rd
+  | .addReg rd _ _ _ _ _ _ _ | .subReg rd _ _ _ _ _ _ _
+  | .rsbReg rd _ _ _ _ _ => some rd
   | .mul rd _ _ _ _ _ | .mla rd _ _ _ | .mls rd _ _ _ => some rd
   | _ => none
 
 def plainData (i : Instr) : Bool :=
   (plainDst i).any fun d => d != Reg4.pc && d != Reg4.sp
 
-/-- Immediate address forms whose writeback needs no symbolic SP alignment check. -/
+/-- Address forms whose writeback needs no symbolic SP alignment check. -/
 def plainAddress (base : Reg4) : AddrMode → Bool
   | .off _ => true
   | .pre _ | .post _ => base != Reg4.sp
-  | .reg .. => false
+  | .reg .. => true
 
 def fullViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
     (i : Instr) (σ : Side) : Res :=
@@ -688,7 +692,8 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
     if rt != Reg4.pc && plainAddress rn mode then
       takenViaLowering prof ld (.str mw rt rn mode width) false 5 σ
     else stepExec ld p false nextPc it (.str mw rt rn mode width) σ
-  | .tstImm .. | .cmpImm .. | .cmnImm .. => fullViaLowering prof ld i σ
+  | .tstImm .. | .cmpImm .. | .cmnImm ..
+  | .tstReg .. | .cmpReg .. | .cmnReg .. => fullViaLowering prof ld i σ
   | i =>
     if plainData i then takenViaLowering prof ld i false 8 σ
     else stepExec ld p false nextPc it i σ
@@ -696,7 +701,8 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
 /-- Bodies already using shared term transfer can keep their lowered IT split. -/
 def itLowered (i : Instr) : Bool :=
   match i with
-  | .nop .. | .adr .. | .tstImm .. | .cmpImm .. | .cmnImm .. => true
+  | .nop .. | .adr .. | .tstImm .. | .cmpImm .. | .cmnImm ..
+  | .tstReg .. | .cmpReg .. | .cmnReg .. => true
   | _ => plainData i
 
 /-- Full ARMv7E-M symbolic step: mixed-width fetch/decode, profile check, IT placement check,
