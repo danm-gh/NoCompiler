@@ -139,3 +139,11 @@ import NoCompiler.Deployment.L2
 import NoCompiler.Deployment.ThumbStartup
 import NoCompiler.Deployment.ThumbFlash
 import NoCompiler.Deployment.ThumbBootPrefix
+-- Entry modules (each imports one part of the library).
+import NoCompiler.Core
+import NoCompiler.Typed
+import NoCompiler.Rel
+import NoCompiler.ISA.RV64
+import NoCompiler.ISA.AArch64
+import NoCompiler.ISA.Armv7EM
+import NoCompiler.Deployment.Linux
