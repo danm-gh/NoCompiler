@@ -158,6 +158,14 @@ The ISA comes from the ELF. For one RV64 function the generator
 - writes `lean/L4Gen/NAME/{Region, RegionOk, Elf, Parsed, Cfi, Hyps, Addr, Main}.lean` and the
   patched candidate ELF, then builds them (`equiv export` stops before the build).
 
+For use from Lean, `nocompiler export ORIG.elf:FUNC [CAND.s] -o OUT.lean [--namespace NS]` writes
+one file of definitions whatever the checkers say: `NS.codeL` (the region's words), `NS.dom`, with a
+candidate `NS.codeR`, the typed functions `NS.fnL`/`NS.fnR`, the certificate `NS.cert` when the
+relational checker produced one, and `NS.region_obligation`; and the binding to the ELF file — a
+first line `-- nocompiler-export: {…}` recording the files' sha256 and `theorem NS.binding : bindB
+NS.imgL NS.codeL = true` over the file's bytes (read when OUT.lean elaborates, decoded by the
+kernel). `nocompiler proof check OUT.lean --theorem NS.binding` re-checks both.
+
 The JSON report has `status` (`proved`, `generated`, `not-established`, …), `scope`
 (`region`, `program`, `deployment`), `property` (`equivalence`, `refinement`), `route`, and
 `assumptions` (`{name, kind, statement}`). `generated` (`equiv export`) means no theorem was
