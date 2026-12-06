@@ -294,24 +294,6 @@ namespace Ctx
 variable {L : IsaLowering w}
 attribute [local instance] IsaLowering.decR
 
-theorem run_single_aux {step : σ → σ → Prop} {l l' : σ} :
-    ∀ {s}, Run step (· = l) s l' → s = l → step l l' := by
-  intro s hs
-  induction hs with
-  | done hn => intro e; exact absurd e hn
-  | @step s s₁ _ _ hst rest ih =>
-    intro e
-    subst e
-    by_cases e1 : s₁ = s
-    · exact ih e1
-    · cases rest with
-      | done _ => exact hst
-      | step hin' _ _ => exact absurd hin' e1
-
-/-- A finished run inside `{l}` is one step. -/
-theorem run_single {step : σ → σ → Prop} {l l' : σ} (h : Run step (· = l) l l') : step l l' :=
-  run_single_aux h rfl
-
 /-- The run of a successful step is `ok` with the next state. -/
 theorem run_ok_of_exec {i : L.Instr} {ops} {s t : L.State} (hl : L.lower i = some ops)
     (he : L.exec i s = some t) : (MOp.run L.I ops (L.view s)).1 = .ok (L.view t) := by
@@ -368,7 +350,7 @@ theorem relSim (hok : ctxOk C codeL codeR regs = true) (hregs : ∀ r, r ∈ reg
               fun u e => e ▸ hin, fun u ⟨e, _⟩ => ?_, fun l' run => ?_⟩
             · subst e
               exact ⟨by rw [hpr]; exact hdR, by rw [← ag.aux]; exact hin.2⟩
-            · obtain ⟨i', hci', hok', he⟩ := run_single run
+            · obtain ⟨i', hci', hok', he⟩ := (Core.Run.single run).1
               rw [hpp, hci] at hci'
               cases hci'
               have miss := hmiss l i ops g (hpp ▸ hp) (hpp ▸ hci) hl
