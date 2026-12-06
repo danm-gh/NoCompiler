@@ -331,18 +331,14 @@ theorem wholeSimZ (hM : Mach M) (hok : ctxOkU C cL cR = true) {e0 : Word}
     change cL.instr l.pc = some i at hi
     cases i with
     | load op rd rs1 off =>
-      simp only [RV64.Lower.evs] at hev
-      split at hev
-      · simp only [List.mem_singleton] at hev
-        subst hev
-        intro jj hjj
-        exact hmiss l j hp hin op rd rs1 off hi jj hjj
-      · cases hev
+      simp only [RV64.Lower.evs, List.mem_singleton] at hev
+      subst hev
+      intro jj hjj
+      exact hmiss l j hp hin op rd rs1 off hi jj hjj
     | store op rs1 rs2 off =>
-      simp only [RV64.Lower.evs] at hev
-      split at hev
-      · simp only [List.mem_singleton] at hev; subst hev; trivial
-      · cases hev
+      simp only [RV64.Lower.evs, List.mem_singleton] at hev
+      subst hev
+      trivial
     | _ => simp [RV64.Lower.evs] at hev
   case hG =>
     intro (l : State) (l' : State) j _ hin st
