@@ -1,3 +1,4 @@
+import NoCompiler.Rel.TypedPointView
 import NoCompiler.Rel.TypeGuided
 import NoCompiler.A64.Sound.Entry
 import NoCompiler.A64.Rel.SigPre
@@ -17,12 +18,8 @@ namespace NoCompiler.A64.Rel
 open NoCompiler.Rel NoCompiler.Typed Arm64
 
 /-- What the relational checker reads from the point type `S` of `f`. -/
-def tyView (f : Fn) (S : Ty) : TyView where
-  regs := S.regs.map fun p => (p.1.val, p.2)
-  -- the signature's constraint over its parameters holds throughout (they are never rebound);
-  -- the point types do not repeat it
-  facts := S.facts ++ (if f.sig.pre.vars.all (f.sig.params.contains ·) then [f.sig.pre] else [])
-  ent := f.regVar.map fun p => (p.1.val, p.2)
+def tyView (f : Fn) (S : Ty) : TyView :=
+  TyView.ofTyped 64 (·.val) S.toTy f.regVar (TyView.parameterFacts f.sig.params f.sig.pre)
 
 theorem regN_val (s : Arm64.State) (r : Reg) : regN s r.val = A64.reg s r := by
   simp [regN, r.isLt]
@@ -33,35 +30,18 @@ theorem tyView_holds {f : Fn} {T : TokEnv} {ιp : Val} {F : TokFp} {s0 s : Arm64
     {ι : Val} {w h' : Nat → Word} (hw : ∀ r : NoCompiler.Reg, w r.val = A64.reg s0 r)
     (hh : ∀ r : NoCompiler.Reg, h' r.val = A64.reg s r) (hn : f.protectedVars.Nodup)
     (hpre : f.sig.pre.holds ιp) (h : Holds f (f.env T ιp F s0) S s ι) :
-    (tyView f S).Holds w h' ι where
-  facts c hc := by
-    rcases List.mem_append.1 hc with hc | hc
-    · exact h.facts c hc
-    · split at hc
-      · rename_i hv
-        simp only [List.mem_singleton] at hc
-        subst hc
-        unfold Constr.holds at hpre ⊢
-        rw [Constr.eval_congr _ (fun x hx => ?_)]
-        · exact hpre
-        · have hx' : x ∈ f.sig.params := by
-            have := List.all_eq_true.1 hv x hx
-            simpa using this
-          rw [h.prot x (param_protected hx')]
-          exact entryVal_param hn ιp s0 hx'
-      · cases hc
-  regs p hp := by
-    obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp
-    rw [hh]; exact h.regs q hq
-  ent p hp := by
-    obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp
-    have hprot : q.2 ∈ f.protectedVars := by
+    (tyView f S).Holds w h' ι := by
+  apply TyView.ofTyped_holds (read := reg s) h.regs (fun p _ => congrArg BitVec.toNat (hh p.1)) h.facts
+  · apply TyView.parameterFacts_hold hpre
+    intro x hx
+    rw [h.prot x (param_protected hx)]
+    exact entryVal_param hn ιp s0 hx
+  · intro p hp
+    have hprot : p.2 ∈ f.protectedVars := by
       unfold Fn.protectedVars
-      exact List.mem_append_left _ (List.mem_append_right _ (List.mem_map.2 ⟨q, hq, rfl⟩))
-    rw [h.prot q.2 hprot, hw]
-    exact entryVal_reg hn ιp s0 hq
-  caps c hc := by simp [tyView] at hc
-  sep c hc := by simp [tyView] at hc
+      exact List.mem_append_left _ (List.mem_append_right _ (List.mem_map.2 ⟨_, hp, rfl⟩))
+    rw [h.prot p.2 hprot, hw]
+    exact entryVal_reg hn ιp s0 hp
 
 /-! ## Typed facts at cuts -/
 
@@ -70,15 +50,9 @@ def viewAt (f : Fn) (pc : Word) : Option TyView :=
   let k := (pc - f.entry).toNat / 4
   if k < f.size && f.pcOf k == pc then (f.tyAt k).map (tyView f) else none
 
-/-- The type at `pc` entails each fact. -/
-def uniCheck (side : Bool) (f : Fn) (pc : Word) (fs : List Tm) : Bool :=
-  fs.isEmpty || match viewAt f pc with
-    | some V => V.entailsAll side fs
-    | none => false
-
-/-- Every cut's unary facts follow from the types at its points. -/
+/-- Every cut's unary facts follow from the types at its points (`Gen.uniOkG`). -/
 def uniOkWith (fL fR : Fn) (X : Rel.Cert) : Bool :=
-  X.cuts.all fun C => (C.retL || uniCheck false fL C.pcL C.uniL) && uniCheck true fR C.pcR C.uniR
+  Rel.Gen.uniOkG (viewAt fL) (viewAt fR) X
 
 /-- The AArch64 checker with the cuts' unary facts assumed (`Gen.checkWithU`). -/
 def checkU (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Rel.Cert) : Bool :=

@@ -44,20 +44,9 @@ theorem point_step {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
   obtain ⟨k, ι⟩ := a
   obtain ⟨hk, hpc, S, hS, h⟩ := hat
   dsimp only at hk hpc hS h
-  obtain ⟨hs, -, hn, -⟩ := structOk_spec hst
-  have hE := env_caps hst hpre
-  have hι : ∀ y ∈ f.sig.params, ι y = ιp y := fun y hy => by
-    rw [h.prot y (param_protected hy)]; exact entryVal_param hn ιp s0 hy
-  have C : RuleCtx f (f.env T ιp F s0) ((Sig.spec f.sig T).perm (ιp, F) s0) s ι := by
-    refine ⟨hst, hE, perm_caps hst hι, fun x hx => h.mem.rd x (hmap.1 x hx), perm_caps_w hst hι,
-      fun x hx => h.mem.wr x (hmap.2 x hx), fun x hx => ?_, fun p hp => ?_, hpre.2.2.2.2.2,
-      fun x hx => ⟨_, by simp [Spec.perm, Sig.spec]; exact .inr rfl, hx⟩, caps_stack hst hpre hι,
-      fun _ h => h, fun _ => ⟨id, id⟩⟩
-    · have hm : (Reg.sp, x) ∈ f.regVar := by unfold Fn.spVar at hx; exact lookup_mem hx
-      rw [h.prot x (List.mem_append_left _ (List.mem_append_right _ (List.mem_map.2 ⟨_, hm, rfl⟩)))]
-      exact entryVal_reg hn ιp s0 hm
-    · rw [h.prot p.2 (List.mem_append_right _ (List.mem_map.2 ⟨_, hp, rfl⟩))]
-      exact entryVal_v hn ιp s0 hp
+  have hs := (structOk_spec hst).1
+  have C := ruleCtx_of_entry hst hpre hmap h
+  have hE := C.caps
   have hi0 := hck k hk
   have hlk := List.all_eq_true.1 hleaf k (List.mem_range.2 hk)
   unfold Fn.instr at hi0
@@ -85,18 +74,9 @@ theorem point_step {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
     have hi' : instrAt c s.pc = some i := by rw [hpc]; exact hi
     have hdef : f.succsOk k S i = true → ¬ InD D s' ∨ ∃ a', At f (f.env T ιp F s0) a' s' := by
       intro hi0
-      unfold Fn.succsOk at hi0
-      obtain ⟨hscalar, hi0⟩ := Bool.and_eq_true_iff.mp hi0
-      cases hsu : f.succs k S i with
-      | none => rw [hsu] at hi0; cases hi0
-      | some outs =>
-        rw [hsu] at hi0
-        simp only [List.all_eq_true] at hi0
-        obtain ⟨hok, -, p, hp, hpc', ι', h', -⟩ := checkedSuccs_sound C h hpc hsu hscalar
-        rw [step_det hi' (Rel.instrOk_mono (Shared.Perm.le_top _) hok) hstep]
-        obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h' (hi0 p hp)
-        obtain ⟨hk', h'', -, -⟩ := edgeOk_sound hs hE h' hok'
-        exact .inr ⟨(p.1, IExpr.upd ι' θ), ⟨hk', hpc', S'', hS'', h''⟩⟩
+      obtain ⟨a', hok, _, hat', _⟩ := checked_point_succ C h hk hpc hi0
+      rw [step_det hi' (Rel.instrOk_mono (Shared.Perm.le_top _) hok) hstep]
+      exact .inr ⟨a', hat'⟩
     unfold Fn.ruleAt at hi0
     have hi0 := (Bool.and_eq_true_iff.mp hi0).2
     unfold Fn.leafAt at hlk
@@ -127,12 +107,7 @@ theorem at_entry {f : Fn} {c : Code} {D : Dom} (h : f.check c = true) {T : TokEn
   unfold Fn.check at h
   simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
   obtain ⟨⟨hst, hentry⟩, -⟩ := h
-  obtain ⟨hs, -⟩ := structOk_spec hst
-  have hE := env_caps hst hpre
-  have h0 := init_holds hst he hpre
-  obtain ⟨S0, θ, hS0, hok⟩ := edge_sound hs hE h0 hentry
-  obtain ⟨hk0, h1, -, -⟩ := edgeOk_sound hs hE h0 hok
-  exact ⟨(0, IExpr.upd (f.entryVal ιp s0) θ), hk0, by simp [Fn.pcOf, he.pc], S0, hS0, h1⟩
+  exact at_entry_of_edge hst hentry he hpre
 
 /-- Along any run inside the domain from a point (or from outside the domain), every state is
     outside the domain or at a point. -/
@@ -205,35 +180,25 @@ theorem viewAt_some {f : Fn} {pc : Word} {V : TyView} (h : viewAt f pc = some V)
     | some S => rw [hS] at h; cases h; exact ⟨_, S, hc.1, hc.2, hS, rfl⟩
   · cases h
 
-/-- The unary facts of one side's cuts hold at every reachable state at the cut's pc. -/
-theorem uni_of_typed {f : Fn} {c : Code} (hok : typedLeafOk f c = true) {T : TokEnv} {ιp : Val}
+/-- The views of a typed leaf function hold on its runs (`Gen.PointsHold`, the AArch64 adapter's
+    soundness). -/
+theorem points_of_typed {f : Fn} {c : Code} (hok : typedLeafOk f c = true) {T : TokEnv} {ιp : Val}
     {F : TokFp} {s0 : Arm64.State} (he : Entry [(f.entry, 4 * f.size)] f.entry s0)
     (hpre : Sig.Pre f.sig T ιp F s0)
     (hmap : Mapped ((Sig.spec f.sig T).perm (ιp, F) s0) s0.mem) {w : Nat → Word}
-    (hw : ∀ r : NoCompiler.Reg, w r.val = A64.reg s0 r) (side : Bool) (pc : Word) (fs : List Tm)
-    (hu : uniCheck side f pc fs = true) (u : Arm64.State)
-    (hs : Core.Steps (A64.Step c Perm.top) (InD [(f.entry, 4 * f.size)]) s0 u) (hpc : u.pc = pc)
-    (hlive : u.status = .Running) (m : Mem) :
-    ∀ t ∈ fs, t.B (viewEnv side w (Rel.Gen.regN (M := mach) u) m) = true := by
+    (hw : ∀ r : NoCompiler.Reg, w r.val = A64.reg s0 r) :
+    Rel.Gen.PointsHold (M := mach) (viewAt f) c [(f.entry, 4 * f.size)] s0 w := by
   simp only [typedLeafOk, Bool.and_eq_true, Bool.not_eq_true'] at hok
   obtain ⟨⟨hc, hleaf⟩, -⟩ := hok
-  intro t ht
-  unfold uniCheck at hu
-  rcases Bool.or_eq_true_iff.1 hu with hu | hu
-  · simp [List.isEmpty_iff] at hu; subst hu; cases ht
-  · cases hv : viewAt f pc with
-    | none => rw [hv] at hu; cases hu
-    | some V =>
-      rw [hv] at hu
-      obtain ⟨k, S, hk, hpk, hS, rfl⟩ := viewAt_some hv
-      have hst : f.structOk = true := by
-        unfold Fn.check at hc; simp only [Bool.and_eq_true] at hc; exact hc.1.1
-      obtain ⟨S', ι, hS', hH⟩ := A64.reach_at hc hleaf he hpre hmap hs hlive hk (hpc.trans hpk.symm)
-      rw [hS] at hS'; cases hS'
-      obtain ⟨-, -, hn, -⟩ := structOk_spec hst
-      have hV := tyView_holds (h' := Rel.Gen.regN (M := mach) u) hw
-        (fun r => by simp [Rel.Gen.regN, mach, regN_val, r.isLt]) hn hpre.2.1 hH
-      exact TyView.entailsAll_sound hu hV m t ht
+  intro u hs hlive V hv
+  obtain ⟨k, S, hk, hpk, hS, rfl⟩ := viewAt_some hv
+  have hst : f.structOk = true := by
+    unfold Fn.check at hc; simp only [Bool.and_eq_true] at hc; exact hc.1.1
+  obtain ⟨S', ι, hS', hH⟩ := A64.reach_at hc hleaf he hpre hmap hs hlive hk hpk.symm
+  rw [hS] at hS'; cases hS'
+  obtain ⟨-, -, hn, -⟩ := structOk_spec hst
+  exact ⟨ι, tyView_holds (h' := Rel.Gen.regN (M := mach) u) hw
+    (fun r => by simp only [Rel.Gen.regN, mach, r.isLt, ite_true]; exact regN_val u r) hn hpre.2.1 hH⟩
 
 /-- **The cuts' unary facts from the two typed functions** (`UniFromG`, what `checkU_sound`
     assumes), when both are typed leaf functions and `uniOkWith` checked the facts. -/
@@ -246,16 +211,9 @@ theorem uniFrom_of_typed {fL fR : Fn} {cL cR : Code} {X : Rel.Cert}
     (hpR : (Sig.spec fR.sig T).pre b (s.setPC fR.entry))
     (hmR : Mapped ((Sig.spec fR.sig T).perm b (s.setPC fR.entry)) (s.setPC fR.entry).mem) :
     Rel.Gen.UniFromG (M := mach) X cL [(fL.entry, 4 * fL.size)] cR [(fR.entry, 4 * fR.size)] s
-      (s.setPC fR.entry) := by
-  intro C hC
-  have hc := List.all_eq_true.1 hu C hC
-  simp only [Bool.and_eq_true, Bool.or_eq_true] at hc
-  obtain ⟨hcL, hcR⟩ := hc
-  refine ⟨fun hret u hs hpc hlive g hg _ => ?_, fun v hs hpc hlive g hg _ => ?_⟩
-  · rcases hcL with h | h
-    · rw [hret] at h; cases h
-    · exact uni_of_typed hL heL hpL hmL (fun r => regN_val s r) false _ _ h u hs hpc hlive _ g hg
-  · exact uni_of_typed hR heR hpR hmR (fun r => regN_val s r) true _ _ hcR v hs hpc hlive _ g hg
+      (s.setPC fR.entry) :=
+  Rel.Gen.uniFromG_of_points (points_of_typed hL heL hpL hmL (fun r => regN_val s r))
+    (points_of_typed hR heR hpR hmR (fun r => regN_val s r)) hu
 
 /-- **Total equivalence with the cuts' unary facts from the types** (`equiv_of_sig` for
     `checkU`): the facts the relational certificate assumed at its cuts are discharged by the two

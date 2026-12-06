@@ -1,4 +1,5 @@
 import NoCompiler.RV64.Lower.Base
+import NoCompiler.Shared.MOpFrame
 
 /-!
 The RV64 lowering (`RV64.Lower.isa : Shared.IsaLowering 64`): every RV64 instruction except
@@ -207,11 +208,8 @@ theorem alu_run (rd : NoCompiler.Reg) (e : Option (VExp 64 Reg)) (x : Opaque)
   | none => simp only [alu]; rw [writeOp_next_run, hx rfl]
 
 theorem MState_setReg_comm (m : MState 64 Reg Aux) (a b : Reg) (u v : Word) (h : a ≠ b) :
-    (m.setReg a u).setReg b v = (m.setReg b v).setReg a u := by
-  simp only [MState.setReg]
-  congr 1
-  funext r
-  by_cases ha : r = a <;> by_cases hb : r = b <;> simp_all
+    (m.setReg a u).setReg b v = (m.setReg b v).setReg a u :=
+  MState.setReg_comm m u v h
 
 theorem view_jump (s : State) (t : Word) :
     ({ (view s).setReg none t with pc := t }).setReg none 0 = view (s.setPc t) := by

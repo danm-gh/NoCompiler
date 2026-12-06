@@ -52,6 +52,61 @@ def At (f : Fn) (E : Env) (a : Nat × Val) (s : Arm64.State) : Prop :=
 def Fn.rk (f : Fn) (a : Nat × Val) : List Nat := Core.rank f.spans f.size (f.pos a.1) a.2
 
 
+/-- Each protected parameter retains its caller-provided value at a checked point. -/
+theorem params_eq_of_holds {f : Fn} {T : TokEnv} {ιp ι : Val} {F : TokFp}
+    {s0 s : Arm64.State} {S : Ty} (hst : f.structOk = true)
+    (h : Holds f (f.env T ιp F s0) S s ι) :
+    ∀ y ∈ f.sig.params, ι y = ιp y := by
+  obtain ⟨-, -, hn, -⟩ := structOk_spec hst
+  intro y hy
+  rw [h.prot y (param_protected hy)]
+  exact entryVal_param hn ιp s0 hy
+
+/-- Build the rule context from the entry obligations and the current point. -/
+theorem ruleCtx_of_entry {f : Fn} {T : TokEnv} {ιp ι : Val} {F : TokFp}
+    {s0 s : Arm64.State} {S : Ty} (hst : f.structOk = true)
+    (hpre : Sig.Pre f.sig T ιp F s0) (hmap : Mapped ((Sig.spec f.sig T).perm (ιp, F) s0) s0.mem)
+    (h : Holds f (f.env T ιp F s0) S s ι) :
+    RuleCtx f (f.env T ιp F s0) ((Sig.spec f.sig T).perm (ιp, F) s0) s ι := by
+  obtain ⟨-, -, hn, -⟩ := structOk_spec hst
+  have hE := env_caps hst hpre
+  have hι := params_eq_of_holds hst h
+  refine ⟨hst, hE, perm_caps hst hι, fun x hx => h.mem.rd x (hmap.1 x hx), perm_caps_w hst hι,
+    fun x hx => h.mem.wr x (hmap.2 x hx), fun x hx => ?_, fun p hp => ?_, hpre.2.2.2.2.2,
+    fun x hx => ⟨_, by simp [Spec.perm, Sig.spec]; exact .inr rfl, hx⟩, caps_stack hst hpre hι,
+    fun _ h => h, fun _ => ⟨id, id⟩⟩
+  · have hm : (Reg.sp, x) ∈ f.regVar := by unfold Fn.spVar at hx; exact lookup_mem hx
+    rw [h.prot x (List.mem_append_left _ (List.mem_append_right _ (List.mem_map.2 ⟨_, hm, rfl⟩)))]
+    exact entryVal_reg hn ιp s0 hm
+  · rw [h.prot p.2 (List.mem_append_right _ (List.mem_map.2 ⟨_, hp, rfl⟩))]
+    exact entryVal_v hn ιp s0 hp
+
+/-- Soundness of an ordinary instruction and its successor, with rank descent for total code. -/
+theorem checked_point_succ {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State}
+    {ι : Val} {k : Nat} {i : Arm64.Instr} (C : RuleCtx f E P s ι) (h : Holds f E S s ι)
+    (hk : k < f.size) (hpc : s.pc = f.pcOf k) (hc : f.succsOk k S i = true) :
+    ∃ a', InstrOk P i s ∧ (exec i s).status = .Running ∧ At f E a' (exec i s) ∧
+      (f.sig.isPartial = false → Core.RankLt (f.rk a') (f.rk (k, ι))) := by
+  unfold Fn.succsOk at hc
+  obtain ⟨hscalar, hc⟩ := Bool.and_eq_true_iff.mp hc
+  cases hs : f.succs k S i with
+  | none => rw [hs] at hc; cases hc
+  | some outs =>
+    rw [hs] at hc
+    obtain ⟨hok, hrun, p, hp, hpc', ι', h', hlow⟩ := checkedSuccs_sound C h hpc hs hscalar
+    have sigOk := C.sigOk
+    obtain ⟨S'', θ, hS'', hedge⟩ := edge_sound sigOk C.caps h' (List.all_eq_true.mp hc p hp)
+    obtain ⟨hk', h'', hfwd, hback⟩ := edgeOk_sound sigOk C.caps h' hedge
+    refine ⟨(p.1, IExpr.upd ι' θ), hok, hrun, ⟨hk', hpc', S'', hS'', h''⟩, ?_⟩
+    intro hnp
+    have hm := spans_meas C.struct hlow
+    apply Core.rank_lt (spans_before C.struct) (pos_lt C.struct hk) (pos_lt C.struct hk')
+    · intro K hK hin hin' hlt
+      rw [hfwd k rfl K hK hin hin' hlt, hm K hK]
+    · intro hle
+      obtain ⟨K, hK, hh, hin, h0, hlt⟩ := hback hnp k rfl hle
+      exact ⟨K, hK, hh, hin, by rw [← hm K hK]; exact h0, by rw [← hm K hK]; exact hlt⟩
+
 /-- One point: its instruction steps to the return, or to a point of smaller rank. -/
 theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false)
     (hst : f.structOk = true)
@@ -69,20 +124,10 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
   obtain ⟨k, ι⟩ := a
   obtain ⟨hk, hpc, S, hS, h⟩ := hat
   dsimp only at hk hpc hS h
-  obtain ⟨hs, -, hn, -⟩ := structOk_spec hst
-  have hE := env_caps hst hpre
-  have hι : ∀ y ∈ f.sig.params, ι y = ιp y := fun y hy => by
-    rw [h.prot y (param_protected hy)]; exact entryVal_param hn ιp s0 hy
-  have C : RuleCtx f (f.env T ιp F s0) ((Sig.spec f.sig T).perm (ιp, F) s0) s ι := by
-    refine ⟨hst, hE, perm_caps hst hι, fun x hx => h.mem.rd x (hmap.1 x hx), perm_caps_w hst hι,
-      fun x hx => h.mem.wr x (hmap.2 x hx), fun x hx => ?_, fun p hp => ?_, hpre.2.2.2.2.2,
-      fun x hx => ⟨_, by simp [Spec.perm, Sig.spec]; exact .inr rfl, hx⟩, caps_stack hst hpre hι,
-      fun _ h => h, fun _ => ⟨id, id⟩⟩
-    · have hm : (Reg.sp, x) ∈ f.regVar := by unfold Fn.spVar at hx; exact lookup_mem hx
-      rw [h.prot x (List.mem_append_left _ (List.mem_append_right _ (List.mem_map.2 ⟨_, hm, rfl⟩)))]
-      exact entryVal_reg hn ιp s0 hm
-    · rw [h.prot p.2 (List.mem_append_right _ (List.mem_map.2 ⟨_, hp, rfl⟩))]
-      exact entryVal_v hn ιp s0 hp
+  have hs := (structOk_spec hst).1
+  have C := ruleCtx_of_entry hst hpre hmap h
+  have hE := C.caps
+  have hι := params_eq_of_holds hst h
   have hd : InD D s := ⟨by rw [hpc]; exact hD _ (pcOf_mem hst hk), h.run⟩
   have hi0 := hck k hk
   unfold Fn.instr at hi0
@@ -125,27 +170,11 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
               Frame ((Sig.spec f.sig T).perm (ιp, F) s0) s0.mem s'.mem)) ∨
             ∃ a', At f (f.env T ιp F s0) a' s' ∧ Core.RankLt (f.rk a') (f.rk (k, ι))) s := by
       intro i hi' hi0
-      unfold Fn.succsOk at hi0
-      obtain ⟨hscalar, hi0⟩ := Bool.and_eq_true_iff.mp hi0
-      cases hsu : f.succs k S i with
-      | none => rw [hsu] at hi0; cases hi0
-      | some outs =>
-        rw [hsu] at hi0
-        simp only [List.all_eq_true] at hi0
-        obtain ⟨hok, hrun, p, hp, hpc', ι', h', hlow⟩ := checkedSuccs_sound C h hpc hsu hscalar
-        refine Core.Reach.one hd ⟨_, .exec h.run hi' hok hrun⟩ ?_
-        intro s' hst'
-        rw [step_det hi' hok hst']
-        obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h' (hi0 p hp)
-        obtain ⟨hk', h'', hfwd, hback⟩ := edgeOk_sound hs hE h' hok'
-        have hm := spans_meas hst hlow
-        refine .inr ⟨(p.1, IExpr.upd ι' θ), ⟨hk', hpc', S'', hS'', h''⟩, ?_⟩
-        apply Core.rank_lt (spans_before hst) (pos_lt hst hk) (pos_lt hst hk')
-        · intro K hK hin hin' hlt
-          rw [hfwd k rfl K hK hin hin' hlt, hm K hK]
-        · intro hle
-          obtain ⟨K, hK, hh, hin, h0, hlt⟩ := hback hnp k rfl hle
-          exact ⟨K, hK, hh, hin, by rw [← hm K hK]; exact h0, by rw [← hm K hK]; exact hlt⟩
+      obtain ⟨a', hok, hrun, hat', hrank⟩ := checked_point_succ C h hk hpc hi0
+      refine Core.Reach.one hd ⟨_, .exec h.run hi' hok hrun⟩ ?_
+      intro s' hst'
+      rw [step_det hi' hok hst']
+      exact .inr ⟨a', hat', hrank hnp⟩
     unfold Fn.ruleAt at hi0
     have hi0 := (Bool.and_eq_true_iff.mp hi0).2
     split at hi0
@@ -238,20 +267,10 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
   obtain ⟨k, ι⟩ := a
   obtain ⟨hk, hpc, S, hS, h⟩ := hat
   dsimp only at hk hpc hS h
-  obtain ⟨hs, -, hn, -⟩ := structOk_spec hst
-  have hE := env_caps hst hpre
-  have hι : ∀ y ∈ f.sig.params, ι y = ιp y := fun y hy => by
-    rw [h.prot y (param_protected hy)]; exact entryVal_param hn ιp s0 hy
-  have C : RuleCtx f (f.env T ιp F s0) ((Sig.spec f.sig T).perm (ιp, F) s0) s ι := by
-    refine ⟨hst, hE, perm_caps hst hι, fun x hx => h.mem.rd x (hmap.1 x hx), perm_caps_w hst hι,
-      fun x hx => h.mem.wr x (hmap.2 x hx), fun x hx => ?_, fun p hp => ?_, hpre.2.2.2.2.2,
-      fun x hx => ⟨_, by simp [Spec.perm, Sig.spec]; exact .inr rfl, hx⟩, caps_stack hst hpre hι,
-      fun _ h => h, fun _ => ⟨id, id⟩⟩
-    · have hm : (Reg.sp, x) ∈ f.regVar := by unfold Fn.spVar at hx; exact lookup_mem hx
-      rw [h.prot x (List.mem_append_left _ (List.mem_append_right _ (List.mem_map.2 ⟨_, hm, rfl⟩)))]
-      exact entryVal_reg hn ιp s0 hm
-    · rw [h.prot p.2 (List.mem_append_right _ (List.mem_map.2 ⟨_, hp, rfl⟩))]
-      exact entryVal_v hn ιp s0 hp
+  have hs := (structOk_spec hst).1
+  have C := ruleCtx_of_entry hst hpre hmap h
+  have hE := C.caps
+  have hι := params_eq_of_holds hst h
   have hd : InD D s := ⟨by rw [hpc]; exact hD _ (pcOf_mem hst hk), h.run⟩
   have hi0 := hck k hk
   unfold Fn.instr at hi0
@@ -289,19 +308,10 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
                   Frame ((Sig.spec f.sig T).perm (ιp, F) s0) s0.mem s'.mem)) ∨
                 ∃ a', At f (f.env T ιp F s0) a' s') m s' := by
       intro i hi' hi0
-      unfold Fn.succsOk at hi0
-      obtain ⟨hscalar, hi0⟩ := Bool.and_eq_true_iff.mp hi0
-      cases hsu : f.succs k S i with
-      | none => rw [hsu] at hi0; cases hi0
-      | some outs =>
-        rw [hsu] at hi0
-        simp only [List.all_eq_true] at hi0
-        obtain ⟨hok, hrun, p, hp, hpc', ι', h', hlow⟩ := checkedSuccs_sound C h hpc hsu hscalar
-        refine ⟨hd, ⟨_, .exec h.run hi' hok hrun⟩, fun s' hst' => ?_⟩
-        rw [step_det hi' hok hst']
-        obtain ⟨S'', θ, hS'', hok'⟩ := edge_sound hs hE h' (hi0 p hp)
-        obtain ⟨hk', h'', -, -⟩ := edgeOk_sound hs hE h' hok'
-        exact Core.ReachP.of_done (.inr ⟨(p.1, IExpr.upd ι' θ), ⟨hk', hpc', S'', hS'', h''⟩⟩)
+      obtain ⟨a', hok, hrun, hat', _⟩ := checked_point_succ C h hk hpc hi0
+      refine ⟨hd, ⟨_, .exec h.run hi' hok hrun⟩, fun s' hst' => ?_⟩
+      rw [step_det hi' hok hst']
+      exact Core.ReachP.of_done (.inr ⟨a', hat'⟩)
     unfold Fn.ruleAt at hi0
     have hi0 := (Bool.and_eq_true_iff.mp hi0).2
     split at hi0
@@ -358,6 +368,18 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
       exact Core.ReachP.of_done (.inr ⟨(k + 1, IExpr.upd ι2 θ), ⟨hk', hpc2, S'', hS'', h''⟩⟩)
     · exact hdef _ hi' hi0
 
+/-- The checked entry edge establishes the initial point witness. -/
+theorem at_entry_of_edge {f : Fn} {D : Dom} {T : TokEnv} {ιp : Val} {F : TokFp}
+    {s0 : Arm64.State} (hst : f.structOk = true) (hentry : f.edge none f.initTy 0 = true)
+    (he : Entry D f.entry s0) (hpre : Sig.Pre f.sig T ιp F s0) :
+    ∃ a, At f (f.env T ιp F s0) a s0 := by
+  obtain ⟨hs, -⟩ := structOk_spec hst
+  have hE := env_caps hst hpre
+  have h0 := init_holds hst he hpre
+  obtain ⟨S0, θ, hS0, hok⟩ := edge_sound hs hE h0 hentry
+  obtain ⟨hk0, h1, -, -⟩ := edgeOk_sound hs hE h0 hok
+  exact ⟨(0, IExpr.upd (f.entryVal ιp s0) θ), hk0, by simp [Fn.pcOf, he.pc], S0, hS0, h1⟩
+
 /-- **Soundness of the AArch64 checker**, with calls: an accepted function meets its signature
     with the memory frame (`MeetsF`, what its callers assume of it), for every meaning of
     tokens, on any domain `D` that holds its code, given its callees meet theirs on domains
@@ -369,16 +391,10 @@ theorem Fn.check_soundIn (f : Fn) (c : Code) (T : TokEnv) {D : Dom}
   unfold Fn.check at h
   simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
   obtain ⟨⟨hst, hentry⟩, hinstr⟩ := h
-  obtain ⟨hs, -⟩ := structOk_spec hst
   intro ⟨ιp, F⟩ s0 he hpre hmap hprot
-  have hE := env_caps hst hpre
-  have h0 := init_holds hst he hpre
-  obtain ⟨S0, θ, hS0, hok⟩ := edge_sound hs hE h0 hentry
-  obtain ⟨hk0, h1, -, -⟩ := edgeOk_sound hs hE h0 hok
-  have hat : At f (f.env T ιp F s0) (0, IExpr.upd (f.entryVal ιp s0) θ) s0 :=
-    ⟨hk0, by simp [Fn.pcOf, he.pc], S0, hS0, h1⟩
+  obtain ⟨a, hat⟩ := at_entry_of_edge hst hentry he hpre
   exact Core.Reach.points f.rk (fun a s => At f (f.env T ιp F s0) a s)
-    (point_sound hp hst hD hinstr he hcall hpre hmap hprot) _ s0 hat
+    (point_sound hp hst hD hinstr he hcall hpre hmap hprot) a s0 hat
 
 /-- **Soundness of the AArch64 checker** for a function checked as `partial` (its loops need no
     measure): it meets its signature with the frame, without termination (`MeetsFP`). -/
@@ -388,17 +404,11 @@ theorem Fn.check_soundP (f : Fn) (c : Code) (T : TokEnv) {D : Dom}
   unfold Fn.check at h
   simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
   obtain ⟨⟨hst, hentry⟩, hinstr⟩ := h
-  obtain ⟨hs, -⟩ := structOk_spec hst
   intro ⟨ιp, F⟩ s0 he hpre hmap hprot
-  have hE := env_caps hst hpre
-  have h0 := init_holds hst he hpre
-  obtain ⟨S0, θ, hS0, hok⟩ := edge_sound hs hE h0 hentry
-  obtain ⟨hk0, h1, -, -⟩ := edgeOk_sound hs hE h0 hok
-  have hat : At f (f.env T ιp F s0) (0, IExpr.upd (f.entryVal ιp s0) θ) s0 :=
-    ⟨hk0, by simp [Fn.pcOf, he.pc], S0, hS0, h1⟩
+  obtain ⟨a, hat⟩ := at_entry_of_edge hst hentry he hpre
   intro n
   exact Core.ReachP.points (fun a s => At f (f.env T ιp F s0) a s)
-    (pointP_sound hst hD hinstr he hcall hpre hmap hprot) n _ s0 hat
+    (pointP_sound hst hD hinstr he hcall hpre hmap hprot) n a s0 hat
 
 /-- **Soundness of the AArch64 checker**: an accepted function meets what its signature
     promises (`MeetsFA`: `MeetsFP` for a `partial` one, `MeetsF` otherwise). -/

@@ -325,7 +325,7 @@ theorem Holds.reval {f : Fn} {E : Env32} {S : Ty} {s : State} {ι ι' : Val}
     rw [hgeF x hlt]; exact h.prot x hx
   · intro p hp
     have heq := IExpr.eval_congr_vars p.2 (fun v hv => hge1 v (hmv.1 p hp v hv))
-    have := h.regs p hp; unfold HasInt32 at this ⊢; rwa [heq]
+    have := h.regs p hp; simp only [HasInt32, Shared.HasIntW] at this ⊢; rwa [heq]
   · intro p hp
     have heq := Constr.eval_congr_vars p (fun v hv => hge1 v (hmv.2.1 p hp v hv))
     have := h.facts p hp; unfold Constr.holds at this ⊢; rwa [heq]
@@ -464,7 +464,7 @@ theorem Holds.writeMem_killSlots {f : Fn} {E : Env32} {S : Ty} {s : State} {ι :
   facts := h.facts
   flags := h.flags
   slots4 := fun p hp => by
-    simp only [Ty.killSlots, List.mem_filter, Bool.or_eq_true, decide_eq_true_eq] at hp
+    simp only [Ty.killSlots, Generic.Typed.Slots.keep, List.mem_filter, Bool.or_eq_true, decide_eq_true_eq] at hp
     obtain ⟨hm, hsep⟩ := hp
     obtain ⟨hp1, hp2, hp4, hval⟩ := h.slots4 p hm
     refine ⟨hp1, hp2, hp4, ?_⟩
@@ -492,7 +492,8 @@ theorem Holds.writeMem_setSlot4 {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : 
   facts := h.facts
   flags := h.flags
   slots4 := fun p hp => by
-    simp only [Ty.setSlot4, Ty.killSlots, List.mem_cons, List.mem_filter,
+    change p ∈ (c, e) :: Generic.Typed.Slots.keep S.slots4 4 c (c + 4) at hp
+    simp only [Generic.Typed.Slots.keep, List.mem_cons, List.mem_filter,
       Bool.or_eq_true, decide_eq_true_eq] at hp
     rcases hp with rfl | ⟨hm, hsep⟩
     · refine ⟨hc1, hc2, hc4, ?_⟩
@@ -900,8 +901,24 @@ theorem rank_congr {f : Fn} (sf : StructFacts f) {k : Nat} {ι ι' : Val}
       rw [hls K (List.mem_cons_self ..)]
   exact go f.spans (spans_meas sf h)
 
+/-- A local checked transition or a summarized call. A leaf can only take the first case. -/
+inductive PointProgress (prof : Profile) (c : Code) (f : Fn) (E : Env32) (D : Dom32)
+    (a : Nat × Val) (s : State) : Prop where
+  | one (inside : InD D s) {t : State}
+      (step : Step prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) s t)
+      (post : PointPost f E D a t)
+  | call (hasCallee : f.callees ≠ [])
+      (reach : Reach prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D
+        (PointPost f E D a) s)
+
+theorem PointProgress.toReach {prof c f E D a s} (h : PointProgress prof c f E D a s) :
+    Reach prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D (PointPost f E D a) s := by
+  cases h with
+  | one hd hs hp => exact Core.Reach.one hd ⟨_, hs⟩ (fun _ ht => Step.det hs ht ▸ hp)
+  | call _ hr => exact hr
+
 /-- Lift a single non-call instruction step landing at `k'` with checked edge `f.edgeOk k k' S'`
-    into `Reach ... (PointPost f E D (k, ι)) s`. -/
+    into a local checked transition. -/
 theorem step_to_edge {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32}
     {S' : Ty} {s s' : State} {ι ι' : Val} {k k' : Nat}
     (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
@@ -910,15 +927,13 @@ theorem step_to_edge {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32
     (hpc' : s'.pc = f.pcOf k') (hholds' : Holds f E S' s' ι')
     (hlow : ∀ x < f.fresh, ι' x = ι x)
     (hedge : f.edgeOk k k' S' = true) :
-    Reach prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D (PointPost f E D (k, ι)) s := by
-  refine Core.Reach.one hd ⟨s', hstep⟩ ?_
-  intro t ht
-  rw [← Step.det hstep ht]
+    PointProgress prof c f E D (k, ι) s := by
+  refine .one hd hstep ?_
   obtain ⟨hk', S'', ι'', hS'', hholds'', hrk⟩ := edgeOk_sound sf he hpre hk hholds' hedge
   rw [rank_congr sf hlow] at hrk
   exact .inr ⟨(k', ι''), ⟨hk', hpc', S'', hS'', hholds''⟩, hrk⟩
 
-/-- Lift a single return instruction step (`bx lr` or `pop {..., pc}`) into `Reach`. -/
+/-- Lift a single return instruction step (`bx lr` or `pop {..., pc}`) into a local checked transition. -/
 theorem step_to_ret {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32}
     {S : Ty} {s s' : State} {ι : Val} {ι' : Val} {k : Nat}
     (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
@@ -927,10 +942,8 @@ theorem step_to_ret {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32}
     (hpc' : s'.pc = returnPc (E.s0.reg Reg4.lr)) (hit' : s'.itState = 0#8)
     (hholds' : Holds f E S s' ι')
     (hret : f.retOk S = true) :
-    Reach prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D (PointPost f E D (k, ι)) s := by
-  refine Core.Reach.one hd ⟨s', hstep⟩ ?_
-  intro t ht
-  rw [← Step.det hstep ht]
+    PointProgress prof c f E D (k, ι) s := by
+  refine .one hd hstep ?_
   obtain ⟨hpres, hpost⟩ := retOk_sound sf he hpre hholds' hret
   refine .inl ⟨?_, ⟨hholds'.live, hpc', hit', hpres, hpost⟩, hholds'.frame⟩
   intro ⟨hmem, _⟩
@@ -1658,7 +1671,7 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
       rcases hp with ⟨q, hq, rfl⟩ | ⟨⟨hpm, hpres⟩, _⟩
       · have hhas := houtRegsG q hq
         have heq := hθfull_expr q.2 (hsigG.outRegsVars q hq)
-        unfold HasInt32 at hhas ⊢; rwa [heq]
+        simp only [HasInt32, Shared.HasIntW] at hhas ⊢; rwa [heq]
       · have hpres' : p.1 ∈ preservedRegs := of_decide_eq_true hpres
         have hneLr : p.1 ≠ Reg4.lr := by
           intro h1; rw [h1] at hpres'; simp [preservedRegs] at hpres'
@@ -1670,7 +1683,7 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         have heq := IExpr.eval_congr_vars p.2 (fun w hw =>
           hlow2 w (Nat.lt_of_lt_of_le (Nat.lt_succ_of_le (S.maxVar_bound.1 p hpm w hw)) hx0S))
         have hhas := h.regs p hpm
-        unfold HasInt32 at hhas ⊢; rwa [heq]
+        simp only [HasInt32, Shared.HasIntW] at hhas ⊢; rwa [heq]
     · intro p hp
       simp only [resTy, List.cons_append, List.nil_append, List.mem_cons] at hp
       rcases hp with rfl | hpS
