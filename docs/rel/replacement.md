@@ -692,3 +692,44 @@ stored into a data table, and later read only on the unwinding path. Options:
 
 **Option (c), NOTE→`PT_LOAD` at a high address.** It works under qemu but moves the heap start
 and the early TLS block. It is not layout-preserving for brk.
+
+## 13. Table-free in-place replacement on the mixed-width machine (Rel/ReplaceMixed*)
+
+`Rel/ReplaceMixed` proves in-place replacement on `RV64Mixed` (compressed and ordinary
+instructions) without an agreement table. The certificate observes all 31 registers.
+- `step_congrM`: one step from equal fetches, modulo `Z` (`AgM`: `AgZ` plus equal `fp`). It is
+  built from `Lowered.exec_congr` through `RV64MixedLower.isa`, with `postList_all` for
+  op lists that have no system op.
+- `stepM E img`: a `ProcessStep` where a fixed `SysEnv` answers each `ecall`.
+- `bindB img c`: every region word is fetched as an ordinary instruction that decodes to `c`.
+  `run_lower`/`run_lift` move a typed region run between the fixed-width code and the image.
+- `refineM`: `TotalRefine (stepM E imgL) (stepM E imgR)` under `regionChecks`.
+
+  Its hypotheses are program properties of the original:
+  - H-total;
+  - H-cfi (`CfiHyp`): only entry jumps reach the region;
+  - H-entry (`EntryHypM`: `sp` 16-aligned, `ra` 4-aligned and outside the region);
+  - H-miss (`MissHypM`);
+  - H-sys (`SysHypM`).
+
+  Outside the region, the right side moves 0 or 1 steps per step (`single_right`).
+
+`Rel/ReplaceMixedElf` binds a real ELF.
+- A 1 MB file cannot be a `ByteArray` literal in the kernel: the kernel sees it as a `List`, and
+  walking it ran out of 8 GB. `file_tree "PATH" d` embeds the file as a perfect binary tree
+  (`PTree d`) of 8-byte leaves, and `treeBytes` reads through it.
+- Facts about the whole file come from lemmas, not from evaluation: `patch_get`, `byte_patch`,
+  `textImage_get`.
+- `patchElf elf off bytes` is the candidate ELF.
+- `agm_initial` gives `AgM Z` between the two processes from `Linux.coupled_initial`.
+
+Test `RelTests/PersonL4` covers person `MultiplyByQuantizedMultiplier`, **candidate B2**: 140 B at
+0x8dbf4, layout only.
+- `person_l4` loads `examples/deploy/person-orig.elf` and its B2 patch.
+- It proves `TotalRefine` between the two processes, conditional on H-total, H-cfi, H-entry,
+  H-miss and H-sys.
+- `elfL`'s header fields are taken from `readelf`; `Elf.ParsedFor` is not checked in the kernel.
+- Negatives:
+  - B2's code does not bind the original image;
+  - the images differ inside the region;
+  - a patch one byte past the region start is rejected.
