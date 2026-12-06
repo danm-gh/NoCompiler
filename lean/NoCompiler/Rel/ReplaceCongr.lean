@@ -284,8 +284,9 @@ theorem exec1_congr : ∀ (op : MOp w R X) {V : R → Bool} {F : FlagBit → Boo
       subst hp
       have ea := VExp.eval_congr h ae ok
       simp only [MOp.exec1, MOp.step]
-      rw [← ea]
-      by_cases hal : (VExp.eval s ae).toNat % acc.align = 0
+      rw [← ea, ← h.aux]
+      by_cases hal : (I.accessOk s.aux false (VExp.eval s ae) acc.bytes &&
+          decide ((VExp.eval s ae).toNat % acc.align = 0)) = true
       · simp only [MOp.exec1, MOp.step, hal, ite_true, List.mem_singleton, forall_eq] at miss
         simp only [hal, ite_true]
         refine ⟨by simp, .ok ?_, trivial⟩
@@ -304,9 +305,9 @@ theorem exec1_congr : ∀ (op : MOp w R X) {V : R → Bool} {F : FlagBit → Boo
       have ea := VExp.eval_congr h ae ok.1
       have ev := VExp.eval_congr h ve ok.2
       simp only [MOp.exec1, MOp.step]
-      rw [← ea, ← ev]
+      rw [← ea, ← ev, ← h.aux]
       split
-      · exact ⟨by simp, .ok ⟨h.reg, h.flag, writeLE_congr h.mem _ _ _, h.pc, h.aux⟩, trivial⟩
+      · exact ⟨by simp, .ok ⟨h.reg, h.flag, writeLE_congr h.mem _ _ _, h.pc, rfl⟩, trivial⟩
       · exact ⟨by simp, .fault, trivial⟩
     · cases hp
   | .setFlags fe, V, F, a, s, t, hp, h, _ => by

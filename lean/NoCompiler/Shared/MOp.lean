@@ -143,9 +143,13 @@ def Ev.allowedBy {w : Nat} (P : Perm w) : Ev w → Prop
   | .rd a n => P.canRead a n
   | .wr a n => P.canWrite a n
 
-/-- What the ISA supplies to run micro-operations: its opaque operations. -/
+/-- ISA-local opaque operations and physical memory effects. -/
 structure OpSem (w : Nat) (R X A : Type) where
   opSem : X → List (BitVec w) → Flags → A → List (BitVec w) × Flags × A
+  /-- Physical permission at the evaluated address. Pass `true` for a store. -/
+  accessOk : A → Bool → BitVec w → Nat → Bool := fun _ _ _ _ => true
+  /-- Update memory metadata only after a successful store. Addresses wrap at width `w`. -/
+  storeAux : A → BitVec w → Nat → A := fun aux _ _ => aux
 
 variable {w : Nat} {R X A : Type} [DecidableEq R]
 
@@ -203,13 +207,14 @@ def MOp.step (I : OpSem w R X A) (s : MState w R A) : MOp w R X → Out w R A ×
   | .setReg d e => (.ok (s.setReg d (e.eval s)), [])
   | .load d acc a =>
     let addr := a.eval s
-    if addr.toNat % acc.align = 0 then
+    if I.accessOk s.aux false addr acc.bytes && decide (addr.toNat % acc.align = 0) then
       (.ok (s.setReg d (loadVal s.mem acc addr)), [.rd addr acc.bytes])
     else (.fault, [])
   | .store acc a v =>
     let addr := a.eval s
-    if addr.toNat % acc.align = 0 then
-      (.ok { s with mem := writeLE s.mem addr (v.eval s).toNat acc.bytes }, [.wr addr acc.bytes])
+    if I.accessOk s.aux true addr acc.bytes && decide (addr.toNat % acc.align = 0) then
+      (.ok { s with mem := writeLE s.mem addr (v.eval s).toNat acc.bytes
+                    aux := I.storeAux s.aux addr acc.bytes }, [.wr addr acc.bytes])
     else (.fault, [])
   | .setFlags f => (.ok { s with flags := f.eval s }, [])
   | .setPc t => (.ok { s with pc := t.eval s }, [])

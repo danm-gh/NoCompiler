@@ -11,7 +11,7 @@ namespace RelTests.ReplaceCongr
 open NoCompiler.Shared NoCompiler.Rel.Replace
 
 abbrev R := Fin 4
-def I : OpSem 8 R Empty Unit := ⟨fun x => x.elim⟩
+def I : OpSem 8 R Empty Unit := { opSem := fun x => x.elim }
 
 /-- `r2 := r0 + r1; r3 := load8 [r2]` -/
 def prog : List (MOp 8 R Empty) :=

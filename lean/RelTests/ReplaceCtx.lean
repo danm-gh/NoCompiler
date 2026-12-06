@@ -16,7 +16,7 @@ open NoCompiler.Shared NoCompiler.Core NoCompiler.Rel.Replace
 
 abbrev R := Fin 4
 abbrev St := MState 8 R Unit
-def I : OpSem 8 R Empty Unit := ⟨fun x => x.elim⟩
+def I : OpSem 8 R Empty Unit := { opSem := fun x => x.elim }
 
 inductive TI
   | addi (rd rs : R) (k : BitVec 8)
@@ -49,7 +49,7 @@ def toy : IsaLowering 8 where
   lower_access i ops s P h _ := by cases h; rfl
   lower_sys i ops s h := by
     cases h
-    cases i <;> simp only [lowerT, nextPc, MOp.run_cons, MOp.run_nil, MOp.exec1, MOp.step, seqR, Nat.mod_one, ↓reduceIte] <;>
+    cases i <;> simp only [lowerT, nextPc, MOp.run_cons, MOp.run_nil, MOp.exec1, MOp.step, I, seqR, Nat.mod_one, decide_true, Bool.true_and, ↓reduceIte] <;>
       (try split) <;> simp [Out.handoff]
 
 instance : DecidableEq toy.Instr := inferInstanceAs (DecidableEq TI)
