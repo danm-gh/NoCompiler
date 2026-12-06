@@ -106,7 +106,7 @@ theorem toy_match {P : Perm 8} {l r f : St} (h0 : (l.pc = 0) ∧ l.reg 0 = r.reg
     (fun r => List.mem_finRange r)
     (fun _ _ _ _ _ _ _ e _ => by cases e <;> simp [MissesRd])
     (fun _ _ _ _ _ => trivial)
-    (fun _ _ _ _ h _ => by simp [C] at h)
+    (fun _ _ _ _ h _ => by simp [C] at h) (fun _ _ _ _ h _ => by simp [C] at h)
     (fun _ _ ⟨_, _, ok⟩ hp hent _ => by simp [C] at hent)
     inv run
   refine ⟨g, hg, ?_⟩

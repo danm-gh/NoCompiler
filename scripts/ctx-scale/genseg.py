@@ -82,6 +82,7 @@ theorem sim {P : Perm 32} :
     (fun _ _ _ _ _ _ _ e _ => by cases e <;> simp [MissesRd])
     (fun _ _ _ _ _ => trivial)
     (fun _ _ _ _ h _ => by simp [T, SegTable.cert] at h)
+    (fun _ _ _ _ h _ => by simp [T, SegTable.cert] at h)
     (fun _ _ _ _ hent _ => by simp [T, SegTable.cert] at hent)
 """)
 L.append(f"end {ns}")
