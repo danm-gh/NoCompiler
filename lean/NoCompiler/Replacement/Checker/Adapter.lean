@@ -53,9 +53,32 @@ def typedZContract (fL fR : Fn) (X : Cert) (T : TokEnv) : Core.RegionContract St
     Entry [(fR.entry, 4 * fR.size)] fR.entry t ∧ ZoneEntry X.entryZone fR.entry s t
   Rout s t l r := ObsFrom X.obs s l r t.mem
 
+/-- **Region refinement from semantic evidence.** Both functions meet their signatures on their
+    own code (`Meets`, by a checker or by hand), the pair meets `ZoneEquiv`, and every contract
+    entry gives the right precondition and the certificate's entry and unary facts (`hin`).
+    The right side is total from its `Meets`. -/
+theorem regionRefines_of_meetsZ {cL cR : Code} {fL fR : Fn} {X : Cert} {T : TokEnv}
+    (mL : Meets cL [(fL.entry, 4 * fL.size)] fL.entry T fL.sig)
+    (mR : Meets cR [(fR.entry, 4 * fR.size)] fR.entry T fR.sig)
+    (hrel : ZoneEquiv cL [(fL.entry, 4 * fL.size)] fL.entry cR [(fR.entry, 4 * fR.size)] fR.entry X)
+    (hin : ∀ s t (a : Val × TokFp), Entry [(fL.entry, 4 * fL.size)] fL.entry s →
+      fL.sig.Pre T a.1 a.2 s → Entry [(fR.entry, 4 * fR.size)] fR.entry t →
+      ZoneEntry X.entryZone fR.entry s t →
+      fR.sig.Pre T a.1 a.2 t ∧ X.Pre s ∧
+        X.UniFrom cL [(fL.entry, 4 * fL.size)] cR [(fR.entry, 4 * fR.size)] s t) :
+    Core.RegionRefines (Step cL Perm.top) (Step cR Perm.top)
+      (inDom [(fL.entry, 4 * fL.size)]) (inDom [(fR.entry, 4 * fR.size)])
+      (typedZContract fL fR X T) := by
+  rintro s t ⟨heL, ⟨a, hpL⟩, heR, zt⟩
+  obtain ⟨hpR, hXpre, huni⟩ := hin s t a heL hpL heR zt
+  have eq := equiv_of_meets_leftZ mL mR hrel s t a a heL hpL heR hpR hXpre huni zt
+  refine ⟨fun _ l r _ hl hr => eq.2.2.2 l r (run_iff_core.mpr hl) (run_iff_core.mpr hr), fun _ => ?_⟩
+  exact (exec_top (mR a t heR hpR)).mono (fun _ _ => trivial)
+
 /-- **Adapter.** The certificates of `equiv_of_typed_leftZ` give `RegionRefines`: every pair of
     finished runs from contract entries meets `ObsFrom`, and the right side is total (from its
-    typed check), whether or not the left one is. -/
+    typed check), whether or not the left one is. The checker results enter only here, through
+    `Fn.check_sound_leaf`, `zoneEquiv_of_checkV` and `uni_soundZ`. -/
 theorem regionRefines_of_typedZ {cL cR : Code} {fL fR : Fn} {X : Cert} {T : TokEnv}
     (hcL : fL.check cL = true) (hcR : fR.check cR = true) (hnL : fL.callees = [])
     (hnR : fR.callees = []) (hpL' : fL.sig.isPartial = false) (hpR' : fR.sig.isPartial = false)
@@ -65,13 +88,14 @@ theorem regionRefines_of_typedZ {cL cR : Code} {fL fR : Fn} {X : Cert} {T : TokE
     (hw : sigWeaker fL.sig fR.sig = true) (hmf : fR.sig.memFree = true) :
     Core.RegionRefines (Step cL Perm.top) (Step cR Perm.top)
       (inDom [(fL.entry, 4 * fL.size)]) (inDom [(fR.entry, 4 * fR.size)])
-      (typedZContract fL fR X T) := by
-  rintro s t ⟨heL, ⟨a, hpL⟩, heR, zt⟩
-  have eq := equiv_of_typed_leftZ hcL hcR hnL hnR hpL' hpR' hck ht hpre hu hw hmf s t a heL hpL heR zt
-  refine ⟨fun _ l r _ hl hr => eq.2.2.2 l r (run_iff_core.mpr hl) (run_iff_core.mpr hr), fun _ => ?_⟩
-  have hpR : fR.sig.Pre T a.1 a.2 t :=
-    Typed.Sig.pre_of_regs hmf (sigWeaker_sound hw hpL fR.entry) (fun r => zt.regs r)
-  exact (exec_top (Fn.check_sound_leaf fR cR T hcR hnR hpR' a t heR hpR)).mono (fun _ _ => trivial)
+      (typedZContract fL fR X T) :=
+  regionRefines_of_meetsZ (Fn.check_sound_leaf fL cL T hcL hnL hpL')
+    (Fn.check_sound_leaf fR cR T hcR hnR hpR') (zoneEquiv_of_checkV hck ht)
+    fun s t a heL hpL heR zt =>
+      have hpR0 := sigWeaker_sound hw hpL fR.entry
+      have hpR : fR.sig.Pre T a.1 a.2 t := Typed.Sig.pre_of_regs hmf hpR0 (fun r => zt.regs r)
+      ⟨hpR, sigPre2_sound hpre hpL hpR0,
+        uni_soundZ hcL hcR hnL hnR hpL' hpR' hu heL hpL heR hpR zt.regs⟩
 
 /-! ## Regions with added helpers (right side calls new functions)
 
