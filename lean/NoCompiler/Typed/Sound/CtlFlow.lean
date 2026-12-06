@@ -64,6 +64,11 @@ theorem affine_maxVar {q : Q} {e : VExp 64 LReg} {ie : IExpr} (h : affine q e = 
           simp [ha] at h
         subst h; rw [IExpr.maxVar_smul']; exact ia ha
     all_goals simp [Generic.Affine.eval] at h
+  | not a ia =>
+    cases ha : Generic.Affine.eval (fun x => .lit x.toInt) (regIE q.S) (.lit q.pc.toNat) a <;>
+      simp [Generic.Affine.eval, ha] at h
+    subst h
+    exact (IExpr.maxVar_bin (by simp [IExpr.maxVar, IExpr.lit]) (ia ha)).2
   | _ => simp [Generic.Affine.eval] at h
 
 theorem affine_sound {q : Q} {s : State} {ι : Val} {S : STy} (hS : q.S = S)
@@ -117,23 +122,8 @@ theorem instrOf_exec {x : RV64.Lower.Opaque} {rd : Reg} {srcs : List LReg} {i : 
       simp [exec, this, RV64.Lower.Opaque.eval, RV64.Lower.view_reg]
     · cases h
 
-theorem vbeq_eq : ∀ {a b : VExp 64 LReg}, vbeq a b = true → a = b
-  | .lit a, .lit b, h => by simp [vbeq] at h; rw [h]
-  | .reg a, .reg b, h => by simp [vbeq] at h; rw [h]
-  | .pc, .pc, _ => rfl
-  | .bin o a b, .bin o' a' b', h => by
-    simp only [vbeq, Bool.and_eq_true, beq_iff_eq] at h
-    obtain ⟨⟨rfl, h1⟩, h2⟩ := h
-    rw [vbeq_eq h1, vbeq_eq h2]
-  | .not a, .not b, h => by simp only [vbeq] at h; rw [vbeq_eq h]
-  | .flag x, .flag y, h => by simp [vbeq] at h; rw [h]
-  | .lit _, .reg _, h | .lit _, .pc, h | .lit _, .bin .., h | .lit _, .not _, h | .lit _, .flag _, h
-  | .reg _, .lit _, h | .reg _, .pc, h | .reg _, .bin .., h | .reg _, .not _, h | .reg _, .flag _, h
-  | .pc, .lit _, h | .pc, .reg _, h | .pc, .bin .., h | .pc, .not _, h | .pc, .flag _, h
-  | .bin .., .lit _, h | .bin .., .reg _, h | .bin .., .pc, h | .bin .., .not _, h | .bin .., .flag _, h
-  | .not _, .lit _, h | .not _, .reg _, h | .not _, .pc, h | .not _, .bin .., h | .not _, .flag _, h
-  | .flag _, .lit _, h | .flag _, .reg _, h | .flag _, .pc, h | .flag _, .bin .., h | .flag _, .not _, h => by
-    simp [vbeq] at h
+theorem vbeq_eq {a b : VExp 64 LReg} (h : vbeq a b = true) : a = b := by
+  simpa [vbeq] using h
 
 theorem any_vbeq {o : Option (VExp 64 LReg)} {e : VExp 64 LReg} (h : o.any (vbeq · e) = true) :
     o = some e := by
