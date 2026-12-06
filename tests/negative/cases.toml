@@ -630,3 +630,17 @@ label = "semantic-negative"
 plan = "§4 composition; L4 in place"
 what = "in-place L4 with untyped shared code (Rel/ReplaceInPlaceRV64, RelTests/L4InPlace): the two ELF files are not equal outside a zone that leaves out the candidate's last replaced word, and the context check fails when main's ret is covered with no declared target instead of a dynamic jump, and main's sp-relative loads are not discharged (spLoadB) when the stack range reaches down into the code"
 lean = "RelTests.L4InPlace"
+
+[[case]]
+id = "lean-replace-requant-region"
+label = "semantic-negative"
+plan = "§4 composition; person requant region"
+what = "person's requant region (RelTests/RequantRegion, candidate B2 at 0x8dbf4): the rel certificate check fails when the candidate's shift-amount join sets a1 to 1 instead of 0"
+lean = "RelTests.RequantRegion"
+
+[[case]]
+id = "lean-replace-person-l4"
+label = "semantic-negative"
+plan = "§5 table-free in place; person L4 (candidate B2)"
+what = "person L4 (RelTests/PersonL4, person-orig with requant replaced by B2): the original's image does not bind B2's words; inside the region the two images fetch differently; a patch placed one byte off fails patchOkB"
+lean = "RelTests.PersonL4"
