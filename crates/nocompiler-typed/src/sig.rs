@@ -113,6 +113,10 @@ pub struct Sig {
     pub name: String,
     pub kind: FnKind,
     pub partial: bool,
+    /// `exits`: a run may end the process (the Lean `exits := .mayExit`); without it every
+    /// run that stops has returned, so the function makes no exit system call and calls no
+    /// function that may exit.
+    pub exits: bool,
     pub params: Vec<Var>,
     pub ins: Vec<(Reg, Lin)>,
     pub borrow: Vec<SigCap>,
@@ -526,6 +530,7 @@ pub fn resolve_for(
         name: s.name.clone(),
         kind: s.kind,
         partial: s.partial,
+        exits: s.exits,
         params,
         ins,
         borrow,

@@ -4,6 +4,7 @@
 #: fn main []
 #:   frame  16 slots 8
 #:   stack  16
+#:   exits
 	.text
 	.globl	main
 	.p2align	2

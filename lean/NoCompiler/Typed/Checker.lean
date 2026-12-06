@@ -752,7 +752,9 @@ def structOk : Bool :=
   (σ.post.vars.all (fun y => σ.params.contains y || σ.outVars.contains y)) &&
   (σ.outVars.all fun y => !f.protectedVars.contains y) && σ.outVars.Nodup &&
   -- a function that is not `partial` calls no `partial` function
-  (σ.isPartial || f.callees.all fun p => !p.2.isPartial)
+  (σ.isPartial || f.callees.all fun p => !p.2.isPartial) &&
+  -- a function that may not exit calls none that may
+  (f.callees.all fun p => p.2.exits == .returns || σ.exits == .mayExit)
 
 /-- The whole function. -/
 def check (c : Code) : Bool :=

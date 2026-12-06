@@ -59,7 +59,7 @@ def ecallOk (k : Nat) (S : STy) : Bool :=
   | some e =>
     if e.terms = [] then
       let w := BitVec.ofInt 64 e.const
-      if w = sysExit ∨ w = sysExitGroup then true
+      if w = sysExit ∨ w = sysExitGroup then f.sig.exits == .mayExit
       else if w = sysWrite ∨ w = sysRead then
         match S.reg 11, S.reg 12 with
         | some b, some n =>

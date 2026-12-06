@@ -2333,6 +2333,10 @@ impl<'a> FnCheck<'a> {
                     );
                 };
                 match num {
+                    93 | 94 if !self.me.exits => self.err(
+                        Rule::Syscall,
+                        format!("ecall {num} ends the process: the signature needs 'exits'"),
+                    ),
                     93 | 94 => Ok(vec![]),
                     63 | 64 => {
                         let Some(sg) = sig::syscall_sig(num, &mut self.ck.names) else {

@@ -41,6 +41,8 @@ instance : LE ExitPolicy := ⟨fun p q => p.Allows → q.Allows⟩
 @[simp] theorem allows_mayExit : mayExit.Allows := trivial
 @[simp] theorem not_allows_returns : ¬ returns.Allows := id
 
+theorem allows_iff {p : ExitPolicy} : p.Allows ↔ p = mayExit := by cases p <;> simp [Allows]
+
 theorem returns_le (p : ExitPolicy) : returns ≤ p := False.elim
 theorem le_mayExit (p : ExitPolicy) : p ≤ mayExit := fun _ => trivial
 theorem le_refl (p : ExitPolicy) : p ≤ p := id

@@ -55,7 +55,7 @@ def Post (T : TokEnv) (ι : Val) (F : TokFp) (s : State) (s' : State) : Prop :=
 def spec (T : TokEnv) : Spec (Val × TokFp) where
   pre a s := σ.Pre T a.1 a.2 s
   post a s s' := σ.Post T a.1 a.2 s s'
-  onExit _ _ _ := True
+  onExit _ _ _ := σ.exits.Allows
   reads a _ := σ.readRegions a.1 a.2
   writes a _ := σ.writeRegions a.1 a.2
   stack := σ.stack

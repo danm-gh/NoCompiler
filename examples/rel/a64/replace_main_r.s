@@ -1,5 +1,6 @@
 #: fn main []
 #:   stack 0
+#:   exits
 #: fn bump [x]
 #:   in x0: int(x)
 #:   out x0: int
