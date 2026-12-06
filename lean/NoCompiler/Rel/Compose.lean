@@ -67,6 +67,11 @@ theorem a64Abi_preserves (s t : Arm64.State) :
       ∀ r ∈ A64.preservedRegs, A64.reg t r = A64.reg s r :=
   Iff.rfl
 
+theorem a64Abi_checkEntry_eq (callee : Dom) (parent : Perm) (stackBytes : Nat) (sp link : Word) :
+    a64Abi.checkEntry callee parent stackBytes sp link =
+      NoCompiler.Rel.abi64Ok 16 4 callee parent stackBytes sp link :=
+  rfl
+
 /-- Thin `Core.CallTarget` adapter for AArch64 (`sp` 16-byte aligned, `x30` 4-byte aligned). -/
 @[reducible] def a64Target : Core.CallTarget where
   State := Arm64.State
@@ -88,7 +93,7 @@ theorem a64Abi_preserves (s t : Arm64.State) :
   link := fun s => s.readReg64 (.gpr 30#5)
   reg := fun s r => s.readReg64 (.gpr r)
   abiOk := fun callee P stackBytes s =>
-    a64Abi.checkEntry callee P stackBytes (A64.reg s a64Abi.sp) (s.readReg64 (.gpr 30#5))
+    a64Abi.checkEntry callee P stackBytes s.sp (s.readReg64 (.gpr 30#5))
   AbiHolds := fun callee P stackBytes s =>
     NoCompiler.Rel.Abi64Holds 16 4 callee P stackBytes s.sp (s.readReg64 (.gpr 30#5))
   abi_sound := NoCompiler.Rel.abi64_sound
