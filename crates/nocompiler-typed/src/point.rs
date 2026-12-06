@@ -207,10 +207,20 @@ pub(crate) fn check_values<'a, K: Copy>(
 pub(crate) fn check_facts<'a>(
     facts: impl IntoIterator<Item = &'a Formula>,
     subst: &BTreeMap<Var, Lin>,
+    entails: impl FnMut(&Formula) -> bool,
+) -> Result<(), Option<Formula>> {
+    check_goals(
+        facts.into_iter().map(|fact| fact.map_lin(&mut |e| e.subst_all(subst))),
+        entails,
+    )
+}
+
+pub(crate) fn check_goals(
+    goals: impl IntoIterator<Item = Option<Formula>>,
     mut entails: impl FnMut(&Formula) -> bool,
 ) -> Result<(), Option<Formula>> {
-    for fact in facts {
-        let query = fact.map_lin(&mut |e| e.subst_all(subst)).ok_or(None)?;
+    for goal in goals {
+        let query = goal.ok_or(None)?;
         if !entails(&query) {
             return Err(Some(query));
         }

@@ -231,6 +231,11 @@ pub(crate) fn tau_region(
     out
 }
 
+pub(crate) enum Step<Edge, State> {
+    Edges(Vec<(usize, Edge)>),
+    Return(State),
+}
+
 /// Visit typed points in the chosen order, collecting their incoming edges.
 /// The worklist checks exits and routes back edges without adding them to
 /// the forward worklist. The point policy joins inputs and interprets the
@@ -241,7 +246,8 @@ pub(crate) fn check_points<C, E, State, Error>(
     count: usize,
     entry: E,
     mut point: impl FnMut(&mut C, usize, Vec<E>) -> Result<Option<State>, Error>,
-    mut transfer: impl FnMut(&mut C, usize, State) -> Result<Vec<(usize, E)>, Error>,
+    mut transfer: impl FnMut(&mut C, usize, State) -> Result<Step<E, State>, Error>,
+    mut check_return: impl FnMut(&mut C, usize, State) -> Result<(), Error>,
     mut falls_off: impl FnMut(&mut C, usize) -> Error,
     mut backward: impl FnMut(&C, usize, usize) -> bool,
     mut back_edge: impl FnMut(&mut C, usize, usize, E) -> Result<(), Error>,
@@ -251,7 +257,14 @@ pub(crate) fn check_points<C, E, State, Error>(
     for source in order {
         let edges = std::mem::take(&mut incoming[source]);
         let Some(state) = point(context, source, edges)? else { continue };
-        for (target, next) in transfer(context, source, state)? {
+        let edges = match transfer(context, source, state)? {
+            Step::Edges(edges) => edges,
+            Step::Return(state) => {
+                check_return(context, source, state)?;
+                continue;
+            }
+        };
+        for (target, next) in edges {
             if target >= count {
                 return Err(falls_off(context, source));
             }
@@ -488,4 +501,12 @@ pub(crate) fn backward_requirements<T: Copy + Default + Eq>(
             return requirements;
         }
     }
+}
+
+/// Find the last instruction of a loop in the chosen certificate order.
+pub(crate) fn last_in_order<'a>(
+    body: impl IntoIterator<Item = &'a usize>,
+    position: impl Fn(usize) -> usize,
+) -> Option<usize> {
+    body.into_iter().copied().max_by_key(|&index| position(index))
 }

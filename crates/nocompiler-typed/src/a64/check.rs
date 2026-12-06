@@ -1845,9 +1845,8 @@ impl Ck<'_> {
                 else {
                     unreachable!("callee_ok");
                 };
-                let xb = base.subst_all(&th).ok_or_else(ovf)?;
-                let xl = len.subst_all(&th).ok_or_else(ovf)?;
-                let xe = xb.add(&xl).ok_or_else(ovf)?;
+                let (xb, xl, xe) =
+                    crate::transfer::instantiated_range(base, len, &th).ok_or_else(ovf)?;
                 let from = self.loan_source(s, &caps, (&xb, &xl, &xe, *mode), line)?;
                 let Some(i) = from else {
                     return self.err(
@@ -3108,15 +3107,9 @@ fn check_body(
         bodies,
     } = structure(f, natural)?;
     // each loop's last point in τ
-    let last_of = |h: usize| {
-        bodies[&h]
-            .iter()
-            .map(|k| pos[*k])
-            .max()
-            .map(|p| order[p])
-            .unwrap()
-    };
-    let spans: BTreeMap<usize, usize> = bodies.keys().map(|h| (*h, last_of(*h))).collect();
+    let spans: BTreeMap<_, _> = bodies.iter().map(|(&head, body)| {
+        (head, crate::cfg::last_in_order(body, |k| pos[k]).unwrap())
+    }).collect();
     // annotations, in the order of the code (an enclosing loop's head comes first)
     let mut ann: BTreeMap<usize, Annotated> = BTreeMap::new();
     let mut bound_names: BTreeMap<usize, Vec<(String, Var)>> = BTreeMap::new();
@@ -3381,15 +3374,14 @@ fn check_body(
             res.types[k] = ty.clone();
             Ok(ty)
         },
-        |ck, k, s| {
-            match ck.step(k, &s)? {
-                None => {
-                    ret_check(ck, &s, &reg_var, f.instrs[k].line)?;
-                    Ok(Vec::new())
-                }
-                Some(outs) => Ok(outs),
-            }
+        |ck, k, state| {
+            use crate::cfg::Step;
+            Ok(match ck.step(k, &state)? {
+                Some(edges) => Step::Edges(edges),
+                None => Step::Return(state),
+            })
         },
+        |ck, k, state| ret_check(ck, &state, &reg_var, f.instrs[k].line),
         |_, k| CheckError::new(
             Rule::Cfg,
             f.instrs[k].line,
@@ -3520,17 +3512,16 @@ fn ret_out(ck: &mut Ck, s: &Ty, line: usize) -> F<()> {
     if let Err(m) = ck.sub(s, &th, &target) {
         return ck.err(Rule::RetOut, line, m);
     }
-    for p in &sig.post {
-        let q = p
-            .map_lin(&mut |e| e.subst_all(&th))
-            .unwrap_or(Formula::False);
-        if !ck.ent(s, &q) {
-            return ck.err(
-                Rule::RetOut,
-                line,
-                format!("the exit constraint {} does not hold", q.display(ck.names)),
-            );
-        }
+    let goals = sig.post.iter().map(|fact| {
+        Some(fact.map_lin(&mut |e| e.subst_all(&th)).unwrap_or(Formula::False))
+    });
+    if let Err(query) = crate::point::check_goals(goals, |q| ck.ent(s, q)) {
+        let query = query.expect("the return uses a false goal on overflow");
+        return ck.err(
+            Rule::RetOut,
+            line,
+            format!("the exit constraint {} does not hold", query.display(ck.names)),
+        );
     }
     // the given ranges: each inside a taken one, apart where one is written (the Lean
     // `givesOk`)
@@ -3543,9 +3534,7 @@ fn ret_out(ck: &mut Ck, s: &Ty, line: usize) -> F<()> {
         else {
             unreachable!("profile_sig");
         };
-        let b = base.subst_all(&th).ok_or_else(ovf)?;
-        let l = len.subst_all(&th).ok_or_else(ovf)?;
-        let e = b.add(&l).ok_or_else(ovf)?;
+        let (b, l, e) = crate::transfer::instantiated_range(base, len, &th).ok_or_else(ovf)?;
         let from = ck.loan_source(s, &sig.take, (&b, &l, &e, *mode), line)?;
         let Some(i) = from else {
             return ck.err(

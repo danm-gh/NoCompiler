@@ -80,3 +80,11 @@ Shared certificate serialization is measured separately in `certificate.rs`
 The intermediate counts reflect each checkpoint's source. The final row
 uses the formatted tree. The existing signature, formula and Presburger
 modules total 1,991 lines there.
+
+The next checkpoints use the 7,709-line formatted tree as their baseline.
+Intermediate counts reflect source before the final formatting pass.
+
+| Checkpoint | RV64 | AArch64 | Combined | Shared modules | Certificate rendering |
+|---|---:|---:|---:|---:|---:|
+| Body edge routing, call obligations and point tables | 3,889 | 3,792 | 7,681 | 1,600 | 172 |
+| Return dispatch, exit constraints and instantiated ranges | 3,884 | 3,781 | 7,665 | 1,643 | 172 |

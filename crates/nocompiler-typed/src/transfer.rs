@@ -469,3 +469,15 @@ pub(crate) fn load_limits(bytes: i128, extension: LoadExtension) -> (i128, i128)
         _ => (0, TWO64),
     }
 }
+
+/// Substitute the two endpoints of a capability described by base and length.
+pub(crate) fn instantiated_range(
+    base: &Lin,
+    length: &Lin,
+    substitution: &std::collections::BTreeMap<crate::lin::Var, Lin>,
+) -> Option<(Lin, Lin, Lin)> {
+    let base = base.subst_all(substitution)?;
+    let length = length.subst_all(substitution)?;
+    let end = base.add(&length)?;
+    Some((base, length, end))
+}

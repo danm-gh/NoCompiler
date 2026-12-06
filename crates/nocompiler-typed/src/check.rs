@@ -512,11 +512,9 @@ impl<'a> FnCheck<'a> {
             .iter()
             .map(|l| {
                 let h = self.heads.get(&l.head);
-                let last = *l
-                    .body
-                    .iter()
-                    .max_by_key(|x| tpos.get(x).copied().unwrap_or(0))
-                    .unwrap();
+                let last = crate::cfg::last_in_order(&l.body, |x| {
+                    tpos.get(&x).copied().unwrap_or(0)
+                }).unwrap();
                 (
                     l.head,
                     last,
@@ -1090,12 +1088,13 @@ impl<'a> FnCheck<'a> {
                 Ok(Some(st))
             },
             |ck, ix, st| {
-                Ok(ck
-                    .step(ix, st)?
-                    .into_iter()
-                    .map(|(to, st)| (to, (ix, st)))
-                    .collect())
+                use crate::cfg::Step;
+                if matches!(&ck.f.instrs[ix].instr, Instr::Jalr { .. }) {
+                    return Ok(Step::Return(st));
+                }
+                Ok(Step::Edges(ck.step(ix, st)?.into_iter().map(|(to, st)| (to, (ix, st))).collect()))
             },
+            |ck, ix, state| ck.ret(&state, None, ix),
             |ck, ix| CheckError::new(
                 Rule::Cfg,
                 ck.f.instrs[ix].line,
@@ -2331,10 +2330,7 @@ impl<'a> FnCheck<'a> {
                     Ok(self.returns_to(&f, next, s))
                 }
             }
-            Instr::Jalr { .. } => {
-                self.ret(&st, None, ix)?;
-                Ok(vec![])
-            }
+            Instr::Jalr { .. } => unreachable!("returns are routed by the body checker"),
             Instr::Ecall => {
                 let a7 = self.reg(&st, A7);
                 let Some(num) = a7.as_const() else {
@@ -3131,9 +3127,8 @@ impl<'a> FnCheck<'a> {
                 ..
             } = &sg.borrow[m.clause].kind
             {
-                let start = base.subst_all(&th).ok_or_else(ovf_)?;
-                let size = len.subst_all(&th).ok_or_else(ovf_)?;
-                let end = start.add(&size).ok_or_else(ovf_)?;
+                let (start, _, end) =
+                    crate::transfer::instantiated_range(base, len, &th).ok_or_else(ovf_)?;
                 write_loans.entry(m.cap_id).or_default().push((start, end));
             }
         }
