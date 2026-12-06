@@ -1,0 +1,327 @@
+import NoCompiler.Rel.ReplaceMixedSys
+
+/-!
+# Dead registers after the replaced region
+
+The region certificate observes the ABI outputs and the callee-saved registers, not all 31
+(`outsAll`): after the region returns, the two processes may differ in the other registers. They
+stay related while those registers are dead: a *dead map* `K` lists, at pcs after the return
+sites, the registers that may still differ; each listed instruction reads none of them (its
+agreeing set computed by `postList`, as `Lowered.exec_congr` uses it) and the registers that may
+differ at every static successor are among those that may differ after it (`deadOk`, a kernel
+`decide`). At a pc outside `K` the two states agree on every register, as in `ReplaceMixed`.
+
+At an `ecall` listed in `K` the environment must read none of the differing registers: an
+environment assumption (`EnvRegs`: the kernel's answer depends only on the registers the call
+reads, `linuxRegs`, and resumes at `pc + 4` unless the process exits) and an input contract
+(H-sysdead, `SysDeadHyp`: at those `ecall`s the call reads none of them).
+-/
+
+namespace NoCompiler.Rel.ReplaceMixed
+open NoCompiler NoCompiler.Shared NoCompiler.Rel NoCompiler.Rel.Replace
+open NoCompiler.Rel.RV64Mixed (Image Width Operation decodeFetched)
+open NoCompiler.Rel.RV64MixedLower (isa)
+open NoCompiler.Rel.Replace.Safe (FaultFreeS TermS exec_iff_safe_term)
+open NoCompiler.Rel.ReplaceCtxRV64 (SysEnv stepOf regionDL regionDR outsAll)
+open NoCompiler.Rel.ReplaceCongrRV64 (AgZ)
+
+/-! ## Register sets -/
+
+/-- Every register of the fixed-width view. -/
+def allV : List RV64MixedLower.Reg := none :: (List.finRange 32).map some
+
+theorem mem_allV (r : RV64MixedLower.Reg) : r ∈ allV := by
+  cases r with
+  | none => exact List.mem_cons_self
+  | some x => exact List.mem_cons_of_mem _ (List.mem_map.mpr ⟨x, List.mem_finRange x, rfl⟩)
+
+/-- `V ⊆ W`. -/
+def vLe (V W : RV64MixedLower.Reg → Bool) : Bool := allV.all fun r => !V r || W r
+
+theorem vLe_sound {V W : RV64MixedLower.Reg → Bool} (h : vLe V W = true) (r : RV64MixedLower.Reg)
+    (hr : V r = true) : W r = true := by
+  have := List.all_eq_true.mp h r (mem_allV r)
+  simp only [hr, Bool.not_true, Bool.false_or] at this
+  exact this
+
+/-- A dead map: at a pc, the registers that may differ. -/
+abbrev DeadMap := List (Word × List NoCompiler.Reg)
+
+/-- The registers that agree at `pc`: all but the listed ones. -/
+def vAt (K : DeadMap) (pc : Word) : RV64MixedLower.Reg → Bool :=
+  match K.lookup pc with
+  | some ks => fun r => match r with | none => true | some x => !ks.contains x
+  | none => fun _ => true
+
+/-- The registers the certificate's observation fixes: its outputs (and `x0`). -/
+def outsV (X : Cert) : RV64MixedLower.Reg → Bool
+  | none => true
+  | some x => x == 0 || X.outs.contains x
+
+/-! ## Agreement on a register set -/
+
+/-- Two mixed states equal but for memory in `Z` and the registers outside `V`. -/
+abbrev AgV (V : RV64MixedLower.Reg → Bool) (Z : Word → Prop) (s t : RV64Mixed.State) : Prop :=
+  MAgree V (fun _ => true) Z (RV64MixedLower.view s) (RV64MixedLower.view t)
+
+theorem agV_parts {V : RV64MixedLower.Reg → Bool} {Z : Word → Prop} {s t : RV64Mixed.State}
+    (ag : AgV V Z s t) :
+    s.integer.regs 0 = t.integer.regs 0 ∧ s.integer.trace = t.integer.trace ∧
+      s.integer.exit = t.integer.exit ∧ RV64MixedLower.extOf s = RV64MixedLower.extOf t := by
+  have := MAgree.aux ag
+  simp only [RV64MixedLower.view, RV64MixedLower.liftM, RV64.Lower.view, Prod.mk.injEq] at this
+  exact ⟨this.1.1, this.1.2.1, this.1.2.2, this.2⟩
+
+theorem agV_mono {V W : RV64MixedLower.Reg → Bool} {Z : Word → Prop} {s t : RV64Mixed.State}
+    (h : ∀ r, W r = true → V r = true) (ag : AgV V Z s t) : AgV W Z s t :=
+  ⟨fun r hr => ag.reg r (h r hr), ag.flag, ag.mem, ag.pc, ag.aux⟩
+
+theorem agV_all {Z : Word → Prop} {s t : RV64Mixed.State} :
+    AgV (fun _ => true) Z s t ↔ AgM Z s t := Iff.rfl
+
+/-! ## The check -/
+
+/-- No floating-point flag of the view is unknown. -/
+def fAll (F : FlagBit → Bool) : Bool := [FlagBit.n, .z, .c, .v, .q].all F
+
+/-- The dead-map entry `(pc, ks)`: the instruction at `pc` is not an `ecall`, its agreeing set
+    from `vAt K pc` is computed (`postList`: it reads no register that may differ) and covers
+    the agreeing set of each static successor (it has only static successors). -/
+def deadStepOk (fetch : Word → Option (Width × BitVec 32)) (K : DeadMap) (pc : Word) : Bool :=
+  match fetch pc with
+  | some raw =>
+    match decodeFetched raw with
+    | some op =>
+      if op = .integer .ecall then false else
+      match RV64MixedLower.lower (raw.1, op), staticSuccs pc raw.1 op with
+      | some ops, some L =>
+        match postList (fun _ => 0) true (vAt K pc) (fun _ => true) ops with
+        | some a => fAll a.2 && L.all fun q => vLe (vAt K q) a.1
+        | none => false
+      | _, _ => false
+    | none => false
+  | none => false
+
+/-- An `ecall` in the dead map: the registers agreeing at `pc + 4` agree at `pc`. -/
+def deadSysOk (K : DeadMap) (pc : Word) : Bool := vLe (vAt K (pc + 4)) (vAt K pc)
+
+/-- The dead map's entries: steps (`deadStepOk`) or `ecall`s (`deadSysOk`), none in the region. -/
+def deadOk (fetch : Word → Option (Width × BitVec 32)) (D : Dom) (K : DeadMap) : Bool :=
+  K.all fun p => !decide (D.mem p.1) &&
+    if fetch p.1 = some (.ordinary, 0x00000073) then deadSysOk K p.1 else deadStepOk fetch K p.1
+
+theorem flagBit_all (F : FlagBit → Bool) (h : fAll F = true) (f : FlagBit) : F f = true := by
+  simp only [fAll, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at h
+  cases f
+  all_goals simp_all
+
+/-! ## Step congruence modulo the dead registers -/
+
+theorem deadStep_post {fetch : Word → Option (Width × BitVec 32)} {K : DeadMap} {pc : Word}
+    (h : deadStepOk fetch K pc = true) {raw : Width × BitVec 32} {op : Operation}
+    (hf : fetch pc = some raw) (hd : decodeFetched raw = some op) :
+    op ≠ .integer .ecall ∧ ∃ ops L a, RV64MixedLower.lower (raw.1, op) = some ops ∧
+      staticSuccs pc raw.1 op = some L ∧
+      postList (fun _ => 0) true (vAt K pc) (fun _ => true) ops = some a ∧
+      (∀ f, a.2 f = true) ∧ ∀ q ∈ L, ∀ r, vAt K q r = true → a.1 r = true := by
+  unfold deadStepOk at h
+  rw [hf] at h; simp only at h; rw [hd] at h; simp only at h
+  by_cases he : op = .integer .ecall
+  · rw [if_pos he] at h; cases h
+  rw [if_neg he] at h
+  refine ⟨he, ?_⟩
+  revert h
+  cases hl : RV64MixedLower.lower (raw.1, op) with
+  | none => simp
+  | some ops =>
+    cases hs : staticSuccs pc raw.1 op with
+    | none => simp
+    | some L =>
+      cases hp : postList (fun _ => 0) true (vAt K pc) (fun _ => true) ops with
+      | none => intro h; dsimp only at h; rw [hp] at h; cases h
+      | some a =>
+        intro h
+        dsimp only at h; rw [hp] at h
+        simp only [Bool.and_eq_true, List.all_eq_true] at h
+        exact ⟨ops, L, a, rfl, rfl, hp, flagBit_all _ h.1, fun q hq r hr => vLe_sound (h.2 q hq) r hr⟩
+
+/-- **Mixed step congruence modulo the dead registers**: a step of the left image at a pc of the
+    dead map, from a state agreeing with another on the registers that agree there, whose reads
+    miss `Z`, is matched by a step of the right image when the two images fetch the same at the
+    pc; the results agree on the registers that agree at the new pc. -/
+theorem step_congrV {imgL imgR : Image} {Z : Word → Prop} {K : DeadMap}
+    {s s' t : RV64Mixed.State} (st : RV64Mixed.Step imgL Perm.top s s')
+    (hk : deadStepOk imgL.fetch K s.integer.pc = true)
+    (hf : imgL.fetch s.integer.pc = imgR.fetch s.integer.pc)
+    (miss : ∀ raw op, imgL.fetch s.integer.pc = some raw → decodeFetched raw = some op →
+      ∀ e ∈ RV64MixedLower.evs (raw.1, op) s, MissesRd Z e)
+    (ag : AgV (vAt K s.integer.pc) Z s t) :
+    ∃ t', RV64Mixed.Step imgR Perm.top t t' ∧ AgV (vAt K s'.integer.pc) Z s' t' := by
+  have hmem := fun {raw op L} f d hL => step_succ (raw := raw) (op := op) (L := L) st f d hL
+  cases st with
+  | @exec raw op f d live allowed run =>
+    obtain ⟨_, ops, L, a, hl, hL, hp, hF, hcov⟩ := deadStep_post hk f d
+    have hrun : ∀ u : RV64Mixed.State, isa.runAt (raw.1, op) ops u =
+        (RV64MixedLower.outcome (raw.1, op) u, RV64MixedLower.evs (raw.1, op) u) :=
+      fun u => RV64MixedLower.lower_run (raw.1, op) ops u hl
+    have miss' : ∀ e ∈ (isa.runAt (raw.1, op) ops s).2, MissesRd Z e := by
+      rw [hrun]; exact miss raw op f d
+    obtain ⟨ev, h | ⟨s1, t1, hs1, ht1, ag1⟩⟩ :=
+      Lowered.exec_congr isa (fun _ => 0) (fun _ _ _ _ => Nat.zero_le _) hl hp ag miss'
+    · have h1 : RV64Mixed.exec raw.1 op s = none := h.1
+      rw [h1] at run; cases run
+    · have e1 : s1 = s' := by
+        have : isa.exec (raw.1, op) s = RV64Mixed.exec raw.1 op s := rfl
+        rw [this, run] at hs1; cases hs1; rfl
+      subst e1
+      have hpc : t.integer.pc = s.integer.pc := (MAgree.pc ag).symm
+      have hxt : t.integer.exit = none := (agV_parts ag).2.2.1 ▸ live
+      have hrs : (isa.runAt (raw.1, op) ops s).1 = .ok (RV64MixedLower.view s1) := by
+        rw [hrun]; exact outcome_ok run
+      have hrt : (isa.runAt (raw.1, op) ops t).1 = .ok (RV64MixedLower.view t1) := by
+        rw [hrun]; exact outcome_ok (show RV64Mixed.exec raw.1 op t = some t1 from ht1)
+      have hok : RV64Mixed.Allowed Perm.top op t :=
+        (Lowered.instrOk_congr isa Perm.top hl ev hrs hrt).mp allowed
+      have hq : s1.integer.pc ∈ L := hmem f d hL
+      refine ⟨t1, .exec (hpc ▸ hf ▸ f) d hxt hok ht1, ?_⟩
+      exact ⟨fun r hr => ag1.reg r (hcov _ hq r hr), fun g _ => ag1.flag g (hF g), ag1.mem,
+        ag1.pc, ag1.aux⟩
+
+/-! ## Dead-map lookups -/
+
+theorem lookup_mem : ∀ {K : DeadMap} {pc : Word} {ks : List NoCompiler.Reg},
+    K.lookup pc = some ks → (pc, ks) ∈ K
+  | [], _, _, h => by simp at h
+  | (a, b) :: t, pc, ks, h => by
+    by_cases e : pc = a
+    · subst e; simp at h; subst h; exact List.mem_cons_self
+    · have hb : (pc == a) = false := by simp [e]
+      have : List.lookup pc ((a, b) :: t) = List.lookup pc t := by
+        simp only [List.lookup, hb]
+      rw [this] at h
+      exact List.mem_cons_of_mem _ (lookup_mem h)
+
+theorem vAt_none {K : DeadMap} {pc : Word} (h : K.lookup pc = none) : vAt K pc = fun _ => true := by
+  simp [vAt, h]
+
+theorem deadOk_mem {fetch : Word → Option (Width × BitVec 32)} {D : Dom} {K : DeadMap}
+    (h : deadOk fetch D K = true) {pc : Word} {ks : List NoCompiler.Reg} (hk : K.lookup pc = some ks) :
+    ¬ D.mem pc ∧ (fetch pc = some (.ordinary, 0x00000073) → deadSysOk K pc = true) ∧
+      (fetch pc ≠ some (.ordinary, 0x00000073) → deadStepOk fetch K pc = true) := by
+  have := List.all_eq_true.mp h _ (lookup_mem hk)
+  rw [Bool.and_eq_true] at this
+  obtain ⟨hD, hc⟩ := this
+  refine ⟨by simpa using hD, fun he => ?_, fun he => ?_⟩
+  · rw [if_pos he] at hc; exact hc
+  · rw [if_neg he] at hc; exact hc
+
+/-- In the region every register agrees. -/
+theorem vAt_in {fetch : Word → Option (Width × BitVec 32)} {D : Dom} {K : DeadMap}
+    (h : deadOk fetch D K = true) {pc : Word} (hD : D.mem pc) : vAt K pc = fun _ => true := by
+  cases hk : K.lookup pc with
+  | none => exact vAt_none hk
+  | some ks => exact absurd hD (deadOk_mem h hk).1
+
+/-! ## The region segment with the observed registers -/
+
+open NoCompiler.Rel.ReplaceCtxRV64 (regionChecks regionChecks_sound agree_of_obs run_regs0)
+
+/-- The agreement after a region from its observation `ObsFrom`, on the observed registers. -/
+theorem agree_of_obsV {X : Cert} {N : Nat} {Z : Word → Prop} {V : RV64.Lower.Reg → Bool}
+    {F F' : Shared.FlagBit → Bool} (hz : X.zone = N) {l r l' r' : State}
+    (hW : ∀ x, Z x ↔ (Spec.stackRegion l N).mem x)
+    (ag : MAgree V F Z (RV64.Lower.view l) (RV64.Lower.view r)) (h0 : l.regs 0 = r.regs 0)
+    (h0l : l'.regs 0 = l.regs 0) (h0r : r'.regs 0 = r.regs 0)
+    (h : ObsFrom X.obs l l' r' r.mem) :
+    MAgree (outsV X) F' Z (RV64.Lower.view l') (RV64.Lower.view r') := by
+  obtain ⟨hp, he, ht, hreg, hm⟩ := h
+  refine ⟨fun x hx => ?_, fun _ _ => rfl, fun x hx => ?_, hp, ?_⟩
+  · cases x with
+    | none => rfl
+    | some x =>
+      show l'.reg x = r'.reg x
+      simp only [outsV, Bool.or_eq_true, beq_iff_eq, List.contains_iff_mem] at hx
+      rcases hx with e | e
+      · subst e; simp [State.reg]
+      · exact hreg x e
+  · apply hm x
+    · simpa [Cert.obs, hz, ← hW] using hx
+    · exact ag.mem x hx
+  · simp only [RV64.Lower.view, Prod.mk.injEq]
+    exact ⟨by rw [h0l, h0r, h0], ht, he⟩
+
+/-- A mixed agreement from the integer parts' agreement and equal floating-point parts. -/
+theorem agV_of {V : RV64MixedLower.Reg → Bool} {Z : Word → Prop} {s t : RV64Mixed.State}
+    (ag : MAgree V (fun _ => true) Z (RV64.Lower.view s.integer) (RV64.Lower.view t.integer))
+    (hf : RV64MixedLower.extOf s = RV64MixedLower.extOf t) : AgV V Z s t := by
+  have hp : s.integer.pc = t.integer.pc := MAgree.pc ag
+  refine ⟨fun r h => MAgree.reg ag r h, fun f h => MAgree.flag ag f h,
+    fun x h => MAgree.mem ag x h, hp, ?_⟩
+  show ((RV64.Lower.view s.integer).aux, RV64MixedLower.extOf s) =
+    ((RV64.Lower.view t.integer).aux, RV64MixedLower.extOf t)
+  rw [MAgree.aux ag, hf]
+
+/-- **The region segment, fixed width, observed registers**: `regionSeg` for a certificate
+    observing any registers (`outsV`): the ends agree on the observed registers, and memory but
+    for `Z`. -/
+theorem regionSegV {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} {Z : Word → Prop}
+    (T : Typed.TokEnv) (hc : regionChecks cL cR fL fR X [] [] = true) (ht : TableOk X.table)
+    (hz : X.zone = 0)
+    (hne : ∀ u, inDom (regionDR fR []) u → cR.instr u.pc ≠ some .ecall)
+    {l r : NoCompiler.State} (heL : Entry (regionDL fL []) fL.entry l)
+    (heR : Entry (regionDR fR []) fR.entry l) (hpa : ∃ a : Typed.Val × Typed.TokFp, fL.sig.Pre T a.1 a.2 l)
+    (hrd : ∀ (a : Typed.Val × Typed.TokFp) y, fL.sig.Pre T a.1 a.2 l →
+      ((fR.sig.spec T).perm a l).readable y → ¬ Z y)
+    (ag : ReplaceCongrRV64.AgZ Z l r) :
+    Core.Exec (stepOf cL) (inDom (regionDL fL [])) (fun _ => True) l ∧
+      ∀ l', Core.Run (stepOf cL) (inDom (regionDL fL [])) l l' →
+        ∃ r', Core.Run (stepOf cR) (inDom (regionDR fR [])) r r' ∧
+          MAgree (outsV X) (fun _ => true) Z (RV64.Lower.view l') (RV64.Lower.view r') := by
+  obtain ⟨hML, hRR⟩ := regionChecks_sound hc ht T
+  obtain ⟨a, hpa⟩ := hpa
+  have hrda := hrd a
+  have totL : Core.Exec (stepOf cL) (inDom (regionDL fL [])) (fun _ => True) l :=
+    Core.Reach.mono (fun _ h => ⟨h.1, trivial⟩) (exec_top (hML a l heL hpa))
+  refine ⟨totL, fun l' run => ?_⟩
+  have zt : ZoneEntry X.entryZone fR.entry l l := ⟨heR.pc, fun _ => rfl, rfl, rfl, fun _ _ => rfl⟩
+  obtain ⟨r1, hr1, hob⟩ := hRR.matchRun ⟨heL, ⟨a, hpa⟩, heR, zt⟩ totL l' run
+  have h1 : MAgree (outsV X) (fun _ => true) (fun x => (Spec.stackRegion l X.zone).mem x)
+      (RV64.Lower.view l') (RV64.Lower.view r1) :=
+    agree_of_obsV (V := fun _ => true) (F := fun _ => true) rfl (fun _ => Iff.rfl)
+      ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, rfl, rfl⟩
+      rfl (run_regs0 run) (run_regs0 hr1) hob
+  have h1' : MAgree (outsV X) (fun _ => true) (fun _ => False)
+      (RV64.Lower.view l') (RV64.Lower.view r1) :=
+    ⟨h1.reg, h1.flag, fun x _ => h1.mem x (by simp [hz, Spec.stackRegion, Shared.Region.mem]),
+      h1.pc, h1.aux⟩
+  have hpR := ReplaceCongrRV64.regionChecks_preR hc hpa
+  have hexR := exec_iff_core_live.mp (ReplaceCongrRV64.regionChecks_meetsR hc T a l heR hpR)
+  obtain ⟨r', hr', ag'⟩ := ReplaceCongrRV64.run_congrZ (fun y hy => hrda y hpa hy)
+    hne hr1 hexR ag
+  exact ⟨r', hr', ReplaceCongrRV64.MAgree.trans_agz h1' ag'⟩
+
+/-- **The region segment in the mixed images, observed registers.** -/
+theorem regionSegMV {E : SysEnv} {imgL imgR : Image} {cL cR : Code} {fL fR : Typed.Fn} {X : Cert}
+    {Z : Word → Prop} (T : Typed.TokEnv) (hc : regionChecks cL cR fL fR X [] [] = true)
+    (ht : TableOk X.table) (hz : X.zone = 0)
+    (hbL : bindB imgL cL = true) (hbR : bindB imgR cR = true)
+    {l r : RV64Mixed.State} (heL : Entry (regionDL fL []) fL.entry l.integer)
+    (heR : Entry (regionDR fR []) fR.entry l.integer)
+    (hpa : ∃ a : Typed.Val × Typed.TokFp, fL.sig.Pre T a.1 a.2 l.integer)
+    (hrd : ∀ (a : Typed.Val × Typed.TokFp) y, fL.sig.Pre T a.1 a.2 l.integer →
+      ((fR.sig.spec T).perm a l.integer).readable y → ¬ Z y) (ag : AgM Z l r) :
+    ∀ l', Core.Run (stepM E imgL) (fun u => inDom (regionDL fL []) u.integer) l l' →
+      ∃ r', Core.Run (stepM E imgR) (fun u => inDom (regionDR fR []) u.integer) r r' ∧
+        AgV (outsV X) Z l' r' := by
+  intro l' run
+  obtain ⟨agz, hfr⟩ := agm_iff.mp ag
+  have hne : ∀ u, inDom (regionDR fR []) u → cR.instr u.pc ≠ some .ecall := by
+    intro u _ hi
+    obtain ⟨_, _, _, h⟩ := bind_sound hbR hi
+    exact h rfl
+  obtain ⟨totL, seg⟩ := regionSegV T hc ht hz hne heL heR hpa hrd agz
+  obtain ⟨frun, hfl⟩ := run_lower hbL run totL
+  obtain ⟨r2, hr2, ag2⟩ := seg _ frun
+  exact ⟨{ r with integer := r2 }, run_lift hbR r hr2, agV_of ag2 (hfl.trans hfr)⟩
+
+end NoCompiler.Rel.ReplaceMixed
