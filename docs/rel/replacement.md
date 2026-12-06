@@ -634,6 +634,7 @@ Not required for the first L3, since person terminates.
 |---|---|
 | entry relation, input, layout choice and its legality, region preconditions | public input |
 | properties of an untyped original: H-safe (`FaultFreeS`), H-term (`TermS`), H-cfi, H-miss, H-sys | input contract (asserted by the user; a typed original derives H-safe and H-term instead, §14) |
+| H-dyn (`DynHyp`, §15): the original never enters the replaced region partway, after an indirect jump or a system call | input contract (user decision 2026-12-06; deriving it from the typed check for a typed original is future work, as option (b) for H-safe) |
 | `∀ E`, environment model, equal-layout coupling | explicit environment assumption |
 | region theorems, the candidate's totality and safety, indirect targets, silence, `SameOutside`, code binding, code immutability | derived from certificates; never a hypothesis of a public theorem |
 | L2 run-time relocation | stated (L2 only) |
@@ -816,6 +817,13 @@ Implemented:
   - Shown on a small typed example: the binaries of `RelTests/ReplaceMainSafe`, placed in a
     mixed image.
 
+**H-dyn** is in the same category (user decision, 2026-12-06). It is what remains of H-cfi after
+the image scan (§15): a reached indirect jump (`jalr`, including returns) or `ecall` outside the
+region does not land strictly inside the region. In words, the original never enters the
+replaced region partway, after an indirect jump or a system call. It is asserted by the user, as
+H-safe and H-term are.
+- Future work: derive it from the typed check for a typed original, as (b) does for H-safe.
+
 Person keeps (a) for now. Its glibc is not typed, and person also executes instructions the
 mixed model does not decode yet (coord 17:40: compressed c.lui/c.lw/c.sw/c.addiw/c.addw/c.subw,
 fence, the A extension, F/D arithmetic, fcsr). Until C extends RV64Mixed, H-safe is false for
@@ -836,7 +844,7 @@ person's real run, and so is H-total.
   entry;
 - the start state is not strictly inside `D`;
 - **H-dyn** (`DynHyp`): a reached dynamic jump or `ecall` outside `D` does not land strictly
-  inside it.
+  inside it. Input contract (§10, §14).
 
 The scan covers every 2-aligned pc of the image, including pcs that fall in the middle of an
 instruction. It does not need to know which pcs are reachable.

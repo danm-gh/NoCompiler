@@ -6,7 +6,7 @@ H-cfi's static part for person (candidate B2) **discharged by a scan of the orig
 (docs/rel/replacement.md §15). The text segment (0x5974c bytes at file offset 0x7241c, vaddr
 0x8341c) is walked leaf by leaf through the tree embedding of person-orig.elf (`walkT`,
 `chkLeaf`), in eight chunks: every 2-aligned pc of the text has no static successor (fall-through,
-`jal` or branch target) strictly inside requant's region `[0x8dbf4, 0x8dc80)`. With
+`jal` or branch target) in requant's region `[0x8dbf4, 0x8dc80)` (`scan_strict`, entry 0). With
 `cfiHyp_of_scan`, `CfiHyp` reduces to H-dyn (`DynHyp`: dynamic jumps and `ecall` outside the
 region do not land strictly inside it), and the start state is not in the region.
 
@@ -28,26 +28,26 @@ theorem entryL : fnL.entry = 0x8dbf4 := by decide +kernel
 
 section
 set_option maxRecDepth 100000
-theorem walk_0 : walkT (chkLeaf 0x8341c 0x7241c 0x5974c 1000336 D 0x8dbf4 0x7241c 0x80000) 0x7241c 0x80000 17 origTree 0 0 = true := by
+theorem walk_0 : walkT (chkLeaf 0x8341c 0x7241c 0x5974c 1000336 D 0 0x7241c 0x80000) 0x7241c 0x80000 17 origTree 0 0 = true := by
   decide +kernel
-theorem walk_1 : walkT (chkLeaf 0x8341c 0x7241c 0x5974c 1000336 D 0x8dbf4 0x80000 0x8c000) 0x80000 0x8c000 17 origTree 0 0 = true := by
+theorem walk_1 : walkT (chkLeaf 0x8341c 0x7241c 0x5974c 1000336 D 0 0x80000 0x8c000) 0x80000 0x8c000 17 origTree 0 0 = true := by
   decide +kernel
-theorem walk_2 : walkT (chkLeaf 0x8341c 0x7241c 0x5974c 1000336 D 0x8dbf4 0x8c000 0x98000) 0x8c000 0x98000 17 origTree 0 0 = true := by
+theorem walk_2 : walkT (chkLeaf 0x8341c 0x7241c 0x5974c 1000336 D 0 0x8c000 0x98000) 0x8c000 0x98000 17 origTree 0 0 = true := by
   decide +kernel
-theorem walk_3 : walkT (chkLeaf 0x8341c 0x7241c 0x5974c 1000336 D 0x8dbf4 0x98000 0xa4000) 0x98000 0xa4000 17 origTree 0 0 = true := by
+theorem walk_3 : walkT (chkLeaf 0x8341c 0x7241c 0x5974c 1000336 D 0 0x98000 0xa4000) 0x98000 0xa4000 17 origTree 0 0 = true := by
   decide +kernel
-theorem walk_4 : walkT (chkLeaf 0x8341c 0x7241c 0x5974c 1000336 D 0x8dbf4 0xa4000 0xb0000) 0xa4000 0xb0000 17 origTree 0 0 = true := by
+theorem walk_4 : walkT (chkLeaf 0x8341c 0x7241c 0x5974c 1000336 D 0 0xa4000 0xb0000) 0xa4000 0xb0000 17 origTree 0 0 = true := by
   decide +kernel
-theorem walk_5 : walkT (chkLeaf 0x8341c 0x7241c 0x5974c 1000336 D 0x8dbf4 0xb0000 0xbc000) 0xb0000 0xbc000 17 origTree 0 0 = true := by
+theorem walk_5 : walkT (chkLeaf 0x8341c 0x7241c 0x5974c 1000336 D 0 0xb0000 0xbc000) 0xb0000 0xbc000 17 origTree 0 0 = true := by
   decide +kernel
-theorem walk_6 : walkT (chkLeaf 0x8341c 0x7241c 0x5974c 1000336 D 0x8dbf4 0xbc000 0xc8000) 0xbc000 0xc8000 17 origTree 0 0 = true := by
+theorem walk_6 : walkT (chkLeaf 0x8341c 0x7241c 0x5974c 1000336 D 0 0xbc000 0xc8000) 0xbc000 0xc8000 17 origTree 0 0 = true := by
   decide +kernel
-theorem walk_7 : walkT (chkLeaf 0x8341c 0x7241c 0x5974c 1000336 D 0x8dbf4 0xc8000 0xcbb68) 0xc8000 0xcbb68 17 origTree 0 0 = true := by
+theorem walk_7 : walkT (chkLeaf 0x8341c 0x7241c 0x5974c 1000336 D 0 0xc8000 0xcbb68) 0xc8000 0xcbb68 17 origTree 0 0 = true := by
   decide +kernel
 end
 
 theorem walks (x : Nat) (h1 : 0x7241c ≤ x) (h2 : x < 0x7241c + 0x5974c) : ∃ lo hi, lo ≤ x ∧ x < hi ∧
-    walkT (chkLeaf 0x8341c 0x7241c 0x5974c 1000336 D 0x8dbf4 lo hi) lo hi 17 origTree 0 0 = true := by
+    walkT (chkLeaf 0x8341c 0x7241c 0x5974c 1000336 D 0 lo hi) lo hi 17 origTree 0 0 = true := by
   by_cases h0 : x < 0x80000
   · exact ⟨_, _, (by omega : 0x7241c ≤ x), h0, walk_0⟩
   by_cases h1 : x < 0x8c000
@@ -67,11 +67,17 @@ theorem walks (x : Nat) (h1 : 0x7241c ≤ x) (h2 : x < 0x7241c + 0x5974c) : ∃ 
 theorem getL_tree : getL = treeGet 17 origTree 0x7241c 0x5974c 1000336 := by
   funext j; rfl
 
+/-- **The strict scan**: no static successor of any pc of the original's image lies in the
+    region at all (person calls requant only by `auipc`+`jalr`). It serves H-cfi here and H-entry
+    (J, `Rel/ReplaceMixedEntry`). -/
+theorem scan_strict (pc : Word) : cfiOk imgL.fetch (regionDL fnL []) 0 pc = true := by
+  rw [regD, fetchL, getL_tree]
+  exact cfiOk_of_walks (by decide) (by decide) (by decide) (by decide) (by decide) walks pc
+
 /-- The scan: no static successor of any pc of the original's image lies strictly inside the
     region. -/
-theorem scan (pc : Word) : cfiOk imgL.fetch (regionDL fnL []) fnL.entry pc = true := by
-  rw [regD, entryL, fetchL, getL_tree]
-  exact cfiOk_of_walks (by decide) (by decide) (by decide) (by decide) (by decide) walks pc
+theorem scan (pc : Word) : cfiOk imgL.fetch (regionDL fnL []) fnL.entry pc = true :=
+  cfiOk_strict _ (by rw [regD]; decide) (scan_strict pc)
 
 /-- The start state is not in the region. -/
 theorem atEntry0 (inL : Linux.Input) (chL : LinuxRV64.Choice) (fp : NoCompiler.Reg → Word) :
