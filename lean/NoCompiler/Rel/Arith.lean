@@ -330,12 +330,20 @@ def xSub : Tm → List Tm
   | .rop _ u v | .rwop _ u v => atomsOf u ++ atomsOf v
   | _ => []
 
+/-- A comparison of a variable with a constant. -/
+def varBound : Tm → Bool
+  | .br _ (.var _) (.lit _) | .br _ (.lit _) (.var _) => true
+  | _ => false
+
 /-- The goal (first literal) mentions an atom of the extended kinds, or an atom under one, or a
     mask: a branch condition the extended facts can decide (e.g. the parity of a count halved by
     `srli` at a k:1 loop exit). -/
 def xGoal (L : List (Tm × Bool)) : Bool :=
   match L with
   | q :: _ =>
+    -- a bound on a variable (a shift amount the case split probes, an `ite` condition) is linear:
+    -- the extended query is not tried for it
+    !varBound q.1 &&
     let X := (tables L).A.filter xKind
     let S := X.flatMap xSub
     (opsOf q).flatMap atomsOf |>.any fun a =>
@@ -742,18 +750,19 @@ def itePrep (dec : Path → Tm → Option Bool) (P : Path) (c : Tm) : Option (Pa
     | none => some (P1, c1)
   | none => iteColl dec P c
 
-/-- Arithmetic decision; when it fails, after fixing the decided `ite`s, then with the case split
-    on shift amounts. -/
+/-- Arithmetic decision: the `ite`s the path decides fixed and those it collapses replaced
+    first, then with the case split on shift amounts. -/
 def decArithWith (ref : List (Tm × Bool) → Bool) (P : Path) (c : Tm) : Option Bool :=
-  match decArith1 ref P c with
-  | some b => some b
-  | none =>
-    match itePrep (decArith1 ref) P c with
-    | some (P', c') =>
-      match decArith1 ref P' c' with
-      | some b => some b
-      | none => decSplit (decArith1 ref) P' c'
+  let plain := fun (P : Path) (c : Tm) =>
+    match decArith1 ref P c with
+    | some b => some b
     | none => decSplit (decArith1 ref) P c
+  -- with `ite`s, the simplified goal first (the unsimplified one is weaker and, when the extended
+  -- query fails on it, costly)
+  if ((c :: P.map (·.1)).flatMap itesOf).isEmpty then plain P c else
+  match itePrep (decArith1 ref) P c with
+  | some (P', c') => plain P' c'
+  | none => plain P c
 
 def decArith : Path → Tm → Option Bool := decArithWith refutes
 
@@ -2143,18 +2152,24 @@ theorem itePrep_sound {dec : Path → Tm → Option Bool} (hd : DecSound dec) {P
 
 theorem decArithWith_sound {ref : List (Tm × Bool) → Bool} (href : RefSound ref) :
     DecSound (decArithWith ref) := by
+  have hplain : ∀ ρ P c b, (match decArith1 ref P c with
+      | some b => some b
+      | none => decSplit (decArith1 ref) P c) = some b → P.Holds ρ → c.B ρ = b := by
+    intro ρ P c b h hP
+    split at h
+    · rename_i b0 h0; cases h; exact decArith1_sound href ρ P c _ h0 hP
+    · exact decSplit_sound (decArith1_sound href) ρ P c b h hP
   intro ρ P c b h hP
   unfold decArithWith at h
+  simp only at h
   split at h
-  · rename_i b0 h0; cases h; exact decArith1_sound href ρ P c _ h0 hP
+  · exact hplain ρ P c b h hP
   · split at h
     · rename_i P' c' hs
       obtain ⟨hP', hc⟩ := itePrep_sound (decArith1_sound href) hs hP
       rw [← hc]
-      split at h
-      · rename_i b0 h0; cases h; exact decArith1_sound href ρ P' c' _ h0 hP'
-      · exact decSplit_sound (decArith1_sound href) ρ P' c' b h hP'
-    · exact decSplit_sound (decArith1_sound href) ρ P c b h hP
+      exact hplain ρ P' c' b h hP'
+    · exact hplain ρ P c b h hP
 
 theorem decArith_sound : DecSound decArith := decArithWith_sound refutes_sound'
 
