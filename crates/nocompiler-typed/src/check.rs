@@ -2884,21 +2884,16 @@ impl<'a> FnCheck<'a> {
                 fields.retain(|f, _| *f == k || (f - k).abs() >= 8);
                 fields.insert(k, val);
             }
-            _ => {
-                let keys: Vec<i128> = fields.keys().copied().collect();
-                for f in keys {
-                    let fstart = base.add_const(f).ok_or_else(|| ovf(self.line))?;
-                    let disj = Formula::or(vec![
-                        Formula::le(&a.add_const(w).ok_or_else(|| ovf(self.line))?, &fstart)
-                            .ok_or_else(|| ovf(self.line))?,
-                        Formula::le(&fstart.add_const(8).ok_or_else(|| ovf(self.line))?, &a)
-                            .ok_or_else(|| ovf(self.line))?,
-                    ]);
-                    if !self.prove(st, &disj, "store misses field") {
-                        fields.remove(&f);
-                    }
-                }
+            _ if !fields.is_empty() => {
+                let end = a.add_const(w).ok_or_else(|| ovf(self.line))?;
+                fields = crate::transfer::fields_unaffected(
+                    &base,
+                    &fields,
+                    std::iter::once((&a, &end)),
+                    |goal| self.prove(st, goal, "store misses field"),
+                ).ok_or_else(|| ovf(self.line))?;
             }
+            _ => {}
         }
         st.caps[i].kind = CapKind::Bytes {
             base,
@@ -3140,24 +3135,12 @@ impl<'a> FnCheck<'a> {
             let Some(loans) = write_loans.get(&cap.id) else {
                 continue;
             };
-            let mut retained = BTreeMap::new();
-            for (&offset, expr) in fields {
-                let start = base.add_const(offset).ok_or_else(ovf_)?;
-                let end = start.add_const(8).ok_or_else(ovf_)?;
-                let mut outside = true;
-                for (loan_start, loan_end) in loans {
-                    let disjoint =
-                        crate::transfer::ranges_apart((loan_start, loan_end), (&start, &end))
-                            .ok_or_else(ovf_)?;
-                    if !self.prove(&st, &disjoint, "write loan misses field") {
-                        outside = false;
-                        break;
-                    }
-                }
-                if outside {
-                    retained.insert(offset, expr.clone());
-                }
-            }
+            let retained = crate::transfer::fields_unaffected(
+                base,
+                fields,
+                loans.iter().map(|(start, end)| (start, end)),
+                |goal| self.prove(&st, goal, "write loan misses field"),
+            ).ok_or_else(ovf_)?;
             fields_after_writes.insert(cap.id, retained);
         }
 

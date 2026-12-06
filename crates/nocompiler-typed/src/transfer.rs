@@ -481,3 +481,29 @@ pub(crate) fn instantiated_range(
     let end = base.add(&length)?;
     Some((base, length, end))
 }
+
+/// Retain known fields whose byte ranges all writes provably miss. A caller
+/// can supply its own overflow handling and solver query label.
+pub(crate) fn fields_unaffected<'a>(
+    base: &Lin,
+    fields: &std::collections::BTreeMap<i128, Lin>,
+    writes: impl Iterator<Item = (&'a Lin, &'a Lin)> + Clone,
+    mut entails: impl FnMut(&Formula) -> bool,
+) -> Option<std::collections::BTreeMap<i128, Lin>> {
+    let mut retained = std::collections::BTreeMap::new();
+    for (&offset, value) in fields {
+        let start = base.add_const(offset)?;
+        let end = start.add_const(8)?;
+        let mut disjoint = true;
+        for (write_start, write_end) in writes.clone() {
+            if !entails(&ranges_apart((write_start, write_end), (&start, &end))?) {
+                disjoint = false;
+                break;
+            }
+        }
+        if disjoint {
+            retained.insert(offset, value.clone());
+        }
+    }
+    Some(retained)
+}
