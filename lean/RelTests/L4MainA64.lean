@@ -38,7 +38,9 @@ private theorem segmentAt_eq (p : Word) : (image false).segmentAt p = (image tru
   have keys : (image false).segments.map Segment.key = (image true).segments.map Segment.key := by
     decide +kernel
   have segments := Segment.map_key_inj keys
-  have page : (image false).page = (image true).page := rfl
+  have left := parseElfWith_page (page := linux4K) (parses false)
+  have right := parseElfWith_page (page := linux4K) (parses true)
+  have page := left.trans right.symm
   simp only [Elf.segmentAt, segments, page]
 
 private theorem erased {inL inR : Linux.Input} {l r : LinuxA64.Choice}
