@@ -139,7 +139,7 @@ The report lists the axioms the theorem uses; `sorry`, a user `axiom` or `native
    original by a specification in an original-vs-optimized comparison is not.
 
 Other places a hand proof plugs in:
-- a region of a replacement: `replace prove … --region-proof FUNC=Module.theorem`, or
+- a region of a replacement: `equiv prove ORIG.elf CAND --function FUNC --region-proof FUNC=Module.theorem`, or
   `proof export ORIG.elf:FUNC CAND.s` then `proof check FILE --theorem T --for ORIG.elf:FUNC
   --candidate CAND.s` ([specification/replacement.md](../specification/replacement.md#3-the-region-theorem));
 - goals the relational checker cannot decide

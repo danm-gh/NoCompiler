@@ -68,12 +68,12 @@ From the repository root, build `RelTests.ThumbTypedReplacement` in the Lean
 project, then pass the original and candidate ELF files in that order.
 
 ```sh
-nocompiler verify \
+nocompiler equiv prove --scope deployment \
   lean/RelTests/deployment-fixtures/thumb-init.elf \
   lean/RelTests/deployment-fixtures/thumb-replacement.elf
 ```
 
-The ISA comes from the ELF header (`--thumb-l4` is the old spelling). This mode covers the shipped Cortex-M fixture and its board and reset model.
+The ISA comes from the ELF header (`verify` and `--thumb-l4` are old spellings). The result is `property: refinement` at `scope: deployment`. This mode covers the shipped Cortex-M fixture and its board and reset model.
 The generated Lean module checks both raw input files byte for byte against
 the images used by the typed startup and replacement certificate.
 `RelCheck.deployed_l4` combines that binding with the two startup runs,

@@ -101,8 +101,8 @@ nocompiler safe verify-text foo.s foo.o
 ########## Functional Equivalence Verification ##########
 # Request a Lean equivalence proof for two functions.
 nocompiler equiv prove examples/rel/sum.s examples/rel/sum_endptr.s --prove --kernel
-# Request an RV64 replacement proof under the original typed contract.
-nocompiler verify examples/rel/sum.s examples/rel/sum_endptr.s
+# Prove a linked program with FUNC replaced by a candidate (program scope).
+nocompiler equiv prove ORIG.elf CAND.s --function FUNC
 
 ########## Binary Analysis Toolkit  #####################
 # NoCompiler also provides a binary analysis toolkit supporting ELF,

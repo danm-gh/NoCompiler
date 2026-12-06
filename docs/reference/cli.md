@@ -8,8 +8,7 @@ and `nocompiler-rel` binaries take the same arguments as the unified commands.
 | Group | Commands | What it does |
 | --- | --- | --- |
 | `safe` | `check`, `prove` | memory safety of typed assembly (one file, or several linked together) |
-| `equiv` | `check`, `infer`, `prove` | equivalence of two functions (`equiv check LEFT RIGHT`: the checker on two functions; `equiv check --left FILE:ENTRY:SIZE --right …`: the straight-line checker on linked RV64 ranges) |
-| `replace` | `prove`, `export` | a candidate replaces functions of a linked ELF ([replacement](../specification/replacement.md)); `export` writes the generated Lean modules without building them (no theorem) |
+| `equiv` | `check`, `infer`, `prove`, `export` | equivalence or refinement of an original and a candidate, at every scope: two functions, a function replaced in a linked program, two whole programs, launch to exit ([scopes](#equivalence-scopes)); `equiv check --left FILE:ENTRY:SIZE --right …` is the straight-line checker on linked RV64 ranges; `export` writes the generated Lean modules of a program-scope pair without building them (no theorem) |
 | `typed` | `skeleton`, `annotate`, `verify-text`, `image-proof` | turn a compiled function into checkable typed assembly tied to the object's bytes; `image-proof` exports a linked address range as a Lean module ([details](../implementation/relational-checker.md#linked-code-ranges-typed-image-proof)) |
 | `proof` | `export`, `check`, `inspect` | Lean artifacts: export definitions and open obligations, check a hand proof, show a theorem's statement and axioms |
 | `compile` | | C, C++ or Rust source → checked RV64 code ([frontend](../guides/compile.md)) |
@@ -29,8 +28,8 @@ Where a command has the option, it uses the shared name: `--target`, `--image`, 
 choose how a proof is searched for; the report's `proof.theorem` and its class (`partial`,
 `total`, `total-left`) state what was proved.
 
-Old spellings stay as hidden aliases: `verify` (= `replace prove`; `verify --no-build` = `replace export`), `safe image-proof` (= `typed image-proof`), `safe skeleton|annotate|verify-text`
-(= `typed …`), `safe link` (= `safe check` with several files), `equiv l4`, and `--thumb-l4`,
+Old spellings stay as hidden aliases: `verify`, `replace prove` (= `equiv prove` at program scope; with `--no-build` = `equiv export`), `replace export` (= `equiv export`), `safe image-proof` (= `typed image-proof`), `safe skeleton|annotate|verify-text`
+(= `typed …`), `safe link` (= `safe check` with several files), `equiv l4` (= `equiv prove --scope deployment`), and `--thumb-l4`,
 `--a64-l4` (the ISA comes from the ELF; use `--certificate`).
 
 ## Inputs
@@ -72,8 +71,8 @@ Add `--certs` to check recorded point certificates and write `OUT.lean.certs.lea
 | `typed verify-text` | `matches` | `differs` | invalid input | |
 | `equiv check` | `checker-accepted` | `unknown` | unreadable sources, linked-range load error | |
 | `equiv infer` | candidates found | no candidates | linked-range load error | |
-| `replace prove` | `verified-*` | `not-established` | `invalid-input` | **4** `unsupported`, **5** `resource-limit`, **6** `tool-error` |
-| `equiv prove` | `proved` | `unknown`, `proof-mode-mismatch` | unreadable or mismatched sources, bad output registers, unsupported AArch64/Thumb options | **5** `resource-limit`, **6** `tool-error` |
+| `equiv prove` | `proved` | `unknown`, `not-established`, `proof-mode-mismatch` | unreadable or mismatched inputs, bad output registers, unsupported AArch64/Thumb options | **4** `unsupported`, **5** `resource-limit`, **6** `tool-error` |
+| `equiv export` | `generated` | | invalid input | **4** `unsupported`, **6** `tool-error` |
 | `proof check` | `proved` | `not-established` (with `reason`) | invalid input | **5** timeout/memory, **6** tool error |
 | `proof inspect` | `inspected` | Lean did not reach the audit | invalid input | |
 | `proof export` | `exported` | | invalid input, no candidate | |
@@ -134,9 +133,8 @@ See [the model and its assumptions](../trust.md#rv64-partial-correctness).
   `checker_verdict: accept` and `verdict: not-proved` distinguish the two stages.
   `proof_failure` identifies the theorem stage and its failure reason.
 
-**`replace prove`** (`verify`)
-- Its own versioned JSON. It succeeds only when the kernel proves the replacement theorem; see
-  [replacement proofs](#replacement-replace-prove-verify).
+- `scope` (`function`, `region`, `program`, `deployment`) and `property` (`equivalence`,
+  `refinement`) say what the theorem is about; see [scopes](#equivalence-scopes).
 
 ### What `unknown` means
 
@@ -273,34 +271,54 @@ Other subcommands: `nocompiler equiv cert to-text|to-lean|explain FILE` (notatio
 
 
 
-## Replacement: `replace prove` (`verify`)
+## Equivalence scopes
 
+`equiv prove` relates an original and a candidate at one of three input scopes. L1–L4 are not
+commands: they are what the report's `scope` field says was proved.
 
-    nocompiler replace prove ORIG.elf:FUNC[,FUNC…] CANDIDATE[,CANDIDATE…] [--region-proof FUNC=THM]…
-                             [--certificate MODULE] [--name NAME] [--keep DIR] [--no-build]
+    nocompiler equiv prove ORIG.s[:FN] CAND.s[:FN]                       # function
+    nocompiler equiv prove ORIG.elf CAND.elf                             # program
+    nocompiler equiv prove ORIG.elf CAND.s|CAND.elf --function F[,G…]    # program, with F, G replaced
+    nocompiler equiv prove ORIG.elf CAND.elf --scope deployment          # launch/reset to exit
 
-One command for every ISA: the ISA comes from the ORIG ELF header (RISC-V, AArch64, ARM/Thumb)
-and the command builds the strongest theorem it can. `CANDIDATE` is typed assembly
-(`CAND.s[:FN]`, RV64: the in-place L4 instance of [replacement.md §6](../specification/replacement.md#6-cli))
-or a linked ELF (the L2 replacement theorem below); several functions give the multi-region
-instance ([multi-region.md](../implementation/multi-region.md)), one candidate per function in the same
-order. `--region-proof FUNC=Module.theorem` uses a hand-written region equivalence for FUNC in
-place of the checker (one function or several). On AArch64 and Thumb, `--certificate
-MODULE` names a built Lean module with the replacement certificate. The JSON report has
-- `level`: `L4` (the whole ELF, from reset/launch to exit), `L2` (the replaced functions in the
-  linked ELFs) or `region`;
+| option | meaning |
+| --- | --- |
+| `--scope function\|program\|deployment` | what the statement covers; by default inferred from the inputs (two functions: `function`; two ELF files: `program`) |
+| `--function F[,G…]` | the functions of ORIG the candidate replaces, by symbol or as `0xSTART:0xEND` (stripped files); one candidate per function, in the same order (`CAND1.s,CAND2.s`), or the same symbols in `CAND.elf` |
+| `--property equivalence\|refinement` | the relation to prove; default `equivalence` where it is defined. Deployment results are refinement (`TotalRefine`) and are reported as such |
+| `--region-proof F=Module.theorem` | use a hand-written region equivalence for F in place of the checker |
+| `--in-place` | two ELF files that differ only inside the replaced code (checked outside it) |
+| `--certificate MODULE` | a built Lean module with the replacement certificate (AArch64, Thumb-2) |
+| `--name NAME`, `--keep DIR` | name of the generated Lean modules; keep generated files |
+
+The ISA comes from the ORIG ELF header (RISC-V, AArch64, ARM/Thumb). The checker chooses the
+route: for a program-scope pair with replaced functions it composes region theorems with the
+unchanged context ([replacement](../specification/replacement.md) is this composition method,
+several functions give the [multi-region](../implementation/multi-region.md) instance); for
+functions it uses the path, DAG or bit-vector checker. `equiv export` writes the same generated
+modules without building them.
+
+The JSON report has
+- `scope`: `function` (two functions, from sources or bound to the bytes of linked ELFs),
+  `region` (a replaced region in its unchanged context), `program` (the run of the whole linked
+  program) or `deployment` (from launch or reset to exit, under the start-up model);
+- `property`: `equivalence` or `refinement`;
+- `route`: how the checker got there (for example `region-replacement`, `in-place`,
+  `certificate`, `path`, `dag`);
 - `assumptions`: what the theorem still assumes, each `{name, kind, statement}` with `kind`
   `input-contract` (H-safe, H-term, H-dyn, H-call, …; the caller's side) or `environment`
   (launch environment, coupling, loading, handoff); `statement` is the Lean hypothesis for
   generated instances;
-- `status`: `verified-l4`, `verified-l2`, `verified-replacement`, `generated` (`--no-build`),
-  or a failure status (`invalid-input`, `not-established`, …).
+- `status`: `proved`, `generated` (`equiv export`), or a failure status (`invalid-input`,
+  `not-established`, `unsupported`, …).
 
-`nocompiler-rel verify` is the same command; `nocompiler-rel l4` and `--a64-l4`, `--thumb-l4`,
-`--thumb-l4-certificate` remain as hidden aliases.
+`nocompiler-rel verify` and `nocompiler-rel l4`, and the flags `--a64-l4`, `--thumb-l4`,
+`--thumb-l4-certificate`, remain as hidden aliases.
 
-`nocompiler verify` asks for a kernel-mode RV64 replacement proof and succeeds only with a
-theorem, `RelCheck.verified_replacement`. Assuming only the original's entry condition and
+### Typed functions
+
+For two typed RV64 functions with total signatures, `equiv prove --kernel` at function scope
+also states `RelCheck.verified_replacement`. Assuming only the original's entry condition and
 signature, it gives:
 - the candidate's precondition holds (via `sigWeaker_sound`);
 - both runs finish and all finished runs agree (via `equiv_of_typed_left`);

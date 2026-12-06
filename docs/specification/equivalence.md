@@ -137,5 +137,5 @@ through the shared relational checker (`Armv7em.Rel.check`, `check_sound`), loop
 (`sum_words` and `fill_words` in `Armv7emEquiv`); `lean/RelTests/Armv7emWrap/` tests the 32-bit
 wraparound. The equivalence is ABI-level function equivalence: APSR (N, Z, C, V, Q) and the
 access trace are not observed ([what is compared](../implementation/isa/armv7em.md#what-relational-equivalence-means-abi-level-function-equivalence)).
-The back end is experimental (Lean only; no `safe prove`/`safe verify`, Rust checker or FPU):
+The back end is experimental (no FPU):
 see [docs/implementation/isa/armv7em.md](../implementation/isa/armv7em.md).

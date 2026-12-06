@@ -29,15 +29,15 @@ and a checked L3 replacement theorem for the program domains to
 predicate on the two actual Linux initial states. For the native execution
 statement, `LinuxA64.checkedHardware` accepts verified typed evidence,
 its precondition and memory obligations, and the SVC contract. The
-existing `nocompiler verify` ELF command emits an L2 certificate.
+`nocompiler equiv prove` on the two ELF files emits the function-scope certificate bound to them.
 
 ## Check a certificate against two input files
 
 Pass the raw ELF paths and the name of a built Lean module (the ISA comes from the ELF;
-`--a64-l4` is the old spelling):
+`verify` and `--a64-l4` are old spellings):
 
 ```sh
-nocompiler verify examples/deploy/a64-main_l.elf examples/deploy/a64-main_r.elf \
+nocompiler equiv prove --scope deployment examples/deploy/a64-main_l.elf examples/deploy/a64-main_r.elf \
   --certificate RelTests.L4MainA64
 ```
 

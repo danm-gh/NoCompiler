@@ -50,4 +50,4 @@ Corpus files under `tests/typed/corpus/` run in `crates/nocompiler-typed/tests/c
 | | RV64 | AArch64 | Thumb-2 |
 | --- | --- | --- | --- |
 | function equivalence (Lean) | `crates/nocompiler-rel/tests/fiat.sh`, `lean/RelTests/SumTotal.lean` | `crates/nocompiler-rel/tests/a64.sh`, `lean/RelTests/A64Basic.lean` | `verification.rs` `thumb_equiv_prove_elf32_and_asm`, `lean/RelTests/Armv7emEquiv.lean` (partial: finished runs) |
-| whole-program replacement | `crates/nocompiler-rel/tests/verify.sh`, `lean/RelTests/PersonL4Full.lean` | `lean/RelTests/VerifyL2A64.lean`, `L4MainA64.lean` | `lean/RelTests/ThumbTypedReplacement.lean` |
+| program / deployment scope (replacement) | `crates/nocompiler-rel/tests/verify.sh`, `lean/RelTests/PersonL4Full.lean` | `lean/RelTests/VerifyL2A64.lean`, `L4MainA64.lean` | `lean/RelTests/ThumbTypedReplacement.lean` |

@@ -9,7 +9,7 @@ by the Lean kernel).
  source ──compile──▶ typed assembly ──safe check──▶ checker-accepted
  (C, C++, Rust)        (#: lines)    ──safe prove──▶ Lean: VerifiedImg / Meets
                                      ──equiv check/prove──▶ Lean: PartialEquiv (+ total)
- linked ELF + candidate ──replace prove──▶ Lean: whole-program TotalRefine under stated assumptions
+ linked ELF + candidate ──equiv prove --function F──▶ Lean: program / deployment refinement (TotalRefine) under stated assumptions
 ```
 
 ## Layers
@@ -28,7 +28,7 @@ by the Lean kernel).
 4. **Composition and deployment** (Lean). Calls, linked programs, region replacement, and the
    ELF loading / process-start models that turn a function theorem into a whole-program one.
    [specification/replacement.md](specification/replacement.md), [deployment/README.md](deployment/README.md).
-5. **CLI** (`crates/nocompiler-cli`): `safe`, `equiv`, `replace`, `typed`, `proof`, `compile`,
+5. **CLI** (`crates/nocompiler-cli`): `safe`, `equiv` (function, program and deployment scope), `typed`, `proof`, `compile`,
    `analyze`. [reference/cli.md](reference/cli.md).
 
 The binary analysis toolkit (`analyze`, [toolkit/](toolkit/README.md)) shares the CLI but

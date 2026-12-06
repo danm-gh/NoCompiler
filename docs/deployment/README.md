@@ -13,7 +13,7 @@ launch to exit.
 | AArch64 typed replacement from Linux startup | [a64-typed-replacement.md](a64-typed-replacement.md) |
 | Cortex-M startup from a linked ELF32 | [thumb-reset.md](thumb-reset.md), [thumb-startup.md](thumb-startup.md) |
 
-The command is `nocompiler replace prove ORIG.elf:FUNC CANDIDATE` ([CLI](../reference/cli.md),
+The command is `nocompiler equiv prove ORIG.elf CANDIDATE --function FUNC [--scope deployment]` ([CLI](../reference/cli.md),
 [specification](../specification/replacement.md)). Its report lists the assumptions left; the
 deployment ones (`Linux.Coupled`, the layout choice) are hypotheses about how the two processes
 are launched.
