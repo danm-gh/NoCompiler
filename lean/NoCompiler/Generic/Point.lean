@@ -40,4 +40,33 @@ theorem reach_frames {State Frame : Type} {step : State → State → Prop}
       let ⟨b, next, _, hb, hn⟩ := preserve hu hs hp hk hv
       ⟨b, next, hb, hn⟩) steps
 
+/-- Each suspended activation carries the evidence needed to resume it.
+    Exit evidence is indexed by the activation whose return it describes. -/
+inductive ReturnStack {State Frame : Type} (ready : Frame → Prop)
+    (returned atPoint : Frame → State → Prop) (live inD : State → Prop) :
+    Frame → List Frame → Prop where
+  | root {active} (exit : ∀ s, returned active s → ¬ inD s) :
+      ReturnStack ready returned atPoint live inD active []
+  | pending {active caller rest} (callerReady : ready caller)
+      (resume : ∀ s, returned active s → live s → atPoint caller s)
+      (below : ReturnStack ready returned atPoint live inD caller rest) :
+      ReturnStack ready returned atPoint live inD active (caller :: rest)
+
+theorem ReturnStack.replace {State Frame : Type} {ready : Frame → Prop}
+    {returned atPoint : Frame → State → Prop} {live inD : State → Prop}
+    {a b : Frame} {stack : List Frame}
+    (pending : ReturnStack ready returned atPoint live inD a stack)
+    (exit : ∀ s, returned b s → returned a s) :
+    ReturnStack ready returned atPoint live inD b stack := by
+  cases pending with
+  | root finish => exact .root fun s actual => finish s (exit s actual)
+  | pending callerReady resume below =>
+    exact .pending callerReady (fun s actual => resume s (exit s actual)) below
+
+/-- Record each checked function with the domain computed from earlier entries. -/
+def frameTable {Fn Dom : Type} (domain : Fn → List (Fn × Dom) → Dom)
+    (prior : List (Fn × Dom)) : List Fn → List (Fn × Dom)
+  | [] => prior
+  | f :: fs => frameTable domain ((f, domain f prior) :: prior) fs
+
 end NoCompiler.Generic

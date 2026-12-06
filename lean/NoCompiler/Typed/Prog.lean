@@ -1,3 +1,4 @@
+import NoCompiler.Generic.TypedProgram
 import NoCompiler.Typed.Check
 
 /-
@@ -22,10 +23,7 @@ def apartFrom (Dg : Dom) (n : Nat) : Bool :=
 
 /-- `f`'s domain in `E`: its own code and its callees' domains. -/
 def domIn (E : Env) : Dom :=
-  (f.entry, 4 * f.size) :: f.callees.flatMap fun p =>
-    match E.lookup p.1 with
-    | some (_, Dg) => Dg
-    | none => []
+  Generic.Typed.programDomain (f.entry, 4 * f.size) f.callees (fun pc => E.lookup pc)
 
 /-- Every callee is in `E` with the signature `f` uses, aligned, and away from `f`'s code. -/
 def callsOk (E : Env) : Bool :=
@@ -39,10 +37,9 @@ end Fn
 namespace Prog
 
 /-- Check the functions in order; each one is added to the environment of the next. -/
-def check (c : Code) : Env → List Fn → Bool
-  | _, [] => true
-  | E, f :: fs => f.check c && !f.sig.isPartial && f.callsOk E &&
-      check c ((f.entry, f.sig, f.domIn E) :: E) fs
+def check (c : Code) : Env → List Fn → Bool :=
+  Generic.Typed.checkProgram (fun E f => f.check c && !f.sig.isPartial && f.callsOk E)
+    (fun E f => (f.entry, f.sig, f.domIn E) :: E)
 
 /-- The environment after the functions: theirs and the external ones. -/
 def env : Env → List Fn → Env

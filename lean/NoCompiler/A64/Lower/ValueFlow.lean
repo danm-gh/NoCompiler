@@ -26,8 +26,7 @@ private def valueReg (D : ValueDomain T) (q : ValueFlow T) : Slot → Option IEx
   | r => (writableSlot r).bind (D.read q.ty)
 
 private def valueExpr (D : ValueDomain T) (q : ValueFlow T) (e : Exp) : Option IExpr :=
-  (Known.eval q.flow.known q.flow.pc (fun _ => none) e).map wordLiteral <|>
-    Affine.eval wordLiteral (valueReg D q) (wordLiteral q.flow.pc) e
+  Affine.evalKnown wordLiteral (valueReg D q) q.flow.known q.flow.pc e
 
 def valueTransfer (D : ValueDomain T) : Transfer 64 Slot Opaque (ValueFlow T) where
   step q
@@ -85,22 +84,8 @@ private theorem valueExpr_sound (D : ValueDomain T) (H : D.Sound ι holds)
     (s : Arm64.State) (q : ValueFlow T) (hs : holds q.ty s)
     (a : Exp) (e : IExpr) (he : valueExpr D q a = some e) :
     HasIntW 64 ι (a.eval (flowView s q.flow)) e := by
-  unfold valueExpr at he
-  cases hk : Known.eval q.flow.known q.flow.pc (fun _ => none) a with
-  | none =>
-    rw [hk] at he
-    change Affine.eval wordLiteral (valueReg D q) (wordLiteral q.flow.pc) a = some e at he
-    exact Affine.eval_sound (wordLiteral_sound ι) (valueReg_sound D H s q hs)
-      (wordLiteral_sound ι q.flow.pc) he
-  | some val =>
-    rw [hk] at he
-    change some (wordLiteral val) = some e at he
-    injection he with he
-    subst e
-    rw [Known.eval_sound (s := flowView s q.flow)
-      (fun r x hx => by cases r <;> simp_all [Flow.known, flowView, MState.setReg])
-      rfl (by simp) hk]
-    exact wordLiteral_sound ι val
+  exact Affine.evalKnown_sound (wordLiteral_sound ι) (valueReg_sound D H s q hs)
+    (fun r x hx => by cases r <;> simp_all [Flow.known, flowView, MState.setReg]) rfl he
 
 private theorem setValue (s : Arm64.State) (q : Flow) (r : Slot) (d : Arm64.Reg)
     (v : Word) (hd : writeSlot d = some r) :
@@ -169,7 +154,7 @@ theorem checkValue_write (D : ValueDomain T) (i : Arm64.Instr) (pc : Word) (ty :
       | some _ => (D.write ty rd (wordLiteral v)).any
           (fun ty' => post ⟨ty', ⟨pc + 4#64, 0⟩⟩) := by
   have hv : valueExpr D ⟨ty, ⟨pc, 0⟩⟩ e = some (wordLiteral v) := by
-    unfold valueExpr
+    unfold valueExpr Affine.evalKnown
     rw [he]
     rfl
   have hstore (r : Slot) (d : Arm64.Reg) (hslot : writableSlot r = some d) :
