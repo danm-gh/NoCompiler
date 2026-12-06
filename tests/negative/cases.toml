@@ -283,6 +283,13 @@ what = "on RV64 (Rel/ReplaceCtxRV64, the program of RelTests/ReplaceMainCtx), th
 lean = "RelTests.ReplaceMainCtxNegative"
 
 [[case]]
+id = "lean-replace-helper"
+label = "semantic-negative"
+plan = "§4 composition: a call outside the replaced regions; a changed instruction in unchanged code; a later read of a stack-zone value"
+what = "a region whose candidate calls an added helper (Rel/ReplaceCtxRV64 regionDR, RelTests/ReplaceHelperCtx) fails mainOk for an undeclared helper, a candidate domain without the helper's code, a different helper, and an undeclared stack zone"
+lean = "RelTests.ReplaceHelperCtx"
+
+[[case]]
 id = "lean-replace-main-safe"
 label = "semantic-negative"
 plan = "§4 composition: a changed instruction in unchanged code; an observably equal but out-of-bounds candidate"

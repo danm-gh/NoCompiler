@@ -282,9 +282,31 @@ table of the archived walker are deleted):
     the results related by the shared `Ctx.Inv`.
   - Test: `RelTests/ReplaceMainCtx` (`examples/rel/replace_main_{l,r}.s`), the L4 example
     `RelTests/L4Main` on it. Negatives (shared rows and `mainOk`): `RelTests/ReplaceMainCtxNegative`.
-- Regions (`regionSegZ`): a replaced leaf function's typed and rel certificates
-  (`regionRefines_of_typedZ`); the region's `ObsFrom` gives the agreement after it; the `x0`
-  slot of the view is kept by every step (`step_regs0`, from the lowering: `exec_aux`).
+- Regions (`regionSegZ`): a replaced leaf function's typed and rel certificates; the region's
+  `ObsFrom` gives the agreement after it; the `x0` slot of the view is kept by every step
+  (`step_regs0`, from the lowering: `exec_aux`). Several regions: `rs`, one entry each.
+- Added helpers (`mainOk … add`, `regionChecks … add`):
+  - The candidate function of a region may call **added helpers** `add`, which are functions of
+    the candidate only, placed in free space.
+  - Its right domain is `regionDR fR add` (`fR.domIn` of the helpers' environment): its code plus
+    the helpers' domains.
+  - `fR` and the helpers must be a closed typed program of the candidate (`Prog.check cR []
+    (add ++ [fR])`). Theorem D gives the right side's totality on `regionDR`.
+  - The relational certificate is checked on `regionDR`, so the symbolic executor follows the
+    calls into the helpers. That executor is the functional account of a helper (§9, symbolic
+    inlining).
+  - Unary cut facts are allowed on the left only, or on both sides for a leaf candidate.
+  - `regionRefines_of_typedZH` is the adapter, and `regionFitsZ` requires `regionDR ⊆ C.domR`
+    with the return address outside it.
+  - Test: `RelTests/ReplaceHelperCtx` (`examples/rel/replace_helper_{l,r}.s`), where the candidate
+    `f` saves `ra` in the dead zone and calls `h`. Negatives:
+    - an undeclared helper;
+    - a domain without the helper;
+    - a different helper;
+    - no zone.
+  - The certificate generator (`nocompiler-rel prove`) speaks of one function's range. The test's
+    certificate comes from a copy where `h` is a local label inside `f`, which gives the same image
+    and the same domain membership.
 - Unchanged callees (`sameFits`): typed, no calls, the same code on both sides; from equal states
   (every register agreeing, no zone: `eq_of_agree`) one run is the other's (`sameRun`). Test:
   `RelTests/ReplaceCalleeCtx`.
@@ -406,7 +428,8 @@ Not required for the first L3, since person terminates.
 
 **Regions and helpers.**
 - Several regions with disjoint left domains.
-- Right domains include the candidate code at the region's addresses and the added helpers.
+- Right domains include the candidate code at the region's addresses and the added helpers
+  (done for RV64: `regionDR`, §5).
 - A helper only the candidate calls needs a *functional* account. A unary typed contract
   (safe, terminating) gives no result value. Options:
   - symbolic inlining in the rel checker;
