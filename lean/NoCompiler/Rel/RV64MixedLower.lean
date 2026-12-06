@@ -386,9 +386,200 @@ def lower : RV64Mixed.Width × RV64Mixed.Operation → Option (List Op)
   | (w, .fmvFromFp d rd fs) =>
     some (if rd = 0 then [nextL w] else [.opaque (.fromFp fs d) [some rd] [], nextL w])
 
+
+/-! ### Floating-point runs -/
+
+theorem view_eaExp (s : RV64Mixed.State) (rs1 : NoCompiler.Reg) (off : BitVec 12) :
+    (eaExp rs1 off).eval (view s) = ea s.integer rs1 off := rfl
+
+theorem fpLoad_run (w : RV64Mixed.Width) (n : Nat) (boxed : Bool) (fd rs1 : NoCompiler.Reg)
+    (off : BitVec 12) (s : RV64Mixed.State) :
+    MOp.run sem (fpLoad w n boxed fd rs1 off) (view s) =
+      if aligned (ea s.integer rs1 off) n then
+        (.ok (view ⟨s.integer.setPc (s.integer.pc + w.bytes),
+          NoCompiler.State.upd s.fp fd (boxIf boxed (BitVec.ofNat 64 (readLE s.integer.mem (ea s.integer rs1 off) n)))⟩),
+          [.rd (ea s.integer rs1 off) n])
+      else (.fault, [.rd (ea s.integer rs1 off) n]) := by
+  simp only [fpLoad, MOp.run_cons, MOp.exec1, MOp.step, view_eaExp]
+  by_cases ha : aligned (ea s.integer rs1 off) n
+  · simp only [aligned] at ha
+    simp [ha, acc, seqR, MOp.run_cons, MOp.exec1, MOp.step, sem, nextL, VExp.eval, BinOp.eval, aligned]
+    simp only [MState.setReg, MState.setRegs, view, liftM, RV64.Lower.view, NoCompiler.State.setPc,
+      Shared.loadVal, boxIf]
+    congr 1
+    funext r; cases r <;> simp <;> rfl
+  · simp only [aligned] at ha
+    simp [ha, acc, seqR, sem, aligned]
+
+theorem fpStore_run (w : RV64Mixed.Width) (n : Nat) (rs1 fs : NoCompiler.Reg) (off : BitVec 12)
+    (s : RV64Mixed.State) :
+    MOp.run sem (fpStore w n rs1 fs off) (view s) =
+      if aligned (ea s.integer rs1 off) n then
+        (.ok (view { s with integer := (s.integer.setMem (writeLE s.integer.mem (ea s.integer rs1 off)
+          (s.fp fs).toNat n)).setPc (s.integer.pc + w.bytes) }), [.wr (ea s.integer rs1 off) n])
+      else (.fault, [.wr (ea s.integer rs1 off) n]) := by
+  have h1 : MOp.exec1 sem (view s) (.opaque (.fromFp fs true) [none] []) =
+      (.ok ((view s).setReg none (s.fp fs)), []) := rfl
+  have hea : (eaExp rs1 off).eval ((view s).setReg none (s.fp fs)) = ea s.integer rs1 off := by
+    simp [eaExp, RV64.Lower.readReg, RV64.Lower.imm64, VExp.eval, BinOp.eval, MState.setReg, view, liftM, ea]
+  have hv : ((view s).setReg none (s.fp fs)).reg none = s.fp fs := by simp [MState.setReg]
+  simp only [fpStore, MOp.run_cons, h1, seqR]
+  simp only [MOp.exec1, MOp.step, hea, VExp.eval, hv]
+  by_cases ha : aligned (ea s.integer rs1 off) n
+  · simp only [aligned] at ha
+    simp [ha, acc, MOp.exec1, MOp.step, sem, nextL, VExp.eval, BinOp.eval, aligned]
+    simp only [MState.setReg, view, liftM, RV64.Lower.view, NoCompiler.State.setPc,
+      NoCompiler.State.setMem]
+    congr 1
+    funext r; cases r <;> simp <;> rfl
+  · simp only [aligned] at ha
+    simp [ha, acc, aligned]
+
 /-- The state `ecall` hands to the environment. -/
 def handoff : RV64Mixed.Width × RV64Mixed.Operation → RV64Mixed.State → Option RV64Mixed.State
   | (_, .integer .ecall), s => some s
   | _, _ => none
+
+theorem nextL_run (w : RV64Mixed.Width) (t : RV64Mixed.State) :
+    MOp.run sem [nextL w] (view t) = (.ok (view ⟨t.integer.setPc (t.integer.pc + w.bytes), t.fp⟩), []) :=
+  rfl
+
+theorem fmvToFp_run (w : RV64Mixed.Width) (d : Bool) (fd rs1 : NoCompiler.Reg) (s : RV64Mixed.State) :
+    MOp.run sem [.opaque (.toFp fd !d) [] [some rs1], nextL w] (view s) =
+      (.ok (view ⟨s.integer.setPc (s.integer.pc + w.bytes), NoCompiler.State.upd s.fp fd
+        (if d then s.integer.reg rs1 else RV64Mixed.nanBox32 ((s.integer.reg rs1).setWidth 32))⟩), []) := by
+  cases d <;> rfl
+
+theorem fmvFromFp_run (w : RV64Mixed.Width) (d : Bool) (rd fs : NoCompiler.Reg) (s : RV64Mixed.State) :
+    MOp.run sem (if rd = 0 then [nextL w] else [.opaque (.fromFp fs d) [some rd] [], nextL w]) (view s) =
+      (.ok (view ⟨(s.integer.setReg rd (unboxIf d (s.fp fs))).setPc (s.integer.pc + w.bytes), s.fp⟩),
+        []) := by
+  by_cases h0 : rd = 0
+  · subst h0
+    simp only [ite_true, RV64.Lower.setReg_zero]
+    rfl
+  · simp only [h0, ite_false]
+    have h1 : MOp.exec1 sem (view s) (MOp.opaque (.fromFp fs d) [some rd] []) =
+        (.ok (view ⟨s.integer.setReg rd (unboxIf d (s.fp fs)), s.fp⟩), []) := by
+      show (Out.ok (liftM ((RV64.Lower.view s.integer).setReg (some rd) (unboxIf d (s.fp fs))) s.fp), []) = _
+      rw [RV64.Lower.view_setReg s.integer rd _ h0]
+      rfl
+    rw [MOp.run_cons, h1]
+    simp only [seqR, nextL_run, RV64.Lower.State.setReg_pc, List.append_nil]
+
+/-! ### The lowering as the shared obligation -/
+
+/-- What a lowered run attempts to read and write. -/
+def evs : RV64Mixed.Width × RV64Mixed.Operation → RV64Mixed.State → List (Ev 64)
+  | (_, .integer i), s => RV64.Lower.evs i s.integer
+  | (_, .flw _ rs1 off), s => [.rd (ea s.integer rs1 off) 4]
+  | (_, .fld _ rs1 off), s => [.rd (ea s.integer rs1 off) 8]
+  | (_, .fsw rs1 _ off), s => [.wr (ea s.integer rs1 off) 4]
+  | (_, .fsd rs1 _ off), s => [.wr (ea s.integer rs1 off) 8]
+  | _, _ => []
+
+/-- The outcome a lowered run must have: the mixed step, viewed. -/
+def outcome (i : RV64Mixed.Width × RV64Mixed.Operation) (s : RV64Mixed.State) : Out 64 Reg Aux :=
+  match i with
+  | (_, .integer .ecall) => .trap (view s)
+  | (w, op) => (RV64Mixed.exec w op s).elim .fault (fun t => .ok (view t))
+
+theorem outM_lift (w : RV64Mixed.Width) (i : Instr) (s : RV64Mixed.State) :
+    liftOut s.fp (outM w i s.integer) = outcome (w, .integer i) s := by
+  by_cases he : i = .ecall
+  · subst he; rfl
+  · have h1 : outM w i s.integer =
+        (RV64Mixed.execInteger w i s.integer).elim .fault (fun t => .ok (RV64.Lower.view t)) := by
+      cases i <;> simp_all [outM]
+    have h2 : outcome (w, .integer i) s =
+        (RV64Mixed.exec w (.integer i) s).elim .fault (fun t => .ok (view t)) := by
+      cases i <;> simp_all [outcome]
+    rw [h1, h2]
+    simp only [RV64Mixed.exec]
+    cases RV64Mixed.execInteger w i s.integer <;> rfl
+
+theorem ite_aligned {α : Type} (a : Word) (n : Nat) (x y : α) :
+    (if aligned a n then x else y) = if a.toNat % n = 0 then x else y := rfl
+
+set_option maxHeartbeats 1000000 in
+theorem lower_run (i : RV64Mixed.Width × RV64Mixed.Operation) (ops : List Op) (s : RV64Mixed.State)
+    (hl : lower i = some ops) : MOp.run sem ops (view s) = (outcome i s, evs i s) := by
+  obtain ⟨w, op⟩ := i
+  cases op <;> simp only [lower, Option.some.injEq] at hl <;> subst hl
+  case integer i =>
+    show MOp.run sem (liftOps (lowerInt w i)) (liftM (RV64.Lower.view s.integer) s.fp) = _
+    rw [run_lift, RV64.Lower.Mixed.lowerInt_run, liftR, outM_lift]
+    rfl
+  case flw fd rs1 off =>
+    rw [fpLoad_run]
+    by_cases ha : aligned (ea s.integer rs1 off) 4 <;> simp [ha, outcome, evs, RV64Mixed.exec, boxIf, read32]
+  case fld fd rs1 off =>
+    rw [fpLoad_run]
+    by_cases ha : aligned (ea s.integer rs1 off) 8 <;> simp [ha, outcome, evs, RV64Mixed.exec, boxIf, read64]
+  case fsw rs1 fs off =>
+    rw [fpStore_run]
+    by_cases ha : aligned (ea s.integer rs1 off) 4 <;> simp [ha, outcome, evs, RV64Mixed.exec]
+  case fsd rs1 fs off =>
+    rw [fpStore_run]
+    by_cases ha : aligned (ea s.integer rs1 off) 8 <;> simp [ha, outcome, evs, RV64Mixed.exec]
+  case fmvToFp d fd rs1 =>
+    rw [fmvToFp_run]; simp [outcome, evs, RV64Mixed.exec]
+  case fmvFromFp d rd fs =>
+    rw [fmvFromFp_run]; cases d <;> simp [outcome, evs, RV64Mixed.exec, unboxIf]
+
+theorem outcome_toOption (i : RV64Mixed.Width × RV64Mixed.Operation) (s : RV64Mixed.State) :
+    (outcome i s).toOption = (RV64Mixed.exec i.1 i.2 s).map view := by
+  obtain ⟨w, op⟩ := i
+  by_cases he : op = .integer .ecall
+  · subst he; simp [outcome, Out.toOption, RV64Mixed.exec, RV64Mixed.execInteger, exec_ecall]
+  · have h : outcome (w, op) s = (RV64Mixed.exec w op s).elim .fault (fun t => .ok (view t)) := by
+      rcases op with (_ | _) <;> first | rfl | (rename_i i; cases i <;> simp_all [outcome])
+    rw [h]; cases RV64Mixed.exec w op s <;> rfl
+
+theorem outcome_handoff (i : RV64Mixed.Width × RV64Mixed.Operation) (s : RV64Mixed.State) :
+    (outcome i s).handoff = (handoff i s).map view := by
+  obtain ⟨w, op⟩ := i
+  by_cases he : op = .integer .ecall
+  · subst he; rfl
+  · have h : outcome (w, op) s = (RV64Mixed.exec w op s).elim .fault (fun t => .ok (view t)) := by
+      rcases op with (_ | _) <;> first | rfl | (rename_i i; cases i <;> simp_all [outcome])
+    have h' : handoff (w, op) s = none := by
+      rcases op with (_ | _) <;> first | rfl | (rename_i i; cases i <;> simp_all [handoff])
+    rw [h, h']; cases RV64Mixed.exec w op s <;> rfl
+
+theorem allowed_iff (i : RV64Mixed.Width × RV64Mixed.Operation) (s : RV64Mixed.State) (P : Perm) :
+    RV64Mixed.Allowed P i.2 s ↔
+      (∀ e ∈ evs i s, e.allowedBy P) ∧ ∀ t, handoff i s = some t → SysOk P t.integer := by
+  obtain ⟨w, op⟩ := i
+  cases op
+  case integer i =>
+    cases i <;> simp [RV64Mixed.Allowed, InstrOk, evs, RV64.Lower.evs, handoff, Ev.allowedBy]
+  all_goals simp [RV64Mixed.Allowed, evs, handoff, Ev.allowedBy]
+
+def isa : IsaLowering 64 where
+  State := RV64Mixed.State
+  Instr := RV64Mixed.Width × RV64Mixed.Operation
+  R := Reg
+  X := Opaque
+  A := Aux
+  I := sem
+  view := view
+  unview := unview
+  unview_view := unview_view
+  exec i s := RV64Mixed.exec i.1 i.2 s
+  InstrOk P i s := RV64Mixed.Allowed P i.2 s
+  handoff := handoff
+  handoffOk P s := SysOk P s.integer
+  lower := lower
+  lower_exact := by
+    intro i ops s hl
+    rw [lower_run i ops s hl, outcome_toOption]
+  lower_access := by
+    intro i ops s P hl _
+    rw [lower_run i ops s hl]
+    exact allowed_iff i s P
+  lower_sys := by
+    intro i ops s hl
+    rw [lower_run i ops s hl, outcome_handoff]
 
 end NoCompiler.Rel.RV64MixedLower
