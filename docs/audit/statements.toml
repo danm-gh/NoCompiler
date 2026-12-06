@@ -292,3 +292,62 @@ name = "h"
 category = "environment"
 source = "the deployment: the same argv, envp, AT_RANDOM bytes, layout (equal-layout scope) and machine state outside the loader's slice; auxv values differing only at ELF-determined tags"
 type = "NoCompiler.Deployment.Linux.CoupledA64 inL inR cL cR"
+
+# ---------------------------------------------------------------------------------------------
+# In-place replacement (Deployment/InPlace.lean; `nocompiler verify --in-place`).
+
+[[theorem]]
+name = "NoCompiler.Deployment.Elf.sameOutside_sound"
+module = "NoCompiler.Deployment.InPlace"
+about = "In place: two images whose sameOutside check passes have the same entry and program headers, and the same bytes and page permissions at every address outside [lo, hi)"
+
+[[theorem.hypothesis]]
+name = "ok"
+category = "certificate-check"
+source = "Elf.sameOutside on the two files' bytes; verify --in-place discharges it by decide +kernel (RelTests.VerifyInPlace.in_place)"
+type = "L.sameOutside R lo hi = Bool.true"
+
+[[theorem]]
+name = "NoCompiler.Deployment.Linux.coupled_inplace"
+module = "NoCompiler.Deployment.InPlace"
+about = "In-place L4 entry (RV64): coupled handoffs of two images equal outside [lo, hi), with the same auxv, start with equal registers and pc, and memories equal outside [lo, hi)"
+
+[[theorem.hypothesis]]
+name = "h"
+category = "environment"
+source = "the deployment: coupled execve inputs (as for coupled_initial)"
+type = "NoCompiler.Deployment.Linux.Coupled inL inR cL cR"
+
+[[theorem.hypothesis]]
+name = "same"
+category = "certificate-check"
+source = "Elf.sameOutside on the two files' bytes (verify --in-place, decide +kernel)"
+type = "elfL.sameOutside elfR lo hi = Bool.true"
+
+[[theorem.hypothesis]]
+name = "aux"
+category = "environment"
+source = "the deployment: the same auxiliary vector (the files have the same entry and program headers, so the ELF-determined entries agree)"
+type = "cL.auxiliary = cR.auxiliary"
+
+[[theorem]]
+name = "RelTests.VerifyInPlace.in_place"
+module = "RelTests.VerifyInPlace"
+about = "verify --in-place (RV64 ET_EXEC): outside the replaced slot the two files deliver the same bytes and page permissions, entry and program headers (no hypothesis)"
+
+[[theorem]]
+name = "RelTests.VerifyInPlace.deployed_equiv"
+module = "RelTests.VerifyInPlace"
+about = "L2 (RV64 ET_EXEC, in place): both files parse, each code image is Loaded in its memory, the code images are PartialEquiv"
+
+[[theorem.hypothesis]]
+name = "hL"
+category = "l2-relocation"
+source = "the loader: the left file's executable bytes at their link-time addresses (proved for the Linux model by linux_loadedL)"
+type = "NoCompiler.Deployment.Image.Holds RelTests.VerifyInPlace.imgL 0 mL"
+
+[[theorem.hypothesis]]
+name = "hR"
+category = "l2-relocation"
+source = "the loader: the right file's executable bytes at their link-time addresses (proved for the Linux model by linux_loadedR)"
+type = "NoCompiler.Deployment.Image.Holds RelTests.VerifyInPlace.imgR 0 mR"

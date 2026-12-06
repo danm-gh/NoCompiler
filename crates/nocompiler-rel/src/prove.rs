@@ -2922,6 +2922,10 @@ pub struct VerifyArgs {
     /// Store proof artifacts under this directory.
     #[arg(long)]
     keep: Option<String>,
+    /// ELF files only: also prove that the two files are equal outside the replaced region
+    /// (both ET_EXEC, the functions at the same address).
+    #[arg(long)]
+    in_place: bool,
 }
 
 #[derive(clap::Parser)]
@@ -2950,11 +2954,18 @@ impl VerifyArgs {
         if crate::deploy::is_elf_pair(&self.left, &self.right) {
             // level 2: two linked ELF files (crate::deploy)
             let (mut res, code) =
-                crate::deploy::verify(&self.left, &self.right, self.keep.as_deref());
+                crate::deploy::verify(&self.left, &self.right, self.keep.as_deref(), self.in_place);
             res.insert("schema_version".into(), json!(1));
             eprintln!("{}", res["status"].as_str().unwrap_or_default());
             println!("{}", Value::Object(res));
             return std::process::ExitCode::from(code);
+        }
+        if self.in_place {
+            let res = json!({"status": "invalid-input", "schema_version": 1,
+                "error": "--in-place applies to two linked ELF files"});
+            eprintln!("invalid-input");
+            println!("{res}");
+            return std::process::ExitCode::from(3);
         }
         let o = Opts {
             left: self.left.clone(),

@@ -294,17 +294,34 @@ blocked_on = "P1-A whole-program composition (A); archive walk-neg.sh"
 
 [[case]]
 id = "elf-changed-rodata"
-label = "pending"
-plan = "§4 binding: changed .rodata; a different entry point; changed segment permissions"
-what = "ELF pairs equal in the region but different outside it"
-blocked_on = "an in-place replacement claim at L2 (the files equal outside the region; B, next) and P1-A composition: `nocompiler verify` on ELF files proves the two functions equivalent, not that the rest of the file is unchanged"
+label = "semantic-negative"
+plan = "§4 binding: changed .rodata"
+what = "verify --in-place: the slot replacement of l2-inplace, plus a changed constant in .rodata (outside the slot): not in place"
+run = ["{bin}/nocompiler", "verify", "examples/deploy/rv64-inplace_l.elf:add3", "examples/deploy/rv64-inplace_rodata.elf:add3", "--in-place"]
+timeout = 900
+
+[[case]]
+id = "elf-changed-other-code"
+label = "semantic-negative"
+plan = "§4 binding: changed code outside the region"
+what = "verify --in-place: the slot replacement of l2-inplace, plus a changed instruction in another function: not in place"
+run = ["{bin}/nocompiler", "verify", "examples/deploy/rv64-inplace_l.elf:add3", "examples/deploy/rv64-inplace_code.elf:add3", "--in-place"]
+timeout = 900
+
+[[case]]
+id = "elf-changed-entry"
+label = "semantic-negative"
+plan = "§4 binding: a different entry point"
+what = "verify --in-place: the slot replacement of l2-inplace, linked with another entry point: not in place"
+run = ["{bin}/nocompiler", "verify", "examples/deploy/rv64-inplace_l.elf:add3", "examples/deploy/rv64-inplace_entry.elf:add3", "--in-place"]
+timeout = 900
 
 [[case]]
 id = "elf-load-from-changed-code"
 label = "pending"
 plan = "§4 binding: a load from changed code"
 what = "unchanged code loads a byte of the replaced region"
-blocked_on = "an in-place replacement claim at L2 (the files equal outside the region; B, next) and P1-A composition: `nocompiler verify` on ELF files proves the two functions equivalent, not that the rest of the file is unchanged"
+blocked_on = "P1-A composition (A): `verify --in-place` proves the files equal outside the region (RelCheck.in_place) and the functions equivalent; that other code does not read the region is a whole-program fact"
 
 [[case]]
 id = "isa-a64-flags-clobbered"
@@ -350,6 +367,14 @@ id = "l2-rv64-exec"
 label = "positive"
 what = "RV64 ET_EXEC add3 pair: verified-l2, the Linux-model binding proved"
 run = ["{bin}/nocompiler", "verify", "examples/deploy/rv64-add3_l.elf:add3", "examples/deploy/rv64-add3_r.elf:add3"]
+accept_json = { status = "verified-l2" }
+timeout = 900
+
+[[case]]
+id = "l2-inplace"
+label = "positive"
+what = "RV64 ET_EXEC in-place replacement of add3 in a 16-byte slot: verified-l2 with RelCheck.in_place"
+run = ["{bin}/nocompiler", "verify", "examples/deploy/rv64-inplace_l.elf:add3", "examples/deploy/rv64-inplace_r.elf:add3", "--in-place"]
 accept_json = { status = "verified-l2" }
 timeout = 900
 
@@ -441,3 +466,10 @@ label = "semantic-negative"
 plan = "P0-8 Coupled (L4): inputs that are not coupled"
 what = "Linux.CoupledA64 rejects a different machine state; the AT_ENTRY value word and the code page's permission of the two initial AArch64 memories really differ"
 lean = "RelTests.CoupledA64"
+
+[[case]]
+id = "lean-inplace"
+label = "semantic-negative"
+plan = "§4 binding: changed .rodata / other code / entry; a region that misses a changed byte"
+what = "Elf.sameOutside is false for the files changing k, twice or the entry, and for a slot that leaves out a changed byte; the coupled handoffs differ inside the slot"
+lean = "RelTests.InPlace"

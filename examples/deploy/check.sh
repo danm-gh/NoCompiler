@@ -3,7 +3,9 @@
 #   examples/deploy/check.sh [BIN_DIR]   (default target/release)
 # positive: RV64 ET_EXEC (Linux model, no hypothesis) and the dynamically linked AArch64 PIE, by
 # symbol and by region of a stripped file; semantic negative: a pair that is not equivalent, and
-# the proof module of one pair checked against another file (its binding must fail).
+# the proof module of one pair checked against another file (its binding must fail); in place
+# (`--in-place`): the slot replacement passes, a change to the data, the other code or the entry
+# outside the slot is rejected.
 set -uo pipefail
 bin=${1:-target/release}
 dir=examples/deploy
@@ -22,6 +24,10 @@ expect verified-l2 a64-pie "$dir/a64-pie-sum.elf:sum" "$dir/a64-pie-sum_idx.elf:
 expect verified-l2 a64-pie-region "$dir/a64-pie-sum.elf:sum" "$dir/a64-pie-sum_idx-stripped.elf:0x1258:0x1288"
 expect not-established rv64-wrong "$dir/rv64-add3_l.elf:add3" "$dir/rv64-add3_wrong.elf:add3"
 expect not-established a64-pie-wrong "$dir/a64-pie-sum.elf:sum" "$dir/a64-pie-sum_wrong.elf:sum"
+for v in r rodata code entry; do
+    want=not-established; [[ $v == r ]] && want=verified-l2
+    expect $want in-place-$v "$dir/rv64-inplace_l.elf:add3" "$dir/rv64-inplace_$v.elf:add3" --in-place
+done
 # the proof for one file must fail on another: a module with its left file replaced must fail at
 # the binding (`boundL`: `decide` proves `rvBind imgL … codeL = true` false)
 swap() { # NAME FROM TO

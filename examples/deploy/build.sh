@@ -3,7 +3,9 @@
 # RV64 ET_EXEC (add3_*.s here; the Linux loader model applies) and dynamically linked AArch64 PIEs
 # (ET_DYN + PT_INTERP + PT_DYNAMIC: the relocation assumption stays a hypothesis), from the typed
 # examples in examples/rel. Symbols are kept (FILE.elf:FUNCTION); the *-stripped.elf copy needs
-# FILE.elf:START:END. Hashes in SHA256SUMS.
+# FILE.elf:START:END. The rv64-inplace_* files (inplace_*.s) are in-place replacements for
+# `verify --in-place`: add3 in a 16-byte slot, followed by unchanged code and data; _rodata, _code
+# and _entry change the data, the other code, or the entry outside the slot. Hashes in SHA256SUMS.
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
 scratch=$(mktemp -d)
@@ -13,6 +15,13 @@ for f in add3_l add3_r add3_wrong add3_shift; do
         -c "$f.s" -o "$scratch/$f.o"
     ld.lld --build-id=none -z max-page-size=4096 -T layout.ld -e add3 "$scratch/$f.o" -o "rv64-$f.elf"
 done
+for f in inplace_l inplace_r inplace_rodata inplace_code; do
+    clang --target=riscv64-unknown-elf -march=rv64im_zba_zbb -mabi=lp64 -mno-relax \
+        -c "$f.s" -o "$scratch/$f.o"
+    ld.lld --build-id=none -z max-page-size=4096 -T layout.ld -e add3 "$scratch/$f.o" -o "rv64-$f.elf"
+done
+ld.lld --build-id=none -z max-page-size=4096 -T layout.ld -e twice "$scratch/inplace_r.o" \
+    -o rv64-inplace_entry.elf
 for f in sum sum_idx sum_wrong; do
     clang --target=aarch64-unknown-elf -march=armv8.2-a -c "../rel/a64/$f.s" -o "$scratch/$f.o"
     ld.lld --build-id=none -z max-page-size=4096 -pie --hash-style=gnu \

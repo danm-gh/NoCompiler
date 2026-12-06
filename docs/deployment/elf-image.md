@@ -133,3 +133,35 @@ Examples: `examples/deploy/build.sh` builds the pairs and `examples/deploy/check
 The pairs are RV64 `ET_EXEC` (`add3`) and dynamically linked AArch64 PIEs (`sum`, by symbol and by
 region of a stripped file). The negatives are a pair that is not equivalent, and the module of one
 pair checked against another file, which fails at `boundL`.
+
+### In place (`--in-place`)
+
+```
+nocompiler verify ORIG.elf:FUNCTION NEW.elf:FUNCTION --in-place
+```
+
+Both files must be `ET_EXEC` (Linux loader model), with the two functions at the same address. The
+region is `[start, max(end_L, end_R))`. The module also proves `RelCheck.in_place`
+(`Deployment/InPlace.lean`): outside the region the two files deliver the same bytes and page
+permissions (`Elf.byte`, `readable`, `writable`, `executable` for every address), and the same entry
+and program header table.
+
+The check, `Elf.sameOutside`, is a Boolean decided by the kernel. It compares the page rules, the
+`PT_LOAD` segments, the entry, the program headers and the file size. It then makes one pass over the
+file bytes behind each segment's mapped pages, so every byte the loader maps is covered, including the
+file bytes that share a page with a segment, such as the symbol table. `Elf.sameOutside_sound` turns it
+into the statement for every address.
+
+A change anywhere outside the slot is rejected: data, other code, the entry, a segment, or a symbol
+size. The verdict is `not-established` with the reason "not in place". The JSON verdict has an
+`in_place` object that gives the region.
+
+With coupled handoffs (`Deployment/Coupled.lean`) and the same auxiliary vector,
+`Linux.coupled_inplace` says the two initial RV64 states differ at most in the bytes of the region.
+
+Not claimed: that code outside the region does not read the region (`elf-load-from-changed-code`).
+That is a whole-program fact (P1-A).
+
+Fixtures: `examples/deploy/inplace_*.s`. add3 sits in a 16-byte slot whose symbol covers the whole
+slot in every version. `check.sh` runs the in-place pair and the three rejected variants. Lean tests:
+`RelTests.InPlace` and `RelTests.VerifyInPlace`, the checked-in instance for the statement audit.
