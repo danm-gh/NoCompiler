@@ -24,9 +24,10 @@ The verbs mean the same thing in every group:
   in kernel mode, axiom report clean); everything else is a non-zero exit with the reason.
 - **`export`**: the Lean definitions and the obligations still open, without proving them.
 
-Shared option names: `--target`, `--image`, `--partial`/`--total`, `--kernel`, `--certificate`,
-`--proof`, `--timeout`, `--mem`, `--json`. Strategy flags (`--no-dag`, `--infer`, `--bv`, …) choose
-how a proof is searched for; they do not change the proposition proved.
+Where a command has the option, it uses the shared name: `--target`, `--image`, `--kernel`,
+`--certificate`, `--timeout`, `--mem`, `--json`. Strategy flags (`--no-dag`, `--infer`, `--bv`, …)
+choose how a proof is searched for; the report's `proof.theorem` and its class (`partial`,
+`total`, `total-left`) state what was proved.
 
 Old spellings stay as hidden aliases: `verify` (= `replace prove`; `verify --no-build` = `replace export`), `safe image-proof` (= `typed image-proof`), `safe skeleton|annotate|verify-text`
 (= `typed …`), `safe link` (= `safe check` with several files), `equiv l4`, and `--thumb-l4`,
@@ -73,6 +74,9 @@ Add `--certs` to check recorded point certificates and write `OUT.lean.certs.lea
 | `equiv infer` | candidates found | no candidates | linked-range load error | |
 | `replace prove` | `verified-*` | `not-established` | `invalid-input` | **4** `unsupported`, **5** `resource-limit`, **6** `tool-error` |
 | `equiv prove` | `proved` | `unknown`, `proof-mode-mismatch` | unreadable or mismatched sources, bad output registers, unsupported AArch64/Thumb options | **5** `resource-limit`, **6** `tool-error` |
+| `proof check` | `proved` | `not-established` (with `reason`) | | |
+| `proof inspect` | `inspected` | `not-established` | | |
+| `proof export` | | `not-established` (`unsupported` in this release) | | |
 
 Usage errors exit **2**; `--help` exits **0**.
 
@@ -140,6 +144,22 @@ A rejected certificate, an unsupported path or a failed search leaves the claim 
 random sample with differing results is only a candidate counterexample: the input must satisfy
 the precondition and both runs must be reproducible. There is no replay-validated
 counterexample format yet. See [trust.md](../trust.md) for the trust base.
+
+## Lean proofs: `proof check`, `proof inspect`
+
+    nocompiler proof check FILE.lean --theorem NAME [--timeout SECONDS] [--mem 8G]
+    nocompiler proof inspect FILE.lean --theorem NAME
+
+`proof check` elaborates FILE in the Lean project (`lake lean`, so its imports are built) and asks
+Lean for NAME's transitive axioms. It reports `proved` (exit 0) only when Lean accepts the file and
+the axioms are among `propext`, `Classical.choice`, `Quot.sound`; `sorry`, a user `axiom` or
+`native_decide` give `not-established` with `reason: audit-failed`. A file containing `#exit` is
+refused. `proof inspect` prints the axioms without a verdict.
+
+What `proof check` does not do yet: bind the theorem to a binary. `--for ELF:FUNC` (the theorem
+must be the generated statement about those ELF bytes) and `proof export ELF:FUNC` report
+`not-established` / `unsupported`; for a replacement use `replace prove --region-proof` or
+`replace export`.
 
 ## Compiled objects: `typed skeleton`, `annotate`, `verify-text`
 
