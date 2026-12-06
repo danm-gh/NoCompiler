@@ -488,6 +488,9 @@ pub enum EquivCommand {
     Verify(prove::VerifyArgs),
     /// Generate the L4 theorem for replacing one function of a static RV64 ELF in place.
     L4(crate::l4gen::L4Args),
+    /// Generate the L4 theorem for replacing several functions of one static RV64 ELF in place.
+    #[command(name = "l4-multi")]
+    L4Multi(crate::l4multi::L4MultiArgs),
 }
 
 #[derive(Parser)]
@@ -537,6 +540,7 @@ impl EquivCommand {
             },
             Self::Verify(args) => args.run(),
             Self::L4(args) => args.run(),
+            Self::L4Multi(args) => args.run(),
         }
     }
 }
