@@ -216,6 +216,10 @@ Implemented (shared `MOp` form, every ISA with an `IsaLowering`):
   static successors `succList` valid and `agr q ⊆ a`); `Ctx.RowsOk` (every covered pc passes);
   `Ctx.relSim`: a `RelSim` for `Ctx.Inv`, hypotheses `hmiss`, `hG` (left invariant) and `hreg`
   (region segments, from `RegionRefines` later). Small tables: `Ctx.ctxOk` over a list of pcs.
+- First real-ISA instance: `RelTests/ReplaceCtxThumb` (Thumb-2, `Armv7em.Lower.isa`). The
+  table is checked by `decide` and `Ctx.relSim` gives the `RelSim`. On Thumb the flags and the
+  scratch register must agree (the IT decision). The IT-skip path makes a destination agree only
+  if it agreed before; a known `itState = 0` would sharpen this.
 - `Rel/ReplaceCtxSeg.lean` (large programs): the table as a search tree of segments (`STree`),
   each a separate constant with its rows (`ITree`, O(log n) lookup) and its own code maps. One
   `decide` per segment (`segOk`, `codeOk`); `rowsOk_of_segsB` assembles `RowsOk` from the
