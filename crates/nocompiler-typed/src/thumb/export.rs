@@ -11,8 +11,16 @@ pub struct Image {
     pub symbols: BTreeMap<String, u64>,
 }
 
+fn ident(name: &str) -> String {
+    lean_ident(name).trim_matches(['«', '»']).to_string()
+}
+
 pub fn theorem_name(name: &str) -> String {
-    format!("meets_{}", lean_ident(name).trim_matches(['«', '»']))
+    format!("meets_{}", ident(name))
+}
+
+pub(crate) fn program_proof(report: &Report) -> bool {
+    report.functions.iter().any(|f| !f.callees.is_empty())
 }
 
 fn point(ty: &Ty) -> String {
@@ -92,9 +100,9 @@ pub fn to_lean(
             text.join(", ")
         );
     }
+    let program = program_proof(report);
     for f in &report.functions {
-        let id = lean_ident(&f.name);
-        let id = id.trim_matches(['«', '»']);
+        let id = ident(&f.name);
         let (entry, offsets) = offsets(f, image)?;
         let _ = writeln!(out, "def sig_{id} : Typed.Sig := {}", lean_sig(&f.sig));
         let mut points = Vec::new();
@@ -122,15 +130,24 @@ pub fn to_lean(
                 )
             })
             .collect();
+        let mut callees = Vec::new();
+        for callee in &f.callees {
+            let addr = image
+                .and_then(|image| image.symbols.get(callee))
+                .map(|pc| pc & !1)
+                .ok_or_else(|| format!("callee {callee} needs a symbol in the linked image"))?;
+            callees.push(format!("(0x{addr:x}#32, sig_{})", ident(callee)));
+        }
         let _ = writeln!(
             out,
-            "\ndef fn_{id} : Fn where\n  sig := sig_{id}\n  entry := 0x{entry:x}#32\n  offsets := {offsets:?}\n  regVar := [{}]\n  fresh := {}\n  loops := [{}]\n  types := [{}]\n",
+            "\ndef fn_{id} : Fn where\n  sig := sig_{id}\n  entry := 0x{entry:x}#32\n  offsets := {offsets:?}\n  regVar := [{}]\n  fresh := {}\n  loops := [{}]\n  callees := [{}]\n  types := [{}]\n",
             regvars.join(", "),
             f.fresh,
             loops.join(", "),
+            callees.join(", "),
             points.join(", ")
         );
-        if prove && image.is_some() {
+        if prove && image.is_some() && !program {
             let profile = if f.uses_dsp {
                 "Profile.withDsp"
             } else {
@@ -144,6 +161,26 @@ pub fn to_lean(
                  Fn.check_sound fn_{id} code T chk_{id}\n"
             );
         }
+    }
+    if prove && image.is_some() && program {
+        let fs: Vec<_> = report
+            .functions
+            .iter()
+            .map(|f| format!("fn_{}", ident(&f.name)))
+            .collect();
+        let profile = if report.functions.iter().any(|f| f.uses_dsp) {
+            "Profile.withDsp"
+        } else {
+            "Profile.base"
+        };
+        let _ = writeln!(
+            out,
+            "def program : List Fn := [{}]\n\n\
+             theorem checked_program : Prog.check {profile} code [] program = true := by decide +kernel\n\n\
+             theorem program_ok (T : TokEnv32) : Lib.Ok {profile} code T (Prog.lib [] program) :=\n  \
+             Prog.check_sound program (by intro _ _ _ h; cases h) checked_program\n",
+            fs.join(", ")
+        );
     }
     let _ = writeln!(out, "end {module}");
     Ok(out)

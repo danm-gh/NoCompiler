@@ -255,3 +255,25 @@ pub(crate) fn check_points<C, E, Error>(
     }
     Ok(())
 }
+
+/// Stable callee-first order of known functions; the remainder has a cycle.
+pub(crate) fn callee_order<'a>(
+    functions: &[&'a str],
+    dependencies: impl Fn(&str) -> Vec<String>,
+) -> (Vec<&'a str>, Vec<&'a str>) {
+    let mut order = Vec::new();
+    while let Some(next) = functions.iter().copied().find(|name| {
+        !order.contains(name)
+            && dependencies(name).iter().all(|callee| {
+                !functions.contains(&callee.as_str()) || order.contains(&callee.as_str())
+            })
+    }) {
+        order.push(next);
+    }
+    let remaining = functions
+        .iter()
+        .copied()
+        .filter(|name| !order.contains(name))
+        .collect();
+    (order, remaining)
+}

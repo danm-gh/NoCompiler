@@ -54,7 +54,12 @@ fn check_source(path: &str, source: &str, args: &CheckArgs) -> Result<bool, Stri
         }
     }
     for sig in &report.assumptions {
-        println!("{}: assumed", sig.name);
+        let kind = if sig.kind == crate::syntax::FnKind::Extern {
+            "external"
+        } else {
+            "assumed"
+        };
+        println!("{}: {kind}", sig.name);
     }
     for (name, e) in &report.errors {
         eprintln!(
@@ -90,10 +95,15 @@ fn check_source(path: &str, source: &str, args: &CheckArgs) -> Result<bool, Stri
                 .as_ref()
                 .map(PathBuf::from)
                 .unwrap_or_else(crate::prove::default_lean_dir);
-            for f in &report.functions {
-                let theorem = format!("CheckedThumb.{}", export::theorem_name(&f.name));
-                let axioms = crate::prove::run_lean(&lean, &text, &theorem)?;
-                println!("{}: proved ({})", f.name, axioms.join(", "));
+            if export::program_proof(&report) {
+                let axioms = crate::prove::run_lean(&lean, &text, "CheckedThumb.program_ok")?;
+                println!("Thumb program proved ({})", axioms.join(", "));
+            } else {
+                for f in &report.functions {
+                    let theorem = format!("CheckedThumb.{}", export::theorem_name(&f.name));
+                    let axioms = crate::prove::run_lean(&lean, &text, &theorem)?;
+                    println!("{}: proved ({})", f.name, axioms.join(", "));
+                }
             }
         }
     }

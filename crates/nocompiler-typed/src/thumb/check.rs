@@ -60,6 +60,7 @@ pub struct Function {
     pub fresh: u32,
     pub types: Vec<Option<Ty>>,
     pub loops: Vec<Loop>,
+    pub callees: Vec<String>,
     pub widths: Vec<u64>,
     pub uses_dsp: bool,
 }
@@ -117,6 +118,7 @@ const WORD_LOAD: Load = Load {
 struct Thumb<'a> {
     func: &'a Func,
     sig: &'a Sig,
+    callees: &'a BTreeMap<String, Sig>,
     reg_var: &'a [(u8, Var)],
     sp: Lin,
     base_facts: Vec<Formula>,
@@ -268,14 +270,9 @@ impl Thumb<'_> {
                 ));
             }
         }
-        let mut subst = BTreeMap::new();
-        for (v, value) in self.sig.outs.iter().filter_map(|(r, e)| {
-            let v = e.as_var()?;
-            self.sig.out_vars.contains(&v).then_some(())?;
-            Some((v, state.regs.get(&r.0)?.clone()))
-        }) {
-            subst.entry(v).or_insert(value);
-        }
+        let subst = sig::bind_registers(&self.sig.out_vars, &self.sig.outs, |r| {
+            state.regs.get(&r.0).cloned()
+        });
         for (r, expr) in &self.sig.outs {
             let valid = state
                 .regs
@@ -384,7 +381,7 @@ impl Thumb<'_> {
         Ok(())
     }
 
-    fn fresh_word(&self, state: &mut Ty, rd: u8, bound: i128) {
+    fn fresh_at(&self, state: &Ty) -> u32 {
         let mut vars = BTreeSet::new();
         for expr in state.regs.values().chain(state.slots.values()) {
             vars.extend(expr.vars());
@@ -396,7 +393,11 @@ impl Thumb<'_> {
             vars.extend(flags.a.vars());
             vars.extend(flags.b.vars());
         }
-        let next = self.fresh.max(vars.last().map_or(1, |v| v.0 + 1));
+        self.fresh.max(vars.last().map_or(1, |v| v.0 + 1))
+    }
+
+    fn fresh_word(&self, state: &mut Ty, rd: u8, bound: i128) {
+        let next = self.fresh_at(state);
         let value = Lin::var(Var(next));
         state.facts.splice(
             0..0,
@@ -539,6 +540,158 @@ impl Thumb<'_> {
             );
         }
         Ok(())
+    }
+
+    fn call(&self, source: &Ty, name: &str, line: usize) -> Result<Ty, CheckError> {
+        let callee = self.callees.get(name).ok_or_else(|| {
+            let mut err = error(
+                line,
+                Rule::CallSig,
+                format!("no checked Thumb callee {name}"),
+            );
+            err.callee = Some(name.into());
+            err
+        })?;
+        if source.extra.it != 0 {
+            return Err(error(line, Rule::Cfg, "call before the end of an IT block"));
+        }
+        let current_sp = source
+            .regs
+            .get(&SP)
+            .ok_or_else(|| error(line, Rule::StackShape, "call has unknown sp"))?;
+        let in_frame = self.sp.add_const(-self.sig.stack).and_then(|base| {
+            let start = current_sp.add_const(-callee.stack)?;
+            Access {
+                address: &start,
+                width: callee.stack,
+            }
+            .within(&base, &Lin::konst(self.sig.stack))
+        });
+        if !self.entails(source, &Formula::Dvd(8, current_sp.clone()))
+            || !in_frame.is_some_and(|f| self.entails(source, &f))
+        {
+            return Err(error(
+                line,
+                Rule::StackShape,
+                "callee needs aligned sp and enough stack",
+            ));
+        }
+        let mut subst = sig::bind_registers(&callee.params, &callee.ins, |r| {
+            source.regs.get(&r.0).cloned()
+        });
+        let instantiate = |p: &Formula| p.map_lin(&mut |e| e.subst_all(&subst));
+        if !callee.params.iter().all(|v| subst.contains_key(v))
+            || !callee.ins.iter().all(|(r, expr)| {
+                source
+                    .regs
+                    .get(&r.0)
+                    .zip(expr.subst_all(&subst))
+                    .is_some_and(|(got, need)| self.entails(source, &eq32(got, &need)))
+            })
+            || !callee
+                .pre
+                .iter()
+                .all(|p| instantiate(p).is_some_and(|p| self.entails(source, &p)))
+        {
+            return Err(error(
+                line,
+                Rule::CallSig,
+                "callee input contract does not follow",
+            ));
+        }
+        let mut regions = Vec::new();
+        for region in &callee.borrow {
+            let Some(CapKind::Bytes {
+                base, len, mode, ..
+            }) = region.kind.subst(&subst)
+            else {
+                return Err(error(
+                    line,
+                    Rule::CallSig,
+                    "callee capability substitution failed",
+                ));
+            };
+            let end = base.add(&len).ok_or_else(|| {
+                error(line, Rule::MemBounds, "callee capability endpoint overflow")
+            })?;
+            let fits_word = Formula::le(&end, &Lin::konst(WORD)).unwrap_or(Formula::False);
+            let granted = self.sig.borrow.iter().any(|cap| match &cap.kind {
+                CapKind::Bytes {
+                    base: lo,
+                    len: size,
+                    mode: grant,
+                    ..
+                } if mode == Mode::Ro || *grant == Mode::Rw => Formula::le(lo, &base)
+                    .zip(lo.add(size).and_then(|hi| Formula::le(&end, &hi)))
+                    .is_some_and(|(lo, hi)| self.entails(source, &lo) && self.entails(source, &hi)),
+                _ => false,
+            });
+            if !self.entails(source, &Formula::Ge(base.clone()))
+                || !self.entails(source, &Formula::Ge(len))
+                || !self.entails(source, &fits_word)
+                || !granted
+            {
+                return Err(error(
+                    line,
+                    Rule::MemBounds,
+                    "callee borrows an ungranted byte range",
+                ));
+            }
+            regions.push((base, end, mode));
+        }
+        for (i, (base, end, mode)) in regions.iter().enumerate() {
+            for (other_base, other_end, other_mode) in &regions[i + 1..] {
+                if (*mode == Mode::Rw || *other_mode == Mode::Rw)
+                    && !Formula::le(end, other_base).is_some_and(|f| self.entails(source, &f))
+                    && !Formula::le(other_end, base).is_some_and(|f| self.entails(source, &f))
+                {
+                    return Err(error(
+                        line,
+                        Rule::MemBounds,
+                        "callee borrow ranges may overlap",
+                    ));
+                }
+            }
+        }
+        let fresh = self.fresh_at(source);
+        subst.extend(
+            callee
+                .out_vars
+                .iter()
+                .enumerate()
+                .map(|(i, v)| (*v, Lin::var(Var(fresh + i as u32)))),
+        );
+        let mut out = source.clone();
+        out.regs.retain(|r, _| PRESERVED.contains(r));
+        for (reg, expr) in &callee.outs {
+            let expr = expr
+                .subst_all(&subst)
+                .ok_or_else(|| error(line, Rule::CallSig, "callee output substitution overflow"))?;
+            out.regs.insert(reg.0, expr);
+        }
+        let post: Option<Vec<_>> = callee
+            .post
+            .iter()
+            .map(|p| p.map_lin(&mut |e| e.subst_all(&subst)))
+            .collect();
+        out.facts.insert(
+            0,
+            Formula::and(post.ok_or_else(|| {
+                error(
+                    line,
+                    Rule::CallSig,
+                    "callee postcondition substitution overflow",
+                )
+            })?),
+        );
+        out.extra.flags = None;
+        out.slots.retain(|off, _| {
+            self.sp
+                .add_const(*off)
+                .and_then(|addr| Formula::le(current_sp, &addr))
+                .is_some_and(|f| self.entails(source, &f))
+        });
+        Ok(out)
     }
 
     fn step(&self, k: usize, state: Ty) -> Result<Vec<(usize, Ty)>, CheckError> {
@@ -881,6 +1034,9 @@ impl Thumb<'_> {
                 });
                 return Ok(self.conditional(&state, target, next, guard));
             }
+            Instr::Bl { target } => {
+                state = self.call(&state, target, line)?;
+            }
             Instr::Bx { rm, cond } if *rm == LR && (cond.is_none() || predicated) => {
                 self.return_to_caller(&state, state.regs.get(rm), line)?;
                 return Ok(Vec::new());
@@ -1048,7 +1204,24 @@ fn loops(func: &Func, invariants: &BTreeMap<usize, Invariant>) -> Result<Vec<Loo
     Ok(loops)
 }
 
-fn function(func: &Func, sig: Sig, names: &mut Names) -> Result<Function, CheckError> {
+fn dependencies(func: &Func) -> Vec<String> {
+    let mut names = Vec::new();
+    for instruction in &func.instrs {
+        if let Instr::Bl { target } = &instruction.instr
+            && !names.contains(target)
+        {
+            names.push(target.clone());
+        }
+    }
+    names
+}
+
+fn function(
+    func: &Func,
+    sig: Sig,
+    names: &mut Names,
+    callees: &BTreeMap<String, Sig>,
+) -> Result<Function, CheckError> {
     if func.instrs.is_empty() {
         return Err(error(func.line, Rule::Cfg, "empty Thumb function"));
     }
@@ -1111,6 +1284,7 @@ fn function(func: &Func, sig: Sig, names: &mut Names) -> Result<Function, CheckE
         fresh: names.len() as u32,
         func,
         sig: &sig,
+        callees,
         reg_var: &reg_var,
         sp,
         base_facts,
@@ -1197,6 +1371,7 @@ fn function(func: &Func, sig: Sig, names: &mut Names) -> Result<Function, CheckE
         fresh: names.len() as u32,
         types,
         loops,
+        callees: dependencies(func),
         widths: func
             .instrs
             .iter()
@@ -1224,10 +1399,25 @@ pub fn check_program(program: &Program) -> Report {
                 .push((String::new(), error(*line, Rule::Sig, msg))),
         }
     }
-    for func in &program.funcs {
-        let Some(sig) = signatures.remove(&func.name) else {
+    let functions: BTreeMap<_, _> = program.funcs.iter().map(|f| (f.name.as_str(), f)).collect();
+    let names_in_order: Vec<_> = program.funcs.iter().map(|f| f.name.as_str()).collect();
+    let (order, cyclic) = crate::cfg::callee_order(&names_in_order, |f| dependencies(functions[f]));
+    for name in cyclic {
+        report.errors.push((
+            name.into(),
+            error(
+                functions[name].line,
+                Rule::Cfg,
+                "recursive Thumb call graph",
+            ),
+        ));
+    }
+    let mut checked = BTreeMap::new();
+    for name in order {
+        let func = functions[name];
+        let Some(sig) = signatures.remove(name) else {
             report.errors.push((
-                func.name.clone(),
+                name.into(),
                 error(func.line, Rule::Sig, "function has no signature"),
             ));
             continue;
@@ -1235,9 +1425,12 @@ pub fn check_program(program: &Program) -> Report {
         if sig.kind != FnKind::Safe {
             report.assumptions.push(sig);
         } else {
-            match function(func, sig, &mut names) {
-                Ok(function) => report.functions.push(function),
-                Err(e) => report.errors.push((func.name.clone(), e)),
+            match function(func, sig, &mut names, &checked) {
+                Ok(function) => {
+                    checked.insert(name.into(), function.sig.clone());
+                    report.functions.push(function);
+                }
+                Err(e) => report.errors.push((name.into(), e)),
             }
         }
     }

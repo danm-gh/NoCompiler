@@ -583,25 +583,10 @@ pub fn callee_first(prog: &Program, rep: &Report) -> Vec<String> {
         .filter(|f| f.export.is_some())
         .map(|f| f.name.as_str())
         .collect();
-    let mut order: Vec<&str> = Vec::new();
-    while order.len() < exported.len() {
-        let next = exported.iter().find(|n| {
-            !order.contains(n)
-                && checked_callees_in(prog, rep, n)
-                    .iter()
-                    .all(|c| !exported.contains(&c.as_str()) || order.contains(&c.as_str()))
-        });
-        match next {
-            Some(n) => order.push(n),
-            // a cycle (S5 rejects it): keep the rest in file order
-            None => order.extend(
-                exported
-                    .iter()
-                    .filter(|n| !order.contains(n))
-                    .collect::<Vec<_>>(),
-            ),
-        }
-    }
+    let (mut order, cyclic) =
+        crate::cfg::callee_order(&exported, |n| checked_callees_in(prog, rep, n));
+    // S5 rejects cycles; keep any remaining records in source order.
+    order.extend(cyclic);
     order.into_iter().map(String::from).collect()
 }
 

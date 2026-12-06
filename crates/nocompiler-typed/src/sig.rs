@@ -53,6 +53,24 @@ impl CapKind {
     }
 }
 
+/// Instantiate variables named by bare register bindings, in signature order.
+pub(crate) fn bind_registers(
+    variables: &[Var],
+    bindings: &[(Reg, Lin)],
+    mut read: impl FnMut(Reg) -> Option<Lin>,
+) -> BTreeMap<Var, Lin> {
+    let mut result = BTreeMap::new();
+    for (key, expression) in bindings {
+        if let Some(v) = expression.as_var()
+            && variables.contains(&v)
+            && let Some(value) = read(*key)
+        {
+            result.entry(v).or_insert(value);
+        }
+    }
+    result
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SigCap {
     pub guard: Formula,
