@@ -58,6 +58,7 @@ import NoCompiler.Replacement.Mixed.Cfi
 import NoCompiler.Replacement.Mixed.Dead
 import NoCompiler.Replacement.Mixed.DeadX
 import NoCompiler.Replacement.Mixed.DeadStack
+import NoCompiler.Replacement.Mixed.DeadStackScan
 import NoCompiler.Replacement.Mixed.Elf
 import NoCompiler.Replacement.Mixed.Entry
 import NoCompiler.Replacement.Mixed.L4

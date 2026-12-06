@@ -47,7 +47,7 @@ pub(super) fn functions(b: &[u8]) -> Vec<(u64, u64)> {
 
 /// The return sites of the calls to `f` in `[a, b)`: each `jal ra, f` and each
 /// `auipc ra; jalr ra` pair targeting `f`, plus 4.
-fn returns_to(text: &Text, a: u64, b: u64, f: u64) -> BTreeSet<u64> {
+pub(super) fn returns_to(text: &Text, a: u64, b: u64, f: u64) -> BTreeSet<u64> {
     let mut out = BTreeSet::new();
     for pc in (a..b).step_by(2) {
         let Some(w1) = text.get(pc, 4).filter(|w| w & 3 == 3) else {

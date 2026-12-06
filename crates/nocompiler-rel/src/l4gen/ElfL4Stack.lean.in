@@ -1,0 +1,85 @@
+/-- The registers observed after the region: the signature's results and the callee-saved ones
+    (all, when the dead map is empty). -/
+def obsV : RV64MixedLower.Reg → Bool := @OBSV@
+
+/-- **The region equivalence with a stack zone** observing `obsV`: from the checker's certificate
+    (`regionEqVZ_typed`), memory differing but in the `@ZONE@` bytes below the entry `sp`. -/
+theorem region_equiv (T : Typed.TokEnv) :
+    RegionEqVZ codeL codeR (regionDL fnL []) fnL.entry (sigPreRdV fnL fnR T) obsV @ZONE@ := by
+  have h := regionEqVZ_typed T @P@.RegionOk.region_ok tab_ok (noEcall_bindB bindR _) dom_ok entry_ok
+  rw [zone_ok] at h
+  exact h
+
+/-- The dead map (`nocompiler-rel l4`, forward from the return sites): at each pc after the
+    region, the caller-saved registers the certificate does not observe that may still differ,
+    until each is written. -/
+def deadK : DeadMap := @DEADK@
+
+theorem dead_scan : deadOk (fetchG getL @BASE@) [(@LO@, @LEN@)] deadK = true := by decide +kernel
+
+theorem dead_ok : deadOk imgL.fetch (regionDL fnL []) deadK = true := by
+  rw [fetchL, region_eq]; exact dead_scan
+
+theorem dead_scanx : deadOkX (fetchG getL @BASE@) [(@LO@, @LEN@)] deadK [] = true := by
+  decide +kernel
+
+theorem dead_okx : deadOkX imgL.fetch (regionDL fnL []) deadK [] = true := by
+  rw [fetchL, region_eq]; exact dead_scanx
+
+/-- The stack map (`nocompiler-rel l4 --stack-zone`, forward from the return sites): at each pc
+    after the region, the `sp`-relative bytes of the region's stack zone that may still differ,
+    until the original program overwrites them. -/
+def stackS : StackMap := @STACKS@
+
+/-- The pcs whose reads H-deadstack (reads) covers: reads not through `sp`, or meeting the window. -/
+def stackXr : List Word := @STACKXR@
+
+/-- The dynamic jumps H-deadstack (jumps) covers: `ret`s and `auipc ra; jalr ra` calls. -/
+def stackXj : List Word := @STACKXJ@
+
+theorem stack_scan :
+    stackOk (fetchG getL @BASE@) [(@LO@, @LEN@)] deadK stackS stackXr stackXj = true := by
+  decide +kernel
+
+theorem stack_ok : stackOk imgL.fetch (regionDL fnL []) deadK stackS stackXr stackXj = true := by
+  rw [fetchL, region_eq]; exact stack_scan
+
+/-- The return sites of the calls of the region (`callSites`, plus 4). -/
+def retSites : List Word := @RETS@
+
+theorem retWin_ok : retWinOk stackS retSites @ZONE@ = true := by decide +kernel
+
+/-- **L4, in place, ABI outputs, a dead stack**: as the dead-register L4, the region's
+    equivalence allowing its stack zone (`@ZONE@` bytes below the entry `sp`) to differ; those
+    bytes are followed after the region by the stack map (`stackS`, checked) until overwritten.
+    Hypotheses on the original's run: as the dead-register L4, with H-deadstack (reads at
+    `stackXr`, jumps at `stackXj`, system calls) and H-retsp (the region returns to a return
+    site with `sp` restored); `Main.l4_contracts` discharges the checkable ones. The results are
+    equal but for memory in the replaced bytes and the window, and the registers still dead. -/
+theorem l4 (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}
+    (h : Linux.Coupled inL inR chL chR) (aux : chL.auxiliary = chR.auxiliary)
+    (fp : NoCompiler.Reg → Word) (T : Typed.TokEnv)
+    (hno : ∀ pc, (regionDL fnL []).mem pc → noEcall imgL.fetch pc = true)
+    (hsafe : FaultFreeS (stepM E imgL) (inP fullDom) (initM elfL inL chL fp))
+    (hterm : TermS (stepM E imgL) (inP fullDom) (initM elfL inL chL fp))
+    (hcfi : CfiHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry)
+    (hentry : EntryHypM E imgL fullDom (initM elfL inL chL fp) fnL T)@RDPARAM@
+    (hmiss : MissHypM E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) Z)
+    (hexit : ExitHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) deadK obsV)@STACKRDPARAM@@STACKJPARAM@
+    (hret : RetSpHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry retSites)
+    (hloc : EnvRegs E linuxFoot linuxRegs)
+    (hsm : SysMissHyp E imgL fullDom (initM elfL inL chL fp) linuxFoot Z)
+    (hsd : SysDeadHyp E imgL fullDom (initM elfL inL chL fp) linuxRegs deadK)
+    (hss : SysStackHyp E imgL fullDom (initM elfL inL chL fp) linuxFoot stackS) :
+    Loaded imgL (initM elfL inL chL fp) ∧ Loaded imgR (initM elfR inR chR fp) ∧
+    Core.TotalRefine (stepM E imgL) (stepM E imgR) (inP fullDom) (inP fullDom)
+      (InvW E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry Z deadK stackS)
+      (initM elfL inL chL fp) (initM elfR inR chR fp) :=
+  ⟨loaded_of (img := imgL) fun i hi => byteL i (imgL_size ▸ hi),
+    loaded_of (img := imgR) fun i hi => byteR i (imgR_size ▸ hi),
+    refineWS (region_equiv T) bindL bindR hfetch (fun _ _ => fullDom_mem _) hno dead_okx stack_ok
+      retWin_ok (agm_initial h aux entry_eq same_bytes fp) hsafe hterm hcfi
+      (entryHypE_typed hentry @RDARG@) hmiss deadJumpHyp_nil @STACKRDARG@ @STACKJARG@ hexit hret
+      hloc hsm hsd hss⟩
+
+#print axioms l4
