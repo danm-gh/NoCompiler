@@ -33,7 +33,7 @@ does; generated groups name their generator in `source`.
   "outs": ["a0"],
   "pre": {"abi": "…", "ub": "…", "fp": "none"},
   "source": "…", "notes": "…",
-  "witness": {"seed": 123, "edge": false, "inputs": {"a1": "0x3"}}
+  "witness": {"args": {"a1": "0x3"}, "regs": {…}, "buffers": […]}
 }]}
 ```
 
@@ -44,9 +44,10 @@ does; generated groups name their generator in `source`.
 | `args` | argument registers and their C types: `u64 i64 u32 i32 u16 i16 u8 i8 bool`, `count:N` (0..N), `range:LO:HI` (signed), `ptr:NAME` (address of buffer NAME) |
 | `buffers` | memory the function may read (`ro`) or read and write (`rw`); `bytes` is an expression over argument registers; buffers are disjoint unless listed in `may_alias` |
 | `where` | further entry facts, Python expressions over the C values of the argument registers |
-| `outs` | observed result registers; `x0:32` compares the low 32 bits only (an AArch64 `int` result). Buffers are always observed. Stack below the entry `sp` is not |
+| `outs` | observed result registers; `x0:32` compares the low 32 bits only (an AArch64 `int` result). Buffers, the callee-saved registers and `sp` are always observed; the stack below the entry `sp` is not |
+| `stack` | bytes below the entry `sp` the functions may use (the checker's `--zone`) |
 | `pre` | the precondition in words: ABI (how 32-bit arguments sit in registers), undefined-behaviour freedom assumed from the C source, FP mode |
-| `witness` | for a semantic negative: the seed of an input that distinguishes the sides |
+| `witness` | for a semantic negative: an input that distinguishes the sides (every register and buffer, so it does not depend on the input generator) |
 
 ABI conventions used by the label validator: RV64 LP64 sign-extends 32-bit arguments (signed
 or not) to 64 bits; AAPCS64 leaves the bits above an argument's width unspecified, so the
@@ -80,3 +81,7 @@ assembler flags: `tools/build.py`).
 |---|---|---|---|
 | `rv64/c0`, `a64/c0` | C0 | 36 + 36 | 16 kernels of `corpus/src/kernels.c` (clang -O2) against themselves (`ident`), against the same code linked at another address (`moved`), and 4 one-instruction mutants each (`mutant`, semantic negatives) |
 | `rv64/c1-arith`, `a64/c1-arith` | C1 | 17 + 17 | constant folding, strength reduction, reassociation, a bit identity, division by constants (unsigned magic multiply, signed bias), branchless abs, 32-bit against 64-bit operations, signed high product from the unsigned one; 7 semantic negatives each |
+| `rv64/c1-regalloc`, `a64/c1-regalloc` | C1 | 8 + 8 | renaming, spills, a callee-saved register saved and restored (and one clobbered: ABI negative), loop register choice, loop state in stack slots (-O0 style) |
+| `rv64/c1-memory`, `a64/c1-memory` | C1 | 14 + 14 | store reordering (with and without disjointness), store-to-load forwarding, redundant load elimination, load reuse across a store, store merging, load widening, stack layout, byte against word copy loop (n multiple of 8, and without that precondition) |
+| `rv64/c1-control`, `a64/c1-control` | C1 | 9 + 9 | if-conversion, block reordering, tail duplication, branchless sign, switch as a jump table (indirect jump) and as a value table in `.rodata` |
+| `rv64/c1-loops`, `a64/c1-loops` | C1 | 12 + 12 | rotation, pointer increment, unrolling by 2 (n even, and without it) and by 4 with a remainder loop, invariant code motion, induction-variable strength reduction, closed form of a sum, fusion and fission |

@@ -16,11 +16,11 @@ EQ, NEG = "equivalent", "semantic-negative"
 
 
 def P(id, trans, level, label, args=(), outs=("r0",), bufs=(), where=(), may_alias=(),
-      left=None, right=None, ub="none", fp="none", notes="", isas=("rv64", "a64")):
+      left=None, right=None, ub="none", fp="none", notes="", isas=("rv64", "a64"), stack=0):
     return dict(id=id, trans=trans, level=level, label=label, args=list(args), outs=list(outs),
                 bufs=list(bufs), where=list(where), may_alias=[list(x) for x in may_alias],
                 left=left or id + "_l", right=right or id + "_r", ub=ub, fp=fp, notes=notes,
-                isas=isas)
+                isas=isas, stack=stack)
 
 
 def a(r, t):
@@ -35,6 +35,13 @@ A1, A2, A3, A4 = [a("r0", "u64")], [a("r0", "u64"), a("r1", "u64")], \
     [a("r0", "u64"), a("r1", "u64"), a("r2", "u64")], [a("r%d" % i, "u64") for i in range(4)]
 S1, S2 = [a("r0", "i64")], [a("r0", "i64"), a("r1", "i64")]
 W2, W3 = [a("r0", "i32"), a("r1", "i32")], [a("r0", "i32"), a("r1", "i32"), a("r2", "i32")]
+
+PSUM, BSUM = [a("r0", "ptr:p"), a("r1", "count:64")], [b("p", "8*r1")]
+PQ = [a("r0", "ptr:p"), a("r1", "ptr:q"), a("r2", "u64"), a("r3", "u64")]
+FUSE = [a("r0", "ptr:p"), a("r1", "ptr:q"), a("r2", "count:64")]
+BFUSE = [b("p", "8*r2"), b("q", "8*r2")]
+COPY = [a("r0", "ptr:d"), a("r1", "ptr:s"), a("r2", "count:64")]
+BCOPY = [b("d", "r2", "rw"), b("s", "r2")]
 
 GROUPS = {
     "c1-arith": ("arith.s", [
@@ -75,6 +82,105 @@ GROUPS = {
         P("mulh_bad", "arithmetic/signed-from-unsigned-product", "advanced", NEG, S2,
           left="mulh_l", right="mulh_bad", notes="correction for a negative b missing"),
     ]),
+    "c1-regalloc": ("regalloc.s", [
+        P("rename", "register-allocation/renaming", "basic", EQ, A2),
+        P("rename_bad", "register-allocation/renaming", "basic", NEG, A2, left="rename_l",
+          right="rename_bad", notes="wrong register read after renaming"),
+        P("spill", "register-allocation/spill", "basic", EQ, A2, stack=16),
+        P("calleesaved", "register-allocation/callee-saved", "basic", EQ, A2, stack=16),
+        P("calleesaved_bad", "register-allocation/callee-saved", "basic", NEG, A2,
+          left="calleesaved_l", right="calleesaved_bad",
+          notes="a callee-saved register is clobbered: violates the ABI (the outputs agree)"),
+        P("loopregs", "register-allocation/loop", "medium", EQ, PSUM, bufs=BSUM),
+        P("loopspill", "register-allocation/loop-spill", "medium", EQ, PSUM, bufs=BSUM,
+          left="loopregs_l", right="loopspill_r", stack=32,
+          notes="accumulator and pointer live in stack slots across iterations (-O0 style)"),
+        P("loopspill_bad", "register-allocation/loop-spill", "medium", NEG, PSUM, bufs=BSUM,
+          left="loopregs_l", right="loopspill_bad", stack=32,
+          notes="the accumulator is stored to the pointer's slot"),
+    ]),
+    "c1-memory": ("memory.s", [
+        P("storeswap", "memory/store-reordering", "basic", EQ,
+          [a("r0", "ptr:p"), a("r1", "u64"), a("r2", "u64")], outs=[], bufs=[b("p", 16, "rw")]),
+        P("storeptr", "memory/store-reordering", "medium", EQ, PQ, outs=[],
+          bufs=[b("p", 8, "rw"), b("q", 8, "rw")], notes="p and q disjoint"),
+        P("storeptr_alias", "memory/store-reordering", "medium", NEG, PQ, outs=[],
+          bufs=[b("p", 8, "rw"), b("q", 8, "rw")], may_alias=[("p", "q")],
+          left="storeptr_l", right="storeptr_r",
+          notes="the same pair without the disjointness precondition"),
+        P("forward", "memory/store-to-load-forwarding", "basic", EQ,
+          [a("r0", "ptr:p"), a("r1", "u64")], bufs=[b("p", 8, "rw")]),
+        P("rle", "memory/redundant-load-elimination", "basic", EQ, [a("r0", "ptr:p")],
+          bufs=[b("p", 8)]),
+        P("reuse", "memory/load-reuse-across-store", "medium", EQ,
+          [a("r0", "ptr:p"), a("r1", "ptr:q"), a("r2", "u64")],
+          bufs=[b("p", 8, "rw"), b("q", 8, "rw")], notes="p and q disjoint"),
+        P("reuse_alias", "memory/load-reuse-across-store", "medium", NEG,
+          [a("r0", "ptr:p"), a("r1", "ptr:q"), a("r2", "u64")],
+          bufs=[b("p", 8, "rw"), b("q", 8, "rw")], may_alias=[("p", "q")],
+          left="reuse_l", right="reuse_r", notes="the same pair without the disjointness precondition"),
+        P("storemerge", "memory/store-merging", "basic", EQ, [a("r0", "ptr:p"), a("r1", "u64")],
+          outs=[], bufs=[b("p", 8, "rw")]),
+        P("storemerge_bad", "memory/store-merging", "basic", NEG, [a("r0", "ptr:p"), a("r1", "u64")],
+          outs=[], bufs=[b("p", 8, "rw")], left="storemerge_l", right="storemerge_bad",
+          notes="only four bytes stored"),
+        P("loadwiden", "memory/load-widening", "medium", EQ, [a("r0", "ptr:p")],
+          bufs=[b("p", 2, "ro", 2)]),
+        P("loadwiden_bad", "memory/load-widening", "medium", NEG, [a("r0", "ptr:p")],
+          bufs=[b("p", 2, "ro", 2)], left="loadwiden_l", right="loadwiden_bad",
+          notes="sign- instead of zero-extending load"),
+        P("frame", "memory/stack-layout", "basic", EQ, A2, stack=32),
+        P("copy8", "memory/word-copy", "advanced", EQ, COPY, outs=[], bufs=BCOPY,
+          where=["r2 % 8 == 0"], notes="n a multiple of 8; 8 byte iterations per word iteration"),
+        P("copy8_nopre", "memory/word-copy", "advanced", NEG, COPY, outs=[], bufs=BCOPY,
+          left="copy8_l", right="copy8_r",
+          notes="the same pair without the precondition n % 8 == 0"),
+    ]),
+    "c1-control": ("control.s", [
+        P("ifconv", "control-flow/if-conversion", "basic", EQ, S2),
+        P("ifconv_bad", "control-flow/if-conversion", "basic", NEG, S2, left="ifconv_l",
+          right="ifconv_bad", notes="unsigned instead of signed comparison"),
+        P("reorder", "control-flow/block-reordering", "basic", EQ, S2,
+          notes="branch inverted, blocks swapped"),
+        P("taildup", "control-flow/tail-duplication", "basic", EQ, A3),
+        P("sign", "control-flow/branch-to-branchless", "medium", EQ, S1),
+        P("sign_bad", "control-flow/branch-to-branchless", "medium", NEG, S1, left="sign_l",
+          right="sign_bad", notes="negative inputs give 1 instead of -1"),
+        P("switch_jt", "control-flow/jump-table", "advanced", EQ, [a("r0", "count:8")],
+          left="switch_l", right="switch_jt",
+          notes="compare chain against an indirect jump through a table in .rodata"),
+        P("switch_lut", "control-flow/lookup-table", "advanced", EQ, [a("r0", "count:8")],
+          left="switch_l", right="switch_lut",
+          notes="compare chain against a table of values in .rodata"),
+        P("switch_bad", "control-flow/lookup-table", "advanced", NEG, [a("r0", "count:8")],
+          left="switch_l", right="switch_bad", notes="bounds check off by one: reads past the table"),
+    ]),
+    "c1-loops": ("loops.s", [
+        P("rotate", "loops/rotation", "basic", EQ, PSUM, bufs=BSUM, left="sum_l",
+          notes="top-tested loop against guard + bottom-tested loop"),
+        P("endptr", "loops/pointer-increment", "basic", EQ, PSUM, bufs=BSUM, left="sum_l",
+          notes="index against pointer and end pointer"),
+        P("bound_bad", "loops/pointer-increment", "basic", NEG, PSUM, bufs=BSUM, left="sum_l",
+          right="bound_bad", notes="i <= n: one element too many"),
+        P("unroll2", "loops/unrolling", "medium", EQ, PSUM, bufs=BSUM, left="sum_l",
+          where=["r1 % 2 == 0"], notes="unrolled by two; n even"),
+        P("unroll2_nopre", "loops/unrolling", "medium", NEG, PSUM, bufs=BSUM, left="sum_l",
+          right="unroll2_r", notes="the same pair without the precondition n even"),
+        P("unroll4", "loops/unrolling-remainder", "advanced", EQ, PSUM, bufs=BSUM, left="sum_l",
+          notes="unrolled by four with a remainder loop; any n"),
+        P("licm", "loops/invariant-code-motion", "basic", EQ,
+          [a("r0", "ptr:p"), a("r1", "count:64"), a("r2", "u64")], bufs=BSUM),
+        P("ivsr", "loops/induction-variable-strength-reduction", "medium", EQ,
+          [a("r0", "count:64"), a("r1", "u64")], notes="s += i*k against t += k"),
+        P("gauss", "loops/closed-form", "advanced", EQ, [a("r0", "count:200")],
+          notes="sum of i < n against n(n-1)/2 modulo 2^64"),
+        P("fuse", "loops/fusion", "advanced", EQ, FUSE, bufs=BFUSE,
+          notes="two loops (sum p, sum q) against one"),
+        P("fission", "loops/fission", "advanced", EQ, FUSE, bufs=BFUSE, left="fuse_r",
+          right="fuse_l", notes="one loop against two"),
+        P("fuse_bad", "loops/fusion", "advanced", NEG, FUSE, bufs=BFUSE, left="fuse_l",
+          right="fuse_bad", notes="results combined with + instead of xor"),
+    ]),
 }
 
 
@@ -112,6 +218,7 @@ def main():
                     "where": [regmap(isa, w) for w in s["where"]],
                     "may_alias": s["may_alias"],
                     "outs": [regmap(isa, o) for o in s["outs"]],
+                    "stack": s["stack"],
                     "pre": {"abi": ABI[isa], "ub": s["ub"], "fp": s["fp"]},
                     "source": "hand-written", "notes": s["notes"],
                 }

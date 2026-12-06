@@ -1,0 +1,414 @@
+{
+ "isa": "a64",
+ "group": "c1-regalloc",
+ "pairs": [
+  {
+   "id": "a64-c1-regalloc-rename",
+   "class": "C1",
+   "transformation": "register-allocation/renaming",
+   "level": "basic",
+   "left": "regalloc.s:rename_l",
+   "right": "regalloc.s:rename_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "a64-c1-regalloc-rename-bad",
+   "class": "C1",
+   "transformation": "register-allocation/renaming",
+   "level": "basic",
+   "left": "regalloc.s:rename_l",
+   "right": "regalloc.s:rename_bad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "wrong register read after renaming",
+   "witness": {
+    "args": {
+     "x0": "0x80",
+     "x1": "0x7fff"
+    },
+    "regs": {
+     "x0": "0x80",
+     "x1": "0x7fff",
+     "x10": "0xc102e402c27de806",
+     "x11": "0xa35fb4a866060cbc",
+     "x12": "0x645a62a27efc2d04",
+     "x13": "0xabfcaf80ed5f1036",
+     "x14": "0xff12a79004197242",
+     "x15": "0xd0b85192abb71e13",
+     "x16": "0x6877f1030acac337",
+     "x17": "0xfd9d4702406316dd",
+     "x18": "0x7a848c76ddf44cc0",
+     "x19": "0xe1feedc075e8d700",
+     "x2": "0xe94459da46f8c123",
+     "x20": "0x224dbdcece6bb878",
+     "x21": "0xf1b97607e3d2fa19",
+     "x22": "0xcf2b676b0713082c",
+     "x23": "0x22d7d0f1e7b2ef0e",
+     "x24": "0x4d36f8174fcbccf2",
+     "x25": "0x62e6c90bccf98227",
+     "x26": "0x95c990b736948641",
+     "x27": "0x2d0e4ad28bcc9124",
+     "x28": "0xfae6d0ccdecdf06a",
+     "x29": "0x733bfe7590ae2b7c",
+     "x3": "0x79c7d55a03659043",
+     "x4": "0xde57a17f7793c81e",
+     "x5": "0xa17a79047ed0a4bb",
+     "x6": "0xec1fb14fac5f32f",
+     "x7": "0x20d1887009a6705e",
+     "x8": "0x4f067c76d02964e1",
+     "x9": "0xba193f356d1cea31"
+    },
+    "buffers": []
+   }
+  },
+  {
+   "id": "a64-c1-regalloc-spill",
+   "class": "C1",
+   "transformation": "register-allocation/spill",
+   "level": "basic",
+   "left": "regalloc.s:spill_l",
+   "right": "regalloc.s:spill_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 16,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "a64-c1-regalloc-calleesaved",
+   "class": "C1",
+   "transformation": "register-allocation/callee-saved",
+   "level": "basic",
+   "left": "regalloc.s:calleesaved_l",
+   "right": "regalloc.s:calleesaved_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 16,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "a64-c1-regalloc-calleesaved-bad",
+   "class": "C1",
+   "transformation": "register-allocation/callee-saved",
+   "level": "basic",
+   "left": "regalloc.s:calleesaved_l",
+   "right": "regalloc.s:calleesaved_bad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "a callee-saved register is clobbered: violates the ABI (the outputs agree)",
+   "witness": {
+    "args": {
+     "x0": "0x0",
+     "x1": "0x7fffffffffffffff"
+    },
+    "regs": {
+     "x0": "0x0",
+     "x1": "0x7fffffffffffffff",
+     "x10": "0x2db3ee18bcb34062",
+     "x11": "0xc9c659ea3bef3bcd",
+     "x12": "0x863d1ce7397d671a",
+     "x13": "0x6849516b93341aa9",
+     "x14": "0xf7f3d9a9631e5f2b",
+     "x15": "0xcb4e267a4d6b62b5",
+     "x16": "0xdc4240bec0de8ef",
+     "x17": "0xfb414a96ff535f44",
+     "x18": "0xfc304c75c498c401",
+     "x19": "0x2389fedf0682ba13",
+     "x2": "0x7339116d48eb9db0",
+     "x20": "0xeccb3cbd959baea2",
+     "x21": "0xb7ebcb4c23a635fa",
+     "x22": "0x29914178d67815b7",
+     "x23": "0x484795fe5d3a26a6",
+     "x24": "0x6f4825c8426ce9f",
+     "x25": "0x9a44d80c0a57e6c1",
+     "x26": "0xe4b7aba387f0b0fc",
+     "x27": "0x445b17d417871e12",
+     "x28": "0xea8933229dcd16fb",
+     "x29": "0x5c6b7a2f76b8ad97",
+     "x3": "0xc4332921ee8579a8",
+     "x4": "0xcc01ba8276985ae",
+     "x5": "0xb9a304bab0ed48ba",
+     "x6": "0xa8253e9d9a7fc0ce",
+     "x7": "0xc6ac012218f5ac17",
+     "x8": "0x60896e6f2bb0db41",
+     "x9": "0xae49d543d857ee82"
+    },
+    "buffers": []
+   }
+  },
+  {
+   "id": "a64-c1-regalloc-loopregs",
+   "class": "C1",
+   "transformation": "register-allocation/loop",
+   "level": "medium",
+   "left": "regalloc.s:loopregs_l",
+   "right": "regalloc.s:loopregs_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "a64-c1-regalloc-loopspill",
+   "class": "C1",
+   "transformation": "register-allocation/loop-spill",
+   "level": "medium",
+   "left": "regalloc.s:loopregs_l",
+   "right": "regalloc.s:loopspill_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 32,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "accumulator and pointer live in stack slots across iterations (-O0 style)"
+  },
+  {
+   "id": "a64-c1-regalloc-loopspill-bad",
+   "class": "C1",
+   "transformation": "register-allocation/loop-spill",
+   "level": "medium",
+   "left": "regalloc.s:loopregs_l",
+   "right": "regalloc.s:loopspill_bad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 32,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "the accumulator is stored to the pointer's slot",
+   "witness": {
+    "args": {
+     "x1": "0x26"
+    },
+    "regs": {
+     "x0": "0x100020",
+     "x1": "0x26",
+     "x10": "0x5ac9f4db691dc586",
+     "x11": "0xd49dd8af703eb5e3",
+     "x12": "0xd639bdea70177cd",
+     "x13": "0x76ace6fbd38eb076",
+     "x14": "0xaf308daea1cbc651",
+     "x15": "0x75f470719a3411d9",
+     "x16": "0xa03bbeb4e235184a",
+     "x17": "0x1b28fd10f4c96359",
+     "x18": "0x6e33673958341d1a",
+     "x19": "0xf8de07f79b035d3f",
+     "x2": "0xbb2075dcbfd5d1ea",
+     "x20": "0x97c44accbafcf22e",
+     "x21": "0xd4376c949d7c9937",
+     "x22": "0xf7ec272e05d5e14a",
+     "x23": "0x7cc0ce01cbe6db7b",
+     "x24": "0x6244fa868eeecb10",
+     "x25": "0xe30df978db8abda0",
+     "x26": "0x8b73a3e09327ad77",
+     "x27": "0x681165af908e9994",
+     "x28": "0x879115a169e3aad9",
+     "x29": "0x7cab73b640ceb2a3",
+     "x3": "0x2de28b0be293c39b",
+     "x4": "0x36c0c314962b5522",
+     "x5": "0xb0884394a5967d9c",
+     "x6": "0x535696b13a8b4e90",
+     "x7": "0xcf0a35993ef1ec33",
+     "x8": "0x790d064d1b957737",
+     "x9": "0x50ed8cd39ae77459"
+    },
+    "buffers": [
+     {
+      "name": "p",
+      "base": "0x100000",
+      "data": "8500ea8986ac4b6743029d278bc7464b0318fe4251132c689b916e670235ab8b9d20af738e5dadbb8311bc7005e98391c9b5da6ec14618462bc396ba3409d45a81d8483eead1658cf4f4a7de713cbd224696a3ce3937b9945d070716aaa2535ba478a999a9b510d5241ed91c7f800b848508dd9f9185e77d9ab894abb8c5b3e1df2c0f2f0877fc1712499e95d1cacc866118cda64f87223ba629fdba5312737f81decacfcd4ed4399e7dd176aa7d6ee2fd439e21249f33dcf978efb9d80c810d65874d386035d35aa2211dc65eacc1070b39fc750db2455a667d213c3c3e0a34c436424f01c481f9203a77e23caa421c1d5267a9ed120d2b9d7b12441d15fc611447e8d170cca02c486f95525cdfa6efc086c6bc7c69824a9ded740025e77ec3066622fc4446f7989fbe59a6634c952d0a788446f225c99c0ca95c89f9fbb3dd30f699ad231eb876530d47adf90733a6f2cf346b98ffde96afecc83583faacc810c708aa3f537e42a1335854c15a5301",
+      "rw": false
+     }
+    ]
+   }
+  }
+ ]
+}

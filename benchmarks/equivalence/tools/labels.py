@@ -3,8 +3,9 @@ the checker under evaluation.
 
 For every pair of a manifest (corpus/**/pairs.json, format in benchmarks/equivalence/README.md):
   * `equivalent`: both sides run on N inputs drawn from the pair's precondition (random values and
-    boundary values); every run must return and the observations (`outs` and every buffer,
-    guard bytes included) must agree. This is testing evidence, not a proof.
+    boundary values; registers that are not arguments random); every run must return and the
+    observations (`outs`, every buffer with its guard bytes, the callee-saved registers and sp)
+    must agree. This is testing evidence, not a proof.
   * `semantic-negative`: some input satisfying the precondition must give different
     observations. The stored `witness` (if any) is re-checked first; otherwise one is searched
     for and, with --write-witness, stored in the manifest.
@@ -96,9 +97,18 @@ def draw(pair, isa, rng, edge):
     raise RuntimeError("%s: precondition unsatisfiable by sampling" % pair["id"])
 
 
+CALLEE_SAVED = {"rv64": ["s%d" % i for i in range(12)],
+                "a64": ["x%d" % i for i in range(19, 30)]}
+OTHER = {"rv64": ["t%d" % i for i in range(7)] + ["s%d" % i for i in range(12)] + ["gp", "tp"],
+         "a64": ["x%d" % i for i in range(8, 30)]}
+
+
 def draw1(pair, isa, rng, edge):
     env = {}
-    regs = {}
+    # every register that is not an argument starts with a random value
+    regs = {r: rng.getrandbits(64) for r in OTHER[isa]}
+    for i in range(8):
+        regs[arg_regs(isa)[i]] = rng.getrandbits(64)
     for a in pair.get("args", []):
         t = a["type"]
         if t.startswith("ptr:"):
@@ -156,6 +166,9 @@ def observe(pair, isa, inp, res):
         obs.append((o, v))
     for name, base, _, _ in inp.buffers:
         obs.append((name, res.mem[base]))
+    # the ABI's callee-saved registers and sp are always observed
+    for r in CALLEE_SAVED[isa] + ["sp"]:
+        obs.append((r, res.regs[r]))
     return obs
 
 
@@ -171,10 +184,19 @@ def compare(pair, isa, imgs, inp):
     return "same", ""
 
 
+def witness_of(inp, env):
+    """The stored form of a distinguishing input: every register and buffer, so that it does not
+    depend on how inputs are drawn."""
+    return {"args": {k: hex(v) for k, v in env.items()},
+            "regs": {k: hex(v) for k, v in sorted(inp.regs.items())},
+            "buffers": [{"name": n, "base": hex(b), "data": d.hex(), "rw": w}
+                        for n, b, d, w in inp.buffers]}
+
+
 def witness_inputs(pair, isa, w):
-    """Rebuild inputs from a stored witness: {'regs': {...}, 'seed': s, 'edge': bool}."""
-    rng = random.Random(w["seed"])
-    return draw(pair, isa, rng, w["edge"])[0]
+    return Inputs({k: int(v, 16) for k, v in w["regs"].items()},
+                  [(x["name"], int(x["base"], 16), bytes.fromhex(x["data"]), x["rw"])
+                   for x in w["buffers"]])
 
 
 IMAGES = {}
@@ -190,7 +212,7 @@ def image(dirpath, spec, isa):
 def check_pair(pair, isa, dirpath, n):
     imgs = (image(dirpath, pair["left"], isa), image(dirpath, pair["right"], isa))
     label = pair["label"]
-    if label == "semantic-negative" and "witness" in pair:
+    if label == "semantic-negative" and "regs" in pair.get("witness", {}):
         st, why = compare(pair, isa, imgs, witness_inputs(pair, isa, pair["witness"]))
         if st == "differ":
             return True, "stored witness: " + why, None
@@ -209,8 +231,7 @@ def check_pair(pair, isa, dirpath, n):
         if st == "differ":
             if label == "equivalent":
                 return False, "run %d: %s (inputs %s)" % (i, why, env), None
-            return True, "%s with %s" % (why, env), {"seed": seed, "edge": edge, "inputs": {
-                k: hex(v) for k, v in env.items()}}
+            return True, "%s with %s" % (why, env), witness_of(inp, env)
     if label == "equivalent":
         return True, "%d runs agree" % n, None
     return False, "no distinguishing input in %d runs (%d errors)" % (n, errors), None
