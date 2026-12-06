@@ -11,8 +11,9 @@ invariant `Inv` at each next program point. Here a `Runner` records a single ste
 whole run (`Next`), which turns `runStep` into a closure property of `Fn.PtInv` (the typed
 invariant at some program point). No change to Typed/Sound.
 
-- `Next c P D N s`: one step from `s` in `D`, allowed by `P`: an instruction, a system call, or a
-  call whose whole callee run (`VerifiedImg`) counts as one step; every outcome satisfies `N`.
+- `Next c P D K N s`: one step from `s` in `D`, allowed by `P`: an instruction, a system call, or
+  a call whose whole callee run counts as one step (the callee satisfying `K`, e.g. `VerifiedImg`
+  on a given domain); every outcome satisfies `N`.
 - `Fn.pt_sound`: for a function the checker accepts, entered as `Meets` assumes, the entry state
   satisfies `PtInv`, and from `PtInv` the run either has finished (`Final` and the signature's
   `Done`) or takes a `Next` step to `PtInv` or finished.
@@ -21,26 +22,31 @@ invariant at some program point). No change to Typed/Sound.
 -/
 namespace NoCompiler.Typed
 
+/-- The callee judgment of a call step (`VerifiedImg`, possibly with more facts, e.g. which
+    domain each callee was verified on). -/
+abbrev CalleeJ := {α : Type} → Dom → Word → Spec α → Prop
+
 /-- One step from `s`, inside `D` and allowed by `P`, every outcome of which satisfies `N`; a
-    call's outcome is the callee's return (its whole run is one step). -/
-inductive Next (c : Code) (P : Perm) (D : Dom) (N : State → Prop) : State → Prop
+    call's outcome is the callee's return (its whole run is one step), the callee satisfying `K`. -/
+inductive Next (c : Code) (P : Perm) (D : Dom) (K : CalleeJ) (N : State → Prop) : State → Prop
   | exec {s s₁ : State} {i : Instr} : D.mem s.pc → s.exit = none → c.instr s.pc = some i →
-      InstrOk P i s → NoCompiler.exec i s = some s₁ → N s₁ → Next c P D N s
+      InstrOk P i s → NoCompiler.exec i s = some s₁ → N s₁ → Next c P D K N s
   | sys {s : State} : D.mem s.pc → s.exit = none → c.instr s.pc = some .ecall → SysOk P s →
-      (∃ s', Sys s s') → (∀ s', Sys s s' → N s') → Next c P D N s
+      (∃ s', Sys s s') → (∀ s', Sys s s' → N s') → Next c P D K N s
   | call {α : Type} {Dg : Dom} {entry : Word} {sp : Spec α} {s s₁ : State} {i : Instr} (a : α) :
       D.mem s.pc → s.exit = none → c.instr s.pc = some i → i.IsCall → InstrOk P i s →
-      NoCompiler.exec i s = some s₁ → VerifiedImg c Dg entry sp → Entry Dg entry s₁ →
+      NoCompiler.exec i s = some s₁ → K Dg entry sp → Entry Dg entry s₁ →
       sp.pre a s₁ → Dg.sub D → (sp.perm a s₁).le P →
       (∀ s', sp.Done a s₁ s' → (∀ x, ¬ (sp.perm a s₁).writable x → s'.mem x = s₁.mem x) → N s') →
-      Next c P D N s
+      Next c P D K N s
 
 /-- The runner of one step: `R s` is "finished, or one `Next` step to finished-or-`G`". -/
-def Runner.oneStep (c : Code) (P : Perm) (D : Dom) (Q G : State → Prop) : Runner c P D Q where
-  R := fun s => Q s ∨ Next c P D (fun s => Q s ∨ G s) s
+def Runner.oneStep (c : Code) (P : Perm) (D : Dom) (K : CalleeJ) (Q G : State → Prop) :
+    Runner c P D Q where
+  R := fun s => Q s ∨ Next c P D K (fun s => Q s ∨ G s) s
   next := fun s => Q s ∨ G s
   later := fun s => Q s ∨ G s
-  callee := fun Dg entry sp => VerifiedImg c Dg entry sp
+  callee := K
   later_next := fun _ h => h
   done := fun _ h => .inl h
   done_later := fun _ h => .inl h
@@ -62,17 +68,19 @@ def Fn.Finished (f : Fn) (T : TokEnv) (D : Dom) (a : Val × TokFp) (s0 s : State
   Final D s ∧ (f.sig.spec T).Done a s0 s
 
 /-- **The per-point invariant.** A function the checker accepts, on a domain holding its code
-    and its verified callees (the hypotheses of `Fn.check_sound`, without totality), entered as
+    and its callees (the hypotheses of `Fn.check_sound`, the callee judgment `K` chosen by the
+    caller, e.g. `Meets` on a fixed domain), entered as
     `Meets` assumes: the entry state satisfies `PtInv`, and every `PtInv` state has finished or
     takes one `Next` step (a callee's whole run being one step) to `PtInv` or finished. -/
 theorem Fn.pt_sound (f : Fn) (c : Code) (T : TokEnv) (h : f.check c = true) {D : Dom}
     (hDf : ∀ k < f.size, D.mem (f.pcOf k))
-    (hcall : ∀ p ∈ f.callees, aligned p.1 4 ∧ ∃ Dg, Meets c Dg p.1 T p.2 ∧ Dg.sub D ∧
+    (K : CalleeJ)
+    (hcall : ∀ p ∈ f.callees, aligned p.1 4 ∧ ∃ Dg, K Dg p.1 (p.2.spec T) ∧ Dg.sub D ∧
       ∀ j < f.callSpan p.2, ¬ Dg.mem (f.pcOf j))
     {a : Val × TokFp} {s0 : State} (he : Entry D f.entry s0) (hpre : (f.sig.spec T).pre a s0) :
     f.PtInv T a s0 s0 ∧ ∀ s, f.PtInv T a s0 s →
       f.Finished T D a s0 s ∨
-      Next c ((f.sig.spec T).perm a s0) D (fun s => f.Finished T D a s0 s ∨ f.PtInv T a s0 s) s := by
+      Next c ((f.sig.spec T).perm a s0) D K (fun s => f.Finished T D a s0 s ∨ f.PtInv T a s0 s) s := by
   unfold Fn.check at h
   simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
   obtain ⟨⟨hso, hentry⟩, hinstr⟩ := h
@@ -96,7 +104,7 @@ theorem Fn.pt_sound (f : Fn) (c : Code) (T : TokEnv) (h : f.check c = true) {D :
       exact ⟨0, _, a.2, S0, hS0, hk0, by simp [Fn.pcOf, he.pc], hI1, Fn.unitFrame_entry a s0⟩
   · rintro s ⟨k, ι, F, S, hS, hk, hpc, hI, hUF⟩
     exact f.runStep hst hinstr hDf he
-      (Runner.oneStep c _ D (f.Finished T D a s0) (f.PtInv T a s0)) hcall hι0r hι0p hS hk hpc hI hUF
+      (Runner.oneStep c _ D K (f.Finished T D a s0) (f.PtInv T a s0)) hcall hι0r hι0p hS hk hpc hI hUF
       (fun F1 S1 s' ι1 k' hpc' hI1 hUF1 hag he' => by
         rcases Fn.edge_cases _ he' with he' | he'
         · simp only [Bool.and_eq_true] at he'
