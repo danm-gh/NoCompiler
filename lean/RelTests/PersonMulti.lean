@@ -255,11 +255,12 @@ theorem person_multi (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.C
     · exact hentryC
 
 /-- **person, two regions, prefixes** (no termination): the hypotheses of `person_multi` without
-    H-term. -/
+    H-term, and ConvPerChannel's original run existing (`conv.Total`; requant's is from its typed
+    check). -/
 theorem person_multi_prefix (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}
     (h : Linux.Coupled inL inR chL chR) (aux : chL.auxiliary = chR.auxiliary)
     (fp : NoCompiler.Reg → Word) (T : Typed.TokEnv) (cb : List UInt8) (hcb : cb.length = 1948)
-    (conv : Seg E imgL (imgR2 cb) Z2) (hcD : conv.D = convD)
+    (conv : Seg E imgL (imgR2 cb) Z2) (hcD : conv.D = convD) (htotC : conv.Total)
     (hsafe : FaultFreeS (stepM E imgL) (inP fullDom) (initM elfL inL chL fp))
     (hcfiR : CfiHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry)
     (hcfiC : CfiHyp E imgL fullDom (initM elfL inL chL fp) convD conv.e)
@@ -273,8 +274,13 @@ theorem person_multi_prefix (E : SysEnv) {inL inR : Linux.Input} {chL chR : Linu
     ∃ l r, ReachedM E imgL fullDom (initM elfL inL chL fp) l ∧
       Core.Steps (stepM E (imgR2 cb)) (inP fullDom) x r ∧ AgM Z2 l r := by
   refine prefixMM (gs := [rqSeg E T hcb, conv]) (disjoint hcb conv hcD) (hfetch2 hcb conv hcD)
-    (fun _ _ _ _ => fullDom_mem _) (agm_initial (elfL := elfL) (elfR := elfR2 cb) h aux (entry_eq2 cb) (same_bytes2 hcb) fp) hsafe ?_ ?_
+    (fun _ _ _ _ => fullDom_mem _) (agm_initial (elfL := elfL) (elfR := elfR2 cb) h aux (entry_eq2 cb) (same_bytes2 hcb) fp) hsafe ?_ ?_ ?_
     (by rw [unionD_eq hcb conv hcD]; exact hmiss) hsys hx
+  · intro g hg
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hg
+    rcases hg with rfl | rfl
+    · exact typedSeg_total _ _ _ _ _ _ _ _ _ _
+    · exact htotC
   · intro g hg
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hg
     rcases hg with rfl | rfl

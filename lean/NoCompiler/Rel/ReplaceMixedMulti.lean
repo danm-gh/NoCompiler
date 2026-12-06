@@ -35,18 +35,24 @@ section
 variable (E : SysEnv) (imgL imgR : Image) (Z : Word → Prop)
 
 /-- **A segment certificate** for one replaced region: domain `D` (the same on both sides), entry
-    `e`, entry condition `Pre`, and the segment property from an entry state satisfying `Pre`. -/
+    `e`, entry condition `Pre`, and the segment property from an entry state satisfying `Pre`.
+    The original's run in the region need not exist: the total refinement gets it from H-safe and
+    H-term. Only the prefix refinement, which has no H-term, needs it (`Seg.Total`). A hand-proved
+    region therefore only has to show the candidate's match. -/
 structure Seg where
   D : Dom
   e : Word
   Pre : RV64Mixed.State → Prop
-  /-- The original's run in the region exists. -/
-  total : ∀ l, live l → l.integer.pc = e → Pre l →
-    ∃ l', Core.Run (stepM E imgL) (fun u => inDom D u.integer) l l'
   /-- Each finished run of the original is matched by the candidate's, modulo `Z`. -/
   matchR : ∀ l r, live l → l.integer.pc = e → Pre l → AgM Z l r →
     ∀ l', Core.Run (stepM E imgL) (fun u => inDom D u.integer) l l' →
       ∃ r', Core.Run (stepM E imgR) (fun u => inDom D u.integer) r r' ∧ AgM Z l' r'
+
+/-- The original's run in the region exists from every entry state satisfying `Pre` (what the
+    prefix refinement needs in place of H-term). -/
+def Seg.Total (g : Seg E imgL imgR Z) : Prop :=
+  ∀ l, live l → l.integer.pc = g.e → g.Pre l →
+    ∃ l', Core.Run (stepM E imgL) (fun u => inDom g.D u.integer) l l'
 
 /-- The entry condition of a typed region: `sp` 16-aligned, `ra` 4-aligned and outside the region,
     and the original's precondition (the conclusion of `EntryHypM`). -/
@@ -68,19 +74,6 @@ def typedSeg {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} (T : Typed.TokEnv)
   D := regionDL fL []
   e := fL.entry
   Pre := typedPre fL T
-  total l hl hpc hpre := by
-    obtain ⟨hsp, hral, hrout, hpa⟩ := hpre
-    have heL : Entry (regionDL fL []) fL.entry l.integer := ⟨hpc, hl, hrout, hral, hsp⟩
-    have heR : Entry (regionDR fR []) fR.entry l.integer :=
-      ⟨hent ▸ hpc, hl, hdom ▸ hrout, hral, hsp⟩
-    have hne : ∀ u, inDom (regionDR fR []) u → cR.instr u.pc ≠ some .ecall := by
-      intro u _ hi
-      obtain ⟨_, _, _, h⟩ := bind_sound hbR hi
-      exact h rfl
-    obtain ⟨totL, _⟩ := regionSeg (Z := Z) T hc ht ho hz hfp hne heL heR hpa
-      (agm_iff.mp (agm_refl Z l)).1
-    obtain ⟨a', runF, _⟩ := totL.run
-    exact ⟨_, run_lift (E := E) hbL l runF⟩
   matchR l r hl hpc hpre ag l' run := by
     obtain ⟨hsp, hral, hrout, hpa⟩ := hpre
     have heL : Entry (regionDL fL []) fL.entry l.integer := ⟨hpc, hl, hrout, hral, hsp⟩
@@ -89,6 +82,28 @@ def typedSeg {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} (T : Typed.TokEnv)
     have := regionSegM T hc ht ho hz hfp hbL hbR heL heR hpa ag l' run
     rw [hdom] at this
     exact this
+
+/-- A typed region's original run exists (the left function's totality from its typed check). -/
+theorem typedSeg_total {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} (T : Typed.TokEnv)
+    (hc : regionChecks cL cR fL fR X [] [] = true) (ht : TableOk X.table)
+    (ho : outsAll X = true) (hz : X.zone = 0) (hfp : noFpR fR = true)
+    (hbL : bindB imgL cL = true) (hbR : bindB imgR cR = true)
+    (hdom : regionDR fR [] = regionDL fL []) (hent : fR.entry = fL.entry) :
+    (typedSeg (E := E) (Z := Z) T hc ht ho hz hfp hbL hbR hdom hent).Total := by
+  unfold Seg.Total
+  intro l hl hpc hpre
+  obtain ⟨hsp, hral, hrout, hpa⟩ := hpre
+  have heL : Entry (regionDL fL []) fL.entry l.integer := ⟨hpc, hl, hrout, hral, hsp⟩
+  have heR : Entry (regionDR fR []) fR.entry l.integer :=
+    ⟨hent ▸ hpc, hl, hdom ▸ hrout, hral, hsp⟩
+  have hne : ∀ u, inDom (regionDR fR []) u → cR.instr u.pc ≠ some .ecall := by
+    intro u _ hi
+    obtain ⟨_, _, _, h⟩ := bind_sound hbR hi
+    exact h rfl
+  obtain ⟨totL, _⟩ := regionSeg (Z := Z) T hc ht ho hz hfp hne heL heR hpa
+    (agm_iff.mp (agm_refl Z l)).1
+  obtain ⟨a', runF, _⟩ := totL.run
+  exact ⟨_, run_lift (E := E) hbL l runF⟩
 
 @[simp] theorem typedSeg_D {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} (T : Typed.TokEnv)
     (hc : regionChecks cL cR fL fR X [] [] = true) (ht : TableOk X.table)
@@ -173,19 +188,6 @@ def typedSegRd {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} (T : Typed.TokEnv)
   D := regionDL fL []
   e := fL.entry
   Pre := typedPreRd fL fR T Z
-  total l hl hpc hpre := by
-    obtain ⟨hsp, hral, hrout, a, hpa, hrd⟩ := hpre
-    have heL : Entry (regionDL fL []) fL.entry l.integer := ⟨hpc, hl, hrout, hral, hsp⟩
-    have heR : Entry (regionDR fR []) fR.entry l.integer :=
-      ⟨hent ▸ hpc, hl, hdom ▸ hrout, hral, hsp⟩
-    have hne : ∀ u, inDom (regionDR fR []) u → cR.instr u.pc ≠ some .ecall := by
-      intro u _ hi
-      obtain ⟨_, _, _, h⟩ := bind_sound hbR hi
-      exact h rfl
-    obtain ⟨totL, _⟩ := regionSegRd (Z := Z) T hc ht ho hz hne heL heR hpa hrd
-      (agm_iff.mp (agm_refl Z l)).1
-    obtain ⟨a', runF, _⟩ := totL.run
-    exact ⟨_, run_lift (E := E) hbL l runF⟩
   matchR l r hl hpc hpre ag l' run := by
     obtain ⟨hsp, hral, hrout, a, hpa, hrd⟩ := hpre
     have heL : Entry (regionDL fL []) fL.entry l.integer := ⟨hpc, hl, hrout, hral, hsp⟩
@@ -201,6 +203,28 @@ def typedSegRd {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} (T : Typed.TokEnv)
     obtain ⟨r2, hr2, ag2⟩ := seg _ frun
     rw [hdom] at hr2
     exact ⟨{ r with integer := r2 }, run_lift hbR r hr2, agm_iff.mpr ⟨ag2, hfl.trans hfr⟩⟩
+
+/-- A typed region's original run exists (reading candidate). -/
+theorem typedSegRd_total {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} (T : Typed.TokEnv)
+    (hc : regionChecks cL cR fL fR X [] [] = true) (ht : TableOk X.table)
+    (ho : outsAll X = true) (hz : X.zone = 0)
+    (hbL : bindB imgL cL = true) (hbR : bindB imgR cR = true)
+    (hdom : regionDR fR [] = regionDL fL []) (hent : fR.entry = fL.entry) :
+    (typedSegRd (E := E) (Z := Z) T hc ht ho hz hbL hbR hdom hent).Total := by
+  unfold Seg.Total
+  intro l hl hpc hpre
+  obtain ⟨hsp, hral, hrout, a, hpa, hrd⟩ := hpre
+  have heL : Entry (regionDL fL []) fL.entry l.integer := ⟨hpc, hl, hrout, hral, hsp⟩
+  have heR : Entry (regionDR fR []) fR.entry l.integer :=
+    ⟨hent ▸ hpc, hl, hdom ▸ hrout, hral, hsp⟩
+  have hne : ∀ u, inDom (regionDR fR []) u → cR.instr u.pc ≠ some .ecall := by
+    intro u _ hi
+    obtain ⟨_, _, _, h⟩ := bind_sound hbR hi
+    exact h rfl
+  obtain ⟨totL, _⟩ := regionSegRd (Z := Z) T hc ht ho hz hne heL heR hpa hrd
+    (agm_iff.mp (agm_refl Z l)).1
+  obtain ⟨a', runF, _⟩ := totL.run
+  exact ⟨_, run_lift (E := E) hbL l runF⟩
 
 /-- A memory-free candidate (`noFpR`) satisfies the read condition for every `Z`: `typedPre`
     gives `typedPreRd`, so `typedSegRd` covers every region `typedSeg` covers. -/
@@ -325,7 +349,7 @@ theorem simMM (hdisj : Disjoint E imgL imgR Z gs)
 theorem segMM (hdisj : Disjoint E imgL imgR Z gs)
     (hfetch : ∀ pc, ¬ (unionD gs).mem pc → imgL.fetch pc = imgR.fetch pc)
     (hsub : ∀ g ∈ gs, ∀ pc, g.D.mem pc → P.mem pc)
-    (hsafe : FaultFreeS (stepM E imgL) (inP P) s0)
+    (hsafe : FaultFreeS (stepM E imgL) (inP P) s0) (htot : ∀ g ∈ gs, g.Total)
     (hcfi : CfiHyps E imgL imgR P s0 Z gs) (hentry : EntryHyps E imgL imgR P s0 Z gs)
     (hmiss : MissHypM E imgL P s0 (unionD gs) Z) (hsys : SysHypM E imgL imgR P s0 Z)
     (l r : RV64Mixed.State) (inv : InvMM E imgL imgR P s0 Z gs l r) (hr : inP P r) :
@@ -338,7 +362,7 @@ theorem segMM (hdisj : Disjoint E imgL imgR Z gs)
     have hpc := hat g hg hl.2 hD
     have hpre := hentry g hg l reach hl hpc
     have hsubL : ∀ u, inDom g.D u.integer → inP P u := fun _ h => ⟨hsub g hg _ h.1, h.2⟩
-    obtain ⟨l', run⟩ := g.total l hl.2 hpc hpre
+    obtain ⟨l', run⟩ := htot g hg l hl.2 hpc hpre
     obtain ⟨r', hr', ag'⟩ := g.matchR l r hl.2 hpc hpre ag l' run
     have inv' : InvMM E imgL imgR P s0 Z gs l' r' :=
       ⟨reach.trans (run_steps hsubL run), ag',
@@ -369,18 +393,19 @@ theorem inv_start (hcfi : CfiHyps E imgL imgR P s0 Z gs) {r0 : RV64Mixed.State} 
     InvMM E imgL imgR P s0 Z gs s0 r0 :=
   ⟨.refl _, ag0, fun g hg => (hcfi g hg).1⟩
 
-/-- **Prefix refinement in place with several regions, no termination needed** (as `prefixM`). -/
+/-- **Prefix refinement in place with several regions, no termination needed** (as `prefixM`):
+    in place of H-term, each region's original run exists (`Seg.Total`). -/
 theorem prefixMM (hdisj : Disjoint E imgL imgR Z gs)
     (hfetch : ∀ pc, ¬ (unionD gs).mem pc → imgL.fetch pc = imgR.fetch pc)
     (hsub : ∀ g ∈ gs, ∀ pc, g.D.mem pc → P.mem pc)
     {r0 : RV64Mixed.State} (ag0 : AgM Z s0 r0)
-    (hsafe : FaultFreeS (stepM E imgL) (inP P) s0)
+    (hsafe : FaultFreeS (stepM E imgL) (inP P) s0) (htot : ∀ g ∈ gs, g.Total)
     (hcfi : CfiHyps E imgL imgR P s0 Z gs) (hentry : EntryHyps E imgL imgR P s0 Z gs)
     (hmiss : MissHypM E imgL P s0 (unionD gs) Z) (hsys : SysHypM E imgL imgR P s0 Z)
     {x : RV64Mixed.State} (hx : Core.Steps (stepM E imgR) (inP P) r0 x) :
     ∃ l r, ReachedM E imgL P s0 l ∧ Core.Steps (stepM E imgR) (inP P) x r ∧ AgM Z l r := by
   obtain ⟨l, r, ⟨reach, ag, _⟩, hxr⟩ := Core.prefix_of_segs' (stepM_det E imgR _)
-    (segMM hdisj hfetch hsub hsafe hcfi hentry hmiss hsys) (inv_start hcfi ag0) hx
+    (segMM hdisj hfetch hsub hsafe htot hcfi hentry hmiss hsys) (inv_start hcfi ag0) hx
   exact ⟨l, r, reach, hxr, ag⟩
 
 /-- **Whole-program refinement in place with several regions** (as `refineM`): two mixed images
