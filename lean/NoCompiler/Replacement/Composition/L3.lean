@@ -69,4 +69,16 @@ theorem replaces_of_ctx [DecidableEq L.Instr] (C : Ctx.Cert L)
     Replaces L codeL codeR P (Ctx.inX C.domL live) (Ctx.inX C.domR live) (Ctx.Inv C live G Z) l0 r0 :=
   replaces_of_relSim (Ctx.relSim C hok hregs hmiss hG hret hjt hreg har) inv totL safeL safeR
 
+/-! ### Descriptive names
+
+`contextualReplacement`: the replaced code refines the original in its context (L3): every run
+of the original from `l0` is matched by the candidate's from `r0`, and the candidate is memory
+safe and fault free. -/
+
+/-- **Contextual replacement (L3)** = `replaces_of_relSim`. -/
+theorem contextualReplacement : type_of% @replaces_of_relSim := @replaces_of_relSim
+
+/-- **Contextual replacement (L3) from the context checker** = `replaces_of_ctx`. -/
+theorem contextualReplacement_of_ctx : type_of% @replaces_of_ctx := @replaces_of_ctx
+
 end NoCompiler.Rel.Replace.Safe

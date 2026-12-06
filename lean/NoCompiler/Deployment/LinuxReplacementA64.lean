@@ -96,4 +96,10 @@ theorem ReplacementCertificate.hardware {left right : ByteArray}
   exact checkedHardware legal address cert.zeroOutsideR cert.bindingR typed.meets
     handler pre mapped protect
 
+/-- **Process refinement (L4, AArch64 Linux)** = `ReplacementCertificate.sound`: from the two
+    ELF files, every legal coupled launch of the original process is matched by the candidate's,
+    and the candidate process is safe, fault free, and meets its signature. -/
+theorem ReplacementCertificate.processRefinement {left right : ByteArray}
+    (cert : ReplacementCertificate left right) : cert.Result := cert.sound
+
 end NoCompiler.Deployment.LinuxA64
