@@ -484,9 +484,12 @@ pub enum EquivCommand {
     Lemmas(LemmaArgs),
     /// Print the regions and input ranges of an RV64 signature as JSON.
     Sig { source: String },
-    /// Request a kernel proof of RV64 replacement.
+    /// Prove that CANDIDATE may replace FUNC in ORIG.elf (`verify ORIG.elf:FUNC[,FUNC] CANDIDATE`):
+    /// the ISA comes from the ELF, the strongest theorem available is built, and the JSON
+    /// report gives the level reached and the remaining assumptions.
     Verify(prove::VerifyArgs),
-    /// Generate the L4 theorem for replacing one function of a static RV64 ELF in place.
+    /// Deprecated alias: use `verify ORIG.elf:FUNC CANDIDATE`.
+    #[command(hide = true)]
     L4(crate::l4gen::L4Args),
 }
 
@@ -536,7 +539,12 @@ impl EquivCommand {
                 Err(e) => input_error(format!("{source}: {e}")),
             },
             Self::Verify(args) => args.run(),
-            Self::L4(args) => args.run(),
+            Self::L4(args) => {
+                eprintln!(
+                    "nocompiler-rel: `l4` is deprecated; use `verify ORIG.elf:FUNC CANDIDATE`"
+                );
+                args.run()
+            }
         }
     }
 }
