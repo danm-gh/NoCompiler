@@ -23,7 +23,7 @@ def FinalOk (V : Nat → Word) (s0 : Arm64.State) (σ : ASide) (sf : Arm64.State
 /-- The native symbolic formulas used by the graph checker. -/
 private def dagFormula : Arm64.Instr → Bool
   | .adr .. | .addSubImm .. | .logicalImm .. | .moveWide .. | .bitfield ..
-  | .b .. | .br .. | .ret .. | .bl .. | .nop
+  | .b .. | .bl .. | .nop
   | .logicalShift .. | .addSubShift .. | .addSubCarry .. | .extr .. | .condSelect ..
   | .dataProc3 .. | .ldr .. | .str .. | .ldp .. | .stp .. => true
   | _ => false
@@ -44,8 +44,6 @@ private theorem cov_dagFormula {ld : LdOp → Tm → Tm → Tm} {ρ : Env} {σ :
   case moveWide => exact cov_moveWide C _ _ _ _ _
   case bitfield => exact cov_bitfield C _ _ _ _ _ _
   case b => exact cov_b C _
-  case br => exact cov_br C _
-  case ret => exact cov_ret C _
   case bl => exact cov_bl C _
   case nop => exact cov_nop C
   case logicalShift => exact cov_logicalShift C _ _ _ _ _ _ _

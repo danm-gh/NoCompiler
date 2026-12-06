@@ -31,11 +31,6 @@ theorem rep_setMem {ρ : Env} {σ : Side} {s : Arm64.State} (h : Rep ρ σ s) {M
 
 theorem WEq.of_eq {w : Width} {a b : Word} (h : a = b) : WEq w a b := by subst h; exact WEq.rfl' w a
 
-theorem weq_w32 {w : Width} {a b : Word} (h : WEq w a b) : a.setWidth 32 = b.setWidth 32 := by
-  cases w
-  · exact h
-  · simp only [WEq] at h; rw [h]
-
 theorem setWidth32_zext (y : BitVec 32) : (y.setWidth 64).setWidth 32 = y := by
   apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_setWidth]
 
@@ -71,12 +66,6 @@ theorem weq_bin {w : Width} {f : Word → Word → Word} {g : BitVec 32 → BitV
   · simp only [WEq] at ha hb ⊢; rw [hf, hf, ha, hb]
   · simp only [WEq] at ha hb ⊢; rw [ha, hb]
 
-theorem weq_add {w : Width} {a b x y : Word} (ha : WEq w a x) (hb : WEq w b y) :
-    WEq w (a + b) (x + y) := weq_bin (g := (· + ·)) setWidth32_add ha hb
-theorem weq_sub {w : Width} {a b x y : Word} (ha : WEq w a x) (hb : WEq w b y) :
-    WEq w (a - b) (x - y) := weq_bin (g := (· - ·)) setWidth32_sub ha hb
-theorem weq_mul {w : Width} {a b x y : Word} (ha : WEq w a x) (hb : WEq w b y) :
-    WEq w (a * b) (x * y) := weq_bin (g := (· * ·)) setWidth32_mul ha hb
 theorem weq_and {w : Width} {a b x y : Word} (ha : WEq w a x) (hb : WEq w b y) :
     WEq w (a &&& b) (x &&& y) := weq_bin (g := (· &&& ·)) setWidth32_and ha hb
 theorem weq_or {w : Width} {a b x y : Word} (ha : WEq w a x) (hb : WEq w b y) :
@@ -92,11 +81,6 @@ theorem weq_trans {w : Width} {a b c : Word} (h1 : WEq w a b) (h2 : WEq w b c) :
   cases w
   · exact h1.trans h2
   · exact h1.trans h2
-
-theorem weq_symm {w : Width} {a b : Word} (h : WEq w a b) : WEq w b a := by
-  cases w
-  · exact h.symm
-  · exact h.symm
 
 /-- A 32-bit write of the low word, zero-extended (`writeReg .W32`). -/
 theorem weq_zext {a : Word} : WEq .W32 a ((a.truncate 32).zeroExtend 64) := by

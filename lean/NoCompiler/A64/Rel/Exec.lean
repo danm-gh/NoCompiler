@@ -401,14 +401,6 @@ def pairSz (w : Width) (signed : Bool) : MemWidth :=
 def pairStep (w : Width) (signed : Bool) : Word :=
   if signed then 4#64 else match w with | .W32 => 4#64 | .W64 => 8#64
 
-/-- A branch to `t`: back to the entry's return address (`var ra`) is a return, a constant is a
-    jump, anything else is not supported. -/
-def jumpT (σ : Side) (t : Tm) : Res :=
-  match t with
-  | .var 30 => .next { σ with pc := none }
-  | .lit p => .next { σ with pc := some p }
-  | _ => .stuck
-
 /-! ## Lane moves (`dup`, `ins`, `umov`, `smov`) -/
 
 /-- The lane size of `simdInsDup`'s `imm5`, as upstream computes it. -/
@@ -597,8 +589,6 @@ def step1 (ld : LdOp → Tm → Tm → Tm) (pc : Word) (i : Arm64.Instr) (σ : S
     go (wb { σ with mem := .st sz.bytes m1 ea2 (rd64 σ rt2) } nb)
   | .b off => .next { σ with pc := some (pc + off) }
   | .bl off => .next { wr64 σ Arm64.Reg.lr (.lit nx) with pc := some (pc + off) }
-  | .ret rn => jumpT σ (rd64 σ rn)
-  | .br rn => jumpT σ (rd64 σ rn)
   | .fpDataProc1 ftype opc rn rd =>
     match fpStep σ (.fpDataProc1 ftype opc rn rd) with | some σ' => go σ' | none => .stuck
   | .fpDataProc2 ftype rm opc rn rd =>
