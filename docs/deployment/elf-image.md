@@ -52,3 +52,37 @@ Tests: `lean/RelTests/ElfImage.lean` (kernel `decide`) on `deployment-fixtures/`
 `ET_REL` (`aarch64-sum.rel`, the object the PIE is linked from), `ET_CORE`, big-endian, an
 unknown header type, an entry outside executable bytes, a load past the end of the file.
 Fixtures: `deployment-fixtures/build-image.sh` (hashes in `SHA256SUMS`).
+
+## Code-image binding (`Deployment/CodeBytes.lean`, `Bind*.lean`)
+
+Each ISA's code image becomes bytes at a link-time base `L` (`CodeBytes`). Two sources put them in
+memory at run-time address `lb + L + i` (`InMem cb lb m`):
+
+- an ELF image: `bindCheck img cb` (each byte executable in `img`, equal to `img.byte`) and the
+  loader assumption `Holds img lb m` (the image's executable bytes are in `m` at load base `lb`;
+  `lb = 0` for `ET_EXEC`, the chosen base for `ET_DYN`, where `Holds` is the L2 relocation
+  assumption); `bindCheck_sound`;
+- the Linux loader model (`ET_EXEC`, `lb = 0`): `linuxCheck elf cb`; `linuxCheck_inMem` for every
+  input and layout (`BindLinux.lean`). This is `codeCheck` for any instruction width.
+
+From `InMem`, one lemma per ISA concludes its `Loaded` predicate:
+
+| ISA | bytes | alignment | lemma | via an ELF image |
+|---|---|---|---|---|
+| RV64 | 32-bit words | 4 | `rvBytes_loaded` → `Code.Loaded` | `rvBind_loaded` |
+| AArch64 | 32-bit words, executable (`ExecMem`, `HoldsExec`) | 4 | `a64Bytes_loaded` → `Code.LoadedA` | `a64Bind_loaded` |
+| Thumb-2 (32-bit addresses) | halfwords; a 32-bit instruction is two | 2 (Thumb bit is not an address bit) | `thumbBytes_loaded` → `Code.Loaded` | `thumbBind_loaded` |
+| RV64C | bytes | 2 | `rvcBytes_loaded` | `rvcBind_loaded` |
+
+Under the Linux model: `rvLinux_loaded`, `a64Linux_loaded`.
+
+Proof transport between a slice of a code image and the whole image (`Deployment/Slice.lean`,
+from the archived `Rel/ElfSlice.lean`): `Code.fetch_eq_of_binds`, `Rel.Run.ofBinds`,
+`Rel.PartialEquiv.ofBinds` and the AArch64 counterparts: equivalence of two slices is equivalence
+of any two images that hold them.
+
+Tests: `lean/RelTests/CodeBinding.lean` (kernel `decide`): RV64/AArch64 `ET_EXEC` fixtures (image
+and Linux model), the AArch64 PIE at load bases 0 and `0x5555_5555_0000`, the Thumb ELF32, RV64C,
+a one-word slice; rejections: a changed word, the other binary's code, the code one unit higher,
+a misaligned RV64 base, a load base that breaks AArch64 alignment, an odd Thumb base, swapped
+halfwords of a 32-bit Thumb instruction, a halfword past the executable segment.
