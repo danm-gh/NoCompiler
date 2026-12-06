@@ -56,4 +56,10 @@ theorem l4_contracts (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.C
 
 #print axioms l4_contracts
 
+/-- **Whole-program refinement** of the two ELF files (= `l4_contracts`; the library theorem is
+    `NoCompiler.Rel.ReplaceMixed.wholeProgramRefinement`). -/
+theorem wholeProgramRefinement : type_of% @l4_contracts := @l4_contracts
+
+#print axioms wholeProgramRefinement
+
 end @P@.Main
