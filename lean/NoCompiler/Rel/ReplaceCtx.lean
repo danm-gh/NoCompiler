@@ -242,6 +242,11 @@ structure Cert (L : IsaLowering w) where
   entry : BitVec w → Bool
   domL : BitVec w → Bool
   domR : BitVec w → Bool
+  /-- Declared returns: covered pcs whose instruction has a dynamic target (e.g. `ret`), which a
+      left invariant shows leaves both programs (`relSim`'s `hret`). -/
+  ret : BitVec w → Bool := fun _ => false
+  /-- What must agree after a declared return (covers the agreeing set of every exit pc). -/
+  out : Ab L.R := (fun _ => false, fun _ => false)
 
 variable (C : Cert L)
 
@@ -277,6 +282,7 @@ def rowOk [DecidableEq L.Instr] (codeL codeR : BitVec w → Option L.Instr) (reg
     | some ops =>
       match postList true (C.agr p).1 (C.agr p).2 ops, succList [p] ops with
       | some a, some ss => ss.all fun q => okPt C q && subAb regs (C.agr q) a
+      | some a, none => C.ret p && subAb regs C.out a
       | _, _ => false
     | none => false
   | _, _ => false
@@ -330,6 +336,10 @@ theorem relSim (hok : RowsOk C codeL codeR regs) (hregs : ∀ r, r ∈ regs)
     (hmiss : ∀ l i ops, G l → C.cov (pcOf L l) = true → codeL (pcOf L l) = some i → L.lower i = some ops →
       ∀ e ∈ (MOp.run L.I ops (L.view l)).2, MissesRd Z e)
     (hG : ∀ l l', G l → C.cov (pcOf L l) = true → step L codeL P l l' → G l')
+    (hret : ∀ l l', G l → C.cov (pcOf L l) = true → C.ret (pcOf L l) = true →
+      step L codeL P l l' → C.domL (pcOf L l') = false ∧ C.domR (pcOf L l') = false ∧
+        (∀ r, (C.agr (pcOf L l')).1 r = true → C.out.1 r = true) ∧
+        (∀ f, (C.agr (pcOf L l')).2 f = true → C.out.2 f = true))
     (hreg : ∀ l r, Inv C G Z l r → C.cov (pcOf L l) = false → C.entry (pcOf L l) = true →
       inX C.domL live l → ∃ DL DR : L.State → Prop, DL l ∧ (∀ u, DL u → inX C.domL live u) ∧
         (∀ u, DR u → inX C.domR live u) ∧
@@ -399,6 +409,43 @@ theorem relSim (hok : RowsOk C codeL codeR regs) (hregs : ∀ r, r ∈ regs)
                 rintro ⟨e, _⟩
                 subst e
                 exact hself hsR
+          · next a hpost hsucc =>
+            -- a declared return: the target leaves both programs (`hret`)
+            simp only [Bool.and_eq_true] at row
+            obtain ⟨hretp, subo⟩ := row
+            refine ⟨(· = l), fun u => u = r ∧ ¬ step L codeR P r r, rfl,
+              fun u e => e ▸ hin, fun u ⟨e, _⟩ => ?_, fun l' run => ?_⟩
+            · subst e
+              exact ⟨by rw [hpr]; exact hdR, by rw [← ag.aux]; exact hin.2⟩
+            · obtain ⟨i', hci', hok', he⟩ := (Core.Run.single run).1
+              rw [hpp, hci] at hci'
+              cases hci'
+              have miss := hmiss l i ops g (hpp ▸ hp) (hpp ▸ hci) hl
+              obtain ⟨ev, res⟩ := Lowered.exec_congr L hl hpost ag miss
+              rcases res with ⟨hn, _⟩ | ⟨s', t', hs', ht', ag'⟩
+              · rw [he] at hn; cases hn
+              rw [he] at hs'
+              cases hs'
+              have hsR : step L codeR P r t' :=
+                ⟨i, by rw [hpr]; exact hcj,
+                  (Lowered.instrOk_congr L P hl ev (by
+                      show (MOp.run L.I ops (L.view l)).1 ≠ .fault
+                      rw [run_ok_of_exec hl he]; nofun) (by
+                      show (MOp.run L.I ops (L.view r)).1 ≠ .fault
+                      rw [run_ok_of_exec hl ht']; nofun)).mp hok', ht'⟩
+              have hst : step L codeL P l l' := ⟨i, hpp ▸ hci, hok', he⟩
+              obtain ⟨hdl, hdr, hsr, hsf⟩ := hret l l' g (hpp ▸ hp) (hpp ▸ hretp) hst
+              obtain ⟨sr, sf⟩ := subAb_sound hregs subo
+              have okq : okPt C (pcOf L l') = true := by simp [okPt, hdl, hdr]
+              refine ⟨t', ?_, hG l l' g (hpp ▸ hp) hst, (ag'.mono sr sf).mono hsr hsf, okq⟩
+              by_cases hself : step L codeR P r r
+              · have : t' = r := step_det hsR hself
+                subst this
+                exact .done (fun h => h.2 hself)
+              · refine .step ⟨rfl, hself⟩ hsR (.done ?_)
+                rintro ⟨e, _⟩
+                subst e
+                exact hself hsR
           · cases row
         · cases row
       · cases row
@@ -419,13 +466,17 @@ theorem match_run (hok : RowsOk C codeL codeR regs) (hregs : ∀ r, r ∈ regs)
     (hmiss : ∀ l i ops, G l → C.cov (pcOf L l) = true → codeL (pcOf L l) = some i → L.lower i = some ops →
       ∀ e ∈ (MOp.run L.I ops (L.view l)).2, MissesRd Z e)
     (hG : ∀ l l', G l → C.cov (pcOf L l) = true → step L codeL P l l' → G l')
+    (hret : ∀ l l', G l → C.cov (pcOf L l) = true → C.ret (pcOf L l) = true →
+      step L codeL P l l' → C.domL (pcOf L l') = false ∧ C.domR (pcOf L l') = false ∧
+        (∀ r, (C.agr (pcOf L l')).1 r = true → C.out.1 r = true) ∧
+        (∀ f, (C.agr (pcOf L l')).2 f = true → C.out.2 f = true))
     (hreg : ∀ l r, Inv C G Z l r → C.cov (pcOf L l) = false → C.entry (pcOf L l) = true →
       inX C.domL live l → ∃ DL DR : L.State → Prop, DL l ∧ (∀ u, DL u → inX C.domL live u) ∧
         (∀ u, DR u → inX C.domR live u) ∧
         ∀ l', Run (step L codeL P) DL l l' → ∃ r', Run (step L codeR P) DR r r' ∧ Inv C G Z l' r')
     {l r f : L.State} (inv : Inv C G Z l r) (run : Run (step L codeL P) (inX C.domL live) l f) :
     ∃ g, Run (step L codeR P) (inX C.domR live) r g ∧ Inv C G Z f g :=
-  (relSim C hok hregs hmiss hG hreg).match_finished_run inv run
+  (relSim C hok hregs hmiss hG hret hreg).match_finished_run inv run
 
 omit [DecidableEq L.Instr] in
 /-- **Regions through `RegionRefines`.** The region-entry hypothesis `hreg` of `relSim` from a

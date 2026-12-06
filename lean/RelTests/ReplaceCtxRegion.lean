@@ -213,7 +213,7 @@ theorem ctx_region_match {P : Perm 8} {l r f : St}
   obtain ⟨g, hg, _, ag, _⟩ := Ctx.match_run (live := live) C (Ctx.rowsOk_of_ctxOk C ctx_ok fun q h => by simpa [C] using h)
     (fun r => List.mem_finRange r)
     (fun _ _ _ _ _ _ _ e _ => by cases e <;> simp [MissesRd])
-    (fun _ _ _ _ _ => trivial) (hreg P) inv run
+    (fun _ _ _ _ _ => trivial) (fun _ _ _ _ h _ => by simp [C] at h) (hreg P) inv run
   refine ⟨g, hg, ?_⟩
   have hf : dom f.pc = false := by
     have := run_not_in run
