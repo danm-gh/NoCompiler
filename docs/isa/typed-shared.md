@@ -142,3 +142,77 @@ follow the migration plan above.
 - **Thumb-2.** Compared with AArch64 migration commit `e72a8617`, using the
   same linked Cortex-M4/M7 proof inputs. All 33 boolean verdicts across loop,
   typed memory safety, equivalence-side types, returns and calls matched.
+
+## Point invariants across calls
+
+The leaf prefix theorem and the ranked function theorem answer different
+questions. The ranked theorem may compose a complete callee run using
+`CallTarget.callOfHolds`. Gen's prefix premise quantifies over machine
+instructions, so it includes the state at the callee's first instruction
+and states inside the callee. Use one proof of each instruction rule and
+derive both the summarized theorem and the machine-prefix theorem from it.
+
+### Checked call edges and active frames
+
+For a linked component, use the checked function table to resolve an
+instruction PC to an owner and point. The proof needs in-bounds and
+uniqueness facts for table lookup. A call instruction additionally resolves
+the callee and the caller's continuation. Do not model a call by jumping
+directly from the caller point to the continuation in the machine-prefix
+theorem.
+
+Use a proof-only stack of activation records. The active frame supplies the
+function and current point, the callee entry state, entry valuation and
+borrowed footprints, the delegated permission and the point's `Holds`
+witness. A suspended frame retains its own entry environment, return site,
+and the continuation evidence produced by the checked call rule. Keep the
+continuation relation over the callee entry and actual return state. The
+suspended frame need not satisfy its old `Holds` while the callee is changing
+delegated memory. The proof uses the loan containment and the return frame
+condition to reconstruct the caller's new `Holds`.
+
+| Transition | Required evidence |
+|---|---|
+| Ordinary instruction | The checked micro-operation transfer and the checked successor yield the next point under the same activation. |
+| Call | The concrete link/transfer reaches the resolved checked callee entry. Its `CallContract.Holds`, the typed callee precondition and executable code agreement justify constructing the active callee frame. The caller's return link and checked continuation are recorded in the suspended frame. |
+| Return | The concrete result meets the callee postcondition and frame, goes to the suspended continuation, and restores the caller's permission context. Check the ABI preservation facts and apply the existing checked call-resumption rule to reconstruct the caller type. The outermost return instead exits the component. |
+| External or opaque callee | The existing summary can still justify caller-to-return checking where the checker supports it. A per-instruction typed claim inside the opaque callee requires a checked body and point table. Keep those PCs outside the typed view unless such evidence is supplied. |
+
+For the first rollout, use an already checked linked component with resolved
+ordinary calls and returns. Use its fixed image, domain and root permission.
+The step-preservation premise compares a permitted checked step to the actual
+step in Gen by the target's `step_restrict` or equivalent determinism. An
+opaque frame, if later admitted, needs a proof that every reachable interior
+step preserves the suspended continuation and that a checked return is its
+only route back to typed points. An entry/exit summary alone cannot give that
+prefix property.
+
+### Common theorem and relational use
+
+State the invariant as an existential active frame and suspended stack over
+a concrete state. The existing entry rule establishes it initially. One
+generic `reach_inv` proves preservation on concrete `Core.Steps` from
+the ordinary/push/pop proof. The induction does not need termination. Keep
+any acyclicity or rank restriction of the current typed checker when proving
+the entry and step lemmas, and use ranked soundness separately to establish
+totality. Directly reusing `Core.CallProof` requires exposing the entry and
+return evidence currently consumed by its summarized composition. Hardware
+ABI facts, instruction decode, and mapped-memory or code-protection
+requirements stay with the target.
+
+Gen's `var r` names the root entry register. A callee's signature variables
+describe *its* entry, so a callee view cannot expose them as root `var r`.
+First expose only facts about current registers at reached callee PCs, using
+the local typed valuation as an existential witness. Keep root entry
+bindings wherever the root frame is active. Later a symbolic call-entry
+snapshot can expose the local entry bindings if the Gen `Rep` proof relates
+them to the actual activation. A recursive activation or the same callee
+called at two sites still needs a separate entry witness per dynamic
+activation.
+
+Validate first with a checked leaf (existing theorem), then with a caller
+that reaches an interior callee point and resumes at its continuation.
+Include two call sites to the same callee with different argument values
+to catch accidental reuse of an entry environment. Include a delegated
+write and a return that clobbers caller-saved registers. Preserve the
+caller and callee checker booleans and replay each checked certificate.
