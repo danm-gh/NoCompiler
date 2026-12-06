@@ -293,34 +293,6 @@ theorem ret_target {ra : Word} (h : aligned ra 4) :
     rw [this, Bool.false_and]
   · simp [hi, hi0]
 
-/-- A strict scan (with an `e'` outside `D`: no static successor in `D` at all) gives the scan at
-    any entry `e` (`cfiHyp_of_scan`'s form). -/
-theorem cfiOk_strict {fetch : Word → Option (Width × BitVec 32)} {D : Dom} {e' : Word}
-    (he' : ¬ D.mem e') {pc : Word} (h : cfiOk fetch D e' pc = true) (e : Word) :
-    cfiOk fetch D e pc = true := by
-  simp only [cfiOk, Bool.or_eq_true, decide_eq_true_eq] at h ⊢
-  rcases h with h | h
-  · exact .inl h
-  · right
-    revert h
-    cases fetch pc with
-    | none => simp
-    | some raw =>
-      simp only
-      cases decodeFetched raw with
-      | none => simp
-      | some op =>
-        simp only
-        cases staticSuccs pc raw.1 op with
-        | none => simp
-        | some L =>
-          simp only [List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not,
-            beq_iff_eq]
-          intro h t ht
-          rcases h t ht with h1 | h1
-          · exact .inl h1
-          · exact .inl (h1 ▸ he')
-
 /-- **The invariant holds at every reached state.** -/
 theorem entInv_reached {D : Dom} {e e' : Word} {S : List Word}
     (hcfi : CfiHyp E imgL P s0 D e)
