@@ -13,7 +13,7 @@ use crate::point::{Point, intersect_facts, intersect_slots};
 use crate::presburger::{self, Verdict};
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, Mode, SInv, SLin};
-use crate::transfer::{AddSub, Operand};
+use crate::transfer::{AddSub, Operand, branch};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -2608,18 +2608,22 @@ impl<'a> FnCheck<'a> {
                         if op == BrOp::Blt { (lt, ge) } else { (ge, lt) }
                     }
                 };
-                let mut out = Vec::new();
-                for (tgt, f) in [(t, taken), (next, not)] {
-                    // an edge whose condition the facts refute is never taken; asked as
-                    // Ψ ⊢ ¬f rather than Ψ ∧ f ⊢ false, so unrelated facts are left out
-                    if self.prove(&st, &Formula::negate(f.clone()), "edge reachable?") {
-                        continue;
-                    }
-                    let mut s = st.clone();
-                    self.add_fact(&mut s, f);
-                    out.push((tgt, s));
-                }
-                Ok(out)
+                Ok(branch(
+                    &st,
+                    [(t, Some(taken)), (next, Some(not))],
+                    &[],
+                    |st, mut facts| {
+                        let f = facts.pop().expect("RV64 branch supplies one guard");
+                        // An edge whose condition the facts refute is never taken. Ask
+                        // Ψ ⊢ ¬f, so unrelated facts are left out.
+                        if self.prove(st, &Formula::negate(f.clone()), "edge reachable?") {
+                            return None;
+                        }
+                        let mut point = st.clone();
+                        self.add_fact(&mut point, f);
+                        Some(point)
+                    },
+                ))
             }
             Instr::Jal { rd, target } => match target {
                 Target::Local(t) => Ok(vec![(t, st)]),

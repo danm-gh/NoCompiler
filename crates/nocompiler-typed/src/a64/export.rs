@@ -6,17 +6,13 @@
 //! Not trusted: the Lean checker re-checks the record against the decoded image.
 
 use super::check::{FnResult, Report, Ty};
-use crate::export::{lean_formula, lean_ident, lean_lin, lean_sig, lean_sigcap};
+use crate::export::{lean_bindings, lean_formula, lean_ident, lean_lin, lean_sig, lean_sigcap};
 use crate::syntax::FnKind;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 fn lean_ty(t: &Ty, facts: &str) -> String {
-    let regs: Vec<String> = t
-        .regs
-        .iter()
-        .map(|(r, e)| format!("({r}, {})", lean_lin(e)))
-        .collect();
+    let regs = lean_bindings(&t.regs);
     let flags = match &t.extra.flags {
         None => String::new(),
         Some(fl) => format!(
@@ -30,24 +26,12 @@ fn lean_ty(t: &Ty, facts: &str) -> String {
     let slots = if t.slots.wide.is_empty() {
         String::new()
     } else {
-        let v: Vec<String> = t
-            .slots
-            .wide
-            .iter()
-            .map(|(c, e)| format!("({c}, {})", lean_lin(e)))
-            .collect();
-        format!(", slots := [{}]", v.join(", "))
+        format!(", slots := {}", lean_bindings(&t.slots.wide))
     };
     let slots4 = if t.slots.narrow.is_empty() {
         String::new()
     } else {
-        let v: Vec<String> = t
-            .slots
-            .narrow
-            .iter()
-            .map(|(c, e)| format!("({c}, {})", lean_lin(e)))
-            .collect();
-        format!(", slots4 := [{}]", v.join(", "))
+        format!(", slots4 := {}", lean_bindings(&t.slots.narrow))
     };
     let vdirty = if t.extra.vdirty.is_empty() {
         String::new()
@@ -75,10 +59,7 @@ fn lean_ty(t: &Ty, facts: &str) -> String {
             .collect();
         format!(", own := [{}]", v.join(", "))
     };
-    format!(
-        "{{ regs := [{}], facts := {facts}{flags}{slots}{slots4}{vdirty}{own} }}",
-        regs.join(", ")
-    )
+    format!("{{ regs := {regs}, facts := {facts}{flags}{slots}{slots4}{vdirty}{own} }}")
 }
 
 /// Share equal suffixes of program-point facts as ordinary Lean definitions.

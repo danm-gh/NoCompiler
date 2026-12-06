@@ -96,12 +96,18 @@ pub(crate) fn lean_sigcap(c: &SigCap) -> String {
     lean_cap(&c.guard, &c.kind)
 }
 
-fn lean_regs(v: &[(Reg, Lin)]) -> String {
-    let x: Vec<String> = v
-        .iter()
-        .map(|(r, e)| format!("({}, {})", r.0, lean_lin(e)))
+pub(crate) fn lean_bindings<'a, K: std::fmt::Display>(
+    v: impl IntoIterator<Item = (K, &'a Lin)>,
+) -> String {
+    let bindings: Vec<_> = v
+        .into_iter()
+        .map(|(key, expr)| format!("({key}, {})", lean_lin(expr)))
         .collect();
-    format!("[{}]", x.join(", "))
+    format!("[{}]", bindings.join(", "))
+}
+
+fn lean_regs(v: &[(Reg, Lin)]) -> String {
+    lean_bindings(v.iter().map(|(r, e)| (r.0, e)))
 }
 
 fn conj(fs: &[Formula]) -> Formula {
@@ -158,10 +164,7 @@ fn lean_hcap(c: &Cap, borrow_ids: &[u32]) -> String {
 }
 
 fn lean_sty(st: &State, borrow_ids: &[u32], extra: &[Formula]) -> String {
-    let regs: Vec<(Reg, Lin)> = Reg::all()
-        .skip(1)
-        .map(|r| (r, st.regs[r.0 as usize].clone()))
-        .collect();
+    let regs = lean_bindings(Reg::all().skip(1).map(|r| (r.0, &st.regs[r.0 as usize])));
     let facts: Vec<String> = st
         .facts
         .iter()
@@ -169,17 +172,11 @@ fn lean_sty(st: &State, borrow_ids: &[u32], extra: &[Formula]) -> String {
         .chain(extra.iter().map(lean_formula))
         .collect();
     let caps: Vec<String> = st.caps.iter().map(|c| lean_hcap(c, borrow_ids)).collect();
-    let slots: Vec<String> = st
-        .slots
-        .iter()
-        .map(|(k, e)| format!("({k}, {})", lean_lin(e)))
-        .collect();
+    let slots = lean_bindings(&st.slots);
     format!(
-        "{{ regs := {}, facts := [{}], caps := [{}], slots := [{}], depth := {} }}",
-        lean_regs(&regs),
+        "{{ regs := {regs}, facts := [{}], caps := [{}], slots := {slots}, depth := {} }}",
         facts.join(", "),
         caps.join(", "),
-        slots.join(", "),
         st.extra.depth
     )
 }

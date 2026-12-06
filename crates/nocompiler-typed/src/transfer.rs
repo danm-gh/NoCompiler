@@ -1,5 +1,6 @@
 //! ISA-independent transfer of lowered integer expressions.
 
+use crate::formula::Formula;
 use crate::lin::Lin;
 
 pub(crate) enum Operand<R> {
@@ -53,4 +54,22 @@ impl<R> AddSub<R> {
         .ok_or(ArithmeticOverflow)?;
         Ok(Some(Arithmetic { lhs, rhs, value }))
     }
+}
+
+/// Two outgoing Typed edges, in instruction order. The ISA supplies the
+/// conditions and decides where facts enter its point and whether to prune.
+pub(crate) fn branch<S>(
+    source: &S,
+    successors: [(usize, Option<Formula>); 2],
+    requirements: &[Formula],
+    mut assume: impl FnMut(&S, Vec<Formula>) -> Option<S>,
+) -> Vec<(usize, S)> {
+    successors
+        .into_iter()
+        .filter_map(|(target, guard)| {
+            let mut facts = requirements.to_vec();
+            facts.extend(guard);
+            assume(source, facts).map(|point| (target, point))
+        })
+        .collect()
 }

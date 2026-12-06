@@ -17,7 +17,7 @@ use crate::presburger::{Verdict, prove};
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, SInv};
 use crate::target::Target;
-use crate::transfer::{AddSub, Arithmetic, Operand};
+use crate::transfer::{AddSub, Arithmetic, Operand, branch};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The flags as the rules know them: those of `a − b` (`sub`) or `a + b`.
@@ -585,6 +585,23 @@ impl Ck<'_> {
         }
     }
 
+    fn conditional(
+        s: &Ty,
+        taken: usize,
+        next: usize,
+        conditions: Option<(Vec<Formula>, Formula, Formula)>,
+    ) -> Vec<(usize, Ty)> {
+        let (facts, yes, no) = match conditions {
+            Some((facts, yes, no)) => (facts, Some(yes), Some(no)),
+            None => (vec![], None, None),
+        };
+        branch(s, [(taken, yes), (next, no)], &facts, |point, facts| {
+            let mut point = point.clone();
+            point.facts.splice(0..0, facts);
+            Some(point)
+        })
+    }
+
     /// The successors of point `k` and the types there (the Lean `succs`), or the return.
     fn step(&mut self, k: usize, s: &Ty) -> F<Option<Vec<(usize, Ty)>>> {
         let p = &self.f.instrs[k];
@@ -646,23 +663,17 @@ impl Ck<'_> {
                 w32,
             } => {
                 let j = self.target(target);
-                match self.read(s, *rt) {
-                    Some(e) => {
-                        // the register at the instruction's width is zero
-                        let z = Formula::Dvd(if *w32 { 1i128 << 32 } else { TWO64 }, e);
-                        let (taken, fall) = if *nz {
-                            (Formula::negate(z.clone()), z)
-                        } else {
-                            (z.clone(), Formula::negate(z))
-                        };
-                        let mut st = s.clone();
-                        st.facts.insert(0, taken);
-                        let mut sf = s.clone();
-                        sf.facts.insert(0, fall);
-                        vec![(j, st), (next, sf)]
-                    }
-                    None => vec![(j, s.clone()), (next, s.clone())],
-                }
+                let conditions = self.read(s, *rt).map(|e| {
+                    // The register at the instruction's width is zero.
+                    let z = Formula::Dvd(if *w32 { 1i128 << 32 } else { TWO64 }, e);
+                    let (taken, fall) = if *nz {
+                        (Formula::negate(z.clone()), z)
+                    } else {
+                        (z.clone(), Formula::negate(z))
+                    };
+                    (vec![], taken, fall)
+                });
+                Self::conditional(s, j, next, conditions)
             }
             Ins::BCond { cond, target } => {
                 let j = self.target(target);
@@ -670,20 +681,11 @@ impl Ck<'_> {
                     Some(fl) => self.cond_info(s, fl, *cond),
                     None => None,
                 };
-                match info {
-                    Some((ds, p)) => {
-                        let mut st = s.clone();
-                        let mut sf = s.clone();
-                        let mut taken = ds.clone();
-                        taken.push(p.clone());
-                        let mut fall = ds;
-                        fall.push(Formula::negate(p));
-                        st.facts.splice(0..0, taken);
-                        sf.facts.splice(0..0, fall);
-                        vec![(j, st), (next, sf)]
-                    }
-                    None => vec![(j, s.clone()), (next, s.clone())],
-                }
+                let conditions = info.map(|(facts, p)| {
+                    let not = Formula::negate(p.clone());
+                    (facts, p, not)
+                });
+                Self::conditional(s, j, next, conditions)
             }
             Ins::Tbz {
                 nz,
@@ -692,36 +694,26 @@ impl Ck<'_> {
                 target,
             } => {
                 let j = self.target(target);
-                match self.read(s, *rt) {
-                    Some(e) => {
-                        // bit `bit` is 0 exactly when `e` modulo 2^(bit+1), a fresh `x`, is
-                        // below 2^bit (Lean `succs`, `.tbz`)
-                        let x = self.fresh_at(s);
-                        let vx = Lin::var(x);
-                        let m = 1i128 << (bit + 1);
-                        let ds = vec![
-                            Formula::Ge(vx.clone()),
-                            Formula::lt(&vx, &Lin::konst(m)).unwrap(),
-                            Formula::Dvd(m, e.sub(&vx).unwrap_or_default()),
-                        ];
-                        let z = Formula::lt(&vx, &Lin::konst(1i128 << bit)).unwrap();
-                        let (pt, pf) = if *nz {
-                            (Formula::negate(z.clone()), z)
-                        } else {
-                            (z.clone(), Formula::negate(z))
-                        };
-                        let mut st = s.clone();
-                        let mut sf = s.clone();
-                        let mut taken = ds.clone();
-                        taken.push(pt);
-                        let mut fall = ds;
-                        fall.push(pf);
-                        st.facts.splice(0..0, taken);
-                        sf.facts.splice(0..0, fall);
-                        vec![(j, st), (next, sf)]
-                    }
-                    None => vec![(j, s.clone()), (next, s.clone())],
-                }
+                let conditions = self.read(s, *rt).map(|e| {
+                    // bit `bit` is 0 exactly when `e` modulo 2^(bit+1), a fresh `x`, is
+                    // below 2^bit (Lean `succs`, `.tbz`)
+                    let x = self.fresh_at(s);
+                    let vx = Lin::var(x);
+                    let m = 1i128 << (bit + 1);
+                    let ds = vec![
+                        Formula::Ge(vx.clone()),
+                        Formula::lt(&vx, &Lin::konst(m)).unwrap(),
+                        Formula::Dvd(m, e.sub(&vx).unwrap_or_default()),
+                    ];
+                    let z = Formula::lt(&vx, &Lin::konst(1i128 << bit)).unwrap();
+                    let (pt, pf) = if *nz {
+                        (Formula::negate(z.clone()), z)
+                    } else {
+                        (z.clone(), Formula::negate(z))
+                    };
+                    (ds, pt, pf)
+                });
+                Self::conditional(s, j, next, conditions)
             }
             Ins::B { target } => vec![(self.target(target), s.clone())],
             Ins::Ldr { .. } | Ins::Str { .. } => {
