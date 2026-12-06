@@ -1227,9 +1227,124 @@ private theorem vectorFlow_sound (ρ : Env) (ld : LdOp → Tm → Tm → Tm)
 private def finish (q : VectorSide) : Option Side :=
   if q.awaitingGuard then none else some q.flow.side
 
+private def layoutSlot (r : Nat) : Prop := 64 ≤ r ∧ (r - 64) % 17 = 0
+  deriving Decidable
+
+private def joinSlot (test : Tm) (yes no : Side) (r : Nat) : Tm :=
+  let a := yes.regs r
+  let b := no.regs r
+  if layoutSlot r then a
+  else if 32 ≤ r ∧ r < 39 then
+    if a.isB && b.isB then asB (nfIte test a b) else unk
+  else nfSel test a b
+
+/-- Join data paths at the same PC, with a common memory and vector layout. -/
+private def joinData (test : Tm) (yes no : Side) : Option Side :=
+  if yes.pc = no.pc ∧ yes.mem = no.mem ∧
+      (∀ j : Fin 32, esOf (yes.regs (vL j)) = esOf (no.regs (vL j))) then
+    some { yes with regs := joinSlot test yes no }
+  else none
+
+private theorem joinData_sound {ρ : Env} {test : Tm} {yes no merged : Side} {s : Arm64.State}
+    (joined : joinData test yes no = some merged)
+    (repr : if test.B ρ then Rep ρ yes s else Rep ρ no s) : Rep ρ merged s := by
+  unfold joinData at joined
+  split at joined
+  · rename_i same
+    cases joined
+    let side := if test.B ρ then yes else no
+    have h : Rep ρ side s := by
+      cases ht : test.B ρ <;> simpa [side, ht] using repr
+    have pc : side.pc = yes.pc := by
+      cases ht : test.B ρ <;> simp [side, ht, same.1]
+    have mem : side.mem = yes.mem := by
+      cases ht : test.B ρ <;> simp [side, ht, same.2.1]
+    have layout (j : Nat) (hj : j < 32) :
+        esOf (joinSlot test yes no (vL j)) = esOf (side.regs (vL j)) := by
+      have index : layoutSlot (vL j) := by simp [layoutSlot, vL, Nat.mul_comm]
+      have eq := same.2.2 ⟨j, hj⟩
+      cases ht : test.B ρ <;> simp [joinSlot, index, side, ht, eq]
+    have value (r : Nat) :
+        (nfSel test (yes.regs r) (no.regs r)).W ρ = (side.regs r).W ρ := by
+      cases ht : test.B ρ <;> simp [side, ht, W_nfSel]
+    refine ⟨pc ▸ h.1, h.2.1, ?_, ?_, mem ▸ h.2.2.2.2.1, ?_⟩
+    · intro r hr
+      have index : ¬layoutSlot r := fun eq => by have := eq.1; omega
+      have flag : ¬(32 ≤ r ∧ r < 39) := by omega
+      simpa [Gen.get, hr, joinSlot, index, flag, value] using h.2.2.1 r hr
+    · intro k hk
+      change k < 7 at hk
+      have index : ¬layoutSlot (32 + k) := fun eq => by have := eq.1; omega
+      have flag : 32 ≤ 32 + k ∧ 32 + k < 39 := by omega
+      change (joinSlot test yes no (32 + k)).isB = true →
+        (joinSlot test yes no (32 + k)).B ρ = _
+      simp only [joinSlot, index, flag, ite_false, Bool.and_eq_true]
+      by_cases known : (yes.regs (32 + k)).isB = true ∧ (no.regs (32 + k)).isB = true
+      · rw [ite_eq_left known]
+        intro _
+        have hb := h.2.2.2.1 k hk
+        change (side.regs (32 + k)).isB = true → (side.regs (32 + k)).B ρ = _ at hb
+        cases ht : test.B ρ
+        · simpa [side, ht] using hb (by simpa [side, ht] using known.2)
+        · simpa [side, ht] using hb (by simpa [side, ht] using known.1)
+      · rw [ite_eq_right known]
+        intro impossible
+        contradiction
+    · change VRep ρ (joinSlot test yes no) s
+      intro j hj i hi
+      have size := layout j hj
+      rw [size] at hi ⊢
+      have ilt : i < 16 := by
+        have he := esOf_ok (side.regs (vL j))
+        rcases okE_cases he with he | he | he | he <;> rw [he] at hi <;> omega
+      have index : ¬layoutSlot (vS j i) := by
+        simp only [layoutSlot, vS]
+        have mod : (64 + 17 * j + 1 + i - 64) % 17 = 1 + i := by omega
+        rw [mod]
+        omega
+      have flag : ¬(32 ≤ vS j i ∧ vS j i < 39) := by unfold vS; omega
+      simpa [joinSlot, index, flag, value] using h.vrep j hj i hi
+  · contradiction
+
+private def joinResult : Res → Res
+  | .fork c yes no =>
+    match joinData c yes no with
+    | some next => .next next
+    | none => .fork c yes no
+  | result => result
+
+private theorem joinResult_sound {ρ : Env} {s : Arm64.State} {result : Res}
+    (h : Gen.Covers mach 30 ρ s result) : Gen.Covers mach 30 ρ s (joinResult result) := by
+  cases result <;> try exact h
+  case fork c yes no =>
+    cases hj : joinData c yes no with
+    | none => simpa only [joinResult, hj] using h
+    | some merged =>
+      simp only [joinResult, hj, Gen.Covers]
+      apply joinData_sound hj
+      rcases h with ⟨ht, hy⟩ | ⟨hf, hn⟩
+      · simp [ht, hy]
+      · simp [hf, hn]
+
+private def joinConditional (i : Arm64.Instr ⊕ Ext.Instr) (result : Res) : Res :=
+  match i with
+  | .inl (.condSelect ..) | .inl (.condCompareReg ..) | .inl (.condCompareImm ..) =>
+    joinResult result
+  | _ => result
+
+private theorem joinConditional_sound {ρ : Env} {s : Arm64.State}
+    (i : Arm64.Instr ⊕ Ext.Instr) {result : Res}
+    (h : Gen.Covers mach 30 ρ s result) : Gen.Covers mach 30 ρ s (joinConditional i result) := by
+  cases i with
+  | inr _ => exact h
+  | inl i =>
+    cases i
+    case condSelect | condCompareReg | condCompareImm => exact joinResult_sound h
+    all_goals exact h
+
 /-- Symbolically run a lowered AArch64 instruction or extension. -/
 def symViaLowering (ld : LdOp → Tm → Tm → Tm) (i : Arm64.Instr ⊕ Ext.Instr) (q : Side) : Res :=
-  (Generic.Rel.sym Lower.isaAll (vectorFlow ld) 32 i { flow := { side := q } }).finish finish
+  joinConditional i ((Generic.Rel.sym Lower.isaAll (vectorFlow ld) 32 i { flow := { side := q } }).finish finish)
 
 theorem symViaLowering_sound {ρ : Env} {q : Side} {i : Arm64.Instr ⊕ Ext.Instr} {s t : Arm64.State}
     {ld : LdOp → Tm → Tm → Tm}
@@ -1240,6 +1355,7 @@ theorem symViaLowering_sound {ρ : Env} {q : Side} {i : Arm64.Instr ⊕ Ext.Inst
     ⟨(atView ρ q s).2 h, by
       constructor <;> intro _ _ _ absent <;> cases absent⟩
   have result := Generic.Rel.sym_sound Lower.isaAll (vectorFlow ld) (vectorFlow_sound ρ ld hld hu) 32 initial hex
+  apply joinConditional_sound
   apply Generic.Rel.Result.covers_finish mach (finish := finish) _ result
   intro q side hq hfinish
   unfold finish at hfinish
