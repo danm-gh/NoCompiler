@@ -107,6 +107,13 @@ theorem view_setPc (s : State) (p : Word) : { view s with pc := p } = view (s.se
 theorem view_setMem (s : State) (m : Word → Byte) :
     { view s with mem := m } = view (s.setMem m) := rfl
 
+/-- Clearing the temporary of a view changes nothing. -/
+theorem view_tmp_zero (s : State) : (view s).setReg none 0 = view s := by
+  simp only [MState.setReg, view]
+  congr 1
+  funext r
+  cases r <;> simp
+
 /-- After a temporary is used and cleared, the state is a view again. -/
 theorem view_clear (s : State) (v : Word) :
     ((view s).setReg none v).setReg none 0 = view s := by
