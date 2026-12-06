@@ -282,6 +282,13 @@ plan = "§4 composition: a changed instruction in unchanged code, clobbered call
 what = "on RV64 (Rel/ReplaceCtxRV64, the program of RelTests/ReplaceMainCtx), the shared context rows (Rel/ReplaceCtx) fail for a changed shared instruction, a register read without agreement, an indirect jump in shared code, a known return address the call does not establish, an unmarked region entry, an undeclared ret; the typed check (mainOk) fails for a region entry without a known ra, a return point where ra is not the entry ra, a missing region, a region certificate with a stack zone"
 lean = "RelTests.ReplaceMainCtxNegative"
 
+[[case]]
+id = "lean-replace-helper"
+label = "semantic-negative"
+plan = "§4 composition: a call outside the replaced regions; a changed instruction in unchanged code; a later read of a stack-zone value"
+what = "a region whose candidate calls an added helper (Rel/ReplaceCtxRV64 regionDR, RelTests/ReplaceHelperCtx) fails mainOk for an undeclared helper, a candidate domain without the helper's code, a different helper, and an undeclared stack zone"
+lean = "RelTests.ReplaceHelperCtx"
+
 # ---------------------------------------------------------------------------------------------
 # Whole-program replacement (A): regions of examples/rel/replace_loop_{l,r}.s (RelTests/ReplaceRV64).
 

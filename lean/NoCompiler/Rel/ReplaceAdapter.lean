@@ -73,4 +73,85 @@ theorem regionRefines_of_typedZ {cL cR : Code} {fL fR : Fn} {X : Cert} {T : TokE
     Typed.Sig.pre_of_regs hmf (sigWeaker_sound hw hpL fR.entry) (fun r => zt.regs r)
   exact (exec_top (Fn.check_sound_leaf fR cR T hcR hnR hpR' a t heR hpR)).mono (fun _ _ => trivial)
 
+/-! ## Regions with added helpers (right side calls new functions)
+
+The right function may call **added helpers**: functions of the candidate only, placed in free
+space and typed on the candidate image. Its domain is then `DR` (its own code and the helpers'
+domains, e.g. `fR.domIn E` of the helpers' environment), its totality comes from its `Meets` on
+`DR` (Theorem D over the helpers), and the relational certificate is checked on `DR` (the
+symbolic executor follows the calls into the helpers). Unary cut facts are left-only. -/
+
+/-- Unary cut facts only on the left (the right side's points are not one function's). -/
+def Cert.uniOkL (fL : Fn) (X : Cert) : Bool :=
+  X.cuts.all fun C => (C.retL || uniCheck false fL C.pcL C.uniL) && C.uniR.isEmpty
+
+/-- The left part of `uni_soundZ` (the right side has no unary facts). -/
+theorem uniFrom_leftOnly {cL cR : Code} {fL : Fn} {X : Cert} {T : TokEnv} {DR : Dom}
+    (hcL : fL.check cL = true) (hnL : fL.callees = []) (hpL' : fL.sig.isPartial = false)
+    (hu : X.uniOkL fL = true) {s t : State} {a : Val × TokFp}
+    (heL : Entry [(fL.entry, 4 * fL.size)] fL.entry s) (hpL : fL.sig.Pre T a.1 a.2 s) :
+    X.UniFrom cL [(fL.entry, 4 * fL.size)] cR DR s t := by
+  have hsL := check_struct hcL
+  intro C hC
+  have h := List.all_eq_true.1 hu C hC
+  simp only [Bool.and_eq_true, List.isEmpty_iff] at h
+  obtain ⟨h1, h2⟩ := h
+  refine ⟨fun hret u hs hpc hx f hf _ => ?_, fun _ _ _ _ f hf _ => ?_⟩
+  · rw [hret] at h1
+    exact uniCheck_sound (by simpa using h1) hsL
+      (reach_inv hcL hpL' hnL (fun k hk => fL.pcOf_mem hsL hk) heL hpL u hs) hpc hx f hf
+  · rw [h2] at hf; cases hf
+
+/-- `equiv_of_typed_leftZ` with the right side on a domain `DR` given by its `Meets`. -/
+theorem equiv_of_typed_leftZH {cL cR : Code} {fL fR : Fn} {X : Cert} {T : TokEnv} {DR : Dom}
+    (hcL : fL.check cL = true) (hnL : fL.callees = []) (hpL' : fL.sig.isPartial = false)
+    (hMR : Meets cR DR fR.entry T fR.sig)
+    (hck : checkV cL [(fL.entry, 4 * fL.size)] fL.entry cR DR fR.entry X = true)
+    (ht : TableOk X.table) (hpre : sigPreOk2 fL.sig fR.sig X.pre = true)
+    (hu : X.uniOkL fL = true ∨ (fR.check cR = true ∧ fR.callees = [] ∧
+      fR.sig.isPartial = false ∧ DR = [(fR.entry, 4 * fR.size)] ∧ X.uniOkWith fL fR = true))
+    (hw : sigWeaker fL.sig fR.sig = true) (hmf : fR.sig.memFree = true)
+    (s t : State) (a : Val × TokFp) (heL : Entry [(fL.entry, 4 * fL.size)] fL.entry s)
+    (hpL : fL.sig.Pre T a.1 a.2 s) (heR : Entry DR fR.entry t)
+    (zt : ZoneEntry X.entryZone fR.entry s t) :
+    (∀ sL, Run cL [(fL.entry, 4 * fL.size)] s sL → (fL.sig.spec T).Done a s sL) ∧
+    Exec cR ((fR.sig.spec T).perm a t) DR ((fR.sig.spec T).Done a t) t ∧
+    (∀ sL sR, Run cL [(fL.entry, 4 * fL.size)] s sL → Run cR DR t sR →
+      ObsFrom X.obs s sL sR t.mem) := by
+  have hpR0 := sigWeaker_sound hw hpL fR.entry
+  have hpR : fR.sig.Pre T a.1 a.2 t := Typed.Sig.pre_of_regs hmf hpR0 (fun r => zt.regs r)
+  have eL := Fn.check_sound_leaf fL cL T hcL hnL hpL' a s heL hpL
+  have hent : RelEntry [(fL.entry, 4 * fL.size)] DR s :=
+    ⟨heL.live, heL.ret, by rw [← zt.regs]; exact heR.ret, heL.retAligned⟩
+  refine ⟨Exec.run_all eL, hMR a t heR hpR, fun l r rl rr => ?_⟩
+  have uni : X.UniFrom cL [(fL.entry, 4 * fL.size)] cR DR s t := by
+    rcases hu with hu | ⟨hcR, hnR, hpR', rfl, hu⟩
+    · exact uniFrom_leftOnly hcL hnL hpL' hu heL hpL
+    · exact uni_soundZ hcL hcR hnL hnR hpL' hpR' hu heL hpL heR hpR zt.regs
+  exact checkV_soundZ hck ht heL.pc hent (sigPre2_sound hpre hpL hpR0) uni zt rl rr
+
+/-- The contract of `regionRefines_of_typedZH`: `typedZContract` with the right entry on `DR`. -/
+def typedZContractH (fL fR : Fn) (DR : Dom) (X : Cert) (T : TokEnv) :
+    Core.RegionContract State where
+  Rin s t := Entry [(fL.entry, 4 * fL.size)] fL.entry s ∧
+    (∃ a : Val × TokFp, fL.sig.Pre T a.1 a.2 s) ∧
+    Entry DR fR.entry t ∧ ZoneEntry X.entryZone fR.entry s t
+  Rout s t l r := ObsFrom X.obs s l r t.mem
+
+/-- **Adapter with added helpers.** -/
+theorem regionRefines_of_typedZH {cL cR : Code} {fL fR : Fn} {X : Cert} {T : TokEnv} {DR : Dom}
+    (hcL : fL.check cL = true) (hnL : fL.callees = []) (hpL' : fL.sig.isPartial = false)
+    (hMR : Meets cR DR fR.entry T fR.sig)
+    (hck : checkV cL [(fL.entry, 4 * fL.size)] fL.entry cR DR fR.entry X = true)
+    (ht : TableOk X.table) (hpre : sigPreOk2 fL.sig fR.sig X.pre = true)
+    (hu : X.uniOkL fL = true ∨ (fR.check cR = true ∧ fR.callees = [] ∧
+      fR.sig.isPartial = false ∧ DR = [(fR.entry, 4 * fR.size)] ∧ X.uniOkWith fL fR = true))
+    (hw : sigWeaker fL.sig fR.sig = true) (hmf : fR.sig.memFree = true) :
+    Core.RegionRefines (Step cL Perm.top) (Step cR Perm.top)
+      (inDom [(fL.entry, 4 * fL.size)]) (inDom DR) (typedZContractH fL fR DR X T) := by
+  rintro s t ⟨heL, ⟨a, hpL⟩, heR, zt⟩
+  have eq := equiv_of_typed_leftZH hcL hnL hpL' hMR hck ht hpre hu hw hmf s t a heL hpL heR zt
+  exact ⟨fun _ l r _ hl hr => eq.2.2 l r (run_iff_core.mpr hl) (run_iff_core.mpr hr),
+    fun _ => (exec_top eq.2.1).mono (fun _ _ => trivial)⟩
+
 end NoCompiler.Rel
