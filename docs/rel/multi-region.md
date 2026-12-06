@@ -159,7 +159,7 @@ library form of a region is `START:END:CAND.s[:FN]` or `FUNC:CAND.s[:FN]`, optio
 `@Module.theorem`. The generator:
 
 1. Sorts the regions and rejects overlapping ones and regions outside the executable segment.
-2. Runs `nocompiler-rel l4` once per region (docs/rel/replacement.md §18). Region `k` becomes
+2. Runs the L4 generator (`verify ORIG.elf:FUNC CAND.s`) once per region (docs/rel/replacement.md §18). Region `k` becomes
    the single-region instance `L4Gen.<NAME>R<k>` over the same original file. It proves the
    region pair, the region checks, and the strict CFI scan, and supplies H-cfi and H-entry for
    that region. Both are statements about the original only, so they hold unchanged in the
@@ -227,7 +227,7 @@ The generator takes the hand theorem as `--region-proof FUNC=Module.theorem`. It
 **Limit.** The region instance `L4Gen.<NAME>R<k>` still runs the region's checks: its `Elf`
 imports `RegionOk`. A region whose checks fail therefore needs the single-region generator to emit
 `Region`, `Elf`, `Cfi` and `Hyps` without `RegionOk` when a region proof is given (A,
-`--region-proof` of `nocompiler-rel l4`). The multi-region side uses only `R.codeL`, `R.codeR`,
+`--region-proof` of `verify`). The multi-region side uses only `R.codeL`, `R.codeR`,
 `R.fnL`, the `Elf` fetch and bind lemmas, `Cfi` and `Hyps` of a hand region.
 
 **person: not yet.** Requant (B2) passes every check of the single-region instance. The second
