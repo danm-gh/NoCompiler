@@ -56,6 +56,10 @@ structure Rules where
   /-- The instruction-level arithmetic rules (`Fn.arith`), for the operations the lowering
       leaves opaque (`Machine.lean`'s evaluation). -/
   arith : STy → Instr → Option STy
+  /-- The frame slot of an access `off(rs)` (`Fn.slotAt`). -/
+  slot : STy → Reg → BitVec 12 → Option Nat
+  /-- `addi sp, sp, imm`: the prologue or the epilogue (`Fn.frameStep`). -/
+  frame : STy → BitVec 12 → Option STy
 
 /-- The RV64 load a lowered access stands for. -/
 def ldOf (acc : Access) : Option LdOp :=
@@ -127,13 +131,40 @@ def instrOfExp (rd : Reg) (e : VExp 64 LReg) : Option Instr :=
     | _ => none
   | _ => none
 
+/-- The register and offset of an RV64 address (`Lower.eaExp`). -/
+def addrOf : VExp 64 LReg → Option (Reg × BitVec 12)
+  | .bin .add (.reg (some rs)) (.lit c) =>
+    if (c.setWidth 12).signExtend 64 = c then some (rs, c.setWidth 12) else none
+  | _ => none
+
+/-- The frame slot an address names, for an access of the given kind. -/
+def slotOf (R : Rules) (S : STy) (a : VExp 64 LReg) : Option Nat :=
+  (addrOf a).bind fun p => R.slot S p.1 p.2
+
+/-- The immediate of `addi sp, sp, imm`. -/
+def frameImm : Option Instr → Option (BitVec 12)
+  | some (.iop .addi rd rs imm) => if rd = 2 ∧ rs = 2 then some imm else none
+  | _ => none
+
+/-- The type after storing a register of expression `v` to frame slot `j`. -/
+def slotPut (S : STy) (j : Nat) (v : Option IExpr) : STy :=
+  { S with slots := (match v with
+    | some e => [(j, e)]
+    | none => []) ++ S.slots.filter (·.1 != j) }
+
 def step (f : Fn) (R : Rules) (q : Q) : RV64.Lower.Op → Option Q
   | .guard c => if known q c = some true then some q else none
   | .setPc e => (Generic.Known.eval (fun _ => none) q.pc (fun _ => none) e).map fun pc => { q with pc }
   -- a register write: its affine expression, else a fresh word (`sp` and `x0` are not written
   -- here: the frame rules own `sp`, and a lowering never writes `x0`)
+  -- `sp`: only `addi sp, sp, imm`, by the frame rules
   | .setReg (some rd) e =>
-    if rd = 0 ∨ rd = 2 then none else
+    if rd = 0 then none else
+    if rd = 2 then
+      match frameImm (instrOfExp 2 e) with
+      | some imm => (R.frame q.S imm).map fun S => { q with S }
+      | none => none
+    else
     match affine q e with
     | some ie => some { q with S := q.S.setReg rd (some ie) }
     | none =>
@@ -144,11 +175,22 @@ def step (f : Fn) (R : Rules) (q : Q) : RV64.Lower.Op → Option Q
   -- a load into a register other than `x0`/`sp`, at an affine address (`Fn.loadE`)
   | .load (some rd) acc a =>
     if rd = 0 ∨ rd = 2 then none else
-    match ldOf acc, affine q a with
-    | some op, some a0 => (R.load q.S op rd a0).map fun S => { q with S }
-    | _, _ => none
+    match ldOf acc with
+    | none => none
+    | some op =>
+      -- a doubleword frame slot, else `Fn.loadE` at the affine address
+      match (if op = .ld then slotOf R q.S a else none) with
+      | some j => some { q with S := q.S.setReg rd (q.S.slots.lookup j) }
+      | none =>
+        match affine q a with
+        | some a0 => (R.load q.S op rd a0).map fun S => { q with S }
+        | none => none
   -- a store of a register at an affine address (`Fn.storeE`)
   | .store acc a (.reg (some r)) =>
+    -- a doubleword frame slot, else `Fn.storeE` at the affine address
+    match (if acc = RV64.Lower.acc 8 false then slotOf R q.S a else none) with
+    | some j => some { q with S := slotPut q.S j (q.S.reg r) }
+    | none =>
     match affine q a with
     | some a0 =>
       if acc = RV64.Lower.acc acc.bytes false ∧ 0 < acc.bytes then

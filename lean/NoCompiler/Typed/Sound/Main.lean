@@ -377,70 +377,28 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
     simp only [Fn.instrAt, Fn.loadOk, Bool.and_eq_true, bne_iff_ne, ne_eq] at hk1
     obtain ⟨hrd, hk1⟩ := hk1
     split at hk1
-    · -- a frame slot
-      rename_i j hj
-      obtain ⟨hok, s', hx, hI', hpc'⟩ := f.slotLoad_sound hst hI hrd hj
-      refine rn.exec' hd hI.live hi hok ?_
-      rw [hx, Runner.optR_some]
-      exact rn.later_next _ <| cont _ _ ι (k + 1) (by rw [hpc', hpc, f.pcOf_succ]) hI' (fun _ _ => rfl) hk1
-    · split at hk1
-      · -- a load into `x0`: by the rule itself
-        split at hk1
+    · -- a load into `x0`: by the rules themselves
+      split at hk1
+      · -- a frame slot
+        rename_i j hj
+        obtain ⟨hok, s', hx, hI', hpc'⟩ := f.slotLoad_sound hst hI hrd hj
+        refine rn.exec' hd hI.live hi hok ?_
+        rw [hx, Runner.optR_some]
+        exact rn.later_next _ <| cont _ _ ι (k + 1) (by rw [hpc', hpc, f.pcOf_succ]) hI' (fun _ _ => rfl) hk1
+      · split at hk1
         · rename_i S' hl
           obtain ⟨hok, s', hx, ι', g1, hI', hpc'⟩ := f.load_sound hprot hI hl hrd
           refine rn.exec' hd hI.live hi hok ?_
           rw [hx, Runner.optR_some]
           exact rn.later_next _ <| cont _ _ ι' (k + 1) (by rw [hpc', hpc, f.pcOf_succ]) hI' g1 hk1
         · cases hk1
-      · exact CtlFlow.Fn.flow_step hst rn cont hd hI hi hpc hk1
-  | store op rs1 rs2 off =>
-    simp only [Fn.instrAt, Fn.storeOk] at hk1
-    split at hk1
-    · -- a frame slot
-      rename_i j hj
-      obtain ⟨hok, s', hx, hI', hpc'⟩ := f.slotStore_sound (rs2 := rs2) hst hI hj
-      refine rn.exec' hd hI.live hi hok ?_
-      rw [hx, Runner.optR_some]
-      exact rn.later_next _ <| cont _ _ ι (k + 1) (by rw [hpc', hpc, f.pcOf_succ]) hI' (fun _ _ => rfl) hk1
     · exact CtlFlow.Fn.flow_step hst rn cont hd hI hi hpc hk1
+  | store op rs1 rs2 off =>
+    simp only [Fn.instrAt] at hk1
+    exact CtlFlow.Fn.flow_step hst rn cont hd hI hi hpc hk1
   | iop op rd rs imm =>
     simp only [Fn.instrAt] at hk1
-    split at hk1
-    · -- `sp` moves: the prologue or the epilogue
-      rename_i hrd2
-      simp only [beq_iff_eq] at hrd2; subst hrd2
-      unfold Fn.frameOk at hk1
-      simp only [Bool.and_eq_true, beq_iff_eq] at hk1
-      obtain ⟨⟨hop, hrs⟩, hk1⟩ := hk1
-      subst hop; subst hrs
-      split at hk1
-      · rename_i Fr e hfr he
-        split at hk1
-        · rename_i hc
-          simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at hc hk1
-          obtain ⟨⟨hd0, hF0⟩, himm⟩ := hc
-          obtain ⟨⟨⟨hids, h1⟩, h2⟩, hedge⟩ := hk1
-          obtain ⟨s', hx, hI', hpc'⟩ := f.framePush_sound (k := k) hst hI hfr hd0 hF0 he himm h1 h2
-            (of_decide_eq_true hids)
-          refine rn.exec' hd hI.live hi trivial ?_
-          rw [hx, Runner.optR_some]
-          exact rn.later_next _ <| cont _ _ ι (k + 1) (by rw [hpc', hpc, f.pcOf_succ]) hI' (fun _ _ => rfl) hedge
-        · split at hk1
-          · rename_i _ hc
-            simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at hc
-            obtain ⟨⟨hd1, hF0⟩, himm⟩ := hc
-            split at hk1
-            · rename_i cs hcs
-              simp only [Bool.and_eq_true] at hk1
-              obtain ⟨-, hedge⟩ := hk1
-              obtain ⟨s', hx, hI', hpc'⟩ := f.framePop_sound hst hI hfr hd1 hF0 he himm hcs
-              refine rn.exec' hd hI.live hi trivial ?_
-              rw [hx, Runner.optR_some]
-              exact rn.later_next _ <| cont _ _ ι (k + 1) (by rw [hpc', hpc, f.pcOf_succ]) hI' (fun _ _ => rfl) hedge
-            · cases hk1
-          · cases hk1
-      · cases hk1
-    · exact f.alu_step hst rn cont hd hI hi hpc hk1
+    exact f.alu_step hst rn cont hd hI hi hpc hk1
   | auipc rd imm =>
     simp only [Fn.instrAt] at hk1
     exact f.alu_step hst rn cont hd hI hi hpc hk1

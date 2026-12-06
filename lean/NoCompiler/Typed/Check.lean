@@ -275,9 +275,6 @@ def retWitness (S : STy) : Subst :=
 def ret (S : STy) : Bool :=
   f.retOk S (f.retWitness S)
 
-/-- The rules the lowering's transfers use (CtlFlow.lean). -/
-def rules : CtlFlow.Rules := ⟨f.branchFacts, f.loadE, f.storeE, f.arith⟩
-
 /-- The frame slot of an access `off(sp)` inside the frame, if it is one. -/
 def slotAt (S : STy) (rs : Reg) (off : BitVec 12) : Option Nat :=
   match f.frame with
@@ -285,22 +282,6 @@ def slotAt (S : STy) (rs : Reg) (off : BitVec 12) : Option Nat :=
     if rs == 2 && S.depth == F.size && F.size != 0 && 0 ≤ off.toInt && F.slots.contains off.toInt.toNat
     then some off.toInt.toNat else none
   | none => none
-
-def loadOk (k : Nat) (S : STy) (op : LdOp) (rd rs : Reg) (off : BitVec 12) : Bool :=
-  rd != 2 && match op, f.slotAt S rs off with
-    | .ld, some j => f.edge (some k) (S.setReg rd (S.slots.lookup j)) (k + 1)
-    -- `x0` by the rule itself; every other load through the lowering
-    | _, _ => if rd == 0 then (match f.load S op rd rs off with
-      | some S' => f.edge (some k) S' (k + 1)
-      | none => false) else CtlFlow.Fn.flowOk f f.rules k S (.load op rd rs off)
-
-def storeOk (k : Nat) (S : STy) (op : StOp) (rs1 rs2 : Reg) (off : BitVec 12) : Bool :=
-  match op, f.slotAt S rs1 off with
-  | .sd, some j =>
-    f.edge (some k) { S with slots := (match S.reg rs2 with
-      | some e => [(j, e)]
-      | none => []) ++ S.slots.filter (·.1 != j) } (k + 1)
-  | _, _ => CtlFlow.Fn.flowOk f f.rules k S (.store op rs1 rs2 off)
 
 /-- The prologue (Lemma 7 a): `sp` down by the frame size, a `rw` capability per
     address-taken range, with identities from the record at the next point when it has new
@@ -338,20 +319,34 @@ def framePop (S : STy) (F : Frame) (e : IExpr) (cs : List HCap) : STy :=
     slots := []
     caps := S.caps.filter fun c => !cs.any (·.id == c.id) }
 
-def frameOk (k : Nat) (S : STy) (op : IOp) (rs : Reg) (imm : BitVec 12) : Bool :=
-  op == .addi && rs == 2 &&
+
+/-- The prologue or the epilogue, `addi sp, sp, imm` (Lemma 7): the type after it. -/
+def frameStep (k : Nat) (S : STy) (imm : BitVec 12) : Option STy :=
   match f.frame, S.reg 2 with
   | some F, some e =>
     if S.depth == 0 && F.size != 0 && imm.toInt == -(F.size : Int) then
-      ((f.framePush k S F e).caps.map (·.id)).Nodup &&
-      S.ent (.le (.lit F.size) e) && S.ent (.lt e (.lit (2 ^ 64))) &&
-      f.edge (some k) (f.framePush k S F e) (k + 1)
+      if ((f.framePush k S F e).caps.map (·.id)).Nodup ∧ S.ent (.le (.lit F.size) e) = true ∧
+          S.ent (.lt e (.lit (2 ^ 64))) = true then some (f.framePush k S F e) else none
     else if S.depth == F.size && F.size != 0 && imm.toInt == (F.size : Int) then
       match framePopCaps S F e with
-      | some cs => (cs.map (·.id)).Nodup && f.edge (some k) (framePop S F e cs) (k + 1)
-      | none => false
-    else false
-  | _, _ => false
+      | some cs => if (cs.map (·.id)).Nodup then some (framePop S F e cs) else none
+      | none => none
+    else none
+  | _, _ => none
+
+/-- The rules the lowering's transfers use at point `k` (CtlFlow.lean). -/
+def rules (k : Nat) : CtlFlow.Rules :=
+  ⟨f.branchFacts, f.loadE, f.storeE, f.arith, f.slotAt, f.frameStep k⟩
+
+/-- A load: into `x0` by the rules themselves; every other one through the lowering (a frame
+    slot, else `Fn.loadE`). -/
+def loadOk (k : Nat) (S : STy) (op : LdOp) (rd rs : Reg) (off : BitVec 12) : Bool :=
+  rd != 2 && if rd == 0 then (match op, f.slotAt S rs off with
+    | .ld, some j => f.edge (some k) (S.setReg rd (S.slots.lookup j)) (k + 1)
+    | _, _ => match f.load S op rd rs off with
+      | some S' => f.edge (some k) S' (k + 1)
+      | none => false)
+  else CtlFlow.Fn.flowOk f (f.rules k) k S (.load op rd rs off)
 
 /-! ### Calls (the note's 呼出し rule, Lemma 8) -/
 
@@ -631,24 +626,24 @@ def tailRegOk (S : STy) (rs : Reg) (off : BitVec 12) : Bool :=
   | none => false
 
 /-- A register write: through the lowering (CtlFlow.lean); `sp` only by the frame rules. -/
-def aluOk (k : Nat) (S : STy) (i : Instr) : Bool := CtlFlow.Fn.flowOk f f.rules k S i
+def aluOk (k : Nat) (S : STy) (i : Instr) : Bool := CtlFlow.Fn.flowOk f (f.rules k) k S i
 
 /-- Check instruction `k`, decoded as `i`, at a point of type `S`. -/
 def instrAt (k : Nat) (S : STy) : Instr → Bool
   -- control transfers: interpreted through the shared lowering (CtlFlow.lean)
-  | .branch op rs1 rs2 off => CtlFlow.Fn.flowOk f f.rules k S (.branch op rs1 rs2 off)
+  | .branch op rs1 rs2 off => CtlFlow.Fn.flowOk f (f.rules k) k S (.branch op rs1 rs2 off)
   | .jal rd off =>
-    if rd == 1 then f.callOk k S off else rd == 0 && CtlFlow.Fn.flowOk f f.rules k S (.jal rd off)
+    if rd == 1 then f.callOk k S off else rd == 0 && CtlFlow.Fn.flowOk f (f.rules k) k S (.jal rd off)
   | .jalr rd rs1 off =>
     if rd == 1 then f.callRegOk k S rs1 off
     else rd == 0 && ((rs1 == 1 && off == 0 && f.ret S) || f.tailRegOk S rs1 off)
   | .load op rd rs off => f.loadOk k S op rd rs off
-  | .store op rs1 rs2 off => f.storeOk k S op rs1 rs2 off
+  | .store op rs1 rs2 off => CtlFlow.Fn.flowOk f (f.rules k) k S (.store op rs1 rs2 off)
   | .ecall => f.ecallOk k S
   | .unimp => false
   | .lui rd imm => f.aluOk k S (.lui rd imm)
   | .auipc rd imm => f.aluOk k S (.auipc rd imm)
-  | .iop op rd rs imm => if rd == 2 then f.frameOk k S op rs imm else f.aluOk k S (.iop op rd rs imm)
+  | .iop op rd rs imm => f.aluOk k S (.iop op rd rs imm)
   | .addiw rd rs imm => f.aluOk k S (.addiw rd rs imm)
   | .shift op rd rs sh => f.aluOk k S (.shift op rd rs sh)
   | .shiftw op rd rs sh => f.aluOk k S (.shiftw op rd rs sh)
