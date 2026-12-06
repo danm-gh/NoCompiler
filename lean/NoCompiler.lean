@@ -134,4 +134,4 @@ import NoCompiler.Armv7em.Rel.Main
 import NoCompiler.Armv7em.Rel.Infer
 import NoCompiler.Armv7em.Rel.TypedView
 import NoCompiler.Deployment.L2
-import NoCompiler.Deployment.ThumbReset
+import NoCompiler.Deployment.ThumbStartup
