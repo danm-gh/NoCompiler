@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use nocompiler_rv::isa::{Instr, Reg, decode};
 
-use super::{Text, rd, upper};
+use super::{Text, cjump, rd, upper};
 
 /// A dead map (pc, the registers that may differ) and the exception pcs.
 pub(super) type DeadMapX = (Vec<(u64, Vec<u8>)>, Vec<u64>);
@@ -75,10 +75,98 @@ fn returns_to(text: &Text, a: u64, b: u64, f: u64) -> BTreeSet<u64> {
     out
 }
 
+/// What the walk needs of a compressed instruction: the registers it reads, the one it writes,
+/// and where it goes.
+struct Rvc {
+    srcs: Vec<u8>,
+    dest: Option<u8>,
+    succ: RvcSucc,
+}
+
+enum RvcSucc {
+    /// pc + 2.
+    Next,
+    /// `c.j`: the target only.
+    Jump(u64),
+    /// `c.beqz`/`c.bnez`: pc + 2 and the target.
+    Branch(u64),
+    /// `c.jr ra` (`ret`).
+    Ret,
+    /// Any other dynamic jump, `c.ebreak` or an unknown encoding.
+    Stop,
+}
+
+/// The compressed instruction `h` at `pc` (RV64C, integer registers only; floating-point
+/// loads and stores read their base register).
+fn rvc(h: u32, pc: u64) -> Rvc {
+    let b = |lo: u32, n: u32| (h >> lo) & ((1 << n) - 1);
+    let rp = |lo: u32| 8 + b(lo, 3) as u8;
+    let r5 = |lo: u32| b(lo, 5) as u8;
+    let mk = |srcs: Vec<u8>, dest: Option<u8>| Rvc {
+        srcs,
+        dest,
+        succ: RvcSucc::Next,
+    };
+    let stop = Rvc {
+        srcs: vec![],
+        dest: None,
+        succ: RvcSucc::Stop,
+    };
+    match (h & 3, h >> 13) {
+        (0, 0) if h != 0 => mk(vec![2], Some(rp(2))),
+        (0, 1) => mk(vec![rp(7)], None),
+        (0, 2 | 3) => mk(vec![rp(7)], Some(rp(2))),
+        (0, 5) => mk(vec![rp(7)], None),
+        (0, 6 | 7) => mk(vec![rp(7), rp(2)], None),
+        (1, 0 | 1) => mk(vec![r5(7)], Some(r5(7))),
+        (1, 2) => mk(vec![], Some(r5(7))),
+        (1, 3) if r5(7) == 2 => mk(vec![2], Some(2)),
+        (1, 3) => mk(vec![], Some(r5(7))),
+        (1, 4) if b(10, 2) < 3 => mk(vec![rp(7)], Some(rp(7))),
+        (1, 4) => mk(vec![rp(7), rp(2)], Some(rp(7))),
+        (1, 5) => match cjump(h, pc) {
+            Some(t) => Rvc {
+                srcs: vec![],
+                dest: None,
+                succ: RvcSucc::Jump(t),
+            },
+            None => stop,
+        },
+        (1, 6 | 7) => match cjump(h, pc) {
+            Some(t) => Rvc {
+                srcs: vec![rp(7)],
+                dest: None,
+                succ: RvcSucc::Branch(t),
+            },
+            None => stop,
+        },
+        (2, 0) => mk(vec![r5(7)], Some(r5(7))),
+        (2, 1) => mk(vec![2], None),
+        (2, 2 | 3) => mk(vec![2], Some(r5(7))),
+        (2, 4) => match (b(12, 1), r5(7), r5(2)) {
+            (0, 1, 0) => Rvc {
+                srcs: vec![1],
+                dest: None,
+                succ: RvcSucc::Ret,
+            },
+            (0, _, 0) => stop,
+            (0, _, rs2) => mk(vec![rs2], Some(r5(7))),
+            (1, _, 0) => stop,
+            (1, rd, rs2) => mk(vec![rd, rs2], Some(rd)),
+            _ => stop,
+        },
+        (2, 5) => mk(vec![2], None),
+        (2, 6 | 7) => mk(vec![2, r5(2)], None),
+        _ => stop,
+    }
+}
+
 /// The dead map with exceptions: `(K, Xs)`, or `None` when an instruction reads a dead register,
-/// a dynamic jump that is neither a `ret` of a known function nor the `jalr ra` of an `auipc ra`
-/// pair is met with dead registers left, a compressed or undecoded instruction is met with dead
-/// registers left, or the walk enters the region `[lo, hi)`.
+/// a dynamic jump that is neither a `ret` (`jalr zero, 0(ra)` or `c.jr ra`) of a known function
+/// nor the `jalr ra` of an `auipc ra` pair is met with dead registers left, an undecoded
+/// instruction is met with dead registers left, or the walk enters the region `[lo, hi)`.
+/// Compressed instructions are read by `rvc` (what they read, write and where they go); the
+/// kernel's `deadOkX` decodes them itself.
 pub(super) fn dead_map_x(
     text: &Text,
     funcs: &[(u64, u64)],
@@ -112,7 +200,34 @@ pub(super) fn dead_map_x(
         let w = match text.fetch(pc) {
             None => continue,
             Some((4, w)) => w,
-            Some(_) => return None,
+            Some((_, h)) => {
+                let c = rvc(h, pc);
+                if c.srcs.iter().any(|r| k.contains(r)) {
+                    return None;
+                }
+                let mut k2 = k.clone();
+                if let Some(rd) = c.dest {
+                    k2.remove(&rd);
+                }
+                if k2.is_empty() {
+                    continue;
+                }
+                let succs: Vec<u64> = match c.succ {
+                    RvcSucc::Next => vec![pc + 2],
+                    RvcSucc::Jump(t) => vec![t],
+                    RvcSucc::Branch(t) => vec![pc + 2, t],
+                    RvcSucc::Ret => {
+                        let &(f, _) = funcs.iter().find(|(s, n)| *s <= pc && pc < s + n)?;
+                        xs.insert(pc);
+                        returns_to(text, a, b, f).into_iter().collect()
+                    }
+                    RvcSucc::Stop => return None,
+                };
+                for q in succs {
+                    join(&mut map, &mut work, q, &k2);
+                }
+                continue;
+            }
         };
         let i = decode(w)?;
         if let Instr::Ecall = i {
