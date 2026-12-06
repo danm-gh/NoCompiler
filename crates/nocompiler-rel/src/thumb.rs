@@ -93,14 +93,18 @@ fn code_def(name: &str, s: &Side) -> String {
         .iter()
         .map(|h| format!("0x{h:04x}#16"))
         .collect();
+    // the function and the functions it calls (run as part of it)
+    let dom: Vec<String> = std::iter::once((s.entry, s.size))
+        .chain(s.callees.iter().map(|c| (c.0, c.1)))
+        .map(|(a, n)| format!("(0x{a:x}#32, {n})"))
+        .collect();
     format!(
         "def code{name} : Armv7em.Code := ⟨0x{:x}#32, #[{}]⟩\n\
-         def D{name} : Armv7em.Dom32 := [(0x{:x}#32, {})]\n\
+         def D{name} : Armv7em.Dom32 := [{}]\n\
          def e{name} : Armv7em.Addr32 := 0x{:x}#32\n",
         s.base,
         hws.join(", "),
-        s.entry,
-        s.size,
+        dom.join(", "),
         s.entry
     )
 }

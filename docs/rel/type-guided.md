@@ -557,7 +557,7 @@ is shared: whichever inference proposes the certificate, the same Lean check dec
 |---|---|---|---|
 | RV64 | `infer.rs` (loop heads, samples, affine solve, alignments) | `Rel/Infer.lean` (`infer`, `withTable`; typed cut facts through `inferBlocks … uni`, `uniFor fnL fnR`) | — |
 | AArch64 | `a64_infer.rs` (callees run as part of the function since §3.4 level 0) | `A64/Rel/Infer.lean`, `InferTyped.lean` | — |
-| Thumb (Armv7-M) | `thumb_infer.rs` (`--infer rust`: mixed-width loop scan, lifted samples, equalities only for 32-bit registers) | `Armv7em/Rel/Infer.lean` (H, the default) | typed cut facts in both (needs Thumb `checkU`/`equiv_of_sigU` on main, D's integration); callees run as part of the function (§3.4 level 0: Thumb `bl` callee collection) |
+| Thumb (Armv7-M) | `thumb_infer.rs` (`--infer rust`: mixed-width loop scan, lifted samples, equalities only for 32-bit registers) | `Armv7em/Rel/Infer.lean` (H, the default) | typed cut facts in both (needs Thumb `checkU`/`equiv_of_sigU` on main, D's integration); callees: collected (`bl`/`b.w`, `deploy.rs`) and in `DL`/`DR`, tail calls proved; `bl` + `pop {.., pc}` need the Thumb symbolic step (`Armv7em/Rel/Exec.lean`: a `push {.., lr}`/`pop {.., pc}` frame is not explored today, with or without a call) |
 
 Status of the §8 items:
 
