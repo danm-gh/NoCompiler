@@ -32,11 +32,45 @@ def Holds (f : Fn) (T : TokEnv) (P : Perm) (s0 : State) (ι0 : Val) (F : TokFp) 
     ∀ y, y < f.fresh → ι' y = ι y
 
 theorem sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) (ι : Val) :
-    Generic.Transfer.Sound (transfer f.branchFacts) RV64.Lower.sem P (Holds f T P s0 ι0 F ι) where
+    Generic.Transfer.Sound (transfer f f.branchFacts) RV64.Lower.sem P (Holds f T P s0 ι0 F ι) where
   step := by
     intro q q' op m hs hq
     obtain ⟨s, ι', rfl, hpc, hI, hag⟩ := hq
     cases op <;> simp only [transfer, step, reduceCtorEq] at hs
+    case setReg d e =>
+      cases d with
+      | none => simp at hs
+      | some rd =>
+        simp only at hs
+        split at hs
+        · cases hs
+        rename_i hrd
+        have h0 : rd ≠ 0 := fun h => hrd (Or.inl h)
+        have h2 : rd ≠ 2 := fun h => hrd (Or.inr h)
+        cases hs
+        have hm : MOp.step RV64.Lower.sem (RV64.Lower.view s) (.setReg (some rd) e) =
+            (.ok (RV64.Lower.view (s.setReg rd (e.eval (RV64.Lower.view s)))), []) := by
+          simp only [MOp.step]; rw [RV64.Lower.view_setReg s rd _ h0]
+        have hpc0 : (s.setReg rd (e.eval (RV64.Lower.view s))).setPc s.pc =
+            s.setReg rd (e.eval (RV64.Lower.view s)) := by
+          rw [← RV64.Lower.State.setReg_pc s rd (e.eval (RV64.Lower.view s))]; rfl
+        refine ⟨_, [], hm, ?_, by simp⟩
+        split
+        · rename_i ie hie
+          have hv : HasInt ι' (e.eval (RV64.Lower.view s)) ie :=
+            Generic.Affine.eval_sound (fun x => Generic.Affine.signedLiteral_sound x)
+              (fun r x hr => by
+                cases r with
+                | none => cases hr
+                | some r => exact STy.reg_hasInt hI.regs hr)
+              (by show ((s.pc.toNat : Int)) % 2 ^ 64 = (IExpr.lit (q.pc.toNat : Int)).eval ι' % 2 ^ 64
+                  simp [IExpr.eval_lit, hpc]) hie
+          have hI' := hI.exact h2 hv s.pc
+          rw [hpc0] at hI'
+          exact ⟨_, ι', rfl, by simp [hpc], hI', hag⟩
+        · obtain ⟨ι'', g, hI'⟩ := hI.any hprot h2 (e.eval (RV64.Lower.view s)) s.pc
+          rw [hpc0] at hI'
+          exact ⟨_, ι'', rfl, by simp [hpc], hI', fun y hy => (g y hy).trans (hag y hy)⟩
     case guard c =>
       split at hs
       · rename_i hk
@@ -80,16 +114,16 @@ theorem sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) (ι : Val) :
           · simpa using hI2.addFacts (gf hev)
           · simpa using hI2.addFacts (gt hev)
 
-/-- A control transfer the checker accepted through the lowering, as one step of a run. -/
-theorem Fn.ctl_step (hst : f.StructSpec) {c : Code} {D : Dom} {Qf : State → Prop}
+/-- An instruction the checker accepted through the lowering, as one step of a run. -/
+theorem Fn.flow_step (hst : f.StructSpec) {c : Code} {D : Dom} {Qf : State → Prop}
     (rn : Runner c P D Qf) {k : Nat} {S : STy} {s : State} {ι : Val} {i : Instr}
     (cont : ∀ (S1 : STy) (s' : State) (ι1 : Val) (k' : Nat), s'.pc = f.pcOf k' →
       Inv f T P s0 ι0 S1 s' ι1 F → (∀ y : Nat, y < f.fresh → ι1 y = ι y) →
       f.edge (some k) S1 k' = true → rn.later s')
     (hd : D.mem s.pc) (hI : Inv f T P s0 ι0 S s ι F) (hi : c.instr s.pc = some i)
-    (hpc : s.pc = f.pcOf k) (hk : Fn.ctlOk f f.branchFacts k S i = true) : rn.R s := by
+    (hpc : s.pc = f.pcOf k) (hk : Fn.flowOk f f.branchFacts k S i = true) : rn.R s := by
   obtain ⟨s', q', hok, hx, hq', hpost⟩ :=
-    Generic.Transfer.checkInstruction_sound RV64.Lower.isa (transfer f.branchFacts)
+    Generic.Transfer.checkInstruction_sound RV64.Lower.isa (transfer f f.branchFacts)
       (sound (T := T) (P := P) (s0 := s0) (ι0 := ι0) (F := F) hst.protFresh ι)
       (s := s) (q := ⟨S, f.pcOf k⟩) ⟨s, ι, rfl, hpc, hI, fun _ _ => rfl⟩ hk
   obtain ⟨s'', ι', hv, hpc', hI', hag⟩ := hq'

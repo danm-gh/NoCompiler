@@ -243,23 +243,18 @@ theorem Fn.arith_step (hst : f.StructSpec) {c : Code} {P : Perm} {D : Dom} {Q : 
         (by rw [hpc', hpc, f.pcOf_succ]) hI' g1 hk))
     · cases hk
 
-/-- `auipc rd, imm` with its exact address. -/
-theorem Fn.auipc_step (hst : f.StructSpec) {c : Code} {P : Perm} {D : Dom} {Q : State → Prop} (rn : Runner c P D Q)
-    {s0 : State} {ι0 : Val} {F : TokFp} {k : Nat} {S : STy} {s : State} {ι : Val}
-    {rd : Reg} {imm : BitVec 20}
+/-- A register write: through the lowering when affine (`Fn.affineAlu`), else by `arith`. -/
+theorem Fn.alu_step (hst : f.StructSpec) {c : Code} {P : Perm} {D : Dom} {Q : State → Prop} (rn : Runner c P D Q)
+    {s0 : State} {ι0 : Val} {F : TokFp} {k : Nat} {S : STy} {s : State} {ι : Val} {i : Instr}
     (cont : ∀ (S1 : STy) (s' : State) (ι1 : Val) (k' : Nat), s'.pc = f.pcOf k' →
       Inv f T P s0 ι0 S1 s' ι1 F → (∀ y : Nat, y < f.fresh → ι1 y = ι y) →
       f.edge (some k) S1 k' = true → rn.later s')
-    (hd : D.mem s.pc) (hI : Inv f T P s0 ι0 S s ι F) (hi : c.instr s.pc = some (.auipc rd imm))
-    (hpc : s.pc = f.pcOf k) (hk : f.auipcOk k S rd imm = true) : rn.R s := by
-  unfold Fn.auipcOk at hk
-  simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hk
-  obtain ⟨hrd, hk⟩ := hk
-  refine rn.exec' hd hI.live hi trivial ?_
-  simp only [exec, Runner.optR_some]
-  refine rn.later_next _ <| cont _ _ ι (k + 1) (by simp only [State.setPc_pc]; rw [hpc, f.pcOf_succ])
-    (hI.exact hrd ?_ _) (fun _ _ => rfl) hk
-  rw [hpc]; unfold HasInt; simp [IExpr.eval_lit]
+    (hd : D.mem s.pc) (hI : Inv f T P s0 ι0 S s ι F) (hi : c.instr s.pc = some i)
+    (hpc : s.pc = f.pcOf k) (hk : f.aluOk k S i = true) : rn.R s := by
+  unfold Fn.aluOk at hk
+  split at hk
+  · exact CtlFlow.Fn.flow_step hst rn cont hd hI hi hpc hk
+  · exact f.arith_step hst rn cont hd hI hi hpc hk
 
 /-- A tail call (`tail`): the callee returns to this function's caller. -/
 theorem Fn.tail_step (hst : f.StructSpec) {c : Code} {D : Dom}
@@ -364,7 +359,7 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
   cases i with
   | branch op rs1 rs2 off =>
     simp only [Fn.instrAt] at hk1
-    exact CtlFlow.Fn.ctl_step hst rn cont hd hI hi hpc hk1
+    exact CtlFlow.Fn.flow_step hst rn cont hd hI hi hpc hk1
   | jal rd off =>
     simp only [Fn.instrAt] at hk1
     by_cases hr1 : rd = 1
@@ -376,7 +371,7 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
     rw [if_neg (by simpa using hr1)] at hk1
     simp only [Bool.and_eq_true, beq_iff_eq] at hk1
     obtain ⟨rfl, hk1⟩ := hk1
-    exact CtlFlow.Fn.ctl_step hst rn cont hd hI hi hpc hk1
+    exact CtlFlow.Fn.flow_step hst rn cont hd hI hi hpc hk1
   | jalr rd rs1 off =>
     simp only [Fn.instrAt] at hk1
     by_cases hr1 : rd = 1
@@ -478,19 +473,37 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
             · cases hk1
           · cases hk1
       · cases hk1
-    · exact f.arith_step hst rn cont hd hI hi hpc hk1
+    · exact f.alu_step hst rn cont hd hI hi hpc hk1
   | auipc rd imm =>
     simp only [Fn.instrAt] at hk1
-    exact f.auipc_step hst rn cont hd hI hi hpc hk1
+    exact f.alu_step hst rn cont hd hI hi hpc hk1
   | ecall =>
     simp only [Fn.instrAt] at hk1
     exact f.ecall_step hst rn hI hd hpc hi hk1
       (fun s' hx => rn.done_later _ ⟨Or.inr hx, Or.inr ⟨hx, trivial⟩⟩)
       (fun S1 s' ι1 hpc' hI1 hag he' => cont S1 s' ι1 (k + 1) hpc' hI1 hag he')
   | unimp => simp [Fn.instrAt] at hk1
-  | _ =>
+  | addiw rd rs imm =>
     simp only [Fn.instrAt] at hk1
     exact f.arith_step hst rn cont hd hI hi hpc hk1
+  | shiftw op rd rs sh =>
+    simp only [Fn.instrAt] at hk1
+    exact f.arith_step hst rn cont hd hI hi hpc hk1
+  | rwop op rd a b =>
+    simp only [Fn.instrAt] at hk1
+    exact f.arith_step hst rn cont hd hI hi hpc hk1
+  | uop op rd a =>
+    simp only [Fn.instrAt] at hk1
+    exact f.arith_step hst rn cont hd hI hi hpc hk1
+  | lui rd imm =>
+    simp only [Fn.instrAt] at hk1
+    exact f.alu_step hst rn cont hd hI hi hpc hk1
+  | shift op rd rs sh =>
+    simp only [Fn.instrAt] at hk1
+    exact f.alu_step hst rn cont hd hI hi hpc hk1
+  | rop op rd a b =>
+    simp only [Fn.instrAt] at hk1
+    exact f.alu_step hst rn cont hd hI hi hpc hk1
 
 /-- Theorems A, B and C together, for the instructions of `f`: from any point of the record
     whose invariant holds, every run stays in the function, is allowed by the permission,

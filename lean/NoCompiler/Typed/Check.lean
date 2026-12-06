@@ -652,17 +652,22 @@ def tailRegOk (S : STy) (rs : Reg) (off : BitVec 12) : Bool :=
   | some e => e.terms.isEmpty && f.tailAt S ((BitVec.ofInt 64 e.const + off.signExtend 64) &&& ~~~1)
   | none => false
 
-/-- `auipc rd, imm`: the address is known, since the checked image fixes where point `k` is. -/
-def auipcOk (k : Nat) (S : STy) (rd : Reg) (imm : BitVec 20) : Bool :=
-  rd != 2 && f.edge (some k)
-    (S.setReg rd (some (.lit ((f.pcOf k + (imm.setWidth 32 <<< 12).signExtend 64).toNat : Int)))) (k + 1)
+/-- Register writes the shared affine evaluator states exactly: checked through the lowering
+    (CtlFlow.lean); every other register write by the rules of `arith`. -/
+def affineAlu : Instr → Bool
+  | .lui .. | .auipc .. | .iop .addi .. | .rop .add .. | .rop .sub .. | .rop .sh1add ..
+  | .rop .sh2add .. | .rop .sh3add .. | .shift .slli .. => true
+  | _ => false
+
+def aluOk (k : Nat) (S : STy) (i : Instr) : Bool :=
+  if affineAlu i then CtlFlow.Fn.flowOk f f.branchFacts k S i else f.arithOk k S i
 
 /-- Check instruction `k`, decoded as `i`, at a point of type `S`. -/
 def instrAt (k : Nat) (S : STy) : Instr → Bool
   -- control transfers: interpreted through the shared lowering (CtlFlow.lean)
-  | .branch op rs1 rs2 off => CtlFlow.Fn.ctlOk f f.branchFacts k S (.branch op rs1 rs2 off)
+  | .branch op rs1 rs2 off => CtlFlow.Fn.flowOk f f.branchFacts k S (.branch op rs1 rs2 off)
   | .jal rd off =>
-    if rd == 1 then f.callOk k S off else rd == 0 && CtlFlow.Fn.ctlOk f f.branchFacts k S (.jal rd off)
+    if rd == 1 then f.callOk k S off else rd == 0 && CtlFlow.Fn.flowOk f f.branchFacts k S (.jal rd off)
   | .jalr rd rs1 off =>
     if rd == 1 then f.callRegOk k S rs1 off
     else rd == 0 && ((rs1 == 1 && off == 0 && f.ret S) || f.tailRegOk S rs1 off)
@@ -670,13 +675,13 @@ def instrAt (k : Nat) (S : STy) : Instr → Bool
   | .store op rs1 rs2 off => f.storeOk k S op rs1 rs2 off
   | .ecall => f.ecallOk k S
   | .unimp => false
-  | .lui rd imm => f.arithOk k S (.lui rd imm)
-  | .auipc rd imm => f.auipcOk k S rd imm
-  | .iop op rd rs imm => if rd == 2 then f.frameOk k S op rs imm else f.arithOk k S (.iop op rd rs imm)
+  | .lui rd imm => f.aluOk k S (.lui rd imm)
+  | .auipc rd imm => f.aluOk k S (.auipc rd imm)
+  | .iop op rd rs imm => if rd == 2 then f.frameOk k S op rs imm else f.aluOk k S (.iop op rd rs imm)
   | .addiw rd rs imm => f.arithOk k S (.addiw rd rs imm)
-  | .shift op rd rs sh => f.arithOk k S (.shift op rd rs sh)
+  | .shift op rd rs sh => f.aluOk k S (.shift op rd rs sh)
   | .shiftw op rd rs sh => f.arithOk k S (.shiftw op rd rs sh)
-  | .rop op rd a b => f.arithOk k S (.rop op rd a b)
+  | .rop op rd a b => f.aluOk k S (.rop op rd a b)
   | .rwop op rd a b => f.arithOk k S (.rwop op rd a b)
   | .uop op rd a => f.arithOk k S (.uop op rd a)
 
