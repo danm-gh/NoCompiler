@@ -15,7 +15,7 @@ NoCompiler is a typed assembly framework for formally verifying memory safety an
 
 - **Typed assembly:** Assembly with function signatures, memory permissions, and loop invariants.
 - **Formally verified checker:** Soundness proved in Lean 4 against formal machine semantics.
-	- **Memory safety:** Permission safety (every access stays within the function's capabilities) and fault freedom (no reached state faults), proved on a formal machine model whose fidelity to hardware is tested, not proved ([what is claimed](docs/isa/trust.md#what-a-safety-result-claims)).
+	- **Memory safety:** Permission safety (every access stays within the function's capabilities) and fault freedom (no reached state faults), proved on a formal machine model whose fidelity to hardware is tested, not proved ([what is claimed](docs/trust.md#what-a-safety-result-claims)).
 	- **Functional equivalence:** Verifies machine-code transformations using type invariants and relational reasoning.
 - **Verifiable compilation target:** Auto-generates typed RV64 assembly from supported Rust and C/C++ functions.
 - **Binary analysis toolkit**: Supports binary analysis through disassembly, decompilation, and structural analysis.
@@ -32,7 +32,7 @@ NoCompiler is a typed assembly framework for formally verifying memory safety an
 
 ✅ means both a fast Rust checker (`check`: *checker-accepted*, trusts the Rust implementation) and a Lean proof against the machine model (`prove`: *kernel-checked*, trusts the Lean kernel and the model). Results are about the bytes of the linked ELF image: compilers and assemblers are not trusted, and loading the ELF into memory is a stated assumption except for whole-program replacement, which proves it. Thumb-2 has no source compilation and no FPU ([docs/isa/armv7em.md](docs/isa/armv7em.md)).
 
-Below is an example of a typed RV64 function (grammar: [docs/typed/syntax.md](docs/typed/syntax.md)):
+Below is an example of a typed RV64 function (grammar: [docs/specification/typed-assembly.md](docs/specification/typed-assembly.md)):
 
 ```asm
 #: fn sum [ρ, n]
@@ -96,7 +96,7 @@ nocompiler compile --manifest-path examples/rust-typed/fixtures/word_ops/Cargo.t
 nocompiler safe check examples/typed/sum.s
 nocompiler safe prove examples/typed/sum.s
 nocompiler safe link A.s B.s
-# A compiled function as checkable text, tied to the object's bytes (docs/typed/cli.md)
+# A compiled function as checkable text, tied to the object's bytes (docs/guides/cli.md)
 nocompiler safe skeleton foo.o --function foo -o foo.s    # then add #: lines (safe annotate)
 nocompiler safe verify-text foo.s foo.o
 
@@ -163,4 +163,4 @@ Our work-in-progress papers cover [memory safety](https://nocompiler.dev/paper/n
 
 ## 5. License
 
-NoCompiler is licensed under the Apache License 2.0. See [LICENSE](./LICENSE).
+NoCompiler is licensed under the Apache License 2.0. See [LICENSE](LICENSE).

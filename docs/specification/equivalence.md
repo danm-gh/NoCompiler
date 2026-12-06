@@ -55,7 +55,7 @@ checker accepts, it also states `total_equiv`, and `total_equiv_left` when `sigW
 
 Other subcommands: `nocompiler equiv cert to-text|to-lean|explain FILE` (notation documented in
 `crates/nocompiler-rel/src/relcert.rs`) and `nocompiler equiv link FILE.s[:fn] DIR`. Output
-contracts: [cli.md](cli.md).
+contracts: [cli.md](../guides/cli.md).
 
 ## How it works
 
@@ -108,7 +108,7 @@ checker accepts. `--infer lean` uses `Rel/Infer.lean` instead.
 Loop-free pairs without conditional branches (e.g. Fiat-Crypto field arithmetic) need no cuts.
 Both sides run into one graph of linear forms mod 2^64, with carries as atoms (`dag_sound`). The
 precondition (regions, separation, input ranges) comes from the left `#:` signature
-([syntax.md](syntax.md)). An input range is a `where` fact `0 ≤ f ≤ M` on a field `{k: int(f)}`.
+([syntax.md](typed-assembly.md)). An input range is a `where` fact `0 ≤ f ≤ M` on a field `{k: int(f)}`.
 For typed pairs, `dag_equiv_of_typed` gives total equivalence (JSON `"safe": true`); otherwise the
 result is partial with `"safe": false`.
 
@@ -196,7 +196,7 @@ theorem (`bv_equiv`). `--sext` and `--range` become part of the precondition. RV
 
 One command for every ISA: the ISA comes from the ORIG ELF header (RISC-V, AArch64, ARM/Thumb)
 and the command builds the strongest theorem it can. `CANDIDATE` is typed assembly
-(`CAND.s[:FN]`, RV64: the in-place L4 instance of [replacement.md §6](../rel/replacement.md#6-cli))
+(`CAND.s[:FN]`, RV64: the in-place L4 instance of [replacement.md §6](replacement.md#6-cli))
 or a linked ELF (the L2 replacement theorem below); several functions give the multi-region
 instance ([multi-region.md](../rel/multi-region.md)), one candidate per function in the same
 order. `--region-proof FUNC=Module.theorem` uses a hand-written region equivalence for FUNC in

@@ -32,7 +32,7 @@ cargo build --locked --release -p nocompiler-cli   # target/release/nocompiler
 nocompiler safe check examples/typed/sum.s
 ```
 
-Read the [annotation grammar](../../docs/typed/syntax.md) before writing or
+Read the [annotation grammar](../../docs/specification/typed-assembly.md) before writing or
 changing contracts. Describe the function's entry registers, accessible regions
 and permissions, and stack use. Add invariants at loop entries and a decreases
 measure when the proof requires termination. Check call-site obligations
@@ -48,8 +48,8 @@ nocompiler safe check annotated.s --image program.elf \
 ```
 
 Use `nocompiler safe link A.s B.s ...` to check across assembly files. Read the
-[proof export and linking guide](../../docs/typed/checkers.md) for whole-program
-proofs and [the Lean checker guide](../../docs/typed/checkers.md) for the
+[proof export and linking guide](../../docs/implementation/checker.md) for whole-program
+proofs and [the Lean checker guide](../../docs/implementation/checker.md) for the
 machine model and theorems. Report Rust checker acceptance (`checked`), Lean
 proof (`proved`), and Lean proof with external callee contracts
 (`proved_assuming`) explicitly. All three are conditional on the function's
@@ -89,7 +89,7 @@ and `nocompiler equiv check --left L --right R --outs 10` compares loop-free
 code in seconds (no proof; "not shown equal" is not a counterexample). Lean
 jobs run one at a time under a memory cap (`--mem`, default 8G) and a time
 limit (`--timeout`). Read
-[the relational checker guide](../../docs/typed/relational.md) for the
+[the relational checker guide](../../docs/specification/equivalence.md) for the
 certificate format, lemmas, preconditions and examples (`examples/rel/`).
 
 ## Generate annotations for Rust, C and C++

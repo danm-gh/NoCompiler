@@ -10,9 +10,9 @@
 
 ## The machine model
 
-- [isa/spec.md](isa/spec.md): `Reach`, `Exec`, `Spec`, `VerifiedImg`, adequacy to the
+- [specification/memory-safety.md](specification/memory-safety.md): `Reach`, `Exec`, `Spec`, `VerifiedImg`, adequacy to the
   hardware step, and ⟦σ⟧ as a `Spec`.
-- [isa/trust.md](isa/trust.md): what a result depends on.
+- [trust.md](trust.md): what a result depends on.
 - [isa/environment.md](isa/environment.md): the Linux syscall model.
 
 ## Repository layout

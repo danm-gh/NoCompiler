@@ -58,7 +58,7 @@ on the normal path. If the batch fails, each leaf can be checked in a standalone
 module. Evidence for a successful retry points to that module, while any failed
 leaf keeps the proof attempt failed. RV64 requests involving accepted partial callers or
 a mixture of accepted total and partial functions report a blocked proof attempt.
-See [the model and its assumptions](../isa/trust.md#rv64-partial-correctness).
+See [the model and its assumptions](../trust.md#rv64-partial-correctness).
 
 
 **`safe check`**
@@ -101,14 +101,14 @@ See [the model and its assumptions](../isa/trust.md#rv64-partial-correctness).
 
 **`verify`**
 - Its own versioned JSON. It succeeds only when the kernel proves the replacement theorem; see
-  [replacement proofs](relational.md#replacement-proofs-verify).
+  [replacement proofs](../specification/equivalence.md#replacement-proofs-verify).
 
 ### What `unknown` means
 
 A rejected certificate, an unsupported path or a failed search leaves the claim unknown. A
 random sample with differing results is only a candidate counterexample: the input must satisfy
 the precondition and both runs must be reproducible. There is no replay-validated
-counterexample format yet. See [trust.md](../isa/trust.md) for the trust base.
+counterexample format yet. See [trust.md](../trust.md) for the trust base.
 
 ## Compiled objects: `safe skeleton`, `annotate`, `verify-text`
 

@@ -147,7 +147,7 @@ It is not enough, and a result from this checker must not be used, when:
 - memory the function touches is device memory, is shared with an interrupt handler or
   another core, or is read by DMA during the call: then the access trace is observable.
 
-Examples on linked Cortex-M4/M7 images: [`docs/typed/relational.md`](../typed/relational.md)
+Examples on linked Cortex-M4/M7 images: [`docs/specification/equivalence.md`](../specification/equivalence.md)
 (ARMv7E-M Thumb-2 section).
 
 ## Open follow-ups

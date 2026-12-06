@@ -13,7 +13,7 @@ A replacement proof relates two runs of almost the same program:
 - one run executes the original code, the other the candidate;
 - the two images differ only in the replaced code (the zone `Z`);
 - outside the replaced ranges both sides execute the same shared code, from states the proof
-  relates. Registers are equal, and memories agree outside `Z` (`InvZ`, docs/rel/replacement.md).
+  relates. Registers are equal, and memories agree outside `Z` (`InvZ`, docs/specification/replacement.md).
 
 Take an instruction of the shared code that reads only registers and writes only registers.
 Run from related states, it gives related states for any deterministic function of the

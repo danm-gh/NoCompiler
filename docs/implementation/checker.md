@@ -249,5 +249,5 @@ directory on `LEAN_PATH`.
 `safe check --image FILE.elf --export-lean OUT.lean --prove` can export an audited
 `Typed.MeetsP` theorem for each accepted `partial` leaf function. `--certs` uses
 recorded certificates. Partial functions with calls and batches mixing accepted
-total and partial functions are currently blocked. See [verification results](cli.md#output)
-and [the model assumptions](../isa/trust.md#rv64-partial-correctness).
+total and partial functions are currently blocked. See [verification results](../guides/cli.md#output)
+and [the model assumptions](../trust.md#rv64-partial-correctness).

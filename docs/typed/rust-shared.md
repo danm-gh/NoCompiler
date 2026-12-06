@@ -1,7 +1,7 @@
 # Shared Rust typed checker
 
 The Rust checker should mirror the point type, instruction transfer and call
-boundary of [the Lean checker](../isa/typed-shared.md). Rust still proposes
+boundary of [the Lean checker](../implementation/isa-adapters.md). Rust still proposes
 certificates. A successful Rust verdict becomes a machine-code safety theorem
 only through the existing Lean checks.
 

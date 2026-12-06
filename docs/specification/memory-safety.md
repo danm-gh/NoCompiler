@@ -14,7 +14,7 @@ explains them.
 
 - `HwStep` is the machine: fetch the 32-bit word at `pc` from memory, decode it
   (`lean/isa/rv64/NoCompiler/Isa.lean`), execute it (`lean/isa/rv64/NoCompiler/Machine.lean`), or hand an
-  `ecall` to the environment model (`lean/NoCompiler/Env.lean`, [environment.md](environment.md)).
+  `ecall` to the environment model (`lean/NoCompiler/Env.lean`, [environment.md](../isa/environment.md)).
   It checks no permission.
 - `Step c P` is what proofs and the checker reason about. The instruction comes from the
   code image `c` (the `.text` words), not from memory, and every load, store and syscall

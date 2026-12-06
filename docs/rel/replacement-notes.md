@@ -1013,7 +1013,7 @@ are qemu's.
     nocompiler verify ORIG.elf:START:END CAND.s[:FN] …
 
 (`nocompiler-rel l4 … [--infer lean|rust] --build` is the deprecated spelling; it keeps the batch
-options of [l4-batch.md](l4-batch.md).) It replaces the function at `[START, END)` of a static RV64 `ET_EXEC` by a typed candidate of the
+options of [l4-batch.md](../../benchmarks/equivalence/results/l4-batch.md).) It replaces the function at `[START, END)` of a static RV64 `ET_EXEC` by a typed candidate of the
 same size and writes the L4 theorem for it (crates/nocompiler-rel/src/l4gen.rs, templates in
 `l4gen/*.lean.in`). It
 - checks the file: ELF64 little-endian RISC-V `ET_EXEC`, no `PT_DYNAMIC`/`PT_INTERP`, no
@@ -1035,7 +1035,7 @@ H-dyn, H-call, H-callsp, H-sp, H-miss-rest, H-sysmiss) and the environment assum
 address-taken scan supporting H-call. The person instance (`--name Person`, region
 `0x8dbf4:0x8dc80`, `examples/rel/requant_b2.s`) reproduces `RelTests/PersonL4Full`.
 
-The [RV64 C1 batch evaluation](l4-batch.md) records which linked ELF pairs this generator can verify and where the other pairs stop.
+The [RV64 C1 batch evaluation](../../benchmarks/equivalence/results/l4-batch.md) records which linked ELF pairs this generator can verify and where the other pairs stop.
 
 ## 19. General signatures, memory-reading candidates, tables, ABI outputs (rel/l4-gen-general)
 
