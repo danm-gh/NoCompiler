@@ -139,8 +139,206 @@ def refuteQuery (L : List (Tm × Bool)) : Query :=
   let K := tables L
   ⟨ranges K ++ exts K ++ L.flatMap (fun q => encF K q.1 q.2), .ff⟩
 
+/-! ### The extended query
+
+Facts about atoms the linear encoding leaves opaque, given their operands: a product of two
+32-bit signed values (its range, and the corner `(−2^31)·(−2^31)`), shifts right by a constant
+(the quotient by `2^n`, rounded down), the 32-bit operations (32-bit signed results), a mask
+`u & ~m`, conditionals and `b2w` (one case per value of the condition), and zero tests of
+`or`/`xor`. Tried only when the linear query fails and such an atom occurs: the facts add
+variables and case splits. -/
+
+def i32lo : Int := -2 ^ 31
+def i32hi : Int := 2 ^ 31 - 1
+
+/-- The 32-bit operations whose result is a sign-extended 32-bit value. -/
+def w32Op : RWOp → Bool
+  | .adduw | .sh1adduw | .sh2adduw | .sh3adduw => false
+  | _ => true
+
+/-- Atoms the extended query has facts for. -/
+def xKind : Tm → Bool
+  | .sh .srai _ _ | .sh .srli _ _ | .shw .sraiw _ _ | .rop .mul _ _ | .ite .. | .b2w _ => true
+  | .shw .srliw _ n => decide (0 < n)
+  | .rwop op _ _ => w32Op op
+  | .rop .andn _ (.lit _) => true
+  | _ => false
+
+/-- The operands an atom's facts are about (they get `Y`/`Z` variables). -/
+def xOps : Tm → List Tm
+  | .sh .srai u _ | .sh .srli u _ => [u]
+  | .rop .mul a b => [a, b]
+  | .ite c _ _ | .b2w c => opsT c
+  | _ => []
+
+/-- The atoms an atom's facts need: helpers (a sign extension, a 32-bit mask) and the atoms of
+    the terms they encode. -/
+def xAtoms : Tm → List Tm
+  | .shw .sraiw u _ => [.rwop .addw u (.lit 0)]
+  | .rwop .sraw u (.lit _) => [.rwop .addw u (.lit 0)]
+  | .shw .srliw u _ => [.rop .and u (.lit 0xffffffff)]
+  | .rop .andn u (.lit _) => atomsOf u
+  | .ite _ a b => atomsOf a ++ atomsOf b
+  | _ => []
+
+def xStep (K : Tables) : Tables :=
+  let T := (K.T ++ K.A.flatMap xOps).eraseDups
+  let A0 := (K.A ++ T.flatMap atomsOf ++ K.A.flatMap xAtoms).eraseDups
+  ⟨(A0 ++ A0.flatMap inner).eraseDups, T⟩
+
+def xClose : Nat → Tables → Tables
+  | 0, K => K
+  | n + 1, K => xClose n (xStep K)
+
+/-- The tables closed under the atoms' operands (six levels of nesting). -/
+def tablesX (L : List (Tm × Bool)) : Tables := xClose 6 (tables L)
+
+/-- `w` is the signed value of the word `j` is the unsigned value of. -/
+def sgnC (j w : Nat) : List Constr :=
+  [cLe (.lit (-2 ^ 63)) (.var w), cLe (.var w) (.lit (2 ^ 63 - 1)), cDvd ((IExpr.var j).sub (.var w))]
+
+/-- `q` is `v` divided by `2^n`, rounded down. -/
+def divC (q v n : Nat) : List Constr :=
+  [cLe ((IExpr.var q).smul (2 ^ n)) (.var v),
+   cLe (.var v) (((IExpr.var q).smul (2 ^ n)).add (.lit (2 ^ n - 1)))]
+
+def eqC (a b : IExpr) : Constr := .and (cLe a b) (cLe b a)
+
+/-- The product `w` of two values `za`, `zb`: when both are 32-bit signed, between
+    `(−2^31)(2^31−1)` and `2^62`, and at most `(−2^31)(−2^31+1)` unless both are `−2^31`. -/
+def mulC (za zb w : Nat) : Constr :=
+  let out := Constr.or (cLt (.var za) (.lit i32lo)) (.or (cLt (.lit i32hi) (.var za))
+    (.or (cLt (.var zb) (.lit i32lo)) (cLt (.lit i32hi) (.var zb))))
+  .or out (.or
+    (.and (cLe (.lit (i32lo * i32hi)) (.var w)) (cLe (.var w) (.lit (i32lo * (i32lo + 1)))))
+    (.and (eqC (.var za) (.lit i32lo)) (.and (eqC (.var zb) (.lit i32lo)) (eqC (.var w) (.lit (i32lo * i32lo))))))
+
+/-- What the extended query knows of atom `a` (index `j`, signed variable `w`) from its form. -/
+def xBody (K : Tables) (a : Tm) (j : Nat) : List Constr :=
+  let w := K.base + j
+  match a with
+  | .sh .srai u n =>
+    match encE K.A u, zIdx K u with
+    | some eu, some z => defS eu z :: divC w z n
+    | _, _ => []
+  | .sh .srli u n =>
+    match encE K.A u, yIdx K u with
+    | some eu, some y => defU eu y :: divC j y n
+    | _, _ => []
+  | .shw .sraiw u n =>
+    match K.A.idxOf? (.rwop .addw u (.lit 0)) with
+    | some i => divC w (K.base + i) n
+    | none => []
+  | .rwop .sraw u (.lit k) =>
+    match K.A.idxOf? (.rwop .addw u (.lit 0)) with
+    | some i => divC w (K.base + i) (k.toNat % 32)
+    | none => []
+  | .shw .srliw u n =>
+    match K.A.idxOf? (.rop .and u (.lit 0xffffffff)) with
+    | some i => if 0 < n then divC w i n else []
+    | none => []
+  | .rop .mul x y =>
+    match encE K.A x, zIdx K x, encE K.A y, zIdx K y with
+    | some ex, some zx, some ey, some zy => [defS ex zx, defS ey zy, mulC zx zy w]
+    | _, _, _, _ => []
+  | .rop .andn u (.lit m) =>
+    if ~~~m = 0 then [eqC (.var j) (.lit 0)] else
+    match maskBits (~~~m), encE K.A u with
+    | some k, some eu => [cLe (.var j) (.lit (2 ^ k - 1)), .dvd (2 ^ k) (eu.sub (.var j))]
+    | _, _ => []
+  | .ite c x y =>
+    match encE K.A x, encE K.A y with
+    | some ex, some ey =>
+      [.or (.and (Constr.all (encF K c true)) (cDvd ((IExpr.var j).sub ex)))
+           (.and (Constr.all (encF K c false)) (cDvd ((IExpr.var j).sub ey)))]
+    | _, _ => []
+  | .b2w c =>
+    [.or (.and (Constr.all (encF K c true)) (eqC (.var j) (.lit 1)))
+         (.and (Constr.all (encF K c false)) (eqC (.var j) (.lit 0)))]
+  | _ => []
+
+/-- A 32-bit signed result. -/
+def w32C (a : Tm) (w : Nat) : List Constr :=
+  let r := [cLe (.lit i32lo) (.var w), cLe (.var w) (.lit i32hi)]
+  match a with
+  | .rwop op _ _ => if w32Op op then r else []
+  | .shw .sraiw .. => r
+  | _ => []
+
+/-- What the extended query knows of atom `a` (index `j`). -/
+def extX (K : Tables) (a : Tm) (j : Nat) : List Constr :=
+  if xKind a then sgnC j (K.base + j) ++ w32C a (K.base + j) ++ xBody K a j else []
+
+def extsX (K : Tables) : List Constr := K.A.zipIdx.flatMap fun (a, j) => extX K a j
+
+def orV : Tm → Option (Tm × Tm)
+  | .rop .or u v => some (u, v)
+  | _ => none
+def xorV : Tm → Option (Tm × Tm)
+  | .rop .xor u v => some (u, v)
+  | _ => none
+
+/-- `t = 0` as a constraint, an `xor` as its operands' equality. -/
+def zeroB (K : Tables) (t : Tm) : Option Constr :=
+  match xorV t with
+  | some (u, v) =>
+    match encE K.A u, encE K.A v with
+    | some eu, some ev => some (cDvd (eu.sub ev))
+    | _, _ => none
+  | none => (encE K.A t).map cDvd
+
+/-- `t = 0` as a constraint, through `or` (both zero) and `xor` (equal operands). -/
+def zeroC (K : Tables) : Nat → Tm → Option Constr
+  | 0, t => zeroB K t
+  | n + 1, t =>
+    match orV t with
+    | some (u, v) =>
+      match zeroC K n u, zeroC K n v with
+      | some cu, some cv => some (.and cu cv)
+      | _, _ => none
+    | none => zeroB K t
+
+/-- A zero test of an `or`/`xor` as constraints. -/
+def zeroLit (K : Tables) (q : Tm × Bool) : List Constr :=
+  match q.1 with
+  | .br .beq t z =>
+    if z == .lit 0 && ((orV t).isSome || (xorV t).isSome) then
+      match zeroC K 4 t with
+      | some c => [if q.2 then c else .not c]
+      | none => []
+    else []
+  | _ => []
+
+def refuteQueryX (L : List (Tm × Bool)) : Query :=
+  let K := tablesX L
+  ⟨ranges K ++ exts K ++ extsX K ++ L.flatMap (fun q => encF K q.1 q.2 ++ zeroLit K q), .ff⟩
+
+/-- The extended query applies: some atom has facts. -/
+def needX (L : List (Tm × Bool)) : Bool := (tables L).A.any xKind
+
+/-- The first literal (the goal, as `decArith1` asks) is an equality: the extended query is
+    tried for equalities of values only (a failed search costs much more than a linear one, and
+    branch conditions are mostly undecided). -/
+def eqGoal (L : List (Tm × Bool)) : Bool :=
+  match L with
+  | (.br .beq _ _, _) :: _ => true
+  | _ => false
+
 /-- The literals are contradictory (checked by the Presburger procedure). -/
-def refutes (L : List (Tm × Bool)) : Bool := Query.decide (refuteQuery L)
+def refutes (L : List (Tm × Bool)) : Bool :=
+  Query.decide (refuteQuery L) || (eqGoal L && needX L && Query.decide (refuteQueryX L))
+
+/-- A table entry's marker for a refutation by the extended query (a literal that always
+    holds). -/
+def xMark : Tm × Bool := (.blit true, true)
+
+/-- A table entry's certificates checked against its query. -/
+def refCheck (L : List (Tm × Bool)) (cs : List Cert) : Bool :=
+  if L.contains xMark then (refuteQueryX L).check cs else (refuteQuery L).check cs
+
+/-- The entry's literals are among `L`'s (the marker aside). -/
+def entryIn (e : List (Tm × Bool)) (L : List (Tm × Bool)) : Bool :=
+  e.all fun q => q == xMark || L.contains q
 
 /-- Certificates found beforehand (untrusted): the literals refuted and one cutting-plane
     certificate per branch of the query. -/
@@ -150,11 +348,15 @@ abbrev RefTable := List (List (Tm × Bool) × List Cert)
     certificates instead of running the search. -/
 def refutesT (tbl : RefTable) (search : Bool) (L : List (Tm × Bool)) : Bool :=
   -- an entry refutes some of the literals (then all of them are contradictory)
-  match tbl.find? (fun e => e.1.all (L.contains ·)) with
-  | some e => (refuteQuery e.1).check e.2
+  match tbl.find? (fun e => entryIn e.1 L) with
+  | some e => refCheck e.1 e.2
   | none => search && refutes L
 
-def litAtoms (q : Tm × Bool) : List Tm := (opsOf q).flatMap atomsOf
+/-- The atoms of a literal's operands, and the atoms inside their masks and sign extensions (so
+    `a1 = 0` is relevant to `a1 & 3 = 0`). -/
+def litAtoms (q : Tm × Bool) : List Tm :=
+  let as := (opsOf q).flatMap atomsOf
+  as ++ as.flatMap inner
 
 /-- The atoms connected to `as` through the literals of `P` (`n` rounds). -/
 def closeAtoms (P : Path) : Nat → List Tm → List Tm
@@ -298,8 +500,15 @@ theorem hypSets_sub (R : Path) : ∀ R' ∈ hypSets R, ∀ q ∈ R', q ∈ R := 
       · simp only [List.mem_singleton] at hq; subst hq; exact (List.mem_filter.1 hd).1
     · exact hq
 
+/-- The hypotheses a goal is refuted with: the literals relevant through the operands' atoms;
+    with atoms the extended query has facts about (relevance does not follow their operands),
+    the whole path too. -/
+def hypLists (P : Path) (l : Tm × Bool) : List Path :=
+  let R := relevant P l
+  if needX [l] && R.length < P.length then [R, P] else [R]
+
 /-- Arithmetic decision: the syntactic lookup first, then refutation. -/
-def decArithWith (ref : List (Tm × Bool) → Bool) (P : Path) (c : Tm) : Option Bool :=
+def decArith1 (ref : List (Tm × Bool) → Bool) (P : Path) (c : Tm) : Option Bool :=
   match Path.lookup P c with
   | some b => some b
   | none =>
@@ -310,10 +519,137 @@ def decArithWith (ref : List (Tm × Bool) → Bool) (P : Path) (c : Tm) : Option
     if (opsOf l).isEmpty then none else
     -- one query with the relevant literals (the table keeps minimal cores of them, which the
     -- kernel's lookup `refutesV` accepts for any superset)
-    let Rs := [relevant P l]
+    let Rs := hypLists P l
     if Rs.any (fun R => ref ((l.1, !l.2) :: R)) then some true
     else if Rs.any (fun R => ref ((l.1, l.2) :: R)) then some false
     else none
+
+/-! ## Case split on a shift amount
+
+A shift by a variable amount is not Presburger; when the path bounds the amount's variable to
+a few values (at most 65), each value is decided apart: the variable replaced by the constant
+and the terms normalised (the shifts become shifts by constants, whose facts the extended
+query has). Every case must give the same answer; a case whose path normalises to a false
+literal is impossible and gives none. -/
+
+/-- Substitute a constant for a word variable. -/
+def substVar (v : Nat) (k : Word) : Tm → Tm
+  | .var i => if i = v then .lit k else .var i
+  | .rop op a b => .rop op (substVar v k a) (substVar v k b)
+  | .rwop op a b => .rwop op (substVar v k a) (substVar v k b)
+  | .uop op a => .uop op (substVar v k a)
+  | .sh op a n => .sh op (substVar v k a) n
+  | .shw op a n => .shw op (substVar v k a) n
+  | .ld op m a => .ld op (substVar v k m) (substVar v k a)
+  | .b2w c => .b2w (substVar v k c)
+  | .br op a b => .br op (substVar v k a) (substVar v k b)
+  | .bnot c => .bnot (substVar v k c)
+  | .ite c a b => .ite (substVar v k c) (substVar v k a) (substVar v k b)
+  | .st w m a x => .st w (substVar v k m) (substVar v k a) (substVar v k x)
+  | .uf f a b c => .uf f (substVar v k a) (substVar v k b) (substVar v k c)
+  | t => t
+
+def tmVars : Tm → List Nat
+  | .var i => [i]
+  | .rop _ a b | .rwop _ a b | .br _ a b | .ld _ a b => tmVars a ++ tmVars b
+  | .uop _ a | .sh _ a _ | .shw _ a _ | .b2w a | .bnot a => tmVars a
+  | .st _ m a x | .ite m a x | .uf _ m a x => tmVars m ++ tmVars a ++ tmVars x
+  | _ => []
+
+/-- The variables of the shift amounts that are not constants. -/
+def amtVars : Tm → List Nat
+  | .rop op a b =>
+    (match op, b with
+     | .sll, .lit _ | .srl, .lit _ | .sra, .lit _ => []
+     | .sll, _ | .srl, _ | .sra, _ => tmVars b
+     | _, _ => []) ++ amtVars a ++ amtVars b
+  | .rwop op a b =>
+    (match op, b with
+     | .sllw, .lit _ | .srlw, .lit _ | .sraw, .lit _ => []
+     | .sllw, _ | .srlw, _ | .sraw, _ => tmVars b
+     | _, _ => []) ++ amtVars a ++ amtVars b
+  | .br _ a b | .ld _ a b => amtVars a ++ amtVars b
+  | .uop _ a | .sh _ a _ | .shw _ a _ | .b2w a | .bnot a => amtVars a
+  | .st _ m a x | .ite m a x | .uf _ m a x => amtVars m ++ amtVars a ++ amtVars x
+  | _ => []
+
+def litInts : Tm → List Int
+  | .lit k => [k.toInt]
+  | .rop _ a b | .rwop _ a b | .br _ a b | .ld _ a b => litInts a ++ litInts b
+  | .uop _ a | .sh _ a _ | .shw _ a _ | .b2w a | .bnot a => litInts a
+  | .st _ m a x | .ite m a x | .uf _ m a x => litInts m ++ litInts a ++ litInts x
+  | _ => []
+
+/-- Candidate bounds: the path's small constants (and their neighbours), and the shift widths. -/
+def bndCands (P : Path) : List Int :=
+  let ks := (P.flatMap fun q => litInts q.1).filter fun k => -64 ≤ k && k ≤ 64
+  (ks.flatMap (fun k => [k - 1, k, k + 1]) ++ [0, 31, -31, 32, -32, 63, -63, 64, -64]).eraseDups
+
+def smallInt (k : Int) : Bool := -66 ≤ k && k ≤ 66
+
+/-- Insertion sort, structural: the kernel reduces it (`List.mergeSort` is well-founded
+    recursion, on which `decide +kernel` gets stuck). The candidate lists are short. -/
+def isort (le : Int → Int → Bool) : List Int → List Int
+  | [] => []
+  | x :: xs =>
+    let rec ins : List Int → List Int
+      | [] => [x]
+      | y :: ys => if le x y then x :: y :: ys else y :: ins ys
+    ins (isort le xs)
+
+/-- The greatest candidate the variable is shown to be at least. -/
+def lowerOf (dec : Path → Tm → Option Bool) (P : Path) (v : Nat) : Option Int :=
+  (isort (fun a b => b ≤ a) (bndCands P)).find? fun k =>
+    smallInt k && dec P (.br .blt (.var v) (.lit (BitVec.ofInt 64 k))) == some false
+
+/-- The least candidate the variable is shown to be at most. -/
+def upperOf (dec : Path → Tm → Option Bool) (P : Path) (v : Nat) : Option Int :=
+  (isort (fun a b => a ≤ b) (bndCands P)).find? fun k =>
+    smallInt k && dec P (.br .blt (.lit (BitVec.ofInt 64 k)) (.var v)) == some false
+
+/-- A literal normalised to the constant it is not. -/
+def falseLit (q : Tm × Bool) : Bool :=
+  match q.1 with
+  | .blit x => x != q.2
+  | _ => false
+
+/-- One case: `none` if undecided, `some none` if impossible, `some (some b)` if decided `b`. -/
+def caseRes (dec : Path → Tm → Option Bool) (P : Path) (c : Tm) (v : Nat) (k : Int) :
+    Option (Option Bool) :=
+  let w := BitVec.ofInt 64 k
+  let P' := P.map fun q => (norm (substVar v w q.1), q.2)
+  if P'.any falseLit then some none
+  else (dec P' (norm (substVar v w c))).map some
+
+/-- The cases in turn: the first decided one gives the answer, which the others agree with. -/
+def splitGo (dec : Path → Tm → Option Bool) (P : Path) (c : Tm) (v : Nat) :
+    List Int → Option Bool → Option Bool
+  | [], r => r
+  | k :: ks, r =>
+    match caseRes dec P c v k with
+    | none => none
+    | some none => splitGo dec P c v ks r
+    | some (some b) =>
+      match r with
+      | none => splitGo dec P c v ks (some b)
+      | some b' => if b == b' then splitGo dec P c v ks r else none
+
+def splitOn (dec : Path → Tm → Option Bool) (P : Path) (c : Tm) (v : Nat) : Option Bool :=
+  match lowerOf dec P v, upperOf dec P v with
+  | some lo, some hi =>
+    if hi < lo || 64 < hi - lo then none
+    else splitGo dec P c v ((List.range ((hi - lo).toNat + 1)).map fun (i : Nat) => lo + (i : Int)) none
+  | _, _ => none
+
+/-- Split on the first shift-amount variable of the condition that gives an answer. -/
+def decSplit (dec : Path → Tm → Option Bool) (P : Path) (c : Tm) : Option Bool :=
+  (amtVars c).eraseDups.findSome? (splitOn dec P c)
+
+/-- Arithmetic decision, with the case split on shift amounts when it fails. -/
+def decArithWith (ref : List (Tm × Bool) → Bool) (P : Path) (c : Tm) : Option Bool :=
+  match decArith1 ref P c with
+  | some b => some b
+  | none => decSplit (decArith1 ref) P c
 
 def decArith : Path → Tm → Option Bool := decArithWith refutes
 
@@ -698,6 +1034,463 @@ theorem exts_holds (ρ : Env) {fb : Val} (K : Tables) : ∀ p ∈ exts K, p.hold
     rw [List.mem_zipIdx_iff_getElem?] at hm; simpa using hm
   exact extOf_holds ρ K a j this p hp
 
+/-! ### Soundness of the extended query -/
+
+theorem sext32_range (z : BitVec 32) :
+    -2 ^ 31 ≤ (z.signExtend 64).toInt ∧ (z.signExtend 64).toInt ≤ 2 ^ 31 - 1 := by
+  rw [BitVec.toInt_signExtend_of_le (by omega)]
+  have h1 := BitVec.toInt_lt (x := z)
+  have h2 := BitVec.le_toInt (x := z)
+  simp at h1 h2
+  omega
+
+theorem amt32 (k : Word) : (k.setWidth 32).toNat % 32 = k.toNat % 32 := by
+  rw [BitVec.toNat_setWidth, Nat.mod_mod_of_dvd _ (by decide)]
+
+theorem srliw_toInt (u : Word) (n : Nat) (hn : 0 < n) :
+    ((u.setWidth 32 >>> n).signExtend 64).toInt = (((u.toNat % 2 ^ 32) / 2 ^ n : Nat) : Int) := by
+  rw [BitVec.toInt_signExtend_of_le (by omega), BitVec.toInt_eq_toNat_cond]
+  have e : (u.setWidth 32 >>> n).toNat = (u.toNat % 2 ^ 32) / 2 ^ n := by
+    rw [BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow, BitVec.toNat_setWidth]
+  rw [e]
+  have : 2 ≤ 2 ^ n := by
+    calc 2 = 2 ^ 1 := rfl
+      _ ≤ 2 ^ n := Nat.pow_le_pow_right (by decide) hn
+  have h1 : (u.toNat % 2 ^ 32) / 2 ^ n ≤ (u.toNat % 2 ^ 32) / 2 := Nat.div_le_div_left this (by decide)
+  have h2 := Nat.mod_lt u.toNat (show 0 < 2 ^ 32 by decide)
+  rw [if_pos (by omega)]
+
+theorem mask32 (u : Word) : (u &&& 0xffffffff#64).toNat = u.toNat % 2 ^ 32 := by
+  rw [BitVec.toNat_and]
+  have : (0xffffffff#64).toNat = 2 ^ 32 - 1 := rfl
+  rw [this, Nat.and_two_pow_sub_one_eq_mod]
+
+theorem mul_toInt (x y : Word) (hx1 : -2 ^ 31 ≤ x.toInt) (hx2 : x.toInt ≤ 2 ^ 31)
+    (hy1 : -2 ^ 31 ≤ y.toInt) (hy2 : y.toInt ≤ 2 ^ 31) : (x * y).toInt = x.toInt * y.toInt := by
+  rw [BitVec.toInt_mul]
+  have hpa : x.toInt.natAbs ≤ 2 ^ 31 := by omega
+  have hpb : y.toInt.natAbs ≤ 2 ^ 31 := by omega
+  have hm : (x.toInt * y.toInt).natAbs ≤ 2 ^ 62 := by
+    rw [Int.natAbs_mul]; exact Nat.le_trans (Nat.mul_le_mul hpa hpb) (by decide)
+  apply Int.bmod_eq_of_le <;> omega
+
+theorem nat_prod (p q : Nat) (hp : p ≤ 2 ^ 31) (hq : q ≤ 2 ^ 31) :
+    p * q ≤ 2 ^ 62 ∧ (p ≤ 2 ^ 31 - 1 → p * q ≤ (2 ^ 31 - 1) * 2 ^ 31) ∧
+      (q ≤ 2 ^ 31 - 1 → p * q ≤ 2 ^ 31 * (2 ^ 31 - 1)) := by
+  refine ⟨?_, fun h => ?_, fun h => ?_⟩
+  · exact Nat.le_trans (Nat.mul_le_mul hp hq) (by decide)
+  · exact Nat.mul_le_mul h hq
+  · exact Nat.mul_le_mul hp h
+
+/-- The product of two 32-bit signed values. -/
+theorem int_prod (a b : Int) (ha1 : -2 ^ 31 ≤ a) (ha2 : a ≤ 2 ^ 31 - 1) (hb1 : -2 ^ 31 ≤ b)
+    (hb2 : b ≤ 2 ^ 31 - 1) :
+    (-2 ^ 31) * (2 ^ 31 - 1) ≤ a * b ∧ a * b ≤ 2 ^ 62 ∧
+      (a * b ≤ 2 ^ 62 - 2 ^ 31 ∨ (a = -2 ^ 31 ∧ b = -2 ^ 31)) := by
+  have hpa : a.natAbs ≤ 2 ^ 31 := by omega
+  have hpb : b.natAbs ≤ 2 ^ 31 := by omega
+  obtain ⟨n1, n2, n3⟩ := nat_prod _ _ hpa hpb
+  have hab : (a * b).natAbs = a.natAbs * b.natAbs := Int.natAbs_mul a b
+  generalize a.natAbs * b.natAbs = pq at *
+  rcases Int.le_total 0 a with h0 | h0 <;> rcases Int.le_total 0 b with h1 | h1
+  · have : 0 ≤ a * b := Int.mul_nonneg h0 h1
+    have n4 := n2 (by omega)
+    omega
+  · have : a * b ≤ 0 := Int.mul_nonpos_of_nonneg_of_nonpos h0 h1
+    have n4 := n2 (by omega)
+    omega
+  · have : a * b ≤ 0 := Int.mul_nonpos_of_nonpos_of_nonneg h0 h1
+    have n4 := n3 (by omega)
+    omega
+  · have : 0 ≤ a * b := Int.mul_nonneg_of_nonpos_of_nonpos h0 h1
+    by_cases e : a = -2 ^ 31 ∧ b = -2 ^ 31
+    · omega
+    · have : a.natAbs ≤ 2 ^ 31 - 1 ∨ b.natAbs ≤ 2 ^ 31 - 1 := by omega
+      rcases this with h | h
+      · have := n2 h; omega
+      · have := n3 h; omega
+
+theorem or_zero (u v : Word) : u ||| v = 0 ↔ u = 0 ∧ v = 0 := by
+  constructor
+  · intro h
+    constructor <;>
+      (apply BitVec.eq_of_getLsbD_eq; intro i hi
+       have := congrArg (·.getLsbD i) h; simp at this; simp [this])
+  · rintro ⟨rfl, rfl⟩; simp
+
+theorem xor_zero (u v : Word) : u ^^^ v = 0 ↔ u = v := by
+  constructor
+  · intro h; have := congrArg (· ^^^ v) h; simpa [BitVec.xor_assoc] using this
+  · rintro rfl; simp
+
+/-- Division by `2^n` rounding down, as the two bounds. -/
+theorem div_bounds (x : Int) (n : Nat) :
+    2 ^ n * (x / 2 ^ n) ≤ x ∧ x ≤ 2 ^ n * (x / 2 ^ n) + 2 ^ n - 1 := by
+  have hp : (0 : Int) < 2 ^ n := Int.pow_pos (by decide)
+  have h1 := Int.mul_ediv_add_emod x (2 ^ n)
+  have h2 := Int.emod_nonneg x (Int.ne_of_gt hp)
+  have h3 := Int.emod_lt_of_pos x hp
+  constructor <;> omega
+
+theorem sshift_toInt (x : BitVec w) (n : Nat) : (x.sshiftRight n).toInt = x.toInt / 2 ^ n := by
+  rw [BitVec.toInt_sshiftRight, Int.shiftRight_eq_div_pow]; push_cast; rfl
+
+theorem xIdx_val (ρ : Env) {fb : Val} {K : Tables} {a : Tm} {j : Nat} (hj : K.A[j]? = some a) :
+    ival ρ K fb j = ((a.W ρ).toNat : Int) := by
+  have hjl : j < K.A.length := by
+    rcases Nat.lt_or_ge j K.A.length with h | h
+    · exact h
+    · rw [List.getElem?_eq_none_iff.2 h] at hj; cases hj
+  have ea : K.A[j] = a := by simpa [List.getElem?_eq_getElem hjl] using hj
+  simp [ival, hjl, ea]
+
+theorem wIdx_val (ρ : Env) {fb : Val} {K : Tables} {a : Tm} {j : Nat} (hj : K.A[j]? = some a) :
+    ival ρ K fb (K.base + j) = (a.W ρ).toInt := by
+  have hjl : j < K.A.length := by
+    rcases Nat.lt_or_ge j K.A.length with h | h
+    · exact h
+    · rw [List.getElem?_eq_none_iff.2 h] at hj; cases hj
+  have h1 : ¬ (K.base + j < K.A.length) := by unfold Tables.base; omega
+  have h2 : ¬ (K.base + j < K.base) := by omega
+  have h3 : K.base + j < K.size := by unfold Tables.size; omega
+  have e4 : K.base + j - K.base = j := by omega
+  simp [ival, h1, h2, h3, e4, hj]
+
+theorem divC_holds {ι : Val} {q v n : Nat} (h : 2 ^ n * ι q ≤ ι v ∧ ι v ≤ 2 ^ n * ι q + 2 ^ n - 1) :
+    ∀ p ∈ divC q v n, p.holds ι := by
+  intro p hp
+  simp only [divC, List.mem_cons, List.not_mem_nil, or_false] at hp
+  rcases hp with rfl | rfl
+  · rw [le_ev, IExpr.eval_smul, IExpr.eval_var, IExpr.eval_var]; push_cast; omega
+  · rw [le_ev, IExpr.eval_add, IExpr.eval_smul, IExpr.eval_var, IExpr.eval_var, IExpr.eval_lit]
+    push_cast; omega
+
+theorem eqC_ev (ι : Val) (a b : IExpr) : (eqC a b).holds ι ↔ a.eval ι = b.eval ι := by
+  unfold eqC; rw [and_ev, le_ev, le_ev]; omega
+
+theorem or_ev (ι : Val) (a b : Constr) : (Constr.or a b).holds ι ↔ a.holds ι ∨ b.holds ι := by
+  unfold Constr.holds; simp only [Constr.eval, Bool.or_eq_true]
+
+theorem sgnC_holds (ρ : Env) {fb : Val} {K : Tables} {a : Tm} {j : Nat} (hj : K.A[j]? = some a) :
+    ∀ p ∈ sgnC j (K.base + j), p.holds (ival ρ K fb) := by
+  have hX := xIdx_val ρ (fb := fb) hj
+  have hW := wIdx_val ρ (fb := fb) hj
+  have hz := BitVec.toInt_eq_toNat_cond (a.W ρ)
+  have hl := (a.W ρ).isLt
+  intro p hp
+  simp only [sgnC, List.mem_cons, List.not_mem_nil, or_false] at hp
+  rcases hp with rfl | rfl | rfl
+  · rw [le_ev, IExpr.eval_var, IExpr.eval_lit, hW]; split at hz <;> omega
+  · rw [le_ev, IExpr.eval_var, IExpr.eval_lit, hW]; split at hz <;> omega
+  · rw [dvd_ev, IExpr.eval_sub, IExpr.eval_var, IExpr.eval_var, hX, hW]
+    unfold two64; split at hz <;> omega
+
+theorem w32_sext (op : RWOp) (h : w32Op op = true) (x y : Word) :
+    ∃ z : BitVec 32, evalRW op x y = z.signExtend 64 := by
+  cases op <;> simp [w32Op] at h <;> exact ⟨_, rfl⟩
+
+theorem w32C_holds (ρ : Env) {fb : Val} {K : Tables} {a : Tm} {j : Nat} (hj : K.A[j]? = some a) :
+    ∀ p ∈ w32C a (K.base + j), p.holds (ival ρ K fb) := by
+  have hW := wIdx_val ρ (fb := fb) hj
+  have key : ∀ z : BitVec 32, a.W ρ = z.signExtend 64 →
+      ∀ p ∈ [cLe (.lit i32lo) (.var (K.base + j)), cLe (.var (K.base + j)) (.lit i32hi)],
+        p.holds (ival ρ K fb) := by
+    intro z hz p hp
+    have := sext32_range z
+    rw [← hz] at this
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+    rcases hp with rfl | rfl <;>
+      (rw [le_ev, IExpr.eval_var, IExpr.eval_lit, hW]; simp only [i32lo, i32hi]; omega)
+  intro p hp
+  unfold w32C at hp
+  split at hp
+  · rename_i op x y
+    split at hp
+    · rename_i h
+      obtain ⟨z, hz⟩ := w32_sext op h (x.W ρ) (y.W ρ)
+      exact key z hz p hp
+    · simp at hp
+  · rename_i u n
+    exact key _ rfl p hp
+  · simp at hp
+
+theorem mask_holds (ρ : Env) {fb : Val} {K : Tables} {a u : Tm} {j : Nat} {m : Word} {k : Nat}
+    {eu : IExpr} (hj : K.A[j]? = some a) (hval : a.W ρ = u.W ρ &&& m)
+    (hk : maskBits m = some k) (he : encE K.A u = some eu) :
+    ∀ p ∈ [cLe (.var j) (.lit (2 ^ k - 1)), Constr.dvd (2 ^ k) (eu.sub (.var j))],
+      p.holds (ival ρ K fb) := by
+  have hX := xIdx_val ρ (fb := fb) hj
+  intro p hp
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+  have hm : m = BitVec.ofNat 64 (2 ^ k - 1) ∧ k ≤ 32 := by
+    unfold maskBits at hk
+    have h1 := List.find?_some hk
+    have h2 := List.mem_of_find?_eq_some hk
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h1
+    simp only [List.mem_range] at h2
+    exact ⟨h1.2, by omega⟩
+  obtain ⟨hm, hk32⟩ := hm
+  have hand : (a.W ρ).toNat = (u.W ρ).toNat % 2 ^ k := by
+    rw [hval, hm, BitVec.toNat_and, BitVec.toNat_ofNat]
+    have : (2 ^ k - 1) % 2 ^ 64 = 2 ^ k - 1 := Nat.mod_eq_of_lt (by
+      have : 2 ^ k ≤ 2 ^ 32 := Nat.pow_le_pow_right (by omega) hk32
+      omega)
+    rw [this, Nat.and_two_pow_sub_one_eq_mod]
+  have h1 := encE_eval ρ (fb := fb) K he
+  have hpos : (0 : Nat) < 2 ^ k := Nat.two_pow_pos k
+  have hdv : (2 ^ k : Int) ∣ two64 := by
+    unfold two64
+    exact ⟨2 ^ (64 - k), by rw [← Int.pow_add]; congr 1; omega⟩
+  rcases hp with rfl | rfl
+  · rw [le_ev, IExpr.eval_var, IExpr.eval_lit, hX, hand]
+    have := Nat.mod_lt (u.W ρ).toNat hpos
+    push_cast; omega
+  · unfold Constr.holds Constr.eval
+    rw [decide_eq_true_iff, IExpr.eval_sub, IExpr.eval_var, hX, hand]
+    have h2 : (IExpr.eval (ival ρ K fb) eu) % (2 ^ k : Int) = ((u.W ρ).toNat : Int) % (2 ^ k : Int) := by
+      rw [← Int.emod_emod_of_dvd _ hdv, h1, Int.emod_emod_of_dvd _ hdv]
+    push_cast
+    rw [Int.sub_emod, h2, Int.emod_emod, Int.sub_self, Int.zero_emod]
+
+/-- `X_j ≡ e (mod 2^64)` when `a` is `t`'s value. -/
+theorem congr_holds (ρ : Env) {fb : Val} {K : Tables} {a t : Tm} {j : Nat} {e : IExpr}
+    (hj : K.A[j]? = some a) (he : encE K.A t = some e) (hv : a.W ρ = t.W ρ) :
+    (cDvd ((IExpr.var j).sub e)).holds (ival ρ K fb) := by
+  have hX := xIdx_val ρ (fb := fb) hj
+  have h1 := encE_eval ρ (fb := fb) K he
+  rw [dvd_ev, IExpr.eval_sub, IExpr.eval_var, hX, hv]
+  rw [Int.sub_emod, h1, Int.sub_self, Int.zero_emod]
+
+theorem addw0_toInt (u : Tm) (ρ : Env) :
+    ((Tm.rwop .addw u (.lit 0)).W ρ).toInt = ((u.W ρ).setWidth 32).toInt := by
+  show (evalRW .addw (u.W ρ) 0).toInt = _
+  simp only [evalRW, w32]
+  rw [BitVec.toInt_signExtend_of_le (by omega)]
+  congr 1; simp
+
+theorem xBody_holds (ρ : Env) {fb : Val} (K : Tables) (a : Tm) (j : Nat) (hj : K.A[j]? = some a) :
+    ∀ p ∈ xBody K a j, p.holds (ival ρ K fb) := by
+  have hX := xIdx_val ρ (fb := fb) hj
+  have hW := wIdx_val ρ (fb := fb) hj
+  intro p hp
+  unfold xBody at hp
+  split at hp
+  · -- srai
+    rename_i u n
+    cases he : encE K.A u <;> cases hz : zIdx K u <;> simp only [he, hz, List.not_mem_nil] at hp
+    rename_i eu z
+    rcases List.mem_cons.1 hp with rfl | hp
+    · exact defS_holds ρ he hz
+    · apply divC_holds _ p hp
+      have e : ((Tm.sh .srai u n).W ρ).toInt = (u.W ρ).toInt / 2 ^ n := sshift_toInt _ _
+      rw [hW, zIdx_val ρ hz, e]; exact div_bounds _ n
+  · -- srli
+    rename_i u n
+    cases he : encE K.A u <;> cases hy : yIdx K u <;> simp only [he, hy, List.not_mem_nil] at hp
+    rename_i eu y
+    rcases List.mem_cons.1 hp with rfl | hp
+    · exact defU_holds ρ he hy
+    · apply divC_holds _ p hp
+      have e : (((Tm.sh .srli u n).W ρ).toNat : Int) = ((u.W ρ).toNat : Int) / 2 ^ n := by
+        show ((((u.W ρ) >>> n).toNat : Nat) : Int) = _
+        rw [BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]; push_cast; rfl
+      rw [hX, yIdx_val ρ hy, e]; exact div_bounds _ n
+  · -- sraiw
+    rename_i u n
+    cases hi : K.A.idxOf? (.rwop .addw u (.lit 0)) <;> simp only [hi, List.not_mem_nil] at hp
+    rename_i i
+    apply divC_holds _ p hp
+    have e1 : ((Tm.shw .sraiw u n).W ρ).toInt = ((u.W ρ).setWidth 32).toInt / 2 ^ n := by
+      show ((((u.W ρ).setWidth 32).sshiftRight n).signExtend 64).toInt = _
+      rw [BitVec.toInt_signExtend_of_le (by omega), sshift_toInt]
+    rw [hW, wIdx_val ρ (idx_get hi), e1, addw0_toInt]
+    exact div_bounds _ n
+  · -- sraw by a constant
+    rename_i u k
+    cases hi : K.A.idxOf? (.rwop .addw u (.lit 0)) <;> simp only [hi, List.not_mem_nil] at hp
+    rename_i i
+    apply divC_holds _ p hp
+    have e1 : ((Tm.rwop .sraw u (.lit k)).W ρ).toInt =
+        ((u.W ρ).setWidth 32).toInt / 2 ^ (k.toNat % 32) := by
+      show (evalRW .sraw (u.W ρ) k).toInt = _
+      simp only [evalRW, w32]
+      rw [BitVec.toInt_signExtend_of_le (by omega), sshift_toInt, amt32]
+    rw [hW, wIdx_val ρ (idx_get hi), e1, addw0_toInt]
+    exact div_bounds _ _
+  · -- srliw
+    rename_i u n
+    split at hp
+    · rename_i i hi
+      split at hp
+      · rename_i hn
+        apply divC_holds _ p hp
+        have e1 : ((Tm.shw .srliw u n).W ρ).toInt = ((((u.W ρ).toNat % 2 ^ 32 : Nat) : Int)) / 2 ^ n := by
+          show (((u.W ρ).setWidth 32 >>> n).signExtend 64).toInt = _
+          rw [srliw_toInt _ _ hn, Int.natCast_ediv, Int.natCast_pow]; rfl
+        have e2 : (((Tm.rop .and u (.lit 0xffffffff)).W ρ).toNat : Int) =
+            (((u.W ρ).toNat % 2 ^ 32 : Nat) : Int) := by
+          show ((((u.W ρ) &&& 0xffffffff#64).toNat : Nat) : Int) = _
+          rw [mask32]
+        rw [hW, xIdx_val ρ (idx_get hi), e1, e2]
+        exact div_bounds _ n
+      · cases hp
+    · cases hp
+  · -- mul
+    rename_i x y
+    cases hex : encE K.A x <;> cases hzx : zIdx K x <;> cases hey : encE K.A y <;>
+      cases hzy : zIdx K y <;> simp only [hex, hzx, hey, hzy, List.not_mem_nil] at hp
+    rename_i ex zx ey zy
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+    rcases hp with rfl | rfl | rfl
+    · exact defS_holds ρ hex hzx
+    · exact defS_holds ρ hey hzy
+    · have vx := zIdx_val ρ (fb := fb) hzx
+      have vy := zIdx_val ρ (fb := fb) hzy
+      have hv : (Tm.rop .mul x y).W ρ = x.W ρ * y.W ρ := rfl
+      unfold mulC
+      simp only [or_ev, and_ev, lt_ev, le_ev, eqC_ev, IExpr.eval_var, IExpr.eval_lit, vx, vy, hW, hv]
+      unfold i32lo i32hi
+      by_cases hin : -2 ^ 31 ≤ (x.W ρ).toInt ∧ (x.W ρ).toInt ≤ 2 ^ 31 - 1 ∧
+          -2 ^ 31 ≤ (y.W ρ).toInt ∧ (y.W ρ).toInt ≤ 2 ^ 31 - 1
+      · obtain ⟨h1, h2, h3, h4⟩ := hin
+        rw [mul_toInt _ _ h1 (by omega) h3 (by omega)]
+        obtain ⟨p1, p2, p3⟩ := int_prod _ _ h1 h2 h3 h4
+        right
+        rcases p3 with p3 | ⟨e1, e2⟩
+        · left; constructor <;> omega
+        · right; rw [e1, e2]; decide
+      · left; omega
+  · -- andn with a constant
+    rename_i u m
+    split at hp
+    · rename_i h0
+      simp only [List.mem_singleton] at hp; subst hp
+      rw [eqC_ev, IExpr.eval_var, IExpr.eval_lit, hX]
+      show (((u.W ρ &&& ~~~m).toNat : Nat) : Int) = 0
+      rw [h0]; simp
+    cases hk : maskBits (~~~m) <;> cases he : encE K.A u <;> simp only [hk, he, List.not_mem_nil] at hp
+    exact mask_holds ρ hj (show (Tm.rop .andn u (.lit m)).W ρ = u.W ρ &&& ~~~m from rfl) hk he p hp
+  · -- ite
+    rename_i c x y
+    cases hex : encE K.A x <;> cases hey : encE K.A y <;> simp only [hex, hey, List.not_mem_nil] at hp
+    rename_i ex ey
+    simp only [List.mem_singleton] at hp; subst hp
+    have hv : (Tm.ite c x y).W ρ = if c.B ρ then x.W ρ else y.W ρ := by
+      unfold Tm.W Tm.B; simp only [Tm.eval]; split <;> rfl
+    rw [or_ev, and_ev, and_ev]
+    cases hc : c.B ρ
+    · right; refine ⟨Query.all_holds (encF_holds ρ K c false hc), ?_⟩
+      subst_vars; exact congr_holds ρ hj hey (by rw [hv, hc]; rfl)
+    · left; refine ⟨Query.all_holds (encF_holds ρ K c true hc), ?_⟩
+      subst_vars; exact congr_holds ρ hj hex (by rw [hv, hc]; rfl)
+  · -- b2w
+    rename_i c
+    simp only [List.mem_singleton] at hp; subst hp
+    have hv : (Tm.b2w c).W ρ = bool64 (c.B ρ) := rfl
+    rw [or_ev, and_ev, and_ev, eqC_ev, eqC_ev, IExpr.eval_var, IExpr.eval_lit, IExpr.eval_lit]
+    subst_vars
+    rw [hX, hv]
+    cases hc : c.B ρ
+    · right; exact ⟨Query.all_holds (encF_holds ρ K c false hc), rfl⟩
+    · left; exact ⟨Query.all_holds (encF_holds ρ K c true hc), rfl⟩
+  · simp at hp
+
+theorem extX_holds (ρ : Env) {fb : Val} (K : Tables) (a : Tm) (j : Nat) (hj : K.A[j]? = some a) :
+    ∀ p ∈ extX K a j, p.holds (ival ρ K fb) := by
+  intro p hp
+  unfold extX at hp
+  split at hp
+  · rcases List.mem_append.1 hp with hp | hp
+    · rcases List.mem_append.1 hp with hp | hp
+      · exact sgnC_holds ρ hj p hp
+      · exact w32C_holds ρ hj p hp
+    · exact xBody_holds ρ K a j hj p hp
+  · simp at hp
+
+theorem extsX_holds (ρ : Env) {fb : Val} (K : Tables) : ∀ p ∈ extsX K, p.holds (ival ρ K fb) := by
+  intro p hp
+  simp only [extsX, List.mem_flatMap] at hp
+  obtain ⟨⟨a, j⟩, hm, hp⟩ := hp
+  have : K.A[j]? = some a := by
+    rw [List.mem_zipIdx_iff_getElem?] at hm; simpa using hm
+  exact extX_holds ρ K a j this p hp
+
+theorem eqv_iff (ρ : Env) {fb : Val} (K : Tables) {u v : Tm} {eu ev : IExpr}
+    (hu : encE K.A u = some eu) (hv : encE K.A v = some ev) :
+    (cDvd (eu.sub ev)).holds (ival ρ K fb) ↔ u.W ρ = v.W ρ := by
+  rw [dvd_ev, IExpr.eval_sub, Int.sub_emod, encE_eval ρ K hu, encE_eval ρ K hv, ← Int.sub_emod,
+    word_eq_iff]
+
+theorem orV_eq {t u v : Tm} (h : orV t = some (u, v)) : t = .rop .or u v := by
+  unfold orV at h; split at h <;> simp_all
+theorem xorV_eq {t u v : Tm} (h : xorV t = some (u, v)) : t = .rop .xor u v := by
+  unfold xorV at h; split at h <;> simp_all
+
+theorem zeroB_iff (ρ : Env) {fb : Val} (K : Tables) (t : Tm) (c : Constr) (h : zeroB K t = some c) :
+    c.holds (ival ρ K fb) ↔ t.W ρ = 0 := by
+  unfold zeroB at h
+  cases hx : xorV t with
+  | some uv =>
+    obtain ⟨u, v⟩ := uv
+    rw [hx] at h
+    cases hu : encE K.A u <;> cases hv : encE K.A v <;> simp only [hu, hv, reduceCtorEq,
+      Option.some.injEq] at h
+    subst h
+    rw [eqv_iff ρ K hu hv, xorV_eq hx]
+    exact (xor_zero _ _).symm
+  | none =>
+    rw [hx] at h
+    cases he : encE K.A t <;> simp only [he, Option.map_none, Option.map_some, reduceCtorEq,
+      Option.some.injEq] at h
+    subst h
+    have := eqv_iff ρ (fb := fb) K he (show encE K.A (.lit 0) = some ⟨0, []⟩ by rfl)
+    rw [show ∀ e : IExpr, e.sub ⟨0, []⟩ = e from fun e => by
+      cases e; simp [IExpr.sub, IExpr.add, IExpr.smul]] at this
+    exact this
+
+theorem zeroC_iff (ρ : Env) {fb : Val} (K : Tables) :
+    ∀ (n : Nat) (t : Tm) (c : Constr), zeroC K n t = some c →
+      (c.holds (ival ρ K fb) ↔ t.W ρ = 0) := by
+  intro n
+  induction n with
+  | zero => intro t c h; exact zeroB_iff ρ K t c h
+  | succ n ih =>
+    intro t c h
+    unfold zeroC at h
+    cases ho : orV t with
+    | none => rw [ho] at h; exact zeroB_iff ρ K t c h
+    | some uv =>
+      obtain ⟨u, v⟩ := uv
+      rw [ho] at h
+      cases hu : zeroC K n u <;> cases hv : zeroC K n v <;> simp only [hu, hv, reduceCtorEq,
+        Option.some.injEq] at h
+      subst h
+      rw [and_ev, ih u _ hu, ih v _ hv, orV_eq ho]
+      exact (or_zero _ _).symm
+
+theorem zeroLit_holds (ρ : Env) {fb : Val} (K : Tables) (q : Tm × Bool) (hq : q.1.B ρ = q.2) :
+    ∀ p ∈ zeroLit K q, p.holds (ival ρ K fb) := by
+  intro p hp
+  unfold zeroLit at hp
+  split at hp
+  · rename_i t z hq1
+    split at hp
+    · rename_i hz
+      have hz : z = .lit 0 := by simpa using (Bool.and_eq_true_iff.1 hz).1
+      subst hz
+      have hb : (t.W ρ == 0) = q.2 := by rw [← hq, hq1]; rfl
+      cases hc : zeroC K 4 t <;> rw [hc] at hp
+      · cases hp
+      · simp only [List.mem_singleton] at hp
+        subst hp
+        rename_i c
+        have := zeroC_iff ρ (fb := fb) K 4 t c hc
+        cases hq2 : q.2 <;> rw [hq2] at hb
+        · simp only [Bool.false_eq_true, ite_false]; rw [not_ev, this]; simpa using hb
+        · simp only [ite_true]; rw [this]; simpa using hb
+    · cases hp
+  · cases hp
+
 /-- The query's hypotheses hold when the literals do. -/
 theorem refuteQuery_hyps {L : List (Tm × Bool)} (ρ : Env) (hL : ∀ q ∈ L, q.1.B ρ = q.2) :
     ∀ p ∈ (refuteQuery L).hyps, p.holds (ival ρ (tables L) (fun _ => 0)) := by
@@ -714,33 +1507,66 @@ theorem refuteQuery_hyps {L : List (Tm × Bool)} (ρ : Env) (hL : ∀ q ∈ L, q
 def RefSound (ref : List (Tm × Bool) → Bool) : Prop :=
   ∀ L, ref L = true → ∀ ρ : Env, (∀ q ∈ L, q.1.B ρ = q.2) → False
 
+theorem refuteQueryX_hyps {L : List (Tm × Bool)} (ρ : Env) (hL : ∀ q ∈ L, q.1.B ρ = q.2) :
+    ∀ p ∈ (refuteQueryX L).hyps, p.holds (ival ρ (tablesX L) (fun _ => 0)) := by
+  intro p hp
+  simp only [refuteQueryX] at hp
+  rcases List.mem_append.1 hp with hp | hp
+  · rcases List.mem_append.1 hp with hp | hp
+    · rcases List.mem_append.1 hp with hp | hp
+      · exact ranges_holds ρ _ p hp
+      · exact exts_holds ρ _ p hp
+    · exact extsX_holds ρ _ p hp
+  · obtain ⟨q, hq, hp⟩ := List.mem_flatMap.1 hp
+    rcases List.mem_append.1 hp with hp | hp
+    · exact encF_holds ρ _ q.1 q.2 (hL q hq) p hp
+    · exact zeroLit_holds ρ _ q (hL q hq) p hp
+
 theorem refutes_sound' : RefSound refutes := by
   intro L h ρ hL
-  have := Query.decide_sound h (ival ρ (tables L) (fun _ => 0)) (refuteQuery_hyps ρ hL)
-  simp [refuteQuery, Constr.holds, Constr.eval] at this
+  rcases Bool.or_eq_true_iff.1 h with h | h
+  · have := Query.decide_sound h (ival ρ (tables L) (fun _ => 0)) (refuteQuery_hyps ρ hL)
+    simp [refuteQuery, Constr.holds, Constr.eval] at this
+  · have := Query.decide_sound (Bool.and_eq_true_iff.1 h).2 (ival ρ (tablesX L) (fun _ => 0))
+      (refuteQueryX_hyps ρ hL)
+    simp [refuteQueryX, Constr.holds, Constr.eval] at this
+
+theorem refCheck_sound {L : List (Tm × Bool)} {cs : List Cert} (h : refCheck L cs = true) (ρ : Env)
+    (hL : ∀ q ∈ L, q.1.B ρ = q.2) : False := by
+  unfold refCheck at h
+  split at h
+  · have := Query.check_sound h (ival ρ (tablesX L) (fun _ => 0)) (refuteQueryX_hyps ρ hL)
+    simp [refuteQueryX, Constr.holds, Constr.eval] at this
+  · have := Query.check_sound h (ival ρ (tables L) (fun _ => 0)) (refuteQuery_hyps ρ hL)
+    simp [refuteQuery, Constr.holds, Constr.eval] at this
+
+theorem entryIn_holds {e L : List (Tm × Bool)} (h : entryIn e L = true) (ρ : Env)
+    (hL : ∀ q ∈ L, q.1.B ρ = q.2) : ∀ q ∈ e, q.1.B ρ = q.2 := by
+  intro q hq
+  have := List.all_eq_true.1 h q hq
+  rcases Bool.or_eq_true_iff.1 this with hm | hm
+  · have : q = xMark := by simpa using hm
+    subst this; rfl
+  · exact hL q (by simpa using hm)
 
 theorem refutesT_sound (tbl : RefTable) (search : Bool) : RefSound (refutesT tbl search) := by
   intro L h ρ hL
   unfold refutesT at h
   split at h
   · rename_i e he
-    have hsub := List.find?_some he
-    have hL' : ∀ q ∈ e.1, q.1.B ρ = q.2 := fun q hq =>
-      hL q (by have := List.all_eq_true.1 hsub q hq; simpa using this)
-    have := Query.check_sound h (ival ρ (tables e.1) (fun _ => 0)) (refuteQuery_hyps ρ hL')
-    simp [refuteQuery, Constr.holds, Constr.eval] at this
+    exact refCheck_sound h ρ (entryIn_holds (e := e.1) (by simpa using List.find?_some he) ρ hL)
   · simp only [Bool.and_eq_true] at h; exact refutes_sound' L h.2 ρ hL
 
 /-- Refutation by a table whose entries are checked separately (`TableOk`, one theorem per
     entry, so the kernel's work on each is not kept for the others). -/
 def refutesV (tbl : RefTable) (L : List (Tm × Bool)) : Bool :=
-  tbl.any fun e => e.1.all (L.contains ·)
+  tbl.any fun e => entryIn e.1 L
 
 def TableOk : RefTable → Prop
   | [] => True
-  | e :: t => (refuteQuery e.1).check e.2 = true ∧ TableOk t
+  | e :: t => refCheck e.1 e.2 = true ∧ TableOk t
 
-theorem TableOk.mem : ∀ {tbl : RefTable}, TableOk tbl → ∀ e ∈ tbl, (refuteQuery e.1).check e.2 = true
+theorem TableOk.mem : ∀ {tbl : RefTable}, TableOk tbl → ∀ e ∈ tbl, refCheck e.1 e.2 = true
   | [], _, _, he => by cases he
   | _ :: _, ⟨h1, h2⟩, _, he => by
     rcases List.mem_cons.1 he with rfl | he
@@ -750,16 +1576,24 @@ theorem TableOk.mem : ∀ {tbl : RefTable}, TableOk tbl → ∀ e ∈ tbl, (refu
 theorem refutesV_sound {tbl : RefTable} (ht : TableOk tbl) : RefSound (refutesV tbl) := by
   intro L h ρ hL
   obtain ⟨e, he, hsub⟩ := List.any_eq_true.1 h
-  have hL' : ∀ q ∈ e.1, q.1.B ρ = q.2 := fun q hq =>
-    hL q (by have := List.all_eq_true.1 hsub q hq; simpa using this)
-  have := Query.check_sound (ht.mem e he) (ival ρ (tables e.1) (fun _ => 0)) (refuteQuery_hyps ρ hL')
-  simp [refuteQuery, Constr.holds, Constr.eval] at this
+  exact refCheck_sound (ht.mem e he) ρ (entryIn_holds hsub ρ hL)
 
 theorem refutes_sound {L : List (Tm × Bool)} (h : refutes L = true) (ρ : Env)
     (hL : ∀ q ∈ L, q.1.B ρ = q.2) : False := refutes_sound' L h ρ hL
 
 theorem relevant_sub (P : Path) (g : Tm × Bool) : ∀ q ∈ relevant P g, q ∈ P := by
   intro q hq; exact (List.mem_filter.1 hq).1
+
+theorem hypLists_sub (P : Path) (l : Tm × Bool) : ∀ R ∈ hypLists P l, ∀ q ∈ R, q ∈ P := by
+  intro R hR q hq
+  simp only [hypLists] at hR
+  split at hR
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at hR
+    rcases hR with rfl | rfl
+    · exact relevant_sub _ _ q hq
+    · exact hq
+  · simp only [List.mem_singleton] at hR; subst hR
+    exact relevant_sub _ _ q hq
 
 theorem combine_eval (ρ : Env) {es : List LinW} (h : ∀ e ∈ es, e.eval ρ = 0) (cs : List Word) :
     (combine es cs).eval ρ = 0 := by
@@ -847,10 +1681,10 @@ theorem decLin_sound : DecSound decLin := by
       · cases h
   · cases h
 
-theorem decArithWith_sound {ref : List (Tm × Bool) → Bool} (href : RefSound ref) :
-    DecSound (decArithWith ref) := by
+theorem decArith1_sound {ref : List (Tm × Bool) → Bool} (href : RefSound ref) :
+    DecSound (decArith1 ref) := by
   intro ρ P c b h hP
-  unfold decArithWith at h
+  unfold decArith1 at h
   cases hlk : Path.lookup P c with
   | some bb => rw [hlk] at h; exact lookup_sound ρ P c b (hlk.trans h) hP
   | none =>
@@ -862,10 +1696,8 @@ theorem decArithWith_sound {ref : List (Tm × Bool) → Bool} (href : RefSound r
     split at h
     · cases h
     · have hl := litOf_B ρ c
-      have hR : ∀ R' ∈ [relevant P (litOf c)], ∀ q ∈ R', q.1.B ρ = q.2 := by
-        intro R' hR' q hq
-        simp only [List.mem_singleton] at hR'; subst hR'
-        exact hP q (relevant_sub _ _ q hq)
+      have hR : ∀ R' ∈ hypLists P (litOf c), ∀ q ∈ R', q.1.B ρ = q.2 :=
+        fun R' hR' q hq => hP q (hypLists_sub P _ R' hR' q hq)
       split at h
       · rename_i hr; cases h
         obtain ⟨R', hR', hr⟩ := List.any_eq_true.1 hr
@@ -885,6 +1717,170 @@ theorem decArithWith_sound {ref : List (Tm × Bool) → Bool} (href : RefSound r
           · simp only; revert hl hc; cases c.B ρ <;> cases (litOf c).1.B ρ <;> cases (litOf c).2 <;> simp
           · exact hR R' hR' q hq
         · cases h
+
+theorem substVar_eval (ρ : Env) (v : Nat) (k : Word) (hv : ρ.w v = k) :
+    ∀ t, (substVar v k t).eval ρ = t.eval ρ := by
+  intro t
+  induction t with
+  | var i =>
+    by_cases h : i = v
+    · subst h; simp [substVar, Tm.eval, hv]
+    · simp [substVar, h, Tm.eval]
+  | hv => rfl
+  | lit => rfl
+  | blit => rfl
+  | mvar => rfl
+  | _ => simp_all [substVar, Tm.eval, ← Tm.eval_W, ← Tm.eval_B, ← Tm.eval_M] <;> rfl
+
+theorem small_toInt {k : Int} (h : smallInt k = true) : (BitVec.ofInt 64 k).toInt = k := by
+  unfold smallInt at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  rw [BitVec.toInt_ofInt]; apply Int.bmod_eq_of_le <;> omega
+
+theorem lowerOf_sound {dec : Path → Tm → Option Bool} (hd : DecSound dec) {P : Path} {v : Nat}
+    {lo : Int} (h : lowerOf dec P v = some lo) {ρ : Env} (hP : P.Holds ρ) : lo ≤ (ρ.w v).toInt := by
+  have h1 := List.find?_some h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h1
+  have h2 := hd ρ P _ false h1.2 hP
+  have h3 : ¬ ((ρ.w v).slt (BitVec.ofInt 64 lo) = true) := by
+    intro hc; rw [show (Tm.br .blt (.var v) (.lit (BitVec.ofInt 64 lo))).B ρ =
+      (ρ.w v).slt (BitVec.ofInt 64 lo) from rfl, hc] at h2; cases h2
+  rw [BitVec.slt_iff_toInt_lt, small_toInt h1.1] at h3
+  omega
+
+theorem upperOf_sound {dec : Path → Tm → Option Bool} (hd : DecSound dec) {P : Path} {v : Nat}
+    {hi : Int} (h : upperOf dec P v = some hi) {ρ : Env} (hP : P.Holds ρ) : (ρ.w v).toInt ≤ hi := by
+  have h1 := List.find?_some h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h1
+  have h2 := hd ρ P _ false h1.2 hP
+  have h3 : ¬ ((BitVec.ofInt 64 hi).slt (ρ.w v) = true) := by
+    intro hc; rw [show (Tm.br .blt (.lit (BitVec.ofInt 64 hi)) (.var v)).B ρ =
+      (BitVec.ofInt 64 hi).slt (ρ.w v) from rfl, hc] at h2; cases h2
+  rw [BitVec.slt_iff_toInt_lt, small_toInt h1.1] at h3
+  omega
+
+/-- The case of the variable's own value decides the condition. -/
+theorem caseRes_sound {dec : Path → Tm → Option Bool} (hd : DecSound dec) {P : Path} {c : Tm}
+    {v : Nat} {ρ : Env} (hP : P.Holds ρ) {r : Option Bool}
+    (h : caseRes dec P c v (ρ.w v).toInt = some r) : ∀ b, r = some b → c.B ρ = b := by
+  have hw : ρ.w v = BitVec.ofInt 64 (ρ.w v).toInt := BitVec.ofInt_toInt.symm
+  have hB : ∀ t, (norm (substVar v (BitVec.ofInt 64 (ρ.w v).toInt) t)).B ρ = t.B ρ := by
+    intro t; rw [norm_B]; unfold Tm.B; rw [substVar_eval ρ v _ hw]
+  have hP' : Path.Holds ρ (P.map fun q => (norm (substVar v (BitVec.ofInt 64 (ρ.w v).toInt) q.1), q.2)) := by
+    intro q hq
+    obtain ⟨q0, hq0, rfl⟩ := List.mem_map.1 hq
+    simp only; rw [hB]; exact hP q0 hq0
+  intro b hb
+  subst hb
+  unfold caseRes at h
+  simp only at h
+  split at h
+  · rename_i hf
+    exfalso
+    obtain ⟨q, hq, hfq⟩ := List.any_eq_true.1 hf
+    have := hP' q hq
+    unfold falseLit at hfq
+    split at hfq
+    · rename_i x hx
+      rw [hx] at this
+      have : x = q.2 := this
+      simp [this] at hfq
+    · cases hfq
+  · cases hdc : dec _ _ <;> rw [hdc] at h <;> simp only [Option.map_none, Option.map_some,
+      reduceCtorEq, Option.some.injEq] at h
+    subst h
+    rw [← hB c]; exact hd ρ _ _ _ hdc hP'
+
+theorem splitGo_sound {dec : Path → Tm → Option Bool} {P : Path} {c : Tm} {v : Nat} :
+    ∀ (ks : List Int) (r : Option Bool) (b : Bool), splitGo dec P c v ks r = some b →
+      (r = none ∨ r = some b) ∧
+        ∀ k ∈ ks, caseRes dec P c v k = some none ∨ caseRes dec P c v k = some (some b)
+  | [], r, b, h => by simp only [splitGo] at h; subst h; exact ⟨.inr rfl, by simp⟩
+  | k :: ks, r, b, h => by
+    simp only [splitGo] at h
+    split at h
+    · cases h
+    · rename_i hk
+      obtain ⟨h1, h2⟩ := splitGo_sound ks r b h
+      refine ⟨h1, fun k' hk' => ?_⟩
+      rcases List.mem_cons.1 hk' with rfl | hk'
+      · exact .inl hk
+      · exact h2 k' hk'
+    · rename_i b0 hk
+      split at h
+      · obtain ⟨h1, h2⟩ := splitGo_sound ks (some b0) b h
+        have e : b0 = b := by simpa using h1
+        subst e
+        refine ⟨.inl rfl, fun k' hk' => ?_⟩
+        rcases List.mem_cons.1 hk' with rfl | hk'
+        · exact .inr hk
+        · exact h2 k' hk'
+      · rename_i b' 
+        split at h
+        · rename_i he
+          obtain ⟨h1, h2⟩ := splitGo_sound ks (some b') b h
+          have e : b' = b := by simpa using h1
+          subst e
+          have e2 : b0 = b' := by simpa using he
+          subst e2
+          refine ⟨h1, fun k' hk' => ?_⟩
+          rcases List.mem_cons.1 hk' with rfl | hk'
+          · exact .inr hk
+          · exact h2 k' hk'
+        · cases h
+
+theorem splitOn_sound {dec : Path → Tm → Option Bool} (hd : DecSound dec) {P : Path} {c : Tm}
+    {v : Nat} {b : Bool} (h : splitOn dec P c v = some b) {ρ : Env} (hP : P.Holds ρ) : c.B ρ = b := by
+  unfold splitOn at h
+  split at h
+  · rename_i lo hi hlo hhi
+    split at h
+    · cases h
+    · rename_i hr
+      simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, Int.not_lt] at hr
+      have l1 := lowerOf_sound hd hlo hP
+      have u1 := upperOf_sound hd hhi hP
+      obtain ⟨_, h2⟩ := splitGo_sound _ none b h
+      have hmem : (ρ.w v).toInt ∈ (List.range ((hi - lo).toNat + 1)).map fun (i : Nat) => lo + (i : Int) := by
+        refine List.mem_map.2 ⟨((ρ.w v).toInt - lo).toNat, List.mem_range.2 (by omega), ?_⟩
+        omega
+      rcases h2 _ hmem with hc | hc
+      · -- impossible: the case's path is false
+        exfalso
+        unfold caseRes at hc
+        simp only at hc
+        split at hc
+        · rename_i hf
+          have hw : ρ.w v = BitVec.ofInt 64 (ρ.w v).toInt := BitVec.ofInt_toInt.symm
+          obtain ⟨q, hq, hfq⟩ := List.any_eq_true.1 hf
+          obtain ⟨q0, hq0, rfl⟩ := List.mem_map.1 hq
+          have hh := hP q0 hq0
+          unfold falseLit at hfq
+          simp only at hfq
+          split at hfq
+          · rename_i x hx
+            have : (norm (substVar v (BitVec.ofInt 64 (ρ.w v).toInt) q0.1)).B ρ = q0.1.B ρ := by
+              rw [norm_B]; unfold Tm.B; rw [substVar_eval ρ v _ hw]
+            rw [hx, hh] at this
+            have : x = q0.2 := this
+            simp [this] at hfq
+          · cases hfq
+        · cases hdc : dec _ _ <;> rw [hdc] at hc <;> simp at hc
+      · exact caseRes_sound hd hP hc b rfl
+  · cases h
+
+theorem decSplit_sound {dec : Path → Tm → Option Bool} (hd : DecSound dec) : DecSound (decSplit dec) := by
+  intro ρ P c b h hP
+  obtain ⟨v, _, hv⟩ := List.exists_of_findSome?_eq_some h
+  exact splitOn_sound hd hv hP
+
+theorem decArithWith_sound {ref : List (Tm × Bool) → Bool} (href : RefSound ref) :
+    DecSound (decArithWith ref) := by
+  intro ρ P c b h hP
+  unfold decArithWith at h
+  split at h
+  · rename_i b0 h0; cases h; exact decArith1_sound href ρ P c _ h0 hP
+  · exact decSplit_sound (decArith1_sound href) ρ P c b h hP
 
 theorem decArith_sound : DecSound decArith := decArithWith_sound refutes_sound'
 
