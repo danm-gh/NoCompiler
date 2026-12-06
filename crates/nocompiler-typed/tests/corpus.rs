@@ -45,6 +45,13 @@ fn corpus() {
             failures.extend(a64_verdicts(&name, &src, &expects));
             continue;
         }
+        if nocompiler_typed::target::Target::detect(&src)
+            == Some(nocompiler_typed::target::Target::Thumb)
+        {
+            n += expects.len();
+            failures.extend(thumb_verdicts(&name, &src, &expects));
+            continue;
+        }
         let prog = match asm::parse(&src) {
             Ok(p) => p,
             Err(e) => {
@@ -193,4 +200,43 @@ fn a64_verdicts(name: &str, src: &str, expects: &[(String, String)]) -> Vec<Stri
         }
     }
     out
+}
+
+fn thumb_verdicts(name: &str, src: &str, expects: &[(String, String)]) -> Vec<String> {
+    use nocompiler_typed::{syntax::FnKind, thumb};
+    let prog = match thumb::parse::parse(src) {
+        Ok(prog) => prog,
+        Err(error) => {
+            return expects
+                .iter()
+                .filter(|(_, want)| want != "reject syntax")
+                .map(|(function, want)| {
+                    format!(
+                        "{name}: {function}: expected {want}, got syntax error: {}",
+                        error.msg
+                    )
+                })
+                .collect();
+        }
+    };
+    let report = thumb::check::check_program(&prog);
+    expects
+        .iter()
+        .filter_map(|(function, want)| {
+            let got = if let Some((_, error)) = report.errors.iter().find(|(f, _)| f == function) {
+                format!("reject {}", error.rule.as_str())
+            } else if report.functions.iter().any(|f| &f.name == function) {
+                "accept".into()
+            } else if let Some(sig) = report.assumptions.iter().find(|s| &s.name == function) {
+                if sig.kind == FnKind::Extern {
+                    "external".into()
+                } else {
+                    "assumed".into()
+                }
+            } else {
+                "missing".into()
+            };
+            (got != *want).then(|| format!("{name}: {function}: expected {want}, got {got}"))
+        })
+        .collect()
 }

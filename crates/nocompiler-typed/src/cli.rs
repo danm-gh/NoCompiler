@@ -75,7 +75,7 @@ impl CheckArgs {
 }
 
 fn parse_target(value: &str) -> Result<crate::target::Target, &'static str> {
-    crate::target::Target::parse(value).ok_or("expected riscv64 or aarch64")
+    crate::target::Target::parse(value).ok_or("expected riscv64, aarch64, or thumb")
 }
 
 #[derive(Args)]
@@ -252,6 +252,9 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
         .unwrap_or(crate::target::Target::Riscv64);
     if target == crate::target::Target::Aarch64 {
         return crate::a64::cli::check_file(file, &src, &args);
+    }
+    if target == crate::target::Target::Thumb {
+        return crate::thumb::cli::check_file(file, &src, &args);
     }
     let natural = args.natural_loops();
     let CheckArgs {
