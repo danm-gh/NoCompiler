@@ -1,15 +1,14 @@
 # ARMv7E-M / Thumb-2 (Cortex-M4/M7): experimental
 
-The Thumb-2 back end is **experimental**. Its results are Lean proofs only; it is not on
-par with RV64 and AArch64.
+The Thumb-2 back end is **experimental**; it is not on par with RV64 and AArch64.
 
 | | Status |
 |---|---|
 | Machine model (`lean/isa/armv7em`, `lean/NoCompiler/Armv7em`) | integer + DSP subset, below |
 | Typed checker and its soundness (`Armv7em.Fn.check_sound`, `Prog.check_sound`, `Fn.check_sound_hw`) | Lean, proved |
 | Relational checker (`Armv7em.Rel.check_sound`, on the shared `Rel.Gen`) | Lean, proved |
-| `safe prove` / `safe verify` CLI integration | not supported |
-| Rust typed checker (`nocompiler-typed`) | not supported |
+| CLI: `safe check`, `safe prove --image … --export-lean …`, `equiv check/prove`, `replace prove` | supported (tests: `thumb_safe_check_accept_reject_and_prove`, `thumb_safe_link_exports_kernel_point_certificates`, `thumb_equiv_prove_elf32_and_asm` in `crates/nocompiler-cli/tests/verification.rs`) |
+| Rust typed checker (`crates/nocompiler-typed/src/thumb`) | supported; its verdict is a checker result, the Lean checker gives the proof |
 | Compilation from C/C++ or Rust | not supported |
 | Floating point (FPU, `vfp`/`fpv5`) | not supported: decodes to `fpUnsupported`, no step |
 
