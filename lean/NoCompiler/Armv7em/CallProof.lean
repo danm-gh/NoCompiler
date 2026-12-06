@@ -90,6 +90,17 @@ theorem abiThumb_sound {callee : Dom32} {parent : Perm32} {stackBytes : Nat} {sp
   simp only [thumbAbi, Bool.and_eq_true, decide_eq_true_eq] at valid
   exact ⟨entry.stackAligned, valid.1, valid.2, entry.linkOutside, entry.writable⟩
 
+/-- A typed callee's entry and delegated stack region establish the AAPCS boundary. -/
+theorem Entry.abiThumbHolds {callee : Dom32} {target : Addr32} {s : State}
+    {loans parent : Perm32} {stackBytes : Nat}
+    (entry : Entry callee target s)
+    (frame : Spec.stackRegion s stackBytes ∈ loans.wr)
+    (permissions : loans.le parent) :
+    AbiThumbHolds callee parent stackBytes (s.reg Reg4.sp) (s.reg Reg4.lr) := by
+  refine ⟨entry.spAligned, entry.lrThumb, entry.lrNotExc, entry.retOutside, ?_⟩
+  exact Shared.Perm.canWrite_mono permissions
+    (Shared.Perm.canWrite_of_covers frame (Shared.Region.within_refl _))
+
 /-- On a checked entry, `bx lr` returns exactly to the contract's link target. -/
 theorem AbiThumbHolds.bxReturn {callee : Dom32} {parent : Perm32} {stackBytes : Nat}
     {sp lr : Word32} (h : AbiThumbHolds callee parent stackBytes sp lr) :
