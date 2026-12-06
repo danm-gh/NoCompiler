@@ -635,7 +635,8 @@ Not required for the first L3, since person terminates.
 | entry relation, input, layout choice and its legality, region preconditions | public input |
 | properties of an untyped original: H-safe (`FaultFreeS`), H-term (`TermS`), H-cfi, H-miss, H-sys | input contract (asserted by the user; a typed original derives H-safe and H-term instead, §14) |
 | H-dyn (`DynHyp`, §15): the original never enters the replaced region partway, after an indirect jump or a system call | input contract (user decision 2026-12-06; deriving it from the typed check for a typed original is future work, as option (b) for H-safe) |
-| `∀ E`, environment model, equal-layout coupling | explicit environment assumption |
+| H-call (`CallHyp`, §16): a dynamic jump into the region comes from a listed call site; H-callsp (`CallSpHyp`): `sp` 16-aligned there; H-sysmiss (`SysMissHyp`): no reached system call reads the replaced bytes | input contract (user decision 2026-12-06); H-call is supported by the address-taken scan (§16) |
+| `∀ E`, environment model, equal-layout coupling, environment locality (`EnvLocal`, §16) | explicit environment assumption |
 | region theorems, the candidate's totality and safety, indirect targets, silence, `SameOutside`, code binding, code immutability | derived from certificates; never a hypothesis of a public theorem |
 | L2 run-time relocation | stated (L2 only) |
 | the conclusion restated | forbidden |
@@ -894,9 +895,9 @@ and outside `D`. By induction over the run (`entInv_reached`):
     successor in `D` at all). The same scan gives H-cfi's static part at the entry
     (`cfiOk_strict`), so one whole-image scan serves both;
   - by a dynamic step (`jalr`, `ecall`) only from a listed call site — residual **H-call**
-    (`CallHyp`). Each site is checked (`callOk`): a 4-byte `jalr ra, …` whose return address is
+    (`CallHyp`, input contract). Each site is checked (`callOk`): a 4-byte `jalr ra, …` whose return address is
     4-aligned and outside `D`, so after the step `ra` is that address and `sp` is unchanged;
-  - `sp` 16-aligned at the call sites — residual **H-callsp** (`CallSpHyp`). A scan cannot give it:
+  - `sp` 16-aligned at the call sites — **H-callsp** (`CallSpHyp`, input contract). A scan cannot give it:
     person writes `sp` by `alloca` (`sub sp, sp, a0`), frame-pointer restores (`addi sp, s0, k`)
     and loads (`ld sp, …`, setjmp/longjmp).
 - the precondition: `freePre` (no facts, capabilities or stack; inputs distinct plain variables)
@@ -913,10 +914,26 @@ and outside `D`. By induction over the run (`entInv_reached`):
 - the assumption is satisfiable by a kernel that performs writes: `writeEnv` (writes the whole
   buffer, up to `maxRW`; `read` fails; `exit`/`exit_group` exit; anything else `-ENOSYS`) agrees
   with `Sys` (`SysEnv.valid`) and is local for `linuxFoot` (`writeEnv_local`).
-- residual **H-sysmiss** (`SysMissHyp`, input contract): the footprint of every reached `ecall`
+- **H-sysmiss** (`SysMissHyp`, input contract): the footprint of every reached `ecall`
   misses `Z` — the program never hands the kernel a pointer into the replaced bytes.
 - checks: no halfword of the region fetches as `ecall` (`noEcall`), and the images fetch the same
   outside the region.
+
+**Status** (user decision 2026-12-06): H-call, H-callsp and H-sysmiss are **input contracts** of
+the caller — what the program around the replaced function must meet — and listed as such in the
+statement audit. `EnvLocal` stays an explicit environment assumption.
+
+**Address-taken scan** (supporting H-call, `Rel/ReplaceMixedAddr`). A cheap kernel-decided check
+that the program has no other way to obtain the entry's address than the listed call sites:
+- data: no 8-byte little-endian value at any byte offset of the file part of a loaded segment
+  other than the text equals the entry (`dataFree`, over the tree reader's leaves);
+- relocations: the image is `ET_EXEC` without `.rela`/`.rel` sections, so no run-time relocation
+  writes an address (checked by the generator from the section headers; recorded in the instance);
+- immediate pairs: in the text, no `auipc`/`lui rd` followed within the next instructions by an
+  `addi`/`addiw`/`jalr`/load/store on `rd` (or `auipc` alone) computes the entry, except the
+  `auipc ra; jalr ra` pairs of the call sites (`textFree`).
+It does not prove H-call (an address can be computed arithmetically), but it rules out the
+usual ways a function pointer is made: a table, a relocation, an `la`.
 
 How far the residuals go down: H-call is already the weakest form of its kind — combined with
 H-dyn it says "a dynamic jump from outside lands in the region only at its entry, and then from
@@ -927,6 +944,7 @@ which again needs control-flow integrity of the whole program (no jump into the 
 `li a7, N; ecall` or of a caller's prologue-to-call path).
 
 Test `RelTests/PersonHyps`: `person_entry` (requant's 35 words, its 12 `auipc ra`+`jalr ra`
-call sites, `freePre`, initial pc outside the region; residuals H-call and H-callsp; the strict scan
-as a hypothesis until the whole-image scan is in the kernel) and `person_sys` (residual
-H-sysmiss, environment locality).
+call sites, `freePre`, initial pc outside the region, the strict whole-image scan
+`PersonCfi.scan_strict`; H-dyn and the input contracts H-call and H-callsp) and `person_sys` (the
+input contract H-sysmiss, environment locality). `RelTests/PersonL4Contracts.person_l4_contracts`
+is person L4 under input contracts and environment assumptions only (statement audit).

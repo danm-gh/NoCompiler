@@ -1,4 +1,4 @@
-import RelTests.PersonL4
+import RelTests.PersonCfi
 import NoCompiler.Rel.ReplaceMixedSys
 
 /-!
@@ -8,14 +8,15 @@ import NoCompiler.Rel.ReplaceMixedSys
 - the checks, decided by the kernel through the tree reader: requant's 35 words (`regionOk`), its
   12 call sites (`callOk`: each `jalr ra, …(ra)` after an `auipc ra`, return address 4-aligned and
   outside the region), the signature (`freePre`), the entry in the region, the initial pc outside it;
-- the strict control-flow scan of the image (`cfiOk` with `e' = 0`: no static successor of an
-  instruction outside the region lies in it), the same scan that gives H-cfi's static part
-  (`cfiOk_strict`), and H-cfi itself;
-- the residuals H-call (`CallHyp`: a dynamic jump into requant comes from one of the 12 call
-  sites) and H-callsp (`CallSpHyp`: `sp` is 16-aligned at the 12 call sites).
+- the strict control-flow scan of the whole image (`PersonCfi.scan_strict`, `cfiOk` with `e' = 0`:
+  no static successor of an instruction outside the region lies in it), which with H-dyn also
+  gives H-cfi (`cfiHyp_of_scan`);
+- the input contracts H-call (`CallHyp`: a dynamic jump into requant comes from one of the 12 call
+  sites; supported by the address-taken scan, `PersonAddr`) and H-callsp (`CallSpHyp`: `sp` is
+  16-aligned at the 12 call sites).
 
-`person_sys` gives H-sys (`SysHypM`) from environment locality (`EnvLocal E linuxFoot`), the
-residual H-sysmiss (`SysMissHyp`: no reached system call reads the 140 replaced bytes), and the
+`person_sys` gives H-sys (`SysHypM`) from the environment assumption `EnvLocal E linuxFoot`, the
+input contract H-sysmiss (`SysMissHyp`: no reached system call reads the 140 replaced bytes), and the
 checks: no halfword of the region fetches as `ecall`, the images fetch the same outside it.
 -/
 set_option maxRecDepth 100000
@@ -66,15 +67,16 @@ theorem init_out {inL : Linux.Input} {chL : LinuxRV64.Choice} {fp : NoCompiler.R
   rw [this, region_eq] at hD
   exact absurd hD (by decide)
 
-/-- **H-entry for person**, from the checks, the strict scan, H-cfi, H-call and H-callsp. -/
+/-- **H-entry for person**, from the checks, the strict whole-image scan (`PersonCfi.scan_strict`),
+    H-dyn and the input contracts H-call and H-callsp. -/
 theorem person_entry (E : SysEnv) {inL : Linux.Input} {chL : LinuxRV64.Choice}
     (fp : NoCompiler.Reg → Word) (T : Typed.TokEnv)
-    (hscan : ∀ pc, cfiOk imgL.fetch (regionDL fnL []) 0 pc = true)
-    (hcfi : CfiHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry)
+    (hdyn : DynHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry)
     (hcall : CallHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry callSites)
     (hsp : CallSpHyp E imgL fullDom (initM elfL inL chL fp) callSites) :
     EntryHypM E imgL fullDom (initM elfL inL chL fp) fnL T :=
-  entryHyp_of_scan T hcfi hscan zero_out region_ok' calls_ok free_ok entry_mem init_out hcall hsp
+  entryHyp_of_scan T (cfiHyp_of_scan RelTests.PersonCfi.scan (RelTests.PersonCfi.atEntry0 inL chL fp) hdyn)
+    RelTests.PersonCfi.scan_strict zero_out region_ok' calls_ok free_ok entry_mem init_out hcall hsp
 
 theorem noEcall_scan : scan2 (noEcall (fetchG getL 0x8341c)) 0x8dbf4 70 = true := by
   decide +kernel
@@ -88,7 +90,8 @@ theorem noEcall_ok : ∀ pc, (regionDL fnL []).mem pc → noEcall imgL.fetch pc 
     simp only [aligned] at ha; bv_omega
   · simp [noEcall, fetchG, ha]
 
-/-- **H-sys for person**, from environment locality and H-sysmiss. -/
+/-- **H-sys for person**, from environment locality (environment assumption) and the input contract
+    H-sysmiss. -/
 theorem person_sys (E : SysEnv) {inL : Linux.Input} {chL : LinuxRV64.Choice}
     (fp : NoCompiler.Reg → Word) (hloc : EnvLocal E linuxFoot)
     (hmiss : SysMissHyp E imgL fullDom (initM elfL inL chL fp) linuxFoot Z) :

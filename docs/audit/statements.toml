@@ -414,3 +414,78 @@ name = "hpre"
 category = "input-contract"
 source = "main's typed signature precondition, as in replace_main"
 type = "(RelTests.ReplaceMain.Left.fn_main.sig.spec T).pre a (NoCompiler.Deployment.LinuxRV64.initial RelTests.L4Main.elfL inL chL)"
+
+# ---------------------------------------------------------------------------------------------
+# L4, person (RelTests/PersonL4Contracts.lean): person_l4 with every hypothesis a check discharges
+# removed (H-cfi, H-entry, H-sys, H-miss for sp loads); input contracts and environment remain.
+
+[[theorem]]
+name = "RelTests.PersonL4Contracts.person_l4_contracts"
+module = "RelTests.PersonL4Contracts"
+about = "L4 person (TFLM person detection, static RV64GC, real 1 MB ELF): requant replaced by candidate B2 in place; both images loaded and the candidate process refines the original. Vacuous today: H-safe is false in the model (replacement.md §13)"
+
+[[theorem.hypothesis]]
+name = "h"
+category = "environment"
+source = "the deployment: coupled execve inputs (Linux.Coupled)"
+type = "NoCompiler.Deployment.Linux.Coupled inL inR chL chR"
+
+[[theorem.hypothesis]]
+name = "aux"
+category = "environment"
+source = "the deployment: the same auxiliary vector"
+type = "chL.auxiliary = chR.auxiliary"
+
+[[theorem.hypothesis]]
+name = "hsafe"
+category = "input-contract"
+source = "H-safe: the original runs without fault (untyped original; replacement.md §10)"
+type = "NoCompiler.Rel.Replace.Safe.FaultFreeS (NoCompiler.Rel.ReplaceMixed.stepM E RelTests.PersonL4.imgL) (NoCompiler.Rel.ReplaceMixed.inP NoCompiler.Rel.ReplaceMixed.fullDom) (NoCompiler.Rel.ReplaceMixedElf.initM RelTests.PersonL4.elfL inL chL fp)"
+
+[[theorem.hypothesis]]
+name = "hterm"
+category = "input-contract"
+source = "H-term: the original terminates (replacement.md §10)"
+type = "NoCompiler.Rel.Replace.Safe.TermS (NoCompiler.Rel.ReplaceMixed.stepM E RelTests.PersonL4.imgL) (NoCompiler.Rel.ReplaceMixed.inP NoCompiler.Rel.ReplaceMixed.fullDom) (NoCompiler.Rel.ReplaceMixedElf.initM RelTests.PersonL4.elfL inL chL fp)"
+
+[[theorem.hypothesis]]
+name = "hdyn"
+category = "input-contract"
+source = "H-dyn: the original never enters the region partway after an indirect jump or a system call (user decision 2026-12-06, replacement.md §15)"
+type = "NoCompiler.Rel.ReplaceMixed.DynHyp E RelTests.PersonL4.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM RelTests.PersonL4.elfL inL chL fp) (NoCompiler.Rel.ReplaceCtxRV64.regionDL RelTests.Requant.R.fnL []) RelTests.Requant.R.fnL.entry"
+
+[[theorem.hypothesis]]
+name = "hcall"
+category = "input-contract"
+source = "H-call: a dynamic jump into requant comes from one of its 12 checked call sites (user decision 2026-12-06, replacement.md §16); supported by the address-taken scan RelTests.PersonAddr"
+type = "NoCompiler.Rel.ReplaceMixed.CallHyp E RelTests.PersonL4.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM RelTests.PersonL4.elfL inL chL fp) (NoCompiler.Rel.ReplaceCtxRV64.regionDL RelTests.Requant.R.fnL []) RelTests.Requant.R.fnL.entry RelTests.PersonHyps.callSites"
+
+[[theorem.hypothesis]]
+name = "hcallsp"
+category = "input-contract"
+source = "H-callsp: sp is 16-aligned at requant's call sites, the calling convention (user decision 2026-12-06, replacement.md §16)"
+type = "NoCompiler.Rel.ReplaceMixed.CallSpHyp E RelTests.PersonL4.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM RelTests.PersonL4.elfL inL chL fp) RelTests.PersonHyps.callSites"
+
+[[theorem.hypothesis]]
+name = "hsp"
+category = "input-contract"
+source = "H-sp: at reached shared states sp stays above requant's code (replacement.md §15)"
+type = "NoCompiler.Rel.ReplaceMixed.SpHypM E RelTests.PersonL4.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM RelTests.PersonL4.elfL inL chL fp) (NoCompiler.Rel.ReplaceCtxRV64.regionDL RelTests.Requant.R.fnL []) 580736"
+
+[[theorem.hypothesis]]
+name = "hrest"
+category = "input-contract"
+source = "H-miss-rest: loads with a base other than sp or a known register miss the replaced bytes (replacement.md §15)"
+type = "NoCompiler.Rel.ReplaceMixed.MissRestM E RelTests.PersonL4.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM RelTests.PersonL4.elfL inL chL fp) (NoCompiler.Rel.ReplaceCtxRV64.regionDL RelTests.Requant.R.fnL []) RelTests.PersonL4.Z"
+
+[[theorem.hypothesis]]
+name = "hloc"
+category = "environment"
+source = "environment locality: the kernel's answer depends only on the registers, the trace and the memory in the call's footprint linuxFoot (replacement.md §16; satisfiable: writeEnv_local)"
+type = "NoCompiler.Rel.ReplaceMixed.EnvLocal E NoCompiler.Rel.ReplaceMixed.linuxFoot"
+
+[[theorem.hypothesis]]
+name = "hsysmiss"
+category = "input-contract"
+source = "H-sysmiss: no reached system call hands the kernel a pointer into the replaced bytes (user decision 2026-12-06, replacement.md §16)"
+type = "NoCompiler.Rel.ReplaceMixed.SysMissHyp E RelTests.PersonL4.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM RelTests.PersonL4.elfL inL chL fp) NoCompiler.Rel.ReplaceMixed.linuxFoot RelTests.PersonL4.Z"
