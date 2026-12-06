@@ -727,7 +727,7 @@ def stepLocal (f : Fn) (q : ValueFlow) : Lower.Op → Option ValueFlow
   | .opaque (.boundedData bound _) [some dest] _ =>
     if dest = Reg4.pc then none
     else some { q with ty := writeFresh q.ty dest (f.transferFresh q.ty q.reserve) bound }
-  | .opaque (.data _) dests _ =>
+  | .opaque (.data _) dests _ | .opaque (.wideMultiply _ _) dests _ =>
     (writeUnknowns f q.reserve q.ty dests).map fun ty => { q with ty }
   | _ => none
 
@@ -764,85 +764,79 @@ def checkCall (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
     !q.returning && (f.callees.lookup q.pc).any (fun sig =>
       (f.applyCall S sig q.ty.it).any (f.edgeOk k (k + 1)))
 
+/-- Instructions whose lowered transfer must reach the next instruction. -/
+def linearTransfer : Instr → Bool
+  | .nop .. | .it .. | .b .. | .bCond .. | .cbz .. | .bl .. | .blx .. | .bx ..
+  | .fpUnsupported .. | .sysUnsupported .. => false
+  | .pop rl _ | .ldm _ rl _ _ => !rl.getLsbD 15
+  | _ => true
+
 /-- Check that executing `i` (assumed NOT skipped by IT) from state `S` at index `k` satisfies all
     memory permissions, profile constraints, and target edge / return obligations. -/
 def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
-  let inIT := (S.it.toNat &&& 0xF) != 0
-  let H := f.hypsOf S
-  match i with
-  | .nop width =>
-    Lower.Flow.checkNop width (f.pcOf k) S.it fun q =>
-      q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { S with it := q.it }
-  | .it firstCond mask =>
-    Lower.checkTaken (.it firstCond mask) (f.pcOf k) S.it fun q =>
-      q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { S with it := q.it }
-  | .clz .. | .extend .. | .sat ..
-  | .movReg .. | .movt .. | .shiftReg .. | .adcReg .. | .sbcReg ..
-  | .movImm .. | .mvnImm .. | .mvnReg .. | .adr ..
-  | .tstImm .. | .tstReg .. | .logImm .. | .logReg .. | .shiftImm ..
-  | .bfx .. | .bfc .. | .bfi .. | .rev .. | .mul .. | .mla .. | .mls ..
-  | .addImm .. | .subImm .. | .rsbImm .. | .addReg .. | .subReg .. | .rsbReg ..
-  | .cmpImm .. | .cmnImm .. | .cmpReg .. | .cmnReg ..
-  | .push .. | .stm ..
-  | .div .. | .str .. | .ldr .. | .ldrLit .. | .strd .. | .ldrd ..
-  | .umull .. | .smull .. | .umlal .. | .smlal ..
-  | .smlaxy .. | .smulxy .. | .smuad .. | .smlad .. | .qaddsub .. | .padd16 .. =>
-    f.checkLinear k S i
-  | .pop rl _ =>
-    if rl.getLsbD 15 then f.checkReturn k S i else f.checkLinear k S i
-  | .ldm _ rl _ _ =>
-    if rl.getLsbD 15 then f.checkReturn k S i else f.checkLinear k S i
-  | .b .. =>
-    f.checkLowered k S i fun q =>
-      !q.returning && (f.indexOfPc q.pc).any (fun j => f.edgeOk k j q.ty)
-  | .bCond cond imm width =>
-    if inIT then false
-    else
-      let takenFact := S.flags.bind fun fl => condFact H fl cond true
-      let fallFact := S.flags.bind fun fl => condFact H fl cond false
-      let St := match takenFact with | some p => S.addFacts [p] | none => S
-      let Sf := match fallFact with | some p => S.addFacts [p] | none => S
-      let takenOk :=
-        if ent (f.hypsOf St) .ff then true
-        else
-          Lower.checkConditional cond imm width (f.pcOf k) true fun q =>
-            match f.indexOfPc q.pc with
-            | some k' => f.edgeOk k k' { St with it := q.it }
-            | none => false
-      let fallOk :=
-        if ent (f.hypsOf Sf) .ff then true
-        else
-          Lower.checkConditional cond imm width (f.pcOf k) false fun q =>
-            q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { Sf with it := q.it }
-      takenOk && fallOk
-  | .cbz nz rn imm =>
-    if inIT then false
-    else
-      let (fT, fF) := match S.reg rn with
-        | some e =>
-          let u32 := ent H (.le (.lit 0) e) && ent H (.lt e (.lit (2 ^ 32)))
-          let eq0 := if u32 then Constr.eq e (.lit 0) else eqMod32 e (.lit 0)
-          if nz then (some (.not eq0), some eq0) else (some eq0, some (.not eq0))
-        | none => (none, none)
-      let St := match fT with | some p => S.addFacts [p] | none => S
-      let Sf := match fF with | some p => S.addFacts [p] | none => S
-      let takenOk :=
-        if ent (f.hypsOf St) .ff then true
-        else
-          Lower.checkCompareBranch nz rn imm (f.pcOf k) true fun q =>
-            match f.indexOfPc q.pc with
-            | some k' => f.edgeOk k k' { St with it := q.it }
-            | none => false
-      let fallOk :=
-        if ent (f.hypsOf Sf) .ff then true
-        else
-          Lower.checkCompareBranch nz rn imm (f.pcOf k) false fun q =>
-            q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { Sf with it := q.it }
-      takenOk && fallOk
-  | .bl .. | .blx .. => f.checkCall k S i
-  | .bx _ =>
-    f.checkReturn k S i
-  | .fpUnsupported _ | .sysUnsupported _ _ => false
+  if linearTransfer i then f.checkLinear k S i
+  else
+    let inIT := (S.it.toNat &&& 0xF) != 0
+    let H := f.hypsOf S
+    match i with
+    | .nop width =>
+      Lower.Flow.checkNop width (f.pcOf k) S.it fun q =>
+        q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { S with it := q.it }
+    | .it firstCond mask =>
+      Lower.checkTaken (.it firstCond mask) (f.pcOf k) S.it fun q =>
+        q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { S with it := q.it }
+    | .pop .. | .ldm .. => f.checkReturn k S i
+    | .b .. =>
+      f.checkLowered k S i fun q =>
+        !q.returning && (f.indexOfPc q.pc).any (fun j => f.edgeOk k j q.ty)
+    | .bCond cond imm width =>
+      if inIT then false
+      else
+        let takenFact := S.flags.bind fun fl => condFact H fl cond true
+        let fallFact := S.flags.bind fun fl => condFact H fl cond false
+        let St := match takenFact with | some p => S.addFacts [p] | none => S
+        let Sf := match fallFact with | some p => S.addFacts [p] | none => S
+        let takenOk :=
+          if ent (f.hypsOf St) .ff then true
+          else
+            Lower.checkConditional cond imm width (f.pcOf k) true fun q =>
+              match f.indexOfPc q.pc with
+              | some k' => f.edgeOk k k' { St with it := q.it }
+              | none => false
+        let fallOk :=
+          if ent (f.hypsOf Sf) .ff then true
+          else
+            Lower.checkConditional cond imm width (f.pcOf k) false fun q =>
+              q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { Sf with it := q.it }
+        takenOk && fallOk
+    | .cbz nz rn imm =>
+      if inIT then false
+      else
+        let (fT, fF) := match S.reg rn with
+          | some e =>
+            let u32 := ent H (.le (.lit 0) e) && ent H (.lt e (.lit (2 ^ 32)))
+            let eq0 := if u32 then Constr.eq e (.lit 0) else eqMod32 e (.lit 0)
+            if nz then (some (.not eq0), some eq0) else (some eq0, some (.not eq0))
+          | none => (none, none)
+        let St := match fT with | some p => S.addFacts [p] | none => S
+        let Sf := match fF with | some p => S.addFacts [p] | none => S
+        let takenOk :=
+          if ent (f.hypsOf St) .ff then true
+          else
+            Lower.checkCompareBranch nz rn imm (f.pcOf k) true fun q =>
+              match f.indexOfPc q.pc with
+              | some k' => f.edgeOk k k' { St with it := q.it }
+              | none => false
+        let fallOk :=
+          if ent (f.hypsOf Sf) .ff then true
+          else
+            Lower.checkCompareBranch nz rn imm (f.pcOf k) false fun q =>
+              q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { Sf with it := q.it }
+        takenOk && fallOk
+    | .bl .. | .blx .. => f.checkCall k S i
+    | .bx _ =>
+      f.checkReturn k S i
+    | _ => false
 
 /-- The checker side of `spWriteGuard`: an instruction that writes SP must write a value the
     solver shows to be a multiple of 4 (SP bits [1:0] are always 0; the model has no step

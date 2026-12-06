@@ -9,9 +9,9 @@ and hardware adequacy corollary (`Fn.check_sound_hw`).
 namespace NoCompiler.Armv7em
 open NoCompiler.Typed
 
-/-! ## Compact semantic & bound helpers for `stepExecuted_sound` -/
+/-! ## Typed control-flow soundness -/
 
-/-- Helper: `s.advanceIT` equals `{ s with itState := nextIt }` whenever `!s.inITBlock → s.itState = 0#8`. -/
+/-- A taken link instruction sets LR and preserves memory and the other non-PC registers. -/
 private theorem link_effects {prof : Profile} {i : Instr} {s t : State}
     (hi : (∃ imm, i = .bl imm) ∨ (∃ rm, i = .blx rm))
     (hill : itIllegal i s = false)
@@ -39,7 +39,7 @@ private theorem ite_true_elim {b m : Bool} (h : (if b = true then true else m) =
 
 set_option maxHeartbeats 4000000 in
 /-- Soundness of executing instruction `i` (not skipped by IT) checked by `Fn.stepExecuted`. -/
-theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32}
+private theorem takenEdge_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32}
     {S : Ty} {s : State} {ι : Val} {k : Nat} {i : Instr}
     (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
     (hprot : Protected c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0))
@@ -56,13 +56,10 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
     (hstep : f.stepExecuted k S i = true) :
     Reach prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D (PointPost f E D (k, ι)) s := by
   have hH := baseFacts_hold sf he rfl hpre h
-  obtain ⟨hsg, hstep⟩ : f.spGuard S i = true ∧ f.stepBody k S i = true := by
+  obtain ⟨_, hstep⟩ : f.spGuard S i = true ∧ f.stepBody k S i = true := by
     unfold Fn.stepExecuted at hstep; simpa only [Bool.and_eq_true] using hstep
   have hinIT : s.inITBlock = ((S.it.toNat &&& 0xF) != 0) := by
     unfold State.inITBlock; rw [h.it]
-  have hitEq : (if s.inITBlock then State.itAdvance s.itState else 0#8) =
-      (if (S.it.toNat &&& 0xF) != 0 then State.itAdvance S.it else 0#8) := by
-    rw [hinIT, h.it]
   have loweredStep {j : Instr} {post : Fn.ValueFlow → Bool}
       (hjProf : prof.allowsFeature j.feature = true)
       (hc : f.checkLowered k S j post = true) :
@@ -123,42 +120,21 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
         rw [hpcNext] at hlink
         exact applyCall_sound sf he hpre hprot hcall hk (lookup_mem hfound) hd
           (.exec hd.2 hj hok hex) h htgt hlink hnext.it hnext.live hmem hregs happ hedge
-  -- Case split on instruction `i`
+  by_cases hlinear : Fn.linearTransfer i = true
+  · exact linearStep hi hprof (by simpa only [Fn.stepBody, hlinear, ↓reduceIte] using hstep)
+  simp only [Fn.stepBody, hlinear] at hstep
   cases i with
-  | nop wd =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
+  | nop | it =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at hstep
     obtain ⟨q, hok, hex, hpost⟩ := Lower.checkTaken_sound prof _ hpc h.it hitWf hcond hstep
     obtain ⟨hnext, hedge⟩ := Bool.and_eq_true_iff.mp hpost
     have hpc' : q.pc = f.pcOf (k + 1) := beq_iff_eq.mp hnext
     rw [hpc'] at hex
     exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) rfl
       (h.setPc_it hnoPc (f.pcOf (k + 1)) q.it) (fun _ _ => rfl) hedge
-  | it firstCond mask =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
-    obtain ⟨q, hok, hex, hpost⟩ := Lower.checkTaken_sound prof _ hpc h.it hitWf hcond hstep
-    obtain ⟨hnext, hedge⟩ := Bool.and_eq_true_iff.mp hpost
-    have hpc' : q.pc = f.pcOf (k + 1) := beq_iff_eq.mp hnext
-    rw [hpc'] at hex
-    exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) rfl
-      (h.setPc_it hnoPc (f.pcOf (k + 1)) q.it) (fun _ _ => rfl) hedge
-  | clz | extend | sat
-  | movReg | movt | shiftReg | adcReg | sbcReg
-  | movImm | mvnImm | mvnReg | adr
-  | tstImm | tstReg | logImm | logReg | shiftImm
-  | bfx | bfc | bfi | rev | mul | mla | mls
-  | addImm | subImm | rsbImm | addReg | subReg | rsbReg
-  | cmpImm | cmnImm | cmpReg | cmnReg
-  | push | stm
-  | div | str | ldr | ldrLit | strd | ldrd
-  | umull | smull | umlal | smlal
-  | smlaxy | smulxy | smuad | smlad | qaddsub | padd16 =>
-    exact linearStep hi hprof hstep
-  | pop rl _ | ldm _ rl _ _ =>
-    by_cases hp : rl.getLsbD 15 = true
-    · exact returnStep hi hprof (by simpa [Fn.stepBody, hp] using hstep)
-    · exact linearStep hi hprof (by simpa only [Fn.stepBody, if_neg hp] using hstep)
+  | pop | ldm => exact returnStep hi hprof hstep
   | b =>
-    unfold Fn.stepBody at hstep
+    dsimp only at hstep
     obtain ⟨s', q, ι', hok, hex, hpc', hnext, hlow, hpost⟩ := loweredStep hprof hstep
     obtain ⟨hnotRet, hcheck⟩ := Bool.and_eq_true_iff.mp hpost
     cases hidx : f.indexOfPc q.pc with
@@ -174,7 +150,7 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
         simpa [hretFalse, htarget] using hpc'
       exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) hpcNext hnext hlow hedge
   | bCond cond imm wd =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
+    dsimp only at hstep
     by_cases hIn : ((S.it.toNat &&& 0xF) != 0) = true
     · simp [hIn] at hstep
     have hInF : ((S.it.toNat &&& 0xF) != 0) = false := Bool.eq_false_iff.2 hIn
@@ -241,7 +217,7 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
         exact step_to_edge sf he hpre hk hd (.exec hd.2 hi hok hex) (eq_of_beq hnext)
           (hSf.setPc_it hnoPcSf q.pc q.it) (fun _ _ => rfl) hedge
   | cbz nz rn imm =>
-    unfold Fn.stepBody at hstep; dsimp only at hstep
+    dsimp only at hstep
     by_cases hIn : ((S.it.toNat &&& 0xF) != 0) = true
     · simp [hIn] at hstep
     have hInF : ((S.it.toNat &&& 0xF) != 0) = false := Bool.eq_false_iff.2 hIn
@@ -355,8 +331,7 @@ theorem stepExecuted_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D :
   | bl imm => exact callStep hi hprof hill hw (.inl ⟨imm, rfl⟩) hstep
   | blx rm => exact callStep hi hprof hill hw (.inr ⟨rm, rfl⟩) hstep
   | bx => exact returnStep hi hprof hstep
-  | fpUnsupported _ | sysUnsupported _ _ =>
-    unfold Fn.stepBody at hstep; simp at hstep
+  | _ => cases hstep
 
 set_option maxHeartbeats 2000000 in
 /-- Point-level soundness for `Fn.instrOk`: handles both normal instructions and IT-block
@@ -422,7 +397,7 @@ theorem point_sound {prof : Profile} {c : Code} {f : Fn} {D : Dom32}
             unfold State.currentCond; rw [hsIn, h.it]; rfl
           cases hch : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV with
           | true =>
-            -- Taken IT instruction: add `takenFact` to S and call `stepExecuted_sound`
+            -- Taken IT instruction: add `takenFact` to S and call `takenEdge_sound`
             have hc : condHolds cond s.flagN s.flagZ s.flagC s.flagV = true := by rw [← hcurCond]; exact hch
             let St := match S.flags.bind (fun fl => Fn.condFact (f.hypsOf S) fl cond true) with
               | some p => S.addFacts [p] | none => S
@@ -443,7 +418,7 @@ theorem point_sound {prof : Profile} {c : Code} {f : Fn} {D : Dom32}
               have := ent_sound hbot ι hHSt; simp [Constr.holds, Constr.eval] at this
             · have hnoPcSt : ∀ p ∈ St.regs, p.1 ≠ Reg4.pc := by
                 dsimp only [St]; cases S.flags.bind (fun fl => Fn.condFact (f.hypsOf S) fl cond true) <;> exact hnoPc
-              exact stepExecuted_sound sf he hpre hprot hcall hk hpc hd hi' hprof hw hill
+              exact takenEdge_sound sf he hpre hprot hcall hk hpc hd hi' hprof hw hill
                 (fun _ => hch) hnoPcSt hitWf hSt hstOk
           | false =>
             -- Skipped IT instruction: `exec` does nothing except advance PC and advance IT!
@@ -487,10 +462,10 @@ theorem point_sound {prof : Profile} {c : Code} {f : Fn} {D : Dom32}
               have hnoPcSs : ∀ p ∈ Ss.regs, p.1 ≠ Reg4.pc := by
                 dsimp only [Ss]; cases S.flags.bind (fun fl => Fn.condFact (f.hypsOf S) fl cond false) <;> exact hnoPc
               exact step_to_edge sf he hpre hk hd hst rfl (hSs.setPc_it hnoPcSs _ _) (fun _ _ => rfl) hedgeOk
-        · -- Not in IT block: call `stepExecuted_sound` directly!
+        · -- Not in IT block: call `takenEdge_sound` directly!
           have hInF : ((S.it.toNat &&& 0xF) != 0) = false := Bool.eq_false_iff.2 hIn
           simp only [hInF, Bool.not_false, ↓reduceIte] at hi0
-          exact stepExecuted_sound sf he hpre hprot hcall hk hpc hd hi' hprof hw hill
+          exact takenEdge_sound sf he hpre hprot hcall hk hpc hd hi' hprof hw hill
             (fun hInS => by rw [hinIT, hInF] at hInS; cases hInS) hnoPc hitWf h hi0
       · have hne : (f.offOf (k + 1) != f.offOf k + i.width) = true := bne_iff_ne.2 hw
         simp [hne] at hi0
