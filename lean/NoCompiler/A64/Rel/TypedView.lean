@@ -1,6 +1,6 @@
-import NoCompiler.Rel.TypeView
+import NoCompiler.Rel.TypeGuided
 import NoCompiler.A64.Sound.Entry
-import NoCompiler.A64.Rel.SoundStep
+import NoCompiler.A64.Rel.SigPre
 
 /-!
 # The AArch64 typed checker's point type as a `TyView`
@@ -43,5 +43,55 @@ theorem tyView_holds {f : Fn} {T : TokEnv} {ιp : Val} {F : TokFp} {s0 s : Arm64
     exact entryVal_reg hn ιp s0 hq
   caps c hc := by simp [tyView] at hc
   sep c hc := by simp [tyView] at hc
+
+/-! ## Typed facts at cuts -/
+
+/-- The view of the type at `pc`, if `pc` is a point of `f`. -/
+def viewAt (f : Fn) (pc : Word) : Option TyView :=
+  let k := (pc - f.entry).toNat / 4
+  if k < f.size && f.pcOf k == pc then (f.tyAt k).map (tyView f) else none
+
+/-- The type at `pc` entails each fact. -/
+def uniCheck (side : Bool) (f : Fn) (pc : Word) (fs : List Tm) : Bool :=
+  fs.isEmpty || match viewAt f pc with
+    | some V => V.entailsAll side fs
+    | none => false
+
+/-- Every cut's unary facts follow from the types at its points. -/
+def uniOkWith (fL fR : Fn) (X : Rel.Cert) : Bool :=
+  X.cuts.all fun C => (C.retL || uniCheck false fL C.pcL C.uniL) && uniCheck true fR C.pcR C.uniR
+
+/-- The AArch64 checker with the cuts' unary facts assumed (`Gen.checkWithU`). -/
+def checkU (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Rel.Cert) : Bool :=
+  Rel.Gen.checkWithU isa (decArithWith (refutesT X.table X.search)) preservedRegs cL DL eL cR DR eR X
+
+/-- The same, with the table's refutations checked apart (`TableOk`). -/
+def checkUV (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Rel.Cert) : Bool :=
+  Rel.Gen.checkWithU isa (decArithWith (refutesV X.table)) preservedRegs cL DL eL cR DR eR X
+
+/-- The entry condition with the cuts' unary facts holding on the runs. -/
+def PreU (cL : Code) (DL : Dom) (cR : Code) (DR : Dom) (eR : Word) (X : Rel.Cert) (s : Arm64.State) :
+    Prop :=
+  Pre X s ∧ Rel.Gen.UniFromG (M := mach) X cL DL cR DR s (s.setPC eR)
+
+theorem checkWithU_sound' {dec : Path → Tm → Option Bool} (hdec : DecSound dec) {cL cR : Code}
+    {DL DR : Dom} {eL eR : Word} {X : Rel.Cert}
+    (h : Rel.Gen.checkWithU isa dec preservedRegs cL DL eL cR DR eR X = true) :
+    PartialEquiv cL DL eL cR DR eR (PreU cL DL cR DR eR X) (obsOf X) := by
+  intro s sL sR ⟨hpc, hent, hpre, huni⟩ hrL hrR
+  apply final_eq
+  have e : mach.reg s isa.ra = reg s Reg.x30 := regN_reg s Reg.x30
+  exact Rel.Gen.checkWithU_sound (M := mach) sym_sound hdec h s sL sR hpc hent.live
+    (e ▸ hent.retL) (e ▸ hent.retR) (e ▸ hent.retAligned) hpre huni hrL hrR trivial trivial
+
+theorem checkU_sound {cL cR : Code} {DL DR : Dom} {eL eR : Word} {X : Rel.Cert}
+    (h : checkU cL DL eL cR DR eR X = true) :
+    PartialEquiv cL DL eL cR DR eR (PreU cL DL cR DR eR X) (obsOf X) :=
+  checkWithU_sound' (decArithWith_sound (refutesT_sound X.table X.search)) h
+
+theorem checkUV_sound {cL cR : Code} {DL DR : Dom} {eL eR : Word} {X : Rel.Cert}
+    (h : checkUV cL DL eL cR DR eR X = true) (ht : TableOk X.table) :
+    PartialEquiv cL DL eL cR DR eR (PreU cL DL cR DR eR X) (obsOf X) :=
+  checkWithU_sound' (decArithWith_sound (refutesV_sound ht)) h
 
 end NoCompiler.A64.Rel
