@@ -1,0 +1,7470 @@
+{
+ "isa": "rv64",
+ "group": "c2-kernels",
+ "pairs": [
+  {
+   "id": "rv64-c2-sum-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_gcc-O0.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-sum-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_clang-O1.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-sum-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_gcc-O1.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-sum-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_clang-O2.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-sum-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_gcc-O2.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-sum-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_clang-O3.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-sum-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_gcc-O3.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-sum-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_clang-Os.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-sum-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_gcc-Os.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-sum-clang-O0-vs-clang-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_clang-O2-rv64im.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-sum-clang-O0-vs-gcc-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_gcc-O2-rv64im.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-sum-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_sum",
+   "right": "kernels_gcc-O2.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-dot-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_gcc-O0.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-dot-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_clang-O1.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-dot-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_gcc-O1.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-dot-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_clang-O2.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-dot-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_gcc-O2.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-dot-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_clang-O3.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-dot-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_gcc-O3.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-dot-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_clang-Os.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-dot-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_gcc-Os.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-dot-clang-O0-vs-clang-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_clang-O2-rv64im.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-dot-clang-O0-vs-gcc-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_gcc-O2-rv64im.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-dot-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_dot",
+   "right": "kernels_gcc-O2.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-fill-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_gcc-O0.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-fill-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_clang-O1.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-fill-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_gcc-O1.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-fill-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_clang-O2.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-fill-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_gcc-O2.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-fill-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_clang-O3.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-fill-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_gcc-O3.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-fill-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_clang-Os.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-fill-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_gcc-Os.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-fill-clang-O0-vs-clang-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_clang-O2-rv64im.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-fill-clang-O0-vs-gcc-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_gcc-O2-rv64im.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-fill-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_fill",
+   "right": "kernels_gcc-O2.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-copy-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_gcc-O0.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*a2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-copy-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_clang-O1.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*a2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-copy-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_gcc-O1.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*a2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-copy-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_clang-O2.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*a2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-copy-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_gcc-O2.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*a2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-copy-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_clang-O3.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*a2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-copy-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_gcc-O3.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*a2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-copy-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_clang-Os.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*a2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-copy-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_gcc-Os.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*a2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-copy-clang-O0-vs-clang-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_clang-O2-rv64im.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*a2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-copy-clang-O0-vs-gcc-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_gcc-O2-rv64im.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*a2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-copy-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_copy",
+   "right": "kernels_gcc-O2.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*a2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-strnlen-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_gcc-O0.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-strnlen-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_clang-O1.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-strnlen-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_gcc-O1.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-strnlen-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_clang-O2.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-strnlen-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_gcc-O2.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-strnlen-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_clang-O3.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-strnlen-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_gcc-O3.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-strnlen-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_clang-Os.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-strnlen-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_gcc-Os.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-strnlen-clang-O0-vs-clang-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_clang-O2-rv64im.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-strnlen-clang-O0-vs-gcc-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_gcc-O2-rv64im.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-strnlen-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_strnlen",
+   "right": "kernels_gcc-O2.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-clamp-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_gcc-O0.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    },
+    {
+     "reg": "a2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "a1 <= a2"
+   ],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-clamp-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_clang-O1.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    },
+    {
+     "reg": "a2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "a1 <= a2"
+   ],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-clamp-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_gcc-O1.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    },
+    {
+     "reg": "a2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "a1 <= a2"
+   ],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-clamp-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_clang-O2.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    },
+    {
+     "reg": "a2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "a1 <= a2"
+   ],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-clamp-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_gcc-O2.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    },
+    {
+     "reg": "a2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "a1 <= a2"
+   ],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-clamp-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_clang-O3.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    },
+    {
+     "reg": "a2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "a1 <= a2"
+   ],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-clamp-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_gcc-O3.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    },
+    {
+     "reg": "a2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "a1 <= a2"
+   ],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-clamp-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_clang-Os.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    },
+    {
+     "reg": "a2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "a1 <= a2"
+   ],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-clamp-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_gcc-Os.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    },
+    {
+     "reg": "a2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "a1 <= a2"
+   ],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-clamp-clang-O0-vs-clang-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_clang-O2-rv64im.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    },
+    {
+     "reg": "a2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "a1 <= a2"
+   ],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-clamp-clang-O0-vs-gcc-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_gcc-O2-rv64im.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    },
+    {
+     "reg": "a2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "a1 <= a2"
+   ],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-clamp-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_clamp",
+   "right": "kernels_gcc-O2.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    },
+    {
+     "reg": "a2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "a1 <= a2"
+   ],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-absdiff-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_gcc-O0.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-absdiff-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_clang-O1.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-absdiff-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_gcc-O1.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-absdiff-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_clang-O2.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-absdiff-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_gcc-O2.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-absdiff-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_clang-O3.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-absdiff-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_gcc-O3.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-absdiff-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_clang-Os.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-absdiff-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_gcc-Os.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-absdiff-clang-O0-vs-clang-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_clang-O2-rv64im.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-absdiff-clang-O0-vs-gcc-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_gcc-O2-rv64im.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-absdiff-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_absdiff",
+   "right": "kernels_gcc-O2.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i64"
+    },
+    {
+     "reg": "a1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-popcount-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_gcc-O0.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-popcount-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_clang-O1.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-popcount-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_gcc-O1.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-popcount-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_clang-O2.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-popcount-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_gcc-O2.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-popcount-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_clang-O3.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-popcount-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_gcc-O3.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-popcount-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_clang-Os.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-popcount-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_gcc-Os.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-popcount-clang-O0-vs-clang-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_clang-O2-rv64im.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-popcount-clang-O0-vs-gcc-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_gcc-O2-rv64im.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-popcount-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_popcount",
+   "right": "kernels_gcc-O2.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-maxv-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_gcc-O0.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-maxv-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_clang-O1.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-maxv-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_gcc-O1.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-maxv-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_clang-O2.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-maxv-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_gcc-O2.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-maxv-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_clang-O3.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-maxv-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_gcc-O3.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-maxv-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_clang-Os.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-maxv-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_gcc-Os.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-maxv-clang-O0-vs-clang-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_clang-O2-rv64im.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-maxv-clang-O0-vs-gcc-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_gcc-O2-rv64im.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-maxv-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_maxv",
+   "right": "kernels_gcc-O2.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-bytesum-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_gcc-O0.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-bytesum-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_clang-O1.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-bytesum-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_gcc-O1.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-bytesum-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_clang-O2.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-bytesum-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_gcc-O2.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-bytesum-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_clang-O3.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-bytesum-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_gcc-O3.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-bytesum-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_clang-Os.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-bytesum-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_gcc-Os.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-bytesum-clang-O0-vs-clang-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_clang-O2-rv64im.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-bytesum-clang-O0-vs-gcc-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_gcc-O2-rv64im.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-bytesum-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_bytesum",
+   "right": "kernels_gcc-O2.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-axpy32-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_gcc-O0.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "a2",
+     "type": "u32"
+    },
+    {
+     "reg": "a3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*a3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*a3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-axpy32-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_clang-O1.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "a2",
+     "type": "u32"
+    },
+    {
+     "reg": "a3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*a3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*a3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-axpy32-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_gcc-O1.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "a2",
+     "type": "u32"
+    },
+    {
+     "reg": "a3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*a3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*a3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-axpy32-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_clang-O2.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "a2",
+     "type": "u32"
+    },
+    {
+     "reg": "a3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*a3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*a3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-axpy32-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_gcc-O2.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "a2",
+     "type": "u32"
+    },
+    {
+     "reg": "a3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*a3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*a3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-axpy32-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_clang-O3.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "a2",
+     "type": "u32"
+    },
+    {
+     "reg": "a3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*a3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*a3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-axpy32-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_gcc-O3.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "a2",
+     "type": "u32"
+    },
+    {
+     "reg": "a3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*a3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*a3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-axpy32-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_clang-Os.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "a2",
+     "type": "u32"
+    },
+    {
+     "reg": "a3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*a3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*a3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-axpy32-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_gcc-Os.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "a2",
+     "type": "u32"
+    },
+    {
+     "reg": "a3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*a3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*a3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-axpy32-clang-O0-vs-clang-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_clang-O2-rv64im.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "a2",
+     "type": "u32"
+    },
+    {
+     "reg": "a3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*a3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*a3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-axpy32-clang-O0-vs-gcc-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_gcc-O2-rv64im.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "a2",
+     "type": "u32"
+    },
+    {
+     "reg": "a3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*a3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*a3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-axpy32-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_axpy32",
+   "right": "kernels_gcc-O2.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "a2",
+     "type": "u32"
+    },
+    {
+     "reg": "a3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*a3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*a3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-memcmp-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_gcc-O0.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-memcmp-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_clang-O1.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-memcmp-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_gcc-O1.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-memcmp-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_clang-O2.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-memcmp-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_gcc-O2.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-memcmp-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_clang-O3.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-memcmp-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_gcc-O3.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-memcmp-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_clang-Os.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-memcmp-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_gcc-Os.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-memcmp-clang-O0-vs-clang-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_clang-O2-rv64im.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-memcmp-clang-O0-vs-gcc-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_gcc-O2-rv64im.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-memcmp-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_memcmp",
+   "right": "kernels_gcc-O2.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "a2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-crc32-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_gcc-O0.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-crc32-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_clang-O1.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-crc32-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_gcc-O1.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-crc32-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_clang-O2.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-crc32-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_gcc-O2.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-crc32-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_clang-O3.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-crc32-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_gcc-O3.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-crc32-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_clang-Os.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-crc32-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_gcc-Os.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-crc32-clang-O0-vs-clang-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_clang-O2-rv64im.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-crc32-clang-O0-vs-gcc-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_gcc-O2-rv64im.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-crc32-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_crc32",
+   "right": "kernels_gcc-O2.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "a1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-nibsq-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_gcc-O0.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-nibsq-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_clang-O1.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-nibsq-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_gcc-O1.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-nibsq-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_clang-O2.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-nibsq-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_gcc-O2.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-nibsq-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_clang-O3.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-nibsq-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_gcc-O3.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-nibsq-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_clang-Os.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-nibsq-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_gcc-Os.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-nibsq-clang-O0-vs-clang-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_clang-O2-rv64im.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-nibsq-clang-O0-vs-gcc-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_gcc-O2-rv64im.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-nibsq-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_nibsq",
+   "right": "kernels_gcc-O2.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-satadd-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_gcc-O0.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i32"
+    },
+    {
+     "reg": "a1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-satadd-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_clang-O1.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i32"
+    },
+    {
+     "reg": "a1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-satadd-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_gcc-O1.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i32"
+    },
+    {
+     "reg": "a1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-satadd-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_clang-O2.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i32"
+    },
+    {
+     "reg": "a1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-satadd-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_gcc-O2.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i32"
+    },
+    {
+     "reg": "a1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-satadd-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_clang-O3.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i32"
+    },
+    {
+     "reg": "a1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-satadd-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_gcc-O3.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i32"
+    },
+    {
+     "reg": "a1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-satadd-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_clang-Os.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i32"
+    },
+    {
+     "reg": "a1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-satadd-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_gcc-Os.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i32"
+    },
+    {
+     "reg": "a1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-satadd-clang-O0-vs-clang-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_clang-O2-rv64im.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i32"
+    },
+    {
+     "reg": "a1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-satadd-clang-O0-vs-gcc-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_gcc-O2-rv64im.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i32"
+    },
+    {
+     "reg": "a1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-satadd-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_satadd",
+   "right": "kernels_gcc-O2.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i32"
+    },
+    {
+     "reg": "a1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-mulhi-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_gcc-O0.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-mulhi-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_clang-O1.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-mulhi-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_gcc-O1.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-mulhi-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_clang-O2.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-mulhi-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_gcc-O2.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-mulhi-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_clang-O3.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-mulhi-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_gcc-O3.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-mulhi-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_clang-Os.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-mulhi-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_gcc-Os.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-mulhi-clang-O0-vs-clang-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_clang-O2-rv64im.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-mulhi-clang-O0-vs-gcc-O2-rv64im",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2-rv64im",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_gcc-O2-rv64im.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2 -march=rv64im (no Zba/Zbb)",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "rv64-c2-mulhi-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_mulhi",
+   "right": "kernels_gcc-O2.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  }
+ ]
+}
