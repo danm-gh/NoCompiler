@@ -1,3 +1,4 @@
+import NoCompiler.Generic.TypedBindings
 import NoCompiler.Generic.TypedProgram
 import NoCompiler.Generic.TypedMemory
 import NoCompiler.Generic.Typed
@@ -81,7 +82,7 @@ namespace Ty
 def reg (S : Ty) (r : Reg) : Option IExpr := S.regs.lookup r
 
 def setReg (S : Ty) (r : Reg) (e : IExpr) : Ty :=
-  { S with regs := (r, e) :: S.regs.filter (·.1 != r) }
+  { S with regs := Generic.Typed.setBinding S.regs r e }
 
 def addFacts (S : Ty) (ps : List Constr) : Ty := { S with facts := ps ++ S.facts }
 
