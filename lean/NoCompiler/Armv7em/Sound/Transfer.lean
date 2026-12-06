@@ -486,9 +486,6 @@ private theorem store_noPc {f : Fn} {S S' : Ty} {pc : Addr32}
       simp [Fn.storeTransfer, Fn.storeAt, he, hk] at hc
     subst S'
     unfold Fn.storeUpdate
-    split <;> try exact hn
-    split <;> try exact hn
-    split <;> try exact hn
     split <;> exact hn
 
 private theorem load_noPc {f : Fn} {S S' : Ty} {pc : Addr32} {dest : Reg4}

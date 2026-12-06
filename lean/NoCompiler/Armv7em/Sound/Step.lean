@@ -433,11 +433,10 @@ theorem Holds.writeMem_killSlots {f : Fn} {E : Env32} {S : Ty} {s : State} {ι :
   facts := h.facts
   flags := h.flags
   slots4 := fun p hp => by
-    simp only [Ty.killSlots, Generic.Typed.Slots.keep, List.mem_filter, Bool.or_eq_true, decide_eq_true_eq] at hp
-    obtain ⟨hm, hsep⟩ := hp
+    obtain ⟨hm, hsep⟩ := Generic.Typed.Slots.mem_keep.mp hp
     obtain ⟨hp1, hp2, hp4, hval⟩ := h.slots4 p hm
     refine ⟨hp1, hp2, hp4, ?_⟩
-    have hneq := stack_off_disj hpre hp1 hp2 hc1 hc2 (by rcases hsep with h1 | h2; exact .inl h1; exact .inr h2)
+    have hneq := stack_off_disj hpre hp1 hp2 hc1 hc2 hsep
     have heq := read32_writeLE_disj (m := s.mem) (v := val) hneq
     simpa [State.setMem, heq] using hval
   frame := fun x hnw => by
@@ -462,15 +461,14 @@ theorem Holds.writeMem_setSlot4 {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : 
   flags := h.flags
   slots4 := fun p hp => by
     change p ∈ (c, e) :: Generic.Typed.Slots.keep S.slots4 4 c (c + 4) at hp
-    simp only [Generic.Typed.Slots.keep, List.mem_cons, List.mem_filter,
-      Bool.or_eq_true, decide_eq_true_eq] at hp
-    rcases hp with rfl | ⟨hm, hsep⟩
+    rcases List.mem_cons.mp hp with rfl | hkept
     · refine ⟨hc1, hc2, hc4, ?_⟩
       have hread := read32_writeLE4 s.mem (E.s0.reg Reg4.sp + BitVec.ofInt 32 c) v
       simpa [State.setMem, hread] using hv
-    · obtain ⟨hp1, hp2, hp4, hval⟩ := h.slots4 p hm
+    · obtain ⟨hm, hsep⟩ := Generic.Typed.Slots.mem_keep.mp hkept
+      obtain ⟨hp1, hp2, hp4, hval⟩ := h.slots4 p hm
       refine ⟨hp1, hp2, hp4, ?_⟩
-      have hneq := stack_off_disj hpre hp1 hp2 hc1 hc2 (by rcases hsep with h1 | h2; exact .inl h1; exact .inr h2)
+      have hneq := stack_off_disj hpre hp1 hp2 hc1 hc2 hsep
       have heq := read32_writeLE_disj (m := s.mem) (v := v.toNat) hneq
       simpa [State.setMem, heq] using hval
   frame := fun x hnw => by
@@ -509,18 +507,24 @@ theorem storeUpdate_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {
     exact ⟨h.writeMem_cap hpre hperm ⟨b, hbm, hfp⟩, trivial, trivial⟩
   · simp only [hcap, Bool.false_eq_true, ↓reduceIte]
     cases hstack : f.stackOffset? S ea width align with
-    | none => exact ⟨h.writeMem_clearSlots hperm, rfl, rfl⟩
+    | none =>
+      exact ⟨h.writeMem_clearSlots hperm, trivial, trivial⟩
     | some c =>
       obtain ⟨rfl, hc1, hc2, _⟩ := stackOffset_sound sf h ha hstack
-      by_cases hs : width = 4 ∧ c % 4 = 0
-      · obtain ⟨rfl, hc4⟩ := hs
-        simp only [beq_self_eq_true, hc4, Bool.and_self, ↓reduceIte]
+      simp only [Option.bind_some, Generic.Typed.Slots.after]
+      by_cases hc4 : c % 4 = 0
+      · simp only [hc4, beq_self_eq_true, ↓reduceIte]
         cases hvalue : value with
-        | none => exact ⟨h.writeMem_killSlots hpre hc1 hc2 hperm, rfl, rfl⟩
+        | none => exact ⟨h.writeMem_killSlots hpre hc1 hc2 hperm, trivial, trivial⟩
         | some v =>
-          exact ⟨h.writeMem_setSlot4 hpre hc1 hc2 hc4 (hv v hvalue) hperm, rfl, rfl⟩
-      · simp only [Bool.and_eq_true, beq_iff_eq, hs, ↓reduceIte]
-        exact ⟨h.writeMem_killSlots hpre hc1 hc2 hperm, rfl, rfl⟩
+          by_cases hw4 : width = 4
+          · subst hw4
+            exact ⟨h.writeMem_setSlot4 hpre hc1 hc2 hc4 (hv v hvalue) hperm, trivial, trivial⟩
+          · simp only [hw4, ↓reduceIte]
+            exact ⟨h.writeMem_killSlots hpre hc1 hc2 hperm, trivial, trivial⟩
+      · have hne4 : (c % 4 == 0) = false := beq_false_of_ne hc4
+        simp only [hne4, Bool.false_eq_true, ↓reduceIte]
+        exact ⟨h.writeMem_killSlots hpre hc1 hc2 hperm, trivial, trivial⟩
 
 /-! ## Callee environment & `applyCall_sound` -/
 
@@ -814,9 +818,7 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         f.sig.borrow.any (fun bf =>
           match bf.cap.kind with
           | .bytes bcf =>
-            (bcg.mode == .ro || bcf.mode == .rw) &&
-            ent (f.hypsOf S) (.le bcf.base baseG) &&
-            ent (f.hypsOf S) (.le (baseG.add lenG) (bcf.base.add bcf.len))
+            Generic.Typed.byteAccessCheck (ent (f.hypsOf S)) (bcg.mode == .ro || bcf.mode == .rw) bcf baseG lenG
           | .token _ => false)
       | .token _ => false) &&
     (σg.borrow.zipIdx).all (fun (bi, i) =>
@@ -898,12 +900,13 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
     obtain ⟨⟨⟨hb0, hl0⟩, hsum⟩, bf, hbfm, hbfOk⟩ := hcb
     obtain ⟨_, bcf, hbfKind, hbfFlds, hbfHp, hbfGrd⟩ := sf.sigF.borrowOk bf hbfm
     rw [hbfKind] at hbfOk
-    simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hbfOk
+    obtain ⟨⟨hmode, hloB⟩, hhiB⟩ := Generic.Typed.byteAccessCheck_spec.mp hbfOk
+    simp only [Bool.or_eq_true, beq_iff_eq] at hmode
     have e1 := ent_sound hb0 ι hH
     have e2 := ent_sound hl0 ι hH
     have e3 := ent_sound hsum ι hH
-    have e4 := ent_sound hbfOk.1.2 ι hH
-    have e5 := ent_sound hbfOk.2 ι hH
+    have e4 := ent_sound hloB ι hH
+    have e5 := ent_sound hhiB ι hH
     simp only [Constr.holds, Constr.eval, IExpr.eval_lit, IExpr.eval_add,
       decide_eq_true_eq, hθ_eval] at e1 e2 e3 e4 e5
     have hιpBase : bcf.base.eval ι = bcf.base.eval E.ιp :=
@@ -920,7 +923,7 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         exact entryVal_param (fun u hu => (sf.regVarDisj u hu).1) E.ιp E.s0 hvm)
     rw [hιpBase] at e4 e5; rw [hιpLen] at e5
     exact ⟨bcg, hkind, hflds, hhp, hgrd, e1, e2, e3, bf, hbfm, bcf, hbfKind, hbfFlds, hbfHp, hbfGrd,
-      hbfOk.1.1, e4, e5⟩
+      hmode, e4, e5⟩
   have hPreG : Sig32.Pre σg E.T ιg E.F s1 := by
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
     · intro p hp

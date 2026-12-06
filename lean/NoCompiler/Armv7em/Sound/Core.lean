@@ -839,7 +839,7 @@ theorem capCovers_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D 
     (if needWrite then ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canWrite a width
      else ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canRead a width) := by
   have hH := baseFacts_hold sf he rfl hpre h
-  unfold Fn.capCovers Generic.Typed.byteAccessCheck at hc
+  unfold Fn.capCovers at hc
   dsimp only at hc
   split at hc
   · cases hc
@@ -851,8 +851,8 @@ theorem capCovers_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D 
     obtain ⟨b, hbm, hbc⟩ := List.any_eq_true.1 hc
     obtain ⟨_, bc, hkind, _, _, hbg⟩ := sf.sigF.borrowOk b hbm
     rw [hkind] at hbc
-    simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq] at hbc
-    obtain ⟨⟨hmode, hlo⟩, hhi⟩ := hbc
+    obtain ⟨⟨hmode, hlo⟩, hhi⟩ := Generic.Typed.byteAccessCheck_spec.mp hbc
+    simp only [Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq] at hmode
     have hlo' := ent_sound hlo ι hH
     have hhi' := ent_sound hhi ι hH
     simp only [Constr.holds, Constr.eval, IExpr.eval_add, IExpr.eval_lit, decide_eq_true_eq,

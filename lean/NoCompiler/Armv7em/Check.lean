@@ -393,14 +393,9 @@ def memAccessOk (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (needWrite : 
 def storeUpdate (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (value : Option IExpr) : Ty :=
   if f.capCovers S ea width align true then S
   else
-    match f.stackOffset? S ea width align with
-    | some c =>
-      if width == 4 && c % 4 == 0 then
-        match value with
-        | some v => S.setSlot4 c v
-        | none => S.killSlots c (c + 4)
-      else S.killSlots c (c + Int.ofNat width)
-    | none => S.clearSlots
+    let off := f.stackOffset? S ea width align
+    let stored := off.bind fun c => if c % 4 == 0 then value else none
+    { S with slots4 := Generic.Typed.Slots.after S.slots4 4 off width stored }
 
 /-- Check a symbolic store address and update the affected slot facts. -/
 def storeAt (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (value : Option IExpr) : Option Ty :=
@@ -501,9 +496,7 @@ def applyCall (f : Fn) (S : Ty) (σg : Typed.Sig) (nextIt : BitVec 8) : Option T
         f.sig.borrow.any fun bf =>
           match bf.cap.kind with
           | .bytes bcf =>
-            (bcg.mode == .ro || bcf.mode == .rw) &&
-            ent H (.le bcf.base baseG) &&
-            ent H (.le (baseG.add lenG) (bcf.base.add bcf.len))
+            Generic.Typed.byteAccessCheck (ent H) (bcg.mode == .ro || bcf.mode == .rw) bcf baseG lenG
           | .token _ => false
       | .token _ => false
     -- 3b. Pairwise separation for callee rw borrows (disjoint byte ranges when ≥ 2 borrows)
