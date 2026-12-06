@@ -34,32 +34,33 @@ not a new verification framework.
 ## 2. Behavioural relations (Core/Refine.lean)
 
 ```lean
-def PartialRefine (obs) (l0 r0) := ∀ r, Run stepR inR r0 r → ∃ l, Run stepL inL l0 l ∧ obs l r
-def TermPres (l0 r0)            := Exec stepL inL ⊤ l0 → Exec stepR inR ⊤ r0
-def TotalRefine (obs) (l0 r0)   := Exec stepL inL ⊤ l0 → Exec stepR inR (fun r => ∃ l, Run stepL inL l0 l ∧ obs l r) r0
-def Det step inD                := ∀ s a b, inD s → step s a → step s b → a = b
+def PartialRefine (obs) (l0 r0)   := ∀ r, Run stepR inR r0 r → ∃ l, Run stepL inL l0 l ∧ obs l r
+def TermPres (l0 r0)              := Exec stepL inL ⊤ l0 → Exec stepR inR ⊤ r0
+def TotalRefine (obs) (l0 r0)     := PartialRefine obs l0 r0 ∧ TermPres l0 r0          -- unconditional
+def CondTotalRefine (obs) (l0 r0) := Exec stepL inL ⊤ l0 → Exec stepR inR (fun r => ∃ l, Run stepL inL l0 l ∧ obs l r) r0
+def Det step inD                  := ∀ s a b, inD s → step s a → step s b → a = b
 ```
 
-`TotalRefine` is a **conditional guarantee: it says something only when the original
-terminates.**
-- If the original diverges, `TotalRefine` and `TermPres` hold vacuously.
-- `PartialRefine` can then fail, even with both sides deterministic. Counterexample: the
-  original loops forever, the candidate exits with 42.
-- So `TotalRefine ⇒ PartialRefine` is proved only with the original's totality as a hypothesis
-  (`TotalRefine.partialRefine`).
-- To also forbid a wrong exit of the candidate when the original diverges, use
-  `PartialRefine ∧ TermPres` explicitly. This is not needed for person, which terminates, so
-  the first L3 uses `TotalRefine`.
+`CondTotalRefine` is **conditional on the original's termination**; its name says so.
+- If the original diverges it holds vacuously: an original that loops and a candidate that
+  exits with 42 (or faults) satisfy it (`RelTests/ReplaceCore`: `loop42_cond`).
+- `TotalRefine` (= `PartialRefine ∧ TermPres`) forbids that (`loop42_not_total`).
+- `CondTotalRefine.totalRefine`: with the original's `Exec` as an explicit hypothesis, the
+  conditional form gives `TotalRefine`. Every public theorem concluding `TotalRefine` states
+  the original's totality (`RelSim.totalRefine`).
+
+Relation to the existing `PartialEquiv` and the paper's functional equivalence (`PartialEquiv`
+with both sides total, `equiv_of_exec`):
+- `PartialEquiv.partialRefine`: `PartialEquiv` + total original ⇒ `PartialRefine` per entry.
+- `PartialEquiv.of_partialRefine`: `PartialRefine` per entry + `Det` original ⇒ `PartialEquiv`.
+- `totalRefine_iff_funEquiv`: for a deterministic original, total on `pre`, `TotalRefine` at
+  every entry ⇔ `PartialEquiv ∧` the candidate total on `pre`. That is when the two coincide.
 
 Proved lemmas:
-- `Run.det`: under `Det`, at most one finished run.
-- `Run.exec`: under `Det`, a finished run gives `Exec`.
-- `Run.append`.
+- `Run.det`, `Run.exec`, `Run.append`, `Run.single`.
 - `Run.N.split`: a counted run splits at the first state outside a sub-domain.
-- `TotalRefine.of_runs`: under `Det` on the candidate, the ∀-original-run / ∃-candidate-run
-  form gives `TotalRefine`.
-- `TotalRefine.termPres`.
-- `TotalRefine.partialRefine` (given the original's `Exec`).
+- `CondTotalRefine.of_runs` (under `Det` on the candidate), `.termPres`, `.totalRefine`;
+  `TotalRefine.condTotalRefine`.
 
 Not defined now:
 - `TotalEquiv`. Under general non-determinism it can hold vacuously.
@@ -78,8 +79,13 @@ structure RelSim (stepL stepR : σ → σ → Prop) (inL inR : σ → Prop) (Inv
   seg   : ∀ l r, Inv l r → inL l → ∃ DL DR : σ → Prop, DL l ∧ (∀ u, DL u → inL u) ∧ (∀ u, DR u → inR u) ∧
             ∀ l', Run stepL DL l l' → ∃ r', Run stepR DR r r' ∧ Inv l' r'
 theorem RelSim.match_finished_run : RelSim … → Inv l0 r0 → Run stepL inL l0 l → ∃ r, Run stepR inR r0 r ∧ obs l r
-theorem RelSim.totalRefine        : RelSim … → Det stepR inR → Inv l0 r0 → TotalRefine stepL stepR inL inR obs l0 r0
+theorem RelSim.condTotalRefine    : RelSim … → Det stepR inR → Inv l0 r0 → CondTotalRefine … obs l0 r0
+theorem RelSim.totalRefine        : RelSim … → Det stepR inR → Inv l0 r0 → Exec stepL inL ⊤ l0 → TotalRefine … obs l0 r0
 ```
+
+`seg` intentionally does not require `DR r`: a right segment may take zero steps (deleted
+code). The induction is on the left run's length, which `DL l` makes the left segment decrease.
+Do not symmetrize it.
 
 How this answers the review:
 
@@ -100,7 +106,11 @@ current state: one shared instruction, or a whole replaced region.
 **No `progress` field.** The right side's progress is the existence of the matching right run
 in `seg`.
 
-**`CommonReach` is the case `Inv = Eq`.** `RelSim.ofShared` covers the shared-step part.
+**One replacement framework.** `RelSim.ofCommonReach`: the existing exact-state composition
+`CommonReach` (shared steps and exact-state replacements, any step counts) is a `RelSim` with
+`Inv l r := l = r ∧ CommonReach … l` and `obs l r := l = r ∧ Q l`; a replacement's segment is
+"before its exit state" (`Before`). `RelSim` adds what `CommonReach` cannot express: non-equal
+states at segment boundaries. `RelSim.ofShared` is the shared-steps-only special case.
 
 The region theorem enters through one interface:
 
@@ -109,9 +119,12 @@ structure RegionContract (σ) where
   Rin  : σ → σ → Prop
   Rout : σ → σ → σ → σ → Prop
 def RegionRefines stepL stepR inL inR (c : RegionContract σ) : Prop :=
-  ∀ s t, c.Rin s t → (∀ l r, Run stepL inL s l → Run stepR inR t r → c.Rout s t l r) ∧
-                      (Exec stepL inL ⊤ s → Exec stepR inR ⊤ t)
+  ∀ s t, c.Rin s t → PartialEquiv stepL inL stepR inR (fun _ => s) (fun _ => t) (fun _ => True) (fun _ => c.Rout s t) ∧
+                      TermPres stepL stepR inL inR s t
 ```
+
+It reuses the existing definitions: the first part is `PartialEquiv` with the two entries fixed,
+the second `TermPres`.
 
 `RegionRefines.matchRun` turns it into the matching that `seg` needs, given the original
 region's totality, which comes from its typed certificate.
@@ -131,17 +144,33 @@ region's totality, which comes from its typed certificate.
   - it is moved to the permission-free step by `Step.restrict` (`exec_top`);
   - RV64's `Run` becomes `Core.Run` by `run_iff_core`.
 - No checker-internal format appears.
-- Next adapter: `Rel.Gen.checkWith_sound_fromEntries`, for RV64Mixed, AArch64 and ARMv7E-M.
+- Kept minimal (leaf regions: `callees = []`, `¬ isPartial`, `memFree`); RV64 only. AArch64 and
+  Thumb-2 reuse one ISA-generic adapter on the `Rel.Gen` soundness theorems
+  (`Rel/ReplaceGen.lean`), not copies.
 
 Tests:
 - `RelTests/ReplaceAdapter.lean` is the positive adapter test: the checked pair
   `examples/rel/zone_{l,r}.s` (spill slot moved), as `RegionRefines`.
 - `RelTests/ReplaceCore.lean` is the toy-machine test:
   - positive: the candidate region uses a different number of steps and a different scratch
-    register; `RelSim` and `TotalRefine` hold;
+    register; `RelSim`, `CondTotalRefine`, and `TotalRefine` from the total original hold;
   - semantic negatives: a wrong result, a non-terminating candidate, a faulting (stuck)
-    candidate, and a clobbered register read later. Each is proved to violate `TotalRefine`;
-    by `no_sim`, no `RelSim` relates its entries.
+    candidate, and a clobbered register read later. Each is proved to violate
+    `CondTotalRefine`; by `no_sim`, no `RelSim` relates its entries;
+  - truth table: diverging original vs candidate returning 42.
+- `RelTests/ReplaceRV64Facts`, `ReplaceRV64`, `ReplaceRV64Total` is the RV64 integration test
+  (`examples/rel/replace_loop_{l,r}.s`): `main` calls `f` and `g` twice in a loop, and both
+  regions are replaced (`f`: `slli` → `add`; `g`: one `addi` → two).
+  - The chain: the regions' existing typed + rel certificates (`RelTests/ReplaceLoop`, generated by
+    `nocompiler-rel prove --kernel`), then `regionRefines_of_typedZ`, then `RegionRefines.matchRun`
+    segments plus one-step shared segments in `main` (`sim : RelSim`), then the original's
+    totality (`left_total`), then `replace_loop : TotalRefine`.
+  - `Inv` is agreement on every location except the hidden `regs 0`, plus left-side facts
+    (aligned `sp`, the return address at each region entry).
+  - Closed facts about the code are `decide +kernel` on Bool checks or small `Word`s.
+  - The test runs no `simp` on concrete states (with the full simp set, `simpa` on a goal of
+    the form `(t.setPc _).reg 9 = … + (0xfff#12).signExtend 64` exceeded 8 GB); post-states are
+    named with `generalize` and described by generic lemmas.
 
 ## 5. State relations for the context checker (Rel/ReplaceCongr.lean, Rel/ReplaceCtx.lean)
 
