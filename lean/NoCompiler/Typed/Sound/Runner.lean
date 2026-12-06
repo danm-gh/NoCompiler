@@ -9,7 +9,7 @@ instruction later, and `later` for a state after a callee returned (or a final o
 `Runner.total` is `Reach` (all three the same, Theorems A-C). `Runner.fuel n` is `ReachP` with
 `n + 1` steps of fuel: one step leaves `n`; a call (its instruction, then the callee's run)
 leaves at most `n`. The callee judgment is `VerifiedImg` for total runs and `VerifiedImgP` for
-partial ones.
+partial ones; both cross the shared call boundary `Spec.callContract` (`Core.CallContract.Holds`).
 
 No checker definitions here.
 -/
