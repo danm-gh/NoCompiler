@@ -37,7 +37,7 @@ impl ImageProofArgs {
         match self.generate() {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
-                eprintln!("nocompiler safe image-proof: {message}");
+                eprintln!("nocompiler typed image-proof: {message}");
                 ExitCode::from(exit::BAD_INPUT)
             }
         }

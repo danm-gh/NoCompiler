@@ -119,7 +119,7 @@ pub fn verify(
                 found.push(finding(
                     line + 1,
                     "text-skeleton",
-                    "the file is not the skeleton annotated with the spec (regenerate it with `nocompiler safe annotate`)".into(),
+                    "the file is not the skeleton annotated with the spec (regenerate it with `nocompiler typed annotate`)".into(),
                 ));
             }
             Err(errors) => {
