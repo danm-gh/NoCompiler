@@ -7,6 +7,82 @@ open Shared
 
 namespace Lower
 
+def literalAddress (imm : Int) : VExp 32 Reg :=
+  .bin .add (.bin .and (readReg Reg4.pc) (.lit 0xfffffffc#32)) (.lit (BitVec.ofInt 32 imm))
+
+def loadLiteral (size : MemWidth) (signed : Bool) (rt : Reg4) (imm : Int)
+    (width : Nat) : List Op :=
+  withIT false width
+    (.load (some rt) ⟨size.bytes, size.bytes, signed⟩ (literalAddress imm) :: fallthrough width)
+
+def addresses (rn : Reg4) : AddrMode → VExp 32 Reg × Option (VExp 32 Reg)
+  | .off imm => (.bin .add (readReg rn) (.lit (BitVec.ofInt 32 imm)), none)
+  | .pre imm =>
+    let ea := VExp.bin .add (readReg rn) (.lit (BitVec.ofInt 32 imm))
+    (ea, some ea)
+  | .post imm => (readReg rn, some (.bin .add (readReg rn) (.lit (BitVec.ofInt 32 imm))))
+  | .reg rm shift =>
+    let index := VExp.bin .shl (readReg rm) (.lit (BitVec.ofNat 32 (min shift 32)))
+    (.bin .add (readReg rn) index, none)
+
+def store (size : MemWidth) (rt rn : Reg4) (mode : AddrMode) (width : Nat) : List Op :=
+  let (addr, wb) := addresses rn mode
+  let wbGuard := match wb with
+    | some e => if rn = Reg4.sp then [.guard (.eq (.bin .and e (.lit 3#32)) (.lit 0#32))] else []
+    | none => []
+  let writeback := match wb with
+    | some e => if rn = Reg4.pc then [] else [.setReg (some rn) e]
+    | none => []
+  withIT false width
+    (wbGuard ++ [.guard (if rt = Reg4.pc then .not .tt else .tt),
+      .store ⟨size.bytes, size.bytes, false⟩ addr (readReg rt)] ++ writeback ++ fallthrough width)
+
+def loadReg (size : MemWidth) (signed : Bool) (rt rn : Reg4) (mode : AddrMode)
+    (width : Nat) : List Op :=
+  let (addr, wb) := addresses rn mode
+  let wbGuard := match wb with
+    | some e => if rn = Reg4.sp then [.guard (.eq (.bin .and e (.lit 3#32)) (.lit 0#32))] else []
+    | none => []
+  let writeback := match wb with
+    | some e => if rn = Reg4.pc then [] else [.setReg (some rn) e]
+    | none => []
+  withIT false width
+    (wbGuard ++ [.load none ⟨size.bytes, size.bytes, signed⟩ addr] ++ writeback ++
+      [.setReg (some rt) (.reg none)] ++ fallthrough width)
+
+def fromDual : DualMode → AddrMode
+  | .off imm => .off imm
+  | .pre imm => .pre imm
+  | .post imm => .post imm
+
+def storeDual (rt rt2 rn : Reg4) (mode : DualMode) : List Op :=
+  let (addr, wb) := addresses rn (fromDual mode)
+  let writeback := match wb with
+    | some e => if rn = Reg4.pc then [] else [.setReg (some rn) e]
+    | none => []
+  let second := VExp.bin .add addr (.lit 4#32)
+  withIT false 4
+    ([.guard (if rt = Reg4.pc ∨ rt2 = Reg4.pc then .not .tt else .tt),
+      .store ⟨4, 4, false⟩ addr (readReg rt),
+      .store ⟨4, 1, false⟩ second (readReg rt2)] ++ writeback ++ fallthrough 4)
+
+def loadDual (rt rt2 rn : Reg4) (mode : DualMode) : List Op :=
+  let addr := (addresses rn (fromDual mode)).1
+  let ea : VExp 32 Reg := .reg none
+  let wb := match mode with
+    | .off _ => none
+    | .pre _ => some ea
+    | .post imm => some (.bin .add ea (.lit (BitVec.ofInt 32 imm)))
+  let writeback := match wb with
+    | some value =>
+      if rn = Reg4.pc ∨ rn = rt ∨ rn = rt2 then [] else [.setReg (some rn) value]
+    | none => []
+  withIT false 4
+    ([.guard (if rt = Reg4.pc ∨ rt2 = Reg4.pc ∨ rt = rt2 then .not .tt else .tt),
+      .setReg none addr,
+      .load (some rt) ⟨4, 4, false⟩ ea,
+      .load (some rt2) ⟨4, 1, false⟩ (.bin .add ea (.lit 4#32))] ++ writeback ++ fallthrough 4)
+
 theorem loadVal_eq (size : MemWidth) (signed : Bool) (m : Addr32 → Byte) (a : Addr32) :
     loadVal m ⟨size.bytes, size.bytes, signed⟩ a = loadMemVal m a size signed := by
   cases size <;> cases signed <;> simp [loadVal, MemWidth.bytes, loadMemVal, read8, read16, read32]

@@ -7,6 +7,30 @@ open Shared
 
 namespace Lower
 
+def lower : Instr → Option (List Op)
+  | .nop width => some (fallthrough width)
+  | .it firstCond mask => some (enterIT firstCond mask)
+  | .b imm width => some (branch imm width)
+  | .bCond cond imm width => some (conditionalBranch cond imm width)
+  | .cbz nz rn imm => some (compareBranch nz rn imm)
+  | .movImm rd value sf sup carry width => some (moveImmediate rd value sf sup carry width)
+  | .mvnImm rd value sf carry => some (moveImmediate rd (~~~value) sf false carry 4)
+  | .addImm rd rn imm sf sup width =>
+    some (arithmeticImmediate rd (readReg rn) (.lit imm) false true sf sup width)
+  | .subImm rd rn imm sf sup width =>
+    some (arithmeticImmediate rd (readReg rn) (.lit (~~~imm)) true true sf sup width)
+  | .rsbImm rd rn imm sf sup width =>
+    some (arithmeticImmediate rd (.not (readReg rn)) (.lit imm) true false sf sup width)
+  | .adr rd imm width => some (adr rd imm width)
+  | .ldrLit size signed rt imm width =>
+    if rt = Reg4.pc ∨ rt = Reg4.sp then none else some (loadLiteral size signed rt imm width)
+  | .ldr size signed rt rn mode width =>
+    if rt = Reg4.pc ∨ rt = Reg4.sp then none else some (loadReg size signed rt rn mode width)
+  | .str size rt rn mode width => some (store size rt rn mode width)
+  | .strd rt rt2 rn mode => some (storeDual rt rt2 rn mode)
+  | .ldrd rt rt2 rn mode => some (loadDual rt rt2 rn mode)
+  | _ => none
+
 private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
     (hl : lower i = some ops) :
     (MOp.run sem ops (view s)).1 = (exec prof i s).elim .fault (fun s' => .ok (view s')) := by

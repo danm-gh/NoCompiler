@@ -6,6 +6,70 @@ open Shared
 
 namespace Lower
 
+def enterIT (firstCond : Cond) (mask : BitVec 4) : List Op :=
+  [.opaque .itActive [none] [],
+   .guard (.eq (.reg none) (.lit 0#32)),
+   .guard (if firstCond = 0xF#4 ∨ mask = 0#4 then .not .tt else .tt),
+   .setPc (.bin .add .pc (.lit 2#32)),
+   .opaque (.setIT (firstCond ++ mask)) [] [],
+   .setReg none (.lit 0#32)]
+
+def branch (imm : Int) (width : Nat) : List Op :=
+  let target := VExp.bin .add (.bin .add .pc (.lit 4#32)) (.lit (BitVec.ofInt 32 imm))
+  withIT true width [.guard (.eq (.bin .and target (.lit 1#32)) (.lit 0#32)), .setPc target,
+    .opaque .advanceIT [] []]
+
+def outsideIT : List Op :=
+  [.opaque .itActive [none] [], .guard (.eq (.reg none) (.lit 0#32))]
+
+def conditionalJump (cond : CExp 32 Reg) (offset : Word32) (width : Nat) : Op :=
+  let target := VExp.bin .add (.bin .add .pc (.lit 4#32)) (.lit offset)
+  .ite cond [.guard (.eq (.bin .and target (.lit 1#32)) (.lit 0#32)), .setPc target]
+    [.setPc (.bin .add .pc (.lit (BitVec.ofNat 32 width)))]
+
+def conditionalBranch (cond : Cond) (imm : Int) (width : Nat) : List Op :=
+  outsideIT ++ [.opaque (.condValue cond) [none] [],
+    conditionalJump (.eq (.reg none) (.lit 1#32)) (BitVec.ofInt 32 imm) width, .setReg none (.lit 0#32)]
+
+def compareBranch (nz : Bool) (rn : Reg4) (imm : Nat) : List Op :=
+  let zero := CExp.eq (readReg rn) (.lit 0#32)
+  outsideIT ++ [conditionalJump (if nz then .not zero else zero) (BitVec.ofNat 32 imm) 2,
+    .setReg none (.lit 0#32)]
+
+def flagUpdates (flags : FlagExp 32 Reg) (update suppress : Bool) : List Op :=
+  if !update then []
+  else if !suppress then [.setFlags flags]
+  else [.opaque .itActive [none] [],
+    .ite (.eq (.reg none) (.lit 0#32)) [.setFlags flags] []]
+
+def moveImmediate (rd : Reg4) (value : Word32) (setFlags suppress : Bool)
+    (carry : Option Bool) (width : Nat) : List Op :=
+  let cin := match carry with
+    | none => CExp.flag .c
+    | some b => if b then .tt else .not .tt
+  let flagOps := flagUpdates (.nzc (.lit value) cin) setFlags suppress
+  withIT false width
+    ([.guard (if rd = Reg4.pc then .not .tt else .tt), .setReg (some rd) (.lit value)] ++
+      flagOps ++ fallthrough width)
+
+def arithmeticImmediate (rd : Reg4) (x y : VExp 32 Reg) (carry checkSp flags suppress : Bool)
+    (width : Nat) : List Op :=
+  let sum := VExp.bin .add (VExp.bin .add x y) (.lit (if carry then 1#32 else 0#32))
+  let cin : CExp 32 Reg := if carry then .tt else .not .tt
+  let guardSp : List Op :=
+    if checkSp && rd == Reg4.sp then [.guard (.eq (.bin .and sum (.lit 3#32)) (.lit 0#32))] else []
+  withIT false width
+    (guardSp ++ [.guard (if rd = Reg4.pc then .not .tt else .tt)] ++
+      flagUpdates (.awc x y cin) flags suppress ++
+      [.setReg (some rd) sum] ++ fallthrough width)
+
+def adr (rd : Reg4) (imm : Int) (width : Nat) : List Op :=
+  let base := VExp.bin .and (readReg Reg4.pc) (.lit 0xfffffffc#32)
+  let value := VExp.bin .add base (.lit (BitVec.ofInt 32 imm))
+  withIT false width
+    (.guard (if rd = Reg4.pc then .not .tt else .tt) ::
+      .setReg (some rd) value :: fallthrough width)
+
 theorem nop_run (width : Nat) (s : State) :
     MOp.run sem (fallthrough width) (view s) =
       (.ok (view ((s.setPc (s.pc + BitVec.ofNat 32 width)).advanceIT)), []) := by
