@@ -39,8 +39,4 @@ theorem Written.two {m0 m : Word → Byte} {d : Word} {G : Nat → Byte} {c : Na
   · rw [if_pos h1, if_pos (Or.inl h1)]
   · rw [if_neg h1, if_neg (by omega)]
 
-/-- The base memory of a two-ended write: the entry memory with the suffix written so far. -/
-def base2 (m0 : Word → Byte) (d : Word) (G : Nat → Byte) (c2 n : Nat) : Word → Byte :=
-  fun p => if n - c2 ≤ (p - d).toNat ∧ (p - d).toNat < n then G (p - d).toNat else m0 p
-
 end NoCompiler.Typed.Track
