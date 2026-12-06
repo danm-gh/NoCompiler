@@ -94,6 +94,9 @@ parameter `conv : Seg …` whose domain is `[(0x8d3e8, 1948)]`.
 - `regionSegRd`/`typedSegRd` replace `noFpR` by a read condition: every byte the candidate's typed
   permission at the entry can read lies outside `Z`. The condition depends on the entry registers,
   so it is part of the entry condition `typedPreRd`, and hence of the region's H-entry.
+- Test `RelTests/MemReadRegion`: two loads from a borrowed 16-byte buffer, swapped in the
+  candidate (`examples/rel/memread_{l,r}.s`). `noFpR` fails there, `typedSegRd` applies, and
+  `refineMM` gives the total refinement for one such region.
 - `typedPreRd_of_noFp`: a memory-free candidate meets it for every `Z`, so `typedSegRd` covers
   every region `typedSeg` covers.
 
