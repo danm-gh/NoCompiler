@@ -11,6 +11,7 @@ Repeated declarations must agree, each safe declaration needs a definition
 in the group, and duplicate function or data definitions and cycles through
 safe functions are rejected. Add `--prove --image FILE.elf --export-lean
 OUT.lean` to check and export proofs against the linked executable.
+Add `--certs` to check recorded point certificates and write `OUT.lean.certs.lean`.
 
 `equiv check` and `equiv infer` accept RV64 linked `FILE:ENTRY:SIZE` ranges, with decimal or `0x` numbers. `equiv prove` takes two `FILE.s[:FUNCTION]` or linked `FILE.elf:FUNCTION` / `FILE.elf:START:END` inputs (ELF64 RV64/AArch64 or ELF32 `EM_ARM` Thumb-2, stripping the Thumb bit from `STT_FUNC` addresses) and accepts `--target riscv64|aarch64|thumb` for ambiguous assembly. Thumb-2 pairs use `--infer lean` (`Armv7em.Rel.infer`) and prove `Armv7em.Rel.PartialEquiv` in `--kernel` (`decide +kernel`) or native mode.
 

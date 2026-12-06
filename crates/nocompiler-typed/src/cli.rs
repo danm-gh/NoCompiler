@@ -92,6 +92,9 @@ pub struct LinkArgs {
     export_lean: Option<String>,
     #[arg(long, requires = "prove")]
     lean_dir: Option<String>,
+    /// Use recorded point certificates for AArch64 Lean proofs.
+    #[arg(long, requires = "prove")]
+    certs: bool,
     #[arg(long, requires = "image")]
     prove: bool,
 }
@@ -166,7 +169,7 @@ pub fn link(args: LinkArgs) -> ExitCode {
             export_lean: args.export_lean,
             export_json: None,
             prove: args.prove,
-            certs: false,
+            certs: args.certs,
             lean_dir: args.lean_dir,
             loops: args.loops,
         };
@@ -174,6 +177,9 @@ pub fn link(args: LinkArgs) -> ExitCode {
     }
     if target == Target::Thumb {
         return input_error("safe link supports RV64 and AArch64");
+    }
+    if args.certs {
+        return input_error("safe link --certs is available for AArch64");
     }
     let r = crate::link::link(
         &files,
