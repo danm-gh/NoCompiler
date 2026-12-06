@@ -775,16 +775,6 @@ end NoCompiler.Typed.Track
 namespace NoCompiler.Typed.Track
 open NoCompiler NoCompiler.Typed
 
-theorem lookup_mem' {α β : Type} [BEq α] [LawfulBEq α] :
-    ∀ {l : List (α × β)} {a : α} {b : β}, l.lookup a = some b → (a, b) ∈ l
-  | [], _, _, h => by simp [List.lookup] at h
-  | (x, y) :: r, a, b, h => by
-    by_cases hx : a = x
-    · subst hx; simp [List.lookup] at h; subst h; simp
-    · have hb : (a == x) = false := by simpa using hx
-      simp [List.lookup, hb] at h
-      exact List.mem_cons_of_mem _ (lookup_mem' h)
-
 /-- `fr'` at the next point, implied by the computed state: the same cursor and δ, cells no
     stronger. -/
 theorem Frame.ok_of_leA {m0 d G n} {fr' : Frame} {A : AState} {s : State} (h : fr'.leA A = true)
@@ -799,7 +789,7 @@ theorem Frame.ok_of_leA {m0 d G n} {fr' : Frame} {A : AState} {s : State} (h : f
   cases hl : fr'.cells.lookup r with
   | none => intro i hi; simp [Cell.ok]
   | some cs =>
-    have := Cells.ok_of_le (hcs (r, cs) (lookup_mem' hl)) (hr r)
+    have := Cells.ok_of_le (hcs (r, cs) (lookup_mem hl)) (hr r)
     simpa using this
 
 /-- The registers and variables of a copy's arguments. -/
@@ -1186,7 +1176,7 @@ theorem Fn.check_sound_pat (f : Fn) (c : Code) (T : TokEnv) (h : f.check c = tru
         exec (.jalr 0 1 0) s = some s' → False := by
       intro x hx1 hr1 hx
       have hra := Fn.Typed.reg_entry hst htk0 hS (show S.reg 1 = some (.var x) from hr1)
-        (lookup_mem' hx1)
+        (lookup_mem hx1)
       simp only [exec, jumpTo, State.setReg, if_true] at hx
       split at hx
       · cases hx

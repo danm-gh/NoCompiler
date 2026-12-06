@@ -83,7 +83,7 @@ theorem Fn.framePop_sound (hst : f.StructSpec) {S : STy} {s : State} {ι : Val} 
     simp only [State.setPc_reg]
     rcases hp with rfl | ⟨hp, hp2⟩
     · rw [show (2 : Reg) = Reg.sp from rfl, State.reg_setReg_same _ _ _ (by decide)]
-      unfold HasInt at hre ⊢
+      unfold HasInt at hre; unfold Shared.HasIntW
       rw [hB] at hre
       simp only [IExpr.eval_add, IExpr.eval_lit]
       omega
