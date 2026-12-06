@@ -26,6 +26,7 @@ Exceptions, reported as **H-deadstack** (obligations of the original program):
 namespace NoCompiler.Rel.ReplaceMixed
 open NoCompiler NoCompiler.Shared NoCompiler.Rel NoCompiler.Rel.Replace
 open NoCompiler.Rel.RV64Mixed (Image Width Operation decodeFetched)
+open NoCompiler.Rel.ReplaceCtxRV64 (SysEnv)
 
 /-! ## What a step does to `sp` -/
 
@@ -430,5 +431,234 @@ theorem wrSp_agree {w : Width} {op : Operation} {s s' t t' : RV64Mixed.State}
       · cases h
     | _ => simp [wrSp] at h
   | _ => simp [wrSp] at h
+
+/-! ## The scan -/
+
+/-- The window after the instruction at `pc`, relative to the old `sp`: the bytes a store through
+    `sp` writes leave it when the stored register and `sp` agree there. -/
+def cutW (K : DeadMap) (pc : Word) (op : Operation) (W : Win) : Win :=
+  match wrSp op with
+  | some (c, m, r) => if vAt K pc (some r) && vAt K pc (some Reg.sp) then cut c m W else W
+  | none => W
+
+/-- The stack-map entry at `pc` (not an `ecall`): `sp` followed (`spStep`), the reads through `sp`
+    missing the window (else `pc` is in `Xr`), and the window after it, moved to the new `sp`,
+    within each static successor's (else `pc` is in `Xj`). A pc that fetches or decodes nothing
+    has no step. -/
+def stackStepOk (fetch : Word → Option (Width × BitVec 32)) (K : DeadMap) (S : StackMap)
+    (Xr Xj : List Word) (pc : Word) : Bool :=
+  match fetch pc with
+  | some raw =>
+    match decodeFetched raw with
+    | some op =>
+      match spStep op with
+      | none => false
+      | some d =>
+        (Xr.contains pc ||
+          match rdSp op with
+          | some L => L.all fun p => rdOk (wAt S pc) p.1 p.2
+          | none => false) &&
+        (Xj.contains pc ||
+          match staticSuccs pc raw.1 op with
+          | some L => L.all fun q => winLe (shiftW d (cutW K pc op (wAt S pc))) (wAt S q)
+          | none => false)
+    | none => true
+  | none => true
+
+/-- **The stack map's check**: no pc of the region, and each entry not an `ecall` checked
+    (`stackStepOk`); an `ecall` is H-sys's (`SysHypW`). -/
+def stackOk (fetch : Word → Option (Width × BitVec 32)) (D : Dom) (K : DeadMap) (S : StackMap)
+    (Xr Xj : List Word) : Bool :=
+  S.all fun p => !decide (D.mem p.1) &&
+    (decide (fetch p.1 = some (.ordinary, 0x00000073)) || stackStepOk fetch K S Xr Xj p.1)
+
+theorem lookup_memS : ∀ {S : StackMap} {pc : Word} {W : Win}, S.lookup pc = some W → (pc, W) ∈ S
+  | [], _, _, h => by simp at h
+  | (a, b) :: t, pc, W, h => by
+    by_cases e : pc = a
+    · subst e; simp at h; subst h; exact List.mem_cons_self
+    · have hb : (pc == a) = false := by simp [e]
+      have : List.lookup pc ((a, b) :: t) = List.lookup pc t := by
+        simp only [List.lookup, hb]
+      rw [this] at h
+      exact List.mem_cons_of_mem _ (lookup_memS h)
+
+theorem stackOk_mem {fetch : Word → Option (Width × BitVec 32)} {D : Dom} {K : DeadMap}
+    {S : StackMap} {Xr Xj : List Word} (h : stackOk fetch D K S Xr Xj = true) {pc : Word}
+    {W : Win} (hk : S.lookup pc = some W) :
+    ¬ D.mem pc ∧ (fetch pc ≠ some (.ordinary, 0x00000073) → stackStepOk fetch K S Xr Xj pc = true) := by
+  have := List.all_eq_true.mp h _ (lookup_memS hk)
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_false_iff_not, Bool.or_eq_true,
+    decide_eq_true_eq] at this
+  exact ⟨this.1, fun hne => this.2.resolve_left hne⟩
+
+/-- A read misses two sets: it misses their union. -/
+theorem missesRd_or {Z1 Z2 : Word → Prop} {e : Ev 64} (h1 : MissesRd Z1 e) (h2 : MissesRd Z2 e) :
+    MissesRd (fun x => Z1 x ∨ Z2 x) e := by
+  cases e with
+  | rd a n => exact fun i hi h => h.elim (h1 i hi) (h2 i hi)
+  | wr => trivial
+
+section
+variable (E : SysEnv) (imgL : Image) (P : Dom) (s0 : RV64Mixed.State)
+
+/-- **H-deadstack (reads)**: at a reached state at a pc of `Xr`, the instruction's reads miss the
+    window there. An obligation of the original program: it reads no stack byte the region left
+    different before writing it. -/
+def DeadStackReadHyp (S : StackMap) (Xr : List Word) : Prop :=
+  ∀ l, ReachedM E imgL P s0 l → inP P l → Xr.contains l.integer.pc = true → ∀ raw op,
+    imgL.fetch l.integer.pc = some raw → decodeFetched raw = some op →
+    ∀ e ∈ RV64MixedLower.evs (raw.1, op) l,
+      MissesRd (fun x => inWin (wAt S l.integer.pc) (l.integer.reg Reg.sp) x) e
+
+/-- **H-deadstack (jumps)**: a reached step from a pc of `Xj` (a dynamic jump) lands where the
+    window covers the one before it. An obligation of the original program: a `ret` of a function
+    the continuation calls returns to a return site the stack map lists. -/
+def DeadStackJumpHyp (S : StackMap) (Xj : List Word) : Prop :=
+  ∀ l l', ReachedM E imgL P s0 l → inP P l → Xj.contains l.integer.pc = true →
+    RV64Mixed.Step imgL Perm.top l l' →
+    ∀ x, inWin (wAt S l.integer.pc) (l.integer.reg Reg.sp) x →
+      inWin (wAt S l'.integer.pc) (l'.integer.reg Reg.sp) x
+
+end
+
+theorem view_reg (s : RV64Mixed.State) (r : NoCompiler.Reg) :
+    (RV64MixedLower.view s).reg (some r) = s.integer.reg r := rfl
+
+theorem view_mem (s : RV64Mixed.State) (x : Word) :
+    (RV64MixedLower.view s).mem x = s.integer.mem x := rfl
+
+/-- The register part of a step at a pc of the dead map, for one state (as
+    `deadStepHyp_of_scanX`, with the reads' miss set of that state). -/
+theorem deadRegStep {E : SysEnv} {imgL : Image} {P : Dom} {s0 : RV64Mixed.State} {D : Dom}
+    {Z1 : Word → Prop} {K : DeadMap} {Xd : List Word} {l t l' : RV64Mixed.State}
+    (hdead : deadOkX imgL.fetch D K Xd = true) (hjump : DeadJumpHyp E imgL P s0 K Xd)
+    (reach : ReachedM E imgL P s0 l) (hl : inP P l) (hs : imgL.fetch l.integer.pc ≠ some (.ordinary, 0x00000073))
+    (miss : ∀ raw op, imgL.fetch l.integer.pc = some raw → decodeFetched raw = some op →
+      ∀ e ∈ RV64MixedLower.evs (raw.1, op) l, MissesRd Z1 e)
+    (ag : AgV (vAt K l.integer.pc) Z1 l t) (st : RV64Mixed.Step imgL Perm.top l l') :
+    ∃ t', RV64Mixed.Step imgL Perm.top t t' ∧ AgV (vAt K l'.integer.pc) Z1 l' t' := by
+  cases hks : K.lookup l.integer.pc with
+  | none =>
+    rw [vAt_none hks] at ag
+    obtain ⟨t', st', ag'⟩ := step_congrM (imgR := imgL) st rfl miss ag
+    exact ⟨t', st', agV_mono (fun _ _ => rfl) ag'⟩
+  | some ks =>
+    have ⟨_, _, hj, hstep⟩ := deadOkX_mem hdead hks
+    cases hx : Xd.contains l.integer.pc with
+    | false => exact step_congrV (imgR := imgL) st (hstep hs hx) rfl miss ag
+    | true =>
+      have hjo := hj hs hx
+      unfold deadJumpOk at hjo
+      cases hp : postAt imgL.fetch K l.integer.pc with
+      | none => rw [hp] at hjo; cases hjo
+      | some a =>
+        rw [hp] at hjo
+        have hcov := hjump l l' reach hl hx st
+        unfold postV at hcov; rw [hp] at hcov
+        exact step_congr_post st hp (flagBit_all _ hjo) (fun r hr => vLe_sound hcov r hr) miss ag
+
+/-- **The scans (dead registers with exceptions, stack map with exceptions) and their
+    obligations give the step fact with a dead stack.** -/
+theorem deadWStepHyp_of_scan {E : SysEnv} {imgL : Image} {P : Dom} {s0 : RV64Mixed.State}
+    {D : Dom} {Z : Word → Prop} {K : DeadMap} {S : StackMap} {Xd Xr Xj : List Word}
+    (hdead : deadOkX imgL.fetch D K Xd = true) (hjump : DeadJumpHyp E imgL P s0 K Xd)
+    (hstack : stackOk imgL.fetch D K S Xr Xj = true) (hmiss : MissHypM E imgL P s0 D Z)
+    (hrd : DeadStackReadHyp E imgL P s0 S Xr) (hjs : DeadStackJumpHyp E imgL P s0 S Xj) :
+    DeadWStepHyp E imgL P s0 Z K S := by
+  intro l t l' reach hl hm hs ag st
+  have hD : ¬ D.mem l.integer.pc := by
+    cases hk : K.lookup l.integer.pc with
+    | some ks => exact (deadOkX_mem hdead hk).1
+    | none =>
+      cases hw : S.lookup l.integer.pc with
+      | some W => exact (stackOk_mem hstack hw).1
+      | none => simp [hk, hw] at hm
+  -- the window part of the step's reads
+  have missW : ∀ raw op, imgL.fetch l.integer.pc = some raw → decodeFetched raw = some op →
+      ∀ e ∈ RV64MixedLower.evs (raw.1, op) l,
+        MissesRd (fun x => inWin (wAt S l.integer.pc) (l.integer.reg Reg.sp) x) e := by
+    intro raw op hf hd e he
+    cases hw : S.lookup l.integer.pc with
+    | none =>
+      cases e with
+      | rd a n => intro i _ h; rw [wAt_none hw] at h; exact inWin_nil h
+      | wr => trivial
+    | some W =>
+      have hk := (stackOk_mem hstack hw).2 hs
+      unfold stackStepOk at hk
+      rw [hf] at hk; simp only at hk; rw [hd] at hk; simp only at hk
+      cases hsp : spStep op with
+      | none => rw [hsp] at hk; cases hk
+      | some dd =>
+        rw [hsp] at hk
+        simp only [Bool.and_eq_true, Bool.or_eq_true] at hk
+        rcases hk.1 with hx | hr
+        · exact hrd l reach hl hx raw op hf hd e he
+        · cases hL : rdSp op with
+          | none => rw [hL] at hr; cases hr
+          | some L =>
+            rw [hL] at hr
+            exact rdSp_miss hL (fun p hp i hi => rdOk_sound (List.all_eq_true.mp hr p hp) hi) e he
+  have miss1 : ∀ raw op, imgL.fetch l.integer.pc = some raw → decodeFetched raw = some op →
+      ∀ e ∈ RV64MixedLower.evs (raw.1, op) l, MissesRd (zW Z S l) e :=
+    fun raw op hf hd e he => missesRd_or (hmiss l reach hl hD raw op hf hd e he) (missW raw op hf hd e he)
+  obtain ⟨t', st', ag1⟩ := deadRegStep hdead hjump reach hl hs miss1 ag st
+  refine ⟨t', st', ⟨ag1.reg, ag1.flag, fun x hx => ?_, ag1.pc, ag1.aux⟩⟩
+  simp only [zW, not_or] at hx
+  by_cases h1 : zW Z S l x
+  · rcases h1 with hz | hwin
+    · exact absurd hz hx.1
+    · cases hw : S.lookup l.integer.pc with
+      | none => rw [wAt_none hw] at hwin; exact absurd hwin inWin_nil
+      | some W =>
+        have hk := (stackOk_mem hstack hw).2 hs
+        have st0 := st
+        cases st0 with
+        | @exec raw op f d live allowed run =>
+          by_cases hcase : ∃ c m r, wrSp op = some (c, m, r) ∧
+              (vAt K l.integer.pc (some r) && vAt K l.integer.pc (some Reg.sp)) = true ∧
+              (x - (l.integer.reg Reg.sp + c)).toNat < m
+          · -- a byte the store writes: both write the same
+            obtain ⟨c, m, r, hwr, hv, hin⟩ := hcase
+            simp only [Bool.and_eq_true] at hv
+            have st1 := st'
+            cases st1 with
+            | @exec raw' op' f' d' live' allowed' run' =>
+              have hpc : t.integer.pc = l.integer.pc := (agV_pc ag).symm
+              rw [hpc, f] at f'; cases f'
+              rw [d] at d'; cases d'
+              exact wrSp_agree run run' hwr (ag.reg (some Reg.sp) hv.2) (ag.reg (some r) hv.1) hin
+          · exfalso
+            apply hx.2
+            unfold stackStepOk at hk
+            rw [f] at hk; simp only at hk; rw [d] at hk; simp only at hk
+            cases hsp : spStep op with
+            | none => rw [hsp] at hk; cases hk
+            | some dd =>
+              rw [hsp] at hk
+              simp only [Bool.and_eq_true, Bool.or_eq_true] at hk
+              rcases hk.2 with hxj | hsucc
+              · exact hjs l l' reach hl hxj st x hwin
+              · cases hL : staticSuccs l.integer.pc raw.1 op with
+                | none => rw [hL] at hsucc; cases hsucc
+                | some L =>
+                  rw [hL] at hsucc
+                  have hq := step_succ st f d hL
+                  have hle := List.all_eq_true.mp hsucc _ hq
+                  rw [spStep_sound run hsp]
+                  apply winLe_sound hle
+                  apply inWin_shift
+                  unfold cutW
+                  cases hwr : wrSp op with
+                  | none => exact hwin
+                  | some cmr =>
+                    obtain ⟨c, m, r⟩ := cmr
+                    simp only
+                    split
+                    · next hv => exact cut_sound hwin (fun hin => hcase ⟨c, m, r, hwr, hv, hin⟩)
+                    · exact hwin
+  · exact ag1.mem x h1
+
 
 end NoCompiler.Rel.ReplaceMixed
