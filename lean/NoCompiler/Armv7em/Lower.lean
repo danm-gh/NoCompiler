@@ -506,5 +506,55 @@ def isa (prof : Profile) : IsaLowering 32 where
     rw [outcome prof i ops s hallow hl]
     cases exec prof i s <;> rfl
 
+/-- Strip the taken IT wrappers, retaining data-dependent branches in the micro-op tree. -/
+def takenBody (width : Nat) : List Op → Option (List Op)
+  | [.ite cond yes no] => do
+    let yes' ← takenBody width yes
+    let no' ← takenBody width no
+    some [.ite cond yes' no']
+  | .opaque .itActive [none] [] :: .guard (.eq (.reg none) (.lit zero)) :: ops => do
+    if zero != 0#32 then none else
+      let body ← takenBody width ops
+      some (outsideIT ++ body)
+  | ops => linearBody width ops
+termination_by ops => sizeOf ops
+
+theorem takenBody_run {width : Nat} {ops body : List Op} {s : State}
+    (h : takenBody width ops = some body)
+    (hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = false) :
+    MOp.run sem ops (view s) = seqR (MOp.run sem body (view s)) (fun m => (.ok (m.setReg none 0), [])) := by
+  unfold takenBody at h
+  split at h
+  next cond yes no =>
+    cases hy : takenBody width yes <;> cases hn : takenBody width no <;>
+      simp [hy, hn] at h
+    subst body
+    rw [runSingleCond, runSingleCond]
+    split
+    · exact takenBody_run hy hs
+    · exact takenBody_run hn hs
+  next zero ops =>
+    by_cases hz : zero = 0#32 <;> simp [hz] at h
+    subst zero
+    cases hbody : takenBody width ops <;> simp [hbody] at h
+    subst body
+    have ih := takenBody_run hbody hs
+    have hpfx : MOp.run sem outsideIT (view s) =
+        (if s.itState.toNat &&& 15 = 0 then .ok (view s) else .fault, []) := by
+      by_cases hit : s.itState.toNat &&& 15 = 0
+      · simp [outsideIT, MOp.run_cons, MOp.exec1, MOp.step, MState.setReg, MState.setRegs,
+          VExp.eval, CExp.eval, seqR, sem, view, hit]
+        funext r
+        cases r <;> simp
+      · simp [outsideIT, MOp.run_cons, MOp.exec1, MOp.step, MState.setReg, MState.setRegs,
+          VExp.eval, CExp.eval, seqR, sem, view, hit]
+    rw [show MOp.opaque .itActive [none] [] :: MOp.guard (.eq (.reg none) (.lit 0#32)) :: ops =
+      outsideIT ++ ops from rfl, MOp.run_append, MOp.run_append, hpfx]
+    by_cases hit : s.itState.toNat &&& 15 = 0 <;> simp [hit, seqR, ih]
+  next =>
+    rw [linearBody_sound h, withIT_linear_run, hs]
+    rfl
+termination_by sizeOf ops
+
 end Lower
 end NoCompiler.Armv7em

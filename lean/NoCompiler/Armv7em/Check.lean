@@ -676,7 +676,7 @@ def check (f : Fn) (S : Ty) (pc : Addr32) (ops : List Lower.Op) (post : ValueFlo
 end ValueFlow
 
 def checkLinear (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
-  ((Lower.lower i).bind (Lower.linearBody i.width)).any fun body =>
+  ((Lower.lower i).bind (Lower.takenBody i.width)).any fun body =>
     ValueFlow.check f S (f.pcOf k) body (fun q => q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) q.ty)
 
 /-- Check that executing `i` (assumed NOT skipped by IT) from state `S` at index `k` satisfies all
@@ -684,12 +684,9 @@ def checkLinear (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
 def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
   let inIT := (S.it.toNat &&& 0xF) != 0
   let nextIt := if inIT then State.itAdvance S.it else 0#8
-  let effFlags (sf sup : Bool) : Bool := sf && !(sup && inIT)
   let H := f.hypsOf S
   let x0 := max f.fresh (S.maxVar + 1)
   let goNext (S' : Ty) : Bool := f.edgeOk k (k + 1) { S' with it := nextIt }
-  let setFlagsOpt (S' : Ty) (sf sup : Bool) (fl? : Option Flags32) : Ty :=
-    if effFlags sf sup then { S' with flags := fl? } else S'
   match i with
   | .nop width =>
     Lower.Flow.checkNop width (f.pcOf k) S.it fun q =>
@@ -697,6 +694,7 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
   | .it firstCond mask =>
     Lower.checkTaken (.it firstCond mask) (f.pcOf k) S.it fun q =>
       q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { S with it := q.it }
+  | .movReg .. | .shiftReg .. | .adcReg .. | .sbcReg ..
   | .movImm .. | .mvnImm .. | .mvnReg .. | .adr ..
   | .tstImm .. | .tstReg .. | .logImm .. | .logReg .. | .shiftImm ..
   | .bfx .. | .bfc .. | .bfi .. | .rev .. | .mul .. | .mla .. | .mls ..
@@ -715,21 +713,6 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
           goNext (S.setReg rd (.lit (Int.ofNat res.toNat)))
         else goNext (writeFresh S rd x0 (2 ^ 32))
       | _ => goNext (writeFresh S rd x0 (2 ^ 32))
-  | .movReg rd rm sf _ =>
-    if rd == Reg4.pc then false
-    else match S.reg rm with
-    | some e =>
-      let S1 := S.setReg rd e
-      goNext (if sf then { S1 with flags := none } else S1)
-    | none =>
-      let S1 := writeFresh S rd x0 (2 ^ 32)
-      goNext (if sf then { S1 with flags := none } else S1)
-  | .adcReg rd _ _ _ _ sf sup _ | .sbcReg rd _ _ _ _ sf sup _ =>
-    if rd == Reg4.pc then false
-    else goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
-  | .shiftReg _ rd _ _ sf sup _ =>
-    if rd == Reg4.pc then false
-    else goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)
   | .extend signed half rd _ _ _ =>
     if rd == Reg4.pc then false
     else

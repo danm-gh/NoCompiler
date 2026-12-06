@@ -474,15 +474,16 @@ theorem sound {f : Fn} {E : Env32} {D : Dom32} {entryVal : Val}
     · exact ⟨q, by simp [transfer, hc], hm⟩
 
 theorem checkExecuted_sound {f : Fn} {E : Env32} {D : Dom32} {S : Ty} {s : State}
-    {ι : Val} {prof : Profile} {i : Instr} {width : Nat} {ops : List Lower.Op}
+    {ι : Val} {prof : Profile} {i : Instr} {width : Nat} {ops body : List Lower.Op}
     {pc : Addr32} {post : ValueFlow → Bool}
     (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
     (h : Holds f E S s ι) (hpc : s.pc = pc)
     (hn : ∀ p ∈ S.regs, p.1 ≠ Reg4.pc)
     (htake : s.inITBlock = true → condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true)
     (hprof : prof.allowsFeature i.feature = true)
-    (hl : Lower.lower i = some (Lower.withIT false width ops))
-    (hc : check f S pc ops post = true) :
+    (hl : Lower.lower i = some ops)
+    (hb : Lower.takenBody width ops = some body)
+    (hc : check f S pc body post = true) :
     let P := ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0)
     ∃ s' q ι', InstrOk prof P i s ∧ exec prof i s = some s' ∧ s'.pc = q.pc ∧
       Holds f E q.ty s' ι' ∧ (∀ x < f.fresh, ι' x = ι x) ∧ post q = true := by
@@ -495,22 +496,22 @@ theorem checkExecuted_sound {f : Fn} {E : Env32} {D : Dom32} {S : Ty} {s : State
     cases hs : s.inITBlock
     · rfl
     · simp [htake hs]
-  have hrun' : MOp.run Lower.sem (Lower.withIT false width ops) (Lower.view s) =
+  have hrun' : MOp.run Lower.sem ops (Lower.view s) =
       (.ok (m.setReg none 0), es) := by
-    rw [Lower.withIT_linear_run, hrun]
-    simp [hskip, seqR]
+    rw [Lower.takenBody_run hb hskip, hrun]
+    simp [seqR]
   have hmu : Lower.unview (m.setReg none 0) = Lower.unview m := by
     simp [Lower.unview, MState.setReg]
-  have hlp : (Lower.isa prof).lower i = some (Lower.withIT false width ops) := by
+  have hlp : (Lower.isa prof).lower i = some ops := by
     simp [Lower.isa, Lower.lowerFor, hprof, hl]
   have hx := (Lower.isa prof).exec_of_run_ok (i := i) (s := s) hlp (congrArg Prod.fst hrun')
   change exec prof i s = some (Lower.unview (m.setReg none 0)) at hx
   rw [hmu] at hx
-  have hnf : (MOp.run Lower.sem (Lower.withIT false width ops) (Lower.view s)).1 ≠ .fault := by
+  have hnf : (MOp.run Lower.sem ops (Lower.view s)).1 ≠ .fault := by
     simp [hrun']
-  have hok := ((Lower.isa prof).lower_access i (Lower.withIT false width ops) s P hlp hnf).mpr
+  have hok := ((Lower.isa prof).lower_access i ops s P hlp hnf).mpr
     (by
-      change ∀ e ∈ (MOp.run Lower.sem (Lower.withIT false width ops) (Lower.view s)).2, e.allowedBy P
+      change ∀ e ∈ (MOp.run Lower.sem ops (Lower.view s)).2, e.allowedBy P
       simpa [hrun'] using hperm)
   obtain ⟨hpc', _, _, ι', h', hlow⟩ := hm
   exact ⟨Lower.unview m, q, ι', hok, hx, hpc', h', hlow, hp⟩
