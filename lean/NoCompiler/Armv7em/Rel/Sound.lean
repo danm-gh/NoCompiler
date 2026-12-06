@@ -1104,6 +1104,128 @@ private theorem flowWideMultiply_sound {prof : Profile} {ρ : Env} {q q' : Side}
   exact ⟨by simpa [Lower.unview, Shared.MState.setReg, State.setReg, hlo, hhi] using
     rep_wr32Raw (rep_wr32Raw hq lo hlow) hi hhigh, by simp [Shared.MState.setReg]⟩
 
+private theorem halfSext64_sound (ρ : Env) (t : Tm) (top : Bool) :
+    (halfSext64 t top).W ρ = signExtendHalf64 ((t.W ρ).setWidth 32) top := by
+  have hbv (w : BitVec 64) :
+      ((w <<< (if top then 32 else 48)).sshiftRight 48) =
+        signExtendHalf64 (w.setWidth 32) top := by
+    cases top
+    · dsimp only [signExtendHalf64, Bool.false_eq_true, ↓reduceIte]
+      apply BitVec.eq_of_getLsbD_eq
+      intro i hlt
+      by_cases hi : i < 16
+      · simp [← BitVec.getLsbD_eq_getElem, BitVec.getLsbD_sshiftRight, BitVec.getLsbD_shiftLeft,
+          BitVec.getLsbD_signExtend, BitVec.getLsbD_extractLsb', BitVec.getLsbD_setWidth,
+          hlt, hi, show ¬ 64 ≤ i by omega, show 48 + i < 64 by omega,
+          show ¬ 48 + i < 48 by omega, show i < 32 by omega]
+      · simp [← BitVec.getLsbD_eq_getElem, BitVec.getLsbD_sshiftRight, BitVec.getLsbD_shiftLeft,
+          BitVec.getLsbD_signExtend, BitVec.msb_eq_getLsbD_last,
+          BitVec.getLsbD_extractLsb', BitVec.getLsbD_setWidth,
+          hlt, hi, show ¬ 64 ≤ i by omega, show ¬ 48 + i < 64 by omega]
+    · dsimp only [signExtendHalf64, ↓reduceIte]
+      apply BitVec.eq_of_getLsbD_eq
+      intro i hlt
+      by_cases hi : i < 16
+      · simp [← BitVec.getLsbD_eq_getElem, BitVec.getLsbD_sshiftRight, BitVec.getLsbD_shiftLeft,
+          BitVec.getLsbD_signExtend, BitVec.getLsbD_extractLsb', BitVec.getLsbD_setWidth,
+          hlt, hi, show ¬ 64 ≤ i by omega, show 48 + i < 64 by omega,
+          show ¬ 48 + i < 32 by omega, show 16 + i < 32 by omega,
+          show 48 + i - 32 = 16 + i by omega]
+      · simp [← BitVec.getLsbD_eq_getElem, BitVec.getLsbD_sshiftRight, BitVec.getLsbD_shiftLeft,
+          BitVec.getLsbD_signExtend, BitVec.msb_eq_getLsbD_last,
+          BitVec.getLsbD_extractLsb', BitVec.getLsbD_setWidth,
+          hlt, hi, show ¬ 64 ≤ i by omega, show ¬ 48 + i < 64 by omega]
+  cases top <;> simp only [halfSext64, nfSh_W, evalSh, Bool.false_eq_true, ↓reduceIte] <;>
+    exact hbv (t.W ρ)
+
+private theorem wideHalfMultiplyTerm_sound (ρ : Env) (nTop mTop : Bool)
+    {args : List Tm} {p : Tm} (h : wideHalfMultiplyTerm nTop mTop args = some p) :
+    Lower.wideHalfMultiplyWords nTop mTop (args.map fun u => (u.W ρ).setWidth 32) =
+      Lower.splitWideWord (p.W ρ) := by
+  unfold wideHalfMultiplyTerm at h
+  split at h
+  · cases h
+    simp only [List.map_cons, List.map_nil, Lower.wideHalfMultiplyWords, mulHalfWide,
+      wideAccumulate_sound, nf_W, Tm.W_rop, evalR, halfSext64_sound]
+  · cases h
+
+private theorem wideDualMultiplyTerm_sound (ρ : Env) (swap : Bool)
+    {args : List Tm} {p : Tm} (h : wideDualMultiplyTerm swap args = some p) :
+    Lower.wideDualMultiplyWords swap (args.map fun u => (u.W ρ).setWidth 32) =
+      Lower.splitWideWord (p.W ρ) := by
+  unfold wideDualMultiplyTerm at h
+  split at h
+  · cases h
+    simp only [List.map_cons, List.map_nil, Lower.wideDualMultiplyWords, mulDualWide,
+      wideAccumulate_sound, nf_W, Tm.W_rop, evalR, halfSext64_sound]
+  · cases h
+
+private theorem flowWideHalfMultiply_sound {prof : Profile} {ρ : Env} {q q' : Side}
+    {s t : Shared.MState 32 Lower.Reg Lower.Aux} {scratch : Option Tm}
+    {nTop mTop : Bool} {lo hi : Reg4} {src : List Lower.Reg}
+    {es : List (Shared.Ev 32)} (hq : Rep prof ρ q (Lower.unview s))
+    (hs : ScratchHolds ρ scratch s)
+    (habs : flowWideHalfMultiply q scratch nTop mTop lo hi src = some q')
+    (hrun : Shared.MOp.step Lower.sem s
+      (.opaque (.wideHalfMultiply nTop mTop) [some lo, some hi] src) = (.ok t, es)) :
+    Rep prof ρ q' (Lower.unview t) ∧ t.reg none = s.reg none := by
+  unfold flowWideHalfMultiply at habs
+  split at habs
+  · cases habs
+  rename_i hpc
+  have hlo : lo ≠ Reg4.pc := fun h => hpc (.inl h)
+  have hhi : hi ≠ Reg4.pc := fun h => hpc (.inr h)
+  obtain ⟨args, hargs, habs⟩ := Option.bind_eq_some_iff.mp habs
+  obtain ⟨p, hp, habs⟩ := Option.bind_eq_some_iff.mp habs
+  cases habs
+  have hout := wideHalfMultiplyTerm_sound ρ nTop mTop hp
+  rw [flowRegs_sound hq hs hargs] at hout
+  simp only [Shared.MOp.step, Lower.sem, hout, Lower.splitWideWord, Shared.MState.setRegs,
+    Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
+  obtain ⟨rfl, _⟩ := hrun
+  have hlow : (zx32T p).W ρ = ((p.W ρ).extractLsb' 0 32).zeroExtend 64 := by
+    rw [zx32T_W, BitVec.truncate_eq_setWidth,
+      ← BitVec.setWidth_ushiftRight_eq_extractLsb, BitVec.ushiftRight_zero]
+  have hhigh : (zx32T (nfSh .srli p 32)).W ρ = ((p.W ρ).extractLsb' 32 32).zeroExtend 64 := by
+    rw [zx32T_W, nfSh_W, BitVec.truncate_eq_setWidth,
+      ← BitVec.setWidth_ushiftRight_eq_extractLsb]
+    rfl
+  exact ⟨by simpa [Lower.unview, Shared.MState.setReg, State.setReg, hlo, hhi] using
+    rep_wr32Raw (rep_wr32Raw hq lo hlow) hi hhigh, by simp [Shared.MState.setReg]⟩
+
+private theorem flowWideDualMultiply_sound {prof : Profile} {ρ : Env} {q q' : Side}
+    {s t : Shared.MState 32 Lower.Reg Lower.Aux} {scratch : Option Tm}
+    {swap : Bool} {lo hi : Reg4} {src : List Lower.Reg}
+    {es : List (Shared.Ev 32)} (hq : Rep prof ρ q (Lower.unview s))
+    (hs : ScratchHolds ρ scratch s)
+    (habs : flowWideDualMultiply q scratch swap lo hi src = some q')
+    (hrun : Shared.MOp.step Lower.sem s
+      (.opaque (.wideDualMultiply swap) [some lo, some hi] src) = (.ok t, es)) :
+    Rep prof ρ q' (Lower.unview t) ∧ t.reg none = s.reg none := by
+  unfold flowWideDualMultiply at habs
+  split at habs
+  · cases habs
+  rename_i hpc
+  have hlo : lo ≠ Reg4.pc := fun h => hpc (.inl h)
+  have hhi : hi ≠ Reg4.pc := fun h => hpc (.inr h)
+  obtain ⟨args, hargs, habs⟩ := Option.bind_eq_some_iff.mp habs
+  obtain ⟨p, hp, habs⟩ := Option.bind_eq_some_iff.mp habs
+  cases habs
+  have hout := wideDualMultiplyTerm_sound ρ swap hp
+  rw [flowRegs_sound hq hs hargs] at hout
+  simp only [Shared.MOp.step, Lower.sem, hout, Lower.splitWideWord, Shared.MState.setRegs,
+    Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
+  obtain ⟨rfl, _⟩ := hrun
+  have hlow : (zx32T p).W ρ = ((p.W ρ).extractLsb' 0 32).zeroExtend 64 := by
+    rw [zx32T_W, BitVec.truncate_eq_setWidth,
+      ← BitVec.setWidth_ushiftRight_eq_extractLsb, BitVec.ushiftRight_zero]
+  have hhigh : (zx32T (nfSh .srli p 32)).W ρ = ((p.W ρ).extractLsb' 32 32).zeroExtend 64 := by
+    rw [zx32T_W, nfSh_W, BitVec.truncate_eq_setWidth,
+      ← BitVec.setWidth_ushiftRight_eq_extractLsb]
+    rfl
+  exact ⟨by simpa [Lower.unview, Shared.MState.setReg, State.setReg, hlo, hhi] using
+    rep_wr32Raw (rep_wr32Raw hq lo hlow) hi hhigh, by simp [Shared.MState.setReg]⟩
+
 private theorem flowStep_sound {prof : Profile} {ρ : Env}
     {ld : LdOp → Tm → Tm → Tm}
     (hld : ∀ op m a, (ld op m a).eval ρ = (Tm.ld op m a).eval ρ)
@@ -1229,6 +1351,8 @@ private theorem flowStep_sound {prof : Profile} {ρ : Env}
     simpa only [Shared.VExp.eval, BitVec.not_not, Lower.addWithCarry_flags, Lower.unview,
       State.setNZCV] using h
   · exact flowWideMultiply_sound hq hs habs hrun
+  · exact flowWideHalfMultiply_sound hq hs habs hrun
+  · exact flowWideDualMultiply_sound hq hs habs hrun
   · simp only [Option.some.injEq] at habs
     subst q'
     simp only [Shared.MOp.step, Lower.sem, Shared.MState.setRegs,

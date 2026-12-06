@@ -137,6 +137,8 @@ theorem sound (P : Perm32) (s : State) (entryIT : BitVec 8) (hit : s.itState = e
       cases x
       case data operation => simp [transfer, step] at hc
       case wideMultiply signed accumulate => simp [transfer, step] at hc
+      case wideHalfMultiply nTop mTop => simp [transfer, step] at hc
+      case wideDualMultiply swap => simp [transfer, step] at hc
       case boundedData bound operation => simp [transfer, step] at hc
       case condValue cond =>
         cases ds with

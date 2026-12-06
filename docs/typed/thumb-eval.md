@@ -43,7 +43,7 @@ Two suites were run across all 16 kernels (32 pairs total):
 
 Every `proved` verdict below used kernel mode (`decide +kernel`) and depended strictly on Lean's three standard axioms (`propext`, `Classical.choice`, `Quot.sound`).
 
-### Suite A: Cortex-M4 (`-O2`) vs Cortex-M7 (`-O2`) — **12 / 16 proved**
+### Suite A: Cortex-M4 (`-O2`) vs Cortex-M7 (`-O2`) — **12 / 16 kernel-proved via CLI (13 / 16 accepted; `arm_dot_prod_q15_64` kernel-proved under `LEAN_NUM_THREADS=2` and native-proved via CLI)**
 
 | Kernel | Family | Bytes differ? | Profile | Outs / Zone | Status | Infer (s) | Kernel (s) | Wall (s) | Notes / Failure Cause |
 | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | --- |
@@ -62,7 +62,7 @@ Every `proved` verdict below used kernel mode (`decide +kernel`) and depended st
 | `cmsis_qadd` | CMSIS-DSP | no | `armv7e-m+dsp` | `r0` / 0 | **proved** | 0.8 | 1.5 | 2.30 | Scalar `qadd` intrinsic |
 | `cmsis_smlabb` | CMSIS-DSP | no | `armv7e-m+dsp` | `r0` / 0 | **proved** | 0.8 | 1.4 | 2.24 | Scalar `smlabb` intrinsic |
 | `arm_copy_q31_unroll4` | CMSIS-DSP | **yes** | `armv7-m` | `""` / 16 | resource-limit | 60.0 | — | 60.03 | **F4**: 60s timeout on 106-instr 16x-unrolled multi-loop CFG |
-| `arm_dot_prod_q15_64` | CMSIS-DSP | no | `armv7-m` | `r0,r1` / 16 | unknown | 1.1 | — | 1.08 | **F2**: unsupported `smlalbb` (`0xfbc4 0x018e`) + **F1** |
+| `arm_dot_prod_q15_64` | CMSIS-DSP | no | `armv7e-m+dsp` | `r0,r1` / 16 | **accept** (native **proved** / kernel OOM under CLI default threads; **proved** under `LEAN_NUM_THREADS=2`) | 4.3 | 51.0 (`-j 2`) / 3.0 (native) | 5.95 (native) | **F2 fixed**: `smlalbb` accepted; CLI `--kernel` hits 8 GiB OOM at 42.2 s across 24 parallel `decide +kernel` stack-slot Farkas proofs (`lean_runtime` does not forward `LEAN_NUM_THREADS`); same `Stage2.lean` kernel-proves in 51 s with standard axioms under `LEAN_NUM_THREADS=2 nc-lean` |
 
 ### Suite B: Cortex-M4 (`-Os`) vs Cortex-M4 (`-O2`) — **4 / 16 proved**
 
@@ -83,7 +83,7 @@ Every `proved` verdict below used kernel mode (`decide +kernel`) and depended st
 | `cmsis_qadd` | no | `armv7e-m+dsp` | **proved** | 1.1 | 2.3 | 3.43 | Identical scalar `qadd` |
 | `cmsis_smlabb` | no | `armv7e-m+dsp` | **proved** | 1.0 | 1.3 | 2.35 | Identical scalar `smlabb` |
 | `arm_copy_q31_unroll4` | **yes** | `armv7-m` | unknown | 1.0 | — | 0.99 | **F1** + **F4** |
-| `arm_dot_prod_q15_64` | **yes** | `armv7-m` | unknown | 0.9 | — | 0.91 | **F2** (`smlalbb`) + **F1** |
+| `arm_dot_prod_q15_64` | **yes** | `armv7e-m+dsp` | unknown | 16.2 | — | 16.22 | **F2 fixed** (`smlalbb` executes on both sides); residual **F3** (post-index `v33` vs pre-index `v67 + 2`) |
 
 ## 3. Typed Memory-Safety Evaluation (`nocompiler safe check --target thumb`)
 
@@ -109,9 +109,12 @@ Every rejected equivalence pair in §2 reduces to four concrete, isolated causes
    - Impact: **`arm_dot_prod_q15_32` (M4-O2 vs M7-O2, `push {r7, lr}` + `smlabb` + `pop {r7, pc}`) now proves in kernel mode (10.97 s, standard axioms only)**, and entry `popeq {r7, pc}` succeeds on `arm_add_q31` and `arm_sub_q31`.
    - Residual (**F1b** on `arm_add_q31` and `arm_sub_q31`): When a loop both spills `lr` on the stack AND performs a memory store (`str r2, [lr, #4]!`), proving that the loop-exit `pop {r7, pc}` still reads the saved `lr` requires (a) a stack-separation precondition (`pDst` disjoint from `[sp - 8, sp)`) and (b) `Rel.Arith` / `Rel.Norm` resolving disjointness of 32-bit masked addresses `(var 2 & 0xffffffff)` vs `((var 13 - 4) & 0xffffffff)` (see **F3**).
 
-2. **F2 — Missing ARMv7E-M 64-bit DSP MAC decoder (`smlalbb`, `0xfbc4 0x018e`)**
-   - Affected: `arm_dot_prod_q15_64` (upstream CMSIS-DSP 64-bit Q15 dot product).
-   - Mechanism: `Armv7em.decodeRaw (.wide 0xfbc4#16 0x018e#16)` returns `none`. While `smlabb` (`0xfb1e 0x000c`) and `smlal` exist, the signed halfword long multiply-accumulate family `SMLAL<x><y>` (`0xfbc0..0xfbcf`) is not yet decoded.
+2. **F2 — Missing ARMv7E-M 64-bit DSP MAC decoders (`SMLAL<x><y>` and `SMLALD{X}`)** — **Fixed on `thumb/eval-fixes`**
+   - Fixed: Added `Instr.smlalxy` (`SMLALBB`/`BT`/`TB`/`TT`, `0xfbc0..0xfbcf` `op2=0b1000..0b1011`) and `Instr.smlald` (`SMLALD`/`SMLALDX`, `op2=0b1100..0b1101`) across `Armv7em.Isa`, `Armv7em.Machine`, `Armv7em.Lower` (`wideHalfMultiply` / `wideDualMultiply`), `Armv7em.Check` / `Sound.Transfer`, `Armv7em.Rel.Exec` / `Rel.Sound`, and `has_thumb_dsp` in `crates/nocompiler-rel/src/deploy.rs`.
+   - Impact:
+     - `arm_dot_prod_q15_64` (M4-O2 vs M7-O2) now detects `armv7e-m+dsp`, **accepts** in `infer` (4.3 s, 1 cut, 24 stack-slot Farkas table entries for `push {r4, r6, r7, lr}`), and **proves in native mode** (`--prove`, 5.95 s).
+     - **OOM finding (8 GiB cap)**: In `--prove --kernel` mode, `nocompiler equiv prove`'s `systemd-run` 8 GiB scope (`lean_runtime.rs`) does not propagate `LEAN_NUM_THREADS`, so Lean elaborates the 24 `tab_0..tab_23` `decide +kernel` proofs in parallel and hits the 8 GiB cap at 42.2 s (`status: resource-limit`, `reason: stopped`). Replaying the exact same generated `Stage2.lean` under `LEAN_NUM_THREADS=2 nc-lean` (same 8 GiB cap) **proves `RelCheck.partial_equiv` in 51 s with only the three standard axioms** (`propext`, `Classical.choice`, `Quot.sound`).
+     - `arm_dot_prod_q15_64` (M4-Os vs M4-O2) now executes `smlalbb` on both sides and fails solely on **F3** (post-index `v33` vs pre-index `v67 + 2`).
 
 3. **F3 — Affine-shifted loop pointers & induction-variable changes (`-Os` vs `-O2`)**
    - Affected: 7 Suite B pairs (`arm_copy_q31`, `arm_fill_q31`, `arm_offset_q31_wrap`, `arm_negate_q31`, `arm_abs_q31`, `arm_q7_to_q15`, `arm_max_q31_val`).

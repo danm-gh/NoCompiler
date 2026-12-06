@@ -558,6 +558,38 @@ def flowWideMultiply (σ : Side) (scratch : Option Tm) (signed accumulate : Bool
     let p ← wideMultiplyTerm signed accumulate args
     pure (wr32Raw (wr32Raw σ lo (zx32T p)) hi (zx32T (nfSh .srli p 32)))
 
+def halfSext64 (t : Tm) (top : Bool) : Tm :=
+  nfSh .srai (nfSh .slli t (if top then 32 else 48)) 48
+
+def wideHalfMultiplyTerm (nTop mTop : Bool) : List Tm → Option Tm
+  | [a, b, lo, hi] =>
+    let prod := nf (.rop .mul (halfSext64 a nTop) (halfSext64 b mTop))
+    some (wideAccumulate prod lo hi)
+  | _ => none
+
+def wideDualMultiplyTerm (swap : Bool) : List Tm → Option Tm
+  | [a, b, lo, hi] =>
+    let p0 := nf (.rop .mul (halfSext64 a false) (halfSext64 b swap))
+    let p1 := nf (.rop .mul (halfSext64 a true) (halfSext64 b (!swap)))
+    some (wideAccumulate (nf (.rop .add p0 p1)) lo hi)
+  | _ => none
+
+def flowWideHalfMultiply (σ : Side) (scratch : Option Tm) (nTop mTop : Bool)
+    (lo hi : Reg4) (src : List Lower.Reg) : Option Side :=
+  if lo = Reg4.pc ∨ hi = Reg4.pc then none
+  else do
+    let args ← src.mapM (flowReg σ scratch)
+    let p ← wideHalfMultiplyTerm nTop mTop args
+    pure (wr32Raw (wr32Raw σ lo (zx32T p)) hi (zx32T (nfSh .srli p 32)))
+
+def flowWideDualMultiply (σ : Side) (scratch : Option Tm) (swap : Bool)
+    (lo hi : Reg4) (src : List Lower.Reg) : Option Side :=
+  if lo = Reg4.pc ∨ hi = Reg4.pc then none
+  else do
+    let args ← src.mapM (flowReg σ scratch)
+    let p ← wideDualMultiplyTerm swap args
+    pure (wr32Raw (wr32Raw σ lo (zx32T p)) hi (zx32T (nfSh .srli p 32)))
+
 /-- Interpret the PC and ITSTATE effects shared by Thumb fallthrough paths. -/
 def flowStep (ld : LdOp → Tm → Tm → Tm) (σ : Side) (scratch : Option Tm) (known : List Tm) :
     Lower.Op → Option Side
@@ -587,6 +619,10 @@ def flowStep (ld : LdOp → Tm → Tm → Tm) (σ : Side) (scratch : Option Tm) 
     (flowWord σ scratch x).bind fun a => (flowWord σ scratch (.not y)).map fun b => subFlags32 σ a b
   | .opaque (.wideMultiply signed accumulate) [some lo, some hi] src =>
     flowWideMultiply σ scratch signed accumulate lo hi src
+  | .opaque (.wideHalfMultiply nTop mTop) [some lo, some hi] src =>
+    flowWideHalfMultiply σ scratch nTop mTop lo hi src
+  | .opaque (.wideDualMultiply swap) [some lo, some hi] src =>
+    flowWideDualMultiply σ scratch swap lo hi src
   -- Without destinations a data operation can only update the untracked Q flag.
   | .opaque (.data _) [] _ => some σ
   | .opaque (.setIT bits) [] [] => some (setIT σ bits)
@@ -771,7 +807,7 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
   | .tstImm .. | .cmpImm .. | .cmnImm ..
   | .tstReg .. | .cmpReg .. | .cmnReg ..
   | .bfc .. | .bfi .. | .extend .. | .div .. | .rev .. | .smulxy .. | .smlaxy .. | .smuad .. | .smlad .. | .padd16 .. | .bl .. | .blx ..
-  | .umull .. | .smull .. | .umlal .. | .smlal .. =>
+  | .umull .. | .smull .. | .umlal .. | .smlal .. | .smlalxy .. | .smlald .. =>
     fullViaLowering prof ld i σ
   | .shiftReg .. | .adcReg .. | .sbcReg .. | .bfx .. | .clz .. | .sat .. | .qaddsub .. => nestedViaLowering prof ld i σ
   | i =>
@@ -787,7 +823,7 @@ def itLowered (i : Instr) : Bool :=
   | .nop .. | .adr .. | .tstImm .. | .cmpImm .. | .cmnImm ..
   | .tstReg .. | .cmpReg .. | .cmnReg ..
   | .bfc .. | .bfi .. | .extend .. | .div .. | .rev .. | .smulxy .. | .smlaxy .. | .smuad .. | .smlad .. | .padd16 .. | .bl .. | .blx ..
-  | .umull .. | .smull .. | .umlal .. | .smlal .. => true
+  | .umull .. | .smull .. | .umlal .. | .smlal .. | .smlalxy .. | .smlald .. => true
   | _ => plainData i
 
 def itNested : Instr → Bool

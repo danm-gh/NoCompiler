@@ -719,7 +719,8 @@ def stepLocal (f : Fn) (q : ValueFlow) : Lower.Op → Option ValueFlow
   | .opaque (.boundedData bound _) [some dest] _ =>
     if dest = Reg4.pc then none
     else some { q with ty := writeFresh q.ty dest (f.transferFresh q.ty q.reserve) bound }
-  | .opaque (.data _) dests _ | .opaque (.wideMultiply _ _) dests _ =>
+  | .opaque (.data _) dests _ | .opaque (.wideMultiply _ _) dests _
+  | .opaque (.wideHalfMultiply _ _) dests _ | .opaque (.wideDualMultiply _) dests _ =>
     (writeUnknowns f q.reserve q.ty dests).map fun ty => { q with ty }
   | _ => none
 
