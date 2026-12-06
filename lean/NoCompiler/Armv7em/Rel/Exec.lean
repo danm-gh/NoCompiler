@@ -752,6 +752,24 @@ def itLowered (i : Instr) : Bool :=
   | .tstReg .. | .cmpReg .. | .cmnReg .. => true
   | _ => plainData i
 
+def itMemory (i : Instr) : Bool :=
+  match i with
+  | .ldr _ _ rt rn mode _ => rt != Reg4.pc && rt != Reg4.sp && plainAddress rn mode
+  | .str _ rt rn mode _ => rt != Reg4.pc && plainAddress rn mode
+  | .ldrLit _ _ rt _ _ => rt != Reg4.pc && rt != Reg4.sp
+  | _ => plainBlock i || loadsBlockPC i
+
+def itLegacy (ld : LdOp → Tm → Tm → Tm) (p nextPc : Word) (it nextIT : BitVec 8)
+    (i : Instr) (σ : Side) : Res :=
+  let cond : Cond := BitVec.ofNat 4 (it.toNat >>> 4)
+  match condT σ cond with
+  | none => .stuck
+  | some cnd =>
+    let skipped : Side := setIT { σ with pc := some nextPc } nextIT
+    match stepExec ld p true nextPc nextIT i σ with
+    | .next σT => .fork cnd σT skipped
+    | _ => .stuck
+
 /-- Full ARMv7E-M symbolic step: mixed-width fetch/decode, profile check, IT placement check,
     IT condition fork/skip/advance, and instruction execution. -/
 def sym (prof : Profile) (c : Code) (ld : LdOp → Tm → Tm → Tm) (p : Word) (σ : Side) : Res :=
@@ -768,14 +786,12 @@ def sym (prof : Profile) (c : Code) (ld : LdOp → Tm → Tm → Tm) (p : Word) 
         let nextIT : BitVec 8 := if inIT then State.itAdvance it else it
         if inIT then
           if itLowered i then fullViaLowering prof ld i σ else
-          let cond : Cond := BitVec.ofNat 4 (it.toNat >>> 4)
-          match condT σ cond with
-          | none => .stuck
-          | some cnd =>
-            let skipped : Side := setIT { σ with pc := some nextPc } nextIT
-            match stepExec ld p true nextPc nextIT i σ with
-            | .next σT => .fork cnd σT skipped
-            | _ => .stuck
+          let legacy := itLegacy ld p nextPc it nextIT i σ
+          if itMemory i then
+            match fullViaLowering prof ld i σ with
+            | .stuck => legacy
+            | result => result
+          else legacy
         else
           outsideSym prof ld p nextPc nextIT i σ
 

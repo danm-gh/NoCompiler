@@ -1609,37 +1609,46 @@ theorem sym_sound (prof : Profile) : Rel.Gen.Sym (mach prof) (isa prof) where
         · simp only [hin, ↓reduceIte]
           split
           · exact fullViaLowering_sound hld hrep hex
-          · cases hc : condT σ (BitVec.ofNat 4 (s.itState.toNat >>> 4)) with
-            | none => exact trivial
-            | some cnd =>
-              simp only
-              have hcur : s.currentCond = BitVec.ofNat 4 (s.itState.toNat >>> 4) := by
-                unfold State.currentCond State.inITBlock; simp [hin]
-              have hcB : cnd.B ρ = condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV := by
-                rw [hcur]; exact condT_B hrep hc
-              cases hres : stepExec ld p true ((p.truncate 32 + BitVec.ofNat 32 i.width).zeroExtend 64)
-                  (State.itAdvance s.itState) i σ with
-              | next σT =>
-                simp only [Rel.Gen.Covers]
-                by_cases hcond : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true
-                · left
-                  refine ⟨by rw [hcB, hcond], ?_⟩
-                  have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inr hcond) hex
-                  simp only [hin, ↓reduceIte, hres, Cov, Rel.Gen.Covers] at hcov
-                  exact hcov
-                · right
-                  have hcondF : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = false :=
-                    Bool.eq_false_iff.2 hcond
-                  refine ⟨by rw [hcB, hcondF], ?_⟩
-                  unfold exec at hex
-                  have hinIT : s.inITBlock = true := hin
-                  simp only [hfeat, Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte,
-                    hillegF, hinIT, hcondF, Bool.and_true, Option.some.injEq] at hex
-                  subst hex
-                  rw [← hpc32]
-                  have hfin := rep_finish hrep (p' := s.pc + BitVec.ofNat 32 i.width) rfl rfl
-                  simpa [hin] using hfin
-              | _ => exact trivial
+          · have legacy : Cov prof ρ s'
+                (itLegacy ld p ((p.truncate 32 + BitVec.ofNat 32 i.width).zeroExtend 64)
+                  s.itState (State.itAdvance s.itState) i σ) := by
+              unfold itLegacy
+              dsimp only
+              cases hc : condT σ (BitVec.ofNat 4 (s.itState.toNat >>> 4)) with
+              | none => exact trivial
+              | some cnd =>
+                simp only
+                have hcur : s.currentCond = BitVec.ofNat 4 (s.itState.toNat >>> 4) := by
+                  unfold State.currentCond State.inITBlock; simp [hin]
+                have hcB : cnd.B ρ = condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV := by
+                  rw [hcur]; exact condT_B hrep hc
+                cases hres : stepExec ld p true ((p.truncate 32 + BitVec.ofNat 32 i.width).zeroExtend 64)
+                    (State.itAdvance s.itState) i σ with
+                | next σT =>
+                  simp only [Rel.Gen.Covers]
+                  by_cases hcond : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true
+                  · left
+                    refine ⟨by rw [hcB, hcond], ?_⟩
+                    have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inr hcond) hex
+                    simp only [hin, ↓reduceIte, hres, Cov, Rel.Gen.Covers] at hcov
+                    exact hcov
+                  · right
+                    have hcondF : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = false :=
+                      Bool.eq_false_iff.2 hcond
+                    refine ⟨by rw [hcB, hcondF], ?_⟩
+                    unfold exec at hex
+                    have hinIT : s.inITBlock = true := hin
+                    simp only [hfeat, Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte,
+                      hillegF, hinIT, hcondF, Bool.and_true, Option.some.injEq] at hex
+                    subst hex
+                    rw [← hpc32]
+                    have hfin := rep_finish hrep (p' := s.pc + BitVec.ofNat 32 i.width) rfl rfl
+                    simpa [hin] using hfin
+                | _ => exact trivial
+            split
+            · cases hflow : fullViaLowering prof ld i σ <;> simp only [hflow]
+              all_goals first | exact hflow ▸ fullViaLowering_sound hld hrep hex | exact legacy
+            · exact legacy
         · have hinF : ((s.itState.toNat &&& 0xF) != 0) = false := Bool.eq_false_iff.2 hin
           simp only [hinF, Bool.false_eq_true, ↓reduceIte]
           unfold outsideSym

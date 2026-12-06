@@ -302,6 +302,13 @@ example : (match outsideSym .base (literalTarget 0x2000) 0x1000 0x1002 0
     | .dead => true
     | _ => false) = true := by decide +kernel
 
+private def conditionalLoad : NoCompiler.Rel.Res :=
+  sym .base (⟨0x1000, #[0x6808]⟩ : Armv7em.Code) (literalTarget 0x12345678) 0x1000
+    (setIT (NoCompiler.Rel.Gen.set conditionInputs 1 (.lit 0xfffffffc)) 8)
+
+example : selectedReg 0 conditionalLoad = some 0x12345678 := by decide +kernel
+example : selectedReg 3 conditionalLoad = some 3 := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 
