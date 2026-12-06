@@ -9,7 +9,9 @@ use crate::asm::{Func, PInstr, Program, Reloc};
 use crate::formula::Formula;
 use crate::isa::*;
 use crate::lin::{Lin, Names, TWO64, Var};
-use crate::point::{Point, intersect_facts, intersect_slots};
+use crate::point::{
+    BindingMismatch, Point, check_bindings, intersect_facts, intersect_slots, solve_binding,
+};
 use crate::presburger::{self, Verdict};
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, Mode, SInv, SLin};
@@ -17,113 +19,7 @@ use crate::transfer::{Access, AddSub, Operand, branch};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-/// The rule a rejection is attributed to. The names are stable: the corpus
-/// (tests/typed/corpus) refers to them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Rule {
-    Syntax,
-    Sig,
-    Profile,
-    Cfg,
-    StackShape,
-    Frame,
-    Recursion,
-    StaticData,
-    MemBounds,
-    MemWrite,
-    CallSig,
-    CallInst,
-    CallArg,
-    CallPre,
-    CallCap,
-    CallStack,
-    CallPartial,
-    Syscall,
-    RetPreserved,
-    RetOut,
-    RetBorrow,
-    RetGive,
-    LoopInv,
-    LoopDecreases,
-    Join,
-    Object,
-}
-
-impl Rule {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Rule::Syntax => "syntax",
-            Rule::Sig => "sig",
-            Rule::Profile => "profile",
-            Rule::Cfg => "cfg",
-            Rule::StackShape => "stack-shape",
-            Rule::Frame => "frame",
-            Rule::Recursion => "recursion",
-            Rule::StaticData => "static-data",
-            Rule::MemBounds => "mem-bounds",
-            Rule::MemWrite => "mem-write",
-            Rule::CallSig => "call-sig",
-            Rule::CallInst => "call-inst",
-            Rule::CallArg => "call-arg",
-            Rule::CallPre => "call-pre",
-            Rule::CallCap => "call-cap",
-            Rule::CallStack => "call-stack",
-            Rule::CallPartial => "call-partial",
-            Rule::Syscall => "syscall",
-            Rule::RetPreserved => "ret-preserved",
-            Rule::RetOut => "ret-out",
-            Rule::RetBorrow => "ret-borrow",
-            Rule::RetGive => "ret-give",
-            Rule::LoopInv => "loop-inv",
-            Rule::LoopDecreases => "loop-decreases",
-            Rule::Join => "join",
-            Rule::Object => "object",
-        }
-    }
-    pub fn all() -> &'static [Rule] {
-        use Rule::*;
-        &[
-            Syntax,
-            Sig,
-            Profile,
-            Cfg,
-            StackShape,
-            Frame,
-            Recursion,
-            StaticData,
-            MemBounds,
-            MemWrite,
-            CallSig,
-            CallInst,
-            CallArg,
-            CallPre,
-            CallCap,
-            CallStack,
-            CallPartial,
-            Syscall,
-            RetPreserved,
-            RetOut,
-            RetBorrow,
-            RetGive,
-            LoopInv,
-            LoopDecreases,
-            Join,
-            Object,
-        ]
-    }
-    pub fn parse(s: &str) -> Option<Rule> {
-        Rule::all().iter().copied().find(|r| r.as_str() == s)
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct CheckError {
-    pub rule: Rule,
-    pub line: usize,
-    pub msg: String,
-    /// The called symbol that has no signature, for a `call-sig` error.
-    pub callee: Option<String>,
-}
+pub use crate::diagnostic::{CheckError, Rule};
 
 /// A held capability: its identity, guard and kind (fields inside).
 #[derive(Clone, Debug, PartialEq)]
@@ -301,11 +197,7 @@ pub fn check_program_opts(p: &Program, opts: Options) -> (Checker, Report) {
             ck.unusable_data.insert(name.clone(), why.clone());
             continue;
         }
-        let clean: String = name
-            .chars()
-            .filter(|c| c.is_alphanumeric() || *c == '_')
-            .collect();
-        let var = ck.names.fresh(&format!("ℓ{clean}"));
+        let var = crate::program::data_symbol(&mut ck.names, name);
         ck.sym_vars.insert(name.clone(), var);
         ck.sym_info
             .insert(name.clone(), (d.bytes.len() as i128, d.align as i128));
@@ -331,34 +223,19 @@ pub fn check_program_opts(p: &Program, opts: Options) -> (Checker, Report) {
             fields,
         });
     }
-    let mut rep = Report::default();
-    for (s, line) in &p.sigs {
-        if ck.sigs.contains_key(&s.name) {
-            rep.global.push(CheckError {
-                callee: None,
-                rule: Rule::Sig,
-                line: *line,
-                msg: format!("two signatures for '{}'", s.name),
-            });
-            continue;
-        }
-        let syms: Scope = ck
-            .sym_vars
-            .iter()
-            .map(|(n, v)| (format!("@{n}"), *v))
-            .collect();
-        match sig::resolve_with(s, *line, &mut ck.names, &syms) {
-            Ok(sg) => {
-                ck.sigs.insert(s.name.clone(), sg);
-            }
-            Err(m) => rep.global.push(CheckError {
-                callee: None,
-                rule: Rule::Sig,
-                line: *line,
-                msg: format!("signature of '{}': {m}", s.name),
-            }),
-        }
-    }
+    let (sigs, global) = crate::program::resolve_signatures(
+        &p.sigs,
+        crate::target::Target::Riscv64,
+        &mut ck.names,
+        &crate::program::symbol_scope(&ck.sym_vars),
+        true,
+        |name, msg| format!("signature of '{name}': {msg}"),
+    );
+    ck.sigs = sigs;
+    let mut rep = Report {
+        global,
+        ..Default::default()
+    };
     // S5: no cycle among the safe functions' calls.
     let bodies: BTreeMap<&str, &Func> = p.funcs.iter().map(|f| (f.name.as_str(), f)).collect();
     let callees = |f: &Func| -> Vec<String> {
@@ -1078,29 +955,43 @@ impl<'a> FnCheck<'a> {
     /// S2 as the note and the proof state it: an edge to a lower or equal address is a back
     /// edge and goes to an `inv` head; a loop is the interval from its head to its last back
     /// edge; intervals nest; no edge enters an interval except at its head.
-    fn structure_s2(&mut self) -> F<()> {
+    fn successors(&self) -> Vec<Vec<usize>> {
         let n = self.f.instrs.len();
-        let mut ends: BTreeMap<usize, usize> = BTreeMap::new();
-        for ix in 0..n {
-            for t in crate::cfg::static_successors(&self.f.instrs[ix].instr, ix) {
-                if t < n && t <= ix {
-                    self.line = self.f.instrs[ix].line;
-                    match self.f.invs.get(&t) {
-                        Some((inv, _)) if inv.is_loop => {}
-                        _ => {
-                            return self.err(
-                                Rule::Cfg,
-                                "backward jump to a label without an 'inv' annotation (S2)",
-                            );
-                        }
-                    }
-                    self.back.insert((ix, t));
-                    let e = ends.entry(t).or_insert(ix);
-                    *e = (*e).max(ix);
-                }
-            }
+        self.f
+            .instrs
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                crate::cfg::static_successors(&p.instr, i)
+                    .into_iter()
+                    .filter(|&t| t < n)
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn require_loop(&mut self, from: usize, to: usize, message: &str) -> F<()> {
+        self.line = self.f.instrs[from].line;
+        if !self.f.invs.get(&to).is_some_and(|(inv, _)| inv.is_loop) {
+            return self.err(Rule::Cfg, message);
         }
-        let ivs: Vec<(usize, usize)> = ends.iter().map(|(h, e)| (*h, *e)).collect();
+        Ok(())
+    }
+
+    fn structure_s2(&mut self) -> F<()> {
+        let layout = crate::cfg::interval_layout(self.successors(), |from, to| {
+            self.require_loop(
+                from,
+                to,
+                "backward jump to a label without an 'inv' annotation (S2)",
+            )
+        })?;
+        self.back.extend(layout.back);
+        let ivs: Vec<_> = layout
+            .bodies
+            .iter()
+            .map(|(h, b)| (*h, *b.last().unwrap()))
+            .collect();
         for (i, a) in ivs.iter().enumerate() {
             for b in &ivs[i + 1..] {
                 let disjoint = a.1 < b.0 || b.1 < a.0;
@@ -1111,8 +1002,8 @@ impl<'a> FnCheck<'a> {
                 }
             }
         }
-        for ix in 0..n {
-            for t in crate::cfg::static_successors(&self.f.instrs[ix].instr, ix) {
+        for (ix, next) in layout.successors.iter().enumerate() {
+            for &t in next {
                 for (h, e) in &ivs {
                     if t > *h && t <= *e && (ix < *h || ix > *e) {
                         self.line = self.f.instrs[ix].line;
@@ -1121,11 +1012,8 @@ impl<'a> FnCheck<'a> {
                 }
             }
         }
-        self.order = (0..n).collect();
-        self.loop_bodies = ivs
-            .into_iter()
-            .map(|(h, e)| (h, (h..=e).collect()))
-            .collect();
+        self.order = layout.order;
+        self.loop_bodies = layout.bodies.into_iter().collect();
         Ok(())
     }
 
@@ -1135,62 +1023,23 @@ impl<'a> FnCheck<'a> {
     /// topological order of the acyclic graph.
     fn structure_natural(&mut self) -> F<()> {
         let n = self.f.instrs.len();
-        let graph = crate::cfg::ControlFlow::new(self.f);
-        let succ = graph.successors;
-        let rpo = graph.reverse_postorder;
-        for (u, t) in graph.back_edges {
-            self.line = self.f.instrs[u].line;
-            match self.f.invs.get(&t) {
-                Some((inv, _)) if inv.is_loop => {}
-                _ => {
-                    return self.err(
-                        Rule::Cfg,
-                        "back edge (to a dominating label) without an 'inv' annotation",
-                    );
-                }
-            }
-            self.back.insert((u, t));
-        }
-        // the graph without back edges is acyclic: Kahn's algorithm over reached points
-        let mut indeg = vec![0usize; n];
-        for &u in &rpo {
-            for &t in &succ[u] {
-                if !self.back.contains(&(u, t)) {
-                    indeg[t] += 1;
-                }
-            }
-        }
-        let mut ready: Vec<usize> = vec![0];
-        let mut order = Vec::new();
-        while let Some(u) = ready.pop() {
-            order.push(u);
-            // keep address order among ready points (stable output)
-            let mut next: Vec<usize> = Vec::new();
-            for &t in &succ[u] {
-                if !self.back.contains(&(u, t)) {
-                    indeg[t] -= 1;
-                    if indeg[t] == 0 {
-                        next.push(t);
-                    }
-                }
-            }
-            ready.extend(next);
-            ready.sort_unstable_by(|a, b| b.cmp(a));
-        }
-        if order.len() != rpo.len() {
+        let Some(layout) =
+            crate::cfg::natural_layout(self.successors(), Some(0), false, |from, to| {
+                self.require_loop(
+                    from,
+                    to,
+                    "back edge (to a dominating label) without an 'inv' annotation",
+                )
+            })?
+        else {
             self.line = self.f.line;
             return self.err(
                 Rule::Cfg,
                 "the control-flow graph is irreducible: a cycle without a dominating head",
             );
-        }
-        let bodies = crate::cfg::loop_bodies(&graph.predecessors, &self.back);
-        // τ: an order of the reached points in which every edge other than
-        // a back edge goes up and every natural loop is an interval. Built per region of
-        // the loop-nesting forest: inner loops collapsed to their head, the region sorted
-        // topologically (address order among ready points), inner loops expanded in place.
-        let reached: BTreeSet<usize> = rpo.iter().copied().collect();
-        let tau = crate::cfg::tau_region(&reached, Some(0), &succ, &bodies, &self.back);
+        };
+        self.back.extend(layout.back);
+        let (tau, succ, bodies) = (layout.order, layout.successors, layout.bodies);
         // check the τ conditions themselves (what the Lean checker will check)
         let mut pos = vec![usize::MAX; n];
         for (i, u) in tau.iter().enumerate() {
@@ -1777,20 +1626,8 @@ impl<'a> FnCheck<'a> {
                     continue;
                 }
                 let x = unknown[0];
-                let c = pat.coef(x);
-                let mut rest = pat.clone();
-                rest.terms.remove(&x);
-                let Some(rest) = rest.subst_all(th) else {
-                    continue;
-                };
-                let Some(num) = val.sub(&rest) else { continue };
-                if num.konst % c == 0 && num.terms.values().all(|k| k % c == 0) {
-                    let mut q = num.clone();
-                    q.konst /= c;
-                    for k in q.terms.values_mut() {
-                        *k /= c;
-                    }
-                    th.insert(x, q);
+                if let Some(value) = solve_binding(pat, val, x, th) {
+                    th.insert(x, value);
                     progress = true;
                 }
             }
@@ -1859,21 +1696,21 @@ impl<'a> FnCheck<'a> {
                 return self.err(rule, msg);
             }
         }
-        for (k, v) in &t.slots {
-            let Some(want) = sub(v) else {
-                return Err(ovf(self.line).into());
-            };
-            let ok = match e.slots.get(k).cloned() {
-                Some(have) => self.prove_eq64(e, &have, &want, "slot"),
-                None => false,
-            };
-            if !ok {
+        match check_bindings(&e.slots, &t.slots, th, |have, want| {
+            self.prove_eq64(e, have, want, "slot")
+        }) {
+            Ok(()) => {}
+            Err(BindingMismatch::Overflow) => return Err(ovf(self.line).into()),
+            Err(BindingMismatch::Value { key, .. }) => {
                 if let Some(hix) = back_head {
-                    let mut d = Drops::default();
-                    d.slots.insert((hix, *k));
-                    return Err(Fail::Retry(d));
+                    let mut drops = Drops::default();
+                    drops.slots.insert((hix, *key));
+                    return Err(Fail::Retry(drops));
                 }
-                return self.err(rule, format!("slot {k} does not match the annotated point"));
+                return self.err(
+                    rule,
+                    format!("slot {key} does not match the annotated point"),
+                );
             }
         }
         for c in &t.caps {

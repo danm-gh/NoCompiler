@@ -277,3 +277,97 @@ pub(crate) fn callee_order<'a>(
         .collect();
     (order, remaining)
 }
+
+pub(crate) struct LoopLayout {
+    pub(crate) order: Vec<usize>,
+    pub(crate) back: Vec<(usize, usize)>,
+    pub(crate) bodies: BTreeMap<usize, BTreeSet<usize>>,
+    pub(crate) successors: Vec<Vec<usize>>,
+    pub(crate) reachable: BTreeSet<usize>,
+}
+
+pub(crate) fn interval_layout<E>(
+    successors: Vec<Vec<usize>>,
+    mut require_header: impl FnMut(usize, usize) -> Result<(), E>,
+) -> Result<LoopLayout, E> {
+    let mut back = Vec::new();
+    let mut ends = BTreeMap::new();
+    for (from, next) in successors.iter().enumerate() {
+        for &to in next {
+            if to <= from {
+                require_header(from, to)?;
+                back.push((from, to));
+                ends.insert(to, from);
+            }
+        }
+    }
+    Ok(LoopLayout {
+        order: (0..successors.len()).collect(),
+        back,
+        bodies: ends
+            .into_iter()
+            .map(|(h, last)| (h, (h..=last).collect()))
+            .collect(),
+        reachable: (0..successors.len()).collect(),
+        successors,
+    })
+}
+
+pub(crate) fn natural_layout<E>(
+    successors: Vec<Vec<usize>>,
+    outer_head: Option<usize>,
+    source_order: bool,
+    mut require_header: impl FnMut(usize, usize) -> Result<(), E>,
+) -> Result<Option<LoopLayout>, E> {
+    let graph = ControlFlow::from_successors(successors);
+    let mut back = graph.back_edges;
+    if source_order {
+        back.sort_by_key(|&(source, _)| source);
+    }
+    for &(from, to) in &back {
+        require_header(from, to)?;
+    }
+    let back_set = back.iter().copied().collect::<BTreeSet<_>>();
+    let reached = graph
+        .reverse_postorder
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>();
+    let mut indegree = vec![0; graph.successors.len()];
+    for &u in &reached {
+        for &v in &graph.successors[u] {
+            if !back_set.contains(&(u, v)) {
+                indegree[v] += 1;
+            }
+        }
+    }
+    let mut ready = reached
+        .iter()
+        .copied()
+        .filter(|&u| indegree[u] == 0)
+        .collect::<Vec<_>>();
+    let mut visited = 0;
+    while let Some(u) = ready.pop() {
+        visited += 1;
+        for &v in &graph.successors[u] {
+            if !back_set.contains(&(u, v)) {
+                indegree[v] -= 1;
+                if indegree[v] == 0 {
+                    ready.push(v);
+                }
+            }
+        }
+    }
+    if visited != reached.len() {
+        return Ok(None);
+    }
+    let bodies = loop_bodies(&graph.predecessors, &back);
+    let order = tau_region(&reached, outer_head, &graph.successors, &bodies, &back_set);
+    Ok(Some(LoopLayout {
+        order,
+        back,
+        bodies,
+        successors: graph.successors,
+        reachable: reached,
+    }))
+}

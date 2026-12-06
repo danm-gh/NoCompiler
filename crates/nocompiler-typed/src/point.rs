@@ -132,3 +132,29 @@ pub(crate) fn check_facts(
     }
     Ok(())
 }
+
+/// Instantiate one affine variable from a register or slot equality.
+pub(crate) fn solve_binding(
+    pattern: &Lin,
+    value: &Lin,
+    variable: Var,
+    subst: &BTreeMap<Var, Lin>,
+) -> Option<Lin> {
+    let divisor = pattern.coef(variable);
+    let mut remainder = pattern.clone();
+    remainder.terms.remove(&variable);
+    let mut result = value.sub(&remainder.subst_all(subst)?)?;
+    if result.konst.checked_rem(divisor)? != 0
+        || result
+            .terms
+            .values()
+            .any(|k| k.checked_rem(divisor) != Some(0))
+    {
+        return None;
+    }
+    result.konst = result.konst.checked_div(divisor)?;
+    for k in result.terms.values_mut() {
+        *k = k.checked_div(divisor)?;
+    }
+    Some(result)
+}

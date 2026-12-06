@@ -8,13 +8,13 @@
 //! them (`freshAt`), so the record's types and the Lean rules' agree variable for variable.
 
 use super::parse::{AddSubOp, Addr, Cond, Ext, Func, Ins, Label, Program, SymOff, ValOp, XReg};
-use crate::check::{CheckError, Rule};
+use crate::diagnostic::{CheckError, Rule};
 use crate::formula::Formula;
 use crate::isa::Reg;
 use crate::lin::{Lin, Names, TWO64, Var};
 use crate::point::{
     BindingMismatch, Point, check_bindings, check_facts, intersect_facts, intersect_slots,
-    slots_after_write,
+    slots_after_write, solve_binding,
 };
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, SInv};
@@ -2256,15 +2256,13 @@ impl Ck<'_> {
                     if a != 1 && a != -1 {
                         continue;
                     }
-                    let mut rest = e2.clone();
-                    rest.terms.remove(y);
-                    if rest.vars().any(|v| ys.contains(&v) && !th.contains_key(&v)) {
+                    if e2
+                        .vars()
+                        .any(|v| v != *y && ys.contains(&v) && !th.contains_key(&v))
+                    {
                         continue;
                     }
-                    let Some(rest) = rest.subst_all(&th) else {
-                        continue;
-                    };
-                    if let Some(v) = e1.sub(&rest).and_then(|d| d.scale(a)) {
+                    if let Some(v) = solve_binding(e2, e1, *y, &th) {
                         th.insert(*y, v);
                         break;
                     }
@@ -2593,108 +2591,71 @@ struct Structure {
 /// conditions its proof uses (`structOk`, `edgeOk`).
 fn structure(f: &Func, natural: bool) -> F<Structure> {
     let n = f.instrs.len();
-    let err = |line: usize, msg: &str| {
-        Err(CheckError {
-            rule: Rule::LoopInv,
-            line,
-            msg: msg.into(),
-            callee: None,
-        })
+    let err = |line: usize, msg: &str| CheckError {
+        rule: Rule::LoopInv,
+        line,
+        msg: msg.into(),
+        callee: None,
     };
     let succ: Vec<Vec<usize>> = (0..n)
         .map(|k| succ_ix(f, k).into_iter().filter(|j| *j < n).collect())
         .collect();
     let is_inv = |j: usize| f.invs.get(&j).is_some_and(|(inv, _)| inv.is_loop);
     if !natural {
-        let mut back = Vec::new();
-        let mut last: BTreeMap<usize, usize> = BTreeMap::new();
-        for (k, ss) in succ.iter().enumerate() {
-            for &j in ss {
-                if j <= k {
-                    if !is_inv(j) {
-                        return err(
-                            f.instrs[k].line,
-                            "a backward branch goes to a point without a loop invariant ('inv')",
-                        );
-                    }
-                    back.push((k, j));
-                    let e = last.entry(j).or_insert(k);
-                    *e = (*e).max(k);
-                }
+        let layout = crate::cfg::interval_layout(succ, |from, to| {
+            if is_inv(to) {
+                Ok(())
+            } else {
+                Err(err(
+                    f.instrs[from].line,
+                    "a backward branch goes to a point without a loop invariant ('inv')",
+                ))
             }
-        }
-        let ivs: Vec<(usize, usize)> = last.into_iter().collect();
+        })?;
+        let ivs: Vec<_> = layout
+            .bodies
+            .iter()
+            .map(|(h, b)| (*h, *b.last().unwrap()))
+            .collect();
         for (i, a) in ivs.iter().enumerate() {
             for b in &ivs[i + 1..] {
                 if !(a.1 < b.0 || b.1 <= a.1) {
-                    return err(
+                    return Err(err(
                         f.instrs[b.0].line,
                         "two loops overlap without one inside the other",
-                    );
+                    ));
                 }
             }
         }
         return Ok(Structure {
-            order: (0..n).collect(),
+            order: layout.order,
             pos: (0..n).collect(),
-            back,
-            bodies: ivs
+            back: layout.back,
+            bodies: layout
+                .bodies
                 .into_iter()
-                .map(|(h, e)| (h, (h..=e).collect()))
+                .map(|(h, b)| (h, b.into_iter().collect()))
                 .collect(),
         });
     }
-    let graph = crate::cfg::ControlFlow::from_successors(succ);
-    let succ = graph.successors;
-    let mut reach = vec![false; n];
-    for k in graph.reverse_postorder {
-        reach[k] = true;
-    }
-    let mut back = graph.back_edges;
-    // Keep diagnostics and certificates in source order, with the ISA's successor order on ties.
-    back.sort_by_key(|&(source, _)| source);
-    for &(k, j) in &back {
-        if !is_inv(j) {
-            return err(
-                f.instrs[k].line,
+    let Some(layout) = crate::cfg::natural_layout(succ, None, true, |from, to| {
+        if is_inv(to) {
+            Ok(())
+        } else {
+            Err(err(
+                f.instrs[from].line,
                 "a back edge goes to a point without a loop invariant ('inv')",
-            );
+            ))
         }
-    }
-    let is_back = |k: usize, j: usize| back.contains(&(k, j));
-    // the graph without back edges is acyclic (the control flow is reducible)
-    let mut indeg = vec![0usize; n];
-    for k in (0..n).filter(|k| reach[*k]) {
-        for &j in &succ[k] {
-            if !is_back(k, j) {
-                indeg[j] += 1;
-            }
-        }
-    }
-    let mut ready: Vec<usize> = (0..n).filter(|k| reach[*k] && indeg[*k] == 0).collect();
-    let mut seen = 0;
-    while let Some(k) = ready.pop() {
-        seen += 1;
-        for &j in &succ[k] {
-            if !is_back(k, j) {
-                indeg[j] -= 1;
-                if indeg[j] == 0 {
-                    ready.push(j);
-                }
-            }
-        }
-    }
-    if seen != reach.iter().filter(|r| **r).count() {
-        return err(
+    })?
+    else {
+        return Err(err(
             f.line,
             "the control flow is not reducible (a cycle without a back edge to a dominating point)",
-        );
-    }
-    let bodies = crate::cfg::loop_bodies(&graph.predecessors, &back);
-    let all: BTreeSet<usize> = (0..n).filter(|k| reach[*k]).collect();
-    let back_set = back.iter().copied().collect();
-    let mut order = crate::cfg::tau_region(&all, None, &succ, &bodies, &back_set);
-    order.extend((0..n).filter(|k| !reach[*k]));
+        ));
+    };
+    let (mut order, back, bodies) = (layout.order, layout.back, layout.bodies);
+    order.extend((0..n).filter(|k| !layout.reachable.contains(k)));
     let mut pos = vec![0usize; n];
     for (i, k) in order.iter().enumerate() {
         pos[*k] = i;
@@ -2707,18 +2668,18 @@ fn structure(f: &Func, natural: bool) -> F<Structure> {
     for a in &ivs {
         for b in &ivs {
             if a.0 < b.0 && !(a.1 < b.0 || b.1 <= a.1) {
-                return err(
+                return Err(err(
                     f.instrs[b.2].line,
                     "two loops overlap without one inside the other",
-                );
+                ));
             }
         }
         // a loop is an interval of τ
         if a.1 - a.0 + 1 != bodies[&a.2].len() {
-            return err(
+            return Err(err(
                 f.instrs[a.2].line,
                 "a loop is not an interval of the order (internal)",
-            );
+            ));
         }
     }
     Ok(Structure {
@@ -4197,33 +4158,21 @@ pub fn check_program_loops(
     natural: bool,
 ) -> Report {
     let mut names = Names::default();
-    let mut global = Vec::new();
-    // a variable for each usable data symbol's address; `@sym` in signatures
-    let mut sym_var: BTreeMap<String, Var> = BTreeMap::new();
-    for (name, d) in &prog.data {
-        if d.unusable.is_none() {
-            let clean: String = name
-                .chars()
-                .filter(|c| c.is_alphanumeric() || *c == '_')
-                .collect();
-            sym_var.insert(name.clone(), names.fresh(&format!("ℓ{clean}")));
-        }
-    }
-    let syms: Scope = sym_var.iter().map(|(n, v)| (format!("@{n}"), *v)).collect();
-    let mut sigs: BTreeMap<String, Sig> = BTreeMap::new();
-    for (s, line) in &prog.sigs {
-        match sig::resolve_for(s, *line, &mut names, &syms, Target::Aarch64) {
-            Ok(g) => {
-                sigs.insert(g.name.clone(), g);
-            }
-            Err(m) => global.push(CheckError {
-                rule: Rule::Sig,
-                line: *line,
-                msg: m,
-                callee: None,
-            }),
-        }
-    }
+    let sym_var = prog
+        .data
+        .iter()
+        .filter(|(_, d)| d.unusable.is_none())
+        .map(|(name, _)| (name.clone(), crate::program::data_symbol(&mut names, name)))
+        .collect();
+    let syms = crate::program::symbol_scope(&sym_var);
+    let (sigs, mut global) = crate::program::resolve_signatures(
+        &prog.sigs,
+        Target::Aarch64,
+        &mut names,
+        &syms,
+        false,
+        |_, msg| msg,
+    );
     // each safe function's signature with its static data (what a caller instantiates), then
     // the functions
     let mut prepared: BTreeMap<String, Result<(Sig, Statics), CheckError>> = BTreeMap::new();
