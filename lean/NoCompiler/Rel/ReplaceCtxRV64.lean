@@ -1,7 +1,7 @@
 import NoCompiler.Rel.ReplaceCtx
 import NoCompiler.RV64.Lower
 import NoCompiler.Rel.ReplaceAdapter
-import NoCompiler.Rel.TypedInv
+import NoCompiler.Typed.Sound.PointStep
 import NoCompiler.Typed.Sound.Prog
 import NoCompiler.Core.RelCall
 

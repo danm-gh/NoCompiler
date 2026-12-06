@@ -277,3 +277,25 @@ those links to push and pop and composes the exit evidence on tail
 replacement. `points_of_closed_program` combines these proofs with
 code-extent coverage and disjointness to discharge Gen's point premise.
 The linked view currently omits entry-register bindings at all points.
+
+### RV64 linked points
+
+The RV64 point runner exposes a concrete instruction or SVC step and a
+call's entry and resumption evidence. The closed program checker keeps
+the selected domain with the callee's body and signature in
+`Typed.Prog.frameTable`. Each active frame also tracks memory outside its
+permission from entry to the current state. On return, the proof uses
+loan containment and the actual call instruction's memory frame to
+recover the caller's memory frame. A tail-call resumption can establish
+another return at the same machine state. The stack proof consumes those
+continuations before choosing an active point, without inserting extra
+machine steps. SVC preservation quantifies over the actual environment
+result.
+
+`Typed.reach_closed_points` applies the shared `Generic.reach_inv` to
+machine prefixes. `Rel.points_of_closed_program` checks the supplied PC
+owner against the active frame and provides Gen's `PointsHold`. The
+linked view drops entry bindings and retains register facts and
+capability facts. Ordinary RV64 and Thumb point lookups use the common
+`TyView.atPc` and `TyView.atIndex` helpers with their respective
+fixed-width and mixed-width index rules.

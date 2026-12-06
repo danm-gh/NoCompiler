@@ -1,4 +1,4 @@
-import NoCompiler.Rel.TypedInv
+import NoCompiler.Typed.Sound.PointStep
 import NoCompiler.Typed.Sound.Prog
 import NoCompiler.Generic.Point
 
