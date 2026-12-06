@@ -12,6 +12,7 @@ use crate::check::{CheckError, Rule};
 use crate::formula::Formula;
 use crate::isa::Reg;
 use crate::lin::{Lin, Names, TWO64, Var};
+use crate::point::Point;
 use crate::presburger::{Verdict, prove};
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, SInv};
@@ -35,21 +36,22 @@ impl Flags {
     }
 }
 
+/// AArch64 uses sparse bindings and entry-SP-relative slots.
+pub type Ty = Point<BTreeMap<u8, Lin>, Formula, A64Slots, HCap, A64Point>;
+
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
-pub struct Ty {
-    pub regs: BTreeMap<u8, Lin>,
-    pub facts: Vec<Formula>,
+pub struct A64Slots {
+    /// 8-byte words at `sp₀ + offset`.
+    pub wide: BTreeMap<i64, Lin>,
+    /// 4-byte words at `sp₀ + offset`, typed modulo 2^32.
+    pub narrow: BTreeMap<i64, Lin>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct A64Point {
     pub flags: Option<Flags>,
-    /// The stack: the 8-byte word at `sp₀ + c` has the type (the Lean `Ty.slots`).
-    pub slots: BTreeMap<i64, Lin>,
-    /// The 4-byte words: the one at `sp₀ + c` is the type modulo 2^32 (the Lean `Ty.slots4`).
-    pub slots4: BTreeMap<i64, Lin>,
-    /// The vector registers among v8 to v15 whose low halves may differ from their entry values
-    /// (the Lean `Ty.vdirty`).
+    /// Low halves of v8–v15 that may differ from their entry values.
     pub vdirty: BTreeSet<u8>,
-    /// The capabilities held beyond the static ones (the Lean `Ty.own`): tokens and heap units,
-    /// which calls on own capabilities take and give.
-    pub own: Vec<HCap>,
 }
 
 /// An own capability (the Lean `HCap`): its identity, the capability, the entry clause it came
@@ -248,7 +250,7 @@ fn call_inst(s: &Ty, g: &Sig) -> Result<BTreeMap<Var, Lin>, Var> {
                 ..
             } if len.as_var() == Some(y) => {
                 let b = base.subst_all(&th0)?;
-                s.own.iter().find_map(|d| match &d.cap.kind {
+                s.caps.iter().find_map(|d| match &d.cap.kind {
                     CapKind::Bytes {
                         base: ub,
                         len: ul,
@@ -273,7 +275,7 @@ fn call_inst(s: &Ty, g: &Sig) -> Result<BTreeMap<Var, Lin>, Var> {
 
 /// The first identity above every held one's (the Lean `nextId`).
 fn next_id(n_entry: usize, s: &Ty) -> usize {
-    (s.own.iter().map(|d| d.id).max().unwrap_or(0) + 1).max(n_entry)
+    (s.caps.iter().map(|d| d.id).max().unwrap_or(0) + 1).max(n_entry)
 }
 
 /// A callee's capability renamed by `rho` (the Lean `Cap.subst`).
@@ -373,14 +375,15 @@ impl Ty {
         let r = self.regs.values().map(lin_max).max().unwrap_or(0);
         let f = self.facts.iter().map(formula_max).max().unwrap_or(0);
         let g = self
+            .extra
             .flags
             .as_ref()
             .map(|fl| lin_max(&fl.a).max(lin_max(&fl.b)))
             .unwrap_or(0);
-        let sl = self.slots.values().map(lin_max).max().unwrap_or(0);
-        let sl4 = self.slots4.values().map(lin_max).max().unwrap_or(0);
+        let sl = self.slots.wide.values().map(lin_max).max().unwrap_or(0);
+        let sl4 = self.slots.narrow.values().map(lin_max).max().unwrap_or(0);
         let o = self
-            .own
+            .caps
             .iter()
             .flat_map(|c| cap_vars(&c.cap))
             .map(|v| v.0)
@@ -451,7 +454,7 @@ impl Ck<'_> {
             .iter()
             .filter(|c| is_static(c))
             .cloned()
-            .chain(s.own.iter().map(|c| c.cap.clone()))
+            .chain(s.caps.iter().map(|c| c.cap.clone()))
             .collect()
     }
 
@@ -569,7 +572,7 @@ impl Ck<'_> {
                     self.write(s, rd, res, line)?
                 };
                 if op.sets_flags() {
-                    t.flags = Some(Flags {
+                    t.extra.flags = Some(Flags {
                         sub: op.is_sub(),
                         a,
                         b,
@@ -582,7 +585,7 @@ impl Ck<'_> {
                 let x = self.fresh_at(s);
                 let mut t = self.write_any(s, rd, x, line)?;
                 if op.sets_flags() {
-                    t.flags = None;
+                    t.extra.flags = None;
                 }
                 Ok(t)
             }
@@ -675,7 +678,7 @@ impl Ck<'_> {
             }
             Ins::BCond { cond, target } => {
                 let j = self.target(target);
-                let info = match &s.flags {
+                let info = match &s.extra.flags {
                     Some(fl) => self.cond_info(s, fl, *cond),
                     None => None,
                 };
@@ -896,8 +899,8 @@ impl Ck<'_> {
                     let mut s2 = s1;
                     if in_stack {
                         let v = self.read(&s_orig, *rt);
-                        s2.slots = self.slots_after(s, &ea, *bytes as i64, v.clone());
-                        s2.slots4 = self.slots4_after(s, &ea, *bytes as i64, v);
+                        s2.slots.wide = self.slots_after(s, &ea, *bytes as i64, v.clone());
+                        s2.slots.narrow = self.slots4_after(s, &ea, *bytes as i64, v);
                     }
                     return Ok(Some(vec![(next, s2)]));
                 }
@@ -906,7 +909,7 @@ impl Ck<'_> {
                     && *bytes == 8
                     && !*signed
                     && let Some(c) = self.off_of(&ea)
-                    && let Some(v) = s.slots.get(&c).cloned()
+                    && let Some(v) = s.slots.wide.get(&c).cloned()
                 {
                     return Ok(Some(vec![(next, self.write(&s1, *rt, v, line)?)]));
                 }
@@ -914,7 +917,7 @@ impl Ck<'_> {
                 if in_stack
                     && *bytes == 4
                     && let Some(c) = self.off_of(&ea)
-                    && let Some(v) = s.slots4.get(&c).cloned()
+                    && let Some(v) = s.slots.narrow.get(&c).cloned()
                 {
                     let x = self.fresh_at(s);
                     if *signed {
@@ -966,7 +969,7 @@ impl Ck<'_> {
                 let x = self.fresh_at(s);
                 let mut t = self.write_any(s, *rd, x, line)?;
                 if *flags {
-                    t.flags = None;
+                    t.extra.flags = None;
                 }
                 vec![(next, t)]
             }
@@ -1114,21 +1117,23 @@ impl Ck<'_> {
                     }
                     let sl1 = self.slots_after(s, &ea, 8, self.read(s, *rt1));
                     let mut s1 = s.clone();
-                    s1.slots = sl1;
+                    s1.slots.wide = sl1;
                     let sl2 = self.slots_after(&s1, &ea8, 8, self.read(s, *rt2));
                     let mut t = match wb {
                         Some(w) => self.write(s, base, w, line)?,
                         None => s.clone(),
                     };
-                    t.slots = sl2;
-                    t.slots4 = self.slots4_after(s, &ea, 16, None);
+                    t.slots.wide = sl2;
+                    t.slots.narrow = self.slots4_after(s, &ea, 16, None);
                     vec![(next, t)]
                 } else {
                     if rt1 == rt2 {
                         return self.err(Rule::Profile, line, "ldp into one register twice");
                     }
-                    let a = self.off_of(&ea).and_then(|c| s.slots.get(&c).cloned());
-                    let b2 = self.off_of(&ea8).and_then(|c| s.slots.get(&c).cloned());
+                    let a = self.off_of(&ea).and_then(|c| s.slots.wide.get(&c).cloned());
+                    let b2 = self
+                        .off_of(&ea8)
+                        .and_then(|c| s.slots.wide.get(&c).cloned());
                     let (Some(a), Some(b2)) = (a, b2) else {
                         return self.err(
                             Rule::StackShape,
@@ -1159,7 +1164,7 @@ impl Ck<'_> {
             } => {
                 // the Lean `selSuccs`: a fresh `y` after the condition's two representatives
                 let (a, b) = (self.read(s, *rn), self.read(s, *rm));
-                let info = match &s.flags {
+                let info = match &s.extra.flags {
                     Some(fl) => {
                         let fl = fl.clone();
                         self.cond_info(s, &fl, *cond)
@@ -1272,7 +1277,7 @@ impl Ck<'_> {
             }
             Ins::CondCmp => {
                 let mut t = s.clone();
-                t.flags = None;
+                t.extra.flags = None;
                 vec![(next, t)]
             }
             // the Lean `simdSuccs`: the general register an unknown word, the flags forgotten
@@ -1282,7 +1287,7 @@ impl Ck<'_> {
                 if let Some(n) = vd
                     && (8..16).contains(n)
                 {
-                    s0.vdirty.insert(*n);
+                    s0.extra.vdirty.insert(*n);
                 }
                 let mut t = match gpr {
                     Some(r) => {
@@ -1292,7 +1297,7 @@ impl Ck<'_> {
                     None => s0,
                 };
                 if *flags {
-                    t.flags = None;
+                    t.extra.flags = None;
                 }
                 vec![(next, t)]
             }
@@ -1373,9 +1378,9 @@ impl Ck<'_> {
                     for (i, vt) in vts.iter().enumerate() {
                         let ei = ea.add_const(i as i128 * *bytes as i128).unwrap_or_default();
                         if !*multi && self.v_back(&t, *bytes, *vt, &ei) {
-                            t.vdirty.remove(vt);
+                            t.extra.vdirty.remove(vt);
                         } else if (8..16).contains(vt) {
-                            t.vdirty.insert(*vt);
+                            t.extra.vdirty.insert(*vt);
                         }
                     }
                 } else if self.cap_for_w(s, &ea, n) && self.fieldless() {
@@ -1387,8 +1392,8 @@ impl Ck<'_> {
                         let ei = ea.add_const(8 * i as i128).unwrap_or_default();
                         let sl = self.slots_after(&t, &ei, 8, v);
                         let sl4 = self.slots4_after(&t, &ei, 8, None);
-                        t.slots = sl;
-                        t.slots4 = sl4;
+                        t.slots.wide = sl;
+                        t.slots.narrow = sl4;
                     }
                 } else if !self.fieldless() {
                     return self.err(
@@ -1656,7 +1661,7 @@ impl Ck<'_> {
         let (Some(x), Some(c)) = (self.v_var.get(&vt).copied(), self.off_of(e)) else {
             return false;
         };
-        let Some(v) = s.slots.get(&c).cloned() else {
+        let Some(v) = s.slots.wide.get(&c).cloned() else {
             return false;
         };
         bytes == 8 && self.stack_for(s, e, 8) && self.ent_eqmod(s, &v, &Lin::var(x))
@@ -1665,7 +1670,7 @@ impl Ck<'_> {
     /// What a store of d register `vt` leaves in its slot: its entry variable while it holds
     /// its entry low half (the Lean `vSaved`).
     fn v_saved(&self, s: &Ty, vt: u8) -> Option<Lin> {
-        if !(8..16).contains(&vt) || s.vdirty.contains(&vt) {
+        if !(8..16).contains(&vt) || s.extra.vdirty.contains(&vt) {
             return None;
         }
         self.v_var.get(&vt).map(|x| Lin::var(*x))
@@ -1693,7 +1698,8 @@ impl Ck<'_> {
             return BTreeMap::new();
         };
         let mut kept: BTreeMap<i64, Lin> = s
-            .slots4
+            .slots
+            .narrow
             .iter()
             .filter(|(p, _)| **p + 4 <= c || c + n <= **p)
             .map(|(p, e)| (*p, e.clone()))
@@ -1713,6 +1719,7 @@ impl Ck<'_> {
         };
         let mut kept: BTreeMap<i64, Lin> = s
             .slots
+            .wide
             .iter()
             .filter(|(p, _)| **p + 8 <= c || c + n <= **p)
             .map(|(p, e)| (*p, e.clone()))
@@ -2106,31 +2113,33 @@ impl Ck<'_> {
             .ok_or_else(ovf)?;
         t.facts = post.conjuncts();
         t.facts.extend(s.facts.iter().cloned());
-        t.slots = s
+        t.slots.wide = s
             .slots
+            .wide
             .iter()
             .filter(|(p, _)| c <= **p)
             .map(|(p, e)| (*p, e.clone()))
             .collect();
-        t.slots4 = s
-            .slots4
+        t.slots.narrow = s
+            .slots
+            .narrow
             .iter()
             .filter(|(p, _)| c <= **p)
             .map(|(p, e)| (*p, e.clone()))
             .collect();
-        t.vdirty = s.vdirty.clone();
+        t.extra.vdirty = s.extra.vdirty.clone();
         // the own capabilities: as they were, or without the taken units and with the given
         // ranges, renamed, under new identities (the Lean `afterTokCall`)
-        t.own = match &srcs {
-            None => s.own.clone(),
+        t.caps = match &srcs {
+            None => s.caps.clone(),
             Some(srcs) => {
                 let taken: Vec<usize> = srcs[g.borrow.len()..]
                     .iter()
-                    .map(|i| s.own[*i].id)
+                    .map(|i| s.caps[*i].id)
                     .collect();
                 let next = next_id(self.caps.len(), s);
                 let mut own: Vec<HCap> = s
-                    .own
+                    .caps
                     .iter()
                     .filter(|d| !taken.contains(&d.id))
                     .cloned()
@@ -2168,7 +2177,7 @@ impl Ck<'_> {
         let mut srcs: Vec<usize> = Vec::new();
         for c in g.borrow.iter().chain(&g.take) {
             let found = match &c.kind {
-                CapKind::Token(t) => s.own.iter().position(|d| {
+                CapKind::Token(t) => s.caps.iter().position(|d| {
                     d.cap.guard == Formula::True
                         && matches!(&d.cap.kind, CapKind::Token(u) if u == t)
                 }),
@@ -2176,7 +2185,7 @@ impl Ck<'_> {
                     let xb = base.subst_all(th).ok_or_else(ovf)?;
                     let xl = len.subst_all(th).ok_or_else(ovf)?;
                     let mut r = None;
-                    for (i, d) in s.own.iter().enumerate() {
+                    for (i, d) in s.caps.iter().enumerate() {
                         let CapKind::Bytes {
                             base: yb,
                             len: yl,
@@ -2211,7 +2220,7 @@ impl Ck<'_> {
                 };
                 return self.err(Rule::CallCap, line, m);
             };
-            if srcs.iter().any(|j| s.own[*j].id == s.own[i].id) {
+            if srcs.iter().any(|j| s.caps[*j].id == s.caps[i].id) {
                 return self.err(
                     Rule::CallCap,
                     line,
@@ -2221,8 +2230,8 @@ impl Ck<'_> {
             srcs.push(i);
         }
         for &i in &srcs[..g.borrow.len()] {
-            let d = &s.own[i];
-            if s.own
+            let d = &s.caps[i];
+            if s.caps
                 .iter()
                 .any(|e| e.id != d.id && e.cap.kind == d.cap.kind)
             {
@@ -2276,11 +2285,18 @@ impl Ck<'_> {
         for y in ys {
             if let Some(e) = t
                 .slots
+                .wide
                 .iter()
-                .find_map(|(c, e2)| (e2.as_var() == Some(*y)).then(|| s.slots.get(c)).flatten())
+                .find_map(|(c, e2)| {
+                    (e2.as_var() == Some(*y))
+                        .then(|| s.slots.wide.get(c))
+                        .flatten()
+                })
                 .or_else(|| {
-                    t.slots4.iter().find_map(|(c, e2)| {
-                        (e2.as_var() == Some(*y)).then(|| s.slots4.get(c)).flatten()
+                    t.slots.narrow.iter().find_map(|(c, e2)| {
+                        (e2.as_var() == Some(*y))
+                            .then(|| s.slots.narrow.get(c))
+                            .flatten()
                     })
                 })
             {
@@ -2369,18 +2385,18 @@ impl Ck<'_> {
 
     /// `s ≤ θ t`: every fact and register of `t` follows from `s` (the Lean `sub`).
     fn sub(&mut self, s: &Ty, th: &BTreeMap<Var, Lin>, t: &Ty) -> Result<(), String> {
-        if let Some(v) = s.vdirty.iter().find(|v| !t.vdirty.contains(v)) {
+        if let Some(v) = s.extra.vdirty.iter().find(|v| !t.extra.vdirty.contains(v)) {
             return Err(format!(
                 "the low half of v{v} may not be its entry value here"
             ));
         }
         // the own capabilities: each inside one held here (the Lean `capSub`), ids distinct
         let mut ids = BTreeSet::new();
-        for c2 in &t.own {
+        for c2 in &t.caps {
             if !ids.insert(c2.id) {
                 return Err("an own capability is held twice".into());
             }
-            let ok = s.own.iter().any(|c| self.cap_sub(s, th, c, c2));
+            let ok = s.caps.iter().any(|c| self.cap_sub(s, th, c, c2));
             if !ok {
                 return Err(match &c2.cap.kind {
                     CapKind::Token(t) => format!("the token {t} is not held here"),
@@ -2423,9 +2439,9 @@ impl Ck<'_> {
                 }
             }
         }
-        for (c, e2) in &t.slots {
+        for (c, e2) in &t.slots.wide {
             let e2t = e2.subst_all(th).ok_or("overflow")?;
-            match s.slots.get(c) {
+            match s.slots.wide.get(c) {
                 Some(e1) if self.ent_eqmod(s, e1, &e2t) => {}
                 _ => {
                     return Err(format!(
@@ -2435,9 +2451,9 @@ impl Ck<'_> {
                 }
             }
         }
-        for (c, e2) in &t.slots4 {
+        for (c, e2) in &t.slots.narrow {
             let e2t = e2.subst_all(th).ok_or("overflow")?;
-            let ok = match s.slots4.get(c) {
+            let ok = match s.slots.narrow.get(c) {
                 Some(e1) => {
                     e1 == &e2t
                         || e1
@@ -2453,8 +2469,8 @@ impl Ck<'_> {
                 ));
             }
         }
-        if let Some(fl2) = &t.flags {
-            let ok = match &s.flags {
+        if let Some(fl2) = &t.extra.flags {
+            let ok = match &s.extra.flags {
                 Some(fl) => {
                     let a2 = fl2.a.subst_all(th).ok_or("overflow")?;
                     let b2 = fl2.b.subst_all(th).ok_or("overflow")?;
@@ -2492,35 +2508,44 @@ fn join(tys: &[Ty], names: &mut Names) -> Ty {
         .filter(|p| tys[1..].iter().all(|t| t.facts.contains(p)))
         .cloned()
         .collect();
-    let flags = if tys[1..].iter().all(|t| t.flags == first.flags) {
-        first.flags.clone()
+    let flags = if tys[1..].iter().all(|t| t.extra.flags == first.extra.flags) {
+        first.extra.flags.clone()
     } else {
         None
     };
     let slots = first
         .slots
+        .wide
         .iter()
-        .filter(|(c, e)| tys[1..].iter().all(|t| t.slots.get(c) == Some(e)))
+        .filter(|(c, e)| tys[1..].iter().all(|t| t.slots.wide.get(c) == Some(e)))
         .map(|(c, e)| (*c, e.clone()))
         .collect();
     let slots4 = first
-        .slots4
+        .slots
+        .narrow
         .iter()
-        .filter(|(c, e)| tys[1..].iter().all(|t| t.slots4.get(c) == Some(e)))
+        .filter(|(c, e)| tys[1..].iter().all(|t| t.slots.narrow.get(c) == Some(e)))
         .map(|(c, e)| (*c, e.clone()))
         .collect();
     Ty {
         regs,
         facts,
-        flags,
-        slots,
-        slots4,
-        vdirty: tys.iter().flat_map(|t| t.vdirty.iter().copied()).collect(),
+        slots: A64Slots {
+            wide: slots,
+            narrow: slots4,
+        },
+        extra: A64Point {
+            flags,
+            vdirty: tys
+                .iter()
+                .flat_map(|t| t.extra.vdirty.iter().copied())
+                .collect(),
+        },
         // the own capabilities every path holds
-        own: first
-            .own
+        caps: first
+            .caps
             .iter()
-            .filter(|c| tys[1..].iter().all(|t| t.own.contains(c)))
+            .filter(|c| tys[1..].iter().all(|t| t.caps.contains(c)))
             .cloned()
             .collect(),
     }
@@ -3033,20 +3058,21 @@ fn inherit(f: &Func, t: &Ty, typed: u32, span: Option<&[usize]>, incoming: &[Ty]
     }
     let mut out = t.clone();
     // the marked vector registers: any incoming one's, and those the loop writes
-    out.vdirty = incoming
+    out.extra.vdirty = incoming
         .iter()
-        .flat_map(|s| s.vdirty.iter().copied())
+        .flat_map(|s| s.extra.vdirty.iter().copied())
         .collect();
-    out.vdirty
+    out.extra
+        .vdirty
         .extend((8..16u8).filter(|v| wv & (1u32 << v) != 0));
     // the own capabilities every incoming path holds, their variables kept
-    out.own = first
-        .own
+    out.caps = first
+        .caps
         .iter()
-        .filter(|c| incoming[1..].iter().all(|s| s.own.contains(c)))
+        .filter(|c| incoming[1..].iter().all(|s| s.caps.contains(c)))
         .cloned()
         .collect();
-    let mut vars: BTreeSet<Var> = out.own.iter().flat_map(|c| cap_vars(&c.cap)).collect();
+    let mut vars: BTreeSet<Var> = out.caps.iter().flat_map(|c| cap_vars(&c.cap)).collect();
     for (r, e) in &first.regs {
         let b = 1u32 << r;
         if typed & b != 0 || wr & b != 0 {
@@ -3123,21 +3149,25 @@ fn inherit(f: &Func, t: &Ty, typed: u32, span: Option<&[usize]>, incoming: &[Ty]
         _ => None,
     };
     if let Some(stored) = stored {
-        for (c, e) in &first.slots {
+        for (c, e) in &first.slots.wide {
             let hit = stored
                 .iter()
                 .any(|(o, n)| (*c as i128) < o + n && *o < (*c as i128) + 8);
-            if !hit && incoming[1..].iter().all(|s| s.slots.get(c) == Some(e)) {
-                out.slots.insert(*c, e.clone());
+            if !hit && incoming[1..].iter().all(|s| s.slots.wide.get(c) == Some(e)) {
+                out.slots.wide.insert(*c, e.clone());
                 vars.extend(e.vars());
             }
         }
-        for (c, e) in &first.slots4 {
+        for (c, e) in &first.slots.narrow {
             let hit = stored
                 .iter()
                 .any(|(o, n)| (*c as i128) < o + n && *o < (*c as i128) + 4);
-            if !hit && incoming[1..].iter().all(|s| s.slots4.get(c) == Some(e)) {
-                out.slots4.insert(*c, e.clone());
+            if !hit
+                && incoming[1..]
+                    .iter()
+                    .all(|s| s.slots.narrow.get(c) == Some(e))
+            {
+                out.slots.narrow.insert(*c, e.clone());
                 vars.extend(e.vars());
             }
         }
@@ -3447,25 +3477,25 @@ fn forget(t: &Ty, nd: Need, base: &std::collections::BTreeSet<Var>) -> Ty {
         }
     }
     // the slots stay (the return reads the saved registers back from them)
-    for e in t.slots.values() {
+    for e in t.slots.wide.values() {
         rel.extend(e.vars());
     }
-    out.slots = t.slots.clone();
-    for e in t.slots4.values() {
+    out.slots.wide = t.slots.wide.clone();
+    for e in t.slots.narrow.values() {
         rel.extend(e.vars());
     }
-    out.slots4 = t.slots4.clone();
-    out.vdirty = t.vdirty.clone();
+    out.slots.narrow = t.slots.narrow.clone();
+    out.extra.vdirty = t.extra.vdirty.clone();
     // the own capabilities stay, with what is known of their variables
-    out.own = t.own.clone();
-    for c in &t.own {
+    out.caps = t.caps.clone();
+    for c in &t.caps {
         rel.extend(cap_vars(&c.cap));
     }
     if nd.flags
-        && let Some(fl) = &t.flags
+        && let Some(fl) = &t.extra.flags
     {
         rel.extend(fl.a.vars().chain(fl.b.vars()));
-        out.flags = Some(fl.clone());
+        out.extra.flags = Some(fl.clone());
     }
     // the facts connected to the relevant variables
     let fv: Vec<std::collections::BTreeSet<Var>> = t
@@ -3826,7 +3856,7 @@ fn check_body(
     init.facts
         .push(Formula::le(&Lin::konst(sig.stack), &spv).unwrap());
     // the tokens and heap units: own capabilities from the entry (the Lean `ownInit`)
-    init.own = sig
+    init.caps = sig
         .borrow
         .iter()
         .chain(&sig.take)
@@ -3931,9 +3961,9 @@ fn check_body(
                 };
                 for (c, w, e) in sl {
                     if *w == 4 {
-                        a.0.slots4.insert(d + c, e.clone());
+                        a.0.slots.narrow.insert(d + c, e.clone());
                     } else {
-                        a.0.slots.insert(d + c, e.clone());
+                        a.0.slots.wide.insert(d + c, e.clone());
                     }
                 }
             }
@@ -4057,7 +4087,7 @@ fn ret_kept(ck: &mut Ck, s: &Ty, reg_var: &[(u8, Var)], line: usize) -> F<()> {
             );
         }
     }
-    if let Some(v) = s.vdirty.iter().next() {
+    if let Some(v) = s.extra.vdirty.iter().next() {
         return ck.err(
             Rule::RetPreserved,
             line,
@@ -4083,7 +4113,7 @@ fn ret_out(ck: &mut Ck, s: &Ty, line: usize) -> F<()> {
             },
             origin: Some(i),
         };
-        if !s.own.contains(&c) {
+        if !s.caps.contains(&c) {
             return ck.err(
                 Rule::RetOut,
                 line,

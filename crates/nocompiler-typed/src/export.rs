@@ -180,7 +180,7 @@ fn lean_sty(st: &State, borrow_ids: &[u32], extra: &[Formula]) -> String {
         facts.join(", "),
         caps.join(", "),
         slots.join(", "),
-        st.depth
+        st.extra.depth
     )
 }
 
@@ -1521,7 +1521,7 @@ fn j_state(st: &State, ex: &FnExport, extra: &[Formula]) -> Value {
         "slots": st.slots.iter().map(|(k, e)| json!([k.to_string(), j_lin(e)])).collect::<Vec<_>>(),
         "caps": st.caps.iter().map(|c| json!({"id": c.id, "guard": j_formula(&c.guard), "kind": j_kind(&c.kind),
             "origin": ex.borrow_ids.iter().position(|i| *i == c.id)})).collect::<Vec<_>>(),
-        "depth": st.depth.to_string(),
+        "depth": st.extra.depth.to_string(),
     })
 }
 

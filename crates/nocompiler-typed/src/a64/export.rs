@@ -17,7 +17,7 @@ fn lean_ty(t: &Ty, facts: &str) -> String {
         .iter()
         .map(|(r, e)| format!("({r}, {})", lean_lin(e)))
         .collect();
-    let flags = match &t.flags {
+    let flags = match &t.extra.flags {
         None => String::new(),
         Some(fl) => format!(
             ", flags := some {{ sub := {}, a := {}, b := {}, w32 := {} }}",
@@ -27,37 +27,39 @@ fn lean_ty(t: &Ty, facts: &str) -> String {
             fl.w32
         ),
     };
-    let slots = if t.slots.is_empty() {
+    let slots = if t.slots.wide.is_empty() {
         String::new()
     } else {
         let v: Vec<String> = t
             .slots
+            .wide
             .iter()
             .map(|(c, e)| format!("({c}, {})", lean_lin(e)))
             .collect();
         format!(", slots := [{}]", v.join(", "))
     };
-    let slots4 = if t.slots4.is_empty() {
+    let slots4 = if t.slots.narrow.is_empty() {
         String::new()
     } else {
         let v: Vec<String> = t
-            .slots4
+            .slots
+            .narrow
             .iter()
             .map(|(c, e)| format!("({c}, {})", lean_lin(e)))
             .collect();
         format!(", slots4 := [{}]", v.join(", "))
     };
-    let vdirty = if t.vdirty.is_empty() {
+    let vdirty = if t.extra.vdirty.is_empty() {
         String::new()
     } else {
-        let v: Vec<String> = t.vdirty.iter().map(|i| i.to_string()).collect();
+        let v: Vec<String> = t.extra.vdirty.iter().map(|i| i.to_string()).collect();
         format!(", vdirty := [{}]", v.join(", "))
     };
-    let own = if t.own.is_empty() {
+    let own = if t.caps.is_empty() {
         String::new()
     } else {
         let v: Vec<String> = t
-            .own
+            .caps
             .iter()
             .map(|c| {
                 let origin = match c.origin {
@@ -446,7 +448,7 @@ pub fn to_json(rep: &Report) -> serde_json::Value {
                         .collect();
                     let facts: Vec<String> =
                         t.facts.iter().map(|p| p.display(names).to_string()).collect();
-                    let flags = t.flags.as_ref().map(|fl| {
+                    let flags = t.extra.flags.as_ref().map(|fl| {
                         serde_json::json!({"sub": fl.sub, "a": lin(&fl.a), "b": lin(&fl.b), "w32": fl.w32})
                     });
                     Some(serde_json::json!({"point": k, "regs": regs, "facts": facts, "flags": flags}))

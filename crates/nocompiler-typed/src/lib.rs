@@ -17,6 +17,7 @@ pub mod ledger;
 pub mod lin;
 pub mod link;
 pub mod object;
+pub mod point;
 pub mod presburger;
 pub mod prove;
 pub mod sig;

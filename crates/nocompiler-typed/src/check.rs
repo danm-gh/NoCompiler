@@ -9,6 +9,7 @@ use crate::asm::{Func, PInstr, Program, Reloc};
 use crate::formula::Formula;
 use crate::isa::*;
 use crate::lin::{Lin, Names, TWO64, Var};
+use crate::point::Point;
 use crate::presburger::{self, Verdict};
 use crate::sig::{self, CapKind, Scope, Sig, SigCap};
 use crate::syntax::{FnKind, Mode, SInv, SLin};
@@ -131,15 +132,11 @@ pub struct Cap {
     pub kind: CapKind,
 }
 
-/// The state type (Δ; Ψ; Γ; Φ; C) of a program point, plus the frame depth.
-#[derive(Clone, Debug)]
-pub struct State {
-    pub regs: Vec<Lin>,
-    /// Ψ, each fact with an identity so joins can intersect.
-    pub facts: Vec<(u32, Formula)>,
-    /// Φ: slot offset (from the lowered `sp`) → expression.
-    pub slots: BTreeMap<i128, Lin>,
-    pub caps: Vec<Cap>,
+/// RV64 stores slots relative to lowered SP and facts with identities for joins.
+pub type State = Point<Vec<Lin>, (u32, Formula), BTreeMap<i128, Lin>, Cap, Rv64Point>;
+
+#[derive(Clone, Debug, Default)]
+pub struct Rv64Point {
     pub depth: i128,
 }
 
@@ -936,7 +933,7 @@ impl<'a> FnCheck<'a> {
                 }
             }
         }
-        let _ = write!(s, "\n  depth: {}", st.depth);
+        let _ = write!(s, "\n  depth: {}", st.extra.depth);
         s
     }
 
@@ -1340,7 +1337,7 @@ impl<'a> FnCheck<'a> {
             facts: vec![],
             slots: BTreeMap::new(),
             caps: vec![],
-            depth: 0,
+            extra: Rv64Point { depth: 0 },
         };
         for f in me.pre.clone() {
             self.add_fact(&mut st, f);
@@ -1438,8 +1435,8 @@ impl<'a> FnCheck<'a> {
         if edges.len() == 1 {
             return Ok(edges.pop().unwrap());
         }
-        let d = edges[0].depth;
-        if edges.iter().any(|e| e.depth != d) {
+        let d = edges[0].extra.depth;
+        if edges.iter().any(|e| e.extra.depth != d) {
             return self.err(
                 Rule::StackShape,
                 "the frame depth differs between the edges into this point (S3)",
@@ -1610,8 +1607,8 @@ impl<'a> FnCheck<'a> {
         } else {
             Rule::Join
         };
-        let d = edges[0].1.depth;
-        if edges.iter().any(|e| e.1.depth != d) {
+        let d = edges[0].1.extra.depth;
+        if edges.iter().any(|e| e.1.extra.depth != d) {
             return self.err(
                 Rule::StackShape,
                 "the frame depth differs between the edges into this point (S3)",
@@ -1898,7 +1895,7 @@ impl<'a> FnCheck<'a> {
         back_head: Option<usize>,
     ) -> F<()> {
         let t = &h.state;
-        if e.depth != t.depth {
+        if e.extra.depth != t.extra.depth {
             return self.err(
                 Rule::StackShape,
                 "frame depth differs from the annotated point (S3)",
@@ -2953,8 +2950,8 @@ impl<'a> FnCheck<'a> {
             );
         };
         let s0 = Lin::var(self.sigma0);
-        if imm as i128 == -fr.size && st.depth == 0 {
-            st.depth = fr.size;
+        if imm as i128 == -fr.size && st.extra.depth == 0 {
+            st.extra.depth = fr.size;
             st.regs[SP.0 as usize] = s0.add_const(-fr.size).unwrap();
             st.slots.clear();
             self.frame_ids.clear();
@@ -2974,7 +2971,7 @@ impl<'a> FnCheck<'a> {
                 st.caps.push(c);
             }
             Ok(())
-        } else if imm as i128 == fr.size && st.depth == fr.size {
+        } else if imm as i128 == fr.size && st.extra.depth == fr.size {
             for id in self.frame_ids.clone() {
                 match st.caps.iter().find(|c| c.id == id) {
                     Some(c) if c.guard == Formula::True => {}
@@ -2983,16 +2980,16 @@ impl<'a> FnCheck<'a> {
             }
             st.caps.retain(|c| !self.frame_ids.contains(&c.id));
             st.slots.clear();
-            st.depth = 0;
+            st.extra.depth = 0;
             st.regs[SP.0 as usize] = s0;
             Ok(())
         } else {
-            self.err(Rule::StackShape, format!("'addi sp, sp, {imm}' at depth {}: only -{} (prologue) and {} (epilogue) are allowed (S3)", st.depth, fr.size, fr.size))
+            self.err(Rule::StackShape, format!("'addi sp, sp, {imm}' at depth {}: only -{} (prologue) and {} (epilogue) are allowed (S3)", st.extra.depth, fr.size, fr.size))
         }
     }
 
     fn slot_of(&self, st: &State, rs1: Reg, off: i128) -> Option<i128> {
-        if rs1 != SP || st.depth == 0 {
+        if rs1 != SP || st.extra.depth == 0 {
             return None;
         }
         let fr = self.me.frame.as_ref()?;
@@ -3302,7 +3299,7 @@ impl<'a> FnCheck<'a> {
             return self.missing_signature(f, format!("no signature for '{f}'"));
         };
         self.reachable_calls.insert(f.to_owned());
-        if st.depth != 0 {
+        if st.extra.depth != 0 {
             return self.err(
                 Rule::StackShape,
                 "tail call with the frame still allocated (S3)",
@@ -3480,12 +3477,12 @@ impl<'a> FnCheck<'a> {
         }
         self.check_rw_disjoint(&st, sg, &matched, &th, &what)?;
         // 4. stack
-        if st.depth + sg.stack > me.stack {
+        if st.extra.depth + sg.stack > me.stack {
             return self.err(
                 Rule::CallStack,
                 format!(
                     "{what}: frame {} + callee stack {} > stack {}",
-                    st.depth, sg.stack, me.stack
+                    st.extra.depth, sg.stack, me.stack
                 ),
             );
         }
@@ -3994,7 +3991,7 @@ impl<'a> FnCheck<'a> {
         let me = self.me;
         let line_ = self.line;
         let ovf_ = move || ovf(line_);
-        if st.depth != 0 {
+        if st.extra.depth != 0 {
             return self.err(
                 Rule::StackShape,
                 "return with the frame still allocated (S3)",
