@@ -868,6 +868,15 @@ impl L4Args {
                 )
                 .map(|why| format!("  why: {why}"))
                 .collect();
+            if hand.is_some() && report["typed"] != true {
+                // a hand-written region proof is stated over both functions' typed definitions
+                return Err(format!(
+                    "--region-proof needs both functions' typed definitions, and one side has none \
+                     (no signature, or the typed checker stopped before checking the body: see \
+                     {}/prove.stderr, lines `typed left:` and `typed right:`)",
+                    keep.display()
+                ));
+            }
             return Err(format!(
                 "the region pair is not accepted: status {}, typed {} (the original disassembled is {}; \
                  prove artifacts in {}){}{}",
