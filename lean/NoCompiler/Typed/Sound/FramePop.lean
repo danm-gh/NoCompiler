@@ -78,16 +78,15 @@ theorem Fn.framePop_sound (hst : f.StructSpec) {S : STy} {s : State} {ι : Val} 
   refine ⟨by simpa [Fn.framePop] using hI.facts, ?_, hI.prot, ?_, ?_, ?_, ?_, ?_, ?_,
     by simpa using hI.live, .inl (by simp [Fn.framePop]), by simp [Fn.framePop],
     hI.stackW, hI.spAl, hI.stackLe⟩
-  · intro p hp
-    simp only [Fn.framePop, List.mem_cons, List.mem_filter, bne_iff_ne, ne_eq] at hp
+  · dsimp only [Fn.framePop]
+    refine Generic.Typed.RegsHold.set hI.regs
+      (fun x hx => by rw [State.setPc_reg, State.reg_setReg_other _ _ _ _ hx]) ?_
     simp only [State.setPc_reg]
-    rcases hp with rfl | ⟨hp, hp2⟩
     · rw [show (2 : Reg) = Reg.sp from rfl, State.reg_setReg_same _ _ _ (by decide)]
       unfold HasInt at hre; unfold Shared.HasIntW
       rw [hB] at hre
       simp only [IExpr.eval_add, IExpr.eval_lit]
       omega
-    · rw [State.reg_setReg_other _ _ _ _ hp2]; exact hI.regs p hp
   · intro c hc; simpa using hI.valid c (hsub c hc).1
   · intro c hc d hd hne hex x hx hy
     exact hI.sep c (hsub c hc).1 d (hsub d hd).1 hne hex x hx hy

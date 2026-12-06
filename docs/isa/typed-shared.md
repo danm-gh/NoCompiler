@@ -143,6 +143,21 @@ follow the migration plan above.
   same linked Cortex-M4/M7 proof inputs. All 33 boolean verdicts across loop,
   typed memory safety, equivalence-side types, returns and calls matched.
 
+- **RV64.** `Typed.STy` extends `Generic.Typed.Ty Reg`; its slots are
+  `Generic.Typed.Slots Nat` (offsets from the lowered SP, RV64's own
+  invalidation). `Typed.Inv` states registers and facts with `RegsHold` and
+  `FactsHold`. The register and fact layer lives in shared files:
+  - `Generic/TypedScalar.lean`: variable bounds and congruence of `Ty`, the
+    `List.lookup` facts, and `RegsHold`/`FactsHold.congr`;
+  - `Generic/TypedBindings.lean`: `setBinding`/`dropBinding` and
+    `RegsHold.set`/`drop`.
+
+  `STy.setReg`, `framePush`/`framePop`, `Inv.write` and `Inv.congr` use them.
+  `Rel.Steps` is `Core.Steps`. `Rel/Point.lean`'s `reach_inv` goes through
+  `Generic.reach_inv`. RV64 keeps its single-entailment byte-range queries
+  (`byteAccessCheck` would split them and change the certificate lookups).
+  Verdicts are checked once at the end of the migration.
+
 ## Point invariants across calls
 
 The leaf prefix theorem and the ranked function theorem answer different
