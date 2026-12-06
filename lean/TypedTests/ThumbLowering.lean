@@ -262,6 +262,30 @@ example : run (.push 0x2000 2) { entry with itState := 0 } =
 example : run (.stm Reg4.r2 3 true 2) { entry with itState := 0, regs := fun _ => 0xfffffffc } =
     some (some 0x1002#32, [.wr 0xfffffffc#32 4, .wr 0#32 4]) := by decide +kernel
 
+private def returnWord (low : BitVec 8) : State :=
+  { entry with
+    itState := 0
+    mem := fun a => if a = 0 then low else if a = 1 then 0x20 else 0 }
+
+example : run (.pop 0x8000 2) (returnWord 1) =
+    some (some 0x2000#32, [.rd 0#32 4]) := by decide +kernel
+
+-- The read takes place before the architectural check of a loaded PC.
+example : run (.pop 0x8000 2) (returnWord 0) =
+    some (none, [.rd 0#32 4]) := by decide +kernel
+
+private def loadOverBase :=
+  (Lower.lower (.ldm Reg4.r0 3 true 2)).map fun ops =>
+    let s : State :=
+      { entry with
+        itState := 0
+        mem := fun a => if a = 0 then 0x55 else if a = 4 then 0x66 else 0 }
+    (MOp.run Lower.sem ops (Lower.view s)).1.toOption.map
+      (fun (m : MState 32 Lower.Reg Lower.Aux) => (m.reg (some Reg4.r0), m.reg (some Reg4.r1)))
+
+-- A base on the list is loaded, keeps that value, and does not affect later addresses.
+example : loadOverBase = some (some (0x55#32, 0x66#32)) := by decide +kernel
+
 private def dualLoad (rt rt2 rn : Reg4) (mode : DualMode) :=
   (Lower.lower (.ldrd rt rt2 rn mode)).map fun ops =>
     let s : State :=

@@ -315,9 +315,10 @@ private theorem seqR_ok_nil (s : MState 32 Reg Aux)
     (k : MState 32 Reg Aux → Out 32 Reg Aux × List (Ev 32)) :
     seqR (.ok s, []) k = k s := by simp [seqR]
 
-theorem withIT_linear_run (width : Nat) (body : List Op) (s : State) :
-    MOp.run sem (withIT false width body) (view s) =
-      if s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV then
+theorem withIT_branch_run (branch : Bool) (width : Nat) (body : List Op) (s : State) :
+    MOp.run sem (withIT branch width body) (view s) =
+      if s.inITBlock && branch && !s.lastInITBlock then (.fault, [])
+      else if s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV then
         (.ok (view ((s.setPc (s.pc + BitVec.ofNat 32 width)).advanceIT)), [])
       else seqR (MOp.run sem body (view s)) (fun m => (.ok (m.setReg none 0), [])) := by
   have hreg : (fun r : Reg => if r = none then 0#32 else r.elim 0 s.regs) =
@@ -330,14 +331,23 @@ theorem withIT_linear_run (width : Nat) (body : List Op) (s : State) :
     funext r
     cases r <;> simp
   by_cases hz : s.itState.toNat &&& 15 = 0 <;>
+  by_cases hlast : s.itState.toNat &&& 15 = 8 <;>
+  cases branch <;>
   by_cases hc : condHolds (BitVec.ofNat 4 (s.itState.toNat >>> 4))
     s.flagN s.flagZ s.flagC s.flagV = true <;>
   simp [withIT, fallthrough, MOp.run_cons, MOp.exec1, MOp.step, VExp.eval, CExp.eval,
     BinOp.eval, seqR_ok_nil, MState.setRegs, MState.setReg, sem, view,
-    State.currentCond, State.inITBlock,
-    State.setPc, State.advanceIT, hz, hc, hreg, hrestored] <;>
+    State.currentCond, State.inITBlock, State.lastInITBlock,
+    State.setPc, State.advanceIT, hz, hc, hlast, hreg, hrestored] <;>
   all_goals try (funext r; cases r <;> simp)
   all_goals congr 3 <;> try (funext r; cases r <;> simp)
+
+theorem withIT_linear_run (width : Nat) (body : List Op) (s : State) :
+    MOp.run sem (withIT false width body) (view s) =
+      if s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV then
+        (.ok (view ((s.setPc (s.pc + BitVec.ofNat 32 width)).advanceIT)), [])
+      else seqR (MOp.run sem body (view s)) (fun m => (.ok (m.setReg none 0), [])) := by
+  simpa using withIT_branch_run false width body s
 
 def writeWithCarry (rd : Reg4) (value : VExp 32 Reg) (carry : CExp 32 Reg)
     (sf sup : Bool) (width : Nat) : List Op :=

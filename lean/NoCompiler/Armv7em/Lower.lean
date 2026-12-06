@@ -1,4 +1,4 @@
-import NoCompiler.Armv7em.Lower.Block
+import NoCompiler.Armv7em.Lower.LoadBlock
 import NoCompiler.Armv7em.Lower.Move
 import NoCompiler.Armv7em.Lower.Shift
 import NoCompiler.Armv7em.Lower.Memory
@@ -48,6 +48,8 @@ def lower : Instr → Option (List Op)
   | .ldr size signed rt rn mode width =>
     if rt = Reg4.pc ∨ rt = Reg4.sp then none else some (loadReg size signed rt rn mode width)
   | .str size rt rn mode width => some (store size rt rn mode width)
+  | .pop rl width => some (pop rl width)
+  | .ldm rn rl wb width => some (ldm rn rl wb width)
   | .push rl width => some (push rl width)
   | .stm rn rl wb width => some (stm rn rl wb width)
   | .strd rt rt2 rn mode => some (storeDual rt rt2 rn mode)
@@ -104,6 +106,8 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
     obtain ⟨⟨hpc, hsp⟩, rfl⟩ := hl
     rw [loadReg_run prof _ _ _ _ _ _ _ hpc hsp]
   case str size rt rn mode width => subst ops; rw [store_run prof]
+  case pop rl width => subst ops; rw [pop_run prof]
+  case ldm rn rl wb width => subst ops; rw [ldm_run prof]
   case push rl width => subst ops; rw [push_run prof]
   case stm rn rl wb width => subst ops; rw [stm_run prof]
   case strd rt rt2 rn mode => subst ops; rw [storeDual_run prof]
@@ -280,6 +284,20 @@ def isa (prof : Profile) : IsaLowering 32 where
       cases hex : exec prof (.str size rt rn mode width) s with
       | none => simp [hex] at hnf
       | some _ => simpa [hex] using store_ok prof P size rt rn mode width s
+    case pop rl width =>
+      subst ops
+      rw [pop_run prof] at hnf ⊢
+      have hex : exec prof (.pop rl width) s ≠ none := by
+        intro he
+        exact hnf (by rw [he]; rfl)
+      exact pop_access prof P rl width s hex
+    case ldm rn rl wb width =>
+      subst ops
+      rw [ldm_run prof] at hnf ⊢
+      have hex : exec prof (.ldm rn rl wb width) s ≠ none := by
+        intro he
+        exact hnf (by rw [he]; rfl)
+      exact ldm_access prof P rn rl wb width s hex
     case push rl width =>
       subst ops
       rw [push_run prof] at hnf ⊢

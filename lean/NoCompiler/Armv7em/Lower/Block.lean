@@ -4,7 +4,7 @@ import NoCompiler.Armv7em.Lower.Control
 namespace NoCompiler.Armv7em.Lower
 open NoCompiler.Shared
 
-private def scratchAddress : VExp 32 Reg := .reg none
+def scratchAddress : VExp 32 Reg := .reg none
 
 def storeMany : List Reg4 → List Op
   | [] => []
@@ -24,7 +24,7 @@ theorem writeWords_allowed (P : Perm32) (a : Addr32) (n : Nat) :
     rw [show 4 * (n + 1) = 4 + 4 * n from by omega, Ev.write_append]
     simp [writeWords, ih]
 
-private theorem effectiveRead (s : State) (r : Reg4) (a : Addr32) :
+theorem effectiveRead (s : State) (r : Reg4) (a : Addr32) :
     (readReg r).eval ((view s).setReg none a) = s.reg r := by
   by_cases h : r = Reg4.pc <;> simp [readReg, VExp.eval, BinOp.eval, view, State.reg, MState.setReg, h]
 
@@ -64,10 +64,10 @@ theorem storeMany_run (s : State) (a : Addr32) (rs : List Reg4) :
     rw [show 4 * (rs.length + 1) = 4 + 4 * rs.length from by omega,
       ← Shared.add_ofNat_add a 4 (4 * rs.length)]
 
-private def alignedWord (addr : VExp 32 Reg) : CExp 32 Reg :=
+def alignedWord (addr : VExp 32 Reg) : CExp 32 Reg :=
   .eq (.bin .and addr (.lit 3#32)) (.lit 0#32)
 
-private theorem alignedWord_sound (m : MState 32 Reg Aux) (addr : VExp 32 Reg) :
+theorem alignedWord_sound (m : MState 32 Reg Aux) (addr : VExp 32 Reg) :
     (alignedWord addr).eval m = decide (aligned32 (addr.eval m) 4) := by
   apply Bool.eq_iff_iff.mpr
   simp only [alignedWord, CExp.eval, VExp.eval, BinOp.eval, beq_iff_eq, decide_eq_true_eq]
@@ -159,7 +159,7 @@ theorem push_access (prof : Profile) (P : Perm32) (rl : BitVec 16) (width : Nat)
     ha, a, ← popcount16_eq_length rl, Ev.allowedBy] using
     (writeWords_allowed P a (regListIndices rl).length).symm
 
-private def blockWriteback (rn : Reg4) (rl : BitVec 16) (wb : Bool) : List Op :=
+def blockWriteback (rn : Reg4) (rl : BitVec 16) (wb : Bool) : List Op :=
   if wb then [.setReg (some rn) (.bin .add (readReg rn) (.lit (BitVec.ofNat 32 (4 * popcount16 rl))))]
   else []
 
