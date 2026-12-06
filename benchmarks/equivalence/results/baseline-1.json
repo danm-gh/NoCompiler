@@ -1,0 +1,4020 @@
+{
+ "results": "benchmarks/equivalence/results/baseline-1.jsonl",
+ "results_sha256": "5256957692ff42c717818972de9acf488d0de01850c1afe86a70232d7544799f",
+ "runs": 168,
+ "pairs_run": 75,
+ "pairs_total": 646,
+ "commit": {
+  "corpus_and_tools": "53bdb574c034eaa5b98d0ce60b039f7f11e9065f",
+  "checker": "1717c3ae (origin/main at the branch point; no change to crates/ or lean/ since: `git diff --stat 1717c3ae HEAD -- crates lean` is empty)",
+  "checker_diff_empty": true,
+  "binary": "target/release/nocompiler",
+  "binary_sha256": "7c420f6cf8c4d0f2d1ac7fda0940f2fe8b8ae2901865307117ec1a4a681b1105"
+ },
+ "tools": {
+  "clang": "clang version 15.0.7 (AWS 15.0.7-3.amzn2023.0.4)",
+  "ld.lld": "LLD 15.0.7 (compatible with GNU linkers)",
+  "gcc_rv64": "riscv-none-elf-gcc (xPack GNU RISC-V Embedded GCC x86_64) 15.2.0",
+  "gcc_a64": "aarch64-none-elf-gcc (xPack GNU AArch64 Embedded GCC x86_64) 15.2.1 20251203",
+  "lean": "Lean (version 4.35.0, x86_64-unknown-linux-gnu, commit eb6cafb7290e8bd5f2937522d8d804f58f02bafc, Release)",
+  "z3": "Z3 version 5.4.1 - 64 bit",
+  "bitwuzla": "0.11.0",
+  "host": "Linux 6.18.56-125.164.amzn2023.x86_64, 16 CPUs"
+ },
+ "flags": {
+  "assembler": {
+   "rv64": [
+    "--target=riscv64-unknown-elf",
+    "-march=rv64im_zba_zbb",
+    "-mabi=lp64",
+    "-mno-relax"
+   ],
+   "a64": [
+    "--target=aarch64-unknown-elf",
+    "-march=armv8.2-a+dotprod+crc"
+   ]
+  },
+  "c2_gcc": {
+   "rv64": [
+    "-march=rv64im_zba_zbb",
+    "-mabi=lp64",
+    "-mno-relax"
+   ],
+   "a64": [
+    "-march=armv8.2-a+dotprod+crc"
+   ]
+  },
+  "c2_common": [
+   "-S",
+   "-ffreestanding",
+   "-fno-builtin",
+   "-fno-asynchronous-unwind-tables",
+   "-fno-stack-protector"
+  ],
+  "checker_modes": "run_f3.py: automatic = manifest precondition as flags; assisted = no-dag, infer-lean, infer-rust, paths, bv"
+ },
+ "limits": {
+  "timeout_s": 600,
+  "bv_timeout_s": 120,
+  "memory_cap": "8G (nc-lean, no swap)",
+  "one_job_at_a_time": true
+ },
+ "classes": [
+  "Proved",
+  "Counterexample",
+  "Unsupported",
+  "Inconclusive",
+  "Timeout-OOM",
+  "Error"
+ ],
+ "summary_automatic": {
+  "a64 equivalent Inconclusive": 13,
+  "a64 equivalent Proved": 27,
+  "a64 equivalent Timeout-OOM": 2,
+  "a64 equivalent Unsupported": 18,
+  "a64 equivalent not run": 232,
+  "a64 semantic-negative Counterexample": 12,
+  "a64 semantic-negative Unsupported": 3,
+  "a64 semantic-negative not run": 19,
+  "rv64 equivalent not run": 287,
+  "rv64 semantic-negative not run": 33
+ },
+ "pairs": {
+  "a64-c0-ident-sum": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Unsupported",
+   "assisted": "Unsupported"
+  },
+  "a64-c0-moved-sum": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Unsupported",
+   "assisted": "Unsupported"
+  },
+  "a64-c0-ident-dot": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c0-moved-dot": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c0-ident-fill": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Inconclusive",
+   "assisted": "Unsupported"
+  },
+  "a64-c0-moved-fill": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Inconclusive",
+   "assisted": "Unsupported"
+  },
+  "a64-c0-ident-copy": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "native"
+  },
+  "a64-c0-moved-copy": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "native"
+  },
+  "a64-c0-ident-strnlen": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c0-moved-strnlen": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c0-ident-clamp": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c0-moved-clamp": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c0-ident-absdiff": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c0-moved-absdiff": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c0-ident-popcount": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Unsupported",
+   "assisted": "Unsupported"
+  },
+  "a64-c0-moved-popcount": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Unsupported",
+   "assisted": "Unsupported"
+  },
+  "a64-c0-ident-maxv": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Unsupported",
+   "assisted": "Unsupported"
+  },
+  "a64-c0-moved-maxv": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Unsupported",
+   "assisted": "Unsupported"
+  },
+  "a64-c0-ident-bytesum": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Unsupported",
+   "assisted": "Unsupported"
+  },
+  "a64-c0-moved-bytesum": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Unsupported",
+   "assisted": "Unsupported"
+  },
+  "a64-c0-ident-axpy32": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Inconclusive",
+   "assisted": "Unsupported"
+  },
+  "a64-c0-moved-axpy32": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Inconclusive",
+   "assisted": "Unsupported"
+  },
+  "a64-c0-ident-memcmp": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c0-moved-memcmp": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c0-ident-crc32": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Unsupported",
+   "assisted": "Unsupported"
+  },
+  "a64-c0-moved-crc32": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Unsupported",
+   "assisted": "Unsupported"
+  },
+  "a64-c0-ident-nibsq": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c0-moved-nibsq": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c0-ident-satadd": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Unsupported",
+   "assisted": "Unsupported"
+  },
+  "a64-c0-moved-satadd": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Unsupported",
+   "assisted": "Unsupported"
+  },
+  "a64-c0-ident-mulhi": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c0-moved-mulhi": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c0-mutant-clamp": {
+   "label": "semantic-negative",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Counterexample"
+  },
+  "a64-c0-mutant-satadd": {
+   "label": "semantic-negative",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Unsupported"
+  },
+  "a64-c0-mutant-absdiff": {
+   "label": "semantic-negative",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Counterexample"
+  },
+  "a64-c0-mutant-crc32": {
+   "label": "semantic-negative",
+   "class": "C0",
+   "isa": "a64",
+   "automatic": "Unsupported"
+  },
+  "a64-c1-arith-constfold": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c1-arith-mul10": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c1-arith-mul10-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Counterexample"
+  },
+  "a64-c1-arith-reassoc": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c1-arith-andnot": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Inconclusive",
+   "assisted": "Inconclusive"
+  },
+  "a64-c1-arith-udiv7": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Inconclusive",
+   "assisted": "Inconclusive"
+  },
+  "a64-c1-arith-udiv7-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Counterexample"
+  },
+  "a64-c1-arith-sdiv4": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Inconclusive",
+   "assisted": "Inconclusive"
+  },
+  "a64-c1-arith-sdiv4-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Counterexample"
+  },
+  "a64-c1-arith-abs": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Inconclusive",
+   "assisted": "Inconclusive"
+  },
+  "a64-c1-arith-abs-cneg": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c1-arith-abs-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Counterexample"
+  },
+  "a64-c1-arith-addw": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Inconclusive",
+   "assisted": "Inconclusive"
+  },
+  "a64-c1-arith-madd32": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Inconclusive",
+   "assisted": "Inconclusive"
+  },
+  "a64-c1-arith-widen-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Counterexample"
+  },
+  "a64-c1-arith-mulh": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Inconclusive",
+   "assisted": "Inconclusive"
+  },
+  "a64-c1-arith-mulh-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Counterexample"
+  },
+  "a64-c1-calls-inline": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Unsupported",
+   "assisted": "Unsupported"
+  },
+  "a64-c1-calls-inline-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Unsupported"
+  },
+  "a64-c1-calls-tail": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Unsupported",
+   "assisted": "Unsupported"
+  },
+  "a64-c1-calls-outline": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Unsupported",
+   "assisted": "Unsupported"
+  },
+  "a64-c1-calls-twice": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Unsupported",
+   "assisted": "Unsupported"
+  },
+  "a64-c1-calls-frame": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c1-control-ifconv": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c1-control-ifconv-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Counterexample"
+  },
+  "a64-c1-control-reorder": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c1-control-taildup": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c1-control-sign": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c1-control-sign-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Counterexample"
+  },
+  "a64-c1-control-switch-jt": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Unsupported",
+   "assisted": "Unsupported"
+  },
+  "a64-c1-control-switch-lut": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Inconclusive",
+   "assisted": "Inconclusive"
+  },
+  "a64-c1-control-switch-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Counterexample"
+  },
+  "a64-c1-isel-shadd": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c1-isel-rot": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Inconclusive",
+   "assisted": "Inconclusive"
+  },
+  "a64-c1-isel-rot-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Counterexample"
+  },
+  "a64-c1-isel-bswap": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Unsupported",
+   "assisted": "Unsupported"
+  },
+  "a64-c1-isel-zext": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Proved",
+   "automatic_trust": "kernel"
+  },
+  "a64-c1-isel-popcnt": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Timeout-OOM",
+   "assisted": "Inconclusive"
+  },
+  "a64-c1-isel-popcnt-tab": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "Timeout-OOM",
+   "assisted": "Inconclusive"
+  },
+  "a64-c1-isel-popcnt-tabbad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-isel-clz": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-isel-crc-tab": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-isel-crc-tabbad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-isel-crc-insn": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-isel-satadd": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-isel-satadd-simd": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-isel-vadd4": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-isel-dot16": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-isel-vsum": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-isel-vsum-nopre": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-loops-rotate": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-loops-endptr": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-loops-bound-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-loops-unroll2": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-loops-unroll2-nopre": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-loops-unroll4": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-loops-licm": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-loops-ivsr": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-loops-gauss": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-loops-fuse": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-loops-fission": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-loops-fuse-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-memory-storeswap": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-memory-storeptr": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-memory-storeptr-alias": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-memory-forward": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-memory-rle": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-memory-reuse": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-memory-reuse-alias": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-memory-storemerge": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-memory-storemerge-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-memory-loadwiden": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-memory-loadwiden-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-memory-frame": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-memory-copy8": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-memory-copy8-nopre": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-regalloc-rename": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-regalloc-rename-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-regalloc-spill": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-regalloc-calleesaved": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-regalloc-calleesaved-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-regalloc-loopregs": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-regalloc-loopspill": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c1-regalloc-loopspill-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-sum-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-sum-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-sum-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-sum-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-sum-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-sum-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-sum-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-sum-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-sum-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-sum-clang-O0-vs-clang-O2-a53": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-sum-clang-O0-vs-gcc-O3-n1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-sum-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-dot-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-dot-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-dot-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-dot-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-dot-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-dot-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-dot-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-dot-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-dot-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-dot-clang-O0-vs-clang-O2-a53": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-dot-clang-O0-vs-gcc-O3-n1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-dot-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-fill-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-fill-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-fill-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-fill-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-fill-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-fill-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-fill-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-fill-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-fill-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-fill-clang-O0-vs-clang-O2-a53": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-fill-clang-O0-vs-gcc-O3-n1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-fill-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-copy-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-copy-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-copy-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-copy-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-copy-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-copy-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-copy-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-copy-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-copy-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-copy-clang-O0-vs-clang-O2-a53": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-copy-clang-O0-vs-gcc-O3-n1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-copy-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-strnlen-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-strnlen-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-strnlen-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-strnlen-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-strnlen-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-strnlen-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-strnlen-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-strnlen-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-strnlen-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-strnlen-clang-O0-vs-clang-O2-a53": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-strnlen-clang-O0-vs-gcc-O3-n1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-strnlen-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-clamp-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-clamp-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-clamp-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-clamp-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-clamp-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-clamp-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-clamp-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-clamp-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-clamp-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-clamp-clang-O0-vs-clang-O2-a53": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-clamp-clang-O0-vs-gcc-O3-n1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-clamp-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-absdiff-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-absdiff-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-absdiff-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-absdiff-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-absdiff-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-absdiff-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-absdiff-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-absdiff-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-absdiff-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-absdiff-clang-O0-vs-clang-O2-a53": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-absdiff-clang-O0-vs-gcc-O3-n1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-absdiff-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-popcount-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-popcount-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-popcount-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-popcount-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-popcount-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-popcount-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-popcount-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-popcount-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-popcount-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-popcount-clang-O0-vs-clang-O2-a53": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-popcount-clang-O0-vs-gcc-O3-n1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-popcount-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-maxv-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-maxv-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-maxv-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-maxv-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-maxv-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-maxv-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-maxv-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-maxv-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-maxv-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-maxv-clang-O0-vs-clang-O2-a53": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-maxv-clang-O0-vs-gcc-O3-n1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-maxv-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-bytesum-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-bytesum-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-bytesum-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-bytesum-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-bytesum-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-bytesum-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-bytesum-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-bytesum-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-bytesum-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-bytesum-clang-O0-vs-clang-O2-a53": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-bytesum-clang-O0-vs-gcc-O3-n1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-bytesum-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-axpy32-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-axpy32-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-axpy32-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-axpy32-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-axpy32-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-axpy32-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-axpy32-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-axpy32-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-axpy32-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-axpy32-clang-O0-vs-clang-O2-a53": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-axpy32-clang-O0-vs-gcc-O3-n1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-axpy32-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-memcmp-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-memcmp-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-memcmp-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-memcmp-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-memcmp-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-memcmp-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-memcmp-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-memcmp-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-memcmp-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-memcmp-clang-O0-vs-clang-O2-a53": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-memcmp-clang-O0-vs-gcc-O3-n1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-memcmp-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-crc32-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-crc32-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-crc32-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-crc32-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-crc32-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-crc32-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-crc32-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-crc32-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-crc32-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-crc32-clang-O0-vs-clang-O2-a53": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-crc32-clang-O0-vs-gcc-O3-n1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-crc32-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-nibsq-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-nibsq-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-nibsq-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-nibsq-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-nibsq-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-nibsq-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-nibsq-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-nibsq-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-nibsq-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-nibsq-clang-O0-vs-clang-O2-a53": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-nibsq-clang-O0-vs-gcc-O3-n1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-nibsq-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-satadd-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-satadd-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-satadd-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-satadd-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-satadd-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-satadd-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-satadd-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-satadd-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-satadd-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-satadd-clang-O0-vs-clang-O2-a53": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-satadd-clang-O0-vs-gcc-O3-n1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-satadd-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-mulhi-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-mulhi-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-mulhi-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-mulhi-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-mulhi-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-mulhi-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-mulhi-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-mulhi-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-mulhi-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-mulhi-clang-O0-vs-clang-O2-a53": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-mulhi-clang-O0-vs-gcc-O3-n1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c2-mulhi-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c3-ai-sum": {
+   "label": "equivalent",
+   "class": "C3",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c3-ai-clamp": {
+   "label": "equivalent",
+   "class": "C3",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c3-ai-absdiff": {
+   "label": "equivalent",
+   "class": "C3",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c3-ai-absdiff-abs": {
+   "label": "semantic-negative",
+   "class": "C3",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c3-ai-popcount": {
+   "label": "equivalent",
+   "class": "C3",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c3-ai-maxv": {
+   "label": "equivalent",
+   "class": "C3",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c3-ai-maxv-u": {
+   "label": "semantic-negative",
+   "class": "C3",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c3-ai-satadd": {
+   "label": "equivalent",
+   "class": "C3",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c3-ai-satadd-w": {
+   "label": "semantic-negative",
+   "class": "C3",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c3-ai-mulhi": {
+   "label": "equivalent",
+   "class": "C3",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c3-ai-memcmp": {
+   "label": "equivalent",
+   "class": "C3",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c3-ai-memcmp-diff": {
+   "label": "semantic-negative",
+   "class": "C3",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c3-ai-crc32": {
+   "label": "equivalent",
+   "class": "C3",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "a64-c3-ai-crc32-c": {
+   "label": "semantic-negative",
+   "class": "C3",
+   "isa": "a64",
+   "automatic": "not run"
+  },
+  "rv64-c0-ident-sum": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-moved-sum": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-ident-dot": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-moved-dot": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-ident-fill": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-moved-fill": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-ident-copy": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-moved-copy": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-ident-strnlen": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-moved-strnlen": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-ident-clamp": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-moved-clamp": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-ident-absdiff": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-moved-absdiff": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-ident-popcount": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-moved-popcount": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-ident-maxv": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-moved-maxv": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-ident-bytesum": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-moved-bytesum": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-ident-axpy32": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-moved-axpy32": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-ident-memcmp": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-moved-memcmp": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-ident-crc32": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-moved-crc32": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-ident-nibsq": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-moved-nibsq": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-ident-satadd": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-moved-satadd": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-ident-mulhi": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-moved-mulhi": {
+   "label": "equivalent",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-mutant-clamp": {
+   "label": "semantic-negative",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-mutant-satadd": {
+   "label": "semantic-negative",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-mutant-absdiff": {
+   "label": "semantic-negative",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c0-mutant-crc32": {
+   "label": "semantic-negative",
+   "class": "C0",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-arith-constfold": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-arith-mul10": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-arith-mul10-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-arith-reassoc": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-arith-andnot": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-arith-udiv7": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-arith-udiv7-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-arith-sdiv4": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-arith-sdiv4-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-arith-abs": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-arith-abs-max": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-arith-abs-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-arith-addw": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-arith-madd32": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-arith-madd32-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-arith-mulh": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-arith-mulh-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-calls-inline": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-calls-inline-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-calls-tail": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-calls-outline": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-calls-twice": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-calls-frame": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-control-ifconv": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-control-ifconv-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-control-reorder": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-control-taildup": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-control-sign": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-control-sign-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-control-switch-jt": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-control-switch-lut": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-control-switch-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-isel-shadd": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-isel-rot": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-isel-rot-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-isel-bswap": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-isel-zext": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-isel-popcnt": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-isel-popcnt-tab": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-isel-popcnt-tabbad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-isel-clz": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-isel-crc-tab": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-isel-crc-tabbad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-isel-satadd": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-loops-rotate": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-loops-endptr": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-loops-bound-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-loops-unroll2": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-loops-unroll2-nopre": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-loops-unroll4": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-loops-licm": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-loops-ivsr": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-loops-gauss": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-loops-fuse": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-loops-fission": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-loops-fuse-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-memory-storeswap": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-memory-storeptr": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-memory-storeptr-alias": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-memory-forward": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-memory-rle": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-memory-reuse": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-memory-reuse-alias": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-memory-storemerge": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-memory-storemerge-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-memory-loadwiden": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-memory-loadwiden-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-memory-frame": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-memory-copy8": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-memory-copy8-nopre": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-regalloc-rename": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-regalloc-rename-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-regalloc-spill": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-regalloc-calleesaved": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-regalloc-calleesaved-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-regalloc-loopregs": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-regalloc-loopspill": {
+   "label": "equivalent",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c1-regalloc-loopspill-bad": {
+   "label": "semantic-negative",
+   "class": "C1",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-sum-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-sum-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-sum-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-sum-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-sum-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-sum-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-sum-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-sum-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-sum-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-sum-clang-O0-vs-clang-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-sum-clang-O0-vs-gcc-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-sum-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-dot-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-dot-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-dot-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-dot-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-dot-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-dot-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-dot-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-dot-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-dot-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-dot-clang-O0-vs-clang-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-dot-clang-O0-vs-gcc-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-dot-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-fill-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-fill-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-fill-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-fill-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-fill-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-fill-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-fill-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-fill-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-fill-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-fill-clang-O0-vs-clang-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-fill-clang-O0-vs-gcc-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-fill-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-copy-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-copy-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-copy-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-copy-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-copy-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-copy-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-copy-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-copy-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-copy-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-copy-clang-O0-vs-clang-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-copy-clang-O0-vs-gcc-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-copy-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-strnlen-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-strnlen-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-strnlen-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-strnlen-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-strnlen-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-strnlen-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-strnlen-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-strnlen-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-strnlen-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-strnlen-clang-O0-vs-clang-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-strnlen-clang-O0-vs-gcc-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-strnlen-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-clamp-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-clamp-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-clamp-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-clamp-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-clamp-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-clamp-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-clamp-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-clamp-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-clamp-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-clamp-clang-O0-vs-clang-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-clamp-clang-O0-vs-gcc-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-clamp-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-absdiff-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-absdiff-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-absdiff-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-absdiff-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-absdiff-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-absdiff-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-absdiff-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-absdiff-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-absdiff-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-absdiff-clang-O0-vs-clang-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-absdiff-clang-O0-vs-gcc-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-absdiff-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-popcount-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-popcount-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-popcount-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-popcount-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-popcount-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-popcount-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-popcount-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-popcount-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-popcount-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-popcount-clang-O0-vs-clang-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-popcount-clang-O0-vs-gcc-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-popcount-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-maxv-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-maxv-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-maxv-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-maxv-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-maxv-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-maxv-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-maxv-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-maxv-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-maxv-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-maxv-clang-O0-vs-clang-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-maxv-clang-O0-vs-gcc-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-maxv-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-bytesum-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-bytesum-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-bytesum-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-bytesum-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-bytesum-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-bytesum-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-bytesum-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-bytesum-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-bytesum-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-bytesum-clang-O0-vs-clang-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-bytesum-clang-O0-vs-gcc-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-bytesum-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-axpy32-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-axpy32-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-axpy32-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-axpy32-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-axpy32-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-axpy32-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-axpy32-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-axpy32-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-axpy32-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-axpy32-clang-O0-vs-clang-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-axpy32-clang-O0-vs-gcc-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-axpy32-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-memcmp-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-memcmp-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-memcmp-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-memcmp-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-memcmp-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-memcmp-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-memcmp-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-memcmp-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-memcmp-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-memcmp-clang-O0-vs-clang-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-memcmp-clang-O0-vs-gcc-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-memcmp-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-crc32-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-crc32-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-crc32-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-crc32-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-crc32-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-crc32-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-crc32-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-crc32-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-crc32-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-crc32-clang-O0-vs-clang-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-crc32-clang-O0-vs-gcc-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-crc32-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-nibsq-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-nibsq-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-nibsq-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-nibsq-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-nibsq-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-nibsq-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-nibsq-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-nibsq-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-nibsq-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-nibsq-clang-O0-vs-clang-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-nibsq-clang-O0-vs-gcc-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-nibsq-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-satadd-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-satadd-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-satadd-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-satadd-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-satadd-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-satadd-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-satadd-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-satadd-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-satadd-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-satadd-clang-O0-vs-clang-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-satadd-clang-O0-vs-gcc-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-satadd-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-mulhi-clang-O0-vs-gcc-O0": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-mulhi-clang-O0-vs-clang-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-mulhi-clang-O0-vs-gcc-O1": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-mulhi-clang-O0-vs-clang-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-mulhi-clang-O0-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-mulhi-clang-O0-vs-clang-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-mulhi-clang-O0-vs-gcc-O3": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-mulhi-clang-O0-vs-clang-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-mulhi-clang-O0-vs-gcc-Os": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-mulhi-clang-O0-vs-clang-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-mulhi-clang-O0-vs-gcc-O2-rv64im": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c2-mulhi-clang-O2-vs-gcc-O2": {
+   "label": "equivalent",
+   "class": "C2",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c3-ai-sum": {
+   "label": "equivalent",
+   "class": "C3",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c3-ai-clamp": {
+   "label": "equivalent",
+   "class": "C3",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c3-ai-absdiff": {
+   "label": "equivalent",
+   "class": "C3",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c3-ai-absdiff-abs": {
+   "label": "semantic-negative",
+   "class": "C3",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c3-ai-popcount": {
+   "label": "equivalent",
+   "class": "C3",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c3-ai-maxv": {
+   "label": "equivalent",
+   "class": "C3",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c3-ai-maxv-u": {
+   "label": "semantic-negative",
+   "class": "C3",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c3-ai-satadd": {
+   "label": "equivalent",
+   "class": "C3",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c3-ai-satadd-w": {
+   "label": "semantic-negative",
+   "class": "C3",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c3-ai-mulhi": {
+   "label": "equivalent",
+   "class": "C3",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c3-ai-memcmp": {
+   "label": "equivalent",
+   "class": "C3",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c3-ai-memcmp-diff": {
+   "label": "semantic-negative",
+   "class": "C3",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c3-ai-crc32": {
+   "label": "equivalent",
+   "class": "C3",
+   "isa": "rv64",
+   "automatic": "not run"
+  },
+  "rv64-c3-ai-crc32-nosext": {
+   "label": "semantic-negative",
+   "class": "C3",
+   "isa": "rv64",
+   "automatic": "not run"
+  }
+ }
+}
