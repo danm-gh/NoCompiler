@@ -15,6 +15,9 @@ use nocompiler_rv::isa::{Instr, Reg, decode};
 
 use super::{Text, rd, upper};
 
+/// A dead map (pc, the registers that may differ) and the exception pcs.
+pub(super) type DeadMapX = (Vec<(u64, Vec<u8>)>, Vec<u64>);
+
 /// The function symbols of the ELF's `.symtab`: start and size.
 pub(super) fn functions(b: &[u8]) -> Vec<(u64, u64)> {
     let mut out = Vec::new();
@@ -83,7 +86,7 @@ pub(super) fn dead_map_x(
     k0: &BTreeSet<u8>,
     lo: u64,
     hi: u64,
-) -> Option<(Vec<(u64, Vec<u8>)>, Vec<u64>)> {
+) -> Option<DeadMapX> {
     let (a, b) = (text.base, text.base + text.size);
     let mut map: BTreeMap<u64, BTreeSet<u8>> = BTreeMap::new();
     let mut xs: BTreeSet<u64> = BTreeSet::new();
