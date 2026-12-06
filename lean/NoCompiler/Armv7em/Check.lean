@@ -610,6 +610,19 @@ def writeUnknowns (f : Fn) (S : Ty) : List Lower.Reg → Option Ty
     else writeUnknowns f (Fn.writeFresh S rd (max f.fresh (S.maxVar + 1)) (2 ^ 32)) ds
   | none :: _ => none
 
+def guardGoal (q : ValueFlow) : Shared.CExp 32 Lower.Reg → Option Constr
+  | .eq (.bin .and e (.lit mask)) (.lit zero) =>
+    if mask = 3#32 ∧ zero = 0#32 then (Lower.affine q.ty q.pc e).map (.dvd 4) else none
+  | .not (.eq e (.lit zero)) =>
+    if zero = 0#32 then (Lower.affine q.ty q.pc e).map fun x => .not (eqMod32 x (.lit 0))
+    else none
+  | _ => none
+
+def checkGuard (f : Fn) (q : ValueFlow) (c : Shared.CExp 32 Lower.Reg) : Bool :=
+  if q.test c = some true then true
+  else (q.guardGoal c).any (fun p => ent (f.hypsOf q.ty) p)
+
+
 def step (f : Fn) (q : ValueFlow) : Lower.Op → Option ValueFlow
   | .setReg (some dest) e =>
     (f.assignTransfer q.ty q.pc dest e).map fun ty => { q with ty }
@@ -618,7 +631,15 @@ def step (f : Fn) (q : ValueFlow) : Lower.Op → Option ValueFlow
   | .setPc e =>
     (Generic.Known.eval q.reg q.pc flag e).map fun pc => { q with pc }
   | .setFlags _ => some { q with ty := { q.ty with flags := none } }
-  | .guard c => if q.test c = some true then some q else none
+  | .guard c => if checkGuard f q c then some q else none
+  | .store acc addr value =>
+    if 0 < acc.bytes && 0 < acc.align then
+      (f.storeTransfer q.ty q.pc acc addr value).map fun ty => { q with ty }
+    else none
+  | .load (some dest) acc addr =>
+    if 0 < acc.bytes && 0 < acc.align then
+      (f.loadTransfer q.ty q.pc dest acc addr).map fun ty => { q with ty }
+    else none
   | .opaque .itActive [none] [] =>
     some { q with scratch := if q.ty.it.toNat &&& 15 = 0 then 0 else 1 }
   | .opaque .advanceIT [] [] =>
@@ -661,6 +682,7 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
   | .movImm .. | .mvnImm .. | .mvnReg .. | .adr ..
   | .tstImm .. | .tstReg .. | .logImm .. | .logReg .. | .shiftImm ..
   | .bfx .. | .bfc .. | .bfi .. | .rev .. | .mul .. | .mla .. | .mls ..
+  | .div .. | .str .. | .ldrLit ..
   | .umull .. | .smull .. | .umlal .. | .smlal ..
   | .smlaxy .. | .smulxy .. | .smuad .. | .smlad .. | .qaddsub .. | .padd16 .. =>
     f.checkLinear k S i
@@ -771,13 +793,6 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
   | .clz rd _ =>
     if rd == Reg4.pc then false
     else goNext (writeFresh S rd x0 33)
-  | .div _ rd _ rm =>
-    if rd == Reg4.pc then false
-    else match S.reg rm with
-    | some d =>
-      if ent H (.not (eqMod32 d (.lit 0))) then goNext (writeFresh S rd x0 (2 ^ 32))
-      else false
-    | none => false
   | .ldr w signed rt rn mode _ =>
     if rt == Reg4.pc then false
     else
@@ -809,30 +824,6 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
               let bound := if signed then 2 ^ 32 else 2 ^ (8 * w.bytes)
               writeFresh S1 rt x0 bound
           goNext S2
-  -- Single store
-  | .str w rt rn mode _ =>
-    if rt == Reg4.pc then false
-    else
-      let eaWb? : Option (IExpr × Option IExpr) :=
-        match S.reg rn, mode with
-        | some b, .off imm => some (b.add (.lit imm), none)
-        | some b, .pre imm => some (b.add (.lit imm), some (b.add (.lit imm)))
-        | some b, .post imm => some (b, some (b.add (.lit imm)))
-        | some b, .reg rm sh =>
-          (S.reg rm).map fun m => (b.add (m.smul (Int.ofNat (2 ^ sh))), none)
-        | none, _ => none
-      match eaWb? with
-      | none => false
-      | some (ea, wb) =>
-        match f.storeAt S ea w.bytes w.bytes (S.reg rt) with
-        | none => false
-        | some S1 =>
-          let S2 := match wb with
-            | some a => if rn == Reg4.pc then S1 else S1.setReg rn a
-            | none => S1
-          goNext S2
-  | .ldrLit w signed rt imm _ =>
-    (f.loadTransfer S (f.pcOf k) rt ⟨w.bytes, w.bytes, signed⟩ (Lower.literalAddress imm)).any goNext
   | .ldrd rt rt2 rn mode =>
     if rt == Reg4.pc || rt2 == Reg4.pc || rt == rt2 then false
     else

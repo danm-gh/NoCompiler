@@ -314,6 +314,31 @@ example : (literalFn 4).check .base literalImage = true := by decide +kernel
 -- Semantic negative: the load would read beyond the capability.
 example : (literalFn 3).check .base literalImage = false := by decide +kernel
 
+private def checkDivide (divisor : Int) : Bool :=
+  let fn := { literalFn 4 with offsets := [0, 4, 6] }
+  let ty := (fn.tyAt 0 |>.getD { regs := [] }).setReg Reg4.r1 (.lit divisor)
+  fn.checkLinear 0 ty (.div false Reg4.r0 Reg4.r0 Reg4.r1)
+
+example : checkDivide 3 = true := by decide +kernel
+
+-- Semantic negative: division by zero faults.
+example : checkDivide 0 = false := by decide +kernel
+
+private def checkStore (address extent : Int) (write : Bool) : Bool :=
+  let fn := literalFn extent
+  let cap : NoCompiler.Typed.Borrow :=
+    ⟨⟨.tt, .bytes ⟨.lit 0x1004, .lit extent, if write then .rw else .ro, false, []⟩⟩, []⟩
+  let fn := { fn with sig := { fn.sig with borrow := [cap] } }
+  let ty := (fn.tyAt 0 |>.getD { regs := [] }).setReg Reg4.r1 (.lit address)
+  fn.checkLinear 0 ty (.str .w Reg4.r0 Reg4.r1 (.off 0) 2)
+
+example : checkStore 0x1004 4 true = true := by decide +kernel
+
+-- Semantic negatives: insufficient byte extent, missing write permission, and misalignment.
+example : checkStore 0x1004 3 true = false := by decide +kernel
+example : checkStore 0x1004 4 false = false := by decide +kernel
+example : checkStore 0x1005 8 true = false := by decide +kernel
+
 example : run (.strd Reg4.r0 Reg4.r1 Reg4.r2 (.off 4)) { entry with itState := 0 } =
     some (some 0x1004#32, [.wr 4#32 4, .wr 8#32 4]) := by decide +kernel
 
