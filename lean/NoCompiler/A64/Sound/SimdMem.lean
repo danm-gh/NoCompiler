@@ -198,28 +198,6 @@ def simdStep (sz : SimdMemSize) : Word :=
 theorem simdStep_eq (sz : SimdMemSize) : simdStep sz = BitVec.ofNat 64 sz.bytes := by
   cases sz <;> rfl
 
-theorem exec_ldrSimd_eq {sz : SimdMemSize} {vt : BitVec 5} {addr : AddrMode} {s : Arm64.State}
-    (hb : checkAddrSPAligned s addr = true)
-    (hr : s.mem.canRead (evalAddrMode s addr).1 sz.bytes = true) :
-    exec (.ldrSimd sz vt addr) s =
-      ((wbState s (evalAddrMode s addr).2).writeVReg128 vt
-        (s.mem.readSimdSized sz (evalAddrMode s addr).1)).advancePC := by
-  simp only [A64.exec, execInstWithSvc, hb, hr, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-  cases h : (evalAddrMode s addr).2 <;> simp [h, wbState] <;> rfl
-
-theorem exec_ldpSimd_eq {sz : SimdMemSize} {vt1 vt2 : BitVec 5} {addr : AddrMode} {s : Arm64.State}
-    (hb : checkAddrSPAligned s addr = true)
-    (hr : s.mem.canRead (evalAddrMode s addr).1 sz.bytes = true)
-    (hr2 : s.mem.canRead ((evalAddrMode s addr).1 + simdStep sz) sz.bytes = true) :
-    exec (.ldpSimd sz vt1 vt2 addr) s =
-      (((wbState s (evalAddrMode s addr).2).writeVReg128 vt1
-        (s.mem.readSimdSized sz (evalAddrMode s addr).1)).writeVReg128 vt2
-        (s.mem.readSimdSized sz ((evalAddrMode s addr).1 + simdStep sz))).advancePC := by
-  cases sz <;> simp only [simdStep] at hr2 ⊢ <;>
-  simp only [A64.exec, execInstWithSvc, hb, hr, hr2, Bool.not_true, Bool.and_self,
-    Bool.false_eq_true, ↓reduceIte] <;>
-  cases h : (evalAddrMode s addr).2 <;> simp [h, wbState] <;> rfl
-
 theorem exec_strSimd_eq {sz : SimdMemSize} {vt : BitVec 5} {addr : AddrMode} {s : Arm64.State}
     (hb : checkAddrSPAligned s addr = true)
     (hw : s.mem.canWrite (evalAddrMode s addr).1 sz.bytes = true) :
@@ -406,6 +384,32 @@ theorem ld1_fin {f : Fn} {E : Env} {S T : Ty} {s s' : Arm64.State} {ι : Val} {k
       lands_next hpc ?_ (h'.write hw (hasInt_add hea hinc)).advancePC (fun _ _ => rfl)⟩
     simp only [ld1Fin, ↓reduceIte, State.advancePC]; rw [writeReg64_pc', hpc']
 
+private theorem applyWriteback_eq (s : Arm64.State) (ev : Option (Arm64.Reg × Word)) :
+    Lower.applyWriteback s ev = wbState s ev := by
+  rcases ev with _ | ⟨r, x⟩ <;> rfl
+
+private theorem vectorBlock_read (s : Arm64.State) (pair : Bool) (sz : SimdMemSize)
+    (v1 v2 : BitVec 5) (addr : AddrMode) :
+    Lower.blockResult s false sz (Lower.vectorRegs pair v1 v2) addr =
+      let a := (evalAddrMode s addr).1
+      let t := (wbState s (evalAddrMode s addr).2).writeVReg128 v1 (s.mem.readSimdSized sz a)
+      (if pair then t.writeVReg128 v2 (s.mem.readSimdSized sz (a + simdStep sz)) else t).advancePC := by
+  rw [Lower.block_load_writeback, applyWriteback_eq]
+  have vmem (t : Arm64.State) (v : BitVec 5) (x : BitVec 128) :
+      (t.writeVReg128 v x).mem = t.mem := rfl
+  cases pair <;> simp only [Lower.vectorRegs, Lower.groupEffect, Bool.false_eq_true, ↓reduceIte, wbState_mem, vmem,
+    simdStep_eq, ea]
+
+private theorem vectorBlock_write (s : Arm64.State) (pair : Bool) (sz : SimdMemSize)
+    (v1 v2 : BitVec 5) (addr : AddrMode) :
+    Lower.blockResult s true sz (Lower.vectorRegs pair v1 v2) addr =
+      let a := (evalAddrMode s addr).1
+      let m := s.mem.writeSimdSized sz a (s.readVReg128 v1)
+      let m' := if pair then m.writeSimdSized sz (a + simdStep sz) (s.readVReg128 v2) else m
+      (wbState (s.setMem m') (evalAddrMode s addr).2).advancePC := by
+  cases pair <;> simp only [Lower.blockResult, Lower.vectorRegs, Lower.groupEffect, ↓reduceIte,
+    Bool.false_eq_true, simdStep_eq, ea, applyWriteback_eq] <;> rfl
+
 /-! ### The rule -/
 
 theorem simdMemSuccs_shape {f : Fn} {k : Nat} {S : Ty} {i : Arm64.Instr} {r : List (Nat × Ty)}
@@ -475,10 +479,12 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
       · exact capFor_sound C0 h1 hn hea hcap
       · obtain ⟨a, b, -, -⟩ := stack_access C0 h1 hn hea hcap; exact ⟨a, b⟩
     have hsp := spOk_aligned C0.sigOk C0.caps h1 hq hbase hok
-    obtain ⟨hok', hrun'⟩ := Lower.checkedVectorBlock h.run P false sz [vt] addr
+    obtain ⟨hok', hrun', he⟩ := Lower.checkedVectorBlock h.run P false sz [vt] addr
       (i := .ldrSimd sz vt addr) rfl hcheck hsp (by simpa [Lower.physicalPerm] using hacc.2) (by simpa using hacc.1)
     refine ⟨hok', hrun', ?_⟩
-    rw [exec_ldrSimd_eq hsp hacc.2]
+    have hblock := vectorBlock_read s false sz vt vt addr
+    simp only [Lower.vectorRegs, Bool.false_eq_true, ↓reduceIte] at hblock
+    rw [he, hblock]
     refine lands_next hpc (by simp only [State.advancePC, State.writeVReg128]; rw [wbState_pc]) ?_ hlow
     have hv := vLoad_holds C0 h1 (sz := sz) (vt := vt) hea
       (x := s.mem.readSimdSized sz (evalAddrMode s addr).1)
@@ -504,16 +510,13 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
       rcases hcap with hcap | hcap
       · exact capFor_sound C0 h1 hn hea hcap
       · obtain ⟨a, b, -, -⟩ := stack_access C0 h1 hn hea hcap; exact ⟨a, b⟩
-    have hr1 : s.mem.canRead (evalAddrMode s addr).1 sz.bytes = true :=
-      canRead_of_bytes _ _ _ (fun i hi => C0.mapped _ (hacc.1 i (by omega)))
-    have hr2 : s.mem.canRead ((evalAddrMode s addr).1 + simdStep sz) sz.bytes = true :=
-      canRead_of_bytes _ _ _ (fun i hi => by
-        rw [simdStep_eq, pair_shift]; exact C0.mapped _ (hacc.1 _ (by omega)))
     have hsp := spOk_aligned C0.sigOk C0.caps h1 hq hbase hok
-    obtain ⟨hok', hrun'⟩ := Lower.checkedVectorBlock h.run P false sz [vt1, vt2] addr
+    obtain ⟨hok', hrun', he⟩ := Lower.checkedVectorBlock h.run P false sz [vt1, vt2] addr
       (i := .ldpSimd sz vt1 vt2 addr) rfl hcheck hsp hacc.2 hacc.1
     refine ⟨hok', hrun', ?_⟩
-    rw [exec_ldpSimd_eq hsp hr1 hr2]
+    have hblock := vectorBlock_read s true sz vt1 vt2 addr
+    simp only [Lower.vectorRegs, ↓reduceIte] at hblock
+    rw [he, hblock]
     refine lands_next hpc (by simp only [State.advancePC, State.writeVReg128]; rw [wbState_pc]) ?_ hlow
     have hv1 := vLoad_holds C0 h1 (sz := sz) (vt := vt1) hea
       (x := s.mem.readSimdSized sz (evalAddrMode s addr).1)
@@ -542,10 +545,12 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
       have hn : 0 < sz.bytes := by cases sz <;> decide
       obtain ⟨hP, hM, hout⟩ := capForW_sound C0 h1 hn hea hcap
       have hsp := spOk_aligned C0.sigOk C0.caps h1 hq hbase hok
-      obtain ⟨hok', hrun'⟩ := Lower.checkedVectorBlock h.run P true sz [vt] addr
+      obtain ⟨hok', hrun', he⟩ := Lower.checkedVectorBlock h.run P true sz [vt] addr
         (i := .strSimd sz vt addr) rfl hcheck hsp (by simpa [Lower.physicalPerm] using hM) (by simpa using hP)
       refine ⟨hok', hrun', ?_⟩
-      rw [exec_strSimd_eq hsp hM]
+      have hblock := vectorBlock_write s false sz vt vt addr
+      simp only [Lower.vectorRegs, Bool.false_eq_true, ↓reduceIte] at hblock
+      rw [he, hblock]
       refine lands_next hpc (by simp only [State.advancePC]; rw [wbState_pc]; rfl) ?_ hlow
       apply Holds.advancePC
       exact (capStore_holds C0 h1 hf hP hout (capForW_caps C0 h1 hn hea hcap) (writeSimd_mono _ _ _ _)
@@ -564,10 +569,12 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
     have hcw : s.mem.canWrite (evalAddrMode s addr).1 SimdMemSize.D64.bytes = true :=
       canWrite_of_bytes _ 8 _ (fun i hi => C0.mappedW _ (hwr i hi))
     have hsp := spOk_aligned C0.sigOk C0.caps h1 hq hbase hok
-    obtain ⟨hok', hrun'⟩ := Lower.checkedVectorBlock h.run P true .D64 [vt] addr
+    obtain ⟨hok', hrun', he⟩ := Lower.checkedVectorBlock h.run P true .D64 [vt] addr
       (i := .strSimd .D64 vt addr) rfl hcheck hsp hcw hwr
     refine ⟨hok', hrun', ?_⟩
-    rw [exec_strSimd_eq hsp hcw]
+    have hblock := vectorBlock_write s false .D64 vt vt addr
+    simp only [Lower.vectorRegs, Bool.false_eq_true, ↓reduceIte] at hblock
+    rw [he, hblock]
     refine lands_next hpc (by simp only [State.advancePC]; rw [wbState_pc]; rfl) ?_ hlow
     apply Holds.advancePC
     simp only [writeSimd_eq]
@@ -587,16 +594,13 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
       obtain ⟨⟨hcap, hf⟩, hok⟩ := hc
       have hn : 0 < 2 * sz.bytes := by cases sz <;> decide
       obtain ⟨hP, hM, hout⟩ := capForW_sound C0 h1 hn hea hcap
-      have hw1 : s.mem.canWrite (evalAddrMode s addr).1 sz.bytes = true :=
-        canWrite_of_bytes _ _ _ (fun i hi => C0.mappedW _ (hP i (by omega)))
-      have hw2 : s.mem.canWrite ((evalAddrMode s addr).1 + simdStep sz) sz.bytes = true :=
-        canWrite_of_bytes _ _ _ (fun i hi => by
-          rw [simdStep_eq, pair_shift]; exact C0.mappedW _ (hP _ (by omega)))
       have hsp := spOk_aligned C0.sigOk C0.caps h1 hq hbase hok
-      obtain ⟨hok', hrun'⟩ := Lower.checkedVectorBlock h.run P true sz [vt1, vt2] addr
+      obtain ⟨hok', hrun', he⟩ := Lower.checkedVectorBlock h.run P true sz [vt1, vt2] addr
         (i := .stpSimd sz vt1 vt2 addr) rfl hcheck hsp hM hP
       refine ⟨hok', hrun', ?_⟩
-      rw [exec_stpSimd_eq hsp hw1 hw2]
+      have hblock := vectorBlock_write s true sz vt1 vt2 addr
+      simp only [Lower.vectorRegs, ↓reduceIte] at hblock
+      rw [he, hblock]
       refine lands_next hpc (by simp only [State.advancePC]; rw [wbState_pc]; rfl) ?_ hlow
       apply Holds.advancePC
       refine (capStore_holds C0 h1 hf hP hout (capForW_caps C0 h1 hn hea hcap) ((writeSimd_mono _ _ _ _).trans (writeSimd_mono _ _ _ _))
@@ -616,18 +620,15 @@ theorem simdMemSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.Sta
     obtain ⟨hlo, hhi, hwe, hreg⟩ := stackFor_sound C0 h1 hea hst
     have hwr : ∀ i < 16, P.writable (ea s addr + BitVec.ofNat 64 i) := fun i hi =>
       C0.stackW _ (hreg i hi)
-    have hw1 : s.mem.canWrite (evalAddrMode s addr).1 SimdMemSize.D64.bytes = true :=
-      canWrite_of_bytes _ 8 _ (fun i hi => C0.mappedW _ (hwr i (by omega)))
-    have hw2 : s.mem.canWrite ((evalAddrMode s addr).1 + simdStep .D64) SimdMemSize.D64.bytes = true :=
-      canWrite_of_bytes _ 8 _ (fun i hi => by
-        rw [simdStep_eq, pair_shift]; exact C0.mappedW _ (hwr (8 + i) (by omega)))
     have hsp := spOk_aligned C0.sigOk C0.caps h1 hq hbase hok
     have hM : s.mem.canWrite (ea s addr) 16 = true :=
       canWrite_of_bytes _ _ _ (fun i hi => C0.mappedW _ (hwr i hi))
-    obtain ⟨hok', hrun'⟩ := Lower.checkedVectorBlock h.run P true .D64 [vt1, vt2] addr
+    obtain ⟨hok', hrun', he⟩ := Lower.checkedVectorBlock h.run P true .D64 [vt1, vt2] addr
       (i := .stpSimd .D64 vt1 vt2 addr) rfl hcheck hsp hM hwr
     refine ⟨hok', hrun', ?_⟩
-    rw [exec_stpSimd_eq hsp hw1 hw2]
+    have hblock := vectorBlock_write s true .D64 vt1 vt2 addr
+    simp only [Lower.vectorRegs, ↓reduceIte] at hblock
+    rw [he, hblock]
     refine lands_next hpc (by simp only [State.advancePC]; rw [wbState_pc]; rfl) ?_ hlow
     apply Holds.advancePC
     simp only [writeSimd_eq]

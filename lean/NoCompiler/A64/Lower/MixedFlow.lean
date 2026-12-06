@@ -114,12 +114,8 @@ theorem checkMixed_sound (v : MixedOp) (s : Arm64.State) (P : Perm)
     Transfer.check_sound (mixedTransfer_sound v s P hEval) (show mixedHolds v s .entry (view s) from rfl) hc
   have hall : MOp.run sem (running ++ mixed v) (view s) = (.ok m, es) := by
     rw [running_run, ite_eq_left hs, hrun]
-  have hfst : (isa.runAt v.val (running ++ mixed v) s).1 = .ok m := congrArg Prod.fst hall
-  have hallow := (isa.lower_access_ok P (lower_mixed_op v) hfst).mpr (by
-    change ∀ e ∈ (MOp.run sem (running ++ mixed v) (view s)).2, e.allowedBy P
-    rw [hall]
-    exact hp)
-  exact ⟨hallow, hr⟩
+  obtain ⟨hok, hstatus, _⟩ := ordinary_of_run P (lower_mixed_op v) hall hp
+  exact ⟨hok, hstatus⟩
 
 def checkSimdShape (i : Arm64.Instr) : Bool :=
   match mixedOp? i with

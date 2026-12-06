@@ -152,17 +152,8 @@ theorem checkPairAccess_sound {i : Arm64.Instr} {s : Arm64.State} {wr signed : B
     simp only [pairPrefix, List.append_assoc, running_run, hs, ↓reduceIte,
       MOp.run_append sem (pairGuard wr sz addr), run_pairGuard, hguard, seqR, List.nil_append]
     exact hr
-  have hExec := isa.exec_of_run_ok hl (congrArg Prod.fst hrun)
-  have hOk := (isa.lower_access_ok P hl (congrArg Prod.fst hrun)).mpr (by
-    change ∀ e ∈ (MOp.run sem (pairPrefix wr sz addr ++ suffix) (view s)).2, e.allowedBy P
-    rw [hrun]
-    exact hp)
-  change execute i s = some (unview t) at hExec
-  unfold execute at hExec
-  split at hExec
-  · rename_i hRun
-    exact ⟨hOk, hRun.2⟩
-  · contradiction
+  obtain ⟨hok, hstatus, _⟩ := ordinary_of_run P hl hrun hp
+  exact ⟨hok, hstatus⟩
 
 def checkLoadPair (w : Arm64.RegWidth) (signed : Bool) (r1 r2 : Arm64.Reg)
     (addr : Arm64.AddrMode) : Bool :=

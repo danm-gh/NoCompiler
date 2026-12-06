@@ -80,7 +80,7 @@ theorem blockStatus (s : Arm64.State) (write : Bool) (sz : Arm64.SimdMemSize)
   · rename_i h r v e
     cases r <;> exact groupStatus ..
 
-private theorem block_load_writeback (s : Arm64.State) (sz : Arm64.SimdMemSize)
+theorem block_load_writeback (s : Arm64.State) (sz : Arm64.SimdMemSize)
     (vs : List (BitVec 5)) (addr : Arm64.AddrMode) :
     blockResult s false sz vs addr =
       (groupEffect false sz (A64.ea s addr)

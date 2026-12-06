@@ -157,26 +157,15 @@ def checkVectorMemory (pc : Word) : Arm64.Instr → Bool
     checkGroup (!load) (Arm64.SimdMemSize.ofQ q) (adjacentRegs n v)
   | _ => true
 
-theorem vectorAccess_sound {i : Arm64.Instr} {s : Arm64.State} (hr : s.status = .Running)
+private theorem vectorAccess_sound {i : Arm64.Instr} {s : Arm64.State} (hr : s.status = .Running)
     (P : Perm) {ops : List Op} {t : MState 64 Slot Arm64.State} {es : List (Ev 64)}
     (hl : lower i = some (running ++ ops))
     (hx : MOp.run sem ops (view s) = (.ok t, es))
     (ha : ∀ e ∈ es, e.allowedBy P) :
-    InstrOk P i s ∧ (A64.exec i s).status = .Running := by
+    InstrOk P i s ∧ (A64.exec i s).status = .Running ∧ A64.exec i s = unview t := by
   have hrun : MOp.run sem (running ++ ops) (view s) = (.ok t, es) := by
     rw [running_run, ite_eq_left hr, hx]
-  have hfst : (isa.runAt i (running ++ ops) s).1 = .ok t := congrArg Prod.fst hrun
-  have hok := (isa.lower_access_ok P hl hfst).mpr (by
-    change ∀ e ∈ (MOp.run sem (running ++ ops) (view s)).2, e.allowedBy P
-    rw [hrun]
-    exact ha)
-  have he := isa.exec_of_run_ok hl hfst
-  change execute i s = some (unview t) at he
-  unfold execute at he
-  split at he
-  · rename_i hrun
-    exact ⟨hok, hrun.2⟩
-  · contradiction
+  exact ordinary_of_run P hl hrun ha
 
 theorem checkedVectorBlock {i : Arm64.Instr} {s : Arm64.State}
     (hs : s.status = .Running) (P : Perm) (wr : Bool) (sz : Arm64.SimdMemSize)
@@ -187,12 +176,14 @@ theorem checkedVectorBlock {i : Arm64.Instr} {s : Arm64.State}
     (hm : physicalPerm s.mem wr (A64.ea s addr) (vs.length * sz.bytes) = true)
     (hp : if wr then P.canWrite (A64.ea s addr) (vs.length * sz.bytes)
           else P.canRead (A64.ea s addr) (vs.length * sz.bytes)) :
-    InstrOk P i s ∧ (A64.exec i s).status = .Running := by
+    InstrOk P i s ∧ (A64.exec i s).status = .Running ∧
+      A64.exec i s = blockResult s wr sz vs addr := by
   have hv : vectorOk s wr (vs.length * sz.bytes) addr = true := by
     simp [vectorOk, hsp, hm]
   have hx := run_vectorBlock s wr sz vs addr
   rw [ite_eq_left hv] at hx
-  exact vectorAccess_sound hs P hl hx (checkGroup_sound s P wr sz (A64.ea s addr) vs hc hm hp)
+  simpa only [unview_view] using
+    vectorAccess_sound hs P hl hx (checkGroup_sound s P wr sz (A64.ea s addr) vs hc hm hp)
 
 theorem checkedVectorStructure {s : Arm64.State} (hs : s.status = .Running) (P : Perm)
     (load q : Bool) (size : BitVec 2) (n : Nat) (rn : Arm64.Reg) (post : Bool) (rm vt : BitVec 5)
@@ -208,8 +199,9 @@ theorem checkedVectorStructure {s : Arm64.State} (hs : s.status = .Running) (P :
   have hx := run_vectorStructure s load q size n rn post rm vt
   dsimp only at hx
   rw [ite_eq_left hv] at hx
-  exact vectorAccess_sound hs P rfl hx
+  obtain ⟨hok, hstatus, _⟩ := vectorAccess_sound (i := .simdLdSt1Multi load q size n rn post rm vt) hs P rfl hx
     (checkGroup_sound s P _ _ _ _ hc (by simpa [adjacentRegs_length] using hm)
       (by simpa [adjacentRegs_length] using hp))
+  exact ⟨hok, hstatus⟩
 
 end NoCompiler.A64.Lower

@@ -344,4 +344,23 @@ def isa : IsaLowering 64 where
     rw [hr]
     split <;> rfl
 
+/-- Reflect a successful, permitted ordinary run back to the native state and step checks. -/
+theorem ordinary_of_run {i : Arm64.Instr} {s : Arm64.State} {ops : List Op}
+    {t : MState 64 Slot Arm64.State} {es : List (Ev 64)} (P : Perm)
+    (hl : lower i = some ops) (hx : MOp.run sem ops (view s) = (.ok t, es))
+    (ha : ∀ e ∈ es, e.allowedBy P) :
+    InstrOk P i s ∧ (A64.exec i s).status = .Running ∧ A64.exec i s = unview t := by
+  have hfst : (isa.runAt i ops s).1 = .ok t := congrArg Prod.fst hx
+  have hok := (isa.lower_access_ok P hl hfst).mpr (by
+    change ∀ e ∈ (MOp.run sem ops (view s)).2, e.allowedBy P
+    rw [hx]
+    exact ha)
+  have he := isa.exec_of_run_ok hl hfst
+  change execute i s = some (unview t) at he
+  unfold execute at he
+  split at he
+  · rename_i hr
+    exact ⟨hok, hr.2, Option.some.inj he⟩
+  · contradiction
+
 end NoCompiler.A64.Lower

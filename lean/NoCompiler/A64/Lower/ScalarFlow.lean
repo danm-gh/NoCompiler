@@ -39,18 +39,8 @@ theorem checkScalar_sound {i : Arm64.Instr} {s : Arm64.State} (hs : s.status = .
   obtain ⟨m, es, _, hr, _, _, hp⟩ := Transfer.check_sound (scalarTransfer_sound P) trivial hc
   have hrun : MOp.run sem (running ++ suffix) (view s) = (.ok m, es) := by
     rw [running_run, ite_eq_left hs, hr]
-  have hfst : (isa.runAt i (running ++ suffix) s).1 = .ok m := congrArg Prod.fst hrun
-  have hOk := (isa.lower_access_ok P hl hfst).mpr (by
-    change ∀ e ∈ (MOp.run sem (running ++ suffix) (view s)).2, e.allowedBy P
-    rw [hrun]
-    exact hp)
-  have he := isa.exec_of_run_ok hl hfst
-  change execute i s = some (unview m) at he
-  unfold execute at he
-  split at he
-  · rename_i hrun
-    exact ⟨hOk, hrun.2⟩
-  · contradiction
+  obtain ⟨hok, hstatus, _⟩ := ordinary_of_run P hl hrun hp
+  exact ⟨hok, hstatus⟩
 
 def checkScalarBody (i : Arm64.Instr) : Bool :=
   (body i).isNone || checkScalar i
