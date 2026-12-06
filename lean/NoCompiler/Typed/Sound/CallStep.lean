@@ -4,7 +4,7 @@ import NoCompiler.Typed.Sound.CallPost
 import NoCompiler.Typed.Sound.Link
 
 /-
-Lemma 8: a call as one step (`Rel.verifiedCall`, through `Core.CallTarget.call`), by `jal ra` and
+Lemma 8: a call as one step (`VerifiedImg.call`, through `Spec.callContract` and `Core.CallTarget.enterContract`), by `jal ra` and
 by `jalr ra`. The call
 instruction's execution and permission come from the shared lowering (`Typed/Sound/Link.lean`).
 -/
