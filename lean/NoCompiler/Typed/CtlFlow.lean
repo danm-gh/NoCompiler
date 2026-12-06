@@ -83,15 +83,8 @@ def instrOf (x : RV64.Lower.Opaque) (rd : Reg) : List LReg → Option Instr
     | _ => none
   | _ => none
 
-/-- Structural equality of lowered expressions. -/
-def vbeq : VExp 64 LReg → VExp 64 LReg → Bool
-  | .lit a, .lit b => a == b
-  | .reg a, .reg b => a == b
-  | .pc, .pc => true
-  | .bin o a b, .bin o' a' b' => o == o' && vbeq a a' && vbeq b b'
-  | .not a, .not b => vbeq a b
-  | .flag x, .flag y => x == y
-  | _, _ => false
+/-- Structural equality of lowered expressions (`VExp`'s derived equality). -/
+def vbeq (a b : VExp 64 LReg) : Bool := a == b
 
 /-- The registers of an expression, in order. -/
 def regsOf : VExp 64 LReg → List Reg
