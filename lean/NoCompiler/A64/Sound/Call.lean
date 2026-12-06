@@ -836,7 +836,8 @@ theorem tail_parts {f : Fn} {c : Code} {D : Dom} {T : TokEnv} {ιp : Val} {F : T
       ∀ x, c.cap.fp ι F x → ¬ d.cap.fp ι F x)
     (hcall : f.CalleesOk c D T)
     (hi : instrAt c s.pc = some (.b off)) (hok : f.tailOk k S off = true) :
-    ∃ g Dg a, (!g.isPartial || f.sig.isPartial) = true ∧
+    ∃ g Dg a, f.callees.lookup (f.pcOf k + off) = some g ∧
+      (!g.isPartial || f.sig.isPartial) = true ∧
       Step c ((Sig.spec f.sig T).perm (ιp, F) s0) s (exec (.b off) s) ∧
       CalleeRun c ((Sig.spec f.sig T).perm (ιp, F) s0) D Dg (f.pcOf k + off) T g a
         (exec (.b off) s) (fun s' => ¬ InD D s' ∧
@@ -874,7 +875,7 @@ theorem tail_parts {f : Fn} {c : Code} {D : Dom} {T : TokEnv} {ιp : Val} {F : T
     (by rw [exec_b]; rfl) (by rw [exec_b, hpc]; try rfl) (fun r _ => by rw [exec_b]; rfl)
     (by rw [hx30]; exact fun hm => he.ret (hDg _ hm)) (by rw [hx30]; exact he.retAligned)
   obtain ⟨hallow, hrun'⟩ := Lower.checkScalar_sound h.run ((Sig.spec f.sig T).perm (ιp, F) s0) (Lower.checkScalar_b off)
-  refine ⟨g, Dg, _, hgp, .exec h.run hi hallow hrun', hmeets, hDg,
+  refine ⟨g, Dg, _, rfl, hgp, .exec h.run hi hallow hrun', hmeets, hDg,
     hentry, hPre, hmap, hle, fun s2 hq => ?_⟩
   rcases hpost s2 hq with ⟨hpc2, hrun2, hpr, hvr, hmem, ι2, hH, _⟩ | ⟨hex, hmem⟩
   rotate_left
@@ -900,7 +901,7 @@ theorem tail_sound {f : Fn} {c : Code} {D : Dom} {T : TokEnv} {ιp : Val} {F : T
     Reach c ((Sig.spec f.sig T).perm (ιp, F) s0) D (fun s' => ¬ InD D s' ∧
       ((Sig.spec f.sig T).Done (ιp, F) s0 s' ∧
         Frame ((Sig.spec f.sig T).perm (ιp, F) s0) s0.mem s'.mem)) s := by
-  obtain ⟨g, Dg, a, hgp, hstep, hrun⟩ := tail_parts hst he hpre0 C h hpc hsep hcall hi hok
+  obtain ⟨g, Dg, a, _, hgp, hstep, hrun⟩ := tail_parts hst he hpre0 C h hpc hsep hcall hi hok
   have hg : g.isPartial = false := by rw [hp] at hgp; simpa using hgp
   exact hrun.afterStep hpr hg hd hstep (fun _ hs' => step_det hi trivial hs')
 

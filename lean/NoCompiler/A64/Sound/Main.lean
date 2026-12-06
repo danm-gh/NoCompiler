@@ -349,7 +349,7 @@ theorem pointP_sound {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
       exact .inr ⟨(k + 1, IExpr.upd ι2 θ), ⟨hk', hpc2, S'', hS'', h''⟩⟩
     · split at hi0
       · -- a tail call
-        obtain ⟨g, Dg, a, -, hstep, hrun⟩ :=
+        obtain ⟨g, Dg, a, -, -, hstep, hrun⟩ :=
           tail_parts hst he hpre C h hpc (caps_sep hst hpre hι) hcall hi' hi0
         refine ⟨hd, ⟨_, hstep⟩, fun s' hs' m => ?_⟩
         rw [step_det hi' trivial hs']

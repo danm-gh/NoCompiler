@@ -267,6 +267,63 @@ theorem PointFrame.registerCall {caller : PointFrame} {T : TokEnv} {c : Code} {D
   obtain ⟨f, target, sig, hf⟩ := resolve dst g lookup
   exact caller.callContinuation structureOk pre edge target sig hf run
 
+/-- A tail call replaces its activation and converts the delegated exit evidence. -/
+theorem PointFrame.tailCall {caller : PointFrame} {T : TokEnv} {c : Code} {D : Dom}
+    {s t : Arm64.State} {k : Nat} {ι : Val} {S : Ty} {off : Word}
+    (structureOk : caller.fn.structOk = true) (entry : Entry D caller.fn.entry caller.entryState)
+    (pre : Sig.Pre caller.fn.sig T caller.parameters caller.loans caller.entryState)
+    (mapped : Mapped ((Sig.spec caller.fn.sig T).perm
+      (caller.parameters, caller.loans) caller.entryState) caller.entryState.mem)
+    (holds : Holds caller.fn
+      (caller.fn.env T caller.parameters caller.loans caller.entryState) S s ι)
+    (pc : s.pc = caller.fn.pcOf k)
+    (calls : caller.fn.CalleesOk c D T) (decode : instrAt c s.pc = some (.b off))
+    (checked : caller.fn.tailOk k S off = true) (step : A64.Step c Perm.top s t)
+    (resolve : ∀ g, caller.fn.callees.lookup (caller.fn.pcOf k + off) = some g →
+      ∃ f : Fn, f.entry = caller.fn.pcOf k + off ∧
+      f.sig = g ∧ f.check c = true) :
+    ∃ (callee : PointFrame) (Dg : Dom), callee.entryState = t ∧ callee.atPoint T t ∧
+      callee.fn.check c = true ∧ Entry Dg callee.fn.entry t ∧
+      Sig.Pre callee.fn.sig T callee.parameters callee.loans t ∧
+      Mapped ((Sig.spec callee.fn.sig T).perm (callee.parameters, callee.loans) t) t.mem ∧
+      (∀ u, ¬ InD Dg u →
+        (Sig.spec callee.fn.sig T).Done (callee.parameters, callee.loans) t u →
+        Frame ((Sig.spec callee.fn.sig T).perm (callee.parameters, callee.loans) t)
+          t.mem u.mem → ¬ InD D u ∧
+        (Sig.spec caller.fn.sig T).Done (caller.parameters, caller.loans) caller.entryState u ∧
+        Frame ((Sig.spec caller.fn.sig T).perm (caller.parameters, caller.loans)
+          caller.entryState) caller.entryState.mem u.mem) := by
+  have ctx := ruleCtx_of_entry structureOk pre mapped holds
+  obtain ⟨g, Dg, a, lookup, _, _, run⟩ := tail_parts structureOk entry pre ctx holds pc
+    (caps_sep structureOk pre (params_eq_of_holds structureOk holds)) calls decode checked
+  have ht := step_det decode trivial step
+  subst t
+  obtain ⟨f, target, sig, hf⟩ := resolve g lookup
+  rw [← target, ← sig] at run
+  obtain ⟨atCallee, _, finish⟩ := run.pointFrame hf
+  obtain ⟨_, _, calleeEntry, calleePre, calleeMapped, _, _⟩ := run
+  exact ⟨⟨f, _, a.1, a.2⟩, Dg, rfl, atCallee, hf, calleeEntry, calleePre, calleeMapped, finish⟩
+
+/-- An SVC may return or exit. Restriction validates the actual successor under
+    the activation's permissions, including when the environment is nondeterministic. -/
+theorem PointFrame.svcStep {caller : PointFrame} {T : TokEnv} {c : Code}
+    {s t : Arm64.State} {k : Nat} {ι : Val} {S : Ty}
+    (structureOk : caller.fn.structOk = true)
+    (pre : Sig.Pre caller.fn.sig T caller.parameters caller.loans caller.entryState)
+    (mapped : Mapped ((Sig.spec caller.fn.sig T).perm
+      (caller.parameters, caller.loans) caller.entryState) caller.entryState.mem)
+    (holds : Holds caller.fn
+      (caller.fn.env T caller.parameters caller.loans caller.entryState) S s ι)
+    (pc : s.pc = caller.fn.pcOf k)
+    (decode : instrAt c s.pc = some (.system false 0#16))
+    (checked : caller.fn.svcOk sysEnv k S = true) (step : A64.Step c Perm.top s t)
+    (live : t.status = .Running) : caller.atPoint T t := by
+  have ctx := ruleCtx_of_entry structureOk pre mapped holds
+  obtain ⟨⟨_, allowed⟩, finish⟩ := svc_sound ctx holds pc decode checked
+  rcases finish t (Rel.step_restrict allowed step) with ⟨exited, _⟩ | ⟨_, ι', edge, hpc, ht, _⟩
+  · cases exited <;> simp_all
+  · exact caller.resumeAt structureOk pre edge hpc ⟨ι', ht⟩
+
 /-- The concrete return establishes the exit and memory evidence that a
     suspended call continuation consumes. -/
 theorem PointFrame.returnStep {callee : PointFrame} {T : TokEnv} {c : Code} {D : Dom}
