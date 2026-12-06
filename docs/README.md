@@ -66,8 +66,7 @@ docs/
 | `lean/NoCompiler/ISA/{RV64,AArch64,Armv7EM}/` | per-ISA machine, specification, adequacy, lowering, typed and relational adapters |
 | `lean/NoCompiler/Core/` | ISA-independent reachability, calls, composition, refinement |
 | `lean/NoCompiler/Typed/` | the type language, ⟦σ⟧, the Lean type checker and its soundness |
-| `lean/NoCompiler/Rel/` | the relational (equivalence) checker and its soundness |
-| `lean/NoCompiler/Replacement/` | whole-program replacement |
+| `lean/NoCompiler/Rel/` | the relational (equivalence) checker and its soundness; `Rel/Replacement/`: whole-program replacement, a composition method for equivalence and refinement |
 | `lean/NoCompiler/Deployment/` | ELF parsing, code binding, Linux and Cortex-M start-up models |
 | `lean/TypedTests/`, `lean/RelTests/` | kernel-checked tests and end-to-end fixtures |
 | `lean/Examples/` | hand-written proofs on top of checker results |

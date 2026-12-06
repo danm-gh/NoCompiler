@@ -2,7 +2,7 @@ import NoCompiler.Core.Equiv
 import NoCompiler.ISA.RV64.Spec
 
 /-
-Functional equivalence of two machine-code functions (docs/typed/relational.md).
+Functional equivalence of two machine-code functions (docs/specification/equivalence.md).
 
 Part of the trusted base, with NoCompiler/Spec.lean: what an equivalence theorem says is
 exactly what this file says.
