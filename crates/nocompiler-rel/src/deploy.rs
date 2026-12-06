@@ -857,7 +857,12 @@ pub(crate) fn verify_a64_l4(
             .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
             && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
     }) {
-        return fail(result, "invalid-input", "invalid Lean module name".into(), 3);
+        return fail(
+            result,
+            "invalid-input",
+            "invalid Lean module name".into(),
+            3,
+        );
     }
     let read_elf = |path: &str| {
         let bytes = fs::read(path).map_err(|err| format!("{path}: {err}"))?;
@@ -923,28 +928,48 @@ end RelCheck
         },
     );
     if !run.success() {
-        return fail(result, "not-established", run.diagnostic().into(), 1);
+        let (status, code) = if run.completion == lean_runtime::Completion::Failed {
+            ("not-established", 1)
+        } else {
+            ("tool-error", 6)
+        };
+        return fail(result, status, run.diagnostic().into(), code);
     }
     let Some(used) = axioms(&run.out, "deployed_l4") else {
         return fail(result, "not-established", "missing axiom report".into(), 1);
     };
-    if used.iter().any(|a| !["propext", "Classical.choice", "Quot.sound"].contains(&a.as_str())) {
+    if used
+        .iter()
+        .any(|a| !["propext", "Classical.choice", "Quot.sound"].contains(&a.as_str()))
+    {
         return fail(result, "not-established", "nonstandard axioms".into(), 1);
     }
     for (path, expected) in [(left, &left_bytes), (right, &right_bytes)] {
         if !fs::read(path).is_ok_and(|now| &now == expected) {
-            return fail(result, "tool-error", format!("{path} changed during verification"), 6);
+            return fail(
+                result,
+                "tool-error",
+                format!("{path} changed during verification"),
+                6,
+            );
         }
     }
     result.insert("status".into(), json!("verified-l4"));
     result.insert("target".into(), json!("aarch64"));
     result.insert("theorem".into(), json!("RelCheck.deployed_l4"));
     result.insert("axioms".into(), json!(used));
-    result.insert("images".into(), json!({
-        "left": {"path": left, "sha256": format!("{:x}", Sha256::digest(&left_bytes))},
-        "right": {"path": right, "sha256": format!("{:x}", Sha256::digest(&right_bytes))},
-    }));
-    result.insert("hypotheses".into(), json!(["coupled", "aux", "legalL", "legalR"]));
+    result.insert(
+        "images".into(),
+        json!({
+            "left": {"path": left, "sha256": format!("{:x}", Sha256::digest(&left_bytes))},
+            "right": {"path": right, "sha256": format!("{:x}", Sha256::digest(&right_bytes))},
+        }),
+    );
+    let hypotheses: Vec<_> = ["coupled", "aux", "legalL", "legalR"]
+        .into_iter()
+        .map(|name| json!({"name": name, "category": "environment"}))
+        .collect();
+    result.insert("hypotheses".into(), json!(hypotheses));
     (result, 0)
 }
 

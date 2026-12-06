@@ -3029,18 +3029,24 @@ pub fn verify_main(args: &[String]) -> std::process::ExitCode {
 
 impl VerifyArgs {
     pub fn run(&self) -> std::process::ExitCode {
-        if let Some(module) = self.a64_l4.as_deref() {
-            let (mut res, code) =
-                crate::deploy::verify_a64_l4(&self.left, &self.right, module, self.keep.as_deref());
-            res.insert("schema_version".into(), json!(1));
-            eprintln!("{}", res["status"].as_str().unwrap_or_default());
-            println!("{}", Value::Object(res));
-            return std::process::ExitCode::from(code);
-        }
-        if crate::deploy::is_elf_pair(&self.left, &self.right) {
-            // level 2: two linked ELF files (crate::deploy)
-            let (mut res, code) =
-                crate::deploy::verify(&self.left, &self.right, self.keep.as_deref(), self.in_place);
+        let deployed = if let Some(module) = self.a64_l4.as_deref() {
+            Some(crate::deploy::verify_a64_l4(
+                &self.left,
+                &self.right,
+                module,
+                self.keep.as_deref(),
+            ))
+        } else if crate::deploy::is_elf_pair(&self.left, &self.right) {
+            Some(crate::deploy::verify(
+                &self.left,
+                &self.right,
+                self.keep.as_deref(),
+                self.in_place,
+            ))
+        } else {
+            None
+        };
+        if let Some((mut res, code)) = deployed {
             res.insert("schema_version".into(), json!(1));
             eprintln!("{}", res["status"].as_str().unwrap_or_default());
             println!("{}", Value::Object(res));

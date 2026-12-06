@@ -8,8 +8,8 @@ open NoCompiler Core Shared Rel Replace
 structure ReplacementCertificate (left right : ByteArray) where
   imageL : Elf
   imageR : Elf
-  parsesL : parseElfWith imageL.page machine left = some imageL
-  parsesR : parseElfWith imageR.page machine right = some imageR
+  parsesL : parseElfWith pageRules machine left = some imageL
+  parsesR : parseElfWith pageRules machine right = some imageR
   codeL : Code
   codeR : Code
   domL : Dom
