@@ -68,15 +68,18 @@ def flagUpdates (flags : FlagExp 32 Reg) (update suppress : Bool) : List Op :=
   else [.opaque .itActive [none] [],
     .ite (.eq (.reg none) (.lit 0#32)) [.setFlags flags] []]
 
-def writeValue (rd : Reg4) (value : VExp 32 Reg) (setFlags suppress : Bool)
+def writeValueBody (rd : Reg4) (value : VExp 32 Reg) (setFlags suppress : Bool)
     (carry : Option Bool) (width : Nat) : List Op :=
   let cin := match carry with
     | none => CExp.flag .c
     | some b => if b then .tt else .not .tt
   let written := VExp.reg (some rd)
-  withIT false width
-    ([.guard (if rd = Reg4.pc then .not .tt else .tt), .setReg (some rd) value] ++
-      flagUpdates (.nzc written cin) setFlags suppress ++ fallthrough width)
+  [.guard (if rd = Reg4.pc then .not .tt else .tt), .setReg (some rd) value] ++
+    flagUpdates (.nzc written cin) setFlags suppress ++ fallthrough width
+
+def writeValue (rd : Reg4) (value : VExp 32 Reg) (setFlags suppress : Bool)
+    (carry : Option Bool) (width : Nat) : List Op :=
+  withIT false width (writeValueBody rd value setFlags suppress carry width)
 
 abbrev moveImmediate (rd : Reg4) (value : Word32) (setFlags suppress : Bool)
     (carry : Option Bool) (width : Nat) : List Op :=
@@ -312,7 +315,7 @@ private theorem seqR_ok_nil (s : MState 32 Reg Aux)
     (k : MState 32 Reg Aux → Out 32 Reg Aux × List (Ev 32)) :
     seqR (.ok s, []) k = k s := by simp [seqR]
 
-private theorem withIT_linear_run (width : Nat) (body : List Op) (s : State) :
+theorem withIT_linear_run (width : Nat) (body : List Op) (s : State) :
     MOp.run sem (withIT false width body) (view s) =
       if s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV then
         (.ok (view ((s.setPc (s.pc + BitVec.ofNat 32 width)).advanceIT)), [])
@@ -371,7 +374,7 @@ theorem writeValue_run (rd : Reg4) (value : VExp 32 Reg) (sf sup : Bool)
     MOp.run sem (writeValue rd value sf sup carry width) (view s) =
       ((moveResult rd (value.eval (view s)) sf sup carry width s).elim .fault
         (fun s' => .ok (view s')), []) := by
-  unfold writeValue
+  unfold writeValue writeValueBody
   rw [withIT_linear_run]
   by_cases hin : s.itState.toNat &&& 15 = 0 <;>
   by_cases hcond : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true <;>

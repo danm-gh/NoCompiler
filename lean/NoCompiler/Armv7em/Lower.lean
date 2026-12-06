@@ -1,3 +1,4 @@
+import NoCompiler.Armv7em.Lower.Move
 import NoCompiler.Armv7em.Lower.Shift
 import NoCompiler.Armv7em.Lower.Memory
 
@@ -16,6 +17,7 @@ def lower : Instr → Option (List Op)
   | .bl imm => some (branchLink imm)
   | .bx rm => some (branchExchange rm)
   | .blx rm => some (branchLinkExchange rm)
+  | .movReg rd rm sf width => some (registerMove rd rm sf width)
   | .movt rd imm => some (moveTop rd imm)
   | .movImm rd value sf sup carry width => some (moveImmediate rd value sf sup carry width)
   | .mvnImm rd value sf carry => some (moveImmediate rd (~~~value) sf false carry 4)
@@ -79,6 +81,7 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
     subst ops
     rw [rsbImm_exec]
     exact congrArg Prod.fst (arithmetic_run rd rn true imm true false sf sup width s)
+  case movReg rd rm sf width => subst ops; rw [registerMove_run prof]
   case movt rd imm => subst ops; rw [moveTop_run prof]
   case shiftImm st rd rm amt sf sup width => subst ops; rw [shiftedWrite_run prof]
   case mvnReg rd rm st amt sf sup width => subst ops; rw [shiftedNot_run prof]
@@ -199,6 +202,13 @@ def isa (prof : Profile) : IsaLowering 32 where
       rw [show MOp.run sem (arithmeticImmediate rd (.not (readReg rn)) (.lit imm) true false sf sup width) (view s) =
         _ from arithmetic_run rd rn true imm true false sf sup width s]
       simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case movReg rd rm sf width =>
+      subst ops
+      rw [registerMove_run prof] at hnf ⊢
+      have hex : exec prof (.movReg rd rm sf width) s ≠ none := by
+        intro he
+        exact hnf (by rw [he]; rfl)
+      simp [registerMove_ok prof P rd rm sf width s hex]
     case movt rd imm =>
       subst ops
       rw [moveTop_run prof]

@@ -586,6 +586,52 @@ theorem loadTransfer_literal (f : Fn) (S : Ty) (pc : Addr32) (dest : Reg4)
       else some (Fn.writeFresh S dest (max f.fresh (S.maxVar + 1))
         (if acc.signed then 2 ^ 32 else 2 ^ (8 * acc.bytes))) := rfl
 
+/-- Typed facts, the current program counter, and the one known lowering temporary. -/
+structure ValueFlow where
+  ty : Ty
+  pc : Addr32
+  scratch : Word32 := 0
+
+namespace ValueFlow
+
+def reg (q : ValueFlow) : Lower.Reg → Option Word32
+  | none => some q.scratch
+  | some _ => none
+
+def flag : Shared.FlagBit → Option Bool := fun _ => none
+
+def test (q : ValueFlow) (c : Shared.CExp 32 Lower.Reg) : Option Bool :=
+  Generic.Known.cond q.reg q.pc flag c
+
+def step (f : Fn) (q : ValueFlow) : Lower.Op → Option ValueFlow
+  | .setReg (some dest) e =>
+    (f.assignTransfer q.ty q.pc dest e).map fun ty => { q with ty }
+  | .setReg none e =>
+    (Generic.Known.eval q.reg q.pc flag e).map fun scratch => { q with scratch }
+  | .setPc e =>
+    (Generic.Known.eval q.reg q.pc flag e).map fun pc => { q with pc }
+  | .setFlags _ => some { q with ty := { q.ty with flags := none } }
+  | .guard c => if q.test c = some true then some q else none
+  | .opaque .itActive [none] [] =>
+    some { q with scratch := if q.ty.it.toNat &&& 15 = 0 then 0 else 1 }
+  | .opaque .advanceIT [] [] =>
+    some { q with ty := { q.ty with it := Lower.Flow.advance q.ty.it } }
+  | _ => none
+
+def transfer (f : Fn) : Generic.Transfer 32 Lower.Reg Lower.Opaque ValueFlow where
+  step := step f
+  assume q c taken := if q.test c = some (!taken) then none else some q
+
+def check (f : Fn) (S : Ty) (pc : Addr32) (ops : List Lower.Op) (post : ValueFlow → Bool) : Bool :=
+  (transfer f).check ops ⟨S, pc, 0⟩ post
+
+end ValueFlow
+
+def checkWriteValue (f : Fn) (k : Nat) (S : Ty) (rd : Reg4) (value : Shared.VExp 32 Lower.Reg)
+    (sf sup : Bool) (carry : Option Bool) (width : Nat) : Bool :=
+  ValueFlow.check f S (f.pcOf k) (Lower.writeValueBody rd value sf sup carry width)
+    (fun q => q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) q.ty)
+
 /-- Check that executing `i` (assumed NOT skipped by IT) from state `S` at index `k` satisfies all
     memory permissions, profile constraints, and target edge / return obligations. -/
 def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
@@ -604,11 +650,8 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
   | .it firstCond mask =>
     Lower.checkTaken (.it firstCond mask) (f.pcOf k) S.it fun q =>
       q.pc == f.pcOf (k + 1) && f.edgeOk k (k + 1) { S with it := q.it }
-  | .movImm rd imm sf sup _ _ =>
-    if rd == Reg4.pc then false
-    else
-      let S1 := S.setReg rd (.lit (Int.ofNat imm.toNat))
-      goNext (setFlagsOpt S1 sf sup none)
+  | .movImm rd imm sf sup carry width =>
+    f.checkWriteValue k S rd (.lit imm) sf sup carry width
   | .movt rd imm16 =>
     if rd == Reg4.pc || rd == Reg4.sp then false
     else match S.reg rd with
@@ -627,12 +670,8 @@ def stepBody (f : Fn) (k : Nat) (S : Ty) (i : Instr) : Bool :=
     | none =>
       let S1 := writeFresh S rd x0 (2 ^ 32)
       goNext (if sf then { S1 with flags := none } else S1)
-  | .mvnImm rd imm sf _ =>
-    if rd == Reg4.pc then false
-    else
-      let v := (~~~imm).toNat
-      let S1 := S.setReg rd (.lit (Int.ofNat v))
-      goNext (if sf then { S1 with flags := none } else S1)
+  | .mvnImm rd imm sf carry =>
+    f.checkWriteValue k S rd (.lit (~~~imm)) sf false carry 4
   | .mvnReg rd _ _ _ sf sup _ =>
     if rd == Reg4.pc then false
     else goNext (setFlagsOpt (writeFresh S rd x0 (2 ^ 32)) sf sup none)

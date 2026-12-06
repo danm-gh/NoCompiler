@@ -148,4 +148,141 @@ theorem literalTransfer_sound {f : Fn} {E : Env32} {D : Dom32} {S S' : Ty}
   simpa [unview, view, MState.setReg, State.setReg, hdest] using hnext
 
 end Lower
+namespace Fn.ValueFlow
+
+def HoldsFrom (f : Fn) (E : Env32) (entryVal : Val) (q : ValueFlow)
+    (m : MState 32 Lower.Reg Lower.Aux) : Prop :=
+  m.pc = q.pc ∧ m.reg none = q.scratch ∧ (∀ p ∈ q.ty.regs, p.1 ≠ Reg4.pc) ∧
+  ∃ ι, Holds f E q.ty (Lower.unview m) ι ∧ ∀ x < f.fresh, ι x = entryVal x
+
+private theorem known_reg {m : MState 32 Lower.Reg Lower.Aux} {q : ValueFlow}
+    (hs : m.reg none = q.scratch) :
+    ∀ r v, q.reg r = some v → m.reg r = v := by
+  intro r v hv
+  cases r with
+  | none => simpa [reg, hs] using hv
+  | some r => simp [reg] at hv
+
+private theorem assign_noPc {f : Fn} {S S' : Ty} {pc : Addr32} {dest : Reg4}
+    {e : VExp 32 Lower.Reg} (hn : ∀ p ∈ S.regs, p.1 ≠ Reg4.pc)
+    (hc : f.assignTransfer S pc dest e = some S') :
+    ∀ p ∈ S'.regs, p.1 ≠ Reg4.pc := by
+  by_cases hd : dest = Reg4.pc
+  · simp [Fn.assignTransfer, hd] at hc
+  cases hv : Lower.affine S pc e <;> simp [Fn.assignTransfer, hd, hv] at hc <;> subst S'
+  · exact Ty.writeFresh_noPc hn hd
+  · exact Ty.setReg_noPc hn hd
+
+theorem sound {f : Fn} {E : Env32} {P : Perm32} {entryVal : Val} (sf : StructFacts f) :
+    Generic.Transfer.Sound (transfer f) Lower.sem P (HoldsFrom f E entryVal) := by
+  constructor
+  · intro q q' op m hc hm
+    obtain ⟨hpc, hs, hn, ι, h, hl⟩ := hm
+    cases op <;> try simp [transfer, step] at hc
+    case setReg dest e =>
+      cases dest with
+      | none =>
+        cases hv : Generic.Known.eval q.reg q.pc flag e <;> simp [transfer, step, hv] at hc
+        subst q'
+        have he := Generic.Known.eval_sound (known_reg hs) hpc (by simp [flag]) hv
+        refine ⟨m.setReg none (e.eval m), [], rfl, ⟨hpc, ?_, hn, ι, ?_, hl⟩, by simp⟩
+        · simpa [MState.setReg] using he
+        · simpa [Lower.unview, MState.setReg] using h
+      | some dest =>
+        cases hv : f.assignTransfer q.ty q.pc dest e <;> simp [transfer, step, hv] at hc
+        subst q'
+        obtain ⟨m', ι', hrun, hnext, hlow⟩ := Lower.assignTransfer_sound sf h hpc hv
+        have hm' : m.setReg (some dest) (e.eval m) = m' := by
+          simpa [MOp.step] using hrun
+        subst m'
+        refine ⟨_, [], hrun, ⟨hpc, ?_, assign_noPc hn hv, ι', hnext, ?_⟩, by simp⟩
+        · simpa [MState.setReg] using hs
+        · intro x hx
+          exact (hlow x hx).trans (hl x hx)
+    case setPc e =>
+      cases hv : Generic.Known.eval q.reg q.pc flag e <;> simp [transfer, step, hv] at hc
+      subst q'
+      have he := Generic.Known.eval_sound (known_reg hs) hpc (by simp [flag]) hv
+      refine ⟨{ m with pc := e.eval m }, [], rfl, ⟨he, hs, hn, ι, ?_, hl⟩, by simp⟩
+      have hty : { q.ty with it := m.aux.1 } = q.ty := by
+        rw [show m.aux.1 = q.ty.it from h.it]
+      have hnext := h.setPc_it hn (e.eval m) m.aux.1
+      rw [hty] at hnext
+      exact hnext
+    case setFlags fe =>
+      subst q'
+      refine ⟨{ m with flags := fe.eval m }, [], rfl, ⟨hpc, hs, hn, ι, ?_, hl⟩, by simp⟩
+      exact ⟨h.live, h.it, h.prot, h.regs, h.facts, by simp, h.slots4, h.frame⟩
+    case guard c =>
+      obtain ⟨hc, rfl⟩ := hc
+      have he := Generic.Known.cond_sound (known_reg hs) hpc (by simp [flag]) hc
+      exact ⟨m, [], by simp [MOp.step, he], ⟨hpc, hs, hn, ι, h, hl⟩, by simp⟩
+    case «opaque» op ds srcs =>
+      cases op
+      case itActive =>
+        cases ds with
+        | nil => simp [transfer, step] at hc
+        | cons r rs =>
+          cases r <;> cases rs <;> cases srcs <;> simp [transfer, step] at hc
+          subst q'
+          have hit : m.aux.1 = q.ty.it := h.it
+          let word := if q.ty.it.toNat &&& 15 = 0 then 0#32 else 1#32
+          refine ⟨m.setReg none word, [], ?_, ⟨hpc, by simp [MState.setReg, word], hn, ι, ?_, hl⟩, by simp⟩
+          · simp [MOp.step, Lower.sem, MState.setRegs, MState.setReg, hit, word]
+          · simpa [Lower.unview, MState.setReg] using h
+      case advanceIT =>
+        cases ds <;> cases srcs <;> simp [transfer, step] at hc
+        subst q'
+        let it := Lower.Flow.advance q.ty.it
+        have hit : m.aux.1 = q.ty.it := h.it
+        refine ⟨{ m with aux := (it, m.aux.2) }, [], ?_, ⟨hpc, hs, hn, ι, ?_, hl⟩, by simp⟩
+        · simp [MOp.step, Lower.sem, MState.setRegs, it, Lower.Flow.advance, hit]
+        · exact h.setPc_it hn m.pc it
+      all_goals simp [transfer, step] at hc
+  · intro q c m hm
+    have hpc := hm.1
+    have hs := hm.2.1
+    by_cases hc : q.test c = some (!c.eval m)
+    · have he := Generic.Known.cond_sound (known_reg hs) hpc (by simp [flag]) hc
+      cases hb : c.eval m <;> simp [hb] at he
+    · exact ⟨q, by simp [transfer, hc], hm⟩
+
+theorem checkExecuted_sound {f : Fn} {E : Env32} {P : Perm32} {S : Ty} {s : State}
+    {ι : Val} {prof : Profile} {i : Instr} {width : Nat} {ops : List Lower.Op}
+    {pc : Addr32} {post : ValueFlow → Bool}
+    (sf : StructFacts f) (h : Holds f E S s ι) (hpc : s.pc = pc)
+    (hn : ∀ p ∈ S.regs, p.1 ≠ Reg4.pc)
+    (htake : s.inITBlock = true → condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true)
+    (hl : Lower.lower i = some (Lower.withIT false width ops))
+    (hc : check f S pc ops post = true) :
+    ∃ s' q ι', InstrOk prof P i s ∧ exec prof i s = some s' ∧ s'.pc = q.pc ∧
+      Holds f E q.ty s' ι' ∧ (∀ x < f.fresh, ι' x = ι x) ∧ post q = true := by
+  have hi : HoldsFrom f E ι ⟨S, pc, 0⟩ (Lower.view s) :=
+    ⟨hpc, rfl, hn, ι, Lower.unview_view s ▸ h, fun _ _ => rfl⟩
+  obtain ⟨m, es, q, hrun, hm, hp, hperm⟩ := Generic.Transfer.check_sound
+    (sound (P := P) sf) hi hc
+  have hskip : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = false := by
+    cases hs : s.inITBlock
+    · rfl
+    · simp [htake hs]
+  have hrun' : MOp.run Lower.sem (Lower.withIT false width ops) (Lower.view s) =
+      (.ok (m.setReg none 0), es) := by
+    rw [Lower.withIT_linear_run, hrun]
+    simp [hskip, seqR]
+  have hmu : Lower.unview (m.setReg none 0) = Lower.unview m := by
+    simp [Lower.unview, MState.setReg]
+  have hx := (Lower.isa prof).exec_of_run_ok (i := i) (s := s) hl (congrArg Prod.fst hrun')
+  change exec prof i s = some (Lower.unview (m.setReg none 0)) at hx
+  rw [hmu] at hx
+  have hnf : (MOp.run Lower.sem (Lower.withIT false width ops) (Lower.view s)).1 ≠ .fault := by
+    simp [hrun']
+  have hok := ((Lower.isa prof).lower_access i (Lower.withIT false width ops) s P hl hnf).mpr
+    (by
+      change ∀ e ∈ (MOp.run Lower.sem (Lower.withIT false width ops) (Lower.view s)).2, e.allowedBy P
+      simpa [hrun'] using hperm)
+  obtain ⟨hpc', _, _, ι', h', hlow⟩ := hm
+  exact ⟨Lower.unview m, q, ι', hok, hx, hpc', h', hlow, hp⟩
+
+end Fn.ValueFlow
+
 end NoCompiler.Armv7em
