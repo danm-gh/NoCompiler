@@ -61,10 +61,15 @@ globs = ["TypedTests.+"]
 name = "deploymentFixtures"
 path = "RelTests/deployment-fixtures"
 
+# The linked pairs of `nocompiler verify` at level 2 (RelTests.VerifyL2*, via `elf_file`).
+[[input_dir]]
+name = "deployExamples"
+path = "../examples/deploy"
+
 # Tests of the relational checker (NoCompiler/Rel); not part of the core library.
 [[lean_lib]]
 name = "RelTests"
-needs = ["@/deploymentFixtures"]
+needs = ["@/deploymentFixtures", "@/deployExamples"]
 globs = ["RelTests.+"]
 
 # Functional proofs on top of the type check (not part of the core library).

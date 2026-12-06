@@ -211,6 +211,26 @@ def regListIndices (mask : BitVec 16) : List Reg4 :=
   (List.range 16).filterMap fun i =>
     if h : i < 16 then if mask.getLsbD i then some ⟨i, h⟩ else none else none
 
+theorem popcount16_eq_length (rl : BitVec 16) :
+    popcount16 rl = (regListIndices rl).length := by
+  unfold popcount16 regListIndices
+  suffices ∀ (l : List Nat) (acc : Nat), (∀ i ∈ l, i < 16) →
+      l.foldl (fun a i => if rl.getLsbD i then a + 1 else a) acc =
+      acc + (l.filterMap (fun i => if h : i < 16 then if rl.getLsbD i then some (⟨i, h⟩ : Reg4) else none else none)).length by
+    simpa using this (List.range 16) 0 (fun i hi => List.mem_range.1 hi)
+  intro l
+  induction l with
+  | nil => intro acc _; simp
+  | cons x xs ih =>
+    intro acc hlt
+    have hx : x < 16 := hlt x (List.mem_cons_self ..)
+    simp only [List.foldl_cons, List.filterMap_cons, hx, ↓reduceDIte]
+    cases rl.getLsbD x
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      exact ih acc (fun i hi => hlt i (List.mem_cons_of_mem _ hi))
+    · simp only [↓reduceIte, List.length_cons]
+      rw [ih (acc + 1) (fun i hi => hlt i (List.mem_cons_of_mem _ hi))]; omega
+
 def alignDown4 (a : Addr32) : Addr32 := a &&& 0xFFFFFFFC#32
 
 /-- Effective address of a single load/store (returns `(ea, writeback?)`). -/
