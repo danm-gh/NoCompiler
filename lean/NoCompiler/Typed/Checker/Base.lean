@@ -11,7 +11,7 @@ the rules (the rules themselves are in Check.lean and ArithExt.lean).
 The type checker for safe functions, run on the decoded code image.
 
 A function is checked against a record of state types, one per instruction (the proof's
-D8; the Rust checker exports it, docs/typed/checkers.md). The record is a hint: every rule
+D8; the Rust checker exports it, docs/implementation/checker.md). The record is a hint: every rule
 is re-checked here, locally, instruction by instruction and edge by edge (T1), against
 the instructions `Code.instr` decodes from the image — never against assembly text.
 
@@ -135,7 +135,7 @@ structure HCap where
   origin : Option Nat := none
   deriving DecidableEq, Repr
 
-/-- Where the entailments of a point get their certificates (docs/typed/checkers.md "Certificates"):
+/-- Where the entailments of a point get their certificates (docs/implementation/checker.md "Certificates"):
     `search` runs the (untrusted) search; `log tag` also prints each certificate it finds
     (`CERT tag goal ::: certs`, by `dbgTrace`, for compiled evaluation to record them; the tag
     names the point, and the types derived from the point's type keep it); `table`

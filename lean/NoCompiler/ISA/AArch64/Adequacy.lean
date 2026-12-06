@@ -12,7 +12,7 @@ The machine `A64.HwStep svc` is upstream's step relation (`Arm64.Step`, in the u
 fetch the word at pc from memory (4-byte aligned, executable, decodable: upstream's
 `Program.fetchMem`), execute it with upstream's evaluator and a supervisor-call handler `svc`,
 or halt when nothing can be fetched; and, where the word is an instruction of nocompiler's
-extension layer (`fetchExt`, docs/isa/a64-extensions.md), the extension's execution instead of
+extension layer (`fetchExt`, docs/implementation/isa/aarch64.md), the extension's execution instead of
 the halt. It checks no permission of nocompiler's and knows no image.
 The step is restated here so that upstream's Linux syscall model stays out of the trusted base;
 the restatement is checked against upstream's (scripts/arm64/upstream-step/).
@@ -65,7 +65,7 @@ def fetchExt (m : Arm64.Memory) (pc : Word) : Option Ext.Instr :=
     | some (.inr i) => some i
     | _ => none
 
-/-- The machine with the extension layer (docs/isa/a64-extensions.md): upstream's machine where
+/-- The machine with the extension layer (docs/implementation/isa/aarch64.md): upstream's machine where
     the word is not an extension instruction, and the extension's execution where it is (where
     upstream's machine would halt). -/
 inductive HwStep (svc : Arm64.State → Arm64.State) : Arm64.State → Arm64.State → Prop
@@ -275,7 +275,7 @@ theorem exec_mem_wr {i : Arm64.Instr} {s : Arm64.State} {a : Word} {n : Nat} (h 
 /-- The machine's supervisor-call handler keeps to the contract the proofs assume (`sysEnv`,
     Env.lean): for a call the contract admits, its result is one the contract allows. What a
     result says of the machine holds for such handlers; Linux's is assumed to be one
-    (docs/isa/trust.md). -/
+    (docs/trust.md). -/
 def HandlerOk (svc : Arm64.State → Arm64.State) : Prop :=
   ∀ s, (∃ c ∈ sysEnv.calls, xr s 8 = c.num) → sysEnv.step s (svc s)
 

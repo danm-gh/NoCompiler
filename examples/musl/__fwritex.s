@@ -1,6 +1,6 @@
 # musl 1.2.5 src/stdio/fwrite.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/memory-safety/musl-rv64/build.sh.
 # Instructions as compiled, unchanged (benchmarks/memory-safety/musl-rv64/verify.sh checks the bytes).
-# Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
+# Annotations are the lines that start with hash-colon (docs/reference/syntax.md).
 # Predicted (batch 3, fixed before compiling): reject profile
 # Expected now (after reading the compiled code): reject: f->write is called through a register twice (tail call jalr zero, 0(t1) at 0x70; jalr ra, 0(a3) at 0xb8), outside S1. The memcpy into f->wpos would also fail: that buffer's pointer is read from memory and no capability for it is held.
 #! expect __fwritex: reject profile

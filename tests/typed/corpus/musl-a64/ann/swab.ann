@@ -1,6 +1,6 @@
 # musl 1.2.5 src/string/swab.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/memory-safety/musl-a64/build.sh.
 # Instructions as compiled, unchanged (benchmarks/memory-safety/musl-a64/verify.sh checks the bytes).
-# Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
+# Annotations are the lines that start with hash-colon (docs/reference/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): accept (0 <= n < 2^63, as on RISC-V)
 # Expected now (after running the checker): accept. Signed n with 0 <= n < 2^63, as on RISC-V.
 #! expect swab: accept

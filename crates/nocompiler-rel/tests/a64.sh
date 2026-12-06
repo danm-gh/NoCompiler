@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AArch64 equivalence (`nocompiler equiv prove` on AArch64 pairs, docs/typed/relational.md "AArch64"): each case is
+# AArch64 equivalence (`nocompiler equiv prove` on AArch64 pairs, docs/specification/equivalence.md "AArch64"): each case is
 # two functions of examples/rel/a64 and the expected verdict. `accept` cases must end with a
 # theorem whose axioms are the standard ones (and `native_decide`'s in native mode); `reject`
 # cases must be rejected. The pairs: clang 15 at different levels and CPU models of the same C
@@ -72,7 +72,7 @@ for f in sum dot fill absdiff clamp sel mul3add isum count_lt bytesum maxv copy;
 done
 # clang -O1 against -O3 -mcpu=neoverse-n1 and -O2 -mcpu=cortex-a53 (other scheduling and
 # instruction choice; their loops are unrolled four times with a remainder loop, which the
-# certificates do not express yet: docs/typed/relational.md)
+# certificates do not express yet: docs/specification/equivalence.md)
 for f in absdiff clamp sel mul3add; do
     run accept pairs_O1.s:$f pairs_n1.s:$f
     run accept pairs_O1.s:$f pairs_a53.s:$f

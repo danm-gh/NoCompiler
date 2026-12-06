@@ -2,15 +2,15 @@
 
 Every guarantee is a statement about runs of a step relation over the Lean machine model. This
 page defines the RV64 relations; AArch64 (`A64.Step`, `HwStepUp`) and ARMv7E-M (`Armv7em.Step`)
-have the same shape ([isa/armv7em.md](../isa/armv7em.md), [trust.md](../trust.md#trusted-aarch64)).
-The system-call model is in [isa/environment.md](../isa/environment.md). What the results built on
+have the same shape ([isa/armv7em.md](../implementation/isa/armv7em.md), [trust.md](../trust.md#trusted-aarch64)).
+The system-call model is in [specification/environment.md](environment.md). What the results built on
 these relations claim is in [memory-safety.md](memory-safety.md) and [equivalence.md](equivalence.md).
 
 ## Two step relations
 
 - `HwStep` is the machine: fetch the 32-bit word at `pc` from memory, decode it
   (`lean/isa/rv64/NoCompiler/Isa.lean`), execute it (`lean/isa/rv64/NoCompiler/Machine.lean`), or hand an
-  `ecall` to the environment model (`lean/NoCompiler/Env.lean`, [environment.md](../isa/environment.md)).
+  `ecall` to the environment model (`lean/NoCompiler/Env.lean`, [environment.md](environment.md)).
   It checks no permission.
 - `Step c P` is what proofs and the checker reason about. The instruction comes from the
   code image `c` (the `.text` words), not from memory, and every load, store and syscall

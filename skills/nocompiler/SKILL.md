@@ -8,17 +8,19 @@ description: Write, check, and prove NoCompiler Typed Assembly for RV64 and AArc
 NoCompiler checks RV64 and AArch64 machine code with one command, `nocompiler`.
 The commands, flags, annotation grammar and messages are the same for both; the
 target comes from `--target riscv64|aarch64`, the ELF header of `--image`, or the
-file's instructions (AArch64 profile and register names: docs/typed/syntax.md,
-"Targets"). For AArch64, `nocompiler safe check|prove` are available; `equiv`,
-`verify`, `link`, `--certs` and `--object` are RISC-V only for now.
+file's instructions (AArch64 profile and register names: docs/reference/syntax.md,
+"Targets"). For AArch64, `nocompiler safe check|prove` are available; `equiv check`,
+`--certs` and `--object` are RISC-V only for now.
 
 - `nocompiler safe`: memory safety of typed assembly under explicit contracts;
-- `nocompiler equiv`: equivalence of two functions;
-- `nocompiler verify`: both, as one Lean 4 theorem.
+- `nocompiler equiv`: equivalence (or refinement) of an original and a candidate:
+  two functions (`equiv prove ORIG.s:fn OPT.s:fn`), a linked program with some
+  functions replaced (`equiv prove ORIG.elf CAND.s --function fn`), or two whole
+  programs (`--scope program|deployment`). The report's `scope` says which.
 
 Each has a fast Rust checker for diagnostics and a Lean 4 proof for the verdict.
 Proofs are about the linked ELF, which must match the intended deployment
-artifact. `prove` and `verify` write and check Lean modules, so run them inside
+artifact. `prove` writes and checks Lean modules, so run them inside
 a NoCompiler checkout (they use its `lean/` directory).
 
 ```sh
@@ -32,7 +34,7 @@ cargo build --locked --release -p nocompiler-cli   # target/release/nocompiler
 nocompiler safe check examples/typed/sum.s
 ```
 
-Read the [annotation grammar](../../docs/specification/typed-assembly.md) before writing or
+Read the [annotation grammar](../../docs/reference/syntax.md) before writing or
 changing contracts. Describe the function's entry registers, accessible regions
 and permissions, and stack use. Add invariants at loop entries and a decreases
 measure when the proof requires termination. Check call-site obligations
@@ -58,16 +60,15 @@ entry contract.
 ## Prove a rewrite equivalent
 
 ```sh
-nocompiler equiv prove ORIG.s:fn OPT.s:fn --outs a0 --prove   # the Lean theorem, as JSON
-nocompiler verify ORIG.s:fn OPT.s:fn --outs a0                # equivalence and memory safety
+nocompiler equiv check ORIG.s:fn OPT.s:fn --outs a0           # the Rust checker's verdict
+nocompiler equiv prove ORIG.s:fn OPT.s:fn --outs a0           # the Lean theorem, as JSON
 ```
 
 `--outs` names the result registers (`--outs ''` for none: memory only). The
 verdict is `accept` with a `proof` status (`total`: both functions terminate and
 agree on every input satisfying the precondition) or a rejection with the
-reasons. `verify` prints one line: "safe and equivalent" (both sides have typed
-signatures and are proved memory safe), "equivalent; memory safety not
-established: ..." or "rejected". The theorem is conditional on the
+reasons. When both sides have typed signatures the theorem also covers memory
+safety of the candidate under the original's contract. The theorem is conditional on the
 precondition: the signatures' entry conditions, or the facts you state with
 `--sext a0,a1` (int32 arguments), `--range REG:LO:HI`, `--region REG:OFF:LEN`
 (disjoint buffers) and `--pre`. State only what the callers guarantee.

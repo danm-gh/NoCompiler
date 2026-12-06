@@ -217,7 +217,8 @@ pub(crate) fn goals_head(head: &str, goals: &[GoalItem]) -> Result<String, Strin
             autos.join("\n")
         ));
     }
-    let mut defs = String::from("\n-- goals proved by hand (docs/typed/relational.md)\n");
+    let mut defs =
+        String::from("\n-- goals proved by hand (docs/implementation/relational-checker.md)\n");
     for g in goals {
         let n = &g.name;
         defs += &format!("def hg_{n} : List (Tm × Bool) := {}\n", g.lits);

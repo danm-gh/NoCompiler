@@ -202,7 +202,7 @@ def hypsOf (f : Fn) (S : Ty) : List Constr := S.facts ++ f.baseFacts
 
 /-- Signature restrictions: `borrow` of unguarded `.bytes` capabilities, no `take`/`give`/tokens/
     heap (all checked explicitly, fail-closed). With `fields` (the checked function's own
-    signature), borrows may carry `fields` and `outFields` (docs/typed/thumb-caps.md, M1);
+    signature), borrows may carry `fields` and `outFields` (docs/implementation/isa/armv7em-capabilities.md, M1);
     a callee's may not. -/
 def sigOkWith (fields : Bool) (σ : Typed.Sig) : Bool :=
   !σ.isPartial &&

@@ -1,6 +1,6 @@
 # musl 1.2.5 src/exit/_Exit.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/memory-safety/musl-rv64/build.sh.
 # Instructions as compiled, unchanged (benchmarks/memory-safety/musl-rv64/verify.sh checks the bytes).
-# Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
+# Annotations are the lines that start with hash-colon (docs/reference/syntax.md).
 # Predicted (batch 3, fixed before compiling): accept
 # Expected now (after reading the compiled code): accept: ecall 94 has no successor; the exit loop after it is unreachable, so its head is annotated 'where false' (true of an unreachable point).
 #! expect _Exit: accept

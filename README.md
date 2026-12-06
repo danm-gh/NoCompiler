@@ -20,7 +20,7 @@ NoCompiler is a typed assembly framework for formally verifying memory safety an
 - **Verifiable compilation target:** Auto-generates typed RV64 assembly from supported Rust and C/C++ functions.
 - **Binary analysis toolkit**: Supports binary analysis through disassembly, decompilation, and structural analysis.
 
-**Architecture Support** ([matrix](docs/specification/support-matrix.md))
+**Architecture Support** ([matrix](docs/reference/support-matrix.md))
 
 | Feature | RISC-V (RV64) | AArch64 | Thumb-2 (ARMv7E-M, experimental) |
 |---|:---:|:---:|:---:|
@@ -30,7 +30,7 @@ NoCompiler is a typed assembly framework for formally verifying memory safety an
 | Compilation from C/C++ | ✅ | — | — |
 | Compilation from Rust | ✅ | — | — |
 
-Below is an example of a typed RV64 function (grammar: [docs/specification/typed-assembly.md](docs/specification/typed-assembly.md)):
+Below is an example of a typed RV64 function (grammar: [docs/reference/syntax.md](docs/reference/syntax.md)):
 
 ```asm
 #: fn sum [ρ, n]
@@ -94,15 +94,15 @@ nocompiler compile --manifest-path examples/rust-typed/fixtures/word_ops/Cargo.t
 nocompiler safe check examples/typed/sum.s
 nocompiler safe prove examples/typed/sum.s
 nocompiler safe link A.s B.s
-# A compiled function as checkable text, tied to the object's bytes (docs/guides/cli.md)
+# A compiled function as checkable text, tied to the object's bytes (docs/reference/cli.md)
 nocompiler safe skeleton foo.o --function foo -o foo.s    # then add #: lines (safe annotate)
 nocompiler safe verify-text foo.s foo.o
 
 ########## Functional Equivalence Verification ##########
 # Request a Lean equivalence proof for two functions.
 nocompiler equiv prove examples/rel/sum.s examples/rel/sum_endptr.s --prove --kernel
-# Request an RV64 replacement proof under the original typed contract.
-nocompiler verify examples/rel/sum.s examples/rel/sum_endptr.s
+# Prove a linked program with FUNC replaced by a candidate (program scope).
+nocompiler equiv prove ORIG.elf CAND.s --function FUNC
 
 ########## Binary Analysis Toolkit  #####################
 # NoCompiler also provides a binary analysis toolkit supporting ELF,

@@ -32,7 +32,7 @@ programs with their expected verdicts, which every checker must agree on.
   - ledger output.
 - The note's examples (`sum`, stack buffer and call, `malloc`/`free` contracts) and one
   rejected case per rule.
-- The export of parsed programs for the Lean checker ([typed/](typed)).
+- The export of parsed programs for the Lean checker ([implementation/checker.md](implementation/checker.md)).
 - Restoring the machine model's oracle tests (decoding against llvm-mc, semantics against
   qemu and Sail) as `crates/nocompiler-rv`.
 - Keeping the binary analysis toolkit and decompiler building and tested.

@@ -2235,7 +2235,7 @@ condition, with the polarity the check needs (`(c, false) :: P` when it needs `c
 proof that no environment satisfies them (`HandGoal`) settles the condition before the search is
 asked; an entry also settles any path that contains its literals, and each query of the search
 (`ref`) that contains them. `prove` writes the goals it could not decide as such statements, with
-`sorry` slots (docs/typed/relational.md, "Goals proved by hand"). -/
+`sorry` slots (docs/implementation/relational-checker.md, "Goals proved by hand"). -/
 
 /-- No environment satisfies the literals. -/
 abbrev HandGoal (e : List (Tm × Bool)) : Prop := ∀ ρ : Env, (∀ q ∈ e, q.1.B ρ = q.2) → False

@@ -1,6 +1,6 @@
 # musl 1.2.5 src/string/memccpy.c (MIT, see examples/musl/COPYRIGHT), compiled for AArch64 by benchmarks/memory-safety/musl-a64/build.sh.
 # Instructions as compiled, unchanged (benchmarks/memory-safety/musl-a64/verify.sh checks the bytes).
-# Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
+# Annotations are the lines that start with hash-colon (docs/reference/syntax.md).
 # Predicted (fixed after reading the compiled code, before running the checker): reject (eor alignment test at 0x0 as on RISC-V; backward edges to non-loop blocks)
 # Expected now (after running the checker): reject: S2 (non-nested [0x10,0x208]/[0x1f4,0x21c]; the word loop exits back into the byte loop), as on RISC-V. Then the alignment test (s ^ d) & 7 is eor (0x0): no rule, as RISC-V xor.
 #! expect memccpy: reject loop-inv

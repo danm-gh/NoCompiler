@@ -3,7 +3,7 @@ import NoCompiler.ISA.RV64.Step
 import NoCompiler.Typed.Lang
 
 /-
-The environment of `svc #0` on AArch64: what a system call does (docs/isa/environment.md).
+The environment of `svc #0` on AArch64: what a system call does (docs/specification/environment.md).
 
 The ISA hands `svc #0` to the kernel, so upstream's semantics leaves it to a handler
 (`Arm64.execInstWithSvc svc`). nocompiler's machine takes the handler as a contract
@@ -35,7 +35,7 @@ any bytes), file descriptors, signals (no handler runs), other threads or proces
 this process's memory. A firmware contract (another kernel, a hypervisor call table) is a
 second `SysContract`; the checker's rule and its proof take any contract.
 
-Part of the trusted base of an AArch64 result that makes system calls (docs/isa/trust.md).
+Part of the trusted base of an AArch64 result that makes system calls (docs/trust.md).
 -/
 namespace NoCompiler.A64
 open NoCompiler.Typed

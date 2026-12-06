@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Certificates for the kernel check (docs/typed/checkers.md "Certificates").
+"""Certificates for the kernel check (docs/implementation/checker.md "Certificates").
 
 Input: a generated module with the record and `def code` (the linked .text), as
 `corpus.py --link --keep DIR` writes it. Each function is evaluated point by point with every

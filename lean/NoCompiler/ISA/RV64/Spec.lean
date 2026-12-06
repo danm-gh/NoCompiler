@@ -2,7 +2,7 @@ import NoCompiler.ISA.RV64.Adequacy
 import NoCompiler.Rel.Composition.CallProof
 
 /-
-Function specifications (docs/isa/spec.md).
+Function specifications (docs/specification/memory-safety.md).
 
 A `Spec α` is parameterised by `α`, the logical arguments (an array as a
 list, a length, a base pointer). It gives a precondition, a postcondition on

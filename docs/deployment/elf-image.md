@@ -3,7 +3,7 @@
 `lean/NoCompiler/Deployment/Image.lean` reads what an ELF file says about the bytes of a program,
 for binding a proof about code to the bytes of a file (guarantee level L2). It is the first layer
 of P1-B (plan v4): the code-image binding through each ISA's fetch and decode builds on it, and
-`nocompiler verify` at L2 states its theorem over it.
+`nocompiler equiv prove` on linked ELF files states its theorem over it.
 
 ## What it accepts
 
@@ -87,11 +87,11 @@ a one-word slice; rejections: a changed word, the other binary's code, the code 
 a misaligned RV64 base, a load base that breaks AArch64 alignment, an odd Thumb base, swapped
 halfwords of a 32-bit Thumb instruction, a halfword past the executable segment.
 
-## `nocompiler verify` on linked ELF files (level 2)
+## `nocompiler equiv prove` on linked ELF files (function scope, bound to the files)
 
 ```
-nocompiler verify LEFT.elf:FUNCTION RIGHT.elf:FUNCTION [--keep DIR]
-nocompiler verify LEFT.elf:0xSTART:0xEND RIGHT.elf:0xSTART:0xEND        # stripped files
+nocompiler equiv prove LEFT.elf RIGHT.elf --function FUNCTION [--keep DIR]
+nocompiler equiv prove LEFT.elf RIGHT.elf --function FUNCTION=0xSTART:0xEND        # stripped right file        # stripped files
 ```
 
 When both sides are RV64 or AArch64 ELF files (`crates/nocompiler-rel/src/deploy.rs`), the
@@ -116,7 +116,7 @@ than 0 is not covered, because the code image and the proof use absolute address
 
 The JSON verdict has:
 
-- `status`: `verified-l2`, `not-established` or `invalid-input`;
+- `status`: `proved`, `not-established` or `invalid-input`, with `scope: function`, `route: elf-binding`;
 - `theorem`, `hypotheses`, `axioms`;
 - `images`: path, SHA-256, type, `.text` address;
 - `linux_model`;
@@ -127,7 +127,7 @@ Limitations:
 - The level-1 theorem is `PartialEquiv` with no typed contract, because a file carries no
   signatures. Pairs whose equivalence needs a precondition are rejected.
 - `.text` must be whole aligned 32-bit words. Thumb-2 and RV64C files are bound in Lean
-  (`thumbBind_loaded`, `rvcBind_loaded`), but `verify` does not take them yet.
+  (`thumbBind_loaded`, `rvcBind_loaded`), but `equiv prove` does not take them yet.
 
 Examples: `examples/deploy/build.sh` builds the pairs and `examples/deploy/check.sh` checks them.
 The pairs are RV64 `ET_EXEC` (`add3`) and dynamically linked AArch64 PIEs (`sum`, by symbol and by
@@ -137,7 +137,7 @@ pair checked against another file, which fails at `boundL`.
 ### In place (`--in-place`)
 
 ```
-nocompiler verify ORIG.elf:FUNCTION NEW.elf:FUNCTION --in-place
+nocompiler equiv prove ORIG.elf NEW.elf --function FUNCTION --in-place
 ```
 
 Both files must be `ET_EXEC` (Linux loader model), with the two functions at the same address. The

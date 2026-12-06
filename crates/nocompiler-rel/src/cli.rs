@@ -17,7 +17,7 @@
 //! `check`: a verdict on two straight-line functions from a shared term graph (check.rs).
 //! `infer`: prints candidate certificates in the text notation of src/relcert.rs, best first,
 //! separated by lines `---`. Nothing printed is trusted: `prove` has the Lean
-//! checker decide (docs/typed/relational.md).
+//! checker decide (docs/specification/equivalence.md).
 
 use crate::emu::Code;
 use crate::{check, infer, prove, relcert, rules, sigpre, smt};
@@ -374,7 +374,7 @@ pub struct ProveArgs {
     #[arg(long)]
     keep: Option<String>,
     /// RV64 normalization rules and their proof provenance; its `(goal …)` items are goals of
-    /// the path checker proved by hand (docs/typed/relational.md, "Goals proved by hand").
+    /// the path checker proved by hand (docs/implementation/relational-checker.md, "Goals proved by hand").
     #[arg(long, alias = "hand")]
     lemmas: Option<String>,
     /// Report each path-checker goal still undecided after N seconds as a goal to prove by hand

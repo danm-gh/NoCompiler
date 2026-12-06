@@ -1,7 +1,7 @@
 # musl 1.2.5 src/string/memchr.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/memory-safety/musl-rv64/build.sh
 # with -mllvm -riscv-disable-using-constant-pool-for-large-ints -mllvm -jump-is-expensive=false
 # (constants inline; && kept as branches). Instructions as compiled, unchanged (verify.sh).
-# Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
+# Annotations are the lines that start with hash-colon (docs/reference/syntax.md).
 # Predicted (fixed before building this variant): reject
 # Checker note: the join at 0x44 first lacked a5 (the saved boolean); with it, the checker showed
 # that int(n) allows n = 2^64 (s = 0), where sltu gives 0 although n != 0. The C type is

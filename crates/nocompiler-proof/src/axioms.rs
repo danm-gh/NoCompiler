@@ -3,7 +3,7 @@
 
 use crate::lean_runtime::{self, Limits, Mode, Run};
 use std::path::Path;
-/// The axioms a proof in the Lean core may use (docs/isa/trust.md); anything else (`sorryAx`,
+/// The axioms a proof in the Lean core may use (docs/trust.md); anything else (`sorryAx`,
 /// a user axiom, `Lean.ofReduceBool` from `native_decide`) means not proved.
 pub const STANDARD_AXIOMS: [&str; 3] = ["propext", "Classical.choice", "Quot.sound"];
 

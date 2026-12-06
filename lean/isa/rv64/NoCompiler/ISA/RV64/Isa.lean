@@ -1,12 +1,12 @@
 /-
 nocompiler instruction set: RV64IM + Zba + Zbb in user mode, without the C
-extension (docs/isa/README.md), as an abstract syntax with a decoder from the
+extension (docs/specification/README.md), as an abstract syntax with a decoder from the
 32-bit instruction word and an encoder back.
 
 The decoder is part of the trusted base: it is what turns the bytes of a
 binary into the instructions a proof talks about. It is checked against
 llvm-objdump and against the Rust decoder by the differential tests (being
-restored as crates/nocompiler-rv; docs/isa/trust.md), and `decode_encode` below proves the two directions of
+restored as crates/nocompiler-rv; docs/trust.md), and `decode_encode` below proves the two directions of
 this file agree.
 
 Not in the profile, so `decode` returns `none` for them and a proof can never

@@ -2,7 +2,7 @@ import NoCompiler.Rel.Replacement.Mixed
 
 /-!
 Whole-program replacement in place on the mixed-width RV64 machine with **several replaced
-regions** (docs/rel/multi-region.md). This generalizes `Rel/ReplaceMixed` (one region, `refineM`)
+regions** (docs/implementation/multi-region.md). This generalizes `Rel/ReplaceMixed` (one region, `refineM`)
 to regions `g₁ … gₙ` with domains `D₁ … Dₙ`, the zone `Z` covering all replaced code bytes
 (`Z = Z₁ ∪ … ∪ Zₙ` in the ELF instance).
 

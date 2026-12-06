@@ -1,5 +1,5 @@
 # examples/typed/src/cobs.c (bcb19fed), compiled by benchmarks/memory-safety/c-toy/build.sh, unchanged;
-# annotations are the '#:' lines (docs/typed/syntax.md). The outer loop is entered at
+# annotations are the '#:' lines (docs/reference/syntax.md). The outer loop is entered at
 # .LBB0_8, in the middle of the address interval that starts at .LBB0_7: S2 rejects it.
 # The annotations are for the natural loops (proposal P1, --loops natural).
 #! expect cobs_decode: accept

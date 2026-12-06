@@ -5,7 +5,7 @@ The parts of a signature's meaning that do not look at a machine state: the regi
 may read and write, and the Pool (D4) that returned tokens and given capabilities come from.
 The entry and exit conditions on a machine state are per ISA (`ISA/<target>/Typed/Sem`).
 
-Part of the trusted base (docs/isa/trust.md).
+Part of the trusted base (docs/trust.md).
 -/
 namespace NoCompiler.Typed
 

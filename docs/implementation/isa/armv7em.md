@@ -7,7 +7,7 @@ The Thumb-2 back end is **experimental**; it is not on par with RV64 and AArch64
 | Machine model (`lean/isa/armv7em`, `lean/NoCompiler/Armv7em`) | integer + DSP subset, below |
 | Typed checker and its soundness (`Armv7em.Fn.check_sound`, `Prog.check_sound`, `Fn.check_sound_hw`) | Lean, proved |
 | Relational checker (`Armv7em.Rel.check_sound`, on the shared `Rel.Gen`) | Lean, proved |
-| CLI: `safe check`, `safe prove --image … --export-lean …`, `equiv check/prove`, `replace prove` | supported (tests: `thumb_safe_check_accept_reject_and_prove`, `thumb_safe_link_exports_kernel_point_certificates`, `thumb_equiv_prove_elf32_and_asm` in `crates/nocompiler-cli/tests/verification.rs`) |
+| CLI: `safe check`, `safe prove --image … --export-lean …`, `equiv check/prove` (function, program and deployment scope) | supported (tests: `thumb_safe_check_accept_reject_and_prove`, `thumb_safe_link_exports_kernel_point_certificates`, `thumb_equiv_prove_elf32_and_asm` in `crates/nocompiler-cli/tests/verification.rs`) |
 | Rust typed checker (`crates/nocompiler-typed/src/thumb`) | supported; its verdict is a checker result, the Lean checker gives the proof |
 | Compilation from C/C++ or Rust | not supported |
 | Floating point (FPU, `vfp`/`fpv5`) | not supported: decodes to `fpUnsupported`, no step |
@@ -38,7 +38,7 @@ It found one disagreement, fixed with regression theorems in
 flags on the processor, and the model (and, copying it, the typed checker's and the
 relational checker's symbolic steps) left them unchanged.
 
-An independent audit of the model ([`docs/audit/thumb2-isa.md`](../audit/thumb2-isa.md),
+An independent audit of the model ([`docs/audit/thumb2-isa.md`](../../audit/thumb2-isa.md),
 with a status table mapping each finding to its fix; the harness stays on the
 `audit/thumb2-isa` branch: a spec review, an exhaustive 16-bit and sampled 32-bit decoder comparison with
 `llvm-objdump`, and 1,041 qemu tests) found the same bug (C1) and four more, fixed with
@@ -146,7 +146,7 @@ It is not enough, and a result from this checker must not be used, when:
 - memory the function touches is device memory, is shared with an interrupt handler or
   another core, or is read by DMA during the call: then the access trace is observable.
 
-Examples on linked Cortex-M4/M7 images: [`docs/specification/equivalence.md`](../specification/equivalence.md)
+Examples on linked Cortex-M4/M7 images: [`docs/specification/equivalence.md`](../../specification/equivalence.md)
 (ARMv7E-M Thumb-2 section).
 
 ## Open follow-ups

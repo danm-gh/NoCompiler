@@ -1,7 +1,7 @@
 # musl 1.2.5 src/string/memccpy.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/memory-safety/musl-rv64/build.sh
 # with -mllvm -riscv-disable-using-constant-pool-for-large-ints -mllvm -jump-is-expensive=false
 # (constants inline; && kept as branches). Instructions as compiled, unchanged (verify.sh).
-# Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
+# Annotations are the lines that start with hash-colon (docs/reference/syntax.md).
 # Predicted (fixed before building this variant): reject
 # Expected now (after reading the compiled code): reject: S2 6 violations (4 non-loop backward edges); xor alignment test, so the sd at 0x118 fails 8 | a. Annotated: signature and the three natural loops 0x18, 0x58, 0x100. Not annotated: the non-loop backward targets (joins under the natural-loop reading).
 #! expect memccpy: accept

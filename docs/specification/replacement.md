@@ -1,11 +1,14 @@
 # Whole-program replacement
 
 Design notes, derivations of the discharged hypotheses and the scans are in
-[replacement-notes.md](../rel/replacement-notes.md) (section numbers cited from code comments refer to it).
+[replacement-notes.md](../implementation/replacement-notes.md) (section numbers cited from code comments refer to it).
 
-This page specifies what `nocompiler verify ORIG.elf:FUNC CANDIDATE` proves: a function of a
-linked program is replaced by new code, and the whole program with the replacement refines the
-original. The theorem names below are the Lean names; every theorem is checked by the Lean kernel
+Replacement is a composition method, not a property. The property is equivalence or
+refinement of two programs (`equiv prove ORIG.elf CAND --function FUNC`, at `program` or
+`deployment` scope); replacement is how the checker establishes it when the programs differ in a
+few functions: a region theorem for each replaced function, composed with the unchanged context.
+This page specifies those theorems: a function of a linked program is replaced by new code, and
+the whole program with the replacement refines the original. The theorem names below are the Lean names; every theorem is checked by the Lean kernel
 with the standard axioms only.
 
 ## 1. What is replaced
@@ -86,7 +89,7 @@ The RV64 process instance (`Rel/ReplaceMixed`, `Rel/ReplaceMixedDead`):
   `N` bytes below the entry `sp`, may differ until the original overwrites it, checked by the
   stack map `stackOk`).
 - Several regions of one program: `refineMM` / `prefixMM` (`Rel/ReplaceMixedMulti`,
-  [multi-region.md](../rel/multi-region.md)).
+  [multi-region.md](../implementation/multi-region.md)).
 - `prefix*` variants drop termination: every running prefix of the candidate is matched.
 
 The generated **whole-program theorem** is `L4Gen.<NAME>.Main.l4_contracts`. Both processes start
@@ -136,10 +139,14 @@ obligations. The report lists each remaining hypothesis with its class and Lean 
 
 ## 6. CLI
 
-    nocompiler verify ORIG.elf:FUNC CAND.s[:FN] [--name NAME] [--keep DIR] [--no-build]
-    nocompiler verify ORIG.elf:START:END CAND.s[:FN] …
-    nocompiler verify ORIG.elf:F1,F2 C1.s,C2.s [--region-proof F=Module.theorem]
-    nocompiler verify ORIG.elf CAND.elf [--in-place | --certificate MODULE]
+    nocompiler equiv prove ORIG.elf CAND.s[:FN] --function FUNC [--name NAME] [--keep DIR]
+    nocompiler equiv prove ORIG.elf CAND.s[:FN] --function 0xSTART:0xEND
+    nocompiler equiv prove ORIG.elf C1.s,C2.s --function F1,F2 [--region-proof F=Module.theorem]
+    nocompiler equiv prove ORIG.elf CAND.elf --function FUNC [--in-place]
+    nocompiler equiv prove ORIG.elf CAND.elf --certificate MODULE
+    nocompiler equiv export …        # the same modules, not built
+
+Options and the report are in [reference/cli.md](../reference/cli.md#equivalence-scopes).
 
 The ISA comes from the ELF. For one RV64 function the generator
 (`crates/nocompiler-rel/src/l4gen.rs`, templates `l4gen/*.lean.in`):
@@ -149,11 +156,12 @@ The ISA comes from the ELF. For one RV64 function the generator
   `START`;
 - finds the call sites and prechecks the kernel scans before running Lean;
 - writes `lean/L4Gen/NAME/{Region, RegionOk, Elf, Parsed, Cfi, Hyps, Addr, Main}.lean` and the
-  patched candidate ELF, then builds them unless `--no-build`.
+  patched candidate ELF, then builds them (`equiv export` stops before the build).
 
-The JSON report has `status` (`verified-l4`, `verified-l2`, `verified-replacement`, `generated`,
-`not-established`, …), `level`, and `assumptions` (`{name, kind, statement}`). `generated`
-(`--no-build`) means no theorem was checked. Exit status: 0 success, 1 not established,
+The JSON report has `status` (`proved`, `generated`, `not-established`, …), `scope`
+(`region`, `program`, `deployment`), `property` (`equivalence`, `refinement`), `route`, and
+`assumptions` (`{name, kind, statement}`). `generated` (`equiv export`) means no theorem was
+checked. Exit status: 0 success, 1 not established,
 3 invalid input, 4 unsupported, 5 resource limit, 6 tool error.
 
 ## 7. Supported cases and limits

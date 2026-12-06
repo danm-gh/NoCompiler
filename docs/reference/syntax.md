@@ -227,7 +227,7 @@ unknown. A tail call needs `x30`, `x19`–`x29` and `sp` back at their entry val
 allocator-like callees (`malloc`, `free`) move heap units and tokens.
 
 **System calls:** `svc #0` with `x8` a known constant: read 63, write 64, exit 93, exit_group 94
-([environment.md](../isa/environment.md)). read and write need their buffer in a held
+([environment.md](../specification/environment.md)). read and write need their buffer in a held
 capability (`rw` for read).
 
 **Rejected:** capabilities with fields across calls, `br`, single-lane `ld1`/`st1`, `ld2`–`ld4`,

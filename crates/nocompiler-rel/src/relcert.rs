@@ -1,5 +1,5 @@
 //! The text format of relational certificates and its conversion to and from the Lean
-//! `Rel.Cert` terms (docs/typed/relational.md).
+//! `Rel.Cert` terms (docs/specification/equivalence.md).
 //!
 //! ```text
 //! nocompiler-rel cert to-text CERT.lean     # a Lean `Cert` term (as `Cert.toLean` prints it) as text

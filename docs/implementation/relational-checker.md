@@ -1,7 +1,7 @@
 # The relational checker (implementation)
 
 How the relational checker finds and checks equivalence certificates. The statements it proves are in
-[specification/equivalence.md](../specification/equivalence.md); the commands in [guides/cli.md](../guides/cli.md).
+[specification/equivalence.md](../specification/equivalence.md); the commands in [reference/cli.md](../reference/cli.md).
 
 
 The driver (`crates/nocompiler-rel/src/prove.rs`) assembles and links both sides and runs `lake`
@@ -53,7 +53,7 @@ checker accepts. `--infer lean` uses `Rel/Infer.lean` instead.
 Loop-free pairs without conditional branches (e.g. Fiat-Crypto field arithmetic) need no cuts.
 Both sides run into one graph of linear forms mod 2^64, with carries as atoms (`dag_sound`). The
 precondition (regions, separation, input ranges) comes from the left `#:` signature
-([typed assembly](../specification/typed-assembly.md)). An input range is a `where` fact `0 ≤ f ≤ M` on a field `{k: int(f)}`.
+([typed assembly](../reference/syntax.md)). An input range is a `where` fact `0 ≤ f ≤ M` on a field `{k: int(f)}`.
 For typed pairs, `dag_equiv_of_typed` gives total equivalence (JSON `"safe": true`); otherwise the
 result is partial with `"safe": false`.
 
@@ -264,7 +264,7 @@ fixed-width profile. The mixed model covers the RV64C integer subset used by com
 FP loads/stores and register transfers, and LR/SC/AMO. F/D arithmetic, FP CSR accesses and
 `fence` run as one deterministic step whose meaning is left unspecified (`Operation.unmodeled`).
 Environment steps are outside this model. The choices and their reasons are in
-docs/rel/rv64mixed.md.
+docs/implementation/isa/rv64.md.
 
 `NoCompiler.Rel.reach_of_call` and `NoCompiler.A64.Rel.reach_of_call` join
 the actual control transfer, a callee checked under a delegated subset of the

@@ -1,7 +1,7 @@
 //! The assembly side: GNU/LLVM assembler syntax for RV64 as clang emits it, with the
 //! annotations in `#:` comments. Produces functions with their instructions,
 //! local labels resolved to instruction indices, and annotations attached to labels and
-//! instructions. The accepted syntax is in docs/typed/syntax.md.
+//! instructions. The accepted syntax is in docs/reference/syntax.md.
 
 use crate::isa::*;
 use crate::syntax::{Annot, SInv, SLin, SSig, parse_annot};

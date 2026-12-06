@@ -1,4 +1,4 @@
-//! AArch64 pairs for `nocompiler equiv prove` (docs/typed/relational.md, "AArch64"): the same pipeline as RISC-V's
+//! AArch64 pairs for `nocompiler equiv prove` (docs/specification/equivalence.md, "AArch64"): the same pipeline as RISC-V's
 //! general checker, with the AArch64 relational checker in Lean (`NoCompiler.A64.Rel`).
 //!
 //! * The target comes from the linked ELF (`e_machine` 183) of both sides, or `--target aarch64`.

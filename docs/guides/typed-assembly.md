@@ -1,6 +1,6 @@
 # Writing and checking typed assembly
 
-The language is specified in [specification/typed-assembly.md](../specification/typed-assembly.md);
+The language is specified in [reference/syntax.md](../reference/syntax.md);
 this page is the workflow.
 
 ## 1. Start from assembly
@@ -13,7 +13,7 @@ nocompiler typed annotate foo.s foo.ann -o foo.typed.s      # insert the #: line
 nocompiler typed verify-text foo.typed.s foo.o --ann foo.ann
 ```
 
-`nocompiler compile` does all of this for supported C, C++ and Rust ([frontend](../typed/frontend.md)).
+`nocompiler compile` does all of this for supported C, C++ and Rust ([frontend](compile.md)).
 
 ## 2. Annotate
 
@@ -40,4 +40,4 @@ the Rust checker ([trust.md](../trust.md)).
 
 `--ledger FILE` writes JSON with `status` (`checker-accepted`, `checker-rejected`, `proved`,
 `unknown`), per-function evidence (`total` or `partial`) and the assumed contracts the result
-depends on ([guides/cli.md](cli.md#output)).
+depends on ([reference/cli.md](../reference/cli.md#output)).

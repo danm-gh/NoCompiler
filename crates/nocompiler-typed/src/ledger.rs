@@ -120,7 +120,7 @@ pub(crate) fn with_evidence(
     json!({
         "file": file,
         "checker": concat!("nocompiler-typed ", env!("CARGO_PKG_VERSION")),
-        "trusted": "checked: the Rust checker and its Presburger procedure are trusted; proved: the Lean kernel, the machine model and the meaning of signatures (Typed/Sem.lean and Typed/SemPartial.lean; docs/isa/trust.md)",
+        "trusted": "checked: the Rust checker and its Presburger procedure are trusted; proved: the Lean kernel, the machine model and the meaning of signatures (Typed/Sem.lean and Typed/SemPartial.lean; docs/trust.md)",
         "global_errors": rep.global.iter().map(|e| json!({"rule": e.rule.as_str(), "line": e.line, "message": e.msg})).collect::<Vec<_>>(),
         "functions": funcs,
     })

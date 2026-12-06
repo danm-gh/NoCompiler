@@ -16,7 +16,7 @@ The calling convention is Linux AAPCS64: x18 is a temporary (not preserved), as 
 x30 and the flags. On platforms where x18 is reserved (Android, Fuchsia, Windows, Darwin) these
 results say nothing about x18. The environment assumed: one thread, no signal handlers and no
 other writer of the memory a function holds, which is what makes the stack relative to the entry
-sp and the run's memory frame meaningful (docs/isa/trust.md).
+sp and the run's memory frame meaningful (docs/trust.md).
 
 Part of the trusted base of an AArch64 result.
 -/

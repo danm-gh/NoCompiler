@@ -1,7 +1,7 @@
 # Replacing several regions of one program (`Rel/ReplaceMixedMulti`)
 
 This generalizes the table-free in-place replacement of `Rel/ReplaceMixed` (`refineM`,
-docs/rel/replacement-notes.md §13–15) from one replaced region to several. The program and the theorem
+docs/implementation/replacement-notes.md §13–15) from one replaced region to several. The program and the theorem
 shapes are the same; only the region becomes a list.
 
 ## Statement
@@ -95,13 +95,13 @@ Two obstacles beyond the certificate itself (2026-12-06):
   out and returns back in: the region run summarizes each call by the callee's contract (here,
   requant, itself replaced).
 - **The earlier candidate is not in place.** `person-pair-dot.elf` replaces ConvPerChannel's
-  1,948 B by 3,152 B plus a 188-B helper (docs/rel/replacement-notes.md §12). That candidate needs the
+  1,948 B by 3,152 B plus a 188-B helper (docs/implementation/replacement-notes.md §12). That candidate needs the
   layout of §12, not in-place patching. An in-place candidate must fit in 1,948 B.
 
 The certificate itself:
 
 - The pair-dot candidate needs k:1 loop alignment with unroll-and-jam and packed arithmetic, which
-  the rel inference does not do yet (docs/rel/type-guided.md §8.6).
+  the rel inference does not do yet (docs/implementation/type-guided.md §8.6).
 - A memory-reading candidate is covered by `typedSegRd`. `regionChecks`'s `memFree` only says
   that no entry capability constrains memory contents. Byte capabilities, which let the candidate
   read its tensors, are allowed. What `typedSeg` excludes is any readable byte at all (`noFpR`).
@@ -144,24 +144,24 @@ candidate reads memory (its `Elf.l4` is `refineM`, which needs `noFpR`). The mul
 
 ## Generating a multi-region L4 instance
 
-The entry is `verify`:
+The entry is `equiv prove ORIG.elf C1.s,C2.s --function F1,F2` (old spelling `verify`):
 
 ```
-nocompiler-rel verify ORIG.elf:F1,F2 C1.s,C2.s [--region-proof F1=Module.theorem]
-    [--name NAME] [--lean DIR] [--keep DIR] [--no-build] [--overwrite]
+nocompiler equiv prove ORIG.elf C1.s,C2.s --function F1,F2 [--region-proof F1=Module.theorem]
+    [--name NAME] [--lean DIR] [--keep DIR] [--overwrite]
 ```
 
 The candidates are given in the order of the functions. No separate subcommand exists. The
-modules are built unless `--no-build` (`--build` is accepted and ignored). With more than one
-function, or one function with `--region-proof`, `verify` calls `l4multi::MultiSpec::generate` (crates/nocompiler-rel/src/l4multi.rs,
+modules are built unless the command is `equiv export`. With more than one
+function, or one function with `--region-proof`, the command calls `l4multi::MultiSpec::generate` (crates/nocompiler-rel/src/l4multi.rs,
 templates `l4multi/*.lean.in`) and prints its report: the theorem `L4Gen.<NAME>.Main.l4_contracts`,
 and per region its module, range, call sites, prechecks and proof (`checker` or the theorem), with
-`level` and `assumptions` as in [relational.md](../specification/equivalence.md#replacement-proofs-verify). The
+`scope` and `assumptions` as in [replacement.md](../specification/replacement.md#6-cli). The
 library form of a region is `START:END:CAND.s[:FN]` or `FUNC:CAND.s[:FN]`, optionally followed by
 `@Module.theorem`. The generator:
 
 1. Sorts the regions and rejects overlapping ones and regions outside the executable segment.
-2. Runs the single-region generation (`l4gen::L4Args::generate`, in process) once per region (docs/rel/replacement-notes.md §18). Region `k` becomes
+2. Runs the single-region generation (`l4gen::L4Args::generate`, in process) once per region (docs/implementation/replacement-notes.md §18). Region `k` becomes
    the single-region instance `L4Gen.<NAME>R<k>` over the same original file. It proves the
    region pair, the region checks, and the strict CFI scan, and supplies H-cfi and H-entry for
    that region. Both are statements about the original only, so they hold unchanged in the
@@ -190,8 +190,8 @@ replaced (`inc3_fast.s`, `mul5_fast.s`; adjacent regions). `inc3` uses the hand-
 equivalence `L4Gen.Caller2Hand.Inc3.eq`, `mul5` the checks:
 
 ```
-nocompiler-rel verify examples/l4gen/caller2.elf:inc3,mul5 \
-    examples/l4gen/inc3_fast.s,examples/l4gen/mul5_fast.s \
+nocompiler equiv prove examples/l4gen/caller2.elf \
+    examples/l4gen/inc3_fast.s,examples/l4gen/mul5_fast.s --function inc3,mul5 \
     --name Caller2 --region-proof inc3=L4Gen.Caller2Hand.Inc3.eq --overwrite
 ```
 
@@ -229,7 +229,7 @@ The generator takes the hand theorem as `--region-proof FUNC=Module.theorem`. It
 **Limit.** The region instance `L4Gen.<NAME>R<k>` still runs the region's checks: its `Elf`
 imports `RegionOk`. A region whose checks fail therefore needs the single-region generator to emit
 `Region`, `Elf`, `Cfi` and `Hyps` without `RegionOk` when a region proof is given (A,
-`--region-proof` of `verify`). The multi-region side uses only `R.codeL`, `R.codeR`,
+`--region-proof` of `equiv prove`). The multi-region side uses only `R.codeL`, `R.codeR`,
 `R.fnL`, the `Elf` fetch and bind lemmas, `Cfi` and `Hyps` of a hand region.
 
 **person: not yet.** Requant (B2) passes every check of the single-region instance. The second

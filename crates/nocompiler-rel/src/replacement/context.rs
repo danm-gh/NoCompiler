@@ -137,7 +137,7 @@ pub struct VerifyArgs {
     pub(crate) a64_l4: Option<String>,
     /// Several functions of one RV64 ELF (`ORIG.elf:F1,F2 C1.s,C2.s`): a hand-written region
     /// equivalence `FUNC=Module.theorem` used for FUNC in place of the checks (repeatable;
-    /// docs/rel/multi-region.md).
+    /// docs/implementation/multi-region.md).
     #[arg(long, value_name = "FUNC=THEOREM")]
     pub(crate) region_proof: Vec<String>,
     /// Several functions: the Lean module name of the generated instance (`L4Gen.<NAME>`).

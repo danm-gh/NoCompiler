@@ -30,7 +30,7 @@ pub struct Rv64Point {
     pub depth: i128,
 }
 
-/// What the exporter needs about a checked function (docs/typed/checkers.md).
+/// What the exporter needs about a checked function (docs/implementation/checker.md).
 #[derive(Clone, Debug, Default)]
 pub struct FnExport {
     /// The variable of each register's entry value: ra, then sp, gp, tp, s0–s11.
@@ -556,7 +556,7 @@ impl<'a> FnCheck<'a> {
             loops,
             tau: self.order.clone(),
             // the export lists the implicit data capabilities as borrow clauses after the
-            // signature's own (docs/typed/checkers.md), so their identities follow
+            // signature's own (docs/implementation/checker.md), so their identities follow
             borrow_ids: self
                 .borrow_ids
                 .iter()

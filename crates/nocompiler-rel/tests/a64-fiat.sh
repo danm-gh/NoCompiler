@@ -8,7 +8,7 @@
 #
 # Straight-line pairs go to the shared-graph checker (A64/Rel/Dag*.lean), the rest (the broken
 # variants it rejects) to the general one. With --kernel, sh13's -O0 is left out: its kernel
-# proof goes over 12 GB (161 stack stores; docs/typed/relational.md).
+# proof goes over 12 GB (161 stack stores; docs/specification/equivalence.md).
 # Budgets: each Lean run REL_CASE_SECS (default 300), memory REL_MEM (default 8G). Exit 1 on
 # any mismatch.
 set -u

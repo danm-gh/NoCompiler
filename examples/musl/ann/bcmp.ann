@@ -1,6 +1,6 @@
 # musl 1.2.5 src/string/bcmp.c (MIT, see examples/musl/COPYRIGHT), compiled by benchmarks/memory-safety/musl-rv64/build.sh.
 # Instructions as compiled, unchanged (benchmarks/memory-safety/musl-rv64/verify.sh checks the bytes).
-# Annotations are the lines that start with hash-colon (docs/typed/syntax.md).
+# Annotations are the lines that start with hash-colon (docs/reference/syntax.md).
 # Predicted (fixed before compiling): accept
 # Expected now (after reading the compiled code): accept iff the call+return rule takes the auipc/jalr tail-call pair (R_RISCV_CALL); the note's rule is written for jal.
 #! expect bcmp: accept

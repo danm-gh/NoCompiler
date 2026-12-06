@@ -1,5 +1,5 @@
 //! `nocompiler-rel l4`: the L4 theorem instance for replacing one function of a static RV64 ELF
-//! in place (docs/rel/replacement.md §14–16).
+//! in place (docs/implementation/replacement-notes.md §14–16).
 //!
 //! From `ORIG.elf:START:END` and a typed candidate `CAND.s[:FUNCTION]`, it
 //! 1. reads the ELF (static `ET_EXEC`, RV64, no relocation sections, no `PT_DYNAMIC`/`PT_INTERP`),

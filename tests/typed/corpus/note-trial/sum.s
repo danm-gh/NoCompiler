@@ -1,5 +1,5 @@
 # examples/typed/src/sum.c (bcb19fed), compiled by benchmarks/memory-safety/c-toy/build.sh, unchanged;
-# annotations are the '#:' lines (docs/typed/syntax.md).
+# annotations are the '#:' lines (docs/reference/syntax.md).
 #! expect sum: accept
 #! expect sum2: accept
 #! expect _start: accept

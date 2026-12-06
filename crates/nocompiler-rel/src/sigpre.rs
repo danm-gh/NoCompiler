@@ -1,5 +1,5 @@
 //! The precondition of a straight-line check, read off a `#:` typed signature (the one the
-//! memory-safety checker reads, docs/typed/syntax.md) instead of command-line flags:
+//! memory-safety checker reads, docs/reference/syntax.md) instead of command-line flags:
 //!
 //! * **regions**: each byte capability `p ↦ bytes[n]` whose base is an `in` register's
 //!   `int(p)` (plus a constant) is a region of that register; a writable one misses every

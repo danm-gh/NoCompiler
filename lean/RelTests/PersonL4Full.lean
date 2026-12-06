@@ -3,7 +3,7 @@ import RelTests.PersonHyps
 
 /-!
 **person L4, candidate B2**, with every hypothesis discharged that the image checks discharge
-(docs/rel/replacement.md §13–16). What remains is stated in the theorem, by category (§10):
+(docs/implementation/replacement-notes.md §13–16). What remains is stated in the theorem, by category (§10):
 - input contract (properties of the original that the user asserts): H-safe, H-term, H-dyn
   (`DynHyp`), H-call and H-callsp (`CallHyp`, `CallSpHyp`: requant is entered dynamically only from
   its 12 call sites, with `sp` 16-aligned), H-sp (`SpHypM`), H-miss-rest (`MissRestM`: **the original never reads requant's code as

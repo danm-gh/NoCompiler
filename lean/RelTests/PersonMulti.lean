@@ -2,7 +2,7 @@ import RelTests.PersonL4
 import NoCompiler.Rel.ReplaceMixedMultiElf
 
 /-!
-# person, two regions replaced at once: requant and ConvPerChannel (docs/rel/multi-region.md)
+# person, two regions replaced at once: requant and ConvPerChannel (docs/implementation/multi-region.md)
 
 The candidate file is person-orig patched twice:
 - `MultiplyByQuantizedMultiplier` (140 B at 0x8dbf4) by candidate B2, as in `RelTests/PersonL4`;
@@ -13,7 +13,7 @@ The theorem is `refineMM` with two segment certificates:
   B2's words bound in the twice-patched image);
 - ConvPerChannel's is a parameter `conv : Seg …` with domain `[(0x8d3e8, 1948)]`. No
   ConvPerChannel candidate is certified yet: the pair-dot candidate needs loop alignment that the
-  rel checker does not infer (docs/rel/type-guided.md §8.6), and `regionChecks` requires a
+  rel checker does not infer (docs/implementation/type-guided.md §8.6), and `regionChecks` requires a
   memory-free candidate. Any certificate for that region plugs in here, whichever check makes it.
 
 Kernel-checked here, for every `cb` of 1,948 bytes:
@@ -219,7 +219,7 @@ theorem imgR2_size {cb : List UInt8} (hcb : cb.length = 1948) : (imgR2 cb).bytes
     environment `E`: both code images are loaded, and every run of the original from its initial
     state is matched by the candidate's from its own, the results equal but for memory in the two
     replaced ranges. Given: a segment certificate `conv` for ConvPerChannel. Hypotheses on the
-    original's run (docs/rel/replacement.md §14, docs/rel/multi-region.md): H-safe, H-term, H-cfi and H-entry for each
+    original's run (docs/implementation/replacement-notes.md §14, docs/implementation/multi-region.md): H-safe, H-term, H-cfi and H-entry for each
     region, H-miss outside both regions, H-sys. -/
 theorem person_multi (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}
     (h : Linux.Coupled inL inR chL chR) (aux : chL.auxiliary = chR.auxiliary)
