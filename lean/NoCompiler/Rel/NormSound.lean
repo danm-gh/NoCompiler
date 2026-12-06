@@ -631,6 +631,30 @@ theorem sll_strip_eval (ρ : Env) (a b : Tm) :
   · simp only [Tm.eval, evalR, Tm.W, V.W_w] at hb ⊢
     rw [hb]
 
+theorem low_and (m x y : Word) (hm : m &&& ~~~0xffffffff = 0)
+    (h : x.setWidth 32 = y.setWidth 32) : m &&& x = m &&& y := by
+  rw [← low_mask_sext m x hm, ← low_mask_sext m y hm]
+  have e : evalRW .addw x 0 = evalRW .addw y 0 := by simp [evalRW, w32, h]
+  rw [e]
+
+theorem maskLow_W (ρ : Env) (a b : Tm) :
+    (maskLow a b).1.W ρ &&& (maskLow a b).2.W ρ = a.W ρ &&& b.W ρ := by
+  have key : ∀ (m : Word) (y : Tm), m &&& ~~~0xffffffff = 0 →
+      m &&& (strip32 (lin y)).toTm.W ρ = m &&& y.W ρ := by
+    intro m y hm
+    apply low_and m _ _ hm
+    rw [LinW.W_toTm, strip32_eval, lin_eval]
+  unfold maskLow
+  split
+  · split
+    · rename_i h; exact key _ _ h.1
+    · rfl
+  · split
+    · rename_i h
+      exact (BitVec.and_comm _ _).trans ((key _ _ h.1).trans (BitVec.and_comm _ _))
+    · rfl
+  · rfl
+
 theorem nfRop_eval (ρ : Env) (op : ROp) (a b : Tm) :
     (nfRop op a b).eval ρ = (Tm.rop op a b).eval ρ := by
   unfold nfRop; split
@@ -660,8 +684,10 @@ theorem nfRop_eval (ρ : Env) (op : ROp) (a b : Tm) :
     · split
       · rw [nfSh_eval]; simp [Tm.eval, evalR, evalSh]
       · rfl
-    · exact order_cases (P := fun x y => (andOrd x y).eval ρ = (Tm.rop .and a b).eval ρ)
-        (by rw [andOrd_eval]; rfl) (by rw [andOrd_eval]; simp [Tm.eval, evalR, BitVec.and_comm])
+    · have hm := maskLow_W ρ a b
+      exact order_cases (P := fun x y => (andOrd x y).eval ρ = (Tm.rop .and a b).eval ρ)
+        (by rw [andOrd_eval, hm]; rfl)
+        (by rw [andOrd_eval, BitVec.and_comm, hm]; rfl)
     · exact order_cases (P := fun x y => (orOrd x y).eval ρ = (Tm.rop .or a b).eval ρ)
         (by rw [orOrd_eval]; rfl) (by rw [orOrd_eval]; simp [Tm.eval, evalR, BitVec.or_comm])
     · exact order_cases (P := fun x y => (xorOrd x y).eval ρ = (Tm.rop .xor a b).eval ρ)

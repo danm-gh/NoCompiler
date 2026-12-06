@@ -332,9 +332,19 @@ fn one_run(
 /// register, the extent accessed from it (accesses at most 64 KiB above it, outside the stack)
 /// and whether it is written.
 pub fn buffers(rs: &[Run], zone: u64) -> Vec<(usize, u64, bool)> {
+    buffers_of(rs, zone, 2, RV64.arg_start)
+}
+
+/// `buffers` for a register file: the stack pointer's index and the first argument register.
+pub(crate) fn buffers_of(
+    rs: &[Run],
+    zone: u64,
+    sp_reg: usize,
+    arg_start: usize,
+) -> Vec<(usize, u64, bool)> {
     let mut ext: HashMap<usize, (u64, bool)> = HashMap::new();
     for run in rs {
-        let sp = run.entry[2];
+        let sp = run.entry[sp_reg];
         for &(a, w, st) in &run.log {
             if sp.wrapping_sub(a) <= zone.max(4096) && a < sp {
                 continue; // the stack
@@ -342,7 +352,7 @@ pub fn buffers(rs: &[Run], zone: u64) -> Vec<(usize, u64, bool)> {
             if a < 0x1000_0000 {
                 continue; // not in the buffers the sampling allocates (a small pointer value)
             }
-            let owner = (10..18)
+            let owner = (arg_start..arg_start + 8)
                 .filter(|&q| run.entry[q] >= 0x1000_0000 && a.wrapping_sub(run.entry[q]) < 1 << 16)
                 .min_by_key(|&q| a.wrapping_sub(run.entry[q]));
             if let Some(q) = owner {
@@ -361,27 +371,36 @@ pub fn buffers(rs: &[Run], zone: u64) -> Vec<(usize, u64, bool)> {
 /// stack. They become the theorem's precondition (for untyped functions: the caller passes
 /// separate buffers).
 pub fn buffer_facts(bufs: &[(usize, u64, bool)], zone: u64) -> Vec<String> {
+    buffer_facts_for(bufs, zone, &ABI)
+}
+
+/// `buffer_facts` with a register file's names.
+pub(crate) fn buffer_facts_for(
+    bufs: &[(usize, u64, bool)],
+    zone: u64,
+    names: &[&str; 32],
+) -> Vec<String> {
     let mut out = Vec::new();
     if zone > 0 && !bufs.is_empty() {
         out.push(format!("{zone} <=u sp")); // the stack region does not wrap
     }
     for &(q, l, _) in bufs {
-        out.push(format!("{} <u {} + {}", ABI[q], ABI[q], l)); // the end does not wrap
+        out.push(format!("{} <u {} + {}", names[q], names[q], l)); // the end does not wrap
     }
     for (i, &(q, l, w)) in bufs.iter().enumerate() {
         for &(q2, l2, w2) in &bufs[i + 1..] {
             if w || w2 {
                 out.push(format!(
                     "{a} + {l} <=u {b} || {b} + {l2} <=u {a}",
-                    a = ABI[q],
-                    b = ABI[q2]
+                    a = names[q],
+                    b = names[q2]
                 ));
             }
         }
         if zone > 0 {
             out.push(format!(
                 "{a} + {l} <=u sp - {zone} || sp <=u {a}",
-                a = ABI[q]
+                a = names[q]
             ));
         }
     }

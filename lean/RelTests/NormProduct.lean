@@ -19,3 +19,11 @@ example : norm (.rop .mul l (.rop .add (.rop .mul a a) (.lit 1)))
   decide +kernel
 -- a product of two atoms is the ordered product, as before
 example : norm (.rop .mul k i) = norm (.rop .mul i k) := by decide +kernel
+
+/-! A mask within the low word reads its operand's low 32 bits: nested 32-bit pointer
+    arithmetic `((v − 4) & 0xffffffff) + 4` under the mask meets `v` under the mask (Thumb). -/
+private def v : Tm := .var 40
+private def m32 : Tm := .lit 0xffffffff
+example : norm (.rop .and (.rop .add (.rop .and (.rop .add v (.lit (-4))) m32) (.lit 4)) m32)
+    = norm (.rop .and v m32) := by
+  decide +kernel

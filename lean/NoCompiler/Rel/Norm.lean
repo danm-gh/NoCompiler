@@ -284,6 +284,15 @@ def strip32F (n : Nat) (l : LinW) : LinW := stripWith (low32F n) l
 def low32 : Tm → LinW := low32F 2
 def strip32 (l : LinW) : LinW := strip32F 2 l
 
+/-- The operands of an `and` with a mask within the low word: the other operand only matters in
+    its low 32 bits, so its atoms' own 32-bit masks and extensions go (`((a & 0xffffffff) + b) &
+    0xffffffff` is `(a + b) & 0xffffffff`, the 32-bit pointer arithmetic of Thumb). -/
+def maskLow (a b : Tm) : Tm × Tm :=
+  match a, b with
+  | .lit m, y => if m &&& ~~~0xffffffff = 0 ∧ y.isW then (.lit m, (strip32 (lin y)).toTm) else (a, b)
+  | y, .lit m => if m &&& ~~~0xffffffff = 0 ∧ y.isW then ((strip32 (lin y)).toTm, .lit m) else (a, b)
+  | _, _ => (a, b)
+
 /-- Register-register operations. -/
 def nfRop (op : ROp) (a b : Tm) : Tm :=
   match a, b with
@@ -317,7 +326,9 @@ def nfRop (op : ROp) (a b : Tm) : Tm :=
       match b with
       | .lit y => nfSh .srai a (y.toNat % 64)
       | b => .rop .sra a b
-    | .and => andOrd (order a b).1 (order a b).2
+    | .and =>
+      let p := maskLow a b
+      andOrd (order p.1 p.2).1 (order p.1 p.2).2
     | .or => orOrd (order a b).1 (order a b).2
     | .xor => xorOrd (order a b).1 (order a b).2
     -- min/max are conditionals, so they meet the branches that compute them

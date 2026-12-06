@@ -307,7 +307,12 @@ def invOf (zone : Nat) (ss : List Sample) :
         -- a scaled relation to the left variables (a counter of an unrolled loop)
         match scaledFact basis (indep.map (·.2.1)) (vs.map lin) o.2.2 with
         | some f => rels := rels ++ [f]; rints := rints ++ [o.2.2]
-        | none => pure ()
+        | none =>
+          -- a degree-2 relation to a left counter (a strength-reduced `t += k` on the right)
+          let ctrs := indep.map fun o => (o.2.1, linsL o.1)
+          match prodFact ctrs ((List.range 8).map (10 + ·)) (vs.map lin) o.2.2 with
+          | some f => rels := rels ++ [f]
+          | none => pure ()
   let both := obs.zip exprsR
   let rL := both.filterMap fun (o, _) => match o.1 with | .reg r => some (r, exprL o) | _ => none
   let rR := both.filterMap fun (o, e) => match o.1 with | .reg r => some (r, e) | _ => none

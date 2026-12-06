@@ -435,6 +435,14 @@ of the loops fits the sample runs" (2 loops against 1), and `fuse-bad` is refuse
 
 `regalloc-loopspill` (accumulator and pointer in stack slots, 1:1) needs no new kind of cut. The
 proposer's slots and the latch cut prove it on RV64 (rejected-nocert → **proved**, 4.7 s).
+On AArch64 the Lean proposer missed it for a different reason: its samples are symbolic, and
+the right side's array load `ld(st(st(M, sp−24, …), sp−16, …), x9)` cannot move past the stack spills
+without a separation fact. The Rust proposers add buffer facts from the runs' accesses
+(`a + len <=u sp − zone || sp <=u a`, no wrap, written buffers disjoint), but the Lean route had
+no runs. Now the A64 sampler logs accesses (`Machine.log` in `nocompiler-ir`, off by default),
+`infer::buffers_of`/`buffer_facts_for` take the register file, and the Lean route
+(`a64_infer::buffer_pre`) passes the same facts as `pre`. They are entry assumptions of the
+theorem, like the RV64 ones (the caller passes separate buffers).
 
 ### 8.4 Non-affine invariants
 
@@ -466,6 +474,12 @@ Measure: `c1-loops-{ivsr,licm,gauss}` × 2 ISAs (6 pairs).
   is unlikely. If the term mentions no cut variable (a hoisted `a2·a2 + 1`), it replaces the
   variable in the registers and slots. That is needed because a fact is not a substitution, and
   `ld·v` would not meet `ld·(a2·a2) + ld`. Otherwise it becomes a fact (`v203 == v202 * a1`).
+* `norm`, for Thumb (H's CMSIS pairs): an `and` with a mask within the low word strips its other
+  operand's 32-bit masks and extensions (`maskLow`, via `strip32`), so
+  `((v − 4) & 0xffffffff) + 4` under the mask meets `v` under the mask. Proof: `maskLow_W`
+  (`strip32_eval` and a `bv_decide` lemma).
+* Lean proposer: `prodFact` also gives a right variable a degree-2 relation to a left counter
+  (A64 `ivsr`: the right `t += k` against the left `madd`).
 * `gauss` is not covered. `2·s = i·(i − 1)` holds mod 2^64 but does not determine `s` (it fixes
   `s` only up to `2^63`), so the closed form needs the right side's parity split as an `ite`
   invariant, and the proposer still stops at "no alignment" (one loop against none).
