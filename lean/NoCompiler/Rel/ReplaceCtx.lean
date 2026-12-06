@@ -424,13 +424,13 @@ theorem match_run (hok : ctxOk C codeL codeR regs = true) (hregs : ∀ r, r ∈ 
     ∃ g, Run (step L codeR P) (inX C.domR live) r g ∧ Inv C G Z f g :=
   (relSim C hok hregs hmiss hG hreg).match_finished_run inv run
 
+omit [DecidableEq L.Instr] in
 /-- **Regions through `RegionRefines`.** The region-entry hypothesis `hreg` of `relSim` from a
     region checker's theorem for each entry pc `e`: the region domains `DL e`, `DR e` inside the
     two programs' domains, holding the left state at `e`; `RegionRefines` for a contract `c e`
     whose precondition the context gives (`hRin`) and whose postcondition gives the context back
     (`hRout`); and the left region run total from the entry (`htot`, the original's typed
     totality). -/
-omit [DecidableEq L.Instr] in
 theorem hreg_of_regionRefines (DL DR : BitVec w → L.State → Prop) (c : BitVec w → RegionContract L.State)
     (href : ∀ e, C.entry e = true →
       RegionRefines (step L codeL P) (step L codeR P) (DL e) (DR e) (c e))
