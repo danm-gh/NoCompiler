@@ -152,6 +152,21 @@ instructions, so it includes the state at the callee's first instruction
 and states inside the callee. Use one proof of each instruction rule and
 derive both the summarized theorem and the machine-prefix theorem from it.
 
+### Decision
+
+Use **call summaries** for a theorem whose observation points are the
+caller's checked instruction boundaries and continuations. This permits
+an imported callee with an entry/exit contract. Keep its internal PCs out
+of the typed view. Use an **active-frame invariant** for type-guided facts
+at every reached machine PC in a linked checked component. It preserves the
+callee activation's entry valuation through its own concrete steps. The
+same checked ABI and loan evidence serve both proofs.
+
+The two interfaces have separate acceptance conditions. A caller proof
+using a valid external summary remains valid even when the prefix view has
+no entry for that callee. A callee must have a checked body, with point
+lookup tied to the loaded image, before Gen can use facts inside it.
+
 ### Checked call edges and active frames
 
 For a linked component, use the checked function table to resolve an
