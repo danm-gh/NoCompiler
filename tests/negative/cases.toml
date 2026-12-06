@@ -313,32 +313,18 @@ what = "the caller reads the stack zone the candidate changed (walk-neg-zread-*.
 blocked_on = "P1-A: stack zones in the RV64 context certificate (Rel/ReplaceCtxRV64; A); archive walk-neg.sh"
 
 [[case]]
-id = "walk-other-binary"
-label = "pending"
-plan = "§4 binding: a reused unchanged-code proof on another binary"
-what = "the original's proof against a binary with the code one word higher (walk-neg-shift.elf)"
-blocked_on = "P1-B code-image binding (B milestone 4) and P1-A"
-
-[[case]]
-id = "elf-et-rel"
-label = "pending"
-plan = "§4 binding: an ET_REL input"
-what = "a relocatable object given as the image"
-blocked_on = "P1-C0 1 (D, Thumb) and P1-B ELF parsing (B milestone 3)"
-
-[[case]]
 id = "elf-changed-rodata"
 label = "pending"
 plan = "§4 binding: changed .rodata; a different entry point; changed segment permissions"
 what = "ELF pairs equal in the region but different outside it"
-blocked_on = "P1-B verify at L2 (B milestone 5)"
+blocked_on = "an in-place replacement claim at L2 (the files equal outside the region; B, next) and P1-A composition: `nocompiler verify` on ELF files proves the two functions equivalent, not that the rest of the file is unchanged"
 
 [[case]]
 id = "elf-load-from-changed-code"
 label = "pending"
 plan = "§4 binding: a load from changed code"
 what = "unchanged code loads a byte of the replaced region"
-blocked_on = "P1-B verify at L2 (B milestone 5)"
+blocked_on = "an in-place replacement claim at L2 (the files equal outside the region; B, next) and P1-A composition: `nocompiler verify` on ELF files proves the two functions equivalent, not that the rest of the file is unchanged"
 
 [[case]]
 id = "isa-a64-flags-clobbered"
@@ -374,3 +360,90 @@ label = "pending"
 plan = "P0 review 4: MemSafe vacuous on a fault"
 what = "an out-of-bounds access that faults must not count as memory safe"
 blocked_on = "P0 definitions (A) and Shared MOp access events (D)"
+
+# ---------------------------------------------------------------------------------------------
+# ELF binding (B milestones 3-5): the code-image binding in Lean, and `nocompiler verify` on
+# linked ELF files (level 2; examples/deploy, build.sh). Positive controls first.
+
+[[case]]
+id = "l2-rv64-exec"
+label = "positive"
+what = "RV64 ET_EXEC add3 pair: verified-l2, the Linux-model binding proved"
+run = ["{bin}/nocompiler", "verify", "examples/deploy/rv64-add3_l.elf:add3", "examples/deploy/rv64-add3_r.elf:add3"]
+accept_json = { status = "verified-l2" }
+timeout = 900
+
+[[case]]
+id = "l2-a64-pie"
+label = "positive"
+what = "dynamically linked AArch64 PIEs (ET_DYN + PT_INTERP): verified-l2, relocation as hypothesis"
+run = ["{bin}/nocompiler", "verify", "examples/deploy/a64-pie-sum.elf:sum", "examples/deploy/a64-pie-sum_idx.elf:sum"]
+accept_json = { status = "verified-l2" }
+timeout = 900
+
+[[case]]
+id = "l2-a64-pie-stripped-region"
+label = "positive"
+what = "the same, the right file stripped and given by region"
+run = ["{bin}/nocompiler", "verify", "examples/deploy/a64-pie-sum.elf:sum", "examples/deploy/a64-pie-sum_idx-stripped.elf:0x1258:0x1288"]
+accept_json = { status = "verified-l2" }
+timeout = 900
+
+[[case]]
+id = "l2-rv64-not-equivalent"
+label = "semantic-negative"
+what = "add3 against a0 + 4 (ET_EXEC)"
+run = ["{bin}/nocompiler", "verify", "examples/deploy/rv64-add3_l.elf:add3", "examples/deploy/rv64-add3_wrong.elf:add3"]
+timeout = 900
+
+[[case]]
+id = "l2-a64-pie-not-equivalent"
+label = "semantic-negative"
+what = "PIE sum against sum_wrong"
+run = ["{bin}/nocompiler", "verify", "examples/deploy/a64-pie-sum.elf:sum", "examples/deploy/a64-pie-sum_wrong.elf:sum"]
+timeout = 900
+
+[[case]]
+id = "l2-proof-on-other-file"
+label = "semantic-negative"
+plan = "§4 binding: an old proof on a changed ELF"
+what = "the add3 pair's L2 module re-checked with the left file replaced by add3_wrong: fails at boundL"
+run = ["examples/deploy/other-file.sh", "{bin}", "examples/deploy/rv64-add3_l.elf:add3", "examples/deploy/rv64-add3_r.elf:add3", "rv64-add3_l.elf", "rv64-add3_wrong.elf"]
+timeout = 900
+
+[[case]]
+id = "walk-other-binary"
+label = "semantic-negative"
+plan = "§4 binding: a reused proof on another binary"
+what = "the add3 pair's L2 module against a binary with the code one word higher (add3_shift): fails at boundL"
+run = ["examples/deploy/other-file.sh", "{bin}", "examples/deploy/rv64-add3_l.elf:add3", "examples/deploy/rv64-add3_r.elf:add3", "rv64-add3_l.elf", "rv64-add3_shift.elf"]
+timeout = 900
+
+[[case]]
+id = "l2-a64-pie-proof-on-other-file"
+label = "semantic-negative"
+plan = "§4 binding: an old proof on a changed ELF"
+what = "the PIE pair's L2 module with the left file replaced by a64-pie-sum_wrong.elf: fails at boundL"
+run = ["examples/deploy/other-file.sh", "{bin}", "examples/deploy/a64-pie-sum.elf:sum", "examples/deploy/a64-pie-sum_idx.elf:sum", "a64-pie-sum.elf", "a64-pie-sum_wrong.elf"]
+timeout = 900
+
+[[case]]
+id = "elf-et-rel"
+label = "semantic-negative"
+plan = "§4 binding: an ET_REL input"
+what = "nocompiler verify on a relocatable object (aarch64-sum.rel): invalid input"
+run = ["{bin}/nocompiler", "verify", "lean/RelTests/deployment-fixtures/aarch64-sum.rel:sum", "lean/RelTests/deployment-fixtures/aarch64-sum.rel:sum"]
+
+[[case]]
+id = "lean-elf-image"
+label = "semantic-negative"
+plan = "§4 binding: an ET_REL input"
+what = "Deployment.Image.parse rejects ET_REL, ET_CORE, big-endian, unknown headers, an entry outside executable bytes, a load past the file"
+lean = "RelTests.ElfImage"
+
+[[case]]
+id = "lean-code-binding"
+label = "semantic-negative"
+plan = "§4 binding: an old proof on a changed ELF"
+what = "code-image binding (RV64, AArch64 PIE, Thumb-2, RV64C, Linux model) rejects a changed word, the other binary, shifted code, misaligned and odd bases, swapped Thumb halfwords, a halfword past the segment, a slice word not in the image"
+lean = "RelTests.CodeBinding"

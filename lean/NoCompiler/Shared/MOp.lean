@@ -6,11 +6,12 @@ per-ISA lowering obligation.
 
 An ISA lowers each instruction to a list of `MOp w R X`, run on `MState w R A` by the exact,
 deterministic `MOp.run`, which also returns the access trace. `IsaLowering` is the whole ISA
-obligation: a bijective view of the ISA state, and for every lowered instruction
+obligation: an injective view of the ISA state, and for every lowered instruction
 
 1. `lower_exact`: the ISA step *is* the lowered run (success and failure, both directions);
-2. `lower_access`: the ISA's permission judgement is "every access of the run is allowed";
-3. `lower_sys`: a lowered `sys` is exactly the ISA's system-call step.
+2. `lower_access`: on a nonfaulting run, the ISA's permission judgement is "every access of
+   the run is allowed";
+3. `lower_sys`: a trap reached by the run hands exactly the ISA's state to the environment.
 
 The checkers' transfer functions are proved against `MOp.run` once; the consequences of
 1–3 that they need (`IsaLowering.exec_of_run_ok`, `exec_none_iff`, `safe_iff`) are proved here
@@ -113,7 +114,7 @@ structure MState (w : Nat) (R A : Type) where
   mem : BitVec w → Byte
   flags : Flags
   pc : BitVec w
-  /-- ISA-local state (ITSTATE, exit status, the environment's trace) so `view` is a bijection. -/
+  /-- ISA-local state (ITSTATE, exit status, the environment's trace) so `view` is injective. -/
   aux : A
 
 inductive Out (w : Nat) (R A : Type) where
@@ -126,6 +127,11 @@ def Out.toOption {w : Nat} {R A : Type} : Out w R A → Option (MState w R A)
   | .ok s => some s
   | .fault => none
   | .trap _ => none
+
+/-- The state to pass to the environment when execution reaches a system operation. -/
+def Out.handoff {w : Nat} {R A : Type} : Out w R A → Option (MState w R A)
+  | .trap s => some s
+  | .ok _ | .fault => none
 
 /-- An access of the run: `n` bytes read or written from `a`. -/
 inductive Ev (w : Nat)
@@ -278,21 +284,26 @@ structure IsaLowering (w : Nat) where
   /-- `unview` is a left inverse (temporaries of the lowering make `view` not onto; a run's
       final state is in the image by `lower_exact`). -/
   unview_view : ∀ s, unview (view s) = s
-  /-- The ISA's own (trusted) semantics. -/
+  /-- The ISA's own (trusted) semantics for ordinary completion. -/
   exec : Instr → State → Option State
   /-- The ISA's permission judgement for one instruction. -/
   InstrOk : Perm w → Instr → State → Prop
-  /-- The instruction hands the state to the environment. -/
-  isSys : Instr → Bool
+  /-- The ISA state passed to the environment before an external step, if reached. -/
+  handoff : Instr → State → Option State
   lower : Instr → Option (List (MOp w R X))
   /-- (1) exact, both directions, success and failure. -/
   lower_exact : ∀ i ops s, lower i = some ops →
     (exec i s).map view = (@MOp.run w R X A decR I ops (view s)).1.toOption
-  /-- (2) the ISA's permission judgement is "every access of the run is allowed". -/
+  /-- (2) a nonfaulting run observes exactly the ISA's access permissions. A fault may
+      stop before a required access, so permission equivalence only applies on completion
+      or at a handoff. -/
   lower_access : ∀ i ops s P, lower i = some ops →
+    (@MOp.run w R X A decR I ops (view s)).1 ≠ .fault →
     (InstrOk P i s ↔ ∀ e ∈ (@MOp.run w R X A decR I ops (view s)).2, e.allowedBy P)
-  /-- (3) a lowered `sys` is exactly the ISA's system-call step. -/
-  lower_sys : ∀ i ops, lower i = some ops → ((∃ o ∈ ops, o = .sys) ↔ isSys i = true)
+  /-- (3) exact correspondence of the state handed to the environment. The run follows
+      the chosen branches of nested conditionals and stops at the first trap or fault. -/
+  lower_sys : ∀ i ops s, lower i = some ops →
+    (handoff i s).map view = (@MOp.run w R X A decR I ops (view s)).1.handoff
 
 namespace IsaLowering
 variable (L : IsaLowering w)
@@ -301,6 +312,17 @@ variable (L : IsaLowering w)
 def runAt (_i : L.Instr) (ops : List (MOp w L.R L.X)) (s : L.State) :
     Out w L.R L.A × List (Ev w) :=
   @MOp.run w L.R L.X L.A L.decR L.I ops (L.view s)
+
+/-- Check a transfer only when the instruction has a lowering. -/
+def checkTransfer (i : L.Instr) (check : List (MOp w L.R L.X) → Bool) : Bool :=
+  (L.lower i).any check
+
+theorem checkTransfer_sound {i : L.Instr} {check : List (MOp w L.R L.X) → Bool}
+    (h : L.checkTransfer i check = true) :
+    ∃ ops, L.lower i = some ops ∧ check ops = true := by
+  cases hl : L.lower i with
+  | none => simp [checkTransfer, hl] at h
+  | some ops => exact ⟨ops, rfl, by simpa [checkTransfer, hl] using h⟩
 
 /-- The lowered run succeeds with `m`: the ISA step exists and is `unview m`. -/
 theorem exec_of_run_ok {i : L.Instr} {ops} {s : L.State} {m : MState w L.R L.A}
@@ -332,12 +354,42 @@ theorem exec_view {i : L.Instr} {ops} {s s' : L.State} (hl : L.lower i = some op
   unfold runAt
   rw [← h, he]; rfl
 
+/-- A trap hands the corresponding ISA state to the environment. -/
+theorem handoff_of_run_trap {i : L.Instr} {ops} {s : L.State} {m : MState w L.R L.A}
+    (hl : L.lower i = some ops) (hr : (L.runAt i ops s).1 = .trap m) :
+    L.handoff i s = some (L.unview m) := by
+  have h := L.lower_sys i ops s hl
+  unfold runAt at hr
+  rw [hr] at h
+  cases hh : L.handoff i s with
+  | none => simp [hh, Out.handoff] at h
+  | some s' =>
+    simp only [hh, Option.map_some, Out.handoff, Option.some.injEq] at h
+    rw [← h, L.unview_view]
+
+/-- A fault has neither an ordinary successor nor an environment handoff. -/
+theorem run_fault_iff {i : L.Instr} {ops} {s : L.State} (hl : L.lower i = some ops) :
+    (L.runAt i ops s).1 = .fault ↔ L.exec i s = none ∧ L.handoff i s = none := by
+  have hex := L.exec_none_iff (s := s) hl
+  have hsys := L.lower_sys i ops s hl
+  change (L.handoff i s).map L.view = (L.runAt i ops s).1.handoff at hsys
+  have hn : L.handoff i s = none ↔ (L.runAt i ops s).1.handoff = none := by
+    rw [← hsys]
+    cases L.handoff i s <;> simp
+  rw [hex, hn]
+  cases (L.runAt i ops s).1 <;> simp [Out.toOption, Out.handoff]
+
 /-- Safety of one step, as the checkers prove it: every access of the lowered run allowed and
     the run not faulting. -/
 theorem safe_iff {i : L.Instr} {ops} {s : L.State} (P : Perm w) (hl : L.lower i = some ops) :
     (L.InstrOk P i s ∧ L.exec i s ≠ none) ↔
       ((∀ e ∈ (L.runAt i ops s).2, e.allowedBy P) ∧ (L.runAt i ops s).1.toOption ≠ none) := by
-  rw [L.lower_access i ops s P hl, Ne, L.exec_none_iff hl]; rfl
+  rw [Ne, L.exec_none_iff hl]
+  by_cases hn : (L.runAt i ops s).1.toOption = none
+  · simp [hn]
+  · have hnf : (L.runAt i ops s).1 ≠ .fault := fun hf => hn (hf ▸ rfl)
+    unfold runAt at hnf ⊢
+    rw [L.lower_access i ops s P hl hnf]
 
 end IsaLowering
 

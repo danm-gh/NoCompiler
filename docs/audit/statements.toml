@@ -180,3 +180,91 @@ name = "fits"
 category = "input-contract"
 source = "caller's permission grant fits the pages Linux maps for every legal input (Linux.stackGrantFits / argcGrantFits for stack grants)"
 type = "∀ (a : NoCompiler.Deployment.Linux.Input) (w : NoCompiler.Deployment.LinuxA64.Choice), NoCompiler.Deployment.Linux.Legal policy elf a w.toLayout → NoCompiler.Deployment.Linux.GrantFits elf w.toLayout (grant a (NoCompiler.Deployment.LinuxA64.initial elf a w))"
+
+# ---------------------------------------------------------------------------------------------
+# L2, emitted by `nocompiler verify` on linked ELF files (crates/nocompiler-rel/src/deploy.rs);
+# checked-in instances RelTests.VerifyL2 (RV64 ET_EXEC) and RelTests.VerifyL2A64 (AArch64 PIE).
+# The template is a format string with per-ISA parts, so the instances carry no template drift
+# check: regenerate them when deploy.rs changes (their headers say how).
+
+[[theorem]]
+name = "RelTests.VerifyL2.deployed_equiv"
+module = "RelTests.VerifyL2"
+about = "L2 (RV64 ET_EXEC): both files parse, each code image is Loaded in its memory, the code images are PartialEquiv"
+
+[[theorem.hypothesis]]
+name = "hL"
+category = "l2-relocation"
+source = "the loader: the left file's executable bytes at their link-time addresses (proved for the Linux model by linux_loadedL)"
+type = "NoCompiler.Deployment.Image.Holds RelTests.VerifyL2.imgL 0 mL"
+
+[[theorem.hypothesis]]
+name = "hR"
+category = "l2-relocation"
+source = "the loader: the right file's executable bytes at their link-time addresses (proved for the Linux model by linux_loadedR)"
+type = "NoCompiler.Deployment.Image.Holds RelTests.VerifyL2.imgR 0 mR"
+
+[[theorem]]
+name = "RelTests.VerifyL2.linux_loadedL"
+module = "RelTests.VerifyL2"
+about = "L2 (RV64 ET_EXEC): the left code image is Loaded in the Linux model's initial memory, for every input and layout (no hypothesis)"
+
+[[theorem]]
+name = "RelTests.VerifyL2.linux_loadedR"
+module = "RelTests.VerifyL2"
+about = "the same for the right file"
+
+[[theorem]]
+name = "RelTests.VerifyL2A64.deployed_equiv"
+module = "RelTests.VerifyL2A64"
+about = "L2 (AArch64 PIE, ET_DYN + PT_INTERP): both files parse, each code image is LoadedA, the code images are PartialEquiv"
+
+[[theorem.hypothesis]]
+name = "hL"
+category = "l2-relocation"
+source = "the dynamic loader: the left file's executable bytes at their link-time addresses, unchanged by relocation (load base 0)"
+type = "NoCompiler.Deployment.Image.Holds RelTests.VerifyL2A64.imgL 0 (NoCompiler.A64.Rel.view mL)"
+
+[[theorem.hypothesis]]
+name = "xL"
+category = "l2-relocation"
+source = "the dynamic loader: those bytes mapped executable"
+type = "NoCompiler.Deployment.Image.HoldsExec RelTests.VerifyL2A64.imgL 0 mL"
+
+[[theorem.hypothesis]]
+name = "hR"
+category = "l2-relocation"
+source = "the dynamic loader: the right file's executable bytes at their link-time addresses, unchanged by relocation (load base 0)"
+type = "NoCompiler.Deployment.Image.Holds RelTests.VerifyL2A64.imgR 0 (NoCompiler.A64.Rel.view mR)"
+
+[[theorem.hypothesis]]
+name = "xR"
+category = "l2-relocation"
+source = "the dynamic loader: those bytes mapped executable"
+type = "NoCompiler.Deployment.Image.HoldsExec RelTests.VerifyL2A64.imgR 0 mR"
+
+# ---------------------------------------------------------------------------------------------
+# L3 toy (A's P1-A): whole-program total refinement, RelTests/ReplaceRV64Total.lean.
+
+[[theorem]]
+name = "RelTests.ReplaceRV64.replace_loop"
+module = "RelTests.ReplaceRV64Total"
+about = "L3 (RV64 toy): whole-program TotalRefine of replace_loop_l by replace_loop_r from main"
+
+[[theorem.hypothesis]]
+name = "hpc"
+category = "input-contract"
+source = "the entry: execution starts at main (M0)"
+type = "s.pc = RelTests.ReplaceRV64Facts.M0"
+
+[[theorem.hypothesis]]
+name = "hex"
+category = "input-contract"
+source = "the entry: the process has not exited"
+type = "s.exit = Option.none"
+
+[[theorem.hypothesis]]
+name = "hsp"
+category = "input-contract"
+source = "the RV64 psABI: a 16-byte aligned stack pointer at entry"
+type = "NoCompiler.aligned (s.reg 2) 16"
