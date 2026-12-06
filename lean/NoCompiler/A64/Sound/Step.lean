@@ -82,7 +82,7 @@ theorem capFor_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {�
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) {e : IExpr} {n : Nat} {w : Word}
     (hn : 0 < n) (hw : HasInt ι w e) (hc : f.capFor S e n = true) :
     P.canRead w n ∧ s.mem.canRead w n = true := by
-  unfold Fn.capFor at hc
+  unfold Fn.capFor Generic.Typed.byteAccessCheck at hc
   obtain ⟨c, hcm, hc⟩ := List.any_eq_true.1 hc
   split at hc
   · rename_i b hk

@@ -26,4 +26,11 @@ def after (slots : Slots Int) (slotBytes : Nat) (offset : Option Int)
 
 end Slots
 
+/-- The common byte-capability range check. The caller chooses the capability and supplies
+    its guard or write-mode check, retaining its own entitlement solver and ordering. -/
+def byteAccessCheck (entails : Constr → Bool) (enabled : Bool) (cap : BytesCap)
+    (address length : IExpr) : Bool :=
+  enabled && entails (.le cap.base address) &&
+    entails (.le (address.add length) (cap.base.add cap.len))
+
 end NoCompiler.Generic.Typed

@@ -134,7 +134,7 @@ theorem svc_buf {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : V
   have hw : c.writes = w := by unfold SysCall.writes; rw [hb]
   refine ⟨by rw [hlen, hlenc], ?_⟩
   -- the capability
-  unfold Fn.capForN at hcap
+  unfold Fn.capForN Generic.Typed.byteAccessCheck at hcap
   obtain ⟨d, hdm, hd⟩ := List.any_eq_true.1 hcap
   simp only [Bool.and_eq_true] at hd
   obtain ⟨hex, hd⟩ := hd

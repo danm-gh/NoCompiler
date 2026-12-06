@@ -892,7 +892,7 @@ theorem capCovers_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D 
     (if needWrite then ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canWrite a width
      else ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canRead a width) := by
   have hH := baseFacts_hold sf he rfl hpre h
-  unfold Fn.capCovers at hc
+  unfold Fn.capCovers Generic.Typed.byteAccessCheck at hc
   dsimp only at hc
   split at hc
   · cases hc

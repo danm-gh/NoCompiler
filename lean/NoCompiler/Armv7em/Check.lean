@@ -371,9 +371,7 @@ def capCovers (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (needWrite : Bo
   else f.sig.borrow.any fun b =>
     match b.cap.kind with
     | .bytes bc =>
-      (!needWrite || bc.mode == .rw) &&
-      ent H (.le bc.base ea) &&
-      ent H (.le (ea.add (.lit (Int.ofNat width))) (bc.base.add bc.len))
+      Generic.Typed.byteAccessCheck (ent H) (!needWrite || bc.mode == .rw) bc ea (.lit (Int.ofNat width))
     | .token _ => false
 
 /-- Check if `[ea, ea + width)` lies within the stack region `[sp₀ - stack, sp₀)` and is aligned. -/

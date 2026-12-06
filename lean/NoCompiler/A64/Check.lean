@@ -620,8 +620,7 @@ def slots4After (S : Ty) (e : IExpr) (n : Nat) (v : Option IExpr) : List (Int ×
 /-- The capability a load of `n` bytes at `e` uses: held, guard entailed, range entailed. -/
 def capFor (S : Ty) (e : IExpr) (n : Nat) : Bool :=
   (f.caps ++ S.own).any fun c => match c.cap.kind with
-    | .bytes b => f.ent S c.cap.guard && f.ent S (.le b.base e) &&
-        f.ent S (.le (e.add (.lit n)) (b.base.add b.len))
+    | .bytes b => Generic.Typed.byteAccessCheck (f.ent S) (f.ent S c.cap.guard) b e (.lit n)
     | .token _ => false
 
 /-- The type after a load's base write-back, if it has one. -/
@@ -633,8 +632,7 @@ def wbTy (S : Ty) (base : Arm64.Reg) : Option IExpr → Ty
     entailed. -/
 def capForW (S : Ty) (e : IExpr) (n : Nat) : Bool :=
   (f.caps ++ S.own).any fun c => c.cap.exclusive && match c.cap.kind with
-    | .bytes b => f.ent S c.cap.guard && f.ent S (.le b.base e) &&
-        f.ent S (.le (e.add (.lit n)) (b.base.add b.len))
+    | .bytes b => Generic.Typed.byteAccessCheck (f.ent S) (f.ent S c.cap.guard) b e (.lit n)
     | .token _ => false
 
 /-- No capability's validity depends on the memory (bytes without fields, no tokens), so a
@@ -1332,8 +1330,7 @@ def succsOk (k : Nat) (S : Ty) (i : Arm64.Instr) : Bool :=
 /-- The bytes `[b, b + n)` lie in a held capability, writable when `w`: guard and range entailed. -/
 def capForN (S : Ty) (b n : IExpr) (w : Bool) : Bool :=
   (f.caps ++ S.own).any fun c => (!w || c.cap.exclusive) && match c.cap.kind with
-    | .bytes x => f.ent S c.cap.guard && f.ent S (.le x.base b) &&
-        f.ent S (.le (b.add n) (x.base.add x.len))
+    | .bytes x => Generic.Typed.byteAccessCheck (f.ent S) (f.ent S c.cap.guard) x b n
     | .token _ => false
 
 /-- The register `x_i` (`i < 31`) in the numbering of types. -/
