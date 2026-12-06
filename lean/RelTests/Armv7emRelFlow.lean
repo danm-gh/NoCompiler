@@ -363,6 +363,19 @@ example : resultReg Reg4.r0 (registerShift .asr 0x80000000 255) = some 0xfffffff
 example : resultFlag slotC (registerShift .lsl 1 32) = some true := by decide +kernel
 example : resultFlag slotC (registerShift .lsl 1 33) = some false := by decide +kernel
 
+private def branchLinkWrap : NoCompiler.Rel.Res :=
+  outsideSym .base NoCompiler.Rel.Tm.ld 0xfffffffc 0 0 (.bl 0x100) (symbolic 0xfffffffc)
+
+example : resultPc branchLinkWrap = some 0x100 := by decide +kernel
+example : resultReg Reg4.lr branchLinkWrap = some 1 := by decide +kernel
+
+private def branchLinkAliased : NoCompiler.Rel.Res :=
+  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1002 0 (.blx Reg4.lr)
+    (NoCompiler.Rel.Gen.set operands 14 (.lit 0x2001))
+
+example : resultPc branchLinkAliased = some 0x2000 := by decide +kernel
+example : resultReg Reg4.lr branchLinkAliased = some 0x1003 := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 
