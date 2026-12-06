@@ -58,24 +58,43 @@ pub const REGS_A64: [&str; 32] = [
     "x28", "x29", "x30", "sp",
 ];
 
-/// Whether certificate text names AArch64 registers (set once by the driver, from the sides'
-/// target; RISC-V's ABI names otherwise).
-static A64_NAMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Thumb-2 / AAPCS32 register names in the certificate's numbering: r0..r12, sp (13), lr (14).
+pub const REGS_THUMB: [&str; 32] = [
+    "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "sp", "lr",
+    "pc", "r16", "r17", "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25", "r26", "r27",
+    "r28", "r29", "r30", "r31",
+];
+
+/// Certificate register naming mode: 0 = RISC-V, 1 = AArch64, 2 = Thumb-2.
+static CERT_ARCH: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 pub fn set_a64(on: bool) {
-    A64_NAMES.store(on, std::sync::atomic::Ordering::Relaxed);
+    CERT_ARCH.store(if on { 1 } else { 0 }, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn set_thumb(on: bool) {
+    CERT_ARCH.store(if on { 2 } else { 0 }, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub fn is_a64() -> bool {
-    A64_NAMES.load(std::sync::atomic::Ordering::Relaxed)
+    CERT_ARCH.load(std::sync::atomic::Ordering::Relaxed) == 1
+}
+
+pub fn is_thumb() -> bool {
+    CERT_ARCH.load(std::sync::atomic::Ordering::Relaxed) == 2
 }
 
 /// The name of register `i` in certificate text.
 pub fn regname(i: usize) -> &'static str {
-    if is_a64() { REGS_A64[i] } else { REGS[i] }
+    match CERT_ARCH.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => REGS_A64[i],
+        2 => REGS_THUMB[i],
+        _ => REGS[i],
+    }
 }
 
-/// A register by ABI name, `fp` or `xN` (AArch64: `xN`, `sp`, `fp` = x29, `lr` = x30).
+/// A register by ABI name, `fp` or `xN` (AArch64: `xN`, `sp`, `fp` = x29, `lr` = x30;
+/// Thumb-2: `r0`..`r14`, `sp` = 13, `lr` = 14, `ip` = 12, `fp` = 11).
 pub fn regidx(n: &str) -> Option<u64> {
     if is_a64() {
         return match n {
@@ -87,6 +106,11 @@ pub fn regidx(n: &str) -> Option<u64> {
                 .and_then(|d| d.parse::<u64>().ok())
                 .filter(|i| *i < 31 && !n[1..].starts_with('+')),
         };
+    }
+    if is_thumb() {
+        return nocompiler_typed::target::Target::Thumb
+            .parse_reg(n)
+            .map(|r| u64::from(r.0));
     }
     if n == "fp" {
         return Some(8);
