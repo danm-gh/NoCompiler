@@ -1,0 +1,361 @@
+# Whole-program replacement: definitions and interface (P0)
+
+Status: design, revised after the external review of 2026-12-06 (conditional approval). The
+first PR proves the abstract composition theorem and the adapter from the existing checkers in
+Lean (§3, §4). Everything else here is the plan, kept short on purpose.
+
+**Question.** Two programs differ in one or more replaced regions. Do they behave the same?
+- The *original* runs image `WL`; the *candidate* runs `WR`.
+- Outside the regions, `WR` has the same instructions at the same addresses
+  (layout-preserving).
+- Inside, each region has new code, which may call *added helpers* in an added executable
+  region.
+
+**Principle.** Reuse Core (`Run`, `Steps`, `Reach`/`Exec`, `ReachP`/`ExecP`, `PartialEquiv`,
+`transportEquiv`, `CommonReach`, `CallProof`) and add a definition only when none fits. P0 is
+not a new verification framework.
+
+## 1. Existing definitions used
+
+| Definition | File | Used as |
+|---|---|---|
+| `Run step inD s s'`, `Run.N` | Core/Equiv.lean | finished runs, in every relation |
+| `Steps step inD s s'` | Core/Equiv.lean | reachable states, prefixes |
+| `Reach`, `Exec` | Core/Reach.lean | totality of a side or region |
+| `PartialEquiv` (∀∀), `equiv_of_exec` | Core/Equiv.lean | partial equivalence; the two-state form is `PartialEquiv` with `enterL := id`, `enterR := fun _ => r0`, `pre := (· = l0)` |
+| `transportEquiv` | Core/Equiv.lean | common-entry checker statements to related entries |
+| `CommonReach` | Core/Composition.lean | the exact-state case of §3 |
+| `CallTarget`, `checkedCall*` | Core/CallProof.lean | unary callee composition |
+| `equiv_of_typed_leftZ`, `ObsFrom`, `ZoneEntry` | Rel/Point.lean, Rel/Sound.lean, Rel/Main.lean | RV64 region theorem consumed by the adapter (§4) |
+| `checkWith_sound_fromEntries`, `FinalFrom`, `Mach`, `Isa`, `Sym` | Rel/Gen/*.lean | the ISA-generic region theorem (adapter planned) |
+| `IsaLowering`, `MOp` access events | Shared/MOp.lean | the common meaning of accesses (§6) |
+| `Linux.Input`, `Layout`, `*.initial` | Deployment/*.lean | L4 entry states (§9) |
+
+## 2. Behavioural relations (Core/Refine.lean)
+
+```lean
+def PartialRefine (obs) (l0 r0)   := ∀ r, Run stepR inR r0 r → ∃ l, Run stepL inL l0 l ∧ obs l r
+def TermPres (l0 r0)              := Exec stepL inL ⊤ l0 → Exec stepR inR ⊤ r0
+def TotalRefine (obs) (l0 r0)     := PartialRefine obs l0 r0 ∧ TermPres l0 r0          -- unconditional
+def CondTotalRefine (obs) (l0 r0) := Exec stepL inL ⊤ l0 → Exec stepR inR (fun r => ∃ l, Run stepL inL l0 l ∧ obs l r) r0
+def Det step inD                  := ∀ s a b, inD s → step s a → step s b → a = b
+```
+
+`CondTotalRefine` is **conditional on the original's termination**; its name says so.
+- If the original diverges it holds vacuously: an original that loops and a candidate that
+  exits with 42 (or faults) satisfy it (`RelTests/ReplaceCore`: `loop42_cond`).
+- `TotalRefine` (= `PartialRefine ∧ TermPres`) forbids that (`loop42_not_total`).
+- `CondTotalRefine.totalRefine`: with the original's `Exec` as an explicit hypothesis, the
+  conditional form gives `TotalRefine`. Every public theorem concluding `TotalRefine` states
+  the original's totality (`RelSim.totalRefine`).
+
+Relation to the existing `PartialEquiv` and the paper's functional equivalence (`PartialEquiv`
+with both sides total, `equiv_of_exec`):
+- `PartialEquiv.partialRefine`: `PartialEquiv` + total original ⇒ `PartialRefine` per entry.
+- `PartialEquiv.of_partialRefine`: `PartialRefine` per entry + `Det` original ⇒ `PartialEquiv`.
+- `totalRefine_iff_funEquiv`: for a deterministic original, total on `pre`, `TotalRefine` at
+  every entry ⇔ `PartialEquiv ∧` the candidate total on `pre`. That is when the two coincide.
+
+Proved lemmas:
+- `Run.det`, `Run.exec`, `Run.append`, `Run.single`.
+- `Run.N.split`: a counted run splits at the first state outside a sub-domain.
+- `CondTotalRefine.of_runs` (under `Det` on the candidate), `.termPres`, `.totalRefine`;
+  `TotalRefine.condTotalRefine`.
+
+Not defined now:
+- `TotalEquiv`. Under general non-determinism it can hold vacuously.
+- `TraceRefine` / `TraceEquiv`: §8.
+- `MemSafe` / `FaultFree`: §6.
+
+## 3. Relational composition (Core/RelComposition.lean)
+
+The Core theorem takes an arbitrary invariant `Inv : σ → σ → Prop`. Agreement relations
+(§5) are one concrete choice made by the context checker, not part of Core.
+
+```lean
+structure RelSim (stepL stepR : σ → σ → Prop) (inL inR : σ → Prop) (Inv obs : σ → σ → Prop) : Prop where
+  dom   : ∀ l r, Inv l r → (inL l ↔ inR r)
+  final : ∀ l r, Inv l r → ¬ inL l → obs l r
+  seg   : ∀ l r, Inv l r → inL l → ∃ DL DR : σ → Prop, DL l ∧ (∀ u, DL u → inL u) ∧ (∀ u, DR u → inR u) ∧
+            ∀ l', Run stepL DL l l' → ∃ r', Run stepR DR r r' ∧ Inv l' r'
+theorem RelSim.match_finished_run : RelSim … → Inv l0 r0 → Run stepL inL l0 l → ∃ r, Run stepR inR r0 r ∧ obs l r
+theorem RelSim.condTotalRefine    : RelSim … → Det stepR inR → Inv l0 r0 → CondTotalRefine … obs l0 r0
+theorem RelSim.totalRefine        : RelSim … → Det stepR inR → Inv l0 r0 → Exec stepL inL ⊤ l0 → TotalRefine … obs l0 r0
+```
+
+`seg` intentionally does not require `DR r`: a right segment may take zero steps (deleted
+code). The induction is on the left run's length, which `DL l` makes the left segment decrease.
+Do not symmetrize it.
+
+How this answers the review:
+
+**Pieces are segments.** A *segment* is a run inside a sub-domain `DL` that contains the
+current state: one shared instruction, or a whole replaced region.
+- Non-emptiness comes from `DL l`: a finished run from a state inside `DL` takes at least one
+  step. It does not come from `l ≠ l'`.
+- Soundness of a piece needs no separate `pieceL_run`: a segment is a `Run` of the same step
+  relation in a smaller domain, and `Run.append` glues it into the run in `inL`.
+
+**Completeness ("cover") is a theorem, not a field.**
+- `Run.N.split` cuts every left run at the first state outside the segment's domain.
+- The rest is a strictly shorter left run, from a state back in `Inv`.
+- So no path can escape the certificate. That includes region→region, a shared helper, and an
+  unexpected exit: all are states where `Inv` must hold again, or `seg` must provide a
+  segment.
+
+**No `progress` field.** The right side's progress is the existence of the matching right run
+in `seg`.
+
+**One replacement framework.** `RelSim.ofCommonReach`: the existing exact-state composition
+`CommonReach` (shared steps and exact-state replacements, any step counts) is a `RelSim` with
+`Inv l r := l = r ∧ CommonReach … l` and `obs l r := l = r ∧ Q l`; a replacement's segment is
+"before its exit state" (`Before`). `RelSim` adds what `CommonReach` cannot express: non-equal
+states at segment boundaries. `RelSim.ofShared` is the shared-steps-only special case.
+
+The region theorem enters through one interface:
+
+```lean
+structure RegionContract (σ) where
+  Rin  : σ → σ → Prop
+  Rout : σ → σ → σ → σ → Prop
+def RegionRefines stepL stepR inL inR (c : RegionContract σ) : Prop :=
+  ∀ s t, c.Rin s t → PartialEquiv stepL inL stepR inR (fun _ => s) (fun _ => t) (fun _ => True) (fun _ => c.Rout s t) ∧
+                      TermPres stepL stepR inL inR s t
+```
+
+It reuses the existing definitions: the first part is `PartialEquiv` with the two entries fixed,
+the second `TermPres`.
+
+`RegionRefines.matchRun` turns it into the matching that `seg` needs, given the original
+region's totality, which comes from its typed certificate.
+
+## 4. Checker adapters (Rel/ReplaceAdapter.lean)
+
+`regionRefines_of_typedZ`:
+- **Hypotheses:** exactly the certificates of `equiv_of_typed_leftZ`:
+  - typed checks of both functions;
+  - `checkV`, `TableOk`;
+  - `sigPreOk2`, `uniOkWith`, `sigWeaker`, `memFree`.
+- **Contract** (`typedZContract`): both entries, the left precondition, and `ZoneEntry` on the
+  way in; `ObsFrom` on the way out.
+- **Proof route:**
+  - the partial part comes from the rel theorem;
+  - the candidate's totality comes from `Fn.check_sound_leaf` (typed);
+  - it is moved to the permission-free step by `Step.restrict` (`exec_top`);
+  - RV64's `Run` becomes `Core.Run` by `run_iff_core`.
+- No checker-internal format appears.
+- Kept minimal (leaf regions: `callees = []`, `¬ isPartial`, `memFree`); RV64 only. AArch64 and
+  Thumb-2 reuse one ISA-generic adapter on the `Rel.Gen` soundness theorems
+  (`Rel/ReplaceGen.lean`), not copies.
+
+Tests:
+- `RelTests/ReplaceAdapter.lean` is the positive adapter test: the checked pair
+  `examples/rel/zone_{l,r}.s` (spill slot moved), as `RegionRefines`.
+- `RelTests/ReplaceCore.lean` is the toy-machine test:
+  - positive: the candidate region uses a different number of steps and a different scratch
+    register; `RelSim`, `CondTotalRefine`, and `TotalRefine` from the total original hold;
+  - semantic negatives: a wrong result, a non-terminating candidate, a faulting (stuck)
+    candidate, and a clobbered register read later. Each is proved to violate
+    `CondTotalRefine`; by `no_sim`, no `RelSim` relates its entries;
+  - truth table: diverging original vs candidate returning 42.
+- `RelTests/ReplaceRV64Facts`, `ReplaceRV64`, `ReplaceRV64Total` is the RV64 integration test
+  (`examples/rel/replace_loop_{l,r}.s`): `main` calls `f` and `g` twice in a loop, and both
+  regions are replaced (`f`: `slli` → `add`; `g`: one `addi` → two).
+  - The chain: the regions' existing typed + rel certificates (`RelTests/ReplaceLoop`, generated by
+    `nocompiler-rel prove --kernel`), then `regionRefines_of_typedZ`, then `RegionRefines.matchRun`
+    segments plus one-step shared segments in `main` (`sim : RelSim`), then the original's
+    totality (`left_total`), then `replace_loop : TotalRefine`.
+  - `Inv` is agreement on every location except the hidden `regs 0`, plus left-side facts
+    (aligned `sp`, the return address at each region entry).
+  - Closed facts about the code are `decide +kernel` on Bool checks or small `Word`s.
+  - The test runs no `simp` on concrete states (with the full simp set, `simpa` on a goal of
+    the form `(t.setPc _).reg 9 = … + (0xfff#12).signExtend 64` exceeded 8 GB); post-states are
+    named with `generalize` and described by generic lemmas.
+
+## 5. State relations for the context checker (next milestone, not Core)
+
+The first context checker (CtxOk, from the archived walker) uses agreement on locations plus
+per-side invariants:
+- **Locations:** pc, registers, flags (NZCV), FP/vector registers, ITSTATE, memory bytes
+  outside zones, trace, exit.
+- **Per-side invariants:** `Mach.xinit`, as checked by `Isa.cutOk`, e.g. `ITSTATE = 0`; and the
+  Thumb bit as `Mach.retOk`.
+
+Notes:
+- This is a concrete relation. Relations such as `r_L = 2·r_R + 1` stay expressible, because
+  Core takes any `Inv`.
+- "Agreement on every location" is not "equal states" unless an extensionality lemma is
+  proved per ISA. Where equality is needed, the doc says which one.
+
+Instruction congruence:
+- It is **not** computed from syntax: addresses depend on run-time values, and there are
+  conditional execution, partial writes and mixed-width stores.
+- Shape, proved once:
+  `AgreeOn S sL sR ∧ ValidFootprint W i sL sR ⇒ AgreeOn S' tL tR`.
+- The footprint `W` is a conservative static footprint built from the access ranges the typed
+  checker proved.
+- RV64 and AArch64 get no large separate congruence proofs before the shared `MOp` form. Any
+  interim adapter is minimal.
+- Coordinated with D (coord.md).
+
+Caller-saved registers:
+- They need not be ABI-preserved. The context checker proves the caller does not read them
+  after the call.
+- Compiler ABI conformance is never assumed.
+- Region preconditions are not determined by the ABI: stack arguments, globals, TLS, FP mode,
+  footprint and struct returns are part of `Rin`.
+
+## 6. Safety (later milestone)
+
+`MemSafe` and `FaultFree` are defined only after the correspondence with the existing
+semantics is checked:
+- Memory safety is defined from the shared access events (`MOp.Ev`, `allowedBy`), with
+  equivalence or sufficiency proofs against each permission-checked step.
+  - A definition through "every top-step is a P-step" would call a faulting illegal access
+    safe.
+- Each ISA adapter separates Running / Returned-Exited / Faulted / Stuck, and says whether a
+  fault is the absence of a step (RV64, AArch64 today) or a transition to a fault state.
+- First implementation: the candidate's safety comes from its typed whole-program check.
+
+Code immutability, needed for the code image to stay the ELF's image, must be derived from
+certificates for **both** sides, syscalls included. The original side is a proof-internal
+dependency, not a public conclusion.
+
+## 7. Environment (common environment, before L3)
+
+Non-determinism comes from syscall answers and AArch64's `exclFails`. Per ISA:
+- `Env`, `stepE E`, with these obligations:
+  - **Determinism** of `stepE E`;
+  - **step soundness**: `stepE E ⊆ step`;
+  - **run completeness**: ∀ run ∃ E, the whole run is a `stepE E` run. This is not ∀ step ∃ E.
+    The answer history must distinguish every non-deterministic choice; AArch64's exclusive
+    failures need their own component;
+  - **environment congruence**: agreeing requests and history give equal answers.
+- Theorems quantify `∀ E` first, with the same `E` on both sides.
+
+## 8. Trace refinement (separate milestone)
+
+Not required for the first L3, since person terminates.
+- Obligation for the generic theorem: regions are *silent* (no event inside a candidate region
+  run), and both region versions are total.
+- A separate adapter lemma derives silence from a syscall-free check.
+- Boundary agreement alone is not enough.
+
+## 9. Replacement shape, ELF, L3 and L4 (plan)
+
+**Regions and helpers.**
+- Several regions with disjoint left domains.
+- Right domains include the candidate code at the region's addresses and the added helpers.
+- A helper only the candidate calls needs a *functional* account. A unary typed contract
+  (safe, terminating) gives no result value. Options:
+  - symbolic inlining in the rel checker;
+  - a verified functional summary;
+  - a relational summary.
+- Self-equivalence of an unchanged callee first requires agreement on its whole read
+  footprint. Precise dependency analysis comes later (P1-F).
+
+**Contract refinement.**
+- A changed caller-facing contract `C'` must refine `C`: `C.Pre ⇒ C'.Pre`, and `C'` guarantees
+  at least what `C` does.
+- Bool check, with a lemma `RegionRefines C' ⇒ RegionRefines C`.
+
+**ELF and reuse.**
+- Three kinds of candidate:
+  - built by `patch elfL regions bytes`, where `SameOutside` is a lemma about `patch`;
+  - given as an arbitrary ELF, checked equal to such a patch;
+  - with changed headers.
+- A candidate-specific deployment certificate covers what `SameOutside` does not:
+  - program headers, permissions, offset↔vaddr;
+  - initial memory and auxv;
+  - interpretation of indirect targets.
+- Reuse is bound in Lean to the ELF bytes, regions, ISA, ABI and contracts. A hash is only a
+  cache key.
+
+**Code vs memory.**
+- Fetch reads the image; loads read memory.
+- Equivalence does not restrict loads from code.
+- Rejecting loads of changed bytes is a checker restriction, enforced by the context checker
+  and by split-entry rel certificates.
+
+**L3.**
+```lean
+∀ E, TotalRefine (stepE E WL) live (stepE E WR) live (fun l r => tr l = tr r ∧ exit l = exit r) l0 r0
+```
+- Hypotheses: certificates only (CtxOk, region rel and typed certificates, `patch`), plus the
+  public entry relation.
+- First instances: RV64Mixed and AArch64 toy pairs.
+
+**L4.**
+- Starts from `LinuxRV64.initial elf input choice`, the same `input`, `choice` and `E` on both
+  sides (`Coupled`), and legality of the choice for both ELFs.
+- Equal-layout scope only.
+
+**Parameter records.**
+- No new `ReplIsa`/`Abi` record before an audit against `Rel.Gen.Mach`/`Isa`/`IsaLowering`.
+- The audit lists duplicated fields, derivable fields and new per-ISA proofs. It is shared with
+  D.
+
+## 10. Hypothesis categories (statement audit)
+
+| Hypothesis | Category |
+|---|---|
+| entry relation, input, layout choice and its legality, region preconditions | public input |
+| `∀ E`, environment model, equal-layout coupling | explicit environment assumption |
+| region theorems, totality, safety, indirect targets, silence, `SameOutside`, code binding, code immutability | derived from certificates; never a hypothesis of a public theorem |
+| L2 run-time relocation | stated (L2 only) |
+| the conclusion restated | forbidden |
+
+## 11. From the archived RV64 walker (archive/2026-12-06/person/tests-p1)
+
+**Reused as ideas:**
+- `Agree`/`AgreeZ` → the concrete relation of §5;
+- `exec_agree` → the interim RV64 congruence;
+- `CtxOk`, `RowsOkL`, `rowsOk_of_left` → the one-time table certificate, with the chunked
+  kernel `decide` of `WalkChunks`;
+- `ans_eq`, `step_stepE` → §7;
+- `safe_equiv_set` → the joint theorem's shape.
+
+**Replaced by Core:**
+- `walk`/`walk_total` → `RelSim`;
+- `Walk.Reach`/`Rel.Run` → `Steps`/`Core.Run`;
+- `box`/`boxT` hypotheses → adapters (§4);
+- `indirect`, `h0`/`k0` → certificates and the entry state.
+
+## 12. person layout (feasibility, 2026-12-06)
+
+Report: `~/Dev/agents/v4/person-layout-feasibility.md`. Prototypes ran under qemu-riscv64 7.2.0,
+not on hardware.
+
+**What the earlier candidate replaced** (`person-pair-dot.elf`):
+- `ConvPerChannel`: 1,948 B at 0x8d3e8 originally; 3,152 B replaced.
+- A new helper `nc_pair_dot`: 188 B.
+- `MultiplyByQuantizedMultiplier`: 140 B originally; 76 B replaced.
+- There is one call site, an `auipc`+`jalr` at 0x8be10.
+
+**Layout that keeps every address: (a)+(b).**
+- Extend the text `PT_LOAD` to the end of its page (0x498 = 1,176 B). This needs a 0x1000-byte
+  file gap at offset 0xcbb68, because text and RW share a file page. The RW file offsets move by
+  +0x1000; no address changes.
+- Reuse `__libc_freeres_fn` (0xdc344–0xdcb68, 2,084 B) right before that tail. That gives 3,260
+  contiguous bytes for `ConvPerChannel`.
+- Put the helper in the freed original slot.
+- Every target is within `jal` range.
+- Prototypes with stubs in these areas run with output byte-identical to the original, and with
+  the same heap and `mprotect` system calls.
+- Caveat: that `__libc_freeres_fn` is dead is supported by a reference scan, not proved. A
+  proof needs the table check to show the region is never entered.
+
+**What startup reads.** glibc's static startup reads program headers through `__ehdr_start`,
+not `AT_PHDR`/`AT_PHNUM`:
+- `_dl_find_object_init` reads `p_vaddr` and `p_memsz` of every `PT_LOAD`. The changed text
+  `p_memsz` therefore flows into its table.
+- `__libc_setup_tls` reads `PT_TLS`; `_dl_non_dynamic_init` reads `GNU_STACK` and `GNU_RELRO`.
+- NOTE headers, file offsets and `p_filesz` are not read.
+
+**Consequence for the context checker.** It must allow a differing value that is loaded and
+stored into a data table, and later read only on the unwinding path. Options:
+- track a differing data zone, generalizing the stack zone to absolute regions;
+- or prove the table's readers unreachable.
+
+**Option (c), NOTE→`PT_LOAD` at a high address.** It works under qemu but moves the heap start
+and the early TLS block. It is not layout-preserving for brk.
