@@ -142,3 +142,11 @@ import NoCompiler.Deployment.ThumbBootPrefix
 import NoCompiler.ISA.RV64.Typed.Api
 import NoCompiler.ISA.AArch64.Typed.Api
 import NoCompiler.ISA.Armv7EM.Typed.Api
+-- Entry modules (each imports one part of the library).
+import NoCompiler.Core
+import NoCompiler.Typed
+import NoCompiler.Rel
+import NoCompiler.ISA.RV64
+import NoCompiler.ISA.AArch64
+import NoCompiler.ISA.Armv7EM
+import NoCompiler.Deployment.Linux
