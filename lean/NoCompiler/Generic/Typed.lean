@@ -3,6 +3,12 @@ import NoCompiler.Shared.BV
 namespace NoCompiler.Generic.Typed
 open NoCompiler.Typed NoCompiler.Shared
 
+/-- Stored scalar type at a checked program point. The register keys belong to the ISA. -/
+structure Ty (R : Type) where
+  regs : List (R × IExpr)
+  facts : List Constr
+  deriving DecidableEq, Repr
+
 /-- Point register bindings use the target's register keys and architectural word width. -/
 abbrev RegsHold {R : Type} {w : Nat} (bindings : List (R × IExpr))
     (read : R → BitVec w) (values : Val) : Prop :=
