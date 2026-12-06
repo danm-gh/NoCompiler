@@ -1,4 +1,5 @@
 import NoCompiler.Typed.Ecall
+import NoCompiler.Typed.CtlFlow
 
 /-
 The type checker, part 2: the rules for each instruction, frames, returns, the whole function.
@@ -24,28 +25,7 @@ def arith (S : STy) (i : Instr) : Option STy :=
   let x := f.freshAt S
   let r := S.reg
   match i with
-  | .lui rd imm => some (S.setReg rd (some (.lit (imm.toInt * 4096))))
-  | .iop .addi rd rs imm =>
-    some (match r rs with
-      | some e => S.setReg rd (some (e.add (.lit imm.toInt)))
-      | none => anyWord S rd x)
-  | .rop .add rd a b =>
-    some (match r a, r b with
-      | some e1, some e2 => S.setReg rd (some (e1.add e2))
-      | _, _ => anyWord S rd x)
-  | .rop .sub rd a b =>
-    some (match r a, r b with
-      | some e1, some e2 => S.setReg rd (some (e1.sub e2))
-      | _, _ => anyWord S rd x)
-  | .shift .slli rd rs sh =>
-    some (match r rs with
-      | some e => S.setReg rd (some (e.smul (2 ^ sh.toNat)))
-      | none => anyWord S rd x)
-  | .rop .sh1add rd a b | .rop .sh2add rd a b | .rop .sh3add rd a b =>
-    let n : Nat := match i with | .rop .sh1add .. => 1 | .rop .sh2add .. => 2 | _ => 3
-    some (match r a, r b with
-      | some e1, some e2 => S.setReg rd (some ((e1.smul (2 ^ n)).add e2))
-      | _, _ => anyWord S rd x)
+  -- the register writes go through the lowering (`Fn.aluOk`, CtlFlow.lean), which applies these rules
   | .rop .mul rd a b =>
     match r a, r b with
     | some e1, some ⟨c, []⟩ => some (S.setReg rd (some (e1.smul c)))
@@ -124,20 +104,20 @@ def constOff (a base : IExpr) : Option Nat :=
   | ⟨c, []⟩ => if 0 ≤ c then some c.toNat else none
   | _ => none
 
-/-- The address of an access `off(rs)` of `w` bytes and the capability it lies in: first as
-    `e_rs + off`; failing that, as its unsigned representative `u(e_rs + off)`, whose
-    facts are added to the type. -/
-def addr (S : STy) (rs : Reg) (off : BitVec 12) (w : Nat) (needRw : Bool) :
-    Option (STy × IExpr × HCap) := do
-  let e ← S.reg rs
-  let a := e.add (.lit off.toInt)
-  match S.caps.find? (fun c => inCap S a w c needRw) with
-  | some c => pure (S, a, c)
+/-- The capability an access of `w` bytes at address `a0` lies in: first as `a0`; failing
+    that, as its unsigned representative `u(a0)`, whose facts are added to the type. -/
+def addrE (S : STy) (a0 : IExpr) (w : Nat) (needRw : Bool) : Option (STy × IExpr × HCap) :=
+  match S.caps.find? (fun c => inCap S a0 w c needRw) with
+  | some c => some (S, a0, c)
   | none =>
-    let (u, fs) := urep S (f.freshAt S) a
+    let (u, fs) := urep S (f.freshAt S) a0
     let S1 := S.addFacts fs
-    let c ← S1.caps.find? (fun c => inCap S1 u w c needRw)
-    pure (S1, u, c)
+    (S1.caps.find? (fun c => inCap S1 u w c needRw)).map fun c => (S1, u, c)
+
+/-- The address of an access `off(rs)` of `w` bytes and the capability it lies in. -/
+def addr (S : STy) (rs : Reg) (off : BitVec 12) (w : Nat) (needRw : Bool) :
+    Option (STy × IExpr × HCap) :=
+  (S.reg rs).bind fun e => f.addrE S (e.add (.lit off.toInt)) w needRw
 
 /-- The value of a byte field at address `a` in any unguarded held capability, `a` a
     constant offset from its start. -/
@@ -198,8 +178,9 @@ def constExt (op : LdOp) (v : Nat) : Int :=
   | .lb | .lh | .lw => if 2 ^ (8 * op.width - 1) ≤ v then (v : Int) - 2 ^ (8 * op.width) else v
   | _ => v
 
-def load (S : STy) (op : LdOp) (rd rs : Reg) (off : BitVec 12) : Option STy := do
-  let (S1, a, c) ← f.addr S rs off op.width false
+/-- A load of `op` into `rd` from address `a0`. -/
+def loadE (S : STy) (op : LdOp) (rd : Reg) (a0 : IExpr) : Option STy := do
+  let (S1, a, c) ← f.addrE S a0 op.width false
   let x := f.freshAt S1
   let fieldTy : Option IExpr :=
     match op, c.cap.kind with
@@ -213,6 +194,9 @@ def load (S : STy) (op : LdOp) (rd rs : Reg) (off : BitVec 12) : Option STy := d
   | some t => pure (S1.setReg rd (some t))
   | none => pure (addByte ((S1.setReg rd (some (.var x))).addFacts (ldRange x op)) op c a x)
 
+def load (S : STy) (op : LdOp) (rd rs : Reg) (off : BitVec 12) : Option STy :=
+  (S.reg rs).bind fun e => f.loadE S op rd (e.add (.lit off.toInt))
+
 /-- Fields of `b` that the store to `[a, a + w)` may change are dropped; an 8-byte store at
     a constant offset replaces the field there. -/
 def storeFields (S : STy) (b : BytesCap) (a : IExpr) (w : Nat) (v : Option IExpr) : List Field :=
@@ -223,11 +207,12 @@ def storeFields (S : STy) (b : BytesCap) (a : IExpr) (w : Nat) (v : Option IExpr
   | 8, some k, some t => { off := k, ty := t } :: keep.filter (·.off != k)
   | _, _, _ => keep
 
-def store (S : STy) (op : StOp) (rs1 rs2 : Reg) (off : BitVec 12) : Option STy := do
-  let (S1, a, c) ← f.addr S rs1 off op.width true
+/-- A store of `w` bytes of `v` to address `a0`. -/
+def storeE (S : STy) (w : Nat) (v : Option IExpr) (a0 : IExpr) : Option STy := do
+  let (S1, a, c) ← f.addrE S a0 w true
   match c.cap.kind with
   | .bytes b =>
-    let b' := { b with fields := storeFields S1 b a op.width (S1.reg rs2) }
+    let b' := { b with fields := storeFields S1 b a w v }
     pure { S1 with caps := S1.caps.map fun d =>
       if d.id == c.id then { d with cap := { d.cap with kind := .bytes b' } } else d }
   | .token _ => none
@@ -290,21 +275,6 @@ def retWitness (S : STy) : Subst :=
 def ret (S : STy) : Bool :=
   f.retOk S (f.retWitness S)
 
-def branchOk (k : Nat) (S : STy) (op : BrOp) (rs1 rs2 : Reg) (off : BitVec 13) : Bool :=
-  match target k off.toInt with
-  | none => false
-  | some k' =>
-    match S.reg rs1, S.reg rs2 with
-    | some e1, some e2 =>
-      f.edge (some k) (S.addFacts (f.branchFacts S op e1 e2).1) k' &&
-        f.edge (some k) (S.addFacts (f.branchFacts S op e1 e2).2) (k + 1)
-    | _, _ => f.edge (some k) S k' && f.edge (some k) S (k + 1)
-
-def jalOk (k : Nat) (S : STy) (off : BitVec 21) : Bool :=
-  match target k off.toInt with
-  | some k' => f.edge (some k) S k'
-  | none => false
-
 /-- The frame slot of an access `off(sp)` inside the frame, if it is one. -/
 def slotAt (S : STy) (rs : Reg) (off : BitVec 12) : Option Nat :=
   match f.frame with
@@ -312,23 +282,6 @@ def slotAt (S : STy) (rs : Reg) (off : BitVec 12) : Option Nat :=
     if rs == 2 && S.depth == F.size && F.size != 0 && 0 ≤ off.toInt && F.slots.contains off.toInt.toNat
     then some off.toInt.toNat else none
   | none => none
-
-def loadOk (k : Nat) (S : STy) (op : LdOp) (rd rs : Reg) (off : BitVec 12) : Bool :=
-  rd != 2 && match op, f.slotAt S rs off with
-    | .ld, some j => f.edge (some k) (S.setReg rd (S.slots.lookup j)) (k + 1)
-    | _, _ => match f.load S op rd rs off with
-      | some S' => f.edge (some k) S' (k + 1)
-      | none => false
-
-def storeOk (k : Nat) (S : STy) (op : StOp) (rs1 rs2 : Reg) (off : BitVec 12) : Bool :=
-  match op, f.slotAt S rs1 off with
-  | .sd, some j =>
-    f.edge (some k) { S with slots := (match S.reg rs2 with
-      | some e => [(j, e)]
-      | none => []) ++ S.slots.filter (·.1 != j) } (k + 1)
-  | _, _ => match f.store S op rs1 rs2 off with
-    | some S' => f.edge (some k) S' (k + 1)
-    | none => false
 
 /-- The prologue (Lemma 7 a): `sp` down by the frame size, a `rw` capability per
     address-taken range, with identities from the record at the next point when it has new
@@ -366,28 +319,34 @@ def framePop (S : STy) (F : Frame) (e : IExpr) (cs : List HCap) : STy :=
     slots := []
     caps := S.caps.filter fun c => !cs.any (·.id == c.id) }
 
-def frameOk (k : Nat) (S : STy) (op : IOp) (rs : Reg) (imm : BitVec 12) : Bool :=
-  op == .addi && rs == 2 &&
+
+/-- The prologue or the epilogue, `addi sp, sp, imm` (Lemma 7): the type after it. -/
+def frameStep (k : Nat) (S : STy) (imm : BitVec 12) : Option STy :=
   match f.frame, S.reg 2 with
   | some F, some e =>
     if S.depth == 0 && F.size != 0 && imm.toInt == -(F.size : Int) then
-      ((f.framePush k S F e).caps.map (·.id)).Nodup &&
-      S.ent (.le (.lit F.size) e) && S.ent (.lt e (.lit (2 ^ 64))) &&
-      f.edge (some k) (f.framePush k S F e) (k + 1)
+      if ((f.framePush k S F e).caps.map (·.id)).Nodup ∧ S.ent (.le (.lit F.size) e) = true ∧
+          S.ent (.lt e (.lit (2 ^ 64))) = true then some (f.framePush k S F e) else none
     else if S.depth == F.size && F.size != 0 && imm.toInt == (F.size : Int) then
       match framePopCaps S F e with
-      | some cs => (cs.map (·.id)).Nodup && f.edge (some k) (framePop S F e cs) (k + 1)
-      | none => false
-    else false
-  | _, _ => false
+      | some cs => if (cs.map (·.id)).Nodup then some (framePop S F e cs) else none
+      | none => none
+    else none
+  | _, _ => none
 
-/-- A register write; `sp` is written only by the frame rules (not yet supported). -/
-def arithOk (k : Nat) (S : STy) (i : Instr) : Bool :=
-  match writesReg i with
-  | some rd => rd != 2 && match f.arith S i with
-    | some S' => f.edge (some k) S' (k + 1)
-    | none => false
-  | none => false
+/-- The rules the lowering's transfers use at point `k` (CtlFlow.lean). -/
+def rules (k : Nat) : CtlFlow.Rules :=
+  ⟨f.branchFacts, f.loadE, f.storeE, f.arith, f.slotAt, f.frameStep k⟩
+
+/-- A load: into `x0` by the rules themselves; every other one through the lowering (a frame
+    slot, else `Fn.loadE`). -/
+def loadOk (k : Nat) (S : STy) (op : LdOp) (rd rs : Reg) (off : BitVec 12) : Bool :=
+  rd != 2 && if rd == 0 then (match op, f.slotAt S rs off with
+    | .ld, some j => f.edge (some k) (S.setReg rd (S.slots.lookup j)) (k + 1)
+    | _, _ => match f.load S op rd rs off with
+      | some S' => f.edge (some k) S' (k + 1)
+      | none => false)
+  else CtlFlow.Fn.flowOk f (f.rules k) k S (.load op rd rs off)
 
 /-! ### Calls (the note's 呼出し rule, Lemma 8) -/
 
@@ -666,31 +625,31 @@ def tailRegOk (S : STy) (rs : Reg) (off : BitVec 12) : Bool :=
   | some e => e.terms.isEmpty && f.tailAt S ((BitVec.ofInt 64 e.const + off.signExtend 64) &&& ~~~1)
   | none => false
 
-/-- `auipc rd, imm`: the address is known, since the checked image fixes where point `k` is. -/
-def auipcOk (k : Nat) (S : STy) (rd : Reg) (imm : BitVec 20) : Bool :=
-  rd != 2 && f.edge (some k)
-    (S.setReg rd (some (.lit ((f.pcOf k + (imm.setWidth 32 <<< 12).signExtend 64).toNat : Int)))) (k + 1)
+/-- A register write: through the lowering (CtlFlow.lean); `sp` only by the frame rules. -/
+def aluOk (k : Nat) (S : STy) (i : Instr) : Bool := CtlFlow.Fn.flowOk f (f.rules k) k S i
 
 /-- Check instruction `k`, decoded as `i`, at a point of type `S`. -/
 def instrAt (k : Nat) (S : STy) : Instr → Bool
-  | .branch op rs1 rs2 off => f.branchOk k S op rs1 rs2 off
-  | .jal rd off => if rd == 1 then f.callOk k S off else rd == 0 && f.jalOk k S off
+  -- control transfers: interpreted through the shared lowering (CtlFlow.lean)
+  | .branch op rs1 rs2 off => CtlFlow.Fn.flowOk f (f.rules k) k S (.branch op rs1 rs2 off)
+  | .jal rd off =>
+    if rd == 1 then f.callOk k S off else rd == 0 && CtlFlow.Fn.flowOk f (f.rules k) k S (.jal rd off)
   | .jalr rd rs1 off =>
     if rd == 1 then f.callRegOk k S rs1 off
     else rd == 0 && ((rs1 == 1 && off == 0 && f.ret S) || f.tailRegOk S rs1 off)
   | .load op rd rs off => f.loadOk k S op rd rs off
-  | .store op rs1 rs2 off => f.storeOk k S op rs1 rs2 off
+  | .store op rs1 rs2 off => CtlFlow.Fn.flowOk f (f.rules k) k S (.store op rs1 rs2 off)
   | .ecall => f.ecallOk k S
   | .unimp => false
-  | .lui rd imm => f.arithOk k S (.lui rd imm)
-  | .auipc rd imm => f.auipcOk k S rd imm
-  | .iop op rd rs imm => if rd == 2 then f.frameOk k S op rs imm else f.arithOk k S (.iop op rd rs imm)
-  | .addiw rd rs imm => f.arithOk k S (.addiw rd rs imm)
-  | .shift op rd rs sh => f.arithOk k S (.shift op rd rs sh)
-  | .shiftw op rd rs sh => f.arithOk k S (.shiftw op rd rs sh)
-  | .rop op rd a b => f.arithOk k S (.rop op rd a b)
-  | .rwop op rd a b => f.arithOk k S (.rwop op rd a b)
-  | .uop op rd a => f.arithOk k S (.uop op rd a)
+  | .lui rd imm => f.aluOk k S (.lui rd imm)
+  | .auipc rd imm => f.aluOk k S (.auipc rd imm)
+  | .iop op rd rs imm => f.aluOk k S (.iop op rd rs imm)
+  | .addiw rd rs imm => f.aluOk k S (.addiw rd rs imm)
+  | .shift op rd rs sh => f.aluOk k S (.shift op rd rs sh)
+  | .shiftw op rd rs sh => f.aluOk k S (.shiftw op rd rs sh)
+  | .rop op rd a b => f.aluOk k S (.rop op rd a b)
+  | .rwop op rd a b => f.aluOk k S (.rwop op rd a b)
+  | .uop op rd a => f.aluOk k S (.uop op rd a)
 
 /-- Check instruction `k` of the image. -/
 def instr (c : Code) (k : Nat) : Bool :=

@@ -1,6 +1,7 @@
 import NoCompiler.Typed.Sound.Call
 import NoCompiler.Core.Driver
 import NoCompiler.Typed.Sound.Ecall
+import NoCompiler.Typed.Sound.CtlFlow
 
 /-
 The soundness theorem of the Lean checker (Theorems A–C for the
@@ -215,50 +216,15 @@ theorem Sig.Post_setPc {σ : Sig} {ι : Val} {F : TokFp} {s0 s : State} (pc : Wo
   obtain ⟨ι', F', h1, h2, h3, h4, h5, h6⟩ := h
   exact ⟨ι', F', h1, by simpa [Sig.RegsHave] using h2, h3, by simpa using h4, h5, h6⟩
 
-theorem writesReg_step {P : Perm} {i : Instr} {rd : Reg} (hw : writesReg i = some rd) (s : State) :
-    InstrOk P i s ∧ ∃ s', exec i s = some s' := by
-  cases i <;> simp_all [writesReg, InstrOk, exec]
-
-/-- A register-writing instruction, then the edge to the next one. -/
-theorem Fn.arith_step (hst : f.StructSpec) {c : Code} {P : Perm} {D : Dom} {Q : State → Prop} (rn : Runner c P D Q)
+/-- A register write: through the lowering (`CtlFlow.Fn.flow_step`). -/
+theorem Fn.alu_step (hst : f.StructSpec) {c : Code} {P : Perm} {D : Dom} {Q : State → Prop} (rn : Runner c P D Q)
     {s0 : State} {ι0 : Val} {F : TokFp} {k : Nat} {S : STy} {s : State} {ι : Val} {i : Instr}
     (cont : ∀ (S1 : STy) (s' : State) (ι1 : Val) (k' : Nat), s'.pc = f.pcOf k' →
       Inv f T P s0 ι0 S1 s' ι1 F → (∀ y : Nat, y < f.fresh → ι1 y = ι y) →
       f.edge (some k) S1 k' = true → rn.later s')
     (hd : D.mem s.pc) (hI : Inv f T P s0 ι0 S s ι F) (hi : c.instr s.pc = some i)
-    (hpc : s.pc = f.pcOf k) (hk : f.arithOk k S i = true) : rn.R s := by
-  unfold Fn.arithOk at hk
-  cases hw : writesReg i with
-  | none => rw [hw] at hk; cases hk
-  | some rd =>
-    rw [hw] at hk
-    simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hk
-    obtain ⟨hrd, hk⟩ := hk
-    split at hk
-    · rename_i S' ha
-      obtain ⟨hok, s', hx⟩ := writesReg_step (P := P) hw s
-      obtain ⟨ι', g1, hI', hpc'⟩ := f.arith_sound hst.protFresh hI hw hrd ha hx
-      exact rn.exec hd hI.live hi hok hx (rn.later_next _ (cont _ _ ι' (k + 1)
-        (by rw [hpc', hpc, f.pcOf_succ]) hI' g1 hk))
-    · cases hk
-
-/-- `auipc rd, imm` with its exact address. -/
-theorem Fn.auipc_step (hst : f.StructSpec) {c : Code} {P : Perm} {D : Dom} {Q : State → Prop} (rn : Runner c P D Q)
-    {s0 : State} {ι0 : Val} {F : TokFp} {k : Nat} {S : STy} {s : State} {ι : Val}
-    {rd : Reg} {imm : BitVec 20}
-    (cont : ∀ (S1 : STy) (s' : State) (ι1 : Val) (k' : Nat), s'.pc = f.pcOf k' →
-      Inv f T P s0 ι0 S1 s' ι1 F → (∀ y : Nat, y < f.fresh → ι1 y = ι y) →
-      f.edge (some k) S1 k' = true → rn.later s')
-    (hd : D.mem s.pc) (hI : Inv f T P s0 ι0 S s ι F) (hi : c.instr s.pc = some (.auipc rd imm))
-    (hpc : s.pc = f.pcOf k) (hk : f.auipcOk k S rd imm = true) : rn.R s := by
-  unfold Fn.auipcOk at hk
-  simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hk
-  obtain ⟨hrd, hk⟩ := hk
-  refine rn.exec' hd hI.live hi trivial ?_
-  simp only [exec, Runner.optR_some]
-  refine rn.later_next _ <| cont _ _ ι (k + 1) (by simp only [State.setPc_pc]; rw [hpc, f.pcOf_succ])
-    (hI.exact hrd ?_ _) (fun _ _ => rfl) hk
-  rw [hpc]; unfold HasInt; simp [IExpr.eval_lit]
+    (hpc : s.pc = f.pcOf k) (hk : f.aluOk k S i = true) : rn.R s := by
+  exact CtlFlow.Fn.flow_step hst rn cont hd hI hi hpc hk
 
 /-- A tail call (`tail`): the callee returns to this function's caller. -/
 theorem Fn.tail_step (hst : f.StructSpec) {c : Code} {D : Dom}
@@ -363,44 +329,7 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
   cases i with
   | branch op rs1 rs2 off =>
     simp only [Fn.instrAt] at hk1
-    unfold Fn.branchOk at hk1
-    cases ht : Fn.target k off.toInt with
-    | none => rw [ht] at hk1; cases hk1
-    | some k' =>
-    rw [ht] at hk1
-    simp only at hk1
-    have htgt := f.pcOf_target (by omega) ht
-    refine rn.exec' hd hI.live hi trivial ?_
-    simp only [exec]
-    cases h1 : S.reg rs1 with
-    | none =>
-      rw [h1] at hk1; simp only [Bool.and_eq_true] at hk1
-      split
-      · simp only [jumpTo, hpc, htgt, if_pos (f.pcOf_aligned hst k'), Runner.optR_some]
-        exact rn.later_next _ <| cont _ _ ι k' (by simp) (hI.setPc _) (fun _ _ => rfl) hk1.1
-      · simp only [Runner.optR_some]
-        exact rn.later_next _ <| cont _ _ ι (k + 1) (by simp only [State.setPc_pc]; rw [hpc, f.pcOf_succ]) (hI.setPc _) (fun _ _ => rfl) hk1.2
-    | some e1 =>
-    cases h2 : S.reg rs2 with
-    | none =>
-      rw [h1, h2] at hk1; simp only [Bool.and_eq_true] at hk1
-      split
-      · simp only [jumpTo, hpc, htgt, if_pos (f.pcOf_aligned hst k'), Runner.optR_some]
-        exact rn.later_next _ <| cont _ _ ι k' (by simp) (hI.setPc _) (fun _ _ => rfl) hk1.1
-      · simp only [Runner.optR_some]
-        exact rn.later_next _ <| cont _ _ ι (k + 1) (by simp only [State.setPc_pc]; rw [hpc, f.pcOf_succ]) (hI.setPc _) (fun _ _ => rfl) hk1.2
-    | some e2 =>
-      rw [h1, h2] at hk1; simp only [Bool.and_eq_true] at hk1
-      obtain ⟨ι', g1, g2, gt, gf⟩ := f.branch_sound hprot hI h1 h2 op
-      split
-      · rename_i hb
-        simp only [jumpTo, hpc, htgt, if_pos (f.pcOf_aligned hst k'), Runner.optR_some]
-        exact rn.later_next _ <| cont _ _ ι' k' (by simp) (((hI.congr g2 (fun y hy => g1 y (hprot y hy))).addFacts
-          (gt hb)).setPc _) g1 hk1.1
-      · rename_i hb
-        simp only [Runner.optR_some]
-        exact rn.later_next _ <| cont _ _ ι' (k + 1) (by simp only [State.setPc_pc]; rw [hpc, f.pcOf_succ]) (((hI.congr g2
-          (fun y hy => g1 y (hprot y hy))).addFacts (gf (by simpa using hb))).setPc _) g1 hk1.2
+    exact CtlFlow.Fn.flow_step hst rn cont hd hI hi hpc hk1
   | jal rd off =>
     simp only [Fn.instrAt] at hk1
     by_cases hr1 : rd = 1
@@ -412,17 +341,7 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
     rw [if_neg (by simpa using hr1)] at hk1
     simp only [Bool.and_eq_true, beq_iff_eq] at hk1
     obtain ⟨rfl, hk1⟩ := hk1
-    unfold Fn.jalOk at hk1
-    cases ht : Fn.target k off.toInt with
-    | none => rw [ht] at hk1; cases hk1
-    | some k' =>
-    rw [ht] at hk1
-    simp only at hk1
-    have htgt := f.pcOf_target (by omega) ht
-    refine rn.exec' hd hI.live hi trivial ?_
-    have hs0 : s.setReg 0 (s.pc + 4) = s := by simp [State.setReg]
-    simp only [exec, hs0, jumpTo, hpc, htgt, if_pos (f.pcOf_aligned hst k'), Runner.optR_some]
-    exact rn.later_next _ <| cont _ _ ι k' (by simp) (hI.setPc _) (fun _ _ => rfl) hk1
+    exact CtlFlow.Fn.flow_step hst rn cont hd hI hi hpc hk1
   | jalr rd rs1 off =>
     simp only [Fn.instrAt] at hk1
     by_cases hr1 : rd = 1
@@ -458,85 +377,58 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
     simp only [Fn.instrAt, Fn.loadOk, Bool.and_eq_true, bne_iff_ne, ne_eq] at hk1
     obtain ⟨hrd, hk1⟩ := hk1
     split at hk1
-    · -- a frame slot
-      rename_i j hj
-      obtain ⟨hok, s', hx, hI', hpc'⟩ := f.slotLoad_sound hst hI hrd hj
-      refine rn.exec' hd hI.live hi hok ?_
-      rw [hx, Runner.optR_some]
-      exact rn.later_next _ <| cont _ _ ι (k + 1) (by rw [hpc', hpc, f.pcOf_succ]) hI' (fun _ _ => rfl) hk1
-    · split at hk1
-      · rename_i S' hl
-        obtain ⟨hok, s', hx, ι', g1, hI', hpc'⟩ := f.load_sound hprot hI hl hrd
+    · -- a load into `x0`: by the rules themselves
+      split at hk1
+      · -- a frame slot
+        rename_i j hj
+        obtain ⟨hok, s', hx, hI', hpc'⟩ := f.slotLoad_sound hst hI hrd hj
         refine rn.exec' hd hI.live hi hok ?_
         rw [hx, Runner.optR_some]
-        exact rn.later_next _ <| cont _ _ ι' (k + 1) (by rw [hpc', hpc, f.pcOf_succ]) hI' g1 hk1
-      · cases hk1
+        exact rn.later_next _ <| cont _ _ ι (k + 1) (by rw [hpc', hpc, f.pcOf_succ]) hI' (fun _ _ => rfl) hk1
+      · split at hk1
+        · rename_i S' hl
+          obtain ⟨hok, s', hx, ι', g1, hI', hpc'⟩ := f.load_sound hprot hI hl hrd
+          refine rn.exec' hd hI.live hi hok ?_
+          rw [hx, Runner.optR_some]
+          exact rn.later_next _ <| cont _ _ ι' (k + 1) (by rw [hpc', hpc, f.pcOf_succ]) hI' g1 hk1
+        · cases hk1
+    · exact CtlFlow.Fn.flow_step hst rn cont hd hI hi hpc hk1
   | store op rs1 rs2 off =>
-    simp only [Fn.instrAt, Fn.storeOk] at hk1
-    split at hk1
-    · -- a frame slot
-      rename_i j hj
-      obtain ⟨hok, s', hx, hI', hpc'⟩ := f.slotStore_sound (rs2 := rs2) hst hI hj
-      refine rn.exec' hd hI.live hi hok ?_
-      rw [hx, Runner.optR_some]
-      exact rn.later_next _ <| cont _ _ ι (k + 1) (by rw [hpc', hpc, f.pcOf_succ]) hI' (fun _ _ => rfl) hk1
-    · split at hk1
-      · rename_i S' hl
-        obtain ⟨hok, s', hx, ι', g1, hI', hpc'⟩ := f.store_sound hprot hI hl
-        refine rn.exec' hd hI.live hi hok ?_
-        rw [hx, Runner.optR_some]
-        exact rn.later_next _ <| cont _ _ ι' (k + 1) (by rw [hpc', hpc, f.pcOf_succ]) hI' g1 hk1
-      · cases hk1
+    simp only [Fn.instrAt] at hk1
+    exact CtlFlow.Fn.flow_step hst rn cont hd hI hi hpc hk1
   | iop op rd rs imm =>
     simp only [Fn.instrAt] at hk1
-    split at hk1
-    · -- `sp` moves: the prologue or the epilogue
-      rename_i hrd2
-      simp only [beq_iff_eq] at hrd2; subst hrd2
-      unfold Fn.frameOk at hk1
-      simp only [Bool.and_eq_true, beq_iff_eq] at hk1
-      obtain ⟨⟨hop, hrs⟩, hk1⟩ := hk1
-      subst hop; subst hrs
-      split at hk1
-      · rename_i Fr e hfr he
-        split at hk1
-        · rename_i hc
-          simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at hc hk1
-          obtain ⟨⟨hd0, hF0⟩, himm⟩ := hc
-          obtain ⟨⟨⟨hids, h1⟩, h2⟩, hedge⟩ := hk1
-          obtain ⟨s', hx, hI', hpc'⟩ := f.framePush_sound (k := k) hst hI hfr hd0 hF0 he himm h1 h2
-            (of_decide_eq_true hids)
-          refine rn.exec' hd hI.live hi trivial ?_
-          rw [hx, Runner.optR_some]
-          exact rn.later_next _ <| cont _ _ ι (k + 1) (by rw [hpc', hpc, f.pcOf_succ]) hI' (fun _ _ => rfl) hedge
-        · split at hk1
-          · rename_i _ hc
-            simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at hc
-            obtain ⟨⟨hd1, hF0⟩, himm⟩ := hc
-            split at hk1
-            · rename_i cs hcs
-              simp only [Bool.and_eq_true] at hk1
-              obtain ⟨-, hedge⟩ := hk1
-              obtain ⟨s', hx, hI', hpc'⟩ := f.framePop_sound hst hI hfr hd1 hF0 he himm hcs
-              refine rn.exec' hd hI.live hi trivial ?_
-              rw [hx, Runner.optR_some]
-              exact rn.later_next _ <| cont _ _ ι (k + 1) (by rw [hpc', hpc, f.pcOf_succ]) hI' (fun _ _ => rfl) hedge
-            · cases hk1
-          · cases hk1
-      · cases hk1
-    · exact f.arith_step hst rn cont hd hI hi hpc hk1
+    exact f.alu_step hst rn cont hd hI hi hpc hk1
   | auipc rd imm =>
     simp only [Fn.instrAt] at hk1
-    exact f.auipc_step hst rn cont hd hI hi hpc hk1
+    exact f.alu_step hst rn cont hd hI hi hpc hk1
   | ecall =>
     simp only [Fn.instrAt] at hk1
     exact f.ecall_step hst rn hI hd hpc hi hk1
       (fun s' hx => rn.done_later _ ⟨Or.inr hx, Or.inr ⟨hx, trivial⟩⟩)
       (fun S1 s' ι1 hpc' hI1 hag he' => cont S1 s' ι1 (k + 1) hpc' hI1 hag he')
   | unimp => simp [Fn.instrAt] at hk1
-  | _ =>
+  | addiw rd rs imm =>
     simp only [Fn.instrAt] at hk1
-    exact f.arith_step hst rn cont hd hI hi hpc hk1
+    exact f.alu_step hst rn cont hd hI hi hpc hk1
+  | shiftw op rd rs sh =>
+    simp only [Fn.instrAt] at hk1
+    exact f.alu_step hst rn cont hd hI hi hpc hk1
+  | rwop op rd a b =>
+    simp only [Fn.instrAt] at hk1
+    exact f.alu_step hst rn cont hd hI hi hpc hk1
+  | uop op rd a =>
+    simp only [Fn.instrAt] at hk1
+    exact f.alu_step hst rn cont hd hI hi hpc hk1
+  | lui rd imm =>
+    simp only [Fn.instrAt] at hk1
+    exact f.alu_step hst rn cont hd hI hi hpc hk1
+  | shift op rd rs sh =>
+    simp only [Fn.instrAt] at hk1
+    exact f.alu_step hst rn cont hd hI hi hpc hk1
+  | rop op rd a b =>
+    simp only [Fn.instrAt] at hk1
+    exact f.alu_step hst rn cont hd hI hi hpc hk1
 
 /-- Theorems A, B and C together, for the instructions of `f`: from any point of the record
     whose invariant holds, every run stays in the function, is allowed by the permission,
