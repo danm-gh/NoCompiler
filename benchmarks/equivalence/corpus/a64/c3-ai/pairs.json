@@ -1,0 +1,744 @@
+{
+ "isa": "a64",
+ "group": "c3-ai",
+ "pairs": [
+  {
+   "id": "a64-c3-ai-sum",
+   "class": "C3",
+   "transformation": "ai-rewrite/sum",
+   "level": "advanced",
+   "left": "../c0/kernels_O2.s:k_sum",
+   "right": "rewrites.s:c3_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c (clang 15.0.7 -O2) against an assembly rewrite written by an AI assistant (Claude)",
+   "notes": "unrolled by two with ldp and a tail"
+  },
+  {
+   "id": "a64-c3-ai-clamp",
+   "class": "C3",
+   "transformation": "ai-rewrite/clamp",
+   "level": "advanced",
+   "left": "../c0/kernels_O2.s:k_clamp",
+   "right": "rewrites.s:c3_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    },
+    {
+     "reg": "x2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "x1 <= x2"
+   ],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c (clang 15.0.7 -O2) against an assembly rewrite written by an AI assistant (Claude)",
+   "notes": "two compare-and-selects; needs lo <= hi"
+  },
+  {
+   "id": "a64-c3-ai-absdiff",
+   "class": "C3",
+   "transformation": "ai-rewrite/absdiff",
+   "level": "advanced",
+   "left": "../c0/kernels_O2.s:k_absdiff",
+   "right": "rewrites.s:c3_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c (clang 15.0.7 -O2) against an assembly rewrite written by an AI assistant (Claude)",
+   "notes": "one compare, two subtractions, csel"
+  },
+  {
+   "id": "a64-c3-ai-absdiff-abs",
+   "class": "C3",
+   "transformation": "ai-rewrite/absdiff",
+   "level": "advanced",
+   "left": "../c0/kernels_O2.s:k_absdiff",
+   "right": "rewrites.s:c3_absdiff_abs",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c (clang 15.0.7 -O2) against an assembly rewrite written by an AI assistant (Claude)",
+   "notes": "abs(a - b): wrong when a - b overflows (e.g. a = INT64_MAX, b = INT64_MIN)",
+   "witness": {
+    "args": {
+     "x0": "-0x8000000000000000",
+     "x1": "0x7fffffffffffffff"
+    },
+    "regs": {
+     "x0": "0x8000000000000000",
+     "x1": "0x7fffffffffffffff",
+     "x10": "0x960f8cccab72a377",
+     "x11": "0xea922be34f71efd8",
+     "x12": "0x6654129f488b31dd",
+     "x13": "0x64e6371b6b5a6a80",
+     "x14": "0x5efc6af3b36fbdb9",
+     "x15": "0xc0c2d742551e8e01",
+     "x16": "0x21573958a219eca4",
+     "x17": "0xf671f10d2189bd9e",
+     "x18": "0xce44c27fb04939a7",
+     "x19": "0xd624731696b42478",
+     "x2": "0x82cc06d873ece14d",
+     "x20": "0xbccc862f780cb48e",
+     "x21": "0x668721b246d6a1d0",
+     "x22": "0xce8df4d3153030ae",
+     "x23": "0x7c4600ba7477b6b3",
+     "x24": "0x94466d4dd692f533",
+     "x25": "0x22ac11ec7291e679",
+     "x26": "0xe8321f65f9d66959",
+     "x27": "0xa6711ccf3fdefeb1",
+     "x28": "0xbfd3011c658d2cfc",
+     "x29": "0x2547157f928ddc44",
+     "x3": "0x83d96d6ec41f57f4",
+     "x4": "0xeed3039fddceae2f",
+     "x5": "0x5ac66dd57399dd5b",
+     "x6": "0xf8ca2e60f7eda08e",
+     "x7": "0x3df094f845aad89f",
+     "x8": "0xd412a01395088edc",
+     "x9": "0x7d26430c208bf03f"
+    },
+    "buffers": []
+   }
+  },
+  {
+   "id": "a64-c3-ai-popcount",
+   "class": "C3",
+   "transformation": "ai-rewrite/popcount",
+   "level": "advanced",
+   "left": "../c0/kernels_O2.s:k_popcount",
+   "right": "rewrites.s:c3_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c (clang 15.0.7 -O2) against an assembly rewrite written by an AI assistant (Claude)",
+   "notes": "SWAR bit count"
+  },
+  {
+   "id": "a64-c3-ai-maxv",
+   "class": "C3",
+   "transformation": "ai-rewrite/maxv",
+   "level": "advanced",
+   "left": "../c0/kernels_O2.s:k_maxv",
+   "right": "rewrites.s:c3_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c (clang 15.0.7 -O2) against an assembly rewrite written by an AI assistant (Claude)",
+   "notes": "loop with csel gt"
+  },
+  {
+   "id": "a64-c3-ai-maxv-u",
+   "class": "C3",
+   "transformation": "ai-rewrite/maxv",
+   "level": "advanced",
+   "left": "../c0/kernels_O2.s:k_maxv",
+   "right": "rewrites.s:c3_maxv_u",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c (clang 15.0.7 -O2) against an assembly rewrite written by an AI assistant (Claude)",
+   "notes": "loop with csel hi: unsigned comparison",
+   "witness": {
+    "args": {
+     "x1": "0x28"
+    },
+    "regs": {
+     "x0": "0x100020",
+     "x1": "0x28",
+     "x10": "0xe8d25ff8a5086d16",
+     "x11": "0x19e289f91f736468",
+     "x12": "0xf976b385879afb32",
+     "x13": "0x43852c304150d338",
+     "x14": "0x6fd4c995322e82d2",
+     "x15": "0x6c57c9b8ccd5c771",
+     "x16": "0x179582eef5fb0a4",
+     "x17": "0x65d155b2ccfe27bf",
+     "x18": "0x53914b726dd80cd8",
+     "x19": "0xbac0a4cc15f473f1",
+     "x2": "0xba2310d00b2240b3",
+     "x20": "0x2e5962400516c478",
+     "x21": "0xc15594a7a22f3672",
+     "x22": "0x591f5b79708ee7d",
+     "x23": "0xb01a21712bba29a9",
+     "x24": "0x3de8b5d50db699c2",
+     "x25": "0x73da006bf62421d7",
+     "x26": "0xfaae16441c999fc1",
+     "x27": "0xc71b5fcdf5db888a",
+     "x28": "0xcb973447b0d8da7c",
+     "x29": "0x138d32e331344ab0",
+     "x3": "0x2760630adab5cf1f",
+     "x4": "0x2efdc66c201f6229",
+     "x5": "0x655c8f92d7daa8ed",
+     "x6": "0x49d81314f2333ed9",
+     "x7": "0x31d2ea872c5d07d",
+     "x8": "0x4ed055c86b4398c1",
+     "x9": "0x218e34f5c5b40483"
+    },
+    "buffers": [
+     {
+      "name": "p",
+      "base": "0x100000",
+      "data": "9641470975be9aa322eda818d09ebce806c9d39f6c582b0c437958f9ecbf91a06943bb2c393917fa3ac13ae0bebdebeaacd5a009453a8bf2af73e8bcd8a1f87c1f33a567adfc492108125ec984a72f6d99f0e86e975d079704541149500a4f9142a8b2bc8139decb611a88a1b0c86b43fe74743ae5f046f37222cd83a1a908228fd8b4be2dbe165ff3c1709698d90e6e2e600842a204db1ef6a56b0d425f183cca1647f0f046f20440ef4ae2723150ed7c5ac96534874ff6ad3bfaf61cdfae9cb7fd60eaad3a80e2d66bcb23ee582f761164ff67f4322d8e8e6dede86d93825889d0d1306be4d58b21d2ea0e988f0f4288a226a3f105a7d8c028d398711c8ffb9195790aeac24f68446608313af3fbe0660b539d69553d37e85e62ae9cc8313d6b21255d36fba6261962bf9e30a90009c21c1321f61e92b2fc234c432523e3ea108d0f7f3b895d70ec1de0b19c65e8fa788803f7a06396ae012d3139c41ad312f24ae4558a6acd2af7e11fa338ca58ab0f50f9d136823ae199b4256228246e82",
+      "rw": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "a64-c3-ai-satadd",
+   "class": "C3",
+   "transformation": "ai-rewrite/satadd",
+   "level": "advanced",
+   "left": "../c0/kernels_O2.s:k_satadd",
+   "right": "rewrites.s:c3_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i32"
+    },
+    {
+     "reg": "x1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c (clang 15.0.7 -O2) against an assembly rewrite written by an AI assistant (Claude)",
+   "notes": "64-bit sum, two compare-and-selects"
+  },
+  {
+   "id": "a64-c3-ai-satadd-w",
+   "class": "C3",
+   "transformation": "ai-rewrite/satadd",
+   "level": "advanced",
+   "left": "../c0/kernels_O2.s:k_satadd",
+   "right": "rewrites.s:c3_satadd_w",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i32"
+    },
+    {
+     "reg": "x1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c (clang 15.0.7 -O2) against an assembly rewrite written by an AI assistant (Claude)",
+   "notes": "overflow flag; saturates to INT32_MIN on positive overflow and to INT32_MAX on negative",
+   "witness": {
+    "args": {
+     "x0": "0x79c945e3",
+     "x1": "0x590c634e"
+    },
+    "regs": {
+     "x0": "0x2d02cb7f79c945e3",
+     "x1": "0xb95bed47590c634e",
+     "x10": "0xe455d7052e229500",
+     "x11": "0xdcde32f250684235",
+     "x12": "0x40c76b528cb84910",
+     "x13": "0xc7cf95e88bfbd47c",
+     "x14": "0x2ec092b5528605c2",
+     "x15": "0xed6f3390e4e77bdd",
+     "x16": "0x59c42e2d7516b03e",
+     "x17": "0xf6a3b83aadb0a29f",
+     "x18": "0xe2a355b8e1dd7c17",
+     "x19": "0x731a5673fbef6da0",
+     "x2": "0x4bdc5582906809ed",
+     "x20": "0xf69389c9d99d8db2",
+     "x21": "0xb123b90abc9b3985",
+     "x22": "0x7e42b31e0e77ad30",
+     "x23": "0x136fd54d92bd70d",
+     "x24": "0xaf3a06d5627314",
+     "x25": "0x8b2367855e39cd7f",
+     "x26": "0x6003b5c6c4586f4a",
+     "x27": "0x6cf2132e342a8e6",
+     "x28": "0x80b34646be27a63a",
+     "x29": "0x1f3d8bb43256cef6",
+     "x3": "0x2a741b140c358f23",
+     "x4": "0x4c35058fda999cd0",
+     "x5": "0x5b94ccf3ca172432",
+     "x6": "0x7d7878efd025c48c",
+     "x7": "0xe9e7621c192f2045",
+     "x8": "0x3b74fdf3fc18fa7",
+     "x9": "0x2848efb87e47ae1c"
+    },
+    "buffers": []
+   }
+  },
+  {
+   "id": "a64-c3-ai-mulhi",
+   "class": "C3",
+   "transformation": "ai-rewrite/mulhi",
+   "level": "advanced",
+   "left": "../c0/kernels_O2.s:k_mulhi",
+   "right": "rewrites.s:c3_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c (clang 15.0.7 -O2) against an assembly rewrite written by an AI assistant (Claude)",
+   "notes": "umulh"
+  },
+  {
+   "id": "a64-c3-ai-memcmp",
+   "class": "C3",
+   "transformation": "ai-rewrite/memcmp",
+   "level": "advanced",
+   "left": "../c0/kernels_O2.s:k_memcmp",
+   "right": "rewrites.s:c3_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c (clang 15.0.7 -O2) against an assembly rewrite written by an AI assistant (Claude)",
+   "notes": "sign by cneg"
+  },
+  {
+   "id": "a64-c3-ai-memcmp-diff",
+   "class": "C3",
+   "transformation": "ai-rewrite/memcmp",
+   "level": "advanced",
+   "left": "../c0/kernels_O2.s:k_memcmp",
+   "right": "rewrites.s:c3_memcmp_diff",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c (clang 15.0.7 -O2) against an assembly rewrite written by an AI assistant (Claude)",
+   "notes": "returns the byte difference, not -1/1",
+   "witness": {
+    "args": {
+     "x2": "0x3f"
+    },
+    "regs": {
+     "x0": "0x100020",
+     "x1": "0x200020",
+     "x10": "0x766e8495d7ba6b05",
+     "x11": "0xeb0e29ccf5d8b83e",
+     "x12": "0xf04464b3c9ccee1f",
+     "x13": "0x563748b87baed2e3",
+     "x14": "0xbc91664054879849",
+     "x15": "0x1eb00183d9e3d115",
+     "x16": "0x31e7d4974feb423f",
+     "x17": "0xaa395618ad1e8e57",
+     "x18": "0xaccf7762c70eef83",
+     "x19": "0xca5b377d179d178",
+     "x2": "0x3f",
+     "x20": "0x54fd7675a0057c20",
+     "x21": "0x445edb31406457d8",
+     "x22": "0x4b0d16ffd8d459ec",
+     "x23": "0x6330f9ffb75487f0",
+     "x24": "0x7b94c5287431d074",
+     "x25": "0x1813b0a2bf49d040",
+     "x26": "0xb75f88ea84515c51",
+     "x27": "0x70fe828d52ee7268",
+     "x28": "0xc22b9e1a4fdb440b",
+     "x29": "0x343f7d97207c61c9",
+     "x3": "0xdbc21b70dfd829ed",
+     "x4": "0x53a14c552635778a",
+     "x5": "0xaee9dd934b0a49b4",
+     "x6": "0xc9777fb1402c6257",
+     "x7": "0x6b53a855e6d62c56",
+     "x8": "0x47ec60a83bf98ee9",
+     "x9": "0xcb574d168dc2eb30"
+    },
+    "buffers": [
+     {
+      "name": "a",
+      "base": "0x100000",
+      "data": "3111495bc4fd594ea2bf8acef24cddb0e93fcb7f3398b78d0d5df3285d5728c5a7479cda4167085f4f6c8aa5f21e2634c1b87a454516ff9caa45e3e06d72eb2e78d1a4f06abc3a5181d91477e4c3d13cc129c43e644bb50a99524a49db3852126cb0a46f34912125acd513bb9a70180effeb2c765f154eb088d5eb28351031",
+      "rw": false
+     },
+     {
+      "name": "b",
+      "base": "0x200000",
+      "data": "4670a9bafe3a329c62a295b71a82fe9701e591d0a642d7608c44ab3134d5def1a18c3accf600c336ee72d9ce9b1e79b4782c5fa10424503af168af4afa480b44eef900e38aef2e42f2739a34e2946805b579b6abc8048512155ff0e59703dee1a3b4f102514c3c44faf7fffe09721f8f91dd1e6994c98615e63431c5b572ab",
+      "rw": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "a64-c3-ai-crc32",
+   "class": "C3",
+   "transformation": "ai-rewrite/crc32",
+   "level": "advanced",
+   "left": "../c0/kernels_O2.s:k_crc32",
+   "right": "rewrites.s:c3_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c (clang 15.0.7 -O2) against an assembly rewrite written by an AI assistant (Claude)",
+   "notes": "CRC32B instruction per byte"
+  },
+  {
+   "id": "a64-c3-ai-crc32-c",
+   "class": "C3",
+   "transformation": "ai-rewrite/crc32",
+   "level": "advanced",
+   "left": "../c0/kernels_O2.s:k_crc32",
+   "right": "rewrites.s:c3_crc32_c",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c (clang 15.0.7 -O2) against an assembly rewrite written by an AI assistant (Claude)",
+   "notes": "CRC32CB: the Castagnoli polynomial",
+   "witness": {
+    "args": {
+     "x1": "0x3d"
+    },
+    "regs": {
+     "x0": "0x100020",
+     "x1": "0x3d",
+     "x10": "0x92ee34aaa6e4af42",
+     "x11": "0x63f3da1304e080",
+     "x12": "0x69da70b4ec91f9df",
+     "x13": "0x794843003a56d545",
+     "x14": "0xca208ff57b77ecee",
+     "x15": "0x397d4ab444d7a3a7",
+     "x16": "0xd92b29dc3722e399",
+     "x17": "0x607e44918a874ba3",
+     "x18": "0x2a99b0345c46c697",
+     "x19": "0x23117289ca4bfe4d",
+     "x2": "0xbd716ef7d0d25d8d",
+     "x20": "0x468cb30756130e33",
+     "x21": "0xd333d708792071dc",
+     "x22": "0xe912cb6e3f5f2e85",
+     "x23": "0x37134cffddf002d3",
+     "x24": "0x202403a908be82d8",
+     "x25": "0x74f5e76866809ffd",
+     "x26": "0x940f0bcb48f6bded",
+     "x27": "0x31a2631cbc9aa0b5",
+     "x28": "0x70baeeb1e400a0a",
+     "x29": "0xd1e2ec18b15ef239",
+     "x3": "0xd2c9279e7541bd5",
+     "x4": "0x8cae2deba9304ae5",
+     "x5": "0x1885324cd5134d3a",
+     "x6": "0x755a8899753da475",
+     "x7": "0x99da3551f36b94dd",
+     "x8": "0xf7e80da609083d4b",
+     "x9": "0x9cc0b5f08e855dbb"
+    },
+    "buffers": [
+     {
+      "name": "p",
+      "base": "0x100000",
+      "data": "d07d5b8f23a8e85452793fb67f94a320783000ce50413a9ed93da3404c848b923edb9b514db69d5a496e7a372702113bf603e78623c096e23cf0790aa0311bbe1bf40183cf4d851dfb4b4bda867499b5ab5c3ad9756249ba972107eb1bb212656f3986fe25e832788499f99bb9e5a50fde68a1dd8d8eb384f6c697890e",
+      "rw": false
+     }
+    ]
+   }
+  }
+ ]
+}

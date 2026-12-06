@@ -1,0 +1,7470 @@
+{
+ "isa": "a64",
+ "group": "c2-kernels",
+ "pairs": [
+  {
+   "id": "a64-c2-sum-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_gcc-O0.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-sum-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_clang-O1.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-sum-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_gcc-O1.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-sum-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_clang-O2.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-sum-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_gcc-O2.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-sum-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_clang-O3.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-sum-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_gcc-O3.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-sum-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_clang-Os.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-sum-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_gcc-Os.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-sum-clang-O0-vs-clang-O2-a53",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-a53",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_clang-O2-a53.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -mcpu=cortex-a53",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-sum-clang-O0-vs-gcc-O3-n1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3-n1",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_sum",
+   "right": "kernels_gcc-O3-n1.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3 -mtune=neoverse-n1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-sum-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_sum",
+   "right": "kernels_gcc-O2.s:k_sum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-dot-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_gcc-O0.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-dot-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_clang-O1.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-dot-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_gcc-O1.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-dot-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_clang-O2.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-dot-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_gcc-O2.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-dot-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_clang-O3.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-dot-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_gcc-O3.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-dot-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_clang-Os.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-dot-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_gcc-Os.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-dot-clang-O0-vs-clang-O2-a53",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-a53",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_clang-O2-a53.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -mcpu=cortex-a53",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-dot-clang-O0-vs-gcc-O3-n1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3-n1",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_dot",
+   "right": "kernels_gcc-O3-n1.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3 -mtune=neoverse-n1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-dot-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_dot",
+   "right": "kernels_gcc-O2.s:k_dot",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "b",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-fill-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_gcc-O0.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    },
+    {
+     "reg": "x2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-fill-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_clang-O1.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    },
+    {
+     "reg": "x2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-fill-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_gcc-O1.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    },
+    {
+     "reg": "x2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-fill-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_clang-O2.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    },
+    {
+     "reg": "x2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-fill-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_gcc-O2.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    },
+    {
+     "reg": "x2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-fill-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_clang-O3.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    },
+    {
+     "reg": "x2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-fill-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_gcc-O3.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    },
+    {
+     "reg": "x2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-fill-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_clang-Os.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    },
+    {
+     "reg": "x2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-fill-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_gcc-Os.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    },
+    {
+     "reg": "x2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-fill-clang-O0-vs-clang-O2-a53",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-a53",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_clang-O2-a53.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    },
+    {
+     "reg": "x2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -mcpu=cortex-a53",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-fill-clang-O0-vs-gcc-O3-n1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3-n1",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_fill",
+   "right": "kernels_gcc-O3-n1.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    },
+    {
+     "reg": "x2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3 -mtune=neoverse-n1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-fill-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_fill",
+   "right": "kernels_gcc-O2.s:k_fill",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    },
+    {
+     "reg": "x2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "rw",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-copy-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_gcc-O0.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*x2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-copy-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_clang-O1.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*x2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-copy-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_gcc-O1.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*x2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-copy-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_clang-O2.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*x2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-copy-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_gcc-O2.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*x2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-copy-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_clang-O3.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*x2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-copy-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_gcc-O3.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*x2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-copy-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_clang-Os.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*x2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-copy-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_gcc-Os.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*x2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-copy-clang-O0-vs-clang-O2-a53",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-a53",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_clang-O2-a53.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*x2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -mcpu=cortex-a53",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-copy-clang-O0-vs-gcc-O3-n1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3-n1",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_copy",
+   "right": "kernels_gcc-O3-n1.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*x2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3 -mtune=neoverse-n1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-copy-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_copy",
+   "right": "kernels_gcc-O2.s:k_copy",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "8*x2",
+     "access": "rw",
+     "align": 8
+    },
+    {
+     "name": "s",
+     "bytes": "8*x2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: d and s disjoint",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-strnlen-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_gcc-O0.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-strnlen-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_clang-O1.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-strnlen-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_gcc-O1.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-strnlen-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_clang-O2.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-strnlen-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_gcc-O2.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-strnlen-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_clang-O3.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-strnlen-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_gcc-O3.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-strnlen-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_clang-Os.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-strnlen-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_gcc-Os.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-strnlen-clang-O0-vs-clang-O2-a53",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-a53",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_clang-O2-a53.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -mcpu=cortex-a53",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-strnlen-clang-O0-vs-gcc-O3-n1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3-n1",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_strnlen",
+   "right": "kernels_gcc-O3-n1.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3 -mtune=neoverse-n1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-strnlen-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_strnlen",
+   "right": "kernels_gcc-O2.s:k_strnlen",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:s"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "s",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-clamp-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_gcc-O0.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    },
+    {
+     "reg": "x2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "x1 <= x2"
+   ],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-clamp-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_clang-O1.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    },
+    {
+     "reg": "x2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "x1 <= x2"
+   ],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-clamp-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_gcc-O1.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    },
+    {
+     "reg": "x2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "x1 <= x2"
+   ],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-clamp-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_clang-O2.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    },
+    {
+     "reg": "x2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "x1 <= x2"
+   ],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-clamp-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_gcc-O2.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    },
+    {
+     "reg": "x2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "x1 <= x2"
+   ],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-clamp-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_clang-O3.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    },
+    {
+     "reg": "x2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "x1 <= x2"
+   ],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-clamp-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_gcc-O3.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    },
+    {
+     "reg": "x2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "x1 <= x2"
+   ],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-clamp-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_clang-Os.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    },
+    {
+     "reg": "x2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "x1 <= x2"
+   ],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-clamp-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_gcc-Os.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    },
+    {
+     "reg": "x2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "x1 <= x2"
+   ],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-clamp-clang-O0-vs-clang-O2-a53",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-a53",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_clang-O2-a53.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    },
+    {
+     "reg": "x2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "x1 <= x2"
+   ],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -mcpu=cortex-a53",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-clamp-clang-O0-vs-gcc-O3-n1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3-n1",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_clamp",
+   "right": "kernels_gcc-O3-n1.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    },
+    {
+     "reg": "x2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "x1 <= x2"
+   ],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3 -mtune=neoverse-n1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-clamp-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_clamp",
+   "right": "kernels_gcc-O2.s:k_clamp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    },
+    {
+     "reg": "x2",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [
+    "x1 <= x2"
+   ],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; precondition lo <= hi",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-absdiff-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_gcc-O0.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-absdiff-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_clang-O1.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-absdiff-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_gcc-O1.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-absdiff-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_clang-O2.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-absdiff-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_gcc-O2.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-absdiff-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_clang-O3.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-absdiff-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_gcc-O3.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-absdiff-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_clang-Os.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-absdiff-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_gcc-Os.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-absdiff-clang-O0-vs-clang-O2-a53",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-a53",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_clang-O2-a53.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -mcpu=cortex-a53",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-absdiff-clang-O0-vs-gcc-O3-n1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3-n1",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_absdiff",
+   "right": "kernels_gcc-O3-n1.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3 -mtune=neoverse-n1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-absdiff-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_absdiff",
+   "right": "kernels_gcc-O2.s:k_absdiff",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i64"
+    },
+    {
+     "reg": "x1",
+     "type": "i64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (difference computed unsigned)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-popcount-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_gcc-O0.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-popcount-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_clang-O1.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-popcount-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_gcc-O1.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-popcount-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_clang-O2.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-popcount-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_gcc-O2.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-popcount-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_clang-O3.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-popcount-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_gcc-O3.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-popcount-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_clang-Os.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-popcount-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_gcc-Os.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-popcount-clang-O0-vs-clang-O2-a53",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-a53",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_clang-O2-a53.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -mcpu=cortex-a53",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-popcount-clang-O0-vs-gcc-O3-n1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3-n1",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_popcount",
+   "right": "kernels_gcc-O3-n1.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3 -mtune=neoverse-n1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-popcount-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_popcount",
+   "right": "kernels_gcc-O2.s:k_popcount",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-maxv-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_gcc-O0.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-maxv-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_clang-O1.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-maxv-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_gcc-O1.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-maxv-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_clang-O2.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-maxv-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_gcc-O2.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-maxv-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_clang-O3.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-maxv-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_gcc-O3.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-maxv-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_clang-Os.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-maxv-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_gcc-Os.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-maxv-clang-O0-vs-clang-O2-a53",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-a53",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_clang-O2-a53.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -mcpu=cortex-a53",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-maxv-clang-O0-vs-gcc-O3-n1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3-n1",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_maxv",
+   "right": "kernels_gcc-O3-n1.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3 -mtune=neoverse-n1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-maxv-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_maxv",
+   "right": "kernels_gcc-O2.s:k_maxv",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "range:1:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*x1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; n >= 1",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-bytesum-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_gcc-O0.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-bytesum-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_clang-O1.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-bytesum-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_gcc-O1.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-bytesum-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_clang-O2.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-bytesum-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_gcc-O2.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-bytesum-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_clang-O3.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-bytesum-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_gcc-O3.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-bytesum-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_clang-Os.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-bytesum-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_gcc-Os.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-bytesum-clang-O0-vs-clang-O2-a53",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-a53",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_clang-O2-a53.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -mcpu=cortex-a53",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-bytesum-clang-O0-vs-gcc-O3-n1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3-n1",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_bytesum",
+   "right": "kernels_gcc-O3-n1.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3 -mtune=neoverse-n1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-bytesum-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_bytesum",
+   "right": "kernels_gcc-O2.s:k_bytesum",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-axpy32-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_gcc-O0.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "x2",
+     "type": "u32"
+    },
+    {
+     "reg": "x3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*x3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*x3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-axpy32-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_clang-O1.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "x2",
+     "type": "u32"
+    },
+    {
+     "reg": "x3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*x3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*x3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-axpy32-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_gcc-O1.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "x2",
+     "type": "u32"
+    },
+    {
+     "reg": "x3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*x3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*x3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-axpy32-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_clang-O2.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "x2",
+     "type": "u32"
+    },
+    {
+     "reg": "x3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*x3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*x3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-axpy32-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_gcc-O2.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "x2",
+     "type": "u32"
+    },
+    {
+     "reg": "x3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*x3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*x3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-axpy32-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_clang-O3.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "x2",
+     "type": "u32"
+    },
+    {
+     "reg": "x3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*x3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*x3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-axpy32-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_gcc-O3.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "x2",
+     "type": "u32"
+    },
+    {
+     "reg": "x3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*x3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*x3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-axpy32-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_clang-Os.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "x2",
+     "type": "u32"
+    },
+    {
+     "reg": "x3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*x3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*x3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-axpy32-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_gcc-Os.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "x2",
+     "type": "u32"
+    },
+    {
+     "reg": "x3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*x3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*x3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-axpy32-clang-O0-vs-clang-O2-a53",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-a53",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_clang-O2-a53.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "x2",
+     "type": "u32"
+    },
+    {
+     "reg": "x3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*x3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*x3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -mcpu=cortex-a53",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-axpy32-clang-O0-vs-gcc-O3-n1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3-n1",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_axpy32",
+   "right": "kernels_gcc-O3-n1.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "x2",
+     "type": "u32"
+    },
+    {
+     "reg": "x3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*x3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*x3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3 -mtune=neoverse-n1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-axpy32-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_axpy32",
+   "right": "kernels_gcc-O2.s:k_axpy32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:y"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "x2",
+     "type": "u32"
+    },
+    {
+     "reg": "x3",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "y",
+     "bytes": "4*x3",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "4*x3",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "outs": [],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "restrict: y and x disjoint; unsigned wrap",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-memcmp-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_gcc-O0.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-memcmp-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_clang-O1.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-memcmp-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_gcc-O1.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-memcmp-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_clang-O2.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-memcmp-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_gcc-O2.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-memcmp-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_clang-O3.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-memcmp-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_gcc-O3.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-memcmp-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_clang-Os.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-memcmp-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_gcc-Os.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-memcmp-clang-O0-vs-clang-O2-a53",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-a53",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_clang-O2-a53.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -mcpu=cortex-a53",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-memcmp-clang-O0-vs-gcc-O3-n1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3-n1",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_memcmp",
+   "right": "kernels_gcc-O3-n1.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3 -mtune=neoverse-n1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-memcmp-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_memcmp",
+   "right": "kernels_gcc-O2.s:k_memcmp",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:a"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:b"
+    },
+    {
+     "reg": "x2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "a",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "b",
+     "bytes": "x2",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-crc32-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_gcc-O0.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-crc32-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_clang-O1.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-crc32-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_gcc-O1.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-crc32-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_clang-O2.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-crc32-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_gcc-O2.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-crc32-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_clang-O3.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-crc32-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_gcc-O3.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-crc32-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_clang-Os.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-crc32-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_gcc-Os.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-crc32-clang-O0-vs-clang-O2-a53",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-a53",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_clang-O2-a53.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -mcpu=cortex-a53",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-crc32-clang-O0-vs-gcc-O3-n1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3-n1",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_crc32",
+   "right": "kernels_gcc-O3-n1.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3 -mtune=neoverse-n1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-crc32-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_crc32",
+   "right": "kernels_gcc-O2.s:k_crc32",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "x1",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-nibsq-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_gcc-O0.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-nibsq-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_clang-O1.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-nibsq-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_gcc-O1.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-nibsq-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_clang-O2.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-nibsq-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_gcc-O2.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-nibsq-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_clang-O3.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-nibsq-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_gcc-O3.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-nibsq-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_clang-Os.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-nibsq-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_gcc-Os.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-nibsq-clang-O0-vs-clang-O2-a53",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-a53",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_clang-O2-a53.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -mcpu=cortex-a53",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-nibsq-clang-O0-vs-gcc-O3-n1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3-n1",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_nibsq",
+   "right": "kernels_gcc-O3-n1.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3 -mtune=neoverse-n1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-nibsq-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_nibsq",
+   "right": "kernels_gcc-O2.s:k_nibsq",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none; reads a 16-byte table in .rodata (each side its own copy)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-satadd-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_gcc-O0.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i32"
+    },
+    {
+     "reg": "x1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-satadd-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_clang-O1.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i32"
+    },
+    {
+     "reg": "x1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-satadd-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_gcc-O1.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i32"
+    },
+    {
+     "reg": "x1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-satadd-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_clang-O2.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i32"
+    },
+    {
+     "reg": "x1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-satadd-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_gcc-O2.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i32"
+    },
+    {
+     "reg": "x1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-satadd-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_clang-O3.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i32"
+    },
+    {
+     "reg": "x1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-satadd-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_gcc-O3.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i32"
+    },
+    {
+     "reg": "x1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-satadd-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_clang-Os.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i32"
+    },
+    {
+     "reg": "x1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-satadd-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_gcc-Os.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i32"
+    },
+    {
+     "reg": "x1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-satadd-clang-O0-vs-clang-O2-a53",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-a53",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_clang-O2-a53.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i32"
+    },
+    {
+     "reg": "x1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -mcpu=cortex-a53",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-satadd-clang-O0-vs-gcc-O3-n1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3-n1",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_satadd",
+   "right": "kernels_gcc-O3-n1.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i32"
+    },
+    {
+     "reg": "x1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3 -mtune=neoverse-n1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-satadd-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_satadd",
+   "right": "kernels_gcc-O2.s:k_satadd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i32"
+    },
+    {
+     "reg": "x1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none (sum formed in 64 bits)",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-mulhi-clang-O0-vs-gcc-O0",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O0",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_gcc-O0.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O0",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-mulhi-clang-O0-vs-clang-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_clang-O1.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-mulhi-clang-O0-vs-gcc-O1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O1",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_gcc-O1.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-mulhi-clang-O0-vs-clang-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_clang-O2.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-mulhi-clang-O0-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_gcc-O2.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-mulhi-clang-O0-vs-clang-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_clang-O3.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-mulhi-clang-O0-vs-gcc-O3",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_gcc-O3.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-mulhi-clang-O0-vs-clang-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_clang-Os.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-mulhi-clang-O0-vs-gcc-Os",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-Os",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_gcc-Os.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -Os",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-mulhi-clang-O0-vs-clang-O2-a53",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-clang-O2-a53",
+   "level": "medium",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_clang-O2-a53.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against clang 15.0.7 -O2 -mcpu=cortex-a53",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-mulhi-clang-O0-vs-gcc-O3-n1",
+   "class": "C2",
+   "transformation": "compiler/clang-O0-vs-gcc-O3-n1",
+   "level": "advanced",
+   "left": "kernels_clang-O0.s:k_mulhi",
+   "right": "kernels_gcc-O3-n1.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O0 against GCC 15.2 -O3 -mtune=neoverse-n1",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  },
+  {
+   "id": "a64-c2-mulhi-clang-O2-vs-gcc-O2",
+   "class": "C2",
+   "transformation": "compiler/clang-O2-vs-gcc-O2",
+   "level": "medium",
+   "left": "kernels_clang-O2.s:k_mulhi",
+   "right": "kernels_gcc-O2.s:k_mulhi",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 512,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "corpus/src/kernels.c: clang 15.0.7 -O2 against GCC 15.2 -O2",
+   "notes": "stack: an upper bound on the bytes below the entry sp either side uses"
+  }
+ ]
+}
