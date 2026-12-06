@@ -89,8 +89,7 @@ theorem bindR : bindB imgR codeR = true := by
 
 theorem outs_ok : outsAll cert = true := by decide +kernel
 theorem zone_ok : cert.zone = 0 := by decide +kernel
-theorem noFp_ok : noFpR fnR = true := by decide +kernel
-theorem dom_ok : regionDR fnR [] = regionDL fnL [] := by decide +kernel
+@NOFP@theorem dom_ok : regionDR fnR [] = regionDL fnL [] := by decide +kernel
 theorem entry_ok : fnR.entry = fnL.entry := by decide +kernel
 
 /-- The fetch that straddles the region's start. -/
@@ -207,7 +206,7 @@ theorem l4 (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}
     (hsafe : FaultFreeS (stepM E imgL) (inP fullDom) (initM elfL inL chL fp))
     (hterm : TermS (stepM E imgL) (inP fullDom) (initM elfL inL chL fp))
     (hcfi : CfiHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry)
-    (hentry : EntryHypM E imgL fullDom (initM elfL inL chL fp) fnL T)
+    (hentry : EntryHypM E imgL fullDom (initM elfL inL chL fp) fnL T)@RDPARAM@
     (hmiss : MissHypM E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) Z)
     (hsys : SysHypM E imgL imgR fullDom (initM elfL inL chL fp) Z) :
     Loaded imgL (initM elfL inL chL fp) ∧ Loaded imgR (initM elfR inR chR fp) ∧
@@ -216,9 +215,9 @@ theorem l4 (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}
       (initM elfL inL chL fp) (initM elfR inR chR fp) :=
   ⟨loaded_of (img := imgL) fun i hi => byteL i (imgL_size ▸ hi),
     loaded_of (img := imgR) fun i hi => byteR i (imgR_size ▸ hi),
-    refineM T @P@.RegionOk.region_ok tab_ok outs_ok zone_ok noFp_ok bindL bindR dom_ok
+    refineMR T @P@.RegionOk.region_ok tab_ok outs_ok zone_ok bindL bindR dom_ok
       entry_ok hfetch (fun _ _ => fullDom_mem _) (agm_initial h aux entry_eq same_bytes fp)
-      hsafe hterm hcfi hentry hmiss hsys⟩
+      hsafe hterm hcfi hentry @RDARG@ hmiss hsys⟩
 
 #print axioms l4
 
