@@ -1,7 +1,7 @@
 import RelTests.Elf.CortexM4Kernels
 import RelTests.Elf.CortexM7Kernels
 import NoCompiler.Armv7em.Sound.Main
-import NoCompiler.Armv7em.Rel.TypedView
+import NoCompiler.Armv7em.Rel.Main
 
 /-!
 Typed memory safety of actual linked ARMv7E-M functions (`fixtures/armv7em`, clang/lld 15,

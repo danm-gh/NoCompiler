@@ -1,3 +1,5 @@
+import NoCompiler.Generic.TypedBindings
+import NoCompiler.Generic.TypedProgram
 import NoCompiler.Generic.TypedMemory
 import NoCompiler.Generic.Typed
 import NoCompiler.A64.Lower.MixedFlow
@@ -80,7 +82,7 @@ namespace Ty
 def reg (S : Ty) (r : Reg) : Option IExpr := S.regs.lookup r
 
 def setReg (S : Ty) (r : Reg) (e : IExpr) : Ty :=
-  { S with regs := (r, e) :: S.regs.filter (·.1 != r) }
+  { S with regs := Generic.Typed.setBinding S.regs r e }
 
 def addFacts (S : Ty) (ps : List Constr) : Ty := { S with facts := ps ++ S.facts }
 
@@ -1524,10 +1526,7 @@ def apartFrom (Dg : Dom) : Bool :=
 
 /-- `f`'s domain: its code and its callees' domains. -/
 def domIn (L : Lib) : Dom :=
-  (f.entry, 4 * f.size) :: f.callees.flatMap fun p =>
-    match L.lookup p.1 with
-    | some (_, Dg) => Dg
-    | none => []
+  Generic.Typed.programDomain (f.entry, 4 * f.size) f.callees (fun pc => L.lookup pc)
 
 /-- Every callee is in the library with the signature `f` uses, its domain apart from `f`. -/
 def callsOk (L : Lib) : Bool :=
@@ -1541,9 +1540,9 @@ end Fn
 namespace Prog
 
 /-- Check the functions in order, callees first; each joins the library of the next. -/
-def check (c : Code) : Lib → List Fn → Bool
-  | _, [] => true
-  | L, f :: fs => f.check c && f.callsOk L && check c ((f.entry, f.sig, f.domIn L) :: L) fs
+def check (c : Code) : Lib → List Fn → Bool :=
+  Generic.Typed.checkProgram (fun L f => f.check c && f.callsOk L)
+    (fun L f => (f.entry, f.sig, f.domIn L) :: L)
 
 /-- The library after the functions. -/
 def lib : Lib → List Fn → Lib

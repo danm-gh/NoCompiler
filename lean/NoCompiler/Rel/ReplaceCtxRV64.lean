@@ -1,7 +1,7 @@
 import NoCompiler.Rel.ReplaceCtx
 import NoCompiler.RV64.Lower
 import NoCompiler.Rel.ReplaceAdapter
-import NoCompiler.Rel.TypedInv
+import NoCompiler.Typed.Sound.PointStep
 import NoCompiler.Typed.Sound.Prog
 import NoCompiler.Core.RelCall
 
@@ -481,10 +481,10 @@ theorem env_append : ∀ (E : Typed.Env) (pre rest : List Typed.Fn),
 theorem check_last : ∀ {c : Code} {E : Typed.Env} (pre : List Typed.Fn) {f : Typed.Fn},
     Typed.Prog.check c E (pre ++ [f]) = true → f.check c = true ∧ f.sig.isPartial = false
   | _, _, [], f, h => by
-    simp only [List.nil_append, Typed.Prog.check, Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp only [List.nil_append, Typed.Prog.check, Generic.Typed.checkProgram, Bool.and_eq_true, Bool.not_eq_true'] at h
     exact ⟨h.1.1.1, h.1.1.2⟩
   | _, _, g :: gs, _, h => by
-    simp only [List.cons_append, Typed.Prog.check, Bool.and_eq_true] at h
+    simp only [List.cons_append, Typed.Prog.check, Generic.Typed.checkProgram, Bool.and_eq_true] at h
     exact check_last gs h.2
 
 /-- A region's left domain: the original function's code and the domains of the functions it

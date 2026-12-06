@@ -1,5 +1,8 @@
 import NoCompiler.Rel.SigPre
-import NoCompiler.Rel.TypeView
+import NoCompiler.Rel.TypedPointView
+import NoCompiler.Rel.TypeGuided
+import NoCompiler.Rel.LoweredSound
+import NoCompiler.Typed.Sound.LinkedPoint
 import NoCompiler.Typed.Sound.Main
 import NoCompiler.Typed.Sound.TrackStep
 import NoCompiler.Generic.Point
@@ -178,26 +181,27 @@ check and its soundness are the shared ones. -/
 
 /-- The view of a point type: its registers, facts and byte capabilities, and the entry registers
     of the function's register variables. -/
-def styView (f : Fn) (S : STy) : TyView where
-  regs := S.regs.map fun p => (p.1.val, p.2)
-  facts := S.facts
-  ent := f.regVar.map fun p => (p.1.val, p.2)
-  caps := S.caps.filterMap fun c => (bytesOf c.cap).map fun b => (c.id, c.cap.exclusive, b)
+def styView (f : Fn) (S : STy) : TyView :=
+  { TyView.ofTyped 64 (·.val) S.toTy f.regVar [] with
+  caps := S.caps.filterMap fun c => (bytesOf c.cap).map fun b => (c.id, c.cap.exclusive, b) }
 
 theorem styView_holds {f : Fn} {T : TokEnv} {P : Perm} {s0 : State} {ι0 : Val} {S : STy}
     {u : State} {ι : Val} {F : TokFp}
     (hι0 : ∀ r x, (r, x) ∈ f.regVar → ι0 x = (s0.reg r).toNat)
-    (hI : Inv f T P s0 ι0 S u ι F) : (styView f S).Holds (regN s0) (regN u) ι where
-  facts c hc := hI.facts c hc
-  regs p hp := by
-    obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp
-    have : regN u q.1.val = u.reg q.1 := by simp [regN, q.1.isLt]
-    rw [this]; exact hI.regs q hq
-  ent p hp := by
-    obtain ⟨⟨r, x⟩, hrx, rfl⟩ := List.mem_map.1 hp
-    have : regN s0 r.val = s0.reg r := by simp [regN, r.isLt]
-    rw [this, hI.prot x (by simp [Fn.protectedVars]; exact Or.inr ⟨r, hrx⟩), hι0 r x hrx]
-  caps c hc := by
+    (hI : Inv f T P s0 ι0 S u ι F) : (styView f S).Holds (regN s0) (regN u) ι := by
+  have scalar : (TyView.ofTyped 64 (·.val) S.toTy f.regVar []).Holds (regN s0) (regN u) ι := by
+    apply TyView.ofTyped_holds (read := u.reg) hI.regs
+    · intro p _
+      simp [regN, p.1.isLt]
+    · exact hI.facts
+    · intro _ h
+      cases h
+    · rintro ⟨r, x⟩ hrx
+      have actual : regN s0 r.val = s0.reg r := by simp [regN, r.isLt]
+      change ι x = ((regN s0 r.val).toNat : Int)
+      rw [actual, hI.prot x (by simp [Fn.protectedVars]; exact Or.inr ⟨r, hrx⟩), hι0 r x hrx]
+  refine ⟨scalar.facts, scalar.regs, scalar.ent, ?_, ?_⟩
+  · intro c hc
     obtain ⟨c', hc', hb⟩ := List.mem_filterMap.1 hc
     cases hb' : bytesOf c'.cap with
     | none => rw [hb'] at hb; cases hb
@@ -210,7 +214,7 @@ theorem styView_holds {f : Fn} {T : TokEnv} {P : Perm} {s0 : State} {ι0 : Val} 
       rw [hk] at this
       obtain ⟨h1, h2, h3, _⟩ := this
       exact ⟨h1, h2, h3⟩
-  sep c hc d hd hne hex := by
+  · intro c hc d hd hne hex
     obtain ⟨c', hc', hb⟩ := List.mem_filterMap.1 hc
     obtain ⟨d', hd', hb2⟩ := List.mem_filterMap.1 hd
     cases hbc : bytesOf c'.cap with
@@ -253,12 +257,81 @@ theorem styEntails_sound {f : Fn} {T : TokEnv} {P : Perm} {s0 : State} {ι0 : Va
 /-- The point of a function at address `pc`. -/
 def ptOf (f : Fn) (pc : Word) : Nat := (pc - f.entry).toNat / 4
 
+/-- RV64 point lookup uses the shared indexed view. -/
+def typedViewAt (f : Fn) : Word → Option TyView :=
+  TyView.atPc f.size (ptOf f) f.pcOf f.tyAt (styView f)
+
+/-- A closed linked RV64 program provides Gen point facts through nested calls.
+    Callee entry bindings stay local to the active frame. -/
+theorem points_of_closed_program {c : Code} {T : TokEnv} {fs : List Fn}
+    {root : Typed.PointFrame} {owner : Word → Option Fn} {w : Nat → Word}
+    (checked : Typed.Prog.check c [] fs = true)
+    (ready : root.Ready T (Typed.Prog.frameTable [] fs))
+    (owns : ∀ {pc g}, owner pc = some g → root.domain.mem pc)
+    (unique : ∀ {pc f g d}, (f, d) ∈ Typed.Prog.frameTable [] fs →
+      Shared.Dom.mem [(f.entry, 4 * f.size)] pc → owner pc = some g → f = g) :
+    Gen.PointsHold (M := Lowered.mach)
+      (TyView.linkedView owner typedViewAt)
+      c root.domain root.entry w := by
+  intro u steps live V found
+  change TyView.linkedView owner typedViewAt u.pc = some V at found
+  have lift {s t : State} (h : Core.Steps (Lowered.mach.step c) (Lowered.mach.inD root.domain) s t) :
+      Core.Steps (Step c Perm.top) (fun v => root.domain.mem v.pc) s t := by
+    induction h with
+    | refl => exact .refl _
+    | step hd hs _ ih => exact .step hd.1 hs ih
+  obtain ⟨g, V', hOwner, hview, rfl⟩ := TyView.linkedView_some found
+  have inv := Typed.reach_closed_points checked ready (lift steps) (owns hOwner) live
+  obtain ⟨active, _, ⟨point, _⟩, activeReady, _⟩ := inv
+  obtain ⟨j, ι, F, S, hS, hj, hpc, holds, _⟩ := point
+  have body := (Typed.Prog.closed_frameTable_sound (T := T) checked).bodies _ _ activeReady.member
+  have structureOk := Fn.structOk_spec (Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp body).1).1
+  have covers : Shared.Dom.mem [(active.fn.entry, 4 * active.fn.size)] u.pc := by
+    rw [hpc]
+    exact active.fn.pcOf_mem structureOk hj
+  have ownerEq := unique activeReady.member covers hOwner
+  subst g
+  obtain ⟨k, S', hk, hpc', ht, eq⟩ := TyView.atPc_some hview
+  have same := Track.Fn.pcOf_inj (f := active.fn) structureOk.size hj hk (hpc.symm.trans hpc'.symm)
+  subst k
+  rw [hS] at ht
+  cases ht
+  subst V'
+  have view := styView_holds (fun _ _ h => active.fn.entryVal_reg structureOk active.args.1 active.entry h)
+    holds
+  have current : Gen.regN (M := Lowered.mach) u = regN u := by
+    funext r
+    by_cases hr : r < 32 <;> simp [Gen.regN, Lowered.mach, regN, hr]
+  rw [current]
+  exact ⟨ι, view.withoutEntry⟩
+
+
+/-- Instruction extents are the RV64 owner test for the shared linked lookup. -/
+def linkedOwner (fs : List Fn) : Word → Option Fn :=
+  TyView.ownerAt (fun f p => Shared.Dom.mem [(f.entry, 4 * f.size)] p) fs
+
+theorem points_of_closed_table {c : Code} {T : TokEnv} {fs : List Fn}
+    {root : Typed.PointFrame} {w : Nat → Word}
+    (checked : Typed.Prog.check c [] fs = true)
+    (ready : root.Ready T (Typed.Prog.frameTable [] fs))
+    (covers : ∀ f ∈ (Typed.Prog.frameTable [] fs).map Prod.fst,
+      Shared.Dom.sub [(f.entry, 4 * f.size)] root.domain)
+    (disjoint : ∀ a ∈ (Typed.Prog.frameTable [] fs).map Prod.fst,
+      ∀ b ∈ (Typed.Prog.frameTable [] fs).map Prod.fst, a ≠ b → ∀ pc,
+        Shared.Dom.mem [(a.entry, 4 * a.size)] pc → ¬ Shared.Dom.mem [(b.entry, 4 * b.size)] pc) :
+    Gen.PointsHold (M := Lowered.mach)
+      (TyView.linkedView (linkedOwner ((Typed.Prog.frameTable [] fs).map Prod.fst)) typedViewAt)
+      c root.domain root.entry w := by
+  apply points_of_closed_program checked ready
+  · intro pc g lookup
+    have ⟨member, inside⟩ := TyView.ownerAt_some lookup
+    exact covers g member pc inside
+  · intro pc f g d member inside lookup
+    exact TyView.ownerAt_agrees lookup (List.mem_map.2 ⟨_, member, rfl⟩) inside disjoint
+
 /-- The type at `pc` entails each fact. -/
 def uniCheck (side : Bool) (f : Fn) (pc : Word) (fs : List Tm) : Bool :=
-  fs.isEmpty || (decide (ptOf f pc < f.size) && f.pcOf (ptOf f pc) == pc &&
-    match f.tyAt (ptOf f pc) with
-    | some S => fs.all (styEntails side f S)
-    | none => false)
+  Gen.viewCheck (typedViewAt f) side pc fs
 
 /-- Every cut's unary facts follow from the types at its points. -/
 def Cert.uniOkWith (fL fR : Fn) (X : Cert) : Bool :=
@@ -269,17 +342,19 @@ theorem uniCheck_sound {side : Bool} {f : Fn} {pc : Word} {fs : List Tm}
     {s0 u : State} (hpt : PtInv f T a s0 u) (hpc : u.pc = pc) (hx : u.exit = none) :
     ∀ t ∈ fs, t.B (uniEnv side s0 u) = true := by
   intro t ht
-  unfold uniCheck at h
-  rcases Bool.or_eq_true_iff.1 h with h | h
-  · simp only [List.isEmpty_iff] at h; rw [h] at ht; cases ht
-  · simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
-    obtain ⟨⟨hk, hpcf⟩, hS⟩ := h
-    split at hS
-    · rename_i S hS'
-      obtain ⟨ι, F, hI⟩ := hpt hx _ hk (by rw [hpc, hpcf]) S hS'
-      exact styEntails_sound (List.all_eq_true.1 hS t ht)
-        (fun r x h => f.entryVal_reg hst a.1 s0 h) hI
-    · cases hS
+  unfold uniCheck Gen.viewCheck at h
+  rcases Bool.or_eq_true_iff.1 h with empty | entails
+  · simp only [List.isEmpty_iff] at empty
+    rw [empty] at ht
+    cases ht
+  · cases found : typedViewAt f pc with
+    | none => rw [found] at entails; cases entails
+    | some V =>
+      rw [found] at entails
+      obtain ⟨k, S, hk, hpcf, hS, rfl⟩ := TyView.atPc_some found
+      obtain ⟨ι, F, hI⟩ := hpt hx k hk (hpc.trans hpcf.symm) S hS
+      exact styEntails_sound (List.all_eq_true.1 entails t ht)
+        (fun r x hr => f.entryVal_reg hst a.1 s0 hr) hI
 
 theorem check_struct {f : Fn} {c : Code} (h : f.check c = true) : f.StructSpec := by
   unfold Fn.check at h
