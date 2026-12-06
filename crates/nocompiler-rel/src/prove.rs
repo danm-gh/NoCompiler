@@ -3125,10 +3125,11 @@ fn l4_assumptions(dir: &str) -> Vec<Value> {
     out
 }
 
-/// `ORIG.elf:F1,F2,…`: the ELF and the function names, when more than one.
-fn multi_functions(left: &str) -> Option<(&str, Vec<&str>)> {
+/// `ORIG.elf:F1,F2,…`: the ELF and the function names, when more than one (or one, with a
+/// hand-written region proof, which the multi-region instance takes).
+fn multi_functions(left: &str, region_proof: bool) -> Option<(&str, Vec<&str>)> {
     let (elf, fs) = left.rsplit_once(':')?;
-    if !fs.contains(',') {
+    if !fs.contains(',') && !(region_proof && elf_machine(elf) == Some(EM_RISCV)) {
         return None;
     }
     Some((elf, fs.split(',').collect()))
@@ -3243,9 +3244,14 @@ impl VerifyArgs {
                         "generated"
                     }),
                 );
-                res.insert("level".into(), json!("L4"));
                 if let Value::Object(m) = v {
+                    let dir = m
+                        .get("dir")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
                     res.extend(m);
+                    res.insert("assumptions".into(), json!(l4_assumptions(&dir)));
                 }
                 (res, 0)
             }
@@ -3269,10 +3275,38 @@ fn report_level(res: &mut serde_json::Map<String, Value>) {
     };
     res.insert("level".into(), json!(level));
     if !res.contains_key("assumptions") {
-        if let Some(h) = res.get("hypotheses").cloned() {
-            res.insert("assumptions".into(), h);
-        }
+        let hs = res.get("hypotheses").and_then(Value::as_array).cloned();
+        res.insert(
+            "assumptions".into(),
+            json!(
+                hs.unwrap_or_default()
+                    .iter()
+                    .map(assumption)
+                    .collect::<Vec<_>>()
+            ),
+        );
     }
+}
+
+/// One entry of a result's `hypotheses` as an assumption `{name, kind, statement?}`: `kind` is
+/// `environment` (loading, launch, handoff) or `input-contract` (what the caller guarantees).
+fn assumption(h: &Value) -> Value {
+    let name = h
+        .get("name")
+        .or(Some(h))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let kind = match h.get("category").and_then(Value::as_str) {
+        Some("input-contract") => "input-contract",
+        Some(_) => "environment",
+        None if matches!(name, "entries" | "retR" | "pre") => "input-contract",
+        None => "environment",
+    };
+    let mut a = json!({"name": name, "kind": kind});
+    if let Some(w) = h.get("what") {
+        a["statement"] = w.clone();
+    }
+    a
 }
 
 #[derive(clap::Parser)]
@@ -3309,7 +3343,20 @@ impl VerifyArgs {
             .as_deref()
             .or(self.a64_l4.as_deref())
             .or(self.thumb_l4_certificate.as_deref());
-        let deployed = if let Some((elf, fs)) = multi_functions(&self.left) {
+        let deployed = if !self.region_proof.is_empty()
+            && multi_functions(&self.left, true).is_none()
+        {
+            Some((
+                serde_json::Map::from_iter([
+                    ("status".into(), json!("invalid-input")),
+                    (
+                        "error".into(),
+                        json!("--region-proof applies to RV64 ORIG.elf:FUNC[,FUNC] CANDIDATE"),
+                    ),
+                ]),
+                3,
+            ))
+        } else if let Some((elf, fs)) = multi_functions(&self.left, !self.region_proof.is_empty()) {
             Some(self.run_multi(elf, &fs))
         } else if self.thumb_l4 || machine == Some(EM_ARM) {
             Some(crate::deploy::verify_thumb_l4(
