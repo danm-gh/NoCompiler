@@ -69,4 +69,11 @@ example : shiftTerm 8 .ashr 0x80 4 = some 0xf8 := by decide +kernel
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 
+example : condition (fun _ : Unit => none) none (fun _ => none)
+    (.slt (.lit 0xffffffff) (.lit 0) : CExp 32 Unit) = some (.blit true) := by decide +kernel
+
+example : condition (fun _ : Unit => none) none (fun _ => none)
+    (.slt (.lit 0x00000000ffffffff) (.lit 0) : CExp 64 Unit) = some (.blit false) :=
+  by decide +kernel
+
 end RelTests.MOpExprTerms
