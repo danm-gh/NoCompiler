@@ -53,3 +53,11 @@ checker on the two closed program bodies. Its soundness theorem supplies
 both hardware startup prefixes and matches each finished candidate body
 run with a finished original body run. The observation compares memory
 effects against each side's own loaded entry memory.
+
+The linked pair in `RelTests.ThumbTypedReplacement` exercises the complete
+typed certificate. It proposes the ABI entry type for the two instructions
+in each leaf and checks both proposals using `Prog.check`. Execution of
+the reset prefix also establishes the r0 fact used by the shared relation
+checker. The kernel-checked `typed_l4` theorem includes both startup
+prefixes, a finished candidate execution, and a matching original execution
+for every finished candidate execution.
