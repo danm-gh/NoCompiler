@@ -295,6 +295,34 @@ end Transfer
 
 namespace Transfer
 
+/-- Check a suffix when the lowering starts with a verified, state-preserving guard. -/
+theorem checkInstructionSuffix_sound {w : Nat} {D : Type} (L : IsaLowering w)
+    (T : Transfer w L.R L.X D) {P : Perm w}
+    {holds : D → MState w L.R L.A → Prop}
+    (H : @Sound w L.R L.X L.A D L.decR T L.I P holds)
+    {s : L.State} {i : L.Instr} {q : D} {post : D → Bool}
+    {pre : List (MOp w L.R L.X)}
+    (hshape : ∀ ops, L.lower i = some ops → ∃ body, ops = pre ++ body)
+    (hpre : @MOp.run w L.R L.X L.A L.decR L.I pre (L.view s) = (.ok (L.view s), []))
+    (hq : holds q (L.view s))
+    (hc : L.checkTransfer i (fun ops => T.check (ops.drop pre.length) q post) = true) :
+    ∃ s' q', L.InstrOk P i s ∧ L.exec i s = some s' ∧ holds q' (L.view s') ∧ post q' = true := by
+  letI := L.decR
+  obtain ⟨ops, hl, hc'⟩ := L.checkTransfer_sound hc
+  obtain ⟨body, rfl⟩ := hshape ops hl
+  rw [List.drop_left] at hc'
+  obtain ⟨m, es, q', hbody, hm, hpost, he⟩ := check_sound H hq hc'
+  have hr : MOp.run L.I (pre ++ body) (L.view s) = (.ok m, es) := by
+    rw [MOp.run_append, hpre, seqR, hbody, List.nil_append]
+  have hex := L.exec_of_run_ok hl (congrArg Prod.fst hr)
+  have hv := L.exec_view hl hex
+  change (MOp.run L.I (pre ++ body) (L.view s)).1.toOption = _ at hv
+  rw [hr] at hv
+  have heq : m = L.view (L.unview m) := Option.some.inj hv
+  refine ⟨L.unview m, q', ?_, hex, heq ▸ hm, hpost⟩
+  apply (L.lower_access_ok P hl (congrArg Prod.fst hr)).mpr
+  simpa [IsaLowering.runAt, hr] using he
+
 theorem checkInstruction_sound {w : Nat} {D : Type} (L : IsaLowering w)
     (T : Transfer w L.R L.X D) {P : Perm w}
     {holds : D → MState w L.R L.A → Prop}
@@ -302,18 +330,8 @@ theorem checkInstruction_sound {w : Nat} {D : Type} (L : IsaLowering w)
     {s : L.State} {i : L.Instr} {q : D} {post : D → Bool}
     (hq : holds q (L.view s))
     (hc : L.checkTransfer i (fun ops => T.check ops q post) = true) :
-    ∃ s' q', L.InstrOk P i s ∧ L.exec i s = some s' ∧ holds q' (L.view s') ∧ post q' = true := by
-  letI := L.decR
-  obtain ⟨ops, hl, hc'⟩ := L.checkTransfer_sound hc
-  obtain ⟨m, es, q', hr, hm, hpost, he⟩ := check_sound H hq hc'
-  have hex := L.exec_of_run_ok hl (congrArg Prod.fst hr)
-  have hv := L.exec_view hl hex
-  change (MOp.run L.I ops (L.view s)).1.toOption = _ at hv
-  rw [hr] at hv
-  have heq : m = L.view (L.unview m) := Option.some.inj hv
-  refine ⟨L.unview m, q', ?_, hex, heq ▸ hm, hpost⟩
-  apply (L.lower_access_ok P hl (congrArg Prod.fst hr)).mpr
-  simpa [IsaLowering.runAt, hr] using he
+    ∃ s' q', L.InstrOk P i s ∧ L.exec i s = some s' ∧ holds q' (L.view s') ∧ post q' = true :=
+  checkInstructionSuffix_sound L T H (pre := []) (fun ops _ => ⟨ops, rfl⟩) rfl hq hc
 
 /-- A checked handoff proves permissions at the state actually passed to the environment. -/
 theorem checkInstructionWithHandoff_sound {w : Nat} {D : Type} (L : IsaLowering w)
