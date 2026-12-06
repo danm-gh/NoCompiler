@@ -1,4 +1,4 @@
-import NoCompiler.Armv7em.Lower.Control
+import NoCompiler.Armv7em.Lower.Shift
 import NoCompiler.Armv7em.Lower.Memory
 
 namespace NoCompiler.Armv7em
@@ -25,6 +25,9 @@ def lower : Instr → Option (List Op)
     some (arithmeticImmediate rd (readReg rn) (.lit (~~~imm)) true true sf sup width)
   | .rsbImm rd rn imm sf sup width =>
     some (arithmeticImmediate rd (.not (readReg rn)) (.lit imm) true false sf sup width)
+  | .shiftImm st rd rm amt sf sup width => some (shiftedWrite st rd rm amt sf sup width)
+  | .mvnReg rd rm st amt sf sup width => some (shiftedNot rd rm st amt sf sup width)
+  | .logReg op rd rn rm st amt sf sup width => some (shiftedLog op rd rn rm st amt sf sup width)
   | .logImm op rd rn imm sf carry =>
     some (writeValue rd (logExpression op (readReg rn) (.lit imm)) sf false carry 4)
   | .mul rd rn rm sf sup width =>
@@ -77,6 +80,9 @@ private theorem outcome (prof : Profile) (i : Instr) (ops : List Op) (s : State)
     rw [rsbImm_exec]
     exact congrArg Prod.fst (arithmetic_run rd rn true imm true false sf sup width s)
   case movt rd imm => subst ops; rw [moveTop_run prof]
+  case shiftImm st rd rm amt sf sup width => subst ops; rw [shiftedWrite_run prof]
+  case mvnReg rd rm st amt sf sup width => subst ops; rw [shiftedNot_run prof]
+  case logReg op rd rn rm st amt sf sup width => subst ops; rw [shiftedLog_run prof]
   case logImm op rd rn imm sf carry => subst ops; rw [logImmediate_run prof]
   case mul rd rn rm sf sup width => subst ops; rw [multiply_run prof]
   case mla rd rn rm ra => subst ops; rw [multiplyAdd_run prof]
@@ -196,6 +202,18 @@ def isa (prof : Profile) : IsaLowering 32 where
     case movt rd imm =>
       subst ops
       rw [moveTop_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case shiftImm st rd rm amt sf sup width =>
+      subst ops
+      rw [shiftedWrite_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case mvnReg rd rm st amt sf sup width =>
+      subst ops
+      rw [shiftedNot_run prof]
+      simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
+    case logReg op rd rn rm st amt sf sup width =>
+      subst ops
+      rw [shiftedLog_run prof]
       simp [InstrOk, access, Instr.feature, Instr.isBranch, Profile.allowsFeature]
     case logImm op rd rn imm sf carry =>
       subst ops

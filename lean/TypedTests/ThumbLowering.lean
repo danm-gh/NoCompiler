@@ -54,6 +54,21 @@ example : moveFlags (.mul Reg4.r0 Reg4.r0 Reg4.r1 true false 2) multiplyInput =
 example : moveFlags (.mls Reg4.r0 Reg4.r0 Reg4.r1 Reg4.r2) multiplyInput =
     some (some (5#32, false, false, false)) := by decide +kernel
 
+-- Shift amount 32 for LSR returns zero and carries the original sign bit.
+example : moveFlags (.shiftImm .lsr Reg4.r0 Reg4.r0 32 true false 2) lowHalf =
+    some (some (0#32, false, true, true)) := by decide +kernel
+
+-- An arithmetic shift saturates the amount and preserves sign.
+example : moveFlags (.shiftImm .asr Reg4.r0 Reg4.r0 60 true false 4) lowHalf =
+    some (some (0xffffffff#32, true, false, true)) := by decide +kernel
+
+-- ROR by a multiple of 32 uses the original high bit for carry.
+example : moveFlags (.mvnReg Reg4.r0 Reg4.r0 .ror 32 true false 4) lowHalf =
+    some (some (0x5432a987#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.logReg .eor Reg4.r0 Reg4.r0 Reg4.r0 .lsl 32 true false 4) lowHalf =
+    some (some (0xabcd5678#32, true, false, false)) := by decide +kernel
+
 private def setNegative := Instr.movImm Reg4.r0 0x80000000#32 true true (some true) 2
 
 example : moveFlags setNegative { entry with itState := 0 } =

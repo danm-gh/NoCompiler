@@ -274,7 +274,7 @@ theorem linkBranches_ok (prof : Profile) (P : Perm32) (i : Instr) (s : State)
     simp [InstrOk, access, Instr.feature, Profile.allowsFeature, Instr.isBranch, hactive, hlast, hcond] <;>
     simp [exec, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, hactive, hlast] at hex
 
-private def moveResult (rd : Reg4) (value : Word32) (setFlags suppress : Bool)
+def moveResult (rd : Reg4) (value : Word32) (setFlags suppress : Bool)
     (carry : Option Bool) (width : Nat) (s : State) : Option State :=
   let next := s.pc + BitVec.ofNat 32 width
   if s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV then
@@ -335,6 +335,36 @@ private theorem withIT_linear_run (width : Nat) (body : List Op) (s : State) :
     State.setPc, State.advanceIT, hz, hc, hreg, hrestored] <;>
   all_goals try (funext r; cases r <;> simp)
   all_goals congr 3 <;> try (funext r; cases r <;> simp)
+
+def writeWithCarry (rd : Reg4) (value : VExp 32 Reg) (carry : CExp 32 Reg)
+    (sf sup : Bool) (width : Nat) : List Op :=
+  withIT false width
+    ([.guard (if rd = Reg4.pc then .not .tt else .tt)] ++
+      flagUpdates (.nzc value carry) sf sup ++ [.setReg (some rd) value] ++ fallthrough width)
+
+theorem writeWithCarry_run (rd : Reg4) (value : VExp 32 Reg) (carry : CExp 32 Reg)
+    (sf sup : Bool) (width : Nat) (s : State)
+    (hv : ∀ word flags, value.eval { (view s).setReg none word with flags } = value.eval (view s))
+    (hc : ∀ word, carry.eval ((view s).setReg none word) = carry.eval (view s)) :
+    MOp.run sem (writeWithCarry rd value carry sf sup width) (view s) =
+      ((moveResult rd (value.eval (view s)) sf sup (some (carry.eval (view s))) width s).elim
+        .fault (fun s' => .ok (view s')), []) := by
+  unfold writeWithCarry
+  rw [withIT_linear_run]
+  have hv' (flags : Flags) : value.eval {view s with flags} = value.eval (view s) := by
+    have hs : (view s).setReg none 0 = view s := by
+      simp [view, MState.setReg]
+      funext r
+      cases r <;> simp
+    simpa only [hs] using hv 0 flags
+  by_cases hin : s.itState.toNat &&& 15 = 0 <;>
+  by_cases hcond : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true <;>
+  by_cases hrd : rd = Reg4.pc <;>
+  cases sf <;> cases sup <;>
+  simp [hcond, hrd, moveResult, flagUpdates, fallthrough, MOp.run_cons, MOp.exec1, MOp.step,
+    VExp.eval, CExp.eval, FlagExp.eval, Flags.get, BinOp.eval, seqR, MState.setReg, MState.setRegs,
+    sem, view, State.inITBlock, State.setNZC, State.setReg, State.setPc, State.advanceIT, hin] at hv hv' hc ⊢ <;>
+  (try simp [hv, hv', hc]) <;> funext r <;> cases r <;> simp
 
 theorem writeValue_run (rd : Reg4) (value : VExp 32 Reg) (sf sup : Bool)
     (carry : Option Bool) (width : Nat) (s : State) :
@@ -546,7 +576,7 @@ def logExpression (op : LogOp) (a b : VExp 32 Reg) : VExp 32 Reg :=
   | .orn => .bin .or a (.not b)
   | .eor => .bin .xor a b
 
-private theorem evalReadReg (s : State) (r : Reg4) : (readReg r).eval (view s) = s.reg r := by
+theorem evalReadReg (s : State) (r : Reg4) : (readReg r).eval (view s) = s.reg r := by
   by_cases h : r = Reg4.pc <;> simp [readReg, VExp.eval, BinOp.eval, view, State.reg, h]
 
 theorem logImmediate_run (prof : Profile) (op : LogOp) (rd rn : Reg4) (imm : Word32)
