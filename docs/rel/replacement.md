@@ -1032,3 +1032,44 @@ H-dyn, H-call, H-callsp, H-sp, H-miss-rest, H-sysmiss) and the environment assum
 (`EnvLocal`, coupling) only; `Elf.l4` is the form with the original hypotheses, `Addr` the
 address-taken scan supporting H-call. The person instance (`--name Person`, region
 `0x8dbf4:0x8dc80`, `examples/rel/requant_b2.s`) reproduces `RelTests/PersonL4Full`.
+
+## 19. General signatures, memory-reading candidates, tables, ABI outputs (rel/l4-gen-general)
+
+The L4 instance no longer needs a free signature, a memory-free candidate, an empty agreement
+table or a certificate observing all 31 registers.
+
+- **H-pre** (`PreHyp`, input contract, Rel/ReplaceMixedEntry): at a reached entry the original's
+  precondition holds (argument ranges, borrowed memory, stack frame). `preHyp_of_free` discharges
+  it for a `freePre` signature; `entryHyp_of_scanP` builds H-entry from it.
+- **H-rdz** (`RdHyp`, input contract, Rel/ReplaceMixed): at a reached entry, for every
+  precondition witness, the bytes the candidate's signature may read miss the replaced code `Z`.
+  `rdHyp_of_noFp` discharges it for a memory-free candidate. `refineMR`/`prefixMR` take it;
+  `refineM`/`prefixM` keep the `noFpR` form.
+- **Agreement tables**: the generator emits each entry as `ref_k` with its own kernel check
+  `tab_k`. It also splits the certificate's entry facts into `pre_k`/`pre_ok_k`: a single
+  `decide` over all of them exceeded the 8 GiB cap on C1 memory-storeptr.
+- **ABI outputs** (Rel/ReplaceMixedDead). The certificate observes the signature's results and
+  `ra, sp, gp, tp, s0–s11` (`outsV X`). The other registers may differ after the region while they
+  are dead. A dead map `K` (pc ↦ registers that may differ) is checked by the kernel (`deadOk`):
+  - each listed instruction reads none of them (its agreeing set computed by `postList`, as
+    `Lowered.exec_congr` uses it);
+  - it has only static successors, whose agreeing sets are covered;
+  - an `ecall` keeps them;
+  - a pc fetching or decoding nothing needs nothing.
+
+  `refineV` relates states by `InvV` (equal but for memory in `Z` and the registers `vSt K`
+  allows to differ; none at a pc outside `K`, all once the process has finished). It takes:
+  - **H-exit** (`ExitHyp`, discharged by `exitHyp_of_scan`): the region exits by `ret` to a
+    return site `call+4` (`RaInv`, the entry invariant extended with `ra`), or to a static
+    successor (`exitOk`), where the dead map leaves only observed registers agreeing (`retOk`);
+  - **H-sys with dead registers** (`SysHypV`, from `sysHypV_of_regs`):
+    - the environment assumption `EnvRegs E linuxFoot linuxRegs` (which implies `EnvLocal`): the
+      kernel's answer depends only on the call's registers (`a0`, `a7` for `exit`; `a0`–`a5`,
+      `a7` otherwise), the trace and the memory it reads, and resumes at `pc + 4`;
+    - the input contract **H-sysdead** (`SysDeadHyp`): no reached `ecall` reads a register the
+      dead map lets differ there.
+
+  The generator walks forward from each return site with the caller-saved registers that are not
+  results, dropping each written register. It uses this route when the walk closes, and observes
+  all 31 registers otherwise. E's C1 arith-mul10, rejected under all 31 for `x11`, builds L4 this
+  way.
