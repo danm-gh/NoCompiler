@@ -162,19 +162,24 @@ theorem sym_sound {w : Nat} (L : IsaLowering w) {B S : Type}
   split
   next => exact True.intro
   next ops hl =>
-    have hv := L.exec_view hl hex
-    change (MOp.run L.I ops (L.view s)).1.toOption = some (L.view t) at hv
-    cases hr : MOp.run L.I ops (L.view s) with
-    | mk out es =>
-      cases out with
-      | fault => simp [hr, Out.toOption] at hv
-      | trap => simp [hr, Out.toOption] at hv
-      | ok u =>
-        have eq : u = L.view t := by
-          simpa only [hr, Out.toOption, Option.some.injEq] using hv
-        subst u
-        exact Symbolic.run_sound H fuel true hq hr
+    have hr := L.run_ok_of_exec hl hex
+    have hrun : MOp.run L.I ops (L.view s) = (.ok (L.view t), (L.runAt i ops s).2) :=
+      Prod.ext hr rfl
+    exact Symbolic.run_sound H fuel true hq hrun
 
+/-- Relational execution and the permission judgement refer to the same ordinary lowered run. -/
+theorem sym_sound_with_access {w : Nat} (L : IsaLowering w) {B S : Type}
+    (T : Symbolic w L.R L.X B S) {eval : B → Bool}
+    {holds : S → MState w L.R L.A → Prop}
+    (H : @Symbolic.Sound w L.R L.X L.A B S L.decR T L.I eval holds)
+    (fuel : Nat) (P : Shared.Perm w) {q : S} {s t : L.State} {i : L.Instr}
+    {ops : List (MOp w L.R L.X)} (hl : L.lower i = some ops)
+    (hq : holds q (L.view s)) (hex : L.exec i s = some t) :
+    (L.runAt i ops s).1 = .ok (L.view t) ∧
+      (sym L T fuel i q).covers eval (fun q' => holds q' (L.view t)) ∧
+      (L.InstrOk P i s ↔ ∀ e ∈ (L.runAt i ops s).2, e.allowedBy P) :=
+  let hr := L.run_ok_of_exec hl hex
+  ⟨hr, sym_sound L T H fuel hq hex, L.lower_access_ok P hl hr⟩
 
 /-- Expose a completed lowered run to Gen. If the finalizer cannot describe a successor (for
     example, an unresolved jump), the whole instruction is unsupported by this path. -/

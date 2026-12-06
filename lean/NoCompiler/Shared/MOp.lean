@@ -66,6 +66,7 @@ inductive VExp (w : Nat) (R : Type) where
   | sext (bits : Nat) (a : VExp w R)
   /-- `1` if the flag is set, else `0` (carry-in, `cset`). -/
   | flag (f : FlagBit)
+  deriving DecidableEq
 
 /-- Conditions. -/
 inductive CExp (w : Nat) (R : Type) where
@@ -77,6 +78,7 @@ inductive CExp (w : Nat) (R : Type) where
   | not (c : CExp w R)
   | and (c d : CExp w R)
   | or (c d : CExp w R)
+  deriving DecidableEq
 
 /-- How an instruction sets the flags. -/
 inductive FlagExp (w : Nat) (R : Type) where
@@ -379,6 +381,20 @@ theorem exec_view {i : L.Instr} {ops} {s s' : L.State} (hl : L.lower i = some op
   unfold runAt
   rw [← h, he]; rfl
 
+/-- An ordinary ISA successor is exactly the completion of its lowered run. -/
+theorem run_ok_of_exec {i : L.Instr} {ops} {s t : L.State} (hl : L.lower i = some ops)
+    (he : L.exec i s = some t) : (L.runAt i ops s).1 = .ok (L.view t) := by
+  have hv := L.exec_view hl he
+  cases ho : (L.runAt i ops s).1 <;> simp_all [Out.toOption]
+
+/-- A state given to the environment is exactly the trap result of its lowered run. -/
+theorem run_trap_of_handoff {i : L.Instr} {ops} {s t : L.State} (hl : L.lower i = some ops)
+    (he : L.handoff i s = some t) : (L.runAt i ops s).1 = .trap (L.view t) := by
+  have hv := L.lower_sys i ops s hl
+  change (L.handoff i s).map L.view = (L.runAt i ops s).1.handoff at hv
+  rw [he] at hv
+  cases ho : (L.runAt i ops s).1 <;> simp_all [Out.handoff]
+
 /-- A trap hands the corresponding ISA state to the environment. -/
 theorem handoff_of_run_trap {i : L.Instr} {ops} {s : L.State} {m : MState w L.R L.A}
     (hl : L.lower i = some ops) (hr : (L.runAt i ops s).1 = .trap m) :
@@ -409,9 +425,7 @@ theorem lower_access_ok {i : L.Instr} {ops} {s : L.State} {m : MState w L.R L.A}
 theorem instrOk_mono_of_exec {i : L.Instr} {ops} {s t : L.State} {P Q : Perm w}
     (hl : L.lower i = some ops) (he : L.exec i s = some t) (hPQ : P.le Q)
     (hp : L.InstrOk P i s) : L.InstrOk Q i s := by
-  have hview := L.exec_view hl he
-  have hr : (L.runAt i ops s).1 = .ok (L.view t) := by
-    cases ho : (L.runAt i ops s).1 <;> simp_all [Out.toOption]
+  have hr := L.run_ok_of_exec hl he
   exact (L.lower_access_ok Q hl hr).mpr fun e hex =>
     Ev.allowedBy_mono hPQ ((L.lower_access_ok P hl hr).mp hp e hex)
 
