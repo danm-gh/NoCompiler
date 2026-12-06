@@ -27,6 +27,7 @@ namespace NoCompiler.Rel.ReplaceMixed
 open NoCompiler NoCompiler.Shared NoCompiler.Rel NoCompiler.Rel.Replace
 open NoCompiler.Rel.RV64Mixed (Image Width Operation decodeFetched)
 open NoCompiler.Rel.ReplaceCtxRV64 (SysEnv)
+open NoCompiler.Rel.Replace.Safe (FaultFreeS TermS)
 
 /-! ## What a step does to `sp` -/
 
@@ -762,6 +763,47 @@ theorem exitStackHyp_of_ret {E : SysEnv} {imgL : Image} {P : Dom} {s0 : RV64Mixe
   apply winLe_sound (List.all_eq_true.mp hw _ hq)
   rw [hsp]
   exact inWin_zone hx
+
+
+/-! ## Whole-program refinement with a dead stack, from the scans -/
+
+/-- **Whole-program refinement in place with dead registers and a dead stack, from the scans**:
+    `refineW` with the step fact from the dead-register and stack-map scans
+    (`deadWStepHyp_of_scan`), H-sys from register locality (`sysHypW_of_regs`) and the stack's
+    H-exit from H-retsp (`exitStackHyp_of_ret`). The H-deadstack obligations (`DeadStackReadHyp`,
+    `DeadStackJumpHyp`, `SysStackHyp`) and H-retsp are the original program's. -/
+theorem refineWS {E : SysEnv} {imgL imgR : Image} {P : Dom} {s0 : RV64Mixed.State}
+    {cL cR : Code} {D : Dom} {e : Word} {Pr : (Word → Prop) → NoCompiler.State → Prop}
+    {V : RV64MixedLower.Reg → Bool} {N : Nat} {Z : Word → Prop} {K : DeadMap} {S : StackMap}
+    {Xd Xr Xj rets : List Word}
+    {foot : NoCompiler.State → Word → Prop} {regs : NoCompiler.State → List NoCompiler.Reg}
+    (h : RegionEqVZ cL cR D e Pr V N) (hbL : bindB imgL cL = true) (hbR : bindB imgR cR = true)
+    (hfetch : ∀ pc, ¬ D.mem pc → imgL.fetch pc = imgR.fetch pc)
+    (hsub : ∀ pc, D.mem pc → P.mem pc)
+    (hno : ∀ pc, D.mem pc → noEcall imgL.fetch pc = true)
+    (hdead : deadOkX imgL.fetch D K Xd = true) (hstack : stackOk imgL.fetch D K S Xr Xj = true)
+    (hw : retWinOk S rets N = true)
+    {r0 : RV64Mixed.State} (ag0 : AgM Z s0 r0)
+    (hsafe : FaultFreeS (stepM E imgL) (inP P) s0) (hterm : TermS (stepM E imgL) (inP P) s0)
+    (hcfi : CfiHyp E imgL P s0 D e) (hentry : EntryHypE E imgL P s0 D e Pr Z)
+    (hmiss : MissHypM E imgL P s0 D Z) (hjump : DeadJumpHyp E imgL P s0 K Xd)
+    (hrd : DeadStackReadHyp E imgL P s0 S Xr) (hjs : DeadStackJumpHyp E imgL P s0 S Xj)
+    (hexit : ExitHyp E imgL P s0 D K V) (hret : RetSpHyp E imgL P s0 D e rets)
+    (hloc : EnvRegs E foot regs) (hsm : SysMissHyp E imgL P s0 foot Z)
+    (hsd : SysDeadHyp E imgL P s0 regs K) (hss : SysStackHyp E imgL P s0 foot S) :
+    Core.TotalRefine (stepM E imgL) (stepM E imgR) (inP P) (inP P)
+      (InvW E imgL P s0 D e Z K S) s0 r0 := by
+  have hKD : ∀ pc, D.mem pc → K.lookup pc = none := fun pc hD => by
+    cases hk : K.lookup pc with
+    | none => rfl
+    | some _ => exact absurd hD (deadOkX_mem hdead hk).1
+  have hSD : ∀ pc, D.mem pc → S.lookup pc = none := fun pc hD => by
+    cases hk : S.lookup pc with
+    | none => rfl
+    | some _ => exact absurd hD (stackOk_mem hstack hk).1
+  exact refineW h hbL hbR hfetch hsub hKD hSD ag0 hsafe hterm hcfi hentry hmiss
+    (deadWStepHyp_of_scan hdead hjump hstack hmiss hrd hjs) hexit
+    (exitStackHyp_of_ret hret hw) (sysHypW_of_regs hloc hsm hsd hss hdead hno hfetch)
 
 
 end NoCompiler.Rel.ReplaceMixed
