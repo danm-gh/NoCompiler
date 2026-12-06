@@ -516,6 +516,8 @@ impl L4Args {
             .arg(format!("{}:{fname}", orig_s.display()))
             .arg(format!("{cand_path}:{fname}"))
             .args([
+                "--target",
+                "riscv64",
                 "--outs",
                 ALL_OUTS,
                 "--zone",

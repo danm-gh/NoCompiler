@@ -832,6 +832,9 @@ impl ProveArgs {
 }
 
 fn validate_prove_inputs(o: &prove::Opts, target: Target) -> Result<(), String> {
+    if o.require_typed && target != Target::Riscv64 {
+        return Err("--require-typed is only supported for RV64".into());
+    }
     if target == Target::Aarch64 {
         let unsupported = [
             (o.bv, "--bv"),

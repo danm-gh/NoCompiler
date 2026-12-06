@@ -1009,7 +1009,7 @@ are qemu's.
 
 ## 18. Generating an L4 instance (`nocompiler-rel l4`)
 
-    nocompiler-rel l4 ORIG.elf:START:END CAND.s[:FN] --name NAME [--keep DIR] [--build]
+    nocompiler-rel l4 ORIG.elf:START:END CAND.s[:FN] --name NAME [--keep DIR] [--infer lean|rust] [--build]
 
 replaces the function at `[START, END)` of a static RV64 `ET_EXEC` by a typed candidate of the
 same size and writes the L4 theorem for it (crates/nocompiler-rel/src/l4gen.rs, templates in
@@ -1032,3 +1032,5 @@ H-dyn, H-call, H-callsp, H-sp, H-miss-rest, H-sysmiss) and the environment assum
 (`EnvLocal`, coupling) only; `Elf.l4` is the form with the original hypotheses, `Addr` the
 address-taken scan supporting H-call. The person instance (`--name Person`, region
 `0x8dbf4:0x8dc80`, `examples/rel/requant_b2.s`) reproduces `RelTests/PersonL4Full`.
+
+The [RV64 C1 batch evaluation](l4-batch.md) records which linked ELF pairs this generator can verify and where the other pairs stop.

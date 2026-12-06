@@ -273,8 +273,13 @@ def run_pair(pair, group, index, args):
                 return row | {"result": "proved", "detail": proof["theorem"]}
             return row | {"result": "axiom audit", "detail": report[0] if report else
                           "missing axiom report for the generated theorem"}
-        failures = [line for line in (build.stdout + build.stderr).splitlines()
+        lines = (build.stdout + build.stderr).splitlines()
+        failures = [line for line in lines
                     if line.startswith("error:") and "build failed" not in line]
+        for statement, reason in (("freePre fnL.sig = true", "Lean entry precondition"),
+                                  ("noFpR fnR = true", "Lean footprint restriction")):
+            if any(line.strip() == statement for line in lines):
+                return row | {"result": reason, "detail": statement}
         return row | {"result": "Lean build" if build.returncode == 1 else "resource limit",
                       "detail": (failures or [f"lake exited {build.returncode}"])[0]}
     if result.returncode in (124, 137, 143):
