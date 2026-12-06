@@ -82,7 +82,7 @@ theorem exec_ldp_eq {rt1 rt2 : Arm64.Reg} {addr : AddrMode} {s : Arm64.State}
   cases h : (evalAddrMode s addr).2 <;> simp [h, wbState, State.writeReg, MemWidth.bytes, Memory.readSized] <;> rfl
 
 theorem add8_toNat {w : Word} (h : w.toNat + 16 ≤ 2 ^ 64) : (w + 8#64).toNat = w.toNat + 8 := by
-  rw [BitVec.toNat_add]; simp; omega
+  exact Shared.toNat_add_ofNat (by omega)
 
 theorem bytes_shift (w : Word) (i : Nat) :
     w + 8#64 + BitVec.ofNat 64 i = w + BitVec.ofNat 64 (8 + i) := by

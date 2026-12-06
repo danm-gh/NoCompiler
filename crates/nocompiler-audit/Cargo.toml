@@ -1,0 +1,19 @@
+[package]
+name = "nocompiler-audit"
+description = "Soundness audits of NoCompiler's public theorems: the statement audit (docs/audit/statements.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[[bin]]
+name = "nocompiler-audit"
+path = "src/main.rs"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { version = "0.8", default-features = false, features = ["parse"] }

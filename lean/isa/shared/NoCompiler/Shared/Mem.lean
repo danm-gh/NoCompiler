@@ -14,6 +14,20 @@ abbrev Byte := BitVec 8
 
 /-! ## Arithmetic on addresses -/
 
+/-- An aligned access of `n` bytes fits if `n` divides the address-space size. -/
+theorem aligned_noWrap {w n : Nat} {a : BitVec w}
+    (hd : n ∣ 2 ^ w) (ha : a.toNat % n = 0) : a.toNat + n ≤ 2 ^ w := by
+  have hlt := a.isLt
+  have hgap := Nat.dvd_sub hd (Nat.dvd_of_mod_eq_zero ha)
+  have hle := Nat.le_of_dvd (Nat.sub_pos_of_lt hlt) hgap
+  omega
+
+/-- Adding an in-range address offset agrees with ordinary addition. -/
+theorem toNat_add_ofNat {w : Nat} {A : BitVec w} {i : Nat} (h : A.toNat + i < 2 ^ w) :
+    (A + BitVec.ofNat w i).toNat = A.toNat + i := by
+  rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := i) (by omega),
+    Nat.mod_eq_of_lt h]
+
 /-- `a + k ≠ a` for `0 < k < 2^w`. -/
 theorem add_ofNat_ne_self {w : Nat} (a : BitVec w) {k : Nat} (h0 : 0 < k) (hk : k < 2 ^ w) :
     a + BitVec.ofNat w k ≠ a := by

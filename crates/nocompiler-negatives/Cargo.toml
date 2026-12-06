@@ -1,0 +1,19 @@
+[package]
+name = "nocompiler-negatives"
+description = "NoCompiler's negative-test harness: cases that must be rejected, with positive controls (tests/negative/README.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[[bin]]
+name = "nocompiler-negatives"
+path = "src/main.rs"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { version = "0.8", default-features = false, features = ["parse"] }
