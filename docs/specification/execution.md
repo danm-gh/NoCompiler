@@ -3,7 +3,7 @@
 Every guarantee is a statement about runs of a step relation over the Lean machine model. This
 page defines the RV64 relations; AArch64 (`A64.Step`, `HwStepUp`) and ARMv7E-M (`Armv7em.Step`)
 have the same shape ([isa/armv7em.md](../implementation/isa/armv7em.md), [trust.md](../trust.md#trusted-aarch64)).
-The system-call model is in [isa/environment.md](environment.md). What the results built on
+The system-call model is in [specification/environment.md](environment.md). What the results built on
 these relations claim is in [memory-safety.md](memory-safety.md) and [equivalence.md](equivalence.md).
 
 ## Two step relations

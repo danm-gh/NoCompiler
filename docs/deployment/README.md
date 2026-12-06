@@ -7,11 +7,11 @@ launch to exit.
 
 | Topic | Page |
 | --- | --- |
-| ELF image layer (ISA-free): segments, permissions, bytes | [deployment/elf-image.md](elf-image.md) |
-| ELF entry, coverage of the startup path | [deployment/elf-entry.md](elf-entry.md) |
-| Coupled `execve` handoffs: both processes from the same input (RV64, AArch64 static `ET_EXEC`) | [deployment/coupled.md](coupled.md) |
-| AArch64 typed replacement from Linux startup | [deployment/a64-typed-replacement.md](a64-typed-replacement.md) |
-| Cortex-M startup from a linked ELF32 | [deployment/thumb-reset.md](thumb-reset.md), [deployment/thumb-startup.md](thumb-startup.md) |
+| ELF image layer (ISA-free): segments, permissions, bytes | [elf-image.md](elf-image.md) |
+| ELF entry, coverage of the startup path | [elf-entry.md](elf-entry.md) |
+| Coupled `execve` handoffs: both processes from the same input (RV64, AArch64 static `ET_EXEC`) | [coupled.md](coupled.md) |
+| AArch64 typed replacement from Linux startup | [a64-typed-replacement.md](a64-typed-replacement.md) |
+| Cortex-M startup from a linked ELF32 | [thumb-reset.md](thumb-reset.md), [thumb-startup.md](thumb-startup.md) |
 
 The command is `nocompiler replace prove ORIG.elf:FUNC CANDIDATE` ([CLI](../reference/cli.md),
 [specification](../specification/replacement.md)). Its report lists the assumptions left; the

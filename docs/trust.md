@@ -1,7 +1,7 @@
 # What a result depends on
 
 An RV64 function guarantee uses `VerifiedImg` (total) or `VerifiedImgP` (partial) for its signature’s meaning ⟦σ⟧
-([spec.md](specification/memory-safety.md)). What it trusts depends on where it comes from, which the ledger records:
+([specification/memory-safety.md](specification/memory-safety.md)). What it trusts depends on where it comes from, which the ledger records:
 
 | Source | Trusts |
 | --- | --- |
@@ -38,7 +38,7 @@ An RV64 function guarantee uses `VerifiedImg` (total) or `VerifiedImgP` (partial
 | Shared capability meaning | `lean/NoCompiler/Shared/Cap.lean` (`TokDefW`, `CapW.regions/fp/fieldHolds/valid/Separated`, `SigW.pool/readRegions/writeRegions`, and `Typed.Cap.exclusive`, `Borrow.exitCap`, `Sig.entryCaps/exitCaps/fresh`), at `w = 64, k = 8` for RV64/AArch64 (`Typed/Sem`) and `w = 32, k = 4` for ARMv7E-M (`Armv7em/Sem`) | By reading, as part of ⟦σ⟧: the same D1–D5 text as before, with the address width and field word size as parameters. |
 | The machine step `HwStep` | `lean/NoCompiler/Step.lean` | By reading: fetch, decode, execute, or hand `ecall` to the environment. |
 | The environment model | `lean/NoCompiler/Env.lean` | By reading; assumptions in [environment.md](specification/environment.md). |
-| Result definitions | `Reach`, `Exec`, `ReachP`, `ExecP`, `Perm`, `Spec`, `Entry`, `VerifiedImg`, `VerifiedImgP`, `Preserved` | By reading [spec.md](specification/memory-safety.md). |
+| Result definitions | `Reach`, `Exec`, `ReachP`, `ExecP`, `Perm`, `Spec`, `Entry`, `VerifiedImg`, `VerifiedImgP`, `Preserved` | By reading [specification/memory-safety.md](specification/memory-safety.md). |
 | The meaning of a signature | `lean/NoCompiler/Typed/Lang.lean`, `Typed/Sem.lean` (`Meets`), `Typed/SemPartial.lean` (`MeetsP`) | By reading against the design note and D1–D5 of the soundness proof. |
 | Token definitions | `TokDef` values of an unsafe module | By reading: each is a claim about what the token's memory holds. |
 | Assumed contracts | the ledger | Each is a hypothesis of every result depending on it. |
@@ -57,7 +57,7 @@ signatures.
 | --- | --- | --- |
 | Lean 4 kernel | as above | as above |
 | Decoding and semantics | `lean/isa/aarch64/Arm64/Trusted/ISA/*.lean`: six files of google-deepmind/code-verification, vendored unmodified (`scripts/arm64/check-vendor.sh`) | Upstream's decode/encode proof and differential tests against LLVM, Unicorn and Sail (not re-run here). |
-| The extension layer (dot product) | `lean/isa/aarch64/NoCompiler/A64/Ext/` | By reading against the Arm ARM; tested against QEMU and LLVM ([a64-extensions.md](implementation/isa/aarch64.md)). |
+| The extension layer (dot product) | `lean/isa/aarch64/NoCompiler/A64/Ext/` | By reading against the Arm ARM; tested against QEMU and LLVM ([implementation/isa/aarch64.md](implementation/isa/aarch64.md)). |
 | The step relation | `lean/NoCompiler/A64/Machine.lean` (`Step`, `InstrOk`, `access`, `Step.ext`) | By reading: the instruction comes from the image, its accesses lie in the permission, only listed instructions step, a faulting step is not a step. SIMD/FP data processing is `pure` (lemmas `*_mem` in `Sound/SimdStep.lean`). |
 | The machine of the adequacy theorems | `lean/NoCompiler/A64/Adequacy.lean` (`HwStepUp`, `HwStep`, `Code.LoadedA`) | `HwStepUp` is upstream's `Arm64.Step` without hooks; `scripts/arm64/upstream-step/check.sh` proves them equal against a pinned upstream. |
 | Result definitions | `Core/Reach.lean`, `A64/Spec.lean`, `A64/Sem.lean`, `Lib.Ok` | By reading. |

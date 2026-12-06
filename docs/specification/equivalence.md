@@ -26,7 +26,7 @@ The type checker, not the relational checker, supplies termination and safety. `
 Each generated module ends with `#print axioms`, and the JSON verdict lists them.
 
 How the checker establishes it: [implementation/relational-checker.md](../implementation/relational-checker.md).
-Commands and options: [guides/cli.md](../reference/cli.md#equivalence-equiv-prove-options). Whole-program replacement:
+Commands and options: [reference/cli.md](../reference/cli.md#equivalence-equiv-prove-options). Whole-program replacement:
 [replacement.md](replacement.md).
 
 ## Limits

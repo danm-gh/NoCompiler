@@ -1,7 +1,7 @@
 # The relational checker (implementation)
 
 How the relational checker finds and checks equivalence certificates. The statements it proves are in
-[specification/equivalence.md](../specification/equivalence.md); the commands in [guides/cli.md](../reference/cli.md).
+[specification/equivalence.md](../specification/equivalence.md); the commands in [reference/cli.md](../reference/cli.md).
 
 
 The driver (`crates/nocompiler-rel/src/prove.rs`) assembles and links both sides and runs `lake`

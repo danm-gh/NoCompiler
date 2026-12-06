@@ -1,6 +1,6 @@
 # Writing and checking typed assembly
 
-The language is specified in [specification/typed-assembly.md](../reference/syntax.md);
+The language is specified in [reference/syntax.md](../reference/syntax.md);
 this page is the workflow.
 
 ## 1. Start from assembly
@@ -40,4 +40,4 @@ the Rust checker ([trust.md](../trust.md)).
 
 `--ledger FILE` writes JSON with `status` (`checker-accepted`, `checker-rejected`, `proved`,
 `unknown`), per-function evidence (`total` or `partial`) and the assumed contracts the result
-depends on ([guides/cli.md](../reference/cli.md#output)).
+depends on ([reference/cli.md](../reference/cli.md#output)).

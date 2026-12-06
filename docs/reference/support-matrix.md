@@ -4,7 +4,7 @@ What each ISA supports, by who establishes it, with the test that backs each cel
 the Rust checker (`safe check`, *checker-accepted*); **Lean** = the Lean checker and its
 soundness theorem (`safe prove`, *kernel-checked*); **Hand** = a hand-written Lean proof reusing
 the checker's result. "—" means not supported or not covered by a test; Thumb-2 is
-experimental ([isa/armv7em.md](../implementation/isa/armv7em.md)).
+experimental ([implementation/isa/armv7em.md](../implementation/isa/armv7em.md)).
 
 Corpus files under `tests/typed/corpus/` run in `crates/nocompiler-typed/tests/corpus.rs`
 (`corpus`); `verification.rs` is `crates/nocompiler-cli/tests/verification.rs`.
