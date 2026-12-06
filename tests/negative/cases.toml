@@ -503,7 +503,7 @@ id = "l2-rv64-exec"
 label = "positive"
 what = "RV64 ET_EXEC add3 pair: verified-l2, the Linux-model binding proved"
 run = ["{bin}/nocompiler", "verify", "examples/deploy/rv64-add3_l.elf:add3", "examples/deploy/rv64-add3_r.elf:add3"]
-accept_json = { status = "verified-l2" }
+accept_json = { status = "proved", scope = "function" }
 timeout = 900
 
 [[case]]
@@ -511,7 +511,7 @@ id = "l2-inplace"
 label = "positive"
 what = "RV64 ET_EXEC in-place replacement of add3 in a 16-byte slot: verified-l2 with RelCheck.in_place"
 run = ["{bin}/nocompiler", "verify", "examples/deploy/rv64-inplace_l.elf:add3", "examples/deploy/rv64-inplace_r.elf:add3", "--in-place"]
-accept_json = { status = "verified-l2" }
+accept_json = { status = "proved", scope = "function" }
 timeout = 900
 
 [[case]]
@@ -519,7 +519,7 @@ id = "l2-inplace-a64"
 label = "positive"
 what = "AArch64 ET_EXEC in-place replacement of add3 in a 16-byte slot: verified-l2 with RelCheck.in_place"
 run = ["{bin}/nocompiler", "verify", "examples/deploy/a64-inplace_l.elf:add3", "examples/deploy/a64-inplace_r.elf:add3", "--in-place"]
-accept_json = { status = "verified-l2" }
+accept_json = { status = "proved", scope = "function" }
 timeout = 900
 
 [[case]]
@@ -527,7 +527,7 @@ id = "l2-a64-pie"
 label = "positive"
 what = "dynamically linked AArch64 PIEs (ET_DYN + PT_INTERP): verified-l2, relocation as hypothesis"
 run = ["{bin}/nocompiler", "verify", "examples/deploy/a64-pie-sum.elf:sum", "examples/deploy/a64-pie-sum_idx.elf:sum"]
-accept_json = { status = "verified-l2" }
+accept_json = { status = "proved", scope = "function" }
 timeout = 900
 
 [[case]]
@@ -535,7 +535,7 @@ id = "l2-a64-pie-stripped-region"
 label = "positive"
 what = "the same, the right file stripped and given by region"
 run = ["{bin}/nocompiler", "verify", "examples/deploy/a64-pie-sum.elf:sum", "examples/deploy/a64-pie-sum_idx-stripped.elf:0x1258:0x1288"]
-accept_json = { status = "verified-l2" }
+accept_json = { status = "proved", scope = "function" }
 timeout = 900
 
 [[case]]
@@ -728,3 +728,33 @@ label = "semantic-negative"
 what = "RV64: a goal whose named proof states another goal (a0*a1 for a0*a0): Lean rejects the proof"
 run = ["{bin}/nocompiler-rel", "prove", "examples/rel/goals/parity_l.s:parity_l", "examples/rel/goals/parity_r.s:parity_r", "--outs", "a0", "--no-dag", "--kernel", "--prove", "--lemmas", "examples/rel/goals/parity_wrong.lem"]
 accept_json = { verdict = "accept" }
+
+# ---------------------------------------------------------------------------------------------
+# `equiv prove` scopes (docs/reference/cli.md, "Equivalence scopes"): one command for every
+# scope; a scope or property the inputs cannot give is invalid input before any proof runs.
+
+[[case]]
+id = "equiv-scope-new-spelling"
+label = "positive"
+what = "equiv prove on two ELF files with --function: the L2 route, scope function"
+run = ["{bin}/nocompiler", "equiv", "prove", "examples/deploy/rv64-add3_l.elf", "examples/deploy/rv64-add3_r.elf", "--function", "add3"]
+accept_json = { status = "proved", scope = "function", route = "elf-binding" }
+timeout = 900
+
+[[case]]
+id = "equiv-scope-deployment-from-functions"
+label = "semantic-negative"
+what = "--scope deployment on two typed functions: they give a function-scope theorem only"
+run = ["{bin}/nocompiler", "equiv", "prove", "tests/negative/identity/original.s", "tests/negative/identity/shorter.s", "--scope", "deployment"]
+
+[[case]]
+id = "equiv-scope-program-from-elf-functions"
+label = "semantic-negative"
+what = "--scope program on two ELF functions: the L2 binding is function scope"
+run = ["{bin}/nocompiler", "equiv", "prove", "examples/deploy/rv64-add3_l.elf", "examples/deploy/rv64-add3_r.elf", "--function", "add3", "--scope", "program"]
+
+[[case]]
+id = "equiv-scope-function-flag-on-named-input"
+label = "semantic-negative"
+what = "--function when ORIG already names its code: usage error"
+run = ["{bin}/nocompiler", "equiv", "prove", "examples/deploy/rv64-add3_l.elf:add3", "tests/negative/identity/shorter.s", "--function", "add3"]

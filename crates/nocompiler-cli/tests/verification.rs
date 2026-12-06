@@ -143,8 +143,7 @@ fn regrouped_commands_and_their_aliases() {
     let help = |args: &[&str]| String::from_utf8(nc(args, 0).stdout).unwrap();
     for (group, verbs) in [
         ("safe", &["check", "prove"][..]),
-        ("equiv", &["check", "infer", "prove"]),
-        ("replace", &["prove", "export"]),
+        ("equiv", &["check", "infer", "prove", "export"]),
         ("proof", &["export", "check", "inspect"]),
         (
             "typed",
@@ -159,6 +158,13 @@ fn regrouped_commands_and_their_aliases() {
     // Hidden aliases are not listed but still parse.
     let top = help(&["--help"]);
     assert!(!top.contains("verify "), "{top}");
+    assert!(!top.contains("replace"), "{top}");
+    let equiv = help(&["equiv", "prove", "--help"]);
+    for option in ["--scope", "--property", "--function"] {
+        assert!(equiv.contains(option), "{option}\n{equiv}");
+    }
+    help(&["replace", "prove", "--help"]);
+    help(&["replace", "export", "--help"]);
     assert!(!help(&["safe", "--help"]).contains("link"));
     help(&["verify", "--help"]);
     help(&["safe", "link", "--help"]);

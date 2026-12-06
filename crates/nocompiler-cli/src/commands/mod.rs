@@ -6,6 +6,5 @@ pub mod compile;
 pub mod equiv;
 pub mod precheck;
 pub mod proof;
-pub mod replace;
 pub mod safe;
 pub mod typed;
