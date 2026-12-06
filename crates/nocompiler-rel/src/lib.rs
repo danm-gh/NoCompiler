@@ -5,9 +5,11 @@
 pub mod a64;
 mod a64_infer;
 pub mod check;
+pub mod checker;
 pub mod cli;
 pub mod deploy;
 pub mod emu;
+pub mod equivalence;
 pub mod infer;
 pub mod kernel;
 pub mod l4gen;
@@ -16,8 +18,19 @@ pub mod linalg;
 mod linked_region;
 pub mod prove;
 pub mod relcert;
+pub mod replacement;
 pub mod rules;
 pub mod sigpre;
 pub mod smt;
 pub mod thumb;
 mod thumb_infer;
+
+/// The relational certificate (layout name of `relcert`, P10).
+pub mod certificate {
+    pub use crate::relcert::*;
+}
+
+/// Certificate inference (layout name of `infer`, P10).
+pub mod inference {
+    pub use crate::infer::*;
+}
