@@ -62,6 +62,7 @@ import NoCompiler.Rel.Replacement
 import NoCompiler.Rel.ReplaceAdapter
 import NoCompiler.Rel.ReplaceGen
 import NoCompiler.Rel.ReplaceGenA64
+import NoCompiler.Rel.TypedInv
 import NoCompiler.Rel.ReplaceCongr
 import NoCompiler.Rel.ReplaceCtx
 import NoCompiler.Core.CallProof
