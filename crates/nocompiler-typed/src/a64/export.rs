@@ -209,39 +209,23 @@ fn program_order<'a>(
         .filter(|f| f.kind == FnKind::Safe && f.error.is_none())
         .map(|f| (f.name.as_str(), f))
         .collect();
-    let mut order: Vec<&FnResult> = Vec::new();
-    let mut ext: Vec<String> = Vec::new();
-    loop {
-        let mut grew = false;
-        for (n, f) in &ok {
-            if order.iter().any(|g| g.name == *n) {
-                continue;
-            }
-            let ready = f.callees.iter().all(|c| {
-                if ok.contains_key(c.as_str()) {
-                    order.iter().any(|g| &g.name == c)
-                } else {
-                    let safe = rep
-                        .funcs
-                        .iter()
-                        .any(|g| &g.name == c && g.kind == FnKind::Safe);
-                    !safe && rep.callees.contains_key(c) && image.contains_key(c) && sized(c)
-                }
-            });
-            if ready {
-                for c in &f.callees {
-                    if !ok.contains_key(c.as_str()) && !ext.contains(c) {
-                        ext.push(c.clone());
-                    }
-                }
-                order.push(f);
-                grew = true;
-            }
-        }
-        if !grew {
-            return (order, ext);
+    let known: Vec<_> = ok.keys().copied().collect();
+    let external = |c: &str| {
+        let safe = rep.funcs.iter().any(|g| g.name == c && g.kind == FnKind::Safe);
+        !safe && rep.callees.contains_key(c) && image.contains_key(c) && sized(c)
+    };
+    let (order, _) = crate::cfg::callee_order(
+        &known, |name| ok[name].callees.iter().map(String::as_str).collect(), external,
+        crate::cfg::CalleeOrder::Passes,
+    );
+    let order: Vec<_> = order.into_iter().map(|name| ok[name]).collect();
+    let mut ext = Vec::new();
+    for name in order.iter().flat_map(|f| &f.callees) {
+        if !ok.contains_key(name.as_str()) && !ext.contains(name) {
+            ext.push(name.clone());
         }
     }
+    (order, ext)
 }
 
 /// The module: records of every checked safe function; with `image` (symbol addresses) and

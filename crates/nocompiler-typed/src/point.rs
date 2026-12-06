@@ -60,6 +60,16 @@ impl<Registers: Default, Fact, Slots: Default, Capability, Extension: Default> D
     }
 }
 
+/// A typed loop head or forward join, with the variables instantiated by edges.
+#[derive(Clone)]
+pub(crate) struct Annotation<State, Extension> {
+    pub(crate) state: State,
+    pub(crate) bound: Vec<Var>,
+    pub(crate) measure: Option<Lin>,
+    pub(crate) line: usize,
+    pub(crate) extra: Extension,
+}
+
 /// Keep the first edge's fact order, intersecting by fact or by stable fact identity.
 pub(crate) fn intersect_facts<'a, T: Clone + 'a, K: PartialEq + ?Sized>(
     first: &[T],

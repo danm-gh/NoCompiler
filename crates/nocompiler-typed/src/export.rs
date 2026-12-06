@@ -445,7 +445,9 @@ pub fn callee_first(prog: &Program, rep: &Report) -> Vec<String> {
         .map(|f| f.name.as_str())
         .collect();
     let (mut order, cyclic) =
-        crate::cfg::callee_order(&exported, |n| checked_callees_in(prog, rep, n));
+        crate::cfg::callee_order(
+            &exported, |n| checked_callees_in(prog, rep, n), |_| true, crate::cfg::CalleeOrder::FirstReady,
+        );
     // S5 rejects cycles; keep any remaining records in source order.
     order.extend(cyclic);
     order.into_iter().map(String::from).collect()

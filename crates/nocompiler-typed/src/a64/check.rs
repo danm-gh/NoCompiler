@@ -2915,10 +2915,7 @@ fn forget(t: &Ty, nd: Need, base: &std::collections::BTreeSet<Var>) -> Ty {
     out
 }
 
-/// An `inv` or `join` point: its type, measure, bound variables, line, and whether it is a
-/// loop head.
-#[derive(Clone)]
-struct Annotated(Ty, Option<Lin>, Vec<Var>, usize, bool);
+type Annotated = crate::point::Annotation<Ty, bool>;
 
 fn check_fn(
     names: &mut Names,
@@ -3104,14 +3101,14 @@ fn check_body(
         let mut t = t;
         t.facts
             .extend(st.lo_facts.iter().chain(&st.sym_facts).cloned());
-        ann.insert(*ix, Annotated(t, meas, vs, *line, inv.is_loop));
+        ann.insert(*ix, Annotated { state: t, measure: meas, bound: vs, line: *line, extra: inv.is_loop });
     }
     // loops: the heads of back edges, with their annotation's measure
     let mut loops: Vec<Loop> = Vec::new();
     for (k, j) in &back_edges {
         let (k, j) = (*k, *j);
         match ann.get(&j) {
-            Some(Annotated(_, meas, vs, line, true)) => {
+            Some(Annotated { measure: meas, bound: vs, line, extra: true, .. }) => {
                 // a `partial` function's loops need no measure (the Lean `edgeOk` skips it)
                 let m = match meas {
                     Some(m) => m.clone(),
@@ -3213,7 +3210,7 @@ fn check_body(
         .iter()
         .map(|(k, a)| {
             // every register it may inherit, for the needs analysis
-            let mut t = a.0.clone();
+            let mut t = a.state.clone();
             let mut wr = 0u32;
             if let Some(body) = span_of(*k) {
                 for &i in body {
@@ -3269,36 +3266,36 @@ fn check_body(
                 let a = ann.get_mut(&k).unwrap();
                 // kept registers the annotation does not type default to their entry values;
                 // inheriting replaces the default when the incoming types agree
-                let mut base = a.0.clone();
+                let mut base = a.state.clone();
                 for (r, _) in reg_var.iter() {
                     if typed & (1 << r) == 0 {
                         base.regs.remove(r);
                     }
                 }
-                a.0 = inherit(f, &base, typed, span_of(k), &incoming);
+                a.state = inherit(f, &base, typed, span_of(k), &incoming);
                 // the annotation's slots, at the point's sp (`sp₀ + d`)
                 if let Some(sl) = ann_slots.get(&k) {
                     let d =
-                        a.0.regs
+                        a.state.regs
                             .get(&31)
                             .and_then(|e| e.sub(&Lin::var(ck.sp0))?.as_const());
                     let Some(d) = d.and_then(|d| i64::try_from(d).ok()) else {
                         return ck.err(
                             Rule::StackShape,
-                            a.3,
+                            a.line,
                             "a slot type needs sp at a known offset from the entry sp here",
                         );
                     };
                     for (c, w, e) in sl {
                         if *w == 4 {
-                            a.0.slots.narrow.insert(d + c, e.clone());
+                            a.state.slots.narrow.insert(d + c, e.clone());
                         } else {
-                            a.0.slots.wide.insert(d + c, e.clone());
+                            a.state.slots.wide.insert(d + c, e.clone());
                         }
                     }
                 }
             }
-            let ty = if let Some(Annotated(t, _, vs, aline, _)) = ann.get(&k).cloned() {
+            let ty = if let Some(Annotated { state: t, bound: vs, line: aline, .. }) = ann.get(&k).cloned() {
                 for s in &incoming {
                     let th = ck.instantiate(s, &t, &vs);
                     if let Err(m) = ck.sub(s, &th, &t) {
@@ -3353,7 +3350,7 @@ fn check_body(
         if ck.ent(&s, &Formula::False) {
             continue;
         }
-        let Annotated(t, meas, vs, aline, _) = ann.get(&j).cloned().unwrap();
+        let Annotated { state: t, measure: meas, bound: vs, line: aline, .. } = ann.get(&j).cloned().unwrap();
         let th = ck.instantiate(&s, &t, &vs);
         if let Err(m) = ck.sub(&s, &th, &t) {
             return ck.err(

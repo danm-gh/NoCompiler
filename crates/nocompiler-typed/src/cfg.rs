@@ -256,25 +256,42 @@ pub(crate) fn check_points<C, E, Error>(
     Ok(())
 }
 
-/// Stable callee-first order of known functions; the remainder has a cycle.
-pub(crate) fn callee_order<'a>(
+pub(crate) enum CalleeOrder {
+    FirstReady,
+    Passes,
+}
+
+/// Callee-first order with an admission check for dependencies outside the
+/// program. Functions blocked by a missing dependency or cycle stay in source order.
+pub(crate) fn callee_order<'a, Callee: AsRef<str>>(
     functions: &[&'a str],
-    dependencies: impl Fn(&str) -> Vec<String>,
+    dependencies: impl Fn(&str) -> Vec<Callee>,
+    external: impl Fn(&str) -> bool,
+    policy: CalleeOrder,
 ) -> (Vec<&'a str>, Vec<&'a str>) {
     let mut order = Vec::new();
-    while let Some(next) = functions.iter().copied().find(|name| {
-        !order.contains(name)
-            && dependencies(name).iter().all(|callee| {
-                !functions.contains(&callee.as_str()) || order.contains(&callee.as_str())
-            })
-    }) {
-        order.push(next);
+    loop {
+        let before = order.len();
+        for &name in functions {
+            if order.contains(&name) {
+                continue;
+            }
+            let ready = dependencies(name).iter().all(|callee| {
+                let callee = callee.as_ref();
+                if functions.contains(&callee) { order.contains(&callee) } else { external(callee) }
+            });
+            if ready {
+                order.push(name);
+                if matches!(policy, CalleeOrder::FirstReady) {
+                    break;
+                }
+            }
+        }
+        if order.len() == before {
+            break;
+        }
     }
-    let remaining = functions
-        .iter()
-        .copied()
-        .filter(|name| !order.contains(name))
-        .collect();
+    let remaining = functions.iter().copied().filter(|name| !order.contains(name)).collect();
     (order, remaining)
 }
 

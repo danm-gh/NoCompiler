@@ -352,14 +352,7 @@ impl From<CheckError> for Fail {
 
 type F<T> = Result<T, Fail>;
 
-struct Head {
-    state: State,
-    /// Variables bound at the head (D7's θ moves only these).
-    bound: Vec<Var>,
-    inv_vars: Vec<(String, Var)>,
-    measure: Option<Lin>,
-    line: usize,
-}
+type Head = crate::point::Annotation<State, Vec<(String, Var)>>;
 
 struct Loop {
     head: usize,
@@ -526,7 +519,7 @@ impl<'a> FnCheck<'a> {
                 (
                     l.head,
                     last,
-                    h.map(|h| h.inv_vars.iter().map(|x| x.1).collect())
+                    h.map(|h| h.extra.iter().map(|x| x.1).collect())
                         .unwrap_or_default(),
                     h.and_then(|h| h.measure.clone()),
                 )
@@ -1257,7 +1250,7 @@ impl<'a> FnCheck<'a> {
                 && l.body.contains(&ix)
                 && let Some(h) = self.heads.get(&l.head)
             {
-                for (n, v) in &h.inv_vars {
+                for (n, v) in &h.extra {
                     sc.insert(n.clone(), *v);
                 }
             }
@@ -1412,9 +1405,8 @@ impl<'a> FnCheck<'a> {
         let head = Head {
             state: st.clone(),
             bound,
-            inv_vars,
+            extra: inv_vars,
             measure,
-
             line,
         };
         for (src, e) in &edges {
@@ -1458,7 +1450,7 @@ impl<'a> FnCheck<'a> {
         } else {
             self.f.instrs[src].hints.clone()
         };
-        let scope: Scope = h.inv_vars.iter().cloned().collect();
+        let scope: Scope = h.extra.iter().cloned().collect();
         self.solve_vars(&mut th, &h.bound, &eqs, &hints, &scope, e)?;
         for v in &h.bound {
             if !th.contains_key(v) {
@@ -1468,7 +1460,7 @@ impl<'a> FnCheck<'a> {
         }
         if self.ck.record {
             for (v, x) in &th {
-                if h.inv_vars.iter().any(|(_, w)| w == v) {
+                if h.extra.iter().any(|(_, w)| w == v) {
                     self.insts.push((
                         self.line,
                         format!("head line {}", h.line),
@@ -1511,7 +1503,7 @@ impl<'a> FnCheck<'a> {
             let mut sc = self.scope_at(usize::MAX);
             for l in &self.loops {
                 if let Some(h) = self.heads.get(&l.head) {
-                    for (n, v) in &h.inv_vars {
+                    for (n, v) in &h.extra {
                         sc.insert(n.clone(), *v);
                     }
                 }
