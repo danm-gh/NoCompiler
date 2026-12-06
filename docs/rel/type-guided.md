@@ -308,8 +308,12 @@ level 1, with the equivalence theorem of `(f_L, f_R)` in place of determinism. T
 must be relative to the inputs (precondition) that the call cut establishes. This is A's
 `R_in ⇒ R_out` contracts (replacement, §9 of replacement.md).
 
-Order: level 1 for typed callees first (read/write sets from the signature), with
-ConvPerChannel (`nc_pair_dot` in both versions) as the acceptance test; then untyped level 1;
+ConvPerChannel: only the candidate calls `nc_pair_dot`, and the original's inner loop is inline.
+So it is level 0 (the callee's loop is in `DR`, and Lean `loopCands` sees it) plus the loop
+alignment of §8.6. Level 1 applies to a changed caller around an unchanged callee, e.g. a
+rescheduled outer loop that calls the same `nc_pair_dot` on both sides.
+
+Order: level 1 for typed callees first (read/write sets from the signature); then untyped level 1;
 then level 2 when A's contracts land. Typed call facts (`out` of the callee signature at the
 return pc) also go into the assume table (unchanged plan).
 
