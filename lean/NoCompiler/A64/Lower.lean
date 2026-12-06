@@ -1,6 +1,7 @@
 import NoCompiler.A64.Lower.Data
 import NoCompiler.A64.Lower.Logic
 import NoCompiler.A64.Lower.Pair
+import NoCompiler.A64.Lower.Vector
 
 namespace NoCompiler.A64.Lower
 
@@ -62,7 +63,7 @@ private def memoryEffects (i : Arm64.Instr) (s : Arm64.State) : Bool × List (Ev
   | _ => (false, [])
 
 def lower (i : Arm64.Instr) : Option (List Op) :=
-  (memoryBody i <|> body i).map (running ++ ·)
+  (memoryBody i <|> ((vectorOp? i).map vector <|> body i)).map (running ++ ·)
 
 /-- Match the running-state premises of the ordinary A64 step. -/
 def execute (i : Arm64.Instr) (s : Arm64.State) : Option Arm64.State :=
@@ -205,16 +206,35 @@ theorem run_lower {i : Arm64.Instr} {ops : List Op} (h : lower i = some ops) (s 
         ∀ P : Perm, InstrOk P i s ↔ ∀ e ∈ trace, e.allowedBy P) := by
   cases hm : memoryBody i with
   | none =>
-    cases hb : body i with
-    | none => simp [lower, hm, hb] at h
-    | some code =>
-      simp [lower, hm, hb] at h
+    cases hv : vectorOp? i with
+    | none =>
+      cases hb : body i with
+      | none => simp [lower, hm, hv, hb] at h
+      | some code =>
+        simp [lower, hm, hv, hb] at h
+        subst ops
+        refine ⟨[], ?_, ?_⟩
+        · rw [running_run, body_run hb]
+          by_cases hs : s.status = .Running <;> simp [execute, body_status hb s, hs]
+        · intro _ P
+          simpa using body_perm hb P s
+    | some op =>
+      simp [lower, hm, hv] at h
       subst ops
-      refine ⟨[], ?_, ?_⟩
-      · rw [running_run, body_run hb]
-        by_cases hs : s.status = .Running <;> simp [execute, body_status hb s, hs]
-      · intro _ P
-        simpa using body_perm hb P s
+      have hi : op.val = i := by
+        unfold vectorOp? at hv
+        split at hv
+        · exact congrArg Subtype.val (Option.some.inj hv).symm
+        · contradiction
+      rw [running_run]
+      by_cases hs : s.status = .Running
+      · rw [ite_eq_left hs, run_vector op s hs, hi]
+        refine ⟨[], ?_, fun _ P => ?_⟩
+        · by_cases ht : (A64.exec i s).status = .Running <;> simp [execute, hs, ht]
+        · have hp := vector_perm op s P
+          rw [hi] at hp
+          simpa using hp
+      · exact ⟨[], by simp [execute, hs], by simp [execute, hs]⟩
   | some code =>
     simp [lower, hm] at h
     subst ops

@@ -1,4 +1,4 @@
-import NoCompiler.A64.Lower
+import NoCompiler.A64.Lower.Extension
 
 namespace TypedTests.A64Lowering
 
@@ -176,6 +176,37 @@ example : observe (.dataProc3 .W64 .MADD (.gpr 0) (.gpr 30) (.gpr 30) (.gpr 0)) 
 example : observe (.extr .W64 (.gpr 0) (.gpr 30) (.gpr 0) 40) entry =
     some (some (0x1004, 0x2000000000, 0x2000), []) := by decide +kernel
 
+private def vectorEntry : Arm64.State :=
+  { entry with vregs := ⟨fun i => if i = 1 then 0x400000003f800000 else 0x3f800000⟩ }
+
+private def vectorResult (i : Arm64.Instr) (s : Arm64.State) :=
+  (Lower.lower i).map fun ops =>
+    let (out, trace) := MOp.run Lower.sem ops (Lower.view s)
+    (out.toOption.map fun m : MState 64 Lower.Slot Arm64.State =>
+      let t := Lower.unview m
+      (t.pc, t.readVReg128 0, t.pstate, t.fpsr), trace)
+
+-- FMOV S0, S1 copies the low scalar and clears the rest of the vector.
+example : vectorResult (.fpDataProc1 0 0 1 0) vectorEntry =
+    some (some (0x1004, 0x3f800000, { z := true }, 0), []) := by decide +kernel
+
+-- Unmodeled FP16 faults before any access or architectural write.
+example : vectorResult (.fpDataProc1 3 0 1 0) vectorEntry = some (none, []) :=
+  by decide +kernel
+
+private def dotInstruction : Ext.Instr :=
+  .dot { unsigned := true, q := false, rd := 0, rn := 1, rm := 1, index := none }
+
+private def dotResult :=
+  (Lower.lowerExt dotInstruction).bind fun ops =>
+    let s := { vectorEntry with vregs := ⟨fun i => if i = 1 then 0x0101010101010101 else 1⟩ }
+    (MOp.run Lower.sem ops (Lower.view s)).1.toOption.map fun m : MState 64 Lower.Slot Arm64.State =>
+      let t := Lower.unview m
+      (t.pc, t.readVReg128 0)
+
+example : dotResult = some (0x1004, 0x400000005) := by decide +kernel
+
+#print axioms Lower.isaAll
 #print axioms Lower.isa
 #print axioms Lower.run_lower
 

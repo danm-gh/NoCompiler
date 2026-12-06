@@ -1,0 +1,60 @@
+import NoCompiler.A64.Machine
+
+namespace NoCompiler.A64.Lower
+
+/-- Operations with vector, FPSR and NZCV effects and no integer operands. -/
+def vectorOnly : Arm64.Instr → Bool
+  | .fpDataProc1 .. | .fpDataProc2 .. | .fpDataProc3 .. | .fpImm ..
+  | .fpCompare .. | .fpCondCompare .. | .fpCondSelect ..
+  | .simdAddpScalar .. | .simdDupScalar .. | .simdPmull .. | .simdThreeDiff .. => true
+  | _ => false
+
+abbrev VectorOp := { i : Arm64.Instr // vectorOnly i = true }
+
+def vectorOp? (i : Arm64.Instr) : Option VectorOp :=
+  if h : vectorOnly i = true then some ⟨i, h⟩ else none
+
+/-- The pure vector evaluator cannot see memory, scalar registers or PC. -/
+def vectorInput (s : Arm64.State) : Arm64.State :=
+  { vregs := s.vregs, fpsr := s.fpsr, pstate := s.pstate, status := s.status }
+
+def vectorResult (s output : Arm64.State) : Arm64.State :=
+  { s with
+    vregs := output.vregs
+    fpsr := output.fpsr
+    pstate := output.pstate
+    status := output.status }
+
+def VectorOp.eval (op : VectorOp) (s : Arm64.State) : Arm64.State :=
+  A64.exec op.val (vectorInput s)
+
+set_option maxHeartbeats 1200000 in
+/-- On a running input, the only ordinary effects of the native operation are
+the vector result, FPSR, NZCV and fallthrough. Faults preserve the evaluator's
+native status and do not advance PC. -/
+theorem vector_result (op : VectorOp) (s : Arm64.State) (hs : s.status = .Running) :
+    A64.exec op.val s =
+      let out := op.eval s
+      let t := vectorResult s out
+      if out.status = .Running then t.advancePC else t := by
+  rcases op with ⟨i, h⟩
+  cases i <;> simp only [vectorOnly] at h <;> try contradiction
+  all_goals
+    simp only [VectorOp.eval, A64.exec, Arm64.execInstWithSvc, vectorInput,
+      Arm64.State.readVReg128, Arm64.State.readVReg64, Arm64.State.readVReg32,
+      Arm64.State.writeVReg128, Arm64.State.writeVReg64, Arm64.State.writeVReg32,
+      Arm64.State.setPState, Arm64.State.orFpsr, Arm64.State.advancePC,
+      Arm64.applySimdResult, Arm64.applySimdSatResult, hs]
+    simp only [vectorResult, Arm64.State.advancePC, hs, ↓reduceIte]
+    repeat' (first
+      | rfl
+      | (split <;> try simp_all only [vectorResult, Arm64.State.advancePC,
+          ↓reduceIte, Arm64.ExecStatus.noConfusion]))
+  case fpDataProc1 ft opc rn rd _ =>
+    by_cases h0 : (ft == 0#2) = true <;> by_cases h1 : (ft == 1#2) = true <;>
+      try simp only [h0, h1, Bool.false_eq_true, Bool.true_and, Bool.false_and, ↓reduceIte]
+    all_goals repeat' (first | rfl | (split <;> try simp_all only
+      [vectorResult, Arm64.State.advancePC, ↓reduceIte, Arm64.ExecStatus.noConfusion]))
+
+
+end NoCompiler.A64.Lower
