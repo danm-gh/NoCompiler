@@ -1,6 +1,7 @@
 import NoCompiler.Typed.Sem
 import NoCompiler.Generic.Typed
 import NoCompiler.Generic.TypedMemory
+import NoCompiler.Generic.TypedBindings
 import NoCompiler.Typed.Search
 
 /-
@@ -322,8 +323,8 @@ def reg (S : STy) (r : Reg) : Option IExpr := if r = 0 then some (.lit 0) else S
 def setReg (S : STy) (rd : Reg) (e : Option IExpr) : STy :=
   if rd = 0 then S else
   { S with regs := match e with
-      | some e => (rd, e) :: S.regs.filter (·.1 != rd)
-      | none => S.regs.filter (·.1 != rd) }
+      | some e => Generic.Typed.setBinding S.regs rd e
+      | none => Generic.Typed.dropBinding S.regs rd }
 
 def addFacts (S : STy) (ps : List Constr) : STy := { S with facts := ps ++ S.facts }
 
