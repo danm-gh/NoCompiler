@@ -978,13 +978,22 @@ private theorem flowWord_sound {prof : Profile} {ρ : Env} {σ : Side} {s : Shar
   exact Generic.Rel.word_sound (by decide : 32 ≤ 64)
     (reg := fun _ => none) (fun h => by cases h) hpc hword
 
-private theorem symbolicFlow_sound (prof : Profile) (ρ : Env) :
-    Generic.Rel.Symbolic.Sound symbolicFlow Lower.sem (fun t => t.B ρ)
+private theorem loadAccess32_value (acc : Shared.Access) (mem : Addr32 → Byte) (addr : Addr32) :
+    Shared.loadVal mem (loadAccess32 acc) addr = Shared.loadVal mem acc addr := by
+  cases hs : acc.signed <;> by_cases hb : acc.bytes = 4 <;>
+    simp [loadAccess32, Shared.loadVal, hs, hb]
+  rw [hb, BitVec.signExtend_eq_setWidth_of_le _ (by decide)]
+  simp
+
+private theorem symbolicFlow_sound (prof : Profile) (ρ : Env)
+    (ld : LdOp → Tm → Tm → Tm)
+    (hld : ∀ op m a, (ld op m a).eval ρ = (Tm.ld op m a).eval ρ) :
+    Generic.Rel.Symbolic.Sound (symbolicFlow ld) Lower.sem (fun t => t.B ρ)
       (fun σ s => Rep prof ρ σ (Lower.unview s)) where
   cond := by intro q c v s hq hc; cases hc
   step := by
     intro q q' op s t es hq habs hrun
-    change flowStep q op = some q' at habs
+    change flowStep ld q op = some q' at habs
     unfold flowStep at habs
     split at habs
     · rename_i e
@@ -1013,6 +1022,56 @@ private theorem symbolicFlow_sound (prof : Profile) (ρ : Env) :
         obtain ⟨rfl, _⟩ := hrun
         have hout := rep_wr32Raw hq r hw'
         simpa [Lower.unview, Shared.MState.setReg, State.setReg, hpc] using hout
+    · rename_i d acc ea
+      split at habs
+      · cases habs
+      · rename_i hguard
+        obtain ⟨hne, hsmall⟩ := not_or.mp hguard
+        have hsmall : smallAligned acc = true := Bool.eq_true_of_ne_false hsmall
+        obtain ⟨halign, hwidth⟩ := Bool.and_eq_true_iff.mp hsmall
+        have hbytes : acc.bytes = 1 ∨ acc.bytes = 2 ∨ acc.bytes = 4 := by
+          simpa using (List.contains_iff_mem.mp hwidth)
+        have halign : acc.align = acc.bytes := eq_of_beq halign
+        obtain ⟨a, ha, habs⟩ := Option.bind_eq_some_iff.mp habs
+        obtain ⟨value, hvalue, heq⟩ := Option.bind_eq_some_iff.mp habs
+        change some (wr32Raw q d (if (loadAccess32 acc).signed then zx32T value else value)) =
+          some q' at heq
+        cases heq
+        simp only [Shared.MOp.step, Lower.sem_accessOk, Bool.true_and] at hrun
+        split at hrun
+        · rename_i hA
+          have ht := Shared.Out.ok.inj (Prod.mk.inj hrun).1
+          subst t
+          have hspan : (ea.eval s).toNat + acc.bytes ≤ 2 ^ 32 := by
+            apply aligned32_noWrap hbytes
+            exact halign ▸ of_decide_eq_true hA
+          have haddr : (Generic.Rel.low 32 a).W ρ = (ea.eval s).zeroExtend 64 := by
+            have h := flowWord_sound hq ha
+            change (a.W ρ).setWidth 32 = ea.eval s at h
+            rw [Generic.Rel.low_sound, h]
+          have hmem : ∀ x : Addr32, q.mem.M ρ (x.setWidth 64) = s.mem x := by
+            intro x
+            rw [Rep.memEq hq]
+            exact embedMem_widen s.mem x
+          have hv := Generic.Rel.loadTerm_lowWidth (by decide : 32 ≤ 64) hld hvalue
+            hmem haddr hspan
+          rw [loadAccess32_value] at hv
+          have hword :
+              (if (loadAccess32 acc).signed then zx32T value else value).W ρ =
+                (Shared.loadVal s.mem acc (ea.eval s)).zeroExtend 64 := by
+            cases hs : (loadAccess32 acc).signed
+            · have hb := Generic.Rel.loadTerm_unsigned_bound hld hvalue hs
+              have hb : (value.W ρ).toNat < 2 ^ 32 := by
+                change (value.W ρ).toNat < 2 ^ (8 * acc.bytes) at hb
+                rcases hbytes with h | h | h <;> rw [h] at hb <;> omega
+              simp only [Bool.false_eq_true, ↓reduceIte]
+              rw [← hv]
+              exact (zeroExtend_truncate_eq hb).symm
+            · simp only [hs, ↓reduceIte, zx32T_W]
+              exact congrArg (BitVec.zeroExtend 64) hv
+          have hout := rep_wr32Raw hq d hword
+          simpa [Lower.unview, Shared.MState.setReg, State.setReg, hne] using hout
+        · cases hrun
     · rename_i c
       split at habs
       · cases habs
@@ -1058,8 +1117,8 @@ private theorem nopViaLowering_sound {prof : Profile} {ρ : Env} {σ : Side} {s 
   have hr : Rep prof ρ σ (Lower.unview (Lower.view s)) := by
     rw [Lower.unview_view]
     exact hrep
-  have h := Generic.Rel.sym_sound (Lower.isa prof) symbolicFlow (symbolicFlow_sound prof ρ)
-    2 (s := s) (t := t) (i := .nop width) hr hex
+  have h := Generic.Rel.sym_sound (Lower.isa prof) (symbolicFlow Tm.ld)
+    (symbolicFlow_sound prof ρ Tm.ld (fun _ _ _ => rfl)) 2 (s := s) (t := t) (i := .nop width) hr hex
   refine Generic.Rel.Result.covers_finish (mach prof) (finish := some) ?_ h
   intro q side hq hf
   cases hf
@@ -1067,9 +1126,11 @@ private theorem nopViaLowering_sound {prof : Profile} {ρ : Env} {σ : Side} {s 
   simpa only [Lower.unview_view] using hq
 
 private theorem takenViaLowering_sound {prof : Profile} {ρ : Env} {σ : Side} {s t : State}
-    {i : Instr} (hrep : Rep prof ρ σ s) (hout : s.inITBlock = false)
+    {i : Instr} {ld : LdOp → Tm → Tm → Tm}
+    (hld : ∀ op m a, (ld op m a).eval ρ = (Tm.ld op m a).eval ρ)
+    (hrep : Rep prof ρ σ s) (hout : s.inITBlock = false)
     (hex : exec prof i s = some t) (allowBranch : Bool) (fuel : Nat) :
-    Cov prof ρ t (takenViaLowering prof i allowBranch fuel σ) := by
+    Cov prof ρ t (takenViaLowering prof ld i allowBranch fuel σ) := by
   unfold takenViaLowering
   split
   · exact True.intro
@@ -1093,7 +1154,7 @@ private theorem takenViaLowering_sound {prof : Profile} {ρ : Env} {σ : Side} {
             rfl
           have hrep' : Rep prof ρ σ (Lower.unview (Lower.view s)) := by
             simpa only [Lower.unview_view] using hrep
-          have h := Generic.Rel.Symbolic.run_sound (symbolicFlow_sound prof ρ) fuel true hrep' hrun
+          have h := Generic.Rel.Symbolic.run_sound (symbolicFlow_sound prof ρ ld hld) fuel true hrep' hrun
           refine Generic.Rel.Result.covers_finish (mach prof) (finish := some) ?_ h
           intro q side hq hf
           cases hf
@@ -1171,11 +1232,16 @@ theorem sym_sound (prof : Profile) : Rel.Gen.Sym (mach prof) (isa prof) where
           · split
             · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
               simpa [hinF, Cov] using hcov
-            · exact takenViaLowering_sound hrep hinF hex true 3
+            · exact takenViaLowering_sound hld hrep hinF hex true 3
           · split
             · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
               simpa [hinF, Cov] using hcov
-            · exact takenViaLowering_sound hrep hinF hex false 4
+            · exact takenViaLowering_sound hld hrep hinF hex false 4
+          · dsimp only
+            split
+            · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
+              simpa [hinF, Cov] using hcov
+            · exact takenViaLowering_sound hld hrep hinF hex false 3
           · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
             simpa [hinF, Cov] using hcov
     · unfold exec at hex

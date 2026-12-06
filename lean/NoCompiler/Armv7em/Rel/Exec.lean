@@ -1,6 +1,7 @@
 import NoCompiler.Armv7em.Lower
 import NoCompiler.Generic.Rel
 import NoCompiler.Generic.Rel.Expr
+import NoCompiler.Generic.Rel.Memory
 import NoCompiler.Rel.Gen.Check
 
 /-!
@@ -511,8 +512,16 @@ def itIllegalT (i : Instr) (it : BitVec 8) : Bool :=
 def flowWord (σ : Side) (e : Shared.VExp 32 Lower.Reg) : Option Tm :=
   Generic.Rel.word (fun _ => none) (σ.pc.map Tm.lit) e
 
+/-- A word load already fills the Thumb destination, so the wide term can stay unsigned. -/
+def loadAccess32 (acc : Shared.Access) : Shared.Access :=
+  { acc with signed := acc.signed && acc.bytes != 4 }
+
+/-- These accesses have natural alignment, so their byte spans fit in 32-bit addresses. -/
+def smallAligned (acc : Shared.Access) : Bool :=
+  (acc.align == acc.bytes) && [1, 2, 4].contains acc.bytes
+
 /-- Interpret the PC and ITSTATE effects shared by Thumb fallthrough paths. -/
-def flowStep (σ : Side) : Lower.Op → Option Side
+def flowStep (ld : LdOp → Tm → Tm → Tm) (σ : Side) : Lower.Op → Option Side
   | .setPc e =>
     match flowWord σ e with
     | some (.lit target) => some { σ with pc := some ((target.truncate 32).zeroExtend 64) }
@@ -520,6 +529,12 @@ def flowStep (σ : Side) : Lower.Op → Option Side
   | .setReg (some r) e =>
     if r = Reg4.pc then none
     else (flowWord σ e).map fun t => wr32Raw σ r (Generic.Rel.low 32 t)
+  | .load (some d) acc ea =>
+    if d = Reg4.pc ∨ smallAligned acc = false then none
+    else do
+      let a ← flowWord σ ea
+      let value ← Generic.Rel.loadTerm ld (loadAccess32 acc) σ.mem (Generic.Rel.low 32 a)
+      pure (wr32Raw σ d (if (loadAccess32 acc).signed then zx32T value else value))
   | .guard c =>
     match Generic.Rel.condition (fun _ => none) (σ.pc.map Tm.lit) (fun _ => none) c with
     | some (.blit true) => some σ
@@ -529,20 +544,21 @@ def flowStep (σ : Side) : Lower.Op → Option Side
     some (setIT σ (if (it.toNat &&& 0xF) != 0 then State.itAdvance it else it))
   | _ => none
 
-def symbolicFlow : Generic.Rel.Symbolic 32 Lower.Reg Lower.Opaque Tm Side where
-  step := flowStep
+def symbolicFlow (ld : LdOp → Tm → Tm → Tm) : Generic.Rel.Symbolic 32 Lower.Reg Lower.Opaque Tm Side where
+  step := flowStep ld
   cond _ _ := none
 
 def nopViaLowering (prof : Profile) (width : Nat) (σ : Side) : Res :=
-  (Generic.Rel.sym (Lower.isa prof) symbolicFlow 2 (.nop width) σ).finish some
+  (Generic.Rel.sym (Lower.isa prof) (symbolicFlow Tm.ld) 2 (.nop width) σ).finish some
 
-def takenViaLowering (prof : Profile) (i : Instr) (allowBranch : Bool) (fuel : Nat)
+def takenViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
+    (i : Instr) (allowBranch : Bool) (fuel : Nat)
     (σ : Side) : Res :=
   match (Lower.isa prof).lower i with
   | none => .stuck
   | some lowered =>
     match Lower.takenBody i.width allowBranch lowered with
-    | some ops => (symbolicFlow.run fuel true ops σ).finish some
+    | some ops => ((symbolicFlow ld).run fuel true ops σ).finish some
     | none => .stuck
 
 /-- Execute an instruction outside an IT block. -/
@@ -553,10 +569,15 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
   | .b imm width =>
     if (p.truncate 32 + 4#32 + BitVec.ofInt 32 imm).getLsbD 0 then
       stepExec ld p false nextPc it (.b imm width) σ
-    else takenViaLowering prof (.b imm width) true 3 σ
+    else takenViaLowering prof ld (.b imm width) true 3 σ
   | .adr rd imm width =>
     if rd = Reg4.pc then stepExec ld p false nextPc it (.adr rd imm width) σ
-    else takenViaLowering prof (.adr rd imm width) false 4 σ
+    else takenViaLowering prof ld (.adr rd imm width) false 4 σ
+  | .ldrLit mw signed rd imm width =>
+    let ea := alignDown4 (p.truncate 32 + 4#32) + BitVec.ofInt 32 imm
+    if rd = Reg4.pc ∨ rd = Reg4.sp ∨ ¬ aligned32 ea mw.bytes then
+      stepExec ld p false nextPc it (.ldrLit mw signed rd imm width) σ
+    else takenViaLowering prof ld (.ldrLit mw signed rd imm width) false 3 σ
   | i => stepExec ld p false nextPc it i σ
 
 /-- Full ARMv7E-M symbolic step: mixed-width fetch/decode, profile check, IT placement check,

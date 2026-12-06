@@ -40,13 +40,13 @@ private def resultPc : NoCompiler.Rel.Res → Option Word
   | .next σ => σ.pc
   | _ => none
 
-example : resultPc (takenViaLowering .base (.b 2 2) true 3 (symbolic 0xfffffffc)) = some 2 :=
+example : resultPc (takenViaLowering .base NoCompiler.Rel.Tm.ld (.b 2 2) true 3 (symbolic 0xfffffffc)) = some 2 :=
   by decide +kernel
 
-example : resultPc (takenViaLowering .base (.b (-4) 4) true 3 (symbolic 0x1000)) = some 0x1000 :=
+example : resultPc (takenViaLowering .base NoCompiler.Rel.Tm.ld (.b (-4) 4) true 3 (symbolic 0x1000)) = some 0x1000 :=
   by decide +kernel
 
-example : (match takenViaLowering .base (.b 1 2) true 3 (symbolic 0x1000) with
+example : (match takenViaLowering .base NoCompiler.Rel.Tm.ld (.b 1 2) true 3 (symbolic 0x1000) with
     | .stuck => true | _ => false) = true :=
   by decide +kernel
 
@@ -59,11 +59,26 @@ private def resultReg (r : Reg4) : NoCompiler.Rel.Res → Option Word
   | .next σ => some ((σ.regs r.val).W NoCompiler.Rel.Env.zero)
   | _ => none
 
-example : resultReg Reg4.r1 (takenViaLowering .base (.adr Reg4.r1 (-4) 4) false 4
+example : resultReg Reg4.r1 (takenViaLowering .base NoCompiler.Rel.Tm.ld (.adr Reg4.r1 (-4) 4) false 4
     (symbolic 0xfffffffc)) = some 0xfffffffc := by decide +kernel
 
-example : resultPc (takenViaLowering .base (.adr Reg4.r1 1 2) false 4
+example : resultPc (takenViaLowering .base NoCompiler.Rel.Tm.ld (.adr Reg4.r1 1 2) false 4
     (symbolic 0x1002)) = some 0x1004 := by decide +kernel
+
+
+private def lastHalfword : NoCompiler.Rel.Env :=
+  { NoCompiler.Rel.Env.zero with
+    m := fun _ a => if a = 0xfffffffe then 0x34 else if a = 0xffffffff then 0x80 else 0 }
+
+example : (match outsideSym .base NoCompiler.Rel.Tm.ld 0xfffffff8 0xfffffffc 0
+    (.ldrLit .h true Reg4.r1 2 4) (symbolic 0xfffffff8) with
+    | .next σ => some ((σ.regs 1).W lastHalfword)
+    | _ => none) = some 0xffff8034 := by decide +kernel
+
+-- A misaligned literal keeps the production checker's existing dead outcome.
+example : (match outsideSym .base NoCompiler.Rel.Tm.ld 0xfffffff8 0xfffffffc 0
+    (.ldrLit .h false Reg4.r1 1 4) (symbolic 0xfffffff8) with
+    | .dead => true | _ => false) = true := by decide +kernel
 
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
