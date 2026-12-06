@@ -395,14 +395,31 @@ def minimize (X : Cert) (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom
     if ok Z then Y := Z
   return Y
 
+/-- Signed bounds of an entry register tighter than 32 bits (a shift amount, a small index):
+    `lo ≤ r` and `r ≤ hi` for the tightest candidates the signature entails. -/
+def sigSBounds (σ : Typed.Sig) (r : Nat) : List Tm :=
+  let ge := fun (k : Int) => Tm.bnot (.br .blt (.var r) (.lit (BitVec.ofInt 64 k)))
+  let le := fun (k : Int) => Tm.bnot (.br .blt (.lit (BitVec.ofInt 64 k)) (.var r))
+  let his : List Int := (List.range 65).map (fun (i : Nat) => (i : Int)) ++
+    (List.range 24).map (fun (j : Nat) => (2 : Int) ^ (j + 7) - 1)
+  let los : List Int := (List.range 65).map (fun (i : Nat) => -(i : Int)) ++
+    (List.range 24).map (fun (j : Nat) => -(2 : Int) ^ (j + 7))
+  -- only when some bound tighter than 32 bits holds (one query each when none does)
+  let hi := if sigEntails σ (le (2 ^ 30 - 1)) then (his.find? fun k => sigEntails σ (le k)).map le
+    else none
+  let lo := if sigEntails σ (ge (-2 ^ 30)) then (los.find? fun k => sigEntails σ (ge k)).map ge
+    else none
+  lo.toList ++ hi.toList
+
 /-- Entry facts a signature implies: for each argument register, the least power of two
-    bounding it (unsigned). -/
+    bounding it (unsigned), and signed bounds tighter than 32 bits. -/
 def sigBounds0 (σ : Typed.Sig) : List Tm :=
   σ.inRegs.flatMap fun (r, _) =>
     let le := fun (j : Nat) => Tm.bnot (.br .bltu (.lit (BitVec.ofNat 64 (2 ^ j))) (.var r.val))
     let lt := fun (j : Nat) => Tm.br .bltu (.var r.val) (.lit (BitVec.ofNat 64 (2 ^ j)))
     (((List.range 64).find? fun j => sigEntails σ (le j)).map le).toList ++
-      (((List.range 64).find? fun j => sigEntails σ (lt j)).map lt).toList
+      (((List.range 64).find? fun j => sigEntails σ (lt j)).map lt).toList ++
+      sigSBounds σ r.val
 
 /-- A signature expression as a term over the entry registers (its variables bound by `in`). -/
 def iexprTm (σ : Typed.Sig) (e : Typed.IExpr) : Option Tm := do

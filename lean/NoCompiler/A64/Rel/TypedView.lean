@@ -70,15 +70,9 @@ def viewAt (f : Fn) (pc : Word) : Option TyView :=
   let k := (pc - f.entry).toNat / 4
   if k < f.size && f.pcOf k == pc then (f.tyAt k).map (tyView f) else none
 
-/-- The type at `pc` entails each fact. -/
-def uniCheck (side : Bool) (f : Fn) (pc : Word) (fs : List Tm) : Bool :=
-  fs.isEmpty || match viewAt f pc with
-    | some V => V.entailsAll side fs
-    | none => false
-
-/-- Every cut's unary facts follow from the types at its points. -/
+/-- Every cut's unary facts follow from the types at its points (`Gen.uniOkG`). -/
 def uniOkWith (fL fR : Fn) (X : Rel.Cert) : Bool :=
-  X.cuts.all fun C => (C.retL || uniCheck false fL C.pcL C.uniL) && uniCheck true fR C.pcR C.uniR
+  Rel.Gen.uniOkG (viewAt fL) (viewAt fR) X
 
 /-- The AArch64 checker with the cuts' unary facts assumed (`Gen.checkWithU`). -/
 def checkU (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Rel.Cert) : Bool :=

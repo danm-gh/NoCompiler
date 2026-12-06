@@ -214,7 +214,7 @@ theorem init_holds {f : Fn} (hst : f.structOk = true) {D : Dom} {T : TokEnv} {ι
   · rcases List.mem_append.1 hp with hp | hp
     · exact (hregs p hp).of_eq (eval_params (hi p hp) hpar)
     · obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp
-      simp [HasInt, entryVal_reg hn ιp s0 hq]
+      simpa [Generic.Typed.RegsHold, Shared.HasIntW, entryVal_reg hn ιp s0 hq]
   · rcases List.mem_cons.1 hp with rfl | hp
     · exact (Constr.eval_congr _ (fun y hy => hpar y (hpv y hy))).symm.trans hpr
     · split at hp

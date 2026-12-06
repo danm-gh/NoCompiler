@@ -242,6 +242,7 @@ def xBody (K : Tables) (a : Tm) (j : Nat) : List Constr :=
     | some ex, some zx, some ey, some zy => [defS ex zx, defS ey zy, mulC zx zy w]
     | _, _, _, _ => []
   | .rop .andn u (.lit m) =>
+    if ~~~m = 0 then [eqC (.var j) (.lit 0)] else
     match maskBits (~~~m), encE K.A u with
     | some k, some eu => [cLe (.var j) (.lit (2 ^ k - 1)), .dvd (2 ^ k) (eu.sub (.var j))]
     | _, _ => []
@@ -315,9 +316,17 @@ def refuteQueryX (L : List (Tm × Bool)) : Query :=
 /-- The extended query applies: some atom has facts. -/
 def needX (L : List (Tm × Bool)) : Bool := (tables L).A.any xKind
 
+/-- The first literal (the goal, as `decArith1` asks) is an equality: the extended query is
+    tried for equalities of values only (a failed search costs much more than a linear one, and
+    branch conditions are mostly undecided). -/
+def eqGoal (L : List (Tm × Bool)) : Bool :=
+  match L with
+  | (.br .beq _ _, _) :: _ => true
+  | _ => false
+
 /-- The literals are contradictory (checked by the Presburger procedure). -/
 def refutes (L : List (Tm × Bool)) : Bool :=
-  Query.decide (refuteQuery L) || (needX L && Query.decide (refuteQueryX L))
+  Query.decide (refuteQuery L) || (eqGoal L && needX L && Query.decide (refuteQueryX L))
 
 /-- A table entry's marker for a refutation by the extended query (a literal that always
     holds). -/
@@ -343,7 +352,11 @@ def refutesT (tbl : RefTable) (search : Bool) (L : List (Tm × Bool)) : Bool :=
   | some e => refCheck e.1 e.2
   | none => search && refutes L
 
-def litAtoms (q : Tm × Bool) : List Tm := (opsOf q).flatMap atomsOf
+/-- The atoms of a literal's operands, and the atoms inside their masks and sign extensions (so
+    `a1 = 0` is relevant to `a1 & 3 = 0`). -/
+def litAtoms (q : Tm × Bool) : List Tm :=
+  let as := (opsOf q).flatMap atomsOf
+  as ++ as.flatMap inner
 
 /-- The atoms connected to `as` through the literals of `P` (`n` rounds). -/
 def closeAtoms (P : Path) : Nat → List Tm → List Tm
@@ -1339,6 +1352,12 @@ theorem xBody_holds (ρ : Env) {fb : Val} (K : Tables) (a : Tm) (j : Nat) (hj : 
       · left; omega
   · -- andn with a constant
     rename_i u m
+    split at hp
+    · rename_i h0
+      simp only [List.mem_singleton] at hp; subst hp
+      rw [eqC_ev, IExpr.eval_var, IExpr.eval_lit, hX]
+      show (((u.W ρ &&& ~~~m).toNat : Nat) : Int) = 0
+      rw [h0]; simp
     cases hk : maskBits (~~~m) <;> cases he : encE K.A u <;> simp only [hk, he, List.not_mem_nil] at hp
     exact mask_holds ρ hj (show (Tm.rop .andn u (.lit m)).W ρ = u.W ρ &&& ~~~m from rfl) hk he p hp
   · -- ite

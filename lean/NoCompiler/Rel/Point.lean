@@ -1,4 +1,5 @@
 import NoCompiler.Rel.SigPre
+import NoCompiler.Rel.TypeView
 import NoCompiler.Typed.Sound.Main
 import NoCompiler.Typed.Sound.TrackStep
 
@@ -160,159 +161,83 @@ theorem reach_inv (h : f.check c = true) (hp : f.sig.isPartial = false) (hnc : f
 
 end
 
-/-! ## The facts a type entails -/
+/-! ## The facts a type entails
 
-/-- What a point's type says, as constraints over the atoms of the encoding (`K`) and the type's
-    variables (shifted above them). -/
-def styHyps (side : Bool) (f : Fn) (S : STy) (K : Tables) : List Constr :=
-  let n := K.size
-  let regs := S.regs.filterMap fun (r, e) =>
-    (K.A.idxOf? (Tm.hv side r.val)).map fun j => cDvd ((IExpr.var j).sub (IExpr.shift n e))
-  let ent := f.regVar.filterMap fun (r, x) =>
-    (K.A.idxOf? (Tm.var r.val)).map fun j => cLe (IExpr.var j) (IExpr.var (x + n))
-  let ent' := f.regVar.filterMap fun (r, x) =>
-    (K.A.idxOf? (Tm.var r.val)).map fun j => cLe (IExpr.var (x + n)) (IExpr.var j)
-  let bounds := S.caps.flatMap fun c => match bytesOf c.cap with
-    | some b => [cLe (.lit 0) (IExpr.shift n b.base), cLe (.lit 0) (IExpr.shift n b.len),
-        cLe ((IExpr.shift n b.base).add (IExpr.shift n b.len)) (.lit two64)]
-    | none => []
-  let seps := S.caps.flatMap fun c => S.caps.filterMap fun d =>
-    if c.id != d.id && c.cap.exclusive then
-      match bytesOf c.cap, bytesOf d.cap with
-      | some b, some b' => some (disjC n b b')
-      | _, _ => none
-    else none
-  S.facts.map (Constr.shift n) ++ regs ++ ent ++ ent' ++ bounds ++ seps
+The RV64 adapter to the shared view (`Rel/TypeView.lean`): `styView` reads a point type as a
+`TyView` and `styView_holds` proves its content from the point invariant `Inv`; the entailment
+check and its soundness are the shared ones. -/
 
-/-- The type `S` at a point entails `t` (over `var r`, the entry registers, and `hv side r`, the
-    registers at the point). -/
-def styEntails (side : Bool) (f : Fn) (S : STy) (t : Tm) : Bool :=
-  let l := litOf (norm t)
-  let L := [(l.1, !l.2)]
-  let K := tables L
-  Query.decide ⟨ranges K ++ exts K ++ L.flatMap (fun q => encF K q.1 q.2) ++ styHyps side f S K, .ff⟩
+/-- The view of a point type: its registers, facts and byte capabilities, and the entry registers
+    of the function's register variables. -/
+def styView (f : Fn) (S : STy) : TyView where
+  regs := S.regs.map fun p => (p.1.val, p.2)
+  facts := S.facts
+  ent := f.regVar.map fun p => (p.1.val, p.2)
+  caps := S.caps.filterMap fun c => (bytesOf c.cap).map fun b => (c.id, c.cap.exclusive, b)
 
-theorem styHyps_holds {f : Fn} {T : TokEnv} {P : Perm} {s0 : State} {ι0 : Val} {S : STy} {u : State}
-    {ι : Val} {F : TokFp} (side : Bool) (hst : f.StructSpec) (hι0 : ∀ r x, (r, x) ∈ f.regVar → ι0 x = (s0.reg r).toNat)
-    (hI : Inv f T P s0 ι0 S u ι F) (K : Tables) :
-    ∀ p ∈ styHyps side f S K, p.holds (ival (uniEnv side s0 u) K ι) := by
-  have hsh : ∀ c : Constr, (Constr.shift (K.size) c).holds
-      (ival (uniEnv side s0 u) K ι) ↔ c.holds ι := by
-    intro c; unfold Constr.holds; rw [Constr.eval_shift, ival_shift]
-  have hsE : ∀ e : IExpr, (IExpr.shift (K.size) e).eval
-      (ival (uniEnv side s0 u) K ι) = e.eval ι := by
-    intro e; rw [IExpr.eval_shift, ival_shift]
-  have hvx : ∀ x, ival (uniEnv side s0 u) K ι (x + K.size) = ι x := fun x => by
-    have := congrFun (ival_shift (uniEnv side s0 u) K ι) x; simpa using this
-  intro p hp
-  simp only [styHyps, List.mem_append, List.mem_map, List.mem_filterMap, List.mem_flatMap] at hp
-  rcases hp with ((((⟨c, hc, rfl⟩ | ⟨⟨r, e⟩, hre, hpe⟩) | ⟨⟨r, x⟩, hrx, hpe⟩) | ⟨⟨r, x⟩, hrx, hpe⟩) |
-    ⟨c, hc, hpc⟩) | ⟨c, hc, d, hd, hpd⟩
-  · exact (hsh c).2 (hI.facts c hc)
-  · cases hj : K.A.idxOf? (Tm.hv side r.val) with
-    | none => rw [hj] at hpe; cases hpe
-    | some j =>
-      rw [hj] at hpe; cases hpe
-      have hv : ival (uniEnv side s0 u) K ι j = ((u.reg r).toNat : Int) := by
-        simp only [ival, idx_lt hj, if_true, idx_get hj, Tm.W, Tm.eval, uniEnv, regN, r.isLt,
-          dif_pos]; simp [V.W]
-      have := hI.regs (r, e) hre
-      unfold HasInt at this
-      rw [dvd_ev, IExpr.eval_sub, IExpr.eval_var, hv, hsE]
-      unfold two64; dsimp only at this ⊢; omega
-  · cases hj : K.A.idxOf? (Tm.var r.val) with
-    | none => rw [hj] at hpe; cases hpe
-    | some j =>
-      rw [hj] at hpe; cases hpe
-      have hv : ival (uniEnv side s0 u) K ι j = ((s0.reg r).toNat : Int) := by
-        simp only [ival, idx_lt hj, if_true, idx_get hj, Tm.W_var, uniEnv, regN, r.isLt, dif_pos]
-      have hx : ι x = ((s0.reg r).toNat : Int) := by
-        rw [hI.prot x (by simp [Fn.protectedVars]; exact Or.inr ⟨r, hrx⟩), hι0 r x hrx]
-      rw [le_ev, IExpr.eval_var, IExpr.eval_var, hv, hvx, hx]; exact Int.le_refl _
-  · cases hj : K.A.idxOf? (Tm.var r.val) with
-    | none => rw [hj] at hpe; cases hpe
-    | some j =>
-      rw [hj] at hpe; cases hpe
-      have hv : ival (uniEnv side s0 u) K ι j = ((s0.reg r).toNat : Int) := by
-        simp only [ival, idx_lt hj, if_true, idx_get hj, Tm.W_var, uniEnv, regN, r.isLt, dif_pos]
-      have hx : ι x = ((s0.reg r).toNat : Int) := by
-        rw [hI.prot x (by simp [Fn.protectedVars]; exact Or.inr ⟨r, hrx⟩), hι0 r x hrx]
-      rw [le_ev, IExpr.eval_var, IExpr.eval_var, hv, hvx, hx]; exact Int.le_refl _
-  · revert hpc
-    cases hb : bytesOf c.cap with
-    | none => simp
+theorem styView_holds {f : Fn} {T : TokEnv} {P : Perm} {s0 : State} {ι0 : Val} {S : STy}
+    {u : State} {ι : Val} {F : TokFp}
+    (hι0 : ∀ r x, (r, x) ∈ f.regVar → ι0 x = (s0.reg r).toNat)
+    (hI : Inv f T P s0 ι0 S u ι F) : (styView f S).Holds (regN s0) (regN u) ι where
+  facts c hc := hI.facts c hc
+  regs p hp := by
+    obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hp
+    have : regN u q.1.val = u.reg q.1 := by simp [regN, q.1.isLt]
+    rw [this]; exact hI.regs q hq
+  ent p hp := by
+    obtain ⟨⟨r, x⟩, hrx, rfl⟩ := List.mem_map.1 hp
+    have : regN s0 r.val = s0.reg r := by simp [regN, r.isLt]
+    rw [this, hI.prot x (by simp [Fn.protectedVars]; exact Or.inr ⟨r, hrx⟩), hι0 r x hrx]
+  caps c hc := by
+    obtain ⟨c', hc', hb⟩ := List.mem_filterMap.1 hc
+    cases hb' : bytesOf c'.cap with
+    | none => rw [hb'] at hb; cases hb
     | some b =>
-      intro hpc
-      obtain ⟨hg, hk⟩ := bytesOf_some hb
-      have hv := hI.valid c hc
+      rw [hb'] at hb; cases hb
+      obtain ⟨hg, hk⟩ := bytesOf_some hb'
+      have hv := hI.valid c' hc'
       unfold Cap.valid at hv
       have := hv (by rw [Constr.holds, hg]; rfl)
       rw [hk] at this
       obtain ⟨h1, h2, h3, _⟩ := this
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hpc
-      rcases hpc with rfl | rfl | rfl
-      · rw [le_ev, IExpr.eval_lit, hsE]; exact h1
-      · rw [le_ev, IExpr.eval_lit, hsE]; exact h2
-      · rw [le_ev, IExpr.eval_add, IExpr.eval_lit, hsE, hsE]; unfold two64; exact h3
-  · revert hpd
-    split
-    · rename_i hcd
-      simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hcd
-      cases hb : bytesOf c.cap with
-      | none => simp
-      | some b =>
-        cases hb' : bytesOf d.cap with
-        | none => simp
-        | some b' =>
-          simp only [Option.some.injEq]
-          intro hpd; subst hpd
-          obtain ⟨hg, hk⟩ := bytesOf_some hb
-          obtain ⟨hg', hk'⟩ := bytesOf_some hb'
-          have vc := hI.valid c hc
-          have vd := hI.valid d hd
-          unfold Cap.valid at vc vd
-          have vc' := vc (by rw [Constr.holds, hg]; rfl)
-          have vd' := vd (by rw [Constr.holds, hg']; rfl)
-          rw [hk] at vc'; rw [hk'] at vd'
-          obtain ⟨c1, c2, c3, _⟩ := vc'
-          obtain ⟨d1, d2, d3, _⟩ := vd'
-          have hdis := bytes_disjoint _ _ _ _ c1 c3 d1 d3 (by
-            intro x hx hx'
-            apply hI.sep c hc d hd hcd.1 hcd.2 x
-            · exact ⟨b.region ι, by simp [Cap.regions, hg, hk, Constr.eval], hx⟩
-            · exact ⟨b'.region ι, by simp [Cap.regions, hg', hk', Constr.eval], hx'⟩)
-          unfold disjC Constr.holds
-          simp only [Constr.eval, Bool.or_eq_true]
-          rw [← Constr.holds, ← Constr.holds, ← Constr.holds, ← Constr.holds, le_ev, le_ev, le_ev,
-            le_ev]
-          simp only [IExpr.eval_add, IExpr.eval_lit, hsE]
-          omega
-    · simp
+      exact ⟨h1, h2, h3⟩
+  sep c hc d hd hne hex := by
+    obtain ⟨c', hc', hb⟩ := List.mem_filterMap.1 hc
+    obtain ⟨d', hd', hb2⟩ := List.mem_filterMap.1 hd
+    cases hbc : bytesOf c'.cap with
+    | none => rw [hbc] at hb; cases hb
+    | some b =>
+    cases hbd : bytesOf d'.cap with
+    | none => rw [hbd] at hb2; cases hb2
+    | some b' =>
+      rw [hbc] at hb; rw [hbd] at hb2; cases hb; cases hb2
+      obtain ⟨hg, hk⟩ := bytesOf_some hbc
+      obtain ⟨hg', hk'⟩ := bytesOf_some hbd
+      have vc := hI.valid c' hc'
+      have vd := hI.valid d' hd'
+      unfold Cap.valid at vc vd
+      have vc' := vc (by rw [Constr.holds, hg]; rfl)
+      have vd' := vd (by rw [Constr.holds, hg']; rfl)
+      rw [hk] at vc'; rw [hk'] at vd'
+      obtain ⟨c1, c2, c3, _⟩ := vc'
+      obtain ⟨d1, d2, d3, _⟩ := vd'
+      have hdis := bytes_disjoint _ _ _ _ c1 c3 d1 d3 (by
+        intro x hx hx'
+        apply hI.sep c' hc' d' hd' hne hex x
+        · exact ⟨b.region ι, by simp [Cap.regions, hg, hk, Constr.eval], hx⟩
+        · exact ⟨b'.region ι, by simp [Cap.regions, hg', hk', Constr.eval], hx'⟩)
+      exact hdis
+
+/-- The type `S` at a point entails `t` (over `var r`, the entry registers, and `hv side r`, the
+    registers at the point): the shared check on its view. -/
+def styEntails (side : Bool) (f : Fn) (S : STy) (t : Tm) : Bool :=
+  (styView f S).entails side t
 
 theorem styEntails_sound {f : Fn} {T : TokEnv} {P : Perm} {s0 : State} {ι0 : Val} {S : STy}
     {u : State} {ι : Val} {F : TokFp} {side : Bool} {t : Tm} (h : styEntails side f S t = true)
-    (hst : f.StructSpec) (hι0 : ∀ r x, (r, x) ∈ f.regVar → ι0 x = (s0.reg r).toNat)
-    (hI : Inv f T P s0 ι0 S u ι F) : t.B (uniEnv side s0 u) = true := by
-  unfold styEntails at h
-  apply Classical.byContradiction; intro hf
-  have hl := litOf_B (uniEnv side s0 u) (norm t)
-  rw [norm_B] at hl
-  have := Query.decide_sound h (ival (uniEnv side s0 u) (tables [((litOf (norm t)).1, !(litOf (norm t)).2)]) ι)
-    (by
-      intro p hp'
-      rcases List.mem_append.1 hp' with hp' | hp'
-      · rcases List.mem_append.1 hp' with hp' | hp'
-        · rcases List.mem_append.1 hp' with hp' | hp'
-          · exact ranges_holds _ _ p hp'
-          · exact exts_holds _ _ p hp'
-        · obtain ⟨q, hq, hp'⟩ := List.mem_flatMap.1 hp'
-          simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
-          subst hq
-          refine encF_holds _ _ _ _ ?_ p hp'
-          simp only; revert hl hf; cases t.B (uniEnv side s0 u) <;> cases (litOf (norm t)).1.B (uniEnv side s0 u) <;>
-            cases (litOf (norm t)).2 <;> simp
-      · exact styHyps_holds side hst hι0 hI _ p hp')
-  simp [Constr.holds, Constr.eval] at this
+    (hι0 : ∀ r x, (r, x) ∈ f.regVar → ι0 x = (s0.reg r).toNat)
+    (hI : Inv f T P s0 ι0 S u ι F) : t.B (uniEnv side s0 u) = true :=
+  TyView.entails_sound h (styView_holds hι0 hI) s0.mem
 
 /-! ## The cuts' unary facts -/
 
@@ -343,7 +268,7 @@ theorem uniCheck_sound {side : Bool} {f : Fn} {pc : Word} {fs : List Tm}
     split at hS
     · rename_i S hS'
       obtain ⟨ι, F, hI⟩ := hpt hx _ hk (by rw [hpc, hpcf]) S hS'
-      exact styEntails_sound (List.all_eq_true.1 hS t ht) hst
+      exact styEntails_sound (List.all_eq_true.1 hS t ht)
         (fun r x h => f.entryVal_reg hst a.1 s0 h) hI
     · cases hS
 
