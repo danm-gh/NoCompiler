@@ -76,7 +76,7 @@ theorem assignTransfer_sound {f : Fn} {E : Env32} {S S' : Ty} {ι : Val}
   | none =>
     simp [Fn.assignTransfer, hd, hv] at hc
     subst S'
-    obtain ⟨hnext, hlow⟩ := h.writeFresh_sound sf hd (Nat.le_max_left ..) word.isLt
+    obtain ⟨hnext, hlow⟩ := h.writeFresh_sound sf hd (Nat.le_max_left ..) (Generic.eval_lt_wordBound m value)
     exact ⟨m', _, rfl, hm'.symm ▸ hnext,
       hlow⟩
   | some x =>

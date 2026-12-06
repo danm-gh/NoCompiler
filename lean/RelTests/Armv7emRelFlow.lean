@@ -441,6 +441,16 @@ example : outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1002 0
 example : outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1002 0
     (.bCond 0 1 2) conditionInputs = .stuck := rfl
 
+private def extensionResult (signed half : Bool) (rot : Nat) : Option Word :=
+  let σ := NoCompiler.Rel.Gen.set operands 1 (.lit 0xabcdef89)
+  resultReg Reg4.r1 (outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1004 0
+    (.extend signed half Reg4.r1 Reg4.r1 rot 4) σ)
+
+example : extensionResult false false 0 = some 0x89 := by decide +kernel
+example : extensionResult true false 0 = some 0xffffff89 := by decide +kernel
+example : extensionResult false true 16 = some 0xabcd := by decide +kernel
+example : extensionResult true true 16 = some 0xffffabcd := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 
