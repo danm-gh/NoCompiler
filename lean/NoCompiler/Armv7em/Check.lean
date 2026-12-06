@@ -1,3 +1,4 @@
+import NoCompiler.Generic.TypedMemory
 import NoCompiler.Generic.Typed
 import NoCompiler.Armv7em.Sem
 import NoCompiler.Armv7em.BranchTransfer
@@ -37,7 +38,7 @@ structure Ty extends Generic.Typed.Ty Reg4 where
   flags : Option Flags32 := none
   it : BitVec 8 := 0#8
   /-- 4-byte aligned stack slots at `sp₀ + c` (`-stack ≤ c < 0`, `4 ∣ c`) holding `int32(e)`. -/
-  slots4 : List (Int × IExpr) := []
+  slots4 : Generic.Typed.Slots Int := []
   deriving DecidableEq, Repr
 
 namespace Ty
@@ -54,10 +55,10 @@ def addFacts (S : Ty) (ps : List Constr) : Ty :=
 
 def setSlot4 (S : Ty) (off : Int) (e : IExpr) : Ty :=
   -- Drop any slot overlapping [off, off + 4)
-  { S with slots4 := (off, e) :: S.slots4.filter (fun p => p.1 + 4 ≤ off || off + 4 ≤ p.1) }
+  { S with slots4 := Generic.Typed.Slots.after S.slots4 4 (some off) 4 (some e) }
 
 def killSlots (S : Ty) (lo hi : Int) : Ty :=
-  { S with slots4 := S.slots4.filter (fun p => p.1 + 4 ≤ lo || hi ≤ p.1) }
+  { S with slots4 := Generic.Typed.Slots.keep S.slots4 4 lo hi }
 
 def clearSlots (S : Ty) : Ty := { S with slots4 := [] }
 
@@ -370,9 +371,7 @@ def capCovers (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (needWrite : Bo
   else f.sig.borrow.any fun b =>
     match b.cap.kind with
     | .bytes bc =>
-      (!needWrite || bc.mode == .rw) &&
-      ent H (.le bc.base ea) &&
-      ent H (.le (ea.add (.lit (Int.ofNat width))) (bc.base.add bc.len))
+      Generic.Typed.byteAccessCheck (ent H) (!needWrite || bc.mode == .rw) bc ea (.lit (Int.ofNat width))
     | .token _ => false
 
 /-- Check if `[ea, ea + width)` lies within the stack region `[sp₀ - stack, sp₀)` and is aligned. -/
@@ -394,14 +393,9 @@ def memAccessOk (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (needWrite : 
 def storeUpdate (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (value : Option IExpr) : Ty :=
   if f.capCovers S ea width align true then S
   else
-    match f.stackOffset? S ea width align with
-    | some c =>
-      if width == 4 && c % 4 == 0 then
-        match value with
-        | some v => S.setSlot4 c v
-        | none => S.killSlots c (c + 4)
-      else S.killSlots c (c + Int.ofNat width)
-    | none => S.clearSlots
+    let off := f.stackOffset? S ea width align
+    let stored := off.bind fun c => if c % 4 == 0 then value else none
+    { S with slots4 := Generic.Typed.Slots.after S.slots4 4 off width stored }
 
 /-- Check a symbolic store address and update the affected slot facts. -/
 def storeAt (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (value : Option IExpr) : Option Ty :=
@@ -502,9 +496,7 @@ def applyCall (f : Fn) (S : Ty) (σg : Typed.Sig) (nextIt : BitVec 8) : Option T
         f.sig.borrow.any fun bf =>
           match bf.cap.kind with
           | .bytes bcf =>
-            (bcg.mode == .ro || bcf.mode == .rw) &&
-            ent H (.le bcf.base baseG) &&
-            ent H (.le (baseG.add lenG) (bcf.base.add bcf.len))
+            Generic.Typed.byteAccessCheck (ent H) (bcg.mode == .ro || bcf.mode == .rw) bcf baseG lenG
           | .token _ => false
       | .token _ => false
     -- 3b. Pairwise separation for callee rw borrows (disjoint byte ranges when ≥ 2 borrows)

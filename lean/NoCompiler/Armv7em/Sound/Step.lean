@@ -76,6 +76,95 @@ theorem pcOf_step {f : Fn} {k : Nat} {w : Nat}
   simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
   omega
 
+theorem even_or_one_toNat {x : Word32} (hx : x.getLsbD 0 = false) :
+    (x ||| 1#32).toNat = x.toNat + 1 := by
+  have hmod2 : x.toNat % 2 = 0 := by
+    rw [BitVec.getLsbD_eq_getElem (by omega), BitVec.getElem_eq_testBit_toNat, Nat.testBit_zero] at hx
+    have : x.toNat % 2 ≠ 1 := by simpa using hx
+    omega
+  have hnat : ∀ q : Nat, (2 * q) ||| 1 = 2 * q + 1 := fun q => by
+    apply Nat.eq_of_testBit_eq; intro j; rw [Nat.testBit_or]
+    cases j with
+    | zero => simp [Nat.testBit_zero]
+    | succ m =>
+      rw [Nat.testBit_succ, Nat.testBit_succ, Nat.testBit_succ,
+        show (1 : Nat) / 2 = 0 from rfl, Nat.zero_testBit, Bool.or_false]
+      congr 1; omega
+  have hq : x.toNat = 2 * (x.toNat / 2) := by omega
+  rw [BitVec.toNat_or, show (1#32 : Word32).toNat = 1 from rfl, hq, hnat, ← hq]
+
+theorem even_or_one_and_mask {x : Word32} (hx : x.getLsbD 0 = false) :
+    (x ||| 1#32) &&& 0xFFFFFFFE#32 = x := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro j hj
+  simp only [BitVec.getLsbD_and, BitVec.getLsbD_or]
+  cases j with
+  | zero => simpa using hx.symm
+  | succ m =>
+    have h1 : (1#32 : Word32).getLsbD (m + 1) = false := by
+      rw [BitVec.getLsbD_eq_getElem hj, BitVec.getElem_eq_testBit_toNat]; simp [Nat.testBit_succ]
+    have h2 : (0xFFFFFFFE#32 : Word32).getLsbD (m + 1) = true :=
+      (by decide : ∀ n : Fin 31, (0xFFFFFFFE#32 : Word32).getLsbD (n.val + 1) = true) ⟨m, by omega⟩
+    simp [h1, h2]
+
+private theorem bytesCap_fp_bounds {ι : Val} {F : TokFp32} {cap : Typed.Cap} {bc : Typed.BytesCap}
+    {x : Addr32} (hkind : cap.kind = .bytes bc) (hgrd : cap.guard = .tt)
+    (hb0 : 0 ≤ bc.base.eval ι) (hsum : bc.base.eval ι + bc.len.eval ι ≤ 2 ^ 32)
+    (hfp : Shared.CapW.fp ι F cap x) :
+    bc.base.eval ι ≤ (x.toNat : Int) ∧ (x.toNat : Int) < bc.base.eval ι + bc.len.eval ι := by
+  unfold Shared.CapW.fp Shared.CapW.regions at hfp
+  rw [hkind] at hfp
+  simp only [hgrd, Constr.eval, ↓reduceIte, List.mem_singleton,
+    exists_eq_left, Shared.Region.mem, Shared.CapW.bytesRegion, Shared.Region.ofInt] at hfp
+  have hbn : (BitVec.ofInt 32 (bc.base.eval ι)).toNat = (bc.base.eval ι).toNat := by
+    rw [BitVec.toNat_ofInt]
+    by_cases htop : bc.base.eval ι = 2 ^ 32
+    · exfalso; omega
+    · rw [Int.emod_eq_of_lt hb0 (by omega)]
+  have hxt := x.isLt
+  rw [BitVec.toNat_sub, hbn] at hfp
+  omega
+
+private theorem bytesCap_fp_sub {ι1 ι2 : Val} {F : TokFp32} {cap1 cap2 : Typed.Cap}
+    {bc1 bc2 : Typed.BytesCap} {x : Addr32}
+    (hk1 : cap1.kind = .bytes bc1) (hg1 : cap1.guard = .tt)
+    (hb1 : 0 ≤ bc1.base.eval ι1) (hs1 : bc1.base.eval ι1 + bc1.len.eval ι1 ≤ 2 ^ 32)
+    (hk2 : cap2.kind = .bytes bc2) (hg2 : cap2.guard = .tt)
+    (hb2 : 0 ≤ bc2.base.eval ι2) (hs2 : bc2.base.eval ι2 + bc2.len.eval ι2 ≤ 2 ^ 32)
+    (hle1 : bc2.base.eval ι2 ≤ bc1.base.eval ι1)
+    (hle2 : bc1.base.eval ι1 + bc1.len.eval ι1 ≤ bc2.base.eval ι2 + bc2.len.eval ι2)
+    (hfp : Shared.CapW.fp ι1 F cap1 x) : Shared.CapW.fp ι2 F cap2 x := by
+  have ⟨hxlo, hxhi⟩ := bytesCap_fp_bounds hk1 hg1 hb1 hs1 hfp
+  unfold Shared.CapW.fp Shared.CapW.regions
+  rw [hk2]
+  simp only [hg2, Constr.eval, ↓reduceIte, List.mem_singleton,
+    exists_eq_left, Shared.Region.mem, Shared.CapW.bytesRegion, Shared.Region.ofInt]
+  have hbn2 : (BitVec.ofInt 32 (bc2.base.eval ι2)).toNat = (bc2.base.eval ι2).toNat := by
+    rw [BitVec.toNat_ofInt]
+    by_cases htop : bc2.base.eval ι2 = 2 ^ 32
+    · exfalso; omega
+    · rw [Int.emod_eq_of_lt hb2 (by omega)]
+  have hxt := x.isLt
+  rw [BitVec.toNat_sub, hbn2]
+  omega
+
+private theorem stackRegion_sub {s0 s1 : State} {n0 n1 : Nat} {x : Addr32}
+    (hsp0 : n0 ≤ (s0.reg Reg4.sp).toNat)
+    (hlo : ((s0.reg Reg4.sp).toNat : Int) - n0 ≤ ((s1.reg Reg4.sp).toNat : Int) - n1)
+    (hhi : (s1.reg Reg4.sp).toNat ≤ (s0.reg Reg4.sp).toNat)
+    (hst : (Spec.stackRegion s1 n1).mem x) :
+    (Spec.stackRegion s0 n0).mem x := by
+  unfold Spec.stackRegion Shared.Region.mem at hst ⊢
+  dsimp only at hst ⊢
+  have hxt := x.isLt
+  have hsp0Lt := (s0.reg Reg4.sp).isLt
+  have hsp1Lt := (s1.reg Reg4.sp).isLt
+  have hn1Lt : n1 < 2 ^ 32 := by omega
+  have hn0Lt : n0 < 2 ^ 32 := by omega
+  rw [BitVec.toNat_sub, BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hn1Lt] at hst
+  rw [BitVec.toNat_sub, BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hn0Lt]
+  omega
+
 /-! ## `Holds` update helpers -/
 
 theorem Holds.setPc_it {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
@@ -140,94 +229,6 @@ theorem Holds.setReg_expr {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
   slots4 := fun p hp => by simpa [State.setReg, hrd] using h.slots4 p hp
   frame := by simpa [State.setReg, hrd] using h.frame
 
-theorem Holds.setFlags_none {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
-    (h : Holds f E S s ι) (n z c v : Bool) :
-    Holds f E { S with flags := none } (s.setNZCV n z c v) ι where
-  live := h.live
-  it := h.it
-  prot := h.prot
-  regs := fun p hp => by
-    have hreg : (s.setNZCV n z c v).reg p.1 = s.reg p.1 := by simp [State.reg, State.setNZCV]
-    rw [hreg]; exact h.regs p hp
-  facts := h.facts
-  flags := fun _ hfl => by cases hfl
-  slots4 := h.slots4
-  frame := h.frame
-
-theorem Holds.setNZC_none {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
-    (h : Holds f E S s ι) (n z c : Bool) :
-    Holds f E { S with flags := none } (s.setNZC n z c) ι where
-  live := h.live
-  it := h.it
-  prot := h.prot
-  regs := fun p hp => by
-    have hreg : (s.setNZC n z c).reg p.1 = s.reg p.1 := by simp [State.reg, State.setNZC]
-    rw [hreg]; exact h.regs p hp
-  facts := h.facts
-  flags := fun _ hfl => by cases hfl
-  slots4 := h.slots4
-  frame := h.frame
-
-theorem Holds.setQ_same {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
-    (h : Holds f E S s ι) (q : Bool) :
-    Holds f E S (s.setQ q) ι where
-  live := by unfold State.setQ; split <;> exact h.live
-  it := by unfold State.setQ; split <;> exact h.it
-  prot := h.prot
-  regs := fun p hp => by
-    have : (s.setQ q).reg p.1 = s.reg p.1 := by unfold State.setQ; split <;> simp [State.reg]
-    rw [this]; exact h.regs p hp
-  facts := h.facts
-  flags := fun fl hfl => by
-    obtain ⟨va, vb, hva, hvb, hN, hZ, hC, hV⟩ := h.flags fl hfl
-    unfold State.setQ; split
-    · exact ⟨va, vb, hva, hvb, hN, hZ, hC, hV⟩
-    · exact ⟨va, vb, hva, hvb, hN, hZ, hC, hV⟩
-  slots4 := fun p hp => by unfold State.setQ; split <;> exact h.slots4 p hp
-  frame := by unfold State.setQ; split <;> exact h.frame
-
-theorem Holds.setFlags_add {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
-    {va vb : Word32} {a b : IExpr}
-    (h : Holds f E S s ι) (ha : HasInt32 ι va a) (hb : HasInt32 ι vb b) :
-    Holds f E { S with flags := some { sub := false, a := a, b := b } }
-      (s.setNZCV (addWithCarry va vb false).1.msb ((addWithCarry va vb false).1 == 0#32)
-        (addWithCarry va vb false).2.1 (addWithCarry va vb false).2.2) ι where
-  live := h.live
-  it := h.it
-  prot := h.prot
-  regs := fun p hp => by
-    have hreg : (s.setNZCV (addWithCarry va vb false).1.msb ((addWithCarry va vb false).1 == 0#32)
-        (addWithCarry va vb false).2.1 (addWithCarry va vb false).2.2).reg p.1 = s.reg p.1 := by
-      simp [State.reg, State.setNZCV]
-    rw [hreg]; exact h.regs p hp
-  facts := h.facts
-  flags := fun fl hfl => by
-    cases hfl
-    exact ⟨va, vb, ha, hb, rfl, rfl, rfl, rfl⟩
-  slots4 := h.slots4
-  frame := h.frame
-
-theorem Holds.setFlags_sub {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
-    {va vb : Word32} {a b : IExpr}
-    (h : Holds f E S s ι) (ha : HasInt32 ι va a) (hb : HasInt32 ι vb b) :
-    Holds f E { S with flags := some { sub := true, a := a, b := b } }
-      (s.setNZCV (addWithCarry va (~~~vb) true).1.msb ((addWithCarry va (~~~vb) true).1 == 0#32)
-        (addWithCarry va (~~~vb) true).2.1 (addWithCarry va (~~~vb) true).2.2) ι where
-  live := h.live
-  it := h.it
-  prot := h.prot
-  regs := fun p hp => by
-    have hreg : (s.setNZCV (addWithCarry va (~~~vb) true).1.msb ((addWithCarry va (~~~vb) true).1 == 0#32)
-        (addWithCarry va (~~~vb) true).2.1 (addWithCarry va (~~~vb) true).2.2).reg p.1 = s.reg p.1 := by
-      simp [State.reg, State.setNZCV]
-    rw [hreg]; exact h.regs p hp
-  facts := h.facts
-  flags := fun fl hfl => by
-    cases hfl
-    exact ⟨va, vb, ha, hb, rfl, rfl, rfl, rfl⟩
-  slots4 := h.slots4
-  frame := h.frame
-
 /-! ### `maxVar` bounds and fresh variable update (`writeFresh`) -/
 
 private theorem foldr_max_ge {α : Type} (g : α → Nat) (l : List α) :
@@ -240,18 +241,6 @@ private theorem foldr_max_ge {α : Type} (g : α → Nat) (l : List α) :
     rcases List.mem_cons.1 hx with rfl | ht
     · exact Nat.le_max_left ..
     · exact Nat.le_trans (ih x ht) (Nat.le_max_right ..)
-
-private theorem foldr_max_le {α : Type} (g : α → Nat) (l : List α) (bound : Nat)
-    (h : ∀ x ∈ l, g x ≤ bound) : l.foldr (fun p m => max (g p) m) 0 ≤ bound := by
-  induction l with
-  | nil => exact Nat.zero_le _
-  | cons a t ih =>
-    simp only [List.foldr_cons]
-    exact Nat.max_le.2 ⟨h a (List.mem_cons_self ..), ih (fun x hx => h x (List.mem_cons_of_mem _ hx))⟩
-
-private theorem foldr_max_filter_le {α : Type} (g : α → Nat) (p : α → Bool) (l : List α) :
-    (l.filter p).foldr (fun x m => max (g x) m) 0 ≤ l.foldr (fun x m => max (g x) m) 0 :=
-  foldr_max_le g (l.filter p) _ (fun x hx => foldr_max_ge g l x (List.mem_filter.1 hx).1)
 
 theorem IExpr.var_le_maxVar (e : IExpr) {v : Var} (hv : v ∈ e.vars) : v ≤ e.maxVar := by
   unfold IExpr.vars at hv
@@ -325,7 +314,7 @@ theorem Holds.reval {f : Fn} {E : Env32} {S : Ty} {s : State} {ι ι' : Val}
     rw [hgeF x hlt]; exact h.prot x hx
   · intro p hp
     have heq := IExpr.eval_congr_vars p.2 (fun v hv => hge1 v (hmv.1 p hp v hv))
-    have := h.regs p hp; unfold HasInt32 at this ⊢; rwa [heq]
+    have := h.regs p hp; simp only [HasInt32, Shared.HasIntW] at this ⊢; rwa [heq]
   · intro p hp
     have heq := Constr.eval_congr_vars p (fun v hv => hge1 v (hmv.2.1 p hp v hv))
     have := h.facts p hp; unfold Constr.holds at this ⊢; rwa [heq]
@@ -377,26 +366,6 @@ theorem Ty.writeFresh_noPc {S : Ty} {rd : Reg4} {x b : Nat}
     (h : ∀ p ∈ S.regs, p.1 ≠ Reg4.pc) (hrd : rd ≠ Reg4.pc) :
     ∀ p ∈ (Fn.writeFresh S rd x b).regs, p.1 ≠ Reg4.pc :=
   Ty.setReg_noPc h hrd
-
-theorem Ty.setReg_maxVar {S : Ty} {rd : Reg4} {e : IExpr} :
-    (S.setReg rd e).maxVar ≤ max S.maxVar e.maxVar := by
-  unfold Ty.maxVar Ty.setReg
-  simp only [List.foldr_cons]
-  have h1 := foldr_max_filter_le (fun p : Reg4 × IExpr => p.2.maxVar) (fun p => p.1 != rd) S.regs
-  omega
-
-theorem Ty.writeFresh_maxVar {S : Ty} {rd : Reg4} {x b : Nat} :
-    (Fn.writeFresh S rd x b).maxVar ≤ max S.maxVar x := by
-  unfold Fn.writeFresh Ty.maxVar Ty.addFacts Ty.setReg
-  simp only [List.cons_append, List.nil_append, List.foldr_cons]
-  have h1 := foldr_max_filter_le (fun p : Reg4 × IExpr => p.2.maxVar) (fun p => p.1 != rd) S.regs
-  have hv : (IExpr.var x).maxVar = x := by simp [IExpr.maxVar, IExpr.var]
-  have hc1 : (Constr.le (.lit 0) (.var x)).maxVar = x := by
-    simp [Constr.maxVar, IExpr.maxVar, IExpr.lit, IExpr.var]
-  have hc2 : (Constr.lt (.var x) (.lit (Int.ofNat b))).maxVar = x := by
-    simp [Constr.lt, Constr.maxVar, IExpr.maxVar, IExpr.add, IExpr.lit, IExpr.var]
-  rw [hv, hc1, hc2]
-  omega
 
 /-! ### Memory write & stack-slot preservation helpers -/
 
@@ -464,11 +433,10 @@ theorem Holds.writeMem_killSlots {f : Fn} {E : Env32} {S : Ty} {s : State} {ι :
   facts := h.facts
   flags := h.flags
   slots4 := fun p hp => by
-    simp only [Ty.killSlots, List.mem_filter, Bool.or_eq_true, decide_eq_true_eq] at hp
-    obtain ⟨hm, hsep⟩ := hp
+    obtain ⟨hm, hsep⟩ := Generic.Typed.Slots.mem_keep.mp hp
     obtain ⟨hp1, hp2, hp4, hval⟩ := h.slots4 p hm
     refine ⟨hp1, hp2, hp4, ?_⟩
-    have hneq := stack_off_disj hpre hp1 hp2 hc1 hc2 (by rcases hsep with h1 | h2; exact .inl h1; exact .inr h2)
+    have hneq := stack_off_disj hpre hp1 hp2 hc1 hc2 hsep
     have heq := read32_writeLE_disj (m := s.mem) (v := val) hneq
     simpa [State.setMem, heq] using hval
   frame := fun x hnw => by
@@ -492,15 +460,15 @@ theorem Holds.writeMem_setSlot4 {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : 
   facts := h.facts
   flags := h.flags
   slots4 := fun p hp => by
-    simp only [Ty.setSlot4, Ty.killSlots, List.mem_cons, List.mem_filter,
-      Bool.or_eq_true, decide_eq_true_eq] at hp
-    rcases hp with rfl | ⟨hm, hsep⟩
+    change p ∈ (c, e) :: Generic.Typed.Slots.keep S.slots4 4 c (c + 4) at hp
+    rcases List.mem_cons.mp hp with rfl | hkept
     · refine ⟨hc1, hc2, hc4, ?_⟩
       have hread := read32_writeLE4 s.mem (E.s0.reg Reg4.sp + BitVec.ofInt 32 c) v
       simpa [State.setMem, hread] using hv
-    · obtain ⟨hp1, hp2, hp4, hval⟩ := h.slots4 p hm
+    · obtain ⟨hm, hsep⟩ := Generic.Typed.Slots.mem_keep.mp hkept
+      obtain ⟨hp1, hp2, hp4, hval⟩ := h.slots4 p hm
       refine ⟨hp1, hp2, hp4, ?_⟩
-      have hneq := stack_off_disj hpre hp1 hp2 hc1 hc2 (by rcases hsep with h1 | h2; exact .inl h1; exact .inr h2)
+      have hneq := stack_off_disj hpre hp1 hp2 hc1 hc2 hsep
       have heq := read32_writeLE_disj (m := s.mem) (v := v.toNat) hneq
       simpa [State.setMem, heq] using hval
   frame := fun x hnw => by
@@ -508,7 +476,7 @@ theorem Holds.writeMem_setSlot4 {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : 
     rw [writeLE_other_of_ne s.mem _ v.toNat 4 x (fun j hj heq => hnw (heq ▸ hperm j hj))]
     exact h.frame x hnw
 
-/-! ### `storeRegs` and `loadRegs` induction lemmas (`push`/`pop`/`ldm`/`stm`) -/
+/-! ### Store update and address helpers -/
 
 theorem bv_add_ofInt_ofNat (b : Addr32) (c : Int) (n : Nat) :
     (b + BitVec.ofInt 32 c) + BitVec.ofNat 32 n = b + BitVec.ofInt 32 (c + Int.ofNat n) := by
@@ -539,322 +507,24 @@ theorem storeUpdate_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {
     exact ⟨h.writeMem_cap hpre hperm ⟨b, hbm, hfp⟩, trivial, trivial⟩
   · simp only [hcap, Bool.false_eq_true, ↓reduceIte]
     cases hstack : f.stackOffset? S ea width align with
-    | none => exact ⟨h.writeMem_clearSlots hperm, rfl, rfl⟩
+    | none =>
+      exact ⟨h.writeMem_clearSlots hperm, trivial, trivial⟩
     | some c =>
       obtain ⟨rfl, hc1, hc2, _⟩ := stackOffset_sound sf h ha hstack
-      by_cases hs : width = 4 ∧ c % 4 = 0
-      · obtain ⟨rfl, hc4⟩ := hs
-        simp only [beq_self_eq_true, hc4, Bool.and_self, ↓reduceIte]
+      simp only [Option.bind_some, Generic.Typed.Slots.after]
+      by_cases hc4 : c % 4 = 0
+      · simp only [hc4, beq_self_eq_true, ↓reduceIte]
         cases hvalue : value with
-        | none => exact ⟨h.writeMem_killSlots hpre hc1 hc2 hperm, rfl, rfl⟩
+        | none => exact ⟨h.writeMem_killSlots hpre hc1 hc2 hperm, trivial, trivial⟩
         | some v =>
-          exact ⟨h.writeMem_setSlot4 hpre hc1 hc2 hc4 (hv v hvalue) hperm, rfl, rfl⟩
-      · simp only [Bool.and_eq_true, beq_iff_eq, hs, ↓reduceIte]
-        exact ⟨h.writeMem_killSlots hpre hc1 hc2 hperm, rfl, rfl⟩
-
-theorem storeRegs_frame {P : Perm32} {m0 : Addr32 → Byte} {s : State}
-    (regs : List Reg4) (a : Addr32) (m : Addr32 → Byte)
-    (hfr : Frame P m0 m)
-    (hperm : ∀ j < 4 * regs.length, P.writable (a + BitVec.ofNat 32 j)) :
-    Frame P m0 (storeRegs m a s regs) := by
-  induction regs generalizing a m with
-  | nil => exact hfr
-  | cons r rs ih =>
-    simp only [storeRegs, List.length_cons] at hperm ⊢
-    apply ih (a + 4#32) (writeLE m a (s.reg r).toNat 4)
-    · intro x hnw
-      rw [writeLE_other_of_ne m a (s.reg r).toNat 4 x (fun j hj heq => hnw (heq ▸ hperm j (by omega)))]
-      exact hfr x hnw
-    · intro j hj
-      have : (a + 4#32) + BitVec.ofNat 32 j = a + BitVec.ofNat 32 (4 + j) := by
-        apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
-      rw [this]; exact hperm (4 + j) (by omega)
-
-theorem storeRegs_disj {s : State} (regs : List Reg4) (a : Addr32) (m : Addr32 → Byte)
-    {b : Addr32} (hdisj : ∀ i < 4, ∀ j < 4 * regs.length, b + BitVec.ofNat 32 i ≠ a + BitVec.ofNat 32 j) :
-    read32 (storeRegs m a s regs) b = read32 m b := by
-  induction regs generalizing a m with
-  | nil => rfl
-  | cons r rs ih =>
-    simp only [storeRegs, List.length_cons] at hdisj ⊢
-    rw [ih (a + 4#32) (writeLE m a (s.reg r).toNat 4) (fun i hi j hj => by
-      have : (a + 4#32) + BitVec.ofNat 32 j = a + BitVec.ofNat 32 (4 + j) := by
-        apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
-      rw [this]; exact hdisj i hi (4 + j) (by omega))]
-    exact read32_writeLE_disj (m := m) (v := (s.reg r).toNat)
-      (fun i hi j hj => hdisj i hi j (by omega))
-
-theorem storeRegs_stack_slots {f : Fn} {E : Env32} {S0 : Ty} {s0_s : State} {ι : Val}
-    (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
-    (hS0 : Holds f E S0 s0_s ι)
-    (regs : List Reg4) (c0 : Int) (idx0 : Nat)
-    (hc1 : -(Int.ofNat f.sig.stack) ≤ c0 + Int.ofNat (4 * idx0))
-    (hc2 : c0 + Int.ofNat (4 * (idx0 + regs.length)) ≤ 0)
-    (hc4 : c0 % 4 = 0)
-    (hperm : ∀ j < 4 * regs.length,
-      ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).writable
-        ((E.s0.reg Reg4.sp + BitVec.ofInt 32 (c0 + Int.ofNat (4 * idx0))) + BitVec.ofNat 32 j))
-    (st : Ty) (m : Addr32 → Byte) (hm : Holds f E st (s0_s.setMem m) ι) :
-    let st' := (regs.zipIdx idx0).foldl (fun (acc : Ty) (r, j) =>
-      let off := c0 + Int.ofNat (4 * j)
-      match S0.reg r with
-      | some v => acc.setSlot4 off v
-      | none => acc.killSlots off (off + 4)) st
-    Holds f E st' (s0_s.setMem (storeRegs m (E.s0.reg Reg4.sp + BitVec.ofInt 32 (c0 + Int.ofNat (4 * idx0))) s0_s regs)) ι := by
-  induction regs generalizing idx0 st m with
-  | nil => exact hm
-  | cons r rs ih =>
-    simp only [List.zipIdx_cons, List.foldl_cons, storeRegs, List.length_cons] at hc2 hperm ⊢
-    have hcur1 : -(Int.ofNat f.sig.stack) ≤ c0 + Int.ofNat (4 * idx0) := hc1
-    have hcur2 : (c0 + Int.ofNat (4 * idx0)) + 4 ≤ 0 := by
-      simp only [Int.ofNat_eq_natCast] at hc2 ⊢; omega
-    have hcur4 : (c0 + Int.ofNat (4 * idx0)) % 4 = 0 := by
-      simp only [Int.ofNat_eq_natCast]; omega
-    have hstepPerm : ∀ j < 4, ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).writable
-        ((E.s0.reg Reg4.sp + BitVec.ofInt 32 (c0 + Int.ofNat (4 * idx0))) + BitVec.ofNat 32 j) :=
-      fun j hj => hperm j (by omega)
-    have hnext : Holds f E
-        (match S0.reg r with
-         | some v => st.setSlot4 (c0 + Int.ofNat (4 * idx0)) v
-         | none => st.killSlots (c0 + Int.ofNat (4 * idx0)) (c0 + Int.ofNat (4 * idx0) + 4))
-        (s0_s.setMem (writeLE m (E.s0.reg Reg4.sp + BitVec.ofInt 32 (c0 + Int.ofNat (4 * idx0))) (s0_s.reg r).toNat 4)) ι := by
-      cases hsr : S0.reg r with
-      | some ev =>
-        have hv : HasInt32 ι (s0_s.reg r) ev := hS0.regs (r, ev) (lookup_mem hsr)
-        simpa [State.setMem] using hm.writeMem_setSlot4 hpre hcur1 hcur2 hcur4 hv hstepPerm
-      | none =>
-        simpa [State.setMem] using hm.writeMem_killSlots hpre hcur1 hcur2 hstepPerm
-    have haddr : (E.s0.reg Reg4.sp + BitVec.ofInt 32 (c0 + Int.ofNat (4 * idx0))) + 4#32 =
-        E.s0.reg Reg4.sp + BitVec.ofInt 32 (c0 + Int.ofNat (4 * (idx0 + 1))) := by
-      rw [bv_add_ofInt_ofNat]; congr 2; simp only [Int.ofNat_eq_natCast]; omega
-    rw [haddr]
-    apply ih (idx0 + 1)
-      (by simp only [Int.ofNat_eq_natCast] at hc1 ⊢; omega)
-      (by simp only [Int.ofNat_eq_natCast] at hc2 ⊢; omega)
-    · intro j hj
-      have : (E.s0.reg Reg4.sp + BitVec.ofInt 32 (c0 + Int.ofNat (4 * (idx0 + 1)))) + BitVec.ofNat 32 j =
-          (E.s0.reg Reg4.sp + BitVec.ofInt 32 (c0 + Int.ofNat (4 * idx0))) + BitVec.ofNat 32 (4 + j) := by
-        rw [← haddr]; apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
-      rw [this]; exact hperm (4 + j) (by omega)
-    · exact hnext
-
-theorem loadRegs_fresh_sound {f : Fn} {E : Env32}
-    (sf : StructFacts f) (m : Addr32 → Byte) (regs : List Reg4)
-    (hnoPc : ∀ r ∈ regs, r ≠ Reg4.pc)
-    (a : Addr32) (x0 idx0 : Nat) (S : Ty) (s : State) (ι : Val)
-    (h : Holds f E S s ι)
-    (hSNoPc : ∀ p ∈ S.regs, p.1 ≠ Reg4.pc)
-    (hx : max f.fresh (S.maxVar + 1) ≤ x0 + idx0) :
-    let (s', pcv?) := loadRegs s m a regs
-    let S' := (regs.zipIdx idx0).foldl (fun st (r, j) => Fn.writeFresh st r (x0 + j) (2 ^ 32)) S
-    pcv? = none ∧ s'.mem = s.mem ∧ s'.pc = s.pc ∧ s'.itState = s.itState ∧
-    (∀ p ∈ S'.regs, p.1 ≠ Reg4.pc) ∧
-    ∃ ι', Holds f E S' s' ι' ∧ ∀ y < x0 + idx0, ι' y = ι y := by
-  induction regs generalizing a idx0 S s ι with
-  | nil =>
-    exact ⟨rfl, rfl, rfl, rfl, hSNoPc, ι, h, fun _ _ => rfl⟩
-  | cons r rs ih =>
-    simp only [loadRegs, List.zipIdx_cons, List.foldl_cons]
-    have hne : r ≠ Reg4.pc := hnoPc r (List.mem_cons_self ..)
-    simp only [hne, ↓reduceIte]
-    have hlt : (read32 m a).toNat < 2 ^ 32 := (read32 m a).isLt
-    obtain ⟨h1, hlow1⟩ := h.writeFresh_sound sf hne hx hlt
-    have hmv1 : (Fn.writeFresh S r (x0 + idx0) (2 ^ 32)).maxVar ≤ max S.maxVar (x0 + idx0) :=
-      Ty.writeFresh_maxVar
-    have hx' : max f.fresh ((Fn.writeFresh S r (x0 + idx0) (2 ^ 32)).maxVar + 1) ≤ x0 + (idx0 + 1) := by
-      have ⟨hxf, hxs⟩ := Nat.max_le.1 hx
-      exact Nat.max_le.2 ⟨by omega, by omega⟩
-    obtain ⟨hpcv, hmem, hpc, hit, hnoPc', ι', h', hlow'⟩ :=
-      ih (fun r' hr' => hnoPc r' (List.mem_cons_of_mem _ hr')) (a + 4#32) (idx0 + 1) _ _ _ h1
-        (Ty.writeFresh_noPc hSNoPc hne) hx'
-    refine ⟨hpcv, ?_, ?_, ?_, hnoPc', ι', h', fun y hy => ?_⟩
-    · simpa [State.setReg, hne] using hmem
-    · simpa [State.setReg, hne] using hpc
-    · simpa [State.setReg, hne] using hit
-    · rw [hlow' y (by omega)]; exact hlow1 y hy
-
-theorem loadRegs_pop_loop {f : Fn} {E : Env32} {S0 : Ty} {s0_s : State} {ι0 : Val}
-    (sf : StructFacts f) (hS0 : Holds f E S0 s0_s ι0)
-    (regs : List Reg4) (c0? : Option Int) (baseAddr : Addr32) (idx0 : Nat)
-    (hc0 : ∀ c0, c0? = some c0 → baseAddr = E.s0.reg Reg4.sp + BitVec.ofInt 32 c0)
-    (x0 : Nat) (hx0 : max f.fresh (S0.maxVar + 1) ≤ x0)
-    (S : Ty) (s : State) (ι : Val) (pcE0 : Option IExpr)
-    (h : Holds f E S s ι)
-    (hι0 : ∀ y < x0, ι y = ι0 y)
-    (hx : max f.fresh (S.maxVar + 1) ≤ x0 + idx0)
-    (hnoPc : ∀ p ∈ S.regs, p.1 ≠ Reg4.pc)
-    (hnodup : regs.Nodup) :
-    let (s', pcv?) := loadRegs s s0_s.mem (baseAddr + BitVec.ofNat 32 (4 * idx0)) regs
-    let (S', pcE') := (regs.zipIdx idx0).foldl (fun (st, pcE) (r, j) =>
-      let val? := c0?.bind (fun c0 => S0.getSlot4 (c0 + Int.ofNat (4 * j)))
-      if r == Reg4.pc then (st, val?)
-      else match val? with
-        | some ev => (st.setReg r ev, pcE)
-        | none => (Fn.writeFresh st r (x0 + j) (2 ^ 32), pcE)) (S, pcE0)
-    s'.mem = s.mem ∧ s'.pc = s.pc ∧ s'.itState = s.itState ∧
-    (∀ p ∈ S'.regs, p.1 ≠ Reg4.pc) ∧
-    (pcv?.isSome = regs.contains Reg4.pc) ∧
-    (∀ pcv, pcv? = some pcv → ∀ e, pcE' = some e → HasInt32 ι0 pcv e) ∧
-    ∃ ι', Holds f E S' s' ι' ∧ ∀ y < x0 + idx0, ι' y = ι y := by
-  induction regs generalizing idx0 S s ι pcE0 with
-  | nil =>
-    refine ⟨rfl, rfl, rfl, hnoPc, rfl, (fun _ hnone _ _ => nomatch hnone), ι, h, fun _ _ => rfl⟩
-  | cons r rs ih =>
-    simp only [loadRegs, List.zipIdx_cons, List.foldl_cons, List.nodup_cons] at hnodup ⊢
-    have hnextAddr : (baseAddr + BitVec.ofNat 32 (4 * idx0)) + 4#32 =
-        baseAddr + BitVec.ofNat 32 (4 * (idx0 + 1)) := by
-      apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
-    rw [hnextAddr]
-    by_cases hrpc : r = Reg4.pc
-    · subst hrpc
-      simp only [↓reduceIte, beq_self_eq_true]
-      have hnotIn : Reg4.pc ∉ rs := hnodup.1
-      have ihRes := ih (idx0 + 1) S s ι (c0?.bind fun c0 => S0.getSlot4 (c0 + Int.ofNat (4 * idx0)))
-        h hι0 (Nat.le_trans hx (by omega)) hnoPc hnodup.2
-      dsimp only at ihRes
-      obtain ⟨hmem, hpc, hit, hnoPc', _, _, ι', h', hlow'⟩ := ihRes
-      have hpcE_keep : ∀ (l : List Reg4) (k : Nat) (st : Ty) (pe : Option IExpr),
-          Reg4.pc ∉ l →
-          ((l.zipIdx k).foldl (fun (st, pcE) (r, j) =>
-            let val? := c0?.bind (fun c0 => S0.getSlot4 (c0 + Int.ofNat (4 * j)))
-            if r == Reg4.pc then (st, val?)
-            else match val? with
-              | some ev => (st.setReg r ev, pcE)
-              | none => (Fn.writeFresh st r (x0 + j) (2 ^ 32), pcE)) (st, pe)).2 = pe := by
-        intro l
-        induction l with
-        | nil => intro _ _ _ _; rfl
-        | cons z zs ihz =>
-          intro k st pe hz
-          simp only [List.zipIdx_cons, List.foldl_cons]
-          have hne : (z == Reg4.pc) = false := beq_false_of_ne (fun he => hz (he ▸ List.mem_cons_self ..))
-          simp only [hne, Bool.false_eq_true, ↓reduceIte]
-          split <;> exact ihz (k + 1) _ pe (fun hm => hz (List.mem_cons_of_mem _ hm))
-      have hcontT : (Reg4.pc :: rs).contains Reg4.pc = true := by
-        simp [List.contains, List.elem]
-      refine ⟨hmem, hpc, hit, hnoPc', by simp [hcontT], ?_, ι', h', fun y hy => hlow' y (by omega)⟩
-      intro pcv hpcv e he
-      cases hpcv
-      rw [hpcE_keep rs (idx0 + 1) S _ hnotIn] at he
-      cases hc : c0? with
-      | none => rw [hc] at he; cases he
-      | some c0 =>
-        rw [hc] at he
-        simp only [Option.bind_some] at he
-        have hsl := hS0.slots4 (c0 + Int.ofNat (4 * idx0), e) (lookup_mem he)
-        have ha := hc0 c0 hc
-        rw [ha, bv_add_ofInt_ofNat]
-        exact hsl.2.2.2
-    · have hrpcB : (r == Reg4.pc) = false := beq_false_of_ne hrpc
-      simp only [hrpc, ↓reduceIte, hrpcB, Bool.false_eq_true]
-      have hcontEq : (r :: rs).contains Reg4.pc = rs.contains Reg4.pc := by
-        have hrpcB' : (Reg4.pc == r) = false := beq_false_of_ne (Ne.symm hrpc)
-        simp only [List.contains_cons, hrpcB', Bool.false_or]
-      cases hval : c0?.bind (fun c0 => S0.getSlot4 (c0 + Int.ofNat (4 * idx0))) with
-      | some ev =>
-        have hv0 : HasInt32 ι0 (read32 s0_s.mem (baseAddr + BitVec.ofNat 32 (4 * idx0))) ev := by
-          cases hc : c0? with
-          | none => rw [hc] at hval; cases hval
-          | some c0 =>
-            rw [hc] at hval; simp only [Option.bind_some] at hval
-            have hsl := hS0.slots4 (c0 + Int.ofNat (4 * idx0), ev) (lookup_mem hval)
-            rw [hc0 c0 hc, bv_add_ofInt_ofNat]; exact hsl.2.2.2
-        have hv : HasInt32 ι (read32 s0_s.mem (baseAddr + BitVec.ofNat 32 (4 * idx0))) ev := by
-          cases hc : c0? with
-          | none => rw [hc] at hval; cases hval
-          | some c0 =>
-            rw [hc] at hval; simp only [Option.bind_some] at hval
-            have heq := IExpr.eval_congr_vars ev (fun v hv' =>
-              hι0 v (Nat.lt_of_lt_of_le (Nat.lt_succ_of_le (S0.maxVar_bound.2.2.2 _ (lookup_mem hval) v hv'))
-                (Nat.max_le.1 hx0).2))
-            unfold HasInt32 at hv0 ⊢; rwa [heq]
-        have h1 := h.setReg_expr hrpc hv
-        have hevMax : ev.maxVar ≤ S0.maxVar := by
-          cases hc : c0? with
-          | none => rw [hc] at hval; cases hval
-          | some c0 =>
-            rw [hc] at hval; simp only [Option.bind_some] at hval
-            unfold Ty.maxVar
-            exact Nat.le_trans (foldr_max_ge (fun q : Int × IExpr => q.2.maxVar) S0.slots4 _ (lookup_mem hval))
-              (Nat.le_trans (Nat.le_max_right ..) (Nat.le_trans (Nat.le_max_right ..) (Nat.le_max_right ..)))
-        have hmv1 : (S.setReg r ev).maxVar ≤ max S.maxVar S0.maxVar :=
-          Nat.le_trans Ty.setReg_maxVar (Nat.max_le.2 ⟨Nat.le_max_left .., Nat.le_trans hevMax (Nat.le_max_right ..)⟩)
-        have hx' : max f.fresh ((S.setReg r ev).maxVar + 1) ≤ x0 + (idx0 + 1) := by
-          have ⟨hxf, hxs⟩ := Nat.max_le.1 hx
-          have ⟨_, hxs0⟩ := Nat.max_le.1 hx0
-          exact Nat.max_le.2 ⟨by omega, by omega⟩
-        have ihRes := ih (idx0 + 1) (S.setReg r ev) (s.setReg r (read32 s0_s.mem (baseAddr + BitVec.ofNat 32 (4 * idx0))))
-          ι pcE0 h1 hι0 hx' (Ty.setReg_noPc hnoPc hrpc) hnodup.2
-        dsimp only at ihRes
-        obtain ⟨hmem, hpc, hit, hnoPc', hisSome, hpcOk, ι', h', hlow'⟩ := ihRes
-        refine ⟨by simpa [State.setReg, hrpc] using hmem, by simpa [State.setReg, hrpc] using hpc,
-          by simpa [State.setReg, hrpc] using hit, hnoPc', by rw [hcontEq]; exact hisSome,
-          hpcOk, ι', h', fun y hy => hlow' y (by omega)⟩
-      | none =>
-        have hlt : (read32 s0_s.mem (baseAddr + BitVec.ofNat 32 (4 * idx0))).toNat < 2 ^ 32 :=
-          (read32 s0_s.mem _).isLt
-        obtain ⟨h1, hlow1⟩ := h.writeFresh_sound sf hrpc hx hlt
-        have hmv1 : (Fn.writeFresh S r (x0 + idx0) (2 ^ 32)).maxVar ≤ max S.maxVar (x0 + idx0) :=
-          Ty.writeFresh_maxVar
-        have hx' : max f.fresh ((Fn.writeFresh S r (x0 + idx0) (2 ^ 32)).maxVar + 1) ≤ x0 + (idx0 + 1) := by
-          have ⟨hxf, hxs⟩ := Nat.max_le.1 hx
-          exact Nat.max_le.2 ⟨by omega, by omega⟩
-        have ihRes := ih (idx0 + 1) (Fn.writeFresh S r (x0 + idx0) (2 ^ 32))
-          (s.setReg r (read32 s0_s.mem (baseAddr + BitVec.ofNat 32 (4 * idx0))))
-          _ pcE0 h1 (fun y hy => by exact (hlow1 y (by omega)).trans (hι0 y hy))
-          hx' (Ty.writeFresh_noPc hnoPc hrpc) hnodup.2
-        dsimp only at ihRes
-        obtain ⟨hmem, hpc, hit, hnoPc', hisSome, hpcOk, ι', h', hlow'⟩ := ihRes
-        refine ⟨by simpa [State.setReg, hrpc] using hmem, by simpa [State.setReg, hrpc] using hpc,
-          by simpa [State.setReg, hrpc] using hit, hnoPc', by rw [hcontEq]; exact hisSome,
-          hpcOk, ι', h', fun y hy => ?_⟩
-        exact (hlow' y (by omega)).trans (hlow1 y hy)
-
-theorem regListIndices_nodup (rl : BitVec 16) : (regListIndices rl).Nodup := by
-  unfold regListIndices
-  suffices ∀ (l : List Nat), l.Nodup →
-      (l.filterMap (fun i => if h : i < 16 then if rl.getLsbD i then some (⟨i, h⟩ : Reg4) else none else none)).Nodup by
-    exact this (List.range 16) List.nodup_range
-  intro l
-  induction l with
-  | nil => intro _; exact .nil
-  | cons a t ih =>
-    intro hnd
-    simp only [List.nodup_cons] at hnd
-    simp only [List.filterMap_cons]
-    by_cases ha : a < 16
-    · simp only [ha, ↓reduceDIte]
-      cases rl.getLsbD a
-      · exact ih hnd.2
-      · simp only [↓reduceIte, List.nodup_cons]
-        refine ⟨?_, ih hnd.2⟩
-        intro hm
-        obtain ⟨j, hj, hjeq⟩ := List.mem_filterMap.1 hm
-        by_cases hjl : j < 16
-        · simp only [hjl, ↓reduceDIte] at hjeq
-          split at hjeq
-          · simp only [Option.some.injEq, Fin.mk.injEq] at hjeq
-            exact hnd.1 (hjeq ▸ hj)
-          · cases hjeq
-        · simp [hjl] at hjeq
-    · simp only [ha, ↓reduceDIte]; exact ih hnd.2
-
-theorem regListIndices_mem_getLsbD {rl : BitVec 16} {r : Reg4} :
-    r ∈ regListIndices rl ↔ rl.getLsbD r.val = true := by
-  unfold regListIndices
-  constructor
-  · intro hm
-    obtain ⟨i, _, hEq⟩ := List.mem_filterMap.1 hm
-    by_cases hi : i < 16
-    · simp only [hi, ↓reduceDIte] at hEq
-      cases hlsb : rl.getLsbD i
-      · simp [hlsb] at hEq
-      · simp only [hlsb, ↓reduceIte, Option.some.injEq] at hEq
-        subst hEq; exact hlsb
-    · simp [hi] at hEq
-  · intro hlsb
-    refine List.mem_filterMap.2 ⟨r.val, List.mem_range.2 r.isLt, ?_⟩
-    simp only [r.isLt, ↓reduceDIte, hlsb, ↓reduceIte, Fin.eta]
+          by_cases hw4 : width = 4
+          · subst hw4
+            exact ⟨h.writeMem_setSlot4 hpre hc1 hc2 hc4 (hv v hvalue) hperm, trivial, trivial⟩
+          · simp only [hw4, ↓reduceIte]
+            exact ⟨h.writeMem_killSlots hpre hc1 hc2 hperm, trivial, trivial⟩
+      · have hne4 : (c % 4 == 0) = false := beq_false_of_ne hc4
+        simp only [hne4, Bool.false_eq_true, ↓reduceIte]
+        exact ⟨h.writeMem_killSlots hpre hc1 hc2 hperm, trivial, trivial⟩
 
 /-! ## Callee environment & `applyCall_sound` -/
 
@@ -900,8 +570,24 @@ theorem rank_congr {f : Fn} (sf : StructFacts f) {k : Nat} {ι ι' : Val}
       rw [hls K (List.mem_cons_self ..)]
   exact go f.spans (spans_meas sf h)
 
+/-- A local checked transition or a summarized call. A leaf can only take the first case. -/
+inductive PointProgress (prof : Profile) (c : Code) (f : Fn) (E : Env32) (D : Dom32)
+    (a : Nat × Val) (s : State) : Prop where
+  | one (inside : InD D s) {t : State}
+      (step : Step prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) s t)
+      (post : PointPost f E D a t)
+  | call (hasCallee : f.callees ≠ [])
+      (reach : Reach prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D
+        (PointPost f E D a) s)
+
+theorem PointProgress.toReach {prof c f E D a s} (h : PointProgress prof c f E D a s) :
+    Reach prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D (PointPost f E D a) s := by
+  cases h with
+  | one hd hs hp => exact Core.Reach.one hd ⟨_, hs⟩ (fun _ ht => Step.det hs ht ▸ hp)
+  | call _ hr => exact hr
+
 /-- Lift a single non-call instruction step landing at `k'` with checked edge `f.edgeOk k k' S'`
-    into `Reach ... (PointPost f E D (k, ι)) s`. -/
+    into a local checked transition. -/
 theorem step_to_edge {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32}
     {S' : Ty} {s s' : State} {ι ι' : Val} {k k' : Nat}
     (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
@@ -910,15 +596,13 @@ theorem step_to_edge {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32
     (hpc' : s'.pc = f.pcOf k') (hholds' : Holds f E S' s' ι')
     (hlow : ∀ x < f.fresh, ι' x = ι x)
     (hedge : f.edgeOk k k' S' = true) :
-    Reach prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D (PointPost f E D (k, ι)) s := by
-  refine Core.Reach.one hd ⟨s', hstep⟩ ?_
-  intro t ht
-  rw [← Step.det hstep ht]
+    PointProgress prof c f E D (k, ι) s := by
+  refine .one hd hstep ?_
   obtain ⟨hk', S'', ι'', hS'', hholds'', hrk⟩ := edgeOk_sound sf he hpre hk hholds' hedge
   rw [rank_congr sf hlow] at hrk
   exact .inr ⟨(k', ι''), ⟨hk', hpc', S'', hS'', hholds''⟩, hrk⟩
 
-/-- Lift a single return instruction step (`bx lr` or `pop {..., pc}`) into `Reach`. -/
+/-- Lift a single return instruction step (`bx lr` or `pop {..., pc}`) into a local checked transition. -/
 theorem step_to_ret {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32}
     {S : Ty} {s s' : State} {ι : Val} {ι' : Val} {k : Nat}
     (sf : StructFacts f) (he : Entry D f.entry E.s0) (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
@@ -927,10 +611,8 @@ theorem step_to_ret {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Dom32}
     (hpc' : s'.pc = returnPc (E.s0.reg Reg4.lr)) (hit' : s'.itState = 0#8)
     (hholds' : Holds f E S s' ι')
     (hret : f.retOk S = true) :
-    Reach prof c ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) D (PointPost f E D (k, ι)) s := by
-  refine Core.Reach.one hd ⟨s', hstep⟩ ?_
-  intro t ht
-  rw [← Step.det hstep ht]
+    PointProgress prof c f E D (k, ι) s := by
+  refine .one hd hstep ?_
   obtain ⟨hpres, hpost⟩ := retOk_sound sf he hpre hholds' hret
   refine .inl ⟨?_, ⟨hholds'.live, hpc', hit', hpres, hpost⟩, hholds'.frame⟩
   intro ⟨hmem, _⟩
@@ -1136,9 +818,7 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         f.sig.borrow.any (fun bf =>
           match bf.cap.kind with
           | .bytes bcf =>
-            (bcg.mode == .ro || bcf.mode == .rw) &&
-            ent (f.hypsOf S) (.le bcf.base baseG) &&
-            ent (f.hypsOf S) (.le (baseG.add lenG) (bcf.base.add bcf.len))
+            Generic.Typed.byteAccessCheck (ent (f.hypsOf S)) (bcg.mode == .ro || bcf.mode == .rw) bcf baseG lenG
           | .token _ => false)
       | .token _ => false) &&
     (σg.borrow.zipIdx).all (fun (bi, i) =>
@@ -1179,53 +859,18 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
   have hretPc : returnPc (s1.reg Reg4.lr) = f.pcOf (k + 1) := by
     unfold returnPc
     rw [hs1_lr]
-    have hev := pcOf_even sf (k + 1)
-    have hbit : ∀ (x : Word32), x.getLsbD 0 = false → (x ||| 1#32) &&& 0xFFFFFFFE#32 = x := by
-      intro x hx
-      apply BitVec.eq_of_getLsbD_eq
-      intro i hi
-      simp only [BitVec.getLsbD_and, BitVec.getLsbD_or]
-      cases i with
-      | zero => simpa using hx.symm
-      | succ j =>
-        have h1 : (1#32 : Word32).getLsbD (j + 1) = false := by
-          have : j + 1 < 32 := hi
-          rw [BitVec.getLsbD_eq_getElem this, BitVec.getElem_eq_testBit_toNat]
-          simp [Nat.testBit_succ]
-        have h2 : (0xFFFFFFFE#32 : Word32).getLsbD (j + 1) = true := by
-          have hlt : j + 1 < 32 := hi
-          revert hlt; generalize j = m
-          intro hlt
-          have : m < 31 := by omega
-          have hdec : ∀ (n : Fin 31), (0xFFFFFFFE#32 : Word32).getLsbD (n.val + 1) = true := by decide
-          exact hdec ⟨m, this⟩
-        simp [h1, h2]
-    exact hbit (f.pcOf (k + 1)) hev
+    exact even_or_one_and_mask (pcOf_even sf (k + 1))
   have hEntryG : Entry Dg tgt s1 := by
     refine ⟨hs1_pc, htgtEven, hs1_halted, by rw [hs1_it, hIt0], ?_, ?_, ?_, ?_⟩
     · rw [hs1_lr]; simp
-    · rw [hs1_lr]
+    · rw [hs1_lr, even_or_one_toNat (pcOf_even sf (k + 1))]
       have hlt : (f.pcOf (k + 1)).toNat < 0xF0000000 := pcOf_lt_exc sf (Nat.succ_le_of_lt hk)
       have hev := pcOf_even sf (k + 1)
       have hmod2 : (f.pcOf (k + 1)).toNat % 2 = 0 := by
         rw [BitVec.getLsbD_eq_getElem (by omega), BitVec.getElem_eq_testBit_toNat, Nat.testBit_zero] at hev
         have : (f.pcOf (k + 1)).toNat % 2 ≠ 1 := by simpa using hev
         omega
-      have hor : ((f.pcOf (k + 1)) ||| 1#32).toNat = (f.pcOf (k + 1)).toNat + 1 := by
-        have hnat : ∀ q : Nat, (2 * q) ||| 1 = 2 * q + 1 := fun q => by
-          apply Nat.eq_of_testBit_eq
-          intro i
-          rw [Nat.testBit_or]
-          cases i with
-          | zero => simp [Nat.testBit_zero]
-          | succ j =>
-            rw [Nat.testBit_succ, Nat.testBit_succ, Nat.testBit_succ]
-            have h10 : (1 : Nat) / 2 = 0 := rfl
-            rw [h10, Nat.zero_testBit, Bool.or_false]
-            congr 1; omega
-        have hq : (f.pcOf (k + 1)).toNat = 2 * ((f.pcOf (k + 1)).toNat / 2) := by omega
-        rw [BitVec.toNat_or, show (1#32 : Word32).toNat = 1 from rfl, hq, hnat, ← hq]
-      rw [hor]; omega
+      omega
     · rw [hretPc]
       by_cases hlt1 : k + 1 < f.size
       · exact hDgApart _ (pcOf_mem sf hlt1)
@@ -1255,12 +900,13 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
     obtain ⟨⟨⟨hb0, hl0⟩, hsum⟩, bf, hbfm, hbfOk⟩ := hcb
     obtain ⟨_, bcf, hbfKind, hbfFlds, hbfHp, hbfGrd⟩ := sf.sigF.borrowOk bf hbfm
     rw [hbfKind] at hbfOk
-    simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hbfOk
+    obtain ⟨⟨hmode, hloB⟩, hhiB⟩ := Generic.Typed.byteAccessCheck_spec.mp hbfOk
+    simp only [Bool.or_eq_true, beq_iff_eq] at hmode
     have e1 := ent_sound hb0 ι hH
     have e2 := ent_sound hl0 ι hH
     have e3 := ent_sound hsum ι hH
-    have e4 := ent_sound hbfOk.1.2 ι hH
-    have e5 := ent_sound hbfOk.2 ι hH
+    have e4 := ent_sound hloB ι hH
+    have e5 := ent_sound hhiB ι hH
     simp only [Constr.holds, Constr.eval, IExpr.eval_lit, IExpr.eval_add,
       decide_eq_true_eq, hθ_eval] at e1 e2 e3 e4 e5
     have hιpBase : bcf.base.eval ι = bcf.base.eval E.ιp :=
@@ -1277,7 +923,7 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         exact entryVal_param (fun u hu => (sf.regVarDisj u hu).1) E.ιp E.s0 hvm)
     rw [hιpBase] at e4 e5; rw [hιpLen] at e5
     exact ⟨bcg, hkind, hflds, hhp, hgrd, e1, e2, e3, bf, hbfm, bcf, hbfKind, hbfFlds, hbfHp, hbfGrd,
-      hbfOk.1.1, e4, e5⟩
+      hmode, e4, e5⟩
   have hPreG : Sig32.Pre σg E.T ιg E.F s1 := by
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
     · intro p hp
@@ -1334,30 +980,8 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
       have hsep2 := hsep _ hbjMem
       have hneB : (i == j) = false := beq_false_of_ne hij
       simp only [hneB, Bool.false_eq_true, ↓reduceIte, hkj, Bool.or_eq_true] at hsep2
-      have hxi : bci.base.eval ιg ≤ (x.toNat : Int) ∧ (x.toNat : Int) < bci.base.eval ιg + bci.len.eval ιg := by
-        unfold Shared.CapW.fp Shared.CapW.regions at hfp1
-        rw [hki] at hfp1
-        simp only [hgi, Constr.holds, Constr.eval, ↓reduceIte, List.mem_singleton,
-          exists_eq_left, Shared.Region.mem, Shared.CapW.bytesRegion, Shared.Region.ofInt] at hfp1
-        have hbn : (BitVec.ofInt 32 (bci.base.eval ιg)).toNat = (bci.base.eval ιg).toNat := by
-          rw [BitVec.toNat_ofInt]; by_cases htop : bci.base.eval ιg = 2 ^ 32
-          · exfalso; omega
-          · rw [Int.emod_eq_of_lt hb0i (by omega)]
-        have hxt := x.isLt
-        rw [BitVec.toNat_sub, hbn] at hfp1
-        omega
-      have hxj : bcj.base.eval ιg ≤ (x.toNat : Int) ∧ (x.toNat : Int) < bcj.base.eval ιg + bcj.len.eval ιg := by
-        unfold Shared.CapW.fp Shared.CapW.regions at hfp2
-        rw [hkj] at hfp2
-        simp only [hgj, Constr.eval, ↓reduceIte, List.mem_singleton,
-          exists_eq_left, Shared.Region.mem, Shared.CapW.bytesRegion, Shared.Region.ofInt] at hfp2
-        have hbn : (BitVec.ofInt 32 (bcj.base.eval ιg)).toNat = (bcj.base.eval ιg).toNat := by
-          rw [BitVec.toNat_ofInt]; by_cases htop : bcj.base.eval ιg = 2 ^ 32
-          · exfalso; omega
-          · rw [Int.emod_eq_of_lt hb0j (by omega)]
-        have hxt := x.isLt
-        rw [BitVec.toNat_sub, hbn] at hfp2
-        omega
+      have hxi := bytesCap_fp_bounds hki hgi hb0i hsumi hfp1
+      have hxj := bytesCap_fp_bounds hkj hgj hb0j hsumj hfp2
       rcases hsep2 with hle1 | hle2
       · have he := ent_sound hle1 ι hH
         simp only [Constr.holds, Constr.eval, IExpr.eval_add, decide_eq_true_eq, hθ_eval] at he
@@ -1371,79 +995,28 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
       obtain ⟨b, hbm, rfl⟩ := List.mem_map.1 hcap
       obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, bf, hbfm, bcf, hbfKind, _, _, hbfGrd, _, hle1, hle2⟩ :=
         hborrowCover b hbm
-      have hfpCaller : Shared.CapW.fp E.ιp E.F bf.cap x := by
-        unfold Shared.CapW.fp Shared.CapW.regions at hfp ⊢
-        rw [hkind] at hfp; rw [hbfKind]
-        simp only [hgrd, hbfGrd, Constr.eval, ↓reduceIte, List.mem_singleton,
-          exists_eq_left, Shared.Region.mem, Shared.CapW.bytesRegion, Shared.Region.ofInt] at hfp ⊢
-        have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
-        unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
-        obtain ⟨hbf0, hbl0, hbfSum, _⟩ := hbfValid (by simp [hbfGrd, Constr.holds, Constr.eval])
-        have hbn1 : (BitVec.ofInt 32 (bcg.base.eval ιg)).toNat = (bcg.base.eval ιg).toNat := by
-          rw [BitVec.toNat_ofInt]; by_cases htop : bcg.base.eval ιg = 2 ^ 32
-          · exfalso; omega
-          · rw [Int.emod_eq_of_lt hb0 (by omega)]
-        have hbn2 : (BitVec.ofInt 32 (bcf.base.eval E.ιp)).toNat = (bcf.base.eval E.ιp).toNat := by
-          rw [BitVec.toNat_ofInt]; by_cases htop : bcf.base.eval E.ιp = 2 ^ 32
-          · exfalso; omega
-          · rw [Int.emod_eq_of_lt hbf0 (by omega)]
-        have hxt := x.isLt
-        rw [BitVec.toNat_sub, hbn1] at hfp
-        rw [BitVec.toNat_sub, hbn2]
-        omega
-      have hstCaller : (Spec.stackRegion E.s0 f.sig.stack).mem x := by
-        unfold Spec.stackRegion Shared.Region.mem at hst ⊢
-        dsimp only at hst ⊢
-        rw [hs1_sp] at hst
-        have hxt := x.isLt
-        have hcsLt := (s.reg Reg4.sp).isLt
-        have hσgLt : σg.stack < 2 ^ 32 := by omega
-        have hfLt : f.sig.stack < 2 ^ 32 := by omega
-        rw [BitVec.toNat_sub, BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hσgLt] at hst
-        rw [BitVec.toNat_sub, BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hfLt]
-        omega
+      have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
+      unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
+      obtain ⟨hbf0, _, hbfSum, _⟩ := hbfValid (by simp [hbfGrd, Constr.holds, Constr.eval])
+      have hfpCaller := bytesCap_fp_sub hkind hgrd hb0 hsum hbfKind hbfGrd hbf0 hbfSum hle1 hle2 hfp
+      have hstCaller : (Spec.stackRegion E.s0 f.sig.stack).mem x :=
+        stackRegion_sub hsp0Bnd (by rw [hs1_sp]; omega) (by rw [hs1_sp]; omega) hst
       exact hpre.2.2.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩)) x hfpCaller hstCaller
     · rw [hs1_sp]; omega
   have hPermLe : ((Sig32.spec σg E.T).perm (ιg, E.F) s1).le
       ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) := by
-    have hStackSub : ∀ x, (Spec.stackRegion s1 σg.stack).mem x → (Spec.stackRegion E.s0 f.sig.stack).mem x := by
-      intro x hst
-      unfold Spec.stackRegion Shared.Region.mem at hst ⊢
-      dsimp only at hst ⊢
-      rw [hs1_sp] at hst
-      have hxt := x.isLt
-      have hcsLt := (s.reg Reg4.sp).isLt
-      have hσgLt : σg.stack < 2 ^ 32 := by omega
-      have hfLt : f.sig.stack < 2 ^ 32 := by omega
-      rw [BitVec.toNat_sub, BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hσgLt] at hst
-      rw [BitVec.toNat_sub, BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hfLt]
-      omega
+    have hStackSub : ∀ x, (Spec.stackRegion s1 σg.stack).mem x → (Spec.stackRegion E.s0 f.sig.stack).mem x :=
+      fun _ hst => stackRegion_sub hsp0Bnd (by rw [hs1_sp]; omega) (by rw [hs1_sp]; omega) hst
     have hCapInCaller : ∀ b ∈ σg.borrow, ∀ x, Shared.CapW.fp ιg E.F b.cap x →
         ∃ bf ∈ f.sig.borrow, Shared.CapW.fp E.ιp E.F bf.cap x ∧
           (Typed.Cap.exclusive b.cap = true → Typed.Cap.exclusive bf.cap = true) := by
       intro b hbm x hfp
       obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, bf, hbfm, bcf, hbfKind, _, _, hbfGrd, hmode, hle1, hle2⟩ :=
         hborrowCover b hbm
-      have hfpCaller : Shared.CapW.fp E.ιp E.F bf.cap x := by
-        unfold Shared.CapW.fp Shared.CapW.regions at hfp ⊢
-        rw [hkind] at hfp; rw [hbfKind]
-        simp only [hgrd, hbfGrd, Constr.eval, ↓reduceIte, List.mem_singleton,
-          exists_eq_left, Shared.Region.mem, Shared.CapW.bytesRegion, Shared.Region.ofInt] at hfp ⊢
-        have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
-        unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
-        obtain ⟨hbf0, hbl0, hbfSum, _⟩ := hbfValid (by simp [hbfGrd, Constr.holds, Constr.eval])
-        have hbn1 : (BitVec.ofInt 32 (bcg.base.eval ιg)).toNat = (bcg.base.eval ιg).toNat := by
-          rw [BitVec.toNat_ofInt]; by_cases htop : bcg.base.eval ιg = 2 ^ 32
-          · exfalso; omega
-          · rw [Int.emod_eq_of_lt hb0 (by omega)]
-        have hbn2 : (BitVec.ofInt 32 (bcf.base.eval E.ιp)).toNat = (bcf.base.eval E.ιp).toNat := by
-          rw [BitVec.toNat_ofInt]; by_cases htop : bcf.base.eval E.ιp = 2 ^ 32
-          · exfalso; omega
-          · rw [Int.emod_eq_of_lt hbf0 (by omega)]
-        have hxt := x.isLt
-        rw [BitVec.toNat_sub, hbn1] at hfp
-        rw [BitVec.toNat_sub, hbn2]
-        omega
+      have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
+      unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
+      obtain ⟨hbf0, _, hbfSum, _⟩ := hbfValid (by simp [hbfGrd, Constr.holds, Constr.eval])
+      have hfpCaller := bytesCap_fp_sub hkind hgrd hb0 hsum hbfKind hbfGrd hbf0 hbfSum hle1 hle2 hfp
       refine ⟨bf, hbfm, hfpCaller, fun hexcl => ?_⟩
       unfold Typed.Cap.exclusive at hexcl ⊢
       rw [hkind] at hexcl; rw [hbfKind]
@@ -1658,7 +1231,7 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
       rcases hp with ⟨q, hq, rfl⟩ | ⟨⟨hpm, hpres⟩, _⟩
       · have hhas := houtRegsG q hq
         have heq := hθfull_expr q.2 (hsigG.outRegsVars q hq)
-        unfold HasInt32 at hhas ⊢; rwa [heq]
+        simp only [HasInt32, Shared.HasIntW] at hhas ⊢; rwa [heq]
       · have hpres' : p.1 ∈ preservedRegs := of_decide_eq_true hpres
         have hneLr : p.1 ≠ Reg4.lr := by
           intro h1; rw [h1] at hpres'; simp [preservedRegs] at hpres'
@@ -1670,7 +1243,7 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         have heq := IExpr.eval_congr_vars p.2 (fun w hw =>
           hlow2 w (Nat.lt_of_lt_of_le (Nat.lt_succ_of_le (S.maxVar_bound.1 p hpm w hw)) hx0S))
         have hhas := h.regs p hpm
-        unfold HasInt32 at hhas ⊢; rwa [heq]
+        simp only [HasInt32, Shared.HasIntW] at hhas ⊢; rwa [heq]
     · intro p hp
       simp only [resTy, List.cons_append, List.nil_append, List.mem_cons] at hp
       rcases hp with rfl | hpS
@@ -1702,27 +1275,10 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
           obtain ⟨⟨b, hbm, rfl⟩, _⟩ := hcap
           obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, bf, hbfm, bcf, hbfKind, _, _, hbfGrd, _, hle1, hle2⟩ :=
             hborrowCover b hbm
-          have hfpC : Shared.CapW.fp E.ιp E.F bf.cap ((E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) + BitVec.ofNat 32 j) := by
-            have hfpG : Shared.CapW.fp ιg E.F b.cap ((E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) + BitVec.ofNat 32 j) := ⟨r, hrc, hxr⟩
-            unfold Shared.CapW.fp Shared.CapW.regions at hfpG ⊢
-            rw [hkind] at hfpG; rw [hbfKind]
-            simp only [hgrd, hbfGrd, Constr.eval, ↓reduceIte, List.mem_singleton,
-              exists_eq_left, Shared.Region.mem, Shared.CapW.bytesRegion, Shared.Region.ofInt] at hfpG ⊢
-            have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
-            unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
-            obtain ⟨hbf0, hbl0, hbfSum, _⟩ := hbfValid (by simp [hbfGrd, Constr.holds, Constr.eval])
-            have hbn1 : (BitVec.ofInt 32 (bcg.base.eval ιg)).toNat = (bcg.base.eval ιg).toNat := by
-              rw [BitVec.toNat_ofInt]; by_cases htop : bcg.base.eval ιg = 2 ^ 32
-              · exfalso; omega
-              · rw [Int.emod_eq_of_lt hb0 (by omega)]
-            have hbn2 : (BitVec.ofInt 32 (bcf.base.eval E.ιp)).toNat = (bcf.base.eval E.ιp).toNat := by
-              rw [BitVec.toNat_ofInt]; by_cases htop : bcf.base.eval E.ιp = 2 ^ 32
-              · exfalso; omega
-              · rw [Int.emod_eq_of_lt hbf0 (by omega)]
-            have hxt := ((E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) + BitVec.ofNat 32 j).isLt
-            rw [BitVec.toNat_sub, hbn1] at hfpG
-            rw [BitVec.toNat_sub, hbn2]
-            omega
+          have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
+          unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
+          obtain ⟨hbf0, _, hbfSum, _⟩ := hbfValid (by simp [hbfGrd, Constr.holds, Constr.eval])
+          have hfpC := bytesCap_fp_sub hkind hgrd hb0 hsum hbfKind hbfGrd hbf0 hbfSum hle1 hle2 ⟨r, hrc, hxr⟩
           exact cap_write_disj_slot
             (a := (E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) + BitVec.ofNat 32 j) (w := 1)
             hpre ⟨bf, hbfm, fun k hk => by

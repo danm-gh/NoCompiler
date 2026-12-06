@@ -294,7 +294,7 @@ def framePushNew (k : Nat) (S : STy) (F : Frame) (e : IExpr) : List HCap :=
 
 def framePush (k : Nat) (S : STy) (F : Frame) (e : IExpr) : STy :=
   { S with
-    regs := (2, e.add (.lit (-(F.size : Int)))) :: S.regs.filter (·.1 != 2)
+    regs := Generic.Typed.setBinding S.regs 2 (e.add (.lit (-(F.size : Int))))
     depth := F.size
     slots := []
     caps := S.caps ++ f.framePushNew k S F e }
@@ -310,7 +310,7 @@ def framePopCaps (S : STy) (F : Frame) (e : IExpr) : Option (List HCap) :=
 /-- The epilogue (Lemma 7 b): the frame's capabilities and slots are dropped, `sp` back. -/
 def framePop (S : STy) (F : Frame) (e : IExpr) (cs : List HCap) : STy :=
   { S with
-    regs := (2, e.add (.lit F.size)) :: S.regs.filter (·.1 != 2)
+    regs := Generic.Typed.setBinding S.regs 2 (e.add (.lit F.size))
     depth := 0
     slots := []
     caps := S.caps.filter fun c => !cs.any (·.id == c.id) }

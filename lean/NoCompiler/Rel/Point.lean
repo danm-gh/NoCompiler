@@ -2,6 +2,7 @@ import NoCompiler.Rel.SigPre
 import NoCompiler.Rel.TypeView
 import NoCompiler.Typed.Sound.Main
 import NoCompiler.Typed.Sound.TrackStep
+import NoCompiler.Generic.Point
 
 /-
 The type checker's types at every point, for the relational checker.
@@ -151,13 +152,21 @@ theorem reach_inv (h : f.check c = true) (hp : f.sig.isPartial = false) (hnc : f
     have hA := runPts hst hinstr hp hDf hnc he (fun r x h => f.entryVal_reg hst a.1 s0 h)
       (fun x h => f.entryVal_param hst a.1 s0 h) (0, _) a.2 S0 s0 hS0 hk0 hpc0 hI1
       (Fn.unitFrame_entry a s0)
-    intro u hu
-    cases hu with
-    | refl =>
+    have hP0 : PtInv f T a s0 s0 := by
       intro _ k hk hpc S hS
       have e := Track.Fn.pcOf_inj (f := f) hst.size hk0 hk (hpc0.symm.trans hpc)
       subst e; rw [hS0] at hS; cases hS; exact ⟨_, _, hI1⟩
-    | step hd hs hs' => exact hA _ _ hd hs hs'
+    -- the shared induction over `Core.Steps`; the point judgment carries `PtAfter`
+    intro u hu
+    have h := Generic.reach_inv (inD := fun s => D.mem s.pc)
+      (atPoint := fun v => PtInv f T a s0 v ∧ PtAfter f T a s0 c D v)
+      (fun _ => ⟨hP0, hA⟩)
+      (fun hd hs ⟨_, hAu⟩ _ =>
+        ⟨hAu _ _ hd hs (.refl _), fun _ _ hd' hs' hss => hAu _ _ hd hs (.step hd' hs' hss)⟩) hu
+    by_cases hd : D.mem u.pc
+    · exact (h hd).1
+    · intro _ k hk hpc
+      exact absurd (hpc ▸ hDf k hk) hd
 
 end
 

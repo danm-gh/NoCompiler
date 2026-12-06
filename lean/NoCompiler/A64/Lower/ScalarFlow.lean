@@ -31,16 +31,20 @@ def checkScalar (i : Arm64.Instr) : Bool :=
 theorem checkScalar_sound {i : Arm64.Instr} {s : Arm64.State} (hs : s.status = .Running)
     (P : Perm) (hc : checkScalar i = true) :
     InstrOk P i s ∧ (A64.exec i s).status = .Running := by
-  obtain ⟨ops, hl, hc⟩ := isa.checkTransfer_sound hc
-  change lower i = some ops at hl
-  obtain ⟨suffix, _, rfl⟩ := Option.map_eq_some_iff.mp hl
-  change scalarTransfer.check ((running ++ suffix).drop running.length) () (fun _ => true) = true at hc
-  rw [List.drop_left] at hc
-  obtain ⟨m, es, _, hr, _, _, hp⟩ := Transfer.check_sound (scalarTransfer_sound P) trivial hc
-  have hrun : MOp.run sem (running ++ suffix) (view s) = (.ok m, es) := by
-    rw [running_run, ite_eq_left hs, hr]
-  obtain ⟨hok, hstatus, _⟩ := ordinary_of_run P hl hrun hp
-  exact ⟨hok, hstatus⟩
+  have hshape : ∀ ops, lower i = some ops → ∃ body, ops = running ++ body := by
+    intro ops hl
+    obtain ⟨body, _, rfl⟩ := Option.map_eq_some_iff.mp hl
+    exact ⟨body, rfl⟩
+  have hrun : MOp.run sem running (view s) = (.ok (view s), []) := by
+    simpa [hs, MOp.run_nil] using running_run [] s
+  obtain ⟨_, _, hok, hex, _, _⟩ := Transfer.checkInstructionSuffix_sound isa scalarTransfer
+    (scalarTransfer_sound P) hshape hrun (q := ()) trivial hc
+  change execute i s = some _ at hex
+  unfold execute at hex
+  split at hex
+  · rename_i h
+    exact ⟨hok, h.2⟩
+  · contradiction
 
 def checkScalarBody (i : Arm64.Instr) : Bool :=
   (body i).isNone || checkScalar i
@@ -57,21 +61,18 @@ def checkExtTransfer (i : Ext.Instr) : Bool :=
 
 theorem checkExtTransfer_sound {i : Ext.Instr} {s : Arm64.State} (hs : s.status = .Running)
     (P : Perm) (hc : checkExtTransfer i = true) : ExtOk P i s ∧ (Ext.exec i s).status = .Running := by
-  obtain ⟨ops, hl, hc⟩ := isaAll.checkTransfer_sound hc
   cases i with
   | dot d =>
-    change some (running ++ dot d) = some ops at hl
-    cases hl
-    change scalarTransfer.check ((running ++ dot d).drop running.length) () (fun _ => true) = true at hc
-    rw [List.drop_left] at hc
-    obtain ⟨m, es, _, hr, _, _, hp⟩ := Transfer.check_sound (scalarTransfer_sound P) trivial hc
-    have hrun : MOp.run sem (running ++ dot d) (view s) = (.ok m, es) := by
-      rw [running_run, ite_eq_left hs, hr]
-    have hfst : (isaAll.runAt (.inr (.dot d)) (running ++ dot d) s).1 = .ok m := congrArg Prod.fst hrun
-    have hok := (isaAll.lower_access_ok P (i := .inr (.dot d)) rfl hfst).mpr (by
-      change ∀ e ∈ (MOp.run sem (running ++ dot d) (view s)).2, e.allowedBy P
-      rw [hrun]
-      exact hp)
+    have hshape : ∀ ops : List Op, isaAll.lower (.inr (.dot d)) = some ops →
+        ∃ body : List Op, ops = running ++ body := by
+      intro ops hl
+      change some (running ++ dot d) = some ops at hl
+      cases hl
+      exact ⟨dot d, rfl⟩
+    have hrun : MOp.run sem running (view s) = (.ok (view s), []) := by
+      simpa [hs, MOp.run_nil] using running_run [] s
+    obtain ⟨_, _, hok, _, _, _⟩ := Transfer.checkInstructionSuffix_sound isaAll scalarTransfer
+      (scalarTransfer_sound P) hshape hrun (q := ()) trivial hc
     exact ⟨hok, hs⟩
 
 end NoCompiler.A64.Lower

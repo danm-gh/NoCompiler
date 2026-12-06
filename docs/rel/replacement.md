@@ -743,7 +743,9 @@ Test `RelTests/PersonL4` covers person `MultiplyByQuantizedMultiplier`, **candid
   stuck early, during glibc start, and H-safe is false.
   - The theorems become meaningful once C extends RV64Mixed.
   - The syscall gap is closed by `stepM`.
-- `elfL`'s header fields are taken from `readelf`; `Elf.ParsedFor` is not checked in the kernel.
+- `elfL`'s header fields were written from `readelf`; `RelTests.PersonParsed.elfL_parsed` checks in
+  the kernel that the header-only parser (#154) reads exactly them from the file
+  (`ElfHeaders.parsedFor`, about 1 s).
 - Negatives:
   - B2's code does not bind the original image;
   - the images differ inside the region;

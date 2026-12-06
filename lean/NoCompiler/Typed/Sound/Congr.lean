@@ -1,60 +1,11 @@
 import NoCompiler.Typed.Sound.Rank
+import NoCompiler.Generic.TypedScalar
 
 /-
 Changing the valuation where a type does not look: fresh variables (above `maxVar`)
 can be set freely without disturbing the invariant.
 -/
 namespace NoCompiler.Typed
-
-theorem foldr_max_le {α : Type} (g : α → Nat) : ∀ (l : List α) (a : α), a ∈ l →
-    g a ≤ l.foldr (fun t m => max (g t) m) 0
-  | [], _, h => by simp at h
-  | b :: r, a, h => by
-    simp only [List.mem_cons] at h; simp only [List.foldr_cons]
-    rcases h with h | h
-    · subst h; omega
-    · have := foldr_max_le g r a h; omega
-
-theorem IExpr.le_maxVar {e : IExpr} {x : Nat} (h : x ∈ e.vars) : x ≤ e.maxVar := by
-  unfold vars at h; unfold maxVar
-  obtain ⟨t, ht, rfl⟩ := List.mem_map.1 h
-  exact foldr_max_le (·.2) _ t ht
-
-theorem Constr.eval_congr {ι ι' : Val} : ∀ (p : Constr), (∀ x ∈ p.vars, ι x = ι' x) →
-    p.eval ι = p.eval ι'
-  | .tt, _ | .ff, _ => rfl
-  | .le a b, h | .eq a b, h => by
-    simp only [vars, List.mem_append] at h
-    simp only [eval, IExpr.eval_congr a (fun x hx => h x (.inl hx)),
-      IExpr.eval_congr b (fun x hx => h x (.inr hx))]
-  | .dvd c e, h => by simp only [vars] at h; simp only [eval, IExpr.eval_congr e h]
-  | .and p q, h | .or p q, h => by
-    simp only [vars, List.mem_append] at h
-    simp only [eval, Constr.eval_congr p (fun x hx => h x (.inl hx)),
-      Constr.eval_congr q (fun x hx => h x (.inr hx))]
-  | .not p, h => by simp only [vars] at h; simp only [eval, Constr.eval_congr p h]
-
-theorem Constr.le_maxVar : ∀ {p : Constr} {x : Nat}, x ∈ p.vars → x ≤ p.maxVar
-  | .tt, _, h | .ff, _, h => by simp [vars] at h
-  | .le a b, _, h | .eq a b, _, h => by
-    simp only [vars, List.mem_append] at h; simp only [maxVar]
-    rcases h with h | h
-    · have := IExpr.le_maxVar h; omega
-    · have := IExpr.le_maxVar h; omega
-  | .dvd _ e, _, h => IExpr.le_maxVar h
-  | .and p q, _, h | .or p q, _, h => by
-    simp only [vars, List.mem_append] at h; simp only [maxVar]
-    rcases h with h | h
-    · have := Constr.le_maxVar h; omega
-    · have := Constr.le_maxVar h; omega
-  | .not p, _, h => Constr.le_maxVar (p := p) h
-
-theorem Constr.holds_congr {ι ι' : Val} {p : Constr} (h : ∀ x ≤ p.maxVar, ι x = ι' x) :
-    p.holds ι ↔ p.holds ι' := by
-  unfold holds; rw [Constr.eval_congr p (fun x hx => h x (Constr.le_maxVar hx))]
-
-theorem IExpr.eval_congr_max {ι ι' : Val} {e : IExpr} (h : ∀ x ≤ e.maxVar, ι x = ι' x) :
-    e.eval ι = e.eval ι' := IExpr.eval_congr e (fun x hx => h x (IExpr.le_maxVar hx))
 
 namespace STy
 
@@ -63,11 +14,17 @@ theorem capMaxVar_bytes {c : HCap} {b : BytesCap} (hk : c.cap.kind = .bytes b) :
       (max b.base.maxVar (max b.len.maxVar (b.fields.foldr (fun f m => max f.ty.maxVar m) 0))) := by
   simp [capMaxVar, hk]
 
-theorem le_maxVar_reg {S : STy} {p : Reg × IExpr} (hp : p ∈ S.regs) : p.2.maxVar ≤ S.maxVar := by
-  unfold maxVar; have := foldr_max_le (fun p : Reg × IExpr => p.2.maxVar) _ p hp; omega
+theorem regsMaxVar_le (S : STy) : S.toTy.regsMaxVar ≤ S.maxVar := by
+  unfold maxVar Generic.Typed.Ty.regsMaxVar; omega
 
-theorem le_maxVar_fact {S : STy} {p : Constr} (hp : p ∈ S.facts) : p.maxVar ≤ S.maxVar := by
-  unfold maxVar; have := foldr_max_le Constr.maxVar _ p hp; omega
+theorem factsMaxVar_le (S : STy) : S.toTy.factsMaxVar ≤ S.maxVar := by
+  unfold maxVar Generic.Typed.Ty.factsMaxVar; omega
+
+theorem le_maxVar_reg {S : STy} {p : Reg × IExpr} (hp : p ∈ S.regs) : p.2.maxVar ≤ S.maxVar :=
+  Nat.le_trans (Generic.Typed.Ty.le_regsMaxVar (S := S.toTy) hp) S.regsMaxVar_le
+
+theorem le_maxVar_fact {S : STy} {p : Constr} (hp : p ∈ S.facts) : p.maxVar ≤ S.maxVar :=
+  Nat.le_trans (Generic.Typed.Ty.le_factsMaxVar (S := S.toTy) hp) S.factsMaxVar_le
 
 theorem le_maxVar_slot {S : STy} {p : Nat × IExpr} (hp : p ∈ S.slots) : p.2.maxVar ≤ S.maxVar := by
   unfold maxVar; have := foldr_max_le (fun p : Nat × IExpr => p.2.maxVar) _ p hp; omega
@@ -137,12 +94,10 @@ theorem Inv.congr {f : Fn} {T : TokEnv} {P : Perm} {s0 : State} {ι0 : Val} {S :
     Cap.congr (fun x hx => (h x (Nat.le_trans hx (STy.le_maxVar_cap hc))).symm)
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, hI.ids, hI.sp, hI.live, hI.depth, ?_, hI.stackW, hI.spAl,
     hI.stackLe⟩
-  · intro p hp'
-    exact (Constr.holds_congr (fun x hx => (h x (Nat.le_trans hx (STy.le_maxVar_fact hp'))).symm)).1
-      (hI.facts p hp')
-  · intro p hp'
-    exact (hI.regs p hp').of_eq (IExpr.eval_congr_max
-      (fun x hx => (h x (Nat.le_trans hx (STy.le_maxVar_reg hp'))).symm))
+  · exact Generic.Typed.FactsHold.congr (S := S.toTy) hI.facts
+      (fun x hx => (h x (Nat.le_trans hx S.factsMaxVar_le)).symm)
+  · exact Generic.Typed.RegsHold.congr (S := S.toTy) hI.regs
+      (fun x hx => (h x (Nat.le_trans hx S.regsMaxVar_le)).symm)
   · intro x hx; rw [hp x hx]; exact hI.prot x hx
   · intro c hc; exact ((hcap c hc).2 _).1 (hI.valid c hc)
   · intro c hc d hd hne hex x hx hy

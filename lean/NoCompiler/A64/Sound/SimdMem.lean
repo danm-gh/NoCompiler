@@ -129,12 +129,12 @@ theorem store8_slots4 {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
       (((m.writeSized .X64 w val).read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)).toNat : Int) %
         2 ^ 32 = p.2.eval ι % 2 ^ 32 := by
   intro p hp
-  unfold Fn.slots4After at hp
+  unfold Fn.slots4After Generic.Typed.Slots.after at hp
   cases hoff : f.offOf e with
   | none => rw [hoff] at hp; cases hp
   | some c =>
     rw [hoff] at hp
-    simp only [List.mem_filter, Bool.or_eq_true, decide_eq_true_eq] at hp
+    simp only [Generic.Typed.Slots.mem_keep] at hp
     obtain ⟨hp, hd⟩ := hp
     obtain ⟨a1, a2, a3⟩ := hsl p hp
     refine ⟨a1, a2, ?_⟩
@@ -282,10 +282,6 @@ theorem capStore_holds {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
   exact h1.setMemSlots hmem hsl hsl4 (h1.ownStore (fun i hi => .inl (hin i hi)) hkeep)
 
 /-! ### `ld1`/`st1` (multiple structures, one to four whole registers) -/
-
-theorem vt_shift (vt : BitVec 5) (j : Nat) :
-    vt + 1#5 + BitVec.ofNat 5 j = vt + BitVec.ofNat 5 (j + 1) := by
-  apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_add]; omega
 
 /-- Loading the registers `vt, vt+1, …` (none of v8 to v15) keeps the type, the pc, the status. -/
 theorem simdLoadRegs_holds {f : Fn} {E : Env} {ι : Val} (sz : SimdMemSize) (m : Memory) :

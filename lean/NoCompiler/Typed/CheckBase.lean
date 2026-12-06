@@ -1,4 +1,7 @@
 import NoCompiler.Typed.Sem
+import NoCompiler.Generic.Typed
+import NoCompiler.Generic.TypedMemory
+import NoCompiler.Generic.TypedBindings
 import NoCompiler.Typed.Search
 
 /-
@@ -149,12 +152,11 @@ inductive CertMode where
 
 /-- The type of a program point: Γ (a register not listed is `int`), Ψ, C. (Φ, the
     frame depth and tokens come with frames and calls.) -/
-structure STy where
-  regs : List (Reg × IExpr)
-  facts : List Constr
+structure STy extends Generic.Typed.Ty Reg where
   caps : List HCap := []
-  /-- Φ: the saved words in the frame's slots, by offset from the lowered `sp`. -/
-  slots : List (Nat × IExpr) := []
+  /-- Φ: the saved words in the frame's slots, by offset from the lowered `sp` (the shared
+      `Slots` with natural offsets; RV64's own invalidation, not the entry-relative `Slots.after`). -/
+  slots : Generic.Typed.Slots Nat := []
   /-- How far `sp` is below its entry value: 0 or the frame size (S3). -/
   depth : Nat := 0
   /-- Certificates for this point's entailments (a hint; the types derived from it keep it). -/
@@ -321,8 +323,8 @@ def reg (S : STy) (r : Reg) : Option IExpr := if r = 0 then some (.lit 0) else S
 def setReg (S : STy) (rd : Reg) (e : Option IExpr) : STy :=
   if rd = 0 then S else
   { S with regs := match e with
-      | some e => (rd, e) :: S.regs.filter (·.1 != rd)
-      | none => S.regs.filter (·.1 != rd) }
+      | some e => Generic.Typed.setBinding S.regs rd e
+      | none => Generic.Typed.dropBinding S.regs rd }
 
 def addFacts (S : STy) (ps : List Constr) : STy := { S with facts := ps ++ S.facts }
 

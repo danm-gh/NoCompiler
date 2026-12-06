@@ -146,7 +146,7 @@ theorem Fn.PtInv.reg_eq (hst : f.StructSpec) {a : Val × TokFp} {s0 s : State}
   have h1 := hI.regs _ hreg
   have h2 := hI.prot x (by simp [Fn.protectedVars]; exact Or.inr ⟨_, hmem⟩)
   have h3 := f.entryVal_reg hst a.1 s0 hmem
-  simp only [HasInt, IExpr.var, IExpr.eval, List.map, List.sum_cons, List.sum_nil] at h1
+  simp only [HasInt, Shared.HasIntW, IExpr.var, IExpr.eval, List.map, List.sum_cons, List.sum_nil] at h1
   rw [h2, h3] at h1
   apply BitVec.eq_of_toNat_eq
   have := (s.reg r').isLt
