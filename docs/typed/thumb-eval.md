@@ -6,7 +6,8 @@ This report records an end-to-end evaluation of the `nocompiler` CLI (`nocompile
 
 - **Toolchain**: `clang` 15.0.7 (`--target=thumbv7em-none-eabi -mthumb -mfloat-abi=soft -ffreestanding -fno-builtin -nostdlib`) + `ld.lld` (`-Wl,-T,link.ld -Wl,--build-id=none`).
 - **Build targets**: Cortex-M4 (`-mcpu=cortex-m4`) and Cortex-M7 (`-mcpu=cortex-m7`) across `-O1`, `-O2`, and `-Os`.
-- **Lean / CLI**: Lean 4.35.0 via `nc-lean` (8 GiB memory cap, single Lean job at a time); release `nocompiler` binary built from `origin/main` (`8f4a008e`, including `thumb/cli` #153).
+- **Lean / CLI**: Lean 4.35.0 via `nc-lean` (8 GiB memory cap, single Lean job at a time); release `nocompiler` binary built from `origin/main` (`8f4a008e`, including `thumb/cli` #153), plus the fixes on `thumb/eval-fixes` (F1, F2, and the Lean thread count below).
+- **Lean memory and threads**: `nocompiler equiv prove` runs each Lean job in a `systemd-run` scope capped at `--mem` (`REL_MEM`, default **4G**). Lean is passed `-j N`: `N` is `LEAN_NUM_THREADS` when set, else 2 under a memory cap. `arm_dot_prod_q15_64` needs `--mem 8G` in kernel mode (§4, F2).
 
 Reproduce the ELF32 binaries:
 
@@ -43,26 +44,26 @@ Two suites were run across all 16 kernels (32 pairs total):
 
 Every `proved` verdict below used kernel mode (`decide +kernel`) and depended strictly on Lean's three standard axioms (`propext`, `Classical.choice`, `Quot.sound`).
 
-### Suite A: Cortex-M4 (`-O2`) vs Cortex-M7 (`-O2`) — **11 / 16 proved**
+### Suite A: Cortex-M4 (`-O2`) vs Cortex-M7 (`-O2`) — **13 / 16 kernel-proved via CLI**
 
 | Kernel | Family | Bytes differ? | Profile | Outs / Zone | Status | Infer (s) | Kernel (s) | Wall (s) | Notes / Failure Cause |
 | --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | --- |
 | `arm_copy_q31` | CMSIS-DSP | **yes** | `armv7-m` | `""` / 0 | **proved** | 0.8 | 1.6 | 2.48 | M4 alignment `nop` + schedule diff |
 | `arm_fill_q31` | CMSIS-DSP | **yes** | `armv7-m` | `""` / 0 | **proved** | 0.7 | 1.6 | 2.32 | M4 alignment `nop` diff |
 | `arm_offset_q31_wrap` | CMSIS-DSP | **yes** | `armv7-m` | `""` / 0 | **proved** | 0.9 | 1.8 | 2.69 | M4 alignment `nop` + schedule diff |
-| `arm_add_q31` | CMSIS-DSP | **yes** | `armv7e-m+dsp` | `""` / 8 | unknown | 0.8 | — | 0.77 | **F1**: `push {r7, lr}` / `popeq {r7, pc}` |
-| `arm_sub_q31` | CMSIS-DSP | **yes** | `armv7e-m+dsp` | `""` / 8 | unknown | 0.9 | — | 0.89 | **F1**: `push {r7, lr}` / `popeq {r7, pc}` |
+| `arm_add_q31` | CMSIS-DSP | **yes** | `armv7e-m+dsp` | `""` / 8 | unknown | 3.3 | — | 3.32 | **F1b / F3**: entry `popeq` fixed; loop-exit `pop {r7, pc}` after `str` needs 32-bit masked stack-vs-dst disjointness |
+| `arm_sub_q31` | CMSIS-DSP | **yes** | `armv7e-m+dsp` | `""` / 8 | unknown | 1.0 | — | 0.97 | **F1b / F3**: entry `popeq` fixed; loop-exit `pop {r7, pc}` after `str` needs 32-bit masked stack-vs-dst disjointness |
 | `arm_negate_q31` | CMSIS-DSP | no | `armv7-m` | `""` / 0 | **proved** | 1.5 | 2.3 | 3.89 | Saturating `INT32_MIN` clamp (`it eq; mvneq`) |
 | `arm_abs_q31` | CMSIS-DSP | no | `armv7-m` | `""` / 0 | **proved** | 1.9 | 5.0 | 6.95 | Two IT blocks (`it eq; mvneq`, `it gt; movgt`) |
-| `arm_dot_prod_q15_32` | CMSIS-DSP | **yes** | `armv7e-m+dsp` | `r0` / 8 | unknown | 1.4 | — | 1.36 | **F1**: `push {r7, lr}` / `pop {r7, pc}` |
+| `arm_dot_prod_q15_32` | CMSIS-DSP | **yes** | `armv7e-m+dsp` | `r0` / 8 | **proved** | 1.6 | 9.4 | 10.97 | `push {r7, lr}` + `ldrsh` + `smlabb` + `pop {r7, pc}`; M4/M7 diff (fixed by F1) |
 | `arm_relu_q7` | CMSIS-NN | **yes** | `armv7-m` | `""` / 0 | **proved** | 2.0 | 2.7 | 4.69 | `ldrsb.w` + `it le; strble`; M4/M7 diff |
 | `arm_relu_q15` | CMSIS-NN | **yes** | `armv7-m` | `""` / 0 | **proved** | 0.9 | 2.3 | 3.24 | `ldrsh.w` + `it le; strhle`; M4/M7 diff |
 | `arm_q7_to_q15` | CMSIS-DSP/NN | no | `armv7-m` | `""` / 0 | **proved** | 0.9 | 2.4 | 3.29 | `ldrb`, `lsl.w #8`, `strh` widening |
 | `arm_max_q31_val` | CMSIS-DSP | **yes** | `armv7-m` | `r0` / 0 | **proved** | 1.0 | 4.1 | 5.14 | Signed max (`it gt; movgt`); M4/M7 schedule diff |
 | `cmsis_qadd` | CMSIS-DSP | no | `armv7e-m+dsp` | `r0` / 0 | **proved** | 0.8 | 1.5 | 2.30 | Scalar `qadd` intrinsic |
 | `cmsis_smlabb` | CMSIS-DSP | no | `armv7e-m+dsp` | `r0` / 0 | **proved** | 0.8 | 1.4 | 2.24 | Scalar `smlabb` intrinsic |
-| `arm_copy_q31_unroll4` | CMSIS-DSP | **yes** | `armv7-m` | `""` / 16 | unknown | 37.3 | — | 37.27 | **F1** (`push/pop pc`) + **F4** (106-instr unrolled CFG) |
-| `arm_dot_prod_q15_64` | CMSIS-DSP | no | `armv7-m` | `r0,r1` / 16 | unknown | 1.1 | — | 1.08 | **F2**: unsupported `smlalbb` (`0xfbc4 0x018e`) + **F1** |
+| `arm_copy_q31_unroll4` | CMSIS-DSP | **yes** | `armv7-m` | `""` / 16 | resource-limit | 60.0 | — | 60.03 | **F4**: 60s timeout on 106-instr 16x-unrolled multi-loop CFG |
+| `arm_dot_prod_q15_64` | CMSIS-DSP | no | `armv7e-m+dsp` | `r0,r1` / 16 | **proved** (`--mem 8G`) | 4.5 | 52.5 | 57.0 | **F2 fixed**: `smlalbb` accepted; 24 stack-slot Farkas `decide +kernel` proofs need ~4.7 GiB, so the default 4G scope is OOM-killed (`resource-limit`) even on one thread; under `--mem 8G` with Lean's default threads (all cores) they also exceeded 8 GiB before the `-j` fix |
 
 ### Suite B: Cortex-M4 (`-Os`) vs Cortex-M4 (`-O2`) — **4 / 16 proved**
 
@@ -83,7 +84,7 @@ Every `proved` verdict below used kernel mode (`decide +kernel`) and depended st
 | `cmsis_qadd` | no | `armv7e-m+dsp` | **proved** | 1.1 | 2.3 | 3.43 | Identical scalar `qadd` |
 | `cmsis_smlabb` | no | `armv7e-m+dsp` | **proved** | 1.0 | 1.3 | 2.35 | Identical scalar `smlabb` |
 | `arm_copy_q31_unroll4` | **yes** | `armv7-m` | unknown | 1.0 | — | 0.99 | **F1** + **F4** |
-| `arm_dot_prod_q15_64` | **yes** | `armv7-m` | unknown | 0.9 | — | 0.91 | **F2** (`smlalbb`) + **F1** |
+| `arm_dot_prod_q15_64` | **yes** | `armv7e-m+dsp` | unknown | 16.2 | — | 16.22 | **F2 fixed** (`smlalbb` executes on both sides); residual **F3** (post-index `v33` vs pre-index `v67 + 2`) |
 
 ## 3. Typed Memory-Safety Evaluation (`nocompiler safe check --target thumb`)
 
@@ -104,14 +105,20 @@ Negative checks confirmed rejection (exit code 1):
 
 Every rejected equivalence pair in §2 reduces to four concrete, isolated causes:
 
-1. **F1 — Stack-saved link register returns (`push {..., lr}` / `pop {..., pc}`) in `Armv7em.Rel.Exec` (`bxRes`)**
-   - Affected: `arm_add_q31`, `arm_sub_q31`, `arm_dot_prod_q15_32`, `arm_copy_q31_unroll4`, `arm_dot_prod_q15_64` (all 5 Suite A failures).
-   - Mechanism: Under register pressure (e.g., 3 pointers + count in `arm_add_q31`, or `ldrsh` dual pointers in `arm_dot_prod_q15_32`), clang spills `{r7, lr}` on entry so it can use `lr` as a loop scratch register, and returns via `pop {r7, pc}` (or predicated `it eq; popeq {r7, pc}`). Although `Armv7em.Rel.Exec.stepExec` implements `.push` and `.pop`, `bxRes` (`lean/NoCompiler/Armv7em/Rel/Exec.lean:223-230`) only recognizes an unmasked literal `.var 14` as a function return. A link register stored by `push` (`rd32` masks to `var 14 & 0xffffffff`) and loaded back by `pop` yields either `var 14 & 0xffffffff` (on the early-exit path) or an unresolved `lwu(st ..., sp + 4)` term (after loop stores without a stack-separation precondition), causing `bxRes` to return `.stuck`.
-   - Fix direction: Accept `var 14 & 0xffffffff` in `bxRes` (equivalent to `var 14` under 32-bit `retOk32`), and add stack-slot / frame-pointer preservation across loop cuts (or discharge stack separation via typed unary facts).
+1. **F1 — Stack-saved link register returns (`push {..., lr}` / `pop {..., pc}`) in `Armv7em.Rel.Exec` (`bxRes`, `flowJump`) and `Armv7em.Rel.Infer` (`slotsOf`)** — **Fixed on `thumb/eval-fixes` (residual F1b depends on F3)**
+   - Fixed: `Armv7em.Rel.isEntryLink32` / `isEntryRetPc32` now recognize 32-bit masked entry `lr` (`var 14 & 0xFFFFFFFF`) and cleared return PC (`(var 14 & 0xFFFFFFFF) & 0xFFFFFFFE`) in both `bxRes` and `flowJump`, and `Armv7em.Rel.Infer.slotsOf` strips outer `& 0xFFFFFFFF` masks when collecting stack slots at loop cuts.
+   - Impact: **`arm_dot_prod_q15_32` (M4-O2 vs M7-O2, `push {r7, lr}` + `smlabb` + `pop {r7, pc}`) now proves in kernel mode (10.97 s, standard axioms only)**, and entry `popeq {r7, pc}` succeeds on `arm_add_q31` and `arm_sub_q31`.
+   - Residual (**F1b** on `arm_add_q31` and `arm_sub_q31`): When a loop both spills `lr` on the stack AND performs a memory store (`str r2, [lr, #4]!`), proving that the loop-exit `pop {r7, pc}` still reads the saved `lr` requires (a) a stack-separation precondition (`pDst` disjoint from `[sp - 8, sp)`) and (b) `Rel.Arith` / `Rel.Norm` resolving disjointness of 32-bit masked addresses `(var 2 & 0xffffffff)` vs `((var 13 - 4) & 0xffffffff)` (see **F3**).
 
-2. **F2 — Missing ARMv7E-M 64-bit DSP MAC decoder (`smlalbb`, `0xfbc4 0x018e`)**
-   - Affected: `arm_dot_prod_q15_64` (upstream CMSIS-DSP 64-bit Q15 dot product).
-   - Mechanism: `Armv7em.decodeRaw (.wide 0xfbc4#16 0x018e#16)` returns `none`. While `smlabb` (`0xfb1e 0x000c`) and `smlal` exist, the signed halfword long multiply-accumulate family `SMLAL<x><y>` (`0xfbc0..0xfbcf`) is not yet decoded.
+2. **F2 — Missing ARMv7E-M 64-bit DSP MAC decoders (`SMLAL<x><y>` and `SMLALD{X}`)** — **Fixed on `thumb/eval-fixes`**
+   - Fixed: Added `Instr.smlalxy` (`SMLALBB`/`BT`/`TB`/`TT`, `0xfbc0..0xfbcf` `op2=0b1000..0b1011`) and `Instr.smlald` (`SMLALD`/`SMLALDX`, `op2=0b1100..0b1101`) across `Armv7em.Isa`, `Armv7em.Machine`, `Armv7em.Lower` (`wideHalfMultiply` / `wideDualMultiply`), `Armv7em.Check` / `Sound.Transfer`, `Armv7em.Rel.Exec` / `Rel.Sound`, and `has_thumb_dsp` in `crates/nocompiler-rel/src/deploy.rs`.
+   - Impact:
+     - `arm_dot_prod_q15_64` (M4-O2 vs M7-O2) now detects `armv7e-m+dsp`, **accepts** in `infer` (4.3 s, 1 cut, 24 stack-slot Farkas table entries for `push {r4, r6, r7, lr}`), and **proves in native mode** (`--prove`, 5.95 s).
+     - **Kernel mode memory (fixed)**: The generated `Stage2.lean` has 24 `tab_0..tab_23` `decide +kernel` proofs. Two causes made `--prove --kernel` end in `resource-limit` (`reason: stopped`, an OOM kill of the scope):
+       - `nocompiler equiv prove` caps each Lean job at `--mem` (`REL_MEM`), default **4G**. The proof peaks at ~4.7 GiB even on one thread.
+       - Lean ran on every core, because `lean_runtime` passed no thread count. With `--mem 8G` it then also passed the cap.
+     - Fix: `lean_runtime` now passes `-j N` to Lean (`LEAN_NUM_THREADS` when set, else 2 under a memory cap). With `--mem 8G`, the CLI **kernel-proves `RelCheck.partial_equiv` in 52.5 s with only the three standard axioms** (`propext`, `Classical.choice`, `Quot.sound`).
+     - `arm_dot_prod_q15_64` (M4-Os vs M4-O2) now executes `smlalbb` on both sides and fails solely on **F3** (post-index `v33` vs pre-index `v67 + 2`).
 
 3. **F3 — Affine-shifted loop pointers & induction-variable changes (`-Os` vs `-O2`)**
    - Affected: 7 Suite B pairs (`arm_copy_q31`, `arm_fill_q31`, `arm_offset_q31_wrap`, `arm_negate_q31`, `arm_abs_q31`, `arm_q7_to_q15`, `arm_max_q31_val`).

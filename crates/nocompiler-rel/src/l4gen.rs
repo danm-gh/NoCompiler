@@ -83,22 +83,28 @@ pub struct L4Args {
     /// Replace an existing `L4Gen/<NAME>` directory.
     #[arg(long)]
     overwrite: bool,
+    /// A hand-written region proof `(module, theorem)` in place of the checker's certificate:
+    /// `theorem : ∀ T, RegionEqV R.codeL R.codeR (regionDL R.fnL []) R.fnL.entry
+    /// (sigPreRdV R.fnL R.fnR T) Elf.obsV` (Rel/ReplaceMixedDead; the module imports
+    /// `L4Gen.<NAME>.Region`). Wired to a CLI flag by the caller.
+    #[arg(skip)]
+    pub region_proof: Option<(String, String)>,
 }
 
-struct Seg {
-    vaddr: u64,
-    off: u64,
-    filesz: u64,
-    memsz: u64,
-    flags: u32,
+pub(crate) struct Seg {
+    pub(crate) vaddr: u64,
+    pub(crate) off: u64,
+    pub(crate) filesz: u64,
+    pub(crate) memsz: u64,
+    pub(crate) flags: u32,
 }
 
-struct ElfFile {
-    bytes: Vec<u8>,
-    entry: u64,
-    phdr: u64,
-    phnum: u64,
-    segs: Vec<Seg>,
+pub(crate) struct ElfFile {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) entry: u64,
+    pub(crate) phdr: u64,
+    pub(crate) phnum: u64,
+    pub(crate) segs: Vec<Seg>,
 }
 
 fn rd(b: &[u8], at: usize, n: usize) -> Result<u64, String> {
@@ -106,7 +112,7 @@ fn rd(b: &[u8], at: usize, n: usize) -> Result<u64, String> {
     Ok(s.iter().rev().fold(0u64, |a, &x| (a << 8) | x as u64))
 }
 
-fn parse_elf(bytes: Vec<u8>) -> Result<ElfFile, String> {
+pub(crate) fn parse_elf(bytes: Vec<u8>) -> Result<ElfFile, String> {
     let b = &bytes[..];
     if b.len() < 64 || &b[0..4] != b"\x7fELF" {
         return Err("not an ELF file".into());
@@ -314,15 +320,15 @@ fn addr_ok(t: &Text, e: u64, sites: &BTreeSet<u64>, pc: u64) -> bool {
     }
 }
 
-fn hex(v: u64) -> String {
+pub(crate) fn hex(v: u64) -> String {
     format!("0x{v:x}")
 }
 
-fn parse_hex(s: &str) -> Result<u64, String> {
+pub(crate) fn parse_hex(s: &str) -> Result<u64, String> {
     u64::from_str_radix(s.trim_start_matches("0x"), 16).map_err(|_| format!("bad hex address {s}"))
 }
 
-fn fill(template: &str, vars: &[(&str, String)]) -> String {
+pub(crate) fn fill(template: &str, vars: &[(&str, String)]) -> String {
     let mut out = template.to_owned();
     for (k, v) in vars {
         out = out.replace(&format!("@{k}@"), v);
@@ -530,6 +536,14 @@ impl L4Args {
                 .collect();
             dead_map(&text, &rets, &k0, lo, hi)
         });
+        // A hand-written region proof always takes the dead-register route (an empty dead map
+        // and all registers observed when the walk does not close).
+        let dead_closed = dead.is_some();
+        let dead = if self.region_proof.is_some() {
+            Some(dead.unwrap_or_default())
+        } else {
+            dead
+        };
         let abi_outs = match &outs_r {
             Some(o) => {
                 o.iter()
@@ -612,7 +626,9 @@ impl L4Args {
                 String::from_utf8_lossy(&out.stderr)
             )
         })?;
-        if report["status"] != "checker-accepted" || report["typed"] != true {
+        let hand = self.region_proof.clone();
+        let accepted = report["status"] == "checker-accepted" && report["typed"] == true;
+        if !accepted && !(hand.is_some() && report["typed"] == true) {
             let why: Vec<String> = report["why"]
                 .as_array()
                 .into_iter()
@@ -631,7 +647,12 @@ impl L4Args {
             ));
         }
         let stage1 = fs::read_to_string(pdir.join("Stage1.lean")).map_err(|e| e.to_string())?;
-        let cert = fs::read_to_string(pdir.join("cert.lean")).map_err(|e| e.to_string())?;
+        // The certificate, unless a hand-written region proof replaces it.
+        let cert = if hand.is_none() {
+            Some(fs::read_to_string(pdir.join("cert.lean")).map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
 
         // The candidate's words (from the export of the linked candidate).
         let code_r = stage1
@@ -839,7 +860,7 @@ impl L4Args {
                 ("SITES", sites_l),
                 (
                     "OUTSOK",
-                    if dead.is_some() {
+                    if dead.is_some() || cert.is_none() {
                         String::new()
                     } else {
                         "theorem outs_ok : outsAll cert = true := by decide +kernel\n".into()
@@ -862,7 +883,39 @@ impl L4Args {
                         None => String::new(),
                     },
                 ),
-                ("SIGPRE", sig_pre_thms(&cert)?),
+                (
+                    "SIGPRE",
+                    match &cert {
+                        Some(c) => sig_pre_thms(c)?,
+                        None => String::new(),
+                    },
+                ),
+                (
+                    "OBSV",
+                    match (&cert, &hand) {
+                        (Some(_), _) => "outsV cert".to_string(),
+                        (None, _) => {
+                            format!("obsOf [{}]", obs_list(dead_closed, outs_r.as_deref()))
+                        }
+                    },
+                ),
+                (
+                    "REGIONEQPF",
+                    match &hand {
+                        Some((_, thm)) => format!("{thm} T"),
+                        None => format!(
+                            "by\n  rw [show obsV = outsV cert from rfl]\n  exact regionEqV_typed T {p}.RegionOk.region_ok tab_ok zone_ok (noEcall_bindB bindR _)\n    dom_ok entry_ok"
+                        ),
+                    },
+                ),
+                (
+                    "ZONEOK",
+                    if cert.is_some() {
+                        "theorem zone_ok : cert.zone = 0 := by decide +kernel\n".into()
+                    } else {
+                        String::new()
+                    },
+                ),
                 (
                     "FREE",
                     if free {
@@ -918,9 +971,17 @@ impl L4Args {
         };
         write(
             "Region",
-            g.region(&stage1, &cert, &fname, path, &cand_path)?,
+            g.region(&stage1, cert.as_deref(), &fname, path, &cand_path)?,
         )?;
-        write("RegionOk", g.fill(include_str!("l4gen/RegionOk.lean.in")))?;
+        match &hand {
+            Some((module, _)) => write(
+                "RegionOk",
+                g.fill(&format!(
+                    "import @P@.Region\nimport {module}\n\n/-!\nGenerated by `nocompiler-rel l4`: the region's equivalence is the hand-written proof in\n`{module}` (`Elf.region_equiv` fixes its statement), not the checker's certificate.\n-/\n"
+                )),
+            )?,
+            None => write("RegionOk", g.fill(include_str!("l4gen/RegionOk.lean.in")))?,
+        }
         let l4thm = if dead.is_some() {
             include_str!("l4gen/ElfL4Dead.lean.in")
         } else {
@@ -1110,7 +1171,7 @@ impl Gen {
     fn region(
         &self,
         stage1: &str,
-        cert: &str,
+        cert: Option<&str>,
         fname: &str,
         orig: &str,
         cand: &str,
@@ -1136,12 +1197,16 @@ impl Gen {
             "import NoCompiler.Rel.InferTyped\nimport NoCompiler.Typed.Sound.Main\nset_option maxRecDepth 200000\nset_option maxHeartbeats 0\n\n\
 /-!\nGenerated by `nocompiler-rel l4` (crates/nocompiler-rel/src/l4gen.rs): `nocompiler-rel prove orig.s:{fname} {cand}:{fname} --outs <all 31> --zone 0 --infer lean --kernel`,\n\
 both sides linked at the region's address (`orig.s`: the region of `{orig}`, disassembled).\nThe typed exports `Left` (the original's words)\n\
-and `Right` (the candidate), and the region certificate `R.cert`, which observes every register.\n-/\n\
+and `Right` (the candidate), and the region certificate `R.cert` (none when a hand-written region\n\
+proof replaces it).\n-/\n\
 {exports}\n\nnamespace {p}.R\nopen NoCompiler NoCompiler.Rel\n{code_l}\n{code_r}\nopen {p}.Left in\ndef fnL : Typed.Fn := fn_{fname}\nopen {p}.Right in\ndef fnR : Typed.Fn := fn_{fname}\n\
 {tabs}\nend {p}.R\n",
             code_l = line("def codeL : Code")?,
             code_r = line("def codeR : Code")?,
-            tabs = table_thms(cert.trim())?,
+            tabs = match cert {
+                Some(c) => table_thms(c.trim())?,
+                None => String::new(),
+            },
         ))
     }
 }
@@ -1252,6 +1317,20 @@ fn free_pre(sig: &str) -> bool {
         }
     }
     no_fp(sig) && sig.contains("take := [], pre := .tt,")
+}
+
+/// The observed registers as numbers: the results and `ABI_KEPT` when the dead map closed, else
+/// all of `x1`–`x31`.
+fn obs_list(closed: bool, results: Option<&[u8]>) -> String {
+    let v: Vec<u8> = match results {
+        Some(r) if closed => r
+            .iter()
+            .copied()
+            .chain([1, 2, 3, 4, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27])
+            .collect(),
+        _ => (1..32).collect(),
+    };
+    v.iter().map(u8::to_string).collect::<Vec<_>>().join(", ")
 }
 
 /// The `jalr ra` of each `auipc ra; jalr ra` pair in `[a, b)` targeting `lo`.
@@ -1377,7 +1456,7 @@ fn table_thms(cert: &str) -> Result<String, String> {
 }
 
 /// The ELF symbol `name` (`.symtab`, a function): its address and size.
-fn find_symbol(b: &[u8], name: &str) -> Result<(u64, u64), String> {
+pub(crate) fn find_symbol(b: &[u8], name: &str) -> Result<(u64, u64), String> {
     let (shoff, shnum) = (rd(b, 40, 8)?, rd(b, 60, 2)?);
     for i in 0..shnum {
         let s = (shoff + 64 * i) as usize;
@@ -1405,7 +1484,7 @@ fn find_symbol(b: &[u8], name: &str) -> Result<(u64, u64), String> {
 }
 
 /// What a failing generated theorem checks, for the build log's errors in `dir`.
-fn diagnose(dir: &Path, log: &str) -> Vec<String> {
+pub(crate) fn diagnose(dir: &Path, log: &str) -> Vec<String> {
     let mut out = Vec::new();
     for l in log.lines() {
         let Some(rest) = l.strip_prefix("error: ") else {
@@ -1470,7 +1549,7 @@ fn diagnose(dir: &Path, log: &str) -> Vec<String> {
 
 /// `target` relative to the directory `from`, for `file_tree`, which reads a relative path from the
 /// module's directory: the generated modules move with the checkout.
-fn relative(target: &Path, from: &Path) -> String {
+pub(crate) fn relative(target: &Path, from: &Path) -> String {
     let from = std::env::current_dir().map_or(from.to_path_buf(), |c| c.join(from));
     let from: Vec<_> = from
         .components()

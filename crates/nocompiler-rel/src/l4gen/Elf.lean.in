@@ -88,8 +88,7 @@ theorem bindL : bindB imgL codeL = true := by
 theorem bindR : bindB imgR codeR = true := by
   rw [bindB_eq, fetchR]; decide +kernel
 
-@OUTSOK@theorem zone_ok : cert.zone = 0 := by decide +kernel
-@NOFP@theorem dom_ok : regionDR fnR [] = regionDL fnL [] := by decide +kernel
+@OUTSOK@@ZONEOK@@NOFP@theorem dom_ok : regionDR fnR [] = regionDL fnL [] := by decide +kernel
 theorem entry_ok : fnR.entry = fnL.entry := by decide +kernel
 
 /-- The fetch that straddles the region's start. -/
