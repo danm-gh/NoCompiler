@@ -72,6 +72,9 @@ theorem agV_parts {V : RV64MixedLower.Reg → Bool} {Z : Word → Prop} {s t : R
   simp only [RV64MixedLower.view, RV64MixedLower.liftM, RV64.Lower.view, Prod.mk.injEq] at this
   exact ⟨this.1.1, this.1.2.1, this.1.2.2, this.2⟩
 
+theorem agV_pc {V : RV64MixedLower.Reg → Bool} {Z : Word → Prop} {s t : RV64Mixed.State}
+    (ag : AgV V Z s t) : s.integer.pc = t.integer.pc := MAgree.pc ag
+
 theorem agV_mono {V W : RV64MixedLower.Reg → Bool} {Z : Word → Prop} {s t : RV64Mixed.State}
     (h : ∀ r, W r = true → V r = true) (ag : AgV V Z s t) : AgV W Z s t :=
   ⟨fun r hr => ag.reg r (h r hr), ag.flag, ag.mem, ag.pc, ag.aux⟩
@@ -323,5 +326,156 @@ theorem regionSegMV {E : SysEnv} {imgL imgR : Image} {cL cR : Code} {fL fR : Typ
   obtain ⟨frun, hfl⟩ := run_lower hbL run totL
   obtain ⟨r2, hr2, ag2⟩ := seg _ frun
   exact ⟨{ r with integer := r2 }, run_lift hbR r hr2, agV_of ag2 (hfl.trans hfr)⟩
+
+/-! ## Whole-program refinement with dead registers -/
+
+/-- A run that starts in its domain ends by a step from a state in the domain. -/
+theorem run_lastStep {σ : Type} {R : σ → σ → Prop} {D : σ → Prop} {a b : σ}
+    (run : Core.Run R D a b) (ha : D a) : ∃ u, Core.Run R D a b ∧ Core.Steps R D a u ∧ D u ∧ R u b := by
+  induction run with
+  | done hn => exact absurd ha hn
+  | @step x x1 y hin st rest ih =>
+    by_cases h1 : D x1
+    · obtain ⟨u, _, su, hu, stu⟩ := ih h1
+      exact ⟨u, .step hin st rest, .step hin st su, hu, stu⟩
+    · cases rest with
+      | done _ => exact ⟨x, .step hin st (.done h1), .refl _, hin, st⟩
+      | step h _ _ => exact absurd h h1
+
+theorem steps_mono {σ : Type} {R : σ → σ → Prop} {D D' : σ → Prop} (h : ∀ u, D u → D' u)
+    {a b : σ} (s : Core.Steps R D a b) : Core.Steps R D' a b := by
+  induction s with
+  | refl => exact .refl _
+  | step hd st _ ih => exact .step (h _ hd) st ih
+
+/-- The registers that agree at a state: those of the dead map at its pc while it runs, none
+    once it has finished (a finished process is observed by its trace, exit and memory). -/
+def vSt (K : DeadMap) (l : RV64Mixed.State) : RV64MixedLower.Reg → Bool :=
+  if l.integer.exit = none then vAt K l.integer.pc else fun _ => false
+
+theorem vSt_le (K : DeadMap) (l : RV64Mixed.State) (r : RV64MixedLower.Reg)
+    (h : vSt K l r = true) : vAt K l.integer.pc r = true := by
+  unfold vSt at h; split at h
+  · exact h
+  · cases h
+
+theorem vSt_live {K : DeadMap} {l : RV64Mixed.State} (h : live l) : vSt K l = vAt K l.integer.pc := by
+  simp [vSt, show l.integer.exit = none from h]
+
+section
+variable (E : SysEnv) (imgL imgR : Image) (P : Dom) (s0 : RV64Mixed.State)
+
+/-- The relation at segment boundaries with dead registers: the left state reached and in the
+    region only at its entry, the two equal but for memory in `Z` and the registers that may
+    differ there (`vSt`). -/
+abbrev InvV (D : Dom) (e : Word) (Z : Word → Prop) (K : DeadMap) (l r : RV64Mixed.State) : Prop :=
+  ReachedM E imgL P s0 l ∧ AgV (vSt K l) Z l r ∧ AtEntry D e l
+
+/-- **H-exit** (from checks, `exitHyp_of_scan`): a step leaving the region `D` from a reached
+    running state lands, when the process still runs, where the registers that agree are among the
+    observed ones `V0`. -/
+def ExitHyp (D : Dom) (K : DeadMap) (V0 : RV64MixedLower.Reg → Bool) : Prop :=
+  ∀ u l', ReachedM E imgL P s0 u → live u → D.mem u.integer.pc → stepM E imgL u l' → live l' →
+    ¬ D.mem l'.integer.pc → vLe (vAt K l'.integer.pc) V0 = true
+
+/-- **H-sys with dead registers** (from the environment assumption, `sysHypV_of_regs`): at a
+    reached `ecall`, the environment answers two states agreeing as the dead map allows with
+    states agreeing as it allows. -/
+def SysHypV (Z : Word → Prop) (K : DeadMap) : Prop :=
+  ∀ l r l', ReachedM E imgL P s0 l → inP P l → imgL.fetch l.integer.pc = some (.ordinary, 0x00000073) →
+    AgV (vAt K l.integer.pc) Z l r → stepM E imgL l l' → ∃ r', stepM E imgR r r' ∧ AgV (vSt K l') Z l' r'
+
+variable {E imgL imgR P s0}
+
+/-- **The relational simulation with dead registers**: as `simM`, the region's certificate
+    observing the registers `outsV X`, the other registers dead after it (`deadOk`, H-exit). -/
+theorem simV {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} {Z : Word → Prop} {K : DeadMap}
+    (T : Typed.TokEnv) (hc : regionChecks cL cR fL fR X [] [] = true) (ht : TableOk X.table)
+    (hz : X.zone = 0) (hbL : bindB imgL cL = true) (hbR : bindB imgR cR = true)
+    (hdom : regionDR fR [] = regionDL fL []) (hent : fR.entry = fL.entry)
+    (hfetch : ∀ pc, ¬ (regionDL fL []).mem pc → imgL.fetch pc = imgR.fetch pc)
+    (hsub : ∀ pc, (regionDL fL []).mem pc → P.mem pc)
+    (hdead : deadOk imgL.fetch (regionDL fL []) K = true)
+    (hcfi : CfiHyp E imgL P s0 (regionDL fL []) fL.entry) (hentry : EntryHypM E imgL P s0 fL T)
+    (hrd : RdHyp E imgL P s0 fL fR T Z) (hmiss : MissHypM E imgL P s0 (regionDL fL []) Z)
+    (hexit : ExitHyp E imgL P s0 (regionDL fL []) K (outsV X))
+    (hsys : SysHypV E imgL imgR P s0 Z K) :
+    Core.RelSim (stepM E imgL) (stepM E imgR) (inP P) (inP P)
+      (InvV E imgL P s0 (regionDL fL []) fL.entry Z K)
+      (InvV E imgL P s0 (regionDL fL []) fL.entry Z K) where
+  dom l r h := by unfold inP inDom; rw [(agV_parts h.2.1).2.2.1, agV_pc h.2.1]
+  final _ _ h _ := h
+  seg l r h hl := by
+    obtain ⟨reach, ag, hat⟩ := h
+    rw [vSt_live hl.2] at ag
+    by_cases hD : (regionDL fL []).mem l.integer.pc
+    · have hpc := hat hl.2 hD
+      rw [vAt_in hdead hD] at ag
+      obtain ⟨hsp, hral, hrout, hpa⟩ := hentry l reach hl hpc
+      have heL : Entry (regionDL fL []) fL.entry l.integer := ⟨hpc, hl.2, hrout, hral, hsp⟩
+      have heR : Entry (regionDR fR []) fR.entry l.integer :=
+        ⟨hent ▸ hpc, hl.2, hdom ▸ hrout, hral, hsp⟩
+      have hsubL : ∀ u, inDom (regionDL fL []) u.integer → inP P u := fun _ h => ⟨hsub _ h.1, h.2⟩
+      refine ⟨fun u => inDom (regionDL fL []) u.integer, fun u => inDom (regionDR fR []) u.integer,
+        ⟨hD, hl.2⟩, hsubL, fun u h => hsubL u (hdom ▸ h), fun l' run => ?_⟩
+      obtain ⟨r', hr', ag'⟩ := regionSegMV T hc ht hz hbL hbR heL heR hpa (hrd l reach hl hpc) ag l' run
+      have hend := run_last run
+      refine ⟨r', hr', reach.trans (run_steps hsubL run), agV_mono ?_ ag',
+        fun hl' hD' => absurd ⟨hD', hl'⟩ hend⟩
+      intro x hx
+      unfold vSt at hx
+      split at hx
+      · next hlv =>
+        obtain ⟨u, _, su, hu, stu⟩ := run_lastStep run ⟨hD, hl.2⟩
+        have hnD : ¬ (regionDL fL []).mem l'.integer.pc := fun h => hend ⟨h, hlv⟩
+        exact vLe_sound (hexit u l' (reach.trans (steps_mono hsubL su)) hu.2 hu.1 stu hlv hnD) x hx
+      · cases hx
+    · refine ⟨(· = l), fun u => u = r ∧ ¬ stepM E imgR r r, rfl, fun _ h => h ▸ hl,
+        fun _ h => ?_, fun l' run => ?_⟩
+      · rw [h.1]; unfold inP inDom; rw [← (agV_parts ag).2.2.1, ← agV_pc ag]; exact hl
+      obtain ⟨st, _⟩ := ReplaceUntypedRV64.run_eq_single run rfl
+      have reach' : ReachedM E imgL P s0 l' := reach.trans (.step hl st (.refl _))
+      have hr : ∃ r', stepM E imgR r r' ∧ AgV (vSt K l') Z l' r' := by
+        by_cases hs : imgL.fetch l.integer.pc = some (.ordinary, 0x00000073)
+        · exact hsys l r l' reach hl hs ag st
+        · rcases st with sm | ⟨f, _, _⟩
+          · cases hk : K.lookup l.integer.pc with
+            | none =>
+              rw [vAt_none hk] at ag
+              obtain ⟨r', sr, ag'⟩ := step_congrM sm (hfetch _ hD) (hmiss l reach hl hD) ag
+              exact ⟨r', stepM_of_step sr, agV_mono (fun _ _ => rfl) ag'⟩
+            | some ks =>
+              have hk' := (deadOk_mem hdead hk).2.2 hs
+              obtain ⟨r', sr, ag'⟩ := step_congrV sm hk' (hfetch _ hD) (hmiss l reach hl hD) ag
+              exact ⟨r', stepM_of_step sr, agV_mono (vSt_le K l') ag'⟩
+          · exact absurd f hs
+      obtain ⟨r', sr, ag'⟩ := hr
+      exact ⟨r', single_right (stepM_det E imgR _) sr, reach', ag', hcfi.2 l l' reach hl hD st⟩
+
+/-- **Whole-program refinement in place with dead registers**: as `refineMR`, the region's
+    certificate observing the registers `outsV X` (the ABI outputs and callee-saved registers),
+    the others dead after the region by the checked dead map `K` (`deadOk`) with H-exit and
+    H-sys for it. The results are equal but for memory in `Z` and the registers that may still
+    differ (none at a pc outside `K`, all once finished). -/
+theorem refineV {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} {Z : Word → Prop} {K : DeadMap}
+    (T : Typed.TokEnv) (hc : regionChecks cL cR fL fR X [] [] = true) (ht : TableOk X.table)
+    (hz : X.zone = 0) (hbL : bindB imgL cL = true) (hbR : bindB imgR cR = true)
+    (hdom : regionDR fR [] = regionDL fL []) (hent : fR.entry = fL.entry)
+    (hfetch : ∀ pc, ¬ (regionDL fL []).mem pc → imgL.fetch pc = imgR.fetch pc)
+    (hsub : ∀ pc, (regionDL fL []).mem pc → P.mem pc)
+    (hdead : deadOk imgL.fetch (regionDL fL []) K = true)
+    {r0 : RV64Mixed.State} (ag0 : AgM Z s0 r0)
+    (hsafe : FaultFreeS (stepM E imgL) (inP P) s0) (hterm : TermS (stepM E imgL) (inP P) s0)
+    (hcfi : CfiHyp E imgL P s0 (regionDL fL []) fL.entry) (hentry : EntryHypM E imgL P s0 fL T)
+    (hrd : RdHyp E imgL P s0 fL fR T Z) (hmiss : MissHypM E imgL P s0 (regionDL fL []) Z)
+    (hexit : ExitHyp E imgL P s0 (regionDL fL []) K (outsV X))
+    (hsys : SysHypV E imgL imgR P s0 Z K) :
+    Core.TotalRefine (stepM E imgL) (stepM E imgR) (inP P) (inP P)
+      (InvV E imgL P s0 (regionDL fL []) fL.entry Z K) s0 r0 :=
+  (simV T hc ht hz hbL hbR hdom hent hfetch hsub hdead hcfi hentry hrd hmiss hexit hsys).totalRefine
+    (stepM_det E imgR _) ⟨.refl _, agV_mono (fun _ _ => rfl) ag0, hcfi.1⟩
+    (exec_iff_safe_term.mpr ⟨hsafe, hterm⟩)
+
+end
 
 end NoCompiler.Rel.ReplaceMixed
