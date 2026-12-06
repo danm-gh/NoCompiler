@@ -57,16 +57,16 @@ pub(crate) fn resolve_signatures(
     (signatures, errors)
 }
 
-/// Instantiate each input in signature order before checking the caller's value.
-pub(crate) fn check_arguments<E>(
-    signature: &Sig,
+/// Visit the input or output bindings in signature order after substitution.
+pub(crate) fn with_register_bindings<E>(
+    bindings: &[(Reg, Lin)],
     subst: &BTreeMap<Var, Lin>,
     overflow: impl Fn() -> E,
-    mut check: impl FnMut(Reg, &Lin) -> Result<(), E>,
+    mut visit: impl FnMut(Reg, Lin) -> Result<(), E>,
 ) -> Result<(), E> {
-    for (reg, value) in &signature.ins {
+    for (reg, value) in bindings {
         let expected = value.subst_all(subst).ok_or_else(&overflow)?;
-        check(*reg, &expected)?;
+        visit(*reg, expected)?;
     }
     Ok(())
 }

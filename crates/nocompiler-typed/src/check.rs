@@ -1668,9 +1668,8 @@ impl<'a> FnCheck<'a> {
                 "frame depth differs from the annotated point (S3)",
             );
         }
-        let sub = |x: &Lin| x.subst_all(th);
         for r in Reg::all().skip(1) {
-            let Some(want) = sub(&t.regs[r.0 as usize]) else {
+            let Some(want) = t.regs[r.0 as usize].subst_all(th) else {
                 return Err(ovf(self.line).into());
             };
             let have = e.regs[r.0 as usize].clone();
@@ -1717,7 +1716,7 @@ impl<'a> FnCheck<'a> {
                 return Err(ovf(self.line).into());
             };
             if g != ec.guard && ec.guard != Formula::True {
-                let imp = Formula::or(vec![Formula::negate(g), ec.guard.clone()]);
+                let imp = crate::transfer::guarded_fact(&g, ec.guard.clone());
                 if !self.prove(e, &imp, "capability guard") {
                     return self.err(
                         rule,
@@ -1728,50 +1727,12 @@ impl<'a> FnCheck<'a> {
             if let (CapKind::Bytes { u8s, .. }, CapKind::Bytes { u8s: eu, .. }) =
                 (&c.kind, &ec.kind)
             {
-                for (k, v) in u8s {
-                    let Some(want) = sub(v) else {
-                        return Err(ovf(self.line).into());
-                    };
-                    let ok = match eu.get(k).cloned() {
-                        Some(have) => self.prove_eq(e, &have, &want, "byte field"),
-                        None => false,
-                    };
-                    if !ok {
-                        if let Some(hix) = back_head {
-                            let mut d = Drops::default();
-                            d.fields.insert((hix, c.id, -1 - *k));
-                            return Err(Fail::Retry(d));
-                        }
-                        return self.err(
-                            rule,
-                            format!("byte field {k} of capability #{} does not match", c.id),
-                        );
-                    }
-                }
+                self.check_edge_fields(e, eu, u8s, th, rule, back_head, c.id, true)?;
             }
             if let (CapKind::Bytes { fields, .. }, CapKind::Bytes { fields: ef, .. }) =
                 (&c.kind, &ec.kind)
             {
-                for (k, v) in fields {
-                    let Some(want) = sub(v) else {
-                        return Err(ovf(self.line).into());
-                    };
-                    let ok = match ef.get(k).cloned() {
-                        Some(have) => self.prove_eq64(e, &have, &want, "field"),
-                        None => false,
-                    };
-                    if !ok {
-                        if let Some(hix) = back_head {
-                            let mut d = Drops::default();
-                            d.fields.insert((hix, c.id, *k));
-                            return Err(Fail::Retry(d));
-                        }
-                        return self.err(
-                            rule,
-                            format!("field {k} of capability #{} does not match", c.id),
-                        );
-                    }
-                }
+                self.check_edge_fields(e, ef, fields, th, rule, back_head, c.id, false)?;
             }
         }
         for (id, f) in &t.facts {
@@ -1796,6 +1757,43 @@ impl<'a> FnCheck<'a> {
             }
         }
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn check_edge_fields(
+        &mut self,
+        edge: &State,
+        actual: &BTreeMap<i128, Lin>,
+        expected: &BTreeMap<i128, Lin>,
+        th: &BTreeMap<Var, Lin>,
+        rule: Rule,
+        back_head: Option<usize>,
+        cap_id: u32,
+        byte: bool,
+    ) -> F<()> {
+        match check_bindings(actual, expected, th, |have, want| {
+            if byte {
+                self.prove_eq(edge, have, want, "byte field")
+            } else {
+                self.prove_eq64(edge, have, want, "field")
+            }
+        }) {
+            Ok(()) => Ok(()),
+            Err(BindingMismatch::Overflow) => Err(ovf(self.line).into()),
+            Err(BindingMismatch::Value { key, .. }) => {
+                if let Some(head) = back_head {
+                    let mut drops = Drops::default();
+                    let field = if byte { -1 - *key } else { *key };
+                    drops.fields.insert((head, cap_id, field));
+                    return Err(Fail::Retry(drops));
+                }
+                let label = if byte { "byte field" } else { "field" };
+                self.err(
+                    rule,
+                    format!("{label} {key} of capability #{cap_id} does not match"),
+                )
+            }
+        }
     }
 
     fn back_edge(&mut self, src: usize, t: usize, e: State) -> F<()> {
@@ -3227,13 +3225,13 @@ impl<'a> FnCheck<'a> {
             }
         }
         // 2. arguments and constraints
-        crate::program::check_arguments(
-            sg,
+        crate::program::with_register_bindings(
+            &sg.ins,
             &th,
             || ovf_().into(),
             |r, want| {
                 let have = self.reg(&st, r);
-                if self.prove_eq64(&st, &have, want, "argument") {
+                if self.prove_eq64(&st, &have, &want, "argument") {
                     return Ok(());
                 }
                 self.err(
@@ -3241,7 +3239,7 @@ impl<'a> FnCheck<'a> {
                     format!(
                         "{what}: {r} is {} but the signature needs {}{}",
                         self.show(&have),
-                        self.show(want),
+                        self.show(&want),
                         self.fail_detail(&st)
                     ),
                 )
@@ -3337,9 +3335,10 @@ impl<'a> FnCheck<'a> {
                 st.regs[r.0 as usize] = Lin::var(v);
             }
         }
-        for (r, e) in &sg.outs {
-            st.regs[r.0 as usize] = e.subst_all(&th2).ok_or_else(ovf_)?;
-        }
+        crate::program::with_register_bindings(&sg.outs, &th2, ovf_, |r, value| {
+            st.regs[r.0 as usize] = value;
+            Ok(())
+        })?;
         // Apply field invalidation before installing the callee's postconditions.
         let taken: BTreeSet<u32> = matched
             .iter()

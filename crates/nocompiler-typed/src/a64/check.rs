@@ -323,6 +323,27 @@ pub struct FnResult {
     pub v_var: Vec<(u8, Var)>,
 }
 
+impl FnResult {
+    fn new(name: String, sig: Sig, instructions: usize) -> Self {
+        Self {
+            name,
+            kind: sig.kind,
+            sig: Some(sig),
+            error: None,
+            types: vec![None; instructions],
+            reg_var: vec![],
+            loops: vec![],
+            fresh: 0,
+            nqueries: 0,
+            micros: 0,
+            callees: vec![],
+            blrs: vec![],
+            tau: vec![],
+            v_var: vec![],
+        }
+    }
+}
+
 pub struct Report {
     pub global: Vec<CheckError>,
     pub funcs: Vec<FnResult>,
@@ -1893,9 +1914,9 @@ impl Ck<'_> {
             );
         };
         // the arguments and the entry constraint
-        crate::program::check_arguments(&g, &th, ovf, |r, want| {
+        crate::program::with_register_bindings(&g.ins, &th, ovf, |r, want| {
             let actual = s.regs.get(&r.0);
-            if actual.is_some_and(|v| self.ent_eqmod(s, v, want)) {
+            if actual.is_some_and(|v| self.ent_eqmod(s, v, &want)) {
                 return Ok(());
             }
             let have = actual.map(|v| self.show(v)).unwrap_or("unknown".into());
@@ -1905,7 +1926,7 @@ impl Ck<'_> {
                 format!(
                     "{what}: {} is {have} but the signature needs {}",
                     Target::Aarch64.reg_name(r),
-                    self.show(want)
+                    self.show(&want)
                 ),
             )
         })?;
@@ -2038,10 +2059,10 @@ impl Ck<'_> {
                 t.regs.insert(*r, e.clone());
             }
         }
-        for (r, e) in &g.outs {
-            let v = e.subst_all(&rho).ok_or_else(ovf)?;
-            t.regs.entry(r.0).or_insert(v);
-        }
+        crate::program::with_register_bindings(&g.outs, &rho, ovf, |r, value| {
+            t.regs.entry(r.0).or_insert(value);
+            Ok(())
+        })?;
         let post = Formula::and(g.post.clone())
             .map_lin(&mut |e| e.subst_all(&rho))
             .ok_or_else(ovf)?;
@@ -2373,24 +2394,16 @@ impl Ck<'_> {
                 self.show(&expected)
             ),
         })?;
-        for (c, e2) in &t.slots.narrow {
-            let e2t = e2.subst_all(th).ok_or("overflow")?;
-            let ok = match s.slots.narrow.get(c) {
-                Some(e1) => {
-                    e1 == &e2t
-                        || e1
-                            .sub(&e2t)
-                            .is_some_and(|d| self.ent(s, &Formula::Dvd(1i128 << 32, d)))
-                }
-                None => false,
-            };
-            if !ok {
-                return Err(format!(
-                    "the 4-byte stack word at sp₀{c:+} is not {}",
-                    self.show(&e2t)
-                ));
-            }
-        }
+        check_bindings(&s.slots.narrow, &t.slots.narrow, th, |a, b| {
+            crate::transfer::equal_modulo(a, b, 1i128 << 32, |g| self.ent(s, g))
+        })
+        .map_err(|failure| match failure {
+            BindingMismatch::Overflow => "overflow".into(),
+            BindingMismatch::Value { key, expected, .. } => format!(
+                "the 4-byte stack word at sp₀{key:+} is not {}",
+                self.show(&expected)
+            ),
+        })?;
         if let Some(fl2) = &t.extra.flags {
             let ok = match &s.extra.flags {
                 Some(fl) => {
@@ -3261,7 +3274,6 @@ fn forget(t: &Ty, nd: Need, base: &std::collections::BTreeSet<Var>) -> Ty {
             s
         })
         .collect();
-    let mut keep = vec![false; t.facts.len()];
     // a case split on a value nothing uses any more (`cset`'s, after its register is
     // overwritten): an `or` fact with a variable `y` outside the live ones that no other fact
     // mentions but for bounds on `y` alone. Dropped with those bounds (a weakening; for
@@ -3294,19 +3306,7 @@ fn forget(t: &Ty, nd: Need, base: &std::collections::BTreeSet<Var>) -> Ty {
             }
         }
     }
-    loop {
-        let mut grew = false;
-        for (i, vs) in fv.iter().enumerate() {
-            if !keep[i] && !dropped[i] && (vs.is_empty() || vs.iter().any(|v| rel.contains(v))) {
-                keep[i] = true;
-                rel.extend(vs.iter().copied());
-                grew = true;
-            }
-        }
-        if !grew {
-            break;
-        }
-    }
+    let keep = crate::presburger::connected_facts(&fv, rel, |i| !dropped[i]);
     out.facts = t
         .facts
         .iter()
@@ -3332,22 +3332,7 @@ fn check_fn(
     natural: bool,
 ) -> FnResult {
     let t0 = std::time::Instant::now();
-    let mut res = FnResult {
-        name: f.name.clone(),
-        kind: sig.kind,
-        sig: Some(sig.clone()),
-        error: None,
-        types: vec![None; f.instrs.len()],
-        reg_var: vec![],
-        loops: vec![],
-        fresh: 0,
-        nqueries: 0,
-        micros: 0,
-        callees: vec![],
-        blrs: vec![],
-        tau: vec![],
-        v_var: vec![],
-    };
+    let mut res = FnResult::new(f.name.clone(), sig.clone(), f.instrs.len());
     for p in &f.instrs {
         if let Ins::Bl { callee } | Ins::TailCall { callee } = &p.ins
             && !res.callees.contains(callee)
@@ -4179,22 +4164,7 @@ pub fn check_program_loops(
             continue;
         };
         if sig.kind != FnKind::Safe {
-            funcs.push(FnResult {
-                name: f.name.clone(),
-                kind: sig.kind,
-                sig: Some(sig),
-                error: None,
-                types: vec![],
-                reg_var: vec![],
-                loops: vec![],
-                fresh: 0,
-                nqueries: 0,
-                micros: 0,
-                callees: vec![],
-                blrs: vec![],
-                tau: vec![],
-                v_var: vec![],
-            });
+            funcs.push(FnResult::new(f.name.clone(), sig, 0));
             continue;
         }
         // the signature's names and the data symbols' addresses (`@sym`), for the annotations
@@ -4206,22 +4176,11 @@ pub fn check_program_loops(
             Ok((sig, st)) => funcs.push(check_fn(
                 &mut names, &sig, f, &scope, &st, &callees, natural,
             )),
-            Err(e) => funcs.push(FnResult {
-                name: f.name.clone(),
-                kind: sig.kind,
-                sig: Some(sig),
-                error: Some(e),
-                types: vec![],
-                reg_var: vec![],
-                loops: vec![],
-                fresh: 0,
-                nqueries: 0,
-                micros: 0,
-                callees: vec![],
-                blrs: vec![],
-                tau: vec![],
-                v_var: vec![],
-            }),
+            Err(e) => {
+                let mut result = FnResult::new(f.name.clone(), sig, 0);
+                result.error = Some(e);
+                funcs.push(result);
+            }
         }
     }
     for (name, s) in &sigs {

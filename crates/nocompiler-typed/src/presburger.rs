@@ -989,22 +989,33 @@ pub(crate) fn relevant_hyps(hyps: Vec<Formula>, goal: &Formula) -> Vec<Formula> 
             s
         })
         .collect();
-    let mut keep = vec![false; hyps.len()];
-    loop {
-        let mut grew = false;
-        for (i, s) in hv.iter().enumerate() {
-            if !keep[i] && (s.is_empty() || s.iter().any(|v| vs.contains(v))) {
-                keep[i] = true;
-                vs.extend(s.iter().copied());
-                grew = true;
-            }
-        }
-        if !grew {
-            break;
-        }
-    }
+    let keep = connected_facts(&hv, vs, |_| true);
     hyps.into_iter()
         .zip(keep)
         .filter_map(|(h, k)| k.then_some(h))
         .collect()
+}
+
+/// Select facts connected to the live variables, closing over intermediate
+/// facts. The eligibility predicate omits facts already dropped by the caller.
+pub(crate) fn connected_facts(
+    variables: &[BTreeSet<Var>],
+    mut live: BTreeSet<Var>,
+    eligible: impl Fn(usize) -> bool,
+) -> Vec<bool> {
+    let mut keep = vec![false; variables.len()];
+    loop {
+        let mut grew = false;
+        for (i, vars) in variables.iter().enumerate() {
+            if !keep[i] && eligible(i) && (vars.is_empty() || vars.iter().any(|v| live.contains(v)))
+            {
+                keep[i] = true;
+                live.extend(vars.iter().copied());
+                grew = true;
+            }
+        }
+        if !grew {
+            return keep;
+        }
+    }
 }

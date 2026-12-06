@@ -47,3 +47,19 @@ layouts, point ordering, freshness, stack slots, capability identity and
 rejection diagnostics during the migration. Compare Lean replay failures
 separately from export gaps and infrastructure timeouts. Keep Thumb-2
 positives and negatives separate from the fixed RV64/AArch64 baseline.
+
+## Line-count checkpoints
+
+The baseline for `check.rs` plus `a64/check.rs` is 8,582 lines. The next
+checkpoint is at most 8,000 lines across those files. The end state keeps
+reading, instruction lowering, ABI and architectural state in the ISA
+modules. Shared-module counts below cover `point.rs`, `transfer.rs`,
+`cfg.rs`, `diagnostic.rs` and `program.rs`. The existing `sig.rs`,
+`formula.rs` and `presburger.rs` are tracked separately.
+
+| Checkpoint | RV64 | AArch64 | Combined | Shared modules |
+|---|---:|---:|---:|---:|
+| Loop layout and signature preparation | 4,104 | 4,264 | 8,368 | 800 |
+| Call inputs and preconditions | 4,104 | 4,253 | 8,357 | 833 |
+| Entry and capability facts | 4,063 | 4,243 | 8,306 | 865 |
+| Edge bindings and connected facts | 4,062 | 4,202 | 8,264 | 865 |
